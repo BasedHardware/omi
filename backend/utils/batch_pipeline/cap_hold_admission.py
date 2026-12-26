@@ -161,8 +161,15 @@ async def admit_held(uid: str, snapshot: Any, row: Mapping[str, Any]) -> HeldAdm
         capture_at = float(meta['timestamp'])
         decoder = HeldDecoder(uid, path, capture_at, meta, legacy=wav_units)
         period = funded_processing.period_id()
+        held_since = row.get('created_at')
         response = await intake.accept_upload(
-            backfill=Backfill(content_id, period, backlog_release.source.get() or ''),
+            backfill=Backfill(
+                content_id,
+                period,
+                backlog_release.source.get() or '',
+                # Without a usable time the file is released all the same, and its card is an ordinary one.
+                accepted_at=held_since if isinstance(held_since, (int, float)) else None,
+            ),
             uid=uid,
             job_id=content_id[:32],
             content_id=content_id,
@@ -199,6 +206,13 @@ async def admit_held(uid: str, snapshot: Any, row: Mapping[str, Any]) -> HeldAdm
     if code == 'sync_content_in_progress' and _body(response).get('job_id') == job_id:
         # Our own derived content, admitted by an earlier sweep whose status read was ambiguous.
         return HeldAdmission('already_admitted', job_id)
+    if code == 'record_capture_pending' or _branch(response) == 'go_record_target':
+        # The live lane owns this hold's conversation for good, so neither engine ever takes the hold.
+        try:
+            logger.warning('event=cap_hold_admission outcome=deferred code=record_target')
+        except Exception:
+            pass
+        return HeldAdmission('deferred')
     if code == 'sync_batch_privacy_blocked':
         branch = _branch(response)
         retry_owner = branch in _OWNER_OR_TRANSIENT_PRIVACY_BRANCHES

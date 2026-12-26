@@ -236,7 +236,7 @@ def tone(value, seconds=1.0):
     return struct.pack('<h', value) * round(RATE * seconds)
 
 
-def gapped_capture(bucket, parts, *, framed=True, start=START):
+def gapped_capture(bucket, parts, cid='a', *, framed=True, start=START, level='standard'):
     frames = []
     offset = 0
     for i, part in enumerate(parts):
@@ -245,13 +245,13 @@ def gapped_capture(bucket, parts, *, framed=True, start=START):
     receipt = audio_outbox.commit_pcm_window(
         UID,
         b''.join(parts),
-        'a',
+        cid,
         start,
         RATE,
         f'root-{start}',
         0,
         frames,
-        data_protection_level='standard',
+        data_protection_level=level,
         framed=framed,
     )
     media = bucket.blob(receipt.path)

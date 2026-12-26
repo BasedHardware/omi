@@ -122,7 +122,9 @@ class Bucket:
         blob = self.blobs.get(name)
         return blob if blob is not None and blob.data is not None else None
 
-    def copy_blob(self, source, bucket, name, *, if_generation_match, retry, if_source_generation_match=None):
+    def copy_blob(
+        self, source, bucket, name, *, if_generation_match, retry, if_source_generation_match=None, timeout=60
+    ):
         if if_source_generation_match not in (None, source.generation):
             raise PreconditionFailed('source generation changed')
         copy = bucket.blob(name)

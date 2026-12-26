@@ -81,6 +81,7 @@ backend (main.py)
   ├── ──────► modulate / soniox (managed API)
   ├── ──────► workerd GET /internal/batch/session-backfill/{content} (owner HMAC, committed journal or hold receipt)
   ├── ──────► workerd POST /internal/batch/session-paid-release (owner HMAC; after a paid plan is stored)
+  ├── ──────► workerd POST /internal/batch/session-repeats (owner HMAC; once per unbound upload for its receipt, and per unit of one that may be trimmed, before staging)
   └── ──────► llm-gateway (llm_gateway/main.py)
 
 pusher

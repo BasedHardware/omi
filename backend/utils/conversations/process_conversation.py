@@ -44,6 +44,7 @@ from utils.sync.repeat_work_metrics import (
 
 import database._client as db_client_module
 from database import redis_db
+from database.action_item_refresh import record_replaced, replaceable
 from database.conversation_markers import deleted_ids
 from database.conversation_effect_fence import (
     ConversationEffectFenced,
@@ -282,7 +283,8 @@ from utils.task_sync import auto_sync_action_items_batch
 from utils.conversations.export_marker import deleted_after_wait, known_deleted, may_send_tasks
 from utils.conversations.task_export_age import conversation_ended_at, skip_old_creation, skip_old_export
 from utils.task_intelligence import conversation_capture
-from utils.conversations.action_item_refresh import count_left_alone, preserve as preserve_refresh_tasks
+from utils.conversations.action_item_refresh import count_left_alone, drop_known, found_no_record
+from utils.conversations.action_item_refresh import preserve as preserve_refresh_tasks
 from utils.conversations.action_item_extraction import action_items_for_write, filter_extracted_items
 from utils.conversations.action_item_identity import ReplacementPlan, plan_replacement
 from utils.conversations.calendar_linking import get_overlapping_calendar_event
@@ -984,7 +986,7 @@ def trigger_conversation_apps(
         )
 
     # User's installed apps (only used for preferred app lookup and reprocessing)
-    apps: List[App] = get_available_apps(uid)
+    apps: List[App] = get_available_apps(uid, enabled_only=True)
     conversation_apps = [app for app in apps if app.works_with_memories() and app.enabled]
 
     # Dict for looking up preferred apps or specific app_id requests
@@ -2342,12 +2344,17 @@ def _write_action_items(
     # A task that survives re-extraction keeps its id and export marker (no re-send).
     identity = plan_replacement(conversation.id, action_items_data, old_items, trigger)
     old_ids = [item['id'] for item in old_items]
+    # An unreadable marker raises here, before the old tasks go: the write below could not replace them.
+    if old_ids and deleted_after_wait(uid, conversation.id):
+        return
+    # So does an unreadable record. It counts without old tasks too: their owner may have removed them all.
+    again = trigger is not None and PROCESSING_MODES[trigger].reprocess and not found_no_record(trigger)
+    replaced = replaceable(uid, conversation.id) if old_ids or again else None
     if old_ids:
-        # An unreadable marker raises here, before the old tasks go: the write below could not replace them.
-        if deleted_after_wait(uid, conversation.id):
-            return
         delete_action_item_vectors_batch(uid, old_ids)
     action_items_db.delete_action_items_for_conversation(uid, conversation.id)
+    if replaced:  # At once: until then they look removed by their owner, and nothing may write them again.
+        _record_replaced(uid, conversation.id, replaced)
     try:
         for item in old_items:
             # Replaced rows may own client reminders, cancelled only by the deletion data
@@ -2371,7 +2378,19 @@ def _write_action_items(
         )
     except ConversationEffectFenced:
         return
+    if replaced is not None:
+        _record_replaced(uid, conversation.id, replaced, dict(zip(action_item_ids, identity.items)))
     _deliver_written_action_items(uid, conversation, identity, action_item_ids)
+
+
+def _record_replaced(
+    uid: str, conversation_id: str, replaced: dict[str, list[str]], written: Optional[dict[str, dict]] = None
+) -> None:
+    try:
+        record_replaced(uid, conversation_id, replaced, written)
+    except Exception as e:
+        # The tasks themselves are right. The record of what their owner removed is off by these.
+        logger.error(f"Error recording replaced tasks for {conversation_id}: {type(e).__name__}")
 
 
 def _deliver_written_action_items(
@@ -2512,6 +2531,8 @@ def _save_action_items(
                 uid, conversation, trigger, finalization_job_id=finalization_job_id, automatic_retry=automatic_retry
             )
             return
+        if trigger is ProcessingTrigger.MERGE:
+            drop_known(uid, conversation)
         # Proposals have per-item idempotency keys, so partial attempts can repeat.
         _propose_action_items(uid, conversation, people, retryable=finalization_job_id is not None)
     if finalization_job_id is not None:

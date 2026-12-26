@@ -2,6 +2,24 @@
   "unreleased": [],
   "releases": [
     {
+      "version": "0.12.602",
+      "date": "2026-12-26",
+      "changes": [
+        "Fixed signing out taking minutes while files were being scanned or the Siri index was being cleared",
+        "Recording ends with your session, and each recording stays with the account it was made in",
+        "Local caches and pending requests are scoped to the signed-in account"
+      ]
+    },
+    {
+      "version": "0.12.601",
+      "date": "2026-12-26",
+      "changes": [
+        "Removed the Local VAD Gate setting, which had no effect because silence is already skipped before transcription",
+        "Fixed usage analytics staying tied to the previous account after that account was deleted or signed out from another device",
+        "The Private Cloud Sync switch in Settings shows the setting that was really saved, even when the save ended with an error"
+      ]
+    },
+    {
       "version": "0.12.600",
       "date": "2026-12-25",
       "changes": [

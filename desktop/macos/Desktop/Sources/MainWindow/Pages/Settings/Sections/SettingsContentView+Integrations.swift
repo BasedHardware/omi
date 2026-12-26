@@ -198,7 +198,9 @@ extension SettingsContentView {
     gmailMemoriesSaved = 0
   }
 
-  func readGmail() async {
+  func readGmail() async { await RecordingOwnerScope.forCurrentSession { await importGmail() } }
+
+  private func importGmail() async {
     let readGeneration = gmailReadGeneration
     isReadingGmail = true
     gmailReadError = nil
@@ -320,7 +322,9 @@ extension SettingsContentView {
     }
   }
 
-  func syncCalendar() async {
+  func syncCalendar() async { await RecordingOwnerScope.forCurrentSession { await importCalendar() } }
+
+  private func importCalendar() async {
     isReadingCalendar = true
     calendarSyncError = nil
     calendarMemoriesCreated = 0

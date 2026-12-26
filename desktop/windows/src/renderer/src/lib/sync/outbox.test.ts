@@ -35,6 +35,7 @@ function makeDeps(over: Partial<SyncDeps> = {}): SyncDeps & { persisted: Persist
     persisted,
     post: vi.fn().mockResolvedValue({ id: 'cloud-1' }),
     listRecent: vi.fn().mockResolvedValue([]),
+    countFailedCheck: vi.fn().mockResolvedValue(undefined),
     persist: vi.fn(async (id: string, patch: ConversationSyncPatch) => {
       persisted.push({ id, patch })
     }),
@@ -227,6 +228,7 @@ describe('syncConversation', () => {
     expect(out.status).toBe('unconfirmed')
     expect(deps.post).not.toHaveBeenCalled()
     expect(deps.persisted).toHaveLength(0) // no state churn — retry later re-runs the check
+    expect(deps.countFailedCheck).toHaveBeenCalledOnce()
   })
 
   it('local_only (backfill) passes through pending before claiming', async () => {

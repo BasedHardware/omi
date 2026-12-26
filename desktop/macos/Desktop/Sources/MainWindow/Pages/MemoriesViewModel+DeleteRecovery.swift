@@ -92,6 +92,8 @@ final class MemoryDeleteRetryScheduler {
     }
     pendingIDs.append(memoryID)
     pendingDelays[memoryID] = delay
+    // The retry is sent only for the session that asked for the delete.
+    let authorization = RuntimeOwnerIdentity.captureAuthorizationSnapshot()
     tasks[memoryID] = Task { [weak self] in
       guard let self else { return }
       do {
@@ -108,7 +110,7 @@ final class MemoryDeleteRetryScheduler {
       }
       self.finishPending(memoryID: memoryID)
       self.retryCount += 1
-      await retry()
+      await RecordingOwnerScope.$authorization.withValue(authorization) { await retry() }
     }
   }
 

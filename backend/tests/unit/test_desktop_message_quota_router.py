@@ -59,7 +59,6 @@ def _make_client():
     chat_db.update_chat_session = MagicMock()
     chat_db.delete_chat_session = MagicMock()
     chat_db.update_message_rating = MagicMock()
-    chat_db.get_message_count = MagicMock(return_value=0)
 
     llm_usage_db = _install_module('database.llm_usage')
     llm_usage_db.record_chat_quota_question = MagicMock(return_value=True)

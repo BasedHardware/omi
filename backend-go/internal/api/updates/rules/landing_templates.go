@@ -1,8 +1,8 @@
 package rules
 
 // The landing pages are the Python templates, character for character: desktop_download_page.py
-// (download_landing_html, install_steps_html) and routers/updates.py
-// (_preview_download_landing_html). Tokens of the form @@name@@ are the substituted values.
+// (download_landing_html, install_steps_html) and the former preview page.
+// Tokens of the form @@name@@ are the substituted values.
 // The vectors in testdata pin them against Python's output.
 
 // downloadLandingTemplate is the installer download page.

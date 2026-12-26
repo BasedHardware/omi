@@ -22,6 +22,7 @@ from google.cloud.exceptions import NotFound as BlobNotFound
 
 import database.conversations as conversations_db
 import database.import_jobs as import_jobs_db
+from database.conversation_effect_fence import AccountUnavailable
 from database.document_ids import document_id_from_seed
 from models.conversation import AppResult, Conversation
 from models.conversation_enums import CategoryEnum, ConversationSource, ConversationStatus
@@ -722,6 +723,10 @@ async def _run_limitless_job(
                         conversations_created += 1
                     elif outcome == 'skipped':
                         conversations_skipped += 1
+                except AccountUnavailable:
+                    logger.info('Limitless import job %s stopped: the account is being erased', job_id)
+                    terminal_reached = True  # Nothing resumes this job, so its staged archive goes too.
+                    return {'status': 'cancelled'}
                 except Exception as exc:
                     error_msg = f"Error processing {lifelog_path}: {str(exc)}"
                     logger.info(error_msg)

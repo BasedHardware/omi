@@ -99,6 +99,8 @@ class _Query:
         return self._with(offset=num_to_skip)
 
     def start_after(self, position):
+        if isinstance(position, _Snapshot):
+            return self._with(after=(position.to_dict()['created_at'], position.id))
         return self._with(after=(position['created_at'], position['__name__'].id))
 
     def document(self, doc_id):

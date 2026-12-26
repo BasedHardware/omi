@@ -72,6 +72,7 @@ class Harness:
         monkeypatch.setattr(pc.conversations_db, 'create_audio_files_from_chunks', self.stage('audio', []))
         monkeypatch.setattr(pc.conversation_capture, 'canonical_conversation_fields', lambda *a: {})
         monkeypatch.setattr(pc.action_items_db, 'create_action_items_batch', self.create_tasks)
+        monkeypatch.setattr(pc, 'replaceable', lambda *a: None)
         monkeypatch.setattr(pc, '_deliver_written_action_items', MagicMock())
         monkeypatch.setattr(pc, 'submit_with_context', lambda _executor, run, *a, **k: run(*a, **k))
 

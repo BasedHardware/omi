@@ -163,8 +163,8 @@ class LiveNotesMonitor: ObservableObject {
     }
 
     // Load any existing notes from DB (for crash recovery)
-    Task {
-      await loadExistingNotes(for: sessionId)
+    RecordingOwnerScope.task {
+      await self.loadExistingNotes(for: sessionId)
     }
   }
 
@@ -192,7 +192,7 @@ class LiveNotesMonitor: ObservableObject {
       return
     }
 
-    Task {
+    RecordingOwnerScope.task { [self] in
       do {
         let record = try await noteStorage.createNote(
           sessionId: sessionId,
@@ -218,7 +218,7 @@ class LiveNotesMonitor: ObservableObject {
 
   /// Update an existing note
   func updateNote(id: Int64, text: String) {
-    Task {
+    RecordingOwnerScope.task { [self] in
       do {
         try await noteStorage.updateNote(id: id, text: text)
 
@@ -239,7 +239,7 @@ class LiveNotesMonitor: ObservableObject {
 
   /// Delete a note
   func deleteNote(id: Int64) {
-    Task {
+    RecordingOwnerScope.task { [self] in
       do {
         try await noteStorage.deleteNote(id: id)
 
@@ -286,8 +286,10 @@ class LiveNotesMonitor: ObservableObject {
     guard currentSessionId != nil, !isGenerating else { return }
     if shouldSkipManagedAINotes() { return }
 
+    // A note is requested only for a signed-in session, never while it is ending.
     guard let sessionId = currentSessionId,
-      let generator = noteGenerator
+      let generator = noteGenerator,
+      let authorization = RuntimeOwnerIdentity.captureAuthorizationSnapshot()
     else { return }
 
     isGenerating = true
@@ -301,13 +303,15 @@ class LiveNotesMonitor: ObservableObject {
       \(noteGenerationPrompt)
       """
 
-    Task {
+    RecordingOwnerScope.task { [self] in
       do {
-        let response = try await generator.generateNote(
-          prompt: prompt,
-          systemPrompt:
-            "You are a concise note-taker. Generate a single short note (3-10 words) about the key point in the transcript. Do not use quotes. Be direct and specific."
-        )
+        let response = try await RecordingOwnerScope.$authorization.withValue(authorization) {
+          try await generator.generateNote(
+            prompt: prompt,
+            systemPrompt:
+              "You are a concise note-taker. Generate a single short note (3-10 words) about the key point in the transcript. Do not use quotes. Be direct and specific."
+          )
+        }
 
         // Clean up the response
         let noteText =

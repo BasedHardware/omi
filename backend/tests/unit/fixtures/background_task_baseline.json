@@ -15,6 +15,13 @@
       "why": "SCA-10811 samples a decided 409 for aggregate metrics only. SIGKILL loses at most one sample per worker, the phone keeps its audio, the Redis marker expires and backend_server reaps the worker's temporary links."
     },
     {
+      "path": "utils/batch_pipeline/record_wal_device_shadow.py",
+      "function": "_launch",
+      "kind": "submit_with_context",
+      "count": 1,
+      "why": "SCA-9435 compares a decided 409 with stored audio for aggregate metrics only. SIGKILL loses at most one count per worker, the phone keeps its audio, and the next launch removes leftover links."
+    },
+    {
       "path": "utils/ai_profile_refresh.py",
       "function": "schedule_refresh",
       "kind": "submit_with_context",

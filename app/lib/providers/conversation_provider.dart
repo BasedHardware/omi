@@ -387,13 +387,13 @@ class ConversationProvider extends ChangeNotifier with WidgetsBindingObserver {
     notifyListeners();
   }
 
-  void _projectTypedList(ApiResult<List<ServerConversation>> result) {
-    _listViewState = presentApiResult(
-      result,
-      previous: conversations.isNotEmpty ? conversations : null,
-      isEmpty: (rows) => rows.isEmpty,
-      fallback: recordFallback,
-    );
+  void _projectTypedList(ApiResult<List<ServerConversation>> result, {bool keepEmptyOffline = false}) {
+    final next = presentApiResult(result,
+        previous: conversations.isNotEmpty ? conversations : null,
+        isEmpty: (rows) => rows.isEmpty,
+        fallback: recordFallback);
+    final hadEmpty = _listViewState.data != null && conversations.isEmpty;
+    if (!(keepEmptyOffline && hadEmpty && next.phase == ApiViewPhase.error)) _listViewState = next;
   }
 
   void _loadSettings() {
@@ -877,7 +877,7 @@ class ConversationProvider extends ChangeNotifier with WidgetsBindingObserver {
     }
     // A recent-only read cannot replace a first page in progress.
     if (since != null && _isLoadingConversationList) return;
-    final interruptedFirstPage = _isLoadingConversationList && _conversationPagingKey == null;
+    final interruptedFirstPage = _readingFirstPage;
     if (restoreMergeWatches) _restoreMergeWatches();
     loadMoreFailed = false;
     final generation = _sessionGeneration;
@@ -905,7 +905,7 @@ class ConversationProvider extends ChangeNotifier with WidgetsBindingObserver {
         if (_conversationLoadingRevision == fetchRevision) setLoadingConversations(false);
         return;
       }
-      if (result.typed != null) _projectTypedList(result.typed!);
+      if (result.typed != null) _projectTypedList(result.typed!, keepEmptyOffline: since != null);
       if (!_isSignedIn()) {
         setLoadingConversations(false);
         return;
@@ -1178,6 +1178,7 @@ class ConversationProvider extends ChangeNotifier with WidgetsBindingObserver {
         _conversationServerMode = result.page.homeMode;
         _conversationPagingKey = pagingKey;
         _conversationPagedDeeper = false;
+        _conversationPagingRestarts++;
       }
 
       // The page replaces overlaps and covered rows; older cached pages remain
@@ -1999,7 +2000,7 @@ class ConversationProvider extends ChangeNotifier with WidgetsBindingObserver {
       if (wasLoadedFromServer && _conversationServerLoadedIds.remove(conversationId)) {
         if (_conversationServerOffset > 0) _conversationServerOffset--;
       }
-      final invalidatedRevision = _conversationFetchRevision++;
+      final invalidatedRevision = _dropListRead();
       if (_conversationLoadingRevision == invalidatedRevision) {
         setLoadingConversations(false);
       }
@@ -2669,7 +2670,7 @@ class ConversationProvider extends ChangeNotifier with WidgetsBindingObserver {
       if (!current() || _mergedAwayConversationIds.contains(target.id)) return;
       final cached = await _conversationCacheLoader();
       if (!current()) return;
-      _conversationFetchRevision++;
+      final invalidatedRevision = _dropListRead();
       _searchRequestGeneration++;
       _mergedAwayConversationIds.addAll(removed);
       mergingConversationIds.removeAll({...removed, mergedConversationId});
@@ -2697,8 +2698,7 @@ class ConversationProvider extends ChangeNotifier with WidgetsBindingObserver {
       conversations.sort((a, b) => b.createdAt.compareTo(a.createdAt));
       isFetchingConversations = false;
       _isLoadingConversationSearch = false;
-      _isLoadingConversationList = false;
-      setLoadingConversations(false);
+      setLoadingConversations(_isLoadingConversationList && _conversationLoadingRevision != invalidatedRevision);
       if (hasActiveSearch) {
         _groupSearchConvosByDateWithoutNotify();
       } else {

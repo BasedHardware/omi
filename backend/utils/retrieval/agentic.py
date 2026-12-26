@@ -97,8 +97,10 @@ from utils.llm.chat import _get_agentic_qa_prompt, get_current_datetime_block, g
 from utils.executors import run_blocking, db_executor, start_background_task
 from utils.retrieval.transcript_recall import (
     TRANSCRIPT_RECALL_INSTRUCTIONS,
-    UNVERIFIED_TRANSCRIPT_ANSWER,
     begin_transcript_recall,
+    count_answer_after_miss,
+    live_request,
+    not_found_answer,
     transcript_recall_unverified,
 )
 from utils.llm.shaped_agent import Budget, Mount, Turn, route_for_uid, run_loop
@@ -1234,9 +1236,10 @@ async def _run_openai_agent_stream(
 ) -> Optional[str]:
     """Run the managed agent loop through the OpenAI chat-completions contract."""
     messages = chat_request_messages(messages, configurable)
+    current_turn = len(messages)
     try:
-        chat_model = get_llm('chat_agent', streaming=True)
-        chat_model = chat_model.bind(tools=tool_schemas, tool_choice='auto', max_completion_tokens=8192)
+        base_model = get_llm('chat_agent', streaming=True)
+        chat_model = base_model.bind(tools=tool_schemas, tool_choice='auto', max_completion_tokens=8192)
     except Exception as error:
         await handle_llm_error_async(error, 'openai', feature='chat_agent', model='omi:auto:chat-agent')
         # ``put_data`` alone reaches the live stream but not the persisted answer, so the
@@ -1259,7 +1262,11 @@ async def _run_openai_agent_stream(
             text_before_attempt = len(full_response)
             iteration_text: list[str] = []
             chunks: list[Any] = []
-            hold_unverified_recall = transcript_recall_unverified(configurable)
+            hold_unverified_recall = await transcript_recall_unverified(configurable)
+            request = [
+                {'role': 'system', 'content': system_prompt},
+                *live_request(messages, current_turn, configurable),
+            ]
 
             try:
                 usage_token = None
@@ -1267,7 +1274,7 @@ async def _run_openai_agent_stream(
                 if isinstance(user_id, str) and user_id:
                     usage_token = set_usage_context(user_id, 'chat_agent')
                 try:
-                    async for chunk in chat_model.astream([{'role': 'system', 'content': system_prompt}, *messages]):
+                    async for chunk in chat_model.astream(request):
                         chunks.append(chunk)
                         text = openai_content_text(getattr(chunk, 'content', ''))
                         if not text:
@@ -1330,8 +1337,16 @@ async def _run_openai_agent_stream(
 
         if not tool_calls:
             if hold_unverified_recall:
+                usage_token = set_usage_context(user_id, 'chat_agent') if isinstance(user_id, str) and user_id else None
+                try:
+                    reply = await not_found_answer(base_model, configurable, openai_content_text)
+                finally:
+                    if usage_token is not None:
+                        reset_usage_context(usage_token)
                 prefix = '\n\n' if full_response else ''
-                await put_answer_text(callback, full_response, prefix + UNVERIFIED_TRANSCRIPT_ANSWER)
+                await put_answer_text(callback, full_response, prefix + reply)
+            else:
+                count_answer_after_miss(configurable)
             break
 
         tool_results = await execute_independent_tool_calls(

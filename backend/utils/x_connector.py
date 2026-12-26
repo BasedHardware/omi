@@ -32,6 +32,7 @@ from database import users as users_db
 from database import x_posts as x_posts_db
 from database.account_deletion_marker import account_deletion_blocks_user_work
 from database._client import db
+from database.live_account_writes import set_for_account
 from database.vector_db import upsert_x_post_vectors_batch
 from models.memories import MemoryDB
 from models.memory_contracts import MemoryExtractionError
@@ -200,7 +201,14 @@ async def _refresh(refresh_token: str) -> Dict:
         return resp.json()
 
 
-def _store_tokens(uid: str, token_resp: Dict, handle: Optional[str] = None, x_user_id: Optional[str] = None):
+def _store_tokens(
+    uid: str,
+    token_resp: Dict,
+    handle: Optional[str] = None,
+    x_user_id: Optional[str] = None,
+    *,
+    during_grace: bool = False,
+):
     expires_in = int(token_resp.get('expires_in', 7200))
     data = {
         'connected': True,
@@ -214,15 +222,15 @@ def _store_tokens(uid: str, token_resp: Dict, handle: Optional[str] = None, x_us
         data['handle'] = handle
     if x_user_id:
         data['x_user_id'] = x_user_id
-    users_db.set_integration(uid, INTEGRATION_KEY, data)
+    users_db.set_integration(uid, INTEGRATION_KEY, data, during_grace=during_grace)
     _register_user(uid)
 
 
 def _register_user(uid: str) -> None:
     try:
-        db.collection(_REGISTRY_COLLECTION).document(uid).set(
-            {'uid': uid, 'updated_at': datetime.now(timezone.utc)}, merge=True
-        )
+        fields = {'uid': uid, 'updated_at': datetime.now(timezone.utc)}
+        registry_ref = db.collection(_REGISTRY_COLLECTION).document(uid)
+        set_for_account(uid, registry_ref, fields, client=db, merge=True, during_grace=True)
     except Exception as e:
         logger.warning('x_connector: failed to register user %s for sync (error_type=%s)', uid, type(e).__name__)
 
@@ -264,6 +272,8 @@ async def get_valid_access_token(uid: str) -> Optional[str]:
             token_resp,
             handle=integ.get('handle'),
             x_user_id=integ.get('x_user_id'),
+            # X replaces the refresh token on use, so a cancelled deletion needs the new one kept.
+            during_grace=True,
         )
         emit_auth_refresh_succeeded(telemetry_context)
         return token_resp['access_token']
@@ -454,6 +464,11 @@ def _extract_and_index(
 # ----------------------------------------------------------------------------
 
 
+def _save_sync_state(uid: str, fields: Dict[str, Any]) -> None:
+    """Kept while the owner can still cancel a deletion, so a running sync closes its own bookkeeping."""
+    users_db.set_integration(uid, INTEGRATION_KEY, fields, during_grace=True)
+
+
 async def sync_x_for_user(uid: str, *, background_flex: Optional[PromotionFlexRunRouter] = None) -> Dict:
     """Pull new X posts, store raw, extract memories. Returns a summary dict."""
     if await run_blocking(db_executor, account_deletion_blocks_user_work, uid):
@@ -463,7 +478,7 @@ async def sync_x_for_user(uid: str, *, background_flex: Optional[PromotionFlexRu
     integ = await run_blocking(db_executor, users_db.get_integration, uid, INTEGRATION_KEY) or {}
     # Mark syncing so the desktop can show live progress while this runs in the
     # background (the OAuth callback kicks this off as a background task).
-    await run_blocking(db_executor, users_db.set_integration, uid, INTEGRATION_KEY, {'syncing': True})
+    await run_blocking(db_executor, _save_sync_state, uid, {'syncing': True})
     since_id = await run_blocking(db_executor, x_posts_db.get_newest_tweet_id, uid)
 
     new_posts: List[Dict] = []
@@ -481,9 +496,8 @@ async def sync_x_for_user(uid: str, *, background_flex: Optional[PromotionFlexRu
                 if x_user_id:
                     await run_blocking(
                         db_executor,
-                        users_db.set_integration,
+                        _save_sync_state,
                         uid,
-                        INTEGRATION_KEY,
                         {'x_user_id': x_user_id, 'handle': handle},
                     )
             if x_user_id:
@@ -509,14 +523,14 @@ async def sync_x_for_user(uid: str, *, background_flex: Optional[PromotionFlexRu
     if source is None:
         handle = integ.get('handle')
         if not handle:
-            await run_blocking(db_executor, users_db.set_integration, uid, INTEGRATION_KEY, {'syncing': False})
+            await run_blocking(db_executor, _save_sync_state, uid, {'syncing': False})
             emit_sync_failed(sync_context, 'not_connected')
             return {'success': False, 'error': 'not_connected', 'new_posts': 0, 'memories_created': 0}
         if not social.is_rapid_api_configured():
             # Unset RapidAPI credentials are a permanent condition for this
             # deployment, not a fetch error: skip the fallback instead of
             # burning retries per user on a guaranteed failure.
-            await run_blocking(db_executor, users_db.set_integration, uid, INTEGRATION_KEY, {'syncing': False})
+            await run_blocking(db_executor, _save_sync_state, uid, {'syncing': False})
             logger.info('x_connector: RapidAPI fallback skipped for uid=%s: credentials are not configured', uid)
             emit_sync_failed(sync_context, 'rapidapi_not_configured')
             return {'success': False, 'error': 'rapidapi_not_configured', 'new_posts': 0, 'memories_created': 0}
@@ -534,7 +548,7 @@ async def sync_x_for_user(uid: str, *, background_flex: Optional[PromotionFlexRu
             source = 'rapidapi'
         except Exception as e:
             logger.error('x_connector: RapidAPI fallback failed for uid=%s (error_type=%s)', uid, type(e).__name__)
-            await run_blocking(db_executor, users_db.set_integration, uid, INTEGRATION_KEY, {'syncing': False})
+            await run_blocking(db_executor, _save_sync_state, uid, {'syncing': False})
             emit_sync_failed(
                 IntegrationTelemetryContext(
                     integration_name=X,
@@ -601,9 +615,8 @@ async def sync_x_for_user(uid: str, *, background_flex: Optional[PromotionFlexRu
 
         await run_blocking(
             db_executor,
-            users_db.set_integration,
+            _save_sync_state,
             uid,
-            INTEGRATION_KEY,
             {
                 'last_synced_at': datetime.now(timezone.utc).isoformat(),
                 'last_sync_source': source,
@@ -614,7 +627,7 @@ async def sync_x_for_user(uid: str, *, background_flex: Optional[PromotionFlexRu
         )
     except PromotionFlexDeferred:
         try:
-            await run_blocking(db_executor, users_db.set_integration, uid, INTEGRATION_KEY, {'syncing': False})
+            await run_blocking(db_executor, _save_sync_state, uid, {'syncing': False})
         except Exception as cleanup_error:
             logger.warning(
                 'x_connector: failed to clear syncing after Flex deferral for uid=%s (error_type=%s)',
@@ -625,7 +638,7 @@ async def sync_x_for_user(uid: str, *, background_flex: Optional[PromotionFlexRu
         raise
     except Exception as e:
         try:
-            await run_blocking(db_executor, users_db.set_integration, uid, INTEGRATION_KEY, {'syncing': False})
+            await run_blocking(db_executor, _save_sync_state, uid, {'syncing': False})
         except Exception as cleanup_error:
             logger.warning(
                 'x_connector: failed to clear syncing after sync failure for uid=%s (error_type=%s)',

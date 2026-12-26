@@ -5329,7 +5329,7 @@ class ChatProvider: ObservableObject {
       // An attachment-only caption ("1 file attached") has none to find.
       if !isAttachmentOnlySend {
         let chatText = effectivePrompt
-        Task.detached(priority: .background) {
+        RecordingOwnerScope.detached(ownerID: capturedRuntimeOwnerID, priority: .background) {
           await GoalsAIService.shared.extractProgressFromAllGoals(text: chatText)
         }
       }

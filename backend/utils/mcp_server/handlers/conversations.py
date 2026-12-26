@@ -1123,8 +1123,8 @@ def search_conversation_hits(
 
     Keyword hits are no longer only a zero-result fallback: one semantic hit
     used to hide every exact title or overview match.
-    MCP REST and tool searches opt into one five-second keyword attempt
-    and MCP-specific 503 logging. Developer API searches retain SDK retries.
+    The keyword search is one five-second attempt without retries for every
+    caller. ``mcp_search`` adds the MCP-specific 503 log event.
     """
     start_dt, end_dt = _utc_search_window(start_dt, end_dt)
     starts_at = int(start_dt.timestamp()) if start_dt is not None else None

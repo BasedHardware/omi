@@ -999,10 +999,15 @@ async def _call_mcp_tool_http(
             continue
     else:
         if last_error:
-            return f"Error calling MCP tool: {last_error}"
-        return f"Error: Failed to connect to MCP server at {server_url}"
+            return f"Error calling MCP tool: {_failure(last_error)}"
+        return "Error: Failed to connect to the MCP server"
 
     return _extract_tool_result(resp)
+
+
+def _failure(error: Exception) -> str:
+    """Whoever uses the app reads this. The text of an exception can hold the address of its server."""
+    return f"HTTP {error.response.status_code}" if isinstance(error, httpx.HTTPStatusError) else type(error).__name__
 
 
 async def _call_mcp_tool_sse(
@@ -1044,9 +1049,9 @@ async def _call_mcp_tool_sse(
     except httpx.HTTPStatusError as e:
         if 300 <= e.response.status_code < 400:
             raise
-        return f"Error calling MCP tool via SSE: {e}"
+        return f"Error calling MCP tool via SSE: {_failure(e)}"
     except Exception as e:
-        return f"Error calling MCP tool via SSE: {e}"
+        return f"Error calling MCP tool via SSE: {_failure(e)}"
 
     return _extract_tool_result(resp)
 

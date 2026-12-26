@@ -336,6 +336,12 @@ func (s SessionWriter) recoverTarget(tx *docstore.Tx, user docstore.Ref, row ses
 			err = s.recoverDevice(tx, row, &target)
 			return target, err
 		}
+		// An empty cleanup removed the witness. The saved match still names the recording.
+		if row.DeviceTarget != nil && *row.DeviceTarget != "" {
+			if err := s.checkTombstone(tx, recoveryPath, row.UID, *row.DeviceTarget, row.ID); err != nil {
+				return target, err
+			}
+		}
 	}
 	return s.boundConversation(tx, user, row)
 }

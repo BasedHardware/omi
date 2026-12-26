@@ -503,10 +503,13 @@ def absorb_conversation(
         )
         remember_size_payload(donor_id, dict(donor, transcript_segments=donor_segments))
         from utils.conversations.recorded_time import write_span
+        from utils.conversations.v3 import quiet_server
 
         survivor_update.update(write_span({**survivor, **survivor_update}))
         if 'transcript_segments' in survivor_update:
             rearm_on_revision_change(survivor_raw, survivor_update)
+            if survivor.get(quiet_server.QUIET_FIELD):  # The planner leaves v3 rows to their builder.
+                survivor_update[quiet_server.QUIET_FIELD] = False
         payload = conversations_db.encode_conversation_for_write(
             uid, survivor_update, level, conversation_state=survivor_raw
         )

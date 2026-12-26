@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -13,6 +14,7 @@ import 'package:omi/backend/http/api_result.dart';
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/backend/schema/conversation.dart';
+import 'package:omi/pages/settings/sign_out.dart';
 import 'package:omi/providers/auth_provider.dart';
 import 'package:omi/providers/capture_provider.dart';
 import 'package:omi/services/auth/auth_token_result.dart';
@@ -85,6 +87,11 @@ class _Phone implements LocalWalSync {
   Future<int> purgeAccountWals(String uid) async => 0;
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+class _BrokenPhone extends _Phone {
+  @override
+  Future<int> purgeAccountWals(String uid) async => throw const FileSystemException('locked');
 }
 
 class _Capture extends ChangeNotifier implements CaptureProvider {
@@ -242,6 +249,168 @@ void main() {
 
     expect(await readDeletedAccountUids(), [_owner]);
     expect(await kept(files), allKept(files));
+  });
+
+  group('came back, and signed out before the server answered:', () {
+    /// Restored and used on a version that never took the account off the list, then updated without a connection.
+    Future<Map<String, File>> recordedThenSignedOut() async {
+      await deletedThenSignedInAgain();
+      final files = await record(_owner);
+      final sync = await restart();
+      await settleDeletedAccount(_owner, AccountStanding.unknown, phone: sync);
+      await sync.stop();
+      await clearPreferencesForSignOut();
+      expect(SharedPreferencesUtil().uid, isEmpty);
+      return files;
+    }
+
+    test('the next launch keeps its recordings, signed out and for another account', () async {
+      final files = await recordedThenSignedOut();
+
+      final sync = await restart();
+      expect(await kept(files), allKept(files));
+      await sync.stop();
+      SharedPreferencesUtil().uid = 'owner-b';
+      await restart();
+
+      expect(await kept(files), allKept(files));
+    });
+
+    test('its own recordings are back when it signs in again', () async {
+      final files = await recordedThenSignedOut();
+      await (await restart()).stop();
+      SharedPreferencesUtil().uid = _owner;
+
+      final sync = await restart();
+
+      expect(await kept(files), allKept(files));
+      expect(sync.testWals, hasLength(3));
+    });
+
+    test('the deletion of another account on this phone does not change that', () async {
+      final files = await recordedThenSignedOut();
+      SharedPreferencesUtil().uid = 'owner-b';
+      final owners = withDeletedAccountUid(await readDeletedAccountUids(), 'owner-b');
+      await saveDeletedAccountUids(owners);
+      await clearPreferencesForDeletion();
+      await saveDeletedAccountUids(owners);
+      expect(await readErasableAccountUids(), {'owner-b'});
+
+      await restart();
+
+      expect(await kept(files), allKept(files));
+    });
+
+    test('its recordings go when the server says that the deletion stands', () async {
+      final files = await recordedThenSignedOut();
+      SharedPreferencesUtil().uid = _owner;
+      final sync = await restart();
+
+      await settleDeletedAccount(_owner, AccountStanding.deleting, phone: sync);
+
+      expect((await kept(files)).values, everyElement(isFalse));
+    });
+
+    test('a purge that failed after that answer is finished by the next launch', () async {
+      await recordedThenSignedOut();
+      SharedPreferencesUtil().uid = _owner;
+      await keepReturnedAccount(_owner);
+
+      await settleDeletedAccount(_owner, AccountStanding.deleting, phone: _BrokenPhone());
+      await clearPreferencesForSignOut();
+
+      expect(await readErasableAccountUids(), {_owner});
+    });
+
+    test('and by the next launch too when the app was opened again without an answer before the sign-out', () async {
+      final files = await recordedThenSignedOut();
+      SharedPreferencesUtil().uid = _owner;
+      await settleDeletedAccount(_owner, AccountStanding.deleting, phone: _BrokenPhone());
+
+      await (await restart()).stop();
+      await clearPreferencesForSignOut();
+      await restart();
+
+      expect(await kept(files), noneKept(files));
+    });
+
+    test('a sign-out that stops the purge after that answer does not keep them', () async {
+      final files = await recordedThenSignedOut();
+      SharedPreferencesUtil().uid = _owner;
+      final loading = Completer<void>();
+      final sync = LocalWalSyncImpl(_Listener(),
+          now: () => DateTime.fromMillisecondsSinceEpoch((_start + 600) * 1000),
+          loadWals: () => loading.future.then((_) => WalFileManager.loadWals()));
+      addTearDown(sync.stop);
+      sync.start();
+      final settled = settleDeletedAccount(_owner, AccountStanding.deleting, phone: sync);
+      await pumpEventQueue();
+
+      // The purge waits for the index. Its load reads the list once more, as every other reader does.
+      await readErasableAccountUids();
+      sync.clearUserData(ownerUid: _owner);
+      await clearPreferencesForSignOut();
+      loading.complete();
+      await settled;
+      expect(await kept(files), allKept(files), reason: 'the purge has stopped');
+      await restart();
+
+      expect(await kept(files), noneKept(files));
+    });
+
+    test('after a purge that failed, an account that works again keeps what it records', () async {
+      AuthService.installLocalHarnessTokenGateway(_Session());
+      final provider = _SignIn()..status = 'billing_failed';
+      addTearDown(provider.dispose);
+      await recordedThenSignedOut();
+      SharedPreferencesUtil().uid = _owner;
+      await settleDeletedAccount(_owner, AccountStanding.deleting, phone: _BrokenPhone());
+      expect(await readErasableAccountUids(), {_owner});
+
+      await provider.checkAccountDeletion();
+      final files = await record(_owner);
+      await (await restart()).stop();
+      expect(await kept(files), allKept(files));
+      await clearPreferencesForSignOut();
+      await restart();
+
+      expect(await kept(files), allKept(files));
+      expect(await readDeletedAccountUids(), [_owner]);
+    });
+
+    test('its recordings go when it is deleted on this phone again', () async {
+      await recordedThenSignedOut();
+      SharedPreferencesUtil().uid = _owner;
+      await keepReturnedAccount(_owner);
+
+      await saveDeletedAccountUids([_owner]);
+      expect(await readErasableAccountUids(), {_owner});
+      SharedPreferencesUtil().uid = '';
+
+      expect(await readErasableAccountUids(), {_owner});
+    });
+
+    test('a sign-in without a restart counts too', () async {
+      AuthService.installLocalHarnessTokenGateway(_Session());
+      final provider = _SignIn()..status = 'billing_failed';
+      addTearDown(provider.dispose);
+      await deletedThenSignedInAgain();
+
+      await provider.checkAccountDeletion();
+      await clearPreferencesForSignOut();
+
+      expect(await readErasableAccountUids(), isEmpty);
+    });
+
+    test('an active account leaves nothing behind', () async {
+      await recordedThenSignedOut();
+      SharedPreferencesUtil().uid = _owner;
+
+      await settleDeletedAccount(_owner, AccountStanding.active, phone: _Phone(), journal: PendantJournal());
+
+      expect(await readDeletedAccountUids(), isEmpty);
+      expect(SharedPreferencesUtil().getStringList(returnedAccountUidsKey), isEmpty);
+    });
   });
 
   test('a deletion that still stands is finished', () async {

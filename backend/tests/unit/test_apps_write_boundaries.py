@@ -1,4 +1,3 @@
-from types import SimpleNamespace
 from unittest.mock import Mock
 
 import pytest
@@ -38,15 +37,11 @@ def test_moderation_notifies_the_owner_from_the_write_and_handles_missing_rows(c
     assert notices.call_args.args[0] == 'app-owner'
 
 
-def test_disable_decrements_only_for_a_removed_install(client, monkeypatch):
+def test_disable_does_not_recheck_admission(client, monkeypatch):
     monkeypatch.setattr(apps, 'disable_app', Mock(side_effect=[True, False]))
-    monkeypatch.setattr(apps, 'get_available_app_by_id', lambda *a: {'id': 'synthetic-app'})
-    monkeypatch.setattr(apps, '_safe_app_from_dict', lambda raw: SimpleNamespace(uid='app-owner', private=False))
-    monkeypatch.setattr(apps, 'is_tester', lambda uid: False)
+    lookup = Mock(side_effect=AssertionError('membership removal needs no lookup'))
+    monkeypatch.setattr(apps, 'get_available_app_by_id', lookup)
     monkeypatch.setattr(apps, 'record_product_event', Mock())
-    decrease = Mock()
-    monkeypatch.setattr(apps, 'decrease_app_installs_count', decrease)
-
     for status in (200, 404):
         assert client.post('/v1/apps/disable', params={'app_id': 'synthetic-app'}).status_code == status
-    decrease.assert_called_once_with('synthetic-app')
+    lookup.assert_not_called()

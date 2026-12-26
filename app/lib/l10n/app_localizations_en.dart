@@ -13294,7 +13294,7 @@ class AppLocalizationsEn extends AppLocalizations {
   String get paywallTrialSlideSpeakersTitle => 'Speaker names, detected automatically';
 
   @override
-  String get paywallTrialSlideAskTitle => 'Unlimited questions, across every conversation';
+  String get paywallTrialSlideAskTitle => '1,000 questions a month, across every conversation';
 
   @override
   String get paywallTrialBubbleFollowUp => 'Draft a follow-up email from this meeting.';
@@ -13339,7 +13339,7 @@ class AppLocalizationsEn extends AppLocalizations {
   String get paywallTrialProofLabel => 'What people say';
 
   @override
-  String get paywallTrialFeatureAsk => 'Unlimited Ask Omi';
+  String get paywallTrialFeatureAsk => '1,000 questions to Omi a month';
 
   @override
   String get paywallTrialBilledMonthly => 'Billed monthly';
@@ -17811,6 +17811,21 @@ class AppLocalizationsEn extends AppLocalizations {
   String get playRestoreUnavailableTitle => 'Restore didn’t finish';
 
   @override
+  String get summaryReadingTranscript => 'Reading transcript…';
+
+  @override
+  String get summaryGeneratingTitle => 'Generating title…';
+
+  @override
+  String get summarySafeToLeave => 'Runs in background · safe to leave';
+
+  @override
+  String get summaryStageTranscriptReady => 'Transcript ready';
+
+  @override
+  String get summaryStageTitleAndActionItems => 'Title & action items';
+
+  @override
   String get freePlanPhoneOnlyDesc => 'Your free plan transcribes on your phone. Upgrade to transcribe in the cloud.';
 
   @override
@@ -17896,16 +17911,8 @@ class AppLocalizationsEn extends AppLocalizations {
       'Upgrade for real-time cloud transcripts and speaker labels with no waiting for a charger.';
 
   @override
-  String get leadAgentTitle => 'Lead Agent';
-
-  @override
-  String leadAgentDescription(String name) {
-    return 'Tap your pendant and talk. $name gets what you say and replies in its own chat.';
-  }
-
-  @override
   String leadAgentNeedsSetup(String name) {
-    return '$name hasn\'t set up voice yet. Copy this prompt and paste it to $name. Anything you say before then waits for it.';
+    return '$name hasn\'t set up voice yet. Copy this prompt and paste it to $name so it can answer your pendant button.';
   }
 
   @override
@@ -18207,4 +18214,68 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get doubleTapAskOmi => 'Ask Omi (single tap off)';
+
+  @override
+  String get pendantButtonTitle => 'Pendant Button';
+
+  @override
+  String get pendantButtonOmi => 'Omi (Default)';
+
+  @override
+  String get pendantButtonOmiDetail => 'Answers your pendant button';
+
+  @override
+  String get pendantButtonLiveWebhook => 'Live · Webhook';
+
+  @override
+  String get pendantButtonLiveListening => 'Live · Listening';
+
+  @override
+  String get pendantButtonQueuing => 'Ready · Queuing offline';
+
+  @override
+  String get pendantButtonNeedsSetup => 'Needs voice setup';
+
+  @override
+  String get pendantButtonSetUpAgent => 'Set up an agent for voice…';
+
+  @override
+  String get pendantButtonSetUpHint => 'Tap an agent in this list to connect it or copy its voice setup prompt.';
+
+  @override
+  String get pendantButtonSendTest => 'Send Test';
+
+  @override
+  String get pendantButtonTestDelivered => 'Delivered';
+
+  @override
+  String pendantButtonTestDeliveredIn(int latencyMs) {
+    return 'Delivered in $latencyMs ms';
+  }
+
+  @override
+  String get pendantButtonTestNotConfigured => 'Voice inbox not configured yet';
+
+  @override
+  String get pendantButtonTestNotListening => 'Agent not listening right now';
+
+  @override
+  String get pendantButtonTestWakeUnavailable => 'Wake service unavailable — try again';
+
+  @override
+  String get pendantButtonTestTimeout => 'Timed out waiting for webhook';
+
+  @override
+  String get pendantButtonTestUrlRejected => 'Webhook URL rejected';
+
+  @override
+  String pendantButtonTestStatus(String code) {
+    return 'Webhook returned $code';
+  }
+
+  @override
+  String get pendantButtonTestRateLimited => 'Too many tests. Wait a minute and try again.';
+
+  @override
+  String get pendantButtonTestFailed => 'Couldn\'t send the test. Try again.';
 }

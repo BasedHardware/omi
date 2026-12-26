@@ -1,8 +1,9 @@
 """One failed owner, row or phase of the recovery sweep must not keep the rest from running."""
 
+import asyncio
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, Mock
 
 import httpx
 import pytest
@@ -10,7 +11,7 @@ from fastapi import FastAPI
 
 from database import conversations_v3 as store
 from routers import conversations_v3_tasks as route
-from utils.conversations.v3 import backfill, handoff, memory, metrics, service
+from utils.conversations.v3 import backfill, handoff, memory, metrics, recovery_sweep, service
 
 STALE = datetime.now(timezone.utc) - timedelta(hours=1)
 WAKE_ERROR = RuntimeError('synthetic queue error')
@@ -22,6 +23,10 @@ class Scans:
     def __init__(self):
         self.rows = {'v3_pending': [], 'v3_process_pending': [], 'v3_audio_purge_pending': []}
         self.broken = set()
+        self.stale_pages = 0
+
+    def document(self, path):
+        return SimpleNamespace(path=path)
 
     def add(self, field, uid, cid, **row):
         path = f'users/{uid}/conversations/{cid}'
@@ -35,6 +40,8 @@ class Scans:
 class Scan:
     def __init__(self, scans):
         self.scans, self.field = scans, None
+        self.after = None
+        self.fields = None
 
     def where(self, *, filter):
         self.field = self.field or filter.field_path
@@ -43,12 +50,29 @@ class Scan:
     def order_by(self, *_args):
         return self
 
-    limit = start_after = order_by
+    def limit(self, cap):
+        self.cap = cap
+        return self
+
+    def select(self, fields):
+        self.fields = fields
+        return self
+
+    def start_after(self, cursor):
+        self.after = cursor if isinstance(cursor, list) else [cursor.to_dict()['v3_pending_since'], cursor.reference]
+        return self
 
     def stream(self):
         if self.field in self.scans.broken:
             raise RuntimeError('synthetic scan error')
-        return self.scans.rows[self.field]
+        rows = self.scans.rows[self.field]
+        if self.field == 'v3_pending':
+            self.scans.stale_pages += 1
+            assert self.fields == ['v3_pending_since']
+            if self.after:
+                since, ref = self.after
+                rows = [r for r in rows if (r.to_dict()['v3_pending_since'], r.reference.path) > (since, ref.path)]
+        return rows[: self.cap]
 
 
 @pytest.fixture
@@ -61,6 +85,12 @@ def sweep(monkeypatch):
         scans=scans, attempts=[], woken=[], purged=[], fails=set(), redrive=AsyncMock(return_value=None)
     )
     state.backfills = AsyncMock(return_value=0)
+    state.cache = {}
+    redis = Mock(
+        get=state.cache.get, delete=state.cache.pop, set=lambda key, value, ex: state.cache.update({key: value})
+    )
+    monkeypatch.setattr(recovery_sweep, '_sweep_redis', lambda: redis)
+    monkeypatch.setattr(recovery_sweep, 'redis_key', lambda key: key)
 
     def enqueue(uid, **_):
         state.attempts.append(uid)
@@ -176,3 +206,138 @@ async def test_a_failed_scan_does_not_stop_later_phases(sweep, field):
     assert (await post_sweep()).status_code == 500
     assert sweep.purged == [('third', 'released')]
     sweep.redrive.assert_awaited_once()
+
+
+def test_total_sweep_budget_leaves_response_time_under_scheduler_deadline():
+    seconds = (
+        recovery_sweep.CLIENT_SECONDS + sum(recovery_sweep.PHASE_SECONDS.values()) + recovery_sweep.BACKFILL_SECONDS
+    )
+    assert seconds <= 555
+    assert recovery_sweep.STALE_WORK_SECONDS < recovery_sweep.PHASE_SECONDS['stale_owners']
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('stall', ['scan', 'wake'])
+async def test_stalled_stale_call_reports_failure_after_every_later_phase(sweep, monkeypatch, stall):
+    sweep.scans.add('v3_pending', 'slow', 'r')
+    sweep.scans.add('v3_process_pending', 'summary', 'c')
+    sweep.scans.add('v3_audio_purge_pending', 'purge', 'r')
+    retire = Mock()
+    monkeypatch.setattr(service, 'multipart_transcript_reclamation_enabled', lambda: True)
+    monkeypatch.setattr(service.transcript_part_retirement, 'sweep_due_parts', retire)
+    monkeypatch.setitem(recovery_sweep.PHASE_SECONDS, 'stale_owners', 0)
+    inline = service.run_blocking
+    stalled = []
+
+    async def blocking(pool, fn, *args, **kwargs):
+        if stall == 'wake' and fn is service.enqueue and args == ('slow',):
+            stalled.append(stall)
+            await asyncio.Event().wait()
+        pages = sweep.scans.stale_pages
+        result = await inline(pool, fn, *args, **kwargs)
+        if stall == 'scan' and sweep.scans.stale_pages > pages:
+            stalled.append(stall)
+            await asyncio.Event().wait()
+        return result
+
+    monkeypatch.setattr(service, 'run_blocking', blocking)
+    failed = steps('stale_owners', 'failed')
+    finished = steps('stale_owners', 'finished')
+    response = await asyncio.wait_for(post_sweep(), timeout=2)
+
+    assert response.status_code == 500 and stalled == [stall]
+    assert steps('stale_owners', 'failed') == failed + 1
+    assert steps('stale_owners', 'finished') == finished
+    assert sweep.woken == ['summary']
+    assert sweep.purged == [('purge', 'r')]
+    retire.assert_called_once()
+    sweep.redrive.assert_awaited_once()
+    sweep.backfills.assert_awaited_once()
+    assert sweep.scans.rows['v3_pending'][0].to_dict()['v3_pending']
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('failed', [False, True])
+async def test_defer_between_wakes_resumes_tied_timestamps_and_wraps(sweep, monkeypatch, failed):
+    for uid in ('a', 'b'):
+        sweep.scans.add('v3_pending', uid, 'r')
+    if failed:
+        sweep.fails.add('a')
+    sweep.scans.add('v3_process_pending', 'later', 'c')
+    monkeypatch.setattr(recovery_sweep, 'STALE_WORK_SECONDS', 0)
+    deferred = steps('stale_owners', 'deferred')
+    response = await post_sweep()
+    assert response.status_code == (500 if failed else 200)
+    assert sweep.attempts == ['a', 'later']
+    assert steps('stale_owners', 'deferred') == deferred + 1
+    assert sweep.cache
+
+    sweep.fails.clear()
+    assert (await post_sweep()).status_code == 200
+    assert sweep.attempts[-2:] == ['b', 'later']
+    assert not sweep.cache
+    assert (await post_sweep()).status_code == 200
+    assert sweep.attempts[-2:] == ['a', 'later']
+
+
+@pytest.mark.asyncio
+async def test_stale_pages_wake_once_and_hold_only_quarantined_rows(sweep, monkeypatch):
+    held = Mock(side_effect=lambda uid: {'held'} if uid == 'a' else set())
+    monkeypatch.setattr(service, 'size_quarantine_filters', lambda: True)
+    monkeypatch.setattr(store, 'size_quarantined', held)
+    sweep.scans.add('v3_pending', 'a', 'held')
+    for i in range(999):
+        sweep.scans.add('v3_pending', 'b', f'{i:04}')
+    sweep.scans.add('v3_pending', 'a', 'r', v3_pending_since=STALE + timedelta(seconds=1))
+    sweep.scans.add('v3_pending', 'b', 'r', v3_pending_since=STALE + timedelta(seconds=1))
+    assert (await post_sweep()).json()['enqueued'] == 2
+    assert sweep.scans.stale_pages == 2
+    assert sweep.attempts == ['b', 'a']
+    assert held.call_count == 2
+
+
+@pytest.mark.asyncio
+async def test_stalled_planned_backfill_cannot_run_out_the_scheduler_deadline(sweep, monkeypatch):
+    monkeypatch.setattr(recovery_sweep, 'BACKFILL_SECONDS', 0)
+    sweep.backfills.side_effect = asyncio.Event().wait
+    failed = steps('backfill', 'failed')
+    assert (await asyncio.wait_for(post_sweep(), timeout=2)).status_code == 500
+    assert steps('backfill', 'failed') == failed + 1
+
+
+@pytest.mark.asyncio
+async def test_slow_last_wake_of_page_defers_before_starting_another_scan(sweep, monkeypatch):
+    for i in range(1001):
+        sweep.scans.add('v3_pending', f'u{i:04}', 'r')
+    clock = SimpleNamespace(seconds=0)
+    monkeypatch.setattr(service, 'time', SimpleNamespace(monotonic=lambda: clock.seconds))
+    enqueue = service.enqueue
+
+    def slow_wake(uid, **kwargs):
+        enqueue(uid, **kwargs)
+        if uid == 'u0999':
+            clock.seconds += recovery_sweep.STALE_WORK_SECONDS
+
+    monkeypatch.setattr(service, 'enqueue', slow_wake)
+    assert (await post_sweep()).json()['enqueued'] == 1000
+    assert sweep.scans.stale_pages == 1
+    assert (await post_sweep()).json()['enqueued'] == 1
+    assert sweep.woken[-1] == 'u1000'
+    assert sweep.scans.stale_pages == 2
+
+
+@pytest.mark.asyncio
+async def test_losing_cursor_repeats_work_without_dropping_markers(sweep, monkeypatch):
+    for uid in ('a', 'b'):
+        sweep.scans.add('v3_pending', uid, 'r')
+    monkeypatch.setattr(recovery_sweep, 'STALE_WORK_SECONDS', 0)
+    redis = recovery_sweep._sweep_redis()
+    redis.set = Mock(side_effect=OSError('unavailable'))
+    failed = steps('stale_owners', 'failed')
+    assert (await post_sweep()).status_code == 500
+    assert steps('stale_owners', 'failed') == failed + 1
+    sweep.redrive.assert_awaited_once()
+    redis.get = Mock(side_effect=OSError('unavailable'))
+    monkeypatch.setattr(recovery_sweep, 'STALE_WORK_SECONDS', 210)
+    assert (await post_sweep()).status_code == 200
+    assert sweep.woken == ['a', 'a', 'b']

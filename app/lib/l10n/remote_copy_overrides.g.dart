@@ -2127,7 +2127,6 @@ const remoteCopyCatalog = RemoteCopyCatalog(
     'leadAgentStatusQueuing',
     'leadAgentStatusVoiceReady',
     'leadAgentStatusWebhook',
-    'leadAgentTitle',
     'learnMore',
     'learnMoreAtOmiTraining',
     'learnMoreLink',
@@ -2951,6 +2950,24 @@ const remoteCopyCatalog = RemoteCopyCatalog(
     'pdfConversationExport',
     'pdfFormat',
     'pdfTranscriptExport',
+    'pendantButtonLiveListening',
+    'pendantButtonLiveWebhook',
+    'pendantButtonNeedsSetup',
+    'pendantButtonOmi',
+    'pendantButtonOmiDetail',
+    'pendantButtonQueuing',
+    'pendantButtonSendTest',
+    'pendantButtonSetUpAgent',
+    'pendantButtonSetUpHint',
+    'pendantButtonTestDelivered',
+    'pendantButtonTestFailed',
+    'pendantButtonTestNotConfigured',
+    'pendantButtonTestNotListening',
+    'pendantButtonTestRateLimited',
+    'pendantButtonTestTimeout',
+    'pendantButtonTestUrlRejected',
+    'pendantButtonTestWakeUnavailable',
+    'pendantButtonTitle',
     'pendantFullSyncBlocked',
     'pendantIsListeningTitle',
     'pendantNotConnected',
@@ -3921,6 +3938,7 @@ const remoteCopyCatalog = RemoteCopyCatalog(
     'summaryFailedTitle',
     'summaryFromTheTranscript',
     'summaryGenerated',
+    'summaryGeneratingTitle',
     'summaryLimitBody',
     'summaryLimitTitle',
     'summaryNoTemplatesYet',
@@ -3932,7 +3950,11 @@ const remoteCopyCatalog = RemoteCopyCatalog(
     'summaryProviderQuota',
     'summaryProviderRateLimit',
     'summaryReadFullTranscript',
+    'summaryReadingTranscript',
+    'summarySafeToLeave',
     'summarySheetTitle',
+    'summaryStageTitleAndActionItems',
+    'summaryStageTranscriptReady',
     'summarySuggestedTemplates',
     'summaryTemplate',
     'summaryTemplateFailedBody',
@@ -4929,7 +4951,6 @@ const remoteCopyCatalog = RemoteCopyCatalog(
     'largeTimeGapDetected': ['gap'],
     'largeTimeGapsDetected': ['gaps'],
     'lastNEvents': ['count'],
-    'leadAgentDescription': ['name'],
     'leadAgentNeedsSetup': ['name'],
     'leadAgentSentDelivered': ['name'],
     'leadAgentSentQueued': ['name'],
@@ -5037,6 +5058,8 @@ const remoteCopyCatalog = RemoteCopyCatalog(
     'paywallTrialSavePercent': ['percent'],
     'paywallTrialStarted': ['days'],
     'pdfTitleLabel': ['title'],
+    'pendantButtonTestDeliveredIn': ['latencyMs'],
+    'pendantButtonTestStatus': ['code'],
     'pendantMinutesStored': ['minutes'],
     'peopleDeletePartial': ['deleted', 'total'],
     'personPinnedToast': ['name'],
@@ -14128,10 +14151,6 @@ mixin RemoteCopyOverrides on AppLocalizations {
       RemoteCopy.active?.text('leadAgentCopySetupPrompt', localeName) ?? super.leadAgentCopySetupPrompt;
 
   @override
-  String leadAgentDescription(String name) =>
-      RemoteCopy.active?.format('leadAgentDescription', localeName, [name]) ?? super.leadAgentDescription(name);
-
-  @override
   String leadAgentNeedsSetup(String name) =>
       RemoteCopy.active?.format('leadAgentNeedsSetup', localeName, [name]) ?? super.leadAgentNeedsSetup(name);
 
@@ -14162,9 +14181,6 @@ mixin RemoteCopyOverrides on AppLocalizations {
   @override
   String get leadAgentStatusWebhook =>
       RemoteCopy.active?.text('leadAgentStatusWebhook', localeName) ?? super.leadAgentStatusWebhook;
-
-  @override
-  String get leadAgentTitle => RemoteCopy.active?.text('leadAgentTitle', localeName) ?? super.leadAgentTitle;
 
   @override
   String get learnMore => RemoteCopy.active?.text('learnMore', localeName) ?? super.learnMore;
@@ -17596,6 +17612,86 @@ mixin RemoteCopyOverrides on AppLocalizations {
   @override
   String get pdfTranscriptExport =>
       RemoteCopy.active?.text('pdfTranscriptExport', localeName) ?? super.pdfTranscriptExport;
+
+  @override
+  String get pendantButtonLiveListening =>
+      RemoteCopy.active?.text('pendantButtonLiveListening', localeName) ?? super.pendantButtonLiveListening;
+
+  @override
+  String get pendantButtonLiveWebhook =>
+      RemoteCopy.active?.text('pendantButtonLiveWebhook', localeName) ?? super.pendantButtonLiveWebhook;
+
+  @override
+  String get pendantButtonNeedsSetup =>
+      RemoteCopy.active?.text('pendantButtonNeedsSetup', localeName) ?? super.pendantButtonNeedsSetup;
+
+  @override
+  String get pendantButtonOmi => RemoteCopy.active?.text('pendantButtonOmi', localeName) ?? super.pendantButtonOmi;
+
+  @override
+  String get pendantButtonOmiDetail =>
+      RemoteCopy.active?.text('pendantButtonOmiDetail', localeName) ?? super.pendantButtonOmiDetail;
+
+  @override
+  String get pendantButtonQueuing =>
+      RemoteCopy.active?.text('pendantButtonQueuing', localeName) ?? super.pendantButtonQueuing;
+
+  @override
+  String get pendantButtonSendTest =>
+      RemoteCopy.active?.text('pendantButtonSendTest', localeName) ?? super.pendantButtonSendTest;
+
+  @override
+  String get pendantButtonSetUpAgent =>
+      RemoteCopy.active?.text('pendantButtonSetUpAgent', localeName) ?? super.pendantButtonSetUpAgent;
+
+  @override
+  String get pendantButtonSetUpHint =>
+      RemoteCopy.active?.text('pendantButtonSetUpHint', localeName) ?? super.pendantButtonSetUpHint;
+
+  @override
+  String get pendantButtonTestDelivered =>
+      RemoteCopy.active?.text('pendantButtonTestDelivered', localeName) ?? super.pendantButtonTestDelivered;
+
+  @override
+  String pendantButtonTestDeliveredIn(int latencyMs) =>
+      RemoteCopy.active?.format('pendantButtonTestDeliveredIn', localeName, [latencyMs]) ??
+      super.pendantButtonTestDeliveredIn(latencyMs);
+
+  @override
+  String get pendantButtonTestFailed =>
+      RemoteCopy.active?.text('pendantButtonTestFailed', localeName) ?? super.pendantButtonTestFailed;
+
+  @override
+  String get pendantButtonTestNotConfigured =>
+      RemoteCopy.active?.text('pendantButtonTestNotConfigured', localeName) ?? super.pendantButtonTestNotConfigured;
+
+  @override
+  String get pendantButtonTestNotListening =>
+      RemoteCopy.active?.text('pendantButtonTestNotListening', localeName) ?? super.pendantButtonTestNotListening;
+
+  @override
+  String get pendantButtonTestRateLimited =>
+      RemoteCopy.active?.text('pendantButtonTestRateLimited', localeName) ?? super.pendantButtonTestRateLimited;
+
+  @override
+  String pendantButtonTestStatus(String code) =>
+      RemoteCopy.active?.format('pendantButtonTestStatus', localeName, [code]) ?? super.pendantButtonTestStatus(code);
+
+  @override
+  String get pendantButtonTestTimeout =>
+      RemoteCopy.active?.text('pendantButtonTestTimeout', localeName) ?? super.pendantButtonTestTimeout;
+
+  @override
+  String get pendantButtonTestUrlRejected =>
+      RemoteCopy.active?.text('pendantButtonTestUrlRejected', localeName) ?? super.pendantButtonTestUrlRejected;
+
+  @override
+  String get pendantButtonTestWakeUnavailable =>
+      RemoteCopy.active?.text('pendantButtonTestWakeUnavailable', localeName) ?? super.pendantButtonTestWakeUnavailable;
+
+  @override
+  String get pendantButtonTitle =>
+      RemoteCopy.active?.text('pendantButtonTitle', localeName) ?? super.pendantButtonTitle;
 
   @override
   String get pendantFullSyncBlocked =>
@@ -21593,6 +21689,10 @@ mixin RemoteCopyOverrides on AppLocalizations {
       RemoteCopy.active?.format('summaryGeneratedForDate', localeName, [date]) ?? super.summaryGeneratedForDate(date);
 
   @override
+  String get summaryGeneratingTitle =>
+      RemoteCopy.active?.text('summaryGeneratingTitle', localeName) ?? super.summaryGeneratingTitle;
+
+  @override
   String get summaryLimitBody => RemoteCopy.active?.text('summaryLimitBody', localeName) ?? super.summaryLimitBody;
 
   @override
@@ -21633,7 +21733,23 @@ mixin RemoteCopyOverrides on AppLocalizations {
       RemoteCopy.active?.text('summaryReadFullTranscript', localeName) ?? super.summaryReadFullTranscript;
 
   @override
+  String get summaryReadingTranscript =>
+      RemoteCopy.active?.text('summaryReadingTranscript', localeName) ?? super.summaryReadingTranscript;
+
+  @override
+  String get summarySafeToLeave =>
+      RemoteCopy.active?.text('summarySafeToLeave', localeName) ?? super.summarySafeToLeave;
+
+  @override
   String get summarySheetTitle => RemoteCopy.active?.text('summarySheetTitle', localeName) ?? super.summarySheetTitle;
+
+  @override
+  String get summaryStageTitleAndActionItems =>
+      RemoteCopy.active?.text('summaryStageTitleAndActionItems', localeName) ?? super.summaryStageTitleAndActionItems;
+
+  @override
+  String get summaryStageTranscriptReady =>
+      RemoteCopy.active?.text('summaryStageTranscriptReady', localeName) ?? super.summaryStageTranscriptReady;
 
   @override
   String get summarySuggestedTemplates =>

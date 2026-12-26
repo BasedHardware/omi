@@ -1624,9 +1624,9 @@ async def test_backfill_go_replay_after_lost_ack_uses_committed_content(vad_inta
         store.prepare_go = lambda uid, keys: ('test-bucket', 1025)
         kwargs.update(admission_store=store, backfill=go_backfill.Backfill(content, generation=generation))
     else:
-        kwargs.update(backfill=go_backfill.Backfill(content, '2026-10', 'trial'))
+        kwargs.update(backfill=go_backfill.Backfill(content, '2026-10', 'trial', accepted_at=1791000000.5))
     durable = {'content_id': content, 'found': False}
-    sends = []
+    sends, headers = [], []
 
     def call(method, path, uid, *args, **kwargs):
         if method == 'GET':
@@ -1634,6 +1634,7 @@ async def test_backfill_go_replay_after_lost_ack_uses_committed_content(vad_inta
             return durable.copy()
         body = json.loads(args[0])
         sends.append(body)
+        headers.append(json.loads(kwargs['capture'] or b'{}'))
         durable.update(found=True, job_id='bp_go_' + body['chunk_keys'][0], segments=1)
         raise TimeoutError('synthetic lost reply')
 
@@ -1646,8 +1647,11 @@ async def test_backfill_go_replay_after_lost_ack_uses_committed_content(vad_inta
     assert meta['fresh'] is False and meta['engine_epoch'] == 5
     if generation is None:
         assert meta['hold_period'] == '2026-10' and meta['hold_release'] == 'trial' and meta['hold_content'] == content
+        assert headers[0]['hold_accepted_at'] == '2026-10-03T04:00:00.500000+00:00'
+        assert 'hold_accepted_at' not in meta  # A workerd that does not know a body field refuses the upload.
     else:
         assert meta['journal_generation'] == generation and sent['journal_claim'] == store.claim_token
+        assert 'hold_accepted_at' not in headers[0]
     kwargs.update(routing_pin=EnginePin('go', 5), decode=lambda _: pytest.fail('re-decoded committed work'))
     replay = await intake.accept_upload(**kwargs)
     assert replay.status_code == 202 and json.loads(replay.body)['job_id'] == durable['job_id']
@@ -1745,3 +1749,67 @@ def test_native_rollback_adopts_only_exact_unbilled_submission(cohort, monkeypat
         assert outcome['outcome'] == 'busy'
         assert store.rows.get(key, {}) == before
         assert store.rows['jobs', segment]['state'] == 'record_pending'
+
+
+@pytest.mark.asyncio
+async def test_fully_overlapping_upload_never_publishes_a_chunk_anchor(vad_intake, monkeypatch):
+    from database import archive_links
+    from tests.unit.test_batch_wal_overlap import NOW, RATE, samples
+    from tests.unit.test_sync_archive_links import snapshot, bucket
+    from tests.unit.fixtures.strict_firestore_transaction import StrictFirestoreSnapshot
+    from utils.batch_pipeline import archive_followup, wal_overlap
+    from utils.sync.capture import chunk_identity
+
+    store, artifacts, *_ = vad_intake
+    monkeypatch.setattr(intake.time, 'time', lambda: NOW)
+    args = {**upload_arguments(), 'client_device_id': 'device'}
+    uid = args['uid']
+    unit = audio_unit(NOW, samples(RATE, 1))
+    anchor = chunk_identity(uid, args['source'], 'device', False, NOW)
+    prior = replace(item('prior', owner=uid, capture=NOW, duration=1), conversation_id=anchor, privacy_generation=0)
+    plan = wal_overlap.IntakeOverlap(store, artifacts, uid, 'device', args['source'], False, 0, 'prior', NOW)
+    assert plan.trim(unit, 0) == [unit]
+    plan.note(prior)
+    admit(
+        store,
+        [prior],
+        ProjectionBinding(uid, 'bp_prior', 'prior', ('prior',)),
+        NOW,
+        namespace=NAMESPACE,
+        wal_overlap_commit=plan.commit,
+    )
+    monkeypatch.setattr(artifacts, 'fetch_audio', lambda _: unit.wav)
+    monkeypatch.setattr(intake, 'decode_for_intake', lambda *a, **kw: (v for v in [unit]))
+    client = StrictFirestore()
+    client.write_option = Mock(return_value=None)
+    monkeypatch.setattr(StrictFirestoreSnapshot, 'update_time', 1, raising=False)
+    ref = archive_links.pending(client, uid, args['content_id'])
+    b, blob = bucket()
+    blob.name = f'raw-mobile-batch/{uid}/synthetic'
+    blob.metadata = {}
+    client.rows[ref.path] = {'owner': uid, 'state': 'waiting', 'paths': [blob.name], 'since': 1}
+    run = store.run
+
+    def bridge(body):
+        def invoke(tx):
+            tx.client = client
+            tx.transaction = client.transaction()
+            return body(tx)
+
+        return run(invoke)
+
+    monkeypatch.setattr(store, 'run', bridge)
+    response = await intake.accept_upload(**args)
+    assert response.status_code == 200
+    assert client.rows[ref.path]['covered'] and not client.rows[ref.path]['ids']
+    archive_followup.deliver(client, b, snapshot(ref))
+    assert blob.metadata == {archive_links.UNCERTAIN: archive_links.INCOMPLETE}
+    assert any(r.get('state') == 'covered' for r in client.rows.values())
+
+
+def test_admission_records_live_overlap_without_upload_context(cohort):
+    store = MemoryStore()
+    works, binding = proposal()
+    assert submit(store, [replace(works[0], live_receipt_overlap_samples=(0, 10))], binding)['outcome'] == 'batch'
+    assert store.rows['intakes', binding.job_id]['archive_cut']
+    assert store.rows['content', f'{binding.owner_id}/{binding.content_id}']['archive_cut']

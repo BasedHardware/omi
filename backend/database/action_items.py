@@ -1232,32 +1232,6 @@ def unlock_all_action_items(uid: str, *, limit: Optional[int] = None) -> int:
 # ============================================================================
 
 
-def get_daily_score(uid: str, date: Optional[str] = None, tz: tzinfo = timezone.utc) -> Dict[str, Any]:
-    """Compute productivity score for a single day from action_items."""
-    if date:
-        day = datetime.strptime(date, '%Y-%m-%d').replace(tzinfo=tz)
-    else:
-        day = datetime.now(tz).replace(hour=0, minute=0, second=0, microsecond=0)
-
-    day_end = day + timedelta(days=1)
-    col = db.collection('users').document(uid).collection(action_items_collection)
-
-    # Count tasks due today
-    due_query = col.where(filter=FieldFilter('due_at', '>=', day)).where(filter=FieldFilter('due_at', '<', day_end))
-    total = 0
-    completed = 0
-    for doc in due_query.stream():
-        data: Dict[str, Any] = typed_doc(doc)
-        if data.get('deleted'):
-            continue
-        total += 1
-        if data.get('completed'):
-            completed += 1
-
-    score = round((completed / total * 100) if total > 0 else 0)
-    return {'date': day.strftime('%Y-%m-%d'), 'score': score, 'completed_tasks': completed, 'total_tasks': total}
-
-
 def get_scores(
     uid: str, date: Optional[str] = None, *, firestore_client: Any = None, tz: tzinfo = timezone.utc
 ) -> Dict[str, Any]:
@@ -2241,7 +2215,7 @@ class FirestoreActionItems:
                 {'result_digest': digest, 'entity': 'action_items', 'entity_id': str(result), 'result': result},
             )
 
-    def stage_write(self, operation: str, action_item_id: str, payload: dict[str, Any]) -> None:
+    def stage_write(self, operation: str, action_item_id: str, payload: dict[str, Any] | None = None) -> None:
         """Stage an already-read, validated task in an externally owned transaction.
 
         Candidates/refresh/workstream coordinators own all reads before writes;
@@ -2249,7 +2223,7 @@ class FirestoreActionItems:
         """
         if self.transaction is None:
             raise ValueError('stage_write requires an externally owned transaction')
-        if operation not in ('create', 'set', 'update'):
+        if operation not in ('create', 'set', 'update', 'delete'):
             raise ValueError('invalid task write operation')
         ref = (
             self.client.collection('users')
@@ -2257,8 +2231,15 @@ class FirestoreActionItems:
             .collection(action_items_collection)
             .document(action_item_id)
         )
+        if operation == 'delete':
+            self._transaction_write(self.transaction, operation, ref)
+            self._post_commit(lambda: _purge_proactivity_source(self.space_id, action_item_id))
+            return
         self._transaction_write(
-            self.transaction, operation, ref, _prepare_action_item_for_write(payload, partial=operation == 'update')
+            self.transaction,
+            operation,
+            ref,
+            _prepare_action_item_for_write(payload or {}, partial=operation == 'update'),
         )
 
     def read_snapshot(self, action_item_id: str):

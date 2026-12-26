@@ -20,6 +20,7 @@ type sessionConfig struct {
 	modulateKey, sonioxKey            string
 	byok, nativeRecord                bool
 	disableAmbientIdleOnly            bool
+	disableRepeatCheck                bool
 	routeMetrics                      bool
 	secondTranscriber                 bool
 	keepStagedAudio                   bool
@@ -91,6 +92,19 @@ func (s *sessionConfig) readAll(lookup lookupEnv) error {
 	return s.read(lookup)
 }
 
+func (s *sessionConfig) readSwitches(lookup lookupEnv) error {
+	repeatCheck, _ := lookup("GO_BATCH_REPEAT_CHECK_ENABLED")
+	if repeatCheck != "" && repeatCheck != "on" && repeatCheck != "off" {
+		return errors.New("invalid GO_BATCH_REPEAT_CHECK_ENABLED; want on or off")
+	}
+	s.disableRepeatCheck = repeatCheck == "off"
+	idleOnly, _ := lookup("BATCH_PIPELINE_AMBIENT_IDLE_ONLY_ENABLED")
+	s.disableAmbientIdleOnly = strings.EqualFold(strings.TrimSpace(idleOnly), "false")
+	metrics, _ := lookup("GO_BATCH_ROUTE_METRICS_ENABLED")
+	s.routeMetrics = metrics == "true"
+	return nil
+}
+
 func (s *sessionConfig) read(lookup lookupEnv) error {
 	var err error
 	s.nativeRecord, err = parseNativeRecord(lookup(nativeRecordEnv))
@@ -98,10 +112,9 @@ func (s *sessionConfig) read(lookup lookupEnv) error {
 		return err
 	}
 	s.parts = readParts(lookup)
-	idleOnly, _ := lookup("BATCH_PIPELINE_AMBIENT_IDLE_ONLY_ENABLED")
-	s.disableAmbientIdleOnly = strings.EqualFold(strings.TrimSpace(idleOnly), "false")
-	metrics, _ := lookup("GO_BATCH_ROUTE_METRICS_ENABLED")
-	s.routeMetrics = metrics == "true"
+	if err = s.readSwitches(lookup); err != nil {
+		return err
+	}
 	s.edgeKey, _ = lookup("GO_BATCH_SESSION_EDGE_KEY")
 	if s.edgeKey == "" {
 		return nil

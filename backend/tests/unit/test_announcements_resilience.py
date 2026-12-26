@@ -292,10 +292,6 @@ def test_custom_firestore_client_injection(fake_client):
     assert fetched is not None
     assert fetched.id == "ann_injected"
 
-    all_ann = announcements_db.get_all_announcements(firestore_client=fake_client)
-    assert len(all_ann) == 1
-    assert all_ann[0].id == "ann_injected"
-
 
 def test_announcement_create_preserves_an_existing_announcement(fake_client, monkeypatch):
     app = FastAPI()
