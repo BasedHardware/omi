@@ -5,12 +5,15 @@ bytes run without a network call. The fake TCP layer resolves names the way a re
 one does: a caller that hands it a hostname triggers a second lookup.
 """
 
+import asyncio
 import ipaddress
 import socket
+import threading
 
 import httpcore
 import pytest
 
+from utils.http_client import get_page_reader_client
 from utils.retrieval.tools import web_tools
 
 PUBLIC_IP = '8.8.8.8'
@@ -165,3 +168,23 @@ async def test_redirects_stop_at_the_limit(network):
 
     assert await _read('https://page.example/') == 'Error: Too many redirects'
     assert len(network.connected) == web_tools._MAX_REDIRECTS + 1
+
+
+async def test_page_reads_share_one_bounded_client_and_look_names_up_off_the_database_pool(network, monkeypatch):
+    network.replies = {PUBLIC_IP: PAGE}
+    network.dns = {f'p{i}.example': [[PUBLIC_IP]] for i in range(24)}
+    threads = []
+    lookup = network.getaddrinfo
+
+    def recorded(*args, **kwargs):
+        threads.append(threading.current_thread().name)
+        return lookup(*args, **kwargs)
+
+    monkeypatch.setattr(socket, 'getaddrinfo', recorded)
+
+    results = await asyncio.gather(*(_read(f'https://p{i}.example/') for i in range(24)))
+
+    assert all('Ordinary page' in result for result in results)
+    assert threads and all(name.startswith('page-dns') for name in threads)
+    pool = get_page_reader_client()._transport._pool
+    assert (pool._max_connections, pool._max_keepalive_connections) == (16, 0)

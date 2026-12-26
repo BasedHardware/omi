@@ -12,7 +12,8 @@ from urllib.parse import urlparse, urljoin
 import httpx
 from langchain_core.tools import tool  # type: ignore[reportUnknownVariableType]  # langchain @tool decorator partially typed
 
-from utils.http_client import UnsafeWebhookURLError, pinned_stream
+from utils.executors import page_dns_executor, run_blocking
+from utils.http_client import UnsafeWebhookURLError, get_page_reader_client, pinned_stream, safe_request_targets
 from utils.log_sanitizer import sanitize
 from utils.model_text import UNTRUSTED_LEGEND, truncation_note, untrusted_block
 
@@ -193,54 +194,51 @@ async def _fetch_page(url: str, headers: Dict[str, str]) -> Tuple[int, str, str]
     Returns (status_code, content_type, body_text).
     Raises ValueError on SSRF/redirect violations.
     """
-    # No keep-alive: pinned connections present another hostname, so a pooled
-    # connection must never be reused for the (possibly different) redirect host.
-    async with httpx.AsyncClient(
-        timeout=httpx.Timeout(15.0, connect=5.0), limits=httpx.Limits(max_keepalive_connections=0), trust_env=False
-    ) as client:
-        for _ in range(_MAX_REDIRECTS + 1):
-            if not url.startswith(('http://', 'https://')):
-                raise ValueError('Redirect target must use http:// or https://')
+    client = get_page_reader_client()
+    for _ in range(_MAX_REDIRECTS + 1):
+        if not url.startswith(('http://', 'https://')):
+            raise ValueError('Redirect target must use http:// or https://')
 
-            if not urlparse(url).hostname:
-                raise ValueError('Invalid URL: no hostname')
+        if not urlparse(url).hostname:
+            raise ValueError('Invalid URL: no hostname')
 
-            redirect_url = None
-            status = 0
-            content_type = ''
-            body_text = ''
+        redirect_url = None
+        status = 0
+        content_type = ''
+        body_text = ''
 
-            try:
-                # httpx.URL puts an accented hostname in the ASCII form the Host header needs.
-                async with pinned_stream(client, str(httpx.URL(url)), headers) as response:
-                    status = response.status_code
-                    content_type = response.headers.get('content-type', '')
+        try:
+            page = str(httpx.URL(url))  # Puts an accented hostname in the ASCII form the Host header needs.
+            targets = await run_blocking(page_dns_executor, safe_request_targets, page)
+            async with pinned_stream(client, page, headers, targets) as response:
+                status = response.status_code
+                content_type = response.headers.get('content-type', '')
 
-                    if status in (301, 302, 303, 307, 308):
-                        location = response.headers.get('location', '')
-                        redirect_url = urljoin(url, location)
-                    else:
-                        cl_header = response.headers.get('content-length')
-                        if cl_header and int(cl_header) > _MAX_BODY_BYTES:
-                            return status, content_type, ''
+                if status in (301, 302, 303, 307, 308):
+                    location = response.headers.get('location', '')
+                    redirect_url = urljoin(url, location)
+                else:
+                    cl_header = response.headers.get('content-length')
+                    if cl_header and int(cl_header) > _MAX_BODY_BYTES:
+                        return status, content_type, ''
 
-                        chunks: List[bytes] = []
-                        total = 0
-                        async for chunk in response.aiter_bytes(chunk_size=8192):
-                            total += len(chunk)
-                            chunks.append(chunk)
-                            if total >= _MAX_BODY_BYTES:
-                                break
+                    chunks: List[bytes] = []
+                    total = 0
+                    async for chunk in response.aiter_bytes(chunk_size=8192):
+                        total += len(chunk)
+                        chunks.append(chunk)
+                        if total >= _MAX_BODY_BYTES:
+                            break
 
-                        body_text = b''.join(chunks).decode('utf-8', errors='replace')
-            except (UnsafeWebhookURLError, UnicodeError) as e:  # UnicodeError: a name DNS cannot encode
-                raise ValueError('URL resolves to a private or reserved address') from e
+                    body_text = b''.join(chunks).decode('utf-8', errors='replace')
+        except (UnsafeWebhookURLError, UnicodeError) as e:  # UnicodeError: a name DNS cannot encode
+            raise ValueError('URL resolves to a private or reserved address') from e
 
-            if redirect_url is not None:
-                url = redirect_url
-                continue
+        if redirect_url is not None:
+            url = redirect_url
+            continue
 
-            return status, content_type, body_text
+        return status, content_type, body_text
 
     raise ValueError('Too many redirects')
 

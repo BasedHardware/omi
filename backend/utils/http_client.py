@@ -209,11 +209,14 @@ async def pinned_request(
 
 
 @contextlib.asynccontextmanager
-async def pinned_stream(client: httpx.AsyncClient, url: str, headers: dict[str, str]):
+async def pinned_stream(
+    client: httpx.AsyncClient, url: str, headers: dict[str, str], targets: list[tuple[str, dict]] | None = None
+):
     """Open a GET stream to a user-supplied URL through the public-address guard,
-    trying each checked address in order (see `pinned_request`)."""
+    trying each checked address in order (see `pinned_request`). `targets` are the
+    checked addresses when the caller looked them up itself."""
     last_error: Exception | None = None
-    for pinned_url, pin in await safe_request_targets_async(url):
+    for pinned_url, pin in targets or await safe_request_targets_async(url):
         cm = client.stream(
             'GET',
             pinned_url,
@@ -607,6 +610,19 @@ def get_pinned_delivery_client() -> httpx.AsyncClient:
         lambda: httpx.AsyncClient(
             timeout=httpx.Timeout(30.0, connect=2.0),
             limits=_connection_limits(max_connections=64, max_keepalive_connections=0),
+            trust_env=False,
+        ),
+    )
+
+
+def get_page_reader_client() -> httpx.AsyncClient:
+    """Return the client for pages a person asks the chat to read, always through
+    `pinned_stream`. No keep-alive, for the reason in `get_pinned_delivery_client`."""
+    return _get_client(
+        'page_reader',
+        lambda: httpx.AsyncClient(
+            timeout=httpx.Timeout(15.0, connect=5.0),
+            limits=_connection_limits(max_connections=16, max_keepalive_connections=0),
             trust_env=False,
         ),
     )
