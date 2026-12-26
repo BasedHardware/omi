@@ -20,7 +20,6 @@ import httpx
 import jwt
 from typing import Annotated, Any, List, Literal, Mapping, Optional
 from urllib.parse import urlparse
-from firebase_admin.exceptions import FirebaseError
 from redis.exceptions import RedisError
 from pydantic import BaseModel as PydanticBaseModel, ConfigDict, Field, TypeAdapter, ValidationError
 from ulid import ULID
@@ -727,6 +726,13 @@ def _project_payment_links(items: list[dict], http_request: Optional[Request], u
     return items
 
 
+def _keep_server_address(app: dict, integration: dict) -> None:
+    """A list read without its author's sign-in has an empty address. Saving that copy must not stop deliveries."""
+    stored = (app.get('external_integration') or {}).get('webhook_url')
+    if stored and integration.get('triggers_on') and integration.get('webhook_url') == '':
+        integration['webhook_url'] = stored
+
+
 def _public_list_viewer_uid(http_request: Optional[Request]) -> Optional[str]:
     """Who asks for a list that needs no sign-in, so that authors get their own apps complete.
 
@@ -737,7 +743,7 @@ def _public_list_viewer_uid(http_request: Optional[Request]) -> Optional[str]:
         return None
     try:
         return auth.verify_token(authorization.removeprefix('Bearer '), request=http_request)
-    except (FirebaseError, ValueError):
+    except Exception:  # A crafted token can also break the parser itself.
         return None
 
 
@@ -1458,6 +1464,7 @@ def update_app(
         strip_launch_credentials(app_id, data['external_integration'])
         backfill_app_home_url_from_auth_steps(data['external_integration'])
         _set_instructions_url_flag(data['external_integration'])
+        _keep_server_address(app, data['external_integration'])
 
     for field in ('name', 'category', 'author', 'description', 'image', 'capabilities'):
         if field in data and data[field] is None:

@@ -197,6 +197,27 @@ def test_owner_app_edit_preserves_the_mcp_connection(marketplace, app_doc, monke
     assert app_doc['external_integration']['mcp_oauth_tokens'] == _CREDENTIALS
 
 
+@pytest.mark.parametrize(
+    ('sent', 'saved'),
+    [
+        ({'triggers_on': 'memory_creation', 'webhook_url': ''}, 'https://hooks.example.test/in'),
+        ({'triggers_on': 'memory_creation', 'webhook_url': 'https://new.example.test'}, 'https://new.example.test'),
+        ({'webhook_url': ''}, ''),  # Without a trigger nothing is delivered, so the author may clear it.
+    ],
+)
+def test_an_edit_from_a_list_without_the_address_keeps_it(marketplace, app_doc, monkeypatch, sent, saved):
+    client, _, _ = marketplace
+    stored = {'triggers_on': 'memory_creation', 'webhook_url': 'https://hooks.example.test/in'}
+    app_doc['external_integration'] = stored
+    monkeypatch.setattr(apps_router, 'update_app_in_db', app_doc.update)
+    monkeypatch.setattr(apps_router, 'upsert_app_payment_link', lambda *args, **kwargs: None)
+    monkeypatch.setattr(apps_router, 'invalidate_approved_apps_cache', lambda: None)
+    monkeypatch.setattr(apps_router, 'delete_app_cache_by_id', lambda app_id: None)
+    response = client.patch('/v1/apps/app-1', data={'app_data': json.dumps({'external_integration': sent})})
+    assert response.status_code == 200
+    assert app_doc['external_integration']['webhook_url'] == saved
+
+
 def test_owner_price_change_updates_payment_fields_and_preserves_integration(marketplace, app_doc, monkeypatch):
     client, _, _ = marketplace
     app_doc.update(price=5, payment_product_id='prod_calendar', payment_price_id='price_old')
@@ -903,7 +924,7 @@ def test_other_prompts_are_kept(app_doc, fields):
     assert apps_utils.redact_app_credentials(app)['persona_prompt'] == app['persona_prompt']
 
 
-_WEBHOOK, _LAST_ERROR = 'https://hooks.example.test/in?key=fixture', 'HTTP 500 from the fixture server'
+_WEBHOOK, _LAST_ERROR = 'https://hooks.example.test/in', 'HTTP 500 from the fixture server'
 _PUBLIC_LISTS = [url for url in _LISTS if url.startswith(('/v2/apps', '/v1/approved')) and 'search' not in url]
 
 
@@ -922,8 +943,11 @@ def connected_app(app_routes, app_doc, monkeypatch):
     app_doc.update(disabled_reason='webhook_failures', disabled_error=_LAST_ERROR)
 
     def verify_token(token, request=None):
+        assert request is not None  # The audit log of an admin key names its caller.
         if not token:
             raise ValueError('no token')
+        if token == 'crafted':
+            raise TypeError('unhashable type')
         if token == 'no-keys':
             raise CertificateFetchError('no keys', None)
         if token not in ('owner', 'other'):
@@ -1004,7 +1028,7 @@ def test_another_person_reads_exactly_these_fields(connected_app, app_doc, url):
     assert set(ExternalIntegration.model_fields) == _ANYONE_READS_OF_INTEGRATION | _HIDDEN_IN_INTEGRATION
 
 
-@pytest.mark.parametrize('token', ['', 'expired', 'no-keys'])
+@pytest.mark.parametrize('token', ['', 'expired', 'no-keys', 'crafted'])
 @pytest.mark.parametrize('url', _PUBLIC_LISTS)
 def test_a_public_list_answers_whatever_token_comes_with_it(connected_app, url, token):
     app = connected_app(url, 'owner', token)
