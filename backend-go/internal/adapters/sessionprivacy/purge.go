@@ -361,7 +361,7 @@ const savePurgeReceiptSQL = `WITH part AS (
  (s.conversation_id IS NOT NULL AND c.backfill_revision IS DISTINCT FROM 0 AND s.flushed >= COALESCE(c.backfill_revision,s.revision)))) AS projected
  FROM session_chunks c LEFT JOIN sessions s USING(uid,session_id)
  WHERE c.uid=$1 AND c.chunk_key=$2)
- UPDATE session_external_receipts r SET cancelled=true,
+ UPDATE session_external_receipts r SET cancelled=r.cancelled OR NOT (` + onlyCovers + `),
  purged_count=COALESCE(purged_count,0)+1,
  purged_unprojected=COALESCE(purged_unprojected,false) OR NOT part.projected,
  purged_journal_seconds=COALESCE(purged_journal_seconds,0)+CASE WHEN part.projected AND r.handle=ANY(part.upload_ids)
