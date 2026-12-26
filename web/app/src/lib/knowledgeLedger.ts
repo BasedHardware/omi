@@ -192,6 +192,7 @@ export function normalizeKnowledgeLedgerMemory(value: unknown): Memory | null {
     'is_read',
     'is_dismissed',
     'deleted',
+    'owner_only',
   ]) {
     copyBoolean(normalized, raw, key);
   }
