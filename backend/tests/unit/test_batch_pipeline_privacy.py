@@ -178,7 +178,6 @@ def test_only_an_account_wipe_sweeps_the_go_staging_prefix(monkeypatch, reason):
     client = MagicMock()
     client.bucket.return_value.list_blobs.side_effect = list_blobs
     monkeypatch.setattr('utils.other.local_storage.create_storage_client', lambda: client)
-    monkeypatch.setattr('database.pendant_journal_erasure.erase_owner', lambda *a, **k: None)
     monkeypatch.setattr(purge, 'purge_record_wal_owner', lambda *a: None)
     monkeypatch.setattr(purge.queries, 'owner_documents', lambda *a, **k: [])
     monkeypatch.setattr(purge.queries, 'artifacts_by_owner_id', lambda *a, **k: [])

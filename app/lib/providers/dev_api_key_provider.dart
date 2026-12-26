@@ -56,10 +56,11 @@ class DevApiKeyProvider with ChangeNotifier {
     return newKey;
   }
 
-  Future<void> deleteKey(String keyId) async {
+  /// Returns false when the server did not revoke the key: it is back in the list and still works.
+  Future<bool> deleteKey(String keyId) async {
     // Optimistically remove the key from the UI
     final keyIndex = _keys.indexWhere((key) => key.id == keyId);
-    if (keyIndex == -1) return;
+    if (keyIndex == -1) return true;
 
     final keyToRemove = _keys[keyIndex];
     _keys.removeAt(keyIndex);
@@ -68,10 +69,12 @@ class DevApiKeyProvider with ChangeNotifier {
     try {
       await DevApi.deleteDevApiKey(keyId);
     } catch (e) {
-      // If deletion fails, add the key back and show an error
+      // If deletion fails, add the key back; the caller says so
       _keys.insert(keyIndex, keyToRemove);
-      _error = e.toString();
+      Logger.warning('API key was not revoked: $e');
       notifyListeners();
+      return false;
     }
+    return true;
   }
 }

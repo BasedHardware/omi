@@ -19,6 +19,7 @@ from utils.observability.queue_flow import record_queue_rows
 from typing import Any, Callable, Iterable, Iterator
 from uuid import uuid4
 
+from google.api_core.exceptions import InvalidArgument
 from google.cloud import firestore
 
 from config.policy.kill_switches import kill_switch
@@ -86,9 +87,9 @@ def _ref(client: Any, job: str) -> Any:
     return client.collection(jobs.COLLECTION).document(job)
 
 
-def _arm(row: dict[str, Any]) -> tuple[Any, Any]:
+def _arm(row: dict[str, Any]) -> dict[str, Any]:
     # armed_at also detects re-arms by older producers that know no revision field.
-    return row.get('armed_at'), row.get('arm_revision')
+    return {'armed_at': row.get('armed_at'), 'arm_revision': row.get('arm_revision')}
 
 
 def _same_arm(row: dict[str, Any], member: dict[str, Any]) -> bool:
@@ -115,7 +116,7 @@ def _read_members(
     return rows
 
 
-def handback(client: Any, leader: str, epoch: str, token: str) -> bool:
+def handback(client: Any, leader: str, epoch: str, token: str, *, oversized: bool = False) -> bool:
     """Fence the shared run and release only its still-delegated members.
 
     Journals and legacy progress were never moved, so nothing needs copying.
@@ -140,6 +141,10 @@ def handback(client: Any, leader: str, epoch: str, token: str) -> bool:
                 changes['owner_scan'] = None
             if owned:
                 changes.update(run_token=None, lease_generation=None)
+                if oversized and _same_arm(current, member) and not current.get('progress'):
+                    # Both current and rollback workers exclude nonempty legacy cursors
+                    # from enrollment. Restart discovery with each member's own journal.
+                    changes.update(progress={'ns': 0}, progress_arm=_arm(current))
                 # Switching off invalidates the scan proof but must not admit
                 # an early delivery through the legacy worker during cooldown.
                 cooling = current.get('last_outcome') == 'throttled' and current.get('lease_generation') is None
@@ -151,15 +156,19 @@ def handback(client: Any, leader: str, epoch: str, token: str) -> bool:
     changed = _in_transaction(client, body)
     if changed:
         _audit_group('terminal', 'handed_back', epoch, changed)
-        record_fallback(
-            component='other',
-            from_mode='coalesced_owner_scan',
-            to_mode='per_conversation_purge',
-            reason='other',
-            outcome='degraded',
-            log=logger,
-        )
+        _record_individual_fallback()
     return bool(changed)
+
+
+def _record_individual_fallback() -> None:
+    record_fallback(
+        component='other',
+        from_mode='coalesced_owner_scan',
+        to_mode='per_conversation_purge',
+        reason='other',
+        outcome='degraded',
+        log=logger,
+    )
 
 
 def _claim(client: Any, job: str, generation: int) -> tuple[str, dict[str, Any] | None]:
@@ -259,7 +268,14 @@ def _claim(client: Any, job: str, generation: int) -> tuple[str, dict[str, Any] 
             transaction.update(_ref(client, key), changes)
         return 'run', scan
 
-    status, scan = _in_transaction(client, body)
+    try:
+        status, scan = _in_transaction(client, body)
+    except InvalidArgument as error:
+        if not jobs.transaction_too_big(error):
+            raise
+        # A rejected seal delegated nothing. Claim the dispatched job alone.
+        _record_individual_fallback()
+        return 'legacy', None
     if status == 'run' and scan is not None:
         _audit_group('sealed', 'sealed', epoch, len(scan['members']))
     return status, scan
@@ -308,7 +324,13 @@ def _resume(client: Any, leader: str, generation: int, observed: dict[str, Any])
             transaction.update(_ref(client, key), changes)
         return 'run', scan
 
-    status, scan = _in_transaction(client, body)
+    try:
+        status, scan = _in_transaction(client, body)
+    except InvalidArgument as error:
+        if not jobs.transaction_too_big(error):
+            raise
+        changed = handback(client, leader, observed['epoch'], observed['token'], oversized=True)
+        return ('checkpointed' if changed else 'superseded'), None
     if status == 'handback':
         handback(client, leader, observed['epoch'], observed['token'])
         return 'legacy', None
@@ -550,6 +572,9 @@ def run_job(
         except PurgeCheckpointed:
             return hand_off('checkpointed')
         except BaseException as error:
+            if jobs.transaction_too_big(error):
+                changed = handback(client, job, scan['epoch'], scan['token'], oversized=True)
+                return 'checkpointed' if changed else 'superseded'
             outcome = (
                 'busy' if isinstance(error, Exception) and jobs.lost_gate_to_peer(error, scan['uid']) else 'failed'
             )

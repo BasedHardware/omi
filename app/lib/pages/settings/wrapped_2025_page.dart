@@ -45,6 +45,7 @@ class _Wrapped2025PageState extends State<Wrapped2025Page> {
   String? _error;
   Map<String, dynamic>? _progress;
   bool _isLoading = true;
+  bool _loadFailed = false;
   Timer? _pollTimer;
   final PageController _pageController = PageController();
   int _currentPage = 0;
@@ -105,9 +106,13 @@ class _Wrapped2025PageState extends State<Wrapped2025Page> {
   }
 
   Future<void> _loadWrappedStatus() async {
-    setState(() => _isLoading = true);
+    setState(() {
+      _isLoading = true;
+      _loadFailed = false;
+    });
 
-    final response = await getWrapped2025();
+    final response = await getWrapped2025().catchError((Object _) => null);
+    if (!mounted) return;
 
     if (response != null) {
       setState(() {
@@ -124,7 +129,7 @@ class _Wrapped2025PageState extends State<Wrapped2025Page> {
     } else {
       setState(() {
         _isLoading = false;
-        _status = WrappedStatus.notGenerated;
+        _loadFailed = true;
       });
     }
   }
@@ -608,6 +613,13 @@ class _Wrapped2025PageState extends State<Wrapped2025Page> {
   }
 
   Widget _buildContent() {
+    // Not knowing whether a Wrapped exists is no reason to offer making one.
+    if (_loadFailed) {
+      return ColoredBox(
+        color: OmiColors.surface0,
+        child: Center(child: OmiErrorState(message: context.l10n.couldNotLoadPage, onRetry: _loadWrappedStatus)),
+      );
+    }
     switch (_status) {
       case WrappedStatus.notGenerated:
         return _buildGenerateScreen();
