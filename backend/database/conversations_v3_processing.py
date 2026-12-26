@@ -280,7 +280,9 @@ def store_summary(
             tx.update(ref, {policy.LIVE_SUMMARY_FIELD: live_cache})
             return False
         if snapshot.update_time != revision:
-            decoded = store.decode_row(uid, snapshot) if summary_input is not None else None
+            if summary_input is None:
+                raise Conflict('summary_source_changed')
+            decoded = store.decode_row(uid, snapshot)
             if decoded is None or not _same_summary_input(summary_input, decoded):
                 raise Conflict('summary_source_changed')
         end_repair = conversations.end_record_repair(uid, current)
