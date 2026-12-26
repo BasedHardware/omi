@@ -169,7 +169,6 @@ spec:
             {{- with .Values.intake.saveSessionAudio }}
             {{- if not (has . (list "on" "off" "pull")) }}{{ fail "intake.saveSessionAudio must be on, off, pull or empty" }}{{ end }}
             {{- if and (eq . "pull") (not $.Values.intake.audioSaverSecret) }}{{ fail "pull requires intake.audioSaverSecret" }}{{ end }}
-            {{- if and (eq . "pull") (not (and $.Values.intake.audioSaverPauseLoad $.Values.intake.audioSaverResumeLoad)) }}{{ fail "pull requires intake.audioSaverPauseLoad and intake.audioSaverResumeLoad" }}{{ end }}
             - {name: GO_BATCH_SAVE_SESSION_AUDIO, value: {{ . | quote }}}
             {{- end }}
             {{- with .Values.intake.audioSaverPauseLoad }}

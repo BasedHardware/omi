@@ -184,7 +184,8 @@ expect about six minutes without claims after every install. A peak of about a m
   above the lower limit, or a peak every few minutes, keeps it paused for good: it then needs new limits or `off`. Waiting
   sessions need their staged audio, which the bucket deletes after 7 to 21 days. One paused replica is enough. In `off` and
   `on` the metric is 0 and the rule is quiet. A restart starts the pause anew, so a `workerd` that restarts more than once
-  an hour stays below the limit. With no `workerd` at all there is no metric: then `omi-go-batch-route-age-missing` fires.
+  an hour stays below the limit. So do many short pauses, one after the other: compare the claims of a day with the days
+  before. With no `workerd` at all there is no metric: then `omi-go-batch-route-age-missing` fires.
 - **Its state is in Grafana, and nobody gets a message.** Like every Go Batch rule it belongs to the Telegram channel
   "Omi - Services Alerting" and is muted there at all times (`omi-tier-silent`). While `pull` is set, look at the
   Go-batch group on https://monitor.omi.me/alerting/list. A merge does not create a rule. Someone has to run

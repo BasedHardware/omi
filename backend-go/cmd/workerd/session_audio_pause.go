@@ -22,6 +22,7 @@ const (
 // and a claim adds work to a database that may already be unable to answer.
 type audioPause struct {
 	limit, resume float64
+	every         time.Duration        // Between two readings.
 	load          *prometheus.GaugeVec // No series without a reading: an old value would pass for the load of today.
 	since         *prometheus.GaugeVec
 
@@ -33,7 +34,7 @@ type audioPause struct {
 }
 
 func newAudioPause(registry *prometheus.Registry, cfg sessionConfig) *audioPause {
-	p := &audioPause{limit: cfg.pauseLoad, resume: cfg.resumeLoad, load: prometheus.NewGaugeVec(prometheus.GaugeOpts{
+	p := &audioPause{limit: cfg.pauseLoad, resume: cfg.resumeLoad, every: time.Minute, load: prometheus.NewGaugeVec(prometheus.GaugeOpts{
 		Name: "omi_go_batch_database_running_statements",
 		Help: "Statements running at the same time on the database server, averaged over the last minute, waits included. Every replica measures all of them: use max. Absent without a reading.",
 	}, nil), since: prometheus.NewGaugeVec(prometheus.GaugeOpts{

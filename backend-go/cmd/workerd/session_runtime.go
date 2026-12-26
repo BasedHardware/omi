@@ -369,7 +369,7 @@ func (s *sessionRuntime) run(ctx context.Context, logger *slog.Logger) {
 		group.Go(func() { s.tick(ctx, logger, "session_audio", time.Minute, s.saveAudio) })
 	}
 	if s.pause != nil {
-		group.Go(func() { s.tick(ctx, logger, "database_load", time.Minute, s.watchLoad) })
+		group.Go(func() { s.tick(ctx, logger, "database_load", s.pause.every, s.watchLoad) })
 	}
 	if s.nativeRecord {
 		group.Go(func() { s.tick(ctx, logger, "promote", time.Second, s.promote) })

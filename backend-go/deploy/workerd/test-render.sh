@@ -135,9 +135,6 @@ fi
 if render "${intake[@]}" --set-string intake.saveSessionAudio=pull,intake.audioSaverSecret= >/dev/null 2>&1; then
   echo 'pull accepted without saver key binding' >&2; exit 1
 fi
-if render "${intake[@]}" --set-string intake.saveSessionAudio=pull,intake.audioSaverSecret=saver,intake.audioSaverPauseLoad=3.4 >/dev/null 2>&1; then
-  echo 'pull accepted without both load limits' >&2; exit 1
-fi
 [[ "$intake_render" != *GO_BATCH_AUDIO_SAVER_*_LOAD* ]] || { echo 'prod pinned load limits before the saver runs' >&2; exit 1; }
 pull=$(render "${intake[@]}" --set-string intake.saveSessionAudio=pull,intake.audioSaverSecret=saver,intake.audioSaverPauseLoad=3.4,intake.audioSaverResumeLoad=3.1)
 [[ "$pull" == *'{name: GO_BATCH_AUDIO_SAVER_PAUSE_LOAD, value: "3.4"}'* && "$pull" == *'{name: GO_BATCH_AUDIO_SAVER_RESUME_LOAD, value: "3.1"}'* ]] ||

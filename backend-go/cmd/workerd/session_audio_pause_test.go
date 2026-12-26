@@ -1,8 +1,10 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"net/http"
 	"strconv"
 	"strings"
@@ -220,4 +222,40 @@ func TestWatchLoad(t *testing.T) {
 	if err := runtime.watchLoad(t.Context()); err == nil || !runtime.pause.read.IsZero() {
 		t.Fatalf("a failed reading counts: %v at %v", err, runtime.pause.read)
 	}
+}
+
+// The worker itself starts the readings and goes on with them, while claims are asked for from another goroutine.
+func TestTheWorkerReadsTheLoadAgainAndAgain(t *testing.T) {
+	f := newSessionAudioFixture(t)
+	pause := newAudioPause(prometheus.NewRegistry(), pauseLimits)
+	if pause.every != time.Minute {
+		t.Fatalf("a reading every %v, want one a minute", pause.every)
+	}
+	pause.every = time.Millisecond
+	runtime := &sessionRuntime{store: f.s, pause: pause}
+	ctx, stop := context.WithCancel(t.Context())
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		runtime.run(ctx, slog.New(slog.DiscardHandler))
+	}()
+	last := func() time.Time {
+		pause.mu.Lock()
+		defer pause.mu.Unlock()
+		return pause.read
+	}
+	var first time.Time
+	for deadline := time.Now().Add(20 * time.Second); ; time.Sleep(time.Millisecond) {
+		pause.claims(time.Now())
+		if read := last(); first.IsZero() {
+			first = read
+		} else if read.After(first) {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("no second reading, the first was at %v", first)
+		}
+	}
+	stop()
+	<-done
 }

@@ -40935,7 +40935,7 @@
       "user_impact": "New recordings have no player until claims go on. Waiting sessions need their staged copy, which the bucket deletes after 7 to 21 days.",
       "scope": "Only while GO_BATCH_SAVE_SESSION_AUDIO is pull. The metric is 0 in off and on. One paused replica is enough. A restart of a replica starts its pause anew.",
       "verification": "max by (pod, reason) (omi_go_batch_session_audio_claims_paused_since_seconds) > 0 names the replica and the reason: busy or unread. Compare max(omi_go_batch_database_running_statements) with both limits. Without any workerd this rule is quiet and omi-go-batch-route-age-missing fires.",
-      "safe_next_action": "busy: compare the load with the processor use of the instance, then install higher limits or set intake.saveSessionAudio=off. unread: look for database_load warnings in the workerd log. Never set on.",
+      "safe_next_action": "busy: compare the load with the processor use of the instance. During the trial set higher limits or GO_BATCH_SAVE_SESSION_AUDIO=off with kubectl set env, as in the trial steps of batch-runtime-ramp.md: a Helm install is refused then. unread: look for database_load warnings in the workerd log. Never set on.",
       "dashboard_url": "https://monitor.omi.me/d/omi-core-features"
     },
     "labels": {
