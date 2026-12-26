@@ -202,3 +202,78 @@ def test_real_subscription_writer_cannot_restore_old_proof(page, monkeypatch, ev
     assert page.store.prepare_accounting(page.binding, CLOCK)['billing_delta'] == (
         0 if event in ('same', 'toggle') else 60
     )
+
+
+@pytest.mark.parametrize('gap', ['missed', 'listing', '20 errors', '20 hours offline', 'wake race', 'retirement'])
+async def test_lapse_during_inventory_gap(batch, source, monkeypatch, gap):
+    w = batch
+    await stage(w, monkeypatch)
+    await w.pass_(READY)
+    bill(w, source, READY + 1, 8, 8, NOW)
+    assert (await w.pass_(READY + 2))['partial_run']['complete']
+    owner = w.rows['users', 'synthetic']
+    owner['subscription']['plan'] = 'basic'
+    owner['paid_term_since'] = None
+    if gap in ('listing', '20 errors'):
+        with monkeypatch.context() as patch:
+            failure = Mock(side_effect=TimeoutError('synthetic'))
+            patch.setattr(rp, 'list_audio_chunks', failure)
+            hours = 1 if gap == 'listing' else 20
+            for hour in range(1, hours + 1):
+                await w.pass_(READY + 2 + hour * HOUR)
+            assert failure.call_count == hours
+    elif gap == 'wake race':
+        original = rp.list_audio_chunks
+
+        def wake(*args, **kwargs):
+            wake_partial(w.store, 'synthetic', 'record', READY + HOUR + 3)
+            return original(*args, **kwargs)
+
+        with monkeypatch.context() as patch:
+            patch.setattr(rp, 'list_audio_chunks', wake)
+            await w.pass_(READY + HOUR + 2)
+    elif gap == 'retirement':
+        for hour in range(1, 25):
+            job = await w.pass_(READY + 2 + hour * HOUR)
+        assert job['state'] == 'partial_retired'
+    else:
+        await w.pass_(READY + 2 + (2 if gap == 'missed' else 20) * HOUR)
+    owner['subscription']['plan'] = 'plus'
+    owner['paid_term_since'] = datetime.fromtimestamp(READY + 25 * HOUR, timezone.utc)
+    w.bad = []
+    w.add(104, 2 * 16000)
+    w.chunks[-1]['raw_created_at'] = NOW
+    wake_partial(w.store, 'synthetic', 'record', LATE)
+    for _ in range(3):
+        await w.pass_(LATE)
+    assert admitted(w) == [(100, 110), (104, 106)]
+    bill(w, source, LATE + 1, 2, 2, NOW)
+
+
+@pytest.mark.parametrize(
+    'change',
+    [
+        {'plan': 'unlimited_v2'},
+        {'status': 'inactive'},
+        {'current_period_start': 1000},
+        {'current_period_end': 2000},
+        {'stripe_subscription_id': 'sub_changed'},
+        {'provider': 'play'},
+        {'prepaid': True},
+    ],
+)
+def test_unconfirmed_entitlement_change_ends_proof(page, change):
+    from database import users
+
+    incoming = {**page.owner['subscription'], **change}
+    assert users._paid_term_patch(page.owner, incoming, None) == {'paid_term_since': None}
+
+
+@pytest.mark.parametrize(
+    'change,status', [({'plan': 'basic'}, 'active'), ({'status': 'inactive'}, 'active'), ({}, 'trialing'), ({}, None)]
+)
+def test_unconfirmed_or_ineligible_write_cannot_begin_proof(page, change, status):
+    from database import users
+
+    incoming = {**page.owner['subscription'], **change}
+    assert users._paid_term_patch({}, incoming, status) == {'paid_term_since': None}

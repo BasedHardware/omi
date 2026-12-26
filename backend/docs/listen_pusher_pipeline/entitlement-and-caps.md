@@ -289,7 +289,15 @@ retained uncertainty, kill switches, three new group indexes, deployment order,
 15-second SIGKILL residual window and measured cost increase. Enforcement flags
 remain off; this source change does not activate the cap cohort.
 
-Late pages of a partial recording are free only with proof that their sound and the owner's minutes were there in time: see [late part allowance](changes/2026-12-25-late-part-allowance.md).
+## Late pages of partial recordings
+
+For a partial recording, the planner keeps the latest storage creation time per page in `page_received_at`.
+Admission copies that time to `record_partial_wait.received_at`. Only the first complete settlement more
+than 72 hours later can waive usage. All siblings must be present and have no allowance hold history.
+The ledger transaction rechecks the intake, active paid Stripe term (`users.paid_term_since`) and,
+for a finite plan, the verified monthly total and its `rebuilt_at`. Both clocks must cover the whole wait
+in the same UTC month. Missing evidence keeps the ordinary charge. See the
+[change note](changes/2026-12-25-late-part-allowance.md).
 
 ## Paid-plan release of parked Go chunks
 

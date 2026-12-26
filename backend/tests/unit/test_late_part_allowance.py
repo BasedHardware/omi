@@ -8,6 +8,8 @@ from unittest.mock import Mock
 
 import pytest
 
+from config.monthly_usage import usage_month_epoch
+from config.plan_catalog import allocation_limit
 from database import llm_usage
 from database import record_custody_append as custody
 from database.batch_pipeline_projection import ProjectionStore
@@ -18,8 +20,6 @@ from utils.batch_pipeline import idle_metrics, late_part, record_partial
 from utils.batch_pipeline.contracts import ProjectionBinding
 from utils.batch_pipeline.record_lease_append import wake_partial
 from utils.other.gcs_audio_discovery import list_chunk_inventory
-from config.monthly_usage import usage_month_epoch
-from config.plan_catalog import allocation_limit
 
 NOW = datetime(2027, 1, 20, 12, tzinfo=timezone.utc).timestamp()
 HOUR = 3600
@@ -615,28 +615,10 @@ def test_held_sibling_without_a_ready_receipt_then_redrive(page, state):
 
 
 @pytest.mark.parametrize(
-    'gap',
-    ['missed poll', 'listing error', 'lost claim', 'wake race', '20 failures', '20 hours offline', 'retry reservation'],
+    'claim', [{'checked_at': NOW}, {'since': NOW - 240 * HOUR, 'generation': 'old', 'proven_at': NOW}]
 )
-def test_a_stale_or_concurrent_poll_cannot_hide_a_lapse_or_deny_continuous_coverage(page, gap):
-    # The coordinator no longer samples entitlement. Even a stale pre-upgrade snapshot is irrelevant.
-    run = page.rows[JOBS, 'recording']['partial_run']
-    run['minutes'] = {
-        'checked_at': NOW - 20 * HOUR,
-        'since': NOW - 240 * HOUR,
-        'generation': 'old',
-        'proven_at': NOW - HOUR,
-    }
-    if gap == 'retry reservation':
-        run['retry_nonce'] = 'pending'
-    elif gap == 'wake race':
-        run.clear()
-    elif gap == 'lost claim':
-        run['minutes'] = {'checked_at': NOW}
-    elif gap == 'listing error':
-        run['next_inventory_at'] = NOW + HOUR
-    elif gap == '20 failures':
-        run['minutes'] = {'checked_at': NOW - HOUR}
+def test_concurrent_or_stale_claim_neither_denies_nor_proves_coverage(page, claim):
+    page.rows[JOBS, 'recording']['partial_run']['minutes'] = claim
     assert page.store.prepare_accounting(page.binding, NOW)['billing_delta'] == 0
     page.owner['paid_term_since'] = datetime.fromtimestamp(NOW - HOUR, timezone.utc)
     assert page.store.prepare_accounting(page.binding, NOW)['billing_delta'] == 60
@@ -661,3 +643,24 @@ def test_hourly_overwrite_invalidates_proof_until_the_next_verified_window(page,
     assert rebuilt['ready'] and rebuilt['rebuilt_at'] == totals.firestore.SERVER_TIMESTAMP
     page.month.update(rebuilt, rebuilt_at=now)
     assert page.store.prepare_accounting(page.binding, NOW)['billing_delta'] == 60
+
+
+@pytest.mark.parametrize('value', [None, False, 0, -1, float('nan'), float('inf'), 'old'])
+def test_corrupt_arrival_never_waives_speech(page, value):
+    page.wait['record_partial_wait']['received_at'] = value
+    accounting = page.store.prepare_accounting(page.binding, NOW)
+    assert accounting['late_part_charged'] == ('unknown_arrival', 'plan') and accounting['billing_delta'] == 60
+
+
+def test_missing_payment_proof_or_usage_timeout_is_ordinary(page, monkeypatch):
+    stamp = page.owner.pop('paid_term_since')
+    assert page.store.prepare_accounting(page.binding, NOW)['billing_delta'] == 60
+    page.owner['paid_term_since'] = stamp
+    monkeypatch.setattr(late_part.monthly_usage_totals, 'month_ref', Mock(side_effect=TimeoutError('synthetic')))
+    assert page.store.prepare_accounting(page.binding, NOW)['billing_delta'] == 60
+
+
+def test_unlimited_paid_term_needs_no_monthly_balance(page):
+    page.owner['subscription']['plan'] = 'unlimited_v2'
+    page.month.clear()
+    assert page.store.prepare_accounting(page.binding, NOW)['billing_delta'] == 0
