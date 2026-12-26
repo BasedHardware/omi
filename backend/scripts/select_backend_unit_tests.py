@@ -968,7 +968,14 @@ def app_reader_tests(changed_paths: list[str], all_tests: list[str]) -> set[str]
     if not paths:
         return set()
     tails = {path.removeprefix('app/lib/') for path in paths if path.startswith('app/lib/')}
-    readers = set()
+    # These readers construct filenames at runtime (Dart parts, fixture names and script imports).
+    dynamic = {
+        'app/lib/services/wals/': 'tests/unit/test_sync_silent_failure.py',
+        'app/lib/backend/http/api/conversations.dart': 'tests/unit/test_sync_silent_failure.py',
+        'app/test/fixtures/storefront_v2/': 'tests/unit/test_storefront_presentation.py',
+        'app/scripts/': 'tests/unit/test_app_review_config_lifecycle.py',
+    }
+    readers = {test for prefix, test in dynamic.items() if any(p.startswith(prefix) for p in paths)} & set(all_tests)
     # Match path expressions, not bare strings in selector fixtures. Collapse pathlib joins first.
     reference = re.compile(r"""(?:/|\b(?:Path|open)\()\s*['"]([^'"\n]+)['"]""")
     for test in all_tests:
