@@ -16,6 +16,7 @@ from google.api_core.exceptions import DeadlineExceeded, TooManyRequests
 from prometheus_client import REGISTRY, Counter, Histogram
 
 from utils.mcp_analytics import mcp_client_family, mcp_tool_enum
+from utils.mcp_server import search_timing
 
 logger = logging.getLogger(__name__)
 
@@ -34,6 +35,34 @@ def _registered(name: str, kind: type, labels: list, factory):
     if not isinstance(existing, kind) or list(getattr(existing, '_labelnames', ())) != labels:
         raise ValueError(f'{name} already registered with a different shape')
     return existing
+
+
+MCP_SEARCH_PHASE_SECONDS: Histogram = _registered(
+    'omi_mcp_search_conversations_phase_duration_seconds',
+    Histogram,
+    ['phase', 'outcome'],
+    lambda: Histogram(
+        'omi_mcp_search_conversations_phase_duration_seconds',
+        'Hosted MCP search_conversations wall time per executed phase and hydration batch',
+        ['phase', 'outcome'],
+        buckets=DURATION_BUCKETS[:10],
+    ),
+)
+_SEARCH_PHASES = frozenset({'admission', 'search_service', 'firestore_read', 'result_work', 'total'})
+_SEARCH_OUTCOMES = frozenset({'ok', 'timeout', 'unavailable'})
+
+
+def record_search_phase(phase: str, outcome: str, seconds: float) -> None:
+    try:
+        if phase in _SEARCH_PHASES and outcome in _SEARCH_OUTCOMES:
+            MCP_SEARCH_PHASE_SECONDS.labels(phase, outcome).observe(seconds)
+    except Exception as exc:  # noqa: BLE001 - telemetry must never fail a tool call
+        logger.warning('mcp search metric failed error=%s', type(exc).__name__)
+
+
+def search_execution(tool_name: str, started: float):
+    """Time hosted search through handler return and supply its admission context."""
+    return search_timing.execution(tool_name, started, record_search_phase)
 
 
 MCP_REQUEST_DURATION_SECONDS: Histogram = _registered(

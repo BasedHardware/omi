@@ -183,7 +183,7 @@ func (u unit) search(ctx context.Context, call apix.Call, req searchRequest) (it
 	}
 	rows := make([]rules.Row, 0, len(ids))
 	for i, fields := range found {
-		if fields != nil && !fields.Locked() {
+		if admit(fields != nil, fields) == nil {
 			rows = append(rows, rules.Row{ID: ids[i], Fields: fields})
 		}
 	}

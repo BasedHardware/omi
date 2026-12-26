@@ -1,10 +1,12 @@
 """Live, owner-scoped conversation visibility checks."""
 
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
+from typing import Any
 
 from google.api_core.exceptions import Aborted, DeadlineExceeded, GoogleAPICallError, InvalidArgument, RetryError
 from google.cloud.firestore_v1 import FieldFilter
 
+from models.pre_pairing_quarantine import is_pre_pairing_quarantined
 from utils.observability.fallback import record_fallback
 from utils.other.list_budget import LIST_READ_MIN_RPC_SECONDS, ListReadBudget, ListReadBudgetExhausted
 
@@ -92,6 +94,12 @@ class PartialMarkerCheck(MarkerReadUnavailable):
         self.deleted = deleted
 
 
+def changes_protection_level(row: Mapping[str, Any]) -> bool:
+    """Whether a protection-level change covers this conversation. A shared one keeps its level; a deleted
+    one, or one with the pre-pairing mark, is answered as missing."""
+    return not (row.get('deleted') or row.get('visibility') in ('public', 'shared') or is_pre_pairing_quarantined(row))
+
+
 def marker_ids(conversation_id: str, stored_id: object = None) -> list[str]:
     """The ids a deletion marker can have: the document id, and the stored id if it can name a document."""
     if isinstance(stored_id, str) and stored_id and stored_id != conversation_id and '/' not in stored_id:
@@ -127,10 +135,10 @@ def has_markers(uid: str, *, client=None, budget=None, timeout_limit: float = 2.
             budget.charge()
         timeout = timeout_limit if budget is None else min(timeout_limit, budget.remaining_seconds / 2)
         if timeout <= 0:
-            raise ConversationMarkersUnavailable()
+            raise MarkerReadUnavailable()
         return bool(list(markers.select([]).limit(1).stream(retry=FIRESTORE_NO_RETRY, timeout=timeout)))
     except Exception as exc:
-        raise ConversationMarkersUnavailable('Conversation visibility unavailable') from exc
+        raise MarkerReadUnavailable('Conversation visibility unavailable') from exc
 
 
 def read_mcp_documents(uid, client, refs, fields, budget):
@@ -256,17 +264,17 @@ def deleted_ids(
                         raise MarkerReadUnavailable()
                     found = {hit.id for hit in hits}
                     if len(found) != len(hits) or not found.issubset(batch):
-                        raise ConversationMarkersUnavailable()
+                        raise MarkerReadUnavailable()
                     deleted.update(found)
                 else:
                     snapshots = client.get_all(refs, field_paths=['id'], retry=FIRESTORE_NO_RETRY, timeout=timeout)
                     seen = {}
                     for snapshot in snapshots:
                         if snapshot.id in seen or type(snapshot.exists) is not bool:
-                            raise ConversationMarkersUnavailable()
+                            raise MarkerReadUnavailable()
                         seen[snapshot.id] = snapshot.exists
                     if seen.keys() != set(batch):
-                        raise ConversationMarkersUnavailable()
+                        raise MarkerReadUnavailable()
                     deleted.update(key for key, exists in seen.items() if exists)
                 start += len(batch)
                 break
@@ -283,7 +291,7 @@ def deleted_ids(
                     if isinstance(exc, ConversationMarkersUnavailable):
                         # Preserve the probe's timeout cause for verified-prefix recovery.
                         raise
-                    raise ConversationMarkersUnavailable('Conversation visibility unavailable') from exc
+                    raise MarkerReadUnavailable('Conversation visibility unavailable') from exc
                 timed_out = isinstance(exc, (DeadlineExceeded, TimeoutError)) or (
                     isinstance(exc, ConversationMarkersUnavailable) and exc.budget_or_timeout
                 )

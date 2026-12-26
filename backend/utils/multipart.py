@@ -91,7 +91,11 @@ class MultipartMaxPartSizeRoute(APIRoute):
 
             def finish(answer: Any) -> None:
                 if observation is not None:
-                    observation.finish(answer, headers=request.scope.get('headers', ()))
+                    observation.finish(
+                        answer,
+                        headers=request.scope.get('headers', ()),
+                        early_skip=request.scope.get('omi.early_session_skip'),
+                    )
                 elif self.path == receipt_telemetry.ROUTE:
                     # The original receipt record is independent of the attribution switch.
                     attribution.record_legacy_receipt(answer)

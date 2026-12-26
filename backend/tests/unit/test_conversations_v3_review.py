@@ -1076,6 +1076,7 @@ async def test_missing_transcript_blob_is_unreadable_and_settles_without_a_windo
 
 @pytest.mark.asyncio
 async def test_processing_and_purge_sweeps_cursor_past_errors_and_1000_rows(monkeypatch):
+    monkeypatch.setenv('CONVERSATIONS_V3_AUDIO_PURGE_PAUSED', 'false')
     rows = {}
     for i in range(1001):
         rows[f'/users/u{i:04}/conversations/process'] = {'v3_process_pending': True}

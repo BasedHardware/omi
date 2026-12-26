@@ -45,6 +45,8 @@ type Store struct {
 	Plans             *PlanReader
 	// Copies answers ReleasePaid whether expired chunks still have their audio.
 	Copies CopyLookup
+	// SummaryRevision is the serving image revision. Empty disables cohort measurement.
+	SummaryRevision string
 	// DisableAmbientIdleOnly restores the legacy lane-only claim order.
 	DisableAmbientIdleOnly bool
 	// SecondTranscriber sends audio the GPU cannot transcribe to a vendor and
@@ -68,6 +70,7 @@ type Store struct {
 	// DisableRepeatCheck counts new files immediately. Pending files still resolve.
 	DisableRepeatCheck bool
 	observeRepeat      func(outcome string, seconds float64)
+	speechAfter        string // where the next ResolveOverdueSpeech pass starts
 	// ReceiptCandidates runs after commit. A chunk can belong to several uploads,
 	// each of which may still have outstanding work in other sessions.
 	ReceiptCandidates func(context.Context, string, []string)

@@ -13,6 +13,7 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/redisx"
+	"github.com/BasedHardware/omi/backend-go/internal/playback"
 )
 
 type row = map[string]any
@@ -161,7 +162,7 @@ func conversation(tx *docstore.Tx, uid, id string) (docstore.Ref, row, error) {
 	if err != nil {
 		return ref, nil, err
 	}
-	if len(m) == 0 || m["deleted"] == true || m["recording"] == true || len(marker) > 0 {
+	if len(m) == 0 || m["deleted"] == true || m["recording"] == true || len(marker) > 0 || playback.Quarantined(m) {
 		return ref, nil, api.ErrMissing
 	}
 	for _, key := range markerIDs(id, m) {
