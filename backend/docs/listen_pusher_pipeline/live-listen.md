@@ -118,10 +118,14 @@ See the [Stage 1 rollout](changes/2026-12-08-background-vendor-stt.md) and
 
 ## Display-only stream for an open live page
 
-A batch-only phone session opens a display-only stream while its live page is on screen (`instant_live_text`). Closing
-it while the receive loop waits for it to reopen does not end the recording. For an account whose deletion is being
-enforced no such stream opens, and an open one closes within about a second; what was already queued can still go out
-until then. See [the note](changes/2026-12-26-display-stream-close.md).
+A batch-only phone session opens a display-only stream while its live page is on screen (`instant_live_text`). An
+"off" at session start is asked again after the account's switches are looked up, and a failed lookup attaches nothing.
+See [the note](changes/2026-12-26-live-words-unseen-account.md) for the counters.
+
+Closing that stream while the receive loop waits for it to reopen does not end the recording. For an account whose
+deletion is being enforced, or with no transcription allowance left, no such stream opens and its recording goes on; an
+open one closes within about a second, and what was already queued can still go out until then. See
+[the note](changes/2026-12-26-display-stream-close.md).
 
 ## Demand-driven live provider lane
 

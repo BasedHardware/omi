@@ -64,12 +64,25 @@ MAX_FAILURES = 3
 # The provider reports words. They are joined into one line per speaker turn, as the stored transcript is.
 LINE_GAP_SECONDS = 3.0
 LINE_MAX_CHARS = 600
+# Pauses between the lookups of a session whose switch still reads off. A burst of starts can fill the lookup pool,
+# which then refuses; a refused lookup reads off.
+LOOKUP_RETRY_SECONDS = (1.0, 3.0)
+# A session's first opened page counts as wanting words once it has stayed open this long.
+WANTED_AFTER_SECONDS = 5.0
 
 OMI_LISTEN_WATCHED_STREAM_TOTAL = Counter(
     'omi_listen_watched_stream_total',
-    'Provider streams opened for a watched batch-only phone session, by bounded outcome',
+    'Watched batch-only phone sessions, by bounded outcome: opened, failed and first_line count provider streams; '
+    'wanted counts sessions whose first opened page stayed open 5 s with no other source of words, not_attached '
+    'those of them without a stream',
     ['outcome'],
 )
+# Exported from 0, so increase() sees the first count.
+OMI_LISTEN_WATCHED_STREAM_TOTAL.labels(outcome='opened')
+OMI_LISTEN_WATCHED_STREAM_TOTAL.labels(outcome='failed')
+OMI_LISTEN_WATCHED_STREAM_TOTAL.labels(outcome='first_line')
+OMI_LISTEN_WATCHED_STREAM_TOTAL.labels(outcome='wanted')
+OMI_LISTEN_WATCHED_STREAM_TOTAL.labels(outcome='not_attached')
 OMI_LISTEN_WATCHED_STREAM_SECONDS_TOTAL = Counter(
     'omi_listen_watched_stream_seconds_total',
     'Seconds a watched batch-only phone session held a provider stream open',
@@ -78,8 +91,7 @@ OMI_LISTEN_WATCHED_STREAM_SECONDS_TOTAL = Counter(
 
 def _uid(receiver: Any) -> str | None:
     """The session's account. On the event loop the first check for an account in a process reads off
-    until its rules are learned on a worker thread; the checks here repeat on every client message and
-    every second of the stream, so a session picks its rule up within moments."""
+    until its rules are learned on a worker thread, so attaching asks again after that lookup."""
     uid = getattr(getattr(receiver.host, 'request', None), 'uid', None)
     return uid if isinstance(uid, str) and uid else None
 
@@ -93,14 +105,49 @@ def _owner_blocked(host: Any) -> bool:
 
 def admitted(receiver: Any) -> bool:
     """Read per call: the experiment, the batch custody and the preview grant can all change mid-session."""
+    switches = _switches(receiver)
+    # Under vendor_recognizer_on_opened_app the phone already has a display stream of its own
+    # (routers/listen/live_words.py) on every screen; a second one here would bill the same audio twice.
+    return switches == (True, False) and _only_source(receiver) and not _denied(receiver)
+
+
+def _switches(receiver: Any) -> tuple[bool, ...] | None:
+    """Both switches from one read of the store, or None while this process has not read them for the account."""
+    return reliability_experiments.enabled_together((EXPERIMENT, SUPERSEDED_BY), _uid(receiver))
+
+
+def _denied(receiver: Any) -> bool:
+    """No transcription allowance left: no paid words. The recording itself is not touched by this.
+
+    Asked per frame, so it only reads what the session already holds. The usage loop reads the plan again every
+    minute; the stream itself reads it once, when nothing has yet (``_read_plan``)."""
+    admission = getattr(receiver, 'cap_admission', None)
+    reason = getattr(admission, 'reason', None)
+    if admission is None or reason == 'dispatch_scope_disabled':  # The admission does not decide for this account.
+        return getattr(receiver.host, 'user_has_credits', True) is False
+    if reason == 'allowance_unavailable' and not getattr(receiver, '_watched_plan_read', False):
+        return False  # Not read yet: open() reads it before it dials.
+    return not admission.allowed(STTService.soniox)
+
+
+async def _read_plan(receiver: Any) -> None:
+    """Read the plan if this session has not. A read that brings no answer counts as a denial until the next minute's."""
+    admission = getattr(receiver, 'cap_admission', None)
+    if admission is None or getattr(admission, 'reason', None) != 'allowance_unavailable':
+        return
+    if getattr(receiver, '_watched_plan_read', False):
+        return
+    try:
+        await admission.refresh(force=False)
+    finally:
+        receiver._watched_plan_read = True
+
+
+def _only_source(receiver: Any) -> bool:
+    """Every condition but the switches and the plan: no other stream or recogniser gives this phone words."""
     host = receiver.host
-    uid = _uid(receiver)
     return bool(
-        reliability_experiments.enabled(EXPERIMENT, uid)
-        # Under vendor_recognizer_on_opened_app the phone already has a display stream of its own
-        # (routers/listen/live_words.py) on every screen; a second one here would bill the same audio twice.
-        and not reliability_experiments.enabled(SUPERSEDED_BY, uid)
-        and batch_only_live_path(host)
+        batch_only_live_path(host)
         and owned(getattr(host, 'batch_record_capture', None) or {})
         and getattr(getattr(host, 'client_device_context', None), 'platform', None) in {'ios', 'android'}
         # Granted, not merely asked for: a phone whose preview request was refused sends its audio here.
@@ -135,15 +182,17 @@ class WatchedStream:
         self.conversation_id: str | None = None
         self.origin: float | None = None
         self.lines: list[dict[str, Any]] = []
+        self.first_line_sent = False
+        self.ever_opened = False
         self.dirty: dict[str, dict[str, Any]] = {}
         self.sender: asyncio.Task[Any] | None = None
         self._drain_lock = asyncio.Lock()
 
     # --- what the phone says -------------------------------------------------------------------
 
-    def observe(self, payload: Any) -> None:
+    def observe(self, payload: Any, reported_at: float | None = None) -> None:
         self.policy.observe(payload)
-        self.reported_at = time.monotonic()
+        self.reported_at = time.monotonic() if reported_at is None else reported_at
         if self.policy.state != 'visible':
             self.close()
             self.failed = False
@@ -199,13 +248,9 @@ class WatchedStream:
         if self.socket is not None:
             return not live_stt_socket_is_dead(self.socket)
         host = self.receiver.host
-        admission = getattr(self.receiver, 'cap_admission', None)
-        if admission is not None:
-            # A plan with no cloud recognition left gets no stream. The seconds are not metered against
-            # the allowance: batch transcribes the same audio and already accounts for it.
-            await admission.refresh(force=False)
-            if not admission.allowed(STTService.soniox):
-                return False
+        # A plan with no cloud recognition left gets no stream. The seconds are not metered against
+        # the allowance: batch transcribes the same audio and already accounts for it.
+        await _read_plan(self.receiver)  # visible() below asks for the plan's answer.
         conversation_id = getattr(host.state, 'current_conversation_id', None)
         origin = await self._conversation_origin(conversation_id)
         if generation != self.generation or not self.visible():
@@ -234,7 +279,8 @@ class WatchedStream:
             self.stream_wall = None  # Pinned to the first frame actually forwarded.
             self.conversation_id, self.origin = conversation_id, origin
             self.lines = []
-            adopted = True
+            self.first_line_sent = False
+            adopted = self.ever_opened = True
             self.opened_at = self.metered_at = time.monotonic()
             OMI_LISTEN_WATCHED_STREAM_TOTAL.labels(outcome='opened').inc()
             logger.info('event=watched_stream action=open')
@@ -356,6 +402,9 @@ class WatchedStream:
                 await websocket.send_json(payload)
             except (WebSocketDisconnect, RuntimeError):
                 return  # The phone has gone; the session's own teardown handles that.
+            if not self.first_line_sent:
+                self.first_line_sent = True
+                OMI_LISTEN_WATCHED_STREAM_TOTAL.labels(outcome='first_line').inc()
 
     # --- audio ---------------------------------------------------------------------------------
 
@@ -466,24 +515,105 @@ class WatchedStream:
 
 
 def attach_watched_stream(receiver: Any) -> None:
-    """Idempotent. Attached only to a session that is batch-only now, with the experiment on."""
-    if getattr(receiver, 'watched_stream', None) is not None:
+    """Idempotent. Attached only to a session that is batch-only now, with the experiment on.
+
+    An "off" can mean only that this process has not learned the account's rules yet. It is asked again after
+    the lookup, beside the session start and never in its way. A failed lookup reads off and attaches nothing."""
+    if getattr(receiver, 'watched_stream', None) is not None or not batch_only_live_path(receiver.host):
         return
-    if not reliability_experiments.enabled(EXPERIMENT, _uid(receiver)) or not batch_only_live_path(receiver.host):
+    uid = _uid(receiver)
+    if (_switches(receiver) or (False,))[0]:
+        _attach(receiver)
         return
+    lookup = getattr(receiver, '_watched_lookup', None)
+    if uid is not None and (lookup is None or lookup.done()):
+        receiver._watched_lookup = receiver.host.spawn(
+            _attach_after_lookup(receiver, uid), name='watched_stream_lookup'
+        )
+
+
+async def _attach_after_lookup(receiver: Any, uid: str) -> None:
+    for pause in (0.0, *LOOKUP_RETRY_SECONDS):
+        if pause and await receiver.host.wait(pause):
+            return
+        await reliability_experiments.warm(uid)  # Costs nothing while the last answer is fresh.
+        if not receiver.host.state.active or getattr(receiver, 'watched_stream', None) is not None:
+            return
+        if (_switches(receiver) or (False,))[0]:
+            if batch_only_live_path(receiver.host):
+                _attach(receiver)
+            return
+
+
+def _attach(receiver: Any) -> None:
     watched = receiver.watched_stream = WatchedStream(receiver)
     receiver.host.task_supervisor.create_lifetime_task(watched.run(), name='watched_stream')
     # The app reports on connect, which can land before this session is known to be batch-only.
     last = getattr(receiver, '_watched_last_state', None)
     if last is not None:
-        watched.observe(last)
+        watched.observe(last, receiver._watched_last_state_at)
 
 
 def observe_client_state(receiver: Any, payload: Any) -> None:
-    """Every ``client_state`` message. Off, it keeps nothing and does nothing."""
-    if not reliability_experiments.enabled(EXPERIMENT, _uid(receiver)):
-        return
+    """Every ``client_state`` message. The last one is kept for a stream that is attached after it."""
     receiver._watched_last_state = payload
+    receiver._watched_last_state_at = time.monotonic()
+    if not _page_open(receiver):
+        receiver._watched_open_since = None
+    elif getattr(receiver, '_watched_open_since', None) is None:
+        receiver._watched_open_since = receiver._watched_last_state_at
     watched = getattr(receiver, 'watched_stream', None)
     if watched is not None:
+        # Passed on whatever the switch reads now: a dropped one would be lost for up to a minute, and
+        # visible() asks the switch before anything opens.
         watched.observe(payload)
+    elif _page_open(receiver):
+        attach_watched_stream(receiver)  # A lookup that failed at session start is tried again.
+    if (
+        getattr(receiver, '_watched_counting', None) is None
+        and _page_open(receiver)
+        and _uid(receiver) is not None
+        and batch_only_live_path(receiver.host)
+    ):
+        receiver._watched_counting = receiver.host.spawn(_count_wanted(receiver), name='watched_stream_wanted')
+
+
+def _page_open(receiver: Any) -> bool:
+    last = getattr(receiver, '_watched_last_state', None) or {}
+    return last.get('foreground') is True and last.get('transcript_visible') is True
+
+
+async def _count_wanted(receiver: Any) -> None:
+    """Counts what the reader needed, not what was attached: a session that never got a stream shows up here.
+
+    Once per session, for the first time its page stays open for the whole interval. A page closed sooner is not
+    counted, and opening it again starts the interval again."""
+    while True:
+        since = getattr(receiver, '_watched_open_since', None)
+        if since is None:
+            receiver._watched_counting = None  # Closed too soon: the next opening is measured instead.
+            return
+        left = since + WANTED_AFTER_SECONDS - time.monotonic()
+        if left <= 0:
+            break
+        if await receiver.host.wait(left):
+            return
+    # Taken now: the reads below can take long enough for a late stream to arrive.
+    watched = getattr(receiver, 'watched_stream', None)
+    attached = watched is not None and watched.socket is not None
+    if not _only_source(receiver):
+        return
+    on, superseded = _switches(receiver) or (False, False)
+    if superseded:
+        return
+    if not on:
+        # The account's own lookup can be what failed, so the rule itself is asked, off the event loop.
+        await reliability_experiments.warm_everyone(EXPERIMENT)
+        if not reliability_experiments.enabled_for_everyone(EXPERIMENT):
+            return
+    await _read_plan(receiver)  # A session without a stream has not read its plan yet.
+    if _denied(receiver):
+        return  # No cloud recognition left on the plan: no stream by rule.
+    OMI_LISTEN_WATCHED_STREAM_TOTAL.labels(outcome='wanted').inc()
+    if not attached:
+        OMI_LISTEN_WATCHED_STREAM_TOTAL.labels(outcome='not_attached').inc()

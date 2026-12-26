@@ -168,6 +168,7 @@ def world(monkeypatch):
     monkeypatch.setattr(stage, 'download_speaker_embedding_cache', lambda *_: None)
     monkeypatch.setattr(stage, 'upload_speaker_embedding_cache', lambda *_: world.saved.append(1))
     monkeypatch.setattr(omi_flags, 'resolve', world.resolve_flag)
+    monkeypatch.setattr(omi_flags, 'resolve_all', lambda keys, uid: {key: world.resolve_flag(key, uid) for key in keys})
     monkeypatch.setattr(go_unit_slots, '_redis', world.connect)
     monkeypatch.setattr(stage, 'extract_embedding_from_bytes', world.embed)
     return world

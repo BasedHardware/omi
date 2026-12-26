@@ -42,10 +42,8 @@ def record_teardown(host, *, ended_at):
         return
     seconds = tracker.totals(ended_at=ended_at)['background']
     if seconds > 0:
-        batch_only = (
-            getattr(host, 'server_batch_only', False) is True
-            and getattr(getattr(host, 'receiver', None), 'watched_stream', None) is None
-        )
+        watched = getattr(getattr(host, 'receiver', None), 'watched_stream', None)
+        batch_only = getattr(host, 'server_batch_only', False) is True and not getattr(watched, 'ever_opened', False)
         _CONNECTED.labels(platform, 'server_batch_only' if batch_only else 'other').inc(seconds)
     if tracker.in_background:
         code = getattr(host.state, 'ws_close_code', None)

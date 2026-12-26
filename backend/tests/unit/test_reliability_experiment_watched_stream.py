@@ -8,16 +8,20 @@ stored, and nothing here can end capture or change who owns the record.
 """
 
 import asyncio
+import functools
+import importlib.util
 import time
 from datetime import datetime, timezone
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
+import prometheus_client
 import pytest
 
 from config import reliability_experiments
 from routers.listen import watched_stream as module
 from routers.listen.receiver import ListenReceiver
+from utils import reliability_flags, stt_cap_dispatch
 from utils.stt.streaming import STTService
 
 EXPERIMENT = 'instant_live_text'
@@ -106,7 +110,6 @@ async def test_off_attaches_nothing_and_the_buffer_is_only_cleared(monkeypatch):
     module.attach_watched_stream(h.receiver)
     module.observe_client_state(h.receiver, VISIBLE)
     assert not hasattr(h.receiver, 'watched_stream')
-    assert not hasattr(h.receiver, '_watched_last_state')
     assert h.lifetime == []
     await flush(h)
     h.dial.assert_not_awaited()
@@ -393,6 +396,314 @@ async def test_failed_reopen_keeps_the_buffer_for_the_next_stream(h):
     assert [pcm for pcm, _ in h.watched.pending] == [FRAME]
 
 
+# --- an account this process has not seen: the flag store itself, not the environment override ---------------
+
+
+class Store:
+    """Stands in for the flag store read only; the answers go through the real per-process cache."""
+
+    def __init__(self, monkeypatch, on=(EXPERIMENT,), broken=False):
+        self.on, self.broken = set(on), broken
+        monkeypatch.delenv(reliability_experiments.ENV, raising=False)
+        monkeypatch.setattr(
+            reliability_flags.omi_flags,
+            'resolve_all',
+            lambda keys, uid: {key: SimpleNamespace(enabled=self._is_on(key)) for key in keys},
+        )
+        # The rule names no account, so "on for everyone" is the same answer.
+        monkeypatch.setattr(reliability_flags, '_everyone_answer', lambda key: (self._is_on(key), None))
+        reliability_flags.reset()
+        reliability_flags.configure()
+
+    def _is_on(self, key):
+        if self.broken:
+            raise RuntimeError('store unreadable')
+        return key in self.on
+
+
+@pytest.fixture
+def unseen(monkeypatch):
+    def make(**store):
+        h = build(monkeypatch, experiment=False)
+        h.store = Store(monkeypatch, **store)
+        return h
+
+    yield make
+    reliability_flags.reset()
+    reliability_experiments.configure_resolver(None)
+
+
+async def looked_up(h):
+    await asyncio.wait_for(h.receiver._watched_lookup, timeout=2)
+    h.watched = getattr(h.receiver, 'watched_stream', None)
+    if h.watched is not None:
+        await settle(h)
+
+
+@pytest.mark.parametrize('report_first', [True, False], ids=['report-before-lookup', 'report-after-lookup'])
+async def test_an_unseen_account_with_the_switch_on_gets_one_stream(unseen, report_first):
+    h = unseen()
+    module.attach_watched_stream(h.receiver)
+    assert not hasattr(h.receiver, 'watched_stream')  # Session start did not wait for the lookup.
+    if report_first:
+        module.observe_client_state(h.receiver, VISIBLE)
+        await flush(h)
+    await looked_up(h)
+    module.observe_client_state(h.receiver, VISIBLE)
+    await settle(h)
+    await flush(h)
+    h.dial.assert_awaited_once()
+    assert h.watched.socket is h.raw
+    assert len(h.lifetime) == 1
+
+
+async def test_an_unseen_account_with_the_switch_off_gets_none(unseen):
+    h = unseen(on=())
+    module.attach_watched_stream(h.receiver)
+    for _ in range(2):
+        module.observe_client_state(h.receiver, VISIBLE)
+        await flush(h)
+        await looked_up(h)
+    assert h.watched is None and h.lifetime == []
+    h.dial.assert_not_awaited()
+
+
+async def test_a_failed_lookup_opens_nothing_and_capture_goes_on_until_a_later_report_finds_the_switch(
+    unseen, monkeypatch
+):
+    h = unseen(broken=True)
+    module.attach_watched_stream(h.receiver)
+    module.observe_client_state(h.receiver, VISIBLE)
+    await looked_up(h)
+    await flush(h)  # The receive path takes the audio as before.
+    assert h.watched is None and h.host.state.active
+    h.dial.assert_not_awaited()
+    h.store.broken = False
+    monkeypatch.setattr(reliability_flags, 'REFRESH_SECONDS', 0.0)
+    module.observe_client_state(h.receiver, VISIBLE)
+    await looked_up(h)
+    h.dial.assert_awaited_once()
+
+
+async def test_an_unseen_account_with_its_own_display_stream_gets_no_second_one(unseen):
+    h = unseen(on=(EXPERIMENT, module.SUPERSEDED_BY))
+    module.attach_watched_stream(h.receiver)
+    module.observe_client_state(h.receiver, VISIBLE)
+    await looked_up(h)
+    await flush(h)
+    h.dial.assert_not_awaited()
+
+
+async def test_a_session_that_ended_during_the_lookup_attaches_nothing(unseen):
+    h = unseen()
+    module.attach_watched_stream(h.receiver)
+    h.host.state.active = False
+    await looked_up(h)
+    assert h.watched is None and h.lifetime == []
+
+
+async def test_two_sessions_of_one_account_each_get_their_own_stream(unseen, monkeypatch):
+    first = unseen()
+    second = build(monkeypatch, experiment=False)
+    for h in (first, second):
+        monkeypatch.setattr(module, 'process_audio_soniox', h.dial)
+        module.attach_watched_stream(h.receiver)
+        module.observe_client_state(h.receiver, VISIBLE)
+        await looked_up(h) if h is first else await settle_known(h)
+        h.dial.assert_awaited_once()
+    assert first.watched is not second.watched
+    module.observe_client_state(first.receiver, HIDDEN)
+    assert first.watched.socket is None and second.watched.socket is second.raw
+
+
+async def settle_known(h):
+    h.watched = h.receiver.watched_stream  # The second session finds the account already learned.
+    await settle(h)
+
+
+def answer(on):
+    reliability_flags._passes['owner'] = (frozenset({EXPERIMENT} if on else ()), time.monotonic())
+
+
+async def attached(h):
+    module.attach_watched_stream(h.receiver)
+    await looked_up(h)
+
+
+async def test_a_page_opened_after_the_answer_was_pushed_out_still_gets_words(unseen):
+    h = unseen()
+    await attached(h)
+    reliability_flags._answers.clear()
+    reliability_flags._passes.clear()  # Many other accounts on this server since.
+    module.observe_client_state(h.receiver, VISIBLE)
+    h.dial.assert_not_awaited()  # Not known again yet: nothing opens on a guess.
+    await module.reliability_experiments.warm('owner')
+    await flush(h)
+    await settle(h)
+    h.dial.assert_awaited_once()
+
+
+async def test_a_page_closed_while_the_switch_reads_off_opens_nothing_when_it_reads_on_again(unseen):
+    h = unseen()
+    await attached(h)
+    module.observe_client_state(h.receiver, VISIBLE)
+    await settle(h)
+    assert h.watched.socket is h.raw
+    answer(False)
+    module.observe_client_state(h.receiver, HIDDEN)
+    assert h.watched.socket is None
+    answer(True)
+    h.watched.next_open_at = 0.0
+    await flush(h)
+    await settle(h)
+    h.dial.assert_awaited_once()
+
+
+async def test_a_kept_report_keeps_its_age(monkeypatch):
+    h = build(monkeypatch)
+    h.host.server_batch_only = False
+    module.observe_client_state(h.receiver, VISIBLE)
+    h.host.server_batch_only = True
+    h.receiver._watched_last_state_at -= module.STALE_REPORT_SECONDS + 1
+    module.attach_watched_stream(h.receiver)
+    await flush(h)
+    assert h.receiver.watched_stream.opening is None
+
+
+def refuse(monkeypatch, times):
+    """The lookup pool refuses this many submissions, then works; returns what was sent to it."""
+    sent_to_pool = []
+    pool = reliability_flags.executors.get_rollout_executor()
+
+    class Pool:
+        def submit(self, *args):
+            sent_to_pool.append(args)
+            if len(sent_to_pool) <= times:
+                raise reliability_flags.executors.ExecutorSaturatedError('full')
+            return pool.submit(*args)
+
+    monkeypatch.setattr(reliability_flags.executors, 'get_rollout_executor', Pool)
+    return sent_to_pool
+
+
+async def test_a_session_start_sends_one_lookup(unseen, monkeypatch):
+    h = unseen()
+    sent_to_pool = refuse(monkeypatch, 0)
+    await attached(h)
+    assert h.watched is not None and len(sent_to_pool) == 1
+
+
+async def test_a_refused_lookup_is_sent_again_after_one_second_and_three_more(unseen, monkeypatch):
+    h = unseen()
+    h.host.wait = AsyncMock(return_value=False)
+    refuse(monkeypatch, 5)  # The start's own check, then the lookup and the check after it, twice.
+    await attached(h)
+    assert [call.args for call in h.host.wait.await_args_list] == [(1.0,), (3.0,)]
+    assert h.watched is not None and len(h.lifetime) == 1
+
+
+async def test_a_refused_lookup_is_not_sent_again_once_the_session_ended(unseen, monkeypatch):
+    h = unseen()
+    h.host.wait = AsyncMock(return_value=True)
+    sent_to_pool = refuse(monkeypatch, 3)
+    await attached(h)
+    h.host.wait.assert_awaited_once_with(1.0)
+    assert h.watched is None and len(sent_to_pool) == 3
+
+
+# --- counters ----------------------------------------------------------------------------------------------
+
+
+def outcomes():
+    names = ('opened', 'first_line', 'wanted', 'not_attached')
+    return {name: module.OMI_LISTEN_WATCHED_STREAM_TOTAL.labels(outcome=name)._value.get() for name in names}
+
+
+def counted(before):
+    return {name: value - before[name] for name, value in outcomes().items() if value != before[name]}
+
+
+def time_passes(h):
+    """Every wait of the session returns at once, with the page open for that much longer."""
+
+    async def wait(seconds):
+        if getattr(h.receiver, '_watched_open_since', None) is not None:
+            h.receiver._watched_open_since -= seconds
+        await asyncio.sleep(0)
+        return False
+
+    h.host.wait = wait
+
+
+async def test_a_page_with_words_counts_one_stream_and_one_first_line(h):
+    before = outcomes()
+    time_passes(h)
+    module.observe_client_state(h.receiver, VISIBLE)
+    await settle(h)
+    await h.receiver._watched_counting
+    module.observe_client_state(h.receiver, VISIBLE)  # The minute's repeat is the same page.
+    await flush(h)
+    for text in ('synthetic', 'words'):
+        h.dial.call_args.args[0]([word(text, 0.0, 0.5)])
+        await settle(h)
+    assert counted(before) == {'opened': 1, 'first_line': 1, 'wanted': 1}
+
+
+async def test_a_page_left_without_a_stream_is_counted_even_when_the_accounts_lookup_fails(unseen, monkeypatch):
+    h = unseen()
+    time_passes(h)
+    monkeypatch.setattr(module.reliability_experiments, 'enabled_together', lambda names, uid: None)
+    before = outcomes()
+    module.observe_client_state(h.receiver, VISIBLE)
+    await looked_up(h)
+    await h.receiver._watched_counting
+    assert counted(before) == {'wanted': 1, 'not_attached': 1}
+
+
+@pytest.mark.parametrize('funded', [True, False], ids=['plan has hours', 'plan used up'])
+async def test_a_page_opened_before_the_plan_was_read_is_counted_by_what_the_plan_says(unseen, monkeypatch, funded):
+    h = unseen()
+    time_passes(h)
+    allowance = SimpleNamespace(remaining_seconds=None if funded else 0, reason='read', managed=funded)
+    monkeypatch.setattr(stt_cap_dispatch, 'funded_allowance', lambda *args, **kwargs: allowance)
+    h.receiver.cap_admission = stt_cap_dispatch.LiveAdmission('owner')
+    monkeypatch.setattr(module, 'attach_watched_stream', lambda receiver: None)  # The fault: nothing is attached.
+    before = outcomes()
+    module.observe_client_state(h.receiver, VISIBLE)
+    await h.receiver._watched_counting
+    assert counted(before) == ({'wanted': 1, 'not_attached': 1} if funded else {})
+
+
+async def test_an_attached_session_whose_stream_did_not_open_counts_as_not_attached(h):
+    time_passes(h)
+    h.dial.side_effect = RuntimeError('provider down')
+    before = outcomes()
+    module.observe_client_state(h.receiver, VISIBLE)
+    await settle(h)
+    await h.receiver._watched_counting
+    assert h.watched.socket is None
+    assert counted(before) == {'wanted': 1, 'not_attached': 1}
+
+
+@pytest.mark.parametrize('case', ['switch off', 'phone shows its own words', 'plan used up', 'page closed', 'ended'])
+async def test_a_page_this_stream_does_not_owe_words_is_not_counted(unseen, case):
+    h = unseen(on=() if case == 'switch off' else (EXPERIMENT,))
+    if case != 'ended':
+        time_passes(h)
+    h.host.local_preview_batch = case == 'phone shows its own words'
+    if case == 'plan used up':
+        h.receiver.cap_admission = SimpleNamespace(refresh=AsyncMock(), allowed=Mock(return_value=False))
+    module.attach_watched_stream(h.receiver)
+    await looked_up(h)
+    before = outcomes()
+    module.observe_client_state(h.receiver, VISIBLE)
+    counting = h.receiver._watched_counting
+    if case == 'page closed':
+        module.observe_client_state(h.receiver, HIDDEN)
+    await counting
+    assert not {'wanted', 'not_attached'} & set(counted(before))
+
+
 async def test_a_blocked_account_opens_no_stream(h):
     h.host.request.owner_persistence_blocked = asyncio.Event()
     h.host.request.owner_persistence_blocked.set()
@@ -416,3 +727,247 @@ async def test_blocking_the_account_stops_its_audio_and_its_queued_lines(h):
     h.raw.finish.assert_called_once()
     assert h.watched.socket is None and not h.watched.pending
     assert h.host.state.active is True  # Only the display stream closes here.
+
+
+async def test_a_page_closed_and_opened_again_is_counted_only_once_it_stayed_open(h):
+    clock = asyncio.Queue()
+    h.host.wait = lambda seconds: clock.get()
+    h.dial.side_effect = RuntimeError('provider down')
+    before = outcomes()
+    module.observe_client_state(h.receiver, VISIBLE)
+    counting = h.receiver._watched_counting
+    await asyncio.sleep(0)
+    h.receiver._watched_open_since -= 4.9
+    module.observe_client_state(h.receiver, HIDDEN)
+    module.observe_client_state(h.receiver, VISIBLE)
+    clock.put_nowait(False)
+    await asyncio.sleep(0.01)
+    assert not counting.done() and counted(before) == {}  # The second opening has only just begun.
+    h.receiver._watched_open_since -= module.WANTED_AFTER_SECONDS
+    clock.put_nowait(False)
+    await asyncio.wait_for(counting, timeout=1)
+    assert counted(before) == {'wanted': 1, 'not_attached': 1}
+
+
+async def test_a_page_closed_too_soon_leaves_the_count_to_the_next_opening(h):
+    before = outcomes()
+    module.observe_client_state(h.receiver, VISIBLE)
+    first = h.receiver._watched_counting
+    module.observe_client_state(h.receiver, {'foreground': False, 'transcript_visible': True})
+    await asyncio.wait_for(first, timeout=1)
+    assert h.receiver._watched_counting is None
+    time_passes(h)
+    module.observe_client_state(h.receiver, VISIBLE)
+    await settle(h)
+    await h.receiver._watched_counting
+    assert counted(before)['wanted'] == 1
+
+
+async def test_a_stream_that_arrives_while_the_plan_is_read_still_counts_as_late(h):
+    time_passes(h)
+    h.dial.side_effect = RuntimeError('provider down')
+    reading, release = asyncio.Event(), asyncio.Event()
+
+    class Admission:
+        reason, managed = 'allowance_unavailable', True
+        refreshes = 0
+
+        async def refresh(self, *, force):
+            self.refreshes += 1
+            reading.set()
+            await release.wait()
+            self.reason = 'admitted'
+
+        def allowed(self, provider):
+            return self.reason == 'admitted'
+
+    h.receiver.cap_admission = Admission()
+    before = outcomes()
+    module.observe_client_state(h.receiver, VISIBLE)
+    await reading.wait()
+    await asyncio.sleep(0.01)
+    h.watched.socket = h.raw
+    release.set()
+    await h.receiver._watched_counting
+    assert counted(before) == {'wanted': 1, 'not_attached': 1}
+
+
+async def test_a_plan_that_was_read_is_not_read_again_for_the_count(h):
+    time_passes(h)
+    h.receiver.cap_admission = admission = SimpleNamespace(
+        reason='admitted', refresh=AsyncMock(), allowed=Mock(return_value=True)
+    )
+    module.observe_client_state(h.receiver, VISIBLE)
+    await settle(h)
+    await h.receiver._watched_counting
+    admission.refresh.assert_not_awaited()
+
+
+async def test_the_first_page_on_a_new_server_asks_the_real_rule_for_everyone(unseen, monkeypatch):
+    answer_for_everyone = reliability_flags._everyone_answer
+    h = unseen(on=())  # The account's own lookup finds nothing: the fault.
+    monkeypatch.setattr(reliability_flags, '_everyone_answer', answer_for_everyone)
+    rule = reliability_flags.omi_flags.FlagRule.from_doc(EXPERIMENT, {'active': True, 'rollout_percentage': 100})
+    held = reliability_flags.omi_flags.Snapshot(1, {EXPERIMENT: rule})
+    monkeypatch.setattr(reliability_flags.omi_flags, 'snapshot', lambda: held)
+    time_passes(h)
+    before = outcomes()
+    module.observe_client_state(h.receiver, VISIBLE)
+    await h.receiver._watched_counting
+    assert counted(before) == {'wanted': 1, 'not_attached': 1}
+
+
+async def test_every_counter_is_exported_from_zero(monkeypatch):
+    registry = prometheus_client.CollectorRegistry()
+    counter = functools.partial(prometheus_client.Counter, registry=registry)
+    monkeypatch.setattr(prometheus_client, 'Counter', counter)
+    spec = importlib.util.spec_from_file_location('watched_stream_at_start', module.__file__)
+    spec.loader.exec_module(importlib.util.module_from_spec(spec))  # As a server that has just started.
+    for name in ('opened', 'failed', 'first_line', 'wanted', 'not_attached'):
+        assert registry.get_sample_value('omi_listen_watched_stream_total', {'outcome': name}) == 0
+
+
+async def test_each_stream_counts_its_own_first_line(h):
+    before = outcomes()
+    for _ in range(2):
+        module.observe_client_state(h.receiver, VISIBLE)
+        h.watched.next_open_at = 0.0
+        await flush(h)
+        await settle(h)
+        await flush(h)
+        h.dial.call_args.args[0]([word('synthetic', 0.0, 0.5)])
+        await settle(h)
+        module.observe_client_state(h.receiver, HIDDEN)
+    assert counted(before) == {'opened': 2, 'first_line': 2}
+
+
+# --- the lookup's own guards --------------------------------------------------------------------------------
+
+
+async def test_a_second_attach_during_the_lookup_starts_no_second_one(unseen):
+    h = unseen()
+    module.attach_watched_stream(h.receiver)
+    lookup = h.receiver._watched_lookup
+    module.attach_watched_stream(h.receiver)
+    module.observe_client_state(h.receiver, VISIBLE)
+    assert h.receiver._watched_lookup is lookup
+    await looked_up(h)
+    assert len(h.lifetime) == 1
+
+
+async def test_a_session_no_longer_batch_only_after_the_lookup_attaches_nothing(unseen):
+    h = unseen()
+    module.attach_watched_stream(h.receiver)
+    h.host.server_batch_only = False
+    await looked_up(h)
+    assert h.watched is None and h.lifetime == []
+
+
+@pytest.mark.parametrize('report', [HIDDEN, {'foreground': False, 'transcript_visible': True}])
+async def test_only_an_open_page_asks_again_after_a_failed_lookup(unseen, report):
+    h = unseen(broken=True)
+    await attached(h)
+    lookup = h.receiver._watched_lookup
+    module.observe_client_state(h.receiver, report)
+    assert h.receiver._watched_lookup is lookup
+    module.observe_client_state(h.receiver, VISIBLE)
+    assert h.receiver._watched_lookup is not lookup
+    await looked_up(h)
+
+
+async def test_one_switch_known_alone_opens_nothing(unseen):
+    """A worker thread elsewhere has learned instant_live_text by itself; the account also has its own stream."""
+    h = unseen(on=(EXPERIMENT, module.SUPERSEDED_BY))
+    reliability_flags._answers[(EXPERIMENT, 'owner')] = (True, time.monotonic())
+    module.attach_watched_stream(h.receiver)
+    module.observe_client_state(h.receiver, VISIBLE)
+    await flush(h)
+    await looked_up(h)
+    await flush(h)
+    h.dial.assert_not_awaited()
+
+
+# --- the plan ----------------------------------------------------------------------------------------------
+
+
+def plan(h, monkeypatch, *, hours, reason='admitted'):
+    """A session under plan enforcement; ``hours`` can change, and every read of it is counted."""
+    state = SimpleNamespace(hours=hours, reads=0)
+
+    def read(*args, **kwargs):
+        state.reads += 1
+        return SimpleNamespace(remaining_seconds=None if state.hours else 0, reason=reason, managed=state.hours)
+
+    monkeypatch.setattr(stt_cap_dispatch, 'funded_allowance', read)
+    h.receiver.cap_admission = stt_cap_dispatch.LiveAdmission('owner')
+    return state
+
+
+async def test_no_credits_outside_plan_enforcement_opens_no_stream_until_there_are_some(h):
+    h.host.user_has_credits = False
+    module.observe_client_state(h.receiver, VISIBLE)
+    await flush(h)
+    await settle(h)
+    h.dial.assert_not_awaited()
+    assert not h.watched.pending and h.host.state.active
+    h.host.user_has_credits = True  # The usage loop's next read.
+    await flush(h)
+    await settle(h)
+    h.dial.assert_awaited_once()
+
+
+async def test_an_account_the_enforcement_does_not_decide_for_keeps_the_credit_decision(h, monkeypatch):
+    plan(h, monkeypatch, hours=True, reason='dispatch_scope_disabled')
+    h.host.user_has_credits = False
+    module.observe_client_state(h.receiver, VISIBLE)
+    await settle(h)
+    await flush(h)
+    h.dial.assert_not_awaited()
+
+
+@pytest.mark.parametrize('reason', ['plan_allowance_exhausted', 'allowance_unavailable'])
+async def test_a_denied_page_reads_the_plan_once_and_the_usage_loop_brings_words_back(h, monkeypatch, reason):
+    monkeypatch.setattr(module, 'RETRY_SECONDS', 0.0)
+    state = plan(h, monkeypatch, hours=False, reason=reason)
+    module.observe_client_state(h.receiver, VISIBLE)
+    for _ in range(34):
+        await flush(h)
+        await settle(h)
+    h.dial.assert_not_awaited()
+    assert state.reads == 1
+    state.hours = True
+    await h.receiver.cap_admission.refresh(force=False)  # What the usage loop does every minute.
+    await flush(h)
+    await settle(h)
+    h.dial.assert_awaited_once()
+
+
+@pytest.mark.parametrize('enforced', [True, False], ids=['plan enforcement', 'credits'])
+async def test_a_plan_used_up_while_watching_stops_the_words_and_not_the_recording(h, monkeypatch, enforced):
+    state = plan(h, monkeypatch, hours=True) if enforced else None
+    module.observe_client_state(h.receiver, VISIBLE)
+    await settle(h)
+    await flush(h)
+    assert h.raw.send.call_count == 1
+    if enforced:
+        state.hours = False
+        await h.receiver.cap_admission.refresh(force=False)
+    else:
+        h.host.user_has_credits = False
+    await flush(h)
+    assert h.raw.send.call_count == 1
+    h.raw.finish.assert_called_once()
+    assert h.watched.socket is None and h.host.state.active
+
+
+async def test_a_plan_read_that_fails_opens_nothing_and_is_not_repeated(h, monkeypatch):
+    monkeypatch.setattr(module, 'RETRY_SECONDS', 0.0)
+    reads = Mock(side_effect=RuntimeError('plan unreadable'))
+    monkeypatch.setattr(stt_cap_dispatch, 'funded_allowance', reads)
+    h.receiver.cap_admission = stt_cap_dispatch.LiveAdmission('owner')
+    module.observe_client_state(h.receiver, VISIBLE)
+    for _ in range(5):
+        await flush(h)
+        await settle(h)
+    h.dial.assert_not_awaited()
+    assert reads.call_count == 1 and h.host.state.active

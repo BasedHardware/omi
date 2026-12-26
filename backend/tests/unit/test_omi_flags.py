@@ -4,6 +4,7 @@ import hashlib
 import json
 import subprocess
 import sys
+import threading
 from datetime import datetime, timezone
 from types import SimpleNamespace
 from unittest.mock import Mock
@@ -243,6 +244,57 @@ def test_superwall_paywall_enrollment_is_a_subset_of_the_reservation(store):
     enrolled = {uid for uid in uids if omi_flags.shows_superwall_paywall(uid, 'ios')}
     assert enrolled == {uid for uid in uids if omi_flags.in_superwall_paywall_layer(uid)}
     assert 900 < len(enrolled) < 1100
+
+
+@pytest.fixture
+def slow_first_load(store, monkeypatch):
+    """The first read of the store has started and hangs until ``release``."""
+    started, release = threading.Event(), threading.Event()
+    read_all = store.read_all
+
+    def slow(client):
+        started.set()
+        assert release.wait(5)
+        return read_all(client)
+
+    monkeypatch.setattr(store, 'read_all', slow)
+    store.release = release
+    first = threading.Thread(target=omi_flags.resolve, args=('proactivity_v2', 'first'))
+    first.start()
+    assert started.wait(5)
+    yield store
+    release.set()
+    first.join(5)
+
+
+@pytest.mark.parametrize('fails', [False, True])
+def test_a_second_thread_waits_for_the_first_load_instead_of_reading_an_empty_store(slow_first_load, fails):
+    store, answers = slow_first_load, []
+    store.fail = fails
+    second = threading.Thread(target=lambda: answers.append(omi_flags.resolve('proactivity_v2', 'second')))
+    second.start()
+    second.join(0.05)
+    assert second.is_alive() and answers == []
+    store.release.set()
+    second.join(5)
+    assert answers == [None if fails else omi_flags.Resolved(True)]
+    assert store.reads == (0 if fails else 1)
+    assert (omi_flags.snapshot_age_seconds() == float('inf')) is fails  # Waiting is not a successful read.
+
+
+async def test_an_event_loop_does_not_wait_for_the_first_load(slow_first_load):
+    assert omi_flags.snapshot() is omi_flags.EMPTY
+
+
+def test_several_flags_are_answered_from_one_snapshot(store, monkeypatch):
+    store.docs['receipt_long_poll'] = store.docs['proactivity_v2']
+    keys = ('proactivity_v2', 'receipt_long_poll', 'receipt_finished_note', 'missing')
+    reads = Mock(side_effect=omi_flags.snapshot)
+    monkeypatch.setattr(omi_flags, 'snapshot', reads)
+    answers = omi_flags.resolve_all(keys, 'u')
+    reads.assert_called_once()
+    assert answers == {key: omi_flags.resolve(key, 'u') for key in keys}
+    assert answers['receipt_finished_note'].enabled and answers['missing'] is None
 
 
 def test_refresh_polls_version_and_reloads_only_on_change(store):

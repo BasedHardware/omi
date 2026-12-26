@@ -18,7 +18,9 @@ import contextvars
 import logging
 import time
 from collections import OrderedDict
+from concurrent.futures import Future
 from threading import Lock
+from typing import Any
 
 from config import reliability_experiments
 from utils import executors, omi_flags
@@ -31,8 +33,12 @@ MAX_ANSWERS = 8192
 _lock = Lock()
 # (key, uid) -> (admitted, monotonic time learned). Oldest answers leave first.
 _answers: OrderedDict[tuple[str, str], tuple[bool, float]] = OrderedDict()
-# Accounts whose rules a worker thread is learning now: one task per account, whatever the key asked for.
-_refreshing: set[str] = set()
+# uid -> (every rule that admits the account, monotonic time learned), read in one pass from one snapshot. For a
+# decision that needs two rules to agree; ``_answers`` can hold them from different reads.
+_passes: OrderedDict[str, tuple[frozenset[str], float]] = OrderedDict()
+# Accounts whose rules a worker thread is learning now: one task per account, whatever the key asked for. The
+# value is that task (None until it is submitted), which ``warm`` waits for instead of sending a second one.
+_refreshing: dict[str, Future[Any] | None] = {}
 # key -> (admits every account, monotonic time learned, the rule's payload while it does), and the keys a
 # worker thread is learning now.
 _everyone: dict[str, tuple[bool, float, str | None]] = {}
@@ -53,10 +59,33 @@ def _learn(key: str, uid: str) -> bool:
         logger.warning('event=reliability_flag outcome=read_failed exception_type=%s', type(error).__name__)
         admitted = False
     with _lock:
-        _answers[(key, uid)] = (admitted, _now())
-        _answers.move_to_end((key, uid))
-        while len(_answers) > MAX_ANSWERS:
-            _answers.popitem(last=False)
+        _keep(key, uid, admitted)
+    return admitted
+
+
+def _keep(key: str, uid: str, admitted: bool) -> None:
+    """Under ``_lock``."""
+    _answers[(key, uid)] = (admitted, _now())
+    _answers.move_to_end((key, uid))
+    while len(_answers) > MAX_ANSWERS:
+        _answers.popitem(last=False)
+
+
+def _learn_pass(uid: str) -> frozenset[str]:
+    """Learn every rule of the account from one snapshot and publish the answers together."""
+    try:
+        resolved = omi_flags.resolve_all(reliability_experiments.EXPERIMENTS, uid)
+        admitted = frozenset(key for key, answer in resolved.items() if answer is not None and answer.enabled)
+    except Exception as error:
+        logger.warning('event=reliability_flag outcome=read_failed exception_type=%s', type(error).__name__)
+        admitted = frozenset()
+    with _lock:
+        for key in reliability_experiments.EXPERIMENTS:
+            _keep(key, uid, key in admitted)
+        _passes[uid] = (admitted, _now())
+        _passes.move_to_end(uid)
+        while len(_passes) > MAX_ANSWERS:
+            _passes.popitem(last=False)
     return admitted
 
 
@@ -70,15 +99,17 @@ def _on_event_loop() -> bool:
 
 def _learn_all(uid: str) -> None:
     try:
-        for key in reliability_experiments.EXPERIMENTS:
-            _learn(key, uid)
+        _learn_pass(uid)
     finally:
         with _lock:
-            _refreshing.discard(uid)
+            _refreshing.pop(uid, None)
 
 
 def _submit(uid: str) -> None:
-    executors.get_rollout_executor().submit(contextvars.copy_context().run, _learn_all, uid)
+    learning = executors.get_rollout_executor().submit(contextvars.copy_context().run, _learn_all, uid)
+    with _lock:
+        if uid in _refreshing:  # Not finished yet.
+            _refreshing[uid] = learning
 
 
 def admits(key: str, uid: str) -> bool:
@@ -87,30 +118,53 @@ def admits(key: str, uid: str) -> bool:
     with _lock:
         known = _answers.get((key, uid))
         stale = known is None or _now() - known[1] >= REFRESH_SECONDS
-        refresh = stale and uid not in _refreshing
-        if refresh:
-            _refreshing.add(uid)
-    if refresh:
-        try:
-            _submit(uid)
-        except Exception:
-            # A full queue or a closing pool: keep the answer held and try again on a later check.
-            with _lock:
-                _refreshing.discard(uid)
+    if stale:
+        _refresh(uid)
     return known is not None and known[0]
+
+
+def _refresh(uid: str) -> None:
+    with _lock:
+        if uid in _refreshing:
+            return
+        _refreshing[uid] = None
+    try:
+        _submit(uid)
+    except Exception:
+        # A full queue or a closing pool: keep the answer held and try again on a later check.
+        with _lock:
+            _refreshing.pop(uid, None)
+
+
+def admitted_rules(uid: str) -> frozenset[str] | None:
+    """Every rule that admits the account, all from one read of the store. On an event loop None until this
+    process has made such a read for the account, so a caller can tell "not known yet" from "off"."""
+    if not _on_event_loop():
+        return _learn_pass(uid)
+    with _lock:
+        known = _passes.get(uid)
+        stale = known is None or _now() - known[1] >= REFRESH_SECONDS
+    if stale:
+        _refresh(uid)
+    return known[0] if known is not None else None
 
 
 async def warm(uid: str, key: str | None = None) -> None:
     """Learn the requested rule (or all rules) on a worker thread when the cached answer is stale."""
     now = _now()
     with _lock:
-        fresh = all(
+        read = _passes.get(uid)
+        fresh = (key is not None or (read is not None and now - read[1] < REFRESH_SECONDS)) and all(
             (known := _answers.get((name, uid))) is not None and now - known[1] < REFRESH_SECONDS
             for name in ((key,) if key is not None else reliability_experiments.EXPERIMENTS)
         )
+        learning = _refreshing.get(uid)
     if fresh:
         return
-    if key is None:
+    if key is None and learning is not None:
+        # Not awaited directly: a cancelled caller must not cancel the task others wait for.
+        await asyncio.wait({asyncio.wrap_future(learning)})
+    elif key is None:
         await executors.run_blocking(executors.get_rollout_executor(), _learn_all, uid)
     else:
         await executors.run_blocking(executors.get_rollout_executor(), _learn, key, uid)
@@ -160,6 +214,15 @@ def everyone_payload(key: str) -> str | None:
     return _everyone_answer(key)[1]
 
 
+async def warm_everyone(key: str) -> None:
+    """Learn on a worker thread whether rule ``key`` admits every account, when that is not fresh."""
+    with _lock:
+        known = _everyone.get(key)
+        fresh = known is not None and _now() - known[1] < REFRESH_SECONDS
+    if not fresh:
+        await executors.run_blocking(executors.get_rollout_executor(), _learn_everyone, key)
+
+
 def _learn_active(key: str) -> bool:
     try:
         rule = omi_flags.snapshot().rules.get(key)
@@ -198,6 +261,7 @@ def reset() -> None:
     """Forget every answer (tests)."""
     with _lock:
         _answers.clear()
+        _passes.clear()
         _refreshing.clear()
         _everyone.clear()
         _everyone_refreshing.clear()
@@ -207,5 +271,12 @@ def reset() -> None:
 
 def configure() -> None:
     reliability_experiments.configure_resolver(
-        admits, warm, rule_warmer=warm, everyone=everyone, rule_active=rule_active, everyone_payload=everyone_payload
+        admits,
+        warm,
+        rule_warmer=warm,
+        everyone=everyone,
+        rule_active=rule_active,
+        everyone_payload=everyone_payload,
+        admitted_rules=admitted_rules,
+        everyone_warmer=warm_everyone,
     )
