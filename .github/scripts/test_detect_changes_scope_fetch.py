@@ -74,12 +74,6 @@ class DetectChangesScopeFetchTests(unittest.TestCase):
         # Model a PR merge ref whose first parent is main, as actions/checkout sees it.
         git(source, "checkout", "-b", "merge", base)
         git(source, *identity, "merge", "--no-ff", "pr-merge", "-m", "merge")
-        if event == "merge_group":
-            # A later docs-only queue entry stacks on the one under test. The
-            # group's scope must still cover the entry ahead of it.
-            (source / "later.md").write_text("later\n")
-            git(source, "add", ".")
-            git(source, *identity, "commit", "-m", "later queue entry")
         checkout = tmp_path / "checkout"
         subprocess.run(
             ["git", "clone", "--no-local", "--depth=1", "--branch=merge", str(source), str(checkout)],
@@ -95,16 +89,20 @@ class DetectChangesScopeFetchTests(unittest.TestCase):
         output = tmp_path / "output"
         environment = os.environ | {
             "EVENT_NAME": event,
-            "PR_BASE_REF": "refs/heads/main" if event == "merge_group" else "main",
+            "PR_BASE_REF": "main",
             "PUSH_BEFORE": base,
+            "MERGE_GROUP_BASE_SHA": base,
             "FULL_CI": "true",
             "NIGHTLY_MAIN_SHA": "",
             "GITHUB_OUTPUT": str(output),
         }
         subprocess.run(["bash", "-e", "-c", fetch], cwd=checkout, env=environment, check=True, timeout=15)
-        self.assertEqual(git(checkout, "rev-parse", "--is-shallow-repository"), "false")
-        if event != "push":
-            # The fetch must restore the base branch ref itself, not just history: a
+        if event == "merge_group":
+            self.assertEqual(git(checkout, "rev-parse", "--is-shallow-repository"), "true")
+        else:
+            self.assertEqual(git(checkout, "rev-parse", "--is-shallow-repository"), "false")
+        if event == "pull_request":
+            # The fetch must restore the PR base ref itself, not just history: a
             # refspec that fetched another branch would leave this stale.
             self.assertEqual(git(checkout, "rev-parse", "--verify", "refs/remotes/origin/main"), base)
         # Every event's fetch must put the commit the scope step diffs from in
@@ -113,7 +111,7 @@ class DetectChangesScopeFetchTests(unittest.TestCase):
         result = subprocess.run(
             ["bash", "-e", "-c", scope],
             cwd=checkout,
-            env=environment,
+            env=environment | {"PR_BASE_REF": "origin/main"},
             text=True,
             capture_output=True,
             check=True,

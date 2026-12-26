@@ -134,7 +134,7 @@ REMOVED_NIGHTLY_JOBS = {
     "repo-checks.yml": {"metadata-preflight"},
     "backend-hermetic-e2e.yml": {
         "replay-harness-phase0a-gauntlet",
-        # SCA-9202: merge groups use the shared scope and hermetic-e2e jobs.
+        # SCA-9202: backend-unit-tests.yml runs hermetic-e2e for merge groups.
         "hermetic-e2e-merge-group",
         "listen-pusher-stack-gauntlet-merge-group",
         "sync-cloud-tasks-stack-gauntlet-merge-group",
@@ -149,8 +149,8 @@ ADDED_NIGHTLY_JOBS = {
     "repo-checks.yml": {"main-push-manifest"},
     # SCA-9202: the proof job became a scope job, three shards and a slim gate.
     "backend-emulator-proofs.yml": {"scope", "emulator-proofs-gate"},
-    # SCA-9202: pull requests and manual runs; it never starts in a nightly call.
-    "backend-unit-tests.yml": {"backend-unit-shard-pr"},
+    # SCA-9202: pull requests and manual runs, and merge groups; neither starts in a nightly call.
+    "backend-unit-tests.yml": {"backend-unit-shard-pr", "hermetic-e2e"},
 }
 
 # 2026-12-10 CI queue: two shell-only gates moved to the one-CPU ubuntu-slim
