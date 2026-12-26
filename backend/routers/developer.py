@@ -123,6 +123,7 @@ from utils import deleted_time_counts
 from utils import external_list_reads as external_lists
 from utils import external_polling_cache as polling_cache
 from utils.developer_item_reads import project_structured_defaults, read_conversation_item, redact_developer_summaries
+from utils.batch_pipeline.realtime_webhooks import dispatch_uploaded_transcript
 from utils.conversations import history_gate, transcribing_hold
 from utils.conversations.cloud_sync import setting_at_creation
 from utils.conversations.deleted_upload import remove_deleted_upload_or_retry
@@ -2616,6 +2617,12 @@ def _hand_off_from_segments(uid: str, upload: _FromSegmentsUpload, *, client_kin
         record_product_event("conversation_created", client_kind=client_kind, app_build=app_build, uid=uid)
 
 
+def _send_uploaded_transcript(uid: str, upload: _FromSegmentsUpload, client_kind: str) -> None:
+    """On-device Mac recordings never stream, so the realtime webhook and apps get the stored upload."""
+    if upload.conversation is not None:
+        dispatch_uploaded_transcript(uid, upload.conversation, upload.request.client_session_id, client_kind)
+
+
 async def _await_from_segments(
     uid: str, request: CreateConversationFromTranscriptRequest, conversation_id: str, wait_seconds: float
 ) -> ConversationResponse:
@@ -2705,13 +2712,17 @@ async def create_conversation_from_segments_user(
             db_executor,
             partial(_hand_off_from_segments, uid, upload, client_kind=client_kind, app_build=app_build),
         )
+        await run_blocking(db_executor, _send_uploaded_transcript, uid, upload, client_kind)
     elif upload.conversation is not None:
+
+        def process_and_send() -> ConversationResponse:
+            answer = _process_from_segments_inline(uid, upload, client_kind=client_kind, app_build=app_build)
+            if answer.status != 'deleted':
+                _send_uploaded_transcript(uid, upload, client_kind)
+            return answer
+
         worker = start_background_task(
-            run_blocking(
-                from_segments_executor,
-                partial(_process_from_segments_inline, uid, upload, client_kind=client_kind, app_build=app_build),
-            ),
-            name='from_segments_processing',
+            run_blocking(from_segments_executor, process_and_send), name='from_segments_processing'
         )
         done, _ = await asyncio.wait({worker}, timeout=wait_seconds)
         if not done:

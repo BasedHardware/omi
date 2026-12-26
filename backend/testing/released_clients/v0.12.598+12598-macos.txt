@@ -1,0 +1,268 @@
+GET /v1/account/cutover/control  reads=AccountCutoverControl
+GET /v1/action-items
+POST /v1/action-items  body=description  reads=TaskActionItem
+PATCH /v1/action-items/batch  body=items
+POST /v1/action-items/batch-delete  body=ids  reads=BatchDeleteResponse
+GET /v1/action-items/ids  query=completed  reads=ActionItemIdsResponse
+POST /v1/action-items/restore-legacy-conversation-items  query=limit  reads=LegacyConversationRecoveryPage
+POST /v1/action-items/share  body=task_ids  reads=ShareTasksResponse
+DELETE /v1/action-items/{}
+GET /v1/action-items/{}  reads=TaskActionItem
+PATCH /v1/action-items/{}  reads=TaskActionItem
+GET /v1/app-capabilities  reads=OmiAppCapability
+GET /v1/app-categories  reads=OmiAppCategory
+GET /v1/apps  query=limit  reads=OmiApp
+POST /v1/apps/disable  query=app_id
+POST /v1/apps/enable  query=app_id
+GET /v1/apps/enabled
+POST /v1/apps/review  query=app_id  body=score
+GET /v1/apps/{}  reads=OmiAppDetails
+GET /v1/apps/{}/reviews  reads=OmiAppReview
+GET /v1/attention-items  reads=AttentionLedgerPage,AttentionLedgerRetry
+POST /v1/attention-items/{}/retry  reads=AttentionLedgerRetry
+GET /v1/calendar/google/calendars  reads=GoogleCalendarSelection
+PUT /v1/calendar/google/calendars  body=account_id,selected_ids  reads=GoogleCalendarSelection
+GET /v1/calendar/google/events  query=max_results,time_max,time_min  reads=GoogleCalendarGrantEvent
+GET /v1/candidates  query=limit,offset,status,surface
+POST /v1/candidates  body=capture_confidence,evidence_refs,ownership_confidence,source_surface
+GET /v1/candidates/control
+POST /v1/candidates/from-conversation  body=action_item_index,conversation_id,expected_description
+GET /v1/candidates/{}
+POST /v1/candidates/{}/accept  reads=OmiAPI.CandidateResolutionReceipt
+POST /v1/candidates/{}/reject  reads=OmiAPI.CandidateResolutionReceipt
+POST /v1/chat/deferrals  body=continuity_key,control_generation,owner_fence,question,source_surface,subject  reads=ChatFirstDeferralReceipt
+POST /v1/chat/materialize-prompts  body=control_generation,owner_fence,source_surface
+POST /v1/connectors/synthesize  body=items,source  reads=ConnectorSynthesisResponse
+GET /v1/conversations  reads=ServerConversation
+POST /v1/conversations  reads=ForceProcessConversationResponse,ServerConversation
+GET /v1/conversations/count  query=include_discarded,sources  reads=CountResponse
+POST /v1/conversations/from-segments  body=transcript_segments  reads=CreateConversationFromSegmentsResponse
+POST /v1/conversations/merge  body=conversation_ids  reads=MergeConversationsResponse
+POST /v1/conversations/search  reads=ConversationSearchResult
+DELETE /v1/conversations/{}  query=cascade
+GET /v1/conversations/{}  query=include_discarded,source  reads=ServerConversation
+PATCH /v1/conversations/{}/action-items  body=items_idx,values  reads=ConversationActionItemStatusResponse
+PATCH /v1/conversations/{}/assign-speaker/{}  query=assign_type  reads=SpeakerAssignmentReceipt
+POST /v1/conversations/{}/capture-group/separate
+GET /v1/conversations/{}/finalization  reads=ConversationFinalizationStatusResponse
+POST /v1/conversations/{}/finalize  reads=ForceProcessConversationResponse,ServerConversation
+PATCH /v1/conversations/{}/folder  reads=ConversationMutationResponse,ServerConversation
+GET /v1/conversations/{}/photos/{}/image
+POST /v1/conversations/{}/reprocess  query=app_id  reads=ServerConversation
+GET /v1/conversations/{}/screenshots
+DELETE /v1/conversations/{}/screenshots/{}
+PATCH /v1/conversations/{}/segments/assign-bulk  body=assign_type,segment_ids
+POST /v1/conversations/{}/share-email  body=recipient_emails  reads=ConversationShareEmailResponse
+GET /v1/conversations/{}/share-recipients  reads=ConversationShareRecipient,ConversationShareRecipientsResponse
+PATCH /v1/conversations/{}/starred  query=starred  reads=ConversationMutationResponse,ServerConversation
+PATCH /v1/conversations/{}/title  query=title  reads=ConversationMutationResponse,ServerConversation
+PATCH /v1/conversations/{}/visibility  query=value,visibility
+GET /v1/csat/config  query=platform  reads=CsatConfig
+POST /v1/csat/ratings  body=platform,score  reads=CsatRatingReceipt
+GET /v1/flags  query=surface  reads=OmiAPI.ClientFlagsResponse
+GET /v1/folders  reads=Folder
+POST /v1/folders  body=name  reads=Folder
+GET /v1/folders/{}
+PATCH /v1/folders/{}  reads=Folder
+POST /v1/frame-requests/{}/promote  body=conversation_id,device_id  ok=200
+POST /v1/frame-requests/{}/state  body=device_id,state  ok=200
+POST /v1/frame-requests/{}/upload  query=account_generation,device_id  body=file  ok=200
+POST /v1/goals  body=title
+GET /v1/goals/all  reads=OmiAPI.GoalResponse
+POST /v1/goals/canonical  body=title  reads=OmiAPI.GoalResponse
+GET /v1/goals/canonical/list  query=include_ended  reads=OmiAPI.GoalResponse
+DELETE /v1/goals/{}
+PATCH /v1/goals/{}
+GET /v1/goals/{}/detail  reads=OmiAPI.GoalDetailProjection
+DELETE /v1/goals/{}/focus  reads=OmiAPI.GoalResponse
+POST /v1/goals/{}/focus  reads=OmiAPI.GoalResponse
+POST /v1/goals/{}/lifecycle  body=relationship_disposition,status  reads=OmiAPI.GoalResponse
+PATCH /v1/goals/{}/progress  query=current_value
+DELETE /v1/integrations/{}
+GET /v1/integrations/{}  reads=IntegrationConnectionResponse
+GET /v1/integrations/{}/oauth-url  reads=IntegrationOAuthURLResponse
+DELETE /v1/knowledge-graph
+GET /v1/knowledge-graph  reads=KnowledgeGraphResponse
+GET /v1/knowledge-graph/canonical  reads=KnowledgeGraphResponse
+POST /v1/knowledge-graph/extract  body=text  reads=KnowledgeGraphExtractResponse
+POST /v1/knowledge-graph/rebuild  query=limit  reads=RebuildGraphResponse
+GET /v1/mcp
+POST /v1/mcp/keys  body=name  reads=MCPKeyCreatedResponse
+GET /v1/mcp/oauth/grants  reads=OAuthGrantsResponse
+DELETE /v1/mcp/oauth/grants/{}
+GET /v1/mcp/sse
+POST /v1/memories/extract  body=text  reads=MemoryLogExtractResponse
+GET /v1/payments/available-plans  reads=AvailablePlansResponse
+GET /v1/payments/cancel
+POST /v1/payments/checkout-session  body=price_id
+POST /v1/payments/customer-portal  reads=CustomerPortalResponse
+GET /v1/payments/overage-info  reads=OverageInfoResponse
+GET /v1/payments/success  query=session_id
+POST /v1/payments/upgrade-subscription  body=price_id  reads=UpgradeSubscriptionResponse
+GET /v1/pending-work
+POST /v1/screen-activity/sync  body=rows  ok=200  reads=OmiAPI.ScreenActivitySyncResponse
+POST /v1/screen-frame-egress/adjudications  body=attempt_id,candidates,purpose,schema_version,subject
+GET /v1/screen-frame-egress/settings  reads=ScreenFrameSettingsWire
+PATCH /v1/screen-frame-egress/settings  body=meeting_note_screenshots_enabled  reads=ScreenFrameSettingsWire
+GET /v1/screen-task/admission  reads=ScreenTaskServerAdmission
+POST /v1/screen-task/gate  body=ocr_text  reads=OmiAPI.ScreenTaskGateResponse
+POST /v1/sync/audio/{}/precache  reads=CaptureAudioPrecacheResponse
+GET /v1/sync/audio/{}/urls  reads=CaptureAudioURLsResponse
+PUT /v1/task-intelligence/context-snapshot  body=device_id,expires_at,generated_at,snapshot_id  reads=OmiAPI.SnapshotReceipt
+POST /v1/task-intelligence/feedback  body=action,subject_id,subject_kind  reads=OmiAPI.FeedbackRecord
+POST /v1/task-intelligence/interventions  body=dedupe_key,expires_at,subject_id,subject_kind,surface  reads=OmiAPI.InterventionRecord
+POST /v1/task-intelligence/outcomes  body=attribution_chain_id,outcome_code,subject_id,subject_kind  reads=OmiAPI.OutcomeRecord
+POST /v1/tts/synthesize  body=text
+GET /v1/tts/voices  reads=AssistantVoiceCatalogResponse
+DELETE /v1/users/ai-profile
+GET /v1/users/ai-profile
+PATCH /v1/users/ai-profile
+POST /v1/users/ai-profile/refresh
+GET /v1/users/assistant-settings
+PATCH /v1/users/assistant-settings
+POST /v1/users/client-state  body=foreground,session_id,surface_open,transcript_visible
+GET /v1/users/daily-summaries  query=limit
+POST /v1/users/daily-summaries  body=date
+GET /v1/users/daily-summaries/{}
+POST /v1/users/daily-summaries/{}/regenerate
+GET /v1/users/daily-summary-settings  reads=DailySummarySettings
+PATCH /v1/users/daily-summary-settings
+DELETE /v1/users/delete-account
+POST /v1/users/desktop-usage/daily  body=client_device_id,date,listening_seconds,proactive_cards_acted,proactive_cards_shown,ptt_turns,timezone,watching_seconds
+GET /v1/users/export  query=stream  ok=200
+GET /v1/users/language
+PATCH /v1/users/language  body=language  reads=SetUserLanguageResponse
+DELETE /v1/users/me/byok-active
+POST /v1/users/me/byok-active  body=fingerprints
+POST /v1/users/me/llm-usage
+GET /v1/users/me/llm-usage/total
+GET /v1/users/me/subscription  reads=UserSubscriptionResponse
+GET /v1/users/me/trial  reads=TrialMetadataResponse
+GET /v1/users/me/usage-quota  reads=ChatUsageQuota
+GET /v1/users/notification-settings  reads=NotificationSettingsResponse
+PATCH /v1/users/notification-settings  reads=NotificationSettingsResponse
+PATCH /v1/users/onboarding
+GET /v1/users/people  reads=Person
+POST /v1/users/people  body=name  reads=Person
+PUT /v1/users/preferences/app  query=app_id
+GET /v1/users/private-cloud-sync  reads=PrivateCloudSyncResponse
+POST /v1/users/private-cloud-sync  query=value
+GET /v1/users/profile  reads=UserProfileResponse
+GET /v1/users/stats/chat-messages  reads=CountResponse
+GET /v1/users/store-recording-permission  reads=RecordingPermissionResponse
+POST /v1/users/store-recording-permission  query=value
+GET /v1/users/transcription-preferences
+PATCH /v1/users/transcription-preferences
+GET /v1/users/voice  reads=AssistantVoicePreferenceResponse
+PATCH /v1/users/voice  body=voice_id  reads=AssistantVoicePreferenceResponse
+GET /v1/what-matters-now  reads=OmiAPI.WhatMattersNowProjection
+POST /v1/what-matters-now/evaluate  reads=OmiAPI.WhatMattersNowProjection
+POST /v1/work-intents  reads=OmiAPI.WorkIntentReceipt
+GET /v1/workstreams/{}  reads=OmiAPI.WorkstreamDetailProjection
+POST /v1/workstreams/{}/artifacts  body=content_hash,kind,logical_key,uri,version  reads=OmiAPI.ArtifactDescriptor
+PUT /v1/workstreams/{}/checkpoints/{}  body=context_summary,last_event_sequence,runtime_id  reads=OmiAPI.ContinuationCheckpoint
+GET /v2/apps  query=limit,offset
+GET /v2/apps/search  reads=OmiApp
+DELETE /v2/chat-sessions/{}
+POST /v2/chat/materialize-prompts  body=control_generation,owner_fence,source_surface
+POST /v2/files  body=files  reads=ChatFileResponse
+POST /v2/files/video  body=duration_seconds,frame_times,frames  reads=ChatFileResponse
+GET /v2/messages  query=limit
+POST /v2/messages/share  reads=ShareChatResponse
+GET /v2/payments/plans  reads=OmiAPI.StorefrontResponse
+GET /v2/sync-local-files/{}
+POST /v2/voice-message/transcribe  ok=200  reads=PythonTranscribeResponse
+DELETE /v3/memories  query=scope
+GET /v3/memories  query=limit  reads=ServerMemory
+POST /v3/memories  body=content
+POST /v3/memories/batch  body=memories  reads=BatchMemoriesResponse
+PATCH /v3/memories/visibility  reads=MemoryStatusResponse
+DELETE /v3/memories/{}
+PATCH /v3/memories/{}  reads=MemoryStatusResponse
+PATCH /v3/memories/{}/read  reads=ServerMemory
+POST /v3/memories/{}/review  query=value  reads=MemoryStatusResponse
+PATCH /v3/memories/{}/visibility  reads=MemoryStatusResponse
+shape AccountCutoverControl: account_generation api_generation auth_bootstrap_reachable client_action=force_upgrade|migration_maintenance|none legacy_writes_allowed offline_queue_instruction=drain|none|quarantine product_traffic_allowed schema_version state=legacy|migrating|new|rolled_back_stranded stranded_new_data ui_generation
+shape ActionItemIdsResponse: ids
+shape AssistantVoiceCatalogResponse: default_voice_id voices voices.id voices.name
+shape AssistantVoicePreferenceResponse: voice_id
+shape AttentionLedgerPage: items items.conversation_id items.id items.kind items.retry items.retry.state items.retryable
+shape AttentionLedgerRetry: state
+shape AvailablePlansResponse: plans plans.id plans.interval plans.is_active plans.price_string plans.title plans.unit_amount
+shape BatchDeleteResponse: deleted_count deleted_ids status
+shape BatchMemoriesResponse: created_count memories memories.content memories.id
+shape CaptureAudioPrecacheResponse: status
+shape CaptureAudioURLsResponse: audio_files audio_files.duration audio_files.id audio_files.status conversation_audio.spans conversation_audio.spans.artifact_offset conversation_audio.spans.file_id conversation_audio.spans.len conversation_audio.spans.wall_offset conversation_audio.status
+shape ChatFileResponse: id
+shape ChatFirstDeferralReceipt: deferral_id
+shape ChatUsageQuota: allowed percent used
+shape ConnectorSynthesisResponse: memories profile tasks tasks.description tasks.due_at tasks.priority
+shape ConversationActionItemStatusResponse: status
+shape ConversationFinalizationStatusResponse: attempt_count job_id retryable status task_retry_count terminal
+shape ConversationMutationResponse: conversation conversation.local_summary.deviceClass conversation.local_summary.generatedAt conversation.local_summary.modelId conversation.local_summary.runtime conversation.local_summary.schemaVersion conversation.local_summary.transcriptSha256 conversation.local_summary.transcriptVerified status
+shape ConversationSearchResult: current_page items items.local_summary.deviceClass items.local_summary.generatedAt items.local_summary.modelId items.local_summary.runtime items.local_summary.schemaVersion items.local_summary.transcriptSha256 items.local_summary.transcriptVerified total_pages
+shape ConversationShareEmailResponse: sent_to
+shape ConversationShareRecipient: email
+shape ConversationShareRecipientsResponse: recipients recipients.email
+shape CountResponse: count
+shape CreateConversationFromSegmentsResponse: id
+shape CsatConfig: body comment_max_score enabled question_threshold revision thank_you_text title
+shape CsatRatingReceipt: created id
+shape CustomerPortalResponse: url
+shape DailySummarySettings: enabled hour
+shape Folder: id name
+shape ForceProcessConversationResponse: conversation conversation.local_summary.deviceClass conversation.local_summary.generatedAt conversation.local_summary.modelId conversation.local_summary.runtime conversation.local_summary.schemaVersion conversation.local_summary.transcriptSha256 conversation.local_summary.transcriptVerified
+shape GoogleCalendarGrantEvent: all_day attendees description end_time event_id location start_time title
+shape GoogleCalendarSelection: account_id calendars calendars.available calendars.id calendars.name calendars.primary
+shape IntegrationConnectionResponse: connected
+shape IntegrationOAuthURLResponse: auth_url
+shape KnowledgeGraphExtractResponse: edges edges.id edges.label edges.source_id edges.target_id nodes nodes.id nodes.label
+shape KnowledgeGraphResponse: catalog_nodes.id catalog_nodes.label edges edges.id edges.label edges.source_id edges.target_id nodes nodes.id nodes.label
+shape LegacyConversationRecoveryPage: has_more restored skipped_existing
+shape MCPKeyCreatedResponse: id key name
+shape MemoryLogExtractResponse: memories profile
+shape MemoryStatusResponse: status
+shape MergeConversationsResponse: conversation_ids message status
+shape NotificationSettingsResponse: enabled frequency
+shape OAuthGrantsResponse: grants grants.client_id
+shape OmiAPI.ArtifactDescriptor: artifact_id content_hash created_at evidence_refs.id evidence_refs.kind evidence_refs.scope kind logical_key uri version workstream_id
+shape OmiAPI.CandidateResolutionReceipt: candidate_id newly_resolved receipt_id resolved_at status
+shape OmiAPI.ClientFlagsResponse: flags flags.enabled flags.key
+shape OmiAPI.ContinuationCheckpoint: checkpoint_id context_summary evidence_refs.id evidence_refs.kind evidence_refs.scope last_event_sequence runtime_id updated_at workstream_id
+shape OmiAPI.FeedbackRecord: action attribution_chain_id created_at feedback_id subject_id subject_kind
+shape OmiAPI.GoalDetailProjection: active_threads active_threads.created_at active_threads.objective active_threads.status active_threads.title active_threads.updated_at active_threads.workstream_id goal goal.created_at goal.current_value goal.desired_outcome goal.goal_id goal.goal_type goal.id goal.is_active goal.max_value goal.metric.current goal.metric.target goal.metric.type=boolean|numeric|scale goal.min_value goal.source goal.status goal.target_value goal.title goal.updated_at progress_events progress_events.created_at progress_events.event_id progress_events.evidence_refs.id progress_events.evidence_refs.kind progress_events.evidence_refs.scope progress_events.goal_id progress_events.kind progress_events.metric.current progress_events.metric.target progress_events.metric.type=boolean|numeric|scale progress_events.sequence progress_events.summary tasks tasks.completed tasks.description tasks.due.kind tasks.id tasks.priority?=high|low|medium tasks.provenance.id tasks.provenance.kind tasks.provenance.scope tasks.reminder_origin.extracted_at tasks.reminder_origin.input_revision tasks.reminder_origin.speaker_evidence_revision
+shape OmiAPI.GoalResponse: created_at current_value desired_outcome goal_id goal_type id is_active max_value metric.current metric.target metric.type=boolean|numeric|scale min_value source status target_value title updated_at
+shape OmiAPI.InterventionRecord: attribution_chain_id created_at dedupe_key evidence_refs.id evidence_refs.kind evidence_refs.scope expires_at intervention_id subject_id subject_kind surface
+shape OmiAPI.OutcomeRecord: attribution_chain_id occurred_at outcome_code outcome_id subject_id subject_kind
+shape OmiAPI.ScreenActivitySyncResponse: frame_requests.account_generation frame_requests.device_id frame_requests.expires_at frame_requests.request_id frame_requests.state last_id synced
+shape OmiAPI.ScreenTaskGateResponse: audit_sample gate_outcome should_extract
+shape OmiAPI.SnapshotReceipt: expires_at replaced snapshot_id
+shape OmiAPI.StorefrontResponse: at_cap.body at_cap.dont_ask_again_label at_cap.on_device_label at_cap.on_device_upgrade_line at_cap.title at_cap.upgrade_label catalog_revision chat_at_cap.body chat_at_cap.reset_at chat_at_cap.reset_line chat_at_cap.title current.legacy current.line current.name current.plan_id tiers.action tiers.bullets tiers.hours_line tiers.name tiers.plan_id tiers.prices tiers.prices.amount_minor tiers.prices.currency tiers.prices.headline tiers.prices.interval tiers.tier_id
+shape OmiAPI.WhatMattersNowProjection: evaluation_id expires_at generated_at material_version output_version recommendations recommendations.dedupe_key recommendations.evidence_preview recommendations.evidence_refs recommendations.evidence_refs.id recommendations.evidence_refs.kind recommendations.evidence_refs.scope recommendations.expires_at recommendations.feedback_subject_id recommendations.feedback_subject_kind recommendations.headline recommendations.intervention_id recommendations.output_version recommendations.recommended_action recommendations.subject_id recommendations.subject_kind recommendations.why_now
+shape OmiAPI.WorkIntentReceipt: created_at newly_created receipt_id task_id workstream_id
+shape OmiAPI.WorkstreamDetailProjection: artifacts artifacts.artifact_id artifacts.content_hash artifacts.created_at artifacts.evidence_refs.id artifacts.evidence_refs.kind artifacts.evidence_refs.scope artifacts.kind artifacts.logical_key artifacts.uri artifacts.version artifacts.workstream_id checkpoints checkpoints.checkpoint_id checkpoints.context_summary checkpoints.evidence_refs.id checkpoints.evidence_refs.kind checkpoints.evidence_refs.scope checkpoints.last_event_sequence checkpoints.runtime_id checkpoints.updated_at checkpoints.workstream_id recent_events recent_events.created_at recent_events.event_id recent_events.evidence_refs.id recent_events.evidence_refs.kind recent_events.evidence_refs.scope recent_events.kind recent_events.sensitivity recent_events.sequence recent_events.summary recent_events.workstream_id tasks tasks.completed tasks.description tasks.due.kind tasks.id tasks.priority?=high|low|medium tasks.provenance.id tasks.provenance.kind tasks.provenance.scope tasks.reminder_origin.extracted_at tasks.reminder_origin.input_revision tasks.reminder_origin.speaker_evidence_revision workstream workstream.created_at workstream.objective workstream.status workstream.title workstream.updated_at workstream.workstream_id
+shape OmiApp: id
+shape OmiAppCapability: id
+shape OmiAppCategory: id title
+shape OmiAppDetails: external_integration.auth_steps.name external_integration.auth_steps.url id
+shape OmiAppReview: uid
+shape OverageInfoResponse: byok_available excess_questions explainer_body explainer_title is_overage_plan markup_multiplier markup_percent overage_usd plan plan_type real_cost_usd used_questions
+shape Person: id name
+shape PrivateCloudSyncResponse: private_cloud_sync_enabled
+shape PythonTranscribeResponse: transcript
+shape RebuildGraphResponse: status
+shape RecordingPermissionResponse: store_recording_permission
+shape ScreenFrameSettingsWire: meeting_note_screenshots_enabled
+shape ScreenTaskServerAdmission: enabled lease_seconds
+shape ServerConversation: local_summary.deviceClass local_summary.generatedAt local_summary.modelId local_summary.runtime local_summary.schemaVersion local_summary.transcriptSha256 local_summary.transcriptVerified
+shape ServerMemory: content
+shape SetUserLanguageResponse: single_language_mode status
+shape ShareChatResponse: token url
+shape ShareTasksResponse: token url
+shape SpeakerAssignmentReceipt: id
+shape TaskActionItem: id provenance.id provenance.kind provenance.scope
+shape TrialMetadataResponse: plan_after_trial trial_duration_seconds trial_expired trial_features trial_remaining_seconds
+shape UpgradeSubscriptionResponse: message status
+shape UserProfileResponse: uid
+shape UserSubscriptionResponse: available_plans.features available_plans.id available_plans.prices available_plans.prices.id available_plans.prices.price_string available_plans.prices.title available_plans.title subscription subscription.cancel_at_period_end subscription.features subscription.limits subscription.plan subscription.status=active|inactive
+live conversation_session freemium_threshold_reached last_memory memory_created memory_processing_started photo_described photo_processing proactive_message segments_deleted service_status speaker_label_suggestion translating
