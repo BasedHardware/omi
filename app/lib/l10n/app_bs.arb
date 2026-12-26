@@ -3687,6 +3687,7 @@
     "@private": {
         "description": "Option for private memory visibility"
     },
+    "transcriptEditLimitReached": "Ova transkripcija je dostigla ograničenje izmjena. Vaša izmjena nije sačuvana.",
     "failedToSaveCheckConnection": "Neuspješno čuvanje. Molimo provjeri svoju vezu.",
     "@failedToSaveCheckConnection": {
         "description": "Error message when saving memory fails"
@@ -11417,8 +11418,9 @@
     "billingRecurringPrice": "{price}{interval, select, year{/godina} other{/mjesec}}",
     "billingTrialPrice": "{days} dana besplatno, zatim {price}{interval, select, year{/godina} other{/mjesec}}",
     "paywallTrialBrand": "Omi Pro",
+    "paywallPhoneCallsHeadline": "Snimajte svoje telefonske pozive uz Omi",
     "paywallTrialHeadline": "Evo kako funkcioniše vaše besplatno probno razdoblje.",
-    "paywallTrialSlideSummariesTitle": "Neograničeni sažeci, zauvijek sačuvani",
+    "paywallTrialSlideSummariesTitle": "Neograničeni sažeci, uvijek otvoreni uz Pro",
     "paywallTrialSlideSummariesBody": "Svaki razgovor postaje jasan sažetak sa sljedećim koracima, tako da ništa ne propustite.",
     "paywallTrialSlideTranscriptionTitle": "Najbolja transkripcija u klasi",
     "paywallTrialChipDetails": "Hvata više detalja",

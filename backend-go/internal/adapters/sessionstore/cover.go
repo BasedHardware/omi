@@ -21,7 +21,7 @@ const CoverReleaseSeconds = 8 * 3600.0
 // copyKept holds while the bucket's age rule isn't about to delete the chunk's stored copy.
 const copyKept = `CASE WHEN c.object_generation>1000000000000000
   THEN to_timestamp(c.object_generation/1000000.0) ELSE c.received_at END>statement_timestamp()-
-  CASE WHEN statement_timestamp()<'2027-01-05 14:00:00+00'::timestamptz THEN interval '13 days 20 hours' ELSE interval '6 days 20 hours' END`
+  CASE WHEN statement_timestamp()<'2027-01-11 14:00:00+00'::timestamptz THEN interval '13 days 20 hours' ELSE interval '6 days 20 hours' END`
 
 // erasedTime says a deleted recording's time meets an expired chunk's. The deletion
 // removed that recording's rows, so nothing else shows that the chunk may be another

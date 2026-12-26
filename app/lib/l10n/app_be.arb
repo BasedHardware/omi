@@ -3687,6 +3687,7 @@
     "@private": {
         "description": "Option for private memory visibility"
     },
+    "transcriptEditLimitReached": "Дасягнуты ліміт правак гэтай стэнаграмы. Ваша змена не захавана.",
     "failedToSaveCheckConnection": "Не ўдалося захаваць. Будь ласка, праверыце сувязь.",
     "@failedToSaveCheckConnection": {
         "description": "Error message when saving memory fails"
@@ -11417,8 +11418,9 @@
     "billingRecurringPrice": "{price}{interval, select, year{/год} other{/месяц}}",
     "billingTrialPrice": "{days} дзён бясплатна, потым {price}{interval, select, year{/год} other{/месяц}}",
     "paywallTrialBrand": "Omi Pro",
+    "paywallPhoneCallsHeadline": "Запісвайце свае тэлефонныя званкі з Omi",
     "paywallTrialHeadline": "Вось як працуе ваша бясплатная пробная версія.",
-    "paywallTrialSlideSummariesTitle": "Неабмежаваныя зводкі, захаваныя назаўжды",
+    "paywallTrialSlideSummariesTitle": "Неабмежаваныя зводкі, заўсёды адкрытыя на Pro",
     "paywallTrialSlideSummariesBody": "Кожная размова становіцца чыстай зводкай з наступнымі крокамі, каб нічога не прапусціць.",
     "paywallTrialSlideTranscriptionTitle": "Лепшая ў сваім класе транскрыпцыя",
     "paywallTrialChipDetails": "Захоплівае больш дэталяў",

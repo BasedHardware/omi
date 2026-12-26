@@ -184,6 +184,8 @@ func (f *fakeSource) Tombstoned(id string) (bool, error) {
 func testNow() time.Time { return time.Date(2026, 12, 1, 10, 30, 0, 0, time.UTC) }
 
 // noBlobAbsent: every synthetic oracle row prepares (inline transcripts).
+func allAllowed(map[string]any) (bool, error) { return true, nil }
+
 func noBlobAbsent(readmodel.Stored) bool { return false }
 
 // TestResolveMatchesPython replays get_conversation_by_id's answers: Resolve, then the source
@@ -223,7 +225,7 @@ func TestResolveMatchesPython(t *testing.T) {
 }
 
 func detailAnswer(src *fakeSource, owner string, q readmodel.DetailQuery) map[string]any {
-	stored, err := Resolve(src, owner, q, testNow(), noBlobAbsent)
+	stored, err := Resolve(src, owner, q, testNow(), noBlobAbsent, allAllowed)
 	if err == nil {
 		err = CheckSource(readmodel.Row(stored.Fields), q)
 	}
@@ -342,7 +344,7 @@ func TestResolveBlobAbsent(t *testing.T) {
 	}
 	for _, c := range cases {
 		src := &fakeSource{rows: rows, paid: c.paid}
-		_, err := Resolve(src, "u", readmodel.DetailQuery{ID: c.id}, testNow(), absent)
+		_, err := Resolve(src, "u", readmodel.DetailQuery{ID: c.id}, testNow(), absent, allAllowed)
 		refusal, ok := errors.AsType[RefusalError](err)
 		if !ok || refusal.Status != c.wantStatus || src.tombReads != c.wantTombs {
 			t.Errorf("%s: err %v, tombstone reads %d; want %d and %d", c.id, err, src.tombReads, c.wantStatus, c.wantTombs)
@@ -352,7 +354,7 @@ func TestResolveBlobAbsent(t *testing.T) {
 		}
 	}
 	src := &fakeSource{rows: rows}
-	if stored, err := Resolve(src, "u", readmodel.DetailQuery{ID: "live"}, testNow(), absent); err != nil || stored.ID != "live" || src.photoReads != 0 {
+	if stored, err := Resolve(src, "u", readmodel.DetailQuery{ID: "live"}, testNow(), absent, allAllowed); err != nil || stored.ID != "live" || src.photoReads != 0 {
 		t.Fatalf("live: %v %v, photo reads %d (has_photos false reads none)", stored.ID, err, src.photoReads)
 	}
 }
@@ -363,13 +365,13 @@ func TestResolveHidesAMarkedRow(t *testing.T) {
 	rows := map[string]map[string]any{"live": {"id": "live"}, "locked": {"id": "locked", "is_locked": true}, "other": {"id": "live"}}
 	for _, id := range []string{"live", "locked", "other"} {
 		src := &fakeSource{rows: rows, tombstones: map[string]bool{"live": true, "locked": true}}
-		_, err := Resolve(src, "u", readmodel.DetailQuery{ID: id}, testNow(), noBlobAbsent)
+		_, err := Resolve(src, "u", readmodel.DetailQuery{ID: id}, testNow(), noBlobAbsent, allAllowed)
 		if refusal, ok := errors.AsType[RefusalError](err); !ok || refusal.Status != 404 || src.photoReads != 0 || !src.subNow.IsZero() {
 			t.Errorf("%s: %v, photo reads %d, subscription read at %v", id, err, src.photoReads, src.subNow)
 		}
 	}
 	src := &fakeSource{rows: rows, tombErr: readmodel.ErrMarkerUnread}
-	if row, err := Resolve(src, "u", readmodel.DetailQuery{ID: "live"}, testNow(), noBlobAbsent); !errors.Is(err, readmodel.ErrMarkerUnread) || row.Fields != nil {
+	if row, err := Resolve(src, "u", readmodel.DetailQuery{ID: "live"}, testNow(), noBlobAbsent, allAllowed); !errors.Is(err, readmodel.ErrMarkerUnread) || row.Fields != nil {
 		t.Errorf("unread marker: %v %v", row, err)
 	}
 }
