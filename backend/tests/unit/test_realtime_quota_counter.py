@@ -456,6 +456,30 @@ async def test_the_relay_closes_at_the_next_answer_once_a_deletion_is_requested(
 
 
 @pytest.mark.asyncio
+async def test_the_relay_stops_when_the_owner_is_put_on_the_no_server_text_list(monkeypatch) -> None:
+    listed: set[str] = set()
+    sent: list[Any] = []
+    frames = iter([b'before', b'after'])
+
+    async def receive(_self) -> dict[str, Any]:
+        frame = next(frames)
+        if frame == b'after':
+            listed.add(UID)
+        return {'type': 'websocket.receive', 'bytes': frame}
+
+    async def send(_self, message) -> None:
+        sent.append(message)
+
+    monkeypatch.setattr(omni_relay.server_text, 'refused', lambda uid: uid in listed)
+    monkeypatch.setattr(_Socket, 'receive', receive)
+    monkeypatch.setattr(_FakeUpstream, 'send', send)
+    socket, _ = await _run_relay(monkeypatch, frames=[], snapshots=[_allowed(PlanType.operator)])
+
+    assert sent == [b'before']
+    assert socket.closes == [{'code': 1008, 'reason': omni_relay.server_text.OFF_MESSAGE}]
+
+
+@pytest.mark.asyncio
 async def test_the_relay_never_debits_the_question_the_chat_request_owns(monkeypatch) -> None:
     socket, writes = await _run_relay(
         monkeypatch, frames=[_done(30, 'a'), _done(30, 'b')], snapshots=[_allowed(PlanType.basic)]

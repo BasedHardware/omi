@@ -40,6 +40,9 @@ func vendorDeletionDB(t *testing.T, s *sessionstore.Store) docstoretest.Bench {
 		t.Fatal(err)
 	}
 	s.ReadDeletion = r.Deleted
+	s.ReadServerTextOff = func(ctx context.Context, live docstore.Live) (bool, error) {
+		return r.ServerTextOff(ctx, live, "prod")
+	}
 	return db
 }
 

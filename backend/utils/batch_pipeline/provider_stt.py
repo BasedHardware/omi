@@ -88,6 +88,7 @@ from database.batch_pipeline_legacy_period import FIELD as LEGACY_PERIOD_FIELD, 
 from utils.batch_pipeline.input_retention import TERMINAL_SECONDS, age_deleted, staged_enqueue
 from config import batch_pipeline_ambient as ambient
 from utils.batch_pipeline import dispatch_hold, slot_precheck
+from utils.stt import server_text, server_text_send
 from utils.batch_pipeline.provider_stt_admission import (
     ELIGIBILITY_SOURCE_FIELD,
     ELIGIBILITY_SOURCE_OBSERVED,
@@ -842,7 +843,8 @@ async def transcribe_async(item: WorkItem, language: str | None, inspected: tupl
     try:
         async with track(scope):
             await scope.reserve_async(service)
-            response = await _vendor_words(service, _wav(pcm), duration, language, terms, language_hint=hint)
+            with server_text_send.sound_of(item.owner_id):
+                response = await _vendor_words(service, _wav(pcm), duration, language, terms, language_hint=hint)
     except (RecoveryFailure, BatchPrivacyBlocked):
         raise
     except Exception:
@@ -944,7 +946,14 @@ def _default_allowed(owner_id: str, seconds: float, service: str) -> tuple[bool,
 # Re-checking every FUNDING_RETRY_SECONDS made each refused unit a new Cloud Task per minute;
 # on 2026-11-12 those loops took most of the provider-stt queue's 10/s and starved
 # entitled owners' units for a week. Transient denials keep the short retry.
-_DURABLE_DENIALS = frozenset({DispatchReason.ALLOWANCE_EXHAUSTED.value, DispatchReason.BUDGET_EXHAUSTED.value})
+_DURABLE_DENIALS = frozenset(
+    reason.value
+    for reason in (
+        DispatchReason.ALLOWANCE_EXHAUSTED,
+        DispatchReason.BUDGET_EXHAUSTED,
+        DispatchReason.SERVER_TEXT_OFF,
+    )
+)
 
 
 # Kept audio has no last day, so its hold keeps the configured window (#27930). For session-staging/ audio the
@@ -1312,10 +1321,12 @@ class ProviderSttStage:
                 return UnitOutcome('done', 'superseded')
         # Pre-rollover stock bills its capture month, never this month's allowance (SCA-6157).
         legacy = legacy_period(job)
+        # Neither waiver below lifts the no-server-text list: its owners always take the check, which refuses.
+        stopped = server_text.refused(item.owner_id)
         # A BYOK unit was funded at admission; the keyless re-check would hold it forever.
-        if route.provider_reason == 'byok':
+        if route.provider_reason == 'byok' and not stopped:
             record_decision(DispatchPath.BATCH_PROVIDER, True, DispatchReason.BYOK)
-        elif legacy is not None:
+        elif legacy is not None and not stopped:
             record_decision(DispatchPath.BATCH_PROVIDER, True, DispatchReason.LEGACY_PERIOD)
         else:
             funding_now = self.clock()
@@ -1382,7 +1393,7 @@ class ProviderSttStage:
             inspected = (b'', item.duration_seconds, [])
         # Download/inspection can queue behind other work. Recheck before the
         # one durable provider intent; denial must leave it unspent.
-        if route.provider_reason != 'byok' and legacy is None:
+        if (route.provider_reason != 'byok' and legacy is None) or server_text.refused(item.owner_id):
             funding_now = self.clock()
             decision = self.allowed(item.owner_id, item.duration_seconds, route.provider_service)
             wait = funding_retry_seconds(decision, job=job, now=funding_now)

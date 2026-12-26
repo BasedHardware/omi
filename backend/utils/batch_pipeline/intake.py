@@ -1978,6 +1978,7 @@ async def _classify_unit(memo, store, item, input_language, wav):
     A reused decision is never Parakeet-safe and costs no probe, guard or vendor call. A fresh one is
     recorded for the conversation when it routes multilingual.
     """
+    from utils.stt import server_text_send
     from utils.stt.batch_language import resolve_language
     from utils.batch_pipeline.language_probe_authorization import ServingLanguageProbeGuard
 
@@ -1986,15 +1987,16 @@ async def _classify_unit(memo, store, item, input_language, wav):
     if reused is not None:
         return reused, probe_guard
     # Every self/vendor classification gets fresh dispatch authority on CPU.
-    decision = await run_blocking(
-        sync_executor,
-        resolve_language,
-        input_language,
-        wav,
-        surface='batch',
-        before_probe=probe_guard,
-        before_self_probe=probe_guard,
-    )
+    with server_text_send.sound_of(item.owner_id):
+        decision = await run_blocking(
+            sync_executor,
+            resolve_language,
+            input_language,
+            wav,
+            surface='batch',
+            before_probe=probe_guard,
+            before_self_probe=probe_guard,
+        )
     # Refusal preserves the caller's source; never acknowledge or admit it.
     probe_guard.raise_if_denied()
     await memo.remember(decision, item)

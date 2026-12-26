@@ -29,6 +29,7 @@ from database.rollout_cohorts import read_memberships, read_cohort_members
 from utils import executors, reliability_flags
 from utils.observability.fallback import record_fallback
 from utils.rollout.runtime_percent import configure_runtime_percent, ramp_snapshot, warm_ramp
+from utils.stt import server_text
 from utils.stt_cap_cohort import runtime_cohort
 
 TTL_SECONDS = 60
@@ -146,6 +147,8 @@ def _in_rollout_cohort(
             raise policy.RolloutCohortUnavailable('conversations v3 holdout membership unavailable')
         if name == policy.V3_FULL_CARDS_COHORT:
             raise policy.RolloutCohortUnavailable('v3 full cards membership unavailable')
+        if name == policy.NO_UPLOAD_AGE_LIMIT_COHORT:
+            raise policy.RolloutCohortUnavailable('upload age limit membership unavailable')
         return False
     try:
         members = members.get(rollout_environment(), {})
@@ -213,3 +216,4 @@ def configure_rollout_runtime() -> None:
     configure_runtime_percent()
     # The reliability experiments read their per-account rules from the Omi flag store.
     reliability_flags.configure()
+    server_text.configure()

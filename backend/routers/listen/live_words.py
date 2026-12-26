@@ -55,6 +55,7 @@ from utils.executors import db_executor, run_blocking
 from utils.observability.demand_cohort import DISPLAY_ONLY_CONNECTED
 from utils.subscription import has_transcription_credits
 from utils.async_tasks import create_named_task
+from utils.stt import server_text
 from utils.stt.live_failure import live_stt_socket_is_dead
 from utils.stt.provider_stream_end import begin_stream_close
 from utils.stt.replay_delivery import abort_replay_socket
@@ -289,6 +290,9 @@ class LiveWordsSession:
 
     async def _receive(self) -> None:
         while self.stop_reason is None:
+            if server_text.refused(self.uid):
+                self.stop('server_text_off')
+                break
             now = time.monotonic()
             if self.fallback_mode:
                 if not display_only_live_words_fallback_enabled():
@@ -367,6 +371,7 @@ class LiveWordsSession:
             'client': 1000,
             'bad_frame': 1008,
             'disabled': 1008,
+            'server_text_off': 1008,
         }.get(reason, 1011)
         try:
             await self.websocket.close(code=code, reason=reason)

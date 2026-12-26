@@ -51,7 +51,7 @@ from utils.stt.outcomes import TranscriptionFailure
 from utils.stt.modulate_batch import MODULATE_TIMEOUT as _MODULATE_TIMEOUT, log_prerecorded_error as _log_modulate_err
 from utils.stt.modulate_batch import modulate_budget_refusal as _modulate_budget_refusal
 from utils.stt.modulate_batch import wav_duration_seconds as _wav_duration_seconds
-from utils.stt import long_finish_metrics
+from utils.stt import long_finish_metrics, server_text_send
 from utils.stt.allowance_watch import observe_request
 from utils.stt.parakeet_request_metrics import observe_parakeet_request
 from utils.stt.soniox_batch import SonioxBatchError, transcribe as soniox_transcribe
@@ -361,6 +361,7 @@ def deepgram_prerecorded(
         speakers_count,
         attempts,
     )
+    server_text_send.require('deepgram')
 
     try:
         # 'multi' language means auto-detection
@@ -485,6 +486,7 @@ def deepgram_prerecorded_from_bytes(
     logger.info(
         f'deepgram_prerecorded_from_bytes bytes_len={len(audio_bytes)} {sample_rate} {diarize} {attempts} encoding={encoding} language={language} model={model}'
     )
+    server_text_send.require('deepgram')
 
     try:
         is_multi = language == 'multi'
@@ -680,6 +682,7 @@ def modulate_prerecorded_from_bytes(
 ) -> Union[List[Dict[str, Any]], Tuple[List[Dict[str, Any]], str]]:
     logger.debug(f'modulate_prerecorded_from_bytes bytes_len={len(audio_bytes)} {sample_rate} {diarize} {attempts}')
 
+    server_text_send.require('modulate')
     require_provider_environment(PrerecordedSTTService.MODULATE)
     api_key = os.environ['MODULATE_API_KEY']
     fail_fast = vendor_fail_fast_enabled()
@@ -1125,6 +1128,7 @@ def parakeet_prerecorded_from_bytes(
         f'parakeet_prerecorded_from_bytes bytes_len={len(audio_bytes)} {sample_rate} {diarize} {attempts} encoding={encoding}'
     )
 
+    server_text_send.require('parakeet')
     require_provider_environment(PrerecordedSTTService.PARAKEET)
     api_url = os.environ['HOSTED_PARAKEET_API_URL']
 

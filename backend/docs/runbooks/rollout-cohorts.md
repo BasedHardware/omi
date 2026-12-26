@@ -124,6 +124,35 @@ whose data plane is actually that project. No human tier is needed.
 Use `--help` for the complete reviewed name list. Membership alone does not enable
 the live-admission switch or any other feature's parent gate.
 
+## No server text
+
+`no-server-text` stops every recogniser for an owner and keeps the sound
+([rules](../stt-cap-dispatch.md#owners-without-server-text)). Listing is a decision about one person: it needs the
+operator's explicit approval each time.
+
+1. Every service that sends sound runs a build with the list. Over the last 24 hours
+   `sum(increase(omi_server_text_unnamed_total[24h]))` is 0 and
+   `sum by (outcome) (increase(omi_server_text_list_reads_total[24h]))` shows good reads, few errors and no `unbound`.
+   The weight of the `sync-upload` wave is 0: apid does not know the list and would take the owner's uploads.
+2. Find the owner's pieces that already wait and make sure each has a copy that outlives the wait. Copies in
+   `session-staging/` go 14 days after the upload, and these pieces are not in the waiting-age alert.
+3. Add the owner with `--cohort no-server-text --cohort no-upload-age-limit --add --dry-run`, then `--apply`, as above.
+   The second list lets uploads that waited on the phone in after the stop, whatever their age.
+4. Wait two minutes: a process refreshes the list once a minute, and a request that already left still returns its
+   text. An open realtime voice session on a computer ends by itself. Then read back that the owner's newest text and newest request to a company are older than the listing.
+5. To undo, run the same command with `--remove`. Waiting queue pieces are then recognised within two hours, live
+   sessions within a minute, and phones upload again within a day or once the app is reopened, so run it only once the owner has agreed to
+   that. Held live sound follows the normal held-audio rules. A piece whose recovery was running when the owner was
+   listed can end as `failed_held`: its sound is kept, and it needs a new recovery.
+   Remove `no-server-text` only. Keep the owner on `no-upload-age-limit` for 60 days more: without it the server refuses
+   every waiting file recorded more than 60 days ago, and the phone then gives those files up for good.
+
+**Never roll back below this build while anyone is listed.** Older code does not know the list and sends their waiting
+pieces, new uploads and live sound to a recogniser. Fix forward. The list holds at most 499 owners: at 500 its reads
+fail, and a new process then holds everyone.
+
+The apps have no message for this state. They show a paused upload or "Transcribing…", so tell the person.
+
 ## Live seed and verification (lead only, before deployment)
 
 Use the current **live** sources, never a UID copied from Git or a historical

@@ -198,7 +198,11 @@ from utils.product_metrics import record_product_event, sanitize_app_build
 from utils.journey_metrics_contract import resolve_client_kind
 from utils.client_device import resolve_client_device, resolve_client_device_from_request
 from config.policy.kill_switches import cloud_admission_upload_scope
-from utils.observability.stt_cap_dispatch import record_cloud_admission_refusal, record_phone_first_upload
+from utils.observability.stt_cap_dispatch import (
+    DispatchReason,
+    record_cloud_admission_refusal,
+    record_phone_first_upload,
+)
 from config.firestore_read_levers import lever_enabled
 from utils.transcription_allowance import FIRST_PAIRING_WINDOW_REASON
 from utils.subscription import (
@@ -245,6 +249,7 @@ from utils.sync.receipt_clock import (
     require_future_upload,
     retained_source_offsets,
 )
+from utils.stt.server_text import OFF_MESSAGE as SERVER_TEXT_OFF_MESSAGE, refusal_async as server_text_refusal
 from utils.stt.outcomes import TranscriptionOutcome, sync_failure_from_exception
 from utils.sync.rate_limit import (
     FAIR_USE_RATE_LIMIT_CODE,
@@ -1004,6 +1009,24 @@ async def sync_local_files_v2(
         if stored := await pre_connection_gate.answer(uid, files, supplied_conversation_id, capture_received_at):
             future_capture_request.mark(FutureCaptureOutcome.PRIOR_CUSTODY)
             return stored
+    stopped = await server_text_refusal(uid)
+    if stopped is not None:
+        future_capture_request.mark(FutureCaptureOutcome.PREFLIGHT_REFUSED)
+        # Every app that sends this route keeps its files and pauses the account's uploads for Retry-After.
+        # A 503 would also start the released apps' per-file wait, which some builds end after three days.
+        return JSONResponse(
+            status_code=429,
+            headers={
+                # Each new try sends sound that is thrown away here: a day is the longest pause the apps keep.
+                # A list this process could not read yet stops everyone, so it is asked again soon.
+                'Retry-After': '86400' if stopped is DispatchReason.SERVER_TEXT_OFF else '60',
+                'X-Omi-Rate-Limit-Reason': 'backfill_capacity',
+            },
+            content={
+                'code': 'backfill_capacity',
+                'detail': f'{SERVER_TEXT_OFF_MESSAGE}; local audio was not consumed',
+            },
+        )
 
     # Browser/mobile clients carry capture provenance in these request headers.
     # It must survive both the inline and Cloud Tasks pipeline branches.
