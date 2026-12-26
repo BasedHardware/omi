@@ -9,17 +9,18 @@ import { join } from 'path'
 // garbage through the real parse, not asserted in reasoning (this program's
 // recurring SQL-test-drift lesson). getPath dereferences tmpDir lazily (only when
 // the tests call it), so referencing it in the hoisted mock is safe — same pattern
-// as appSettings.test.ts. Sentry is stubbed so importing the module doesn't pull
-// the native SDK.
+// as appSettings.test.ts.
 const tmpDir = mkdtempSync(join(tmpdir(), 'omi-crashsentinel-'))
 vi.mock('electron', () => ({ app: { getPath: (): string => tmpDir } }))
-vi.mock('./sentry', () => ({ captureMessage: (): void => {} }))
 
 import {
   previousSessionCrashed,
   runCrashDetection,
   readSentinelFile,
   writeSentinelFile,
+  initCrashSentinel,
+  markCleanExit,
+  noteFault,
   type Sentinel,
   type SentinelDeps
 } from './crashSentinel'
@@ -163,6 +164,35 @@ describe('readSentinelFile / writeSentinelFile — real file I/O', () => {
     writeSentinelFile({ cleanExit: true })
     expect(readSentinelFile()).toEqual({ cleanExit: true })
     writeSentinelFile({ cleanExit: false })
+    expect(readSentinelFile()).toEqual({ cleanExit: false })
+  })
+})
+
+describe('the fault before a crash', () => {
+  beforeEach(() => rmSync(sentinelPath, { force: true }))
+
+  it('is kept for the next launch, and only from the known list', () => {
+    noteFault('render-process-gone') // before this process owns the flag
+    expect(readSentinelFile()).toBeNull()
+    initCrashSentinel()
+    noteFault('render-process-gone')
+    noteFault('C:\\Users\\Jane')
+    const report = vi.fn()
+    runCrashDetection({ read: readSentinelFile, write: writeSentinelFile, report })
+    expect(report).toHaveBeenCalledExactlyOnceWith('render-process-gone')
+    // The next session starts without it.
+    expect(readSentinelFile()).toEqual({ cleanExit: false })
+  })
+
+  it('does not turn a clean exit into a crash', () => {
+    initCrashSentinel()
+    markCleanExit()
+    noteFault('child-process-gone')
+    expect(readSentinelFile()).toEqual({ cleanExit: true })
+  })
+
+  it('reads an unknown saved fault as none', () => {
+    writeFileSync(sentinelPath, '{"cleanExit":false,"fault":"Jane"}', 'utf-8')
     expect(readSentinelFile()).toEqual({ cleanExit: false })
   })
 })

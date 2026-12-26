@@ -146,7 +146,7 @@ import * as devBench from './dev/bench'
 import { initSentry, captureMessage } from './sentry'
 import { initMainLog } from './mainLog'
 import { registerMicPermissionHandlers } from './ipc/micPermission'
-import { initCrashSentinel, crashDetectedOnBoot, markCleanExit } from './crashSentinel'
+import { initCrashSentinel, crashDetectedOnBoot, markCleanExit, noteFault } from './crashSentinel'
 import { isQuitting, quitApp } from './lifecycle'
 import { classifyChildProcessGone } from './childProcessGone'
 import { isHideWindowShortcut } from './windowShortcuts'
@@ -249,6 +249,7 @@ function logFatal(kind: string, detail: unknown): void {
   } catch {
     /* best-effort; never throw from a crash handler */
   }
+  noteFault(kind)
   console.error(`[fatal] ${kind}:`, detail)
 }
 process.on('uncaughtException', (err) => logFatal('uncaughtException', err))
@@ -414,12 +415,13 @@ if (gotSingleInstanceLock) initSentry()
 
 // Clean-shutdown sentinel: detect a crash on the PREVIOUS launch (a hard crash /
 // OS kill / main-process death that bypassed uncaughtException leaves no trace
-// otherwise) and report it to Sentry as a message — developer-facing telemetry
-// only, no user banner (macOS lastSessionCleanExit + detectAndReportCrash parity).
-// After Sentry init so a detected crash can report, and gated on the lock so a
+// otherwise) and count it — developer-facing telemetry only, no user banner
+// (macOS lastSessionCleanExit + detectAndReportCrash parity). Gated on the lock so a
 // losing duplicate process (same userData → same sentinel file) never reads or
 // rewrites the live instance's flag. The clean-exit write is in will-quit below.
 if (gotSingleInstanceLock) initCrashSentinel()
+// Windows shutdown, restart and sign-out end the process without will-quit.
+app.on('browser-window-created', (_e, win) => win.on('session-end', markCleanExit))
 
 // Linux: default to XWayland (x11 ozone). On a native Wayland session Electron
 // cannot register global shortcuts (push-to-talk / overlay summon) and the X11
@@ -465,13 +467,7 @@ import {
   initDatabase,
   wipeUserData
 } from './ipc/db'
-import {
-  beginUpload,
-  endUpload,
-  mayUpload,
-  pauseUploads,
-  resumeUploads
-} from './ipc/uploadGate'
+import { beginUpload, endUpload, mayUpload, pauseUploads, resumeUploads } from './ipc/uploadGate'
 
 // The first time the user closes the window to the tray, tell them Omi is still
 // running (otherwise "it disappeared but didn't quit" is confusing). Shown once,
@@ -1277,7 +1273,7 @@ app.whenReady().then(async () => {
         // peer — it's a time-triggered job (no screen frames). Registers the manual
         // Suggest IPC and starts the periodic scheduler; both no-op until a session is
         // relayed and the goalAutoGenerationEnabled toggle is on (default OFF).
-        { name: 'goalGeneration', run: () => registerGoalGeneration() },
+        { name: 'goalGeneration', run: () => registerGoalGeneration() }
       ],
       undefined,
       undefined,
