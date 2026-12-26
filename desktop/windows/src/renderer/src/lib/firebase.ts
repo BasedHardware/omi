@@ -97,8 +97,10 @@ export async function signOutUser(): Promise<void> {
   // the session is still valid: teardownUserData wipes the local keys, and this
   // DELETE drops the matching backend enrollment so this account isn't left
   // "enrolled" with no keys (which would 403 its own next requests). Best-effort.
+  // The session may end while we wait, so note first whose data has to go.
+  const uid = auth.currentUser?.uid ?? null
   const token = await auth.currentUser?.getIdToken().catch(() => undefined)
-  await teardownUserData()
+  await teardownUserData(uid, 'sign-out')
   if (token) {
     try {
       await window.omi.byokDeactivate(token)

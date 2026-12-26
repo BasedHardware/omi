@@ -444,6 +444,7 @@ server-owned question index.
 An account that has finished onboarding gets the questions only to re-record a
 profile it has stored. Apps before 1.0.552 do not send `speech_profile_redo`, so
 the stored profile alone admits them once the onboarding gate has refused.
+Reason and limits: [server fixes note](changes/2026-12-26-server-fixes.md).
 
 ### Custom STT without raw audio
 
@@ -494,6 +495,10 @@ dropped. Capture initialization, observation, and persistence errors are
 isolated from the listen path.
 
 ### Terminal STT provider failure
+
+A burst after an outage that is longer than the live tail does not end the session: the tail drops its oldest waiting audio and
+the archive keeps all of it ([change note](changes/2026-12-25-outage-burst-tail.md)). An unread balance at connect does not count
+as used-up minutes ([change note](changes/2026-12-26-server-fixes.md)).
 
 Provider initialization failure, a latched dead provider socket, or an audio
 send failure is terminal for the current client WebSocket. The backend first

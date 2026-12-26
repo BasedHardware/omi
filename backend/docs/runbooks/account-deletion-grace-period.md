@@ -49,6 +49,14 @@ revoked at admission, so a client may need to sign in again before restoring.
 - The worker still acquires the existing destructive-operation gate and
   rechecks legal-hold authority before provider cleanup, owner-prefix sweeps,
   vector removal, or recursive Firestore deletion. Those gates are unchanged.
+- A confirmed active legal hold ends the dispatch with HTTP 200
+  `blocked_legal_hold` and one `Account Deletion Wipe Blocked` event.
+  For rollback, the marker keeps `wipe_status=failed`. A current legal block
+  has `wipe_blocked_class=LegalHoldActive`, `wipe_blocked_operation=legal_hold_authority`,
+  and matching `wipe_blocked_at` and `wipe_failed_at`. A later failure updates
+  `wipe_failed_at` and supersedes that block. The reconciler checks the hold
+  and requeues the same job after release. No marker edit is needed.
+  Unreadable authority prevents erasure and is retried.
 - Owner-prefix sweeps go page by page, 500 names at a time. Before each page, and
   once a minute inside a slow one, the worker renews its run lock and heartbeat and
   checks the gate and legal holds again. A refusal ends the attempt: the one delete

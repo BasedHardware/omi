@@ -54,6 +54,7 @@ from utils.retrieval.tools.calendar_render import render_calendar_event
 from utils.retrieval.tools import device_calendar_events
 from utils.retrieval.google_calendar_selection import event_path, event_reference, read_ids
 from utils.retrieval import google_calendar_catalog_cache
+from utils.retrieval.turn_refs import register_record_ref
 
 logger = logging.getLogger(__name__)
 
@@ -686,6 +687,7 @@ async def _device_calendar_events_response(
     )
     for i, event in enumerate(shown, 1):
         result += render_calendar_event(event, i, clock)
+        register_record_ref((config or {}).get('configurable'), 'calendar_events', event.get('id'))
     result += "\n" + UNTRUSTED_LEGEND
     return result.strip()
 
@@ -962,6 +964,7 @@ async def get_calendar_events_tool(
         result += "\n"
         for i, event in enumerate(events, 1):
             result += render_calendar_event(event, i, clock)
+            register_record_ref((config or {}).get('configurable'), 'calendar_events', event.get('id'))
 
         if len(events) >= max_results:
             result += "\n" + truncation_note(

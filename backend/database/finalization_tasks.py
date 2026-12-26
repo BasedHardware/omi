@@ -21,8 +21,7 @@ def commit_capture(
     time already has tasks, so this is the same rewrite as any other.
     """
     client = firestore_client if firestore_client is not None else get_firestore_client()
-    user = client.collection('users').document(uid)
-    ref = user.collection('conversations').document(conversation_id)
+    ref = client.collection('users').document(uid).collection('conversations').document(conversation_id)
 
     def write(tx: SpaceTx) -> Rewrite:
         transaction = cast(FirestoreSpaceTx, tx).transaction
@@ -35,6 +34,6 @@ def commit_capture(
             or row.get('discarded')
         ):
             return Rewrite()
-        return stage_rewrite(tx, user, snapshot, items, {PENDING_JOB: None})
+        return stage_rewrite(tx, client, uid, snapshot, items, {PENDING_JOB: None})
 
     return FirestoreSpaceStore(uid, firestore_client=client).run(write)

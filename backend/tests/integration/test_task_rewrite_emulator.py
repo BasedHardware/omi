@@ -166,6 +166,16 @@ def test_a_typed_task_stays_and_is_not_repeated(person, trigger):
     assert person.said() == ['Buy paint', 'Call the plumber']
 
 
+@pytest.mark.parametrize('trigger', REWRITES)
+def test_an_accepted_suggestion_is_the_persons_own(person, trigger):
+    person.notes('Call the plumber', trigger='second finish')
+    accepted = {'description': 'Buy paint', 'completed': False, 'conversation_id': 'c', 'source': 'conversation'}
+    person.tasks.document('accepted').set({**accepted, 'candidate_id': 'suggestion', 'account_generation': 0})
+    before = person.rows()['accepted']
+    person.notes('Send the quote', trigger=trigger)
+    assert person.rows()['accepted'] == before
+
+
 def test_untouched_tasks_follow_the_new_notes_and_the_same_ones_keep_their_row(person):
     due = NOW + timedelta(days=1)
     person.notes('Buy paint', ('Call the plumber', due), 'Send the quote')
@@ -306,18 +316,22 @@ def test_a_deleted_task_stays_deleted_when_there_are_too_many_to_remember(person
 
 
 @pytest.mark.parametrize('trigger', [REPROCESS, 'second finish'])
-@pytest.mark.parametrize('gone', ['removed', 'deleted', 'discarded'])
+@pytest.mark.parametrize('gone', ['removed', 'marked', 'deleted', 'discarded'])
 def test_a_conversation_deleted_while_its_notes_were_being_written_gets_no_tasks(person, monkeypatch, gone, trigger):
     person.notes('Send the quote')
     before = person.rows()
     remove = {
         'removed': person.ref.delete,
+        # A delete writes its marker first, and can stop there.
+        'marked': lambda: person.user.collection('deleted_conversations').document('c').set({}),
         'deleted': lambda: person.ref.update({'deleted': True}),
         'discarded': lambda: person.ref.update({'discarded': True, 'sync_relevance_user_kept': False}),
     }
     _before_the_commit(monkeypatch, remove[gone])
     person.notes('Buy paint', trigger=trigger)
     assert person.rows() == before
+    writer.sync_action_item_reminder.assert_not_called()
+    writer.delete_action_item_vectors_batch.assert_not_called()
 
 
 def test_a_discarded_conversation_being_restored_gets_its_tasks(person):

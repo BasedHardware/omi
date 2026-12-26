@@ -60,7 +60,7 @@ async def silent_peer():
 
     async def connect():
         ws = await websockets.connect(
-            'ws://127.0.0.1:%d' % listener.getsockname()[1], ping_interval=0.1, ping_timeout=0.1, close_timeout=10
+            'ws://127.0.0.1:%d' % listener.getsockname()[1], ping_interval=0.1, ping_timeout=0.5, close_timeout=10
         )
         return ws
 

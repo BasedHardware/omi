@@ -2,6 +2,7 @@
 // Today, the On the Way page it opens, and the Activity page in Notifications & Display.
 import 'dart:async';
 
+import 'package:clock/clock.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:provider/provider.dart';
@@ -59,7 +60,8 @@ class _SyncAuditProvider extends ChangeNotifier with WalDerivedSyncViews impleme
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
 
-final _now = DateTime.now();
+/// The day the app itself shows as Today, read again by every scenario: a test run can pass midnight.
+DateTime get _now => clock.now();
 DateTime _at(int daysAgo, int hour, int minute) => DateTime(_now.year, _now.month, _now.day - daysAgo, hour, minute);
 
 Wal _wal(DateTime start, int minutes, WalStatus status,
@@ -83,11 +85,11 @@ ServerConversation _convo(String id, String title, String emoji, DateTime at, in
       status: ConversationStatus.completed,
     );
 
-final _todayItems = [
-  _convo('h1', 'Trying Something and Discussing Its QR Code', '🍽️', _at(0, 13, 37), 3),
-  _convo('h2', 'Dinner, AI Demo Day, and Model Feedback', '🍽️', _at(0, 13, 5), 28),
-  _convo('h3', 'Morning Run Notes', '🏃', _at(0, 7, 31), 6),
-];
+List<ServerConversation> get _todayItems => [
+      _convo('h1', 'Trying Something and Discussing Its QR Code', '🍽️', _at(0, 13, 37), 3),
+      _convo('h2', 'Dinner, AI Demo Day, and Model Feedback', '🍽️', _at(0, 13, 5), 28),
+      _convo('h3', 'Morning Run Notes', '🏃', _at(0, 7, 31), 6),
+    ];
 
 /// Home with [items] (today's three conversations by default) and [sync]'s pending
 /// work. With [fetch], Home starts empty and loads its list through it, as on a cold start.
@@ -216,7 +218,8 @@ final offlineProcessingScenarios = <AuditScenario>[
     page: 'lib/pages/conversations/conversations_page.dart (ConversationsPage) on Home',
     state: 'Cold start: the list loads while two recordings transcribe, then today\'s three conversations '
         'arrive',
-    run: (a) async {
+    // The clock stands still, so that midnight cannot fall between the conversations and their day header.
+    run: (a) => withClock(Clock.fixed(clock.now()), () async {
       final sync = _SyncAuditProvider(
         wals: [_wal(_at(0, 18, 41), 14, WalStatus.uploaded), _wal(_at(0, 17, 58), 3, WalStatus.uploaded)],
       );
@@ -231,7 +234,7 @@ final offlineProcessingScenarios = <AuditScenario>[
       expect(find.text('Morning Run Notes'), findsOneWidget);
       expect(find.text('Today'), findsOneWidget);
       await a.shot('Today\'s conversations arrive', step: 'loaded');
-    },
+    }),
   ),
   AuditScenario(
     id: 'home-pending-none-today',

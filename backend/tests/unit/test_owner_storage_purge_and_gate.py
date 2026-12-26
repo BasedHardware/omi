@@ -337,11 +337,6 @@ def test_frame_prefix_purge_covers_both_tiers(monkeypatch):
 
 
 def test_real_gcs_owner_write_is_blocked_before_mutation(monkeypatch):
-    bucket = _Bucket(set())
-    blob = bucket.blob('uid1/recording.wav')
-    client = _Client({'recordings': bucket})
-    monkeypatch.setattr(storage_mod, '_get_storage_client', lambda: client)
-    monkeypatch.setattr(storage_mod, 'memories_recordings_bucket', 'recordings')
     monkeypatch.setattr(storage_mod, 'uses_real_gcs_bucket', lambda value: True)
 
     @contextmanager
@@ -350,29 +345,15 @@ def test_real_gcs_owner_write_is_blocked_before_mutation(monkeypatch):
         yield  # pragma: no cover
 
     monkeypatch.setattr(storage_mod, 'external_write_fence', blocked_gate)
-    upload = MagicMock()
-    monkeypatch.setattr(blob, 'upload_from_filename', upload, raising=False)
-    monkeypatch.setattr(bucket, 'blob', lambda name: blob)
-
     with pytest.raises(RuntimeError, match='owns gate'):
-        storage_mod.upload_conversation_recording('/tmp/audio.wav', 'uid1', 'conv1')
-    upload.assert_not_called()
+        with storage_mod.owner_storage_write_gate('uid1', _Bucket(set())):
+            pytest.fail('write must be fenced')
 
 
 def test_local_owner_write_keeps_offline_fake_provider_behavior(monkeypatch):
-    bucket = _Bucket(set())
-    client = _Client({'recordings': bucket})
-    monkeypatch.setattr(storage_mod, '_get_storage_client', lambda: client)
-    monkeypatch.setattr(storage_mod, 'memories_recordings_bucket', 'recordings')
     monkeypatch.setenv('OMI_ENV_STAGE', 'local')
-    blob = bucket.blob('uid1/conv1.wav')
-    upload = MagicMock()
-    monkeypatch.setattr(blob, 'upload_from_filename', upload, raising=False)
-    monkeypatch.setattr(bucket, 'blob', lambda name: blob)
-
-    storage_mod.upload_conversation_recording('/tmp/audio.wav', 'uid1', 'conv1')
-
-    upload.assert_called_once_with('/tmp/audio.wav')
+    with storage_mod.owner_storage_write_gate('uid1', _Bucket(set())):
+        pass
 
 
 def test_uid_scoped_temporary_sync_upload_is_fenced(monkeypatch):

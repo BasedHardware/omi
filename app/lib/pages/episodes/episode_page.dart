@@ -141,7 +141,7 @@ class EpisodePage extends StatelessWidget {
     }
     trackConversationDeleteConfirmed(ConversationActionSurface.episode, targets.length);
     final listContext = Navigator.of(context).context;
-    Navigator.pop(context);
+    omiPop(context);
     unawaited(deleteConversationsWithUndo(listContext, targets));
   }
 

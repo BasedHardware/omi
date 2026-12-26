@@ -25,9 +25,6 @@ from database.apps import (
     get_app_by_id_db,
     get_app_usage_history_db,
     set_app_review_in_db,
-    get_app_usage_count_db,
-    get_app_memory_created_integration_usage_count_db,
-    get_app_memory_prompt_usage_count_db,
     add_tester_db,
     add_app_access_for_tester_db,
     remove_app_access_for_tester_db,
@@ -35,7 +32,6 @@ from database.apps import (
     is_tester_db,
     can_tester_access_app_db,
     get_apps_for_tester_db,
-    get_app_chat_message_sent_usage_count_db,
     update_app_in_db,
     get_audio_apps_count,
     get_persona_by_uid_db,
@@ -69,10 +65,6 @@ from database.redis_db import (
     get_app_cache_by_id,
     set_app_cache_by_id,
     set_app_review_cache,
-    get_app_usage_count_cache,
-    set_app_money_made_amount_cache,
-    get_app_money_made_amount_cache,
-    set_app_usage_count_cache,
     set_user_paid_app,
     get_user_paid_app,
     delete_app_cache_by_id,
@@ -612,8 +604,6 @@ def get_available_app_by_id_with_reviews(app_id: str, uid: str | None) -> Dict[s
     if not app or not _app_is_available(app, uid):
         return None
     app = redact_app_credentials(app)
-    app['money_made'] = get_app_money_made_amount(app['id']) if not app['private'] else None
-    app['usage_count'] = get_app_usage_count(app['id']) if not app['private'] else None
     reviews = get_app_reviews(app['id'])
     sorted_reviews = reviews.values()
     rating_avg = (
@@ -678,6 +668,22 @@ _UNREAD_APP_FIELDS = (
 )
 
 
+def _without_server_details(app: App) -> App:
+    """An app as anyone but its author sees it: without the address of its server or that server's last error."""
+    hidden: Dict[str, Any] = {'disabled_error': None}
+    if app.external_integration and app.external_integration.webhook_url:
+        # Empty, not null: older phone builds cannot read an integration whose address is null.
+        hidden['external_integration'] = app.external_integration.model_copy(update={'webhook_url': ''})
+    return app.model_copy(update=hidden)
+
+
+def app_list_item(app: App, viewer_uid: Optional[str]) -> Dict[str, Any]:
+    """One app in a list, as this person may see it. viewer_uid is None when nobody is signed in."""
+    if viewer_uid is None or app.uid != viewer_uid:
+        app = _without_server_details(app)
+    return normalize_app_numeric_fields(app.to_reduced_dict())
+
+
 def app_for_viewer(record: Optional[Dict[str, Any]], uid: str) -> Optional[App]:
     """The whole App one signed-in person may read, or None if there is none for them.
 
@@ -695,6 +701,7 @@ def app_for_viewer(record: Optional[Dict[str, Any]], uid: str) -> Optional[App]:
     if app.uid != uid:
         if app.private or not app.approved:
             return None
+        app = _without_server_details(app)
         hidden['memory_prompt'] = None
         hidden['reviews'] = reviews_for_viewer(app.reviews, app_id=app.id, app_owner_uid=app.uid, viewer_uid=uid)
         if app.persona_prompt and omi_writes_prompt(record):
@@ -802,33 +809,6 @@ def get_apps_reviews(app_ids: List[str]) -> Dict[str, Any]:
 
 def get_specific_user_review(app_id: str, uid: str) -> Dict[str, Any]:
     return get_app_reviews(app_id).get(uid, {})
-
-
-def get_app_usage_count(app_id: str) -> int:
-    cached_count = get_app_usage_count_cache(app_id)
-    if cached_count:
-        return cached_count
-    usage = get_app_usage_count_db(app_id)
-    set_app_usage_count_cache(app_id, usage)
-    return usage
-
-
-def get_app_money_made_amount(app_id: str) -> float:
-    cached_money = get_app_money_made_amount_cache(app_id)
-    if cached_money:
-        return cached_money
-    type1_usage = get_app_memory_created_integration_usage_count_db(app_id)
-    type2_usage = get_app_memory_prompt_usage_count_db(app_id)
-    type3_usage = get_app_chat_message_sent_usage_count_db(app_id)
-
-    # tbd based on current prod stats
-    t1multiplier = 0.02
-    t2multiplier = 0.01
-    t3multiplier = 0.005
-
-    amount = round((type1_usage * t1multiplier) + (type2_usage * t2multiplier) + (type3_usage * t3multiplier), 2)
-    set_app_money_made_amount_cache(app_id, amount)
-    return amount
 
 
 def _safe_usage_history_items(usage: List[Dict[str, Any]], app_id: str) -> List[UsageHistoryItem]:
@@ -1668,7 +1648,11 @@ def filter_apps_by_capability(apps: List[App], capability: str) -> List[App]:
 
 
 def build_capability_groups_response(
-    grouped_apps: Dict[str, List[App]], capabilities: List[Dict[str, Any]], offset: int, limit: int
+    grouped_apps: Dict[str, List[App]],
+    capabilities: List[Dict[str, Any]],
+    offset: int,
+    limit: int,
+    viewer_uid: Optional[str] = None,
 ) -> List[Dict[str, Any]]:
     """Build the groups response for v2/apps endpoint grouped by capability."""
     id_to_title: Dict[Any, Any] = {c['id']: c['title'] for c in capabilities}
@@ -1693,7 +1677,7 @@ def build_capability_groups_response(
                     'id': capability_id,
                     'title': id_to_title.get(capability_id, capability_id.title().replace('_', ' ')),
                 },
-                'data': [normalize_app_numeric_fields(app.to_reduced_dict()) for app in page],
+                'data': [app_list_item(app, viewer_uid) for app in page],
                 'pagination': build_pagination_metadata(total, offset, limit, capability_id),
             }
         )
@@ -1787,7 +1771,7 @@ def group_capability_apps_by_category(apps: List[App], capability_id: str) -> Di
 
 
 def build_capability_category_groups_response(
-    grouped_apps: Dict[str, List[App]], capability_id: str
+    grouped_apps: Dict[str, List[App]], capability_id: str, viewer_uid: Optional[str] = None
 ) -> List[Dict[str, Any]]:
     """Build response for capability apps grouped by category."""
     master_categories = get_master_categories_list(capability_id)
@@ -1815,7 +1799,7 @@ def build_capability_category_groups_response(
                     'id': category_id,
                     'title': title,
                 },
-                'data': [normalize_app_numeric_fields(app.to_reduced_dict()) for app in apps],
+                'data': [app_list_item(app, viewer_uid) for app in apps],
                 'count': len(apps),
             }
         )

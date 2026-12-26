@@ -77,7 +77,7 @@ def writer(monkeypatch):
         'get_action_items_by_ids',
         lambda uid, ids: [{'id': i, 'description': 'Send the budget', 'completed': False} for i in ids],
     )
-    monkeypatch.setattr(w, 'submit_with_context', lambda executor, fn, *args: fn(*args))
+    monkeypatch.setattr(w, 'submit_with_context', lambda executor, fn, *args, **kwargs: fn(*args, **kwargs))
     exports = Recorded()
 
     async def export(uid, items):

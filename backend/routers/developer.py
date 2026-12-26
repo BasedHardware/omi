@@ -123,6 +123,7 @@ from utils import external_polling_cache as polling_cache
 from utils.developer_item_reads import project_structured_defaults, read_conversation_item, redact_developer_summaries
 from utils.batch_pipeline.realtime_webhooks import dispatch_uploaded_transcript
 from utils.conversations import transcribing_hold
+from utils.conversations.cloud_sync import setting_at_creation
 from utils.conversations.deleted_upload import remove_deleted_upload_or_retry
 from config.home import home_transcription_presentation_gate_enabled
 from utils.mcp_server.handlers.conversations import conversation_cards_page_core
@@ -2353,6 +2354,7 @@ def _ingest_conversation_from_segments(
             client_device_id=resolved_client_device_id,
             client_platform=resolved_client_platform,
             folder_id=request.folder_id,
+            private_cloud_sync_enabled=setting_at_creation(uid),
             structured=Structured(),
             external_data={
                 'from_segments_client_session_id': request.client_session_id,
@@ -2389,6 +2391,7 @@ def _ingest_conversation_from_segments(
             client_platform=resolved_client_platform,
             folder_id=request.folder_id,
             calendar_meeting_context=calendar_context,
+            private_cloud_sync_enabled=setting_at_creation(uid),
             external_data={
                 'conversation_role': request.conversation_role,
                 **({'capture_evidence': capture_evidence} if capture_evidence is not None else {}),
@@ -2489,10 +2492,13 @@ def _process_from_segments_inline(
             conversation = process_conversation(uid, language_code, create_conversation_obj, **process_kwargs)
     except Exception as error:
         provider_error = None
-        if resumable_processing and not isinstance(error, HTTPException):
+        if conversation_id and isinstance(error, ConversationMarkersUnavailable):
+            # Nobody deleted it: any client's retry resumes the kept row.
+            provider_error = retryable_processing_response('deletion_marker_unreadable')
+        elif resumable_processing and not isinstance(error, HTTPException):
             provider_error = retryable_provider_failure_http_exception(error, route='conversation_processing')
         if conversation_id:
-            if resumable_processing and (provider_error is not None or is_retryable_processing_http_exception(error)):
+            if provider_error is not None or (resumable_processing and is_retryable_processing_http_exception(error)):
                 try:
                     lifecycle_service.rollback_processing_admission(uid, conversation_id)
                 except Exception:

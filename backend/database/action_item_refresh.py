@@ -14,10 +14,11 @@ from __future__ import annotations
 
 import uuid
 from dataclasses import dataclass, field
-from typing import Any
+from typing import Any, Callable
 
 from google.cloud import firestore
 from google.cloud.firestore_v1 import FieldFilter
+from prometheus_client import Counter
 
 from database import action_item_refresh_policy as policy
 from database.dream_dirty import notify
@@ -25,11 +26,18 @@ from database.ports.action_items import ActionItemDraft
 from database.space_store import FirestoreSpaceStore
 from database.action_item_fence import fenced_action_item_commit
 from database._client import get_firestore_client, run_transactional
+from database.conversation_effect_fence import conversation_tombstoned
 from database.action_items import typed_doc
 from database.action_items import _prepare_action_item_for_write  # pyright: ignore[reportPrivateUsage]
 from database.action_items_cache import bump_action_items_list_version
 from database.action_item_refresh_policy import LIMIT, RECEIPT, plan
 from database.owner_edit_fields import ACTION_ITEMS_EDIT_REVISION
+
+UNDONE = Counter(
+    'omi_merge_rollback_tasks_total',
+    'Tasks of a merge that rolled back. kept_unknown: its owner touched it, and it does not say whose words it repeats.',
+    ['outcome'],
+)
 
 
 class RefreshRevisionChanged(ValueError):
@@ -116,7 +124,11 @@ def reconcile(
         transaction = space_tx.transaction
         tasks = space_tx.action_items
         conversation = typed_doc(conversation_ref.get(transaction=transaction))
-        if not conversation or conversation.get('deleted'):
+        if (
+            not conversation
+            or conversation.get('deleted')
+            or conversation_tombstoned(transaction, client, uid, conversation_id)
+        ):
             successor = conversation.get('sync_merged_into') if conversation else None
             raise RefreshConversationUnavailable(successor if isinstance(successor, str) and successor else None)
         if donor_id is None and conversation.get('sync_content_revision') != expected_revision:
@@ -251,6 +263,52 @@ def pending_rows(uid: str, conversation_id: str, task_ids: list[str], *, firesto
     return rows
 
 
+def _nobody_touched(snapshot: Any, row: dict) -> bool:
+    """The notes wrote this task, and nothing was written to it since.
+
+    Its own ``created_at`` and ``updated_at`` cannot tell: the notes stamp the first before the writer stamps the
+    second. An export writes to it too, so an exported one counts as touched.
+    """
+    from_notes = row.get('source') == 'conversation' and not row.get('candidate_id')
+    return from_notes and snapshot.create_time == snapshot.update_time
+
+
+def undo_merge(
+    uid: str, conversation_id: str, *, from_deleted: Callable[[dict], bool | None], firestore_client: Any = None
+) -> list[dict]:
+    """Hide the tasks a merge wrote before it rolled back, and return them for deletion. Safe to repeat until then.
+
+    One that its owner added, accepted or touched stays, as a task without a conversation. ``from_deleted`` tells
+    whether a task comes from words of a source deleted meanwhile: that goes, touched or not, as when that
+    conversation is deleted. None if it cannot tell: that stays, and is counted.
+    """
+    client = firestore_client if firestore_client is not None else get_firestore_client()
+    tasks = client.collection('users').document(uid).collection('action_items')
+    query = tasks.where(filter=FieldFilter('conversation_id', '==', conversation_id))
+    going: list[dict] = []
+    for ref in [snapshot.reference for snapshot in query.select([]).stream()]:
+
+        def settle(space_tx):
+            snapshot = ref.get(transaction=space_tx.transaction)
+            row = typed_doc(snapshot)
+            if row.get('conversation_id') != conversation_id:
+                return None, None
+            if row.get('deleted'):
+                return None, row
+            goes = _nobody_touched(snapshot, row) or from_deleted(row)
+            patch = {'deleted': True} if goes else {'conversation_id': None}
+            space_tx.action_items.stage_write('update', ref.id, patch)
+            return ('deleted', row) if goes else ('kept_unknown' if goes is None else 'kept', None)
+
+        outcome, row = FirestoreSpaceStore(uid, firestore_client=client).run(settle)
+        if outcome:
+            UNDONE.labels(outcome).inc()
+        if row:
+            going.append(dict(row, id=ref.id))
+    bump_action_items_list_version(uid)
+    return going
+
+
 @dataclass(frozen=True)
 class Rewrite:
     """What one commit left behind. ``live`` rows are generated and undelivered as far as the store knows."""
@@ -270,23 +328,32 @@ def _followed_notes(conversation: dict, ledger: dict[str, list[str]], rows: dict
     return followed
 
 
-def stage_rewrite(space_tx: Any, user: Any, snapshot: Any, items: list[dict], patch: dict | None = None) -> Rewrite:
+def stage_rewrite(
+    space_tx: Any, client: Any, uid: str, snapshot: Any, items: list[dict], patch: dict | None = None
+) -> Rewrite:
     """Stage the rewrite, its receipt and ``patch`` for the conversation in ``snapshot``.
 
     The caller has written nothing yet. One query inside the transaction decides what each task is now,
     so it also sees a task finished, typed or moved elsewhere while the notes were being written.
-    A conversation deleted or discarded meanwhile gets nothing. One the person is restoring is still marked
+    A conversation deleted or discarded meanwhile gets nothing, also when only its deletion marker says so.
+    An unreadable marker aborts the commit, so the old tasks stay. One the person is restoring is still marked
     discarded here, with ``sync_relevance_user_kept``. Tasks and a receipt of an earlier account generation
     are not compared with anything, and those tasks stay.
     """
     tasks, conversation = space_tx.action_items, typed_doc(snapshot)
     discarded = conversation.get('discarded') and not conversation.get('sync_relevance_user_kept')
-    if not snapshot.exists or conversation.get('deleted') or discarded:
+    if (
+        not snapshot.exists
+        or conversation.get('deleted')
+        or discarded
+        or conversation_tombstoned(space_tx.transaction, client, uid, snapshot.id)
+    ):
         return Rewrite()
     patch, result = dict(patch or {}), Rewrite()
     if items:
         generation = int(tasks.read_control().get('account_generation', 0))
-        query = user.collection('action_items').where(filter=FieldFilter('conversation_id', '==', snapshot.id))
+        collection = client.collection('users').document(uid).collection('action_items')
+        query = collection.where(filter=FieldFilter('conversation_id', '==', snapshot.id))
         found = list(query.limit(LIMIT + 1).stream(transaction=space_tx.transaction))
         rows = {row.id: typed_doc(row) for row in found}
         rows = {task_id: row for task_id, row in rows.items() if row.get('account_generation', 0) == generation}
@@ -299,10 +366,7 @@ def stage_rewrite(space_tx: Any, user: Any, snapshot: Any, items: list[dict], pa
             untouched = {
                 row.id
                 for row in found
-                if row.id in rows
-                and row.create_time == row.update_time
-                and rows[row.id].get('source') == 'conversation'
-                and not rows[row.id].get('completed')
+                if row.id in rows and _nobody_touched(row, rows[row.id]) and not rows[row.id].get('completed')
             }
             ledger, creates, stay, removed = policy.rewrite(rows, untouched, items, prior)
             created = {uuid.uuid4().hex: item for item in creates}
@@ -330,13 +394,12 @@ def stage_rewrite(space_tx: Any, user: Any, snapshot: Any, items: list[dict], pa
 def replace(uid: str, conversation_id: str, items: list[dict], *, firestore_client: Any = None) -> Rewrite:
     """Replace the conversation's untouched tasks with ``items``. All of it happens, or none."""
     client = firestore_client if firestore_client is not None else get_firestore_client()
-    user = client.collection('users').document(uid)
-    ref = user.collection('conversations').document(conversation_id)
+    ref = client.collection('users').document(uid).collection('conversations').document(conversation_id)
 
     def write(space_tx):
         fields = [RECEIPT, 'structured.action_items', 'deleted', 'discarded', 'sync_relevance_user_kept']
         snapshot = ref.get(field_paths=fields, transaction=space_tx.transaction)
-        return stage_rewrite(space_tx, user, snapshot, items)
+        return stage_rewrite(space_tx, client, uid, snapshot, items)
 
     store = FirestoreSpaceStore(uid, firestore_client=client)
     result = store.run_with_contention_retry(write, operation_name='action_item_batch_create')

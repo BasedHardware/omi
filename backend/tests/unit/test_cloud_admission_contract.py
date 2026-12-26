@@ -15,6 +15,7 @@ CALLERS = {
     'routers/stt.py',
     'routers/budget_choice.py',
     'routers/listen/runtime.py',  # tells an unread allowance from a used-up one
+    'utils/batch_pipeline/go_native_record.py',
     'utils/batch_pipeline/go_paid_release.py',
     'utils/funded_processing.py',
     'utils/listen_session_bootstrap.py',
