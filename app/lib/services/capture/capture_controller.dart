@@ -878,6 +878,7 @@ class CaptureController extends ChangeNotifier
   /// codec or resolver result cannot install transport across a same-id ABA.
   int _deviceIdentityRevision = 0;
   LimitlessDeviceConnection? _limitlessAudioConnection;
+  bool _limitlessAudioMissing = false;
 
   /// Depth of in-flight `reconnectActiveCaptureForTesting` probes. Nonzero only
   /// under explicit testing probes; while held, `updateRecordingDevice` may
@@ -1549,14 +1550,17 @@ class CaptureController extends ChangeNotifier
 
   /// Native recovery is exhausted while the pendant still owes audio: the link
   /// is there but no confirmed subscription ever delivered sound, and no
-  /// automatic repair is left. The one ingress state surfaces may present as a
-  /// failure with a reconnect action; every other unverified moment is a wait.
+  /// automatic repair is left. A Limitless has its own proof: its storage fills
+  /// with sound the phone never gets, even after the stream was asked for again.
+  /// The one ingress state surfaces may present as a failure with a reconnect
+  /// action; every other unverified moment is a wait.
   bool get pendantCaptureActionRequired {
     // A Bee that needs the key page (no key, wrong key, key won't decrypt) is a
     // user action; awaiting the first decrypted audio is only a wait.
     if (_recordingDevice?.type == DeviceType.bee) {
       return BeeDeviceConnection.beeCaptureActionRequired(_beeCaptureStatus);
     }
+    if (_recordingDevice?.type == DeviceType.limitless) return _limitlessAudioMissing;
     if (!CaptureIngressHealth.hideUnverifiedListening || !_usesNativeIngress) return false;
     return _ingressPort!.ingressHealth(_recordingDevice!.id)?.actionable ?? false;
   }
@@ -3074,7 +3078,7 @@ class CaptureController extends ChangeNotifier
     if (_deviceIdentityStale(deviceRevision)) return note(changed);
     note(isPaused ? RecordingStartStep.captureMuted : RecordingStartStep.awaitingAudio);
     updateRecordingState(isPaused ? RecordingState.pause : RecordingState.deviceRecord);
-    if (connection is LimitlessDeviceConnection && connection.supportsCustomLiveRecovery) {
+    if (connection is LimitlessDeviceConnection) {
       _limitlessAudioConnection = connection;
       _refreshLimitlessCustomLiveWatch();
     }
@@ -3096,17 +3100,13 @@ class CaptureController extends ChangeNotifier
     final accountId = session?.accountId;
     final captureRevision = _preferences.capturePolicy.revision;
     final config = _preferences.customSttConfig;
-    if (device == null ||
-        session == null ||
-        recordingId == null ||
-        accountId == null ||
-        accountId.isEmpty ||
-        !config.isEnabled ||
-        config.provider != SttProvider.customLive) {
+    if (device == null || session == null || recordingId == null || accountId == null || accountId.isEmpty) {
       connection.stopCustomLiveAudioWatch();
       return;
     }
     final configId = config.sttConfigId;
+    // The stall milestones describe the reader's own live provider; every mode gets the repair.
+    final customLive = config.isEnabled && config.provider == SttProvider.customLive;
 
     bool isCurrent() {
       final capture = _capture.stagedReadModel;
@@ -3136,19 +3136,27 @@ class CaptureController extends ChangeNotifier
       connection.stopCustomLiveAudioWatch();
       return;
     }
-    _recordingTelemetry.observeCustomLiveAudioEligibility();
+    if (customLive) _recordingTelemetry.observeCustomLiveAudioEligibility();
     if (_customLiveAudioRecoveryKilled) {
       connection.stopCustomLiveAudioWatch();
-      _recordingTelemetry.observeCustomLiveAudioDetection(enabled: false);
+      if (customLive) _recordingTelemetry.observeCustomLiveAudioDetection(enabled: false);
       return;
     }
     connection.watchCustomLiveAudio(
       captureIsCurrent: () => isCurrent() && !_customLiveAudioRecoveryKilled,
-      onEnabled: () => _recordingTelemetry.observeCustomLiveAudioDetection(enabled: true),
+      onEnabled: () {
+        if (customLive) _recordingTelemetry.observeCustomLiveAudioDetection(enabled: true);
+      },
       report: (outcome) {
-        if (activeRecordingId == recordingId) {
+        if (customLive && activeRecordingId == recordingId) {
           _recordingTelemetry.observeCustomLiveAudioStall(outcome);
         }
+      },
+      onAudioMissing: (missing) {
+        if (_limitlessAudioMissing == missing) return;
+        _limitlessAudioMissing = missing;
+        if (missing) _recordingTelemetry.pendantAudioMissing();
+        if (!_captureControllerDisposed) notifyListeners();
       },
     );
   }

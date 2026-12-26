@@ -1,0 +1,19 @@
+{
+  "version": 1,
+  "images": [
+    {
+      "file": "001-mobile-ios-capture-states-light.png",
+      "platform": "mobile-ios",
+      "description": "Live capture states in the light theme, including No audio from pendant, rendered by the widget test.",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "002-mobile-ios-capture-states-dark.png",
+      "platform": "mobile-ios",
+      "description": "Live capture states in the dark theme, including No audio from pendant, rendered by the widget test.",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    }
+  ]
+}

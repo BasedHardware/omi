@@ -89,8 +89,7 @@ void main() {
     expect(world.deviceConnection!.openAudioSubscriptions, 1);
   });
 
-  test('Android Limitless watchdog keeps the admitted owner through metadata and unchanged settings refreshes',
-      () async {
+  test('Limitless watchdog keeps the admitted owner through metadata and unchanged settings refreshes', () async {
     world.controller.updateRecordingDevice(null);
     await world.settle();
     SharedPreferencesUtil().uid = 'capture-test-owner';
@@ -135,6 +134,36 @@ void main() {
     await world.controller.onTranscriptionSettingsChanged();
     expect(connection.captureIsCurrent, isNull);
   });
+
+  for (final provider in [SttProvider.omi, SttProvider.onDeviceWhisper, SttProvider.customLive]) {
+    test('a Limitless that stores sound it never sends reads as no audio with ${provider.name}', () async {
+      world.controller.updateRecordingDevice(null);
+      await world.settle();
+      SharedPreferencesUtil().uid = 'capture-test-owner';
+      await SharedPreferencesUtil().saveCustomSttConfig(
+        CustomSttConfig(
+          provider: provider,
+          url: provider == SttProvider.customLive ? 'wss://local-stt.example.test' : null,
+        ),
+      );
+      final device = BtDevice(id: 'limitless-1', name: 'Limitless', type: DeviceType.limitless, rssi: -40);
+      final connection = _WatchedLimitlessConnection();
+      world.deviceConnection = connection;
+      await world.controller.streamDeviceRecording(device: device);
+      await world.settle();
+
+      expect(connection.captureIsCurrent?.call(), isTrue);
+      expect(world.controller.pendantCaptureActionRequired, isFalse);
+      var notified = 0;
+      world.controller.addListener(() => notified++);
+      connection.onAudioMissing!(true);
+      expect(world.controller.pendantCaptureActionRequired, isTrue);
+      expect(notified, 1);
+      connection.onAudioMissing!(false);
+      expect(world.controller.pendantCaptureActionRequired, isFalse);
+      expect(notified, 2);
+    });
+  }
 
   test('queued silence event cannot change ownership or run pause effects', () {
     final state = CaptureCoordinatorState.idle().copyWith(phase: CapturePhase.pendantLive);
@@ -359,9 +388,7 @@ void main() {
 
 class _WatchedLimitlessConnection extends ScriptedDeviceConnection implements LimitlessDeviceConnection {
   bool Function()? captureIsCurrent;
-
-  @override
-  bool get supportsCustomLiveRecovery => true;
+  void Function(bool missing)? onAudioMissing;
 
   @override
   Future<Map<String, String>> getDeviceInfo() async => {};
@@ -371,9 +398,11 @@ class _WatchedLimitlessConnection extends ScriptedDeviceConnection implements Li
     required bool Function() captureIsCurrent,
     required void Function() onEnabled,
     required void Function(LimitlessRealtimeHealthOutcome) report,
+    required void Function(bool missing) onAudioMissing,
   }) {
     if (this.captureIsCurrent?.call() ?? false) return;
     this.captureIsCurrent = captureIsCurrent;
+    this.onAudioMissing = onAudioMissing;
     onEnabled();
   }
 
