@@ -11,7 +11,7 @@ from database import memories
 from database import memory_source_index as msi
 from utils.memory import memory_service as service_mod
 from database import owner_data_registry
-from database.legal_holds import LegalHoldAuthorityUnavailable
+from database.legal_holds import LegalHoldActive, LegalHoldAuthorityUnavailable
 from tests.unit.fixtures.canonical_memory_fakes import _FakeTransaction
 
 UID = 'index-owner'
@@ -275,12 +275,17 @@ def test_detaching_a_kept_row_leaves_its_link_to_another_conversation(world):
     assert world.db.docs[path]['capture_device_ids'] == []
 
 
-def test_detaching_without_the_deletion_gate_writes_nothing(world):
+@pytest.mark.parametrize(
+    'gate_token, hold, refusal', [('lost', False, LegalHoldAuthorityUnavailable), (None, True, LegalHoldActive)]
+)
+def test_detaching_without_authority_writes_nothing(world, gate_token, hold, refusal):
     path = ('users', UID, 'memories', 'legacy-1')
     world.db.docs[path] = {'id': 'legacy-1', 'conversation_id': 'conv-old'}
+    if hold:
+        world.db.docs[('legal_holds', UID)] = {'schema_version': 'legal_hold.v1', 'issuer': 'admin', 'active': True}
 
-    with pytest.raises(LegalHoldAuthorityUnavailable):
-        memories.detach_conversation(UID, 'legacy-1', 'conv-old', gate_token='lost', firestore_client=world.db)
+    with pytest.raises(refusal):
+        memories.detach_conversation(UID, 'legacy-1', 'conv-old', gate_token=gate_token, firestore_client=world.db)
 
     assert world.db.docs[path]['conversation_id'] == 'conv-old'
 

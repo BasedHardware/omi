@@ -61,6 +61,7 @@ from database.memory_apply_store import EvidenceIdentityConflict, privacy_deleti
 from database.memory_ledger import purge_source_replacement_receipts_for_memories
 from database.legal_holds import (
     DestructiveGateTakeover,
+    assert_account_deletion_permitted,
     assert_destructive_gate_still_ours,
     assert_no_destructive_operation_transaction,
     current_destructive_operation_token,
@@ -203,6 +204,12 @@ _EXPLICIT_DELETION_ACTIVE: ContextVar[bool] = ContextVar("memory_service_explici
 def _revalidate_explicit_deletion(uid: str, *, db_client: Any) -> None:
     if _EXPLICIT_DELETION_ACTIVE.get():
         assert_destructive_gate_still_ours(uid, "explicit_memory_deletion", firestore_client=db_client)
+
+
+def _revalidate_detach(uid: str, *, db_client: Any) -> None:
+    """Refuse the next erase step once the gate is lost or a legal hold has landed."""
+    _revalidate_explicit_deletion(uid, db_client=db_client)
+    assert_account_deletion_permitted(uid, firestore_client=db_client)
 
 
 def _legal_hold_gated_deletion(method: Callable[..., Any]) -> Callable[..., Any]:
@@ -4934,6 +4941,7 @@ class MemoryService:
                 continue
             gated = _EXPLICIT_DELETION_ACTIVE.get()
             gate_token = current_destructive_operation_token(uid, kind="explicit_memory_deletion") if gated else None
+            _revalidate_detach(uid, db_client=self.db_client)
             purge_stale_review_conflicts_for_memories(
                 uid,
                 [memory.id],
@@ -4942,6 +4950,7 @@ class MemoryService:
                 db_client=self.db_client,
                 include_legacy_commits=True,
             )
+            _revalidate_detach(uid, db_client=self.db_client)
             invalidate_kg_for_memory_retraction(uid, [memory.id], db_client=self.db_client)
             memories_db.detach_conversation(
                 uid, memory.id, conversation_id, gate_token=gate_token, firestore_client=self.db_client

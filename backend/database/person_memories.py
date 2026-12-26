@@ -5,11 +5,13 @@ theirs, so it is detached first: the conversation's evidence, and every stored t
 the conversation produced, goes away, and the person's own edit becomes the source.
 """
 
+import hashlib
 import json
 from datetime import datetime, timezone
 from typing import Any, Iterable, List, Optional
 
 from database import memory_apply_store as store
+from database.legal_holds import assert_legal_hold_inactive_transaction
 from database.memory_collections import MemoryCollections
 from database.read_boundary import parse_payload_strict
 from models.memory_apply import (
@@ -99,6 +101,13 @@ def _detached(
     # The receipt stays: it hashes the person's text and admits it to long-term memory.
     if isinstance(promotion.get('processing_receipt'), dict):
         promotion['processing_receipt'] = {**promotion['processing_receipt'], 'rationale': ''}
+    elif (
+        isinstance(submission := promotion.get('submission'), dict)
+        and submission.get('source_surface') != 'memory_edit'
+    ):
+        # Rewording in review leaves the submission alone, so its hash can still be that of the earlier text.
+        if submission.get('content_hash') != hashlib.sha256((item.content or '').strip().encode('utf-8')).hexdigest():
+            del promotion['submission']
     updates: dict[str, Any] = {
         'evidence': evidence,
         'content_hash': content_hash,
@@ -167,6 +176,7 @@ def _detach_transaction(
 ) -> bool:
     collections = MemoryCollections(uid=uid)
     if gate_token is None:
+        assert_legal_hold_inactive_transaction(transaction, db_client, uid=uid)
         store.assert_no_destructive_operation_transaction(transaction, db_client, uid=uid)
     else:
         store.assert_destructive_operation_transaction(

@@ -6,7 +6,10 @@ replaced. A kept memory cites the person's own edit instead of the deleted conve
 
 from __future__ import annotations
 
+import hashlib
 import importlib
+from contextlib import nullcontext
+from contextvars import ContextVar
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -33,6 +36,11 @@ def _import_isolation():
 
 
 ensure_utils_memory_packages_importable(str(BACKEND_DIR))
+from database.legal_holds import (  # noqa: E402
+    DestructiveGateTakeover,
+    LegalHoldActive,
+    destructive_operation_gate,
+)
 from models.memory_apply import MemoryControlState, WriterMode, memory_content_hash  # noqa: E402
 from models.memory_promotion import PromotionGraphPlan  # noqa: E402
 from models.memory_review import build_memory_review_conflict  # noqa: E402
@@ -226,6 +234,20 @@ def test_nothing_that_can_be_matched_to_the_deleted_text_is_left(adapter, db):
     assert old_head not in str(written)
 
 
+def test_a_reworded_memory_does_not_keep_the_hash_of_the_earlier_text(adapter, db):
+    old_hash = hashlib.sha256(OLD_TEXT.encode()).hexdigest()
+    memory_id = _extracted(adapter, db, OLD_TEXT, evidence_id="ev_reworded")
+    db.docs[_path(memory_id)]["promotion"] = {
+        "submission": {"submission_id": memory_id, "source_surface": "legacy_backfill", "content_hash": old_hash}
+    }
+    adapter.refine_canonical_memory(UID, memory_id, {"content": NEW_TEXT}, db_client=db)
+
+    _delete(adapter, db)
+
+    assert db.docs[_path(memory_id)]["content"] == NEW_TEXT
+    assert old_hash not in str(db.docs[_path(memory_id)])
+
+
 def test_a_processed_edit_can_still_become_long_term(adapter, db):
     from models.memory_admission import (
         REQUIRED_PROCESSING_RECEIPT_VERSION,
@@ -358,6 +380,55 @@ def _old_record(memory_id: str, **fields):
     )
     memory.conversation_id = CONVERSATION
     return HistoricalMemoryRecord(memory=memory, locator=None)
+
+
+def _place_hold(db) -> None:
+    db.docs[f"legal_holds/{UID}"] = {"schema_version": "legal_hold.v1", "issuer": "admin", "active": True}
+
+
+def test_a_hold_placed_during_a_merge_stops_the_detach(monkeypatch, adapter, db):
+    edited = _edited(adapter, db)
+    before = dict(db.docs[_path(edited)])
+    purge = adapter.purge_stale_review_conflicts_for_memories
+    monkeypatch.setattr(
+        adapter,
+        "purge_stale_review_conflicts_for_memories",
+        lambda *args, **kwargs: (purge(*args, **kwargs), _place_hold(db)),
+    )
+
+    with pytest.raises(LegalHoldActive):
+        adapter.retract_conversation_sourced_memories(UID, CONVERSATION, db_client=db, claim_destructive_gate=False)
+    assert db.docs[_path(edited)] == before
+
+
+@pytest.mark.parametrize("stopped_by", [None, "lost gate", "hold during a deletion", "hold during a merge"])
+def test_the_graph_of_an_old_row_changes_only_while_the_deletion_may_run(monkeypatch, db, stopped_by):
+    from utils.memory import memory_service
+
+    node, gate_path = f"users/{UID}/knowledge_nodes/boston", f"legal_hold_deletion_gates/{UID}"
+    db.docs[node] = {"id": "boston", "label": "Boston", "memory_ids": ["edited"]}
+    detached: list[str] = []
+    monkeypatch.setattr(
+        memory_service.memories_db, "detach_conversation", lambda uid, memory_id, *a, **k: detached.append(memory_id)
+    )
+    service = memory_service.MemoryService(db_client=db)
+    monkeypatch.setattr(service, "_canonical_status", lambda *_args: None)
+    monkeypatch.setattr(memory_service, "_EXPLICIT_DELETION_ACTIVE", ContextVar("active", default=True))
+    if stopped_by == "hold during a merge":
+        monkeypatch.setattr(memory_service, "_EXPLICIT_DELETION_ACTIVE", ContextVar("active", default=False))
+
+    with destructive_operation_gate(UID, kind="explicit_memory_deletion", firestore_client=db):
+        gate = db.docs[gate_path]
+        if stopped_by == "lost gate":
+            db.docs[gate_path] = {**gate, "token": "someone-else"}
+        elif stopped_by:
+            _place_hold(db)
+        refusal = pytest.raises((DestructiveGateTakeover, LegalHoldActive)) if stopped_by else nullcontext()
+        with refusal:
+            service._keep_person_history(UID, CONVERSATION, [_old_record("edited", edited=True)])
+        db.docs[gate_path] = gate
+
+    assert (node in db.docs, detached) == ((True, []) if stopped_by else (False, ["edited"]))
 
 
 def test_only_old_rows_in_the_persons_words_are_detached(monkeypatch):

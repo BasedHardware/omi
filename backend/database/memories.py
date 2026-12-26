@@ -45,6 +45,7 @@ from database.memory_list_index import (
 )
 from database.legal_holds import (
     assert_destructive_operation_transaction,
+    assert_legal_hold_inactive_transaction,
     assert_no_destructive_operation_transaction,
     external_write_fence,
 )
@@ -1417,6 +1418,7 @@ def _detach_conversation_transaction(
     transaction: Any, database: Any, memory_ref: Any, uid: str, conversation_id: str, gate_token: Optional[str]
 ) -> None:
     if gate_token is None:
+        assert_legal_hold_inactive_transaction(transaction, database, uid=uid)
         assert_no_destructive_operation_transaction(transaction, database, uid=uid)
     else:
         assert_destructive_operation_transaction(
