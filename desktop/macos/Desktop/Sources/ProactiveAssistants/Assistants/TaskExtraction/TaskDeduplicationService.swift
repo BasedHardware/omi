@@ -96,6 +96,10 @@ actor TaskDeduplicationService {
   // MARK: - Deduplication Logic
 
   private func runDeduplication() async {
+    await RecordingOwnerScope.forCurrentSession { await deduplicateStagedTasks() }
+  }
+
+  private func deduplicateStagedTasks() async {
     guard await TaskLegacyEffectGate.live.isAllowed(.destructiveDeduplication) else {
       log("TaskDedup: Canonical or unresolved mode; destructive staged dedupe skipped")
       return
@@ -271,6 +275,7 @@ actor TaskDeduplicationService {
         )
 
         do {
+          try RecordingOwnerScope.requireAuthorization()
           try await ProactiveStorage.shared.insertDedupLogRecord(logRecord)
         } catch {
           log("TaskDedup: Failed to log deletion record: \(error)")

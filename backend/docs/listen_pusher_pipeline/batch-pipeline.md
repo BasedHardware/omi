@@ -110,8 +110,7 @@ record identity and current seal, then claims the ledger with the jobs; partial 
 Python admission and merge wait for sealed handback to complete.
 
 Protected owners require the allowlist and `GO_BATCH_NATIVE_RECORD_ROUTE=on`. `GO_BATCH_EXTERNAL_NATIVE_RECORD_ROUTE=on` admits fresh sealed
-GPU captures in the external sync bucket. Before external cohort checks the caller waits up to 1.25 seconds for a shared control refresh
-(`GO_BATCH_NATIVE_RECORD_WARM_RAMP_ENABLED=false` disables this wait). Neither path may use an expired grant. With
+GPU captures in the external sync bucket. Before external cohort checks the caller waits up to 1.25 seconds for a shared control refresh. Neither path may use an expired grant. With
 `GO_BATCH_SESSION_NATIVE_RECORD=on`, live-only owners can enroll on their first claim after an authenticated native readiness probe; the
 pin, privacy marker and sealed claim commit together. BYOK requires validated registration and matching active funding. Switch off to stop
 new claims, but keep status available for marked jobs. A single request rejected with `503 epoch_sealed` hands back. Ambiguous replies

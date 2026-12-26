@@ -227,6 +227,54 @@ void main() {
       expect(KeyAgent.fromKeyName('Codex'), isNull);
     });
 
+    test('voice-ready keys: any key that takes voice, wherever it was made, most recently active first', () {
+      Map<String, dynamic> inbox({bool ready = true, String? seen}) =>
+          {'mode': 'long_poll', 'ready': ready, 'listening': false, if (seen != null) 'last_seen_at': seen};
+      final connections = AgentConnections.from(
+        grants: const [],
+        includeManualVoiceKeys: true,
+        leadAgentKeyId: 'lead',
+        keys: [
+          key('created', 'Zed', createdAt: '2026-10-05T00:00:00Z', voiceInbox: inbox()),
+          key('created-too', 'Alpha (Omi app)', createdAt: '2026-10-05T00:00:00Z', voiceInbox: inbox()),
+          key('used', 'Hermes (Omi app)', lastUsedAt: '2026-10-20T00:00:00Z', voiceInbox: inbox()),
+          key('seen', 'Web bot', lastUsedAt: '2026-10-01T00:00:00Z', voiceInbox: inbox(seen: '2026-10-25T00:00:00Z')),
+          key('instinct', 'Instinct (Omi app)', voiceInbox: inbox()),
+          key('unready', 'Codex (Omi app)', voiceInbox: inbox(ready: false)),
+          key('lead', 'Old script'),
+        ],
+      );
+      expect([for (final k in connections.voiceReadyKeys) k.id], ['seen', 'used', 'created-too', 'created']);
+      expect(connections.leadAgentKey!.id, 'lead', reason: 'known even though it takes no voice');
+      expect(connections.withLeadAgent('used').leadAgent, KeyAgent.listed(ComputerAgent.hermes));
+      expect(connections.withLeadAgent(null).leadAgentKey, isNull);
+      final revoked = connections.withLeadAgent('used').withoutAgentKey(KeyAgent.listed(ComputerAgent.hermes));
+      expect(revoked.leadAgentKey, isNull);
+      expect([for (final k in revoked.voiceReadyKeys) k.id], isNot(contains('used')));
+    });
+
+    test('a leftover Muse key is hidden once Muse signs in, unless it takes voice or leads', () {
+      List<String> rows({bool signedIn = true, bool ready = false, String? lead, bool testFlight = true}) => [
+            for (final agent in AgentConnections.from(
+              grants: [
+                if (signedIn) {'id': 'm1', 'status': 'active', 'client_id': 'meta-muse'},
+              ],
+              keys: [
+                key('muse', 'Muse (Omi app)', voiceInbox: {'mode': 'webhook', 'ready': ready, 'listening': false}),
+                key('bot', 'My Bot (Omi app)'),
+              ],
+              leadAgentKeyId: lead,
+              includeManualVoiceKeys: testFlight,
+            ).customAgents)
+              agent.name,
+          ];
+      expect(rows(), ['My Bot']);
+      expect(rows(signedIn: false), ['Muse', 'My Bot']);
+      expect(rows(ready: true), ['Muse', 'My Bot']);
+      expect(rows(lead: 'muse'), ['Muse', 'My Bot']);
+      expect(rows(testFlight: false), ['Muse', 'My Bot'], reason: 'the App Store build is unchanged');
+    });
+
     test('Muse is connected by a live meta-muse grant, not a key', () {
       final connections = AgentConnections.from(grants: [
         {'id': 'm1', 'status': 'active', 'client_id': 'meta-muse'},
@@ -530,7 +578,7 @@ void _registerPromptAndGrantTests() {
       final prompt = buildVoiceControlAddonPrompt('https://api.omi.me/v1/mcp',
           agentName: 'Grok Bot', keyPrefix: 'omi_mcp_0123...cdef');
       expect(prompt, contains('Use your Omi API key starting with `omi_mcp_0123...cdef`'));
-      expect(prompt, contains('configure that one and tell me its exact name so I can select it as Lead Agent'));
+      expect(prompt, contains('configure that one and tell me its exact name so I can pick it for my Pendant Button'));
       expect(prompt, contains('never print it'));
       expect(prompt, contains('(POST, not GET)'));
       expect(prompt.split('\n'), hasLength(6));
