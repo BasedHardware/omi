@@ -344,7 +344,8 @@ class _HomePromptSlotState extends State<HomePromptSlot> with WidgetsBindingObse
             onDismiss: answerGuide,
             onTap: () {
               answerGuide();
-              routeToPage(context, const InteractiveDeviceOnboardingWrapper(allowExit: true, source: 'home'));
+              routeToPage(context, const InteractiveDeviceOnboardingWrapper(allowExit: true, source: 'home'),
+                  fullWindow: true);
             },
           ),
         ),

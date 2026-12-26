@@ -2,6 +2,11 @@
 
 import { useState, useCallback, useRef } from 'react';
 import { searchConversations as searchConversationsApi } from '@/lib/api';
+import {
+  ConversationChangeLog,
+  mergeChanges,
+  type ConversationChanges,
+} from '@/lib/conversationChanges';
 import type { Conversation } from '@/types/conversation';
 
 interface UseSearchConversationsReturn {
@@ -13,7 +18,9 @@ interface UseSearchConversationsReturn {
   search: (query: string) => Promise<void>;
   loadMore: () => Promise<void>;
   clear: () => void;
-  replaceConversation: (conversation: Conversation) => void;
+  updateConversation: (id: string, changes: ConversationChanges) => void;
+  /** Take out conversations that the server has deleted. */
+  removeConversations: (ids: string[]) => void;
 }
 
 export function useSearchConversations(): UseSearchConversationsReturn {
@@ -24,41 +31,55 @@ export function useSearchConversations(): UseSearchConversationsReturn {
   const [totalPages, setTotalPages] = useState(0);
   const currentQueryRef = useRef<string>('');
   const requestId = useRef(0);
+  const changeLog = useRef(new ConversationChangeLog());
+  // A later page, or an answer on its way, may still hold a deleted conversation.
+  const deletedIds = useRef(new Set<string>());
+  const readRows = useCallback(
+    (rows: Conversation[], changesBefore: number) =>
+      rows
+        .filter((row) => !deletedIds.current.has(row.id))
+        .map((row) => changeLog.current.apply(row, changesBefore)),
+    [],
+  );
 
-  const search = useCallback(async (query: string) => {
-    const id = ++requestId.current;
-    setError(null);
-    if (!query.trim()) {
-      setResults([]);
-      setCurrentPage(1);
-      setTotalPages(0);
-      setLoading(false);
+  const search = useCallback(
+    async (query: string) => {
+      const id = ++requestId.current;
+      const changesBefore = changeLog.current.size;
+      setError(null);
+      if (!query.trim()) {
+        setResults([]);
+        setCurrentPage(1);
+        setTotalPages(0);
+        setLoading(false);
+        currentQueryRef.current = '';
+        return;
+      }
+
       currentQueryRef.current = '';
-      return;
-    }
+      setLoading(true);
+      try {
+        const response = await searchConversationsApi({
+          query,
+          page: 1,
+          perPage: 20,
+        });
 
-    currentQueryRef.current = '';
-    setLoading(true);
-    try {
-      const response = await searchConversationsApi({
-        query,
-        page: 1,
-        perPage: 20,
-      });
-
-      if (id !== requestId.current) return;
-      currentQueryRef.current = query;
-      setResults(response.items);
-      setCurrentPage(response.current_page);
-      setTotalPages(response.total_pages);
-    } catch (err) {
-      if (id !== requestId.current) return;
-      setError(err instanceof Error ? err.message : 'Search failed');
-      console.error('Search error:', err);
-    } finally {
-      if (id === requestId.current) setLoading(false);
-    }
-  }, []);
+        if (id !== requestId.current) return;
+        currentQueryRef.current = query;
+        setResults(readRows(response.items, changesBefore));
+        setCurrentPage(response.current_page);
+        setTotalPages(response.total_pages);
+      } catch (err) {
+        if (id !== requestId.current) return;
+        setError(err instanceof Error ? err.message : 'Search failed');
+        console.error('Search error:', err);
+      } finally {
+        if (id === requestId.current) setLoading(false);
+      }
+    },
+    [readRows],
+  );
 
   const loadMore = useCallback(async () => {
     if (loading || currentPage >= totalPages || !currentQueryRef.current) {
@@ -69,6 +90,7 @@ export function useSearchConversations(): UseSearchConversationsReturn {
     setError(null);
 
     const id = ++requestId.current;
+    const changesBefore = changeLog.current.size;
     try {
       const response = await searchConversationsApi({
         query: currentQueryRef.current,
@@ -77,7 +99,8 @@ export function useSearchConversations(): UseSearchConversationsReturn {
       });
 
       if (id !== requestId.current) return;
-      setResults((prev) => [...prev, ...response.items]);
+      const more = readRows(response.items, changesBefore);
+      setResults((prev) => [...prev, ...more]);
       setCurrentPage(response.current_page);
       setTotalPages(response.total_pages);
     } catch (err) {
@@ -87,7 +110,7 @@ export function useSearchConversations(): UseSearchConversationsReturn {
     } finally {
       if (id === requestId.current) setLoading(false);
     }
-  }, [loading, currentPage, totalPages]);
+  }, [loading, currentPage, totalPages, readRows]);
 
   const clear = useCallback(() => {
     requestId.current += 1;
@@ -99,10 +122,16 @@ export function useSearchConversations(): UseSearchConversationsReturn {
     currentQueryRef.current = '';
   }, []);
 
-  const replaceConversation = useCallback((updated: Conversation) => {
-    requestId.current += 1;
-    setLoading(false);
-    setResults((rows) => rows.map((row) => (row.id === updated.id ? updated : row)));
+  const updateConversation = useCallback((id: string, changes: ConversationChanges) => {
+    changeLog.current.record(id, changes);
+    setResults((rows) =>
+      rows.map((row) => (row.id === id ? mergeChanges(row, changes) : row)),
+    );
+  }, []);
+
+  const removeConversations = useCallback((ids: string[]) => {
+    ids.forEach((id) => deletedIds.current.add(id));
+    setResults((rows) => rows.filter((row) => !deletedIds.current.has(row.id)));
   }, []);
 
   return {
@@ -114,6 +143,7 @@ export function useSearchConversations(): UseSearchConversationsReturn {
     search,
     loadMore,
     clear,
-    replaceConversation,
+    updateConversation,
+    removeConversations,
   };
 }

@@ -67,7 +67,7 @@ def writer(monkeypatch):
     monkeypatch.setattr(w, 'sync_action_item_reminder', MagicMock(), raising=False)
     created = []
 
-    def create(uid, data, document_ids=None):
+    def create(uid, data, document_ids=None, source_conversation_id=None):
         created.append(len(data))
         return ['t1']
 
@@ -79,7 +79,7 @@ def writer(monkeypatch):
         'get_action_items_by_ids',
         lambda uid, ids: [{'id': i, 'description': 'Send the budget', 'completed': False} for i in ids],
     )
-    monkeypatch.setattr(w, 'submit_with_context', lambda executor, fn, *args: fn(*args))
+    monkeypatch.setattr(w, 'submit_with_context', lambda executor, fn, *args, **kwargs: fn(*args, **kwargs))
     exports = Recorded()
 
     async def export(uid, items):

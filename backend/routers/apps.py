@@ -94,7 +94,6 @@ from database.apps import (
     get_persona_by_id_db,
     delete_persona_if_active_db,
     get_persona_by_twitter_handle_db,
-    get_persona_by_username_db,
     migrate_app_owner_id_db,
     get_user_persona_by_uid,
     get_omi_persona_apps_by_uid_db,
@@ -137,6 +136,7 @@ from utils.apps import (
     get_specific_user_review,
     active_app_creator_records,
     app_for_viewer,
+    get_persona_for_viewer,
     is_app_creator_deletion_blocked,
     get_available_apps,
     get_available_app_by_id,
@@ -164,7 +164,7 @@ from utils.apps import (
     paginate_apps,
     build_pagination_metadata,
     get_capabilities_list,
-    normalize_app_numeric_fields,
+    app_list_item,
     filter_apps_by_capability,
     sort_apps_by_installs,
     group_apps_by_capability,
@@ -728,6 +728,27 @@ def _project_payment_links(items: list[dict], http_request: Optional[Request], u
     return items
 
 
+def _keep_server_address(app: dict, integration: dict) -> None:
+    """A list read without its author's sign-in has an empty address. Saving that copy must not stop deliveries."""
+    stored = (app.get('external_integration') or {}).get('webhook_url')
+    if stored and integration.get('triggers_on') and integration.get('webhook_url') == '':
+        integration['webhook_url'] = stored
+
+
+def _public_list_viewer_uid(http_request: Optional[Request]) -> Optional[str]:
+    """Who asks for a list that needs no sign-in, so that authors get their own apps complete.
+
+    Anyone may read these lists, so a missing, expired or unverifiable token means nobody and is never an error.
+    """
+    authorization = http_request.headers.get('authorization') if http_request else None
+    if not authorization:
+        return None
+    try:
+        return auth.verify_token(authorization.removeprefix('Bearer '), request=http_request)
+    except Exception:  # A crafted token can also break the parser itself.
+        return None
+
+
 @router.get('/v1/apps', tags=['v1'], response_model=List[AppBaseModel])
 def get_apps(
     uid: str = Depends(auth.get_current_user_uid),
@@ -735,9 +756,7 @@ def get_apps(
     http_request: Request = None,  # pyright: ignore[reportArgumentType]  # FastAPI injects Request; direct callers omit it
 ):
     apps = get_available_apps(uid, include_reviews=include_reviews)
-    return _project_payment_links(
-        [normalize_app_numeric_fields(app.to_reduced_dict()) for app in apps], http_request, uid
-    )
+    return _project_payment_links([app_list_item(app, uid) for app in apps], http_request, uid)
 
 
 @router.get('/v1/apps/enabled', tags=['v1'], response_model=List[str])
@@ -753,6 +772,7 @@ def get_apps_v2(
     offset: int = Query(default=0, ge=0),
     limit: int = Query(default=20, ge=1, le=100),
     include_reviews: bool = Query(default=False),
+    http_request: Request = None,  # pyright: ignore[reportArgumentType]  # FastAPI injects Request; direct callers omit it
 ):
     """Public omi apps, paginated by capability groups.
 
@@ -763,6 +783,7 @@ def get_apps_v2(
     - Always excludes persona type apps.
     """
 
+    viewer_uid = _public_list_viewer_uid(http_request)
     capabilities = get_capabilities_list()
 
     # Fetch and filter approved public apps
@@ -778,7 +799,7 @@ def get_apps_v2(
         page = paginate_apps(sorted_apps, offset, limit)
 
         res = {
-            'data': [normalize_app_numeric_fields(app.to_reduced_dict()) for app in page],
+            'data': [app_list_item(app, viewer_uid) for app in page],
             'pagination': build_pagination_metadata(len(sorted_apps), offset, limit, capability),
             'capability': {
                 'id': capability,
@@ -796,7 +817,7 @@ def get_apps_v2(
         categories = _get_categories()
 
         res = {
-            'data': [normalize_app_numeric_fields(app.to_reduced_dict()) for app in page],
+            'data': [app_list_item(app, viewer_uid) for app in page],
             'pagination': build_pagination_metadata(len(sorted_apps), offset, limit, category),
             'category': {
                 'id': category,
@@ -809,7 +830,7 @@ def get_apps_v2(
 
     # Grouped response by capability
     grouped_apps = group_apps_by_capability(approved_apps, capabilities)
-    groups = build_capability_groups_response(grouped_apps, capabilities, offset, limit)
+    groups = build_capability_groups_response(grouped_apps, capabilities, offset, limit, viewer_uid)
 
     res = {
         'groups': groups,
@@ -827,6 +848,7 @@ def get_apps_v2(
 def get_capability_apps_grouped_by_category(
     capability_id: str,
     include_reviews: bool = Query(default=True),
+    http_request: Request = None,  # pyright: ignore[reportArgumentType]  # FastAPI injects Request; direct callers omit it
 ):
     """Get all apps for a specific capability, grouped by master category.
 
@@ -835,6 +857,7 @@ def get_capability_apps_grouped_by_category(
     - For others: Productivity & Tools, Personal & Lifestyle, Social & Entertainment
     """
 
+    viewer_uid = _public_list_viewer_uid(http_request)
     capabilities = get_capabilities_list()
 
     # Fetch and filter approved public apps
@@ -848,7 +871,7 @@ def get_capability_apps_grouped_by_category(
 
     # Group filtered apps by master category
     grouped_apps = group_capability_apps_by_category(filtered_apps, capability_id)
-    groups = build_capability_category_groups_response(grouped_apps, capability_id)
+    groups = build_capability_category_groups_response(grouped_apps, capability_id, viewer_uid)
 
     res = {
         'groups': groups,
@@ -1019,7 +1042,7 @@ def search_apps(
     page = paginate_apps(filtered_apps, offset, limit)
 
     return {
-        'data': [normalize_app_numeric_fields(app.to_reduced_dict()) for app in page],
+        'data': [app_list_item(app, uid) for app in page],
         'pagination': build_pagination_metadata(total, offset, limit),
         'filters': {
             'query': q,
@@ -1038,12 +1061,11 @@ def get_approved_apps(
     include_reviews: bool = False,
     http_request: Request = None,  # pyright: ignore[reportArgumentType]  # FastAPI injects Request; direct callers omit it
 ):
+    viewer_uid = _public_list_viewer_uid(http_request)
     apps = get_approved_available_apps(include_reviews=include_reviews)
     # Always exclude persona type apps
     filtered_apps = [app for app in apps if not app.is_a_persona()]
-    return _project_payment_links(
-        [normalize_app_numeric_fields(app.to_reduced_dict()) for app in filtered_apps], http_request, None
-    )
+    return _project_payment_links([app_list_item(app, viewer_uid) for app in filtered_apps], http_request, None)
 
 
 @router.get('/v1/apps/popular', tags=['v1'], response_model=List[AppBaseModel])
@@ -1054,9 +1076,7 @@ def get_popular_apps_endpoint(
     apps = get_popular_apps()
     # Always exclude persona type apps
     filtered_apps = [app for app in apps if not app.is_a_persona()]
-    return _project_payment_links(
-        [normalize_app_numeric_fields(app.to_reduced_dict()) for app in filtered_apps], http_request, uid
-    )
+    return _project_payment_links([app_list_item(app, uid) for app in filtered_apps], http_request, uid)
 
 
 @router.post('/v1/apps', tags=['v1'], response_model=AppCreateResponse)
@@ -1450,6 +1470,7 @@ def update_app(
         strip_launch_credentials(app_id, data['external_integration'])
         backfill_app_home_url_from_auth_steps(data['external_integration'])
         _set_instructions_url_flag(data['external_integration'])
+        _keep_server_address(app, data['external_integration'])
 
     for field in ('name', 'category', 'author', 'description', 'image', 'capabilities'):
         if field in data and data[field] is None:
@@ -2259,12 +2280,11 @@ def get_twitter_initial_message(
     uid: str = Depends(auth.with_rate_limit(auth.get_current_user_uid, "apps:twitter_initial_message")),
 ):
     require_generated_compute(uid, 'persona_clone')
-    persona = get_persona_by_username_db(username)
-    if persona and not is_app_creator_deletion_blocked(persona):
-        if not persona.get('private') or persona.get('uid') == uid:
-            with track_usage(uid, Features.PERSONA):
-                message = generate_persona_intro_message(persona['persona_prompt'], persona['name'])
-            return {'message': message}
+    persona = get_persona_for_viewer(username, uid)
+    if persona:
+        with track_usage(uid, Features.PERSONA):
+            message = generate_persona_intro_message(persona['persona_prompt'], persona['name'])
+        return {'message': message}
     return {'message': ''}
 
 

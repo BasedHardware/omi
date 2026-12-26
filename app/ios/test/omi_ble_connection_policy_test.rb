@@ -25,10 +25,12 @@ class OmiBleConnectionPolicyTest < Minitest::Test
   def test_saved_reconnect_manager_callbacks_with_suspended_timers
     manager = File.read(File.join(IOS_ROOT, 'Runner/Ble/OmiBleManager.swift'))
     signatures = [
-      'private func hasEverConnected(', 'private func scheduleSavedRetry(', 'private func setupRetryRemaining(',
+      'private func hasEverConnected(', 'private func scheduleSavedRetry(', 'private func connectAfterAppWait(',
+      'private func submitConnect(', 'private func setupRetryRemaining(',
       'private func canConnect(', 'private func issueConnect(', 'private func reconcileSavedReconnect(',
       'private func cancelConnectionWithoutCapture(', 'func centralManagerDidUpdateState(',
-      'private func holdUntilDartAdopts(', 'private func armHeadlessWake(', 'private func endAdoptionHold(',
+      'private func holdUntilDartAdopts(', 'private func startAdoptionHold(',
+      '@objc private func watchForDartInBackground(', 'private func armHeadlessWake(', 'private func endAdoptionHold(',
       'func centralManager(_ central: CBCentralManager, willRestoreState ',
       'private func runSavedScanWindow(', 'private func endSavedScan(',
       'private func updateReconnectScan(', 'private func reportDiscoveryFailure(',
@@ -46,7 +48,7 @@ class OmiBleConnectionPolicyTest < Minitest::Test
       manager[start...finish]
     end.join("\n")
     # Replace only radio/scheduler boundaries, preserving production control flow.
-    methods = methods.gsub('private func', 'func')
+    methods = methods.gsub(/(@objc )?private func/, 'func')
       .gsub(/\bCBCentralManager\b/, 'TestCentral').gsub(/\bCBPeripheral\b/, 'TestPeripheral')
       .gsub(/\bPigeonError\b/, 'TestDeliveryError')
       .gsub('UIApplication.shared', 'TestApplication.shared')
@@ -54,7 +56,9 @@ class OmiBleConnectionPolicyTest < Minitest::Test
       .gsub('canDrainAfterRelaunch(uuid)', 'canDrainAfterRelaunch(uuid, defaults: reconnectDefaults)')
       .gsub('DispatchWorkItem', 'TestWorkItem')
       .gsub('DispatchQueue.main.asyncAfter', 'self.queue.asyncAfter')
+      .gsub('DispatchQueue.main.async {', 'self.queue.async {')
       .gsub('ProcessInfo.processInfo.systemUptime', 'self.queue.now')
+      .gsub('reconnectClock()', '(self.queue.now + self.queue.slept)')
       .gsub('.now()', 'self.queue.now').gsub('.milliseconds(200)', '0.2')
     template = File.read(File.join(__dir__, 'omi_saved_reconnect_manager_test.swift'))
     harness = template.sub('    // Production methods are inserted here by the Ruby runner.', methods)
@@ -71,6 +75,10 @@ class OmiBleConnectionPolicyTest < Minitest::Test
     # Dart managing the pendant is what ends the headless-relaunch hold.
     assert_match(/func connectPeripheral\(uuid: String\) \{\s+dartConnectionTargets\.insert\(uuid\)\s+endAdoptionHold\(adopted: uuid\)/, manager)
     assert_match(/didConnect peripheral: CBPeripheral\).*?guard canConnect\(uuid\), !headlessRetiringLinks\.contains\(uuid\) else \{\s+cancelConnectionWithoutCapture.*?discoverServices\(/m, manager)
+    # Leaving the app is when a pendant Dart has not taken needs its hold or its wake.
+    assert_match(/selector: #selector\(watchForDartInBackground\), name: UIApplication\.didEnterBackgroundNotification/, manager)
+    # A connection ends the request the connect pacing tracks.
+    assert_match(/didConnect peripheral: CBPeripheral\).*?connectPacing\.settled\(uuid\).*?guard canConnect\(uuid\)/m, manager)
     # A wake's connection gives Dart another hold.
     assert_match(/cancelConnectionWithoutCapture\(peripheral, uuid: uuid\)\s+if adoptionHold\.owesWake\(uuid\) \{ holdUntilDartAdopts\(uuid\) \}\s+return/, manager)
     Dir.mktmpdir('omi-reconnect-manager') do |directory|

@@ -104,6 +104,7 @@ def _loaded_notifications() -> Iterator[Tuple[ModuleType, ModuleType, ModuleType
         'utils.webhooks': _module('utils.webhooks', day_summary_webhook=no_async_work),
         # The first-week silence pass reads its experiment rule there; the real module loads the Firestore SDK.
         'utils.omi_flags': _module('utils.omi_flags', resolve=lambda *_a: None, rollout_hash=lambda *_a: 0.0),
+        'utils.mass_sends': _module('utils.mass_sends', skips=lambda: lambda _uid: False),
         'database.daily_summaries': _module(
             'database.daily_summaries',
             get_daily_summary_by_date=lambda *_args: None,
@@ -609,7 +610,9 @@ def test_send_daily_wear_caps_one_send_per_uid(caplog) -> None:
             ('u1', ['t1'], 'America/New_York'),
             ('u2', [], 'America/New_York'),
             ('u3', ['t3a', 't3b'], 'America/New_York'),
+            ('asked-for-deletion', ['t4'], 'America/New_York'),
         ]
+        notifications.mass_sends.skips = lambda: {'asked-for-deletion'}.__contains__
         held: list[str] = []
 
         def wear_lock(uid: str, _date: str, ttl: int = 60 * 60 * 24) -> bool:
