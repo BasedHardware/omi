@@ -80,14 +80,11 @@ extension _CaptureFrameRouting on CaptureController {
     // Confirmed custody: only frames the safety WAL actually kept may be
     // held off the socket by the local-preview paths.
     var walAccepted = false;
-    var journaled = false;
     if (_isWalSupported) {
       final phone = _wal.getSyncs().phone;
       walAccepted = frames.isNotEmpty && phone is LocalWalSyncImpl;
       for (final frame in frames) {
-        final (positioned, :inJournal) =
-            _saveCaptureFrame(phone, frame, deviceId, codec, journalEligible ? fragmentIndex : null);
-        journaled = journaled || inJournal;
+        final positioned = _saveCaptureFrame(phone, frame, deviceId, codec, journalEligible ? fragmentIndex : null);
         if (frames.length == 1) positionedFrame = positioned;
         if (phone is LocalWalSyncImpl && !phone.lastFrameAccepted) walAccepted = false;
       }
@@ -103,13 +100,12 @@ extension _CaptureFrameRouting on CaptureController {
     }
     if (microphone && !walAccepted) throw StateError('Microphone audio could not be journaled');
 
-    // Send WS. A local-preview socket may hold the frame until its verdict, never one the journal saved: its
-    // receipts come from the live socket.
+    // Send WS. A local-preview socket holds the frame until its verdict.
     if (_socketRouteCurrent &&
         _socket?.state == SocketServiceState.connected &&
         !OnDeviceTranscriptionController.instance.shouldKeepAudioLocal) {
       _localPreview.routePendant(
-        HeldPendantFrame(payload, positionedFrame, walAccepted && !journaled, _now(), packetIndex),
+        HeldPendantFrame(payload, positionedFrame, walAccepted, _now(), packetIndex),
         socketDeclared: _socket?.localPreview == true,
         send: _sendPendantToSocket,
       );

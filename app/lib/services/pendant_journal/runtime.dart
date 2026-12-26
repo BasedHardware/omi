@@ -113,6 +113,11 @@ class PendantJournalHost {
         !OnDeviceTranscriptionController.instance.shouldKeepAudioLocal;
   }
 
+  /// Whether gaps are sent by themselves. Null while the flag is not known yet, also when it has no rule.
+  bool? repairsGaps() => SharedPreferencesUtil().autoSyncOfflineRecordings
+      ? AnalyticsManager().resolvedCachedBoolean(PendantJournal.enabledFlag)
+      : false;
+
   Uri? endpoint() {
     final base = Env.apiBaseUrl;
     return base == null || !Env.journalAuthority(base) ? null : Uri.parse(base).resolve('v1/sync/audio/journal-gaps');
@@ -149,6 +154,7 @@ class PendantJournal {
   static const _decideMs = 30000;
   static const _roundPieces = 20; // With the pause below, under the server's 60 requests a minute.
   static const _roundPauseMs = 30000;
+  static const _unknownFlagMs = 600000;
   static const _evidencePrefix = 'pendant_journal:';
 
   final PendantJournalHost host;
@@ -170,6 +176,7 @@ class PendantJournal {
   bool _undecided = true; // A receipt, a refusal or an ended recording may settle more frames.
   int _decidedAt = 0;
   int _pausedUntil = 0;
+  int? _flagUnknownSince;
 
   Future<String> _path() async => '${await host.directory()}/omi-pendant-v1.sqlite';
 
@@ -350,13 +357,15 @@ class PendantJournal {
       return;
     }
     try {
-      if (_undecided || now - _decidedAt >= _decideMs || now < _decidedAt) {
+      final repairs = _repairsGaps(now);
+      if (repairs != null && (_undecided || now - _decidedAt >= _decideMs || now < _decidedAt)) {
         _undecided = false;
         _decidedAt = now;
-        store.decide(sender.owner, now);
+        store.decide(sender.owner, now, repairGaps: repairs);
       }
       await _handOver(store, sender.owner, current);
-      if (current() && now >= _pausedUntil) await _sendGaps(store, sender, current);
+      bool sends() => current() && host.repairsGaps() == true;
+      if (sends() && now >= _pausedUntil) await _sendGaps(store, sender, current, sends);
       // Nothing left and nobody recording: no timer stays behind.
       if (identical(sender, _sender) && _source == null && !_undecided && !store.hasWork(sender.owner)) {
         _stopSender();
@@ -364,6 +373,17 @@ class PendantJournal {
     } catch (error) {
       Logger.debug('Pendant journal round pending: ${error.runtimeType}');
     }
+  }
+
+  /// False leaves gaps to the ordinary offline queue, which waits for a manual sync when Auto Sync is off. While the
+  /// flag is not known nothing is decided, so a cold start keeps its gaps, but not for good.
+  bool? _repairsGaps(int now) {
+    final answer = host.repairsGaps();
+    if (answer != null) {
+      _flagUnknownSince = null;
+      return answer;
+    }
+    return now - (_flagUnknownSince ??= now) < _unknownFlagMs ? null : false;
   }
 
   /// What an ended recording left without a receipt goes to the ordinary offline queue.
@@ -379,10 +399,11 @@ class PendantJournal {
     }
   }
 
-  Future<void> _sendGaps(PendantJournalStore store, _Sender sender, bool Function() current) async {
-    final transport = _transport = JournalTransport(sender.endpoint, host.token, current);
+  Future<void> _sendGaps(
+      PendantJournalStore store, _Sender sender, bool Function() current, bool Function() sends) async {
+    final transport = _transport = JournalTransport(sender.endpoint, host.token, sends);
     try {
-      for (var sent = 0; current(); sent++) {
+      for (var sent = 0; sends(); sent++) {
         if (sent == _roundPieces) {
           _pausedUntil = host.now() + _roundPauseMs;
           return;
@@ -398,6 +419,7 @@ class PendantJournal {
         for (final receipt in receipts) {
           _confirm(store, sender.owner, receipt, phone, generation);
         }
+        if (!sends()) return;
         if (outcome == JournalOutcome.closed) {
           store.closed(gap);
           _undecided = true;

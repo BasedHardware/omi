@@ -10,6 +10,8 @@ import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/services/live_preview/live_preview_controller.dart';
 import 'package:omi/services/live_preview/live_preview_engine.dart';
 import 'package:omi/services/live_preview/live_preview_telemetry.dart';
+import 'package:omi/services/pendant_journal/runtime.dart';
+import 'package:omi/services/pendant_journal/store.dart';
 import 'package:omi/services/sockets/listen_client_state.dart';
 import 'package:omi/services/wals/mobile_batch_buffer.dart';
 import 'package:omi/services/wals/mobile_batch_vad.dart';
@@ -20,6 +22,7 @@ import 'package:omi/services/wals/wal.dart';
 import '../../support/capture/capture_replay_world.dart';
 import '../../support/capture/scripted_device_connection.dart';
 import '../../support/live_preview_fakes.dart';
+import '../../support/pendant_journal/journal_fixture.dart';
 import 'package:omi/utils/analytics/registry/events.g.dart';
 
 class _Vad implements MobileBatchVad {
@@ -166,6 +169,55 @@ void main() {
     await world.settle();
     expect(unavailableEvents(), hasLength(1));
   });
+
+  for (final granted in [false, true]) {
+    test('an enrolled pendant recording: no audio before the verdict, ${granted ? 'none after a grant' : 'then all'}',
+        () async {
+      final real = PendantJournal.instance;
+      final journal =
+          PendantJournal.instance = PendantJournal(host: FakeJournalHost(directory.path)..signedIn = 'owner');
+      addTearDown(() => PendantJournal.instance = real);
+      await journal.prepare();
+      await boot(livePreview: preview(), codec: BleAudioCodec.opusFS320);
+      expect(world.localPreviewRequests.last, true);
+      Future<void> speak(int first, int end) async {
+        for (var frame = first; frame < end; frame++) {
+          world.deviceConnection!.emitRawAudio([frame, 0, 0, ...journalPacket(frame)]);
+        }
+        await world.settle();
+      }
+
+      Future<int> journaled() async {
+        final store = PendantJournalStore.open('${directory.path}/omi-pendant-v1.sqlite');
+        final frames = store.pendingFrames('owner');
+        store.dispose();
+        return frames;
+      }
+
+      await speak(0, 20);
+      expect(world.socket!.sentBinary, isEmpty);
+      expect(await journaled(), 0);
+      expect(world.wal.syncs.phone.testFrames, hasLength(20), reason: 'the ordinary copy has what is held');
+
+      world.socket!.emitServerMessage(granted ? _admitted : _batchOnly);
+      await world.settle();
+      await speak(20, 50);
+      expect(world.controller.localPreviewAdmitted, granted);
+      expect(world.socket!.sentBinary, granted ? isEmpty : journalAudio(0, 50));
+      expect(await journaled(), granted ? 0 : 30);
+      if (!granted) {
+        expect(world.wal.syncs.phone.testFrames, hasLength(20), reason: 'one copy of each frame');
+      } else {
+        _Vad.fail = true; // What the batch lane refuses takes the ordinary path, not the journal.
+        await speak(50, 100);
+        await lane.pendingInference;
+        await speak(100, 120);
+        expect(world.wal.syncs.phone.testFrames.length, greaterThan(20));
+        expect(await journaled(), 0);
+      }
+      journal.disconnect(world.controller);
+    });
+  }
 
   test('admitted: visible and voice-command frames journal; refused frames still reach WAL and socket', () async {
     final live = preview();

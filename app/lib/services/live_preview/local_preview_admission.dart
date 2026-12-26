@@ -190,6 +190,9 @@ class LocalPreviewAdmission {
   final List<HeldPendantFrame> _held = [];
   int get heldFramesForTesting => _held.length;
 
+  /// Audio may not reach this socket now: its verdict is pending, or it was granted.
+  bool get withholdsAudio => admitted || _verdictPendingSince != null;
+
   /// Frames are waiting for this socket's first answer.
   bool get holdsFrames => _held.isNotEmpty;
 

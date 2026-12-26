@@ -105,6 +105,7 @@ class FakeJournalHost extends PendantJournalHost {
   Uri? url = Uri.parse('http://127.0.0.1:1/');
   LocalWalSyncImpl? wal;
   bool flag = true;
+  bool? repairs = true;
   bool? cloud = true;
   bool sending = true;
   String signedIn = 'owner-a';
@@ -112,6 +113,8 @@ class FakeJournalHost extends PendantJournalHost {
 
   @override
   bool enrolled() => flag;
+  @override
+  bool? repairsGaps() => repairs;
   @override
   bool? cloudStorageOn() => cloud;
   @override

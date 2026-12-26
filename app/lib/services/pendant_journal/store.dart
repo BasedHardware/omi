@@ -379,10 +379,16 @@ class PendantJournalStore {
   // ---- Gaps -----------------------------------------------------------------------------------------
 
   /// Decides every stretch whose receipts can no longer come: cut it once into gap pieces when a verified
-  /// receipt touches both sides, else leave it to [nextOffline] once the recording has ended.
-  void decide(String owner, int nowMs) => _transaction(() {
+  /// receipt touches both sides, else leave it to [nextOffline] once the recording has ended. Without [repairGaps]
+  /// that is every stretch, cut or not.
+  void decide(String owner, int nowMs, {bool repairGaps = true}) => _transaction(() {
         for (final (:id, :ended) in unsettled(owner)) {
-          _decideMissing(id, ended, nowMs - receiptWaitMs);
+          if (!repairGaps) {
+            for (final piece in _sql("SELECT * FROM gap_pieces WHERE source=? AND status='pending'").select([id])) {
+              _endPiece(piece['id'], id, piece['first_frame'], piece['end_frame'], 'off', _refused);
+            }
+          }
+          _decideMissing(id, ended, nowMs - receiptWaitMs, repairGaps);
           if (!ended) continue;
           _sql('UPDATE frames SET state=$_refused WHERE source=? AND state=$_conflicting AND stored=0').execute([id]);
           _sql('''UPDATE sources SET closed=$_settled WHERE id=?
@@ -411,7 +417,7 @@ class PendantJournalStore {
   void _setState(int source, int first, int end, int state) =>
       _sql('UPDATE frames SET state=? WHERE source=? AND frame>=? AND frame<?').execute([state, source, first, end]);
 
-  void _decideMissing(int source, bool ended, int cutoffMs) {
+  void _decideMissing(int source, bool ended, int cutoffMs, bool repairGaps) {
     var from = 0;
     while (true) {
       final first = _firstUndecided(source, from);
@@ -427,7 +433,7 @@ class PendantJournalStore {
       final sent = _sql('SELECT max(timestamp_ms) AS n FROM frames WHERE source=? AND frame>=? AND frame<? AND live=1')
           .select([source, first, end]).single['n'] as int?;
       if (sent != null && sent > cutoffMs) return;
-      if (!_cutGap(source, first, end)) _setState(source, first, end, _refused);
+      if (!repairGaps || !_cutGap(source, first, end)) _setState(source, first, end, _refused);
       from = end;
     }
   }
