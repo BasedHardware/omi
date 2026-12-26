@@ -9,6 +9,7 @@ import jwt
 from typing import Any, Dict, Optional, cast
 from urllib.parse import quote, urlencode, urlparse, urlsplit, urlunsplit
 from cryptography.hazmat.primitives import serialization
+from jwt.algorithms import RSAAlgorithm
 from fastapi import APIRouter, Request, HTTPException, Form
 from fastapi.responses import RedirectResponse
 from fastapi.templating import Jinja2Templates
@@ -1186,6 +1187,48 @@ def _generate_apple_client_secret(client_id: str, team_id: str, key_id: str, pri
     except Exception as e:
         logger.error(f"Error generating Apple client secret: {sanitize(str(e))}")
         raise HTTPException(status_code=500, detail="Failed to generate Apple client secret")
+
+
+async def _verify_apple_id_token(id_token: str, client_id: str) -> Dict[str, Any]:  # type: ignore[reportUnusedFunction]  # public verification helper, reserved for Apple ID token validation
+    """
+    Verify Apple ID token and extract user information
+    """
+    try:
+        # Get Apple's public keys
+        client = get_auth_client()
+        apple_keys_response = await client.get('https://appleid.apple.com/auth/keys')
+        if apple_keys_response.status_code != 200:
+            raise Exception("Failed to fetch Apple's public keys")
+
+        apple_keys = apple_keys_response.json()
+
+        # Decode the token header to get the key ID
+        unverified_header = jwt.get_unverified_header(id_token)
+        key_id = unverified_header.get('kid')
+
+        if not key_id:
+            raise Exception("No key ID found in token header")
+
+        # Find the matching public key
+        public_key: Any = None
+        for key in apple_keys['keys']:
+            if key['kid'] == key_id:
+                public_key = RSAAlgorithm.from_jwk(key)
+                break
+
+        if not public_key:
+            raise Exception("No matching public key found")
+
+        # Verify and decode the token
+        decoded_token = jwt.decode(
+            id_token, public_key, algorithms=['RS256'], audience=client_id, issuer='https://appleid.apple.com'
+        )
+
+        return decoded_token
+
+    except Exception as e:
+        logger.error(f"Error verifying Apple ID token: {e}")
+        raise HTTPException(status_code=400, detail="Invalid Apple ID token")
 
 
 # ---------------------------------------------------------------------------
