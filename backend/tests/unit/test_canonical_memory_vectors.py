@@ -644,6 +644,84 @@ def test_write_path_does_not_fast_sync_vector_on_idempotent_skip(canonical_write
     assert support.fake_index.upserts == []
 
 
+def test_backfill_idempotent_skip_never_bypasses_normal_outbox(monkeypatch):
+    from tests.unit.fixtures.canonical_memory_fakes import _install_heavy_import_stubs
+
+    _install_heavy_import_stubs()
+    vector_db, fake_index = _install_recording_vector_db(monkeypatch)
+    from utils.memory.legacy_backfill import _apply_one_legacy_row
+
+    uid = "uid-canonical"
+    legacy_id = "leg-1"
+    content = "legacy memory content"
+    canonical_memory_id = "mem_backfill_test"
+    committed_item = _item(memory_id=canonical_memory_id, tier=MemoryTier.long_term)
+    committed_item = committed_item.model_copy(update={"content": content, "uid": uid})
+
+    class _BackfillDb:
+        def __init__(self):
+            self._get_calls_by_path = {}
+
+        def document(self, path):
+            return _BackfillDocRef(self, path)
+
+    class _BackfillDocRef:
+        def __init__(self, db, path):
+            self._db = db
+            self.path = path
+
+        def get(self):
+            calls = self._db._get_calls_by_path.get(self.path, 0) + 1
+            self._db._get_calls_by_path[self.path] = calls
+            if self.path.endswith(canonical_memory_id) and calls == 1:
+                return SimpleNamespace(exists=False, to_dict=lambda: {})
+            if self.path.endswith(canonical_memory_id):
+                return SimpleNamespace(
+                    exists=True,
+                    to_dict=lambda: committed_item.model_dump(mode="json"),
+                )
+            return SimpleNamespace(exists=False, to_dict=lambda: {})
+
+        def set(self, *args, **kwargs):
+            return None
+
+    control = MemoryControlState(uid=uid, head_commit_id="head0", account_generation=1, source_generation=1)
+    apply_result = SimpleNamespace(
+        status=ApplyStatus.idempotent_skip,
+        memory_items=[],
+        operation=SimpleNamespace(committed_memory_item_ids=[canonical_memory_id]),
+        control_state=control,
+    )
+
+    with patch(
+        "utils.memory.legacy_backfill.apply_long_term_patch_firestore",
+        return_value=apply_result,
+    ), patch(
+        "utils.memory.legacy_backfill._persist_evidence",
+        return_value=None,
+    ), patch(
+        "utils.memory.legacy_backfill._build_backfill_evidence",
+        return_value=committed_item.evidence[0],
+    ), patch(
+        "utils.memory.legacy_backfill.legacy_backfill_memory_id",
+        return_value=canonical_memory_id,
+    ):
+        row_result = _apply_one_legacy_row(
+            uid=uid,
+            legacy_row={"id": legacy_id, "content": content},
+            index=0,
+            control=control,
+            run_id="run-1",
+            db_client=_BackfillDb(),
+        )
+
+    assert row_result.written is False
+    assert row_result.skip_reason == "idempotent_skip"
+    assert row_result.vector_sync_failed is False
+    assert row_result.keyword_sync_succeeded is True
+    assert fake_index.upserts == []
+
+
 def test_canonical_writer_routes_by_authoritative_owner(monkeypatch):
     vector_db, fake_index = _install_recording_vector_db(monkeypatch)
     scoped_index = _RecordingIndex()

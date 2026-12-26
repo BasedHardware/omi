@@ -20,6 +20,7 @@ REQUIRED_PROCESSING_STATUS_PENDING = "pending_processing"
 REQUIRED_PROCESSING_STATUS_PROCESSED = "processed"
 REQUIRED_PROCESSING_STATUS_FAILED_RETRYABLE = "processing_failed_retryable"
 REQUIRED_PROCESSING_STATUS_REJECTED = "processing_rejected"
+ADMISSION_CANDIDATE_STATUS_PENDING = "pending_admission"
 
 
 def _first_evidence(data: Dict[str, Any]) -> Dict[str, Any]:

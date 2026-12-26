@@ -11,6 +11,7 @@
     "consolidation_promotion|consolidation_symbol|backend/utils/memory/canonical_visibility_filter.py": 3,
     "consolidation_promotion|consolidation_symbol|backend/utils/memory/decision_path_telemetry.py": 5,
     "consolidation_promotion|consolidation_symbol|backend/utils/memory/knowledge_ledger_migration.py": 1,
+    "consolidation_promotion|consolidation_symbol|backend/utils/memory/legacy_backfill.py": 45,
     "consolidation_promotion|consolidation_symbol|backend/utils/memory/memory_service.py": 7,
     "consolidation_promotion|consolidation_symbol|backend/utils/memory/promotion_flex.py": 9,
     "consolidation_promotion|consolidation_symbol|backend/utils/memory/rejected_memory_feedback.py": 1,
@@ -55,6 +56,7 @@
     "short_term_lifecycle|short_term_symbol|backend/utils/memory/canonical_required_processing.py": 2,
     "short_term_lifecycle|short_term_symbol|backend/utils/memory/canonical_visibility_filter.py": 2,
     "short_term_lifecycle|short_term_symbol|backend/utils/memory/knowledge_ledger_migration.py": 1,
+    "short_term_lifecycle|short_term_symbol|backend/utils/memory/legacy_backfill.py": 2,
     "short_term_lifecycle|short_term_symbol|backend/utils/memory/required_promotion.py": 1,
     "short_term_lifecycle|short_term_symbol|backend/utils/memory/short_term_lifecycle.py": 3,
     "short_term_lifecycle|short_term_symbol|backend/utils/memory/short_term_promotion.py": 5

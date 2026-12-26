@@ -14,6 +14,8 @@ state. Confirm the released surface result before considering a repair.
 
 - Repair one malformed canonical control/head document only with the existing
   dry-run-first, `--confirm-uid` utility for that exact document.
+- Reconcile a known legacy-backfill artifact only through the deterministic
+  remediation planner/executor, preserving evidence and canonical journals.
 - Retry historical row/vector cleanup only after an active override or
   tombstone is durably visible.
 - Rebuild derived keyword/vector state from authoritative canonical items and

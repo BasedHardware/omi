@@ -685,6 +685,14 @@ INVENTORY: dict[str, Writer] = {
         NOT_LIVE,
         'The memory-item promotion status (canonical_memory_adapter.py:3064).',
     ),
+    'backend/utils/memory/legacy_backfill.py::_apply_one_legacy_row': _writer(
+        NOT_LIVE,
+        'The canonical memory-item promotion status (legacy_backfill.py:1078).',
+    ),
+    'backend/utils/memory/legacy_backfill.py::_upgrade_pending_admission_candidate': _writer(
+        NOT_LIVE,
+        'The memory-item promotion status (legacy_backfill.py:928).',
+    ),
     'backend/utils/observability/owner_recognition_diagnostics.py::observe_resolver': _writer(
         NOT_LIVE,
         "The 'status' key is in an in-memory diagnostics row (owner_recognition_diagnostics.py:281).",
