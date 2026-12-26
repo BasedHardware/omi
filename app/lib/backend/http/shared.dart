@@ -22,6 +22,7 @@ import 'package:omi/backend/http/streaming_error.dart';
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/env/env.dart';
 import 'package:omi/utils/app_channel.dart';
+import 'package:omi/utils/id_token_claims.dart';
 import 'package:omi/utils/jwt_expiry.dart';
 import 'package:omi/services/account_cutover/account_cutover_runtime.dart';
 import 'package:omi/services/auth/auth_token_result.dart';
@@ -141,6 +142,7 @@ Future<String> getAuthHeader({
       case AuthTokenTransientFailure():
         final expiry = jwtExpiry(storedToken);
         if (storedToken.isNotEmpty &&
+            !_signedForAnother(service, storedToken) &&
             expiry != null &&
             expiry.isAfter(DateTime.now().add(const Duration(minutes: 5)))) {
           return 'Bearer $storedToken';
@@ -154,8 +156,11 @@ Future<String> getAuthHeader({
   if (!service.isSignedIn()) {
     throw AuthTokenUnavailableException(const AuthTokenMissingUser());
   }
+  final account = service.signingUid;
 
-  final storedToken = SharedPreferencesUtil().authToken;
+  final savedToken = SharedPreferencesUtil().authToken;
+  // During an account switch the saved token can still be the previous account's. It counts as missing.
+  final storedToken = _signedForAnother(service, savedToken) ? '' : savedToken;
   // The token's own exp outranks the cached copy: #11694 saw clients present a
   // three-day-dead token because the cached expiry had advanced without it.
   final expiry =
@@ -169,6 +174,8 @@ Future<String> getAuthHeader({
   if (!hasAuthToken || !isExpirationDateValid) {
     final refreshResult = await service.refreshIdToken();
     ensureCurrentOwner();
+    // The request belongs to the account that started it, whoever is signed in after the refresh.
+    if (service.signingUid != account) throw AuthTokenUnavailableException(const AuthTokenMissingUser());
     switch (refreshResult) {
       case AuthTokenSuccess(:final token):
         SharedPreferencesUtil().authToken = token;
@@ -197,7 +204,8 @@ Future<String> getAuthHeader({
         }
         throw AuthTokenUnavailableException(refreshResult);
     }
-    hasAuthToken = SharedPreferencesUtil().authToken.isNotEmpty;
+    final savedNow = SharedPreferencesUtil().authToken;
+    hasAuthToken = savedNow.isNotEmpty && !_signedForAnother(service, savedNow);
     if (!hasAuthToken) throw AuthTokenUnavailableException(refreshResult);
   }
 
@@ -381,6 +389,7 @@ Future<http.StreamedResponse> makeRawApiCall({
     if (requireAuthCheck && response.statusCode == 401) {
       response = await refreshAndReplayAfter401(
         firstResponse: response,
+        sentAuthorization: builtHeaders['Authorization'],
         statusCode: (value) => value.statusCode,
         disposeUnauthorizedResponse: _drainStreamedResponse,
         disposeStaleResponse: _discardStaleResponse,
@@ -416,7 +425,8 @@ Future<http.StreamedResponse> makeRawApiCall({
       if (sessionSnapshot != null && !service.isSessionSnapshotCurrent(sessionSnapshot)) {
         return _authUnavailableStreamedResponse();
       }
-      await _expireSessionIfAccountDeleted(materialized.statusCode, materialized.body, authService: service);
+      await _expireSessionIfAccountDeleted(materialized.statusCode, materialized.body,
+          sentAuthorization: builtHeaders['Authorization'], authService: service);
       return http.StreamedResponse(
         Stream<List<int>>.value(materialized.bodyBytes),
         materialized.statusCode,
@@ -521,15 +531,18 @@ String? accountDeletionStatusOf(String body) {
 }
 
 /// Expires the session (once; [AuthService.expireSession] is idempotent) when
-/// a 403 is the deleted-account fence. Any other 403 is left to the caller.
+/// a 403 is the deleted-account fence. Any other 403 is left to the caller, and so is one that
+/// answers a request ([sentAuthorization]) of an account no longer signed in.
 Future<void> _expireSessionIfAccountDeleted(int statusCode, String body,
-    {AuthService? authService, void Function()? beforeExpire}) async {
+    {required String? sentAuthorization, AuthService? authService, void Function()? beforeExpire}) async {
   if (statusCode != HttpStatus.forbidden) return;
   final status = accountDeletionStatusOf(body);
   if (status == null) return;
   beforeExpire?.call();
+  final service = authService ?? AuthService.instance;
+  if (_signedForAnother(service, sentAuthorization)) return;
   Logger.debug('Account deletion in progress (wipe status: $status): expiring the session');
-  await (authService ?? AuthService.instance).expireSession(
+  await service.expireSession(
     AuthSessionExpiredEvent(reason: AuthSessionExpirationReason.accountDeleted, code: status),
   );
 }
@@ -552,9 +565,20 @@ Future<void> _handleAuthUnavailable(
   if (event != null) await (authService ?? AuthService.instance).expireSession(event);
 }
 
+/// Whether [token], or a header that carries it, was issued to an account other than the one signed in now.
+bool _signedForAnother(AuthService service, String? token) {
+  final account = idTokenAccount((token ?? '').replaceFirst('Bearer ', ''));
+  if (account == null) return false;
+  final signedIn = service.signingUid;
+  return signedIn != null && signedIn != account;
+}
+
+/// [sentAuthorization] is the header of the first try. The repeat is signed by whoever is signed in
+/// by then, so it goes out only while that is still the same account.
 @visibleForTesting
 Future<T> refreshAndReplayAfter401<T>({
   required T firstResponse,
+  required String? sentAuthorization,
   required int Function(T response) statusCode,
   required Future<T> Function() replay,
   required bool expireTerminalSession,
@@ -567,7 +591,8 @@ Future<T> refreshAndReplayAfter401<T>({
 }) async {
   final service = authService ?? AuthService.instance;
   bool snapshotChanged() => sessionSnapshot != null && !service.isSessionSnapshotCurrent(sessionSnapshot);
-  bool sessionChanged() => snapshotChanged() || canSend?.call() == false;
+  bool sessionChanged() =>
+      snapshotChanged() || canSend?.call() == false || _signedForAnother(service, sentAuthorization);
   Future<void> expireIfCurrent(AuthSessionExpiredEvent event) async {
     if (expireTerminalSession && !sessionChanged()) await service.expireSession(event);
   }
@@ -648,6 +673,7 @@ Future<http.Response> sendUncaughtApiCall({
   int? retries,
   bool retryServerErrors = true,
   bool signOutOn401 = true,
+  bool shareGet = true,
   ApiExecutionSeams? execution,
   bool Function()? canSend,
   void Function(AuthTokenResult refresh)? onAuthRefresh,
@@ -665,6 +691,7 @@ Future<http.Response> sendUncaughtApiCall({
       ensureCurrentOwner();
       response = await refreshAndReplayAfter401(
         firstResponse: response,
+        sentAuthorization: builtHeaders['Authorization'],
         statusCode: (value) => value.statusCode,
         expireTerminalSession: signOutOn401,
         authService: execution.auth,
@@ -678,7 +705,9 @@ Future<http.Response> sendUncaughtApiCall({
       );
     }
     await _expireSessionIfAccountDeleted(response.statusCode, response.body,
-        authService: execution.auth, beforeExpire: ensureCurrentOwner);
+        sentAuthorization: builtHeaders['Authorization'],
+        authService: execution.auth,
+        beforeExpire: ensureCurrentOwner);
     return response;
   }
 
@@ -703,12 +732,14 @@ Future<http.Response> sendUncaughtApiCall({
     timeout: effectiveTimeout,
     retries: effectiveRetries,
     retryServerErrors: retryServerErrors,
+    shareGet: shareGet,
   );
 
   if (requireAuthCheck && response.statusCode == 401) {
     ensureCurrentOwner();
     response = await refreshAndReplayAfter401(
       firstResponse: response,
+      sentAuthorization: builtHeaders['Authorization'],
       statusCode: (value) => value.statusCode,
       expireTerminalSession: signOutOn401,
       canSend: canSend,
@@ -729,12 +760,14 @@ Future<http.Response> sendUncaughtApiCall({
           },
           timeout: effectiveTimeout,
           retries: 0,
+          shareGet: shareGet,
         );
       },
     );
   }
   if (requireAuthCheck) {
-    await _expireSessionIfAccountDeleted(response.statusCode, response.body, beforeExpire: ensureCurrentOwner);
+    await _expireSessionIfAccountDeleted(response.statusCode, response.body,
+        sentAuthorization: builtHeaders['Authorization'], beforeExpire: ensureCurrentOwner);
   }
 
   _checkClockSkewResponse(response);
@@ -754,6 +787,7 @@ Future<http.Response?> makeApiCall({
   int? retries,
   bool retryServerErrors = true,
   bool signOutOn401 = true,
+  bool shareGet = true,
   ApiExecutionSeams? execution,
   bool Function()? canSend,
   void Function(ApiNoResponse)? onNoResponse,
@@ -768,6 +802,7 @@ Future<http.Response?> makeApiCall({
       retries: retries,
       retryServerErrors: retryServerErrors,
       signOutOn401: signOutOn401,
+      shareGet: shareGet,
       execution: execution,
       canSend: canSend,
     );
@@ -967,6 +1002,7 @@ Future<http.Response> makeMultipartApiCall({
     if (requireAuthCheck && response.statusCode == 401) {
       response = await refreshAndReplayAfter401(
         firstResponse: response,
+        sentAuthorization: builtHeaders['Authorization'],
         statusCode: (value) => value.statusCode,
         expireTerminalSession: true,
         replay: () async {
@@ -986,7 +1022,10 @@ Future<http.Response> makeMultipartApiCall({
         },
       );
     }
-    if (requireAuthCheck) await _expireSessionIfAccountDeleted(response.statusCode, response.body);
+    if (requireAuthCheck) {
+      await _expireSessionIfAccountDeleted(response.statusCode, response.body,
+          sentAuthorization: builtHeaders['Authorization']);
+    }
 
     _checkClockSkewResponse(response);
     return response;
@@ -1041,6 +1080,7 @@ Future<http.Response> makeMultipartApiCallUnpooled({
     if (requireAuthCheck && response.statusCode == 401) {
       response = await refreshAndReplayAfter401(
         firstResponse: response,
+        sentAuthorization: builtHeaders['Authorization'],
         statusCode: (value) => value.statusCode,
         expireTerminalSession: true,
         replay: () async {
@@ -1060,7 +1100,10 @@ Future<http.Response> makeMultipartApiCallUnpooled({
         },
       );
     }
-    if (requireAuthCheck) await _expireSessionIfAccountDeleted(response.statusCode, response.body);
+    if (requireAuthCheck) {
+      await _expireSessionIfAccountDeleted(response.statusCode, response.body,
+          sentAuthorization: builtHeaders['Authorization']);
+    }
 
     _checkClockSkewResponse(response);
     return response;
@@ -1236,6 +1279,7 @@ Stream<String> makeStreamingApiCall({
     if (requireAuthCheck && streamedResponse.statusCode == 401) {
       streamedResponse = await refreshAndReplayAfter401(
         firstResponse: streamedResponse,
+        sentAuthorization: builtHeaders['Authorization'],
         statusCode: (value) => value.statusCode,
         disposeUnauthorizedResponse: _drainStreamedResponse,
         expireTerminalSession: true,
@@ -1333,6 +1377,7 @@ Stream<String> makeMultipartStreamingApiCall({
     if (requireAuthCheck && response.statusCode == 401) {
       response = await refreshAndReplayAfter401(
         firstResponse: response,
+        sentAuthorization: builtHeaders['Authorization'],
         statusCode: (value) => value.statusCode,
         disposeUnauthorizedResponse: _drainStreamedResponse,
         expireTerminalSession: true,

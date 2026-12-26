@@ -12,6 +12,7 @@ import database.action_items_cache as action_items_cache
 import database.action_item_versions as action_item_versions
 import database.candidate_integration_outbox as integration_outbox_db
 import database.candidates as candidates_db
+from database.conversation_effect_fence import ConversationEffectSourceChanged
 from models.candidate import CandidateCreate, CandidateStatus
 from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore
 from utils.task_intelligence import candidate_service
@@ -92,6 +93,21 @@ def create_record(fake_db, *, now=None, **overrides):
         idempotency_key='conversation-1:item-1',
         account_generation=3,
         now=now,
+    )
+
+
+def test_no_candidate_is_created_from_a_deleted_conversation(fake_db):
+    """The delete can land while a model still judges the proposals, so the write itself reads the marker."""
+    arguments = {'idempotency_key': 'conversation-1:item-1', 'account_generation': 3}
+    fake_db.rows[('users', 'user-1', 'deleted_conversations', 'conversation-1')] = {'conversation_id': 'conversation-1'}
+    before = deepcopy(fake_db.rows)
+    with pytest.raises(ConversationEffectSourceChanged):
+        candidate_service.create_candidate(
+            'user-1', task_create_proposal(), source_conversation_id='conversation-1', **arguments
+        )
+    assert fake_db.rows == before
+    assert candidate_service.create_candidate(
+        'user-1', task_create_proposal(), source_conversation_id='conversation-2', **arguments
     )
 
 

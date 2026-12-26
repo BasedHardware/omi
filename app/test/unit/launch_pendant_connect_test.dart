@@ -135,6 +135,37 @@ void main() {
     }
   });
 
+  // The user has the app open on a network that carries nothing. Once it does, the pendant must not wait a minute.
+  test('a read nothing answered is asked again within seconds, however long it takes', () {
+    for (final kind in [ApiProblemKind.transport, ApiProblemKind.authTransient]) {
+      fakeAsync((async) {
+        var online = false;
+        var asks = 0;
+        final connects = <String>[];
+        connectSavedPendantAtLaunch(
+          signedIn: true,
+          owner: () => 'owner',
+          deletion: ({bool refresh = false}) async {
+            asks++;
+            return online ? allowed : ApiFailure(ApiProblem(kind));
+          },
+          cutover: ValueNotifier(true),
+          cutoverAllows: () => true,
+          opensHome: () => true,
+          active: () => true,
+          disposed: Completer<void>().future,
+          connect: () async => connects.add('connect'),
+        );
+        async.elapse(const Duration(minutes: 10));
+        expect(connects, isEmpty);
+        expect(asks, inInclusiveRange(100, 125), reason: 'at most one try every 5 s');
+        online = true;
+        async.elapse(const Duration(seconds: 5));
+        expect(connects, ['connect']);
+      });
+    }
+  });
+
   test('an account change during the launch checks cancels the connection', () async {
     final connects = <String>[];
     var owner = 'first';
