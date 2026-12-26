@@ -123,7 +123,7 @@ func TestCoverDueLate(t *testing.T) {
 	}
 	cancelled, stop := context.WithCancel(ctx)
 	stop()
-	if _, _, err := s.CoverDue(cancelled, next, 50); err == nil {
+	if _, _, cancelErr := s.CoverDue(cancelled, next, 50); cancelErr == nil {
 		t.Fatal("cancelled listing succeeded")
 	}
 	due, next, err = s.CoverDue(ctx, next, 50)
