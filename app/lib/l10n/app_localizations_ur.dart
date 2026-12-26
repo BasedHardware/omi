@@ -13325,7 +13325,7 @@ class AppLocalizationsUr extends AppLocalizations {
   String get paywallTrialSlideSpeakersTitle => 'بولنے والوں کے نام، خودکار طور پر پتہ لگائے گئے';
 
   @override
-  String get paywallTrialSlideAskTitle => 'Unlimited سوالات، ہر گفتگو میں';
+  String get paywallTrialSlideAskTitle => 'ہر ماہ 1,000 سوالات، ہر گفتگو میں';
 
   @override
   String get paywallTrialBubbleFollowUp => 'اس میٹنگ سے ایک فالو اپ ای میل کا مسودہ تیار کریں۔';
@@ -13370,7 +13370,7 @@ class AppLocalizationsUr extends AppLocalizations {
   String get paywallTrialProofLabel => 'لوگ کیا کہتے ہیں';
 
   @override
-  String get paywallTrialFeatureAsk => 'Unlimited Ask Omi';
+  String get paywallTrialFeatureAsk => 'ہر ماہ Omi سے 1,000 سوالات';
 
   @override
   String get paywallTrialBilledMonthly => 'ماہانہ بل کیا جائے گا';
@@ -17940,16 +17940,8 @@ class AppLocalizationsUr extends AppLocalizations {
       'چارجر کا انتظار کیے بغیر ریئل ٹائم کلاؤڈ ٹرانسکرپٹس اور اسپیکر لیبلز کے لیے اپ گریڈ کریں۔';
 
   @override
-  String get leadAgentTitle => 'لیڈ ایجنٹ';
-
-  @override
-  String leadAgentDescription(String name) {
-    return 'اپنے پینڈنٹ پر ٹیپ کریں اور بولیں۔ جو آپ کہتے ہیں وہ $name تک پہنچ جاتا ہے اور اپنی الگ چیٹ میں جواب دیتا ہے۔';
-  }
-
-  @override
   String leadAgentNeedsSetup(String name) {
-    return '$name نے ابھی وائس سیٹ اپ نہیں کیا۔ یہ پرامپٹ کاپی کریں اور اسے $name کی چیٹ میں پیسٹ کریں۔ اس سے پہلے جو کچھ آپ کہیں گے، وہ اس کا انتظار کرے گا۔';
+    return '$name نے ابھی وائس سیٹ اپ نہیں کیا۔ یہ پرامپٹ کاپی کریں اور $name کو پیسٹ کریں تاکہ وہ آپ کے پینڈنٹ کے بٹن کا جواب دے سکے۔';
   }
 
   @override
@@ -17983,65 +17975,65 @@ class AppLocalizationsUr extends AppLocalizations {
   }
 
   @override
-  String get personaSourcesTitle => 'Let Your Persona Use Private Data?';
+  String get personaSourcesTitle => 'اپنے پرسونا کو نجی ڈیٹا استعمال کرنے دیں؟';
 
   @override
-  String get personaSourcesPublishTitle => 'Make Your Persona Public?';
+  String get personaSourcesPublishTitle => 'اپنے پرسونا کو عوامی بنائیں؟';
 
   @override
   String personaSourcesPublicBody(String name) {
-    return '“$name” is public. People who chat with it can learn from anything it uses.';
+    return '“$name” عوامی ہے۔ جو لوگ اس سے چیٹ کرتے ہیں وہ اس کے استعمال کردہ کسی بھی چیز سے سیکھ سکتے ہیں۔';
   }
 
   @override
-  String get personaSourcesNow => 'Right now that can include your private memories and recent conversations.';
+  String get personaSourcesNow => 'اس وقت اس میں آپ کی نجی یادیں اور حالیہ گفتگیاں بھی شامل ہو سکتی ہیں۔';
 
   @override
   String personaSourcesPublishBody(String name) {
-    return 'Once “$name” is public, people who chat with it can learn from anything it uses. Choose what that is.';
+    return '“$name” کے عوامی ہونے کے بعد، جو لوگ اس سے چیٹ کرتے ہیں وہ اس کے استعمال کردہ کسی بھی چیز سے سیکھ سکتے ہیں۔ آپ خود منتخب کریں کہ وہ کیا ہو۔';
   }
 
   @override
-  String get personaSourcesPublicOnly => 'Use Public Data Only';
+  String get personaSourcesPublicOnly => 'صرف عوامی ڈیٹا استعمال کریں';
 
   @override
   String get personaSourcesPublicOnlyDetail =>
-      'Only memories set to public and your connected X posts. Omi rewrites your persona and its description to match.';
+      'صرف وہی یادیں جو عوامی مقرر کی گئی ہیں اور آپ کے منسلکہ X پوسٹس۔ Omi آپ کے پرسونا اور اس کی تفصیل کو اس کے مطابق دوبارہ لکھ دے گا۔';
 
   @override
-  String get personaSourcesAllow => 'Allow Private Data';
+  String get personaSourcesAllow => 'نجی ڈیٹا کی اجازت دیں';
 
   @override
   String get personaSourcesAllowDetail =>
-      'Also your private memories and recent conversations. Other people may find out what\'s in them.';
+      'نیز آپ کی نجی یادیں اور حالیہ گفتگیاں۔ دوسرے لوگ جان سکتے ہیں کہ ان میں کیا ہے۔';
 
   @override
   String get personaSourcesLater =>
-      'Nothing changes until you choose. You can answer or change this in Settings, under Data & Privacy.';
+      'آپ کے انتخاب تک کچھ نہیں بدلے گا۔ آپ ترتیبات میں، ڈیٹا اور پرائیویسی کے تحت اس کا جواب دے سکتے ہیں یا اسے بدل سکتے ہیں۔';
 
   @override
-  String get personaSourcesChangeLater => 'You can change this later in Settings, under Data & Privacy.';
+  String get personaSourcesChangeLater => 'آپ یہ بعد میں ترتیبات میں، ڈیٹا اور پرائیویسی کے تحت بدل سکتے ہیں۔';
 
   @override
-  String get personaSourcesSavedPublicOnly => 'Saved. Omi is rewriting your persona.';
+  String get personaSourcesSavedPublicOnly => 'محفوظ ہو گیا۔ Omi آپ کے پرسونا کو دوبارہ لکھ رہا ہے۔';
 
   @override
-  String get personaSourcesSavedAllowed => 'Saved. Your persona can use private data.';
+  String get personaSourcesSavedAllowed => 'محفوظ ہو گیا۔ آپ کا پرسونا نجی ڈیٹا استعمال کر سکتا ہے۔';
 
   @override
-  String get personaSourcesSetting => 'Public Persona';
+  String get personaSourcesSetting => 'عوامی پرسونا';
 
   @override
-  String get personaSourcesSettingDetail => 'What people can learn from your persona';
+  String get personaSourcesSettingDetail => 'لوگ آپ کے پرسونا سے کیا سیکھ سکتے ہیں';
 
   @override
-  String get personaSourcesStatePublicOnly => 'Uses public memories and X posts only';
+  String get personaSourcesStatePublicOnly => 'صرف عوامی یادوں اور X پوسٹس کو استعمال کرتا ہے';
 
   @override
-  String get personaSourcesStateAllowed => 'Can use private memories and conversations';
+  String get personaSourcesStateAllowed => 'نجی یادوں اور گفتگوؤں کو استعمال کر سکتا ہے';
 
   @override
-  String get personaSourcesStateUnanswered => 'Not chosen yet. Can use recent conversations';
+  String get personaSourcesStateUnanswered => 'ابھی منتخب نہیں کیا گیا۔ حالیہ گفتگوؤں کو استعمال کر سکتا ہے';
 
   @override
   String get freshNoOmiGetOne => 'Omi نہیں ہے؟ ابھی حاصل کریں';
@@ -18248,4 +18240,72 @@ class AppLocalizationsUr extends AppLocalizations {
 
   @override
   String get freshTrialReminder => 'آپ کا ٹرائل ختم ہونے سے پہلے ہم آپ کو یاد دلائیں گے۔';
+
+  @override
+  String get doubleTapAskOmi => 'Omi سے پوچھیں (سنگل ٹیپ آف)';
+
+  @override
+  String get pendantButtonTitle => 'پینڈنٹ کا بٹن';
+
+  @override
+  String get pendantButtonOmi => 'Omi (ڈیفالٹ)';
+
+  @override
+  String get pendantButtonOmiDetail => 'آپ کے پینڈنٹ کے بٹن کا جواب دیتا ہے';
+
+  @override
+  String get pendantButtonLiveWebhook => 'لائیو · Webhook';
+
+  @override
+  String get pendantButtonLiveListening => 'لائیو · سن رہا ہے';
+
+  @override
+  String get pendantButtonQueuing => 'تیار · آف لائن قطار میں';
+
+  @override
+  String get pendantButtonNeedsSetup => 'وائس سیٹ اپ درکار ہے';
+
+  @override
+  String get pendantButtonSetUpAgent => 'وائس کے لیے ایجنٹ سیٹ اپ کریں…';
+
+  @override
+  String get pendantButtonSetUpHint =>
+      'اسے مربوط کرنے یا اس کا وائس سیٹ اپ پرامپٹ کاپی کرنے کے لیے اس فہرست میں کسی ایجنٹ پر ٹیپ کریں۔';
+
+  @override
+  String get pendantButtonSendTest => 'ٹیسٹ بھیجیں';
+
+  @override
+  String get pendantButtonTestDelivered => 'ڈیلیور ہو گیا';
+
+  @override
+  String pendantButtonTestDeliveredIn(int latencyMs) {
+    return '$latencyMs ms میں ڈیلیور ہو گیا';
+  }
+
+  @override
+  String get pendantButtonTestNotConfigured => 'وائس اِن باکس ابھی ترتیب نہیں دیا گیا';
+
+  @override
+  String get pendantButtonTestNotListening => 'ایجنٹ اس وقت سن نہیں رہا';
+
+  @override
+  String get pendantButtonTestWakeUnavailable => 'ایجنٹ کو جگانے کی سروس دستیاب نہیں — دوبارہ کوشش کریں';
+
+  @override
+  String get pendantButtonTestTimeout => 'Webhook کا انتظار کرتے ہوئے وقت ختم ہو گیا';
+
+  @override
+  String get pendantButtonTestUrlRejected => 'Webhook URL مسترد کر دیا گیا';
+
+  @override
+  String pendantButtonTestStatus(String code) {
+    return 'Webhook نے $code واپس کیا';
+  }
+
+  @override
+  String get pendantButtonTestRateLimited => 'بہت زیادہ ٹیسٹ۔ ایک منٹ انتظار کریں اور دوبارہ کوشش کریں۔';
+
+  @override
+  String get pendantButtonTestFailed => 'ٹیسٹ بھیجا نہیں جا سکا۔ دوبارہ کوشش کریں۔';
 }

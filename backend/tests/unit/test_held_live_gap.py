@@ -218,6 +218,7 @@ def release(intake_wait_release, monkeypatch):  # noqa: F811
                 conversation=seed.conversation_id,
                 source=seed.capture_source_conversation_id,
                 content=kwargs['content_id'],
+                accepted_at=kwargs['backfill'].accepted_at,
                 seconds=seconds,
                 args=args,
             )
@@ -285,12 +286,14 @@ async def test_switched_off_every_file_is_only_counted(release, monkeypatch, cha
 
 async def test_a_missing_file_becomes_its_own_recording_and_is_paid_once(release):
     release.target.update(target(((0, 10),)))
+    release.newest['created_at'] = START
     before = held_content.LIVE_GAP_ADMITTED._value.get()
     await release.sweep(10 * MINUTE)
     alone, ordinary = release.uploads
     assert (alone.conversation, alone.source) == (None, 'newest') and 'phone' not in alone.args
     assert (ordinary.conversation, ordinary.source) == ('live', None) and 'phone' in ordinary.args
     assert alone.content == cap_hold_admission.held_content_id(UID, 'newest')
+    assert alone.accepted_at == START  # what keeps a late card quiet
     assert alone.seconds == [*range(12, 101)]  # the live lane's own ten seconds and the margin are left out
     assert release.newest['state'] == 'batch_admitted' and release.newest['batch_job_id'] == HANDLE
     # 3 units for this file and 2 for the next, each taken once.

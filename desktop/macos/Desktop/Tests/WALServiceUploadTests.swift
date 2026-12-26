@@ -191,8 +191,7 @@ import XCTest
         apiClient: APIClient(session: makeMockSession()),
         frameWriter: frameWriter,
         metadataWriter: metadataWriter,
-        walDirectoryForTesting: walDir,
-        walDirectoryUnavailableForTesting: !walDirectoryAvailable,
+        walDirectory: walDirectoryAvailable ? walDir : nil,
         timestampProvider: timestampProvider,
         frameRetryScheduler: { [weak self] delay, retry in
           guard let self else { return }

@@ -34,6 +34,7 @@ from database.firestore_retry import FIRESTORE_NO_RETRY
 from database import conversation_headroom, transcript_multipart, transcript_part_retirement, transcript_pointer
 from database.transcript_pointer import (
     MAX_PRELOAD_DOCUMENTS,
+    MultipartTranscriptUnreadable,
     TranscriptBlobAbsent,
     TranscriptShredded,
     run_preloaded_transaction_with_contention_retry,
@@ -349,7 +350,15 @@ def recording_input(uid, snapshot, *, skip_terminal=False):
                 row = decode_row(uid, snapshot, data=dict(raw))
             else:
                 row = decode_row(uid, snapshot)
-        except (ValueError, TypeError, FileNotFoundError, TranscriptBlobAbsent, TranscriptShredded, Conflict):
+        except (
+            ValueError,
+            TypeError,
+            FileNotFoundError,
+            TranscriptBlobAbsent,
+            TranscriptShredded,
+            MultipartTranscriptUnreadable,
+            Conflict,
+        ):
             row = None
         if row is not None:
             row['_v3_fence'] = source_fence(raw)
@@ -3670,32 +3679,31 @@ def _merged_ids(row, *excluded):
 
 
 def _go_sources(rid, row, read):
-    """``({id: row}, {id: row})``: the recording and merged rows Go Batch published to, and the proven audio sources.
+    """``({id: row}, {id: row})``: the recording and merged rows Go Batch must close, and the proven audio sources.
 
-    A merged row keeps its binding, and nothing else tells Go when its survivor is erased. A listed row that is
-    live, or that now leads to another live conversation, is not this recording's. Only a row whose redirects
-    are followed all the way to the recording is proven.
+    Where Go runs, the recording and every merged row that ends at it are closed: Go can hold audio that only its own
+    ledger ties to them. A bound row whose redirects break off is closed too. A listed row that is live, or now leads
+    to another live conversation, is not this recording's. Only one that leads all the way to it is proven.
 
-    A session's audio is saved under the conversation that was live at the time. So a recording Go never
-    published to holds some too if a Go recording had merged into it, and its own ``sync_merged_from`` still
-    names that one. Go has nothing to close there. Any other merged recording is left alone. One an earlier claim
-    listed needs no second look at what it holds, only at where it leads.
+    A session's audio is saved under the conversation that was live at the time. So a recording Go never published to
+    holds some too if a Go recording had merged into it, and its own ``sync_merged_from`` still names that one. Any
+    other's is left alone. One an earlier claim listed is only checked for where it leads.
     """
     binding = go_conversation_purge.GO_SESSION_BINDING
     listed = row.get(AUDIO_PURGE_GO_SOURCES_FIELD) or []
-    rows = {rid: row} if row.get(binding) else {}
+    go_runs = bool(go_conversation_purge.workerd_url())
+    rows = {rid: row} if row.get(binding) or go_runs else {}
     proven = {}
     for source in _merged_ids(row, rid):
         merged = read(source)
         if not merged.get('sync_merged_into'):
             continue
         published = bool(merged.get(binding))
-        if not (published or source in listed or any(read(cid).get(binding) for cid in _merged_ids(merged, rid))):
-            continue
+        saved = published or source in listed or any(read(cid).get(binding) for cid in _merged_ids(merged, rid))
         end = go_conversation_purge.merge_end(source, merged, read, stop=rid)
-        if published and end in (rid, None):
+        if published and end is None or (published or go_runs) and end == rid:
             rows[source] = merged
-        if end == rid:
+        if saved and end == rid:
             proven[source] = merged
     return rows, proven
 
@@ -3830,7 +3838,7 @@ def claim_audio_purge(uid, rid, *, defer_intake_purge=False, go_closed=frozenset
         for source in batch:
             if source in go_sources:
                 # Go Batch keeps its own copy of the words it published to each of these.
-                go_conversation_purge.arm(tx, client, uid, source, go_sources[source])
+                go_conversation_purge.arm(tx, client, uid, source, go_sources[source], owner_deleted=True)
             if source in go_audio and not proven[source].get('v3_audio_erased'):
                 tx.update(conversations_ref.document(source), {'v3_audio_erased': True})
         go_audio += go_audio_unowned
@@ -3879,21 +3887,26 @@ def transfer_claims(uid, sources, target, *, resumed=False, firestore_client=Non
 
     A card lists recordings it no longer holds, and they can be erased. A resumed merge passes
     over those: its result is already final, and a refusal would keep its sources for good.
+
+    Sync can move a card's speech to another recording after the caller read the card, so the
+    recordings of the stored row count too. The merged card then lists them, for its own delete.
     """
     client = firestore_client or get_firestore_client()
     coll = user_conversations(client, uid)
-    ids = {rid for row in sources for rid in row.get('v3_recording_ids') or []}
+    listed = {rid for row in sources for rid in row.get('v3_recording_ids') or []}
     source_ids = {r['id'] for r in sources}
 
     @firestore.transactional
     def transfer(tx):
-        target_row = coll.document(target['id']).get(transaction=tx).to_dict() or {}
+        target_ref = coll.document(target['id'])
+        target_row = target_ref.get(transaction=tx).to_dict() or {}
         target_mark = (
             client.collection('users').document(uid).collection('deleted_conversations').document(target['id'])
         )
         target_deleted = target_row.get('deleted') or target_mark.get(transaction=tx).exists
         source_rows = [(r['id'], coll.document(r['id']).get(transaction=tx)) for r in sources]
-        records = [(rid, coll.document(rid).get(transaction=tx)) for rid in ids]
+        stored = {rid for _, snap in source_rows for rid in (snap.to_dict() or {}).get('v3_recording_ids') or []}
+        records = [(rid, coll.document(rid).get(transaction=tx)) for rid in sorted(listed | stored)]
         if not target_row or target_deleted:
             raise Conflict('merge_target_unavailable')
         if any(holds_original(snap.to_dict()) for _, snap in source_rows):
@@ -3904,18 +3917,23 @@ def transfer_claims(uid, sources, target, *, resumed=False, firestore_client=Non
             row = snapshot.to_dict() or {}
             if row.get('deleted'):
                 raise Conflict('merge_recording_unavailable')
+        held = set()
         for rid, snapshot in records:
             row = snapshot.to_dict() or {}
+            if any(c['conversation_id'] in {*source_ids, target['id']} for c in row.get('claims') or []):
+                held.add(rid)
             claims = [c for c in row.get('claims') or [] if c['conversation_id'] not in source_ids]
             claims.extend(
                 {**claim, 'conversation_id': target['id']}
                 for claim in row.get('claims') or []
                 if claim['conversation_id'] in source_ids
             )
-            unique = {(c['conversation_id'], c['start'], c['end']): c for c in claims}
             # The merged card is live and holds these intervals now, even if a source was deleted meanwhile.
             unblocked = recording_cuts.lift_blocks(row, source_ids)
-            tx.update(coll.document(rid), {'claims': list(unique.values()), **unblocked})
+            tx.update(coll.document(rid), {'claims': unique_claims(claims), **unblocked})
+        named = target_row.get('v3_recording_ids') or []
+        if unlisted := held - set(named):
+            tx.update(target_ref, {'v3_recording_ids': [*named, *sorted(unlisted)]})
         for cid, snapshot in source_rows:
             if snapshot.exists:
                 tx.update(coll.document(cid), {'v3_claims_transferred_to': target['id']})

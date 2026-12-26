@@ -58,6 +58,7 @@ export function RewindTab(): React.JSX.Element {
     void window.omi.screenSynthGetState().then(setScreenSynth)
     void window.omi.insightGetSettings().then(setInsight)
     void window.omi.goalsGetAutoGeneration().then(setGoalAutoGen)
+    return window.omi.onRewindSettings?.(setRewind)
   }, [])
 
   const toggleGoalAutoGen = (on: boolean): void => {
@@ -106,8 +107,8 @@ export function RewindTab(): React.JSX.Element {
       <SettingRow
         icon={Trash2}
         title="Auto-cleanup"
-        subtitle="Remove local copies of synced recordings with fewer than 5 words and junk memories from your cloud account. Cloud recordings stay untouched. Preview logs what it would delete."
-        keywords="retention cleanup delete conversations memories sweep"
+        subtitle="Remove local copies of synced recordings with fewer than 5 words. Cloud recordings and memories stay untouched. Preview logs what it would delete."
+        keywords="retention cleanup delete conversations recordings sweep"
       >
         <div className="flex gap-1">
           {(['off', 'dry-run', 'live'] as const).map((m) => (
@@ -354,7 +355,6 @@ export function RewindTab(): React.JSX.Element {
             <button onClick={() => window.omi.insightTest()} className="btn-ghost self-start">
               Send a test notification
             </button>
-
           </div>
         )}
       </SettingRow>

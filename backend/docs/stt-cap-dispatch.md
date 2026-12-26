@@ -532,6 +532,9 @@ spends no pacing, owner or fleet budget, and asks again after 10 minutes, doubli
 reserved and keeps that hold as its next one. Deferred summaries still run. The first accepted hold or a
 tap clears the pause. An upgrade accepted during a wait takes effect at once and keeps the pause.
 
+A visit that fails because a Firestore transaction expired or lost to another writer leaves the release running for
+the next sweep. Any other failure ends a release that has no hold reserved.
+
 A waiting release reads `waiting_choice` in `processing_backlog.snapshot`, so apps list the recordings and offer
 Process. A tap starts a new manual choice and asks intake again at the next sweep. On a trial grant, or with
 a reservation open, it only clears the pause. A finite plan's release still ends with its month, waiting or not.

@@ -34,7 +34,7 @@ class _PeopleCleanUpPageState extends State<PeopleCleanUpPage> {
     final targets = _candidates.where((p) => _ticked.contains(p.id)).toList();
     // No spinner: the confirmation is the wait, and the button must not spin behind it.
     final ok = await confirmAndDeletePeople(context, provider, targets);
-    if (ok && mounted) Navigator.of(context).pop();
+    if (ok && mounted) omiPop(context);
   }
 
   @override

@@ -76,7 +76,7 @@ WHERE s.kind='external_upload' AND s.deleted_at IS NULL AND s.conversation_id IS
 GROUP BY 1;
 ```
 
-`conflict` (other audio has the piece's name), `no_retained_text` (its text
+`conflict` (other audio has every name within 5 ms of the piece's start), `no_retained_text` (its text
 is not in the conversation), `row_sync_off` (the conversation's row has cloud
 sync off) and `unlisted_card` (a merged v3 card, which would not list the audio)
 also have no saved copy. Keep the staged files of

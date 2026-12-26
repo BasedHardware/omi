@@ -10,6 +10,7 @@ import 'package:provider/provider.dart';
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/pages/capture/accessory_device_list.dart';
+import 'package:omi/pages/capture/apple_watch_connect.dart';
 import 'package:omi/pages/onboarding/variants/pocket/accessory_pairing_step.dart'
     show
         AccessoryClosedChecklist,
@@ -105,6 +106,7 @@ class _AccessoryConnectPanelState extends State<AccessoryConnectPanel> with Widg
 
   /// Read up front: leaving the page releases a pick from [dispose], where the context is gone.
   OnboardingProvider? _onboarding;
+
   bool _reportedSavedAuthorization = false;
 
   Future<List<BtDevice>> _loadAuthorizedDevices() {
@@ -211,6 +213,8 @@ class _AccessoryConnectPanelState extends State<AccessoryConnectPanel> with Widg
   @override
   Widget build(BuildContext context) {
     final l10n = context.l10n;
+    // One connect at a time, also when the Watch's page was left. An Omi's own connect keeps the rows live.
+    final held = context.select<OnboardingProvider?, bool>((pairing) => pairing?.isConnectingWatch ?? false);
     final phase = _flow.phase;
     final connected = phase == AccessoryPairingPhase.connected;
     final listing = _flow.choices.isNotEmpty && !connected;
@@ -260,7 +264,7 @@ class _AccessoryConnectPanelState extends State<AccessoryConnectPanel> with Widg
           if (listing) ...[
             Padding(
               padding: const EdgeInsets.symmetric(horizontal: OmiSpacing.lg),
-              child: AccessoryDeviceList(flow: _flow),
+              child: AccessoryDeviceList(flow: _flow, enabled: !held),
             ),
             const SizedBox(height: OmiSpacing.lg),
           ],
@@ -286,7 +290,7 @@ class _AccessoryConnectPanelState extends State<AccessoryConnectPanel> with Widg
                       key: const Key('connect_accessory_try_again'),
                       label: l10n.tryAgain,
                       expand: true,
-                      onPressed: () => unawaited(_flow.retrySame()),
+                      onPressed: held ? null : () => unawaited(_flow.retrySame()),
                     ),
                     const SizedBox(height: OmiSpacing.xxs),
                   ],
@@ -297,7 +301,7 @@ class _AccessoryConnectPanelState extends State<AccessoryConnectPanel> with Widg
                       label: l10n.pairingPairNewDevice,
                       icon: Icons.add,
                       expand: true,
-                      onPressed: _flow.isBusy ? null : () => unawaited(_flow.pairNew()),
+                      onPressed: _flow.isBusy || held ? null : () => unawaited(_flow.pairNew()),
                     )
                   else
                     OmiButton(
@@ -305,7 +309,7 @@ class _AccessoryConnectPanelState extends State<AccessoryConnectPanel> with Widg
                       label: phase == AccessoryPairingPhase.failed || closed ? l10n.tryAgain : l10n.pairingAddDevice,
                       expand: true,
                       // Fire and forget: the button must not spin for the flow it starts.
-                      onPressed: _flow.isBusy ? null : () => unawaited(_flow.pairNew()),
+                      onPressed: _flow.isBusy || held ? null : () => unawaited(_flow.pairNew()),
                     ),
                   if (listing && !_flow.isBusy)
                     Padding(
@@ -328,6 +332,15 @@ class _AccessoryConnectPanelState extends State<AccessoryConnectPanel> with Widg
                       onPressed: () => OmiPairingHelpSheet.show(context),
                     ),
                   ],
+                  // Apple's sheet lists Bluetooth accessories only. Last, so nothing about pairing an Omi moves.
+                  AppleWatchConnectRow(
+                    enabled: !_flow.isBusy,
+                    onConnected: () {
+                      if (_left) return;
+                      _left = true;
+                      widget.onConnected();
+                    },
+                  ),
                   if (widget.onSkip != null) ...[
                     const SizedBox(height: OmiSpacing.xxs),
                     OmiButton.tertiary(
