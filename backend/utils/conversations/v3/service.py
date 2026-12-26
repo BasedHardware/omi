@@ -299,9 +299,29 @@ def _backfill_runs(window, recordings):
     return found
 
 
-def _mark_account_deleted(recordings, intervals):
+def _planned_native_finish(recordings, existing):
+    return any(policy.NATIVE_MANUAL_READY in row for row in recordings.values()) or any(
+        row.get(field)
+        for row in existing.values()
+        for field in (
+            policy.NATIVE_MANUAL_BINDING,
+            policy.NATIVE_MANUAL_NOTES_VISIBILITY,
+            policy.NATIVE_MANUAL_SETTLED,
+        )
+    )
+
+
+async def _account_deleted(uid):
+    """What the commit compares, as its argument. Empty, and nothing read, unless the deleted time is on."""
+    if deleted_time.mode() is not deleted_time.Mode.ON:
+        return {}
+    return {'account_deleted': await run_blocking(db_executor, deleted_intervals, uid)}
+
+
+def _mark_account_deleted(recordings, account_deleted):
     """Lines from a time the owner deleted join no conversation. The recording itself keeps them."""
-    for row in recordings.values():
+    intervals = account_deleted.get('account_deleted')
+    for row in recordings.values() if intervals else ():
         start, end = outline.utc(row.get('started_at')), outline.utc(row.get('finished_at'))
         reached = [s for s in intervals if (start is None or start < s['end']) and (end is None or end > s['start'])]
         if reached:
@@ -2049,9 +2069,7 @@ async def reconcile(
         settles_older = not (derive or on_open) and settle_older_enabled(uid)
         settle_clock: dict[str, Any] = {'settle_now': datetime.now(timezone.utc)} if settles_older else {}
         # Read before the sources, and compared again inside the commit: a time set in between is never missed.
-        account_deleted = None
-        if deleted_time.mode() is deleted_time.Mode.ON:
-            account_deleted = await run_blocking(db_executor, deleted_intervals, uid)
+        account_deleted = await _account_deleted(uid)
         if derive and live:
             recordings, existing, cached, skipped = await run_blocking(
                 db_executor, rederive_store.load_live_rederive, uid, since=since, until=until, run_id=run_id
@@ -2089,26 +2107,9 @@ async def reconcile(
                 lease_token=token,
             )
         pass_timing.mark('load')
-        if account_deleted:
-            _mark_account_deleted(recordings, account_deleted)
+        _mark_account_deleted(recordings, account_deleted)
         # The legacy backfill delete set must never depend on native Finish planning.
-        if (
-            derive
-            and rederive
-            and not live
-            and (
-                any(policy.NATIVE_MANUAL_READY in row for row in recordings.values())
-                or any(
-                    row.get(field)
-                    for row in existing.values()
-                    for field in (
-                        policy.NATIVE_MANUAL_BINDING,
-                        policy.NATIVE_MANUAL_NOTES_VISIBILITY,
-                        policy.NATIVE_MANUAL_SETTLED,
-                    )
-                )
-            )
-        ):
+        if derive and rederive and not live and _planned_native_finish(recordings, existing):
             raise Conflict('backfill_native_finish_unsupported')
         if on_open and existing.get(conversation_id, {}).get(policy.NATIVE_MANUAL_SETTLED):
             return 'stored'
@@ -2361,7 +2362,7 @@ async def reconcile(
                 bounded_pending_limit=bounded_pending_limit,
                 unlocked_page=unlocked_page,
                 **({'settle': settle} if settle else {}),
-                **({'account_deleted': account_deleted} if account_deleted is not None else {}),
+                **account_deleted,
             )
         except Exception:
             if live:
