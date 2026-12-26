@@ -111,6 +111,48 @@ class PrePushCiPredictionTests(unittest.TestCase):
             event=event,
         )
 
+    def test_generation_routing_reads_no_blobs_for_unrelated_changes(self) -> None:
+        def unexpected_read(path):
+            self.fail(f"Unexpected content read for {path}")
+
+        resolve_impact(
+            ["backend/router.py", "docs/doc/intro.mdx", "app/changelog/unreleased/notes.json"],
+            read_text=unexpected_read,
+            read_base_text=unexpected_read,
+            event="pull_request",
+        )
+
+    def test_platform_workflow_changes_run_their_own_checks_on_prs_and_merge_groups(self) -> None:
+        desktop = [".github/workflows/desktop-swift-ci.yml", ".github/scripts/test_desktop_swift_ci_contract.py"]
+        mobile = [".github/workflows/mobile-app-checks.yml"]
+        for event in ("pull_request", "merge_group"):
+            with self.subTest(event=event):
+                desktop_plan = self.plan(desktop, event=event)
+                self.assertTrue(desktop_plan.includes("desktop-swift-tests"))
+                self.assertFalse(any(phase.startswith("app-") for phase in desktop_plan.ordered()))
+                mobile_plan = self.plan(mobile, event=event)
+                self.assertTrue(mobile_plan.includes("app-analysis-tests"))
+                self.assertFalse(mobile_plan.includes("desktop-swift-tests"))
+                for paths in (
+                    [*desktop, *mobile],
+                    ["scripts/pre_push_ci_prediction.py"],
+                    [*desktop, "app/lib/main.dart"],
+                ):
+                    plan = self.plan(paths, event=event)
+                    self.assertTrue(plan.includes("app-analysis-tests"))
+                    self.assertTrue(plan.includes("desktop-swift-tests"))
+        self.assertTrue(self.plan(desktop, event="push").includes("app-analysis-tests"))
+        self.assertTrue(self.plan(mobile, event="push").includes("desktop-swift-tests"))
+
+    def test_mobile_release_text_and_docs_only_skip_dart_on_prs_and_in_the_queue(self) -> None:
+        notes = ["app/changelog/unreleased/example.json", "app/changelog/releases/1.2.3.json", "app/README.md"]
+        for event in ("pull_request", "merge_group"):
+            with self.subTest(event=event):
+                self.assertFalse(self.plan(notes, event=event).includes("app-analysis-tests"))
+                for path in ("app/lib/main.dart", "app/changelog/tool.py", "app/assets/README.md"):
+                    self.assertTrue(self.plan([*notes, path], event=event).includes("app-analysis-tests"))
+        self.assertTrue(self.plan(notes, event="push").includes("app-analysis-tests"))
+
     def test_regular_app_dart_change_does_not_start_build_runner(self) -> None:
         self.assertEqual(
             self.select(
@@ -196,10 +238,29 @@ class PrePushCiPredictionTests(unittest.TestCase):
         for path in ("app/android/app/build.gradle", "app/lib/pigeon_interfaces.dart", "app/pubspec.lock"):
             with self.subTest(path=path):
                 self.assertEqual(github_outputs(self.plan([path]))["has_app_android_pr"], "true")
-        for path in ("app/integration_test/journeys/j2_chat_send_assistant_reply_test.dart",
-                     "app/lib/services/capture/capture_service.dart"):
+        for path in (
+            "app/integration_test/journeys/j2_chat_send_assistant_reply_test.dart",
+            "app/lib/services/capture/capture_service.dart",
+        ):
             with self.subTest(path=path):
                 self.assertEqual(github_outputs(self.plan([path]))["has_app_journeys_pr"], "true")
+
+    def test_startup_wal_and_emulator_owner_inputs_select_android_acceptance(self):
+        for path in (
+            "app/lib/main.dart",
+            "app/lib/startup/startup_controller.dart",
+            "app/lib/services/wals/local_wal_sync.dart",
+            "app/lib/services/capture/capture_controller.dart",
+            "app/scripts/android_emulator.py",
+            "app/scripts/android_startup_smoke.py",
+            "app/scripts/android_fgs_probe.py",
+            "app/integration_test/android_fgs_probe/build.gradle",
+            ".github/workflows/mobile-app-checks.yml",
+        ):
+            with self.subTest(path=path):
+                outputs = github_outputs(self.plan([path]))
+                self.assertEqual(outputs["has_app_android_pr"], "true")
+                self.assertEqual(outputs["has_app_compile_smoke"], "true")
 
     def test_generated_dart_and_l10n_do_not_wake_journeys(self) -> None:
         plan = self.plan(["app/lib/models/task.g.dart", "app/lib/l10n/app_fr.arb"])
@@ -295,6 +356,26 @@ class PrePushCiPredictionTests(unittest.TestCase):
         self.assertEqual(outputs["has_app_codegen"], "true")
         self.assertEqual(outputs["has_app_l10n"], "true")
 
+    def test_unrelated_detect_changes_routing_does_not_wake_flutter_regeneration(self) -> None:
+        path = ".github/actions/detect-changes/action.yml"
+        base = "has_admin=$(echo $FILES | grep -q '^web/admin/' && echo true)\nhas_dart=$FILES\nhas_arb=$FILES\n"
+        current = base.replace("^web/admin/", "^web/admin/|^firestore.indexes.json$")
+
+        plan = self.plan([path], contents={path: current}, base_contents={path: base})
+
+        self.assertFalse(plan.includes("flutter-codegen"))
+        self.assertFalse(plan.includes("flutter-l10n"))
+
+    def test_flutter_routing_definition_change_wakes_flutter_regeneration(self) -> None:
+        path = ".github/actions/detect-changes/action.yml"
+        base = "has_dart=$(echo $FILES | grep -q '\\.dart$')\nhas_arb=$FILES\n"
+        current = base.replace("\\.dart$", "\\.(dart|g.dart)$")
+
+        plan = self.plan([path], contents={path: current}, base_contents={path: base})
+
+        self.assertTrue(plan.includes("flutter-codegen"))
+        self.assertTrue(plan.includes("flutter-l10n"))
+
     def test_real_generator_inputs_still_wake_flutter_regeneration(self) -> None:
         codegen = self.plan(["app/build.yaml"])
         self.assertTrue(codegen.includes("flutter-codegen"))
@@ -306,6 +387,87 @@ class PrePushCiPredictionTests(unittest.TestCase):
         l10n = self.plan(["app/lib/l10n/app_en.arb"])
         self.assertTrue(l10n.includes("flutter-l10n"))
         self.assertEqual(github_outputs(l10n)["has_flutter_generated"], "true")
+
+    def test_generated_only_prs_compile_app_and_tests_without_executing_suites(self) -> None:
+        generated = "desktop/macos/Desktop/Sources/Generated/OmiApi.generated.swift"
+        for paths in (
+            [generated],
+            ["desktop/macos/Desktop/Sources/Generated/Notification.generated.swift"],
+            [generated, "backend/routers/dream.py", "docs/api-reference/app-client-openapi.json"],
+            [generated, "desktop/macos/Desktop/Sources/Generated/nested/Other.generated.swift"],
+        ):
+            with self.subTest(paths=paths):
+                outputs = github_outputs(self.plan(paths, event="pull_request"))
+                self.assertEqual(outputs["should_run"], "true")
+                self.assertEqual(outputs["should_run_tests"], "false")
+                self.assertEqual(outputs["should_test_compile"], "true")
+                self.assertEqual(outputs["should_release_compile"], "false")
+                self.assertEqual(outputs["should_notification_release_regression"], "false")
+                self.assertEqual(outputs["should_siri_advisory"], "false")
+
+    def test_any_other_desktop_path_or_selector_edit_restores_full_generated_pr_lane(self) -> None:
+        generated = "desktop/macos/Desktop/Sources/Generated/OmiApi.generated.swift"
+        for extra in (
+            "desktop/macos/Desktop/Sources/Chat/ChatProvider.swift",
+            "desktop/macos/Desktop/Tests/ProbeTests.swift",
+            "desktop/macos/Desktop/Sources/Generated/README.md",
+            "desktop/macos/Desktop/Sources/Generated/Handwritten.swift",
+            "desktop/macos/AGENTS.md",
+            "desktop/macos/Resources/probe.json",
+            "desktop/macos/Desktop/Package.swift",
+            "scripts/pre_push_ci_prediction.py",
+            ".github/workflows/desktop-swift-ci.yml",
+        ):
+            with self.subTest(extra=extra):
+                outputs = github_outputs(self.plan([generated, extra], event="pull_request"))
+                self.assertEqual(outputs["should_run_tests"], "true")
+                self.assertEqual(outputs["should_test_compile"], "false")
+
+    def test_generated_shortcut_never_applies_to_non_pr_events(self) -> None:
+        for event in ("local", "push", "schedule", "workflow_dispatch"):
+            with self.subTest(event=event):
+                outputs = github_outputs(self.plan(
+                    ["desktop/macos/Desktop/Sources/Generated/OmiApi.generated.swift"], event=event
+                ))
+                self.assertEqual(outputs["should_run_tests"], "true")
+                self.assertEqual(outputs["should_test_compile"], "false")
+                if event != "local":
+                    self.assertEqual(outputs["should_release_compile"], "true")
+                    self.assertEqual(outputs["should_release_test_compile"], "true")
+        self.assertFalse(self.plan(["backend/routers/dream.py"], event="pull_request").includes(
+            "desktop-swift-test-compile"
+        ))
+
+    def test_generated_shortcut_applies_to_merge_group_like_a_pull_request(self) -> None:
+        generated = "desktop/macos/Desktop/Sources/Generated/OmiApi.generated.swift"
+        outputs = github_outputs(self.plan([generated], event="merge_group"))
+        self.assertEqual(outputs["should_run"], "true")
+        self.assertEqual(outputs["should_run_tests"], "false")
+        self.assertEqual(outputs["should_test_compile"], "true")
+        self.assertEqual(outputs["should_release_compile"], "false")
+
+    def test_siri_advisory_pr_selector_owns_siri_and_compiler_inputs(self) -> None:
+        for path in (
+            "desktop/macos/Desktop/Sources/SiriIntegration/SiriIntents.swift",
+            "desktop/macos/Desktop/Sources/SiriIntegration/future/Intent.swift",
+            "desktop/macos/Desktop/Tests/SiriIntentServiceTests.swift",
+            "desktop/macos/scripts/embed-app-intents-metadata.sh",
+            "desktop/macos/Desktop/Package.swift",
+            "desktop/macos/Desktop/Package.resolved",
+            "desktop/macos/ci/xcode-pin.json",
+            ".github/workflows/desktop-swift-ci.yml",
+            "scripts/pre_push_ci_prediction.py",
+        ):
+            with self.subTest(path=path):
+                self.assertEqual(github_outputs(self.plan([path], event="pull_request"))["should_siri_advisory"], "true")
+        for path in (
+            "backend/routers/dream.py",
+            "desktop/macos/Desktop/Sources/Chat/ChatProvider.swift",
+            "desktop/macos/Desktop/Tests/ProbeTests.swift",
+            ".github/workflows/mobile-app-checks.yml",
+        ):
+            with self.subTest(path=path):
+                self.assertEqual(github_outputs(self.plan([path], event="pull_request"))["should_siri_advisory"], "false")
 
     def test_release_compile_preserves_pr_and_main_asymmetry(self) -> None:
         """Ordinary desktop PRs keep one hosted Mac; release inputs and pushes compile release.
@@ -451,16 +613,31 @@ class PrePushCiPredictionTests(unittest.TestCase):
         for workflow, triggers in reaching.items():
             self.assertTrue(triggers, f"{workflow}: no triggers parsed out of its `on:` block")
             for trigger in triggers:
+                # Reusable workflows inherit the caller's event_name; GitHub
+                # never forwards the declaration 'workflow_call' to --event.
+                if trigger == "workflow_call":
+                    continue
                 with self.subTest(workflow=workflow, trigger=trigger):
                     self.assertIn(trigger, ACCEPTED_EVENTS, f"{workflow} declares {trigger}, which --event rejects")
 
     def test_accepted_events_keep_the_local_hook_value(self) -> None:
         """`scripts/pre-push` relies on the default; dropping it would break the hook."""
         self.assertIn("local", ACCEPTED_EVENTS)
+        self.assertIn("merge_group", ACCEPTED_EVENTS)
+
+    def test_merge_group_uses_its_base_sha_for_required_mobile_scope(self) -> None:
+        action = (REPO_ROOT / ".github/actions/detect-changes/action.yml").read_text(encoding="utf-8")
+        self.assertIn("MERGE_GROUP_BASE_SHA: ${{ github.event.merge_group.base_sha }}", action)
+        self.assertIn("merge_group)", action)
+        self.assertIn('git fetch --no-tags origin "$MERGE_GROUP_BASE_SHA"', action)
+        self.assertIn('DIFF_BASE="$MERGE_GROUP_BASE_SHA"', action)
+        self.assertIn('DIFF_SPEC="$DIFF_BASE..HEAD"', action)
+        self.assertIn('DIFF_SPEC="$DIFF_BASE...HEAD"', action)
+        self.assertTrue(self.plan(["app/lib/pages/chat/page.dart"], event="merge_group").includes("app-analysis-tests"))
 
     def test_path_filtered_events_keep_unrelated_changes_off_macos(self) -> None:
         """Ordinary local, PR, and push routing must retain the hosted-macOS saving."""
-        for event in ("local", "pull_request", "push"):
+        for event in ("local", "pull_request", "merge_group", "push"):
             with self.subTest(event=event):
                 plan = self.plan(["backend/database/users.py"], event=event)
                 self.assertFalse(plan.includes("desktop-ci-only"))

@@ -39,6 +39,8 @@ enum TranscriptionFinalizationReason: String, Codable, CaseIterable {
   case systemSleep = "system_sleep"
   /// App termination teardown.
   case appTerminated = "app_terminated"
+  /// The account that was recording signed out or was replaced.
+  case sessionEnded = "session_ended"
   /// `freemium_threshold_reached` admission stop.
   case paywall = "paywall"
   /// Microphone could not start or lost authorization mid-session.
@@ -65,7 +67,7 @@ enum TranscriptionFinalizationReason: String, Codable, CaseIterable {
       .rotationFailed, .sttFallback:
       return true
     case .userStop, .finishAndContinue, .meetingStarted, .meetingEnded, .maxDurationRotation,
-      .crashRecovery, .retry, .recordingDisabled, .systemSleep, .appTerminated, .settingsChange:
+      .crashRecovery, .retry, .recordingDisabled, .systemSleep, .appTerminated, .sessionEnded, .settingsChange:
       return false
     }
   }
@@ -335,6 +337,7 @@ struct TranscriptionSegmentRecord: Codable, FetchableRecord, PersistableRecord, 
   var speakerLabel: String?  // Speaker label (e.g., "SPEAKER_00")
   var isUser: Bool  // Whether this segment is from the user
   var personId: String?  // Associated person ID (if identified)
+  var speakerLabelSource: String? = nil
   var translationsJson: String?  // JSON-encoded [TranscriptTranslation]
 
   static let databaseTableName = "transcription_segments"
@@ -465,6 +468,7 @@ extension TranscriptionSessionRecord {
     case .merging: localStatus = .merging
     case .completed: localStatus = .completed
     case .failed: localStatus = .failed
+    case .unknown: localStatus = .processing
     }
 
     return TranscriptionSessionRecord(
@@ -545,6 +549,7 @@ extension TranscriptionSessionRecord {
     case .merging: self.conversationStatus = .merging
     case .completed: self.conversationStatus = .completed
     case .failed: self.conversationStatus = .failed
+    case .unknown: self.conversationStatus = .processing
     }
     self.discarded = conversation.discarded
     self.deleted = conversation.deleted
@@ -776,6 +781,7 @@ extension TranscriptionSessionRecord {
       updatedAt: serverUpdatedAt,
       startedAt: startedAt,
       finishedAt: finishedAt,
+      isFromCache: true,
       structured: Structured(
         title: title ?? "",
         overview: overview ?? "",

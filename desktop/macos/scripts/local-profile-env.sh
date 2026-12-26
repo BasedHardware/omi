@@ -7,11 +7,13 @@
 omi_write_local_profile_env() {
     local env_file="$1"
 
+    # Without an auth address the app would ask the live service, so the local API stands in for it.
     : > "$env_file"
     {
         printf '%s\n' "OMI_DESKTOP_LOCAL_PROFILE=1"
         printf '%s\n' "OMI_DESKTOP_API_URL=${OMI_DESKTOP_API_URL:-}"
         printf '%s\n' "OMI_PYTHON_API_URL=${OMI_PYTHON_API_URL:-}"
+        printf '%s\n' "OMI_AUTH_API_URL=${OMI_AUTH_API_URL:-${OMI_PYTHON_API_URL:-}}"
         printf '%s\n' "OMI_LOCAL_PROFILE_STORAGE_NAME=${OMI_LOCAL_PROFILE_STORAGE_NAME:-Omi}"
         printf '%s\n' "OMI_LOCAL_AUTH_USER=${OMI_LOCAL_AUTH_USER:-}"
         printf '%s\n' "OMI_LOCAL_AUTH_EMAIL=${OMI_LOCAL_AUTH_EMAIL:-}"

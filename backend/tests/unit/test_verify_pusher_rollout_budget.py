@@ -63,8 +63,8 @@ def test_current_chart_and_workflows_cover_the_rollout_budget(verifier: SimpleNa
         prod.readiness_seconds_per_pod,
         prod.min_ready_seconds,
         prod.availability_seconds_per_pod,
-    ) == (40, 3, 14, 600, 40, 0, 640)
-    assert prod.required_seconds == 8960
+    ) == (40, 4, 10, 600, 40, 0, 640)
+    assert prod.required_seconds == 6400
     assert prod.progress_deadline_seconds == 9600
 
 
@@ -75,7 +75,7 @@ def test_rejects_workflow_wait_shorter_than_the_chart_budget(verifier: SimpleNam
     errors = verifier.validate(rollout_fixture)
 
     assert any(
-        "gcp_backend_pusher.yml: Pusher rollout timeout=300s is below the 8960s healthy rollout budget" in error
+        "gcp_backend_pusher.yml: Pusher rollout timeout=300s is below the 6400s healthy rollout budget" in error
         for error in errors
     )
 
@@ -84,12 +84,12 @@ def test_rejects_progress_deadline_shorter_than_the_chart_budget(
     verifier: SimpleNamespace, rollout_fixture: Path
 ) -> None:
     values = rollout_fixture / "backend/charts/pusher/prod_omi_pusher_values.yaml"
-    replace_once(values, "progressDeadlineSeconds: 9600", "progressDeadlineSeconds: 8959")
+    replace_once(values, "progressDeadlineSeconds: 9600", "progressDeadlineSeconds: 6399")
 
     errors = verifier.validate(rollout_fixture)
 
     assert any(
-        "prod Pusher progressDeadlineSeconds=8959s is below the 8960s healthy rollout budget" in error
+        "prod Pusher progressDeadlineSeconds=6399s is below the 6400s healthy rollout budget" in error
         for error in errors
     )
 
@@ -97,9 +97,9 @@ def test_rejects_progress_deadline_shorter_than_the_chart_budget(
 @pytest.mark.parametrize(
     ("before", "after", "required_seconds"),
     [
-        ("failureThreshold: 60", "failureThreshold: 80", 11760),
-        ("maxReplicas: 40", "maxReplicas: 46", 10240),
-        ("maxSurge: 2", "maxSurge: 1", 12800),
+        ("failureThreshold: 60", "failureThreshold: 100", 10400),
+        ("maxReplicas: 40", "maxReplicas: 64", 10240),
+        ("maxSurge: 4", "maxSurge: 1", 25600),
     ],
 )
 def test_chart_budget_changes_cannot_outgrow_the_deadline_or_wait(
@@ -128,13 +128,13 @@ def test_chart_budget_changes_cannot_outgrow_the_deadline_or_wait(
 @pytest.mark.parametrize(
     ("probe", "before", "after", "required_seconds"),
     [
-        ("startupProbe", "initialDelaySeconds: 0", "initialDelaySeconds: 100", 10360),
-        ("startupProbe", "timeoutSeconds: 5", "timeoutSeconds: 15", 13160),
-        ("readinessProbe", "failureThreshold: 3", "failureThreshold: 10", 9940),
-        ("readinessProbe", "initialDelaySeconds: 0", "initialDelaySeconds: 50", 9660),
-        ("readinessProbe", "periodSeconds: 10", "periodSeconds: 25", 9800),
-        ("readinessProbe", "successThreshold: 1", "successThreshold: 6", 9660),
-        ("readinessProbe", "timeoutSeconds: 5", "timeoutSeconds: 25", 9800),
+        ("startupProbe", "initialDelaySeconds: 0", "initialDelaySeconds: 400", 10400),
+        ("startupProbe", "timeoutSeconds: 5", "timeoutSeconds: 17", 10600),
+        ("readinessProbe", "failureThreshold: 3", "failureThreshold: 40", 10100),
+        ("readinessProbe", "initialDelaySeconds: 0", "initialDelaySeconds: 400", 10400),
+        ("readinessProbe", "periodSeconds: 10", "periodSeconds: 100", 10000),
+        ("readinessProbe", "successThreshold: 1", "successThreshold: 40", 10300),
+        ("readinessProbe", "timeoutSeconds: 5", "timeoutSeconds: 100", 10000),
     ],
 )
 def test_probe_availability_delays_cannot_outgrow_the_deadline_or_wait(
@@ -163,16 +163,16 @@ def test_probe_availability_delays_cannot_outgrow_the_deadline_or_wait(
 
 def test_min_ready_delay_cannot_outgrow_the_deadline_or_wait(verifier: SimpleNamespace, rollout_fixture: Path) -> None:
     values = rollout_fixture / "backend/charts/pusher/prod_omi_pusher_values.yaml"
-    replace_once(values, "minReadySeconds: 0", "minReadySeconds: 100")
+    replace_once(values, "minReadySeconds: 0", "minReadySeconds: 400")
 
     errors = verifier.validate(rollout_fixture)
 
     assert any(
-        "prod Pusher progressDeadlineSeconds=9600s is below the 10360s healthy rollout budget" in error
+        "prod Pusher progressDeadlineSeconds=9600s is below the 10400s healthy rollout budget" in error
         for error in errors
     )
     assert any(
-        "gcp_backend_pusher.yml: Pusher rollout timeout=9600s is below the 10360s healthy rollout budget" in error
+        "gcp_backend_pusher.yml: Pusher rollout timeout=9600s is below the 10400s healthy rollout budget" in error
         for error in errors
     )
 
@@ -266,12 +266,12 @@ def test_rejects_backendconfig_without_connection_draining(verifier: SimpleNames
 
 def test_rejects_drain_timeout_exceeding_grace(verifier: SimpleNamespace, rollout_fixture: Path) -> None:
     values = rollout_fixture / "backend/charts/pusher/prod_omi_pusher_values.yaml"
-    replace_once(values, "    drainingTimeoutSec: 60", "    drainingTimeoutSec: 999")
+    replace_once(values, "    drainingTimeoutSec: 240", "    drainingTimeoutSec: 999")
 
     errors = verifier.validate(rollout_fixture)
 
     assert any(
-        "connectionDraining.drainingTimeoutSec=999s must be <= terminationGracePeriodSeconds=120s" in error
+        "connectionDraining.drainingTimeoutSec=999s must be <= terminationGracePeriodSeconds=360s" in error
         for error in errors
     )
 

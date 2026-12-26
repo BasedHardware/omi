@@ -22,7 +22,8 @@ class HeaderCircleButton extends StatelessWidget {
     this.color,
     this.diameter = kHeaderCircleDiameter,
     this.badgeCount = 0,
-    this.quietBadge = false,
+    this.showDot = false,
+    this.dotColor,
   });
 
   final Widget icon;
@@ -37,9 +38,13 @@ class HeaderCircleButton extends StatelessWidget {
   /// put the count in [semanticLabel] too, since the pill is excluded from semantics.
   final int badgeCount;
 
-  /// Shows the count as a bare tertiary number by the glyph instead of an accent pill, for
-  /// controls that report a state and should not draw the eye.
-  final bool quietBadge;
+  /// A small accent dot on the circle's top-right edge, for "something new here" with no count
+  /// (an app update behind the Settings gear). Visual only, like [badgeCount]: say it in
+  /// [semanticLabel] too. A [badgeCount] above zero wins.
+  final bool showDot;
+
+  /// The dot's colour; accent when null. Orange marks something the reader needs to act on.
+  final Color? dotColor;
 
   @override
   Widget build(BuildContext context) {
@@ -50,17 +55,17 @@ class HeaderCircleButton extends StatelessWidget {
       fillColor: color ?? OmiColors.surface1,
       diameter: diameter,
     );
-    if (badgeCount <= 0) return button;
+    if (badgeCount <= 0 && !showDot) return button;
     return Stack(
       clipBehavior: Clip.none,
       children: [
         button,
         Positioned(
-          top: quietBadge ? 9 : 0,
-          right: quietBadge ? 7 : 0,
+          top: badgeCount > 0 ? 0 : 5,
+          right: badgeCount > 0 ? 0 : 5,
           child: IgnorePointer(
             child: ExcludeSemantics(
-              child: HeaderCountBadge(count: badgeCount, quiet: quietBadge),
+              child: badgeCount > 0 ? HeaderCountBadge(count: badgeCount) : HeaderDot(color: dotColor),
             ),
           ),
         ),
@@ -72,28 +77,13 @@ class HeaderCircleButton extends StatelessWidget {
 /// The count pill on a [HeaderCircleButton]: capped at "9+", ringed in the page
 /// surface so it reads as sitting on top of the circle.
 class HeaderCountBadge extends StatelessWidget {
-  const HeaderCountBadge({super.key, required this.count, this.quiet = false});
+  const HeaderCountBadge({super.key, required this.count});
 
   final int count;
-
-  /// Muted look: just the number in [OmiColors.textTertiary], no pill.
-  final bool quiet;
 
   @override
   Widget build(BuildContext context) {
     final label = count > 9 ? '9+' : '$count';
-    if (quiet) {
-      return Text(
-        label,
-        key: const ValueKey('header_count_badge'),
-        textScaler: TextScaler.noScaling,
-        style: OmiType.caption.copyWith(
-          color: OmiColors.textTertiary,
-          fontWeight: FontWeight.w600,
-          height: 1.0,
-        ),
-      );
-    }
     return Container(
       key: const ValueKey('header_count_badge'),
       constraints: const BoxConstraints(minWidth: 20, minHeight: 20),
@@ -112,6 +102,28 @@ class HeaderCountBadge extends StatelessWidget {
           fontWeight: FontWeight.w700,
           height: 1.0,
         ),
+      ),
+    );
+  }
+}
+
+/// The dot on a [HeaderCircleButton]: accent, ringed in the page surface like [HeaderCountBadge].
+class HeaderDot extends StatelessWidget {
+  const HeaderDot({super.key, this.color});
+
+  /// Accent when null.
+  final Color? color;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      key: const ValueKey('header_dot'),
+      width: 10,
+      height: 10,
+      decoration: BoxDecoration(
+        color: color ?? OmiColors.accent,
+        shape: BoxShape.circle,
+        border: Border.all(color: OmiColors.surface0, width: 2),
       ),
     );
   }

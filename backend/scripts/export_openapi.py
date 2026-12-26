@@ -20,6 +20,7 @@ initialization, and blocks non-local network while importing the app.
 from __future__ import annotations
 
 import argparse
+import copy
 import ipaddress
 import json
 import logging
@@ -39,6 +40,8 @@ E2E_DIR = BACKEND_DIR / 'testing' / 'e2e'
 DEFAULT_SPEC_PATH = ROOT_DIR / 'docs' / 'api-reference' / 'openapi.json'
 DEFAULT_APP_CLIENT_SPEC_PATH = ROOT_DIR / 'docs' / 'api-reference' / 'app-client-openapi.json'
 DEFAULT_INTEGRATION_PUBLIC_SPEC_PATH = ROOT_DIR / 'docs' / 'api-reference' / 'integration-public-openapi.json'
+# App-client operations Go apid alone serves: the Python handlers are deleted, the released contract is not.
+GO_APP_CLIENT_FRAGMENT_PATH = Path(__file__).with_name('openapi_go_app_client.json')
 
 DOCUMENTED_PUBLIC_PREFIXES = ('/v1/dev/',)
 INTEGRATION_PUBLIC_PATHS = (
@@ -52,6 +55,14 @@ INTEGRATION_PUBLIC_PATHS = (
     '/v2/integrations/{app_id}/tasks',
 )
 APP_CLIENT_PREFIXES = (
+    '/v1/pending-work',
+    '/v1/attention-items',
+    '/v1/messaging/links',
+    '/v1/messaging/link-proofs',
+    '/v1/review',
+    '/v2/review',
+    '/v1/entities',
+    '/v1/proactivity',
     '/memory/search',
     '/v1/account/cutover',
     '/v1/action-items',
@@ -62,29 +73,38 @@ APP_CLIENT_PREFIXES = (
     '/v1/app-categories',
     '/v1/apps',
     '/v1/calendar',
+    '/v1/capture/boundary-evidence',
     '/v1/candidates',
     '/v1/chat',
     '/v1/connectors',
     '/v1/conversations',
     '/v1/csat',
     '/v1/dev',
+    '/v1/dream/runs',
+    '/v1/episodes',
+    '/v1/experiments',
     '/v1/fair-use',
+    '/v1/flags',
     '/v1/frame-requests',
     '/v1/folders',
     '/v1/goals',
+    '/v1/home',
     '/v1/import',
     '/v1/integrations',
+    # Released JIT paths remain static 410 tombstones for client compatibility.
     '/v1/jit',
     '/v1/knowledge-graph',
     '/v1/mcp',
     '/v1/memories',
     '/v1/payment-methods',
     '/v1/payments',
+    '/v2/payments',
     '/v1/paypal',
     '/v1/persons',
     '/v1/phone',
     '/v1/mobile',
     '/v1/screen-activity',
+    '/v1/screen-task',
     '/v1/screen-frame-egress',
     '/v1/search',
     '/v1/speaker-tag-prompts',
@@ -92,6 +112,7 @@ APP_CLIENT_PREFIXES = (
     '/v1/sync',
     '/v1/task-integrations',
     '/v1/task-intelligence',
+    '/v1/tts',
     '/v1/users',
     '/v1/wrapped',
     '/v1/work-intents',
@@ -99,12 +120,15 @@ APP_CLIENT_PREFIXES = (
     '/v1/workstreams',
     '/v1/what-matters-now',
     '/v2/apps',
+    '/v2/capture-coverage',
+    '/v2/capture-receipts',
     '/v2/chat-sessions',
     '/v2/chat/materialize-prompts',
     '/v2/files',
     '/v2/firmware',
     '/v2/initial-message',
     '/v2/messages',
+    '/v2/sync-capture-end',
     '/v2/sync-capture-manifest',
     '/v2/sync-local-files',
     '/v2/tts',
@@ -120,6 +144,30 @@ AUDITED_PUBLIC_PREFIXES = (
     '/v1/conversations',
 )
 UNDOCUMENTED_PUBLIC_ROUTES: dict[tuple[str, str], str] = {
+    (
+        'GET',
+        '/v1/conversations/live',
+    ): 'Firebase-authenticated first-party v3 capability/live row; not a Developer API key route.',
+    (
+        'GET',
+        '/v1/conversations/{conversation_id}/summary/stream',
+    ): 'Firebase-authenticated first-party on-open notes stream; not a Developer API key route.',
+    (
+        'GET',
+        '/v1/conversations/{conversation_id}/summary/live-catchup/stream',
+    ): 'Firebase-authenticated first-party live recap stream; not a Developer API key route.',
+    (
+        'POST',
+        '/v1/conversations/{conversation_id}/summary/open',
+    ): 'Firebase-authenticated first-party historical summary-on-open; not a Developer API key route.',
+    (
+        'GET',
+        '/v1/conversations/{conversation_id}/summary/wait',
+    ): 'Firebase-authenticated first-party wait for an ended conversation (flag fast_end_feedback); not a Developer API key route.',
+    (
+        'POST',
+        '/v1/conversations/deletion-batch-purges/run',
+    ): 'Cloud Tasks worker on backend-sync, service OIDC only; not a browser, app or Developer API surface.',
     (
         'POST',
         '/v1/conversations/shared/chat',
@@ -137,6 +185,10 @@ UNDOCUMENTED_PUBLIC_ROUTES: dict[tuple[str, str], str] = {
         '/v1/conversations/count',
     ): 'Firebase-authenticated first-party app route; not part of the Developer API key contract.',
     (
+        'GET',
+        '/v1/conversations/hidden-noise-counts',
+    ): 'Firebase-authenticated first-party Home counts; not part of the Developer API key contract.',
+    (
         'POST',
         '/v1/conversations/topic',
     ): 'Firebase-authenticated first-party desktop route for provisional titling; not part of the Developer API key contract.',
@@ -144,6 +196,10 @@ UNDOCUMENTED_PUBLIC_ROUTES: dict[tuple[str, str], str] = {
         'GET',
         '/v1/conversations/{conversation_id}',
     ): 'Firebase-authenticated first-party app route; public docs expose the Developer API key conversation detail route.',
+    (
+        'GET',
+        '/v1/conversations/{conversation_id}/entities',
+    ): 'Firebase-authenticated first-party Review route; not part of the Developer API key contract.',
     (
         'PATCH',
         '/v1/conversations/{conversation_id}/title',
@@ -225,6 +281,18 @@ UNDOCUMENTED_PUBLIC_ROUTES: dict[tuple[str, str], str] = {
         '/v1/conversations/{conversation_id}/assign-speaker/{speaker_id}',
     ): 'Firebase-authenticated first-party app route; not part of the Developer API key contract.',
     (
+        'GET',
+        '/v1/conversations/{conversation_id}/recording-speakers',
+    ): 'Firebase-authenticated first-party app route; not part of the Developer API key contract.',
+    (
+        'PATCH',
+        '/v1/conversations/{conversation_id}/recording-speakers',
+    ): 'Firebase-authenticated first-party app route; not part of the Developer API key contract.',
+    (
+        'POST',
+        '/v1/conversations/{conversation_id}/speakers/{speaker_id}/reject',
+    ): 'Firebase-authenticated first-party app route; not part of the Developer API key contract.',
+    (
         'DELETE',
         '/v1/conversations/{conversation_id}',
     ): 'Firebase-authenticated first-party app route; not part of the Developer API key contract.',
@@ -248,6 +316,10 @@ UNDOCUMENTED_PUBLIC_ROUTES: dict[tuple[str, str], str] = {
         'GET',
         '/v1/conversations/{conversation_id}/analytics',
     ): 'Firebase-authenticated first-party app route; not part of the Developer API key contract.',
+    (
+        'GET',
+        '/v1/conversations/{conversation_id}/entities',
+    ): 'Firebase-authenticated first-party Review route; included in the app-client contract, not the Developer API key contract.',
     (
         'GET',
         '/v1/conversations/{conversation_id}/finalization',
@@ -290,6 +362,14 @@ UNDOCUMENTED_PUBLIC_ROUTES: dict[tuple[str, str], str] = {
     ): 'Firebase-authenticated first-party app route; not part of the Developer API key contract.',
     (
         'POST',
+        '/v1/conversations/task-presence',
+    ): 'Firebase-authenticated first-party task membership metadata; not part of the Developer API key contract.',
+    (
+        'POST',
+        '/v1/conversations/with-tasks/page',
+    ): 'Firebase-authenticated first-party task-filtered conversation browse; not part of the Developer API key contract.',
+    (
+        'POST',
         '/v1/conversations/merge',
     ): 'Firebase-authenticated first-party app route; not part of the Developer API key contract.',
     (
@@ -308,6 +388,10 @@ UNDOCUMENTED_PUBLIC_ROUTES: dict[tuple[str, str], str] = {
         'POST',
         '/v1/conversations/{conversation_id}/reprocess',
     ): 'Firebase-authenticated first-party app route; not part of the Developer API key contract.',
+    (
+        'POST',
+        '/v1/conversations/{conversation_id}/reprocess/stream',
+    ): 'Firebase-authenticated first-party streaming reprocess route; not part of the Developer API key contract.',
     (
         'POST',
         '/v1/conversations/from-segments',
@@ -331,6 +415,13 @@ APP_CLIENT_EXCLUDED_ROUTES: dict[tuple[str, str], str] = {
     ): (
         'Developer API key + conversations:read only (dev:ask); public OpenAPI is the '
         'authoritative contract. App-client firebaseBearer would mis-document auth.'
+    ),
+    (
+        'GET',
+        '/v1/dev/key',
+    ): (
+        'Developer API key only (dev:key_read); public OpenAPI is the authoritative contract. '
+        'App-client firebaseBearer would mis-document auth.'
     ),
 }
 
@@ -457,8 +548,6 @@ def configure_hermetic_environment() -> None:
         'GOOGLE_APPLICATION_CREDENTIALS',
         'PINECONE_API_KEY',
         'LANGCHAIN_API_KEY',
-        'HUME_API_KEY',
-        'HUME_CALLBACK_URL',
     ):
         os.environ.pop(secret_var, None)
 
@@ -707,7 +796,7 @@ def generate_openapi(surface: str) -> dict[str, Any]:
             import main as backend_main
 
             relink_imported_service_singletons(fake_firestore, fake_redis, get_mock_firestore, get_fake_redis)
-            schema = build_openapi(backend_main.app, surface)
+            schema = build_openapi(backend_main.app, surface, include_go_fragment=surface == 'app-client')
 
             if network_attempts:
                 raise OpenAPIContractError(
@@ -935,7 +1024,68 @@ def _normalize_component_names(schema: dict[str, Any]) -> None:
         _rewrite_refs(schema, ref_map)
 
 
-def build_openapi(app, surface: str) -> dict[str, Any]:
+def _publish_negotiated_plan_identity(schema: dict[str, Any]) -> None:
+    """Keep the default released contract; publish the opt-in catalog response.
+
+    The runtime model accepts catalog IDs. The route's capability/floor gate
+    continues to send the legacy projection to callers without a safe decoder.
+    Keeping distinct schemas lets the unchanged compatibility checker validate
+    that default response, without widening any installed decoder's contract.
+    """
+    from config.plan_catalog import LEGACY_WIRE_PLAN_VALUES
+
+    operation = schema.get('paths', {}).get('/v1/users/me/subscription', {}).get('get')
+    components = schema.get('components', {}).get('schemas', {})
+    if operation is None or 'Subscription' not in components or 'UserSubscriptionResponse' not in components:
+        return
+    components['PlanIdentitySubscription'] = copy.deepcopy(components['Subscription'])
+    components['PlanIdentitySubscription']['title'] = 'PlanIdentitySubscription'
+    components['PlanIdentityUserSubscriptionResponse'] = copy.deepcopy(components['UserSubscriptionResponse'])
+    capable = components['PlanIdentityUserSubscriptionResponse']
+    capable['title'] = 'PlanIdentityUserSubscriptionResponse'
+    capable['properties']['subscription'] = {'$ref': '#/components/schemas/PlanIdentitySubscription'}
+    components['Subscription']['properties']['plan']['enum'] = list(LEGACY_WIRE_PLAN_VALUES)
+    operation.setdefault('parameters', []).append(
+        {
+            'name': 'X-Omi-Plan-Identity',
+            'in': 'header',
+            'required': False,
+            'schema': {'type': 'string'},
+            'description': 'Value 1 declares catalog plan IDs and lossless unknown-plan decoding on a recognized client platform. Otherwise the platform release floor determines capability; older or unidentified clients retain legacy labels.',
+        }
+    )
+    operation['x-omi-plan-identity-response'] = {
+        'schema': {'$ref': '#/components/schemas/PlanIdentityUserSubscriptionResponse'},
+        'description': 'application/json response when the server plan-identity capability predicate accepts the header or platform/version floor. The default 200 schema is the legacy projection.',
+    }
+
+
+def _merge_go_app_client_fragment(app, schema: dict[str, Any]) -> None:
+    """Add the Go-owned operations. One owner per operation, one definition per component name."""
+    fragment = json.loads(GO_APP_CLIENT_FRAGMENT_PATH.read_text(encoding='utf-8'))
+    served = {
+        (method.lower(), route.path)
+        for route in app.routes
+        if isinstance(route, APIRoute)
+        for method in route.methods or ()
+    }
+    for path, operations in fragment['paths'].items():
+        for method, operation in operations.items():
+            if (method, path) in served:
+                raise OpenAPIContractError(
+                    f'{method.upper()} {path} is served by FastAPI and also listed in {GO_APP_CLIENT_FRAGMENT_PATH.name}'
+                )
+            schema['paths'].setdefault(path, {})[method] = operation
+    for kind, fragment_components in fragment['components'].items():
+        components = schema.setdefault('components', {}).setdefault(kind, {})
+        for name, component in fragment_components.items():
+            if components.setdefault(name, component) != component:
+                raise OpenAPIContractError(
+                    f'{kind} component {name} differs between FastAPI and {GO_APP_CLIENT_FRAGMENT_PATH.name}'
+                )
+
+
+def build_openapi(app, surface: str, *, include_go_fragment: bool = False) -> dict[str, Any]:
     if surface == 'public':
         routes = public_contract_routes(app)
         title = OPENAPI_TITLE
@@ -945,6 +1095,9 @@ def build_openapi(app, surface: str) -> dict[str, Any]:
     elif surface == 'integration-public':
         routes = integration_public_contract_routes(app)
         title = INTEGRATION_PUBLIC_OPENAPI_TITLE
+    elif surface == 'dream':
+        routes = [route for route in app.routes if isinstance(route, APIRoute) and route.path == '/v1/dream/runs']
+        title = 'Omi Dream API'
     else:
         raise OpenAPIContractError(f'unknown OpenAPI surface: {surface}')
 
@@ -960,11 +1113,15 @@ def build_openapi(app, surface: str) -> dict[str, Any]:
     )
     if surface == 'public':
         _normalize_bearer_security(schema)
-    elif surface == 'app-client':
+    elif surface in {'app-client', 'dream'}:
         _normalize_app_client_security(schema)
     elif surface == 'integration-public':
         _normalize_integration_public_security(schema)
     _normalize_component_names(schema)
+    if surface == 'app-client':
+        _publish_negotiated_plan_identity(schema)
+    if include_go_fragment:
+        _merge_go_app_client_fragment(app, schema)
     validate_contract(app, schema, surface)
     return schema
 
@@ -1042,6 +1199,9 @@ def validate_contract(app, schema: dict[str, Any], surface: str = 'public') -> N
                     f'Developer-API-only route leaked into app-client OpenAPI: {method} {path} '
                     f'({APP_CLIENT_EXCLUDED_ROUTES[(method, path)]})'
                 )
+    elif surface == 'dream':
+        if set(documented_route_keys(schema)) != {('GET', '/v1/dream/runs'), ('POST', '/v1/dream/runs')}:
+            raise OpenAPIContractError('Dream surface must contain exactly the owner GET and POST routes')
     elif surface == 'integration-public':
         documented = set(documented_route_keys(schema))
         expected = set(
@@ -1104,7 +1264,7 @@ def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description='Export or verify an Omi OpenAPI contract.')
     parser.add_argument(
         '--surface',
-        choices=('public', 'app-client', 'integration-public'),
+        choices=('public', 'app-client', 'integration-public', 'dream'),
         default='public',
         help='contract surface to export; defaults to public Developer API',
     )
@@ -1129,6 +1289,8 @@ def default_spec_path(surface: str) -> Path:
         return DEFAULT_APP_CLIENT_SPEC_PATH
     if surface == 'integration-public':
         return DEFAULT_INTEGRATION_PUBLIC_SPEC_PATH
+    if surface == 'dream':
+        return BACKEND_DIR / 'docs' / 'api' / 'dream-openapi.json'
     raise OpenAPIContractError(f'unknown OpenAPI surface: {surface}')
 
 

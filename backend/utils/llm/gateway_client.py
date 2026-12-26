@@ -1,23 +1,33 @@
 from __future__ import annotations
 
+import asyncio
 import json
+import logging
 import os
+import random
 import time
 from collections.abc import Mapping
 from copy import deepcopy
+from functools import lru_cache
 from openai import AsyncOpenAI, OpenAI
 from typing import Any, TypeVar, cast
 
 import httpx
+import tiktoken
 from jsonschema import ValidationError as JsonSchemaValidationError
 from jsonschema import validate as validate_json_schema
 from langchain_openai import ChatOpenAI
 from pydantic import BaseModel, PrivateAttr, ValidationError
 
+from config.llm_spend import background_outline_flex_enabled
+from utils.llm import background_flex, margin_attribution, structure_flex
 from utils.http_client import get_llm_gateway_client, get_llm_gateway_semaphore
 from utils.llm.gateway_observability import record_direct_exception_surface, record_gateway_request_result
 from utils.llm.gateway_resilience import gateway_circuit, gateway_transport_timeout, observe_gateway_first_byte
 from utils.llm.usage_tracker import get_current_context
+from utils.selfheal_pilot_accounting import gateway_pilot_headers
+
+logger = logging.getLogger(__name__)
 
 LLM_GATEWAY_SERVICE_TOKEN_ENV_VAR = 'OMI_LLM_GATEWAY_SERVICE_TOKEN'
 LEGACY_LLM_GATEWAY_SERVICE_TOKEN_ENV_VAR = 'LLM_GATEWAY_SERVICE_TOKEN'
@@ -94,11 +104,48 @@ class GatewayContextChatOpenAI(ChatOpenAI):
         super().__init__(*args, **kwargs)
         self._omi_gateway_feature = omi_gateway_feature
 
+    def _convert_chunk_to_generation_chunk(self, chunk, default_chunk_class, base_generation_info):
+        result = super()._convert_chunk_to_generation_chunk(chunk, default_chunk_class, base_generation_info)
+        usage = chunk.get('usage')
+        if result is not None and isinstance(usage, dict):
+            # LangChain currently drops GPT-5.6 cache-write tokens from UsageMetadata.
+            # Preserve only numeric usage, never provider text or arbitrary metadata.
+            details = usage.get('prompt_tokens_details') or {}
+            if isinstance(chunk.get('model'), str):
+                result.message.response_metadata.setdefault('model_name', chunk['model'])
+            result.message.response_metadata['omi_token_usage'] = {
+                'prompt_tokens': usage.get('prompt_tokens', 0),
+                'completion_tokens': usage.get('completion_tokens', 0),
+                'prompt_tokens_details': {k: details.get(k, 0) for k in ('cached_tokens', 'cache_write_tokens')},
+            }
+        return result
+
     def _get_request_payload(self, input_: Any, *, stop: list[str] | None = None, **kwargs: Any) -> dict:
         payload = super()._get_request_payload(input_, stop=stop, **kwargs)
         raw_headers = payload.get('extra_headers')
         headers = dict(raw_headers) if isinstance(raw_headers, Mapping) else {}
         headers.update(_gateway_usage_headers(feature=self._omi_gateway_feature))
+        conversation = margin_attribution.conversation_for(self._omi_gateway_feature)
+        if conversation:
+            headers[margin_attribution.CONVERSATION_HEADER] = conversation
+        attribution = margin_attribution.header_for(self._omi_gateway_feature)
+        if attribution is not None:
+            headers[margin_attribution.HEADER] = attribution
+        if self._omi_gateway_feature is not None:
+            budget = (
+                structure_flex.request_budget_ms(tools=bool(payload.get('tools')))
+                if self._omi_gateway_feature == structure_flex.FEATURE
+                else background_flex.budget_ms(self._omi_gateway_feature)
+            )
+            if budget > 0:
+                if self._omi_gateway_feature == structure_flex.FEATURE:
+                    # SDK transport option, never a provider parameter. Leave
+                    # later Standard turns on the client's original timeout.
+                    payload['timeout'] = budget / 1000 + structure_flex.TRANSPORT_SECONDS
+                header = background_flex.BUDGET_HEADER
+                if self._omi_gateway_feature == 'conversation_v3_summary' and background_outline_flex_enabled():
+                    header = background_flex.SUMMARY_BUDGET_HEADER
+                headers[header] = str(budget)
         if headers:
             payload['extra_headers'] = headers
 
@@ -204,6 +251,17 @@ def should_route_features_through_gateway() -> bool:
         raise RuntimeError(
             f'{LLM_GATEWAY_FEATURE_MODE_ENV_VAR}=gateway outside dev/local requires {LLM_GATEWAY_URL_ENV_VAR}'
         )
+    return True
+
+
+def should_route_company_paid_features_through_gateway() -> bool:
+    """Company-paid generation is gateway-only; the rollout flag is no longer a fallback.
+
+    Keep ``should_route_features_through_gateway`` for compatibility surfaces
+    that still have an explicit migration state. Core ``get_llm`` callers use
+    this invariant so an unset flag or gateway outage can never send paid
+    requests directly to a provider.
+    """
     return True
 
 
@@ -574,6 +632,27 @@ def _gateway_timeout(timeout_seconds: float) -> httpx.Timeout:
     )
 
 
+class ImageGatewayError(RuntimeError):
+    """A classified image dependency failure with a payload-free public response."""
+
+    def __init__(self, status_code: int, code: str, *, retryable: bool, retry_after: str | None = None):
+        super().__init__(code)
+        self.status_code = status_code
+        self.detail = {'code': code, 'retryable': retryable}
+        self.headers = {'Retry-After': retry_after} if retry_after is not None else None
+
+
+def _image_gateway_has_invalid_config(response: httpx.Response) -> bool:
+    try:
+        body = response.json()
+    except ValueError:
+        return False
+    if not isinstance(body, dict) or not isinstance(error := body.get('error'), dict):
+        return False
+    # The deployed gateway predates the machine-readable code.
+    return error.get('code') == 'invalid_config' or error.get('message') == 'provider request failed: invalid_config'
+
+
 def generate_image_via_gateway(
     *,
     model: str,
@@ -585,20 +664,31 @@ def generate_image_via_gateway(
 ) -> Mapping[str, object]:
     """Call the gateway-owned image generation surface."""
 
-    with httpx.Client(timeout=timeout_seconds) as client:
-        response = client.post(
-            f'{get_llm_gateway_base_url()}/v1/images/generations',
-            headers=_gateway_headers(feature='app_generator'),
-            json={
-                'model': model,
-                'prompt': prompt,
-                'size': size,
-                'quality': quality,
-                'n': n,
-            },
-        )
-        response.raise_for_status()
-        body = response.json()
+    try:
+        with httpx.Client(timeout=timeout_seconds) as client:
+            response = client.post(
+                f'{get_llm_gateway_base_url()}/v1/images/generations',
+                headers=_gateway_headers(feature='app_generator'),
+                json={
+                    'model': model,
+                    'prompt': prompt,
+                    'size': size,
+                    'quality': quality,
+                    'n': n,
+                },
+            )
+            if response.status_code == 429:
+                raise ImageGatewayError(
+                    429, 'icon_generation_rate_limited', retryable=True, retry_after=response.headers.get('Retry-After')
+                )
+            if response.status_code == 503 and _image_gateway_has_invalid_config(response):
+                raise ImageGatewayError(424, 'icon_generation_invalid_config', retryable=False)
+            if response.status_code in {408, 502, 503, 504}:
+                raise ImageGatewayError(503, 'icon_generation_unavailable', retryable=True)
+            response.raise_for_status()
+            body = response.json()
+    except (httpx.NetworkError, httpx.TimeoutException, httpx.RemoteProtocolError) as exc:
+        raise ImageGatewayError(503, 'icon_generation_unavailable', retryable=True) from exc
     if not isinstance(body, Mapping):
         raise ValueError('gateway image response must be an object')
     return cast('Mapping[str, object]', body)
@@ -611,6 +701,13 @@ FILE_CHAT_DOCUMENTS_AUTO_LANE_ID = feature_auto_lane_id(FILE_CHAT_DOCUMENTS_FEAT
 OPENAI_EMBEDDINGS_AUTO_LANE_ID = 'omi:auto:openai-embeddings'
 GEMINI_EMBEDDINGS_AUTO_LANE_ID = 'omi:auto:gemini-embeddings'
 EMBEDDINGS_TIMEOUT_SECONDS = 30.0
+# text-embedding-3-large rejects a single input over 8192 tokens and a request
+# over 300_000 tokens with HTTP 400. The gateway forwards that 400. LangChain's
+# direct embeddings client already splits under these limits; this hop must too.
+# 8191 matches LangChain's embedding_ctx_length (one under the hard maximum).
+_OPENAI_EMBEDDING_MAX_INPUT_TOKENS = 8191
+_OPENAI_EMBEDDING_MAX_BATCH_TOKENS = 300_000
+_OPENAI_EMBEDDING_MAX_BATCH_ITEMS = 2048
 _FILE_CHAT_GATEWAY_TIMEOUT_SECONDS = 120.0
 
 _file_chat_gateway_async_client: AsyncOpenAI | None = None
@@ -677,6 +774,71 @@ def file_chat_feature_header(lane_id: str, *, uid: str | None = None) -> dict[st
     return headers
 
 
+@lru_cache(maxsize=1)
+def _openai_embedding_encoding() -> Any:
+    # text-embedding-3-large uses cl100k. encoding_for_model is the hermetic
+    # test seam (tests/conftest.py stubs tiktoken); get_encoding is not.
+    return tiktoken.encoding_for_model('text-embedding-3-large')
+
+
+def _fit_openai_embedding_text(text: str) -> tuple[str, int]:
+    """Return a provider-accepted string and its token count.
+
+    Empty strings and NUL bytes are rejected by the embeddings gateway / OpenAI
+    with HTTP 400, which aborts the whole batch. A single space keeps positional
+    alignment with the caller's inputs. Over-long text is prefix-truncated to
+    the model context instead of failing the request.
+    """
+    cleaned = text.replace('\x00', '')
+    if not cleaned:
+        return ' ', 1
+    encoding = _openai_embedding_encoding()
+    token_count = len(encoding.encode_ordinary(cleaned))
+    if token_count <= _OPENAI_EMBEDDING_MAX_INPUT_TOKENS:
+        return cleaned, token_count
+    lo, hi = 1, len(cleaned)
+    while lo < hi:
+        mid = (lo + hi + 1) // 2
+        if len(encoding.encode_ordinary(cleaned[:mid])) <= _OPENAI_EMBEDDING_MAX_INPUT_TOKENS:
+            lo = mid
+        else:
+            hi = mid - 1
+    truncated = cleaned[:lo]
+    if not truncated:
+        return ' ', 1
+    return truncated, len(encoding.encode_ordinary(truncated))
+
+
+def _openai_embedding_batches(texts: list[str]) -> list[list[str]]:
+    """Split embedding inputs into requests the gateway and OpenAI will accept."""
+    batches: list[list[str]] = []
+    current: list[str] = []
+    current_tokens = 0
+    changed = 0
+    for text in texts:
+        fitted, token_count = _fit_openai_embedding_text(text)
+        if fitted != text:
+            changed += 1
+        if current and (
+            len(current) >= _OPENAI_EMBEDDING_MAX_BATCH_ITEMS
+            or current_tokens + token_count > _OPENAI_EMBEDDING_MAX_BATCH_TOKENS
+        ):
+            batches.append(current)
+            current = []
+            current_tokens = 0
+        current.append(fitted)
+        current_tokens += token_count
+    if current:
+        batches.append(current)
+    if changed:
+        logger.warning(
+            'normalized openai embedding inputs before gateway post changed=%d batches=%d',
+            changed,
+            len(batches),
+        )
+    return batches
+
+
 def _embedding_vectors(body: object) -> list[list[float]]:
     if not isinstance(body, Mapping):
         raise ValueError('gateway embeddings response must be an object')
@@ -692,25 +854,152 @@ def _embedding_vectors(body: object) -> list[list[float]]:
     return vectors
 
 
+def _post_openai_embedding_batch(response: httpx.Response) -> list[list[float]]:
+    response.raise_for_status()
+    body: object = response.json()
+    return _embedding_vectors(body)
+
+
+_EMBEDDING_RETRY_STATUSES = frozenset({502, 503, 504})
+_EMBEDDING_MAX_RETRIES = 2
+_OPENAI_EMBEDDING_CONNECT_MAX_RETRIES = 2
+# At minimum jitter, the last dial is 1.125s after an immediate refusal.
+_OPENAI_EMBEDDING_CONNECT_BACKOFF_SECONDS = 0.75
+_OPENAI_EMBEDDING_CONNECT_ERRORS = (httpx.ConnectTimeout, httpx.ConnectError)
+
+
+def _embedding_retry_delay(error: httpx.HTTPStatusError, retries: int, deadline: float) -> float | None:
+    if error.response.status_code not in _EMBEDDING_RETRY_STATUSES or retries >= _EMBEDDING_MAX_RETRIES:
+        return None
+    delay = random.uniform(0.05, 0.1) * (2**retries)
+    return delay if delay < deadline - time.monotonic() else None
+
+
+def _embedding_connect_retry_delay(retries: int, deadline: float) -> float | None:
+    if retries >= _OPENAI_EMBEDDING_CONNECT_MAX_RETRIES:
+        return None
+    delay = random.uniform(0.5, 1.0) * _OPENAI_EMBEDDING_CONNECT_BACKOFF_SECONDS * 2**retries
+    return delay if delay < deadline - time.monotonic() else None
+
+
+def _embedding_attempt_timeout(deadline: float, connect_error: httpx.TransportError | None = None) -> httpx.Timeout:
+    remaining = deadline - time.monotonic()
+    if remaining <= 0:
+        if connect_error is not None:
+            raise connect_error from None
+        raise httpx.ReadTimeout('Gateway embeddings deadline exhausted')
+    timeout = _gateway_timeout(remaining)
+    return httpx.Timeout(
+        connect=min(timeout.connect or remaining, remaining),
+        read=timeout.read,
+        write=timeout.write,
+        pool=min(timeout.pool or remaining, remaining),
+    )
+
+
 def invoke_openai_embeddings_gateway(
     texts: list[str],
     *,
     timeout_seconds: float = EMBEDDINGS_TIMEOUT_SECONDS,
     byok_api_key: str | None = None,
+    retry_connect: bool = True,
 ) -> list[list[float]]:
     """Sync OpenAI text-embedding-3-large hop through the gateway embeddings lane."""
+    deadline = time.monotonic() + timeout_seconds
+    batches = _openai_embedding_batches(texts)
+    if not batches:
+        return []
+    try:
+        asyncio.get_running_loop()
+    except RuntimeError:
+        pass
+    else:
+        raise RuntimeError('Use ainvoke_openai_embeddings_gateway from an async context')
+
     headers = _gateway_headers(feature='openai_embeddings')
     if byok_api_key:
         headers[byok_gateway_header_name('openai')] = byok_api_key
-    with httpx.Client(timeout=_gateway_timeout(timeout_seconds)) as client:
-        response = client.post(
-            f'{get_llm_gateway_base_url()}/v1/embeddings',
-            headers=headers,
-            json={'model': OPENAI_EMBEDDINGS_AUTO_LANE_ID, 'input': texts},
-        )
-        response.raise_for_status()
-        body: object = response.json()
-    return _embedding_vectors(body)
+
+    async def request() -> list[list[float]]:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise httpx.ReadTimeout('Gateway embeddings deadline exhausted')
+        async with asyncio.timeout(remaining) as budget:
+            async with httpx.AsyncClient(transport=httpx.AsyncHTTPTransport(retries=0)) as client:
+                vectors = await _apost_openai_embedding_batches(
+                    client, batches, headers, deadline, budget, retry_connect=retry_connect
+                )
+        if time.monotonic() >= deadline:
+            raise httpx.ReadTimeout('Gateway embeddings deadline exhausted')
+        return vectors
+
+    try:
+        return asyncio.run(request())
+    except TimeoutError as error:
+        raise httpx.ReadTimeout('Gateway embeddings deadline exhausted') from error
+
+
+async def _apost_openai_embedding_batches(
+    client: httpx.AsyncClient,
+    batches: list[list[str]],
+    headers: dict[str, str],
+    deadline: float,
+    budget: asyncio.Timeout,
+    *,
+    retry_connect: bool,
+) -> list[list[float]]:
+    url = f'{get_llm_gateway_base_url()}/v1/embeddings'
+    vectors: list[list[float]] = []
+    status_retries = 0
+    connect_retries = 0
+    task = asyncio.current_task()
+    pending_cancellations = task.cancelling() if task is not None else 0
+    for batch in batches:
+        first_connect_error = None
+        try:
+            while True:
+                timeout = _embedding_attempt_timeout(deadline, first_connect_error)
+                try:
+                    response = await client.post(
+                        url,
+                        headers=headers,
+                        json={'model': OPENAI_EMBEDDINGS_AUTO_LANE_ID, 'input': batch},
+                        timeout=timeout,
+                    )
+                except _OPENAI_EMBEDDING_CONNECT_ERRORS as error:
+                    if not retry_connect:
+                        raise
+                    if first_connect_error is None:
+                        first_connect_error = error
+                    delay = _embedding_connect_retry_delay(connect_retries, deadline)
+                    if delay is None:
+                        raise first_connect_error from None
+                    connect_retries += 1
+                    logger.info('retrying openai embeddings gateway connection attempt=%d', connect_retries + 1)
+                    await asyncio.sleep(delay)
+                    continue
+
+                first_connect_error = None
+                try:
+                    vectors.extend(_post_openai_embedding_batch(response))
+                except httpx.HTTPStatusError as error:
+                    delay = _embedding_retry_delay(error, status_retries, deadline)
+                    if delay is None:
+                        raise
+                    await asyncio.sleep(delay)
+                    status_retries += 1
+                else:
+                    break
+        except asyncio.CancelledError:
+            if (
+                first_connect_error is not None
+                and budget.expired()
+                and task is not None
+                and task.cancelling() == pending_cancellations + 1
+            ):
+                raise first_connect_error from None
+            raise
+    return vectors
 
 
 async def ainvoke_openai_embeddings_gateway(
@@ -718,24 +1007,28 @@ async def ainvoke_openai_embeddings_gateway(
     *,
     timeout_seconds: float = EMBEDDINGS_TIMEOUT_SECONDS,
     byok_api_key: str | None = None,
+    isolated: bool = False,
+    retry_connect: bool = True,
 ) -> list[list[float]]:
     """Async counterpart of :func:`invoke_openai_embeddings_gateway`."""
-    from utils.http_client import get_llm_gateway_client, get_llm_gateway_semaphore
-
+    deadline = time.monotonic() + timeout_seconds
+    batches = _openai_embedding_batches(texts)
+    if not batches:
+        return []
     headers = _gateway_headers(feature='openai_embeddings')
     if byok_api_key:
         headers[byok_gateway_header_name('openai')] = byok_api_key
-    async with get_llm_gateway_semaphore():
-        client = get_llm_gateway_client()
-        response = await client.post(
-            f'{get_llm_gateway_base_url()}/v1/embeddings',
-            headers=headers,
-            json={'model': OPENAI_EMBEDDINGS_AUTO_LANE_ID, 'input': texts},
-            timeout=_gateway_timeout(timeout_seconds),
-        )
-        response.raise_for_status()
-        body: object = response.json()
-    return _embedding_vectors(body)
+    async with asyncio.timeout(deadline - time.monotonic()) as budget:
+        if isolated:
+            # Optional summary calls own their event loop and HTTP client.
+            async with httpx.AsyncClient(transport=httpx.AsyncHTTPTransport(retries=0)) as client:
+                return await _apost_openai_embedding_batches(
+                    client, batches, headers, deadline, budget, retry_connect=False
+                )
+        async with get_llm_gateway_semaphore():
+            return await _apost_openai_embedding_batches(
+                get_llm_gateway_client(), batches, headers, deadline, budget, retry_connect=retry_connect
+            )
 
 
 def invoke_gemini_embedding_gateway(
@@ -776,6 +1069,7 @@ def _gateway_usage_headers(*, feature: str | None, platform: str | None = None) 
     normalized_platform = platform.strip().lower() if isinstance(platform, str) else None
     if normalized_platform in LLM_GATEWAY_APP_PLATFORMS:
         headers[LLM_GATEWAY_APP_PLATFORM_HEADER] = normalized_platform
+    headers.update(gateway_pilot_headers())
     return headers
 
 
@@ -784,3 +1078,47 @@ def _gateway_feature_for_current_request(default: str | None) -> str | None:
     if context is not None and context.feature:
         return context.feature
     return default
+
+
+async def run_proactivity_gateway(
+    *, uid: str, item_id: str, producer: str, call_id: str, step: str, request: dict[str, Any]
+) -> dict[str, Any]:
+    """One authenticated v2 call. No retries or direct-provider fallback."""
+    headers = llm_gateway_headers(feature=f'proactivity_v2_{producer}')
+    headers.update(
+        {
+            'X-Omi-User-Uid': uid,
+            'X-Omi-Request-Id': call_id,
+            'X-Omi-Proactivity-Item': item_id,
+            LLM_GATEWAY_USAGE_FEATURE_HEADER: f'proactivity_v2_{producer}',
+            'X-Omi-Proactivity-Producer': producer,
+            'X-Omi-Proactivity-Call': call_id,
+            'X-Omi-Proactivity-Step': step,
+        }
+    )
+    payload = dict(request)
+    payload['model'] = (
+        'omi:auto:jev-decisions' if step in {'prefilter', 'dedupe', 'usefulness'} else 'omi:auto:proactive-notification'
+    )
+    path = '/v1/systemone' if step in {'prefilter', 'dedupe', 'usefulness'} else '/v1/chat/completions'
+    async with get_llm_gateway_semaphore():
+        response = await get_llm_gateway_client().post(
+            get_llm_gateway_base_url() + path,
+            headers=headers,
+            json=payload,
+            timeout=60,
+        )
+    if response.is_error:
+        try:
+            error = response.json().get('error', {})
+        except (ValueError, AttributeError):
+            error = {}
+        if error.get('param') == 'proactivity_admission':
+            from config.proactivity_v2 import ProactivityDenied
+
+            raise ProactivityDenied('gateway_admission_denied')
+    response.raise_for_status()
+    result = response.json()
+    if not isinstance(result, dict):
+        raise ValueError('invalid proactivity gateway response')
+    return result

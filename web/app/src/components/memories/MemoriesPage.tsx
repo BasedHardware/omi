@@ -6,6 +6,7 @@ import {
   useMemo,
   useTransition,
   useEffect,
+  useRef,
   useDeferredValue,
   lazy,
   Suspense,
@@ -25,6 +26,7 @@ import {
   Square,
   Sparkles,
 } from 'lucide-react';
+import { LoadError } from '@/components/ui/LoadError';
 import { cn } from '@/lib/utils';
 import { summarizeMemoryActivity } from '@/lib/memoryActivity';
 import { matchesCategories } from '@/lib/memoryCategory';
@@ -38,7 +40,9 @@ import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
 import { PageToolbar } from '@/components/layout/PageToolbar';
 import { BulkActionBar } from '@/components/tasks/BulkActionBar';
 import { copyMemoriesToClipboard, downloadMemories } from '@/lib/memoryExport';
+import { withoutOwnerOnly } from '@/lib/ownerOnlyMemories';
 import { useChat as useChatContext } from '@/components/chat/ChatContext';
+import { readHighlightParam } from '@/lib/itemList';
 
 // Lazy load heavy components for better performance
 const KnowledgeGraph = lazy(() =>
@@ -78,9 +82,6 @@ export function MemoriesPage() {
     error,
     hasMore,
     truncated,
-    beliefEnabled,
-    memoryView,
-    setMemoryView,
     loadMore,
     refresh,
     addMemory,
@@ -90,10 +91,11 @@ export function MemoriesPage() {
     toggleVisibility,
     acceptMemory,
     rejectMemory,
-    setMemoryUse,
     setCategories,
     activeCategories,
   } = useMemories();
+  // No page has arrived yet, so there is no telling how many memories there are.
+  const unknown = error !== null && !loading && hasMore && memories.length === 0;
 
   // Chat context for passing selected memory info
   const { setContext } = useChatContext();
@@ -113,7 +115,8 @@ export function MemoriesPage() {
     const targetId = highlightedMemoryId || singleSelectedId;
     if (targetId) {
       const memory = memoriesById.get(targetId);
-      if (memory) {
+      // An owner-only memory is for the list alone; chat never receives it.
+      if (memory && !memory.owner_only) {
         setContext({
           type: 'memory',
           id: memory.id,
@@ -259,6 +262,33 @@ export function MemoriesPage() {
     }, 100);
   }, []);
 
+  // `/memories?highlight=<id>` (from an item-list link): scroll to and highlight that memory once
+  // it is in the loaded list. MemoryList virtualizes rows, so a DOM lookup misses anything
+  // outside the first viewport; setting highlightedMemoryId lets the list scroll itself.
+  const [pendingHighlight, setPendingHighlight] = useState<string | null>(() =>
+    readHighlightParam(),
+  );
+  const highlightTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(() => {
+    return () => {
+      if (highlightTimer.current != null) clearTimeout(highlightTimer.current);
+    };
+  }, []);
+  useEffect(() => {
+    if (!pendingHighlight || loading || !memoriesById.has(pendingHighlight)) return;
+    const id = pendingHighlight;
+    setPendingHighlight(null);
+    setSelectedTag(null);
+    setSearchQuery('');
+    setViewMode('list');
+    setHighlightedMemoryId(id);
+    if (highlightTimer.current != null) clearTimeout(highlightTimer.current);
+    highlightTimer.current = setTimeout(() => {
+      highlightTimer.current = null;
+      setHighlightedMemoryId((current) => (current === id ? null : current));
+    }, 2000);
+  }, [pendingHighlight, loading, memoriesById]);
+
   // Handle selection toggle for a single memory
   const handleToggleSelect = useCallback((memoryId: string) => {
     setSelectedIds((prev) =>
@@ -324,6 +354,11 @@ export function MemoriesPage() {
       setIsDeleting(false);
     }
   }, [selectedIds, removeMemories]);
+
+  const canShareSelection = useMemo(
+    () => withoutOwnerOnly(memories).some((m) => selectedIds.includes(m.id)),
+    [memories, selectedIds],
+  );
 
   // Handle copy to clipboard
   const handleCopy = useCallback(async () => {
@@ -493,34 +528,6 @@ export function MemoriesPage() {
                     activeCategories={activeCategories}
                     onCategoriesChange={setCategories}
                   />
-
-                  {beliefEnabled === true && (
-                    <div
-                      className="flex items-center gap-1 rounded-lg bg-bg-tertiary p-1"
-                      aria-label="Memory view"
-                    >
-                      {(
-                        [
-                          ['useful_now', 'Useful now'],
-                          ['history', 'History'],
-                          ['all', 'All'],
-                        ] as const
-                      ).map(([value, label]) => (
-                        <button
-                          key={value}
-                          onClick={() => setMemoryView(value)}
-                          className={cn(
-                            'rounded-md px-2.5 py-1 text-sm font-medium transition-all duration-150',
-                            memoryView === value
-                              ? 'bg-white text-black'
-                              : 'text-text-tertiary hover:text-text-primary',
-                          )}
-                        >
-                          {label}
-                        </button>
-                      ))}
-                    </div>
-                  )}
                 </>
               )}
             </div>
@@ -550,6 +557,7 @@ export function MemoriesPage() {
                     onClear={clearSelection}
                     onCopy={handleCopy}
                     onExport={handleExport}
+                    shareDisabled={!canShareSelection}
                     onSelectAll={handleSelectAll}
                     onDone={toggleSelectMode}
                     allSelected={
@@ -563,7 +571,7 @@ export function MemoriesPage() {
                 )}
 
                 {/* Error state */}
-                {error && (
+                {error && !unknown && (
                   <div className="rounded-lg border border-error/30 bg-error/10 p-3 text-sm text-error">
                     {error}
                   </div>
@@ -605,7 +613,14 @@ export function MemoriesPage() {
                 {/* Memory list */}
                 <div data-testid="memory-list-transition" className="grid min-h-0 flex-1">
                   <AnimatePresence mode="sync" initial={false}>
-                    {(loading && memories.length === 0) || isPending ? (
+                    {unknown ? (
+                      <LoadError
+                        key="memory-list-error"
+                        what="your memories"
+                        onRetry={() => void refresh()}
+                        className="self-start"
+                      />
+                    ) : (loading && memories.length === 0) || isPending ? (
                       <motion.div
                         key="memory-list-skeleton"
                         data-testid="memory-list-skeleton-state"
@@ -643,7 +658,6 @@ export function MemoriesPage() {
                           onToggleVisibility={toggleVisibility}
                           onAccept={acceptMemory}
                           onReject={rejectMemory}
-                          onSetUse={beliefEnabled === true ? setMemoryUse : undefined}
                           highlightedMemoryId={highlightedMemoryId}
                           // Only pass selection props when in select mode
                           selectedIds={isSelectMode ? selectedIds : undefined}
@@ -699,7 +713,7 @@ export function MemoriesPage() {
                   <div className="h-32 animate-pulse rounded-xl border border-bg-tertiary bg-bg-secondary" />
                   <div className="h-44 animate-pulse rounded-xl border border-bg-tertiary bg-bg-secondary" />
                 </div>
-              ) : (
+              ) : unknown ? null : (
                 <>
                   {/* Stats Card */}
                   <div className="rounded-xl border border-bg-tertiary bg-bg-secondary p-4">

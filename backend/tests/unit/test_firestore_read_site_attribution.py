@@ -72,6 +72,7 @@ def test_record_document_read_swallows_internal_error(monkeypatch):
 class _Snapshot:
     def __init__(self, data: Optional[Dict[str, Any]]):
         self._data = data
+        self.exists = data is not None
         self.update_time = None
 
     def to_dict(self):
@@ -224,14 +225,16 @@ class _FakeBatchDB:
             def document(_self, _uid):
                 class _UserRefBatch:
                     def collection(_self2, coll_name):
-                        assert coll_name == 'conversations'
+                        assert coll_name in ('conversations', 'deleted_conversations')
                         return _BatchConversationsCollection()
 
                 return _UserRefBatch()
 
         return _Users()
 
-    def get_all(self, refs):
+    def get_all(self, refs, *, field_paths=None, **kwargs):
+        if field_paths == ['id']:
+            return [_BatchDoc(ref.id, None) for ref in refs]
         return [_BatchDoc(ref.id, self._docs.get(ref.id)) for ref in refs]
 
 
@@ -318,7 +321,12 @@ class _DeletionClient:
 
 
 def test_user_deletion_wipe_status_hit_records_hit_and_keeps_behaviour(monkeypatch):
-    recorded = _spy_record_document_read(monkeypatch, deletion_marker)
+    # The marker helper imports the metric recorder lazily to keep module
+    # initialization light, so patch the defining module rather than an
+    # attribute that the marker module does not export.
+    from database import firestore_read_metrics as metrics
+
+    recorded = _spy_record_document_read(monkeypatch, metrics)
     client = _DeletionClient(_DeletionSnapshot(exists=True, data={'wipe_status': 'running'}))
 
     status = users_db.get_user_deletion_wipe_status('uid-1', firestore_client=client)
@@ -328,7 +336,9 @@ def test_user_deletion_wipe_status_hit_records_hit_and_keeps_behaviour(monkeypat
 
 
 def test_user_deletion_wipe_status_miss_records_miss_and_keeps_behaviour(monkeypatch):
-    recorded = _spy_record_document_read(monkeypatch, deletion_marker)
+    from database import firestore_read_metrics as metrics
+
+    recorded = _spy_record_document_read(monkeypatch, metrics)
     client = _DeletionClient(_DeletionSnapshot(exists=False))
 
     status = users_db.get_user_deletion_wipe_status('uid-1', firestore_client=client)

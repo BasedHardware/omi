@@ -4,7 +4,10 @@ from datetime import datetime, timezone
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
+import pytest
+
 from models.memories import Evidence
+from tests.support.direct_account_writes import direct_account_writes  # noqa: F401
 from utils.client_device import (
     build_client_device_id,
     resolve_client_device,
@@ -41,6 +44,7 @@ def test_resolve_client_device_from_websocket_auth_message_uses_web_platform():
     assert context.platform == "web"
 
 
+@pytest.mark.usefixtures("direct_account_writes")
 @patch("database.redis_db.try_acquire_client_device_write_lock", return_value=True)
 def test_record_client_device_upserts_and_throttles(mock_lock):
     import importlib
@@ -173,3 +177,18 @@ def test_web_listen_forwards_first_message_device_provenance():
 
     assert "resolve_client_device_from_websocket_auth_message(first_message)" in source
     assert "client_device_context=client_device_context" in source
+
+
+def test_resolve_client_device_from_websocket_auth_message_error_paths():
+    # Missing text
+    assert resolve_client_device_from_websocket_auth_message({}).client_device_id is None
+    # Text is not a string
+    assert resolve_client_device_from_websocket_auth_message({"text": 123}).client_device_id is None
+    # Text is not valid JSON
+    assert resolve_client_device_from_websocket_auth_message({"text": "not json"}).client_device_id is None
+    # Text is valid JSON but not a dictionary
+    assert resolve_client_device_from_websocket_auth_message({"text": "[1, 2, 3]"}).client_device_id is None
+    # JSON has wrong type for device_id_hash
+    assert (
+        resolve_client_device_from_websocket_auth_message({"text": '{"device_id_hash": 123}'}).client_device_id is None
+    )

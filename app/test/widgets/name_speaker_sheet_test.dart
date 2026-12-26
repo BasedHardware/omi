@@ -14,8 +14,8 @@ import 'package:omi/l10n/app_localizations.dart';
 import 'package:omi/pages/conversation_detail/widgets/name_speaker_sheet.dart';
 import 'package:omi/pages/conversation_detail/conversation_detail_provider.dart';
 import 'package:omi/providers/people_provider.dart';
+import 'package:omi/services/experiments/speaker_whole_voice_default.dart';
 import 'package:omi/ui/ui.dart';
-import 'package:omi/widgets/person_chip.dart';
 
 Person _person(String id, String name) =>
     Person(id: id, name: name, createdAt: DateTime(2026), updatedAt: DateTime(2026));
@@ -36,6 +36,7 @@ Future<void> _pumpSheet(
   required List<Person> people,
   List<TranscriptSegment> segments = const [],
   SpeakerLabelSuggestionEvent? suggestion,
+  Future<bool> Function()? onNotAPerson,
   Future<bool> Function(
     int speakerId,
     String personId,
@@ -57,6 +58,7 @@ Future<void> _pumpSheet(
             segmentId: 'seg0',
             segments: [_seg('seg0'), ...segments],
             suggestion: suggestion,
+            onNotAPerson: onNotAPerson,
             onSpeakerAssigned: onSpeakerAssigned ?? (_, __, ___, ____, _____) async => false,
           ),
         ),
@@ -67,13 +69,240 @@ Future<void> _pumpSheet(
 }
 
 List<String> _chipNames(WidgetTester tester) =>
-    tester.widgetList<PersonChip>(find.byType(PersonChip)).map((c) => c.personName).toList();
+    tester.widgetList<OmiFilterChip>(find.byType(OmiFilterChip)).map((c) => c.label).toList();
 
 void main() {
   setUp(() async {
     SharedPreferences.setMockInitialValues({});
     await SharedPreferencesUtil.init();
+    SpeakerWholeVoiceDefault.readFlag = (_) => false;
   });
+  tearDown(() => SpeakerWholeVoiceDefault.readFlag = null);
+
+  group('whole-voice default', () {
+    TranscriptSegment line(String id, {String? personId, bool isUser = false}) =>
+        _seg(id, personId: personId)..isUser = isUser;
+
+    test('an unnamed line whose voice is all unnamed starts on the whole voice', () {
+      expect(wholeVoiceByDefault([line('tap'), line('a'), line('b')], 'tap'), isTrue);
+    });
+
+    test('a sibling named to someone keeps the default on this line', () {
+      expect(wholeVoiceByDefault([line('tap'), line('a', personId: 'alice')], 'tap'), isFalse);
+    });
+
+    test('a sibling marked as the wearer keeps the default on this line', () {
+      expect(wholeVoiceByDefault([line('tap'), line('a', isUser: true)], 'tap'), isFalse);
+    });
+
+    test('correcting a named or wearer line starts on this line', () {
+      expect(wholeVoiceByDefault([line('tap', personId: 'alice'), line('a')], 'tap'), isFalse);
+      expect(wholeVoiceByDefault([line('tap', isUser: true), line('a')], 'tap'), isFalse);
+    });
+
+    test('a named line on another voice does not count', () {
+      final other = line('a', personId: 'alice')
+        ..speaker = 'SPEAKER_01'
+        ..speakerId = 1;
+      expect(wholeVoiceByDefault([line('tap'), other], 'tap'), isTrue);
+    });
+
+    test('the kill switch restores this line alone', () {
+      SpeakerWholeVoiceDefault.readFlag = (key) => key == SpeakerWholeVoiceDefault.killSwitchFlag;
+      expect(wholeVoiceByDefault([line('tap'), line('a')], 'tap'), isFalse);
+    });
+
+    test('an unreadable flag keeps the guarded default', () {
+      SpeakerWholeVoiceDefault.readFlag = (_) => throw StateError('no flags');
+      expect(SpeakerWholeVoiceDefault.enabled, isTrue);
+    });
+
+    testWidgets('whole voice names unnamed lines and the tapped label, never someone else or the wearer',
+        (tester) async {
+      final calls = <({List<String> ids, bool whole})>[];
+      Future<void> pump(String tapped, List<TranscriptSegment> segments, {bool whole = true}) async {
+        await tester.pumpWidget(ChangeNotifierProvider(
+          create: (_) => PeopleProvider(),
+          child: MaterialApp(
+            localizationsDelegates: AppLocalizations.localizationsDelegates,
+            supportedLocales: AppLocalizations.supportedLocales,
+            home: Scaffold(
+              body: NameSpeakerBottomSheet(
+                key: UniqueKey(),
+                speakerId: 0,
+                segmentId: tapped,
+                segments: segments,
+                defaultApplyToSpeaker: whole,
+                wholeRecording: true,
+                onSpeakerAssigned: (_, __, ___, ids, whole) async {
+                  calls.add((ids: ids, whole: whole));
+                  return false;
+                },
+              ),
+            ),
+          ),
+        ));
+        await tester.pumpAndSettle();
+        await tester.ensureVisible(find.byType(OmiButton));
+        await tester.tap(find.byType(OmiButton));
+        await tester.pumpAndSettle();
+      }
+
+      final voice = [
+        line('unnamed'),
+        line('alice', personId: 'alice'),
+        line('alice-2', personId: 'alice'),
+        line('wearer', isUser: true),
+        line('unnamed-2'),
+      ];
+      // A stale or flipped "whole voice" on an unnamed line leaves every named line as it is.
+      await pump('unnamed', voice);
+      expect(calls.last.ids, ['unnamed', 'unnamed-2']);
+      expect(calls.last.whole, isTrue);
+      // Correcting a named line carries its own label's lines and the unnamed ones, never another name.
+      await pump('alice', voice);
+      expect(calls.last.ids, ['unnamed', 'alice', 'alice-2', 'unnamed-2']);
+    });
+
+    testWidgets('a name elsewhere in the recording turns the whole-voice default off once its lines load',
+        (tester) async {
+      final calls = <({List<String> ids, bool whole})>[];
+      final open = [line('tap'), line('here')];
+      await tester.pumpWidget(ChangeNotifierProvider(
+        create: (_) => PeopleProvider(),
+        child: MaterialApp(
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          supportedLocales: AppLocalizations.supportedLocales,
+          home: Scaffold(
+            body: NameSpeakerBottomSheet(
+              speakerId: 0,
+              segmentId: 'tap',
+              segments: open,
+              defaultApplyToSpeaker: wholeVoiceByDefault(open, 'tap'),
+              wholeRecording: true,
+              loadRecordingLines: () async => [...open, line('other-member', personId: 'alice')],
+              onSpeakerAssigned: (_, __, ___, ids, whole) async {
+                calls.add((ids: ids, whole: whole));
+                return false;
+              },
+            ),
+          ),
+        ),
+      ));
+      await tester.pumpAndSettle();
+      expect(tester.widget<CheckboxListTile>(find.byType(CheckboxListTile).first).value, isFalse);
+      await tester.ensureVisible(find.byType(OmiButton));
+      await tester.tap(find.byType(OmiButton));
+      await tester.pumpAndSettle();
+      expect(calls.single.ids, ['tap']);
+      expect(calls.single.whole, isFalse);
+    });
+
+    Future<OmiButton> pumpPending(WidgetTester tester, Completer<List<TranscriptSegment>> load,
+        {bool Function()? coverage}) async {
+      final open = [line('tap'), line('here')];
+      await tester.pumpWidget(ChangeNotifierProvider(
+        create: (_) => PeopleProvider(),
+        child: MaterialApp(
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          supportedLocales: AppLocalizations.supportedLocales,
+          home: Scaffold(
+            body: NameSpeakerBottomSheet(
+              key: UniqueKey(),
+              speakerId: 0,
+              segmentId: 'tap',
+              segments: open,
+              defaultApplyToSpeaker: wholeVoiceByDefault(open, 'tap'),
+              wholeRecording: true,
+              recordingCoverageComplete: coverage,
+              loadRecordingLines: () => load.future,
+              onSpeakerAssigned: (_, __, ___, ids, whole) async => false,
+            ),
+          ),
+        ),
+      ));
+      await tester.pump();
+      return tester.widget<OmiButton>(find.byType(OmiButton));
+    }
+
+    bool wholeVoiceChecked(WidgetTester tester) =>
+        tester.widget<CheckboxListTile>(find.byType(CheckboxListTile).first).value == true;
+
+    testWidgets('a whole-voice save waits for the recording lines', (tester) async {
+      final load = Completer<List<TranscriptSegment>>();
+      expect((await pumpPending(tester, load)).onPressed, isNull);
+      load.complete([line('tap'), line('here')]);
+      await tester.pumpAndSettle();
+      expect(wholeVoiceChecked(tester), isTrue);
+    });
+
+    testWidgets('a failed or incomplete recording load falls back to this line', (tester) async {
+      final failed = Completer<List<TranscriptSegment>>();
+      await pumpPending(tester, failed);
+      failed.completeError(StateError('offline'));
+      await tester.pumpAndSettle();
+      expect(wholeVoiceChecked(tester), isFalse);
+
+      final partial = Completer<List<TranscriptSegment>>();
+      await pumpPending(tester, partial, coverage: () => false);
+      partial.complete([line('tap'), line('here')]);
+      await tester.pumpAndSettle();
+      expect(wholeVoiceChecked(tester), isFalse);
+    });
+  });
+  testWidgets('Not a Person excludes without calling person assignment and retains retry on failure', (tester) async {
+    var exclusions = 0;
+    var assignments = 0;
+    await _pumpSheet(
+      tester,
+      people: [],
+      onNotAPerson: () async {
+        exclusions++;
+        return false;
+      },
+      onSpeakerAssigned: (_, __, ___, ____, _____) async {
+        assignments++;
+        return false;
+      },
+    );
+    final option = find.byKey(const Key('name_speaker_not_a_person'));
+    expect(option, findsOneWidget);
+    await tester.tap(option);
+    await tester.pumpAndSettle();
+    expect(exclusions, 1);
+    expect(assignments, 0);
+    expect(option, findsOneWidget);
+  });
+  testWidgets('Someone else excludes the rejected near match and requires an explicit choice', (tester) async {
+    final assignments = <String>[];
+    await _pumpSheet(
+      tester,
+      people: [_person('maya', 'Maya'), _person('sam', 'Sam')],
+      suggestion: SpeakerLabelSuggestionEvent(
+        speakerId: 0,
+        personId: '',
+        personName: 'Maya',
+        segmentId: 'seg0',
+        suggestedPersonId: 'maya',
+      ),
+      onSpeakerAssigned: (_, id, __, ___, ____) async {
+        assignments.add(id);
+        return false;
+      },
+    );
+    expect(_chipNames(tester), contains('Sam'));
+    expect(_chipNames(tester), isNot(contains('Maya')));
+    expect(find.byType(TextField), findsNothing);
+    await tester.tap(find.text('Save'));
+    await tester.pumpAndSettle();
+    expect(assignments, isEmpty);
+    await tester.tap(find.text('Sam'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Save'));
+    await tester.pumpAndSettle();
+    expect(assignments, ['sam']);
+  });
+
   testWidgets('sheet closes while a speaker save is pending and the transcript rolls back on failure', (tester) async {
     final response = Completer<bool>();
     final provider = ConversationDetailProvider(
@@ -149,7 +378,7 @@ void main() {
     expect(find.text('Speaker'), findsOneWidget);
     provider.dispose();
   });
-  testWidgets('name-only suggestion survives initialization; failed save stays open and bulk includes corrections', (
+  testWidgets('name-only suggestion survives initialization; failed save stays open and bulk keeps the wearer', (
     tester,
   ) async {
     final segments = [
@@ -215,12 +444,114 @@ void main() {
     await tester.ensureVisible(bulk);
     await tester.tap(bulk);
     await tester.pumpAndSettle();
-    expect(find.textContaining('Wrongly assigned speech'), findsOneWidget);
+    // A line marked as the wearer is never swept into another name; the user corrects it on its own.
+    expect(find.textContaining('Wrongly assigned speech'), findsNothing);
     await tester.ensureVisible(save);
     await tester.tap(save);
     await tester.pumpAndSettle();
-    expect(calls.last.ids, ['first', 'wrong']);
+    expect(calls.last.ids, ['first']);
     expect(calls.last.whole, isTrue);
+  });
+
+  testWidgets('unresolved speakers title reads "Name Speaker" instead of the dense tag number', (tester) async {
+    Future<void> open({required bool unresolvedSpeakers, String speaker = 'SPEAKER_00'}) async {
+      await tester.pumpWidget(
+        ChangeNotifierProvider(
+          create: (_) => PeopleProvider(),
+          child: MaterialApp(
+            localizationsDelegates: AppLocalizations.localizationsDelegates,
+            supportedLocales: AppLocalizations.supportedLocales,
+            home: Scaffold(
+              body: Builder(
+                builder: (context) => ElevatedButton(
+                  onPressed: () => showNameSpeakerSheet(
+                    context,
+                    speakerId: 0,
+                    segmentId: 'only',
+                    segments: [
+                      TranscriptSegment(
+                        id: 'only',
+                        text: 'Only synthetic speech',
+                        speaker: speaker,
+                        isUser: false,
+                        personId: null,
+                        start: 0,
+                        end: 2,
+                        translations: [],
+                      ),
+                      TranscriptSegment(
+                        id: 'beside',
+                        text: 'Placed with no voice',
+                        speaker: 'BATCH_UNASSIGNED_unit_9',
+                        isUser: false,
+                        personId: null,
+                        start: 5,
+                        end: 6,
+                        translations: [],
+                      ),
+                    ],
+                    unresolvedSpeakers: unresolvedSpeakers,
+                    onSpeakerAssigned: (_, __, ___, ____, _____) async => true,
+                  ),
+                  child: const Text('Open'),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.tap(find.text('Open'));
+      await tester.pumpAndSettle();
+    }
+
+    await open(unresolvedSpeakers: true);
+    expect(find.text('Name Speaker'), findsOneWidget);
+    expect(find.text('Tag Speaker 1'), findsNothing);
+    await tester.tap(find.byType(OmiCloseButton));
+    await tester.pumpAndSettle();
+
+    await open(unresolvedSpeakers: false);
+    expect(find.text('Tag Speaker 1'), findsOneWidget);
+    await tester.tap(find.byType(OmiCloseButton));
+    await tester.pumpAndSettle();
+
+    await open(unresolvedSpeakers: false, speaker: 'BATCH_UNASSIGNED_unit_0');
+    expect(find.text('Name Speaker'), findsOneWidget, reason: 'the line under it has no number either');
+    await tester.tap(find.byType(OmiCloseButton));
+    await tester.pumpAndSettle();
+  });
+
+  testWidgets('whole recording sheet selects only the exact scoped voice', (tester) async {
+    final selected = <List<String>>[];
+    final a = _seg('a')..speakerIdScope = 's1';
+    final b = _seg('b')..speakerIdScope = 's2';
+    final other = _seg('other')
+      ..speaker = 'SPEAKER_2'
+      ..speakerId = 2
+      ..speakerIdScope = 's1';
+    await tester.pumpWidget(ChangeNotifierProvider(
+        create: (_) => PeopleProvider(),
+        child: MaterialApp(
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          supportedLocales: AppLocalizations.supportedLocales,
+          home: Scaffold(
+            body: NameSpeakerBottomSheet(
+                speakerId: 0,
+                segmentId: 'a',
+                segments: [a, b, other],
+                defaultApplyToSpeaker: true,
+                wholeRecording: true,
+                onSpeakerAssigned: (_, __, ___, ids, whole) async {
+                  selected.add(ids);
+                  return true;
+                }),
+          ),
+        )));
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.byType(OmiButton));
+    await tester.tap(find.byType(OmiButton));
+    await tester.pumpAndSettle();
+    expect(selected.single, ['a']);
   });
 
   testWidgets('live default tags a single in-progress bubble as speaker-wide including later speech', (tester) async {
@@ -334,17 +665,17 @@ void main() {
     expect(find.byType(TextField), findsOneWidget);
     // "+ Add Person" and "You" are present before searching.
     expect(find.text('Add Person'), findsOneWidget);
-    expect(find.text('Owner (You)'), findsOneWidget);
+    expect(find.text('You'), findsOneWidget);
 
     await tester.enterText(find.byType(TextField), 'AL');
     await tester.pumpAndSettle();
-    expect(_chipNames(tester), ['Add Person', 'Owner (You)', 'Alex', 'Alice', 'Alicia']);
+    expect(_chipNames(tester), ['Add Person', 'You', 'Alex', 'Alice', 'Alicia']);
     expect(find.text('Bob'), findsNothing);
 
     // Diacritic-insensitive: "jose" matches "José".
     await tester.enterText(find.byType(TextField), 'jose');
     await tester.pumpAndSettle();
-    expect(_chipNames(tester), ['Add Person', 'Owner (You)', 'José']);
+    expect(_chipNames(tester), ['Add Person', 'You', 'José']);
 
     // Clearing the query restores the full grid.
     await tester.enterText(find.byType(TextField), '');
@@ -376,7 +707,7 @@ void main() {
     await tester.enterText(find.byType(TextField), 'Zed');
     await tester.pumpAndSettle();
     // Only "+ Add Person" and "You" remain, plus the inline add row.
-    expect(_chipNames(tester), ['Add Person', 'Owner (You)']);
+    expect(_chipNames(tester), ['Add Person', 'You']);
     final addRow = find.text('Add "Zed" as a new person');
     expect(addRow, findsOneWidget);
 
@@ -423,7 +754,7 @@ void main() {
     );
     // "You" first, then most-recently-used (Bob > Carol), then frequency
     // (Alice has 3 segments but no recency).
-    expect(_chipNames(tester), ['Add Person', 'Owner (You)', 'Bob', 'Carol', 'Alice']);
+    expect(_chipNames(tester), ['Add Person', 'You', 'Bob', 'Carol', 'Alice']);
   });
 
   testWidgets('grid is capped and a "Show all" chip expands it inline', (tester) async {
@@ -455,7 +786,7 @@ void main() {
     // Person 20..26 all match; no cap, no expander while searching.
     expect(_chipNames(tester), [
       'Add Person',
-      'Owner (You)',
+      'You',
       ...List.generate(7, (i) => 'Person ${(20 + i).toString().padLeft(2, '0')}'),
     ]);
     expect(find.text('Show all 26 people'), findsNothing);

@@ -10,11 +10,21 @@ import 'package:omi/ui/ui.dart';
 import 'package:omi/utils/l10n_extensions.dart';
 
 class ChatHeader extends StatelessWidget implements PreferredSizeWidget {
-  const ChatHeader({super.key, required this.provider, required this.onHistory});
+  const ChatHeader({super.key, required this.provider, this.docked = false, this.closable = true});
   final MessageProvider provider;
-  final VoidCallback? onHistory;
+
+  /// Beside a page: the header says what the pane is instead of drawing a handle to pull down.
+  final bool docked;
+
+  /// False for the chat resting beside Home, which nothing opened and nothing closes.
+  final bool closable;
+
+  /// The sync line refreshes a transcript that is already showing. With nothing cached the body's
+  /// own loading state says it, so the header does not repeat it.
+  bool get _showSyncLine => provider.isLoadingMessages && provider.hasCachedMessages;
+
   @override
-  Size get preferredSize => Size.fromHeight(kToolbarHeight + (provider.isLoadingMessages ? 32 : 0));
+  Size get preferredSize => Size.fromHeight(kToolbarHeight + (_showSyncLine ? 32 : 0));
 
   @override
   Widget build(BuildContext context) {
@@ -26,31 +36,27 @@ class ChatHeader extends StatelessWidget implements PreferredSizeWidget {
       backgroundColor: Colors.transparent,
       surfaceTintColor: Colors.transparent,
       automaticallyImplyLeading: false,
-      leading: const Center(child: OmiCloseButton.circled(key: Key('chat_close'))),
+      leading: closable ? const Center(child: OmiCloseButton.circled(key: Key('chat_close'))) : null,
       centerTitle: true,
-      title: _ChatDismissRegion(
-          child: app == null
-              ? Semantics(
-                  label: context.l10n.askOmi,
-                  header: true,
-                  child: Container(
-                      width: 36,
-                      height: 4,
-                      decoration: BoxDecoration(color: OmiColors.border, borderRadius: OmiRadius.pillAll)))
-              : Row(mainAxisSize: MainAxisSize.min, children: [
-                  ChatAppAvatar(app: app),
-                  const SizedBox(width: OmiSpacing.xs),
-                  Flexible(child: Text(app.getName(), overflow: TextOverflow.ellipsis, style: OmiType.callout)),
-                ])),
-      actions: [
-        OmiIconButton.filled(
-            key: const Key('chat_history'),
-            icon: const Icon(Icons.history),
-            label: context.l10n.pastChats,
-            onPressed: onHistory),
-        const SizedBox(width: OmiSpacing.xs),
-      ],
-      bottom: provider.isLoadingMessages
+      title: docked && app == null
+          ? Semantics(header: true, child: Text(context.l10n.askOmi, style: OmiType.headline))
+          : _ChatDismissRegion(
+              child: app == null
+                  ? Semantics(
+                      label: context.l10n.askOmi,
+                      header: true,
+                      child: Container(
+                          width: 36,
+                          height: 4,
+                          decoration: BoxDecoration(color: OmiColors.border, borderRadius: OmiRadius.pillAll)))
+                  : Row(mainAxisSize: MainAxisSize.min, children: [
+                      ChatAppAvatar(app: app),
+                      const SizedBox(width: OmiSpacing.xs),
+                      Flexible(child: Text(app.getName(), overflow: TextOverflow.ellipsis, style: OmiType.callout)),
+                    ])),
+      // Balance the close control so the dismissal handle stays centered without a history button.
+      actions: const [SizedBox(width: kToolbarHeight)],
+      bottom: _showSyncLine
           ? PreferredSize(
               preferredSize: const Size.fromHeight(32),
               child: SizedBox(

@@ -101,8 +101,6 @@ export const FEATURE_CLASS: Record<string, FeatureClass> = {
   memories: "sharedExtraction",
   x_memory_extraction_flex: "sharedExtraction",
   learnings: "sharedExtraction",
-  memory_conflict: "sharedExtraction",
-  memory_conflict_flex: "sharedExtraction",
   knowledge_graph: "sharedExtraction",
   memory_l1: "sharedExtraction",
   memory_l2: "sharedExtraction",
@@ -329,6 +327,12 @@ async function computeDay(date: string): Promise<GatewayLedgerDay | null> {
 export async function fetchGatewayLedgerDays(
   dates: string[]
 ): Promise<GatewayLedgerDay[] | null> {
+  // Back-stamped attempts expire after 30 days. Exclude incomplete UTC
+  // days before even reading the cache, including entries from older readers.
+  const oldest = new Date();
+  oldest.setUTCDate(oldest.getUTCDate() - 29);
+  const firstComplete = formatDate(oldest);
+  dates = dates.filter((date) => date >= firstComplete);
   if (dates.length === 0) return null;
   const cutoff = volatileCutoff();
 

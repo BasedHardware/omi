@@ -8,6 +8,31 @@ import 'package:omi/utils/logger.dart';
 class FieldyDeviceConnection extends CustomDeviceConnection {
   FieldyDeviceConnection(super.device, super.transport);
 
+  static const int opusFrameSize = 40;
+
+  /// Each BLE notification carries 40-byte Opus frames back to back (six per 240 bytes).
+  /// A shorter tail is kept only when it starts with the Opus TOC byte 0xb8.
+  /// Shared vectors: contracts/parity/ble_audio_framing.json.
+  static List<List<int>> splitOpusFrames(List<int> value) {
+    final frames = <List<int>>[];
+    var offset = 0;
+    while (offset + opusFrameSize <= value.length) {
+      final frame = value.sublist(offset, offset + opusFrameSize);
+      if (frame[0] != 0xb8) {
+        Logger.debug(
+            'Fieldy: Warning - Frame at offset $offset doesn\'t start with 0xb8: ${frame[0].toRadixString(16)}');
+      }
+      frames.add(frame);
+      offset += opusFrameSize;
+    }
+    if (offset < value.length) {
+      final remaining = value.sublist(offset);
+      Logger.debug('Fieldy: Note - Found ${remaining.length}-byte frame (not 40 bytes)');
+      if (remaining[0] == 0xb8) frames.add(remaining);
+    }
+    return frames;
+  }
+
   @override
   String get serviceUuid => fieldyServiceUuid;
 
@@ -73,33 +98,7 @@ class FieldyDeviceConnection extends CustomDeviceConnection {
       Logger.debug('Subscribed to audioBytes stream from Fieldy Device');
       final subscription = stream.listen((value) {
         if (value.isNotEmpty) {
-          // Each BLE notification contains 6 Opus frames of 40 bytes each (240 bytes total)
-          const frameSize = 40;
-          int offset = 0;
-
-          while (offset + frameSize <= value.length) {
-            final frame = value.sublist(offset, offset + frameSize);
-
-            // Verify frame starts with Opus TOC byte
-            if (frame[0] == 0xb8) {
-              onAudioBytesReceived(frame);
-            } else {
-              Logger.debug(
-                'Fieldy: Warning - Frame at offset $offset doesn\'t start with 0xb8: ${frame[0].toRadixString(16)}',
-              );
-              onAudioBytesReceived(frame);
-            }
-
-            offset += frameSize;
-          }
-
-          if (offset < value.length) {
-            final remaining = value.sublist(offset);
-            Logger.debug('Fieldy: Note - Found ${remaining.length}-byte frame (not 40 bytes)');
-            if (remaining.isNotEmpty && remaining[0] == 0xb8) {
-              onAudioBytesReceived(remaining);
-            }
-          }
+          splitOpusFrames(value).forEach(onAudioBytesReceived);
         }
       });
 

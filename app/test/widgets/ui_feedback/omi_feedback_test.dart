@@ -23,9 +23,11 @@ void main() {
     testWidgets('resolves true when Undo is tapped, after onUndo ran', (tester) async {
       var restored = false;
       bool? undone;
-      await tester.pumpWidget(feedbackHarness((context) async {
-        undone = await OmiFeedback.undo(context, 'Task deleted', onUndo: () => restored = true);
-      }));
+      await tester.pumpWidget(
+        feedbackHarness((context) async {
+          undone = await OmiFeedback.undo(context, 'Task deleted', onUndo: () => restored = true);
+        }),
+      );
       await tapTrigger(tester);
 
       expect(shownSnackBar(tester).duration, OmiFeedbackTiming.undo);
@@ -38,9 +40,11 @@ void main() {
 
     testWidgets('resolves false when it times out', (tester) async {
       bool? undone;
-      await tester.pumpWidget(feedbackHarness((context) async {
-        undone = await OmiFeedback.undo(context, 'Memory deleted', onUndo: () {});
-      }));
+      await tester.pumpWidget(
+        feedbackHarness((context) async {
+          undone = await OmiFeedback.undo(context, 'Memory deleted', onUndo: () {});
+        }),
+      );
       await tapTrigger(tester);
       expect(undone, isNull);
       await tester.pump(OmiFeedbackTiming.undo + const Duration(seconds: 1));
@@ -48,13 +52,37 @@ void main() {
       expect(undone, isFalse);
     });
 
+    testWidgets('commitUndo ends the offer without another frame, and leaves other toasts alone', (tester) async {
+      bool? undone;
+      late BuildContext captured;
+      await tester.pumpWidget(
+        feedbackHarness((context) async {
+          captured = context;
+          undone = await OmiFeedback.undo(context, 'Task deleted', onUndo: () {});
+        }),
+      );
+      await tapTrigger(tester);
+      OmiFeedback.commitUndo();
+      await tester.idle(); // An app going to the background draws no more frames.
+      expect(undone, isFalse);
+
+      await tester.pumpAndSettle();
+      OmiFeedback.error(captured, 'Failed');
+      await tester.pumpAndSettle();
+      OmiFeedback.commitUndo();
+      await tester.pumpAndSettle();
+      expect(find.text('Failed'), findsOneWidget);
+    });
+
     testWidgets('resolves false when the next toast replaces it', (tester) async {
       bool? undone;
       late BuildContext captured;
-      await tester.pumpWidget(feedbackHarness((context) async {
-        captured = context;
-        undone = await OmiFeedback.undo(context, 'Conversation deleted', onUndo: () {});
-      }));
+      await tester.pumpWidget(
+        feedbackHarness((context) async {
+          captured = context;
+          undone = await OmiFeedback.undo(context, 'Conversation deleted', onUndo: () {});
+        }),
+      );
       await tapTrigger(tester);
       OmiFeedback.confirm(captured, 'Saved');
       await tester.pumpAndSettle();
@@ -96,6 +124,7 @@ void main() {
     OmiFeedback.error(captured, 'Failed');
     await tester.pumpAndSettle();
     expect(shownSnackBar(tester).backgroundColor, isNull, reason: 'the theme surface, colour lives on the icon');
+    expect(shownSnackBar(tester).closeIconColor, isNull, reason: "the theme's colour, readable in light and dark");
     expect(shownSnackBar(tester).behavior, SnackBarBehavior.floating);
   });
 
@@ -116,6 +145,33 @@ void main() {
     expect((shownSnackBar(tester).margin as EdgeInsets).bottom, 12);
   });
 
+  testWidgets('a page clearance lifts its own toasts above its pinned bottom action', (tester) async {
+    late BuildContext captured;
+    await tester.pumpWidget(feedbackHarness((context) => captured = context));
+    await tapTrigger(tester);
+
+    late BuildContext inside;
+    Navigator.of(captured).push(
+      MaterialPageRoute<void>(
+        builder: (_) => Scaffold(
+          body: OmiFeedbackClearance(
+            bottom: 88,
+            child: Builder(builder: (context) => (inside = context, const SizedBox()).$2),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    OmiFeedback.confirm(inside, 'Label removed');
+    await tester.pumpAndSettle();
+    expect((shownSnackBar(tester).margin as EdgeInsets).bottom, 12 + 88);
+
+    // Outside the clearance (a pushed page without a pinned action) nothing changes.
+    OmiFeedback.confirm(captured, 'Elsewhere');
+    await tester.pumpAndSettle();
+    expect((shownSnackBar(tester).margin as EdgeInsets).bottom, 12);
+  });
+
   testWidgets('AppSnackbar routes through OmiFeedback on the global navigator', (tester) async {
     await tester.pumpWidget(feedbackHarness((_) {}, navigatorKey: globalNavigatorKey));
     AppSnackbar.showSnackbarError('Upload failed', duration: const Duration(milliseconds: 200));
@@ -132,16 +188,20 @@ void main() {
 
     setUp(() {
       written = [];
-      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
-          .setMockMethodCallHandler(SystemChannels.platform, (call) async {
-        if (call.method == 'Clipboard.setData') written.add((call.arguments as Map)['text'] as String?);
-        return null;
-      });
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger.setMockMethodCallHandler(
+        SystemChannels.platform,
+        (call) async {
+          if (call.method == 'Clipboard.setData') written.add((call.arguments as Map)['text'] as String?);
+          return null;
+        },
+      );
     });
 
     tearDown(() {
-      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
-          .setMockMethodCallHandler(SystemChannels.platform, null);
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger.setMockMethodCallHandler(
+        SystemChannels.platform,
+        null,
+      );
     });
 
     testWidgets('empty text: nothing copied, nothing shown', (tester) async {
@@ -155,9 +215,7 @@ void main() {
 
     testWidgets('copies and confirms with the subject', (tester) async {
       OmiClipboard.debugSystemConfirmsCopy = false;
-      await tester.pumpWidget(
-        feedbackHarness((context) => OmiClipboard.copy(context, 'hello', what: 'Transcript')),
-      );
+      await tester.pumpWidget(feedbackHarness((context) => OmiClipboard.copy(context, 'hello', what: 'Transcript')));
       await tapTrigger(tester);
       expect(written, ['hello']);
       expect(find.text('Transcript copied'), findsOneWidget);

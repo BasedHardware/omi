@@ -317,7 +317,10 @@ class _MediaViewerPageState extends State<MediaViewerPage> {
   }
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) =>
+      OmiEdgeToEdge(background: const ColoredBox(color: Colors.black), child: _page(context));
+
+  Widget _page(BuildContext context) {
     final currentItem = widget.items[_currentIndex];
     final captionStrip = _buildCaptionStrip(currentItem);
 

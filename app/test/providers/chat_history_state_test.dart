@@ -3,7 +3,9 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/backend/http/api/chat_sessions.dart';
+import 'package:omi/backend/http/api/messages.dart';
 import 'package:omi/backend/http/api_result.dart';
+import 'package:omi/backend/schema/app.dart';
 import 'package:omi/backend/schema/chat_session.dart';
 import 'package:omi/backend/schema/message.dart';
 import 'package:omi/providers/message_provider.dart';
@@ -41,11 +43,77 @@ class FakeSessions extends ChatSessionsApi {
   Future<ApiResult<String>> title(String id, List<ServerMessage> messages) async => const ApiSuccess('Title');
 }
 
+class _GreetingProvider extends MessageProvider {
+  _GreetingProvider(ChatSessionsApi api) : super(sessionsApi: api);
+  int greetings = 0;
+
+  @override
+  Future<void> sendInitialAppMessage(App? app) async => greetings++;
+}
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   setUp(() async {
     SharedPreferences.setMockInitialValues({});
     await SharedPreferencesUtil.init();
+  });
+
+  test('old caches with discarded provenance are rehydrated instead of rendered', () async {
+    final prefs = SharedPreferencesUtil();
+    prefs.saveStringList('cachedMessages', [
+      '{"id":"old","created_at":"2026-01-01T00:00:00Z","sender":"ai","type":"text","text":"Task","content_blocks":[{"type":"taskCard","id":"card","taskId":"task"}]}',
+    ]);
+    final provider = MessageProvider(sessionsApi: FakeSessions());
+    addTearDown(provider.dispose);
+    provider.setMessagesFromCache();
+    expect(provider.messages, isEmpty);
+  });
+
+  test('session history, cache and notification ingestion hide automatic rows only', () async {
+    final automatic = ServerMessage.fromJson({
+      ...message('auto').toJson(),
+      'sender': 'ai',
+      'metadata': '{"chatFirstIntentSource":"capture_arrival"}',
+      'content_blocks': [
+        {'type': 'conversationLink', 'conversationId': 'meeting', 'summary': 'Notes'}
+      ],
+    });
+    final reply = ServerMessage.fromJson({
+      ...message('reply').toJson(),
+      'sender': 'ai',
+      'content_blocks': [
+        {'type': 'taskCard', 'id': 'task-block', 'taskId': 'task'}
+      ],
+    });
+    final api = FakeSessions()..readResult = (_, __) async => ApiSuccess([automatic, reply]);
+    final provider = MessageProvider(sessionsApi: api);
+    addTearDown(provider.dispose);
+    SharedPreferencesUtil().cachedMessages = [automatic, reply];
+    provider.setMessagesFromCache();
+    expect(provider.messages.map((m) => m.id), ['reply']);
+    expect(await provider.openChatSession(session('thread')), isTrue);
+    expect(provider.messages.map((m) => m.id), ['reply']);
+    provider.addMessage(automatic);
+    expect(provider.messages.map((m) => m.id), ['reply']);
+    expect(provider.messages.single.typedContentBlocks.length, 1);
+  });
+
+  test('filtered session rows still advance the raw page offset', () async {
+    final rows = List.generate(
+        100,
+        (i) => ServerMessage.fromJson({
+              ...message('auto-$i').toJson(),
+              'metadata': '{"chatFirstIntentId":"old-$i"}',
+            }));
+    final api = FakeSessions()..readResult = (_, offset) async => ApiSuccess(offset == 0 ? rows : [message('user')]);
+    final provider = MessageProvider(sessionsApi: api);
+    addTearDown(provider.dispose);
+    await provider.openChatSession(session('thread'));
+    expect(provider.messages, isEmpty);
+    expect(provider.hasOlderMessages, isTrue);
+    await provider.loadOlderMessages();
+    expect(api.offsets, [0, 100]);
+    expect(provider.messages.single.id, 'user');
   });
 
   test('opening history failure keeps the previous target and transcript', () async {
@@ -227,5 +295,123 @@ void main() {
     provider.dispose();
     slow.complete(ApiSuccess([message('late')]));
     expect(await read, isFalse);
+  });
+
+  test('marking an app switch fences sends before the bootstrap read starts', () async {
+    // Regression: the drawer raises the switch fence only when refreshMessages
+    // begins, after a deliberate 100ms selection delay — a send landing in that
+    // window targeted the new app while the old transcript was still visible.
+    final slow = Completer<List<ServerMessage>>();
+    final provider = MessageProvider(sessionsApi: FakeSessions())
+      ..legacyMessagesLoader = ({appId, dropdownSelected = false}) => slow.future;
+    addTearDown(provider.dispose);
+    // The drawer's switch handler: mark + raise the fence, then change the selection.
+    provider.markPendingAppSwitch();
+    expect(provider.isSwitchingChatApp, isFalse);
+    provider.notifySwitchingChatApp();
+    expect(provider.isSwitchingChatApp, isTrue);
+    final read = provider.refreshMessages(dropdownSelected: true);
+    await pumpEventQueue();
+    expect(provider.isSwitchingChatApp, isTrue, reason: 'fence must hold while the bootstrap read is pending');
+    slow.complete([message('switched')]);
+    await read;
+    expect(provider.isSwitchingChatApp, isFalse);
+    expect(provider.messages.single.id, 'switched');
+  });
+
+  test('notifySwitchingChatApp without a pending marker does not fence sends', () async {
+    final provider = MessageProvider(sessionsApi: FakeSessions());
+    addTearDown(provider.dispose);
+    provider.notifySwitchingChatApp();
+    expect(provider.isSwitchingChatApp, isFalse);
+  });
+
+  test('a turn that supersedes the switch read drops the raised fence', () async {
+    // A pendant-voice turn can start inside the switch window; the bootstrap
+    // read then early-returns on chatMutationInProgress. The fence must not
+    // survive it, or Send stays disabled forever.
+    final provider = MessageProvider(sessionsApi: FakeSessions());
+    addTearDown(provider.dispose);
+    provider.markPendingAppSwitch();
+    provider.notifySwitchingChatApp();
+    expect(provider.isSwitchingChatApp, isTrue);
+    provider.setSendingMessage(true);
+    await provider.refreshMessages(dropdownSelected: true);
+    expect(provider.isSwitchingChatApp, isFalse);
+    provider.setSendingMessage(false);
+    expect(provider.canSwitchChat, isTrue);
+  });
+
+  test('a throwing switch read releases the switch fence and loading state', () async {
+    // Regression: refreshMessages had no try/finally, so a history decode error left
+    // isSwitchingChatApp/isLoadingMessages latched and Send blocked until app kill.
+    final provider = MessageProvider(sessionsApi: FakeSessions())
+      ..legacyMessagesLoader = ({appId, dropdownSelected = false}) async => throw TypeError();
+    addTearDown(provider.dispose);
+    provider.messages = [message('previous-app')];
+    provider.markPendingAppSwitch();
+    provider.notifySwitchingChatApp();
+    await provider.refreshMessages(dropdownSelected: true);
+    expect(provider.isSwitchingChatApp, isFalse);
+    expect(provider.isLoadingMessages, isFalse);
+    expect(provider.historyProblem?.kind, ApiProblemKind.decode);
+    expect(provider.messages, isEmpty, reason: 'Send must never append to the previous app transcript');
+
+    // The explicit-session branch must release the same way.
+    final api = FakeSessions();
+    final sessionProvider = MessageProvider(sessionsApi: api);
+    addTearDown(sessionProvider.dispose);
+    expect(await sessionProvider.openChatSession(session('past')), isTrue);
+    api.readResult = (_, __) async => throw const FormatException('bad row');
+    await sessionProvider.refreshMessages();
+    expect(sessionProvider.isLoadingMessages, isFalse);
+    expect(sessionProvider.historyProblem?.kind, ApiProblemKind.decode);
+    expect(sessionProvider.messages.single.id, 'past', reason: 'a failed refresh keeps the visible transcript');
+  });
+
+  test('a thread that could not be read says so; the main one keeps its saved copy', () async {
+    const unavailable = ChatHistoryUnavailable(ApiProblem(ApiProblemKind.server, statusCode: 503));
+    final provider = MessageProvider(sessionsApi: FakeSessions())
+      ..legacyMessagesLoader = ({appId, dropdownSelected = false}) async => throw unavailable;
+    addTearDown(provider.dispose);
+
+    await provider.refreshMessages(dropdownSelected: true);
+    expect(provider.messages, isEmpty);
+    expect(provider.historyProblem?.kind, ApiProblemKind.server);
+
+    SharedPreferencesUtil().cachedMessages = [message('saved')];
+    await provider.refreshMessages();
+    expect(provider.messages.single.id, 'saved');
+    expect(provider.historyProblem, isNull);
+  });
+
+  test('sign-out leaves the opened past chat, so the next account sends to its own thread', () async {
+    final provider = MessageProvider(sessionsApi: FakeSessions());
+    addTearDown(provider.dispose);
+    expect(await provider.openChatSession(session('first-account')), isTrue);
+    provider.clearUserData();
+    expect(provider.chatSessionId, isNull);
+    expect(provider.isFreshChat, isFalse);
+
+    SharedPreferencesUtil().cachedMessages = [message('second-account')];
+    provider.setMessagesFromCache();
+    expect(provider.messages.single.id, 'second-account');
+  });
+
+  test('an unreadable history is not greeted like an empty chat', () async {
+    final provider = _GreetingProvider(FakeSessions())
+      ..legacyMessagesLoader = ({appId, dropdownSelected = false}) async =>
+          throw const ChatHistoryUnavailable(ApiProblem(ApiProblemKind.transport));
+    addTearDown(provider.dispose);
+    await provider.refreshMessages();
+    await provider.greetIfEmpty(null);
+    expect(provider.historyProblem?.kind, ApiProblemKind.transport);
+    expect(provider.greetings, 0);
+
+    provider.legacyMessagesLoader = ({appId, dropdownSelected = false}) async => [];
+    await provider.refreshMessages();
+    await provider.greetIfEmpty(null);
+    expect(provider.historyProblem, isNull);
+    expect(provider.greetings, 1);
   });
 }

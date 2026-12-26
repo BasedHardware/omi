@@ -90,6 +90,9 @@ class _Finder(importlib.abc.MetaPathFinder, importlib.abc.Loader):
         if module.__name__ == 'utils.request_validation':
             module.NonNegativeOffset = int
             module.PositiveLimit = int
+        elif module.__name__ == 'utils.conversations.v3':
+            module.manual_cuts.ENDED_AT_HEADER = 'X-Omi-Ended-At'
+            module.end_requests.TAPPED_AT_HEADER = 'X-Omi-End-Tapped-At'
         elif module.__name__ == 'utils.other':
             endpoints = types.ModuleType('utils.other.endpoints')
             endpoints.get_current_user_uid = lambda: 'uid1'

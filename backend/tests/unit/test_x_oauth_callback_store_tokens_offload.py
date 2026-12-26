@@ -45,6 +45,7 @@ async def test_oauth_callback_offloads_store_tokens(monkeypatch):
 
     assert response.status_code == 200
     assert store_calls == [('u1', 'nik', '123')]
-    # The store must go through the db executor, not a direct call on the loop.
-    assert len(offloaded_calls) == 1
-    assert offloaded_calls[0][1] is x_mod.x_connector._store_tokens
+    assert offloaded_calls == [
+        (x_mod.db_executor, x_mod.x_connector.consume_oauth_state),
+        (x_mod.db_executor, x_mod.x_connector._store_tokens),
+    ]

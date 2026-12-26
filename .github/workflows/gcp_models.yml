@@ -32,6 +32,10 @@ concurrency:
   cancel-in-progress: false
 
 env:
+  # Abort a git HTTP transfer that stays under 1 KB/s for 60 s, so actions/checkout
+  # retries instead of hanging 7-10 min until the TCP reset (#22890).
+  GIT_HTTP_LOW_SPEED_LIMIT: "1000"
+  GIT_HTTP_LOW_SPEED_TIME: "60"
   SERVICE: models
   REGION: us-central1
   CONTAINER_NAME: speech-models
@@ -100,7 +104,8 @@ jobs:
 
       - name: Deploy VAD to GKE cluster using Helm
         run: |
-          helm -n ${{ vars.ENV }}-omi-backend upgrade --install ${{ vars.ENV }}-omi-vad ./backend/charts/vad -f ./backend/charts/vad/${{ vars.ENV }}_omi_vad_values.yaml --set-string "image.tag=${GITHUB_SHA::7}"
+          CHART_SOURCE_COMMIT="$(git rev-parse --verify HEAD)"
+          helm -n ${{ vars.ENV }}-omi-backend upgrade --install ${{ vars.ENV }}-omi-vad ./backend/charts/vad -f ./backend/charts/vad/${{ vars.ENV }}_omi_vad_values.yaml --set-string "image.tag=${GITHUB_SHA::7}" --set-string "chartSourceCommit=$CHART_SOURCE_COMMIT"
 
       - name: Verify rollout
         run: |

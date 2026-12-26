@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:omi/utils/note_citations.dart';
 import 'package:omi/utils/platform/platform_manager.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
@@ -13,6 +14,7 @@ import 'package:provider/provider.dart';
 import 'package:omi/widgets/shimmer_with_timeout.dart';
 
 import 'package:omi/backend/http/api/conversations.dart';
+import 'package:omi/backend/http/streaming_error.dart';
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/backend/schema/app.dart';
 import 'package:omi/backend/schema/conversation.dart';
@@ -21,7 +23,6 @@ import 'package:omi/models/chat_evidence_reference.dart';
 import 'package:omi/pages/chat/widgets/content_blocks/chat_content_block_list.dart';
 import 'package:omi/pages/chat/widgets/files_handler_widget.dart';
 import 'package:omi/pages/chat/widgets/typing_indicator.dart';
-import 'package:omi/pages/conversation_detail/conversation_detail_provider.dart';
 import 'package:omi/pages/conversation_detail/page.dart';
 import 'package:omi/providers/app_provider.dart';
 import 'package:omi/providers/connectivity_provider.dart';
@@ -32,7 +33,6 @@ import 'package:omi/utils/other/temp.dart';
 import 'package:omi/widgets/extensions/string.dart';
 import 'package:omi/widgets/text_selection_controls.dart';
 import 'chart_message_widget.dart';
-import 'package:omi/widgets/components/chat_evidence_card.dart';
 import 'package:omi/widgets/components/memory_review_card.dart';
 import 'package:omi/ui/ui.dart';
 import 'markdown_message_widget.dart';
@@ -186,21 +186,6 @@ bool isConversationSourceEvidence(ChatEvidenceReferenceKind kind) {
   return kind == ChatEvidenceReferenceKind.conversationSummary || kind == ChatEvidenceReferenceKind.conversationSegment;
 }
 
-/// Supplemental chrome to render beside the answer. Conversation sources that
-/// already appear as citation cards are stripped so the message has one list.
-ChatEvidenceReferenceEnvelope? visibleSupplementalEvidence(ServerMessage message) {
-  final evidence = message.evidenceEnvelope;
-  if (evidence == null || evidence.isEmpty) return null;
-  if (message.memories.isEmpty) return evidence;
-  final leftover = evidence.references.where((ref) => !isConversationSourceEvidence(ref.kind)).toList();
-  if (leftover.isEmpty) return null;
-  return ChatEvidenceReferenceEnvelope(
-    schemaVersion: evidence.schemaVersion,
-    requestId: evidence.requestId,
-    references: leftover,
-  );
-}
-
 /// Resolve a cited conversation from the local grouped map, then fetch by id.
 /// A miss in the map is not a failure — the fetch is the second authority.
 Future<ServerConversation?> resolveChatCitationConversation({
@@ -233,6 +218,8 @@ class AIMessage extends StatefulWidget {
   /// The reply failed; a localized error with [onRetry] replaces the raw server text.
   final bool replyFailed;
 
+  final ChatStreamFailureClass? replyFailure;
+
   /// Sends the user's message again. Null when the failed reply cannot be retried (voice).
   final VoidCallback? onRetry;
 
@@ -249,6 +236,7 @@ class AIMessage extends StatefulWidget {
     this.showThinkingAfterText = false,
     this.fetchConversation,
     this.replyFailed = false,
+    this.replyFailure,
     this.onRetry,
   });
 
@@ -267,7 +255,9 @@ class _AIMessageState extends State<AIMessage> {
 
   @override
   Widget build(BuildContext context) {
-    if (widget.replyFailed) return ChatReplyError(onRetry: widget.onRetry);
+    final error = widget.replyFailed ? ChatReplyError(failure: widget.replyFailure, onRetry: widget.onRetry) : null;
+    // A reply cut off mid-stream keeps what was already shown; the error goes under it (H2).
+    if (error != null && widget.message.text.trim().isEmpty) return error;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -298,6 +288,10 @@ class _AIMessageState extends State<AIMessage> {
               ),
             ],
           ),
+        ],
+        if (error != null) ...[
+          const SizedBox(height: OmiSpacing.xs),
+          error,
         ],
       ],
     );
@@ -379,22 +373,18 @@ Widget buildMessageWidget(
     );
   }
 
-  final evidence = visibleSupplementalEvidence(message);
   final appendBlocks = contentBlocks != null && !blocksReplaceBody;
   // Native content blocks. Both are additive chrome: an absent or malformed
   // block leaves the answer exactly as it renders today.
   final reviewCard = showTypingIndicator ? null : message.memoryReviewCard;
   // Follow-ups are transient composer suggestions, not part of each historical answer's chrome.
-  if (evidence == null && !appendBlocks && reviewCard == null) return messageWidget;
+  if (!appendBlocks && reviewCard == null) return messageWidget;
   return Column(
     crossAxisAlignment: CrossAxisAlignment.start,
     mainAxisSize: MainAxisSize.min,
     children: [
       messageWidget,
-      if (appendBlocks) ...[
-        const SizedBox(height: 8),
-        contentBlocks,
-      ],
+      if (appendBlocks) ...[const SizedBox(height: 8), contentBlocks],
       if (reviewCard != null) ...[
         const SizedBox(height: 12),
         MemoryReviewCard(
@@ -402,13 +392,6 @@ Widget buildMessageWidget(
           source: MemoryReviewSource.chatBlock,
           impressionKey: reviewCard.id.isNotEmpty ? reviewCard.id : message.id,
         ),
-      ],
-      if (evidence != null) ...[
-        const SizedBox(height: 8),
-        // The released mobile surface has no trusted evidence navigator yet.
-        // Keep cards non-actionable until one is supplied; arbitrary URI fields
-        // can never become an external action.
-        ChatEvidenceReferenceList(envelope: evidence),
       ],
     ],
   );
@@ -706,13 +689,13 @@ class MemoriesMessageWidget extends StatefulWidget {
 }
 
 class _MemoriesMessageWidgetState extends State<MemoriesMessageWidget> {
-  late List<bool> conversationDetailLoading;
+  final _loadingIds = <String>{};
+  bool _expanded = false;
   bool _showDots = true;
   Timer? _dotsTimer;
 
   @override
   void initState() {
-    conversationDetailLoading = List.filled(widget.messageMemories.length, false);
     if (widget.showTypingIndicator && widget.messageText == '…' && widget.message.thinkings.isEmpty) {
       _dotsTimer = Timer(const Duration(milliseconds: 500), () {
         if (mounted) {
@@ -806,42 +789,56 @@ class _MemoriesMessageWidgetState extends State<MemoriesMessageWidget> {
           )
         else if (widget.showTypingIndicator && widget.message.thinkings.any((t) => t.toLowerCase().contains('chart')))
           const _ChartShimmer(),
-        const SizedBox(height: 16),
-        Column(
-          key: const ValueKey('chat-citation-list'),
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            for (var data in widget.messageMemories.indexed)
-              Padding(
-                padding: const EdgeInsetsDirectional.fromSTEB(0.0, 4.0, 0.0, 4.0),
-                child: GestureDetector(
-                  key: ValueKey('chat-citation-${data.$2.id}'),
-                  onTap: () => _openCitedConversation(data.$1, data.$2),
-                  child: Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 16.0, vertical: 12),
-                    width: double.maxFinite,
-                    decoration: BoxDecoration(color: OmiColors.surface1, borderRadius: OmiRadius.lgAll),
-                    child: Row(
-                      children: [
-                        Expanded(
-                          child: Text(
-                            '${tryDecodeText(data.$2.structured.emoji)} ${data.$2.structured.title}',
-                            style: Theme.of(context).textTheme.bodyMedium,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
+        if (widget.messageMemories.isNotEmpty)
+          Align(
+              alignment: AlignmentDirectional.centerStart,
+              child: Semantics(
+                  expanded: _expanded,
+                  child: OmiButton.tertiary(
+                      key: const ValueKey('chat-sources-toggle'),
+                      label: context.l10n.chatSourcesCount(widget.messageMemories.length),
+                      size: OmiButtonSize.compact,
+                      onPressed: () => setState(() => _expanded = !_expanded)))),
+        AnimatedSize(
+            duration: MediaQuery.disableAnimationsOf(context) ? Duration.zero : OmiMotion.of(context).quick,
+            alignment: Alignment.topCenter,
+            child: !_expanded
+                ? const SizedBox.shrink()
+                : Column(
+                    key: const ValueKey('chat-citation-list'),
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      for (var data in widget.messageMemories.indexed)
+                        Padding(
+                          padding: const EdgeInsetsDirectional.fromSTEB(0.0, 4.0, 0.0, 4.0),
+                          child: GestureDetector(
+                            key: ValueKey('chat-citation-${data.$2.id}'),
+                            onTap: () => _openCitedConversation(data.$1, data.$2),
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(horizontal: 16.0, vertical: 12),
+                              width: double.maxFinite,
+                              decoration: BoxDecoration(color: OmiColors.surface1, borderRadius: OmiRadius.lgAll),
+                              child: Row(
+                                children: [
+                                  Expanded(
+                                    child: Text(
+                                      '${tryDecodeText(data.$2.structured.emoji)} ${presentableNoteTitle(data.$2.structured.title, const [])}',
+                                      style: Theme.of(context).textTheme.bodyMedium,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                    ),
+                                  ),
+                                  const SizedBox(width: 8),
+                                  _loadingIds.contains(data.$2.id)
+                                      ? OmiSpinner(size: OmiSpinnerSize.small, color: OmiColors.textSecondary)
+                                      : FaIcon(FontAwesomeIcons.chevronRight, size: 16, color: OmiColors.textTertiary),
+                                ],
+                              ),
+                            ),
                           ),
                         ),
-                        const SizedBox(width: 8),
-                        conversationDetailLoading[data.$1]
-                            ? OmiSpinner(size: OmiSpinnerSize.small, color: OmiColors.textSecondary)
-                            : FaIcon(FontAwesomeIcons.chevronRight, size: 16, color: OmiColors.textTertiary),
-                      ],
-                    ),
-                  ),
-                ),
-              ),
-          ],
-        ),
+                    ],
+                  )),
       ],
     );
   }
@@ -859,19 +856,23 @@ class _MemoriesMessageWidgetState extends State<MemoriesMessageWidget> {
       conversations: memProvider,
       conversationId: citation.id,
       fetchConversation: (id) async {
-        if (conversationDetailLoading[index]) return null;
-        setState(() => conversationDetailLoading[index] = true);
+        if (_loadingIds.contains(citation.id)) return null;
+        setState(() => _loadingIds.add(citation.id));
         try {
           return await fetch(id);
         } finally {
-          if (mounted) setState(() => conversationDetailLoading[index] = false);
+          if (mounted) setState(() => _loadingIds.remove(citation.id));
         }
       },
     );
 
     if (!mounted) return;
     if (conversation == null) {
-      OmiFeedback.info(context, context.l10n.conversationNotFoundOrDeleted);
+      // Deleted, locked or unreachable look the same from here; say it could not open, and offer
+      // Try Again rather than claiming it was deleted (ux-contract §17.8).
+      OmiMissingTarget.conversation.show(context, onRetry: () {
+        if (mounted) _openCitedConversation(index, citation);
+      });
       return;
     }
 
@@ -883,7 +884,6 @@ class _MemoriesMessageWidgetState extends State<MemoriesMessageWidget> {
 
     PlatformManager.instance.analytics.chatMessageConversationClicked(conversation);
     if (!context.mounted) return;
-    context.read<ConversationDetailProvider>().updateConversation(conversation.id, date);
     await routeToPage(context, ConversationDetailPage(conversation: conversation));
 
     if (SharedPreferencesUtil().modifiedConversationDetails?.id == conversation.id) {
@@ -1074,7 +1074,7 @@ class ChatActivityTimeline extends StatelessWidget {
     ];
     return Padding(
       padding: const EdgeInsets.fromLTRB(OmiSpacing.md, 0, OmiSpacing.md, OmiSpacing.lg),
-      child: Column(mainAxisSize: MainAxisSize.min, children: rows),
+      child: SingleChildScrollView(child: Column(mainAxisSize: MainAxisSize.min, children: rows)),
     );
   }
 }
@@ -1097,7 +1097,10 @@ class _TimelineRow extends StatelessWidget {
             child: Column(
               children: [
                 SizedBox(height: 22, child: Center(child: glyph)),
-                if (!last) Expanded(child: Center(child: Container(width: 1, color: OmiColors.border))),
+                if (!last)
+                  Expanded(
+                    child: Center(child: Container(width: 1, color: OmiColors.border)),
+                  ),
               ],
             ),
           ),
@@ -1154,6 +1157,8 @@ class InitialOptionWidget extends StatelessWidget {
           constraints: const BoxConstraints(minHeight: kOmiMinTapTarget),
           padding: const EdgeInsets.symmetric(horizontal: OmiSpacing.sm, vertical: 10),
           width: double.maxFinite,
+          // A one-line question sits in the middle of its 44pt card, not against the top edge.
+          alignment: AlignmentDirectional.centerStart,
           decoration: BoxDecoration(color: OmiColors.surface1, borderRadius: OmiRadius.mdAll),
           child: Text(optionText, style: Theme.of(context).textTheme.bodyMedium),
         ),
@@ -1167,7 +1172,9 @@ class InitialOptionWidget extends StatelessWidget {
 
 /// A reply that failed: a localized reason and Try Again, which sends the user's message again.
 class ChatReplyError extends StatelessWidget {
-  const ChatReplyError({super.key, this.onRetry});
+  const ChatReplyError({super.key, this.failure, this.onRetry});
+
+  final ChatStreamFailureClass? failure;
 
   /// Null when the message cannot be sent again from here (a voice message).
   final VoidCallback? onRetry;
@@ -1175,24 +1182,28 @@ class ChatReplyError extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final l10n = context.l10n;
+    final reason = switch (failure) {
+      ChatStreamFailureClass.offline => l10n.chatReplyOffline,
+      ChatStreamFailureClass.server => l10n.chatReplyServerError,
+      ChatStreamFailureClass.timeout => l10n.chatReplyTimeout,
+      ChatStreamFailureClass.notSignedIn => l10n.chatReplyNotSignedIn,
+      ChatStreamFailureClass.quota => l10n.chatQuotaExceededReply,
+      _ => l10n.chatReplyFailed,
+    };
     return Semantics(
       liveRegion: true,
       child: Container(
         padding: const EdgeInsets.all(OmiSpacing.sm),
         decoration: BoxDecoration(color: OmiColors.surface1, borderRadius: OmiRadius.mdAll),
-        child: Row(
-          children: [
-            ExcludeSemantics(child: Icon(Icons.error_outline_rounded, size: 20, color: OmiColors.danger)),
-            const SizedBox(width: OmiSpacing.sm),
-            Expanded(
-              child: Text(l10n.chatReplyFailed, style: OmiType.subhead.copyWith(color: OmiColors.textSecondary)),
-            ),
-            if (onRetry != null)
-              Padding(
-                padding: const EdgeInsets.only(left: OmiSpacing.xs),
-                child: OmiButton.secondary(label: l10n.tryAgain, size: OmiButtonSize.compact, onPressed: onRetry),
-              ),
-          ],
+        child: OmiActionRow(
+          leading: Padding(
+            padding: const EdgeInsetsDirectional.only(end: OmiSpacing.sm),
+            child: ExcludeSemantics(child: Icon(Icons.error_outline_rounded, size: 20, color: OmiColors.danger)),
+          ),
+          action: onRetry == null
+              ? null
+              : OmiButton.secondary(label: l10n.tryAgain, size: OmiButtonSize.compact, onPressed: onRetry),
+          child: Text(reason, style: OmiType.subhead.copyWith(color: OmiColors.textSecondary)),
         ),
       ),
     );

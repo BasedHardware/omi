@@ -16,10 +16,7 @@ import logging
 import os
 import time
 from dataclasses import dataclass
-from typing import Any, Callable, Optional, cast
-
-from utils.llm.clients import feature_auto_lane_id, get_or_create_omi_gateway_llm
-from utils.llm.prompt_cache import EXPLICIT_CACHE_OPTIONS
+from typing import Any, Callable, Optional
 
 logger = logging.getLogger(__name__)
 
@@ -27,13 +24,8 @@ BACKGROUND_FLEX_CAPABLE_ENV = "OMI_BACKGROUND_FLEX_CAPABLE"
 BACKGROUND_FLEX_CONTROL_COLLECTION = "llm_runtime_controls"
 BACKGROUND_FLEX_CONTROL_DOCUMENT_PREFIX = "background_flex"
 BACKGROUND_FLEX_TIMEOUT_SECONDS = 900.0
-BACKGROUND_FLEX_LEASE_SECONDS = 1_200
 BACKGROUND_FLEX_JOB_BUDGET_SECONDS = 3_600.0
 BACKGROUND_FLEX_JOB_SAFETY_SECONDS = 300.0
-
-# The maintenance cron still imports this lease constant while its call sites
-# migrate to the shared Flex router.
-MEMORY_PROMOTION_FLEX_LEASE_SECONDS = BACKGROUND_FLEX_LEASE_SECONDS
 
 _TRANSIENT_FLEX_STATUS_CODES = frozenset({408, 409, 429, 500, 502, 503, 504})
 _TRANSIENT_FLEX_EXCEPTION_NAMES = frozenset(
@@ -41,20 +33,13 @@ _TRANSIENT_FLEX_EXCEPTION_NAMES = frozenset(
 )
 
 
-CONSOLIDATION_FLEX_CACHE_KEY = "omi-canonical-consolidation-v1"
-
-
 def _get_gateway_flex_llm(feature: str, *, request_timeout: float) -> Any:
-    llm = get_or_create_omi_gateway_llm(
+    from utils.llm.clients import feature_auto_lane_id, get_or_create_omi_gateway_llm
+
+    return get_or_create_omi_gateway_llm(
         feature_auto_lane_id(feature),
         options={"request_timeout": request_timeout, "max_retries": 0},
         feature=feature,
-    )
-    if feature != "memory_conflict_flex":
-        return llm
-    return llm.bind(
-        prompt_cache_key=CONSOLIDATION_FLEX_CACHE_KEY,
-        extra_body={"prompt_cache_options": EXPLICIT_CACHE_OPTIONS},
     )
 
 
@@ -116,10 +101,6 @@ def read_promotion_flex_control(*, db_client: Any) -> PromotionFlexControl:
     except Exception as exc:
         logger.warning("background_flex_control_invalid error=%s", type(exc).__name__)
         return _standard_control()
-
-
-def _response_text(response: Any) -> str:
-    return cast(str, getattr(response, "content", str(response)))
 
 
 class _BackgroundFlexModel:
@@ -191,17 +172,6 @@ class PromotionFlexRunRouter:
             workload=workload,
         )
 
-    def llm_invoke_for_uid(self, uid: str) -> Optional[Callable[[Any], str]]:
-        model = self.llm_for_uid(
-            uid,
-            standard_feature="memory_conflict",
-            flex_feature="memory_conflict_flex",
-            workload="memory_promotion",
-        )
-        if model is None:
-            return None
-        return lambda prompt: _response_text(model.invoke(prompt))
-
     def _read_current_control(self) -> PromotionFlexControl:
         return self._control_reader(db_client=self._db_client)
 
@@ -231,11 +201,6 @@ class PromotionFlexRunRouter:
             elapsed + BACKGROUND_FLEX_TIMEOUT_SECONDS
             <= BACKGROUND_FLEX_JOB_BUDGET_SECONDS - BACKGROUND_FLEX_JOB_SAFETY_SECONDS
         )
-
-    def require_job_budget(self) -> None:
-        """Stop in-UID TTL/outbox work when the same one-hour clock is gone."""
-        if not self.job_budget_fits():
-            raise PromotionFlexDeferred("job_budget")
 
     def invoke_flex(
         self,
@@ -278,9 +243,7 @@ __all__ = [
     "BACKGROUND_FLEX_CONTROL_DOCUMENT_PREFIX",
     "BACKGROUND_FLEX_JOB_BUDGET_SECONDS",
     "BACKGROUND_FLEX_JOB_SAFETY_SECONDS",
-    "BACKGROUND_FLEX_LEASE_SECONDS",
     "BACKGROUND_FLEX_TIMEOUT_SECONDS",
-    "MEMORY_PROMOTION_FLEX_LEASE_SECONDS",
     "PromotionFlexControl",
     "PromotionFlexControlChanged",
     "PromotionFlexDeferred",

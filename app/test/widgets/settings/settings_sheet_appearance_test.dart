@@ -22,6 +22,9 @@ import 'package:omi/ui/ui.dart';
 
 class _Device extends ChangeNotifier implements DeviceProvider {
   @override
+  bool get havingNewFirmware => false;
+
+  @override
   bool get isConnected => true;
 
   @override

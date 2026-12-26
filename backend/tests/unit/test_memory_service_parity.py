@@ -120,10 +120,13 @@ def _load_memory_service(monkeypatch):
 
         database.memories = memories_db_mod
         database.vector_db = vector_db_mod
+    service_mod._prod_recent_search_memories = service_mod.memories_db.recent_search_memories
     service_mod._prod_get_memories = service_mod.memories_db.get_memories
+    service_mod._prod_get_memories_by_ids = service_mod.memories_db.get_memories_by_ids
     service_mod._prod_list_memory_updated_or_created_index = (
         service_mod.memories_db.list_memory_updated_or_created_index
     )
+    monkeypatch.setattr(service_mod.memories_db, "recent_search_memories", lambda *args, **kwargs: [])
     monkeypatch.setattr(service_mod.memories_db, "get_memories", lambda *args, **kwargs: [])
     monkeypatch.setattr(
         service_mod.memories_db,
@@ -135,6 +138,9 @@ def _load_memory_service(monkeypatch):
     monkeypatch.setattr(service_mod.memories_db, "get_memory_ids", lambda *args, **kwargs: [])
     monkeypatch.setattr(service_mod.memories_db, "delete_memory", lambda *args, **kwargs: None)
     monkeypatch.setattr(service_mod.vector_db, "find_similar_memories", lambda *args, **kwargs: [])
+    from utils.memory import read_resilience
+
+    monkeypatch.setattr(read_resilience, '_retry_allowance', read_resilience.RetryAllowance())
     return service_mod
 
 
@@ -181,13 +187,6 @@ def test_memory_service_never_consults_per_user_store_selector(monkeypatch, serv
     )
     assert service.read("uid-a") == []
     assert service.read("uid-b") == []
-
-
-def test_read_pinned_ignores_released_memory_system_pin(service_mod):
-    service = service_mod.MemoryService(db_client=_FirestoreFake())
-    service.read = MagicMock(return_value=[])
-    assert service.read_pinned("uid-test", service_mod.MemorySystem.LEGACY) == []
-    service.read.assert_called_once()
 
 
 def test_canonical_failure_does_not_fall_back_to_historical_writer(monkeypatch, service_mod):
@@ -253,7 +252,6 @@ def test_manual_memory_without_route_capability_stays_on_external_contract(servi
         memory_system=service_mod.MemorySystem.CANONICAL,
         consumer="internal-test",
         operation="create",
-        direct_user_authority=None,
     )
 
     assert result is memory_db
@@ -261,31 +259,11 @@ def test_manual_memory_without_route_capability_stays_on_external_contract(servi
     direct_result.assert_not_called()
 
 
-def test_direct_user_ledger_admission_requires_fresh_ingress_and_ledger_mode(monkeypatch, service_mod):
-    service = service_mod.MemoryService(db_client=_FirestoreFake())
-    authority = object()
-    calls = []
-    monkeypatch.setattr(service_mod, "is_direct_user_write_authority", lambda value: value is authority)
-
-    def resolve(uid, *, stage, force_refresh):
-        calls.append((uid, stage, force_refresh))
-        return SimpleNamespace(permits_work=True)
-
-    monkeypatch.setattr(service_mod, "resolve_jit_rollout_sync", resolve)
-    monkeypatch.setattr(
-        service_mod,
-        "ensure_canonical_apply_control_state",
-        lambda uid, *, db_client: SimpleNamespace(writer_mode=service_mod.WriterMode.ledger),
-    )
-
-    assert service._direct_user_ledger_admitted("uid-test", authority) is True
-    assert calls == [("uid-test", service_mod.JITDecisionStage.INGRESS, True)]
-
-
 def test_canonical_backend_preserves_released_adapter_signatures(service_mod):
     backend = service_mod.CanonicalMemoryBackend()
     with (
-        patch.object(service_mod, "read_canonical_memories", return_value=[]),
+        patch.object(service_mod, "read_canonical_memories", side_effect=AssertionError("full fetch")),
+        patch.object(service_mod, "read_canonical_scan_page", return_value=([], True)),
         patch.object(service_mod, "search_canonical_memories", return_value=[]),
         patch.object(service_mod, "write_canonical_external_memory", return_value="mem-1"),
         patch.object(service_mod, "delete_canonical_memory"),
@@ -296,3 +274,115 @@ def test_canonical_backend_preserves_released_adapter_signatures(service_mod):
         assert backend.write("uid-test", {"id": "mem-1", "content": "x"}) == "mem-1"
         backend.delete("uid-test", "mem-1")
         backend.delete_all("uid-test")
+
+
+def test_memory_service_search_retries_transient_provider_before_503(service_mod):
+    from google.api_core.exceptions import ServiceUnavailable
+
+    service = service_mod.MemoryService(db_client=_FirestoreFake())
+    service._canonical.search = MagicMock(side_effect=[ServiceUnavailable('temporary'), []])
+    service.history.search = MagicMock(return_value=[])
+    assert service.search('uid-test', 'query') == []
+    assert service._canonical.search.call_count == 2
+
+
+def test_memory_service_search_permanent_provider_still_503(service_mod):
+    from fastapi import HTTPException
+    from google.api_core.exceptions import FailedPrecondition
+
+    service = service_mod.MemoryService(db_client=_FirestoreFake())
+    service._canonical.search = MagicMock(side_effect=FailedPrecondition('missing index'))
+    with pytest.raises(HTTPException) as exc:
+        service.search('uid-test', 'query')
+    assert exc.value.status_code == 503
+    assert service._canonical.search.call_count == 1
+
+
+def test_search_mcp_ranks_canonical_and_historical_hits_by_one_cosine_scale(service_mod, monkeypatch):
+    # Prod repro 2026-12-14: canonical hits carried a rank placeholder (1.0, 0.9999, ...)
+    # that outranked every historical cosine, so an unrelated canonical memory scored 1.0.
+    from models.memories import MemoryDB
+
+    monkeypatch.setenv("MEMORY_HISTORICAL_SEARCH_ENABLED", "on")  # SCA-8262: historical vector search is opt-in.
+    date = datetime(2026, 12, 1, tzinfo=timezone.utc).isoformat()
+    canonical_rows = [
+        {"memory_id": "canon-korea", "content": "David likes Korea", "date": date, "vector_score": 0.41},
+        {"memory_id": "canon-keyword", "content": "David drinks oat milk", "date": date, "vector_score": 0.0},
+    ]
+    canonical_calls = []
+
+    def canonical_search(uid, query, **kwargs):
+        canonical_calls.append(kwargs)
+        return [dict(row) for row in canonical_rows]
+
+    historical = MemoryDB(**_sample_memory_dict("hist-home") | {"content": "David is currently based in New York City"})
+    service = service_mod.MemoryService(db_client=_FirestoreFake())
+    service.history.search = MagicMock(return_value=[service_mod.MemorySearchMatch(memory=historical, score=0.6017)])
+    service.canonical_statuses = MagicMock(return_value={})
+    with patch.object(service_mod, "search_canonical_memories", side_effect=canonical_search):
+        rows = service.search_mcp("uid-test", "where David lives", limit=5, project_fields=lambda _memory: {})
+        assert canonical_calls[-1]["similarity_ranked"] is True
+        assert [(row["id"], row["relevance_score"]) for row in rows] == [
+            ("hist-home", 0.6017),
+            ("canon-korea", 0.41),
+            ("canon-keyword", 0.0),
+        ]
+
+        # Other search consumers keep the hybrid order and its rank scores.
+        canonical_rows[0].pop("vector_score")
+        canonical_rows[1].pop("vector_score")
+        matches = service.search("uid-test", "where David lives", limit=5)
+        assert "similarity_ranked" not in canonical_calls[-1]
+        assert [match.memory.id for match in matches] == ["canon-korea", "canon-keyword", "hist-home"]
+
+
+def test_memory_service_list_retries_transient_provider_before_503(service_mod):
+    from google.api_core.exceptions import ServiceUnavailable
+
+    service = service_mod.MemoryService(db_client=_FirestoreFake())
+    service._canonical.read = MagicMock(side_effect=[ServiceUnavailable('temporary'), []])
+    service.history.read = MagicMock(return_value=[])
+    assert service.read('uid-test') == []
+    assert service._canonical.read.call_count == 2
+
+
+def test_memory_service_malformed_probe_stays_open_and_real_scan_success_closes(service_mod, monkeypatch):
+    from fastapi import HTTPException
+    from google.api_core.exceptions import ServiceUnavailable
+    from utils.memory import read_resilience
+
+    now = [10.0]
+    clock = lambda: now[0]
+    policy = read_resilience.MemoryReadResilience(
+        clock=clock, sleep=lambda _: None, jitter=lambda *_: 0, allowance=read_resilience.RetryAllowance(clock=clock)
+    )
+    monkeypatch.setattr(read_resilience, 'MemoryReadResilience', lambda: policy)
+    monkeypatch.setattr(
+        service_mod.MemoryService,
+        'read_page',
+        read_resilience.resilient_memory_read(service_mod.MemoryService.read_page.__wrapped__),
+    )
+    monkeypatch.setenv('MEMORY_V3_CURSOR_SECRET', 'test-secret')
+    scans = MagicMock(side_effect=ServiceUnavailable('temporary'))
+    monkeypatch.setattr(service_mod, 'read_canonical_scan_page', scans)
+    service = service_mod.MemoryService(db_client=_FirestoreFake())
+    monkeypatch.setattr(service.history, 'read_updated_scan_page', lambda *a, **k: ([], True))
+    monkeypatch.setattr(service.history, 'read_created_scan_page', lambda *a, **k: ([], True))
+    for _ in range(3):
+        with pytest.raises(HTTPException):
+            service.read_page('uid-test')
+    assert scans.call_count == 6
+    now[0] += 5
+    with pytest.raises(HTTPException) as error:
+        service.read_page('uid-test', cursor='malformed')
+    assert error.value.status_code == 400
+    assert scans.call_count == 6  # malformed probe never reached Firestore
+    with pytest.raises(read_resilience.MemoryReadCircuitOpen):
+        service.read_page('uid-test')
+    now[0] += 5
+    scans.side_effect = lambda *args, **kwargs: ([], True)
+    monkeypatch.setattr(service.history, 'read_updated_scan_page', lambda *a, **k: ([], True))
+    monkeypatch.setattr(service.history, 'read_created_scan_page', lambda *a, **k: ([], True))
+    assert service.read_page('uid-test').memories == []
+    assert service.read_page('uid-test').memories == []
+    assert scans.call_count == 8  # store-backed probe and next normal request

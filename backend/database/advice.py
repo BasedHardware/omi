@@ -6,13 +6,14 @@ Collection: users/{uid}/advice
 import logging
 import uuid
 from datetime import datetime, timezone
-from typing import Any, Dict, List, Optional, cast
+from typing import Any, Dict, Optional
 
 from google.api_core.exceptions import NotFound
-from google.cloud import firestore
 from google.cloud.firestore_v1.base_query import FieldFilter
 
 from ._client import db
+from .read_boundary import parse_snapshot_or_none
+from models.advice import Advice
 
 logger = logging.getLogger(__name__)
 
@@ -45,31 +46,9 @@ def create_advice(uid: str, content: str, category: str = 'other', **kwargs: Any
     return doc
 
 
-def get_advice(
-    uid: str, category: Optional[str] = None, limit: int = 50, offset: int = 0, include_dismissed: bool = False
-) -> List[Dict[str, Any]]:
-    col = _user_col(uid, 'advice')
-    query = col.order_by('created_at', direction=firestore.Query.DESCENDING)
-    if category:
-        query = query.where(filter=FieldFilter('category', '==', category))
-    if not include_dismissed:
-        query = query.where(filter=FieldFilter('is_dismissed', '==', False))
-    if offset > 0:
-        query = query.offset(offset)
-    query = query.limit(limit)
-
-    items: List[Dict[str, Any]] = []
-    for doc in query.stream():
-        raw: object = doc.to_dict()
-        data: Dict[str, Any] = cast(Dict[str, Any], raw) if isinstance(raw, dict) else {}
-        data['id'] = doc.id
-        items.append(data)
-    return items
-
-
 def update_advice(
     uid: str, advice_id: str, is_read: Optional[bool] = None, is_dismissed: Optional[bool] = None
-) -> Optional[Dict[str, Any]]:
+) -> Optional[Advice]:
     ref = _user_col(uid, 'advice').document(advice_id)
     snap = ref.get()
     if not getattr(snap, "exists", False):
@@ -84,13 +63,9 @@ def update_advice(
     except NotFound:
         # The advice was deleted between the existence check and the update.
         return None
-    raw: object = ref.get().to_dict()
-    if raw is None:
-        # The advice was deleted between the update and the re-read.
-        return None
-    result: Dict[str, Any] = cast(Dict[str, Any], raw) if isinstance(raw, dict) else {}
-    result['id'] = advice_id
-    return result
+    # Re-read through the shared boundary: a poisoned doc surfaces as None (the
+    # PATCH router turns that into a 404) rather than a response-model 500.
+    return parse_snapshot_or_none(Advice, ref.get(), document_id_field='id')
 
 
 def delete_advice(uid: str, advice_id: str) -> bool:

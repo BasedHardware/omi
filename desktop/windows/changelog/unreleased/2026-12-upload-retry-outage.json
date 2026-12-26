@@ -1,0 +1,5 @@
+{
+  "changes": [
+    "Recordings waiting to upload no longer flood Omi while its servers are busy, and are sent once they recover."
+  ]
+}

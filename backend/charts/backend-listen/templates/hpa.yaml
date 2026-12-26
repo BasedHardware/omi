@@ -37,7 +37,7 @@ spec:
     - type: External
       external:
         metric:
-          name: backend_listen_requests_per_pod
+          name: backend_listen_requests_per_pod{{ .Values.autoscaling.metricSuffix | default "" }}
         target:
           type: Value
           value: {{ .Values.autoscaling.requestsPerPod }}
@@ -46,7 +46,7 @@ spec:
     - type: External
       external:
         metric:
-          name: backend_listen_response_code_500
+          name: backend_listen_response_code_500{{ .Values.autoscaling.metricSuffix | default "" }}
         target:
           type: Value
           value: {{ .Values.autoscaling.failedResponseCode }}
@@ -55,7 +55,7 @@ spec:
     - type: External
       external:
         metric:
-          name: backend_listen_active_ws_connections_per_pod
+          name: backend_listen_active_ws_connections_per_pod{{ .Values.autoscaling.metricSuffix | default "" }}
         target:
           type: Value
           value: {{ .Values.autoscaling.activeConnectionsPerPod }}

@@ -1002,12 +1002,12 @@ extension SettingsContentView {
     }
   }
 
-  func privacyToggleRow(
+  func privacySettingRow<Control: View>(
     icon: String,
     title: String,
     subtitle: String,
-    isOn: Binding<Bool>,
-    onChange: @escaping (Bool) -> Void
+    errorText: String? = nil,
+    @ViewBuilder control: () -> Control
   ) -> some View {
     VStack(alignment: .leading, spacing: OmiSpacing.sm) {
       HStack(alignment: .top, spacing: OmiSpacing.md) {
@@ -1025,17 +1025,17 @@ extension SettingsContentView {
             .scaledFont(size: OmiType.caption)
             .foregroundColor(Ink.secondary)
             .fixedSize(horizontal: false, vertical: true)
+
+          if let errorText {
+            Text(errorText)
+              .scaledFont(size: OmiType.caption)
+              .foregroundColor(Ink.errorRed)
+          }
         }
 
         Spacer(minLength: 12)
 
-        Toggle("", isOn: isOn)
-          .toggleStyle(OmiToggleStyle())
-          .labelsHidden()
-          .controlSize(.small)
-          .onChange(of: isOn.wrappedValue) { _, newValue in
-            onChange(newValue)
-          }
+        control()
       }
     }
   }

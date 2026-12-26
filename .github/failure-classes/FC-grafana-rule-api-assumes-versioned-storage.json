@@ -1,0 +1,24 @@
+{
+  "schema_version": 1,
+  "id": "FC-grafana-rule-api-assumes-versioned-storage",
+  "family": "cross-boundary-contract",
+  "violated_contract": "The protected single-rule Grafana apply and restore must use an alert-rule API backed by the production storage. Using the versioned App Platform collection when production exposes rules through the legacy provisioning API makes preimage capture fail with 404 and skips the write, although the bulk provisioner can read and write the same rule through the legacy endpoint.",
+  "canonical_prevention": "Single-rule prepare, apply, rollback, and readback use the legacy /api/v1/provisioning/alert-rules API. Regression tests exercise the legacy-only client and enforce captured preimage/provenance, pre-write drift checks, exact inverse, and post-write readback. A read-only production probe confirms both the collection and target GET before the protected workflow is dispatched; the uploaded preimage is pinned to source SHA and run ID.",
+  "canonical_prevention_artifact": [
+    "backend/scripts/provision_monitoring_alerts.py",
+    "backend/scripts/restore_soniox_alert.py",
+    "backend/tests/unit/test_provision_monitoring_alerts.py",
+    "backend/tests/unit/test_restore_soniox_alert.py",
+    "backend/docs/runbooks/grafana-soniox-alert.md"
+  ],
+  "evidence_prs": [],
+  "scope_hints": [
+    "backend/scripts/provision_monitoring_alerts.py",
+    "backend/scripts/restore_soniox_alert.py",
+    "backend/tests/unit/test_provision_monitoring_alerts.py",
+    "backend/tests/unit/test_restore_soniox_alert.py",
+    "backend/docs/runbooks/grafana-soniox-alert.md",
+    ".github/workflows/grafana_dashboard_provisioning.yml"
+  ],
+  "status": "open"
+}

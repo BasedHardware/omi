@@ -29,6 +29,8 @@ LOCAL_NON_REST_SCHEMA_FILES = frozenset(
     {
         APP_SCHEMA_DIR / 'bt_device' / 'bt_device.dart',
         APP_SCHEMA_DIR / 'message_event.dart',  # local SSE/WS event schema, not a REST DTO
+        APP_SCHEMA_DIR / 'audio_custody_event.dart',  # Listen immutable audio receipts
+        APP_SCHEMA_DIR / 'capture_committed_event.dart',  # exact-frame WS receipt; covered by L5 parser tests
     }
 )
 
@@ -37,6 +39,7 @@ LOCAL_NON_REST_SCHEMA_FILES = frozenset(
 # and must not be used to exempt normal HTTP response DTO decoding.
 STREAM_PROTOCOL_DECODER_FUNCTIONS = frozenset(
     {
+        (APP_API_DIR / 'messages.dart', 'parseMessageChunk'),
         (APP_API_DIR / 'messages.dart', 'parseVoiceMessageStreamChunk'),
     }
 )
@@ -47,6 +50,9 @@ STREAM_PROTOCOL_DECODER_FUNCTIONS = frozenset(
 NON_REST_RESPONSE_DECODER_FUNCTIONS = frozenset(
     {
         (APP_API_DIR / 'conversations.dart', 'isSyncRecoveryWindowExceededResponse'),
+        (APP_API_DIR / 'conversations.dart', 'isRetryableConversationProcessingResponse'),
+        (APP_API_DIR / 'conversations.dart', 'syncUploadErrorReason'),
+        (APP_API_DIR / 'conversations.dart', 'separateConversationFromCaptureGroup'),
         (APP_API_DIR / 'speech_profile.dart', '_errorDetail'),
     }
 )
@@ -75,7 +81,7 @@ def repo_relative_path(path: Path) -> str:
     return path.relative_to(ROOT_DIR).as_posix()
 
 
-def _collect_wire_backed_type_names() -> list[str]:
+def _collect_wire_backed_type_names(paths: list[Path] | None = None) -> list[str]:
     """Collect Dart type names whose fromJson delegates to wire.Generated* parsers.
 
     Covers two patterns:
@@ -84,13 +90,20 @@ def _collect_wire_backed_type_names() -> list[str]:
 
     Decode sites that call ``TypeName.fromJson`` for these names are generated-backed
     even though the call-site text doesn't contain ``wire.Generated``.
+
+    Scans the app schema tree plus the model-owned REST DTO files. Those are REST
+    DTOs too (``scan_rest_dto_files`` includes them), so a route that decodes
+    through one is exactly as generated-backed as one that names a
+    ``wire.Generated*`` parser directly.
     """
+    if paths is None:
+        paths = [*sorted(APP_SCHEMA_DIR.rglob('*.dart')), *[path for path in MODEL_REST_DTO_FILES if path.exists()]]
     names: set[str] = set()
     typedef_re = re.compile(r'^\s*typedef\s+([A-Za-z_][A-Za-z0-9_]*)\s*=\s*wire\.Generated', re.MULTILINE)
     adapter_re = re.compile(
         r'(?:factory|static)\s+([A-Za-z_][A-Za-z0-9_]*)\.(?:fromGenerated|fromGeneratedWireJson)\s*\('
     )
-    for path in sorted(APP_SCHEMA_DIR.rglob('*.dart')):
+    for path in paths:
         if path.name.endswith('.g.dart') or path.name.endswith('.gen.dart'):
             continue
         text = path.read_text(encoding='utf-8')
@@ -255,6 +268,50 @@ class AppOperationManifestItem:
         }
 
 
+def _has_generated_wire_consumer(path: Path, classes: list[str]) -> bool:
+    """Recognize display adapters fed by generated decoders at their REST call sites.
+
+    Every external fromJson call must receive a generated decoder's toJson,
+    directly or through a straight-line local final binding. A raw consumer stays manual.
+    """
+    if not classes or not path.is_relative_to(APP_SCHEMA_DIR):
+        return False
+    import_uri = 'package:omi/backend/schema/' + path.relative_to(APP_SCHEMA_DIR).as_posix()
+    calls = re.compile(r'\b(?:' + '|'.join(re.escape(name) for name in classes) + r')\.fromJson\s*\(')
+    wire_value = re.compile(r'wire\.Generated\w+\.fromJson\s*\(')
+    observed = False
+    for consumer in sorted(APP_API_DIR.glob('*.dart')):
+        text = _mask_dart_comments(consumer.read_text(encoding='utf-8'))
+        if import_uri not in text:
+            continue
+        for call in calls.finditer(text):
+            observed = True
+            close = _matching_delimiter_offset(text, call.end() - 1, '(', ')')
+            if close is None:
+                return False
+            argument = text[call.end() : close].strip()
+            if re.fullmatch(r'[A-Za-z_]\w*', argument):
+                bindings = list(re.finditer(r'\bfinal\s+' + re.escape(argument) + r'\s*=\s*', text[: call.start()]))
+                if not bindings:
+                    return False
+                value_start = bindings[-1].end()
+                value_end = text.find(';', value_start, call.start())
+                if value_end < 0:
+                    return False
+                # Refuse reassignment or a closed scope between the binding and consumer.
+                between = text[value_end + 1 : call.start()]
+                if '}' in between or re.search(r'\b' + re.escape(argument) + r'\s*=', between):
+                    return False
+                argument = text[value_start:value_end].strip()
+            wire_call = wire_value.match(argument)
+            if wire_call is None:
+                return False
+            wire_close = _matching_delimiter_offset(argument, wire_call.end() - 1, '(', ')')
+            if wire_close is None or argument[wire_close + 1 :].strip() != '.toJson()':
+                return False
+    return observed
+
+
 def scan_dart_schema_file(path: Path) -> DartSchemaFile:
     text = path.read_text(encoding='utf-8')
     return DartSchemaFile(
@@ -265,7 +322,10 @@ def scan_dart_schema_file(path: Path) -> DartSchemaFile:
         to_json_count=len(TO_JSON_RE.findall(text)),
         generated=any(marker in text[:500] for marker in GENERATED_MARKERS) or path.name.endswith('.g.dart'),
         generated_backed=bool(
-            GENERATED_WIRE_RE.search(text) or WIRE_DECODE_RE.search(text) or _WIRE_BACKED_DECODE_RE.search(text)
+            GENERATED_WIRE_RE.search(text)
+            or WIRE_DECODE_RE.search(text)
+            or _WIRE_BACKED_DECODE_RE.search(text)
+            or _has_generated_wire_consumer(path, CLASS_RE.findall(text))
         ),
     )
 
@@ -677,10 +737,19 @@ def _called_function_ranges(
     if function is None:
         return ()
     called: list[tuple[str, int, int]] = []
+    # Collapse whitespace after a member-access dot so a chain broken across
+    # lines (`Type\n  .fromJson(...)`, the tree's prevailing style) still reads
+    # as a qualified call.
+    normalized = re.sub(r'\.\s+', '.', function.text)
     for candidate in functions:
         if candidate.name == function.name:
             continue
-        if re.search(rf'\b{re.escape(candidate.name)}\s*\(', function.text):
+        # Only an unqualified call reaches a top-level / same-file helper. A
+        # qualified `Type.fromJson(...)` or `object.helper(...)` dispatches to a
+        # method on that receiver, so attributing a same-file function that
+        # happens to share the method name would drag unrelated decoders into
+        # this route's scope.
+        if re.search(rf'(?<![.\w]){re.escape(candidate.name)}\s*\(', normalized):
             called.append((candidate.name, candidate.start_line, candidate.end_line))
     return tuple(called)
 

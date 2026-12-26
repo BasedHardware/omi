@@ -1,0 +1,15 @@
+{
+  "schema_version": 1,
+  "id": "FC-repeated-custody-check-exhausts-shared-deadline",
+  "family": "deadline-budget",
+  "violated_contract": "A custody or privacy re-check that shares an end-to-end deadline with the work it guards runs only where something leaves the invocation (an outbound call, a write, publication). Repeating the full check where nothing has left, or serially per item when a parallel pass follows, spends the shared deadline. The guarded work then fails on the check itself and discards the evidence already paid for.",
+  "canonical_prevention": "Place each check at an egress point: before a unit's data leaves for a new outbound call, before each durable write, and before publication. Run whole-set passes concurrently. Skip a pass that would immediately repeat the previous one with nothing between them. Size the time reserve from the measured cost of the same read. Tests count where each check runs.",
+  "canonical_prevention_artifact": [
+    "backend/tests/unit/test_batch_identity_evidence.py"
+  ],
+  "evidence_prs": [],
+  "scope_hints": [
+    "backend/utils/conversations/"
+  ],
+  "status": "open"
+}
