@@ -264,6 +264,8 @@ type Metadata struct {
 	VendorJob string `json:"vendor_job,omitempty"`
 	// VendorResend is why the chunk got its second vendor send. Only the store sets it.
 	VendorResend string `json:"vendor_resend,omitempty"`
+	// VendorSent marks a chunk that an earlier send may have reached a transcriber with. Only the store sets it.
+	VendorSent bool `json:"vendor_sent,omitempty"`
 	// V3 is Python's verdict that the owner's new speech feeds the v3 builder.
 	V3 bool `json:"v3,omitempty"`
 }
@@ -273,7 +275,7 @@ const ResendRecovered = "recovered"
 
 // StoreOnly reports a value that only the store may set, so no request carries it.
 func (m Metadata) StoreOnly() bool {
-	return m.PhoneRetry || m.GPUHandover != nil || m.VendorJob != "" || m.VendorResend != ""
+	return m.PhoneRetry || m.GPUHandover != nil || m.VendorJob != "" || m.VendorResend != "" || m.VendorSent
 }
 
 // Geolocation mirrors backend/models/geolocation.py after Python validated and resolved it.

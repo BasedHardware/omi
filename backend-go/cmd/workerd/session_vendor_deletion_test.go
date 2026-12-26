@@ -22,8 +22,18 @@ import (
 func vendorDeletionDB(t *testing.T, s *sessionstore.Store) docstoretest.Bench {
 	t.Helper()
 	db := docstoretest.Open(t)
+	readDeletions(t, s, db)
+	return db
+}
+
+// emulatorHost is read at the start, because an accounted database clears the variable.
+var emulatorHost = os.Getenv(docstoretest.HostEnv)
+
+// readDeletions connects the store to the marks that a deletion leaves on the cards.
+func readDeletions(t *testing.T, s *sessionstore.Store, db docstoretest.Bench) {
+	t.Helper()
 	project := strings.Split(db.Raw.Doc("users/owner").Path, "/")[1]
-	r, err := docstore.OpenDeletionReader(t.Context(), docstore.Config{Project: project, Emulator: os.Getenv(docstoretest.HostEnv)})
+	r, err := docstore.OpenDeletionReader(t.Context(), docstore.Config{Project: project, Emulator: emulatorHost})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -37,7 +47,6 @@ func vendorDeletionDB(t *testing.T, s *sessionstore.Store) docstoretest.Bench {
 		t.Fatal(err)
 	}
 	s.ReadDeletion = r.Deleted
-	return db
 }
 
 type deletingVendor struct {

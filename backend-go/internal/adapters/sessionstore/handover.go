@@ -106,7 +106,7 @@ const gpuFailed = `(c.state='failed' AND c.route='gpu' AND c.settled_at IS NULL)
 
 const reopenScope = `c.kind='external_upload' AND s.uid=c.uid AND s.session_id=c.session_id AND ` + visibleSession
 
-const reopenable = `(` + gpuFailed + ` OR ` + expiredHold + `) AND ` + reopenScope
+const reopenable = `(` + gpuFailed + ` OR ` + startsAgain + `) AND ` + reopenScope
 
 // Reopenable reports whether a new upload of this chunk's audio may reopen it,
 // so intake knows to stage that audio again, and whether that copy must be new.
@@ -115,6 +115,9 @@ func (s *Store) Reopenable(ctx context.Context, a queue.Admitting, key session.I
 		return false, false, err
 	}
 	if _, err = s.checkedReopenable(ctx, a, key); err == nil {
+		err = s.checkEnded(ctx, a, key)
+	}
+	if err == nil {
 		err = s.pool.QueryRow(ctx, replaceCopySQL, a.Tenant(), key).Scan(&replace)
 	}
 	if errors.Is(err, pgx.ErrNoRows) || errors.Is(err, session.ErrDeleted) {
@@ -140,7 +143,7 @@ func (s *Store) ReopenableUpload(ctx context.Context, a queue.Admitting, handle 
 		return false, err
 	}
 	rows, err := s.pool.Query(ctx, `WITH c AS MATERIALIZED (SELECT uid,session_id,chunk_key,state,route,kind,settled_at,
-			allowance_deadline,authorized_at,result,object_uri,staging_purge_at,staging_purge_if_refused_at,metadata FROM session_chunks WHERE upload_ids @> ARRAY[$2::text])
+			allowance_deadline,authorized_at,paid,attempts,result,object_uri,staging_purge_at,staging_purge_if_refused_at,metadata FROM session_chunks WHERE upload_ids @> ARRAY[$2::text])
 		SELECT c.chunk_key FROM c,sessions s WHERE c.uid=$1 AND `+reopenable, a.Tenant(), handle)
 	if err != nil {
 		return false, err

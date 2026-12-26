@@ -63,6 +63,7 @@ func (*agedObjects) Delete(context.Context, queue.Admitting, session.Idempotency
 type resendFixture struct {
 	*handoverFixture
 	objects *agedObjects
+	notices int64
 }
 
 func newResendFixture(t *testing.T) *resendFixture {
@@ -328,9 +329,6 @@ func TestResendKeepsOtherFailuresOfHeldAudioClosed(t *testing.T) {
 			}
 		}
 	}
-	purge := func(f *resendFixture) {
-		f.exec("UPDATE session_chunks SET staging_purge_at=NULL,object_uri=NULL,object_generation=NULL WHERE staging_purge_at IS NOT NULL")
-	}
 	due := func(f *resendFixture) {
 		f.exec("UPDATE session_chunks SET allowance_deadline=now()-interval '1 second'")
 	}
@@ -349,7 +347,6 @@ func TestResendKeepsOtherFailuresOfHeldAudioClosed(t *testing.T) {
 			f.exec("INSERT INTO session_privacy_purges(uid,conversation_id) SELECT uid,session_id FROM sessions")
 		}},
 		"refused after its deadline, then lifted": {fail: func(f *resendFixture) { due(f); refuse(f, true) }},
-		"refused, cleaned up, then lifted":        {fail: func(f *resendFixture) { due(f); refuse(f, true); purge(f) }},
 		"expired, then refused and lifted":        {fail: func(f *resendFixture) { f.expireHolds(); refuse(f, true) }},
 		"expired, then refused":                   {fail: func(f *resendFixture) { f.expireHolds(); refuse(f, false) }, refused: true},
 		"journal audio, which has its own way back": {fail: func(f *resendFixture) {

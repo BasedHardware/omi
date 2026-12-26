@@ -108,6 +108,8 @@ const refusalPause = `make_interval(secs=>spread.jitter*LEAST($7::float8,GREATES
 // A saved Soniox job is kept only if it outlives the pause, or the sweep would
 // delete the job that the next pass resumes.
 // A provider reply is not owner usage. Never store its text on this path.
+// vendor_sent stays on the row: an earlier try of a refused send may have reached the vendor, and
+// a saved job says that one did.
 func (s *Store) RefuseVendor(ctx context.Context, a queue.Admitting, l Lease, cause error, stage VendorStage) error {
 	if err := a.Err(); err != nil {
 		return err
@@ -122,8 +124,9 @@ func (s *Store) RefuseVendor(ctx context.Context, a queue.Admitting, l Lease, ca
  state=CASE WHEN $4 THEN 'failed' ELSE 'pending' END,
  settled_at=CASE WHEN $4 THEN statement_timestamp() END,
  attempts=attempts-CASE WHEN $4 THEN 0 ELSE 1 END,
- metadata=CASE WHEN $5 OR NOT EXISTS(SELECT FROM soniox_staging j WHERE j.path=metadata->>'vendor_job'
-   AND j.retry_at > statement_timestamp()+`+refusalPause+`+interval '2 minutes') THEN metadata-'vendor_job' ELSE metadata END,
+ metadata=COALESCE(CASE WHEN $5 OR NOT EXISTS(SELECT FROM soniox_staging j WHERE j.path=metadata->>'vendor_job'
+   AND j.retry_at > statement_timestamp()+`+refusalPause+`+interval '2 minutes') THEN metadata-'vendor_job' ELSE metadata END,'{}'::jsonb)
+   ||CASE WHEN $6 OR metadata ? 'vendor_job' THEN '{"vendor_sent":true}'::jsonb ELSE '{}'::jsonb END,
  paid=paid OR $5,lease_until=NULL,reservation=NULL,reserved_at=NULL,authorized_at=NULL,
  ready_at=statement_timestamp()+`+refusalPause+`
  FROM (SELECT 0.8+0.4*random() AS jitter) spread
