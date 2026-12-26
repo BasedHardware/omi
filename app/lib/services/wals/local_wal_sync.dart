@@ -3066,6 +3066,7 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
         AnalyticsManager.identityChanges.value == identity &&
         prefs.uid == uid &&
         !prefs.savingAudioRetention &&
+        !prefs.retentionWriteRejected &&
         !prefs.unlimitedLocalStorageEnabled &&
         _accountPurges == 0) {
       final recent = prefs.localAudioRetention == SharedPreferencesUtil.localAudioRecent;

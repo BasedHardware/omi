@@ -151,6 +151,7 @@ class SharedPreferencesUtil {
     _cachedConversationsGeneration++;
     _confirmedConversationDeletes.clear();
     _preferences = await SharedPreferences.getInstance();
+    _instance._rejectedAutoRemove = null;
     if (!PhysicalQualification.enabled) await PreferenceQuarantine.restoreThenPrune(_preferences!);
     _appsListRevision++;
     if (!PhysicalQualification.enabled) await _quarantineBootSettings();
@@ -610,6 +611,7 @@ class SharedPreferencesUtil {
   /// Picks up values written natively (the Dart cache doesn't see those otherwise).
   static Future<void> reload() async {
     await _preferences?.reload();
+    _instance._rejectedAutoRemove = null;
   }
 
   int get pendantPagesStored => getInt('pendantPagesStored');
@@ -1247,7 +1249,8 @@ class SharedPreferencesUtil {
 
   // SharedPreferences changes its cache before the platform confirms the write.
   ({bool always, String policy})? _savingRetention;
-  bool get savingAudioRetention => _savingRetention != null;
+  bool get savingAudioRetention => _savingRetention != null || _savingAutoRemove != null;
+  bool get retentionWriteRejected => _rejectedAutoRemove != null;
   bool get unlimitedLocalStorageEnabled => _savingRetention?.always ?? getBool('unlimitedLocalStorageEnabled');
 
   Future<void> chooseAudioRetention({required bool always}) async {
@@ -1287,11 +1290,33 @@ class SharedPreferencesUtil {
   /// local file is only a safety copy. Existing installs are pinned OFF once by
   /// [migrateAutoRemoveSyncedCopiesDefault] so upgrading users keep today's
   /// keep-everything behaviour until they opt in.
-  bool get autoRemoveSyncedCopies => getBool('autoRemoveSyncedCopies', defaultValue: true);
+  bool? _savingAutoRemove;
+  bool? _rejectedAutoRemove;
 
-  set autoRemoveSyncedCopies(bool value) {
-    if (value != autoRemoveSyncedCopies) RetentionPermit.cancel();
-    saveBool('autoRemoveSyncedCopies', value);
+  bool get autoRemoveSyncedCopies =>
+      _savingAutoRemove ?? _rejectedAutoRemove ?? getBool('autoRemoveSyncedCopies', defaultValue: true);
+
+  set autoRemoveSyncedCopies(bool value) => setAutoRemoveSyncedCopies(value);
+
+  Future<bool> setAutoRemoveSyncedCopies(bool value) async {
+    if (savingAudioRetention) return false;
+    final saved = autoRemoveSyncedCopies;
+    _savingAutoRemove = saved;
+    RetentionPermit.cancel();
+    try {
+      if (await saveBool('autoRemoveSyncedCopies', value)) {
+        _rejectedAutoRemove = null;
+        return true;
+      }
+    } catch (_) {
+      // A platform failure can leave only the Dart cache changed.
+    } finally {
+      _savingAutoRemove = null;
+    }
+    // Keep showing the last confirmed value. Do not reload unrelated keys or
+    // enable a sweep until a retry succeeds or we read the store again.
+    _rejectedAutoRemove = saved;
+    return false;
   }
 
   /// One-time split of the auto-remove default, decided on the FIRST launch

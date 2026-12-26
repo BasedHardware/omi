@@ -55,7 +55,7 @@ class _RejectAlways extends InMemorySharedPreferencesStore {
 
   @override
   Future<bool> setValue(String type, String key, Object value) async {
-    if (key == 'flutter.unlimitedLocalStorageEnabled') return false;
+    if (key == 'flutter.unlimitedLocalStorageEnabled' || key == 'flutter.autoRemoveSyncedCopies') return false;
     return super.setValue(type, key, value);
   }
 }
@@ -99,6 +99,23 @@ void main() {
   }
 
   Finder checkOn(String key) => find.descendant(of: find.byKey(Key(key)), matching: find.byIcon(Icons.check));
+
+  for (final enabled in [false, true]) {
+    testWidgets('rejected Auto-Remove keeps the confirmed label, enabled=$enabled', (tester) async {
+      final sync = await pump(tester, {'autoRemoveSyncedCopies': enabled}, reject: true);
+      final prefs = SharedPreferencesUtil();
+      final l10n = AppLocalizations.of(tester.element(find.byType(LocalStoragePage)));
+      final label = keepAudioOnPhoneValue(l10n);
+      final write = prefs.setAutoRemoveSyncedCopies(!enabled);
+      expect(keepAudioOnPhoneValue(l10n), label);
+      expect(await write, isFalse);
+      expect(prefs.retentionWriteRejected, isTrue);
+      expect(keepAudioOnPhoneValue(l10n), label);
+      expect(sync.retentionPasses, 0);
+      await SharedPreferencesUtil.reload();
+      expect(prefs.autoRemoveSyncedCopies, enabled);
+    });
+  }
 
   for (final always in [false, true]) {
     testWidgets('a refused write preserves the saved choice, Always=$always', (tester) async {
