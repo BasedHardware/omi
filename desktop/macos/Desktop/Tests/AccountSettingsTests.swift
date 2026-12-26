@@ -56,17 +56,16 @@ final class AccountSettingsTests: XCTestCase {
   @discardableResult
   private func signIn(
     _ next: String?, after previous: String? = nil, accountsHere: [String] = [], installedApp: Bool = true,
-    otherAppWasUsed: Bool = true, removeGrants: () -> Void = {}
+    otherAppsAccount: String? = nil, removeGrants: () -> Void = {}
   ) -> Bool {
     AccountSettings.handOver(
       from: previous, to: next, sharedFolder: sharedFolder, defaults: defaults, domain: suite,
-      accountsHere: accountsHere, claimsSharedFolder: installedApp, otherAppWasUsed: otherAppWasUsed,
+      accountsHere: accountsHere, claimsSharedFolder: installedApp, otherAppsAccount: otherAppsAccount,
       removeGrants: removeGrants)
   }
 
   /// Preferences of a second Omi app on the same Mac.
   private func withOtherApp(
-    accountsHere: [String] = [],
     _ body: (UserDefaults, _ start: (_ previous: String?, _ next: String) -> Void) throws -> Void
   ) throws {
     let otherSuite = suite + ".other"
@@ -75,7 +74,7 @@ final class AccountSettingsTests: XCTestCase {
     try body(other) { previous, next in
       AccountSettings.handOver(
         from: previous, to: next, sharedFolder: sharedFolder, defaults: other, domain: otherSuite,
-        accountsHere: accountsHere, claimsSharedFolder: true, otherAppWasUsed: true)
+        accountsHere: [], claimsSharedFolder: true, otherAppsAccount: "a")
     }
   }
 
@@ -313,7 +312,7 @@ final class AccountSettingsTests: XCTestCase {
     try LocalMcpStore.upsertServer(
       "one", entry: ["url": "https://example.com", "headers": ["X-Key": "k"], "auth": ["refresh_token": "r"]],
       in: shared.servers)
-    signIn("a", after: "a")
+    signIn("a", after: "a", otherAppsAccount: "b")
     try withOtherApp { other, start in
       start("b", "b")
       let folder = AccountSettings.folder(in: sharedFolder, defaults: other)
@@ -341,7 +340,7 @@ final class AccountSettingsTests: XCTestCase {
   func testWhatTheFirstAccountAddsLaterStaysItsOwn() throws {
     let shared = try writeOwnFiles()
     try LocalMcpStore.upsertServer("before", entry: ["command": "one"], in: shared.servers)
-    signIn("a", after: "a")
+    signIn("a", after: "a", otherAppsAccount: "b")
     try LocalMcpStore.upsertServer("later", entry: ["command": "two", "env": ["KEY": "a"]], in: shared.servers)
     let later = sharedFolder.appendingPathComponent("skills/later", isDirectory: true)
     try FileManager.default.createDirectory(at: later, withIntermediateDirectories: true)
@@ -352,25 +351,80 @@ final class AccountSettingsTests: XCTestCase {
       XCTAssertEqual(Array(servers.keys), ["before"])
       XCTAssertTrue(exists(folder.appendingPathComponent("skills/one")))
       XCTAssertFalse(exists(folder.appendingPathComponent("skills/later")))
-      XCTAssertEqual(
-        try FileManager.default.contentsOfDirectory(atPath: folder.deletingLastPathComponent().path), ["b"],
-        "the copy of the shared files is gone once the other app has it")
     }
   }
 
-  func testNoCopyIsKeptWithoutAnotherOmiApp() throws {
+  func testNoCopyIsMadeWithoutAnotherAccount() throws {
     _ = try writeOwnFiles()
-    signIn("a", after: "a", otherAppWasUsed: false)
+    signIn("a", after: "a", otherAppsAccount: "a")
     XCTAssertFalse(exists(sharedFolder.appendingPathComponent("accounts")))
   }
 
-  func testTheCopyGoesWithTheAccountThatHasTheFolder() throws {
+  func testSomeoneNewIsNotGivenWhatTheOtherAppsAccountUsed() throws {
+    let shared = try writeOwnFiles()
+    signIn("x", otherAppsAccount: "b")
+    XCTAssertEqual(
+      AccountSettings.folder(in: sharedFolder, defaults: defaults).path, sharedFolder.path + "/accounts/x")
+    XCTAssertFalse(exists(sharedFolder.appendingPathComponent("accounts")))
+    try withOtherApp { other, start in
+      start("b", "b")
+      XCTAssertEqual(AccountSettings.folder(in: sharedFolder, defaults: other), sharedFolder)
+      XCTAssertTrue(exists(shared.servers))
+    }
+  }
+
+  func testSomeoneNewWaitsForTheOtherAppToNameItsAccount() throws {
     _ = try writeOwnFiles()
-    signIn("a", after: "a")
-    let copies = sharedFolder.appendingPathComponent("accounts")
-    XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: copies.path).count, 1)
-    erase("a")
-    XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: copies.path), [])
+    signIn("x", otherAppsAccount: "")
+    XCTAssertEqual(
+      AccountSettings.folder(in: sharedFolder, defaults: defaults).path, sharedFolder.path + "/accounts/x")
+    XCTAssertFalse(exists(sharedFolder.appendingPathComponent(".account")))
+  }
+
+  func testTheSamePersonInBothAppsKeepsTheFolder() throws {
+    _ = try writeOwnFiles()
+    signIn("x", otherAppsAccount: "x")
+    XCTAssertEqual(AccountSettings.folder(in: sharedFolder, defaults: defaults), sharedFolder)
+  }
+
+  func testACopyThatFailedIsMadeAtTheNextStart() throws {
+    _ = try writeOwnFiles()
+    let accounts = sharedFolder.appendingPathComponent("accounts")
+    try Data().write(to: accounts)
+    signIn("a", after: "a", otherAppsAccount: "b")
+    XCTAssertFalse(exists(sharedFolder.appendingPathComponent(".account")), "nobody is left without its files")
+    XCTAssertEqual(AccountSettings.folder(in: sharedFolder, defaults: defaults), sharedFolder)
+
+    try FileManager.default.removeItem(at: accounts)
+    signIn("a", after: "a", otherAppsAccount: "b")
+    XCTAssertTrue(exists(accounts.appendingPathComponent("b/skills/one/SKILL.md")))
+    XCTAssertTrue(exists(sharedFolder.appendingPathComponent(".account")))
+  }
+
+  func testTheAccountOfTheOtherAppIsReadFromItsPreferences() {
+    let user = DefaultsKey.authUserId.rawValue
+    XCTAssertEqual(AccountSettings.account(of: [user: "b"], accountsThere: ["b", "c"]), "b")
+    XCTAssertEqual(AccountSettings.account(of: [AccountSettings.holderKey: "b"], accountsThere: ["b", "c"]), "b")
+    XCTAssertEqual(AccountSettings.account(of: [user: ""], accountsThere: ["c"]), "c", "signed out")
+    XCTAssertEqual(AccountSettings.account(of: [:], accountsThere: ["b", "c"]), "")
+  }
+
+  func testKeysEnteredInAnOlderVersionStayWithTheirAccount() {
+    signIn("a")
+    defaults.set("key-a", forKey: apiKey)
+    defaults.set("a", forKey: .byokOwnerUid)
+    // An older version exchanges nothing, but binds the keys to who is signed in.
+    defaults.set("key-b", forKey: apiKey)
+    defaults.set("b", forKey: .byokOwnerUid)
+    defaults.set("vault-a", forKey: vaultPath)
+
+    signIn("b", after: "b")
+    XCTAssertEqual(defaults.string(forKey: apiKey), "key-b")
+    XCTAssertNil(defaults.string(forKey: vaultPath))
+    signIn("a", after: "b")
+    XCTAssertNil(defaults.string(forKey: apiKey), "a key of another account is never put in place")
+    signIn("b", after: "a")
+    XCTAssertEqual(defaults.string(forKey: apiKey), "key-b")
   }
 
   func testConnectionsOfTheMacEndBeforeTheNextAccountIsRecorded() {
@@ -404,7 +458,7 @@ final class AccountSettingsTests: XCTestCase {
       try FileManager.default.createSymbolicLink(
         atPath: sharedFolder.appendingPathComponent("skills/\(name)").path, withDestinationPath: target)
     }
-    signIn("a", after: "a")
+    signIn("a", after: "a", otherAppsAccount: "b")
     try withOtherApp { other, start in
       start("b", "b")
       let skills = AccountSettings.folder(in: sharedFolder, defaults: other).appendingPathComponent("skills")
@@ -423,8 +477,8 @@ final class AccountSettingsTests: XCTestCase {
   func testAnAccountThatWasSignedOutKeepsItsSkillsToo() throws {
     let shared = try writeOwnFiles()
     try Data("{".utf8).write(to: shared.servers)
-    signIn("a", after: "a")
-    try withOtherApp(accountsHere: ["b"]) { other, start in
+    signIn("a", after: "a", otherAppsAccount: "b")
+    try withOtherApp { other, start in
       start(nil, "b")
       let folder = AccountSettings.folder(in: sharedFolder, defaults: other)
       XCTAssertTrue(exists(folder.appendingPathComponent("skills/one/SKILL.md")))

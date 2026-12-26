@@ -125,8 +125,9 @@ enum LocalMcpStore {
   static func copyServers(from source: URL, to target: URL) throws {
     let files = FileManager.default
     guard files.fileExists(atPath: source.path), !files.fileExists(atPath: target.path) else { return }
-    let root = try JSONSerialization.jsonObject(with: Data(contentsOf: source)) as? [String: Any]
-    guard let servers = root?["mcpServers"] as? [String: Any], !servers.isEmpty else { return }
+    // A file with a mistake in it can't be copied, now or later.
+    let servers = readServers(in: source)
+    guard !servers.isEmpty else { return }
     let copies = servers.mapValues { entry -> Any in
       guard var server = entry as? [String: Any] else { return entry }
       server.removeValue(forKey: "auth")

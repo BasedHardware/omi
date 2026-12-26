@@ -78,25 +78,19 @@ enum AccountSettings {
     defaults: UserDefaults = .standard, domain: String? = Bundle.main.bundleIdentifier,
     accountsHere: [String] = accountsWithLocalData(),
     claimsSharedFolder: Bool = AppBuild.productionFamilyBundleIdentifiers.contains(Bundle.main.bundleIdentifier ?? ""),
-    otherAppWasUsed: Bool = otherInstalledAppWasUsed(),
+    otherAppsAccount: String? = accountOfOtherInstalledApp(),
     removeGrants: () -> Void = {}
   ) -> Bool {
     let holder =
       defaults.string(forKey: holderKey) ?? previousOwner ?? defaults.string(forKey: .byokOwnerUid)
       ?? presumedHolder(accountsHere: accountsHere, nextOwner: nextOwner)
     if holder != nil || nextOwner != nil, defaults.string(forKey: firstHolderKey) == nil {
-      let isSecondApp = claimsSharedFolder && owner(ofSharedFolder: sharedFolder) != nil
-      if let holder, holder == previousOwner || accountsHere.contains(holder) {
-        if claimsSharedFolder { claim(sharedFolder, for: holder, keepingCopy: otherAppWasUsed) }
-        takeCopy(of: sharedFolder, for: holder)
-      }
-      if isSecondApp { removeCopy(of: sharedFolder) }
-      defaults.set(holder ?? "", forKey: firstHolderKey)
+      // Someone new to this app has no part in what the other app's account used.
+      let isNew = holder != previousOwner && !accountsHere.contains(holder ?? "")
+      defaults.set(isNew && otherAppsAccount != nil ? "" : holder ?? "", forKey: firstHolderKey)
     }
-    if claimsSharedFolder, let first = defaults.string(forKey: firstHolderKey) {
-      claim(sharedFolder, for: first, keepingCopy: otherAppWasUsed)
-    }
-    let inPlace = domain.flatMap { defaults.persistentDomain(forName: $0) }?.filter { isAccountKey($0.key) } ?? [:]
+    if claimsSharedFolder { claim(sharedFolder, for: defaults.string(forKey: firstHolderKey), and: otherAppsAccount) }
+    var inPlace = domain.flatMap { defaults.persistentDomain(forName: $0) }?.filter { isAccountKey($0.key) } ?? [:]
     guard let nextOwner, nextOwner != holder else {
       if let holder { defaults.set(holder, forKey: holderKey) }
       if let nextOwner {
@@ -108,6 +102,13 @@ enum AccountSettings {
     }
 
     if holder != "" {
+      // Provider keys are bound to an account only after the exchange. Ones that name the next
+      // account already were entered in an older version of the app, and are put back below.
+      if defaults.string(forKey: .byokOwnerUid) == nextOwner {
+        defaults.set(
+          inPlace.filter { providerKeys.contains($0.key) }, forKey: savedProviderKeysKey(for: nextOwner))
+        inPlace = inPlace.filter { !providerKeys.contains($0.key) }
+      }
       // Values with no known owner are kept, but given to nobody.
       defaults.set(inPlace, forKey: savedKey(for: holder ?? "unknown"))
     }
@@ -195,10 +196,7 @@ enum AccountSettings {
     do {
       if FileManager.default.fileExists(atPath: own.path) { try FileManager.default.removeItem(at: own) }
       // What people put into the shared folder themselves stays, but is nobody's now.
-      if ownsSharedFolder {
-        removeCopy(of: sharedFolder)
-        try Data().write(to: ownerFile(in: sharedFolder))
-      }
+      if ownsSharedFolder { try Data().write(to: ownerFile(in: sharedFolder)) }
     } catch {
       logError("AccountSettings: could not remove the files of a deleted account", error: error)
     }
@@ -233,62 +231,69 @@ enum AccountSettings {
     try? String(contentsOf: ownerFile(in: shared), encoding: .utf8).trimmingCharacters(in: .whitespacesAndNewlines)
   }
 
-  private static func claim(_ shared: URL, for ownerID: String, keepingCopy: Bool) {
-    guard !ownerID.isEmpty, owner(ofSharedFolder: shared) == nil else { return }
-    // Before the folder has a name: what its account adds afterwards is its own.
-    if keepingCopy { copyFiles(from: shared, to: copyFolder(of: shared)) }
-    let draft = shared.appendingPathComponent(".account-\(UUID().uuidString)")
-    defer { try? FileManager.default.removeItem(at: draft) }
+  /// The folder goes to the account that used it in this app, else to the other app's. That one used
+  /// the same files, so it goes on with a copy of them in a folder of its own.
+  private static func claim(_ shared: URL, for first: String?, and other: String?) {
+    let accounts = [first, other].compactMap { $0 }.filter { !$0.isEmpty }
+    guard let ownerID = accounts.first, owner(ofSharedFolder: shared) == nil else { return }
+    let copy = accounts.last.flatMap { $0 == ownerID ? nil : ownFolder(of: $0, in: shared) }
     do {
+      // Before the folder has a name: what its account adds afterwards is its own.
+      if let copy { try copyFiles(from: shared, to: copy) }
+      let draft = shared.appendingPathComponent(".account-\(UUID().uuidString)")
+      defer { try? FileManager.default.removeItem(at: draft) }
       try createPrivateFolder(shared)
       try Data(ownerID.utf8).write(to: draft)
       // The link appears with its content or not at all, and never replaces a file.
       try FileManager.default.linkItem(at: draft, to: ownerFile(in: shared))
     } catch CocoaError.fileWriteFileExists {
       // Another Omi app was faster, and its account keeps the folder.
+      if let copy, copy.lastPathComponent == owner(ofSharedFolder: shared) {
+        try? FileManager.default.removeItem(at: copy)
+      }
     } catch {
+      // The folder has no name yet, so the next start tries again.
       logError("AccountSettings: could not record whose folder this is", error: error)
     }
   }
 
-  /// The files that every account used until the folder got its name, kept for
-  /// the account of the other installed app.
-  private static func copyFolder(of shared: URL) -> URL { ownFolder(of: ".before-accounts", in: shared) }
-
-  private static func removeCopy(of shared: URL) {
-    do {
-      try FileManager.default.removeItem(at: copyFolder(of: shared))
-    } catch CocoaError.fileNoSuchFile {
-    } catch {
-      logError("AccountSettings: could not remove the copy of the shared files", error: error)
-    }
+  /// The account that uses the other installed Omi app: empty if nobody can tell, nil if that app
+  /// was never used on this Mac.
+  static func accountOfOtherInstalledApp() -> String? {
+    let apps = AppBuild.productionFamilyBundleIdentifiers
+    guard let this = Bundle.main.bundleIdentifier, apps.contains(this), let other = apps.first(where: { $0 != this }),
+      let preferences = UserDefaults.standard.persistentDomain(forName: other), !preferences.isEmpty
+    else { return nil }
+    let identity = DesktopStorageIdentity(
+      bundleIdentifier: other, localProfileEnabled: false, localProfileStorageName: nil)
+    let root = identity.applicationSupportPathComponents.reduce(
+      DesktopLocalProfile.applicationSupportURL().deletingLastPathComponent()
+    ) { $0.appendingPathComponent($1, isDirectory: true) }
+    return account(of: preferences, accountsThere: accountsWithLocalData(root: root))
   }
 
-  /// Whether the other installed Omi app has preferences on this Mac.
-  static func otherInstalledAppWasUsed() -> Bool {
-    AppBuild.productionFamilyBundleIdentifiers.contains {
-      $0 != Bundle.main.bundleIdentifier && UserDefaults.standard.persistentDomain(forName: $0)?.isEmpty == false
-    }
+  static func account(of preferences: [String: Any], accountsThere: [String]) -> String {
+    let named = [DefaultsKey.authUserId.rawValue, holderKey].compactMap { preferences[$0] as? String }
+    return named.first { !$0.isEmpty } ?? (accountsThere.count == 1 ? accountsThere[0] : "")
   }
 
-  /// When the folder is another account's, because a different Omi app named it
-  /// first, an account that was using it goes on with a copy of its files.
-  private static func takeCopy(of shared: URL, for ownerID: String) {
-    guard let owner = owner(ofSharedFolder: shared), owner != ownerID else { return }
-    copyFiles(from: copyFolder(of: shared), to: ownFolder(of: ownerID, in: shared))
-  }
-
-  private static func copyFiles(from source: URL, to target: URL) {
-    do {
-      try LocalMcpStore.copyServers(
-        from: source.appendingPathComponent("mcp.json"), to: target.appendingPathComponent("mcp.json"))
-    } catch {
-      logError("AccountSettings: could not copy the servers", error: error)
-    }
-    do {
-      try copySkills(from: source.appendingPathComponent("skills"), into: target)
-    } catch {
-      logError("AccountSettings: could not copy the skills", error: error)
+  private static func copyFiles(from source: URL, to target: URL) throws {
+    let copies = [
+      {
+        try LocalMcpStore.copyServers(
+          from: source.appendingPathComponent("mcp.json"), to: target.appendingPathComponent("mcp.json"))
+      },
+      { try copySkills(from: source.appendingPathComponent("skills"), into: target) },
+    ]
+    for copy in copies {
+      do {
+        try copy()
+      } catch let error as CocoaError where (512..<1024).contains(error.errorCode) {
+        // Could not be written, for example because the disk is full: worth another try.
+        throw error
+      } catch {
+        logError("AccountSettings: could not copy a part of the shared files", error: error)
+      }
     }
   }
 
