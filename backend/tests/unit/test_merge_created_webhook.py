@@ -129,37 +129,3 @@ def test_committed_merge_announces_the_merged_conversation_once_transfer_succeed
         ('merge_completed', merged_id),
     ]
     fail.assert_not_called()
-
-
-def test_a_merge_whose_notes_fail_keeps_the_sources(monkeypatch):
-    events, fail = _install(monkeypatch, lambda: True)
-
-    def broken(*args, **kwargs):
-        raise TimeoutError('synthetic notes outage')
-
-    monkeypatch.setattr(sys.modules['utils.conversations.process_conversation'], 'process_conversation', broken)
-
-    merge.perform_merge_async('u1', ['c1', 'c2'])
-
-    assert events == []  # no transfer, no source deletion, no "merge completed"
-    merge.lifecycle_service.complete.assert_not_called()
-    fail.assert_called_once()
-    assert fail.call_args.kwargs['failure_phase'] is merge.MergeFailurePhase.BEFORE_SOURCE_DELETION
-
-
-def test_a_durable_merge_whose_notes_fail_hands_the_sources_back_at_once(monkeypatch):
-    events, fail = _install(monkeypatch, lambda: True)
-
-    def broken(*args, **kwargs):
-        raise TimeoutError('synthetic notes outage')
-
-    monkeypatch.setattr(sys.modules['utils.conversations.process_conversation'], 'process_conversation', broken)
-    monkeypatch.setattr(merge.lifecycle_service.merge_jobs, 'checkpoint', lambda *args: None)
-    reconcile = MagicMock(return_value='rolled_back')
-    monkeypatch.setattr(merge.lifecycle_service.merge_jobs, 'reconcile', reconcile)
-
-    done = merge.perform_merge_async('u1', ['c1', 'c2'], merge_job_id='job', merge_lease_epoch=1, merge_target_id='m')
-
-    assert done is False and events == []
-    fail.assert_not_called()  # recovery alone releases the claimed sources...
-    reconcile.assert_called_once_with('job', owner_epoch=1)  # ...now, not when the lease runs out

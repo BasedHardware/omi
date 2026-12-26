@@ -79,10 +79,6 @@ import logging
 logger = logging.getLogger(__name__)
 
 
-class MergeNotesFailed(RuntimeError):
-    """The merged conversation got no notes. The attempt is over and its sources are untouched."""
-
-
 class MergeFailurePhase(str, Enum):
     """Where perform_merge_async had progressed when failure handling runs."""
 
@@ -493,10 +489,10 @@ def perform_merge_async(
             except FinalizationOwnedElsewhere:
                 raise
             except Exception as e:
-                # Without its notes the merged record cannot replace the sources: fail the
-                # merge while they are untouched, so failure handling gives them back.
-                logger.error('Error processing merged conversation: %s', type(e).__name__)
-                raise MergeNotesFailed(type(e).__name__) from e
+                logger.error(f"Error processing merged conversation: {e}")
+                # Even if processing fails, continue with cleanup
+                # Mark conversation as completed
+                lifecycle_service.complete(uid, new_conversation_id)
         else:
             # If not reprocessing, just mark as completed
             lifecycle_service.complete(uid, new_conversation_id)
@@ -585,7 +581,7 @@ def perform_merge_async(
             # Recovery alone owns rollback of durable claims. A stale worker
             # must never complete sources belonging to a newer lease/job.
             logger.warning('event=conversation_merge outcome=recovery_pending exception_type=%s', type(e).__name__)
-            if isinstance(e, (SkippedAudioNotCovered, MergeNotesFailed)):
+            if isinstance(e, SkippedAudioNotCovered):
                 _release_stopped_merge(merge_job_id, merge_lease_epoch)
             return False
         logger.error(f"Merge failed with exception: {e}")
@@ -601,7 +597,7 @@ def perform_merge_async(
 
 
 def _release_stopped_merge(job_id: str, epoch: int) -> None:
-    """Hand the sources back now: this attempt is over, so waiting out its lease changes nothing."""
+    """Hand the sources back now: waiting out the lease can't change a stop on skipped audio."""
     try:
         lifecycle_service.merge_jobs.reconcile(job_id, owner_epoch=epoch)
     except Exception as e:
@@ -1084,29 +1080,6 @@ def _sync_source_task_reminder(
     )
 
 
-def _delete_conversation_tasks(uid: str, conversation_id: str) -> None:
-    """Delete a conversation's task rows, then best-effort what else each row owned."""
-    import database.action_items as action_items_db
-
-    # Read them first: a deleted row can still own a client-scheduled reminder, and the client
-    # only cancels it on the deletion data message (#5085), so send one per open dated task,
-    # like the conversation delete path does.
-    items = action_items_db.get_action_items_by_conversation(uid, conversation_id)
-    action_items_db.delete_action_items_for_conversation(uid, conversation_id)
-    try:
-        _cancel_open_dated_task_reminders(uid, items)
-    except Exception as e:
-        logger.error(f"Error cancelling task reminders for {conversation_id}: {e}")
-    # The rows are gone from Firestore but their Pinecone vectors would survive as ghosts:
-    # find_similar_action_items feeds the extraction prompt so the LLM can suppress duplicate
-    # tasks, and a deleted task's vector makes a real new task look like a duplicate.
-    try:
-        if items:
-            delete_action_item_vectors_batch(uid, [item['id'] for item in items])
-    except Exception as e:
-        logger.error(f"Error deleting task vectors for {conversation_id}: {e}")
-
-
 def _cancel_open_dated_task_reminders(uid: str, items: List[Dict]) -> None:
     """Best-effort cancel of client-scheduled reminders for rows just deleted.
 
@@ -1236,6 +1209,9 @@ def _delete_conversation_and_related_data(
         retain_capture = fence_record_audio_removal(
             uid, conversation_id, **({'merge_claim': merge_claim} if merge_claim else {})
         )
+    # Import here to avoid circular imports
+    import database.action_items as action_items_db
+
     try:
         memory_service = MemoryService(db_client=firestore_db)
         skip_retraction = retraction_can_be_skipped(
@@ -1273,11 +1249,29 @@ def _delete_conversation_and_related_data(
         raise
 
     try:
-        _delete_conversation_tasks(uid, conversation_id)
+        # Delete action items from standalone collection. Read them first: a deleted
+        # row can still own a client-scheduled reminder, and the client only cancels
+        # it on the deletion data message (#5085), so the merge has to send one per
+        # open dated task, like the conversation delete path does.
+        source_items = action_items_db.get_action_items_by_conversation(uid, conversation_id)
+        action_items_db.delete_action_items_for_conversation(uid, conversation_id)
     except Exception as e:
         logger.error(f"Error deleting action items for {conversation_id}: {e}")
         if retain_capture:
             raise
+    else:
+        try:
+            _cancel_open_dated_task_reminders(uid, source_items)
+        except Exception as e:
+            logger.error(f"Error cancelling task reminders for {conversation_id}: {e}")
+        # The rows are gone from Firestore but their Pinecone vectors would survive as ghosts:
+        # find_similar_action_items feeds the extraction prompt so the LLM can suppress duplicate
+        # tasks, and a deleted task's vector makes a real new task look like a duplicate.
+        try:
+            if source_items:
+                delete_action_item_vectors_batch(uid, [item['id'] for item in source_items])
+        except Exception as e:
+            logger.error(f"Error deleting task vectors for {conversation_id}: {e}")
 
     if retain_capture:
         # Sync bridges retain redirect tombstones and original audio: another
@@ -1350,11 +1344,6 @@ def cleanup_failed_merge_target(uid: str, merged_conversation_id: str) -> bool:
         )
         return False
 
-    try:
-        # Its own extraction only: the sources still hold theirs, so these would stay as copies.
-        _delete_conversation_tasks(uid, merged_conversation_id)
-    except Exception as e:
-        logger.error(f"Error deleting merged conversation tasks for {merged_conversation_id}: {e}")
     try:
         conversations_db.delete_conversation_photos(uid, merged_conversation_id)
     except Exception as e:
