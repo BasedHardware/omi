@@ -68,10 +68,10 @@ func (s *Store) releaseFitting(ctx context.Context, a queue.Admitting, period st
 	if err != nil {
 		return err
 	}
-	return s.releaseCompared(ctx, uid, period, recorded)
+	return s.releaseCompared(ctx, a, period, recorded)
 }
 
-func (s *Store) releaseCompared(ctx context.Context, uid, period string, recorded map[session.IdempotencyKey]float64) error {
+func (s *Store) releaseCompared(ctx context.Context, a queue.Admitting, period string, recorded map[session.IdempotencyKey]float64) error {
 	var aside, wanted []string
 	var seconds []float64
 	for key, repeat := range recorded {
@@ -81,6 +81,20 @@ func (s *Store) releaseCompared(ctx context.Context, uid, period string, recorde
 			wanted = append(wanted, string(key))
 		}
 	}
+	uid := a.Tenant()
+	copies := waitingCopies{}
+	if len(wanted) > 0 {
+		left, known, err := ownerLeft(ctx, s.pool, uid, period, s.Plans.Clock.Now())
+		if err != nil {
+			return err
+		}
+		if known && left > 0 && left < fundedSeconds/10 {
+			copies, err = s.checkWaiting(ctx, a, wanted, false, left)
+		}
+		if err != nil {
+			return err
+		}
+	}
 	return s.withLeft(ctx, uid, period, func(tx pgx.Tx, left float64) error {
 		if _, err := tx.Exec(ctx, setAsideHeldSQL, uid, aside, seconds); err != nil || len(wanted) == 0 {
 			return err
@@ -88,7 +102,7 @@ func (s *Store) releaseCompared(ctx context.Context, uid, period string, recorde
 		var waiting bool
 		var charged float64
 		var chunks int64
-		if err := tx.QueryRow(ctx, releaseHeldSQL, uid, false, left, 0, PaidReleaseRate, period, wanted).
+		if err := tx.QueryRow(ctx, releaseHeldSQL, uid, false, left, 0, PaidReleaseRate, period, wanted, copies).
 			Scan(&waiting, &charged, &chunks); err != nil || charged <= 0 {
 			return err
 		}

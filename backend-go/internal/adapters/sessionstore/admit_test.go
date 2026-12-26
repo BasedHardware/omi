@@ -26,6 +26,7 @@ func testStore(t *testing.T) (*Store, *queue.Store) {
 	}
 	t.Cleanup(pool.Close)
 	s := New(pool, h.Store)
+	s.Policy = &testAudioPolicy{}
 	if err := s.Migrate(t.Context()); err != nil {
 		t.Fatal(err)
 	}

@@ -224,57 +224,49 @@ const liveComputeReservation = `c.uid=$1 AND c.chunk_key=$2 AND c.reservation=$3
 const activeComputeReservation = liveComputeReservation + `
           AND (s.kind<>'native_record' OR c.retention_generation=(` + openRecording + ` FOR SHARE))
           AND ((c.route<>'gpu' AND NOT ` + failedOnce + `) OR COALESCE(c.metadata->>'funding'='byok',false) OR EXISTS (SELECT FROM queue_tenants t WHERE t.uid=$1 AND t.entitlement_check_at IS NULL))
-          AND (NOT ` + failedOnce + ` OR (` + visibleSession + `))`
+          AND ` + waitingPrivacy + ` AND (c.metadata->>'replaced_lease') IS DISTINCT FROM c.reservation`
 
 const authorizeSQL = `UPDATE session_chunks c SET authorized_at=statement_timestamp()
 		FROM sessions s WHERE c.authorized_at IS NULL AND ` + activeComputeReservation
 
-// Authorize is a one-shot grant. A repeated call, including a retry after an
-// ambiguous response, cannot return another grant.
+// Authorize consumes a grant only if the lease still names the copy we checked.
 func (s *Store) Authorize(ctx context.Context, a queue.Admitting, key session.IdempotencyKey, token string) (bool, error) {
-	if err := a.Err(); err != nil {
-		return false, err
-	}
-	// Do not burn the one-shot grant on an unavailable Firestore read.
-	// Ordinary sessions retain the single-statement path.
-	tag, err := s.pool.Exec(ctx, authorizeSQL+" AND s.journal_generation IS NULL", a.Tenant(), key, token)
-	if err != nil || tag.RowsAffected() == 1 {
-		return tag.RowsAffected() == 1, err
-	}
-	const probe = `SELECT s.journal_generation FROM session_chunks c,sessions s WHERE
-        c.authorized_at IS NULL AND s.journal_generation IS NOT NULL AND ` + activeComputeReservation
-	if open, checkErr := s.checkedGrant(ctx, a, probe, key, token); !open || checkErr != nil {
-		return false, checkErr
-	}
-	tag, err = s.pool.Exec(ctx, authorizeSQL+" AND s.journal_generation IS NOT NULL", a.Tenant(), key, token)
-	return tag.RowsAffected() == 1, err
+	return s.checkedGrant(ctx, a, key, token, "c.authorized_at IS NULL", authorizeSQL)
 }
 
-const recheckGPUSQL = `SELECT s.journal_generation FROM session_chunks c, sessions s
-        WHERE c.route='gpu' AND c.authorized_at IS NOT NULL AND ` + activeComputeReservation
+const recheckGPUSQL = `SELECT 1 FROM session_chunks c, sessions s WHERE c.route='gpu' AND c.authorized_at IS NOT NULL AND ` + activeComputeReservation
 
-// RecheckGPU validates a previously granted reservation without granting,
-// renewing or settling it. Unpaid reservations cannot dispatch.
+// RecheckGPU validates a previously granted reservation without spending another grant.
 func (s *Store) RecheckGPU(ctx context.Context, a queue.Admitting, key session.IdempotencyKey, token string) (bool, error) {
+	return s.checkedGrant(ctx, a, key, token, "c.route='gpu' AND c.authorized_at IS NOT NULL", recheckGPUSQL)
+}
+
+// Re-read policy after external I/O. A hold can change without a new generation.
+func (s *Store) checkedGrant(ctx context.Context, a queue.Admitting, key session.IdempotencyKey, token, stage, query string) (bool, error) {
 	if err := a.Err(); err != nil {
 		return false, err
 	}
-	return s.checkedGrant(ctx, a, recheckGPUSQL, key, token)
-}
-
-func (s *Store) checkedGrant(ctx context.Context, a queue.Admitting, query string, key session.IdempotencyKey, token string) (bool, error) {
-	var generation *int64
-	err := s.pool.QueryRow(ctx, query, a.Tenant(), key, token).Scan(&generation)
+	var journal *int64
+	c := session.Chunk{Key: key, UID: a.Tenant()}
+	err := s.pool.QueryRow(ctx, `SELECT s.journal_generation,c.object_uri,c.object_generation FROM session_chunks c, sessions s WHERE `+stage+" AND "+activeComputeReservation, a.Tenant(), key, token).Scan(&journal, &c.Object.URI, &c.Object.Generation)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return false, nil
 	}
 	if err != nil {
 		return false, err
 	}
-	if err = s.JournalOpen(ctx, a, generation); err != nil {
+	if err = s.JournalOpen(ctx, a, journal); err != nil {
 		return false, err
 	}
-	return true, nil
+	copies, err := s.checkedCopies(ctx, a, []session.Chunk{c})
+	if err != nil || !copies[0] {
+		return false, s.pauseCopy(ctx, a, key, token, stage)
+	}
+	tag, err := s.pool.Exec(ctx, query+` AND c.object_uri=$4 AND c.object_generation=$5 AND s.journal_generation IS NOT DISTINCT FROM $6::bigint`, a.Tenant(), key, token, c.Object.URI, c.Object.Generation, journal)
+	if err == nil && tag.RowsAffected() == 0 {
+		return false, s.pauseCopy(ctx, a, key, token, stage)
+	}
+	return tag.RowsAffected() == 1, err
 }
 
 // Release can only reopen a reservation that never crossed the paid boundary.

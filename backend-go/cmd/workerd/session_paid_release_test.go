@@ -33,6 +33,7 @@ func TestSessionPaidReleaseRouteReleasesOnlyAfterThePlanIsPaid(t *testing.T) {
 	}
 	t.Cleanup(pool.Close)
 	store := sessionstore.New(pool, h.Store)
+	store.Policy = openAudio{}
 	if err := store.Migrate(ctx); err != nil {
 		t.Fatal(err)
 	}
@@ -74,6 +75,7 @@ func TestSessionPaidReleaseRouteReleasesOnlyAfterThePlanIsPaid(t *testing.T) {
 		observeRelease: func(state string) { states[state]++ }}
 	mux := http.NewServeMux()
 	edge.mount(mux)
+	var allowance string
 	call := func(owner, body string) (int, paidReleaseReply) {
 		t.Helper()
 		encoded := base64.RawURLEncoding.EncodeToString([]byte(owner)) + ":" + strconv.FormatInt(now.Unix()+30, 10)
@@ -81,6 +83,11 @@ func TestSessionPaidReleaseRouteReleasesOnlyAfterThePlanIsPaid(t *testing.T) {
 		mac.Write([]byte(http.MethodPost + "\n" + sessionPaidRelease + "\n" + encoded))
 		request := httptest.NewRequestWithContext(ctx, http.MethodPost, sessionPaidRelease, strings.NewReader(body))
 		request.Header.Set("X-Omi-Session-Owner", encoded+"."+base64.RawURLEncoding.EncodeToString(mac.Sum(nil)))
+		if allowance != "" {
+			grant := hmac.New(sha256.New, secret)
+			grant.Write([]byte("allowance\nPOST\n" + sessionPaidRelease + "\n" + encoded + "\n" + allowance))
+			request.Header.Set(sessionAllowanceHeader, allowance+"."+base64.RawURLEncoding.EncodeToString(grant.Sum(nil)))
+		}
 		response := httptest.NewRecorder()
 		mux.ServeHTTP(response, request)
 		var reply paidReleaseReply
@@ -98,6 +105,17 @@ func TestSessionPaidReleaseRouteReleasesOnlyAfterThePlanIsPaid(t *testing.T) {
 	if code, got := call(uid, key); code != http.StatusOK || got != reply("unpaid", 0, 0) {
 		t.Fatalf("free owner = %d %v", code, got)
 	}
+	allowance = "16:" + now.UTC().Format("2006-01")
+	store.Policy = openAudio{blocked: true}
+	if code, got := call(uid, key); code != 200 || got.State != "capped" || got.Chunks != 0 {
+		t.Fatalf("closed copy %d %+v", code, got)
+	}
+	store.Policy = nil
+	if code, _ := call(uid, key); code != 503 {
+		t.Fatalf("unavailable policy %d", code)
+	}
+	store.Policy = openAudio{}
+	allowance = ""
 	if _, err := user.Set(ctx, paidPlan); err != nil {
 		t.Fatal(err)
 	}
@@ -133,7 +151,7 @@ func TestSessionPaidReleaseRouteReleasesOnlyAfterThePlanIsPaid(t *testing.T) {
 	if err := pool.QueryRow(ctx, "SELECT count(*) FROM session_chunks WHERE uid=$1 AND ready_at='infinity'", deleting).Scan(&parked); err != nil || parked != 1 {
 		t.Fatalf("deleting owner parked = %d, %v", parked, err)
 	}
-	if len(states) != 2 {
+	if len(states) != 3 || states["capped"] != 1 {
 		t.Fatalf("a refused owner was counted: %v", states)
 	}
 	for _, body := range []string{`{}`, `{"key":""}`, `{"key":"` + strings.Repeat("k", 257) + `"}`, `{"key":"a","uid":"other"}`, `{"key":"a"}{}`} {

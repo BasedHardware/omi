@@ -104,7 +104,7 @@ func openSessionRuntime(ctx, startup context.Context, cfg config, q *queue.Store
 	codec := crypt.New(cfg.encryptionSecret)
 	objects := batchobjects.SessionObjects{Objects: storage.Objects, Bucket: s.bucket, Namespace: s.namespace, Codec: codec}
 	store.Plans = &sessionstore.PlanReader{Docs: docs, Clock: clock.System{}}
-	store.Copies = objects
+	store.Copies, store.Policy = objects, objects
 	ops, intakes, invalid, steps, paidReleases := registerSessionMetrics(registry, store)
 	sampler, custody, ages, custodyFailures, err := registerSamplers(registry, store, cfg)
 	if err != nil {

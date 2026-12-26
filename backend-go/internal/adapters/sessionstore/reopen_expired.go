@@ -41,7 +41,8 @@ func (s *Store) Replaced(ctx context.Context, a queue.Admitting, key session.Ide
 	}
 	ctx, cancel := pg.Cleanup(ctx, 5*time.Second)
 	defer cancel()
-	_, err := s.pool.Exec(ctx, `UPDATE session_chunks c SET object_uri=$4,object_generation=$5
+	_, err := s.pool.Exec(ctx, `UPDATE session_chunks c SET object_uri=$4,object_generation=$5,
+ metadata=CASE WHEN c.state='reserved' AND c.object_generation<>$5 THEN COALESCE(c.metadata,'{}'::jsonb)||jsonb_build_object('replaced_lease',c.reservation) ELSE c.metadata END
 		WHERE c.uid=$1 AND c.chunk_key=$2 AND c.object_generation=$3`, a.Tenant(), key, old.Generation, now.URI, now.Generation)
 	return err
 }

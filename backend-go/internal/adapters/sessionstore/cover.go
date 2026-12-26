@@ -80,7 +80,9 @@ const releaseCoveredSQL = `WITH picked AS (
  metadata=(COALESCE(c.metadata,'{}'::jsonb)-'fresh')
   ||CASE WHEN $4::bigint>0 THEN jsonb_build_object('paid_until',$4::bigint) ELSE '{}'::jsonb END
   ||CASE WHEN $5::text<>'' THEN jsonb_build_object('free_period',$5::text,'free_reserved',c.capture_end_s-c.capture_start_s) ELSE '{}'::jsonb END
- FROM picked p WHERE c.uid=$1 AND c.chunk_key=p.chunk_key AND c.state IN ('pending','failed')`
+ FROM picked p WHERE c.uid=$1 AND c.chunk_key=p.chunk_key AND c.state IN ('pending','failed')
+ AND ($6::jsonb->>c.chunk_key)::bigint=c.object_generation AND EXISTS (
+ SELECT FROM sessions s WHERE s.uid=c.uid AND s.session_id=c.session_id AND ` + waitingPrivacy + `)`
 
 // stagedCopy names one stored copy of a chunk's audio.
 type stagedCopy struct {
@@ -122,8 +124,9 @@ func (s *Store) expiredCopies(ctx context.Context, a queue.Admitting) (map[stage
 
 // coverPick is what one release returns to work, oldest first, each with its delay.
 type coverPick struct {
-	keys  []string
-	after []float64
+	waiting int64
+	keys    []string
+	after   []float64
 	// aside are chunks to set aside, each with how many of its seconds are already recorded.
 	aside    []string
 	recorded []float64
@@ -155,6 +158,10 @@ func pickCovered(ctx context.Context, tx pgx.Tx, uid string, limit float64, copi
 		case out.OverLimit > 0 || c.expired && !checked || !read || out.Seconds+c.seconds() > limit:
 			out.OverLimit++
 		default:
+			if seconds == copyUnavailable {
+				pick.waiting++
+				continue
+			}
 			pick.keys, pick.after = append(pick.keys, string(c.key)), append(pick.after, out.Seconds/PaidReleaseRate)
 			out.Seconds += c.seconds()
 			out.Chunks++
@@ -184,6 +191,10 @@ func (s *Store) releaseCovered(ctx context.Context, a queue.Admitting, key strin
 		return out, err
 	}
 	recorded, err := s.recordedSeconds(ctx, a, copies)
+	if err != nil {
+		return out, err
+	}
+	plan.checked, err = s.checkCovered(ctx, a, plan, recorded)
 	if err != nil {
 		return out, err
 	}
@@ -227,6 +238,7 @@ func (s *Store) releaseCoveredOnce(ctx context.Context, tx pgx.Tx, uid, key stri
 	if err != nil {
 		return out, err
 	}
+	out.OverLimit += pick.waiting
 	if out.Recorded > 0 {
 		if _, err = tx.Exec(ctx, setAsideSQL, uid, pick.aside, pick.recorded); err != nil {
 			return out, err
@@ -244,7 +256,7 @@ func (s *Store) releaseCoveredOnce(ctx context.Context, tx pgx.Tx, uid, key stri
 	if plan.paid() {
 		paidUntil = plan.PaidUntil
 	}
-	tag, err := tx.Exec(ctx, releaseCoveredSQL, uid, pick.keys, pick.after, paidUntil, period)
+	tag, err := tx.Exec(ctx, releaseCoveredSQL, uid, pick.keys, pick.after, paidUntil, period, plan.checked)
 	if err != nil {
 		return out, err
 	}

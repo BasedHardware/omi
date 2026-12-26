@@ -27,7 +27,7 @@ const sonioxOrigin = "https://api.soniox.com/v1"
 // SonioxStaging durably holds each remote Soniox path until its DELETE is
 // confirmed, so a crash or database outage cannot strand the vendor copy.
 type SonioxStaging interface {
-	CheckSonioxPost(ctx context.Context, a queue.Admitting, key string) error
+	CheckSonioxPost(ctx context.Context, a queue.Admitting, key, token string) error
 	RecordSonioxStaging(ctx context.Context, path string) error
 	ForgetSonioxStaging(ctx context.Context, path string) error
 	// RecordVendorJob saves the paid job on its chunk, so another call can resume it.
@@ -181,7 +181,7 @@ func (s *ReservedSoniox) stageFile(ctx, call context.Context, a queue.Admitting,
 	}
 	body := io.MultiReader(bytes.NewReader(framing.Bytes()[:prefix]), bytes.NewReader(in.Audio),
 		bytes.NewReader(framing.Bytes()[prefix:]))
-	if err := s.staging.CheckSonioxPost(call, a, in.ChunkKey); err != nil {
+	if err := s.staging.CheckSonioxPost(call, a, in.ChunkKey, in.Reservation); err != nil {
 		return uuid.Nil, unbilledSendError{err}
 	}
 	var file sonioxState
@@ -226,7 +226,7 @@ func pollAgain(err error) bool {
 func (s *ReservedSoniox) createTranscription(call context.Context, a queue.Admitting, in Request, payload []byte, dst *sonioxState) error {
 	delay := time.Second
 	for {
-		if err := s.staging.CheckSonioxPost(call, a, in.ChunkKey); err != nil {
+		if err := s.staging.CheckSonioxPost(call, a, in.ChunkKey, in.Reservation); err != nil {
 			return unbilledSendError{err}
 		}
 		err := s.call(call, http.MethodPost, "/transcriptions", "application/json", bytes.NewReader(payload), dst)

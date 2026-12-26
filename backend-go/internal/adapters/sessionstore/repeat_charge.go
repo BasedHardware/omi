@@ -64,7 +64,7 @@ func (s *Store) resolveSpeech(ctx context.Context, uid string) error {
 			return nil
 		}
 		// After any other failure the 24-hour fallback still counts.
-		return s.applyDue(ctx, uid, due, recorded)
+		return s.applyDue(ctx, sc.Admitting(), due, recorded)
 	})
 }
 
@@ -81,7 +81,8 @@ func (d dueFile) outcome(repeat float64, checked bool) string {
 	}
 }
 
-func (s *Store) applyDue(ctx context.Context, uid string, due []dueFile, recorded map[session.IdempotencyKey]float64) error {
+func (s *Store) applyDue(ctx context.Context, a queue.Admitting, due []dueFile, recorded map[session.IdempotencyKey]float64) error {
+	uid := a.Tenant()
 	freed := map[string]bool{}
 	for _, d := range due {
 		repeat, checked := recorded[d.key]
@@ -109,7 +110,7 @@ func (s *Store) applyDue(ctx context.Context, uid string, due []dueFile, recorde
 		return nil
 	}
 	for period := range freed {
-		if err := s.releaseCompared(ctx, uid, period, recorded); err != nil {
+		if err := s.releaseCompared(ctx, a, period, recorded); err != nil {
 			return err
 		}
 	}
