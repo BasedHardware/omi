@@ -42,9 +42,7 @@ def test_pending_server_recovery_keeps_gross_speech(batch, field):
     'job',
     [
         {'allowance_held_at': NOW - 1},
-        {'release': 'manual'},
         {'journal_generation': 1},
-        {'last_policy_hold': {'reason': 'allowance_exhausted'}},
         {'idle_backlog': {'period': '2026-11'}},
     ],
 )
@@ -52,6 +50,33 @@ def test_owner_funded_holds_and_imports_keep_their_terms(batch, job):
     store, binding = batch
     piece(store, 'seg', 30, service_recovery=True, **job)
     assert store.prepare_accounting(binding, NOW)['billing_delta'] == 30
+
+
+def test_requested_import_preserves_charge_and_original_hour(batch):
+    store, binding = batch
+    piece(store, 'seg', 30, release='manual', legacy_usage_period='2026-10', service_recovery=True)
+    result = store.prepare_accounting(binding, NOW)
+    assert result['billing_delta'] == 30
+    assert result['billing_hours']['2026-10-31-23']['transcription_seconds'].value == 30
+
+
+def test_exhausted_allowance_preserves_charge_and_admission_hour(batch):
+    store, binding = batch
+    piece(store, 'seg', 30, last_policy_hold={'reason': 'allowance_exhausted'}, held_requeued_at=NOW - 10)
+    store.client.rows['batch_pipeline_dev_intakes', 'bp_job']['usage_period'] = '2026-11'
+    result = store.prepare_accounting(binding, NOW)
+    assert result['billing_delta'] == 30
+    assert result['billing_hours']['2026-11-30-23']['transcription_seconds'].value == 30
+
+
+def test_offline_and_device_metadata_leave_ordinary_siblings_billable(batch):
+    store, binding = batch
+    piece(store, 'first', 20, capture_at=NOW - 86400, device_id='a', fresh_capture=False)
+    piece(store, 'second', 10, capture_at=NOW + 86400, device_id='b', fresh_capture=True)
+    piece(store, 'recovered', 15, language_unparked_at=NOW - 10)
+    result = store.prepare_accounting(replace(binding, segment_ids=('first', 'second', 'recovered')), NOW)
+    assert result['billing_delta'] == 30
+    assert result['basis']['exempt'] == ['recovered']
 
 
 def test_cap_period_and_age_are_not_waivers(batch):
