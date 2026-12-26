@@ -1246,11 +1246,22 @@ async def sync_local_files_v2(
 
     measurement_clock = (request.headers.get('x-request-start-time'), upload_arrived_at) if request else None
     # Every gate above has answered. Most late uploads end in one certain 409: give it before staging and hashing.
+    request_skip = None
+    if repair_identity is not None:
+        request_skip = 'repair'
+    elif manifest_claims is not None:
+        request_skip = 'manifest'
+    elif x_omi_wal_coverage_recovery is not None:
+        request_skip = 'coverage_recovery'
+    elif recovery_hint:
+        request_skip = 'recovery_hint'
+    elif end_id:
+        request_skip = 'end_checkpoint'
+    elif byok_enabled:
+        request_skip = 'byok'
     refusal = await early_session_conflict.refusal(
-        qualifies=repair_identity is None
-        and manifest_claims is None
-        and x_omi_wal_coverage_recovery is None
-        and not (recovery_hint or end_id or byok_enabled),
+        request_skip=request_skip,
+        scope=request.scope if request else None,
         uid=uid,
         conversation_id=conversation_id,
         recording_session_id=recording_session_id,

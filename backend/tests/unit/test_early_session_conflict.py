@@ -655,8 +655,11 @@ def test_a_changed_device_id_always_reaches_the_step_that_saves_its_audio(send, 
 def test_the_rollover_probe_keeps_its_uploads(send, monkeypatch):
     monkeypatch.setenv('K_SERVICE', 'backend-sync')
     monkeypatch.setenv('RECORD_WAL_ROLLOVER_SHADOW_PERMILLE', '1')
+    counter = Mock()
+    monkeypatch.setattr(early.upload_response_attribution, 'EARLY_MISSES', counter)
     answer = send(CASES['session_mismatch'], switch=True)
     assert (answer.outcome, answer.staged) == ('request', 1)
+    counter.labels.assert_called_once_with('rollover_sampling', 'session_mismatch')
 
 
 @pytest.fixture
@@ -717,3 +720,35 @@ def test_a_failed_read_takes_the_full_route(send, monkeypatch):
     assert answer.outcome == 'error'
     assert answer.staged == 1
     assert (answer.status, answer.headers, answer.body) == (expected.status, expected.headers, expected.body)
+
+
+@pytest.mark.parametrize(
+    'name, expected',
+    [
+        ('session_mismatch', None),  # early hit
+        ('recent_upload', None),  # full-route 202
+        ('manifest_for_other_bytes', None),  # full-route 422
+        ('repair_bundle', ('repair', 'other')),
+        ('mixed_recordings', ('mixed_recordings', 'session_mismatch')),
+        ('go_intake_paused', ('go_intake_disabled', 'session_mismatch')),
+        ('recovery_grant', ('coverage_recovery', 'session_mismatch')),
+    ],
+)
+def test_only_full_route_conflicts_count_the_first_early_skip(send, monkeypatch, name, expected):
+    counter = Mock()
+    monkeypatch.setattr(early.upload_response_attribution, 'EARLY_MISSES', counter)
+    answer = send(CASES[name], switch=True)
+    assert answer.status == CASES[name].status
+    if expected is None:
+        counter.labels.assert_not_called()
+    else:
+        counter.labels.assert_called_once_with(*expected)
+        counter.labels.return_value.inc.assert_called_once_with()
+
+
+def test_early_skip_never_labels_unlisted_values(monkeypatch):
+    attribution = early.upload_response_attribution
+    counter = Mock()
+    monkeypatch.setattr(attribution, 'EARLY_MISSES', counter)
+    attribution.begin('/v2/sync-local-files').finish(JSONResponse({}, status_code=409), early_skip='synthetic_uid')
+    counter.labels.assert_not_called()
