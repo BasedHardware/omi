@@ -74,7 +74,7 @@ async def deliver(uid):
             )
             if result is None:
                 await run_blocking(
-                    db_executor, writers.finish_created, uid, cid, attempt, delivered=False, dropped=True
+                    db_executor, writers.finish_created, uid, cid, attempt, delivered=False, withheld=True
                 )
                 metrics.CREATED_DELIVERIES.labels('dropped').inc()
                 continue

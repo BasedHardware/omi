@@ -823,11 +823,20 @@ async def test_created_without_a_destination_ack_is_not_delivered(strict, delive
     async def suppressed(*a, **kw):
         return None
 
+    connected = created.trigger_external_integrations
     monkeypatch.setattr(created, 'trigger_external_integrations', suppressed)
     assert await created.deliver('synthetic') == 0
     assert not strict.rows[C]['v3_created_pending']
     assert 'v3_created_delivered_at' not in strict.rows[C]
     assert not delivery.wakes
+    assert strict.rows[C]['v3_created_withheld'] is True
+
+    # An app connected later must not receive an older card on the next notes pass.
+    monkeypatch.setattr(created, 'trigger_external_integrations', connected)
+    assert settle(strict) is False
+    assert not strict.rows[C]['v3_created_pending']
+    assert await created.deliver('synthetic') == 0
+    assert not delivery.sent
 
 
 @pytest.mark.asyncio
