@@ -4,6 +4,7 @@ No transcript bodies are copied into scheduler metadata. Durable completion is
 separate from the Redis client projection, and can repair a lost Redis reply.
 """
 
+from config import firestore_read_pair as read_pair
 from database.batch_coalescing_capabilities import advertise
 from database.batch_pipeline_upload_metrics import observe_completion
 
@@ -1587,6 +1588,11 @@ class ProjectionStore:
                 postprocess_executor.submit(go_usage.publish_quietly, binding.owner_id)
             except Exception:
                 logger.warning('event=go_usage_publish outcome=submit_failed')
+        # For Go-only terminal gaps see docs/listen_pusher_pipeline/changes/2026-12-22-firestore-read-pair.md.
+        if read_pair.CONTROL_PERCENT and not binding.native_record and result is not None:
+            outcome = 'deleted' if result.get('reason_code') == 'source_deleted' else 'complete'
+            for original in delivered_uploads if coalescing_receipts else ([completion_upload] if changed else []):
+                read_pair.terminal(binding.owner_id, original, outcome, time())
         if changed and completion_accounting.get('idle_seconds'):
             from utils.batch_pipeline.idle_metrics import observe_billing
 
@@ -1713,13 +1719,16 @@ class ProjectionStore:
         """
 
         finish_receipt = committed_transaction = None
+        previous = None
 
         @firestore.transactional
         def commit(transaction):
-            nonlocal finish_receipt, committed_transaction
+            nonlocal finish_receipt, committed_transaction, previous
             finish_receipt = committed_transaction = None
             ledger_ref = sync_content_ledger_ref(self.client, binding.owner_id, binding.content_id)
             ledger = ledger_ref.get(transaction=transaction).to_dict() or {}
+            if read_pair.CONTROL_PERCENT:
+                previous = dict(ledger)
             if ledger.get('status') == 'completed':
                 return None, False, []
             if (
@@ -1859,6 +1868,8 @@ class ProjectionStore:
 
         with nullcontext() if accounting.get('source_deleted') else writing('usage_month_cache', binding.owner_id):
             outcome, changed, settled_ids = self.run(commit)
+        if changed and previous and not binding.native_record:
+            read_pair.terminal(binding.owner_id, previous, 'partial', time())
         native_finish_transcript.observe(finish_receipt, committed_transaction)
         if outcome is not None and outcome[0].get('reason_code') != 'source_deleted':
             self._settle_allowance(binding, now, accounting, settled_ids)

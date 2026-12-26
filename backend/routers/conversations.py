@@ -6,6 +6,7 @@ while encryption, visibility and revision fencing live in database/conversations
 a second copy of those codecs here would bypass the at-rest protection.
 """
 
+from config import firestore_read_pair as read_pair
 from utils.generated_compute import require_generated_compute, generated_compute_allowed, generated_compute_scope
 import asyncio
 import base64
@@ -1767,7 +1768,12 @@ def get_conversations(
     read_deadline = time.monotonic() + min(_LIST_PAGE_READ_SECONDS, budget.remaining_seconds) if wall_budget else None
     finish_deadline = read_deadline + _LIST_PAGE_FINISH_SECONDS if read_deadline is not None else None
     day_cursor_opt_in = request is not None and request.headers.get('X-Omi-Day-Cursor') == '1'
-    day_cursor_enabled = day_cursor_opt_in and lever_enabled('conversation_day_list_cursor', uid)
+    requested_cursor = cursor is not None
+    day_cursor_enabled = (
+        day_cursor_opt_in
+        and lever_enabled('conversation_day_list_cursor', uid)
+        and not read_pair.control(read_pair.LIST, uid)
+    )
     if day_cursor_opt_in and not day_cursor_enabled:
         cursor = None
     page: Dict[str, Any] = {}
@@ -2072,6 +2078,15 @@ def get_conversations(
     if budget.truncated and response is not None:
         response.headers[OMI_LIST_TRUNCATED_HEADER] = OMI_LIST_TRUNCATED_VALUE
     budget.observe('truncated' if budget.truncated else 'complete')
+    if (
+        read_pair.CONTROL_PERCENT
+        and not reveal
+        and start_date is not None
+        and end_date is not None
+        # Mobile uses local midnight through the last instant before next midnight, including DST.
+        and 23 * 3600 - 1 <= (aware_datetime(end_date) - aware_datetime(start_date)).total_seconds() <= 25 * 3600
+    ):
+        read_pair.page(day_cursor_opt_in, requested_cursor, offset)
     paging = 'cursor_requested' if cursor is not None else 'offset' if offset else 'first'
     OMI_CONVERSATION_LIST_PAGES_TOTAL.labels(paging, str(include_discarded).lower()).inc()
     # Read meter: what one list page cost. Counts and timings only, never the owner or the query.

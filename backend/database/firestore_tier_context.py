@@ -13,8 +13,9 @@ from dataclasses import dataclass
 from enum import Enum
 from typing import Any
 
+from config import firestore_read_pair as read_pair
 from config.plan_catalog import PLAN_TYPE_VALUES, WIRE_PLAN_ALIASES
-from database.firestore_read_origin import bind_read_scope, reset_read_scope
+from database.firestore_read_origin import bind_read_scope, current_read_origin, reset_read_scope
 
 TIER_VALUES = PLAN_TYPE_VALUES | frozenset(WIRE_PLAN_ALIASES) | {'unattributed', 'other'}
 _TTL_SECONDS = 60
@@ -50,6 +51,7 @@ def bind_request_owner(uid: str) -> None:
         owner = _request_owner.get()
         if owner is None or owner.closed:
             return
+        read_pair.bind(uid)
         if owner.uid is not None:
             if owner.uid != uid:
                 owner.closed = True  # Ambiguous ownership must never look like basic.
@@ -153,14 +155,26 @@ class FirestoreTierMiddleware:
         owner = _RequestOwner()
         token = _request_owner.set(owner)
         origin_token = bind_read_scope(scope)
+        pair_token = read_pair.begin(current_read_origin, scope.get('method'))
 
         async def send_with_lifetime(message: Any) -> None:
+            if pair_token is not None and message['type'] == 'http.response.start':
+                state = read_pair.current()
+                if state:
+                    status = message['status']
+                    state.response = (
+                        'accepted'
+                        if status == 202
+                        else 'success' if 200 <= status < 300 and status != 207 else 'failed'
+                    )
             # Starlette BackgroundTasks run after the final response body; they
             # must not inherit a completed request's owner, even before ASGI returns.
             if (message['type'] == 'http.response.body' and not message.get('more_body', False)) or message[
                 'type'
             ] == 'websocket.close':
                 owner.closed = True
+                if pair_token is not None and (state := read_pair.current()):
+                    state.closed = True
             await send(message)
 
         try:
@@ -168,4 +182,5 @@ class FirestoreTierMiddleware:
         finally:
             owner.closed = True  # Also revokes copies held by detached tasks/workers.
             _request_owner.reset(token)
+            read_pair.finish(pair_token)
             reset_read_scope(origin_token)

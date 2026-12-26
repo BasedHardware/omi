@@ -328,6 +328,15 @@ async def test_legacy_coverage_cannot_replace_a_concurrently_settled_alias(world
     legacy.assert_not_called()
 
 
+async def test_paired_wal_replay_is_not_a_second_admission(world, monkeypatch):
+    from tests.support.firestore_read_pair import paired
+
+    for expected in ('wal', 'retry'):
+        with paired(monkeypatch, UID) as state:
+            assert (await world.upload()).status_code == 202
+            assert state.outcome == expected
+
+
 async def test_all_files_accepted_before_decode_and_completed_native_job_never_completes_upload(world):
     first_accepts = database.FIRST_ACCEPTS._value
     before = first_accepts.get()

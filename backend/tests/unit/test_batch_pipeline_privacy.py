@@ -479,6 +479,19 @@ def test_sync_store_reuses_only_the_current_transaction_snapshots(monkeypatch, t
         assert reads[f'batch_pipeline_privacy/{privacy_owner_key(uid)}'] == 2
         assert reads[f'account_deletions/{uid}'] == 2
 
+        from tests.support.firestore_read_pair import paired
+
+        # Same operations in a single process with no lever overrides.
+        for uid, expected in [('u', (3, 2)), ('owner-a', (1, 1))]:
+            conversation = f'users/{uid}/conversations/{cid}'
+            tombstone = f'users/{uid}/deleted_conversations/{cid}'
+            data[f'users/{uid}'] = {'data_protection_level': 'enhanced'}
+            data[conversation] = {'deleted': False}
+            reads.clear()
+            with paired(monkeypatch, uid, 'http:' + target):
+                assert batch_store.run(body) == 0
+            assert (reads[conversation], reads[tombstone]) == expected
+
         # Even if the SDK reuses its Transaction object for a callback retry,
         # the old negative snapshot cannot authorize the next attempt.
         data[tombstone] = {'deleted': True}

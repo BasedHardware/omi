@@ -1,5 +1,6 @@
 """Atomic batch protocol ownership, durable projection binding and queue admission."""
 
+from config import firestore_read_pair as read_pair
 from database import batch_privacy_cert, record_pause_custody as custody
 from database import record_repair_hold as repair_hold
 from database import batch_pipeline_upload_metrics as upload_metrics
@@ -566,6 +567,15 @@ def admit(
     # even when an admission runs inside a post-intake scope.
     with batch_privacy_cert.intake_scope():
         outcome = store.run(commit)
+    if read_pair.CONTROL_PERCENT and outcome.get('outcome') == 'batch':
+        # Only the winning transaction returns admission accounting. A re-ACK
+        # can have the same job id, and drains convert an existing receipt.
+        if '_admitted_seconds' not in outcome:
+            read_pair.receipt('python', 'retry')
+        elif binding.native_record or coalescing_group is not None or record_handback is not None or adopt is not None:
+            read_pair.receipt('python', 'follow_on')
+        else:
+            read_pair.receipt('python', 'batch')
     if replay := outcome.pop('_paused_replay', None):
         custody.reconcile(store, binding, *replay)
     if parent := outcome.pop('_paused_parent', None):

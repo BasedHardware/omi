@@ -106,6 +106,8 @@ def conv():
         "utils.other.endpoints": endpoints_stub,
         "utils.other.storage": AutoMockModule("utils.other.storage"),
         "utils.other.object_lake": object_lake_stub,
+        # Keep the real merge lifecycle without loading the enrichment worker through the sync wake hook.
+        "utils.sync.bridge_wake": ModuleType("utils.sync.bridge_wake"),
         "utils.screen_frames": AutoMockModule("utils.screen_frames"),
         "utils.screen_frames.store": AutoMockModule("utils.screen_frames.store"),
         "utils.conversations.factory": AutoMockModule("utils.conversations.factory"),

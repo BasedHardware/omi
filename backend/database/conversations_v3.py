@@ -16,6 +16,7 @@ from itertools import islice
 from typing import Any
 
 from google.api_core.exceptions import DeadlineExceeded, InvalidArgument
+from config import firestore_read_pair as read_pair
 from database.conversation_tombstones import deletion_metadata
 from database.conversation_queue_flow import stage_conversation_flow
 from utils.observability.queue_flow_transaction import stage_queue_rows, track_queue_transaction
@@ -224,8 +225,10 @@ CLAIM_READ_CHUNK = 100
 
 
 def _reuse_reconcile_snapshots(uid):
-    return current_read_origin() == 'http:/v1/conversations-v3/reconcile' and lever_enabled(
-        'conversation_reconcile_snapshot_reuse', uid
+    return (
+        current_read_origin() == 'http:/v1/conversations-v3/reconcile'
+        and lever_enabled('conversation_reconcile_snapshot_reuse', uid)
+        and not read_pair.control(read_pair.RECONCILE, uid)
     )
 
 
