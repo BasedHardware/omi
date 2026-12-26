@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
@@ -102,6 +103,18 @@ class SchemaBasedSttProvider implements ISttProvider {
   static const _requestTimeout = Duration(seconds: 10);
   static const _maxAttempts = 3;
   static const _retryBackoff = [Duration(seconds: 1), Duration(seconds: 2)];
+
+  // A fixed 10s deadline cannot carry a minute of WAV (about 1.9 MB) over a weak uplink: every
+  // attempt timed out mid-upload and was sent again, so a backlog went out over and over (#28560).
+  // The deadline now grows with the body at a slow-cellular rate, up to a ceiling.
+  static const _minUploadBytesPerSecond = 32 * 1024;
+  static const _maxRequestTimeout = Duration(seconds: 120);
+
+  @visibleForTesting
+  static Duration timeoutForBody(int bodyBytes) {
+    final timeout = _requestTimeout + Duration(milliseconds: bodyBytes * 1000 ~/ _minUploadBytesPerSecond);
+    return timeout > _maxRequestTimeout ? _maxRequestTimeout : timeout;
+  }
 
   SchemaBasedSttProvider({
     required this.apiUrl,
@@ -265,19 +278,13 @@ class SchemaBasedSttProvider implements ISttProvider {
         throw const SttProviderFailure(SttFailureKind.retryable, 'upload_init_unreadable');
       }
 
-      final uploadRequest = fileUploadConfig!.uploadMethod.toUpperCase() == 'PUT'
-          ? _client.put(
-              Uri.parse(uploadUrl),
-              headers: {'Content-Type': fileUploadConfig!.uploadContentType},
-              body: audioBytes,
-            )
-          : _client.post(
-              Uri.parse(uploadUrl),
-              headers: {'Content-Type': fileUploadConfig!.uploadContentType},
-              body: audioBytes,
-            );
-
-      final uploadResponse = await uploadRequest.timeout(const Duration(seconds: 60));
+      final uploadMethod = fileUploadConfig!.uploadMethod.toUpperCase() == 'PUT' ? 'PUT' : 'POST';
+      final uploadResponse = await _sendAbortable(
+        (abortTrigger) => http.AbortableRequest(uploadMethod, Uri.parse(uploadUrl), abortTrigger: abortTrigger)
+          ..headers['Content-Type'] = fileUploadConfig!.uploadContentType
+          ..bodyBytes = audioBytes,
+        timeoutForBody(audioBytes.length),
+      );
 
       if (uploadResponse.statusCode != 200 && uploadResponse.statusCode != 201) {
         Logger.debug('[SchemaSTT] Upload error: ${uploadResponse.statusCode}');
@@ -298,6 +305,9 @@ class SchemaBasedSttProvider implements ISttProvider {
   /// above) and 5xx responses, with a short backoff between tries. 4xx
   /// responses are returned immediately — retrying a bad request/auth error
   /// would not help. Rethrows/returns the last outcome once attempts run out.
+  ///
+  /// A timeout is not retried here: the body did not get through in time, and sending it again at
+  /// once only spends the same upload again. Polling keeps the audio and retries with backoff.
   Future<http.Response> _sendWithRetry(Future<http.Response> Function() attempt) async {
     for (var i = 0; i < _maxAttempts; i++) {
       final isLastAttempt = i == _maxAttempts - 1;
@@ -310,6 +320,9 @@ class SchemaBasedSttProvider implements ISttProvider {
           'SchemaSTT',
           'HTTP ${response.statusCode}, retrying (${i + 1}/$_maxAttempts)',
         );
+      } on TimeoutException catch (e) {
+        CustomSttLogService.instance.warning('SchemaSTT', 'Request timed out ($e), not retrying in this call');
+        rethrow;
       } catch (e) {
         if (isLastAttempt) rethrow;
         CustomSttLogService.instance.warning('SchemaSTT', 'Request failed ($e), retrying (${i + 1}/$_maxAttempts)');
@@ -317,6 +330,31 @@ class SchemaBasedSttProvider implements ISttProvider {
       await Future.delayed(_retryBackoff[i]);
     }
     throw StateError('unreachable');
+  }
+
+  /// Sends [build]'s request and reads the whole response within [timeout]. When the deadline
+  /// passes the request is aborted, not just abandoned: `Future.timeout` alone leaves the upload
+  /// running, so the next attempt would upload the same body alongside it.
+  Future<http.Response> _sendAbortable(
+    http.BaseRequest Function(Future<void> abortTrigger) build,
+    Duration timeout,
+  ) async {
+    final abort = Completer<void>();
+    final timer = Timer(timeout, () {
+      if (!abort.isCompleted) abort.complete();
+    });
+    try {
+      final response = _client.send(build(abort.future)).then(http.Response.fromStream);
+      return await response.timeout(timeout, onTimeout: () {
+        // Clients that ignore the abort trigger still must not hold the caller past its deadline.
+        response.ignore();
+        throw TimeoutException('STT request exceeded its deadline', timeout);
+      });
+    } on http.RequestAbortedException {
+      throw TimeoutException('STT request exceeded its deadline', timeout);
+    } finally {
+      timer.cancel();
+    }
   }
 
   @override
@@ -334,7 +372,12 @@ class SchemaBasedSttProvider implements ISttProvider {
       switch (requestBodyType) {
         case SttRequestBodyType.rawBinary:
           response = await _sendWithRetry(
-            () => _client.post(uri, headers: defaultHeaders, body: audioBytes).timeout(_requestTimeout),
+            () => _sendAbortable(
+              (abortTrigger) => http.AbortableRequest('POST', uri, abortTrigger: abortTrigger)
+                ..headers.addAll(defaultHeaders)
+                ..bodyBytes = audioBytes,
+              timeoutForBody(audioBytes.length),
+            ),
           );
           break;
 
@@ -343,28 +386,31 @@ class SchemaBasedSttProvider implements ISttProvider {
             throw Exception('jsonBodyBuilder required for jsonBase64 request type');
           }
           final audioInput = audioUrlFromUpload ?? base64Encode(audioBytes);
+          final jsonBody = utf8.encode(jsonEncode(jsonBodyBuilder!(audioInput)));
           response = await _sendWithRetry(
-            () => _client
-                .post(uri, headers: defaultHeaders, body: jsonEncode(jsonBodyBuilder!(audioInput)))
-                .timeout(_requestTimeout),
+            () => _sendAbortable(
+              (abortTrigger) => http.AbortableRequest('POST', uri, abortTrigger: abortTrigger)
+                ..headers.addAll(defaultHeaders)
+                ..headers.putIfAbsent('content-type', () => 'text/plain; charset=utf-8')
+                ..bodyBytes = jsonBody,
+              timeoutForBody(jsonBody.length),
+            ),
           );
           break;
 
         case SttRequestBodyType.multipartForm:
-          response = await _sendWithRetry(() async {
-            final request = http.MultipartRequest('POST', uri)
-              ..headers.addAll(defaultHeaders)
-              ..fields.addAll(defaultFields)
-              ..files.add(http.MultipartFile.fromBytes(audioFieldName, audioBytes, filename: 'audio.wav'));
-
-            // BaseRequest.send() (no receiver) spins up its own
-            // throwaway http.Client() instead of using this provider's
-            // _client, bypassing both the injected test client and (in
-            // practice) any client-level config. Route it through _client
-            // like every other request path here.
-            final streamedResponse = await _client.send(request).timeout(_requestTimeout);
-            return http.Response.fromStream(streamedResponse);
-          });
+          // BaseRequest.send() (no receiver) spins up its own throwaway http.Client() instead of
+          // using this provider's _client, bypassing both the injected test client and (in
+          // practice) any client-level config. _sendAbortable routes it through _client.
+          response = await _sendWithRetry(
+            () => _sendAbortable(
+              (abortTrigger) => http.AbortableMultipartRequest('POST', uri, abortTrigger: abortTrigger)
+                ..headers.addAll(defaultHeaders)
+                ..fields.addAll(defaultFields)
+                ..files.add(http.MultipartFile.fromBytes(audioFieldName, audioBytes, filename: 'audio.wav')),
+              timeoutForBody(audioBytes.length),
+            ),
+          );
           break;
       }
 

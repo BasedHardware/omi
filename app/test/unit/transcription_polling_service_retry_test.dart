@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:typed_data';
 
 import 'package:fake_async/fake_async.dart';
@@ -142,13 +143,12 @@ void main() {
     });
   });
 
-  test('a hanging endpoint fails well under the old 60s-per-chunk hang', () {
+  test('a hanging endpoint fails within its deadline and is not resent in the same call', () {
     fakeAsync((async) {
       var calls = 0;
       final client = MockClient((request) async {
         calls++;
-        // Never responds — exercises the per-attempt timeout instead of
-        // hanging for a real 60s like before this patch.
+        // Never responds: exercises the per-request deadline.
         await Future.delayed(const Duration(minutes: 5));
         return http.Response('{"segments": []}', 200);
       });
@@ -159,12 +159,88 @@ void main() {
         return null;
       });
 
-      // Old behavior needed 60s+ to fail a *single* attempt; 3 attempts at a
-      // 10s timeout plus backoff should all resolve well before 40s.
-      async.elapse(const Duration(seconds: 40));
+      async.elapse(const Duration(seconds: 15));
 
-      expect(calls, 3);
-      expect(error, isNotNull);
+      // A timed-out upload is not sent again at once (#28560): polling keeps the audio and backs off.
+      expect(calls, 1);
+      expect(error, isA<TimeoutException>());
     });
   });
+
+  test('the deadline grows with the body, up to a ceiling', () {
+    expect(SchemaBasedSttProvider.timeoutForBody(3), const Duration(seconds: 10));
+    // A minute of 16 kHz 16-bit mono WAV is about 1.9 MB: 10s plus about a minute at 32 KB/s.
+    final minute = SchemaBasedSttProvider.timeoutForBody(16000 * 2 * 60);
+    expect(minute, greaterThan(const Duration(seconds: 60)));
+    expect(minute, lessThan(const Duration(seconds: 120)));
+    expect(SchemaBasedSttProvider.timeoutForBody(143 * 1024 * 1024), const Duration(seconds: 120));
+  });
+
+  test('a large body that uploads slowly is given the time to finish', () {
+    fakeAsync((async) {
+      final big = Uint8List(16000 * 2 * 60);
+      var calls = 0;
+      final client = MockClient((request) async {
+        calls++;
+        // 40s to get through: the old fixed 10s deadline cut this off and sent it again.
+        await Future.delayed(const Duration(seconds: 40));
+        return http.Response('{"segments": [{"text": "hi", "start": 0, "end": 1}]}', 200);
+      });
+
+      int? segmentCount;
+      providerWith(client).transcribe(big).then((r) => segmentCount = r?.segments.length);
+
+      async.elapse(const Duration(seconds: 45));
+
+      expect(calls, 1);
+      expect(segmentCount, 1);
+    });
+  });
+
+  for (final type in SttRequestBodyType.values) {
+    test('a request past its deadline is aborted, not left uploading ($type)', () {
+      fakeAsync((async) {
+        final client = _AbortRecordingClient();
+        final provider = SchemaBasedSttProvider(
+          apiUrl: 'http://127.0.0.1:8080/inference',
+          schema: SttResponseSchema.openAI,
+          requestBodyType: type,
+          jsonBodyBuilder: (audio) => {'audio': audio},
+          client: client,
+        );
+
+        Object? error;
+        provider.transcribe(audio).catchError((e) {
+          error = e;
+          return null;
+        });
+
+        async.elapse(const Duration(seconds: 15));
+
+        expect(client.sent, 1);
+        expect(client.aborted, 1);
+        expect(error, isA<TimeoutException>());
+      });
+    });
+  }
+}
+
+/// Never answers on its own; records each request whose abort trigger fires, as IOClient would
+/// on a real socket.
+class _AbortRecordingClient extends http.BaseClient {
+  int sent = 0;
+  int aborted = 0;
+
+  @override
+  Future<http.StreamedResponse> send(http.BaseRequest request) async {
+    sent++;
+    await request.finalize().drain<void>();
+    final trigger = request is http.Abortable ? request.abortTrigger : null;
+    final hang = Completer<http.StreamedResponse>();
+    trigger?.then((_) {
+      aborted++;
+      if (!hang.isCompleted) hang.completeError(http.RequestAbortedException(request.url));
+    });
+    return hang.future;
+  }
 }
