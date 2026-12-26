@@ -12,10 +12,12 @@ from google.cloud import firestore
 
 from database import archive_links as links, legal_holds, owner_data_registry
 from database import conversation_batch_purge_jobs as queue, session_audio_purge_jobs as jobs
+from database import conversation_tombstones as tombstones
 from database._client import delete_collection_recursive
 from database.privacy_check_metrics import SESSION_AUDIO_PURGE_PASSES
 from tests.integration.test_session_audio_purge_emulator import _deliver, _pass, bucket, plane, sent, purge_tasks
 from utils.batch_pipeline import archive_followup as follow
+from utils.conversations.deletion_batch_purge import deferred_batch_purges
 from utils.other import storage
 from utils.other.local_storage import LocalBlob
 
@@ -255,9 +257,6 @@ def test_shared_inventory_includes_large_link_sets(plane, bucket, sent):
 
 @pytest.mark.parametrize('before', [True, False])
 def test_interrupted_owner_sweep(plane, bucket, sent, monkeypatch, before):
-    from database import conversation_tombstones as tombstones
-    from utils.conversations.deletion_batch_purge import deferred_batch_purges
-
     blob = original(plane, bucket)
     link = register(plane, blob)
     with deferred_batch_purges(plane.uid):
