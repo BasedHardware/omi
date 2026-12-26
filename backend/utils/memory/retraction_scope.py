@@ -60,12 +60,13 @@ def source_retraction_is_a_noop(
     memory_service: MemoryService,
     db_client: Any,
     historical_source_ids: Optional[Set[str]] = None,
+    deleted_by_person: bool = False,
 ) -> bool:
     """Whether retracting this source would tombstone nothing at all.
 
     Covers everything ``MemoryService.retract_conversation_memories`` touches,
-    not just the canonical cohort: it also tombstones historical live records
-    whose ``conversation_id`` or evidence names the source. A source with
+    including inactive history on an explicit owner deletion. The merge-only
+    snapshot contains live rows alone. A source with
     historical rows but no canonical items still has evidence that would be left
     dangling, so it is not a no-op.
 
@@ -81,10 +82,10 @@ def source_retraction_is_a_noop(
     if any(item.status != MemoryItemStatus.tombstoned for item in canonical_items):
         return False
 
-    if historical_source_ids is not None:
+    if historical_source_ids is not None and not deleted_by_person:
         return conversation_id not in historical_source_ids
 
-    for record in memory_service.history.iter_all_live(uid):
+    for record in memory_service.history.iter_all_live(uid, include_inactive=deleted_by_person):
         memory = record.memory
         if memory.conversation_id == conversation_id:
             return False
@@ -125,6 +126,7 @@ def retraction_can_be_skipped(
     memory_service: MemoryService,
     db_client: Any,
     historical_source_ids: Optional[Set[str]] = None,
+    deleted_by_person: bool = False,
 ) -> bool:
     """Skip retraction only while the fence is closed and there is nothing to retract.
 
@@ -159,6 +161,7 @@ def retraction_can_be_skipped(
         memory_service=memory_service,
         db_client=db_client,
         historical_source_ids=historical_source_ids,
+        deleted_by_person=deleted_by_person,
     )
     if not is_noop or not canonical_intake_is_fenced():
         return False

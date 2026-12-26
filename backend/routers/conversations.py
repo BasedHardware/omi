@@ -2881,9 +2881,11 @@ def _delete_conversation_under_gate(
         # Any real memory still raises instead of being orphaned by conversation deletion.
         # Preserve the post-intent retraction check: an earlier emptiness hint
         # could miss a canonical commit that won immediately before the gate.
-        if not retraction_can_be_skipped(uid, conversation_id, memory_service=memory_service, db_client=db_client):
+        if not retraction_can_be_skipped(
+            uid, conversation_id, memory_service=memory_service, db_client=db_client, deleted_by_person=True
+        ):
             try:
-                memory_service.retract_conversation_memories(uid, conversation_id)
+                memory_service.retract_conversation_memories(uid, conversation_id, deleted_by_person=True)
             except ConversationReplacementConflictError as error:
                 logger.exception('event=conversation_delete outcome=retraction_conflict')
                 # Concurrent same-account memory writes kept winning the

@@ -1,15 +1,15 @@
 """Per-owner historical source index: lets conversation retraction skip the legacy scan.
 
 One content-free document per owner (``users/{uid}/memory_state/historical_source_index``)
-holds short hashes of every conversation id that a live historical row references
-(``conversation_id`` or a conversation evidence ``source_id``). Conversation
-retraction checks it and skips the full dual-keyset scan of ``users/{uid}/memories``
+holds short hashes of every conversation id that a stored historical row references
+(``conversation_id`` or a conversation evidence ``source_id``), rejected and ended rows
+included. Conversation retraction checks it and skips the full dual-keyset scan of ``users/{uid}/memories``
 when the donor is absent.
 
 Every write that could add a reference, or move a live row in the scan's keyset
 order, holds ``fence``: it bumps ``epoch`` and holds ``writers`` above zero for its
 duration (``database/memories.py`` decorators, ``entities.reassign_fact_subject``).
-An index is trusted only when ``indexed_epoch == epoch`` and no writer is in flight,
+An index is trusted only when ``row_epoch == epoch`` and no writer is in flight,
 and is stored only under a last-update-time precondition from before its scan. A
 writer that dies or fails to release leaves ``writers`` raised; that owner then keeps
 the full scan (the pre-index behaviour) until an operator deletes the document,
@@ -47,6 +47,9 @@ logger = logging.getLogger(__name__)
 
 ENV = 'MEMORY_HISTORICAL_SOURCE_INDEX'
 DOC = 'historical_source_index'
+# ``keys`` and ``indexed_epoch`` belong to releases whose index left out rejected and ended rows.
+KEYS_FIELD = 'row_keys'
+EPOCH_FIELD = 'row_epoch'
 MAX_KEYS = 40_000
 _OFF_VALUES = frozenset({'off', 'false', '0', 'no', 'disabled'})
 
@@ -117,7 +120,7 @@ class Snapshot:
         self.writers = writers
 
     def excludes(self, conversation_id: str) -> bool:
-        """True only when a current index proves no live historical row names the id."""
+        """True only when a current index proves no historical row names the id."""
         return self.keys is not None and source_key(conversation_id) not in self.keys
 
 
@@ -132,8 +135,8 @@ def read(uid: str, *, firestore_client: Any = None) -> Snapshot:
     # An unreadable counter counts as a writer in flight.
     writers = raw_writers if isinstance(raw_writers, int) and not isinstance(raw_writers, bool) else 1
     keys: Optional[frozenset[str]] = None
-    encoded = data.get('keys')
-    if isinstance(encoded, str) and data.get('indexed_epoch') == epoch and writers <= 0:
+    encoded = data.get(KEYS_FIELD)
+    if isinstance(encoded, str) and data.get(EPOCH_FIELD) == epoch and writers <= 0:
         keys = frozenset(key for key in encoded.split(',') if key)
     return Snapshot(exists=True, update_time=snapshot.update_time, epoch=epoch, keys=keys, writers=writers)
 
@@ -154,16 +157,16 @@ def store(uid: str, observed: Snapshot, conversation_ids: Iterable[str], *, fire
     else:
         database = _db(firestore_client)
         ref = _ref(database, uid)
-        payload = {'keys': ','.join(keys), 'key_count': len(keys), 'built_at': now}
+        payload = {KEYS_FIELD: ','.join(keys), 'key_count': len(keys), 'built_at': now}
         try:
             if observed.exists:
                 # A bump since ``observed`` moves update_time and fails this.
                 ref.update(
-                    {**payload, 'indexed_epoch': observed.epoch},
+                    {**payload, EPOCH_FIELD: observed.epoch, 'keys': firestore.DELETE_FIELD},
                     option=database.write_option(last_update_time=observed.update_time),
                 )
             else:
-                ref.create({**payload, 'epoch': 0, 'indexed_epoch': 0, 'writers': 0})
+                ref.create({**payload, 'epoch': 0, EPOCH_FIELD: 0, 'writers': 0})
             outcome = 'stored'
         except (AlreadyExists, FailedPrecondition):
             outcome = 'raced'
@@ -174,7 +177,7 @@ def store(uid: str, observed: Snapshot, conversation_ids: Iterable[str], *, fire
     return outcome
 
 
-def _conversation_sources(record: Any) -> Iterator[str]:
+def conversation_sources(record: Any) -> Iterator[str]:
     """Every conversation id ``names`` can match for this historical record."""
     if isinstance(record.memory.conversation_id, str):
         yield record.memory.conversation_id
@@ -184,7 +187,7 @@ def _conversation_sources(record: Any) -> Iterator[str]:
 
 
 def names(record: Any, conversation_id: str) -> bool:
-    """Whether this live historical record cites the conversation."""
+    """Whether this historical record cites the conversation."""
     return record.memory.conversation_id == conversation_id or any(
         evidence.source_type == "conversation" and evidence.source_id == conversation_id
         for evidence in record.memory.evidence
@@ -199,9 +202,9 @@ def retraction_historical_ids(
     fresh_pages: Callable[[], ContextManager[Any]],
     firestore_client: Any = None,
 ) -> list[str]:
-    """Live historical row ids that name ``conversation_id``.
+    """Historical row ids that name ``conversation_id``.
 
-    ``scan`` is the full live historical scan, which may replay the task memo.
+    ``scan`` is the full historical scan, which may replay the task memo.
     A scan that rebuilds the index runs inside ``fresh_pages`` so it describes
     rows read after the index's epoch read.
     """
@@ -226,7 +229,7 @@ def retraction_historical_ids(
         store(
             uid,
             observed,
-            (source for record in records for source in _conversation_sources(record)),
+            (source for record in records for source in conversation_sources(record)),
             firestore_client=firestore_client,
         )
     EVENTS.labels(event='retraction_scan', outcome=outcome).inc()

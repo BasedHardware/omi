@@ -192,7 +192,7 @@ def test_cascade_gate_precedes_intent_and_covers_retraction_and_cleanup(monkeypa
             'intent'
         )
         conversations.MemoryService.return_value.retract_conversation_memories.side_effect = (
-            lambda *args: events.append('retract')
+            lambda *args, deleted_by_person: events.append('retract' if deleted_by_person else 'merge')
         )
         conversations.delete_conversation_and_frame_evidence.side_effect = lambda *args: events.append('delete')
         response = client.delete('/v1/conversations/conversation-1?cascade=true')

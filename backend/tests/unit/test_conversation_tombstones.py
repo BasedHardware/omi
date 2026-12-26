@@ -197,6 +197,12 @@ def test_tombstone_contains_only_identity_and_point_lookup_is_owner_scoped(store
     assert not tombstones.is_deleted('other-user', 'c')
 
 
+def test_merge_donor_is_distinguishable_from_an_owner_deletion_on_retry(store):
+    tombstones.record_deletion('u', 'c', kept_by_merge=True)
+    tombstones.record_deletion('u', 'c')
+    assert store.rows['users/u/deleted_conversations/c']['kept_by_merge'] is True
+
+
 def test_non_cascade_delete_purges_prompt_evidence_and_primary_audio_after_intent(store):
     calls = []
 
@@ -291,7 +297,8 @@ def test_user_delete_records_intent_before_retraction_and_cleanup(store, failure
     class Conflict(Exception):
         pass
 
-    def retract(*args):
+    def retract(*args, deleted_by_person):
+        assert deleted_by_person
         assert tombstones.is_deleted('u', 'c')
         if failure == 'retraction':
             raise Conflict()

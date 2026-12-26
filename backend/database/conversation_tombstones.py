@@ -111,11 +111,12 @@ def deletion_metadata(conversation_id: str, row: dict, now: datetime) -> dict:
     return marker
 
 
-def _tombstone_payload(conversation_id: str, row: dict) -> dict:
+def _tombstone_payload(conversation_id: str, row: dict, *, kept_by_merge: bool = False) -> dict:
     # Store identity only, never transcript, structured data, or calendar identity.
     external = row.get('external_data') or {}
     return {
         **deletion_metadata(conversation_id, row, datetime.now(timezone.utc)),
+        **({'kept_by_merge': True} if kept_by_merge else {}),
         'client_session_id': external.get('from_segments_client_session_id'),
     }
 
@@ -497,7 +498,7 @@ def record_deletion(
             held = _is_card(row) and _held(transaction, db, uid)
             recordings = _plan_recordings(db, uid, conversation_id, row, cut=not held) if write_recordings else []
             if not tombstone.exists:
-                transaction.create(tombstone_ref, _tombstone_payload(conversation_id, row))
+                transaction.create(tombstone_ref, _tombstone_payload(conversation_id, row, kept_by_merge=kept_by_merge))
             # A retried delete preserves the original tombstone and re-arms both passes.
             arm(transaction, db, uid, conversation_id, row, owner_deleted=not kept_by_merge)
             for reference, fields in obligations:
@@ -508,7 +509,7 @@ def record_deletion(
 
         uncut = _commit_delete(db, body, path='delete')
     else:
-        tombstone_payload = _tombstone_payload(conversation_id, row)
+        tombstone_payload = _tombstone_payload(conversation_id, row, kept_by_merge=kept_by_merge)
         if row.get(GO_SESSION_BINDING) or not kept_by_merge and workerd_url():
             try:
                 batch = db.batch()

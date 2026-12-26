@@ -35,7 +35,12 @@ from pydantic import ValidationError
 import database.memories as memories_db
 from database import memory_source_index, rpc_deadline
 from database.conversation_markers import ConversationMarkersUnavailable, has_markers
-from database.conversation_sources import memory_conversation_ids, visible_records
+from database.conversation_sources import (
+    deletions_carried_out,
+    memory_conversation_ids,
+    names_a_document,
+    visible_records,
+)
 from database.pinecone_query_metrics import HISTORICAL_KEYWORD_SEARCHES
 import database.vector_db as vector_db
 from utils.mcp_memory_reads import collect_filtered_mcp_memories
@@ -675,6 +680,11 @@ class HistoricalMemoryRecord:
     hydrated: bool = True
 
 
+def _is_inactive(memory: MemoryDB) -> bool:
+    """Rejected by its owner, or no longer true."""
+    return memory.user_review is False or memory.invalid_at is not None
+
+
 def _memory_word_matcher(query: str) -> Optional[Callable[[str], bool]]:
     words = {token.lower() for token in (query or "").replace(".", " ").replace(",", " ").split()}
     tokens = {word for word in words if len(word) > 2} or words
@@ -996,6 +1006,7 @@ class HistoricalMemoryAdapter:
         device_scope_request: Optional[DeviceScopeRequest],
         drop_updated_at_present: bool = False,
         include_locked_content: bool = False,
+        include_inactive: bool = False,
     ) -> List[Tuple[Optional[HistoricalMemoryRecord], Tuple[datetime, str]]]:
         slots: List[Tuple[Optional[HistoricalMemoryRecord], Tuple[datetime, str]]] = []
         for raw, scan_cursor in zip(payloads, cursors):
@@ -1004,7 +1015,7 @@ class HistoricalMemoryAdapter:
                 # Owned by the updated_at stream — advance created cursor only.
                 slots.append((None, scan_cursor))
                 continue
-            if raw.get('user_review') is False or raw.get('invalid_at') is not None:
+            if not include_inactive and (raw.get('user_review') is False or raw.get('invalid_at') is not None):
                 slots.append((None, scan_cursor))
                 continue
             decrypted = memories_db.prepare_memory_for_read(raw, uid) or raw
@@ -1055,6 +1066,7 @@ class HistoricalMemoryAdapter:
         start_after: Optional[Tuple[datetime, str]] = None,
         device_scope_request: Optional[DeviceScopeRequest] = None,
         include_locked_content: bool = False,
+        include_inactive: bool = False,
         budget: Optional[ListReadBudget] = None,
     ) -> Tuple[List[Tuple[Optional[HistoricalMemoryRecord], Tuple[datetime, str]]], bool]:
         """Bounded updated_at-present historical keyset page."""
@@ -1079,6 +1091,7 @@ class HistoricalMemoryAdapter:
             device_scope_request=device_scope_request,
             drop_updated_at_present=False,
             include_locked_content=include_locked_content,
+            include_inactive=include_inactive,
         )
         return slots, exhausted
 
@@ -1090,6 +1103,7 @@ class HistoricalMemoryAdapter:
         start_after: Optional[Tuple[datetime, str]] = None,
         device_scope_request: Optional[DeviceScopeRequest] = None,
         include_locked_content: bool = False,
+        include_inactive: bool = False,
         budget: Optional[ListReadBudget] = None,
     ) -> Tuple[List[Tuple[Optional[HistoricalMemoryRecord], Tuple[datetime, str]]], bool]:
         """Bounded created_at historical keyset page with updated_at-present filtered out."""
@@ -1114,6 +1128,7 @@ class HistoricalMemoryAdapter:
             device_scope_request=device_scope_request,
             drop_updated_at_present=True,
             include_locked_content=include_locked_content,
+            include_inactive=include_inactive,
         )
         return slots, exhausted
 
@@ -1258,8 +1273,12 @@ class HistoricalMemoryAdapter:
         page_size: int = 500,
         device_scope_request: Optional[DeviceScopeRequest] = None,
         include_locked_content: bool = True,
+        include_inactive: bool = False,
     ) -> Iterator[HistoricalMemoryRecord]:
-        """Stream every historical live row through stable dual-keyset scans."""
+        """Stream every historical live row through stable dual-keyset scans.
+
+        ``include_inactive`` adds the rows their owner rejected and the ones that stopped being true.
+        """
         page_size = max(1, min(int(page_size or 500), self.MAX_PAGE_SIZE))
 
         def records(kind: str) -> Generator[HistoricalMemoryRecord, None, None]:
@@ -1274,6 +1293,7 @@ class HistoricalMemoryAdapter:
                     start_after=cursor,
                     device_scope_request=device_scope_request,
                     include_locked_content=include_locked_content,
+                    include_inactive=include_inactive,
                 )
                 if not slots and not exhausted:
                     raise HTTPException(status_code=503, detail="Historical memory scan made no progress")
@@ -1305,9 +1325,11 @@ class HistoricalMemoryAdapter:
             updated.close()
             created.close()
 
-    def all_live(self, uid: str, *, page_size: int = 500) -> List[HistoricalMemoryRecord]:
-        """Enumerate historical live rows in bounded pages for explicit export only."""
-        records = list(self.iter_all_live(uid, page_size=page_size))
+    def all_live(
+        self, uid: str, *, page_size: int = 500, include_inactive: bool = False
+    ) -> List[HistoricalMemoryRecord]:
+        """Enumerate bounded pages for export or retraction. Only retraction includes inactive rows."""
+        records = list(self.iter_all_live(uid, page_size=page_size, include_inactive=include_inactive))
         records.sort(
             key=lambda record: (
                 -self._timestamp(record.memory).timestamp(),
@@ -4628,7 +4650,7 @@ class MemoryService:
             memory = record.memory
             if (
                 not (memory.edited or memory.manually_added)
-                or memory.user_review is False
+                or _is_inactive(memory)
                 or not memory_source_index.names(record, conversation_id)
                 # Once the new storage knows the id, this row is only a leftover copy.
                 or self._canonical_status(uid, memory.id) is not None
@@ -4657,6 +4679,32 @@ class MemoryService:
             )
         return current
 
+    def _inactive_rows_to_leave(
+        self, uid: str, conversation_id: str, records: List[HistoricalMemoryRecord], *, deleted_by_person: bool
+    ) -> set[str]:
+        """Rejected and ended rows go only when their owner deletes the last conversation behind them."""
+        protected: set[str] = set()
+        others: dict[str, set[str]] = {}
+        for record in records:
+            memory = record.memory
+            if not _is_inactive(memory) or not memory_source_index.names(record, conversation_id):
+                continue
+            if not deleted_by_person or memory.edited or memory.manually_added:
+                protected.add(memory.id)
+                continue
+            others[memory.id] = {
+                source
+                for source in memory_source_index.conversation_sources(record)
+                if source != conversation_id and names_a_document(source)
+            }
+        if not others:
+            return protected
+        try:
+            deleted = deletions_carried_out(uid, set().union(*others.values()), client=self.db_client)
+        except ConversationMarkersUnavailable as exc:
+            raise MemoryBackingStoreUnavailable("Historical memory unavailable", stream="historical") from exc
+        return protected | {memory_id for memory_id, sources in others.items() if sources - deleted}
+
     @_legal_hold_gated_deletion
     def retract_conversation_memories(
         self,
@@ -4665,6 +4713,7 @@ class MemoryService:
         *,
         on_authoritative_commit: Optional[Callable[[], None]] = None,
         claim_destructive_gate: bool = True,
+        deleted_by_person: bool = False,
     ) -> Optional[Dict[str, Any]]:
         coalesce = firestore_read_levers.lever_enabled('ledger_purge_coalesce', uid)
         deferred_ids: List[str] = []
@@ -4691,14 +4740,28 @@ class MemoryService:
         # target instead of deleting both source and target memories.
         if on_authoritative_commit is not None:
             on_authoritative_commit()
-        # The source index skips the full legacy scan for a donor no live row names.
-        historical_ids = memory_source_index.retraction_historical_ids(
+        left_alone: set[str] = set()
+
+        def scan() -> List[HistoricalMemoryRecord]:
+            records = self._keep_person_history(
+                uid,
+                conversation_id,
+                self.history.all_live(uid, include_inactive=True),
+            )
+            left_alone.update(
+                self._inactive_rows_to_leave(uid, conversation_id, records, deleted_by_person=deleted_by_person)
+            )
+            return records
+
+        # The source index skips the full legacy scan for a donor no row names.
+        named_ids = memory_source_index.retraction_historical_ids(
             uid,
             conversation_id,
-            scan=lambda: self._keep_person_history(uid, conversation_id, self.history.all_live(uid)),
+            scan=scan,
             fresh_pages=memories_db.historical_scan_memo_suspended,
             firestore_client=self.db_client,
         )
+        historical_ids = [memory_id for memory_id in named_ids if memory_id not in left_alone]
         # The old copy of a new-storage row that stays is erased, but must not suppress that row.
         old_copies = {
             memory_id
@@ -4752,6 +4815,8 @@ class MemoryService:
                     reason="conversation_memory_retraction",
                     preserve_source_replacement_receipts=True,
                 )
+        if historical_ids and deleted_by_person:
+            self._invalidate_prompt_cache(uid)
         for memory_id in historical_ids:
             HistoricalMemoryAdapter.cleanup(uid, memory_id, db_client=self.db_client, required=True)
         _delete_historical_privacy_overrides(uid, all_ids, db_client=self.db_client)
