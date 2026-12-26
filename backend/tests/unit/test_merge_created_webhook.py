@@ -144,11 +144,8 @@ def test_the_owners_tasks_move_before_the_new_ones_are_written(monkeypatch, no_r
     merge.perform_merge_async('u1', ['c1', 'c2'])
 
     merged_id = next(event[1] for event in events if event[0] == 'transfer')
-    assert events[:4] == [
-        ('transfer', merged_id),
-        ('keep', 'c1', merged_id),
-        ('keep', 'c2', merged_id),
-        ('created_webhook', merged_id),
-    ]
+    # Twice: what c2 brings can stand for a task of c1.
+    looks = [('keep', 'c1', merged_id), ('keep', 'c2', merged_id)] * 2
+    assert events[:6] == [('transfer', merged_id), *looks, ('created_webhook', merged_id)]
     assert ('delete', 'c1') in events
     fail.assert_not_called()

@@ -40,7 +40,6 @@ CARRIED = Counter(
 
 WRITE_DELAY = timedelta(minutes=10)  # From the writer's own clock to the stored row.
 SUCCESSORS = 16
-MERGE_LIMIT = 10 * LIMIT  # The tasks of all its sources.
 
 
 class RefreshRevisionChanged(ValueError):
@@ -58,16 +57,16 @@ class RefreshConversationUnavailable(ValueError):
         super().__init__('refresh conversation unavailable')
 
 
-def task_refs(user: Any, conversation_id: str, transaction: Any, limit: int = LIMIT) -> list[Any]:
+def task_refs(user: Any, conversation_id: str, transaction: Any) -> list[Any]:
     """Bounded complete conversation membership, including deleted rows; overflow fails closed."""
     query = user.collection('action_items').where(filter=FieldFilter('conversation_id', '==', conversation_id))
-    snapshots = list(query.select([]).limit(limit + 1).stream(transaction=transaction))
-    if len(snapshots) > limit:
+    snapshots = list(query.select([]).limit(LIMIT + 1).stream(transaction=transaction))
+    if len(snapshots) > LIMIT:
         raise ValueError('refresh task budget exceeded')
     return [snapshot.reference for snapshot in snapshots]
 
 
-def _membership(uid: str, conversation_id: str, *, rows: bool, limit: int = LIMIT) -> tuple[dict, dict[str, dict]]:
+def _membership(uid: str, conversation_id: str, *, rows: bool) -> tuple[dict, dict[str, dict]]:
     """The conversation and its task rows (ids only without ``rows``) in one snapshot."""
     client = get_firestore_client()
     user = client.collection('users').document(uid)
@@ -75,7 +74,7 @@ def _membership(uid: str, conversation_id: str, *, rows: bool, limit: int = LIMI
     @firestore.transactional
     def read(transaction):
         conversation = user.collection('conversations').document(conversation_id).get(transaction=transaction)
-        refs = task_refs(user, conversation_id, transaction, limit)
+        refs = task_refs(user, conversation_id, transaction)
         return typed_doc(conversation), {
             ref.id: typed_doc(ref.get(transaction=transaction)) if rows else {} for ref in refs
         }
@@ -112,14 +111,13 @@ def has_unmatched(uid: str, conversation_id: str, items: list[dict]) -> bool:
 
 def are_new(uid: str, conversation_id: str, items: list[dict]) -> list[bool]:
     """For each task of a merge's notes, whether no task the conversation has or had says the same."""
-    conversation, rows = _membership(uid, conversation_id, rows=True, limit=MERGE_LIMIT)
+    conversation, rows = _membership(uid, conversation_id, rows=True)
     receipt = conversation.get(RECEIPT) or {}
     generation = receipt.get('generation', 0)
     keys = receipt.get('keys') or {}
     receipt = {'generation': generation, 'keys': {**keys, **rewordings(rows, items, keys)}}
     return [
-        not key(item.get('description'))
-        or plan(conversation_id, rows, [item], receipt, generation, limit=MERGE_LIMIT)[3]['added_new'] > 0
+        not key(item.get('description')) or plan(conversation_id, rows, [item], receipt, generation)[3]['added_new'] > 0
         for item in items
     ]
 
@@ -161,13 +159,10 @@ def reconcile(
             raise RefreshRevisionChanged()
         control = typed_doc(user.collection('task_intelligence_control').document('state').get(transaction=transaction))
         generation = int(control.get('account_generation', 0))
-        if conversation.get(RECEIPT) and conversation[RECEIPT].get('generation') != generation:
+        # A merge has just brought its tasks along, so they are of this generation, as its new ones are.
+        if not merged and conversation.get(RECEIPT) and conversation[RECEIPT].get('generation') != generation:
             raise ValueError('refresh receipt generation changed')
-        external = conversation.get('external_data')
-        # It keeps what its owner touched in all its sources, also when more words join it later.
-        by_hand = merged or isinstance(external, dict) and external.get('merge_metadata')
-        limit = MERGE_LIMIT if by_hand else LIMIT
-        refs = task_refs(user, conversation_id, transaction, limit)
+        refs = task_refs(user, conversation_id, transaction)
         rows = {ref.id: typed_doc(ref.get(transaction=transaction)) for ref in refs}
         donor_rows, donor_receipt = None, None
         if donor_id is not None:
@@ -191,12 +186,13 @@ def reconcile(
         all_rows = {**rows, **(donor_rows or {})}
         if donor_id is not None and not all_rows and not conversation.get(RECEIPT) and not donor_receipt:
             return None  # Empty donor cleanup must not change first-processing behavior.
-        if any(row.get('account_generation', 0) != generation for row in all_rows.values()):
+        stale = {i: {} for i, row in all_rows.items() if row.get('account_generation', 0) != generation}
+        if stale and not merged:
             raise ValueError('refresh account generation changed')
         receipt = conversation.get(RECEIPT) or {}
         if merged:
             keys = receipt.get('keys') or {}
-            receipt = {**receipt, 'keys': {**keys, **rewordings(rows, items, keys)}}
+            receipt = {'generation': generation, 'keys': {**keys, **rewordings(rows, items, keys)}}
         receipt, creates, updates, counts = plan(
             conversation_id,
             rows,
@@ -205,13 +201,16 @@ def reconcile(
             generation,
             donor_rows=donor_rows,
             donor_receipt=donor_receipt,
-            limit=limit,
+            merged=merged,
         )
+        updates.update({task_id: {'account_generation': generation} for task_id in stale})
         # Deterministic IDs must never overwrite an occupied document (including a tombstone).
         for task_id in creates:
             if user.collection('action_items').document(task_id).get(transaction=transaction).exists:
                 raise ValueError('refresh task identity collision')
         for task_id, item in creates.items():
+            if item.get('completed') and not item.get('completed_at'):
+                item = {**item, 'completed_at': datetime.now(timezone.utc)}
             tasks.stage_write('create', task_id, _prepare_action_item_for_write(item))
         for task_id, patch in updates.items():
             tasks.stage_write('update', task_id, patch)
@@ -223,6 +222,22 @@ def reconcile(
     if result is not None:
         bump_action_items_list_version(uid)
     return result
+
+
+def forget_replaced(uid: str, conversation_id: str, task_ids: list[str]) -> None:
+    """Drop from the receipt the tasks a reprocess is about to replace: a missing one means its owner removed it."""
+    client = get_firestore_client()
+    ref = client.collection('users').document(uid).collection('conversations').document(conversation_id)
+
+    @firestore.transactional
+    def write(transaction: Any) -> None:
+        receipt = typed_doc(ref.get(transaction=transaction)).get(RECEIPT) or {}
+        keys = receipt.get('keys') or {}
+        left = {identity: [i for i in ids if i not in task_ids] for identity, ids in keys.items()}
+        if left != keys:
+            transaction.update(ref, {RECEIPT: {**receipt, 'keys': {k: ids for k, ids in left.items() if ids}}})
+
+    run_transactional(client, write)
 
 
 def claim_delivery(uid: str, conversation_id: str, task_ids: list[str], *, firestore_client: Any = None) -> list[dict]:

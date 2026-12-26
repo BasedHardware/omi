@@ -551,7 +551,8 @@ def test_donor_deleted_receipt_transfers_without_resurrection(world):
     assert not any(row.get('description') == 'User deleted' for row in world.store.rows.values())
 
 
-def test_overflow_is_atomic_and_does_not_fall_through_to_replace(world):
+def test_overflow_is_atomic_and_does_not_fall_through_to_replace(world, monkeypatch):
+    monkeypatch.setattr('database.action_item_refresh_policy.LIMIT', 200)
     before = deepcopy(world.store.rows)
     with pytest.raises(ValueError, match='budget'):
         world.write([f'Unique task {i}' for i in range(201)])

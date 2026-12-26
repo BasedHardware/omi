@@ -44,6 +44,7 @@ from utils.sync.repeat_work_metrics import (
 
 import database._client as db_client_module
 from database import redis_db
+from database.action_item_refresh import forget_replaced
 from database.conversation_markers import deleted_ids
 from database.conversation_effect_fence import (
     ConversationEffectFenced,
@@ -2347,6 +2348,7 @@ def _write_action_items(
         if deleted_after_wait(uid, conversation.id):
             return
         delete_action_item_vectors_batch(uid, old_ids)
+        forget_replaced(uid, conversation.id, [i for i in old_ids if i not in identity.reused_ids])
     action_items_db.delete_action_items_for_conversation(uid, conversation.id)
     try:
         for item in old_items:

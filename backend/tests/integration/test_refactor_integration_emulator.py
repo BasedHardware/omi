@@ -454,7 +454,7 @@ def _absorb(owner, user, *texts):
 
 def _merge(owner, target, *texts):
     """What a manual merge does to the tasks of a and b, in its order."""
-    for cid in ('a', 'b'):
+    for cid in ('a', 'b') * 2:
         worker._keep_touched_tasks(owner, cid, target.id)
     _notes_write(owner, target.id, *texts)
     for cid in ('a', 'b'):
@@ -894,6 +894,153 @@ def test_a_task_whose_first_move_failed_replaces_the_copy(world, monkeypatch):
     _notes_write(owner, target.id, 'Call the plumber')
     worker._delete_conversation_tasks(owner, 'b', target.id)
     assert _living(user, target.id) == ['Call the plumber']
+
+
+def _act(owner, task, act):
+    if act == 'done':
+        action_items.mark_action_item_completed(owner, task)
+    else:
+        action_items.delete_action_item(owner, task)
+
+
+def _clean_up(owner, target):
+    for cid in ('a', 'b'):
+        worker._delete_conversation_tasks(owner, cid, target.id)
+
+
+@pytest.mark.parametrize('act', ['done', 'removed'])
+@pytest.mark.parametrize('old', ['Send the sales report to Ann', 'Send the final sales report to Ann'])
+def test_what_its_owner_does_with_a_new_task_counts_for_the_old_one_it_repeats(world, monkeypatch, old, act):
+    client, owner, user, target = _merged_world(world, monkeypatch, listed=[old])
+    _notes_write(owner, 'a', old)
+    for cid in ('a', 'b') * 2:
+        worker._keep_touched_tasks(owner, cid, target.id)
+    _notes_write(owner, target.id, 'Send the sales report to Ann')
+    (new,) = user.collection('action_items').where('conversation_id', '==', target.id).stream()
+    _act(owner, new.id, act)
+    _clean_up(owner, target)
+    assert [row['completed'] for row in _tasks(user, target.id).values()] == ([True] if act == 'done' else [])
+
+
+@pytest.mark.parametrize('act', ['done', 'removed'])
+@pytest.mark.parametrize('touched, other', [('a', 'b'), ('b', 'a')])
+def test_what_its_owner_does_with_a_moved_task_counts_for_an_equal_one(world, monkeypatch, act, touched, other):
+    client, owner, user, target = _merged_world(world, monkeypatch, listed=['Call the plumber'])
+    _notes_write(owner, touched, 'Call the plumber')
+    task = _task_id(user, 'Call the plumber')
+    action_items.update_action_item(owner, task, {'due_at': datetime(2027, 1, 2, tzinfo=timezone.utc)})
+    _notes_write(owner, other, 'Call the plumber')
+    for cid in ('a', 'b') * 2:
+        worker._keep_touched_tasks(owner, cid, target.id)
+    _notes_write(owner, target.id, 'Call the plumber')
+    assert _living(user, target.id) == ['Call the plumber']
+    _act(owner, task, act)
+    _clean_up(owner, target)
+    assert [row['completed'] for row in _tasks(user, target.id).values()] == ([True] if act == 'done' else [])
+
+
+def test_a_new_task_that_stood_for_an_old_one_is_written_again_by_the_next_merge(world, monkeypatch):
+    client, owner, user, target = _merged_world(world, monkeypatch, listed=['Call the plumber'])
+    _notes_write(owner, 'a', 'Call the plumber')
+    _merge(owner, target, 'Call the plumber')
+    user.collection('conversations').document('later').set({'status': 'completed'})
+    for removing in (False, True):
+        worker._keep_touched_tasks(owner, target.id, 'later', removing=removing)
+    _notes_write(owner, 'later', 'Call the plumber')
+    assert _living(user, 'later') == ['Call the plumber']
+
+
+def _write_tasks(owner, cid, *tasks, trigger=ProcessingTrigger.MERGE):
+    now = datetime.now(timezone.utc)
+    process_conversation._write_action_items(
+        owner,
+        Conversation(
+            id=cid,
+            created_at=now,
+            started_at=now,
+            finished_at=now,
+            structured=Structured(title='synthetic', overview='synthetic', action_items=list(tasks)),
+            transcript_segments=[{'id': 'a', 'text': 'synthetic', 'start': 0, 'end': 1, 'is_user': False}],
+        ),
+        trigger,
+    )
+
+
+def test_a_merge_writes_every_task_of_its_notes(world, monkeypatch):
+    """Two that say the same are two tasks, as a first processing writes them."""
+    client, owner, user, target = _merged_world(world, monkeypatch)
+    tasks = [
+        ActionItem(description='Call mom', due_at=datetime(2027, 1, 2, tzinfo=timezone.utc)),
+        ActionItem(description='Call mom', due_at=datetime(2027, 1, 9, tzinfo=timezone.utc)),
+        ActionItem(description='Send the quarterly sales report to Ann'),
+        ActionItem(description='Send the final quarterly sales report to Ann'),
+        ActionItem(description='Book the room', completed=True),
+    ]
+    for _ in range(2):  # A repeat adds nothing.
+        _write_tasks(owner, target.id, *tasks)
+        rows = [row.to_dict() for row in user.collection('action_items').stream()]
+        assert sorted((row['description'], row['due_at']) for row in rows if row['due_at']) == [
+            ('Call mom', datetime(2027, 1, 2, tzinfo=timezone.utc)),
+            ('Call mom', datetime(2027, 1, 9, tzinfo=timezone.utc)),
+        ]
+        assert len(rows) == 5 and [bool(row['completed_at']) for row in rows if row['completed']] == [True]
+
+
+def test_later_words_bring_a_task_back_that_a_reprocess_left_out(world, monkeypatch):
+    client, owner, user, target = _merged_world(world, monkeypatch)
+    _notes_write(owner, target.id, 'Call the plumber', 'Water the plants', 'Pay the rent')
+    action_items.delete_action_item(owner, _task_id(user, 'Pay the rent'))
+    _notes_write(owner, target.id, 'Call the plumber', trigger=ProcessingTrigger.USER_REPROCESS)
+    later = ('Call the plumber', 'Water the plants', 'Pay the rent')
+    _notes_write(owner, target.id, *later, trigger=ProcessingTrigger.SYNC_UPDATE)
+    assert _living(user, target.id) == ['Call the plumber', 'Water the plants']
+
+
+def test_a_merge_writes_its_tasks_when_the_account_generation_moved_on(world, monkeypatch):
+    client, owner, user, target = _merged_world(world, monkeypatch, listed=['Call the plumber'])
+    _notes_write(owner, 'a', 'Call the plumber', 'Water the plants')
+    action_items.mark_action_item_completed(owner, _task_id(user, 'Call the plumber'))
+    worker._keep_touched_tasks(owner, 'a', target.id)
+    user.collection('task_intelligence_control').document('state').set({'account_generation': 1})
+    _notes_write(owner, target.id, 'Call the plumber', 'Water the plants')
+    _clean_up(owner, target)
+    assert _living(user, target.id) == ['Call the plumber', 'Water the plants']
+    assert {row['account_generation'] for row in _tasks(user, target.id).values()} == {1}
+
+
+def test_an_automatic_merge_takes_a_merged_conversation_with_many_tasks(world, monkeypatch):
+    client, owner, user, target = _merged_world(world, monkeypatch)
+    batch = client.batch()
+    for number in range(201):
+        task = {'conversation_id': target.id, 'description': f'Order part {number}', 'source': 'manual'}
+        batch.set(user.collection('action_items').document(f't{number}'), task)
+    batch.commit()
+    user.collection('conversations').document('later').set({'status': 'completed', 'sync_merged_from': [target.id]})
+    target.update({'deleted': True, 'sync_merged_into': 'later'})
+    refresh_flow.transfer_donor(owner, target.id, 'later')
+    _notes_write(owner, 'later', 'Pay the rent', trigger=ProcessingTrigger.SYNC_UPDATE)
+    assert len(_living(user, 'later')) == 202
+
+
+def test_a_merge_whose_notes_have_no_usable_task_replaces_none(world, monkeypatch):
+    client, owner, user, target = _merged_world(world, monkeypatch)
+    task = {'conversation_id': target.id, 'description': 'Call the plumber', 'source': 'manual'}
+    replaced = Mock()
+    monkeypatch.setattr(process_conversation.action_items_db, 'delete_action_items_for_conversation', replaced)
+    _notes_write(owner, target.id, ' ')
+    assert not replaced.called and _living(user, target.id) == []
+    user.collection('action_items').document('t').set(task)
+    _notes_write(owner, target.id, ' ')
+    assert not replaced.called and _living(user, target.id) == ['Call the plumber']
+
+
+def test_a_reworded_task_that_moved_does_not_come_back_with_later_words(world, monkeypatch):
+    client, owner, user, target = _merged_world(world, monkeypatch, listed=['Call the plumber'])
+    _notes_write(owner, 'a', 'Call the plumber')
+    action_items.update_action_item(owner, _task_id(user, 'Call the plumber'), {'description': 'Fix the kitchen tap'})
+    _merge(owner, target, 'Book the room')
+    _notes_write(owner, target.id, 'Call the plumber', 'Book the room', trigger=ProcessingTrigger.SYNC_UPDATE)
+    assert _living(user, target.id) == ['Book the room', 'Fix the kitchen tap']
 
 
 def test_preexisting_partial_merge_receipt_fences_new_admission(world):

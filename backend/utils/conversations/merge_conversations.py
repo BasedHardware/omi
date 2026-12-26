@@ -513,8 +513,9 @@ def perform_merge_async(
             # Undo receipts now name the merged record. Recovery must retain it.
             failure_phase = MergeFailurePhase.SOURCE_DELETION_STARTED
 
-        # Before the held effects write its tasks, so that they repeat none of the owner's.
-        for conv in sorted_convs:
+        # Before the held effects write its tasks, so that they repeat none of the owner's. Twice: a source can hold
+        # a task equal to one that only a later source brings.
+        for conv in sorted_convs * 2:
             try:
                 _keep_touched_tasks(uid, conv['id'], new_conversation_id)
             except Exception as e:  # Removing the source below does it again, and stops if it can't.
