@@ -100,7 +100,7 @@ const omi: OmiBridgeApi = {
     ipcRenderer.invoke('db:claimConversationForPosting', id, resetAttempts),
   beginUpload: () => ipcRenderer.invoke('uploads:begin'),
   mayUpload: (ticket: number | null) => ipcRenderer.invoke('uploads:may', ticket),
-  endUpload: () => ipcRenderer.invoke('uploads:end'),
+  endUpload: (id: string) => ipcRenderer.invoke('uploads:end', id),
   pauseUploads: () => ipcRenderer.invoke('uploads:pause'),
   resumeUploads: () => ipcRenderer.invoke('uploads:resume'),
   // --- PR8: LiveNotes (local-only AI + manual notes during a live recording) ---
@@ -118,7 +118,8 @@ const omi: OmiBridgeApi = {
     ipcRenderer.invoke('db:markVoiceTurnAcked', idempotencyKey),
   recordVoiceTurnFailure: (idempotencyKey: string, error: string) =>
     ipcRenderer.invoke('db:recordVoiceTurnFailure', idempotencyKey, error),
-  wipeUserData: () => ipcRenderer.invoke('db:wipeUserData'),
+  wipeUserData: (uid: string | null, change: 'sign-out' | 'switch') =>
+    ipcRenderer.invoke('db:wipeUserData', uid, change),
   onRecordHotkey: (cb: (choice: CaptureChoice) => void) => {
     const listener = (_e: Electron.IpcRendererEvent, choice: CaptureChoice): void => cb(choice)
     ipcRenderer.on('recorder:hotkey', listener)

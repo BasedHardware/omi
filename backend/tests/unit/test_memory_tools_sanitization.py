@@ -85,6 +85,7 @@ def mt():
         "utils.messaging.projection": projection_mod,
         "utils.retrieval": _pkg("utils.retrieval"),
         "utils.retrieval.chat_scope": chat_scope_mod,
+        "utils.retrieval.transcript_recall": _leaf("utils.retrieval.transcript_recall", ["register_sources"]),
         "utils.retrieval.turn_refs": _leaf("utils.retrieval.turn_refs", ["register_record_ref"]),
         "utils.retrieval.memory_evidence": mem_evidence_mod,
         "utils.retrieval.tools": _pkg("utils.retrieval.tools"),

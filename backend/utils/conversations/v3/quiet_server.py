@@ -5,9 +5,11 @@ card then would send a push, webhooks, apps and tasks for an old talk. It takes 
 (``v3_quiet_repair``) instead: notes and memories are written and nothing goes out.
 
 The day is counted from the last sound the server stored, also when it had to leave out a part it could not
-read or found the rest later (``record_audio_partial``). Everything else keeps its own clock: a recording the
-phone uploads by itself, sound a phone returned to a lost recording, a server recording whose newest words are
-those of a phone upload that joined it, and a recording that is still open.
+read or found the rest later (``record_audio_partial``). A file it accepted and held or parked until its release is
+such sound too, in any recording: its day starts when the server accepted it, or when the sound ended if that is later.
+Everything else keeps its own clock: a recording the phone uploads by itself, sound a phone returned to a lost
+recording, a server recording whose newest words are those of a phone upload that joined it, and a recording that
+is still open.
 """
 
 from datetime import timedelta
@@ -18,19 +20,34 @@ from utils.conversations.v3 import policy
 QUIET_FIELD = 'v3_quiet_repair'
 AFTER = timedelta(days=1)
 SERVER_LANE = 'batch_live_v1'
+# Go Batch writes both in the write that adds the words of released files.
+RELEASED_LANDED_FIELD = 'v3_released_words_landed_at'
+HELD_ACCEPTED_FIELD = 'v3_held_audio_accepted_at'
 
 
 def sound_stored_at(source):
-    """When the server had all sound of a recording it kept itself, else None."""
+    """When the server had all sound behind the newest words of a recording, else None."""
     repair = source.get('record_audio_partial') or {}
     ended = source.get('record_audio_closed') is True or bool(repair)
     returned = ('record_retry_partial', 'record_wal_handoff_present')  # A phone brought this sound itself, later.
     if repair.get('retry_proof_sha256') or any(source.get(field) for field in returned):
         return None
+    # Only a recording the server alone was to transcribe carries the end of its stored sound.
+    sound_ended = _clock(source.get('server_batch_audio_end')) or _clock(source.get('finished_at'))
+    accepted = _released_file_accepted_at(source)
+    if accepted:
+        return max(accepted, sound_ended) if sound_ended else None
     if source.get('record_lane_owner') != SERVER_LANE or not ended or _upload_landed_last(source):
         return None
-    # Only a recording the server alone was to transcribe carries the end of its stored sound.
-    return _clock(source.get('server_batch_audio_end')) or _clock(source.get('finished_at'))
+    return sound_ended
+
+
+def _released_file_accepted_at(source):
+    """When the server had the newest sound, if a released file brought the newest words, else None."""
+    released = _clock(source.get(RELEASED_LANDED_FIELD))
+    if not released or released != _clock(source.get(SPEECH_LANDED_FIELD)):
+        return None  # No such file, or a phone brought words after it.
+    return _clock(source.get(HELD_ACCEPTED_FIELD))
 
 
 def _upload_landed_last(source):
@@ -55,6 +72,15 @@ def words_landed_at(source):
     landed = next((at for at in (_clock(source.get(k)) for k in fields) if at), None)
     repaired = _clock((source.get('record_audio_partial') or {}).get('applied_at'))
     return max(landed, repaired) if landed and repaired else landed
+
+
+def announce_new_words(result):
+    """Words that join a conversation without a recording take its quiet mark off: the person has not heard of them.
+
+    ``result`` is the row about to be saved with the words. The v3 builder decides for its own rows.
+    """
+    if result.get(QUIET_FIELD) and not result.get('recording') and not result.get('v3_derived'):
+        result[QUIET_FIELD] = False
 
 
 def mark(row, recordings, now):

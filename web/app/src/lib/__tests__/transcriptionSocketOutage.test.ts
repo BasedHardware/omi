@@ -204,6 +204,7 @@ describe('recording through a dropped connection', () => {
     await capture(2000);
     FakeWebSocket.last.ready();
     expect(FakeWebSocket.last.sent).toEqual(range(0, 35));
+    expect(getIdToken).toHaveBeenLastCalledWith('web-owner');
   });
 
   it('never sends held audio to an account that signed in during the outage', async () => {

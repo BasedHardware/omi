@@ -276,6 +276,12 @@ previously computed merge verdict. Both captures and their original speech stay
 intact. Dream's duplicate-capture correction uses a reversible hide-with-link
 instead of this ingest absorb path.
 
+A correction names its line by segment id. The stored index and start serve only a line whose id is missing or shared:
+a finished conversation can gain speech from before the corrected line, which moves the line down and, when the
+conversation starts earlier, shifts its start. Undo compares the line with its times put back by that shift. Three
+readers keep this rule: Python `utils/agent_capabilities/transcripts.py`, Go `rowprep/corrections.go` (reads) and Go
+`convwritestore/codec.go` (edits).
+
 One more deterministic gate never reaches Jev: a discarded capture of the same source and `client_device_id` whose
 `started_at`/`finished_at` interval intersects the open gap (survivor `finished_at` to the donor's `max(started_at, created_at)`) refuses
 the fold with `event=smart_merge decision=skip reason=intervening_discarded`. Endpoint touches and rows wholly outside the gap do not block.
@@ -316,9 +322,10 @@ user-managed rejects the absorb with no writes; the decision-time
 commit. An explicit sync target carrying `sync_merged_into` resolves in one
 hop inside the assignment transaction only when the row is smart-merge
 lineage (a smart-merge donor tombstone or a redirect to a smart-merge
-survivor); ordinary sync tombstones keep the prior temporal fallback — a
-deleted or discarded survivor supersedes, a longer chain or cycle conflicts —
-so late uploads land on the survivor. Bridge cleanup and the flattened ancestors' transfer, retraction
+survivor), where a deleted or discarded survivor supersedes and a longer chain
+or cycle conflicts. Any other merged target is followed to its living
+conversation and used only for audio of its time and device, else the temporal
+fallback applies — so late uploads land on the survivor. Bridge cleanup and the flattened ancestors' transfer, retraction
 and audio copy finish on the donor marker's persisted count even after the
 flag is off. Absorbs and bounded rejection reasons count in
 `omi_conversation_smart_merge_flatten_total`; the audit sibling carries the
@@ -1015,6 +1022,11 @@ push; legacy clients ignore the additive field. The merge worker/job owns source
 retries. Previously consumed source receipts are refused rather than merged again. See `app/docs/conversation-merge-recovery.md` for
 restart, cache and
 release verification.
+
+If the owner deletes the merged card before the merge is over, its sources are deleted with it, also when the merge is
+rolled back or resumed. Under a legal hold they are hidden and kept. While the delete mark can't be read, the sources stay
+held and the sweeper tries again. A merged card that is gone without a mark, or that another merge took in, never deletes
+its sources. Details: [a resumed merge](changes/2026-12-25-merge-cleanup-deleted-card.md).
 
 ### P4: grounded task descriptions and valid conversation sources
 

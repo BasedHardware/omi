@@ -215,6 +215,9 @@ var (
 	ErrLease = errors.New("session: reservation absent or superseded")
 	// ErrDeleted indicates that the target conversation was deleted.
 	ErrDeleted = errors.New("session: conversation deleted")
+	// ErrUnlinked is an ErrDeleted that may be the session's own empty cleanup, whose
+	// SQL commit was lost. Only recovery can tell it from an owner's deletion.
+	ErrUnlinked = fmt.Errorf("%w or unlinked", ErrDeleted)
 	// ErrCopyGone means that the bucket no longer has the staged copy a chunk names.
 	ErrCopyGone = errors.New("session: staged copy gone")
 	// ErrMissingBinding leaves an ambiguous initialization pending for recovery.
@@ -236,6 +239,7 @@ type Metadata struct {
 	HoldContent       string       `json:"hold_content,omitempty"`
 	HoldPeriod        string       `json:"hold_period,omitempty"`
 	HoldRelease       string       `json:"hold_release,omitempty"`
+	HoldAcceptedAt    *time.Time   `json:"hold_accepted_at,omitempty"` // When the server took the held audio in.
 	EngineEpoch       int64        `json:"engine_epoch"`
 	PrivacyGeneration int64        `json:"privacy_generation"`
 	Language          string       `json:"language"`

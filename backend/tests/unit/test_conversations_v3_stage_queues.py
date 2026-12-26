@@ -32,6 +32,7 @@ from config import reliability_experiments, sync_reprocess  # noqa: E402
 from database import conversations_v3 as store, conversations_v3_leases as leases  # noqa: E402
 from database import conversations_v3_processing as writers  # noqa: E402
 from database.account_deletion_marker import ACCOUNT_DELETION_COLLECTION  # noqa: E402
+from database.conversation_markers import ConversationMarkersUnavailable  # noqa: E402
 from database.conversation_tombstones import COLLECTION as TOMBSTONES  # noqa: E402
 from models.memory_contracts import MemoryExtractionError  # noqa: E402
 from utils.conversations import processing_retry  # noqa: E402
@@ -1587,6 +1588,29 @@ async def test_summary_budget_yield_refunds_the_attempt_and_the_next_delivery_se
     assert not strict.rows[key]['v3_process_pending']
     assert not strict.rows[key]['v3_process_failed']
     assert strict.rows[key]['v3_process_attempts'] == 0
+
+
+@pytest.mark.asyncio
+async def test_an_unreadable_deletion_marker_costs_the_summary_no_attempt(monkeypatch, request_, strict):
+    off(monkeypatch)
+    row = owed_row()
+    key = ('users', UID, 'conversations', row['id'])
+    strict.rows[key] = {**row, 'v3_process_attempts': 1, 'v3_process_fingerprint': writers.processing_hash(row)}
+    monkeypatch.setattr(live_tail, 'for_conversation', lambda *_: ('', None, None))
+    monkeypatch.setattr(summary_wake, 'publish', lambda *_: None)
+
+    def notes(*_args, **_kwargs):
+        assert strict.rows[key]['v3_process_attempts'] == 2
+        raise ConversationMarkersUnavailable('down')
+
+    monkeypatch.setattr(processor, 'process_conversation', notes)
+    for delivery in range(3):  # One more than a conversation may fail.
+        with pytest.raises(ConversationMarkersUnavailable):
+            await route.reconcile(
+                route.ReconcileRequest(uid=UID, stage='summary', cid=row['id']), request_, _retry=delivery
+            )
+    assert strict.rows[key]['v3_process_pending'] and strict.rows[key]['v3_process_attempts'] == 1
+    assert not strict.rows[key].get('v3_process_failed')
 
 
 @pytest.mark.asyncio

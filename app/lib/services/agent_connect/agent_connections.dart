@@ -135,6 +135,9 @@ class KeyAgent {
     return name.isEmpty ? null : KeyAgent.named(name);
   }
 
+  /// The agent holding [key], wherever the key was made.
+  factory KeyAgent.forKey(McpApiKey key) => fromKeyName(key.name) ?? KeyAgent.manual(key);
+
   /// What the person sees; never translated.
   final String name;
 
@@ -190,6 +193,9 @@ McpApiKey currentAgentKey(List<McpApiKey> keys) {
   return pool.reduce((a, b) => b.createdAt.isAfter(a.createdAt) ? b : a);
 }
 
+/// Whether the agent holding [key] can receive what its person says to the pendant now.
+bool isVoiceReady(McpApiKey key) => (key.voiceInbox?.ready ?? false) && KeyAgent.forKey(key).supportsLeadAgent;
+
 /// Keys an agent no longer needs: every key made before the newest key it has used. A new link
 /// replaces the old key only once the agent has actually used the new one, so copying a fresh
 /// prompt (or abandoning it) never cuts off an agent that works.
@@ -229,8 +235,8 @@ class AgentConnections {
     this.chatGptMissingScopes = const {},
     this.claudeGrantIds = const [],
     this.museGrantIds = const [],
+    this.keys = const [],
     this.leadAgentKeyId,
-    this.leadAgent,
   });
 
   final List<String> chatGptGrantIds;
@@ -238,8 +244,25 @@ class AgentConnections {
   /// The key pendant voice questions go to, or null when Omi answers them.
   final String? leadAgentKeyId;
 
-  /// The agent on this screen that holds [leadAgentKeyId], through any of its keys.
-  final KeyAgent? leadAgent;
+  /// Every MCP key on the account, wherever it was made.
+  final List<McpApiKey> keys;
+
+  /// The key [leadAgentKeyId] names, voice-ready or not.
+  McpApiKey? get leadAgentKey => keys.where((key) => key.id == leadAgentKeyId).firstOrNull;
+
+  /// The agent that holds [leadAgentKey].
+  KeyAgent? get leadAgent => switch (leadAgentKey) { final key? => KeyAgent.forKey(key), null => null };
+
+  /// Every key that can answer the pendant button now, most recently active first.
+  List<McpApiKey> get voiceReadyKeys {
+    DateTime active(McpApiKey key) => key.voiceInbox?.lastSeenAt ?? key.lastUsedAt ?? key.createdAt;
+    String name(McpApiKey key) => KeyAgent.forKey(key).name.toLowerCase();
+    return keys.where(isVoiceReady).toList()
+      ..sort((a, b) {
+        final byActivity = active(b).compareTo(active(a));
+        return byActivity != 0 ? byActivity : name(a).compareTo(name(b));
+      });
+  }
 
   /// Live grants Claude holds (a custom connector the person approved).
   final List<String> claudeGrantIds;
@@ -276,6 +299,7 @@ class AgentConnections {
     List<String>? claudeGrantIds,
     List<String>? museGrantIds,
     Map<KeyAgent, McpApiKey>? agentKeys,
+    List<McpApiKey>? keys,
   }) =>
       AgentConnections(
         chatGptGrantIds: chatGptGrantIds ?? this.chatGptGrantIds,
@@ -283,8 +307,8 @@ class AgentConnections {
         claudeGrantIds: claudeGrantIds ?? this.claudeGrantIds,
         museGrantIds: museGrantIds ?? this.museGrantIds,
         agentKeys: agentKeys ?? this.agentKeys,
+        keys: keys ?? this.keys,
         leadAgentKeyId: leadAgentKeyId,
-        leadAgent: leadAgent,
       );
 
   AgentConnections withoutChatGpt() => _copy(chatGptGrantIds: const [], chatGptMissingScopes: const {});
@@ -293,10 +317,28 @@ class AgentConnections {
 
   AgentConnections withoutMuse() => _copy(museGrantIds: const []);
 
-  AgentConnections withoutAgentKey(KeyAgent agent) => _copy(agentKeys: {...agentKeys}..remove(agent));
+  AgentConnections withoutAgentKey(KeyAgent agent) => _copy(
+        agentKeys: {...agentKeys}..remove(agent),
+        keys: [
+          for (final key in keys)
+            if (KeyAgent.forKey(key) != agent) key,
+        ],
+      );
+
+  /// The same connections with the pendant button pointed at [keyId], or at Omi when null.
+  AgentConnections withLeadAgent(String? keyId) => AgentConnections(
+        chatGptGrantIds: chatGptGrantIds,
+        chatGptMissingScopes: chatGptMissingScopes,
+        claudeGrantIds: claudeGrantIds,
+        museGrantIds: museGrantIds,
+        agentKeys: agentKeys,
+        keys: keys,
+        leadAgentKeyId: keyId,
+      );
 
   /// [includeManualVoiceKeys] also lists keys made outside this screen that set up pendant voice or
-  /// lead, so an agent that configured its own key can be chosen. Other such keys stay hidden.
+  /// lead, so an agent that configured its own key can be chosen. Other such keys stay hidden, and so
+  /// does a Muse key left over from before Muse signed in. TestFlight only, like pendant voice.
   static AgentConnections from({
     required List<Map<String, dynamic>> grants,
     required List<McpApiKey> keys,
@@ -322,8 +364,21 @@ class AgentConnections {
       for (final grant in chatGptLive)
         if (grant['scopes'] is List) ...(grant['scopes'] as List).whereType<String>(),
     };
+    final museGrants = [
+      for (final grant in live)
+        if (museIds.contains(grant['client_id'])) grant['id'] as String,
+    ];
     final byAgent = <KeyAgent, List<McpApiKey>>{};
     for (final key in keys) {
+      // Muse signs in now. A key left over from before that would show as a second Muse, so it is
+      // hidden unless it does something the sign-in cannot: take pendant voice.
+      if (includeManualVoiceKeys &&
+          museGrants.isNotEmpty &&
+          KeyAgent.forKey(key).name.toLowerCase() == museBrandName.toLowerCase() &&
+          !isVoiceReady(key) &&
+          key.id != leadAgentKeyId) {
+        continue;
+      }
       final showManual = includeManualVoiceKeys && (key.voiceInbox != null || key.id == leadAgentKeyId);
       final agent = KeyAgent.fromKeyName(key.name) ?? (showManual ? KeyAgent.manual(key) : null);
       if (agent != null) byAgent.putIfAbsent(agent, () => []).add(key);
@@ -336,15 +391,9 @@ class AgentConnections {
         for (final grant in live)
           if (isClaudeClientId(grant['client_id'] as String, ids: claudeIds)) grant['id'] as String,
       ],
-      museGrantIds: [
-        for (final grant in live)
-          if (museIds.contains(grant['client_id'])) grant['id'] as String,
-      ],
+      museGrantIds: museGrants,
+      keys: keys,
       leadAgentKeyId: leadAgentKeyId,
-      leadAgent: [
-        for (final entry in byAgent.entries)
-          if (entry.value.any((key) => key.id == leadAgentKeyId)) entry.key,
-      ].firstOrNull,
     );
   }
 }
@@ -360,6 +409,7 @@ class AgentConnectService {
     Future<ZkrShare> Function(String secret)? share,
     Future<String?> Function()? loadLeadAgent,
     Future<String?> Function(String? keyId)? saveLeadAgent,
+    Future<LeadAgentTestResult> Function()? testLeadAgent,
     AppChannel Function() channel = currentAppChannel,
     String? apiBase,
   })  : _loadGrants = loadGrants ?? McpApi.getOauthGrants,
@@ -370,6 +420,7 @@ class AgentConnectService {
         _share = share ?? ((secret) => createZkrShare(secret, name: 'omi-mcp-key.txt')),
         _loadLeadAgent = loadLeadAgent ?? McpApi.getLeadAgentKeyId,
         _saveLeadAgent = saveLeadAgent ?? McpApi.setLeadAgentKeyId,
+        _testLeadAgent = testLeadAgent ?? McpApi.testLeadAgent,
         _channel = channel,
         _apiBase = apiBase;
 
@@ -381,6 +432,7 @@ class AgentConnectService {
   final Future<ZkrShare> Function(String secret) _share;
   final Future<String?> Function() _loadLeadAgent;
   final Future<String?> Function(String? keyId) _saveLeadAgent;
+  final Future<LeadAgentTestResult> Function() _testLeadAgent;
   final AppChannel Function() _channel;
   final String? _apiBase;
 
@@ -426,6 +478,8 @@ class AgentConnectService {
         for (final key in superseded)
           if (key.id != lastKnown) key,
       ];
+      // The pendant still follows this answer, so the screen must not say Omi has the button.
+      leadKeyId = keys.any((key) => key.id == lastKnown) ? lastKnown : null;
     }
     if (superseded.isNotEmpty) {
       await Future.wait(superseded.map((key) => _deleteKey(key.id).catchError((Object e) {
@@ -447,8 +501,8 @@ class AgentConnectService {
     );
   }
 
-  /// The server's Lead Agent. Unknown (App Store build, or the request failed) reads as none on
-  /// screen and leaves the phone's last answer alone; it never costs the list of connections.
+  /// The server's Lead Agent. Unknown (App Store build, or the request failed) leaves the phone's
+  /// last answer alone and never costs the list of connections.
   Future<({bool known, String? keyId})> _readLeadAgent() async {
     if (!leadAgentEnabled) return (known: false, keyId: null);
     try {
@@ -465,6 +519,9 @@ class AgentConnectService {
     final uid = SharedPreferencesUtil().uid;
     LeadAgentState.instance.record(await _saveLeadAgent(keyId), uid: uid);
   }
+
+  /// Sends one test to the saved Lead Agent. Throws [LeadAgentTestException] when Omi could not run it.
+  Future<LeadAgentTestResult> testLeadAgent() => _testLeadAgent();
 
   /// For an agent that already has a key but has not set up voice. [keyPrefix] names that key, so an
   /// agent holding several sets up the one the person is choosing.

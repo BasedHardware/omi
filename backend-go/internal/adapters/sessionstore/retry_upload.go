@@ -130,7 +130,7 @@ func commitRetry(ctx context.Context, tx pgx.Tx, uid string, parts []retryPart, 
 }
 
 func (s *Store) retryManifest(ctx context.Context, tx pgx.Tx, uid, content, handle, target string, epoch, privacy int64, keys []session.IdempotencyKey) ([]retryPart, error) {
-	if err := s.lockAdmission(ctx, tx, uid); err != nil {
+	if err := s.lockUpload(ctx, tx, uid); err != nil {
 		return nil, err
 	}
 	rows, err := tx.Query(ctx, retrySQL, uid, content, epoch, handle, keys, privacy, target)

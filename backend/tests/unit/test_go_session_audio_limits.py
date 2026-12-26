@@ -7,7 +7,7 @@ import pytest
 
 from database import legal_holds
 from tests.unit.test_go_session_audio import CID, KEYS, START, UID, _add_piece, save, world  # noqa: F401
-from utils.batch_pipeline import go_session_audio
+from utils.batch_pipeline import go_session_audio, piece_audio
 
 
 @pytest.fixture
@@ -53,7 +53,8 @@ def test_pieces_that_stay_owed_never_keep_a_save_from_the_ones_behind_them(world
         _add_piece(world, index)
     if leading == 'conflict':
         for index in range(5):
-            world.bucket.names.add(f'chunks/{UID}/{CID}/{START + 10 * index:.3f}.opus')
+            for beside in range(piece_audio.BESIDE + 1):
+                world.bucket.names.add(f'chunks/{UID}/{CID}/{START + 10 * index + beside / 1000:.3f}.opus')
     else:
         world.row['transcript_segments'] = world.row['transcript_segments'][-3:]
     _save_until_settled(world, slow)
