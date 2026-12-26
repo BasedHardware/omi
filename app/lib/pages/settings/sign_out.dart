@@ -9,6 +9,7 @@ import 'package:omi/services/experiments/pendant_absence.dart';
 import 'package:omi/services/notifications/fcm_token_registration.dart' show fcmRegistrationOrderKey;
 import 'package:omi/ui/ui.dart';
 import 'package:omi/providers/auth_provider.dart';
+import 'package:omi/utils/firmware_update_hold.dart';
 import 'package:omi/utils/l10n_extensions.dart';
 import 'package:omi/utils/other/temp.dart';
 import 'package:omi/services/wals/deleted_account_uids.dart';
@@ -32,6 +33,7 @@ const Set<String> kPreferencesKeptOnSignOut = {
   'deviceSupportsMultiFileSync',
   'deviceOnboardingCompleted',
   'lastKnownFirmwareVersion',
+  FirmwareUpdateHold.storageKey,
   'doubleTapAction',
   'omiButtonActionsEnabled',
   'companionAssociationPrompted',
