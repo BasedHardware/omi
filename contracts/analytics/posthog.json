@@ -784,6 +784,15 @@
     "contracts/analytics/consumers/ios-accessory-setup-outcomes.sql"
    ]
   },
+  "Account Check Error Shown": {
+   "est_events_per_day": 150,
+   "identified": true,
+   "purpose": "product",
+   "reader": [
+    "contracts/analytics/consumers/account-check-error.sql"
+   ],
+   "note": "Mobile: the error page of the account check after sign-in or at launch, by reason. Default 2% sample; readers weight by omi_sample_pct. Pre-launch upper estimate; replace with a 7-day count once a release carries it."
+  },
   "Account Created": {
    "est_events_per_day": 333,
    "identified": true,
@@ -2789,6 +2798,32 @@
     "date": "2026-12-16",
     "reason": "SCA-3665 locked plan (David Zhang, 2026-12-15/16): moved from the deleted $-prefix / name-marker auto-keep in keep-list.hog to the explicit list; 100% before and after this change."
    }
+  },
+  "Onboarding Waiting Room": {
+   "est_events_per_day": null,
+   "identified": true,
+   "purpose": "product",
+   "reader": [
+    "contracts/analytics/consumers/onboarding-activation-funnel.sql"
+   ]
+  },
+  "Onboarding About You Answered": {
+   "est_events_per_day": 155,
+   "identified": true,
+   "purpose": "product",
+   "reader": [
+    "contracts/analytics/consumers/onboarding-activation-funnel.sql"
+   ],
+   "note": "Mobile onboarding: what the reader does and why they want Omi. Pre-launch upper estimate: Onboarding Step Found Omi Completed (155 a day), the step after it. Replace with a 7-day count once a release carries it."
+  },
+  "Onboarding Order Shown": {
+   "est_events_per_day": 400,
+   "identified": true,
+   "purpose": "product",
+   "reader": [
+    "contracts/analytics/consumers/onboarding-activation-funnel.sql"
+   ],
+   "note": "Mobile onboarding: which order (connect_first or previous) a new run was given while onboarding_connect_first is above 0. Pre-launch upper estimate of new runs a day. Replace with a 7-day count once a release carries it."
   },
   "Onboarding Welcome Shown": {
    "est_events_per_day": 1,
@@ -5492,7 +5527,7 @@
    "reader": [
     "contracts/analytics/consumers/on-device-capability.sql"
    ],
-   "note": "Mobile, at most one row per free account, phone and UTC day (R-20261223-01). Pre-launch upper estimate from about 8,659 free accounts active in 30 days; replace with a 7-day count once a release carries it. Kept at 100% only until the free plan's 10% rollout finishes; then drop it from the keep list.",
+   "note": "Mobile, at most one row per free account, phone and UTC day (R-20261223-01). Pre-launch upper estimate from the free accounts active in 30 days; replace with a 7-day count once a release carries it. Kept at 100% only until the free plan's 10% rollout finishes; then drop it from the keep list.",
    "waiver": {
     "by": "David Zhang",
     "date": "2026-12-23",

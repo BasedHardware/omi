@@ -20,10 +20,11 @@ import (
 // days, so parking stamps a deadline 6 days after the earlier of admission and
 // staging; an expired chunk fails and is no longer offered as processable. A
 // reused staged object can predate admission: a GCS generation is the object's
-// creation time in microseconds, so it bounds the staging age.
+// creation time in microseconds, so it bounds the staging age. A copy under a hold
+// is not deleted by age and does not count (reopenExpiredSQL).
 const parkedChunk = "(c.ready_at='infinity' OR c.allowance_deadline IS NOT NULL)"
 const parkDeadline = `LEAST(statement_timestamp()+interval '6 days',
- CASE WHEN c.object_generation>1000000000000000 THEN to_timestamp(c.object_generation/1000000.0)+interval '6 days' END)`
+ CASE WHEN c.object_generation>1000000000000000 AND NOT COALESCE(c.metadata ? 'held_copy',false) THEN to_timestamp(c.object_generation/1000000.0)+interval '6 days' END)`
 const heldChunk = `c.state='pending' AND NOT ` + byokChunk + ` AND
  (c.allowance_deadline IS NULL OR c.allowance_deadline>statement_timestamp()) AND
  (` + parkedChunk + ` OR ((c.route='gpu' OR COALESCE(c.metadata ? 'gpu_handover',false) OR COALESCE(c.metadata ? 'vendor_resend',false)) AND t.entitlement_check_at IS NOT NULL))`

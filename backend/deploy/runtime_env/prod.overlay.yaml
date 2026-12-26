@@ -62,6 +62,7 @@ overlay:
       values_file: backend/charts/parakeet/prod_omi_parakeet_lid_values.yaml
     backend-listen:
       env:
+        CLOUD_ADMISSION_GATE_ENABLED: {value: 'true', category: rollout}  # SCA-10944 / R-20261223-01: master switch; per-user control is the cloud_admission_gate rule. Rollback: 'false'.
         LIVE_AUDIO_HOLD_ENABLED:
           config_map: {name: prod-omi-backend-config, key: LIVE_AUDIO_HOLD_ENABLED}
           category: ops_kill
@@ -90,6 +91,8 @@ overlay:
         # listen is the follow-up config change after that roll. Rollback of this pin: set 'true'.
         UNLIMITED_V2_BACKFILL_HOURS_CAP_ENABLED: {value: 'false', category: rollout}
         UNLIMITED_V2_BACKFILL_HOURS_CAP_HOURS: {value: '24', category: rollout}
+        # Same upload age limit as backend-sync: same image and main:app, so it serves the upload routes too.
+        SYNC_BACKFILL_MAX_AGE_SECONDS: {value: '5184000', category: rollout}
         # Pinned off for the listen roll (SCA-3516): image 44d0a4f has neither the account privacy
         # writer nor packing observation, so off reproduces today's behaviour. A first activation of
         # the privacy writer on listen is a custody decision (David). Rollback: revert the pinning PR.
@@ -202,7 +205,7 @@ overlay:
           value: omi-audio-derived-uc1
         BUCKET_AUDIO_CANONICAL_REGIONAL: {value: 'omi-audio-canonical-uc1', category: rollout}
         AUDIO_CANONICAL_REGIONAL_WAL_PERCENT: {value: '1', category: rollout}
-        AUDIO_CANONICAL_REGIONAL_RAW_LIVE_PERCENT: {value: '25', category: rollout}
+        AUDIO_CANONICAL_REGIONAL_RAW_LIVE_PERCENT: {value: '100', category: rollout}
         AUDIO_CANONICAL_REGIONAL_RAW_LIVE_ENABLED: {value: 'true', category: rollout}
         PUSHER_INVENTORY_MANIFEST_LONG_TTL_ENABLED: {value: 'true', category: rollout}
         LIVE_CAPTURE_WINDOW_MERGE_UNION:
@@ -372,6 +375,7 @@ overlay:
           category: rollout
     pusher:
       env:
+        CLOUD_ADMISSION_GATE_ENABLED: {value: 'true', category: rollout}  # SCA-10944 / R-20261223-01: master switch; per-user control is the cloud_admission_gate rule. Rollback: 'false'.
         # SCA-10135 stage 3 baseline. Release rolls C1 back to zero, keeping C2/C3.
         CONVERSATIONS_V3_WAKE_COALESCE: {value: passes, category: rollout}
         CONVERSATIONS_V3_WAKE_COALESCE_ON_PERCENT: {value: "0", category: rollout}
@@ -447,7 +451,7 @@ overlay:
           value: omi-audio-derived-uc1
         BUCKET_AUDIO_CANONICAL_REGIONAL: {value: 'omi-audio-canonical-uc1', category: rollout}
         AUDIO_CANONICAL_REGIONAL_WAL_PERCENT: {value: '1', category: rollout}
-        AUDIO_CANONICAL_REGIONAL_RAW_LIVE_PERCENT: {value: '25', category: rollout}
+        AUDIO_CANONICAL_REGIONAL_RAW_LIVE_PERCENT: {value: '100', category: rollout}
         AUDIO_CANONICAL_REGIONAL_RAW_LIVE_ENABLED: {value: 'true', category: rollout}
         PUSHER_INVENTORY_MANIFEST_LONG_TTL_ENABLED: {value: 'true', category: rollout}
         LIVE_CAPTURE_WINDOW_MERGE_UNION:
@@ -624,6 +628,7 @@ overlay:
       name: prod-omi-backend-config
   desktop_backend:
     env:
+      CLOUD_ADMISSION_GATE_ENABLED: {value: 'true', category: rollout}  # SCA-10944 / R-20261223-01: master switch; per-user control is the cloud_admission_gate rule. Rollback: 'false'.
       # SCA-4247 2026-12-18: #29092 falsifier hit (desktop Flex 429 fallback 5-12% vs 5%). Kill switch off;
       # set 'on' to resume desktop extraction/maintenance on Flex.
       OMI_ASYNC_JOB_FLEX: {value: 'off', category: ops_kill}
@@ -679,6 +684,19 @@ overlay:
         # SCA-5315: Listen's private cohort; MEDIA_NOISE_MODE is unset (off) on Cloud Run, so nothing reads it here.
         - MEDIA_NOISE_MODE_SERVE_UID_SHA256S
         secrets:
+          # Task export renews Google Tasks and Asana sign-ins. Every service that can export needs all four.
+          GOOGLE_TASKS_CLIENT_ID: &google_tasks_client_id
+            secret: GOOGLE_TASKS_CLIENT_ID
+            version: latest
+          GOOGLE_TASKS_CLIENT_SECRET: &google_tasks_client_secret
+            secret: GOOGLE_TASKS_CLIENT_SECRET
+            version: latest
+          ASANA_CLIENT_ID: &asana_client_id
+            secret: ASANA_CLIENT_ID
+            version: latest
+          ASANA_CLIENT_SECRET: &asana_client_secret
+            secret: ASANA_CLIENT_SECRET
+            version: latest
           # Superwall custom store events (#27950): org API key, scope custom_store_events:write,
           # restricted to project 43156. Create version 1 before this merges; without it the deploy fails.
           SUPERWALL_CUSTOM_STORE_API_KEY: &superwall_custom_store_api_key
@@ -766,6 +784,7 @@ overlay:
             secret: PLAY_ACCOUNT_ID_HMAC_KEY
             version: latest
         env:
+          CLOUD_ADMISSION_GATE_ENABLED: {value: 'true', category: rollout}  # SCA-10944 / R-20261223-01: master switch; per-user control is the cloud_admission_gate rule. Rollback: 'false'.
           # SCA-10957: lexical recall fan-out overloaded Typesense (MCP search errors 33.5%). Kill switch off
           # until a single-query fix passes prod-scale latency; then set 'true' (never delete: Cloud Run keeps omitted keys).
           OMI_LEXICAL_RECALL_ENABLED: {value: 'false', category: ops_kill}
@@ -902,6 +921,9 @@ overlay:
           # next UTC day). Rollback: 'false' in one config train (David 2026-11-18, support-packet decision 13).
           UNLIMITED_V2_BACKFILL_HOURS_CAP_ENABLED: {value: 'true', category: rollout}
           UNLIMITED_V2_BACKFILL_HOURS_CAP_HOURS: {value: '24', category: rollout}
+          # Same upload age limit as backend-sync: /v2/capture-receipts/upload is served here, and a refusal is final on the
+          # phone. To roll back, change backend, backend-integration and backend-listen only, never backend-sync.
+          SYNC_BACKFILL_MAX_AGE_SECONDS: {value: '5184000', category: rollout}
           # Silent read skipping on (SCA-1824 canary READBACK -13.5% reads); kill switch: set false.
           BATCH_PIPELINE_SILENCE_READ_SKIP_ENABLED: {value: 'false', category: ops_kill}
           # SCA-3555: main reads an absent claimed-sibling skip as ON; the key stays explicit on every role.
@@ -1006,7 +1028,7 @@ overlay:
             value: '100'
           BUCKET_AUDIO_CANONICAL_REGIONAL: {value: 'omi-audio-canonical-uc1', category: rollout}
           AUDIO_CANONICAL_REGIONAL_WAL_PERCENT: {value: '1', category: rollout}
-          AUDIO_CANONICAL_REGIONAL_RAW_LIVE_PERCENT: {value: '25', category: rollout}
+          AUDIO_CANONICAL_REGIONAL_RAW_LIVE_PERCENT: {value: '100', category: rollout}
           AUDIO_CANONICAL_REGIONAL_RAW_LIVE_ENABLED: {value: 'true', category: rollout}
           PUSHER_INVENTORY_MANIFEST_LONG_TTL_ENABLED: {value: 'true', category: rollout}
           AUDIO_ARCHIVE_REGIONAL_CACHE_ENABLED:
@@ -1333,6 +1355,10 @@ overlay:
         # SCA-5315: Listen's private cohort; MEDIA_NOISE_MODE is unset (off) on Cloud Run, so nothing reads it here.
         - MEDIA_NOISE_MODE_SERVE_UID_SHA256S
         secrets:
+          GOOGLE_TASKS_CLIENT_ID: *google_tasks_client_id
+          GOOGLE_TASKS_CLIENT_SECRET: *google_tasks_client_secret
+          ASANA_CLIENT_ID: *asana_client_id
+          ASANA_CLIENT_SECRET: *asana_client_secret
           # #29267. One QA owner for signed retries only. Version 1 selects nobody.
           RECORD_WAL_RETAIN_ORIGINAL_OWNER_KEY:
             secret: RECORD_WAL_ROLLOVER_S1_OWNER_KEY
@@ -1370,6 +1396,7 @@ overlay:
             secret: OMI_PLUGIN_TRANSPORT_JSON
             version: latest
         env:
+          CLOUD_ADMISSION_GATE_ENABLED: {value: 'true', category: rollout}  # SCA-10944 / R-20261223-01: master switch; per-user control is the cloud_admission_gate rule. Rollback: 'false'.
           # SCA-10957: lexical recall fan-out overloaded Typesense (MCP search errors 33.5%). Kill switch off
           # until a single-query fix passes prod-scale latency; then set 'true' (never delete: Cloud Run keeps omitted keys).
           OMI_LEXICAL_RECALL_ENABLED: {value: 'false', category: ops_kill}
@@ -1509,16 +1536,16 @@ overlay:
           # because Cloud Run merges env (check_prod_activation_pin); drop once no live revision predates #29270.
           BATCH_VENDOR_VAD_SLICING_ENABLED: {value: '0', category: ops_kill}
           # Standing batch vendor route table (lead2 863cd6, David 49b7e4/065da8; split David 2026-12-14, SCA-4917):
-          # compact JSON of backend/deploy/batch-pipeline/vendor_route_table.prod.json (ja-modulate-1218), pinned
+          # compact JSON of backend/deploy/batch-pipeline/vendor_route_table.prod.json (he-soniox-1225), pinned
           # by tests/unit/test_batch_vendor_route_table_prod.py. CJK and code-switched audio (und = multi/unknown,
-          # zh, ko, yue, vi, th) starts on Soniox; ja and other languages Parakeet cannot serve (ar, hi, he, tr, id, ...)
+          # zh, ko, yue, vi, th) and he start on Soniox; ja and other languages Parakeet cannot serve (ar, hi, tr, id, ...)
           # start on Modulate behind the provider stage's strict-VAD speech floor (BATCH_VENDOR_MIN_SPEECH_SECONDS),
           # each with the other vendor as failover (no Soniox cap; page omi-batch-soniox-daily-hours); fresh English
           # overflows to Modulate past the GPU SLO; percent is the runtime ramp. BATCH_VENDOR_LANGUAGE_SPLIT_ENABLED
           # =false serves BATCH_VENDOR_ROUTE_TABLE_PREVIOUS (soniox-unsupported-1127, every such language on Soniox).
           # Kill switches: BATCH_VENDOR_OVERFLOW_ENABLED / BATCH_VENDOR_ROUTING_ENABLED = false. Removing the line
           # serves the builtin table.
-          BATCH_VENDOR_ROUTE_TABLE: &ja_modulate_1218 {value: '{"schema_version":1,"table_version":"ja-modulate-1218","selection":"ordered","gpu_floor_percent":0.0,"routes":{"gpu":{"price_usd_per_audio_hour":null,"daily_audio_hours_cap":null,"monthly_budget_usd":null,"failover_only":false,"speaker_turns":"discard"},"modulate":{"price_usd_per_audio_hour":0.06,"daily_audio_hours_cap":5000.0,"monthly_budget_usd":null,"failover_only":false,"speaker_turns":"discard"},"soniox":{"price_usd_per_audio_hour":0.12,"daily_audio_hours_cap":null,"monthly_budget_usd":null,"failover_only":false,"speaker_turns":"discard"}},"rows":[{"language_class":"en","options":[{"route":"gpu","quality_tier":"accepted","quality_source":"legacy_parity"},{"route":"modulate","quality_tier":"accepted","quality_source":"legacy_parity"},{"route":"soniox","quality_tier":"accepted","quality_source":"staging_drill"}]},{"language_class":"gpu_supported","options":[{"route":"gpu","quality_tier":"accepted","quality_source":"legacy_parity"}]},{"language_class":"und","options":[{"route":"soniox","quality_tier":"accepted","quality_source":"public_eval_1127"},{"route":"modulate","quality_tier":"accepted","quality_source":"legacy_parity"}]},{"language_class":"zh","options":[{"route":"soniox","quality_tier":"accepted","quality_source":"public_eval_1127"},{"route":"modulate","quality_tier":"accepted","quality_source":"legacy_parity"}]},{"language_class":"ko","options":[{"route":"soniox","quality_tier":"accepted","quality_source":"public_eval_1127"},{"route":"modulate","quality_tier":"accepted","quality_source":"legacy_parity"}]},{"language_class":"yue","options":[{"route":"soniox","quality_tier":"accepted","quality_source":"public_eval_1127"},{"route":"modulate","quality_tier":"accepted","quality_source":"legacy_parity"}]},{"language_class":"vi","options":[{"route":"soniox","quality_tier":"accepted","quality_source":"public_eval_1127"},{"route":"modulate","quality_tier":"accepted","quality_source":"legacy_parity"}]},{"language_class":"th","options":[{"route":"soniox","quality_tier":"accepted","quality_source":"public_eval_1127"},{"route":"modulate","quality_tier":"accepted","quality_source":"legacy_parity"}]},{"language_class":"gpu_unsupported","options":[{"route":"modulate","quality_tier":"accepted","quality_source":"legacy_parity"},{"route":"soniox","quality_tier":"accepted","quality_source":"public_eval_1127"}]},{"language_class":"*","options":[{"route":"gpu","quality_tier":"accepted","quality_source":"legacy_parity"}]}]}', category: rollout}
+          BATCH_VENDOR_ROUTE_TABLE: &he_soniox_1225 {value: '{"schema_version":1,"table_version":"he-soniox-1225","selection":"ordered","gpu_floor_percent":0.0,"routes":{"gpu":{"price_usd_per_audio_hour":null,"daily_audio_hours_cap":null,"monthly_budget_usd":null,"failover_only":false,"speaker_turns":"discard"},"modulate":{"price_usd_per_audio_hour":0.06,"daily_audio_hours_cap":5000.0,"monthly_budget_usd":null,"failover_only":false,"speaker_turns":"discard"},"soniox":{"price_usd_per_audio_hour":0.12,"daily_audio_hours_cap":null,"monthly_budget_usd":null,"failover_only":false,"speaker_turns":"discard"}},"rows":[{"language_class":"en","options":[{"route":"gpu","quality_tier":"accepted","quality_source":"legacy_parity"},{"route":"modulate","quality_tier":"accepted","quality_source":"legacy_parity"},{"route":"soniox","quality_tier":"accepted","quality_source":"staging_drill"}]},{"language_class":"gpu_supported","options":[{"route":"gpu","quality_tier":"accepted","quality_source":"legacy_parity"}]},{"language_class":"und","options":[{"route":"soniox","quality_tier":"accepted","quality_source":"public_eval_1127"},{"route":"modulate","quality_tier":"accepted","quality_source":"legacy_parity"}]},{"language_class":"zh","options":[{"route":"soniox","quality_tier":"accepted","quality_source":"public_eval_1127"},{"route":"modulate","quality_tier":"accepted","quality_source":"legacy_parity"}]},{"language_class":"ko","options":[{"route":"soniox","quality_tier":"accepted","quality_source":"public_eval_1127"},{"route":"modulate","quality_tier":"accepted","quality_source":"legacy_parity"}]},{"language_class":"yue","options":[{"route":"soniox","quality_tier":"accepted","quality_source":"public_eval_1127"},{"route":"modulate","quality_tier":"accepted","quality_source":"legacy_parity"}]},{"language_class":"vi","options":[{"route":"soniox","quality_tier":"accepted","quality_source":"public_eval_1127"},{"route":"modulate","quality_tier":"accepted","quality_source":"legacy_parity"}]},{"language_class":"th","options":[{"route":"soniox","quality_tier":"accepted","quality_source":"public_eval_1127"},{"route":"modulate","quality_tier":"accepted","quality_source":"legacy_parity"}]},{"language_class":"he","options":[{"route":"soniox","quality_tier":"accepted","quality_source":"synthetic_he_1225"},{"route":"modulate","quality_tier":"accepted","quality_source":"legacy_parity"}]},{"language_class":"gpu_unsupported","options":[{"route":"modulate","quality_tier":"accepted","quality_source":"legacy_parity"},{"route":"soniox","quality_tier":"accepted","quality_source":"public_eval_1127"}]},{"language_class":"*","options":[{"route":"gpu","quality_tier":"accepted","quality_source":"legacy_parity"}]}]}', category: rollout}
           BATCH_VENDOR_ROUTE_TABLE_PREVIOUS: &soniox_unsupported_1127 {value: '{"schema_version":1,"table_version":"soniox-unsupported-1127","selection":"ordered","gpu_floor_percent":0.0,"routes":{"gpu":{"price_usd_per_audio_hour":null,"daily_audio_hours_cap":null,"monthly_budget_usd":null,"failover_only":false,"speaker_turns":"discard"},"modulate":{"price_usd_per_audio_hour":0.06,"daily_audio_hours_cap":5000.0,"monthly_budget_usd":null,"failover_only":false,"speaker_turns":"discard"},"soniox":{"price_usd_per_audio_hour":0.12,"daily_audio_hours_cap":null,"monthly_budget_usd":null,"failover_only":false,"speaker_turns":"discard"}},"rows":[{"language_class":"en","options":[{"route":"gpu","quality_tier":"accepted","quality_source":"legacy_parity"},{"route":"modulate","quality_tier":"accepted","quality_source":"legacy_parity"},{"route":"soniox","quality_tier":"accepted","quality_source":"staging_drill"}]},{"language_class":"gpu_supported","options":[{"route":"gpu","quality_tier":"accepted","quality_source":"legacy_parity"}]},{"language_class":"gpu_unsupported","options":[{"route":"soniox","quality_tier":"accepted","quality_source":"public_eval_1127"},{"route":"modulate","quality_tier":"accepted","quality_source":"legacy_parity"}]},{"language_class":"*","options":[{"route":"gpu","quality_tier":"accepted","quality_source":"legacy_parity"}]}]}', category: rollout}
           BATCH_VENDOR_LANGUAGE_SPLIT_ENABLED: &batch_vendor_language_split {value: 'true', category: ops_kill}
           # RECENT English also overflows while its own GPU backlog is past the SLO (David 2026-11-16,
@@ -1614,7 +1641,7 @@ overlay:
             value: '100'
           BUCKET_AUDIO_CANONICAL_REGIONAL: {value: 'omi-audio-canonical-uc1', category: rollout}
           AUDIO_CANONICAL_REGIONAL_WAL_PERCENT: {value: '1', category: rollout}
-          AUDIO_CANONICAL_REGIONAL_RAW_LIVE_PERCENT: {value: '25', category: rollout}
+          AUDIO_CANONICAL_REGIONAL_RAW_LIVE_PERCENT: {value: '100', category: rollout}
           AUDIO_CANONICAL_REGIONAL_RAW_LIVE_ENABLED: {value: 'true', category: rollout}
           PUSHER_INVENTORY_MANIFEST_LONG_TTL_ENABLED: {value: 'true', category: rollout}
           AUDIO_ARCHIVE_REGIONAL_CACHE_ENABLED:
@@ -1913,6 +1940,10 @@ overlay:
         service_account: backend-runtime@based-hardware.iam.gserviceaccount.com
       backend-sync-backfill:
         secrets:
+          GOOGLE_TASKS_CLIENT_ID: *google_tasks_client_id
+          GOOGLE_TASKS_CLIENT_SECRET: *google_tasks_client_secret
+          ASANA_CLIENT_ID: *asana_client_id
+          ASANA_CLIENT_SECRET: *asana_client_secret
           GO_BATCH_SESSION_EDGE_KEY: *batch_session_edge_key
           GO_BATCH_SESSION_UID_ALLOWLIST: *batch_session_uid_allowlist
           GO_QUEUE_ERASE_RECOVERY_DATABASE_URL: *workerd_erase_recovery_v2
@@ -1974,6 +2005,7 @@ overlay:
         # SCA-5315: Listen's private cohort; MEDIA_NOISE_MODE is unset (off) on Cloud Run, so nothing reads it here.
         - MEDIA_NOISE_MODE_SERVE_UID_SHA256S
         env:
+          CLOUD_ADMISSION_GATE_ENABLED: {value: 'true', category: rollout}  # SCA-10944 / R-20261223-01: master switch; per-user control is the cloud_admission_gate rule. Rollback: 'false'.
           # SCA-10135 stage 3 baseline. Release rolls C1 back to zero, keeping C2/C3.
           CONVERSATIONS_V3_WAKE_COALESCE: {value: passes, category: rollout}
           CONVERSATIONS_V3_WAKE_COALESCE_ON_PERCENT: {value: "0", category: rollout}
@@ -2096,16 +2128,16 @@ overlay:
           # because Cloud Run merges env (check_prod_activation_pin); drop once no live revision predates #29270.
           BATCH_VENDOR_VAD_SLICING_ENABLED: {value: '0', category: ops_kill}
           # Standing batch vendor route table (lead2 863cd6, David 49b7e4/065da8; split David 2026-12-14, SCA-4917):
-          # compact JSON of backend/deploy/batch-pipeline/vendor_route_table.prod.json (ja-modulate-1218), pinned
+          # compact JSON of backend/deploy/batch-pipeline/vendor_route_table.prod.json (he-soniox-1225), pinned
           # by tests/unit/test_batch_vendor_route_table_prod.py. CJK and code-switched audio (und = multi/unknown,
-          # zh, ko, yue, vi, th) starts on Soniox; ja and other languages Parakeet cannot serve (ar, hi, he, tr, id, ...)
+          # zh, ko, yue, vi, th) and he start on Soniox; ja and other languages Parakeet cannot serve (ar, hi, tr, id, ...)
           # start on Modulate behind the provider stage's strict-VAD speech floor (BATCH_VENDOR_MIN_SPEECH_SECONDS),
           # each with the other vendor as failover (no Soniox cap; page omi-batch-soniox-daily-hours); fresh English
           # overflows to Modulate past the GPU SLO; percent is the runtime ramp. BATCH_VENDOR_LANGUAGE_SPLIT_ENABLED
           # =false serves BATCH_VENDOR_ROUTE_TABLE_PREVIOUS (soniox-unsupported-1127, every such language on Soniox).
           # Kill switches: BATCH_VENDOR_OVERFLOW_ENABLED / BATCH_VENDOR_ROUTING_ENABLED = false. Removing the line
           # serves the builtin table.
-          BATCH_VENDOR_ROUTE_TABLE: *ja_modulate_1218
+          BATCH_VENDOR_ROUTE_TABLE: *he_soniox_1225
           BATCH_VENDOR_ROUTE_TABLE_PREVIOUS: *soniox_unsupported_1127
           BATCH_VENDOR_LANGUAGE_SPLIT_ENABLED: *batch_vendor_language_split
           # RECENT English also overflows while its own GPU backlog is past the SLO (David 2026-11-16,
@@ -2414,6 +2446,10 @@ overlay:
       backend-integration:
         # Approved recovery-only binding; op1 pre-binds and verifies access before deploy.
         secrets:
+          GOOGLE_TASKS_CLIENT_ID: *google_tasks_client_id
+          GOOGLE_TASKS_CLIENT_SECRET: *google_tasks_client_secret
+          ASANA_CLIENT_ID: *asana_client_id
+          ASANA_CLIENT_SECRET: *asana_client_secret
           SUPERWALL_CUSTOM_STORE_API_KEY: *superwall_custom_store_api_key
           GO_BATCH_SESSION_EDGE_KEY: *batch_session_edge_key
           GO_BATCH_SESSION_UID_ALLOWLIST: *batch_session_uid_allowlist
@@ -2465,6 +2501,7 @@ overlay:
         # SCA-5315: Listen's private cohort; MEDIA_NOISE_MODE is unset (off) on Cloud Run, so nothing reads it here.
         - MEDIA_NOISE_MODE_SERVE_UID_SHA256S
         env:
+          CLOUD_ADMISSION_GATE_ENABLED: {value: 'true', category: rollout}  # SCA-10944 / R-20261223-01: master switch; per-user control is the cloud_admission_gate rule. Rollback: 'false'.
           # SCA-10957: lexical recall fan-out overloaded Typesense (MCP search errors 33.5%). Kill switch off
           # until a single-query fix passes prod-scale latency; then set 'true' (never delete: Cloud Run keeps omitted keys).
           OMI_LEXICAL_RECALL_ENABLED: {value: 'false', category: ops_kill}
@@ -2552,6 +2589,8 @@ overlay:
           # next UTC day). Rollback: 'false' in one config train (David 2026-11-18, support-packet decision 13).
           UNLIMITED_V2_BACKFILL_HOURS_CAP_ENABLED: {value: 'true', category: rollout}
           UNLIMITED_V2_BACKFILL_HOURS_CAP_HOURS: {value: '24', category: rollout}
+          # Same upload age limit as backend-sync: same image and main:app, so it serves the upload routes too.
+          SYNC_BACKFILL_MAX_AGE_SECONDS: {value: '5184000', category: rollout}
           # SCA-4928: preserve the serving Integration 200/20/class16 cadence.
           BATCH_PIPELINE_SERVING_SWEEP_PAGE_ROWS: {value: '200', category: rollout}
           BATCH_PIPELINE_SERVING_TICK_SECONDS: {value: '20', category: rollout}
@@ -2631,10 +2670,10 @@ overlay:
           # SCA-3656: inert since the VAD slicing code was deleted (#29270). Kept as the explicit disable literal
           # because Cloud Run merges env (check_prod_activation_pin); drop once no live revision predates #29270.
           BATCH_VENDOR_VAD_SLICING_ENABLED: {value: '0', category: ops_kill}
-          # SCA-4917: the shipped table (vendor_route_table.prod.json, ja-modulate-1218), the one it replaced and
+          # SCA-4917: the shipped table (vendor_route_table.prod.json, he-soniox-1225), the one it replaced and
           # its kill switch. Vendor attempts run here, so this table sets the failover list and caps: Soniox has
           # no cap (page omi-batch-soniox-daily-hours).
-          BATCH_VENDOR_ROUTE_TABLE: *ja_modulate_1218
+          BATCH_VENDOR_ROUTE_TABLE: *he_soniox_1225
           BATCH_VENDOR_ROUTE_TABLE_PREVIOUS: *soniox_unsupported_1127
           BATCH_VENDOR_LANGUAGE_SPLIT_ENABLED: *batch_vendor_language_split
           # RECENT English also overflows while its own GPU backlog is past the SLO (David 2026-11-16,
@@ -2765,6 +2804,7 @@ overlay:
           BATCH_PIPELINE_API_URL:
             value: 'https://backend-sync-hhibjajaja-uc.a.run.app'
             category: service_discovery
+          BUCKET_PRIVATE_CLOUD_SYNC: {value: omi-private-cloud-sync, category: storage_retention}
           BUCKET_BATCH_PIPELINE:
             value: based-hardware-batch-pipeline-staging
           AUDIO_ARCHIVE_PERCENT:
@@ -2773,7 +2813,7 @@ overlay:
             value: '100'
           BUCKET_AUDIO_CANONICAL_REGIONAL: {value: 'omi-audio-canonical-uc1', category: rollout}
           AUDIO_CANONICAL_REGIONAL_WAL_PERCENT: {value: '1', category: rollout}
-          AUDIO_CANONICAL_REGIONAL_RAW_LIVE_PERCENT: {value: '25', category: rollout}
+          AUDIO_CANONICAL_REGIONAL_RAW_LIVE_PERCENT: {value: '100', category: rollout}
           AUDIO_CANONICAL_REGIONAL_RAW_LIVE_ENABLED: {value: 'true', category: rollout}
           PUSHER_INVENTORY_MANIFEST_LONG_TTL_ENABLED: {value: 'true', category: rollout}
           AUDIO_ARCHIVE_REGIONAL_CACHE_ENABLED:

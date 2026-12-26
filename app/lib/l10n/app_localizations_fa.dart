@@ -3236,6 +3236,9 @@ class AppLocalizationsFa extends AppLocalizations {
   String get public => 'عمومی';
 
   @override
+  String get transcriptEditLimitReached => 'این رونوشت به سقف تعداد ویرایش‌ها رسیده است. تغییر شما ذخیره نشد.';
+
+  @override
   String get failedToSaveCheckConnection => 'ذخیره ناموفق بود. لطفا اتصال خود را بررسی کنید.';
 
   @override
@@ -13113,7 +13116,7 @@ class AppLocalizationsFa extends AppLocalizations {
   String get firstCaptureDescription => 'Choose how you want to capture your first conversation.';
 
   @override
-  String get firstCaptureOmi => 'I Have an Omi';
+  String get firstCaptureOmi => 'من Omi دارم';
 
   @override
   String get firstCapturePhone => 'This Phone';
@@ -13270,10 +13273,13 @@ class AppLocalizationsFa extends AppLocalizations {
   String get paywallTrialBrand => 'Omi Pro';
 
   @override
+  String get paywallPhoneCallsHeadline => 'تماس‌های تلفنی خود را با Omi ضبط کنید';
+
+  @override
   String get paywallTrialHeadline => 'نحوه کارکرد دوره آزمایشی رایگان شما';
 
   @override
-  String get paywallTrialSlideSummariesTitle => 'خلاصه‌های Unlimited، برای همیشه ذخیره می‌شوند';
+  String get paywallTrialSlideSummariesTitle => 'خلاصه‌های Unlimited، همیشه در دسترس با Pro';
 
   @override
   String get paywallTrialSlideSummariesBody =>
@@ -13544,6 +13550,31 @@ class AppLocalizationsFa extends AppLocalizations {
 
   @override
   String get onboardingConnectTapToConnect => 'برای اتصال روی Omi خود ضربه بزنید.';
+
+  @override
+  String get waitingRoomTitle => 'برای شروع به یک Omi نیاز دارید';
+
+  @override
+  String get waitingRoomBody =>
+      'یک آویز کوچک است که به گردن می‌اندازید. گفتگوهای شما را به خلاصه و وظیفه تبدیل می‌کند.';
+
+  @override
+  String get waitingRoomOrderedTitle => 'Omi شما در راه است';
+
+  @override
+  String get waitingRoomOrderedBody => 'وقتی رسید، به اینجا برگردید و آن را متصل کنید. حدود یک دقیقه طول می‌کشد.';
+
+  @override
+  String get waitingRoomArrived => 'Omi من رسید';
+
+  @override
+  String get waitingRoomStepOrdered => 'سفارش داده شد';
+
+  @override
+  String get waitingRoomTrackOrder => 'پیگیری سفارش';
+
+  @override
+  String get waitingRoomTrackOrderDetail => 'با ایمیلی که با آن سفارش داده‌اید وارد شوید';
 
   @override
   String get onboardingNoOmiYet => 'هنوز Omi ندارید؟';
@@ -16072,6 +16103,40 @@ class AppLocalizationsFa extends AppLocalizations {
   String get homeLockedSubtitleNoPlans => 'در جای امن · پردازش موقتاً متوقف است';
 
   @override
+  String homeOlderNotesTitle(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count یادداشت قدیمی‌تر',
+      one: '۱ یادداشت قدیمی‌تر',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get homeOlderNotesSubtitle => 'بیش از ۳۰ روز پیش · حذف نشده';
+
+  @override
+  String get olderNotesTitle => 'قدیمی‌تر از ۳۰ روز';
+
+  @override
+  String get olderNotesPlan =>
+      'طرح رایگان یادداشت‌های ۳۰ روز گذشته را نشان می‌دهد. Pro یادداشت‌های قدیمی‌تر را دوباره نشان می‌دهد.';
+
+  @override
+  String get freeHistoryNoticeTitle => 'یادداشت‌های قدیمی‌تر به Pro نیاز خواهند داشت';
+
+  @override
+  String freeHistoryNoticeBody(String date, int days, String page) {
+    return 'از $date، طرح رایگان یادداشت‌های $days روز گذشته را نشان می‌دهد. یادداشت‌های قدیمی‌تر پنهان می‌شوند، نه حذف. Pro همه را دوباره نشان می‌دهد. می‌توانید هر زمان همه‌چیز را در تنظیمات، بخش $page، برون‌بری کنید.';
+  }
+
+  @override
+  String olderNotesSafe(String page) {
+    return 'چیزی حذف نشده است. می‌توانید همه‌چیز را در تنظیمات، بخش $page، برون‌بری کنید.';
+  }
+
+  @override
   String get homeTakingLonger => 'بیشتر از معمول طول می‌کشد';
 
   @override
@@ -17955,4 +18020,210 @@ class AppLocalizationsFa extends AppLocalizations {
 
   @override
   String get personaSourcesStateUnanswered => 'Not chosen yet. Can use recent conversations';
+
+  @override
+  String get freshNoOmiGetOne => 'Omi ندارید؟ یکی تهیه کنید';
+
+  @override
+  String get freshKickerPrivacy => 'حریم خصوصی';
+
+  @override
+  String get freshDataEncrypted => 'رمزگذاری‌شده';
+
+  @override
+  String get freshDataEncryptedDetail => 'هنگام انتقال و ذخیره‌سازی';
+
+  @override
+  String get freshDataOpenSource => 'متن‌باز';
+
+  @override
+  String get freshDataOpenSourceDetail => 'همه می‌توانند ببینند چه کاری انجام می‌دهد';
+
+  @override
+  String get freshDataDelete => 'حذف در هر زمان';
+
+  @override
+  String get freshDataDeleteDetail => 'هر گفتگو یا همهٔ داده‌هایتان';
+
+  @override
+  String get freshKickerImportant => 'مهم';
+
+  @override
+  String get freshPermissionsTitle => 'اطلاع‌رسانی‌ها و مکان را روشن کنید';
+
+  @override
+  String get freshPermissionsNoteIphone => 'iPhone شما برای هر کدام جداگانه اجازه می‌گیرد.';
+
+  @override
+  String get freshPermissionsNotePhone => 'تلفن شما برای هر کدام جداگانه اجازه می‌گیرد.';
+
+  @override
+  String get freshSampleNotification => 'گفتگو با Sam: ۳ پیگیری';
+
+  @override
+  String get freshSamplePlace => 'قهوه با Sam';
+
+  @override
+  String get freshSamplePlaceDetail => 'مرکز شهر · ۱۰:۳۰';
+
+  @override
+  String get freshNotificationsOffTitle => 'اطلاع‌رسانی‌ها خاموش است';
+
+  @override
+  String get freshNotificationsOffBody => 'وقتی خلاصه یا وظیفه‌ای آماده شود، باخبر نمی‌شوید.';
+
+  @override
+  String get freshLocationOffTitle => 'مکان خاموش است';
+
+  @override
+  String get freshLocationOffBody => 'محل انجام گفتگوهایتان نشان داده نمی‌شود.';
+
+  @override
+  String get freshTurnOnInSettings => 'روشن کردن در تنظیمات';
+
+  @override
+  String get freshContinueWithout => 'ادامه بدون آن';
+
+  @override
+  String get freshMoreLanguages => 'زبان‌های بیشتر';
+
+  @override
+  String get freshRedLightReady => 'چراغ قرمز یعنی آمادهٔ اتصال است.';
+
+  @override
+  String get freshKickerTour => 'آشنایی';
+
+  @override
+  String get freshTourBody => 'یک آشنایی عملی و سریع. حدود ۲ دقیقه.';
+
+  @override
+  String get freshKickerAsk => 'پرسش';
+
+  @override
+  String get freshAskTitle => 'Omi می‌تواند به سؤالاتتان پاسخ دهد';
+
+  @override
+  String get freshOneShortPress => 'یک فشار کوتاه';
+
+  @override
+  String get freshAskOutLoud => 'هر سؤالی دارید بلند بپرسید';
+
+  @override
+  String get freshPressAgain => 'وقتی تمام شد، دوباره دکمه را فشار دهید';
+
+  @override
+  String get freshVoiceOffDetail => 'پاسخ‌ها فقط روی صفحه می‌مانند';
+
+  @override
+  String get freshVoiceHeadphonesDetail => 'خصوصی، فقط در گوش شما';
+
+  @override
+  String get freshVoiceAlwaysDetail => 'بلندگوی تلفن، وقتی هدفون وصل نیست';
+
+  @override
+  String get freshKickerPower => 'روشن و خاموش';
+
+  @override
+  String get freshTurnOffTitle => 'بیایید خاموش کردن Omi را یاد بگیرید';
+
+  @override
+  String get freshTurnOffDetail => 'چراغ خاموش می‌شود و Omi هم خاموش می‌شود';
+
+  @override
+  String get freshTurnOnTitle => 'بیایید روشن کردن Omi را یاد بگیرید';
+
+  @override
+  String get freshTurnOnPress => 'دکمه را یک بار فشار دهید';
+
+  @override
+  String get freshTurnOnDetail => 'Omi می‌لرزد و دوباره ضبط را شروع می‌کند';
+
+  @override
+  String get freshLightBlue => 'آبی';
+
+  @override
+  String get freshLightRed => 'قرمز';
+
+  @override
+  String get freshLightNone => 'بدون چراغ';
+
+  @override
+  String get freshLightReady => 'آمادهٔ اتصال';
+
+  @override
+  String get freshDoubleTapTitle => 'انتخاب کنید دو ضربه چه کاری انجام دهد';
+
+  @override
+  String get freshMuteDetail => 'وقتی حریم خصوصی می‌خواهید، ضبط را متوقف کنید';
+
+  @override
+  String get freshEndDetail => 'ذخیرهٔ گفتگو و شروع گفتگوی جدید';
+
+  @override
+  String get freshStarDetail => 'علامت‌گذاری به‌عنوان مهم';
+
+  @override
+  String get freshAskSummary => 'فشار دهید، صحبت کنید، دوباره فشار دهید';
+
+  @override
+  String get freshVoiceAnswers => 'پاسخ‌های صوتی';
+
+  @override
+  String get freshHoldButton => 'دکمه را نگه دارید';
+
+  @override
+  String get freshReplay => 'هر زمان خواستید، این آشنایی را از تنظیمات دوباره ببینید.';
+
+  @override
+  String get freshKickerFirstRecording => 'اولین ضبط';
+
+  @override
+  String get freshWorkTitle => 'شغل شما چیست؟';
+
+  @override
+  String get freshWorkFounder => 'بنیان‌گذار';
+
+  @override
+  String get freshWorkManager => 'مدیر';
+
+  @override
+  String get freshWorkEngineer => 'مهندس';
+
+  @override
+  String get freshWhyTitle => 'چرا Omi؟';
+
+  @override
+  String get freshChooseAny => 'هر چند مورد که می‌خواهید';
+
+  @override
+  String get freshWhyMeetings => 'جلسه‌ها';
+
+  @override
+  String get freshWhyStudying => 'درس خواندن';
+
+  @override
+  String get freshKickerOneQuestion => 'یک سؤال';
+
+  @override
+  String get freshKickerAiTools => 'ابزارهای هوش مصنوعی';
+
+  @override
+  String get freshAiToolsTitle => 'به هوش مصنوعی‌تان گوش شنوا بدهید';
+
+  @override
+  String freshAiToolsConnect(String app) {
+    return 'اتصال $app';
+  }
+
+  @override
+  String get freshKickerAlmostThere => 'تقریباً تمام شد';
+
+  @override
+  String get freshUseOnMac => 'استفاده از Omi در Mac';
+
+  @override
+  String get freshWhileYouWait => 'تا وقتی منتظرید';
+
+  @override
+  String get freshTrialReminder => 'پیش از پایان دورهٔ آزمایشی به شما یادآوری می‌کنیم.';
 }
