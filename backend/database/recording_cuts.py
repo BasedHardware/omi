@@ -147,15 +147,15 @@ def _plan_intervals(client, uid, conversation_id, row, found, field, transaction
         plays, (own, others) = list(_played(row, rid, recording)), spans[rid]
         known = _merged(_lasting(filter(None, plays)))
         lent = _merged([*known, *_lasting(_maybe_played(own, plays, claimed, whole))])
-        plans[rid] = own, known, lent, whole, others
-    sharers = {cid for _, _, lent, _, others in plans.values() if lent for cid in others}
+        plans[rid] = own, known, lent, others
+    sharers = {cid for _, _, lent, others in plans.values() if lent for cid in others}
     windows = _windows(client, _conversations(client, uid), sharers, transaction)
     return {
         rid: [
             {'conversation_id': conversation_id, 'start': start, 'end': end}
-            for start, end in _own_intervals(*plan, windows)
+            for start, end in _own_intervals(own, known, lent, whole, others, windows)
         ]
-        for rid, plan in plans.items()
+        for rid, (own, known, lent, others) in plans.items()
     }
 
 
