@@ -330,7 +330,7 @@ def _projection_transcript_bytes(row):
 
 
 def terminal_recording(row):
-    return row.get('deleted') or row.get('discarded') or row.get('sync_merged_into')
+    return row.get('deleted') or row.get('discarded') or row.get('sync_merged_into') or row.get(policy.OWNER_DELETED)
 
 
 def recording_input(uid, snapshot, *, skip_terminal=False):
@@ -1205,7 +1205,7 @@ def clear_terminal_pending(uid, token, *, lease_row=None, firestore_client=None)
 
 
 def _is_discarded_or_deleted(row):
-    return row.get('recording') and (row.get('discarded') or row.get('deleted'))
+    return row.get('recording') and (row.get('discarded') or row.get('deleted') or row.get(policy.OWNER_DELETED))
 
 
 def locked_closure_owner(uid):
@@ -2358,6 +2358,32 @@ def _projection_snapshots(client, coll, tx, ids, *, batch_reads):
             yield cid, snapshots[cid]
 
 
+def _by_its_owner(marker):
+    """A merge marks what it absorbs too, and then its words live on in the other conversation."""
+    return marker.exists and not (marker.to_dict() or {}).get('sync_merged_into')
+
+
+def _set_aside_deleted(client, uid, ids):
+    """Take recordings their owner deleted out of the builder's work. Their rows stay for the deletion to remove."""
+    user = client.collection('users').document(uid)
+    recording = user_conversations(client, uid)
+
+    @firestore.transactional
+    def mark(tx, rid):
+        marker = user.collection('deleted_conversations').document(rid).get(transaction=tx)
+        snapshot = recording.document(rid).get(transaction=tx)
+        row = snapshot.to_dict() or {}
+        if not _by_its_owner(marker) or not snapshot.exists or row.get(policy.OWNER_DELETED):
+            return False
+        patch = {policy.OWNER_DELETED: True, **TERMINAL_PENDING_CLEAR}
+        stage_conversation_flow(tx, row, patch)
+        tx.update(recording.document(rid), patch)
+        return True
+
+    marked = sum(mark(client.transaction(), rid) for rid in ids)
+    metrics.safe_metric(lambda: metrics.SET_ASIDE.labels('source_deleted', 'set_aside').inc(marked))
+
+
 def _unlocked_lease_update(lease, batch_rows, planned, page, key, clear_pending, final):
     indexed = set(lease.get('unlocked_ids') or ())
     unlocked = {row['id'] for row in batch_rows if row.get('v3_unlocked') and not row.get('deleted')}
@@ -2685,6 +2711,21 @@ def commit_projection(
             conflict = Conflict('target_exists')
             conflict.detail = _existing_targets(taken, batch_rows, recordings)
             raise conflict
+        # Only words no conversation has yet: one that has them already is its owner's to delete.
+        told = {rid for card in existing.values() for rid in card.get('v3_recording_ids') or ()}
+        joining = {
+            rid
+            for row in batch_rows
+            if key == 'builder' and not row.get('deleted')
+            for rid in row.get('v3_recording_ids') or ()
+        }
+        sources = sorted((joining - told) & recordings.keys())
+        markers = _projection_snapshots(client, tombstones, tx, sources, batch_reads=batch_reads)
+        deleted_sources = tuple(rid for rid, marker in markers if _by_its_owner(marker))
+        if deleted_sources:
+            conflict = Conflict('source_changed')
+            conflict.deleted_sources = deleted_sources
+            raise conflict
         deleting = set()
         user = client.collection('users').document(uid)
         if final and remove:
@@ -2882,6 +2923,7 @@ def commit_projection(
             if (
                 recording.get('deleted')
                 or recording.get('sync_merged_into')
+                or recording.get(policy.OWNER_DELETED)
                 or (key == 'builder' and clear_pending and bounded_pending_enabled() and recording.get('discarded'))
             ):
                 update_if_changed(coll.document(rid), observed[rid], TERMINAL_PENDING_CLEAR)
@@ -3110,7 +3152,9 @@ def commit_projection(
             observed, batch_moved, committed_prepared, skipped_ids, written, skipped, deleting = result
             card_trace.record_batch(uid, batch_rows, existing, watch.attempt, written=written, skipped=skipped_ids)
             report_written(batch_rows, written)
-        except Conflict:
+        except Conflict as conflict:
+            if conflict.deleted_sources:
+                _set_aside_deleted(client, uid, conflict.deleted_sources)
             raise
         except Exception as error:
             watch.failed(error, client, coll, held)

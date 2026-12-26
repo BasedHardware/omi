@@ -310,12 +310,17 @@ def created_eligible(row):
     )
 
 
+# Its owner deleted this recording, but the row is still stored. No new conversation is made from it.
+OWNER_DELETED = 'v3_owner_deleted'
+
+
 def builder_eligible(row):
     """A source recording the builder places into stretches (live and backfill passes alike)."""
     return bool(
         row
         and row.get('recording')
         and not row.get('deleted')
+        and not row.get(OWNER_DELETED)
         and not row.get('discarded')
         and not row.get('sync_merged_into')
         and row.get('data_protection_level') != 'private'
