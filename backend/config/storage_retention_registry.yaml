@@ -72,6 +72,7 @@ firestore_collections:
   counts: {"retention_class": "user_data", "owner": "unreviewed", "notes": "Declared from code; retention and erasure not yet reviewed"}
   csat_config: {"retention_class": "user_data", "owner": "unreviewed", "notes": "Declared from code; retention and erasure not yet reviewed"}
   csat_ratings: {"retention_class": "user_data", "owner": "field:uid", "keep": ["platform", "score", "created_at"], "notes": "One rating per account and platform; the account wipe keeps the score unlinked and erases the comment"}
+  deletion_requests: {"retention_class": "user_data", "owner": "doc_id", "notes": "Mark set by Support: the owner asked for deletion and waits for it"}
   desktop_beta_admission: {"retention_class": "user_data", "owner": "unreviewed", "notes": "Declared from code; retention and erasure not yet reviewed"}
   desktop_beta_breakglass_audits: {"retention_class": "user_data", "owner": "unreviewed", "notes": "Declared from code; retention and erasure not yet reviewed"}
   desktop_preview_manifests: {"retention_class": "user_data", "owner": "unreviewed", "notes": "Declared from code; retention and erasure not yet reviewed"}
