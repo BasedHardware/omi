@@ -73,6 +73,29 @@ final class DeletedConversationMemoriesTests: XCTestCase {
     XCTAssertEqual(shown.map(\.id), ["shared"], "a memory the person deleted stays deleted")
   }
 
+  func testAMemoryWithUnreadableSourcesStaysInTheDatabase() async throws {
+    let kept = memory("unreadable", conversation: "deleted", state: .invalid)
+    try await MemoryStorage.shared.syncServerMemories([kept, memory("later", conversation: "deleted")])
+    try await MemoryStorage.shared.syncServerMemories([memory("later", conversation: "deleted", state: .invalid)])
+    try await deleteConversation("deleted")
+    let hidden = try await MemoryStorage.shared.hideMemories(ofDeletedConversation: "deleted")
+    XCTAssertEqual(hidden, 0)
+  }
+
+  func testDeleteAllAlsoTakesAMemoryThisMacHid() async throws {
+    try await MemoryStorage.shared.syncServerMemories([memory("hidden", conversation: "deleted")])
+    try await deleteConversation("deleted")
+    try await MemoryStorage.shared.hideMemories(ofDeletedConversation: "deleted")
+    try await MemoryStorage.shared.deleteAllMemories(scope: .allIncludingArchive)
+
+    // A list from before the delete, which names a second source.
+    try await MemoryStorage.shared.syncServerMemories([
+      memory("hidden", conversation: "deleted", evidence: ["deleted", "kept"])
+    ])
+    let shown = try await MemoryStorage.shared.getLocalMemories()
+    XCTAssertEqual(shown.map(\.id), [])
+  }
+
   func testAConversationThisMacNeverStoredStaysDeleted() async throws {
     let only = memory("only", conversation: "deleted")
     try await MemoryStorage.shared.syncServerMemories([only])
@@ -96,6 +119,7 @@ final class DeletedConversationMemoriesTests: XCTestCase {
 
     XCTAssertEqual(viewModel.filteredMemories.map(\.id), ["edited"])
     // The database doesn't store that a memory was reworded; the server's next copy says so.
+    try await MemoryStorage.shared.updateVisibilityByBackendId("edited", visibility: "public")
     try await MemoryStorage.shared.syncServerMemories([edited, memory("only", conversation: "deleted")])
     let shown = try await MemoryStorage.shared.getLocalMemories()
     XCTAssertEqual(shown.map(\.id), ["edited"])

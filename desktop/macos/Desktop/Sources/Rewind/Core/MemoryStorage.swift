@@ -529,13 +529,10 @@ actor MemoryStorage {
           skipped += 1
           continue
         }
-        let wasHidden = existingRecord.deleted && existingRecord.updatedAt == hiddenUntilServerCopy
         existingRecord.updateFrom(memory)
-        if isHidden, wasHidden || !existingRecord.deleted {
+        if isHidden, !existingRecord.deleted {
           existingRecord.deleted = true
           existingRecord.updatedAt = hiddenUntilServerCopy
-        } else if wasHidden {
-          existingRecord.deleted = false
         }
         try existingRecord.update(database)
         changed.append(memory.id)
@@ -880,10 +877,9 @@ actor MemoryStorage {
   func deleteAllMemories(scope: MemoryLayerScope) async throws {
     let db = try await ensureInitialized()
     let deletedIds = try await db.write { database -> [String] in
-      var conditions = ["deleted = 0"]
-      var arguments: [DatabaseValue] = []
-      guard let updatedAt = DatabaseValue(value: Date()) else { return [] }
-      arguments.append(updatedAt)
+      // Memories this Mac hid by itself are deleted for good as well.
+      var conditions = ["(deleted = 0 OR updatedAt = ?)"]
+      var arguments = [Date().databaseValue, Self.hiddenUntilServerCopy.databaseValue]
       Self.appendTierCondition(&conditions, &arguments, tiers: scope.tiers)
       let ids = try String.fetchAll(
         database,
@@ -907,11 +903,11 @@ actor MemoryStorage {
 
     let rowId = try await db.write { database -> Int64? in
       try database.execute(
-        sql: "UPDATE memories SET content = ?, updatedAt = ? WHERE backendId = ?",
+        sql: "UPDATE memories SET content = ?, updatedAt = ? WHERE backendId = ? AND deleted = 0",
         arguments: [content, Date(), backendId]
       )
       return try Int64.fetchOne(
-        database, sql: "SELECT id FROM memories WHERE backendId = ?", arguments: [backendId])
+        database, sql: "SELECT id FROM memories WHERE backendId = ? AND deleted = 0", arguments: [backendId])
     }
     if let rowId {
       LocalEmbeddingIndexer.scheduleMemoryIndex(id: rowId, content: content)
@@ -925,7 +921,7 @@ actor MemoryStorage {
 
     try await db.write { database in
       try database.execute(
-        sql: "UPDATE memories SET visibility = ?, updatedAt = ? WHERE backendId = ?",
+        sql: "UPDATE memories SET visibility = ?, updatedAt = ? WHERE backendId = ? AND deleted = 0",
         arguments: [visibility, Date(), backendId]
       )
     }
@@ -967,7 +963,7 @@ actor MemoryStorage {
 
     try await db.write { database in
       try database.execute(
-        sql: "UPDATE memories SET isRead = ?, updatedAt = ? WHERE backendId = ?",
+        sql: "UPDATE memories SET isRead = ?, updatedAt = ? WHERE backendId = ? AND deleted = 0",
         arguments: [isRead, Date(), backendId]
       )
     }
