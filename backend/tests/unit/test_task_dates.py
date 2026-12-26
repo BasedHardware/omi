@@ -104,6 +104,24 @@ def test_the_words_give_the_date(case):
     assert (due and due.astimezone(zone).strftime('%Y-%m-%dT%H:%M')) == case['due']
 
 
+def test_dates_use_the_task_route_with_separate_spend_attribution(world, monkeypatch):
+    from utils.llm.gateway_client import LLM_GATEWAY_USAGE_FEATURE_HEADER, _gateway_usage_headers
+
+    model = Mock(wraps=task_dates.get_llm)
+    monkeypatch.setattr(task_dates, 'get_llm', model)
+    headers = []
+    answer = world.answer
+
+    def reply():
+        headers.append(_gateway_usage_headers(feature='conv_action_items'))
+        return answer
+
+    world.answer = reply
+    assert task_dates.give('u', conversation(), world.saved(task())) == {'t1'}
+    model.assert_called_once_with('conv_action_items', request_timeout=15, max_retries=0)
+    assert headers[0][LLM_GATEWAY_USAGE_FEATURE_HEADER] == 'spoken_task_dates'
+
+
 def test_the_question_holds_the_cited_turns_only(world):
     assert task_dates.give('u', conversation(), world.saved(task())) == {'t1'}
     assert world.asked == ["Turns:\n3. Owner: I'll call her the day after tomorrow.\n\nTask 1 (turn 3): Call Ana"]
@@ -431,18 +449,17 @@ def test_a_failed_question_still_exports(written):
     assert written.log == [('export', None)]
 
 
-@pytest.mark.parametrize(
-    'trigger,switch,had_tasks,asks',
-    [
-        (ProcessingTrigger.USER_REPROCESS, 'true', False, 1),  # No task before and no record of any: these are new.
-        (ProcessingTrigger.USER_REPROCESS, 'false', False, 0),  # Nothing records what their owner deleted.
-        (ProcessingTrigger.USER_REPROCESS, 'false', True, 0),
-        (ProcessingTrigger.SERVER_RECOVERY, 'false', False, 1),
-        (ProcessingTrigger.SERVER_RECOVERY, 'false', True, 0),
-    ],
-)
-def test_only_tasks_that_are_new_are_asked_about(written, monkeypatch, trigger, switch, had_tasks, asks):
-    monkeypatch.setenv('ACTION_ITEM_REFRESH_PRESERVE_ENABLED', switch)
+@pytest.mark.parametrize('trigger', [ProcessingTrigger.USER_REPROCESS, ProcessingTrigger.MERGE])
+def test_tasks_that_are_written_again_are_not_asked_about(written, trigger):
+    written.write(trigger)
+    written.run()
+    assert written.asked == [] and written.rows['t1']['due_at'] is None
+    assert written.log == [('export', None)]
+
+
+@pytest.mark.parametrize('had_tasks,asks', [(False, 1), (True, 0)])
+def test_recovery_asks_only_on_the_first_write(written, had_tasks, asks):
+    trigger = ProcessingTrigger.SERVER_RECOVERY
     written.old = [{**task('old'), 'description': 'Buy bread'}] if had_tasks else []
     written.write(trigger)
     written.run()
@@ -456,13 +473,13 @@ def test_nothing_leaves_when_the_conversation_is_deleted_during_the_question(wri
     assert len(written.asked) == 1 and written.log == []
 
 
-def test_a_mixed_retry_exports_both_but_only_asks_about_the_new_task(written):
+def test_a_mixed_retry_exports_both_without_asking(written, monkeypatch):
     live = written.saved(task('old', description='Pay rent'), task())
     result = writer.Rewrite(live=live, created=['t1'])
-    writer._deliver_written_action_items('u', conversation(), result, after_vectors=True)
+    monkeypatch.setattr(writer.action_item_refresh_db, 'replace', lambda *_: result)
+    written.write(ProcessingTrigger.SERVER_RECOVERY)
     written.run()
-    assert len(written.asked) == 1 and 'Pay rent' not in written.asked[0]
-    assert written.log == [('export', None, THE_DAY), ('reminder', THE_DAY.isoformat())]
+    assert written.asked == [] and written.log == [('export', None, None)]
 
 
 def test_a_retry_does_not_pay_twice(written, monkeypatch):

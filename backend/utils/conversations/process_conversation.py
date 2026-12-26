@@ -176,7 +176,6 @@ from utils.conversations.projection_payload import (
     strip_client_processing,
 )
 from utils.conversations import demand_processing, task_dates
-from config.action_item_identity import action_item_refresh_preserve_enabled
 from utils.conversations import lifecycle as lifecycle_service
 from utils.conversations.subjects import infer_subject_from_segments
 from utils.conversations.owner_attribution import (
@@ -2366,16 +2365,14 @@ def _write_action_items(
         # A retry of a rewrite delivers again what an interrupted attempt committed, so an attempt that
         # fails at the vectors queues nothing. A retry of a capture finds its marker consumed.
         rewritten = bool(result.removed or result.kept or len(result.live) > len(result.created))
-        ask = action_item_refresh_preserve_enabled() or (
-            not rewritten and trigger is not ProcessingTrigger.USER_REPROCESS
-        )
+        ask = not rewritten and trigger not in (ProcessingTrigger.USER_REPROCESS, ProcessingTrigger.MERGE)
         _deliver_written_action_items(
             uid, conversation, result, after_vectors=rewritten and not finalization_job_id, ask=ask
         )
 
 
 def _deliver_written_action_items(
-    uid: str, conversation: Conversation, result: Rewrite, *, after_vectors: bool, ask: bool = True
+    uid: str, conversation: Conversation, result: Rewrite, *, after_vectors: bool, ask: bool = False
 ) -> None:
     action_item_ids = [row['id'] for row in result.live]
     logger.info(f"Saved {len(result.created)} action items for conversation {conversation.id}")
@@ -2393,8 +2390,7 @@ def _deliver_written_action_items(
             },
         )
 
-    new = [row for row in result.live if row['id'] in result.created] if ask else []
-    asking = bool(task_dates.undated(conversation, new))
+    asking = ask and bool(task_dates.undated(conversation, result.live))
     already_due = {row['id'] for row in result.live if asking and row.get('due_at')}
     try:
         if deleted_after_wait(uid, conversation.id):
@@ -2444,7 +2440,7 @@ def _deliver_written_action_items(
 
     def _date_then_sync():
         if may_send_tasks(uid, conversation.id):
-            task_dates.ask_then(uid, conversation, result.live, _run_auto_sync, new=new)
+            task_dates.ask_then(uid, conversation, result.live, _run_auto_sync)
 
     job = _date_then_sync if asking else _run_auto_sync
     if not after_vectors:

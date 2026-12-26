@@ -91,16 +91,26 @@ def preserve(uid: str, conversation: Any, items: list[dict], trigger: Any, vecto
     deliverable = refresh_db.claim_delivery(uid, conversation.id, pending)
     if deliverable:
         ended_at = conversation_ended_at(conversation)
-        submit_with_context(postprocess_executor, _deliver, uid, conversation.id, deliverable, ended_at, conversation)
+        submit_with_context(
+            postprocess_executor,
+            _deliver,
+            uid,
+            conversation.id,
+            deliverable,
+            ended_at,
+            None if merged else conversation,
+        )
     return True
 
 
 def _deliver(uid: str, conversation_id: str, rows: list[dict], ended_at: Any, conversation: Any) -> None:
-    """Only tasks that this processing added get here, so only those are asked about, whatever its trigger."""
+    """Only automatic refreshes pass a conversation for spoken dates."""
     if not may_send_tasks(uid, conversation_id):  # This may have waited long in the pool.
         return
     rows = task_dates.undelivered(refresh_db.pending_rows(uid, conversation_id, [item['id'] for item in rows]))
     send = partial(_send, uid, conversation_id, ended_at)
+    if conversation is None:
+        return send(rows, set())
     task_dates.ask_then(uid, conversation, rows, send)
 
 

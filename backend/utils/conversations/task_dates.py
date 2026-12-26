@@ -26,7 +26,7 @@ from database.action_items_cache import bump_action_items_list_version
 from database.space_store import FirestoreSpaceStore
 from database.conversation_effect_fence import conversation_tombstoned
 from utils.llm.clients import get_llm
-from utils.llm.usage_tracker import Features, track_usage
+from utils.llm.usage_tracker import track_usage
 from utils.observability.fallback import record_fallback
 
 logger = logging.getLogger(__name__)
@@ -139,15 +139,12 @@ def question(rows: Sequence[Any], asked: Sequence[Asked]) -> str:
     return '\n'.join(['Turns:', *lines, '', *tasks])
 
 
-def ask_then(
-    uid: str, conversation: Any, tasks: Tasks, deliver: Callable[[Tasks, set[str]], None], *, new: Tasks | None = None
-) -> None:
+def ask_then(uid: str, conversation: Any, tasks: Tasks, deliver: Callable[[Tasks, set[str]], None]) -> None:
     """Deliver tasks as they stand after the question, with the ids of those it dated, all in the caller's job.
 
     Without room for a question right now they are delivered at once.
     """
-    new = tasks if new is None else new
-    if not undated(conversation, new):
+    if not undated(conversation, tasks):
         return deliver(tasks, set())
     if not _room.acquire(blocking=False):
         record_fallback(
@@ -160,7 +157,7 @@ def ask_then(
         return deliver(tasks, set())
     dated: set[str] = set()
     try:
-        dated = give(uid, conversation, new)
+        dated = give(uid, conversation, tasks)
         tasks = undelivered(action_items_db.get_action_items_by_ids(uid, [task['id'] for task in tasks]))
     finally:
         try:
@@ -197,7 +194,7 @@ def give(uid: str, conversation: Any, tasks: Tasks) -> set[str]:
         if not asked:
             return set()
         rows = conversation.transcript_segments
-        with track_usage(uid, Features.CONVERSATION_ACTION_ITEMS):
+        with track_usage(uid, 'spoken_task_dates'):
             model = get_llm('conv_action_items', request_timeout=15, max_retries=0)
             rules = RULES % (OTHERS if any(row.is_user for row in rows) else '')
             text = str(model.invoke([('system', rules), ('human', question(rows, asked))]).content)

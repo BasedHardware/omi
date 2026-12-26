@@ -130,9 +130,9 @@ def test_rewording_a_dated_task_updates_each_reminder_once(world, monkeypatch, a
     messages = []
     monkeypatch.setattr(writer, 'send_action_item_data_message', lambda **m: messages.append(m))
     world.write('Call Ana today', *added, trigger=ProcessingTrigger.USER_REPROCESS)
-    assert len(world.asked) == 1 + len(added)
-    assert sorted(m['description'] for m in messages) == ['Call Ana today', *added]
-    assert {m['action_item_id'] for m in messages} == {r['id'] for r in world.rows()}
+    assert len(world.asked) == 1
+    assert [m['description'] for m in messages] == ['Call Ana today']
+    assert {r['description'] for r in world.rows() if not r.get('due_at')} == set(added)
     assert next(m for m in messages if m['action_item_id'] == first['id'])['due_at'] == THE_DAY.isoformat()
 
 
@@ -236,7 +236,7 @@ def test_nothing_leaves_when_the_conversation_is_deleted_during_the_question(wor
     marker = world.user.collection(TOMBSTONES).document('c')
     world.meanwhile = lambda: marker.set({'deleted_at': datetime.now(timezone.utc)})
     # The marker comes first and the rows go later, so the task itself still looks deliverable.
-    world.write('Buy bread', 'Call Ana', trigger=ProcessingTrigger.USER_REPROCESS)
+    world.write('Buy bread', 'Call Ana', trigger=ProcessingTrigger.SYNC_UPDATE)
     assert len(world.asked) == 2 and world.exported == [] and world.reminded == []
     assert next(row for row in world.rows() if row['description'] == 'Call Ana')['due_at'] is None
 
@@ -253,7 +253,7 @@ def test_nothing_leaves_when_a_first_conversation_is_deleted_during_the_question
     'trigger',
     [ProcessingTrigger.USER_REPROCESS, ProcessingTrigger.SERVER_RECOVERY, ProcessingTrigger.MERGE],
 )
-def test_later_notes_are_asked_about_their_new_tasks_only_and_leave_the_old_dates(world, trigger):
+def test_rewrites_do_not_ask_and_leave_the_old_dates(world, trigger):
     world.user.update({'default_task_integration': None})  # An export would make it the person's.
     world.write('Call Ana')
     [first] = world.rows()
@@ -264,10 +264,10 @@ def test_later_notes_are_asked_about_their_new_tasks_only_and_leave_the_old_date
     for said, added in ((reworded, 'Pay the rent'), ('Call Ana', 'Mow the lawn')):
         world.asked.clear(), world.reminded.clear(), world.jobs.clear()
         world.write(said, added, trigger=trigger)
-        assert len(world.asked) == 1 and added in world.asked[0] and 'Ana' not in world.asked[0]
+        assert not world.asked
         kept = rows()[said]
         assert (kept['id'], kept['due_at'], kept['due_confidence']) == (first['id'], THE_DAY, 1.0)
-        assert rows()[added]['due_at'] == THE_DAY and world.reminded == [THE_DAY.isoformat()] * (1 if merged else 2)
+        assert not rows()[added].get('due_at') and world.reminded == ([] if merged else [THE_DAY.isoformat()])
     # The date is no touch, so a reprocess took the task it left out away. What the person touches stays.
     assert ('Pay the rent' in rows()) == merged  # A manual merge only adds new tasks.
     tasks_db.update_action_item(world.uid, first['id'], {'completed': True})
@@ -275,9 +275,22 @@ def test_later_notes_are_asked_about_their_new_tasks_only_and_leave_the_old_date
     assert rows()['Call Ana']['completed'] and rows()['Call Ana']['due_at'] == THE_DAY
 
 
-def test_a_reprocess_that_finds_the_first_tasks_asks_about_them(world):
-    world.write(trigger=ProcessingTrigger.USER_REPROCESS)
-    assert len(world.asked) == 1 and world.exported == [('Call Ana', THE_DAY)]
+@pytest.mark.parametrize('trigger', [ProcessingTrigger.USER_REPROCESS, ProcessingTrigger.MERGE])
+def test_manual_processing_leaves_even_the_first_task_undated(world, trigger):
+    world.write(trigger=trigger)
+    assert not world.asked and not world.reminded and not world.rows()[0].get('due_at')
+    assert world.exported == [('Call Ana', None)]
+
+
+@pytest.mark.parametrize('trigger', [ProcessingTrigger.CAPTURE_END, ProcessingTrigger.SYNC_UPDATE])
+def test_switch_off_skips_the_model_and_delivers_without_a_date(world, monkeypatch, trigger):
+    monkeypatch.setenv('SPOKEN_TASK_DATES_ENABLED', 'false')
+    model = Mock()
+    monkeypatch.setattr(task_dates, 'get_llm', model)
+    world.write(trigger=trigger)
+    model.assert_not_called()
+    assert not world.reminded and not world.rows()[0].get('due_at')
+    assert world.exported == [('Call Ana', None)]
 
 
 def test_a_task_that_a_later_sync_adds(world):

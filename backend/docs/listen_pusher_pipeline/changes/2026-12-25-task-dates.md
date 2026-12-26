@@ -10,9 +10,9 @@ spoken, in the time zone of the recording, or the profile's when the recording h
 - No question without a new undated task, a cited turn, a real clock (an untrusted capture time or a merge with a source
   that has no start has none) or a time zone. A failed, slow (15 s) or refused question means no date. It is not tried
   again.
-- Asked once, and about new tasks only: after the first write of a conversation's tasks, and for tasks that any later
-  processing adds, including reprocess and merge. A task the conversation already
-  has is never asked about, and later notes that repeat it without a date leave the spoken one. If the conversation is
+- Ask only on the first task write or for new tasks from a later sync or automatic merge. Manual reprocessing,
+  manual merges and rewrites of existing tasks do not ask. Later notes that repeat a task without a date keep
+  the spoken one. If the conversation is
   deleted during the question, nothing is sent.
 - At most six questions at once per process. With no room the tasks are delivered at once and stay undated. The export
   runs in the same job after the question, from the rows as they then stand: without those that are finished, deleted or
@@ -33,3 +33,18 @@ spoken, in the time zone of the recording, or the profile's when the recording h
 
 The route is `conv_action_items`, with its usual budget checks, own-key handling and usage records. The initial date save only updates the task. Later notes follow the saved task as for a date set by hand.
 Backend Go does none of this.
+
+## Turning off spoken dates
+
+Set `SPOKEN_TASK_DATES_ENABLED=false` in one runtime environment change across the Python task writers.
+Cover Cloud Run `backend`, `backend-sync`, `backend-sync-backfill` and `backend-integration`, and GKE
+`backend-listen` and `pusher`. Roll out the setting to all serving revisions. Verify the flag in the running
+services and confirm that new spoken-date attempts stop. Existing task dates are preserved.
+
+## Monitoring
+
+The gateway records the `spoken_task_dates` usage feature separately from other calls on the same model route.
+For daily Omi-paid attempts, use `sum by (pricing) (increase(llm_gateway_spoken_task_dates_attempts_total[24h]))`.
+For estimated USD, use `sum(increase(llm_gateway_spoken_task_dates_cost_micro_usd_total[24h])) / 1000000`.
+The `omi-spoken-task-dates-daily` rule watches this rolling total. Check unpriced attempts and accounting
+delivery failures before interpreting the estimate. Missing observations leave cost unknown.
