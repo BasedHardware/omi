@@ -271,5 +271,7 @@ def test_fallback_to_original_text_never_reaches_the_model(stream):
     stream.on_process = lambda *args, **kwargs: pytest.fail('unexpected model call')
     response = stream.client.post(URL)
     assert response.status_code == 503
+    assert response.json()['detail'] == RETRYABLE_CONVERSATION_PROCESSING_ERROR_DETAIL
+    assert response.headers['Retry-After'] == '2'
     assert stream.finished == []
     assert stream.released == [(('u', 'conversations:reprocess'), {'expires_at_ms': 42})]

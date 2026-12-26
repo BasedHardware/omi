@@ -1,15 +1,22 @@
 """Reprocess the words the owner sees without replacing the captured speech."""
 
 from copy import deepcopy
+from datetime import datetime, timedelta, timezone
 
 import pytest
 
-from database import conversations as db
+from database import conversations as db, conversations_v3_fence as fence
 from database.conversations_v3_fence import ProcessingPersistenceFenced
+from database import speaker_resolution_updates
 from database.reprocess_input import ReprocessInput
-from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore, StrictFirestoreTransaction
+from tests.unit.fixtures.strict_firestore_transaction import (
+    StrictFirestore,
+    StrictFirestoreSnapshot,
+    StrictFirestoreTransaction,
+)
 from utils.agent_capabilities.transcripts import project
 from utils.conversations.speaker_resolution_inputs import transcript_membership
+from utils.manual_speaker_assignments import manual_assignment
 
 UID = 'synthetic'
 PATH = ('users', UID, 'conversations', 'card')
@@ -106,7 +113,7 @@ def test_late_changes_refuse_the_entire_save(store, change):
     elif change == 'replace':
         row['transcript_segments'][0]['text'] = 'Different'
     elif change == 'speaker':
-        row['manual_speaker_assignments'] = {'one': 'changed'}
+        row['manual_speaker_assignments'] = {'segments': {'one': {'person_id': 'changed'}}}
     elif change == 'receipt':
         payload['speaker_resolution']['input_membership_sha256'] = 'other'
     elif change == 'revision':
@@ -196,3 +203,59 @@ def test_legacy_correction_version_checked_inside_transaction(store, monkeypatch
     with pytest.raises(ProcessingPersistenceFenced, match="reprocess_input_changed"):
         save(payload)
     assert isinstance(reads[-1], StrictFirestoreTransaction)
+
+
+@pytest.mark.parametrize('corrected', [True, False])
+def test_speaker_edit_during_leased_reprocess_keeps_the_live_search_entry(store, monkeypatch, corrected):
+    row = store.rows[PATH]
+    row.update(v3_derived=True, has_transcript_corrections=corrected)
+    row['transcript_segments'][0]['speaker_id'] = 1
+    payload = prepare(store)
+    segments, receipt, *_ = manual_assignment(row, person_id='owner-choice', is_user=False, speaker_id=1)
+    row.update(manual_speaker_assignments=receipt, transcript_segments=segments)
+    store.rows[('users', UID, 'conversation_v3_leases', 'summary-card')] = {
+        'token': 'lease',
+        'until': datetime.now(timezone.utc) + timedelta(minutes=1),
+    }
+    index = []
+    monkeypatch.setattr(db, '_sync_conversation_search_index', lambda *args: index.append(('sync', args)))
+    monkeypatch.setattr(db, '_delete_conversation_search_index', lambda *args: index.append(('delete', args)))
+    before = deepcopy(store.rows)
+    with fence.writer(UID, 'card', 'lease'):
+        assert not save(payload)
+        assert fence.persistence_declined().reason == 'reprocess_input_changed'
+    assert store.rows == before
+    assert index == [('sync', (UID, 'card'))]
+
+
+def test_automatic_speaker_match_does_not_conflict_with_an_ordinary_retry(store, monkeypatch):
+    row = store.rows[PATH]
+    row.pop('transcript_correction_overlay')
+    row['has_transcript_corrections'] = False
+    payload = prepare(store)
+    at = datetime.now(timezone.utc)
+    monkeypatch.setattr(StrictFirestoreSnapshot, 'update_time', property(lambda snap: at), raising=False)
+    monkeypatch.setattr(speaker_resolution_updates, 'get_firestore_client', lambda: store)
+    match = dict(
+        id='card', transcript_segments=deepcopy(row['transcript_segments']), speaker_resolution={'status': 'resolved'}
+    )
+    match['transcript_segments'][0].update(speaker_id=1, person_id='voice-match')
+    assert speaker_resolution_updates.persist_speaker_resolution_if_current(UID, match, expected_updated_at=at)
+    assert not store.rows[PATH].get('manual_speaker_assignments')
+    payload['transcript_segments'][0].update(speaker_id=2, person_id='updated-match')
+    assert save(payload)
+    assert store.rows[PATH]['structured']['overview'] == 'Friday'
+    assert not store.rows[PATH].get('manual_speaker_assignments')
+
+
+def test_a_transaction_retry_reconsiders_a_removed_task_link(store):
+    payload = prepare(store)
+    source = payload['_reprocess_input']
+    store.rows[PATH]['structured']['action_items'] = [{'description': 'Kept', 'target_task_id': 'link'}]
+    assert save(deepcopy(payload) | {'_reprocess_input': source})
+    assert source.retained['action_items'][0]['target_task_id'] == 'link'
+    store.rows[PATH]['structured']['action_items'] = []
+    payload['structured']['action_items'] = [{'description': 'New'}]
+    assert save(payload)
+    assert 'action_items' not in source.retained
+    assert store.rows[PATH]['structured']['action_items'] == [{'description': 'New'}]

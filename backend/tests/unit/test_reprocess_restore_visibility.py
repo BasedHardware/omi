@@ -4,6 +4,8 @@ The real router, real processor and real restore run against the strict store. O
 the external model and app boundaries are controlled.
 """
 
+import base64
+import json
 import logging
 from copy import deepcopy
 from types import SimpleNamespace
@@ -24,6 +26,7 @@ from database import processing_attention as attention_db
 from models.structured import Structured
 from tests.unit.test_restore_recording_obligation import CID, JOB_PATH, ROW_PATH, UID, restore_store  # noqa: F401
 from utils import apps as utils_apps
+from utils.agent_capabilities.transcripts import project
 from utils.batch_pipeline import live
 from utils.conversations import process_conversation as processor
 from utils.llm import conversation_processing as llm_processing
@@ -255,3 +258,91 @@ def test_reprocess_app_result_failure_keeps_the_row_hidden(
     assert registrations == []
     assert reprocess.rows[ROW_PATH]['discarded'] is True
     assert JOB_PATH not in reprocess.rows
+
+
+@pytest.mark.parametrize('source', ['omi', 'desktop'])
+@pytest.mark.parametrize('stream', [True, False])
+@pytest.mark.parametrize('tasks', [['Send it'], ['Send the budget'], [], None])
+def test_corrected_response_and_task_effects_follow_the_saved_list(reprocess, monkeypatch, source, stream, tasks):
+    row = reprocess.rows[ROW_PATH]
+    old = [{'description': 'Send the budget', 'target_task_id': 'accepted'}, {'description': 'Book a room'}]
+    row.update(
+        source=source,
+        discarded=False,
+        data_protection_level='standard',
+        structured={
+            'title': 'Previous',
+            'overview': 'Friday',
+            'action_items': deepcopy(old) if tasks is not None else [],
+        },
+        transcript_segments=[dict(id='one', text='Friday', start=0, end=6, is_user=True)],
+        has_transcript_corrections=True,
+        transcript_correction_overlay={
+            'source': [
+                dict(
+                    kind='transcript',
+                    segment_id='one',
+                    segment_index=0,
+                    start=0,
+                    before='Friday',
+                    after='Monday',
+                    undone=False,
+                )
+            ]
+        },
+        user_events_revision='cleared',
+    )
+    reprocess.rows[('users', UID)]['data_protection_level'] = 'standard'
+    monkeypatch.setattr(conv_router, '_get_valid_conversation_by_id', lambda *a: project(UID, deepcopy(row)))
+    generated = Structured(
+        title='Updated',
+        overview='Monday',
+        action_items=[{'description': d} for d in (['Unlinked'] if tasks is None else tasks)],
+        events=[dict(title='New', start='2026-12-28T00:00:00Z')],
+    )
+    monkeypatch.setattr(processor, '_get_structured', lambda *a, **kw: (generated, False))
+    monkeypatch.setattr(processor.demand_processing, 'lazy_enrichment_enabled', lambda uid: False)
+    monkeypatch.setattr(processor, 'known_deleted', lambda *a: False)
+    for name in ('trigger_conversation_apps', '_extract_memories', 'update_goal_progress', 'record_usage'):
+        monkeypatch.setattr(processor, name, MagicMock())
+    monkeypatch.setattr(processor.ai_profile_refresh, 'schedule_refresh', MagicMock())
+    writes = MagicMock()
+    monkeypatch.setattr(processor, '_save_action_items', writes)
+    app = FastAPI()
+    app.include_router(conv_router.router)
+    app.dependency_overrides[conv_router.auth.get_current_user_uid] = lambda: UID
+    app.dependency_overrides[conv_router._reserve_reprocess_slot] = lambda: None
+    with TestClient(app) as client:
+        response = client.post(f'/v1/conversations/{CID}/reprocess' + ('/stream' if stream else ''))
+    assert response.status_code == 200
+    if stream:
+        last = response.text.strip().split('\n\n')[-1]
+        assert last.startswith('done: ')
+        result = json.loads(base64.b64decode(last[6:]))['conversation']
+    else:
+        result = response.json()
+    for notes in (result['structured'], reprocess.rows[ROW_PATH]['structured']):
+        assert notes['overview'] == 'Monday'
+        assert notes['events'] == []
+        expected = [('Unlinked', None)] if tasks is None else [('Send the budget', 'accepted'), ('Book a room', None)]
+        assert [(item['description'], item.get('target_task_id')) for item in notes['action_items']] == expected
+    if tasks is None:
+        writes.assert_called_once()
+    else:
+        writes.assert_not_called()
+
+
+@pytest.mark.parametrize('corrected,linked,expected_calls', [(True, True, 0), (False, True, 1), (True, False, 1)])
+def test_delayed_task_writer_respects_a_corrected_link(monkeypatch, corrected, linked, expected_calls):
+    card = SimpleNamespace(
+        id=CID,
+        transcript_segments=[SimpleNamespace(original_text='Friday' if corrected else None)],
+        structured=Structured(
+            action_items=[dict(description='Send it', target_task_id='accepted' if linked else None)]
+        ),
+    )
+    writer = MagicMock()
+    monkeypatch.setattr(processor, '_save_action_items', writer)
+    monkeypatch.setattr(processor, 'extract_memories', MagicMock())
+    processor.apply_settled_enrichment(UID, card, include_vector=False, people=[])
+    assert writer.call_count == expected_calls

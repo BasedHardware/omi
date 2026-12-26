@@ -585,6 +585,18 @@ def conversation_processing_http_exception(
     return HTTPException(status_code=500, detail=GENERIC_CONVERSATION_PROCESSING_ERROR_DETAIL)
 
 
+def changed_reprocess_response(error: BaseException) -> HTTPException | None:
+    if getattr(error, 'stage', None) != 'reprocess_input_changed':
+        return None
+    return HTTPException(
+        status_code=409,
+        detail={
+            'code': 'reprocess_input_changed',
+            'message': 'The conversation changed. Refresh it before trying again.',
+        },
+    )
+
+
 def reprocess_not_completed_http_exception(error: BaseException) -> HTTPException:
     """Answer a v3 writer that returned without a stored summary.
 

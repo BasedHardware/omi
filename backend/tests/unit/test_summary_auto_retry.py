@@ -486,3 +486,100 @@ def test_scheduler_reports_a_failed_scan_as_503(monkeypatch):
     result = TestClient(app).post('/v2/summary-auto-retry/sweep')
     assert result.status_code == 503
     assert result.json() == {'error': 1}
+
+
+@pytest.mark.parametrize('new_words', [True, False])
+def test_edit_during_automatic_notes_only_spends_again_for_new_words(database, monkeypatch, caplog, new_words):
+    """Use real claims, v3 leases, save refusal and re-arming. The model is synthetic."""
+    from copy import deepcopy
+
+    from database import conversations as db
+    from routers import conversations as routes, pending_work
+    from tests.unit.fixtures.strict_firestore_transaction import StrictFirestoreDocument
+    from utils.agent_capabilities.transcripts import project
+    from utils.conversations.v3 import processing, service
+
+    now = NOW
+    row = database.rows[CONV_PATH]
+    row.update(
+        id='c1',
+        created_at=NOW,
+        v3_derived=True,
+        sync_content_revision=1,
+        data_protection_level='standard',
+        transcript_segments=[dict(id='one', text='Friday', start=0, end=6, is_user=False)],
+        has_transcript_corrections=True,
+        transcript_correction_overlay={
+            'source': [
+                dict(
+                    kind='transcript',
+                    segment_id='one',
+                    segment_index=0,
+                    start=0,
+                    before='Friday',
+                    after='Monday',
+                    undone=False,
+                )
+            ]
+        },
+    )
+    monkeypatch.setattr(db, 'db', database)
+    monkeypatch.setattr(processing.leases, 'get_firestore_client', lambda: database)
+    monkeypatch.setattr(processing.writers.store, 'get_firestore_client', lambda: database)
+    monkeypatch.setattr(arm, 'datetime', SimpleNamespace(now=lambda tz: now))
+    monkeypatch.setattr(
+        StrictFirestoreDocument,
+        'set',
+        lambda ref, data, merge=False: database.transaction().set(ref, data, merge=merge),
+        raising=False,
+    )
+    monkeypatch.setattr(sweep, 'account_deletion_blocks_user_work', lambda *a, **kw: False)
+    monkeypatch.setattr(db, '_delete_conversation_search_index', lambda *a: pytest.fail('deleted live search entry'))
+    monkeypatch.setattr(db, 'get_conversation', lambda uid, cid: project(uid, deepcopy(database.rows[CONV_PATH])))
+    dead_letter(database, now=now - timedelta(hours=1))
+    calls = []
+
+    @service.recording_short_path
+    def generate(uid, language, conversation, *, persistence_observer, reprocess_input, **kwargs):
+        assert kwargs['automatic_retry'] and kwargs['first_party_only']
+        calls.append(conversation.transcript_segments[0].text)
+        usage_tracker._token_meter.get().append(('synthetic', 100, 10))
+        edit = database.rows[CONV_PATH]['transcript_correction_overlay']['source'][0]
+        edit['change_id'] = str(len(calls))
+        if new_words:
+            edit['after'] = 'Tuesday'
+        stored = db.persist_processing_result_with_lifecycle(
+            uid,
+            dict(
+                id='c1',
+                sync_content_revision=1,
+                data_protection_level='standard',
+                status='completed',
+                structured={'overview': 'Obsolete'},
+            ),
+            reprocess_input=reprocess_input,
+        )
+        persistence_observer(stored)
+        return conversation
+
+    monkeypatch.setattr(routes, 'process_conversation', generate)
+    product = db.get_conversation(UID, 'c1')
+    expected = ['Monday', 'Tuesday'] if new_words else ['Monday']
+    for attempt in range(1, len(expected) + 1):
+        outcome, operation, item = claim(database, product, now=now)
+        assert outcome == 'claimed'
+        state, _, meter = sweep._run_one(UID, item, operation, pending_work.run_claimed_retry)
+        assert state == 'failed' and meter == [('synthetic', 100, 10)]
+        assert 'stage=reprocess_input_changed' in caplog.text
+        assert database.rows[CONV_PATH]['structured']['overview'] == ''
+        assert database.rows[OWNER_PATH]['count'] == attempt
+        assert database.rows[GLOBAL_PATH]['count'] == attempt
+        due = database.rows[QUEUE_PATH]['due_at']
+        assert due == now + timedelta(minutes=30)
+        product = db.get_conversation(UID, 'c1')
+        assert claim(database, product, now=due - timedelta(seconds=1))[0] == 'skipped_not_due'
+        now = due
+
+    assert claim(database, product, now=now)[0] == 'skipped_already_attempted'
+    assert cleared(database.rows[QUEUE_PATH])
+    assert calls == expected

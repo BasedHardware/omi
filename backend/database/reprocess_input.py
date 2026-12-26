@@ -1,6 +1,6 @@
 """Bind a reprocess to both the captured speech and the owner's view of it."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from database import review_store
 
@@ -12,6 +12,8 @@ class ReprocessInput:
     projected: str | None
     correction_version: str | None
     speakers: str
+    # Lists the save kept from the stored row. The caller's notes must follow them.
+    retained: dict = field(default_factory=dict, compare=False, repr=False, init=False)
 
     @classmethod
     def capture(cls, uid, row):
@@ -59,6 +61,7 @@ class ReprocessInput:
     def accepts(self, uid, incoming, existing, transaction):
         from database.conversations import decode_manual_speaker_assignments, decode_transcript_segments_verified
 
+        self.retained.clear()  # A transaction retry decides again.
         if self.scope != review_store.fingerprint((uid, incoming['id'])):
             return False
         if bool(existing.get('has_transcript_corrections')) != (self.captured is not None):

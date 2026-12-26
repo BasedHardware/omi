@@ -2369,6 +2369,7 @@ def persist_processing_result_with_lifecycle(
             return 'fenced'
 
         if reprocess_input is not None and not reprocess_input.accepts(uid, write_data, existing, transaction):
+            stale_sync_revision = True
             return declined('reprocess_input_changed')
         if not _batch_identity_membership_current(uid, write_data, existing):
             stale_sync_revision = True
@@ -2496,8 +2497,12 @@ def persist_processing_result_with_lifecycle(
                 )
             ):
                 structured['action_items'] = stored.get('action_items', [])
+                if reprocess_input is not None:
+                    reprocess_input.retained['action_items'] = structured['action_items']
             if existing.get(EVENTS_EDIT_REVISION) or has_created_calendar_events(stored):
                 structured['events'] = stored.get('events', [])
+                if reprocess_input is not None:
+                    reprocess_input.retained['events'] = structured['events']
 
         _reapply_current_manual_assignments(uid, write_data, existing)
         plan = None
@@ -2638,7 +2643,7 @@ def persist_processing_result_with_lifecycle(
         )
     elif isinstance(outcome, conversations_v3_fence.PersistenceDecline) and outcome.reason == 'reprocess_input_changed':
         # Older rows have no leased writer to turn a refused save into a failed request.
-        raise conversations_v3_fence.ProcessingPersistenceFenced(outcome.reason)
+        raise conversations_v3_fence.ReprocessInputChanged(outcome.reason)
     persisted = outcome == 'stored'
     if persisted and first_v3_summary is not None:
         v3_metrics.safe_metric(

@@ -1159,3 +1159,47 @@ def test_pending_on_fills_after_stored_terminal_page(monkeypatch):
     monkeypatch.setattr(store, 'db', client)
     assert [item['id'] for item in store.pending_conversations(UID)] == ['conv:live']
     query.start_after.assert_called_once_with(terminal[-1])
+
+
+@pytest.mark.parametrize('leased', [True, False])
+def test_retry_edit_conflict_finishes_claim_and_returns_refresh_response(database, http_client, monkeypatch, leased):
+    from database.conversations_v3_fence import ReprocessInputChanged
+    from routers import conversations as conversation_routes
+    from utils.conversations.processing_retry import ProcessingNotCompleted
+
+    item = create_item(database)
+    raw = dict(ROW, id='c1', created_at=NOW)
+    monkeypatch.setattr(routes, 'read_product_conversation', lambda *args: raw)
+    error = ProcessingNotCompleted if leased else ReprocessInputChanged
+    model = Mock(side_effect=error('reprocess_input_changed'))
+    monkeypatch.setattr(conversation_routes, 'process_conversation', model)
+    url = f'/v1/attention-items/{item}/retry'
+    response = http_client.post(url, headers={'Idempotency-Key': 'edit'})
+    assert response.status_code == 409
+    assert response.json()['detail']['code'] == 'reprocess_input_changed'
+    assert 'Retry-After' not in response.headers
+    assert database.rows[('users', UID, 'processing_attention_items', item)]['retry']['state'] == 'failed'
+    assert http_client.post(url, headers={'Idempotency-Key': 'edit'}).json()['state'] == 'failed'
+    model.assert_called_once()
+
+
+def test_existing_overview_resolves_attention_but_not_explicit_reprocess(database, http_client, monkeypatch):
+    from routers import conversations as conversation_routes
+
+    item = create_item(database)
+    row = dict(ROW, id='c1', created_at=NOW, structured={'overview': 'Previous notes'}, tile_state='failed')
+    database.rows[CONV_PATH] = row
+    monkeypatch.setattr(routes, 'read_product_conversation', lambda *args: row)
+    model = Mock()
+    monkeypatch.setattr(conversation_routes, 'process_conversation', model)
+    response = http_client.post(f'/v1/attention-items/{item}/retry')
+    assert response.status_code == 200 and response.json()['state'] == 'succeeded'
+    model.assert_not_called()
+
+    # Activity also offers a direct retry on failed conversation rows. It uses /reprocess,
+    # so a previous overview does not prevent a fresh request after a correction.
+    monkeypatch.setattr(conversation_routes, '_get_valid_conversation_by_id', lambda *args: row)
+    monkeypatch.setattr(conversation_routes, 'schedule_reprocessed_learning', lambda uid, result, *a, **kw: result)
+    model.side_effect = lambda uid, language, conversation, **kwargs: conversation
+    conversation_routes.reprocess_conversation('c1', uid=UID, rate_limit_expiry=None)
+    model.assert_called_once()

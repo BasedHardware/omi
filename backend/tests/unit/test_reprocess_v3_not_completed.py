@@ -20,7 +20,7 @@ from fastapi import BackgroundTasks, HTTPException, Response
 from models.structured import Structured
 
 import routers.conversations as conv_router
-from database.conversations_v3_fence import PersistenceDecline, ProcessingPersistenceFenced
+from database.conversations_v3_fence import PersistenceDecline, ProcessingPersistenceFenced, ReprocessInputChanged
 from utils.conversations.processing_retry import ProcessingNotCompleted
 from utils.conversations.v3 import Conflict, processing, service
 from utils.llm.gateway_error_contract import (
@@ -412,7 +412,7 @@ def test_changed_input_requires_a_refresh_instead_of_automatic_retry(reprocess_r
 
 def test_non_v3_stale_result_is_also_a_conflict(reprocess_refusal, monkeypatch):
     def changed(*args, **kwargs):
-        raise ProcessingPersistenceFenced('reprocess_input_changed')
+        raise ReprocessInputChanged('reprocess_input_changed')
 
     monkeypatch.setattr(conv_router, 'execute_reprocess', changed)
     with pytest.raises(HTTPException) as raised:

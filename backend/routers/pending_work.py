@@ -19,6 +19,9 @@ from config.home_processing import ownership_enabled
 from database import processing_attention as store
 from database import sync_jobs
 from database._client import db, run_transactional
+from database.conversations_v3_fence import ProcessingPersistenceFenced
+from utils.conversations.processing_retry import ProcessingNotCompleted
+from utils.llm.gateway_error_contract import changed_reprocess_response
 from utils.other.request_deadline import (
     REPROCESS_REQUEST_BUDGET_SECONDS,
     request_deadline_absolute,
@@ -269,7 +272,13 @@ def retry(
             return JSONResponse(status_code=409, content={'state': 'not_retryable'})
         raise
     if owned:
-        run_claimed_retry(uid, item_id, operation, background_tasks)
+        try:
+            run_claimed_retry(uid, item_id, operation, background_tasks)
+        except (ProcessingNotCompleted, ProcessingPersistenceFenced) as error:
+            conflict = changed_reprocess_response(error)
+            if conflict is not None:
+                raise conflict from error
+            raise
     return _operation_response(operation)
 
 

@@ -1097,6 +1097,12 @@ emergency handback, roll out the switch off to all purge consumers. See the
 
 Wire contract moved to [summary progress streams](changes/2026-12-23-summary-progress-streams.md).
 
+A change to the transcript corrections or manual speaker assignments during reprocessing returns
+HTTP 409 with `detail.code=reprocess_input_changed`. An open stream sends the same status and detail
+in its error frame. Reload the conversation before starting another attempt. An unavailable edit
+projection returns 503 with `detail.code=conversation_processing_retryable` and `Retry-After`.
+See [corrected transcript reprocessing](changes/2026-12-26-reprocess-corrected-speech.md).
+
 ### Abandoned conversation audio purges
 
 A running `audio_conversation_deletion` gate refuses the account's audio writes and legal holds. Purges of

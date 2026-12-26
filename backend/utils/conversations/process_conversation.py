@@ -2478,7 +2478,12 @@ def apply_settled_enrichment(
     extract_memories(uid, conversation, effect_source=effect_source or UndeletedConversation(conversation.id))
     if people is None:
         people = _conversation_people(uid, conversation)
-    _save_action_items(uid, conversation, people, ProcessingTrigger.SYNC_UPDATE)
+    # A deferred pass reads the saved list. Re-extracting an accepted task would lose its link.
+    corrected = any(
+        segment.original_text is not None for segment in getattr(conversation, 'transcript_segments', ()) or ()
+    )
+    if not (corrected and any(item.target_task_id for item in conversation.structured.action_items)):
+        _save_action_items(uid, conversation, people, ProcessingTrigger.SYNC_UPDATE)
     if include_vector and save_structured_vector(uid, conversation) is False:
         raise RuntimeError('conversation vector is not ready')
 
@@ -3536,6 +3541,12 @@ def _process_conversation_steps(
         )
         return conversation
 
+    retained = reprocess_input.retained if reprocess_input is not None else {}
+    if retained:
+        kept = Structured.model_validate(retained)
+        for name in retained:
+            setattr(conversation.structured, name, getattr(kept, name))
+
     if quiet and not (historical or content_excluded):
         with suppress(Exception):  # Search and chat find it, but the notes stand without it. The saver counts errors.
             save_structured_vector(uid, conversation)
@@ -3757,7 +3768,8 @@ def _process_conversation_steps(
                 # Same fail-closed idea as memory source replacement: a transient
                 # destructive-op fence must be observable on the sync reprocess
                 # path instead of disappearing into postprocess_executor.
-                _save_action_items(uid, conversation, people, trigger, automatic_retry=automatic_retry)
+                if 'action_items' not in retained or getattr(conversation, '_pending_task_capture', None):
+                    _save_action_items(uid, conversation, people, trigger, automatic_retry=automatic_retry)
                 if memories_ran and effects_transcript is not None:
                     # Both sources were re-derived from this transcript: a later
                     # template-only reprocess can keep them.
