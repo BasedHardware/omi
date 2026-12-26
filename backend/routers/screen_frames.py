@@ -260,10 +260,8 @@ def adjudicate_screen_frames(
             raise HTTPException(status_code=409, detail={"code": "attempt_id_reused_with_different_request"})
         stored = redis_db.get_screen_frame_adjudication_response(uid, request.purpose, attempt_id)
         if stored is not None:
-            response = ScreenFrameAdjudicationResponse.model_validate(stored)
-            if response.outcome == 'committed':
-                background_tasks.add_task(refresh_notes_after_evidence, uid, request.subject.id)
-            return response
+            background_tasks.add_task(refresh_notes_after_evidence, uid, request.subject.id)
+            return ScreenFrameAdjudicationResponse.model_validate(stored)
         # Reserved but not yet finished (concurrent duplicate, or a crash
         # mid-request) — nothing safe to replay yet.
         raise HTTPException(status_code=503, detail={"code": "adjudication_in_progress_retry"})
@@ -337,8 +335,7 @@ def adjudicate_screen_frames(
     if stamp is None:
         raise HTTPException(status_code=404, detail="Conversation not found")
     frame_set = enforcement.build_frame_set_response(uid, request.subject.id)
-    if committed:
-        background_tasks.add_task(refresh_notes_after_evidence, uid, request.subject.id)
+    background_tasks.add_task(refresh_notes_after_evidence, uid, request.subject.id)
     response = ScreenFrameAdjudicationResponse(
         attempt_id=request.attempt_id,
         outcome="committed" if committed else "no_approved_frames",

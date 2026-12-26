@@ -563,8 +563,10 @@ For a repeatable signed-in upload with a personal language model key, the
 The upload reserves its notes attempt on the stored transcript before dispatch.
 A timeout or uncertain provider outcome ends automatic notes for that upload.
 A matching repeat can acknowledge the saved transcript without another request.
-Different or additional words stay retryable. A screenshot pass that stores
-no frames still records adjudication and schedules no notes refresh.
+Different or additional words stay retryable. The gateway cancels the upstream
+call at the upload deadline or on disconnect. A screenshot pass cannot restart
+notes for the attempted personal-key revision. Managed notes and later
+transcript revisions keep the usual one-time evidence refresh.
 See the [timeout change](changes/2026-12-26-upload-notes-deadline.md).
 
 A delete during processing wins: the job finds the row gone, or the recording's

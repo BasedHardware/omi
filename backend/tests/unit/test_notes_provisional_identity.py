@@ -776,7 +776,8 @@ def test_note_without_identity_context_still_admits_one_late_evidence_pass():
 
 
 @pytest.mark.parametrize('marker', ['from_segments_transcript_only', 'from_segments_own_key_attempt'])
-def test_own_key_upload_does_not_start_notes_when_late_frames_arrive(marker):
+@pytest.mark.parametrize('revision', [None, 0, 2])
+def test_own_key_blocks_only_the_attempted_revision_when_late_frames_arrive(marker, revision):
     db = StrictFirestore({('users', UID): {}})
     ref = db.collection('users').document(UID).collection('conversations').document(CID)
     now = datetime.now(timezone.utc)
@@ -786,7 +787,9 @@ def test_own_key_upload_does_not_start_notes_when_late_frames_arrive(marker):
             'status': 'completed',
             'notes_screen_frame_count': 0,
             'notes_written_at': now,
-            'external_data': {marker: True},
+            'external_data': {marker: True, 'from_segments_own_key_revision': 0},
+            'sync_content_revision': revision,
         },
     )
-    assert not claim_late_evidence(db.transaction(), ref, marker_at=now + timedelta(seconds=30), fingerprint='window')
+    claimed = claim_late_evidence(db.transaction(), ref, marker_at=now + timedelta(seconds=30), fingerprint='window')
+    assert claimed is (revision == 2)

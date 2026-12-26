@@ -600,6 +600,7 @@ def test_lost_settlement_cannot_buy_another_attempt(store, client, byok, claims,
     [row] = store.rows.values()
     assert row['status'] == ConversationStatus.processing
     assert row['external_data']['from_segments_own_key_attempt'] is True
+    assert row['external_data']['from_segments_own_key_revision'] == (row.get('sync_content_revision') or 0)
     if remove_key:
         store.byok_keys = {}
     row['processing_admitted_at'] -= timedelta(hours=1)
@@ -908,3 +909,28 @@ def test_own_key_http_budget_includes_an_unresponsive_prepare(store, client, byo
     assert client.post(PATH, json=_body()).status_code == 503
     assert cancelled.is_set() and not store.rows
     developer.process_conversation.assert_not_called()
+
+
+@pytest.mark.parametrize('state', ['completed', 'processing', 'different', 'not_alias'])
+def test_own_key_recognizes_only_an_exact_cloud_id(store, client, byok, state):
+    body = _body()
+    body['client_conversation_id'] = body.pop('client_session_id')
+    cloud_id = 'other' if state == 'not_alias' else 'session-1'
+    store.rows[cloud_id] = {
+        'id': cloud_id,
+        'status': 'processing' if state == 'processing' else 'completed',
+        'transcript_segments': [{'text': 'newer words' if state == 'different' else 'hello world'}],
+    }
+
+    def process(_uid, _language, conversation, **_kwargs):
+        conversation.status = ConversationStatus.completed
+        return conversation
+
+    developer.process_conversation.side_effect = process
+    response = client.post(PATH, json=body)
+    assert response.status_code == (503 if state in ('different', 'processing') else 200)
+    if state == 'completed':
+        assert response.json()['id'] == cloud_id
+    assert developer.process_conversation.call_count == int(state == 'not_alias')
+    assert len(store.rows) == 1 + int(state == 'not_alias')
+    assert not store.jobs

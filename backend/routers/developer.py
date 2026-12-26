@@ -1918,14 +1918,17 @@ def _is_stale_from_segments_claim(conversation: dict, client_session_id: str, no
     return now - claimed_at > FROM_SEGMENTS_CLAIM_STALE_AFTER
 
 
-def _check_saved_upload(row: dict, request: CreateConversationFromTranscriptRequest) -> None:
+def _check_saved_upload(
+    row: dict, request: CreateConversationFromTranscriptRequest, *, cloud_row: bool = False
+) -> None:
     """A 200 allows released clients to replace their transcript with this row."""
 
     words = conversations_db.upload_transcript_words
     sent = words(request.transcript_segments)
+    session = (row.get('external_data') or {}).get('from_segments_client_session_id')
     if (
         not sent
-        or (row.get('external_data') or {}).get('from_segments_client_session_id') != request.client_session_id
+        or (row.get('id') if cloud_row else session) != request.client_session_id
         or any(row.get(field) for field in ('deleted', 'is_locked', 'sync_merged_into', 'recording'))
         or (row.get('discarded') and row.get('status') != ConversationStatus.completed)
         or words(row.get('transcript_segments') or [])[: len(sent)] != sent
@@ -2297,6 +2300,20 @@ def _ingest_conversation_from_segments(
             conversation_id,
             read_site=FirestoreReadSite.DEVELOPER_FROM_SEGMENTS_IDEMPOTENCY,
         )
+        if not existing_conversation and own_key_upload_active() and '/' not in request.client_session_id:
+            # A released client can know the cloud document ID already. Only that
+            # exact owner-scoped document establishes an alias, never the words.
+            cloud = read_product_conversation(
+                conversations_db.get_conversation,
+                uid,
+                request.client_session_id,
+                read_site=FirestoreReadSite.DEVELOPER_FROM_SEGMENTS_IDEMPOTENCY,
+            )
+            if cloud:
+                _check_saved_upload(cloud, request, cloud_row=True)
+                if cloud.get('status') != ConversationStatus.completed or cloud.get('home_hidden'):
+                    raise retryable_processing_response('from_segments_processing_in_flight')
+                return _conversation_response_from_data(cloud)
         if existing_conversation:
             metadata = existing_conversation.get('external_data') or {}
             if resumable and (
@@ -2521,16 +2538,20 @@ def _process_from_segments_inline(
     admitted_at = datetime.now(timezone.utc)
     if personal:
         original_words = conversations_db.upload_transcript_words(create_conversation_obj.transcript_segments)
-        metadata = {**(create_conversation_obj.external_data or {}), 'from_segments_own_key_attempt': True}
+        attempt = {
+            'from_segments_own_key_attempt': True,
+            'from_segments_own_key_revision': create_conversation_obj.sync_content_revision or 0,
+        }
+        metadata = {**(create_conversation_obj.external_data or {}), **attempt}
     if conversation_id:
         if personal and create_payload is not None:
             create_payload['processing_admitted_at'] = admitted_at
-            create_payload['external_data']['from_segments_own_key_attempt'] = True
+            create_payload['external_data'].update(attempt)
         if create_payload is None:
             claim_updates: dict[str, Any] = {'external_data.from_segments_claimed_at': admitted_at}
             if personal:
                 claim_updates['processing_admitted_at'] = admitted_at
-                claim_updates['external_data.from_segments_own_key_attempt'] = True
+                claim_updates.update({f'external_data.{name}': value for name, value in attempt.items()})
                 metadata['from_segments_claimed_at'] = admitted_at
             if stale_claim is None:
                 if personal:

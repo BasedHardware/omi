@@ -164,6 +164,9 @@ def call_within_request_deadline(fn: Callable[..., T], *args: object, **kwargs: 
         raise RequestDeadlineExceeded('request budget spent while the call was in flight') from error
 
 
+UPLOAD_DEADLINE_HEADER = 'X-Omi-Upload-Deadline-Ms'
+
+
 # Context copies in the notes event loop and executors share one dispatch permit.
 _own_key_upload: contextvars.ContextVar[threading.Semaphore | None] = contextvars.ContextVar(
     'own_key_upload', default=None

@@ -26,6 +26,11 @@ from utils.llm.gateway_observability import record_direct_exception_surface, rec
 from utils.llm.gateway_resilience import gateway_circuit, gateway_transport_timeout, observe_gateway_first_byte
 from utils.llm.usage_tracker import get_current_context
 from utils.selfheal_pilot_accounting import gateway_pilot_headers
+from utils.other.request_deadline import (
+    UPLOAD_DEADLINE_HEADER,
+    own_key_upload_active,
+    request_deadline_remaining_seconds,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -146,6 +151,11 @@ class GatewayContextChatOpenAI(ChatOpenAI):
                 if self._omi_gateway_feature == 'conversation_v3_summary' and background_outline_flex_enabled():
                     header = background_flex.SUMMARY_BUDGET_HEADER
                 headers[header] = str(budget)
+        if own_key_upload_active():
+            remaining = request_deadline_remaining_seconds()
+            if remaining is not None:
+                # The gateway cannot compare monotonic clocks across processes.
+                headers[UPLOAD_DEADLINE_HEADER] = str(int((time.time() + remaining) * 1000))
         if headers:
             payload['extra_headers'] = headers
 
