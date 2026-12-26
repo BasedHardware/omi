@@ -1256,7 +1256,11 @@ async def create_calendar_event_tool(
                         return result.strip()
                     except Exception as retry_error:
                         _log_failure("Error after token refresh", retry_error)
+                        if _earlier_attempt_lost(e):
+                            return _unconfirmed(CREATE_UNCONFIRMED)
                         return _create_failed_text(retry_error)
+                elif _earlier_attempt_lost(e):
+                    return _unconfirmed(CREATE_UNCONFIRMED)
                 else:
                     logger.error(f"❌ Token refresh failed")
                     return sign_in_failed(SIGN_IN_EXPIRED, must_reconnect=bool(integration.get('reauth_required')))

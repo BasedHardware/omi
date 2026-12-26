@@ -176,6 +176,19 @@ async def test_a_refused_repeat_does_not_prove_that_nothing_was_created(google, 
     assert len(saved) == 1
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize('new_token, then', [(None, []), ('fresh', [403]), ('fresh', [httpx.ConnectError('down')] * 3)])
+async def test_a_lost_create_stays_unknown_when_the_new_sign_in_does_not_help(google, monkeypatch, new_token, then):
+    monkeypatch.setattr(ct, 'refresh_google_token', AsyncMock(return_value=new_token))
+    saved = _google_answers(monkeypatch, LOST, 401, *then)
+
+    assert await _create() == ct.CREATE_UNCONFIRMED
+    assert len(saved) == 1
+
+    _google_answers(monkeypatch, LOST, 401, *then)
+    assert await _line('create', title='Design sync', **WHEN) == "Couldn't confirm the new event"
+
+
 def _mutation_answers(google, monkeypatch, method, *answers):
     """The real transport; the first change or delete is carried out, then the scripted answer is given."""
     script = list(answers)
