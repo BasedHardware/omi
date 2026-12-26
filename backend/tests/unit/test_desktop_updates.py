@@ -432,12 +432,12 @@ class TestDesktopUpdateAdminEndpoints:
             expected_current_release_id="v0.12.86+12086-macos",
             operation="repoint",
             serving_backends=None,
-            past_beta_generation=None,
+            past_beta=False,
         )
         delete_cache.assert_called_once_with("desktop_update_pointer:macos:stable")
 
     @pytest.mark.asyncio
-    async def test_past_beta_generation_reaches_the_stable_write_and_only_as_a_real_number(self):
+    async def test_past_beta_reaches_the_stable_write_and_only_as_a_real_yes(self):
         body = {"platform": "macos", "channel": "stable", "release_id": "v0.12.73+12073-macos"}
         with (
             patch.dict("os.environ", {"ADMIN_KEY": "real-secret"}),
@@ -450,14 +450,14 @@ class TestDesktopUpdateAdminEndpoints:
                         await client.post(
                             "/v2/desktop/channels/promote",
                             headers={"secret-key": "real-secret"},
-                            json={**body, "past_beta_generation": value},
+                            json={**body, "past_beta": value},
                         )
                     ).status_code
-                    for value in (426, 0, "426", True, 426.0)
+                    for value in (True, "true", 1, None)
                 ]
 
-        assert codes == [200, 422, 422, 422, 422]
-        assert promote.call_args.kwargs["past_beta_generation"] == 426
+        assert codes == [200, 422, 422, 422]
+        assert promote.call_args.kwargs["past_beta"] is True
         promote.assert_called_once()
 
     @pytest.mark.asyncio

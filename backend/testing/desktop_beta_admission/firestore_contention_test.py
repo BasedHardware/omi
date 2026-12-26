@@ -33,7 +33,7 @@ from database import desktop_beta_breakglass, desktop_update_channels  # noqa: E
 from database.desktop_update_channels import (  # noqa: E402
     BETA_ADMISSION_COLLECTION,
     BETA_ADMISSION_DOCUMENT,
-    BETA_BREAKGLASS_AUDITS_COLLECTION,
+    BETA_HISTORY_COLLECTION,
     CHANNELS_COLLECTION,
     MANIFESTS_COLLECTION,
     admit_qualified_beta_manifest,
@@ -296,27 +296,28 @@ def _run_pessimistic_serialization_case() -> None:
 
 
 def _run_past_beta_case() -> None:
-    """Stable takes an earlier Beta by the database's own times, and not once a rollback is committed.
+    """Each Beta move commits with its record, and Stable takes an earlier Beta only on those records.
 
-    The rollback lands after the promotion's first read and before it reads Beta, the last moment it can.
+    A rollback that lands inside the promotion before it reads the records is seen and refuses it. Once the
+    records are read, a rollback can't commit until the promotion is over.
     """
     client_a = firestore.Client(project=PROJECT_ID, credentials=AnonymousCredentials())
     client_b = firestore.Client(project=PROJECT_ID, credentials=AnonymousCredentials())
     tag_a, tag_b, control_ref, manifest_ref, beta_ref, stable_ref, _ = _prepare_case(client_a)
     newer_ref = client_a.collection(MANIFESTS_COLLECTION).document(tag_b)
-    old_audit_ref = client_a.collection(BETA_BREAKGLASS_AUDITS_COLLECTION).document("before-this-beta")
+    history = client_a.collection(BETA_HISTORY_COLLECTION)
+    audits = client_a.collection(desktop_beta_breakglass.BETA_BREAKGLASS_AUDITS_COLLECTION)
     original_get, original_age = DocumentReference.get, desktop_update_channels.PAST_BETA_MIN_AGE
     original_fence = desktop_beta_breakglass.fence_beta_pointer
-    rolled_back: list[dict[str, Any]] = []
+    rollbacks: list[str] = []
 
-    def admit(tag: str) -> int:
+    def admit(tag: str) -> None:
         control = capture_beta_admission(tag, firestore_client=client_a)["control_generation"]
-        receipt = admit_qualified_beta_manifest(_manifest(tag), control_generation=control, firestore_client=client_a)
-        return receipt["pointer"]["generation"]
+        admit_qualified_beta_manifest(_manifest(tag), control_generation=control, firestore_client=client_a)
 
     def promote() -> dict[str, Any]:
         return promote_channel(
-            "macos", "stable", tag_a, past_beta_generation=generation, expected_generation=77, firestore_client=client_a
+            "macos", "stable", tag_a, past_beta=True, expected_generation=77, firestore_client=client_a
         )
 
     def refuses(reason: str) -> None:
@@ -328,32 +329,44 @@ def _run_past_beta_case() -> None:
             raise AssertionError(f"past-beta: promoted despite: {reason}")
         assert stable_ref.get().to_dict() == stable, "past-beta: a refused promotion changed Stable"
 
-    def roll_back_before_beta_is_read(reference: Any, *args: Any, **kwargs: Any) -> Any:
-        if reference.path == beta_ref.path and reference._client is client_a and not rolled_back:
-            request = {
-                "current_release_id": tag_b,
-                "target_release_id": tag_a,
-                "expected_generation": generation + 1,
-                "actor": "release-operator",
-                "reason": "Beta crashes before startup",
-                "incident_url": "https://github.com/BasedHardware/omi/issues/12345",
-                "request_id": "https://github.com/BasedHardware/omi/actions/runs/12345/attempts/1",
-                "normal_path_unavailable": None,
-            }
-            rolled_back.append(request)
-            desktop_beta_breakglass.rollback_beta(request, firestore_client=client_b)
-        return original_get(reference, *args, **kwargs)
+    def roll_back_when_reading(moment: Any) -> Callable[..., Any]:
+        def get(reference: Any, *args: Any, **kwargs: Any) -> Any:
+            if reference.path == moment.path and reference._client is client_a and not rollbacks:
+                rollbacks.append("tried")
+                request = {
+                    "current_release_id": tag_b,
+                    "target_release_id": tag_a,
+                    "expected_generation": 14,
+                    "actor": "release-operator",
+                    "reason": "Beta crashes before startup",
+                    "incident_url": "https://github.com/BasedHardware/omi/issues/12345",
+                    "request_id": "https://github.com/BasedHardware/omi/actions/runs/12345/attempts/1",
+                    "normal_path_unavailable": None,
+                }
+                try:
+                    desktop_beta_breakglass.rollback_beta(request, firestore_client=client_b)
+                    rollbacks.append("committed")
+                except ValueError as exc:
+                    assert "Failed to commit transaction" in str(exc), exc
+                    rollbacks.append("held off")
+            return original_get(reference, *args, **kwargs)
+
+        return get
 
     try:
-        for audit in client_a.collection(BETA_BREAKGLASS_AUDITS_COLLECTION).stream():
-            audit.reference.delete()
+        for record in (*history.stream(), *audits.stream()):
+            record.reference.delete()
         stable = {"release_id": "v0.12.1+1-macos", "build_number": 1, "generation": 77}
         stable_ref.set(stable)
         beta_ref.set({"release_id": "v0.12.1+1-macos", "build_number": 1, "generation": 12})
-        old_audit_ref.set({"resulting_generation": 12})
-        generation = admit(tag_a)
+        admit(tag_a)
         reserve_beta_candidate(tag_b, firestore_client=client_a)
-        assert admit(tag_b) == generation + 1 == 14
+        admit(tag_b)
+        records = {record.id: record for record in history.stream()}
+        assert sorted(records) == ["00000013", "00000014"], "past-beta: each admission leaves one record"
+        for record in records.values():
+            difference = record.create_time - record.to_dict()["committed_at"]
+            assert abs(difference) < timedelta(seconds=5), f"past-beta: not the database's own time: {difference}"
         refuses("less than 24 hours")
 
         desktop_update_channels.PAST_BETA_MIN_AGE = timedelta(0)
@@ -361,16 +374,23 @@ def _run_past_beta_case() -> None:
         stable_ref.set(stable)
 
         desktop_beta_breakglass.fence_beta_pointer = lambda _generation: None
-        DocumentReference.get = roll_back_before_beta_is_read
-        refuses("did not only move forward")
-        assert rolled_back and beta_ref.get().to_dict()["release_id"] == tag_a
-        print("past-beta: young=refused forward_only=promoted rollback_before_beta_read=refused stable_unchanged=true")
+        DocumentReference.get = roll_back_when_reading(beta_ref)
+        assert promote()["generation"] == 78
+        assert rollbacks == ["tried", "held off"] and beta_ref.get().to_dict()["generation"] == 14
+        stable_ref.set(stable)
+
+        rollbacks.clear()
+        DocumentReference.get = roll_back_when_reading(manifest_ref)
+        refuses("rolled back or replaced")
+        assert rollbacks == ["tried", "committed"] and beta_ref.get().to_dict()["release_id"] == tag_a
+        assert history.document("00000015").get().to_dict()["operation"] == "rollback"
+        print("past-beta: young=refused forward_only=promoted rollback_inside=refused rollback_after_reads=held_off")
     finally:
         DocumentReference.get = original_get
         desktop_update_channels.PAST_BETA_MIN_AGE = original_age
         desktop_beta_breakglass.fence_beta_pointer = original_fence
-        for audit in client_a.collection(BETA_BREAKGLASS_AUDITS_COLLECTION).stream():
-            audit.reference.delete()
+        for record in (*history.stream(), *audits.stream()):
+            record.reference.delete()
         for ref in (control_ref, manifest_ref, newer_ref, beta_ref, stable_ref):
             _delete_if_present(ref)
 

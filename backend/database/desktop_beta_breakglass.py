@@ -4,7 +4,6 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 import hashlib
-import json
 import re
 from typing import Any, cast
 
@@ -15,15 +14,17 @@ from database.desktop_update_cache import fence_beta_pointer
 from database.desktop_update_channels import (
     BETA_ADMISSION_COLLECTION,
     BETA_ADMISSION_DOCUMENT,
-    BETA_BREAKGLASS_AUDITS_COLLECTION,
     CHANNELS_COLLECTION,
     MANIFESTS_COLLECTION,
     build_channel_pointer,
+    manifest_digest,
     normalize_release_manifest,
     parse_pointer_generation,
+    record_beta_move,
     validate_beta_admission_control,
 )
 
+BETA_BREAKGLASS_AUDITS_COLLECTION = "desktop_beta_breakglass_audits"
 _INCIDENT_URL = re.compile(r"^https://github\.com/BasedHardware/omi/(?:issues|discussions)/[1-9][0-9]*(?:[/?#].*)?$")
 _REQUEST_ID = re.compile(r"^https://github\.com/BasedHardware/omi/actions/runs/[1-9][0-9]*/attempts/[1-9][0-9]*$")
 
@@ -70,14 +71,10 @@ def _manifest(snapshot: Any, message: str) -> dict[str, Any]:
     return normalize_release_manifest(cast(dict[str, Any], raw) if isinstance(raw, dict) else {})
 
 
-def _digest(manifest: dict[str, Any]) -> str:
-    canonical = json.dumps(manifest, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode()
-    return "sha256:" + hashlib.sha256(canonical).hexdigest()
-
-
 @transactional
 def _commit(
     transaction: Any,
+    client: Any,
     control_ref: Any,
     pointer_ref: Any,
     audit_ref: Any,
@@ -106,7 +103,7 @@ def _commit(
             and current.get("release_id") == request["target_release_id"]
         ):
             target = _manifest(target_snapshot, "rollback target manifest does not exist")
-            if _digest(target) == audit.get("target_manifest_sha256"):
+            if manifest_digest(target) == audit.get("target_manifest_sha256"):
                 return {"pointer": current, "manifest": target, "audit": audit, "admission": control}
         raise ValueError("request was already used")
     if current.get("release_id") != request["current_release_id"]:
@@ -151,7 +148,7 @@ def _commit(
         "platform": "macos",
         "channel": "beta",
         **request,
-        "target_manifest_sha256": _digest(target),
+        "target_manifest_sha256": manifest_digest(target),
         "resulting_generation": pointer["generation"],
         "created_at": now.isoformat().replace("+00:00", "Z"),
     }
@@ -168,6 +165,7 @@ def _commit(
         transaction.create(target_ref, target)
     transaction.set(control_ref, paused)
     transaction.set(pointer_ref, pointer)
+    record_beta_move(transaction, client, pointer, target, operation)
     return {"pointer": pointer, "manifest": target, "audit": audit, "admission": paused}
 
 
@@ -187,6 +185,7 @@ def _execute(
     audit_id = hashlib.sha256(validated["request_id"].encode()).hexdigest()
     return _commit(
         client.transaction(),
+        client,
         client.collection(BETA_ADMISSION_COLLECTION).document(BETA_ADMISSION_DOCUMENT),
         client.collection(CHANNELS_COLLECTION).document("macos-beta"),
         client.collection(BETA_BREAKGLASS_AUDITS_COLLECTION).document(audit_id),

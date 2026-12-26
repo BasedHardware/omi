@@ -86,6 +86,7 @@ firestore_collections:
   deletion_requests: {"retention_class": "user_data", "owner": "doc_id", "notes": "Mark set by Support: the owner asked for deletion and waits for it"}
   desktop_beta_admission: {"retention_class": "user_data", "owner": "unreviewed", "notes": "Declared from code; retention and erasure not yet reviewed"}
   desktop_beta_breakglass_audits: {"retention_class": "user_data", "owner": "unreviewed", "notes": "Declared from code; retention and erasure not yet reviewed"}
+  desktop_beta_history: {"retention_class": "user_data", "owner": "none", "notes": "One release record per move of the macOS Beta pointer; no account data"}
   desktop_preview_manifests: {"retention_class": "user_data", "owner": "unreviewed", "notes": "Declared from code; retention and erasure not yet reviewed"}
   desktop_preview_pointers: {"retention_class": "user_data", "owner": "unreviewed", "notes": "Declared from code; retention and erasure not yet reviewed"}
   desktop_prompts: {"retention_class": "user_data", "owner": "none"}

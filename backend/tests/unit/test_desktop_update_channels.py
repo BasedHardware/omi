@@ -13,6 +13,7 @@ from google.api_core.exceptions import AlreadyExists
 from database.desktop_update_channels import (
     BETA_ADMISSION_COLLECTION,
     BETA_ADMISSION_DOCUMENT,
+    BETA_HISTORY_COLLECTION,
     _admit_qualified_beta_transaction,
     _build_pointer,
     admit_qualified_beta_manifest,
@@ -129,7 +130,11 @@ class TestReleaseManifestPersistence:
 
         first = admit_qualified_beta_manifest(manifest, control_generation=1, firestore_client=client)
         created = client.transactions[-1].creates
-        assert created == [(('desktop_release_manifests', manifest['release_id']), manifest)]
+        assert [key for key, _ in created] == [
+            ('desktop_release_manifests', manifest['release_id']),
+            (BETA_HISTORY_COLLECTION, '00000001'),
+        ]
+        assert created[0][1] == manifest
         assert json.dumps(created[0][1], sort_keys=True, separators=(',', ':')).encode() == canonical_bytes
         assert client.rows[('desktop_release_manifests', manifest['release_id'])] == manifest
         assert (
@@ -354,15 +359,21 @@ class TestChannelPromotionRules:
         control_ref.get.return_value.to_dict.return_value = control
         manifest_ref.get.return_value = missing_manifest
         beta_ref.get.return_value = current_beta
-        transaction = MagicMock()
+        transaction, client = MagicMock(), MagicMock()
 
         receipt = _admit_qualified_beta_transaction.to_wrap(
-            transaction, control_ref, beta_ref, manifest_ref, manifest, 6
+            transaction, client, control_ref, beta_ref, manifest_ref, manifest, 6
         )
 
         assert receipt["pointer"]["channel"] == "beta"
         assert receipt["pointer"]["generation"] == 4
-        transaction.create.assert_called_once()
+        # The manifest and the record of this move; the pointer itself is the only document that is overwritten.
+        assert [call.args[0] for call in transaction.create.call_args_list] == [
+            manifest_ref,
+            client.collection.return_value.document.return_value,
+        ]
+        client.collection.assert_called_once_with(BETA_HISTORY_COLLECTION)
+        client.collection.return_value.document.assert_called_once_with("00000004")
         transaction.set.assert_called_once_with(beta_ref, receipt["pointer"])
         assert stable_ref.method_calls == []
 
@@ -389,7 +400,7 @@ class TestChannelPromotionRules:
         transaction = MagicMock()
 
         receipt = _admit_qualified_beta_transaction.to_wrap(
-            transaction, control_ref, beta_ref, manifest_ref, manifest, 6
+            transaction, MagicMock(), control_ref, beta_ref, manifest_ref, manifest, 6
         )
 
         assert receipt["idempotent"] is True
@@ -414,7 +425,9 @@ class TestChannelPromotionRules:
         transaction = MagicMock()
 
         with pytest.raises(ValueError, match="roll-forward only"):
-            _admit_qualified_beta_transaction.to_wrap(transaction, control_ref, beta_ref, manifest_ref, manifest, 6)
+            _admit_qualified_beta_transaction.to_wrap(
+                transaction, MagicMock(), control_ref, beta_ref, manifest_ref, manifest, 6
+            )
 
         # The race is rejected before either mutable write is staged, and this
         # helper has no cache authority.

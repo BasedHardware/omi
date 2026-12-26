@@ -136,12 +136,6 @@ jobs:
           BASE="https://firestore.googleapis.com/v1/projects/${PROJECT_ID}/databases/${FIRESTORE_DATABASE_ID}/documents/desktop_update_channels"
           curl -fsS -H "Authorization: Bearer $ACCESS_TOKEN" "$BASE/macos-beta" > /tmp/macos-beta-pointer.json
           curl -sS -H "Authorization: Bearer $ACCESS_TOKEN" "$BASE/macos-stable" > /tmp/macos-stable-pointer.json
-          if [[ "$PAST_BETA" == true ]]; then
-            # The server checks this generation again inside the write that changes Stable.
-            PAST_BETA_GENERATION=$(ACCESS_TOKEN="$ACCESS_TOKEN" python3 .github/scripts/desktop_past_beta_proof.py \
-              --project "$PROJECT_ID" --database "$FIRESTORE_DATABASE_ID" --release-tag "$RELEASE_TAG")
-            echo "PAST_BETA_GENERATION=$PAST_BETA_GENERATION" >> "$GITHUB_ENV"
-          fi
           python3 - <<'PY' >> "$GITHUB_ENV"
           import json
           import os
@@ -210,7 +204,8 @@ jobs:
           if os.environ["EXPECTED_RELEASE_ID"]:
               payload["expected_current_release_id"] = os.environ["EXPECTED_RELEASE_ID"]
           if os.environ["PAST_BETA"] == "true":
-              payload["past_beta_generation"] = int(os.environ["PAST_BETA_GENERATION"])
+              # The server proves it inside the write that changes Stable.
+              payload["past_beta"] = True
           payload["serving_backends"] = {
               "desktop_backend": {
                   "release_sha": sha(desktop),

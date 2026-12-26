@@ -27,6 +27,7 @@ from tests.support.firestore_query_drivers import (
     FROZEN_TODAY,
     SHAPE_UID,
     ref_query,
+    CLIENT,
     CallerProfile,
     CoveredByEntry,
     DriverEntry,
@@ -37,6 +38,7 @@ from tests.support.firestore_query_drivers import (
     ref_document,
     ref_transaction,
 )
+from tests.support.firestore_shape_recorder import RecordingDocumentSnapshot
 from tests.support.firestore_conversation_profiles import (
     COUNT_PROFILES,
     PHOTO_PROFILES,
@@ -193,6 +195,8 @@ RECEIPT_PAYLOAD_BODY_DIGESTS = {
 }
 
 BODY_DIGEST = {
+    'database.desktop_update_channels._promote_channel_transaction': 'fe884b07e8d7975e02ea3ebaa4fbfe8c1d13be263415e60a7c438296626b90b9',
+    'database.desktop_update_channels.promote_channel': 'c1d070a5ef5596e492ffc8b49e0d0168931a340b32a56b1913f0bfcd47bb7174',
     'database.action_item_refresh._membership': 'dec819c81c4d33403d2e63a699665a52d2f56d6df793b8b7ad05984279820fc0',
     'database.sync_capture_clock._anchor_probe': '7c792e031505a86736b52aabb9e918326e269fd11d48d0a77e4981f5f3415108',
     'database.conversation_batch_purge_jobs.owner_batch': 'bda70df9bc1a88e5f02ef92e8c43da2cf56bb2f6431b894e9a433595c6a063c9',
@@ -4008,6 +4012,65 @@ _add(
     )
 )
 _add(DriverEntry('database.user_usage.get_all_time_usage_stats', base={'uid': UID}))
+
+
+_PAST_BETA_TAG = 'v0.12.602+12602-macos'
+_PAST_BETA_MANIFEST = {'build_number': 12602}
+
+
+def _past_beta_rows(client, combo, trial):
+    module = importlib.import_module('database.desktop_update_channels')
+    move = {
+        'schema_version': 1,
+        'platform': 'macos',
+        'channel': 'beta',
+        'operation': 'admission',
+        'release_id': _PAST_BETA_TAG,
+        'build_number': _PAST_BETA_MANIFEST['build_number'],
+        'generation': 426,
+        'manifest_sha256': module.manifest_digest(_PAST_BETA_MANIFEST),
+        'committed_at': FROZEN_NOW,
+    }
+    client.documents['desktop_update_channels/macos-beta'] = {'release_id': _PAST_BETA_TAG, 'generation': 426}
+    for _ in range(2):
+        client.queue_results([client.snapshot('desktop_beta_history/00000426', dict(move))])
+
+
+def _past_beta_read_time(client):
+    # The recorder's snapshots carry no database time; the check compares it with the recorded one.
+    return unittest.mock.patch.object(RecordingDocumentSnapshot, 'read_time', FROZEN_LATER, create=True)
+
+
+_add(
+    DriverEntry(
+        'database.desktop_update_channels._require_untroubled_past_beta',
+        base={
+            'transaction': ref_transaction(),
+            'client': CLIENT,
+            'release_id': _PAST_BETA_TAG,
+            'manifest': _PAST_BETA_MANIFEST,
+        },
+        setup=_past_beta_rows,
+        patchers=(_past_beta_read_time,),
+    )
+)
+_add(
+    CoveredByEntry(
+        'database.desktop_update_channels._beta_moves',
+        covered_by=('database.desktop_update_channels._require_untroubled_past_beta',),
+        reason='reads and validates the rows of the two history queries its caller builds',
+    )
+)
+for _past_beta_caller in ('_promote_channel_transaction', 'promote_channel'):
+    _add(
+        CoveredByEntry(
+            f'database.desktop_update_channels.{_past_beta_caller}',
+            covered_by=('database.desktop_update_channels._require_untroubled_past_beta',),
+            reason='point reads and one pointer write; its only queries belong to the earlier-Beta check it calls',
+            expect_observed=False,
+            body_digest=BODY_DIGEST[f'database.desktop_update_channels.{_past_beta_caller}'],
+        )
+    )
 _add(
     DriverEntry(
         'database.user_usage.get_current_user_usage',
