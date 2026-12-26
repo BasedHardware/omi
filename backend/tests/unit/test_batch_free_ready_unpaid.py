@@ -1,6 +1,6 @@
 """Every way a piece gets on the month's counter, against ``free_ready``: none of them may take the month past the plan.
 
-``g`` is 60 minutes of another upload. ``next`` is a recording of 150 minutes that asks. With 140 minutes used the two
+``g`` is 60 minutes of another upload. ``next`` is a recording of 110 minutes that asks. With 180 minutes used the two
 would make 350 of 300, so ``next`` must wait until the charge of ``g`` is known.
 """
 
@@ -25,6 +25,7 @@ from tests.unit.test_batch_free_ready import (
 )  # noqa: F401
 from tests.unit.test_batch_pipeline_merge_deleted_head import DeletionStore
 from tests.unit.test_batch_pipeline_scheduler import MemoryStore, MemoryTransaction
+from utils.batch_pipeline import backlog_release_checks as checks
 from utils.batch_pipeline import free_ready, go_usage
 from utils.batch_pipeline import free_ready_unpaid as unpaid
 from utils.batch_pipeline.contracts import Priority, WorkItem
@@ -39,8 +40,8 @@ COMES = {'u9': {'2026-12': 60 * MINUTE}}
 
 @pytest.fixture
 def asks(world):
-    world.piece('next', DEC, 150, upload='u2', conversation_id='c2', privacy_generation=0)
-    world.used['2026-12'] = 140
+    world.piece('next', DEC, 110, upload='u2', conversation_id='c2', privacy_generation=0)
+    world.used['2026-12'] = 180
     return world
 
 
@@ -57,7 +58,7 @@ def owed(world):
 
 
 def publish(world, *, depth=0, release=None):
-    merge = OrderedMerge(world.store, head_wait_seconds=60, catch_up_depth=depth)
+    merge = OrderedMerge(world.store, head_wait_seconds=60, catch_up_depth=depth, release_facts=world.facts)
     return merge.commit_next(OWNER, world.now, release=release)
 
 
@@ -179,9 +180,9 @@ def settle(world):
     """``next`` waits for the charge of ``g``, stays when it had speech, and goes when it had none."""
     ten_minutes_later()
     assert world.drain() == [] and world.refusal() == 'free_uncharged'
-    world.charge('u9', 200)
+    world.charge('u9', 240)
     assert world.drain() == [] and world.refusal() == 'free_minutes'
-    world.charge('u9', 140)
+    world.charge('u9', 180)
     assert world.drain() == ['next']
 
 
@@ -210,6 +211,14 @@ def admit(world, name='g', capture=FRONT, minutes=60):
     assert Scheduler(world.store).enqueue(work, world.now)
     binding = {'content_id': 'u9', 'job_id': 'job-u9', 'segment_ids': [name]}
     world.store.rows['jobs', name].update(projection_binding=binding, stt_route={'stt_route': GPU})
+
+
+def known(world):
+    """What the commit transaction would use now. The first call of a test reads it, a moment ago then."""
+    unpaid.read(world.store, OWNER, world.now)
+    rows = world.store.rows
+    answer = unpaid.answer(OWNER, rows.get(('owners', KEY), {}), rows.get(('allowance_holds', KEY), {}))
+    return answer and answer.uploads
 
 
 def finish(world, name='g'):
@@ -268,16 +277,13 @@ def test_a_piece_that_comes_back_counts_from_that_moment(asks, leave, back):
     """The answer read before is not used: ``next`` would have fitted by it."""
     leave(asks)
     asks.open()
-    assert owed(asks) == {}
-    assert publish(asks) is None and asks.refusal() == free_ready.UNREAD, 'this attempt asked and read'
+    assert known(asks) == {}
     change(asks, lambda tx, job: back(tx, job, asks.now))
-    rows = asks.store.rows
-    assert unpaid.answer(OWNER, rows.get(('owners', KEY), {}), rows.get(('allowance_holds', KEY), {})) is None
-    in_the_queue = rows['jobs', 'g']
+    assert known(asks) is None
+    in_the_queue = asks.store.rows['jobs', 'g']
     assert in_the_queue['state'] == 'ready' and in_the_queue['merge_pending'] is True
     finish(asks)
     assert publish(asks)['segment_id'] == 'g'
-    assert publish(asks) is None and asks.refusal() == free_ready.UNREAD
     settle(asks)
 
 
@@ -285,12 +291,12 @@ def test_a_piece_that_comes_back_counts_from_that_moment(asks, leave, back):
 def test_an_upload_received_after_the_read_is_not_missed(asks, capture):
     """Also one upload made of several files: its pieces are admitted, and charged, under one name."""
     asks.open()
-    assert publish(asks) is None and asks.refusal() == free_ready.UNREAD
+    assert known(asks) == {}
     admit(asks, capture=capture)
+    assert known(asks) is None, 'the queue has moved since'
     asks.store.rows['jobs', 'g']['fresh_capture'] = True
     finish(asks)
     assert publish(asks)['segment_id'] == 'g'
-    assert publish(asks) is None and asks.refusal() == free_ready.UNREAD, 'the queue has moved since'
     settle(asks)
 
 
@@ -298,16 +304,18 @@ def test_what_changes_no_row_of_the_owner_is_seen_after_two_minutes(asks, monkey
     """A redrive through Go, or a language hold that is lifted. Its commit changes the row, so only the wait counts."""
     clock = SimpleNamespace(now=0.0)
     monkeypatch.setattr(unpaid, '_answers', TTLCache(100, unpaid.KEEP_SECONDS, timer=lambda: clock.now))
-    piece(asks).update(LANGUAGE_PARKED)
+    piece(asks, enqueued_at=asks.now + 1).update(LANGUAGE_PARKED)  # Not one of those behind the release.
     asks.open()
-    asks.used['2026-12'] = 151
-    assert publish(asks) is None and publish(asks) is None and asks.refusal() == 'free_minutes'
+    asks.used['2026-12'] = 191
+    assert publish(asks) is None and asks.refusal() == 'free_minutes'
     asks.store.rows['jobs', 'g'].update(state='quarantined', recovery_state='held')
-    asks.used['2026-12'] = 140
-    free_ready._refused.clear()
+    asks.used['2026-12'] = 180
     clock.now = unpaid.KEEP_SECONDS + 1
     assert unpaid.KEEP_SECONDS <= 120
-    assert publish(asks) is None and asks.refusal() == free_ready.UNREAD
+    asks.look_again()
+    assert publish(asks) is None and asks.refusal() == free_ready.UNREAD, 'read less than a minute ago'
+    unpaid._asked.clear()
+    assert publish(asks) is None and asks.refusal() == 'free_uncharged'
     assert owed(asks) == COMES
 
 
@@ -341,7 +349,7 @@ def test_two_pieces_published_at_the_same_moment(asks):
     """Another worker publishes ``g`` after ``next`` was found to fit and before that is written."""
     optimistic(asks)
     asks.open()
-    assert publish(asks) is None and asks.refusal() == free_ready.UNREAD
+    assert known(asks) == {}
     piece(asks, capture=BEHIND, fresh_capture=True)
     asks.store.rows['jobs', 'g']['merge_pending'] = False  # Admitted a moment later, by the other worker.
     seen = []
@@ -350,25 +358,24 @@ def test_two_pieces_published_at_the_same_moment(asks):
         asks.store.rows['jobs', 'g']['merge_pending'] = True
         seen.append(publish(asks)['segment_id'])
 
-    judge = free_ready._judge
+    no_room = free_ready._no_room
 
     def judged(*args):
-        answer = judge(*args)
-        seen.append('fits' if answer[1] else answer[0])
-        if seen == ['fits']:
-            asks.store.between = the_other_worker
+        answer = no_room(*args)
+        seen.append(answer or 'fits')
+        asks.store.between = the_other_worker
         return answer
 
     with pytest.MonkeyPatch.context() as patch:
-        patch.setattr(free_ready, '_judge', judged)
-        assert publish(asks) is None
-    assert seen[0] == 'fits' and 'g' in seen and seen[-1] == free_ready.UNREAD
+        patch.setattr(free_ready, '_no_room', judged)
+        assert publish(asks) is None and asks.refusal() == free_ready.UNREAD
+    assert seen == ['fits', 'g']
     settle(asks)
 
 
 def test_two_workers_and_two_recordings_that_fit_only_alone(asks):
     optimistic(asks)
-    asks.piece('second', DEC + 12 * 3600, 150, upload='u3', conversation_id='c3', privacy_generation=0)
+    asks.piece('second', DEC + 12 * 3600, 110, upload='u3', conversation_id='c3', privacy_generation=0)
     asks.open()
     start, published = Barrier(4), []
 
@@ -376,8 +383,6 @@ def test_two_workers_and_two_recordings_that_fit_only_alone(asks):
         start.wait()
         for _ in range(6):
             unpaid._asked.clear()
-            free_ready._refused.clear()
-            free_ready._retry.clear()
             published.append(publish(asks))
 
     workers = [Thread(target=work) for _ in range(4)]
@@ -413,6 +418,18 @@ def test_only_the_pieces_that_come_without_asking_count(world):
     assert owed(world) == {'u9': {'2026-12': 80 * MINUTE}}
 
 
+def test_our_own_pieces_behind_the_release_ask_too(world):
+    """They leave only through its checks. A later part of the same recording can still take an earlier one along."""
+    row = piece(world)
+    assert owed(world) == COMES
+    world.put('owners', KEY, {checks.FIELD: {'started_at': row['enqueued_at'] + 1}})
+    assert owed(world) == {}
+    row = world.store.rows['jobs', 'g']
+    row['projection_binding']['native_record'] = True
+    world.put('intakes', 'job-u9', {'server_batch_only': True})
+    assert owed(world) == COMES
+
+
 def test_a_piece_sent_again_counts_whole_whatever_it_had_before(world):
     piece(world, fresh_capture=True)
     world.store.rows['results', 'g'] = {'projection': {'state': 'ready', 'speech_seconds': 0}}
@@ -439,8 +456,7 @@ def test_a_later_recording_takes_over_what_is_still_to_come_of_the_last(world):
     world.piece('next', DEC + 5 * 3600, 10, upload='u2')
     ten_minutes_later()
     assert world.drain() == ['next']
-    grant = world.store.rows['owners', KEY][unpaid.FIELD]
-    assert grant['pieces'] == ['b'] and set(grant['uploads']) == {'u1', 'u2'}
+    assert world.grant() == ['b']
 
 
 @pytest.mark.parametrize(
@@ -481,9 +497,11 @@ def test_an_owner_with_more_than_can_be_counted_is_held(asks, monkeypatch, limit
             asks.store.rows['jobs', f'g{index}']['capture_at'] += BEHIND - FRONT
     monkeypatch.setattr(unpaid, limit, 4)
     monkeypatch.setattr(unpaid, 'PAGE_ROWS', 2)
-    assert owed(asks) is None
+    assert known(asks) is None and unpaid._answers[OWNER].uploads is None
     rows = asks.store.rows
-    assert free_ready._judge(MemoryTransaction(rows), Mock(), {}, rows['jobs', 'next'], asks.now, asks.store)[1] is None
+    tx, owner = MemoryTransaction(rows), rows.get(('owners', KEY), {})
+    asked = free_ready.judge(tx, owner, rows['jobs', 'next'], None, asks.user, asks.now, lambda row: None, asks.store)
+    assert asked == ('free_uncounted', None)
 
 
 @pytest.fixture
@@ -514,7 +532,7 @@ def test_nothing_is_given_out_while_go_does_not_say(asks, go, error):
 
 def test_nothing_is_given_out_while_go_has_audio_that_was_over_the_cap(asks, go):
     asks.over_cap_in_go = True
-    assert asks.drain() == [] and asks.refusal() == 'free_unfinished'
+    assert asks.drain() == [] and asks.refusal() == 'free_uncounted'
     asks.over_cap_in_go = False
     ten_minutes_later()
     assert asks.drain() == ['next']

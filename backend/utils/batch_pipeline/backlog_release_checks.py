@@ -50,7 +50,11 @@ MIN_WAIT_SECONDS = 72 * 3600
 
 # Reasons that can end by themselves. Such a piece is judged again in a later pass, once the queue has been walked
 # to its end: a recent one when its three days are over, the others a day later.
-TEMPORARY = frozenset({'recent', 'not_ready', 'order', 'engine', 'allowance', 'privacy'})
+# The last three are a free owner's (``free_ready``).
+TEMPORARY = frozenset(
+    {'recent', 'not_ready', 'order', 'engine', 'allowance', 'privacy'}
+    | {'free_unfinished', 'free_minutes', 'free_uncharged'}
+)
 LOOK_AGAIN_SECONDS = 24 * 3600
 # Released pieces that may not be in a conversation yet. ``projection_refusal`` stops before there are more.
 SPANS_KEPT = 32
@@ -411,11 +415,13 @@ def next_piece(
     *,
     placement: Callable[[dict], str | None],
     beyond_reach: Callable[[dict, float], bool],
+    judge: Callable[..., tuple[str | None, tuple[float, str] | None]] | None = None,
 ) -> tuple[dict | None, str | None]:
     """The next piece to release, or why there is none. Keeps the progress on ``owner``; the caller stores it.
 
     ``passed_over`` means there is more to look at, and the next call goes on from there. ``placement`` says why
-    the piece cannot take the next place in the owner's log.
+    the piece cannot take the next place in the owner's log. ``judge`` has the last word on each piece of a free
+    owner (``free_ready.judge``).
     """
     progress: dict[str, Any] = {
         'started_at': now,
@@ -447,18 +453,37 @@ def next_piece(
         progress['account_created'] = _epoch(user.get('created_at')) or facts.account_created(owner_id)
     markers: list[dict] = []
     markers_read = False
+
+    def together(row: dict) -> str | None:
+        # A piece behind the first of its recording: that one goes before it.
+        def place(row: dict) -> str | None:
+            reason = placement(row)
+            return None if reason == 'order' else reason
+
+        return _early_refusal(tx, row, now, progress['spans'], place, beyond_reach)
+
+    end: tuple[float, str] | None = None
     for job in page:
+        if end is not None and (job['capture_at'], job['segment_id']) <= end:
+            continue  # Passed over with its recording.
+        end = job['capture_at'], job['segment_id']
         reason = _early_refusal(tx, job, now, progress['spans'], placement, beyond_reach)
         if reason is None:
             if not markers_read:
                 markers, markers_read = facts.deletions(owner_id, MAX_DELETIONS_READ), True
             reason = piece_refusal(facts, owner_id, user, progress['account_created'], job, listed, markers)
+        if judge is not None:
+            reason, end = judge(tx, owner, job, reason, user, now, together)
+            if end is None and progress['after'] == after:
+                return None, reason
+            if end is None:
+                break  # What was passed over before it is kept; the next call begins with it.
         if reason in TEMPORARY:
             waited = job.get('enqueued_at') if reason == 'recent' else None
             due = waited + MIN_WAIT_SECONDS if waited is not None else now + LOOK_AGAIN_SECONDS
             first = progress['again'] or {'after': progress['after'], 'at': due}
             progress['again'] = {**first, 'at': min(first['at'], due)}
-        progress['after'] = {'at': job['capture_at'], 'id': job['segment_id']}
+        progress['after'] = {'at': end[0], 'id': end[1]}
         if reason is None:
             binding, start = _binding(job), job['capture_at']
             span = {

@@ -6,8 +6,9 @@ import random
 import time
 import zlib
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timezone
+from functools import partial
 from threading import Lock
 from typing import TypeGuard, cast
 
@@ -23,7 +24,7 @@ from database._client import get_data_plane_firestore_client
 from database.backlog_release_reads import READ_TIMEOUT_SECONDS
 from models.users import Subscription
 from utils.marketplace_reviewers import is_marketplace_reviewer
-from utils.batch_pipeline import backlog_release_checks as checks
+from utils.batch_pipeline import backlog_release_checks as checks, free_ready
 from utils.observability.fallback import record_fallback
 
 logger = logging.getLogger(__name__)
@@ -40,6 +41,7 @@ CLOSED_VERSION, OPEN_VERSION = 2, 3
 HEARTBEAT_AGE = Gauge('omi_batch_pipeline_backlog_heartbeat_age_seconds', 'Age at last gate observation')
 TOKENS_GRANTED = Counter('omi_batch_pipeline_backlog_tokens_granted_total', 'Observed durable token grants')
 ALLOWLIST_HITS = Counter('omi_batch_pipeline_backlog_allowlist_hits_total', 'Observed commits for allowlisted owners')
+FREE_COMMITTED = Counter('omi_batch_pipeline_free_ready_committed_total', 'Observed commits for free owners')
 TOKENS_USED = Gauge('omi_batch_pipeline_backlog_window_tokens_used', 'Durable usage at last heartbeat')
 WINDOW = Gauge('omi_batch_pipeline_backlog_token_window', 'Epoch hour of observed durable usage')
 # Refills debit the same gate that old binaries charge per release. Between
@@ -108,6 +110,7 @@ class Gate:
     schema_version: int = 1
     mode: str = 'all'
     owner_keys: tuple[str, ...] = ()
+    free: bool = False  # Read for a free owner: ``free_ready`` judges the pieces too.
 
     @classmethod
     def parse(cls, row: dict) -> 'Gate | None':
@@ -242,9 +245,9 @@ def read(
         reason = gate.refusal(owner_key, now())
         if reason:
             return None, reason
-    if not paid_owner(owner_id):
-        return None, 'unpaid'
-    return gate, None
+    if paid_owner(owner_id):
+        return gate, None
+    return (replace(gate, free=True), None) if free_ready.in_cohort(owner_id) else (None, 'unpaid')
 
 
 def hint(store, owner_key: str, now: float) -> str | None:
@@ -308,12 +311,13 @@ def held_poll_ms(state: str, job_id: str) -> int:
 
 
 def pick(
-    tx, gate: Gate, owner: dict, key: str, owner_id: str, now: Callable[[], float], facts, *, placement
+    tx, gate: Gate, owner: dict, key: str, owner_id: str, now: Callable[[], float], facts, *, placement, store
 ) -> tuple[dict | None, str | None]:
     """The piece this commit releases. An unreadable check refuses, and passes nothing over."""
     try:
+        judge = partial(free_ready.judge, store=store) if gate.free else None
         job, reason = checks.next_piece(
-            tx, owner, key, owner_id, now(), facts, placement=placement, beyond_reach=gate.beyond_reach
+            tx, owner, key, owner_id, now(), facts, placement=placement, beyond_reach=gate.beyond_reach, judge=judge
         )
     except Aborted:
         raise

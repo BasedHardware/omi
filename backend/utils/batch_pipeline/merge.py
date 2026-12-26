@@ -31,7 +31,7 @@ from database.batch_pipeline_projection_outbox import arm as arm_projection
 from database.batch_pipeline_store import Store
 from database.batch_pipeline_queue_flow import result_queue
 from utils.observability.queue_flow import record_queue_rows
-from utils.batch_pipeline import backlog_release, backlog_release_checks, merge_wait
+from utils.batch_pipeline import backlog_release, backlog_release_checks, free_ready, merge_wait
 from utils.batch_pipeline.deleted_merge_head import foreground_after, next_live_result
 from utils.batch_pipeline.result_protocol import merge_markers
 from utils.batch_pipeline.held_terminal import held_without_recovery
@@ -1270,7 +1270,7 @@ class OrderedMerge:
             if backlog['refusal']:
                 return None
             candidate, backlog['refusal'] = backlog_release.pick(
-                tx, open_gate, owner, key, owner_id, clock, self.release_facts, placement=placement
+                tx, open_gate, owner, key, owner_id, clock, self.release_facts, placement=placement, store=self.store
             )
             if candidate is None:
                 if backlog['refusal'] == 'passed_over':
@@ -1286,6 +1286,8 @@ class OrderedMerge:
                     entry = self.store.run(commit_held)
                 except BatchPrivacyBlocked:
                     entry, backlog['refusal'] = None, 'privacy'
+                if backlog.get('refusal') == free_ready.UNREAD and free_ready.unpaid.read(self.store, owner_id, now):
+                    continue  # Too long a read for the transaction. The next one finds its answer.
                 if entry is not None or backlog.get('refusal') != 'passed_over':
                     break
             if backlog.get('refusal'):
@@ -1294,6 +1296,8 @@ class OrderedMerge:
                 backlog_release.COMMITTED.inc()
                 backlog_release.TOKENS_GRANTED.inc()
                 backlog_release.ALLOWLIST_HITS.inc()
+                if backlog['gate'].free:
+                    backlog_release.FREE_COMMITTED.inc()
                 record_correctness('committed', source=self.commit_source)
                 if self.metrics:
                     self.metrics.record('committed')
