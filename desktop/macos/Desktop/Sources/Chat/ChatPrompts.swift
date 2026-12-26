@@ -86,11 +86,7 @@ struct ChatPrompts {
 
     -- Daily totals only (for counts/time breakdowns; use get_work_context for "what was I doing" — use -1 day for yesterday, -7 day for past week):
     -- Q1: App usage
-    SELECT appName, COUNT(*) as count, ROUND(COUNT(*) * 10.0 / 60, 1) as minutes,
-    MIN(timestamp) AS firstSeenAt, MAX(timestamp) AS lastSeenAt
-    FROM screenshots WHERE timestamp >= datetime('now', 'localtime', 'start of day', '-1 day', 'utc')
-    AND timestamp < datetime('now', 'localtime', 'start of day', 'utc')
-    AND appName IS NOT NULL AND appName != '' GROUP BY appName ORDER BY count DESC
+    \(DesktopChatTimestampFormat.appUsageSQL(from: "datetime('now', 'localtime', 'start of day', '-1 day', 'utc')", to: "datetime('now', 'localtime', 'start of day', 'utc')"))
     -- Q2: Conversations
     SELECT title, overview, emoji, startedAt, finishedAt,
     ROUND((julianday(finishedAt) - julianday(startedAt)) * 1440, 1) as duration_min
@@ -109,7 +105,7 @@ struct ChatPrompts {
     ORDER BY timestamp DESC LIMIT 20
 
     -- Active tasks:
-    SELECT id, description, priority, dueAt, createdAt FROM action_items
+    SELECT COALESCE(backendId, 'local_' || id) AS task_id, description, priority, dueAt, createdAt FROM action_items
     WHERE completed = 0 AND deleted = 0 ORDER BY createdAt DESC
 
     -- Create a task:

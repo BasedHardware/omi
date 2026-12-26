@@ -116,7 +116,7 @@ final class PushToTalkButtonTriggerTests: XCTestCase {
   /// The button therefore stays clickable while blocked — a disabled button
   /// would swallow the click and the user would get silence instead of the
   /// upgrade prompt.
-  func testBlockedClickSurfacesTheUsageLimitPopupAndOpensNoTurn() throws {
+  func testBlockedClickSurfacesTheUsageLimitPopupAndOpensNoTurn() async throws {
     try XCTSkipIf(APIKeyService.isByokActive, "BYOK users are never usage-limited")
 
     let manager = PushToTalkManager.shared
@@ -130,7 +130,7 @@ final class PushToTalkButtonTriggerTests: XCTestCase {
     XCTAssertTrue(manager.isPushToTalkUsageLimitBlocked)
     XCTAssertEqual(manager.pushToTalkButtonState, .blocked)
 
-    // The popup is posted synchronously by the gate, so no waiting is involved.
+    // The gate reads the quota again before it refuses, for at most two seconds.
     let reasons = PostedUsageLimitReasons()
     let observer = NotificationCenter.default.addObserver(
       forName: .showUsageLimitPopup, object: nil, queue: nil
@@ -139,12 +139,16 @@ final class PushToTalkButtonTriggerTests: XCTestCase {
     }
     defer { NotificationCenter.default.removeObserver(observer) }
 
+    let popup = expectation(forNotification: .showUsageLimitPopup, object: nil)
     manager.togglePushToTalkFromButton()
+    manager.togglePushToTalkFromButton()
+    XCTAssertNil(manager.phase, "Nothing may be recorded while the quota is read again.")
+    await fulfillment(of: [popup], timeout: 5)
 
     XCTAssertEqual(
       reasons.snapshot(),
       ["ptt"],
-      "A blocked click must surface the same usage-limit popup the shortcut does.")
+      "Blocked clicks must surface the same usage-limit popup the shortcut does, once per wait.")
     XCTAssertNil(manager.phase, "A blocked click must not open a capture turn.")
   }
 
