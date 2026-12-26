@@ -968,23 +968,27 @@ def app_reader_tests(changed_paths: list[str], all_tests: list[str]) -> set[str]
     if not paths:
         return set()
     tails = {path.removeprefix('app/lib/') for path in paths if path.startswith('app/lib/')}
-    # These readers construct filenames at runtime (Dart parts, fixture names and script imports).
-    dynamic = {
-        'app/lib/services/wals/': 'tests/unit/test_sync_silent_failure.py',
-        'app/lib/backend/http/api/conversations.dart': 'tests/unit/test_sync_silent_failure.py',
-        'app/test/fixtures/storefront_v2/': 'tests/unit/test_storefront_presentation.py',
-        'app/scripts/': 'tests/unit/test_app_review_config_lifecycle.py',
-    }
-    readers = {test for prefix, test in dynamic.items() if any(p.startswith(prefix) for p in paths)} & set(all_tests)
-    # Match path expressions, not bare strings in selector fixtures. Collapse pathlib joins first.
-    reference = re.compile(r"""(?:/|\b(?:Path|open)\()\s*['"]([^'"\n]+)['"]""")
+    # Collapse pathlib (`/`) and os.path.join (`,`) literal chains, then match path/call refs.
+    join_sep = re.compile(r"""['"]\s*(?:/|,)\s*['"]""")
+    reference = re.compile(
+        r"""(?:(?:/|\b(?:Path|open)\(|\bjoin\([^\n]*?,\s*|\bjoin\(|\b_?read_app_file\()\s*f?['"]([^'"\n]+)['"])"""
+    )
+    readers: set[str] = set()
     for test in all_tests:
         source = (BACKEND_DIR / test).read_text(encoding='utf-8')
         if not any(marker in source for marker in ("'app'", '"app"', 'app/')):
             continue
-        source = re.sub(r"""['"]\s*/\s*['"]""", '/', source)
-        refs = set(reference.findall(source))
-        if paths & refs or ('app/lib' in refs and tails & refs):
+        collapsed = join_sep.sub('/', source)
+        raw_refs = reference.findall(collapsed)
+        refs = {re.sub(r'^(?:\.\./)+', '', ref).split('{', 1)[0].rstrip('/') for ref in raw_refs}
+        has_app_lib = 'app/lib' in refs
+        if paths & refs or (
+            has_app_lib and any(t == r or t.startswith(r + '/') for t in tails for r in refs if '/' in r)
+        ):
+            readers.add(test)
+            continue
+        # Directory refs like `app/scripts` or `app/test/fixtures/storefront_v2` (exclude broad `app/lib`).
+        if any(r.startswith('app/') and r != 'app/lib' and any(p.startswith(r + '/') for p in paths) for r in refs):
             readers.add(test)
     return readers
 
