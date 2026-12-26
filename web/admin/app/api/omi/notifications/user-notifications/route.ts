@@ -44,10 +44,20 @@ function extractTranscriptSegments(convo: any): any[] | null {
   return null;
 }
 
-/** Placeholder for enhanced-protection text, which stays encrypted. */
-const ENCRYPTED_PLACEHOLDER = "[encrypted]";
-/** Placeholder for text that may be about a deleted conversation. */
+/**
+ * For AI text whose source cannot be checked: messages, memories and goals do
+ * not record every conversation they retell, so their text is not even read.
+ */
 const UNAVAILABLE_PLACEHOLDER = "[not available]";
+/** The fields read of a message. */
+const MESSAGE_FIELDS = [
+  "chat_session_id",
+  "sender",
+  "plugin_id",
+  "app_id",
+  "created_at",
+  "memories_id",
+];
 
 /** Null when the decoded lines show that a deletion reaches the text. */
 function buildConvoContext(visible: VisibleConversation) {
@@ -110,7 +120,6 @@ export async function GET(request: NextRequest) {
       fieldsAccessed: [
         "messages",
         "conversations",
-        "memories",
         "auth.displayName",
         "mentor_notification_frequency",
       ],
@@ -125,6 +134,7 @@ export async function GET(request: NextRequest) {
       .collection("messages")
       .orderBy("created_at", "desc")
       .limit(200)
+      .select(...MESSAGE_FIELDS)
       .get();
 
     const rawMessages: any[] = [];
@@ -164,29 +174,14 @@ export async function GET(request: NextRequest) {
       allConversations.push({ id: doc.id, data, createdAt });
     }
 
-    // 3. Fetch user memories
-    const memoriesSnap = await userRef.collection("memories").limit(1000).get();
-
     // What the owner deleted is never returned. This also loads the explicitly
     // linked conversations (in case memories_id is populated).
     const visible = await readVisibleContent(userRef, {
       conversations: new Map(allConversations.map((c) => [c.id, c.data])),
       messages: sent,
-      memories: new Map(memoriesSnap.docs.map((doc) => [doc.id, doc.data()])),
     });
 
-    // Only what the owner typed; what the AI wrote is never returned.
-    const typedMemories: string[] = [];
-    for (const doc of memoriesSnap.docs) {
-      const data = doc.data();
-      if (!visible.memories.has(doc.id)) continue;
-      // Enhanced-protection memories are ciphertext; never decrypted here.
-      if (data.data_protection_level === "enhanced") continue;
-      const text = data.structured?.content || data.content || "";
-      if (text) typedMemories.push(text);
-    }
-
-    // 4. Get user name and notification frequency
+    // 3. Get user name and notification frequency
     let userName = "User";
     try {
       const userRecord = await getAdminAuth().getUser(uid);
@@ -200,14 +195,6 @@ export async function GET(request: NextRequest) {
       ? userDoc.data()?.mentor_notification_frequency ?? 3
       : 3;
 
-    // 5. Format user_facts matching backend pattern
-    const userFacts =
-      typedMemories.length > 0
-        ? `${userName} shared the following about self: \n${typedMemories
-            .map((m, i) => `${i + 1}. ${m}`)
-            .join("\n")}\n`
-        : "\n";
-
     const contexts = new Map<string, ConvoContext | null>();
     const contextOf = (
       conversation: VisibleConversation | null
@@ -220,7 +207,7 @@ export async function GET(request: NextRequest) {
       return context;
     };
 
-    // 6. Format notifications (enhanced-protection text stays encrypted)
+    // 4. Format notifications
     const notifications = rawMessages.map((msg: any, index) => {
       const { at: createdAt, links } = sent[index];
 
@@ -232,16 +219,6 @@ export async function GET(request: NextRequest) {
         (context, i): context is ConvoContext =>
           context !== null && linked.indexOf(context) === i
       );
-
-      const hidden =
-        links === null ||
-        linked.includes(null) ||
-        visible.mayRetellDeleted(sent[index]);
-      const text = hidden
-        ? UNAVAILABLE_PLACEHOLDER
-        : msg.data_protection_level === "enhanced"
-        ? ENCRYPTED_PLACEHOLDER
-        : msg.text || "";
 
       // If the message names no conversation, find the closest one by timestamp
       if (links?.length === 0) {
@@ -268,7 +245,7 @@ export async function GET(request: NextRequest) {
 
       return {
         id: msg.id,
-        text,
+        text: UNAVAILABLE_PLACEHOLDER,
         created_at: createdAt.toISOString(),
         sender: msg.sender || "ai",
         plugin_id: msg.plugin_id || msg.app_id || null,
@@ -281,9 +258,7 @@ export async function GET(request: NextRequest) {
       notifications,
       user_context: {
         user_name: userName,
-        user_facts: userFacts,
-        // A goal may quote a conversation, and it records no source that could
-        // be checked, so its text is never read or returned.
+        user_facts: UNAVAILABLE_PLACEHOLDER,
         goals: UNAVAILABLE_PLACEHOLDER,
         notification_frequency: notificationFrequency,
       },

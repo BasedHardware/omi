@@ -1,13 +1,9 @@
 import {
-  beganAt,
   DeletionMarks,
   flagClear,
-  isPrePairing,
   isRecord,
-  MARKERS_COMPLETE_SINCE,
   MAX_MERGE_HOPS,
   micros,
-  SKEW_MARGIN,
   type Row,
 } from "@/lib/deletion-marks";
 import { isSafeDocumentId } from "@/lib/firestore-doc-id.mjs";
@@ -269,77 +265,6 @@ async function loadMarks(marks: DeletionMarks) {
   await marks.loadPairing();
 }
 
-/** Whether a row itself says that its conversation, or a part, was deleted. */
-const showsDeletion = (row: Row) =>
-  (!flagClear(row.deleted) && row.sync_merged_into == null) ||
-  !flagClear(row.is_deleted) ||
-  !flagClear(row.v3_audio_erased) ||
-  !flagClear(row.v3_audio_purge_pending) ||
-  !uncut(row) ||
-  !listClear(row.v3_backfill_deleted_copies);
-
-/** Whether an id field of a memory is empty or repeats the memory's own id. */
-const namesNothing = (ownId: string, id: unknown) =>
-  id == null || id === "" || id === ownId;
-
-/**
- * Whether the owner typed a memory in the app, about no conversation. Only these
- * are shown: no row proves which conversations the AI took its text from.
- * `manually_added` alone is not enough, the developer API and the MCP server set
- * it for other AI tools.
- */
-function isTyped(ownId: string, memory: Row): boolean {
-  return (
-    memory.manually_added === true &&
-    Array.isArray(memory.evidence) &&
-    memory.evidence.length > 0 &&
-    memory.evidence.every(
-      (entry) =>
-        isRecord(entry) &&
-        entry.source_type === "manual" &&
-        entry.conversation_id == null
-    ) &&
-    namesNothing(ownId, memory.memory_id) &&
-    namesNothing(ownId, memory.conversation_id) &&
-    listClear(memory.source_refs) &&
-    flagClear(memory.deleted) &&
-    flagClear(memory.is_deleted) &&
-    flagClear(memory.hidden) &&
-    flagClear(memory.suppressed) &&
-    memory.deleted_at == null &&
-    !isPrePairing(memory)
-  );
-}
-
-/**
- * The memories whose status the owner's newer memory store leaves active. It
- * can tombstone or hide an old memory without touching the old row.
- */
-async function activeMemories(
-  userRef: UserRef,
-  marks: DeletionMarks,
-  ids: string[]
-): Promise<Set<string>> {
-  const snapshots = await marks.getAll(
-    ids.flatMap((id) => [
-      userRef.collection("memory_items").doc(id),
-      userRef.collection("memory_historical_overrides").doc(id),
-    ]),
-    ["status", "suppression"]
-  );
-  const active = (snap: FirebaseFirestore.DocumentSnapshot | undefined) => {
-    if (!snap) return false;
-    if (snap.exists === false) return true;
-    const row = snap.data();
-    return (row?.status || row?.suppression) === "active";
-  };
-  return new Set(
-    ids.filter(
-      (_, i) => active(snapshots?.[2 * i]) && active(snapshots?.[2 * i + 1])
-    )
-  );
-}
-
 /** A notification: when it was sent and the ids it names, null if malformed. */
 export interface SentMessage {
   at: Date;
@@ -377,7 +302,6 @@ export async function readVisibleContent(
   loaded: {
     conversations: Map<string, Row>;
     messages: SentMessage[];
-    memories: Map<string, Row>;
   }
 ) {
   const marks = new DeletionMarks(userRef, loaded.conversations);
@@ -401,30 +325,6 @@ export async function readVisibleContent(
   );
   await loadMarks(marks);
 
-  let firstDeletion = await marks.firstDeletion();
-
-  // Last, so that an account with many memories cannot use up the limits first.
-  const typed = Array.from(loaded.memories)
-    .filter(([id, row]) => isSafeDocumentId(id) && isTyped(id, row))
-    .map(([id]) => id);
-  const memories = await activeMemories(userRef, marks, typed);
-  // The conversations behind the others may show that something was deleted.
-  await marks.loadConversations(
-    Array.from(loaded.memories).flatMap(([ownId, row]) =>
-      [row.memory_id, row.conversation_id].filter(
-        (id): id is string => !namesNothing(ownId, id) && isSafeDocumentId(id)
-      )
-    )
-  );
-  marks.rows.forEach((row, id) => {
-    if (row && showsDeletion(row)) {
-      firstDeletion = Math.min(firstDeletion, beganAt(row));
-    }
-    // An id that leads nowhere counts as deleted, and has no time.
-    if (!row && !marks.marked.get(id)) firstDeletion = -Infinity;
-  });
-  if (marks.unread > 0) firstDeletion = -Infinity;
-
   if (marks.unread > 0) {
     console.warn(`Hid content: ${marks.unread} deletion marks were not read`);
   }
@@ -436,19 +336,6 @@ export async function readVisibleContent(
       if (!recording) return visibleConversation(marks, id);
       return clearRow(marks, id) && claimantAt(marks, recording, at);
     },
-    /**
-     * Whether a message may be about a deleted conversation. It may retell any
-     * earlier one, whatever it links to, so only a conversation that began
-     * after the message is ruled out.
-     */
-    mayRetellDeleted: ({ at }: SentMessage) => {
-      const sent = at.getTime();
-      return !(
-        sent >= MARKERS_COMPLETE_SINCE &&
-        sent * 1_000 + SKEW_MARGIN < firstDeletion
-      );
-    },
-    memories,
     /** Whether a limit or a failed read hid something. */
     partial: marks.unread > 0,
   };

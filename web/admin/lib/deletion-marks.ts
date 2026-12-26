@@ -16,13 +16,6 @@ type DocRef = FirebaseFirestore.DocumentReference;
 export const MARK_READ_TIMEOUT_MS = 8_000;
 /** The most documents one request reads for marks. */
 export const MAX_MARK_DOCUMENTS = 10_000;
-/** The most deletion markers of one owner that are read to date the first. */
-export const MAX_OWNER_MARKERS = 200;
-/**
- * The backend starts trusting the markers at the same moment
- * (`missing_target_placement_guard.py`). For an older account they prove nothing.
- */
-export const MARKERS_COMPLETE_SINCE = Date.UTC(2026, 9, 10, 3, 3, 9);
 /** The longest merge chain followed, as in the backend. */
 export const MAX_MERGE_HOPS = 16;
 
@@ -53,8 +46,6 @@ const MARK_FIELDS = [
   "started_at",
   "finished_at",
 ];
-/** On the owner: when they last deleted all their imports. */
-const IMPORTS_DELETED = "limitless_imports_deleted_at";
 const PAIRING_FIELDS = [
   "paired_pendants",
   "first_device_paired_at",
@@ -96,18 +87,6 @@ const isUntrusted = (row: Row) =>
 
 /** How far a device clock may be off, as in the backend. */
 export const SKEW_MARGIN = 15 * 60 * 1_000_000;
-
-/** The earliest a row's conversation may have begun; -Infinity if unknown. */
-export function beganAt(row: Row): number {
-  const started = micros(row.started_at);
-  // The times of a merged conversation come from only one of its sources.
-  if (started === null || !flagClear(row.has_merged_sources)) return -Infinity;
-  return Math.min(
-    started,
-    micros(row.created_at) ?? started,
-    micros(row.deleted_at) ?? started
-  );
-}
 
 export class DeletionMarks {
   /** Loaded conversation rows; null means the row does not exist. */
@@ -219,41 +198,6 @@ export class DeletionMarks {
 
   private marker(id: string) {
     return this.userRef.collection("deleted_conversations").doc(id);
-  }
-
-  /**
-   * When the first conversation the owner deleted began: Infinity if there is no
-   * trace of a deletion, -Infinity when the time cannot be established.
-   */
-  async firstDeletion(): Promise<number> {
-    const owner = await this.getAll(
-      [this.userRef],
-      [IMPORTS_DELETED, "created_at"]
-    );
-    const row = owner?.[0]?.data();
-    if (!row || row[IMPORTS_DELETED] != null) return -Infinity;
-    const created = await this.loadAccountCreated();
-    if (
-      created === null ||
-      Math.min(created, micros(row.created_at) ?? created) <
-        MARKERS_COMPLETE_SINCE * 1_000
-    ) {
-      return -Infinity;
-    }
-    if (this.spend(MAX_OWNER_MARKERS) < MAX_OWNER_MARKERS) return -Infinity;
-    try {
-      const { docs } = await this.within(() =>
-        this.userRef
-          .collection("deleted_conversations")
-          .limit(MAX_OWNER_MARKERS)
-          .get()
-      );
-      if (docs.length >= MAX_OWNER_MARKERS) throw new Error("Too many markers");
-      return Math.min(...docs.map((doc) => beganAt(doc.data())));
-    } catch {
-      this.unread += 1;
-      return -Infinity;
-    }
   }
 
   private async loadAccountCreated(): Promise<number | null> {

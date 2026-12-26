@@ -25,12 +25,7 @@ vi.mock("@/lib/firebase/admin", () => ({
 vi.mock("@/lib/dev-auth", () => ({ DEV_BYPASS_ENABLED: false }));
 
 import { GET as userNotificationsGET } from "@/app/api/omi/notifications/user-notifications/route";
-import {
-  MARK_READ_TIMEOUT_MS,
-  MARKERS_COMPLETE_SINCE,
-  MAX_MARK_DOCUMENTS,
-  MAX_OWNER_MARKERS,
-} from "@/lib/deletion-marks";
+import { MARK_READ_TIMEOUT_MS, MAX_MARK_DOCUMENTS } from "@/lib/deletion-marks";
 import { GET as fairUseUserGET } from "@/app/api/omi/fair-use/user/[uid]/route";
 import { GET as fairUseCaseGET } from "@/app/api/omi/fair-use/case/[caseRef]/route";
 import { GET as fairUseFlaggedGET } from "@/app/api/omi/fair-use/flagged/route";
@@ -51,22 +46,20 @@ const table = (name: string) =>
 const mark = (id: string) =>
   table("deleted_conversations").set(id, { conversation_id: id });
 
-const memory = (id: string, fields: Record<string, unknown>) =>
-  table("memories").set(id, { created_at: iso(T0), ...fields });
-/** How the backend stores a memory that the owner typed in the app. */
-const TYPED = {
-  manually_added: true,
-  evidence: [{ source_type: "manual", source_id: "external:x" }],
-};
-
 let inflate: ReturnType<typeof vi.spyOn>;
 
 beforeEach(() => {
   state.db = new FakeFirestore();
   state.db.table("adminData").set("owner", { owner: true });
   state.db.table("users").set(UID, { email: "user@example.com" });
-  // An account from after the markers became complete.
-  state.accountCreated = iso(MARKERS_COMPLETE_SINCE);
+  state.accountCreated = iso(T0 - 1e9);
+  // AI text whose source nothing proves: always there, never returned.
+  table("memories").set("m", { content: "SECRET fact", manually_added: true });
+  table("goals").set("g", {
+    is_active: true,
+    source: "user",
+    title: "SECRET goal",
+  });
   inflate = vi.spyOn(zlib, "inflateSync");
   vi.spyOn(console, "error").mockImplementation(() => {});
   vi.spyOn(console, "warn").mockImplementation(() => {});
@@ -128,7 +121,7 @@ function notification(memories_id: unknown = [], sentAt = T0 + MINUTE) {
   table("messages").set("m1", {
     sender: "ai",
     plugin_id: "mentor",
-    text: "A notification",
+    text: "SECRET message",
     memories_id,
     created_at: iso(sentAt),
   });
@@ -145,15 +138,21 @@ async function readNotifications(sentAt = T0 + MINUTE) {
   expect(response.status).toBe(200);
   const body = await response.json();
   expect(body.notifications).toHaveLength(1);
-  const [{ text, conversation_context: context, ...rest }] = body.notifications;
+  const [{ conversation_context: context, ...rest }] = body.notifications;
   // Staff always see that something was sent, when, and by what.
   expect(rest).toEqual({
     id: "m1",
+    text: "[not available]",
     created_at: iso(sentAt),
     sender: "ai",
     plugin_id: "mentor",
   });
-  return { body, text, context };
+  expect(body.user_context).toMatchObject({
+    user_facts: "[not available]",
+    goals: "[not available]",
+  });
+  expect(JSON.stringify(body)).not.toMatch(/SECRET (message|fact|goal)/);
+  return { body, context };
 }
 
 const shownIds = async () =>
@@ -273,16 +272,60 @@ describe("user-notifications conversation context", () => {
     });
   });
 
-  it("reads the marks of all rows and memories in a few batches", async () => {
+  it("reads the marks of all rows in one batch", async () => {
     for (const id of ["c1", "c2", "c3"]) conversation(id);
-    memory("m", { content: "a fact", ...TYPED });
-    memory("n", { content: "a fact", memory_id: "c5" });
     notification();
     const getAll = vi.spyOn(state.db, "getAll");
     await readNotifications();
-    // Three markers; the owner; two statuses of the typed memory; the row and
-    // the marker behind the other one. A field mask counts as one more.
-    expect(getAll.mock.calls.map((refs) => refs.length)).toEqual([3, 2, 3, 3]);
+    // Three markers, with no field mask.
+    expect(getAll.mock.calls.map((refs) => refs.length)).toEqual([3]);
+  });
+
+  it("never opens the AI text whose source nothing proves", async () => {
+    conversation("c1");
+    notification();
+    const query = Object.getPrototypeOf(state.db.collection("any"));
+    const get = vi.spyOn(query, "get");
+    await readNotifications();
+    const read = get.mock.contexts.map((q: any) => [
+      q.name.split("/").pop(),
+      q.fields,
+    ]);
+    expect(read.map(([name]) => name)).not.toContain("memories");
+    expect(read.map(([name]) => name)).not.toContain("goals");
+    const [, fields] = read.find(([name]) => name === "messages")!;
+    expect(fields).toContain("created_at");
+    expect(fields).not.toContain("text");
+  });
+
+  it.each<[string, unknown, () => void]>([
+    ["deleted", ["c1"], () => conversation("c1", { deleted: true })],
+    ["marked", ["c1"], () => (conversation("c1"), mark("c1"))],
+    ["gone", ["c1"], () => {}],
+    ["not a valid id", ["a/b"], () => {}],
+    ["not a list", "c1", () => conversation("c1")],
+  ])("takes no other one when the linked is %s", async (_c, links, setUp) => {
+    notification(links);
+    // The next closest conversation is not the one it was sent about.
+    conversation("other", { created_at: iso(T0 + 50_000) });
+    setUp();
+    await expectHidden();
+  });
+
+  it("shows the living one of two linked", async () => {
+    conversation("c1", { deleted: true });
+    conversation("c2");
+    notification(["c1", "c2"]);
+    expect(await shownIds()).toEqual(["c2"]);
+    expect(inflate).toHaveBeenCalledTimes(1);
+  });
+
+  it("shows a linked one once that another was merged into", async () => {
+    conversation("c1", { deleted: true, sync_merged_into: "c3" });
+    conversation("c2");
+    conversation("c3");
+    notification(["c1", "c2", "c3"]);
+    expect(await shownIds()).toEqual(["c3", "c2"]);
   });
 });
 
@@ -601,7 +644,6 @@ describe("user-notifications raw recordings", () => {
     await expectHidden();
     notification(["rec"]);
     await expectHidden();
-    expect((await readNotifications()).text).toBe("[not available]");
   });
 
   it("shows the conversation that claims a linked one at that time", async () => {
@@ -611,9 +653,7 @@ describe("user-notifications raw recordings", () => {
     for (const id of ["c0", "c1", "c2"])
       conversation(id, { created_at: iso(T0 - 1e9) });
     notification(["rec"]);
-    const { text, context } = await readNotifications();
-    expect(context.map((c: { id: string }) => c.id)).toEqual(["c1"]);
-    expect(text).toBe("A notification");
+    expect(await shownIds()).toEqual(["c1"]);
   });
 
   it.each<[string, () => void]>([
@@ -646,244 +686,8 @@ describe("user-notifications raw recordings", () => {
       setUp();
       notification(["rec"]);
       await expectHidden();
-      expect((await readNotifications()).text).toBe("[not available]");
     }
   );
-});
-
-/** Fail or hang the queries on one of the owner's collections. */
-function breakQueries(collection: string, broken: () => Promise<never>) {
-  const query = Object.getPrototypeOf(state.db.collection("any"));
-  const get = query.get;
-  vi.spyOn(query, "get").mockImplementation(function (this: any) {
-    return this.name.endsWith(collection) ? broken() : get.call(this);
-  });
-}
-
-describe("user-notifications text that may be about a deletion", () => {
-  /** A deletion marker; the notification is sent one minute after T0. */
-  const markAt = (times: Record<string, unknown>) =>
-    table("deleted_conversations").set("gone", times);
-  const at = (minutes: number) => new Date(T0 + minutes * MINUTE);
-  const DAY = 24 * 60;
-
-  describe.each<[string, string[]]>([
-    ["names no conversation", []],
-    ["names a living conversation", ["c1"]],
-    ["names a recording", ["rec"]],
-  ])("of a message that %s", (_name, links) => {
-    beforeEach(() => {
-      card("c1");
-      recording("rec");
-      notification(links);
-    });
-
-    it("is shown when nothing was deleted", async () => {
-      const { text, context, body } = await readNotifications();
-      expect(text).toBe("A notification");
-      expect(context.map((c: { id: string }) => c.id)).toEqual(["c1"]);
-      expect(body.partial).toBe(false);
-    });
-
-    it.each<[string, Record<string, unknown>]>([
-      ["began just after it", { started_at: at(2) }],
-      ["may have, by a wrong clock", { started_at: at(15) }],
-      ["began minutes before", { started_at: at(-2) }],
-      ["began 41 minutes before", { started_at: at(-40) }],
-      ["began weeks before", { started_at: at(-20 * DAY) }],
-      [
-        "was deleted before it",
-        { started_at: at(-3 * DAY), deleted_at: at(-2 * DAY) },
-      ],
-      [
-        "was created before it",
-        { started_at: at(2 * DAY), created_at: at(-1) },
-      ],
-      ["has no start", { created_at: at(DAY), deleted_at: at(DAY) }],
-      ["has no usable time", { started_at: null, created_at: "unknown" }],
-      ["was merged", { started_at: at(DAY), has_merged_sources: true }],
-    ])("is hidden when a deleted one %s", async (_case, times) => {
-      markAt(times);
-      const { text, context } = await readNotifications();
-      expect(text).toBe("[not available]");
-      // The living conversation from the same minutes stays.
-      expect(context.map((c: { id: string }) => c.id)).toEqual(["c1"]);
-    });
-
-    it("is shown when the deleted one began long after it", async () => {
-      markAt({
-        started_at: at(DAY),
-        created_at: at(DAY),
-        deleted_at: at(2 * DAY),
-      });
-      const { text, body } = await readNotifications();
-      expect(text).toBe("A notification");
-      expect(body.partial).toBe(false);
-    });
-
-    it.each<[string, Record<string, unknown>]>([
-      ["was deleted", { deleted: true }],
-      ["lost a part", { deleted_spans: [part("gone", -9, -5)] }],
-      ["is to lose a part", { send_blocked_spans: [part("gone", -9, -5)] }],
-    ])("is hidden when a row says it %s, without marker", async (_c, marks) => {
-      conversation("c0", { started_at: iso(T0 - DAY * MINUTE), ...marks });
-      expect((await readNotifications()).text).toBe("[not available]");
-    });
-
-    it.each<[string, () => void]>([
-      [
-        "a conversation was merged into",
-        () =>
-          conversation("c0", { deleted: true, sync_merged_into: "vanished" }),
-      ],
-      ["a memory names", () => memory("m", { memory_id: "vanished" })],
-      ["a newer memory names", () => memory("m", { conversation_id: "gone" })],
-      [
-        "another conversation was made from",
-        () => card("c0", ["vanished"], { created_at: iso(T0 - DAY * MINUTE) }),
-      ],
-    ])("is hidden when one that %s left no trace", async (_case, setUp) => {
-      setUp();
-      const { text, context, body } = await readNotifications();
-      expect(text).toBe("[not available]");
-      expect(context.map((c: { id: string }) => c.id)).toEqual(["c1"]);
-      expect(body.partial).toBe(false);
-    });
-
-    it("is shown when a memory names a living one", async () => {
-      memory("m", { memory_id: "c1", conversation_id: "c1" });
-      memory("n", { memory_id: "n", conversation_id: null });
-      expect((await readNotifications()).text).toBe("A notification");
-    });
-
-    it.each<[string, () => void]>([
-      [
-        "by Auth",
-        () => (state.accountCreated = iso(MARKERS_COMPLETE_SINCE - 1_000)),
-      ],
-      [
-        "by its row",
-        () =>
-          state.db
-            .table("users")
-            .set(UID, { created_at: iso(MARKERS_COMPLETE_SINCE - 1) }),
-      ],
-      ["at an unknown time", () => (state.accountCreated = undefined)],
-    ])("is hidden for an account made earlier, %s", async (_case, setUp) => {
-      setUp();
-      const { text, context } = await readNotifications();
-      expect(text).toBe("[not available]");
-      expect(context.map((c: { id: string }) => c.id)).toEqual(["c1"]);
-    });
-
-    it("is hidden when the owner has no row", async () => {
-      state.db.table("users").delete(UID);
-      const { text, context } = await readNotifications();
-      expect(text).toBe("[not available]");
-      expect(context.map((c: { id: string }) => c.id)).toEqual(["c1"]);
-    });
-
-    it("is hidden when there are too many markers to read", async () => {
-      for (let i = 0; i < MAX_OWNER_MARKERS; i++)
-        table("deleted_conversations").set(`g${i}`, { started_at: at(DAY) });
-      const { text, body } = await readNotifications();
-      expect(text).toBe("[not available]");
-      expect(body.partial).toBe(true);
-    });
-
-    it("is hidden when the markers cannot be queried", async () => {
-      breakQueries("deleted_conversations", () =>
-        Promise.reject(new Error("synthetic query failure"))
-      );
-      const { text, body } = await readNotifications();
-      expect(text).toBe("[not available]");
-      expect(body.partial).toBe(true);
-    });
-  });
-
-  it.each<[string, number, string]>([
-    ["hidden before", -1, "[not available]"],
-    ["shown from", 0, "A notification"],
-  ])("is %s the time markers became complete", async (_case, ms, shown) => {
-    const sentAt = MARKERS_COMPLETE_SINCE + ms;
-    notification([], sentAt);
-    expect((await readNotifications(sentAt)).text).toBe(shown);
-  });
-
-  it("is hidden when the message has no time", async () => {
-    notification();
-    table("messages").get("m1")!.created_at = null;
-    const response = await userNotificationsGET(
-      adminRequest(firebaseToken("owner"), "GET", `/x?uid=${UID}`)
-    );
-    const [message] = (await response.json()).notifications;
-    expect(message.text).toBe("[not available]");
-  });
-});
-
-describe("user-notifications goals", () => {
-  it.each(["ai_suggested", "imported", "user", undefined])(
-    "never returns the text of a goal with source %s",
-    async (source) => {
-      notification();
-      conversation("c1");
-      table("goals").set("g", {
-        is_active: true,
-        source,
-        title: "SECRET goal",
-        description: "SECRET description",
-        checkpoints: [{ title: "SECRET step" }],
-      });
-      const { body, text, context } = await readNotifications();
-      expect(body.user_context.goals).toBe("[not available]");
-      // The rest of the page is still there.
-      expect(text).toBe("A notification");
-      expect(context).toHaveLength(1);
-    }
-  );
-});
-
-describe("user-notifications text about a linked conversation", () => {
-  it.each<[string, unknown, () => void]>([
-    ["deleted", ["c1"], () => conversation("c1", { deleted: true })],
-    ["marked", ["c1"], () => (conversation("c1"), mark("c1"))],
-    ["gone", ["c1"], () => {}],
-    [
-      "unreadable",
-      ["c1"],
-      () => (conversation("c1"), failReads("deleted_conversations")),
-    ],
-    ["not a valid id", ["a/b"], () => {}],
-    ["not a list", "c1", () => conversation("c1")],
-  ])("is hidden when it is %s", async (_case, links, setUp) => {
-    notification(links);
-    // The next closest conversation is not what the text is about.
-    conversation("other", { created_at: iso(T0 + 50_000) });
-    setUp();
-    const { text, context } = await readNotifications();
-    expect(text).toBe("[not available]");
-    expect(context).toEqual([]);
-  });
-
-  it("is hidden when one of two is deleted, whose context stays", async () => {
-    conversation("c1", { deleted: true });
-    conversation("c2");
-    notification(["c1", "c2"]);
-    const { text, context } = await readNotifications();
-    expect(text).toBe("[not available]");
-    expect(context.map((c: { id: string }) => c.id)).toEqual(["c2"]);
-    expect(inflate).toHaveBeenCalledTimes(1);
-  });
-
-  it("is shown when both are living, one of them merged", async () => {
-    conversation("c1", { deleted: true, sync_merged_into: "c3" });
-    conversation("c2");
-    conversation("c3");
-    notification(["c1", "c2", "c3"]);
-    const { text, context } = await readNotifications();
-    expect(text).toBe("A notification");
-    expect(context.map((c: { id: string }) => c.id)).toEqual(["c3", "c2"]);
-  });
 });
 
 describe("user-notifications audio from before the pairing", () => {
@@ -972,29 +776,23 @@ async function withHungReads<T>(collection: string, read: () => Promise<T>) {
 }
 
 describe("bounded mark reads", () => {
-  it.each(["deleted_conversations", "memory_historical_overrides"])(
-    "ends a hung read of %s with nothing shown",
-    async (collection) => {
-      conversation("c1");
-      notification(["c1"]);
-      memory("m", { content: "SECRET fact", ...TYPED });
-      const { body, context, text } = await withHungReads(
-        collection,
-        readNotifications
-      );
-      expect(body.user_context.user_facts).not.toContain("SECRET");
-      expect(context).toHaveLength(collection.startsWith("memory") ? 1 : 0);
-      expect(text).toBe("[not available]");
-      expect(body.partial).toBe(true);
-    }
-  );
-
-  it("ends a hung marker query with the text hidden", async () => {
-    notification();
-    breakQueries("deleted_conversations", () => new Promise(() => {}));
-    const { text, body } = await withHungReads("none", readNotifications);
-    expect(text).toBe("[not available]");
+  it("ends a hung read with nothing shown", async () => {
+    conversation("c1");
+    notification(["c1"]);
+    const { body, context } = await withHungReads(
+      "deleted_conversations",
+      readNotifications
+    );
+    expect(context).toEqual([]);
     expect(body.partial).toBe(true);
+  });
+
+  it("says nothing is missing when every mark was read", async () => {
+    conversation("c1");
+    notification();
+    const { body, context } = await readNotifications();
+    expect(context).toHaveLength(1);
+    expect(body.partial).toBe(false);
   });
 
   it("stops at the document limit, after the newer conversations", async () => {
@@ -1013,12 +811,9 @@ describe("bounded mark reads", () => {
         ),
       ],
     });
-    memory("m", { content: "SECRET fact", ...TYPED });
     const getAll = vi.spyOn(state.db, "getAll");
-    const { body, context, text } = await readNotifications();
+    const { body, context } = await readNotifications();
     expect(context.map((c: { id: string }) => c.id)).toEqual(["c1"]);
-    expect(text).toBe("[not available]");
-    expect(body.user_context.user_facts).not.toContain("SECRET");
     expect(body.partial).toBe(true);
     const documents = getAll.mock.calls
       .flat()
@@ -1031,116 +826,6 @@ describe("bounded mark reads", () => {
         ),
       ],
     ]);
-  });
-
-  it("keeps the conversation when one behind a memory cannot be read", async () => {
-    card("c1");
-    recording("rec");
-    notification();
-    memory("m", { content: "a fact", memory_id: "broken" });
-    const getAll = state.db.getAll.bind(state.db);
-    state.db.getAll = async (...args: any[]) => {
-      if (args.some((ref) => ref.id === "broken"))
-        throw new Error("synthetic read failure");
-      return getAll(...args);
-    };
-    const { body, context, text } = await readNotifications();
-    expect(context.map((c: { id: string }) => c.id)).toEqual(["c1"]);
-    expect(text).toBe("[not available]");
-    expect(body.partial).toBe(true);
-  });
-});
-
-describe("user-notifications memories", () => {
-  beforeEach(() => {
-    notification();
-    conversation("ok");
-  });
-
-  const facts = async () =>
-    (await readNotifications()).body.user_context.user_facts as string;
-
-  it.each<[string, Record<string, unknown>]>([
-    // The AI may have put another conversation's text into any of these.
-    ["the AI made from a living conversation", { memory_id: "ok" }],
-    [
-      "the AI made, with evidence from a living one",
-      { evidence: [{ source_type: "conversation", source_id: "ok" }] },
-    ],
-    ["that names no source", {}],
-    ["from another tool", { evidence: [{ source_id: "external:m" }] }],
-    [
-      "that another tool calls typed",
-      { manually_added: true, evidence: [{ source_type: "developer_api" }] },
-    ],
-    ["called typed without evidence", { manually_added: true }],
-    [
-      "called typed with an empty evidence list",
-      { manually_added: true, evidence: [] },
-    ],
-    [
-      "called typed with malformed evidence",
-      { manually_added: true, evidence: "manual" },
-    ],
-    [
-      "typed in part",
-      { ...TYPED, evidence: [...TYPED.evidence, { source_id: "ok" }] },
-    ],
-    [
-      "typed, with evidence from a conversation",
-      { ...TYPED, evidence: [{ ...TYPED.evidence[0], conversation_id: "ok" }] },
-    ],
-    ["typed, but linked to a conversation", { ...TYPED, memory_id: "ok" }],
-    ["typed, with a newer link", { ...TYPED, conversation_id: "ok" }],
-    ["typed, with a malformed link", { ...TYPED, conversation_id: 7 }],
-    [
-      "typed, that names one in source_refs",
-      { ...TYPED, source_refs: [{ source_id: "ok" }] },
-    ],
-    ["flagged deleted", { ...TYPED, deleted: true }],
-    ["with a malformed deleted flag", { ...TYPED, deleted: "yes" }],
-    ["flagged is_deleted", { ...TYPED, is_deleted: true }],
-    ["with a time of deletion", { ...TYPED, deleted_at: iso(T0) }],
-    ["marked hidden", { ...TYPED, hidden: true }],
-    ["marked suppressed", { ...TYPED, suppressed: true }],
-    ["from before the pairing", { ...TYPED, pre_pairing_quarantined: true }],
-  ])("hides a memory %s", async (_case, fields) => {
-    memory("m", { content: "SECRET fact", ...fields });
-    memory("kept", { content: "a kept fact", ...TYPED });
-    const text = await facts();
-    expect(text).not.toContain("SECRET");
-    expect(text).toContain("a kept fact");
-  });
-
-  it.each<[string, Record<string, unknown>]>([
-    ["the owner typed", {}],
-    ["that repeats its own id", { memory_id: "m", conversation_id: "" }],
-    [
-      "with clear flags and lists",
-      { deleted: false, hidden: false, suppressed: null, source_refs: [] },
-    ],
-    ["without a time", { created_at: null }],
-  ])("still shows a typed memory %s", async (_case, fields) => {
-    memory("m", { content: "a kept fact", ...TYPED, ...fields });
-    expect(await facts()).toContain("a kept fact");
-  });
-
-  it.each<[string, string, Record<string, unknown>, boolean]>([
-    [
-      "tombstoned",
-      "memory_historical_overrides",
-      { status: "tombstoned" },
-      false,
-    ],
-    ["hidden", "memory_historical_overrides", { status: "hidden" }, false],
-    ["unreadable", "memory_historical_overrides", { status: 7 }, false],
-    ["tombstoned", "memory_items", { status: "tombstoned" }, false],
-    ["active", "memory_historical_overrides", { status: "active" }, true],
-    ["active", "memory_items", { status: "active" }, true],
-  ])("follows the status %s in %s", async (_case, store, row, shown) => {
-    table(store).set("m", row);
-    memory("m", { content: "SECRET fact", ...TYPED });
-    expect((await facts()).includes("SECRET")).toBe(shown);
   });
 });
 

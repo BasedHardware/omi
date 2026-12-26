@@ -33,7 +33,7 @@ import {
 } from "@/lib/audit-user-read";
 
 const TARGET = "target-user-0001";
-const T0 = Date.parse("2026-11-02T12:00:00.000Z");
+const T0 = Date.parse("2026-10-01T12:00:00.000Z");
 const iso = (ms: number) => new Date(ms).toISOString();
 const PLAIN_TEXT = "Plain notification for the standard conversation";
 const PLAIN_SEGMENT = "this is the standard transcript line";
@@ -115,9 +115,6 @@ function seed() {
   });
   db.table(`users/${TARGET}/memories`).set("mem-std", {
     content: "likes green tea",
-    manually_added: true,
-    evidence: [{ source_type: "manual" }],
-    created_at: iso(T0),
   });
   db.table(`users/${TARGET}/fair_use_state`).set("current", {
     stage: "warning",
@@ -147,10 +144,7 @@ beforeEach(() => {
     return collection(name);
   };
   state.db = db;
-  state.getUser = vi.fn(async () => ({
-    displayName: "Test User",
-    metadata: { creationTime: "2026-10-11T00:00:00Z" },
-  }));
+  state.getUser = vi.fn(async () => ({ displayName: "Test User" }));
   seed();
   vi.spyOn(console, "error").mockImplementation(() => {});
 });
@@ -233,7 +227,7 @@ describe("fail-closed user_data.read audit", () => {
       actor: { uid: "admin", email: null },
       targetUid: TARGET,
       route: "GET /api/omi/notifications/user-notifications",
-      fieldsAccessed: expect.arrayContaining(["messages", "memories"]),
+      fieldsAccessed: expect.arrayContaining(["messages", "conversations"]),
       reason: "ticket 42 follow-up",
     });
     expect(Date.parse(rows[0].timestamp)).not.toBeNaN();
@@ -383,16 +377,16 @@ describe("enhanced data protection in user-notifications", () => {
     const byId = Object.fromEntries(
       body.notifications.map((n: any) => [n.id, n])
     );
-    expect(byId["m-enh"].text).toBe("[encrypted]");
+    expect(byId["m-enh"].text).toBe("[not available]");
     expect(byId["m-enh"].conversation_context).toEqual([
       { id: "c-enh", title: "Enhanced", overview: "", transcript: "" },
     ]);
-    // Standard data still flows: compressed transcripts and memories.
-    expect(byId["m-std"].text).toBe(PLAIN_TEXT);
+    // A standard transcript still flows; message text and memories never do.
+    expect(byId["m-std"].text).toBe("[not available]");
     expect(byId["m-std"].conversation_context[0].transcript).toContain(
       PLAIN_SEGMENT
     );
-    expect(body.user_context.user_facts).toContain("likes green tea");
+    expect(body.user_context.user_facts).toBe("[not available]");
   });
 
   it("holds no decryption code or key", () => {
