@@ -767,9 +767,12 @@ def list_action_item_ids(
 
     With ``completed``: returns only non-deleted IDs in the requested bucket. The
     ``completed`` bucket is filtered server-side; only documents in that bucket are
-    streamed (a two-field ``completed``, ``deleted`` projection), and the ``deleted``
+    streamed (a ``completed``, ``deleted``, ``conversation_id`` projection), and the ``deleted``
     exclusion is still applied in Python since Firestore equality filters would drop
-    undeleted rows that have no ``deleted`` field.
+    undeleted rows that have no ``deleted`` field. Tasks whose source conversation was
+    deleted are left out.
+
+    Both forms answer 503 when the read is cut short, never a partial list.
 
     Declared before /v1/action-items/{action_item_id} so the static path is not
     captured as an action item id.
@@ -778,11 +781,14 @@ def list_action_item_ids(
     if completed is None:
         result = {"ids": action_items_db.get_action_item_ids(uid, budget=budget)}
     else:
-        result = {
-            "ids": action_items_db.get_visible_action_item_ids(uid, completed=completed, budget=budget),
-            "completed_scope": completed,
-        }
+        refs = action_items_db.get_visible_action_item_refs(uid, completed=completed, budget=budget)
+        if not budget.truncated:
+            refs = visible_action_items(uid, refs, budget=budget)
+        result = {"ids": [ref['id'] for ref in refs], "completed_scope": completed}
     finish_list_budget(response, budget)
+    if budget.truncated:
+        # Clients delete local tasks missing from this list, so a partial list must fail.
+        raise HTTPException(status_code=503, detail='Action items temporarily unavailable')
     return result
 
 
@@ -790,9 +796,6 @@ def list_action_item_ids(
 def get_action_item(action_item_id: str, uid: str = Depends(auth.get_current_user_uid)):
     """Get a specific action item by ID."""
     action_item = _get_valid_action_item(uid, action_item_id)
-
-    if not action_item:
-        raise HTTPException(status_code=404, detail="Action item not found")
 
     return ActionItemResponse(**action_item)
 
@@ -807,8 +810,6 @@ def update_action_item(
     """Update an action item."""
     # Check if action item exists
     existing_item = _get_valid_action_item(uid, action_item_id)
-    if not existing_item:
-        raise HTTPException(status_code=404, detail="Action item not found")
 
     proposed_goal_id = request.goal_id if 'goal_id' in request.model_fields_set else existing_item.get('goal_id')
     proposed_workstream_id = (
@@ -888,8 +889,6 @@ def toggle_action_item_completion(
     """Mark an action item as completed or uncompleted."""
     # Check if action item exists
     existing_item = _get_valid_action_item(uid, action_item_id)
-    if not existing_item:
-        raise HTTPException(status_code=404, detail="Action item not found")
 
     # Update completion status
     success = action_items_db.mark_action_item_completed(uid, action_item_id, completed)

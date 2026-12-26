@@ -134,6 +134,9 @@ owned by their existing boundaries.
 - **Workflow** (`action_items`, `goals`) is extracted from the same seam as Memories but stored
   separately. Long-term may absorb a *fact about* a commitment; the task/goal row stays in workflow.
 - Conversation delete cascades to evidence tombstoning on linked Short-term items (`tombstone_source`).
+- A memory the person wrote or edited is not erased with the conversation. It is detached first
+  (`database/person_memories.py`): the conversation's evidence and the wording the person replaced go,
+  the person's own edit becomes the source. Accepting a suggestion is not an edit.
 
 ---
 

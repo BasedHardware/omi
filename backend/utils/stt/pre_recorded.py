@@ -40,6 +40,7 @@ from config.stt_provider_policy import (
     soniox_accepts_language_hint,
 )
 from models.transcript_segment import TranscriptSegment
+from utils.conversations.v3.word_floor import main_unspaced_language
 from utils.log_sanitizer import sanitize_provider_error
 from utils.observability.fallback import record_fallback
 from utils.other.endpoints import timeit
@@ -620,6 +621,7 @@ def modulate_batch_words(
 
     words: List[Dict[str, Any]] = []
     language_votes: List[Tuple[str, int, float]] = []
+    spoken: List[Tuple[str, str, float]] = []
     for utt in utterances:
         text = utt.get('text', '').strip()
         if not text:
@@ -639,9 +641,9 @@ def modulate_batch_words(
 
         words.append({'timestamp': [start, end], 'speaker': speaker, 'text': text})
 
-        lang = utt.get('language')
+        lang = (utt.get('language') or '').split('-')[0].split('_')[0].lower()
+        spoken.append((lang, text, max(0, duration_ms)))
         if lang:
-            lang = lang.split('-')[0].split('_')[0].lower()
             language_votes.append((lang, len(text.split()), max(0, duration_ms)))
 
     top_text = result.get('text')
@@ -660,7 +662,7 @@ def modulate_batch_words(
             count, seconds = totals.get(lang, (0, 0))
             totals[lang] = (count + word_count, seconds + duration)
         detected_language = max(totals, key=lambda lang: totals[lang]) if totals else language or 'multi'
-        return words, detected_language
+        return words, main_unspaced_language(spoken) or detected_language
 
     return words
 

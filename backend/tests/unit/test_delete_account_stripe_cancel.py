@@ -66,6 +66,7 @@ def users_service():
         "utils.observability.fallback": AutoMockModule("utils.observability.fallback"),
         "utils.integration_telemetry": AutoMockModule("utils.integration_telemetry"),
         "utils.other": _pkg("utils.other"),
+        "utils.other.chat_file": AutoMockModule("utils.other.chat_file"),
         "utils.other.endpoints": AutoMockModule("utils.other.endpoints"),
         "utils.memory": _pkg("utils.memory"),
         "utils.memory.canonical_memory_adapter": AutoMockModule("utils.memory.canonical_memory_adapter"),

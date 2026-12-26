@@ -37,6 +37,27 @@ class ConversationsLiveRead {
 /// One event of the summary stream.
 sealed class SummaryStreamEvent {
   const SummaryStreamEvent();
+
+  /// Whether the stream ends with this event.
+  bool get isTerminal => false;
+}
+
+/// The step the server is on: `reading`, `writing` or `finalizing`.
+final class SummaryStage extends SummaryStreamEvent {
+  const SummaryStage(this.stage);
+  final String stage;
+}
+
+/// The conversation's name, sent before the summary is stored.
+final class SummaryTitle extends SummaryStreamEvent {
+  const SummaryTitle(this.title);
+  final String title;
+}
+
+/// The next piece of a template's markdown, appended as is: it may start or end mid-word.
+final class SummaryChunk extends SummaryStreamEvent {
+  const SummaryChunk(this.delta);
+  final String delta;
 }
 
 /// One summary section, as markdown.
@@ -50,22 +71,72 @@ final class SummaryDone extends SummaryStreamEvent {
   const SummaryDone(this.structured, this.coversThrough);
   final Structured structured;
   final DateTime? coversThrough;
+
+  @override
+  bool get isTerminal => true;
+}
+
+/// A streamed reprocess finished: the stored conversation, as the blocking reprocess returns it.
+/// Only [parseReprocessFrame] produces it.
+final class ReprocessStreamDone extends SummaryStreamEvent {
+  const ReprocessStreamDone(this.conversation);
+  final ServerConversation conversation;
+
+  @override
+  bool get isTerminal => true;
 }
 
 /// Another writer holds the summary: poll the conversation instead.
 final class SummaryInProgress extends SummaryStreamEvent {
   const SummaryInProgress();
+
+  @override
+  bool get isTerminal => true;
 }
 
 final class SummaryFailed extends SummaryStreamEvent {
-  const SummaryFailed([this.detail]);
+  const SummaryFailed([this.detail, this.statusCode, this.body]);
   final String? detail;
+
+  /// The HTTP status the blocking reprocess would have answered with, and the error frame's JSON:
+  /// a streamed reprocess reports its refusal in the stream.
+  final int? statusCode;
+  final String? body;
+
+  @override
+  bool get isTerminal => true;
+}
+
+/// Parses one frame of `POST /v1/conversations/{id}/reprocess/stream`: the summary stream's frames,
+/// except that `done:` carries the whole conversation. A conversation still waiting for its
+/// transcript is answered at once with the plain JSON body of the blocking route, not a stream.
+SummaryStreamEvent? parseReprocessFrame(String frame) {
+  final line = frame.trim();
+  final plain = line.startsWith('{');
+  if (!plain && !line.startsWith('done: ')) return parseSummaryFrame(frame);
+  try {
+    final json =
+        jsonDecode(plain ? line : utf8.decode(base64.decode(line.substring(6).trim()))) as Map<String, dynamic>;
+    return ReprocessStreamDone(
+      ServerConversation.fromJson(plain ? json : json['conversation'] as Map<String, dynamic>),
+    );
+  } catch (e) {
+    Logger.debug('reprocess stream: unreadable conversation: ${e.runtimeType}');
+    return const SummaryFailed('bad_done_frame');
+  }
 }
 
 /// Parses one frame of the summary stream. Null for keep-alive and comment frames.
 SummaryStreamEvent? parseSummaryFrame(String frame) {
+  // A chunk's own leading and trailing spaces are text: read it before the frame is trimmed.
+  final raw = frame.trimLeft();
+  if (raw.startsWith('chunk: ')) {
+    return SummaryChunk(raw.substring(7).replaceFirst(RegExp(r'[\r\n]+$'), '').replaceAll('__CRLF__', '\n'));
+  }
   final line = frame.trim();
   if (line.isEmpty || line.startsWith(':')) return null;
+  if (line.startsWith('stage: ')) return SummaryStage(line.substring(7).trim());
+  if (line.startsWith('title: ')) return SummaryTitle(line.substring(7).replaceAll('__CRLF__', '\n'));
   if (line.startsWith('data: ')) return SummarySection(line.substring(6).replaceAll('__CRLF__', '\n'));
   if (line.startsWith('done: ')) {
     try {
@@ -86,10 +157,11 @@ SummaryStreamEvent? parseSummaryFrame(String frame) {
     final payload = line.substring(line.indexOf(':') + 1).trim();
     try {
       final json = jsonDecode(payload);
-      if (json is Map && json['detail'] is String) {
-        return json['detail'] == 'summary_in_progress'
-            ? const SummaryInProgress()
-            : SummaryFailed(json['detail'] as String);
+      if (json is Map) {
+        final detail = json['detail'];
+        if (detail == 'summary_in_progress') return const SummaryInProgress();
+        final status = json['status_code'];
+        return SummaryFailed(detail is String ? detail : null, status is int ? status : null, payload);
       }
     } on FormatException {
       // Fall through to an unspecific failure.

@@ -13,7 +13,7 @@ from utils.apps import (
 )
 import database.notifications as notification_db
 from utils.integration_telemetry import emit_posthog_event
-from models.other import FcmTokenResponse, SaveFcmTokenRequest, SyncUserTimeZoneRequest
+from models.other import FcmTokenResponse, RemoveFcmTokenRequest, SaveFcmTokenRequest, SyncUserTimeZoneRequest
 from models.integrations import IntegrationNotificationResponse
 from utils.notifications import (
     send_notification,
@@ -60,6 +60,16 @@ def save_token(
         'Push Token Status',
         {'status': 'registered', 'platform': platform.lower() if platform else None},
     )
+    return FcmTokenResponse(status='Ok')
+
+
+@router.delete('/v1/users/fcm-token', response_model=FcmTokenResponse)
+def remove_token(
+    data: RemoveFcmTokenRequest,
+    uid: str = Depends(auth.get_current_user_uid),
+) -> FcmTokenResponse:
+    """Stop push delivery to one device of the signed-in account."""
+    notification_db.remove_token(uid, data.fcm_token)
     return FcmTokenResponse(status='Ok')
 
 
