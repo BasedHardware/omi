@@ -1393,14 +1393,40 @@
       "scope": "normalized-omi-consumer-source-review"
     },
     {
-      "expression": "sum(increase(omi_go_batch_session_audio_tasks_total{job=\"prod-omi-workerd\",outcome=\"overdue\"}[1h])) or vector(0)",
+      "expression": "max(omi_go_batch_session_audio_oldest_owed_seconds{job=\"prod-omi-workerd\"}) or vector(0)",
       "file": "alerts/go-batch.json",
       "issues": [],
       "metrics": [
-        "omi_go_batch_session_audio_tasks_total"
+        "omi_go_batch_session_audio_oldest_owed_seconds"
       ],
       "owner_title": "Go Batch recordings have gone a day without playable audio",
       "owner_uid": "omi-go-session-audio-overdue",
+      "panel": null,
+      "pointer": "/data/0/model/expr",
+      "scope": "normalized-omi-consumer-source-review"
+    },
+    {
+      "expression": "( sum(increase(omi_go_session_audio_chunks_total{cluster=\"__run__\",outcome=~\"no_retained_text|conflict|staged_missing|row_sync_off\"}[6h]) or increase(omi_go_session_audio_chunks_total{namespace=\"prod-omi-backend\",job=\"go-playback-saver\",outcome=~\"no_retained_text|conflict|staged_missing|row_sync_off\"}[6h])) / sum(increase(omi_go_session_audio_chunks_total{cluster=\"__run__\",outcome=~\"stored|present|no_retained_text|conflict|staged_missing|row_sync_off\"}[6h]) or increase(omi_go_session_audio_chunks_total{namespace=\"prod-omi-backend\",job=\"go-playback-saver\",outcome=~\"stored|present|no_retained_text|conflict|staged_missing|row_sync_off\"}[6h])) ) and sum(increase(omi_go_session_audio_chunks_total{cluster=\"__run__\",outcome=~\"no_retained_text|conflict|staged_missing|row_sync_off\"}[6h]) or increase(omi_go_session_audio_chunks_total{namespace=\"prod-omi-backend\",job=\"go-playback-saver\",outcome=~\"no_retained_text|conflict|staged_missing|row_sync_off\"}[6h])) >= 100 or vector(0)",
+      "file": "alerts/go-batch.json",
+      "issues": [],
+      "metrics": [
+        "omi_go_session_audio_chunks_total"
+      ],
+      "owner_title": "Go Batch saves are leaving speech without playable audio",
+      "owner_uid": "omi-go-session-audio-unsaved-share",
+      "panel": null,
+      "pointer": "/data/0/model/expr",
+      "scope": "normalized-omi-consumer-source-review"
+    },
+    {
+      "expression": "sum(increase(omi_go_session_audio_chunks_total{cluster=\"__run__\",outcome=\"conflict\"}[30m]) or increase(omi_go_session_audio_chunks_total{namespace=\"prod-omi-backend\",job=\"go-playback-saver\",outcome=\"conflict\"}[30m])) or vector(0)",
+      "file": "alerts/go-batch.json",
+      "issues": [],
+      "metrics": [
+        "omi_go_session_audio_chunks_total"
+      ],
+      "owner_title": "Go Batch met other audio under a piece's name",
+      "owner_uid": "omi-go-session-audio-conflict",
       "panel": null,
       "pointer": "/data/0/model/expr",
       "scope": "normalized-omi-consumer-source-review"
@@ -7632,7 +7658,7 @@
   ],
   "counts": {
     "explicit_bridge": 10,
-    "query_consumers": 494
+    "query_consumers": 496
   },
   "schema_version": 1,
   "source": "repository, not live Grafana export"

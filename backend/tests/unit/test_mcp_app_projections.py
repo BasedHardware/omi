@@ -12,6 +12,7 @@ from fastapi.testclient import TestClient
 from database import apps as apps_db
 from database import apps_catalog_cache, redis_db
 from models.app import App, AppBaseModel, AppCatalogItem, ChatTool
+from models.persona_sources import short_persona_prompt
 from routers import apps as apps_router
 from routers import conversations as conversations_router
 from utils import apps as apps_utils
@@ -469,6 +470,7 @@ def test_moderation_refreshes_catalog_caches(marketplace, app_doc, monkeypatch, 
     detail.assert_called_once_with('app-1')
 
 
+# Typed by the owner, so the desktop client can apply them for everyone who opens the app.
 _SHARED_PROMPTS = {'persona_prompt': 'persona prompt', 'chat_prompt': 'chat prompt'}
 _NOT_FOR_VIEWERS = {
     'email': 'owner@example.test',
@@ -649,11 +651,53 @@ def test_an_app_that_is_not_published_is_shown_to_its_owner_alone(app_routes, ap
     assert app_routes.client.get(_DETAIL).status_code == 404
 
 
+_FACTS = 'Ada works at a harbour. '
+_WRITTEN_BY_OMI = f'You are Ada. {_FACTS}Personal Facts and Context: sails on Sundays'
+
+
+@pytest.mark.parametrize('url', [_DETAIL, _SUGGESTED])
+@pytest.mark.parametrize(
+    'stored',
+    [
+        {'persona_prompt': _WRITTEN_BY_OMI},
+        {'persona_prompt': _FACTS, 'connected_accounts': ['omi']},
+        {'persona_prompt': _FACTS, 'persona_rebuild': ['persona_prompt']},
+    ],
+    ids=['generated', 'connected', 'awaiting-rebuild'],
+)
+def test_other_people_get_a_short_prompt_for_a_persona_omi_wrote(app_routes, app_doc, url, stored):
+    app_doc.update(stored, name='Ada', capabilities=['persona', 'memories'])
+
+    others, owners = _one_app(app_routes.read(url)), _one_app(app_routes.read(url, 'owner'))
+
+    assert others['persona_prompt'] == short_persona_prompt('Ada')
+    assert _FACTS.strip() not in json.dumps(others)
+    assert owners['persona_prompt'] == stored['persona_prompt']
+    assert others['chat_prompt'] == owners['chat_prompt'] == 'chat prompt'
+
+
+@pytest.mark.parametrize('url', [_DETAIL, _SUGGESTED])
+def test_a_generated_chat_prompt_is_left_out_for_other_people(app_routes, app_doc, url):
+    app_doc.update(chat_prompt=_WRITTEN_BY_OMI)
+
+    others, owners = _one_app(app_routes.read(url)), _one_app(app_routes.read(url, 'owner'))
+
+    assert others['chat_prompt'] is None and owners['chat_prompt'] == _WRITTEN_BY_OMI
+    assert others['persona_prompt'] == owners['persona_prompt'] == 'persona prompt'
+
+
+def test_an_app_without_a_persona_prompt_gains_none(app_routes, app_doc):
+    app_doc.update(persona_prompt=None, connected_accounts=['omi'])
+    assert _one_app(app_routes.read(_DETAIL))['persona_prompt'] is None
+
+
 def test_the_stored_record_keeps_every_field(app_doc):
-    app_doc.update(_NOT_FOR_VIEWERS, **_SHARED_PROMPTS, reviews=copy.deepcopy(_REVIEWS))
+    app_doc.update(_NOT_FOR_VIEWERS, reviews=copy.deepcopy(_REVIEWS))
+    app_doc.update(persona_prompt=_WRITTEN_BY_OMI, chat_prompt=_WRITTEN_BY_OMI)
     before = copy.deepcopy(app_doc)
     shown = apps_utils.app_for_viewer(app_doc, 'other')
     assert shown is not None and shown.memory_prompt is None and shown.reviews[0].uid != 'reviewer-1'
+    assert shown.persona_prompt == short_persona_prompt('Calendar Tools') and shown.chat_prompt is None
     assert app_doc == before
 
 

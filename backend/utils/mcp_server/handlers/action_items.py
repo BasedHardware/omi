@@ -6,6 +6,7 @@ from typing import Any, Dict, List, Optional, Tuple
 from fastapi import HTTPException
 from google.api_core.exceptions import DeadlineExceeded, FailedPrecondition
 
+from config.llm_spend import pinecone_enabled
 import database.action_item_sync as action_item_sync_db
 import database.action_items as action_items_db
 from database.conversation_markers import ConversationMarkersUnavailable
@@ -34,6 +35,8 @@ from utils.mcp_server.errors import ToolExecutionError, raise_action_item_index_
 from utils.mcp_server.handlers.conversations import is_safe_conversation_id
 from utils.mcp_server.helpers import parse_mcp_date
 from utils.mcp_server.payloads import admitted_prefix_count
+from utils.memory_search_coverage import track_search_coverage
+from utils.retrieval.action_item_lexical_search import CUT_SHORT_MESSAGE, NONE_IN_LOOKBACK_MESSAGE
 from utils.other.list_budget import LIST_READ_DEFAULT_BUDGET_SECONDS, ListReadBudget, ListReadBudgetExhausted
 
 # Hosted tool pages stop at the shared serialized response cap, leaving room for the envelope
@@ -279,10 +282,15 @@ def search_action_items(
     timezone_name = arguments.get("timezone")
     zone = resolve_timezone(uid, timezone_name) if timezone_name is not None else None
     try:
-        items = mcp_action_items.search_action_items(uid, arguments.get("query"), limit=arguments.get("limit", 10))
+        with track_search_coverage() as coverage:
+            items = mcp_action_items.search_action_items(uid, arguments.get("query"), limit=arguments.get("limit", 10))
     except ValueError as e:
         raise ToolExecutionError(str(e), code=-32602)
-    result = {"action_items": _visible_items(uid, items)}
+    result: Dict[str, Any] = {"action_items": _visible_items(uid, items)}
+    if not coverage.complete:
+        result["message"] = CUT_SHORT_MESSAGE
+    elif not items and not pinecone_enabled():
+        result["message"] = NONE_IN_LOOKBACK_MESSAGE
     return localize_timestamps(result, zone) if zone is not None else result
 
 
