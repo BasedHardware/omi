@@ -3083,7 +3083,7 @@ def commit_projection(
                     'v3_pending_since': observed[rid].get('v3_pending_since')
                     or recording.get('v3_pending_since')
                     or datetime.now(timezone.utc),
-                    **deleted_copies.stored(recording, datetime.now(timezone.utc)),
+                    **deleted_copies.stored(recording, claims, datetime.now(timezone.utc)),
                 }
                 if recording.get(SIZE_HELD):
                     # Held for size: its claims only, as below.
@@ -3138,7 +3138,7 @@ def commit_projection(
                 and not recording.get('_v3_derive')
                 and not recording.get('v3_backfill_run')
                 and recording.get('status') == 'completed',
-                **deleted_copies.stored(recording, datetime.now(timezone.utc)),
+                **deleted_copies.stored(recording, claims, datetime.now(timezone.utc)),
                 **(backfill_conversion(recording) if recording.get('_v3_derive') else {}),
             }
             if recording.get('_v3_rederive_live'):

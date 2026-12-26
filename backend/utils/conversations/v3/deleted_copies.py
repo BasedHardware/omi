@@ -9,7 +9,7 @@ Only time that is surely deleted is left out, and only from the same sound. When
 is shown. A line that a conversation already shows stays there: its span is among the recording's ``claims``. One that is
 said wholly during a line that stays, stays too: its sound plays there, and a cut could not take it alone. What one pass
 has hidden stays hidden until an operator opens the deletion: a mark that is gone, or a later pass that cannot compare
-the recording, never brings deleted speech back.
+the recording, never brings deleted speech back. Only a longer line does that arrives later, stays, and covers it.
 
 ``omi-support-ops late-sound show`` brings the speech back at the person's request for ``TERM`` from the deletion, and
 never less than ``LEAST`` from when it was hidden. Then a sweep cuts it out of the recording
@@ -63,6 +63,8 @@ NOTHING_HIDDEN = {HIDDEN_SPANS: [], HIDDEN_LINES: '', HIDDEN_SINCE: None, HIDDEN
 # after it was hidden: the four days in between are for whatever delays its end, and for somebody to look at that.
 TERM = timedelta(days=26)
 LEAST = timedelta(days=14)
+# When what stops the end, or the erasure after it, is asked about again.
+LATER = timedelta(days=1)
 # In a stored hidden span and in its cut: the deletions that hid it.
 DELETED_BY = 'deleted_by'
 # In a stored hidden span and in its cut: when its lines can no longer be brought back.
@@ -312,8 +314,8 @@ def term_cuts(row: Mapping[str, Any], now: datetime) -> tuple[list[dict[str, Any
     return cuts, left
 
 
-def stored(row: Mapping[str, Any], now: datetime) -> dict[str, Any]:
-    """What the builder's commit writes on a recording about its hidden speech."""
+def stored(row: Mapping[str, Any], claims: list[Any], now: datetime) -> dict[str, Any]:
+    """What the builder's commit writes on a recording about its hidden speech. ``claims`` is what it shows then."""
 
     def took(low: float, high: float) -> set[str]:
         return {mark['id'] for start, end, mark in row.get(DELETIONS) or () if start < high and end > low}
@@ -332,12 +334,21 @@ def stored(row: Mapping[str, Any], now: datetime) -> dict[str, Any]:
             )
         )
 
+    until = utc(row.get(HIDDEN_UNTIL))
+    # What a term cut is still stored, and a recording that shows nothing is erased for that. So somebody has to look,
+    # also when it showed something until this pass, or when another recording shows its last hidden part, which was
+    # opened.
+    waits_to_go = bool(term_cut_already(row)) and not claims
+    if waits_to_go:
+        until = min(until or now + LATER, now + LATER)
     if not hides_speech(row):
         if HIDES_SPEECH not in row:
             return {}
-        nothing = {HIDES_SPEECH: False, **NOTHING_HIDDEN}
-        if not row[HIDES_SPEECH]:
-            # A recording whose term is over can still wait to be erased (``erasure_waits``), also since this pass began.
+        nothing: dict[str, Any] = {HIDES_SPEECH: False, **NOTHING_HIDDEN}
+        if waits_to_go:
+            nothing.update({HIDDEN_SINCE: row.get(HIDDEN_SINCE), HIDDEN_UNTIL: until})
+        elif not row[HIDES_SPEECH]:
+            # A look that is due can have been set since this pass began.
             del nothing[HIDDEN_UNTIL], nothing[HIDDEN_SINCE]
         return nothing
     lines = _hidden_lines(row, now)
@@ -350,7 +361,7 @@ def stored(row: Mapping[str, Any], now: datetime) -> dict[str, Any]:
         ],
         HIDDEN_LINES: ''.join(sorted({_code(low, high) for low, high, end in lines if end is not None})),
         HIDDEN_SINCE: utc(row.get(HIDDEN_SINCE)) or now,
-        HIDDEN_UNTIL: min(ends[0], utc(row.get(HIDDEN_UNTIL)) or ends[0]),
+        HIDDEN_UNTIL: min(ends[0], until or ends[0]),
     }
 
 

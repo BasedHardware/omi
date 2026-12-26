@@ -118,26 +118,35 @@ def test_stale_reconcile_cannot_put_claims_back_after_sync_redirect(owner):
     assert bridge['deleted_spans'] == claims
 
 
-@pytest.mark.parametrize('field', ['deleted_spans', 'send_blocked_spans'])
-@pytest.mark.parametrize('holder', ['late', 'early'])
+HIDES = 'v3_hides_speech'
+SHOWS_A_DELETION = ['deleted_spans', 'send_blocked_spans', HIDES]
+
+
+def deletion(field, claim):
+    return True if field == HIDES else [{**claim, 'conversation_id': 'gone'}]
+
+
+@pytest.mark.parametrize(
+    'holder,field', [*((side, field) for side in ('late', 'early') for field in SHOWS_A_DELETION[:2]), ('late', HIDES)]
+)
 def test_a_recording_that_shows_a_deletion_keeps_its_claims(owner, field, holder):
     """A redirect would carry the deleted speech away from the mark that keeps it back."""
     client, user, coll = owner
     _, claims = seed(owner)
     coll.document('late').update({'deleted': True, 'discarded': True, 'sync_merged_into': 'early'})
     coll.document('early').update({'sync_merged_from': ['late']})
-    coll.document(holder).update({field: [{**claims[0], 'conversation_id': 'gone'}]})
+    coll.document(holder).update({field: deletion(field, claims[0])})
     result = repair(client, user.id, 'late', mode='preview')
     assert result['outcome'] == 'skipped' and result['reason'] in ('deletion_custody', 'audio_or_deletion_custody')
     assert coll.document('late').get().to_dict()['claims'] == claims
 
 
-@pytest.mark.parametrize('field', ['deleted_spans', 'send_blocked_spans'])
+@pytest.mark.parametrize('field', SHOWS_A_DELETION)
 def test_an_upload_does_not_absorb_a_recording_that_shows_a_deletion(owner, field):
     client, user, coll = owner
     begin, claims = seed(owner)
     # The deleted card listed this recording but held no claim on it.
-    coll.document('late').update({'claims': [], field: [{**claims[0], 'conversation_id': 'gone'}]})
+    coll.document('late').update({'claims': [], field: deletion(field, claims[0])})
     coll.document('bridge').set(source('bridge', begin, 'Unrelated synthetic speech about the weather.'))
 
     @firestore.transactional

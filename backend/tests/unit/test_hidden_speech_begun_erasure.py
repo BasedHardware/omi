@@ -10,6 +10,8 @@ from database.batch_go_privacy import StillInGo
 from tests.unit.fixtures.deleted_copies_owner import (  # noqa: F401 -- owner is a fixture
     MARK,
     OTHER,
+    at,
+    builder,
     cards_after,
     delete,
     delete_card,
@@ -19,9 +21,10 @@ from tests.unit.fixtures.deleted_copies_owner import (  # noqa: F401 -- owner is
 )
 from tests.unit.test_hidden_speech_term import DAY, HOLD, LIST_SENT, sweep, until  # noqa: F401 -- sweep is a fixture
 from tests.unit.test_hidden_speech_term_waits import waiting  # noqa: F401 -- a fixture
-from utils.conversations.v3 import metrics, service
+from utils.conversations.v3 import deleted_copies, metrics, service
 
 MARGIN = timedelta(minutes=5)
+SECOND = ('users', 'u', 'conversations', 'second')
 
 
 def late():
@@ -220,4 +223,56 @@ async def test_a_later_pass_keeps_the_daily_look_and_the_first_time(owner, monke
     first, end, _ = await hidden_in_two_passes(owner, monkeypatch, days=20)
     assert await sweep(end) == (['cut'], 0)
     await cards_after(owner, monkeypatch, dict(owner.rows[OTHER]))
-    assert owner.rows[OTHER]['v3_hidden_since'] == first and until(owner) == end + DAY
+    assert owner.rows[OTHER]['v3_hidden_since'] == first and until(owner) <= end + DAY
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('begins', [-10, 60], ids=['another recording shows it', 'it shows it itself'])
+async def test_a_part_that_was_cut_goes_after_the_last_hidden_one_was_opened(
+    owner, monkeypatch, sweep, waiting, begins
+):  # noqa: F811
+    """An operator opens the deletion, and two recordings have the words. The earlier one shows them, so the one that
+    was cut can hide nothing and show nothing. What its term cut is stored in it until somebody looks."""
+    _, end, _ = await hidden_in_two_passes(owner, monkeypatch, days=20)
+    assert await sweep(end) == (['cut'], 0)
+    same = {**words(100, 128), 'start': 100 - begins, 'end': 128 - begins}
+    owner.rows[SECOND] = recording(same, v3_pending_since=at(begins), started_at=at(begins), created_at=at(begins))
+    owner.rows[MARK]['late_sound_shown_at'] = at(4000)
+    builder(monkeypatch)
+    for _ in range(3):
+        owner.rows[OTHER]['v3_pending'] = owner.rows[SECOND]['v3_pending'] = True
+        await service.reconcile('u')
+    row, alone = owner.rows[OTHER], begins < 0
+    assert not row['v3_hides_speech'] and bool(row['claims']) is not alone
+    assert bool(owner.rows[SECOND]['claims']) is alone
+    assert await sweep(end + DAY + MARGIN) == (['erased'] if alone else [], 0)
+    assert store._audio_purge_due(row) is alone and (until(owner) is None) is not alone
+
+
+CUT = {'conversation_id': deleted_copies.TERM_CUT, 'start': at(2), 'end': at(28), 'until': at(3600), 'deleted_by': []}
+CLAIM = {'conversation_id': 'card', 'start': at(100), 'end': at(128)}
+
+
+@pytest.mark.parametrize('look', [None, at(3000), at(9000) + 5 * DAY], ids=['no look', 'a look is due', 'one far away'])
+@pytest.mark.parametrize('hid', [True, False])
+def test_a_recording_that_was_cut_and_shows_nothing_is_looked_at_within_a_day(hid, look):
+    """However it came to that. One that shows something needs no look, and one that was not cut does not either."""
+    row = {**recording(words(2, 28), words(100, 128)), 'id': 'other', 'v3_hides_speech': hid}
+    row.update(v3_hidden_since=at(5), v3_hidden_until=look, deleted_spans=[CUT], claims=[CLAIM])
+    now = at(9000)
+    kept = {**row, **deleted_copies.stored(row, [], now)}
+    assert kept['v3_hidden_until'] == min(look or now + DAY, now + DAY) and kept['v3_hidden_since'] == at(5)
+    assert not kept['v3_hides_speech'] and not kept.get('v3_hidden_spans')
+    for shows, cuts in (([CLAIM], [CUT]), ([], [{**CUT, 'conversation_id': 'gone'}])):
+        kept = {**row, 'deleted_spans': cuts}
+        kept.update(deleted_copies.stored(kept, shows, now))
+        assert kept['v3_hidden_until'] == (None if hid else look)
+
+
+def test_so_is_one_that_still_hides_another_part(owner):  # noqa: F811
+    """It showed something until this pass, so nobody looked, and the other part waits for its own end."""
+    held = {**recording(words(30, 58)), 'id': 'other', 'deleted_spans': [CUT]}
+    deleted_copies.find(owner, 'u', [held])
+    now = at(9000)
+    assert deleted_copies.stored(held, [], now)['v3_hidden_until'] == now + DAY
+    assert deleted_copies.stored(held, [CLAIM], now)['v3_hidden_until'] > now + 13 * DAY

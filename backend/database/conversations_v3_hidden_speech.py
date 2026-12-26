@@ -30,6 +30,7 @@ from utils.conversations.v3.deleted_copies import (
     HIDDEN_SPANS,
     HIDDEN_UNTIL,
     HIDES_SPEECH,
+    LATER,
     NOTHING_HIDDEN,
     TERM,
     UNTIL,
@@ -41,8 +42,6 @@ from utils.conversations.v3.deleted_copies import (
 )
 
 PAGE = 500
-# When what stops the end is asked about again.
-LATER = timedelta(days=1)
 # Go looks for words whose time is over every ten minutes, and erases them an hour late.
 AFTER_GO = timedelta(hours=1)
 # The end waits for words that Go hid later, but not longer than this: 30 days are the most for all of it.

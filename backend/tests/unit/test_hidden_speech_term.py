@@ -369,14 +369,14 @@ def test_a_new_line_has_its_own_14_days_although_less_is_hidden_than_before(owne
     """One pass shows the lines around it, and hides it in the time that they had."""
     held = {**recording(words(2, 20), words(50, 58)), 'id': 'other'}
     deleted_copies.find(owner, 'u', [held])
-    first = {**held, **deleted_copies.stored(held, at(9000))}
+    first = {**held, **deleted_copies.stored(held, [], at(9000))}
     shown = [{'conversation_id': 'card', 'start': at(low), 'end': at(high)} for low, high in ((2, 20), (50, 58))]
     lines = recording(words(2, 20), words(30, 35), words(50, 58))['transcript_segments']
     then = first['v3_hidden_until'] - DAY
     for claims in ([], shown):
         more = {**first, 'transcript_segments': lines, 'claims': claims}
         deleted_copies.find(owner, 'u', [more])
-        ends = {span['start']: span['until'] for span in deleted_copies.stored(more, then)['v3_hidden_spans']}
+        ends = {span['start']: span['until'] for span in deleted_copies.stored(more, [], then)['v3_hidden_spans']}
         assert ends[at(30)] == then + 14 * DAY and len(ends) == (1 if claims else 3)
 
 
@@ -388,7 +388,7 @@ def test_each_part_ends_with_the_deletion_that_took_it(owner):  # noqa: F811
     owner.rows[FIRST]['deleted_spans'].append({'conversation_id': 'second', 'start': at(40), 'end': at(60)})
     held = {**recording(words(2, 18), words(42, 58)), 'id': 'other'}
     deleted_copies.find(owner, 'u', [held])
-    kept = deleted_copies.stored(held, at(3600) + 9 * DAY)
+    kept = deleted_copies.stored(held, [], at(3600) + 9 * DAY)
     assert [span['until'] for span in kept['v3_hidden_spans']] == [at(3600) + 26 * DAY, at(3600) + 35 * DAY]
     assert kept['v3_hidden_until'] == at(3600) + 26 * DAY
 
@@ -399,8 +399,8 @@ def test_the_same_lines_do_not_begin_the_term_again(owner):  # noqa: F811
         held = {**recording(words(2.13, 9.37), words(9.51, 30.17)), 'id': 'other'}
         held['started_at'] = at(0) + timedelta(microseconds=micros)
         deleted_copies.find(owner, 'u', [held])
-        first = deleted_copies.stored(held, at(9000))
-        again = deleted_copies.stored({**held, **first}, at(9000) + 20 * DAY)
+        first = deleted_copies.stored(held, [], at(9000))
+        again = deleted_copies.stored({**held, **first}, [], at(9000) + 20 * DAY)
         assert again == first
 
 
@@ -412,7 +412,7 @@ def test_a_cut_never_touches_the_line_that_stays_next_to_it(owner):  # noqa: F81
         # The middle of the first line is in deleted time, that of the second one is not.
         held = {**recording(words(20, end), words(end, 60)), 'id': 'other'}
         deleted_copies.find(owner, 'u', [held])
-        cuts, _ = deleted_copies.term_cuts({**held, **deleted_copies.stored(held, at(9000))}, at(9000) + 60 * DAY)
+        cuts, _ = deleted_copies.term_cuts({**held, **deleted_copies.stored(held, [], at(9000))}, at(9000) + 60 * DAY)
         assert len(cuts) == 1 and cuts[0]['start'] == at(20)
         ended = {**held, 'deleted_spans': cuts}
         ((low, _),) = deleted_copies._lines(ended)
@@ -422,7 +422,7 @@ def test_a_cut_never_touches_the_line_that_stays_next_to_it(owner):  # noqa: F81
 def test_a_line_without_length_is_cut_too(owner):  # noqa: F811
     held = {**recording(words(5, 5)), 'id': 'other'}
     deleted_copies.find(owner, 'u', [held])
-    cuts, _ = deleted_copies.term_cuts({**held, **deleted_copies.stored(held, at(9000))}, at(9000) + 60 * DAY)
+    cuts, _ = deleted_copies.term_cuts({**held, **deleted_copies.stored(held, [], at(9000))}, at(9000) + 60 * DAY)
     assert len(cuts) == 1 and not list(deleted_copies._lines({**held, 'deleted_spans': cuts}))
 
 
@@ -434,7 +434,7 @@ def test_a_pause_that_was_not_deleted_is_not_cut(owner):  # noqa: F811
     owner.rows[FIRST]['deleted_spans'].append({'conversation_id': 'second', 'start': at(40), 'end': at(60)})
     held = {**recording(words(2, 18), words(42, 58)), 'id': 'other'}
     deleted_copies.find(owner, 'u', [held])
-    spans = deleted_copies.stored(held, at(9000))['v3_hidden_spans']
+    spans = deleted_copies.stored(held, [], at(9000))['v3_hidden_spans']
     assert [(span['start'], span['end'], span['deleted_by']) for span in spans] == [
         (at(2), at(18), ['gone']),
         (at(42), at(58), ['second']),
@@ -557,7 +557,7 @@ def test_hidden_lines_are_stored_as_few_spans(owner):  # noqa: F811
     held = {**recording(*spoken, words(2980, 2995), words(2990, 3100)), 'id': 'other'}
     deleted_copies.find(owner, 'u', [held])
     assert deleted_copies.hides(held, at(430), at(440)) and not deleted_copies.hides(held, at(2990), at(3100))
-    spans = deleted_copies.stored(held, at(9000))['v3_hidden_spans']
+    spans = deleted_copies.stored(held, [], at(9000))['v3_hidden_spans']
     assert [(span['start'], span['end']) for span in spans] == [
         (at(0), at(299)),
         (at(400), at(440)),

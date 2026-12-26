@@ -81,8 +81,8 @@ def _cut_patch(recording, conversation_id, row):
 
 
 def shows_deletion(recording):
-    """Part of this recording was deleted, whether or not its cut is written yet."""
-    return bool(recording.get('deleted_spans') or recording.get(SEND_BLOCKED))
+    """Part of it was deleted, whether or not its cut is written yet, or is hidden because it was deleted elsewhere."""
+    return bool(recording.get('deleted_spans') or recording.get(SEND_BLOCKED) or recording.get('v3_hides_speech'))
 
 
 def _block_patch(recording, conversation_id, row):

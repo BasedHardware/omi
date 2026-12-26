@@ -102,6 +102,16 @@ async def test_a_deleted_line_that_arrives_after_the_one_over_it(owner, monkeypa
 
 
 @pytest.mark.asyncio
+async def test_a_longer_line_that_arrives_over_a_hidden_one_brings_it_back(owner, monkeypatch):
+    """The one exception to what stays hidden. Its sound plays in the line that stays, and no cut could take it alone."""
+    assert begins(await cards_after(owner, monkeypatch, recording(words(50, 58), words(100, 158)))) == [100]
+    more = recording(words(49, 90), words(50, 58), words(100, 158))['transcript_segments']
+    held = {**owner.rows[OTHER], 'transcript_segments': more}
+    assert await each_pass(owner, monkeypatch, held) == [[49, 50, 100]] * 3
+    assert not owner.rows[OTHER]['v3_hides_speech'] and until(owner) is None
+
+
+@pytest.mark.asyncio
 async def test_a_deletion_that_comes_between_two_passes(owner, monkeypatch):
     """The first pass showed one line. Then the minute before it is deleted, and its lines arrive here too."""
     deletion = {path: owner.rows.pop(path) for path in (MARK, FIRST)}

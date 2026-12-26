@@ -1,6 +1,6 @@
 """The end of the term of hidden speech erases nothing that nobody was shown yet (conversations_v3_hidden_speech.py)."""
 
-from datetime import timedelta
+from datetime import datetime, timedelta, timezone
 
 import pytest
 
@@ -214,8 +214,8 @@ async def test_a_pass_that_began_before_does_not_forget_the_next_look(owner, mon
     waiting['held'] = True
     assert term.erasure_waits('u', OTHER[-1], firestore_client=owner)
     look = until(owner)
-    owner.rows[OTHER].update(deleted_copies.stored(loaded, over))
-    assert look is not None and until(owner) == look, 'nobody looks again'
+    owner.rows[OTHER].update(deleted_copies.stored(loaded, [], datetime.now(timezone.utc)))
+    assert look <= until(owner) < look + timedelta(minutes=1), 'nobody looks again'
 
 
 @pytest.mark.asyncio
