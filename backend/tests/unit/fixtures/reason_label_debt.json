@@ -1321,7 +1321,7 @@
       "why": "pre-existing; unreviewed"
     },
     {
-      "path": "utils/stt/streaming.py",
+      "path": "utils/stt/streaming_modulate.py",
       "function": "SafeModulateSocket.send",
       "label": "provider",
       "shape": "attribute",
