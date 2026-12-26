@@ -345,6 +345,12 @@ OMI_AUDIO_TIMELINE_REPLAY_CONFLICTS_TOTAL = Counter(
     'v2 audio frames dropped because an already-accepted range holds different bytes',
 )
 
+# Text a phone wrote for held audio that its owner had deleted meanwhile. Counts requests, no identity labels.
+HELD_REPLAY_DELETED_TEXT = Counter(
+    'omi_held_replay_deleted_text_total',
+    'Phone transcripts of held audio not stored because the owner deleted what they cover',
+    ['outcome'],
+)
 OMI_AUDIO_TIMELINE_CHUNKS_WRITTEN_TOTAL = Counter(
     'omi_audio_timeline_chunks_written_total',
     'Successful audio chunk upload completions, by span metadata presence; an idempotent retry can complete the same object more than once',

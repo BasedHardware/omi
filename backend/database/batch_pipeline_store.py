@@ -440,6 +440,7 @@ def defer_held_rejoin(tx: FirestoreTransaction, uid: str, conversation_id: str, 
         'finished_at',
         'language',
         'data_protection_level',
+        'v3_audio_purge_pending',
     }
     if fields.keys() - allowed or not fields.get('local_replay_unit_ids'):
         raise ValueError('invalid held replay patch')

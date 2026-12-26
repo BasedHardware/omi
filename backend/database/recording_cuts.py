@@ -3,6 +3,7 @@
 The planners only read. A delete commits their writes together with the card's tombstone.
 """
 
+from datetime import datetime
 from typing import Any
 
 # A deleted interval whose cut still waits for the erasure. Only the vendor send check reads it.
@@ -82,6 +83,41 @@ def _cut_patch(recording, conversation_id, row):
 def shows_deletion(recording):
     """Part of this recording was deleted, whether or not its cut is written yet."""
     return bool(recording.get('deleted_spans') or recording.get(SEND_BLOCKED))
+
+
+def owner_deletions(client, uid, recording):
+    """What its owner deleted of this recording: ``(intervals, until)``. Reads only.
+
+    ``until`` is the last delete when no conversation is left. The recording is then deleted whole up to that
+    moment, like its audio, but not what was recorded later. A merge hands its claims on and marks what it removed,
+    so neither is a delete by the owner. Undo can still restore a backfill donor, so a donor is only cut.
+    """
+    claims = recording.get('claims') or []
+    spans = [*(recording.get('deleted_spans') or ()), *(recording.get(SEND_BLOCKED) or ())]
+    ids = {row['conversation_id'] for row in (*claims, *spans)}
+    if not ids:
+        return [], None
+    marks = client.collection('users').document(uid).collection('deleted_conversations')
+    found = {m.id: m.to_dict() or {} for m in client.get_all([marks.document(cid) for cid in sorted(ids)]) if m.exists}
+    merged = {cid for cid, mark in found.items() if mark.get('sync_merged_into')}
+    spans = [s for s in spans if s['conversation_id'] not in merged]
+    gone = {s['conversation_id'] for s in spans}
+    claimed = {c['conversation_id'] for c in claims}
+    # A delete accepted before blocks existed, or on a full recording, left only its mark.
+    for cid in sorted((claimed & found.keys()) - merged - gone):
+        if any(c.get('start') is None or c.get('end') is None for c in claims):
+            raise ValueError('unknown_deleted_interval')
+        spans.extend(_own_intervals(recording, cid, {}))
+        gone.add(cid)
+    times = [found.get(cid, {}).get('deleted_at') for cid in gone]
+    if (
+        not gone
+        or claimed - gone
+        or recording.get('v3_backfill_run')
+        or not all(isinstance(t, datetime) for t in times)
+    ):
+        return spans, None
+    return spans, max(times)
 
 
 def _block_patch(recording, conversation_id, row):
