@@ -1690,6 +1690,7 @@ void main() {
         BeeEncryptionStatus.keyDoesNotDecrypt,
         BeeEncryptionStatus.installRejected,
         BeeEncryptionStatus.noSecureIds,
+        BeeEncryptionStatus.noAudio,
       ]) {
         BeeDeviceConnection.encryptionStatus.value = {beeId: status};
         expect(provider.pendantCaptureVerified, isFalse, reason: '$status must not read as listening');

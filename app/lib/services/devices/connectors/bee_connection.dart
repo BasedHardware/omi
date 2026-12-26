@@ -70,6 +70,10 @@ enum BeeEncryptionStatus {
   /// listening. Set before the secure-id round trips so no surface goes live
   /// during the handshake window.
   connecting,
+
+  /// [BeeDeviceConnection.audioWait] passed in [awaitingAudio] with nothing
+  /// readable. The first readable frame still ends it.
+  noAudio,
 }
 
 class BeeDeviceConnection extends CustomDeviceConnection {
@@ -116,6 +120,12 @@ class BeeDeviceConnection extends CustomDeviceConnection {
   /// could add up to about half a minute before audio is subscribed; past this,
   /// setup is called failed and audio is subscribed anyway.
   static const Duration setupDeadline = Duration(seconds: 15);
+
+  /// How long [BeeEncryptionStatus.awaitingAudio] may last before it is called
+  /// [BeeEncryptionStatus.noAudio]. A quiet room doesn't count: it still sends
+  /// audio frames, and the first one ends the wait.
+  static const Duration audioWait = Duration(minutes: 2);
+  Timer? _audioWaitTimer;
 
   // Encrypted firmware (0.6.1 and later).
   bool _encrypted = false;
@@ -488,6 +498,14 @@ class BeeDeviceConnection extends CustomDeviceConnection {
 
   void _status(BeeEncryptionStatus status) {
     _trace('status', {'status': status.name});
+    _audioWaitTimer?.cancel();
+    if (status == BeeEncryptionStatus.awaitingAudio) {
+      _audioWaitTimer = Timer(audioWait, () {
+        if (encryptionStatus.value[device.id] == BeeEncryptionStatus.awaitingAudio) {
+          _status(BeeEncryptionStatus.noAudio);
+        }
+      });
+    }
     _report(device.id, status);
   }
 
@@ -562,6 +580,7 @@ class BeeDeviceConnection extends CustomDeviceConnection {
   void onPhysicalConnectionLost() {
     super.onPhysicalConnectionLost();
     _trace('link_lost');
+    _audioWaitTimer?.cancel();
     _resetSession();
   }
 

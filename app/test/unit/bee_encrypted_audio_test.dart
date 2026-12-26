@@ -105,7 +105,11 @@ class _FakeBeeTransport extends DeviceTransport {
       audioSubscriptions++;
       return const Stream.empty();
     }
-    return _control.stream;
+    // A cancel that completes in the caller's zone, so a handshake can finish under fakeAsync.
+    return Stream.multi((listener) {
+      final sub = _control.stream.listen(listener.add);
+      listener.onCancel = () async => unawaited(sub.cancel());
+    });
   }
 
   @override
@@ -698,6 +702,72 @@ void main() {
         expect(transport.installedToken, isNull);
         expect(status(), BeeEncryptionStatus.setupFailed);
         expect(conn.isEncryptedStream, isFalse);
+      });
+    });
+
+    group('a connected Bee that sends nothing readable', () {
+      // [firmware] '' is a bracelet that never reported its version and may send plain AAC.
+      void waitingFor(String firmware, void Function(FakeAsync async) body) => fakeAsync((async) {
+            BeeKeyStore.save(id, BeeKeyMaterial.fromBytes(vToken)!);
+            async.flushMicrotasks();
+            connectTo(_FakeBeeTransport(
+                sealed: true, secureId: firmware.isEmpty ? const [] : const [1, 2, 3, 4, 5, 6, 7, 8]));
+            run(firmware);
+            async.flushMicrotasks();
+            expect(status(), BeeEncryptionStatus.awaitingAudio);
+            body(async);
+          });
+      const almost = Duration(seconds: 119);
+      const past = Duration(seconds: 2);
+
+      for (final firmware in ['0.6.1', '']) {
+        final name = firmware.isEmpty ? 'unknown firmware' : 'a set key';
+        test('reads as no audio after two minutes and stays so ($name)', () {
+          waitingFor(firmware, (async) {
+            async.elapse(almost);
+            expect(BeeDeviceConnection.beeCaptureActionRequired(status()), isFalse);
+            async.elapse(past);
+            expect(status(), BeeEncryptionStatus.noAudio);
+            expect(BeeDeviceConnection.beeCaptureActionRequired(status()), isTrue);
+            expect(BeeDeviceConnection.beeCaptureVerified(status()), isFalse);
+            async.elapse(const Duration(hours: 1));
+            expect(status(), BeeEncryptionStatus.noAudio);
+          });
+        });
+
+        test('the first readable frame ends it without a reconnect ($name)', () {
+          waitingFor(firmware, (async) {
+            async.elapse(almost + past);
+            final frames = firmware.isEmpty
+                ? conn.processAudioPackets([0, 0, ...vStreamFrames.first, ...vStreamFrames[1]])
+                : feed(vStreamPackets);
+            expect(frames.first, vStreamFrames.first);
+            expect(BeeDeviceConnection.beeCaptureVerified(status()), isTrue);
+          });
+        });
+      }
+
+      test('one readable frame settles it: a quiet room after that is never called no audio', () {
+        waitingFor('0.6.1', (async) {
+          async.elapse(almost);
+          feed(vStreamPackets);
+          async.elapse(const Duration(hours: 1));
+          expect(status(), BeeEncryptionStatus.ready);
+        });
+      });
+
+      test('a lost link ends the wait, and the next link gets its own two minutes', () {
+        waitingFor('0.6.1', (async) {
+          async.elapse(almost);
+          transport.emit(DeviceTransportState.disconnected);
+          async.elapse(const Duration(minutes: 5));
+          expect(status(), isNot(BeeEncryptionStatus.noAudio));
+          transport.emit(DeviceTransportState.connected);
+          async.elapse(almost);
+          expect(status(), BeeEncryptionStatus.awaitingAudio);
+          async.elapse(past);
+          expect(status(), BeeEncryptionStatus.noAudio);
+        });
       });
     });
 

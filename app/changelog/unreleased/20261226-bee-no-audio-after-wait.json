@@ -1,0 +1,3 @@
+{
+  "change": "A Bee bracelet that is connected but sends no sound now shows \"No audio from pendant\" with Reconnect after two minutes, instead of \"Checking recording…\" for as long as it stays connected."
+}

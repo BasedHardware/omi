@@ -1,0 +1,12 @@
+{
+  "version": 1,
+  "images": [
+    {
+      "file": "001-mobile-ios-bee-no-audio.png",
+      "platform": "mobile-ios",
+      "description": "Home rows for a connected Bee: just connected, and after two minutes without sound",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    }
+  ]
+}

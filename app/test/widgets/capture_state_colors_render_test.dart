@@ -24,6 +24,7 @@ import 'package:omi/pages/conversations/widgets/quiet_status_marks.dart';
 import 'package:omi/providers/capture_provider.dart';
 import 'package:omi/services/capture/capture_seams.dart';
 import 'package:omi/services/capture/local_segment_store.dart';
+import 'package:omi/services/devices/connectors/bee_connection.dart';
 import 'package:omi/services/wals/wal_interfaces.dart';
 import 'package:omi/ui/ui.dart';
 import 'package:omi/utils/enums.dart';
@@ -114,6 +115,26 @@ class _Capture extends CaptureProvider {
   BtDevice? get recordingDevice => _omi;
 }
 
+/// Recording from a Bee, with the audio health the app itself reads from the bracelet's status.
+class _BeeCapture extends CaptureProvider {
+  _BeeCapture(BtDevice bee)
+      : super(
+          walService: _Wal(),
+          connectivity: CaptureConnectivityBoundary(
+              initiallyConnected: true, changes: const Stream.empty(), isConnected: () => true),
+          bleListeners: _Ble(),
+          inProgressConversationLoader: () async {},
+          localSegmentStore: LocalSegmentStore.disabled(),
+        ) {
+    updateRecordingDevice(bee);
+  }
+
+  @override
+  String? get liveCaptureSource => 'bee';
+  @override
+  RecordingState get recordingState => RecordingState.deviceRecord;
+}
+
 void main() {
   setUp(() async {
     SharedPreferences.setMockInitialValues({});
@@ -168,6 +189,75 @@ void main() {
     for (final key in ['resuming', 'paused']) {
       expect(tester.getSize(find.byKey(Key(key))), tester.getSize(find.byKey(const Key('listening'))),
           reason: '$key keeps the row height');
+    }
+  });
+
+  testWidgets('a Bee that sends no sound stops saying Checking recording', (tester) async {
+    tester.view.physicalSize = const Size(390, 260);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final previous = OmiColors.active;
+    OmiColors.active = OmiPalette.light;
+    addTearDown(() => OmiColors.active = previous);
+    if (_evidence.isNotEmpty) await tester.runAsync(_loadFonts);
+    addTearDown(() => BeeDeviceConnection.encryptionStatus.value = const {});
+    BeeDeviceConnection.encryptionStatus.value = const {
+      'waiting': BeeEncryptionStatus.awaitingAudio,
+      'silent': BeeEncryptionStatus.awaitingAudio,
+    };
+    final captures = <CaptureProvider>[];
+    CaptureProvider bee(String id) {
+      captures.add(_BeeCapture(BtDevice(id: id, name: 'Bee', type: DeviceType.bee, rssi: -40)));
+      return captures.last;
+    }
+
+    const boundary = ValueKey('bee_no_audio_evidence');
+    await tester.pumpWidget(RepaintBoundary(
+      key: boundary,
+      child: MaterialApp(
+        debugShowCheckedModeBanner: false,
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
+        theme: buildOmiTheme(brightness: Brightness.light),
+        home: Scaffold(
+          backgroundColor: OmiColors.surface0,
+          body: Column(mainAxisAlignment: MainAxisAlignment.center, children: [
+            row(bee('waiting')),
+            KeyedSubtree(key: const Key('silent'), child: row(bee('silent'))),
+          ]),
+        ),
+      ),
+    ));
+    await tester.pump();
+    final l10n = AppLocalizationsEn();
+    expect(find.text(l10n.checkingRecording), findsNWidgets(2));
+    expect(find.byKey(const Key('home_live_reconnect')), findsNothing);
+
+    BeeDeviceConnection.encryptionStatus.value = const {
+      'waiting': BeeEncryptionStatus.awaitingAudio,
+      'silent': BeeEncryptionStatus.noAudio,
+    };
+    await tester.pump();
+    Finder silent(Finder what) => find.descendant(of: find.byKey(const Key('silent')), matching: what);
+    expect(silent(find.text(l10n.captureNoAudioFromPendant)), findsOneWidget);
+    expect(silent(find.byKey(const Key('home_live_reconnect'))), findsOneWidget);
+    expect(find.text(l10n.checkingRecording), findsOneWidget);
+
+    if (_evidence.isNotEmpty) {
+      _paintProductFont(tester.renderObject<RenderRepaintBoundary>(find.byKey(boundary)));
+      await tester.pump();
+      await tester.runAsync(() async {
+        final image = await tester.renderObject<RenderRepaintBoundary>(find.byKey(boundary)).toImage(pixelRatio: 3);
+        final bytes = await image.toByteData(format: ui.ImageByteFormat.png);
+        final dir = await Directory(_evidence).create(recursive: true);
+        await File('${dir.path}/001-mobile-ios-bee-no-audio.png').writeAsBytes(bytes!.buffer.asUint8List());
+        image.dispose();
+      });
+    }
+    // The recording's own timers stop with it, before the test checks that none is left.
+    await tester.pumpWidget(const SizedBox());
+    for (final capture in captures) {
+      capture.dispose();
     }
   });
 

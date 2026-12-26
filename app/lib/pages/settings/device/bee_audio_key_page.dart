@@ -42,7 +42,7 @@ String beeEncryptionStatusText(AppLocalizations l10n, BeeEncryptionStatus status
       // Connected and the handshake is running: the same warming-up, no-audio-yet
       // message as awaitingAudio until a frame decrypts.
       BeeEncryptionStatus.connecting => l10n.beeEncryptionAwaitingAudio,
-      BeeEncryptionStatus.awaitingAudio => l10n.beeEncryptionAwaitingAudio,
+      BeeEncryptionStatus.awaitingAudio || BeeEncryptionStatus.noAudio => l10n.beeEncryptionAwaitingAudio,
       BeeEncryptionStatus.opusNotSupported => l10n.beeEncryptionOpus,
       BeeEncryptionStatus.noSecureIds => l10n.beeEncryptionNoSecureIds,
       BeeEncryptionStatus.sealedNoKey => l10n.beeEncryptionSealedNoKey,
