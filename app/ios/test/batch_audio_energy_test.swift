@@ -66,6 +66,7 @@ struct BatchAudioEnergyTests {
         try testParkUploads()
         testParkedHealthPublishesOnlyNews()
         try testFrameWrites()
+        try testBatchNameCollisions()
         try testCapturePolicyFixture()
         try testCapturePolicyAdmission()
         try testProcessMuteLatch()
@@ -877,6 +878,73 @@ struct BatchAudioEnergyTests {
         defaults.set(false, forKey: "flutter.batchModeEnabled")
         precondition(!handle())
         writer.queue.sync {}
+    }
+
+    static func testBatchNameCollisions() throws {
+        let dir = try directory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let writer = OmiBatchAudioWriter()
+        let key = "flutter.nativeBleStreamConfig"
+        let previous = UserDefaults.standard.object(forKey: key)
+        defer { UserDefaults.standard.set(previous, forKey: key) }
+        let second: Int64 = 1_800_000_000
+        try writer.queue.sync {
+            func start(_ file: URL, _ byte: UInt8) {
+                UserDefaults.standard.set("{\"geolocation\":{\"latitude\":\(byte)}}", forKey: key)
+                check(writer.openLocked(dirPath: dir.path, fileName: file.lastPathComponent + ".part",
+                                        startSec: second, nowMs: second * 1000))
+                check(writer.currentStartSec == second && writer.currentBytes == 0)
+                check(writer.writeFramesLocked([Data([byte])]))
+            }
+            for marker in ["omibatch", "omibatchoverflow"] {
+                let prefix = "audio_\(marker)_"
+                let suffix = "opus_16000_1_fs160_\(second).bin"
+                let first = dir.appendingPathComponent(prefix + suffix)
+                let original: Data
+                if marker == "omibatch" {
+                    start(first, 11)
+                    writer.closeCurrentLocked("first")
+                    original = Data([1, 0, 0, 0, 11])
+                } else {
+                    // The clock has returned to the start of an older, long recording.
+                    original = Data(repeating: 0x5a, count: 1_000_000)
+                    try original.write(to: first)
+                    try Data([11]).write(to: first.appendingPathExtension("geolocation.json"))
+                }
+                let sidecar = first.appendingPathExtension("geolocation.json")
+                let location = try Data(contentsOf: sidecar)
+                start(first, 22)
+                writer.closeCurrentLocked("second")
+                check(try Data(contentsOf: first) == original)
+                check(try Data(contentsOf: sidecar) == location)
+                let others = try FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil)
+                    .filter { $0.lastPathComponent.hasPrefix(prefix + "cut") && $0.lastPathComponent.hasSuffix("_" + suffix) }
+                check(others.count == 1)
+                check(try Data(contentsOf: others[0]) == Data([1, 0, 0, 0, 22]))
+                let json = try Data(contentsOf: others[0].appendingPathExtension("geolocation.json"))
+                check(try JSONSerialization.jsonObject(with: json) as? [String: Int] == ["latitude": 22])
+            }
+
+            // The destination appears after open. Neither a normal close nor recovery may replace it.
+            let late = dir.appendingPathComponent("audio_omibatch_opus_fs320_16000_1_fs320_\(second).bin")
+            let part = late.appendingPathExtension("part")
+            start(late, 33)
+            try Data([44]).write(to: late)
+            writer.closeCurrentLocked("late")
+            check(writer.consumeCloseSyncFailureLocked())
+            check(try Data(contentsOf: late) == Data([44]))
+            check(try Data(contentsOf: part) == Data([1, 0, 0, 0, 33]))
+            let recovering = OmiBatchAudioWriter()
+            try recovering.queue.sync {
+                check(recovering.openLocked(dirPath: dir.path, fileName: part.lastPathComponent,
+                                            startSec: second, nowMs: second * 1000))
+                check(recovering.writeFramesLocked([Data([55])]))
+                recovering.closeCurrentLocked("recovered")
+                check(try Data(contentsOf: late) == Data([44]))
+                check(try Data(contentsOf: part) == Data([1, 0, 0, 0, 33]))
+                check(FileManager.default.fileExists(atPath: late.appendingPathExtension("geolocation.json").path))
+            }
+        }
     }
 
     static func testLocationSnapshot() throws {
