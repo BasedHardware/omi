@@ -474,13 +474,15 @@ def test_a_piece_that_can_still_come_back_holds_its_upload(world, back):
     assert world.drain() == ([] if back.get('merge_pending') else ['next']) and world.passed() == ['free_unfinished']
 
 
+@pytest.mark.parametrize('seconds', [None, 6000])
 @pytest.mark.parametrize('ended', [{'state': 'privacy_blocked'}, {'state': 'provider_superseded'}, DELETED_AUDIO])
-def test_a_piece_that_ended_for_good_does_not_hold_the_rest_of_its_upload(world, ended):
+def test_a_piece_that_ended_for_good_does_not_hold_the_rest_of_its_upload(world, ended, seconds):
+    """It takes no minutes either: the other two fill the month."""
     names = ['a', 'q', 'b']
     world.piece('a', DEC, 100, siblings=names)
     world.piece('b', DEC + 100 * MINUTE, 100, siblings=names)
     world.piece('q', DEC + 9 * 3600, 100, siblings=names)
-    world.store.rows['jobs', 'q'].update({'merge_pending': False, 'duration_seconds': None, **ended})
+    world.store.rows['jobs', 'q'].update({'merge_pending': False, 'duration_seconds': seconds, **ended})
     world.used['2026-12'] = 100
     assert world.drain() == ['a', 'b'] and world.grant() == []
 
@@ -522,6 +524,17 @@ def test_a_piece_that_was_let_through_and_is_gone_gives_its_minutes_back(world, 
     ten_minutes_later()
     world.charge('u1', 240)
     assert world.drain() == ['next'] and world.passed() == ['gone'] and world.grant() == []
+
+
+def test_a_piece_that_an_operator_sent_again_is_judged_like_any_other(world):
+    """The row still says why it was refused before."""
+    world.piece('a', DEC, 10, siblings=['a', 'q'])
+    world.piece('q', DEC + 11 * MINUTE, 10, siblings=['a', 'q'])
+    world.store.rows['jobs', 'q'].update(recovery_state='failed_held', recovery=DELETED_AUDIO['recovery'])
+    world.used['2026-12'] = 281
+    assert world.drain() == [] and world.refusal() == 'free_minutes'
+    world.used['2026-12'] = 280
+    assert world.drain() == ['a', 'q']
 
 
 def test_a_piece_whose_repair_can_start_again_holds_its_upload(world):
