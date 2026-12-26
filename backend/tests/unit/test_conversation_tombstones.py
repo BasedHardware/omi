@@ -27,6 +27,7 @@ from database.legal_holds import (
     LegalHoldAuthorityUnavailable,
 )
 from google.api_core.exceptions import Aborted, AlreadyExists, InvalidArgument
+from models.pre_pairing_quarantine import is_pre_pairing_quarantined
 from testing.import_isolation import stub_modules, AutoMockModule
 from utils.log_sanitizer import sanitize
 
@@ -142,6 +143,7 @@ def function(path, name, namespace):
         namespace['nullcontext'] = nullcontext
         namespace['ExitStack'] = ExitStack
         namespace.setdefault('accepts_conversation_deletes', lambda: False)
+        namespace.setdefault('settle_interrupted_delete', lambda *args: None)
         namespace.setdefault('destructive_operation_gate', lambda *args, **kwargs: nullcontext())
         namespace.setdefault('CONVERSATION_DELETE_GATE_WAIT_SECONDS', 0.0)
         namespace.setdefault('deferred_batch_purges', lambda uid: nullcontext())
@@ -615,6 +617,7 @@ def test_developer_delete_purges_prompt_evidence_audio_screen_frames_and_vectors
         {
             'conversation_tombstones': tombstones,
             'HTTPException': HTTPException,
+            'is_pre_pairing_quarantined': is_pre_pairing_quarantined,
             'logger': MagicMock(),
             'conversations_db': SimpleNamespace(get_conversation=lambda *a: {'id': 'c', 'sync_merged_from': ['donor']}),
             'released_audio_purge_paused': lambda: True,
@@ -669,6 +672,7 @@ def test_developer_delete_commits_tombstone_before_cleanup_failure(store, monkey
         {
             'conversation_tombstones': tombstones,
             'HTTPException': HTTPException,
+            'is_pre_pairing_quarantined': is_pre_pairing_quarantined,
             'logger': MagicMock(),
             'conversations_db': SimpleNamespace(get_conversation=lambda *a: {'id': 'c'}),
             'vector_db': SimpleNamespace(delete_vector=MagicMock(), delete_transcript_chunk_vectors=MagicMock()),
@@ -723,3 +727,22 @@ def test_staging_cleanup_failure_leaves_deletion_intent_durable_and_retryable(st
         tombstones.record_deletion('u', 'c')
     assert calls == [True]
     assert tombstones.is_deleted('u', 'c')
+
+
+def test_the_record_transaction_reads_before_it_writes_what_it_owes(monkeypatch):
+    from database import conversation_batch_purge_jobs as purge_jobs
+    from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore
+
+    database = StrictFirestore({('users', 'u', 'conversations', 'c'): {'sync_merged_from': ['donor']}})
+    monkeypatch.setattr(tombstones, 'db', database)
+    monkeypatch.setattr('database.from_segments_chunks.purge_chunks', lambda *args, **kwargs: None)
+    monkeypatch.setattr(
+        'utils.conversations.deletion_batch_purge.is_conversation_batch_purge_dispatch_configured', lambda: True
+    )
+    scope = tombstones.DeleteScope.WITH_MEMORIES
+    with tombstones.defer_batch_purges('u'):
+        tombstones.record_deletion('u', 'c', expected_exists=True, owes=scope)
+    key = (purge_jobs.PARTIAL_ERASURE_COLLECTION, purge_jobs.erasure_job_id('u', 'c'))
+    assert database.rows[key]['audio_source_ids'] == ['donor'] and database.rows[key]['retract_memories'] is True
+    assert tombstones.settle_partial_erasure('u', 'c', scope=scope) is True
+    assert key not in database.rows

@@ -320,7 +320,10 @@ def owner_changed(row, entry):
     the prior document, and a retired row must still be the run's bridge to its survivor.
     """
     raw = entry.get('raw') or {}
-    if any(row.get(field) != raw.get(field) for field in (ACTION_ITEMS_EDIT_REVISION, EVENTS_EDIT_REVISION)):
+    if any(
+        row.get(field) != raw.get(field)
+        for field in (ACTION_ITEMS_EDIT_REVISION, EVENTS_EDIT_REVISION, 'action_item_refresh')
+    ):
         return True
     if entry.get('baseline'):
         return owner_surface(row) != entry['baseline']
