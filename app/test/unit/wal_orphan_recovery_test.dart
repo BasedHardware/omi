@@ -548,6 +548,12 @@ void main() {
       });
     },
   );
+
+  /// Upload needs a proven owner (recovered_rows_wait_test.dart).
+  void proveOwners(LocalWalSyncImpl sync) => sync.testWals = [
+        for (final wal in sync.testWals) Wal.fromJson({...wal.toJson(), 'owner_proven': true}),
+      ];
+
   Future<LocalWalSyncImpl> ledger({
     DateTime Function()? clock,
     SyncUploadGate? gate,
@@ -4042,6 +4048,8 @@ void main() {
         (await WalFileManager.loadIndexedWals()).where((w) => w.holdForUser).length,
         2,
       );
+      proveOwners(sync);
+      await view.refresh();
       await sync.syncAll();
       await sync.syncLiveCaptureOnly();
       expect(sync.getOrphanedWals(), isEmpty);
@@ -4093,6 +4101,7 @@ void main() {
         }),
       );
       await sync.recoverOrphanAudio();
+      proveOwners(sync);
       final view = LocalRecordingsProvider(ledger: sync, initialize: false);
       addTearDown(view.dispose);
       await view.refresh();
@@ -4161,6 +4170,7 @@ void main() {
           }),
         );
         await sync.recoverOrphanAudio();
+        proveOwners(sync);
         final view = LocalRecordingsProvider(ledger: sync, initialize: false);
         addTearDown(view.dispose);
         await view.refresh();
@@ -4209,6 +4219,7 @@ void main() {
         }),
       );
       await sync.recoverOrphanAudio();
+      proveOwners(sync);
       final recovered = sync.testWals.singleWhere(
         (w) => w.status == WalStatus.miss,
       );
@@ -4350,10 +4361,7 @@ void main() {
     await prefs.setString('uid', 'owner-a');
     final second = await ledger();
     await second.recoverOrphanAudio();
-    expect(
-      second.testWals.where((w) => w.status == WalStatus.miss).length,
-      400,
-    );
+    expect([...second.testWals, ...second.testForeignWals].where((w) => w.status == WalStatus.miss).length, 400);
   });
 
   Future<List<int>> spentRows() async {

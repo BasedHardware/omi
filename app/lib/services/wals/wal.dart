@@ -313,6 +313,19 @@ class Wal implements CustodyIndexRow {
   // collision and fractional suffixes can share the legacy device/second id.
   // Existing and released rows keep their original id.
   final bool recoveredOrphan;
+
+  /// Whether the recovery had proof that the file belongs to [ownerUid]. Until it does, the row waits on the phone.
+  final bool ownerProven;
+
+  /// A recovered recording nobody can say belongs to [ownerUid]: no account sees, plays or uploads it, and its file
+  /// stays. What the server already has is not affected.
+  bool get ownerUnproven =>
+      recoveredOrphan &&
+      !ownerProven &&
+      status != WalStatus.uploaded &&
+      status != WalStatus.synced &&
+      uploadedAt <= 0 &&
+      syncedAt <= 0;
   String? _orphanIdentityPath, _orphanIdentity;
 
   /// A pendant playback copy (ruling David 2026-11-29): live frames the socket delivered, kept in
@@ -1256,6 +1269,7 @@ class Wal implements CustodyIndexRow {
     bool onDeviceOnly = false,
     bool holdForUser = false,
     this.recoveredOrphan = false,
+    this.ownerProven = false,
     this.playbackCopy = false,
     DeviceType? deviceType,
     Map<String, dynamic>? onDeviceConversation,
@@ -1406,6 +1420,7 @@ class Wal implements CustodyIndexRow {
       onDeviceOnly: json['on_device_only'] == true,
       holdForUser: json['hold_for_user'] == true,
       recoveredOrphan: json['recovered_orphan'] == true,
+      ownerProven: json['owner_proven'] == true,
       playbackCopy: json['playback_copy'] == true,
       deviceType: DeviceType.values.asNameMap()[json['device_type']],
       onDeviceConversation:
@@ -1503,6 +1518,7 @@ class Wal implements CustodyIndexRow {
       'on_device_only': _onDeviceOnly,
       'hold_for_user': holdForUser,
       if (recoveredOrphan) 'recovered_orphan': true,
+      if (ownerProven) 'owner_proven': true,
       if (playbackCopy) 'playback_copy': true,
       if (deviceType != null) 'device_type': deviceType!.name,
       'on_device_conversation': onDeviceConversation,
@@ -1595,6 +1611,7 @@ class Wal implements CustodyIndexRow {
     h = _mixFingerprint(h, _onDeviceOnly ? 1 : 0);
     h = _mixFingerprint(h, holdForUser ? 1 : 0);
     h = _mixFingerprint(h, recoveredOrphan ? 1 : 0);
+    h = _mixFingerprint(h, ownerProven ? 1 : 0);
     h = _mixFingerprint(h, playbackCopy ? 1 : 0);
     h = _mixFingerprint(h, deviceType?.index ?? -1);
     h = _mixFingerprint(h, identityHashCode(onDeviceConversation));

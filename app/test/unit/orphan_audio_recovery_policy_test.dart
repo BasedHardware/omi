@@ -298,7 +298,7 @@ void main() {
       expect(audio(), before);
       expect(File('${dir.path}/$returned').existsSync(), isTrue);
       expect(budget.readAsStringSync(), budgetBefore);
-      expect(l.sync.testWals.where((w) => w.recoveredOrphan).map((w) => w.filePath), [returned]);
+      expect(l.sync.testForeignWals.map((w) => w.filePath), [returned], reason: 'it waits for a proven owner');
       expect(l.sync.testWals.map((w) => w.filePath), isNot(contains(lost)));
     });
 
@@ -330,7 +330,7 @@ void main() {
       expect(listedFile.existsSync(), isFalse, reason: 'the clear itself works');
       expect(audio(), before, reason: 'Manage Storage');
 
-      l.sync.clearUserData(ownerUid: 'owner-a');
+      l.sync.clearUserData();
       SharedPreferencesUtil().uid = 'owner-b';
       await l.sync.rehydrateForCurrentUser();
       await l.sync.applySyncedCopyRetention();
