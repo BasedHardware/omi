@@ -80,37 +80,7 @@ func (s *Store) ReplayVendorReceipt(ctx context.Context, route session.Route) (b
 	if changed && err == nil {
 		s.observeSettled(audio, result)
 	}
-	if changed && err == nil && s.KeepStagedAudio {
-		return true, s.purgeRevokedJournal(ctx, uid, key)
-	}
 	return changed && err == nil, err
-}
-
-// purgeRevokedJournal gives a recovered receipt the decision releaseStaged makes
-// for a live worker. It runs after the settlement commits, because the owner's
-// scope must never be taken while a chunk row is locked.
-func (s *Store) purgeRevokedJournal(ctx context.Context, uid string, key session.IdempotencyKey) error {
-	var generation *int64
-	err := s.pool.QueryRow(ctx, `SELECT (metadata->>'journal_generation')::bigint FROM session_chunks
-		WHERE uid=$1 AND chunk_key=$2`, uid, key).Scan(&generation)
-	if errors.Is(err, pgx.ErrNoRows) || err == nil && generation == nil {
-		return nil
-	}
-	if err != nil {
-		return err
-	}
-	err = s.queue.Tenant(ctx, uid, func(sc *queue.Scope) error {
-		if openErr := s.JournalOpen(ctx, sc.Admitting(), generation); !errors.Is(openErr, session.ErrDeleted) {
-			return openErr
-		}
-		_, purgeErr := s.pool.Exec(ctx, `UPDATE session_chunks SET staging_purge_at=statement_timestamp()
-			WHERE uid=$1 AND chunk_key=$2 AND object_uri IS NOT NULL AND staging_purge_at IS NULL`, uid, key)
-		return purgeErr
-	})
-	if errors.Is(err, queue.ErrErased) {
-		return nil // The account purge owns every object.
-	}
-	return err
 }
 
 // Settle applies the result, dirty revision and accounting as one transaction.

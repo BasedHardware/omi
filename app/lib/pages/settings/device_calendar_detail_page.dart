@@ -7,6 +7,7 @@ import 'package:flutter/material.dart';
 import 'package:permission_handler/permission_handler.dart';
 import 'package:provider/provider.dart';
 
+import 'package:omi/pages/settings/connection_row.dart';
 import 'package:omi/pages/settings/integrations_page.dart';
 import 'package:omi/providers/integration_provider.dart';
 import 'package:omi/services/integrations/device_calendar_service.dart';
@@ -171,21 +172,7 @@ class _DeviceCalendarDetailPageState extends State<DeviceCalendarDetailPage> {
         Text(_title, style: OmiType.title2, textAlign: TextAlign.center),
         const SizedBox(height: OmiSpacing.xs),
         if (connected)
-          Row(
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              Container(
-                width: 8,
-                height: 8,
-                decoration: BoxDecoration(color: OmiColors.success, shape: BoxShape.circle),
-              ),
-              const SizedBox(width: 6),
-              Text(
-                context.l10n.connected,
-                style: OmiType.footnote.copyWith(color: OmiColors.success, fontWeight: FontWeight.w500),
-              ),
-            ],
-          )
+          ConnectionStatusLabel(_loading || _hasPermission ? ConnectionStatus.connected : ConnectionStatus.reconnect)
         else
           Text(
             context.l10n.deviceCalendarConnectBody,

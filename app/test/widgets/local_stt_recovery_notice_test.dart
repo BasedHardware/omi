@@ -81,6 +81,7 @@ void main() {
       expect(settings, status == 'permission_denied' ? 1 : 0);
       expect(requests, status == 'permission_required' ? 1 : 0);
       expect(setup, status == 'unavailable' ? 1 : 0);
+      await tester.ensureVisible(find.byKey(const ValueKey('local_stt_retry')));
       await tester.tap(find.byKey(const ValueKey('local_stt_retry')));
       await tester.pumpAndSettle();
       expect(retries, status == 'permission_required' ? 2 : 1);

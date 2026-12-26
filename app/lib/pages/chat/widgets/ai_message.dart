@@ -1074,7 +1074,7 @@ class ChatActivityTimeline extends StatelessWidget {
     ];
     return Padding(
       padding: const EdgeInsets.fromLTRB(OmiSpacing.md, 0, OmiSpacing.md, OmiSpacing.lg),
-      child: Column(mainAxisSize: MainAxisSize.min, children: rows),
+      child: SingleChildScrollView(child: Column(mainAxisSize: MainAxisSize.min, children: rows)),
     );
   }
 }
@@ -1195,19 +1195,15 @@ class ChatReplyError extends StatelessWidget {
       child: Container(
         padding: const EdgeInsets.all(OmiSpacing.sm),
         decoration: BoxDecoration(color: OmiColors.surface1, borderRadius: OmiRadius.mdAll),
-        child: Row(
-          children: [
-            ExcludeSemantics(child: Icon(Icons.error_outline_rounded, size: 20, color: OmiColors.danger)),
-            const SizedBox(width: OmiSpacing.sm),
-            Expanded(
-              child: Text(reason, style: OmiType.subhead.copyWith(color: OmiColors.textSecondary)),
-            ),
-            if (onRetry != null)
-              Padding(
-                padding: const EdgeInsets.only(left: OmiSpacing.xs),
-                child: OmiButton.secondary(label: l10n.tryAgain, size: OmiButtonSize.compact, onPressed: onRetry),
-              ),
-          ],
+        child: OmiActionRow(
+          leading: Padding(
+            padding: const EdgeInsetsDirectional.only(end: OmiSpacing.sm),
+            child: ExcludeSemantics(child: Icon(Icons.error_outline_rounded, size: 20, color: OmiColors.danger)),
+          ),
+          action: onRetry == null
+              ? null
+              : OmiButton.secondary(label: l10n.tryAgain, size: OmiButtonSize.compact, onPressed: onRetry),
+          child: Text(reason, style: OmiType.subhead.copyWith(color: OmiColors.textSecondary)),
         ),
       ),
     );

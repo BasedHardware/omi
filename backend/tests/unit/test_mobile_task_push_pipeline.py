@@ -66,8 +66,8 @@ def pipeline(monkeypatch):
     monkeypatch.setattr(task_sync.users_db, 'get_task_integration', integration)
     monkeypatch.setattr(
         task_sync.users_db,
-        'set_task_integration',
-        lambda uid, key, details: setattr(state, 'connected', details['connected']),
+        'update_task_integration_sign_in',
+        lambda uid, key, started, details: setattr(state, 'connected', details['connected']),
     )
 
     def no_apple(**kwargs):

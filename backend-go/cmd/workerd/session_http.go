@@ -32,7 +32,6 @@ const (
 )
 
 type sessionHTTP struct {
-	journalBucket  string
 	intake         session.Intake
 	store          *sessionstore.Store
 	queue          *queue.Store
