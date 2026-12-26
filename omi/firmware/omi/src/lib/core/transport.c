@@ -41,6 +41,7 @@
 #include "capture_mute_gatt.h"
 #include "link_tx_fsm.h"
 #include "power_control_gatt.h"
+#include "power_off_hold_gatt.h"
 #include "rtc.h"
 #include "sd_card.h"
 #include "settings.h"
@@ -314,6 +315,33 @@ static ssize_t settings_power_control_read_handler(struct bt_conn *conn,
 static struct bt_uuid_128 settings_device_name_characteristic_uuid =
     BT_UUID_INIT_128(BT_UUID_128_ENCODE(0x19B10014, 0xE8F2, 0x537E, 0x4F6C, 0xD104768A1214));
 
+static struct bt_uuid_128 settings_power_off_hold_characteristic_uuid =
+    BT_UUID_INIT_128(BT_UUID_128_ENCODE(0x19B10018, 0xE8F2, 0x537E, 0x4F6C, 0xD104768A1214));
+
+static ssize_t settings_power_off_hold_write_handler(struct bt_conn *conn,
+                                                     const struct bt_gatt_attr *attr,
+                                                     const void *buf,
+                                                     uint16_t len,
+                                                     uint16_t offset,
+                                                     uint8_t flags)
+{
+    ARG_UNUSED(conn);
+    ARG_UNUSED(attr);
+    ARG_UNUSED(flags);
+    return power_off_hold_gatt_write(buf, len, offset);
+}
+
+static ssize_t settings_power_off_hold_read_handler(struct bt_conn *conn,
+                                                    const struct bt_gatt_attr *attr,
+                                                    void *buf,
+                                                    uint16_t len,
+                                                    uint16_t offset)
+{
+    uint8_t value[2];
+    power_off_hold_gatt_value(value);
+    return bt_gatt_attr_read(conn, attr, buf, len, offset, value, sizeof(value));
+}
+
 static struct bt_gatt_attr settings_service_attr[] = {
     BT_GATT_PRIMARY_SERVICE(&settings_service_uuid),
     BT_GATT_CHARACTERISTIC(&settings_dim_ratio_characteristic_uuid.uuid,
@@ -354,6 +382,13 @@ static struct bt_gatt_attr settings_service_attr[] = {
                            BT_GATT_PERM_READ | BT_GATT_PERM_WRITE,
                            settings_device_name_read_handler,
                            settings_device_name_write_handler,
+                           NULL),
+    /* Appended last so every existing settings attribute keeps its relative order. */
+    BT_GATT_CHARACTERISTIC(&settings_power_off_hold_characteristic_uuid.uuid,
+                           BT_GATT_CHRC_READ | BT_GATT_CHRC_WRITE,
+                           OMI_GATT_PERM_READ | OMI_GATT_PERM_WRITE,
+                           settings_power_off_hold_read_handler,
+                           settings_power_off_hold_write_handler,
                            NULL),
 };
 
@@ -1002,6 +1037,7 @@ features_read_handler(struct bt_conn *conn, const struct bt_gatt_attr *attr, voi
 #endif
 #ifdef CONFIG_OMI_ENABLE_BUTTON
     features |= OMI_FEATURE_BUTTON;
+    features |= OMI_FEATURE_BUTTON_EVENTS;
 #endif
 #ifdef CONFIG_OMI_ENABLE_BATTERY
     features |= OMI_FEATURE_BATTERY;

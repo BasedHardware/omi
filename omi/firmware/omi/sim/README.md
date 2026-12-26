@@ -176,6 +176,7 @@ timeline:                                  # absolute ms from first power-on
   - {t: 8000, power: cycle}                # cycle | pin_reset | soft_reset
   - {t: 9000, charger: "on"}               # connected, battery_mv, sd, app_mute, panic,
                                            # dfu: chunk | chunk-image1 | chunk-net | stopped | pending
+                                           # app_power_off_hold_ms: ms via the 19B10018 write
 end: 30000
 expect:
   boot_count: 2

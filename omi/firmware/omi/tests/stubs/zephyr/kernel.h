@@ -30,6 +30,11 @@ static inline int64_t k_uptime_get(void)
 {
     return z_stub_now_ms;
 }
+static inline uint32_t k_uptime_get_32(void)
+{
+    return (uint32_t) z_stub_now_ms;
+}
+
 static inline void k_msleep(int32_t ms)
 {
     if (ms > 0) {
