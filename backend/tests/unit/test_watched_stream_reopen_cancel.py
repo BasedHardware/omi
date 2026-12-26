@@ -80,12 +80,15 @@ class Session:
         await asyncio.sleep(0.005)
         return False
 
-    async def start(self):
+    async def open(self):
         module.attach_watched_stream(self.receiver)
         self.watched = self.receiver.watched_stream
         module.observe_client_state(self.receiver, VISIBLE)
         await self.watched.opening
         assert self.watched.socket is self.socket
+
+    async def start(self):
+        await self.open()
         self.socket._idle_since = 1.0  # The provider connection was closed during a quiet stretch.
         self.receive = asyncio.create_task(self.receiver.receive_data())
         self.messages.put_nowait({'bytes': FIRST})
@@ -142,3 +145,30 @@ async def test_ending_the_receiver_wins_over_a_stream_closed_in_the_same_moment(
     with pytest.raises(asyncio.CancelledError):
         await asyncio.wait_for(session.receive, timeout=2)
     assert session.archived == [FIRST]
+
+
+@pytest.mark.parametrize('reason', ['page_report_expired', 'account_blocked'])
+async def test_a_session_that_ends_while_the_stream_is_closing_still_closes_the_connection(monkeypatch, reason):
+    """Closing waits for the provider's writer to stop. The session can cancel the check during that wait."""
+    session = Session(monkeypatch)
+    blocked = session.host.request.owner_persistence_blocked = asyncio.Event()
+    await session.open()
+
+    async def write():
+        try:
+            await asyncio.Event().wait()
+        finally:
+            session.check.cancel()
+
+    provider = session.socket._transport
+    provider._send_task = asyncio.create_task(write())
+    provider._ws = SimpleNamespace(close=AsyncMock())
+    await asyncio.sleep(0)
+    if reason == 'account_blocked':
+        blocked.set()
+    else:
+        session.watched.reported_at -= module.STALE_REPORT_SECONDS + 1
+    await asyncio.wait_for(asyncio.gather(session.check, return_exceptions=True), timeout=5)
+    assert session.check.cancelled()
+    provider._ws.close.assert_awaited_once()
+    assert session.watched.retired == []

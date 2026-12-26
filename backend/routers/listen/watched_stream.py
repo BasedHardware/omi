@@ -282,7 +282,12 @@ class WatchedStream:
     async def drain(self) -> None:
         async with self._drain_lock:
             while self.retired:
-                await abort_replay_socket(self.retired.pop(), timeout=2)
+                socket = self.retired.pop()
+                try:
+                    await abort_replay_socket(socket, timeout=2)
+                except asyncio.CancelledError:
+                    self.retired.append(socket)  # Not closed yet. The session is ending: shutdown() closes it.
+                    raise
 
     async def shutdown(self) -> None:
         self.close()

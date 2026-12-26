@@ -9,5 +9,10 @@ Now a cancelled reopen counts as a failed display send. A cancellation of the re
 sound was already archived before the display send and stays so. A page-close message from the phone could not cause
 this: it is read by the same loop and waits behind the frame.
 
-An account whose deletion is being enforced (`owner_persistence_blocked`) is no longer admitted: no stream opens, an
-open one closes, and lines still queued for the phone are dropped.
+An account whose deletion is being enforced (`owner_persistence_blocked`) is no longer admitted: no stream opens, and
+an open one closes with the next sound or the next check. Lines not yet handed to the phone's writer are dropped. This
+does not reach what was handed over before: sound in the provider queue can go out until the stream is closed, and a
+line that is being sent still arrives.
+
+If the session ends while the check is closing the stream, the end of the stream's own task closes it. Before, the
+stream was no longer listed at that point and its provider connection stayed open.
