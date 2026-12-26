@@ -90,6 +90,7 @@ def conversation_cards_page_core(
     cursor_kind: str,
     extra_field_paths: Optional[List[str]] = None,
     budget: Optional[ListReadBudget] = None,
+    marker_timeout_limit: Optional[float] = None,
     hide_home: bool = False,
     kind: Optional[str] = None,
 ) -> tuple[List[Dict[str, Any]], Optional[str]]:
@@ -102,6 +103,7 @@ def conversation_cards_page_core(
     """
     start_dt, end_dt = _utc_search_window(start_dt, end_dt)
     valid_categories = list(categories or [])
+    marker_timeout_options = {'marker_timeout_limit': marker_timeout_limit} if marker_timeout_limit is not None else {}
     filters = _card_page_filters(start_dt, end_dt, valid_categories, hide_home=hide_home, kind=kind)
     after = None
     if cursor_token is not None:
@@ -124,6 +126,7 @@ def conversation_cards_page_core(
                 categories=valid_categories,
                 extra_field_paths=extra_field_paths,
                 **({'budget': budget} if budget is not None else {}),
+                **marker_timeout_options,
                 **_listing_options(hide_home, kind),
             )
         except FailedPrecondition as e:
@@ -142,7 +145,10 @@ def conversation_cards_page_core(
                     kind=kind,
                 )
             if resume is None and budget is not None and budget.truncated:
-                resume = cursor_token or rest_conversation_retry_cursor(uid, offset, start_dt, end_dt, valid_categories)
+                if cursor_token is not None:
+                    resume = cursor_token
+                elif cursor_kind == 'rest_get_conversations':
+                    resume = rest_conversation_retry_cursor(uid, offset, start_dt, end_dt, valid_categories)
         return [transcribing_hold.project(row) for row in fetched[:limit]], resume
 
     try:
@@ -155,6 +161,7 @@ def conversation_cards_page_core(
             categories=valid_categories,
             extra_field_paths=extra_field_paths,
             **({'budget': budget} if budget is not None else {}),
+            **marker_timeout_options,
             **_listing_options(hide_home, kind),
         )
     except FailedPrecondition as e:
@@ -162,7 +169,10 @@ def conversation_cards_page_core(
 
     next_cursor = None
     if budget is not None and budget.truncated and resume == after:
-        next_cursor = cursor_token or rest_conversation_retry_cursor(uid, offset, start_dt, end_dt, valid_categories)
+        if cursor_token is not None:
+            next_cursor = cursor_token
+        elif cursor_kind == 'rest_get_conversations':
+            next_cursor = rest_conversation_retry_cursor(uid, offset, start_dt, end_dt, valid_categories)
     elif resume is not None:
         next_cursor = encode_cursor(
             kind=cursor_kind,

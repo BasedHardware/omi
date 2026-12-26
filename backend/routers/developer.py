@@ -30,6 +30,7 @@ from enum import Enum
 from typing import Any, List, Literal, Optional
 
 from fastapi import APIRouter, HTTPException, Depends, Query, Request, Response
+from google.api_core.exceptions import DeadlineExceeded
 from pydantic import AliasChoices, BaseModel, ConfigDict, Field, ValidationError, field_validator, model_serializer
 
 import database.folders as folders_db
@@ -1608,7 +1609,7 @@ def get_conversations(
             logger.error(f"Invalid category in developer conversations: {type(e).__name__}")
             raise HTTPException(status_code=400, detail="Invalid category. Please provide a valid category.")
 
-        budget = external_lists.developer_conversation_offset_budget(request, response, offset, auth)
+        budget = external_lists.developer_conversation_list_budget(request, response, auth)
         cached = (
             external_lists.cached_external_list(request, response, auth, locals())
             if not home_transcription_presentation_gate_enabled()
@@ -1617,7 +1618,12 @@ def get_conversations(
         if cached is not None:
             rows = json.loads(bytes(cached.body))
             # A hidden row invalidates the cached body and its pagination headers.
-            if not deleted_ids(uid, [row.get('id') for row in rows], budget=budget):
+            marker_options: dict[str, Any] = {'budget': budget} if budget is not None else {}
+            if budget is not None:
+                marker_options['timeout_limit'] = budget.remaining_seconds
+            if not deleted_ids(uid, [row.get('id') for row in rows], **marker_options):
+                if budget is not None:
+                    finish_list_budget(cached, budget)
                 status = 200
                 returned_count = len(rows)
                 return cached
@@ -1643,6 +1649,7 @@ def get_conversations(
                         "folder_id",
                         *transcribing_hold.READ_FIELDS,
                     ],
+                    marker_timeout_limit=budget.remaining_seconds if budget is not None else None,
                     **budget_kwargs,
                 )
             except ToolExecutionError as exc:
@@ -1680,17 +1687,20 @@ def get_conversations(
             if isinstance(storage_rows, int) and not isinstance(storage_rows, bool):
                 offset_advance = storage_rows - (1 if over else 0)
             conversations = conversations[:limit]
-        if budget is not None:
-            finish_list_budget(response, budget)
-            has_more = has_more or budget.truncated
+        if (
+            budget is not None
+            and budget.truncated
+            and not conversations
+            and offset == 0
+            and not include_transcript
+            and folder_id is None
+            and starred is None
+        ):
+            # An incomplete first window has no verified position to resume from.
+            # In particular, never expose the REST offset cursor fallback from the
+            # shared card reader on this Developer API route.
+            raise ListReadBudgetExhausted(budget.exhaustion_reason or 'deadline')
         advance = len(conversations) if offset_advance is None else offset_advance
-        pagination_headers(
-            response,
-            limit=limit,
-            has_more=has_more,
-            next_offset=offset + advance if next_cursor is None and advance > 0 else None,
-            next_cursor=next_cursor,
-        )
 
         # Filter out locked conversations completely
         unlocked_conversations = [conv for conv in conversations if not conv.get('is_locked', False)]
@@ -1705,9 +1715,10 @@ def get_conversations(
             for conv in unlocked_conversations:
                 conv.pop('transcript_segments', None)
         else:
-            populate_speaker_names(uid, unlocked_conversations, preserve_api_values=True)
+            enrichment_budget = {'budget': budget} if budget is not None else {}
+            populate_speaker_names(uid, unlocked_conversations, preserve_api_values=True, **enrichment_budget)
 
-        populate_folder_names(uid, unlocked_conversations)
+        populate_folder_names(uid, unlocked_conversations, **({'budget': budget} if budget is not None else {}))
 
         # Validate each record individually so a single malformed/legacy doc doesn't fail the whole page
         # with a 500. Mirrors the hardening already applied to GET /v1/dev/user/memories.
@@ -1725,12 +1736,26 @@ def get_conversations(
                     f"missing/invalid fields {invalid_fields}"
                 )
                 continue
+        if budget is not None:
+            finish_list_budget(response, budget)
+            has_more = has_more or budget.truncated
+        pagination_headers(
+            response,
+            limit=limit,
+            has_more=has_more,
+            next_offset=offset + advance if next_cursor is None and advance > 0 else None,
+            next_cursor=next_cursor,
+        )
         status = 200
         returned_count = len(valid_conversations)
         return valid_conversations
-    except ConversationMarkersUnavailable as exc:
+    except (ConversationMarkersUnavailable, ListReadBudgetExhausted, DeadlineExceeded) as exc:
         status = 503
-        raise HTTPException(status, detail='Conversations temporarily unavailable') from exc
+        raise HTTPException(
+            status,
+            detail='Conversation list temporarily unavailable. Retry shortly.',
+            headers={'Retry-After': '60'},
+        ) from exc
     except HTTPException as e:
         status = e.status_code
         returned_count = 0 if returned_count is None else returned_count

@@ -2393,7 +2393,11 @@ _add(
     DriverEntry(
         'database.folders.FirestoreFolders.list',
         base={'self': _FOLDER_SELF},
-        neutrals={'limit': _LIMIT_OPT, 'cursor': (None, 'opaque keyset cursor; first-page query shape')},
+        neutrals={
+            'limit': _LIMIT_OPT,
+            'cursor': (None, 'opaque keyset cursor; first-page query shape'),
+            'budget': _BUDGET,
+        },
     )
 )
 _add(
@@ -2832,6 +2836,7 @@ _add(
             'limit': _LIMIT,
             'offset': _OFFSET,
             'budget': _BUDGET,
+            'marker_timeout_limit': (None, 'optional marker RPC timeout; no query filter effect'),
             'hide_home': (False, 'python list predicate; no query effect'),
             'kind': (None, 'python list predicate; no query effect'),
         },
@@ -2851,6 +2856,7 @@ _add(
         neutrals={
             'limit': _LIMIT,
             'budget': _BUDGET,
+            'marker_timeout_limit': (None, 'optional marker RPC timeout; no query filter effect'),
             'hide_home': (False, 'python list predicate; no query effect'),
             'kind': (None, 'python list predicate; no query effect'),
         },

@@ -419,10 +419,11 @@ def cached_external_list(
     return cached
 
 
-def developer_conversation_offset_budget(
-    request: Request | None, response: Response | None, offset: int, context: Any = None
+def developer_conversation_list_budget(
+    request: Request | None, response: Response | None, context: Any = None
 ) -> ListReadBudget | None:
-    if offset <= 0 or not lever_enabled('OMI_DEV_CONVERSATION_LIST_BUDGET_ENABLED'):
+    """Bound every Developer API conversation-list read, including its first page."""
+    if not lever_enabled('OMI_DEV_CONVERSATION_LIST_BUDGET_ENABLED'):
         return None
     budget = list_read_budget_for_request(
         request, route='developer-conversations', owner_uid=getattr(context, 'uid', None), context=context

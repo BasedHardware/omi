@@ -144,7 +144,7 @@ def api(monkeypatch):
         )
         monkeypatch.setattr(developer, "check_conversation_transcript_read_limit", lambda *a, **k: None)
         monkeypatch.setattr(developer, "populate_speaker_names", lambda *a, **k: None)
-        monkeypatch.setattr(developer, "populate_folder_names", lambda *a: None)
+        monkeypatch.setattr(developer, "populate_folder_names", lambda *a, **kwargs: None)
         monkeypatch.setattr(developer.conversations_db, "get_conversations_without_photos", store.read)
         yield TestClient(app), store, developer
 
@@ -280,7 +280,7 @@ def budgeted(request, api, monkeypatch):
     _, _, developer = api
     if request.param:
         budget = SimpleNamespace(truncated=False, observe=lambda *a, **k: None)
-        monkeypatch.setattr(developer.external_lists, "developer_conversation_offset_budget", lambda *a, **k: budget)
+        monkeypatch.setattr(developer.external_lists, "developer_conversation_list_budget", lambda *a, **k: budget)
     return HIDDEN_CAP_BUDGETED if request.param else HIDDEN_CAP_UNBUDGETED
 
 
