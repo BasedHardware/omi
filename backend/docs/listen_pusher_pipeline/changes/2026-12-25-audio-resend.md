@@ -42,12 +42,15 @@
   Cloud Run refuses never reaches this code, so it could not be counted. The frame size and rate in a file's name count
   only where they are ones a recorder writes.
 - **The list:** `users/{uid}/audio_resend/{page}`, written by `scripts/load_audio_resend_windows.py`, erased with the
-  account. `--record` first writes the times and line counts to a private file, so a save that settles a piece as
-  `staged_missing` before the list is written changes nothing. It calls one address of workerd's that reads, one session
-  at a time, and never opens Firestore. Only owners whose consent version is missing or 0 get a list, and a version that
-  can't be read stops the run. The list itself is a dry run by default and takes only the input whose checksum it is
-  given. Failed calls are tried again, and a stopped run goes on where it was. A daily and a total number of lists limit
-  every run that writes, and a run that stops still counts the lists that were being written.
+  account. It takes a fixed list of pieces and a file with what the jobs database says about them now: exact times and
+  conversation of each piece that may still be asked for. A piece keeps being there after a save settled it as
+  `staged_missing`, so it doesn't matter which comes first. The script itself asks neither the database nor workerd, and
+  it refuses answers that belong to another list or are older than two hours. The answers have no line counts, so the
+  server stores such a piece line by line, never whole. Only owners whose consent version is missing or 0 get a list,
+  and a version that can't be read stops the run. Nor does it start when its leave-out file is older than the list of
+  people who must get none (`--never`), or lacks one of them. The list itself is a dry run by default and takes only the
+  input whose checksum it is given. Failed calls are tried again, and a stopped run goes on where it was. A daily and a total number
+  of lists limit every run that writes, and a run that stops still counts the lists that were being written.
 - **Refactor:** `go_session_audio.save` is split into listing, `attempt` and settling, so both callers share one save.
   Its behavior is unchanged. `Save.policy` is what a save asks before and after each write, so this one can ask more.
 - **Watch:** `omi_audio_resend_pieces_total{outcome}` and `omi_audio_resend_windows_total{result}`.
