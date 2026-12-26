@@ -397,7 +397,7 @@ func TestPoolDisconnectSettings(t *testing.T) {
 	for name, pool := range map[string]*pgxpool.Pool{"main": store.pool, "heartbeat": store.heartbeat} {
 		for setting, want := range map[string]string{
 			"tcp_keepalives_idle": "10", "tcp_keepalives_interval": "5", "tcp_keepalives_count": "3",
-			"client_connection_check_interval": "5s", "idle_in_transaction_session_timeout": "1min",
+			"client_connection_check_interval": "5s",
 		} {
 			var got string
 			if err := pool.QueryRow(ctx, "SHOW "+setting).Scan(&got); err != nil {

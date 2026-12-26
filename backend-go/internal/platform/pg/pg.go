@@ -21,7 +21,6 @@ func DetectDisconnects(_ context.Context, cfg *pgx.ConnConfig) error {
 	params["tcp_keepalives_interval"] = "5"
 	params["tcp_keepalives_count"] = "3"
 	params["client_connection_check_interval"] = "5s"
-	params["idle_in_transaction_session_timeout"] = "60s"
 	return nil
 }
 
