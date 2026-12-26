@@ -16,7 +16,6 @@ Home at once, no app, webhook or push is sent, and no new tasks are made. Tasks 
 | New words arrived for an old talk that has no quiet mark (a phone uploaded late) | announced, as before |
 | The text has been ready for more than 24 hours | shown, not announced |
 | The same, while missing audio of the card is still being repaired | shown, not announced, also after the repair |
-| A card without notes, while its missing audio is still being repaired | decided after the repair, whose words may be new |
 | The card stays hidden, or is shown but still under the word minimum | no mark: it owes no announcement |
 | The card was announced before it was hidden, or the person asked for its notes again | left as it is |
 

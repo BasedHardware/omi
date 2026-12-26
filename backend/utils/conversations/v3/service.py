@@ -1705,7 +1705,7 @@ async def _plan_projection(
                 if not derive:
                     await effect(partial(enqueue, source='self_transcribing', at=now + timedelta(minutes=1)), uid)
             first_finish = not was_ended or (prior or {}).get('tile_state') == 'transcribing'
-            if ended and not quarantined_row and quiet_late.decides(row, prior, first_finish, waiting):
+            if ended and not quarantined_row and (first_finish and not waiting or quiet_late.first_owed(row, prior)):
                 quiet_late.mark(row, prior, recordings, now)
             if ended and not waiting and needs_processing and not quarantined_row:
                 if outline_recovered:

@@ -175,6 +175,25 @@ async def test_a_card_announced_before_it_was_hidden_is_left_as_it_is(strict, mo
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize('repair', [None, {'generation': 1, 'applied_generation': 0}])
+async def test_a_card_rewritten_for_the_person_keeps_its_tasks_and_is_not_announced(
+    strict, monkeypatch, repair  # noqa: F811
+):
+    """The quiet mark would also stop the tasks the person asked for."""
+    monkeypatch.setattr(store, 'outline_attempt', lambda *args, **kwargs: True)  # three passes read the same words
+    card = await shown_later(strict, monkeypatch, READY, NOW, repair=repair, v3_created_withheld=True)
+    if repair:
+        ended = {'generation': 1, 'applied_generation': 1, 'applied_at': READY}
+        strict.rows[path('old')].update(v3_pending=True, v3_pending_since=READY, record_audio_partial=ended)
+        strict.rows[path(card['id'])].update(v3_notes_written=False)
+        await run(strict, monkeypatch, NOW + timedelta(minutes=10))
+        card = finished(strict, 'old')
+        assert card['v3_process_pending'] is True
+    assert card['v3_created_withheld'] is True and not card.get('v3_quiet_repair')
+    assert not card.get('v3_created_pending') and not policy.created_eligible({**card, 'status': 'completed'})
+
+
+@pytest.mark.asyncio
 async def test_fresh_words_in_an_old_talk_are_announced(strict, monkeypatch):  # noqa: F811
     """The talk is three days old, its text is an hour old: the phone was late, so the person has not seen it."""
     card = await shown_later(strict, monkeypatch, NOW, NOW + timedelta(hours=1))
@@ -204,32 +223,6 @@ async def test_an_old_card_shown_during_an_audio_repair_is_never_announced(
     card = strict.rows[path(card['id'])]
     assert not card.get('v3_created_pending') and not policy.created_eligible(card)
     assert policy.created_eligible({**card, 'v3_quiet_repair': False})  # the mark is all that keeps it quiet
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize('new_words', [True, False])
-async def test_a_card_without_notes_that_is_shown_during_a_repair_is_judged_after_it(
-    strict, monkeypatch, new_words  # noqa: F811
-):
-    """Nothing can go out before its notes. The repair may bring today's words, and then it is a new conversation."""
-    monkeypatch.setattr(store, 'outline_attempt', lambda *args, **kwargs: True)  # three passes read the same words
-    repair = {'generation': 1, 'applied_generation': 0}
-    put(strict, synced('old', T0, 1000, READY, record_audio_partial=repair))
-    await run(strict, monkeypatch, READY + timedelta(minutes=5))
-    hidden = finished(strict, 'old')
-    strict.rows[path(hidden['id'])].update(HIDDEN)
-    strict.rows[path('old')].update(v3_pending=True, v3_pending_since=READY)
-    await run(strict, monkeypatch, NOW)
-    shown = finished(strict, 'old')
-    assert shown['home_hidden'] is False and shown['tile_state'] == 'transcribing'
-    assert not shown.get('v3_notes_written') and not shown.get('v3_quiet_repair')
-    at = NOW + timedelta(minutes=5) if new_words else READY + timedelta(hours=1)
-    whole = synced('old', T0, 1000, at, record_audio_partial={**repair, 'applied_generation': 1, 'applied_at': at})
-    put(strict, {**whole, 'claims': strict.rows[path('old')]['claims']})
-    await run(strict, monkeypatch, NOW + timedelta(minutes=10))
-    card = finished(strict, 'old')
-    assert card['id'] == hidden['id'] and card['v3_process_pending'] is True
-    assert card.get('v3_quiet_repair') is (None if new_words else True)
 
 
 @pytest.mark.asyncio

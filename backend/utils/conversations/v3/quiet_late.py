@@ -54,21 +54,12 @@ def first_owed(row, prior):
     return _announced(row) and not _announced(prior)
 
 
-def decides(row, prior, first_finish, waiting):
-    """Whether this pass decides if the card is announced: it finishes the card, or first owes it an announcement.
-
-    While an audio repair is pending only a card with notes can go out. One without them waits: the repair may bring
-    new words, and the pass after it decides.
-    """
-    if waiting and not (prior or {}).get('v3_notes_written'):
-        return False
-    return first_finish or first_owed(row, prior)
-
-
 def mark(row, prior, recordings, now):
     """Mark a card this pass finishes, or first owes an announcement, when its text has been ready for over a day."""
-    if row.get('backfilled') or ((prior or {}).get('v3_notes_written') and not first_owed(row, prior)):
-        return  # Neither owes a delivery: history never sends one, and written notes already had theirs.
+    if row.get('backfilled') or row.get('v3_created_withheld'):
+        return  # History never owes a delivery. A card whose notes the person asked for again owes none and keeps its tasks.
+    if (prior or {}).get('v3_notes_written') and not first_owed(row, prior):
+        return  # Written notes already had their delivery.
     ready = text_ready_at(row, [recordings[rid] for rid in row['v3_recording_ids'] if rid in recordings])
     if ready is not None and now - ready > AFTER:
         row[QUIET_FIELD] = True
