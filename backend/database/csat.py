@@ -114,7 +114,11 @@ def _fetch_config(firestore_client: Any = None) -> Dict[str, Any]:
 
 
 def get_product_config(firestore_client: Any = None) -> Dict[str, Any]:
-    """Return the product CSAT config, normalized, cached for 60s."""
+    """Return the product CSAT config, normalized, cached for 60s.
+
+    Note: ``firestore_client`` is a test-only injection seam; the 60s cache under
+    ``_CACHE_KEY`` is process-wide regardless of the injected client.
+    """
     try:
         fetched = get_memory_cache().get_or_fetch(
             _CACHE_KEY, lambda: _fetch_config(firestore_client=firestore_client), ttl=_CACHE_TTL_SECONDS
