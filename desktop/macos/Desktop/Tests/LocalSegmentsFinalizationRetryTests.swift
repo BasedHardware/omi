@@ -16,7 +16,7 @@ private final class LocalUploadRetryURLStub: URLProtocol, @unchecked Sendable {
   private static let lock = NSLock()
   private nonisolated(unsafe) static var _mode: LocalUploadStubMode = .success
   private nonisolated(unsafe) static var _uploadBodies: [Data] = []
-  private nonisolated(unsafe) static var _serverCopies: [String: Int] = [:]
+  private nonisolated(unsafe) static var _serverCopies: [String: (code: Int, status: String, words: String?)] = [:]
 
   static var uploadBodies: [Data] {
     lock.lock()
@@ -51,13 +51,17 @@ private final class LocalUploadRetryURLStub: URLProtocol, @unchecked Sendable {
     }
   }
 
-  static func setServerCopy(id: String, statusCode: Int) {
+  /// `id` is the last part of the path, so `finalize` scripts that call.
+  static func setServerCopy(
+    id: String, statusCode: Int, status: String = "completed", text: String? = "hello", namesWords: Bool = true
+  ) {
+    let words = text.map { #"{"id":"s","text":"\#($0)","speaker":"SPEAKER_00","is_user":true,"start":0,"end":1}"# }
     lock.lock()
-    _serverCopies[id] = statusCode
+    _serverCopies[id] = (statusCode, status, namesWords ? words ?? "" : nil)
     lock.unlock()
   }
 
-  private static func serverCopyStatus(path: String) -> Int? {
+  private static func serverCopy(path: String) -> (code: Int, status: String, words: String?)? {
     lock.lock()
     defer { lock.unlock() }
     return _serverCopies[(path as NSString).lastPathComponent]
@@ -103,14 +107,15 @@ private final class LocalUploadRetryURLStub: URLProtocol, @unchecked Sendable {
 
   override func startLoading() {
     guard let url = request.url else { return }
-    if let statusCode = Self.serverCopyStatus(path: url.path) {
-      let id = url.lastPathComponent
+    if let copy = Self.serverCopy(path: url.path) {
+      let id = (url.lastPathComponent == "finalize" ? url.deletingLastPathComponent() : url).lastPathComponent
       let body =
         #"{"id":"\#(id)","created_at":"2026-07-07T10:00:00Z","started_at":"2026-07-07T10:00:00Z","#
         + #""finished_at":"2026-07-07T10:01:00Z","structured":{"title":"","overview":"","emoji":"","#
-        + #""category":"other","action_items":[],"events":[]},"status":"completed","source":"desktop","#
+        + #""category":"other","action_items":[],"events":[]},"status":"\#(copy.status)","source":"desktop","#
+        + (copy.words.map { #""transcript_segments":[\#($0)],"# } ?? "")
         + #""discarded":false,"deleted":false,"starred":false,"deferred":false}"#
-      respond(url: url, statusCode: statusCode, body: Data(body.utf8))
+      respond(url: url, statusCode: copy.code, body: Data(body.utf8))
       return
     }
     guard url.path == "/v1/conversations/from-segments" else {
@@ -477,6 +482,116 @@ final class LocalSegmentsFinalizationRetryTests: XCTestCase {
     XCTAssertTrue(LocalUploadRetryURLStub.uploadBodies.isEmpty)
   }
 
+  func testAServerCopyWithoutWordsDoesNotCountAsSaved() async throws {
+    for status in ["completed", "in_progress"] {
+      LocalUploadRetryURLStub.reset()
+      LocalUploadRetryURLStub.setServerCopy(id: "wordless", statusCode: 200, status: status, text: nil)
+      let sessionId = try await makeExhaustedCloudSession(clientConversationId: "wordless", failures: 5)
+      await ConversationFinalizationService.shared.recoverPendingFinalizations()
+      let session = try await requireSession(sessionId)
+      XCTAssertEqual(session.backendId, "backend-wordless", status)
+      XCTAssertEqual(LocalUploadRetryURLStub.uploadBodies.count, 1, status)
+      try await TranscriptionStorage.shared.deleteSession(id: sessionId)
+    }
+  }
+
+  func testAServerCopyThatDoesNotSayWhetherItHasWordsCountsAsSaved() async throws {
+    LocalUploadRetryURLStub.setServerCopy(id: "unnamed", statusCode: 200, namesWords: false)
+    let sessionId = try await makeExhaustedCloudSession(clientConversationId: "unnamed", failures: 5)
+    await ConversationFinalizationService.shared.recoverPendingFinalizations()
+    let session = try await requireSession(sessionId)
+    XCTAssertEqual(session.backendId, "unnamed")
+    XCTAssertTrue(LocalUploadRetryURLStub.uploadBodies.isEmpty)
+  }
+
+  /// The server recognises a deleted recording only by an id it knows.
+  func testAnOlderRecordingIsSentUnderTheIdItHasOnTheServer() async throws {
+    let sessionId = try await makeExhaustedCloudSession(
+      clientConversationId: nil, failures: 5, backendId: "deleted-elsewhere")
+    LocalUploadRetryURLStub.setMode(.deleted)
+    await ConversationFinalizationService.shared.recoverPendingFinalizations()
+    XCTAssertEqual(LocalUploadRetryURLStub.uploadedClientIds, ["deleted-elsewhere"])
+    let session = try await TranscriptionStorage.shared.getSession(id: sessionId)
+    XCTAssertNil(session)
+  }
+
+  func testAServerCopyWithoutWordsDoesNotCountAsSavedOnTheFirstAttemptsEither() async throws {
+    let service = ConversationFinalizationService.shared
+    LocalUploadRetryURLStub.setServerCopy(id: "wordless", statusCode: 200, text: nil)
+    LocalUploadRetryURLStub.setServerCopy(id: "finalize", statusCode: 200, text: nil)
+    let sessionId = try await makeExhaustedCloudSession(clientConversationId: "wordless", failures: 3)
+
+    clock.setElapsed(2 * 60 * 60)
+    await service.recoverPendingFinalizations()
+    var session = try await requireSession(sessionId)
+    XCTAssertEqual(session.status, .failed)
+    XCTAssertEqual(session.retryCount, 4)
+    XCTAssertTrue(LocalUploadRetryURLStub.uploadBodies.isEmpty)
+
+    await service.recoverPendingFinalizations()
+    session = try await requireSession(sessionId)
+    XCTAssertEqual(session.backendId, "backend-wordless", "the last attempt sends the text")
+    XCTAssertEqual(LocalUploadRetryURLStub.uploadBodies.count, 1)
+  }
+
+  func testTheMacWaitsWhileTheServerCopyCanStillGetItsWords() async throws {
+    let service = ConversationFinalizationService.shared
+    for (status, source) in [("processing", "desktop"), ("in_progress", "omi")] {
+      LocalUploadRetryURLStub.reset()
+      LocalUploadRetryURLStub.setServerCopy(id: "waiting", statusCode: 200, status: status, text: nil)
+      LocalUploadRetryURLStub.setServerCopy(id: "finalize", statusCode: 200, status: status, text: nil)
+      let sessionId = try await makeExhaustedCloudSession(
+        clientConversationId: "waiting", failures: 5, source: source)
+      await service.recoverPendingFinalizations()
+      var session = try await requireSession(sessionId)
+      XCTAssertEqual(session.status, .failed, status)
+
+      LocalUploadRetryURLStub.setServerCopy(id: "waiting", statusCode: 200)
+      clock.setElapsed(2 * 60 * 60)
+      await service.recoverPendingFinalizations()
+      clock.setElapsed(0)
+      session = try await requireSession(sessionId)
+      XCTAssertEqual(session.backendId, "waiting", status)
+      XCTAssertTrue(LocalUploadRetryURLStub.uploadBodies.isEmpty, status)
+      try await TranscriptionStorage.shared.deleteSession(id: sessionId)
+    }
+  }
+
+  func testAnUnfinishedServerCopyTheServerRefusesToFinishIsSentAsText() async throws {
+    LocalUploadRetryURLStub.setServerCopy(id: "own-key", statusCode: 200, status: "in_progress")
+    LocalUploadRetryURLStub.setServerCopy(id: "finalize", statusCode: 409)
+    let sessionId = try await makeExhaustedCloudSession(clientConversationId: "own-key", failures: 5)
+    await ConversationFinalizationService.shared.recoverPendingFinalizations()
+    let session = try await requireSession(sessionId)
+    XCTAssertEqual(session.backendId, "backend-own-key")
+    XCTAssertEqual(LocalUploadRetryURLStub.uploadBodies.count, 1)
+  }
+
+  func testAServerCopyBehindAPlanLimitCountsAsSaved() async throws {
+    LocalUploadRetryURLStub.setServerCopy(id: "locked", statusCode: 402)
+    LocalUploadRetryURLStub.setServerCopy(id: "finalize", statusCode: 402)
+    clock.setElapsed(2 * 60 * 60)
+    for failures in [4, 5] {
+      let sessionId = try await makeExhaustedCloudSession(clientConversationId: "locked", failures: failures)
+      await ConversationFinalizationService.shared.recoverPendingFinalizations()
+      let session = try await requireSession(sessionId)
+      XCTAssertEqual(session.status, .completed, "\(failures) failures")
+      XCTAssertEqual(session.backendId, "locked", "\(failures) failures")
+      XCTAssertTrue(LocalUploadRetryURLStub.uploadBodies.isEmpty, "\(failures) failures")
+      try await TranscriptionStorage.shared.deleteSession(id: sessionId)
+    }
+  }
+
+  func testAnEmptyRecordingIsStillClearedWhenTheServerIsUnavailable() async throws {
+    LocalUploadRetryURLStub.setServerCopy(id: "empty", statusCode: 503)
+    LocalUploadRetryURLStub.setServerCopy(id: "finalize", statusCode: 503)
+    clock.setElapsed(2 * 60 * 60)
+    let sessionId = try await makeExhaustedCloudSession(clientConversationId: "empty", failures: 4, hasText: false)
+    await ConversationFinalizationService.shared.recoverPendingFinalizations()
+    let session = try await TranscriptionStorage.shared.getSession(id: sessionId)
+    XCTAssertNil(session)
+  }
+
   func testABacklogDrainsUnderTheHourlyAllowanceWithoutStarvingUntriedRecordings() async throws {
     let service = ConversationFinalizationService.shared
     let allowance = FinalizationRetryPolicy.maxRecoveryUploadsPerHour
@@ -581,14 +696,23 @@ final class LocalSegmentsFinalizationRetryTests: XCTestCase {
     return sessionId
   }
 
-  private func makeExhaustedCloudSession(clientConversationId: String, failures: Int) async throws -> Int64 {
+  private func makeExhaustedCloudSession(
+    clientConversationId: String?, failures: Int, source: String = "desktop", hasText: Bool = true,
+    backendId: String? = nil
+  ) async throws -> Int64 {
     let sessionId = try await TranscriptionStorage.shared.startSession(
-      source: "desktop",
+      source: source,
       clientConversationId: clientConversationId,
       finalizationStrategy: .cloudReconcile
     )
-    try await TranscriptionStorage.shared.appendSegment(
-      sessionId: sessionId, speaker: 0, text: "saved text for \(clientConversationId)", startTime: 0, endTime: 1)
+    if hasText {
+      try await TranscriptionStorage.shared.appendSegment(
+        sessionId: sessionId, speaker: 0, text: "saved text for \(clientConversationId ?? "an older recording")",
+        startTime: 0, endTime: 1)
+    }
+    if let backendId {
+      try await TranscriptionStorage.shared.bindBackendConversation(id: sessionId, backendId: backendId)
+    }
     try await TranscriptionStorage.shared.finishSession(id: sessionId, reason: .userStop)
     try await failSession(sessionId, times: failures)
     return sessionId
