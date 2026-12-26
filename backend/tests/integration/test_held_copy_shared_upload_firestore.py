@@ -105,7 +105,7 @@ def test_the_copy_goes_once_the_living_part_is_published(lane, monkeypatch, dele
 
 @pytest.mark.parametrize('stage', ['halfway', 'dropped', 'sorted'])
 def test_a_unit_of_two_recordings_keeps_the_copy_until_all_of_it_is_sorted(lane, monkeypatch, stage):  # noqa: F811
-    """One unit, two talks five minutes apart. The deletion takes the first one, and the unit with it."""
+    """One unit, two talks five minutes apart. The deletion takes the first one, and the whole upload with it."""
     monkeypatch.setenv(HELD_COPIES_SINCE, 'all')
     word = lambda text, at: {'word': text, 'timestamp': [at, at + 1.0]}
     lane.payload.update(
@@ -137,7 +137,18 @@ def test_a_unit_of_two_recordings_keeps_the_copy_until_all_of_it_is_sorted(lane,
         assert len(named) == (1 if stage == 'halfway' else 2)
         conversation = named[0]
         tombstone(lane, conversation)
-    purge(lane, intake, part, conversation)
+    if stage == 'dropped':
+        assert handoff_projected(lane.uid, batch.binding.job_id, store=lane.store)
+    held_copy_deletions.erase_intake(
+        lane.client,
+        lane.store.namespace,
+        lane.uid,
+        intake,
+        {conversation},
+        fence=lambda _tx: None,
+        in_transaction=lambda body: firestore.transactional(body)(lane.client.transaction()),
+    )
+    assert not intake.get().exists
     row = hold.get().to_dict() or {}
     if stage == 'sorted':
         assert (row['state'], row.get('held_copy_kept')) == ('completed', None)
