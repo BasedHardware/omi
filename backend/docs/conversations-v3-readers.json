@@ -867,6 +867,10 @@
     "policy": "both",
     "reason": "Explicit recording-layer pipeline/finalization/recovery exception. Reads persisted ownership; recording processing exits before model calls."
   },
+  "backend/utils/conversations/merge_conversations_job.py:get_conversation_raw_snapshot": {
+    "policy": "both",
+    "reason": "Merge cleanup retry: checks a source's job binding, scoped to the owner, before deleting it. The transcript may already be gone. Never returned on product reads."
+  },
   "backend/utils/conversations/process_conversation.py:get_conversation": {
     "policy": "both",
     "reason": "Mixed boundary: capture/finalize/audio opt in; product operations reject recordings. The processor has a no-model recording guard."
