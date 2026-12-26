@@ -1443,7 +1443,7 @@ async def _plan_projection(
                 # costs no other). If even that is
                 # past a hard limit the row grows as on main and the pass parks. Any row that stores intact appends
                 # as main.
-                held, late = locked_append.split(window, prior)
+                held, late = locked_append.split(window, prior, recordings)
                 excess = late and await run_blocking(db_executor, locked_append.overflows, uid, row, prior)
                 if excess:
                     inside, rest = locked_append.claimed(late, recordings, prior['id'])

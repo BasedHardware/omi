@@ -72,6 +72,12 @@ one eligible live card. With `CONVERSATIONS_V3_SYNC_REPEAT_DEDUPE` enabled, the 
 with same-device live speech in the planned window. It hides only words supported by unique, time-consistent
 exact matches. Unmatched receipt words, including a single word in a live gap, remain on the transcript.
 
+The server's own transcript can replace a recording's phone words after its card finished, with new line ids and
+line breaks. The card keeps every stored line and leaves out a new line only when it already shows all its words in a
+row, its first and last within two seconds, in stored lines that no loaded recording holds any more, and no other new
+line near them says half of those words too. A new line with any other word is added whole: in doubt words show twice
+([note](changes/2026-12-25-v3-replaced-text-once.md); off: `CONVERSATIONS_V3_REPLACED_TEXT_ONCE=off`).
+
 Trusted device-sync speech at least five minutes late can extend a card across a touching file edge (two
 seconds). Distinct recordings may also join across a recorded pause under two minutes if both transcripts
 landed at least five minutes late and their landing times are less than two minutes apart, in order.
