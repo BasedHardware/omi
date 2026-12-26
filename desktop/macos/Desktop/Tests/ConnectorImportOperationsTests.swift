@@ -227,6 +227,17 @@ final class ConnectorImportOperationsTests: XCTestCase {
     )
   }
 
+  func testALocalFilesSyncDuringAnAccountChangeReportsThatItCouldNotComplete() async {
+    let owner = RuntimeOwnerAuthorityTestFixture()
+    await owner.establish(authOwnerID: "file-sync-owner")
+    addTeardownBlock { await owner.restore() }
+    let outcome = await RuntimeOwnerIdentity.withEffectiveOwnerTransitionForTests {
+      await ConnectorImportOperations.rescanLocalFiles()
+    }
+    guard case .failure(let message, _) = outcome else { return XCTFail("expected a failure") }
+    XCTAssertEqual(message, "Indexing couldn't complete. Try again.")
+  }
+
   func testUserFacingLinesNeverContainAgentSummary() {
     let scan = outcome(hasReadableUserFileTarget: false, deniedUserFolders: ["~/Downloads"])
     let failure = ConnectorImportOperations.localFilesFailureLine(for: scan)

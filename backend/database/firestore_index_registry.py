@@ -215,7 +215,7 @@ INDEX_ONLY_REQUIREMENTS = (
         'COLLECTION_GROUP',
         (_asc('app_id'), _asc('created_at'), _asc('__name__')),
     ),
-    # database.advice.get_advice via GET /v1/advice, category + dismissed=true.
+    # GET /v1/advice, category + dismissed=true.
     # Reachability report 871737adf7e87104, suggestion I001.
     FirestoreIndexRequirement(
         'advice_category_created_at',
@@ -223,7 +223,7 @@ INDEX_ONLY_REQUIREMENTS = (
         'COLLECTION',
         (_asc('category'), _desc('created_at'), _desc('__name__')),
     ),
-    # database.advice.get_advice via GET /v1/advice, category + dismissed=false.
+    # GET /v1/advice, category + dismissed=false.
     # Reachability report 871737adf7e87104, suggestion I002.
     FirestoreIndexRequirement(
         'advice_category_dismissed_created_at',
@@ -231,7 +231,7 @@ INDEX_ONLY_REQUIREMENTS = (
         'COLLECTION',
         (_asc('category'), _asc('is_dismissed'), _desc('created_at'), _desc('__name__')),
     ),
-    # database.advice.get_advice via GET /v1/advice, no category + dismissed=false.
+    # GET /v1/advice, no category + dismissed=false.
     # Reachability report 871737adf7e87104, suggestion I003.
     FirestoreIndexRequirement(
         'advice_dismissed_created_at',

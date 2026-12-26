@@ -25,7 +25,7 @@ from database.ports.action_items import (
 from database.ports.base import Page
 
 from dataclasses import dataclass, field
-from datetime import datetime, timezone, timedelta, tzinfo
+from datetime import datetime, timezone
 import logging
 import os
 from typing import Any, Dict, Iterable, List, Optional, Protocol, cast, overload
@@ -41,6 +41,7 @@ from google.cloud import firestore
 from google.cloud.firestore_v1 import FieldFilter
 
 from database.action_items_cache import bump_action_items_list_version
+from database.conversation_effect_fence import require_conversation_not_tombstoned
 from database.conversations_v3_undo_removals import removal_ref
 from models.pre_pairing_quarantine import is_pre_pairing_quarantined
 from database.action_item_codec import (
@@ -326,6 +327,7 @@ def create_action_items_batch(
     *,
     document_ids: Optional[List[Optional[str]]] = None,
     check_undo_removals: bool = False,
+    source_conversation_id: Optional[str] = None,
 ) -> List[str]:
     """
     Create multiple action items in a batch operation.
@@ -334,12 +336,16 @@ def create_action_items_batch(
         uid: User ID
         action_items_data: List of action item data dictionaries
         document_ids: Optional per-item ids; a None entry gets a fresh Firestore id
+        source_conversation_id: Refuse the whole batch if this conversation was deleted
 
     Returns:
         List of created action item IDs
     """
     return FirestoreActionItems(uid, firestore_client=db).create_documents(
-        action_items_data, document_ids=document_ids, check_undo_removals=check_undo_removals
+        action_items_data,
+        document_ids=document_ids,
+        check_undo_removals=check_undo_removals,
+        source_conversation_id=source_conversation_id,
     )
 
 
@@ -1218,37 +1224,6 @@ def unlock_all_action_items(uid: str, *, limit: Optional[int] = None) -> int:
         return total
 
 
-# ============================================================================
-# DAILY SCORE — computed from action_items
-# ============================================================================
-
-
-def get_daily_score(uid: str, date: Optional[str] = None, tz: tzinfo = timezone.utc) -> Dict[str, Any]:
-    """Compute productivity score for a single day from action_items."""
-    if date:
-        day = datetime.strptime(date, '%Y-%m-%d').replace(tzinfo=tz)
-    else:
-        day = datetime.now(tz).replace(hour=0, minute=0, second=0, microsecond=0)
-
-    day_end = day + timedelta(days=1)
-    col = db.collection('users').document(uid).collection(action_items_collection)
-
-    # Count tasks due today
-    due_query = col.where(filter=FieldFilter('due_at', '>=', day)).where(filter=FieldFilter('due_at', '<', day_end))
-    total = 0
-    completed = 0
-    for doc in due_query.stream():
-        data: Dict[str, Any] = typed_doc(doc)
-        if data.get('deleted'):
-            continue
-        total += 1
-        if data.get('completed'):
-            completed += 1
-
-    score = round((completed / total * 100) if total > 0 else 0)
-    return {'date': day.strftime('%Y-%m-%d'), 'score': score, 'completed_tasks': completed, 'total_tasks': total}
-
-
 def _record_followup_completion(uid: str, task_id: str) -> None:
     from database.proactivity_producers import record_task_completion
 
@@ -1410,6 +1385,7 @@ class FirestoreActionItems:
         *,
         document_ids: Optional[List[Optional[str]]] = None,
         check_undo_removals: bool = False,
+        source_conversation_id: Optional[str] = None,
     ) -> List[str]:
         uid = self.space_id
         '\n        Create multiple action items in a batch operation.\n\n        Args:\n            uid: User ID\n            action_items_data: List of action item data dictionaries\n            document_ids: Optional per-item ids; a None entry gets a fresh Firestore id\n\n        Returns:\n            List of created action item IDs\n        '
@@ -1461,6 +1437,8 @@ class FirestoreActionItems:
                     )
             if check_undo_removals:
                 _check_undo_removals(user_ref, prepared_items, write_transaction)
+            if source_conversation_id is not None:
+                require_conversation_not_tombstoned(write_transaction, self.client, uid, source_conversation_id)
             for doc_ref, item in zip(document_refs, prepared_items):
                 self._transaction_write(
                     write_transaction, 'set', doc_ref, {**item, 'account_generation': account_generation}
