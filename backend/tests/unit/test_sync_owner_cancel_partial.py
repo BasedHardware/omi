@@ -233,6 +233,15 @@ def test_every_original_a_published_piece_may_have_come_from_is_kept(files, span
     assert eraser.kept_archives == [tuple(path_of(T + at) for at in kept)]
     # The intake is the link from an original without a label to its conversation.
     assert store.rows['intakes', JOB]['raw_capture_paths'] == [path_of(T + at) for at in kept]
+    assert 'owner_cancel_spans' not in store.rows['intakes', JOB]
+
+
+def test_a_whole_cancel_leaves_no_paths_of_erased_originals():
+    store = MemoryStore()
+    admit(store, ['a'])
+    store.rows['intakes', JOB]['raw_capture_paths'] = [path_of(T)]
+    assert cancel(store).outcome is Outcome.CANCELLED
+    assert 'raw_capture_paths' not in store.rows['intakes', JOB]
 
 
 @pytest.mark.parametrize(
