@@ -157,6 +157,7 @@ extension _MicrophoneCapture on CaptureController {
       final sync = _wal.getSyncs().phone;
       if (sync is LocalWalSyncImpl && retiringOwner != null && retiringRecording != null) {
         sync.parkMicrophoneTailForRetry(owner: retiringOwner, recording: retiringRecording);
+        if (reason != 'account_changed') sync.reportUnsavedMicrophone(retiringOwner, retiringRecording);
       }
       _recordingTelemetry.captureGap(reason: 'final_audio_custody_unconfirmed', phase: 'stop');
       _recordingTelemetry.complete(reason: 'custody_unconfirmed');

@@ -36,7 +36,8 @@ class FullPhoneNotice {
   final AppLifecycleState? Function() _lifecycle;
   final Future<bool> Function(String, String, Future<bool> Function()) _show;
   final Future<void> Function(int) _clear;
-  final _triedAt = <FullPhoneNoticeKind, DateTime>{};
+  final _triedAt = <(FullPhoneNoticeKind, bool), DateTime>{};
+  int _spaceRevision = 0;
   FullPhoneNoticeKind? _active;
   DateTime? _refusedSince;
   DateTime? _lastRefusal;
@@ -64,6 +65,8 @@ class FullPhoneNotice {
 
   // A fresh volume measurement takes precedence over the advisory's transfer reservations.
   void onSpaceRecovered() {
+    // Invalidate a low warning even while the platform is still accepting it.
+    _spaceRevision++;
     if (_active != FullPhoneNoticeKind.almostFull) return;
     _active = null;
     _serialize(() => _clear(notificationId));
@@ -94,7 +97,7 @@ class FullPhoneNotice {
       _tell(FullPhoneNoticeKind.recordingPaused, () async {
         if (!await stillBlocked()) {
           // The microphone stops on refusal. A recovered probe must not mute the next interruption.
-          if (microphone && _capture == capture) _triedAt.remove(FullPhoneNoticeKind.recordingPaused);
+          if (microphone && _capture == capture) _triedAt.remove((FullPhoneNoticeKind.recordingPaused, true));
           return false;
         }
         final last = _lastRefusal;
@@ -118,12 +121,20 @@ class FullPhoneNotice {
     }
 
     if (capped()) return;
-    final tried = _triedAt[kind];
+    // A failed pendant probe cannot spend the only chance to warn on mic stop.
+    final source = (kind, kind == FullPhoneNoticeKind.recordingPaused && _microphone);
+    final tried = _triedAt[source];
     if (tried != null && now.difference(tried) < retryAfter) return;
-    _triedAt[kind] = now;
+    _triedAt[source] = now;
     final owner = prefs.uid;
     final revision = ++_revision;
-    bool current() => revision == _revision && _background && prefs.uid == owner && prefs.syncAlertsEnabled;
+    final spaceRevision = _spaceRevision;
+    bool current() =>
+        revision == _revision &&
+        (kind != FullPhoneNoticeKind.almostFull || spaceRevision == _spaceRevision) &&
+        _background &&
+        prefs.uid == owner &&
+        prefs.syncAlertsEnabled;
     // Serialize the shared id so cancellation of a late post cannot remove its replacement.
     _serialize(() async {
       if (!capped()) await _send(kind, current, recheck);
@@ -142,9 +153,24 @@ class FullPhoneNotice {
       if (!current()) return;
       final l10n = globalNavigatorKey.currentContext?.l10n ?? SpeakerNames.contextFreeL10n();
       final (title, body) = textFor(kind, l10n);
-      if (!await _show(title, body, () async => current() && await recheck() && current())) return;
-      // Acceptance uses up this day's post even if recovery raced the platform response.
-      await SharedPreferencesUtil().saveInt(kind.shownAtKey, _now().millisecondsSinceEpoch);
+      // Reserve the daily slot after permission and the last space check, before
+      // the platform can accept a post. A failed write must never allow a post.
+      final prefs = SharedPreferencesUtil();
+      final previous = prefs.getInt(kind.shownAtKey);
+      var reserved = false;
+      final accepted = await _show(title, body, () async {
+        if (!current() || !await recheck() || !current()) return false;
+        reserved = await prefs.saveInt(kind.shownAtKey, _now().millisecondsSinceEpoch);
+        if (!reserved) await SharedPreferencesUtil.reload();
+        return reserved && current();
+      });
+      if (!accepted) {
+        // A platform refusal should allow another attempt. Keep the reservation
+        // when the platform outcome is unknown (throw or process death).
+        if (reserved && !await prefs.saveInt(kind.shownAtKey, previous)) await SharedPreferencesUtil.reload();
+        return;
+      }
+      // A late cancellation still counts as an accepted notification.
       if (!current()) {
         await _clear(notificationId);
         return;

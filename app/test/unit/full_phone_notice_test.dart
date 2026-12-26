@@ -118,7 +118,7 @@ void main() {
   });
 
   test('stays silent when recording alerts are off', () {
-    SharedPreferencesUtil().syncAlertsEnabled = false;
+    SharedPreferencesUtil().setSyncAlertsEnabled(false);
     accepted(low: true);
     refused(microphone: true);
     expect(shown, isEmpty);
@@ -152,7 +152,7 @@ void main() {
   test('sign-out preserves the opt-out and both daily limits, including clock rollback', () async {
     accepted(low: true);
     refused(microphone: true);
-    SharedPreferencesUtil().syncAlertsEnabled = false;
+    SharedPreferencesUtil().setSyncAlertsEnabled(false);
     await clearPreferencesForSignOut();
     final prefs = SharedPreferencesUtil();
     expect(prefs.syncAlertsEnabled, isFalse);
@@ -163,7 +163,7 @@ void main() {
       expect(prefs.getInt(kind.shownAtKey), now.millisecondsSinceEpoch);
     }
     prefs.uid = 'new';
-    prefs.syncAlertsEnabled = true;
+    prefs.setSyncAlertsEnabled(true);
     now = now.subtract(const Duration(seconds: 1));
     notice = make();
     accepted(low: true);
@@ -223,10 +223,10 @@ void main() {
             return true;
           });
       final p = SharedPreferencesUtil();
-      p.syncAlertsEnabled = true;
+      p.setSyncAlertsEnabled(true);
       notice.onRecordingSaved(low: true, stillLow: () async => true);
       if (change == 'switch') {
-        p.syncAlertsEnabled = false;
+        p.setSyncAlertsEnabled(false);
       } else {
         p.uid = 'another';
       }
@@ -240,6 +240,30 @@ void main() {
     now = now.add(const Duration(minutes: 1));
     refused(microphone: true);
     expect(shown, [_paused]);
+  });
+
+  test('a recovered pendant cannot throttle a new microphone interruption', () {
+    refused();
+    continuous(59);
+    now = now.add(const Duration(seconds: 1));
+    run(() => notice.onSoundRefused(capture: 'session', microphone: false, stillBlocked: () async => false));
+    expect(shown, isEmpty);
+    notice.onFrameAccepted();
+    now = now.add(const Duration(minutes: 1));
+    refused(capture: 'mic', microphone: true);
+    expect(shown, [_paused]);
+  });
+
+  test('a gap over two seconds restarts the minute, and an empty owner never posts', () {
+    refused();
+    continuous(59);
+    now = now.add(const Duration(seconds: 3));
+    refused();
+    expect(shown, isEmpty);
+    SharedPreferencesUtil().uid = '';
+    refused(microphone: true);
+    accepted(low: true);
+    expect(shown, isEmpty);
   });
 
   test('every language has its own text', () {

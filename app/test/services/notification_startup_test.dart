@@ -195,7 +195,8 @@ void main() {
     expect(posts.single['id'], 15502);
     expect(posts.single['payload'], {'navigate_to': '/offline-sync'});
     final key = FullPhoneNoticeKind.almostFull.shownAtKey;
-    expect(prefs.getInt(key), 0);
+    // The slot must be durable before posting, and released on a definite refusal.
+    expect(prefs.getInt(key), now.millisecondsSinceEpoch);
     posted.complete(false);
     await tester.pump();
     expect(prefs.getInt(key), 0);

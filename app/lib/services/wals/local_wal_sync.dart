@@ -2212,7 +2212,10 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
           admittedGeneration: generation,
           failClosedOnUnknownSpace: false,
         )) {
-          if (_isCurrent(generation) && wal.device == _deviceId && _retentionRisk?.reason == 'disk_reserve') {
+          if (_isCurrent(generation) &&
+              wal.device == _deviceId &&
+              wal.ownerUid == SharedPreferencesUtil().uid &&
+              _retentionRisk?.reason == 'disk_reserve') {
             _refusedRecordingWrite = (row: WeakReference(wal), bytes: data.length);
           }
           if (_isPendantWal(wal)) {
@@ -2404,7 +2407,9 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
     }
 
     if (indexSaved) {
-      if (flushedCount > 0 && _isCurrent(generation)) _recordingSaved();
+      if (_isCurrent(generation) && durableWals.any((row) => row.ownerUid == SharedPreferencesUtil().uid)) {
+        _recordingSaved();
+      }
       for (final wal in durableWals) {
         // Recorded before the in-memory copy is released; observational only.
         if (_isCurrent(generation)) {

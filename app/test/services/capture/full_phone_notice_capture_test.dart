@@ -1,8 +1,12 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import 'package:omi/backend/preferences.dart';
+import 'package:omi/services/audio_sources/microphone_access.dart';
+import 'package:omi/utils/wal_file_manager.dart';
 import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/services/audio_sources/audio_source.dart';
 import 'package:omi/services/audio_sources/microphone_input.dart';
@@ -17,11 +21,14 @@ const _full = 'Omi can’t save audio';
 
 class _Input implements MicrophoneInput {
   late void Function(WalFrame) emit;
+  late void Function() interrupt;
 
   @override
   Future<void> start(void Function(WalFrame) consume, void Function() interrupted,
-          {required bool Function() admits}) async =>
-      emit = consume;
+      {required bool Function() admits}) async {
+    emit = consume;
+    interrupt = interrupted;
+  }
 
   void frame(int index) => emit(WalFrame(
         payload: [0x55, index & 255],
@@ -92,6 +99,79 @@ void main() {
     expect(await store(), isFalse);
     phone().debugRefusePendantFrames = true;
   }
+
+  for (final manual in [true, false]) {
+    test('a final mic save refused below reserve warns even without a later frame, manual=$manual', () async {
+      await boot(connected: false);
+      await world.controller.startPhoneMic();
+      world.freeDiskBytes = 500 << 20;
+      for (var i = 0; i < 600; i++) {
+        input.frame(i);
+      }
+      if (manual) {
+        await expectLater(world.controller.stopPhoneMic(), throwsA(isA<MicrophoneCustodyUnconfirmed>()));
+      } else {
+        input.interrupt();
+      }
+      await world.settle();
+      expect(phone().retentionRisk?.reason, 'disk_reserve');
+      expect(world.controller.liveCaptureSource, isNull);
+      expect(shown, [_full]);
+    });
+  }
+
+  test('a retired microphone write cannot use the next account’s low warning', () async {
+    await boot();
+    await world.controller.startPhoneMic();
+    input.frame(0);
+    world.freeDiskBytes = 0;
+    SharedPreferencesUtil().uid = '';
+    expect(await world.controller.clearUserData(), isFalse);
+    phone().clearUserData();
+    SharedPreferencesUtil().uid = 'next';
+    await phone().rehydrateForCurrentUser();
+    expect(phone().testRetiredWals.single.data, isNotEmpty);
+    world.freeDiskBytes = 800 << 20;
+    await world.elapse(const Duration(minutes: 2));
+    await world.settle();
+    expect((await WalFileManager.loadIndexedWals()).single.ownerUid, 'owner');
+    expect(phone().testWals, isEmpty);
+    expect(shown, isEmpty);
+    expect(SharedPreferencesUtil().getInt(FullPhoneNoticeKind.almostFull.shownAtKey), 0);
+  });
+
+  test('a low post that returns after space recovery is cancelled immediately', () async {
+    await boot();
+    final plugin = Completer<bool>();
+    FullPhoneNotice.instance = FullPhoneNotice(
+      now: () => now,
+      lifecycle: () => AppLifecycleState.paused,
+      show: (title, body, valid) async {
+        if (!await valid()) return false;
+        shown.add(title);
+        return plugin.future;
+      },
+      clear: (_) async {
+        cancels++;
+      },
+    );
+    await world.controller.startPhoneMic();
+    world.freeDiskBytes = 800 << 20;
+    for (var i = 0; i < 600; i++) {
+      input.frame(i);
+    }
+    await phone().finalizeCurrentSession();
+    await world.settle();
+    expect(shown, [_almostFull]);
+    world.freeDiskBytes = 1025 << 20;
+    final release = await phone().reserveStorageSpool(2 << 20, admittedGeneration: phone().sessionGeneration);
+    expect(release, isNotNull);
+    plugin.complete(true);
+    await world.settle();
+    release!();
+    expect(cancels, 1);
+    expect(SharedPreferencesUtil().getInt(FullPhoneNoticeKind.almostFull.shownAtKey), now.millisecondsSinceEpoch);
+  });
 
   test('a refused mic chunk needs more than the remaining 1024 bytes', () async {
     await boot(connected: false);

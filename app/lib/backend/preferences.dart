@@ -950,7 +950,15 @@ class SharedPreferencesUtil {
   // Defaults to true (kill switch): silent multi-day loss is the failure it exists for.
   bool get syncAlertsEnabled => getBool('syncAlertsEnabled', defaultValue: true);
 
-  set syncAlertsEnabled(bool value) => saveBool('syncAlertsEnabled', value);
+  Future<bool> setSyncAlertsEnabled(bool value) async {
+    try {
+      if (await saveBool('syncAlertsEnabled', value)) return true;
+    } catch (_) {
+      // SharedPreferences updates its memory cache even when the platform rejects the write.
+    }
+    await reload();
+    return false;
+  }
 
   // Milliseconds epoch of the last observed sync activity (BLE audio, batch
   // finalized, WAL accepted, pendant connect). 0 = never seen; the watchdog

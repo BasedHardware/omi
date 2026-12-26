@@ -100,6 +100,32 @@ extension CaptureStorageNotice on LocalWalSyncImpl {
         (!pending || identical(_refusedRecordingWrite?.row.target, row));
   }
 
+  // An interruption can end input before a single live frame is refused.
+  // Only the final write for this recording can establish that storage failed.
+  void reportUnsavedMicrophone(String owner, String recording) {
+    final failed = _refusedRecordingWrite;
+    final row = failed?.row.target;
+    if (owner.isEmpty ||
+        owner != SharedPreferencesUtil().uid ||
+        row == null ||
+        row.device != 'phone-mic' ||
+        row.ownerUid != owner ||
+        row.recordingSessionId != recording ||
+        row.data.isEmpty ||
+        _retentionRisk?.reason != 'disk_reserve') {
+      return;
+    }
+    FullPhoneNotice.instance.onSoundRefused(
+      capture: ('phone-mic', recording, sessionGeneration, owner),
+      microphone: true,
+      stillBlocked: () async =>
+          await cannotSaveFrame(failed!.bytes) &&
+          identical(_refusedRecordingWrite?.row.target, row) &&
+          row.data.isNotEmpty &&
+          _isTrackedWal(row),
+    );
+  }
+
   void _recordingSaved() {
     FullPhoneNotice.instance.onRecordingSaved(
       low: _lowPhoneStorageSince != null,

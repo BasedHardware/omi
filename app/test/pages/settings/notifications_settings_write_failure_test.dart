@@ -1,6 +1,9 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:shared_preferences_platform_interface/shared_preferences_platform_interface.dart';
+
+import 'package:omi/services/notifications/full_phone_notice.dart';
 
 import 'package:omi/backend/http/api/users.dart';
 import 'package:omi/backend/preferences.dart';
@@ -61,6 +64,49 @@ void main() {
     SharedPreferencesUtil().notificationFrequency = 2;
   });
 
+  Future<void> refuseLocalWrites() async {
+    SharedPreferences.setMockInitialValues({});
+    SharedPreferencesStorePlatform.instance = _RejectStorageSettings({'flutter.uid': 'owner'});
+    await SharedPreferencesUtil.init();
+  }
+
+  testWidgets('a failed local write restores the switch and reports the error while offline', (tester) async {
+    await refuseLocalWrites();
+    await _pumpPage(tester, api: const _Offline());
+    final row = find.byKey(const Key('sync_health_alerts_toggle'));
+    final toggle = find.descendant(of: row, matching: find.byType(Switch));
+    await tester.tap(toggle);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(tester.widget<Switch>(toggle).value, isTrue);
+    expect(find.text("Couldn't save that change."), findsOneWidget);
+    expect(SharedPreferencesUtil().syncAlertsEnabled, isTrue);
+    await SharedPreferencesUtil.reload();
+    expect(SharedPreferencesUtil().syncAlertsEnabled, isTrue);
+  });
+
+  test('a failed daily reservation prevents a post even after restarting', () async {
+    await refuseLocalWrites();
+    var now = DateTime(2026, 12, 26);
+    var checks = 0, posts = 0;
+    for (var i = 0; i < 2; i++) {
+      FullPhoneNotice(
+          now: () => now,
+          lifecycle: () => AppLifecycleState.paused,
+          show: (title, body, valid) async {
+            checks++;
+            if (!await valid()) return false;
+            posts++;
+            return true;
+          }).onSoundRefused(capture: 'mic', microphone: true, stillBlocked: () async => true);
+      await pumpEventQueue();
+      await SharedPreferencesUtil.reload();
+      now = now.add(const Duration(minutes: 11));
+    }
+    expect(checks, 2);
+    expect(posts, 0);
+  });
+
   testWidgets('the local recording switch works even when notification settings cannot load', (tester) async {
     await _pumpPage(tester, api: const _Offline());
     expect(find.byKey(const Key('notification_settings_load_failed')), findsOneWidget);
@@ -101,4 +147,14 @@ void main() {
     expect(tester.widget<Slider>(find.byType(Slider)).value, 2);
     expect(SharedPreferencesUtil().notificationFrequency, 2);
   });
+}
+
+class _RejectStorageSettings extends InMemorySharedPreferencesStore {
+  _RejectStorageSettings(super.data) : super.withData();
+
+  @override
+  Future<bool> setValue(String type, String key, Object value) async {
+    if (key == 'flutter.syncAlertsEnabled' || key == 'flutter.fullPhoneNoticePausedAt') return false;
+    return super.setValue(type, key, value);
+  }
 }

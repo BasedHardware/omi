@@ -3,7 +3,7 @@ import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 import 'package:font_awesome_flutter/font_awesome_flutter.dart';
 import 'package:omi/backend/http/api/users.dart';
-import 'package:omi/services/notifications/full_phone_notice.dart';
+import 'package:omi/pages/settings/widgets/sync_alerts_toggle.dart';
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/utils/l10n_extensions.dart';
 import 'package:omi/widgets/shimmer_with_timeout.dart';
@@ -277,17 +277,7 @@ class _NotificationsSettingsPageState extends State<NotificationsSettingsPage> {
   }
 
   Widget _recordingAlerts() => OmiSettingsGroup(children: [
-        OmiSettingsRow.toggle(
-          key: const Key('sync_health_alerts_toggle'),
-          leading: const FaIcon(FontAwesomeIcons.bell),
-          title: context.l10n.syncHealthAlerts,
-          subtitle: context.l10n.syncHealthAlertsDescription,
-          value: SharedPreferencesUtil().syncAlertsEnabled,
-          onChanged: (value) {
-            setState(() => SharedPreferencesUtil().syncAlertsEnabled = value);
-            if (!value) FullPhoneNotice.instance.reset();
-          },
-        ),
+        SyncAlertsToggle(subtitle: context.l10n.syncHealthAlertsDescription),
       ]);
 
   @override

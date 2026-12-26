@@ -8,7 +8,7 @@ import 'package:font_awesome_flutter/font_awesome_flutter.dart';
 import 'package:provider/provider.dart';
 import 'package:url_launcher/url_launcher.dart';
 
-import 'package:omi/services/notifications/full_phone_notice.dart';
+import 'package:omi/pages/settings/widgets/sync_alerts_toggle.dart';
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/pages/capture/connect.dart';
@@ -95,7 +95,6 @@ class _DeviceSettingsState extends State<DeviceSettings> {
   bool _isFindingDevice = false;
 
   bool _autoSyncOfflineRecordings = SharedPreferencesUtil().autoSyncOfflineRecordings;
-  bool _syncAlertsEnabled = SharedPreferencesUtil().syncAlertsEnabled;
   bool _omiButtonActionsEnabled = SharedPreferencesUtil().omiButtonActionsEnabled;
 
   Future<String>? _rayBanMetaCameraStatusFuture;
@@ -622,21 +621,12 @@ class _DeviceSettingsState extends State<DeviceSettings> {
         // out-of-app notification. On by default — silent multi-day loss is
         // the failure it exists for. While stalled, the subtitle says so.
         if (paired?.type == DeviceType.omi || paired?.type == DeviceType.friendPendant)
-          OmiSettingsRow.toggle(
-            key: const Key('sync_health_alerts_toggle'),
-            leading: const FaIcon(FontAwesomeIcons.bell),
-            title: l10n.syncHealthAlerts,
+          SyncAlertsToggle(
             subtitle: provider.isSyncStalled
                 ? l10n.activityAttentionSyncStalledSubtitle(
                     provider.syncHealth?.timeSinceLastSync?.inHours ?? SyncHealthWatchdog.stallThreshold.inHours,
                   )
                 : l10n.syncHealthAlertsDescription,
-            value: _syncAlertsEnabled,
-            onChanged: (value) {
-              setState(() => _syncAlertsEnabled = value);
-              SharedPreferencesUtil().syncAlertsEnabled = value;
-              if (!value) FullPhoneNotice.instance.reset();
-            },
           ),
         // Native diagnostics persist per device, so a disconnected pendant can still send its
         // disconnect history and BLE log to support, which is when they matter most.
