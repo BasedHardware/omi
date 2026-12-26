@@ -1056,31 +1056,41 @@ class ListenSessionRuntime:
             scope.closed = True
         if getattr(self, 'server_batch_only', False):
             return 0  # Batch projection owns transcription usage; no live provider ran.
-        if self.state.fair_use_track_dg_usage and self.state.dg_usage_ms_pending > 0:
-            pending_ms = self.state.dg_usage_ms_pending
-            self.state.dg_usage_ms_pending = 0  # before the await: audio sent meanwhile adds to the next flush
-            await self.persistence.call(record_dg_usage_ms, self.request.uid, pending_ms)
-        if self.use_custom_stt:
-            # Exempt from transcription billing and live STT caps. Speech still
-            # drives Omi-paid LLM post-processing: meter the isolated fair-use
-            # lane and record speech_seconds (never transcription_seconds) so
-            # the processing budget can cap enrichment (#7690).
-            custom_speech_ms = 0
-            if self.receiver.vad_gate is not None:
-                custom_speech_ms = self.receiver.vad_gate.consume_speech_ms_delta()
-                if custom_speech_ms >= 1000:
-                    self.live_usage.owe(
-                        speech_seconds=custom_speech_ms // 1000, usage_metadata=live_usage_metadata(self)
-                    )
-                if FAIR_USE_ENABLED and custom_speech_ms:
-                    await self.persistence.call(record_speech_ms, self.request.uid, custom_speech_ms, 'custom_stt')
+        try:
+            if self.state.fair_use_track_dg_usage and self.state.dg_usage_ms_pending > 0:
+                pending_ms = self.state.dg_usage_ms_pending
+                self.state.dg_usage_ms_pending = 0  # before the await: audio sent meanwhile adds to the next flush
+                await self.persistence.call(record_dg_usage_ms, self.request.uid, pending_ms)
+            if self.use_custom_stt:
+                # Exempt from transcription billing and live STT caps. Speech still
+                # drives Omi-paid LLM post-processing: meter the isolated fair-use
+                # lane and record speech_seconds (never transcription_seconds) so
+                # the processing budget can cap enrichment (#7690).
+                custom_speech_ms = 0
+                if self.receiver.vad_gate is not None:
+                    custom_speech_ms = self.receiver.vad_gate.consume_speech_ms_delta()
+                    if custom_speech_ms >= 1000:
+                        self.live_usage.owe(
+                            speech_seconds=custom_speech_ms // 1000, usage_metadata=live_usage_metadata(self)
+                        )
+                    if FAIR_USE_ENABLED and custom_speech_ms:
+                        await self.persistence.call(record_speech_ms, self.request.uid, custom_speech_ms, 'custom_stt')
+                return 0
+            if not self.state.last_usage_record_timestamp:
+                if not final:
+                    return 0
+                seconds, owes = 0, False
+            else:
+                seconds, owes = await self._record_usage_interval(final=final)
+        finally:
             await self._settle_usage(final=final)
-            return 0
-        if not self.state.last_usage_record_timestamp:
-            await self._settle_usage(final=final)
-            if final and scope is not None:
-                await self.persistence.call(scope.billed, 0)
-            return 0
+        if final and scope is not None and not owes:
+            await self.persistence.call(scope.billed, 0)
+        if not final and scope is not None and scope.reference is None and scope.provider != 'unknown':
+            await scope.reserve_async(scope.provider, customer_funded=scope.customer_funded)
+        return seconds
+
+    async def _record_usage_interval(self, *, final: bool) -> tuple[int, bool]:
         speech_seconds = 0
         speech_ms = 0
         if self.receiver.vad_gate is not None:
@@ -1148,12 +1158,7 @@ class ListenSessionRuntime:
             await observe_async(
                 self.request.uid, 'live_billing', provider, seconds, customer_funded=customer_funded(provider)
             )
-        await self._settle_usage(final=final)
-        if final and scope is not None and not owes:
-            await self.persistence.call(scope.billed, 0)
-        if not final and scope is not None and scope.reference is None and scope.provider != 'unknown':
-            await scope.reserve_async(scope.provider, customer_funded=scope.customer_funded)
-        return seconds
+        return seconds, owes
 
     async def _settle_usage(self, *, final: bool) -> None:
         if not await self.live_usage.settle(self._write_usage) and final:
