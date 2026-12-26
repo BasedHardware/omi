@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/BasedHardware/omi/backend-go/internal/api/goals"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/pyvalue"
 )
 
 func text(v any) string {
@@ -50,22 +51,7 @@ func stamp(raw any, fallback time.Time) time.Time {
 
 func ended(status any) bool { return status == "achieved" || status == "abandoned" }
 
-func truth(v any) bool {
-	switch n := v.(type) {
-	case nil:
-		return false
-	case bool:
-		return n
-	case string:
-		return n != ""
-	case int64:
-		return n != 0
-	case float64:
-		return n != 0
-	default:
-		return true
-	}
-}
+func truth(value any) bool { return pyvalue.Scalar(value) }
 
 func storedMetric(data goals.Document) goals.Document {
 	if m, ok := data["metric"].(goals.Document); ok {

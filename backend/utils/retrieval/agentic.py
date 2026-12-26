@@ -34,6 +34,7 @@ from models.app import App
 from utils.journey_metrics_contract import ClientKind
 from utils.observability.journeys import ClientJourneyAttempt
 from models.chat import Message, ChatSession, PageContext
+from utils.tool_outcome import watch_outcome
 from utils.retrieval.tools import (
     get_conversations_tool,
     search_conversations_tool,
@@ -81,6 +82,7 @@ from utils.retrieval.safety import (
     AgentSafetyGuard,
     CollectedContextReady,
     SafetyGuardError,
+    ToolLimitReached,
     fit_within_budget,
     provider_fallback_reason,
     should_retry_provider_error,
@@ -481,12 +483,12 @@ async def execute_independent_tool_calls(
     """Validate sequentially, run independent tools concurrently, preserve order.
 
     Returns the provider-shaped tool results, or ``None`` when a hard safety
-    limit ended the stream. ``CollectedContextReady`` stubs remaining calls so
-    the model can answer from already-collected conversations.
+    limit ended the stream. ``CollectedContextReady`` and ``ToolLimitReached`` stub
+    the remaining calls so the model can answer from what it already has.
     """
     collected = _collected_results_from_config(configurable)
     validated: list = []
-    stub_after = False
+    stub: Optional[str] = None
     for call in tool_calls:
         # A cost/context fence may prevent this explicit read from running.
         # Collected summaries alone must not become transcript evidence.
@@ -499,7 +501,11 @@ async def execute_independent_tool_calls(
                 await callback.put_thought(warning)
             validated.append(call)
         except CollectedContextReady:
-            stub_after = True
+            stub = _COLLECTED_CONTEXT_TOOL_STUB
+            break
+        except ToolLimitReached:
+            logger.warning('Safety Guard: tool call limit reached, answering from gathered results')
+            stub = BUDGET_SYNTHESIS_INSTRUCTION
             break
         except SafetyGuardError as error:
             await put_outcome_text(callback, full_response, f'\n\n{str(error)}')
@@ -515,13 +521,15 @@ async def execute_independent_tool_calls(
 
     async def _run_one(call):
         tool_name = name_of(call)
+        outcomes = watch_outcome()
         try:
-            return await _execute_tool(tool_name, input_of(call), tool_registry, configurable)
+            text = await _execute_tool(tool_name, input_of(call), tool_registry, configurable)
         except Exception as error:
             logger.error('Tool execution error (%s): %s', tool_name, type(error).__name__)
-            return f'Error executing tool: {str(error)}'
+            return f'Error executing tool: {str(error)}', None
+        return text, outcomes[-1] if outcomes else None
 
-    results_text: list[str] = []
+    results: list[tuple[str, Optional[str]]] = []
     if validated:
         semaphore = asyncio.Semaphore(AGENT_TOOL_TURN_CONCURRENCY)
 
@@ -529,10 +537,10 @@ async def execute_independent_tool_calls(
             async with semaphore:
                 return await _run_one(call)
 
-        results_text = list(await asyncio.gather(*[_bounded(call) for call in validated]))
+        results = list(await asyncio.gather(*[_bounded(call) for call in validated]))
 
     tool_results = []
-    for call, result in zip(validated, results_text):
+    for call, (result, outcome) in zip(validated, results):
         tool_name = name_of(call)
         logger.info('Tool ended: %s', tool_name)
         if tool_name == 'save_user_preference_tool':
@@ -540,7 +548,7 @@ async def execute_independent_tool_calls(
                 await callback.put_memory_action('updated')
             elif result.startswith('Preference saved (memory_id='):
                 await callback.put_memory_action('saved')
-        await _emit_calendar_status(callback, tool_name, result)
+        await _emit_calendar_status(callback, tool_name, outcome)
         try:
             safety_guard.check_context_size(result)
         except SafetyGuardError as error:
@@ -550,9 +558,9 @@ async def execute_independent_tool_calls(
             return None
         tool_results.append(result_factory(call, result))
 
-    if stub_after:
+    if stub is not None:
         for call in tool_calls[len(validated) :]:
-            tool_results.append(result_factory(call, _COLLECTED_CONTEXT_TOOL_STUB))
+            tool_results.append(result_factory(call, stub))
 
     return tool_results
 
@@ -620,37 +628,38 @@ def _extract_app_id(tool_name: str) -> Optional[str]:
 # ---------------------------------------------------------------------------
 
 
-async def _emit_calendar_status(callback: AsyncStreamingCallback, tool_name: str, output: str):
-    """Emit calendar-specific completion status messages."""
-    if 'calendar' not in tool_name.lower():
-        return
+# Outcome the tool reported -> line. None is a tool that reported nothing: it failed or was refused.
+_CALENDAR_LINES: dict[str, dict[Optional[str], str]] = {
+    'get_calendar_events_tool': {
+        'found': 'Found calendar events',
+        'empty': 'No events found',
+        'partly_read': 'Could not read the whole calendar',
+        None: 'Could not read the calendar',
+    },
+    'create_calendar_event_tool': {
+        'done': 'Event created successfully',
+        'unconfirmed': "Couldn't confirm the new event",
+        None: 'Failed to create event',
+    },
+    'update_calendar_event_tool': {
+        'done': 'Event updated successfully',
+        'unconfirmed': "Couldn't confirm the event change",
+        None: 'No event updated',
+    },
+    'delete_calendar_event_tool': {
+        'done': 'Event deleted successfully',
+        'partly_done': 'Some events could not be deleted',
+        'unconfirmed': "Couldn't confirm the event was deleted",
+        None: 'No event deleted',
+    },
+}
 
-    if 'create' in tool_name.lower():
-        if output and ('Successfully created' in output or '✅' in output):
-            await callback.put_thought('Event created successfully')
-        elif output and ('Error' in output or 'error' in output.lower()):
-            await callback.put_thought('Failed to create event')
-        else:
-            await callback.put_thought('Creating event...')
-    elif 'update' in tool_name.lower():
-        if output and ('Successfully updated' in output or '✅' in output):
-            await callback.put_thought('Event updated successfully')
-        elif output and ('Error' in output or 'error' in output.lower()):
-            await callback.put_thought('Failed to update event')
-        else:
-            await callback.put_thought('Updating event...')
-    elif 'delete' in tool_name.lower():
-        if output and ('Successfully deleted' in output or '✅' in output):
-            await callback.put_thought('Event deleted successfully')
-        elif output and ('Error' in output or 'error' in output.lower()):
-            await callback.put_thought('Failed to delete event')
-        else:
-            await callback.put_thought('Deleting event...')
-    elif 'get' in tool_name.lower() or 'search' in tool_name.lower():
-        if output and len(output) > 0:
-            await callback.put_thought('Found calendar events')
-        else:
-            await callback.put_thought('No events found')
+
+async def _emit_calendar_status(callback: AsyncStreamingCallback, tool_name: str, outcome: Optional[str]):
+    """Say what a calendar tool did, from the outcome it reported."""
+    lines = _CALENDAR_LINES.get(tool_name)
+    if lines:
+        await callback.put_thought(lines[outcome])
 
 
 # ---------------------------------------------------------------------------
@@ -969,6 +978,7 @@ async def _run_openai_agent_stream(
 
     producer_started_at = asyncio.get_running_loop().time()
     loop_iteration = 0
+    tools_spent = False
 
     while True:
         loop_iteration += 1
@@ -1019,7 +1029,7 @@ async def _run_openai_agent_stream(
                 finally:
                     if usage_token is not None:
                         reset_usage_context(usage_token)
-                tool_calls = openai_tool_calls(chunks)
+                tool_calls = [] if tools_spent else openai_tool_calls(chunks)
                 break
             except Exception as error:
                 elapsed = asyncio.get_running_loop().time() - producer_started_at
@@ -1104,12 +1114,16 @@ async def _run_openai_agent_stream(
         }
         messages.append(assistant_message)
         messages.extend(tool_results)
+        if any(result['content'] == BUDGET_SYNTHESIS_INSTRUCTION for result in tool_results):
+            # One last call that can only answer, in the user's own language.
+            tools_spent = True
+            chat_model = base_model.bind(tools=tool_schemas, tool_choice='none', max_completion_tokens=8192)
 
     logger.info('Safety Guard final stats: %s', safety_guard.get_stats())
     return await end_with_answer_guarantee(callback, full_response, 'openai')
 
 
-from utils.retrieval.shaped_chat import run_shaped_chat_stream as _run_shaped_chat_stream
+from utils.retrieval.shaped_chat import BUDGET_SYNTHESIS_INSTRUCTION, run_shaped_chat_stream as _run_shaped_chat_stream
 
 
 class _ShadowCallback:

@@ -519,7 +519,8 @@ list also takes a pending recording whose own closure keeps tripping a closure b
 `v3_source_closure_budget`) at the head of an owner's backlog:
 - **Attribution.** The pass's lane with that one pending seed overflowed the budget while it held nothing
   but the seed's closure, and the same pass's lane without a pending seed loaded nothing at all: no open
-  window, no unlocked row. Beside an open window no head is named and the owner parks as before. Owners on
+  window, no unlocked row. Beside an open window no head is named and the owner parks as before. A window that
+  the self-heal sweep closed while the owner was parked no longer counts as open. Owners on
   the locked-closure allowlist are never set aside. No extra load is made.
 - **Run.** `v3_blocked_head` on the builder lease holds the run (`id`, `reason`, `passes`, `since`). The head
   is due on the fifth park pinned on it for the same reason, once the first is 75 minutes old: the backoff
@@ -581,12 +582,21 @@ list also takes a pending recording whose own closure keeps tripping a closure b
 - **Never set aside:** `account_deletion`, `target_exists`, and a `target_deleted` park that names no head
   (a stored row, a patched neighbour, or a window fed by more than one recording).
 - **Readback.** `omi_conversations_v3_set_aside_total{reason,outcome}` (`set_aside`, `full`, `overlap`,
-  `unproven` or `pulled_back`, one count per park) and
+  `unproven` or `pulled_back`, one count per park; `reason="source_deleted"` is not a park and counts each
+  recording its owner deleted while a pass was placing it) and
   `omi_fallback_total{component="conversations_v3",to_mode="head_set_aside"}`. `set_aside` without a
   `pulled_back` soon after is a release that held. An owner still parked on a budget whose
   `v3_blocked_head` does not advance holds an open window or an unlocked row, or is on the allowlist. One
   whose run is past five parks with nothing set aside has a head marked `pulled_back`, or one counted as
   `overlap` or `unproven`.
+- **A deleted recording.** A bare marker blocks new use but does not establish who requested deletion. Check the
+  original request, merge lineage, pending erasure work and holds before treating a marker as mistaken. If evidence
+  is missing, keep it blocked. Never remove a marker to resolve a builder retry.
+  Only after explicit approval, recheck those conditions and the exact marker and recording revisions in a transaction.
+  Remove the erroneous marker and any `v3_owner_deleted` flag together and set `v3_pending` to true and
+  `v3_pending_since` to server time for a live recording. A legacy source stays on its backfill path.
+  If the queue fields would exceed the document limit, stop before writing and arrange headroom first.
+  Read back the flags and check the next pass. This does not recover anything already erased.
 - **Rollback.** Set the switch off on live builders: ids named in `v3_set_aside_reason` stop being skipped
   at once and leave the list on the next size park. Size quarantine ids are unaffected.
 
@@ -940,6 +950,13 @@ Watch `omi_conversations_v3_sweep_steps_total{phase,outcome}` across consecutive
   `stopped` records three consecutive failed wakes. Later phases still run and
   `SweepIncomplete` produces HTTP 500. A clean deferral alone allows HTTP 200.
   A failed purge retains its own pending marker, attempt count and five-minute retry.
+- `paused` counts a run that skipped `audio_purges` because `CONVERSATIONS_V3_AUDIO_PURGE_PAUSED`
+  is on, its default. `v3_audio_purge_pending` stays set, holds are untouched and
+  `omi_conversations_v3_audio_purges_total{outcome="erased"}` stops growing. The same switch makes
+  a conversation delete leave an upload original that names other conversations in its
+  `conversation_ids`; that list and the deletion tombstone say what is owed. Account erasure and
+  operator erasures ignore the switch. To resume, set it to `false` on backend, backend-sync and
+  backend-integration. The next sweep runs every owed purge. Shared originals do not resume by themselves.
 
 After rollout, check 24 hours of backend-sync request logs for HTTP 200 under 600 s,
 zero 504s and zero sweep 500s. Check for recurring `stale_owners` failures, especially

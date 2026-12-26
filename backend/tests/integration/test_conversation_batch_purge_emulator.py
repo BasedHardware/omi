@@ -3266,7 +3266,7 @@ def test_non_cascade_audio_purge_failure_and_legal_hold_on_emulator(monkeypatch,
 
     attempts = []
 
-    def fail_once(uid, cid, *, source_ids=None):
+    def fail_once(uid, cid, *, source_ids=None, keep_shared_originals=False):
         attempts.append(cid)
         if len(attempts) == 1:
             raise StoragePrefixPurgeError('synthetic gcs failure')

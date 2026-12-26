@@ -33,10 +33,11 @@ type Onboarding struct {
 }
 
 // CalendarOnboarding derives the prompt from grant metadata and token presence.
+// Signing in again can leave the old reauth flag behind, so a held token wins.
 func CalendarOnboarding(connected, skipped, reauth, hasToken bool, reason *string) Onboarding {
 	result := Onboarding{Connected: connected, Completed: connected || skipped,
-		NeedsReconnect: reauth || connected && !hasToken, State: "not_started"}
-	if reauth {
+		NeedsReconnect: (reauth || connected) && (!connected || !hasToken), State: "not_started"}
+	if reauth && result.NeedsReconnect {
 		result.ReauthReason = reason
 	}
 	switch {

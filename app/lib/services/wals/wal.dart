@@ -852,7 +852,7 @@ class Wal implements CustodyIndexRow {
 
   /// Unix seconds of the `retry_after` an older server sent with an `allowance_held` job status;
   /// 0 when not held or when the server sent none. It is a hint, not a promise to process: a held
-  /// job waits for minutes or a plan in any month. Phone-first reclaim reads it.
+  /// job waits for minutes or a plan in any month.
   int _allowanceHeldUntil;
   int get allowanceHeldUntil => _allowanceHeldUntil;
   set allowanceHeldUntil(int value) {
@@ -863,7 +863,7 @@ class Wal implements CustodyIndexRow {
   }
 
   /// The latest job status for this uploaded recording said `allowance_held`, with or without a
-  /// `retry_after`. Only a poll that no longer reports the hold clears it. Display only.
+  /// `retry_after`. Only a poll that no longer reports the hold clears it.
   bool _allowanceHeld;
   bool get allowanceHeld => _allowanceHeld;
   set allowanceHeld(bool value) {

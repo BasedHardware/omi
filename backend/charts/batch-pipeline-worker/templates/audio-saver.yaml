@@ -25,6 +25,7 @@ metadata:
   name: go-playback-saver
 spec:
   backoffLimit: 0
+  activeDeadlineSeconds: 14400
 {{- else }}
 apiVersion: apps/v1
 kind: Deployment

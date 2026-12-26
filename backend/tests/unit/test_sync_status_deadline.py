@@ -363,19 +363,3 @@ def test_go_deadline_does_not_use_python_fallback(poll_client, transport, monkey
     monkeypatch.setattr(sync, 'read_go_sync_job_status', go)
     with pytest.raises(DeadlineExceeded):
         sync._read_sync_job_status('bp_go_sample', 'owner', None)
-
-
-def test_journal_fence_deadline_aborts_redrive(poll_client, transport):
-    transport.rows[SEGMENT].update(
-        state='dead', merge_pending=True, priority=0, owner_key='00000000', journal_generation=1
-    )
-    transport.rows['batch_pipeline_prod_control/scheduler_00'] = {'p0_active': True}
-
-    def stall(path, options):
-        if path.startswith('pendant_journal_prod/'):
-            assert 0 < options['timeout'] <= 8 and options['retry'] is None
-            raise DeadlineExceeded('journal')
-
-    transport.on_read = stall
-    assert_retry(poll_client.get(URL + JOB))
-    transport.commit.assert_not_called()

@@ -63,7 +63,7 @@ def test_calendar_event_creation(quiet):
 
     when = datetime(2026, 1, 1, tzinfo=timezone.utc)
     with patch.object(calendar_tools, 'google_api_request', AsyncMock(return_value={})):
-        asyncio.run(calendar_tools.create_google_calendar_event('token', SAMPLE, when, when))
+        asyncio.run(calendar_tools.create_google_calendar_event('token', 'event-1', SAMPLE, when, when))
 
 
 def test_task_update(quiet):

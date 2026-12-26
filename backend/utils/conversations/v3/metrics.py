@@ -69,7 +69,7 @@ for _reason in (
 SET_ASIDE = Counter(
     'omi_conversations_v3_set_aside_total',
     'Pending recordings a park set aside from seeding so the rest of the backlog is placed, by blocked reason; '
-    'outcome full is a park whose list had no room',
+    'outcome full is a park whose list had no room. source_deleted counts recordings their owner deleted, and is no park',
     ['reason', 'outcome'],
 )
 END_LOCK_WAIT_SECONDS = Histogram(
@@ -126,7 +126,7 @@ QUARANTINED_PENDING = Counter(
 SWEEP_STEPS = Counter(
     'omi_conversations_v3_sweep_steps_total',
     'Recovery sweep phases: finished when a phase returned, failed per owner, row or phase that raised, '
-    'stopped when consecutive failed wakes ended a phase early',
+    'stopped when consecutive failed wakes ended a phase early, paused when a switch kept the phase from running',
     ['phase', 'outcome'],
 )
 PENDING_AGE = Histogram(

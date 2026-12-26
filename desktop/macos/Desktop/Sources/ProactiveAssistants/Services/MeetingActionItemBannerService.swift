@@ -122,7 +122,8 @@ final class MeetingActionItemBannerService {
         // notch as a persistent share card (Copy link / Send to … / close);
         // it never journals a Chat row — the durable Chat surface is the
         // conversation-link card the backend materializes.
-        guard let snapshot = RuntimeOwnerIdentity.captureAuthorizationSnapshot() else { return }
+        // The account the meeting was fetched for; a replaced one is refused by `sendNotification`.
+        guard let snapshot = RecordingOwnerScope.session else { return }
         NotificationService.shared.sendNotification(
           ownerID: snapshot.ownerID,
           title: title,

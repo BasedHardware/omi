@@ -9,9 +9,12 @@ import 'package:version/version.dart';
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/pages/home/home_navigation.dart';
+import 'package:omi/services/devices/connectors/device_connection.dart';
 import 'package:omi/services/devices/connectors/omiglass_connection.dart';
 import 'package:omi/services/services.dart';
 import 'package:omi/providers/device_provider.dart';
+import 'package:omi/utils/device.dart';
+import 'package:omi/utils/firmware_install_verification.dart';
 import 'package:omi/utils/l10n_extensions.dart';
 import 'package:omi/utils/logger.dart';
 import 'package:omi/ui/ui.dart';
@@ -21,7 +24,10 @@ class OmiGlassOtaUpdate extends StatefulWidget {
   final BtDevice? device;
   final Map<String, dynamic>? latestFirmwareDetails;
 
-  const OmiGlassOtaUpdate({super.key, this.device, this.latestFirmwareDetails});
+  /// Tests stand in for the glasses; production opens the real connection.
+  final Future<DeviceConnection?> Function(String deviceId)? connect;
+
+  const OmiGlassOtaUpdate({super.key, this.device, this.latestFirmwareDetails, @visibleForTesting this.connect});
 
   @override
   State<OmiGlassOtaUpdate> createState() => _OmiGlassOtaUpdateState();
@@ -36,6 +42,9 @@ class _OmiGlassOtaUpdateState extends State<OmiGlassOtaUpdate> {
   bool _isSuccess = false;
   bool _isFailed = false;
 
+  /// The server gave no usable answer about newer firmware, so nothing here may say "up to date".
+  bool _checkFailed = false;
+
   /// What the page says under the progress ring or in the failed state. Resolved to localized text
   /// at build time ([_statusText]); raw exceptions are never shown.
   _OtaMessage _status = _OtaMessage.checking;
@@ -49,9 +58,10 @@ class _OmiGlassOtaUpdateState extends State<OmiGlassOtaUpdate> {
 
   // Track high progress for handling device reboot/disconnection
   bool _reachedHighProgress = false;
-  Timer? _successTimer;
+  Timer? _confirmTimer;
   static const int _highProgressThreshold = 90;
-  static const Duration _successTimeout = Duration(seconds: 5);
+  // The glasses report every 5%, so a slow network can be silent for a while.
+  static const Duration _confirmTimeout = Duration(seconds: 30);
 
   // Version checking state
   bool _hasUpdate = false;
@@ -66,8 +76,8 @@ class _OmiGlassOtaUpdateState extends State<OmiGlassOtaUpdate> {
     _ssidController.text = SharedPreferencesUtil().otaWifiSsid;
     _passwordController.text = SharedPreferencesUtil().otaWifiPassword;
     _currentVersion = widget.device?.firmwareRevision ?? '';
+    _deviceProvider = Provider.of<DeviceProvider>(context, listen: false);
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      _deviceProvider = Provider.of<DeviceProvider>(context, listen: false);
       _deviceProvider!.setOnFirmwareUpdatePage(true);
     });
     _initializeAndCheck();
@@ -76,7 +86,7 @@ class _OmiGlassOtaUpdateState extends State<OmiGlassOtaUpdate> {
   @override
   void dispose() {
     _otaStatusSubscription?.cancel();
-    _successTimer?.cancel();
+    _confirmTimer?.cancel();
     _ssidController.dispose();
     _passwordController.dispose();
     final provider = _deviceProvider;
@@ -89,15 +99,21 @@ class _OmiGlassOtaUpdateState extends State<OmiGlassOtaUpdate> {
     super.dispose();
   }
 
+  Future<DeviceConnection?> _connect() =>
+      widget.connect?.call(widget.device!.id) ??
+      ServiceManager.instance().device.ensureConnection(widget.device!.id, force: true);
+
   Future<void> _initializeAndCheck() async {
     setState(() {
       _isLoading = true;
+      _checkFailed = false;
       _status = _OtaMessage.checking;
     });
 
+    String? version;
     try {
       // Check OTA support
-      final connection = await ServiceManager.instance().device.ensureConnection(widget.device!.id, force: true);
+      final connection = await _connect();
       if (connection is OmiGlassConnection) {
         _connection = connection;
         final isSupported = await connection.isOtaSupported();
@@ -110,6 +126,22 @@ class _OmiGlassOtaUpdateState extends State<OmiGlassOtaUpdate> {
             });
           }
           return;
+        }
+        // Trying again after silence near the end: the glasses may still be at it. Offer no second install then.
+        if (_reachedHighProgress) {
+          final running = await connection.getOtaStatus();
+          if (running != null && !running.isIdle) {
+            await connection.subscribeToOtaStatus(
+              onStatusReceived: _handleOtaStatus,
+              onStreamEnded: _handleConnectionLost,
+              onStreamError: (_) => _handleConnectionLost(),
+            );
+            _isUpdating = true;
+            _handleOtaStatus(running);
+            return;
+          }
+          // Read from the glasses: the app may not have noticed yet that they restarted.
+          version = await connection.readFirmwareRevision() ?? '';
         }
       } else {
         if (mounted) {
@@ -125,11 +157,23 @@ class _OmiGlassOtaUpdateState extends State<OmiGlassOtaUpdate> {
 
       // Check for firmware updates - use provider's data if widget didn't receive details
       Map<String, dynamic> details = widget.latestFirmwareDetails ?? {};
-      if (details.isEmpty && _deviceProvider != null) {
+      if (!_isAnswer(details)) details = _deviceProvider!.latestOmiGlassFirmwareDetails;
+      if (!_isAnswer(details)) {
+        // The check at connection failed or has not finished: ask again before saying anything.
+        await _deviceProvider!.checkFirmwareUpdates();
         details = _deviceProvider!.latestOmiGlassFirmwareDetails;
       }
+      // The glasses may have reconnected with new firmware since the page opened.
+      final paired = _deviceProvider!.pairedDevice;
+      if (version != null) {
+        _currentVersion = version;
+      } else if (paired != null && paired.id == widget.device?.id) {
+        _currentVersion = paired.firmwareRevision;
+      }
+      _checkFailed = !_isAnswer(details) || version == '';
+      _hasUpdate = false;
 
-      if (details.isNotEmpty && details['version'] != null) {
+      if (!_checkFailed && !DeviceUtils.isNoNewerFirmware(details)) {
         _latestVersion = details['version'];
         _downloadUrl = details['download_url'] ?? '';
         _changelog = details['changelog'] ?? '';
@@ -161,6 +205,10 @@ class _OmiGlassOtaUpdateState extends State<OmiGlassOtaUpdate> {
     }
   }
 
+  /// Whether [details] is what the server said, rather than what is left when it could not be asked.
+  static bool _isAnswer(Map<String, dynamic> details) =>
+      DeviceUtils.isNoNewerFirmware(details) || (details['version']?.toString() ?? '').isNotEmpty;
+
   Future<void> _startOtaUpdate() async {
     final ssid = _ssidController.text.trim();
     final password = _passwordController.text;
@@ -191,11 +239,11 @@ class _OmiGlassOtaUpdateState extends State<OmiGlassOtaUpdate> {
       _progress = 0;
       _reachedHighProgress = false;
     });
-    _successTimer?.cancel();
+    _confirmTimer?.cancel();
 
     try {
       if (_connection == null) {
-        final connection = await ServiceManager.instance().device.ensureConnection(widget.device!.id, force: true);
+        final connection = await _connect();
         if (connection is! OmiGlassConnection) {
           throw Exception('Connection type mismatch: expected OmiGlassConnection, got ${connection.runtimeType}');
         }
@@ -236,9 +284,14 @@ class _OmiGlassOtaUpdateState extends State<OmiGlassOtaUpdate> {
 
   void _handleOtaStatus(OmiGlassOtaStatus status) {
     if (!mounted) return;
-    _successTimer?.cancel();
+    _confirmTimer?.cancel();
 
     setState(() {
+      // Word from the glasses after the page gave up waiting for it: the update is still running.
+      if (_isFailed && _status == _OtaMessage.unconfirmed) {
+        _isFailed = false;
+        _isUpdating = true;
+      }
       _lastOtaStatus = status;
       _status = _OtaMessage.device;
       _progress = status.progress;
@@ -254,30 +307,19 @@ class _OmiGlassOtaUpdateState extends State<OmiGlassOtaUpdate> {
         _isUpdating = false;
         _isFailed = true;
       } else if (_reachedHighProgress) {
-        _startSuccessTimer();
+        _confirmTimer = Timer(_confirmTimeout, _handleConnectionLost);
       }
     });
   }
 
-  void _startSuccessTimer() {
-    _successTimer?.cancel();
-    _successTimer = Timer(_successTimeout, () {
-      if (!mounted) return;
-      if (_reachedHighProgress && _isUpdating && !_isSuccess && !_isFailed) {
-        setState(() {
-          _isUpdating = false;
-          _isSuccess = true;
-        });
-      }
-    });
-  }
-
+  /// Only the glasses can say the update installed. Silence near the end means the page does not know.
   void _handleConnectionLost() {
     if (!mounted) return;
     if (_reachedHighProgress && _isUpdating && !_isSuccess && !_isFailed) {
       setState(() {
         _isUpdating = false;
-        _isSuccess = true;
+        _isFailed = true;
+        _status = _OtaMessage.unconfirmed;
       });
     }
   }
@@ -304,6 +346,8 @@ class _OmiGlassOtaUpdateState extends State<OmiGlassOtaUpdate> {
         return l10n.otaNotSupported;
       case _OtaMessage.connectFailed:
         return l10n.otaConnectFailed(_deviceName);
+      case _OtaMessage.unconfirmed:
+        return l10n.otaUnconfirmed(_deviceName);
       case _OtaMessage.starting:
         return l10n.otaStarting;
       case _OtaMessage.startFailed:
@@ -619,6 +663,7 @@ class _OmiGlassOtaUpdateState extends State<OmiGlassOtaUpdate> {
   }
 
   Widget _buildFailedSection() {
+    final unconfirmed = _status == _OtaMessage.unconfirmed;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -631,11 +676,20 @@ class _OmiGlassOtaUpdateState extends State<OmiGlassOtaUpdate> {
                 Container(
                   width: 80,
                   height: 80,
-                  decoration: BoxDecoration(color: OmiColors.dangerSurface, shape: BoxShape.circle),
-                  child: Center(child: FaIcon(FontAwesomeIcons.xmark, color: OmiColors.danger, size: 32)),
+                  decoration: BoxDecoration(
+                      color: unconfirmed ? OmiColors.surface2 : OmiColors.dangerSurface, shape: BoxShape.circle),
+                  child: Center(
+                      child: FaIcon(unconfirmed ? FontAwesomeIcons.circleQuestion : FontAwesomeIcons.xmark,
+                          color: unconfirmed ? OmiColors.textSecondary : OmiColors.danger, size: 32)),
                 ),
                 const SizedBox(height: OmiSpacing.xl),
-                Semantics(header: true, child: Text(context.l10n.firmwareUpdateFailedTitle, style: OmiType.title3)),
+                Semantics(
+                    header: true,
+                    child: Text(
+                        unconfirmed
+                            ? context.l10n.firmwareUpdateUnconfirmedTitle
+                            : context.l10n.firmwareUpdateFailedTitle,
+                        style: OmiType.title3)),
                 const SizedBox(height: OmiSpacing.xs),
                 Text(
                   _statusText(context),
@@ -652,12 +706,14 @@ class _OmiGlassOtaUpdateState extends State<OmiGlassOtaUpdate> {
           leading: const FaIcon(FontAwesomeIcons.arrowRotateLeft),
           expand: true,
           onPressed: () {
-            final wasConnectionProblem = _status == _OtaMessage.connectFailed;
+            // Nothing was learned about newer firmware yet, or it may have changed: ask again.
+            final checkAgain =
+                const {_OtaMessage.connectFailed, _OtaMessage.notSupported, _OtaMessage.unconfirmed}.contains(_status);
             setState(() {
               _isFailed = false;
               _progress = 0;
             });
-            if (wasConnectionProblem) _initializeAndCheck();
+            if (checkAgain) _initializeAndCheck();
           },
         ),
         const SizedBox(height: OmiSpacing.xs),
@@ -682,6 +738,15 @@ class _OmiGlassOtaUpdateState extends State<OmiGlassOtaUpdate> {
     if (_isSuccess) return _buildSuccessSection();
     if (_isFailed) return _buildFailedSection();
     if (_isUpdating) return _buildProgressSection();
+    if (_checkFailed) {
+      return OmiErrorState(
+        key: const Key('omiglass_check_failed'),
+        message: isKnownFirmwareVersion(_currentVersion)
+            ? context.l10n.firmwareCheckFailed
+            : context.l10n.unableToDetermineFirmwareVersion,
+        onRetry: _initializeAndCheck,
+      );
+    }
     return _buildUpdateSection();
   }
 
@@ -707,4 +772,4 @@ class _OmiGlassOtaUpdateState extends State<OmiGlassOtaUpdate> {
   }
 }
 
-enum _OtaMessage { checking, notSupported, connectFailed, starting, startFailed, device }
+enum _OtaMessage { checking, notSupported, connectFailed, starting, startFailed, unconfirmed, device }

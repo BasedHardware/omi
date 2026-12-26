@@ -220,7 +220,18 @@ C1_FINISH = Histogram(
         86400,
     ),
 )
-_delivery_class: ContextVar[str | None] = ContextVar('v3_delivery_class', default=None)
+C1_FINISH_EVENTS = Counter(
+    'omi_conversations_v3_c1_finish_events_total',
+    'First locks on scheduled wakes. Count every eligible lock, plus delayed or unmeasured when applicable',
+    ['c1_cohort', 'delivery_class', 'event'],
+)
+C1_FINISH_DELAY = Counter(
+    'omi_conversations_v3_c1_finish_delay_seconds_total',
+    'Seconds from the scheduled wake to first committed lock, including dispatch, retries and builder work',
+    ['c1_cohort', 'delivery_class'],
+)
+_FINISH_CLASSES = ('settle', 'backoff')
+_finish_wake: ContextVar[tuple[str, int] | None] = ContextVar('v3_finish_wake', default=None)
 
 
 @cache
@@ -230,8 +241,11 @@ def _initialize_cohorts():
     for cohort in ('on', 'passes'):
         C1_CONVERSATIONS.labels(cohort)
         C1_WAKE.labels(cohort)
-        for kind in ('settle', 'backoff'):
+        for kind in _FINISH_CLASSES:
             C1_FINISH.labels(cohort, kind)
+            C1_FINISH_DELAY.labels(cohort, kind)
+            for event in ('eligible', 'delayed', 'unmeasured'):
+                C1_FINISH_EVENTS.labels(cohort, kind, event)
 
 
 @contextmanager
@@ -239,7 +253,10 @@ def delivery(task_name, cohort, wake_ms):
     """Scope owner-wide settlement/backoff attribution to this request and its builder passes."""
     safe_metric(_initialize_cohorts)
     kind = name_class(task_name)
-    token = _delivery_class.set(kind)
+    # triggers.enqueue uses the same whole Unix second for the task suffix and schedule_at.
+    # name_class has validated the numeric suffix, including on full task resource names.
+    wake = (kind, int(task_name.rsplit('-', 1)[1])) if kind in _FINISH_CLASSES else None
+    token = _finish_wake.set(wake)
     try:
         if cohort and wake_ms is not None and kind in ('minute', 'late', 'owed', 'owed_late'):
             elapsed = (time.time_ns() // 1_000_000 - wake_ms) / 1000
@@ -247,14 +264,26 @@ def delivery(task_name, cohort, wake_ms):
                 safe_metric(lambda: C1_WAKE.labels(cohort).observe(elapsed))
         yield
     finally:
-        _delivery_class.reset(token)
+        _finish_wake.reset(token)
 
 
 def first_lock(cohort, finished_at, committed_at):
     """Called under safe_metric after the projection commit, once per newly locked window."""
     C1_CONVERSATIONS.labels(cohort).inc()
-    kind = _delivery_class.get()
-    if kind in ('settle', 'backoff') and finished_at and committed_at >= finished_at:
+    wake = _finish_wake.get()
+    if wake is None:
+        return
+
+    kind, due = wake
+    C1_FINISH_EVENTS.labels(cohort, kind, 'eligible').inc()
+    committed = committed_at.timestamp()
+    if not 0 < due <= committed:
+        C1_FINISH_EVENTS.labels(cohort, kind, 'unmeasured').inc()
+    elif committed > due:
+        C1_FINISH_EVENTS.labels(cohort, kind, 'delayed').inc()
+        C1_FINISH_DELAY.labels(cohort, kind).inc(committed - due)
+
+    if finished_at and committed_at >= finished_at:
         C1_FINISH.labels(cohort, kind).observe((committed_at - finished_at).total_seconds())
 
 

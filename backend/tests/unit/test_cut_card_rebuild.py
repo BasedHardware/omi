@@ -417,9 +417,10 @@ def test_a_cut_card_has_the_latest_revision_behind_it(store, card):
     store.tombstones.add('next')
     store.written['next'] = _seconds(80)
     assert read(updated_at=_seconds(50))['updated_at'] == _seconds(80)
-    # The read of a page does not learn when a marker was written, so it says nothing about the revision.
-    page = media_disclosure.visible_cards(UID, [{**row, 'updated_at': _seconds(50)}], owner=True)
-    assert page[0]['transcript_segments'] == read()['transcript_segments'] and 'updated_at' not in page[0]
+    # The read of a page does not learn when a marker was written, only when the recording was.
+    page = media_disclosure.visible_cards(UID, [{**row, 'updated_at': _seconds(50), 'starred': True}], owner=True)
+    assert page[0]['transcript_segments'] == read()['transcript_segments']
+    assert page[0]['updated_at'] == _seconds(60) and page[0]['starred'] is True
 
 
 def test_a_cut_card_keeps_what_its_owner_set(card):
@@ -430,16 +431,38 @@ def test_a_cut_card_keeps_what_its_owner_set(card):
     assert not {'starred', 'folder_id'} & media_disclosure.project_card(UID, 'visible', row, owner=True).keys()
 
 
-@pytest.mark.parametrize('case', ['claimed_late', 'legacy_source_lost'])
-def test_a_reduced_view_of_an_uncut_card_has_no_revision(store, card, case):
-    """The Mac replaces its whole copy, with star, folder and app results, when an answer has one."""
-    store.written['source'] = _seconds(60)
-    store._rows['source'].update(claims=[_claim('visible', 0.5, 10)], deleted_spans=[])
-    if case == 'legacy_source_lost':
-        del store._rows['source']
+def test_legacy_view_without_source_still_has_no_revision(store, card):
+    del store._rows['source']
     row = dict(card, transcript_segments=LINES, updated_at=_seconds(50))
     view = media_disclosure.project_card(UID, 'visible', row, owner=True)
     assert isinstance(view, media_disclosure.IntervalView) and 'updated_at' not in view
+
+
+@pytest.mark.parametrize('suffix', ['', '?status_poll=1'])
+def test_detail_revision_does_not_pin_a_temporary_boundary(store, card, http, suffix):
+    # Mac replaces a cached card only when an incoming revision exists and is >= the cached one.
+    card.update(updated_at=_seconds(50), starred=True, folder_id='work')
+
+    def read(source_revision, expected, ids, cached):
+        store.written['source'] = _seconds(source_revision)
+        res = http.get('/v1/conversations/visible' + suffix)
+        assert res.status_code == 200
+        view = res.json()
+        assert view['starred'] is True and view['folder_id'] == 'work'
+        revision = datetime.fromisoformat(view['updated_at'].replace('Z', '+00:00'))
+        assert revision == _seconds(expected) and revision >= cached
+        assert [line['id'] for line in view['transcript_segments']] == ids
+        return revision
+
+    source = store._rows['source']
+    source.update(claims=[_claim('visible', 0.5, 10)], deleted_spans=[])
+    clipped = read(60, 50, ['b', 'c'], _seconds(50))
+    _undelete(store)
+    full = read(70, 50, ['a', 'b', 'c'], clipped)
+    _delete(store)
+    cut = read(80, 80, ['a', 'c'], full)
+    source['claims'][0] = _claim('visible', 0.5, 3)
+    read(90, 90, ['c'], cut)
 
 
 def test_a_merged_recording_gives_the_revision_of_the_one_that_absorbed_it(store, card):
@@ -458,3 +481,12 @@ def test_an_untouched_card_keeps_its_own_revision(store, card):
     store.written['source'] = _seconds(60)
     row = dict(card, transcript_segments=LINES, updated_at=_seconds(50))
     assert media_disclosure.project_card(UID, 'visible', row, owner=True) is row
+
+
+@pytest.mark.parametrize('suffix', ['', '?status_poll=1'])
+def test_deletion_past_card_end_hides_legacy_line(store, card, http, suffix):
+    card['finished_at'] = _seconds(7)
+    _set_lines(card, [dict(id='a', start=5, end=9, text='synthetic', is_user=True)])
+    store._rows['source'].update(claims=[], deleted_spans=[_claim('gone', 8, 9)])
+    res = http.get('/v1/conversations/visible' + suffix)
+    assert res.status_code == 404 and 'synthetic' not in res.text

@@ -1,5 +1,6 @@
 """Speaker tag prompts ("Was this you?" / "Who is this?") and voice-profile preferences."""
 
+from utils.conversations import history_gate
 from utils.conversations.layer import read_product as read_product_conversation
 import base64
 import hashlib
@@ -26,6 +27,7 @@ from models.speaker_tag_prompts import (
 from utils.conversations.fragment_visibility import is_relevance_discarded
 from utils.log_sanitizer import sanitize
 from utils.other import endpoints as auth
+from utils.other.firestore_contention import is_contention
 from utils.speaker_tag_prompts import service
 from utils.speaker_tag_prompts.clips import (
     CLIP_SAMPLE_RATE,
@@ -87,6 +89,8 @@ def answer_speaker_tag_prompt(
     except PermissionError as error:
         raise HTTPException(status_code=402, detail='A paid plan is required to access this conversation.') from error
     except ValueError as error:
+        if is_contention(error):
+            raise  # A lost write race answers 503. On a 409 the app hides the card.
         # Stored-document decode failures (JSON, hex, unicode, pydantic) are ValueErrors too.
         logger.warning('speaker tag prompt answer rejected uid=%s: %s', uid, sanitize(str(error)))
         raise HTTPException(status_code=409, detail='Speaker tag prompt answer could not be applied') from error
@@ -112,6 +116,7 @@ def get_speaker_tag_prompt_clip(
     markers = marker_ids(conversation_id, conversation.get('id'))
     if deleted_ids(uid, markers):
         raise HTTPException(status_code=404, detail='Conversation not found')
+    history_gate.require_readable(uid, conversation)
     binding = None
     if prompt_id is not None or evidence_id is not None:
         try:

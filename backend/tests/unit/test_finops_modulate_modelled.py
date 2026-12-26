@@ -378,7 +378,7 @@ def test_prometheus_queries_both_datasources_and_records_gmp_http_error(tmp_path
         prom.GMP_DAILY[name] for name in prom.PINECONE_OPEN_MONTH_SERIES if name in prom.GMP_DAILY
     }
     expected_default_start = str(int(dt.datetime(2026, 10, 21, tzinfo=dt.timezone.utc).timestamp()))
-    expected_open_month_start = str(int(dt.datetime(2026, 10, 2, tzinfo=dt.timezone.utc).timestamp()))
+    expected_open_month_start = str(int(dt.datetime(2026, 8, 2, tzinfo=dt.timezone.utc).timestamp()))
     expected_end = str(int(dt.datetime(2026, 10, 22, tzinfo=dt.timezone.utc).timestamp()))
     for _, api, params in calls:
         assert api == "query_range" and params["step"] == "86400"

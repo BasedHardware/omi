@@ -37,7 +37,9 @@ extension AppState {
     guard !isTranscribing else { return }
     // A recording belongs to a signed-in account: none starts during an account
     // change, nor from a delayed restart whose account has since been replaced.
-    guard RuntimeOwnerIdentity.currentOwnerId() == RecordingOwnerScope.binding, RecordingOwnerScope.isCurrent else {
+    guard let account = RecordingOwnerScope.session, account.ownerID == RecordingOwnerScope.binding,
+      RecordingOwnerScope.isCurrent, RecordingOwnerScope.isAuthorized
+    else {
       log("Transcription: start ignored — no current account for this recording")
       return
     }
@@ -99,7 +101,8 @@ extension AppState {
       // alert); automatic starts abandon and let the intent wait for an explicit
       // Listen/Grant action instead of re-prompting after a skip.
       let action = MicrophoneCaptureAuthorizationPolicy.action(
-        for: AudioCaptureService.authorizationStatus(), userInitiated: userInitiated)
+        for: microphoneAuthorizationForTesting ?? AudioCaptureService.authorizationStatus(),
+        userInitiated: userInitiated)
       guard action == .proceed else {
         if action == .abandonAutomaticStart {
           log(
@@ -166,7 +169,8 @@ extension AppState {
         transcriptionService = try TranscriptionService(
           language: languageSelection.effective,
           clientConversationId: clientConversationId,
-          conversationRole: currentConversationRole
+          conversationRole: currentConversationRole,
+          account: account
         )
         // PCM the previous session could not send (WS-1) goes out first on open.
         transcriptionService?.enqueueReplayPrefix(replayPCM)
@@ -902,8 +906,10 @@ extension AppState {
           self.silentMicFallbackInProgress = false
           // Teardown ends here; callers (settings restart, Siri) await only that.
           // Finalization and the list reload follow without holding them up.
+          Self.beginStopWrite(attempt)
           let finished = self.trackStopWrites(
             RecordingOwnerScope.task {
+              defer { Self.endStopWrite(attempt) }
               guard let sessionId else { return false }
               return await Self.finishStoppedSession(
                 id: sessionId, reason: finalizationReason, finishedAt: meetingCaptureEnd)
@@ -926,6 +932,8 @@ extension AppState {
     // Capture session metadata BEFORE clearing state (clearTranscriptionState sets sessionId to nil).
     let sessionCreation = sessionCreationTask
     sessionCreationTask = nil
+    let attempt = captureAttempt?.attemptId
+    Self.beginStopWrite(attempt)
     let capturedSessionId = currentSessionId
     let capturedBackendId = currentBackendConversationId ?? pendingBackendConversationId
     let bufferedSegments = takeSegmentsBufferedBeforeSession()
@@ -941,6 +949,7 @@ extension AppState {
 
     let finished = trackStopWrites(
       RecordingOwnerScope.task { [self] () -> (sessionId: Int64, persistedBackendId: String?)? in
+        defer { Self.endStopWrite(attempt) }
         guard
           let sessionId = await adoptStoppedRecordingSession(
             sessionAtStop: capturedSessionId,
@@ -1028,6 +1037,8 @@ extension AppState {
           try await TranscriptionStorage.shared.finishSession(id: id, reason: reason, finishedAt: finishedAt)
         }
         return true
+      } catch is CancellationError {
+        return false
       } catch TranscriptionStorageError.sessionNotFound {
         logError("Transcription: DB session \(id) vanished before it could be finished")
         return false
@@ -1194,7 +1205,9 @@ extension AppState {
     }
     conversationRotationInFlight = true
     let rotationAttempt = captureAttempt?.attemptId
+    Self.beginStopWrite(rotationAttempt)
     defer {
+      Self.endStopWrite(rotationAttempt)
       if captureAttempt?.attemptId == rotationAttempt { conversationRotationInFlight = false }
     }
     log("Transcription: Finishing conversation — reason=\(finalizationReason.rawValue)")
@@ -1254,8 +1267,12 @@ extension AppState {
         // A stop landed while this rotation held the row; it cannot see it,
         // so finish what this rotation adopted instead of orphaning it.
         if let adopted {
+          Self.beginStopWrite(rotationAttempt)
           let finished = trackStopWrites(
-            Task { await Self.finishStoppedSession(id: adopted, reason: finalizationReason, finishedAt: finishedAt) })
+            Task {
+              defer { Self.endStopWrite(rotationAttempt) }
+              return await Self.finishStoppedSession(id: adopted, reason: finalizationReason, finishedAt: finishedAt)
+            })
           Task {
             if await finished.value {
               await ConversationFinalizationService.shared.finalizeSession(
@@ -1399,10 +1416,17 @@ extension AppState {
         }
         log("Transcription: Re-armed on-device Parakeet (mic + system) for next conversation")
       } else {
+        guard let account = RecordingOwnerScope.session, account.ownerID == RecordingOwnerScope.binding,
+          RecordingOwnerScope.isCurrent, RecordingOwnerScope.isAuthorized
+        else {
+          stopCaptureWithoutFinalizing(reason: .sessionEnded)
+          return .error("transcription session changed before reconnect")
+        }
         transcriptionService = try TranscriptionService(
           language: languageSelection.effective,
           clientConversationId: nextClientConversationId,
-          conversationRole: nextConversationRole ?? currentConversationRole
+          conversationRole: nextConversationRole ?? currentConversationRole,
+          account: account
         )
         transcriptionService?.enqueueReplayPrefix(cloudReplay)
         let owner = RecordingOwnerScope.binding
