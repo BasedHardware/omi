@@ -105,15 +105,27 @@ const accountOpen = (deletion: FirebaseFirestore.DocumentSnapshot) => {
 const accountDeletion = (db: FirebaseFirestore.Firestore, uid: string) =>
   db.collection("account_deletions").doc(uid);
 
+/** The result of `work`, or a rejection once the deadline has passed. */
+function before<T>(deadline: number, work: () => Promise<T>): Promise<T> {
+  const left = deadline - Date.now();
+  if (left <= 0) return Promise.reject(new Error("Mark reads timed out"));
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const expired = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new Error("Mark read timed out")), left);
+  });
+  return Promise.race([work(), expired]).finally(() => clearTimeout(timer));
+}
+
 /** The accounts among these that no deletion closed; none when unreadable. */
 export async function openAccounts(
   db: FirebaseFirestore.Firestore,
   uids: string[]
 ): Promise<Set<string>> {
   try {
-    const deletions = await db.getAll(
-      ...uids.map((uid) => accountDeletion(db, uid)),
-      { fieldMask: ["wipe_status"] }
+    const deletions = await before(Date.now() + MARK_READ_TIMEOUT_MS, () =>
+      db.getAll(...uids.map((uid) => accountDeletion(db, uid)), {
+        fieldMask: ["wipe_status"],
+      })
     );
     return new Set(deletions.filter(accountOpen).map((row) => row.id));
   } catch {
@@ -153,22 +165,12 @@ export class DeletionMarks {
     return granted;
   }
 
-  private within<T>(work: () => Promise<T>): Promise<T> {
-    const left = this.deadline - Date.now();
-    if (left <= 0) return Promise.reject(new Error("Mark reads timed out"));
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const expired = new Promise<never>((_, reject) => {
-      timer = setTimeout(() => reject(new Error("Mark read timed out")), left);
-    });
-    return Promise.race([work(), expired]).finally(() => clearTimeout(timer));
-  }
-
   /** One batched read, in the order of `refs`; null when it proves nothing. */
   private async getAll(refs: DocRef[], fieldMask?: string[]) {
     const batch = refs.slice(0, this.spend(refs.length));
     if (batch.length === 0) return [];
     try {
-      const snapshots = await this.within(() =>
+      const snapshots = await before(this.deadline, () =>
         fieldMask
           ? this.userRef.firestore.getAll(...batch, { fieldMask })
           : this.userRef.firestore.getAll(...batch)
@@ -244,7 +246,9 @@ export class DeletionMarks {
 
   private async loadAccountCreated() {
     try {
-      const account = await this.within(() => getAdminAuth().getUser(this.uid));
+      const account = await before(this.deadline, () =>
+        getAdminAuth().getUser(this.uid)
+      );
       this.accountCreated = micros(new Date(account.metadata.creationTime));
     } catch {
       this.unread += 1;

@@ -287,6 +287,8 @@ describe("user-notifications conversation context", () => {
       state.db.table("account_deletions").set(UID, { uid: UID, wipe_status });
       conversation("c1");
       notification(["c1"]);
+      const { body } = await readNotifications();
+      expect(body.user_context.user_name).toBe(shown ? "Test" : "User");
       if (!shown) return expectHidden();
       expect(await shownIds()).toEqual(["c1"]);
     }
@@ -298,6 +300,9 @@ describe("user-notifications conversation context", () => {
     failReads("account_deletions");
     await expectHidden();
     expect((await readNotifications()).body.partial).toBe(true);
+    expect(console.warn).toHaveBeenCalledWith(
+      "Hid content: 1 deletion marks were not read"
+    );
   });
 
   it("reads the marks of all rows in one batch", async () => {
@@ -450,6 +455,14 @@ const HIDDEN_CARDS: [string, () => void][] = [
     ),
   ],
   ["no claim of its own", () => (card("c1"), recording("rec", { claims: [] }))],
+  [
+    "a recording that others claim, not it",
+    () => (
+      card("c1", ["rec", "rec2"]),
+      recording("rec"),
+      recording("rec2", { claims: [part("c2", 0, 10)] })
+    ),
+  ],
   [
     "a malformed deleted part",
     () => (card("c1"), recording("rec", { deleted_spans: [{ start: "x" }] })),
@@ -618,6 +631,16 @@ describe("user-notifications lines of a conversation from a recording", () => {
       lines([{ text: "SECRET words", start: 540, end: 700 }]),
       { claims: [part("c1", 0, 10), part("c2", 12, 20)] },
     ],
+    [
+      "has a line that ends well after its last claim",
+      lines([{ text: "SECRET words", start: 540, end: 600.5 }]),
+      {},
+    ],
+    [
+      "has a line that begins before it",
+      lines([{ text: "SECRET words", start: -5, end: 30 }]),
+      {},
+    ],
   ])("hides one that %s", async (_case, fields, source) => {
     card("c1", ["rec"], fields);
     recording("rec", source);
@@ -640,6 +663,22 @@ describe("user-notifications lines of a conversation from a recording", () => {
     recording("rec", source);
     expect(await shownIds()).toEqual(["c1"]);
   });
+});
+
+it("hides one with a line across the pause between its recordings", async () => {
+  notification();
+  const line = (start: number, end: number) => {
+    card("c1", ["rec", "rec2"], {
+      transcript_segments_compressed: false,
+      transcript_segments: [{ text: "SECRET words", start, end }],
+    });
+  };
+  recording("rec", { claims: [part("c1", 0, 4)] });
+  recording("rec2", { claims: [part("c1", 6, 10)] });
+  line(200, 240);
+  expect(await shownIds()).toEqual(["c1"]);
+  line(200, 400);
+  expect(await shownIds()).toEqual([]);
 });
 
 it("logs no text of a transcript that cannot be parsed", async () => {

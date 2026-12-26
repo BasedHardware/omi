@@ -183,11 +183,13 @@ export async function GET(request: NextRequest) {
 
     // 3. Get user name and notification frequency
     let userName = "User";
-    try {
-      const userRecord = await getAdminAuth().getUser(uid);
-      userName = userRecord.displayName || "User";
-    } catch {
-      // User may not exist in Auth
+    if (visible.accountOpen) {
+      try {
+        const userRecord = await getAdminAuth().getUser(uid);
+        userName = userRecord.displayName || "User";
+      } catch {
+        // User may not exist in Auth
+      }
     }
 
     const userDoc = await userRef.get();

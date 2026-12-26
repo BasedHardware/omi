@@ -38,9 +38,28 @@ const APPS: Record<string, Record<string, unknown>> = {
     private_sources: ["x"],
     description: "MANAGED",
   },
+  // As the backend's lists send them: no prompt, no sources.
+  "by capability alone": {
+    name: "e",
+    capabilities: ["persona"],
+    description: "MANAGED",
+  },
+  "older, by its accounts": {
+    name: "f",
+    capabilities: ["chat"],
+    connected_accounts: ["omi"],
+    description: "MANAGED",
+  },
+  "older, by its category": {
+    name: "g",
+    category: "personality-emulation",
+    description: "MANAGED",
+  },
   ordinary: {
     name: "d",
     capabilities: ["chat"],
+    category: "other",
+    connected_accounts: [],
     description: "by its maker",
     chat_prompt: "by its maker",
   },
@@ -92,7 +111,7 @@ it.each<[string, () => Promise<any[]>]>([
   ["summary-apps", list(summaryAppsGET)],
 ])("%s returns what app makers wrote", async (_route, read) => {
   const apps = await read();
-  expect(apps.map((app) => app.name).sort()).toEqual(["a", "b", "c", "d"]);
+  expect(apps.map((app) => app.name).sort()).toEqual("abcdefg".split(""));
   expect(JSON.stringify(apps)).not.toContain("MANAGED");
   expect(apps.find((app) => app.name === "d")).toMatchObject(APPS.ordinary);
 });

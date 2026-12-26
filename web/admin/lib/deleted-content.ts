@@ -320,8 +320,14 @@ export async function readVisibleContent(
   }
 ) {
   const marks = new DeletionMarks(userRef, loaded.conversations);
+  const warnUnread = () => {
+    if (marks.unread === 0) return;
+    console.warn(`Hid content: ${marks.unread} deletion marks were not read`);
+  };
   if (!(await marks.accountOpen())) {
+    warnUnread();
     return {
+      accountOpen: false,
       conversation: () => null,
       linked: () => null,
       partial: marks.unread > 0,
@@ -347,10 +353,9 @@ export async function readVisibleContent(
   );
   await loadMarks(marks);
 
-  if (marks.unread > 0) {
-    console.warn(`Hid content: ${marks.unread} deletion marks were not read`);
-  }
+  warnUnread();
   return {
+    accountOpen: true,
     conversation: (id: string) => visibleConversation(marks, id),
     /** The conversation a message names, directly or through a recording. */
     linked: (id: string, at: Date) => {

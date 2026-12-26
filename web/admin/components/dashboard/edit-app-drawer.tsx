@@ -12,6 +12,7 @@ import { Label } from "@/components/ui/label";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { Button } from "@/components/ui/button";
+import { isPersona } from "@/lib/app-rows";
 import type { OmiApp } from "@/lib/services/omi-api/types";
 import { useAuthFetch } from "@/hooks/useAuthToken";
 import { Loader2, Save, UploadCloud } from "lucide-react";
@@ -173,7 +174,7 @@ export function EditAppDrawer({
                 rows={4}
                 value={description}
                 placeholder={
-                  hasPersona ? "Written by Omi, not shown" : undefined
+                  isPersona(app) ? "Written by Omi, not shown" : undefined
                 }
                 onChange={(e) => setDescription(e.target.value)}
               />

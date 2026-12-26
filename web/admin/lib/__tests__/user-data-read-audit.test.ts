@@ -25,6 +25,7 @@ vi.mock("@/lib/firebase/admin", () => ({
 vi.mock("@/lib/dev-auth", () => ({ DEV_BYPASS_ENABLED: false }));
 
 import { GET as userNotificationsGET } from "@/app/api/omi/notifications/user-notifications/route";
+import { MARK_READ_TIMEOUT_MS } from "@/lib/deletion-marks";
 import { GET as chatLabQuestionsGET } from "@/app/api/omi/chat-lab/questions/route";
 import { GET as fairUseUserGET } from "@/app/api/omi/fair-use/user/[uid]/route";
 import {
@@ -264,6 +265,43 @@ describe("fail-closed user_data.read audit", () => {
       expect(body).toContain(CURATED_QUESTION);
     }
   );
+
+  it.each<[string, () => Promise<never>]>([
+    ["fail", () => Promise.reject(new Error("synthetic read failure"))],
+    ["never end", () => new Promise<never>(() => {})],
+  ])("samples nobody when the deletion reads %s", async (_case, getAll) => {
+    state.db.getAll = getAll;
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+    try {
+      const response = questions("deputy");
+      await vi.advanceTimersByTimeAsync(MARK_READ_TIMEOUT_MS);
+      const body = JSON.stringify(await (await response).json());
+      expect(body).not.toContain(SAMPLED_QUESTION);
+      expect(body).toContain(CURATED_QUESTION);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("checks the account it always samples like any other", async () => {
+    const getAll = vi.spyOn(state.db, "getAll");
+    await questions("deputy");
+    const [fixed] = getAll.mock.calls[0] as { id: string }[];
+    expect(fixed.id).not.toBe(TARGET);
+    const own = "how long did the planning meeting take";
+    state.db.table(`users/${fixed.id}/messages`).set("m", {
+      sender: "human",
+      text: own,
+      created_at: "2026-07-01T09:00:00Z",
+    });
+    const sampled = async () =>
+      JSON.stringify(await (await questions("deputy")).json()).includes(own);
+    expect(await sampled()).toBe(true);
+    state.db
+      .table("account_deletions")
+      .set(fixed.id, { wipe_status: "pending_deletion" });
+    expect(await sampled()).toBe(false);
+  });
 
   it("keeps reads out of the team audit log that team:read and the agent can list", async () => {
     for (const run of [
