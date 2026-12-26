@@ -2918,6 +2918,11 @@ def commit_projection(
             projected = (observed.get(row['id']) or {}).get(PROJECTED_ORIGINAL_IDS_FIELD)
             if projected:
                 row[PROJECTED_ORIGINAL_IDS_FIELD] = projected
+            # Planner reads omit the task receipt. Only the transaction knows its current value.
+            row.pop('action_item_refresh', None)
+            current = observed.get(row['id']) or {}
+            if 'action_item_refresh' in current:
+                row['action_item_refresh'] = current['action_item_refresh']
             row.pop(transcript_part_retirement.PLANNED_FIELD, None)
             candidate = row.pop(transcript_multipart.STAGED_FIELD, None)
             if candidate is not None:
