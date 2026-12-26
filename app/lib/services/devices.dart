@@ -377,6 +377,7 @@ class DeviceService {
     await stopDiscoverers();
 
     for (final deviceId in _connections.keys.toList()) {
+      _leaveRecording(_connections[deviceId]);
       await _teardownConnection(deviceId);
     }
 
@@ -522,14 +523,15 @@ class DeviceService {
   /// transport stays registered for native events and would swallow the next
   /// device-ready, leaving the UI disconnected over a live link.
   Future<void> recoverConnection(String deviceId, {required bool Function() shouldRetry}) async {
-    _leaveRecording(_connections[deviceId]);
-    await disconnectDevice(deviceId);
+    await disconnectDevice(deviceId, leaveRecording: true);
     if (!shouldRetry() || SharedPreferencesUtil().btDevice.id != deviceId) return;
     await ensureConnection(deviceId, force: true);
   }
 
+  /// With [leaveRecording] the app ends the link by itself, and what an Apple Watch records goes on.
   Future<void> disconnectDevice(String deviceId,
-      {bool userInitiated = false, bool requireNativeRelease = false}) async {
+      {bool userInitiated = false, bool requireNativeRelease = false, bool leaveRecording = false}) async {
+    if (leaveRecording) _leaveRecording(_connections[deviceId]);
     if (userInitiated) _setManualDisconnect(deviceId, true);
     final pause = _reconnectPause;
     var reconnectDisarmed = false;

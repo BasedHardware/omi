@@ -6,6 +6,7 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 
+import 'package:omi/backend/preferences.dart';
 import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/backend/schema/phone_call.dart';
 import 'package:omi/providers/capture_provider.dart';
@@ -13,7 +14,6 @@ import 'package:omi/services/audio_sources/audio_source.dart';
 import 'package:omi/services/audio_sources/microphone_input.dart';
 import 'package:omi/services/devices/connectors/apple_watch_connection.dart';
 import 'package:omi/services/wals/local_wal_sync.dart';
-import 'package:omi/services/wals/native_recording_intake.dart';
 import 'package:omi/services/wals/wal.dart';
 import 'package:omi/services/wals/wal_frame_encoder.dart';
 import 'package:omi/utils/enums.dart';
@@ -205,15 +205,17 @@ void main() {
       return name;
     }
 
-    Future<void> expectUploaded(String name) async {
+    Future<void> expectUploaded(List<String> names) async {
       final phone = world.wal.syncs.phone;
-      await NativeRecordingIntake(phone, directory: () async => directory).scan();
-      final copy = phone.nativeWalForFileName(name)!;
-      expect(copy.status, WalStatus.miss, reason: 'waits for its upload');
-      expect(copy.holdForUser, isFalse);
+      await phone.intakeNativeRecordings();
+      for (final name in names) {
+        final copy = phone.nativeWalForFileName(name)!;
+        expect(copy.status, WalStatus.miss, reason: 'waits for its upload');
+        expect(copy.holdForUser, isFalse);
+      }
       world.connected = true;
       await phone.syncAll();
-      expect(world.uploads.attempts.expand((upload) => upload.fileNames), contains(name));
+      expect(world.uploads.attempts.expand((upload) => upload.fileNames), containsAll(names));
     }
 
     int now() => world.clock.now().millisecondsSinceEpoch ~/ 1000;
@@ -222,7 +224,7 @@ void main() {
       world.connected = false;
       await listen();
       expect(await world.wal.syncs.phone.getAllWals(), isEmpty);
-      await expectUploaded(await watchFile(now()));
+      await expectUploaded([await watchFile(now())]);
     });
 
     test('the app is killed and opened again during a recording: the whole copy is uploaded', () async {
@@ -235,7 +237,33 @@ void main() {
       world.deviceConnection = _WatchLink();
       await world.controller.streamDeviceRecording(device: watch);
       await world.settle();
-      await expectUploaded(await watchFile(start));
+      await expectUploaded([await watchFile(start)]);
+    });
+
+    test('a recording that goes on after a sign-out stays with its account, also when its copy comes later', () async {
+      Future<void> signIn(String uid) async {
+        world.killProcess();
+        SharedPreferencesUtil().uid = uid;
+        await world.reconstructProcess();
+      }
+
+      // The replaced process lives on in this test: let its first scan end before there is a file.
+      await world.wal.syncs.phone.intakeNativeRecordings();
+      final names = [await watchFile(now())];
+      await signIn('next');
+      names.add(await watchFile(now() + 60));
+      final phone = world.wal.syncs.phone;
+      await phone.intakeNativeRecordings();
+      world.connected = true;
+      await phone.syncAll();
+      expect(await phone.getAllWals(), isEmpty);
+      expect(world.uploads.attempts, isEmpty);
+      for (final name in names) {
+        expect(await File('${directory.path}/$name').exists(), isTrue);
+      }
+
+      await signIn('owner');
+      await expectUploaded(names);
     });
   });
 }

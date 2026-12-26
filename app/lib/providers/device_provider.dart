@@ -39,6 +39,7 @@ import 'package:omi/services/devices/connectors/device_connection.dart';
 import 'package:omi/services/devices/connectors/omi_connection.dart';
 import 'package:omi/services/devices/device_pairing_state.dart';
 import 'package:omi/services/devices/ring_protocol.dart';
+import 'package:omi/services/bridges/apple_watch_bridge.dart';
 import 'package:omi/services/bridges/ble_bridge.dart';
 import 'package:omi/services/notifications.dart';
 import 'package:omi/services/retention_tuning.dart';
@@ -413,13 +414,14 @@ class DeviceProvider extends ChangeNotifier implements IDeviceServiceSubsciption
   Future<void> dropLinkOfPreviousAccount() async {
     final device = connectedDevice;
     if (device == null || isConnectedForAccount) return;
-    await ServiceManager.instance().device.disconnectDevice(device.id);
+    await ServiceManager.instance().device.disconnectDevice(device.id, leaveRecording: true);
   }
 
   /// Invalidates in-flight connect, firmware, and auto-sync work. The BLE link
   /// is hardware and is not torn down; WAL attach, coordinator wake, and other
   /// account publication from the retired generation must not land.
   void clearUserData() {
+    unawaited(AppleWatchFlutterBridge.stopAtSignOut());
     ServiceManager.instance().device.savedReconnect.stop();
     _sessionGeneration++;
     _firstPairingCandidateId = null;
@@ -458,7 +460,7 @@ class DeviceProvider extends ChangeNotifier implements IDeviceServiceSubsciption
     updateConnectingStatus(false);
     final pairedDeviceId = SharedPreferencesUtil().btDevice.id;
     if (pairedDeviceId.isNotEmpty) {
-      unawaited(ServiceManager.instance().device.disconnectDevice(pairedDeviceId));
+      unawaited(ServiceManager.instance().device.disconnectDevice(pairedDeviceId, leaveRecording: true));
     }
     _showPairingLostDialog(generation);
   }
