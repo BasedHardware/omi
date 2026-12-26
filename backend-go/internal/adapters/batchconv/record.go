@@ -137,7 +137,9 @@ func planRecord(in RecordPlanInput, read recordReader) (rules.AssignmentPlan, er
 
 // RecordRequest replaces one part of a provisional record in one transaction.
 type RecordRequest struct {
-	Plan RecordPlanInput
+	Plan            RecordPlanInput
+	sessionRevision int64
+	completion      *recordCompletion
 	// Obligation is the registration job document (collection, ID) reread when
 	// the target is discarded (conversations.py:6208-6212). Required whenever
 	// the target is discarded; an omitted obligation fails closed.
@@ -159,6 +161,9 @@ func (s SessionWriter) ReplaceRecord(ctx context.Context, a queue.Admitting, req
 	const path = "record"
 	var plan rules.AssignmentPlan
 	err := s.tx(ctx, a, path, func(tx *docstore.Tx) error {
+		if req.completion != nil {
+			req.completion.promoted = false
+		}
 		stored := map[string]map[string]any{}
 		reader := s.newRecordReader(tx, path, owner, stored, req.Obligation, req.Plan.Binding)
 		var planErr error
@@ -167,9 +172,9 @@ func (s SessionWriter) ReplaceRecord(ctx context.Context, a queue.Admitting, req
 			return planErr
 		}
 		target := req.Plan.Binding.TargetID
-		write, ok := plan.Changes["conversations/"+target]
-		if !ok || len(plan.Changes) != 1 || len(plan.Additional) != 0 || plan.Created || write.Operation != "update" {
-			return ErrRecordRollover
+		write, err := req.targetWrite(&plan, stored[target], reader)
+		if err != nil || plan.RepeatOnly {
+			return err
 		}
 		fields, err := s.recordFields(owner, stored[target], write.Fields)
 		if err != nil {
