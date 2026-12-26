@@ -32,8 +32,11 @@ func vendorDeletionDB(t *testing.T, s *sessionstore.Store) docstoretest.Bench {
 			t.Error(err)
 		}
 	})
-	// Start the emulator before measuring the bounded worker read.
 	if _, err := db.Raw.Doc("users/owner").Set(t.Context(), map[string]any{"test": true}); err != nil {
+		t.Fatal(err)
+	}
+	// The first read of a fresh emulator can outlast the worker's limit, and the worker then sends nothing.
+	if _, err := r.Deleted(t.Context(), traceTenant("owner"), []docstore.DeletionBinding{{IDs: []string{"warm"}, Start: 1, End: 2}}); err != nil {
 		t.Fatal(err)
 	}
 	s.ReadDeletion = r.Deleted
