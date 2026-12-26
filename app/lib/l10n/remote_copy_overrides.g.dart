@@ -1383,6 +1383,7 @@ const remoteCopyCatalog = RemoteCopyCatalog(
     'dontShowAgain',
     'doubleTap',
     'doubleTapAction',
+    'doubleTapAskOmi',
     'downgradeAnyway',
     'downgradeLimitBattery',
     'downgradeLimitDelay',
@@ -1808,6 +1809,7 @@ const remoteCopyCatalog = RemoteCopyCatalog(
     'freeCapProUnlimited',
     'freeCapProWaiting',
     'freeForEveryone',
+    'freeHistoryNoticeTitle',
     'freePlan',
     'freePlanPhoneOnlyDesc',
     'freemiumLimitsIntro',
@@ -1981,6 +1983,7 @@ const remoteCopyCatalog = RemoteCopyCatalog(
     'homeLockedSubtitle',
     'homeLockedSubtitleNoPlans',
     'homeNoiseFoldShow',
+    'homeOlderNotesSubtitle',
     'homeRecordingCouldNotSend',
     'homeRowCouldNotFinishUntitled',
     'homeSampleConversationLabel',
@@ -2124,7 +2127,6 @@ const remoteCopyCatalog = RemoteCopyCatalog(
     'leadAgentStatusQueuing',
     'leadAgentStatusVoiceReady',
     'leadAgentStatusWebhook',
-    'leadAgentTitle',
     'learnMore',
     'learnMoreAtOmiTraining',
     'learnMoreLink',
@@ -2489,6 +2491,8 @@ const remoteCopyCatalog = RemoteCopyCatalog(
     'offlineSync',
     'ok',
     'olderDeviceDetected',
+    'olderNotesPlan',
+    'olderNotesTitle',
     'omiApiKeys',
     'omiAppName',
     'omiButtonActions',
@@ -2910,6 +2914,7 @@ const remoteCopyCatalog = RemoteCopyCatalog(
     'paywallNotNow',
     'paywallOtherPlans',
     'paywallOutlineHeadline',
+    'paywallPhoneCallsHeadline',
     'paywallPlanHeadline',
     'paywallPlans',
     'paywallRecommended',
@@ -2945,6 +2950,24 @@ const remoteCopyCatalog = RemoteCopyCatalog(
     'pdfConversationExport',
     'pdfFormat',
     'pdfTranscriptExport',
+    'pendantButtonLiveListening',
+    'pendantButtonLiveWebhook',
+    'pendantButtonNeedsSetup',
+    'pendantButtonOmi',
+    'pendantButtonOmiDetail',
+    'pendantButtonQueuing',
+    'pendantButtonSendTest',
+    'pendantButtonSetUpAgent',
+    'pendantButtonSetUpHint',
+    'pendantButtonTestDelivered',
+    'pendantButtonTestFailed',
+    'pendantButtonTestNotConfigured',
+    'pendantButtonTestNotListening',
+    'pendantButtonTestRateLimited',
+    'pendantButtonTestTimeout',
+    'pendantButtonTestUrlRejected',
+    'pendantButtonTestWakeUnavailable',
+    'pendantButtonTitle',
     'pendantFullSyncBlocked',
     'pendantIsListeningTitle',
     'pendantNotConnected',
@@ -4156,6 +4179,7 @@ const remoteCopyCatalog = RemoteCopyCatalog(
     'transcribingOnThisPhone',
     'transcript',
     'transcriptCopiedToClipboard',
+    'transcriptEditLimitReached',
     'transcriptHoldLineHint',
     'transcriptLoadFailed',
     'transcriptPlaceholder',
@@ -4890,6 +4914,7 @@ const remoteCopyCatalog = RemoteCopyCatalog(
     'firmwareUpdateAvailableDescription': ['version'],
     'firmwareUpdateNotInstalledCv1Message': ['version'],
     'firmwareUpdateNotInstalledMessage': ['version'],
+    'freeHistoryNoticeBody': ['date', 'days', 'page'],
     'freeMinutesResets': ['date'],
     'freshAiToolsConnect': ['app'],
     'gattError': ['code'],
@@ -4921,7 +4946,6 @@ const remoteCopyCatalog = RemoteCopyCatalog(
     'largeTimeGapDetected': ['gap'],
     'largeTimeGapsDetected': ['gaps'],
     'lastNEvents': ['count'],
-    'leadAgentDescription': ['name'],
     'leadAgentNeedsSetup': ['name'],
     'leadAgentSentDelivered': ['name'],
     'leadAgentSentQueued': ['name'],
@@ -4977,6 +5001,7 @@ const remoteCopyCatalog = RemoteCopyCatalog(
     'noTasksOnDate': ['date'],
     'objectsCount': ['processed', 'total'],
     'olderIphoneModelDetected': ['model'],
+    'olderNotesSafe': ['page'],
     'onDeviceBatteryPerDay': ['percent'],
     'onDeviceBatteryPerHour': ['percent'],
     'onDeviceDownloadSize': ['size'],
@@ -5028,6 +5053,8 @@ const remoteCopyCatalog = RemoteCopyCatalog(
     'paywallTrialSavePercent': ['percent'],
     'paywallTrialStarted': ['days'],
     'pdfTitleLabel': ['title'],
+    'pendantButtonTestDeliveredIn': ['latencyMs'],
+    'pendantButtonTestStatus': ['code'],
     'pendantMinutesStored': ['minutes'],
     'peopleDeletePartial': ['deleted', 'total'],
     'personPinnedToast': ['name'],
@@ -5287,6 +5314,7 @@ const remoteCopyCatalog = RemoteCopyCatalog(
     'homeLockedTitle',
     'homeNoiseFoldHidden',
     'homeNoiseFoldHide',
+    'homeOlderNotesTitle',
     'homeUnresolvedTasks',
     'itemLinkListTitle',
     'lockedTasksKept',
@@ -11070,6 +11098,9 @@ mixin RemoteCopyOverrides on AppLocalizations {
   String get doubleTapAction => RemoteCopy.active?.text('doubleTapAction', localeName) ?? super.doubleTapAction;
 
   @override
+  String get doubleTapAskOmi => RemoteCopy.active?.text('doubleTapAskOmi', localeName) ?? super.doubleTapAskOmi;
+
+  @override
   String get downgradeAnyway => RemoteCopy.active?.text('downgradeAnyway', localeName) ?? super.downgradeAnyway;
 
   @override
@@ -12895,6 +12926,15 @@ mixin RemoteCopyOverrides on AppLocalizations {
   String get freeForEveryone => RemoteCopy.active?.text('freeForEveryone', localeName) ?? super.freeForEveryone;
 
   @override
+  String freeHistoryNoticeBody(String date, int days, String page) =>
+      RemoteCopy.active?.format('freeHistoryNoticeBody', localeName, [date, days, page]) ??
+      super.freeHistoryNoticeBody(date, days, page);
+
+  @override
+  String get freeHistoryNoticeTitle =>
+      RemoteCopy.active?.text('freeHistoryNoticeTitle', localeName) ?? super.freeHistoryNoticeTitle;
+
+  @override
   String freeMinutesResets(String date) =>
       RemoteCopy.active?.format('freeMinutesResets', localeName, [date]) ?? super.freeMinutesResets(date);
 
@@ -13550,6 +13590,10 @@ mixin RemoteCopyOverrides on AppLocalizations {
   String get homeNoiseFoldShow => RemoteCopy.active?.text('homeNoiseFoldShow', localeName) ?? super.homeNoiseFoldShow;
 
   @override
+  String get homeOlderNotesSubtitle =>
+      RemoteCopy.active?.text('homeOlderNotesSubtitle', localeName) ?? super.homeOlderNotesSubtitle;
+
+  @override
   String get homeRecordingCouldNotSend =>
       RemoteCopy.active?.text('homeRecordingCouldNotSend', localeName) ?? super.homeRecordingCouldNotSend;
 
@@ -14102,10 +14146,6 @@ mixin RemoteCopyOverrides on AppLocalizations {
       RemoteCopy.active?.text('leadAgentCopySetupPrompt', localeName) ?? super.leadAgentCopySetupPrompt;
 
   @override
-  String leadAgentDescription(String name) =>
-      RemoteCopy.active?.format('leadAgentDescription', localeName, [name]) ?? super.leadAgentDescription(name);
-
-  @override
   String leadAgentNeedsSetup(String name) =>
       RemoteCopy.active?.format('leadAgentNeedsSetup', localeName, [name]) ?? super.leadAgentNeedsSetup(name);
 
@@ -14136,9 +14176,6 @@ mixin RemoteCopyOverrides on AppLocalizations {
   @override
   String get leadAgentStatusWebhook =>
       RemoteCopy.active?.text('leadAgentStatusWebhook', localeName) ?? super.leadAgentStatusWebhook;
-
-  @override
-  String get leadAgentTitle => RemoteCopy.active?.text('leadAgentTitle', localeName) ?? super.leadAgentTitle;
 
   @override
   String get learnMore => RemoteCopy.active?.text('learnMore', localeName) ?? super.learnMore;
@@ -15605,6 +15642,16 @@ mixin RemoteCopyOverrides on AppLocalizations {
   String olderIphoneModelDetected(String model) =>
       RemoteCopy.active?.format('olderIphoneModelDetected', localeName, [model]) ??
       super.olderIphoneModelDetected(model);
+
+  @override
+  String get olderNotesPlan => RemoteCopy.active?.text('olderNotesPlan', localeName) ?? super.olderNotesPlan;
+
+  @override
+  String olderNotesSafe(String page) =>
+      RemoteCopy.active?.format('olderNotesSafe', localeName, [page]) ?? super.olderNotesSafe(page);
+
+  @override
+  String get olderNotesTitle => RemoteCopy.active?.text('olderNotesTitle', localeName) ?? super.olderNotesTitle;
 
   @override
   String get omiApiKeys => RemoteCopy.active?.text('omiApiKeys', localeName) ?? super.omiApiKeys;
@@ -17378,6 +17425,10 @@ mixin RemoteCopyOverrides on AppLocalizations {
       RemoteCopy.active?.text('paywallOutlineHeadline', localeName) ?? super.paywallOutlineHeadline;
 
   @override
+  String get paywallPhoneCallsHeadline =>
+      RemoteCopy.active?.text('paywallPhoneCallsHeadline', localeName) ?? super.paywallPhoneCallsHeadline;
+
+  @override
   String get paywallPlanHeadline =>
       RemoteCopy.active?.text('paywallPlanHeadline', localeName) ?? super.paywallPlanHeadline;
 
@@ -17556,6 +17607,86 @@ mixin RemoteCopyOverrides on AppLocalizations {
   @override
   String get pdfTranscriptExport =>
       RemoteCopy.active?.text('pdfTranscriptExport', localeName) ?? super.pdfTranscriptExport;
+
+  @override
+  String get pendantButtonLiveListening =>
+      RemoteCopy.active?.text('pendantButtonLiveListening', localeName) ?? super.pendantButtonLiveListening;
+
+  @override
+  String get pendantButtonLiveWebhook =>
+      RemoteCopy.active?.text('pendantButtonLiveWebhook', localeName) ?? super.pendantButtonLiveWebhook;
+
+  @override
+  String get pendantButtonNeedsSetup =>
+      RemoteCopy.active?.text('pendantButtonNeedsSetup', localeName) ?? super.pendantButtonNeedsSetup;
+
+  @override
+  String get pendantButtonOmi => RemoteCopy.active?.text('pendantButtonOmi', localeName) ?? super.pendantButtonOmi;
+
+  @override
+  String get pendantButtonOmiDetail =>
+      RemoteCopy.active?.text('pendantButtonOmiDetail', localeName) ?? super.pendantButtonOmiDetail;
+
+  @override
+  String get pendantButtonQueuing =>
+      RemoteCopy.active?.text('pendantButtonQueuing', localeName) ?? super.pendantButtonQueuing;
+
+  @override
+  String get pendantButtonSendTest =>
+      RemoteCopy.active?.text('pendantButtonSendTest', localeName) ?? super.pendantButtonSendTest;
+
+  @override
+  String get pendantButtonSetUpAgent =>
+      RemoteCopy.active?.text('pendantButtonSetUpAgent', localeName) ?? super.pendantButtonSetUpAgent;
+
+  @override
+  String get pendantButtonSetUpHint =>
+      RemoteCopy.active?.text('pendantButtonSetUpHint', localeName) ?? super.pendantButtonSetUpHint;
+
+  @override
+  String get pendantButtonTestDelivered =>
+      RemoteCopy.active?.text('pendantButtonTestDelivered', localeName) ?? super.pendantButtonTestDelivered;
+
+  @override
+  String pendantButtonTestDeliveredIn(int latencyMs) =>
+      RemoteCopy.active?.format('pendantButtonTestDeliveredIn', localeName, [latencyMs]) ??
+      super.pendantButtonTestDeliveredIn(latencyMs);
+
+  @override
+  String get pendantButtonTestFailed =>
+      RemoteCopy.active?.text('pendantButtonTestFailed', localeName) ?? super.pendantButtonTestFailed;
+
+  @override
+  String get pendantButtonTestNotConfigured =>
+      RemoteCopy.active?.text('pendantButtonTestNotConfigured', localeName) ?? super.pendantButtonTestNotConfigured;
+
+  @override
+  String get pendantButtonTestNotListening =>
+      RemoteCopy.active?.text('pendantButtonTestNotListening', localeName) ?? super.pendantButtonTestNotListening;
+
+  @override
+  String get pendantButtonTestRateLimited =>
+      RemoteCopy.active?.text('pendantButtonTestRateLimited', localeName) ?? super.pendantButtonTestRateLimited;
+
+  @override
+  String pendantButtonTestStatus(String code) =>
+      RemoteCopy.active?.format('pendantButtonTestStatus', localeName, [code]) ?? super.pendantButtonTestStatus(code);
+
+  @override
+  String get pendantButtonTestTimeout =>
+      RemoteCopy.active?.text('pendantButtonTestTimeout', localeName) ?? super.pendantButtonTestTimeout;
+
+  @override
+  String get pendantButtonTestUrlRejected =>
+      RemoteCopy.active?.text('pendantButtonTestUrlRejected', localeName) ?? super.pendantButtonTestUrlRejected;
+
+  @override
+  String get pendantButtonTestWakeUnavailable =>
+      RemoteCopy.active?.text('pendantButtonTestWakeUnavailable', localeName) ?? super.pendantButtonTestWakeUnavailable;
+
+  @override
+  String get pendantButtonTitle =>
+      RemoteCopy.active?.text('pendantButtonTitle', localeName) ?? super.pendantButtonTitle;
 
   @override
   String get pendantFullSyncBlocked =>
@@ -22585,6 +22716,10 @@ mixin RemoteCopyOverrides on AppLocalizations {
   @override
   String get transcriptCopiedToClipboard =>
       RemoteCopy.active?.text('transcriptCopiedToClipboard', localeName) ?? super.transcriptCopiedToClipboard;
+
+  @override
+  String get transcriptEditLimitReached =>
+      RemoteCopy.active?.text('transcriptEditLimitReached', localeName) ?? super.transcriptEditLimitReached;
 
   @override
   String get transcriptHoldLineHint =>

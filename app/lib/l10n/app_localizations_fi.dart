@@ -3235,6 +3235,9 @@ class AppLocalizationsFi extends AppLocalizations {
   String get public => 'Julkinen';
 
   @override
+  String get transcriptEditLimitReached => 'Tämän litteroinnin muokkausraja on täynnä. Muutostasi ei tallennettu.';
+
+  @override
   String get failedToSaveCheckConnection => 'Tallennus epäonnistui. Tarkista yhteytesi.';
 
   @override
@@ -13277,10 +13280,13 @@ class AppLocalizationsFi extends AppLocalizations {
   String get paywallTrialBrand => 'Omi Pro';
 
   @override
+  String get paywallPhoneCallsHeadline => 'Tallenna puhelusi Omilla';
+
+  @override
   String get paywallTrialHeadline => 'Näin ilmainen kokeilujaksosi toimii.';
 
   @override
-  String get paywallTrialSlideSummariesTitle => 'Rajoittamattomat yhteenvedot, tallessa ikuisesti';
+  String get paywallTrialSlideSummariesTitle => 'Rajoittamattomat yhteenvedot, aina avoinna Prossa';
 
   @override
   String get paywallTrialSlideSummariesBody =>
@@ -13308,7 +13314,7 @@ class AppLocalizationsFi extends AppLocalizations {
   String get paywallTrialSlideSpeakersTitle => 'Puhujien nimet tunnistetaan automaattisesti';
 
   @override
-  String get paywallTrialSlideAskTitle => 'Rajoittamattomasti kysymyksiä, jokaisesta keskustelusta';
+  String get paywallTrialSlideAskTitle => '1 000 kysymystä kuukaudessa, kaikista keskusteluista';
 
   @override
   String get paywallTrialBubbleFollowUp => 'Laadi seurantaviesti tästä kokouksesta.';
@@ -13353,7 +13359,7 @@ class AppLocalizationsFi extends AppLocalizations {
   String get paywallTrialProofLabel => 'Mitä ihmiset sanovat';
 
   @override
-  String get paywallTrialFeatureAsk => 'Rajoittamaton Ask Omi';
+  String get paywallTrialFeatureAsk => '1 000 kysymystä Omille kuukaudessa';
 
   @override
   String get paywallTrialBilledMonthly => 'Laskutetaan kuukausittain';
@@ -16108,6 +16114,40 @@ class AppLocalizationsFi extends AppLocalizations {
   String get homeLockedSubtitleNoPlans => 'Turvassa · käsittely tauolla';
 
   @override
+  String homeOlderNotesTitle(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count vanhempaa muistiinpanoa',
+      one: '1 vanhempi muistiinpano',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get homeOlderNotesSubtitle => 'Yli 30 päivää vanha · ei poistettu';
+
+  @override
+  String get olderNotesTitle => 'Yli 30 päivää vanhat';
+
+  @override
+  String get olderNotesPlan =>
+      'Ilmainen paketti näyttää viimeisten 30 päivän muistiinpanot. Pro näyttää vanhemmat taas.';
+
+  @override
+  String get freeHistoryNoticeTitle => 'Vanhempiin muistiinpanoihin tarvitaan Pro';
+
+  @override
+  String freeHistoryNoticeBody(String date, int days, String page) {
+    return '$date alkaen ilmainen paketti näyttää viimeisten $days päivän muistiinpanot. Vanhemmat muistiinpanot piilotetaan, niitä ei poisteta. Pro näyttää ne kaikki taas. Voit viedä kaiken milloin tahansa asetuksissa kohdassa $page.';
+  }
+
+  @override
+  String olderNotesSafe(String page) {
+    return 'Mitään ei ole poistettu. Voit viedä kaiken asetuksissa kohdassa $page.';
+  }
+
+  @override
   String get homeTakingLonger => 'Kestää tavallista kauemmin';
 
   @override
@@ -17903,16 +17943,8 @@ class AppLocalizationsFi extends AppLocalizations {
       'Päivitä saadaksesi reaaliaikaisia pilvilitterointeja ja puhujien tunnisteita ilman latauksen odottamista.';
 
   @override
-  String get leadAgentTitle => 'Pääagentti';
-
-  @override
-  String leadAgentDescription(String name) {
-    return 'Napauta riipustasi ja puhu. $name kuulee, mitä sanot, ja vastaa omassa keskustelussaan.';
-  }
-
-  @override
   String leadAgentNeedsSetup(String name) {
-    return '$name ei ole vielä ottanut ääntä käyttöön. Kopioi tämä kehote ja liitä se agentille $name. Kaikki ennen sitä sanomasi jää odottamaan.';
+    return '$name ei ole vielä määrittänyt ääntä. Kopioi tämä kehote ja liitä se agentille $name, jotta se voi vastata riipuksen painallukseen.';
   }
 
   @override
@@ -17946,65 +17978,66 @@ class AppLocalizationsFi extends AppLocalizations {
   }
 
   @override
-  String get personaSourcesTitle => 'Let Your Persona Use Private Data?';
+  String get personaSourcesTitle => 'Anna personasi käyttää yksityisiä tietoja?';
 
   @override
-  String get personaSourcesPublishTitle => 'Make Your Persona Public?';
+  String get personaSourcesPublishTitle => 'Muuta personasi julkiseksi?';
 
   @override
   String personaSourcesPublicBody(String name) {
-    return '“$name” is public. People who chat with it can learn from anything it uses.';
+    return '”$name” on julkinen. Sen kanssa keskustelevat voivat oppia kaikesta, mitä se käyttää.';
   }
 
   @override
-  String get personaSourcesNow => 'Right now that can include your private memories and recent conversations.';
+  String get personaSourcesNow =>
+      'Tällä hetkellä siihen voi kuulua yksityisiä muistojasi ja viimeaikaisia keskustelujasi.';
 
   @override
   String personaSourcesPublishBody(String name) {
-    return 'Once “$name” is public, people who chat with it can learn from anything it uses. Choose what that is.';
+    return 'Kun ”$name” on julkinen, sen kanssa keskustelevat voivat oppia kaikesta, mitä se käyttää. Valitse, mitä siihen kuuluu.';
   }
 
   @override
-  String get personaSourcesPublicOnly => 'Use Public Data Only';
+  String get personaSourcesPublicOnly => 'Käytä vain julkisia tietoja';
 
   @override
   String get personaSourcesPublicOnlyDetail =>
-      'Only memories set to public and your connected X posts. Omi rewrites your persona and its description to match.';
+      'Vain julkisiksi merkityt muistot ja yhdistetyt X-julkaisusi. Omi kirjoittaa personasi ja sen kuvauksen sen mukaisesti uudelleen.';
 
   @override
-  String get personaSourcesAllow => 'Allow Private Data';
+  String get personaSourcesAllow => 'Salli yksityiset tiedot';
 
   @override
   String get personaSourcesAllowDetail =>
-      'Also your private memories and recent conversations. Other people may find out what\'s in them.';
+      'Myös yksityiset muistosi ja viimeaikaiset keskustelusi. Muut voivat saada tietää, mitä ne sisältävät.';
 
   @override
   String get personaSourcesLater =>
-      'Nothing changes until you choose. You can answer or change this in Settings, under Data & Privacy.';
+      'Mikään ei muutu, ennen kuin valitset. Voit vastata tai muuttaa tätä asetuksissa kohdassa Tiedot ja yksityisyys.';
 
   @override
-  String get personaSourcesChangeLater => 'You can change this later in Settings, under Data & Privacy.';
+  String get personaSourcesChangeLater => 'Voit muuttaa tätä myöhemmin asetuksissa kohdassa Tiedot ja yksityisyys.';
 
   @override
-  String get personaSourcesSavedPublicOnly => 'Saved. Omi is rewriting your persona.';
+  String get personaSourcesSavedPublicOnly => 'Tallennettu. Omi kirjoittaa personasi uudelleen.';
 
   @override
-  String get personaSourcesSavedAllowed => 'Saved. Your persona can use private data.';
+  String get personaSourcesSavedAllowed => 'Tallennettu. Personasi voi käyttää yksityisiä tietoja.';
 
   @override
-  String get personaSourcesSetting => 'Public Persona';
+  String get personaSourcesSetting => 'Julkinen persona';
 
   @override
-  String get personaSourcesSettingDetail => 'What people can learn from your persona';
+  String get personaSourcesSettingDetail => 'Mitä ihmiset voivat oppia personastasi';
 
   @override
-  String get personaSourcesStatePublicOnly => 'Uses public memories and X posts only';
+  String get personaSourcesStatePublicOnly => 'Käyttää vain julkisia muistoja ja X-julkaisuja';
 
   @override
-  String get personaSourcesStateAllowed => 'Can use private memories and conversations';
+  String get personaSourcesStateAllowed => 'Voi käyttää yksityisiä muistoja ja keskusteluja';
 
   @override
-  String get personaSourcesStateUnanswered => 'Not chosen yet. Can use recent conversations';
+  String get personaSourcesStateUnanswered => 'Ei vielä valittu. Voi käyttää viimeaikaisia keskusteluja';
 
   @override
   String get freshNoOmiGetOne => 'Eikö sinulla ole Omia? Hanki omasi';
@@ -18211,4 +18244,72 @@ class AppLocalizationsFi extends AppLocalizations {
 
   @override
   String get freshTrialReminder => 'Muistutamme sinua ennen kokeilujakson päättymistä.';
+
+  @override
+  String get doubleTapAskOmi => 'Kysy Omilta (yksittäisnapautus pois käytöstä)';
+
+  @override
+  String get pendantButtonTitle => 'Riipuksen painike';
+
+  @override
+  String get pendantButtonOmi => 'Omi (oletus)';
+
+  @override
+  String get pendantButtonOmiDetail => 'Vastaa riipuksen painallukseen';
+
+  @override
+  String get pendantButtonLiveWebhook => 'Live · Webhook';
+
+  @override
+  String get pendantButtonLiveListening => 'Live · Kuuntelee';
+
+  @override
+  String get pendantButtonQueuing => 'Valmis · Jonossa ilman yhteyttä';
+
+  @override
+  String get pendantButtonNeedsSetup => 'Ääniasetus puuttuu';
+
+  @override
+  String get pendantButtonSetUpAgent => 'Määritä agentti ääntä varten…';
+
+  @override
+  String get pendantButtonSetUpHint =>
+      'Napauta agenttia tässä luettelossa yhdistääksesi sen tai kopioidaksesi sen ääniasetuksen kehotteen.';
+
+  @override
+  String get pendantButtonSendTest => 'Lähetä testi';
+
+  @override
+  String get pendantButtonTestDelivered => 'Toimitettu';
+
+  @override
+  String pendantButtonTestDeliveredIn(int latencyMs) {
+    return 'Toimitettu $latencyMs ms aikana';
+  }
+
+  @override
+  String get pendantButtonTestNotConfigured => 'Äänipostilaatikkoa ei ole vielä määritetty';
+
+  @override
+  String get pendantButtonTestNotListening => 'Agentti ei kuuntele juuri nyt';
+
+  @override
+  String get pendantButtonTestWakeUnavailable => 'Herätyspalvelu ei ole käytettävissä — yritä uudelleen';
+
+  @override
+  String get pendantButtonTestTimeout => 'Aikakatkaisu webhookia odotettaessa';
+
+  @override
+  String get pendantButtonTestUrlRejected => 'Webhook-URL hylättiin';
+
+  @override
+  String pendantButtonTestStatus(String code) {
+    return 'Webhook palautti $code';
+  }
+
+  @override
+  String get pendantButtonTestRateLimited => 'Liian monta testausta. Odota minuutti ja yritä uudelleen.';
+
+  @override
+  String get pendantButtonTestFailed => 'Testin lähettäminen epäonnistui. Yritä uudelleen.';
 }

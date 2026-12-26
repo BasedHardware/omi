@@ -15,6 +15,7 @@ grants before storing metadata.
 | `OMI_PLUGIN_SIGNER_JSON` | Backend issuers only | `{"kid":"k2","seed":"<base64url Ed25519 seed>"}`. The seed decodes to 32 raw bytes. |
 | `OMI_PLUGIN_VERIFY_KEYS` | Backend issuers and every verifier | JSON object mapping `kid` to base64url-encoded 32-byte raw Ed25519 public keys for that environment. Manage the integrity of this configuration as part of the deployment. |
 | `OMI_PLUGIN_APP_ID` | Standalone verifiers and pCloud | Registered app ID. The shared Zapier service can use `OMI_ZAPIER_APP_ID` and refuses conflicting values when both are set. |
+| `OMI_NOTION_CRM_AUTH_MODE` | Shared plugins service | `transition` (default) accepts legacy unsigned Notion CRM webhook deliveries and counts each with `notion_crm_unsigned_request_count=1`; `enforce` requires a verified credential. |
 | `OMI_PLUGIN_COOKIE_SECRET` | The ten standalone OAuth plugins | Base64url-encoded 32 random bytes. Use a distinct stable secret per service and share it across that service's replicas. |
 | `OMI_PLUGIN_REPLAY_REDIS_URL` or `OMI_PLUGIN_REPLAY_DB_PATH` | The ten standalone OAuth plugins | Set one. Use shared Redis for replicas or an absolute SQLite path on a persistent volume for a single instance. |
 
@@ -140,12 +141,21 @@ accounts without a v2 connection record and counts each fallback with
 mode to `enforce`. Setup, status and backend delivery require v2 grants in
 both modes.
 
+The Notion CRM conversation webhook verifies its `delivery` credential for
+the app `notion-crm`, binds the path, query, method and body digest, consumes
+the nonce in the shared Redis and acts on the verified account. In
+`OMI_NOTION_CRM_AUTH_MODE=transition`, an unsigned legacy request still writes
+and is counted with `notion_crm_unsigned_request_count=1`; a supplied malformed,
+mismatched or replayed credential always fails. Register the app in
+`OMI_PLUGIN_TRANSPORT_JSON` and roll the issuing backend before switching the
+verifier to `enforce`.
+
 ## Deployment and rotation
 
 | Service | Release boundary |
 | --- | --- |
 | Backend issuers | Configure each runtime that serves app detail, enable or OAuth, chat tools, realtime delivery or finalized conversation fanout. Use the same registry, active signing key and public keyring in the environment. |
-| Shared Zapier service | The Cloud Run `plugins` workflow builds `plugins/Dockerfile` and serves the root `main:app`, which includes Zapier. Configure the public keyring, app ID and existing Redis on that shared service. Set `OMI_BASE_API_URL` to the intended HTTPS backend origin. |
+| Shared Zapier service | The Cloud Run `plugins` workflow builds `plugins/Dockerfile` and serves the root `main:app`, which includes Zapier and the Notion CRM webhook. Configure the public keyring, app ID and existing Redis on that shared service. Set `OMI_BASE_API_URL` to the intended HTTPS backend origin. |
 | Zapier JS integration | Authentication, actions and triggers point to the Cloud Run `plugins` service. The former Modal host is gone. Merging or deploying does not change what Zapier runs: a new integration version has to be published in Zapier's developer platform. |
 | Ten standalone OAuth apps | Deploy each from its own root under `plugins/`: Twitter Chat Tools, Slack, Google Calendar, Notion, Dropbox, Linear, Whoop, Hive, ClickUp and GitHub. Each carries byte-identical verifier and wire modules. Verify its health probe, persistent replay store and stable cookie secret. Slack, ClickUp and GitHub retain their post-OAuth session ownership. GitHub binds only its settings pages, OAuth and setup status; its `/tools/*` routes keep the `GITHUB_TOOLS_SECRET` guard. |
 | pCloud | Deploy from `plugins/omi-pcloud-app` with the public keyring, existing volume and existing session and encryption configuration. Preserve job state and verify the worker at startup. |

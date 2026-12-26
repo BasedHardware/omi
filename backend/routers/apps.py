@@ -90,9 +90,8 @@ from database.apps import (
     get_personas_by_username_db,
     claim_username,
     get_persona_by_id_db,
-    delete_persona_db,
+    delete_persona_if_active_db,
     get_persona_by_twitter_handle_db,
-    get_persona_by_username_db,
     migrate_app_owner_id_db,
     get_user_persona_by_uid,
     get_omi_persona_apps_by_uid_db,
@@ -100,7 +99,7 @@ from database.apps import (
     create_api_key_db,
     list_api_keys_db,
     delete_api_key_db,
-    set_app_popular_db,
+    set_app_popular_if_active_db,
     search_apps_db,
 )
 from database.persona_sources import save_persona_edit
@@ -135,6 +134,8 @@ from utils.apps import (
     get_specific_user_review,
     active_app_creator_records,
     app_for_viewer,
+    get_persona_for_viewer,
+    is_app_creator_deletion_blocked,
     get_available_apps,
     get_available_app_by_id,
     get_approved_available_apps,
@@ -161,7 +162,7 @@ from utils.apps import (
     paginate_apps,
     build_pagination_metadata,
     get_capabilities_list,
-    normalize_app_numeric_fields,
+    app_list_item,
     filter_apps_by_capability,
     sort_apps_by_installs,
     group_apps_by_capability,
@@ -323,6 +324,8 @@ def _unlist_private_popular(app: dict, updates: dict) -> None:
 
 async def _apply_discovered_tools(app_data: dict, update_dict: dict) -> None:
     """Write re-discovered tools; a changed list on a public app goes back to review."""
+    if await run_blocking(db_executor, is_app_creator_deletion_blocked, app_data, fresh=True):
+        raise HTTPException(status_code=404, detail='App not found')
     review = not app_data.get('private') and _chat_tools_changed(app_data, update_dict)
     if review:
         update_dict.update(_PUBLICATION_REVIEW)
@@ -723,6 +726,27 @@ def _project_payment_links(items: list[dict], http_request: Optional[Request], u
     return items
 
 
+def _keep_server_address(app: dict, integration: dict) -> None:
+    """A list read without its author's sign-in has an empty address. Saving that copy must not stop deliveries."""
+    stored = (app.get('external_integration') or {}).get('webhook_url')
+    if stored and integration.get('triggers_on') and integration.get('webhook_url') == '':
+        integration['webhook_url'] = stored
+
+
+def _public_list_viewer_uid(http_request: Optional[Request]) -> Optional[str]:
+    """Who asks for a list that needs no sign-in, so that authors get their own apps complete.
+
+    Anyone may read these lists, so a missing, expired or unverifiable token means nobody and is never an error.
+    """
+    authorization = http_request.headers.get('authorization') if http_request else None
+    if not authorization:
+        return None
+    try:
+        return auth.verify_token(authorization.removeprefix('Bearer '), request=http_request)
+    except Exception:  # A crafted token can also break the parser itself.
+        return None
+
+
 @router.get('/v1/apps', tags=['v1'], response_model=List[AppBaseModel])
 def get_apps(
     uid: str = Depends(auth.get_current_user_uid),
@@ -730,9 +754,7 @@ def get_apps(
     http_request: Request = None,  # pyright: ignore[reportArgumentType]  # FastAPI injects Request; direct callers omit it
 ):
     apps = get_available_apps(uid, include_reviews=include_reviews)
-    return _project_payment_links(
-        [normalize_app_numeric_fields(app.to_reduced_dict()) for app in apps], http_request, uid
-    )
+    return _project_payment_links([app_list_item(app, uid) for app in apps], http_request, uid)
 
 
 @router.get('/v1/apps/enabled', tags=['v1'], response_model=List[str])
@@ -748,6 +770,7 @@ def get_apps_v2(
     offset: int = Query(default=0, ge=0),
     limit: int = Query(default=20, ge=1, le=100),
     include_reviews: bool = Query(default=False),
+    http_request: Request = None,  # pyright: ignore[reportArgumentType]  # FastAPI injects Request; direct callers omit it
 ):
     """Public omi apps, paginated by capability groups.
 
@@ -758,6 +781,7 @@ def get_apps_v2(
     - Always excludes persona type apps.
     """
 
+    viewer_uid = _public_list_viewer_uid(http_request)
     capabilities = get_capabilities_list()
 
     # Fetch and filter approved public apps
@@ -773,7 +797,7 @@ def get_apps_v2(
         page = paginate_apps(sorted_apps, offset, limit)
 
         res = {
-            'data': [normalize_app_numeric_fields(app.to_reduced_dict()) for app in page],
+            'data': [app_list_item(app, viewer_uid) for app in page],
             'pagination': build_pagination_metadata(len(sorted_apps), offset, limit, capability),
             'capability': {
                 'id': capability,
@@ -791,7 +815,7 @@ def get_apps_v2(
         categories = _get_categories()
 
         res = {
-            'data': [normalize_app_numeric_fields(app.to_reduced_dict()) for app in page],
+            'data': [app_list_item(app, viewer_uid) for app in page],
             'pagination': build_pagination_metadata(len(sorted_apps), offset, limit, category),
             'category': {
                 'id': category,
@@ -804,7 +828,7 @@ def get_apps_v2(
 
     # Grouped response by capability
     grouped_apps = group_apps_by_capability(approved_apps, capabilities)
-    groups = build_capability_groups_response(grouped_apps, capabilities, offset, limit)
+    groups = build_capability_groups_response(grouped_apps, capabilities, offset, limit, viewer_uid)
 
     res = {
         'groups': groups,
@@ -822,6 +846,7 @@ def get_apps_v2(
 def get_capability_apps_grouped_by_category(
     capability_id: str,
     include_reviews: bool = Query(default=True),
+    http_request: Request = None,  # pyright: ignore[reportArgumentType]  # FastAPI injects Request; direct callers omit it
 ):
     """Get all apps for a specific capability, grouped by master category.
 
@@ -830,6 +855,7 @@ def get_capability_apps_grouped_by_category(
     - For others: Productivity & Tools, Personal & Lifestyle, Social & Entertainment
     """
 
+    viewer_uid = _public_list_viewer_uid(http_request)
     capabilities = get_capabilities_list()
 
     # Fetch and filter approved public apps
@@ -843,7 +869,7 @@ def get_capability_apps_grouped_by_category(
 
     # Group filtered apps by master category
     grouped_apps = group_capability_apps_by_category(filtered_apps, capability_id)
-    groups = build_capability_category_groups_response(grouped_apps, capability_id)
+    groups = build_capability_category_groups_response(grouped_apps, capability_id, viewer_uid)
 
     res = {
         'groups': groups,
@@ -1014,7 +1040,7 @@ def search_apps(
     page = paginate_apps(filtered_apps, offset, limit)
 
     return {
-        'data': [normalize_app_numeric_fields(app.to_reduced_dict()) for app in page],
+        'data': [app_list_item(app, uid) for app in page],
         'pagination': build_pagination_metadata(total, offset, limit),
         'filters': {
             'query': q,
@@ -1033,12 +1059,11 @@ def get_approved_apps(
     include_reviews: bool = False,
     http_request: Request = None,  # pyright: ignore[reportArgumentType]  # FastAPI injects Request; direct callers omit it
 ):
+    viewer_uid = _public_list_viewer_uid(http_request)
     apps = get_approved_available_apps(include_reviews=include_reviews)
     # Always exclude persona type apps
     filtered_apps = [app for app in apps if not app.is_a_persona()]
-    return _project_payment_links(
-        [normalize_app_numeric_fields(app.to_reduced_dict()) for app in filtered_apps], http_request, None
-    )
+    return _project_payment_links([app_list_item(app, viewer_uid) for app in filtered_apps], http_request, None)
 
 
 @router.get('/v1/apps/popular', tags=['v1'], response_model=List[AppBaseModel])
@@ -1049,9 +1074,7 @@ def get_popular_apps_endpoint(
     apps = get_popular_apps()
     # Always exclude persona type apps
     filtered_apps = [app for app in apps if not app.is_a_persona()]
-    return _project_payment_links(
-        [normalize_app_numeric_fields(app.to_reduced_dict()) for app in filtered_apps], http_request, uid
-    )
+    return _project_payment_links([app_list_item(app, uid) for app in filtered_apps], http_request, uid)
 
 
 @router.post('/v1/apps', tags=['v1'], response_model=AppCreateResponse)
@@ -1441,6 +1464,7 @@ def update_app(
         strip_launch_credentials(app_id, data['external_integration'])
         backfill_app_home_url_from_auth_steps(data['external_integration'])
         _set_instructions_url_flag(data['external_integration'])
+        _keep_server_address(app, data['external_integration'])
 
     for field in ('name', 'category', 'author', 'description', 'image', 'capabilities'):
         if field in data and data[field] is None:
@@ -1800,7 +1824,7 @@ def app_reviews(
 ):
     viewer_uid = _resolve_optional_viewer_uid(http_request)
     app = get_app_by_id_db(app_id)
-    if not app:
+    if not app or is_app_creator_deletion_blocked(app):
         return []
     is_owner = viewer_uid is not None and app.get('uid') == viewer_uid
     if not is_owner and (app.get('private') or not app.get('approved')):
@@ -2176,7 +2200,10 @@ async def get_twitter_profile_data(handle: str, uid: str = Depends(auth.get_curr
 
     # Get matching persona if exists
     if not persona:
-        persona = await run_blocking(db_executor, get_persona_by_twitter_handle_db, handle)
+        candidate = await run_blocking(db_executor, get_persona_by_twitter_handle_db, handle)
+        if candidate and not (candidate.get('private') and candidate.get('uid') != uid):
+            if not await run_blocking(db_executor, is_app_creator_deletion_blocked, candidate):
+                persona = candidate
 
     if persona:
         res['persona_id'] = persona['id']
@@ -2203,7 +2230,7 @@ async def verify_twitter_ownership_tweet(
         if '/' in persona_id:
             raise HTTPException(status_code=404, detail='Persona not found')
         existing = await run_blocking(db_executor, get_persona_by_id_db, persona_id)
-        if not existing:
+        if not existing or await run_blocking(db_executor, is_app_creator_deletion_blocked, existing):
             raise HTTPException(status_code=404, detail='Persona not found')
         if existing.get('uid') != uid:
             raise HTTPException(status_code=403, detail='You are not authorized to perform this action')
@@ -2239,7 +2266,7 @@ def get_twitter_initial_message(
     uid: str = Depends(auth.with_rate_limit(auth.get_current_user_uid, "apps:twitter_initial_message")),
 ):
     require_generated_compute(uid, 'persona_clone')
-    persona = get_persona_by_username_db(username)
+    persona = get_persona_for_viewer(username, uid)
     if persona:
         with track_usage(uid, Features.PERSONA):
             message = generate_persona_intro_message(persona['persona_prompt'], persona['name'])
@@ -2539,7 +2566,7 @@ async def mcp_oauth_callback(code: str, state: str):
     app_id, uid = subject
 
     app_data = await run_blocking(db_executor, get_app_by_id_db, app_id)
-    if not app_data:
+    if not app_data or await run_blocking(db_executor, is_app_creator_deletion_blocked, app_data):
         return HTMLResponse('<html><body><h1>App not found</h1></body></html>', status_code=404)
     if app_data.get('uid') != uid:
         return HTMLResponse('<html><body><h1>OAuth state does not match app owner</h1></body></html>', status_code=403)
@@ -2643,7 +2670,7 @@ async def authorize_mcp_server(app_id: str, uid: str = Depends(auth.get_current_
     stored code verifier changes; an earlier URL then fails its token exchange.
     """
     app_data = await run_blocking(db_executor, get_app_by_id_db, app_id)
-    if not app_data:
+    if not app_data or await run_blocking(db_executor, is_app_creator_deletion_blocked, app_data):
         raise HTTPException(status_code=404, detail='App not found')
     if app_data.get('uid') != uid:
         raise HTTPException(status_code=403, detail='Not authorized')
@@ -2664,7 +2691,9 @@ async def authorize_mcp_server(app_id: str, uid: str = Depends(auth.get_current_
     code_verifier, code_challenge = generate_pkce_pair()
     # Only the verifier changes: the app record read above may be stale by now (a callback
     # can save tokens while discovery runs), so never write the token map back from it.
-    await run_blocking(db_executor, set_mcp_code_verifier, app_id, code_verifier)
+    saved_verifier = await run_blocking(db_executor, set_mcp_code_verifier, app_id, code_verifier)
+    if saved_verifier is False:
+        raise HTTPException(status_code=404, detail='App not found')
     await run_blocking(db_executor, delete_app_cache_by_id, app_id)
     auth_url = build_authorization_url(
         oauth_meta['authorization_endpoint'],
@@ -2681,7 +2710,7 @@ async def authorize_mcp_server(app_id: str, uid: str = Depends(auth.get_current_
 async def refresh_mcp_tools(app_id: str, uid: str = Depends(auth.get_current_user_uid)):
     """Re-discover tools from an MCP server and update the app."""
     app_data = await run_blocking(db_executor, get_app_by_id_db, app_id)
-    if not app_data:
+    if not app_data or await run_blocking(db_executor, is_app_creator_deletion_blocked, app_data):
         raise HTTPException(status_code=404, detail='App not found')
     if app_data.get('uid') != uid:
         raise HTTPException(status_code=403, detail='Not authorized')
@@ -3036,7 +3065,7 @@ def get_unapproved_public_apps(
 ):
     if not has_valid_admin_key(secret_key):
         raise HTTPException(status_code=403, detail='You are not authorized to perform this action')
-    rows = get_unapproved_public_apps_db(review_versions=review_versions)
+    rows = active_app_creator_records(get_unapproved_public_apps_db(review_versions=review_versions))
     if not review_versions:
         return [redact_app_credentials(app) for app in rows]
     response.headers['X-Omi-App-Review-Versioning'] = '1'
@@ -3052,7 +3081,8 @@ def get_unapproved_public_apps(
 def set_app_popular(app_id: str, value: bool = Query(...), secret_key: str = Header(...)):
     if not has_valid_admin_key(secret_key):
         raise HTTPException(status_code=403, detail='You are not authorized to perform this action')
-    set_app_popular_db(app_id, value)
+    if not set_app_popular_if_active_db(app_id, value):
+        raise HTTPException(status_code=404, detail='App not found')
     delete_app_cache_by_id(app_id)
     invalidate_popular_apps_cache()
     return {'status': 'ok'}
@@ -3171,10 +3201,8 @@ async def upload_app_thumbnail_endpoint(file: UploadFile = File(...), uid: str =
 def delete_persona(persona_id: str, secret_key: str = Header(...)):
     if not has_valid_admin_key(secret_key):
         raise HTTPException(status_code=403, detail='You are not authorized to perform this action')
-    personas = get_persona_by_id_db(persona_id)
-    if not personas:
+    if not delete_persona_if_active_db(persona_id):
         raise HTTPException(status_code=404, detail='Persona not found')
-    delete_persona_db(persona_id)
     return {'status': 'ok'}
 
 
@@ -3182,7 +3210,7 @@ def delete_persona(persona_id: str, secret_key: str = Header(...)):
 def get_personas(persona_id: str, secret_key: str = Header(...)):
     if not has_valid_admin_key(secret_key):
         raise HTTPException(status_code=403, detail='You are not authorized to perform this action')
-    personas = get_personas_by_username_db(persona_id)
+    personas = active_app_creator_records(get_personas_by_username_db(persona_id) or [])
     if not personas:
         raise HTTPException(status_code=404, detail='Persona not found')
     return [redact_app_credentials(persona) for persona in personas]

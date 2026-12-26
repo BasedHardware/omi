@@ -36,6 +36,8 @@ type sessionHTTP struct {
 	store          *sessionstore.Store
 	queue          *queue.Store
 	secret         []byte
+	saverKey       []byte
+	pullAudio      bool
 	clock          session.Clock
 	vendor         map[session.Route]sessionVendor
 	observeIntake  func(outcome string)
@@ -88,9 +90,7 @@ func (s sessionHTTP) owner(r *http.Request) sessionOwnerProof {
 	if err != nil {
 		return sessionOwnerProof{}
 	}
-	expected := hmac.New(sha256.New, s.secret)
-	expected.Write([]byte(r.Method + "\n" + r.URL.Path + "\n" + encoded))
-	if !hmac.Equal(proof, expected.Sum(nil)) {
+	if !signedSessionRequest(r, encoded, proof, s.secret) && !s.audioOwner(r, encoded, proof) {
 		return sessionOwnerProof{}
 	}
 	uid, err := base64.RawURLEncoding.DecodeString(subject)
@@ -108,7 +108,8 @@ func (s sessionHTTP) owner(r *http.Request) sessionOwnerProof {
 }
 
 // mount registers every route that takes the session owner proof.
-func (s sessionHTTP) mount(mux *http.ServeMux) {
+func (s sessionHTTP) mount(mux interface{ Handle(string, http.Handler) }) {
+	mux.Handle("POST "+sessionAudioClaimPath, http.HandlerFunc(s.claimAudio))
 	mux.Handle("POST "+sessionAdmissionPath, s.authFunded(s.admit))
 	mux.Handle("POST /internal/batch/session-receipt", s.auth(s.receipt))
 	mux.Handle("POST /internal/batch/session-seal", s.auth(s.seal))
@@ -121,6 +122,7 @@ func (s sessionHTTP) mount(mux *http.ServeMux) {
 	mux.Handle("POST "+sessionPiecesPath, s.auth(s.pieces))
 	mux.Handle("POST "+sessionEvidencePath, s.auth(s.evidence))
 	mux.Handle("GET "+sessionUsagePath, s.auth(s.usage))
+	mux.Handle("POST "+sessionRepeatsPath, s.auth(s.repeats))
 	// An ordinary session-ready response does not prove Record admission is enabled.
 	mux.Handle("GET /internal/batch/session-native-ready", s.auth(func(w http.ResponseWriter, _ *http.Request, _ string) {
 		writeBatchCompute(w, http.StatusOK, map[string]any{
@@ -188,8 +190,8 @@ func (s sessionHTTP) admit(w http.ResponseWriter, r *http.Request, proof session
 		s.rejectSession(w, r, http.StatusUnprocessableEntity, "wire", "")
 		return
 	}
-	if wire.Version != 1 || len(wire.Chunks) == 0 || len(wire.Chunks) > 128 || len(wire.Keys) > 128 || wire.Files < 1 ||
-		(wire.Lane != "fresh" && wire.Lane != "backfill") || !s.validBackfill(wire) {
+	if wire.Version != 1 || !wire.validRepeat() || len(wire.Chunks) > 128 || len(wire.Keys) > 128 || wire.Files < 1 ||
+		(wire.Lane != "fresh" && wire.Lane != "backfill") || len(wire.Chunks) > 0 && !s.validBackfill(wire) {
 		s.rejectSession(w, r, http.StatusUnprocessableEntity, "envelope", "")
 		return
 	}

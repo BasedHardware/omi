@@ -188,6 +188,11 @@ func TestAPageThatFailsAfterEarlierPagesFailsTheRefreshAndCarriesWhatWasRead(t *
 		{"too many requests", 429, `{}`, rules.CauseRateLimited},
 		{"a 200 cut short", 200, `[{"tag_name":"Omi_CV1_v9.9"`, rules.CauseTransport},
 		{"a 200 that is not JSON", 200, `<html>`, rules.CauseNotJSON},
+		{"junk after a valid release", 200, `[{"tag_name":"Omi_CV1_v3.0.24"},"junk"]`, rules.CauseNotJSON},
+		{"null tag", 200, `[{"tag_name":null}]`, rules.CauseNotJSON},
+		{"missing tag", 200, `[{}]`, rules.CauseNotJSON},
+		{"numeric tag", 200, `[{"tag_name":42}]`, rules.CauseNotJSON},
+		{"null release", 200, `[null]`, rules.CauseNotJSON},
 	}
 	const first = 20 // page 1's firmware tags
 	for _, c := range cases {
@@ -205,7 +210,7 @@ func TestAPageThatFailsAfterEarlierPagesFailsTheRefreshAndCarriesWhatWasRead(t *
 	}
 }
 
-func TestA200ThatIsJSONButNotAListEndsTheListAsInPython(t *testing.T) {
+func TestNonListPageFailsRefresh(t *testing.T) {
 	t.Parallel()
 	g := newGitHub(t, func(page int) (int, string) {
 		if page == 1 {
@@ -214,8 +219,8 @@ func TestA200ThatIsJSONButNotAListEndsTheListAsInPython(t *testing.T) {
 		return 200, `{"message":"moved"}`
 	})
 	listing := g.client(t, "", newClock()).List(t.Context(), live{}, rules.FirmwareTag)
-	if listing.Outcome != rules.FetchComplete || len(listing.Raw) == 0 || g.requests.Load() != 2 {
-		t.Errorf("outcome=%d kept=%d requests=%d, want complete from page 1 after 2 requests", listing.Outcome, len(listing.Raw), g.requests.Load())
+	if listing.Outcome != rules.FetchFailed || listing.Cause != rules.CauseNotJSON || len(listing.Raw) == 0 || g.requests.Load() != 2 {
+		t.Errorf("outcome=%d kept=%d requests=%d, want failure with partial results from page 1", listing.Outcome, len(listing.Raw), g.requests.Load())
 	}
 }
 
@@ -290,6 +295,20 @@ func TestARequestThatEndsWhileAPageIsInFlightIsCancelledNotAGitHubFailure(t *tes
 	listing := client.List(ctx, live{}, rules.FirmwareTag)
 	if listing.Outcome != rules.FetchFailed || listing.Cause != rules.CauseCancelled || listing.Raw != nil {
 		t.Fatalf("outcome=%d cause=%q kept=%d, want cancelled with nothing", listing.Outcome, listing.Cause, len(listing.Raw))
+	}
+}
+
+func TestNullPageFailsButEmptyListEndsPagination(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		body   string
+		failed bool
+	}{{"null", true}, {"[]", false}} {
+		g := newGitHub(t, func(int) (int, string) { return 200, tc.body })
+		listing := g.client(t, "", newClock()).List(t.Context(), live{}, rules.FirmwareTag)
+		if (listing.Outcome == rules.FetchFailed) != tc.failed {
+			t.Errorf("body=%s outcome=%d", tc.body, listing.Outcome)
+		}
 	}
 }
 

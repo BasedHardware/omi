@@ -8,7 +8,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { join } from 'path'
 import type { RewindFrame } from '../../shared/types'
 
-const ROOT = join('C:', 'fake', 'userData', 'rewind')
+const ROOT = join('C:', 'fake', 'userData', 'rewind', 'account-a')
 
 const fsMock = vi.hoisted(() => ({
   readdir: vi.fn(),
@@ -21,16 +21,19 @@ const db = vi.hoisted(() => ({
   insertRewindFrame: vi.fn((_f: Omit<RewindFrame, 'id'>) => 1)
 }))
 const electron = vi.hoisted(() => ({ nativeImage: { createFromBuffer: vi.fn() } }))
-const paths = vi.hoisted(() => ({ rewindRoot: vi.fn(() => ROOT) }))
+const paths = vi.hoisted(() => ({ rewindAccountDir: vi.fn((_uid: string) => ROOT) }))
+const held = vi.hoisted(() => ({ isRewindWaiting: vi.fn(() => false) }))
 const ocr = vi.hoisted(() => ({ signalRewindOcrPending: vi.fn() }))
 
 vi.mock('fs/promises', () => fsMock)
 vi.mock('../ipc/db', () => db)
 vi.mock('electron', () => electron)
-vi.mock('./paths', () => paths)
+vi.mock('./paths', async (original) => ({ ...(await original<object>()), ...paths }))
+vi.mock('./heldFile', () => held)
 vi.mock('./ocrService', () => ocr)
 
 import { rebuildRewindIndexFromDisk } from './rebuildIndex'
+import { setRewindAccount } from './rewindAccount'
 
 /** A decodable 640x480 image. Buffers that aren't this are treated as undecodable. */
 const GOOD = Buffer.from('good-jpeg')
@@ -54,7 +57,7 @@ function seed(opts: {
   const unreadSet = new Set(unreadable)
 
   fsMock.readdir.mockImplementation(async (dir: string) => {
-    if (dir === ROOT) return Object.keys(days)
+    if (dir === ROOT) return Object.keys(days).map((name) => ({ name, isDirectory: () => true }))
     for (const [day, files] of Object.entries(days)) {
       if (dir === join(ROOT, day)) return files
     }
@@ -84,7 +87,10 @@ function insertedRows(): Omit<RewindFrame, 'id'>[] {
   return db.insertRewindFrame.mock.calls.map((c) => c[0])
 }
 
-beforeEach(() => vi.clearAllMocks())
+beforeEach(() => {
+  vi.clearAllMocks()
+  setRewindAccount('a')
+})
 
 describe('rebuildRewindIndexFromDisk', () => {
   it('inserts a row with indexed=0 for each orphan JPEG, carrying real dimensions', async () => {
@@ -176,6 +182,30 @@ describe('rebuildRewindIndexFromDisk', () => {
     expect(db.insertRewindFrame).not.toHaveBeenCalled()
   })
 
+  it('reads nothing while signed out', async () => {
+    setRewindAccount(null)
+    seed({ days: { '2026-07-14': ['1000.jpg'] } })
+    expect(await rebuildRewindIndexFromDisk()).toBe(0)
+    expect(fsMock.readdir).not.toHaveBeenCalled()
+  })
+
+  it("reads only the signed-in account's dir", async () => {
+    seed({ days: { '2026-07-14': ['1000.jpg'] } })
+    await rebuildRewindIndexFromDisk()
+    expect(paths.rewindAccountDir).toHaveBeenCalledWith('a')
+    for (const [dir] of fsMock.readdir.mock.calls) expect(dir.startsWith(ROOT)).toBe(true)
+  })
+
+  it('stops when the account changes while a file is read', async () => {
+    seed({ days: { '2026-07-14': ['1000.jpg', '2000.jpg'] } })
+    fsMock.readFile.mockImplementation(async () => {
+      setRewindAccount('b')
+      return GOOD
+    })
+    expect(await rebuildRewindIndexFromDisk()).toBe(0)
+    expect(db.insertRewindFrame).not.toHaveBeenCalled()
+  })
+
   it('NEVER deletes — unlink is not called on any path', async () => {
     seed({
       days: { '2026-07-14': ['1000.jpg', 'garbage.jpg'] },
@@ -209,5 +239,22 @@ describe('rebuildRewindIndexFromDisk', () => {
     // been released, not stuck (which would make later rebuilds silent no-ops).
     await rebuildRewindIndexFromDisk()
     expect(fsMock.readdir.mock.calls.length).toBeGreaterThan(afterFirst)
+  })
+
+  it('waits while rows are on their way back: they carry the text', async () => {
+    seed({ days: { '2026-07-14': ['1000.jpg'] } })
+    held.isRewindWaiting.mockReturnValueOnce(true)
+    expect(await rebuildRewindIndexFromDisk()).toBe(0)
+    expect(db.insertRewindFrame).not.toHaveBeenCalled()
+  })
+
+  it('does not compare files with rows of another account', async () => {
+    seed({ days: { '2026-07-14': ['1000.jpg'] } })
+    fsMock.stat.mockImplementationOnce(async () => {
+      setRewindAccount('b')
+      return { mtimeMs: 1_700_000_000_000 }
+    })
+    expect(await rebuildRewindIndexFromDisk()).toBe(0)
+    expect(db.rewindImagePathsBetween).not.toHaveBeenCalled()
   })
 })

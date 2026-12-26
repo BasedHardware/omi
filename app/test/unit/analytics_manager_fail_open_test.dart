@@ -3,7 +3,9 @@ import 'dart:async';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/backend/schema/bt_device/bt_device.dart';
+import 'package:omi/pages/settings/sign_out.dart';
 import 'package:omi/utils/analytics/analytics_adapter.dart';
+import 'package:omi/utils/analytics/analytics_choice.dart';
 import 'package:omi/utils/analytics/analytics_manager.dart';
 import 'package:omi/utils/analytics/firmware_update_telemetry.dart';
 import 'package:omi/utils/analytics/product_telemetry.dart';
@@ -175,6 +177,52 @@ void main() {
     expect(adapter.events, isEmpty);
     expect(AnalyticsManager.trackingEnabled, false);
   });
+
+  // Account deletion passes the same full reset as Use a Different Account.
+  for (final (name, leave) in [
+    ('sign out', clearPreferencesForSignOut),
+    ('use a different account', () => SharedPreferencesUtil().clear()),
+  ]) {
+    test('analytics stays off after $name and a restart, until someone turns it on', () async {
+      var adapter = _FakeAnalyticsAdapter();
+      Future<void> restart() async {
+        AnalyticsManager.resetForTesting();
+        await SharedPreferencesUtil.rawPreferences!.reload();
+        AnalyticsManager.configure(adapter = _FakeAnalyticsAdapter());
+      }
+
+      Future<List<String>> sent(String event) async {
+        AnalyticsManager().track(event);
+        await AnalyticsManager.flushPending(force: true);
+        return [for (final event in adapter.events) event.eventName];
+      }
+
+      await restart();
+      await AnalyticsManager.init();
+      SharedPreferencesUtil().uid = 'first';
+      AnalyticsManager().bindIdentity('first');
+      await AnalyticsManager().optOutTracking();
+
+      await leave();
+      AnalyticsManager().bindIdentity(null);
+      expect(SharedPreferencesUtil().uid, isEmpty);
+      expect(await sent('signed out'), isEmpty);
+
+      await restart();
+      AnalyticsManager().track('before the choice is loaded');
+      await AnalyticsManager.init();
+      AnalyticsManager().bindIdentity('second');
+      expect(await sent('next account'), isEmpty);
+      expect(AnalyticsManager.trackingEnabled, isFalse);
+
+      AnalyticsManager().optInTracking();
+      await pumpEventQueue();
+      expect(await sent('turned on'), ['turned on']);
+      await leave();
+      await restart();
+      expect(SharedPreferencesUtil().getBool(AnalyticsChoice.key), isTrue);
+    });
+  }
 
   test('cold boot waits for auth truth and resets persisted identified SDK state', () async {
     final adapter = _IdentityAdapter();
