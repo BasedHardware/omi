@@ -380,20 +380,24 @@ def test_title_modes_match_the_workflow_build_lanes():
     titled = set(re.findall(r"inputs\.mode == '([a-z-]+)'", build_branch.group(1)))
     group = (
         doc['concurrency']['group']
-        .split("'deploy-gke-apid-prod'")[0]
+        .split("'deploy-gke-apid-workerd-prod'")[0]
         .rsplit(' || github.event.inputs.environment', 1)[0]
     )
     grouped = set(re.findall(r"github\.event\.inputs\.mode == '([a-z-]+)'", group))
     trusted = set(re.search(r'\(\?:([^)]*)\)', lock.BUILD_ONLY_TITLE.pattern).group(1).split('|'))
     assert titled == grouped == trusted == {'build-only', 'listend-image-only', 'workerd-image-only', 'apid-image-only'}
     # Every other prod title names the group the run really takes: the deployer matches runs by it.
-    for release in ('apid', 'workerd'):
-        label = f"'deploy-gke-{release}-prod'"
-        title_modes, group_modes = (
-            set(re.findall(r"mode == '([a-z-]+)'", text.split(f' && {label}')[0].rsplit('&& (', 1)[1]))
-            for text in (doc['run-name'], doc['concurrency']['group'])
+    label = " && 'deploy-gke-apid-workerd-prod'"
+    title_modes, group_modes, queue_modes = (
+        set(re.findall(r"mode == '([a-z-]+)'", text.split(end)[0].rsplit('&& (', 1)[1]))
+        for text, end in (
+            (doc['run-name'], label),
+            (doc['concurrency']['group'], label),
+            (doc['concurrency']['queue'], " && 'max'"),
         )
-        assert title_modes == group_modes and all(mode.startswith(release) for mode in group_modes)
+    )
+    assert title_modes == group_modes == queue_modes
+    assert {mode.split('-')[0] for mode in group_modes} == {'apid', 'workerd'}
 
 
 # 2026-12-02 Actions outage: the status-filtered listing is a search index and disagreed with the run

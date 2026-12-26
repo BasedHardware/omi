@@ -16,7 +16,8 @@
 #   workerd-install     Check claims, apply pending additive SQL, preflight and roll.
 #                       A separate first-attempt migration-only dispatch requires the same exact
 #                       workerd_identity plus release_version=migrate-only:<rendered_sha256>.
-#                       It never installs. Both paths retain protected prod admission and deploy-gke-workerd-prod.
+#                       It never installs. Both paths retain protected prod admission and
+#                       deploy-gke-apid-workerd-prod.
 #                       ledger-before:<rendered_sha256> or ledger-after:<rendered_sha256> compares the
 #                       runtime ledgers with the admitted release's migration files, without migration
 #                       or install. Before lists the pending files and needs at least one; after needs
@@ -58,7 +59,7 @@ name: Deploy Backend to Cloud RUN
 # and rollback use only the validated boundary outputs.
 run-name: >-
   ${{ inputs.mode == 'workerd-install' && startsWith(inputs.release_version, 'ledger-') && format('Read workerd ledgers only ({0} source={1}) by {2}', inputs.release_version, inputs.release_sha, inputs.requested_by) ||
-      inputs.mode == 'workerd-install' && startsWith(inputs.release_version, 'migrate-only:') && format('Migrate workerd schema only (source={0} lock=deploy-gke-workerd-prod) by {1}', inputs.release_sha, inputs.requested_by) ||
+      inputs.mode == 'workerd-install' && startsWith(inputs.release_version, 'migrate-only:') && format('Migrate workerd schema only (source={0} lock=deploy-gke-apid-workerd-prod) by {1}', inputs.release_sha, inputs.requested_by) ||
     inputs.mode == 'recover-split' && format('Recover split from run {0}/1 by {1}', inputs.split_recovery_run_id, inputs.requested_by) ||
     inputs.mode == 'probe-app-icon' && format('Probe Backend app icon revision={0} sha={1} by {2}',
     inputs.app_icon_candidate_revision, inputs.release_sha, inputs.requested_by) ||
@@ -76,8 +77,7 @@ run-name: >-
       inputs.cloud_run_service || 'all',
       inputs.release_sha || '',
       inputs.environment == 'prod' && (inputs.mode == 'build-only' || inputs.mode == 'listend-image-only' || inputs.mode == 'workerd-image-only' || inputs.mode == 'apid-image-only') && 'build' ||
-        inputs.environment == 'prod' && (inputs.mode == 'apid-install' || inputs.mode == 'apid-rollback') && 'deploy-gke-apid-prod' ||
-        inputs.environment == 'prod' && (inputs.mode == 'workerd-install-batchshadow' || inputs.mode == 'workerd-rollback-batchshadow' || inputs.mode == 'workerd-install' || inputs.mode == 'workerd-rollback') && 'deploy-gke-workerd-prod' ||
+        inputs.environment == 'prod' && (inputs.mode == 'apid-install' || inputs.mode == 'apid-rollback' || inputs.mode == 'workerd-install' || inputs.mode == 'workerd-rollback' || inputs.mode == 'workerd-install-batchshadow' || inputs.mode == 'workerd-rollback-batchshadow') && 'deploy-gke-apid-workerd-prod' ||
         github.event.inputs.break_glass_lock == 'true' && 'break-glass' || 'deploy-backend-cloud-run-prod',
       inputs.service_images == '' && 'default' || 'override',
       github.event.inputs.skip_eligibility_proof == 'true' && 'bypass' || 'proof',
@@ -246,11 +246,14 @@ on:
         type: boolean
 
 # Production rejects deploy_targets=all. Share the Cloud Run lock with config and cutover.
-# The apid and workerd Helm releases write no Cloud Run surface, so each takes its own lock.
+# The apid and workerd Helm releases write no Cloud Run surface, so they take their own lock. They
+# share one: both open connections to the same Postgres, and a rollout runs old and new pods together.
+# That lock queues every waiting run, so a newer dispatch never cancels a waiting rollback.
 # Immutable builds deduplicate per source SHA and, for Go images, per artifact.
 concurrency:
-  group: ${{ github.event.inputs.environment == 'prod' && github.event.inputs.mode == 'build-only' && format('build-backend-prod-{0}', github.event.inputs.release_sha) || github.event.inputs.environment == 'prod' && (github.event.inputs.mode == 'listend-image-only' || github.event.inputs.mode == 'workerd-image-only' || github.event.inputs.mode == 'apid-image-only') && format('build-{0}-prod-{1}', github.event.inputs.mode, github.event.inputs.release_sha) || github.event.inputs.environment == 'prod' && (github.event.inputs.mode == 'apid-install' || github.event.inputs.mode == 'apid-rollback') && 'deploy-gke-apid-prod' || github.event.inputs.environment == 'prod' && (github.event.inputs.mode == 'workerd-install' || github.event.inputs.mode == 'workerd-rollback' || github.event.inputs.mode == 'workerd-install-batchshadow' || github.event.inputs.mode == 'workerd-rollback-batchshadow') && 'deploy-gke-workerd-prod' || github.event.inputs.environment == 'prod' && github.event.inputs.break_glass_lock != 'true' && 'deploy-backend-cloud-run-prod' || format('deploy-backend-stack-{0}', github.event.inputs.environment) }}
+  group: ${{ github.event.inputs.environment == 'prod' && github.event.inputs.mode == 'build-only' && format('build-backend-prod-{0}', github.event.inputs.release_sha) || github.event.inputs.environment == 'prod' && (github.event.inputs.mode == 'listend-image-only' || github.event.inputs.mode == 'workerd-image-only' || github.event.inputs.mode == 'apid-image-only') && format('build-{0}-prod-{1}', github.event.inputs.mode, github.event.inputs.release_sha) || github.event.inputs.environment == 'prod' && (github.event.inputs.mode == 'apid-install' || github.event.inputs.mode == 'apid-rollback' || github.event.inputs.mode == 'workerd-install' || github.event.inputs.mode == 'workerd-rollback' || github.event.inputs.mode == 'workerd-install-batchshadow' || github.event.inputs.mode == 'workerd-rollback-batchshadow') && 'deploy-gke-apid-workerd-prod' || github.event.inputs.environment == 'prod' && github.event.inputs.break_glass_lock != 'true' && 'deploy-backend-cloud-run-prod' || format('deploy-backend-stack-{0}', github.event.inputs.environment) }}
   cancel-in-progress: false
+  queue: ${{ github.event.inputs.environment == 'prod' && (github.event.inputs.mode == 'apid-install' || github.event.inputs.mode == 'apid-rollback' || github.event.inputs.mode == 'workerd-install' || github.event.inputs.mode == 'workerd-rollback' || github.event.inputs.mode == 'workerd-install-batchshadow' || github.event.inputs.mode == 'workerd-rollback-batchshadow') && 'max' || 'single' }}
 
 env:
   # Abort a git HTTP transfer that stays under 1 KB/s for 60 s, so actions/checkout

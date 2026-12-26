@@ -57,7 +57,7 @@ LOCK_CONTRACTS = {
         "deploy-cloud-run-omi-web-app-${{ github.event_name == 'workflow_dispatch' && github.event.inputs.environment || github.ref == 'refs/heads/development' && 'development' || github.ref == 'refs/heads/main' && 'prod' || format('nondeploy-{0}', github.run_id) }}"
     ),
     "gcp_backend.yml": LockContract(
-        "${{ github.event.inputs.environment == 'prod' && github.event.inputs.mode == 'build-only' && format('build-backend-prod-{0}', github.event.inputs.release_sha) || github.event.inputs.environment == 'prod' && (github.event.inputs.mode == 'listend-image-only' || github.event.inputs.mode == 'workerd-image-only' || github.event.inputs.mode == 'apid-image-only') && format('build-{0}-prod-{1}', github.event.inputs.mode, github.event.inputs.release_sha) || github.event.inputs.environment == 'prod' && (github.event.inputs.mode == 'apid-install' || github.event.inputs.mode == 'apid-rollback') && 'deploy-gke-apid-prod' || github.event.inputs.environment == 'prod' && (github.event.inputs.mode == 'workerd-install' || github.event.inputs.mode == 'workerd-rollback' || github.event.inputs.mode == 'workerd-install-batchshadow' || github.event.inputs.mode == 'workerd-rollback-batchshadow') && 'deploy-gke-workerd-prod' || github.event.inputs.environment == 'prod' && github.event.inputs.break_glass_lock != 'true' && 'deploy-backend-cloud-run-prod' || format('deploy-backend-stack-{0}', github.event.inputs.environment) }}"
+        "${{ github.event.inputs.environment == 'prod' && github.event.inputs.mode == 'build-only' && format('build-backend-prod-{0}', github.event.inputs.release_sha) || github.event.inputs.environment == 'prod' && (github.event.inputs.mode == 'listend-image-only' || github.event.inputs.mode == 'workerd-image-only' || github.event.inputs.mode == 'apid-image-only') && format('build-{0}-prod-{1}', github.event.inputs.mode, github.event.inputs.release_sha) || github.event.inputs.environment == 'prod' && (github.event.inputs.mode == 'apid-install' || github.event.inputs.mode == 'apid-rollback' || github.event.inputs.mode == 'workerd-install' || github.event.inputs.mode == 'workerd-rollback' || github.event.inputs.mode == 'workerd-install-batchshadow' || github.event.inputs.mode == 'workerd-rollback-batchshadow') && 'deploy-gke-apid-workerd-prod' || github.event.inputs.environment == 'prod' && github.event.inputs.break_glass_lock != 'true' && 'deploy-backend-cloud-run-prod' || format('deploy-backend-stack-{0}', github.event.inputs.environment) }}"
     ),
     # Create-only schema reconciliation owns its own domain. See
     # validate_firestore_schema_lock_isolation for why it must not be in the
@@ -900,17 +900,33 @@ BUILD_ONLY_OTHER_MODES = {
 
 
 # A Helm release of its own writes no Cloud Run service, config or queue (David, per-surface prod locks,
-# 2026-12-02). Its installs and rollbacks wait only for each other. The label in the run title is the same.
+# 2026-12-02). The label in the run title is the same. apid and workerd share one lock because both hold
+# connections to the same Postgres. It must queue every waiting run (queue: max): with the default, a newer
+# dispatch cancels the waiting one, which can be a rollback.
+GO_RELEASE_LOCK = "deploy-gke-apid-workerd-prod"
 SURFACE_MODE_LOCKS = {
     "gcp_backend.yml": {
-        "apid-install": "deploy-gke-apid-prod",
-        "apid-rollback": "deploy-gke-apid-prod",
-        "workerd-install": "deploy-gke-workerd-prod",
-        "workerd-rollback": "deploy-gke-workerd-prod",
-        "workerd-install-batchshadow": "deploy-gke-workerd-prod",
-        "workerd-rollback-batchshadow": "deploy-gke-workerd-prod",
+        "apid-install": GO_RELEASE_LOCK,
+        "apid-rollback": GO_RELEASE_LOCK,
+        "workerd-install": GO_RELEASE_LOCK,
+        "workerd-rollback": GO_RELEASE_LOCK,
+        "workerd-install-batchshadow": GO_RELEASE_LOCK,
+        "workerd-rollback-batchshadow": GO_RELEASE_LOCK,
     },
 }
+
+
+def validate_release_queue(name: str, queue: str) -> list[str]:
+    """Only the shared Go release lock keeps every waiting run; the other lanes keep the default."""
+
+    errors: list[str] = []
+    for mode in (*SURFACE_MODE_LOCKS[name], *BUILD_ONLY_LANES[name], *BUILD_ONLY_OTHER_MODES[name]):
+        for environment in ("prod", "development"):
+            expected = "max" if environment == "prod" and mode in SURFACE_MODE_LOCKS[name] else "single"
+            resolved = resolve_environment(queue, environment, mode=mode)
+            if resolved != expected:
+                errors.append(f"{name}: {environment} mode={mode} must resolve to queue: {expected}, got {resolved!r}")
+    return errors
 
 
 def validate_build_only_lane(name: str, group: str) -> list[str]:
@@ -1117,6 +1133,8 @@ def check_repository() -> list[str]:
         concurrency = parse_top_level_concurrency(lock_text)
         if concurrency and concurrency.get("group"):
             groups[name] = concurrency["group"]
+        if name in SURFACE_MODE_LOCKS:
+            errors.extend(validate_release_queue(name, (concurrency or {}).get("queue", "single")))
 
     errors.extend(validate_firestore_schema_lock_isolation(groups))
     errors.extend(validate_prod_locks(groups, workflow_text))
@@ -1698,11 +1716,16 @@ def _self_test_prod_locks() -> None:
         "github.event.inputs.mode == 'pushd-rollback') && ")
     if not validate_build_only_lane("gcp_backend.yml", one_mode):
         raise PolicyError("a group that moves pushd-rollback off the Cloud Run lock satisfied the build-only contract")
-    for before, after in (("deploy-gke-apid-prod", "deploy-gke-workerd-prod"),
-                          ("deploy-gke-workerd-prod", CLOUD_RUN_LOCK),
-                          (" || github.event.inputs.mode == 'apid-rollback')", ")")):
+    for before, after in ((GO_RELEASE_LOCK, CLOUD_RUN_LOCK),
+                          (" || github.event.inputs.mode == 'apid-rollback'", "")):
         if before not in backend or not validate_build_only_lane("gcp_backend.yml", backend.replace(before, after)):
             raise PolicyError(f"a Go release off its own lock satisfied the contract: {before}")
+    own_locks = backend.replace(f" && '{GO_RELEASE_LOCK}'", " && format('deploy-gke-{0}', github.event.inputs.mode)")
+    if own_locks == backend or not validate_build_only_lane("gcp_backend.yml", own_locks):
+        raise PolicyError("Go releases on separate locks satisfied the contract")
+    # The queue follows the lock: every waiting Go release is kept, every other lane keeps the default.
+    if not validate_release_queue("gcp_backend.yml", "single") or not validate_release_queue("gcp_backend.yml", "max"):
+        raise PolicyError("one queue for every lane satisfied the contract")
     unserialized_pusher = isolated.replace("'deploy-gke-pusher-prod'", "format('pusher-{0}', github.run_id)")
     if not validate_pusher_isolated_lanes("gcp_backend_pusher.yml", unserialized_pusher):
         raise PolicyError("a run-scoped pusher isolated lane satisfied the per-target contract")
