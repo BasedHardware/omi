@@ -36,13 +36,13 @@ func (w lateSoundWire) valid() bool {
 
 // registerLateSound lets backend/utils/support/late_sound.py show sound that a deletion hid. The caller
 // has already written on the deletion mark that its late sound may be shown.
-func registerLateSound(mux intakeRoutes, auth batchComputeEndpoint, store *sessionstore.Store) {
+func registerLateSound(mux intakeRoutes, auth batchComputeEndpoint, store *sessionstore.Store, deletions sessionstore.OpenedDeletions) {
 	mux.HandleFunc("POST "+sessionPrivacyPath+"/show-late-sound", auth.authenticateWithin(lateSoundTimeout, batchRequest(func(w http.ResponseWriter, r *http.Request, body *lateSoundWire) {
 		if !body.valid() || body.Last-body.First > lateSoundWindow {
 			batchComputeError(w, http.StatusBadRequest)
 			return
 		}
-		sessions, err := store.ShowHidden(r.Context(), body.UID, body.First, body.Last)
+		sessions, err := store.ShowHidden(r.Context(), body.UID, body.First, body.Last, deletions)
 		answerLateSound(w, map[string]any{"version": batchComputeVersion, "sessions": sessions}, err)
 	})))
 	// The builder's part of the same wait (backend/database/conversations_v3_hidden_speech.py) does not end before this.

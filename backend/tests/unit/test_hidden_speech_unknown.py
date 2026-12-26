@@ -179,6 +179,8 @@ UNREADABLE = {
     'no end of the wait': odd(lambda span: span.pop('until')),
     'no deletions': odd(lambda span: span.pop('deleted_by')),
     'odd deletions': odd(lambda span: span.update(deleted_by=5)),
+    'a deletion without a name': odd(lambda span: span.update(deleted_by=[None])),
+    'an odd deletion beside a good one': odd(lambda span: span.update(deleted_by=[*span['deleted_by'], 5])),
 }
 
 
@@ -247,6 +249,28 @@ async def test_new_speech_of_a_recording_with_unreadable_hidden_speech_is_shown(
     assert len(owner.rows[OTHER]['v3_hidden_lines']) == 2 * len(codes)
     del owner.rows[FIRST]
     assert list(await cards_after(owner, monkeypatch, owner.rows[OTHER])) == [(300, 358)], 'also without a comparison'
+
+
+DAMAGED = {
+    'cut short': lambda codes: codes[:5],
+    'in capitals': str.upper,
+    'no code': lambda codes: 'no code!',
+    'of another line': lambda codes: '0' * 8,
+}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('damage', DAMAGED.values(), ids=DAMAGED.keys())
+async def test_a_damaged_code_shows_nothing(owner, monkeypatch, damage):  # noqa: F811
+    await cards_after(owner, monkeypatch, recording(words(2, 58)))
+    row = owner.rows[OTHER]
+    codes = damage(row['v3_hidden_lines'])
+    assert codes != row['v3_hidden_lines']
+    row.update(v3_hidden_spans='text', v3_hidden_lines=codes)
+    assert not await cards_after(owner, monkeypatch, row)
+    del owner.rows[FIRST]
+    assert not await cards_after(owner, monkeypatch, owner.rows[OTHER]), 'also without a comparison'
+    assert owner.rows[OTHER]['v3_hidden_lines'].startswith(codes)
 
 
 @pytest.mark.parametrize('spans', [[{'conversation_id': 'x'}], ['x'], 'text'])

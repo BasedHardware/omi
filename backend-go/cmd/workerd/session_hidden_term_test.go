@@ -194,6 +194,24 @@ func (f *handoverFixture) late() (reason sessionprivacy.WaitReason) {
 	return reason
 }
 
+// A correct wait is asked about every day. When nobody has asked for longer, it is not known to be correct any more.
+func TestAWaitThatNobodyAsksAboutIsLate(t *testing.T) {
+	f, world := openPhoneFixture(t), &endings{held: true}
+	f.hide()
+	f.after(28 * oneDay)
+	f.end(world)
+	for _, passed := range []time.Duration{0, oneDay, 47 * time.Hour} {
+		f.after(passed)
+		if got := f.late(); got != sessionprivacy.WaitHeld {
+			t.Fatalf("waits for %q", got)
+		}
+	}
+	f.after(2 * time.Hour)
+	if got := f.late(); got != sessionprivacy.WaitPending {
+		t.Fatalf("waits for %q, three days after the last look", got)
+	}
+}
+
 // What changes after the first look counts: words that another worker shows, an owner's erasure that runs, the owner's
 // own deletion, an operator who opens the deletion, or an account that waits for its deletion.
 func TestTheEndLooksAgainBeforeItErases(t *testing.T) {

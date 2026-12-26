@@ -248,6 +248,11 @@ func TestWordsLeftOutOnceStayOut(t *testing.T) {
 	f.send("", 124)
 	f.publish()
 	f.wantTexts("B100. A124. B124.")
+	if got := f.show(90, 111); got != 0 {
+		t.Fatalf("shown %v without the mark", got)
+	}
+	f.erase(60, 99)
+	f.allow()
 	if got := f.show(90, 111); got != 1 {
 		t.Fatalf("shown %v", got)
 	}
@@ -372,7 +377,7 @@ func TestShowWaitsForThePublicationThatHides(t *testing.T) {
 	shown := make(chan int, 1)
 	f.bucket().during = func() {
 		go func() {
-			n, err := f.gpu.store.ShowHidden(t.Context(), "owner", 90, 131)
+			n, err := f.gpu.store.ShowHidden(t.Context(), "owner", 90, 131, f.writer())
 			if err != nil {
 				t.Error(err)
 			}

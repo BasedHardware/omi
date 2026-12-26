@@ -87,7 +87,8 @@ func backlogSQL(hiddenSound, hiddenWords string) string {
 
 const (
 	// Every term is over 26 days after its words were hidden (sessionstore), and 30 days are promised. Words that are
-	// still here a day later are late, with three days left.
+	// still here a day later are late, with three days left. The reason to wait is asked for every day: one that is older
+	// than that says nothing about now.
 	hiddenTermLate     = "27 days"
 	hiddenSoundBacklog = `UNION ALL
 		SELECT h.sound_wait_reason,p.revision FROM hidden_speech h JOIN session_owner_privacy p USING (uid) WHERE ` + refusedSound
@@ -96,7 +97,7 @@ const (
 		GREATEST(0,extract(epoch FROM statement_timestamp()-min(erase_asked_at)))::float8
 		FROM hidden_speech WHERE erase_asked_at IS NOT NULL GROUP BY 2
 	UNION ALL
-	SELECT 'hidden_term',COALESCE(erase_wait_reason,'pending'),count(*),
+	SELECT 'hidden_term',CASE WHEN hidden_until<statement_timestamp()-interval '2 days' THEN 'pending' ELSE COALESCE(erase_wait_reason,'pending') END,count(*),
 		GREATEST(0,extract(epoch FROM statement_timestamp()-min(hidden_at)-interval '` + hiddenTermLate + `'))::float8
 		FROM hidden_speech WHERE erase_asked_at IS NULL AND hidden_at<=statement_timestamp()-interval '` + hiddenTermLate + `' GROUP BY 2`
 )

@@ -140,9 +140,10 @@ func openSessionRuntime(ctx, startup context.Context, cfg config, q *queue.Store
 		caller: authorizeBatchCompute(validator.Validate, s.audience, s.privacySubject),
 	}
 	registerSessionPrivacy(mux, privacyAuth, privacy)
-	for _, register := range []func(intakeRoutes, batchComputeEndpoint, *sessionstore.Store){registerRecordRetention, registerSessionCoverDue, registerLateSound} {
+	for _, register := range []func(intakeRoutes, batchComputeEndpoint, *sessionstore.Store){registerRecordRetention, registerSessionCoverDue} {
 		register(mux, privacyAuth, store)
 	}
+	registerLateSound(mux, privacyAuth, store, writer)
 	purger := sessionPurger{store: privacy, queue: q, docs: docs, objects: objects, gate: eraseGate(docs), purgeMetrics: newPurgeMetrics(registry)}
 	outbox, err := openSessionOutbox(ctx, s.summary, writer)
 	if err != nil {

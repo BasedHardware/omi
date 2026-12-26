@@ -42,7 +42,7 @@ func (f *handoverFixture) hear() {
 
 func (f *handoverFixture) show(first, last float64) int {
 	f.t.Helper()
-	sessions, err := f.gpu.store.ShowHidden(f.t.Context(), "owner", first, last)
+	sessions, err := f.gpu.store.ShowHidden(f.t.Context(), "owner", first, last, f.writer())
 	if err != nil {
 		f.t.Fatal(err)
 	}
@@ -149,7 +149,7 @@ func TestOnlyThePrivacyWriterShowsHiddenSound(t *testing.T) {
 	mux := http.NewServeMux()
 	registerLateSound(mux, batchComputeEndpoint{caller: authorizeBatchCompute(func(_ context.Context, token, _ string) (*idtoken.Payload, error) {
 		return &idtoken.Payload{Issuer: "accounts.google.com", Subject: token}, nil
-	}, "worker-audience", "privacy")}, f.gpu.store)
+	}, "worker-audience", "privacy")}, f.gpu.store, f.writer())
 	for _, tc := range []struct {
 		token, times string
 		want         int

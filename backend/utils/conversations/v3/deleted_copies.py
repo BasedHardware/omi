@@ -24,6 +24,7 @@ made without them keep the hole.
 from __future__ import annotations
 
 import logging
+import re
 import zlib
 from bisect import bisect_left, bisect_right
 from collections.abc import Iterable, Iterator, Mapping
@@ -82,6 +83,7 @@ EDGE_SECONDS = 1
 # Stored times are rounded, and a line can have no length.
 TICK_SECONDS = 0.001
 MALFORMED = (AttributeError, KeyError, TypeError, ValueError)
+CODES = re.compile('(?:[0-9a-f]{8})*')
 
 
 def find(client: Any, uid: str, recordings: Iterable[dict]) -> None:
@@ -184,7 +186,7 @@ def _hidden_before(client: Any, uid: str, row: dict, marks: list[dict]) -> Found
     before = []
     for span in spans:
         first, last = _part(span)
-        for mark in (known.get(mark_id, {'id': mark_id}) for mark_id in span[DELETED_BY] or [UNKNOWN]):
+        for mark in (known.get(mark_id, {'id': mark_id}) for mark_id in _named(span) or [UNKNOWN]):
             # A stored span can be of several deletions, each with a time of its own.
             low, high = first, last
             if (start := start_of(mark)) is not None:
@@ -204,19 +206,28 @@ def _part(span: Mapping[str, Any]) -> Seconds:
     return first, last
 
 
+def _named(span: Mapping[str, Any]) -> list[str]:
+    """The deletions of a stored hidden span. An error when one of them is no name."""
+    names = span[DELETED_BY] or []
+    if not isinstance(names, list) or not all(isinstance(name, str) for name in names):
+        raise ValueError('hidden speech of an unknown deletion')
+    return names
+
+
 def _hid_before(row: Mapping[str, Any]) -> bool:
     return bool(row.get(HIDES_SPEECH) or row.get(HIDDEN_SPANS))
 
 
 def _stays_hidden(row: dict, lines: list[Seconds], error: Exception) -> Found:
-    """What an earlier pass hid when that cannot be read: the lines that have a code, or else all that nothing shows."""
+    """What an earlier pass hid when that cannot be read: the lines that have a code, or all that nothing shows when no
+    line has one."""
     if not _hid_before(row):
         _left_as_it_was(error)
         return [], []
     _left_as_it_was(error, 'speech_hidden')
     row[UNREAD] = True
-    codes = _codes(row)
-    hidden = [line for line in lines if not codes or _code(*line) in codes]
+    codes = _whole_codes(row)
+    hidden = [line for line in lines if _code(*line) in codes] or lines
     return [(low - TICK_SECONDS, high + TICK_SECONDS, {'id': UNKNOWN}) for low, high in hidden], []
 
 
@@ -256,6 +267,12 @@ def _code(low: float, high: float) -> str:
 def _codes(row: Mapping[str, Any]) -> set[str]:
     known = row.get(HIDDEN_LINES)
     return {known[at : at + 8] for at in range(0, len(known), 8)} if isinstance(known, str) else set()
+
+
+def _whole_codes(row: Mapping[str, Any]) -> set[str]:
+    """The same, or none when they are damaged."""
+    known = row.get(HIDDEN_LINES)
+    return _codes(row) if isinstance(known, str) and CODES.fullmatch(known) else set()
 
 
 def _hidden_lines(row: Mapping[str, Any], now: datetime) -> list[tuple[float, float, datetime | None]]:
@@ -316,13 +333,13 @@ def _hidden_time(
 
 def hidden_by(row: Mapping[str, Any]) -> list[str]:
     """The deletions that hid the stored hidden speech of a recording, as far as they have a name."""
-    return sorted({mark for span in row.get(HIDDEN_SPANS) or [] for mark in span.get(DELETED_BY) or ()} - {UNKNOWN})
+    return sorted({mark for span in row.get(HIDDEN_SPANS) or [] for mark in _named(span)} - {UNKNOWN})
 
 
 def all_named(row: Mapping[str, Any]) -> bool:
     """Whether it is known for each stored hidden span which deletions hid it."""
     spans = row.get(HIDDEN_SPANS) or []
-    named = all(span.get(DELETED_BY) and UNKNOWN not in span[DELETED_BY] for span in spans)
+    named = all(_named(span) and UNKNOWN not in _named(span) for span in spans)
     return named and bool(spans or not row.get(HIDES_SPEECH))
 
 
@@ -389,7 +406,7 @@ def stored(row: Mapping[str, Any], claims: list[Any], now: datetime) -> dict[str
 
     if row.get(UNREAD):
         # Somebody can still repair what is stored. The sweep looks at it soon, and says so if it cannot read it either.
-        known = _codes(row)
+        known = _whole_codes(row)
         codes = {*known, *(_code(*line) for line in row.get(HIDDEN, ()))} if known else known
         return {
             HIDES_SPEECH: True,

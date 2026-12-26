@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"maps"
 	"testing"
@@ -8,6 +9,7 @@ import (
 
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/sessionprivacy"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
+	"github.com/BasedHardware/omi/backend-go/internal/queue"
 )
 
 // Hidden words come back only when their deletion was opened, and what nobody knows is not taken for that.
@@ -59,6 +61,49 @@ func TestWordsWhoseMarkIsGoneAreNeitherShownNorErased(t *testing.T) {
 			t.Fatalf("%v: opened %t: %v", deletions, opened, err)
 		}
 	}
+}
+
+type unreadMarks struct{}
+
+func (unreadMarks) Opened(context.Context, queue.Admitting, string, []string) (bool, error) {
+	return false, errBucket
+}
+
+// The command does not show them before the end of their term either. No publication could hide them again.
+func TestTheCommandLeavesWordsWhoseMarkIsGone(t *testing.T) {
+	f := openPhoneFixture(t)
+	f.hide()
+	f.allow()
+	ref := f.db.Raw.Doc("users/owner/deleted_conversations/gone")
+	mark, err := ref.Get(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.deleteOther(map[string]any{"late_sound_shown_at": time.Now()})
+	for _, by := range []string{"{lost}", "{lost,gone}", "{gone,lost}", "{}"} {
+		f.exec("UPDATE hidden_speech SET hidden_by='" + by + "'")
+		if got := f.show(80, 150); got != 0 || f.hidden() != 1 {
+			t.Fatalf("%s: shown %d", by, got)
+		}
+	}
+	f.exec("UPDATE hidden_speech SET hidden_by='{gone,other}'")
+	if _, err = ref.Delete(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if got := f.show(80, 150); got != 0 || f.hidden() != 1 {
+		t.Fatalf("shown %d without a mark", got)
+	}
+	if _, err = ref.Set(t.Context(), mark.Data()); err != nil {
+		t.Fatal(err)
+	}
+	if got, showErr := f.gpu.store.ShowHidden(t.Context(), "owner", 80, 150, unreadMarks{}); !errors.Is(showErr, errBucket) || got != 0 || f.hidden() != 1 {
+		t.Fatalf("shown %d, marks not read: %v", got, showErr)
+	}
+	if got := f.show(80, 150); got != 1 || f.hidden() != 0 {
+		t.Fatalf("shown %d with every mark", got)
+	}
+	f.publish()
+	f.wantTexts("A100. B100.")
 }
 
 // Words that name no deletion are not erased as if nobody had asked for them.

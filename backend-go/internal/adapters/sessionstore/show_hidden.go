@@ -4,9 +4,11 @@ import (
 	"context"
 	"errors"
 	"slices"
+	"strings"
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/pg"
 	"github.com/BasedHardware/omi/backend-go/internal/queue"
 	"github.com/BasedHardware/omi/backend-go/internal/session"
@@ -48,8 +50,8 @@ const showSessionSQL = `WITH shown AS (
 
 // ShowHidden brings back the words that a deletion hid between two capture times, and returns how many conversations
 // they make. The deletion's mark must already say that its late sound may be shown, or the same words are hidden
-// again.
-func (s *Store) ShowHidden(ctx context.Context, uid string, first, last float64) (sessions int, err error) {
+// again. Words stay hidden when the mark of one of their deletions is gone: no publication could hide them again.
+func (s *Store) ShowHidden(ctx context.Context, uid string, first, last float64, deletions OpenedDeletions) (sessions int, err error) {
 	if there, tableErr := pg.HiddenSpeech(ctx, s.pool); tableErr != nil || !there {
 		return 0, tableErr
 	}
@@ -58,19 +60,30 @@ func (s *Store) ShowHidden(ctx context.Context, uid string, first, last float64)
 		if renewErr := s.renewAged(ctx, a, first, last); renewErr != nil {
 			return renewErr
 		}
-		return pg.InTx(ctx, s.pool, func(tx pgx.Tx) error {
-			// A notice schedules the owner's audio that is there. It must not miss what this brings back.
-			if _, lockErr := tx.Exec(ctx, "SELECT pg_advisory_xact_lock_shared("+pg.SessionPrivacyLockKey+")", uid); lockErr != nil {
-				return lockErr
-			}
-			if _, lockErr := tx.Exec(ctx, awaitHidingSQL, uid, first, last); lockErr != nil {
-				return lockErr
-			}
-			sessions, err = showWaiting(ctx, tx, uid, first, last)
-			return err
-		})
+		sessions, err = s.showNow(ctx, a, first, last, deletions)
+		return err
 	})
 	return sessions, err
+}
+
+func (s *Store) showNow(ctx context.Context, a queue.Admitting, first, last float64, deletions OpenedDeletions) (sessions int, err error) {
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return 0, err
+	}
+	defer rollbackSession(ctx, tx, &err)
+	// A notice schedules the owner's audio that is there. It must not miss what this brings back.
+	if _, err = tx.Exec(ctx, "SELECT pg_advisory_xact_lock_shared("+pg.SessionPrivacyLockKey+")", a.Tenant()); err != nil {
+		return 0, err
+	}
+	if _, err = tx.Exec(ctx, awaitHidingSQL, a.Tenant(), first, last); err != nil {
+		return 0, err
+	}
+	sessions, err = showWaiting(ctx, tx, a, first, last, deletions)
+	if err != nil {
+		return 0, err
+	}
+	return sessions, tx.Commit(ctx)
 }
 
 // renewAged commits each copy, so a call that ran out of time is not done again in vain.
@@ -91,24 +104,55 @@ func (s *Store) renewAged(ctx context.Context, a queue.Admitting, first, last fl
 	return err
 }
 
+// OpenedDeletions knows whether an operator opened one of these deletions. It answers docstore.ErrDeletionMarkGone when
+// nobody can tell (batchconv.SessionWriter).
+type OpenedDeletions interface {
+	Opened(ctx context.Context, a queue.Admitting, uid string, deletions []string) (bool, error)
+}
+
+type hiddenWords struct {
+	Session   string
+	Key       session.IdempotencyKey
+	Deletions []string
+}
+
+// marked leaves out the words whose deletions are not all known.
+func marked(ctx context.Context, a queue.Admitting, found []hiddenWords, deletions OpenedDeletions) (left []hiddenWords, err error) {
+	gone := map[string]bool{}
+	for _, w := range found {
+		by := strings.Join(w.Deletions, "/")
+		if _, asked := gone[by]; !asked {
+			_, err = deletions.Opened(ctx, a, a.Tenant(), w.Deletions)
+			gone[by] = errors.Is(err, docstore.ErrDeletionMarkGone)
+			if err != nil && !gone[by] {
+				return nil, err
+			}
+		}
+		if !gone[by] {
+			left = append(left, w)
+		}
+	}
+	return left, nil
+}
+
 // showWaiting makes one session of the words that were hidden from one session.
-func showWaiting(ctx context.Context, tx pgx.Tx, uid string, first, last float64) (int, error) {
-	rows, err := tx.Query(ctx, `SELECT h.session_id,h.chunk_key FROM hidden_speech h WHERE `+waitingWords+`
+func showWaiting(ctx context.Context, tx pgx.Tx, a queue.Admitting, first, last float64, deletions OpenedDeletions) (int, error) {
+	uid := a.Tenant()
+	rows, err := tx.Query(ctx, `SELECT h.session_id,h.chunk_key,h.hidden_by FROM hidden_speech h WHERE `+waitingWords+`
 		ORDER BY h.session_id,h.capture_start_s,h.chunk_key FOR NO KEY UPDATE`, uid, first, last)
 	if err != nil {
 		return 0, err
 	}
-	type words struct {
-		Session string
-		Key     session.IdempotencyKey
-	}
-	found, err := pgx.CollectRows(rows, pgx.RowToStructByPos[words])
+	found, err := pgx.CollectRows(rows, pgx.RowToStructByPos[hiddenWords])
 	if err != nil {
+		return 0, err
+	}
+	if found, err = marked(ctx, a, found, deletions); err != nil {
 		return 0, err
 	}
 	sessions := 0
 	for len(found) > 0 {
-		n := slices.IndexFunc(found, func(w words) bool { return w.Session != found[0].Session })
+		n := slices.IndexFunc(found, func(w hiddenWords) bool { return w.Session != found[0].Session })
 		if n < 0 {
 			n = len(found)
 		}

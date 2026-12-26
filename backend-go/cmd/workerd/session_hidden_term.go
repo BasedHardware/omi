@@ -44,6 +44,6 @@ func (s *sessionRuntime) hiddenOpened(ctx context.Context, words sessionprivacy.
 func (s *sessionRuntime) showHidden(ctx context.Context, words sessionprivacy.HiddenWords) error {
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
-	_, err := s.store.ShowHidden(ctx, words.UID, words.First, words.Last)
+	_, err := s.store.ShowHidden(ctx, words.UID, words.First, words.Last, s.writer)
 	return err
 }
