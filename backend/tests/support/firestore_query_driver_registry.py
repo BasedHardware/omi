@@ -4687,6 +4687,15 @@ _add(
 
 _add(
     SkipEntry(
+        'database.merged_sources.claim',
+        reason='AST doc-get false positive: point reads and writes by id. Its queries are in listed_by_a_living and '
+        '_open_merge, which have their own drivers.',
+        body_digest='33a8a2307d2977e1e89482c56fa27801a9ae276dd0eb1fb0ecdf3b00bc4386a0',
+    )
+)
+
+_add(
+    SkipEntry(
         'llm_gateway.gateway.idempotency._request_body',
         reason='FastAPI Request.stream() reads incoming HTTP body bytes, without a Firestore query.',
         body_digest=BODY_DIGEST['llm_gateway.gateway.idempotency._request_body'],
@@ -5797,11 +5806,6 @@ for _entry in (
     DriverEntry(
         'database.conversation_merge_jobs.merged_away',
         base={'uid': UID, 'conversation_id': 'conv-1'},  # No source row: only then does it query the jobs.
-    ),
-    CoveredByEntry(
-        'database.merged_sources.claim',
-        ('database.merged_sources.listed_by_a_living',),
-        'Point reads and writes; the lists and the merge jobs are read by the covered function.',
     ),
     DriverEntry(
         'database.merged_sources._open_merge',
