@@ -1383,6 +1383,7 @@ const remoteCopyCatalog = RemoteCopyCatalog(
     'dontShowAgain',
     'doubleTap',
     'doubleTapAction',
+    'doubleTapAskOmi',
     'downgradeAnyway',
     'downgradeLimitBattery',
     'downgradeLimitDelay',
@@ -11077,6 +11078,9 @@ mixin RemoteCopyOverrides on AppLocalizations {
 
   @override
   String get doubleTapAction => RemoteCopy.active?.text('doubleTapAction', localeName) ?? super.doubleTapAction;
+
+  @override
+  String get doubleTapAskOmi => RemoteCopy.active?.text('doubleTapAskOmi', localeName) ?? super.doubleTapAskOmi;
 
   @override
   String get downgradeAnyway => RemoteCopy.active?.text('downgradeAnyway', localeName) ?? super.downgradeAnyway;

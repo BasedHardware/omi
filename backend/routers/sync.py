@@ -28,14 +28,21 @@ import uuid as _uuid
 from dataclasses import replace
 from datetime import datetime, timezone
 from functools import partial
-from typing import Any, Dict, List, Optional
+from typing import Annotated, Any, Dict, List, Optional
 
 from utils.sync.detached_tasks import consume_detached_outcome as _consume_detached_outcome
 from config.request_clock import context_fields, parse_upload_age_ms, silence_fields, started_at
 from utils.batch_pipeline import upload_entitlement
 from fastapi import APIRouter, UploadFile, File, Depends, HTTPException, Query, Request, Response, Header
 from fastapi.responses import JSONResponse, StreamingResponse
-from google.api_core.exceptions import DeadlineExceeded
+from google.api_core.exceptions import (
+    Cancelled,
+    DeadlineExceeded,
+    InternalServerError,
+    ResourceExhausted,
+    ServiceUnavailable,
+    Unknown,
+)
 from pydantic import BaseModel
 
 from config.policy import resolve_batch_policy
@@ -118,6 +125,7 @@ from utils.batch_pipeline.intake_support import sync_unavailable_response
 from utils.sync.assignment_errors import SyncAssignmentSuperseded
 from utils.analytics import record_sync_v1_usage as record_usage
 from utils.other import endpoints as auth
+from utils.other.request_deadline import reset_request_deadline, set_request_deadline
 from utils.account_cutover.access import should_skip_background_account_mutation
 from utils.other.storage import (
     delete_rejected_upload_archives,
@@ -2023,15 +2031,29 @@ def release_sync_upload_hold(job_id: str, uid: str = Depends(auth.get_current_us
     return {'accepted': True}
 
 
+async def _sync_status_deadline(request: Request):
+    # Set the context before FastAPI copies it into the synchronous auth worker.
+    start = getattr(request.state, 'omi_request_started_monotonic', None)
+    budget = _status_read_budget(start)
+    if budget is None:
+        yield None
+        return
+    token = set_request_deadline(budget.deadline - time.monotonic())
+    try:
+        yield budget
+    finally:
+        reset_request_deadline(token)
+
+
 @router.get("/v2/sync-local-files/{job_id}", response_model=SyncJobStatusResponse, response_model_exclude_none=True)
 def get_sync_job_status(
     job_id: str,
+    budget: Annotated[ArtifactReadBudget | None, Depends(_sync_status_deadline)] = None,
     uid: str = Depends(auth.get_current_user_uid),
     surface_open: bool = False,  # Retain the released query parameter.
     x_omi_custody_repair_protocol: Optional[str] = Header(None, alias='X-Omi-Custody-Repair-Protocol'),
 ):
     """Poll for the status of an async sync job."""
-    start = time.monotonic()
     OMI_SYNC_JOB_POLL_REQUESTS_TOTAL.inc()
     if not admit_sync_job_poll(uid):
         OMI_SYNC_JOB_POLL_THROTTLED_TOTAL.inc()
@@ -2040,7 +2062,7 @@ def get_sync_job_status(
             detail='Sync job polling too frequent; retry later',
             headers={'Retry-After': str(SYNC_POLL_WINDOW_SECONDS)},
         )
-    return _read_sync_job_status(job_id, uid, x_omi_custody_repair_protocol, start=start)
+    return _read_sync_job_status(job_id, uid, x_omi_custody_repair_protocol, budget=budget)
 
 
 def _status_read_budget(start: float | None) -> ArtifactReadBudget | None:
@@ -2056,11 +2078,12 @@ def _status_read_budget(start: float | None) -> ArtifactReadBudget | None:
     return ArtifactReadBudget((start if start is not None else time.monotonic()) + seconds, 0, 0)
 
 
-def _read_sync_job_status(job_id: str, uid: str, x_omi_custody_repair_protocol: Optional[str], *, start=None):
+def _read_sync_job_status(job_id: str, uid: str, x_omi_custody_repair_protocol: Optional[str], *, budget=None):
     try:
         if job_id.startswith(GO_BATCH_STATUS_PREFIX):
             return read_go_sync_job_status(job_id, uid, artifact_retry=x_omi_custody_repair_protocol == '1')
-        budget = _status_read_budget(start) if job_id.startswith('bp_') else None
+        if not job_id.startswith('bp_'):
+            budget = None
         try:
             with status_read_scope(budget):
                 durable = (
@@ -2076,6 +2099,11 @@ def _read_sync_job_status(job_id: str, uid: str, x_omi_custody_repair_protocol: 
                 component='sync_dispatch', from_mode='none', to_mode='none', reason='timeout', outcome='degraded'
             )
             return {'job_id': job_id, 'status': 'processing', 'poll_after_ms': 3000}
+        except (Unknown, ServiceUnavailable, InternalServerError, Cancelled, ResourceExhausted) as error:
+            if isinstance(error, Unknown) and 'Stream removed' not in error.message:
+                raise
+            # The transaction has unwound. Let the next poll resolve even an uncertain commit.
+            raise sync_finalization_retrying() from error
     except BatchPrivacyBlocked as error:
         return privacy_blocked_response(error)
     except Exception as error:
