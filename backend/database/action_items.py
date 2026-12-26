@@ -1034,7 +1034,7 @@ def mirror_completion_to_conversation(
                 uid, conversation_id, action_item_id, task.get('description'), completed
             )
     except Exception as exc:
-        logger.error(f'Failed to mirror task completion to its conversation: {exc}')
+        logger.error(f'Failed to mirror task completion to its conversation: {type(exc).__name__}')
 
 
 @after_write('action_items')

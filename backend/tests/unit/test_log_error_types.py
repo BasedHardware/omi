@@ -4,13 +4,20 @@ from contextlib import nullcontext
 import json
 import logging
 
+import httpx
 from langchain_core.messages import AIMessage
 from langchain_core.runnables import RunnableLambda
+from langchain_openai import ChatOpenAI
 import pytest
 
+from database import action_items, conversations
 from database.ports.folders import FolderEntity
 from utils.llm import ai_user_profile, byok_errors, clients, conversation_folder, goals, knowledge_graph, memories
 from utils.llm.temporal import normalize_extracted_dates
+from utils.retrieval import agentic
+from utils.retrieval.safety import AgentSafetyGuard
+from utils.retrieval.tools.action_item_tools import create_action_item_tool, get_action_items_tool
+from utils.retrieval.tools.conversation_tools import search_conversations_tool
 
 WORDS = 'tangerine'
 
@@ -141,3 +148,60 @@ async def test_a_failed_error_handler(monkeypatch, log):
     monkeypatch.setattr(byok_errors, 'handle_llm_error', fail)
     await byok_errors.handle_llm_error_async(ValueError(WORDS), 'openai', feature='goals')
     _clean(log, 'provider=openai', 'feature=goals', 'ConnectionError')
+
+
+@pytest.mark.parametrize('source', ['platform', 'byok'])
+def test_a_refusal_from_the_provider(monkeypatch, log, source):
+    """A real client gets a real refusal that repeats the question."""
+    log.set_level(logging.INFO)  # below this the client library writes its own requests down
+    monkeypatch.setattr(byok_errors, 'get_byok_uid', lambda: 'synthetic-uid' if source == 'byok' else None)
+    refusal = httpx.Response(503, json={'error': {'message': f'cannot answer {WORDS}', 'type': WORDS}})
+    model = ChatOpenAI(
+        model='model-1',
+        api_key='invented',
+        max_retries=0,
+        http_client=httpx.Client(transport=httpx.MockTransport(lambda _request: refusal)),
+        callbacks=[clients._get_llm_error_callback('openai', model='model-1', feature='goals')],
+    )
+    with pytest.raises(Exception, match=WORDS):
+        model.invoke(f'What about {WORDS}?')
+    _clean(log, 'provider=openai', 'feature=goals', 'status_code=503', 'InternalServerError')
+
+
+TOOLS = {tool.name: tool for tool in (create_action_item_tool, get_action_items_tool, search_conversations_tool)}
+
+
+@pytest.mark.parametrize(
+    ('name', 'arguments'),
+    [
+        ('create_action_item_tool', {'description': [WORDS]}),
+        ('search_conversations_tool', {'query': [WORDS]}),
+        ('get_action_items_tool', {'limit': WORDS}),
+    ],
+)
+async def test_arguments_a_tool_refuses(log, name, arguments):
+    """The refusal repeats what the model wrote. The model still gets it back, the log does not."""
+    results = await agentic.execute_independent_tool_calls(
+        [{'id': 'call-1', 'name': name, 'input': arguments}],
+        name_of=lambda call: call['name'],
+        input_of=lambda call: call['input'],
+        id_of=lambda call: call['id'],
+        tool_registry=TOOLS,
+        configurable={'user_id': 'synthetic-uid'},
+        safety_guard=AgentSafetyGuard(),
+        callback=agentic.AsyncStreamingCallback(),
+        full_response=[],
+        result_factory=lambda _call, result: result,
+    )
+    assert results[0].startswith('Error executing tool: ') and WORDS in results[0]
+    _clean(log, f'Tool execution error ({name}): ValidationError')
+
+
+def test_a_tick_that_does_not_reach_the_conversation(monkeypatch, log):
+    def fail(*_args):
+        raise ConnectionError(f'could not store {WORDS}')
+
+    monkeypatch.setattr(conversations, 'set_task_completion_on_action_items', fail)
+    task = {'description': f'Buy {WORDS} jars', 'conversation_id': f'{WORDS}-conversation'}
+    action_items.mirror_completion_to_conversation('synthetic-uid', f'{WORDS}-task', True, task)
+    _clean(log, 'Failed to mirror task completion to its conversation: ConnectionError')
