@@ -128,7 +128,7 @@ def test_state_fixtures_reach_fenced_claims_feedback_and_keyframes(outside_resul
 
 
 def test_outside_pins_are_literal_reviewed_function_fingerprints():
-    tree = ast.parse((ROOT / 'tests/support/firestore_outside_query_drivers.py').read_text())
+    tree = ast.parse((ROOT / 'tests/support/firestore_outside_query_drivers.py').read_text(encoding='utf-8'))
     node = next(
         node.value
         for node in tree.body

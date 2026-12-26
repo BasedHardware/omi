@@ -1,9 +1,12 @@
+import errno
 from pathlib import Path
+from unittest.mock import Mock, call
 
 import pytest
 
 from utils.other.local_storage import LocalStorageClient, local_storage_root_from_env
 from google.api_core.exceptions import PreconditionFailed
+from utils.other import local_storage as local_storage_module
 from utils.other import storage as storage_helpers
 
 
@@ -16,6 +19,25 @@ def _configure(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Path:
     monkeypatch.setenv('FIREBASE_PROJECT_ID', 'demo-omi-local')
     monkeypatch.setenv('FIRESTORE_EMULATOR_HOST', '127.0.0.1:8085')
     return storage_root
+
+
+@pytest.mark.skipif(not hasattr(local_storage_module, 'msvcrt'), reason='Windows file locking only')
+def test_windows_file_lock_keeps_waiting_after_crt_retry_window(monkeypatch, tmp_path):
+    crt = local_storage_module.msvcrt
+    lock = Mock(side_effect=[OSError(errno.EDEADLK, 'CRT retry window exhausted'), None])
+    monkeypatch.setattr(crt, 'locking', lock)
+    with (tmp_path / 'session-state').open('w+') as file:
+        local_storage_module._lock_file(file)
+        assert lock.call_args_list == [call(file.fileno(), crt.LK_LOCK, 1)] * 2
+
+
+@pytest.mark.skipif(not hasattr(local_storage_module, 'msvcrt'), reason='Windows file locking only')
+def test_windows_file_lock_propagates_permission_errors(monkeypatch, tmp_path):
+    lock = Mock(side_effect=[PermissionError(errno.EACCES, 'access denied'), None])
+    monkeypatch.setattr(local_storage_module.msvcrt, 'locking', lock)
+    with (tmp_path / 'session-state').open('w+') as file, pytest.raises(PermissionError):
+        local_storage_module._lock_file(file)
+    lock.assert_called_once()
 
 
 def test_local_storage_round_trip_and_http_url(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
