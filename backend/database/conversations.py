@@ -16,6 +16,7 @@ from database.live_producer import LiveProducer, permits_flush
 from database.conversation_epoch import EpochWriter, bump_conversation_epoch, bump_conversation_epochs
 from database import conversation_recorded_time, conversations_v3_backfill_runs, conversations_v3_fence
 from database import conversation_markers, home_feed_writer, home_visibility_index, pipeline_ledger
+from database import review_journal_erasure
 from database.batch_privacy_masked_writes import masked_writes_enabled
 from utils.conversations import summary_delivery, lifecycle_clocks, terminal_settled
 from utils.conversations.end_checkpoint_receipt import late_tail_patch
@@ -4412,6 +4413,7 @@ def delete_conversation(uid, conversation_id, *, merged_into=None, erase_later=F
 
     if any_execution_admission_enabled(uid):
         processing_backlog.remove(uid, conversation_id)
+    review_journal_erasure.release_conversation(uid, conversation_id, merged_into=merged_into, client=db)
     # Corrections and the automatic summary retry marker are sibling owner documents, not children.
     user_ref.collection('transcript_corrections').document(conversation_id).delete()
     user_ref.collection('summary_auto_retry').document(conversation_id).delete()

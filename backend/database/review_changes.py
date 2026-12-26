@@ -31,6 +31,7 @@ from database.people_generation import bump_people_generation
 from database.action_items_cache import bump_action_items_list_version
 from database import review_exact_undo
 from database.review_field_states import read_field_state, write_field_state
+from database.review_journal_erasure import CONVERSATION_IDS
 from utils import dream_telemetry
 from utils.dream_metrics import record_undo
 from utils.review_projection import sync_conversations
@@ -176,6 +177,8 @@ def record_agent_change(
             'edits': records,
             'entity_merge': list(entity_merge) if entity_merge else None,
         }
+        if edited := [edit.document_id for edit in edits if edit.collection == 'conversations']:
+            journal[CONVERSATION_IDS] = edited
         if exact_undo:
             journal.update(
                 review_exact_undo.journal_fences(edits, rows, expected_records, witnesses=witness_records, uid=uid)

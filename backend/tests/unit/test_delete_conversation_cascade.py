@@ -50,6 +50,10 @@ class _FakeQuery:
     def limit(self, count: int) -> "_FakeQuery":
         return _FakeQuery(self._collection, count)
 
+    def select(self, field_paths) -> "_FakeQuery":
+        assert field_paths == []
+        return self
+
     def stream(self, transaction=None):
         docs = [doc for doc in self._collection.documents.values() if doc.exists]
         return docs if self._limit is None else docs[: self._limit]
@@ -148,10 +152,14 @@ class _FakeCollectionReference:
         return _FakeQuery(self)
 
     def where(self, *, filter):
-        assert filter.field_path == 'source_id' and filter.op_string == '=='
-        # This cascade fixture has no proactive items; the live query is covered
-        # by the proactivity emulator proof, including matching-item purges.
-        assert self.path.endswith('/proactivity_items') and not self.documents
+        # This cascade fixture has no proactive items and no edit journal; the live queries are covered
+        # by their emulator proofs, including matching-item purges.
+        name, operator = {
+            'proactivity_items': ('source_id', '=='),
+            'review_changes': ('conversation_ids', 'array_contains'),
+        }[self.id]
+        assert filter.field_path == name and filter.op_string == operator
+        assert not self.documents
         return _FakeQuery(self)
 
     def stream(self):
