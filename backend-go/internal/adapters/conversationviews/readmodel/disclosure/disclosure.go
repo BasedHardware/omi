@@ -39,14 +39,21 @@ const (
 )
 
 // sourceFields is media_disclosure._SOURCE_FIELDS: a recording's transcript is never read here.
-func sourceFields() []string {
-	return []string{
+func sourceFields(unavailable bool) []string {
+	fields := []string{
 		"id", "recording", "owner_uid", "deleted", "v3_audio_erased", "v3_audio_purge_pending",
 		"v3_claims_transferred_to", "sync_merged_into", "sync_merged_from", "is_locked", "claims", "deleted_spans",
 		"pre_pairing_quarantined", "home_hidden_reason", "capture_time_trust", "v3_derived", "manual_end",
 		"client_device_id", "device_key", "capture_device_key", "started_at", "finished_at",
 		"early_recording_opened",
 	}
+	if unavailable {
+		fields = append(fields, "v3_transcript_unavailable", "v3_transcript_unavailable_revision",
+			"record_upload_revision", "record_lane_owner", "record_audio_closed", "record_sealed_at",
+			"status", "v3_manual_end", "has_content", "record_upload_sessions", "record_upload_failed",
+			"record_audio_partial", "pre_pairing_quarantine_hold", "discarded", "v3_native_manual_ready_revision")
+	}
+	return fields
 }
 
 // Reader is the owner's request snapshot; docstore.TenantReadTx implements it. The recordings
@@ -93,6 +100,10 @@ func (c *Cards) Allowed(fields map[string]any) (bool, error) {
 func (c *Cards) Project(row readmodel.Row) (card readmodel.Row, reduced bool, err error) {
 	raw := row["v3_recording_ids"]
 	list, isList := raw.([]any)
+	if unavailableNotice(row) {
+		card, err = c.notice(row, nil)
+		return card, false, err
+	}
 	if raw == nil || isList && len(list) == 0 {
 		return row, false, nil
 	}
@@ -124,7 +135,7 @@ func (c *Cards) Project(row readmodel.Row) (card readmodel.Row, reduced bool, er
 // gather reads the card's recordings, then the deletion marker of every other card that claims
 // part of one.
 func (c *Cards) gather(cid string, ids []string) (*claims, error) {
-	if err := c.load(ids); err != nil {
+	if err := c.load(ids, false); err != nil {
 		return nil, err
 	}
 	out := &claims{others: map[string][]map[string]any{}}
@@ -157,8 +168,8 @@ func (c *Cards) gather(cid string, ids []string) (*claims, error) {
 }
 
 // load reads recordings and their deletion markers, as media_disclosure._load.
-func (c *Cards) load(ids []string) error {
-	rows, err := c.read.GetMasked(conversations, ids, sourceFields())
+func (c *Cards) load(ids []string, unavailable bool) error {
+	rows, err := c.read.GetMasked(conversations, ids, sourceFields(unavailable))
 	if err != nil {
 		return unread(err)
 	}
@@ -210,7 +221,7 @@ func (c *Cards) resolve(id string) (fields map[string]any, blocked bool, err err
 // nil fields are a document that does not exist and was not deleted by its owner.
 func (c *Cards) recording(id string) (fields map[string]any, blocked bool, err error) {
 	if _, read := c.sources[id]; !read {
-		err = c.load([]string{id})
+		err = c.load([]string{id}, false)
 	}
 	src := c.sources[id]
 	if err != nil || src.fields == nil && !src.marked {

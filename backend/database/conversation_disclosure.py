@@ -13,6 +13,8 @@ from models.pre_pairing_quarantine import is_pre_pairing_quarantined
 
 # The title of the row a Finish without speech leaves (utils/conversations/v3/silent_finish.py).
 NO_SPEECH_TITLE = 'No speech detected'
+TRANSCRIPT_UNAVAILABLE_TITLE = 'Transcript unavailable'
+TRANSCRIPT_UNAVAILABLE_OVERVIEW = 'We couldn’t transcribe this recording.'
 
 
 @dataclass(frozen=True)
@@ -69,6 +71,99 @@ def recorded_no_speech(row: Mapping[str, Any]) -> bool:
         and notes.get('title') == NO_SPEECH_TITLE
         and not any(value for key, value in notes.items() if key not in ('title', 'emoji', 'category'))
         and not row.get('apps_results')
+    )
+
+
+def is_unavailable_notice(row: Mapping[str, Any]) -> bool:
+    """A source also carries the receipt. Its ordinary capture view stays unchanged."""
+    if 'v3_transcript_unavailable' not in row and 'v3_transcript_unavailable_revision' not in row:
+        return False
+    return not (
+        row.get('recording') is True
+        and not row.get('v3_derived')
+        and not row.get('v3_recording_ids')
+        and not row.get('terminal_no_derived_effects')
+    )
+
+
+def unavailable_card(row: Mapping[str, Any], source: Mapping[str, Any]) -> bool:
+    """Only a fixed explanation of a still-current upload can stand in for missing lines.
+
+    The caller checks the live source, deletion markers and exact reciprocal claim.
+    Never let the explanation carry generated or user-provided notes.
+    """
+    revision = row.get('v3_transcript_unavailable_revision')
+    seal = source.get('record_sealed_at')
+    notes = row.get('structured')
+    return (
+        row.get('v3_derived') is True
+        and not row.get('recording')
+        and row.get('manual_end') is True
+        and 'v3_native_manual_binding' not in row
+        and row.get('terminal_no_derived_effects') is True
+        and row.get('transcript_segments') == []
+        and isinstance(notes, Mapping)
+        and notes.get('title') == TRANSCRIPT_UNAVAILABLE_TITLE
+        and notes.get('overview') == TRANSCRIPT_UNAVAILABLE_OVERVIEW
+        and not any(value for key, value in notes.items() if key not in ('title', 'overview'))
+        and not any(
+            row.get(key)
+            for key in (
+                'apps_results',
+                'user_title',
+                'user_overview',
+                'live_summary',
+                'v3_live_summary',
+                'v3_unopened',
+                'deferred',
+                'processing_deferred',
+                'v3_notes_written',
+                'summary_completed_at',
+            )
+        )
+        and type(revision) is int
+        and revision > 0
+        and all(
+            type(source.get(key)) is int and source[key] == revision
+            for key in ('record_upload_revision', 'v3_transcript_unavailable_revision')
+        )
+        and all(
+            item.get('v3_transcript_unavailable') is True
+            and item.get('status') == 'completed'
+            and not is_pre_pairing_quarantined(item)
+            and not any(
+                item.get(key)
+                for key in (
+                    'is_locked',
+                    'discarded',
+                    'deleted',
+                    'deleted_spans',
+                    'v3_audio_erased',
+                    'v3_audio_purge_pending',
+                    'pre_pairing_quarantine_hold',
+                    'sync_merged_into',
+                    'sync_merged_from',
+                )
+            )
+            for item in (source, row)
+        )
+        and source.get('recording') is True
+        and 'v3_native_manual_ready_revision' not in source
+        and source.get('record_lane_owner') == 'batch_live_v1'
+        and source.get('record_audio_closed') is True
+        and type(seal) in (int, float)
+        and math.isfinite(seal)
+        and seal > 0
+        and not any(
+            source.get(key)
+            for key in (
+                'v3_manual_end',
+                'has_content',
+                'record_audio_partial',
+                'record_upload_failed',
+                'record_upload_sessions',
+            )
+        )
     )
 
 

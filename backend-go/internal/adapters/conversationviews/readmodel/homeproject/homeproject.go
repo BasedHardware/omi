@@ -137,6 +137,11 @@ func DetailHold(
 	row := cloneMap(r)
 	p.holdProject(row, false, a)
 	p.historical(row)
+	// Detail and polling follow the same checked notice as Home. The step
+	// is a presentation field and is never written to the stored card.
+	if p.cfg.stepEnabled && row["v3_derived"] == true && row["v3_transcript_unavailable"] == true {
+		row[keyHomeStep] = stepReady
+	}
 	if p.err != nil {
 		return nil, p.err
 	}

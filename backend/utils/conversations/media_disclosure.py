@@ -10,7 +10,14 @@ from google.api_core.exceptions import GoogleAPICallError, RetryError
 from database import conversation_tombstones
 from database._client import get_firestore_client
 from database.batch_account_authority_schema import recording_policy_denies
-from database.conversation_disclosure import disclose, project_intervals, recorded_no_speech, transcript_fits_card
+from database.conversation_disclosure import (
+    disclose,
+    is_unavailable_notice,
+    project_intervals,
+    recorded_no_speech,
+    transcript_fits_card,
+    unavailable_card,
+)
 from database.conversation_markers import (
     BATCH_READ_SECONDS,
     ConversationMarkersUnavailable,
@@ -103,6 +110,27 @@ _SOURCE_FIELDS = [
     'claims',
     'deleted_spans',
     *PAIRING_FIELDS,
+]
+
+
+# Only request the native proof for pages that contain this kind of card.
+_UNAVAILABLE_FIELDS = [
+    *_SOURCE_FIELDS,
+    'v3_transcript_unavailable',
+    'v3_transcript_unavailable_revision',
+    'record_upload_revision',
+    'record_sealed_at',
+    'record_lane_owner',
+    'record_audio_closed',
+    'record_audio_partial',
+    'record_upload_failed',
+    'record_upload_sessions',
+    'v3_manual_end',
+    'v3_native_manual_ready_revision',
+    'has_content',
+    'status',
+    'discarded',
+    'pre_pairing_quarantine_hold',
 ]
 
 
@@ -406,11 +434,11 @@ def _stamp(view: dict[str, Any], row: dict[str, Any], reads: list[datetime | Non
         view['updated_at'] = max([own, *(at for at in reads if at)])
 
 
-def _load(client: Any, user: Any, ids: list[str], **limits: Any) -> dict[str, _Source]:
+def _load(client: Any, user: Any, ids: list[str], *, native: bool = False, **limits: Any) -> dict[str, _Source]:
     docs, markers = user.collection('conversations'), user.collection('deleted_conversations')
     pairs = [(docs.document(rid), markers.document(rid)) for rid in dict.fromkeys(ids)]
     refs = [ref for pair in pairs for ref in pair]
-    snapshots = client.get_all(refs, field_paths=_SOURCE_FIELDS, **limits)
+    snapshots = client.get_all(refs, field_paths=_UNAVAILABLE_FIELDS if native else _SOURCE_FIELDS, **limits)
     rows: dict[str, dict[str, Any] | None] = {
         doc.reference.path: {**(doc.to_dict() or {}), 'updated_at': _revision(doc)} if doc.exists else None
         for doc in snapshots
@@ -419,7 +447,9 @@ def _load(client: Any, user: Any, ids: list[str], **limits: Any) -> dict[str, _S
     return {rid: (row, marker is not None and (marker.get('sync_merged_into') or True)) for rid, row, marker in found}
 
 
-def _load_page(client: Any, user: Any, ids: list[str], budget: ListReadBudget | None = None) -> dict[str, _Source]:
+def _load_page(
+    client: Any, user: Any, ids: list[str], budget: ListReadBudget | None = None, *, native: bool = False
+) -> dict[str, _Source]:
     """A hundred ids at a time. Each batch has the time limit of a marker read and two attempts."""
     limits = dict(retry=None, timeout=BATCH_READ_SECONDS)
     sources: dict[str, _Source] = {}
@@ -430,7 +460,7 @@ def _load_page(client: Any, user: Any, ids: list[str], budget: ListReadBudget | 
                 limits['timeout'] = min(BATCH_READ_SECONDS, budget.rpc_timeout())
                 budget.charge(2 * len(batch))
             try:
-                sources.update(_load(client, user, batch, **limits))
+                sources.update(_load(client, user, batch, native=native, **limits))
                 break
             except READ_ERRORS:
                 if attempt:
@@ -571,6 +601,9 @@ def read_card(
     that only they can tell.
     """
     ids = row.get('v3_recording_ids')
+    notice = is_unavailable_notice(row)
+    if notice and (not isinstance(ids, list) or len(ids) != 1):
+        return CardRead(None, holds_deleted=True)
     if ids is None or ids == []:
         return CardRead(row)
     if not isinstance(ids, list) or not all(_valid_id(rid) and rid != cid for rid in ids):
@@ -580,7 +613,7 @@ def read_card(
         client = firestore_client if firestore_client is not None else get_firestore_client()
         user = client.collection('users').document(uid)
         markers = user.collection('deleted_conversations')
-        sources = page[0] if page else _load(client, user, ids)
+        sources = page[0] if page else _load(client, user, ids, native=notice)
         anchors = page[2] if page else None
         others: dict[str, list[dict[str, Any]]] = {}
         allowed: list[_Window] = []
@@ -613,6 +646,25 @@ def read_card(
             elif _valid_id(target := source.get('id')) and target != rid:
                 redirects[rid] = target
             reads.append(source['updated_at'])
+        if notice:
+            # No list shortcut, merge redirect or legacy owner view can vouch for an empty transcript.
+            original, marker = sources[ids[0]]
+            if (
+                marker
+                or not original
+                or original.get('id') != ids[0]
+                or withheld
+                or uncertain
+                or others
+                or allowed != [_interval(dict(start=row.get('started_at'), end=row.get('finished_at')))]
+            ):
+                return CardRead(None, holds_deleted=True)
+            if listed and 'transcript_segments' not in row:
+                return CardRead(None, needs_lines=True)
+            if not unavailable_card(row, original):
+                return CardRead(None, holds_deleted=True)
+            return CardRead(row)
+
         if others:
             # Intent can precede claim removal. A partial batch response is not clearance.
             refs = [markers.document(other) for other in others]
@@ -743,7 +795,7 @@ def visible_cards(
 
     def project(row: dict[str, Any]) -> dict[str, Any] | None:
         cid, locked = row['id'], bool(row.get('is_locked'))
-        if locked and not owner:
+        if locked and not owner and not is_unavailable_notice(row):
             return row
         try:
             card = read_card(uid, cid, row, firestore_client=client, owner=owner, page=page, listed=cid in listed)
@@ -775,19 +827,28 @@ def visible_cards(
         if (
             budget is None
             and len(listed) == len(rows)
-            and all('v3_recording_ids' not in row for row in rows)
+            and all('v3_recording_ids' not in row and not is_unavailable_notice(row) for row in rows)
             and not has_markers(uid, client=client)
         ):
             return [row for row in rows if is_visible(uid, row.get('id'), row, marked=False, anchors=anchors)]
         wanted = set[str]().union(*(_ids(row.get('v3_recording_ids')) for row in rows))
         # What was merged into a card or its recordings. The owner's view does not ask.
         wanted.update(*(_ids(_merged_from(row)) for row in rows if not owner))
+        native = any(map(is_unavailable_notice, rows))
         while wanted := wanted - sources.keys():
-            loaded = _load_page(client, user, [*wanted], budget)
+            loaded = _load_page(client, user, [*wanted], budget, native=native)
             if owner:
                 # The plan is asked on the card. A locked recording under an open card takes nothing from its owner.
                 loaded = {
-                    rid: (source and {**source, 'is_locked': False}, mark) for rid, (source, mark) in loaded.items()
+                    rid: (
+                        (
+                            source
+                            if not source or source.get('v3_transcript_unavailable')
+                            else {**source, 'is_locked': False}
+                        ),
+                        mark,
+                    )
+                    for rid, (source, mark) in loaded.items()
                 }
             sources.update(loaded)
             # The claims of a merged recording are on the one it was merged into.
@@ -817,7 +878,7 @@ def visible_cards(
         else:
             for row in near:
                 # Locked multipart words are intentionally absent. A retry cannot recover them.
-                if not row.get('is_locked'):
+                if not row.get('is_locked') and not is_unavailable_notice(row):
                     cards[row['id']] = UnreadView(blank(row))
     except (*READ_ERRORS, KeyError) as exc:
         raise ConversationMarkersUnavailable('Conversation visibility unavailable') from exc

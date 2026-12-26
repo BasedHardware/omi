@@ -1,10 +1,15 @@
-"""Build a terminal Home row only for the validated source of a silent manual Finish."""
+"""Build Home rows for a silent Finish or a recoverable missing transcript."""
 
 from uuid import NAMESPACE_URL, uuid5
 
-from database.conversation_disclosure import NO_SPEECH_TITLE
+from database.conversation_disclosure import (
+    NO_SPEECH_TITLE,
+    TRANSCRIPT_UNAVAILABLE_OVERVIEW,
+    TRANSCRIPT_UNAVAILABLE_TITLE,
+)
 from database.go_conversation_purge import stored_cloud_sync
-from utils.conversations.v3 import policy
+from utils.conversations.deterministic_minimum import fallback_title, first_sentence, truncate_on_word_boundary
+from utils.conversations.v3 import outline, policy
 from utils.conversations.v3.live import FINISH_WINDOW_FIELD
 
 
@@ -13,14 +18,17 @@ def rows_for_sources(uid, recordings, existing, planned):
     covered = {rid for row in planned for rid in row.get('v3_recording_ids', ())}
     rows = []
     for rid, source in recordings.items():
+        unavailable = policy.unavailable_finish(source) and not source.get('has_content')
         if (
             rid in covered
             or not policy.builder_eligible(source)
-            or source.get('v3_manual_end') is not True
+            or (source.get('v3_transcript_unavailable') and not unavailable)
+            or (not unavailable and source.get('v3_manual_end') is not True)
             or source.get('status') != 'completed'
             or source.get('transcript_segments')
             or (
-                policy.awaiting_batch_transcript(source)
+                not unavailable
+                and policy.awaiting_batch_transcript(source)
                 and not source.get('v3_manual_finish_empty')
                 and not policy.native_manual_binding(source)
             )
@@ -32,7 +40,8 @@ def rows_for_sources(uid, recordings, existing, planned):
         binding = policy.native_manual_binding(source)
         if policy.NATIVE_MANUAL_READY in source and not binding:
             continue
-        cid = source.get(FINISH_WINDOW_FIELD) or str(uuid5(NAMESPACE_URL, f'v3-silent-finish:{uid}:{rid}'))
+        purpose = 'v3-transcript-unavailable' if unavailable else 'v3-silent-finish'
+        cid = source.get(FINISH_WINDOW_FIELD) or str(uuid5(NAMESPACE_URL, f'{purpose}:{uid}:{rid}'))
         prior = existing.get(cid)
         if prior or source.get('claims'):
             continue
@@ -65,7 +74,18 @@ def rows_for_sources(uid, recordings, existing, planned):
                 'home_hidden': False,
                 'home_hidden_reason': 'manual_end',
                 'kind': 'conversation',
-                'structured': {'title': NO_SPEECH_TITLE},
+                **(
+                    {
+                        'structured': {
+                            'title': TRANSCRIPT_UNAVAILABLE_TITLE,
+                            'overview': TRANSCRIPT_UNAVAILABLE_OVERVIEW,
+                        },
+                        'v3_transcript_unavailable': True,
+                        'v3_transcript_unavailable_revision': source['record_upload_revision'],
+                    }
+                    if unavailable
+                    else {'structured': {'title': NO_SPEECH_TITLE}}
+                ),
                 'transcript_segments': [],
                 'recording_pieces': [],
                 'v3_recording_ids': [rid],
@@ -77,3 +97,66 @@ def rows_for_sources(uid, recordings, existing, planned):
             }
         )
     return rows
+
+
+def mark_recovered_sources(recordings, existing):
+    """A later upload can replace the seal and the marker. Its published claim still identifies the card."""
+    placeholders = {
+        cid: row['v3_recording_ids'][0]
+        for cid, row in existing.items()
+        if row.get('v3_transcript_unavailable') is True
+        and len(row.get('v3_recording_ids') or ()) == 1
+        and not any(row.get(key) for key in ('deleted', 'discarded', 'is_locked'))
+    }
+    for rid, source in recordings.items():
+        if not placeholders and not source.get('v3_transcript_unavailable'):
+            continue
+        if not source.get('transcript_segments') or not policy.builder_eligible(source):
+            continue
+        if policy.unavailable_finish(source) or any(
+            placeholders.get(claim.get('conversation_id')) == rid for claim in source.get('claims') or ()
+        ):
+            source['_v3_recovering_text'] = True
+            source['_v3_exact_capture_input'] = True
+
+
+def recovered_text(lines, recordings):
+    rid = lines[0]['conversation_id']
+    return recordings[rid].get('_v3_recovering_text') and all(line['conversation_id'] == rid for line in lines)
+
+
+def recovery_outline(group, tz):
+    """Keep the outline local. Ownership can still restore a published title before the final write."""
+    for line in group['lines']:
+        line['_v3_recovery_zone'] = getattr(tz, 'key', None)
+    return outline.fallback(group)
+
+
+def _recovered_title(row, window):
+    # Only echo words visible on this card. A short exact echo would classify it as noise on Home.
+    text = str(row['transcript_segments'][0].get('text') or '')
+    title = ' '.join(text.split()[:7])
+    if len(text.split()) <= 7 or title == truncate_on_word_boundary(first_sentence(text)):
+        return fallback_title(row['started_at'], tz_name=window['lines'][0].get('_v3_recovery_zone'))
+    return title
+
+
+def finish_with_text(row, prior, window):
+    """Keep the planner's transcript, audio and edits. The repair owes no paid summary or notification."""
+    if not prior or prior.get('v3_transcript_unavailable'):
+        row['terminal_no_derived_effects'] = True
+        row.pop('v3_transcript_unavailable', None)
+        row.pop('v3_transcript_unavailable_revision', None)
+        notes = row['structured']
+        if not row.get('user_title'):
+            notes['title'] = _recovered_title(row, window)
+        if notes.get('overview') == TRANSCRIPT_UNAVAILABLE_OVERVIEW and not row.get('user_overview'):
+            notes['overview'] = ''
+    row.update(
+        status='completed',
+        tile_state='done',
+        v3_process_pending=False,
+        v3_unopened=False,
+        summary_retryable=False,
+        summary_due_at=None,
+    )

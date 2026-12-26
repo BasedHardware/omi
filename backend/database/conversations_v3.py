@@ -22,7 +22,7 @@ from utils.observability.queue_flow_transaction import stage_queue_rows, track_q
 from google.cloud import firestore
 from google.cloud.firestore_v1 import FieldFilter
 
-from database import home_visibility_index
+from database import home_visibility_index, legal_holds
 from database import capture_end as capture_end_store
 from database.conversations_v3_projection_budget import (
     encoded_bytes as _encoded_bytes,
@@ -2813,6 +2813,21 @@ def commit_projection(
                 conflict.head = _deleted_head(gone, batch_rows, existing, recordings)
                 conflict.detail = _deleted_targets(gone, batch_rows, existing, recordings)
                 raise conflict
+
+        # The missing-transcript card and its first recovery are both based on one
+        # sealed source. A delete or hold since the worker handed off must win.
+        protected = {
+            rid
+            for card in batch_rows
+            for rid in card.get('v3_recording_ids', ())
+            if card.get('v3_transcript_unavailable')
+            or (existing.get(card['id']) or {}).get('v3_transcript_unavailable')
+            or (recordings.get(rid) or {}).get('v3_transcript_unavailable')
+        }
+        if protected:
+            refuse_deleted(sorted(protected))
+            legal_holds.assert_legal_hold_inactive_transaction(tx, client, uid=uid)
+            legal_holds.assert_no_destructive_operation_transaction(tx, client, uid=uid)
 
         new_ids = sorted({r['id'] for r in batch_rows} - existing.keys())
         taken = {

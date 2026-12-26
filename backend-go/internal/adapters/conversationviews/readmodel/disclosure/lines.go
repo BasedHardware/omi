@@ -67,8 +67,7 @@ func vouched(segments any, card window, owned []window) bool {
 }
 
 // noSpeech is recorded_no_speech: the untouched row of a Finish without speech, with no lines, that
-// title and no other notes. Any other card with no lines has lost them, to a repeat of deleted speech
-// or to a transcript that could not be read, and its notes may still retell them.
+// title and no other notes. An unavailable transcript needs a separate, current source check.
 func noSpeech(row readmodel.Row) bool {
 	lines, ok := row["transcript_segments"].([]any)
 	notes := as[map[string]any](row["structured"])

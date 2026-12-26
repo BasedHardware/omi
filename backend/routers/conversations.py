@@ -39,7 +39,7 @@ import database.users as users_db
 from utils.agent_capabilities.errors import TRANSCRIPT_EDIT_HTTP_ERRORS
 from database import conversation_tombstones, home_visibility_index, speaker_assignment_access
 from database.conversation_markers import ConversationMarkersUnavailable
-from database.conversation_disclosure import disclose
+from database.conversation_disclosure import disclose, is_unavailable_notice
 from database.conversation_markers import deleted_ids
 from database.conversations_v3_fence import ProcessingPersistenceFenced
 from database.legal_holds import (
@@ -1370,6 +1370,10 @@ def _prepare_reprocess(
     # on the raw doc because the Conversation model does not carry `deleted`.
     if conversations_db.is_soft_deleted(conversation):
         raise HTTPException(status_code=404, detail="Conversation not found")
+    if is_unavailable_notice(conversation):
+        # Both transports and app-specific summaries enter here, before any paid work is admitted.
+        _release_reprocess_slot(uid, rate_limit_expiry)
+        raise HTTPException(status_code=409, detail='A transcript is required to summarize this recording')
     if not python_owns_finalization(conversation):
         raise HTTPException(status_code=409, detail='Conversation finalization is in progress')
     if app_id and historical_tier.is_historical(conversation):
@@ -2294,6 +2298,9 @@ def get_conversation_by_id(
     _assert_detail_visible(conversation, include_discarded)
     if isinstance(conversation, media_disclosure.IntervalView):
         return conversation
+    if is_unavailable_notice(conversation):
+        # Already validated above. Opening this notice must not trigger enrichment or a live summary.
+        return {**conversation, 'home_step': 'ready'}
     polling = request is not None and request.query_params.get('status_poll') == '1'
     explicit_open = request is not None and request.headers.get('X-Omi-Recording-Detail') == '1'
     may_enrich = not polling and (explicit_open or not conversation.get('idle_backlog'))
@@ -2598,7 +2605,11 @@ def get_conversation_photos(
     tags=['conversations'],
 )
 def get_conversation_transcripts_by_models(conversation_id: str, uid: str = Depends(auth.get_current_user_uid)):
-    _get_valid_conversation_by_id(uid, conversation_id)
+    row = _get_valid_conversation_by_id(uid, conversation_id)
+    if is_unavailable_notice(row):
+        if read_card(uid, conversation_id, row).view is None:
+            raise HTTPException(status_code=404, detail="Conversation not found")
+        return {}
     return conversations_db.get_conversation_transcripts_by_model(uid, conversation_id)
 
 
@@ -4404,6 +4415,16 @@ async def conversation_summary_stream(
     uid: str = Depends(auth.get_current_user_uid),
     request: Request = cast(Request, None),
 ):
+    async def stored_notice(conversation):
+        if not is_unavailable_notice(conversation):
+            return None
+        card = await run_blocking(db_executor, read_card, uid, conversation_id, conversation)
+        if card.view is None:
+            raise HTTPException(status_code=404, detail='Conversation not found')
+        return StreamingResponse(
+            iter([v3_summary.done(card.view)]), media_type='text/event-stream', headers={'Cache-Control': 'no-cache'}
+        )
+
     def reject_live_target(conversation):
         if v3_policy.live_summary_target(conversation) and not conversation.get('v3_unlocked'):
             detail = 'use_live_recap_stream' if live_recap_enabled(uid) else 'live_recap_unavailable'
@@ -4411,6 +4432,8 @@ async def conversation_summary_stream(
 
     conversation = await run_blocking(db_executor, _get_valid_conversation_by_id, uid, conversation_id)
     reject_live_target(conversation)
+    if notice := await stored_notice(conversation):
+        return notice
     await run_blocking(db_executor, require_generated_compute, uid, 'conversation_v3_summary_open')
     detail_intent = request.headers.get('X-Omi-Recording-Detail') if request is not None else None
     gated = conversation.get('v3_unopened') is True
@@ -4437,6 +4460,8 @@ async def conversation_summary_stream(
             logger.warning('event=v3_on_open_reconcile outcome=stored exception_type=%s', type(exc).__name__)
         conversation = await run_blocking(db_executor, _get_valid_conversation_by_id, uid, conversation_id)
         reject_live_target(conversation)
+        if notice := await stored_notice(conversation):
+            return notice
         if (
             reconcile_pending
             and promote_llm
