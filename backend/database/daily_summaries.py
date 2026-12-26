@@ -305,15 +305,18 @@ def _may_have_covered(summary: Mapping[str, Any], record: Mapping[str, Any]) -> 
     written, deleted = utc_datetime(summary.get('created_at')), utc_datetime(record.get('deleted_at'))
     if written and deleted and deleted < written - _RECAP_WRITING_TIME:
         return False
-    started = utc_datetime(record.get('started_at')) or utc_datetime(record.get('created_at'))
+    started = utc_datetime(record.get('started_at'))
+    # Records before Dec 23 2026 have no start and don't say that the conversation holds others.
+    if started is None or record.get('has_merged_sources'):
+        return True
     try:
         day = datetime.strptime(str(summary.get('date')), '%Y-%m-%d').replace(tzinfo=timezone.utc)
     except ValueError:
         return True
-    if started is None or record.get('has_merged_sources'):
-        return True
     # The recap doesn't store its time zone: take the day from UTC+14 to UTC-12.
-    return day - timedelta(hours=14) <= started < day + timedelta(hours=36)
+    # Recaps before June 23 2026 chose their conversations by ``created_at``.
+    first, end = day - timedelta(hours=14), day + timedelta(hours=36)
+    return any(time and first <= time < end for time in (started, utc_datetime(record.get('created_at'))))
 
 
 def update_daily_summary(uid: str, summary_id: str, summary_data: Dict[str, Any]) -> None:

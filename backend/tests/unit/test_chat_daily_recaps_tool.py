@@ -65,7 +65,7 @@ class _DeletionRecords:
         return _DeletionRecords(r for r in self.rows if r["deleted_at"] >= filter.value)
 
     def select(self, fields):
-        return self
+        return _DeletionRecords({key: row[key] for key in fields if key in row} for row in self.rows)
 
     def limit(self, count):
         return _DeletionRecords(self.rows[:count])
@@ -303,6 +303,7 @@ async def test_kill_switch_off_withholds_the_recap_tool_and_routing(monkeypatch)
 
 
 DAY = datetime(2026, 10, 28, 19, tzinfo=timezone.utc)  # Noon in Los Angeles.
+MIDNIGHT = datetime(2026, 10, 28, tzinfo=timezone.utc)
 WRITTEN = datetime(2026, 10, 29, 5, tzinfo=timezone.utc)
 RANGE = {"start_date": "2026-10-28", "end_date": "2026-10-28"}
 
@@ -315,6 +316,10 @@ def _deleted(started_at=DAY, deleted_at=WRITTEN + timedelta(days=30), **extra):
     return {"deleted_at": deleted_at, "started_at": started_at, "created_at": started_at, **extra}
 
 
+def _created_only(created_at):
+    return {"deleted_at": WRITTEN + timedelta(days=30), "created_at": created_at}
+
+
 @pytest.mark.parametrize(
     "record,used",
     [
@@ -322,6 +327,12 @@ def _deleted(started_at=DAY, deleted_at=WRITTEN + timedelta(days=30), **extra):
         pytest.param(_deleted(legal_hold_deferred=True), False, id="kept back but deleted"),
         pytest.param(_deleted(started_at=None), False, id="unknown start"),
         pytest.param(_deleted(started_at="31/02/1970"), False, id="unreadable start"),
+        pytest.param(_created_only(DAY - timedelta(days=9)), False, id="older record without a start"),
+        pytest.param(_deleted(started_at=DAY - timedelta(days=2), created_at=DAY), False, id="created that day"),
+        pytest.param(_deleted(started_at=DAY, created_at=DAY + timedelta(days=2)), False, id="started that day"),
+        pytest.param(_deleted(started_at=MIDNIGHT - timedelta(hours=14)), False, id="first hour of the day"),
+        pytest.param(_deleted(started_at=MIDNIGHT + timedelta(hours=35)), False, id="last hour of the day"),
+        pytest.param(_deleted(deleted_at=WRITTEN - timedelta(minutes=5)), False, id="deleted while it was written"),
         pytest.param(_deleted(started_at=DAY - timedelta(days=9), has_merged_sources=True), False, id="holds others"),
         pytest.param(_deleted(started_at=DAY - timedelta(days=9)), True, id="another day"),
         pytest.param(_deleted(deleted_at=WRITTEN - timedelta(hours=2)), True, id="deleted before the recap"),
@@ -348,6 +359,22 @@ def test_a_recap_that_lists_its_conversations_keeps_its_own_check(deletions):
     deletions.append(_deleted())
     out, _ = _invoke(RANGE, _day(conversation_refs=[{"id": "kept"}]))
     assert "Headline 2026-10-28" in out
+
+
+def test_a_range_with_both_kinds_leaves_out_only_the_recap_without_a_list(deletions):
+    deletions.append(_created_only(DAY))
+    listed = _recap("2026-10-29", created_at=WRITTEN, conversation_refs=[{"id": "kept"}])
+    out, _ = _invoke({"start_date": "2026-10-28", "end_date": "2026-10-29"}, [*_day(), listed])
+    assert "Headline 2026-10-28" not in out and "Headline 2026-10-29" in out
+
+
+@pytest.mark.parametrize("later_written", [WRITTEN + timedelta(days=5), None])
+def test_each_recap_is_compared_with_its_own_writing_time(deletions, later_written):
+    deletions.append(_deleted(started_at=None, deleted_at=WRITTEN + timedelta(days=1)))
+    rows = [*_day(), _recap("2026-10-30", created_at=later_written)]
+    out, _ = _invoke({"start_date": "2026-10-28", "end_date": "2026-10-30"}, rows)
+    assert "Headline 2026-10-28" not in out
+    assert ("Headline 2026-10-30" in out) is (later_written is not None)
 
 
 def test_a_recap_with_no_writing_time_counts_every_deletion(deletions):
