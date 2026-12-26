@@ -88,8 +88,9 @@ class ExportAudio:
             or row.get('private_cloud_sync_enabled', True) is not True
         ):
             self.block(cid, 'prohibited')
-        claims = row.get('claims', [])
-        sources = row.get('v3_recording_ids', [])
+        # The conversation model stores an unset list as None.
+        claims = [] if row.get('claims') is None else row['claims']
+        sources = [] if row.get('v3_recording_ids') is None else row['v3_recording_ids']
         # A malformed field must not erase a usable edge from the other field.
         if not isinstance(claims, list):
             self._blocked.add(cid)

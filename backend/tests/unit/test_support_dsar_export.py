@@ -1464,6 +1464,26 @@ def test_audio_exclusions_follow_linked_sources_once():
     assert audio.omitted == 3 and not audio.report()['audio_review_required']
 
 
+def test_unset_links_do_not_withhold_audio():
+    audio = dsar_export.ExportAudio()
+    audio.account({'uid': UID})
+    model = {'claims': None, 'v3_recording_ids': None, 'status': 'completed'}
+    rows = [
+        {**model, 'id': 'plain'},
+        {**model, 'id': 'recording', 'claims': [{'conversation_id': 'card'}]},
+        {**model, 'id': 'card', 'v3_recording_ids': ['recording']},
+        {**model, 'id': 'cut', 'claims': [{'conversation_id': 'cut-card'}], 'deleted_spans': [{'start': 1, 'end': 2}]},
+        {**model, 'id': 'cut-card', 'v3_recording_ids': ['cut']},
+        {**model, 'id': 'broken', 'claims': 'text'},
+        {**model, 'id': 'broken-too', 'v3_recording_ids': {'0': 'plain'}},
+        {**model, 'id': 'broken-link', 'claims': [None]},
+    ]
+    for row in rows:
+        audio.links(row)
+        audio.observe(row, whole=True)
+    assert audio.allowed() == {'plain', 'recording', 'card'}
+
+
 @pytest.mark.parametrize("apply", [False, True])
 def test_incomplete_account_cannot_be_published(seams, monkeypatch, apply):
     old = dsar_export._spool_export
