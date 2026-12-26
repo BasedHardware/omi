@@ -120,7 +120,7 @@ type sessionCoverDueWire struct {
 // registerSessionCoverDue looks at the next owners by ID and lists those whose
 // allowance the backend must resolve again before their held audio is lost. The
 // list spans owners, so it takes the backend's own identity and no owner proof.
-func registerSessionCoverDue(mux *http.ServeMux, auth batchComputeEndpoint, store *sessionstore.Store) {
+func registerSessionCoverDue(mux intakeRoutes, auth batchComputeEndpoint, store *sessionstore.Store) {
 	mux.HandleFunc("POST "+sessionCoverDuePath, auth.authenticateWithin(coverDueTimeout, batchRequest(func(w http.ResponseWriter, r *http.Request, body *sessionCoverDueWire) {
 		if body.Limit < 1 || body.Limit > maxCoverDue {
 			batchComputeError(w, http.StatusBadRequest)

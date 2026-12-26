@@ -428,6 +428,18 @@ def test_only_the_retained_part_of_a_chunk_is_stored(world):
     assert save() == {'no_retained_text': 1, 'saved': 1}
 
 
+def test_the_time_of_a_deleted_conversation_is_not_stored(world):
+    """workerd names the time it left out. A line that is left can reach over it."""
+    world.row['transcript_segments'] = [_segment(KEYS[0], 'a0', 1.0, 9.0), _segment(KEYS[1], 'b0', 11.0, 12.0)]
+    world.chunks[0]['deleted'] = [[2.0, 6.0]]
+    world.chunks[1]['deleted'] = [[0.0, 10.0]]
+    assert save() == {'stored': 1, 'no_retained_text': 1, 'saved': 1}
+    assert {at: seconds for at, (seconds, _) in world.stored.items()} == {
+        '1790000001.000': 1.0,
+        '1790000006.000': 3.0,
+    }
+
+
 def test_split_and_named_segments_still_store_the_whole_chunk(world):
     scope = f'final:batch:conversation:{CID}'
     named = [{**s, 'speaker_id_scope': scope} for s in world.row['transcript_segments']]

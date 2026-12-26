@@ -171,6 +171,10 @@
     "policy": "storage",
     "reason": "Persistence boundary: user-scoped storage and authoritative lifecycle/privacy/custody metadata. Public-facing methods apply the central visibility predicate."
   },
+  "backend/database/deleted_intervals.py:collection": {
+    "policy": "both",
+    "reason": "Deletion marks only, to show late sound of a deleted conversation again on request; no content is read, and all lookups remain scoped to their owner."
+  },
   "backend/database/finalization_tasks.py:collection": {
     "policy": "storage",
     "reason": "Check owner-scoped finalization and deletion metadata in the task capture transaction before consuming its pending marker."
@@ -186,6 +190,10 @@
   "backend/database/hidden_noise_counts.py:collection": {
     "policy": "storage",
     "reason": "Persistence boundary: user-scoped storage and authoritative lifecycle/privacy/custody metadata. Public-facing methods apply the central visibility predicate."
+  },
+  "backend/database/hidden_speech_deletions.py:collection": {
+    "policy": "both",
+    "reason": "Merge, claim and deletion state only, to name what a person's own deletion erases; no content is read, and all lookups remain scoped to their owner."
   },
   "backend/database/home_feed.py:collection": {
     "policy": "storage",

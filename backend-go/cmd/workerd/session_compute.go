@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/json"
@@ -21,6 +22,11 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/session"
 )
 
+// deletedSpeech reports that the person deleted all of a chunk's time.
+type deletedSpeech interface {
+	Deleted(ctx context.Context, a queue.Admitting, c session.Chunk) (bool, error)
+}
+
 type sessionGPU struct {
 	logger      *slog.Logger
 	queue       *queue.Store
@@ -32,6 +38,9 @@ type sessionGPU struct {
 	vendorSlots *prometheus.GaugeVec
 	slotSeconds *prometheus.CounterVec
 	routes      *routeCollector
+	deleted     deletedSpeech // nil checks nothing
+	// deletedCheck replaces defaultDeletedCheck in tests.
+	deletedCheck time.Duration
 	// shutdownCall replaces defaultShutdownCall in tests.
 	shutdownCall time.Duration
 }
@@ -356,6 +365,7 @@ func (s sessionGPU) complete(ctx context.Context, a queue.Admitting, key session
 		return err
 	}
 	result.Paid = true
+	result.SpeechSeconds = s.meteredSpeech(ctx, a, chunk, result.SpeechSeconds)
 	receipt.Changed, err = s.store.Settle(ctx, a, key, token, result)
 	if err != nil {
 		return err
@@ -365,6 +375,30 @@ func (s sessionGPU) complete(ctx context.Context, a queue.Admitting, key session
 	}
 	s.reportCleanup(errors.Join(s.releaseStaged(ctx, a, chunk), s.objects.DeleteResult(ctx, a, key, ref)))
 	return nil
+}
+
+// defaultDeletedCheck is short because a settlement has one batchComputeTimeout.
+const defaultDeletedCheck = 500 * time.Millisecond
+
+// meteredSpeech is the speech that a chunk costs its owner: none when they deleted all of its time, because
+// publication then hides its words. A check that fails or takes too long changes nothing.
+func (s sessionGPU) meteredSpeech(ctx context.Context, a queue.Admitting, chunk session.Chunk, seconds float64) float64 {
+	if s.deleted == nil || seconds == 0 {
+		return seconds
+	}
+	ctx, cancel := context.WithTimeout(ctx, cmp.Or(s.deletedCheck, defaultDeletedCheck))
+	defer cancel()
+	gone, err := s.deleted.Deleted(ctx, a, chunk)
+	if err == nil && gone {
+		gone, err = s.store.Hides(ctx)
+	}
+	if err != nil && s.logger != nil {
+		s.logger.Warn("could not check a chunk for deleted speech")
+	}
+	if err == nil && gone {
+		return 0
+	}
+	return seconds
 }
 
 // publishable refuses a transcript that publication could not read back.

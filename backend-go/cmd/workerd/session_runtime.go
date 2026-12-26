@@ -104,20 +104,20 @@ func openSessionRuntime(ctx, startup context.Context, cfg config, q *queue.Store
 	codec := crypt.New(cfg.encryptionSecret)
 	objects := batchobjects.SessionObjects{Objects: storage.Objects, Bucket: s.bucket, Namespace: s.namespace, Codec: codec}
 	store.Plans = &sessionstore.PlanReader{Docs: docs, Clock: clock.System{}}
-	store.Copies = objects
+	store.Copies, store.HiddenSound = objects, objects
 	ops, intakes, invalid, steps, paidReleases := registerSessionMetrics(registry, store)
 	sampler, custody, ages, custodyFailures, err := registerSamplers(registry, store, cfg)
 	if err != nil {
 		closeRuntime()
 		return nil, err
 	}
-	gpu := sessionGPU{logger: logger, queue: q, store: store, objects: objects, lease: cfg.policy.Lease, maxAttempts: cfg.policy.MaxAttempts, language: newLanguageGate(sessionstore.PreferenceReader{Docs: docs}, registry)}
 	ambientText := newAmbientText(registry)
 	writer := batchconv.SessionWriter{Docs: docs, CheckJournal: sessionstore.CheckJournal, Codec: codec, Clock: clock.System{},
 		ObserveAmbientText: ambientText.Observe,
 		Count:              func(path, op string, n int) { ops.WithLabelValues(path, op).Add(float64(n)) },
 		PartsEnabled:       s.parts.admits,
 	}
+	gpu := sessionGPU{logger: logger, queue: q, store: store, objects: objects, lease: cfg.policy.Lease, maxAttempts: cfg.policy.MaxAttempts, language: newLanguageGate(sessionstore.PreferenceReader{Docs: docs}, registry), deleted: writer}
 	privacy.DiscardProvisional = writer.ProvisionalCleanup(q)
 	vendors := sessionVendors(s, registry, &gpu, sampler, logger, store)
 	edge := sessionHTTP{queue: q, store: store, clock: clock.System{}, secret: []byte(s.edgeKey), vendor: vendors, byok: s.byok, admitUpload: privacy.AdmitPrepared,
@@ -143,8 +143,9 @@ func openSessionRuntime(ctx, startup context.Context, cfg config, q *queue.Store
 		caller: authorizeBatchCompute(validator.Validate, s.audience, s.privacySubject),
 	}
 	registerSessionPrivacy(mux, privacyAuth, privacy)
-	registerRecordRetention(mux, privacyAuth, store)
-	registerSessionCoverDue(mux, privacyAuth, store)
+	for _, register := range []func(intakeRoutes, batchComputeEndpoint, *sessionstore.Store){registerRecordRetention, registerSessionCoverDue, registerLateSound} {
+		register(mux, privacyAuth, store)
+	}
 	purger := sessionPurger{store: privacy, queue: q, docs: docs, objects: objects, gate: eraseGate(docs), purgeMetrics: newPurgeMetrics(registry)}
 	outbox, err := openSessionOutbox(ctx, s.summary, writer)
 	if err != nil {
@@ -232,6 +233,9 @@ func registerSessionMetrics(registry *prometheus.Registry, store *sessionstore.S
 		}
 	}
 	steps.WithLabelValues("publish", "handoff")
+	for _, outcome := range []string{"ok", "lost", "error"} {
+		steps.WithLabelValues("hidden_sound", outcome)
+	}
 	for _, outcome := range []string{"open", "blocked", "refused", "error"} {
 		steps.WithLabelValues("retention_seed", outcome)
 	}
@@ -297,6 +301,9 @@ func openSessionStores(ctx, startup context.Context, cfg config, q *queue.Store,
 	if readyErr := store.Ready(startup); readyErr != nil {
 		closeRuntime()
 		return nil, sessionprivacy.Store{}, nil, nil, errors.New("session log schema is unavailable")
+	}
+	if hides, hidesErr := store.Hides(startup); hidesErr == nil && !hides {
+		logger.Warn("words of deleted time are shown until migration 023_hidden_speech.sql is applied")
 	}
 	privacy := sessionprivacy.New(privacyPool)
 	if readyErr := errors.Join(privacy.Ready(startup), privacy.PurgeReady(startup)); readyErr != nil {
@@ -375,6 +382,7 @@ func (s *sessionRuntime) run(ctx context.Context, logger *slog.Logger) {
 	}
 	group.Go(func() { s.tick(ctx, logger, "compute_expiry", 15*time.Second, s.expireCompute) })
 	group.Go(func() { s.tick(ctx, logger, "reopen_hidden", time.Minute, s.store.ReopenHidden) })
+	group.Go(func() { s.tick(ctx, logger, "hidden_sound", 10*time.Minute, s.keepHiddenSound) })
 	if soniox, ok := s.vendors[session.Soniox].(*speech.ReservedSoniox); ok {
 		group.Go(func() { s.tick(ctx, logger, "soniox_staging", 30*time.Second, soniox.SweepStaging) })
 	}
@@ -393,6 +401,17 @@ func (s *sessionRuntime) run(ctx context.Context, logger *slog.Logger) {
 	})
 	s.tick(ctx, logger, "publish", time.Second, s.publish)
 	group.Wait()
+}
+
+// keepHiddenSound counts what it did with the copies: one that is lost was gone before its time.
+func (s *sessionRuntime) keepHiddenSound(ctx context.Context) error {
+	renewed, lost, err := s.store.KeepHiddenSound(ctx)
+	s.steps.WithLabelValues("hidden_sound", "ok").Add(float64(renewed))
+	s.steps.WithLabelValues("hidden_sound", "lost").Add(float64(lost))
+	if err != nil {
+		s.steps.WithLabelValues("hidden_sound", "error").Inc()
+	}
+	return err
 }
 
 func (s *sessionRuntime) expireCompute(ctx context.Context) error {

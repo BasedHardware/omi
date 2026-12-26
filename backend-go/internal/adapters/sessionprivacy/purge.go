@@ -444,6 +444,9 @@ func finishPurge(ctx context.Context, tx pgx.Tx, uid, conversation string) error
 		if _, err := tx.Exec(ctx, "DELETE FROM session_chunks WHERE uid=$1", uid); err != nil {
 			return err
 		}
+		if err := whereHidden(ctx, tx, "WITH words AS (DELETE FROM hidden_speech WHERE uid=$1) DELETE FROM hidden_speech_deletions WHERE uid=$1", uid); err != nil {
+			return err
+		}
 		if _, err := tx.Exec(ctx, "DELETE FROM session_external_receipts WHERE uid=$1", uid); err != nil {
 			return err
 		}

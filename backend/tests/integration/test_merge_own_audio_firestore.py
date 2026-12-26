@@ -10,7 +10,13 @@ from uuid import uuid4
 
 import pytest
 
-from database import conversation_merge_jobs, conversation_tombstones, conversations
+from database import (
+    batch_go_privacy,
+    conversation_merge_jobs,
+    conversation_tombstones,
+    conversations,
+    hidden_speech_deletions,
+)
 from database._client import get_firestore_client
 from tests.unit.test_merge_own_audio import RATE, CaptureSegment, Storage, World
 from utils import notification_dispatch
@@ -84,3 +90,27 @@ def test_two_merges_in_a_row_keep_and_later_erase_every_audio_file(world):
     assert world.stored(second) == []
     recording = world.documents.document('rec').get().to_dict()
     assert recording['claims'] == [] and recording['v3_audio_purge_pending'] is True
+
+
+def test_a_persons_deletion_names_what_both_merges_took_in(world, monkeypatch):
+    told = []
+    monkeypatch.setenv('GO_BATCH_WORKERD_URL', 'https://workerd.invalid')
+    monkeypatch.setattr(
+        batch_go_privacy, 'push_hidden_speech_deletion', lambda _uid, ids: told.append(set(ids)) or True
+    )
+    for index, cid in enumerate('abc'):
+        world.ordinary(cid, (300 * index, 10, index + 1))
+    world.rows['a']['sync_merged_from'] = ['donor']
+    world.seed()
+    world.documents.document('donor').set({'id': 'donor', 'deleted': True, 'sync_merged_into': 'a'})
+
+    first = world.merge('a', 'b')
+    second = world.merge(first, 'c')
+    merge = world.documents.document(second).get().to_dict()['external_data']['merge_metadata']
+    assert merge['earlier_source_ids'] == ['a', 'b']  # what an app is answered by
+    hidden_speech_deletions.reconcile()
+    assert told == []
+
+    conversation_tombstones.record_deletion(world.uid, second, by_owner=True)
+    hidden_speech_deletions.reconcile()
+    assert told == [{second, first, 'a', 'b', 'c', 'donor'}]

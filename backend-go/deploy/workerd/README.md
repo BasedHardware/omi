@@ -215,7 +215,9 @@ blocks the roll. Rolling back the image leaves committed additive schema in plac
 For bootstrap, privacy SQL (no ledger), or unsupported statements, use the separately
 approved `migrate-only:<rendered_sha256>` dispatch. Add the exact filename to
 `manualOnly` in `cmd/workerd/install_schema.go` for a reviewed exception to the Go lint.
-That entry always blocks automatic application while pending.
+That entry always blocks automatic application while pending. It also blocks the install, and new apid and workerd
+images do not start, except for a file that `sessionstore.ByHand` names. The code runs without that one, so
+`migration-plan` passes over it.
 
 For manual rendering, run from the repository root with `PROD_GKE_CONTEXT` set to the verified prod context.
 Render and run only the migration Job before installing or updating the Deployment.

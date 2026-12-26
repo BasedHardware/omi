@@ -114,7 +114,7 @@ func (f *resendFixture) expireHolds() {
 	}
 }
 
-func (f *resendFixture) one(query string) (n float64) {
+func (f *handoverFixture) one(query string) (n float64) {
 	f.t.Helper()
 	if err := f.pool.QueryRow(f.t.Context(), query).Scan(&n); err != nil {
 		f.t.Fatal(err)

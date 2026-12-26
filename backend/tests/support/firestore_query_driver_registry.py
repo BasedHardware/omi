@@ -575,6 +575,24 @@ _add(
         ),
     )
 )
+# The same shape on another due field of that collection, its count, and one person's rows.
+_add(
+    DriverEntry(
+        'database.hidden_speech_deletions.reconcile',
+        neutrals={'limit': _LIMIT, 'budget_seconds': (15, 'stops the walk; the page is read whole')},
+        patchers=(
+            _stub('database.hidden_speech_deletions.workerd_url', 'https://fixture.invalid'),
+            lambda client: unittest.mock.patch('database._client.get_firestore_client', return_value=client),
+        ),
+    )
+)
+_add(DriverEntry('database.hidden_speech_deletions.settle', base={'uid': UID}))
+_add(
+    DriverEntry(
+        'database.privacy_check_metrics.observe_hidden_deletions_pending',
+        base={'collection': ref_collection('conversation_batch_purge_jobs'), 'schedule_field': 'hidden_delete_due_at'},
+    )
+)
 
 
 # Post-window artifact sweep intent has the same bounded due-at query.
@@ -1948,6 +1966,12 @@ _add(
             'incoming': {'started_at': T0, 'finished_at': T1, 'client_device_id': 'device-1', 'source': 'omi'},
         },
         neutrals={'diagnostics': (None, 'caller-owned diagnostic sink; no filter, order or projection effect')},
+    )
+)
+_add(
+    DriverEntry(
+        'database.deleted_intervals.marks_created_between',
+        base={'uid': UID, 'start': T0, 'end': T1},
     )
 )
 _add(

@@ -96,12 +96,15 @@ def defer_batch_purges(uid: str) -> Iterator[List[str]]:
 
 
 def deletion_metadata(conversation_id: str, row: dict, now: datetime) -> dict:
-    """Keep the start bound for lost device matches, without copying donor IDs or content."""
+    """Keep the time bounds and device for lost matches, without copying donor IDs or content."""
     marker = {
         'conversation_id': conversation_id,
         'deleted_at': now,
         'created_at': row.get('created_at'),
         'started_at': row.get('started_at'),
+        # The end and the device tell late sound of this conversation from sound recorded next to it.
+        'finished_at': row.get('finished_at'),
+        'client_device_id': row.get('client_device_id'),
     }
     # A manual merge names its sources in merge_metadata. Its own times come
     # from one source and cannot exclude the others.
@@ -129,6 +132,7 @@ def accept_deletion(
     legal_hold_deferred: bool = False,
     arm_erasure: bool = True,
     expected_exists: bool = False,
+    by_owner: bool = False,
 ) -> None:
     """Accept a delete without the account gate: hide it now, owe its erasure durably.
 
@@ -148,10 +152,12 @@ def accept_deletion(
     armed, because the runner's erasure is a cascade the user did not ask for.
     ``expected_exists`` ties a prior route observation to this transaction, so
     a concurrent backfill undo cannot turn a stale delete into a successful no-op.
+    ``by_owner``: a person asked for this delete, so the words hidden from it go too (``hidden_speech_deletions``).
     """
     from database._client import get_firestore_client
     from database.conversation_batch_purge_jobs import accept_fields, erasure_job_ref
     from database.go_conversation_purge import GO_SESSION_BINDING, arm
+    from database.hidden_speech_deletions import owe
     from database.legal_holds import assert_account_deletion_permitted
 
     if not legal_hold_deferred:
@@ -168,6 +174,7 @@ def accept_deletion(
                 'external_data',
                 'created_at',
                 'started_at',
+                'client_device_id',
                 'deleted',
                 'sync_merged_from',
                 'sync_merged_into',
@@ -217,6 +224,8 @@ def accept_deletion(
             if updates:
                 transaction.update(conversation_ref, updates)
         _write_recordings(transaction, client, blocked)
+        if by_owner:
+            owe(transaction, client, uid, conversation_id, row)
         if owed is None:
             return
         arm(transaction, client, uid, conversation_id, row, owner_deleted=True)
@@ -453,11 +462,21 @@ def _commit_bounded(client: Any, body: Any, *, path: str) -> None:
 
 @cache_writer('tombstone_negative_cache')
 def record_deletion(
-    uid: str, conversation_id: str, *, expected_exists: bool = False, kept_by_merge: bool = False
+    uid: str,
+    conversation_id: str,
+    *,
+    expected_exists: bool = False,
+    kept_by_merge: bool = False,
+    by_owner: bool = False,
 ) -> None:
-    """Tombstone the row and owe its erasures. ``kept_by_merge`` is a merge that removes a source, not its owner."""
+    """Tombstone the row and owe its erasures. ``kept_by_merge`` is a merge that removes a source, not its owner.
+
+    ``by_owner``: a person asked for this delete, so the words hidden from it go too (``hidden_speech_deletions``). A
+    merge and every clean-up leave it out.
+    """
     from config.go_batch import workerd_url
     from database.go_conversation_purge import GO_SESSION_BINDING, arm
+    from database.hidden_speech_deletions import owe
     from database.session_audio_purge_jobs import covered_by_delete, schedule
 
     user = db.collection('users').document(uid)
@@ -500,6 +519,8 @@ def record_deletion(
                 transaction.create(tombstone_ref, _tombstone_payload(conversation_id, row))
             # A retried delete preserves the original tombstone and re-arms both passes.
             arm(transaction, db, uid, conversation_id, row, owner_deleted=not kept_by_merge)
+            if by_owner:
+                owe(transaction, db, uid, conversation_id, row)
             for reference, fields in obligations:
                 transaction.set(reference, fields, merge=True)
             if owes_audio:
@@ -510,16 +531,20 @@ def record_deletion(
     else:
         tombstone_payload = _tombstone_payload(conversation_id, row)
         if row.get(GO_SESSION_BINDING) or not kept_by_merge and workerd_url():
-            try:
-                batch = db.batch()
-                batch.create(tombstone_ref, tombstone_payload)
+
+            def owe_all(batch):
                 arm(batch, db, uid, conversation_id, row, owner_deleted=not kept_by_merge)
+                if by_owner:
+                    owe(batch, db, uid, conversation_id, row)
                 batch.commit()
+
+            batch = db.batch()
+            batch.create(tombstone_ref, tombstone_payload)
+            try:
+                owe_all(batch)
             except AlreadyExists:
                 # A retried delete preserves the original tombstone.
-                batch = db.batch()
-                arm(batch, db, uid, conversation_id, row, owner_deleted=not kept_by_merge)
-                batch.commit()
+                owe_all(db.batch())
         else:
             try:
                 tombstone_ref.create(tombstone_payload)

@@ -41,6 +41,8 @@ type Store struct {
 	Plans           *PlanReader
 	// Copies answers ReleasePaid whether expired chunks still have their audio.
 	Copies CopyLookup
+	// HiddenSound keeps the audio of words that a deletion hid. Nil hides words without it.
+	HiddenSound HiddenSound
 	// DisableAmbientIdleOnly restores the legacy lane-only claim order.
 	DisableAmbientIdleOnly bool
 	// SecondTranscriber sends audio the GPU cannot transcribe to a vendor and
@@ -108,6 +110,13 @@ type database interface {
 	QueryRow(context.Context, string, ...any) pgx.Row
 }
 
+// ByHand names a migration that Release applies on its own time. Servers run without it, and an install does not wait
+// for it. It is still applied only by hand.
+func ByHand(name string) bool { return name == "023_hidden_speech.sql" }
+
+// Hides reports whether the words of deleted time can be hidden yet.
+func (s *Store) Hides(ctx context.Context) (bool, error) { return pg.HiddenSpeech(ctx, s.pool) }
+
 // Ready checks that the session log schema is current.
 func (s *Store) Ready(ctx context.Context) error {
 	if err := s.checkSchema(ctx, s.pool, nil); err != nil {
@@ -140,6 +149,7 @@ func (s *Store) checkSchema(ctx context.Context, db database, apply pgx.Tx) erro
 			if _, writeErr := apply.Exec(ctx, "INSERT INTO schema_sessionstore VALUES ($1,$2)", file.Name(), checksum); writeErr != nil {
 				return writeErr
 			}
+		case errors.Is(err, pgx.ErrNoRows) && ByHand(file.Name()):
 		case err != nil:
 			return fmt.Errorf("session schema %s: %w", file.Name(), err)
 		case got != checksum:

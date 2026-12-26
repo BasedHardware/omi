@@ -181,6 +181,26 @@ def observe_session_audio_scan_failure() -> None:
     SESSION_AUDIO_PURGE_PASSES.labels('error').inc()
 
 
+HIDDEN_DELETIONS = Counter(
+    'omi_batch_pipeline_privacy_hidden_deletions_total',
+    'Tries to erase the words hidden from conversations that a person deleted, by outcome',
+    ['outcome'],
+)
+for _result in ('done', 'waiting', 'failed'):
+    HIDDEN_DELETIONS.labels(_result)
+HIDDEN_DELETIONS_PENDING = Gauge(
+    'omi_batch_pipeline_privacy_hidden_deletions_pending',
+    'Conversations that a person deleted and whose hidden words Go has not yet been told to erase',
+)
+
+
+def observe_hidden_deletions_pending(collection, schedule_field: str) -> None:
+    try:
+        HIDDEN_DELETIONS_PENDING.set(collection.order_by(schedule_field).count().get(timeout=5, retry=None)[0][0].value)
+    except Exception as error:  # noqa: BLE001 - a failed count must not stop the deletions
+        logger.warning('hidden speech deletions count unavailable error_type=%s', type(error).__name__)
+
+
 def observe_post_window_pending(collection, schedule_field: str, phase: str) -> None:
     try:
         result = collection.order_by(schedule_field).count().get(timeout=5, retry=None)

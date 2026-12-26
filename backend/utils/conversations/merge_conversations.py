@@ -32,6 +32,7 @@ from database import conversation_tombstones, conversations_v3_backfill_runs
 from database.conversation_merge_policy import UploadPending, source_has_merge_receipt
 from database._client import db as firestore_db
 from database.go_conversation_purge import GO_SESSION_BINDING, merged_cloud_sync
+from database.hidden_speech_deletions import lineage
 from database.vector_db import delete_action_item_vectors_batch, delete_vector
 from models.audio_file import AudioFile
 from models.conversation import Conversation
@@ -407,6 +408,11 @@ def perform_merge_async(
             "merged_at": datetime.now(timezone.utc).isoformat(),
             "source_conversation_ids": conversation_ids,
             "earlier_source_ids": _earlier_sources(sorted_convs),
+            # The list above decides what an app sees. This one also has what automatic merges put into the sources, for a
+            # person's deletion.
+            "absorbed_source_ids": sorted(
+                {absorbed for c in sorted_convs for absorbed in lineage(firestore_db, uid, c["id"], c)}
+            ),
             "source_details": [
                 {
                     "id": c["id"],

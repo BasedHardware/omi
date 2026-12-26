@@ -157,6 +157,7 @@ def world(monkeypatch, tmp_path):
     monkeypatch.setattr(conversations_db, 'get_conversation', lambda uid, cid, **_kw: deepcopy(rows.get(cid)))
     monkeypatch.setattr(merge, '_collect_all_photos', lambda *_args: [])
     monkeypatch.setattr(merge, 'canonical_intake_is_fenced', lambda: False)
+    monkeypatch.setattr(merge, 'lineage', lambda *_args: [])
     monkeypatch.setattr(
         merge.lifecycle_service,
         'create_processing_conversation',

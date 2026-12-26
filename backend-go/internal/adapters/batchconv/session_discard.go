@@ -51,7 +51,8 @@ func (s SessionWriter) discardEmpty(ctx context.Context, a queue.Admitting, row 
 		s.count(path, "write", 1)
 		touched := provisional && !created.Equal(updated)
 		if row.Live || touched || !untouchedPlaceholder(fields) {
-			return tx.Update(ref, map[string]any{sessionBinding: nil})
+			// A lost first write may have left its revision. The next session starts at the same one.
+			return tx.Update(ref, map[string]any{sessionBinding: nil, "sync_batch_session_revision": nil})
 		}
 		return tx.Delete(ref)
 	}
@@ -60,9 +61,11 @@ func (s SessionWriter) discardEmpty(ctx context.Context, a queue.Admitting, row 
 
 // lostSession explains why a session's conversation no longer names it. Before the
 // first flush, discardEmpty also leaves a cleared link, or no row where the session had
-// its own. It never removes a recording the session matched: the owner did.
+// its own. It never removes a recording the session matched: the owner did. A live
+// recording that was let go can serve the next session by now, or be merged away.
 func lostSession(row session.Session, found bool, fields map[string]any) error {
-	unlinked := !truthy(fields["deleted"]) && fields[sessionBinding] == nil
+	deleted := truthy(fields["deleted"]) && (!row.Live || !merged(fields))
+	unlinked := !deleted && (row.Live || fields[sessionBinding] == nil)
 	if !found {
 		unlinked = row.ConversationID == row.ID
 	}

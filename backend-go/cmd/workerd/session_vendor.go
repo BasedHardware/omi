@@ -293,6 +293,7 @@ func (s sessionGPU) finishVendor(ctx context.Context, a queue.Admitting, held se
 	if err != nil {
 		return err
 	}
+	result.SpeechSeconds = s.meteredSpeech(ctx, a, c, result.SpeechSeconds)
 	if _, err := s.store.Settle(ctx, a, c.Key, token, result); err != nil {
 		return err
 	}

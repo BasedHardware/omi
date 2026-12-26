@@ -172,7 +172,7 @@ func backoffSQL(since string) string {
 type step func(context.Context, Eraser) (bool, error)
 
 func (s Store) steps() []step {
-	return []step{s.purgeWithheldText, s.purgeDeleted, s.purgeRefusedStaging, s.purgeExternalStaging}
+	return []step{s.purgeWithheldText, s.purgeDeleted, s.purgeHiddenWords, s.purgeRefusedStaging, s.purgeHiddenSound, s.purgeExternalStaging}
 }
 
 // Purge processes one due row of the first kind that has one.

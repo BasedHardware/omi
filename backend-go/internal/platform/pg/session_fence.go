@@ -9,6 +9,15 @@ import (
 // SessionPrivacyLockKey scopes staging and deletion to one session owner.
 const SessionPrivacyLockKey = "hashtextextended($1, 118734921)"
 
+// HiddenSpeech reports whether the tables of hidden words are there (sessionstore's 023_hidden_speech.sql). Release
+// creates them by hand, and a server can start before that. It then hides nothing, and begins when they are there.
+func HiddenSpeech(ctx context.Context, db interface {
+	QueryRow(context.Context, string, ...any) pgx.Row
+}) (there bool, err error) {
+	err = db.QueryRow(ctx, "SELECT to_regclass('hidden_speech') IS NOT NULL").Scan(&there)
+	return there, err
+}
+
 // SessionCapture identifies the capture range and any explicit conversation.
 type SessionCapture struct {
 	Start, End float64

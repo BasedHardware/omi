@@ -188,6 +188,8 @@ class StrictFirestoreDocument:
             transaction._assert_reference_belongs(self)
             transaction._assert_read_allowed()
         data = self._database.rows.get(self.path)
+        if field_paths is not None and len(set(field_paths)) != len(field_paths):
+            raise UnsupportedFirestoreOperationError('a field is named twice in the mask')
         if field_paths is not None and data is not None:
             # Additive v3 classification metadata uses the same field-mask
             # semantics as the already supported projection below.
@@ -304,6 +306,7 @@ class StrictFirestoreDocument:
                     'external_data',
                     'created_at',
                     'started_at',
+                    'client_device_id',
                     'deleted',
                     'sync_merged_from',
                     'sync_merged_into',

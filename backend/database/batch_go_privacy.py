@@ -1,6 +1,7 @@
 """Post-commit notices from the customer-data plane to the Go session log."""
 
 import hashlib
+import json
 import logging
 import os
 import time
@@ -140,7 +141,8 @@ def deletion_fields(exists: bool, data: dict) -> dict:
     }
 
 
-def _send(target: tuple[str, str], body: dict, *, read_timeout: float = 2) -> None:
+def _send(target: tuple[str, str], body: dict, *, read_timeout: float = 2, answer: bool = False) -> bytes | None:
+    """Raise unless workerd took the notice. ``answer`` asks for what it said."""
     from google.auth.transport.requests import Request as GoogleRequest
     from google.oauth2.id_token import fetch_id_token
 
@@ -160,6 +162,8 @@ def _send(target: tuple[str, str], body: dict, *, read_timeout: float = 2) -> No
             timeout=(1, read_timeout),
             stream=True,
         ) as response:
+            if answer and response.status_code == 200:
+                return response.content
             if response.status_code != 204:
                 raise NoticeRejected('privacy notice rejected')
 
@@ -182,7 +186,40 @@ def fence_record_retention(uid: str, conversation_id: str, operation_at: str, ve
     )
 
 
-def _sync_off_only(client, uid: str) -> bool:
+def show_late_sound(uid: str, first: float, last: float) -> int:
+    """Go's part of ``omi-support-ops late-sound show``: how many sessions it publishes again.
+
+    The marks must say first that their sound may be shown."""
+    target = _target()
+    if target is None:
+        raise RuntimeError('workerd privacy writer required')
+    url, audience = target
+    body = {'uid': uid, 'first': first, 'last': last}
+    said = _send((url + '/show-late-sound', audience), body, read_timeout=30, answer=True)
+    if not said:
+        raise RuntimeError('workerd did not say what it shows')
+    return json.loads(said)['sessions']
+
+
+def push_hidden_speech_deletion(uid: str, conversation_ids: list[str]) -> bool:
+    """A person deleted these conversations: the words that Go hid from them are never shown again, and are erased."""
+    try:
+        target = _target()
+        if target is None:
+            return False
+        url, audience = target
+        _send(
+            (url + '/hidden-delete', audience),
+            {'uid': uid, 'conversation_ids': conversation_ids},
+            read_timeout=NOTICE_READ_SECONDS,
+        )
+        return True
+    except Exception as error:
+        logger.warning('Go hidden speech deletion push failed (%s)', type(error).__name__)
+        return False
+
+
+def account_allows_go(client, uid: str) -> bool:
     """Whether the account itself still allows Go, whatever reason the projection holds.
 
     A server without ``go_sync_off`` moves an account to E2EE and leaves the old reason behind.
@@ -215,7 +252,7 @@ def push_owner_privacy(client, uid: str) -> None:
         sync_off = policy and not deleting and row.get('go_sync_off') is True
         if sync_off:
             try:
-                sync_off = _sync_off_only(client, uid)
+                sync_off = account_allows_go(client, uid)
             except Exception:
                 # A deletion grace period or a cleanup refuses this owner whatever the account says.
                 # A later refresh can still add the audio cleanup at this revision.

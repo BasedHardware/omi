@@ -39,9 +39,6 @@ func (s SessionWriter) Flush(ctx context.Context, a queue.Admitting, row session
 		v3, txErr = s.flushIn(tx, ref, row, chunks, spans, added)
 		return txErr
 	})
-	if errors.Is(err, docstore.ErrMissing) {
-		return session.ErrDeleted
-	}
 	if err == nil && v3 && s.WakeV3 != nil {
 		s.WakeV3(ctx, a, row)
 	}
@@ -153,7 +150,7 @@ func (s SessionWriter) flushPlaceholder(ctx context.Context, a queue.Admitting, 
 	s.count("flush", "write", 1)
 	writeErr := update.SessionUpdateExisting(ctx, a, row.UID, row.ConversationID, row.ConversationVersion, fields)
 	if errors.Is(writeErr, docstore.ErrMissing) {
-		return true, session.ErrDeleted
+		return false, nil // The transaction finds out why.
 	}
 	var failure *docstore.CallError
 	if !errors.As(writeErr, &failure) || failure.Code != "FailedPrecondition" {

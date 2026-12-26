@@ -20,12 +20,13 @@ const saveWithheldSQL = `UPDATE session_owner_privacy SET
 // none is lost. That is any text on a failed chunk, and on a protection refusal ($2) also text the
 // session has not flushed. E2EE forbids publishing it. Settlement stamps the result with
 // the session revision, even for the first chunk written before dirty_since. Flushed results stay for
-// rebuild, and a deletion grace keeps its results for a restore.
+// rebuild, and a deletion grace keeps its results for a restore. Words that an operator just brought back stay until
+// they are published.
 const withholdSQL = `WITH old AS (
 		SELECT c.uid,c.chunk_key,c.result FROM session_chunks c
 		LEFT JOIN sessions s ON s.uid=c.uid AND s.session_id=c.session_id
 		WHERE c.uid=$1 AND c.result IS NOT NULL
-		  AND (c.state='failed' OR ($2 AND c.state='complete' AND c.result_revision>s.flushed))
+		  AND (c.state='failed' OR ($2 AND c.state='complete' AND c.result_revision>s.flushed AND NOT COALESCE(c.metadata ? 'returned',false)))
 		FOR UPDATE OF c
 	), withheld AS (` + saveWithheldSQL + `)
 	UPDATE session_chunks c SET result=NULL FROM old WHERE c.uid=old.uid AND c.chunk_key=old.chunk_key`
