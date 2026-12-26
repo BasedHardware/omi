@@ -429,8 +429,11 @@ void main() {
     });
 
     tearDown(() {
-      if (tempDir.existsSync()) {
+      try {
         tempDir.deleteSync(recursive: true);
+      } on PathNotFoundException {
+        // A closed note deletes its audio in the background and can get there first.
+        if (tempDir.existsSync()) tempDir.deleteSync(recursive: true);
       }
     });
 
