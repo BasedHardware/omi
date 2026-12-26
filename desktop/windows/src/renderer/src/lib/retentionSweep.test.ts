@@ -67,18 +67,21 @@ describe('scheduled passes', () => {
     h.getPreferences.mockReturnValue({})
     await runRetentionSweep('scheduled')
     expect(backendCalls()).toBe(0)
+    expect(listLocalConversations).not.toHaveBeenCalled()
   })
 
   it('spends nothing when the user has explicitly chosen Preview', async () => {
     h.getPreferences.mockReturnValue({ retentionMode: 'dry-run' })
     await runRetentionSweep('scheduled')
     expect(backendCalls()).toBe(0)
+    expect(listLocalConversations).not.toHaveBeenCalled()
   })
 
   it('spends nothing when retention is off', async () => {
     h.getPreferences.mockReturnValue({ retentionMode: 'off' })
     await runRetentionSweep('scheduled')
     expect(backendCalls()).toBe(0)
+    expect(listLocalConversations).not.toHaveBeenCalled()
   })
 
   it('still runs in live mode, which is the mode that deletes something', async () => {
@@ -202,6 +205,7 @@ describe('manual passes', () => {
     h.getPreferences.mockReturnValue({ retentionMode: 'off' })
     await runRetentionSweep('manual')
     expect(backendCalls()).toBe(0)
+    expect(listLocalConversations).not.toHaveBeenCalled()
   })
 })
 
