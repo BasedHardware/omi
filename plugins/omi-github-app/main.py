@@ -505,7 +505,7 @@ async def tool_create_issue(request: Request):
         title = body.get("title")
         issue_body = body.get("body", "")
         repo = body.get("repo")
-        log(f"Request create_issue: uid={uid}, repo={repo}, title={title}")
+        log(f"Request create_issue: uid={uid}, repo={repo}")
 
         raw_labels = body.get("labels")
         if isinstance(raw_labels, str):
@@ -1950,7 +1950,7 @@ async def tool_code_feature(request: Request):
         owner, repo_name = repo_full_name.split('/')
         branch_name = f"{agent_provider}-agent-{int(time.time())}"
 
-        log(f"Running {provider_label} on {repo_full_name} to implement: {feature}")
+        log(f"Running {provider_label} on {repo_full_name} ({len(feature)} chars)")
 
         result = run_agent_provider(
             provider=agent_provider,
