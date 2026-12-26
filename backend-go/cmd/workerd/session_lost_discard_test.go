@@ -12,15 +12,20 @@ import (
 
 // loseDiscard closes a bound session as empty and fails the SQL commit after the
 // conversation was cleaned up, like a worker that stops between the two.
-func loseDiscard(t *testing.T) (*recordFixture, sessionAdmissionWire) {
+func loseDiscard(t *testing.T, matches bool) (*recordFixture, sessionAdmissionWire) {
 	t.Helper()
 	ctx := t.Context()
 	f, wire := closedUpload(t, false)
+	recording := f.recording()
+	recording["record_audio_closed"] = !matches
+	if _, err := f.db.Raw.Collection("users").Doc(f.uid).Collection("conversations").Doc("recording").Set(ctx, recording); err != nil {
+		t.Fatal(err)
+	}
 	f.holdForAllowance(wire)
 	if err := f.pool.QueryRow(ctx, "SELECT session_id FROM sessions").Scan(&f.sid); err != nil {
 		t.Fatal(err)
 	}
-	if err := f.publishExternal(f.runtime.writer); err != nil || f.count("SELECT count(*) FROM sessions WHERE conversation_id IS NOT NULL") != 1 {
+	if err := f.publishExternal(f.runtime.writer); err != nil || f.count("SELECT count(*) FROM sessions WHERE conversation_id IS NOT NULL AND live") == 1 != matches {
 		t.Fatalf("not bound: %v", err)
 	}
 	f.expireHeld()
@@ -52,7 +57,7 @@ func (f *recordFixture) checkNotDeleted() {
 func TestLostEmptyCleanupIsNotADeletion(t *testing.T) {
 	for _, late := range []string{"after the retry", "before the retry"} {
 		t.Run(late, func(t *testing.T) {
-			f, wire := loseDiscard(t)
+			f, wire := loseDiscard(t, false)
 			if late == "after the retry" {
 				for range 3 {
 					if err := f.publishExternal(f.runtime.writer); err != nil {
@@ -82,7 +87,7 @@ func TestLostEmptyCleanupNeverRestoresADeletion(t *testing.T) {
 		speech bool
 	}{{"tombstone", true}, {"undelivered notice", true}, {"delivered notice", true}, {"tombstone", false}, {"delivered notice", false}} {
 		t.Run(fmt.Sprintf("%s/speech=%t", tc.trace, tc.speech), func(t *testing.T) {
-			f, wire := loseDiscard(t)
+			f, wire := loseDiscard(t, false)
 			if tc.speech {
 				f.resend(wire)
 			}
@@ -93,6 +98,38 @@ func TestLostEmptyCleanupNeverRestoresADeletion(t *testing.T) {
 			}
 			f.expireInitialize()
 			f.checkNeverRestored(tc.trace == "undelivered notice")
+		})
+	}
+}
+
+// Go's cleanup also clears the link between an upload and the recording it matched.
+func TestLostEmptyCleanupKeepsTheMatchedRecording(t *testing.T) {
+	t.Run("speech joins it", func(t *testing.T) {
+		f, wire := loseDiscard(t, true)
+		f.resend(wire)
+		for range 4 {
+			f.expireInitialize()
+			if err := f.publishExternal(f.runtime.writer); err != nil {
+				t.Fatal(err)
+			}
+			f.checkNotDeleted()
+		}
+		if f.count("SELECT count(*) FROM sessions WHERE conversation_id='recording' AND live") != 1 || f.state().flushed != 1 {
+			t.Fatal("the speech did not reach its recording")
+		}
+	})
+	for _, speech := range []bool{false, true} {
+		t.Run(fmt.Sprintf("deleted/speech=%t", speech), func(t *testing.T) {
+			f, wire := loseDiscard(t, true)
+			if speech {
+				f.resend(wire)
+			}
+			f.leaveDeletion("recording", "tombstone")
+			f.expireInitialize()
+			if err := f.publishExternal(f.runtime.writer); err != nil {
+				t.Fatal(err)
+			}
+			f.checkNeverRestored(false)
 		})
 	}
 }
@@ -109,7 +146,7 @@ func TestUnreadableDeletionRecordsWait(t *testing.T) {
 		"notice timed out":    {"/conversation_batch_purge_jobs/", codes.DeadlineExceeded},
 	} {
 		t.Run(name, func(t *testing.T) {
-			f, wire := loseDiscard(t)
+			f, wire := loseDiscard(t, false)
 			f.resend(wire)
 			f.expireInitialize()
 			blind := f.runtime.writer
