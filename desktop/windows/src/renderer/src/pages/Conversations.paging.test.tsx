@@ -42,6 +42,7 @@ const server = {
   /** Called before each list answer; may throw or change the rows. */
   beforeList: null as null | ((params: Params) => void | Promise<void>),
   searchFails: false,
+  searchCut: false,
   deleteFails: false
 }
 const unavailable = (): Error => new Error('Request failed with status code 503')
@@ -99,6 +100,11 @@ vi.mock('../lib/apiClient', () => ({
       }
       server.searches.push(body)
       if (server.searchFails) throw unavailable()
+      if (server.searchCut)
+        return {
+          data: { items: [], current_page: 1, per_page: body.per_page, total_pages: 1 },
+          headers: { 'x-omi-list-truncated': 'true' }
+        }
       const q = String(body.query).toLowerCase()
       const page = Number(body.page)
       const per = Number(body.per_page)
@@ -245,6 +251,7 @@ beforeEach(() => {
     searches: [],
     beforeList: null,
     searchFails: false,
+    searchCut: false,
     deleteFails: false
   })
   ;(window as unknown as { omi: unknown }).omi = {
@@ -515,6 +522,21 @@ describe('search', () => {
     server.searchFails = false
     await searchFor('nothing like this')
     expect(screen.getByText('No matching conversations')).toBeTruthy()
+  })
+
+  it('an answer that was cut short is not "nothing found" either', async () => {
+    server.rows = make(120)
+    server.searchCut = true
+    await open()
+    await searchFor('Talk 110')
+    expect(screen.getByText('Could not search conversations')).toBeTruthy()
+    expect(screen.queryByText('No matching conversations')).toBeNull()
+
+    server.searchCut = false
+    fireEvent.click(screen.getByText('Try again'))
+    await act(async () => {})
+    await settled()
+    expect(titles()).toEqual(['Talk 110'])
   })
 })
 

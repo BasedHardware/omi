@@ -462,11 +462,13 @@ export function Conversations(): React.JSX.Element {
         if (!Array.isArray(r.data?.items)) throw new Error('Invalid search response')
         if (!isCurrent()) return
         const found = r.data.items.map(cloudToRow)
+        // The server ran out of time and sent what it had: trying again asks for this page.
+        const cutShort = r.headers?.['x-omi-list-truncated'] === 'true'
         setSearch((s) => ({
           query: q,
           hits: appendPage(s?.hits ?? [], found),
-          nextPage: r.data.total_pages > page ? page + 1 : null,
-          status: 'idle'
+          nextPage: cutShort ? page : r.data.total_pages > page ? page + 1 : null,
+          status: cutShort ? 'error' : 'idle'
         }))
       } catch (e) {
         console.warn('Conversation search failed:', (e as Error).message)
