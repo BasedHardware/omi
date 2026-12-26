@@ -15,6 +15,8 @@ umask 022
 sh scripts/generate_ios_custom_config.sh ios/Config/Prod/GoogleService-Info.plist ios/Flutter/
 flutter pub get > /dev/null
 dart run build_runner build --delete-conflicting-outputs --build-filter='lib/env/*.g.dart' > /dev/null
+# The filtered run deletes the other generated file, which is checked in.
+git checkout -- lib/utils/manifest/manifest.g.dart
 bash scripts/verify_prod_env.sh
 flutter build ios --no-pub --release --flavor prod --config-only --no-codesign \
   --build-name 1.0.623 --build-number 1 --dart-define=OMI_BUILD_NUMBER=1 --dart-define=OMI_APP_PROFILE=mobile_beta
