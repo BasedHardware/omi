@@ -269,7 +269,7 @@ class RouterFlowTests(unittest.IsolatedAsyncioTestCase):
                 conversation_created, "page_account", side_effect=lambda request, uid, omi_token='': uid
             ),
             unittest.mock.patch.object(
-                conversation_created, "start_oauth", side_effect=lambda response, uid, state=None: response
+                conversation_created, "start_oauth", side_effect=lambda response, uid, state=None: state or "state"
             ),
             unittest.mock.patch.object(
                 conversation_created, "start_session", side_effect=lambda response, uid: response

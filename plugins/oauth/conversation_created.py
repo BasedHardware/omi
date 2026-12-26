@@ -67,7 +67,8 @@ def response_setup_notion_crm_page(request: Request, uid: str, err: str):
             "error_message": err if err != "" else None,
         },
     )
-    return start_oauth(response, uid, state)
+    start_oauth(response, uid, state)
+    return response
 
 
 @router.get('/auth/notion/callback', response_class=HTMLResponse, tags=['notion'])
