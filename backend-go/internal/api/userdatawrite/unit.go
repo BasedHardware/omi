@@ -1,4 +1,4 @@
-// Package userdatawrite declares the unmounted user-data mutations.
+// Package userdatawrite declares evidence ingestion and conversation action cleanup.
 package userdatawrite
 
 import (
@@ -13,10 +13,10 @@ type Document = map[string]any
 
 // Command describes one authenticated mutation. The owner always comes from Call.
 type Command struct {
-	Op, ID, Value string
-	Fields        Document
-	Items         []Document
-	IDs           []string
+	Op, ID                          string
+	Platform, Agent, Build, Version string
+	Fields                          Document
+	Items                           []Document
 }
 
 // Store commits a complete mutation under the caller's deletion fence.
@@ -48,40 +48,31 @@ func (d definition) policy() apix.Policy {
 	return p
 }
 
-// Unit builds only routes without an existing owner.
+// Unit retains the separate conversation action-item mutation.
 func Unit(s Store) apix.Unit {
-	u := apix.Unit{Name: "userdatawrite", Reasons: []apix.Reason{"userdata_refused"}}
-	for _, d := range []definition{
-		{"POST", "/v3/memories/batch", "create", "memories:batch", 30, true},
-		{"POST", "/v3/memory-imports/batch", "import", "memory_imports:batch", 60, true},
-		{"POST", "/v3/memories/review-queue/{review_id}/resolve", "resolve", "memories:review", 120, true},
-		{"DELETE", "/v3/memories/batch", "batch", "memories:delete_batch", 10, true},
-		{"DELETE", "/v3/memories/{memory_id}", "delete", "memories:delete", 60, false},
-		{"DELETE", "/v3/memories", "clear", "memories:delete_all", 2, false},
-		{"POST", "/v3/memories/{memory_id}/review", "review", "memories:modify", 120, false},
-		{"POST", "/v3/memories/{memory_id}/revert", "revert", "memories:modify", 120, true},
-		{"PATCH", "/v3/memories/{memory_id}", "edit", "memories:modify", 120, true},
-		{"PATCH", "/v3/memories/{memory_id}/visibility", "visibility", "memories:modify", 120, true},
-		{"PATCH", "/v3/memories/{memory_id}/read", "read", "memories:modify", 120, true},
-		{"PATCH", "/v3/memories/{memory_id}/baseline", "baseline", "memories:modify", 120, false},
-		{"DELETE", "/v1/conversations/{conversation_id}/action-items", "actions", "", 0, false},
-	} {
-		u.Routes = append(u.Routes, apix.Route{Method: d.method, Pattern: d.path, Policy: d.policy(), Handle: handler(s, d.op)})
-	}
-	return u
+	d := definition{"DELETE", "/v1/conversations/{conversation_id}/action-items", "actions", "", 0, false}
+	return apix.Unit{Name: "userdatawrite", Reasons: []apix.Reason{"userdata_refused"}, Routes: []apix.Route{
+		{Method: d.method, Pattern: d.path, Policy: d.policy(), Handle: handler(s, d.op)},
+	}}
 }
 
 func handler(s Store, op string) apix.HandlerFunc {
 	return func(ctx context.Context, call apix.Call, in apix.Input) (apix.Output, error) {
-		c, bad := decode(op, in)
-		if bad != nil {
-			return apix.Output{}, bad
+		c := Command{Op: op, Fields: Document{}}
+		if op == "import" {
+			var bad *apix.Error
+			c, bad = importBody(c, in.Body)
+			if in.Header != nil {
+				c.Platform, c.Agent = in.Header("X-App-Platform"), in.Header("User-Agent")
+				c.Build, c.Version = in.Header("X-App-Build"), in.Header("X-App-Version")
+			}
+			if bad != nil {
+				return apix.Output{}, bad
+			}
+		} else {
+			c.ID = in.Path("conversation_id")
 		}
 		body, err := s.Write(ctx, call, c)
-		out := apix.Output{Body: body}
-		if op == "revert" {
-			out.Header = map[string]string{"Cache-Control": "no-store"}
-		}
-		return out, err
+		return apix.Output{Body: body}, err
 	}
 }

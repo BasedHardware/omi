@@ -1,0 +1,362 @@
+{
+  "expect_go": null,
+  "given": {
+    "clock": "2026-01-02T03:04:05Z",
+    "firestore": {
+      "users/uid-test-w1/daily_summaries/item": {
+        "fields": {
+          "action_items": {
+            "arrayValue": {
+              "values": [
+                {
+                  "mapValue": {
+                    "fields": {
+                      "completed": {
+                        "booleanValue": false
+                      },
+                      "description": {
+                        "stringValue": "D"
+                      },
+                      "id": {
+                        "stringValue": "a1"
+                      },
+                      "priority": {
+                        "stringValue": "high"
+                      },
+                      "source": {
+                        "stringValue": "conversation"
+                      },
+                      "source_conversation_id": {
+                        "stringValue": "c1"
+                      }
+                    }
+                  }
+                }
+              ]
+            }
+          },
+          "action_items_coverage": {
+            "stringValue": "created_in_window"
+          },
+          "carry_conversation_ids": {
+            "arrayValue": {
+              "values": [
+                {
+                  "stringValue": "busy"
+                }
+              ]
+            }
+          },
+          "conversation_refs": {
+            "arrayValue": {
+              "values": [
+                {
+                  "mapValue": {
+                    "fields": {
+                      "duration_seconds": {
+                        "integerValue": "600"
+                      },
+                      "emoji": {
+                        "stringValue": ""
+                      },
+                      "id": {
+                        "stringValue": "c1"
+                      },
+                      "started_at": {
+                        "stringValue": "2026-01-01T09:30:00.500000+00:00"
+                      },
+                      "title": {
+                        "stringValue": "Call"
+                      }
+                    }
+                  }
+                }
+              ]
+            }
+          },
+          "coverage_basis": {
+            "stringValue": "finished_conversations_in_no_earlier_recap"
+          },
+          "covers_until": {
+            "stringValue": "2026-01-01T23:59:59.999999+00:00"
+          },
+          "created_at": {
+            "stringValue": "2026-01-02T03:04:05.123456+00:00"
+          },
+          "date": {
+            "stringValue": "2026-01-01"
+          },
+          "day_emoji": {
+            "stringValue": "📅"
+          },
+          "decisions_made": {
+            "arrayValue": {
+              "values": [
+                {
+                  "mapValue": {
+                    "fields": {
+                      "conversation_id": {
+                        "nullValue": null
+                      },
+                      "decision": {
+                        "stringValue": "F"
+                      }
+                    }
+                  }
+                }
+              ]
+            }
+          },
+          "headline": {
+            "stringValue": "H"
+          },
+          "hidden": {
+            "booleanValue": false
+          },
+          "highlights": {
+            "arrayValue": {
+              "values": [
+                {
+                  "mapValue": {
+                    "fields": {
+                      "conversation_ids": {
+                        "arrayValue": {
+                          "values": [
+                            {
+                              "stringValue": "c1"
+                            },
+                            {
+                              "stringValue": "c2"
+                            }
+                          ]
+                        }
+                      },
+                      "emoji": {
+                        "stringValue": "💡"
+                      },
+                      "summary": {
+                        "stringValue": "S"
+                      },
+                      "topic": {
+                        "stringValue": "T"
+                      }
+                    }
+                  }
+                }
+              ]
+            }
+          },
+          "id": {
+            "stringValue": "item"
+          },
+          "knowledge_nuggets": {
+            "arrayValue": {
+              "values": []
+            }
+          },
+          "locations": {
+            "arrayValue": {
+              "values": [
+                {
+                  "mapValue": {
+                    "fields": {
+                      "address": {
+                        "stringValue": "A"
+                      },
+                      "conversation_id": {
+                        "stringValue": "c1"
+                      },
+                      "latitude": {
+                        "doubleValue": 1.5
+                      },
+                      "longitude": {
+                        "integerValue": "-2"
+                      },
+                      "time": {
+                        "stringValue": "10:00"
+                      }
+                    }
+                  }
+                }
+              ]
+            }
+          },
+          "memories_learned": {
+            "arrayValue": {
+              "values": [
+                {
+                  "mapValue": {
+                    "fields": {
+                      "captured_at": {
+                        "stringValue": "2026-01-01T09:00:00+00:00"
+                      },
+                      "category": {
+                        "stringValue": "work"
+                      },
+                      "content": {
+                        "stringValue": "Learned"
+                      },
+                      "memory_id": {
+                        "stringValue": "m1"
+                      }
+                    }
+                  }
+                }
+              ]
+            }
+          },
+          "memories_learned_coverage": {
+            "stringValue": "bounded_review_selection_max_3_from_600_newest_updated; not all stored memories"
+          },
+          "notification_delivery_completed": {
+            "booleanValue": true
+          },
+          "overview": {
+            "stringValue": "O"
+          },
+          "read_contract_version": {
+            "integerValue": "2"
+          },
+          "stats": {
+            "mapValue": {
+              "fields": {
+                "action_items_count": {
+                  "integerValue": "1"
+                },
+                "action_items_created": {
+                  "integerValue": "1"
+                },
+                "memories_created": {
+                  "integerValue": "4"
+                },
+                "memories_learned_count": {
+                  "integerValue": "1"
+                },
+                "proactive_moments": {
+                  "integerValue": "1"
+                },
+                "reported_device_watching_minutes": {
+                  "integerValue": "15"
+                },
+                "summarized_conversations": {
+                  "integerValue": "2"
+                },
+                "total_conversations": {
+                  "integerValue": "2"
+                },
+                "total_duration_minutes": {
+                  "integerValue": "30"
+                },
+                "watching_by_hour": {
+                  "arrayValue": {
+                    "values": [
+                      {
+                        "mapValue": {
+                          "fields": {
+                            "hour": {
+                              "stringValue": "2026-01-01T10:00:00+00:00"
+                            },
+                            "minutes": {
+                              "integerValue": "12"
+                            }
+                          }
+                        }
+                      }
+                    ]
+                  }
+                },
+                "watching_coverage": {
+                  "stringValue": "synced_observations_only; capture_completeness_unknown"
+                },
+                "watching_minutes": {
+                  "integerValue": "12"
+                },
+                "watching_minutes_basis": {
+                  "stringValue": "screen_observation_interval_union"
+                },
+                "watching_minutes_unit": {
+                  "stringValue": "minutes"
+                }
+              }
+            }
+          },
+          "unresolved_questions": {
+            "arrayValue": {
+              "values": []
+            }
+          },
+          "visibility": {
+            "stringValue": "shared"
+          },
+          "window_basis": {
+            "stringValue": "since_previous_recap"
+          },
+          "window_end": {
+            "stringValue": "2026-01-01T23:59:59.999999+00:00"
+          },
+          "window_start": {
+            "stringValue": "2026-01-01T00:00:00+00:00"
+          }
+        }
+      }
+    },
+    "id_seed": 7,
+    "providers": [],
+    "redis": {
+      "dev_api_key:fbbbb6de2aa74c3c9570d2d8db1de31eadb66113c96034a7adb21243754d7683": "{\"user_id\": \"uid-test-w1\", \"app_id\": \"developer_api\", \"scopes\": [\"conversations:read\"], \"key_id\": \"key-uid-test-w1\", \"auth_context_version\": 1}",
+      "rl:dev:conversation_reads_total:dev:uid-test-w1:developer_api:key-uid-test-w1": "60"
+    }
+  },
+  "id": "developer-read-daily-summaries-limited",
+  "normalize": [
+    "server-timestamp-in-window"
+  ],
+  "python": {
+    "commit": "3625e6c9fcf4a7ca26bb073e8d675c347afce86f",
+    "recorder": "port-goldens/1"
+  },
+  "rules": [
+    "developer.daily-summaries-limited"
+  ],
+  "schema": "parity-case/v1",
+  "then": {
+    "body": {
+      "detail": "Rate limit exceeded. Try again in 3600s."
+    },
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 1,
+      "firestore_writes": 0,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {},
+    "headers": {
+      "content-type": "application/json",
+      "retry-after": "3600",
+      "x-ratelimit-limit": "60",
+      "x-ratelimit-remaining": "0"
+    },
+    "redis_changed": {
+      "rl:dev:conversation_reads_total:dev:uid-test-w1:developer_api:key-uid-test-w1": {
+        "ttl": 3600,
+        "type": "string",
+        "value": "61"
+      }
+    },
+    "status": 429
+  },
+  "unit": "developer-read",
+  "when": {
+    "headers": [
+      [
+        "Authorization",
+        "Bearer omi_dev_dddddddddddddddddddddddddddddddd"
+      ]
+    ],
+    "method": "GET",
+    "path": "/v1/dev/user/daily-summaries",
+    "query": []
+  }
+}

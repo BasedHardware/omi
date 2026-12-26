@@ -1,0 +1,75 @@
+{
+  "expect_go": null,
+  "given": {
+    "clock": "2026-01-02T03:04:05.125Z",
+    "env": {},
+    "firestore": {},
+    "id_seed": 1,
+    "providers": [],
+    "redis": {}
+  },
+  "id": "desktop-control-publish-bad-type",
+  "normalize": [
+    "server-timestamp-in-window"
+  ],
+  "python": {
+    "commit": "4afc02c2643f6c461f1ede43641ec5d1fc8242e6",
+    "recorder": "port-goldens/1"
+  },
+  "rules": [
+    "previews/publish"
+  ],
+  "schema": "parity-case/v1",
+  "then": {
+    "body": {
+      "detail": [
+        {
+          "input": 123,
+          "loc": [
+            "body",
+            "notes"
+          ],
+          "msg": "Input should be a valid string",
+          "type": "string_type"
+        }
+      ]
+    },
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 0,
+      "firestore_writes": 0,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {},
+    "headers": {
+      "content-type": "application/json"
+    },
+    "status": 422
+  },
+  "unit": "desktop-control",
+  "when": {
+    "headers": [
+      [
+        "Secret-Key",
+        "apitest-preview-publish-key-0123456789abcdef"
+      ]
+    ],
+    "json": {
+      "app_name": "Omi Preview test",
+      "built_at": "2026-01-01T00:00:00Z",
+      "bundle_id": "com.omi.preview.p8385095871",
+      "dmg_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "dmg_url": "https://storage.googleapis.com/omi_macos_updates/previews/test-preview/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/Omi-Preview.dmg",
+      "notarization": "stapled",
+      "notes": 123,
+      "signer": "Example",
+      "slug": "test-preview",
+      "source_sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "url_scheme": "omi-preview-p8385095871"
+    },
+    "method": "POST",
+    "path": "/v2/desktop/previews/publish"
+  }
+}

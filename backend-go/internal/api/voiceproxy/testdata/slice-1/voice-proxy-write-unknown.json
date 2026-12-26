@@ -1,31 +1,83 @@
 {
-  "schema": "parity-case/v1",
-  "unit": "voice-proxy",
-  "id": "voice-proxy-write-unknown",
-  "rules": [
-    "vp-voice-set"
-  ],
+  "expect_go": null,
   "given": {
     "clock": "2026-01-02T03:04:05.125Z",
-    "id_seed": 1,
     "firestore": {
       "users/uid-test-voice-proxy": {
         "fields": {
-          "full_name": {
-            "stringValue": "Guest"
-          },
           "assistant_voice_id": {
             "stringValue": "Kore"
+          },
+          "full_name": {
+            "stringValue": "Guest"
           }
         }
       }
     },
-    "redis": {},
-    "providers": []
+    "id_seed": 1,
+    "providers": [],
+    "redis": {}
   },
+  "id": "voice-proxy-write-unknown",
+  "normalize": [
+    "server-timestamp-in-window"
+  ],
+  "python": {
+    "commit": "1867b4a082717ff1efab715ed444af1dbacb845a",
+    "recorder": "port-goldens/1"
+  },
+  "rules": [
+    "vp-voice-set"
+  ],
+  "schema": "parity-case/v1",
+  "then": {
+    "body": {
+      "voice_id": "Charon"
+    },
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 4,
+      "firestore_writes": 2,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {
+      "batch_pipeline_privacy/98154423ae4e7b12617ee58886d1f09ddd630d47f2476e020d523e5e54062263": {
+        "fields": {
+          "memo_schema": {
+            "integerValue": "1"
+          },
+          "memo_token": {
+            "stringValue": "09d098cec8834f169e67f184f729f7c9"
+          }
+        }
+      },
+      "users/uid-test-voice-proxy": {
+        "fields": {
+          "assistant_voice_id": {
+            "stringValue": "Charon"
+          },
+          "full_name": {
+            "stringValue": "Guest"
+          }
+        }
+      }
+    },
+    "headers": {
+      "content-type": "application/json"
+    },
+    "redis_changed": {
+      "batch-privacy-write-window:v1:projects/<project>/databases/(default):98154423ae4e7b12617ee58886d1f09ddd630d47f2476e020d523e5e54062263": {
+        "ttl": 330,
+        "type": "string",
+        "value": "[<server-timestamp>, null, null]"
+      }
+    },
+    "status": 200
+  },
+  "unit": "voice-proxy",
   "when": {
-    "method": "PATCH",
-    "path": "/v1/users/voice",
     "headers": [
       [
         "Authorization",
@@ -34,8 +86,8 @@
     ],
     "json": {
       "voice_id": "unknown"
-    }
-  },
-  "normalize": [],
-  "then": null
+    },
+    "method": "PATCH",
+    "path": "/v1/users/voice"
+  }
 }

@@ -3,15 +3,14 @@ package voiceproxystore
 import (
 	"os"
 	"testing"
-	"time"
 
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix/apixtest"
-	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
+
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore/docstoretest"
 )
 
-func TestColdReleaseFailureRetriesWithoutWaitingForSnapshotTTL(t *testing.T) {
+func TestColdReleaseFailureRetries(t *testing.T) {
 	t.Parallel()
 	healthy := docstoretest.Open(t)
 	failed, err := docstore.Open(t.Context(), docstore.Config{Project: "demo-voiceproxy-recovery", Emulator: os.Getenv(docstoretest.HostEnv)})
@@ -21,8 +20,7 @@ func TestColdReleaseFailureRetriesWithoutWaitingForSnapshotTTL(t *testing.T) {
 	if closeErr := failed.Close(); closeErr != nil {
 		t.Fatal(closeErr)
 	}
-	c := clock.Fixed{T: time.Unix(1000, 0)}
-	r, err := NewReleases(failed, c, func() {})
+	r, err := NewReleases(failed, func() {})
 	if err != nil {
 		t.Fatal(err)
 	}

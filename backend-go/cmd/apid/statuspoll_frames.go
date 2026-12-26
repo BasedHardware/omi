@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/BasedHardware/omi/backend-go/cmd/internal/heldwire"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/syncreceipts"
 	"github.com/BasedHardware/omi/backend-go/internal/api/synchttp"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
@@ -94,7 +95,7 @@ func frameRuns(raw string) []pollRun {
 type sampleSpan struct{ start, end int64 }
 
 func frameText(job map[string]any, parts map[string]any) ([]sampleSpan, bool) {
-	if job["state"] != "committed" || job["recovery_state"] != nil && job["recovery_state"] != "recovered" || pollFlag(job, "shadow") || pollFlag(job, "source_alias") || pollFlag(job, "source_alias_of") {
+	if job["state"] != "committed" || job["recovery_state"] != nil && job["recovery_state"] != "recovered" || heldwire.Flag(job, "shadow") || heldwire.Flag(job, "source_alias") || heldwire.Flag(job, "source_alias_of") {
 		return nil, false
 	}
 	for _, key := range []string{"speech_redrive", "terminal_disposition", "silence_disposition"} {

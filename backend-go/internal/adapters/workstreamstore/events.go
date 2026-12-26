@@ -123,13 +123,13 @@ func parentSequence(tx *docstore.Tx, parent docstore.Ref, expected int64) (int64
 	exists, err := tx.Get(parent, &row)
 	switch {
 	case err != nil:
-		return 0, err
+		return 0, errors.Join(workstreams.ErrMalformedJournal, err)
 	case !exists:
 		return 0, workstreams.ErrWorkflowMissing
 	case row.Generation != expected:
 		return 0, workstreams.ErrWorkflowConflict
 	case row.Sequence < 0 || row.Sequence == math.MaxInt64:
-		return 0, errors.New("invalid workstream sequence")
+		return 0, workstreams.ErrMalformedJournal
 	default:
 		return row.Sequence, nil
 	}

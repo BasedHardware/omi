@@ -16,8 +16,8 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
 )
 
-// Python signs compact JSON with ensure_ascii=True and no HTML escaping.
-func proofJSON(values any) (string, error) {
+// ProofJSON reproduces Python compact JSON with ensure_ascii=True and no HTML escaping.
+func ProofJSON(values any) (string, error) {
 	var buf bytes.Buffer
 	enc := json.NewEncoder(&buf)
 	enc.SetEscapeHTML(false)
@@ -39,7 +39,7 @@ func proofJSON(values any) (string, error) {
 
 // RecoveryKey binds the first observation to this device and exact WAL.
 func (q Probe) RecoveryKey(target string) (string, error) {
-	data, err := proofJSON([]string{q.Device, target, q.ContentID})
+	data, err := ProofJSON([]string{q.Device, target, q.ContentID})
 	if err != nil {
 		return "", err
 	}
@@ -47,7 +47,7 @@ func (q Probe) RecoveryKey(target string) (string, error) {
 }
 
 func (p Ports) signed(sig string, values ...any) bool {
-	data, err := proofJSON(values)
+	data, err := ProofJSON(values)
 	return err == nil && hmac.Equal([]byte(sig), []byte(sign(p.Secret, data)))
 }
 
@@ -168,7 +168,7 @@ func (p Ports) prepare(ctx context.Context, c apix.Call, q Probe, source retrySo
 		return o, nil
 	}
 	expiry := strconv.FormatInt(now+120, 10)
-	data, err := proofJSON([]string{"wal-coverage-recovery-v1", c.Tenant(), q.Device, target, q.ContentID, expiry})
+	data, err := ProofJSON([]string{"wal-coverage-recovery-v1", c.Tenant(), q.Device, target, q.ContentID, expiry})
 	if err == nil {
 		o.Header = headers{"X-Omi-Wal-Coverage-Recovery": expiry + "." + sign(p.Secret, data)}
 	}
@@ -177,7 +177,7 @@ func (p Ports) prepare(ctx context.Context, c apix.Call, q Probe, source retrySo
 
 // WALBinding hashes the compact, ASCII JSON tuple stored by record_wal_handoff.identity.
 func WALBinding(fields []any) (string, error) {
-	data, err := proofJSON(fields)
+	data, err := ProofJSON(fields)
 	if err != nil {
 		return "", err
 	}

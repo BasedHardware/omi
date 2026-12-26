@@ -90,6 +90,10 @@ func (c *Cards) Allowed(fields map[string]any) (bool, error) {
 // cannot be verified, and ErrHidden when nothing is left. A reduced row is output only: nothing
 // stored about the whole card may be added to it.
 func (c *Cards) Project(row readmodel.Row) (card readmodel.Row, reduced bool, err error) {
+	return c.project(row, true)
+}
+
+func (c *Cards) project(row readmodel.Row, owner bool) (card readmodel.Row, reduced bool, err error) {
 	raw := row["v3_recording_ids"]
 	list, isList := raw.([]any)
 	if raw == nil || isList && len(list) == 0 {
@@ -109,7 +113,7 @@ func (c *Cards) Project(row readmodel.Row) (card readmodel.Row, reduced bool, er
 	if len(ids) == 0 {
 		return nil, false, ErrHidden // not a list
 	}
-	claims, err := c.gather(cid, ids)
+	claims, err := c.gather(cid, ids, owner)
 	if err != nil {
 		return nil, false, err
 	}
@@ -122,7 +126,7 @@ func (c *Cards) Project(row readmodel.Row) (card readmodel.Row, reduced bool, er
 
 // gather reads the card's recordings, then the deletion marker of every other card that claims
 // part of one.
-func (c *Cards) gather(cid string, ids []string) (*claims, error) {
+func (c *Cards) gather(cid string, ids []string, owner bool) (*claims, error) {
 	if err := c.load(ids); err != nil {
 		return nil, err
 	}
@@ -145,7 +149,7 @@ func (c *Cards) gather(cid string, ids []string) (*claims, error) {
 		return nil, unread(err)
 	}
 	for i, id := range others {
-		if err := out.neighbour(out.others[id], found[i].Exists); err != nil {
+		if err := out.neighbour(out.others[id], found[i].Exists, owner); err != nil {
 			return nil, err
 		}
 	}
@@ -252,4 +256,15 @@ func unread(err error) error {
 		return ErrHidden // an id that names no document, as Python's rejected lookup
 	}
 	return fmt.Errorf("%w: %w", ErrUnread, err)
+}
+
+// SharedCard allows screenshots only for a whole, verified card. Owner-only
+// text or a partial projection cannot authorize sharing the original pixels.
+func SharedCard(tx docstore.TenantReadTx, owner string, row map[string]any) bool {
+	cards := New(tx, owner)
+	if ok, err := cards.pairingAllows(row); err != nil || !ok {
+		return false
+	}
+	_, reduced, err := cards.project(row, false)
+	return err == nil && !reduced
 }

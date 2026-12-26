@@ -1,27 +1,63 @@
-# Voice proxy, Slice 1
+# Desktop downloads and voice preferences
 
-The staged unit serves voice preferences and the legacy desktop feed. Its optional daily
-model pick uses a separate port. See the [design](../../../docs/ports/voice-proxy/DESIGN.md).
+The public download and latest endpoints query desktop_releases in descending build order.
+Only a live stable release qualifies. The separate v2 appcast is served by updates.
+No desktop client in this checkout requests the old root appcast. The vendor-backed
+model selector remains on Python pending provider approval.
 
-| Contract | Test |
-| --- | --- |
-| V1–V4 require a tenant principal and the deletion gate. V5–V7 are public. V4 requires Approval A and a model port. Each route declares its effect. | `TestSliceOneRoutePoliciesAndMountGate` |
-| Invalid PATCH JSON and a blank V4 uid stop before accessing a port. | `TestVoicePatchMalformedJSONAndBlankModelUID` |
-| Draft fixtures use the seven Slice 1 rules and assert exact response bytes against the Python helpers. | `TestSliceOneDraftCases` in `voiceproxystore` |
+`TestSliceOneRoutePoliciesAndMountGate` checks route effects and authentication.
+`TestVoicePatchMalformedJSON` covers syntax errors. The shell limits PATCH to 1 MiB.
+The four authenticated routes require activity hooks. Client keys are the two optional
+public client settings captured when apid builds the unit.
 
-## Local apid mount
+Record from backend with the emulator and replay from backend-go with Redis and Firestore.
 
-Only the catalogue and owner preference GETs and the fenced preference PATCH
-are in the voice-proxy inventory. Keep the desktop feed and model provider
-separate. No synthesis request is made by these routes. For activity parity
-use route mode with APID_READONLY_ACTIVITY=on and Redis. The catalogue needs
-no business read, the preference GET reads one owner, and PATCH merges one
-field under the deletion fence.
+```sh
+../backend-go/scripts/with-firestore.sh env PYTHONPATH=../backend-go .venv/bin/python -m parity.port_goldens record --jobs 3 --unit voice-proxy --dir ../backend-go/internal/api/voiceproxy/testdata/slice-1
+cd ../backend-go
+./scripts/with-firestore.sh ./scripts/with-redis.sh go test ./cmd/apidreplay -run TestVoiceProxy
+```
 
-TestVoicePreferences in cmd/apidreplay checks the recorded Python responses,
-activity, deletion refusals and changed documents. To refresh from backend,
-run the port_goldens README command with unit voice-proxy and directory
-../backend-go/cmd/apidreplay/testdata/voice-proxy.
+## Cutover boundaries
+
+Keep release creation on Python. The stable promotion workflow still calls
+`POST /updates/releases` with X-Release-Secret. The global transaction
+allowlist in docstore/global_tx.go does not include desktop_releases.
+The v2 stable promotion route belongs to desktop-control. The root appcast and
+legacy promotion PATCH have no callers in this checkout.
+
+Realtime usage and minting are registered separately in desktop-realtime.
+Keep BYOK chat and BYOK Gemini routing with their Python provider and
+metering paths. The Python pod's preStop drain belongs to its listen sockets.
+
+The two public reads require the existing descending build_number index on
+desktop_releases. Both scan all matching rows, in Go in pages of 500. An exact
+multiple of 500 costs an extra empty query. The voice read fetches one user
+document alongside the deletion fence. The write merges one user document
+through the fence. Keep the activity and privacy hooks enabled in full mode.
+
+## Desktop synthesis
+
+Run desktop-speech separately from public probes with a shared Redis and
+FFmpeg with libmp3lame on PATH. TTS_PROVIDER selects gemini (default,
+GEMINI_API_KEY) or legacy (OPENAI_API_KEY) at process startup. Keep BYOK
+headers on Python as for usage-quota. The batch admission lane is disabled
+in this revision. Recheck admission before enabling that lane.
+
+A supplied voice costs one user read for time_zone. Otherwise both runtimes
+also read assistant_voice_id. Go checks the deletion marker on each read.
+Redis charges the burst and daily totals together before provider access.
+The input bound is 1 MiB, Gemini events 16 MiB and legacy MP3 32 MiB.
+Provider timeouts are total budgets of 60 and 30 seconds respectively.
+Use the same FFmpeg build for recording and replay. The tests compare SHA-256
+of silence encoded through the actual stream and skip no audio bytes.
+
+```sh
+cd ../backend
+../backend-go/scripts/with-firestore.sh ../backend-go/scripts/with-redis.sh env PYTHONPATH=../backend-go .venv/bin/python ../backend-go/internal/api/voiceproxy/testdata/record_speech.py
+cd ../backend-go
+./scripts/with-firestore.sh ./scripts/with-redis.sh go test -race ./cmd/apidreplay -run TestDesktopSpeech
+```
 
 ## Voice inbox reads
 

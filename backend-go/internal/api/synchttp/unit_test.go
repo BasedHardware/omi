@@ -239,6 +239,12 @@ func TestLivePollAndFence(t *testing.T) {
 			t.Fatal(i, ok, err)
 		}
 	}
+	if _, err := redis.Do(t.Context(), "SET", "rl:"+coveragePolicy+":"+uid, "60", "PX", "450"); err != nil {
+		t.Fatal(err)
+	}
+	if o := coverageLimit(t.Context(), c, cache); o.Status != 429 || o.Header["Retry-After"] != "0" {
+		t.Fatalf("final partial second: %+v", o)
+	}
 	for _, hash := range []string{"a", "a", "b"} {
 		ok, err := cache.Manifest(t.Context(), c, "conversation", hash)
 		if err != nil || ok != (hash == "a") {

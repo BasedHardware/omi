@@ -10,13 +10,15 @@ import (
 	integrationapi "github.com/BasedHardware/omi/backend-go/internal/api/integrations"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix/rules"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/pyvalue"
 )
 
 // Store owns integration-specific reads.
 type Store struct {
-	docs *docstore.Store
+	Clock clock.Clock
+	docs  *docstore.Store
 }
 
 // New builds an integration store over Firestore.
@@ -24,7 +26,7 @@ func New(docs *docstore.Store) (*Store, error) {
 	if docs == nil {
 		return nil, errors.New("integrationsstore: a Firestore store is required")
 	}
-	return &Store{docs: docs}, nil
+	return &Store{docs: docs, Clock: clock.System{}}, nil
 }
 
 func responseError(status int, reason apix.Reason, detail any) *apix.Error {

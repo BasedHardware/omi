@@ -1,0 +1,105 @@
+{
+  "cases": [
+    {
+      "id": "synchttp-capture-end-bad-input",
+      "sha256": "a6b0b43e68d87bfdacd1981d720e62983a2170d2ba92c88c88d7130f85d87dcc"
+    },
+    {
+      "id": "synchttp-capture-end-bad-speech",
+      "sha256": "5b22fb77c1fbb5bd0b519e38aa268cdd0d144f886e7e0b5c697b3233d75da329"
+    },
+    {
+      "id": "synchttp-capture-end-coerce",
+      "sha256": "4992ca26b2454ee1039485763ab0364d67b32908b7035976e2a9af1ef510a2b4"
+    },
+    {
+      "id": "synchttp-capture-end-deleting",
+      "sha256": "79a11b6dd2280f98f02ab6ae90040d38794deab51955b57aae55d99b854643f5"
+    },
+    {
+      "id": "synchttp-capture-end-duplicate",
+      "sha256": "429973aac7e06ee1db0215e1a506872df16ecd019f324a362a064c031c51a735"
+    },
+    {
+      "id": "synchttp-capture-end-empty",
+      "sha256": "fb092ae11f7845a5aab14e250304d58f9d8b7cefdd0e21b9bff854fda396870d"
+    },
+    {
+      "id": "synchttp-capture-end-expired",
+      "sha256": "b6d8a3cacf6d2430ae50f42e10e270a911e2fc0275c332fd5cb7ec62bd3059a1"
+    },
+    {
+      "id": "synchttp-capture-end-fewer",
+      "sha256": "b56e8a54312850ff68324a686b4d3db52ed9849a992d176e194fb22d63a029e0"
+    },
+    {
+      "id": "synchttp-capture-end-invalid-clock",
+      "sha256": "db5a89c31ec53a8c24579151fe52935183eb553fcac2c4ee80fe82bd0a57bdc8"
+    },
+    {
+      "id": "synchttp-capture-end-malformed-marker",
+      "sha256": "bb99e6ed12b241e70b8599645ddae02c0c223e5a28955bee57092b14d85a513c"
+    },
+    {
+      "id": "synchttp-capture-end-malformed",
+      "sha256": "d37b48144be07f838a7cfd57b9f6f37d0c7c72995c0e45f2f68d61d0feff06ab"
+    },
+    {
+      "id": "synchttp-capture-end-missing-auth",
+      "sha256": "eb4b2b2e5481ba41261088e37764afd440d3e2aa39c43bec8780404eb265d857"
+    },
+    {
+      "id": "synchttp-capture-end-older",
+      "sha256": "51215c4c7bc467791a25848290cc4ed144b7d3c6e86c19f3dcd5d02e6fb6a5d4"
+    },
+    {
+      "id": "synchttp-capture-end-other",
+      "sha256": "ccc93100d3040e085d381adeb37bf1cd9761052817b67305a1462e71ef5b1516"
+    },
+    {
+      "id": "synchttp-capture-end-rank",
+      "sha256": "4a299943e68ca227021fb67f71b2c3977c59afb9496b5a71122da5d8fcb655a2"
+    },
+    {
+      "id": "synchttp-capture-end-silence",
+      "sha256": "a35ed6c46e685cccf0d2baee0806e2727d4cba733e72af9c6d57b773d5cbaf8b"
+    },
+    {
+      "id": "synchttp-capture-end-stale",
+      "sha256": "5dbdcf742babf043aede140f0baf4b3383fb305851d016191f65c73d14891ec2"
+    },
+    {
+      "id": "synchttp-capture-end-stored",
+      "sha256": "c6de3854f42fd747979a4709fb1ff14192db1ca43d8868410fa701cbecbeb5a8"
+    },
+    {
+      "id": "synchttp-capture-end-syntax",
+      "sha256": "5eccb62d2303ebe0331ffaf688dea478efbbb01b88b375b7191729dad952632b"
+    },
+    {
+      "id": "synchttp-capture-end-too-large",
+      "sha256": "5129a620aec90d06624fe0d51a61a20f437e12814839c240551eb64ad3f84a26"
+    },
+    {
+      "id": "synchttp-capture-end-unbound",
+      "sha256": "b3098653059f987c4369c96f8138c7750f9a5f067cbbcc15aa7a59462dde7af3"
+    },
+    {
+      "id": "synchttp-capture-end-unknown",
+      "sha256": "72d9acfa32bcbe1595c9d50b707e08c9958535e83d8d4e6cf4e2ab83f34d36c0"
+    }
+  ],
+  "python": {
+    "commit": "edb0490cd8e411a88cf2893dbd979c55d682a646",
+    "recorder": "port-goldens/1"
+  },
+  "python_sources": {
+    "backend/database/capture_end.py": "9f233114243cddf81090adee7dc708c5216fa4facaeef693c2352afcc95dcb3e",
+    "backend/database/pipeline_ledger.py": "78026324bc19687e27489294b99e145a0575d748e50b3f9b5961a135712cb0c6",
+    "backend/models/sync_job_status.py": "f5b6de5155373e6731bcbe366ccb0419b86077b8a82bcca90b3d163caee69c13",
+    "backend/routers/sync.py": "c8893684fc1dd5bd2a50a9cfe435f9de5bee491c1068216d7c78b214bf4719a8",
+    "backend/utils/sync/capture_end.py": "df759afb6eb12bce13bafdbc8d93245df9b9c1d920229f75139ebf91ba3aefac"
+  },
+  "schema": "parity-manifest/v1",
+  "unit": "synchttp-capture-end"
+}

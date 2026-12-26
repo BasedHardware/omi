@@ -1,4 +1,4 @@
-// Package integrationstail declares the unmounted integration routes.
+// Package integrationstail declares integration routes and the X account subset.
 package integrationstail
 
 import (
@@ -14,7 +14,6 @@ type Ports struct {
 	Calendar  CalendarStore
 	Google    Google
 	Jobs      Jobs
-	Imports   Imports
 	Messaging Messaging
 	Settings  Settings
 	Hooks     map[string]Webhook
@@ -55,7 +54,6 @@ func limited(r apix.Route, name string, n int, window time.Duration, outage apix
 // Unit constructs the dark unit without starting workers or contacting providers.
 func Unit(p Ports) apix.Unit {
 	routes := p.calendarRoutes()
-	routes = append(routes, p.importRoutes()...)
 	routes = append(routes, p.messageRoutes()...)
 	routes = append(routes, p.xRoutes()...)
 	return apix.Unit{Name: "integrationstail", Reasons: Reasons(), Routes: routes}

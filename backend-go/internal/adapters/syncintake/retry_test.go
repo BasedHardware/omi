@@ -67,7 +67,7 @@ func TestRetryFastAPI(t *testing.T) {
 			break
 		}
 	}
-	h := apitest.Open(t, unit, apitest.Deps{Gate: retryGate{db.Store}, Limiter: apitest.Unlimited{}}).Handler()
+	h := apitest.Open(t, unit, apitest.Deps{Gate: retryGate{db.Store}, Limiter: apitest.Unlimited{}, ActivityHook: apitest.IgnoreActivity}).Handler()
 	send := func(tc probeCase, uid string) *httptest.ResponseRecorder {
 		r := httptest.NewRequestWithContext(t.Context(), http.MethodPut, "/v2/sync-local-files", bytes.NewReader(tc.Payload))
 		if uid != "" {
@@ -110,7 +110,7 @@ func TestRetryFastAPI(t *testing.T) {
 			t.Fatal(marshalErr)
 		}
 		if w.Code != tc.Status || !bytes.Equal(got, want) || w.Header().Get("X-Omi-Wal-Coverage") != tc.Wait ||
-			w.Header().Get("X-Omi-Wal-Coverage-Recovery") != tc.Grant || w.Header().Get("Retry-After") != "" {
+			w.Header().Get("X-Omi-Wal-Coverage-Recovery") != tc.Grant || (w.Header().Get("Retry-After") != "") != (tc.Status == http.StatusServiceUnavailable) {
 			t.Errorf("%s: %d %v %s", tc.Name, w.Code, w.Header(), w.Body)
 		}
 	}
@@ -147,7 +147,7 @@ func TestRetryFastAPI(t *testing.T) {
 	// Simulate deletion between auth and the handoff read. The stale gate
 	// must not turn a refused transaction into an ordinary 204.
 	store.Waits = NewWaitPolicy(redis, lookup)
-	h = apitest.Open(t, unit, apitest.Deps{Gate: apitest.OpenGate{}, Limiter: apitest.Unlimited{}}).Handler()
+	h = apitest.Open(t, unit, apitest.Deps{Gate: apitest.OpenGate{}, Limiter: apitest.Unlimited{}, ActivityHook: apitest.IgnoreActivity}).Handler()
 	check("conversation", "owner", 503)
 }
 

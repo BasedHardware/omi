@@ -13,7 +13,7 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
 )
 
-func admit(ctx context.Context, call apix.Call, p Ports, policy routePolicy, in apix.Input) (map[string]string, *apix.Error) {
+func admit(ctx context.Context, call apix.Call, p Ports, policy routePolicy, in apix.Input, path string) (map[string]string, *apix.Error) {
 	headers := make(map[string]string)
 	fences := []Fence{p.Fences.Cutover, p.Fences.Directory}
 	if policy.auth == apix.AuthDevAPIKey {
@@ -32,8 +32,17 @@ func admit(ctx context.Context, call apix.Call, p Ports, policy routePolicy, in 
 			Status: 403, Reason: apix.ReasonForbidden, Detail: "Insufficient permissions. Required scope: " + policy.scope,
 		}
 	}
+	// The folder list's dependency charges its budgets without the request
+	// (routers/developer.py get_user_folders, dependencies.py:503-505), so its line has none.
+	var attribution *apix.Attribution
+	if path != userPath+"folders" {
+		a := call.Attribution()
+		attribution = &a
+	}
 	for _, limit := range policy.buckets {
-		if refusal := take(ctx, call, p.Limits, limit); refusal != nil {
+		refusal := take(ctx, call, p.Limits, limit)
+		p.auditLimit(ctx, call, limit.Name, attribution, refusal)
+		if refusal != nil {
 			return headers, refusal
 		}
 	}

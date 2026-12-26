@@ -30,7 +30,6 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/phonecallstore"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/pipelinehttpstore"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/reviewstore"
-	"github.com/BasedHardware/omi/backend-go/internal/adapters/screenframestore"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/sessionstore"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/stagedtaskstore"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/syncreceipts"
@@ -57,7 +56,6 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/api/phonecalls"
 	"github.com/BasedHardware/omi/backend-go/internal/api/pipelinehttp"
 	"github.com/BasedHardware/omi/backend-go/internal/api/review"
-	"github.com/BasedHardware/omi/backend-go/internal/api/screenframes"
 	"github.com/BasedHardware/omi/backend-go/internal/api/stagedtasks"
 	"github.com/BasedHardware/omi/backend-go/internal/api/telemetry"
 	"github.com/BasedHardware/omi/backend-go/internal/api/usercontent"
@@ -126,6 +124,10 @@ func (b *batch) entitlements() (apix.Unit, error) {
 	return entitlements.Unit(entitlements.Ports{Store: entitlementstore.NewUsage(b.docs), Clock: clock.System{}}), nil
 }
 
+func (b *batch) importJobs() (apix.Unit, error) {
+	return integrationstail.JobUnit(integrationstailstore.Store{Docs: b.docs}), nil
+}
+
 func (b *batch) integrations() (apix.Unit, error) {
 	if b.docs == nil {
 		return integrations.UserUnit(integrations.Handlers{}), nil
@@ -181,13 +183,9 @@ func (b *batch) conversations() (apix.Unit, error) {
 		}
 		b.conversationReads = m
 	}
-	list := b.conversationList
+	list := b.historyConfig()
 	if b.flags != nil {
-		gate := syncreceipts.Gate{Snapshot: b.flags.Snapshot}
-		list.ExperimentEnabled = gate.Enabled
-		list.FreeHistory = func(ctx context.Context, call apix.Call) (string, bool) {
-			return gate.FreshPayload(ctx, call, historygate.Key, historygate.MaxFlagAge)
-		}
+		list.ExperimentEnabled = (syncreceipts.Gate{Snapshot: b.flags.Snapshot}).Enabled
 	}
 	list.Redis = homemode.RedisExists(b.redis)
 	views := conversationviews.New(b.docs, crypt.New(b.secret)).WithBatchStage(strings.ToLower(strings.TrimSpace(os.Getenv("OMI_ENV_STAGE"))), slog.Default()).
@@ -216,7 +214,9 @@ func (b *batch) itemStore() *actionitemstore.Store {
 }
 
 func (b *batch) goals() (apix.Unit, error) {
-	return goals.Unit(goalstore.New(b.docs, clock.System{}, uuid.NewString, b.itemStore().Invalidator()))
+	store := goalstore.New(b.docs, clock.System{}, uuid.NewString, b.itemStore().Invalidator())
+	store.Lists = b.redis
+	return goals.Unit(store)
 }
 
 func (b *batch) insights() (apix.Unit, error) {
@@ -282,9 +282,15 @@ func (b *batch) content() (apix.Unit, error) {
 	return u, nil
 }
 
-func (b *batch) frames() (apix.Unit, error) {
-	s := screenframestore.Store{Docs: b.docs, Clock: clock.System{}, Codec: crypt.New(b.secret)}
-	return screenframes.Unit(screenframes.Ports{Activity: s, Requests: s, Promotions: s, Screenshots: s, NewID: rand.Text}), nil
+func (b *batch) historyConfig() conversationviews.ListConfig {
+	list := b.conversationList
+	if b.flags != nil {
+		gate := syncreceipts.Gate{Snapshot: b.flags.Snapshot}
+		list.FreeHistory = func(ctx context.Context, call apix.Call) (string, bool) {
+			return gate.FreshPayload(ctx, call, historygate.Key, historygate.MaxFlagAge)
+		}
+	}
+	return list
 }
 
 func (b *batch) workstreams() (apix.Unit, error) {
@@ -292,7 +298,7 @@ func (b *batch) workstreams() (apix.Unit, error) {
 	s := workstreamstore.New(b.docs, c, newID)
 	return workstreams.Unit(workstreams.Ports{
 		Focus:       s,
-		Attention:   s,
+		Attention:   s.WithAttention(workstreamstore.AttentionConfig{ExpireNonRetryable: !strings.EqualFold(strings.TrimSpace(os.Getenv("PROCESSING_ATTENTION_NON_RETRYABLE_EXPIRY_ENABLED")), "false")}),
 		Events:      s,
 		Checkpoints: s,
 		Artifacts:   s,
@@ -407,15 +413,32 @@ func (b *batch) phone() (apix.Unit, error) {
 	}), nil
 }
 
-func (b *batch) voicePreferences() (apix.Unit, error) {
-	if b.docs == nil {
-		return voiceproxy.Preferences(nil), nil
+func (b *batch) promoter() (stagedtaskstore.Promoter, error) {
+	if b.mode == 0 {
+		return stagedtaskstore.Promoter{}, nil
 	}
-	store, err := voiceproxystore.NewVoicePrefs(b.docs)
+	s, err := stagedtaskstore.NewResolution(b.docs, b.redis, clock.System{})
 	if err != nil {
-		return apix.Unit{}, err
+		return stagedtaskstore.Promoter{}, err
 	}
-	return voiceproxy.Preferences(store), nil
+	return stagedtaskstore.Promoter{ResolutionStore: s, Items: b.itemStore().Invalidator(),
+		EmptyTTL: stagedtaskstore.PromotionTTL(os.Getenv("OMI_STAGED_TASK_PROMOTE_EMPTY_CACHE_ENABLED"), os.Getenv("OMI_STAGED_PROMOTE_LONG_TTL_ENABLED")),
+	}, nil
+}
+
+func (b *batch) createCandidate() (apix.Unit, error) {
+	store, err := b.promoter()
+	return stagedtasks.CreateUnit(store), err
+}
+
+func (b *batch) promote() (apix.Unit, error) {
+	store, err := b.promoter()
+	return stagedtasks.PromotionUnit(store), err
+}
+
+func (b *batch) staging() (apix.Unit, error) {
+	store, err := b.promoter()
+	return stagedtasks.WritesUnit(store), err
 }
 
 func (b *batch) voiceInbox() (apix.Unit, error) {

@@ -127,16 +127,17 @@ func loadRecaps(tx docstore.TenantReadTx, scan docstore.GroupScan, need int) ([]
 		if err != nil {
 			return nil, err
 		}
-		for _, doc := range docs {
-			if visibleMCPRow(doc.Fields) {
-				rows = append(rows, doc.Fields)
-			}
+		visible, err := usercontentstore.VisibleRecaps(tx, docs)
+		if err != nil {
+			return nil, err
 		}
+		rows = append(rows, visible...)
 		if len(docs) < scan.Limit || len(rows) == need {
 			return rows, nil
 		}
 		budget -= len(docs)
-		scan, err = scan.AfterRow(docs[len(docs)-1])
+		tail := docs[len(docs)-1]
+		scan, err = scan.AfterRow(tail)
 		if err != nil {
 			return nil, err
 		}

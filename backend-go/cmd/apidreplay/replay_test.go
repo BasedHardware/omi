@@ -4,19 +4,17 @@
 package apidreplay
 
 import (
-	"bytes"
 	"context"
 	"crypto/rand"
 	"encoding/json"
-	"io"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
-	"net/url"
 	"os"
 	"path/filepath"
 	"sort"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -96,6 +94,7 @@ type env struct {
 	Effects     []modelEffect
 	Variables   map[string]string
 	ProviderURL string
+	Case        []byte
 }
 
 type build func(t *testing.T, e env) apix.Unit
@@ -130,7 +129,22 @@ func replay(t *testing.T, dir string, mount build, options ...mountOption) {
 			t.Fatalf("%s: not a recorded case: %v", file, decodeErr)
 		}
 		route := probe.When.Method + " " + probe.When.Path
-		passed := t.Run(probe.ID, func(t *testing.T) { replayOne(t, dir, host, rdb, raw, mount, options) })
+		passed := t.Run(probe.ID, func(t *testing.T) {
+			uid := redistest.Unique(t, caseUID+"-")
+			// Import IDs and signed cursors bind the exact recorded owner.
+			if probe.When.Path == "/v3/memory-imports/batch" || probe.When.Path == "/v3/memories/ledger-history" || probe.When.Path == "/v3/memories" {
+				uid = caseUID
+			} else if strings.HasPrefix(probe.When.Path, "/v1/knowledge-graph") && len(probe.When.Headers) > 0 && strings.HasSuffix(probe.When.Headers[0][1], "uid-kg-canonical") {
+				uid = "uid-kg-canonical"
+			}
+			if owner := captureOwner(probe.When.Path); owner != "" {
+				uid = owner
+				if len(ownerKeys(t.Context(), t, rdb, uid)) != 0 {
+					t.Fatal("capture fixture requires clean test Redis keys")
+				}
+			}
+			replayAs(t, dir, host, rdb, raw, uid, mount, options)
+		})
 		s := score[route]
 		s[1]++
 		if passed {
@@ -150,14 +164,20 @@ func replay(t *testing.T, dir string, mount build, options ...mountOption) {
 
 func replayOne(t *testing.T, dir, host string, rdb *redisx.Client, raw []byte, mount build, options []mountOption) {
 	t.Helper()
+	replayAs(t, dir, host, rdb, raw, redistest.Unique(t, caseUID+"-"), mount, options)
+}
+
+// replayAs replays one case with uid as the recorded owner.
+func replayAs(t *testing.T, dir, host string, rdb *redisx.Client, raw []byte, uid string, mount build, options []mountOption) {
+	t.Helper()
 	ctx := t.Context()
-	uid := redistest.Unique(t, caseUID+"-")
 	// Deferral IDs, block IDs and cohort membership depend on the authenticated owner.
 	if strings.Contains(t.Name(), "/chat-first-") || strings.Contains(t.Name(), "/chat-blocks-") || strings.Contains(t.Name(), "/chat-channels-") {
 		uid = caseUID
 	}
 	var c parityCase
-	if err := json.Unmarshal(renameOwner(raw, uid), &c); err != nil {
+	raw = renameOwner(raw, uid)
+	if err := json.Unmarshal(raw, &c); err != nil {
 		t.Fatal(err)
 	}
 	if strings.HasPrefix(c.ID, "convwrite-feed-") {
@@ -189,9 +209,28 @@ func replayOne(t *testing.T, dir, host string, rdb *redisx.Client, raw []byte, m
 	if c.ExpectGo != nil {
 		want = c.ExpectGo
 	}
+	if want != nil {
+		known := *want
+		known.Body = withoutRecapOmissions(t, c.When.Path, want.Body)
+		want = &known
+	}
 	project := "demo-w1-" + strings.ToLower(rand.Text()[:10])
 	var cost firestoreCost
-	docs, err := docstore.Open(ctx, docstore.Config{Project: project, Emulator: host}, append(chatAccounting(t, raw), cost.developerProbe(t, c.ID)...)...)
+	accounting := append(append(chatAccounting(t, raw), cost.developerProbe(t, c.ID)...), memoryCosts(t, c.ID, raw)...)
+	strict := strings.HasPrefix(c.ID, "synchttp-") || strings.HasPrefix(c.ID, "device-diagnostics-") || strings.HasPrefix(c.ID, "chunk-diagnostics-")
+	var reads atomic.Int64
+	if strict {
+		t.Setenv("FIRESTORE_EMULATOR_HOST", "")
+		accounting = append(accounting, docstore.Accounting{
+			Enabled: func(context.Context) bool { return true },
+			Read:    func(_, _, _ string, n int) { reads.Add(int64(n)) },
+			Write:   func(string, string, string) {},
+		})
+	}
+	docs, err := docstore.Open(ctx, docstore.Config{Project: project, Emulator: host}, accounting...)
+	if strict {
+		t.Setenv("FIRESTORE_EMULATOR_HOST", host)
+	}
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -234,7 +273,7 @@ func replayOne(t *testing.T, dir, host string, rdb *redisx.Client, raw []byte, m
 		}
 	}
 	fixed := clock.Fixed{T: c.Given.Clock}
-	e := env{UID: uid, Objects: c.Given.Objects, Docs: docs, Redis: served, Clock: fixed, Log: slog.New(slog.DiscardHandler), Providers: c.Given.Providers, Effects: want.Effects, Variables: c.Given.Variables}
+	e := env{Case: raw, UID: uid, Objects: c.Given.Objects, Docs: docs, Redis: served, Clock: fixed, Log: slog.New(slog.DiscardHandler), Providers: c.Given.Providers, Effects: want.Effects, Variables: c.Given.Variables}
 	if strings.HasPrefix(c.ID, "convwrite-") {
 		e.ProviderURL = conversationStub(t, &c, uid)
 	}
@@ -270,7 +309,13 @@ func replayOne(t *testing.T, dir, host string, rdb *redisx.Client, raw []byte, m
 		req = req.WithContext(inboxwire.Scope(req.Context()))
 	}
 	kit.Handler().ServeHTTP(got, req)
+	if strict {
+		t.Logf("Firestore reads %s Go=%d Python=%d", c.ID, reads.Load(), c.Then.Cost.Reads)
+	}
 	redisAfter := ownerKeys(ctx, t, rdb, uid, extra...)
+	if c.When.Path == "/v1/x/oauth-url" && len(want.RedisChanged) > 0 {
+		compareXState(t, rdb, got, want, redisAfter)
+	}
 	finished := clock.System{}.Now()
 	after := emulator.dump(t)
 	if c.Unit == "entity-pages" {
@@ -278,6 +323,7 @@ func replayOne(t *testing.T, dir, host string, rdb *redisx.Client, raw []byte, m
 	}
 	in := window{started.Add(-2 * time.Second), finished.Add(2 * time.Second)}
 
+	checkMemoryWire(t, c.ID, raw, got, want, in)
 	if strings.HasPrefix(c.ID, "developer-") {
 		cost.compare(t, want.Cost)
 	}
@@ -295,18 +341,38 @@ func replayOne(t *testing.T, dir, host string, rdb *redisx.Client, raw []byte, m
 				t.Error("unexpected body on no-content response")
 			}
 		} else {
-			compareDeveloperJSON(t, in, renameOwner(raw, uid), got.Body.Bytes())
+			compareDeveloperJSON(t, in, c.When.Path, raw, got.Body.Bytes())
 		}
 	}
-	if body := normal(t, in.mask(responseBody(got))); !same(t, body, normal(t, want.Body)) {
-		t.Errorf("body\n  go:     %s\n  python: %s", compact(t, body), compact(t, want.Body))
+	var body, expected any
+	if strict && got.Body.Len() != 0 && strings.Contains(got.Header().Get("Content-Type"), "json") {
+		body, expected = exactJSON(t, got.Body.Bytes()), captureBody(t, renameOwner(raw, uid))
+	} else {
+		body, expected = normal(t, in.mask(speechBody(got, want.Body))), normal(t, want.Body)
+	}
+	if !same(t, body, expected) {
+		t.Errorf("body\n  go:     %s\n  python: %s", compact(t, body), compact(t, expected))
 	}
 	changes := changed(t, before, after)
 	if c.When.Path == "/v1/home/feed/prepare" {
 		revealHome(t, uid, asObject(changes))
 	}
-	diffKeyed(t, "document", opaqueTokens(in.mask(changes)), opaqueTokens(normal(t, want.FirestoreAfter)), nil)
-	written := strings.ReplaceAll(compact(t, redisChanges(t, redisBefore, redisAfter)), project, projectMark)
+	gotDocs, wantDocs := in.mask(changes), normal(t, want.FirestoreAfter)
+	if c.When.Method == http.MethodDelete && strings.Contains(c.When.Path, "/screenshots") {
+		frameCaptions(t, gotDocs, uid)
+		frameCaptions(t, wantDocs, caseUID)
+	}
+	if c.When.Path == "/v2/sync-local-files/held-audio/commit" {
+		replayDocuments(t, gotDocs)
+		replayDocuments(t, wantDocs)
+	}
+	diffKeyed(t, "document", opaqueTokens(gotDocs), opaqueTokens(wantDocs), nil)
+	redis := redisChanges(t, redisBefore, redisAfter)
+	if c.When.Path == "/v2/desktop/beta/breakglass" {
+		betaCacheJSON(t, redis)
+	}
+	captureRedis(t, c.When.Path, uid, got, redis, want.RedisChanged)
+	written := strings.ReplaceAll(compact(t, redis), project, projectMark)
 	redisGot := in.mask(normal(t, json.RawMessage(written)))
 	redisWant := normal(t, want.RedisChanged)
 	if strings.HasPrefix(c.ID, "developer-goals-") {
@@ -320,33 +386,6 @@ func replayOne(t *testing.T, dir, host string, rdb *redisx.Client, raw []byte, m
 	if t.Failed() {
 		t.Logf("shell log:\n%s", kit.Logs())
 	}
-}
-
-func request(t *testing.T, c parityCase) *http.Request {
-	t.Helper()
-	var body io.Reader
-	switch {
-	case c.When.Text != nil:
-		body = strings.NewReader(*c.When.Text)
-	case c.When.JSON != nil:
-		body = bytes.NewReader(c.When.JSON)
-	}
-	q := url.Values{}
-	for _, pair := range c.When.Query {
-		q.Add(pair[0], pair[1])
-	}
-	target := c.When.Path
-	if len(q) > 0 {
-		target += "?" + q.Encode()
-	}
-	req := httptest.NewRequestWithContext(t.Context(), c.When.Method, target, body)
-	if c.When.JSON != nil {
-		req.Header.Set("Content-Type", "application/json")
-	}
-	for _, h := range c.When.Headers {
-		req.Header.Set(h[0], h[1])
-	}
-	return req
 }
 
 // markerGate is apid's deletion gate (cmd/apid batch.Status).

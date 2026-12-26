@@ -5,10 +5,12 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"slices"
 	"strconv"
 
 	"github.com/BasedHardware/omi/backend-go/internal/api/actionitems"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/redisx"
 )
 
@@ -71,6 +73,52 @@ func (s *Store) LoadPage(ctx context.Context, call apix.Call, version int64, key
 	var entry pageEntry
 	if json.Unmarshal([]byte(raw), &entry) != nil || entry.ETag == "" || len(entry.Body) == 0 {
 		return "", nil, false
+	}
+	// A marker may precede the version bump. Recheck before honoring an ETag.
+	var page struct {
+		Items     []json.RawMessage `json:"action_items"`
+		More      bool              `json:"has_more"`
+		Truncated bool              `json:"truncated"`
+	}
+	if json.Unmarshal(entry.Body, &page) != nil {
+		return "", nil, false
+	}
+	var ids []string
+	sources := make([]string, len(page.Items))
+	for i, item := range page.Items {
+		var row struct {
+			Source string `json:"conversation_id"`
+		}
+		if json.Unmarshal(item, &row) == nil && row.Source != "" {
+			sources[i] = row.Source
+			ids = append(ids, row.Source)
+		}
+	}
+	if len(ids) > 0 {
+		var gone docstore.DeletedSet
+		err = s.docs.ReadTenant(ctx, call, func(tx docstore.TenantReadTx) error {
+			var e error
+			gone, e = tx.PageDeletions(ids)
+			return e
+		})
+		if err != nil {
+			return "", nil, false
+		}
+		if slices.ContainsFunc(ids, func(id string) bool { return gone[id] }) {
+			kept := page.Items[:0]
+			for i, item := range page.Items {
+				if !gone[sources[i]] {
+					kept = append(kept, item)
+				}
+			}
+			page.Items = kept
+			body, err = json.Marshal(page)
+			if err != nil {
+				return "", nil, false
+			}
+			etag, err = actionitems.ETag(body)
+			return etag, body, err == nil
+		}
 	}
 	return entry.ETag, entry.Body, true
 }

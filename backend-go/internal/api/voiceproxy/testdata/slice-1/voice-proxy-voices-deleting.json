@@ -1,0 +1,61 @@
+{
+  "expect_go": null,
+  "given": {
+    "clock": "2026-01-02T03:04:05.125Z",
+    "firestore": {
+      "account_deletions/uid-test-voice-proxy": {
+        "fields": {
+          "wipe_status": {
+            "stringValue": "pending_deletion"
+          }
+        }
+      }
+    },
+    "id_seed": 1,
+    "providers": [],
+    "redis": {}
+  },
+  "id": "voice-proxy-voices-deleting",
+  "normalize": [],
+  "python": {
+    "commit": "1867b4a082717ff1efab715ed444af1dbacb845a",
+    "recorder": "port-goldens/1"
+  },
+  "rules": [
+    "vp-voices"
+  ],
+  "schema": "parity-case/v1",
+  "then": {
+    "body": {
+      "detail": {
+        "code": "account_pending_deletion",
+        "retryable": false,
+        "status": "pending_deletion"
+      }
+    },
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 1,
+      "firestore_writes": 0,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {},
+    "headers": {
+      "content-type": "application/json"
+    },
+    "status": 403
+  },
+  "unit": "voice-proxy",
+  "when": {
+    "headers": [
+      [
+        "Authorization",
+        "Bearer apitest-admin-key-0123456789abcdefuid-test-voice-proxy"
+      ]
+    ],
+    "method": "GET",
+    "path": "/v1/tts/voices"
+  }
+}

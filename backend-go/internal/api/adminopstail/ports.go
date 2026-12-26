@@ -42,7 +42,7 @@ type Object = map[string]any
 type Store interface {
 	Check(context.Context, apix.Call, string, bool) error
 	Channel(context.Context, apix.Call, string, *int) error
-	Chunk(context.Context, apix.Call, int64, []byte) error
+	Chunk(context.Context, apix.Call, time.Time, int64, []byte) error
 	Prompts(context.Context, apix.Call) ([]Object, error)
 }
 

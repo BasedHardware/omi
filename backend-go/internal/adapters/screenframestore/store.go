@@ -15,13 +15,22 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/crypt"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/pyvalue"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/redisx"
+	"github.com/BasedHardware/omi/backend-go/internal/playback"
 )
+
+type historyCheck = func(docstore.TenantReadTx, map[string]any, time.Time) bool
 
 // Store is the owner-fenced Firestore adapter for screen activity and frame metadata.
 type Store struct {
-	Docs  *docstore.Store
-	Clock clock.Clock
-	Codec crypt.Codec
+	Approved   *Approved
+	Docs       *docstore.Store
+	Redis      *redisx.Client
+	Clock      clock.Clock
+	Codec      crypt.Codec
+	History    func(context.Context, apix.Call, string, string) historyCheck
+	SharedCard func(docstore.TenantReadTx, string, map[string]any) bool
 }
 
 func (s Store) now() time.Time { return s.Clock.Now().UTC().Truncate(time.Microsecond) }
@@ -41,10 +50,28 @@ func tenantConversation(tx docstore.TenantReadTx, id string) (map[string]any, er
 	if err != nil {
 		return nil, err
 	}
-	if missingConversation(row) {
+	if missingConversation(row) || unavailableProduct(row) {
 		return nil, screenframes.ErrMissing
 	}
+	var mark map[string]any
+	if err = checkConversation(tx.Get([]string{"deleted_conversations", id}, &mark)); err != nil {
+		return nil, err
+	}
 	return row, nil
+}
+
+func checkConversation(deleted bool, err error) error {
+	if err != nil {
+		return screenframes.ErrConversationCheck
+	}
+	if deleted {
+		return screenframes.ErrMissing
+	}
+	return nil
+}
+
+func unavailableProduct(row map[string]any) bool {
+	return playback.Quarantined(row) || pyvalue.Truthy(row["recording"])
 }
 
 func missingConversation(row map[string]any) bool {
@@ -147,6 +174,14 @@ func conversation(tx *docstore.Tx, owner, id string) (docstore.Ref, map[string]a
 	}
 	if missingConversation(row) {
 		return ref, nil, screenframes.ErrMissing
+	}
+	marker, err := ownerRef(owner, "deleted_conversations", id)
+	if err != nil {
+		return ref, nil, err
+	}
+	var mark map[string]any
+	if err = checkConversation(tx.Get(marker, &mark)); err != nil {
+		return ref, nil, err
 	}
 	return ref, row, nil
 }

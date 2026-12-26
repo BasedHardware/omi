@@ -13,7 +13,7 @@ can resolve an optional Firebase audience. The package has no production mount.
 | Rule | Test |
 | --- | --- |
 | The three firmware routes answer every recorded request as the Python routes do: status, detail and body. | `TestFirmwareRoutesAnswerAsThePythonRoutesForEveryRecordedRequest` |
-| The appcast, the download pages and the Windows feed answer every recorded request as the Python routes do, byte for byte, with Python's cache headers; the rollback mode reads no pointer. | `TestDesktopRoutesAnswerAsThePythonRoutesForEveryRecordedRequest`, `TestPagesAreServedWithPythonsContentTypes` |
+| The appcast, the download pages and the Windows feed answer every recorded request as the Python routes do, byte for byte, with Python's cache headers; the rollback mode reads no pointer. | `TestDesktopHTTPVectors`, `TestPagesAreServedWithPythonsContentTypes` |
 | When the release list cannot be read and no last-known-good list exists, every route answers from what the refresh read, possibly nothing, as Python does: never a 503 (U1, matched to Python on 2026-12-15; it was a 503 departure). | `TestWhenTheReleaseListIsEmptyTheAnswerIsPythonsNothing`, `TestAChannelServedFromItsPointerIsAnsweredWhileGitHubIsDownAndTheOtherAnswersFromWhatWasRead`, updatesstore `TestAFailedRefreshWithNoLastGoodListServesWhatItReadForAMinuteAsPython` |
 | When GitHub answers and has nothing, the answer is Python's 404 with its own reason (U3). | `TestWhenTheReleaseListIsEmptyTheAnswerIsPythonsNothing` |
 | A channel with a pointer is served while GitHub is down; a channel whose answer rests on the legacy list answers from what was read, as Python does (U1). | `TestAChannelServedFromItsPointerIsAnsweredWhileGitHubIsDownAndTheOtherAnswersFromWhatWasRead` |
@@ -49,3 +49,94 @@ value in it is typed by hand.
 | The manifest contract refuses what Python refuses, with the same wire detail, and digests the same bytes. | `TestManifestContractRefusesWhatPythonRefusesWithTheSameDetail`, `TestCanonicalJSONIsPythonsSortedCompactEncoding` |
 | The update policy is decided as Python for every document, platform and build; a maintenance notice replaces the macOS banner unless an update is required; a malformed notice payload is no notice. | `TestUpdatePolicyIsDecidedAsPythonForEveryDocumentPlatformAndBuild`, `TestMaintenanceNoticeReplacesTheMacOSBannerUnlessAnUpdateIsRequired`, `TestNoticePayloadMustCarryItsOwnStopAndAMalformedOneIsNoNotice` |
 | Closed sets list each value once; each refusal has its own wire detail. | `TestEveryClosedSetListsEachOfItsValuesOnce` |
+
+## Desktop HTTP replay
+
+From backend, run the recorder with a local Firestore emulator.
+
+```sh
+../backend-go/scripts/with-firestore.sh ../backend-go/scripts/with-redis.sh env PYTHONPATH=../backend-go .venv/bin/python ../backend-go/internal/api/updates/rules/testdata/check_desktop.py
+```
+
+The recorder sends the desktop vectors to the real FastAPI app with its
+release list and live pointers seeded in the parity harness. It checks the
+existing body and status vectors and records every Cache-Control value,
+including Windows feed errors. It also records complete appcast digests on
+both sides of the signing bridge with legacy lookup forced. A listed draft,
+unsigned archive or missing asset falls back to the current feed without an
+extra tag lookup. The local GitHub stub rejects any unexpected request.
+`TestDesktopHTTPVectors` and
+`TestBridgeMatchesPythonAppcast` replay them through the apid binding in `cmd/apid`.
+
+TestDesktopResolution uses the same recorder with private Redis and Firestore
+to compare the exact appcast and both cache slots on primary and forced
+legacy reads. It covers missing, incomplete and mismatched pointers, a
+pending rollback and a newer rollback that won publication. A missing Beta
+pointer can use legacy only if the fallback manifest also passes validation
+or is absent. A cold lookup costs one pointer read per macOS channel and one
+manifest read per valid release ID. A warm hit costs neither.
+
+## Desktop registry writes
+
+The full-mode desktop-control unit owns global documents. No account owns
+a reservation or preview, so the adapter uses docstore.Global. The Beta
+reservation token and the preview publisher key are independent. Secret-Key
+on the admission route uses the audited admin authenticator. The release
+workflow needs preview delisting as well as publishing (the release process
+guard checks both). Keep the unit out of deployment lists.
+
+A reservation or admission change reads desktop_beta_admission/control
+once per attempt and writes at most once. A preview publish reads the
+manifest and pointer and writes zero to two documents. Delisting reads one
+pointer and deletes at most one. No composite indexes are required.
+
+From backend, record with the synthetic credentials in port_goldens.
+From backend-go, replay the HTTP requests and document changes.
+
+```sh
+../backend-go/scripts/with-firestore.sh env PYTHONPATH=../backend-go .venv/bin/python -m parity.port_goldens record --jobs 4 --unit desktop-control --dir ../backend-go/internal/api/updates/testdata/control
+cd ../backend-go
+./scripts/with-firestore.sh ./scripts/with-redis.sh go test -race ./cmd/apidreplay -run TestDesktopControl
+```
+
+The same desktop HTTP recorder above checks stable promotion and repoint
+using the shared pointer vectors and the operator workflow's serving metadata.
+TestDesktopStable expands the deduplicated cases and checks the HTTP reply,
+Firestore changes and four Redis keys. Each attempt reads a manifest and
+then the current pointer, writes at most one pointer, and deletes only the
+live stable cache entry on success (including an exact retry). This requires
+ADMIN_KEY and Redis. No publisher may change the Beta pointer through this route.
+
+Beta promotion also needs GITHUB_TOKEN with read access to the public
+repository. BETA_CANDIDATE_MAX_AGE_SECONDS defaults to 604800. The binary
+passes no GitHub credentials to the public desktop unit. The operator unit
+reads the control document, checks both signed smoke reports, then rereads
+control, manifest and pointer in a transaction. A retry still resolves all
+evidence and invalidates the release list before the live Beta pointer.
+The reader caps each evidence response at 8 MiB and checks commit IDs before
+building GitHub API paths. TestDesktopBeta uses the same HTTP recorder with
+loopback GitHub responses and compares request paths as well as stored changes.
+
+Beta incident recovery uses ADMIN_KEY. It reads the admission, pointer,
+audit and target manifest in that order. Rollback places a five-minute
+marker in both Redis slots before creating the audit, pausing admission
+and moving the pointer. After commit it republishes the target with the
+usual live and fallback lifetimes. Only rollback accepts an exact audit
+retry. Emergency rollout streams both archives for digest checks and
+may create a fourth document, the emergency manifest. The same Beta
+recorder runs Python's Lua script against a private Redis server. The
+replay compares parsed JSON in those two slots and checks both TTLs.
+
+TestDesktopRefresh checks two consecutive requests for each identity and
+GitHub result against the Python appcast, including partial pages and
+last-good recovery. The replay checks both caches and the exact GitHub paths.
+The by-tag cache is process-local in Python and stored in Redis by Go.
+Both retry an absent or malformed tag after one minute. A nonempty release
+object lasts one hour. Go also records the last-good fetch time for metrics.
+
+TestDesktopValidation replays missing, null, array, empty-object and
+unexpected-field bodies across the seven publisher routes. It includes
+missing and incorrect credentials on each signed-token route. FastAPI
+reports required preview headers and model errors together. The admin
+authenticator receives headers only, so the admin cases use the test
+operator key when checking model errors.

@@ -224,8 +224,21 @@ func TestDevReadLogsAndMetrics(t *testing.T) {
 	if !strings.Contains(logs.String(), "/v1/dev/user/daily-summaries/{summary_id}") {
 		t.Fatalf("no request lines captured: %.300s", logs.String())
 	}
-	secrets := []string{c.token, strings.TrimPrefix(c.token, "omi_dev_"), c.hash, c.owner, c.keyID, "Profile text", "Alice", "Recap", hexKey("nope")}
-	for name, text := range map[string]string{"logs": logs.String(), "metric labels": labels.String(), "refusals": bodies.String()} {
+	secrets := []string{c.token, strings.TrimPrefix(c.token, "omi_dev_"), c.hash, c.token[:12], c.owner, c.keyID, "Profile text", "Alice", "Recap", hexKey("nope")}
+	// Audit lines name the key by its record id (developer_audit_test.go) and nothing else of
+	// these; request lines not even that.
+	var requests strings.Builder
+	for line := range strings.Lines(logs.String()) {
+		if !strings.Contains(line, `"msg":"developer_api_`) {
+			requests.WriteString(line)
+		}
+	}
+	for _, secret := range secrets[:5] {
+		if i := strings.Index(logs.String(), secret); i >= 0 {
+			t.Errorf("audit lines contain %q: %.300s", secret, logs.String()[max(0, strings.LastIndex(logs.String()[:i], "\n")):])
+		}
+	}
+	for name, text := range map[string]string{"request logs": requests.String(), "metric labels": labels.String(), "refusals": bodies.String()} {
 		for _, secret := range secrets {
 			if strings.Contains(text, secret) {
 				t.Errorf("%s contain %q", name, secret)

@@ -2,41 +2,28 @@ package appsstore
 
 import (
 	"strings"
-	"sync"
 
 	"github.com/prometheus/client_golang/prometheus"
 
 	"github.com/BasedHardware/omi/backend-go/internal/api/telemetry/rules"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/productevents"
 )
 
-// InstallEvents uses the same closed client labels and build cap as product_metrics.py.
+// InstallEvents uses the same closed client labels and build cap as product_metrics.py, on the
+// registry's shared omi_product_event_total.
 func InstallEvents(reg *prometheus.Registry) (func(apix.Input, string), error) {
 	if reg == nil {
 		return func(apix.Input, string) {}, nil
 	}
-	events := prometheus.NewCounterVec(prometheus.CounterOpts{
-		Name: "omi_product_event_total",
-		Help: "Product events by bounded event, client kind, and app build. Counters are per-pod; alert queries must sum() across job=backend-listen-metrics. Never labeled by uid or raw version strings.",
-	}, []string{"event", "client_kind", "app_build", "outcome", "source", "op"})
-	if err := reg.Register(events); err != nil {
+	events, err := productevents.For(reg)
+	if err != nil {
 		return nil, err
 	}
-	var mu sync.Mutex
-	seen := map[string]bool{}
 	return func(in apix.Input, op string) {
 		kind := clientKind(in.Header("X-App-Platform"), in.Header("User-Agent"))
 		build := rules.AppBuild(in.Header("X-App-Build"), in.Header("X-App-Version"))
-		mu.Lock()
-		if build != "unknown" && !seen[build] {
-			if len(seen) >= 128 {
-				build = "unknown"
-			} else {
-				seen[build] = true
-			}
-		}
-		mu.Unlock()
-		events.WithLabelValues("app_enabled", kind, build, "none", "none", op).Inc()
+		events.Inc("app_enabled", kind, build, "none", "none", op)
 	}, nil
 }
 

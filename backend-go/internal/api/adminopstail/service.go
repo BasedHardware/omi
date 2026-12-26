@@ -18,6 +18,9 @@ func (p Ports) serve(ctx context.Context, c apix.Call, q request) (apix.Output, 
 		return apix.Output{Status: 204}, p.Store.Channel(ctx, c, q.channel, q.appBuild)
 	}
 	if q.name == "bundle" || q.name == "chunk" {
+		if err := p.Store.Check(ctx, c, c.Tenant(), true); err != nil {
+			return apix.Output{}, err
+		}
 		return p.upload(ctx, c, q)
 	}
 	data, err := p.response(ctx, c, q)

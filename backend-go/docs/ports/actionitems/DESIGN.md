@@ -25,7 +25,7 @@ The table keeps the Python route numbers.
 | --- | --- | --- | --- |
 | 1 | `PATCH /v1/action-items/batch` | `routers/action_items.py:209-218` | Sets `sort_order`/`indent_level` on up to 500 items, each as its own unconditional `update` (`database/action_items.py:1665-1692`); an id with neither field is a no-op, a missing document is reported in `missing_ids`. No deleted or locked check. |
 | 2 | `GET /v1/action-items/pending-sync` | `:240-256` | Two bounded queries (`sync_requested == true` limit 50; `export_platform == apple_reminders and exported == true` limit 100), filtered in process (`database/action_items.py:1097-1136`). |
-| 3 | `PATCH /v1/action-items/sync-batch` | `:259-354` | Up to 100 items. Reads each item to skip missing, deleted and locked ones, writes each survivor separately, re-indexes changed descriptions, re-reads each changed item to reconcile its reminder. |
+| 3 | `PATCH /v1/action-items/sync-batch` | `:259-354` | Before traffic, decide whether to retain Go’s exclusion of hidden and quarantined rows that Python includes. Up to 100 items. Reads each item to skip missing, deleted and locked ones, writes each survivor separately, re-indexes changed descriptions, re-reads each changed item to reconcile its reminder. |
 | 4 | `POST /v1/action-items` | `:376-430` | Validates links and source conversation, creates in a transaction that reads the account generation and honours `Idempotency-Key` (`database/action_items.py:1402-1481`), re-reads, sends the reminder message, indexes the vector, submits auto task sync to an executor. |
 | 5 | `GET /v1/action-items` | `:582-696` | Rate-limited list (`action_items:list`, 12/min, `utils/rate_limit_config.py:196`). Stale-client refusal, hot-client ceiling, Redis page cache with ETag/304, then the bucketed bounded read (`database/action_items.py:658-793`) under a `ListReadBudget`. |
 | 6 | `GET /v1/action-items/search` | `:699-712` | Embeds the query, asks the vector index for ids, batch-gets them, drops locked items. |
@@ -39,7 +39,7 @@ The table keeps the Python route numbers.
 | 14 | `GET /v1/conversations/{conversation_id}/action-items/count` | `:981-996` | Conversation gate, two count aggregations and a stream of the soft-deleted subset (`database/action_items.py:862-896`). |
 | 15 | `DELETE /v1/conversations/{conversation_id}/action-items` | `:1004-1025` | Conversations Write owns the live description-based delete. Action Items dropped its bulk-delete mount. |
 | 16 | `POST /v1/action-items/batch` | `:1028-1087` | Up to 400 items in one transaction (`database/action_items.py:1483-1553`), re-read each, reminder message for each with a due date, batch vector index. No auto task sync. |
-| 17 | `POST /v1/action-items/share` | `:1103-1119` | Validates 1–20 own items, stores `task_share:{token}` in Redis for 30 days (`database/redis_db.py:1453-1460`), returns `{url, token}`. |
+| 17 | `POST /v1/action-items/share` | `:1103-1119` | Validates 1–20 own items and their source deletion markers in one snapshot, stores `task_share:{token}` in Redis for 30 days (`database/redis_db.py:1453-1460`), returns `{url, token}`. |
 | 18 | `GET /v1/action-items/shared/{token}` | `:1122-1148` | Public. Reads the share, then the sharer's items; returns description and `due_at` of the non-deleted, non-locked ones. |
 | 19 | `POST /v1/action-items/accept` | `:1151-1228` | Reads the sharer's items, marks the acceptance in a Redis set, copies the items into the caller's list in one transaction, undoes the mark when nothing was created. |
 

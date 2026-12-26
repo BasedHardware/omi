@@ -13,7 +13,7 @@ import (
 func (b *batch) appTasks() (apix.Unit, error) {
 	items := b.itemStore()
 	list := func(ctx context.Context, c apix.Call, q appscatalog.TaskQuery) ([]map[string]any, error) {
-		page, err := items.List(ctx, c, actionitemstore.ListQuery{
+		page, err := items.IntegrationList(ctx, c, actionitemstore.ListQuery{
 			Limit: q.Limit, Offset: q.Offset, Completed: q.Completed, ConversationID: q.ConversationID,
 			Start: q.Start, End: q.End, DueStart: q.DueStart, DueEnd: q.DueEnd,
 		})

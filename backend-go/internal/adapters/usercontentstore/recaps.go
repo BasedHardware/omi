@@ -33,9 +33,7 @@ func (s *Store) Recaps(ctx context.Context, c apix.Call, p usercontent.Page) ([]
 func scanRecaps(tx docstore.TenantReadTx, p usercontent.Page) ([]record, error) {
 	scan := docstore.GroupScan{Collection: recaps, FullDocument: true, Orders: []docstore.ScanOrder{{Field: "date", Descending: true}}, DocumentIDDescending: true}
 	budget := 1000
-	if p.Query != "" {
-		budget = 365
-	}
+	remaining := 365
 	page := newRecapPage(p)
 	for budget > 0 {
 		scan.Limit = min(50, budget)
@@ -47,20 +45,29 @@ func scanRecaps(tx docstore.TenantReadTx, p usercontent.Page) ([]record, error) 
 		if err != nil {
 			return nil, err
 		}
-		for _, row := range rows {
-			page.add(row.Fields)
+		// Keep the unfiltered tail for the scan cursor even on an empty visible page.
+		visible, err := VisibleRecaps(tx, rows)
+		if err != nil {
+			return nil, err
+		}
+		if page.search {
+			visible = visible[:min(len(visible), remaining)]
+			remaining -= len(visible)
+		}
+		for _, row := range visible {
+			page.add(row)
 			if len(page.result) == p.Limit {
 				return page.result, nil
 			}
 		}
-		if len(rows) < scan.Limit {
+		if len(rows) < scan.Limit || page.search && remaining == 0 {
 			break
 		}
 		budget -= len(rows)
 		tail := rows[len(rows)-1]
 		scan.AfterPath, scan.After = tail.Path, []any{tail.Fields["date"]}
 	}
-	if p.Offset == 0 && page.valid == 0 && page.invalid > 0 || budget == 0 && p.Query == "" {
+	if p.Offset == 0 && page.valid == 0 && page.invalid > 0 || budget == 0 && !page.search {
 		return nil, usercontent.ErrRecap
 	}
 	return page.result, nil
@@ -97,7 +104,10 @@ func (p *recapPage) add(raw record) {
 
 // Recap reads one owner-scoped recap.
 func (s *Store) Recap(ctx context.Context, c apix.Call, id string) (usercontent.Record, error) {
-	row, err := s.readChild(ctx, c, recaps, id)
+	var row record
+	err := s.docs.ReadTenant(ctx, c, func(tx docstore.TenantReadTx) error {
+		return readableRecap(tx, id, &row)
+	})
 	if err != nil {
 		return nil, err
 	}
@@ -106,6 +116,21 @@ func (s *Store) Recap(ctx context.Context, c apix.Call, id string) (usercontent.
 		return nil, usercontent.ErrRecap
 	}
 	return result, nil
+}
+
+func readableRecap(tx docstore.TenantReadTx, id string, row *record) error {
+	found, e := tx.Get([]string{recaps, id}, row)
+	if errors.Is(e, docstore.ErrPath) || e == nil && !found {
+		return usercontent.ErrMissing
+	}
+	if e != nil {
+		return e
+	}
+	visible, e := VisibleRecaps(tx, []docstore.ScanRow{{Fields: *row}})
+	if e == nil && len(visible) == 0 {
+		return usercontent.ErrMissing
+	}
+	return e
 }
 
 // Visibility commits the authoritative value before updating the share index.
@@ -119,6 +144,10 @@ func (s *Store) Visibility(ctx context.Context, c apix.Call, id, value string) e
 		return usercontent.ErrUnavailable
 	}
 	err = s.docs.Fenced(ctx, c, owner, func(tx *docstore.Tx) error {
+		var row record
+		if err := readableRecap(tx.TenantRead(ctx), id, &row); err != nil {
+			return err
+		}
 		return tx.Update(ref, record{"visibility": value})
 	})
 	if errors.Is(err, docstore.ErrMissing) {

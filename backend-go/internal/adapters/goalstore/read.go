@@ -185,7 +185,7 @@ func detail(tx docstore.TenantReadTx, ref []string, id string, g goals.Document)
 	slices.SortStableFunc(threadList, func(a, b goals.Document) int {
 		return stamp(b["updated_at"], time.Time{}).Compare(stamp(a["updated_at"], time.Time{}))
 	})
-	tasks, err := linkedTasks(tx, id)
+	tasks, err := linkedTasks(tx, "goal_id", id)
 	if err != nil {
 		return nil, err
 	}
@@ -196,12 +196,23 @@ func detail(tx docstore.TenantReadTx, ref []string, id string, g goals.Document)
 	return goals.Document{"goal": g, "active_threads": threadList, "tasks": tasks, "progress_events": progress}, nil
 }
 
-func linkedTasks(tx docstore.TenantReadTx, id string) ([]goals.Document, error) {
+// WorkstreamTasks selects the same task fields for a workstream detail response.
+func (s *Store) WorkstreamTasks(ctx context.Context, call apix.Call, id string) ([]goals.Document, error) {
+	var out []goals.Document
+	err := s.docs.ReadTenant(ctx, call, func(tx docstore.TenantReadTx) error {
+		var err error
+		out, err = linkedTasks(tx, "workstream_id", id)
+		return err
+	})
+	return out, err
+}
+
+func linkedTasks(tx docstore.TenantReadTx, field, id string) ([]goals.Document, error) {
 	keys := []string{"task_id", "reminder_origin", "creation_receipt", "description", "status", "completed", "goal_id", "workstream_id",
 		"owner", "due", "due_at", "due_confidence", "source", "provenance", "priority", "sort_order", "indent_level", "recurrence_rule",
 		"recurrence_parent_id", "created_at", "updated_at", "completed_at", "superseded_by", "conversation_id", "is_locked",
 		"exported", "export_date", "export_platform", "apple_reminder_id"}
-	rows, err := scanAll(tx.ScanChildren, nil, docstore.GroupScan{Collection: "action_items", Filters: []docstore.Filter{equal("goal_id", id)},
+	rows, err := scanAll(tx.ScanChildren, nil, docstore.GroupScan{Collection: "action_items", Filters: []docstore.Filter{equal(field, id)},
 		Fields: append(append([]string{}, keys...), "deleted")})
 	if err != nil {
 		return nil, err

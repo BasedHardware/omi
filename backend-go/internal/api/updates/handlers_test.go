@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"os"
 	"strconv"
 	"strings"
 	"testing"
@@ -53,7 +54,15 @@ var desktopPatterns = map[string]string{
 
 func TestDesktopRoutesAnswerAsThePythonRoutesForEveryRecordedRequest(t *testing.T) {
 	v := load(t)
-	if len(v.Desktop) < 90 {
+	data, err := os.ReadFile("rules/testdata/desktop_cache.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var headers map[string]string
+	if err := json.Unmarshal(data, &headers); err != nil {
+		t.Fatal(err)
+	}
+	if len(v.Desktop) < 90 || len(headers) != len(v.Desktop) {
 		t.Fatalf("only %d recorded desktop requests", len(v.Desktop))
 	}
 	for _, c := range v.Desktop {
@@ -76,9 +85,8 @@ func TestDesktopRoutesAnswerAsThePythonRoutesForEveryRecordedRequest(t *testing.
 		got := w.serve(t, request{method: "GET", pattern: desktopPatterns[c.Route], query: params(c.Params)})
 		want := c.Want
 		ok := got.err == nil && got.status == want.Status && got.detail == want.Detail
-		if ok && want.CacheControl != "" {
-			ok = got.header["Cache-Control"] == want.CacheControl
-		}
+		cache, recorded := headers[c.Name]
+		ok = ok && recorded && got.header["Cache-Control"] == cache
 		if ok && want.Body != nil {
 			ok = sameJSON(t, got.body, want.Body)
 		}

@@ -1,0 +1,617 @@
+[
+ {
+  "name": "legacy day, no window or refs",
+  "doc": {
+   "id": "r1",
+   "date": "2025-06-01",
+   "created_at": "2025-06-02T01:00:00.123456+00:00",
+   "headline": "H",
+   "overview": "O",
+   "day_emoji": "x",
+   "stats": {
+    "total_conversations": 3,
+    "total_duration_minutes": 40,
+    "action_items_count": 1,
+    "memories_created": 2,
+    "action_items_created": 1,
+    "watching_minutes": 0,
+    "proactive_moments": 0
+   },
+   "highlights": [
+    {
+     "topic": "T",
+     "emoji": "e",
+     "summary": "S",
+     "conversation_ids": [
+      "c1"
+     ]
+    }
+   ],
+   "action_items": [
+    {
+     "description": "D",
+     "priority": "high",
+     "completed": false,
+     "source_conversation_id": "c1"
+    }
+   ],
+   "unresolved_questions": [],
+   "decisions_made": [],
+   "knowledge_nuggets": [
+    {
+     "insight": "I",
+     "conversation_id": "c1"
+    }
+   ],
+   "locations": []
+  }
+ },
+ {
+  "name": "legacy status stub",
+  "doc": {
+   "id": "r2",
+   "date": "2025-06-03",
+   "status": "generated",
+   "generated_at": {
+    "$time": "2025-06-04T05:06:07.250000+00:00"
+   },
+   "created_at": {
+    "$time": "2025-06-04T05:00:00+00:00"
+   },
+   "headline": "H"
+  }
+ },
+ {
+  "name": "current synthesized recap",
+  "doc": {
+   "id": "r3",
+   "date": "2026-01-01",
+   "created_at": "2026-01-02T03:04:05.123456+00:00",
+   "headline": "H",
+   "overview": "O",
+   "day_emoji": "📅",
+   "visibility": "shared",
+   "stats": {
+    "total_conversations": 2,
+    "total_duration_minutes": 30,
+    "action_items_count": 1,
+    "memories_created": 4,
+    "action_items_created": 1,
+    "watching_minutes": 12,
+    "proactive_moments": 1,
+    "memories_learned_count": 1,
+    "summarized_conversations": 2,
+    "watching_minutes_unit": "minutes",
+    "watching_minutes_basis": "screen_observation_interval_union",
+    "watching_coverage": "synced_observations_only; capture_completeness_unknown",
+    "reported_device_watching_minutes": 15,
+    "watching_by_hour": [
+     {
+      "hour": "2026-01-01T10:00:00+00:00",
+      "minutes": 12
+     }
+    ]
+   },
+   "highlights": [
+    {
+     "topic": "T",
+     "emoji": "💡",
+     "summary": "S",
+     "conversation_ids": [
+      "c1",
+      "c2"
+     ]
+    }
+   ],
+   "action_items": [
+    {
+     "id": "a1",
+     "description": "D",
+     "priority": "high",
+     "completed": false,
+     "source_conversation_id": "c1",
+     "source": "conversation"
+    }
+   ],
+   "decisions_made": [
+    {
+     "decision": "F",
+     "conversation_id": null
+    }
+   ],
+   "unresolved_questions": [],
+   "knowledge_nuggets": [],
+   "memories_learned": [
+    {
+     "memory_id": "m1",
+     "content": "Learned",
+     "category": "work",
+     "captured_at": "2026-01-01T09:00:00+00:00"
+    }
+   ],
+   "locations": [
+    {
+     "latitude": 1.5,
+     "longitude": -2,
+     "address": "A",
+     "conversation_id": "c1",
+     "time": "10:00"
+    }
+   ],
+   "read_contract_version": 2,
+   "memories_learned_coverage": "bounded_review_selection_max_3_from_600_newest_updated; not all stored memories",
+   "action_items_coverage": "created_in_window",
+   "conversation_refs": [
+    {
+     "id": "c1",
+     "title": "Call",
+     "emoji": "",
+     "started_at": "2026-01-01T09:30:00.500000+00:00",
+     "duration_seconds": 600
+    }
+   ],
+   "coverage_basis": "finished_conversations_in_no_earlier_recap",
+   "window_start": "2026-01-01T00:00:00+00:00",
+   "window_end": "2026-01-01T23:59:59.999999+00:00",
+   "window_basis": "since_previous_recap",
+   "covers_until": "2026-01-01T23:59:59.999999+00:00",
+   "notification_delivery_completed": true,
+   "carry_conversation_ids": [
+    "busy"
+   ],
+   "hidden": false
+  }
+ },
+ {
+  "name": "lax scalar types",
+  "doc": {
+   "id": "r4",
+   "stats": {
+    "total_conversations": 5.0,
+    "watching_minutes": "7",
+    "proactive_moments": true,
+    "watching_by_hour": [
+     {
+      "hour": 1767261600,
+      "minutes": " 3 "
+     }
+    ]
+   },
+   "action_items": [
+    {
+     "description": "D",
+     "completed": 1
+    },
+    {
+     "description": "E",
+     "completed": "yes"
+    }
+   ],
+   "locations": [
+    {
+     "latitude": 2,
+     "longitude": "3.5"
+    }
+   ],
+   "conversation_refs": [
+    {
+     "id": "c",
+     "started_at": "2026-01-01 09:30:00",
+     "duration_seconds": 12.0
+    }
+   ],
+   "memories_learned": [
+    {
+     "memory_id": "m",
+     "content": "c"
+    }
+   ]
+  }
+ },
+ {
+  "name": "offset times",
+  "doc": {
+   "id": "r5",
+   "created_at": "2026-01-02T03:04:05-08:00",
+   "window_start": "2026-01-02",
+   "conversation_refs": [
+    {
+     "id": "c",
+     "started_at": "2026-01-02T03:04:05.000001+05:30"
+    }
+   ]
+  }
+ },
+ {
+  "name": "watching_by_hour is an object",
+  "doc": {
+   "id": "x1",
+   "stats": {
+    "watching_by_hour": {
+     "private": "data"
+    }
+   }
+  }
+ },
+ {
+  "name": "stats is a list",
+  "doc": {
+   "id": "x2",
+   "stats": [
+    1
+   ]
+  }
+ },
+ {
+  "name": "highlight is text",
+  "doc": {
+   "id": "x3",
+   "highlights": [
+    "text"
+   ]
+  }
+ },
+ {
+  "name": "conversation id is a number",
+  "doc": {
+   "id": "x4",
+   "highlights": [
+    {
+     "conversation_ids": [
+      1
+     ]
+    }
+   ]
+  }
+ },
+ {
+  "name": "completed is not a bool",
+  "doc": {
+   "id": "x5",
+   "action_items": [
+    {
+     "completed": "maybe"
+    }
+   ]
+  }
+ },
+ {
+  "name": "memories_learned is null",
+  "doc": {
+   "id": "x6",
+   "memories_learned": null
+  }
+ },
+ {
+  "name": "memory without content",
+  "doc": {
+   "id": "x7",
+   "memories_learned": [
+    {
+     "memory_id": "m"
+    }
+   ]
+  }
+ },
+ {
+  "name": "memory category null",
+  "doc": {
+   "id": "x8",
+   "memories_learned": [
+    {
+     "memory_id": "m",
+     "content": "c",
+     "category": null
+    }
+   ]
+  }
+ },
+ {
+  "name": "unit null",
+  "doc": {
+   "id": "x9",
+   "stats": {
+    "watching_minutes_unit": null
+   }
+  }
+ },
+ {
+  "name": "fractional minutes",
+  "doc": {
+   "id": "x10",
+   "stats": {
+    "watching_by_hour": [
+     {
+      "minutes": 5.5
+     }
+    ]
+   }
+  }
+ },
+ {
+  "name": "headline is a number",
+  "doc": {
+   "id": "x11",
+   "headline": 3
+  }
+ },
+ {
+  "name": "non-finite internal field",
+  "doc": {
+   "id": "x12",
+   "internal_score": {
+    "$float": "nan"
+   }
+  }
+ },
+ {
+  "name": "bad hour",
+  "doc": {
+   "id": "x13",
+   "stats": {
+    "watching_by_hour": [
+     {
+      "hour": "soon"
+     }
+    ]
+   }
+  }
+ },
+ {
+  "name": "latitude text",
+  "doc": {
+   "id": "x14",
+   "locations": [
+    {
+     "latitude": "north"
+    }
+   ]
+  }
+ },
+ {
+  "name": "date is a number",
+  "doc": {
+   "id": "x15",
+   "date": 20260101
+  }
+ },
+ {
+  "name": "visibility is a number",
+  "doc": {
+   "id": "x16",
+   "visibility": 1
+  }
+ },
+ {
+  "name": "nested extras dropped",
+  "doc": {
+   "id": "r6",
+   "highlights": [
+    {
+     "topic": "T",
+     "raw_transcript": "secret"
+    }
+   ],
+   "stats": {
+    "internal_cost_usd": 1.5,
+    "stored_memories_created": 9
+   }
+  }
+ },
+ {
+  "name": "time with spaces",
+  "doc": {
+   "id": "e1",
+   "created_at": " 2026-01-01T00:00:00Z "
+  }
+ },
+ {
+  "name": "latitude bool",
+  "doc": {
+   "id": "e2",
+   "locations": [
+    {
+     "latitude": true
+    }
+   ]
+  }
+ },
+ {
+  "name": "time as numeric text",
+  "doc": {
+   "id": "e3",
+   "created_at": "1767261600"
+  }
+ },
+ {
+  "name": "count as decimal text",
+  "doc": {
+   "id": "e4",
+   "stats": {
+    "watching_minutes": "7.0"
+   }
+  }
+ },
+ {
+  "name": "completed as 2",
+  "doc": {
+   "id": "e5",
+   "action_items": [
+    {
+     "completed": 2
+    }
+   ]
+  }
+ },
+ {
+  "name": "count as 7.5 text",
+  "doc": {
+   "id": "e6",
+   "stats": {
+    "watching_minutes": "7.5"
+   }
+  }
+ },
+ {
+  "name": "latitude infinite",
+  "doc": {
+   "id": "e7",
+   "locations": [
+    {
+     "latitude": {
+      "$float": "inf"
+     }
+    }
+   ]
+  }
+ },
+ {
+  "name": "integer text Pydantic accepts",
+  "doc": {
+   "id": "i1",
+   "stats": {
+    "total_conversations": " +7 ",
+    "total_duration_minutes": "1_000",
+    "action_items_count": "007",
+    "action_items_created": "7.00",
+    "watching_minutes": " -7.0\t",
+    "proactive_moments": "-0",
+    "summarized_conversations": "1_0.0",
+    "reported_device_watching_minutes": "9223372036854775808",
+    "watching_by_hour": [
+     {
+      "hour": 1767261600,
+      "minutes": "+0.000"
+     }
+    ]
+   },
+   "conversation_refs": [
+    {
+     "id": "c",
+     "duration_seconds": "99999999999999999999"
+    }
+   ],
+   "memories_learned": []
+  }
+ },
+ {
+  "name": "integer text Pydantic refuses: 1e2",
+  "doc": {
+   "id": "b0",
+   "stats": {
+    "total_conversations": "1e2"
+   },
+   "memories_learned": []
+  }
+ },
+ {
+  "name": "integer text Pydantic refuses: 7.5",
+  "doc": {
+   "id": "b1",
+   "stats": {
+    "total_conversations": "7.5"
+   },
+   "memories_learned": []
+  }
+ },
+ {
+  "name": "integer text Pydantic refuses: 7.",
+  "doc": {
+   "id": "b2",
+   "stats": {
+    "total_conversations": "7."
+   },
+   "memories_learned": []
+  }
+ },
+ {
+  "name": "integer text Pydantic refuses: 0x10",
+  "doc": {
+   "id": "b3",
+   "stats": {
+    "total_conversations": "0x10"
+   },
+   "memories_learned": []
+  }
+ },
+ {
+  "name": "integer text Pydantic refuses: 1__0",
+  "doc": {
+   "id": "b4",
+   "stats": {
+    "total_conversations": "1__0"
+   },
+   "memories_learned": []
+  }
+ },
+ {
+  "name": "integer text Pydantic refuses: _1",
+  "doc": {
+   "id": "b5",
+   "stats": {
+    "total_conversations": "_1"
+   },
+   "memories_learned": []
+  }
+ },
+ {
+  "name": "integer text Pydantic refuses: 1_",
+  "doc": {
+   "id": "b6",
+   "stats": {
+    "total_conversations": "1_"
+   },
+   "memories_learned": []
+  }
+ },
+ {
+  "name": "integer text Pydantic refuses: +-7",
+  "doc": {
+   "id": "b7",
+   "stats": {
+    "total_conversations": "+-7"
+   },
+   "memories_learned": []
+  }
+ },
+ {
+  "name": "integer text Pydantic refuses: 7.0_0",
+  "doc": {
+   "id": "b8",
+   "stats": {
+    "total_conversations": "7.0_0"
+   },
+   "memories_learned": []
+  }
+ },
+ {
+  "name": "integer text Pydantic refuses: inf",
+  "doc": {
+   "id": "b9",
+   "stats": {
+    "total_conversations": "inf"
+   },
+   "memories_learned": []
+  }
+ },
+ {
+  "name": "integer text Pydantic refuses: １２",
+  "doc": {
+   "id": "b10",
+   "stats": {
+    "total_conversations": "１２"
+   },
+   "memories_learned": []
+  }
+ },
+ {
+  "name": "integer text Pydantic refuses: 7 .0",
+  "doc": {
+   "id": "b11",
+   "stats": {
+    "total_conversations": "7 .0"
+   },
+   "memories_learned": []
+  }
+ }
+]

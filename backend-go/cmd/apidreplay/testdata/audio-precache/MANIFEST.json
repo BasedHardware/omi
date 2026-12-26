@@ -1,0 +1,124 @@
+{
+  "cases": [
+    {
+      "id": "synchttp-audio-precache-alias-locked",
+      "sha256": "ec9aa4230b68fd471a86cdda56b42d2b541a3b5b8fdec8af46917ce07f4711e0"
+    },
+    {
+      "id": "synchttp-audio-precache-alias-missing",
+      "sha256": "039485be7a3193fc885781a738de8b90edb771ffdb0897ff5e395d98e9a1644d"
+    },
+    {
+      "id": "synchttp-audio-precache-alias-unclaimed",
+      "sha256": "d59fa8470cc664c5d5027835f139c220cfed79fe815f972056bc34a48a75ded8"
+    },
+    {
+      "id": "synchttp-audio-precache-alias",
+      "sha256": "9af87feb65613bbc00b5a073987e34cc8211d6b6b3ff40bea9136eee91328f5c"
+    },
+    {
+      "id": "synchttp-audio-precache-auth",
+      "sha256": "43971e37b64c35f14d8b712203b2ba50fdf8e5a4a296f18933bcaad5525f0e92"
+    },
+    {
+      "id": "synchttp-audio-precache-bad-owner",
+      "sha256": "1ed7a538fffffbf641c825b1c98377e51ae337bcb7557ebe5057a9e5b6aa5d30"
+    },
+    {
+      "id": "synchttp-audio-precache-claim-gone",
+      "sha256": "e3e406a1935be22ebaec9e2a5d3d5f964c9f680842c77c9183ad0381a9538abb"
+    },
+    {
+      "id": "synchttp-audio-precache-deleted",
+      "sha256": "8b39239e6f1cef76f027abbdb028ba4d59e2d6a3368c36aaade33bfab29f29f9"
+    },
+    {
+      "id": "synchttp-audio-precache-deleting",
+      "sha256": "1c35360df0767568a6425faae9c2c5ec0085de5d92aee01ac600293ae644c043"
+    },
+    {
+      "id": "synchttp-audio-precache-demand",
+      "sha256": "e9d950f27b511abffb7d0eaf1e52fc9394e5a7f0a8fb1101ff35e6b0a1e8b60f"
+    },
+    {
+      "id": "synchttp-audio-precache-duplicate",
+      "sha256": "51223874a8f8c4f21c70300eec79d98ab6d8b15125c828f7e6b6eab43f5d38b8"
+    },
+    {
+      "id": "synchttp-audio-precache-empty",
+      "sha256": "8fd4c419b5082db129fda474bf0cefc8ff944617d22f1c9b982115a534067e0f"
+    },
+    {
+      "id": "synchttp-audio-precache-is-locked",
+      "sha256": "ae421e6453d3fcb328733394534ea6d9e9b6e28951557295f50cc0d333def41d"
+    },
+    {
+      "id": "synchttp-audio-precache-many",
+      "sha256": "4f845f7e975cbe6e767179a33679e5a221642906a161c4c108585210393958d4"
+    },
+    {
+      "id": "synchttp-audio-precache-marker",
+      "sha256": "6bc7406fbb5f6fbb266e7a70cddca5b22f581fa4cc197451582feace42685a5c"
+    },
+    {
+      "id": "synchttp-audio-precache-missing",
+      "sha256": "1eeeb5e51e26ec04bd48889df2f31eec33d0b049f1a598c6ef4572eb116eff92"
+    },
+    {
+      "id": "synchttp-audio-precache-one",
+      "sha256": "6c3e08afb22c05202610c40f54eddc134d463e477b3bd1dc4cb7bf71a87f2f37"
+    },
+    {
+      "id": "synchttp-audio-precache-other",
+      "sha256": "d0fbfc3e6b30c01d7ab651ad9562641ba966ef4b7d0f092ee6533d978f6aea89"
+    },
+    {
+      "id": "synchttp-audio-precache-partial",
+      "sha256": "8bebfa43e9b7c31d636a870da378f0ceed36b1396c59ffc36841a360d7f6094f"
+    },
+    {
+      "id": "synchttp-audio-precache-policy",
+      "sha256": "7e080982f770f56678300e9024767abd3b301729f64810e8fbc31e389a670787"
+    },
+    {
+      "id": "synchttp-audio-precache-pre-pairing-quarantined",
+      "sha256": "8742cec34f523a279454f4e882d9a763ec183e4a0a4fe436b24092a254dd5b26"
+    },
+    {
+      "id": "synchttp-audio-precache-record-audio-removal-pending",
+      "sha256": "17c56bbc7eb0ebbc4e2e72262389cc7df8d431cbdc4dd6041b7a14b091fddcd6"
+    },
+    {
+      "id": "synchttp-audio-precache-spans",
+      "sha256": "80baada06b7f323c2ece34f40f9da00243c444c3d81644e7194d55c5b23b5229"
+    },
+    {
+      "id": "synchttp-audio-precache-v3-audio-erased",
+      "sha256": "915f35511f7390599beced812cd811e659770550474414f3dfd49a75bbc5854f"
+    },
+    {
+      "id": "synchttp-audio-precache-v3-audio-purge-pending",
+      "sha256": "5e55e28c1f3a3fec9b2b94fd8008df399c7e1de8de2774ae2fbe52362ff10d1d"
+    },
+    {
+      "id": "synchttp-audio-precache-v3-pending",
+      "sha256": "bf65db09d61991b47b8c94309fa4c59b12d35c06520ead1b4170c4dd938c3ce6"
+    }
+  ],
+  "python": {
+    "commit": "d4ddb95bbfc9aa8377aa150da3ed653e866d93df",
+    "recorder": "port-goldens/1"
+  },
+  "python_sources": {
+    "backend/database/conversation_disclosure.py": "fd8c3b0b5aca4a22397272be38c8d273a052c24c9af5aea84d03a49b05158643",
+    "backend/database/conversations.py": "30551df79f15b6ed52597c0330ca910cdecd5355ee5b8f07f09d5b9220754371",
+    "backend/routers/sync.py": "c8893684fc1dd5bd2a50a9cfe435f9de5bee491c1068216d7c78b214bf4719a8",
+    "backend/utils/cloud_tasks.py": "5c8566b6d20bb4502bdfabd2b25004b88b68cc860322b5fcaf8be61d50b27fa6",
+    "backend/utils/conversations/media_disclosure.py": "3f0caaf1b58955011397b10f6bdaeff6540ab36ff1b17f1fbc8ceade60066c5f",
+    "backend/utils/conversations/v3/audio.py": "88e0362b86258f6a6cae475e4ab5f15653a98c789487da1072f040e9fc6dfba6",
+    "backend/utils/other/storage.py": "8edc813b81d79608626b9e8b877fcb14e8b2193ff18ff0a1ca591fcff593d8e5",
+    "backend/utils/sync/playback.py": "1931b652e4b8e39f7e66feba8fbf6698531dde34f9960518be5a9228812aa28a"
+  },
+  "schema": "parity-manifest/v1",
+  "unit": "synchttp-audio-precache"
+}

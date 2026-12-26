@@ -128,6 +128,9 @@ func (p *mcpReads) Execute(ctx context.Context, c apix.Call, op mcpoauth.Operati
 	default:
 		body, err = p.otherRead(ctx, c, op.Name, q)
 	}
+	if errors.Is(err, docstore.ErrDeletionsUnread) {
+		return mcpoauth.Result{}, mcpoauth.ReadError(503, "Conversation temporarily unavailable")
+	}
 	if err == nil {
 		if rows, ok := body["memories"].([]map[string]any); ok {
 			localizeMemoryPage(rows, q.Zone)

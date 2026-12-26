@@ -119,3 +119,15 @@ func recapSources(row record) []string {
 	slices.Sort(ids)
 	return slices.Compact(ids)
 }
+
+// VisibleRecaps implements owner visibility. Only public links additionally
+// follow merge redirects and require the source documents to still exist.
+func VisibleRecaps(tx docstore.TenantReadTx, docs []docstore.ScanRow) ([]record, error) {
+	rows := make([]record, 0, len(docs))
+	for _, doc := range docs {
+		if !playback.Quarantined(doc.Fields) && doc.Fields["hidden"] != true {
+			rows = append(rows, doc.Fields)
+		}
+	}
+	return docstore.VisibleRecords(tx, rows, recapSources)
+}

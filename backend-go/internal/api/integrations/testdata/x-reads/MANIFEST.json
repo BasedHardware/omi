@@ -1,0 +1,125 @@
+{
+  "cases": [
+    {
+      "id": "x-reads-connection-status-coerce",
+      "sha256": "724bdd36e4c881d4c5680748e65c26f4e8da03525d28d9843f99c13a2f95116c"
+    },
+    {
+      "id": "x-reads-connection-status-deleting",
+      "sha256": "c262f52cc2d64165988739b340d505c5171adb9179baf15a1de117ec4b2b2fe0"
+    },
+    {
+      "id": "x-reads-connection-status-disconnected",
+      "sha256": "c82701f5814ec46a4e449d019b0edab3d8ea65ed247b3257d04be91b9539e290"
+    },
+    {
+      "id": "x-reads-connection-status-empty",
+      "sha256": "559570f56cb00b7896dac26f26eea979c79ad0354a7e8b26babc95dacd8d623f"
+    },
+    {
+      "id": "x-reads-connection-status-full",
+      "sha256": "8939e6d0d05508f79a444e95bdaa8162782d901040cc4d6fd5074ddff42a61b0"
+    },
+    {
+      "id": "x-reads-connection-status-malformed",
+      "sha256": "62010ddf4c78f99a2e0daa034a79ecd95b19fd18085c26b25084389e1ed47b70"
+    },
+    {
+      "id": "x-reads-connection-status-minimal",
+      "sha256": "fba607025b3599e37d4341f26d8daa16e04d86ebf6dae4878bc3e55c7eb43ac6"
+    },
+    {
+      "id": "x-reads-connection-status-no-auth",
+      "sha256": "1fff56bb70f9c934763789e27e816cae470cec5ab8b5f2d9315b23f0c7c5a7f0"
+    },
+    {
+      "id": "x-reads-connection-status-other",
+      "sha256": "fd135a7f47c4f3d9be3a5a4bbf4b417d15e6030c121924c9789a09e1540d00d9"
+    },
+    {
+      "id": "x-reads-posts-deleting",
+      "sha256": "2a414ef7537eea66983f263a33f8374d8fcff6719892cdbef033dfaf253edd3b"
+    },
+    {
+      "id": "x-reads-posts-empty",
+      "sha256": "fe2e2334bddad497fa1044874fbcfbfb20b6e633c1d026eb2702219c514b6fdd"
+    },
+    {
+      "id": "x-reads-posts-full",
+      "sha256": "4cc370e55a9f81231963e6c601ddea4e951f62489926326219d44c11b298ac27"
+    },
+    {
+      "id": "x-reads-posts-kind-bookmark",
+      "sha256": "e8a6167756b68b84545aedde37c1d3d5a7b963ab712001e585be64b9eade326f"
+    },
+    {
+      "id": "x-reads-posts-kind-empty",
+      "sha256": "be97b376b9cfd16b94310d49000089ee6070bae03973d507f724cab00d84c7cf"
+    },
+    {
+      "id": "x-reads-posts-kind-like",
+      "sha256": "7b85b92f01c1eacff31720ae90542b43e016416788cd70031d19ee824988a0ea"
+    },
+    {
+      "id": "x-reads-posts-kind-tweet",
+      "sha256": "861563132fcacb94b157ca94d47e13abf89068748e4cb9719d4c7443cbf43119"
+    },
+    {
+      "id": "x-reads-posts-kind-unknown",
+      "sha256": "ecb3190f8d8d561e6203243f393e82b644452ba44dfbba7618724a97e9edc4d6"
+    },
+    {
+      "id": "x-reads-posts-limit-0",
+      "sha256": "bf55a82ee06e9f8fab55ef3dc8fc451781961484adbed0112e70449d63dfc1de"
+    },
+    {
+      "id": "x-reads-posts-limit-1.0",
+      "sha256": "4a85100c9504fbaa11904d8132cfbdc49a2af403b82b0e7399e2f74bfdb1274a"
+    },
+    {
+      "id": "x-reads-posts-limit-1",
+      "sha256": "62a92c5bcfcb274c32d4f52463eb888beab72d5a415ca4e1be61cef5082db7fb"
+    },
+    {
+      "id": "x-reads-posts-limit-500",
+      "sha256": "69096fef531ae5ea3a92920c6e177a2abcb9e0d0459611a1749f7503504a922f"
+    },
+    {
+      "id": "x-reads-posts-limit-501",
+      "sha256": "8482345c085b45b6ed726419c8a9e2cb13feb3f6e0a4ac63958e0f765a7fb20c"
+    },
+    {
+      "id": "x-reads-posts-limit-bad",
+      "sha256": "d9919ca205b0636d2f01adab4e233b6a11aae5d78e9b491a0af0f56f5075e21f"
+    },
+    {
+      "id": "x-reads-posts-no-auth",
+      "sha256": "d18afbe03ed16cdf620375cff01b7b157079663305486a1207acfc8db052dc0c"
+    },
+    {
+      "id": "x-reads-posts-other",
+      "sha256": "7d8ba29ca258ac15f7b1b9d979d23b256a994cd0250c79b1cd70d6a6b82d80f8"
+    },
+    {
+      "id": "x-reads-posts-repeat",
+      "sha256": "004f25b70735351c4191285afdc01595f6f0ab8be79af930b912020b0961dc1b"
+    },
+    {
+      "id": "x-reads-posts-single",
+      "sha256": "a1f01f059046486c6d5a9b21dac3a8e3bbb28b64b047afe79fe928984292a54f"
+    }
+  ],
+  "python": {
+    "commit": "30236f8244adc2c70f05a0468cac09bb1a27daa0",
+    "recorder": "port-goldens/1"
+  },
+  "python_sources": {
+    "backend/database/users.py": "8b54893ea1d3bb0f90ae902812f47a1c54a51045f6b07d8ba0a18e74ad56ac39",
+    "backend/database/x_posts.py": "cf750805f1f0b013e1b4fe94ee5bee828aa5762bf56cf9b3f7075d5c0153b8d9",
+    "backend/routers/x_connector.py": "28fdc7e6850f4be27459fa6083ae2b42838e1637ee3dec479b47a8e8acebe983",
+    "backend/utils/other/endpoints.py": "3ada8bdfe77e72b46fa1225b948ee4fa79d520902ebf79c1310fb9ff801d91f0",
+    "backend/utils/x_connector.py": "d138f24a4528859d4b217f66ffafa15e5053e4c8d9ea460832eca7335abfc86c"
+  },
+  "schema": "parity-manifest/v1",
+  "unit": "x-reads"
+}

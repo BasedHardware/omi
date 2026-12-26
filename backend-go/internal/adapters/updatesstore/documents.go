@@ -40,7 +40,7 @@ func (d *Documents) Document(ctx context.Context, call apix.Call) (map[string]an
 }
 
 // Read resolves a macOS channel pointer to its validated immutable manifest.
-func (d *Documents) Read(ctx context.Context, call apix.Call, channel rules.Channel) (rules.PointerRelease, any, bool, error) {
+func (d *Documents) Read(ctx context.Context, call apix.Call, channel rules.Channel) (rules.PointerRelease, map[string]any, bool, error) {
 	var release rules.PointerRelease
 	pointer, found, err := d.read(ctx, call, channelsCollection, "macos-"+string(channel))
 	if err != nil || !found {
@@ -72,7 +72,7 @@ func (d *Documents) Read(ctx context.Context, call apix.Call, channel rules.Chan
 	if updatedAt, ok := pointer["updated_at"].(time.Time); ok {
 		release.Pointer.UpdatedAt = updatedAt
 	}
-	return release, pointer["serving_backends"], true, nil
+	return release, pointer, true, nil
 }
 
 // Immutable reads a preview artifact by its registry key.

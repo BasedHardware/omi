@@ -11,7 +11,7 @@ import (
 	"cloud.google.com/go/firestore"
 )
 
-// TenantReadTx is valid only inside ReadTenant. Paths are collection/id
+// TenantReadTx is valid only inside its fenced transaction. Paths are collection/id
 // pairs below users/{tenant}. An empty path selects the tenant root.
 type TenantReadTx struct {
 	tx            *Tx
@@ -33,12 +33,17 @@ func (l tenantLive) AdmissionFenced() bool { return admittedAtGate(l.Live) }
 func (s *Store) ReadTenant(ctx context.Context, live Live, fn func(TenantReadTx) error) error {
 	owner := live.Tenant()
 	return s.FencedRead(ctx, tenantLive{Live: live, owner: owner}, owner, func(tx *Tx) error {
-		// Bind the aggregation to this read so callers cannot detach it from cancellation.
-		count := func(parent Ref, collection string, orders []ScanOrder, filters []Filter) (int64, error) {
-			return tx.countOrdered(ctx, parent, collection, orders, filters)
-		}
-		return fn(TenantReadTx{tx: tx, countChildren: count})
+		return fn(tx.TenantRead(ctx))
 	})
+}
+
+// TenantRead exposes the same owner-relative reads inside a fenced write.
+func (tx *Tx) TenantRead(ctx context.Context) TenantReadTx {
+	// Bind the aggregation to this read so callers cannot detach it from cancellation.
+	count := func(parent Ref, collection string, orders []ScanOrder, filters []Filter) (int64, error) {
+		return tx.countOrdered(ctx, parent, collection, orders, filters)
+	}
+	return TenantReadTx{tx: tx, countChildren: count}
 }
 
 // Get reads a tenant document into dst, reporting false for an absent document.
@@ -258,6 +263,11 @@ func (t TenantReadTx) NewestDeletion() ([]ScanRow, error) {
 
 // maxMasked is the largest set of ids Firestore takes in one "in" filter.
 const maxMasked = 30
+
+// GetMasked projects owner-scoped documents in a write transaction before its first write.
+func (tx *Tx) GetMasked(collection string, ids, fields []string) ([]Snapshot, error) {
+	return (TenantReadTx{tx: tx}).GetMasked(collection, ids, fields)
+}
 
 // GetMasked is GetMany with a field mask, for rows whose other fields are large. The
 // batch lookup takes no mask in a transaction, so each 30 distinct ids are one query.

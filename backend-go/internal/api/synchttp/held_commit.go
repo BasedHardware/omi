@@ -1,7 +1,9 @@
 package synchttp
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"math"
@@ -40,6 +42,7 @@ func HeldCommit(stage string, commit func(context.Context, apix.Call, LocalTrans
 	p.Effect = apix.EffectMutation
 	p.AuthActivity = apix.AuthWithActivityHooks
 	p.MaxBodyBytes = 8 << 20
+	p.JSONBody = true
 	r := apix.Route{Method: "POST", Pattern: HeldPath + "/commit", Policy: p}
 	if commit != nil {
 		r.Handle = apix.Typed(func(in apix.Input) (apix.Input, *apix.Error) { return in, nil }, func(ctx context.Context, c apix.Call, in apix.Input) (output, error) {
@@ -129,12 +132,16 @@ func localTranscript(data []byte) (LocalTranscript, output) {
 	if _, ok := m.data["language"]; ok {
 		q.Language = m.text(m.data, "language", 0, "", "body")
 	}
+	extras := fields{}
 	for k, v := range m.data {
 		switch k {
 		case "segment_ids", "segments", "client_session_id", "target_conversation_id", "started_at", "finished_at", "language":
 		default:
-			m.problem([]any{"body", k}, "extra_forbidden", "Extra inputs are not permitted", v, nil)
+			extras[k] = v
 		}
+	}
+	if len(extras) > 0 {
+		m.extraFields(data, extras)
 	}
 	switch {
 	case len(m.issues) > 0:
@@ -229,12 +236,12 @@ func (m *model) segmentNumber(row fields, key string, path []any) any {
 	n, err := strconv.ParseFloat(raw, 64)
 	switch {
 	case err != nil || math.IsNaN(n) || math.IsInf(n, 0):
-		typ, word := "float", "number"
+		typ, word, article := "float", "number", "a "
 		if integer {
-			typ, word = "int", "integer"
+			typ, word, article = "int", "integer", "an "
 		}
 		if _, str := v.(string); str {
-			m.problem(path, typ+"_parsing", "Input should be a valid "+word+", unable to parse string as "+word, v, nil)
+			m.problem(path, typ+"_parsing", "Input should be a valid "+word+", unable to parse string as "+article+word, v, nil)
 		} else {
 			m.problem(path, typ+"_type", "Input should be a valid "+word, v, nil)
 		}
@@ -258,4 +265,26 @@ func (m *model) replayBool(v any, path []any) bool {
 		m.problem(path, "bool_parsing", "Input should be a valid boolean, unable to interpret input", v, nil)
 	}
 	return false
+}
+
+func (m *model) extraFields(data []byte, extras fields) {
+	d := json.NewDecoder(bytes.NewReader(data))
+	if _, err := d.Token(); err != nil {
+		return
+	}
+	for d.More() {
+		name, err := d.Token()
+		k, ok := name.(string)
+		if err != nil || !ok {
+			return
+		}
+		if v, ok := extras[k]; ok {
+			m.problem([]any{"body", k}, "extra_forbidden", "Extra inputs are not permitted", v, nil)
+			delete(extras, k)
+		}
+		var raw json.RawMessage
+		if err := d.Decode(&raw); err != nil {
+			return
+		}
+	}
 }

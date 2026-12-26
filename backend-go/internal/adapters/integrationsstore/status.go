@@ -134,8 +134,7 @@ type xPosts struct {
 
 func (s *Store) posts(ctx context.Context, call apix.Call, req xPostsQuery) (xPosts, error) {
 	out := xPosts{Posts: []map[string]any{}}
-	scan := docstore.GroupScan{Collection: "x_posts", Fields: []string{"id", "text", "created_at", "kind",
-		"lang", "metrics", "updated_at", "ingested_at", "memory_extraction_status", "memory_extracted_at"}}
+	scan := docstore.GroupScan{Collection: "x_posts", FullDocument: true}
 	limit := req.limit
 	if req.kind == nil {
 		scan.Orders = []docstore.ScanOrder{{Field: "created_at", Descending: true}}

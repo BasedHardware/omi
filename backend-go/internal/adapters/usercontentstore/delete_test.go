@@ -301,3 +301,17 @@ func emulatorRequest(t *testing.T, kit *apitest.Kit, method, path, body, owner s
 	kit.Handler().ServeHTTP(got, req)
 	return got
 }
+
+func TestMarkerFailureRecap(t *testing.T) {
+	b := openSliceBBench(t)
+	b.setDoc(t, "users/"+b.owner+"/daily_summaries/r", list("conversation_refs", "id", "a/b"))
+	u := usercontent.Unit(usercontent.Ports{Recaps: b.base, Ratings: b.base, Usage: b.base, Profiles: b.base, People: b.base}, clock.Fixed{T: b.now})
+	k, err := apitest.Mount(u, apitest.Deps{ActivityHook: apitest.IgnoreActivity, Gate: apitest.OpenGate{}, Limiter: apitest.Unlimited{}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	w := emulatorRequest(t, k, "GET", "/v1/users/daily-summaries/r", "", b.owner)
+	if w.Code != 503 || w.Header().Get("Retry-After") != "2" || !strings.Contains(w.Body.String(), "Conversation temporarily unavailable") {
+		t.Fatalf("%d %s", w.Code, w.Body.String())
+	}
+}

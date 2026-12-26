@@ -1,0 +1,74 @@
+{
+  "expect_go": null,
+  "given": {
+    "clock": "2026-01-02T03:04:05.125Z",
+    "env": {},
+    "firestore": {
+      "users/uid-test-w1/integrations/x": {
+        "fields": {
+          "connected": {
+            "booleanValue": false
+          }
+        }
+      }
+    },
+    "id_seed": 1
+  },
+  "id": "x-account-disconnect-already",
+  "normalize": [],
+  "python": {
+    "commit": "30236f8244adc2c70f05a0468cac09bb1a27daa0",
+    "recorder": "port-goldens/1"
+  },
+  "rules": [
+    "x-disconnect"
+  ],
+  "schema": "parity-case/v1",
+  "then": {
+    "body": {
+      "success": true
+    },
+    "cost": {
+      "firestore_deletes": 1,
+      "firestore_reads": 5,
+      "firestore_writes": 1,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {
+      "users/uid-test-w1/integrations/x": {
+        "fields": {
+          "access_token": {
+            "stringValue": ""
+          },
+          "connected": {
+            "booleanValue": false
+          },
+          "refresh_token": {
+            "stringValue": ""
+          },
+          "updated_at": {
+            "timestampValue": "2026-01-02T03:04:05.125Z"
+          }
+        }
+      }
+    },
+    "headers": {
+      "content-type": "application/json"
+    },
+    "status": 200
+  },
+  "unit": "x-account",
+  "when": {
+    "headers": [
+      [
+        "Authorization",
+        "Bearer apitest-admin-key-0123456789abcdefuid-test-w1"
+      ]
+    ],
+    "method": "POST",
+    "path": "/v1/x/disconnect",
+    "query": []
+  }
+}

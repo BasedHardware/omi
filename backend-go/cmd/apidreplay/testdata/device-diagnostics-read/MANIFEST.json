@@ -1,0 +1,67 @@
+{
+  "cases": [
+    {
+      "id": "device-diagnostics-read-bad-auth",
+      "sha256": "1ab9f8bd85f9abc7e9768fc92abd5255ba8200612cc11bfa93debbe2aa8fdd26"
+    },
+    {
+      "id": "device-diagnostics-read-empty-auth",
+      "sha256": "32863baa9d19867e8c792bae4de1d977bb6f6136dd80d7596c528e829d2de880"
+    },
+    {
+      "id": "device-diagnostics-read-empty",
+      "sha256": "50ccf649d042768074abedee27c4c67feb396794d3159491c50006078dfc226d"
+    },
+    {
+      "id": "device-diagnostics-read-lowercase",
+      "sha256": "87ea284620bbc89da6474fc96fedd8921ecda63eb847075f41fc120aab903212"
+    },
+    {
+      "id": "device-diagnostics-read-malformed",
+      "sha256": "e07cbdc479b22b9c2c9fc2dfd0d3a9c3b527b591ffd96cfe364b016417d11b80"
+    },
+    {
+      "id": "device-diagnostics-read-many",
+      "sha256": "db5a1e1f58d305af685b0b202961c299a80b6b08d948ef6454be6057f3cb22d8"
+    },
+    {
+      "id": "device-diagnostics-read-missing-auth",
+      "sha256": "a48f81247f740ca70c496f70364a0c139a78fb0e9d74e28785fdddefd8655b97"
+    },
+    {
+      "id": "device-diagnostics-read-missing-index",
+      "sha256": "00b21246a2455185580e68a439a36901e8a9684d1a80f044baebe99204fe525a"
+    },
+    {
+      "id": "device-diagnostics-read-missing-object",
+      "sha256": "6819c6b5da22db90d158a4149f2971e17565805e5163b48d0d1b4adb85d4e604"
+    },
+    {
+      "id": "device-diagnostics-read-one",
+      "sha256": "c7d1313ae0ee74b0942dc2edcfa5f12be5792c0b74c2d7b61083744194426800"
+    },
+    {
+      "id": "device-diagnostics-read-other-owner",
+      "sha256": "de0d7f7c34bc196412d7e4d82396244cdd7e49f9de9f37243296a57c0e93d2ea"
+    },
+    {
+      "id": "device-diagnostics-read-other-ticket",
+      "sha256": "9b7e4d8b03d7aad8f20fc1ee44b054480dc7bf3ccb71496095a9c89b33c2307e"
+    },
+    {
+      "id": "device-diagnostics-read-secret-only",
+      "sha256": "b89b00f292485329892ad3b375786c15f4625b6bd8663cbb0a6446308b816051"
+    }
+  ],
+  "python": {
+    "commit": "6568ed65c2502c422ef9491be21c83ab0d6062b0",
+    "recorder": "port-goldens/1"
+  },
+  "python_sources": {
+    "backend/routers/device_diagnostics.py": "d5cbab0decbf637252b79ba17b8f7fe19c5cd42934edd59113f2190720f893ad",
+    "backend/utils/admin_key.py": "d41d83d7fad62dd42b7b7c96bc5527ef29e239d3b6b9faceeb3b8550e3500c8f",
+    "backend/utils/other/device_diagnostics_storage.py": "66418bec6bda08d6adf5c9442ff6a353902b5d84dc3516524ef46983eeec5801"
+  },
+  "schema": "parity-manifest/v1",
+  "unit": "device-diagnostics-read"
+}

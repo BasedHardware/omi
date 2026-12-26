@@ -83,7 +83,36 @@ func decodeWorkstream(fields map[string]any) (workstreams.Workstream, error) {
 	}
 	var row workstreams.Workstream
 	if err := json.Unmarshal(raw, &row); err != nil || !row.Valid() {
-		return workstreams.Workstream{}, errors.New("invalid stored workstream")
+		return workstreams.Workstream{}, workstreams.ErrMalformedJournal
 	}
 	return row, nil
+}
+
+// Workstream omits a stored row that cannot be parsed by the public schema.
+func (s *Store) Workstream(ctx context.Context, call apix.Call, id string) (workstreams.Workstream, error) {
+	var result workstreams.Workstream
+	err := s.docs.ReadTenant(ctx, call, func(tx docstore.TenantReadTx) error {
+		var row map[string]any
+		found, err := tx.Get([]string{workstreamCollection, id}, &row)
+		if err != nil {
+			return err
+		}
+		if !found {
+			return workstreams.ErrWorkflowMissing
+		}
+		delete(row, "account_generation")
+		for k := range row {
+			switch k {
+			case "workstream_id", "goal_id", "title", "objective", "status", "current_state_summary", "next_review_at", "last_meaningful_progress_at", "latest_event_sequence", "created_at", "updated_at":
+			default:
+				return workstreams.ErrWorkflowMissing
+			}
+		}
+		result, err = decodeWorkstream(row)
+		if err != nil {
+			return workstreams.ErrWorkflowMissing
+		}
+		return nil
+	})
+	return result, err
 }

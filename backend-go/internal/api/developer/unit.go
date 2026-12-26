@@ -74,7 +74,7 @@ func readRoute[T any](p Ports, path string, policy routePolicy, decode func(apix
 			if path == userPath+"conversations/{conversation_id}" && in.Path("conversation_id") == "search" {
 				return apix.Output{}, &apix.Error{Status: 404, Reason: apix.ReasonNoRoute, Detail: "Not Found"}
 			}
-			headers, refused := admit(ctx, call, p, policy, in)
+			headers, refused := admit(ctx, call, p, policy, in, path)
 			if refused != nil {
 				return apix.Output{}, withHeaders(refused, headers)
 			}

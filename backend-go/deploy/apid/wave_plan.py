@@ -599,6 +599,15 @@ def guard(snapshot: dict, allowlist: list[str], manifest: str | None = None) -> 
     return {'routed': sorted(routed), 'allowlist': allowlist}
 
 
+# The developer-read GETs, writable only because a credential-cache miss stamps last_used_at;
+# routes/developer-read.txt lists them after the developer card routes.
+DEVELOPER_READ_ROUTES = [
+    'GET /v1/dev/key', 'GET /v1/dev/user/action-items', 'GET /v1/dev/user/daily-summaries',
+    'GET /v1/dev/user/daily-summaries/{summary_id}', 'GET /v1/dev/user/folders', 'GET /v1/dev/user/people',
+    'GET /v1/dev/user/profile', 'GET /v1/dev/user/screen-activity',
+]
+
+
 def check_upload_install(manifest: str | None, *, cards: bool = False) -> None:
     """Validate what the pod actually mounts, including the source ConfigMap."""
     import yaml
@@ -613,14 +622,19 @@ def check_upload_install(manifest: str | None, *, cards: bool = False) -> None:
     volumes = {v['name']: v for v in pod.get('volumes', [])}
     source = volumes.get(mounts.get('/etc/apid'), {}).get('configMap', {})
     installed_cards = 'developer-cards' in manifest_allowlist(manifest)
+    installed_reads = 'developer-read' in manifest_allowlist(manifest)
     if cards and not installed_cards:
         raise ValueError('developer cards require the installed GET stamp route')
     filename = 'developer-cards.txt' if installed_cards else 'sync-upload.txt'
+    if installed_reads:
+        filename = 'developer-read.txt'
     config = [d['data'].get(filename, '') for d in docs if d.get('kind') == 'ConfigMap'
               and d['metadata']['name'] == source.get('name')]
     expected = ['POST /v1/users/migration/batch-requests', 'POST /v2/sync-local-files']
     if installed_cards:
         expected.append('GET /v1/dev/user/conversations')
+    if installed_reads:
+        expected += DEVELOPER_READ_ROUTES
     if ([a for a in args if a.startswith('--mode=')] != ['--mode=routes']
             or [a for a in args if a.startswith('--routes=')] != ['--routes=/etc/apid/' + filename]
             or source.get('items') != [{'key': filename, 'path': filename}]
@@ -905,8 +919,10 @@ def audit(apid_routes: list[dict], python_routes: list[dict]) -> tuple[list[str]
     expected_writes = {('user-migration', 'POST', '/v1/users/migration/batch-requests'),
                        ('synchttp-upload', 'POST', '/v2/sync-local-files'),
                        ('developer-cards', 'GET', '/v1/dev/user/conversations')}
+    if any(r['unit'] == 'developer-read' for r in apid_routes):
+        expected_writes |= {('developer-read', *line.split(' ', 1)) for line in DEVELOPER_READ_ROUTES}
     if writable != expected_writes:
-        problems.append('expected exactly migration and sync upload POSTs and the developer card GET stamp writable')
+        problems.append('expected exactly migration and sync upload POSTs and the developer card and read GET stamps writable')
     readable_units = {r['unit'] for r in mountable.values()}
     served = {(r['method'], _norm(r['path'])) for r in python_routes}
     seen: dict[str, str] = {}

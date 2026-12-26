@@ -34,7 +34,7 @@ func TestAvailabilitySubset(t *testing.T) {
 		{"Bearer " + apitest.TestAdminKey + "uid-test-1", `{"available":true}`, 200},
 		{"", "", 401},
 	} {
-		req := httptest.NewRequestWithContext(t.Context(), "GET", base+"/stt-availability", nil)
+		req := httptest.NewRequestWithContext(t.Context(), "GET", "/v3/speech-profile/stt-availability", nil)
 		if c.auth != "" {
 			req.Header.Set("Authorization", c.auth)
 		}

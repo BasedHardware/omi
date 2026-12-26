@@ -56,7 +56,7 @@ func TestAutoModel(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		releases, err := voiceproxystore.NewReleases(e.Docs, e.Clock, func() { t.Error("unexpected release scan") })
+		releases, err := voiceproxystore.NewReleases(e.Docs, func() { t.Error("unexpected release scan") })
 		if err != nil {
 			t.Fatal(err)
 		}

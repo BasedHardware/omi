@@ -1,0 +1,67 @@
+{
+  "expect_go": null,
+  "given": {
+    "clock": "2026-01-02T03:04:05.125Z",
+    "env": {
+      "X_OAUTH_CLIENT_ID": "demo-client",
+      "X_OAUTH_CLIENT_SECRET": "fixture-only",
+      "X_OAUTH_REDIRECT_URI": "https://example.test/callback"
+    },
+    "firestore": {},
+    "id_seed": 1
+  },
+  "id": "x-account-oauth-url-mac",
+  "normalize": [],
+  "python": {
+    "commit": "30236f8244adc2c70f05a0468cac09bb1a27daa0",
+    "recorder": "port-goldens/1"
+  },
+  "rules": [
+    "x-oauth-url"
+  ],
+  "schema": "parity-case/v1",
+  "then": {
+    "body": {
+      "auth_url": "https://x.com/i/oauth2/authorize?response_type=code&client_id=demo-client&redirect_uri=https%3A%2F%2Fexample.test%2Fcallback&scope=tweet.read+users.read+bookmark.read+like.read+offline.access&state=nZ4Z9aoWpTCUL3U5QkJ9LsuccmVrbjjukzwOVv2O3J8&code_challenge=fLcRP5o2NxjQ280oGmP1aVQOrEnIsg-rupiN-TV3h9A&code_challenge_method=S256",
+      "error": null,
+      "success": true
+    },
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 3,
+      "firestore_writes": 0,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {},
+    "headers": {
+      "content-type": "application/json"
+    },
+    "redis_changed": {
+      "x_oauth_state:nZ4Z9aoWpTCUL3U5QkJ9LsuccmVrbjjukzwOVv2O3J8": {
+        "ttl": 600,
+        "type": "string",
+        "value": "uid-test-w1\njYxrv0AP5Q-oJR8ZNZLOqZvvDoIgY_nWitNVcyGs-Bp6mh08vCqPEhg_Ylp3dUZIx_x3VNt8P2Uc8huhScl2LA\nomi-computer://x/callback"
+      }
+    },
+    "status": 200
+  },
+  "unit": "x-account",
+  "when": {
+    "headers": [
+      [
+        "Authorization",
+        "Bearer apitest-admin-key-0123456789abcdefuid-test-w1"
+      ]
+    ],
+    "method": "GET",
+    "path": "/v1/x/oauth-url",
+    "query": [
+      [
+        "success_redirect_url",
+        "  omi-computer://x/callback  "
+      ]
+    ]
+  }
+}

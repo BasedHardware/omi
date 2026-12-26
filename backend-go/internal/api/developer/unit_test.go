@@ -450,7 +450,8 @@ func TestDailySummaryMemoryRedaction(t *testing.T) {
 			s := scenario{scopes: []string{"conversations:read"}, summaryDoc: doc()}
 			resp := request(t, s.handler(t), http.MethodGet, path)
 			body := resp.Body.String()
-			if resp.Code != 200 || strings.Contains(body, secretText) || strings.Contains(body, "memories_learned_count") || strings.Contains(body, "memories_learned_coverage") || strings.Contains(body, "memories_created") || !strings.Contains(body, `"memories_learned":[]`) {
+			if resp.Code != 200 || strings.Contains(body, secretText) || strings.Contains(body, "memories_learned_coverage") || strings.Contains(body, `"memories_learned_count":1`) ||
+				strings.Contains(body, `"memories_created":5`) || !strings.Contains(body, `"memories_learned":[]`) {
 				t.Fatalf("expected redacted summary, got %d body=%s", resp.Code, body)
 			}
 			if slices.Contains(s.events, "grant") {

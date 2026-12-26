@@ -51,6 +51,12 @@ func storedBool(raw any) (bool, bool) { return pyvalue.ParseBool(raw) }
 func decodePosts(in apix.Input) (xPostsQuery, *apix.Error) {
 	limit, issues := queryInt(in, "limit", 100, 1, 500)
 	if len(issues) != 0 {
+		switch issues[0].Type {
+		case "greater_than_equal":
+			issues[0].Context = map[string]any{"ge": 1}
+		case "less_than_equal":
+			issues[0].Context = map[string]any{"le": 500}
+		}
 		return xPostsQuery{}, apix.Invalid(issues...)
 	}
 	kind := queryValue(in, "kind")

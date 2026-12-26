@@ -18,6 +18,9 @@ const (
 	reasonBlankID          apix.Reason = "workflow_blank_id"
 )
 
+// ErrMalformedJournal identifies stored data that cannot be used by a workflow mutation.
+var ErrMalformedJournal = errors.New("invalid stored workstream journal")
+
 // ErrWorkflowMissing reports a missing workflow resource.
 var ErrWorkflowMissing = errors.New("workflow resource missing")
 
@@ -92,6 +95,8 @@ func eventRoutes(store EventStore) []apix.Route {
 
 func workflowError(err error) error {
 	switch {
+	case errors.Is(err, ErrMalformedJournal):
+		return &apix.Error{Status: 500, Reason: apix.ReasonUnknown, Detail: "An internal server error occurred"}
 	case errors.Is(err, ErrWorkflowMissing):
 		return &apix.Error{Status: 404, Reason: reasonWorkflowMissing, Detail: "Workflow resource not found"}
 	case errors.Is(err, ErrWorkflowConflict):
@@ -127,10 +132,6 @@ func decodeEvent(in apix.Input) (EventAppend, *apix.Error) {
 		return EventAppend{}, err
 	}
 	return EventAppend{WorkstreamID: mutation.WorkstreamID, Key: mutation.Key, Generation: mutation.Generation, Proposal: proposal}, nil
-}
-
-func workflowIssue(source, field string, input any) *apix.Error {
-	return apix.Invalid(apix.Issue{Type: "value_error", Loc: []any{source, field}, Msg: "Invalid " + field, Input: input})
 }
 
 func decodeEventPage(in apix.Input) (EventPage, *apix.Error) {

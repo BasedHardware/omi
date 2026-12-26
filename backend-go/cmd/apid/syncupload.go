@@ -20,6 +20,7 @@ import (
 	gcs "google.golang.org/api/storage/v1"
 	"google.golang.org/api/transport"
 
+	"github.com/BasedHardware/omi/backend-go/cmd/internal/heldwire"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/batchobjects"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/opusdec"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/sessionprivacy"
@@ -441,7 +442,7 @@ func (r uploadProbeReader) LookupUpload(ctx context.Context, c apix.Call, conten
 var errPollCheckpoint = errors.New("sync: member needs a completion checkpoint")
 
 func (r uploadProbeReader) probeJob(tx *docstore.Tx, uid, content, collection string) (string, bool, error) {
-	ledger, err := pollDoc(tx, "users", uid, collection, content)
+	ledger, err := heldwire.Doc(tx, "users", uid, collection, content)
 	if err != nil {
 		return "", false, err
 	}
@@ -449,14 +450,14 @@ func (r uploadProbeReader) probeJob(tx *docstore.Tx, uid, content, collection st
 		if !r.OrdinaryOnly {
 			return "", true, nil
 		}
-		owner, e := pollDoc(tx, "batch_pipeline_"+r.Stage+"_owners", fmt.Sprintf("%x", sha256.Sum256([]byte(uid))))
+		owner, e := heldwire.Doc(tx, "batch_pipeline_"+r.Stage+"_owners", fmt.Sprintf("%x", sha256.Sum256([]byte(uid))))
 		return "", owner["batch_engine"] == "go" && owner["go_batch_external"] == true, e
 	}
 	job := pollValue[string](ledger["job_id"])
 	if ledger["dispatch_protocol"] != "batch_v1" || ledger["status"] == "owner_cancelled" || !strings.HasPrefix(job, "bp_") || utf8.RuneCountInString(job) > 128 || strings.Contains(job, "/") {
 		return "", false, nil
 	}
-	if pollTruthy(ledger["artifact_missing_units"]) {
+	if heldwire.Truthy(ledger["artifact_missing_units"]) {
 		return "", false, nil
 	}
 	return job, false, nil

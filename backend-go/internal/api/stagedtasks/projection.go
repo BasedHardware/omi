@@ -70,9 +70,9 @@ func LegacyIDs(candidate Document) []string {
 	return ids
 }
 
-// Legacy Firestore rows predate the boolean schema. Python tests the
+// Truthy handles rows that predate the boolean schema. Python tests the
 // truthiness of completed, including nonempty strings such as "false".
-func legacyCompleted(value any) bool {
+func Truthy(value any) bool {
 	switch v := value.(type) {
 	case nil:
 		return false
@@ -117,7 +117,7 @@ func projection(legacy, candidates []Document) []Document {
 	}
 	for _, row := range legacy {
 		id := text(row["id"])
-		if id == "" || represented[id] || rows[id] != nil || legacyCompleted(row["completed"]) {
+		if id == "" || represented[id] || rows[id] != nil || Truthy(row["completed"]) {
 			continue
 		}
 		created := timestamp(row["created_at"], timestamp(row["updated_at"], time.Unix(0, 0).UTC()))

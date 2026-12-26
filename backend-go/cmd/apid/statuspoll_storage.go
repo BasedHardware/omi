@@ -17,7 +17,7 @@ import (
 
 	gcs "google.golang.org/api/storage/v1"
 
-	"github.com/BasedHardware/omi/backend-go/internal/adapters/opusdec"
+	"github.com/BasedHardware/omi/backend-go/cmd/internal/heldwire"
 	"github.com/BasedHardware/omi/backend-go/internal/api/synchttp"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/crypt"
 )
@@ -129,42 +129,9 @@ func verifyPackets(ctx context.Context, objects *gcs.ObjectsService, codec crypt
 }
 
 func verifySampleCount(ctx context.Context, data []byte, want int64) error {
-	_, err := readWAL(ctx, data, 16000, func(pcm []byte) error { want -= int64(len(pcm) / 2); return nil })
+	_, err := heldwire.ReadWAL(ctx, data, 16000, func(pcm []byte) error { want -= int64(len(pcm) / 2); return nil })
 	if err != nil || want != 0 {
 		return synchttp.ErrUnavailable
 	}
 	return nil
-}
-
-func readWAL(ctx context.Context, data []byte, rate int, consume func([]byte) error) (count int, err error) {
-	dec, err := opusdec.NewOpus(rate)
-	if err != nil {
-		return 0, err
-	}
-	defer func() {
-		if e := dec.Close(); err == nil {
-			err = e
-		}
-	}()
-	var buf []byte
-	for len(data) > 0 {
-		if len(data) < 4 || ctx.Err() != nil {
-			return 0, synchttp.ErrUnavailable
-		}
-		n := int(binary.LittleEndian.Uint32(data))
-		data = data[4:]
-		if n < 1 || n > 65536 || n > len(data) {
-			return 0, synchttp.ErrUnavailable
-		}
-		buf, err = dec.Decode(buf[:0], data[:n])
-		if err != nil {
-			return 0, err
-		}
-		if err = consume(buf); err != nil {
-			return 0, err
-		}
-		count++
-		data = data[n:]
-	}
-	return count, nil
 }

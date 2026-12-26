@@ -1,0 +1,87 @@
+{
+  "cases": [
+    {
+      "id": "synchttp-held-manifest-auth",
+      "sha256": "02dc243c45868d77073b787418ec9d8bbbfd45a95fe9bad5e4c2f9fd185fe2a9"
+    },
+    {
+      "id": "synchttp-held-manifest-bad-cursor",
+      "sha256": "a1a8916fde3ec4dcd68225638cbe48c64e26196ab71bdd18bad49340838b2430"
+    },
+    {
+      "id": "synchttp-held-manifest-bad-limit",
+      "sha256": "46855abe5145633eee5c20a717aa282001eba83a978caf99533a9112e3449e04"
+    },
+    {
+      "id": "synchttp-held-manifest-blank",
+      "sha256": "fbbebfbd8d29271f43900e75fbcd4d24c6cb2d8d7c8acd6f5bffd1f2e22159e8"
+    },
+    {
+      "id": "synchttp-held-manifest-cursor-end",
+      "sha256": "ced55d2fb4837651662a2d071e7e407feff0eb7135fcb8efef00e76180ccfc0d"
+    },
+    {
+      "id": "synchttp-held-manifest-cursor",
+      "sha256": "4bcf8618c875cb52cb4752e32ac7d9c98133147097dff2e6833d414f7231a6a9"
+    },
+    {
+      "id": "synchttp-held-manifest-deleting",
+      "sha256": "c96971985f9740a87d5ca72d7cc1177d6b3f07a5584d27e287d4ed5a8f44f747"
+    },
+    {
+      "id": "synchttp-held-manifest-excluded",
+      "sha256": "4504e20469b50acdcefb1b786141d489db98775ad954d04d824a497e1bde4ef5"
+    },
+    {
+      "id": "synchttp-held-manifest-many",
+      "sha256": "b7aa10ca1a0801ff933ceb3f36da00c9484549fbc8cf791544bbd9e507aad8b6"
+    },
+    {
+      "id": "synchttp-held-manifest-max",
+      "sha256": "2f80cff5c9ac956bf2c1788202cd33d48d17169708f8a27d1872c8bd21dbfdf8"
+    },
+    {
+      "id": "synchttp-held-manifest-none",
+      "sha256": "a2d0ff97277e3b96d5aecd25971da6b6f03dcb6e9536f7065388321ad8cf1ec1"
+    },
+    {
+      "id": "synchttp-held-manifest-one",
+      "sha256": "37a9bb2218719165b03ec9dc059c11f60fcb7acdaaa5446f9662dc99f800fd06"
+    },
+    {
+      "id": "synchttp-held-manifest-other",
+      "sha256": "61bb70e047d0d4fd5d4b5b34107d5c39262dd8bcc36ad8972bae97d14377fab0"
+    },
+    {
+      "id": "synchttp-held-manifest-outage",
+      "sha256": "d53f1e741db17b1d6181d748f6b30088f0c48a006dbceffe78af9ff98a8d6707"
+    },
+    {
+      "id": "synchttp-held-manifest-page",
+      "sha256": "81fff70e2eeef1491cf2c34139ab2d4c88bfd40277b50c8e6ff69e0589d9885e"
+    },
+    {
+      "id": "synchttp-held-manifest-repeat",
+      "sha256": "f01f51295bff0f60ecde5c3faeb6071646cdd214968d2db19a52f434fda9fae6"
+    },
+    {
+      "id": "synchttp-held-manifest-throttle",
+      "sha256": "07903811da707817ab5fac44cf3cb86d840f0f7dddbaf517a859d14d442303a4"
+    },
+    {
+      "id": "synchttp-held-manifest-zero",
+      "sha256": "52bf9f5402cc45ca887c50dc98136aefb56f5ae280428293c86c0637ce85492a"
+    }
+  ],
+  "python": {
+    "commit": "d3fcfa1607c6cc220549380388b04a6d53d8a51a",
+    "recorder": "port-goldens/1"
+  },
+  "python_sources": {
+    "backend/database/batch_pipeline_store.py": "60d8d014f2c33924f0adda08fd54bc88709668b0ba38f1a6d93632dbdc4a8def",
+    "backend/routers/held_local_replay.py": "dff08186dd594202e849b7092b2f98502582b4aca564661654f0795fd2592464",
+    "backend/utils/sync/held_local_replay.py": "c942b0c8bdc43232acdea882d64fa193b044f5a7d67e3fc94d81cead6d19ae51"
+  },
+  "schema": "parity-manifest/v1",
+  "unit": "synchttp-held-manifest"
+}

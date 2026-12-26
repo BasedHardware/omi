@@ -151,6 +151,7 @@ func recentMCP(tx docstore.TenantReadTx, ids []string, words map[string]bool, ca
 func hydrateMCP(tx docstore.TenantReadTx, uid string, candidates []string, loaded map[string]productRow, q mcpoauth.ReadQuery) ([]productRow, error) {
 	seen := map[string]bool{}
 	rows := []productRow{}
+	sources := map[string][]string{}
 	for _, id := range candidates {
 		if seen[id] {
 			continue
@@ -170,13 +171,14 @@ func hydrateMCP(tx docstore.TenantReadTx, uid string, candidates []string, loade
 		if !ok {
 			continue
 		}
+		sources[id] = memoryConversationIDs(raw)
 		rows = append(rows, productRow{"id": id, "content": row["content"], "category": row["category"], "relevance_score": 0.0,
 			"source_at": row["source_at"], "extracted_at": row["extracted_at"], "capture_confidence": row["capture_confidence"], "veracity": row["veracity"]})
 		if len(rows) >= q.Limit {
 			break
 		}
 	}
-	return rows, nil
+	return docstore.VisibleRecords(tx, rows, func(row productRow) []string { return sources[fields(row).text("id")] })
 }
 
 // ConversationIDs restricts the index response to owner and document id.

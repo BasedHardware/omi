@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -13,6 +12,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
 )
@@ -114,38 +114,27 @@ func countPart(counts map[string]int, names *[]string, filename string, isFile, 
 	return output{}
 }
 
-func validSparse(q Sparse) bool {
-	valid := func(n *int64, limit int64) bool { return n != nil && *n >= 0 && *n <= limit }
-	return valid(q.Hour, 100000000) && valid(q.Epoch, 1<<53-1) && valid(q.First, 1<<53-1) && q.Count >= 1 && q.Count <= 16384 &&
-		matches(`^[a-zA-Z0-9_-]{1,128}$`, q.Conversation) && matches(`^[a-zA-Z0-9_.-]{1,255}$`, q.Name) &&
-		matches(`^[0-9a-f]{64}$`, q.SHA256) && matches(`^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$`, q.Root)
-}
-
-func (p Ports) expand(ctx context.Context, c apix.Call, in apix.Input, files []clip) output {
+func (p Ports) expand(ctx context.Context, c apix.Call, in apix.Input, files []clip, recoverFile func(context.Context, apix.Call, Sparse, []byte) ([]byte, error)) output {
 	descriptor := in.Header("X-Omi-Shared-Receipt")
-	if descriptor == "" {
+	if len(in.HeaderValues("X-Omi-Shared-Receipt")) == 0 {
 		return missing("header", "X-Omi-Shared-Receipt")
 	}
 	if len(in.Query("conversation_id")) == 0 {
 		return missing("query", "conversation_id")
 	}
-	if len(descriptor) > 1024 {
-		return invalid("header", "X-Omi-Shared-Receipt", "string_too_long", "String should have at most 1024 characters", descriptor)
+	if utf8.RuneCountInString(descriptor) > 1024 {
+		return reply(422, fields{"detail": []fields{{"loc": []string{"header", "X-Omi-Shared-Receipt"}, "type": "string_too_long", "msg": "String should have at most 1024 characters", "input": descriptor, "ctx": fields{"max_length": 1024}}}})
 	}
-	retry, e := p.Cache.Coverage(ctx, c)
-	if e != nil {
-		return detail(503, "Coverage rate limiter unavailable")
-	}
-	if retry > 0 {
-		return retryAfter(detail(429, "Coverage query rate exceeded"), retry)
+	if o := coverageLimit(ctx, c, p.Cache); o.Status != 0 {
+		return o
 	}
 	miss := detail(409, "Capture receipt unavailable")
 	miss.Header = headers{"X-Omi-Shared-Receipt": "miss"}
-	var q Sparse
-	if json.Unmarshal([]byte(descriptor), &q) != nil || !validSparse(q) || len(files) != 1 || files[0].Name != q.Name || q.Conversation != query(in, "conversation_id") || len(files[0].data) == 0 || len(files[0].data) > 8<<20 {
+	q, o := receiptFields([]byte(descriptor))
+	if o.Status != 0 || !matches(`^[a-zA-Z0-9_.-]{1,255}$`, q.Name) || !matches(`^[0-9a-f]{64}$`, q.SHA256) || len(files) != 1 || files[0].Name != q.Name || q.Conversation != query(in, "conversation_id") {
 		return miss
 	}
-	data, err := p.Blobs.Recover(ctx, c, q, files[0].data)
+	data, err := recoverFile(ctx, c, q, files[0].data)
 	if errors.Is(err, ErrPrivacyBlocked) {
 		return detail(403, "Capture unavailable")
 	}

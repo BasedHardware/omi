@@ -6,6 +6,7 @@ import (
 	"crypto/hmac"
 	"encoding/base64"
 	"encoding/json"
+	"math"
 	"slices"
 	"strings"
 	"time"
@@ -46,6 +47,10 @@ func device(in apix.Input) string {
 }
 
 func (p Ports) trusted(ctx context.Context, c apix.Call, dev, id string, files []Claim) bool {
+	return p.matchesCapture(ctx, c, dev, id, files, true)
+}
+
+func (p Ports) matchesCapture(ctx context.Context, c apix.Call, dev, id string, files []Claim, requireActive bool) bool {
 	if dev == "" || id == "" {
 		return false
 	}
@@ -56,15 +61,17 @@ func (p Ports) trusted(ctx context.Context, c apix.Call, dev, id string, files [
 		Deleted bool      `firestore:"deleted"`
 	}
 	found, err := p.Store.Load(ctx, c, "conversations", id, &row)
-	if err != nil || !found || row.Device != dev || row.Deleted || row.Start.IsZero() {
+	if err != nil || !found || row.Device != dev || requireActive && row.Deleted || row.Start.IsZero() {
 		return false
 	}
 	if row.Finish.IsZero() {
 		row.Finish = row.Start
 	}
+	lower := float64(row.Start.UnixMicro())/1e6 - 1800
+	upper := min(float64(row.Finish.UnixMicro())/1e6+1800, float64(p.Clock.Now().UnixMicro())/1e6+600)
 	for _, f := range files {
 		stamp, ok := timestamp(f.Name)
-		if !ok || stamp < float64(row.Start.Unix()-1800) || stamp > float64(row.Finish.Unix()+1800) || stamp > float64(p.Clock.Now().Unix()+600) {
+		if !ok || stamp < lower || stamp > upper {
 			return false
 		}
 	}
@@ -127,32 +134,43 @@ func (p Ports) probe(ctx context.Context, c apix.Call, in apix.Input, method str
 }
 
 func (p Ports) issue(ctx context.Context, c apix.Call, q Probe) output {
-	if !p.trusted(ctx, c, q.Device, q.Conversation, q.Files) {
+	if !p.matchesCapture(ctx, c, q.Device, q.Conversation, q.Files, false) {
 		return detail(403, "Fresh capture provenance could not be verified")
 	}
-	if err := p.Processor.RenewCustody(ctx, c, q.Conversation); err != nil {
-		return detail(503, "Retain local audio and retry custody admission")
+	// A manifest carries no session token. Python observes the current lease
+	// in the serving cohort but never renews a token without a session.
+	if p.LeaseServing != nil && p.LeaseServing(c.Tenant()) {
+		var row fields
+		if _, err := p.Store.Load(ctx, c, "conversations", q.Conversation, &row); err != nil {
+			return captureUnavailable("Retain local audio and retry custody admission")
+		}
 	}
-	claims, err := json.Marshal(q.Files)
+	const unavailable = "Fresh capture provenance is temporarily unavailable"
+	for _, file := range q.Files {
+		if strings.Contains(file.Name, "/") || file.Name == "." {
+			return captureUnavailable(unavailable)
+		}
+	}
+	claims, err := ProofJSON(q.Files)
 	if err != nil {
 		return uploadError()
 	}
-	claimed, err := p.Cache.Manifest(ctx, c, q.Conversation, digest(claims))
+	claimed, err := p.Cache.Manifest(ctx, c, q.Conversation, digest([]byte(claims)))
 	if err != nil {
-		return detail(503, "Fresh capture provenance is temporarily unavailable")
+		return captureUnavailable(unavailable)
 	}
 	if !claimed {
 		return detail(409, "Conversation fresh content was already claimed")
 	}
 	now := p.Clock.Now().Unix()
-	data, err := json.Marshal(envelope{q.Conversation, q.Device, now + 900, q.Files, now, c.Tenant(), 1})
+	data, err := ProofJSON(envelope{q.Conversation, q.Device, now + 900, q.Files, now, c.Tenant(), 1})
 	if err != nil {
 		return uploadError()
 	}
-	encoded := base64.RawURLEncoding.EncodeToString(data)
+	encoded := base64.RawURLEncoding.EncodeToString([]byte(data))
 	o := reply(200, fields{"manifest": encoded + "." + sign(p.Secret, encoded)})
 	if p.validHandle(c.Tenant(), q) {
-		if retry, e := p.Aux.Retry(ctx, c, q); e == nil && retry > 0 {
+		if hint, e := p.Cache.WaitHint(ctx, c, q.Conversation); e == nil && hint {
 			o.Header = headers{"X-Omi-Wal-Retry": "check"}
 		}
 	}
@@ -180,17 +198,21 @@ func (p Ports) end(ctx context.Context, c apix.Call, in apix.Input) output {
 	if r.Speech != nil {
 		first = *r.Speech
 	}
-	if first > r.Decided+5 || r.Decided > r.Sent+5 || r.Sent-first > 7*86400 {
+	if math.IsInf(r.Sent, 1) || math.IsInf(r.Decided, 1) || math.IsInf(first, 1) || first > r.Decided+5 || r.Decided > r.Sent+5 || r.Sent-first > 7*86400 {
 		return detail(422, "Invalid capture end")
 	}
 	if r.Kind == "disconnect" {
 		r.Kind = "unknown"
 	}
 	now := float64(p.Clock.Now().UnixMicro()) / 1e6
-	bound, err := p.Store.End(ctx, c, r.ID, fields{"end_type": r.Kind, "last_speech_at": r.Speech, "end_decided_at": r.Decided,
+	var speech any
+	if r.Speech != nil {
+		speech = *r.Speech
+	}
+	bound, err := p.Store.End(ctx, c, r.ID, fields{"end_type": r.Kind, "last_speech_at": speech, "end_decided_at": r.Decided,
 		"end_at": min(now, r.Decided+(now-r.Sent)), "end_observed_at": now, "pending_wals": min(*r.Pending, 10000)})
 	if err != nil {
-		return detail(503, "Capture end is temporarily unavailable")
+		return captureUnavailable("Capture end is temporarily unavailable")
 	}
 	return reply(200, fields{"accepted": bound, "retry": !bound})
 }
@@ -201,10 +223,16 @@ func endFields(data []byte) (endRequest, output) {
 		return endRequest{}, o
 	}
 	r := endRequest{ID: m.text(m.data, "recording_session_id", 128, "", "body")}
-	r.Kind = m.text(m.data, "end_type", 0, "", "body")
-	if _, exists := m.data["end_type"]; exists && !slices.Contains([]string{"disconnect", "user_initiated", "silence_backstop"}, r.Kind) {
+	kind, present := m.data["end_type"]
+	if !present {
+		m.problem([]any{"body", "end_type"}, "missing", "Field required", m.data, nil)
+	}
+	if label, ok := kind.(string); ok {
+		r.Kind = label
+	}
+	if present && !slices.Contains([]string{"disconnect", "user_initiated", "silence_backstop"}, r.Kind) {
 		const expected = "'user_initiated', 'silence_backstop' or 'disconnect'"
-		m.problem([]any{"body", "end_type"}, "literal_error", "Input should be "+expected, r.Kind, fields{"expected": expected})
+		m.problem([]any{"body", "end_type"}, "literal_error", "Input should be "+expected, kind, fields{"expected": expected})
 	}
 	if m.data["last_speech_at"] != nil {
 		speech := m.positive("last_speech_at")
@@ -215,4 +243,37 @@ func endFields(data []byte) (endRequest, output) {
 	pending := m.pending()
 	r.Pending = &pending
 	return r, m.result()
+}
+
+func captureUnavailable(message string) output {
+	o := detail(503, message)
+	o.Header = headers{"Retry-After": "30"}
+	return o
+}
+
+// CaptureEndUnit serves the recording marker independently of upload admission.
+func CaptureEndUnit(p Ports, stageValid bool) apix.Unit {
+	return p.captureUnit("synchttp-capture-end", captureEnd, stageValid)
+}
+
+// CaptureManifestUnit binds fresh WAL claims to the authenticated device.
+func CaptureManifestUnit(p Ports, stageValid bool) apix.Unit {
+	return p.captureUnit("synchttp-capture-manifest", manifest, stageValid)
+}
+
+func (p Ports) captureUnit(name, path string, stageValid bool) apix.Unit {
+	handle := apix.Typed(func(in apix.Input) (apix.Input, *apix.Error) { return in, nil },
+		func(ctx context.Context, c apix.Call, in apix.Input) (output, error) {
+			if !stageValid {
+				return captureUnavailable("Sync runtime stage is unavailable"), nil
+			}
+			if path == manifest {
+				return p.probe(ctx, c, in, "POST"), nil
+			}
+			return p.end(ctx, c, in), nil
+		}, func(o output) output { return o })
+	policy := routePolicy("POST", path)
+	policy.JSONBody = true
+	policy.AuthActivity = apix.AuthWithActivityHooks
+	return apix.Unit{Name: name, Reasons: []apix.Reason{"sync_response"}, Routes: []apix.Route{{Method: "POST", Pattern: path, Policy: policy, Handle: handle}}}
 }

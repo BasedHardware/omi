@@ -1,6 +1,6 @@
 # integrationstailstore
 
-Firestore transactions and single-use Redis state for the dark integrationstail unit. Provider credentials, network clients and worker admission are supplied separately.
+Firestore transactions and single-use Redis state for integrationstail and x-account. Provider credentials, network clients and worker admission are supplied separately.
 
 - `TestCalendar` checks meeting restoration, onboarding, account selections and interval overlap.
 - `TestImports` checks multipart validation and job transitions.

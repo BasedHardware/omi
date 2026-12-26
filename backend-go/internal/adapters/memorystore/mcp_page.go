@@ -154,10 +154,12 @@ func (page *memoryPage) collect(tx docstore.TenantReadTx, uid string, q mcpoauth
 	if err != nil {
 		return err
 	}
+	rows = slices.DeleteFunc(rows, func(r sourceRow) bool { return r.legacy && excluded[r.point.ID] })
+	rows, err = docstore.VisibleRecords(tx, rows, func(r sourceRow) []string { return memoryConversationIDs(r.raw) })
+	if err != nil {
+		return err
+	}
 	for _, r := range rows {
-		if r.legacy && excluded[r.point.ID] {
-			continue
-		}
 		item, ok := projectMemory(uid, r, q, codec)
 		if !ok {
 			continue

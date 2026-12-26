@@ -13,27 +13,28 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/api/chatsessions"
 	"github.com/BasedHardware/omi/backend-go/internal/api/telemetry/rules"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/productevents"
 )
 
 func thresholds() []int { return []int{5, 10, 20, 50, 100, 200, 500} }
 
 type chatMetrics struct {
-	events, daily *prometheus.CounterVec
-	mu            sync.Mutex
-	builds        map[string]bool
-	day           string
-	tally         map[string]int
+	events *productevents.Counter
+	daily  *prometheus.CounterVec
+	mu     sync.Mutex
+	day    string
+	tally  map[string]int
 }
 
 // RegisterChatMetrics tracks the two product counters emitted by save_message.
 func (s *Store) RegisterChatMetrics(reg prometheus.Registerer) error {
-	m := &chatMetrics{
-		events: prometheus.NewCounterVec(prometheus.CounterOpts{Name: "omi_product_event_total", Help: "Product events by client, build and outcome."}, []string{"event", "client_kind", "app_build", "outcome", "source", "op"}),
-		daily:  prometheus.NewCounterVec(prometheus.CounterOpts{Name: "omi_product_event_user_daily_over_total", Help: "Pod-local daily product event threshold crossings."}, []string{"event", "threshold"}),
-		builds: map[string]bool{},
-	}
-	if err := reg.Register(m.events); err != nil {
+	events, err := productevents.For(reg)
+	if err != nil {
 		return err
+	}
+	m := &chatMetrics{
+		events: events,
+		daily:  prometheus.NewCounterVec(prometheus.CounterOpts{Name: "omi_product_event_user_daily_over_total", Help: "Pod-local daily product event threshold crossings."}, []string{"event", "threshold"}),
 	}
 	if err := reg.Register(m.daily); err != nil {
 		return err
@@ -58,15 +59,9 @@ func (m *chatMetrics) record(r chatsessions.SaveRequest, owner string, now time.
 	}
 	build := rules.AppBuild(r.Build, r.Version)
 	day := now.Format(time.DateOnly)
+	m.events.Inc("chat_message_sent", clientKind(r.Platform, r.Agent), build, outcome, "none", "none")
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if !m.builds[build] && len(m.builds) >= 128 {
-		build = "unknown"
-	}
-	if build != "unknown" {
-		m.builds[build] = true
-	}
-	m.events.WithLabelValues("chat_message_sent", clientKind(r.Platform, r.Agent), build, outcome, "none", "none").Inc()
 	if m.day != day || len(m.tally) >= 20000 && m.tally[owner] == 0 {
 		m.day = day
 		m.tally = map[string]int{}

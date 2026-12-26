@@ -78,6 +78,9 @@ type Config struct {
 	// admission, the activity hook and the handler see, and done is told the status
 	// written once the request ends. A binary uses it to count per-request effects.
 	RequestScope func(ctx context.Context, method, pattern string) (scoped context.Context, done func(status int))
+	// LimitRefused, when set, is told each request the route's own rate policy refused, with
+	// 429 or 503, so a binary can write the incumbent's audit line for it.
+	LimitRefused func(ctx context.Context, p Principal, a Attribution, limit RateLimit, status int)
 }
 
 // DefaultTimeouts returns the duration Python gives each class when no environment

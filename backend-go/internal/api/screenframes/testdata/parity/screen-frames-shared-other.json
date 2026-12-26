@@ -1,0 +1,57 @@
+{
+  "expect_go": null,
+  "given": {
+    "clock": "2026-01-02T03:04:05.125Z",
+    "firestore": {
+      "users/uid-test-other/conversations/demo": {
+        "fields": {
+          "id": {
+            "stringValue": "demo"
+          }
+        }
+      }
+    },
+    "id_seed": 1
+  },
+  "id": "screen-frames-shared-other",
+  "normalize": [
+    "server-timestamp-in-window"
+  ],
+  "python": {
+    "commit": "30236f8244adc2c70f05a0468cac09bb1a27daa0",
+    "recorder": "port-goldens/1"
+  },
+  "rules": [
+    "shared"
+  ],
+  "schema": "parity-case/v1",
+  "then": {
+    "body": {
+      "adjudicated_at": null,
+      "banner": null,
+      "revision": 0,
+      "selection_fingerprint": null,
+      "strip": [],
+      "trusted_selection_fingerprint": null
+    },
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 1,
+      "firestore_writes": 0,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {},
+    "headers": {
+      "content-type": "application/json"
+    },
+    "status": 200
+  },
+  "unit": "screen-frames",
+  "when": {
+    "headers": [],
+    "method": "GET",
+    "path": "/v1/conversations/demo/shared/screenshots"
+  }
+}

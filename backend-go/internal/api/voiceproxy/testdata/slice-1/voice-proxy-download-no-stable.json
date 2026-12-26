@@ -1,21 +1,15 @@
 {
-  "schema": "parity-case/v1",
-  "unit": "voice-proxy",
-  "id": "voice-proxy-download-no-stable",
-  "rules": [
-    "vp-download"
-  ],
+  "expect_go": null,
   "given": {
     "clock": "2026-01-02T03:04:05.125Z",
-    "id_seed": 1,
     "firestore": {
       "desktop_releases/release": {
         "fields": {
-          "version": {
-            "stringValue": "1.56"
-          },
           "build_number": {
             "integerValue": "56"
+          },
+          "channel": {
+            "stringValue": "beta"
           },
           "download_url": {
             "stringValue": "https://downloads.example.test/56/Omi.zip"
@@ -23,26 +17,54 @@
           "ed_signature": {
             "stringValue": "fixture-sig"
           },
-          "published_at": {
-            "stringValue": "2026-01-01T00:00:00Z"
-          },
           "is_live": {
             "booleanValue": true
           },
-          "channel": {
-            "stringValue": "beta"
+          "published_at": {
+            "stringValue": "2026-01-01T00:00:00Z"
+          },
+          "version": {
+            "stringValue": "1.56"
           }
         }
       }
     },
-    "redis": {},
-    "providers": []
+    "id_seed": 1,
+    "providers": [],
+    "redis": {}
   },
-  "when": {
-    "method": "GET",
-    "path": "/download",
-    "headers": []
-  },
+  "id": "voice-proxy-download-no-stable",
   "normalize": [],
-  "then": null
+  "python": {
+    "commit": "1867b4a082717ff1efab715ed444af1dbacb845a",
+    "recorder": "port-goldens/1"
+  },
+  "rules": [
+    "vp-download"
+  ],
+  "schema": "parity-case/v1",
+  "then": {
+    "body": {
+      "detail": "No live releases found"
+    },
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 1,
+      "firestore_writes": 0,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {},
+    "headers": {
+      "content-type": "application/json"
+    },
+    "status": 404
+  },
+  "unit": "voice-proxy",
+  "when": {
+    "headers": [],
+    "method": "GET",
+    "path": "/download"
+  }
 }

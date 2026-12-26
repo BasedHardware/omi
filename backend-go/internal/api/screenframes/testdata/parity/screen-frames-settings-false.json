@@ -1,0 +1,57 @@
+{
+  "expect_go": null,
+  "given": {
+    "clock": "2026-01-02T03:04:05.125Z",
+    "firestore": {
+      "users/uid-test-w1": {
+        "fields": {
+          "meeting_note_screenshots_enabled": {
+            "booleanValue": false
+          }
+        }
+      }
+    },
+    "id_seed": 1
+  },
+  "id": "screen-frames-settings-false",
+  "normalize": [
+    "server-timestamp-in-window"
+  ],
+  "python": {
+    "commit": "30236f8244adc2c70f05a0468cac09bb1a27daa0",
+    "recorder": "port-goldens/1"
+  },
+  "rules": [
+    "settings"
+  ],
+  "schema": "parity-case/v1",
+  "then": {
+    "body": {
+      "meeting_note_screenshots_enabled": false
+    },
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 4,
+      "firestore_writes": 0,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {},
+    "headers": {
+      "content-type": "application/json"
+    },
+    "status": 200
+  },
+  "unit": "screen-frames",
+  "when": {
+    "headers": [
+      [
+        "Authorization",
+        "Bearer apitest-admin-key-0123456789abcdefuid-test-w1"
+      ]
+    ],
+    "method": "GET",
+    "path": "/v1/screen-frame-egress/settings"
+  }
+}

@@ -1,13 +1,8 @@
-# Voice proxy adapters
+# Voice preferences and desktop downloads
 
-| Contract | Test |
-| --- | --- |
-| Voice preference reads and merges are fenced on the authenticated uid. Missing preferences use Charon. | `TestVoicePreferencesRespectBothDeletionFences`, `TestSliceOneDraftCases` |
-| Failure to read the deletion marker or voice store refuses the request. | `TestVoiceStoreAndGateFailuresRefuse` |
-| The legacy feed shares one refresh across routes. Channel changes become visible after the snapshot expires. | `TestReleaseSnapshotSharesReadsAndRefreshesPublishedChannels` |
-| Failed refreshes serve the last complete snapshot. Without one, each route returns its Python error. | `TestReleaseOutageWireAndLastKnownGood` |
-| Concurrent model requests share one fetch. A warm failure preserves the pick and timestamps. | `TestDailyModelPickSingleFlightAndStaleRecovery` |
-| Draft wire vectors run through the mounted HTTP shell on Firestore and Redis, with Artificial Analysis on loopback. | `TestSliceOneDraftCases` |
+* `TestVoicePreferencesRespectBothDeletionFences` and `TestVoiceStoreAndGateFailuresRefuse` check the authenticated owner and the deletion marker in the transaction.
+* `TestReleaseRollbackIsImmediate` and `TestReleaseOutageAfterSuccessfulRead` check that each request reads current publication state. A withdrawn build must disappear even inside the previous cache lifetime.
+* `TestReleaseBuildValidation` and `TestReleaseBytesAndCanceledRefresh` cover Firestore value conversion and cancellation.
 
 TestAutoModel in cmd/apidreplay exercises the staged model picker only on a
 loopback HTTP server. Python and Go use a synthetic key. Compare the method,

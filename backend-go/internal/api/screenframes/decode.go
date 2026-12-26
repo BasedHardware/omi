@@ -118,43 +118,6 @@ func validDevice(in apix.Input, d Device) *apix.Error {
 	return nil
 }
 
-func decodeSwitch(in apix.Input, name string) (bool, *apix.Error) {
-	fields, err := decodeJSON[map[string]any](in, true)
-	if err != nil {
-		return false, err
-	}
-	for key, value := range fields {
-		if key != name {
-			return false, apix.Invalid(apix.Issue{Type: "extra_forbidden", Loc: []any{"body", key}, Msg: "Extra inputs are not permitted", Input: value})
-		}
-	}
-	raw, ok := fields[name]
-	if !ok {
-		return false, apix.Invalid(apix.Issue{Type: "missing", Loc: []any{"body", name}, Msg: "Field required", Input: fields})
-	}
-	v := apix.Issue{Type: "bool_type", Loc: []any{"body", name}, Msg: "Input should be a valid boolean", Input: raw}
-	var text string
-	switch value := raw.(type) {
-	case bool:
-		return value, nil
-	case string:
-		text = value
-	case float64:
-		if value != float64(int64(value)) {
-			return false, apix.Invalid(v)
-		}
-		text = strconv.FormatFloat(value, 'f', -1, 64)
-	default:
-		return false, apix.Invalid(v)
-	}
-	parsed, issues := apix.QueryBool(apix.Input{Query: func(string) []string { return []string{text} }}, name)
-	if len(issues) > 0 {
-		v.Msg, v.Type = issues[0].Msg, issues[0].Type
-		return false, apix.Invalid(v)
-	}
-	return parsed, nil
-}
-
 func optional(v *string, limit int) bool {
 	return v == nil || textLength(*v, 0, limit)
 }

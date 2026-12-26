@@ -34,16 +34,18 @@ type Change struct {
 
 // Store requires Firestore and a clock. Cache and effect sinks are optional.
 type Store struct {
-	Docs    *docstore.Store
-	Clock   clock.Clock
-	Cache   *redisx.Client
-	Effects Effects
+	Docs          *docstore.Store
+	Clock         clock.Clock
+	Cache         *redisx.Client
+	Effects       Effects
+	StoreFullBody bool
+	ImportMetrics *ImportMetrics
 }
 
 type mutation struct {
-	tx          *docstore.Tx
-	uid, seed   string
-	now         time.Time
+	tx  *docstore.Tx
+	uid string
+
 	change      Change
 	after, next string
 }
@@ -57,7 +59,18 @@ func stable(seed string) string {
 
 // Write fences every attempt and publishes effects only after commit.
 func (s Store) Write(ctx context.Context, call apix.Call, c userdatawrite.Command) (userdatawrite.Document, error) {
-	m := mutation{uid: call.Tenant(), seed: call.Operation(c.Op), now: s.Clock.Now().UTC()}
+	if c.Op == "import" {
+		result, err := s.ingest(ctx, call, c)
+		if err != nil {
+			return nil, translate(err)
+		}
+		s.ImportMetrics.record(call.Tenant(), s.Clock.Now(), c)
+		return result, nil
+	}
+	if c.Op != "actions" {
+		return nil, userdatawrite.Refusal(422, "Unknown mutation")
+	}
+	m := mutation{uid: call.Tenant()}
 	total := 0
 	for {
 		result, err := s.page(ctx, call, c, &m)
@@ -66,9 +79,7 @@ func (s Store) Write(ctx context.Context, call apix.Call, c userdatawrite.Comman
 		}
 		total += len(m.change.IDs)
 		if m.next == "" {
-			if c.Op == "actions" {
-				result["deleted_count"] = total
-			}
+			result["deleted_count"] = total
 			return result, nil
 		}
 		m.after = m.next
@@ -82,14 +93,14 @@ func (s Store) page(ctx context.Context, call apix.Call, c command, m *mutation)
 		m.next = ""
 		m.change = Change{Operation: c.Op}
 		var applyErr error
-		result, applyErr = m.apply(c)
+		result, applyErr = m.actions(c.ID)
 		return applyErr
 	})
 	if err != nil {
-		return nil, translate(err, c.Op)
+		return nil, translate(err)
 	}
 	if len(m.change.IDs) > 0 {
-		if c.Op == "actions" && s.Cache != nil {
+		if s.Cache != nil {
 			s.invalidate(ctx, m.uid)
 		}
 		if s.Effects != nil {
@@ -99,20 +110,12 @@ func (s Store) page(ctx context.Context, call apix.Call, c command, m *mutation)
 	return result, nil
 }
 
-func translate(err error, op string) error {
+func translate(err error) error {
 	var refusal *apix.Error
 	if errors.As(err, &refusal) || errors.Is(err, docstore.ErrOwnerDeleting) || errors.Is(err, context.Canceled) {
 		return err
 	}
-	failure := userdatawrite.Refusal(503, "Service temporarily unavailable")
-	if op == "visibility" {
-		failure.Header = map[string]string{"Retry-After": "1"}
-		var callErr *docstore.CallError
-		if errors.As(err, &callErr) && callErr.Code == "Aborted" {
-			failure.Status = 409
-		}
-	}
-	return failure
+	return userdatawrite.Refusal(503, "Service temporarily unavailable")
 }
 
 func (s Store) invalidate(ctx context.Context, uid string) {
@@ -121,25 +124,6 @@ func (s Store) invalidate(ctx context.Context, uid string) {
 		if _, expireErr := s.Cache.Expire(ctx, key, 7*24*time.Hour); expireErr != nil {
 			return
 		}
-	}
-}
-
-func (m *mutation) apply(c userdatawrite.Command) (userdatawrite.Document, error) {
-	switch c.Op {
-	case "actions":
-		return m.actions(c.ID)
-	case "create":
-		return m.create(c)
-	case "import":
-		return m.ingest(c)
-	case "resolve":
-		return m.resolve(c)
-	case "clear", "batch", "delete":
-		return m.remove(c)
-	case "edit", "review", "baseline", "visibility", "read", "revert":
-		return m.modify(c)
-	default:
-		return nil, userdatawrite.Refusal(422, "Unknown mutation")
 	}
 }
 

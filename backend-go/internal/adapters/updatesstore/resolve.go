@@ -15,8 +15,8 @@ import (
 type PointerSource interface {
 	// Read returns the channel's pointer release. found is false when the channel has no
 	// pointer. An error means the pointer could not be read or does not validate.
-	// serving is the pointer's stored serving_backends value, passed through to the cache.
-	Read(ctx context.Context, call apix.Call, channel rules.Channel) (release rules.PointerRelease, serving any, found bool, err error)
+	// fields preserves the stored metadata, including absent version and build fields.
+	Read(ctx context.Context, call apix.Call, channel rules.Channel) (release rules.PointerRelease, fields map[string]any, found bool, err error)
 }
 
 // Pointers implements updates.Pointers: the live cache, then the document store, then the
@@ -56,13 +56,13 @@ func (p *Pointers) raise(channel rules.Channel, generation int64) {
 // Resolve implements updates.Pointers.
 func (p *Pointers) Resolve(ctx context.Context, call apix.Call, channel rules.Channel) updates.PointerLookup {
 	path := pointerPath(rules.MacOS, channel)
-	cached, _, ok, pending := p.cache.read(ctx, call, path, rules.MacOS, channel)
+	cached, _, ok, blocked := p.cache.read(ctx, call, path, rules.MacOS, channel)
 	if ok && rules.AcceptCached(cached.Pointer.Generation, p.seen(channel)) {
 		return updates.PointerLookup{Found: true, Release: cached, Source: rules.SourcePointerCache}
 	}
 	miss := rules.MissAbsent
 	started := p.cache.clock.Now()
-	release, serving, found, err := p.source.Read(ctx, call, channel)
+	release, fields, found, err := p.source.Read(ctx, call, channel)
 	switch {
 	case err != nil:
 		miss = rules.MissInvalid
@@ -71,12 +71,12 @@ func (p *Pointers) Resolve(ctx context.Context, call apix.Call, channel rules.Ch
 		if channel == rules.Beta && p.cache.clock.Now().Sub(started) >= rules.PointerLiveTTL {
 			return updates.PointerLookup{Miss: rules.MissInvalid}
 		}
-		return p.publish(ctx, call, release, serving)
+		return p.publish(ctx, call, release, fields)
 	case found && channel == rules.Beta:
 		miss = rules.MissInvalid
 	}
-	lastGood, _, ok, lastPending := p.cache.read(ctx, call, path+":lkg", rules.MacOS, channel)
-	if pending || lastPending {
+	lastGood, _, ok, lastBlocked := p.cache.read(ctx, call, path+":lkg", rules.MacOS, channel)
+	if blocked || lastBlocked {
 		return updates.PointerLookup{Miss: rules.MissInvalid}
 	}
 	if ok && rules.AcceptCached(lastGood.Pointer.Generation, p.seen(channel)) {
@@ -85,8 +85,8 @@ func (p *Pointers) Resolve(ctx context.Context, call apix.Call, channel rules.Ch
 	return updates.PointerLookup{Miss: miss}
 }
 
-func (p *Pointers) publish(ctx context.Context, call apix.Call, release rules.PointerRelease, serving any) updates.PointerLookup {
-	newer, err := p.cache.publish(ctx, call, release, serving)
+func (p *Pointers) publish(ctx context.Context, call apix.Call, release rules.PointerRelease, fields map[string]any) updates.PointerLookup {
+	newer, err := p.cache.publish(ctx, call, release, fields)
 	beta := release.Pointer.Channel == rules.Beta
 	if err != nil && (beta || call.Err() != nil) {
 		return updates.PointerLookup{Miss: rules.MissInvalid}

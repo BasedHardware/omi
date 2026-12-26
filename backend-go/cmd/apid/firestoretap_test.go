@@ -49,6 +49,8 @@ func (frames) Name() string { return "proto" }
 // just one call site's.
 type firestoreTap struct {
 	failMarkers atomic.Bool
+	// markersPass is how many marker messages pass before failMarkers fails the rest.
+	markersPass atomic.Int32
 	mu          sync.Mutex
 	open        bool
 	rpcs        map[string]int
@@ -80,7 +82,7 @@ func newFirestoreTap(t *testing.T, emulator string) (*firestoreTap, string) {
 					return
 				}
 				tap.record(method, msg)
-				if tap.failMarkers.Load() && bytes.Contains(msg, []byte("deleted_conversations")) {
+				if tap.failMarkers.Load() && bytes.Contains(msg, []byte("deleted_conversations")) && tap.markersPass.Add(-1) < 0 {
 					if out.CloseSend() != nil {
 						return
 					}

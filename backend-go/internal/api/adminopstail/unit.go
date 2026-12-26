@@ -25,8 +25,8 @@ func inventory() []endpoint {
 	return []endpoint{
 		{"feedback", "POST", "/v1/admin/feedback/reports/{report_date}/generate", apix.AuthAdminKey, apix.DomainChat},
 		{"yesterday", "POST", "/v1/admin/feedback/reports/generate-yesterday", apix.AuthAdminKey, apix.DomainChat},
-		{"bundle", "POST", "/v1/mobile/device-diagnostics", apix.AuthFirebaseUser, apix.DomainSyncAudio},
-		{"chunk", "POST", "/v1/mobile/chunk-diagnostics", apix.AuthFirebaseUser, apix.DomainSyncAudio},
+		deviceUpload(),
+		chunkUpload(),
 		{"report", "GET", "/memory/admin/users/{uid}/non-active-route-report", apix.AuthAdminKey, apix.DomainMemories},
 		{"lifecycle", "POST", "/memory/admin/users/{uid}/short-term-lifecycle/run", apix.AuthAdminKey, apix.DomainMemories},
 		{"health", "GET", "/v1/support/health", apix.AuthNone, apix.DomainUserProfile},
@@ -154,6 +154,7 @@ func (e endpoint) policy() apix.Policy {
 		p.MaxBodyBytes = encodedLimit + 1024
 		p.RateLimit = uploadLimit("memories:modify", 120)
 	case "chunk":
+		p.Auth = append(p.Auth, apix.AuthAdminKeyUID)
 		p.MaxBodyBytes = 128 << 10
 		p.RateLimit = uploadLimit("diagnostics:chunk-upload", 96)
 	case "channel":

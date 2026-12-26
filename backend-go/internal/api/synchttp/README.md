@@ -1,6 +1,6 @@
 # gp-sync-http
 
-Unit builds the 16 routes specified in [DESIGN.md](../../../docs/ports/synchttp/DESIGN.md); no binary mounts it.
+The original Unit builds the family described in [DESIGN.md](../../../docs/ports/synchttp/DESIGN.md). The serving binary mounts the individual units below.
 ReceiptsWaitUnit builds `POST /v2/sync-local-files/receipts/wait` alone, gated per account by `receipt_long_poll`; `cmd/apid` registers it as `synchttp-receipts-wait` ([apid README](../../../cmd/apid/README.md#synchttp-receipts-wait)).
 StatusPollUnit builds `GET /v2/sync-local-files/{job_id}` for PostgreSQL sessions, materialized views, Batch intakes and legacy jobs. `cmd/apid` registers it as `synchttp-status-poll` ([apid README](../../../cmd/apid/README.md#synchttp-status-poll), including its cached deletion gate).
 
@@ -48,6 +48,205 @@ UploadUnit binds v1 retirement, the multipart POST and the PUT probe in apid as
 It shares parsing and validation with Unit, then submits the original bytes
 directly to the session intake. TestSyncUploadRecorded in cmd/apid checks
 the response against the Python decoder and upload handle.
+
+## Capture end
+
+The full-mode unit `synchttp-capture-end` serves POST /v2/sync-capture-end.
+The session transaction precedes best-effort measurement on an existing
+pipeline ledger row. A resend may lower the pending count without changing
+the original mapped end. Both transactions independently check deletion.
+The Python defaults for SYNC_UPLOAD_WATERMARK_ENABLED and PIPELINE_LEDGER
+are on. No audio object is involved.
+
+From backend, regenerate the cases with
+`../backend-go/scripts/with-firestore.sh env PYTHONPATH=../backend-go .venv/bin/python -m parity.port_goldens record --unit synchttp-capture-end --dir ../backend-go/cmd/apidreplay/testdata/capture-end`.
+From backend-go, replay responses and changed state with
+`scripts/with-firestore.sh scripts/with-redis.sh go test ./cmd/apidreplay -run TestCaptureEnd`.
+
+## Manifest issuance and held listing
+
+Use route mode with Redis for the three capture POSTs so the admission hook
+records platform and device activity. The manifest unit uses SYNC_CONTENT_ID_SECRET
+with ENCRYPTION_SECRET as fallback. The signature covers compact ASCII JSON,
+including the owner. Use a dedicated local Redis for replay. The signed cases
+retain their synthetic owner and require its keys to be absent before each case.
+A retry invitation reads the short reservation memo only after a successful
+six-hour claim. The record token cohort performs a second conversation read
+without a session token to renew.
+
+Use the capture-end recording command above with these unit and directory pairs.
+
+| Unit | Directory under cmd/apidreplay/testdata | Replay |
+| --- | --- | --- |
+| synchttp-audio-file | audio-file | TestAudioFile |
+| synchttp-audio-precache | audio-precache | TestAudioPrecache |
+| synchttp-audio-urls | audio-urls | TestAudioURLs |
+| synchttp-capture-manifest | capture-manifest | TestCaptureManifest |
+| synchttp-held-audio | held-audio | TestHeldAudio |
+| synchttp-held-audio | held-opus | TestHeldAudioOpus with `-tags libopus` |
+| synchttp-held-commit | held-commit | TestHeldCommit |
+| synchttp-held-manifest | held-manifest | TestHeldManifest |
+| synchttp-capture-receipts | capture-receipts | TestCaptureReceipts |
+| synchttp-capture-upload | capture-upload | TestCaptureUpload |
+| synchttp-capture-intake | capture-intake | TestCaptureUpload downstream control |
+
+The held fixtures select the dev namespace on the loopback emulator. They cover
+cursor order, filtered index hits, the shared limiter and its outage behavior.
+The download replay checks generation preconditions, encrypted object reads and
+the complete WAV response. Build apid with libopus before
+selecting this unit. Configure OMI_ENV_STAGE, ENCRYPTION_SECRET and read grants
+for BUCKET_BATCH_PIPELINE and any retained source buckets. Keep the existing
+`batch_pipeline_<stage>_jobs` composite index on state, owner_key, capture_at
+ascending and segment_id ascending. Dev journal reads, stereo Opus and
+missing packet recovery still need qualification before rollout. The combined
+registry budget is 30,000 series.
+
+## Shared receipt probe
+
+The receipt query spends one UID counter after request validation. The handler
+owns this charge because the reply and outage behavior belong to the inline
+Python dependency. When apix supports declaring inline UID counters directly,
+use that declaration and retire the corresponding InlineCoverage delegation.
+TestCaptureRoutes checks a single charge across the whole serving stack.
+
+The recorder uses a loopback Storage JSON API and synthetic pack contents.
+Keep the framed cohort and mobile flag snapshot aligned with Python. Production
+needs OMI_FLAGS_FIRESTORE_PROJECT, ENCRYPTION_SECRET and list/get access on
+BUCKET_PRIVATE_CLOUD_SYNC. Firestore emulator mode disables cloud access.
+
+## Sparse upload
+
+Select only in route mode with the production sync intake and the probe
+dependencies above. The reconstruction path additionally needs ffmpeg for
+FLAC. Unsupported request shapes and scratch failures stream to Python's
+sparse URL. Capture evidence and unsigned recording sessions also stay on
+that path because Python checks the original path in WAL rollover. A
+verified file goes to Python's shared sync-local-files handler
+at the same fixed origin, with the original query and request headers.
+Keep both Python registrations during this stage. No Go job is created here.
+
+The replay checks storage order and the exact filename and SHA256 handed to
+intake. It combines local effects with the separately recorded Python
+full-file control in ledger standby. The test covers refusal after a hit.
+It does not certify downstream job creation. TestCaptureForward verifies
+the wire handoff against a local transport.
+
+## Capture rollout boundaries
+
+TestCaptureCombinedSelection in cmd/apid starts eleven units together in
+route mode against the emulators. TestCombinedHTTP also mounts the two
+streaming routes in full emulator mode with no upstream proxy. In that mode
+the server cannot complete requests that require Python handoff.
+
+Run the recorded cases from backend-go with
+`scripts/with-firestore.sh scripts/with-redis.sh go test -tags libopus ./cmd/apidreplay -run 'Test(Capture|Held|Device|ChunkDiagnostics|Audio)'`.
+The Python recorder uses the repository's Redis fixture. Go replay checks
+actual Redis values and expiry, the Firestore document diff and ordered
+requests to loopback Storage. TestCaptureRoutes also uses a local Firebase
+signing key because apid's route policy requires Firebase for end and manifest.
+
+The Python audio-merge-jobs/run handler remains the queue recipient.
+Inline playback, retained originals and raw PCM require Python.
+
+No unit selection here changes the serving allowlist. Before selecting
+manifest issuance, check clock tolerances against the Python defaults and
+plan for the Python process-local product metrics. Capture end and manifest
+use the Firebase-only policy in backend/route_policy_manifest.yaml.
+
+## Playback history
+
+All three playback routes use the same free-history-30d rule, account notice
+and client version checks as conversation detail. Configure OMI_FLAGS_FIRESTORE_PROJECT
+and MARKETPLACE_APP_REVIEWERS as in Python. A qualifying old conversation
+adds one account read and, for non-app readers, a scan of up to 200 devices.
+The audio-urls history case records Python's 402, lock reason and activity writes.
+
+## Playback queue
+
+Precache runs only with AUDIO_MERGE_DISPATCH_MODE=cloud_tasks. Configure
+SYNC_TASKS_PROJECT, SYNC_TASKS_LOCATION, SYNC_TASKS_INVOKER_SA,
+AUDIO_MERGE_TASKS_QUEUE and AUDIO_MERGE_HANDLER_URL with the Python audio
+worker as recipient. Allow task creation and service account use. Set
+PLAYBACK_ON_DEMAND_ENABLED consistently. The queue replay compares the task
+name, body, OIDC recipient and deadline in order, including a partial alias
+failure. No inline caching, staging tag audience override or Firebase-only
+pairing date lookup is provided. Test untrusted captures and offloaded
+transcripts before selecting this unit.
+
+## Playback polling
+
+This GET needs write selection because it can create named tasks. It also
+needs Redis, private object reads, attached service account metadata and IAM
+signBlob. The control uses the actual Python Storage signer with a local
+signing identity and compares the bytes to sign, URL, Redis TTL and tasks.
+Match PLAYBACK_MANIFEST_RECOVERY_ENABLED and the regional cache bucket and
+percentage. With AUDIO_ARCHIVE_REGIONAL_CACHE_ENABLED=true, set
+AUDIO_ARCHIVE_REGIONAL_CACHE_PERCENT and BUCKET_AUDIO_DERIVED. Owners outside
+the percentage get one cohort lookup per nonempty poll or artifact download.
+Python can reuse a cached decision. The replay covers percentage selection,
+individual cohort membership and default storage separately.
+PUSHER_RECORD_CLOSE_FAST_PATH_ENABLED must be false. The open-time metadata
+repair worker is still in Python. Keep that traffic on Python until the same
+repair is available. The artifact worker and its scheduling stay there too.
+
+## Playback downloads
+
+Use the polling prerequisites in production route mode. The fixed sync
+origin remains responsible for retained originals, raw PCM and objects
+larger than 32 MiB. StreamUpload provides the existing authenticated handoff
+for these GETs, including query parameters and Range. It also imposes a
+three-request concurrency bound per process. TestAudioSourceForward sends
+the two raw source requests through a local transport. Keep the Python file
+route available. The direct replay checks MP3 and WAV bytes, Range, aliases,
+redirects, failure markers and dispatch. The recorder stops at the redirect.
+
+## Held transcript settlement
+
+The commit route shares the manifest counter and uses the current dev or
+prod batch namespace. Grant Firestore writes on conversations, episode
+links, jobs, allowance holds and privacy tokens. Configure Redis and
+ENCRYPTION_SECRET. The replay checks encrypted fields after decoding them,
+including the binding between the Home evidence and the source revision.
+
+A new conversation uses the deterministic session ID and commits before
+job settlement. Rejoining instead checks the source revision inside the
+job transaction. An acknowledged retry requires every unit on the current
+completed target. The Python delete cases differ. A missing target can
+release its holds with a 404, while the privacy fence on a soft-deleted
+target can abort the retirement with a 500.
+
+## Firestore request cost
+
+Add `-v -count=1` to the replay command to see the Go accounting interceptor
+and Python recorder totals. These examples include the test shell and exclude
+fixture setup. They count document reads per request, including empty lookups.
+They do not estimate traffic mix, storage transfer, task execution or retries.
+
+| Route and case | Go | Python |
+| --- | ---: | ---: |
+| Capture manifest, one | 7 | 9 |
+| Capture end, stored | 5 | 5 |
+| Receipt probe, one | 8 | 9 |
+| Sparse reconstruction, one | 15 | 15 |
+| Precache, one | 4 | 6 |
+| Playback URLs, one | 4 | 6 |
+| Playback URLs, v3 | 11 | 13 |
+| Download, one | 4 | 6 |
+| Held manifest, one | 3 | 3 |
+| Held WAV, one | 13 | 12 |
+| Held WAV, retained Opus | 18 | 17 |
+| Held commit, create | 13 | 15 |
+| Held commit, rejoin | 14 | 14 |
+| Held commit, acknowledged retry | 5 | 5 |
+| Device upload, one | 3 | 3 |
+| Device ticket, one | 0 | 0 |
+| Chunk upload, one | 3 | 5 |
+
+The sparse Go measurement ends at the loopback handoff. A real dense
+request adds its own admission and intake reads. The Python column measures
+the original sparse request in standby. The standalone held create includes
+a fresh account read and transactional checks before the create and before
+settlement. Held WAV checks access again after fetching the source.
 
 ## Status poll routing
 

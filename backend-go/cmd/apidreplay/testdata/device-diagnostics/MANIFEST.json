@@ -1,0 +1,64 @@
+{
+  "cases": [
+    {
+      "id": "device-diagnostics-bad-base64",
+      "sha256": "669dc8c4909c942f0d2041d2c831b4a539a6bb5b4251d87c35faaa5fbfca783a"
+    },
+    {
+      "id": "device-diagnostics-bad-json",
+      "sha256": "49a2b8249dceab95bc6432df2ea78b03c192d81b247c87d16275cce27ce9e9b1"
+    },
+    {
+      "id": "device-diagnostics-deleting",
+      "sha256": "fed1717a9e4355c56ec12a67632f280a26b13c00c7863662a6e88553b7fd99e5"
+    },
+    {
+      "id": "device-diagnostics-limited",
+      "sha256": "a77ac3ddc03568c35721fbf35f458b8c852c5eef534573b958974db7d93954ba"
+    },
+    {
+      "id": "device-diagnostics-many",
+      "sha256": "3c7abd44d2268de83c947966e75ff20828aefa3264d952a273a0201b9fd66152"
+    },
+    {
+      "id": "device-diagnostics-missing-auth",
+      "sha256": "f02151c6cf1144e1d7bd1f27aeeeed42cc09271d66b0f1e8c76b96cb511bd984"
+    },
+    {
+      "id": "device-diagnostics-missing",
+      "sha256": "e504c00420a527b86a5b344f693a64b6fb099b8740e585fe4f2e5c9df69b2b1c"
+    },
+    {
+      "id": "device-diagnostics-null",
+      "sha256": "cef9ced8dd8b78692cad4931f81425ab176ea8ece6c45447dbac548058a6b26f"
+    },
+    {
+      "id": "device-diagnostics-one",
+      "sha256": "535eab20d015594dd90134d16814a1e023a36f26a48f3955cddf0c01d8e276f1"
+    },
+    {
+      "id": "device-diagnostics-unavailable",
+      "sha256": "8e507a004af934694370855bc2d1c74245d98e75e50cdae630625024a4b1aa52"
+    },
+    {
+      "id": "device-diagnostics-wrong-schema",
+      "sha256": "a5ebeb01e0984fa54a9761563779fccd096aa74890e2c33402504350702bc09c"
+    },
+    {
+      "id": "device-diagnostics-wrong-type",
+      "sha256": "5e460dfeb2fe31a4778d70cc0d4b10d357e00a5ad37b15acec3b4e6598250ad0"
+    }
+  ],
+  "python": {
+    "commit": "edb0490cd8e411a88cf2893dbd979c55d682a646",
+    "recorder": "port-goldens/1"
+  },
+  "python_sources": {
+    "backend/database/legal_holds.py": "209fe486ef51b75fb1bf31e9f812032fbd3fbd2002b84ce52b2206deb1404b37",
+    "backend/routers/device_diagnostics.py": "d5cbab0decbf637252b79ba17b8f7fe19c5cd42934edd59113f2190720f893ad",
+    "backend/utils/other/device_diagnostics_storage.py": "66418bec6bda08d6adf5c9442ff6a353902b5d84dc3516524ef46983eeec5801",
+    "backend/utils/other/storage.py": "8edc813b81d79608626b9e8b877fcb14e8b2193ff18ff0a1ca591fcff593d8e5"
+  },
+  "schema": "parity-manifest/v1",
+  "unit": "device-diagnostics"
+}

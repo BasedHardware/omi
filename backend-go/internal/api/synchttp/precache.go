@@ -1,0 +1,190 @@
+package synchttp
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"time"
+
+	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
+)
+
+// PrecacheName selects Cloud Tasks playback preparation.
+const PrecacheName = "synchttp-audio-precache"
+
+// AudioPorts binds the conversation snapshot and the fixed audio queue.
+type AudioPorts struct {
+	History   func(context.Context, apix.Call, fields, string, string) bool
+	Artifacts PlaybackArtifacts
+	Encode    func(any) ([]byte, error)
+	Row       func(context.Context, apix.Call, string, bool) (fields, error)
+	Dispatch  func(context.Context, apix.Call, string, []byte, time.Time) (bool, error)
+	Clock     clock.Clock
+	Demand    bool
+}
+
+// PrecacheUnit triggers the same per-file named tasks as playback polling.
+func PrecacheUnit(p AudioPorts) apix.Unit {
+	const path = audio + "precache"
+	policy := routePolicy("POST", path)
+	policy.Headers = append(policy.Headers, "X-App-Platform", "X-App-Version")
+	policy.AuthActivity = apix.AuthWithActivityHooks
+	handle := apix.Typed(playbackRequest,
+		func(ctx context.Context, c apix.Call, r PlaybackRequest) (output, error) {
+			row, o, err := p.owner(ctx, c, r)
+			if err != nil || o.Status != 0 {
+				return o, err
+			}
+			return p.precache(ctx, c, r.Conversation, row)
+		}, func(o output) output { return o })
+	return apix.Unit{Name: PrecacheName, Reasons: []apix.Reason{"sync_response"}, Routes: []apix.Route{{Method: "POST", Pattern: path, Policy: policy, Handle: handle}}}
+}
+
+func playbackRequest(in apix.Input) (PlaybackRequest, *apix.Error) {
+	return PlaybackRequest{Conversation: in.Path("conversation_id"), Platform: in.Header("X-App-Platform"), Version: in.Header("X-App-Version")}, nil
+}
+
+func (p AudioPorts) owner(ctx context.Context, c apix.Call, r PlaybackRequest) (fields, output, error) {
+	row, err := p.Row(ctx, c, r.Conversation, false)
+	if err != nil {
+		return nil, output{}, err
+	}
+	if row == nil {
+		return nil, detail(404, "Conversation not found"), nil
+	}
+	locked := detail(402, "A paid plan is required to access this conversation.")
+	if heldOrigin(row["is_locked"]) {
+		return nil, locked, nil
+	}
+	if p.History != nil && p.History(ctx, c, row, r.Platform, r.Version) {
+		locked.Header = headers{"X-Omi-Lock-Reason": "history"}
+		return nil, locked, nil
+	}
+	return row, output{}, nil
+}
+
+func audioFiles(row fields) []fields {
+	var files []fields
+	if list, ok := row["audio_files"].([]any); ok {
+		for _, item := range list {
+			if file, ok := item.(fields); ok {
+				files = append(files, file)
+			}
+		}
+	}
+	return files
+}
+
+func (p AudioPorts) precache(ctx context.Context, c apix.Call, id string, row fields) (output, error) {
+	files := audioFiles(row)
+	if len(files) == 0 {
+		return playback(PlaybackRequest{Action: "precache"}, Playback{State: "no_audio", Message: "No audio files in conversation"}), nil
+	}
+	aliases := false
+	for _, file := range files {
+		if plain(file["recording_id"]) != "" {
+			aliases = true
+		}
+	}
+	if aliases {
+		if _, o, err := p.refresh(ctx, c, id); err != nil || o.Status != 0 {
+			return o, err
+		}
+	}
+	for _, file := range files {
+		rid, source, record := id, file, row
+		if aliases {
+			owner, o, err := p.refresh(ctx, c, id)
+			if err != nil || o.Status != 0 {
+				return o, err
+			}
+			rid, source, record, o, err = p.resolve(ctx, c, owner, file, false)
+			if err != nil || o.Status != 0 {
+				return o, err
+			}
+		}
+		p.enqueue(ctx, c, rid, source, "precache_endpoint", plain(record["playback_eager_epoch"]), "")
+	}
+	n := len(files)
+	return playback(PlaybackRequest{Action: "precache"}, Playback{State: "started", Count: &n}), nil
+}
+
+func (p AudioPorts) refresh(ctx context.Context, c apix.Call, id string) (fields, output, error) {
+	owner, err := p.Row(ctx, c, id, false)
+	if err != nil || owner == nil || heldOrigin(owner["is_locked"]) {
+		return nil, detail(404, "Conversation not found"), err
+	}
+	return owner, output{}, nil
+}
+
+func (p AudioPorts) resolve(ctx context.Context, c apix.Call, owner, file fields, trim bool) (string, fields, fields, output, error) {
+	id := plain(owner["id"])
+	rid := plain(file["recording_id"])
+	if rid == "" {
+		return id, file, owner, output{}, nil
+	}
+	record, err := p.Row(ctx, c, rid, trim)
+	if err != nil || record["recording"] != true || record["is_locked"] == true || !claimedBy(record, id) {
+		return "", nil, nil, detail(404, "Audio file not found in conversation"), err
+	}
+	source := plain(file["recording_file_id"])
+	if source == "" {
+		source = plain(file["id"])
+	}
+	for _, original := range audioFiles(record) {
+		if original["id"] == source {
+			return rid, original, record, output{}, nil
+		}
+	}
+	return "", nil, nil, detail(404, "Audio file not found in recording"), nil
+}
+
+func claimedBy(record fields, id string) bool {
+	if claims, ok := record["claims"].([]any); ok {
+		for _, claim := range claims {
+			if item, ok := claim.(fields); ok && item["conversation_id"] == id {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func (p AudioPorts) enqueue(ctx context.Context, c apix.Call, id string, file fields, caller, epoch, retry string) {
+	key := plain(file["id"])
+	stamps, ok := file["chunk_timestamps"].([]any)
+	if key == "" || !ok || len(stamps) == 0 {
+		return
+	}
+	payload := fields{"schema_version": 1, "uid": c.Tenant(), "conversation_id": id, "audio_file_id": key, "caller": caller, "timestamps": stamps}
+	if hash := plain(file["source_fingerprint"]); hash != "" {
+		payload["source_fingerprint"] = hash
+	}
+	p.task(ctx, c, "am-"+id+"-"+key, payload, epoch, retry)
+}
+
+func (p AudioPorts) task(ctx context.Context, c apix.Call, name string, payload fields, epoch, retry string) {
+	suffix := ""
+	if p.Demand {
+		now := p.Clock.Now()
+		payload["on_demand"] = true
+		payload["requested_at"] = float64(now.UnixMicro()) / 1e6
+		suffix = fmt.Sprintf("-d%d", now.Unix()/3600)
+	} else if epoch != "" {
+		payload["playback_epoch"] = epoch
+		suffix = "-r" + epoch
+	}
+	if retry != "" {
+		payload["recovery_epoch"] = retry
+		suffix = "-r" + retry
+	}
+	body, err := json.Marshal(payload)
+	if err != nil {
+		return
+	}
+	// A later poll retries an unsuccessful enqueue under this same task name.
+	if _, err = p.Dispatch(ctx, c, name+suffix, body, time.Time{}); err != nil {
+		return
+	}
+}

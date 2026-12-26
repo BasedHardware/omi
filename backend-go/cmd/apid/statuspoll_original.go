@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/BasedHardware/omi/backend-go/cmd/internal/heldwire"
 	"github.com/BasedHardware/omi/backend-go/internal/api/synchttp"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
@@ -20,7 +21,7 @@ const originalOnly = "signed_rollover_original_v1"
 
 func (p *pollReader) originalStatus(tx *docstore.Tx, row map[string]any, uid, id string) (synchttp.Status, error) {
 	entries := pollValue[[]any](row["files"])
-	if row["schema"] != originalOnly || row["purpose"] != originalOnly || row["settlement"] != originalOnly || row["version"] != int64(1) || row["kind"] != "record_wal_file" || row["job_id"] != id || len(entries) != 1 || !pollFlag(row, "receipt") || !pollFlag(row, "settled_at") {
+	if row["schema"] != originalOnly || row["purpose"] != originalOnly || row["settlement"] != originalOnly || row["version"] != int64(1) || row["kind"] != "record_wal_file" || row["job_id"] != id || len(entries) != 1 || !heldwire.Flag(row, "receipt") || !heldwire.Flag(row, "settled_at") {
 		return synchttp.Status{}, synchttp.ErrUnavailable
 	}
 	entry := pollValue[map[string]any](entries[0])
@@ -36,12 +37,12 @@ func (p *pollReader) originalStatus(tx *docstore.Tx, row map[string]any, uid, id
 		}
 		wire[k] = v
 	}
-	identity, err := syncIdentityJSON([]any{originalOnly, uid, cid, generation, wire})
+	identity, err := heldwire.IdentityJSON([]any{originalOnly, uid, cid, generation, wire})
 	key := fmt.Sprintf("%x", sha256.Sum256(identity))
 	if err != nil || row["file_id"] != key || id != "bp_wh_"+key {
 		return synchttp.Status{}, synchttp.ErrUnavailable
 	}
-	user, err := pollUser(tx, uid, generation)
+	user, err := heldwire.User(tx, uid, generation)
 	if err != nil {
 		return synchttp.Status{}, err
 	}
@@ -67,21 +68,21 @@ func originalRecording(tx *docstore.Tx, uid, cid string, row, user map[string]an
 	if cid == "" || len(cid) > 256 {
 		return nil, synchttp.ErrUnavailable
 	}
-	deleted, err := pollDoc(tx, "users", uid, "deleted_conversations", cid)
+	deleted, err := heldwire.Doc(tx, "users", uid, "deleted_conversations", cid)
 	if err != nil {
 		return nil, err
 	}
 	if deleted != nil {
 		return nil, synchttp.ErrPrivacyBlocked
 	}
-	recording, err := pollDoc(tx, "users", uid, "conversations", cid)
+	recording, err := heldwire.Doc(tx, "users", uid, "conversations", cid)
 	if err != nil {
 		return nil, err
 	}
-	if pollFlag(recording, "deleted") {
+	if heldwire.Flag(recording, "deleted") {
 		return nil, synchttp.ErrPrivacyBlocked
 	}
-	if err = pollRecordingPolicy(user, recording, true); err != nil {
+	if err = heldwire.RecordingPolicy(user, recording, true); err != nil {
 		return nil, err
 	}
 	level, exists := user["data_protection_level"]
@@ -99,7 +100,7 @@ func originalBlocked(row map[string]any) bool {
 		return true
 	}
 	for _, k := range []string{"merge_job_id", "deleted", "deleted_spans", "v3_backfill_deleted_copies", "is_locked", "discarded", "v3_audio_purge_pending", "record_audio_removal_pending", "v3_claims_transferred_to", "sync_merged_into", "dream_duplicate_of"} {
-		if pollFlag(row, k) {
+		if heldwire.Flag(row, k) {
 			return true
 		}
 	}
@@ -108,7 +109,7 @@ func originalBlocked(row map[string]any) bool {
 		return false
 	}
 	for _, k := range []string{"sync_relevance_user_kept", "has_photos", "photos", "user_title", "starred", "folder_user_set"} {
-		if pollFlag(row, k) {
+		if heldwire.Flag(row, k) {
 			return false
 		}
 	}
@@ -164,8 +165,8 @@ func originalListed(v any, n int64, id string) bool {
 
 func originalVisible(tx *docstore.Tx, uid, cid, id string, target, row, user map[string]any) error {
 	card := pollValue[string](row["original_card_id"])
-	if !pollFlag(target, "recording") {
-		if card == "" || target["id"] != card || pollFlag(target, "home_hidden") || pollFlag(target, "v3_derived") || pollFlag(target, "claims") {
+	if !heldwire.Flag(target, "recording") {
+		if card == "" || target["id"] != card || heldwire.Flag(target, "home_hidden") || heldwire.Flag(target, "v3_derived") || heldwire.Flag(target, "claims") {
 			return synchttp.ErrUnavailable
 		}
 		return nil
@@ -179,18 +180,18 @@ func originalVisible(tx *docstore.Tx, uid, cid, id string, target, row, user map
 			return synchttp.ErrUnavailable
 		}
 	}
-	deleted, err := pollDeleted(tx, uid, card, user)
+	deleted, err := heldwire.Deleted(tx, uid, card, user)
 	if err != nil {
 		return err
 	}
 	if deleted {
 		return synchttp.ErrPrivacyBlocked
 	}
-	view, err := pollDoc(tx, "users", uid, "conversations", card)
+	view, err := heldwire.Doc(tx, "users", uid, "conversations", card)
 	if err != nil {
 		return err
 	}
-	if originalBlocked(view) || view["id"] != card || pollFlag(view, "recording") || pollFlag(view, "home_hidden") || view["v3_derived"] != true || view["status"] != "completed" || !slices.Contains(pollValue[[]any](view["v3_recording_ids"]), any(cid)) || !originalListed(view["record_wal_projected_original_ids_v1"], 128, id) {
+	if originalBlocked(view) || view["id"] != card || heldwire.Flag(view, "recording") || heldwire.Flag(view, "home_hidden") || view["v3_derived"] != true || view["status"] != "completed" || !slices.Contains(pollValue[[]any](view["v3_recording_ids"]), any(cid)) || !originalListed(view["record_wal_projected_original_ids_v1"], 128, id) {
 		return synchttp.ErrUnavailable
 	}
 	for _, piece := range pollValue[[]any](view["recording_pieces"]) {

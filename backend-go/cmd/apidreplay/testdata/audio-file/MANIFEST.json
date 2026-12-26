@@ -1,0 +1,142 @@
+{
+  "cases": [
+    {
+      "id": "synchttp-audio-file-alias",
+      "sha256": "d965731faa55cac69179c0fc2813e1e3b58df75f9b69c631df210161a62cae48"
+    },
+    {
+      "id": "synchttp-audio-file-archive-missing",
+      "sha256": "81de2a7bcaaf3e2152d2c373cc537abc8ec1d45ea2ce09af5eb1a2569cfee761"
+    },
+    {
+      "id": "synchttp-audio-file-auth",
+      "sha256": "a41eaf491860422df38fae46739edd8a4a1cba104e45242b747a0fb8ede23ce2"
+    },
+    {
+      "id": "synchttp-audio-file-clamp",
+      "sha256": "ed72aac4e307e72b0ac1898137a58b281b24e7fc6febd13400ab31e5668e3dfd"
+    },
+    {
+      "id": "synchttp-audio-file-deleted",
+      "sha256": "040c3b30092153331e3180fcf859f9b5a186f623b58ec7ab7af240d871aec1b5"
+    },
+    {
+      "id": "synchttp-audio-file-deleting",
+      "sha256": "d8dfce3810624d246ee0f98f2df51e5d3ee04d869a316e3041b3d0607f0dbed2"
+    },
+    {
+      "id": "synchttp-audio-file-empty",
+      "sha256": "e66aa3745d1287aceef6d4338ba536bd727ed031118b445183e4e8c6c72e70da"
+    },
+    {
+      "id": "synchttp-audio-file-invalid-range",
+      "sha256": "fc2c0cbd761e45f18eaa67f49a55ca97a5e7cee9c87aa92dd47be38c5c4d2034"
+    },
+    {
+      "id": "synchttp-audio-file-invalid",
+      "sha256": "b38bc895bbac638126901493c2da1a70dffada9eff9c501cf225f9c923361953"
+    },
+    {
+      "id": "synchttp-audio-file-is-locked",
+      "sha256": "c083fc5daa05af01d092ea81c8bbe891fc2f577e01c5c26a88c2fd245508328b"
+    },
+    {
+      "id": "synchttp-audio-file-legacy-id",
+      "sha256": "b8fd5320221443fac90e1d5e9b86c2a25f24d01bd98a45b849aaa0bc4f97fb26"
+    },
+    {
+      "id": "synchttp-audio-file-legacy",
+      "sha256": "d69b2f07796ebf86fec0803e5dec936cda1a9a63edf9e3eb6c06dde4f7b68af1"
+    },
+    {
+      "id": "synchttp-audio-file-marker",
+      "sha256": "2d19feac8d39357e2eaac280ba9a79ab17ad49b6aec89d73210652d53f4ce312"
+    },
+    {
+      "id": "synchttp-audio-file-missing",
+      "sha256": "9dc142514f38addf2408b6f963f22c9de176230334e909e2a509fe26ae869580"
+    },
+    {
+      "id": "synchttp-audio-file-mp3",
+      "sha256": "36e60dc968904ae01434520ec299d4d0f0b5476e61cd5cfce55a98d7d9add656"
+    },
+    {
+      "id": "synchttp-audio-file-multiple",
+      "sha256": "934bd782f084c8e06625c9d55d72508e06fc2df6dc8f8731d8ea5c8ceba08337"
+    },
+    {
+      "id": "synchttp-audio-file-no-stamps",
+      "sha256": "c9eb722c682c3fe6427783f025f9ea0455e0c939c3c972b9f06f40ce118938fc"
+    },
+    {
+      "id": "synchttp-audio-file-one",
+      "sha256": "d07a0e7ca3b0b4d2938c84b3d163addb2777b53bac20557ed1ece9dcdca7e5aa"
+    },
+    {
+      "id": "synchttp-audio-file-open",
+      "sha256": "086396404d463d7b211f135f13819b4f348ef773fcf04288ef63a292744c60c5"
+    },
+    {
+      "id": "synchttp-audio-file-other",
+      "sha256": "60bfbc6746b3b3288550709b9230f03e259508b90d1430a41405cf4713d45dee"
+    },
+    {
+      "id": "synchttp-audio-file-policy",
+      "sha256": "77babf416a340f82de562c54bc2d8faf27b66c8f2835df0865c24bcb38bb7ce9"
+    },
+    {
+      "id": "synchttp-audio-file-range",
+      "sha256": "ace6b89f3a7c1c56c1169d94b6281482a820f86dda5ec3ac3ed1589fdebd3374"
+    },
+    {
+      "id": "synchttp-audio-file-recent",
+      "sha256": "ebaf5e966f1a94bad01a1076d3f5e966b1048ae61d1a2e4d2d29715f76472367"
+    },
+    {
+      "id": "synchttp-audio-file-redirect-host",
+      "sha256": "6a1d5206e43c56fa6a575d63e3d1174165d32103fcb16ccbfcdb2a13b44ffe34"
+    },
+    {
+      "id": "synchttp-audio-file-redirect",
+      "sha256": "bbfe98823c09baef229cae5f943805f27f33163a80b594311c18cb11c63dceb0"
+    },
+    {
+      "id": "synchttp-audio-file-retry",
+      "sha256": "e1f07189a1d0f2a2f96c07eadb9251306bf872671e6f99f75be5b1a3bbcc41fa"
+    },
+    {
+      "id": "synchttp-audio-file-suffix",
+      "sha256": "bcacd4441c7cdcc185b830bcf5ea5a442037244210a672a13933d6b6eb15acb3"
+    },
+    {
+      "id": "synchttp-audio-file-unavailable",
+      "sha256": "feea7f5c2f7b54a5e78012b7599ebe151119dc6abe6dc6d9833e0cbdf06ea1bc"
+    },
+    {
+      "id": "synchttp-audio-file-unit",
+      "sha256": "2f0e8500a6a41c8db228279b3194fd1dc40dbc544e5ee8fb8c25baccde3fdbe6"
+    },
+    {
+      "id": "synchttp-audio-file-wrong",
+      "sha256": "0c40773fb45b998cbd5f3f88558b70e4002b6e36a0c2ab2c306858f1747768ee"
+    }
+  ],
+  "python": {
+    "commit": "a4e792680623207310b08e03f8f6c5a650b3f32a",
+    "recorder": "port-goldens/1"
+  },
+  "python_sources": {
+    "backend/database/conversation_disclosure.py": "cb8641b8a998cb956d9e5524f4fb20f85475066e8937240beb9eded985e4cc27",
+    "backend/database/conversations.py": "4487dc8bd1721c14d40855620e5b69cd7118fff961d96625430b00d5be1a51f1",
+    "backend/database/record_wal_handoff.py": "0b960e17886e197a40778813158c7afeba66284aa439c586885fd3a2137d8e14",
+    "backend/routers/sync.py": "a12a88383f6144870df5e75a3185fb23be748e226e38f9f2b7655eddef031207",
+    "backend/utils/cloud_tasks.py": "bbf24b857d57c8b54bf2785b6c6ab90288e7e046cb10d3ca55511e941474694a",
+    "backend/utils/conversations/history_gate.py": "b2037f28a6c9fe88f8edec10ed0a990def84e72bb9405c23cbad5db5b65be567",
+    "backend/utils/conversations/media_disclosure.py": "6474738d5e535fddcb4bf828c3ad46a44a9c9318c9bd884c0a997d562689f10f",
+    "backend/utils/conversations/v3/audio.py": "88e0362b86258f6a6cae475e4ab5f15653a98c789487da1072f040e9fc6dfba6",
+    "backend/utils/other/storage.py": "94b4c19874d601508bdfcddd7019f53b1dd92121659214f9ec094647f5d3ad78",
+    "backend/utils/sync/playback.py": "6bf4f0c60933d8885057da744703e7153fd1b6288056bb97ade54e3ca5d63ace"
+  },
+  "schema": "parity-manifest/v1",
+  "unit": "synchttp-audio-file"
+}

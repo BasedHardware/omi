@@ -46,12 +46,6 @@ func (*providers) Events(_ context.Context, _ apix.Call, q tail.EventQuery) ([]t
 		{ID: "declined", Excluded: true, Start: a, End: a.Add(time.Hour)},
 	}, nil
 }
-func (*providers) Start(_ context.Context, _ apix.Call, u tail.Upload) (string, error) {
-	if string(u.Data) != "data" || u.Language != "en" {
-		return "", tail.ErrDisabled
-	}
-	return "started", nil
-}
 func (*providers) Mint(_ context.Context, _ apix.Call, r tail.LinkRequest) (tail.Proof, error) {
 	return tail.Proof{Proof: "sample", Kind: r.Kind, Expires: epoch().Add(time.Hour)}, nil
 }
@@ -93,8 +87,9 @@ func open(t *testing.T, redis bool) fixture {
 	s.ClientID = "client"
 	s.Callback = "https://example.invalid/callback"
 	p := &providers{}
-	u := tail.Unit(tail.Ports{Calendar: s, Settings: s, State: s, Jobs: s, Clock: clock.Fixed{T: epoch()}, Google: p, Imports: p, Messaging: p, X: p, Hooks: map[string]tail.Webhook{"demo": p}})
-	kit := apitest.Open(t, u, apitest.Deps{Gate: apitest.OpenGate{}, Limiter: apitest.Unlimited{}})
+	u := tail.Unit(tail.Ports{Calendar: s, Settings: s, State: s, Clock: clock.Fixed{T: epoch()}, Google: p, Messaging: p, X: p, Hooks: map[string]tail.Webhook{"demo": p}})
+	u.Routes = append(u.Routes, tail.JobUnit(s).Routes...)
+	kit := apitest.Open(t, u, apitest.Deps{ActivityHook: func(context.Context, apix.Activity) {}, Gate: apitest.OpenGate{}, Limiter: apitest.Unlimited{}})
 	return fixture{b, s, p, kit.Handler()}
 }
 func (f fixture) seed(t *testing.T, path string, data map[string]any) {
@@ -118,9 +113,6 @@ func (f fixture) send(t *testing.T, method, target, payload string, status int, 
 		r.Header.Set("Authorization", apitest.Bearer(uid))
 	}
 	r.Header.Set("Content-Type", "application/json")
-	if strings.HasPrefix(payload, "--part") {
-		r.Header.Set("Content-Type", "multipart/form-data; boundary=part")
-	}
 	r.Header.Set("Signature", "valid")
 	w := httptest.NewRecorder()
 	f.h.ServeHTTP(w, r)
@@ -172,18 +164,10 @@ func TestCalendar(t *testing.T) {
 }
 func TestImports(t *testing.T) {
 	f := open(t, false)
-	file := func(name string) string {
-		return "--part\r\nContent-Disposition: form-data; name=\"file\"; filename=\"" + name + "\"\r\n\r\ndata\r\n--part--\r\n"
-	}
-	f.send(t, "POST", "import/limitless", file("a.zip"), 200, "limitless")
-	f.send(t, "POST", "import/transcripts?language=invalid!&origin=plaud", file("a.VTT"), 200, "transcript_files")
-	f.send(t, "POST", "import/transcripts?origin=unknown", file("a.txt"), 400, "origin")
-	f.send(t, "POST", "import/limitless", file("a.txt"), 400, "ZIP")
-	f.send(t, "DELETE", "import/limitless/conversations", "", 200, `"deleted_count":0`)
 	const path = "import_jobs/job"
 	f.seed(t, path, map[string]any{"uid": "someone", "status": "processing"})
 	f.send(t, "POST", "import/jobs/job/cancel", "", 403, "authorized")
-	f.seed(t, path, map[string]any{"uid": uid, "status": "processing", "processed_files": 5})
+	f.seed(t, path, map[string]any{"id": "job", "uid": uid, "status": "processing", "processed_files": 5})
 	f.send(t, "DELETE", "import/jobs/job", "", 409, "Cancel")
 	f.send(t, "POST", "import/jobs/job/cancel", "", 200, `"processed_files":5`)
 	if f.read(t, path)["status"] != "cancelled" {
@@ -218,7 +202,7 @@ func TestValidation(t *testing.T) {
 	for _, r := range []struct{ method, path string }{
 		{"POST", "calendar/meetings"}, {"POST", "calendar/meetings/reconcile"}, {"PUT", "calendar/google/calendars"},
 		{"GET", "calendar/google/events?max_results=501"}, {"GET", "calendar/capture-gaps"}, {"POST", "messaging/link-proofs"},
-		{"PATCH", "messaging/links/invalid"}, {"POST", "import/transcripts"}, {"POST", "import/limitless"},
+		{"PATCH", "messaging/links/invalid"},
 	} {
 		f.send(t, r.method, r.path, "{}", 422, "detail")
 	}

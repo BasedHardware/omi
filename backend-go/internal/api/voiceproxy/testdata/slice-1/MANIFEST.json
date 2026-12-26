@@ -1,0 +1,179 @@
+{
+  "cases": [
+    {
+      "id": "voice-proxy-config-absent",
+      "sha256": "b947d29b7602aad7096187041c5eeabd4211fcc805b1490d528f4d6fe386a3ce"
+    },
+    {
+      "id": "voice-proxy-config-both-deleting",
+      "sha256": "8e2b8c521902f2f0a8e153d0ab2705735ab2aa4850f5ca8ac8e84d5eae9bdc81"
+    },
+    {
+      "id": "voice-proxy-config-both",
+      "sha256": "ec8d34fd65f3b41439f65335069211fb2e05485c117584564eb95e8588fff396"
+    },
+    {
+      "id": "voice-proxy-config-no-auth",
+      "sha256": "c586a96270f3215d815253e96ab268bcb793dcf571c22d42a7fb449dc4801b2b"
+    },
+    {
+      "id": "voice-proxy-config-one",
+      "sha256": "1475c6c046201c89ed55c8ec36eddd0b02e04fc0133156c6e5b07a8537f466a9"
+    },
+    {
+      "id": "voice-proxy-download-keep-url",
+      "sha256": "c212764f78228c4fe31d544506147746a650e99eede71d07625ddc8e1906045b"
+    },
+    {
+      "id": "voice-proxy-download-manual",
+      "sha256": "af3107b52ac4d1c4766cdabf37667ff3d547083ca12309a9e08d6e4c47234ea5"
+    },
+    {
+      "id": "voice-proxy-download-no-stable",
+      "sha256": "d17643002c8c945ca8ca768feee4431e11e43087bb70e6d564d24442aa633e22"
+    },
+    {
+      "id": "voice-proxy-download-null-is-staging",
+      "sha256": "dc0477c2837c3601ef9c692896cb14af02a305c65d05242bf7fd21b89d1fa417"
+    },
+    {
+      "id": "voice-proxy-download-rollback",
+      "sha256": "dee602d91ab7d71c39dfb91d8ce467e6d7c19763378e227cd81638a2abc64e74"
+    },
+    {
+      "id": "voice-proxy-download-zip",
+      "sha256": "0d1734712cdf2ff9a16c00528c85bfbe77e00a92aaf0b88e9a9f9d0e9897f7c6"
+    },
+    {
+      "id": "voice-proxy-latest-empty",
+      "sha256": "0b460396723d8f607bea9bf7c4e0be48c7243937bc2d91b5af3d469e2aeab720"
+    },
+    {
+      "id": "voice-proxy-latest-live",
+      "sha256": "52de2a7ef88b900c30445c08b9ab8f92efe5e8afa5e7e9c96feb98b5dd841a52"
+    },
+    {
+      "id": "voice-proxy-latest-null-is-staging",
+      "sha256": "bf33c183857a2fde5ecfc16697e8a2e079943a6367f97089acdf95e397731a20"
+    },
+    {
+      "id": "voice-proxy-latest-rollback",
+      "sha256": "b28c5afd910aabe5674e8f908cc4e515f377e7dd560f78a903aded932c033cab"
+    },
+    {
+      "id": "voice-proxy-missing-user",
+      "sha256": "655e4d4edffaf5d0adc4e372c146223ed4d541583ee4368bffb890b6d9bafc00"
+    },
+    {
+      "id": "voice-proxy-missing-voice",
+      "sha256": "b5f95270231a441e73c16b8cc81c0fe0dab8daae83846a7b35f618acc931461d"
+    },
+    {
+      "id": "voice-proxy-null-voice",
+      "sha256": "895ccf00748e75191ac6f38414256477d88cdc500da7e6c8ceb24998848395af"
+    },
+    {
+      "id": "voice-proxy-stored-non-string",
+      "sha256": "7e9c9d31b25dcad0083fdd205e3091a89a01d096542ade3409597cd3808dce20"
+    },
+    {
+      "id": "voice-proxy-stored-voice-deleting",
+      "sha256": "76c2c11b8d1d110221d3e505346515fbd5e16e60604b88f9e9d1814917c87a8d"
+    },
+    {
+      "id": "voice-proxy-stored-voice",
+      "sha256": "dba23e09f52b637385b7e6e16e32c6a39ed8737bbb716395fbb465091561d949"
+    },
+    {
+      "id": "voice-proxy-unknown-voice",
+      "sha256": "ebbce88e0e16c778fbd67d9d1f15d3342586bd41bfe653b6ef61fec593d787bf"
+    },
+    {
+      "id": "voice-proxy-voice-get-no-auth",
+      "sha256": "7dfb67cf0fbfc1677e68888cad7ed1b91eff1ae88618898950924a9f76dbc653"
+    },
+    {
+      "id": "voice-proxy-voice-set-no-auth",
+      "sha256": "b3ee7c4b3c9715c41714c8450e1a72a503256254b6f9d7c594c78436e7082e93"
+    },
+    {
+      "id": "voice-proxy-voices-deleting",
+      "sha256": "0fab8400b1781f7d58e92a683604fb653ae6786abcb38bcb7a8c6ec643ea07bc"
+    },
+    {
+      "id": "voice-proxy-voices-no-auth",
+      "sha256": "6f66587a7e6d86a9d1885bb8d46ae2c4176a50c91a8e60bd7ef1023fa0914b4d"
+    },
+    {
+      "id": "voice-proxy-voices",
+      "sha256": "058cb7a6007e89bccaab31e315d0922e5d9b447c8604f6735d17c39b76733432"
+    },
+    {
+      "id": "voice-proxy-write-creates-user",
+      "sha256": "95dc485baf7ad9186e8537670480d6dd9dca47fc4228664739404b62a0a62429"
+    },
+    {
+      "id": "voice-proxy-write-empty",
+      "sha256": "d194ac62f834b6a94feb3dc5a8c5aa02dbf3f40fdf65b6a381d335d8b6be6bff"
+    },
+    {
+      "id": "voice-proxy-write-in-progress",
+      "sha256": "87d239aeec062e70e09deef1c6a8963d48683646ed984c9521dada7474186310"
+    },
+    {
+      "id": "voice-proxy-write-locked",
+      "sha256": "9015d8e106d3fd5c09362c76457c47173efdaf407918d66b5ba13d40ab358a3a"
+    },
+    {
+      "id": "voice-proxy-write-missing-body",
+      "sha256": "f224e1045f4da70f450e20a8e322e3c79019486abaf3fbf58b59f26f844a9452"
+    },
+    {
+      "id": "voice-proxy-write-missing-field",
+      "sha256": "94b442fcb20fc33a3e63f20af2a04abf4d02e5833270adcc7e763214e0c64ad2"
+    },
+    {
+      "id": "voice-proxy-write-non-object",
+      "sha256": "28f2e416f58a19c1f0c4b9ffbcde07a721927c11da73f0bf667a5f27f12d2415"
+    },
+    {
+      "id": "voice-proxy-write-non-string",
+      "sha256": "d02f8e16682024560df1a75f7a9ee4185e226da051964ae38f0ab573a2370596"
+    },
+    {
+      "id": "voice-proxy-write-null",
+      "sha256": "1e4d42c60f59b205691345b8a557107bc30b2530c624c8266bf10c92f22f065d"
+    },
+    {
+      "id": "voice-proxy-write-other-owner",
+      "sha256": "1fc45480bfc645c623a90ecc9abf477a83b05a5ef3bf6a87e06581f300167cd8"
+    },
+    {
+      "id": "voice-proxy-write-unknown",
+      "sha256": "fde0c65031588d81f33ad9e9616a27f9b89ddd4e87ca634494c4f723d614ef56"
+    },
+    {
+      "id": "voice-proxy-write-valid-deleting",
+      "sha256": "14c5ced99a3282f7bdc0cdf99015e54dcb2a3eae4d424a6fa773218cef65df86"
+    },
+    {
+      "id": "voice-proxy-write-valid",
+      "sha256": "5a57b075ff269ae6068c2e470eda8f8114d41fa07f96414c99390416c3764a15"
+    }
+  ],
+  "python": {
+    "commit": "1867b4a082717ff1efab715ed444af1dbacb845a",
+    "recorder": "port-goldens/1"
+  },
+  "python_sources": {
+    "backend/config/assistant_voices.py": "cff220edd8070b4f9a4bc2373874fb3fedefbe1432afaf2d66a0b669e3db6b3b",
+    "backend/database/serving_query_reads.py": "6541ce439ec923c72499c98943011bcc61e0f06d9c72a5d53b938d628d8d1637",
+    "backend/database/voice_preferences.py": "7f015e4d59e44b3bb1beaf5bfcd7adddfc9f0fa6c8c2c872009ac411a384fb8c",
+    "backend/routers/desktop_core.py": "086b942ca253e16c7f0193179ef6a43f06b752a59825db0005a966f6b5853619",
+    "backend/routers/desktop_tts_updates.py": "218fafe2f4b90d7b49b14e19699e4768a05c934e822071c763f8bfd3de976092",
+    "backend/routers/tts.py": "39fb6509f53cda1eaa9b49c76353991465648668574e60ac61eaa8c4544f4f65",
+    "backend/utils/other/endpoints.py": "3ada8bdfe77e72b46fa1225b948ee4fa79d520902ebf79c1310fb9ff801d91f0"
+  },
+  "schema": "parity-manifest/v1",
+  "unit": "voice-proxy"
+}

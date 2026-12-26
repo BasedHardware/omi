@@ -47,6 +47,14 @@ one Lua fill, one Firestore query and one existing-document update. Missing
 and null scopes confer the legacy read grant. An explicit empty list grants
 no scoped reads. Scope admission precedes the ordered buckets.
 
+## Approved differences
+
+Go serves a recap through `DailySummaryResponse`'s declared fields and the usable extras
+listed in `internal/adapters/devapistore/README.md` (Recap fields). It leaves out these
+stored bookkeeping fields: `carry_conversation_ids`, `notification_delivery_completed` and
+`hidden`. The developer-read replay reports each as a known difference, never as a failure,
+and excuses no other field.
+
 ## Crash and race table
 
 | Event | Outcome |

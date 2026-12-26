@@ -82,7 +82,7 @@ func (s *Store) detailBody(ctx context.Context, call apix.Call, q conversations.
 		}
 	}
 	query := readmodel.DetailQuery{ID: q.ID, Source: q.Source, IncludeDiscarded: q.IncludeDiscarded, StatusPoll: q.StatusPoll}
-	history := s.freeHistory(ctx, call, q)
+	history := s.list.cfg.History(ctx, call, q.Platform, q.AppVersion)
 	var row readmodel.Row
 	err := s.docs.ReadTenant(ctx, call, func(tx docstore.TenantReadTx) error {
 		var err error
@@ -101,26 +101,28 @@ type historyRule struct {
 	client historygate.Client
 }
 
-// freeHistory is the free-history rule for this owner on this client, or nil when it hides nothing.
-func (s *Store) freeHistory(ctx context.Context, call apix.Call, q conversations.DetailRead) *historyRule {
-	if s.list.cfg.FreeHistory == nil {
+type historyCheck = func(docstore.TenantReadTx, map[string]any, time.Time) bool
+
+// History resolves the free-history check for detail and screenshot requests.
+func (cfg ListConfig) History(ctx context.Context, call apix.Call, platform, version string) historyCheck {
+	if cfg.FreeHistory == nil {
 		return nil
 	}
-	payload, on := s.list.cfg.FreeHistory(ctx, call)
+	payload, on := cfg.FreeHistory(ctx, call)
 	if !on {
 		return nil
 	}
 	settings, ok := historygate.ParseSettings(payload)
-	client := historygate.ClientOf(settings, q.Platform, q.AppVersion)
+	client := historygate.ClientOf(settings, platform, version)
 	if !ok || !settings.Hide || client == historygate.ClientOld {
 		return nil
 	}
-	return &historyRule{settings, client}
+	return (historyRule{settings, client}).hiddenHistory
 }
 
 // hiddenHistory reads the account only for an old conversation. A failed read shows it, as Python does.
-func hiddenHistory(tx docstore.TenantReadTx, history *historyRule, row map[string]any, now time.Time) bool {
-	if history == nil || !historygate.Old(history.Settings, row, now) {
+func (history historyRule) hiddenHistory(tx docstore.TenantReadTx, row map[string]any, now time.Time) bool {
+	if !historygate.Old(history.Settings, row, now) {
 		return false
 	}
 	var user map[string]any
@@ -144,7 +146,7 @@ func ownerHasApp(tx docstore.TenantReadTx, settings historygate.Settings) bool {
 
 // detailRow is the read and projection inside one snapshot. Python's detail path has no read
 // budget, so its budget cannot run out and rowfacts and voicefacts get none.
-func (s *Store) detailRow(ctx context.Context, tx docstore.TenantReadTx, owner string, q readmodel.DetailQuery, history *historyRule) (readmodel.Row, error) {
+func (s *Store) detailRow(ctx context.Context, tx docstore.TenantReadTx, owner string, q readmodel.DetailQuery, history historyCheck) (readmodel.Row, error) {
 	l := s.list
 	now := l.clk.Now()
 	b := &readmodel.Budget{MaxDocuments: math.MaxInt}
@@ -162,7 +164,7 @@ func (s *Store) detailRow(ctx context.Context, tx docstore.TenantReadTx, owner s
 	if err != nil {
 		return nil, sub.lockAnswer(err)
 	}
-	if hiddenHistory(tx, history, stored.Fields, now) {
+	if history != nil && history(tx, stored.Fields, now) {
 		return nil, conversations.ErrHistory
 	}
 	t := storedcodec.Transcript(s.codec, owner, stored.Fields, s.parts(ctx, tx, stored.ID, b, new(error)))

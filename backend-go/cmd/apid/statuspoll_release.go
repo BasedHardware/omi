@@ -6,6 +6,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/BasedHardware/omi/backend-go/cmd/internal/heldwire"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
 )
@@ -43,7 +44,7 @@ func (b *batch) releaseHint(stage string) func(context.Context, apix.Call, strin
 			var gate map[string]any
 			err := b.docs.FencedRead(read, c, c.Tenant(), func(tx *docstore.Tx) error {
 				var err error
-				gate, err = pollDoc(tx, "batch_pipeline_"+stage+"_backlog_release", "gate")
+				gate, err = heldwire.Doc(tx, "batch_pipeline_"+stage+"_backlog_release", "gate")
 				return err
 			})
 			state = ""

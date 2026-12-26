@@ -28,10 +28,13 @@
 {{- $upload := and $canary.enabled (has "synchttp-upload" $allowlist) }}
 {{- $cards := and $canary.enabled (has "developer-cards" $allowlist) }}
 {{- if and $cards (not $upload) }}{{ fail "developer cards require the cumulative sync upload routes" }}{{ end }}
-{{- $routes := ternary "developer-cards.txt" (ternary "sync-upload.txt" "user-migration.txt" $upload) $cards }}
+{{- /* developer-read loads its eight GETs writable: a credential-cache miss stamps last_used_at. */}}
+{{- $read := and $canary.enabled (has "developer-read" $allowlist) }}
+{{- if and $read (not $cards) }}{{ fail "developer reads require the cumulative developer card routes" }}{{ end }}
+{{- $routes := ternary "developer-read.txt" (ternary "developer-cards.txt" (ternary "sync-upload.txt" "user-migration.txt" $upload) $cards) $read }}
 {{- if and $upload (not $migration) }}{{ fail "sync upload requires the cumulative migration route" }}{{ end }}
 {{- range $allowlist }}
-{{- if not (or (eq . "user-migration") (eq . "synchttp-upload") (eq . "developer-cards") (has . $readOnlyUnits)) }}
+{{- if not (or (eq . "user-migration") (eq . "synchttp-upload") (eq . "developer-cards") (eq . "developer-read") (has . $readOnlyUnits)) }}
 {{- fail (printf "canary.allowlist: %v is not a read-only apid unit" .) }}
 {{- end }}
 {{- end }}

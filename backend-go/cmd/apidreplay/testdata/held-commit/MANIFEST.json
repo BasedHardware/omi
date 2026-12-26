@@ -1,0 +1,211 @@
+{
+  "cases": [
+    {
+      "id": "synchttp-held-commit-ack-incomplete",
+      "sha256": "11b52e21ae76a0961c9c1c45063535954ae7693152ed50ef9b68d43043b54e64"
+    },
+    {
+      "id": "synchttp-held-commit-ack-locked",
+      "sha256": "bfd381a61ca93ac295a84510d2e90b5b7396c169ea4e555621491a66a974566c"
+    },
+    {
+      "id": "synchttp-held-commit-ack-mismatch",
+      "sha256": "d3516f403f473730d4de71cd9289cae9cdf059124a5e9ce83a146ad8c98008a1"
+    },
+    {
+      "id": "synchttp-held-commit-ack-missing",
+      "sha256": "27ed38a594040d9b296e3149b3f93ad43f4fdd42784a26a2b1fc506f8f98b0b2"
+    },
+    {
+      "id": "synchttp-held-commit-ack-other",
+      "sha256": "ac762af73fd4dd3197ec70d2de8b98275b1f0017eb5d4cdecc6e96580abe7447"
+    },
+    {
+      "id": "synchttp-held-commit-ack",
+      "sha256": "48e5e40db0eb8ef520ddb09dc0c557dbb7ec331b54d46c96fe3c59b49dcdafb0"
+    },
+    {
+      "id": "synchttp-held-commit-auth",
+      "sha256": "b1af44e55bc29cbbcc96d6c5d63aa9c323a5647e9ff8dd7df0665ecbeabb53d7"
+    },
+    {
+      "id": "synchttp-held-commit-bad-id",
+      "sha256": "75cff09670b7f0bf52d03245f0e9131a6f8a58efa151a2a7941b533039402f96"
+    },
+    {
+      "id": "synchttp-held-commit-bad-segment",
+      "sha256": "734c19397e5e1cb266d3ce23fb909566adfcf9a68cd472f153a78402f28dee9a"
+    },
+    {
+      "id": "synchttp-held-commit-bad-target",
+      "sha256": "1b46bd6f9264a934dfb8800528d56d2475d44374226cb8b5a58dd449f2bd140d"
+    },
+    {
+      "id": "synchttp-held-commit-blank",
+      "sha256": "fd61cd2f30d4a7933af42e1dad2696ca62eb848da64189c3d77396ba4e1b452d"
+    },
+    {
+      "id": "synchttp-held-commit-committed",
+      "sha256": "264f84c8d3a1dbeb77fc840ac211ebb4989cdbe807dd12f59c83fa814142c2e9"
+    },
+    {
+      "id": "synchttp-held-commit-conflict",
+      "sha256": "0201c512d9b0963920bdef4f81d84c72a060ed80dea616348de7879405c1070a"
+    },
+    {
+      "id": "synchttp-held-commit-corrections",
+      "sha256": "587b8bded23404e965c1066965c82ebb323fea09abbbc09f1afc5aca65c0b587"
+    },
+    {
+      "id": "synchttp-held-commit-corrupt",
+      "sha256": "ba70914ce79965299616070be94bda254d8e5326fba00bf417123a40571a093c"
+    },
+    {
+      "id": "synchttp-held-commit-create-enhanced",
+      "sha256": "8a5871d3cfab277a006ea5f845480ccfae3b0fbb3faed10b8e24a1066b1d5829"
+    },
+    {
+      "id": "synchttp-held-commit-create",
+      "sha256": "db66bb24b6414c1fe67fe094272ea703361b4623c5673d674057355bb09c601d"
+    },
+    {
+      "id": "synchttp-held-commit-deleted",
+      "sha256": "aeb7d995f5627bcf897bf1b1a05e70039da9aadcdafb565e203ff4c7e3fbdf4f"
+    },
+    {
+      "id": "synchttp-held-commit-deleting",
+      "sha256": "e4a7baeb735156fe28feda5a8da016d19dc617191bd217d3ba2bc71b396e117f"
+    },
+    {
+      "id": "synchttp-held-commit-empty",
+      "sha256": "580f7416b5edb11d805796a55cbb92e96f6912de8cea46005b01d076246096db"
+    },
+    {
+      "id": "synchttp-held-commit-explicit",
+      "sha256": "799ff251c07d81d2571bdcd062f8028f3c29a1187177dbf7fa3f958ede138b7f"
+    },
+    {
+      "id": "synchttp-held-commit-extra",
+      "sha256": "b358733782ef718921e6bbb25049379c1675a49c1133425e54e86cc6e858e8f1"
+    },
+    {
+      "id": "synchttp-held-commit-extras",
+      "sha256": "b7100c41cebb8f4be564c08a95232029eea555b95c766ab231f7c595eaab48f1"
+    },
+    {
+      "id": "synchttp-held-commit-hold-remaining",
+      "sha256": "13e3c4ef0c6ee3dce2c9203d1b149e6c42ee804000bde4efb98e0944c29cb18b"
+    },
+    {
+      "id": "synchttp-held-commit-invalid-fields",
+      "sha256": "7bad86d2020a6f4a48b2567fdbe82656109a54759f2280593d9d42cfd9d57faf"
+    },
+    {
+      "id": "synchttp-held-commit-invalid-time",
+      "sha256": "f5a3db56dafeb802c53ad650b7ff3006f9f4c8b92f8756b99ed2b75131709055"
+    },
+    {
+      "id": "synchttp-held-commit-malformed",
+      "sha256": "43a6c34c881e3d71b98aab973c93ecc95b07c3385038fe142a51acaf50dfa636"
+    },
+    {
+      "id": "synchttp-held-commit-many",
+      "sha256": "e3873d8c785c017b7230cb565594e8ae97ad52947b56674dc77e29419c716e6f"
+    },
+    {
+      "id": "synchttp-held-commit-marker",
+      "sha256": "8e13d437c0161f8eb7f55f8a11ff34e92692a732c1a77d1e5c0b5ffbfa3c0cd4"
+    },
+    {
+      "id": "synchttp-held-commit-missing-owner",
+      "sha256": "0a957ea462d25b4886a1a78711c9517234ff509908e1565bd8fa86afaa363750"
+    },
+    {
+      "id": "synchttp-held-commit-missing",
+      "sha256": "ef1f8c62d8302d5e5a8cdbe9e69d622a5eb6259783e2e3afa617deeb3b58d4c4"
+    },
+    {
+      "id": "synchttp-held-commit-mixed-ack",
+      "sha256": "3bd1fed9a08e8f6dd5c9f3e9e872fbf09fd040f80cccb9c100335767f7017698"
+    },
+    {
+      "id": "synchttp-held-commit-mixed",
+      "sha256": "9f11c4c439a073568aba84d02db7c3adb010e10951c68faf23582de3b6e922b9"
+    },
+    {
+      "id": "synchttp-held-commit-no-origin",
+      "sha256": "99d2c9cdf6a6bdb7767bc661e62987bfa73b7cb08b53a6ae766bc6889076bbf8"
+    },
+    {
+      "id": "synchttp-held-commit-other",
+      "sha256": "18bffaa314edfe65d7b12c1fed127880210679bd1f50ffaa9e539e7546907389"
+    },
+    {
+      "id": "synchttp-held-commit-outage",
+      "sha256": "d276c4b8b7c915fc35161d40d1d6408efbd1a61e677e1fe2677572b77ab65b76"
+    },
+    {
+      "id": "synchttp-held-commit-privacy",
+      "sha256": "9685cf7703d299152850bac663ff8cfc73d8eeed5b567c472929b23ce96c1594"
+    },
+    {
+      "id": "synchttp-held-commit-rejoin-enhanced",
+      "sha256": "20071bbdfdf2d706999b12808783ac755df8c3e336c7070afcf7e11d580ed5a1"
+    },
+    {
+      "id": "synchttp-held-commit-rejoin-standalone",
+      "sha256": "0d4f2cf37558fd70fc4cbad1c35c6287ce66418a7091d970f5c9cab09e637029"
+    },
+    {
+      "id": "synchttp-held-commit-rejoin",
+      "sha256": "ec432ac7564db06e36d987792073341fc788c8fe9fdfe573be9eee17224ee7d1"
+    },
+    {
+      "id": "synchttp-held-commit-retained",
+      "sha256": "eef947078794c115c58dc6254db64f9515c6b538cdfbd993eefb77d592bb02c9"
+    },
+    {
+      "id": "synchttp-held-commit-retire",
+      "sha256": "5ceeef6a65acccde7ee28be669cb7940c6443143c28125dc34693673501fc62b"
+    },
+    {
+      "id": "synchttp-held-commit-session-exists",
+      "sha256": "7d11f13e67ebf70c64324b1ae930449c060c9997f8c803915a34d39e71b354cd"
+    },
+    {
+      "id": "synchttp-held-commit-silence",
+      "sha256": "eb03ae38362bae5b36071d0966aa8b7f356f2993ab39693347f1215c950eb811"
+    },
+    {
+      "id": "synchttp-held-commit-stale-generation",
+      "sha256": "30dbbbc9d22bdb82f23e0acfde37311b122f5f42b3c0d533fc002d3b8e347caa"
+    },
+    {
+      "id": "synchttp-held-commit-state",
+      "sha256": "5f263da5ddf3dcc110a86a3f31f36c79d9add3e84c22d80c841bfda81ec03d81"
+    },
+    {
+      "id": "synchttp-held-commit-throttle",
+      "sha256": "aa6f9c934346edf99895af0f79ca8fc0db0171dbd8810c2da6e49cfcfb73695e"
+    },
+    {
+      "id": "synchttp-held-commit-wrong-target",
+      "sha256": "c61fb3169de38a19f875b25d5ec8202518d10f4de5ea17e5cdec7e4e25568bd5"
+    }
+  ],
+  "python": {
+    "commit": "dc2857ac8240c854d0f07fa7f07f218ef24fc30b",
+    "recorder": "port-goldens/1"
+  },
+  "python_sources": {
+    "backend/database/batch_pipeline_recovery.py": "1a3d772d6cf71628570c88079e5f1451440de77c525e3e402284b4c2e080a2ac",
+    "backend/database/batch_pipeline_store.py": "60d8d014f2c33924f0adda08fd54bc88709668b0ba38f1a6d93632dbdc4a8def",
+    "backend/database/conversations.py": "30551df79f15b6ed52597c0330ca910cdecd5355ee5b8f07f09d5b9220754371",
+    "backend/routers/held_local_replay.py": "dff08186dd594202e849b7092b2f98502582b4aca564661654f0795fd2592464",
+    "backend/utils/conversations/lifecycle.py": "5f63c9efa160cb8d7045c7cdb95aab9f14eaf0985dde167454df36d8c27a2055",
+    "backend/utils/conversations/recorded_time.py": "6d096031be49af4e7cebbb1895dbfca2a525c3b04842702fa00590582a4e2cd8",
+    "backend/utils/sync/held_local_replay.py": "c942b0c8bdc43232acdea882d64fa193b044f5a7d67e3fc94d81cead6d19ae51"
+  },
+  "schema": "parity-manifest/v1",
+  "unit": "synchttp-held-commit"
+}

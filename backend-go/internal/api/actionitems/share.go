@@ -11,7 +11,7 @@ import (
 // share stores a share of 1 to 20 of the caller's own items and returns its link. Every
 // item must exist, not be deleted and not be locked.
 func (u unit) share(ctx context.Context, call apix.Call, taskIDs []string) (shareWire, error) {
-	rows, err := u.p.Reader.GetMany(ctx, call, taskIDs)
+	rows, err := u.p.Reader.ShareItems(ctx, call, taskIDs)
 	if err != nil {
 		return shareWire{}, known(err)
 	}

@@ -116,3 +116,76 @@ func TestSharedHidesARecapWithADeletedSource(t *testing.T) {
 		}
 	}
 }
+
+func TestOwnerRecapVisibility(t *testing.T) {
+	b := openSliceBBench(t)
+	call := apixtest.NewCall(t.Context(), t, apixtest.Spec{Principal: apix.Principal{Class: apix.AuthFirebaseUser, Tenant: b.owner}})
+	root := "users/" + b.owner + "/"
+	b.setDoc(t, root+"deleted_conversations/gone", map[string]any{"id": "gone"})
+	for i, extra := range []map[string]any{{"hidden": true}, {"home_hidden_reason": "pre_account_untrusted_capture"}, list("highlights", "conversation_ids", []any{"gone"}), list("conversation_refs", "id", "missing-but-unmarked")} {
+		id := fmt.Sprint(i)
+		row := map[string]any{"id": id, "date": fmt.Sprintf("2026-03-0%d", 4-i), "headline": "orchard"}
+		maps.Copy(row, extra)
+		b.setDoc(t, root+"daily_summaries/"+id, row)
+		if i < 3 {
+			if e := b.base.Visibility(t.Context(), call, id, "shared"); !errors.Is(e, usercontent.ErrMissing) {
+				t.Errorf("visibility %s: %v", id, e)
+			}
+		}
+		_, err := b.base.Recap(t.Context(), call, id)
+		if i < 3 && !errors.Is(err, usercontent.ErrMissing) || i == 3 && err != nil {
+			t.Fatalf("detail %s: %v", id, err)
+		}
+	}
+	for _, query := range []string{"", "orchard"} {
+		rows, err := b.base.Recaps(t.Context(), call, usercontent.Page{Limit: 1, Query: query})
+		if err != nil || len(rows) != 1 || rows[0]["id"] != "3" {
+			t.Fatalf("query %q: %v %v", query, rows, err)
+		}
+	}
+}
+
+func TestRecapSearchVisibleWindow(t *testing.T) {
+	b := openSliceBBench(t)
+	call := apixtest.NewCall(t.Context(), t, apixtest.Spec{Principal: apix.Principal{Class: apix.AuthFirebaseUser, Tenant: b.owner}})
+	batch := b.docs.Raw.Batch()
+	for i := range 367 {
+		id := fmt.Sprintf("%03d", 367-i)
+		row := map[string]any{"date": id, "id": id, "hidden": i == 0}
+		if i >= 365 {
+			row["headline"] = "orchard"
+		}
+		batch.Set(b.docs.Raw.Doc("users/"+b.owner+"/daily_summaries/"+id), row)
+	}
+	if _, err := batch.Commit(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	rows, err := b.base.Recaps(t.Context(), call, usercontent.Page{Limit: 10, Query: "orchard"})
+	if err != nil || len(rows) != 1 || rows[0]["id"] != "002" {
+		t.Fatalf("%v %v", rows, err)
+	}
+}
+
+// Hidden recaps can use up the whole scan: search then answers with the matches it found.
+func TestRecapSearchPastScan(t *testing.T) {
+	b := openSliceBBench(t)
+	call := apixtest.NewCall(t.Context(), t, apixtest.Spec{Principal: apix.Principal{Class: apix.AuthFirebaseUser, Tenant: b.owner}})
+	for from := 0; from < 1001; from += 400 {
+		batch := b.docs.Raw.Batch()
+		for i := from; i < min(from+400, 1001); i++ {
+			id := fmt.Sprintf("%04d", 1001-i)
+			row := map[string]any{"date": id, "id": id, "hidden": i >= 1 && i < 900}
+			if i == 0 || i == 950 {
+				row["headline"] = "orchard"
+			}
+			batch.Set(b.docs.Raw.Doc("users/"+b.owner+"/daily_summaries/"+id), row)
+		}
+		if _, err := batch.Commit(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	rows, err := b.base.Recaps(t.Context(), call, usercontent.Page{Limit: 10, Query: "orchard"})
+	if err != nil || len(rows) != 2 {
+		t.Fatalf("%v %v", rows, err)
+	}
+}

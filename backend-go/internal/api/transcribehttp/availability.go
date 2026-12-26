@@ -1,3 +1,4 @@
+// Package transcribehttp reports streaming speech recognition availability.
 package transcribehttp
 
 import (
@@ -21,9 +22,11 @@ func AvailabilityUnit() (apix.Unit, error) { return availabilityUnit(), nil }
 
 func availabilityUnit() apix.Unit {
 	read := apix.FirstPartyReadPolicy(apix.DomainUserProfile, []apix.AuthClass{apix.AuthFirebaseUser, apix.AuthAdminKeyUID}, apix.NoRateLimit())
-	return apix.Unit{Name: AvailabilityName, Reasons: Reasons(), Routes: []apix.Route{
+	return apix.Unit{Name: AvailabilityName, Reasons: []apix.Reason{"stt_availability"}, Routes: []apix.Route{
 		{Method: "GET", Pattern: "/v3/speech-profile/stt-availability", Policy: read, Handle: apix.NoInputJSON(available)},
 	}}
 }
 
-func available(context.Context, apix.Call) (object, error) { return object{"available": true}, nil }
+func available(context.Context, apix.Call) (map[string]any, error) {
+	return map[string]any{"available": true}, nil
+}

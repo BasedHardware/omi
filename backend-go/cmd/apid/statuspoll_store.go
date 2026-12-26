@@ -13,6 +13,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/BasedHardware/omi/backend-go/cmd/internal/heldwire"
 	"github.com/BasedHardware/omi/backend-go/internal/api/synchttp"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
@@ -155,7 +156,7 @@ func projectLegacy(job map[string]any, id string) (synchttp.Status, bool, error)
 	delete(job, "total_files")
 	terminal := job["status"] == "completed" || job["status"] == "failed" || job["status"] == "partial_failure"
 	for _, key := range []string{"error", "result"} {
-		if !terminal || !pollTruthy(job[key]) {
+		if !terminal || !heldwire.Truthy(job[key]) {
 			delete(job, key)
 		}
 	}
@@ -236,20 +237,6 @@ func needsFinalizer(job map[string]any, mode string, now float64) bool {
 	return ok && now-updated > threshold
 }
 
-func pollDoc(tx *docstore.Tx, collection, key string, more ...string) (map[string]any, error) {
-	ref, err := docstore.Doc(collection, key, more...)
-	if err != nil {
-		return nil, err
-	}
-	var doc map[string]any
-	_, err = tx.Get(ref, &doc)
-	return doc, err
-}
-
-func pollAuthority(tx *docstore.Tx, uid string) (map[string]any, error) {
-	return pollDoc(tx, "batch_pipeline_privacy", fmt.Sprintf("%x", sha256.Sum256([]byte(uid))))
-}
-
 func (p *pollReader) archive(ctx context.Context, c apix.Call, id string) (synchttp.Status, bool, error) {
 	if !p.retired || utf8.RuneCountInString(id) > 128 || strings.TrimSpace(id) != id {
 		return synchttp.Status{}, false, nil
@@ -257,7 +244,7 @@ func (p *pollReader) archive(ctx context.Context, c apix.Call, id string) (synch
 	uid := c.Tenant()
 	found := false
 	err := p.docs.FencedRead(ctx, c, uid, func(tx *docstore.Tx) error {
-		row, err := pollDoc(tx, p.collection("sync_retired_handles"), id)
+		row, err := heldwire.Doc(tx, p.collection("sync_retired_handles"), id)
 		if err != nil {
 			return err
 		}
@@ -265,11 +252,11 @@ func (p *pollReader) archive(ctx context.Context, c apix.Call, id string) (synch
 		if row["uid"] != uid || row["job_id"] != id || content == "" || utf8.RuneCountInString(content) > 256 || strings.TrimSpace(content) != content || strings.Contains(content, "/") {
 			return nil
 		}
-		owner, err := pollDoc(tx, p.collection("sync_retired_handle_owners"), uid)
+		owner, err := heldwire.Doc(tx, p.collection("sync_retired_handle_owners"), uid)
 		if err != nil || owner["enabled"] != true {
 			return err
 		}
-		_, err = pollUser(tx, uid, nil)
+		_, err = heldwire.User(tx, uid, nil)
 		found = err == nil
 		return err
 	})
@@ -339,7 +326,7 @@ func (p *pollReader) view(tx *docstore.Tx, uid, id string) (synchttp.Status, err
 			return synchttp.Status{}, err
 		}
 	}
-	if !pollTruthy(view["status"]) {
+	if !heldwire.Truthy(view["status"]) {
 		return synchttp.Status{}, synchttp.ErrUnavailable
 	}
 	if cancelled {
@@ -380,14 +367,14 @@ func pollRetry(raw any) (int64, bool) {
 }
 
 func checkPollView(tx *docstore.Tx, uid string, row, goRow, view map[string]any) error {
-	if pollFlag(goRow, "privacy_blocked") || pollFlag(view, "privacy_blocked") {
+	if heldwire.Flag(goRow, "privacy_blocked") || heldwire.Flag(view, "privacy_blocked") {
 		return synchttp.ErrPrivacyBlocked
 	}
-	auth, err := pollAuthority(tx, uid)
+	auth, err := heldwire.Authority(tx, uid)
 	if err != nil {
 		return err
 	}
-	global, err := pollDoc(tx, "batch_pipeline_privacy_global", "epoch")
+	global, err := heldwire.Doc(tx, "batch_pipeline_privacy_global", "epoch")
 	if err != nil {
 		return err
 	}
@@ -405,7 +392,7 @@ func checkPollView(tx *docstore.Tx, uid string, row, goRow, view map[string]any)
 	}
 	for _, v := range subjects {
 		cid := pollValue[string](v)
-		deleted, err := pollDoc(tx, "users", uid, "deleted_conversations", cid)
+		deleted, err := heldwire.Doc(tx, "users", uid, "deleted_conversations", cid)
 		if err != nil {
 			return err
 		}

@@ -1,0 +1,109 @@
+{
+  "cases": [
+    {
+      "id": "synchttp-capture-manifest-auth",
+      "sha256": "6c170ea64e565039854cf69dc8f238cc23c6ad36c7d2f7bff3f3ad8992acf930"
+    },
+    {
+      "id": "synchttp-capture-manifest-bad-clock",
+      "sha256": "102722574ac96567e4aba61bbe695ed117bd0950b8e9d514fde59614dce068d3"
+    },
+    {
+      "id": "synchttp-capture-manifest-conflict",
+      "sha256": "e76e2d3433522be508d4ee961394d219daca6cc3a47fd4356237e95aabe59b68"
+    },
+    {
+      "id": "synchttp-capture-manifest-deleted",
+      "sha256": "d38d582e73c934c9c4a6cac3cc7d69ee5c07b4c8f6cba16abaeb90af3a174837"
+    },
+    {
+      "id": "synchttp-capture-manifest-deleting",
+      "sha256": "9ff892f025b57c6f66c2fa14467226629aa7dfda172fa7cff8ef35ad78aa68df"
+    },
+    {
+      "id": "synchttp-capture-manifest-device",
+      "sha256": "447600a6df0d82baeefdfa010d0be8e2c8e6c98eb91fb9232c23bcf77bf8e6d8"
+    },
+    {
+      "id": "synchttp-capture-manifest-duplicate",
+      "sha256": "85e363a01826988066cfacdef7691eedefee6aadd9f6b661a964883eb4ca3677"
+    },
+    {
+      "id": "synchttp-capture-manifest-empty",
+      "sha256": "2b31fede8f04807acceb189ebea09dc03ec39b5c43450bb20787c7cfea09b5e8"
+    },
+    {
+      "id": "synchttp-capture-manifest-expired",
+      "sha256": "b520792c77d9ba0cb86e74393682d9a6901ef10da85b3234cf5f1944334daa5b"
+    },
+    {
+      "id": "synchttp-capture-manifest-fraction",
+      "sha256": "dc64fec14411039f34f86646af88c8a39f940a93843f876607d3e880d92f017d"
+    },
+    {
+      "id": "synchttp-capture-manifest-invalid",
+      "sha256": "c35eba13c90e0f2248c165c2f6e596dd6951a0b01a462e2470ec5ebbfc122ffc"
+    },
+    {
+      "id": "synchttp-capture-manifest-limit",
+      "sha256": "8ce50ff715e92d4662634d36ac890f716bbd10836f350e37630fecd709a8b01f"
+    },
+    {
+      "id": "synchttp-capture-manifest-locked",
+      "sha256": "4f57289c206679e632588ac114ba40fea75a09277e8d2cf7913149cc775af9c9"
+    },
+    {
+      "id": "synchttp-capture-manifest-malformed",
+      "sha256": "0a253ff8fe3d6d491915b9db31781de43e5f9792be7dbd1ad93bb5e1ee880155"
+    },
+    {
+      "id": "synchttp-capture-manifest-many",
+      "sha256": "d0e2eccfbfa61c4e146721d1013372185db28066e82fc67f99584310e8c6aced"
+    },
+    {
+      "id": "synchttp-capture-manifest-mismatch",
+      "sha256": "644a19bbb34db27e154e16d63733d6d5c725a59243ba5ec3f695767ebb296ca8"
+    },
+    {
+      "id": "synchttp-capture-manifest-missing",
+      "sha256": "e83585f8f85484597e5e0d946f6b647870c9d6d804d4448fad92a6e3a8dee8dc"
+    },
+    {
+      "id": "synchttp-capture-manifest-one",
+      "sha256": "12cd9aad57c25e1d14f26cbd2ef97274e8f3617c54fa78c4ec7302a82213668d"
+    },
+    {
+      "id": "synchttp-capture-manifest-other",
+      "sha256": "720c26ab700cef59101ce783ec6666eff37395ff4d0e6e6375367a1c1605c616"
+    },
+    {
+      "id": "synchttp-capture-manifest-path",
+      "sha256": "7d65aed2b2a9bd795843c69d328ee2ea80b3f8506f57d99ca03b6f4d921de534"
+    },
+    {
+      "id": "synchttp-capture-manifest-redis-down",
+      "sha256": "a10df494ae6c0828ec665441e63fe0a22f50eb3395e07faaa2821e1b81c81948"
+    },
+    {
+      "id": "synchttp-capture-manifest-retry",
+      "sha256": "3ec72ec6397e7d8eaa1960859a2ef97f3469ff057599eddc8fe28bffee276dd4"
+    },
+    {
+      "id": "synchttp-capture-manifest-syntax",
+      "sha256": "805a47c32d3d1186d58880939c017d00d6a4853053624a228cb914016b9fd3ed"
+    }
+  ],
+  "python": {
+    "commit": "edb0490cd8e411a88cf2893dbd979c55d682a646",
+    "recorder": "port-goldens/1"
+  },
+  "python_sources": {
+    "backend/database/sync_record_wait_cache.py": "e820399c1d929f75c685df556dc5088eede84be96b9ee14e5317ccd713fd0476",
+    "backend/models/sync_job_status.py": "f5b6de5155373e6731bcbe366ccb0419b86077b8a82bcca90b3d163caee69c13",
+    "backend/routers/sync.py": "c8893684fc1dd5bd2a50a9cfe435f9de5bee491c1068216d7c78b214bf4719a8",
+    "backend/utils/sync/capture_manifest.py": "b888452861f3538b0e1946df1426c7dc750c4ea961d0db148b110c2a160b8ad9",
+    "backend/utils/sync/provenance.py": "142756bc0a4f8c60dcea74deea0824276de951c9e2d3e082f424cc41c1cfd391"
+  },
+  "schema": "parity-manifest/v1",
+  "unit": "synchttp-capture-manifest"
+}

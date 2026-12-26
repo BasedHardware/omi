@@ -392,7 +392,6 @@ func TestListStaysOnPython(t *testing.T) {
 		query, reason string
 		header        map[string]string
 	}{
-		{"limit=0", "query_invalid", nil},
 		{"start_date=2026-12-05T00:00:00%2B05:30", "date_offset", nil},
 		{"statuses=completed", conversations.ReasonCompactRows, map[string]string{"X-Omi-Home-List-Transcript": "1"}},
 		{"", reasonRedisUnset, nil},

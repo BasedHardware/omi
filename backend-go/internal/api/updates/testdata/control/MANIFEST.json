@@ -1,0 +1,272 @@
+{
+  "cases": [
+    {
+      "id": "desktop-control-admission-bad-gen",
+      "sha256": "3f120d6555c8f515c3cdac047a382c32b011b4ee7234db8cd1aab7f3d8f151f4"
+    },
+    {
+      "id": "desktop-control-admission-bad-time",
+      "sha256": "360760a288286256018ccc94244717f0983bf6566bc1c82b2f4448706c9ded4f"
+    },
+    {
+      "id": "desktop-control-admission-corrupt",
+      "sha256": "64257184a18fecbcf0827601b21b7fcef0c00e5bd8aa889a4c71149e906754aa"
+    },
+    {
+      "id": "desktop-control-admission-empty",
+      "sha256": "552a16a9b9e94b1ae686453e2e2971f00120634d2f1abcfc4119f616ae5cbe33"
+    },
+    {
+      "id": "desktop-control-admission-extra",
+      "sha256": "36e989271340d7db039eed6822f3d47c3610ac7b3585028096fba870a85bc0e8"
+    },
+    {
+      "id": "desktop-control-admission-invalid",
+      "sha256": "e61d82749ecb15719fb800543699d1025dccbfa767ef74eb5d6c56318cfc8457"
+    },
+    {
+      "id": "desktop-control-admission-missing",
+      "sha256": "132062882ff64bd39ee359c33889de1efcde520de0adcbbd93ecaeea907837fb"
+    },
+    {
+      "id": "desktop-control-admission-noauth",
+      "sha256": "b13d886d076ea9954f054ee9490cc5d304e558c2f7c43d6eff6fd6bf5c2c8c2b"
+    },
+    {
+      "id": "desktop-control-admission-null",
+      "sha256": "2d6743e8364fc9272b1d82035c388178864354fd675c683bb243ca6490ae70ea"
+    },
+    {
+      "id": "desktop-control-admission-paused",
+      "sha256": "6199bfe192e2e3c525ee2fa4718c62f21240b56f514b326e1a2d0fbf0326ef4c"
+    },
+    {
+      "id": "desktop-control-admission-present",
+      "sha256": "907ae03773baa2bc00238a53cac68a1a950d4872c36759faf6d2761a56043221"
+    },
+    {
+      "id": "desktop-control-admission-type",
+      "sha256": "9a0df1b16b1c1cd37caf2658bab6344f099f438cde9076dfdc2b00b3e8caf8d7"
+    },
+    {
+      "id": "desktop-control-admission-unknown",
+      "sha256": "1878d3e0aac2e9a198210e84092e219df0bb9e798643c76ec4c9c48f9ec9ae39"
+    },
+    {
+      "id": "desktop-control-admission-wrong",
+      "sha256": "c3754d9ec41b64be57acb169d94c29ff35e9ff15ca7a11ffa0c972bb9923c9be"
+    },
+    {
+      "id": "desktop-control-delist-absent",
+      "sha256": "62c6d1f66d3b32ec56e9a4484c212357af11154b364c067f608c40178b31d012"
+    },
+    {
+      "id": "desktop-control-delist-invalid",
+      "sha256": "e0a7bbf214233cce055dc90385effe16724eaef339ba543cf4ded2b00c3d3ade"
+    },
+    {
+      "id": "desktop-control-delist-malformed",
+      "sha256": "7acf5c4a2c426616f18223bbf233a8d2d095f698183333dc98ca027685141003"
+    },
+    {
+      "id": "desktop-control-delist-negative",
+      "sha256": "04d1c72ec6201e982316f935fe12fc53638dd6a74746365e1c25567e7192d9e8"
+    },
+    {
+      "id": "desktop-control-delist-null",
+      "sha256": "01801300d63c99e9a98fdc7ce8341660ece37894211d4a5f858dfb663ab62262"
+    },
+    {
+      "id": "desktop-control-delist-ok",
+      "sha256": "b3553143618006d40f975027fbfc722c3bf923541978c92d68c066ba3da2853f"
+    },
+    {
+      "id": "desktop-control-delist-stale",
+      "sha256": "c1e31279e2ead0ec2ecb8e020729fb6705c7b997a96472b3ec13caf784fa2e1c"
+    },
+    {
+      "id": "desktop-control-delist-string",
+      "sha256": "45a4c09ddd5a88d08fc8e711a4e8b6600ef19d0be8e412a6997b1d7919dddce4"
+    },
+    {
+      "id": "desktop-control-delist-unauth",
+      "sha256": "d95924d3d3d9c00da8e8a1625adc5a1d9d189bf7552e2f94e315116f57d1bd39"
+    },
+    {
+      "id": "desktop-control-delist-wrong",
+      "sha256": "4334b39ad1bf3abdbc62df58d72ed4f149b9a5a3ebbfcb4088dc561c47d14d50"
+    },
+    {
+      "id": "desktop-control-publish-advance",
+      "sha256": "1b1cd91451976c64488d2e2c6ccf1c9a5b2024d4b63e60ce502bab90e90ac499"
+    },
+    {
+      "id": "desktop-control-publish-bad-type",
+      "sha256": "91a286774a755426db68ba97a13b804530122bb417824c0d33948893b42a949a"
+    },
+    {
+      "id": "desktop-control-publish-conflict",
+      "sha256": "f549280109faa94b49b7944a7c896ac161a087de9b8c0ed4fc873a7a9e4c8e92"
+    },
+    {
+      "id": "desktop-control-publish-first",
+      "sha256": "fbe59a639183846362032be3688255e729cb24b3ff0481dcbed57410fddec7fe"
+    },
+    {
+      "id": "desktop-control-publish-missing",
+      "sha256": "24a6ab67a5786ebd23fa1166fcfd14d282a4bc3024d1780339c95479a842916b"
+    },
+    {
+      "id": "desktop-control-publish-notary",
+      "sha256": "556eba1030074bf1c267fde0a4fba7ea4ab54bd2e35969c5ae1296efcb4ebcf0"
+    },
+    {
+      "id": "desktop-control-publish-optional",
+      "sha256": "50917c3d0378bf17acd4c0933e6a62d3dfd00054e593f4f56f37ce060a564cfc"
+    },
+    {
+      "id": "desktop-control-publish-retry",
+      "sha256": "8733b00cbf4c0e2a4552cad87b9da07d746beb62bf5c5f80c27d04a817080e5f"
+    },
+    {
+      "id": "desktop-control-publish-sha",
+      "sha256": "bdc81b624f03350c5fc03e5a75e85afd31627f61b8cc19c9668cedce3d59baca"
+    },
+    {
+      "id": "desktop-control-publish-slug",
+      "sha256": "2ed58d50789ac8e90b292f38ed19ebe5e4cf1f533a9882b2bac3721bda736294"
+    },
+    {
+      "id": "desktop-control-publish-stale",
+      "sha256": "98ae87765fefd289d2d56433306c59c88d7b34553419651dc741dc94a835dd58"
+    },
+    {
+      "id": "desktop-control-publish-unauth",
+      "sha256": "c3b09d7de95596f4644783cfdbe5d9cf9376090087fc4fe086980675d3c2d4a2"
+    },
+    {
+      "id": "desktop-control-publish-url",
+      "sha256": "18fb414a593e0294d69510cd664bb0b31c3aa265b098fc092de71a4a53b1e9a4"
+    },
+    {
+      "id": "desktop-control-publish-wrong",
+      "sha256": "c7277165d3e468e352d4d7bcd49c639f8e32632d869e428e5f01de294e68b158"
+    },
+    {
+      "id": "desktop-control-reserve-bad-gen",
+      "sha256": "68f8390780c834a283e00aeaa2a41795595101e0e9b26d5e8bf5465f322acea3"
+    },
+    {
+      "id": "desktop-control-reserve-bad-time",
+      "sha256": "7f25e5bbe965031d9b88aef41daf8397843d8bba6edf2dc4d523b602b8769512"
+    },
+    {
+      "id": "desktop-control-reserve-corrupt",
+      "sha256": "8ce4e478bcef7ffabc6e9ef8bc5b5041171de948d9c0d564a2fa52b4f9d44740"
+    },
+    {
+      "id": "desktop-control-reserve-empty",
+      "sha256": "5947c57f533ab11913b83a72b602b76345fad215ad0819dce33dca11e1bd9044"
+    },
+    {
+      "id": "desktop-control-reserve-equal",
+      "sha256": "9c47e790d564df6af567d1bb86ed517f5ff0cce693874a71e3ef1a888c314e5d"
+    },
+    {
+      "id": "desktop-control-reserve-extra",
+      "sha256": "6717a8109588386fa2634c6a2e6921117400b995ac8f25b9b64d66937005c817"
+    },
+    {
+      "id": "desktop-control-reserve-higher",
+      "sha256": "4565c7e503ab602cb4b60436d827c9bf3a1a412ec3dca09f316ab5fe94e66bbc"
+    },
+    {
+      "id": "desktop-control-reserve-invalid",
+      "sha256": "fd2963ee161722895684715092d82e18fdb548f3d80c3cbfc2a85bb8fc7c7040"
+    },
+    {
+      "id": "desktop-control-reserve-lower",
+      "sha256": "bb3f0990fb21ab28aa564fb59397bf6af8ce3974c776c4cb6a97ad91ced8f8d1"
+    },
+    {
+      "id": "desktop-control-reserve-major",
+      "sha256": "4d21dd8d8989ac17846f14f7a3fb7c205cd7263eb09d207f835ceb5c8615d285"
+    },
+    {
+      "id": "desktop-control-reserve-missing",
+      "sha256": "2a883d9a8da96606129987730b90818efd2b1313140debba3c7a2788af327f03"
+    },
+    {
+      "id": "desktop-control-reserve-noauth",
+      "sha256": "7b2df605f74a6584a064dc421a08075e655e2eb58be9b3a1490198aae35da48d"
+    },
+    {
+      "id": "desktop-control-reserve-null",
+      "sha256": "c58549adf435838b1c99da32db9c1fdccdd0146908691b44b0ce8adaa0358e86"
+    },
+    {
+      "id": "desktop-control-reserve-older",
+      "sha256": "7e2e0cd7cd37187040e7bd9988341d4de01c86f5aadc659d62c129b6db2735d1"
+    },
+    {
+      "id": "desktop-control-reserve-paused",
+      "sha256": "d94f44862a0375b12fcad01a511123a0b7adbf20790d20aea759b2fd1d1b61af"
+    },
+    {
+      "id": "desktop-control-reserve-present",
+      "sha256": "96e2a16dcd9ae1907ced109f1651a13ed77fc91a9168d058b325ba8d7a5ca296"
+    },
+    {
+      "id": "desktop-control-reserve-short",
+      "sha256": "68dc6f03560fea424b17957682ec2e4076b97fb1abd6f91a17102781e836a639"
+    },
+    {
+      "id": "desktop-control-reserve-type",
+      "sha256": "6884bbed4ede965635bed5aa1f4fb320a8e1fa4f344701b006eecf4af88ee0e1"
+    },
+    {
+      "id": "desktop-control-reserve-unknown",
+      "sha256": "9301037f718fcdde6c1c6d895f879b658fc67b00002db7aedfd03beac0c263a8"
+    },
+    {
+      "id": "desktop-control-reserve-windows",
+      "sha256": "7ef7919b07eafb79df41c64c507d5e8d88502ac7a154f19a3ca4f41c3c20dc0d"
+    },
+    {
+      "id": "desktop-control-reserve-wrong",
+      "sha256": "7a651c6b809c7fe78254abca72ef545d646c2ad6b906e1d6ad2fd2b8c0deac72"
+    },
+    {
+      "id": "desktop-control-reserve-zero",
+      "sha256": "6ff4b01763fb4da040c7c7e7e8d7796f9f9dc2e2b162c34b6f9d1449c91954d5"
+    },
+    {
+      "id": "desktop-control-resume-active",
+      "sha256": "4c43e3766e53487f670000d4bfe89f3bebb9c33c4346ed61a6da63b61c1506c0"
+    },
+    {
+      "id": "desktop-control-resume-empty",
+      "sha256": "b18339a8e94bf53a4cd1ae9a8f00bc33d9a69b811d77e14df0103c915ee5526f"
+    },
+    {
+      "id": "desktop-control-resume-paused",
+      "sha256": "bc06d87c2b5ca3366e29eddf54ce5418dc350e544cca07351be96711e7874222"
+    },
+    {
+      "id": "desktop-control-resume-reserved",
+      "sha256": "b8124295d15c46d35d67ccd19bc6879e457119d0b5955ab25b81354af9db9537"
+    }
+  ],
+  "python": {
+    "commit": "4afc02c2643f6c461f1ede43641ec5d1fc8242e6",
+    "recorder": "port-goldens/1"
+  },
+  "python_sources": {
+    "backend/database/desktop_previews.py": "fcc0791157c89cf08782edb691514686a7344b806df89e6c973e1c9dc23247e8",
+    "backend/database/desktop_update_channels.py": "17aeebe93ba2ff33df9121c828874d424c034b4b2c0a2c776590f5314e5cffda",
+    "backend/routers/updates.py": "f072d4f2b0830c548fe380e82eb9536096d1e0ac8b930b27aaf20c7d0c6e6ed7",
+    "backend/utils/admin_key.py": "d41d83d7fad62dd42b7b7c96bc5527ef29e239d3b6b9faceeb3b8550e3500c8f"
+  },
+  "schema": "parity-manifest/v1",
+  "unit": "desktop-control"
+}

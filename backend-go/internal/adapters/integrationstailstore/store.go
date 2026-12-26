@@ -18,9 +18,10 @@ import (
 // Store is configured by the future composition root. ClientID and Callback
 // must only be supplied when the exchange provider is configured.
 type Store struct {
-	Docs                       *docstore.Store
-	Redis                      *redisx.Client
-	ClientID, Callback, Scopes string
+	Docs               *docstore.Store
+	Redis              *redisx.Client
+	ClientID, Callback string
+	Scopes             *string
 }
 type fields = map[string]any
 
@@ -41,15 +42,12 @@ func (s Store) integration(ctx context.Context, l docstore.Live, key string, dat
 		if !found {
 			data["created_at"] = now
 		}
-		if e = tx.Merge(ref, data); e != nil || key != "x" {
+		if e = tx.Merge(ref, data); e != nil || key != "x" || data["connected"] == false {
 			return e
 		}
 		reg, e := docstore.Doc("x_connector_users", uid)
 		if e != nil {
 			return e
-		}
-		if data["connected"] == false {
-			return tx.Delete(reg)
 		}
 		return tx.Merge(reg, fields{"uid": uid, "updated_at": now})
 	})

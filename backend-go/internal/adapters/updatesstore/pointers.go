@@ -21,38 +21,33 @@ func pointerPath(platform rules.Platform, channel rules.Channel) string {
 
 // cachedPointer is a pointer release as both runtimes cache it.
 type cachedPointer struct {
+	Pending  bool              `json:"pending"`
 	Pointer  cachedPointerView `json:"pointer"`
 	Manifest map[string]any    `json:"manifest"`
 	CachedAt string            `json:"cached_at"`
 }
 
 type cachedPointerView struct {
-	Platform    string `json:"platform"`
-	Channel     string `json:"channel"`
-	ReleaseID   string `json:"release_id"`
-	Version     any    `json:"version"`
-	BuildNumber any    `json:"build_number"`
-	Generation  any    `json:"generation"`
-	UpdatedAt   any    `json:"updated_at"`
-	// Serving is kept as it was stored; this module does not interpret provenance.
-	Serving any `json:"serving_backends,omitempty"`
+	Platform   string `json:"platform"`
+	Channel    string `json:"channel"`
+	ReleaseID  string `json:"release_id"`
+	Generation any    `json:"generation"`
+	UpdatedAt  any    `json:"updated_at"`
 }
 
-// pyTime is the layout Go writes for an instant Python must read with fromisoformat.
-const pyTime = "2006-01-02T15:04:05.000000-07:00"
-
-// encodePointer renders a pointer release for the cache.
-func encodePointer(release rules.PointerRelease, serving any, cachedAt time.Time) (string, error) {
-	pointer := release.Pointer
-	data, err := json.Marshal(cachedPointer{
-		Pointer: cachedPointerView{
-			Platform: string(pointer.Platform), Channel: string(pointer.Channel), ReleaseID: pointer.ReleaseID,
-			Version: pointer.Version, BuildNumber: pointer.BuildNumber, Generation: pointer.Generation,
-			UpdatedAt: pointer.UpdatedAt.UTC().Format(pyTime), Serving: serving,
-		},
-		Manifest: release.Manifest.Fields(),
-		CachedAt: cachedAt.UTC().Format(pyTime),
-	})
+func encodePointer(release rules.PointerRelease, fields map[string]any, cachedAt time.Time) (string, error) {
+	p := release.Pointer
+	view := map[string]any{
+		"platform": p.Platform, "channel": p.Channel, "release_id": p.ReleaseID, "generation": p.Generation,
+		"version": fields["version"], "build_number": fields["build_number"], "updated_at": fields["updated_at"],
+	}
+	if serving, ok := fields["serving_backends"]; ok {
+		view["serving_backends"] = serving
+	}
+	if at, ok := fields["updated_at"].(time.Time); ok {
+		view["updated_at"] = strings.Replace(rules.PyISOFormat(at), "T", " ", 1)
+	}
+	data, err := json.Marshal(map[string]any{"pointer": view, "manifest": release.Manifest.Fields(), "cached_at": rules.PyISOFormat(cachedAt)})
 	return string(data), err
 }
 
@@ -156,32 +151,40 @@ func (p *PointerCache) read(ctx context.Context, live interface{ Err() error }, 
 		return rules.PointerRelease{}, time.Time{}, false, false
 	}
 	release, cachedAt, ok := decodePointer(payload, platform, channel)
-	if !ok {
-		var marker struct {
-			Pending bool `json:"pending"`
-		}
-		if channel == rules.Beta && json.Unmarshal([]byte(payload), &marker) == nil && marker.Pending {
-			return release, cachedAt, false, true
-		}
-		p.observe(EventCacheCorrupt)
+	if ok {
+		return release, cachedAt, true, false
 	}
-	return release, cachedAt, ok, false
+	var entry cachedPointer
+	beta := channel == rules.Beta && json.Unmarshal([]byte(payload), &entry) == nil
+	if beta && entry.Pending {
+		return release, cachedAt, false, true
+	}
+	p.observe(EventCacheCorrupt)
+	// A mismatched fallback manifest makes the resolution invalid even
+	// when Firestore has no pointer. Only a miss permits legacy Beta.
+	blocked := beta && strings.HasSuffix(path, ":lkg") && entry.Manifest != nil &&
+		entry.Pointer.Platform == string(platform) && entry.Pointer.Channel == string(channel)
+	return release, cachedAt, false, blocked
 }
 
 // Remember records a pointer release just read from, or just committed to, Firestore as both
 // the live and the last-known-good copy. After a pointer move this replaces the copy of the
 // release the channel moved away from, so a later Firestore outage cannot bring it back.
 func (p *PointerCache) Remember(ctx context.Context, live interface{ Err() error }, release rules.PointerRelease, serving any) error {
-	_, err := p.publish(ctx, live, release, serving)
+	fields := map[string]any{"version": release.Pointer.Version, "build_number": release.Pointer.BuildNumber, "updated_at": release.Pointer.UpdatedAt}
+	if serving != nil {
+		fields["serving_backends"] = serving
+	}
+	_, err := p.publish(ctx, live, release, fields)
 	return err
 }
 
 // publish returns the winning cached value when a newer generation prevented the write.
-func (p *PointerCache) publish(ctx context.Context, live interface{ Err() error }, release rules.PointerRelease, serving any) (string, error) {
+func (p *PointerCache) publish(ctx context.Context, live interface{ Err() error }, release rules.PointerRelease, fields map[string]any) (string, error) {
 	if err := live.Err(); err != nil {
 		return "", err
 	}
-	payload, err := encodePointer(release, serving, p.clock.Now())
+	payload, err := encodePointer(release, fields, p.clock.Now())
 	if err != nil {
 		return "", err
 	}
@@ -213,6 +216,10 @@ local live, liveRaw = generation(KEYS[1])
 local lkg, lkgRaw = generation(KEYS[2])
 if lkg > next and lkg > live then return lkgRaw end
 if live > next then return liveRaw end
+if cjson.decode(ARGV[1]).pending then
+  if liveRaw and live == next and not cjson.decode(liveRaw).pending then return liveRaw end
+  if lkgRaw and lkg == next and not cjson.decode(lkgRaw).pending then return lkgRaw end
+end
 redis.call("SET", KEYS[1], ARGV[1], "EX", ARGV[3])
 redis.call("SET", KEYS[2], ARGV[1], "EX", ARGV[4])
 return 1

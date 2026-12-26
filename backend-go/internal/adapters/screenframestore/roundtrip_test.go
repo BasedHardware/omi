@@ -148,6 +148,10 @@ func TestFrameRequestThroughPhotoRead(t *testing.T) {
 		t.Fatal("image endpoint did not return canonical JPEG bytes")
 	}
 	r.want(t, http.MethodGet, path, "uid-test-other", "", http.StatusNotFound)
+	for _, flag := range []string{"recording", "pre_pairing_quarantined"} {
+		r.seed(t, "users/"+testOwner+"/conversations/note", map[string]any{"id": "note", flag: true})
+		r.want(t, http.MethodGet, path, testOwner, "", http.StatusNotFound)
+	}
 }
 
 func checkConcurrentPromotion(t *testing.T, r rig, base string) {
@@ -214,10 +218,7 @@ func TestScreenshotSettingsAndSharedAudienceGateSigning(t *testing.T) {
 	if !bytes.Contains(out, []byte(`"banner":null`)) {
 		t.Fatalf("screenshot setting did not hide the banner: %s", out)
 	}
-	r.want(t, http.MethodDelete, "/v1/conversations/note/screenshots/frame-one", testOwner, "", http.StatusOK)
-	if r.bench.Exists(t, conv+"/screen_frames/frame-one") {
-		t.Fatal("deleted frame remains in Firestore")
-	}
+
 }
 
 func TestFrameCustodyDoesNotRepeatFirestoreWrites(t *testing.T) {
@@ -311,5 +312,39 @@ func TestStatusUsesDocumentIDWhenFieldMissing(t *testing.T) {
 	out := jsonBody[screenframes.Envelope](t, r.want(t, "GET", "/v1/frame-requests/status/local", testOwner, "", 200))
 	if out.Request.ID != "local" {
 		t.Fatalf("request id %q", out.Request.ID)
+	}
+}
+
+func TestScreenshotsRejectUnavailableSources(t *testing.T) {
+	r := makeRig(t)
+	root := "users/" + testOwner + "/"
+	r.seed(t, root[:len(root)-1], map[string]any{"meeting_note_screenshots_enabled": true})
+	for _, flag := range []string{"recording", "pre_pairing_quarantined", "home_hidden_reason", "marked"} {
+		row := map[string]any{"id": flag, "visibility": "shared", "owner_uid": testOwner}
+		switch flag {
+		case "marked":
+			r.seed(t, root+"deleted_conversations/"+flag, map[string]any{"id": flag})
+		case "home_hidden_reason":
+			row[flag] = "pre_account_untrusted_capture"
+		default:
+			row[flag] = true
+		}
+		conv := root + "conversations/" + flag
+		r.seed(t, conv, row)
+		r.seed(t, conv+"/screen_frames/frame-one", map[string]any{"id": "frame-one", "role": "banner", "captured_at": r.store.Clock.Now(), "storage_bucket": testBucket})
+		base := "/v1/conversations/" + flag
+		r.want(t, http.MethodGet, base+"/screenshots", testOwner, "", http.StatusNotFound)
+		out := r.want(t, http.MethodGet, base+"/shared/screenshots", "", "", http.StatusOK)
+		if !bytes.Contains(out, []byte(`"banner":null`)) {
+			t.Fatal(string(out))
+		}
+		r.want(t, http.MethodPatch, base+"/screenshot-sharing", testOwner, `{"enabled":true}`, http.StatusNotFound)
+		for _, suffix := range []string{"/screenshots/frame-one", "/screenshots"} {
+			t.Run(flag+suffix, func(t *testing.T) { r.want(t, http.MethodDelete, base+suffix, testOwner, "", 404) })
+		}
+		snap, err := r.bench.Raw.Doc(conv).Get(t.Context())
+		if err != nil || snap.Data()[sharingField] != nil {
+			t.Fatalf("sharing changed for %s: %v", flag, err)
+		}
 	}
 }

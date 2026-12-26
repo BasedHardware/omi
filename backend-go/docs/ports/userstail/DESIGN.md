@@ -85,10 +85,10 @@ Read the decorators with Python AST, including the account router prefix. Compar
 |PATCH|/v1/users/daily-summary-settings|users.py:2008|usernotifications|
 |POST|/v1/users/daily-summary-settings/test|users.py:2059|model generation|
 |POST|/v1/users/desktop-usage/daily|users.py:2260|usercontent|
-|GET|/v1/users/daily-summaries|users.py:2294|usercontent|
+|GET|/v1/users/daily-summaries|users.py:2294|usercontent (Python until learning references refresh in Go) |
 |POST|/v1/users/daily-summaries|users.py:2312|model generation|
-|GET|/v1/users/daily-summaries/search|users.py:2390|usercontent|
-|GET|/v1/users/daily-summaries/{summary_id}|users.py:2414|usercontent|
+|GET|/v1/users/daily-summaries/search|users.py:2390|usercontent (Python until learning references refresh in Go) |
+|GET|/v1/users/daily-summaries/{summary_id}|users.py:2414|usercontent (Python until learning references refresh in Go) |
 |PATCH|/v1/users/daily-summaries/{summary_id}/visibility|users.py:2429|usercontent|
 |DELETE|/v1/users/daily-summaries/{summary_id}|users.py:2447|usercontent|
 |POST|/v1/users/daily-summaries/{summary_id}/regenerate|users.py:2465|model generation|

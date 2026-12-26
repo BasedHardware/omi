@@ -171,6 +171,7 @@ func (x *exchange) limit(ctx context.Context) *reply {
 			return nil
 		}
 		unavailable := fromRules(rules.LimiterUnavailable())
+		x.limitRefused(ctx, limit, unavailable.status)
 		return &unavailable
 	}
 	decision := rules.Decide(count.Current, count.TTLSeconds, count.Max)
@@ -182,7 +183,14 @@ func (x *exchange) limit(ctx context.Context) *reply {
 		return nil
 	}
 	limited := fromRules(rules.RateLimited(decision.RetryAfter, count.Max))
+	x.limitRefused(ctx, limit, limited.status)
 	return &limited
+}
+
+func (x *exchange) limitRefused(ctx context.Context, limit RateLimit, status int) {
+	if x.s.cfg.LimitRefused != nil {
+		x.s.cfg.LimitRefused(ctx, x.principal, x.attribution(), limit, status)
+	}
 }
 
 func (x *exchange) limitKey(subject RateSubject) string {

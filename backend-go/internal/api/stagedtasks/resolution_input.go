@@ -12,20 +12,8 @@ import (
 
 func decodeResolution(in apix.Input, status TerminalStatus) (Resolution, []apix.Issue, error) {
 	request := Resolution{CandidateID: in.Path("candidate_id"), Status: status}
-	var issues []apix.Issue
-	values := in.HeaderValues(generationHeader)
-	if len(values) == 0 {
-		issues = append(issues, apix.Issue{Type: "missing", Loc: []any{"header", "X-Account-Generation"}, Msg: "Field required"})
-	} else {
-		generation, kind, message := resolutionGeneration(generationText(values[0]))
-		request.Generation = generation
-		if kind != "" {
-			issues = append(issues, apix.Issue{Type: kind, Loc: []any{"header", "X-Account-Generation"}, Msg: message, Input: generationText(values[0])})
-			if kind == "greater_than_equal" {
-				issues[len(issues)-1].Context = map[string]any{"ge": 0}
-			}
-		}
-	}
+	generation, issues := decisionHeader(in)
+	request.Generation = generation
 	reason, bodyIssues, err := decodeResolutionReason(in.Body)
 	request.Reason = reason
 	if err != nil {
@@ -96,6 +84,25 @@ func decodeResolutionReason(body []byte) (string, []apix.Issue, error) {
 		}
 	}
 	return reason, issues, nil
+}
+
+func decisionHeader(in apix.Input) (int64, []apix.Issue) {
+	var result int64
+	var issues []apix.Issue
+	values := in.HeaderValues(generationHeader)
+	if len(values) == 0 {
+		issues = append(issues, apix.Issue{Type: "missing", Loc: []any{"header", "X-Account-Generation"}, Msg: "Field required"})
+	} else {
+		generation, kind, message := resolutionGeneration(generationText(values[0]))
+		result = generation
+		if kind != "" {
+			issues = append(issues, apix.Issue{Type: kind, Loc: []any{"header", "X-Account-Generation"}, Msg: message, Input: generationText(values[0])})
+			if kind == "greater_than_equal" {
+				issues[len(issues)-1].Context = map[string]any{"ge": 0}
+			}
+		}
+	}
+	return result, issues
 }
 
 // Starlette decodes raw HTTP header bytes as Latin-1.

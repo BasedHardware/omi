@@ -10,6 +10,20 @@ fence. Shared views and entitlement reads come through owner ports.
 | Deletion rejection, fail-closed authority, Firestore read counts and zero writes | `TestSlice1aHTTPParity` |
 | Transaction-local channel switch and subscription reads | `TestMessagingSharedReads` |
 
+## Import jobs
+
+`TestImportReadsPython` in cmd/apidreplay checks list limits, activity, legacy
+status handling, job detail and cancellation settlement. Both GET routes can write. They
+check pending and processing jobs against the newest lease, heartbeat,
+start or creation time. A job older than 30 minutes gets a second check
+under the owner fence, then a four-field update. Each candidate adds one
+marker read and one job read. TestReapRechecksWorkerState covers a worker
+renewal between the initial read and the transaction.
+
+Jobs with a staged upload remain with the Python reaper, which coordinates
+storage write and background erase gates and checks object holds and
+generation. Keep these routes on Python until that path is available.
+
 ## Messaging
 
 Replay messaging-links, messaging-settings and messaging-proofs with

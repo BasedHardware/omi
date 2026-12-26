@@ -1,0 +1,151 @@
+{
+  "cases": [
+    {
+      "id": "synchttp-capture-upload-account-migrating",
+      "sha256": "57c92b1f1ab889a2c0b49f9f2ec5077206f70837abff733e750aabb58eca9bed"
+    },
+    {
+      "id": "synchttp-capture-upload-auth",
+      "sha256": "c5fe2f0ce94c835f4bceb6da1ccdf505d98a249349f09b9a1be36ed02df9148e"
+    },
+    {
+      "id": "synchttp-capture-upload-blocked",
+      "sha256": "88a03db1cdf4efc2a69fa062953b3434689bfc687b88698e0faadcaaa7d176b8"
+    },
+    {
+      "id": "synchttp-capture-upload-bounds",
+      "sha256": "a50da5b4e6bc5b3ee2c4143ff1b4ebca978e019d86b60be37383c485cf7b298b"
+    },
+    {
+      "id": "synchttp-capture-upload-checksum",
+      "sha256": "28aa6a12157b11912191a985b9f63ebc4dbbf2480c95b90e4bd11176294df1f4"
+    },
+    {
+      "id": "synchttp-capture-upload-deleted",
+      "sha256": "0bfa4a2564662712c2de0f097b33c13e6789962e85403f3b86e267d503d3c252"
+    },
+    {
+      "id": "synchttp-capture-upload-deleting",
+      "sha256": "36aeeb7fd4854ae2717446613991d9d433c1d265f9752d131c68d507d0219beb"
+    },
+    {
+      "id": "synchttp-capture-upload-digest",
+      "sha256": "b6b8d1430be001fb025b789ff4ffbed7a7d72b5ea176dd34718b3b622b53eab0"
+    },
+    {
+      "id": "synchttp-capture-upload-disabled",
+      "sha256": "fa4d5227e3134ab70294a780160d56d51f00f605439d56bf28fb84032f3cf5a1"
+    },
+    {
+      "id": "synchttp-capture-upload-empty",
+      "sha256": "0671be6c3926eee356af46d888b64bd6feb768f2df0a69a83ac61a0d8f7338a4"
+    },
+    {
+      "id": "synchttp-capture-upload-frame",
+      "sha256": "72ae04af9744bb77507e002c493f80de995378c8f816e0b5b848e7ec19ec9808"
+    },
+    {
+      "id": "synchttp-capture-upload-full",
+      "sha256": "e0c7e62e9edb1faf9a465f01dff385103d4810696b93a7a74caa46105d9fd721"
+    },
+    {
+      "id": "synchttp-capture-upload-header",
+      "sha256": "a421cc59ea8a8aaf8a4f173f9ad8b74abbde08ad0538a25d4201ad03111bbe0d"
+    },
+    {
+      "id": "synchttp-capture-upload-locked",
+      "sha256": "10efd17dea8d992a24f9066a673b95644efa1be31a4913ada4ecefc10ea6a419"
+    },
+    {
+      "id": "synchttp-capture-upload-long",
+      "sha256": "fe2043149138f97bc6ac10a9206ee4f9525772af65e5a349f534f0ef2e434a85"
+    },
+    {
+      "id": "synchttp-capture-upload-malformed",
+      "sha256": "d8cdbc9bf77567c7ec02c4961e3cdda653a9e0e12f023458b2c2aa50c05630ce"
+    },
+    {
+      "id": "synchttp-capture-upload-many",
+      "sha256": "5ad98f5ddae444d5e8fb0f657491c50eeb2469c7ba554ed7b609cf876785cff1"
+    },
+    {
+      "id": "synchttp-capture-upload-mismatch",
+      "sha256": "1a265f51519870b43f0aed4f560afc5f0944af409e9d88a15e5e5789d2bc7a0c"
+    },
+    {
+      "id": "synchttp-capture-upload-none",
+      "sha256": "ff5c92cd085bbc2fc050fef299dda058cc83d1dc2af6309d00be8f4edec22630"
+    },
+    {
+      "id": "synchttp-capture-upload-one",
+      "sha256": "a5e6a3bfe4ed7fddcd2779aa964df89327e76f4f7db8e3de779fe599573a0f62"
+    },
+    {
+      "id": "synchttp-capture-upload-other",
+      "sha256": "a7f7399d30f0d080f10ba3d78fa14d631ad82462d2575af801216005c4b3063d"
+    },
+    {
+      "id": "synchttp-capture-upload-outage",
+      "sha256": "13e50a783b7f390fc493ad21ef65e674f14a597a210d35ef5f82ac3878608ba6"
+    },
+    {
+      "id": "synchttp-capture-upload-partial",
+      "sha256": "4854b6d87ceead35628dddf46d862387cb71a76cd3ae4637ae928b0589d0ea03"
+    },
+    {
+      "id": "synchttp-capture-upload-private",
+      "sha256": "00cc3141455240dc1bad068f5d6f896ba5d89bfd543dd38b2a23c14ea930886b"
+    },
+    {
+      "id": "synchttp-capture-upload-query",
+      "sha256": "b1e264602c8a9416aa6c0ef4ed9df2c138ac7e72f143207e093290c97ec991da"
+    },
+    {
+      "id": "synchttp-capture-upload-redirect",
+      "sha256": "16a8bf2afe6e245c2e8537b82db8c2eeff57c2547bbabc02f33b5e748c7fd304"
+    },
+    {
+      "id": "synchttp-capture-upload-source",
+      "sha256": "147a32ca68dcb99f5efca79e55f96af160ae3f2c0c2e3f9a3a0f07505e9e3030"
+    },
+    {
+      "id": "synchttp-capture-upload-sync-off",
+      "sha256": "3253c790832b8ea38391863a2faa0aedb0efbd0da7ac68006d870ff387470e0b"
+    },
+    {
+      "id": "synchttp-capture-upload-throttle",
+      "sha256": "871a92fb00a41c9ea7d85a61c6afef13e2ddaf6fec3370d3bf43c568ae88bd70"
+    },
+    {
+      "id": "synchttp-capture-upload-truncated",
+      "sha256": "32a681e9fc114165bbfe0c032827372d0fb0dc4ccf140dae2b9c04496aa16e20"
+    },
+    {
+      "id": "synchttp-capture-upload-unsupported",
+      "sha256": "c1c9d327611f721cbb432c1af8e97670bb24f91f0a3c56043671415d7f80c4c7"
+    },
+    {
+      "id": "synchttp-capture-upload-wrong-name",
+      "sha256": "986cfb1d5819dc1fdb4f553262dbe6f5e194cedf279335bbb6216854a15bdef2"
+    },
+    {
+      "id": "synchttp-capture-upload-zero",
+      "sha256": "11d21038dda062a98e638190dab1fbe5c681bb52d799b5d95826fd8b4a717f0f"
+    }
+  ],
+  "python": {
+    "commit": "d4ddb95bbfc9aa8377aa150da3ed653e866d93df",
+    "recorder": "port-goldens/1"
+  },
+  "python_sources": {
+    "backend/database/batch_pipeline_privacy.py": "608a5f9fdf29f0f9c7d84f5614119443a46d41df6732ed1e5f54af63382018f9",
+    "backend/routers/sync.py": "c8893684fc1dd5bd2a50a9cfe435f9de5bee491c1068216d7c78b214bf4719a8",
+    "backend/utils/capture/coverage_endpoint.py": "c1e176c5f8eff9ea1d09949ec1f776b22dfa21ccc2b6cd2b8e3aa5ed2df50b02",
+    "backend/utils/capture/shared_receipt_http.py": "ed88000978a37f95f0ab00325622b62d46d73a59c4d4d6a402c438822d1edd56",
+    "backend/utils/capture/shared_receipts.py": "213b9dc41fe468db79b8904f737a1f6f9a24ce230fe3c2e4e8caa0e366970edf",
+    "backend/utils/other/audio_frame_table.py": "e57aa58014161461ece8d0d96fbb8f9d8f10ee8cf7e50e4f001a3330ebd7f3f3",
+    "backend/utils/other/raw_audio.py": "86d6dcb29081c05844f3b934a2f14c759b9aa61360b692cb75911b1f1c943e82"
+  },
+  "schema": "parity-manifest/v1",
+  "unit": "synchttp-capture-upload"
+}

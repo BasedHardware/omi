@@ -167,6 +167,8 @@ func route[T any](decode func(apix.Input) (T, *apix.Error), missing string, run 
 	return apix.Typed(decode, func(ctx context.Context, c apix.Call, r T) (any, error) {
 		result, err := run(ctx, c, r)
 		switch {
+		case apix.DeletionsUnread(err):
+			return nil, &apix.Error{Status: 503, Reason: "content_unavailable", Detail: "Conversation temporarily unavailable", Header: map[string]string{"Retry-After": "2"}}
 		case errors.Is(err, ErrMissing):
 			return nil, &apix.Error{Status: 404, Reason: "content_missing", Detail: missing}
 		case errors.Is(err, ErrRecap):

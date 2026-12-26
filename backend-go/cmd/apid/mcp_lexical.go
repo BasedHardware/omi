@@ -15,6 +15,7 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/actionitemstore"
 	"github.com/BasedHardware/omi/backend-go/internal/api/mcpoauth"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
 )
 
 // Mirror utils/retrieval/token_overlap.py when Pinecone is disabled. Stable
@@ -91,5 +92,15 @@ func (p *mcpReads) findTasks(ctx context.Context, c apix.Call, q mcpoauth.ReadQu
 			rows = append(rows, item)
 		}
 	}
-	return mcpRow{"action_items": overlap(q, rows, "description")}, nil
+	hits := overlap(q, rows, "description")
+	if !slices.ContainsFunc(hits, func(hit mcpRow) bool { return hit["conversation_id"] != nil }) {
+		return mcpRow{"action_items": hits}, nil
+	}
+	var visible []mcpRow
+	err = p.docs.ReadTenant(ctx, c, func(tx docstore.TenantReadTx) error {
+		var e error
+		visible, e = taskSources(tx, hits, nil)
+		return e
+	})
+	return mcpRow{"action_items": visible}, err
 }

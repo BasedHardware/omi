@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -136,7 +137,8 @@ func taskItem(id string, r mcpRow, zone *time.Location) mcpRow {
 	if owner, ok := r["owner"].(string); ok {
 		item["owner"] = owner
 	}
-	if v := mcpString(r, "conversation_id"); mcpoauth.ValidID(v) {
+	// An ID Firestore cannot store stays here, so that taskSources refuses the page.
+	if v := mcpString(r, "conversation_id"); v != "" {
 		item["conversation_id"] = v
 	}
 	for _, k := range []string{"created_at", "due_at", "completed_at"} {
@@ -175,16 +177,34 @@ func (p *mcpReads) taskPage(ctx context.Context, c apix.Call, q mcpoauth.ReadQue
 			rows = append(rows, taskItem(r.ID, r.Fields, zone))
 		}
 	}
-	err = p.docs.ReadTenant(ctx, c, func(tx docstore.TenantReadTx) error { return taskSources(tx, rows[:min(q.Limit, len(rows))], zone) })
+	page := rows[:min(q.Limit, len(rows))]
+	var visible []mcpRow
+	err = p.docs.ReadTenant(ctx, c, func(tx docstore.TenantReadTx) error {
+		var e error
+		visible, e = taskSources(tx, page, zone)
+		return e
+	})
 	if err != nil {
 		return nil, err
 	}
-	return offsetEnvelope(c.Tenant(), tool, "action_items", filters, rows, offset, q.Limit)
+	n, err := admittedRows(visible, q.Limit)
+	if err != nil {
+		return nil, err
+	}
+	out := mcpRow{"action_items": visible[:n]}
+	consumed := len(page)
+	if n < len(visible) {
+		consumed = slices.IndexFunc(page, func(r mcpRow) bool { return r["id"] == visible[n]["id"] })
+	}
+	if consumed < len(rows) {
+		out["next_cursor"] = mcpoauth.ListCursor(c.Tenant(), tool, filters, mcpRow{"offset": offset + consumed})
+	}
+	return out, nil
 }
 
-func taskSources(tx docstore.TenantReadTx, rows []mcpRow, zone *time.Location) error {
+func taskSources(tx docstore.TenantReadTx, rows []mcpRow, zone *time.Location) ([]mcpRow, error) {
 	byID := map[string][]mcpRow{}
-	ids := []string{}
+	var ids []string
 	for _, r := range rows {
 		if id := mcpString(r, "conversation_id"); id != "" {
 			if len(byID[id]) == 0 {
@@ -193,20 +213,27 @@ func taskSources(tx docstore.TenantReadTx, rows []mcpRow, zone *time.Location) e
 			byID[id] = append(byID[id], r)
 		}
 	}
-	for len(ids) > 0 {
-		chunk := ids[:min(len(ids), 100)]
-		ids = ids[len(chunk):]
-		sources, err := tx.GetMany("conversations", chunk)
-		if err != nil {
-			return err
-		}
-		markers, err := tx.GetMany("deleted_conversations", chunk)
-		if err != nil {
-			return err
-		}
-		attachTaskTimes(chunk, sources, markers, byID, zone)
+	gone, err := tx.PageDeletions(ids)
+	if err != nil {
+		return nil, err
 	}
-	return nil
+	if zone != nil {
+		ids = slices.DeleteFunc(ids, func(id string) bool { return gone[id] })
+		for chunk := range slices.Chunk(ids, 100) {
+			sources, err := tx.GetMany("conversations", chunk)
+			if err != nil {
+				return nil, err
+			}
+			attachTaskTimes(chunk, sources, byID, zone)
+		}
+	}
+	visible := make([]mcpRow, 0, len(rows))
+	for _, row := range rows {
+		if !gone[mcpString(row, "conversation_id")] {
+			visible = append(visible, row)
+		}
+	}
+	return visible, nil
 }
 
 func (p *mcpReads) taskSync(ctx context.Context, c apix.Call, q mcpoauth.ReadQuery, zone *time.Location) (mcpRow, error) {
@@ -237,7 +264,7 @@ func (p *mcpReads) taskSync(ctx context.Context, c apix.Call, q mcpoauth.ReadQue
 		if err != nil {
 			return err
 		}
-		if err = taskSources(tx, items, zone); err != nil {
+		if items, err = taskSources(tx, items, zone); err != nil {
 			return err
 		}
 		n, err := admittedRows(items, q.Limit)
@@ -281,9 +308,9 @@ func syncTaskItems(rows []docstore.ScanRow, zone *time.Location) ([]mcpRow, erro
 	return items, nil
 }
 
-func attachTaskTimes(chunk []string, sources, markers []docstore.Snapshot, byID map[string][]mcpRow, zone *time.Location) {
+func attachTaskTimes(chunk []string, sources []docstore.Snapshot, byID map[string][]mcpRow, zone *time.Location) {
 	for i, source := range sources {
-		if markers[i].Exists || !playback.Active(source.Fields) {
+		if !playback.Active(source.Fields) {
 			continue
 		}
 		t, ok := source.Fields["started_at"].(time.Time)

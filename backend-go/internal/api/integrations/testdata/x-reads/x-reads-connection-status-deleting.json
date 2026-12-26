@@ -1,0 +1,85 @@
+{
+  "expect_go": null,
+  "given": {
+    "clock": "2026-01-02T03:04:05.125Z",
+    "firestore": {
+      "account_deletions/uid-test-w1": {
+        "fields": {
+          "wipe_status": {
+            "stringValue": "pending_deletion"
+          }
+        }
+      },
+      "users/uid-test-w1/integrations/x": {
+        "fields": {
+          "connected": {
+            "booleanValue": true
+          },
+          "handle": {
+            "stringValue": "sample"
+          },
+          "last_sync_source": {
+            "stringValue": "oauth"
+          },
+          "last_synced_at": {
+            "stringValue": "2026-01-03"
+          },
+          "memory_count": {
+            "integerValue": "1"
+          },
+          "post_count": {
+            "integerValue": "2"
+          },
+          "syncing": {
+            "booleanValue": true
+          }
+        }
+      }
+    },
+    "id_seed": 1
+  },
+  "id": "x-reads-connection-status-deleting",
+  "normalize": [],
+  "python": {
+    "commit": "30236f8244adc2c70f05a0468cac09bb1a27daa0",
+    "recorder": "port-goldens/1"
+  },
+  "rules": [
+    "x-connection-status"
+  ],
+  "schema": "parity-case/v1",
+  "then": {
+    "body": {
+      "detail": {
+        "code": "account_pending_deletion",
+        "retryable": false,
+        "status": "pending_deletion"
+      }
+    },
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 1,
+      "firestore_writes": 0,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {},
+    "headers": {
+      "content-type": "application/json"
+    },
+    "status": 403
+  },
+  "unit": "x-reads",
+  "when": {
+    "headers": [
+      [
+        "Authorization",
+        "Bearer apitest-admin-key-0123456789abcdefuid-test-w1"
+      ]
+    ],
+    "method": "GET",
+    "path": "/v1/x/connection-status",
+    "query": []
+  }
+}

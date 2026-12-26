@@ -5,6 +5,18 @@
 reads with activity hooks.
 See the [design](../../../docs/ports/integrations/DESIGN.md) for Python auth effects.
 
+## X reads
+
+Replay checks connection defaults, malformed counts, deletion, owner
+isolation, tied or absent dates, kind filters and limit validation. Python
+returns whole post documents, including nested provider fields.
+
+```sh
+cd ../backend; ../backend-go/scripts/with-firestore.sh env PYTHONPATH=../backend-go .venv/bin/python -m parity.port_goldens record --jobs 3 --unit x-reads --dir ../backend-go/internal/api/integrations/testdata/x-reads
+cd ../backend-go
+./scripts/with-firestore.sh ./scripts/with-redis.sh go test ./cmd/apidreplay -run TestXReads
+```
+
 TestMessagingLinks and TestMessagingSettings in cmd/apidreplay compare the
 first-party list and settings update, including both link records. Record
 messaging-links and messaging-settings with parity.port_goldens from backend

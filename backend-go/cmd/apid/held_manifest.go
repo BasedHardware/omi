@@ -2,8 +2,6 @@ package main
 
 import (
 	"context"
-	"os"
-	"strings"
 
 	"github.com/prometheus/client_golang/prometheus"
 
@@ -15,7 +13,7 @@ func (b *batch) heldManifest() (apix.Unit, error) {
 	if b.docs == nil {
 		return synchttp.HeldManifest("", nil, nil), nil
 	}
-	stage := strings.ToLower(strings.TrimSpace(os.Getenv("OMI_ENV_STAGE")))
+	stage := heldStage()
 	failures := prometheus.NewCounterVec(prometheus.CounterOpts{Name: "omi_held_replay_failures_total", Help: "Best-effort phone replay failures since the previous manifest"}, []string{"reason"})
 	if err := b.metrics.Register(failures); err != nil {
 		return apix.Unit{}, err

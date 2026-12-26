@@ -5,7 +5,10 @@ import (
 	"crypto/rand"
 	"errors"
 	"log/slog"
+	"net/http"
 	"os"
+	"strings"
+	"time"
 
 	"github.com/prometheus/client_golang/prometheus"
 
@@ -16,6 +19,7 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/edgestore"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/githubreleases"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/taskintegrationsstore"
+	"github.com/BasedHardware/omi/backend-go/internal/adapters/taskintegrationsstore/oauth"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/updatesstore"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/usagequotastore"
 	"github.com/BasedHardware/omi/backend-go/internal/api/adminopstail"
@@ -30,6 +34,7 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/api/userstail"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/httpx"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/safehttp"
 )
 
@@ -46,6 +51,7 @@ func requiresRedis(name string) bool {
 		"conversations",
 		"desktop-prompts",
 		"developer-keys",
+		"device-diagnostics-read",
 		"entitlements",
 		"entity-pages",
 		"folders",
@@ -59,13 +65,18 @@ func requiresRedis(name string) bool {
 		"searchtools",
 		"speech-stt-availability",
 		"support-cli",
+		"task-asana",
+		"task-attribution",
+		"task-clickup",
 		"task-integrations-reads",
 		"task-presence",
+		"task-settings",
 		"usage-quota",
 		userstail.MigrationName,
 		"userstail",
 		"voice-inbox",
 		"voice-proxy",
+		"workstream-detail",
 		"workstreams":
 		return false
 	default:
@@ -139,8 +150,68 @@ func (b *batch) accountReads() (apix.Unit, error) {
 
 func (b *batch) sttAvailability() (apix.Unit, error) { return transcribehttp.AvailabilityUnit() }
 
+func (b *batch) taskAsana() (apix.Unit, error) {
+	return taskintegrations.AsanaUnit(b.taskProviders()), nil
+}
+
+func (b *batch) taskProviders() taskintegrationsstore.Providers {
+	return taskintegrationsstore.Providers{Store: taskintegrationsstore.New(b.docs, nil, nil, nil), Client: taskHTTPClient(), Clock: clock.System{},
+		ClientID: os.Getenv("ASANA_CLIENT_ID"), ClientSecret: os.Getenv("ASANA_CLIENT_SECRET"),
+		GoogleID: os.Getenv("GOOGLE_TASKS_CLIENT_ID"), GoogleSecret: os.Getenv("GOOGLE_TASKS_CLIENT_SECRET")}
+}
+
+func taskHTTPClient() *http.Client {
+	return &http.Client{Timeout: 10 * time.Second, Transport: &http.Transport{DisableKeepAlives: true}, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+}
+
+func (b *batch) taskAttribution() (apix.Unit, error) {
+	return taskintegrations.AttributionUnit(taskintegrationsstore.New(b.docs, taskintegrationsstore.Subjects{}, nil, nil), clock.System{}), nil
+}
+
+func (b *batch) taskCallback() (apix.Unit, error) {
+	return taskintegrations.CallbackUnit(oauth.Callbacks{
+		Docs: b.docs, Client: taskHTTPClient(), Clock: clock.System{},
+		ClientID: os.Getenv("ASANA_CLIENT_ID"), ClientSecret: os.Getenv("ASANA_CLIENT_SECRET"),
+		GoogleID: os.Getenv("GOOGLE_TASKS_CLIENT_ID"), GoogleSecret: os.Getenv("GOOGLE_TASKS_CLIENT_SECRET"),
+		Redis: b.redis, BaseURL: os.Getenv("BASE_API_URL"),
+		TodoistID: os.Getenv("TODOIST_CLIENT_ID"), TodoistSecret: os.Getenv("TODOIST_CLIENT_SECRET"),
+		ClickUpID: os.Getenv("CLICKUP_CLIENT_ID"), ClickUpSecret: os.Getenv("CLICKUP_CLIENT_SECRET"),
+	}), nil
+}
+
+func (b *batch) taskClickUp() (apix.Unit, error) {
+	if b.mode != 0 && b.clickUp == nil {
+		client, err := httpx.New("https://api.clickup.com", 0, 10*time.Second, clock.System{})
+		if err != nil {
+			return apix.Unit{}, err
+		}
+		b.clickUp = client
+	}
+	return taskintegrations.ClickUpUnit(taskintegrationsstore.ClickUp{Store: taskintegrationsstore.New(b.docs, nil, nil, nil), Client: b.clickUp}), nil
+}
+
+func (b *batch) taskContext() (apix.Unit, error) {
+	promoter, err := b.promoter()
+	if err != nil {
+		return apix.Unit{}, err
+	}
+	return taskintegrations.ContextUnit(taskintegrationsstore.New(b.docs, taskintegrationsstore.Subjects{}, promoter, nil), clock.System{}), nil
+}
+
 func (b *batch) taskIntegrationReads() (apix.Unit, error) {
 	return taskintegrations.ReadsUnit(taskintegrationsstore.New(b.docs, nil, nil, nil))
+}
+
+func (b *batch) taskOAuth() (apix.Unit, error) {
+	return taskintegrations.OAuthUnit(taskintegrationsstore.OAuthStates{Redis: b.redis}, clock.System{}, os.Getenv), nil
+}
+
+func (b *batch) taskProvider() (apix.Unit, error) {
+	return taskintegrations.ProviderUnit(b.taskProviders()), nil
+}
+
+func (b *batch) taskSettings() (apix.Unit, error) {
+	return taskintegrations.SettingsUnit(taskintegrationsstore.New(b.docs, nil, nil, nil), clock.System{}), nil
 }
 
 // usageQuota refuses a request carrying a BYOK key header (503): the URL map's header
@@ -272,7 +343,7 @@ func (b *batch) updates() (apix.Unit, error) {
 		return apix.Unit{}, err
 	}
 	mode := updates.PointersPrimary
-	if os.Getenv("DESKTOP_UPDATE_POINTERS_MODE") == "legacy" {
+	if strings.EqualFold(os.Getenv("DESKTOP_UPDATE_POINTERS_MODE"), "legacy") {
 		mode = updates.PointersLegacy
 	}
 	bridgeBuild, bridgeTag := os.Getenv("OMI_DESKTOP_SPARKLE_BRIDGE_BUILD"), os.Getenv("OMI_DESKTOP_SPARKLE_BRIDGE_TAG")

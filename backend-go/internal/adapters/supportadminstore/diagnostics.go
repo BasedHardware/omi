@@ -52,8 +52,12 @@ func (s *DiagnosticsStore) Bundle(ctx context.Context, call apix.Call, uid suppo
 	if err := s.readJSON(ctx, call, indexPath(ticket), 4096, &index); err != nil {
 		return nil, err
 	}
+	return s.readBundle(ctx, call, uid, ticket, index.UID, index.Path)
+}
+
+func (s *DiagnosticsStore) readBundle(ctx context.Context, call apix.Call, uid supportadmin.TargetUID, ticket, owner, object string) (map[string]any, error) {
 	path := "diagnostics/" + uid.String() + "/" + ticket + ".json"
-	if index.UID != uid.String() || index.Path != path {
+	if owner != uid.String() || object != path {
 		return nil, supportadmin.ErrNotFound
 	}
 	var bundle map[string]any

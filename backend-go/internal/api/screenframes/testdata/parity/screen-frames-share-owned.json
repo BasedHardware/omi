@@ -1,0 +1,108 @@
+{
+  "expect_go": null,
+  "given": {
+    "clock": "2026-01-02T03:04:05.125Z",
+    "firestore": {
+      "users/uid-test-w1/conversations/demo": {
+        "fields": {
+          "deleted": {
+            "booleanValue": false
+          },
+          "id": {
+            "stringValue": "demo"
+          },
+          "visibility": {
+            "stringValue": "private"
+          }
+        }
+      }
+    },
+    "id_seed": 1
+  },
+  "id": "screen-frames-share-owned",
+  "normalize": [
+    "server-timestamp-in-window"
+  ],
+  "python": {
+    "commit": "30236f8244adc2c70f05a0468cac09bb1a27daa0",
+    "recorder": "port-goldens/1"
+  },
+  "rules": [
+    "share"
+  ],
+  "schema": "parity-case/v1",
+  "then": {
+    "body": {
+      "adjudicated_at": null,
+      "banner": null,
+      "revision": 0,
+      "selection_fingerprint": null,
+      "strip": [],
+      "trusted_selection_fingerprint": null
+    },
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 6,
+      "firestore_writes": 3,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {
+      "users/uid-test-w1/conversations/demo": {
+        "fields": {
+          "deleted": {
+            "booleanValue": false
+          },
+          "home_source_version": {
+            "stringValue": "09d098cec8834f169e67f184f729f7c9"
+          },
+          "id": {
+            "stringValue": "demo"
+          },
+          "screenshot_sharing_enabled": {
+            "booleanValue": true
+          },
+          "visibility": {
+            "stringValue": "private"
+          }
+        }
+      },
+      "users/uid-test-w1/episode_links/demo": {
+        "fields": {
+          "home_dirty": {
+            "booleanValue": true
+          }
+        }
+      },
+      "users/uid-test-w1/episode_links/home_feed_control": {
+        "fields": {
+          "generation": {
+            "stringValue": "dc89a8bf64594c3ab900e9455e05375b"
+          },
+          "ready": {
+            "booleanValue": false
+          }
+        }
+      }
+    },
+    "headers": {
+      "content-type": "application/json"
+    },
+    "status": 200
+  },
+  "unit": "screen-frames",
+  "when": {
+    "headers": [
+      [
+        "Authorization",
+        "Bearer apitest-admin-key-0123456789abcdefuid-test-w1"
+      ]
+    ],
+    "json": {
+      "enabled": true
+    },
+    "method": "PATCH",
+    "path": "/v1/conversations/demo/screenshot-sharing"
+  }
+}

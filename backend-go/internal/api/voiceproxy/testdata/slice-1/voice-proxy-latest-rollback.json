@@ -1,0 +1,260 @@
+{
+  "expect_go": null,
+  "given": {
+    "clock": "2026-01-02T03:04:05.125Z",
+    "firestore": {
+      "desktop_releases/bad": {
+        "fields": {
+          "build_number": {
+            "integerValue": "90"
+          },
+          "channel": {
+            "stringValue": "stable"
+          },
+          "download_url": {
+            "stringValue": "https://example.test/90/Omi.zip"
+          },
+          "is_critical": {
+            "booleanValue": true
+          },
+          "is_live": {
+            "booleanValue": true
+          },
+          "published_at": {
+            "stringValue": "2026-01-01T00:00:00Z"
+          },
+          "version": {
+            "stringValue": "90"
+          }
+        }
+      },
+      "desktop_releases/beta": {
+        "fields": {
+          "build_number": {
+            "integerValue": "80"
+          },
+          "channel": {
+            "stringValue": "beta"
+          },
+          "download_url": {
+            "stringValue": "https://example.test/80/Omi.zip"
+          },
+          "ed_signature": {
+            "stringValue": "fixture-sig"
+          },
+          "is_critical": {
+            "booleanValue": true
+          },
+          "is_live": {
+            "booleanValue": true
+          },
+          "published_at": {
+            "stringValue": "2026-01-01T00:00:00Z"
+          },
+          "version": {
+            "stringValue": "80"
+          }
+        }
+      },
+      "desktop_releases/draft": {
+        "fields": {
+          "build_number": {
+            "integerValue": "58"
+          },
+          "channel": {
+            "stringValue": "stable"
+          },
+          "download_url": {
+            "stringValue": "https://downloads.example.test/58/Omi.zip"
+          },
+          "ed_signature": {
+            "stringValue": "fixture-sig"
+          },
+          "is_live": {
+            "booleanValue": false
+          },
+          "published_at": {
+            "stringValue": "2026-01-01T00:00:00Z"
+          },
+          "version": {
+            "stringValue": "1.58"
+          }
+        }
+      },
+      "desktop_releases/old": {
+        "fields": {
+          "build_number": {
+            "integerValue": "55"
+          },
+          "channel": {
+            "stringValue": "stable"
+          },
+          "download_url": {
+            "stringValue": "https://downloads.example.test/55/Omi.zip"
+          },
+          "ed_signature": {
+            "stringValue": "fixture-sig"
+          },
+          "is_live": {
+            "booleanValue": true
+          },
+          "published_at": {
+            "stringValue": "2026-01-01T00:00:00Z"
+          },
+          "version": {
+            "stringValue": "1.55"
+          }
+        }
+      },
+      "desktop_releases/previous": {
+        "fields": {
+          "build_number": {
+            "integerValue": "40"
+          },
+          "channel": {
+            "stringValue": "stable"
+          },
+          "download_url": {
+            "stringValue": "https://example.test/40/Omi.zip"
+          },
+          "ed_signature": {
+            "stringValue": "fixture-sig"
+          },
+          "is_critical": {
+            "booleanValue": true
+          },
+          "is_live": {
+            "booleanValue": true
+          },
+          "published_at": {
+            "stringValue": "2026-01-01T00:00:00Z"
+          },
+          "version": {
+            "stringValue": "40"
+          }
+        }
+      },
+      "desktop_releases/stable": {
+        "fields": {
+          "build_number": {
+            "integerValue": "56"
+          },
+          "channel": {
+            "stringValue": "stable"
+          },
+          "download_url": {
+            "stringValue": "https://downloads.example.test/56/Omi.zip"
+          },
+          "ed_signature": {
+            "stringValue": "fixture-sig"
+          },
+          "is_critical": {
+            "booleanValue": true
+          },
+          "is_live": {
+            "booleanValue": true
+          },
+          "published_at": {
+            "stringValue": "2026-01-01T00:00:00Z"
+          },
+          "version": {
+            "stringValue": "1.56"
+          }
+        }
+      },
+      "desktop_releases/stage": {
+        "fields": {
+          "build_number": {
+            "integerValue": "57"
+          },
+          "channel": {
+            "stringValue": "staging"
+          },
+          "download_url": {
+            "stringValue": "https://downloads.example.test/57/Omi.zip"
+          },
+          "ed_signature": {
+            "stringValue": "fixture-sig"
+          },
+          "is_live": {
+            "booleanValue": true
+          },
+          "published_at": {
+            "stringValue": "2026-01-01T00:00:00Z"
+          },
+          "version": {
+            "stringValue": "1.57"
+          }
+        }
+      },
+      "desktop_releases/withdrawn": {
+        "fields": {
+          "build_number": {
+            "integerValue": "100"
+          },
+          "channel": {
+            "stringValue": "stable"
+          },
+          "download_url": {
+            "stringValue": "https://example.test/100/Omi.zip"
+          },
+          "ed_signature": {
+            "stringValue": "fixture-sig"
+          },
+          "is_critical": {
+            "booleanValue": true
+          },
+          "is_live": {
+            "booleanValue": false
+          },
+          "published_at": {
+            "stringValue": "2026-01-01T00:00:00Z"
+          },
+          "version": {
+            "stringValue": "100"
+          }
+        }
+      }
+    },
+    "id_seed": 1,
+    "providers": [],
+    "redis": {}
+  },
+  "id": "voice-proxy-latest-rollback",
+  "normalize": [],
+  "python": {
+    "commit": "1867b4a082717ff1efab715ed444af1dbacb845a",
+    "recorder": "port-goldens/1"
+  },
+  "rules": [
+    "vp-latest"
+  ],
+  "schema": "parity-case/v1",
+  "then": {
+    "body": {
+      "build_number": 56,
+      "download_url": "https://downloads.example.test/56/Omi.zip",
+      "is_critical": true,
+      "version": "1.56"
+    },
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 8,
+      "firestore_writes": 0,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {},
+    "headers": {
+      "content-type": "application/json"
+    },
+    "status": 200
+  },
+  "unit": "voice-proxy",
+  "when": {
+    "headers": [],
+    "method": "GET",
+    "path": "/updates/latest"
+  }
+}

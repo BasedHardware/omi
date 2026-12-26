@@ -12,6 +12,7 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/api/workstreams"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/pyvalue"
 )
 
 const attentionCollection = "processing_attention_items"
@@ -65,10 +66,12 @@ type retryClaim struct {
 }
 
 type attentionConversation struct {
-	Deleted    bool    `firestore:"deleted"`
-	IsDeleted  bool    `firestore:"is_deleted"`
-	UserTitle  *string `firestore:"user_title"`
-	Structured struct {
+	Recording    bool    `firestore:"recording"`
+	Finalization string  `firestore:"finalization_status"`
+	Deleted      bool    `firestore:"deleted"`
+	IsDeleted    bool    `firestore:"is_deleted"`
+	UserTitle    *string `firestore:"user_title"`
+	Structured   struct {
 		Title    *string `firestore:"title"`
 		Overview string  `firestore:"overview"`
 	} `firestore:"structured"`
@@ -167,6 +170,9 @@ func (s *Store) projectAttention(tx *docstore.Tx, owner string, fields map[strin
 	if decodeErr := json.Unmarshal(raw, &row); decodeErr != nil {
 		return nil, nil, decodeErr
 	}
+	if row.Failure == "v3_size_quarantine" {
+		return quarantineAttention(tx, row.AttentionItem, now)
+	}
 	conversation, resolved, err := readAttentionConversation(tx, owner, row.ConversationID)
 	if err != nil {
 		return nil, nil, err
@@ -186,6 +192,30 @@ func (s *Store) projectAttention(tx *docstore.Tx, owner string, fields map[strin
 	return item, changes, nil
 }
 
+// Quarantined recordings supply timing and the pending obligation only.
+func quarantineAttention(tx *docstore.Tx, item workstreams.AttentionItem, now time.Time) (*workstreams.AttentionItem, map[string]any, error) {
+	docs, err := tx.GetMasked("conversations", []string{item.ConversationID}, []string{"v3_pending", "deleted", "is_deleted", "started_at", "finished_at", "created_at"})
+	if err != nil {
+		return nil, nil, err
+	}
+	source := docs[0].Fields
+	if !pyvalue.Truthy(source["v3_pending"]) || pyvalue.Truthy(source["deleted"]) || pyvalue.Truthy(source["is_deleted"]) {
+		return nil, map[string]any{"active": false, "resolved_at": now}, nil
+	}
+	item.Title, item.StartedAt, item.Duration = nil, nil, 0
+	start, ok := source["started_at"].(time.Time)
+	if !ok {
+		start, ok = source["created_at"].(time.Time)
+	}
+	if ok {
+		item.StartedAt = &start
+		if end, ok := source["finished_at"].(time.Time); ok {
+			item.Duration = apix.Float(max(0, end.Sub(start).Seconds()))
+		}
+	}
+	return &item, nil, nil
+}
+
 func readAttentionConversation(tx *docstore.Tx, owner, id string) (attentionConversation, bool, error) {
 	ref, err := docstore.Doc("users", owner, "conversations", id)
 	if err != nil {
@@ -193,7 +223,7 @@ func readAttentionConversation(tx *docstore.Tx, owner, id string) (attentionConv
 	}
 	var row attentionConversation
 	found, err := tx.Get(ref, &row)
-	return row, !found || row.Deleted || row.IsDeleted || row.Structured.Overview != "", err
+	return row, !found || row.Deleted || row.IsDeleted || row.Structured.Overview != "" || row.Recording && row.Finalization == "completed", err
 }
 
 func readAttentionClaim(tx *docstore.Tx, owner, id, generation string) (retryClaim, error) {

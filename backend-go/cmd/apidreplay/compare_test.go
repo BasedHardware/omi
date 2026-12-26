@@ -6,24 +6,10 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"math"
-	"net/http/httptest"
 	"sort"
 	"strings"
 	"testing"
 )
-
-func responseBody(got *httptest.ResponseRecorder) any {
-	if got.Body.Len() == 0 {
-		return nil
-	}
-	if strings.Contains(got.Header().Get("Content-Type"), "json") {
-		var v any
-		if json.Unmarshal(got.Body.Bytes(), &v) == nil {
-			return v
-		}
-	}
-	return map[string]any{"$text": got.Body.String()}
-}
 
 // diffKeyed reports every key whose value differs, and keys only one side wrote.
 func diffKeyed(t *testing.T, what string, got, want any, equal func(t *testing.T, a, b any) bool) {

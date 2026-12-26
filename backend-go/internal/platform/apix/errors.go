@@ -5,6 +5,8 @@ import (
 	"net/url"
 	"slices"
 	"strconv"
+
+	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
 )
 
 // Reason is why a request ended as it did: the closed label on the request metric and the
@@ -146,3 +148,6 @@ type issueWire struct {
 	Input   any            `json:"input"`
 	Context map[string]any `json:"ctx,omitempty"`
 }
+
+// DeletionsUnread lets units classify a failed marker check without importing the store.
+func DeletionsUnread(err error) bool { return errors.Is(err, docstore.ErrDeletionsUnread) }

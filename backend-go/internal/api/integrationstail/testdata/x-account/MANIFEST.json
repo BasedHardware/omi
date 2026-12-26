@@ -1,0 +1,84 @@
+{
+  "cases": [
+    {
+      "id": "x-account-disconnect-already",
+      "sha256": "b243609d64fdb2f25660cc6dce2160ae9671e87bd9d7c82badad88101d3334bd"
+    },
+    {
+      "id": "x-account-disconnect-default",
+      "sha256": "db2c8b5071c1845e9715e7d3af157107f30537313dc75fccd6b2b78f00658068"
+    },
+    {
+      "id": "x-account-disconnect-deleting",
+      "sha256": "59f0e38ff57c9677031a7e239f30e9051665c22d84099955ccbca4dc5aabf84c"
+    },
+    {
+      "id": "x-account-disconnect-empty",
+      "sha256": "803c406856895dd1998ab71ed506548bdb3ed977ad57c9c6fff56be3a9e329f4"
+    },
+    {
+      "id": "x-account-disconnect-no-auth",
+      "sha256": "2bacfc511319f077afe660baa30cca285f60b68d0b645be044b3241d202166c2"
+    },
+    {
+      "id": "x-account-disconnect-other",
+      "sha256": "8dff0fda77fe3491da5e56ef34f7141b30ee5f6708d3d9b040420b8fd8adc52a"
+    },
+    {
+      "id": "x-account-oauth-url-custom",
+      "sha256": "2addfeb8dbbd06d2e6d5d5b7c5f9a57562bca068db4be09f50c37cfedee1cd59"
+    },
+    {
+      "id": "x-account-oauth-url-default",
+      "sha256": "4bb7dfc633c8a85aeb2f37abc4c67ffa0bd303b80b0794bd97769101adbad91c"
+    },
+    {
+      "id": "x-account-oauth-url-deleting",
+      "sha256": "f3ca0fb829163220df3240a86f0288ceed56be4aa307152ec1d890550dc47227"
+    },
+    {
+      "id": "x-account-oauth-url-dev",
+      "sha256": "8e79ca0120d1cc63ef34929ec441dce0e6dd9c7d03c1bef93f9f87950f238c03"
+    },
+    {
+      "id": "x-account-oauth-url-disabled",
+      "sha256": "2b8f326986e103f063c1e541b30f8f36b2c4e7971d23bf90c048ee42f2ead5d6"
+    },
+    {
+      "id": "x-account-oauth-url-empty",
+      "sha256": "8e31d9be9db15696787017a7ef734f4eb0c8cfd3d55be766e5bd18e4e2f69c28"
+    },
+    {
+      "id": "x-account-oauth-url-invalid",
+      "sha256": "c3ed0ac92a9568ceb28dec9d1b322bfd153c6c756fc5362a55e8aa3edf7b762f"
+    },
+    {
+      "id": "x-account-oauth-url-mac",
+      "sha256": "ef36c5f533130bb4be391486b8474294a93216f6e5f45985785deaf0f5a9d24e"
+    },
+    {
+      "id": "x-account-oauth-url-no-auth",
+      "sha256": "dba85255f4e62ae76b02418db3879814a81c038a90e92b5a0b1b144a58b18c4a"
+    },
+    {
+      "id": "x-account-oauth-url-no-scopes",
+      "sha256": "d693086b6f166bb2b6bbf1b9502d149b2b4f5ba1ceaa037317669ca058bab2f5"
+    },
+    {
+      "id": "x-account-oauth-url-omi",
+      "sha256": "6b50fa2784608250ff26a0e96d03927b96955fcea817bdbae4a4808afe7dd574"
+    }
+  ],
+  "python": {
+    "commit": "30236f8244adc2c70f05a0468cac09bb1a27daa0",
+    "recorder": "port-goldens/1"
+  },
+  "python_sources": {
+    "backend/database/users.py": "8b54893ea1d3bb0f90ae902812f47a1c54a51045f6b07d8ba0a18e74ad56ac39",
+    "backend/routers/x_connector.py": "28fdc7e6850f4be27459fa6083ae2b42838e1637ee3dec479b47a8e8acebe983",
+    "backend/utils/other/endpoints.py": "3ada8bdfe77e72b46fa1225b948ee4fa79d520902ebf79c1310fb9ff801d91f0",
+    "backend/utils/x_connector.py": "d138f24a4528859d4b217f66ffafa15e5053e4c8d9ea460832eca7335abfc86c"
+  },
+  "schema": "parity-manifest/v1",
+  "unit": "x-account"
+}

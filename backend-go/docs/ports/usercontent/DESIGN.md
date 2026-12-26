@@ -19,16 +19,16 @@ snapshot. Require the stored rating UID to match the caller.
 | Route | Python lines | Behavior and D4 constraints |
 | --- | --- | --- |
 | GET analytics/memory_summary | 917–927 | Legacy analytics lookup. Go also requires an owned conversation and rejects a mismatched owner. |
-| GET daily-summaries | 2294–2309 | Newest first, valid rows before offset. Go bounds the scan at 1,000 rows. |
-| GET daily-summaries/search | 2390–2411 | All folded terms across readable fields, newest 365 rows. |
-| GET daily-summaries/{summary_id} | 2414–2426 | Missing yields 404, malformed yields 503. |
+| GET daily-summaries | 2294–2309 | Newest first, valid rows before offset. Go bounds the scan at 1,000 rows. (Python until learning references refresh in Go) |
+| GET daily-summaries/search | 2390–2411 | All folded terms across readable fields, newest 365 visible recaps within 1,000 stored rows; past those, search returns the matches it found (Python reads on). (Python until learning references refresh in Go) |
+| GET daily-summaries/{summary_id} | 2414–2426 | Missing yields 404, malformed yields 503. (Python until learning references refresh in Go) |
 | GET /v1/daily-summaries/{summary_id}/shared | 2572–2610 | Public. Resolve Redis owner, check deletion and visibility, answer 404 when a source conversation is deleted, hidden or no longer stored (a source that an automatic merge redirected counts as the conversation it points to) and 503 when that cannot be read, project public fields and omit hourly detail. |
 | GET people | 786–807 | Active people, optional conversation stats, sample signing requested by default. |
 | GET people/{person_id} | 766–783 | Hide dismissed and malformed people. Sample signing defaults off. |
 | GET developer/webhook/{wtype} | 593–595 | Read raw Redis setting, empty when absent. |
 | POST analytics/memory_summary | 903–914 | Validate and acknowledge only. Keep separate from GET allowlists. |
 
-Keep the three owner recap reads on Python where live learning references are required.
+Keep all three owner recap reads on Python until Go ports `refresh_recap_learning_refs` from `utils/memory/recap_review.py`.
 Go returns stored references. Python resolves replacements and omissions after filtering.
 People reads need the voice learning projection, scan budget behavior and GCS signer for
 full parity. Go uses stored fields and returns an empty sample list when signing is requested.
@@ -42,7 +42,7 @@ Read classification alone does not establish response parity.
 | GET developer/webhooks/status | 633–656 | Initializes missing Redis toggles for five types. |
 | POST analytics/chat_message | 930–1006 | Update a matching message, analytics and ledger. Go fences these together, protects other owners and lacks Python's optional LangSmith submission. |
 | POST desktop-usage/daily | 2260–2287 | Rate limited per owner. Merge device counters by maximum and seed absent timezone with a six-hour cache hint. Go rejects slash-containing device IDs. |
-| PATCH daily-summaries/{summary_id}/visibility | 2429–2444 | Validate private/shared, update Firestore then Redis. |
+| PATCH daily-summaries/{summary_id}/visibility | 2429–2444 | Validate private/shared and check owner visibility in the write transaction. Hidden recaps return 404. Update Redis after commit. |
 | DELETE daily-summaries/{summary_id} | 2447–2458 | Delete and remove matching share lookup through the injected index. |
 | PATCH ai-profile | 2910–2921 | Merge non-null fields, record source and generation time, invalidate versioned cache after commit. |
 | DELETE ai-profile | 2924–2928 | Remove field and invalidate configured cache. Returns 204. |

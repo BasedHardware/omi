@@ -51,6 +51,7 @@ func openDevReads(t *testing.T) *cardBench {
 	t.Helper()
 	t.Setenv("APID_LOG_SUCCESS_REQUESTS", "on")
 	c, _ := openCards(t, false)
+	c.owner = "owner-" + c.keyID // so no line can pass the key id off as the uid
 	c.grant(t, allDevScopes)
 	c.seedDevReads(t, c.owner, "s1")
 	return &c

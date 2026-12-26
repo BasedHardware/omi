@@ -74,6 +74,12 @@ func decodeMutation(in apix.Input) (Mutation, *apix.Error) {
 	if refused != nil {
 		return Mutation{}, refused
 	}
+	mutation, err := mutationHeaders(in)
+	mutation.WorkstreamID = id
+	return mutation, err
+}
+
+func mutationHeaders(in apix.Input) (Mutation, *apix.Error) {
 	var issues []apix.Issue
 	key := in.Header("Idempotency-Key")
 	switch {
@@ -102,7 +108,7 @@ func decodeMutation(in apix.Input) (Mutation, *apix.Error) {
 	if len(issues) > 0 {
 		return Mutation{}, apix.Invalid(issues...)
 	}
-	return Mutation{WorkstreamID: id, Key: key, Generation: int64(generation)}, nil
+	return Mutation{Key: key, Generation: int64(generation)}, nil
 }
 
 func decodeCheckpoint(in apix.Input) (CheckpointWrite, *apix.Error) {

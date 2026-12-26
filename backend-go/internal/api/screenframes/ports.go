@@ -42,11 +42,10 @@ type PromotionStore interface {
 // ScreenshotStore owns settings and the metadata of approved screenshots.
 type ScreenshotStore interface {
 	Settings(context.Context, apix.Call, *bool) (bool, error)
-	FrameSet(context.Context, apix.Call, string, string, bool) (StoredSet, error)
+	FrameSet(context.Context, apix.Call, string, string, *Client) (StoredSet, error)
 	SharedSet(context.Context, apix.Call, string, string) (StoredSet, error)
-	SetSharing(context.Context, apix.Call, string, bool) error
-	DeleteFrames(context.Context, apix.Call, string, string, string) ([]Object, StoredSet, error)
-	CompleteFrameDeletion(context.Context, apix.Call, string, Object) error
+	SetSharing(context.Context, apix.Call, string, bool, Client) error
+	DeleteFrames(context.Context, apix.Call, string, string, string) error
 }
 
 // Object identifies storage by owner and an opaque key. Conversation is set for screenshots.
@@ -60,6 +59,11 @@ type SignedPair struct {
 	ContentExpires, ThumbnailExpires time.Time
 }
 
+// Signer produces URLs for approved screenshots.
+type Signer interface {
+	Sign(context.Context, apix.Call, Object) (SignedPair, error)
+}
+
 // Objects is the private object store and signer. Put and Copy must be create-only and
 // retry-safe. Delete removes both variants for screenshots and succeeds for absent objects.
 type Objects interface {
@@ -67,7 +71,7 @@ type Objects interface {
 	Copy(context.Context, apix.Call, Object, Object) error
 	Read(context.Context, apix.Call, Object) ([]byte, error)
 	Delete(context.Context, apix.Call, Object) error
-	Sign(context.Context, apix.Call, Object) (SignedPair, error)
+	Signer
 }
 
 // Ports are the unit's runtime dependencies. Missing optional effects fail closed.

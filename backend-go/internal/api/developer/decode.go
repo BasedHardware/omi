@@ -3,9 +3,11 @@ package developer
 import (
 	"fmt"
 	"math"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
 )
@@ -217,11 +219,44 @@ func screenDate(value *string, field string) (*time.Time, *apix.Error) {
 	if value == nil || *value == "" {
 		return nil, nil
 	}
-	at, err := time.Parse(time.DateOnly, *value)
-	if err != nil {
+	at, ok := strptimeDate(*value)
+	if !ok {
 		return nil, badRequest(fmt.Sprintf("Invalid %s format: '%s'. Expected YYYY-MM-DD.", field, *value))
 	}
 	return &at, nil
+}
+
+// strptimeYMD is CPython's _strptime pattern for "%Y-%m-%d": \d is any decimal digit, the
+// alternatives are tried in order, and the whole value must be consumed.
+var strptimeYMD = regexp.MustCompile(`^(\p{Nd}{4})-(1[0-2]|0[1-9]|[1-9])-(3[01]|[12]\p{Nd}|0[1-9]|[1-9]| [1-9])`)
+
+// strptimeDate is datetime.strptime(value, "%Y-%m-%d") at UTC midnight
+// (utils/mcp_data.py:15-26): "2026-1-2" and "2026-01- 2" are dates, "2026-02-30" is not.
+func strptimeDate(value string) (time.Time, bool) {
+	m := strptimeYMD.FindStringSubmatch(value)
+	if m == nil || len(m[0]) != len(value) {
+		return time.Time{}, false
+	}
+	year, month, day := decimal(m[1]), decimal(m[2]), decimal(strings.TrimSpace(m[3]))
+	at := time.Date(year, time.Month(month), day, 0, 0, 0, 0, time.UTC)
+	if year < 1 || at.Day() != day || at.Month() != time.Month(month) {
+		return time.Time{}, false
+	}
+	return at, true
+}
+
+// decimal is int() of decimal digits from any script: Unicode lays each script's digits out
+// as runs of ten from zero.
+func decimal(digits string) int {
+	n := 0
+	for _, r := range digits {
+		zero := r
+		for unicode.IsDigit(zero - 1) {
+			zero--
+		}
+		n = n*10 + int(r-zero)%10
+	}
+	return n
 }
 
 func decodeActions(in apix.Input) (PageQuery, *apix.Error) {

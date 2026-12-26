@@ -4,12 +4,15 @@
 {"method":"GET","path":"/.well-known/oauth-protected-resource"}
 {"method":"GET","path":"/.well-known/oauth-protected-resource/v1/mcp"}
 {"method":"GET","path":"/.well-known/oauth-protected-resource/v1/mcp/sse"}
+{"method":"GET","path":"/download"}
 {"method":"GET","path":"/email/unsubscribe"}
 {"method":"GET","path":"/health"}
 {"method":"GET","path":"/metrics"}
 {"method":"GET","path":"/ready"}
+{"method":"GET","path":"/updates/latest"}
 {"method":"GET","path":"/v1/account/cutover/control"}
 {"method":"GET","path":"/v1/action-items/shared/fixture"}
+{"method":"GET","path":"/v1/admin/device-diagnostics/AFAFAFAFAFAF"}
 {"method":"GET","path":"/v1/admin/fair-use/case/FU-123456789ABC"}
 {"method":"GET","path":"/v1/admin/fair-use/flagged"}
 {"method":"GET","path":"/v1/admin/fair-use/user/uid-test-admin"}
@@ -84,7 +87,6 @@
 {"method":"GET","path":"/v1/task-integrations/default"}
 {"method":"GET","path":"/v1/telemetry/client/aggregates"}
 {"method":"GET","path":"/v1/trends"}
-{"method":"GET","path":"/v1/tts/voices"}
 {"method":"GET","path":"/v1/users/assistant-settings"}
 {"method":"GET","path":"/v1/users/available-languages"}
 {"method":"GET","path":"/v1/users/deletion-status"}
@@ -104,7 +106,6 @@
 {"method":"GET","path":"/v1/users/store-recording-permission"}
 {"method":"GET","path":"/v1/users/training-data-opt-in"}
 {"method":"GET","path":"/v1/users/transcription-preferences"}
-{"method":"GET","path":"/v1/users/voice"}
 {"method":"GET","path":"/v1/users/voice-profile-settings"}
 {"method":"GET","path":"/v1/wrapped/2026"}
 {"method":"GET","path":"/v2/agent/status"}
@@ -134,6 +135,7 @@
 {"method":"GET","path":"/v2/sync-local-files/bp_go_0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"}
 {"method":"GET","path":"/v2/sync-local-files/held-audio"}
 {"method":"GET","path":"/v2/sync-local-files/held-audio/missing/audio"}
+{"method":"GET","path":"/v2/sync-local-files/held-audio/s/audio"}
 {"method":"GET","path":"/v3/memories/review-queue/fixture"}
 {"method":"GET","path":"/v3/speech-profile"}
 {"method":"GET","path":"/v3/speech-profile/status"}

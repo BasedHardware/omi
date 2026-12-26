@@ -24,6 +24,9 @@ func (d *bodyDecoder) add(field, kind, message string) {
 		v.Msg = "String should match pattern '" + pattern + "'"
 		v.Context = map[string]any{"pattern": pattern}
 	}
+	if kind == "missing" {
+		v.Input = d.payload
+	}
 	d.issues = append(d.issues, v)
 }
 

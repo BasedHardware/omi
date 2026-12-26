@@ -28,6 +28,9 @@ import (
 func renameOwner(raw []byte, uid string) []byte {
 	pairs := []string{hashHex(caseUID), hashHex(uid), indexJobID(caseUID), indexJobID(uid), hashHex(caseUID + ":inbox-test-key"), hashHex(uid + ":inbox-test-key"),
 		hashHex(fmt.Sprintf("[%q]", caseUID)), hashHex(fmt.Sprintf("[%q]", uid))}
+	for _, key := range []string{chatKey, ":realtime_hub:turn-1", ":realtime_hub:two"} {
+		pairs = append(pairs, hashHex(caseUID+key), hashHex(uid+key))
+	}
 	if strings.Contains(string(raw), "/dev-harness/chat-first/") {
 		pairs = append(pairs, hashHex(caseUID+"-disabled"), hashHex(uid+"-disabled"))
 		for _, key := range []string{"cold_start\x1fcold-start:1", "daily_opener\x1fdaily:chat-first-e2e", "deferral_reraise\x1fchat-first-e2e-question-v1"} {

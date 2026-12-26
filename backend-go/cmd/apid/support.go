@@ -65,6 +65,7 @@ func (b *batch) configureAuth(auth apix.Authenticators, project string, names []
 		}
 	}
 	auth[apix.AuthAdminKey], auth[apix.AuthAdminKeyUID] = appsstore.AdminAuth{Admin: registryAdmin{admin}}, admin
+	auth[apix.AuthAdminKey] = supportadmin.TicketAuth{Authenticator: auth[apix.AuthAdminKey]}
 	if slices.Contains(names, "fair-use") {
 		auth[apix.AuthAdminKey] = supportadminstore.FairUseAdmin{Authenticator: auth[apix.AuthAdminKey]}
 	}

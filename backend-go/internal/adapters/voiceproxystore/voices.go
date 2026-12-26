@@ -1,4 +1,4 @@
-// Package voiceproxystore implements the staged voice proxy's datastore and model pick ports.
+// Package voiceproxystore implements desktop release and voice preference storage.
 package voiceproxystore
 
 import (

@@ -721,6 +721,11 @@ other methods and paths and any query containing `include_transcript`, `folder_i
 `starred` or `offset`, including empty, false and zero values. A misrouted query
 fails closed. The inverse removes only this wave's rules.
 
+Adding `developer-read` to an allowlist that holds `developer-cards` mounts
+`developer-read.txt`: the card list plus the unit's eight GETs, writable only because a
+credential-cache miss stamps `last_used_at`. No wave routes them and `values-prod.yaml`
+does not load the unit, so the normal install is unchanged.
+
 The planner blocks traffic above zero pending a read-budget decision. With six
 matching documents and no folders, `TestDeveloperCardBudget` measures these Go
 Firestore RPC document counts against the Python source contract.

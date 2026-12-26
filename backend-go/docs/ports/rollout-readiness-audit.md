@@ -44,6 +44,7 @@ below. A successful dependency check alone cannot establish liveness during drai
 | listend | /healthz | /readyz | :8080. /livez aliases liveness. Drain keeps liveness at 200 and flips readiness to 503. |
 | maintd | — | — | One-shot maintenance job |
 | pushd | /health | /ready | Readiness fails during drain |
+| supportd | /healthz | /readyz | Ops 127.0.0.1:9090. |
 | workerd | /healthz | /readyz | :8080. /health and /ready are aliases. Readiness checks the queue and shutdown. |
 
 ## Release matrix

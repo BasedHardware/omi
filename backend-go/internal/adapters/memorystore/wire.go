@@ -1,9 +1,12 @@
 package memorystore
 
 import (
+	"encoding/json"
 	"errors"
 	"time"
 	"unicode/utf8"
+
+	"github.com/BasedHardware/omi/backend-go/internal/api/memories"
 )
 
 var errReviewValue = errors.New("invalid persisted review response value")
@@ -11,7 +14,9 @@ var errReviewValue = errors.New("invalid persisted review response value")
 // reviewValue applies Python's JSON representation of Firestore values in response extras.
 func reviewValue(value any) (any, error) {
 	switch v := value.(type) {
-	case nil, string, bool, int, int64, float64, []string:
+	case float64:
+		return json.Number(memories.PythonText(v)), nil
+	case nil, string, bool, int, int64, []string:
 		return v, nil
 	case time.Time:
 		at := v.UTC().Truncate(time.Microsecond)

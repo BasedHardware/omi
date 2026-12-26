@@ -40,7 +40,25 @@ type Call interface {
 	// name. With an Idempotency-Key header it is the same on every retry of the request;
 	// without one it is unique to this request.
 	Operation(name string) string
+	// Attribution names the request in an audit record. Use it for audit lines only.
+	Attribution() Attribution
 	sealed()
+}
+
+// Attribution is what an audit line may say about the request: the route pattern, never the
+// URL path, whose ids are caller text; the socket peer's host (request.client.host, which
+// uvicorn takes from the connection unless the peer is a trusted proxy) and the User-Agent.
+type Attribution struct {
+	Route, PeerHost, UserAgent string
+}
+
+// InputAttribution is Attribution for a fence on route, which sees every header.
+func InputAttribution(in Input, route string) Attribution {
+	a := Attribution{Route: route, PeerHost: auditRemoteHost(in.RemoteAddr)}
+	if in.Header != nil {
+		a.UserAgent = in.Header("User-Agent")
+	}
+	return a
 }
 
 // Principal is the authenticated caller.

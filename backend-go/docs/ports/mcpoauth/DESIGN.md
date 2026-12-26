@@ -115,6 +115,15 @@ The developer unit owns the two MCP key reads. The integrations unit owns status
 | Refresh outside grace | Mark replay and invalidate the grant. Token validation always checks grant status. |
 | External calls | Provider failure returns an HTML error page. The app setup check must complete before enablement. |
 
+## Hosted tool decisions before traffic
+
+| Tool | Visibility |
+|---|---|
+| `get_memories` | Keep Go’s stricter raw source evidence filter. Python does not apply this filter. Confirm the difference before traffic. |
+| `search_memories` | Keep the same stricter evidence filter and confirm it before traffic. |
+| `get_action_items` sync | Go omits hidden and quarantined rows that Python includes. Decide the sync contract before traffic. |
+| `get_daily_summaries` | Go projects stored learned memories. Keep Python routing pending live reference refresh. |
+
 ## Parity traps and remaining adapter work
 
 Discovery at the unqualified root describes the legacy /sse audience.

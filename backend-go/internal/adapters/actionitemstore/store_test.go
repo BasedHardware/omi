@@ -341,3 +341,62 @@ func TestDeleteSplitsALargeRequestIntoWholeTransactions(t *testing.T) {
 		t.Errorf("%d rows left after deleting 510, err %v", len(left), err)
 	}
 }
+
+func TestTaskVisibilityAtReadAndMutation(t *testing.T) {
+	a := serve(t, options{})
+	ctx := t.Context()
+	set := func(key string, fields map[string]any) {
+		if _, err := a.docs.Raw.Doc("users/"+a.uid+"/"+key).Set(ctx, fields); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, flag := range []string{"hidden", "suppressed", "pre_pairing_quarantined"} {
+		a.seed(t, flag, map[string]any{flag: true, "description": flag, "conversation_id": "source", "completed": false})
+	}
+	a.seed(t, "linked", map[string]any{"description": "linked", "conversation_id": "source", "completed": false})
+	set("conversations/source", map[string]any{"id": "source"})
+	const list = "GET /v1/action-items"
+	const conv = "GET /v1/conversations/{conversation_id}/action-items"
+	source := request{path: map[string]string{"conversation_id": "source"}}
+	if got := listed(a.ok(t, conv, source)); len(got) != 1 || got[0] != "linked" {
+		t.Fatal(got)
+	}
+	if page, err := a.store.IntegrationList(ctx, a.call, actionitemstore.ListQuery{Limit: 10}); err != nil || len(page.Rows) != 1 || page.Rows[0].ID != "linked" {
+		t.Fatal(page, err)
+	}
+	first, err := a.do(t, a.call, list, request{})
+	if err != nil || len(listed(decoded(t, first))) != 1 {
+		t.Fatal(first, err)
+	}
+	set("deleted_conversations/source", map[string]any{"id": "source"})
+	for _, r := range []request{{headers: map[string]string{"If-None-Match": first.Header["ETag"]}}, {query: map[string]string{"conversation_id": "source"}}} {
+		if got := listed(a.ok(t, list, r)); len(got) != 0 {
+			t.Fatal(got)
+		}
+	}
+	change := item("linked")
+	change.body = `{"description":"changed"}`
+	toggle := item("linked")
+	toggle.query = map[string]string{"completed": "true"}
+	for route, r := range map[string]request{
+		"GET /v1/action-items/{action_item_id}":             item("linked"),
+		"PATCH /v1/action-items/{action_item_id}":           change,
+		"PATCH /v1/action-items/{action_item_id}/completed": toggle,
+		"DELETE /v1/action-items/{action_item_id}":          item("linked"),
+		conv: source, conv + "/count": source,
+	} {
+		if e := a.refused(t, a.call, route, r); e.Status != 404 {
+			t.Fatalf("%s: %v", route, e)
+		}
+	}
+	if got := a.stored(t, "linked"); got["description"] != "linked" || got["completed"] != false {
+		t.Fatal(got)
+	}
+	set("conversations/held", map[string]any{"pre_pairing_quarantined": true})
+	source.path["conversation_id"] = "held"
+	for _, route := range []string{conv, conv + "/count"} {
+		if e := a.refused(t, a.call, route, source); e.Status != 404 {
+			t.Fatal(e)
+		}
+	}
+}

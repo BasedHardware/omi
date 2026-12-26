@@ -1,0 +1,81 @@
+{
+  "cases": [
+    {
+      "id": "chunk-diagnostics-bad-page",
+      "sha256": "ec9c1f45c32bf81c230850bef9cca661302104c9d09d6fae0e94901caee87f1c"
+    },
+    {
+      "id": "chunk-diagnostics-deleting",
+      "sha256": "c57bda24c5825d004e09a5d7900601a9b9aaf04d9f696814182157ec6082c386"
+    },
+    {
+      "id": "chunk-diagnostics-disabled",
+      "sha256": "0db5210dd646b220b142118bd21065bcbff1232a637e258e87d2436a20b3fcd9"
+    },
+    {
+      "id": "chunk-diagnostics-empty",
+      "sha256": "0fa7cfac620a43b55acf40f24bdef3706e00fdb83a08787a1f8fa9f47a555dfe"
+    },
+    {
+      "id": "chunk-diagnostics-extra-field",
+      "sha256": "aad50b1fba4c0ad271659ef45b5db227e3130120358fe5c43c47dbb8f232a70a"
+    },
+    {
+      "id": "chunk-diagnostics-future",
+      "sha256": "ee76446520273a816ed5d747bbbfd3ce3bb1726b870bee34b34b211d81084ada"
+    },
+    {
+      "id": "chunk-diagnostics-inactive-ttl",
+      "sha256": "9b3f02e54bc5ea25d5b2bf933181eaf85bc53104fcf8330249cffc6550b5767b"
+    },
+    {
+      "id": "chunk-diagnostics-invalid-interval",
+      "sha256": "70a97519705af9473dc64e333907a18632f117b3265e1b71f84425bc18ea1a05"
+    },
+    {
+      "id": "chunk-diagnostics-limited",
+      "sha256": "f31fcad226016b58b538ff3f1aa3f787f6eaa91b46d96358fbc898fe83c46b29"
+    },
+    {
+      "id": "chunk-diagnostics-many",
+      "sha256": "82cf1061965737a9310fcbdfaffb60f92db159912ab2fc4fb5a7b8b8ccfe9a09"
+    },
+    {
+      "id": "chunk-diagnostics-missing-auth",
+      "sha256": "29305743f9e484ba92228c5ed7ab327df5d0b531b8f58216474661312c24e43e"
+    },
+    {
+      "id": "chunk-diagnostics-old",
+      "sha256": "da1f25844cb3a658d5a4b4d7a7cc82557ab046ac3eb1ee6a3e2011d1cd015a0b"
+    },
+    {
+      "id": "chunk-diagnostics-one",
+      "sha256": "fecea7e52e05be879e10c24ca9f16b4edb30f1d48aaaf930a87919510619eb44"
+    },
+    {
+      "id": "chunk-diagnostics-other-platform",
+      "sha256": "befc01f678b8460f7fd34837e5b8279c576878b7d8fe2a3bed066b215d91ba68"
+    },
+    {
+      "id": "chunk-diagnostics-redis-down",
+      "sha256": "13af5408cd19d2eb13f6939311fd4d140270768b48f5898452e48b33e2db1e63"
+    },
+    {
+      "id": "chunk-diagnostics-unenrolled",
+      "sha256": "10ecdebe7e46ba9cb89f09f512c3353296fd027222e5693f0d6364616cc98b00"
+    }
+  ],
+  "python": {
+    "commit": "18925794b2b2b4acb04e465719aecb54cc9bb946",
+    "recorder": "port-goldens/1"
+  },
+  "python_sources": {
+    "backend/database/chunk_diagnostics.py": "cea81c9125b7c8e6bbc94229a64d12e8f1abbb539473170cf21d050c6d9e6805",
+    "backend/database/legal_holds.py": "209fe486ef51b75fb1bf31e9f812032fbd3fbd2002b84ce52b2206deb1404b37",
+    "backend/models/chunk_diagnostics.py": "3f81a8cceff02e8e3bd10803a4a2f15aa493f8533dd1c09fd3d2c4fefdaa36e3",
+    "backend/routers/device_diagnostics.py": "d5cbab0decbf637252b79ba17b8f7fe19c5cd42934edd59113f2190720f893ad",
+    "backend/utils/omi_flags.py": "e40a2118b22900b7e7e07cd1a4dd32111c7ee4089d664a29f0df44baa62b48ee"
+  },
+  "schema": "parity-manifest/v1",
+  "unit": "chunk-diagnostics"
+}

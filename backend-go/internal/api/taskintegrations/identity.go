@@ -151,3 +151,18 @@ func formatTimestamps(input any, utc bool) any {
 		return input
 	}
 }
+
+// DeviceID binds the install hash to a supported platform.
+func DeviceID(platform, hash string) string {
+	platform = strings.ToLower(strings.TrimSpace(platform))
+	hash = strings.ToLower(strings.TrimSpace(hash))
+	switch platform {
+	case "android", "ios", "linux", "macos", "web", "windows":
+	default:
+		return ""
+	}
+	if len(hash) != 8 || strings.Trim(hash, "0123456789abcdef") != "" {
+		return ""
+	}
+	return platform + "_" + hash
+}

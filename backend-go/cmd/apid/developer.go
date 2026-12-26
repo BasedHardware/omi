@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"os"
 	"slices"
 	"strings"
@@ -123,7 +124,8 @@ func (b *batch) developerRead() (apix.Unit, error) {
 		ActionItems: s,
 		Folders:     developerFolders{folderstore.New(b.docs, func() (string, error) { return uuid.NewString(), nil })},
 		Fences:      developerFences(),
-		Limits:      b.developerLimit}), nil
+		Limits:      b.developerLimit,
+		Audit:       developerAudit{slog.Default()}}), nil
 }
 
 type developerFolders struct{ *folderstore.Store }
@@ -159,11 +161,13 @@ func (b *batch) configureMetadataFence(cfg *apix.Config, names []string) {
 	if !slices.Contains(names, "developer-read") {
 		return
 	}
+	audit := developerAudit{slog.Default()}
 	f := developer.MetadataFence{Limits: b}
+	cfg.LimitRefused = audit.shellLimit
 	for _, name := range []string{"ACCOUNT_CUTOVER_ENFORCEMENT", "DIRECTORY_ROUTING_MODE", "LADDER_V1_MCP_DAILY_CAPS_ENABLED"} {
 		if f.Refuse = developerPolicy(name); f.Refuse != nil {
 			break
 		}
 	}
-	cfg.Fences = append(cfg.Fences, f)
+	cfg.Fences = append(cfg.Fences, auditedFence{f, audit})
 }

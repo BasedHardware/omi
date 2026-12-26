@@ -128,6 +128,8 @@ type Ports struct {
 	Goals         GoalReads
 	Fences        Fences
 	Limits        RateBucket
+	// Audit writes Python's audit lines; nil writes none.
+	Audit Audit
 }
 
 const (

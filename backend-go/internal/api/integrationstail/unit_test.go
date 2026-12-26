@@ -20,11 +20,8 @@ func TestRouteDifference(t *testing.T) {
 		"PUT /v1/calendar/google/calendars",
 		"GET /v1/calendar/google/events",
 		"GET /v1/calendar/capture-gaps",
-		"POST /v1/import/limitless",
-		"POST /v1/import/transcripts",
 		"POST /v1/import/jobs/{job_id}/cancel",
 		"DELETE /v1/import/jobs/{job_id}",
-		"DELETE /v1/import/limitless/conversations",
 		"POST /v1/messaging/link-proofs",
 		"DELETE /v1/messaging/links/{link_id}",
 		"PATCH /v1/messaging/links/{link_id}",
@@ -35,7 +32,7 @@ func TestRouteDifference(t *testing.T) {
 		"POST /v1/x/disconnect",
 	}
 	var got []string
-	for _, r := range u.Routes {
+	for _, r := range append(u.Routes, integrationstail.JobUnit(nil).Routes...) {
 		got = append(got, r.Method+" "+r.Pattern)
 	}
 	slices.Sort(want)

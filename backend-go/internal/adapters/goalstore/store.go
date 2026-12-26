@@ -10,6 +10,7 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/redisx"
 )
 
 // Invalidator brackets a write that can affect cached task lists.
@@ -19,6 +20,7 @@ type Invalidator interface {
 
 // Store uses Firestore for goals, scores and workflow receipts.
 type Store struct {
+	Lists *redisx.Client
 	docs  *docstore.Store
 	clock clock.Clock
 	id    func() string

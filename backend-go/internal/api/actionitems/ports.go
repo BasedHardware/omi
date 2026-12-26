@@ -52,6 +52,7 @@ type ListQuery struct {
 	DueStart       *time.Time
 	DueEnd         *time.Time
 	Limit, Offset  int
+	Lookahead      bool
 	Budget         Budget
 }
 
@@ -59,6 +60,7 @@ type ListQuery struct {
 type ListResult struct {
 	Rows      []rules.Row
 	Truncated bool
+	HasMore   bool
 	// Documents is how many documents the read was billed for.
 	Documents int
 }
@@ -129,6 +131,7 @@ type Reader interface {
 	Get(ctx context.Context, call apix.Call, id string) (fields rules.Fields, found bool, err error)
 	// GetMany returns the rows for ids in order; a nil entry is a row that does not exist.
 	GetMany(ctx context.Context, call apix.Call, ids []string) ([]rules.Fields, error)
+	ShareItems(ctx context.Context, call apix.Call, ids []string) ([]rules.Fields, error)
 	List(ctx context.Context, call apix.Call, q ListQuery) (ListResult, error)
 	// IDs returns every id (completed nil), or the non-deleted ids of one bucket.
 	IDs(ctx context.Context, call apix.Call, completed *bool, budget Budget) (ids []string, truncated bool, err error)
@@ -155,6 +158,8 @@ type Writer interface {
 	Create(ctx context.Context, call apix.Call, order CreateOrder) (Created, error)
 	// Mutate applies one decision per id in one transaction: all writes commit or none.
 	Mutate(ctx context.Context, call apix.Call, mutation rules.Mutation, ids []string, options MutationOptions, decide Decide) ([]rules.Write, error)
+	// DeleteOne screens a product-visible row in the deleting transaction.
+	DeleteOne(ctx context.Context, call apix.Call, id string, screen Screen) error
 	// Delete removes rows in transactions of at most 499, each screened atomically.
 	Delete(ctx context.Context, call apix.Call, mutation rules.Mutation, ids []string, screen Screen) error
 }

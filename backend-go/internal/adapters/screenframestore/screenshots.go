@@ -5,7 +5,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"slices"
 	"time"
 
 	"github.com/BasedHardware/omi/backend-go/internal/api/screenframes"
@@ -31,13 +30,28 @@ func (s Store) Settings(ctx context.Context, call apix.Call, enabled *bool) (boo
 			}
 			return tx.Update(ref, map[string]any{settingsField: *enabled})
 		})
+		if errors.Is(err, docstore.ErrMissing) {
+			return false, screenframes.ErrScreenshotState
+		}
 		return *enabled, err
 	}
 	var value bool
 	err := s.Docs.ReadTenant(ctx, call, func(tx docstore.TenantReadTx) error {
-		var err error
-		value, err = tenantEnabled(tx)
-		return err
+		row, err := tenantRow(tx)
+		if err != nil {
+			return err
+		}
+		raw, exists := row[settingsField]
+		if !exists {
+			value = true
+			return nil
+		}
+		var valid bool
+		value, valid = screenframes.Toggle(raw)
+		if !valid {
+			return screenframes.ErrScreenshotState
+		}
+		return nil
 	})
 	return value, err
 }
@@ -47,40 +61,67 @@ func tenantEnabled(tx docstore.TenantReadTx) (bool, error) {
 	return boolField(row, settingsField, true), err
 }
 
-func enabledForOwner(tx *docstore.Tx, owner string) (bool, error) {
-	ref, err := ownerRef(owner)
-	if err != nil {
-		return false, err
+// ownedConversation also refuses recordings that are not a finished conversation.
+func ownedConversation(tx *docstore.Tx, owner, id string) (docstore.Ref, map[string]any, error) {
+	ref, row, err := conversation(tx, owner, id)
+	if err == nil && unavailableProduct(row) {
+		err = screenframes.ErrMissing
 	}
-	row, err := load(tx, ref)
-	return boolField(row, settingsField, true), err
+	return ref, row, err
 }
 
 // SetSharing updates the conversation-level screenshot visibility setting.
-func (s Store) SetSharing(ctx context.Context, call apix.Call, id string, enabled bool) error {
+func (s Store) SetSharing(ctx context.Context, call apix.Call, id string, enabled bool, client screenframes.Client) error {
+	var hidden historyCheck
+	if enabled && s.History != nil {
+		hidden = s.History(ctx, call, client.Platform, client.Version)
+	}
 	return s.write(ctx, call, func(tx *docstore.Tx, owner string) error {
-		ref, _, err := conversation(tx, owner, id)
+		ref, row, err := ownedConversation(tx, owner, id)
 		if err != nil {
 			return err
+		}
+		if hidden != nil && hidden(tx.TenantRead(ctx), row, s.now()) {
+			return screenframes.ErrHistory
 		}
 		return updateConversation(tx, owner, id, ref, map[string]any{sharingField: enabled})
 	})
 }
 
 // FrameSet loads approved screenshots after the owner and settings checks.
-func (s Store) FrameSet(ctx context.Context, call apix.Call, id, bucket string, trusted bool) (screenframes.StoredSet, error) {
-	return s.readFrameSet(ctx, call, call.Tenant(), id, bucket, trusted, false)
+func (s Store) FrameSet(ctx context.Context, call apix.Call, id, bucket string, client *screenframes.Client) (screenframes.StoredSet, error) {
+	var hidden historyCheck
+	if client != nil && s.History != nil {
+		hidden = s.History(ctx, call, client.Platform, client.Version)
+	}
+	set, err := s.readFrameSet(ctx, call, call.Tenant(), id, bucket, client != nil, false, hidden)
+	if err == nil && client != nil && bucket != "" && s.Approved != nil {
+		s.drain(ctx, call, bucket)
+	}
+	return set, err
 }
 
-func (s Store) readFrameSet(ctx context.Context, live docstore.Live, owner, id, bucket string, trusted, shared bool) (screenframes.StoredSet, error) {
+func (s Store) readFrameSet(ctx context.Context, live docstore.Live, owner, id, bucket string, trusted, shared bool, hidden historyCheck) (screenframes.StoredSet, error) {
 	var set screenframes.StoredSet
 	err := s.Docs.ReadTenant(ctx, live, func(tx docstore.TenantReadTx) error {
 		row, err := tenantConversation(tx, id)
 		if err != nil {
 			return err
 		}
-		if shared && (!shareable(row, owner, id) || !boolField(row, sharingField, true)) {
+		if shared && !shareable(row, owner, id) {
 			return nil
+		}
+		if shared && !boolField(row, sharingField, true) {
+			set.Owner = owner
+			return nil
+		}
+		if hidden != nil && hidden(tx, row, s.now()) {
+			return screenframes.ErrHistory
+		}
+		if shared && (row["capture_time_trust"] == "untrusted" || row["v3_recording_ids"] != nil) {
+			if s.SharedCard == nil || !s.SharedCard(tx, owner, row) {
+				return nil
+			}
 		}
 		set, err = s.allowedFrameSet(tx, id, row, owner, bucket, trusted, shared)
 		return err
@@ -128,21 +169,27 @@ func (s Store) SharedSet(ctx context.Context, call apix.Call, id, bucket string)
 	}
 	rows, err := s.Docs.ScanGroup(ctx, docstore.GroupScan{Collection: "conversations", Limit: 2,
 		Filters: []docstore.Filter{filter("id", "==", id)},
-		Fields:  []string{"id"}})
+		Fields:  []string{"id", "owner_uid", "deleted", "visibility", "recording", "is_locked"}})
 	if err != nil || len(rows) != 1 {
 		return screenframes.StoredSet{}, err
 	}
 	owner := sharedOwner(rows[0].Path, id)
 	// The index only resolves an owner. Check all sharing fields inside ReadTenant.
-	if owner == "" {
+	if owner == "" || !shareable(rows[0].Fields, owner, id) {
 		return screenframes.StoredSet{}, nil
 	}
-	set, err := s.readFrameSet(ctx, sharedLive{owner: owner, canceled: ctx.Err}, owner, id, bucket, false, true)
+	set, err := s.readFrameSet(ctx, sharedLive{owner: owner, canceled: ctx.Err}, owner, id, bucket, false, true, nil)
 	if errors.Is(err, screenframes.ErrMissing) || errors.Is(err, docstore.ErrOwnerDeleting) {
 		return screenframes.StoredSet{}, nil
 	}
 	if err == nil {
 		err = call.Err()
+	}
+	if err == nil && set.Owner != "" && s.Redis != nil {
+		// The derived hint is optional. Discovery always uses the bounded query.
+		if cacheErr := s.Redis.SetEX(ctx, "memories-visibility:"+id, owner, 24*time.Hour); cacheErr != nil {
+			return set, call.Err()
+		}
 	}
 	return set, err
 }
@@ -180,7 +227,6 @@ func (s Store) decodeFrames(owner, bucket string, rows []docstore.ScanRow) []scr
 			frames = append(frames, frame)
 		}
 	}
-	slices.SortStableFunc(frames, func(a, b screenframes.Frame) int { return a.Captured.Compare(b.Captured) })
 	return frames
 }
 

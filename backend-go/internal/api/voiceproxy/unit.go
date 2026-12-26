@@ -1,4 +1,4 @@
-// Package voiceproxy stages the voice preference, model pick and legacy desktop feed routes.
+// Package voiceproxy serves voice preferences, desktop client settings and release reads.
 package voiceproxy
 
 import (
@@ -23,6 +23,23 @@ const (
 
 type empty struct{}
 
+// Unit binds the authenticated client routes and public desktop release reads.
+func Unit(ports Ports) (apix.Unit, error) {
+	if ports.Voices == nil || ports.Releases == nil {
+		return apix.Unit{}, errors.New("voiceproxy: voice and release stores are required")
+	}
+	return build(ports), nil
+}
+
+// Declaration lists route policies without constructing Firestore clients.
+func Declaration() apix.Unit {
+	u := build(Ports{})
+	for i := range u.Routes {
+		u.Routes[i].Handle = nil
+	}
+	return u
+}
+
 func voicePolicy() apix.Policy {
 	return apix.Policy{
 		Effect:   apix.EffectPureRead,
@@ -33,15 +50,21 @@ func voicePolicy() apix.Policy {
 	}
 }
 
-// Preferences exposes only the catalogue and owner preference routes.
-func Preferences(store VoicePrefs) apix.Unit {
-	ports := Ports{Voices: store}
+func build(ports Ports) apix.Unit {
 	uid := voicePolicy()
+	uid.AuthActivity = apix.AuthWithActivityHooks
 	write := uid
 	write.Effect = apix.EffectMutation
 	write.Headers = []string{"Content-Type"}
 	write.MaxBodyBytes = 1 << 20
 	write.JSONBody = true
+	public := apix.Policy{
+		Effect: apix.EffectPureRead,
+		Auth:   []apix.AuthClass{apix.AuthNone}, Deletion: apix.GateNone,
+		RateLimit: apix.NoRateLimit(), Timeout: apix.TimeoutDefault,
+		MaxBodyBytes: apix.BodyNone, Surface: apix.SurfaceDesktopUpdate,
+		DataDomain: apix.DomainDesktopUpdates,
+	}
 	routes := []apix.Route{
 		{Method: "GET", Pattern: "/v1/tts/voices", Policy: uid,
 			Handle: apix.Typed(nothing, catalogue, jsonOutput)},
@@ -49,32 +72,13 @@ func Preferences(store VoicePrefs) apix.Unit {
 			Handle: apix.Typed(nothing, ports.getVoice, jsonOutput)},
 		{Method: "PATCH", Pattern: "/v1/users/voice", Policy: write,
 			Handle: apix.Typed(decodeVoice, ports.setVoice, jsonOutput)},
-	}
-	return apix.Unit{Name: Name, Routes: routes, Reasons: []apix.Reason{VoiceStoreUnavailable}}
-}
-
-// Unit returns the six core routes, plus V4 with Approval A and a model port.
-func Unit(ports Ports) (apix.Unit, error) {
-	if ports.Voices == nil || ports.Releases == nil {
-		return apix.Unit{}, errors.New("voiceproxy: voice and release stores are required")
-	}
-	preferences := Preferences(ports.Voices)
-	public := apix.Policy{
-		Effect: apix.EffectReadWithCache,
-		Auth:   []apix.AuthClass{apix.AuthNone}, Deletion: apix.GateNone,
-		RateLimit: apix.NoRateLimit(), Timeout: apix.TimeoutDefault,
-		MaxBodyBytes: apix.BodyNone, Surface: apix.SurfaceDesktopUpdate,
-		DataDomain: apix.DomainDesktopUpdates,
-	}
-	routes := preferences.Routes
-	routes = append(routes, []apix.Route{
-		{Method: "GET", Pattern: "/appcast.xml", Policy: public,
-			Handle: apix.Typed(decodePlatform, ports.appcast, rawOutput)},
+		{Method: "GET", Pattern: "/v1/config/api-keys", Policy: uid,
+			Handle: apix.NoInputJSON(ports.clientKeys)},
 		{Method: "GET", Pattern: "/updates/latest", Policy: public,
 			Handle: apix.Typed(nothing, ports.latest, jsonOutput)},
 		{Method: "GET", Pattern: "/download", Policy: public,
 			Handle: apix.Typed(nothing, ports.download, rawOutput)},
-	}...)
+	}
 	if ports.ApprovalA && ports.Models != nil {
 		model := voicePolicy()
 		model.Effect = apix.EffectReadWithCache
@@ -82,7 +86,7 @@ func Unit(ports Ports) (apix.Unit, error) {
 			Handle: apix.Typed(nothing, ports.modelPick, jsonOutput)})
 	}
 	return apix.Unit{Name: Name, Routes: routes,
-		Reasons: Reasons()}, nil
+		Reasons: Reasons()}
 }
 
 func nothing(apix.Input) (empty, *apix.Error) { return empty{}, nil }
@@ -90,6 +94,49 @@ func nothing(apix.Input) (empty, *apix.Error) { return empty{}, nil }
 func jsonOutput[T any](body T) apix.Output { return apix.Output{Body: body} }
 
 func rawOutput(out apix.Output) apix.Output { return out }
+
+// ClientKeys preserves the distinction between missing and empty public settings.
+type ClientKeys struct {
+	Firebase *string `json:"firebase_api_key,omitempty"`
+	Calendar *string `json:"google_calendar_api_key,omitempty"`
+}
+
+func (p Ports) clientKeys(context.Context, apix.Call) (ClientKeys, error) {
+	return p.Keys, nil
+}
+
+// Reasons lists the closed set of route-specific metric outcomes.
+func Reasons() []apix.Reason {
+	return []apix.Reason{VoiceStoreUnavailable, inboxRejected, pickUnavailable, feedUnavailable, noLiveRelease, speechError}
+}
+
+// VoicePrefs reads and merges the calling tenant's normalized assistant voice.
+type VoicePrefs interface {
+	Get(context.Context, apix.Call) (string, error)
+	Set(context.Context, apix.Call, string) (string, error)
+}
+
+// Release is a validated desktop release ordered by build number.
+type Release struct {
+	Version, DownloadURL, ManualDownloadURL, Signature, PublishedAt, Channel string
+	BuildNumber                                                              int64
+	Changelog                                                                []string
+	Critical                                                                 bool
+}
+
+// Releases supplies the live releases newest build first. Results are read-only.
+type Releases interface {
+	Live(context.Context, apix.Call) ([]Release, error)
+}
+
+// Ports binds tenant preferences separately from the global release feed.
+type Ports struct {
+	Voices    VoicePrefs
+	Releases  Releases
+	Keys      ClientKeys
+	Models    ModelPick
+	ApprovalA bool
+}
 
 type modelResponse struct {
 	Provider    string     `json:"provider"`
@@ -120,31 +167,6 @@ func (f wireFloat) MarshalJSON() ([]byte, error) {
 	return []byte(value), nil
 }
 
-// Reasons lists the closed set of route-specific metric outcomes.
-func Reasons() []apix.Reason {
-	return []apix.Reason{VoiceStoreUnavailable, inboxRejected, pickUnavailable, feedUnavailable, noLiveRelease}
-}
-
-// VoicePrefs reads and merges the calling tenant's normalized assistant voice.
-type VoicePrefs interface {
-	Get(context.Context, apix.Call) (string, error)
-	Set(context.Context, apix.Call, string) (string, error)
-}
-
-// Release is a validated live desktop release. An empty Channel represents staging
-// in the appcast. Only an explicit stable channel is eligible for direct downloads.
-type Release struct {
-	Version, DownloadURL, ManualDownloadURL, Signature, PublishedAt, Channel string
-	BuildNumber                                                              int64
-	Changelog                                                                []string
-	Critical                                                                 bool
-}
-
-// Releases supplies the live releases newest build first. Results are read-only.
-type Releases interface {
-	Live(context.Context, apix.Call) ([]Release, error)
-}
-
 // Pick is a daily model selection with its original scoring timestamp.
 type Pick struct {
 	Provider  string
@@ -167,15 +189,6 @@ type PickScores struct {
 // ModelPick supplies the current model selection.
 type ModelPick interface {
 	Current(context.Context, apix.Call) (Pick, error)
-}
-
-// Ports separates the three independent sources. Supply Models only for a parity
-// mount or after Approval A and a successful configuration of the vendor client.
-type Ports struct {
-	Voices    VoicePrefs
-	Releases  Releases
-	Models    ModelPick
-	ApprovalA bool // Required for V4 even when Models is supplied.
 }
 
 // MarshalJSON retains Python's float format and the order of its provider table.

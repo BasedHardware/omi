@@ -3,68 +3,32 @@ package voiceproxystore
 import (
 	"context"
 	"errors"
-	"time"
 
 	"github.com/BasedHardware/omi/backend-go/internal/api/voiceproxy"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
-	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
+
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
 )
 
-const releaseTTL = 60 * time.Second
-
-// Releases caches the ordered live releases from customer Firestore.
+// Releases reads the global desktop_releases collection.
 type Releases struct {
 	docs     *docstore.Store
-	clock    clock.Clock
 	rejected func()
-	lock     chan struct{}
-	next     time.Time
-	last     []voiceproxy.Release
 }
 
-// NewReleases takes the customer store and a counter callback invoked once per
-// invalid document encountered on a refresh.
-func NewReleases(docs *docstore.Store, c clock.Clock, rejected func()) (*Releases, error) {
-	if docs == nil || c == nil || rejected == nil {
-		return nil, errors.New("voiceproxystore: the customer store, clock, and rejection counter are required")
+// NewReleases accepts a callback for each malformed document skipped.
+func NewReleases(docs *docstore.Store, rejected func()) (*Releases, error) {
+	if docs == nil || rejected == nil {
+		return nil, errors.New("voiceproxystore: missing release dependencies")
 	}
-	return &Releases{docs: docs, clock: c, rejected: rejected, lock: make(chan struct{}, 1)}, nil
+	return &Releases{docs: docs, rejected: rejected}, nil
 }
 
-// Live retries cold failures on the next request and refreshes a snapshot once per window. A failed scan never publishes a
-// partial list or discards the last complete list, including a valid empty list.
+// Live scans each request so a rollback is visible immediately.
 func (r *Releases) Live(ctx context.Context, call apix.Call) ([]voiceproxy.Release, error) {
-	select {
-	case <-ctx.Done():
-		return nil, ctx.Err()
-	case r.lock <- struct{}{}:
-	}
-	defer func() { <-r.lock }()
-	if err := ctx.Err(); err != nil {
-		return nil, err
-	}
 	if err := call.Err(); err != nil {
 		return nil, err
 	}
-	now := r.clock.Now()
-	if !now.Before(r.next) {
-		next, err := r.scan(ctx)
-		if ctx.Err() != nil {
-			return nil, ctx.Err()
-		}
-		if err != nil && r.last == nil {
-			return nil, err
-		}
-		r.next = now.Add(releaseTTL)
-		if err == nil {
-			r.last = next
-		}
-	}
-	return r.last, nil
-}
-
-func (r *Releases) scan(ctx context.Context) ([]voiceproxy.Release, error) {
 	const pageSize = 500
 	var after docstore.ScanRow
 	live := make([]voiceproxy.Release, 0)
@@ -82,7 +46,7 @@ func (r *Releases) scan(ctx context.Context) ([]voiceproxy.Release, error) {
 			}
 		}
 		if len(rows) < pageSize {
-			return live, nil
+			return live, ctx.Err()
 		}
 		after = rows[len(rows)-1]
 	}

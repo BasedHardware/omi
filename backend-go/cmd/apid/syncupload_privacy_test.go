@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 
+	"github.com/BasedHardware/omi/backend-go/cmd/internal/heldwire"
 	"github.com/BasedHardware/omi/backend-go/internal/api/synchttp"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
@@ -39,7 +40,7 @@ func resumeRecording(tx *docstore.Tx, uid string, q synchttp.ResumeCheck) (bool,
 	if err != nil || first == "" {
 		return false, err
 	}
-	user, err := pollUser(tx, uid, nil)
+	user, err := heldwire.User(tx, uid, nil)
 	if err != nil || !resumeAccount(user, q.NoStoredReason) {
 		return false, err
 	}
@@ -74,7 +75,7 @@ func resumeRecording(tx *docstore.Tx, uid string, q synchttp.ResumeCheck) (bool,
 
 func resumeAccount(user map[string]any, unmarked bool) bool {
 	enabled, set := user["private_cloud_sync_enabled"]
-	if enabled != true && (set || !unmarked) || pollTruthy(user["uses_custom_stt"]) || pollTruthy(user["stt_byok_enabled"]) {
+	if enabled != true && (set || !unmarked) || heldwire.Truthy(user["uses_custom_stt"]) || heldwire.Truthy(user["stt_byok_enabled"]) {
 		return false
 	}
 	if raw, exists := user["byok"]; exists {
@@ -89,20 +90,20 @@ func recordingBinding(tx *docstore.Tx, uid, sid string) (string, error) {
 	if !synchttp.RecordingKey(sid) {
 		return "", nil
 	}
-	row, err := pollDoc(tx, "users", uid, "recording_sessions", sid)
+	row, err := heldwire.Doc(tx, "users", uid, "recording_sessions", sid)
 	cid := pollValue[string](row["conversation_id"])
-	if err != nil || row["uid"] != uid || row["recording_session_id"] != sid || row["lifecycle_phase"] != "completed" || pollTruthy(row["mapping_conflict"]) || !synchttp.RecordingKey(cid) {
+	if err != nil || row["uid"] != uid || row["recording_session_id"] != sid || row["lifecycle_phase"] != "completed" || heldwire.Truthy(row["mapping_conflict"]) || !synchttp.RecordingKey(cid) {
 		return "", err
 	}
 	return cid, nil
 }
 
 func resumeTarget(tx *docstore.Tx, uid, cid string) (map[string]any, error) {
-	tomb, err := pollDoc(tx, "users", uid, "deleted_conversations", cid)
+	tomb, err := heldwire.Doc(tx, "users", uid, "deleted_conversations", cid)
 	if err != nil || tomb != nil {
 		return nil, err
 	}
-	row, err := pollDoc(tx, "users", uid, "conversations", cid)
+	row, err := heldwire.Doc(tx, "users", uid, "conversations", cid)
 	if err != nil || row["id"] != cid || row["record_lane_owner"] != "batch_live_v1" || row["private_cloud_sync_enabled"] != true || row["record_audio_closed"] != true {
 		return nil, err
 	}
@@ -116,7 +117,7 @@ func resumeTarget(tx *docstore.Tx, uid, cid string) (map[string]any, error) {
 	}
 	for _, key := range []string{"deleted", "discarded", "is_locked", "deferred", "uses_custom_stt", "sync_merged_into", "sync_merged_from",
 		"record_audio_removal_pending", "merge_job_id", "wal_duplicate_merge_plan_v1", "wal_duplicate_settled_v1", "wal_duplicate_merge_target_v1", "wal_duplicate_retained_donors_v1"} {
-		if pollTruthy(row[key]) {
+		if heldwire.Truthy(row[key]) {
 			return nil, synchttp.ErrPrivacyBlocked
 		}
 	}

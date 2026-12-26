@@ -1,13 +1,7 @@
 {
-  "schema": "parity-case/v1",
-  "unit": "voice-proxy",
-  "id": "voice-proxy-unknown-voice",
-  "rules": [
-    "vp-voice-get"
-  ],
+  "expect_go": null,
   "given": {
     "clock": "2026-01-02T03:04:05.125Z",
-    "id_seed": 1,
     "firestore": {
       "users/uid-test-voice-proxy": {
         "fields": {
@@ -17,19 +11,47 @@
         }
       }
     },
-    "redis": {},
-    "providers": []
+    "id_seed": 1,
+    "providers": [],
+    "redis": {}
   },
+  "id": "voice-proxy-unknown-voice",
+  "normalize": [],
+  "python": {
+    "commit": "1867b4a082717ff1efab715ed444af1dbacb845a",
+    "recorder": "port-goldens/1"
+  },
+  "rules": [
+    "vp-voice-get"
+  ],
+  "schema": "parity-case/v1",
+  "then": {
+    "body": {
+      "voice_id": "Charon"
+    },
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 4,
+      "firestore_writes": 0,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {},
+    "headers": {
+      "content-type": "application/json"
+    },
+    "status": 200
+  },
+  "unit": "voice-proxy",
   "when": {
-    "method": "GET",
-    "path": "/v1/users/voice",
     "headers": [
       [
         "Authorization",
         "Bearer apitest-admin-key-0123456789abcdefuid-test-voice-proxy"
       ]
-    ]
-  },
-  "normalize": [],
-  "then": null
+    ],
+    "method": "GET",
+    "path": "/v1/users/voice"
+  }
 }

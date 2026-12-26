@@ -93,31 +93,62 @@ func appendRange(filters []docstore.Filter, field string, from, to *time.Time) [
 // bucket, the compatibility scan for rows with no completed field, and the completed
 // bucket are each a bounded prefix, ranked in process.
 func (s *Store) List(ctx context.Context, call apix.Call, q ListQuery) (ListResult, error) {
-	return s.list(ctx, call, q, false)
+	return s.list(ctx, call, q, false, true)
+}
+
+// IntegrationList leaves the marker pass to the integration's grant check.
+func (s *Store) IntegrationList(ctx context.Context, call apix.Call, q ListQuery) (ListResult, error) {
+	return s.list(ctx, call, q, false, false)
 }
 
 // MCPList applies the hosted privacy filters before ranking and offset slicing.
 // The app list keeps its existing projection and ordering.
 func (s *Store) MCPList(ctx context.Context, call apix.Call, q ListQuery) (ListResult, error) {
-	return s.list(ctx, call, q, true)
+	return s.list(ctx, call, q, true, false)
 }
 
-func (s *Store) list(ctx context.Context, call apix.Call, q ListQuery, hosted bool) (ListResult, error) {
+func (s *Store) list(ctx context.Context, call apix.Call, q ListQuery, hosted, checkSources bool) (ListResult, error) {
 	need, window := rules.Demand(q.Limit, q.Offset)
 	m := s.meter(q.Budget)
 	var rows []rules.Row
 	var documents int
+	var more bool
 	err := s.readWithCounts(ctx, call, func(tx *docstore.Tx, owner string) error {
 		documents = 0
 		reader := bucketReader{hosted: hosted, tx: tx, owner: owner, query: q, meter: m, documents: &documents}
 		var err error
 		rows, err = reader.rows(ctx, need)
-		return err
+		if err != nil {
+			return err
+		}
+		rows = rules.Window(rows, q.Offset, window)
+		more = q.Lookahead && q.Limit > 0 && len(rows) == q.Limit
+		if more {
+			rows = rows[:len(rows)-1]
+		}
+		// Conversation items are already gated on the single requested source.
+		if !checkSources || q.ConversationID != nil && !q.Lookahead {
+			return nil
+		}
+		var ids []string
+		for _, row := range rows {
+			if id := row.Fields.Text(rules.FieldConversationID); id != "" {
+				ids = append(ids, id)
+			}
+		}
+		gone, cost, err := tx.PageDeletions(ids)
+		if err != nil {
+			return err
+		}
+		documents += cost
+		m.charge(cost)
+		rows = slices.DeleteFunc(rows, func(row rules.Row) bool { return gone[row.Fields.Text(rules.FieldConversationID)] })
+		return nil
 	})
 	if err != nil {
 		return ListResult{}, err
 	}
-	return ListResult{Rows: rules.Window(rows, q.Offset, window), Truncated: m.spent, Documents: documents}, nil
+	return ListResult{Rows: rows, HasMore: more, Truncated: m.spent, Documents: documents}, nil
 }
 
 // bucketReader reads the buckets of one list query inside one fenced read.
@@ -226,17 +257,12 @@ func (r bucketReader) scan(completed *bool, maxDocs int) ([]rules.Row, error) {
 	if err != nil {
 		return nil, err
 	}
-	fields := rules.ListProjection()
-	if r.hosted {
-		fields = append(fields, "hidden", "suppressed", "pre_pairing_quarantined", "home_hidden_reason")
-	}
+	fields := append(rules.ListProjection(), "hidden", "suppressed", "pre_pairing_quarantined", "home_hidden_reason")
 	rows, err := scanItems(r.tx.ScanChildren, parent, itemScan{
 		filters: filters, orders: orders, fields: fields, maxDocs: maxDocs,
 		meter: r.meter, documents: r.documents, hosted: r.hosted,
 	})
-	if r.hosted {
-		rows = slices.DeleteFunc(rows, func(row rules.Row) bool { return MCPHidden(row.Fields) })
-	}
+	rows = slices.DeleteFunc(rows, func(row rules.Row) bool { return row.Fields.Hidden() })
 	return rows, err
 }
 

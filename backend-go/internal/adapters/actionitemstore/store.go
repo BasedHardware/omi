@@ -22,6 +22,7 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/redisx"
+	"github.com/BasedHardware/omi/backend-go/internal/playback"
 	"github.com/BasedHardware/omi/backend-go/internal/queue"
 )
 
@@ -121,6 +122,24 @@ func mutationGet(tx *docstore.Tx, owner string) tenantGet {
 	}
 }
 
+func visibleItem(get tenantGet, id string) (rules.Fields, bool, error) {
+	row, found, err := getItem(get, id)
+	if err != nil || !found || row.Hidden() || row.Deleted() {
+		return nil, false, err
+	}
+	if source := row.Text(rules.FieldConversationID); source != "" {
+		var marker map[string]any
+		gone, err := get([]string{"deleted_conversations", source}, &marker)
+		if err != nil {
+			return nil, false, errors.Join(docstore.ErrDeletionsUnread, err)
+		}
+		if gone {
+			return nil, false, nil
+		}
+	}
+	return row, true, nil
+}
+
 func getItem(get tenantGet, id string) (rules.Fields, bool, error) {
 	var fields map[string]any
 	found, err := get([]string{itemsCollection, id}, &fields)
@@ -142,7 +161,7 @@ func (s *Store) Get(ctx context.Context, call apix.Call, id string) (rules.Field
 	var found bool
 	err := s.docs.ReadTenant(ctx, call, func(tx docstore.TenantReadTx) error {
 		var err error
-		fields, found, err = getItem(tx.Get, id)
+		fields, found, err = visibleItem(tx.Get, id)
 		return err
 	})
 	return fields, found, err
@@ -151,10 +170,19 @@ func (s *Store) Get(ctx context.Context, call apix.Call, id string) (rules.Field
 // GetMany reads rows by id in one snapshot. The result has one entry per id, in order; a
 // nil entry is a row that does not exist.
 func (s *Store) GetMany(ctx context.Context, call apix.Call, ids []string) ([]rules.Fields, error) {
+	return s.getMany(ctx, call, ids, getItem)
+}
+
+// ShareItems checks each source in the same snapshot as its task.
+func (s *Store) ShareItems(ctx context.Context, call apix.Call, ids []string) ([]rules.Fields, error) {
+	return s.getMany(ctx, call, ids, visibleItem)
+}
+
+func (s *Store) getMany(ctx context.Context, call apix.Call, ids []string, read func(tenantGet, string) (rules.Fields, bool, error)) ([]rules.Fields, error) {
 	out := make([]rules.Fields, len(ids))
 	err := s.docs.ReadTenant(ctx, call, func(tx docstore.TenantReadTx) error {
 		for i, id := range ids {
-			fields, found, err := getItem(tx.Get, id)
+			fields, found, err := read(tx.Get, id)
 			if err != nil {
 				return err
 			}
@@ -177,6 +205,15 @@ func (s *Store) Conversation(ctx context.Context, call apix.Call, id string) (Co
 	err := s.docs.ReadTenant(ctx, call, func(tx docstore.TenantReadTx) error {
 		var err error
 		state, err = conversationState(tx.Get, id)
+		if err == nil && state.Visible {
+			gone, e := tx.PageDeletions([]string{id})
+			if e != nil {
+				return e
+			}
+			if gone[id] {
+				state = ConversationState{}
+			}
+		}
 		return err
 	})
 	return state, err
@@ -192,7 +229,7 @@ func conversationState(get tenantGet, id string) (ConversationState, error) {
 		return ConversationState{}, err
 	}
 	row := rules.Fields(fields)
-	visible := !rules.Truthy(row["deleted"]) && !rules.Truthy(row["recording"])
+	visible := !playback.Quarantined(fields) && !rules.Truthy(row["deleted"]) && !rules.Truthy(row["recording"])
 	return ConversationState{Visible: visible, Locked: visible && row.Locked()}, nil
 }
 

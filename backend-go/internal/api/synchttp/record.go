@@ -118,7 +118,7 @@ func (p Ports) recordHeaders(uid string, b Batch, a RecordAnswer, files []clip, 
 	now := p.Clock.Now().Unix()
 	if retry {
 		slices.SortFunc(claims, func(a, b Claim) int { return strings.Compare(a.Name, b.Name) })
-		data, err := proofJSON([]any{"wal-conversation-wait-v1", uid, b.Device, b.Conversation, claims, now + 120})
+		data, err := ProofJSON([]any{"wal-conversation-wait-v1", uid, b.Device, b.Conversation, claims, now + 120})
 		if err == nil {
 			h["X-Omi-Wal-Retry"] = fmt.Sprintf("%d.%s", now+120, sign(p.Secret, data))
 		}
@@ -139,7 +139,7 @@ func (p Ports) ticketHeader(h headers, uid string, b Batch, a RecordAnswer, now 
 	if a.Packet {
 		version = "wal-coverage-wait-packet-v1"
 	}
-	data, err := proofJSON([]string{version, uid, b.Device, target, b.ContentID, prefix})
+	data, err := ProofJSON([]string{version, uid, b.Device, target, b.ContentID, prefix})
 	if err == nil {
 		h["X-Omi-Wal-Coverage"] = prefix + "." + sign(p.Secret, data)
 	}

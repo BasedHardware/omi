@@ -39,7 +39,14 @@ func (s *Store) Write(ctx context.Context, call apix.Call, w goals.Write) (goals
 		return nil, missing()
 	}
 	var release func(context.Context, bool)
-	if w.Operation == goals.Lifecycle && s.cache != nil {
+	if s.cache != nil && (w.Operation == goals.Patch || w.Operation == goals.Delete) {
+		// Python enters the external writer fence only after finding the document.
+		if _, err = s.Read(ctx, call, goals.Read{ID: w.ID, Operation: goals.Get}); err != nil {
+			return nil, err
+		}
+		defer s.cache.Begin(ctx, owner)(ctx, false)
+	}
+	if w.Operation == goals.Lifecycle && w.Fields["relationship_disposition"] == "detach" && s.cache != nil {
 		release = s.cache.Begin(ctx, owner)
 	}
 	var result goals.Document
@@ -55,6 +62,8 @@ func (s *Store) Write(ctx context.Context, call apix.Call, w goals.Write) (goals
 	})
 	if release != nil {
 		release(ctx, err == nil)
+	} else if err == nil && w.Operation == goals.Lifecycle && s.Lists != nil {
+		s.bumpList(ctx, owner)
 	}
 	if err != nil {
 		return nil, unavailable(err)
@@ -277,4 +286,15 @@ func (m mutation) patch(g goals.Document) (goals.Document, error) {
 		aliases(patch, metric)
 	}
 	return m.update(g, patch)
+}
+
+// Retaining links invalidates list pages without entering the external task writer fence.
+func (s *Store) bumpList(ctx context.Context, owner string) {
+	key := "ail:ver:" + owner
+	if _, err := s.Lists.Incr(ctx, key); err != nil {
+		return
+	}
+	if _, err := s.Lists.Expire(ctx, key, 7*24*time.Hour); err != nil {
+		return
+	}
 }

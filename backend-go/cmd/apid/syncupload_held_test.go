@@ -16,6 +16,7 @@ import (
 	"google.golang.org/api/option"
 	gcs "google.golang.org/api/storage/v1"
 
+	"github.com/BasedHardware/omi/backend-go/cmd/internal/heldwire"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/opusdec"
 	"github.com/BasedHardware/omi/backend-go/internal/api/synchttp"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
@@ -105,8 +106,8 @@ func (tc storedPoll) heldAudio(t *testing.T, b *batch) apix.Unit {
 	if err != nil {
 		t.Fatal(err)
 	}
-	reader := heldReader{b.docs, func() (*gcs.ObjectsService, error) { return client.Objects, nil }, crypt.New(strings.Repeat("a", 32)), "fixture", "batch_pipeline_dev"}
-	return synchttp.HeldAudio("dev", reader.read)
+	reader := heldwire.NewReader(b.docs, func() (*gcs.ObjectsService, error) { return client.Objects, nil }, crypt.New(strings.Repeat("a", 32)), "fixture", "batch_pipeline_dev")
+	return synchttp.HeldAudio("dev", reader)
 }
 
 func (tc storedPoll) serveSource(t *testing.T, w http.ResponseWriter, r *http.Request, path string) {

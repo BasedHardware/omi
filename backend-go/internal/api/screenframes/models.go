@@ -21,14 +21,20 @@ const (
 )
 
 var (
+	// ErrHistory denotes an old conversation outside free history.
+	ErrHistory = errors.New("conversation outside free history")
 	// ErrMissing denotes missing owner-scoped data.
 	ErrMissing = errors.New("screen frames: missing")
+	// ErrConversationCheck denotes an unavailable conversation status.
+	ErrConversationCheck = errors.New("screen frames: conversation unavailable")
 	// ErrFrameMissing denotes an absent screenshot.
 	ErrFrameMissing = errors.New("screen frames: screenshot missing")
 	// ErrDevice denotes a device, owner or request generation mismatch.
 	ErrDevice = errors.New("screen frames: request owner mismatch")
 	// ErrGeneration denotes unavailable account-generation authority.
 	ErrGeneration = errors.New("screen frames: account generation unavailable")
+	// ErrScreenshotState denotes an invalid stored setting or missing storage configuration.
+	ErrScreenshotState = errors.New("screen frames: invalid screenshot state")
 	// ErrConflict denotes a refused state transition or quota.
 	ErrConflict = errors.New("screen frames: conflict")
 )

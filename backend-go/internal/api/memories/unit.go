@@ -1,4 +1,4 @@
-// Package memories serves the authenticated review-detail route.
+// Package memories serves the mixed memory list, ledger history and review detail.
 package memories
 
 import (
@@ -16,7 +16,7 @@ var ErrReviewNotFound = errors.New("review item not found")
 
 // Reasons lists the unit's custom request outcomes.
 func Reasons() []apix.Reason {
-	return []apix.Reason{reasonMissing}
+	return []apix.Reason{reasonMissing, HistoryFailure}
 }
 
 // ReviewReader reads the caller's review item and checks canonical source authority.

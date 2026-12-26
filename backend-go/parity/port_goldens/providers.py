@@ -6,6 +6,7 @@ there is no default response on either side of the harness.
 
 from __future__ import annotations
 
+import base64
 import json
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -26,13 +27,13 @@ PROVIDER_BASE_URL_ENV = (
 
 
 def redirect_github_api(stub_url: str) -> None:
-    """Route the hard-coded GitHub API origin to the loopback stub, retaining path and query."""
+    """Route the hard-coded provider API origins to the loopback stub, retaining path and query."""
     import httpx
 
     target = httpx.URL(stub_url)
 
     def aim(request: 'httpx.Request') -> None:
-        if request.url.host == 'api.github.com':
+        if request.url.host in {'api.github.com', 'api.clickup.com', 'app.asana.com', 'todoist.com', 'api.todoist.com', 'tasks.googleapis.com', 'oauth2.googleapis.com'}:
             request.url = request.url.copy_with(scheme='http', host=target.host, port=target.port)
 
     sync_send, async_send = httpx.HTTPTransport.handle_request, httpx.AsyncHTTPTransport.handle_async_request
@@ -108,10 +109,15 @@ class ProviderStub:
                 status, payload = stub.answer(self.command, path, raw, tuple(parse_qsl(query, keep_blank_values=True)))
                 if path == '/api/v2/data/llms/models' and self.headers.get('x-api-key') != 'fixture-model-key':
                     stub.unmatched.append({'method': self.command, 'path': path})
-                data = json.dumps(payload).encode('utf-8')
+                data = payload if isinstance(payload, bytes) else json.dumps(payload).encode('utf-8')
                 self.send_response(status)
                 self.send_header('content-type', 'application/json')
                 self.send_header('content-length', str(len(data)))
+                if path.endswith('.unavailable') and status == 200:
+                    # Download replaces the metadata the Storage client just loaded.
+                    generation = dict(parse_qsl(query)).get('ifGenerationMatch')
+                    if generation:
+                        self.send_header('x-goog-generation', generation)
                 self.end_headers()
                 self.wfile.write(data)
 
@@ -143,10 +149,29 @@ class ProviderStub:
                 ):
                     continue
                 lane = row['lane']
-                self.calls.append({'lane': lane, 'method': method, 'path': path, 'body_sha256': body_digest(raw)})
+                if lane.startswith('diagnostics.'):
+                    # A Storage multipart boundary varies per request. Keep the actual name and bytes.
+                    import email
+                    import email.policy
+
+                    boundary = raw.split(b'\r\n', 1)[0][2:]
+                    header = b'Content-Type: multipart/related; boundary="' + boundary + b'"\r\n\r\n'
+                    meta, data = email.message_from_bytes(header + raw, policy=email.policy.default).iter_parts()
+                    path = json.loads(meta.get_payload(decode=True))['name']
+                    digest = sha256_hex(data.get_payload(decode=True))
+                else:
+                    digest = body_digest(raw)
+                self.calls.append({'lane': lane, 'method': method, 'path': path, 'body_sha256': digest})
+                if lane == 'audio.task':
+                    task = json.loads(raw)['task']
+                    http = task['httpRequest']
+                    http['body'] = json.loads(base64.b64decode(http['body']))
+                    self.calls[-1]['task'] = task
                 if lane.startswith('llm.'):
                     self.prompt_bytes += prompt_bytes(raw)
                 respond = row.get('respond', {})
+                if respond.get('base64'):
+                    return int(respond.get('status', 200)), base64.b64decode(respond['base64'], validate=True)
                 return int(respond.get('status', 200)), respond.get('json', {})
             self.unmatched.append({'method': method, 'path': path})
         return 599, {'error': 'parity: no given.providers row matches this call'}

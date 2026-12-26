@@ -52,3 +52,7 @@ All other routes remain on Python. This package does not register routes in apid
 ## Read-only admission and cost
 
 GET /v1/staged-tasks requires cache approval because Python can populate the compatibility projection. The three retired POSTs and the dry-run inventory have no application writes. Each collection scan stops at 5,000 physical rows, and so does the lookup of legacy rows named in evidence. If the result is still indeterminate the adapter returns 503 to avoid a partial sort or a missed suppression.
+
+## Screen admission
+
+GET /v1/screen-task/admission checks the stop flag and client build before looking up eligibility. A cache miss reads at most one completed action item. Redis stores the result for twelve hours. A failed document read yields a ten-minute positive cache entry. Losing that entry repeats the lookup. The response grants a 55-second lease and creates no durable task.

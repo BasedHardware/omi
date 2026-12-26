@@ -7,37 +7,111 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/BasedHardware/omi/backend-go/internal/api/developer"
 )
 
+// The developer units stay out of every production file, except that developer-read.txt
+// lists developer-read's eight GETs after the cumulative card routes; values-prod.yaml and
+// waves.json load and route none of them.
 func TestDeveloperUnitsOutsideProduction(t *testing.T) {
-	files, err := filepath.Glob("../../deploy/apid/routes/*.txt")
+	const root = "../../deploy/apid/"
+	files, err := filepath.Glob(root + "routes/*.txt")
 	if err != nil || len(files) == 0 {
 		t.Fatal("missing production route lists")
 	}
-	var paths []string
+	var paths, reads []string
 	for _, d := range registeredUnits() {
 		if strings.HasPrefix(d.Declaration.Name, "developer-") {
 			for _, r := range d.Declaration.Routes {
+				if d.Declaration.Name == "developer-read" {
+					reads = append(reads, r.Method+" "+r.Pattern)
+				}
 				if r.Pattern != developer.CardsPath {
 					paths = append(paths, r.Pattern)
 				}
 			}
 		}
 	}
-	for _, path := range append(files, "../../deploy/apid/values-prod.yaml", "../../deploy/apid/waves.json") {
+	slices.Sort(reads)
+	read := func(path string) string {
 		data, err := os.ReadFile(path)
 		if err != nil {
 			t.Fatal(err)
 		}
+		return string(data)
+	}
+	if got, want := read(root+"routes/developer-read.txt"), read(root+"routes/developer-cards.txt")+strings.Join(reads, "\n")+"\n"; got != want || len(reads) != 8 {
+		t.Errorf("developer-read.txt:\n%s\nwant:\n%s", got, want)
+	}
+	for _, path := range append(files, root+"values-prod.yaml", root+"waves.json") {
+		data := read(path)
+		if strings.HasSuffix(path, "/developer-read.txt") {
+			data = strings.Join(strings.Split(data, "\n")[:3], "\n")
+		}
 		for _, name := range append(paths, "developer-goals", "developer-read", "developer-keys", "developer-write") {
-			if bytes.Contains(data, []byte(name)) {
+			if strings.Contains(data, name) {
 				t.Errorf("%s contains %s", path, name)
 			}
 		}
+	}
+}
+
+// Loaded with developer-read.txt, developer-read mounts its eight GETs writable and every other
+// route of the production allowlist mounts exactly as developer-cards.txt mounts it.
+func TestDeveloperReadRouteList(t *testing.T) {
+	const root = "../../deploy/apid/"
+	var contract struct {
+		Waves []struct {
+			Allowlist []string `json:"allowlist"`
+		} `json:"waves"`
+	}
+	data, err := os.ReadFile(root + "waves.json")
+	if err != nil || json.Unmarshal(data, &contract) != nil {
+		t.Fatal("waves.json", err)
+	}
+	units := contract.Waves[len(contract.Waves)-1].Allowlist
+	dump := func(file string, units []string) map[string]manifestRoute {
+		t.Helper()
+		text, err := os.ReadFile(root + "routes/" + file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		writes, err := parseRoutes(string(text))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var out bytes.Buffer
+		if err := registeredUnits().dumpRoutes(&out, ModeRoutes, units, writes); err != nil {
+			t.Fatal(err)
+		}
+		var rows []manifestRoute
+		if err := json.Unmarshal(out.Bytes(), &rows); err != nil {
+			t.Fatal(err)
+		}
+		byRoute := map[string]manifestRoute{}
+		for _, r := range rows {
+			byRoute[r.Unit+" "+r.Method+" "+r.Path] = r
+		}
+		return byRoute
+	}
+	cards, reads := dump("developer-cards.txt", units), dump("developer-read.txt", append(slices.Clone(units), "developer-read"))
+	added := 0
+	for key, r := range reads {
+		if r.Unit == "developer-read" {
+			added++
+			if !r.Mountable || !r.Writable || r.Method != "GET" {
+				t.Errorf("%s: %+v", key, r)
+			}
+		} else if cards[key] != r {
+			t.Errorf("%s: %+v, with developer-cards.txt %+v", key, r, cards[key])
+		}
+	}
+	if added != 8 || len(reads) != len(cards)+8 {
+		t.Errorf("%d developer-read routes, %d rows against %d", added, len(reads), len(cards))
 	}
 }
 

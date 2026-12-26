@@ -2,7 +2,6 @@ package devapistore
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"slices"
 
@@ -95,13 +94,29 @@ func pages(tx docstore.TenantReadTx, scan docstore.GroupScan, budget int, accept
 	}
 }
 
-// Summary reads one stored daily recap.
+// Summary reads one stored daily recap. A recap that names a deleted conversation is
+// answered as missing, as get_daily_summary does (daily_summaries.py:147-172), which checks
+// the markers before it validates the recap.
 func (s *Store) Summary(ctx context.Context, call apix.Call, id string) (developer.Document, error) {
-	row, err := s.point(ctx, call, "daily_summaries", id)
-	if err != nil && !errors.Is(err, docstore.ErrPath) {
+	var row developer.Document
+	var gone bool
+	err := s.docs.ReadTenant(ctx, call, func(tx docstore.TenantReadTx) error {
+		row, gone = nil, false
+		// Only the recap's own id may be an invalid path, which Python reads as missing.
+		if _, err := tx.Get([]string{"daily_summaries", id}, &row); err != nil || len(row) == 0 || hiddenSummary(row) {
+			if errors.Is(err, docstore.ErrPath) {
+				row, err = nil, nil
+			}
+			return err
+		}
+		deleted, err := recapMarkers(tx, recapSources(row), nil)
+		gone = len(deleted) > 0
+		return err
+	})
+	if err != nil {
 		return nil, err
 	}
-	if len(row) == 0 || hiddenSummary(row) {
+	if len(row) == 0 || hiddenSummary(row) || gone {
 		return nil, &apix.Error{Status: 404, Reason: developer.ReasonMissing, Detail: "Daily summary not found"}
 	}
 	projected, valid := summary(row)
@@ -111,37 +126,85 @@ func (s *Store) Summary(ctx context.Context, call apix.Call, id string) (develop
 	return projected, nil
 }
 
-// Summaries filters unreadable recaps before applying the returned-item page window.
+// Summaries is get_daily_summaries with read_daily_summary_page's filter
+// (daily_summaries.py:200-270, daily_summary_validation.py:73-110): hidden and unreadable
+// recaps are dropped as they stream, readable ones wait in batches no larger than the rows
+// the page still needs, at most 25, and each batch's deletion markers are read before the
+// returned-row offset and limit apply. The scan and the marker reads share one document budget.
 func (s *Store) Summaries(ctx context.Context, call apix.Call, q developer.SummaryQuery) ([]developer.Document, error) {
 	var out []developer.Document
 	var invalid int
 	err := s.docs.ReadTenant(ctx, call, func(tx docstore.TenantReadTx) error {
 		out = make([]developer.Document, 0, q.Limit)
-		skipped := 0
+		skipped, left := 0, s.listBudget
 		invalid = 0
+		var pending, raw []developer.Document
+		flush := func() error {
+			var ids []string
+			for _, row := range raw {
+				ids = append(ids, recapSources(row)...)
+			}
+			deleted, err := recapMarkers(tx, ids, &left)
+			if err != nil {
+				return err
+			}
+			for i, value := range pending {
+				switch {
+				case slices.ContainsFunc(recapSources(raw[i]), func(id string) bool { return deleted[id] }):
+				case skipped < q.Offset:
+					skipped++
+				case len(out) < q.Limit:
+					out = append(out, value)
+				}
+			}
+			pending, raw = pending[:0], raw[:0]
+			return nil
+		}
 		scan := docstore.GroupScan{
 			Collection: "daily_summaries", Limit: min(500, q.Limit+min(q.Offset, 499)), FullDocument: true,
 			Orders: []docstore.ScanOrder{{Field: "date", Descending: true}}, DocumentIDDescending: true,
 		}
 		scan.Filters = dateFilters("date", q.Start, q.End)
-		return pages(tx, scan, s.listBudget, func(rows []docstore.ScanRow) bool {
+		size := scan.Limit
+		for {
+			scan.Limit = min(size, left+1)
+			rows, err := tx.ScanChildren(nil, scan)
+			if err != nil {
+				return err
+			}
 			for _, row := range rows {
+				if left--; left < 0 {
+					return recapUnavailable()
+				}
 				if hiddenSummary(row.Fields) {
 					continue
 				}
-				if value, ok := summary(row.Fields); !ok {
+				value, ok := summary(row.Fields)
+				if !ok {
 					invalid++
-				} else if skipped < q.Offset {
-					skipped++
-				} else {
-					out = append(out, value)
-					if len(out) == q.Limit {
-						return true
+					continue
+				}
+				pending, raw = append(pending, value), append(raw, row.Fields)
+				if len(pending) >= min(25, q.Offset-skipped+q.Limit-len(out)) {
+					if err := flush(); err != nil {
+						return err
+					}
+					if len(out) >= q.Limit {
+						return nil
 					}
 				}
 			}
-			return false
-		})
+			if len(rows) < scan.Limit {
+				break
+			}
+			if scan, err = scan.AfterRow(rows[len(rows)-1]); err != nil {
+				return err
+			}
+		}
+		if len(pending) > 0 {
+			return flush()
+		}
+		return nil
 	})
 	if err == nil && invalid > 0 && len(out) == 0 && q.Offset == 0 {
 		err = recapUnavailable()
@@ -164,60 +227,11 @@ func recapUnavailable() *apix.Error {
 	return &apix.Error{Status: 503, Reason: developer.ReasonUnavailable, Detail: "Daily recap data is temporarily unavailable"}
 }
 
+// hiddenSummary is _is_hidden_daily_summary (backend/database/daily_summaries.py:56-57), whose
+// quarantine test also reads home_hidden_reason (models/pre_pairing_quarantine.py:25-30).
 func hiddenSummary(row developer.Document) bool {
-	return row["hidden"] == true || row["pre_pairing_quarantined"] == true
-}
-
-func summary(row developer.Document) (developer.Document, bool) {
-	out := developer.Document{"stats": row["stats"]}
-	for _, key := range []string{"id", "date", "headline", "overview", "day_emoji"} {
-		value, ok := row[key].(string)
-		if row[key] != nil && !ok {
-			return nil, false
-		}
-		out[key] = nil
-		if ok {
-			out[key] = value
-		}
-	}
-	for _, key := range []string{"created_at", "window_start", "window_end"} {
-		stamp := timestamp(row[key])
-		out[key] = stamp
-		if row[key] != nil && stamp == nil {
-			return nil, false
-		}
-	}
-	for _, key := range []string{"highlights", "action_items", "unresolved_questions", "decisions_made",
-		"knowledge_nuggets", "memories_learned", "locations", "conversation_refs"} {
-		list, ok := row[key].([]any)
-		if row[key] != nil && (!ok || slices.ContainsFunc(list, invalidSummaryItem)) {
-			return nil, false
-		}
-		out[key] = list
-	}
-	if items, ok := row["memories_learned"].([]any); ok && slices.ContainsFunc(items, invalidMemory) {
-		return nil, false
-	}
-	if _, present := row["memories_learned"]; !present {
-		out["memories_learned"] = []any{}
-	}
-	_, err := json.Marshal(out)
-	return out, err == nil
-}
-
-func invalidMemory(item any) bool {
-	ref, ok := item.(developer.Document)
-	if !ok {
-		return true
-	}
-	_, id := ref["memory_id"].(string)
-	_, content := ref["content"].(string)
-	return !id || !content
-}
-
-func invalidSummaryItem(item any) bool {
-	_, ok := item.(map[string]any)
-	return !ok
+	return row["hidden"] == true || row["pre_pairing_quarantined"] == true ||
+		row["home_hidden_reason"] == "pre_account_untrusted_capture"
 }
 
 func objectField(doc developer.Document, field string) developer.Document {

@@ -43,7 +43,7 @@ func newFixture(t *testing.T, subjects taskintegrationsstore.SubjectReads, candi
 	gate := emulatorGate{b.Store}
 	now := time.Date(2026, time.December, 11, 12, 0, 0, 0, time.UTC)
 	store := taskintegrationsstore.New(b.Store, subjects, candidates, nil)
-	unit := taskintegrations.Unit(store, clock.Fixed{T: now}, fixtureDevice)
+	unit := taskintegrations.Unit(store, clock.Fixed{T: now}, taskintegrations.DeviceID)
 	return fixture{t: t, bench: b, now: now, http: apitest.Handler(unit, apitest.Deps{Gate: gate, Limiter: apitest.Unlimited{}})}
 }
 
@@ -407,7 +407,7 @@ func TestFeedbackGenerationChangedAfterCommit(t *testing.T) {
 
 func TestOpenLoopRequiresCanonicalOwnedStream(t *testing.T) {
 	t.Parallel()
-	f := newFixture(t, taskintegrationsstore.StagingSubjects{}, nil)
+	f := newFixture(t, taskintegrationsstore.Subjects{}, nil)
 	body := row{"owner": uid, "device_id": "abcdef12", "runtime_id": "runtime", "workstream_id": "stream", "conversation_id": "conv", "context_packet_version": "packet", "generated_at": f.now, "expires_at": f.now.Add(time.Hour)}
 	stream := row{"workstream_id": "stream", "title": "Title", "objective": "Objective", "status": "open", "created_at": f.now, "updated_at": f.now}
 	path := base + "open-loop-snapshot"
@@ -470,18 +470,4 @@ func assertIssues(t *testing.T, got row, want ...string) {
 			t.Fatalf("issue %d: %v, want %s", i, issues[i], msg)
 		}
 	}
-}
-
-func fixtureDevice(platform, hash string) string {
-	platform = strings.ToLower(strings.TrimSpace(platform))
-	hash = strings.ToLower(strings.TrimSpace(hash))
-	switch platform {
-	case "android", "ios", "linux", "macos", "web", "windows":
-	default:
-		return ""
-	}
-	if len(hash) != 8 || strings.Trim(hash, "0123456789abcdef") != "" {
-		return ""
-	}
-	return platform + "_" + hash
 }

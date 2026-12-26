@@ -3,7 +3,6 @@ package insightstore
 import (
 	"maps"
 	"slices"
-	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -11,6 +10,8 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/platform/pyvalue"
 
 	"golang.org/x/text/cases"
+
+	"github.com/BasedHardware/omi/backend-go/internal/api/memories"
 )
 
 const (
@@ -249,61 +250,17 @@ func argumentTarget(slot string, value any) (string, string) {
 	if object, ok := value.(record); ok {
 		for _, key := range []string{"label", "value", "entity_id"} {
 			if raw := object[key]; pyvalue.Truthy(raw) {
-				slot = pythonText(raw)
+				slot = memories.PythonText(raw)
 				break
 			}
 		}
 		if id := object["entity_id"]; pyvalue.Truthy(id) {
-			return slot, pythonText(id)
+			return slot, memories.PythonText(id)
 		}
 		return slot, entityID(slot)
 	}
-	label := pythonText(value)
+	label := memories.PythonText(value)
 	return label, entityID(label)
-}
-
-func pythonText(value any) string {
-	switch v := value.(type) {
-	case string:
-		return v
-	case int64:
-		return strconv.FormatInt(v, 10)
-	case float64:
-		return pyvalue.Float(v)
-	case bool:
-		if v {
-			return "True"
-		}
-		return "False"
-	case nil:
-		return "None"
-	case []any:
-		values := make([]string, len(v))
-		for i, value := range v {
-			values[i] = pythonRepr(value)
-		}
-		return "[" + strings.Join(values, ", ") + "]"
-	case record:
-		values := make([]string, 0, len(v))
-		for _, key := range slices.Sorted(maps.Keys(v)) {
-			values = append(values, pythonRepr(key)+": "+pythonRepr(v[key]))
-		}
-		return "{" + strings.Join(values, ", ") + "}"
-	default:
-		return ""
-	}
-}
-
-func pythonRepr(value any) string {
-	if text, ok := value.(string); ok {
-		quote := "'"
-		if strings.Contains(text, "'") && !strings.Contains(text, `"`) {
-			quote = `"`
-		}
-		escaped := strings.NewReplacer(`\`, `\\`, quote, `\`+quote, "\n", `\n`, "\r", `\r`, "\t", `\t`).Replace(text)
-		return quote + escaped + quote
-	}
-	return pythonText(value)
 }
 
 type endpoint struct{ id, label, kind string }

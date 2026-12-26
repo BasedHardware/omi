@@ -74,3 +74,47 @@ func TestAttentionDismissIsOwnerScopedAndReplayable(t *testing.T) {
 		t.Fatalf("dismiss missing: %v", err)
 	}
 }
+
+func TestAttentionQuarantineAndCompletedRecording(t *testing.T) {
+	b := docstoretest.Open(t)
+	now := time.Now().UTC().Truncate(time.Second)
+	store := New(b.Store, clock.Fixed{T: now}, nil)
+	call := apixtest.NewCall(t.Context(), t, apixtest.Spec{Principal: apix.Principal{Class: apix.AuthFirebaseUser, Tenant: "owner"}})
+	set := func(path string, row map[string]any) {
+		if _, err := b.Raw.Doc("users/owner/"+path).Set(t.Context(), row); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, id := range []string{"pending", "done", "completed", "ordinary"} {
+		code := "v3_size_quarantine"
+		if id == "completed" || id == "ordinary" {
+			code = "other"
+		}
+		set("processing_attention_items/"+id, map[string]any{"active": true, "id": id, "failure_code": code, "conversation_id": id, "title": "cached"})
+		set("conversations/"+id, map[string]any{"user_title": "private", "recording": id != "ordinary", "v3_pending": id == "pending", "finalization_status": "completed", "started_at": now, "finished_at": now.Add(time.Minute)})
+	}
+	items, err := store.ListAttention(t.Context(), call, false, 0)
+	if err != nil || len(items) != 2 {
+		t.Fatal(items, err)
+	}
+	for _, item := range items {
+		switch item.ID {
+		case "pending":
+			if item.Title != nil || item.StartedAt == nil || !item.StartedAt.Equal(now) || item.Duration != 60 {
+				t.Fatal(item)
+			}
+		case "ordinary":
+			if item.Title == nil || *item.Title != "private" {
+				t.Fatal(item)
+			}
+		default:
+			t.Fatal(item)
+		}
+	}
+	for _, id := range []string{"done", "completed"} {
+		snap, err := b.Raw.Doc("users/owner/processing_attention_items/" + id).Get(t.Context())
+		if err != nil || snap.Data()["active"] != false || snap.Data()["resolved_at"] == nil {
+			t.Fatal(id, err)
+		}
+	}
+}

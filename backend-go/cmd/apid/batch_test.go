@@ -294,6 +294,7 @@ func audioDatabase(t *testing.T) string {
 }
 
 func TestCombinedHTTP(t *testing.T) {
+	playbackFixture(t)
 	bench := docstoretest.Open(t)
 	redis := redistest.Config(t, os.Getenv)
 	host, port, err := net.SplitHostPort(redis.Addr)

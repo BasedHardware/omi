@@ -2,8 +2,10 @@ package synchttp
 
 import (
 	"context"
+	"encoding/base64"
 
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
 )
 
 // Operations is implemented by syncstore.Store. T is the transaction scoped
@@ -11,7 +13,8 @@ import (
 type Operations[T any] interface {
 	Load(T, string, string, string, any) (bool, error)
 	Claim(T, string, string, string, fields) (bool, error)
-	End(T, string, string, fields) (bool, error)
+	End(T, string, string, fields) (bool, string, error)
+	RecordEnd(T, string, string, fields, float64) error
 }
 
 // Fence must run its callback inside the authenticated tenant's transaction.
@@ -21,6 +24,7 @@ type Fence[T any] func(context.Context, apix.Call, func(T) error) error
 type Fenced[T any] struct {
 	Ops         Operations[T]
 	Read, Write Fence[T]
+	LedgerClock clock.Clock
 }
 
 func guarded[T any](ctx context.Context, c apix.Call, fence Fence[T], op func(T) (bool, error)) (bool, error) {
@@ -53,7 +57,26 @@ func (f Fenced[T]) Claim(ctx context.Context, c apix.Call, id, expected string, 
 // End updates an existing recording session.
 func (f Fenced[T]) End(ctx context.Context, c apix.Call, id string, row fields) (bool, error) {
 	owner := c.Tenant()
-	return guarded(ctx, c, f.Write, func(tx T) (bool, error) { return f.Ops.End(tx, owner, id, row) })
+	var conversation string
+	bound, err := guarded(ctx, c, f.Write, func(tx T) (bool, error) {
+		ok, conv, e := f.Ops.End(tx, owner, id, row)
+		conversation = conv
+		return ok, e
+	})
+	if err != nil || conversation == "" || f.LedgerClock == nil {
+		return bound, err
+	}
+	// Ledger measurement is best effort after the session has committed.
+	f.measureEnd(ctx, c, owner, conversation, row)
+	return bound, nil
+}
+
+func (f Fenced[T]) measureEnd(ctx context.Context, c apix.Call, owner, conversation string, row fields) {
+	if err := f.Write(ctx, c, func(tx T) error {
+		return f.Ops.RecordEnd(tx, owner, conversation, row, float64(f.LedgerClock.Now().UnixMicro())/1e6)
+	}); err != nil {
+		return
+	}
 }
 
 // RedisCache uses an atomic Redis script via a request-scoped command port.
@@ -87,11 +110,21 @@ return 0`, "sync_capture_manifest:"+c.Tenant()+":"+id, hash)
 	return n == 1, err
 }
 
-// Coverage returns zero for an approved sparse probe or the retry delay.
+// Coverage returns -1 for admission. A denial can have zero seconds left.
 func (r RedisCache) Coverage(ctx context.Context, c apix.Call) (int, error) {
 	n, err := r.Eval(ctx, c, `local n=redis.call('INCR',KEYS[1])
-if n==1 then redis.call('EXPIRE',KEYS[1],60) end
-if n>60 then return math.max(1,redis.call('TTL',KEYS[1])) end
-return 0`, "rl:capture_coverage:query:"+c.Tenant())
+local ttl=redis.call('TTL',KEYS[1])
+if n==1 or ttl<0 then redis.call('EXPIRE',KEYS[1],60); ttl=60 end
+if n>60 then return ttl end
+return -1`, "rl:"+coveragePolicy+":"+c.Tenant())
 	return int(n), err
+}
+
+// WaitHint checks only the invitation memo. The subsequent probe checks custody.
+func (r RedisCache) WaitHint(ctx context.Context, c apix.Call, id string) (bool, error) {
+	key := "cache:" + base64.StdEncoding.EncodeToString([]byte("sync:record_wait:v1:"+c.Tenant()+":"+id))
+	n, err := r.Eval(ctx, c, `local memo=redis.call('GET',KEYS[1])
+if memo and cjson.decode(memo).reason=='reservation_pending' then return 1 end
+return 0`, key)
+	return n == 1, err
 }

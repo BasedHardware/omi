@@ -40,12 +40,26 @@ func (b SparkleBridge) Tag() string { return b.tag.Tag }
 // derives the build by folding the version's components in base 1000 (0.12.585 is 12585). The
 // same fold leaves a bare build number unchanged.
 func sparkleClientBuild(userAgent string) (build int, ok bool) {
-	app, _, isSparkle := strings.Cut(userAgent, " Sparkle/")
-	slash := strings.LastIndexByte(app, '/')
-	if !isSparkle || slash < 0 {
+	for {
+		app, version, found := strings.Cut(userAgent, " Sparkle/")
+		if !found {
+			return 0, false
+		}
+		if len(version) > 0 && version[0] >= '0' && version[0] <= '9' {
+			if n, valid := sparkleBuild(app); valid {
+				return n, true
+			}
+		}
+		userAgent = version
+	}
+}
+
+func sparkleBuild(app string) (build int, ok bool) {
+	_, version, found := strings.CutLast(app, "/")
+	if !found {
 		return 0, false
 	}
-	components := strings.Split(app[slash+1:], ".")
+	components := strings.Split(version, ".")
 	if len(components) > 3 {
 		return 0, false
 	}
@@ -77,16 +91,17 @@ func (b SparkleBridge) Offers(platform Platform, userAgent string, latest []Appc
 }
 
 // BridgeItems is the bridge release as one app identity's feed, or nothing when the release
-// list lacks it or it has no signed archive for that identity.
-func BridgeItems(bridge SparkleBridge, identity Channel, raw []Release) []AppcastItem {
+// list lacks it or it has no signed archive for that identity. Only an absent
+// tag warrants a second lookup, even if the listed release cannot be served.
+func BridgeItems(bridge SparkleBridge, identity Channel, raw []Release) ([]AppcastItem, bool) {
 	release, ok := rawRelease(raw, bridge.Tag())
 	if !ok || release.Draft {
-		return nil
+		return nil, ok
 	}
 	entry := releaseEntry(release, bridge.tag, identity, ParseKeyValues(release.Body))
 	items := AppcastItems([]Entry{entry}, identity, raw)
 	if len(items) == 0 || trimPy(items[0].EdSignature) == "" {
-		return nil
+		return nil, ok
 	}
-	return items
+	return items, true
 }

@@ -101,13 +101,16 @@ func (s Store) Channel(ctx context.Context, c apix.Call, channel string, build *
 }
 
 // Chunk writes a deterministic content-addressed report with observation-based TTL.
-func (s Store) Chunk(ctx context.Context, c apix.Call, observed int64, payload []byte) error {
-	if c.Principal().Class != apix.AuthFirebaseUser {
+func (s Store) Chunk(ctx context.Context, c apix.Call, now time.Time, observed int64, payload []byte) error {
+	if c.Principal().Class != apix.AuthFirebaseUser && c.Principal().Class != apix.AuthAdminKeyUID {
 		return docstore.ErrOwnerMismatch
 	}
 	id := fmt.Sprintf("%d_%x", observed/43200000, sha256.Sum256(payload))
 	owner := c.Tenant()
-	return s.fence(ctx, c, owner, true, func(tx *docstore.Tx) error {
+	return s.DB.Fenced(ctx, c, owner, func(tx *docstore.Tx) error {
+		if err := checkStorage(tx, owner, now); err != nil {
+			return err
+		}
 		ref, err := docstore.Doc("users", owner, "mobile_chunk_diagnostics", id)
 		if err != nil {
 			return err

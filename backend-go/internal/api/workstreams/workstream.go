@@ -3,6 +3,7 @@ package workstreams
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"slices"
 	"time"
 
@@ -75,18 +76,50 @@ func decodeWorkstreamPatch(in apix.Input) (WorkstreamPatch, *apix.Error) {
 		return WorkstreamPatch{}, err
 	}
 	if len(wire) == 0 {
-		return WorkstreamPatch{}, workflowIssue("body", "workstream", nil)
+		return WorkstreamPatch{}, patchValueError(wire, "at least one workstream field is required")
 	}
 	patch := WorkstreamPatch{Mutation: mutation, Fields: map[string]any{}, HashFields: map[string]any{}}
 	for field, raw := range wire {
 		stored, canonical, ok := parsePatchField(field, raw)
 		if !ok {
-			return WorkstreamPatch{}, workflowIssue("body", field, nil)
+			return WorkstreamPatch{}, patchIssue(wire, field, raw)
 		}
 		patch.Fields[field] = stored
 		patch.HashFields[field] = canonical
 	}
 	return patch, nil
+}
+
+func patchValueError(wire map[string]json.RawMessage, msg string) *apix.Error {
+	return apix.Invalid(apix.Issue{Type: "value_error", Loc: []any{"body"}, Msg: "Value error, " + msg, Input: wire, Context: map[string]any{"error": map[string]any{}}})
+}
+
+func patchIssue(wire map[string]json.RawMessage, field string, raw json.RawMessage) *apix.Error {
+	issue := apix.Issue{Type: "extra_forbidden", Loc: []any{"body", field}, Msg: "Extra inputs are not permitted", Input: raw}
+	switch field {
+	case "title", "objective", "current_state_summary", "status":
+		if string(raw) == "null" {
+			return patchValueError(wire, field+" cannot be null")
+		}
+		if field == "status" {
+			const options = "'open', 'paused', 'completed' or 'archived'"
+			issue.Type, issue.Msg, issue.Context = "enum", "Input should be "+options, map[string]any{"expected": options}
+		} else {
+			var value string
+			switch {
+			case json.Unmarshal(raw, &value) != nil:
+				issue.Type, issue.Msg = "string_type", "Input should be a valid string"
+			case value == "":
+				issue.Type, issue.Msg, issue.Context = "string_too_short", "String should have at least 1 character", map[string]any{"min_length": 1}
+			default:
+				bound := map[string]int{"title": 256, "objective": 2048, "current_state_summary": 4000}[field]
+				issue.Type, issue.Msg, issue.Context = "string_too_long", fmt.Sprintf("String should have at most %d characters", bound), map[string]any{"max_length": bound}
+			}
+		}
+	case "next_review_at":
+		issue.Type, issue.Msg = "datetime_type", "Input should be a valid datetime"
+	}
+	return apix.Invalid(issue)
 }
 
 func parsePatchField(field string, raw json.RawMessage) (stored, canonical any, valid bool) {

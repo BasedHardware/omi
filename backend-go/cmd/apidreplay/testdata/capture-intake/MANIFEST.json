@@ -1,0 +1,23 @@
+{
+  "cases": [
+    {
+      "id": "synchttp-capture-intake-standby",
+      "sha256": "b49f611abd67b384e61ff04b81cb36791cfe6a53ba74d6c4aa99a4e5293187f5"
+    }
+  ],
+  "python": {
+    "commit": "d4ddb95bbfc9aa8377aa150da3ed653e866d93df",
+    "recorder": "port-goldens/1"
+  },
+  "python_sources": {
+    "backend/database/batch_pipeline_privacy.py": "608a5f9fdf29f0f9c7d84f5614119443a46d41df6732ed1e5f54af63382018f9",
+    "backend/routers/sync.py": "c8893684fc1dd5bd2a50a9cfe435f9de5bee491c1068216d7c78b214bf4719a8",
+    "backend/utils/capture/coverage_endpoint.py": "c1e176c5f8eff9ea1d09949ec1f776b22dfa21ccc2b6cd2b8e3aa5ed2df50b02",
+    "backend/utils/capture/shared_receipt_http.py": "ed88000978a37f95f0ab00325622b62d46d73a59c4d4d6a402c438822d1edd56",
+    "backend/utils/capture/shared_receipts.py": "213b9dc41fe468db79b8904f737a1f6f9a24ce230fe3c2e4e8caa0e366970edf",
+    "backend/utils/other/audio_frame_table.py": "e57aa58014161461ece8d0d96fbb8f9d8f10ee8cf7e50e4f001a3330ebd7f3f3",
+    "backend/utils/other/raw_audio.py": "86d6dcb29081c05844f3b934a2f14c759b9aa61360b692cb75911b1f1c943e82"
+  },
+  "schema": "parity-manifest/v1",
+  "unit": "synchttp-capture-intake"
+}

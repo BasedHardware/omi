@@ -126,7 +126,7 @@
     "server-timestamp-in-window"
   ],
   "python": {
-    "commit": "c19a89a6313b43911553b2f6eba51ab8057be423",
+    "commit": "3625e6c9fcf4a7ca26bb073e8d675c347afce86f",
     "recorder": "port-goldens/1"
   },
   "rules": [

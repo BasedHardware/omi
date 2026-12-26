@@ -36,6 +36,9 @@ func TestReadOnlyEffects(t *testing.T) {
 		if r.Method == http.MethodGet && r.Pattern != "/v1/frame-requests/pending" && r.Pattern != "/v1/conversations/{conversation_id}/screenshots" {
 			want, activity, reason = apix.EffectPureRead, apix.AuthWithActivityHooks, "read-only mounting requires AuthReadOnly"
 		}
+		if strings.Contains(r.Pattern, "/screenshot") || r.Pattern == "/v1/screen-frame-egress/settings" {
+			activity, reason = apix.AuthWithActivityHooks, "read-only mounting requires AuthReadOnly"
+		}
 		if r.Policy.Effect != want || r.Policy.AuthActivity != activity {
 			t.Errorf("%s: effect/activity = %v/%v, want %v/%v", key, r.Policy.Effect, r.Policy.AuthActivity, want, activity)
 		}

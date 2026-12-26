@@ -136,6 +136,10 @@ func (c *Client) ByTag(ctx context.Context, tag string) (release json.RawMessage
 	switch {
 	case fault == nil:
 		c.breakers.Success(c.target)
+		var fields map[string]json.RawMessage
+		if json.Unmarshal(release, &fields) != nil || len(fields) == 0 {
+			return nil, false
+		}
 		return release, true
 	case ctx.Err() != nil:
 		c.breakers.Release(c.target)

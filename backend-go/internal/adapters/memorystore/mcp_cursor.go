@@ -59,7 +59,7 @@ func memoryScope(uid, field string) string {
 }
 
 func (c MCPCursors) bookmark(uid, field string, p memoryPoint, now time.Time) (string, error) {
-	b, err := mcpoauth.CursorJSON(productRow{"v": 1, "ts": p.Stamp.UTC().Format(time.RFC3339Nano), "id": p.ID, "issued": now.Unix(), "scope": memoryScope(uid, field)})
+	b, err := mcpoauth.CursorJSON(productRow{"v": 1, "ts": p.Stamp.UTC().Format("2006-01-02T15:04:05.000000Z"), "id": p.ID, "issued": now.Unix(), "scope": memoryScope(uid, field)})
 	if err != nil {
 		return "", err
 	}

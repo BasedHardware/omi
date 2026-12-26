@@ -55,3 +55,15 @@ Refresh all four support recordings from backend-go with
 (cd ../backend && ../backend-go/scripts/with-firestore.sh env PYTHONPATH=../backend-go .venv/bin/python -m parity.port_goldens.support_roles)
 ./scripts/with-firestore.sh go test ./cmd/supportd ./internal/adapters/{adminopstailstore,supportadminstore} -run TestPythonSupport
 ```
+
+## Mobile device ticket read
+
+device-diagnostics-read independently serves the Python ticket route with
+X-Admin-Key and the shared ADMIN_KEY verifier. The verifier records admin
+attribution. Storage resolves the ticket index once and checks the owner-bound
+object name before opening the bundle. Grant get on the diagnostics prefix of
+BUCKET_PRIVATE_CLOUD_SYNC. A successful read performs two metadata checks and
+two downloads. No signed URL is returned.
+
+Use the mobile upload recording command in ../adminopstail/README.md with
+device-diagnostics-read in both places. Replay with TestDeviceTicket.

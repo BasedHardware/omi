@@ -60,3 +60,23 @@ func TestAHiddenTaskIsAnsweredAsOneThatDoesNotExist(t *testing.T) {
 		}
 	}
 }
+
+func TestMarkerFailureTask(t *testing.T) {
+	a := serve(t, options{})
+	a.seed(t, "task", map[string]any{"description": "orchard", "conversation_id": "a/b"})
+	e := a.refused(t, a.call, "GET /v1/action-items/{action_item_id}", item("task"))
+	if e.Status != 503 || e.Detail != "Action items temporarily unavailable" {
+		t.Fatal(e)
+	}
+}
+
+func TestDeletedSourceShare(t *testing.T) {
+	a := serve(t, options{})
+	a.seed(t, "task", map[string]any{"description": "orchard", "conversation_id": "gone"})
+	if _, err := a.docs.Raw.Doc("users/"+a.uid+"/deleted_conversations/gone").Set(t.Context(), map[string]any{"id": "gone"}); err != nil {
+		t.Fatal(err)
+	}
+	if e := a.refused(t, a.call, "POST /v1/action-items/share", request{body: `{"task_ids":["task"]}`}); e.Status != 404 {
+		t.Fatal(e)
+	}
+}

@@ -161,6 +161,8 @@ func known(err error) error {
 	switch {
 	case err == nil:
 		return nil
+	case apix.DeletionsUnread(err):
+		return &apix.Error{Status: 503, Reason: ReasonSourceUnavailable, Detail: "Action items temporarily unavailable"}
 	case errors.Is(err, ErrContention):
 		return errContention()
 	case errors.Is(err, ErrSourceUnavailable):

@@ -37,7 +37,7 @@ func TestReceiptAndProjectionCosts(t *testing.T) {
 	})
 	peer := &completion{calls: 1}
 	store := taskintegrationsstore.New(docs, nil, peer, nil)
-	unit := taskintegrations.Unit(store, clock.Fixed{T: f.now}, fixtureDevice)
+	unit := taskintegrations.Unit(store, clock.Fixed{T: f.now}, taskintegrations.DeviceID)
 	f.http = apitest.Handler(unit, apitest.Deps{Gate: apitest.OpenGate{}, Limiter: apitest.Unlimited{}})
 	check := func(wantReads, wantWrites int) {
 		t.Helper()

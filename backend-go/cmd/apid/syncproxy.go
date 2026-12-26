@@ -18,7 +18,7 @@ func syncProxy(mode SelectionMode) *apix.UploadProxy {
 	if mode != ModeRoutes {
 		return nil
 	}
-	return &apix.UploadProxy{Candidate: ordinaryCandidate, Scratch: uploadScratch, Handler: &httputil.ReverseProxy{
+	return &apix.UploadProxy{Candidate: syncCandidate, Scratch: uploadScratch, Handler: &httputil.ReverseProxy{
 		Rewrite: func(p *httputil.ProxyRequest) {
 			p.Out.URL.Scheme = "https"
 			p.Out.URL.Host = "backend-sync-hhibjajaja-uc.a.run.app"
@@ -27,6 +27,12 @@ func syncProxy(mode SelectionMode) *apix.UploadProxy {
 			p.Out.URL.RawPath = ""
 			p.Out.URL.RawQuery = p.In.URL.RawQuery
 			p.Out.Header.Del("X-Serverless-Authorization")
+			if p.In.Method == http.MethodGet {
+				p.Out.URL.Path = p.In.URL.Path
+				p.Out.URL.RawPath = p.In.URL.RawPath
+				return
+			}
+			rewriteCapture(p)
 		},
 		ErrorLog:     slog.NewLogLogger(slog.DiscardHandler, slog.LevelError),
 		ErrorHandler: apix.UploadUnreachable,

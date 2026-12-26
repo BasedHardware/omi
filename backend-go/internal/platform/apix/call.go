@@ -24,6 +24,7 @@ type call struct {
 	idemKey     string
 	requestID   string
 	audienceUID func() string
+	attribution Attribution
 	// admissionFenced: the gate admitted this tenant on an admission-only route (admission_fence.go).
 	admissionFenced bool
 }
@@ -40,6 +41,7 @@ func newCall(ctx context.Context, stopped func() error, principal Principal, rou
 func (x *exchange) requestCall(ctx context.Context) *call {
 	c := newCall(ctx, x.s.stoppedErr, x.principal, x.m.identity, x.r.Header.Get("Idempotency-Key"), x.requestID)
 	c.admissionFenced = x.gated && admissionOnly(x.m.identity.method, x.m.identity.pattern)
+	c.attribution = x.attribution()
 	auth := x.s.auth[AuthFirebaseUser]
 	if x.m.route.Policy.OptionalFirebaseAudience && auth != nil && x.r.Header.Get("Authorization") != "" {
 		c.audienceUID = sync.OnceValue(func() string {
@@ -70,7 +72,12 @@ func (c *call) Err() error {
 	return nil
 }
 
-func (c *call) Tenant() string       { return c.principal.Tenant }
+func (c *call) Tenant() string           { return c.principal.Tenant }
+func (c *call) Attribution() Attribution { return c.attribution }
+
+func (x *exchange) attribution() Attribution {
+	return Attribution{Route: x.m.identity.pattern, PeerHost: auditRemoteHost(x.r.RemoteAddr), UserAgent: x.r.Header.Get("User-Agent")}
+}
 func (c *call) Principal() Principal { return c.principal }
 
 func (c *call) Operation(name string) string {

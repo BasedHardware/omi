@@ -221,9 +221,13 @@ func (s *Store) Mutate(ctx context.Context, call apix.Call, mutation rules.Mutat
 		// Firestore requires every read of a transaction before its first write.
 		current = make([]rules.Fields, len(ids))
 		found := make([]bool, len(ids))
+		read := getItem
+		if mutation == rules.MutationUpdate || mutation == rules.MutationToggle {
+			read = visibleItem
+		}
 		for i, id := range ids {
 			var err error
-			if current[i], found[i], err = getItem(mutationGet(tx, owner), id); err != nil {
+			if current[i], found[i], err = read(mutationGet(tx, owner), id); err != nil {
 				return false, err
 			}
 		}
@@ -267,7 +271,7 @@ func (s *Store) Delete(ctx context.Context, call apix.Call, mutation rules.Mutat
 		chunk := ids[start:min(len(ids), start+deleteChunk)]
 		plan := effectsPlan{mutation: mutation, ids: chunk, part: part}
 		err := s.commit(ctx, call, plan, func(tx *docstore.Tx) (bool, error) {
-			return deleteRows(tx, owner, chunk, screen)
+			return deleteRows(tx, owner, chunk, screen, getItem)
 		})
 		if err != nil {
 			return err
@@ -276,10 +280,20 @@ func (s *Store) Delete(ctx context.Context, call apix.Call, mutation rules.Mutat
 	return nil
 }
 
-func deleteRows(tx *docstore.Tx, owner string, ids []string, screen Screen) (bool, error) {
+// DeleteOne checks the source in the same transaction. Batch reconciliation
+// still sees all stored rows, even for a final chunk of one.
+func (s *Store) DeleteOne(ctx context.Context, call apix.Call, id string, screen Screen) error {
+	owner := call.Tenant()
+	plan := effectsPlan{mutation: rules.MutationDelete, ids: []string{id}}
+	return s.commit(ctx, call, plan, func(tx *docstore.Tx) (bool, error) {
+		return deleteRows(tx, owner, plan.ids, screen, visibleItem)
+	})
+}
+
+func deleteRows(tx *docstore.Tx, owner string, ids []string, screen Screen, read func(tenantGet, string) (rules.Fields, bool, error)) (bool, error) {
 	rows := make([]rules.Fields, len(ids))
 	for i, id := range ids {
-		fields, found, err := getItem(mutationGet(tx, owner), id)
+		fields, found, err := read(mutationGet(tx, owner), id)
 		if err != nil {
 			return false, err
 		}

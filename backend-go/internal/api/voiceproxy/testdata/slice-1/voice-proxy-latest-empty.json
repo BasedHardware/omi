@@ -1,22 +1,44 @@
 {
-  "schema": "parity-case/v1",
-  "unit": "voice-proxy",
+  "expect_go": null,
+  "given": {
+    "clock": "2026-01-02T03:04:05.125Z",
+    "firestore": {},
+    "id_seed": 1,
+    "providers": [],
+    "redis": {}
+  },
   "id": "voice-proxy-latest-empty",
+  "normalize": [],
+  "python": {
+    "commit": "1867b4a082717ff1efab715ed444af1dbacb845a",
+    "recorder": "port-goldens/1"
+  },
   "rules": [
     "vp-latest"
   ],
-  "given": {
-    "clock": "2026-01-02T03:04:05.125Z",
-    "id_seed": 1,
-    "firestore": {},
-    "redis": {},
-    "providers": []
+  "schema": "parity-case/v1",
+  "then": {
+    "body": {
+      "detail": "No live releases found"
+    },
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 1,
+      "firestore_writes": 0,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {},
+    "headers": {
+      "content-type": "application/json"
+    },
+    "status": 404
   },
+  "unit": "voice-proxy",
   "when": {
+    "headers": [],
     "method": "GET",
-    "path": "/updates/latest",
-    "headers": []
-  },
-  "normalize": [],
-  "then": null
+    "path": "/updates/latest"
+  }
 }

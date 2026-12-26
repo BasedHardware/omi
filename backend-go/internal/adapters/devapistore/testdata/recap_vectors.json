@@ -1,0 +1,1608 @@
+[
+ {
+  "name": "legacy day, no window or refs",
+  "doc": {
+   "id": "r1",
+   "date": "2025-06-01",
+   "created_at": "2025-06-02T01:00:00.123456+00:00",
+   "headline": "H",
+   "overview": "O",
+   "day_emoji": "x",
+   "stats": {
+    "total_conversations": 3,
+    "total_duration_minutes": 40,
+    "action_items_count": 1,
+    "memories_created": 2,
+    "action_items_created": 1,
+    "watching_minutes": 0,
+    "proactive_moments": 0
+   },
+   "highlights": [
+    {
+     "topic": "T",
+     "emoji": "e",
+     "summary": "S",
+     "conversation_ids": [
+      "c1"
+     ]
+    }
+   ],
+   "action_items": [
+    {
+     "description": "D",
+     "priority": "high",
+     "completed": false,
+     "source_conversation_id": "c1"
+    }
+   ],
+   "unresolved_questions": [],
+   "decisions_made": [],
+   "knowledge_nuggets": [
+    {
+     "insight": "I",
+     "conversation_id": "c1"
+    }
+   ],
+   "locations": []
+  },
+  "full": {
+   "id": "r1",
+   "date": "2025-06-01",
+   "created_at": "2025-06-02T01:00:00.123456Z",
+   "headline": "H",
+   "overview": "O",
+   "day_emoji": "x",
+   "visibility": null,
+   "stats": {
+    "total_conversations": 3,
+    "total_duration_minutes": 40,
+    "action_items_count": 1,
+    "memories_created": 2,
+    "action_items_created": 1,
+    "watching_minutes": 0,
+    "proactive_moments": 0,
+    "memories_learned_count": null,
+    "summarized_conversations": null,
+    "watching_minutes_unit": "minutes",
+    "watching_minutes_basis": null,
+    "watching_coverage": null,
+    "reported_device_watching_minutes": null,
+    "watching_by_hour": null
+   },
+   "highlights": [
+    {
+     "topic": "T",
+     "emoji": "e",
+     "summary": "S",
+     "conversation_ids": [
+      "c1"
+     ]
+    }
+   ],
+   "action_items": [
+    {
+     "description": "D",
+     "priority": "high",
+     "source_conversation_id": "c1",
+     "completed": false
+    }
+   ],
+   "unresolved_questions": [],
+   "decisions_made": [],
+   "knowledge_nuggets": [
+    {
+     "insight": "I",
+     "conversation_id": "c1"
+    }
+   ],
+   "memories_learned": [],
+   "locations": [],
+   "window_start": null,
+   "window_end": null,
+   "conversation_refs": null
+  },
+  "redacted": {
+   "id": "r1",
+   "date": "2025-06-01",
+   "created_at": "2025-06-02T01:00:00.123456Z",
+   "headline": "H",
+   "overview": "O",
+   "day_emoji": "x",
+   "visibility": null,
+   "stats": {
+    "total_conversations": 3,
+    "total_duration_minutes": 40,
+    "action_items_count": 1,
+    "memories_created": null,
+    "action_items_created": 1,
+    "watching_minutes": 0,
+    "proactive_moments": 0,
+    "memories_learned_count": null,
+    "summarized_conversations": null,
+    "watching_minutes_unit": "minutes",
+    "watching_minutes_basis": null,
+    "watching_coverage": null,
+    "reported_device_watching_minutes": null,
+    "watching_by_hour": null
+   },
+   "highlights": [
+    {
+     "topic": "T",
+     "emoji": "e",
+     "summary": "S",
+     "conversation_ids": [
+      "c1"
+     ]
+    }
+   ],
+   "action_items": [
+    {
+     "description": "D",
+     "priority": "high",
+     "source_conversation_id": "c1",
+     "completed": false
+    }
+   ],
+   "unresolved_questions": [],
+   "decisions_made": [],
+   "knowledge_nuggets": [
+    {
+     "insight": "I",
+     "conversation_id": "c1"
+    }
+   ],
+   "memories_learned": [],
+   "locations": [],
+   "window_start": null,
+   "window_end": null,
+   "conversation_refs": null
+  }
+ },
+ {
+  "name": "legacy status stub",
+  "doc": {
+   "id": "r2",
+   "date": "2025-06-03",
+   "status": "generated",
+   "generated_at": {
+    "$time": "2025-06-04T05:06:07.250000+00:00"
+   },
+   "created_at": {
+    "$time": "2025-06-04T05:00:00+00:00"
+   },
+   "headline": "H"
+  },
+  "full": {
+   "id": "r2",
+   "date": "2025-06-03",
+   "created_at": "2025-06-04T05:00:00Z",
+   "headline": "H",
+   "overview": null,
+   "day_emoji": null,
+   "visibility": null,
+   "stats": null,
+   "highlights": null,
+   "action_items": null,
+   "unresolved_questions": null,
+   "decisions_made": null,
+   "knowledge_nuggets": null,
+   "memories_learned": [],
+   "locations": null,
+   "window_start": null,
+   "window_end": null,
+   "conversation_refs": null,
+   "status": "generated",
+   "generated_at": "2025-06-04T05:06:07.250000Z"
+  },
+  "redacted": {
+   "id": "r2",
+   "date": "2025-06-03",
+   "created_at": "2025-06-04T05:00:00Z",
+   "headline": "H",
+   "overview": null,
+   "day_emoji": null,
+   "visibility": null,
+   "stats": null,
+   "highlights": null,
+   "action_items": null,
+   "unresolved_questions": null,
+   "decisions_made": null,
+   "knowledge_nuggets": null,
+   "memories_learned": [],
+   "locations": null,
+   "window_start": null,
+   "window_end": null,
+   "conversation_refs": null,
+   "status": "generated",
+   "generated_at": "2025-06-04T05:06:07.250000Z"
+  }
+ },
+ {
+  "name": "current synthesized recap",
+  "doc": {
+   "id": "r3",
+   "date": "2026-01-01",
+   "created_at": "2026-01-02T03:04:05.123456+00:00",
+   "headline": "H",
+   "overview": "O",
+   "day_emoji": "📅",
+   "visibility": "shared",
+   "stats": {
+    "total_conversations": 2,
+    "total_duration_minutes": 30,
+    "action_items_count": 1,
+    "memories_created": 4,
+    "action_items_created": 1,
+    "watching_minutes": 12,
+    "proactive_moments": 1,
+    "memories_learned_count": 1,
+    "summarized_conversations": 2,
+    "watching_minutes_unit": "minutes",
+    "watching_minutes_basis": "screen_observation_interval_union",
+    "watching_coverage": "synced_observations_only; capture_completeness_unknown",
+    "reported_device_watching_minutes": 15,
+    "watching_by_hour": [
+     {
+      "hour": "2026-01-01T10:00:00+00:00",
+      "minutes": 12
+     }
+    ]
+   },
+   "highlights": [
+    {
+     "topic": "T",
+     "emoji": "💡",
+     "summary": "S",
+     "conversation_ids": [
+      "c1",
+      "c2"
+     ]
+    }
+   ],
+   "action_items": [
+    {
+     "id": "a1",
+     "description": "D",
+     "priority": "high",
+     "completed": false,
+     "source_conversation_id": "c1",
+     "source": "conversation"
+    }
+   ],
+   "decisions_made": [
+    {
+     "decision": "F",
+     "conversation_id": null
+    }
+   ],
+   "unresolved_questions": [],
+   "knowledge_nuggets": [],
+   "memories_learned": [
+    {
+     "memory_id": "m1",
+     "content": "Learned",
+     "category": "work",
+     "captured_at": "2026-01-01T09:00:00+00:00"
+    }
+   ],
+   "locations": [
+    {
+     "latitude": 1.5,
+     "longitude": -2,
+     "address": "A",
+     "conversation_id": "c1",
+     "time": "10:00"
+    }
+   ],
+   "read_contract_version": 2,
+   "memories_learned_coverage": "bounded_review_selection_max_3_from_600_newest_updated; not all stored memories",
+   "action_items_coverage": "created_in_window",
+   "conversation_refs": [
+    {
+     "id": "c1",
+     "title": "Call",
+     "emoji": "",
+     "started_at": "2026-01-01T09:30:00.500000+00:00",
+     "duration_seconds": 600
+    }
+   ],
+   "coverage_basis": "finished_conversations_in_no_earlier_recap",
+   "window_start": "2026-01-01T00:00:00+00:00",
+   "window_end": "2026-01-01T23:59:59.999999+00:00",
+   "window_basis": "since_previous_recap",
+   "covers_until": "2026-01-01T23:59:59.999999+00:00",
+   "notification_delivery_completed": true,
+   "carry_conversation_ids": [
+    "busy"
+   ],
+   "hidden": false
+  },
+  "full": {
+   "id": "r3",
+   "date": "2026-01-01",
+   "created_at": "2026-01-02T03:04:05.123456Z",
+   "headline": "H",
+   "overview": "O",
+   "day_emoji": "📅",
+   "visibility": "shared",
+   "stats": {
+    "total_conversations": 2,
+    "total_duration_minutes": 30,
+    "action_items_count": 1,
+    "memories_created": 4,
+    "action_items_created": 1,
+    "watching_minutes": 12,
+    "proactive_moments": 1,
+    "memories_learned_count": 1,
+    "summarized_conversations": 2,
+    "watching_minutes_unit": "minutes",
+    "watching_minutes_basis": "screen_observation_interval_union",
+    "watching_coverage": "synced_observations_only; capture_completeness_unknown",
+    "reported_device_watching_minutes": 15,
+    "watching_by_hour": [
+     {
+      "hour": "2026-01-01T10:00:00Z",
+      "minutes": 12
+     }
+    ]
+   },
+   "highlights": [
+    {
+     "topic": "T",
+     "emoji": "💡",
+     "summary": "S",
+     "conversation_ids": [
+      "c1",
+      "c2"
+     ]
+    }
+   ],
+   "action_items": [
+    {
+     "description": "D",
+     "priority": "high",
+     "source_conversation_id": "c1",
+     "completed": false
+    }
+   ],
+   "unresolved_questions": [],
+   "decisions_made": [
+    {
+     "decision": "F",
+     "conversation_id": null
+    }
+   ],
+   "knowledge_nuggets": [],
+   "memories_learned": [
+    {
+     "memory_id": "m1",
+     "content": "Learned",
+     "category": "work",
+     "captured_at": "2026-01-01T09:00:00Z"
+    }
+   ],
+   "locations": [
+    {
+     "latitude": 1.5,
+     "longitude": -2.0,
+     "address": "A",
+     "conversation_id": "c1",
+     "time": "10:00"
+    }
+   ],
+   "window_start": "2026-01-01T00:00:00Z",
+   "window_end": "2026-01-01T23:59:59.999999Z",
+   "conversation_refs": [
+    {
+     "id": "c1",
+     "title": "Call",
+     "emoji": "",
+     "started_at": "2026-01-01T09:30:00.500000Z",
+     "duration_seconds": 600
+    }
+   ],
+   "read_contract_version": 2,
+   "memories_learned_coverage": "bounded_review_selection_max_3_from_600_newest_updated; not all stored memories",
+   "action_items_coverage": "created_in_window",
+   "coverage_basis": "finished_conversations_in_no_earlier_recap",
+   "window_basis": "since_previous_recap",
+   "covers_until": "2026-01-01T23:59:59.999999+00:00",
+   "notification_delivery_completed": true,
+   "carry_conversation_ids": [
+    "busy"
+   ],
+   "hidden": false
+  },
+  "redacted": {
+   "id": "r3",
+   "date": "2026-01-01",
+   "created_at": "2026-01-02T03:04:05.123456Z",
+   "headline": "H",
+   "overview": "O",
+   "day_emoji": "📅",
+   "visibility": "shared",
+   "stats": {
+    "total_conversations": 2,
+    "total_duration_minutes": 30,
+    "action_items_count": 1,
+    "memories_created": null,
+    "action_items_created": 1,
+    "watching_minutes": 12,
+    "proactive_moments": 1,
+    "memories_learned_count": null,
+    "summarized_conversations": 2,
+    "watching_minutes_unit": "minutes",
+    "watching_minutes_basis": "screen_observation_interval_union",
+    "watching_coverage": "synced_observations_only; capture_completeness_unknown",
+    "reported_device_watching_minutes": 15,
+    "watching_by_hour": [
+     {
+      "hour": "2026-01-01T10:00:00Z",
+      "minutes": 12
+     }
+    ]
+   },
+   "highlights": [
+    {
+     "topic": "T",
+     "emoji": "💡",
+     "summary": "S",
+     "conversation_ids": [
+      "c1",
+      "c2"
+     ]
+    }
+   ],
+   "action_items": [
+    {
+     "description": "D",
+     "priority": "high",
+     "source_conversation_id": "c1",
+     "completed": false
+    }
+   ],
+   "unresolved_questions": [],
+   "decisions_made": [
+    {
+     "decision": "F",
+     "conversation_id": null
+    }
+   ],
+   "knowledge_nuggets": [],
+   "memories_learned": [],
+   "locations": [
+    {
+     "latitude": 1.5,
+     "longitude": -2.0,
+     "address": "A",
+     "conversation_id": "c1",
+     "time": "10:00"
+    }
+   ],
+   "window_start": "2026-01-01T00:00:00Z",
+   "window_end": "2026-01-01T23:59:59.999999Z",
+   "conversation_refs": [
+    {
+     "id": "c1",
+     "title": "Call",
+     "emoji": "",
+     "started_at": "2026-01-01T09:30:00.500000Z",
+     "duration_seconds": 600
+    }
+   ],
+   "read_contract_version": 2,
+   "action_items_coverage": "created_in_window",
+   "coverage_basis": "finished_conversations_in_no_earlier_recap",
+   "window_basis": "since_previous_recap",
+   "covers_until": "2026-01-01T23:59:59.999999+00:00",
+   "notification_delivery_completed": true,
+   "carry_conversation_ids": [
+    "busy"
+   ],
+   "hidden": false
+  }
+ },
+ {
+  "name": "lax scalar types",
+  "doc": {
+   "id": "r4",
+   "stats": {
+    "total_conversations": 5.0,
+    "watching_minutes": "7",
+    "proactive_moments": true,
+    "watching_by_hour": [
+     {
+      "hour": 1767261600,
+      "minutes": " 3 "
+     }
+    ]
+   },
+   "action_items": [
+    {
+     "description": "D",
+     "completed": 1
+    },
+    {
+     "description": "E",
+     "completed": "yes"
+    }
+   ],
+   "locations": [
+    {
+     "latitude": 2,
+     "longitude": "3.5"
+    }
+   ],
+   "conversation_refs": [
+    {
+     "id": "c",
+     "started_at": "2026-01-01 09:30:00",
+     "duration_seconds": 12.0
+    }
+   ],
+   "memories_learned": [
+    {
+     "memory_id": "m",
+     "content": "c"
+    }
+   ]
+  },
+  "full": {
+   "id": "r4",
+   "date": null,
+   "created_at": null,
+   "headline": null,
+   "overview": null,
+   "day_emoji": null,
+   "visibility": null,
+   "stats": {
+    "total_conversations": 5,
+    "total_duration_minutes": null,
+    "action_items_count": null,
+    "memories_created": null,
+    "action_items_created": null,
+    "watching_minutes": 7,
+    "proactive_moments": 1,
+    "memories_learned_count": null,
+    "summarized_conversations": null,
+    "watching_minutes_unit": "minutes",
+    "watching_minutes_basis": null,
+    "watching_coverage": null,
+    "reported_device_watching_minutes": null,
+    "watching_by_hour": [
+     {
+      "hour": "2026-01-01T10:00:00Z",
+      "minutes": 3
+     }
+    ]
+   },
+   "highlights": null,
+   "action_items": [
+    {
+     "description": "D",
+     "priority": null,
+     "source_conversation_id": null,
+     "completed": true
+    },
+    {
+     "description": "E",
+     "priority": null,
+     "source_conversation_id": null,
+     "completed": true
+    }
+   ],
+   "unresolved_questions": null,
+   "decisions_made": null,
+   "knowledge_nuggets": null,
+   "memories_learned": [
+    {
+     "memory_id": "m",
+     "content": "c",
+     "category": "",
+     "captured_at": null
+    }
+   ],
+   "locations": [
+    {
+     "latitude": 2.0,
+     "longitude": 3.5,
+     "address": null,
+     "conversation_id": null,
+     "time": null
+    }
+   ],
+   "window_start": null,
+   "window_end": null,
+   "conversation_refs": [
+    {
+     "id": "c",
+     "title": null,
+     "emoji": null,
+     "started_at": "2026-01-01T09:30:00",
+     "duration_seconds": 12
+    }
+   ]
+  },
+  "redacted": {
+   "id": "r4",
+   "date": null,
+   "created_at": null,
+   "headline": null,
+   "overview": null,
+   "day_emoji": null,
+   "visibility": null,
+   "stats": {
+    "total_conversations": 5,
+    "total_duration_minutes": null,
+    "action_items_count": null,
+    "memories_created": null,
+    "action_items_created": null,
+    "watching_minutes": 7,
+    "proactive_moments": 1,
+    "memories_learned_count": null,
+    "summarized_conversations": null,
+    "watching_minutes_unit": "minutes",
+    "watching_minutes_basis": null,
+    "watching_coverage": null,
+    "reported_device_watching_minutes": null,
+    "watching_by_hour": [
+     {
+      "hour": "2026-01-01T10:00:00Z",
+      "minutes": 3
+     }
+    ]
+   },
+   "highlights": null,
+   "action_items": [
+    {
+     "description": "D",
+     "priority": null,
+     "source_conversation_id": null,
+     "completed": true
+    },
+    {
+     "description": "E",
+     "priority": null,
+     "source_conversation_id": null,
+     "completed": true
+    }
+   ],
+   "unresolved_questions": null,
+   "decisions_made": null,
+   "knowledge_nuggets": null,
+   "memories_learned": [],
+   "locations": [
+    {
+     "latitude": 2.0,
+     "longitude": 3.5,
+     "address": null,
+     "conversation_id": null,
+     "time": null
+    }
+   ],
+   "window_start": null,
+   "window_end": null,
+   "conversation_refs": [
+    {
+     "id": "c",
+     "title": null,
+     "emoji": null,
+     "started_at": "2026-01-01T09:30:00",
+     "duration_seconds": 12
+    }
+   ]
+  }
+ },
+ {
+  "name": "offset times",
+  "doc": {
+   "id": "r5",
+   "created_at": "2026-01-02T03:04:05-08:00",
+   "window_start": "2026-01-02",
+   "conversation_refs": [
+    {
+     "id": "c",
+     "started_at": "2026-01-02T03:04:05.000001+05:30"
+    }
+   ]
+  },
+  "full": {
+   "id": "r5",
+   "date": null,
+   "created_at": "2026-01-02T03:04:05-08:00",
+   "headline": null,
+   "overview": null,
+   "day_emoji": null,
+   "visibility": null,
+   "stats": null,
+   "highlights": null,
+   "action_items": null,
+   "unresolved_questions": null,
+   "decisions_made": null,
+   "knowledge_nuggets": null,
+   "memories_learned": [],
+   "locations": null,
+   "window_start": "2026-01-02T00:00:00",
+   "window_end": null,
+   "conversation_refs": [
+    {
+     "id": "c",
+     "title": null,
+     "emoji": null,
+     "started_at": "2026-01-02T03:04:05.000001+05:30",
+     "duration_seconds": null
+    }
+   ]
+  },
+  "redacted": {
+   "id": "r5",
+   "date": null,
+   "created_at": "2026-01-02T03:04:05-08:00",
+   "headline": null,
+   "overview": null,
+   "day_emoji": null,
+   "visibility": null,
+   "stats": null,
+   "highlights": null,
+   "action_items": null,
+   "unresolved_questions": null,
+   "decisions_made": null,
+   "knowledge_nuggets": null,
+   "memories_learned": [],
+   "locations": null,
+   "window_start": "2026-01-02T00:00:00",
+   "window_end": null,
+   "conversation_refs": [
+    {
+     "id": "c",
+     "title": null,
+     "emoji": null,
+     "started_at": "2026-01-02T03:04:05.000001+05:30",
+     "duration_seconds": null
+    }
+   ]
+  }
+ },
+ {
+  "name": "watching_by_hour is an object",
+  "doc": {
+   "id": "x1",
+   "stats": {
+    "watching_by_hour": {
+     "private": "data"
+    }
+   }
+  },
+  "full": null,
+  "redacted": null
+ },
+ {
+  "name": "stats is a list",
+  "doc": {
+   "id": "x2",
+   "stats": [
+    1
+   ]
+  },
+  "full": null,
+  "redacted": null
+ },
+ {
+  "name": "highlight is text",
+  "doc": {
+   "id": "x3",
+   "highlights": [
+    "text"
+   ]
+  },
+  "full": null,
+  "redacted": null
+ },
+ {
+  "name": "conversation id is a number",
+  "doc": {
+   "id": "x4",
+   "highlights": [
+    {
+     "conversation_ids": [
+      1
+     ]
+    }
+   ]
+  },
+  "full": null,
+  "redacted": null
+ },
+ {
+  "name": "completed is not a bool",
+  "doc": {
+   "id": "x5",
+   "action_items": [
+    {
+     "completed": "maybe"
+    }
+   ]
+  },
+  "full": null,
+  "redacted": null
+ },
+ {
+  "name": "memories_learned is null",
+  "doc": {
+   "id": "x6",
+   "memories_learned": null
+  },
+  "full": null,
+  "redacted": null
+ },
+ {
+  "name": "memory without content",
+  "doc": {
+   "id": "x7",
+   "memories_learned": [
+    {
+     "memory_id": "m"
+    }
+   ]
+  },
+  "full": null,
+  "redacted": null
+ },
+ {
+  "name": "memory category null",
+  "doc": {
+   "id": "x8",
+   "memories_learned": [
+    {
+     "memory_id": "m",
+     "content": "c",
+     "category": null
+    }
+   ]
+  },
+  "full": null,
+  "redacted": null
+ },
+ {
+  "name": "unit null",
+  "doc": {
+   "id": "x9",
+   "stats": {
+    "watching_minutes_unit": null
+   }
+  },
+  "full": null,
+  "redacted": null
+ },
+ {
+  "name": "fractional minutes",
+  "doc": {
+   "id": "x10",
+   "stats": {
+    "watching_by_hour": [
+     {
+      "minutes": 5.5
+     }
+    ]
+   }
+  },
+  "full": null,
+  "redacted": null
+ },
+ {
+  "name": "headline is a number",
+  "doc": {
+   "id": "x11",
+   "headline": 3
+  },
+  "full": null,
+  "redacted": null
+ },
+ {
+  "name": "non-finite internal field",
+  "doc": {
+   "id": "x12",
+   "internal_score": {
+    "$float": "nan"
+   }
+  },
+  "full": {
+   "id": "x12",
+   "date": null,
+   "created_at": null,
+   "headline": null,
+   "overview": null,
+   "day_emoji": null,
+   "visibility": null,
+   "stats": null,
+   "highlights": null,
+   "action_items": null,
+   "unresolved_questions": null,
+   "decisions_made": null,
+   "knowledge_nuggets": null,
+   "memories_learned": [],
+   "locations": null,
+   "window_start": null,
+   "window_end": null,
+   "conversation_refs": null,
+   "internal_score": null
+  },
+  "redacted": {
+   "id": "x12",
+   "date": null,
+   "created_at": null,
+   "headline": null,
+   "overview": null,
+   "day_emoji": null,
+   "visibility": null,
+   "stats": null,
+   "highlights": null,
+   "action_items": null,
+   "unresolved_questions": null,
+   "decisions_made": null,
+   "knowledge_nuggets": null,
+   "memories_learned": [],
+   "locations": null,
+   "window_start": null,
+   "window_end": null,
+   "conversation_refs": null,
+   "internal_score": null
+  }
+ },
+ {
+  "name": "bad hour",
+  "doc": {
+   "id": "x13",
+   "stats": {
+    "watching_by_hour": [
+     {
+      "hour": "soon"
+     }
+    ]
+   }
+  },
+  "full": null,
+  "redacted": null
+ },
+ {
+  "name": "latitude text",
+  "doc": {
+   "id": "x14",
+   "locations": [
+    {
+     "latitude": "north"
+    }
+   ]
+  },
+  "full": null,
+  "redacted": null
+ },
+ {
+  "name": "date is a number",
+  "doc": {
+   "id": "x15",
+   "date": 20260101
+  },
+  "full": null,
+  "redacted": null
+ },
+ {
+  "name": "visibility is a number",
+  "doc": {
+   "id": "x16",
+   "visibility": 1
+  },
+  "full": null,
+  "redacted": null
+ },
+ {
+  "name": "nested extras dropped",
+  "doc": {
+   "id": "r6",
+   "highlights": [
+    {
+     "topic": "T",
+     "raw_transcript": "secret"
+    }
+   ],
+   "stats": {
+    "internal_cost_usd": 1.5,
+    "stored_memories_created": 9
+   }
+  },
+  "full": {
+   "id": "r6",
+   "date": null,
+   "created_at": null,
+   "headline": null,
+   "overview": null,
+   "day_emoji": null,
+   "visibility": null,
+   "stats": {
+    "total_conversations": null,
+    "total_duration_minutes": null,
+    "action_items_count": null,
+    "memories_created": null,
+    "action_items_created": null,
+    "watching_minutes": null,
+    "proactive_moments": null,
+    "memories_learned_count": null,
+    "summarized_conversations": null,
+    "watching_minutes_unit": "minutes",
+    "watching_minutes_basis": null,
+    "watching_coverage": null,
+    "reported_device_watching_minutes": null,
+    "watching_by_hour": null
+   },
+   "highlights": [
+    {
+     "topic": "T",
+     "emoji": null,
+     "summary": null,
+     "conversation_ids": null
+    }
+   ],
+   "action_items": null,
+   "unresolved_questions": null,
+   "decisions_made": null,
+   "knowledge_nuggets": null,
+   "memories_learned": [],
+   "locations": null,
+   "window_start": null,
+   "window_end": null,
+   "conversation_refs": null
+  },
+  "redacted": {
+   "id": "r6",
+   "date": null,
+   "created_at": null,
+   "headline": null,
+   "overview": null,
+   "day_emoji": null,
+   "visibility": null,
+   "stats": {
+    "total_conversations": null,
+    "total_duration_minutes": null,
+    "action_items_count": null,
+    "memories_created": null,
+    "action_items_created": null,
+    "watching_minutes": null,
+    "proactive_moments": null,
+    "memories_learned_count": null,
+    "summarized_conversations": null,
+    "watching_minutes_unit": "minutes",
+    "watching_minutes_basis": null,
+    "watching_coverage": null,
+    "reported_device_watching_minutes": null,
+    "watching_by_hour": null
+   },
+   "highlights": [
+    {
+     "topic": "T",
+     "emoji": null,
+     "summary": null,
+     "conversation_ids": null
+    }
+   ],
+   "action_items": null,
+   "unresolved_questions": null,
+   "decisions_made": null,
+   "knowledge_nuggets": null,
+   "memories_learned": [],
+   "locations": null,
+   "window_start": null,
+   "window_end": null,
+   "conversation_refs": null
+  }
+ },
+ {
+  "name": "time with spaces",
+  "doc": {
+   "id": "e1",
+   "created_at": " 2026-01-01T00:00:00Z "
+  },
+  "full": null,
+  "redacted": null
+ },
+ {
+  "name": "latitude bool",
+  "doc": {
+   "id": "e2",
+   "locations": [
+    {
+     "latitude": true
+    }
+   ]
+  },
+  "full": {
+   "id": "e2",
+   "date": null,
+   "created_at": null,
+   "headline": null,
+   "overview": null,
+   "day_emoji": null,
+   "visibility": null,
+   "stats": null,
+   "highlights": null,
+   "action_items": null,
+   "unresolved_questions": null,
+   "decisions_made": null,
+   "knowledge_nuggets": null,
+   "memories_learned": [],
+   "locations": [
+    {
+     "latitude": 1.0,
+     "longitude": null,
+     "address": null,
+     "conversation_id": null,
+     "time": null
+    }
+   ],
+   "window_start": null,
+   "window_end": null,
+   "conversation_refs": null
+  },
+  "redacted": {
+   "id": "e2",
+   "date": null,
+   "created_at": null,
+   "headline": null,
+   "overview": null,
+   "day_emoji": null,
+   "visibility": null,
+   "stats": null,
+   "highlights": null,
+   "action_items": null,
+   "unresolved_questions": null,
+   "decisions_made": null,
+   "knowledge_nuggets": null,
+   "memories_learned": [],
+   "locations": [
+    {
+     "latitude": 1.0,
+     "longitude": null,
+     "address": null,
+     "conversation_id": null,
+     "time": null
+    }
+   ],
+   "window_start": null,
+   "window_end": null,
+   "conversation_refs": null
+  }
+ },
+ {
+  "name": "time as numeric text",
+  "doc": {
+   "id": "e3",
+   "created_at": "1767261600"
+  },
+  "full": {
+   "id": "e3",
+   "date": null,
+   "created_at": "2026-01-01T10:00:00Z",
+   "headline": null,
+   "overview": null,
+   "day_emoji": null,
+   "visibility": null,
+   "stats": null,
+   "highlights": null,
+   "action_items": null,
+   "unresolved_questions": null,
+   "decisions_made": null,
+   "knowledge_nuggets": null,
+   "memories_learned": [],
+   "locations": null,
+   "window_start": null,
+   "window_end": null,
+   "conversation_refs": null
+  },
+  "redacted": {
+   "id": "e3",
+   "date": null,
+   "created_at": "2026-01-01T10:00:00Z",
+   "headline": null,
+   "overview": null,
+   "day_emoji": null,
+   "visibility": null,
+   "stats": null,
+   "highlights": null,
+   "action_items": null,
+   "unresolved_questions": null,
+   "decisions_made": null,
+   "knowledge_nuggets": null,
+   "memories_learned": [],
+   "locations": null,
+   "window_start": null,
+   "window_end": null,
+   "conversation_refs": null
+  }
+ },
+ {
+  "name": "count as decimal text",
+  "doc": {
+   "id": "e4",
+   "stats": {
+    "watching_minutes": "7.0"
+   }
+  },
+  "full": {
+   "id": "e4",
+   "date": null,
+   "created_at": null,
+   "headline": null,
+   "overview": null,
+   "day_emoji": null,
+   "visibility": null,
+   "stats": {
+    "total_conversations": null,
+    "total_duration_minutes": null,
+    "action_items_count": null,
+    "memories_created": null,
+    "action_items_created": null,
+    "watching_minutes": 7,
+    "proactive_moments": null,
+    "memories_learned_count": null,
+    "summarized_conversations": null,
+    "watching_minutes_unit": "minutes",
+    "watching_minutes_basis": null,
+    "watching_coverage": null,
+    "reported_device_watching_minutes": null,
+    "watching_by_hour": null
+   },
+   "highlights": null,
+   "action_items": null,
+   "unresolved_questions": null,
+   "decisions_made": null,
+   "knowledge_nuggets": null,
+   "memories_learned": [],
+   "locations": null,
+   "window_start": null,
+   "window_end": null,
+   "conversation_refs": null
+  },
+  "redacted": {
+   "id": "e4",
+   "date": null,
+   "created_at": null,
+   "headline": null,
+   "overview": null,
+   "day_emoji": null,
+   "visibility": null,
+   "stats": {
+    "total_conversations": null,
+    "total_duration_minutes": null,
+    "action_items_count": null,
+    "memories_created": null,
+    "action_items_created": null,
+    "watching_minutes": 7,
+    "proactive_moments": null,
+    "memories_learned_count": null,
+    "summarized_conversations": null,
+    "watching_minutes_unit": "minutes",
+    "watching_minutes_basis": null,
+    "watching_coverage": null,
+    "reported_device_watching_minutes": null,
+    "watching_by_hour": null
+   },
+   "highlights": null,
+   "action_items": null,
+   "unresolved_questions": null,
+   "decisions_made": null,
+   "knowledge_nuggets": null,
+   "memories_learned": [],
+   "locations": null,
+   "window_start": null,
+   "window_end": null,
+   "conversation_refs": null
+  }
+ },
+ {
+  "name": "completed as 2",
+  "doc": {
+   "id": "e5",
+   "action_items": [
+    {
+     "completed": 2
+    }
+   ]
+  },
+  "full": null,
+  "redacted": null
+ },
+ {
+  "name": "count as 7.5 text",
+  "doc": {
+   "id": "e6",
+   "stats": {
+    "watching_minutes": "7.5"
+   }
+  },
+  "full": null,
+  "redacted": null
+ },
+ {
+  "name": "latitude infinite",
+  "doc": {
+   "id": "e7",
+   "locations": [
+    {
+     "latitude": {
+      "$float": "inf"
+     }
+    }
+   ]
+  },
+  "full": null,
+  "redacted": null
+ },
+ {
+  "name": "integer text Pydantic accepts",
+  "doc": {
+   "id": "i1",
+   "stats": {
+    "total_conversations": " +7 ",
+    "total_duration_minutes": "1_000",
+    "action_items_count": "007",
+    "action_items_created": "7.00",
+    "watching_minutes": " -7.0\t",
+    "proactive_moments": "-0",
+    "summarized_conversations": "1_0.0",
+    "reported_device_watching_minutes": "9223372036854775808",
+    "watching_by_hour": [
+     {
+      "hour": 1767261600,
+      "minutes": "+0.000"
+     }
+    ]
+   },
+   "conversation_refs": [
+    {
+     "id": "c",
+     "duration_seconds": "99999999999999999999"
+    }
+   ],
+   "memories_learned": []
+  },
+  "full": {
+   "id": "i1",
+   "date": null,
+   "created_at": null,
+   "headline": null,
+   "overview": null,
+   "day_emoji": null,
+   "visibility": null,
+   "stats": {
+    "total_conversations": 7,
+    "total_duration_minutes": 1000,
+    "action_items_count": 7,
+    "memories_created": null,
+    "action_items_created": 7,
+    "watching_minutes": -7,
+    "proactive_moments": 0,
+    "memories_learned_count": null,
+    "summarized_conversations": 10,
+    "watching_minutes_unit": "minutes",
+    "watching_minutes_basis": null,
+    "watching_coverage": null,
+    "reported_device_watching_minutes": 9223372036854775808,
+    "watching_by_hour": [
+     {
+      "hour": "2026-01-01T10:00:00Z",
+      "minutes": 0
+     }
+    ]
+   },
+   "highlights": null,
+   "action_items": null,
+   "unresolved_questions": null,
+   "decisions_made": null,
+   "knowledge_nuggets": null,
+   "memories_learned": [],
+   "locations": null,
+   "window_start": null,
+   "window_end": null,
+   "conversation_refs": [
+    {
+     "id": "c",
+     "title": null,
+     "emoji": null,
+     "started_at": null,
+     "duration_seconds": 99999999999999999999
+    }
+   ]
+  },
+  "redacted": {
+   "id": "i1",
+   "date": null,
+   "created_at": null,
+   "headline": null,
+   "overview": null,
+   "day_emoji": null,
+   "visibility": null,
+   "stats": {
+    "total_conversations": 7,
+    "total_duration_minutes": 1000,
+    "action_items_count": 7,
+    "memories_created": null,
+    "action_items_created": 7,
+    "watching_minutes": -7,
+    "proactive_moments": 0,
+    "memories_learned_count": null,
+    "summarized_conversations": 10,
+    "watching_minutes_unit": "minutes",
+    "watching_minutes_basis": null,
+    "watching_coverage": null,
+    "reported_device_watching_minutes": 9223372036854775808,
+    "watching_by_hour": [
+     {
+      "hour": "2026-01-01T10:00:00Z",
+      "minutes": 0
+     }
+    ]
+   },
+   "highlights": null,
+   "action_items": null,
+   "unresolved_questions": null,
+   "decisions_made": null,
+   "knowledge_nuggets": null,
+   "memories_learned": [],
+   "locations": null,
+   "window_start": null,
+   "window_end": null,
+   "conversation_refs": [
+    {
+     "id": "c",
+     "title": null,
+     "emoji": null,
+     "started_at": null,
+     "duration_seconds": 99999999999999999999
+    }
+   ]
+  }
+ },
+ {
+  "name": "integer text Pydantic refuses: 1e2",
+  "doc": {
+   "id": "b0",
+   "stats": {
+    "total_conversations": "1e2"
+   },
+   "memories_learned": []
+  },
+  "full": null,
+  "redacted": null
+ },
+ {
+  "name": "integer text Pydantic refuses: 7.5",
+  "doc": {
+   "id": "b1",
+   "stats": {
+    "total_conversations": "7.5"
+   },
+   "memories_learned": []
+  },
+  "full": null,
+  "redacted": null
+ },
+ {
+  "name": "integer text Pydantic refuses: 7.",
+  "doc": {
+   "id": "b2",
+   "stats": {
+    "total_conversations": "7."
+   },
+   "memories_learned": []
+  },
+  "full": null,
+  "redacted": null
+ },
+ {
+  "name": "integer text Pydantic refuses: 0x10",
+  "doc": {
+   "id": "b3",
+   "stats": {
+    "total_conversations": "0x10"
+   },
+   "memories_learned": []
+  },
+  "full": null,
+  "redacted": null
+ },
+ {
+  "name": "integer text Pydantic refuses: 1__0",
+  "doc": {
+   "id": "b4",
+   "stats": {
+    "total_conversations": "1__0"
+   },
+   "memories_learned": []
+  },
+  "full": null,
+  "redacted": null
+ },
+ {
+  "name": "integer text Pydantic refuses: _1",
+  "doc": {
+   "id": "b5",
+   "stats": {
+    "total_conversations": "_1"
+   },
+   "memories_learned": []
+  },
+  "full": null,
+  "redacted": null
+ },
+ {
+  "name": "integer text Pydantic refuses: 1_",
+  "doc": {
+   "id": "b6",
+   "stats": {
+    "total_conversations": "1_"
+   },
+   "memories_learned": []
+  },
+  "full": null,
+  "redacted": null
+ },
+ {
+  "name": "integer text Pydantic refuses: +-7",
+  "doc": {
+   "id": "b7",
+   "stats": {
+    "total_conversations": "+-7"
+   },
+   "memories_learned": []
+  },
+  "full": null,
+  "redacted": null
+ },
+ {
+  "name": "integer text Pydantic refuses: 7.0_0",
+  "doc": {
+   "id": "b8",
+   "stats": {
+    "total_conversations": "7.0_0"
+   },
+   "memories_learned": []
+  },
+  "full": null,
+  "redacted": null
+ },
+ {
+  "name": "integer text Pydantic refuses: inf",
+  "doc": {
+   "id": "b9",
+   "stats": {
+    "total_conversations": "inf"
+   },
+   "memories_learned": []
+  },
+  "full": null,
+  "redacted": null
+ },
+ {
+  "name": "integer text Pydantic refuses: １２",
+  "doc": {
+   "id": "b10",
+   "stats": {
+    "total_conversations": "１２"
+   },
+   "memories_learned": []
+  },
+  "full": null,
+  "redacted": null
+ },
+ {
+  "name": "integer text Pydantic refuses: 7 .0",
+  "doc": {
+   "id": "b11",
+   "stats": {
+    "total_conversations": "7 .0"
+   },
+   "memories_learned": []
+  },
+  "full": null,
+  "redacted": null
+ }
+]

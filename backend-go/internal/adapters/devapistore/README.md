@@ -95,3 +95,30 @@ Paths below are relative to backend/. No removal of these handlers is proposed.
 | Search, routers/developer_read.py 77–143 | Relevance ranking in utils/retrieval/lexical_recall.py 234 and incomplete coverage on index failure. internal/adapters/memorystore/mcp_search.go 94 and 184 have different failure and ranking behavior. |
 | Ask and conversation creation, routers/developer.py 1470 and 1752 | Retrieval, generation and inline postprocessing. |
 | Conversation delete and patch, routers/developer.py 2777 and 2945 | Cascaded cleanup and restore registration in utils/conversations/lifecycle.py 809. |
+
+## Recap fields
+
+`summary` (recap_doc.go) is `DailySummaryResponse` (backend/models/daily_summary.py:9-106):
+every declared field, null-filled, with Pydantic's lax types and defaults, and the recap refused
+when a nested value has the wrong type. `TestRecapMatchesPythonModel` replays
+`testdata/recap_vectors.json`; refresh it from backend-go with
+`../backend/.venv/bin/python internal/adapters/devapistore/testdata/recap_record.py`.
+
+Python's model allows extra fields, so it also returns every other stored top-level field.
+Go returns these, as stored, because a developer can use them:
+
+| Field | Writer |
+| --- | --- |
+| `status`, `generated_at` | `utils/other/daily_recap.py:11-15` |
+| `read_contract_version`, `action_items_coverage`, `memories_learned_coverage` | `utils/llm/external_integrations.py:186-203, 545-558, 692-708` |
+| `coverage_basis`, `window_basis`, `covers_until` | `utils/other/notifications.py:268-271`, `utils/other/recap_window.py:168-174`, `routers/users.py:2077` |
+| `memories_learned_count` | legacy producers; withheld without a memory grant like the coverage |
+
+It leaves out the internal ones:
+
+| Field | Writer | Why |
+| --- | --- | --- |
+| `notification_delivery_completed` | `database/daily_summaries.py:345-357`, `utils/other/notifications.py:276-282` | push bookkeeping |
+| `carry_conversation_ids` | `scripts/regenerate_quarantined_mixed_daily_summaries.py:342-373`; read by `utils/other/recap_window.py:115` | ids of conversations still recording, which the recap does not cover |
+| `hidden`, `pre_pairing_quarantined`, `home_hidden_reason`, `pre_pairing_quarantine_expires_at`, `pre_pairing_quarantine_hold` | quarantine and hide paths | moderation state; a recap carrying a true flag is not served at all |
+| anything else | — | not written by a current producer |

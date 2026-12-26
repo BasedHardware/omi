@@ -1,31 +1,65 @@
 {
-  "schema": "parity-case/v1",
-  "unit": "voice-proxy",
-  "id": "voice-proxy-write-non-string",
-  "rules": [
-    "vp-voice-set"
-  ],
+  "expect_go": null,
   "given": {
     "clock": "2026-01-02T03:04:05.125Z",
-    "id_seed": 1,
     "firestore": {
       "users/uid-test-voice-proxy": {
         "fields": {
-          "full_name": {
-            "stringValue": "Guest"
-          },
           "assistant_voice_id": {
             "stringValue": "Kore"
+          },
+          "full_name": {
+            "stringValue": "Guest"
           }
         }
       }
     },
-    "redis": {},
-    "providers": []
+    "id_seed": 1,
+    "providers": [],
+    "redis": {}
   },
+  "id": "voice-proxy-write-non-string",
+  "normalize": [
+    "validation-message"
+  ],
+  "python": {
+    "commit": "1867b4a082717ff1efab715ed444af1dbacb845a",
+    "recorder": "port-goldens/1"
+  },
+  "rules": [
+    "vp-voice-set"
+  ],
+  "schema": "parity-case/v1",
+  "then": {
+    "body": {
+      "detail": [
+        {
+          "input": 17,
+          "loc": [
+            "body",
+            "voice_id"
+          ],
+          "msg": "Input should be a valid string",
+          "type": "string_type"
+        }
+      ]
+    },
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 3,
+      "firestore_writes": 0,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {},
+    "headers": {
+      "content-type": "application/json"
+    },
+    "status": 422
+  },
+  "unit": "voice-proxy",
   "when": {
-    "method": "PATCH",
-    "path": "/v1/users/voice",
     "headers": [
       [
         "Authorization",
@@ -34,10 +68,8 @@
     ],
     "json": {
       "voice_id": 17
-    }
-  },
-  "normalize": [
-    "validation-message"
-  ],
-  "then": null
+    },
+    "method": "PATCH",
+    "path": "/v1/users/voice"
+  }
 }

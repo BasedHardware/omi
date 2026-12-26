@@ -1,4 +1,4 @@
-// Package synchttp implements the unmounted sync HTTP unit.
+// Package synchttp implements the sync HTTP units.
 package synchttp
 
 import (
@@ -23,6 +23,7 @@ type Cache interface {
 	Poll(context.Context, apix.Call) (bool, error)
 	Coverage(context.Context, apix.Call) (int, error)
 	Manifest(context.Context, apix.Call, string, string) (bool, error)
+	WaitHint(context.Context, apix.Call, string) (bool, error)
 }
 
 // File identifies one immutable WAL, including its unshifted clock.
@@ -101,7 +102,6 @@ type AdmissionReceipt struct {
 
 // SyncProcessor durably admits work and reads the worker's current projection.
 type SyncProcessor interface {
-	RenewCustody(context.Context, apix.Call, string) error
 	Preflight(context.Context, apix.Call, Batch) (Admission, error)
 	Admit(context.Context, apix.Call, Batch) (AdmissionReceipt, error)
 	Lookup(context.Context, apix.Call, string, bool) (Status, bool, error)
@@ -124,6 +124,7 @@ type Experiments interface {
 
 // PlaybackRequest includes only owner-checked files.
 type PlaybackRequest struct {
+	Platform, Version                           string
 	Action, Conversation, FileID, Format, Range string
 	Files                                       []map[string]any
 	Epoch                                       any
@@ -143,11 +144,11 @@ type Playback struct {
 
 // AudioURL preserves null fields for uncached files.
 type AudioURL struct {
-	ID          string  `json:"id"`
-	Status      string  `json:"status"`
-	URL         *string `json:"signed_url"`
-	ContentType *string `json:"content_type"`
-	Duration    float64 `json:"duration"`
+	ID          string     `json:"id"`
+	Status      string     `json:"status"`
+	URL         *string    `json:"signed_url"`
+	ContentType *string    `json:"content_type"`
+	Duration    apix.Float `json:"duration"`
 }
 
 // Task contains parsed Cloud Tasks arguments.
@@ -174,13 +175,16 @@ type Auxiliary interface {
 
 // Ports holds dependencies and feature switches. Construction has no effects.
 type Ports struct {
-	OrdinaryOnly bool
-	RecordLog    func(string)
-	Store        Metadata
-	Cache        Cache
-	Blobs        BlobStager
-	Processor    SyncProcessor
-	Receipts     ReceiptWaiter
+	// LegacyMissing proves absence from both live and retired Python status stores.
+	LegacyMissing func(context.Context, apix.Call, string) bool
+	LeaseServing  func(string) bool
+	OrdinaryOnly  bool
+	RecordLog     func(string)
+	Store         Metadata
+	Cache         Cache
+	Blobs         BlobStager
+	Processor     SyncProcessor
+	Receipts      ReceiptWaiter
 	// Gate, when set, also requires ReceiptLongPoll for the account before receipts/wait
 	// answers; an account it is off for gets the unknown-route 404, as in Python.
 	Gate Experiments

@@ -64,7 +64,7 @@ func (s *Store) DeletedSources(ctx context.Context, c apix.Call, ids []string) (
 	var deleted docstore.DeletedSet
 	err := s.docs.ReadTenant(ctx, c, func(tx docstore.TenantReadTx) error {
 		var err error
-		deleted, err = tx.DeletedConversations(ids)
+		deleted, err = tx.PageDeletions(ids)
 		return err
 	})
 	return deleted, err

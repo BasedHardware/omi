@@ -1,0 +1,109 @@
+{
+  "cases": [
+    {
+      "id": "synchttp-capture-receipts-account-migrating",
+      "sha256": "82da26a5ec42f412953929aed987615c75a11cb9d61c9934c964be8d08062d48"
+    },
+    {
+      "id": "synchttp-capture-receipts-auth",
+      "sha256": "ad165c834cba6fd0468e3d541695bfb196a4d5a5951193af5afdd4a183df866e"
+    },
+    {
+      "id": "synchttp-capture-receipts-bad-input",
+      "sha256": "5d262129167ff0b3a0a0523963432498e63b5900975bc4e0a705fc3380beab92"
+    },
+    {
+      "id": "synchttp-capture-receipts-blocked",
+      "sha256": "e53dcf2dadd7acdba39fb7c1053750a9fe2238c83f480341db7f8b6a0f83a89e"
+    },
+    {
+      "id": "synchttp-capture-receipts-boundary",
+      "sha256": "5081db6823d7826a8274af6ab305491218d5d182cf6af8f07e737fb245b4264e"
+    },
+    {
+      "id": "synchttp-capture-receipts-deleted",
+      "sha256": "4ed661d37ebf32d65af52394e385ee17db391bb275028fae97aa0e9e0ac074f9"
+    },
+    {
+      "id": "synchttp-capture-receipts-deleting",
+      "sha256": "c58e1006f46b98b127df12c06c78052c722de6317a91b917dbd7938534230740"
+    },
+    {
+      "id": "synchttp-capture-receipts-disabled",
+      "sha256": "80e9d140f64a16c82329474926612388c17c0af58b78ee9b2fefd1a6f0833db4"
+    },
+    {
+      "id": "synchttp-capture-receipts-empty",
+      "sha256": "20074118f56120d34b163886edd8f0bbacb4e9efe7830d71b6f4586fd0a15dea"
+    },
+    {
+      "id": "synchttp-capture-receipts-locked",
+      "sha256": "b545c1a1f9f34d038aeb43fda04d3899f8af3b76d5f9c48d5ea0183f96c834fe"
+    },
+    {
+      "id": "synchttp-capture-receipts-malformed",
+      "sha256": "de4ea7d5d9cc76a0a3315178cb468cac7f1fbf85df20e52fc326b2c575ffbdb3"
+    },
+    {
+      "id": "synchttp-capture-receipts-many",
+      "sha256": "5fbeb2cab938cc3fc7892445792c136a4164fe9566b42612d4a3f743b0b5492a"
+    },
+    {
+      "id": "synchttp-capture-receipts-mismatch",
+      "sha256": "9aed334c5bb7e15479bd291786212ddbd952528b336f99bda86fd9521b9cf1c4"
+    },
+    {
+      "id": "synchttp-capture-receipts-none",
+      "sha256": "4c84b0800062cfbe82193ee649ea46160049f8ce4e9d2577d613a7526753c733"
+    },
+    {
+      "id": "synchttp-capture-receipts-one",
+      "sha256": "102c658c0d3c8a086dd24d2b7fd0f7f9395bbfcd10215489f2bf846bbbe46962"
+    },
+    {
+      "id": "synchttp-capture-receipts-other",
+      "sha256": "a33706e99f22cb245d278c460133d9b3e679d1aba043c331fd3fa75420fe4042"
+    },
+    {
+      "id": "synchttp-capture-receipts-outage",
+      "sha256": "0b10a0decd448cdc81440d9876ccdee9afc67cce4a8d9d8972fc5895d9376928"
+    },
+    {
+      "id": "synchttp-capture-receipts-outside",
+      "sha256": "a9d9538a43eeba918e12b75d9a317293d450a4bf9f2b2879a007a54f4c1b0681"
+    },
+    {
+      "id": "synchttp-capture-receipts-private",
+      "sha256": "fcbb1fdb1a7b6092232683f9b4812b24dcf5b939b58f7ae0b30fdbb25510b05b"
+    },
+    {
+      "id": "synchttp-capture-receipts-redirect",
+      "sha256": "4b283f619d8f820052fbd9192dd54413b836cd87fc5d443d8b7dbe44d1a98a42"
+    },
+    {
+      "id": "synchttp-capture-receipts-sync-off",
+      "sha256": "92bd479727ee3ccfc903d32f3a4ce83b1cba0acd17a0a85b9e5870b4738a74cc"
+    },
+    {
+      "id": "synchttp-capture-receipts-syntax",
+      "sha256": "750c385e34f1a3df85a4fbfefa0b6f1ad45824020f0f6fab6f2ee0b1e8c68b03"
+    },
+    {
+      "id": "synchttp-capture-receipts-throttle",
+      "sha256": "af245ad12b7e43a6c421b424b4ada56b3105f7f7d4e5447c26486453262ab9fa"
+    }
+  ],
+  "python": {
+    "commit": "dc13a11c7c577e230154b5e97d669641ece7d7aa",
+    "recorder": "port-goldens/1"
+  },
+  "python_sources": {
+    "backend/database/batch_pipeline_privacy.py": "608a5f9fdf29f0f9c7d84f5614119443a46d41df6732ed1e5f54af63382018f9",
+    "backend/utils/capture/coverage_endpoint.py": "c1e176c5f8eff9ea1d09949ec1f776b22dfa21ccc2b6cd2b8e3aa5ed2df50b02",
+    "backend/utils/capture/shared_receipt_http.py": "ed88000978a37f95f0ab00325622b62d46d73a59c4d4d6a402c438822d1edd56",
+    "backend/utils/capture/shared_receipts.py": "213b9dc41fe468db79b8904f737a1f6f9a24ce230fe3c2e4e8caa0e366970edf",
+    "backend/utils/other/audio_frame_table.py": "e57aa58014161461ece8d0d96fbb8f9d8f10ee8cf7e50e4f001a3330ebd7f3f3"
+  },
+  "schema": "parity-manifest/v1",
+  "unit": "synchttp-capture-receipts"
+}

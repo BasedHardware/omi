@@ -3,7 +3,6 @@ package updatesstore_test
 import (
 	"context"
 	"encoding/json"
-	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -71,10 +70,8 @@ func TestRememberWritesBothCopiesInTheShapePythonReads(t *testing.T) {
 		cached.Pointer["release_id"] != cached.Manifest["release_id"] || cached.Pointer["generation"] != float64(8) {
 		t.Errorf("pointer = %v", cached.Pointer)
 	}
-	// datetime.fromisoformat reads these on every Python version in use.
-	iso := regexp.MustCompile(`^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{6}\+00:00$`)
-	updated, isText := cached.Pointer["updated_at"].(string)
-	if !isText || !iso.MatchString(updated) || !iso.MatchString(cached.CachedAt) || cached.CachedAt != "2026-12-10T21:00:00.000000+00:00" {
+	updated := cached.Pointer["updated_at"]
+	if updated != "2026-12-10 20:00:00+00:00" || cached.CachedAt != "2026-12-10T21:00:00+00:00" {
 		t.Errorf("updated_at %q, cached_at %q", updated, cached.CachedAt)
 	}
 	if backends, isMap := cached.Pointer["serving_backends"].(map[string]any); !isMap || backends["python"] != "backend-00042-abc" {

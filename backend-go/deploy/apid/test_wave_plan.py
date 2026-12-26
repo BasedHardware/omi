@@ -219,6 +219,35 @@ def test_prod_values_load_held_manifest_and_mcp_hosted_after_sync_upload_at_weig
         "POST /v1/users/migration/batch-requests", "POST /v2/sync-local-files", "GET /v1/dev/user/conversations"]
 
 
+def test_developer_read_loads_its_gets_writable_on_the_cumulative_list(tmp_path):
+    cards = wave_plan.values("developer-cards")
+    options = [*PROD_INSTALL[:2], *wave_values(tmp_path, "developer-cards", allowlist=[*cards["allowlist"], "developer-read"]),
+               *PROD_INSTALL[2:]]
+    subprocess.run(["helm", "lint", HERE, *options], check=True)
+    manifest = subprocess.check_output(["helm", "template", "dark", HERE, *options], text=True)
+    objects = render(*options)
+    c = container(objects)
+    assert c["args"][0] == "--mode=routes" and "--routes=/etc/apid/developer-read.txt" in c["args"]
+    listed = objects["ConfigMap"]["data"]["developer-read.txt"].splitlines()
+    assert listed == (HERE / "routes" / "developer-cards.txt").read_text().splitlines() + wave_plan.DEVELOPER_READ_ROUTES
+    assert json.loads(objects["ConfigMap"]["data"]["route.json"])["weight"] == 0
+    wave_plan.check_upload_install(manifest, cards=True)  # every routed upload and card route stays writable
+    assert refuses(*PROD_INSTALL[:2], *wave_values(tmp_path, "mcp-read-post", allowlist=[
+        *wave_plan.values("mcp-read-post")["allowlist"], "developer-read"]), *PROD_INSTALL[2:])
+    # The normal install does not load it.
+    assert "developer-read" not in wave_plan.manifest_allowlist(
+        subprocess.check_output(["helm", "template", "dark", HERE, *PROD_INSTALL], text=True))
+
+
+def test_audit_accepts_developer_read_gets_writable_only_when_loaded():
+    apid, python = dumps()
+    reads = [{"unit": "developer-read", "method": m, "path": p, "mountable_in_mode": True, "writable": True}
+             for m, p in (line.split(" ", 1) for line in wave_plan.DEVELOPER_READ_ROUTES)]
+    assert wave_plan.audit(apid + reads, python)[0] == []
+    assert wave_plan.audit(apid + reads[1:], python)[0] != []
+    assert wave_plan.audit(apid + [{**reads[0], "unit": "developer-goals"}], python)[0] != []
+
+
 def test_held_manifest_refuses_broader_matches_and_backend_drift():
     w = wave_plan.wave("held-manifest")
     route, = w["routes"]

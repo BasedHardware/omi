@@ -1,0 +1,285 @@
+{
+  "cases": [
+    {
+      "id": "screen-frames-clear-deleted",
+      "sha256": "0b7e3f4d6efb88ea9eb7ecf51a19dab23343543aa53cb0a56858d42859432208"
+    },
+    {
+      "id": "screen-frames-clear-deleting",
+      "sha256": "0e8dbdf5127d69b9283f875ae9e18f80c3d1f6ce26be964e841c69bff41618c9"
+    },
+    {
+      "id": "screen-frames-clear-missing",
+      "sha256": "142c9eafce479aac29a97518cce17fc7e29494399d1758a15e68a516e315cec2"
+    },
+    {
+      "id": "screen-frames-clear-no-auth",
+      "sha256": "37e0f6bc5ae75829e71c93751bff7e2983d940f371d8106d01083380c774e908"
+    },
+    {
+      "id": "screen-frames-clear-other",
+      "sha256": "70851b6ff4618dfa157ef493e9f561c226feb189b5139178ee782063468e10fa"
+    },
+    {
+      "id": "screen-frames-clear-owned",
+      "sha256": "9596369729ba3d761fa95b580e979e5b1f845146db1e0f3ee2432f6d934ab50c"
+    },
+    {
+      "id": "screen-frames-owner-deleted",
+      "sha256": "626527c2dc3826f741761158a6087151f64505fe56cc400b5d346e0bce028004"
+    },
+    {
+      "id": "screen-frames-owner-deleting",
+      "sha256": "5be5b28c41461260e3e35aea1b3ca8cb6068a09327d5899ddc35686d08a668f0"
+    },
+    {
+      "id": "screen-frames-owner-locked",
+      "sha256": "a9314bfe1e4e719b72e14a68a443b9fa4564b263199f8e567559fa7bf5832a81"
+    },
+    {
+      "id": "screen-frames-owner-many",
+      "sha256": "a62d77fe9ad841f79c64a85f490adf6da9821c1a56e1b7a586bbfee57ed7ae0b"
+    },
+    {
+      "id": "screen-frames-owner-missing",
+      "sha256": "770f497b8250423f432cb81d45a9b3c210cfea6fc9d7292f8d837d8a8b6bf069"
+    },
+    {
+      "id": "screen-frames-owner-no-auth",
+      "sha256": "577e0c72fb4d4472207e00b01e2aecb7efd110db35bae1f787718162ec0f5d6e"
+    },
+    {
+      "id": "screen-frames-owner-off",
+      "sha256": "c996f395ac85a925ffdb6bf37a9fa672a53000ce7bda9fe8722a0dea6087f281"
+    },
+    {
+      "id": "screen-frames-owner-other",
+      "sha256": "1fae6fcbc08ade1dd78060a1202a75a6338a1440b5c884e262a327dd370b0bba"
+    },
+    {
+      "id": "screen-frames-owner-owned",
+      "sha256": "5dba667204f1e4ee6b23e91252a3955a5a7b8ff7ea73d5265215571f5545925c"
+    },
+    {
+      "id": "screen-frames-remove-deleted",
+      "sha256": "c9576866a41504316115ef464fd4e149b27f94171b7ab48cd1b940617570b722"
+    },
+    {
+      "id": "screen-frames-remove-deleting",
+      "sha256": "ed067169b3ac2bf66d8e3d04c53f00beaeb1f94a148f0d6f75b27005fda7a6a5"
+    },
+    {
+      "id": "screen-frames-remove-missing",
+      "sha256": "86eeede329bb62d4106f1ea1bc084e3e79b68cc5697975c6da9226ca10407584"
+    },
+    {
+      "id": "screen-frames-remove-no-auth",
+      "sha256": "459b6bf4e6c0d8be6f5af8317bed7614ebbde7d8c72b951a810a274bb48076c4"
+    },
+    {
+      "id": "screen-frames-remove-other",
+      "sha256": "db3d6795a0fc7ab853815a37ef587b01de70d8e010e10b143577c9550c059a1c"
+    },
+    {
+      "id": "screen-frames-remove-owned",
+      "sha256": "40db7d548a9a7cf20f9d4183a6a13659b55bc62e3e879cbbe9a3b7ced16a2223"
+    },
+    {
+      "id": "screen-frames-settings-deleting",
+      "sha256": "9d9f4988ed640e12c88ea0f1cf1568927bd1b17f96dd6e07c06bfe82ca54872a"
+    },
+    {
+      "id": "screen-frames-settings-empty",
+      "sha256": "70056816b9d91e84a70d6608f5fc09b95fefbcc555f6c1db326ccc0a21f1bd81"
+    },
+    {
+      "id": "screen-frames-settings-false",
+      "sha256": "422d6c6348f4e46e7826dc336fd1ca9f6b789bc908f2e51d190b1bb84a6b818c"
+    },
+    {
+      "id": "screen-frames-settings-malformed",
+      "sha256": "98dd8aeb7723bf81c328a34bd29136b7ee37d02b950405025db0284b76cc46a4"
+    },
+    {
+      "id": "screen-frames-settings-no-auth",
+      "sha256": "20afb5d3fd7abf7d5e373a2522c87286d9b35b3b78c911101dd5fd8ea0a96c12"
+    },
+    {
+      "id": "screen-frames-settings-other",
+      "sha256": "93888dcb2ec644c04e36812f6ea023d92fff33640f0f5085104344afe7b44260"
+    },
+    {
+      "id": "screen-frames-settings-true",
+      "sha256": "b8646240a070c2ccb09ac5104acbecd66c9e0145c4c9da8cf6f7c00263c09e4d"
+    },
+    {
+      "id": "screen-frames-share-deleted",
+      "sha256": "7c4992a58ec22bace397b1da1cd22631a1af227c2437a9d25b3aedc3d981e2cf"
+    },
+    {
+      "id": "screen-frames-share-deleting",
+      "sha256": "50723598d2da46b4325951cd36fc9a83b5cd08b8c391d3edefed555ff9512755"
+    },
+    {
+      "id": "screen-frames-share-missing",
+      "sha256": "10a742056ea126907265f86d6f4115c17d0e630d59edd1b33aca1562cde85b44"
+    },
+    {
+      "id": "screen-frames-share-no-auth",
+      "sha256": "60284b71e7df81c45c751d2e28993e36c7c7659f58b003ebd65df46b34c97884"
+    },
+    {
+      "id": "screen-frames-share-other",
+      "sha256": "66671ec891ac86d6c70858cdbdcba4f304710aadafe68b90c8e2ec68056501f2"
+    },
+    {
+      "id": "screen-frames-share-owned",
+      "sha256": "af03efd242a8f874187e9fb0858bcf0e130abbf75ce0b42b26321af2b3cf7a1c"
+    },
+    {
+      "id": "screen-frames-shared-absent-owner",
+      "sha256": "6b7132a21daa324f871f0680e6eccc43a78edc04e0bb487eee2b144137b03a05"
+    },
+    {
+      "id": "screen-frames-shared-closed",
+      "sha256": "1e2f0402c43b34d575a060e1fd30972b060fedae56efbf5650a74865af58c37c"
+    },
+    {
+      "id": "screen-frames-shared-deleted",
+      "sha256": "b270dd684ba6fea115e83b96dadde49f606ea086b608abb0437c76ae2df4ab35"
+    },
+    {
+      "id": "screen-frames-shared-deleting",
+      "sha256": "31506b74b0e35d1504495f25371c43685d008d6a43e0e4969807145bd391d50a"
+    },
+    {
+      "id": "screen-frames-shared-disabled",
+      "sha256": "c54241bc9cb048a46955ed41fd60ed1f2f652c0b4805073de5bf1ac10592e09c"
+    },
+    {
+      "id": "screen-frames-shared-duplicate",
+      "sha256": "849127393225d63388bfacc69efd641a1edd073bd4bc9c66a09ec8db546c61a4"
+    },
+    {
+      "id": "screen-frames-shared-lock",
+      "sha256": "8a412214169f378fa7c13f87b685c27f6f30402455189fc8d7743783e00ff11b"
+    },
+    {
+      "id": "screen-frames-shared-locked",
+      "sha256": "276366bb2109383fd282ed40f4774173e822e04ade857372669e2f4da9b08801"
+    },
+    {
+      "id": "screen-frames-shared-many",
+      "sha256": "04ab35b5a393300068f1bf5801ade3b266f81cc9c270f8d28bab935170e284d2"
+    },
+    {
+      "id": "screen-frames-shared-mismatch",
+      "sha256": "25a997a49637e53ccb2b67addce4ce5df9aa1cd6d9859977ad4d65c1b7a79d4d"
+    },
+    {
+      "id": "screen-frames-shared-missing",
+      "sha256": "36f554adb7ba87c25a8a602808126cc503713a601db6da17d878d97b31969477"
+    },
+    {
+      "id": "screen-frames-shared-off",
+      "sha256": "d87a12a5042015b6dc1bfac6d1c27cae821c651081466bcc10bca270ea532eb8"
+    },
+    {
+      "id": "screen-frames-shared-oldhint",
+      "sha256": "5c3d42769d0b4f184956b2d6a7fd207b76820d042e0984eea744dd80b3fbda12"
+    },
+    {
+      "id": "screen-frames-shared-other",
+      "sha256": "ae23082fb572cab3344040894ac84782901f168cfc88b560a4d17bc5646ef7ec"
+    },
+    {
+      "id": "screen-frames-shared-owned",
+      "sha256": "249d85ba2dcfc9b464cd3e39ed64c84be10a9107362365cf963a4c59feb5d638"
+    },
+    {
+      "id": "screen-frames-shared-public",
+      "sha256": "443f15f3c2b52e9a0bb939a5f07a953b731c2795632c0041a78beb6d7e7143d2"
+    },
+    {
+      "id": "screen-frames-shared-recording",
+      "sha256": "07cd2828756b58f7626f7cf7801acf65b7adbfe3448d706c90044792d1f9e362"
+    },
+    {
+      "id": "screen-frames-shared-redis-down",
+      "sha256": "85b21320005abd496b1b3aa872f5e197579010c9d9298c205c2b5e6c404e5b98"
+    },
+    {
+      "id": "screen-frames-shared-removed",
+      "sha256": "37fe78839f92738ac29ca89a1f0f0720ebcc2bdbae0a22f9bb5b485f3516c5df"
+    },
+    {
+      "id": "screen-frames-shared-shared",
+      "sha256": "c79d994f89d7e50b90e9d6d318313d7fc816fa38017e8a03491bb3865c106d82"
+    },
+    {
+      "id": "screen-frames-shared-unlisted",
+      "sha256": "6a7061e57ca7c2d8bc09d21f0ce66b4ef1825da6e475ac038c322054705ae39c"
+    },
+    {
+      "id": "screen-frames-shared-warm",
+      "sha256": "12155ae42cad35b4addbc1aabc25afeee72d0967eae075aab2c2a0165c43697c"
+    },
+    {
+      "id": "screen-frames-update-absent-user",
+      "sha256": "6cd632376ea900ae0d7ec4e319d00934d5823130efeb584e38b4b893dda8be00"
+    },
+    {
+      "id": "screen-frames-update-deleting",
+      "sha256": "3da1ffcbd35ef17c271edea8af12e486f53554d844e911cff3a6a7eb11ff484c"
+    },
+    {
+      "id": "screen-frames-update-extra",
+      "sha256": "91534cf3469297d7cf95739a3df28a8b7f1d7c8d4bedf80cf76fba9a86753d8b"
+    },
+    {
+      "id": "screen-frames-update-invalid",
+      "sha256": "448d02a58ae4dd35991c9220be1c828a908114282b55f68e29c2d855af79015b"
+    },
+    {
+      "id": "screen-frames-update-missing",
+      "sha256": "75040bd0944cf8afb804343e782fe46fbf94dc4931df6dff7e7883b94f6549b4"
+    },
+    {
+      "id": "screen-frames-update-no-auth",
+      "sha256": "778690760b419286b31a4a70672ede270fd1fd10113d012eca65e9beb729d289"
+    },
+    {
+      "id": "screen-frames-update-null",
+      "sha256": "27aff532ad5e4e7c923b524c8ffc5363240e43f5b3e7263ee14e2293dceeda59"
+    },
+    {
+      "id": "screen-frames-update-number",
+      "sha256": "e18078b34f613bce72f97b954fee8cdd0656ae521750491a7b91261bf6e4d992"
+    },
+    {
+      "id": "screen-frames-update-off",
+      "sha256": "292c415acbda7445eb76879078141220599ccc947ea406297b124eece7bdb617"
+    },
+    {
+      "id": "screen-frames-update-on",
+      "sha256": "72bc7eea569517d861d71de73e7a479a7d51dc9ceb8b2ceaccfaf9dce61fdbc3"
+    },
+    {
+      "id": "screen-frames-update-string",
+      "sha256": "ed3a01c380313a036fae3ab6f95e29207f9a2c481c303000eb176414318c8c06"
+    }
+  ],
+  "python": {
+    "commit": "30236f8244adc2c70f05a0468cac09bb1a27daa0",
+    "recorder": "port-goldens/1"
+  },
+  "python_sources": {
+    "backend/database/screen_frames.py": "409915a25a03a94a87e91e4a1800c52a6b0e051dfefabf808db9445134262938",
+    "backend/database/users.py": "8b54893ea1d3bb0f90ae902812f47a1c54a51045f6b07d8ba0a18e74ad56ac39",
+    "backend/models/screen_frame.py": "b61a354cee6eb2588b19f8079f60258253270d82cf07d172542100c2bd2f4ffc",
+    "backend/routers/screen_frames.py": "c9ff6230f4c3f8b30ad88ed655c1317e95485a611d3fac072545b5732b984f4a",
+    "backend/utils/other/endpoints.py": "3ada8bdfe77e72b46fa1225b948ee4fa79d520902ebf79c1310fb9ff801d91f0"
+  },
+  "schema": "parity-manifest/v1",
+  "unit": "screen-frames"
+}

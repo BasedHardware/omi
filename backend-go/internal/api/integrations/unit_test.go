@@ -48,6 +48,9 @@ func TestMountReadOnlyRejectsFirstPartyActivity(t *testing.T) {
 	for _, route := range unit.Routes {
 		wantActivity := apix.AuthReadOnly
 		want := apix.EffectPureRead
+		if strings.HasPrefix(route.Pattern, "/v1/import/jobs") {
+			want = apix.EffectMutation
+		}
 		if route.Pattern == "/v1/messaging/links" {
 			want = apix.EffectReadWithCache
 		}

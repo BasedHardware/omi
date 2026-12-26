@@ -64,3 +64,29 @@ generated IDs. Run from backend-go with
 * Held-upload cancel needs the shared legacy cancellation transaction and eraser.
   DSAR export needs the multi-plane export and signing workflow. Conversation
   display needs the non-owner card projection and recording interval checks.
+
+## Device upload
+
+Select device-diagnostics alone for the mobile bundle upload. It uses the
+memories:modify counter and the activity hook. Ticket lookup uses the separate
+device-diagnostics-read unit. Storage needs create access to both diagnostics object prefixes
+in BUCKET_PRIVATE_CLOUD_SYNC. Real clients receive a random six-byte ticket.
+The recorder fixes the random bytes, strips only the multipart transport
+envelope and records both object names and payload digests in order.
+
+From backend run
+`../backend-go/scripts/with-firestore.sh env PYTHONPATH=../backend-go .venv/bin/python -m parity.port_goldens record --unit device-diagnostics --dir ../backend-go/cmd/apidreplay/testdata/device-diagnostics`.
+Replay from backend-go with
+`scripts/with-firestore.sh scripts/with-redis.sh go test ./cmd/apidreplay -run TestDeviceDiagnostics`.
+The apix pre-admission byte limit emits its own 413 text.
+
+## Chunk uploads
+
+The chunk-diagnostics unit needs MOBILE_CHUNK_DIAGNOSTICS_ENABLED=true and a
+mobile-private-chunk-diagnostics flag matching the report platform. The serving
+database must expose ACTIVE TTL on mobile_chunk_diagnostics.expires_at. Grant
+datastore.indexes.get for the field check. Expiry runs from the observation, so
+retrying a page preserves its expiry. The lookup route is outside this unit.
+Use the device recording command with chunk-diagnostics in both places, then
+replay with TestChunkDiagnostics. The recorder supplies a rule snapshot and a
+loopback Firestore Admin field response. Documents use the Firestore emulator.

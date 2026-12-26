@@ -21,6 +21,7 @@ import (
 
 	"github.com/BasedHardware/omi/backend-go/cmd/internal/inboxwire"
 	"github.com/BasedHardware/omi/backend-go/cmd/internal/livepoll"
+	"github.com/BasedHardware/omi/backend-go/cmd/internal/playbackwire"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/actionitemstore"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/appsstore"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/conversationviews"
@@ -28,9 +29,11 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/edgestore"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/firebaseauth"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/githubreleases"
+	"github.com/BasedHardware/omi/backend-go/internal/adapters/memorystore"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/privacywindow"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/sessionstore"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/supportadminstore"
+	"github.com/BasedHardware/omi/backend-go/internal/adapters/syncreceipts"
 	"github.com/BasedHardware/omi/backend-go/internal/api/synchttp"
 	"github.com/BasedHardware/omi/backend-go/internal/api/userstail"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
@@ -49,6 +52,7 @@ const registrySeriesBudget = 30_000
 
 // batch owns the shared clients for one server lifetime, including partial boot.
 type batch struct {
+	memoryReader  *memorystore.Product
 	appCatalog    *appsstore.Store
 	episodeFence  livepoll.EpisodeFence
 	jobs          *queue.Store
@@ -56,8 +60,10 @@ type batch struct {
 	uploadReady   bool
 	uploadPool    *pgxpool.Pool
 	uploadObjects session.ObjectStore
-	mode          SelectionMode
-	secret        string
+	audioClients
+	diagnostics diagnosticClients
+	mode        SelectionMode
+	secret      string
 	// cursorKey and cursorTTL sign the canonical graph's cursors as Python does.
 	cursorKey string
 	cursorTTL time.Duration
@@ -72,7 +78,7 @@ type batch struct {
 	markers           *deletionmarkercache.Cache // the shell gate's reads of docs' deletion marker
 	redis             *redisx.Client
 	voiceRedis        *redisx.Client
-	mcpIndex          *httpx.Client
+	mcpIndex, clickUp *httpx.Client
 	chatClients       []*httpx.Client
 	redisRequired     bool
 	metrics           *prometheus.Registry
@@ -97,6 +103,9 @@ func (b *batch) close() error {
 	}
 	if b.jobs != nil {
 		b.jobs.Close()
+	}
+	if b.clickUp != nil {
+		b.clickUp.Close()
 	}
 	if b.mcpIndex != nil {
 		b.mcpIndex.Close()
@@ -188,7 +197,7 @@ func (b *batch) server(ctx context.Context, opt options, reg registry) (*apix.Se
 	}
 	b.configureMetadataFence(&cfg, opt.names)
 	cfg.Fences = append(cfg.Fences, supportadminstore.CaseLimit{Clock: clock.System{}})
-	server, err := apix.New(cfg, auth, b, b, b.metrics, clock.System{}, slog.Default())
+	server, err := apix.New(cfg, auth, b, synchttp.InlineCoverage{Limiter: b}, b.metrics, clock.System{}, slog.Default())
 	if err != nil {
 		return nil, err
 	}
@@ -358,16 +367,13 @@ func (b *batch) openDocs(ctx context.Context, auth apix.Authenticators, names []
 	}
 	docs.OnPrivacyCommits(privacyCommits(b.redis, project, primary.Database))
 	b.docs, b.primary = docs, primary
-	receipts := slices.Contains(names, synchttp.ReceiptsWaitName)
-	if slices.Contains(names, "edge") || slices.Contains(names, "updates") || slices.Contains(names, "conversations") ||
-		slices.Contains(names, "convwrite") || receipts {
+	requireFlags, err := b.openPrivateUnits(ctx, names)
+	if err != nil {
+		return err
+	}
+	if needsFlagStore(names, requireFlags) || slices.Contains(names, "screen-frames") {
 		cfg := edgestore.FlagsConfig{Redis: b.redis, VersionKey: edgestore.FlagsVersionKey}
 		fp := os.Getenv("OMI_FLAGS_FIRESTORE_PROJECT")
-		// receipt_long_poll is decided per account by the flag store; without one every account
-		// would silently read off.
-		if receipts && fp == "" {
-			return errors.New("OMI_FLAGS_FIRESTORE_PROJECT required for synchttp-receipts-wait")
-		}
 		if fp != "" {
 			if emulator != "" && !demoProject.MatchString(fp) {
 				return errors.New("require demo flag project for emulation")
@@ -379,6 +385,9 @@ func (b *batch) openDocs(ctx context.Context, auth apix.Authenticators, names []
 			cfg.Docs = b.flagDocs
 		}
 		b.flags = edgestore.NewFlags(cfg, clock.System{}, slog.Default())
+		if b.playback.Row != nil {
+			b.playback.History = playbackwire.History(b.docs, b.playback.Clock, syncreceipts.Gate{Snapshot: b.flags.Snapshot}, os.Getenv("MARKETPLACE_APP_REVIEWERS"))
+		}
 	}
 	return b.openAuth(ctx, auth, project, emulator, names)
 }
@@ -405,6 +414,9 @@ func privacyCommits(redis *redisx.Client, project, database string) docstore.Pri
 type registryAdmin struct{ apix.Authenticator }
 
 func (a registryAdmin) Authenticate(ctx context.Context, class apix.AuthClass, in apix.Input) (apix.Principal, *apix.Error) {
+	if desktopAdminRoute(in.URLPath) {
+		return a.desktopAdmin(ctx, class, in)
+	}
 	if (in.Path("release_id") != "" || in.URLPath == "/v1/announcements" || in.Path("announcement_id") != "") && len(in.HeaderValues("Secret-Key")) == 0 {
 		return apix.Principal{}, apix.Invalid(apix.Issue{Type: "missing", Loc: []any{"header", "secret-key"}, Msg: "Field required"})
 	}

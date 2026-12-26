@@ -67,9 +67,9 @@ including optional paths and cache misses.
 | `/v1/conversations/{conversation_id}/photos/{photo_id}/image` | Pure | frame_requests.py:80–90 and services/conversation_frame_evidence.py:16–32 verify ownership and download pixels. |
 | `/v1/screen-frame-egress/settings` | Pure | screen_frames.py:171–178 reads the profile flag via database/users.py:313–321. |
 | `/v1/users/analytics/memory_summary` | Pure | users.py:917–927 declares auth on the decorator and looks up the rating via database/users.py:1801–1807. |
-| `/v1/users/daily-summaries` | Pure | users.py:2295–2309 reads a page and projects learning references. |
-| `/v1/users/daily-summaries/search` | Pure | users.py:2391–2411 filters recent summaries and projects references. |
-| `/v1/users/daily-summaries/{summary_id}` | Pure | users.py:2415–2426 validates one document. All three recap paths refresh response copies via utils/memory/recap_review.py:247–346. |
+| `/v1/users/daily-summaries` | Pure | users.py:2295–2309 reads a page and projects learning references. (Python until learning references refresh in Go) |
+| `/v1/users/daily-summaries/search` | Pure | users.py:2391–2411 filters recent summaries and projects references. (Python until learning references refresh in Go) |
+| `/v1/users/daily-summaries/{summary_id}` | Pure | users.py:2415–2426 validates one document. All three recap paths refresh response copies via utils/memory/recap_review.py:247–346. (Python until learning references refresh in Go) |
 | `/v1/users/people` | Cache | users.py:787–807 optionally computes stats and signs speech samples by default via utils/other/storage.py:497–518,2424–2437. |
 | `/v1/users/people/{person_id}` | Cache | users.py:767–783 can opt into the same signed URL cache fill at utils/other/storage.py:2436. |
 | `/v1/users/developer/webhook/{wtype}` | Pure | users.py:594–595 and database/redis_db.py:692–696 read the URL without initialization. |

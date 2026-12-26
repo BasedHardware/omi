@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strconv"
+	"strings"
 	"unicode/utf8"
 
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
@@ -20,14 +22,23 @@ func bodyModel(data []byte) (model, output) {
 	if len(data) == 0 {
 		return m, reply(422, fields{"detail": apix.Invalid(apix.Issue{Type: "missing", Loc: []any{"body"}, Msg: "Field required"}).Detail})
 	}
-	if err := json.Unmarshal(data, &m.data); err != nil {
+	var raw any
+	if err := json.Unmarshal(data, &raw); err != nil {
 		if syntax, ok := errors.AsType[*json.SyntaxError](err); ok {
 			return m, reply(422, fields{"detail": apix.BadJSON(max(0, syntax.Offset-1)).Detail})
 		}
 		m.problem([]any{"body"}, "model_attributes_type", "Input should be a valid dictionary or object to extract fields from", json.RawMessage(data), nil)
 		return m, m.result()
 	}
-	return m, output{}
+	switch v := raw.(type) {
+	case fields:
+		m.data = v
+	case nil:
+		m.problem([]any{"body"}, "missing", "Field required", nil, nil)
+	default:
+		m.problem([]any{"body"}, "model_attributes_type", "Input should be a valid dictionary or object to extract fields from", raw, nil)
+	}
+	return m, m.result()
 }
 
 func (m *model) problem(loc []any, kind, msg string, input any, ctx fields) {
@@ -132,37 +143,42 @@ func waitFields(data []byte) ([]string, bool, output) {
 	return ids, polls, m.result()
 }
 
+func captureNumber(raw any) (float64, bool) {
+	switch v := raw.(type) {
+	case float64:
+		return v, true
+	case bool:
+		if v {
+			return 1, true
+		}
+		return 0, true
+	case string:
+		n, err := strconv.ParseFloat(strings.TrimSpace(v), 64)
+		return n, err == nil
+	default:
+		return 0, false
+	}
+}
+
 func (m *model) positive(key string) float64 {
 	raw, exists := m.data[key]
-	v, ok := raw.(float64)
+	v, ok := captureNumber(raw)
 	loc := []any{"body", key}
 	switch {
 	case !exists:
 		m.problem(loc, "missing", "Field required", m.data, nil)
 	case !ok:
-		m.problem(loc, "float_type", "Input should be a valid number", raw, nil)
-	case v <= 0:
-		m.problem(loc, "greater_than", "Input should be greater than 0", raw, fields{"gt": 0})
+		if _, isString := raw.(string); isString {
+			m.problem(loc, "float_parsing", "Input should be a valid number, unable to parse string as a number", raw, nil)
+		} else {
+			m.problem(loc, "float_type", "Input should be a valid number", raw, nil)
+		}
+	case !(v > 0):
+		m.problem(loc, "greater_than", "Input should be greater than 0", raw, fields{"gt": apix.Float(0)})
 	}
 	return v
 }
 
 func (m *model) pending() int64 {
-	const key = "pending_wals"
-	raw, exists := m.data[key]
-	v, ok := raw.(float64)
-	loc := []any{"body", key}
-	switch {
-	case !exists:
-		m.problem(loc, "missing", "Field required", m.data, nil)
-	case !ok:
-		m.problem(loc, "int_type", "Input should be a valid integer", raw, nil)
-	case v < 0:
-		m.problem(loc, "greater_than_equal", "Input should be greater than or equal to 0", raw, fields{"ge": 0})
-	case v > 100000:
-		m.problem(loc, "less_than_equal", "Input should be less than or equal to 100000", raw, fields{"le": 100000})
-	case v != float64(int64(v)):
-		m.problem(loc, "int_from_float", "Input should be a valid integer, got a number with a fractional part", raw, nil)
-	}
-	return int64(v)
+	return *m.receiptNumber("pending_wals", 0, 100000)
 }

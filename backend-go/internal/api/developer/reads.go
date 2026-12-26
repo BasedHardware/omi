@@ -85,6 +85,7 @@ func summaryRoutes(p Ports, policy func(string) routePolicy) []apix.Route {
 				if err == nil && !includeMemories {
 					rows = projected(rows, redactSummaryMemories)
 				}
+				p.auditRead(ctx, call, ReadRecord{Operation: "list_daily_summaries", Limit: &q.Limit, Offset: &q.Offset, ReturnedCount: len(rows)}, err)
 				return fromRead(Document{"summaries": rows}, err)
 			}),
 		readRoute(p, userPath+"daily-summaries/{summary_id}", policy(userPath+"daily-summaries/{summary_id}"), pathID("summary_id"),
@@ -94,6 +95,7 @@ func summaryRoutes(p Ports, policy func(string) routePolicy) []apix.Route {
 				if err == nil && !includeMemories {
 					row = redactSummaryMemories(row)
 				}
+				p.auditRead(ctx, call, ReadRecord{Operation: "get_daily_summary", ReturnedCount: 1}, err)
 				return fromRead(row, err)
 			}),
 	}
@@ -121,11 +123,12 @@ func redactSummaryMemories(row Document) Document {
 	return out
 }
 
+// redact_daily_summary_memories_dict pops these, then DailySummaryResponse is validated
+// again, so the two the stats model declares come back as None.
 func redactSummaryStatsMemories(stats map[string]any) map[string]any {
 	clean := maps.Clone(stats)
+	clean["memories_learned_count"], clean["memories_created"] = nil, nil
 	for _, key := range []string{
-		"memories_learned_count",
-		"memories_created",
 		"stored_memories_created",
 		"fetchable_memories_created",
 		"fetchable_memory_count_status",

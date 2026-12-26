@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
+	"maps"
 	"strings"
 	"testing"
 
@@ -58,19 +59,26 @@ func developerUUID() string {
 	return id.String()
 }
 
-// Preserve integral floats, top-level nulls and empty objects across the wire.
-func compareDeveloperJSON(t *testing.T, in window, raw, got []byte) {
+// Preserve integral floats, top-level nulls and empty objects across the wire. Like the
+// replay, expect_go (an approved omission) replaces then.
+func compareDeveloperJSON(t *testing.T, in window, path string, raw, got []byte) {
 	t.Helper()
+	type outcome struct {
+		Body any `json:"body"`
+	}
 	var want struct {
-		Then struct {
-			Body any `json:"body"`
-		} `json:"then"`
+		Then     outcome  `json:"then"`
+		ExpectGo *outcome `json:"expect_go"`
 	}
 	decoder := json.NewDecoder(bytes.NewReader(raw))
 	decoder.UseNumber()
 	if err := decoder.Decode(&want); err != nil {
 		t.Fatal(err)
 	}
+	if want.ExpectGo != nil {
+		want.Then = *want.ExpectGo
+	}
+	want.Then.Body = withoutRecapOmissions(t, path, want.Then.Body)
 	var body any
 	response := json.NewDecoder(bytes.NewReader(got))
 	response.UseNumber()
@@ -80,6 +88,41 @@ func compareDeveloperJSON(t *testing.T, in window, raw, got []byte) {
 	if !same(t, in.mask(body), want.Then.Body) {
 		t.Errorf("JSON types differ\nGo %s\nPython %s", compact(t, body), compact(t, want.Then.Body))
 	}
+}
+
+// recapOmissions are the stored recap fields Go leaves out by design (docs/ports/developer/
+// DESIGN.md, Approved differences). The replay reports each as a known difference, not a
+// failure, and compares the rest. No other field is excused.
+var recapOmissions = []string{"carry_conversation_ids", "hidden", "notification_delivery_completed"}
+
+func withoutRecapOmissions(t *testing.T, path string, body any) any {
+	t.Helper()
+	top, ok := body.(map[string]any)
+	if !ok || !strings.HasPrefix(path, "/v1/dev/user/daily-summaries") {
+		return body
+	}
+	strip := func(value any) any {
+		row, ok := value.(map[string]any)
+		if !ok {
+			return value
+		}
+		row = maps.Clone(row)
+		for _, field := range recapOmissions {
+			if _, ok := row[field]; ok {
+				t.Logf("known difference: Go leaves out recap field %s", field)
+				delete(row, field)
+			}
+		}
+		return row
+	}
+	if rows, ok := top["summaries"].([]any); ok && len(top) == 1 {
+		out := make([]any, len(rows))
+		for i, row := range rows {
+			out[i] = strip(row)
+		}
+		return map[string]any{"summaries": out}
+	}
+	return strip(top)
 }
 
 // The recorder and replay seed and inspect through separate clients.

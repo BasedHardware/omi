@@ -63,10 +63,10 @@ Auth labels describe the route entry point. Costs in the Slice 1 rows count Pyth
 | PATCH | `/v1/users/daily-summary-settings` | `backend/routers/users.py:2008` | Firebase | daily-summary-settings | delivery | devices/notifications |
 | POST | `/v1/users/daily-summary-settings/test` | `backend/routers/users.py:2059` | Firebase | daily-summary-settings/test | delivery | devices/notifications |
 | POST | `/v1/users/desktop-usage/daily` | `backend/routers/users.py:2260` | Firebase | Desktop daily usage | personal | user-content |
-| GET | `/v1/users/daily-summaries` | `backend/routers/users.py:2294` | Firebase | Daily summary documents and share state | personal | user-content |
+| GET | `/v1/users/daily-summaries` | `backend/routers/users.py:2294` | Firebase | Daily summary documents and share state | personal | user-content (Python until learning references refresh in Go) |
 | POST | `/v1/users/daily-summaries` | `backend/routers/users.py:2312` | Firebase | Daily summary documents and share state | personal | Python generation |
-| GET | `/v1/users/daily-summaries/search` | `backend/routers/users.py:2390` | Firebase | Daily summary documents and share state | personal | user-content |
-| GET | `/v1/users/daily-summaries/{summary_id}` | `backend/routers/users.py:2414` | Firebase | Daily summary documents and share state | personal | user-content |
+| GET | `/v1/users/daily-summaries/search` | `backend/routers/users.py:2390` | Firebase | Daily summary documents and share state | personal | user-content (Python until learning references refresh in Go) |
+| GET | `/v1/users/daily-summaries/{summary_id}` | `backend/routers/users.py:2414` | Firebase | Daily summary documents and share state | personal | user-content (Python until learning references refresh in Go) |
 | PATCH | `/v1/users/daily-summaries/{summary_id}/visibility` | `backend/routers/users.py:2429` | Firebase | Daily summary documents and share state | personal | user-content |
 | DELETE | `/v1/users/daily-summaries/{summary_id}` | `backend/routers/users.py:2447` | Firebase | Daily summary documents and share state | personal | user-content |
 | POST | `/v1/users/daily-summaries/{summary_id}/regenerate` | `backend/routers/users.py:2465` | Firebase | Daily summary documents and share state | personal | Python generation |

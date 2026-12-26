@@ -39,7 +39,7 @@ type claims struct {
 	removed   []window                    // deleted time
 	reach     []window                    // per recording, from its first claim of the card to its last
 	others    map[string][]map[string]any // other cards' claims, by card
-	elsewhere []map[string]any            // other live cards' claims without readable bounds
+	elsewhere []map[string]any            // live claims outside this audience
 	withheld  bool                        // a recording may no longer be shown
 	uncertain bool                        // a recording is gone, or does not name the card
 }
@@ -108,7 +108,7 @@ func (c *claims) remove(item any) error {
 // neighbour applies another card's claims. A deletion marker can precede the removal of its
 // claims, so a marked card's time is deleted time. A line can straddle two live cards, which
 // hides nothing from the person who owns both.
-func (c *claims) neighbour(held []map[string]any, deleted bool) error {
+func (c *claims) neighbour(held []map[string]any, deleted, owner bool) error {
 	for _, claim := range held {
 		if deleted {
 			if err := c.remove(claim); err != nil {
@@ -116,7 +116,7 @@ func (c *claims) neighbour(held []map[string]any, deleted bool) error {
 			}
 			continue
 		}
-		if !truthy(claim["start"]) || !truthy(claim["end"]) {
+		if !owner || !truthy(claim["start"]) || !truthy(claim["end"]) {
 			c.elsewhere = append(c.elsewhere, claim)
 			continue
 		}

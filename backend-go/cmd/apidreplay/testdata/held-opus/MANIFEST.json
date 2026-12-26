@@ -1,0 +1,24 @@
+{
+  "cases": [
+    {
+      "id": "synchttp-held-audio-opus",
+      "sha256": "a8d2dc99e200d44d94fc39bbbc8613c89503399d62b5f942a1fbd9067e965e28"
+    }
+  ],
+  "python": {
+    "commit": "f53d3a514442df5a18f08a4f789212da6a99f1dd",
+    "recorder": "port-goldens/1"
+  },
+  "python_sources": {
+    "backend/database/batch_pipeline_privacy.py": "608a5f9fdf29f0f9c7d84f5614119443a46d41df6732ed1e5f54af63382018f9",
+    "backend/routers/held_local_replay.py": "dff08186dd594202e849b7092b2f98502582b4aca564661654f0795fd2592464",
+    "backend/utils/batch_pipeline/artifact_policy.py": "3bc9bc06365156e1670b67992f6ae2d613f0e644f79abf0adbd299d098b3e64a",
+    "backend/utils/batch_pipeline/artifacts.py": "d4e0dfeb6fd584d18420bb1643ff64e3d39920d5c22c41d98fad9bc4cf1c6d74",
+    "backend/utils/batch_pipeline/contracts.py": "0c09ae61dcc521b11802d4533c93a7e064bf3e39173ad4b277f966c0dc44ba62",
+    "backend/utils/batch_pipeline/retention.py": "95f5f791299293ab4093e15862404d8eb9052257fc1b249de9ff9977748afe6c",
+    "backend/utils/batch_pipeline/source_audio.py": "2462b7df63223c7637519f16d629c623473b87d542a8496e47e3eed98758861e",
+    "backend/utils/sync/held_local_replay.py": "c942b0c8bdc43232acdea882d64fa193b044f5a7d67e3fc94d81cead6d19ae51"
+  },
+  "schema": "parity-manifest/v1",
+  "unit": "synchttp-held-audio"
+}

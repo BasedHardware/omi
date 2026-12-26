@@ -3,6 +3,8 @@ package stagedtasks
 import (
 	"encoding/json"
 	"time"
+
+	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
 )
 
 // MarshalJSON preserves Python's six fractional digits for Firestore timestamps.
@@ -23,6 +25,8 @@ func wireObject(fields map[string]any) map[string]any {
 
 func wireValue(value any) any {
 	switch value := value.(type) {
+	case float64:
+		return apix.Float(value)
 	case time.Time:
 		if value.Nanosecond()/1000 == 0 {
 			return value.Format(time.RFC3339)

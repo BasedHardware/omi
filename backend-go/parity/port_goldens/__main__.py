@@ -140,8 +140,12 @@ def _record(unit: str, only: str | None, directory: Path, out: Path, reverse: bo
         case['python'] = {'commit': commit, 'recorder': RECORDER_VERSION}
         if unit == 'convwrite':
             compact_conversation(case)
-        payload = compact(case).decode('utf-8') + '\n' if unit == 'convwrite' else canonical(case)
-        (out / path.name).write_text(payload, encoding='utf-8')
+            (out / path.name).write_text(compact(case).decode('utf-8') + '\n', encoding='utf-8')
+        # Preserve single-line corpora on re-record.
+        elif len(path.read_bytes().splitlines()) == 1:
+            (out / path.name).write_bytes(compact(case) + b'\n')
+        else:
+            (out / path.name).write_text(canonical(case), encoding='utf-8')
     if out != directory:
         for path in case_files(directory):  # cases outside the selection ride along unchanged
             if not (out / path.name).exists():

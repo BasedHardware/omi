@@ -44,6 +44,8 @@ func userPolicy() apix.Policy {
 
 func (h Handlers) userRoutes() []apix.Route {
 	policy := userPolicy()
+	jobs := policy
+	jobs.Effect = apix.EffectMutation
 	links := policy
 	links.Effect = apix.EffectReadWithCache
 
@@ -62,9 +64,9 @@ func (h Handlers) userRoutes() []apix.Route {
 			Handle: h.Meetings},
 		{Method: "GET", Pattern: "/v1/messaging/links", Policy: links,
 			Handle: h.Links},
-		{Method: "GET", Pattern: "/v1/import/jobs", Policy: policy,
+		{Method: "GET", Pattern: "/v1/import/jobs", Policy: jobs,
 			Handle: h.Jobs},
-		{Method: "GET", Pattern: "/v1/import/jobs/{job_id}", Policy: policy,
+		{Method: "GET", Pattern: "/v1/import/jobs/{job_id}", Policy: jobs,
 			Handle: h.Job},
 	}
 }

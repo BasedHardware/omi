@@ -266,7 +266,7 @@ func (u unit) mutateOne(ctx context.Context, call apix.Call, mutation rules.Muta
 }
 
 func (u unit) remove(ctx context.Context, call apix.Call, id string) (struct{}, error) {
-	err := u.p.Writer.Delete(ctx, call, rules.MutationDelete, []string{id}, func(rows []rules.Fields) error {
+	err := u.p.Writer.DeleteOne(ctx, call, id, func(rows []rules.Fields) error {
 		return admit(len(rows) == 1 && rows[0] != nil, rows[0])
 	})
 	return struct{}{}, known(err)

@@ -5,6 +5,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/BasedHardware/omi/backend-go/cmd/internal/heldwire"
 	"github.com/BasedHardware/omi/backend-go/internal/api/synchttp"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
 )
@@ -12,7 +13,7 @@ import (
 func (p *pollReader) durable(tx *docstore.Tx, uid, id string) (synchttp.Status, error) {
 	prefix := "batch_pipeline_" + p.stage + "_"
 	if pollDigest(strings.TrimPrefix(id, "bp_")) {
-		witness, err := pollDoc(tx, prefix+"intakes", "wal_duplicate_terminal_"+id)
+		witness, err := heldwire.Doc(tx, prefix+"intakes", "wal_duplicate_terminal_"+id)
 		if err != nil {
 			return synchttp.Status{}, err
 		}
@@ -25,14 +26,14 @@ func (p *pollReader) durable(tx *docstore.Tx, uid, id string) (synchttp.Status, 
 
 func (p *pollReader) batchStatus(tx *docstore.Tx, uid, id string, group bool) (synchttp.Status, error) {
 	prefix := "batch_pipeline_" + p.stage + "_"
-	row, err := pollDoc(tx, prefix+"intakes", id)
+	row, err := heldwire.Doc(tx, prefix+"intakes", id)
 	if err != nil || len(row) == 0 {
 		return synchttp.Status{}, err
 	}
 	if strings.HasPrefix(id, "bp_wh_") {
 		return p.pollWAL(tx, row, uid, id)
 	}
-	member := pollTruthy(row["coalesce_group"])
+	member := heldwire.Truthy(row["coalesce_group"])
 	status, ids, err := intakeStatus(row, uid, id, member, p.receipt && !group)
 	if err != nil || status.State == "failed" {
 		return status, err
@@ -44,7 +45,7 @@ func (p *pollReader) batchStatus(tx *docstore.Tx, uid, id string, group bool) (s
 	if pollValue[string](content) == "" {
 		return status, synchttp.ErrInvalidStatus
 	}
-	ledger, err := pollDoc(tx, "users", uid, p.collection("sync_content_ledger"), pollValue[string](content))
+	ledger, err := heldwire.Doc(tx, "users", uid, p.collection("sync_content_ledger"), pollValue[string](content))
 	if err != nil {
 		return synchttp.Status{}, err
 	}
@@ -83,7 +84,7 @@ func pollJobs(tx *docstore.Tx, collection string, ids []any) ([]map[string]any, 
 		if !ok || key == "" {
 			return nil, synchttp.ErrInvalidStatus
 		}
-		jobs[i], err = pollDoc(tx, collection, key)
+		jobs[i], err = heldwire.Doc(tx, collection, key)
 		if err != nil {
 			return nil, err
 		}
@@ -112,7 +113,7 @@ func intakeStatus(row map[string]any, uid, id string, member, receipt bool) (syn
 		for _, r := range characters {
 			ids = append(ids, string(r))
 		}
-	} else if !ok && !member && (!cancelled || pollTruthy(row["segment_ids"])) {
+	} else if !ok && !member && (!cancelled || heldwire.Truthy(row["segment_ids"])) {
 		return synchttp.Status{}, nil, synchttp.ErrInvalidStatus
 	}
 	s.Segments = len(ids)
@@ -360,7 +361,7 @@ func (p *pollReader) pollWAL(tx *docstore.Tx, row map[string]any, uid, id string
 		return synchttp.Status{}, synchttp.ErrInvalidStatus
 	}
 	s := synchttp.Status{JobID: id, Lane: "backfill", State: "processing", Files: n, Poll: new(300000), Reason: "source_alignment_pending"}
-	if pollFlag(row, "settled_at") {
+	if heldwire.Flag(row, "settled_at") {
 		s.State, s.Reason, s.Poll, s.Result = "completed", "source_alignment_settled", new(0), &synchttp.Result{}
 	}
 	return s, nil
@@ -385,11 +386,11 @@ func (p *pollReader) pollMember(tx *docstore.Tx, uid string, s synchttp.Status, 
 	if row["job_id"] != s.JobID {
 		return s, synchttp.ErrUnavailable
 	}
-	user, err := pollUser(tx, uid, row["privacy_generation"])
+	user, err := heldwire.User(tx, uid, row["privacy_generation"])
 	if err != nil {
 		return s, err
 	}
-	deleted, err := pollDeleted(tx, uid, pollValue[string](row["conversation_id"]), user)
+	deleted, err := heldwire.Deleted(tx, uid, pollValue[string](row["conversation_id"]), user)
 	if err != nil {
 		return s, err
 	}
@@ -441,15 +442,4 @@ func (p *pollReader) pollMember(tx *docstore.Tx, uid string, s synchttp.Status, 
 		group.Failed = group.Segments
 	}
 	return group, nil
-}
-
-func pollTruthy(v any) bool {
-	switch value := v.(type) {
-	case []any:
-		return len(value) > 0
-	case map[string]any:
-		return len(value) > 0
-	default:
-		return v != nil && v != false && v != "" && v != int64(0) && v != float64(0)
-	}
 }

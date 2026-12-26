@@ -20,17 +20,28 @@ const (
 )
 
 func (q *request) device(body []byte) *apix.Error {
-	var wire struct {
-		Bundle *string `json:"bundle_base64"`
+	var wire any
+	if len(body) == 0 || json.Unmarshal(body, &wire) != nil || wire == nil {
+		return apix.Invalid(apix.Issue{Type: "missing", Loc: []any{"body"}, Msg: "Field required"})
 	}
-	if json.Unmarshal(body, &wire) != nil || wire.Bundle == nil || len(*wire.Bundle) > 5600000 {
-		return invalid()
+	obj, ok := wire.(map[string]any)
+	if !ok {
+		return apix.Invalid(apix.Issue{Type: "model_attributes_type", Loc: []any{"body"}, Msg: "Input should be a valid dictionary or object to extract fields from", Input: wire})
 	}
-	if len(*wire.Bundle) > encodedLimit {
+	value, present := obj["bundle_base64"]
+	loc := []any{"body", "bundle_base64"}
+	if !present {
+		return apix.Invalid(apix.Issue{Type: "missing", Loc: loc, Msg: "Field required", Input: wire})
+	}
+	encoded, ok := value.(string)
+	if !ok {
+		return apix.Invalid(apix.Issue{Type: "string_type", Loc: loc, Msg: "Input should be a valid string", Input: value})
+	}
+	if len(encoded) > encodedLimit {
 		return fault(413, "Diagnostics bundle is too large")
 	}
-	data, err := base64.StdEncoding.DecodeString(*wire.Bundle)
-	if err != nil || strings.ContainsAny(*wire.Bundle, "\r\n") {
+	data, err := base64.StdEncoding.DecodeString(encoded)
+	if err != nil || strings.ContainsAny(encoded, "\r\n") {
 		return fault(400, "Invalid base64 diagnostics bundle")
 	}
 	if len(data) > bundleLimit {
@@ -50,9 +61,6 @@ func (q *request) device(body []byte) *apix.Error {
 
 func (p Ports) upload(ctx context.Context, c apix.Call, q request) (apix.Output, error) {
 	if q.name == "bundle" {
-		if err := p.Store.Check(ctx, c, c.Tenant(), true); err != nil {
-			return apix.Output{}, err
-		}
 		ticket, err := p.Storage.Upload(ctx, c, q.payload)
 		if err != nil {
 			return apix.Output{}, err
@@ -76,7 +84,7 @@ func (p Ports) upload(ctx context.Context, c apix.Call, q request) (apix.Output,
 	if err = p.Diagnostics.RetentionReady(ctx, c); err != nil {
 		return apix.Output{}, fault(503, "Recording diagnostics retention is unavailable")
 	}
-	if err = p.Store.Chunk(ctx, c, q.observed, q.payload); err != nil {
+	if err = p.Store.Chunk(ctx, c, p.Clock.Now(), q.observed, q.payload); err != nil {
 		return apix.Output{}, err
 	}
 	return apix.Output{Status: 201, Body: Object{"accepted": true}}, nil
@@ -192,6 +200,24 @@ func intervals(since, observed int64) check {
 	})
 }
 
+func captureIntervals(since, observed int64, count check) check {
+	stamp := bounded(since, observed)
+	required := schema{"start_ms": stamp, "end_ms": stamp, "persisted_frames": count, "upload_attempts": count, "receipts": count}
+	optional := schema{"ble_frames": count, "pending_ranges": count, "pending_wals": count}
+	return list(192, func(v any) bool {
+		row := object(v)
+		if !valid(row, required, optional) {
+			return false
+		}
+		start, end := value(row, "start_ms"), value(row, "end_ms")
+		if start < since || end <= start || end-start > 600000 {
+			return false
+		}
+		since = end
+		return true
+	})
+}
+
 func storage(stamp check) check {
 	size := bounded(0, 1<<53-1)
 	return func(v any) bool {
@@ -206,11 +232,11 @@ func validPage(m Object) bool {
 	if !valid(m, schema{"version": bounded(1, 1), "window": count, "observed_ms": bounded(1, 4102444799999), "since_ms": stamp,
 		"platform": pattern("ios|android"), "report_id": pattern("[0-9a-f]{64}"), "page": bounded(0, 63), "pages": bounded(1, 64), "omitted": count,
 		"health": health, "chunks": list(200, chunk(stamp))},
-		schema{"firmware": pattern(`[0-9]{1,4}\.[0-9]{1,4}\.[0-9]{1,4}`), "build": count, "phone_intervals": intervals(since, obs), "phone_storage": storage(stamp)}) {
+		schema{"firmware": pattern(`[0-9]{1,4}\.[0-9]{1,4}\.[0-9]{1,4}`), "build": count, "phone_intervals": intervals(since, obs), "capture_intervals": captureIntervals(since, obs, count), "phone_storage": storage(stamp)}) {
 		return false
 	}
 	page := value(m, "page")
-	return page < value(m, "pages") && value(m, "window") == obs/43200000 && (page == 0 || m["phone_intervals"] == nil && m["phone_storage"] == nil)
+	return page < value(m, "pages") && value(m, "window") == obs/43200000 && (page == 0 || m["capture_intervals"] == nil && m["phone_intervals"] == nil && m["phone_storage"] == nil)
 }
 
 func (q *request) chunkInput(body []byte) *apix.Error {

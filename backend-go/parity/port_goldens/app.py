@@ -9,6 +9,7 @@ carries from one case to the next; that is what makes a recording independent of
 
 from __future__ import annotations
 
+import base64
 import datetime as _dt
 import hashlib
 import json
@@ -341,6 +342,50 @@ def _hermetic_app(project: str, stub: ProviderStub, blocked: _Blocked, unit: str
 
         typesense_index.typesense_configured = configured
         search.client = search._get_typesense_client()
+    if unit.startswith('synchttp-audio-'):
+        from google.auth.credentials import AnonymousCredentials
+        from google.cloud import tasks_v2
+        from google.cloud.storage.client import Client
+        from utils import cloud_tasks
+        from utils.other import storage
+
+        cloud_tasks._tasks_client = tasks_v2.CloudTasksClient(
+            transport='rest', credentials=AnonymousCredentials(), client_options={'api_endpoint': stub.url}
+        )
+        from google.auth.credentials import Signing
+        from google.cloud.storage import _signing
+
+        class PlaybackSigner(AnonymousCredentials, Signing):
+            signer_email = 'audio@example.test'
+            signer = None
+
+            def sign_bytes(self, message):
+                stub.calls.append(dict(lane='audio.sign', method='POST', path='/v1/projects/-/serviceAccounts/audio@example.test:signBlob', body_sha256=hashlib.sha256(message).hexdigest()))
+                return b'test'
+
+        _signing._NOW = lambda tz: _dt.datetime.now(tz)
+        storage.storage_client = Client(project=project, credentials=PlaybackSigner())
+        # Sign for the ordinary URL host while routing the actual reads to loopback.
+        storage.iam_signing_kwargs = lambda client: {"api_access_endpoint": "https://storage.googleapis.com"}
+        storage.storage_client._connection.API_BASE_URL = stub.url
+    if unit == 'synchttp-held-audio':
+        from google.cloud.storage.client import Client
+        from utils.batch_pipeline import artifact_policy
+
+        reader = Client.create_anonymous_client()
+        reader._connection.API_BASE_URL = stub.url
+        artifact_policy.create_storage_client = lambda: reader
+    if unit == 'device-diagnostics':
+        from types import SimpleNamespace
+        from utils.other import device_diagnostics_storage
+
+        device_diagnostics_storage.secrets = SimpleNamespace(token_hex=lambda n: 'ab' * n)
+    if unit in {'synchttp-capture-receipts', 'synchttp-capture-upload', 'device-diagnostics', 'device-diagnostics-read'}:
+        from google.cloud.storage.client import Client
+        from utils.other import storage
+
+        storage.storage_client = Client.create_anonymous_client()
+        storage.storage_client._connection.API_BASE_URL = stub.url
     # The harness relinks `redis_db.r` but not the bounded client that deadline-bound
     # requests use (`request_deadline_redis_client`), which would keep its own fake: a
     # write through it would be invisible to the case. Both name one store in production.
@@ -380,6 +425,9 @@ def _seed_side_stores(given: dict, fake_redis) -> None:
             raise ValueError(f'given.redis_sets[{key!r}] must be a list of strings')
         if members:
             fake_redis.sadd(key, *members)
+    for key, scores in (given.get('redis_zsets') or {}).items():
+        if scores:
+            fake_redis.zadd(key, scores)
     if given.get('objects'):
         from fakes.storage import FakeStorageClient
 
@@ -484,6 +532,27 @@ def _redis_changed(run: Run):
     return finish
 
 
+@emitter('memory_events')
+def _memory_events(run: Run):
+    """The import endpoint counts every submitted item, including duplicates."""
+
+    def finish():
+        if run.case['unit'] != 'memory-imports':
+            return None
+        from utils.metrics import OMI_PRODUCT_EVENT_TOTAL, OMI_PRODUCT_EVENT_USER_DAILY_OVER_TOTAL
+
+        events = {}
+        for counter in (OMI_PRODUCT_EVENT_TOTAL, OMI_PRODUCT_EVENT_USER_DAILY_OVER_TOTAL):
+            for family in counter.collect():
+                for sample in family.samples:
+                    if sample.name.endswith('_total') and sample.labels.get('event') == 'memory_created':
+                        labels = ','.join(f'{k}={v}' for k, v in sorted(sample.labels.items()))
+                        events[sample.name + ':' + labels] = int(sample.value)
+        return events
+
+    return finish
+
+
 @emitter('redis_after')
 def _redis_after(run: Run):
     """The values of `given.redis_observe`, null for an absent key."""
@@ -555,7 +624,12 @@ def _mask_server_time(value: Any, window: tuple[float, float], hits: list[str], 
     if isinstance(value, list):
         return [_mask_server_time(v, window, hits, f'{pointer}/{i}') for i, v in enumerate(value)]
     if isinstance(value, str) and ISO_TIME.match(value):
-        if inside(parse_instant(value).timestamp()):
+        try:
+            instant = parse_instant(value)
+        except ValueError:
+            # A validation error can echo a timestamp with an invalid hour.
+            return value
+        if inside(instant.timestamp()):
             hits.append(pointer)
             return SERVER_TIME
     if isinstance(value, str) and EPOCH_NANOS.search(value):
@@ -593,6 +667,8 @@ def _response_body(response) -> Any:
         return None
     if 'json' in response.headers.get('content-type', ''):
         return response.json()
+    if response.headers.get('content-type') in ('audio/wav', 'audio/mpeg', 'application/octet-stream'):
+        return {'$base64': base64.b64encode(response.content).decode()}
     return {'$text': response.text}
 
 
@@ -649,6 +725,8 @@ def run_case(case: dict, project: str, emulator_host: str) -> dict:
     given, when = case['given'], case['when']
     unit = case['unit']
     request = _request_args(when)
+    if unit == "synchttp-audio-file":
+        request["follow_redirects"] = False
     clock = parse_instant(given.get('clock') or DEFAULT_CLOCK)
     if abs(clock.timestamp() - time.time()) < 86400:
         return {
@@ -667,6 +745,41 @@ def run_case(case: dict, project: str, emulator_host: str) -> dict:
         install_firestore_meter()
         _count_query_shape(cost)
         app, fake_redis = _hermetic_app(project, stub, blocked, unit, given.get('env'))
+        if unit in {'synchttp-capture-upload', 'synchttp-capture-intake'}:
+            from routers import sync
+
+            prepare = sync.prepare_sync_uploads
+
+            def observe(files, uid):
+                for member in files:
+                    pos = member.file.tell()
+                    digest = hashlib.sha256(member.file.read()).hexdigest()
+                    member.file.seek(pos)
+                    stub.calls.append(dict(lane='sync.intake', method='POST', path=member.filename, body_sha256=digest))
+                return prepare(files, uid)
+
+            sync.prepare_sync_uploads = observe
+        if unit.startswith('synchttp-audio-') and given.get('rule'):
+            from utils import omi_flags
+
+            key = 'free-history-30d'
+            rule = omi_flags.FlagRule.from_doc(key, given['rule'])
+            omi_flags.snapshot = lambda: omi_flags.Snapshot(version=1, rules={key: rule})
+            omi_flags.snapshot_age_seconds = lambda: 0
+        if unit == 'chunk-diagnostics':
+            from google.auth.credentials import AnonymousCredentials
+            from google.cloud import firestore_admin_v1
+
+            from database import chunk_diagnostics
+            from utils import omi_flags
+
+            admin = firestore_admin_v1.FirestoreAdminClient(
+                transport='rest', credentials=AnonymousCredentials(), client_options={'api_endpoint': stub.url}
+            )
+            chunk_diagnostics._schema_client = lambda: admin
+            key = 'mobile-private-chunk-diagnostics'
+            rule = omi_flags.FlagRule.from_doc(key, given['rule'])
+            omi_flags.snapshot = lambda: omi_flags.Snapshot(version=1, rules={key: rule})
 
         # A seeded document's update time is a server timestamp too; under load seeding runs
         # seconds before the request, so the masked window starts here.
@@ -695,7 +808,7 @@ def run_case(case: dict, project: str, emulator_host: str) -> dict:
         from fastapi.testclient import TestClient
 
         logging.disable(logging.CRITICAL)
-        client = TestClient(app, raise_server_exceptions=False)
+        client = TestClient(app, raise_server_exceptions=False, follow_redirects=unit != 'voice-proxy')
         if unit == 'fair-use':
             for _ in range(given.get('prior_case_lookups', 0)):
                 assert client.get('/v1/fair-use/case/missing/status').status_code == 404
@@ -889,7 +1002,7 @@ def run_case(case: dict, project: str, emulator_host: str) -> dict:
         'headers': _response_headers(response),
         'body': _mask_server_time(body, window, hits, '/body'),
         'firestore_after': _mask_server_time(changed_documents(before, after), window, hits, '/firestore_after'),
-        'effects': stub.calls,
+        'effects': json.loads(json.dumps(stub.calls).replace(project, PROJECT)) if unit == 'chunk-diagnostics' else stub.calls,
         'cost': {**cost.summary(), 'llm_calls': stub.llm_calls(), 'llm_prompt_bytes': stub.prompt_bytes},
     }
     if unit == 'entity-pages':

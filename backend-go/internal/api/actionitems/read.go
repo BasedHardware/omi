@@ -142,14 +142,14 @@ func (u unit) list(ctx context.Context, call apix.Call, req listRequest) (apix.O
 	}
 	result, err := u.p.Reader.List(ctx, call, ListQuery{
 		ConversationID: req.conversationID, Completed: req.completed, Start: req.start, End: req.end,
-		DueStart: req.dueStart, DueEnd: req.dueEnd, Limit: req.limit + 1, Offset: req.offset,
+		DueStart: req.dueStart, DueEnd: req.dueEnd, Lookahead: true, Limit: req.limit + 1, Offset: req.offset,
 		Budget: u.budget(u.cfg.Clock.Now()),
 	})
 	if err != nil {
 		return apix.Output{}, known(err)
 	}
 	page := rules.Paginate(result.Rows, req.limit, result.Truncated)
-	wire := listWire{ActionItems: wireRows(page.Rows, true), HasMore: page.HasMore, Truncated: page.Truncated}
+	wire := listWire{ActionItems: wireRows(page.Rows, true), HasMore: result.HasMore || page.HasMore, Truncated: page.Truncated}
 	if page.Truncated {
 		// A page the budget cut short is not the answer for this version: it gets no entity
 		// tag and is never cached.

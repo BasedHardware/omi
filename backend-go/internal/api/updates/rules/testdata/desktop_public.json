@@ -1,0 +1,186 @@
+[
+  {
+    "path": "/ready",
+    "variant": "ready",
+    "env": {
+      "REDIS_DB_HOST": "localhost"
+    },
+    "body": {
+      "status": "ready",
+      "service": "omi-desktop-backend",
+      "redis": {
+        "status": "ready"
+      }
+    },
+    "status": 200,
+    "kind": "application/json"
+  },
+  {
+    "path": "/ready",
+    "variant": "unconfigured",
+    "env": {
+      "REDIS_DB_HOST": ""
+    },
+    "body": {
+      "status": "not_ready",
+      "service": "omi-desktop-backend",
+      "redis": {
+        "status": "not_configured",
+        "failure_class": "not_configured"
+      }
+    },
+    "status": 503,
+    "kind": "application/json"
+  },
+  {
+    "path": "/ready",
+    "variant": "down",
+    "env": {
+      "REDIS_DB_HOST": "localhost"
+    },
+    "body": {
+      "status": "not_ready",
+      "service": "omi-desktop-backend",
+      "redis": {
+        "status": "unavailable",
+        "failure_class": "transport"
+      }
+    },
+    "status": 503,
+    "kind": "application/json"
+  },
+  {
+    "path": "/.well-known/apple-developer-domain-association.txt",
+    "variant": "default",
+    "env": {
+      "REDIS_DB_HOST": "localhost"
+    },
+    "body": "",
+    "status": 200,
+    "kind": "text/plain; charset=utf-8"
+  },
+  {
+    "path": "/",
+    "variant": "default",
+    "env": {
+      "REDIS_DB_HOST": "localhost"
+    },
+    "body": {
+      "status": "healthy",
+      "service": "omi-desktop-backend",
+      "version": "0.1.0",
+      "chat_contract_version": "1",
+      "runtime_implementation": "python",
+      "backend_release_sha": null
+    },
+    "status": 200,
+    "kind": "application/json"
+  },
+  {
+    "path": "/",
+    "variant": "fallback",
+    "env": {
+      "REDIS_DB_HOST": "localhost",
+      "OMI_BACKEND_RELEASE_SHA": "fallback"
+    },
+    "body": {
+      "status": "healthy",
+      "service": "omi-desktop-backend",
+      "version": "0.1.0",
+      "chat_contract_version": "1",
+      "runtime_implementation": "python",
+      "backend_release_sha": "fallback"
+    },
+    "status": 200,
+    "kind": "application/json"
+  },
+  {
+    "path": "/",
+    "variant": "all",
+    "env": {
+      "REDIS_DB_HOST": "localhost",
+      "OMI_BACKEND_RELEASE_SHA": "fallback",
+      "OMI_DESKTOP_RELEASE_TAG": "tag",
+      "OMI_DESKTOP_RELEASE_SHA": "sha",
+      "OMI_DESKTOP_RELEASE_CHANNEL": "",
+      "OMI_DESKTOP_BACKEND_RELEASE_SHA": "override",
+      "OMI_DESKTOP_BACKEND_RELEASE_CHANNEL": "stable"
+    },
+    "body": {
+      "status": "healthy",
+      "service": "omi-desktop-backend",
+      "version": "0.1.0",
+      "chat_contract_version": "1",
+      "runtime_implementation": "python",
+      "release_tag": "tag",
+      "release_sha": "sha",
+      "release_channel": "",
+      "backend_release_sha": "override",
+      "backend_release_channel": "stable"
+    },
+    "status": 200,
+    "kind": "application/json"
+  },
+  {
+    "path": "/health",
+    "variant": "default",
+    "env": {
+      "REDIS_DB_HOST": "localhost"
+    },
+    "body": {
+      "status": "healthy",
+      "service": "omi-desktop-backend",
+      "version": "0.1.0",
+      "chat_contract_version": "1",
+      "runtime_implementation": "python",
+      "backend_release_sha": null
+    },
+    "status": 200,
+    "kind": "application/json"
+  },
+  {
+    "path": "/health",
+    "variant": "fallback",
+    "env": {
+      "REDIS_DB_HOST": "localhost",
+      "OMI_BACKEND_RELEASE_SHA": "fallback"
+    },
+    "body": {
+      "status": "healthy",
+      "service": "omi-desktop-backend",
+      "version": "0.1.0",
+      "chat_contract_version": "1",
+      "runtime_implementation": "python",
+      "backend_release_sha": "fallback"
+    },
+    "status": 200,
+    "kind": "application/json"
+  },
+  {
+    "path": "/health",
+    "variant": "all",
+    "env": {
+      "REDIS_DB_HOST": "localhost",
+      "OMI_BACKEND_RELEASE_SHA": "fallback",
+      "OMI_DESKTOP_RELEASE_TAG": "tag",
+      "OMI_DESKTOP_RELEASE_SHA": "sha",
+      "OMI_DESKTOP_RELEASE_CHANNEL": "",
+      "OMI_DESKTOP_BACKEND_RELEASE_SHA": "override",
+      "OMI_DESKTOP_BACKEND_RELEASE_CHANNEL": "stable"
+    },
+    "body": {
+      "status": "healthy",
+      "service": "omi-desktop-backend",
+      "version": "0.1.0",
+      "chat_contract_version": "1",
+      "runtime_implementation": "python",
+      "release_tag": "tag",
+      "release_sha": "sha",
+      "release_channel": "",
+      "backend_release_sha": "override",
+      "backend_release_channel": "stable"
+    },
+    "status": 200,
+    "kind": "application/json"
+  }
+]

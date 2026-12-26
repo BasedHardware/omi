@@ -1,0 +1,457 @@
+{
+  "lists": {
+    "12620": [
+      {
+        "tag_name": "v0.12.620+12620-macos",
+        "published_at": "2027-01-03T00:00:00Z",
+        "body": "<!-- KEY_VALUE_START\nisLive: true\nchannel: stable\nedSignature: latest-sig\nbetaEdSignature: latest-beta-sig\nKEY_VALUE_END -->",
+        "assets": [
+          {
+            "name": "Omi.zip",
+            "browser_download_url": "https://example.com/latest/Omi.zip"
+          },
+          {
+            "name": "Omi.Beta.zip",
+            "browser_download_url": "https://example.com/latest/Omi.Beta.zip"
+          }
+        ]
+      },
+      {
+        "tag_name": "v0.12.621+12621-macos",
+        "published_at": "2027-01-04T00:00:00Z",
+        "body": "<!-- KEY_VALUE_START\nisLive: true\nchannel: beta\nedSignature: latest-sig\nbetaEdSignature: latest-beta-sig\nKEY_VALUE_END -->",
+        "assets": [
+          {
+            "name": "Omi.zip",
+            "browser_download_url": "https://example.com/latest/Omi.zip"
+          },
+          {
+            "name": "Omi.Beta.zip",
+            "browser_download_url": "https://example.com/latest/Omi.Beta.zip"
+          }
+        ]
+      },
+      {
+        "tag_name": "v0.12.600+12600-macos",
+        "published_at": "2027-01-01T00:00:00Z",
+        "body": "<!-- KEY_VALUE_START\nisLive: true\nchannel: stable\nedSignature: bridge-sig\nbetaEdSignature: bridge-beta-sig\nKEY_VALUE_END -->",
+        "assets": [
+          {
+            "name": "Omi.zip",
+            "browser_download_url": "https://example.com/bridge/Omi.zip"
+          },
+          {
+            "name": "Omi.Beta.zip",
+            "browser_download_url": "https://example.com/bridge/Omi.Beta.zip"
+          }
+        ]
+      }
+    ],
+    "12590": [
+      {
+        "tag_name": "v0.12.590+12590-macos",
+        "published_at": "2027-01-03T00:00:00Z",
+        "body": "<!-- KEY_VALUE_START\nisLive: true\nchannel: stable\nedSignature: latest-sig\nbetaEdSignature: latest-beta-sig\nKEY_VALUE_END -->",
+        "assets": [
+          {
+            "name": "Omi.zip",
+            "browser_download_url": "https://example.com/latest/Omi.zip"
+          },
+          {
+            "name": "Omi.Beta.zip",
+            "browser_download_url": "https://example.com/latest/Omi.Beta.zip"
+          }
+        ]
+      },
+      {
+        "tag_name": "v0.12.621+12621-macos",
+        "published_at": "2027-01-04T00:00:00Z",
+        "body": "<!-- KEY_VALUE_START\nisLive: true\nchannel: beta\nedSignature: latest-sig\nbetaEdSignature: latest-beta-sig\nKEY_VALUE_END -->",
+        "assets": [
+          {
+            "name": "Omi.zip",
+            "browser_download_url": "https://example.com/latest/Omi.zip"
+          },
+          {
+            "name": "Omi.Beta.zip",
+            "browser_download_url": "https://example.com/latest/Omi.Beta.zip"
+          }
+        ]
+      },
+      {
+        "tag_name": "v0.12.600+12600-macos",
+        "published_at": "2027-01-01T00:00:00Z",
+        "body": "<!-- KEY_VALUE_START\nisLive: true\nchannel: beta\nedSignature: bridge-sig\nbetaEdSignature: bridge-beta-sig\nKEY_VALUE_END -->",
+        "assets": [
+          {
+            "name": "Omi.zip",
+            "browser_download_url": "https://example.com/bridge/Omi.zip"
+          },
+          {
+            "name": "Omi.Beta.zip",
+            "browser_download_url": "https://example.com/bridge/Omi.Beta.zip"
+          }
+        ]
+      }
+    ],
+    "12622": [
+      {
+        "tag_name": "v0.12.622+12622-macos",
+        "published_at": "2027-01-03T00:00:00Z",
+        "body": "<!-- KEY_VALUE_START\nisLive: true\nchannel: stable\nedSignature: latest-sig\nbetaEdSignature: latest-beta-sig\nKEY_VALUE_END -->",
+        "assets": [
+          {
+            "name": "Omi.zip",
+            "browser_download_url": "https://example.com/latest/Omi.zip"
+          },
+          {
+            "name": "Omi.Beta.zip",
+            "browser_download_url": "https://example.com/latest/Omi.Beta.zip"
+          }
+        ]
+      },
+      {
+        "tag_name": "v0.12.621+12621-macos",
+        "published_at": "2027-01-04T00:00:00Z",
+        "body": "<!-- KEY_VALUE_START\nisLive: true\nchannel: beta\nedSignature: latest-sig\nbetaEdSignature: latest-beta-sig\nKEY_VALUE_END -->",
+        "assets": [
+          {
+            "name": "Omi.zip",
+            "browser_download_url": "https://example.com/latest/Omi.zip"
+          },
+          {
+            "name": "Omi.Beta.zip",
+            "browser_download_url": "https://example.com/latest/Omi.Beta.zip"
+          }
+        ]
+      },
+      {
+        "tag_name": "v0.12.600+12600-macos",
+        "published_at": "2027-01-01T00:00:00Z",
+        "body": "<!-- KEY_VALUE_START\nisLive: true\nchannel: stable\nedSignature: bridge-sig\nbetaEdSignature: bridge-beta-sig\nKEY_VALUE_END -->",
+        "assets": [
+          {
+            "name": "Omi.zip",
+            "browser_download_url": "https://example.com/bridge/Omi.zip"
+          },
+          {
+            "name": "Omi.Beta.zip",
+            "browser_download_url": "https://example.com/bridge/Omi.Beta.zip"
+          }
+        ],
+        "draft": true
+      }
+    ],
+    "12623": [
+      {
+        "tag_name": "v0.12.623+12623-macos",
+        "published_at": "2027-01-03T00:00:00Z",
+        "body": "<!-- KEY_VALUE_START\nisLive: true\nchannel: stable\nedSignature: latest-sig\nbetaEdSignature: latest-beta-sig\nKEY_VALUE_END -->",
+        "assets": [
+          {
+            "name": "Omi.zip",
+            "browser_download_url": "https://example.com/latest/Omi.zip"
+          },
+          {
+            "name": "Omi.Beta.zip",
+            "browser_download_url": "https://example.com/latest/Omi.Beta.zip"
+          }
+        ]
+      },
+      {
+        "tag_name": "v0.12.621+12621-macos",
+        "published_at": "2027-01-04T00:00:00Z",
+        "body": "<!-- KEY_VALUE_START\nisLive: true\nchannel: beta\nedSignature: latest-sig\nbetaEdSignature: latest-beta-sig\nKEY_VALUE_END -->",
+        "assets": [
+          {
+            "name": "Omi.zip",
+            "browser_download_url": "https://example.com/latest/Omi.zip"
+          },
+          {
+            "name": "Omi.Beta.zip",
+            "browser_download_url": "https://example.com/latest/Omi.Beta.zip"
+          }
+        ]
+      },
+      {
+        "tag_name": "v0.12.600+12600-macos",
+        "published_at": "2027-01-01T00:00:00Z",
+        "body": "",
+        "assets": [
+          {
+            "name": "Omi.zip",
+            "browser_download_url": "https://example.com/bridge/Omi.zip"
+          },
+          {
+            "name": "Omi.Beta.zip",
+            "browser_download_url": "https://example.com/bridge/Omi.Beta.zip"
+          }
+        ]
+      }
+    ],
+    "12624": [
+      {
+        "tag_name": "v0.12.624+12624-macos",
+        "published_at": "2027-01-03T00:00:00Z",
+        "body": "<!-- KEY_VALUE_START\nisLive: true\nchannel: stable\nedSignature: latest-sig\nbetaEdSignature: latest-beta-sig\nKEY_VALUE_END -->",
+        "assets": [
+          {
+            "name": "Omi.zip",
+            "browser_download_url": "https://example.com/latest/Omi.zip"
+          },
+          {
+            "name": "Omi.Beta.zip",
+            "browser_download_url": "https://example.com/latest/Omi.Beta.zip"
+          }
+        ]
+      },
+      {
+        "tag_name": "v0.12.621+12621-macos",
+        "published_at": "2027-01-04T00:00:00Z",
+        "body": "<!-- KEY_VALUE_START\nisLive: true\nchannel: beta\nedSignature: latest-sig\nbetaEdSignature: latest-beta-sig\nKEY_VALUE_END -->",
+        "assets": [
+          {
+            "name": "Omi.zip",
+            "browser_download_url": "https://example.com/latest/Omi.zip"
+          },
+          {
+            "name": "Omi.Beta.zip",
+            "browser_download_url": "https://example.com/latest/Omi.Beta.zip"
+          }
+        ]
+      },
+      {
+        "tag_name": "v0.12.600+12600-macos",
+        "published_at": "2027-01-01T00:00:00Z",
+        "body": "<!-- KEY_VALUE_START\nisLive: true\nchannel: stable\nedSignature: bridge-sig\nbetaEdSignature: bridge-beta-sig\nKEY_VALUE_END -->",
+        "assets": []
+      }
+    ]
+  },
+  "cases": [
+    {
+      "stable": 12620,
+      "build": "12600",
+      "identity": "stable",
+      "agent": "Omi/0.12.585 Sparkle/2.9.4",
+      "sha256": "be5fca7354527b39453b1e6eaf21e254bfc3ecd3fd9c3dc0374fa126a0571d4c"
+    },
+    {
+      "stable": 12620,
+      "build": "12600",
+      "identity": "stable",
+      "agent": "Omi/12599 Sparkle/2",
+      "sha256": "be5fca7354527b39453b1e6eaf21e254bfc3ecd3fd9c3dc0374fa126a0571d4c"
+    },
+    {
+      "stable": 12620,
+      "build": "12600",
+      "identity": "stable",
+      "agent": "Omi/0.12.600 Sparkle/2",
+      "sha256": "7b9e91f3365c25eefbb7ad224c0c7a2675922d41e35b5816ebfe4cef3cf9e8be"
+    },
+    {
+      "stable": 12620,
+      "build": "12600",
+      "identity": "stable",
+      "agent": "Omi/0.12.601 Sparkle/2",
+      "sha256": "7b9e91f3365c25eefbb7ad224c0c7a2675922d41e35b5816ebfe4cef3cf9e8be"
+    },
+    {
+      "stable": 12620,
+      "build": "12600",
+      "identity": "stable",
+      "agent": "Omi/1.0.0 Sparkle/2",
+      "sha256": "7b9e91f3365c25eefbb7ad224c0c7a2675922d41e35b5816ebfe4cef3cf9e8be"
+    },
+    {
+      "stable": 12620,
+      "build": "12600",
+      "identity": "stable",
+      "agent": "Omi/0.12.599 Sparkle/unknown",
+      "sha256": "7b9e91f3365c25eefbb7ad224c0c7a2675922d41e35b5816ebfe4cef3cf9e8be"
+    },
+    {
+      "stable": 12620,
+      "build": "12600",
+      "identity": "stable",
+      "agent": "curl/8.7.1",
+      "sha256": "7b9e91f3365c25eefbb7ad224c0c7a2675922d41e35b5816ebfe4cef3cf9e8be"
+    },
+    {
+      "stable": 12620,
+      "build": "12600",
+      "identity": "stable",
+      "agent": "",
+      "sha256": "7b9e91f3365c25eefbb7ad224c0c7a2675922d41e35b5816ebfe4cef3cf9e8be"
+    },
+    {
+      "stable": 12620,
+      "build": "12600",
+      "identity": "stable",
+      "agent": "Omi/0.12.599 Sparkle/2",
+      "sha256": "be5fca7354527b39453b1e6eaf21e254bfc3ecd3fd9c3dc0374fa126a0571d4c"
+    },
+    {
+      "stable": 12620,
+      "build": "12600",
+      "identity": "stable",
+      "agent": "Omi/1.2.3.4 Sparkle/2",
+      "sha256": "7b9e91f3365c25eefbb7ad224c0c7a2675922d41e35b5816ebfe4cef3cf9e8be"
+    },
+    {
+      "stable": 12620,
+      "build": "12600",
+      "identity": "beta",
+      "agent": "Omi/0.12.585 Sparkle/2.9.4",
+      "sha256": "bb7837298be0920af4036b47585eed32d7d569ac9d783ac63ace48ce9374e283"
+    },
+    {
+      "stable": 12620,
+      "build": "12600",
+      "identity": "beta",
+      "agent": "Omi/12599 Sparkle/2",
+      "sha256": "bb7837298be0920af4036b47585eed32d7d569ac9d783ac63ace48ce9374e283"
+    },
+    {
+      "stable": 12620,
+      "build": "12600",
+      "identity": "beta",
+      "agent": "Omi/0.12.600 Sparkle/2",
+      "sha256": "1ddbc82c7f722edba58f4d2b676284f3572dac249c7078ce53ba40f6a14da467"
+    },
+    {
+      "stable": 12620,
+      "build": "12600",
+      "identity": "beta",
+      "agent": "Omi/0.12.601 Sparkle/2",
+      "sha256": "1ddbc82c7f722edba58f4d2b676284f3572dac249c7078ce53ba40f6a14da467"
+    },
+    {
+      "stable": 12620,
+      "build": "12600",
+      "identity": "beta",
+      "agent": "Omi/1.0.0 Sparkle/2",
+      "sha256": "1ddbc82c7f722edba58f4d2b676284f3572dac249c7078ce53ba40f6a14da467"
+    },
+    {
+      "stable": 12620,
+      "build": "12600",
+      "identity": "beta",
+      "agent": "Omi/0.12.599 Sparkle/unknown",
+      "sha256": "1ddbc82c7f722edba58f4d2b676284f3572dac249c7078ce53ba40f6a14da467"
+    },
+    {
+      "stable": 12620,
+      "build": "12600",
+      "identity": "beta",
+      "agent": "curl/8.7.1",
+      "sha256": "1ddbc82c7f722edba58f4d2b676284f3572dac249c7078ce53ba40f6a14da467"
+    },
+    {
+      "stable": 12620,
+      "build": "12600",
+      "identity": "beta",
+      "agent": "",
+      "sha256": "1ddbc82c7f722edba58f4d2b676284f3572dac249c7078ce53ba40f6a14da467"
+    },
+    {
+      "stable": 12620,
+      "build": "12600",
+      "identity": "beta",
+      "agent": "Omi/0.12.599 Sparkle/2",
+      "sha256": "bb7837298be0920af4036b47585eed32d7d569ac9d783ac63ace48ce9374e283"
+    },
+    {
+      "stable": 12620,
+      "build": "12600",
+      "identity": "beta",
+      "agent": "Omi/1.2.3.4 Sparkle/2",
+      "sha256": "1ddbc82c7f722edba58f4d2b676284f3572dac249c7078ce53ba40f6a14da467"
+    },
+    {
+      "stable": 12590,
+      "build": "12600",
+      "identity": "stable",
+      "agent": "Omi/0.12.585 Sparkle/2.9.4",
+      "sha256": "3be2640234a57eb7567234084841596375dad2fe54e34100c577dac8ba0262d2"
+    },
+    {
+      "stable": 12590,
+      "build": "12600",
+      "identity": "beta",
+      "agent": "Omi/0.12.585 Sparkle/2.9.4",
+      "sha256": "bb7837298be0920af4036b47585eed32d7d569ac9d783ac63ace48ce9374e283"
+    },
+    {
+      "stable": 12620,
+      "build": "12601",
+      "identity": "stable",
+      "agent": "Omi/0.12.585 Sparkle/2.9.4",
+      "sha256": "7b9e91f3365c25eefbb7ad224c0c7a2675922d41e35b5816ebfe4cef3cf9e8be"
+    },
+    {
+      "stable": 12620,
+      "build": "12601",
+      "identity": "beta",
+      "agent": "Omi/0.12.585 Sparkle/2.9.4",
+      "sha256": "1ddbc82c7f722edba58f4d2b676284f3572dac249c7078ce53ba40f6a14da467"
+    },
+    {
+      "stable": 12620,
+      "build": "",
+      "identity": "stable",
+      "agent": "Omi/0.12.585 Sparkle/2.9.4",
+      "sha256": "7b9e91f3365c25eefbb7ad224c0c7a2675922d41e35b5816ebfe4cef3cf9e8be"
+    },
+    {
+      "stable": 12620,
+      "build": "",
+      "identity": "beta",
+      "agent": "Omi/0.12.585 Sparkle/2.9.4",
+      "sha256": "1ddbc82c7f722edba58f4d2b676284f3572dac249c7078ce53ba40f6a14da467"
+    },
+    {
+      "stable": 12622,
+      "build": "12600",
+      "identity": "stable",
+      "agent": "Omi/0.12.585 Sparkle/2.9.4",
+      "sha256": "a5ce2352b796585afe346bac874f7c49b38857932f9e91c0e642aeff7a9f7519"
+    },
+    {
+      "stable": 12622,
+      "build": "12600",
+      "identity": "beta",
+      "agent": "Omi/0.12.585 Sparkle/2.9.4",
+      "sha256": "1ddbc82c7f722edba58f4d2b676284f3572dac249c7078ce53ba40f6a14da467"
+    },
+    {
+      "stable": 12623,
+      "build": "12600",
+      "identity": "stable",
+      "agent": "Omi/0.12.585 Sparkle/2.9.4",
+      "sha256": "c2062c08014e51a28c080a3b6766d144ccd287cf06a731f84e9057b938eae348"
+    },
+    {
+      "stable": 12623,
+      "build": "12600",
+      "identity": "beta",
+      "agent": "Omi/0.12.585 Sparkle/2.9.4",
+      "sha256": "1ddbc82c7f722edba58f4d2b676284f3572dac249c7078ce53ba40f6a14da467"
+    },
+    {
+      "stable": 12624,
+      "build": "12600",
+      "identity": "stable",
+      "agent": "Omi/0.12.585 Sparkle/2.9.4",
+      "sha256": "4b47fb6832ae17db07ba6147b4d808191334f936b3c210b3b9b2ea54bcfeb969"
+    },
+    {
+      "stable": 12624,
+      "build": "12600",
+      "identity": "beta",
+      "agent": "Omi/0.12.585 Sparkle/2.9.4",
+      "sha256": "1ddbc82c7f722edba58f4d2b676284f3572dac249c7078ce53ba40f6a14da467"
+    }
+  ]
+}

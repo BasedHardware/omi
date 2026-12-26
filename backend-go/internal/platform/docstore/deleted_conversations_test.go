@@ -139,3 +139,44 @@ func TestDeletedSet(t *testing.T) {
 		t.Error("an ID that is no conversation counts")
 	}
 }
+
+func TestPageDeletionReadCost(t *testing.T) {
+	b := open(t)
+	ids := make([]string, 61)
+	for i := range ids {
+		ids[i] = fmt.Sprintf("c%03d", i)
+	}
+	for _, tc := range []struct {
+		n, want int
+		marker  bool
+	}{{0, 0, false}, {9, 9, false}, {10, 1, false}, {61, 1, false}, {61, 4, true}} {
+		if tc.marker {
+			if _, err := b.Raw.Doc("users/owner/deleted_conversations/c060").Set(t.Context(), map[string]any{"legacy": true}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		err := b.Store.FencedRead(t.Context(), &alive{tenant: "owner"}, "owner", func(tx *docstore.Tx) error {
+			gone, reads, err := tx.PageDeletions(append(ids[:tc.n:tc.n], ids[:tc.n]...))
+			if reads != tc.want || gone["c060"] != tc.marker {
+				t.Errorf("%+v: reads %d gone %v", tc, reads, gone)
+			}
+			return err
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func TestPageDeletionUnstorable(t *testing.T) {
+	b := open(t)
+	for _, id := range []string{"a/b", ".", "..", "__x__", strings.Repeat("x", 1501)} {
+		err := b.Store.ReadTenant(t.Context(), &alive{tenant: "owner"}, func(tx docstore.TenantReadTx) error {
+			_, e := tx.PageDeletions([]string{id})
+			return e
+		})
+		if !errors.Is(err, docstore.ErrDeletionsUnread) {
+			t.Errorf("source %.10q: %v", id, err)
+		}
+	}
+}

@@ -25,7 +25,7 @@ type store struct {
 	beforeReturn func()
 }
 
-func (s *store) Read(context.Context, apix.Call, rules.Channel) (rules.PointerRelease, any, bool, error) {
+func (s *store) Read(context.Context, apix.Call, rules.Channel) (rules.PointerRelease, map[string]any, bool, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.reads++

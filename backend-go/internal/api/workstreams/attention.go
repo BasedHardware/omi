@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"slices"
 	"strings"
 	"time"
 
@@ -44,7 +45,7 @@ type AttentionItem struct {
 	ConversationID string         `json:"conversation_id" firestore:"conversation_id"`
 	Title          *string        `json:"title" firestore:"title"`
 	StartedAt      *time.Time     `json:"started_at" firestore:"started_at"`
-	Duration       float64        `json:"duration_seconds" firestore:"duration_seconds"`
+	Duration       apix.Float     `json:"duration_seconds" firestore:"duration_seconds"`
 	Failure        string         `json:"failure_code" firestore:"failure_code"`
 	Retryable      bool           `json:"retryable" firestore:"retryable"`
 	CreatedAt      time.Time      `json:"created_at" firestore:"created_at"`
@@ -70,6 +71,15 @@ type attentionPage struct {
 	Unseen  int             `json:"unseen_count"`
 }
 
+func renderAttention(page attentionPage) apix.Output {
+	for _, item := range page.Items {
+		if item.Kind != "conversation_summary_failed" || item.CreatedAt.IsZero() || !slices.Contains([]string{"none", "in_progress", "failed", "succeeded"}, item.Retry.State) {
+			return apix.Output{Status: 500, Raw: []byte("Internal Server Error"), Header: map[string]string{"Content-Type": "text/plain; charset=utf-8"}}
+		}
+	}
+	return jsonResponse(page)
+}
+
 func attentionRoutes(store AttentionStore) []apix.Route {
 	return []apix.Route{
 		dismissAttention(store),
@@ -84,7 +94,7 @@ func attentionRoutes(store AttentionStore) []apix.Route {
 					}
 				}
 				return attentionPage{Enabled: true, Items: items, Unseen: unseen}, err
-			}, jsonResponse[attentionPage])},
+			}, renderAttention)},
 		{Method: "POST", Pattern: "/v1/attention-items/seen", Policy: focusPolicy(128 << 10), Handle: apix.Typed(decodeSeen,
 			func(ctx context.Context, call apix.Call, selection SeenSelection) (struct{}, error) {
 				return struct{}{}, store.MarkAttentionSeen(ctx, call, selection)
