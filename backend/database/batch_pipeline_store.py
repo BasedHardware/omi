@@ -1647,44 +1647,62 @@ def timeliness_sample(
     def pages(query, field, limit, priority=None):
         ordered = query.order_by(field)
         head = list(ordered.limit(limit).stream())
-        if len(head) < limit:
-            return head, False
-        if walk_cursors is None:
-            return head, True
+        if len(head) < limit or walk_cursors is None:
+            return head, len(head) == limit, None
         key = (namespace, epoch, field, priority)
         previous = walk_cursors.get(key)
+        next_cursors[key] = head[-1]
         if previous is None:
-            next_cursors[key] = head[-1]
-            return head, True
+            return head, True, None
         tail = list(ordered.start_after(previous).limit(limit).stream())
         if len(tail) == limit:
             next_cursors[key] = tail[-1]
-        # A short page ends this pass. Next tick starts at the current head.
-        # A repeated boundary is not progress. Keep reporting blindness.
+        # A short page wraps directly to the current prefix boundary. A new
+        # blind tick on every wrap can keep staggered streams blind forever.
         stalled = bool(tail and tail[-1].id == previous.id)
         seen = {row.id for row in head}
-        return head + [row for row in tail if row.id not in seen], stalled
+        rows = head + [row for row in tail if row.id not in seen]
+
+        # Re-read the previous minimum through the same filtered query. Both
+        # bounds use the snapshot (including document name), so a resolved row
+        # cannot contribute a cached age. At most one extra row per stream.
+        pin = (*key, 'oldest')
+        oldest = walk_cursors.get(pin)
+        if oldest is not None and all(row.id != oldest.id for row in rows):
+            rows.extend(ordered.start_at(oldest).end_at(oldest).limit(1).stream())
+        return rows, stalled, pin
+
+    def minimum(admitted, pin):
+        if not admitted:
+            return None
+        stamp, row = min(admitted, key=lambda pair: pair[0])
+        if pin is not None:
+            next_cursors[pin] = row
+        return stamp
 
     def walk(query, field, priority=None):
-        rows, blind = pages(query, field, TIMELINESS_HOLD_SCAN_LIMIT, priority)
-        docs = [row.to_dict() for row in rows]
+        rows, blind, pin = pages(query, field, TIMELINESS_HOLD_SCAN_LIMIT, priority)
         admitted = [
-            job['enqueued_at'] for job in docs if job['enqueued_at'] >= epoch and not is_timeliness_hold(job, now)
+            (job['enqueued_at'], row)
+            for row in rows
+            for job in [row.to_dict()]
+            if job['enqueued_at'] >= epoch and not is_timeliness_hold(job, now)
         ]
-        return min(admitted, default=None), blind and (not admitted or field != 'enqueued_at')
+        return minimum(admitted, pin), blind and (not admitted or field != 'enqueued_at')
 
     def committed_walk(query):
-        rows, blind = pages(
+        rows, blind, pin = pages(
             query.where('committed_at', '>=', epoch), 'committed_at', TIMELINESS_PROJECTION_SCAN_LIMIT
         )
-        refs = [jobs.document(row.id) for row in rows]
+        by_id = {row.id: row for row in rows}
+        refs = [jobs.document(row_id) for row_id in by_id]
         admitted = [
-            started
+            (started, by_id[snapshot.id])
             for snapshot in (client.get_all(refs, field_paths=['enqueued_at']) if refs else [])
             for started in [(snapshot.to_dict() or {}).get('enqueued_at')]
             if isinstance(started, (int, float)) and started >= epoch
         ]
-        return min(admitted, default=None), blind
+        return minimum(admitted, pin), blind
 
     walks = [
         walk(
