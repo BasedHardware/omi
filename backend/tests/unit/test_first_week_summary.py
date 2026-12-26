@@ -666,6 +666,7 @@ def test_campaign_off_flag_off_writer_keeps_subscription_payload_unchanged(monke
     assert 'paid_since' not in ref.data
     assert users_db.FIRST_WEEK_TRIALING_FIELD not in ref.data
 
+    ref.data['paid_term_since'] = PAID  # A Free save must invalidate a previous confirmation.
     monkeypatch.setattr(users_db, 'run_transactional', None)  # a Free save stays one plain update
     users_db.update_user_subscription.__wrapped__('uid', {'plan': 'basic', 'status': 'active'})
     assert ref.data == {'subscription': {'plan': 'basic', 'status': 'active'}, 'paid_term_since': None}
