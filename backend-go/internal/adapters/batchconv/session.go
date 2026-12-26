@@ -198,7 +198,7 @@ func (s SessionWriter) findSessionLive(tx *docstore.Tx, user docstore.Ref, row s
 	if id := row.Metadata.ConversationID; id != "" {
 		live, fields, err := s.namedSessionLive(tx, row, id)
 		if errors.Is(err, errTargetMissing) && s.neverDeletedTarget(row) {
-			return "", nil, nil
+			return "", nil, s.checkMissingTarget(tx, row, id)
 		}
 		return live, fields, err
 	}
@@ -244,10 +244,10 @@ func (s SessionWriter) scanDevice(tx *docstore.Tx, user docstore.Ref, row sessio
 
 var errTargetMissing = fmt.Errorf("named conversation is missing: %w", session.ErrInitializeRefused)
 
-// neverDeletedTarget reports that a missing conversation without a tombstone was not
-// deleted by its owner. The server removes a live conversation that stayed empty and
-// leaves no tombstone. An owner's deletion leaves one for 30 days, and nobody can
-// delete a recording before it was made. The hour lets a slow live row still appear.
+// neverDeletedTarget reports that a missing conversation is recent enough for its owner's
+// deletion to have left a tombstone, which is kept for 30 days. The server removes a live
+// conversation that stayed empty and leaves none. checkMissingTarget reads the records of
+// other deletions. The hour lets a slow live row still appear.
 func (s SessionWriter) neverDeletedTarget(row session.Session) bool {
 	kind, _ := row.Kind.Normalize()
 	now := s.Clock.Now()

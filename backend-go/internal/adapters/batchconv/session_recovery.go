@@ -127,7 +127,14 @@ func (s SessionWriter) checkNeverDeleted(tx *docstore.Tx, path string, row sessi
 	if err := s.checkTombstone(tx, path, row.UID, row.ID, row.ID); err != nil {
 		return err
 	}
-	ref, err := deletionNotice(row.UID, row.ID)
+	if err := s.checkNotice(tx, path, row.UID, row.ID); err != nil || row.DeviceUnsavedSince.IsZero() {
+		return err
+	}
+	return s.checkLostMatch(tx, path, row, row.DeviceUnsavedSince, false)
+}
+
+func (s SessionWriter) checkNotice(tx *docstore.Tx, path, uid, id string) error {
+	ref, err := deletionNotice(uid, id)
 	if err != nil {
 		return err
 	}
@@ -136,10 +143,17 @@ func (s SessionWriter) checkNeverDeleted(tx *docstore.Tx, path string, row sessi
 	if err == nil && found {
 		return session.ErrInitializeRefused
 	}
-	if err != nil || row.DeviceUnsavedSince.IsZero() {
+	return err
+}
+
+// checkMissingTarget covers a named conversation that is gone without a tombstone.
+// A manual merge removes its sources that way, and only the tombstone of the merged
+// conversation shows that the owner deleted them later. It does not name them.
+func (s SessionWriter) checkMissingTarget(tx *docstore.Tx, row session.Session, id string) error {
+	if err := s.checkNotice(tx, "initialize", row.UID, id); err != nil {
 		return err
 	}
-	return s.checkLostMatch(tx, path, row)
+	return s.checkLostMatch(tx, "initialize", row, partTime(row.CaptureStart), true)
 }
 
 const (
@@ -155,9 +169,9 @@ const (
 
 // checkLostMatch covers a session closed as empty before matches were saved.
 // Its original recording must have passed scanDevice's inclusive start bound.
-func (s SessionWriter) checkLostMatch(tx *docstore.Tx, path string, row session.Session) error {
+func (s SessionWriter) checkLostMatch(tx *docstore.Tx, path string, row session.Session, since time.Time, named bool) error {
 	waiting := errors.Join(session.ErrMissingBinding, session.ErrInitializeRefused)
-	if s.Clock.Now().Sub(row.DeviceUnsavedSince) > lostMatchAge {
+	if s.Clock.Now().Sub(since) > lostMatchAge {
 		return waiting
 	}
 	user, err := docstore.Doc("users", row.UID)
@@ -170,7 +184,7 @@ func (s SessionWriter) checkLostMatch(tx *docstore.Tx, path string, row session.
 		Collection: "deleted_conversations",
 		Fields:     []string{"deleted_at", "created_at", "started_at", "has_merged_sources"},
 	}
-	since := row.DeviceUnsavedSince.Add(-5 * time.Minute) // allow for clock skew
+	since = since.Add(-5 * time.Minute) // allow for clock skew
 	end := partTime(row.CaptureEnd)
 	for remaining := lostMatchLimit; ; {
 		// One extra row on the final page distinguishes exactly full from overflow.
@@ -180,7 +194,7 @@ func (s SessionWriter) checkLostMatch(tx *docstore.Tx, path string, row session.
 		err := tx.ScanChildrenEach(user, query, func(marker docstore.ScanRow) (bool, error) {
 			read++
 			query.AfterPath = marker.Path
-			id, safe := lostMatchMarker(marker, row.UID, since, end)
+			id, safe := lostMatchMarker(marker, row.UID, since, end, named)
 			if read > remaining || !safe {
 				return true, waiting
 			}
@@ -205,7 +219,7 @@ func (s SessionWriter) checkLostMatch(tx *docstore.Tx, path string, row session.
 
 // lostMatchMarker returns a legacy survivor to check, if any, and whether
 // the marker itself rules out a match.
-func lostMatchMarker(marker docstore.ScanRow, uid string, since, end time.Time) (legacy string, safe bool) {
+func lostMatchMarker(marker docstore.ScanRow, uid string, since, end time.Time, named bool) (legacy string, safe bool) {
 	at := value[time.Time](marker.Fields, "deleted_at")
 	if at.IsZero() {
 		return "", false
@@ -213,10 +227,14 @@ func lostMatchMarker(marker docstore.ScanRow, uid string, since, end time.Time) 
 	if at.Before(since) {
 		return "", true
 	}
+	_, exact := marker.Fields["started_at"]
+	if named && exact && !truthy(marker.Fields["has_merged_sources"]) {
+		return "", true // Another conversation's own deletion. The named one has no tombstone.
+	}
 	if !startsAfterUpload(marker.Fields, end) {
 		return "", false
 	}
-	if _, exact := marker.Fields["started_at"]; exact {
+	if exact {
 		return "", true
 	}
 	id, ok := strings.CutPrefix(marker.Path, "users/"+uid+"/deleted_conversations/")
