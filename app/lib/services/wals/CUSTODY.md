@@ -759,11 +759,12 @@ sign-in and after a restore):
 |---|---|
 | Active: no deletion, or a cancelled one | Takes the account off the list, and ends the in-memory fences and the pendant journal's tombstone |
 | The deletion stands | Erases the account's audio, as at launch for an account that is not signed in |
-| `billing_failed`: the account works, and its deletion may still finish | Nothing. The recordings and the list stay |
+| `billing_failed`: the account works, and its deletion may still finish | The recordings and the list stay. An erase that failed earlier is not finished any more |
 | No answer, an older server, or a value the app does not know | Nothing. The recordings and the list stay |
 
-A deletion this phone began and did not finish is still finished at the next launch
-(`unfinishedAccountDeletionUid`), whatever the server answers until it says active. An answer the app only
+An erase that this phone began and did not finish is finished at the next launch
+(`unfinishedAccountDeletionUid`): after a deletion on this phone, and after the server said that the deletion
+stands. It ends when the server says that the account works (active or `billing_failed`). An answer the app only
 assumed offline is kept until the status is read again. A listed account that came back and signs out, or whose
 session ends, before a clear answer keeps its recordings until it signs in again and the server answers, or until
 it is deleted on this phone again. Guard:

@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -319,6 +320,62 @@ void main() {
       await clearPreferencesForSignOut();
 
       expect(await readErasableAccountUids(), {_owner});
+    });
+
+    test('and by the next launch too when the app was opened again without an answer before the sign-out', () async {
+      final files = await recordedThenSignedOut();
+      SharedPreferencesUtil().uid = _owner;
+      await settleDeletedAccount(_owner, AccountStanding.deleting, phone: _BrokenPhone());
+
+      await (await restart()).stop();
+      await clearPreferencesForSignOut();
+      await restart();
+
+      expect(await kept(files), noneKept(files));
+    });
+
+    test('a sign-out that stops the purge after that answer does not keep them', () async {
+      final files = await recordedThenSignedOut();
+      SharedPreferencesUtil().uid = _owner;
+      final loading = Completer<void>();
+      final sync = LocalWalSyncImpl(_Listener(),
+          now: () => DateTime.fromMillisecondsSinceEpoch((_start + 600) * 1000),
+          loadWals: () => loading.future.then((_) => WalFileManager.loadWals()));
+      addTearDown(sync.stop);
+      sync.start();
+      final settled = settleDeletedAccount(_owner, AccountStanding.deleting, phone: sync);
+      await pumpEventQueue();
+
+      // The purge waits for the index. Its load reads the list once more, as every other reader does.
+      await readErasableAccountUids();
+      sync.clearUserData(ownerUid: _owner);
+      await clearPreferencesForSignOut();
+      loading.complete();
+      await settled;
+      expect(await kept(files), allKept(files), reason: 'the purge has stopped');
+      await restart();
+
+      expect(await kept(files), noneKept(files));
+    });
+
+    test('after a purge that failed, an account that works again keeps what it records', () async {
+      AuthService.installLocalHarnessTokenGateway(_Session());
+      final provider = _SignIn()..status = 'billing_failed';
+      addTearDown(provider.dispose);
+      await recordedThenSignedOut();
+      SharedPreferencesUtil().uid = _owner;
+      await settleDeletedAccount(_owner, AccountStanding.deleting, phone: _BrokenPhone());
+      expect(await readErasableAccountUids(), {_owner});
+
+      await provider.checkAccountDeletion();
+      final files = await record(_owner);
+      await (await restart()).stop();
+      expect(await kept(files), allKept(files));
+      await clearPreferencesForSignOut();
+      await restart();
+
+      expect(await kept(files), allKept(files));
+      expect(await readDeletedAccountUids(), [_owner]);
     });
 
     test('its recordings go when it is deleted on this phone again', () async {

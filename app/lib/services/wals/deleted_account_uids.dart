@@ -7,8 +7,9 @@ import 'package:shared_preferences/shared_preferences.dart';
 const String deletedAccountUidsKey = 'deletedAccountUids';
 const int maxDeletedAccountUids = 20;
 
-/// The account whose deletion this phone has begun and not finished. The preference wipe that ends a
-/// deletion clears it, so a process killed before that finds it at the next launch.
+/// The account whose recordings this phone has begun to erase and not finished: it was deleted here, or the server
+/// said that its deletion stands. The preference wipe that ends a deletion or a sign-out clears it, so a process
+/// killed before that finds it at the next launch.
 const String _unfinishedDeletionKey = 'unfinishedAccountDeletionUid';
 
 /// Read through the plugin's typed getter, which needs no `SharedPreferencesUtil.init` and
@@ -43,6 +44,13 @@ Future<void> endReturnedAccount(String uid) async {
   await prefs.setStringList(returnedAccountUidsKey, returned.where((u) => u != uid).toList());
 }
 
+/// The server said that the deletion of [uid] stands. Marked as unfinished before the note ends, because every reader
+/// writes the note again for an account that is signed in and not marked.
+Future<void> beginErase(String uid) async {
+  await SharedPreferencesUtil().saveString(_unfinishedDeletionKey, uid);
+  await endReturnedAccount(uid);
+}
+
 /// The listed accounts whose audio is erased and refused now.
 Future<Set<String>> readErasableAccountUids() async {
   final listed = await readDeletedAccountUids();
@@ -68,7 +76,7 @@ Future<bool> saveDeletedAccountUids(List<String> uids) async {
   return prefs.saveStringList(deletedAccountUidsKey, uids);
 }
 
-/// The interrupted deletion of [uid] is finished now. What the account records later waits for the server again.
+/// The erase of [uid] is finished, or the account works again. What it records later waits for the server.
 Future<void> endUnfinishedDeletion(String uid) async {
   final prefs = await SharedPreferences.getInstance();
   if (prefs.getString(_unfinishedDeletionKey) == uid) await prefs.remove(_unfinishedDeletionKey);
