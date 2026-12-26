@@ -193,6 +193,9 @@ RECEIPT_PAYLOAD_BODY_DIGESTS = {
 }
 
 BODY_DIGEST = {
+    'database.ai_profile_current._outdated': '75bfd4ed82d16cdf572799c885ca7ace1bc696d0d1bc4a5c7dac03e2b4646630',
+    'database.ai_profile_current.exploration_read_at': 'dde94c1eb7cf4b5b1fc8858f9268c4d6864bd39ff390b9d05ef010705e40f519',
+    'database.ai_profile_current.require_current': 'b68e60fe958012ec1e044ea6ce5a5ebea65b3b3af210d0222696dcee4bc2de69',
     'database.action_item_refresh._membership': 'dec819c81c4d33403d2e63a699665a52d2f56d6df793b8b7ad05984279820fc0',
     'database.sync_capture_clock._anchor_probe': '7c792e031505a86736b52aabb9e918326e269fd11d48d0a77e4981f5f3415108',
     'database.conversation_batch_purge_jobs.owner_batch': 'bda70df9bc1a88e5f02ef92e8c43da2cf56bb2f6431b894e9a433595c6a063c9',
@@ -5114,6 +5117,33 @@ _add(
             ]
         },
         neutrals={**_profile_check, **_lately},
+    )
+)
+_add(
+    CoveredByEntry(
+        'database.ai_profile_current._outdated',
+        ('database.ai_profile_current.current_profile',),
+        'the query of deleted_since, once per check',
+        expect_observed=False,
+        body_digest=BODY_DIGEST['database.ai_profile_current._outdated'],
+    )
+)
+_add(
+    CoveredByEntry(
+        'database.ai_profile_current.exploration_read_at',
+        ('database.ai_profile_current.usable_profile',),
+        'asks usable_profile for the text the insights were added to',
+        expect_observed=False,
+        body_digest=BODY_DIGEST['database.ai_profile_current.exploration_read_at'],
+    )
+)
+_add(
+    CoveredByEntry(
+        'database.ai_profile_current.require_current',
+        ('database.ai_profile_current.deleted_since',),
+        'the query of deleted_since, right before the profile is stored',
+        expect_observed=False,
+        body_digest=BODY_DIGEST['database.ai_profile_current.require_current'],
     )
 )
 
