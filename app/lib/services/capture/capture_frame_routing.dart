@@ -3,6 +3,18 @@
 part of 'capture_controller.dart';
 
 extension _CaptureFrameRouting on CaptureController {
+  Future<bool> _preservePreview(List<HeldPendantFrame> pending, String owner, String? recording) async {
+    final codec = _localPreview.pendantCodec;
+    final frames = [for (final frame in pending) (frame.payload, frame.capturedAt ?? _now())];
+    final saved =
+        _mobileStandardBatch?.preserveForOwner(frames, owner: owner, codec: codec, recordingSessionId: recording) ?? 0;
+    if (saved == frames.length) return true;
+
+    // Only LocalWalSyncImpl can admit frames to the preview hold.
+    final sync = _wal.getSyncs().phone as LocalWalSyncImpl;
+    return sync.preservePreviewTail(owner: owner, recording: recording, codec: codec, frames: frames.sublist(saved));
+  }
+
   @hotPath
   void _consumeCaptureFrames({
     required String deviceId,

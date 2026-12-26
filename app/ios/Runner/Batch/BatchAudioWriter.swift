@@ -53,12 +53,14 @@ final class OmiBatchAudioWriter: BaseBatchAudioWriter {
     init(
         defaults: UserDefaults = .standard,
         decodeJSON: @escaping (Data) throws -> Any = { try JSONSerialization.jsonObject(with: $0) },
+        clockMs: @escaping () -> Int64 = { CheckedIntegerConversion.epochMs() },
         gapMs: Int64 = 30_000,
         uploader: OmiLockedParkUploader = .shared,
         writeData: @escaping (FileHandle, Data) throws -> Void = { try $0.write(contentsOf: $1) }
     ) {
         self.defaults = defaults
         self.decodeJSON = decodeJSON
+        self.clockMs = clockMs
         self.gapMs = gapMs
         self.uploader = uploader
         preferences = DefaultsSnapshot(defaults: defaults, read: Preferences.init)
@@ -75,6 +77,7 @@ final class OmiBatchAudioWriter: BaseBatchAudioWriter {
     private var cachedDirectory: String?
     private var cachedConfig: Config?
 
+    private let clockMs: () -> Int64
     private let maxFileBytes: Int64 = 32 * 1024 * 1024 // ~32 MB per file
     private let maxFileSeconds: Int64 = 900 // 15 min per file
     // A file ends this long after the device's last packet. The gap used to be noticed only when
@@ -315,7 +318,7 @@ final class OmiBatchAudioWriter: BaseBatchAudioWriter {
     /// Keep the open file's gap timer fresh while muted so unmute resumes it.
     private func touchKeepAlive() {
         if isOpen {
-            lastFrameMs = CheckedIntegerConversion.epochMs()
+            lastFrameMs = clockMs()
         }
     }
 
@@ -327,7 +330,7 @@ final class OmiBatchAudioWriter: BaseBatchAudioWriter {
             guard let self else { return }
             self.gapCheckArmed = false
             guard self.isOpen, self.lastFrameMs > 0 else { return }
-            let now = CheckedIntegerConversion.epochMs()
+            let now = self.clockMs()
             let idle = now - self.lastFrameMs
             let untilCut = self.park == nil ? Int64.max : (self.currentStartSec + 150) * 1000 - now
             if untilCut <= 0 {
@@ -349,7 +352,7 @@ final class OmiBatchAudioWriter: BaseBatchAudioWriter {
             if admission.muted { touchKeepAlive() }
             return true
         }
-        let nowMs = CheckedIntegerConversion.epochMs()
+        let nowMs = clockMs()
 
         // Gap finalize: a pause longer than gapMs starts a new file (so the
         // backend places resumed audio as a separate conversation). The timer

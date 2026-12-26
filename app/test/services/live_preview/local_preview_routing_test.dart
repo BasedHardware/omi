@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:omi/backend/preferences.dart';
@@ -16,11 +17,13 @@ import 'package:omi/services/wals/mobile_batch_vad.dart';
 import 'package:omi/services/wals/mobile_standard_batch.dart';
 import 'package:omi/services/wals/recording_transfer_coordinator.dart';
 import 'package:omi/services/wals/wal.dart';
+import 'package:omi/utils/analytics/registry/events.g.dart';
+import 'package:omi/utils/wal_file_manager.dart';
 
 import '../../support/capture/capture_replay_world.dart';
 import '../../support/capture/scripted_device_connection.dart';
+import '../../support/faulting_wal_writer.dart';
 import '../../support/live_preview_fakes.dart';
-import 'package:omi/utils/analytics/registry/events.g.dart';
 
 class _Vad implements MobileBatchVad {
   static bool fail = false;
@@ -59,6 +62,8 @@ void main() {
   late FakeLivePreviewEngine engine;
   late CaptureReplayWorld world;
   Completer<void>? vadGate;
+  var loads = 0;
+  var failWrite = false;
 
   late List<RegisteredEvent> telemetry;
   LivePreviewController preview({bool allowed = true}) => LivePreviewController(
@@ -76,9 +81,10 @@ void main() {
     BleAudioCodec codec = BleAudioCodec.opus,
     DeviceType type = DeviceType.omi,
     Map<String, Object> prefs = const {},
+    Future<void> Function(List<Wal>)? persist,
   }) async {
     world = await CaptureReplayWorld.boot(
-        tempDir: directory, pendantCodec: codec, initialPrefs: {'uid': 'owner', ...prefs});
+        tempDir: directory, pendantCodec: codec, initialPrefs: {'uid': 'owner', ...prefs}, phonePersistWals: persist);
     world.deviceConnection = ScriptedDeviceConnection();
     world.controller.installMobileStandardBatch(lane);
     if (livePreview != null) world.controller.installLivePreview(livePreview);
@@ -90,16 +96,25 @@ void main() {
     directory = await Directory.systemTemp.createTemp('local_preview_routing_');
     published = [];
     state.resetForTest();
-    buffer = MobileBatchBuffer(directory: directory, publish: (wal) async => published.add(wal));
+    loads = 0;
+    failWrite = false;
+    buffer = MobileBatchBuffer(
+        directory: directory,
+        openWriter: (file) => FaultingWalWriter(file)..failWrite = failWrite,
+        publish: (wal) async {
+          if (wal.ownerUid != SharedPreferencesUtil().uid) throw StateError('Batch owner retired');
+          published.add(wal);
+        });
     lane = MobileStandardBatch(
         buffer: buffer,
         loadVad: () async {
+          loads++;
           await vadGate?.future;
           return _Vad();
         },
         freeDiskBytes: () async => 1 << 40,
         visibility: state,
-        ownerUid: () => 'owner',
+        ownerUid: () => SharedPreferencesUtil().uid,
         now: DateTime.now);
     engine = FakeLivePreviewEngine();
     vadGate = null;
@@ -381,6 +396,76 @@ void main() {
     vadGate!.complete();
     await lane.pendingInitialization;
   });
+
+  for (final failure in ['none', 'writer', 'disk full', 'index', 'deleted']) {
+    test('cold locked iOS disconnect preserves preview across sign-out (write failure=$failure)', () async {
+      addTearDown(() => debugDefaultTargetPlatformOverride = null);
+      var failIndex = false;
+      await boot(
+          livePreview: preview(),
+          persist: (rows) async {
+            if (failIndex) throw const FileSystemException('injected index failure');
+            await WalFileManager.saveWals(rows);
+          });
+      debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
+      state.resetForTest(foreground: false);
+      final scans = MobileBatchBuffer.usageScansForTesting;
+      final recording = world.controller.activeRecordingId;
+      final socket = world.socket!;
+      world.deviceConnection!.emitAudio(value: 1);
+      world.deviceConnection!.emitAudio(value: 2);
+      await world.settle();
+      socket.emitServerMessage(_admitted);
+      await world.settle();
+      expect(world.controller.localPreviewAdmitted, isTrue);
+      expect(lane.eligible, isFalse);
+      socket.emitClose(1006);
+      await world.settle();
+      failWrite = failure != 'none';
+      final noSpace = failure == 'disk full' || failure == 'deleted';
+      if (noSpace) world.freeDiskBytes = 0;
+      failIndex = failure == 'index';
+      final needsRetry = noSpace || failIndex;
+      final sync = world.wal.syncs.phone;
+      // Credentials may have switched before the outgoing tree is retired.
+      SharedPreferencesUtil().uid = 'successor';
+      final indexed = await world.controller.clearUserData(ownerUid: 'owner');
+      debugDefaultTargetPlatformOverride = null;
+      sync.clearUserData(ownerUid: 'owner');
+      await buffer.pending;
+      expect(socket.sentBinary, isEmpty);
+      expect(loads, 0);
+      expect(MobileBatchBuffer.usageScansForTesting, scans);
+      expect(indexed, !needsRetry);
+      final expected = [List.filled(80, 1), List.filled(80, 2)];
+      expect(published, isEmpty, reason: 'the successor must never publish retiring audio');
+      if (needsRetry) {
+        await sync.rehydrateForCurrentUser();
+        expect(sync.testWals, isEmpty);
+        final pending = sync.testRetiredWals.single;
+        expect(pending.ownerUid, 'owner');
+        expect(pending.data, expected);
+        if (failure == 'deleted') await sync.purgeAccountWals('owner');
+        failIndex = false;
+        world.freeDiskBytes = 1 << 40;
+        await world.elapse(const Duration(minutes: 2));
+        if (failure == 'deleted') {
+          expect(sync.testRetiredWals, isEmpty);
+          expect(await WalFileManager.loadIndexedWals(), isEmpty);
+          return;
+        }
+        expect(pending.data, isEmpty);
+        expect(sync.testWals, isEmpty);
+      }
+      final wal = failWrite
+          ? (await WalFileManager.loadIndexedWals()).single
+          : (await MobileBatchBuffer.recover(directory, [])).single;
+      expect(wal.ownerUid, 'owner');
+      expect(wal.recordingSessionId, recording);
+      expect(_frames(File((await Wal.getFilePath(wal.filePath!))!)), expected);
+      expect(loads, 0);
+    });
+  }
 
   test('account change during admitted warm-up, socket closed: suppressed frames are journaled for the old owner',
       () async {

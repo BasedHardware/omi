@@ -304,11 +304,6 @@ class CaptureController extends ChangeNotifier
     return !phone.isFrameDurable(positioned);
   }
 
-  /// Account cleanup discards the WAL tail. Preserve suppressed, not-yet-durable
-  /// frames in the old owner's batch journal for later sync.
-  bool _preserveSuppressedForAccountChange(List<HeldPendantFrame> frames) =>
-      _localPreview.preserveForAccountChange(frames, _mobileStandardBatch, activeRecordingId,
-          microphone: _capture.readModel.phoneOwnsCapture);
   LivePreviewController? get livePreview => _localPreview.preview;
   bool get localPreviewAdmitted => _localPreview.admitted;
 
@@ -3341,7 +3336,9 @@ class CaptureController extends ChangeNotifier
     notifyListeners();
   }
 
-  Future<bool> clearUserData({bool accountDeleted = false}) async {
+  Future<bool> clearUserData({bool accountDeleted = false, String? ownerUid}) async {
+    final retiringOwner = ownerUid ?? _liveSocketIdentity?.uid ?? _preferences.uid;
+    final recording = activeRecordingId;
     _micIntent++;
     _retireConversationClosures(accountChanged: true);
     _sessionStartSeconds = 0;
@@ -3359,12 +3356,10 @@ class CaptureController extends ChangeNotifier
     final retiring = microphone && _captureInstance != null ? _dispatchWithResumeFence(edge) : null;
     if (retiring == null && _captureInstance != null) unawaited(_dispatchLogged(edge));
     _mobileStandardBatch?.authorize(false);
-    if (microphone) {
-      // Every held phone packet is already in the retiring account's journal.
-      _localPreview.end();
-    } else {
-      _localPreview.end(send: _openSocketSender, preserveForAccountChange: _preserveSuppressedForAccountChange);
-    }
+    // Phone packets already have their own retirement path. Never retry deleted audio.
+    final preserve = !microphone && !accountDeleted;
+    final pending = _localPreview.end(send: preserve && _socketRouteCurrent ? _openSocketSender : null);
+    final preview = preserve && pending.isNotEmpty ? _preservePreview(pending, retiringOwner, recording) : null;
     _captureEvidenceIdentity.reset();
     segments = [];
     photos = [];
@@ -3380,7 +3375,7 @@ class CaptureController extends ChangeNotifier
     // The caller must distinguish indexed custody from an owner-private retry.
     final stopped = retiring == null || !(await retiring).failed;
     if (accountDeleted) await batch?.buffer.pending;
-    return stopped;
+    return stopped && (preview == null || await preview);
   }
 
   /// Ends the fences [clearUserData] set for a deleted account the server says is active again.

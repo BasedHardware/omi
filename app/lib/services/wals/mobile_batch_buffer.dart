@@ -200,29 +200,24 @@ class MobileBatchBuffer {
   /// [_refreshIfRefused] so skipped or throttled rescans never leave the buffer
   /// permanently stuck at budget after external deletions.
   ///
-  /// In the [background], a rescan also waits until this buffer has written
-  /// since the last measured usage: external actors only delete, so without a
-  /// write the measured counts are still an upper bound and a rescan could only
-  /// lower them, which the budget-refusal refresh does when it matters (with no
-  /// UI on screen to stall). A locked phone whose batch lane re-initializes on
-  /// every re-authorization no longer enumerates Documents each time (SCA-7309).
+  /// In the [background] the incremental counts are an upper bound even
+  /// after new writes. External deletions matter only on a real refusal,
+  /// where [_refreshIfRefused] can still recover space.
   Future<void> initialize({DateTime? now, bool background = false}) async {
     final timestamp = now ?? _now();
     if (!_scanned) {
       await directory.create(recursive: true);
       final path = directory.path;
-      final version = _usageVersion;
       usageScansForTesting++;
       final usage = await offUiIsolate(() => _retainedBatchAudioUsage(path),
           size: 1, threshold: 0, debugName: 'mobile_batch_buffer_usage');
       // The lane writes nothing before this completes; an earlier direct write is on disk and counted.
       _setUsage(usage);
-      if (_usageVersion == version + 1) _measuredUsageVersion = _usageVersion;
       _scanned = true;
       _lastRefusalRefreshAt = timestamp;
       return;
     }
-    if (background && _usageVersion == _measuredUsageVersion) return;
+    if (background) return;
     final elapsed = _lastRescanCompletedAt == null ? null : timestamp.difference(_lastRescanCompletedAt!);
     final throttled = elapsed != null && !elapsed.isNegative && elapsed < rescanMinInterval;
     if (!_nearBudgetLimit || throttled) return;
@@ -243,8 +238,6 @@ class MobileBatchBuffer {
   DateTime? _queuedRescanTimestamp;
   // Bumped by every count change other than a worker result.
   int _usageVersion = 0;
-  // [_usageVersion] when the counts were last measured from disk; equal means no write since.
-  int? _measuredUsageVersion;
 
   bool get _nearBudgetLimit => _retainedFiles * 2 >= _fileLimit || _retainedBytes * 2 >= maxBytes;
 
@@ -300,7 +293,6 @@ class MobileBatchBuffer {
         _bytes = usage.bytes;
         _publishedFiles = usage.publishedFiles;
         _publishedBytes = usage.publishedBytes;
-        _measuredUsageVersion = version;
       }
     }
   }

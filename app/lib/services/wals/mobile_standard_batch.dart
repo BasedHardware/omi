@@ -74,34 +74,31 @@ class MobileStandardBatch {
   /// arriving now are refused (today's WAL path) only until it is ready.
   bool get warmingUp => !_closed && _serverAllowed && !_ready && _initializing;
 
-  /// Account change: frames the local-preview router kept off the socket and
-  /// the safety WAL had not yet made durable are written to this journal for
-  /// the current (old) owner, regardless of authorization, before the account
-  /// cleanup clears the WAL's memory. Synchronous; the sealed file is
-  /// recovered and uploaded through sync when that owner is back. Returns
-  /// whether every frame was written.
-  bool preserveForOwner(
+  /// The bounded preview tail can write directly to the existing Documents
+  /// directory even before the first usage scan or VAD start. Return only
+  /// the sealed prefix so a refusal can hand the rest to the safety WAL.
+  int preserveForOwner(
     List<(List<int>, DateTime)> frames, {
+    required String owner,
     required BleAudioCodec codec,
     String? recordingSessionId,
-    bool microphone = false,
   }) {
-    // Only the journal files are needed, not the VAD: works during warm-up.
-    if (_closed || !_bufferReady || buffer.failed || frames.isEmpty) return false;
+    if (_closed || buffer.failed || frames.isEmpty) return 0;
     buffer.seal();
-    var all = true;
+    var appended = 0, sealed = 0;
     for (final (payload, capturedAt) in frames) {
-      all = buffer.append(payload,
-              uid: ownerUid(),
-              codec: codec,
-              now: capturedAt,
-              recordingSessionId: recordingSessionId,
-              microphone: microphone,
-              preserveAccountChangeFrames: true) &&
-          all;
+      final accepted = buffer.append(payload,
+          uid: owner,
+          codec: codec,
+          now: capturedAt,
+          recordingSessionId: recordingSessionId,
+          preserveAccountChangeFrames: true);
+      if (!accepted || buffer.failed) break;
+      appended++;
+      if (!buffer.hasFrames) sealed = appended;
     }
     buffer.seal();
-    return all;
+    return buffer.failed ? sealed : appended;
   }
 
   /// Wait for all accepted journal frames to reach the on-disk index for manual Finish.
@@ -138,7 +135,16 @@ class MobileStandardBatch {
     _authorizedUid = ownerUid();
     _authorizedAt = now();
     if (!allowed) buffer.seal();
-    if (allowed && !_ready && !_initializing && !_closed) _initialization = _initialize();
+    if (allowed) _startIfNeeded();
+  }
+
+  // A reconnect can grant a fresh socket while iOS is parked. Keep a
+  // healthy model, but leave cold/failed lanes on the ordinary WAL path
+  // until resume. A grant must still be current after each async wait.
+  bool get _canInitialize => _hasGrant && (defaultTargetPlatform != TargetPlatform.iOS || visibility.value.foreground);
+
+  void _startIfNeeded() {
+    if (!_ready && !_initializing && _canInitialize) _initialization = _initialize();
   }
 
   Future<void> _initialize() async {
@@ -146,11 +152,13 @@ class MobileStandardBatch {
     try {
       await buffer.initialize(now: now(), background: !visibility.value.foreground);
       _bufferReady = true;
+      if (!_canInitialize) return;
       final bytes = await freeDiskBytes();
-      if (bytes == null || bytes < 512 * 1024 * 1024 || _closed) return;
+      if (bytes == null || bytes < 512 * 1024 * 1024) return;
       await _inference;
       await _vad?.close();
       _vad = null;
+      if (!_canInitialize) return;
       final model = await loadVad();
       if (_closed) {
         await model.close();
@@ -167,11 +175,11 @@ class MobileStandardBatch {
     }
   }
 
-  bool get eligible =>
+  bool get eligible => _ready && !buffer.failed && _hasGrant;
+
+  bool get _hasGrant =>
       !_closed &&
-      _ready &&
       _serverAllowed &&
-      !buffer.failed &&
       ownerUid().isNotEmpty &&
       ownerUid() == _authorizedUid &&
       _authorizedAt != null &&
@@ -286,6 +294,7 @@ class MobileStandardBatch {
   }
 
   void visibilityChanged() {
+    if (visibility.value.foreground) _startIfNeeded();
     // Reliability experiment vendor_recognizer_on_opened_app: opening a transcript page seals the phone
     // file so the stored text behind the live words arrives sooner.
     if (visibility.value.transcriptVisible && _sealOnOpen()) buffer.seal();

@@ -77,18 +77,26 @@ class PostHogAnalyticsAdapter
   /// A super property adds no event, so it costs nothing at ingestion. Only listed keys are stamped.
   final Set<String> exposedFlags;
 
-  void _stampExposure(Map<String, OmiFlag> flags) {
+  // Compare inside the SDK queue so overlapping refreshes see the last
+  // write. Absent means unknown (including values persisted across launches),
+  // while null means we already removed this key.
+  final _exposures = <String, Object?>{};
+
+  void _stampExposure(Map<String, OmiFlag> flags, {bool clearIdentity = false}) {
     if (!_initialized) return;
     for (final key in exposedFlags) {
       final flag = flags[key];
       final property = '\$feature/$key';
-      if (flag == null) {
-        // Also clears an answer the SDK kept from an earlier launch or account.
-        _background(() => Posthog().unregister(property));
-      } else {
-        final Object value = flag.enabled ? (flag.variant ?? true) : false;
-        _background(() => Posthog().register(property, value));
-      }
+      final value = flag == null ? null : (flag.enabled ? (flag.variant ?? true) : false);
+      _background(() async {
+        if (!clearIdentity && _exposures.containsKey(property) && _exposures[property] == value) return;
+        if (value == null) {
+          await Posthog().unregister(property);
+        } else {
+          await Posthog().register(property, value);
+        }
+        _exposures[property] = value;
+      });
     }
   }
 
@@ -103,7 +111,7 @@ class PostHogAnalyticsAdapter
     _identityGeneration++;
     _omi = const {};
     // The next account's answers are not known yet: its events must not carry this account's.
-    _stampExposure(const {});
+    _stampExposure(const {}, clearIdentity: true);
   }
 
   // Pinned by posthog_adapter_flags_test against pubspec.lock on dependency upgrades.
@@ -379,7 +387,9 @@ class PostHogAnalyticsAdapter
         final persisted = await _rememberFeatureSuperKeys(features);
         for (final entry in properties.entries) {
           if (!persisted && entry.key.startsWith(r'$feature/')) continue;
+          // An explicit experiment arm can overwrite an exposed Omi flag.
           await Posthog().register(entry.key, entry.value);
+          if (_exposures.containsKey(entry.key)) _exposures[entry.key] = entry.value;
         }
       });
       return;

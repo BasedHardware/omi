@@ -116,6 +116,21 @@ struct BatchAudioEnergyTests {
         check(try Data(contentsOf: files[1]) == Data([1, 0, 0, 0, 8]))
         check(try String(contentsOf: files[0].appendingPathExtension("park.json"), encoding: .utf8).contains("owner"))
 
+        // Thirty virtual minutes, one packet every 10 s. Two brief BLE
+        // disconnects seal cuts but must not return packets to Dart/VAD.
+        var timeMs: Int64 = 1_800_000_000_000
+        let parked = OmiBatchAudioWriter(defaults: defaults, clockMs: { timeMs })
+        check(parked.enterLockedPark(config))
+        for second in stride(from: 0, to: 1800, by: 10) {
+            if second == 120 || second == 1140 { parked.stop("disconnected") }
+            check(packet(parked))
+            timeMs += 10_000
+        }
+        let cuts = parked.exitLockedPark()
+        check(cuts.count == 13)
+        let recorded = try cuts.reduce(0) { try $0 + Data(contentsOf: $1).count }
+        check(recorded == 180 * 5)
+
         let silent = OmiBatchAudioWriter(defaults: defaults, gapMs: 40)
         check(silent.enterLockedPark(config))
         check(packet(silent, 6))
