@@ -1054,12 +1054,6 @@ DESKTOP_UPDATE_RESOLUTION_TOTAL = Counter(
     ['platform', 'channel', 'source', 'app_build'],
 )
 
-DESKTOP_UPDATE_POINTER_MISMATCH_TOTAL = Counter(
-    'desktop_update_pointer_mismatch_total',
-    'Desktop update pointer and legacy release mismatches',
-    ['platform', 'channel', 'field'],
-)
-
 DESKTOP_UPDATE_POINTER_AGE_SECONDS = Gauge(
     'desktop_update_pointer_age_seconds',
     'Age of the selected desktop update pointer',

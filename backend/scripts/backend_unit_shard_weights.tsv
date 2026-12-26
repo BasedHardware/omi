@@ -611,7 +611,6 @@ tests/unit/test_batch_stage_env_ratchet.py	3.9
 tests/unit/test_batch_pipeline_worker_bundle.py	3.9
 tests/unit/test_sync_phase_metrics.py	3.9
 tests/unit/test_desktop_chat.py	3.9
-tests/unit/test_firmware_bootloader.py	3.9
 tests/unit/test_wear_sequence_config.py	3.9
 tests/unit/test_conversation_llm_input_dedupe.py	3.8
 tests/unit/test_wear_reactivation.py	3.8
@@ -770,7 +769,6 @@ tests/unit/test_parakeet_request_metrics.py	3.2
 tests/unit/test_privacy_plan_group.py	3.2
 tests/unit/test_record_token_lease.py	3.2
 tests/unit/test_reliability_experiment_commit_wake.py	3.2
-tests/unit/test_firmware_rollout.py	3.2
 tests/unit/test_capture_assignment_dedupe.py	3.2
 tests/unit/test_shaped_chat_budget_synthesis.py	3.2
 tests/unit/test_surface_parity_capture.py	3.2
@@ -958,7 +956,6 @@ tests/unit/test_batch_pipeline_merge_deleted_head.py	2.8
 tests/unit/test_smoke_cloud_run_health.py	2.8
 tests/unit/test_pinecone_partition_index.py	2.8
 tests/unit/test_llm_gateway_anthropic_passthrough.py	2.8
-tests/unit/test_firmware_pagination.py	2.8
 tests/unit/test_final_pass_rehome.py	2.7
 tests/unit/test_shaped_chat_context.py	2.7
 tests/unit/test_mcp_request_observability.py	2.7
