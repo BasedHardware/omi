@@ -1335,6 +1335,7 @@ async def test_link_timeout_moves_intake_without_failing_a_pending_flush(world, 
 
 @pytest.mark.asyncio
 async def test_account_gate_pauses_both_waiting_channel_timeouts(world, quick, monkeypatch):
+    quick(RETRY_MAX_SECONDS=1)  # Let both channels finish their second attempt before a third can start.
     h = host()
     h.server_batch_only = True
     h.is_multi_channel = True
