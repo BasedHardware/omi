@@ -124,6 +124,13 @@ def _hide_team_calendar(google, monkeypatch):
     monkeypatch.setattr(ct, 'read_ids', AsyncMock(return_value=['primary', 'team@example.com']))
 
 
+def _use_transport(monkeypatch, request):
+    """The real transport, without its waits, over a fake HTTP client."""
+    monkeypatch.setattr(ct, 'google_api_request', transport.google_api_request)
+    monkeypatch.setattr(transport, 'get_auth_client', lambda: MagicMock(request=request))
+    monkeypatch.setattr(transport.asyncio, 'sleep', AsyncMock())
+
+
 def _google_answers(monkeypatch, *answers):
     """The real transport; every create is saved on its first arrival, then the scripted answer is given."""
     saved, script = {}, list(answers)
@@ -140,9 +147,7 @@ def _google_answers(monkeypatch, *answers):
             raise answer
         return httpx.Response(answer, json=dict(json or {}, htmlLink='https://calendar.example/e'))
 
-    monkeypatch.setattr(ct, 'google_api_request', transport.google_api_request)
-    monkeypatch.setattr(transport, 'get_auth_client', lambda: MagicMock(request=request))
-    monkeypatch.setattr(transport.asyncio, 'sleep', AsyncMock())
+    _use_transport(monkeypatch, request)
     return saved
 
 
@@ -192,9 +197,7 @@ def _mutation_answers(google, monkeypatch, method, *answers):
         return httpx.Response(204) if body is None else httpx.Response(200, json=body)
 
     wanted = method
-    monkeypatch.setattr(ct, 'google_api_request', transport.google_api_request)
-    monkeypatch.setattr(transport, 'get_auth_client', lambda: MagicMock(request=request))
-    monkeypatch.setattr(transport.asyncio, 'sleep', AsyncMock())
+    _use_transport(monkeypatch, request)
 
 
 DOWN = httpx.ConnectError('down')
@@ -420,9 +423,7 @@ async def test_a_resent_create_makes_one_event_and_reports_it(google, monkeypatc
             raise httpx.ReadTimeout('answer lost')
         return httpx.Response(200, json=saved[event_id])
 
-    monkeypatch.setattr(ct, 'google_api_request', transport.google_api_request)
-    monkeypatch.setattr(transport, 'get_auth_client', lambda: MagicMock(request=request))
-    monkeypatch.setattr(transport.asyncio, 'sleep', AsyncMock())
+    _use_transport(monkeypatch, request)
 
     text = await _create()
 
