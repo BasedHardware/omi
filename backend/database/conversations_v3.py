@@ -1361,7 +1361,7 @@ _allowed_passes: deque[str] = deque(maxlen=256)
 def _saves_within_allowance(uid, key, token):
     """The allowance's bounds hold for this save: the owner has it, or this very pass loaded with it. A pass can
     outlive its owner's membership (removed, or unreadable), and its closure may already be past the origin bound."""
-    if key == 'builder' and token and token in tuple(_allowed_passes):
+    if token and token in tuple(_allowed_passes):
         return True
     return _locked_allowance(uid, key=key) != (0, 0)
 
