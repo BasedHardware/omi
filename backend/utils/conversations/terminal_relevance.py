@@ -12,6 +12,8 @@ from collections.abc import Mapping, Sequence
 from typing import Any, Callable
 import re
 
+from config import server_batch
+from utils.batch_pipeline import empty_transcription
 from utils.conversations.relevance_rules import RULES_VERSION, deterministic_relevance
 
 from utils.conversation_relevance_labels import TERMINAL_PATHS, DECISION_TRIGGERS, DECIDERS
@@ -73,6 +75,9 @@ def terminal_decision(
     source = getattr(row.get('source'), 'value', row.get('source'))
     discarded = bool(row.get('discarded'))
     user_restore = bool(row.get('sync_relevance_user_kept')) or path == 'user_restore'
+    # A provisional keep must not override a later, complete silence receipt.
+    if isinstance(prior, Mapping) and prior.get('reason') == 'awaiting_transcription' and assess:
+        prior = None
     if isinstance(prior, Mapping) and valid_decision(prior) and not (prior['verdict'] == 'discard' and user_restore):
         prior_entries = {str(k): v for k, v in prior.items()}
         return prior_entries
@@ -119,6 +124,13 @@ def terminal_decision(
         rule_verdict, rule = deterministic_relevance(texts, None)
         if rule_verdict == 'keep':
             verdict, tier, reason = 'keep', 'rule', rule
+        elif (
+            rule == 'empty_transcript'
+            and server_batch.has_retained_audio(row)
+            and not empty_transcription.terminal(row)
+        ):
+            # Stored audio is not evidence of silence until STT covered the whole recording.
+            reason = 'awaiting_transcription'
         elif rule_verdict == 'discard':
             try:
                 if photos_retain():

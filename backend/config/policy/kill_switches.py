@@ -96,6 +96,8 @@ KILL_SWITCHES = {
     'BATCH_REALTIME_WEBHOOK_DISPATCH_ENABLED': True,
     # SCA-3664: native Finish in a Parakeet language stays on GPU; only unsupported languages use Soniox.
     'BATCH_NATIVE_FINISH_PARAKEET_FIRST_ENABLED': True,
+    # SCA-10894: a Finish that runs out of retries registers its stored audio for transcription.
+    'FINALIZATION_DEAD_LETTER_AUDIO_HANDOFF_ENABLED': True,
 }
 DISABLE_ONLY_SWITCHES = frozenset(
     {

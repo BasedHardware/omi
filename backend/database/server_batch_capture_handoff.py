@@ -5,7 +5,7 @@ from utils.conversations.processing_trigger import ProcessingTrigger
 from utils.conversations.v3.policy import NATIVE_MANUAL_STOP
 
 
-def sealed_native_registration(client, uid, conversation_id):
+def sealed_native_registration(client, uid, conversation_id, *, closing_capture=True):
     """Enlist the canonical obligation in the existing lifecycle transaction."""
     from database.batch_pipeline_store import FirestoreStore, FirestoreTransaction
     from utils.batch_pipeline.live import register_recording
@@ -16,7 +16,8 @@ def sealed_native_registration(client, uid, conversation_id):
     def register(transaction, current):
         batch = FirestoreTransaction(client, store.namespace, transaction)
         # Existing obligations also need current privacy authority before closing.
-        batch.check_privacy(uid, (conversation_id,))
+        if closing_capture:
+            batch.check_privacy(uid, (conversation_id,))
         if not register_recording(uid, current, transaction=batch):
             return False
         batch.flush()

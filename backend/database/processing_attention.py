@@ -117,6 +117,13 @@ def timing(row: dict[str, Any]) -> dict[str, Any]:
     return {'started_at': start, 'duration_seconds': duration}
 
 
+def read_for_creation(transaction, conversation_ref, row):
+    ref = conversation_ref.parent.parent.collection('processing_attention_items').document(
+        item_id(conversation_ref.id, row)
+    )
+    return None if ref.get(transaction=transaction).exists else ref
+
+
 def create_in_transaction(
     transaction: Any,
     uid: str,
@@ -125,13 +132,12 @@ def create_in_transaction(
     updates: dict[str, Any],
     failure_code: str,
     now: datetime,
+    *,
+    missing_ref: Any = None,
 ) -> None:
-    """Call before ANY writes, after photo reads. The job's fence prevents duplicate terminals."""
-    ref = conversation_ref.parent.parent.collection('processing_attention_items').document(
-        item_id(conversation_ref.id, row)
-    )
-    snapshot = ref.get(transaction=transaction)
-    if snapshot.exists:
+    """Use the reference checked before Batch writes. The job's fence prevents duplicate terminals."""
+    ref = missing_ref if missing_ref is not None else read_for_creation(transaction, conversation_ref, row)
+    if ref is None:
         return
     retryable = bool(updates.get('summary_retryable'))
     if retryable and failure_code not in PERMANENTLY_NON_RETRYABLE_FAILURE_CODES:
