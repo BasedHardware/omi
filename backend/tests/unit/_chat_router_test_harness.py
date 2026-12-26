@@ -64,6 +64,7 @@ _REAL_MODULES = {}
 # Real modules that also survive cleanup(); see cleanup().
 _PROCESS_MODULES = (
     'utils.observability.firestore_request_reads',
+    'utils.observability.stt_cap_dispatch',
     'utils.sync.upload_response_attribution',
     'utils.stt.parakeet_request_metrics',
     'utils.stt.server_text',
