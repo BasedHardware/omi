@@ -137,10 +137,11 @@ def are_new(uid: str, conversation_id: str, items: list[dict]) -> list[bool]:
     generation = receipt.get('generation', 0)
     keys = receipt.get('keys') or {}
     receipt = {**receipt, 'keys': {**keys, **rewordings(rows, items, keys)}}
-    return [
-        not key(item.get('description')) or plan(conversation_id, rows, [item], receipt, generation)[3]['added_new'] > 0
-        for item in items
-    ]
+    # Together: one known task stands for one item only.
+    named = [{**item, 'n': n} for n, item in enumerate(items) if key(item.get('description'))]
+    creates = plan(conversation_id, rows, named, receipt, generation, merged=True)[1]
+    new = {row['n'] for row in creates.values()}
+    return [not key(item.get('description')) or n in new for n, item in enumerate(items)]
 
 
 def reconcile(
@@ -561,8 +562,8 @@ def carry_touched(
             # The one that absorbed it took over its tasks and its receipt, which says only what is gone from here.
             recorded = {} if source.get('sync_merged_into') else source.get(RECEIPT) or {}
             current = current_receipt(rows, recorded)
-            if not removing and recorded and not current:
-                transaction.update(source_ref, {RECEIPT: firestore.DELETE_FIELD})  # The next look sees fewer tasks.
+            if not removing and current != recorded:  # The next look sees fewer tasks.
+                transaction.update(source_ref, {RECEIPT: current or firestore.DELETE_FIELD})
             written_in = receipt.get('generation', generation)
             ledger, moved, copies = carry(
                 rows,
