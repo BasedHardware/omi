@@ -84,6 +84,7 @@ class LiveAudioArchive:
         self.audio = hold.SessionAudio()
         self._settler: asyncio.Task[None] | None = None
         self._retry_now = asyncio.Event()
+        self._close_watch: asyncio.TimerHandle | None = None
         self._ends_at: float | None = None  # Set once the receiver has left.
         self._refusal: Exception | None = None  # A second fault on one pack, for a caller that needs proof.
         self._moving: Exception | None = None  # The same fault. It closes the socket even if storage recovers.
@@ -512,6 +513,9 @@ class LiveAudioArchive:
 
     def _forget_pending(self, key: int) -> None:
         pending = self.uncommitted.pop(key, None)
+        if not self.uncommitted and self._close_watch is not None:
+            hold.finish_close(self._close_watch)
+            self._close_watch = None
         if pending:
             self._finish_if_retired(pending[0].conversation_id)
 
@@ -664,6 +668,8 @@ class LiveAudioArchive:
             if full:
                 hold.HOLD_EVENTS.labels('limit').inc()
             self._ends_at = time.monotonic() + (hold.SETTLE_WAIT_SECONDS if full else hold.HOLD_SECONDS)
+            if self.uncommitted:
+                self._close_watch = hold.watch_close()
         if not self.uncommitted:
             self._report()
             return
