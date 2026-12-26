@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:firebase_auth/firebase_auth.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_timezone/flutter_timezone.dart';
 import 'package:url_launcher/url_launcher.dart';
@@ -535,6 +536,10 @@ class AuthenticationProvider extends BaseProvider {
   static const termsOfServiceUrl = 'https://www.omi.me/pages/terms-of-service';
   static const privacyPolicyUrl = 'https://www.omi.me/pages/privacy';
 
+  /// These pages load third-party scripts, so iPhone opens them in the browser, not inside the app.
+  static LaunchMode get legalPageMode =>
+      defaultTargetPlatform == TargetPlatform.iOS ? LaunchMode.externalApplication : LaunchMode.inAppBrowserView;
+
   void openTermsOfService() {
     _launchUrl(termsOfServiceUrl);
   }
@@ -550,7 +555,7 @@ class AuthenticationProvider extends BaseProvider {
       return;
     }
 
-    await launchUrl(uri, mode: LaunchMode.inAppBrowserView);
+    await launchUrl(uri, mode: legalPageMode);
   }
 
   Future<ProviderLinkResult?> linkWithGoogle({

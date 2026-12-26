@@ -65,7 +65,7 @@ func (s Store) AdmitPrepared(ctx context.Context, uid string, prepare PrepareCap
 				return e
 			}
 		}
-		blocked, err := pg.SessionCaptureBlocked(ctx, tx, uid, spans, gap)
+		blocked, err := pg.SessionUploadBlocked(ctx, tx, uid, spans, gap)
 		if err != nil {
 			return err
 		}
