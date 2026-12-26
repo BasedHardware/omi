@@ -1,6 +1,6 @@
 import 'dart:async';
 
-import 'package:flutter/foundation.dart';
+import 'package:flutter/widgets.dart';
 
 import 'package:omi/backend/schema/conversation.dart';
 import 'package:omi/services/wals/local_wal_sync.dart';
@@ -31,6 +31,7 @@ class SyncReconciler {
   Timer? _timer;
   bool _running = false;
   bool _foreground = true;
+  bool _openedSinceLaunch = true;
   int _idleStreak = 0;
 
   // Backoff while jobs are still processing server-side. Reset to fast cadence
@@ -115,9 +116,38 @@ class SyncReconciler {
     });
   }
 
+  /// The app started with this lifecycle state. iOS also starts it in the background, for the pendant's
+  /// Bluetooth, and sends no `paused` then, so only `resumed` counts as open. Until the app is opened no
+  /// receipt timer or wait runs; every other wake keeps its transfer pass, which still reads receipts.
+  /// The transfer coordinator is not told: its background limits on uploads must not start to apply here.
+  void onLaunch(AppLifecycleState? state) {
+    _foreground = _openedSinceLaunch = state == AppLifecycleState.resumed;
+  }
+
+  /// `resumed` arrived. The first one after a launch starts the timer by itself: a signed-out owner or a
+  /// slow account check may reach [onForeground] late or never. Later ones wait for [onForeground].
+  void onResumed() {
+    if (_openedSinceLaunch) return;
+    _foreground = _openedSinceLaunch = true;
+    if (!_running) unawaited(_reschedule());
+  }
+
+  /// The account check of a `resumed` finished. False when the app was closed meanwhile: the late answer must
+  /// not count as an open, and the next `resumed` runs the check again. `inactive` is still open, for example
+  /// behind a system alert.
+  bool onAccountChecked(AppLifecycleState? state) {
+    switch (state) {
+      case AppLifecycleState.paused || AppLifecycleState.hidden || AppLifecycleState.detached:
+        return false;
+      case AppLifecycleState.resumed || AppLifecycleState.inactive || null:
+        onForeground();
+        return true;
+    }
+  }
+
   /// App came to the foreground — resume fast cadence and check immediately.
   void onForeground() {
-    _foreground = true;
+    _foreground = _openedSinceLaunch = true;
     if (ReliabilityExperiments.enabled('receipt_long_poll')) _phone?.startReceiptWait(_surface);
     _idleStreak = 0;
     RecordingTransferCoordinator.instance.setForeground(true);
@@ -134,6 +164,9 @@ class SyncReconciler {
     _timer = null;
     RecordingTransferCoordinator.instance.setForeground(false);
   }
+
+  @visibleForTesting
+  bool get timerArmed => _timer != null;
 
   void dispose() {
     if (ReliabilityExperiments.enabled('receipt_long_poll')) {
