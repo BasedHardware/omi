@@ -49,6 +49,8 @@ const _kept = <String, _Owner>{
   PendantAbsence.lastSurfaceDayKey: _Owner.phone,
   PendantAbsence.questionReceiptsKey: _Owner.phone,
   deletedAccountUidsKey: _Owner.phone,
+  // Beside the list above: which of those accounts signed in here again, so that their recordings stay.
+  returnedAccountUidsKey: _Owner.phone,
   WalFileManager.ownerStampPendingKey: _Owner.phone,
 };
 
@@ -122,6 +124,7 @@ void main() {
       PendantAbsence.questionReceiptsKey,
       PendantAbsence.lastSurfaceDayKey,
       deletedAccountUidsKey,
+      returnedAccountUidsKey,
       fcmRegistrationOrderKey,
     ]) {
       keptValues.remove(typed);
