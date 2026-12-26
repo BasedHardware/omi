@@ -226,3 +226,47 @@ func TestClaimLostCommitReplyRefundsAttempt(t *testing.T) {
 		t.Fatalf("unlaunched claim was not refunded: %+v %v", j, err)
 	}
 }
+
+func TestHoldAfterLeaseDeadline(t *testing.T) {
+	t.Parallel()
+	ctx, s := testStore(t)
+	enqueue(t, ctx, s, demo("first", "tenant"))
+	r := claim(t, ctx, s)
+	due(t, ctx, s, r.job.Key)
+	apply(t, r, Hold("accountdeleting", time.Hour))
+	assertExternalFilterJob(t, ctx, s, r.job.Key, StateWaiting, 0)
+	enqueue(t, ctx, s, demo("second", "tenant"))
+	if _, err := tryClaim(ctx, s); !errors.Is(err, ErrAbsent) {
+		t.Fatalf("sibling during hold: %v", err)
+	}
+}
+
+func TestHoldRacingTakeoverCannotPauseTenant(t *testing.T) {
+	t.Parallel()
+	ctx, s := testStore(t)
+	enqueue(t, ctx, s, demo("first", "tenant"))
+	old := claim(t, ctx, s)
+	held := make(chan error, 1)
+	err := pg.InTx(ctx, s.pool, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, "UPDATE queue_jobs SET ready_at=statement_timestamp(),lease_until=statement_timestamp()"); err != nil {
+			return err
+		}
+		next, _, err := s.claimTx(ctx, tx, claimRequest{can: everything(s)})
+		if err != nil || next == nil {
+			t.Fatalf("takeover: %v %v", next, err)
+		}
+		go func() { held <- old.hold(ctx, "accountdeleting", time.Hour) }()
+		waitForBlockedClient(t, ctx, s, tx)
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := <-held; !errors.Is(err, ErrLease) {
+		t.Fatalf("old hold: %v", err)
+	}
+	enqueue(t, ctx, s, demo("second", "tenant"))
+	if next := claim(t, ctx, s); next.job.Key != "second" {
+		t.Fatalf("claimed %s", next.job.Key)
+	}
+}
