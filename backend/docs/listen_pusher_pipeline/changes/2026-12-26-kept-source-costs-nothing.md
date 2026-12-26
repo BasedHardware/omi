@@ -20,5 +20,17 @@ separate change binds the value on backend, backend-integration, backend-sync an
 wait as everyone else's do; nothing is lost. Widen the cohort only after every worker runs this version: an older worker
 still charges. Undo: empty the owners setting. Marks already written stay, so nothing is charged afterwards.
 
-Checked by `tests/unit/test_sync_custody_keep_allowance.py`, `test_sync_custody_keep_telemetry.py` and
-`test_sync_pending_live_bridge.py`.
+## Giving back what was already charged
+
+`scripts/return_kept_source_minutes.py` finds the uploads charged before this version only because their source was kept
+(charged more than an hour after their text was saved, or with text from before `--since`). Counting is the default and
+writes nothing. Writing needs `--apply --approved UPLOADS:SECONDS` and is refused when more is found than was approved.
+Each upload is one transaction: the same seconds leave the hour, its plan bucket, the month and the day, and the ledger
+gets `allowance_returned_seconds`, `allowance_returned_at` and `allowance_waived`, so neither a rerun nor a later
+correction changes them again. A charge that cannot be proven to the second, or that would push a counter below zero,
+is left alone and counted. Accounts on the exclusion list or under a legal hold are only counted. Fair-use windows are
+rolling and are not rewritten. Run it only after every worker carries this version.
+
+Checked by `tests/unit/test_sync_custody_keep_allowance.py`, `test_sync_custody_keep_telemetry.py`,
+`test_sync_pending_live_bridge.py`, `test_return_kept_source_minutes.py` and the emulator proof
+`tests/integration/test_return_kept_source_minutes_firestore.py`.
