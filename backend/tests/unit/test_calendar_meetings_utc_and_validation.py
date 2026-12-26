@@ -6,6 +6,7 @@ from unittest.mock import MagicMock
 
 import pytest
 from fastapi import HTTPException
+from pydantic import ValidationError
 
 import database.calendar_meetings as calendar_db
 import routers.calendar_meetings as calendar_router
@@ -224,3 +225,114 @@ def test_create_request_strips_provenance_from_both_meeting_inputs(nested):
     )
     request = CreateConversation(started_at=at, finished_at=at, transcript_segments=[], **fields)
     assert 'Forged Person' not in str(request.model_dump())
+
+
+def test_get_calendar_meeting_malformed_id_returns_404_not_500():
+    # 'a/b' fails inside clean_id's real path (no stub): the router's
+    # ValueError branch turns it into a 404, not a 500.
+    with pytest.raises(HTTPException) as excinfo:
+        calendar_router.get_calendar_meeting('a/b', uid='owner')
+    assert excinfo.value.status_code == 404
+
+
+def test_get_calendar_meeting_dotdot_id_returns_404_not_500(monkeypatch):
+    # '%2E%2E' arrives decoded as '..'; with the '..' check removed from
+    # clean_id this is a valid lookup that simply finds no meeting.
+    mock_doc = MagicMock()
+    mock_doc.exists = False
+    mock_client = MagicMock()
+    mock_client.collection.return_value.document.return_value.collection.return_value.document.return_value.get.return_value = mock_doc
+    monkeypatch.setattr(calendar_db, 'db', mock_client)
+    with pytest.raises(HTTPException) as excinfo:
+        calendar_router.get_calendar_meeting('..', uid='owner')
+    assert excinfo.value.status_code == 404
+
+
+def _store_request(**overrides):
+    fields = {
+        'calendar_event_id': 'evt-1',
+        'calendar_source': 'google_calendar',
+        'title': 'Sync Call',
+        'start_time': datetime(2026, 9, 24, 12, 0, 0, tzinfo=timezone.utc),
+        'end_time': datetime(2026, 9, 24, 12, 45, 0, tzinfo=timezone.utc),
+    }
+    fields.update(overrides)
+    return calendar_router.StoreMeetingRequest(**fields)
+
+
+def test_store_meeting_request_rejects_blank_ids():
+    # Whitespace-only ids are stripped to '' and fail min_length=1, so the
+    # request never reaches create_meeting (FastAPI turns this into a 422).
+    with pytest.raises(ValidationError):
+        _store_request(calendar_event_id='   ')
+    with pytest.raises(ValidationError):
+        _store_request(calendar_source='  ')
+    # Padded ids are accepted, stored stripped.
+    assert _store_request(calendar_event_id='  evt-1  ').calendar_event_id == 'evt-1'
+
+
+def test_store_calendar_meeting_translates_value_error_to_422(monkeypatch):
+    monkeypatch.setattr(calendar_db, 'get_meeting_id_by_calendar_event', lambda uid, eid, src: None)
+
+    def boom(uid, data):
+        raise ValueError('calendar_event_id must be a non-empty string')
+
+    monkeypatch.setattr(calendar_db, 'create_meeting', boom)
+    with pytest.raises(HTTPException) as excinfo:
+        calendar_router.store_calendar_meeting(_store_request(), uid='uid-1')
+    assert excinfo.value.status_code == 422
+
+
+def test_store_calendar_meeting_restore_with_padded_id_hits_update(monkeypatch):
+    # A re-store of the same padded event id must hit update_meeting (the
+    # lookup queries the stripped value), not create a second document.
+    calls = {}
+
+    def fake_lookup(uid, eid, src):
+        calls['lookup'] = (eid, src)
+        return 'doc-1'
+
+    def fake_update(uid, meeting_id, data):
+        calls['update'] = (uid, meeting_id, data)
+
+    def boom_create(uid, data):
+        raise AssertionError('create_meeting must not run on a re-store')
+
+    monkeypatch.setattr(calendar_db, 'get_meeting_id_by_calendar_event', fake_lookup)
+    monkeypatch.setattr(calendar_db, 'update_meeting', fake_update)
+    monkeypatch.setattr(calendar_db, 'create_meeting', boom_create)
+    res = calendar_router.store_calendar_meeting(
+        _store_request(calendar_event_id='  evt-1  ', calendar_source=' google_calendar '),
+        uid='uid-1',
+    )
+    assert res.meeting_id == 'doc-1'
+    assert calls['lookup'] == ('evt-1', 'google_calendar')
+    assert calls['update'][0] == 'uid-1'
+    assert calls['update'][1] == 'doc-1'
+    assert calls['update'][2]['calendar_event_id'] == 'evt-1'
+    assert calls['update'][2]['calendar_source'] == 'google_calendar'
+
+
+def test_list_meetings_limit_zero_returns_empty(monkeypatch):
+    # limit=0 used to return [] on main; the max(1, limit) clamp silently
+    # changed that to one row. No clamp, no silent behaviour change.
+    calls = []
+
+    class FakeQuery:
+        def where(self, field=None, op=None, value=None, *, filter=None):
+            return self
+
+        def order_by(self, field, direction=None):
+            return self
+
+        def limit(self, count):
+            calls.append(('limit', count))
+            return self
+
+        def stream(self):
+            return []
+
+    monkeypatch.setattr(calendar_db, '_get_meetings_collection', lambda uid: FakeQuery())
+    items = calendar_db.list_meetings('uid-1', limit=0)
+    assert items == []
+    assert calls == [('limit', 0)]
