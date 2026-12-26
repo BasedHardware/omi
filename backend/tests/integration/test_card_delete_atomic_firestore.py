@@ -14,6 +14,7 @@ import pytest
 
 from database import conversation_batch_purge_jobs as jobs
 from database import conversation_tombstones as tombstones
+from database import conversations
 from database import conversations_v3 as v3
 from database import legal_holds
 from database import privacy_check_metrics as metrics
@@ -480,9 +481,16 @@ def test_a_source_whose_transcript_is_erased_already_does_not_stop_the_rest(monk
 def test_a_rolled_back_merge_still_hands_its_sources_back(monkeypatch, cards):
     """The rollback removes the merged card itself. That is not a delete by the owner, also on a second try."""
     rollback = _lost_before_the_seal(cards)
-    remove = lambda _uid, cid: bool(_rows(cards).document(cid).delete())
+    removed = []
+
+    def remove(uid, cid, _sources):
+        conversations.delete_conversation(uid, cid, erase_later=True)  # The rollback's own removal of the row.
+        removed.append(cid)
+        return True
+
     monkeypatch.setattr(merge_conversations, 'cleanup_failed_merge_target', remove)
     assert rollback() == 'rolled_back'
+    assert removed == ['merged'] and not _mark(cards, 'merged').exists
     for cid in ('gone', 'kept'):
         row = _rows(cards).document(cid).get().to_dict()
         assert row['status'] == 'completed' and not row.get('deleted') and 'merge_job_id' not in row
