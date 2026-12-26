@@ -38,7 +38,8 @@ class AppLocalizationsHi extends AppLocalizations {
       'क्लाउड में रखी कॉपियाँ आपके खाते और सिंक किए गए सभी डिवाइस से हट जाएँगी। पूर्ववत करने का समय खत्म होने के बाद इन्हें वापस नहीं लाया जा सकेगा।';
 
   @override
-  String get deleteConversationMessage => 'इससे संबंधित यादें, कार्य और ऑडियो फ़ाइलें भी हटा दी जाएंगी।';
+  String get deleteConversationMessage =>
+      'इससे जुड़े कार्य, ऑडियो और यादें भी हट जाएँगे। आपने जो यादें लिखी हैं या बदली हैं, वे बनी रहेंगी।';
 
   @override
   String get confirm => 'पुष्टि करें';
@@ -10010,7 +10011,8 @@ class AppLocalizationsHi extends AppLocalizations {
   }
 
   @override
-  String get deleteConversationsMessage => 'इससे उनकी यादें, कार्य और ऑडियो फ़ाइलें भी हट जाएंगी।';
+  String get deleteConversationsMessage =>
+      'इनसे जुड़े कार्य, ऑडियो और यादें भी हट जाएँगे। आपने जो यादें लिखी हैं या बदली हैं, वे बनी रहेंगी।';
 
   @override
   String conversationsDeletedCount(int count) {
@@ -14184,25 +14186,16 @@ class AppLocalizationsHi extends AppLocalizations {
   String get processingPaused => 'प्रोसेसिंग रुकी हुई है। आप इस महीने की सीमा तक पहुँच गए हैं।';
 
   @override
-  String get processingStored =>
-      'आपकी रिकॉर्डिंग और ट्रांसक्रिप्ट सहेजे गए हैं। प्रतीक्षारत रिकॉर्डिंग तब तक प्रतीक्षा में रहेंगी जब तक आप उन्हें प्रोसेस करने का विकल्प नहीं चुनते।';
+  String get processingStored => 'आपकी रिकॉर्डिंग बाद के लिए सेव रहेंगी।';
 
   @override
-  String processingWaiting(String duration, String percent) {
-    return '$duration प्रतीक्षा में · अभी प्रोसेस करने पर इस महीने का लगभग $percent% उपयोग होगा';
-  }
-
-  @override
-  String processingEstimate(String hours, String percent) {
-    return 'लगभग $hours घंटे की प्रोसेसिंग · इस महीने के कोटे का $percent%।';
+  String processingEstimate(String duration, String percent) {
+    return '$duration, इस महीने के समय का $percent%।';
   }
 
   @override
   String get processingNewestFirst =>
       'हम उपलब्ध कोटे में सबसे नई रिकॉर्डिंग पहले प्रोसेस करेंगे। बाकी प्रतीक्षा में रहेंगी।';
-
-  @override
-  String get processingAction => 'प्रतीक्षारत रिकॉर्डिंग प्रोसेस करें';
 
   @override
   String get processingProgress => 'आपकी प्रतीक्षारत रिकॉर्डिंग प्रोसेस हो रही हैं…';
@@ -18228,6 +18221,101 @@ class AppLocalizationsHi extends AppLocalizations {
 
   @override
   String get doubleTapAskOmi => 'Omi से पूछें (सिंगल टैप बंद)';
+
+  @override
+  String get memoryOnlyYouCanSee => 'Only you can see this';
+
+  @override
+  String get summaryEditChanged =>
+      'सारांश बदल गया है, इसलिए आपका संपादन सहेजा नहीं गया। अपना टेक्स्ट देखने के लिए सारांश पर दो बार टैप करें।';
+
+  @override
+  String taskAppNotDefault(String appName) {
+    return 'आपकी पसंद सहेज ली गई है, लेकिन $appName को अभी आपके कार्य नहीं मिल रहे हैं।';
+  }
+
+  @override
+  String get chooseAList => 'Choose a list';
+
+  @override
+  String otaUnconfirmed(Object deviceName) {
+    return '$deviceName ने अपडेट पूरा होने की पुष्टि नहीं की। थोड़ा रुकें, फिर उसका वर्शन जाँचने के लिए दोबारा कोशिश करें।';
+  }
+
+  @override
+  String get omiStillPaused => 'Omi अभी भी रुका हुआ है';
+
+  @override
+  String get phoneCallNumberInvalid => 'यह फ़ोन नंबर सही नहीं लगता। इसे जाँचें, या देश का कोड जोड़ें।';
+
+  @override
+  String get planChangedNowMessage => 'आपका नया प्लान अब चालू है।';
+
+  @override
+  String get planChangedAfterTrialMessage =>
+      'आपका मुफ़्त ट्रायल जारी रहेगा। आपका नया प्लान उसके खत्म होने पर शुरू होगा।';
+
+  @override
+  String get planChangeScheduledMonthlyMessage =>
+      'बदलाव शेड्यूल हो गया! आपका सालाना प्लान आपकी बिलिंग अवधि के अंत तक जारी रहेगा, फिर अपने आप मासिक में बदल जाएगा।';
+
+  @override
+  String get transcriptLineChanged => 'आपके संपादन के दौरान यह लाइन बदल गई। इसे ठीक करने के लिए इसे दोबारा खोलें।';
+
+  @override
+  String get aiGenIconFailedSendAgain =>
+      'आपका ऐप तैयार है, लेकिन उसका आइकन बन नहीं पाया। सिर्फ़ आइकन को दोबारा बनाने के लिए अपना प्रॉम्प्ट फिर से भेजें।';
+
+  @override
+  String get summaryTranscriptionFailedTitle => 'ट्रांसक्राइब नहीं हो सका';
+
+  @override
+  String get tasksLoadFailed => 'आपके कार्य लोड नहीं हो सके।';
+
+  @override
+  String get couldNotLoadTask => 'यह कार्य लोड नहीं हो सका';
+
+  @override
+  String get homeLockedProcess => 'प्रोसेस करने के लिए टैप करें';
+
+  @override
+  String get processingLimitReached => 'मासिक सीमा पूरी हो गई';
+
+  @override
+  String processingConfirmTitle(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'क्या $count रिकॉर्डिंग प्रोसेस करें?',
+      one: 'क्या $count रिकॉर्डिंग प्रोसेस करें?',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String processingAboutMinutes(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'लगभग $count मिनट',
+      one: 'लगभग $count मिनट',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String processingAboutHours(num count, String hours) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'लगभग $hours घंटे',
+      one: 'लगभग $hours घंटा',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get waitingForSound => 'ऑडियो की प्रतीक्षा';
 
   @override
   String get pendantButtonTitle => 'पेंडेंट बटन';

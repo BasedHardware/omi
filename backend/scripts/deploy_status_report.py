@@ -8,6 +8,7 @@ from datetime import datetime, timezone
 import json
 import subprocess
 import sys
+import time
 from pathlib import Path
 from typing import Any, Mapping, cast
 
@@ -36,6 +37,14 @@ class Finding:
     message: str
 
 
+class RollbackStarting(Finding):
+    """A pinned worker has not finished starting yet."""
+
+
+class RollbackCountMismatch(Finding):
+    """Separate deployment and pod reads may straddle an autoscaler update."""
+
+
 @dataclass(frozen=True)
 class CloudRunFetchError:
     service: str
@@ -48,6 +57,7 @@ def main() -> int:
     parser.add_argument('--project', help='GCP project id for live Cloud Run reads.')
     parser.add_argument('--region', default=DEFAULT_REGION)
     parser.add_argument('--namespace', help='Kubernetes namespace. Defaults to <env>-omi-backend.')
+    parser.add_argument('--worker-rollback-digest', help='Verify production worker pods after image-only rollback.')
     parser.add_argument('--include-gke', action='store_true')
     parser.add_argument('--include-cloud-run', action='store_true')
     parser.add_argument('--gke-service', action='append', dest='gke_services')
@@ -75,15 +85,29 @@ def main() -> int:
     candidate_tracker: dict[str, Any] | None = None
 
     if include_gke:
-        k8s_state = load_json(args.k8s_state) if args.k8s_state else fetch_k8s_state(namespace)
         gke_services = cast(list[str], args.gke_services or list(DEFAULT_GKE_SERVICES))
-        section, gke_findings = render_gke_report(
-            k8s_state,
-            namespace=namespace,
-            services=gke_services,
-            now=now,
-            stale_rs_threshold_minutes=args.stale_rs_threshold_minutes,
-        )
+        retries = 2
+        # Allow the worker startup probe (120 x 10 seconds) plus scheduling/readiness lag.
+        startup_deadline = time.monotonic() + 1320
+        while True:
+            k8s_state = load_json(args.k8s_state) if args.k8s_state else fetch_k8s_state(namespace)
+            section, gke_findings = render_gke_report(
+                k8s_state,
+                namespace=namespace,
+                services=gke_services,
+                now=now,
+                stale_rs_threshold_minutes=args.stale_rs_threshold_minutes,
+                worker_rollback_digest=args.worker_rollback_digest,
+            )
+            if args.k8s_state or not args.worker_rollback_digest:
+                break
+            if any(isinstance(f, RollbackStarting) for f in gke_findings) and time.monotonic() < startup_deadline:
+                time.sleep(5)
+            elif retries and any(isinstance(f, RollbackCountMismatch) for f in gke_findings):
+                retries -= 1
+                time.sleep(1)
+            else:
+                break
         sections.append(section)
         findings.extend(gke_findings)
 
@@ -261,6 +285,71 @@ def write_candidate_tracker(path: Path, tracker: Mapping[str, Any]) -> None:
     path.write_text(json.dumps(tracker, indent=2, sort_keys=True) + '\n', encoding='utf-8')
 
 
+def check_worker_rollback(deployment: dict[str, Any], pods: list[dict[str, Any]], digest: str) -> list[Finding]:
+    """Only a pinned, unscheduled GPU request can explain an availability gap after rollout."""
+    name = object_name(deployment)
+    image = f'gcr.io/based-hardware/batch-pipeline-worker@{digest}'
+    selector = deployment['spec']['selector']
+    labels = selector.get('matchLabels')
+    if not labels or selector.get('matchExpressions'):
+        return [Finding('FAIL', name, 'unsupported worker selector')]
+    starting: list[Finding] = []
+    running = pending = 0
+    for pod in pods:
+        meta = pod['metadata']
+        if meta.get('deletionTimestamp') or not labels.items() <= meta.get('labels', {}).items():
+            continue
+        status = pod.get('status', {})
+        phase = status.get('phase')
+        if phase in ('Succeeded', 'Failed'):
+            continue
+        if phase == 'Running':
+            worker = next((c for c in status.get('containerStatuses', []) if c['name'] == 'worker'), {})
+            image_id = (worker.get('imageID') or '').split('://')[-1].split('@')[-1]
+            if image_id != digest:
+                return [Finding('FAIL', pod_name(pod), 'rollback imageID missing or mismatched')]
+            if worker.get('ready') is not True:
+                starting.append(RollbackStarting('FAIL', pod_name(pod), 'rollback worker not ready'))
+            else:
+                running += 1
+        elif (
+            phase == 'Pending'
+            and not pod['spec'].get('nodeName')
+            and any(c['name'] == 'worker' and c['image'] == image for c in pod['spec']['containers'])
+            and any(
+                c['type'] == 'PodScheduled'
+                and c['status'] == 'False'
+                and c.get('reason') == 'Unschedulable'
+                and 'Insufficient nvidia.com/gpu' in c.get('message', '')
+                for c in status.get('conditions', [])
+            )
+        ):
+            pending += 1
+        elif (
+            phase == 'Pending'
+            and pod['spec'].get('nodeName')
+            and any(c['name'] == 'worker' and c['image'] == image for c in pod['spec']['containers'])
+        ):
+            starting.append(RollbackStarting('FAIL', pod_name(pod), 'scheduled rollback pod still starting'))
+        else:
+            return [Finding('FAIL', pod_name(pod), 'unexpected worker pod state during rollback')]
+
+    if starting:
+        return starting
+    desired = deployment['spec']['replicas']
+    counts = deployment['status']
+    if not (
+        running > 0
+        and running == counts.get('availableReplicas') == counts.get('readyReplicas')
+        and running + pending == desired == counts.get('updatedReplicas')
+        and counts.get('unavailableReplicas', 0) in (0, pending)
+    ):
+        return [RollbackCountMismatch('FAIL', name, 'rollback pod evidence inconsistent with deployment counts')]
+    if pending:
+        return [Finding('WARN', name, f'{running} verified on {digest}, {pending} waiting for GPU capacity')]
+    return []
+
+
 def render_gke_report(
     state: dict[str, Any],
     *,
@@ -268,6 +357,7 @@ def render_gke_report(
     services: list[str],
     now: datetime,
     stale_rs_threshold_minutes: int,
+    worker_rollback_digest: str | None = None,
 ) -> tuple[str, list[Finding]]:
     deployments = items_by_name(state.get('deployments'))
     replica_sets = state.get('replicaSets', [])
@@ -302,7 +392,7 @@ def render_gke_report(
         deployment = deployments.get(deployment_name)
         if not deployment:
             lines.append(f'| `{deployment_name}` | - | - | - | - | missing |')
-            severity = 'FAIL' if deployment_name in companion_images else 'WARN'
+            severity = 'FAIL' if deployment_name in companion_images or worker_rollback_digest else 'WARN'
             findings.append(Finding(severity, deployment_name, 'deployment not found in report input'))
             continue
 
@@ -323,7 +413,14 @@ def render_gke_report(
         if deployment_name in companion_images and image != companion_images[deployment_name]:
             deploy_status = 'degraded'
             findings.append(Finding('FAIL', deployment_name, 'required companion image differs from the primary'))
-        if desired and (updated < desired or available < desired):
+        gpu_wait = False
+        if worker_rollback_digest and deployment_name == 'prod-omi-batch-pipeline-worker':
+            evidence = check_worker_rollback(deployment, pods, worker_rollback_digest)
+            findings.extend(evidence)
+            gpu_wait = any(f.severity == 'WARN' for f in evidence)
+            if gpu_wait:
+                deploy_status = 'waiting for GPU'
+        if not gpu_wait and desired and (updated < desired or available < desired):
             deploy_status = 'degraded'
             findings.append(
                 Finding(
@@ -332,7 +429,7 @@ def render_gke_report(
                     f'rollout incomplete: desired={desired} updated={updated} available={available}',
                 )
             )
-        if unavailable > 0:
+        if unavailable > 0 and not gpu_wait:
             deploy_status = 'degraded'
             findings.append(Finding('FAIL', deployment_name, f'unavailable replicas remain: {unavailable}'))
         if generation and observed_generation < generation:

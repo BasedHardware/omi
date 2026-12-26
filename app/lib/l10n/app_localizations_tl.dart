@@ -38,7 +38,8 @@ class AppLocalizationsTl extends AppLocalizations {
       'Mabubura ang mga kopya sa cloud mula sa iyong account at sa lahat ng naka-sync na device. Permanente na ang pagbura kapag lumipas ang oras para sa Undo.';
 
   @override
-  String get deleteConversationMessage => 'Tatanggalin din nito ang mga nauugnay na alaala, gawain, at audio file.';
+  String get deleteConversationMessage =>
+      'Mabubura rin ang mga kaugnay na gawain, audio at alaala. Mananatili ang mga alaalang isinulat o inedit mo.';
 
   @override
   String get confirm => 'Kumpirma';
@@ -10119,7 +10120,8 @@ class AppLocalizationsTl extends AppLocalizations {
   }
 
   @override
-  String get deleteConversationsMessage => 'Mabubura din ang kanilang mga alaala, gawain, at audio file.';
+  String get deleteConversationsMessage =>
+      'Mabubura rin ang mga kaugnay na gawain, audio at alaala. Mananatili ang mga alaalang isinulat o inedit mo.';
 
   @override
   String conversationsDeletedCount(int count) {
@@ -14315,25 +14317,16 @@ class AppLocalizationsTl extends AppLocalizations {
   String get processingPaused => 'Naka-pause ang pagproseso. Naabot mo na ang limitasyon ngayong buwan.';
 
   @override
-  String get processingStored =>
-      'Naka-save ang iyong mga recording at transcript. Mananatiling naghihintay ang mga recording hanggang piliin mong iproseso ang mga ito.';
+  String get processingStored => 'Na-save ang mga recording mo para sa ibang pagkakataon.';
 
   @override
-  String processingWaiting(String duration, String percent) {
-    return '$duration ang naghihintay · Ang pagproseso ngayon ay gagamit ng humigit-kumulang $percent% ngayong buwan';
-  }
-
-  @override
-  String processingEstimate(String hours, String percent) {
-    return 'Humigit-kumulang $hours oras ng pagproseso · $percent% ng allowance ngayong buwan.';
+  String processingEstimate(String duration, String percent) {
+    return '$duration, $percent% ng oras ngayong buwan.';
   }
 
   @override
   String get processingNewestFirst =>
       'Uunahin naming iproseso ang pinakabagong mga recording hanggang sa kasya sa natitirang allowance. Maghihintay ang iba.';
-
-  @override
-  String get processingAction => 'Iproseso ang naghihintay na mga recording';
 
   @override
   String get processingProgress => 'Pinoproseso ang iyong naghihintay na mga recording…';
@@ -18399,6 +18392,102 @@ class AppLocalizationsTl extends AppLocalizations {
 
   @override
   String get doubleTapAskOmi => 'Magtanong kay Omi (naka-off ang isang tap)';
+
+  @override
+  String get memoryOnlyYouCanSee => 'Only you can see this';
+
+  @override
+  String get summaryEditChanged =>
+      'Nagbago ang buod, kaya hindi na-save ang iyong pag-edit. I-double tap ang buod para makita ang iyong teksto.';
+
+  @override
+  String taskAppNotDefault(String appName) {
+    return 'Na-save ang iyong pinili, pero hindi pa natatanggap ng $appName ang iyong mga gawain.';
+  }
+
+  @override
+  String get chooseAList => 'Choose a list';
+
+  @override
+  String otaUnconfirmed(Object deviceName) {
+    return 'Hindi kinumpirma ng $deviceName na tapos na ang update. Maghintay sandali, saka subukang muli para tingnan ang bersyon nito.';
+  }
+
+  @override
+  String get omiStillPaused => 'Naka-pause pa rin ang Omi';
+
+  @override
+  String get phoneCallNumberInvalid =>
+      'Mukhang hindi tama ang numero ng teleponong ito. Tingnan ito, o magdagdag ng country code.';
+
+  @override
+  String get planChangedNowMessage => 'Aktibo na ang bagong plano mo.';
+
+  @override
+  String get planChangedAfterTrialMessage =>
+      'Tutuloy ang libreng trial mo. Magsisimula ang bagong plano mo kapag natapos ito.';
+
+  @override
+  String get planChangeScheduledMonthlyMessage =>
+      'Naka-iskedyul na ang pagbabago! Itutuloy ang taunang plano mo hanggang matapos ang billing period mo, pagkatapos ay awtomatikong lilipat sa buwanan.';
+
+  @override
+  String get transcriptLineChanged => 'Nagbago ang linyang ito habang ine-edit mo ito. Buksan muli para itama ito.';
+
+  @override
+  String get aiGenIconFailedSendAgain =>
+      'Handa na ang app mo, pero hindi nagawa ang icon nito. Ipadala muli ang prompt mo para subukang buuin muli ang icon lang.';
+
+  @override
+  String get summaryTranscriptionFailedTitle => 'Hindi na-transcribe';
+
+  @override
+  String get tasksLoadFailed => 'Hindi na-load ang mga gawain mo.';
+
+  @override
+  String get couldNotLoadTask => 'Hindi na-load ang gawaing ito';
+
+  @override
+  String get homeLockedProcess => 'I-tap para i-process';
+
+  @override
+  String get processingLimitReached => 'Naabot na ang buwanang limit';
+
+  @override
+  String processingConfirmTitle(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'I-process ang $count recording?',
+      one: 'I-process ang $count recording?',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String processingAboutMinutes(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Humigit-kumulang $count minuto',
+      one: 'Humigit-kumulang $count minuto',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String processingAboutHours(num count, String hours) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Humigit-kumulang $hours oras',
+      one: 'Humigit-kumulang $hours oras',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get waitingForSound => 'Naghihintay ng tunog';
 
   @override
   String get pendantButtonTitle => 'Button ng Pendant';

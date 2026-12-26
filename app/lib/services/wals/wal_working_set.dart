@@ -194,17 +194,81 @@ extension _WalWorkingSet on LocalWalSyncImpl {
     ));
   }
 
+  Future<ColdHistorySummary> _coldHistorySummary() async {
+    final before = _coldBefore, owner = _currentWalOwnerUid(), revision = _coldHistoryRevision;
+    if (before == null) return summarizeColdHistory(const []);
+    final query = WalColdQuery(owners: _sessionOwners), exclude = _coldShadowKeys(before);
+    final totals = _useSqliteWorker
+        ? await WalHistoryReader.totals(query, exclude)
+        : await WalFileManager.summarizeColdRows(query, summarizeColdHistory, exclude: exclude);
+    if (owner != _currentWalOwnerUid() || revision != _coldHistoryRevision) return summarizeColdHistory(const []);
+    return totals ?? summarizeColdHistory(const []);
+  }
+
   Future<WalColdPage> _coldHistoryPage(WalColdCursor? after, int limit) async {
     final before = _coldBefore;
-    if (before == null) return const WalColdPage([], next: null);
-    final read = await WalFileManager.readColdRows(
-      WalColdQuery(owners: _sessionOwners, after: after, limit: limit),
-      exclude: _coldShadowKeys(before),
-    );
-    final rows = [
-      for (final (_, wal) in read.rows)
-        if (_walAdmittedAtLoad(wal)) wal,
-    ];
-    return WalColdPage(rows, next: read.scanned >= limit ? read.last : null);
+    if (before == null || limit <= 0) return WalColdPage([], next: null);
+    final worker = _useSqliteWorker;
+    if (worker) limit = min(limit, walColdHistoryPageSize);
+    final query = WalColdQuery(owners: _sessionOwners, after: after, limit: limit);
+    final exclude = _coldShadowKeys(before);
+    if (worker) {
+      final owner = _currentWalOwnerUid(), revision = _coldHistoryRevision;
+      final page = await WalHistoryReader.page(query, exclude);
+      if (page == null || owner != _currentWalOwnerUid() || revision != _coldHistoryRevision) {
+        return WalColdPage([], next: null);
+      }
+      return page;
+    }
+    final read = await WalFileManager.readColdRows(query, exclude: exclude);
+    return WalColdPage(read.rows.map((row) => row.$2).where(_walAdmittedAtLoad),
+        next: read.scanned >= limit ? read.last : null);
+  }
+}
+
+extension WalPlaybackHistory on LocalWalSyncImpl {
+  /// One keyset page per reply, including across equal start times. Only
+  /// rollback returns the original unfiltered, unbounded SQL selection.
+  Future<List<Wal>> coldPlaybackCandidates(String conversationId, String ownerUid,
+      {required int startSeconds,
+      required int endSeconds,
+      required ({double start, double end}) window,
+      void Function(WalColdPage)? onPage}) async {
+    final before = _coldBefore, revision = _coldHistoryRevision;
+    bool valid() =>
+        before == _coldBefore &&
+        revision == _coldHistoryRevision &&
+        ownerUid.isNotEmpty &&
+        ownerUid == _currentWalOwnerUid() &&
+        !_deletedOwners.contains(ownerUid);
+    if (before == null || !valid()) return const [];
+    final exclude = _coldShadowKeys(before), worker = _useSqliteWorker;
+    WalColdQuery query(WalColdCursor? after) => WalColdQuery(
+        owners: [ownerUid],
+        storage: WalStorage.disk.name,
+        conversationId: conversationId,
+        overlap: (start: startSeconds, end: endSeconds),
+        unstampedOverlapOnly: worker,
+        after: after);
+    if (!worker) {
+      final read = await WalFileManager.readColdRows(query(null), exclude: exclude);
+      if (!valid()) return const [];
+      final rows = read.rows.map((entry) => entry.$2);
+      onPage?.call(WalColdPage(rows, next: null));
+      return rows
+          .where((wal) => LocalConversationAudio.isCandidate(wal, ownerUid, conversationId, window.start, window.end))
+          .toList();
+    }
+
+    final matches = <Wal>[];
+    WalColdCursor? after;
+    do {
+      final page = await WalHistoryReader.playback(query(after), exclude, window);
+      if (page == null || !valid()) return const [];
+      onPage?.call(page);
+      matches.addAll(page.rows);
+      after = page.next;
+    } while (after != null);
+    return List.unmodifiable(matches);
   }
 }

@@ -38,7 +38,8 @@ class AppLocalizationsEn extends AppLocalizations {
       'Cloud copies are deleted from your account and all synced devices. Deletion is permanent once Undo expires.';
 
   @override
-  String get deleteConversationMessage => 'This also deletes its memories, tasks, and audio files.';
+  String get deleteConversationMessage =>
+      'Its tasks, audio and memories are deleted too, except memories you wrote or edited.';
 
   @override
   String get confirm => 'Confirm';
@@ -10018,7 +10019,8 @@ class AppLocalizationsEn extends AppLocalizations {
   }
 
   @override
-  String get deleteConversationsMessage => 'This also deletes their memories, tasks, and audio files.';
+  String get deleteConversationsMessage =>
+      'Their tasks, audio and memories are deleted too, except memories you wrote or edited.';
 
   @override
   String conversationsDeletedCount(int count) {
@@ -14184,25 +14186,16 @@ class AppLocalizationsEn extends AppLocalizations {
   String get processingPaused => 'Processing paused. You\'ve reached this month\'s limit.';
 
   @override
-  String get processingStored =>
-      'Your recordings and transcripts are saved. Waiting recordings stay waiting until you choose to process them.';
+  String get processingStored => 'Your recordings are saved for later.';
 
   @override
-  String processingWaiting(String duration, String percent) {
-    return '$duration waiting · Process now uses about $percent% of this month';
-  }
-
-  @override
-  String processingEstimate(String hours, String percent) {
-    return 'About $hours hours of processing · $percent% of this month\'s allowance.';
+  String processingEstimate(String duration, String percent) {
+    return '$duration, $percent% of this month\'s time.';
   }
 
   @override
   String get processingNewestFirst =>
       'We\'ll process the newest recordings first, up to what fits. The rest will stay waiting.';
-
-  @override
-  String get processingAction => 'Process waiting recordings';
 
   @override
   String get processingProgress => 'Processing your waiting recordings…';
@@ -18214,6 +18207,100 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get doubleTapAskOmi => 'Ask Omi (single tap off)';
+
+  @override
+  String get memoryOnlyYouCanSee => 'Only you can see this';
+
+  @override
+  String get summaryEditChanged =>
+      'The summary changed, so your edit wasn\'t saved. Double-tap the summary to see your text.';
+
+  @override
+  String taskAppNotDefault(String appName) {
+    return 'Your choice is saved, but $appName isn\'t getting your tasks yet.';
+  }
+
+  @override
+  String get chooseAList => 'Choose a list';
+
+  @override
+  String otaUnconfirmed(Object deviceName) {
+    return '$deviceName didn\'t confirm that the update finished. Wait a moment, then try again to check its version.';
+  }
+
+  @override
+  String get omiStillPaused => 'Omi is still paused';
+
+  @override
+  String get phoneCallNumberInvalid => 'This phone number doesn’t look right. Check it, or add the country code.';
+
+  @override
+  String get planChangedNowMessage => 'Your new plan is active now.';
+
+  @override
+  String get planChangedAfterTrialMessage => 'Your free trial continues. Your new plan starts when it ends.';
+
+  @override
+  String get planChangeScheduledMonthlyMessage =>
+      'Change scheduled! Your annual plan continues until the end of your billing period, then automatically switches to monthly.';
+
+  @override
+  String get transcriptLineChanged => 'This line changed while you were editing. Open it again to correct it.';
+
+  @override
+  String get aiGenIconFailedSendAgain =>
+      'Your app is ready, but its icon failed. Send your prompt again to retry only the icon.';
+
+  @override
+  String get summaryTranscriptionFailedTitle => 'Couldn\'t transcribe';
+
+  @override
+  String get tasksLoadFailed => 'Couldn\'t load your tasks.';
+
+  @override
+  String get couldNotLoadTask => 'Couldn\'t load this task';
+
+  @override
+  String get homeLockedProcess => 'Tap to process';
+
+  @override
+  String get processingLimitReached => 'Monthly limit reached';
+
+  @override
+  String processingConfirmTitle(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Process $count recordings?',
+      one: 'Process $count recording?',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String processingAboutMinutes(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'About $count minutes',
+      one: 'About $count minute',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String processingAboutHours(num count, String hours) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'About $hours hours',
+      one: 'About $hours hour',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get waitingForSound => 'Waiting for sound';
 
   @override
   String get pendantButtonTitle => 'Pendant Button';

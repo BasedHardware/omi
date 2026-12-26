@@ -175,7 +175,7 @@ def _shadow_snapshot(monkeypatch, jobs, extra=None, *, omit=False, overflow=Fals
     return census.sample(None, 100, budget), budget
 
 
-@pytest.mark.parametrize('authority', ['ok', 'generation', 'journal', 'deleted', 'redirect', 'private'])
+@pytest.mark.parametrize('authority', ['ok', 'generation', 'deleted', 'redirect', 'private'])
 def test_shadow_projects_real_fifo_and_authority_without_writes(monkeypatch, authority):
     from dataclasses import replace
     from utils.batch_pipeline import claimable_ready as census
@@ -188,14 +188,10 @@ def test_shadow_projects_real_fifo_and_authority_without_writes(monkeypatch, aut
         scheduler.enqueue(replace(item(name), conversation_id='source'), 20)
     owner = owner_key('heavy')
     store.rows['jobs', 'one']['privacy_generation'] = 0
-    monkeypatch.setattr(census, 'stage_name', lambda: 'dev')
     monkeypatch.setattr(census.protected, 'enabled', lambda: False)
     extra = {}
     if authority == 'generation':
         extra['batch_pipeline_privacy/' + owner] = {'generation': 1}
-    if authority == 'journal':
-        store.rows['jobs', 'one']['journal_generation'] = 2
-        extra['pendant_journal_dev/' + owner] = {'generation': 3, 'state': 'open'}
     if authority == 'deleted':
         extra['users/heavy/deleted_conversations/source'] = {}
     if authority == 'redirect':
@@ -332,7 +328,6 @@ def test_within_limits_skips_recent_privacy_parked_fifo_without_walking_tail(mon
     for index in range(2):
         scheduler.enqueue(replace(item(f'live-{index}'), owner_id='live', priority=Priority.RECENT), 99)
 
-    monkeypatch.setattr(census, 'stage_name', lambda: 'dev')
     extra = {
         'users/parked': {},
         'batch_pipeline_privacy/' + owner_key('parked'): {'generation': 0},
@@ -367,7 +362,6 @@ def test_within_limits_skips_deleted_capture_source_fifo_head(monkeypatch):
             99,
         )
 
-    monkeypatch.setattr(census, 'stage_name', lambda: 'dev')
     extra = {
         'users/parked-source': {},
         'batch_pipeline_privacy/' + owner_key('parked-source'): {'generation': 0},
@@ -388,7 +382,6 @@ def test_within_limits_stops_early_on_ahead_and_deep_thresholds(monkeypatch):
     scheduler = Scheduler(store)
     for index in range(10):
         scheduler.enqueue(replace(item(f'recent-{index}'), priority=Priority.RECENT), 50)
-    monkeypatch.setattr(census, 'stage_name', lambda: 'dev')
     idle_at_5, budget_at_5 = _within_limits_snapshot(monkeypatch, store.rows, max_ahead=5, max_deep=32)
     assert idle_at_5 is False
     idle_at_11, budget_at_11 = _within_limits_snapshot(monkeypatch, store.rows, max_ahead=11, max_deep=32)
@@ -412,7 +405,6 @@ def test_within_limits_skips_duration_blocked_head_without_walking_tail(monkeypa
     dur_scheduler = Scheduler(dur_store)
     for index in range(10):
         dur_scheduler.enqueue(replace(item(f'long-{index}'), priority=Priority.RECENT, duration_seconds=7200.0), 50)
-    monkeypatch.setattr(census, 'stage_name', lambda: 'dev')
     monkeypatch.setenv('BATCH_PIPELINE_UNIT_SECONDS', '3600')
     idle_dur, budget_dur = _within_limits_snapshot(monkeypatch, dur_store.rows, max_ahead=5, max_deep=32)
     assert idle_dur is True
@@ -430,7 +422,6 @@ def test_within_limits_skips_not_yet_due_head_and_counts_due_follower(monkeypatc
     scheduler.enqueue(replace(item('due-1'), priority=Priority.RECENT), 50)
     scheduler.enqueue(replace(item('due-2'), priority=Priority.RECENT), 50)
     store.rows['jobs', 'future']['available_at'] = 200
-    monkeypatch.setattr(census, 'stage_name', lambda: 'dev')
     assert _within_limits_snapshot(monkeypatch, store.rows, now=100, max_ahead=2, max_deep=32)[0] is False
     assert _within_limits_snapshot(monkeypatch, store.rows, now=100, max_ahead=3, max_deep=32)[0] is True
 
@@ -445,7 +436,6 @@ def test_within_limits_fails_closed_on_broken_fifo_or_budget(monkeypatch):
     scheduler = Scheduler(store)
     scheduler.enqueue(replace(item('first'), priority=Priority.RECENT), 50)
     scheduler.enqueue(replace(item('second'), priority=Priority.RECENT), 50)
-    monkeypatch.setattr(census, 'stage_name', lambda: 'dev')
 
     with pytest.raises(census.Incomplete, match='partial batch'):
         _within_limits_snapshot(monkeypatch, store.rows, omit=True)
@@ -489,7 +479,6 @@ def test_row_budget_overflow_publishes_bounded_ring_census(monkeypatch):
     for index in range(3):
         scheduler.enqueue(replace(item(f'live-{index}'), owner_id='live', priority=Priority.RECENT), 99)
     scheduler.enqueue(replace(item('deep-0'), owner_id='live', priority=Priority.DEEP), 99)
-    monkeypatch.setattr(census, 'stage_name', lambda: 'dev')
     monkeypatch.setattr(census.protected, 'enabled', lambda: False)
     extra = {
         'users/parked': {},
@@ -548,7 +537,6 @@ def test_bounded_census_counts_foreground_before_idle_only_deep(monkeypatch):
         scheduler.enqueue(replace(item(f'{owner}-unit', owner), priority=Priority.DEEP), 99)
     for index in range(2):
         scheduler.enqueue(replace(item(f'recent-{index}', recent_owner), priority=Priority.RECENT), 99)
-    monkeypatch.setattr(census, 'stage_name', lambda: 'dev')
     monkeypatch.setattr(census.protected, 'enabled', lambda: False)
     extra = {}
     for owner in (*deep_owners, recent_owner):
@@ -576,7 +564,6 @@ def test_bounded_ring_census_still_fails_closed(monkeypatch):
     scheduler = Scheduler(store)
     for key in ('first', 'second'):
         scheduler.enqueue(item(key), 0)
-    monkeypatch.setattr(census, 'stage_name', lambda: 'dev')
     with pytest.raises(census.Incomplete, match='partial batch'):
         _shadow_snapshot(monkeypatch, store.rows, omit=True, overflow=True)
     monkeypatch.setattr(census, 'MAX_POINTS', 10)
@@ -618,7 +605,6 @@ def test_bounded_census_counts_nothing_behind_prod_parked_heads(monkeypatch):
         fifo(owner, conversation, 10)
     fifo('held', 'any', 10, Priority.DEEP)  # owner privacy hold (1)
     fifo('live', 'live-head', 4)
-    monkeypatch.setattr(census, 'stage_name', lambda: 'dev')
     monkeypatch.setattr(census.protected, 'enabled', lambda: False)
     extra = {}
     for owner in (*parked, 'held', 'live'):

@@ -95,6 +95,7 @@ from utils.batch_pipeline.intake_support import (
     upload_capture_trust,
     upload_decoder,
 )
+from utils.batch_pipeline.intake_language import SAMPLE_SCAN_SECONDS, classify_unsampled_unit, pack_speech_windows
 from utils.batch_pipeline.intake_silence import (
     MAX_VAD_SCAN_SECONDS,
     inspect_intake_audio,
@@ -148,7 +149,6 @@ HELD_REASON_CODE = 'batch_unit_held'
 ALLOWANCE_HELD_REASON_CODE = 'allowance_held'
 
 
-SAMPLE_SCAN_SECONDS = 600  # a sampled upload is held and classified whole up to this much audio; larger stays legacy
 INTAKE_PROBE_SECONDS = 1.0
 
 
@@ -164,22 +164,7 @@ def _speech_windows(wav: bytes) -> list[bytes] | None:
         if (source.getnchannels(), source.getsampwidth(), source.getframerate()) != (1, 2, 16000):
             raise ValueError('speech sample requires 16kHz mono PCM16')
         pcm = source.readframes(SAMPLE_SCAN_SECONDS * 16000)
-    return _pack_speech_windows(pcm, offline_pcm_speech_segments(pcm))
-
-
-def _pack_speech_windows(pcm, spans):
-    speech = b''.join(pcm[int(span['start'] * 16000) * 2 : int(span['end'] * 16000) * 2] for span in spans)
-    if not speech:
-        return None
-    step = 30 * 32000
-    windows = []
-    for start in [0, *(min(start, len(speech) - step) for start in range(step, len(speech), step))]:
-        output = io.BytesIO()
-        with wave.open(output, 'wb') as target:
-            target.setparams((1, 2, 16000, 0, 'NONE', 'not compressed'))
-            target.writeframes(speech[start : start + step])
-        windows.append(output.getvalue())
-    return windows
+    return pack_speech_windows(pcm, offline_pcm_speech_segments(pcm))
 
 
 def _batch_admission(user: dict, target: dict) -> tuple[str | None, str | None]:
@@ -826,11 +811,6 @@ def _upload_route_inputs(
     return admission_language, sampled
 
 
-def _intake_mode(uid, admission_store):
-    # Committed journal content cannot fall back to a legacy claimant.
-    return LegacySyncMode.DARK if admission_store is not None else legacy_dark.current_mode(uid)
-
-
 async def _go_admission_refusal(uid, backfill, user, intake_context, conversation_id, target) -> JSONResponse | None:
     if backfill is not None and go_session_intake.step0_session_cohort_contains(uid):
         # Protected Step 0 sends no content manifest, so it cannot own this acknowledgement.
@@ -969,7 +949,6 @@ async def accept_upload(
     release: str | None = None,
     tail_capture_received_at: float | None = None,
     _coalescing_group: dict | None = None,
-    admission_store: FirestoreStore | None = None,
     backfill: go_backfill.Backfill | None = None,
 ) -> JSONResponse | None:
     """None preserves a prior legacy receipt; batch outcomes never fall through.
@@ -1007,17 +986,14 @@ async def accept_upload(
         return go_session_intake.record_refusal(target.get('record_lane_owner'), 'go_record_target')
 
     try:
-        # A journal store is fenced per claim. Never cache it in the namespace-wide shadow store.
         store = await run_blocking(
-            db_executor, lambda: admission_store or shadow_from_env(FirestoreStore(f'batch_pipeline_{current_stage()}'))
+            db_executor, lambda: shadow_from_env(FirestoreStore(f'batch_pipeline_{current_stage()}'))
         )
         previous = await run_blocking(db_executor, store.run, lambda tx: tx.get('content', f'{uid}/{content_id}'))
         previous = await _coalescing_previous(store, previous, public_job_id, _coalescing_group)
         # A lost reply can reach the generic content fast path before target
         # discovery. Never acknowledge a Record alias as an ordinary batch job.
-        replay_eligible = all(
-            value is None for value in (decode, repair_job_id, _coalescing_group, release, admission_store)
-        )
+        replay_eligible = all(value is None for value in (decode, repair_job_id, _coalescing_group, release))
         early = await _prior_record_replay(
             store, uid, conversation_id, previous, routing_pin, replay_eligible, replay_record, policy
         )
@@ -1052,7 +1028,7 @@ async def accept_upload(
             return pin
         mobile_wal_ids = await _mobile_upload_files(store, uid, content_id, paths, decode)
         byok_on_python = byok_held_on_python(uid, byok_enabled)  # SCA-4373 BYOK percent
-        if backfill and pin.admits_go and admission_store is None:
+        if backfill and pin.admits_go:
             backfill = replace(backfill, pinned_hold=True)
         routed = go_backfill.eligible(
             backfill,
@@ -1060,19 +1036,16 @@ async def accept_upload(
             content_id,
             lane,
             decode,
-            admission_store,
             previous,
             byok_enabled,
             repair_job_id,
             _coalescing_group,
             session_log_configured,
         )
-        if pin.admits_go and (
-            byok_on_python or not session_log_configured() or (admission_store is not None and not routed)
-        ):
+        if pin.admits_go and (byok_on_python or not session_log_configured()):
             return sync_unavailable_response('go_intake_ineligible')
         phase = 'ownership_fence'
-        mode = await run_blocking(db_executor, _intake_mode, uid, admission_store)
+        mode = await run_blocking(db_executor, legacy_dark.current_mode, uid)
         adopt = None
         if previous:
             if mode is LegacySyncMode.ON:
@@ -1115,7 +1088,6 @@ async def accept_upload(
             requires_compute_admission=True,
             conversation_id=conversation_id,
             privacy_generation=_coalescing_generation(_coalescing_group),
-            journal_generation=getattr(admission_store, 'generation', None),
             capture_source_conversation_id=(intake_context or {}).get('capture_source_conversation_id'),
         )
         phase = 'authorization'
@@ -1144,26 +1116,24 @@ async def accept_upload(
             if routed and go_backfill.supports_target(conversation_id, target):
                 pin, response = await _enroll_backfill(uid, store, content_id, pin, previous, mode, policy, user, lane)
                 return pin, response, None
-            refusal_cause = None
-            if admission_store is None:
-                pin, refusal_cause = await go_session_intake.enroll_external_owner(
-                    uid,
-                    store,
-                    content_id,
-                    pin,
-                    previous,
-                    mode,
-                    policy,
-                    mobile_wal_ids=mobile_wal_ids,
-                    exclusions=(
-                        byok_on_python,
-                        repair_job_id,
-                        decode,
-                        release,
-                        _coalescing_group,
-                        record_owner,
-                    ),
-                )
+            pin, refusal_cause = await go_session_intake.enroll_external_owner(
+                uid,
+                store,
+                content_id,
+                pin,
+                previous,
+                mode,
+                policy,
+                mobile_wal_ids=mobile_wal_ids,
+                exclusions=(
+                    byok_on_python,
+                    repair_job_id,
+                    decode,
+                    release,
+                    _coalescing_group,
+                    record_owner,
+                ),
+            )
             return pin, None, refusal_cause
 
         pin, response, refusal_cause = await enroll_owner(pin)
@@ -1242,7 +1212,6 @@ async def accept_upload(
             pin,
             mode,
             batch_enabled,
-            journal=admission_store is not None,
             byok=byok_enabled,
             repair=repair_job_id is not None,
             release=bool(release),
@@ -1251,7 +1220,7 @@ async def accept_upload(
             record_target=bool(target.get('record_lane_owner')),
             prior_content=bool(previous),
         )
-        refused = _python_intake_refused_code(previous, decode, admission_store, conversation_id, target, routed)
+        refused = _python_intake_refused_code(previous, decode, conversation_id, target, routed)
         if refused:
             return _python_intake_refusal(refused)
         route_inputs = _upload_route_inputs(store, user, target, mode, seed, evidence)
@@ -1511,7 +1480,9 @@ async def accept_upload(
                     language_decision = decisions[index]
                 else:
                     phase = 'language_probe'
-                    language_decision, _ = await _classify_unit(memo, store, item, input_language, unit.wav)
+                    language_decision = await classify_unsampled_unit(
+                        _classify_unit, memo, store, item, input_language, unit.wav, target, user
+                    )
                 proof = _frozen_language_proof(input_language, language_decision)
                 await _route_guarded_unit(
                     unit_routes,
@@ -2047,7 +2018,7 @@ async def _sample_language_units(
             if inspected is None:
                 return _sampled_refusal(target, user, evidence)
             pcm, duration, spans = inspected
-            speech = await run_blocking(sync_executor, _pack_speech_windows, pcm, spans)
+            speech = await run_blocking(sync_executor, pack_speech_windows, pcm, spans)
             if not spans:
                 silent[len(queue)] = duration
         else:
@@ -2249,13 +2220,12 @@ def _expired_go_receipt(previous, repair_job_id) -> bool:
     return repair_job_id is None and previous.get('engine') == 'go' and previous.get('status') == 'go_session_receipt'
 
 
-def _python_intake_refused_code(previous, decode, admission_store, conversation_id, target, routed) -> str | None:
-    # Go never adopts content a prior owner holds; held and journal audio stays server-side
-    # (cap hold defers, journal stays claimed) and the client keeps its audio and retries.
+def _python_intake_refused_code(previous, decode, conversation_id, target, routed) -> str | None:
+    # Go never adopts content a prior owner holds; held audio stays server-side.
     # A helper keeps accept_upload under Pyright's code-flow complexity limit.
-    if not (previous or decode is not None or admission_store is not None) or not python_intake_refused():
+    if not (previous or decode is not None) or not python_intake_refused():
         return None
-    if decode is not None and admission_store is None:
+    if decode is not None:
         # A held file that intake would refuse even when the owner's other held files are taken.
         if conversation_id and (not target or target.get('deleted')):
             return 'go_missing_target'

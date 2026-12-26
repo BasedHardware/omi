@@ -80,8 +80,7 @@ def test_legacy_enrollment_audio_repair_reaches_all_consumers(monkeypatch, surfa
     load = lambda uid, **kw: owner_profile.load_owner_embedding(
         uid,
         users=users,
-        audio_loader=lambda uid: 'fake',
-        read_file=lambda path: b'enrolled',
+        audio_loader=lambda uid: b'enrolled',
         extractor=lambda *a: np.array([[1.0, 0.0]]),
     )
     if surface == 'sync':

@@ -36,7 +36,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get conversationDeleteCloudWarning => '云端副本将从你的账号和所有已同步的设备中删除。撤销期限过后将永久删除。';
 
   @override
-  String get deleteConversationMessage => '这也将删除相关的记忆、任务和音频文件。';
+  String get deleteConversationMessage => '相关任务、音频和记忆也会被删除。你写过或编辑过的记忆会保留。';
 
   @override
   String get confirm => '确认';
@@ -9854,7 +9854,7 @@ class AppLocalizationsZh extends AppLocalizations {
   }
 
   @override
-  String get deleteConversationsMessage => '这也会删除它们的记忆、任务和音频文件。';
+  String get deleteConversationsMessage => '相关任务、音频和记忆也会被删除。你写过或编辑过的记忆会保留。';
 
   @override
   String conversationsDeletedCount(int count) {
@@ -13976,23 +13976,15 @@ class AppLocalizationsZh extends AppLocalizations {
   String get processingPaused => '处理已暂停。你已达到本月上限。';
 
   @override
-  String get processingStored => '你的录音和转录文本已保存。等待中的录音会继续等待，直到你选择处理。';
+  String get processingStored => '您的录音已保存，稍后可处理。';
 
   @override
-  String processingWaiting(String duration, String percent) {
-    return '$duration等待中 · 立即处理将使用本月约$percent%的额度';
-  }
-
-  @override
-  String processingEstimate(String hours, String percent) {
-    return '约$hours小时的处理 · 本月额度的$percent%。';
+  String processingEstimate(String duration, String percent) {
+    return '$duration，占本月时长的 $percent%。';
   }
 
   @override
   String get processingNewestFirst => '我们会在剩余额度内优先处理最新的录音，其余录音将继续等待。';
-
-  @override
-  String get processingAction => '处理等待中的录音';
 
   @override
   String get processingProgress => '正在处理等待中的录音…';
@@ -17925,6 +17917,97 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get doubleTapAskOmi => '询问 Omi（单击已关闭）';
+
+  @override
+  String get memoryOnlyYouCanSee => 'Only you can see this';
+
+  @override
+  String get summaryEditChanged => '摘要已更改，因此您的编辑未保存。双击摘要即可查看您的文本。';
+
+  @override
+  String taskAppNotDefault(String appName) {
+    return '您的选择已保存，但 $appName 还没有收到您的任务。';
+  }
+
+  @override
+  String get chooseAList => 'Choose a list';
+
+  @override
+  String otaUnconfirmed(Object deviceName) {
+    return '$deviceName 未确认更新已完成。请稍等片刻，然后重试以检查其版本。';
+  }
+
+  @override
+  String get omiStillPaused => 'Omi 仍处于暂停状态';
+
+  @override
+  String get phoneCallNumberInvalid => '此电话号码似乎不正确。请检查号码，或添加国家/地区代码。';
+
+  @override
+  String get planChangedNowMessage => '您的新方案现已生效。';
+
+  @override
+  String get planChangedAfterTrialMessage => '您的免费试用将继续进行。新方案将在试用结束后开始。';
+
+  @override
+  String get planChangeScheduledMonthlyMessage => '已计划更改！您的年度方案将持续到账单周期结束，之后自动切换为月度方案。';
+
+  @override
+  String get transcriptLineChanged => '您编辑时此行已发生更改。请重新打开以更正。';
+
+  @override
+  String get aiGenIconFailedSendAgain => '您的应用已生成，但图标生成失败。请重新发送提示词，仅重新生成图标。';
+
+  @override
+  String get summaryTranscriptionFailedTitle => '无法转录';
+
+  @override
+  String get tasksLoadFailed => '无法加载您的任务。';
+
+  @override
+  String get couldNotLoadTask => '无法加载此任务';
+
+  @override
+  String get homeLockedProcess => '点按以处理';
+
+  @override
+  String get processingLimitReached => '已达到每月上限';
+
+  @override
+  String processingConfirmTitle(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '要处理 $count 条录音吗？',
+      one: '要处理 $count 条录音吗？',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String processingAboutMinutes(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '约 $count 分钟',
+      one: '约 $count 分钟',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String processingAboutHours(num count, String hours) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '约 $hours 小时',
+      one: '约 $hours 小时',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get waitingForSound => '正在等待声音';
 
   @override
   String get pendantButtonTitle => '挂坠按钮';

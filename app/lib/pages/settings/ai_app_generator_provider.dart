@@ -23,6 +23,15 @@ enum GenerationStep { creatingPlan, developingLogic, designingApp, generatingIco
 
 /// Provider for the AI App Generator feature
 class AiAppGeneratorProvider extends ChangeNotifier {
+  AiAppGeneratorProvider({
+    Future<Map<String, dynamic>?> Function(String prompt)? generateFromPrompt,
+    Future<String?> Function(String name, String description, String category)? generateIcon,
+  })  : _generateFromPrompt = generateFromPrompt ?? generateAppFromPrompt,
+        _generateIcon = generateIcon ?? generateAppIcon;
+
+  final Future<Map<String, dynamic>?> Function(String prompt) _generateFromPrompt;
+  final Future<String?> Function(String name, String description, String category) _generateIcon;
+
   AppProvider? appProvider;
 
   // State
@@ -34,6 +43,9 @@ class AiAppGeneratorProvider extends ChangeNotifier {
   // Sample prompts
   List<String> _samplePrompts = [];
   bool _isLoadingPrompts = false;
+
+  // The prompt whose app text is ready and lacks only its icon: sending it again retries the icon.
+  String? _promptAwaitingIcon;
 
   // Generated app data
   String? _generatedName;
@@ -143,6 +155,13 @@ class AiAppGeneratorProvider extends ChangeNotifier {
       return false;
     }
 
+    if (prompt == _promptAwaitingIcon) {
+      final generated = await regenerateIcon();
+      if (generated) _promptAwaitingIcon = null;
+      return generated;
+    }
+
+    _promptAwaitingIcon = null;
     _state = GenerationState.generatingApp;
     _errorMessage = null;
 
@@ -157,7 +176,7 @@ class AiAppGeneratorProvider extends ChangeNotifier {
       _updateStep(GenerationStep.developingLogic, 'Crafting app logic…');
 
       // Generate app configuration
-      final appData = await generateAppFromPrompt(prompt);
+      final appData = await _generateFromPrompt(prompt);
 
       if (appData == null) {
         _state = GenerationState.error;
@@ -181,15 +200,17 @@ class AiAppGeneratorProvider extends ChangeNotifier {
       _state = GenerationState.generatingIcon;
       _updateStep(GenerationStep.generatingIcon, globalNavigatorKey.currentContext!.l10n.aiGenCreatingAppIcon);
 
-      final iconBase64 = await generateAppIcon(
+      final iconBase64 = await _generateIcon(
         _generatedName ?? 'App',
         _generatedDescription ?? '',
         _generatedCategory ?? 'other',
       );
 
-      if (iconBase64 != null) {
-        _generatedIconBytes = base64Decode(iconBase64);
+      if (iconBase64 == null) {
+        if (_generatedName != null && _generatedDescription != null) _promptAwaitingIcon = prompt;
+        return _iconFailed();
       }
+      _generatedIconBytes = base64Decode(iconBase64);
 
       // Step 5: Final touches
       _updateStep(GenerationStep.finalTouches, 'Final touches…');
@@ -207,6 +228,14 @@ class AiAppGeneratorProvider extends ChangeNotifier {
     }
   }
 
+  bool _iconFailed() {
+    _state = GenerationState.error;
+    final l10n = globalNavigatorKey.currentContext!.l10n;
+    _errorMessage = _generatedIconBytes == null ? l10n.aiGenIconFailedSendAgain : l10n.aiGenFailedToRegenerateIcon;
+    notifyListeners();
+    return false;
+  }
+
   /// Regenerate just the icon
   Future<bool> regenerateIcon() async {
     if (_generatedName == null || _generatedDescription == null) {
@@ -218,21 +247,16 @@ class AiAppGeneratorProvider extends ChangeNotifier {
     notifyListeners();
 
     try {
-      final iconBase64 = await generateAppIcon(_generatedName!, _generatedDescription!, _generatedCategory ?? 'other');
-
-      if (iconBase64 != null) {
-        _generatedIconBytes = base64Decode(iconBase64);
-      }
+      final iconBase64 = await _generateIcon(_generatedName!, _generatedDescription!, _generatedCategory ?? 'other');
+      if (iconBase64 == null) return _iconFailed();
+      _generatedIconBytes = base64Decode(iconBase64);
 
       _state = GenerationState.idle;
       notifyListeners();
-      return iconBase64 != null;
+      return true;
     } catch (e) {
       Logger.debug('Error regenerating icon: $e');
-      _state = GenerationState.error;
-      _errorMessage = globalNavigatorKey.currentContext!.l10n.aiGenFailedToRegenerateIcon;
-      notifyListeners();
-      return false;
+      return _iconFailed();
     }
   }
 
@@ -367,6 +391,7 @@ class AiAppGeneratorProvider extends ChangeNotifier {
     _generatedChatPrompt = null;
     _generatedMemoryPrompt = null;
     _generatedIconBytes = null;
+    _promptAwaitingIcon = null;
     _createdAppId = null;
     _makePublic = false;
     _isPaid = false;

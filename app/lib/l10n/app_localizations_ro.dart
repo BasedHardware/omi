@@ -38,7 +38,8 @@ class AppLocalizationsRo extends AppLocalizations {
       'Copiile din cloud se șterg din contul tău și de pe toate dispozitivele sincronizate. Ștergerea este definitivă după expirarea perioadei de anulare.';
 
   @override
-  String get deleteConversationMessage => 'Aceasta va șterge și amintirile, sarcinile și fișierele audio asociate.';
+  String get deleteConversationMessage =>
+      'Se șterg și sarcinile, înregistrările audio și amintirile asociate. Amintirile pe care le-ai scris sau editat se păstrează.';
 
   @override
   String get confirm => 'Confirmă';
@@ -10080,7 +10081,8 @@ class AppLocalizationsRo extends AppLocalizations {
   }
 
   @override
-  String get deleteConversationsMessage => 'Se vor șterge și amintirile, sarcinile și fișierele audio ale acestora.';
+  String get deleteConversationsMessage =>
+      'Se șterg și sarcinile, înregistrările audio și amintirile asociate. Amintirile pe care le-ai scris sau editat se păstrează.';
 
   @override
   String conversationsDeletedCount(int count) {
@@ -14264,25 +14266,16 @@ class AppLocalizationsRo extends AppLocalizations {
   String get processingPaused => 'Procesarea este în pauză. Ai atins limita pentru această lună.';
 
   @override
-  String get processingStored =>
-      'Înregistrările și transcrierile tale sunt salvate. Înregistrările în așteptare vor rămâne așa până alegi să le procesezi.';
+  String get processingStored => 'Înregistrările tale sunt salvate pentru mai târziu.';
 
   @override
-  String processingWaiting(String duration, String percent) {
-    return '$duration în așteptare · Procesarea acum folosește aproximativ $percent% din această lună';
-  }
-
-  @override
-  String processingEstimate(String hours, String percent) {
-    return 'Aproximativ $hours ore de procesare · $percent% din cota acestei luni.';
+  String processingEstimate(String duration, String percent) {
+    return '$duration, $percent% din timpul acestei luni.';
   }
 
   @override
   String get processingNewestFirst =>
       'Vom procesa mai întâi cele mai noi înregistrări, în limita cotei disponibile. Restul vor rămâne în așteptare.';
-
-  @override
-  String get processingAction => 'Procesează înregistrările în așteptare';
 
   @override
   String get processingProgress => 'Se procesează înregistrările în așteptare…';
@@ -18324,6 +18317,102 @@ class AppLocalizationsRo extends AppLocalizations {
 
   @override
   String get doubleTapAskOmi => 'Întreabă Omi (tap unic dezactivat)';
+
+  @override
+  String get memoryOnlyYouCanSee => 'Only you can see this';
+
+  @override
+  String get summaryEditChanged =>
+      'Rezumatul s-a schimbat, așa că modificarea ta nu a fost salvată. Atinge de două ori rezumatul ca să îți vezi textul.';
+
+  @override
+  String taskAppNotDefault(String appName) {
+    return 'Alegerea ta este salvată, dar $appName nu primește încă sarcinile tale.';
+  }
+
+  @override
+  String get chooseAList => 'Choose a list';
+
+  @override
+  String otaUnconfirmed(Object deviceName) {
+    return '$deviceName nu a confirmat că actualizarea s-a încheiat. Așteaptă puțin, apoi încearcă din nou ca să verifici versiunea.';
+  }
+
+  @override
+  String get omiStillPaused => 'Omi este încă în pauză';
+
+  @override
+  String get phoneCallNumberInvalid => 'Acest număr de telefon nu pare corect. Verifică-l sau adaugă prefixul țării.';
+
+  @override
+  String get planChangedNowMessage => 'Noul tău plan este activ acum.';
+
+  @override
+  String get planChangedAfterTrialMessage =>
+      'Perioada de probă gratuită continuă. Noul tău plan începe după ce aceasta se termină.';
+
+  @override
+  String get planChangeScheduledMonthlyMessage =>
+      'Modificare programată! Planul tău anual continuă până la sfârșitul perioadei de facturare, apoi trece automat la cel lunar.';
+
+  @override
+  String get transcriptLineChanged =>
+      'Această linie s-a schimbat în timp ce o editai. Deschide-o din nou pentru a o corecta.';
+
+  @override
+  String get aiGenIconFailedSendAgain =>
+      'Aplicația ta este gata, dar iconița ei a eșuat. Trimite din nou promptul pentru a reîncerca doar iconița.';
+
+  @override
+  String get summaryTranscriptionFailedTitle => 'Nu s-a putut transcrie';
+
+  @override
+  String get tasksLoadFailed => 'Nu s-au putut încărca sarcinile tale.';
+
+  @override
+  String get couldNotLoadTask => 'Nu s-a putut încărca această sarcină';
+
+  @override
+  String get homeLockedProcess => 'Atinge pentru a procesa';
+
+  @override
+  String get processingLimitReached => 'Limită lunară atinsă';
+
+  @override
+  String processingConfirmTitle(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Procesezi $count înregistrări?',
+      one: 'Procesezi $count înregistrare?',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String processingAboutMinutes(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Aproximativ $count minute',
+      one: 'Aproximativ $count minut',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String processingAboutHours(num count, String hours) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Aproximativ $hours ore',
+      one: 'Aproximativ $hours oră',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get waitingForSound => 'Se așteaptă sunet';
 
   @override
   String get pendantButtonTitle => 'Butonul pendantului';

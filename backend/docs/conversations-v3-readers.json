@@ -123,6 +123,10 @@
     "policy": "storage",
     "reason": "Reads only the fields that place a recording in time and custody for one owner-scoped conversation, by id, to count whether the live lane stored the held minutes; a deletion marker reads as gone and nothing is written."
   },
+  "backend/database/conversation_batch_purge_jobs.py:collection": {
+    "policy": "storage",
+    "reason": "The erasure worker checks whether the owner's conversation still exists before clearing a released hold's deferral."
+  },
   "backend/database/conversation_tombstones.py:collection": {
     "policy": "both",
     "reason": "Capture, audio, sync, custody, retention, export, deletion or v3 construction owns recording-layer access; all lookups remain scoped to their owner."
@@ -186,6 +190,10 @@
   "backend/database/frame_requests.py:collection": {
     "policy": "storage",
     "reason": "Persistence boundary: user-scoped storage and authoritative lifecycle/privacy/custody metadata. Public-facing methods apply the central visibility predicate."
+  },
+  "backend/database/free_history.py:collection": {
+    "policy": "conversations",
+    "reason": "Asks only whether an account has a note older than a date before it is told that older notes will be hidden. Skips recordings, deleted, discarded, locked and hidden rows, and returns no content."
   },
   "backend/database/hidden_noise_counts.py:collection": {
     "policy": "storage",

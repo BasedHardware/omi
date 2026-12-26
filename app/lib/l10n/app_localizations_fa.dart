@@ -38,7 +38,8 @@ class AppLocalizationsFa extends AppLocalizations {
       'نسخه‌های ابری از حساب شما و همه دستگاه‌های همگام‌سازی‌شده حذف می‌شوند. پس از پایان مهلت بازگشت، حذف دائمی است.';
 
   @override
-  String get deleteConversationMessage => 'این عمل باعث حذف یادداشت‌های، وظایف و فایل‌های صوتی مرتبط نیز می‌شود.';
+  String get deleteConversationMessage =>
+      'وظایف، فایل‌های صوتی و یادداشت‌های مرتبط هم حذف می‌شوند. یادداشت‌هایی که نوشته یا ویرایش کرده‌اید باقی می‌مانند.';
 
   @override
   String get confirm => 'تایید';
@@ -10027,7 +10028,8 @@ class AppLocalizationsFa extends AppLocalizations {
   }
 
   @override
-  String get deleteConversationsMessage => 'این کار یادها، وظایف و فایل‌های صوتی آن‌ها را هم حذف می‌کند.';
+  String get deleteConversationsMessage =>
+      'وظایف، فایل‌های صوتی و یادداشت‌های مرتبط هم حذف می‌شوند. یادداشت‌هایی که نوشته یا ویرایش کرده‌اید باقی می‌مانند.';
 
   @override
   String conversationsDeletedCount(int count) {
@@ -14197,25 +14199,16 @@ class AppLocalizationsFa extends AppLocalizations {
   String get processingPaused => 'پردازش متوقف شد. به سقف این ماه رسیده‌اید.';
 
   @override
-  String get processingStored =>
-      'ضبط‌ها و متن‌های شما ذخیره شده‌اند. ضبط‌های منتظر تا زمانی که پردازش را انتخاب کنید در انتظار می‌مانند.';
+  String get processingStored => 'ضبط‌های شما برای بعد ذخیره می‌مانند.';
 
   @override
-  String processingWaiting(String duration, String percent) {
-    return '$duration در انتظار · پردازش اکنون حدود $percent% از سهم این ماه را مصرف می‌کند';
-  }
-
-  @override
-  String processingEstimate(String hours, String percent) {
-    return 'حدود $hours ساعت پردازش · $percent% از سهم این ماه.';
+  String processingEstimate(String duration, String percent) {
+    return '$duration، $percent% از زمان این ماه.';
   }
 
   @override
   String get processingNewestFirst =>
       'جدیدترین ضبط‌ها را ابتدا تا حد سهم باقی‌مانده پردازش می‌کنیم. بقیه در انتظار می‌مانند.';
-
-  @override
-  String get processingAction => 'پردازش ضبط‌های منتظر';
 
   @override
   String get processingProgress => 'در حال پردازش ضبط‌های منتظر شما…';
@@ -18236,6 +18229,101 @@ class AppLocalizationsFa extends AppLocalizations {
 
   @override
   String get doubleTapAskOmi => 'از Omi بپرسید (ضربه تکی غیرفعال)';
+
+  @override
+  String get memoryOnlyYouCanSee => 'Only you can see this';
+
+  @override
+  String get summaryEditChanged =>
+      'خلاصه تغییر کرده است، بنابراین ویرایش شما ذخیره نشد. برای دیدن متن خود روی خلاصه دو بار ضربه بزنید.';
+
+  @override
+  String taskAppNotDefault(String appName) {
+    return 'انتخاب شما ذخیره شد، اما $appName هنوز کارهای شما را دریافت نمی‌کند.';
+  }
+
+  @override
+  String get chooseAList => 'Choose a list';
+
+  @override
+  String otaUnconfirmed(Object deviceName) {
+    return '$deviceName پایان به‌روزرسانی را تأیید نکرد. کمی صبر کنید، سپس برای بررسی نسخهٔ آن دوباره امتحان کنید.';
+  }
+
+  @override
+  String get omiStillPaused => 'Omi هنوز متوقف است';
+
+  @override
+  String get phoneCallNumberInvalid => 'این شماره تلفن درست به نظر نمی‌رسد. آن را بررسی کنید یا کد کشور را اضافه کنید.';
+
+  @override
+  String get planChangedNowMessage => 'طرح جدید شما اکنون فعال است.';
+
+  @override
+  String get planChangedAfterTrialMessage =>
+      'دوره آزمایشی رایگان شما ادامه دارد. طرح جدید شما پس از پایان آن شروع می‌شود.';
+
+  @override
+  String get planChangeScheduledMonthlyMessage =>
+      'تغییر زمان‌بندی شد! طرح سالانه شما تا پایان دوره صورت‌حساب شما ادامه دارد و سپس به‌طور خودکار به ماهانه تغییر می‌کند.';
+
+  @override
+  String get transcriptLineChanged => 'این خط هنگام ویرایش شما تغییر کرد. برای اصلاح آن، دوباره بازش کنید.';
+
+  @override
+  String get aiGenIconFailedSendAgain =>
+      'برنامه‌تان آماده است، اما ساخت آیکون آن ناموفق بود. پرامپتتان را دوباره بفرستید تا فقط ساخت آیکون دوباره امتحان شود.';
+
+  @override
+  String get summaryTranscriptionFailedTitle => 'رونویسی نشد';
+
+  @override
+  String get tasksLoadFailed => 'بارگذاری وظایف شما ناموفق بود.';
+
+  @override
+  String get couldNotLoadTask => 'بارگذاری این وظیفه ناموفق بود';
+
+  @override
+  String get homeLockedProcess => 'برای پردازش ضربه بزنید';
+
+  @override
+  String get processingLimitReached => 'سقف ماهانه پر شده است';
+
+  @override
+  String processingConfirmTitle(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'پردازش $count ضبط؟',
+      one: 'پردازش $count ضبط؟',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String processingAboutMinutes(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'حدود $count دقیقه',
+      one: 'حدود $count دقیقه',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String processingAboutHours(num count, String hours) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'حدود $hours ساعت',
+      one: 'حدود $hours ساعت',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get waitingForSound => 'در انتظار صدا';
 
   @override
   String get pendantButtonTitle => 'دکمه آویز';

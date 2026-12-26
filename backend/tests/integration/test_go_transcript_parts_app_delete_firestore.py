@@ -62,7 +62,7 @@ def test_account_delete_leaves_no_go_transcript_part(plane, monkeypatch, tmp_pat
     from utils.other import local_storage, storage
 
     monkeypatch.setattr(redis_db, 'r', fakeredis.FakeRedis())
-    # The account eraser also clears the pendant journal, and a real storage client looks for a login on the network.
+    # A real storage client looks for a login on the network.
     bucket = local_storage.LocalStorageClient(tmp_path).bucket('demo-private')
     monkeypatch.setattr(storage, 'get_private_cloud_sync_bucket', lambda: bucket)
     kept, missing = seed(plane, 'kept'), seed(plane, 'missing')

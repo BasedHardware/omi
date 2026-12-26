@@ -123,7 +123,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(deleteItem, findsOneWidget);
     expect(
-        find.text('This also deletes its memories, tasks, and audio files. '
+        find.text('Its tasks, audio and memories are deleted too, except memories you wrote or edited. '
             'Cloud copies are deleted from your account and all synced devices. '
             'Deletion is permanent once Undo expires.'),
         findsOneWidget);
@@ -147,11 +147,28 @@ void main() {
     SharedPreferencesUtil().showConversationDeleteConfirmation = true;
     await pumpRow(tester, id: 'ondevice-a');
     await swipe(tester, -340);
-    expect(find.text('This also deletes its memories, tasks, and audio files.'), findsOneWidget);
+    expect(find.text('Its tasks, audio and memories are deleted too, except memories you wrote or edited.'),
+        findsOneWidget);
     expect(find.textContaining('Cloud copies'), findsNothing);
     await tester.tapAt(const Offset(10, 400));
     await tester.pumpAndSettle();
   });
+
+  for (final (language, exception) in const [
+    ('ja', '自分で書いた、または編集した記憶は残ります。'),
+    ('ar', 'تبقى الذكريات التي كتبتها أو عدّلتها.'),
+  ]) {
+    testWidgets('$language keeps memories you wrote or edited for one or several conversations', (tester) async {
+      tester.platformDispatcher.localesTestValue = [Locale(language)];
+      addTearDown(tester.platformDispatcher.clearLocalesTestValue);
+      await pumpRow(tester);
+      final context = tester.element(card);
+      final first = provider.conversations.single;
+      final second = ServerConversation(id: 'b', createdAt: first.createdAt, structured: Structured('Second', ''));
+      expect(conversationDeleteMessage(context, [first]), contains(exception));
+      expect(conversationDeleteMessage(context, [first, second]), contains(exception));
+    });
+  }
 
   testWidgets('a mixed selection always warns even after a cloud opt-out', (tester) async {
     SharedPreferencesUtil().showCloudConversationDeleteConfirmation = false;
@@ -162,7 +179,8 @@ void main() {
     final delete = confirmAndDeleteSelectedConversations(tester.element(card));
     await tester.pumpAndSettle();
     expect(find.text('Delete 2 Conversations?'), findsOneWidget);
-    expect(find.textContaining('This also deletes their memories, tasks, and audio files.'), findsOneWidget);
+    expect(find.textContaining('Their tasks, audio and memories are deleted too, except memories you wrote or edited.'),
+        findsOneWidget);
     expect(find.textContaining('Cloud copies are deleted from your account and all synced devices.'), findsOneWidget);
     expect(find.text("Don't ask me again"), findsNothing);
     await tester.tap(find.text('Cancel'));

@@ -38,7 +38,8 @@ class AppLocalizationsEl extends AppLocalizations {
       'Τα αντίγραφα στο cloud διαγράφονται από τον λογαριασμό σου και όλες τις συγχρονισμένες συσκευές. Η διαγραφή είναι οριστική όταν λήξει ο χρόνος αναίρεσης.';
 
   @override
-  String get deleteConversationMessage => 'Αυτό θα διαγράψει επίσης τις σχετικές αναμνήσεις, εργασίες και αρχεία ήχου.';
+  String get deleteConversationMessage =>
+      'Διαγράφονται και οι σχετικές εργασίες, ηχογραφήσεις και αναμνήσεις. Οι αναμνήσεις που έγραψες ή επεξεργάστηκες διατηρούνται.';
 
   @override
   String get confirm => 'Επιβεβαίωση';
@@ -10101,7 +10102,8 @@ class AppLocalizationsEl extends AppLocalizations {
   }
 
   @override
-  String get deleteConversationsMessage => 'Θα διαγραφούν επίσης οι αναμνήσεις, οι εργασίες και τα αρχεία ήχου τους.';
+  String get deleteConversationsMessage =>
+      'Διαγράφονται και οι σχετικές εργασίες, ηχογραφήσεις και αναμνήσεις. Οι αναμνήσεις που έγραψες ή επεξεργάστηκες διατηρούνται.';
 
   @override
   String conversationsDeletedCount(int count) {
@@ -14295,25 +14297,16 @@ class AppLocalizationsEl extends AppLocalizations {
   String get processingPaused => 'Η επεξεργασία διακόπηκε. Φτάσατε το όριο αυτού του μήνα.';
 
   @override
-  String get processingStored =>
-      'Οι εγγραφές και οι απομαγνητοφωνήσεις σας αποθηκεύτηκαν. Οι εγγραφές σε αναμονή θα περιμένουν μέχρι να επιλέξετε την επεξεργασία τους.';
+  String get processingStored => 'Οι εγγραφές σας παραμένουν αποθηκευμένες για αργότερα.';
 
   @override
-  String processingWaiting(String duration, String percent) {
-    return '$duration σε αναμονή · Η επεξεργασία τώρα χρησιμοποιεί περίπου $percent% του μήνα';
-  }
-
-  @override
-  String processingEstimate(String hours, String percent) {
-    return 'Περίπου $hours ώρες επεξεργασίας · $percent% του μηνιαίου ορίου.';
+  String processingEstimate(String duration, String percent) {
+    return '$duration, $percent% του μηνιαίου χρόνου.';
   }
 
   @override
   String get processingNewestFirst =>
       'Θα επεξεργαστούμε πρώτα τις νεότερες εγγραφές μέχρι το διαθέσιμο όριο. Οι υπόλοιπες θα παραμείνουν σε αναμονή.';
-
-  @override
-  String get processingAction => 'Επεξεργασία εγγραφών σε αναμονή';
 
   @override
   String get processingProgress => 'Γίνεται επεξεργασία των εγγραφών σε αναμονή…';
@@ -18387,6 +18380,102 @@ class AppLocalizationsEl extends AppLocalizations {
 
   @override
   String get doubleTapAskOmi => 'Ρώτησε το Omi (το μονό πάτημα είναι απενεργοποιημένο)';
+
+  @override
+  String get memoryOnlyYouCanSee => 'Only you can see this';
+
+  @override
+  String get summaryEditChanged =>
+      'Η περίληψη άλλαξε, οπότε η επεξεργασία σας δεν αποθηκεύτηκε. Πατήστε δύο φορές την περίληψη για να δείτε το κείμενό σας.';
+
+  @override
+  String taskAppNotDefault(String appName) {
+    return 'Η επιλογή σας αποθηκεύτηκε, αλλά το $appName δεν λαμβάνει ακόμη τις εργασίες σας.';
+  }
+
+  @override
+  String get chooseAList => 'Choose a list';
+
+  @override
+  String otaUnconfirmed(Object deviceName) {
+    return 'Το $deviceName δεν επιβεβαίωσε ότι η ενημέρωση ολοκληρώθηκε. Περιμένετε λίγο και δοκιμάστε ξανά για να ελέγξετε την έκδοσή του.';
+  }
+
+  @override
+  String get omiStillPaused => 'Το Omi είναι ακόμα σε παύση';
+
+  @override
+  String get phoneCallNumberInvalid =>
+      'Αυτός ο αριθμός τηλεφώνου δεν φαίνεται σωστός. Ελέγξτε τον ή προσθέστε τον κωδικό χώρας.';
+
+  @override
+  String get planChangedNowMessage => 'Το νέο σας πλάνο είναι πλέον ενεργό.';
+
+  @override
+  String get planChangedAfterTrialMessage => 'Η δωρεάν δοκιμή σας συνεχίζεται. Το νέο σας πλάνο ξεκινά όταν τελειώσει.';
+
+  @override
+  String get planChangeScheduledMonthlyMessage =>
+      'Η αλλαγή προγραμματίστηκε! Το ετήσιο πλάνο σας συνεχίζεται μέχρι το τέλος της περιόδου χρέωσης και μετά αλλάζει αυτόματα σε μηνιαίο.';
+
+  @override
+  String get transcriptLineChanged =>
+      'Αυτή η γραμμή άλλαξε ενώ την επεξεργάζεστε. Ανοίξτε την ξανά για να τη διορθώσετε.';
+
+  @override
+  String get aiGenIconFailedSendAgain =>
+      'Η εφαρμογή σας είναι έτοιμη, αλλά το εικονίδιό της απέτυχε. Στείλτε ξανά την εντολή σας για να επαναληφθεί μόνο το εικονίδιο.';
+
+  @override
+  String get summaryTranscriptionFailedTitle => 'Δεν ήταν δυνατή η μεταγραφή';
+
+  @override
+  String get tasksLoadFailed => 'Δεν ήταν δυνατή η φόρτωση των εργασιών σας.';
+
+  @override
+  String get couldNotLoadTask => 'Δεν ήταν δυνατή η φόρτωση αυτής της εργασίας';
+
+  @override
+  String get homeLockedProcess => 'Πατήστε για επεξεργασία';
+
+  @override
+  String get processingLimitReached => 'Συμπληρώθηκε το μηνιαίο όριο';
+
+  @override
+  String processingConfirmTitle(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Να γίνει επεξεργασία $count εγγραφών;',
+      one: 'Να γίνει επεξεργασία $count εγγραφής;',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String processingAboutMinutes(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Περίπου $count λεπτά',
+      one: 'Περίπου $count λεπτό',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String processingAboutHours(num count, String hours) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Περίπου $hours ώρες',
+      one: 'Περίπου $hours ώρα',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get waitingForSound => 'Αναμονή για ήχο';
 
   @override
   String get pendantButtonTitle => 'Κουμπί μενταγιόν';

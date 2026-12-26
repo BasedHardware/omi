@@ -70,6 +70,15 @@ def test_an_open_task_older_than_the_newest_100_is_found(account):
     assert _reads(account) <= 610
 
 
+def test_a_crowded_open_list_is_read_no_further_than_the_newest_page(account):
+    """A task list ranks the whole open set first. A search must not: it says that it read the newest rows."""
+    account.rows = [_task(i) for i in range(2500)]
+    account.rows[1500] |= {'due_at': NOW, 'description': 'Renew the canoe permit'}
+
+    assert _search('canoe permit') == ([], False)
+    assert _reads(account) <= lexical.OPEN_SCAN_LIMIT + 50
+
+
 def test_more_open_tasks_than_the_scan_reads_is_reported(account):
     account.rows = [_task(i) for i in range(1100)] + [_task(1100, description='Renew the canoe permit')]
 

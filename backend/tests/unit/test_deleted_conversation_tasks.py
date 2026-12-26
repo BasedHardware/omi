@@ -2,10 +2,9 @@
 
 from __future__ import annotations
 
-from types import SimpleNamespace
-
 import pytest
 
+from database.action_item_refresh import Rewrite
 from database.conversation_effect_fence import ConversationEffectSourceChanged
 from database.conversation_markers import ConversationMarkersUnavailable
 from models.structured import ActionItem, Structured
@@ -105,15 +104,10 @@ class TestDelivery:
         monkeypatch.setattr(pc, 'skip_old_export', lambda *a: False)
         monkeypatch.setattr(pc, 'submit_with_context', lambda _executor, run: queued.append(run))
         monkeypatch.setattr(pc, 'auto_sync_action_items_batch', export)
-        identity = SimpleNamespace(
-            items=[{'description': 'Synthetic task'}],
-            deliver_after_persist=False,
-            deliverable=lambda items: items,
-            reconcile_kept_reminder=lambda *a: False,
-        )
+        written = Rewrite(live=[{'id': 'task', 'description': 'Synthetic task'}], created=['task'])
 
         def deliver(while_queued=lambda: None):
-            pc._deliver_written_action_items('uid', _existing_desktop(CID), identity, ['task'])
+            pc._deliver_written_action_items('uid', _existing_desktop(CID), written, after_vectors=False)
             while_queued()
             for run in queued:
                 run()

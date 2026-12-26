@@ -14,6 +14,7 @@ import 'package:omi/backend/preferences.dart';
 import 'package:omi/gen/assets.gen.dart';
 import 'package:omi/models/new_owner_offer.dart';
 import 'package:omi/models/paywall_decline_offer.dart';
+import 'package:omi/pages/paywall/held_account_button.dart';
 import 'package:omi/pages/paywall/new_owner_offer_sheet.dart';
 import 'package:omi/pages/paywall/paywall_checkout.dart';
 import 'package:omi/pages/paywall/trial_upsell_sheet.dart';
@@ -50,6 +51,7 @@ class TrialPaywallPage extends StatefulWidget {
     this.confirmDeclineOfferShown,
     this.newOwnerCheckout,
     this.hold,
+    this.onSignOut,
   });
 
   /// Days before the first charge; the backend only honors it for a first-time subscriber.
@@ -66,6 +68,9 @@ class TrialPaywallPage extends StatefulWidget {
   /// can buy, there is no close control and system back does nothing. Buying, a restore and a code
   /// still leave the page. A page that has no offer to show keeps its close control.
   final ValueListenable<bool>? hold;
+
+  /// Signs the reader out from a held page, whose "Account" control ([HeldAccountButton]) needs it.
+  final Future<void> Function()? onSignOut;
 
   /// Test seam: a fixed offer instead of the provider's catalog.
   final PaywallOffer? offer;
@@ -220,6 +225,16 @@ class _TrialPaywallPageState extends State<TrialPaywallPage> with WidgetsBinding
     _dismissed = true;
     PlatformManager.instance.analytics.upgradeModalDismissed();
     Navigator.of(context).pop(false);
+  }
+
+  Future<void> _signOut() async {
+    if (_locked || !mounted) return;
+    setState(() => _busy = true);
+    try {
+      await widget.onSignOut!();
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
   }
 
   Future<void> _restore() async {
@@ -660,15 +675,20 @@ class _TrialPaywallPageState extends State<TrialPaywallPage> with WidgetsBinding
       // its code field; their code goes in Stripe Checkout's promotion code box.
       // Server switch on, or a Google Play build: redeem a prepaid code right here, no card.
       if (canRedeemCode)
-        PrepaidCodeEntry(
-          center: true,
-          style: _Paper.label(size: 13, color: _Paper.textSecondary),
-          // Redeemed: the reader is Pro now, so close the paywall the way a restored purchase does.
-          onRedeemed: () {
-            if (!mounted || _dismissed) return;
-            _dismissed = true;
-            Navigator.of(context).pop(true);
-          },
+        IgnorePointer(
+          ignoring: _locked,
+          child: PrepaidCodeEntry(
+            center: true,
+            // Stripe Checkout takes a discount code; Google Play cannot.
+            prepaidOnly: playBilled,
+            style: _Paper.label(size: 13, color: _Paper.textSecondary),
+            // Redeemed: the reader is Pro now, so close the paywall the way a restored purchase does.
+            onRedeemed: () {
+              if (!mounted || _dismissed) return;
+              _dismissed = true;
+              Navigator.of(context).pop(true);
+            },
+          ),
         )
       else if (!playBilled)
         Text(
@@ -770,8 +790,13 @@ class _TrialPaywallPageState extends State<TrialPaywallPage> with WidgetsBinding
                   children: [
                     Padding(
                       padding: EdgeInsets.only(top: top + OmiSpacing.xs),
-                      child:
-                          _Header(onClose: _held ? null : _dismiss, onRestore: _restore, brand: l10n.paywallTrialBrand),
+                      child: _Header(
+                        onClose: _held ? null : _dismiss,
+                        // Like Superwall's page: no leaving in the middle of a checkout, restore or sign-out.
+                        onSignOut: widget.onSignOut == null || _locked ? null : _signOut,
+                        onRestore: _restore,
+                        brand: l10n.paywallTrialBrand,
+                      ),
                     ),
                     Expanded(
                       child: ListView(
@@ -1150,10 +1175,11 @@ abstract final class _Paper {
 }
 
 class _Header extends StatelessWidget {
-  const _Header({required this.onClose, required this.onRestore, required this.brand});
+  const _Header({required this.onClose, required this.onSignOut, required this.onRestore, required this.brand});
 
-  /// Null on a held paywall: the slot stays, empty, so the brand keeps its place.
+  /// Null on a held paywall: "Account" takes the slot, or it stays empty, so the brand keeps its place.
   final VoidCallback? onClose;
+  final VoidCallback? onSignOut;
   final VoidCallback onRestore;
   final String brand;
 
@@ -1217,7 +1243,19 @@ class _Header extends StatelessWidget {
               child: Align(
                 alignment: Alignment.centerRight,
                 child: onClose == null
-                    ? const SizedBox(width: 44, height: 44)
+                    ? switch (onSignOut) {
+                        final signOut? => HeldAccountButton(
+                            onSignOut: signOut,
+                            // The app's own page has no Superwall experiment to name.
+                            onAction: (action) => const TypedEvents().emit(SuperwallPaywallAction(
+                              action: action,
+                              outcome: SuperwallPaywallActionOutcome.none,
+                              experimentId: 0,
+                              variantId: 0,
+                            )),
+                          ),
+                        null => const SizedBox(width: 44, height: 44),
+                      }
                     : Material(
                         color: _Paper.card,
                         shape: const CircleBorder(),

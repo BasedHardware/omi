@@ -38,7 +38,8 @@ class AppLocalizationsHe extends AppLocalizations {
       'העותקים בענן יימחקו מהחשבון שלך ומכל המכשירים המסונכרנים. בתום הזמן לביטול הפעולה, המחיקה תהיה סופית.';
 
   @override
-  String get deleteConversationMessage => 'פעולה זו תמחק גם זיכרונות משויכים, משימות וקבצי אודיו.';
+  String get deleteConversationMessage =>
+      'גם המשימות, ההקלטות והזיכרונות הקשורים יימחקו. זיכרונות שכתבת או ערכת יישמרו.';
 
   @override
   String get confirm => 'אישור';
@@ -9950,7 +9951,8 @@ class AppLocalizationsHe extends AppLocalizations {
   }
 
   @override
-  String get deleteConversationsMessage => 'פעולה זו תמחק גם את הזיכרונות, המשימות וקבצי האודיו שלהן.';
+  String get deleteConversationsMessage =>
+      'גם המשימות, ההקלטות והזיכרונות הקשורים יימחקו. זיכרונות שכתבת או ערכת יישמרו.';
 
   @override
   String conversationsDeletedCount(int count) {
@@ -14100,23 +14102,15 @@ class AppLocalizationsHe extends AppLocalizations {
   String get processingPaused => 'העיבוד הושהה. הגעת למגבלה של החודש.';
 
   @override
-  String get processingStored => 'ההקלטות והתמלילים שלך נשמרו. ההקלטות הממתינות יישארו בהמתנה עד לבחירתך לעבד אותן.';
+  String get processingStored => 'ההקלטות שלך נשמרות למועד מאוחר יותר.';
 
   @override
-  String processingWaiting(String duration, String percent) {
-    return '$duration בהמתנה · עיבוד עכשיו ישתמש בכ־$percent% מהמכסה החודשית';
-  }
-
-  @override
-  String processingEstimate(String hours, String percent) {
-    return 'כ־$hours שעות עיבוד · $percent% מהמכסה של החודש.';
+  String processingEstimate(String duration, String percent) {
+    return '$duration, $percent% מהזמן של החודש הזה.';
   }
 
   @override
   String get processingNewestFirst => 'נעבד תחילה את ההקלטות החדשות ביותר עד לגבול המכסה הזמינה. השאר יישארו בהמתנה.';
-
-  @override
-  String get processingAction => 'עיבוד הקלטות ממתינות';
 
   @override
   String get processingProgress => 'ההקלטות הממתינות שלך בעיבוד…';
@@ -18099,6 +18093,100 @@ class AppLocalizationsHe extends AppLocalizations {
 
   @override
   String get doubleTapAskOmi => 'שאל את Omi (הקשה בודדת כבויה)';
+
+  @override
+  String get memoryOnlyYouCanSee => 'Only you can see this';
+
+  @override
+  String get summaryEditChanged =>
+      'הסיכום השתנה, ולכן העריכה שלך לא נשמרה. יש להקיש פעמיים על הסיכום כדי לראות את הטקסט שלך.';
+
+  @override
+  String taskAppNotDefault(String appName) {
+    return 'הבחירה שלך נשמרה, אבל $appName עדיין לא מקבל את המשימות שלך.';
+  }
+
+  @override
+  String get chooseAList => 'Choose a list';
+
+  @override
+  String otaUnconfirmed(Object deviceName) {
+    return 'לא התקבל אישור מ-$deviceName שהעדכון הסתיים. המתינו רגע ונסו שוב כדי לבדוק את הגרסה.';
+  }
+
+  @override
+  String get omiStillPaused => 'Omi עדיין מושהה';
+
+  @override
+  String get phoneCallNumberInvalid => 'מספר הטלפון הזה לא נראה תקין. בדוק אותו, או הוסף את קוד המדינה.';
+
+  @override
+  String get planChangedNowMessage => 'המסלול החדש שלך פעיל כעת.';
+
+  @override
+  String get planChangedAfterTrialMessage => 'הניסיון החינמי שלך נמשך. המסלול החדש שלך יתחיל כשהוא יסתיים.';
+
+  @override
+  String get planChangeScheduledMonthlyMessage =>
+      'השינוי תוזמן! המסלול השנתי שלך ימשיך עד סוף תקופת החיוב שלך ואז יעבור אוטומטית למסלול החודשי.';
+
+  @override
+  String get transcriptLineChanged => 'השורה הזו השתנתה בזמן שערכת אותה. פתח אותה שוב כדי לתקן אותה.';
+
+  @override
+  String get aiGenIconFailedSendAgain =>
+      'האפליקציה שלך מוכנה, אבל יצירת האייקון נכשלה. שלח את הפרומפט שלך שוב כדי לנסות ליצור מחדש רק את האייקון.';
+
+  @override
+  String get summaryTranscriptionFailedTitle => 'לא ניתן לתמלל';
+
+  @override
+  String get tasksLoadFailed => 'טעינת המשימות שלך נכשלה.';
+
+  @override
+  String get couldNotLoadTask => 'לא ניתן לטעון את המשימה הזו';
+
+  @override
+  String get homeLockedProcess => 'הקש לעיבוד';
+
+  @override
+  String get processingLimitReached => 'הגעת למגבלה החודשית';
+
+  @override
+  String processingConfirmTitle(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'לעבד $count הקלטות?',
+      one: 'לעבד $count הקלטה?',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String processingAboutMinutes(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'בערך $count דקות',
+      one: 'בערך $count דקה',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String processingAboutHours(num count, String hours) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'בערך $hours שעות',
+      one: 'בערך $hours שעה',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get waitingForSound => 'ממתין לצליל';
 
   @override
   String get pendantButtonTitle => 'כפתור התליון';

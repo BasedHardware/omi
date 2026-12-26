@@ -221,8 +221,6 @@ LISTEN_ONLY_ALLOWED: dict[str, frozenset[str]] = {
             "SYNC_FINALIZE_TARGET_RECOVERY_ENABLED",
             "SYNC_BRIDGE_CONTAINED_DONOR_MERGE_ENABLED",
             "ACCOUNT_CUTOVER_ENFORCEMENT",
-            "DESKTOP_UPDATE_POINTERS_MODE",
-            "DESKTOP_UPDATE_RECONCILE_SAMPLE_RATE",
             # Legacy mobile HTTP TTS rollback; pusher mounts no TTS router.
             "ELEVENLABS_API_KEY",
             "FAIR_USE_3DAY_SPEECH_MS",
@@ -383,8 +381,6 @@ LISTEN_ONLY_ALLOWED: dict[str, frozenset[str]] = {
             "BATCH_PRIVACY_LATE_SWEEP_EXECUTE_REASONS",
             "CONVERSATION_ERASURE_TASKS_QUEUE",
             "BETA_PROMOTION_TOKEN",
-            "DESKTOP_UPDATE_POINTERS_MODE",
-            "DESKTOP_UPDATE_RECONCILE_SAMPLE_RATE",
             # Legacy mobile HTTP TTS rollback; pusher mounts no TTS router.
             "ELEVENLABS_API_KEY",
             "FAIR_USE_3DAY_SPEECH_MS",
@@ -473,6 +469,8 @@ PUSHER_ONLY_ALLOWED: dict[str, frozenset[str]] = {
     # Pusher retains its cloud/BYOK credential; listen has no managed cloud key.
     "prod": frozenset(
         {
+            # Pusher verifies incoming trigger streams. Listen only sends the header.
+            "PUSHER_SHARED_SECRET_REQUIRED",
             # Only pusher owns the drained recording worker's producer-pending retry bound.
             "PUSHER_RECORD_SEAL_PENDING_RETRY_BOUND_ENABLED",
             "PUSHER_RECORD_SEAL_WAKE_ENABLED",

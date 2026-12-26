@@ -38,7 +38,8 @@ class AppLocalizationsTh extends AppLocalizations {
       'สำเนาบนคลาวด์จะถูกลบออกจากบัญชีและอุปกรณ์ทุกเครื่องที่ซิงค์ไว้ เมื่อหมดเวลาเลิกทำแล้วจะเป็นการลบถาวร';
 
   @override
-  String get deleteConversationMessage => 'การดำเนินการนี้จะลบความทรงจำ งาน และไฟล์เสียงที่เกี่ยวข้องด้วย';
+  String get deleteConversationMessage =>
+      'งาน เสียง และความทรงจำที่เกี่ยวข้องจะถูกลบด้วย ความทรงจำที่คุณเขียนหรือแก้ไขจะยังอยู่';
 
   @override
   String get confirm => 'ยืนยัน';
@@ -9975,7 +9976,8 @@ class AppLocalizationsTh extends AppLocalizations {
   }
 
   @override
-  String get deleteConversationsMessage => 'การดำเนินการนี้จะลบความทรงจำ งาน และไฟล์เสียงของรายการเหล่านั้นด้วย';
+  String get deleteConversationsMessage =>
+      'งาน เสียง และความทรงจำที่เกี่ยวข้องจะถูกลบด้วย ความทรงจำที่คุณเขียนหรือแก้ไขจะยังอยู่';
 
   @override
   String conversationsDeletedCount(int count) {
@@ -14133,24 +14135,15 @@ class AppLocalizationsTh extends AppLocalizations {
   String get processingPaused => 'หยุดประมวลผลชั่วคราว คุณใช้ถึงขีดจำกัดของเดือนนี้แล้ว';
 
   @override
-  String get processingStored =>
-      'บันทึกเสียงและข้อความถอดเสียงของคุณถูกบันทึกไว้ บันทึกที่รออยู่จะยังรอจนกว่าคุณจะเลือกประมวลผล';
+  String get processingStored => 'การบันทึกของคุณถูกเก็บไว้ใช้ภายหลัง';
 
   @override
-  String processingWaiting(String duration, String percent) {
-    return 'รออยู่ $duration · ประมวลผลตอนนี้ใช้ประมาณ $percent% ของเดือนนี้';
-  }
-
-  @override
-  String processingEstimate(String hours, String percent) {
-    return 'ประมวลผลประมาณ $hours ชั่วโมง · $percent% ของโควตาเดือนนี้';
+  String processingEstimate(String duration, String percent) {
+    return '$duration คิดเป็น $percent% ของเวลาในเดือนนี้';
   }
 
   @override
   String get processingNewestFirst => 'เราจะประมวลผลบันทึกใหม่ล่าสุดก่อนตามโควตาที่เหลือ ส่วนที่เหลือจะยังรออยู่';
-
-  @override
-  String get processingAction => 'ประมวลผลบันทึกที่รออยู่';
 
   @override
   String get processingProgress => 'กำลังประมวลผลบันทึกที่รออยู่…';
@@ -18156,6 +18149,101 @@ class AppLocalizationsTh extends AppLocalizations {
 
   @override
   String get doubleTapAskOmi => 'ถาม Omi (ปิดการแตะครั้งเดียว)';
+
+  @override
+  String get memoryOnlyYouCanSee => 'Only you can see this';
+
+  @override
+  String get summaryEditChanged =>
+      'สรุปมีการเปลี่ยนแปลง การแก้ไขของคุณจึงไม่ได้บันทึก แตะสองครั้งที่สรุปเพื่อดูข้อความของคุณ';
+
+  @override
+  String taskAppNotDefault(String appName) {
+    return 'บันทึกตัวเลือกของคุณแล้ว แต่ $appName ยังไม่ได้รับงานของคุณ';
+  }
+
+  @override
+  String get chooseAList => 'Choose a list';
+
+  @override
+  String otaUnconfirmed(Object deviceName) {
+    return '$deviceName ยังไม่ยืนยันว่าอัปเดตเสร็จแล้ว รอสักครู่ แล้วลองอีกครั้งเพื่อตรวจสอบเวอร์ชัน';
+  }
+
+  @override
+  String get omiStillPaused => 'Omi ยังหยุดชั่วคราวอยู่';
+
+  @override
+  String get phoneCallNumberInvalid => 'หมายเลขโทรศัพท์นี้ดูไม่ถูกต้อง โปรดตรวจสอบ หรือเพิ่มรหัสประเทศ';
+
+  @override
+  String get planChangedNowMessage => 'แพ็กเกจใหม่ของคุณมีผลใช้งานแล้ว';
+
+  @override
+  String get planChangedAfterTrialMessage =>
+      'ช่วงทดลองใช้ฟรีของคุณยังคงดำเนินต่อไป แพ็กเกจใหม่ของคุณจะเริ่มเมื่อช่วงทดลองใช้สิ้นสุด';
+
+  @override
+  String get planChangeScheduledMonthlyMessage =>
+      'ตั้งเวลาเปลี่ยนแปลงแล้ว! แพ็กเกจรายปีของคุณจะใช้ต่อไปจนถึงสิ้นสุดรอบการเรียกเก็บเงิน จากนั้นจะเปลี่ยนเป็นรายเดือนโดยอัตโนมัติ';
+
+  @override
+  String get transcriptLineChanged => 'บรรทัดนี้เปลี่ยนไประหว่างที่คุณแก้ไขอยู่ เปิดอีกครั้งเพื่อแก้ให้ถูกต้อง';
+
+  @override
+  String get aiGenIconFailedSendAgain =>
+      'แอปของคุณพร้อมแล้ว แต่สร้างไอคอนไม่สำเร็จ ส่งพรอมต์ของคุณอีกครั้งเพื่อลองสร้างเฉพาะไอคอนใหม่';
+
+  @override
+  String get summaryTranscriptionFailedTitle => 'ถอดเสียงไม่สำเร็จ';
+
+  @override
+  String get tasksLoadFailed => 'โหลดงานของคุณไม่สำเร็จ';
+
+  @override
+  String get couldNotLoadTask => 'โหลดงานนี้ไม่สำเร็จ';
+
+  @override
+  String get homeLockedProcess => 'แตะเพื่อประมวลผล';
+
+  @override
+  String get processingLimitReached => 'ถึงขีดจำกัดประจำเดือนแล้ว';
+
+  @override
+  String processingConfirmTitle(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'ประมวลผลการบันทึก $count รายการไหม',
+      one: 'ประมวลผลการบันทึก $count รายการไหม',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String processingAboutMinutes(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'ประมาณ $count นาที',
+      one: 'ประมาณ $count นาที',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String processingAboutHours(num count, String hours) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'ประมาณ $hours ชั่วโมง',
+      one: 'ประมาณ $hours ชั่วโมง',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get waitingForSound => 'กำลังรอเสียง';
 
   @override
   String get pendantButtonTitle => 'ปุ่มเพนดันต์';
