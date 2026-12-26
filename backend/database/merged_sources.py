@@ -62,6 +62,7 @@ LISTS = (
     'external_data.merge_metadata.earlier_source_ids',
 )
 _LISTING_PAGE = 20
+_LISTING_PAGES = 3
 
 
 NAMES = ('sync_merged_from', UNRESOLVED_SOURCES)
@@ -102,18 +103,21 @@ def listed_by_a_living(client: Any, uid: str, source: str, besides: str, tx: Any
 
     for field in LISTS:
         query = conversations.where(filter=firestore.FieldFilter(field, 'array_contains', source))
-        page = list(
-            query.select(['deleted', 'sync_merged_into', 'merge_job_id']).limit(_LISTING_PAGE).stream(transaction=tx)
-        )
-        for snapshot in page:
-            row = {'deleted': False, **(snapshot.to_dict() or {})}
-            if snapshot.id in (source, besides):
-                continue
-            if merge_end(snapshot.id, row, read, stop=besides) not in (None, besides):
-                return True
-            if row.get('merge_job_id') and _open_merge(client, uid, snapshot.id, tx):
-                raise tombstones.SourcesUndecided('a merge of a conversation that lists the source is open')
-        if len(page) == _LISTING_PAGE:
+        query = query.select(['deleted', 'sync_merged_into', 'merge_job_id']).limit(_LISTING_PAGE)
+        for _ in range(_LISTING_PAGES):
+            page = list(query.stream(transaction=tx))
+            for snapshot in page:
+                row = {'deleted': False, **(snapshot.to_dict() or {})}
+                if snapshot.id in (source, besides):
+                    continue
+                if merge_end(snapshot.id, row, read, stop=besides) not in (None, besides):
+                    return True
+                if row.get('merge_job_id') and _open_merge(client, uid, snapshot.id, tx):
+                    raise tombstones.SourcesUndecided('a merge of a conversation that lists the source is open')
+            if len(page) < _LISTING_PAGE:
+                break
+            query = query.start_after(page[-1])
+        else:
             raise tombstones.SourcesUndecided('too many conversations list the source')
     return False
 

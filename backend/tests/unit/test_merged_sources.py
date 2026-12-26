@@ -85,6 +85,7 @@ class Rows:
     def __init__(self, db, path, wanted, page=None):
         self.db, self.path, self.wanted, self.page = db, path, wanted, page
         self.filters = []
+        self.cursor = None
 
     def where(self, *, filter):
         other = Rows(self.db, self.path, self.wanted)
@@ -96,6 +97,10 @@ class Rows:
 
     def limit(self, count):
         self.page = count
+        return self
+
+    def start_after(self, snapshot):
+        self.cursor = snapshot.reference.path
         return self
 
     def stream(self, transaction=None):
@@ -112,6 +117,8 @@ class Rows:
             return self.wanted.value in (row or [])
 
         found = [path for path, row in sorted(self.db.rows.items()) if path[:-1] == self.path and names(row)]
+        if self.cursor:
+            found = found[found.index(self.cursor) + 1 :]
         return iter([Ref(self.db, path).get() for path in found[: self.page]])
 
 
@@ -421,8 +428,18 @@ def test_a_listing_that_cannot_be_read_is_waited_for(world, reason, unreadable):
     assert db.state('d') == (None, True, 0)
 
 
-def test_a_full_page_of_listings_answers_nothing(world):
+@pytest.mark.parametrize('living', [True, False])
+def test_a_living_listing_after_a_full_hidden_page(world, living):
     listings = {f'a{i}': {'deleted': True, 'sync_merged_from': ['d']} for i in range(20)}
+    if living:
+        listings['z'] = {'sync_merged_from': ['d']}
+    db = broken(world, 'no_row', **listings)
+    request_delete(db, 's')
+    assert db.held('d') == (len(PLACES) if living else 0)
+
+
+def test_a_bounded_scan_of_full_pages_stays_undecided(world):
+    listings = {f'a{i}': {'deleted': True, 'sync_merged_from': ['d']} for i in range(60)}
     db = broken(world, 'no_row', **listings)
     with pytest.raises(conversation_tombstones.SourcesUndecided):
         request_delete(db, 's')
