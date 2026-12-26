@@ -16069,7 +16069,7 @@
     "@paywallTrialSlideSpeakersTitle": {
         "description": "Paywall carousel caption"
     },
-    "paywallTrialSlideAskTitle": "Unlimited questions, across every conversation",
+    "paywallTrialSlideAskTitle": "1,000 questions a month, across every conversation",
     "@paywallTrialSlideAskTitle": {
         "description": "Paywall carousel caption"
     },
@@ -16136,7 +16136,7 @@
     "@paywallTrialProofLabel": {
         "description": "Small label above two published customer quotes on the free-trial paywall. The quotes themselves stay in English."
     },
-    "paywallTrialFeatureAsk": "Unlimited Ask Omi",
+    "paywallTrialFeatureAsk": "1,000 questions to Omi a month",
     "@paywallTrialFeatureAsk": {
         "description": "Paywall feature row"
     },
