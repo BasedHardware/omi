@@ -204,16 +204,15 @@ def _run_originals(client, snapshot, row, sweep):
         # A replacement may still be in progress. Past the limit, keep the file and stop asking.
         outcome = 'shared' if (now - row['armed_at']).total_seconds() >= ORIGINAL_OPEN_LIMIT else 'open'
     option = client.write_option(last_update_time=snapshot.update_time)
+    schedule = _original_schedule(now + timedelta(seconds=delay))
+    if outcome == 'shared':
+        schedule = {field: firestore.DELETE_FIELD for field in schedule}
     if outcome == 'erased':
         snapshot.reference.delete(option=option)
     else:
         snapshot.reference.update(
             {
-                **(
-                    dict.fromkeys(('original_due', 'original_overdue_at'), firestore.DELETE_FIELD)
-                    if outcome == 'shared'
-                    else _original_schedule(now + timedelta(seconds=delay))
-                ),
+                **schedule,
                 'original_open': firestore.DELETE_FIELD if outcome in ('held', 'shared') else row['armed_at'],
                 'dispatched_at': firestore.DELETE_FIELD,
                 'last_outcome': outcome,
