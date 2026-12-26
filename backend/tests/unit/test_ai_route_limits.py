@@ -68,7 +68,6 @@ def client(monkeypatch, counts):
 
     monkeypatch.setattr(redis_db, '_RATE_LIMIT_LUA', increment)
     monkeypatch.setattr(rate_limit_config, 'RATE_LIMIT_BOOST', 100)
-    monkeypatch.setattr(auth, 'RATE_LIMIT_SHADOW', False)
     app = FastAPI()
     for module in (apps, desktop_realtime, integrations, knowledge_graph):
         app.include_router(module.router)
