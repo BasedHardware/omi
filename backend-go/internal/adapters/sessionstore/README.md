@@ -44,6 +44,15 @@ owner switched storage on again. Its words can't turn the conversation's cloud s
 still out answers. The erasure settles it as `sync_off` (`TestAPieceDueForErasureIsNotSavedOnceStorageIsOnAgain` in
 workerd).
 
+A recording published before saves existed owes nothing until something sets `audio_retry_at`; that is all it needs.
+`audio_mark_at` is the place an operator gave it. Claims go by it, and a claim that comes to nothing or a save that ran out
+of time keeps it. The end of the last save or a newer publication empties it. After 8 claims in a row that settled no
+piece (`audio_mark_tries`) the recording waits like an unmarked one.
+`audio_marks.sql` holds the operator statements that set it, for `backend/scripts/mark_go_session_audio.py`. Tests:
+`session_audio_marks_test.go` in workerd.
+Before the first real run, `GO_BATCH_SAVE_SESSION_AUDIO` goes from `off` to `pull`, never to `on`, while marks of
+`mark --first` are open: `on` asks for up to 500 of them a minute.
+
 | `audio_state` | Meaning | Asked for again |
 | --- | --- | --- |
 | `saved` | Stored, or already there with the same start, length and content. Where a stored object is proven to be the first part of the piece, only the rest is added | No |
