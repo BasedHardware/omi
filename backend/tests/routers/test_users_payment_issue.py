@@ -40,6 +40,7 @@ def _client(
     plan=users_router.PlanType.basic,
     trial_end=None,
     next_payment_attempt=None,
+    schedule=None,
 ):
     stub_billing_stripe(monkeypatch)
     monkeypatch.setattr(users_router.screen_vector_entitlements, '_stripe_api_key', lambda: None)
@@ -63,6 +64,7 @@ def _client(
                 'trial_start': NOW - 8 * 86400,
                 'start_date': NOW - 8 * 86400,
                 'latest_invoice': 'in_1',
+                'schedule': schedule,
                 'currency': 'usd',
                 'collection_method': 'charge_automatically',
                 'items': {'data': [{'id': 'si_1', 'quantity': 1, 'price': {'id': price_id, 'currency': 'usd'}}]},
@@ -231,6 +233,14 @@ def test_only_mobile_reads_a_recovery_invoice_without_a_second_subscription_look
     else:
         assert 'payment_issue' not in body
         assert stripe_calls == ['sub_1']
+
+
+def test_declined_scheduled_switch_answers_exactly_like_a_declined_renewal(monkeypatch):
+    renewal, _ = _client(monkeypatch)
+    switch, _ = _client(monkeypatch, billing_reason='subscription_update', schedule='sub_sched_1')
+
+    assert switch['payment_issue'] == renewal['payment_issue']
+    assert switch['subscription']['plan'] == 'basic'
 
 
 def test_failed_upgrade_does_not_show_a_renewal_recovery_row(monkeypatch):

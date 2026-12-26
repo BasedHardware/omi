@@ -591,7 +591,8 @@ leaves either the old tasks or the new ones, and of two workers the second sees 
 With prior rows, delivery is queued only after the task vectors are written; a retry delivers again what is still untouched.
 With N rows, S of them staying and A new, a rewrite reads the conversation, its deletion marker (again before the reminders and
 before the export), the control document (twice when A > 0), N rows and S+A rows for reminders, and writes A tasks, the removed rows and the conversation. `event=action_item_identity` and
-`omi_action_item_identity_total` count reused_identity, new, kept and replaced.
+`omi_action_item_identity_total` count reused_identity, new, kept and replaced. See
+[the change note](changes/2026-12-25-task-rewrite.md).
 
 Notes, memory, and app prompts share
 a normalized meeting roster in the CONVERSATION METADATA prefix: participant
