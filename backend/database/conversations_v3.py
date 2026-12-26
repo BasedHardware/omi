@@ -2386,13 +2386,15 @@ def _set_aside_deleted(client, uid, ids):
         tx.update(recording.document(rid), patch)
         return True
 
-    marked = 0
+    marked = left = 0
     for rid in ids:
         try:
             marked += run_preloaded_transaction_with_contention_retry(client, mark, rid)
         except Exception as error:
+            left += 1
             logger.warning('event=v3_owner_deleted outcome=left error=%s', type(error).__name__)
     metrics.safe_metric(lambda: metrics.SET_ASIDE.labels('source_deleted', 'set_aside').inc(marked))
+    metrics.safe_metric(lambda: metrics.SET_ASIDE.labels('source_deleted', 'left').inc(left))
 
 
 def _unlocked_lease_update(lease, batch_rows, planned, page, key, clear_pending, final):
@@ -2535,6 +2537,7 @@ def commit_projection(
 
     def had(cid) -> set[str]:
         card = existing.get(cid) or {}
+        card = card.get('_v3_original') or card  # A re-derive empties the list of its copy.
         return set() if card.get('deleted') else set(card.get('v3_recording_ids') or ())
 
     replaced = (*(remove or ()), *retire, *all_absorbed, *(row['id'] for row in rows if row.get('deleted')))
@@ -2725,6 +2728,12 @@ def commit_projection(
                 conflict.detail = _deleted_targets(gone, batch_rows, existing, recordings)
                 raise conflict
 
+        markers = _projection_snapshots(client, tombstones, tx, joining(batch_rows), batch_reads=batch_reads)
+        deleted_sources = tuple(rid for rid, marker in markers if _by_its_owner(marker))
+        if deleted_sources:
+            conflict = Conflict('source_changed')
+            conflict.deleted_sources = deleted_sources
+            raise conflict
         if not written_only:
             refuse_deleted([*(row['id'] for row in batch_rows), *patched])
         new_ids = sorted({r['id'] for r in batch_rows} - existing.keys())
@@ -2737,12 +2746,6 @@ def commit_projection(
         if taken:
             conflict = Conflict('target_exists')
             conflict.detail = _existing_targets(taken, batch_rows, recordings)
-            raise conflict
-        markers = _projection_snapshots(client, tombstones, tx, joining(batch_rows), batch_reads=batch_reads)
-        deleted_sources = tuple(rid for rid, marker in markers if _by_its_owner(marker))
-        if deleted_sources:
-            conflict = Conflict('source_changed')
-            conflict.deleted_sources = deleted_sources
             raise conflict
         deleting = set()
         user = client.collection('users').document(uid)

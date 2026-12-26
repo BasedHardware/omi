@@ -6,9 +6,9 @@ from types import SimpleNamespace
 from unittest.mock import Mock
 
 import pytest
-from google.api_core.exceptions import InvalidArgument
+from google.api_core.exceptions import Aborted, InvalidArgument
 
-from database import conversations_v3 as store
+from database import conversations_v3 as store, memories
 from utils.conversations.v3 import Conflict, metrics, policy, service
 from utils.observability import queue_flow_transaction
 from tests.unit.test_conversations_v3_transactions import (  # noqa: F401 -- fixtures
@@ -36,7 +36,7 @@ def card(**fields):
     }
 
 
-def commit(strict, *rows, key='builder', token=None):
+def commit(strict, *rows, key='builder', token=None, **how):
     """A pass that loaded every stored recording and conversation."""
     token = token or store.leases.acquire('synthetic', key, firestore_client=strict)
     stored = {
@@ -45,7 +45,7 @@ def commit(strict, *rows, key='builder', token=None):
     recordings = {cid: row for cid, row in stored.items() if row.get('recording')}
     cards = {cid: row for cid, row in stored.items() if not row.get('recording')}
     return store.commit_projection(
-        'synthetic', token, recordings, cards, list(rows), [], key=key, firestore_client=strict
+        'synthetic', token, recordings, cards, list(rows), [], key=key, firestore_client=strict, **how
     )
 
 
@@ -122,6 +122,22 @@ def test_a_conversation_that_replaces_the_one_with_the_recording_goes_on(deleted
     assert NEW in deleted.rows and policy.OWNER_DELETED not in deleted.rows[R]
 
 
+def test_a_merge_takes_in_what_its_donor_had(deleted, monkeypatch):
+    monkeypatch.setattr(store, 'merge_donors_have_tasks', lambda *_args, **_kwargs: False)
+    deleted.rows[CARD], deleted.rows[NEW] = card(), card(id='n', v3_recording_ids=['older'])
+    commit(deleted, card(id='n', v3_recording_ids=['older', 'r'], _v3_absorbed=['c']))
+    assert deleted.rows[CARD]['sync_merged_into'] == 'n' and policy.OWNER_DELETED not in deleted.rows[R]
+
+
+@pytest.mark.parametrize('how', [dict(remove=['c']), dict(retire={'c': {'sync_merged_into': 'n', 'deleted': True}})])
+def test_a_rebuild_takes_in_what_the_old_conversation_had(deleted, monkeypatch, how):
+    monkeypatch.setattr(store, 'merge_donors_have_tasks', lambda *_args, **_kwargs: False)
+    monkeypatch.setattr(memories, 'linked_conversation_ids', lambda *_args, **_kwargs: set())
+    deleted.rows[CARD] = card(backfilled=True)
+    commit(deleted, card(id='n', backfilled=True), key='backfill-builder', **how)
+    assert deleted.rows.get(CARD, {'deleted': True})['deleted'] and policy.OWNER_DELETED not in deleted.rows[R]
+
+
 def test_a_conversation_that_goes_needs_no_marker(deleted):
     deleted.rows[CARD] = card(v3_recording_ids=['older'])
     commit(deleted, card(deleted=True))
@@ -154,12 +170,55 @@ def test_all_deleted_recordings_leave_at_once_and_the_queue_counts_them(deleted,
     assert [call.args for call in counted.call_args_list].count(('conversations_v3', 'done', 1)) == 2
 
 
+def test_a_marker_that_comes_between_two_parts_of_a_commit_stops_the_second(strict, monkeypatch):
+    strict.rows[R], strict.rows[OTHER] = dict(RECORDING), dict(RECORDING)
+    monkeypatch.setattr(store, 'BATCH_MAX_WRITES', 4)  # two recordings, the lease and one conversation
+    renewed = store.leases.renew
+
+    def deleted_meanwhile(*args, **kwargs):
+        strict.rows[MARKER[:-1] + ('other',)] = {'client_session_id': 's'}
+        return renewed(*args, **kwargs)
+
+    monkeypatch.setattr(store.leases, 'renew', deleted_meanwhile)
+    with pytest.raises(Conflict, match='^source_changed$'):
+        commit(strict, card(), card(id='n', v3_recording_ids=['other']))
+    assert CARD in strict.rows and NEW not in strict.rows
+    assert strict.rows[OTHER][policy.OWNER_DELETED] is True and policy.OWNER_DELETED not in strict.rows[R]
+
+
+def test_a_deletion_of_the_recording_comes_before_one_of_the_planned_conversation(deleted):
+    """The second parks the owner, the first only asks for another pass."""
+    deleted.rows[MARKER[:-1] + ('c',)] = {'client_session_id': 's'}
+    with pytest.raises(Conflict, match='^source_changed$'):
+        commit(deleted, card())
+    assert deleted.rows[R][policy.OWNER_DELETED] is True
+
+
+def test_a_recording_that_is_not_loaded_is_not_asked_about(strict):
+    """An older conversation still names recordings whose rows are gone."""
+    strict.rows[R] = dict(RECORDING)
+    strict.rows[MARKER[:-1] + ('gone',)] = {'client_session_id': 's'}
+    commit(strict, card(v3_recording_ids=['gone', 'r']))
+    assert CARD in strict.rows
+
+
+def test_setting_aside_is_tried_again_after_contention(deleted, monkeypatch):
+    stage = Mock(side_effect=[Aborted('contention'), None])
+    monkeypatch.setattr(store, 'stage_conversation_flow', stage)
+    monkeypatch.setattr('time.sleep', lambda _seconds: None)
+    store._set_aside_deleted(deleted, 'synthetic', ['r'])
+    assert stage.call_count == 2 and deleted.rows[R][policy.OWNER_DELETED] is True
+
+
 def test_a_recording_that_cannot_be_set_aside_still_only_races(deleted, monkeypatch):
     full = Mock(side_effect=InvalidArgument('exceeds the maximum allowed size'))
     monkeypatch.setattr(store, 'stage_conversation_flow', full)
+    counted = metrics.SET_ASIDE.labels('source_deleted', 'left')._value
+    before = counted.get()
     with pytest.raises(Conflict, match='^source_changed$'):
         commit(deleted, card())
     assert full.called and policy.OWNER_DELETED not in deleted.rows[R]
+    assert counted.get() == before + 1
 
 
 def test_a_deleted_recording_holds_no_earlier_one_open():
@@ -182,9 +241,10 @@ def test_a_deleted_recording_holds_no_earlier_one_open():
     assert policy.OWNER_DELETED in store.SUCCESSOR_FIELDS
 
 
-def test_late_words_of_a_deleted_recording_leave_the_queue_again(strict):
+@pytest.mark.parametrize('clear_pending', [True, False])
+def test_late_words_of_a_deleted_recording_leave_the_queue_again(strict, clear_pending):
     strict.rows[R] = {**RECORDING, policy.OWNER_DELETED: True}
-    commit(strict)
+    commit(strict, clear_pending=clear_pending)
     assert strict.rows[R]['v3_pending'] is False
     assert store._is_discarded_or_deleted(strict.rows[R])
 
@@ -194,3 +254,11 @@ def test_a_marker_taken_back_before_the_recording_is_set_aside_changes_nothing(s
     strict.rows[MARKER[:-1] + ('gone',)] = {'client_session_id': 's'}  # Its row went in between.
     store._set_aside_deleted(strict, 'synthetic', ['r', 'gone'])
     assert strict.rows[R] == RECORDING and R[:-1] + ('gone',) not in strict.rows
+
+
+def test_a_recording_is_set_aside_and_counted_once(deleted):
+    counted = metrics.SET_ASIDE.labels('source_deleted', 'set_aside')._value
+    before = counted.get()
+    for _ in range(2):
+        store._set_aside_deleted(deleted, 'synthetic', ['r'])
+    assert counted.get() == before + 1
