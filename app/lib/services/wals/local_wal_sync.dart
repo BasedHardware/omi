@@ -547,11 +547,12 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
 
   /// Load admission for a disk record: it belongs to this session when it
   /// predates owner stamping (null — pre-upgrade data), was marked shared
-  /// ('legacy'), or was created by the current account.
+  /// ('legacy'), or was created by the current account. A recovered row
+  /// without a proven owner belongs to no session.
 
   bool _walAdmittedAtLoad(Wal wal) {
     final owner = wal.ownerUid;
-    if (_deletedOwners.contains(owner)) return false;
+    if (_deletedOwners.contains(owner) || wal.ownerUnproven) return false;
     // Native migration must resolve receipt ownership before any reader/drain sees it.
     final batch = wal.filePath?.split('/').last.startsWith('audio_omibatch') ?? false;
     if (batch && (owner == null || owner.isEmpty || owner == 'legacy')) return false;

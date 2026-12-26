@@ -827,6 +827,10 @@ including legacy pending-file/job preferences and ownerless ring refs) are no
 evidence either way and do not block adoption (David, 2026-12-09, SCA-7373).
 A phone whose earlier account left only ownerless traces therefore adopts that
 audio into the signed-in account; this risk is accepted.
+A `recovered_orphan` row without `owner_proven` that the server does not have yet (`Wal.ownerUnproven`) belongs to no
+session: `_walAdmittedAtLoad` parks it with the foreign rows, so it waits on the phone and is not listed, played or
+uploaded. Its row and file stay. Uploaded and synced rows are not affected. Guard:
+`test/services/wals/recovered_rows_wait_test.dart`.
 A capture journal's owner hash must match the current UID. No inference from
 filenames or the currently signed-in account overrides historical ownership.
 
