@@ -1638,13 +1638,6 @@ class _ScoreDoc:
         return self._data
 
 
-class _ScoreFilter:
-    def __init__(self, field_path, op_string, value):
-        self.field_path = field_path
-        self.op_string = op_string
-        self.value = value
-
-
 class _ScoreCount:
     def __init__(self, value):
         self.value = value
@@ -1709,92 +1702,6 @@ class _ScoreQuery:
     def stream(self):
         self.tracker['streams'].append(self.filters)
         return self._matching_docs()
-
-
-class _ScoreFirestore:
-    def __init__(self, rows):
-        self.query = _ScoreQuery([_ScoreDoc(f'task-{index}', row) for index, row in enumerate(rows)])
-
-    def collection(self, _name):
-        if _name == action_items_db.action_items_collection:
-            return self.query
-        return self
-
-    def document(self, _doc_id):
-        return self
-
-
-class TestScoreComputation:
-    """Verify score computation logic through aggregate-query semantics."""
-
-    @pytest.fixture(autouse=True)
-    def _use_evaluable_field_filters(self, monkeypatch):
-        monkeypatch.setattr(action_items_db, 'FieldFilter', _ScoreFilter)
-
-    def test_weekly_uses_created_at_and_seven_day_window(self):
-        from datetime import timedelta
-
-        client = _ScoreFirestore([])
-        action_items_db.get_scores('test-uid', date='2026-07-19', firestore_client=client)
-
-        day = datetime(2026, 7, 19, tzinfo=timezone.utc)
-        filters = client.query.tracker['filters']
-        created_at_lower = [value for field, op, value in filters if field == 'created_at' and op == '>=']
-        assert created_at_lower == [day - timedelta(days=6)] * 2
-
-    def test_default_tab_daily_when_highest(self):
-        day = datetime(2025, 1, 15, 12, tzinfo=timezone.utc)
-        client = _ScoreFirestore(
-            [
-                {'completed': True, 'due_at': day, 'created_at': day},
-                {'completed': True, 'due_at': day, 'created_at': day},
-            ]
-        )
-
-        result = action_items_db.get_scores('test-uid', date='2025-01-15', firestore_client=client)
-
-        assert result['default_tab'] == 'daily'
-
-    def test_default_tab_weekly_when_no_daily_tasks(self):
-        day = datetime(2025, 1, 15, 12, tzinfo=timezone.utc)
-        client = _ScoreFirestore(
-            [
-                {'completed': True, 'created_at': day},
-                {'completed': False, 'created_at': day},
-            ]
-        )
-
-        result = action_items_db.get_scores('test-uid', date='2025-01-15', firestore_client=client)
-
-        assert result['default_tab'] == 'weekly'
-
-    def test_default_tab_overall_when_weekly_is_lower(self):
-        client = _ScoreFirestore(
-            [
-                {'completed': False, 'created_at': datetime(2025, 1, 15, 12, tzinfo=timezone.utc)},
-                {'completed': True, 'created_at': datetime(2024, 1, 1, tzinfo=timezone.utc)},
-            ]
-        )
-
-        result = action_items_db.get_scores('test-uid', date='2025-01-15', firestore_client=client)
-
-        assert result['default_tab'] == 'overall'
-
-    def test_soft_deleted_tasks_are_subtracted_without_full_document_scans(self):
-        day = datetime(2025, 1, 15, 12, tzinfo=timezone.utc)
-        client = _ScoreFirestore(
-            [
-                {'completed': True, 'due_at': day, 'created_at': day},
-                {'completed': True, 'deleted': True, 'due_at': day, 'created_at': day},
-            ]
-        )
-
-        result = action_items_db.get_scores('test-uid', date='2025-01-15', firestore_client=client)
-
-        assert result['daily'] == {'score': 100.0, 'completed_tasks': 1, 'total_tasks': 1}
-        assert result['weekly'] == {'score': 100.0, 'completed_tasks': 1, 'total_tasks': 1}
-        assert result['overall'] == {'score': 100.0, 'completed_tasks': 1, 'total_tasks': 1}
-        assert client.query.tracker['streams'] == [(('deleted', '==', True),)]
 
 
 # ===========================================================================

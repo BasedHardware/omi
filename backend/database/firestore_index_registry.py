@@ -430,7 +430,7 @@ INDEX_ONLY_REQUIREMENTS = (
     ),
     # GET /v1/action-items?start_date=...&completed=... orders created_at
     # newest-first (``_apply_action_item_date_filters``). The ascending
-    # composite above serves the ``get_scores`` count but not that ordering;
+    # composite above serves unordered counts but not that ordering;
     # a database provisioned from this manifest alone (an isolated development database,
     # 2026-09-10) failed the read with FailedPrecondition until this existed.
     FirestoreIndexRequirement(
@@ -959,81 +959,6 @@ UNIVERSAL_CANONICAL_RELEASED_PENDING_QUERY = FirestoreQuerySpec(
     ),
 )
 
-# Bounded daily-sweep occupant lookups. The sweep must prove the active
-# subject/slot cohort without scanning an arbitrary memory collection page.
-#
-# Every composite index terminates in __name__, and Firestore reports it back
-# that way, so a declaration that omits it can never match the live inventory:
-# reconciliation reports the index missing forever and then fails re-creating
-# it (ALREADY_EXISTS), which takes the Firestore schema workflow -- and the
-# development deploy's readiness gate behind it -- down permanently. These
-# prefixes exist so the derived specs append their extra predicates *before*
-# that terminator rather than after it.
-_DAILY_SWEEP_ACTIVE_FACT_PREFIX = (_asc('status'), _asc('kind'), _asc('subject_scope'))
-_DAILY_SWEEP_ACTIVE_FACT_ENTITY_PREFIX = _DAILY_SWEEP_ACTIVE_FACT_PREFIX + (_asc('subject_entity_id'),)
-
-DAILY_SWEEP_ACTIVE_FACT_SUBJECT_QUERY = FirestoreQuerySpec(
-    identifier='daily_sweep_active_fact_subject',
-    collection_group='memory_items',
-    query_scope='COLLECTION',
-    filters=(
-        FirestoreQueryFilter('status', '==', 'status'),
-        FirestoreQueryFilter('kind', '==', 'kind'),
-        FirestoreQueryFilter('subject_scope', '==', 'subject_scope'),
-    ),
-    index_fields=_DAILY_SWEEP_ACTIVE_FACT_PREFIX + (_asc('__name__'),),
-)
-
-DAILY_SWEEP_ACTIVE_FACT_SLOT_QUERY = FirestoreQuerySpec(
-    identifier='daily_sweep_active_fact_slot',
-    collection_group='memory_items',
-    query_scope='COLLECTION',
-    filters=DAILY_SWEEP_ACTIVE_FACT_SUBJECT_QUERY.filters + (FirestoreQueryFilter('slot', '==', 'slot'),),
-    index_fields=_DAILY_SWEEP_ACTIVE_FACT_PREFIX + (_asc('slot'), _asc('__name__')),
-)
-
-# Entity-scoped variants are required when a candidate names a subject.  The
-# entity predicate must be applied before the proof limit; filtering it after a
-# three-row page can miss the authoritative occupant and create a duplicate.
-DAILY_SWEEP_ACTIVE_FACT_ENTITY_QUERY = FirestoreQuerySpec(
-    identifier='daily_sweep_active_fact_entity',
-    collection_group='memory_items',
-    query_scope='COLLECTION',
-    filters=DAILY_SWEEP_ACTIVE_FACT_SUBJECT_QUERY.filters
-    + (FirestoreQueryFilter('subject_entity_id', '==', 'subject_entity_id'),),
-    index_fields=_DAILY_SWEEP_ACTIVE_FACT_ENTITY_PREFIX + (_asc('__name__'),),
-)
-
-DAILY_SWEEP_ACTIVE_FACT_ENTITY_SLOT_QUERY = FirestoreQuerySpec(
-    identifier='daily_sweep_active_fact_entity_slot',
-    collection_group='memory_items',
-    query_scope='COLLECTION',
-    filters=DAILY_SWEEP_ACTIVE_FACT_ENTITY_QUERY.filters + (FirestoreQueryFilter('slot', '==', 'slot'),),
-    index_fields=_DAILY_SWEEP_ACTIVE_FACT_ENTITY_PREFIX + (_asc('slot'), _asc('__name__')),
-)
-
-# Unslotted duplicate checks must match the normalized content identity in
-# Firestore before
-# applying the bounded proof page.  A broad subject query followed by a
-# ``limit(3)`` can otherwise hide the matching occupant behind unrelated facts.
-DAILY_SWEEP_ACTIVE_FACT_SUBJECT_CONTENT_QUERY = FirestoreQuerySpec(
-    identifier='daily_sweep_active_fact_subject_content',
-    collection_group='memory_items',
-    query_scope='COLLECTION',
-    filters=DAILY_SWEEP_ACTIVE_FACT_SUBJECT_QUERY.filters
-    + (FirestoreQueryFilter('normalized_content_key', '==', 'normalized_content_key'),),
-    index_fields=_DAILY_SWEEP_ACTIVE_FACT_PREFIX + (_asc('normalized_content_key'), _asc('__name__')),
-)
-
-DAILY_SWEEP_ACTIVE_FACT_ENTITY_CONTENT_QUERY = FirestoreQuerySpec(
-    identifier='daily_sweep_active_fact_entity_content',
-    collection_group='memory_items',
-    query_scope='COLLECTION',
-    filters=DAILY_SWEEP_ACTIVE_FACT_ENTITY_QUERY.filters
-    + (FirestoreQueryFilter('normalized_content_key', '==', 'normalized_content_key'),),
-    index_fields=_DAILY_SWEEP_ACTIVE_FACT_ENTITY_PREFIX + (_asc('normalized_content_key'), _asc('__name__')),
-)
-
 # Onboarding cold-start discovery is a bounded cursor-relative query over the
 # users collection. Keep the server-side document-ID range/order for a stable
 # page boundary, but do not emit redundant explicit composites: Firestore's
@@ -1477,7 +1402,7 @@ ACTION_ITEMS_COMPLETED_CREATED_RANGE_QUERY = FirestoreQuerySpec(
         FirestoreQueryFilter('created_at', '<', 'end'),
         FirestoreQueryFilter('completed', '==', 'completed'),
     ),
-    # ``build`` is the ``get_scores`` weekly count aggregation (no ordering),
+    # ``build`` is a count aggregation over a created range (no ordering),
     # which Firestore serves only from the ascending composite; the
     # newest-first list read in ``_apply_action_item_date_filters`` is a
     # different composite, declared as ``action_items_completed_created_newest_first``.

@@ -411,14 +411,6 @@ def add_app_to_db(app_data: Dict[str, Any]) -> None:
     app_ref.add(app_data, app_id)
 
 
-def upsert_app_to_db(app_data: Dict[str, Any]) -> None:
-    app_id = app_data.get('id')
-    if not app_id:
-        raise ValueError("app_data must include 'id'")
-    app_ref = db.collection(apps_collection).document(app_id)
-    app_ref.set(app_data, merge=True)
-
-
 def mark_mcp_sign_in_required(
     app_id: str,
     uid: str,

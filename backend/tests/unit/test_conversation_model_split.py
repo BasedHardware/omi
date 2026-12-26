@@ -16,16 +16,12 @@ class TestLocallyDefinedModelsImportable:
         from models.conversation import (
             AppResult,
             Conversation,
-            ConversationPostProcessing,
             CreateConversation,
             CreateConversationResponse,
-            CreateMemoryResponse,
             ExternalIntegrationCreateConversation,
             PluginResult,
-            UpdateConversation,
         )
 
-        assert UpdateConversation().title is None
         assert PluginResult(plugin_id="p1", content="c").content == "c"
         assert AppResult(app_id="a1", content="c").app_id == "a1"
 
@@ -68,7 +64,6 @@ class TestReExportsRemoved:
             'MeetingParticipant',
             'Message',
             'Person',
-            'PostProcessingModel',
             'PostProcessingStatus',
             'Structured',
             'TranscriptSegment',
@@ -508,30 +503,6 @@ class TestGetPersonIds:
         assert conv.get_person_ids() == []
 
 
-class TestAsDictCleanedDates:
-    """as_dict_cleaned_dates recursive datetime conversion."""
-
-    def test_datetimes_converted_to_iso(self):
-        from models.conversation import Conversation
-        from models.conversation_enums import ConversationSource
-        from models.structured import Structured
-
-        now = datetime(2025, 6, 15, 10, 30, 0, tzinfo=timezone.utc)
-        conv = Conversation(
-            id="dates-1",
-            created_at=now,
-            started_at=now,
-            finished_at=now,
-            source=ConversationSource.omi,
-            structured=Structured(title="Test"),
-        )
-        d = conv.as_dict_cleaned_dates()
-        assert isinstance(d['created_at'], str)
-        assert '2025-06-15' in d['created_at']
-        assert isinstance(d['started_at'], str)
-        assert isinstance(d['finished_at'], str)
-
-
 class TestImportedFlag:
     """imported marks ZIP/external imports; default False for normal captures."""
 
@@ -568,9 +539,7 @@ class TestImportedFlag:
         )
         assert conv.imported is True
         dumped = conv.model_dump()
-        cleaned = conv.as_dict_cleaned_dates()
         assert dumped['imported'] is True
-        assert cleaned['imported'] is True
 
     def test_missing_firestore_field_defaults_false(self):
         from models.conversation import Conversation
@@ -610,13 +579,11 @@ class TestPhase4ConsumerMigration:
                 'from models.conversation import' not in source
             ), f'{file_path} still imports from models.conversation'
 
-    def test_type_checking_only_imports(self):
-        """Files using TYPE_CHECKING should not have runtime Conversation import."""
+    def test_graph_does_not_import_the_conversation_model(self):
         import pathlib
 
         source = pathlib.Path('utils/retrieval/graph.py').read_text(encoding='utf-8')
-        assert 'TYPE_CHECKING' in source, 'graph.py should use TYPE_CHECKING'
-        assert 'from __future__ import annotations' in source
+        assert 'from models.conversation import' not in source
 
 
 class TestPhase4RuntimeBehavior:

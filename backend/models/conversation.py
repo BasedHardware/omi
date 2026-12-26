@@ -34,8 +34,6 @@ from models.conversation_enums import (
     ConversationStatus,
     ConversationVisibility,
     ExternalIntegrationConversationSource,
-    PostProcessingModel,
-    PostProcessingStatus,
 )
 from models.conversation_photo import ConversationPhoto
 from models.geolocation import Geolocation
@@ -62,10 +60,8 @@ __all__ = [
     'ConversationSyncMutationRequest',
     'ConversationSyncMutationResponse',
     'ConversationSyncState',
-    'ConversationPostProcessing',
     'CreateConversation',
     'CreateConversationResponse',
-    'CreateMemoryResponse',
     'DeleteActionItemRequest',
     'ExternalIntegrationCreateConversation',
     'MergeConversationsRequest',
@@ -94,15 +90,9 @@ __all__ = [
     'SetConversationEventsStateRequest',
     'TestPromptRequest',
     'UpdateActionItemDescriptionRequest',
-    'UpdateConversation',
     'UpdateSegmentTextRequest',
     'UpdateSummaryRequest',
 ]
-
-
-class UpdateConversation(BaseModel):
-    title: Optional[str] = None
-    overview: Optional[str] = None
 
 
 class SharedConversationChatHistoryMessage(BaseModel):
@@ -342,12 +332,6 @@ class CalendarEventLink(BaseModel):
     start_time: datetime = Field(description="Event start time")
     end_time: datetime = Field(description="Event end time")
     html_link: Optional[str] = Field(default=None, description="Direct link to open event in Google Calendar")
-
-
-class ConversationPostProcessing(BaseModel):
-    status: PostProcessingStatus
-    model: PostProcessingModel
-    fail_reason: Optional[str] = None
 
 
 class ConversationAudioSpan(BaseModel):
@@ -846,30 +830,10 @@ class Conversation(BaseModel):
             self.transcript_segments, include_timestamps=include_timestamps, user_name=user_name, people=people
         )
 
-    def get_photos_descriptions(self, include_timestamps: bool = False) -> str:
-        return ConversationPhoto.photos_as_string(self.photos, include_timestamps=include_timestamps)
-
     def get_person_ids(self) -> List[str]:
         if not self.transcript_segments:
             return []
         return list(set(segment.person_id for segment in self.transcript_segments if segment.person_id))
-
-    def as_dict_cleaned_dates(self):
-        def convert_datetime_to_iso(obj):
-            """Recursively convert datetime objects to ISO format strings"""
-            if isinstance(obj, datetime):
-                return obj.isoformat()
-            elif isinstance(obj, dict):
-                return {key: convert_datetime_to_iso(value) for key, value in obj.items()}
-            elif isinstance(obj, list):
-                return [convert_datetime_to_iso(item) for item in obj]
-            else:
-                return obj
-
-        conversation_dict = self.model_dump()
-        # Convert all datetime objects recursively
-        conversation_dict = convert_datetime_to_iso(conversation_dict)
-        return conversation_dict
 
 
 class ConversationListTranscriptEvidence(BaseModel):
@@ -1151,12 +1115,6 @@ class ConversationFinalizationStatusResponse(BaseModel):
     meeting_treatment_eligible: bool = False
     terminal_outcome: Literal['success', 'failure', 'stale', 'unknown'] = 'unknown'
     fanout_status: Literal['pending', 'leased', 'completed', 'fenced', 'unknown'] = 'unknown'
-
-
-# MIGRATE: For backward compatibility with the old memories routes and app
-class CreateMemoryResponse(BaseModel):
-    memory: Conversation
-    messages: List[Message] = []
 
 
 class SetConversationEventsStateRequest(BaseModel):

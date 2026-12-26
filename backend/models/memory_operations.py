@@ -308,13 +308,6 @@ class MemoryOperation(BaseModel):
         data["updated_at"] = datetime.now(timezone.utc)
         return MemoryOperation(**data)
 
-    def mark_retryable(self, error_code: str) -> "MemoryOperation":
-        return self._transition(
-            status=MemoryOperationStatus.retryable_failure,
-            attempt_count=self.attempt_count + 1,
-            error_code=error_code,
-        )
-
     def mark_committed(
         self,
         committed_head_commit_id: str,
@@ -331,9 +324,6 @@ class MemoryOperation(BaseModel):
             committed_outbox_event_ids=committed_outbox_event_ids or [],
             error_code=None,
         )
-
-    def is_stale(self, *, account_generation: int, source_generation: int) -> bool:
-        return account_generation != self.account_generation or source_generation != self.source_generation
 
 
 __all__ = [

@@ -420,10 +420,6 @@ def test_valid_payload_round_trips_through_conversation() -> None:
     assert dumped['structured']['title'] == 'Server title'
     assert 'client_processing' not in Structured.model_fields
 
-    cleaned = conv.as_dict_cleaned_dates()
-    assert cleaned['client_processing']['structure']['title'] == 'Standup'
-    assert isinstance(cleaned['client_processing']['provenance']['generated_at'], str)
-
     again = Conversation.model_validate(dumped)
     assert again.client_processing is not None
     assert again.client_processing.structure.title == 'Standup'
@@ -435,8 +431,6 @@ def test_conversation_without_projection_serialises_with_null_or_absent_field() 
     assert conv.client_processing is None
     dumped = conv.model_dump()
     assert dumped.get('client_processing') is None
-    cleaned = conv.as_dict_cleaned_dates()
-    assert cleaned.get('client_processing') is None
     # Canonical structured is unchanged by the new sibling field.
     assert dumped['structured']['title'] == 'Server title'
     assert dumped['id'] == 'conv-1'

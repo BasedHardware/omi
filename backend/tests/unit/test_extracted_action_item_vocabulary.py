@@ -107,4 +107,4 @@ def test_action_items_extraction_survives_the_same_payload():
 
     extraction = PydanticOutputParser(pydantic_object=ActionItemsExtraction).parse(completion)
 
-    assert extraction.to_action_items()[0].capture_owner == 'other'
+    assert extraction.action_items[0].to_action_item().capture_owner == 'other'

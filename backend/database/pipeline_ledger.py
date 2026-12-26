@@ -702,50 +702,13 @@ CENSUS_FIELDS = (
 )
 
 
-def iter_window(
-    start: Any, end: Any, *, uid: str, limit: int = DEFAULT_WINDOW_LIMIT, firestore_client: Any = None
-) -> Iterator[dict[str, Any]]:
-    """Yield one owner's ledger rows with ``admitted_at`` in ``[start, end)``.
-
-    Read-only, owner-scoped and bounded. The query is scoped to
-    ``users/{uid}/pipeline_ledger`` so a caller can never read another owner's
-    rows. Rows are projected to :data:`CENSUS_FIELDS`; raw capture/conversation
-    ids and the transition history never leave the store. The whole window is
-    materialized before the first yield, so a truncated window raises
-    :class:`LedgerWindowTruncated` without handing the caller a prefix. C2 must
-    read through this helper, never the private store.
-
-    The fleet-global aggregate is the one documented exception and reads through
-    :func:`iter_global_window`; it is not a per-owner read.
-    """
-    start_epoch, end_epoch = _epoch(start), _epoch(end)
-    if start_epoch is None or end_epoch is None or end_epoch <= start_epoch or limit <= 0:
-        raise ValueError('invalid ledger window')
-    client = firestore_client if firestore_client is not None else get_firestore_client()
-    query = (
-        client.collection('users')
-        .document(uid)
-        .collection(COLLECTION)
-        .where(filter=firestore.FieldFilter('admitted_at', '>=', start_epoch))
-        .where(filter=firestore.FieldFilter('admitted_at', '<', end_epoch))
-        .limit(limit + 1)
-    )
-    snapshots = list(query.stream())
-    if len(snapshots) > limit:
-        raise LedgerWindowTruncated(f'ledger window exceeded {limit} rows')
-    for snapshot in snapshots:
-        doc = snapshot.to_dict() or {}
-        yield {key: doc.get(key) for key in CENSUS_FIELDS}
-
-
 def iter_global_window(
     start: Any, end: Any, *, limit: int = DEFAULT_WINDOW_LIMIT, firestore_client: Any = None
 ) -> Iterator[tuple[str | None, dict[str, Any]]]:
     """Yield ``(owner_uid, row)`` across owners with ``admitted_at`` in ``[start, end)``.
 
-    The documented fleet-global exception to :func:`iter_window`'s owner scope:
-    the C2 census aggregates every owner. Same projection, bound and
-    fail-closed truncation. The uid is returned only to join the conversation
+    Fleet-global by design: the C2 census aggregates every owner. Rows are
+    projected and bounded, and truncation fails closed. The uid is returned only to join the conversation
     row; it is never part of a census response.
     """
     start_epoch, end_epoch = _epoch(start), _epoch(end)
@@ -781,10 +744,3 @@ def retention_start(*, firestore_client: Any = None) -> float | None:
     for snapshot in query.stream():
         return _epoch((snapshot.to_dict() or {}).get('admitted_at'))
     return None
-
-
-def census_window(
-    start: Any, end: Any, *, uid: str, limit: int = DEFAULT_WINDOW_LIMIT, firestore_client: Any = None
-) -> list[dict[str, Any]]:
-    """Materialized :func:`iter_window`; raises on truncation."""
-    return list(iter_window(start, end, uid=uid, limit=limit, firestore_client=firestore_client))

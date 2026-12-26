@@ -423,16 +423,6 @@ def get_all_tokens(uid: str, *, legacy_token: Optional[str] = None, user_documen
     return tokens
 
 
-def remove_invalid_token(token: str) -> None:
-    """Remove invalid token using collection group query (rare operation)"""
-    # Query across ALL users' fcm_tokens subcollections
-    query = db.collection_group('fcm_tokens').where(filter=FieldFilter('token', '==', token)).limit(1)
-
-    for doc in query.stream():
-        doc.reference.delete()
-        return
-
-
 def remove_bulk_tokens(tokens: list[str]) -> None:
     """Remove multiple invalid tokens efficiently using IN queries and batch deletes"""
     if not tokens:

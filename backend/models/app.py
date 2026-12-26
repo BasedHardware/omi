@@ -110,19 +110,6 @@ class AppReview(BaseModel):
     response: Optional[str] = None
     responded_at: Optional[datetime] = None
 
-    @classmethod
-    def from_json(cls, json_data: Mapping[str, Any]) -> "AppReview":
-        responded_at = json_data.get('responded_at')
-        return cls(
-            uid=json_data['uid'],
-            rated_at=datetime.fromisoformat(json_data['rated_at']),
-            score=json_data['score'],
-            review=json_data['review'],
-            username=json_data.get('username'),
-            response=json_data.get('response'),
-            responded_at=datetime.fromisoformat(responded_at) if isinstance(responded_at, str) else None,
-        )
-
 
 class AuthStep(BaseModel):
     name: str
@@ -192,13 +179,6 @@ class ChatTool(BaseModel):
                 logger.warning('ChatTool.parameters is not valid JSON; dropping malformed parameters')
                 return None
         return v
-
-
-class ApiKey(BaseModel):
-    id: str
-    hashed: str
-    label: str
-    created_at: Optional[datetime] = None
 
 
 # What the owner lets a persona be built from: private memories and recent conversations, or neither.
@@ -289,17 +269,11 @@ class App(AppBaseModel):
     payment_price_id: Optional[str] = None
     payment_link_id: Optional[str] = None
 
-    def get_rating_avg(self) -> Optional[str]:
-        return f'{self.rating_avg:.1f}' if self.rating_avg is not None else None
-
     def has_capability(self, capability: str) -> bool:
         return capability in self.capabilities
 
     def works_with_memories(self) -> bool:
         return self.has_capability('memories')
-
-    def works_with_chat(self) -> bool:
-        return self.has_capability('chat') or self.has_capability('persona')
 
     def is_a_persona(self) -> bool:
         return self.has_capability('persona')
@@ -332,13 +306,6 @@ class App(AppBaseModel):
         if not self.proactive_notification:
             return []
         return [param for param in params if param in self.proactive_notification.scopes]
-
-    def get_image_url(self) -> str:
-        return f'https://raw.githubusercontent.com/BasedHardware/Omi/main{self.image}'
-
-    def has_chat_tools(self) -> bool:
-        """Check if app provides chat tools"""
-        return bool(self.chat_tools and len(self.chat_tools) > 0)
 
     def to_reduced_dict(self) -> dict[str, Any]:
         """Serialize for list views with reduced fields.

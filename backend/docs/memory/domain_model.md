@@ -171,7 +171,7 @@ The legacy pipeline introduced **L1/L2 as processing stages** — **not** the sa
 
 | Internal term (retire in product/docs) | Code locations | Means | Canonical term |
 |----------------------------------------|----------------|-------|----------------|
-| **L1**, `L1MemoryArchiveItem`, `WorkingMemoryObservation` | `working_memory.py`, `memory_contracts.py` | Working-memory / archive extraction candidates | **Working observation** or **short-term candidate** |
+| **L1**, `L1MemoryArchiveItem` | `working_memory.py`, `memory_contracts.py` | Working-memory / archive extraction candidates | **Working observation** or **short-term candidate** |
 | **L2**, `L2MemoryRoute`, `durable_memory_patch*` | `l2_memory_routes.py`, `durable_memory_patches.py` | Durable synthesis / promotion routing | **Promotion proposal** / **consolidation route** |
 | **`LifecycleState.working`** | `memory_contracts.py` | In-flight extraction state | Internal only; not a product layer |
 | **`context_only`** | projections, route hints | Processing outcome | **Not a tier** — normalize to **Archive** or non-default outcome |
@@ -211,7 +211,7 @@ No active `/v1` or `/v2` memories REST API — `/v3` is the legacy product surfa
 | `memvec:` revision-scoped vector IDs | One user-scoped `memproj:` provider ID derived from `(uid, memory_id)` | WS-G, WS-J |
 | `tier` (product field on items) | `layer` | WS-G, WS-F |
 | `L1`, `L2`, `layer1`, `layer2` in **product/UI** context | **Short-term** / **Long-term** / **promotion** | WS-G, WS-F |
-| `L1MemoryArchiveItem`, `WorkingMemoryObservation` in **docs/comments** | working observation / short-term candidate | WS-G |
+| `L1MemoryArchiveItem` in **docs/comments** | working observation / short-term candidate | WS-G |
 | `durable_memory_patch`, `L2MemoryRoute` in **docs/comments** | promotion proposal / consolidation route | WS-G |
 | `context_only` as a user-visible tier | Archive or internal processing outcome only | WS-B, WS-G |
 | Per-UID rollout `off` / `shadow` / `write` / `read` | Universal repository + global incident/readiness controls | INV-MEM-5 |

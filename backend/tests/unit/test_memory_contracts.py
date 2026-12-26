@@ -5,46 +5,8 @@ from models.memory_contracts import (
     L1MemoryArchiveClass,
     L1MemoryArchiveItem,
     LifecycleState,
-    WorkingMemoryObservation,
-    derive_allowed_use,
     deterministic_contract_id,
-    filter_l1_archive_for_normal_search,
 )
-
-
-def test_working_memory_observation_uses_canonical_status_and_derived_allowed_use():
-    observation = WorkingMemoryObservation(
-        observation_id="obs_existing",
-        packet_id="pkt_1",
-        content="User prefers automatic memory capture.",
-        evidence_ids=["ev_1"],
-        source_refs=[{"source_id": "src_1", "quote": "I want something automatic."}],
-        status=LifecycleState.working,
-        confidence="high",
-        risk_flags=[],
-    )
-
-    assert observation.allowed_use == "read_with_status"
-    assert derive_allowed_use(LifecycleState.active, []) == "stable_profile_fact"
-    assert derive_allowed_use(LifecycleState.review, []) == "review_only"
-    assert derive_allowed_use(LifecycleState.working, ["secret"]) == "hidden"
-
-
-def test_unknown_lifecycle_status_is_rejected():
-    try:
-        WorkingMemoryObservation(
-            observation_id="obs_bad",
-            packet_id="pkt_1",
-            content="User prefers automatic memory capture.",
-            evidence_ids=["ev_1"],
-            source_refs=[{"source_id": "src_1", "quote": "I want something automatic."}],
-            status="pending_consolidation",
-            confidence="high",
-        )
-    except ValidationError as exc:
-        assert "status" in str(exc)
-    else:
-        raise AssertionError("unknown lifecycle status should be rejected")
 
 
 def test_durable_memory_patch_requires_target_for_merge_update_and_add_evidence():
@@ -125,30 +87,6 @@ def test_l1_archive_item_normalizes_secrets_to_sensitive_and_blocks_normal_searc
     assert item.archive_class == L1MemoryArchiveClass.sensitive
     assert item.normal_search_allowed is False
     assert item.allowed_use == "restricted_archive_only"
-
-
-def test_normal_l1_archive_search_excludes_sensitive_and_labels_evidence():
-    general = L1MemoryArchiveItem(
-        user_id="user_1",
-        source_id="raw_chat_1",
-        source_type="chat_exchange",
-        text="User is evaluating MCP access instructions for agents.",
-        evidence_quotes=["agents should use the MCP and CLI instructions"],
-    )
-    sensitive = L1MemoryArchiveItem(
-        user_id="user_1",
-        source_id="raw_chat_2",
-        source_type="chat_exchange",
-        text="User shared a password manager credential.",
-        archive_class="sensitive",
-        evidence_quotes=["the password is ..."],
-    )
-
-    results = filter_l1_archive_for_normal_search([general, sensitive], query="MCP agents")
-
-    assert [row.archive_id for row in results] == [general.archive_id]
-    assert results[0].normal_search_allowed is True
-    assert results[0].search_result_label == "archived_evidence_not_stable_memory"
 
 
 def test_l1_archive_rejects_route_like_classes():
