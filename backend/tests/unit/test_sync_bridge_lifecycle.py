@@ -130,6 +130,7 @@ def test_shared_cleanup_retains_capture_and_propagates_task_failure(monkeypatch)
     monkeypatch.setattr(merge, 'delete_conversation_audio_files', audio)
     monkeypatch.setattr(merge.conversations_db, 'delete_conversation', delete)
     monkeypatch.setattr(merge.conversations_db, '_delete_conversation_search_index', MagicMock())
+    monkeypatch.setattr(merge, 'settle_merged_screen_frames', MagicMock())
     monkeypatch.setattr(merge, 'delete_vector', MagicMock())
     with pytest.raises(RuntimeError, match='task store unavailable'):
         merge.retract_sync_bridge_source('u', 'donor')
@@ -313,7 +314,8 @@ def test_failed_late_audio_copy_is_pending_without_transient_source_hint(system)
     copy.assert_called_once_with('u', [{'id': 'chunk-004'}], 'chunk-000', strict=True, skip_existing=True)
 
 
-def test_intake_accepts_chunk_when_destructive_gate_is_held_and_retraction_converges_later(system, caplog):
+@pytest.mark.parametrize('blocked_by', ['account gate', 'pictures that cannot move yet'])
+def test_intake_accepts_chunk_when_destructive_gate_is_held_and_retraction_converges_later(system, caplog, blocked_by):
     """Held account gate must not fail accepted sync intake; retraction defers then converges.
 
     POST /v2/sync-local-files answers 202 only after the chunk is admitted. Donor
@@ -321,11 +323,13 @@ def test_intake_accepts_chunk_when_destructive_gate_is_held_and_retraction_conve
     to raise DestructiveOperationInProgress and turn that admission into a 503.
     """
     from database.legal_holds import DestructiveOperationInProgress
+    from database.screen_frames import ScreenFrameMovePending
 
+    blocked = DestructiveOperationInProgress if blocked_by == 'account gate' else ScreenFrameMovePending
     store, ingest, retract, copy = system
     ingest(0)
     ingest(4)
-    retract.side_effect = DestructiveOperationInProgress('another destructive operation owns the account gate')
+    retract.side_effect = blocked('another destructive operation owns the account gate')
     with caplog.at_level('INFO'):
         row, _, _ = ingest(2)
         assert len(row['transcript_segments']) == 3
@@ -366,6 +370,7 @@ def test_sync_bridge_retraction_does_not_claim_the_account_destructive_gate(monk
     monkeypatch.setattr(merge, 'delete_conversation_audio_files', MagicMock())
     monkeypatch.setattr(merge.conversations_db, 'delete_conversation', MagicMock())
     monkeypatch.setattr(merge.conversations_db, '_delete_conversation_search_index', MagicMock())
+    monkeypatch.setattr(merge, 'settle_merged_screen_frames', MagicMock())
     monkeypatch.setattr(merge, 'delete_vector', MagicMock())
     merge.retract_sync_bridge_source('u', 'donor')
     assert seen.get('claim_destructive_gate') is False
@@ -396,6 +401,7 @@ def test_shared_cleanup_reminder_failure_does_not_fail_bridge_retraction(monkeyp
     monkeypatch.setattr(merge, 'delete_conversation_audio_files', audio)
     monkeypatch.setattr(merge.conversations_db, 'delete_conversation', delete)
     monkeypatch.setattr(merge.conversations_db, '_delete_conversation_search_index', MagicMock())
+    monkeypatch.setattr(merge, 'settle_merged_screen_frames', MagicMock())
     monkeypatch.setattr(merge, 'delete_vector', MagicMock())
     merge.retract_sync_bridge_source('u', 'donor')
     audio.assert_not_called()

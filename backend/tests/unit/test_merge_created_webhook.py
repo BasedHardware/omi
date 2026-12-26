@@ -31,14 +31,14 @@ def _warm_merge_imports():
     import utils.notifications  # noqa: F401
 
 
-def _install(monkeypatch, transfer_result):
+def _install(monkeypatch, transfer_result, **of_the_first_source):
     """Stub the merge's storage edges; record transfer, webhook, deletes and completion in order."""
     from database import review_overlay_merge
     import utils.notifications as notifications
 
     events = []
     sources = {
-        'c1': {'id': 'c1', 'status': 'completed', 'started_at': None},
+        'c1': {'id': 'c1', 'status': 'completed', 'started_at': None, **of_the_first_source},
         'c2': {'id': 'c2', 'status': 'completed', 'started_at': None},
     }
     monkeypatch.setattr(merge.conversations_db, "get_conversation", lambda uid, cid: sources.get(cid))
@@ -49,8 +49,10 @@ def _install(monkeypatch, transfer_result):
     monkeypatch.setattr(
         merge,
         "Conversation",
-        lambda **kw: MagicMock(
-            **{'model_dump.return_value': {'id': kw['id'], 'language': 'en'}, 'id': kw['id'], 'language': 'en'}
+        MagicMock(
+            side_effect=lambda **kw: MagicMock(
+                **{'model_dump.return_value': {'id': kw['id'], 'language': 'en'}, 'id': kw['id'], 'language': 'en'}
+            )
         ),
     )
     monkeypatch.setattr(merge.lifecycle_service, "create_processing_conversation", MagicMock(return_value=True))
@@ -129,6 +131,15 @@ def test_committed_merge_announces_the_merged_conversation_once_transfer_succeed
         ('merge_completed', merged_id),
     ]
     fail.assert_not_called()
+
+
+@pytest.mark.parametrize('source, shared', [({}, True), ({'screenshot_sharing_enabled': False}, False)])
+def test_one_source_that_shares_no_meeting_pictures_keeps_the_merged_note_from_sharing_them(
+    monkeypatch, no_regional_merge_routes, source, shared
+):
+    _install(monkeypatch, lambda: True, **source)
+    merge.perform_merge_async('u1', ['c1', 'c2'])
+    assert merge.Conversation.call_args.kwargs['screenshot_sharing_enabled'] is shared
 
 
 def test_the_owners_tasks_move_before_the_new_ones_are_written(monkeypatch, no_regional_merge_routes):

@@ -23,6 +23,7 @@ from __future__ import annotations
 import logging
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
+from operator import itemgetter
 from typing import Any, Dict, List, Optional
 
 from pydantic import ValidationError
@@ -87,15 +88,27 @@ def _apply_cap_and_roles(
     existing: List[Dict[str, Any]], new_docs: List[Dict[str, Any]], max_persisted: int
 ) -> tuple[List[Dict[str, Any]], List[Dict[str, Any]]]:
     """Merge existing + new by id, cap to max_persisted (oldest evicted
-    first), pick the banner among survivors, assign role/rank.
+    first), pick the banner among survivors, assign role/rank. A new frame
+    with the same bytes as an existing one is evicted: a merge widens the
+    content window, so the Mac offers pictures that already moved here again.
+    The stored copy then counts as taken when the repeat was, or the cap could
+    drop it as the oldest and leave neither.
 
     Returns (survivors, evicted); each survivor dict has 'role'/'rank' set
     in place.
     """
-    by_id: Dict[str, Dict[str, Any]] = {}
-    for doc in [*existing, *new_docs]:
-        by_id[doc['id']] = doc
-    pool = sorted(by_id.values(), key=lambda d: d['captured_at'])
+    by_id: Dict[str, Dict[str, Any]] = {doc['id']: doc for doc in existing}
+    stored = {doc.get('canonical_sha256') for doc in existing} - {None}
+    repeated = [doc for doc in new_docs if doc['id'] not in by_id and doc.get('canonical_sha256') in stored]
+    repeated_ids = {doc['id'] for doc in repeated}
+    by_id.update({doc['id']: doc for doc in new_docs if doc['id'] not in repeated_ids})
+    repeated_at = {
+        doc['canonical_sha256']: doc['captured_at'] for doc in sorted(repeated, key=itemgetter('captured_at'))
+    }
+    pool = sorted(
+        by_id.values(),
+        key=lambda d: max(d['captured_at'], repeated_at.get(d.get('canonical_sha256'), d['captured_at'])),
+    )
 
     if len(pool) > max_persisted:
         evicted = pool[: len(pool) - max_persisted]
@@ -131,7 +144,7 @@ def _apply_cap_and_roles(
             doc['role'] = 'strip'
             doc['rank'] = STRIP_MAX
 
-    return survivors, evicted
+    return survivors, [*repeated, *evicted]
 
 
 def _to_api_frame(uid: str, conversation_id: str, doc: Dict[str, Any]) -> ConversationScreenFrame:
@@ -228,7 +241,23 @@ def persist_enforced_frames(
     """
     # Only this environment's frames compete for the cap and the banner.
     bucket = storage.configured_screen_frames_bucket()
-    existing = own_frames(screen_frames_db.get_conversation_screen_frames(uid, conversation_id), bucket)
+    stored_frames = screen_frames_db.get_conversation_screen_frames(uid, conversation_id)
+    existing = own_frames(stored_frames, bucket)
+    # A Mac can offer the merged window again. Hidden originals must block duplicates without taking cap slots.
+    hidden = {
+        f['canonical_sha256']
+        for f in stored_frames
+        if not screen_frames_db.is_shown(f)
+        and screen_frames_db.frame_storage_bucket(f) == bucket
+        and f.get('canonical_sha256')
+    }
+    if hidden:
+        for frame in new_frames:
+            if frame.canonical_sha256 in hidden:
+                storage.delete_screen_frame_blobs(uid, conversation_id, frame.frame_id)
+        new_frames = [f for f in new_frames if f.canonical_sha256 not in hidden]
+        if not new_frames:
+            return False
     new_docs = [_frame_doc(f, bucket) for f in new_frames]
     new_ids = {f.frame_id for f in new_frames}
 

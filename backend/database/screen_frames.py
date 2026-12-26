@@ -22,8 +22,8 @@ extract rather than excuse.
 import copy
 import logging
 import re
-from datetime import datetime, timezone
-from typing import Any, Dict, Iterable, List, Mapping, Optional
+from datetime import datetime, timedelta, timezone
+from typing import Any, Callable, Dict, Iterable, List, Mapping, Optional, Tuple
 
 from google.cloud import firestore
 from prometheus_client import Counter
@@ -31,14 +31,26 @@ from prometheus_client import Counter
 from utils import encryption
 from ._client import db, get_firestore_client
 from database import transcript_multipart
+from .conversation_merge_policy import source_has_merge_receipt
 from .conversations import conversations_collection, is_soft_deleted, prepare_conversation_for_read
 from .firestore_retry import FIRESTORE_NO_RETRY
 from .helpers import set_data_protection_level, prepare_for_write, prepare_for_read
+from .legal_holds import LEGAL_HOLDS_COLLECTION, _assert_hold_inactive  # type: ignore[reportPrivateUsage]
 
 logger = logging.getLogger(__name__)
 
 screen_frames_subcollection = 'screen_frames'
 _ENCRYPTED_TEXT_FIELDS = ('caption', 'screen_summary')
+
+
+class ScreenFrameMovePending(RuntimeError):
+    """A merge could not move its pictures right now. They stay with their source, and the move is still owed."""
+
+
+def _takes_frames(conversation: Optional[Mapping[str, Any]]) -> bool:
+    """A manual merge gives every source its receipt, then settles its pictures and deletes it. One that arrived
+    in between would be lost with the row."""
+    return bool(conversation) and not is_soft_deleted(conversation) and not source_has_merge_receipt(conversation)
 
 
 def _prepare_screen_frame_for_write(data: Dict[str, Any], uid: str, level: str) -> Dict[str, Any]:
@@ -90,11 +102,12 @@ def _prepare_screen_frame_for_read(frame_data: Dict[str, Any], uid: str) -> Dict
 
 
 @prepare_for_read(decrypt_func=_prepare_screen_frame_for_read)
-def get_conversation_screen_frames(uid: str, conversation_id: str) -> List[Dict[str, Any]]:
+def get_conversation_screen_frames(uid: str, conversation_id: str, *, transaction: Any = None) -> List[Dict[str, Any]]:
     user_ref = db.collection('users').document(uid)
     conversation_ref = user_ref.collection(conversations_collection).document(conversation_id)
     frames_ref = conversation_ref.collection(screen_frames_subcollection)
-    return [doc.to_dict() for doc in frames_ref.stream()]
+    frames = frames_ref.stream() if transaction is None else frames_ref.stream(transaction=transaction)
+    return [doc.to_dict() for doc in frames]
 
 
 @set_data_protection_level(data_arg_name='frames')
@@ -124,7 +137,7 @@ def store_conversation_screen_frames(
     def _store(transaction) -> bool:
         conversation_snapshot = conversation_ref.get(transaction=transaction)
         raw = conversation_snapshot.to_dict() if getattr(conversation_snapshot, 'exists', False) else None
-        if not raw or is_soft_deleted(raw):
+        if not _takes_frames(raw):
             return False
         for frame in frames:
             frame_id = frame['id']
@@ -134,6 +147,140 @@ def store_conversation_screen_frames(
         return True
 
     return _store(transaction)
+
+
+def left_with_donor(frame: Mapping[str, Any]) -> bool:
+    """A merge had no free place for this picture, so it stays with the hidden conversation it is in."""
+    return bool(frame.get('moved_to')) and not frame.get('moved_as')
+
+
+def is_shown(frame: Mapping[str, Any]) -> bool:
+    """False for a picture a merge by hand had no free place for. It is part of the conversation, so whatever
+    deletes the conversation or all its pictures deletes it, but nothing shows it and it takes no place."""
+    return not frame.get('not_shown')
+
+
+def move_conversation_screen_frames(
+    uid: str,
+    survivor_id: str,
+    *,
+    donor_id: str,
+    copies: Mapping[str, str],
+    bucket: str,
+    donor_kept: bool,
+    choose: Callable[[List[Dict[str, Any]], List[Dict[str, Any]]], Tuple[List[Dict[str, Any]], List[Dict[str, Any]]]],
+) -> bool:
+    """Commit a merge's frame move. ``copies``: the donor's frame ids and the new ids their files are copied to.
+
+    ``choose(present, arriving)`` returns the survivor's new set, which keeps all of ``present``, and the arriving
+    frames that are left out of it. Both sides are read in the same transaction as the writes, so two donors at
+    once keep the cap, two workers on one donor move a frame once, and a frame its owner deleted meanwhile does
+    not come back. Every decided frame is marked on the donor, so no retry puts one that was left out where the
+    owner has since removed another. ``donor_kept``: a frame left out stays with the donor (``left_with_donor``).
+    Otherwise the donor's row goes next, so it moves too, ``not_shown``, as does one an earlier merge left out.
+    A copy leaves the cleanup list in the commit that names it; one whose record ran out fails the move, because
+    a drain may be deleting it.
+    False, writing nothing, when either conversation is gone, was deleted, or has itself been merged away: the
+    caller looks up where it went.
+    """
+    user_ref = db.collection('users').document(uid)
+    survivor_ref = _conversation_ref(uid, survivor_id)
+    donor_ref = _conversation_ref(uid, donor_id)
+    survivor_frames = survivor_ref.collection(screen_frames_subcollection)
+    donor_frames = donor_ref.collection(screen_frames_subcollection)
+
+    @firestore.transactional
+    def _move(transaction) -> bool:
+        survivor = survivor_ref.get(transaction=transaction).to_dict()
+        donor = donor_ref.get(transaction=transaction).to_dict()
+        if survivor is None or not _takes_frames(survivor) or not donor:
+            return False
+        for conversation_id in (survivor_id, donor_id):
+            tombstone = user_ref.collection('deleted_conversations').document(conversation_id)
+            if tombstone.get(transaction=transaction).exists:
+                return False
+        _assert_hold_inactive(db.collection(LEGAL_HOLDS_COLLECTION).document(uid).get(transaction=transaction))
+        arriving: Dict[str, Dict[str, Any]] = {}
+        left_out_before: Dict[str, Dict[str, Any]] = {}
+        for frame_id, copy_id in copies.items():
+            # Raw rows: an encrypted caption is keyed by the owner, so it moves as it is.
+            row = donor_frames.document(frame_id).get(transaction=transaction).to_dict()
+            if not row or row.get('moved_as') or (donor_kept and row.get('moved_to')):
+                continue
+            record = _cleanup_ref(bucket, copy_id).get(transaction=transaction).to_dict()
+            if not record or record['created_at'] + _COPY_COMMIT_WITHIN < datetime.now(timezone.utc):
+                raise ScreenFrameMovePending('the copied screen frames waited too long to be committed')
+            frame = {**{name: row[name] for name in row if name not in ('moved_to', 'moved_as')}, 'id': copy_id}
+            if left_with_donor(row) or not is_shown(row):
+                left_out_before[copy_id] = frame
+            else:
+                arriving[copy_id] = frame
+        stored = get_conversation_screen_frames(uid, survivor_id, transaction=transaction)
+        present = own_frames(stored, bucket)
+        donor_id_of = {copy_id: frame_id for frame_id, copy_id in copies.items()}
+        if not donor_kept:
+            # A repeated picture reuses the survivor's files. The donor receipt makes the same file check
+            # and retry rules apply as for a fresh copy. Prefer visible, then newer, among donor duplicates.
+            by_digest = {
+                f['canonical_sha256']: f['id']
+                for f in stored
+                if frame_storage_bucket(f) == bucket and f.get('canonical_sha256')
+            }
+            newest = sorted(arriving.values(), key=lambda f: f['captured_at'], reverse=True)
+            for frame in [*newest, *left_out_before.values()]:
+                digest = frame.get('canonical_sha256')
+                if not digest:
+                    continue
+                existing_id = by_digest.setdefault(digest, frame['id'])
+                if existing_id != frame['id']:
+                    transaction.update(
+                        donor_frames.document(donor_id_of[frame['id']]),
+                        {'moved_to': survivor_id, 'moved_as': existing_id},
+                    )
+                    arriving.pop(frame['id'], None)
+                    left_out_before.pop(frame['id'], None)
+        kept, left_out = choose(present, list(arriving.values()))
+        moving = [frame for frame in kept if frame['id'] in arriving]
+        left_out = [*left_out, *left_out_before.values()]
+        if donor_kept:
+            for frame in left_out:
+                transaction.update(
+                    donor_frames.document(donor_id_of[frame['id']]), {'moved_to': survivor_id, 'moved_as': None}
+                )
+        else:
+            moving += [{**frame, 'not_shown': True, 'role': 'strip'} for frame in left_out]
+        if not moving:
+            return True
+        for frame in moving:
+            transaction.set(survivor_frames.document(frame['id']), frame)
+            transaction.update(
+                donor_frames.document(donor_id_of[frame['id']]), {'moved_to': survivor_id, 'moved_as': frame['id']}
+            )
+            transaction.delete(_cleanup_ref(bucket, frame['id']))
+        for frame in kept:
+            if frame['id'] not in arriving:
+                transaction.update(
+                    survivor_frames.document(frame['id']), {'role': frame['role'], 'rank': frame['rank']}
+                )
+        stays_private = not get_conversation_screenshot_sharing_enabled(donor) or (
+            _is_private(donor) and not _is_private(survivor)
+        )
+        transaction.set(
+            survivor_ref,
+            {
+                'has_content': True,
+                **_state_payload(bucket, 'revision', firestore.Increment(1)),
+                **({'screenshot_sharing_enabled': False} if stays_private else {}),
+            },
+            merge=True,
+        )
+        return True
+
+    return _move(db.transaction())
+
+
+def _is_private(conversation: Mapping[str, Any]) -> bool:
+    return (conversation.get('visibility') or 'private') == 'private'
 
 
 def delete_conversation_screen_frame_doc(uid: str, conversation_id: str, frame_id: str) -> bool:
@@ -227,7 +374,7 @@ SCREEN_FRAMES_FOREIGN_BUCKET_DROPPED_TOTAL = Counter(
 
 
 def own_frames(frames: Iterable[Dict[str, Any]], bucket: Optional[str]) -> List[Dict[str, Any]]:
-    """Frames whose recorded bucket is ``bucket``; none when no bucket is configured.
+    """The shown frames whose recorded bucket is ``bucket``; none when no bucket is configured.
 
     Every skipped frame is counted and logged (bucket names only, no frame
     content), so a reader that silently loses frames to another bucket shows up.
@@ -237,7 +384,7 @@ def own_frames(frames: Iterable[Dict[str, Any]], bucket: Optional[str]) -> List[
     kept: List[Dict[str, Any]] = []
     dropped: Dict[str, int] = {}
     unstamped = 0
-    for frame in frames:
+    for frame in filter(is_shown, frames):
         frame_bucket = frame_storage_bucket(frame)
         if frame_bucket == bucket:
             kept.append(frame)
@@ -267,35 +414,65 @@ def _has_stamped_bucket(frame: Dict[str, Any]) -> bool:
     return isinstance(bucket, str) and bool(bucket)
 
 
-# Durable record of screen-frame bytes one environment could not delete from
-# another environment's bucket (dev and prod lack access to each other's). The
-# owning environment drains the records for its bucket.
+# Durable record of screen-frame bytes that must go and are not gone yet: another environment's bucket (dev and
+# prod lack access to each other's), a delete storage refused, or a merge's copy that no doc names yet. A host of
+# the environment that owns the bucket drains the records.
 _CLEANUP_COLLECTION = 'screen_frame_cleanup'
+CLEANUP_RETRY_AFTER = timedelta(hours=1)
+# Well inside CLEANUP_RETRY_AFTER, so a copy a drain may delete can no longer be committed.
+_COPY_COMMIT_WITHIN = timedelta(minutes=30)
+# Records read per drain; those not due yet are skipped, so a few refused deletes do not hide the rest.
+_CLEANUP_PAGE = 100
+
+
+def _copying(bucket: str) -> str:
+    # A host that runs older code drains every record under the plain name at once, even a copy in progress.
+    return f'{bucket}#copying'
+
+
+def _cleanup_ref(bucket: str, frame_id: str) -> Any:
+    return db.collection(_CLEANUP_COLLECTION).document(f'{_state_key(bucket)}__{frame_id}')
 
 
 def record_screen_frame_cleanup(
-    bucket: str, uid: str, conversation_id: str, frame_id: str, object_paths: List[str]
+    bucket: str, uid: str, conversation_id: str, frame_id: str, object_paths: List[str], *, copying: bool = False
 ) -> None:
-    doc_id = f'{_state_key(bucket)}__{frame_id}'
-    get_firestore_client().collection(_CLEANUP_COLLECTION).document(doc_id).set(
+    """``copying``: written before a merge's copy, which has CLEANUP_RETRY_AFTER to finish before a drain takes it."""
+    now = datetime.now(timezone.utc)
+    _cleanup_ref(bucket, frame_id).set(
         {
-            'bucket': bucket,
+            'bucket': _copying(bucket) if copying else bucket,
             'uid': uid,
             'conversation_id': conversation_id,
             'frame_id': frame_id,
             'object_paths': list(object_paths),
-            'created_at': datetime.now(timezone.utc),
+            'created_at': now,
+            'retry_at': now + CLEANUP_RETRY_AFTER if copying else now,
         }
     )
 
 
+def get_screen_frame_cleanup(bucket: str, frame_id: str) -> Optional[Dict[str, Any]]:
+    ref = _cleanup_ref(bucket, frame_id)
+    record = ref.get().to_dict()
+    return {**record, 'id': ref.id} if record else None
+
+
 def list_screen_frame_cleanups(bucket: str, limit: int) -> List[Dict[str, Any]]:
-    query = get_firestore_client().collection(_CLEANUP_COLLECTION).where('bucket', '==', bucket).limit(limit)
-    return [{**(doc.to_dict() or {}), 'id': doc.id} for doc in query.stream()]
+    """Up to ``limit`` records whose bytes may be deleted now."""
+    query = db.collection(_CLEANUP_COLLECTION).where('bucket', 'in', [bucket, _copying(bucket)]).limit(_CLEANUP_PAGE)
+    now = datetime.now(timezone.utc)
+    records = [{**(doc.to_dict() or {}), 'id': doc.id} for doc in query.stream()]
+    return [record for record in records if (record.get('retry_at') or now) <= now][:limit]
+
+
+def postpone_screen_frame_cleanup(doc_id: str) -> None:
+    retry_at = datetime.now(timezone.utc) + CLEANUP_RETRY_AFTER
+    db.collection(_CLEANUP_COLLECTION).document(doc_id).update({'retry_at': retry_at})
 
 
 def delete_screen_frame_cleanup(doc_id: str) -> None:
-    get_firestore_client().collection(_CLEANUP_COLLECTION).document(doc_id).delete()
+    db.collection(_CLEANUP_COLLECTION).document(doc_id).delete()
 
 
 def _state_key(bucket: str) -> str:

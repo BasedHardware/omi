@@ -43,7 +43,7 @@ def _new_frame(frame_id: str, captured_at_offset: float, banner_suitability: flo
         banner_suitability=banner_suitability,
         width=800,
         height=600,
-        canonical_sha256="a" * 64,
+        canonical_sha256=frame_id.ljust(64, "a"),
         ground=_GROUND,
     )
 
@@ -349,6 +349,32 @@ class TestEnvironmentScoping:
         fake_db.bump_conversation_screen_frames_revision.assert_called_once_with(
             UID, CONVERSATION_ID, bucket=PROD_BUCKET
         )
+
+
+def test_a_picture_the_note_already_has_is_dropped_again():
+    stored = enforcement_mod._frame_doc(_new_frame("stored", 1, 0.9))
+    fresh = [
+        {**enforcement_mod._frame_doc(_new_frame("again", 1, 0.9)), "canonical_sha256": stored["canonical_sha256"]},
+        enforcement_mod._frame_doc(_new_frame("other", 2, 0.1)),
+    ]
+
+    survivors, evicted = _apply_cap_and_roles([stored], fresh, max_persisted=7)
+
+    assert [doc["id"] for doc in survivors] == ["stored", "other"]
+    assert [doc["id"] for doc in evicted] == ["again"]
+
+
+def test_the_cap_does_not_drop_the_stored_copy_of_a_picture_that_is_offered_again():
+    stored = [enforcement_mod._frame_doc(_new_frame(f"s{i}", i, 0.1)) for i in range(7)]
+    fresh = [
+        {**enforcement_mod._frame_doc(_new_frame("again", 20, 0.1)), "canonical_sha256": stored[0]["canonical_sha256"]},
+        enforcement_mod._frame_doc(_new_frame("other", 21, 0.1)),
+    ]
+
+    survivors, evicted = _apply_cap_and_roles(stored, fresh, max_persisted=7)
+
+    assert {doc["id"] for doc in survivors} == {"s0", "s2", "s3", "s4", "s5", "s6", "other"}
+    assert {doc["id"] for doc in evicted} == {"again", "s1"}
 
 
 def test_frame_doc_persists_notes_evidence_and_the_writers_bucket():

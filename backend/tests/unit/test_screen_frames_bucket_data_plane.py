@@ -42,6 +42,14 @@ def test_runtime_manifest_screen_frame_bucket_matches_the_data_plane():
         assert set(found) == {expected}, (name, found)
 
 
+def test_the_services_that_bridge_conversations_can_move_their_pictures():
+    environments = _load((BACKEND / 'deploy/runtime_env.yaml').read_text())['environments']
+    for name in ('dev', 'prod'):
+        services = environments[name]['cloud_run']['services']
+        for service in ('backend', 'backend-sync', 'backend-integration'):
+            assert services[service]['env'].get('BUCKET_SCREEN_FRAMES'), (name, service)
+
+
 def test_gke_chart_screen_frame_bucket_matches_the_data_plane():
     for chart in ('backend-listen/dev_omi_backend_listen_values.yaml', 'pusher/dev_omi_pusher_values.yaml'):
         values = _load((BACKEND / 'charts' / chart).read_text())

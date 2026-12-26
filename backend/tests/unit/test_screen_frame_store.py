@@ -159,6 +159,7 @@ class TestCleanupDrain:
         fake_storage = MagicMock()
         fake_storage.configured_screen_frames_bucket.return_value = configured
         monkeypatch.setattr(store_mod, "storage", fake_storage)
+        monkeypatch.setattr(store_mod, "assert_account_deletion_permitted", MagicMock())
         return fake_db, fake_storage
 
     def test_the_owning_environment_deletes_the_bytes_then_the_record(self, monkeypatch):
@@ -179,6 +180,7 @@ class TestCleanupDrain:
 
         assert store_mod.drain_screen_frame_cleanups() == 0
         fake_db.delete_screen_frame_cleanup.assert_not_called()
+        fake_db.postpone_screen_frame_cleanup.assert_called_once_with("r1")
 
     def test_no_bucket_drains_nothing(self, monkeypatch):
         fake_db, _fake_storage = self._fakes(monkeypatch, [], configured=None)

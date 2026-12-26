@@ -28,6 +28,7 @@ from utils.conversations.v3 import Conflict, outline, planner, policy, service, 
 from utils.conversations.v3.triggers import task_base
 from utils.conversations.v3.word_floor import MIN_TASK_WORDS
 from utils.executors import db_executor, run_blocking
+from utils.screen_frames.merge import delete_screen_frames
 
 logger = logging.getLogger(__name__)
 
@@ -855,6 +856,7 @@ def undo_live_run(uid, run_id, *, firestore_client=None):
             totals['sources_repaired'] += result['sources_repaired']
             for cid in result['created']:
                 # Already hidden with no claims; the deletion helper also erases its child collections.
+                delete_screen_frames(uid, cid)
                 conversations_db.delete_conversation(uid, cid)
                 totals['rows_removed'] += 1
         # Restored exactly: the copies of the owner's rows are no longer needed, so none are kept.

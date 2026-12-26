@@ -476,11 +476,65 @@ def test_every_deletion_by_the_owner_owes_a_go_notice(monkeypatch, world, path):
             with conversation_tombstones.defer_batch_purges(world.uid):
                 conversation_tombstones.record_deletion(world.uid, 'live', expected_exists=True)
         else:
-            conversation_tombstones.record_deletion(world.uid, 'live', kept_by_merge=path == 'merge')
+            conversation_tombstones.record_deletion(
+                world.uid, 'live', merged_into='merged' if path == 'merge' else None
+            )
     owed = [
         row.get('conversation_id')
         for row in world.client.collection(jobs.COLLECTION).stream()
         if 'go_notice_due_at' in row.to_dict()
     ]
     assert owed == ([] if path == 'merge' else ['live'])
-    assert world.client.document(f'users/{world.uid}/deleted_conversations/live').get().exists
+    marker = world.client.document(f'users/{world.uid}/deleted_conversations/live')
+    # Only a merge says where the words went.
+    assert marker.get().to_dict().get('sync_merged_into') == ('merged' if path == 'merge' else None)
+
+
+def test_a_merge_marker_never_replaces_a_deletion_and_goes_with_the_account(monkeypatch, world):
+    from database import batch_pipeline_purge, conversation_tombstones, user_data_deletion
+    from database.users import delete_collection_recursive
+    from utils.conversations import merge_conversations_job
+
+    monkeypatch.delenv('GO_BATCH_WORKERD_URL', raising=False)
+    markers = world.client.collection(f'users/{world.uid}/deleted_conversations')
+    for cid in ('deleted', 'merged'):
+        world.client.document(f'users/{world.uid}/conversations/{cid}').set({'status': 'completed'})
+    conversation_tombstones.record_deletion(world.uid, 'deleted')
+    for cid in ('deleted', 'merged'):
+        conversation_tombstones.record_deletion(world.uid, cid, merged_into='target')
+    stored = {doc.id: doc.to_dict().get('sync_merged_into') for doc in markers.stream()}
+    assert stored == {'deleted': None, 'merged': 'target'}
+    # A resumed merge deletes the remaining sources only if the owner deleted the card, not if a merge took it.
+    assert merge_conversations_job._owner_deleted(world.uid, 'deleted')
+    assert not merge_conversations_job._owner_deleted(world.uid, 'merged')
+
+    monkeypatch.setattr(batch_pipeline_purge, 'purge_batch_owner', lambda _uid: None)  # its own emulator proofs
+    for name in ('purge_plugin_user_state', 'delete_generic_cache', 'invalidate_public_approved_apps_cache'):
+        monkeypatch.setattr(user_data_deletion, name, lambda *_a: None)
+    user_data_deletion.purge_user_subtree(world.uid, world.client, delete_collection_recursive)
+    assert not list(markers.stream())
+
+
+def test_meeting_pictures_follow_a_merges_deletion_marker(monkeypatch, world):
+    from database import conversation_tombstones
+    from utils.screen_frames import merge
+
+    monkeypatch.delenv('GO_BATCH_WORKERD_URL', raising=False)
+    user = world.client.collection('users').document(world.uid)
+    for cid in ('source', 'target', 'last', 'removed'):
+        user.collection('conversations').document(cid).set({'status': 'completed'})
+    conversation_tombstones.record_deletion(world.uid, 'source', merged_into='target')
+    conversation_tombstones.record_deletion(world.uid, 'removed')
+    marker = user.collection('deleted_conversations').document('source').get().to_dict()
+    assert conversation_tombstones.marked_by_merge(world.uid, 'source')
+    assert 'merged_into' not in marker
+    assert merge._living_end(world.uid, 'source') == ('target', False)
+    conversation_tombstones.record_deletion(world.uid, 'target', merged_into='last')
+    assert merge._living_end(world.uid, 'source', 'removed') == ('last', False)
+    # Same ID in a different account is not evidence of an owner deletion.
+    world.client.document('users/other/deleted_conversations/last').set({'conversation_id': 'last'})
+    assert merge._living_end(world.uid, 'source') == ('last', False)
+    conversation_tombstones.record_deletion(world.uid, 'last')
+    assert merge._living_end(world.uid, 'source') == (None, True)
+    assert not conversation_tombstones.marked_by_merge(world.uid, 'removed')
+    assert merge._living_end(world.uid, 'removed') == (None, True)

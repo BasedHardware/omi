@@ -3593,7 +3593,33 @@ _add(
     )
 )
 _add(
-    DriverEntry('database.screen_frames.get_conversation_screen_frames', base={'uid': UID, 'conversation_id': 'conv-1'})
+    DriverEntry(
+        'database.screen_frames.get_conversation_screen_frames',
+        base={'uid': UID, 'conversation_id': 'conv-1'},
+        domains={'transaction': [None, ref_transaction()]},
+    )
+)
+
+
+def _seed_screen_frame_merge(client, _combo, _trial):
+    for conversation_id in ('conv-1', 'conv-2'):
+        client.documents[f'users/{UID}/conversations/{conversation_id}'] = {'id': conversation_id}
+
+
+_add(
+    DriverEntry(
+        'database.screen_frames.move_conversation_screen_frames',
+        base={
+            'uid': UID,
+            'survivor_id': 'conv-1',
+            'donor_id': 'conv-2',
+            'copies': {'frame-1': 'copy-1'},
+            'bucket': 'bucket-1',
+            'donor_kept': False,
+            'choose': lambda present, arriving: (present, arriving),
+        },
+        setup=_seed_screen_frame_merge,
+    )
 )
 _add(
     DriverEntry(
@@ -5805,8 +5831,20 @@ for _entry in (
         base={'uid': UID, 'conversation_id': 'conv-1'},  # No source row: only then does it query the jobs.
     ),
     DriverEntry(
+        'database.conversation_merge_jobs.merged_into',
+        base={'uid': UID, 'conversation_id': 'conv-1'},
+    ),
+    DriverEntry(
         'database.raw_live_route_writes.delete_conversation_routes',
         base={'uid': UID, 'cid': 'conv-1'},
+    ),
+    CoveredByEntry(
+        'database.conversation_merge_jobs._deleting_jobs',
+        covered_by=(
+            'database.conversation_merge_jobs.merged_away',
+            'database.conversation_merge_jobs.merged_into',
+        ),
+        reason='the one query behind both lookups',
     ),
     DriverEntry(
         'utils.second_audio_comparison._routes',

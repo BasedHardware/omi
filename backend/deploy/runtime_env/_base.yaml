@@ -2195,6 +2195,8 @@ environment_shared:
             category: service_auth
           BUCKET_BATCH_PIPELINE:
             category: service_discovery
+          BUCKET_SCREEN_FRAMES:
+            category: storage_retention
           BATCH_PIPELINE_UNIT_SECONDS:
             value: '3600'
             category: reliability

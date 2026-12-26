@@ -556,7 +556,9 @@ def ledger(strict, monkeypatch):
         strict.rows.pop(path(cid), None)
 
     monkeypatch.setattr(backfill.conversations_db, 'delete_conversation', delete_conversation)
+    monkeypatch.setattr(backfill, 'delete_screen_frames', lambda uid, cid: book.pictures_erased.append(cid))
     book.erased = erased
+    book.pictures_erased = []
     return book
 
 
@@ -578,6 +580,7 @@ async def test_undo_restores_every_row_and_claim_exactly(owner, strict, ledger):
     assert result['outcome'] == 'undone' and result['rows_removed'] == 1
     # The created row leaves through the conversation deletion helper (children included).
     assert len(ledger.erased) == 1 and ledger.erased[0] not in before
+    assert ledger.pictures_erased == ledger.erased
     assert conversations(strict) == before
     for entry in priors(strict):
         if not entry.get('created'):

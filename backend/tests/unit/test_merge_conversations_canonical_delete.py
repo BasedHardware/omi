@@ -107,6 +107,14 @@ def _source_has_memories_to_retract():
 
 
 @pytest.fixture(autouse=True)
+def _meeting_pictures_are_settled_elsewhere():
+    """test_merge_screen_frames.py covers them. Another file can have imported their modules with a real client."""
+    merge = 'utils.conversations.merge_conversations'
+    with patch(f'{merge}.settle_merged_screen_frames'), patch(f'{merge}.delete_screen_frames'):
+        yield
+
+
+@pytest.fixture(autouse=True)
 def _sources_without_touched_tasks():
     """No case here is about the tasks a merge keeps, but one, which replaces this."""
     with patch("utils.conversations.merge_conversations._keep_touched_tasks", return_value=[]):

@@ -1251,6 +1251,10 @@
     "policy": "both",
     "reason": "Merge custody, scoped to the owner: the Go session binding decides whether a merged source keeps its redirect, and a merged source's donors and folder are read without its transcript. Never returned on product reads."
   },
+  "backend/utils/screen_frames/merge.py:get_conversation_raw_snapshot": {
+    "policy": "both",
+    "reason": "Merge custody: reads only the deleted and redirect fields, scoped to the owner, to find the conversation that now holds a merged one. Never returned on product reads."
+  },
   "backend/database/conversation_sources.py:collection": {
     "policy": "both",
     "reason": "Owner-scoped by-id read of only the deletion and merge fields of the conversations behind a publicly shared chat. Any row, recording or product card, can be the source, and a missing or deleted one closes the link."
