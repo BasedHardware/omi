@@ -23,6 +23,7 @@ from utils.speakers.person_pool import (
     voiceprint_fields,
 )
 from config.firestore_read_levers import lever_enabled
+import copy
 import hashlib
 import uuid
 from database.fsr_read_cache import cache_writer, cached_read, memo, plane_id, ttl, user_snapshot, writing
@@ -3490,13 +3491,14 @@ def update_notification_settings(uid: str, enabled: bool = None, frequency: int 
     return get_notification_settings(uid)
 
 
-def _get_raw_assistant_settings(uid: str) -> dict:
+def _get_raw_assistant_settings(uid: str, *, transaction: Any = None, user_ref: Any = None) -> dict:
     """Read only the assistant_settings sub-map (without update_channel injection)."""
-    user_ref = get_data_plane_firestore_client().collection('users').document(uid)
-    doc = user_ref.get()
+    if user_ref is None:
+        user_ref = get_data_plane_firestore_client().collection('users').document(uid)
+    doc = user_ref.get(transaction=transaction) if transaction is not None else user_ref.get()
     if not doc.exists:
         return {}
-    return doc.to_dict().get('assistant_settings') or {}
+    return (doc.to_dict() or {}).get('assistant_settings') or {}
 
 
 def get_assistant_settings(uid: str) -> dict:
@@ -3525,36 +3527,51 @@ def update_assistant_settings(uid: str, settings: dict) -> dict:
     ``update_channel`` is a special case — it lives as a top-level field on the
     user doc (not inside assistant_settings), matching Rust backend behavior.
     """
-    # Read raw sub-map (without injected update_channel) to avoid leaking it back
-    existing = _get_raw_assistant_settings(uid)
+    incoming = copy.deepcopy(settings)
+    # Extract update_channel outside the transaction so retries preserve it.
+    update_channel = incoming.pop('update_channel', None)
+    client = get_data_plane_firestore_client()
+    user_ref = client.collection('users').document(uid)
 
-    # Extract update_channel — it goes to a top-level user doc field
-    update_channel = settings.pop('update_channel', None)
+    @transactional
+    def _update_in_txn(transaction) -> dict:
+        # Read raw sub-map (without injected update_channel) to avoid leaking it back
+        raw_existing = _get_raw_assistant_settings(uid, transaction=transaction, user_ref=user_ref)
+        existing = copy.deepcopy(raw_existing) if isinstance(raw_existing, dict) else {}
 
-    for section, values in settings.items():
-        if isinstance(values, dict) and isinstance(existing.get(section), dict):
-            existing[section].update(values)
-        else:
-            existing[section] = values
+        for section, values in incoming.items():
+            if isinstance(values, dict) and isinstance(existing.get(section), dict):
+                existing[section].update(copy.deepcopy(values))
+            else:
+                existing[section] = copy.deepcopy(values)
 
-    user_ref = get_data_plane_firestore_client().collection('users').document(uid)
-    updates = {'assistant_settings': existing}
-    if update_channel is not None:
-        updates['update_channel'] = update_channel
-    user_ref.update(updates)
+        updates: dict[str, Any] = {'assistant_settings': existing}
+        if update_channel is not None:
+            updates['update_channel'] = update_channel
+        transaction.update(user_ref, updates)
 
-    # Build response (include update_channel for the caller)
-    if update_channel is not None:
-        existing['update_channel'] = update_channel
-    return existing
+        # Build response (include update_channel for the caller)
+        result = copy.deepcopy(existing)
+        if update_channel is not None:
+            result['update_channel'] = update_channel
+        return result
+
+    return _update_in_txn(client.transaction())
 
 
-def _get_ai_user_profile_from_firestore(uid: str) -> Optional[dict]:
+def _get_ai_user_profile_from_firestore(uid: str, *, transaction: Any = None) -> Optional[dict]:
     user_ref = db.collection('users').document(uid)
-    doc = user_ref.get(['ai_user_profile'])
+    doc = (
+        user_ref.get(field_paths=['ai_user_profile'], transaction=transaction)
+        if transaction is not None
+        else user_ref.get(['ai_user_profile'])
+    )
     if not doc.exists:
         return None
-    return doc.to_dict().get('ai_user_profile')
+    return (doc.to_dict() or {}).get('ai_user_profile')
+
+
+_DEFAULT_GET_AI_USER_PROFILE_FROM_FIRESTORE = _get_ai_user_profile_from_firestore
 
 
 def get_ai_user_profile(uid: str) -> Optional[dict]:
@@ -3581,24 +3598,34 @@ def update_ai_user_profile(
     ``source`` records who wrote the text (``user_edit``/``exploration`` from clients);
     a legacy PATCH without one is recorded as ``client``.
     """
-    # Read existing profile directly from Firestore — never from cache — because
-    # this is a read-modify-write path. Using a stale cached projection here
-    # could overwrite newer profile fields.
-    existing = _get_ai_user_profile_from_firestore(uid) or {}
-    if profile_text is not None:
-        existing.pop('source_memory_ids', None)
-        existing['profile_text'] = profile_text
-        existing['source'] = source or 'client'
-    if generated_at is not None:
-        existing['generated_at'] = generated_at
-    elif profile_text is not None and source:
-        existing['generated_at'] = datetime.now(timezone.utc).isoformat()
-    if data_sources_used is not None:
-        existing['data_sources_used'] = data_sources_used
     user_ref = db.collection('users').document(uid)
-    user_ref.update({'ai_user_profile': existing})
+
+    @transactional
+    def _update_in_txn(transaction) -> dict:
+        # Read existing profile directly from Firestore — never from cache — because
+        # this is a read-modify-write path. Using a stale cached projection here
+        # could overwrite newer profile fields.
+        if _get_ai_user_profile_from_firestore is _DEFAULT_GET_AI_USER_PROFILE_FROM_FIRESTORE:
+            raw_existing = _get_ai_user_profile_from_firestore(uid, transaction=transaction)
+        else:
+            raw_existing = _get_ai_user_profile_from_firestore(uid)
+        existing = copy.deepcopy(raw_existing) if isinstance(raw_existing, dict) else {}
+        if profile_text is not None:
+            existing.pop('source_memory_ids', None)
+            existing['profile_text'] = profile_text
+            existing['source'] = source or 'client'
+        if generated_at is not None:
+            existing['generated_at'] = generated_at
+        elif profile_text is not None and source:
+            existing['generated_at'] = datetime.now(timezone.utc).isoformat()
+        if data_sources_used is not None:
+            existing['data_sources_used'] = data_sources_used
+        transaction.update(user_ref, {'ai_user_profile': existing})
+        return copy.deepcopy(existing)
+
+    result = _update_in_txn(db.transaction())
     invalidate(_USER_AI_PROFILE_CACHE, uid)
-    return existing
+    return result
 
 
 @transactional

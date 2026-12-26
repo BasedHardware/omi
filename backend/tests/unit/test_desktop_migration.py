@@ -521,15 +521,18 @@ class TestAssistantSettingsWireCompat:
         snap = self._mock_user_doc({'assistant_settings': {}})
         captured_updates = {}
 
-        def capture_update(data):
+        def capture_update(_ref, data):
             import copy
 
             captured_updates.update(copy.deepcopy(data))
 
         mock_ref = mock_db.collection.return_value.document.return_value
         mock_ref.get.return_value = snap
-        mock_ref.update.side_effect = capture_update
-        users_db.update_assistant_settings('test-uid', {'update_channel': 'beta'})
+        mock_db.transaction.return_value.update.side_effect = capture_update
+        try:
+            users_db.update_assistant_settings('test-uid', {'update_channel': 'beta'})
+        finally:
+            mock_db.transaction.return_value.update.side_effect = None
 
         assert 'update_channel' in captured_updates
         assert captured_updates['update_channel'] == 'beta'
