@@ -1504,9 +1504,9 @@ def test_a_cancelled_chunk_job_drops_its_buffer_while_it_waits_in_the_queue(monk
     holders = []
 
     class Recording:
-        def submit(self, job, call, holder, *args):
+        def submit(self, in_context, job, call, holder, *args):
             holders.append(holder)
-            return pool.submit(job, call, holder, *args)
+            return pool.submit(in_context, job, call, holder, *args)
 
     monkeypatch.setattr(fast_finish, 'get_fast_finish_chunk_executor', lambda: Recording())
     try:

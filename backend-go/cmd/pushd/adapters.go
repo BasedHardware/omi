@@ -85,10 +85,10 @@ func checkServeMemory(a adapterConfig, maxSessions int, podLimit int64) error {
 		perSocket += audioSocketBytes
 	}
 	budget := podLimit - podMemoryReserve
-	if need := int64(maxSessions) * perSocket; need > budget {
-		return fmt.Errorf("PUSHD_MODE=serve: PUSHD_MAX_SESSIONS=%d sockets at %d MiB each need %d MiB, "+
-			"over the pod memory limit of %d MiB less %d MiB reserved; lower PUSHD_MAX_SESSIONS or raise the limit",
-			maxSessions, perSocket>>20, need>>20, podLimit>>20, int64(podMemoryReserve)>>20)
+	if budget < 0 || (perSocket > 0 && int64(maxSessions) > budget/perSocket) {
+		return fmt.Errorf("PUSHD_MODE=serve: PUSHD_MAX_SESSIONS=%d sockets at %d MiB each "+
+			"exceed the pod memory limit of %d MiB less %d MiB reserved; lower PUSHD_MAX_SESSIONS or raise the limit",
+			maxSessions, perSocket>>20, podLimit>>20, int64(podMemoryReserve)>>20)
 	}
 	return nil
 }

@@ -18,8 +18,8 @@ const serverLate = 24 * time.Hour
 
 // stampReleasedWords tells the v3 builder that the words this write adds come only from audio the
 // server had long before, and when it had the last of it. The words are such words for as long as
-// v3_released_words_landed_at equals v3_speech_landed_at: later words from a phone move only the
-// second. fields already carry the words and their v3 mark, so all of it commits together.
+// v3_released_words_landed_at equals v3_speech_landed_at: later words from a phone clear the
+// release stamp even if the clock repeats.
 func stampReleasedWords(fields, stored map[string]any, chunks []session.Chunk) {
 	landed := value[time.Time](fields, speechLanded)
 	if landed.IsZero() {
@@ -27,6 +27,9 @@ func stampReleasedWords(fields, stored map[string]any, chunks []session.Chunk) {
 	}
 	accepted, released := newServerAudio(value[int64](stored, "sync_batch_session_revision"), landed, chunks)
 	if !released {
+		if stored[releasedLanded] != nil {
+			fields[releasedLanded], fields[heldAccepted] = nil, nil
+		}
 		return
 	}
 	// The card holds the earlier words too, so fresh ones keep it an ordinary card.
