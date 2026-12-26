@@ -25,6 +25,7 @@ from utils.stt_cap_cohort import refresh_stt_cap_cohort_forever
 from routers import pusher, metrics
 from config.memory_rollout import MemoryRolloutMode, rollout_mode_env_value
 from services.monthly_usage_shadow import install_month_shadow
+from utils.conversations import task_dates
 from utils.http_client import close_all_clients
 from utils.sync.cap_hold_lifecycle import flush_active
 from utils.executors import drain_background_tasks, log_executor_health, start_background_task
@@ -87,6 +88,7 @@ async def shutdown_event() -> None:
     if restore_signal := getattr(app.state, 'pinecone_restore_signal', None):
         restore_signal()
     await flush_active(timeout=30.0)
+    await asyncio.to_thread(task_dates.drain)
     await drain_background_tasks(timeout=10.0)
     await close_all_clients()
 

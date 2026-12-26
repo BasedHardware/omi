@@ -124,6 +124,10 @@ class _FakeDocumentReference(StrictFirestoreDocument):
         self.data = data
         self.exists = True
 
+    def update(self, data: dict) -> None:
+        assert self.exists
+        self.data = {**self.data, **data}
+
 
 class _FakeCollectionReference:
     def __init__(self, path: str, store: "_FakeFirestore"):
@@ -377,6 +381,7 @@ def test_delete_capture_cascades_retained_bridge_sources(store, monkeypatch):
     # The donor intent write goes through its own module-level client; bind it
     # to the same fake store so the purge stays hermetic.
     monkeypatch.setattr(merge_conversations, '_purge_rederive_priors', lambda *a: None)
+    monkeypatch.setattr(merge_conversations, 'delete_voice_samples_taught_from', lambda *_a, **_k: None)
     monkeypatch.setattr(merge_conversations.conversation_tombstones, 'db', store)
     monkeypatch.setattr(
         merge_conversations, '_delete_conversation_and_related_data', lambda uid, cid, **kw: removed.append(cid)

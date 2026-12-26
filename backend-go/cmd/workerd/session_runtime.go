@@ -11,7 +11,6 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5/pgconn"
-	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/prometheus/client_golang/prometheus"
 	"google.golang.org/api/cloudtasks/v2"
 	"google.golang.org/api/idtoken"
@@ -106,6 +105,7 @@ func openSessionRuntime(ctx, startup context.Context, cfg config, q *queue.Store
 	objects := batchobjects.SessionObjects{Objects: storage.Objects, Bucket: s.bucket, Namespace: s.namespace, Codec: codec}
 	store.Plans = &sessionstore.PlanReader{Docs: docs, Clock: clock.System{}}
 	store.Copies = objects
+	store.RegisterFinalTry(registry)
 	ops, intakes, invalid, steps, paidReleases := registerSessionMetrics(registry, store)
 	sampler, ages, custodyFailures, err := registerSamplers(registry, store, cfg)
 	if err != nil {
@@ -254,6 +254,7 @@ func openSessionStores(ctx, startup context.Context, cfg config, q *queue.Store,
 		return nil, sessionprivacy.Store{}, nil, nil, errors.New("could not open session Postgres pool")
 	}
 	store := sessionstore.New(pool, q)
+	store.SecondError = cfg.session.chunkRecovery.on()
 	cfg.configureSessionStore(store, logger)
 	// Admission holds a per-owner privacy transaction while intake uses the
 	// session pool, so the two cannot exhaust each other's connections.
@@ -308,21 +309,6 @@ func openSessionStores(ctx, startup context.Context, cfg config, q *queue.Store,
 		store.DueReads.Close()
 		closeRuntime()
 	}, nil
-}
-
-func openDueReads(ctx context.Context, store *sessionstore.Store, q *queue.Store, cfg *pgxpool.Config) error {
-	cfg.MinConns, cfg.MinIdleConns, cfg.MaxConns = 0, 0, 1
-	pool, err := pgxpool.NewWithConfig(ctx, cfg)
-	if err != nil {
-		return err
-	}
-	tenants, err := q.OpenTenantPool(ctx)
-	if err != nil {
-		pool.Close()
-		return err
-	}
-	store.DueReads, store.DueTenants = pool, tenants
-	return nil
 }
 
 // v3Waker bounds the wake: a publication holds its session while it runs, and Python's
@@ -380,6 +366,20 @@ func (s *sessionRuntime) run(ctx context.Context, logger *slog.Logger) {
 	}
 	var group sync.WaitGroup
 	s.startVendors(ctx, &group)
+	if s.chunkRecovery.on() && len(s.vendors) > 0 {
+		group.Go(func() {
+			l := &leader{dsn: s.ages.leader.dsn, secondError: true}
+			defer l.Close(ctx)
+			s.tick(ctx, logger, "second_error", time.Minute, func(ctx context.Context) error {
+				pass, cancel := context.WithTimeout(ctx, 50*time.Second)
+				defer cancel()
+				if !l.Acquire(pass) {
+					return nil
+				}
+				return s.store.RetrySecondErrors(pass, l.conn)
+			})
+		})
+	}
 	if s.chunkRecovery.on() {
 		group.Go(func() { s.recoverChunks(ctx, logger) })
 	}

@@ -69,10 +69,13 @@ type Store struct {
 	// DisableRepeatCheck counts new files immediately. Pending files still resolve.
 	DisableRepeatCheck bool
 	// DueReads isolates the file history scan from vendor deletion checks.
-	DueReads      *pgxpool.Pool
-	DueTenants    *queue.TenantPool
+	DueReads   *pgxpool.Pool
+	DueTenants *queue.TenantPool
+	// SecondError permits a final vendor send after two transient errors.
+	SecondError   bool
+	observeFinal  func(string, int)
 	observeRepeat func(outcome string, seconds float64)
-	speechAfter   string // Resume the next overdue sweep here.
+	speechAfter   string // where the next ResolveOverdueSpeech pass starts
 	// ReceiptCandidates runs after commit. A chunk can belong to several uploads,
 	// each of which may still have outstanding work in other sessions.
 	ReceiptCandidates func(context.Context, string, []string)

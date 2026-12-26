@@ -5483,5 +5483,6 @@
     "pendantButtonTestUrlRejected": "Webhook-URL:n avslogs",
     "pendantButtonTestStatus": "Webhook returnerade {code}",
     "pendantButtonTestRateLimited": "För många tester. Vänta en minut och försök igen.",
-    "pendantButtonTestFailed": "Det gick inte att skicka testet. Försök igen."
+    "pendantButtonTestFailed": "Det gick inte att skicka testet. Försök igen.",
+    "updatePaymentMethod": "Uppdatera betalningsmetod"
 }

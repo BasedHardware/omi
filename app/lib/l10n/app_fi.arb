@@ -5483,5 +5483,6 @@
     "pendantButtonTestUrlRejected": "Webhook-URL hylättiin",
     "pendantButtonTestStatus": "Webhook palautti {code}",
     "pendantButtonTestRateLimited": "Liian monta testausta. Odota minuutti ja yritä uudelleen.",
-    "pendantButtonTestFailed": "Testin lähettäminen epäonnistui. Yritä uudelleen."
+    "pendantButtonTestFailed": "Testin lähettäminen epäonnistui. Yritä uudelleen.",
+    "updatePaymentMethod": "Päivitä maksutapa"
 }

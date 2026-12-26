@@ -18308,4 +18308,7 @@ class AppLocalizationsTh extends AppLocalizations {
 
   @override
   String get pendantButtonTestFailed => 'ส่งการทดสอบไม่สำเร็จ กรุณาลองอีกครั้ง';
+
+  @override
+  String get updatePaymentMethod => 'อัปเดตวิธีการชำระเงิน';
 }

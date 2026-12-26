@@ -5483,5 +5483,6 @@
     "pendantButtonTestUrlRejected": "Adresa URL a webhook-ului a fost respinsă",
     "pendantButtonTestStatus": "Webhook-ul a returnat {code}",
     "pendantButtonTestRateLimited": "Prea multe teste. Așteaptă un minut și încearcă din nou.",
-    "pendantButtonTestFailed": "Nu s-a putut trimite testul. Încearcă din nou."
+    "pendantButtonTestFailed": "Nu s-a putut trimite testul. Încearcă din nou.",
+    "updatePaymentMethod": "Actualizați metoda de plată"
 }
