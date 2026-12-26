@@ -174,7 +174,7 @@ def handle_llm_error(
     else:
         logger.error(
             'LLM error source=%s provider=%s feature=%s model=%s operation=%s uid=%s status_code=%s reason=%s '
-            'error_type=%s error=%s',
+            'error_type=%s',
             source,
             provider or 'unknown',
             feature or 'unknown',
@@ -184,7 +184,6 @@ def handle_llm_error(
             status_code or 'unknown',
             reason or 'unknown',
             type(error).__name__,
-            sanitize(str(error)),
         )
 
     if source == 'byok' and uid and provider and reason:
@@ -203,7 +202,7 @@ async def handle_llm_error_async(
     try:
         await asyncio.wrap_future(future)
     except Exception as e:
-        logger.error('Async LLM error handler failed provider=%s feature=%s: %s', provider, feature, e)
+        logger.error('Async LLM error handler failed provider=%s feature=%s: %s', provider, feature, type(e).__name__)
 
 
 def _get_status_code(error: Exception) -> Optional[int]:

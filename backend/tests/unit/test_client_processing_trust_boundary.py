@@ -168,7 +168,6 @@ _SCAN_FILES: tuple[str, ...] = (
     'utils/retrieval/graph.py',
     'utils/retrieval/safety.py',
     'utils/retrieval/tool_result_boundaries.py',
-    'utils/retrieval/web_search_gate.py',
     'utils/retrieval/keyframe_policy.py',
     'utils/retrieval/frame_request_storage.py',
     'utils/retrieval/frame_request_policy.py',
@@ -565,7 +564,6 @@ PINNED_CONVERSATION_DUMPS: FrozenSet[DumpSite] = frozenset(
         # protected persistence/remapping, never a Conversation or LLM payload.
         # TranscriptSegment cannot carry the client_processing projection.
         DumpSite('database/conversations.py', 'commit', 'model_dump'),
-        DumpSite('database/conversations.py', 'store_model_segments_result', 'model_dump'),
         DumpSite('database/conversations.py', '_store', 'model_dump'),
         # _get_goal_context / suggest_goal dump MemoryDB records (not
         # Conversation) after switching the legacy memories read to the

@@ -296,7 +296,7 @@ def synthesize_ai_user_profile(
     except ProfileSynthesisInsufficientCredits:
         raise
     except Exception as e:
-        logger.error("Error synthesizing AI user profile for uid=%s: %s", uid, error_type(e))
+        logger.error("Error synthesizing AI user profile stage 1 for uid=%s: %s", uid, error_type(e))
         return None
     if not profile_text:
         logger.error("AI user profile stage 1 returned empty content for uid=%s", uid)
@@ -330,7 +330,7 @@ def synthesize_ai_user_profile(
             # refresh boundary record the failure and preserve the stored profile.
             raise
         except Exception as e:
-            logger.error("Error synthesizing AI user profile for uid=%s: %s", uid, error_type(e))
+            logger.error("Error synthesizing AI user profile stage 2 for uid=%s: %s", uid, error_type(e))
             return None
         else:
             if consolidated:

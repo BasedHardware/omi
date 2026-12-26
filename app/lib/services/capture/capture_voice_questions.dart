@@ -50,7 +50,7 @@ extension _CaptureVoiceQuestions on CaptureController {
       if (!await directory.exists()) return;
       final files = await directory.list().where((e) => e is File && e.path.endsWith('.json')).cast<File>().toList()
         ..sort((a, b) => a.path.compareTo(b.path));
-      final deletedAccounts = await readDeletedAccountUids();
+      final deletedAccounts = await readErasableAccountUids();
       for (final file in files) {
         if (_captureControllerDisposed || _recordingDevice?.id != deviceId || _voiceCommandSession != null) return;
         final question = _NativeVoiceQuestion.parse(await file.readAsString());

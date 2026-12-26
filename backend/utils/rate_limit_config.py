@@ -20,8 +20,8 @@ Tuning knobs:
         event boost should widen 100x. Those policies are listed here and always
         serve their base limit.
 
-        Default: "action_items:list,action_items:list_hot_client". Read from env
-        at startup, so the exemption is operator-escapable without a code change:
+        Defaults to _BOOST_EXEMPT_DEFAULT. An explicit environment list replaces
+        the defaults at startup, including the per-account generation limits:
         set RATE_LIMIT_BOOST_EXEMPT="" to put every policy back under the boost.
         Unknown names are ignored (a typo must not take the process down).
 
@@ -80,7 +80,9 @@ _BOOST_EXEMPT_DEFAULT = (
     "dev:memories,dev:memories_write_burst,dev:conversations,dev:conversations_from_segments,"
     "mcp:oauth_url_client,mcp:oauth_url_client_global,screen_task:gate,screen_task:gate_daily,users:budget_choice,"
     "conversations:task-presence,google_calendar:selection,diagnostics:chunk-upload,"
-    "conversations:historical_summary_open,conversations:historical_summary_open_daily,phone:verify"
+    "conversations:historical_summary_open,conversations:historical_summary_open_daily,phone:verify,"
+    "realtime:session,connectors:synthesize,knowledge_graph:extract,"
+    "apps:generate,apps:generate_description,apps:generate_description_emoji"
 )
 _RATE_LIMIT_BOOST_EXEMPT_RAW: str = os.getenv("RATE_LIMIT_BOOST_EXEMPT", _BOOST_EXEMPT_DEFAULT)
 
@@ -143,6 +145,8 @@ RATE_POLICIES: dict[str, tuple[int, int]] = {
     "users:desktop_usage_daily": (600, 3600),
     # Chat — 2-6 LLM calls per message
     "chat:send_message": (120, 3600),
+    # One budget for both providers, with room for warm sessions, reconnects and failover.
+    "realtime:session": (360, 3600),
     "chat:initial": (60, 3600),
     # Device tool results carry no LLM cost — one cheap Redis write per tool the
     # model calls on the user's own device. Bounded well above chat:send_message
@@ -325,6 +329,9 @@ RATE_POLICIES: dict[str, tuple[int, int]] = {
     "test:prompt": (30, 3600),
     # Apps
     "apps:generate_prompts": (30, 3600),
+    "apps:generate": (30, 3600),
+    "apps:generate_description": (30, 3600),
+    "apps:generate_description_emoji": (30, 3600),
     # Persona intro message is a billable LLM call (Features.PERSONA) with no
     # quota gate, unlike its sibling generate_prompts. Same bound as that
     # sibling until a quota-gate policy decision is made (see #12781).

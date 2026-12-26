@@ -1,5 +1,6 @@
 import Foundation
 import XCTest
+import os
 
 @testable import Omi_Computer
 
@@ -205,6 +206,47 @@ import XCTest
       service.handleWebSocketOpen()
 
       XCTAssertEqual(log.bytes, chunks(0..<2))
+    }
+
+    func testOfflineTokenRefreshKeepsReconnectingInsteadOfEndingTheRecording() async throws {
+      let service = try makeService(FrameLog())
+      service.reconnectDelayOverrideForTesting = 0
+      let retried = expectation(description: "connect is tried again after an offline token refresh")
+      let ended = expectation(description: "the last attempt has ended")
+      let (thirdAttempt, release) = AsyncStream<Void>.makeStream()
+      let attempts = OSAllocatedUnfairLock(initialState: 0)
+      service.authHeaderForTesting = {
+        let attempt = attempts.withLock { count in
+          count += 1
+          return count
+        }
+        if attempt == 3 {
+          retried.fulfill()
+          for await _ in thirdAttempt {}
+          ended.fulfill()
+        }
+        throw URLError(.notConnectedToInternet)
+      }
+      service.start(
+        onSegments: { _ in }, onEvent: { _ in },
+        onError: { XCTFail("an outage inside the reconnect budget ended the recording: \($0)") })
+      await fulfillment(of: [retried], timeout: 10)
+      XCTAssertEqual(service.reconnectAttempts, 2)
+
+      // Stop before the held attempt fails: a stopped service schedules no other one. With no delay
+      // the loop would otherwise use up its budget and report the error here or in the next test.
+      service.stop(discardBufferedAudio: true)
+      release.finish()
+      await fulfillment(of: [ended], timeout: 10)
+    }
+
+    func testSignedOutConnectFailsAtOnce() async throws {
+      let service = try makeService(FrameLog())
+      let failed = expectation(description: "signed out is surfaced")
+      service.authHeaderForTesting = { throw AuthError.notSignedIn }
+      service.start(onSegments: { _ in }, onEvent: { _ in }, onError: { _ in failed.fulfill() })
+      await fulfillment(of: [failed], timeout: 10)
+      XCTAssertEqual(service.reconnectAttempts, 0)
     }
 
     func testReplayFramesThatFailToSendAreKeptForTheNextOpen() throws {

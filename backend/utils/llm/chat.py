@@ -771,7 +771,7 @@ def retrieve_metadata_fields_from_transcript(
             structured = get_llm('chat_extraction').with_structured_output(ExtractedInformation)
             result = cast(ExtractedInformation, with_cache_write_opt_out(structured).invoke(prompt))
     except Exception as e:
-        logger.error(f'e {error_type(e)}')
+        logger.error(f'Error extracting transcript metadata: {error_type(e)}')
         return {'people': [], 'topics': [], 'entities': [], 'dates': []}
 
     metadata = ConversationMetadata(

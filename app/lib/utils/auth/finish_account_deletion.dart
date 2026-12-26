@@ -85,6 +85,9 @@ List<String> savedBluetoothDeviceIds(SharedPreferencesUtil prefs) {
   }
 }
 
+/// Clears the preferences store after a deletion, except the note about other accounts that came back.
+Future<void> clearPreferencesForDeletion() => SharedPreferencesUtil().clear(keep: const {returnedAccountUidsKey});
+
 /// Shared with the normal deletion flow: erase local audio only after the server accepts deletion.
 Future<void> clearFinishedDeletion(BuildContext context) {
   final uid = SharedPreferencesUtil().uid;
@@ -123,7 +126,7 @@ Future<void> _clearFinishedDeletion(BuildContext context, String uid) async {
       }
     },
     clearWal: WalFileManager.clearAll,
-    clearPreferences: SharedPreferencesUtil().clear,
+    clearPreferences: clearPreferencesForDeletion,
     rememberDeletedAccount: uid.isEmpty ? null : () => saveDeletedAccountUids(owners),
     forgetPairedDevices: (isCancelled) => forgetPairedDevicesForDeletedAccount(
       savedDeviceIds: savedDeviceIds,

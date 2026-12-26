@@ -9,9 +9,10 @@ from unittest.mock import Mock
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
+from firebase_admin.exceptions import UnavailableError as FirebaseUnavailable
 from google.api_core.exceptions import ServiceUnavailable
 
-from database import processing_attention, summary_auto_retry as queue
+from database import processing_attention, summary_auto_retry as queue, sync_capture_clock
 from routers import conversations as routes, pending_work
 from tests.unit.test_recording_reader_visibility import AT, UID, _row, store
 from utils.conversations import media_disclosure, summary_auto_retry
@@ -241,6 +242,48 @@ def test_reprocess_asks_for_a_retry_when_the_deletion_state_is_unreadable(
     assert answer.json() == {'detail': RETRYABLE_CONVERSATION_PROCESSING_ERROR_DETAIL}
     assert run.read == []
     released.assert_called_once()
+
+
+@pytest.fixture
+def account_date(store, card, monkeypatch):
+    """The last line comes from a second recording, which may be used only if the account is older than it."""
+    _undelete(store)
+    card['v3_recording_ids'] = ['source', 'late']
+    store._rows['source'].update(claims=[_claim('visible', 0, 6)], finished_at=_seconds(6))
+    store._rows['late'] = _row('late', recording=True, claims=[_claim('visible', 6, 10)], deleted_spans=[])
+    store._rows['late'].update(started_at=_seconds(6), capture_time_trust='untrusted')
+    ask = Mock(return_value=_seconds(-86400).timestamp())
+    monkeypatch.setattr(sync_capture_clock, 'account_created_at', ask)
+    return ask
+
+
+def test_reprocess_gives_the_slot_back_when_the_account_date_is_unreadable(run, http, released, account_date):
+    assert len(http.get('/v1/conversations/visible').json()['transcript_segments']) == 3
+    account_date.side_effect = FirebaseUnavailable('synthetic')
+    answer = http.get('/v1/conversations/visible')
+    assert answer.status_code == 503 and answer.headers['Retry-After'] == '2'
+    assert http.post('/v1/conversations/visible/reprocess').status_code == 503
+    assert run.read == []
+    released.assert_called_once()
+
+
+def test_reprocess_gives_the_slot_back_when_the_card_itself_is_unreadable(card, run, http, released, monkeypatch):
+    monkeypatch.setattr(routes, 'deleted_ids', Mock(side_effect=routes.ConversationMarkersUnavailable))
+    assert http.post('/v1/conversations/visible/reprocess').status_code == 503
+    assert run.read == []
+    released.assert_called_once()
+
+
+def test_an_unread_account_date_never_makes_a_merged_recording_look_deleted(store, card, account_date):
+    merged = _row('merged', recording=True, sync_merged_from=['late'], claims=[_claim('visible', 6, 10)])
+    merged.update(started_at=_seconds(6), capture_time_trust='untrusted', deleted_spans=[])
+    store._rows['merged'] = merged
+    store._rows['late'].update(deleted=True, sync_merged_into='merged')
+    row = dict(card, transcript_segments=LINES)
+    assert media_disclosure.read_card(UID, 'visible', row, owner=True).view is row
+    account_date.side_effect = FirebaseUnavailable('synthetic')
+    with pytest.raises(media_disclosure.CardUnreadable):
+        media_disclosure.read_card(UID, 'visible', row, owner=True)
 
 
 @pytest.mark.parametrize(

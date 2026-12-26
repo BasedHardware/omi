@@ -1,4 +1,4 @@
-from utils.generated_compute import generated_compute_allowed, require_generated_compute
+from utils.generated_compute import require_generated_compute
 from datetime import datetime, timezone
 from typing import List, Dict, Any, Optional, cast
 import threading
@@ -20,6 +20,7 @@ from pydantic import BaseModel, Field
 from .clients import get_llm
 from .usage_tracker import track_usage, Features
 from database import knowledge_graph as kg_db
+from utils.log_sanitizer import error_type
 
 
 class ExtractedNode(BaseModel):
@@ -43,9 +44,7 @@ class KnowledgeGraphExtraction(BaseModel):
 # inventing duplicates. Firestore returns the whole collection and a mature graph runs
 # to thousands of nodes: at 5,788 nodes the rendered prompt reached ~641k characters and
 # the provider rejected it with a 400, so extraction failed permanently for exactly the
-# users with the richest graphs. Cap the listing — merging still resolves against every
-# existing node via label_to_node_id below, so a node left out of the prompt is still
-# deduplicated by label or alias.
+# users with the richest graphs. Cap the listing.
 MAX_PROMPT_EXISTING_NODES = 500
 
 
@@ -163,8 +162,8 @@ def extract_kg_from_text(
             if strict_parse:
                 return None
             return KnowledgeGraphExtraction(nodes=[], edges=[])
-    except Exception:
-        logging.exception(f"Error extracting knowledge graph from memory_id: {usage_memory_id}")
+    except Exception as e:
+        logger.error(f"Error extracting knowledge graph from memory_id: {usage_memory_id}: {error_type(e)}")
         return None
 
 
@@ -244,94 +243,6 @@ def extraction_to_client_graph(extraction: KnowledgeGraphExtraction, *, uid: str
             }
         )
     return {'nodes': nodes, 'edges': edges}
-
-
-def _persist_extraction(
-    uid: str,
-    extraction: KnowledgeGraphExtraction,
-    memory_id: str,
-    existing_nodes: List[Dict[str, Any]],
-    *,
-    db_client: Any = None,
-) -> Dict[str, Any]:
-    label_to_node_id: Dict[str, str] = {}
-    for existing in existing_nodes:
-        label_to_node_id[existing['label'].lower()] = existing['id']
-        for alias in existing.get('aliases', []):
-            label_to_node_id[alias.lower()] = existing['id']
-
-    created_nodes: List[Any] = []
-    for node in extraction.nodes:
-        existing_id = label_to_node_id.get(node.label.lower())
-        for alias in node.aliases:
-            if not existing_id:
-                existing_id = label_to_node_id.get(alias.lower())
-
-        node_id = cast(str, existing_id) or str(uuid.uuid4())
-
-        node_data = {
-            'id': node_id,
-            'label': node.label,
-            'node_type': node.node_type,
-            'aliases': node.aliases,
-            'memory_ids': [memory_id],
-        }
-
-        saved_node = kg_db.upsert_knowledge_node(uid, node_data, db_client=db_client)
-        created_nodes.append(saved_node)
-        label_to_node_id[node.label.lower()] = saved_node['id']
-        for alias in node.aliases:
-            label_to_node_id[alias.lower()] = saved_node['id']
-
-    created_edges: List[Any] = []
-    for edge in extraction.edges:
-        source_id = label_to_node_id.get(edge.source_label.lower())
-        target_id = label_to_node_id.get(edge.target_label.lower())
-
-        if source_id and target_id:
-            edge_data = {
-                'source_id': source_id,
-                'target_id': target_id,
-                'label': edge.label,
-                'memory_ids': [memory_id],
-            }
-            saved_edge = kg_db.upsert_knowledge_edge(uid, edge_data, db_client=db_client)
-            created_edges.append(saved_edge)
-
-    return {
-        'nodes': created_nodes,
-        'edges': created_edges,
-    }
-
-
-def extract_knowledge_from_memory(
-    uid: str,
-    memory_content: str,
-    memory_id: str,
-    user_name: str = "User",
-    *,
-    db_client: Any = None,
-    strict_parse: bool = False,
-) -> Optional[Dict[str, Any]]:
-    if not generated_compute_allowed(uid, 'knowledge_graph'):
-        return None
-    existing_nodes = kg_db.get_knowledge_nodes(uid, db_client=db_client)
-    extraction = extract_kg_from_text(
-        uid,
-        memory_content,
-        user_name=user_name,
-        existing_nodes=existing_nodes,
-        db_client=db_client,
-        strict_parse=strict_parse,
-        usage_memory_id=memory_id,
-    )
-    if extraction is None:
-        return None
-    try:
-        return _persist_extraction(uid, extraction, memory_id, existing_nodes, db_client=db_client)
-    except Exception:
-        logging.exception(f"Error extracting knowledge graph from memory_id: {memory_id}")
-        return None
 
 
 class _StagedRebuild:
@@ -451,8 +362,8 @@ def rebuild_knowledge_graph(
             with node_lock:
                 staged.apply(extraction, memory_id)
 
-        except Exception:
-            logging.exception(f"Error extracting knowledge graph from memory_id: {memory_id}")
+        except Exception as e:
+            logger.error(f"Error extracting knowledge graph from memory_id: {memory_id}: {error_type(e)}")
 
     futures: List[Any] = []
     for m in memories:
@@ -467,8 +378,8 @@ def rebuild_knowledge_graph(
     for future in as_completed(futures):
         try:
             future.result()
-        except Exception:
-            logging.exception("Error in concurrent memory extraction")
+        except Exception as e:
+            logger.error(f"Error in concurrent memory extraction: {error_type(e)}")
 
     # Only now is the replacement graph fully known. Anything that interrupts the
     # extraction above leaves the account's stored graph untouched.

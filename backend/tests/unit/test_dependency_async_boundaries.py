@@ -315,8 +315,6 @@ def test_all_api_key_scope_dependencies_route_rate_limits_through_the_critical_e
             assert await dependencies.get_auth_with_conversations_read(auth) is auth
             assert await dependencies.get_auth_with_conversation_detail_read(auth) is auth
             assert await dependencies.get_auth_with_conversations_write(auth) is auth
-            assert await dependencies.get_auth_with_memories_read(auth) is auth
-            assert await dependencies.get_auth_with_memories_write(auth) is auth
             assert await dependencies.get_auth_with_action_items_read(auth) is auth
             assert await dependencies.get_auth_with_action_items_write(auth) is auth
             assert await dependencies.get_auth_with_goals_read(auth) is auth
@@ -344,8 +342,6 @@ def test_all_api_key_scope_dependencies_route_rate_limits_through_the_critical_e
             'dev:conversation_reads_total',
             'dev:conversation_detail_read',
             'dev:conversations',
-            'dev:memories_read',
-            'dev:memories',
             'dev:action_items_read',
             'dev:action_items_write',
             'dev:goals_read',

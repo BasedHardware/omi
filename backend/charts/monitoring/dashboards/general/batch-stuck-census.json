@@ -3935,7 +3935,7 @@
           "id": 122,
           "type": "stat",
           "title": "Playback repair markers",
-          "description": "Markers waiting to rebuild a conversation's playback index, and their oldest age. About 1.99M, +98k/day on 12-03, 64% stale. Pending #27242 (marker gauges and dispositions from the record-projection-rebuild CronJob scrape) and #27249 (playback index derive counters): empty until those serve.",
+          "description": "Markers waiting to rebuild a conversation's playback index, and their oldest age. About 1.99M, +98k/day on 12-03, 64% stale. Pending #27242 (marker gauges and dispositions from the record-projection-rebuild CronJob scrape): empty until it serves.",
           "datasource": {
             "type": "prometheus",
             "uid": "gmp-cloud-run"
@@ -3974,7 +3974,7 @@
           ],
           "fieldConfig": {
             "defaults": {
-              "noValue": "pending #27242 / #27249",
+              "noValue": "pending #27242",
               "unit": "short",
               "color": {
                 "mode": "fixed",
@@ -4006,63 +4006,6 @@
               ],
               "fields": "",
               "values": false
-            }
-          }
-        },
-        {
-          "id": 123,
-          "type": "timeseries",
-          "title": "Playback index derives per hour, by outcome",
-          "description": "omi_playback_index_derive_total{mode,caller,outcome}. Pending #27249: empty until it serves.",
-          "datasource": {
-            "type": "prometheus",
-            "uid": "gmp-cloud-run"
-          },
-          "interval": "1h",
-          "gridPos": {
-            "x": 8,
-            "y": 93,
-            "w": 16,
-            "h": 5
-          },
-          "targets": [
-            {
-              "datasource": {
-                "type": "prometheus",
-                "uid": "gmp-cloud-run"
-              },
-              "refId": "A",
-              "expr": "sum by (outcome) (increase(omi_playback_index_derive_total[$__interval]))",
-              "format": "time_series",
-              "instant": false,
-              "range": true,
-              "legendFormat": "{{outcome}}",
-              "interval": "1h"
-            }
-          ],
-          "fieldConfig": {
-            "defaults": {
-              "noValue": "pending #27249",
-              "unit": "short",
-              "custom": {
-                "drawStyle": "bars",
-                "fillOpacity": 60,
-                "stacking": {
-                  "mode": "normal"
-                }
-              }
-            },
-            "overrides": []
-          },
-          "options": {
-            "legend": {
-              "displayMode": "list",
-              "placement": "bottom",
-              "showLegend": true
-            },
-            "tooltip": {
-              "mode": "multi",
-              "sort": "desc"
             }
           }
         }

@@ -182,15 +182,6 @@ class AgentSafetyGuard:
                 return True
         return False
 
-    def _params_similar(self, params1: Dict[str, Any], params2: Dict[str, Any], threshold: float = 0.8) -> bool:
-        """Exact canonical match. Shared defaults plus a different query are not similar.
-
-        ``threshold`` is retained for call-site compatibility and ignored: key-overlap
-        ratios treated ``query`` as one of N keys and aborted David's recall searches.
-        """
-        del threshold
-        return _canonical_params(params1) == _canonical_params(params2)
-
     def get_stats(self) -> Dict[str, Any]:
         """
         Get statistics about the current session.

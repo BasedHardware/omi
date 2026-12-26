@@ -1,0 +1,4 @@
+{
+  "change": "With Background Mode on, your Omi keeps recording when it reconnects after the app has been closed",
+  "platforms": ["android"]
+}

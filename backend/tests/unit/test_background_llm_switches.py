@@ -90,9 +90,9 @@ def test_folder_llm_pick_runs_only_when_switched_on(monkeypatch, caplog, enabled
     if enabled:
         monkeypatch.setenv(switches.AUTO_FOLDER, 'true')
     conversation = MagicMock(id='synthetic-id', folder_id=None, apps_results=[], suggested_summarization_apps=[])
-    conversation.structured.configure_mock(category=None, title='Synthetic', overview='Synthetic overview.')
+    conversation.structured.configure_mock(category=None, title='Invented title', overview='Invented overview.')
     conversation.private_cloud_sync_enabled = False
-    pick = MagicMock(return_value=('folder-1', 0.9, 'invented reason'))
+    pick = MagicMock(return_value=('folder-1', 0.9, 'Invented reason'))
     runners = []
     for target, name, value in [
         (pc, '_get_structured', lambda *a, **k: (MagicMock(), False)),
@@ -116,4 +116,4 @@ def test_folder_llm_pick_runs_only_when_switched_on(monkeypatch, caplog, enabled
 
     assert pick.call_count == (1 if enabled else 0)
     assert ('folder-1' in caplog.text) is enabled
-    assert 'invented reason' not in caplog.text
+    assert 'Invented' not in caplog.text
