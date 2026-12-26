@@ -5441,5 +5441,6 @@
     "freshKickerAlmostThere": "あと少しです",
     "freshUseOnMac": "MacでOmiを使う",
     "freshWhileYouWait": "お待ちの間に",
-    "freshTrialReminder": "トライアルが終わる前にお知らせします。"
+    "freshTrialReminder": "トライアルが終わる前にお知らせします。",
+    "doubleTapAskOmi": "Omiに質問（シングルタップ無効）"
 }

@@ -20,6 +20,7 @@ from config.stt_provider_policy import modulate_language_hint
 from utils.observability.fallback import record_fallback
 from utils.observability.reasons import FallbackReason
 from utils.stt import server_text
+from utils.stt.connect_timing import ConnectTimer
 from utils.stt.modulate_terms import modulate_config
 from utils.stt.stream_close import MODULATE_BUDGET_MARKERS
 from utils.stt.vendor_guard import (
@@ -163,6 +164,7 @@ async def modulate_batch_async(
             files={'upload_file': (filename, BytesIO(audio_bytes), content_type)},
             data=data,
             timeout=MODULATE_TIMEOUT,
+            extensions={'trace': ConnectTimer('modulate').awaited},
             **guard.options(),
         )
     except Exception as error:
@@ -206,12 +208,14 @@ async def modulate_batch_async(
     try:
         body = response.json()
         words, detected = cast(Tuple[List[Dict[str, Any]], str], modulate_batch_words(body, True, language))
-        if mark_fallback and any(
-            str(utt.get('text') or '').strip() and not (type(utt.get('speaker')) is int and utt['speaker'] >= 1)
-            for utt in body['utterances']
-        ):
-            # The shared parser defaults a missing speaker to SPEAKER_00; that is not diarization.
-            words = [{**word, 'speaker_fallback': True} for word in words]
+        if mark_fallback:
+            # The shared parser keeps exactly the utterances with text, in order.
+            spoken = [utt for utt in body['utterances'] if str(utt.get('text') or '').strip()]
+            # ``detected`` falls back to the requested language; only this says what Velma reported.
+            words = [{**word, 'language': utt.get('language')} for word, utt in zip(words, spoken, strict=True)]
+            if any(not (type(utt.get('speaker')) is int and utt['speaker'] >= 1) for utt in spoken):
+                # The shared parser defaults a missing speaker to SPEAKER_00; that is not diarization.
+                words = [{**word, 'speaker_fallback': True} for word in words]
         return words, detected
     except Exception:
         raise ModulateBatchError('invalid_response', posted=True) from None

@@ -1,6 +1,10 @@
 apiVersion: apps/v1
 kind: Deployment
 metadata:
+  {{- with $.Values.chartSourceCommit }}
+  annotations:
+    omi.ai/chart-source-commit: {{ . | quote }}
+  {{- end }}
   name: {{ include "llm-gateway.fullname" . }}
   labels:
     {{- include "llm-gateway.labels" . | nindent 4 }}
@@ -20,7 +24,11 @@ spec:
       {{- include "llm-gateway.selectorLabels" . | nindent 6 }}
   template:
     metadata:
-      {{- with .Values.podAnnotations }}
+      {{- $annotations := deepCopy (.Values.podAnnotations | default dict) }}
+      {{- with .Values.chartSourceCommit }}
+      {{- $_ := set $annotations "omi.ai/chart-source-commit" . }}
+      {{- end }}
+      {{- with $annotations }}
       annotations:
         {{- toYaml . | nindent 8 }}
       {{- end }}
