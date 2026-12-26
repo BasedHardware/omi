@@ -153,6 +153,8 @@ struct GoogleCalendarGrantEvent: Decodable {
   let location: String
   let description: String
   let allDay: Bool
+  /// Absent from a server that predates it.
+  let startTimeLocal: String?
 
   enum CodingKeys: String, CodingKey {
     case eventId = "event_id"
@@ -163,6 +165,7 @@ struct GoogleCalendarGrantEvent: Decodable {
     case location
     case description
     case allDay = "all_day"
+    case startTimeLocal = "start_time_local"
   }
 
   var asCalendarEvent: CalendarEvent {
@@ -174,7 +177,8 @@ struct GoogleCalendarGrantEvent: Decodable {
       attendees: attendees,
       location: location,
       description: description,
-      isAllDay: allDay
+      isAllDay: allDay,
+      localStartTime: startTimeLocal
     )
   }
 }

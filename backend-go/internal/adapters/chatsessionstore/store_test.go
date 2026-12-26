@@ -196,9 +196,17 @@ func TestEnhancedHistoryAndThumbnailRefusal(t *testing.T) {
 	noCodec := New(b.Store, clock.Fixed{T: now}, func() string { return sessionID }, nil)
 	_, err = noCodec.Messages(t.Context(), call, req)
 	statusIs(t, err, http.StatusServiceUnavailable, chatsessions.HistoryGated)
-	put(t, b, owner, "/messages/e", message("e", now, map[string]any{"text": "invalid", "data_protection_level": "enhanced"}))
+	put(t, b, owner, "/messages/e", message("e", now, map[string]any{
+		"text": strings.Replace(envelope, "AAEC", "AAED", 1), "data_protection_level": "enhanced",
+	}))
 	_, err = store.Reconcile(t.Context(), call, req)
 	statusIs(t, err, http.StatusServiceUnavailable, chatsessions.HistoryGated)
+	// A server version that stores this text plain keeps the row's level when it edits the text.
+	put(t, b, owner, "/messages/e", message("e", now, map[string]any{"text": "edited", "data_protection_level": "enhanced"}))
+	rows, err = store.Messages(t.Context(), call, req)
+	if err != nil || len(rows) != 1 || rows[0]["text"] != "edited" {
+		t.Fatalf("edited page = %v, %v", rows, err)
+	}
 	// Rich shapes are served (TestReconcileReplay pins their bytes); a thumbnail this store
 	// cannot sign refuses with its own counted reason instead of the history gate.
 	put(t, b, owner, "/messages/e", message("e", now, map[string]any{
@@ -247,6 +255,50 @@ func TestClearAdjustsContextAndIsRepeatable(t *testing.T) {
 	if err != nil || count.Count != 0 || get(t, b, "")["chat_context_generation"] != int64(5) ||
 		!b.Exists(t, "users/"+other+"/messages/row") || !b.Exists(t, "users/"+owner+"/messages/keep") {
 		t.Fatalf("retry clear = %+v, %v", count, err)
+	}
+}
+
+func TestProtectedPreviewIsReadAndCleared(t *testing.T) {
+	t.Parallel()
+	codec := crypt.New(strings.Repeat("test", 8))
+	b, store, call, now := fixture(t, &codec)
+	// The known answer above: Python's helper, a synthetic key and nonce.
+	const envelope = "AAECAwQFBgcICQoLdvLONqbLqW0XMjcx+7EP3Qb84WP/KbIMR1RyTLtkhpkPwOea"
+	put(t, b, owner, "", map[string]any{"chat_context_generation": 1})
+	put(t, b, owner, "/chat_sessions/s1", map[string]any{
+		"title": "title", "preview": nil, "preview_encrypted": envelope, "updated_at": now, "plugin_id": nil,
+	})
+	put(t, b, owner, "/chat_sessions/s2", map[string]any{
+		"title": "title", "preview": nil, "preview_encrypted": "unreadable", "updated_at": now.Add(-time.Hour), "plugin_id": nil,
+	})
+	put(t, b, owner, "/messages/row", message("row", now, map[string]any{
+		"text": envelope, "data_protection_level": "enhanced", "chat_session_id": "s1",
+	}))
+	one, err := store.Get(t.Context(), call, "s1")
+	if err != nil || one.Preview == nil || *one.Preview != "synthetic plain text" {
+		t.Fatalf("session = %+v, %v", one, err)
+	}
+	list, err := store.List(t.Context(), call, chatsessions.SessionList{Limit: 10})
+	if err != nil || len(list) != 2 || list[0].Preview == nil || *list[0].Preview != "synthetic plain text" || list[1].Preview != nil {
+		t.Fatalf("list = %+v, %v", list, err)
+	}
+	put(t, b, owner, "/chat_sessions/s2", map[string]any{
+		"title": "title", "preview": "newer", "preview_encrypted": envelope, "updated_at": now, "plugin_id": nil,
+	})
+	if two, err := store.Get(t.Context(), call, "s2"); err != nil || two.Preview == nil || *two.Preview != "newer" {
+		t.Fatalf("plain line next to a sealed one = %+v, %v", two, err)
+	}
+	put(t, b, owner, "/chat_sessions/s3", map[string]any{
+		"title": "title", "preview": nil, "preview_encrypted": envelope, "updated_at": now, "plugin_id": nil, "message_count": 0,
+	})
+	if three, err := store.Get(t.Context(), call, "s3"); err != nil || three.Preview != nil {
+		t.Fatalf("sealed line of an empty chat = %+v, %v", three, err)
+	}
+	if _, err := store.Clear(t.Context(), call, chatsessions.MessageScope{SessionID: "s1"}); err != nil {
+		t.Fatal(err)
+	}
+	if fields := get(t, b, "/chat_sessions/s1"); fields["preview"] != nil || fields["preview_encrypted"] != nil {
+		t.Fatalf("cleared session = %v", fields)
 	}
 }
 

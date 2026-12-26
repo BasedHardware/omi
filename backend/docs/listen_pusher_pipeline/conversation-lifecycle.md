@@ -23,6 +23,8 @@ before an upload's first words land and clears it when the upload held none, so 
 ## Conversation ownership after End
 
 For accounts with `end_open_conversation`, a locked conversation carries its owner's End instant.
+It is the first End after its last line starts, also when that line
+[runs past the End](changes/2026-12-26-v3-end-instant-crossing-line.md).
 Its stored transcript and recording claims retain priority. It can also take unclaimed speech from
 up to one silence gap before its start, bounded by the previous End and the end of an earlier
 conversation. Its reach stops at its End or the start of a later row that begins at or after
@@ -414,6 +416,10 @@ fanout boundary with a persistent idempotency key. It passes that key to the
 integration endpoint and records `fanout_status=completed` only after the
 call returns. Lease recovery retries the same key, so a crash after an
 integration call cannot silently drop fanout or create an unkeyed duplicate.
+
+For [marketplace fanout](changes/2026-12-23-marketplace-read-selection.md),
+the integration worker selects enabled apps only. It checks current app records
+and creator deletion status before dispatch.
 
 Zero-preview server-batch captures use a narrower boundary after successful
 `register_recording`: one transaction completes the processing conversation
@@ -1076,6 +1082,12 @@ instruction bypasses the short-clip compute minimum and shares the explicit-inst
 classification and minimum salience. This only preserves input for normal adjudication; it does not create an event or action, join
 speakers, or override privacy/manual-selection contracts. Explicit `false` (also off/0/no) restores the previous reminder-only exemption.
 
+### Accepted conversation erasure
+
+For `kind=erasure`, an [expired gate or cascade transaction](changes/2026-12-26-accepted-erasure-expiry.md)
+on `POST /v1/conversations/deletion-batch-purges/run` returns 409 `account_gate_busy` with `Retry-After: 2`.
+The job stays due for redelivery. Losing the gate to a recognized peer still returns 200 with outcome `busy`.
+
 ### Conversation deletion owner-scan switch
 
 `CONVERSATION_BATCH_PURGE_COALESCING_ENABLED` defaults on. The backend-sync
@@ -1086,6 +1098,10 @@ Task payloads and the reconciler protocol are unchanged. The workspace release
 floor excludes older workers whose completion cannot fence a re-arm. For
 emergency handback, roll out the switch off to all purge consumers. See the
 [rollback and canary contract](../runbooks/conversation-purge-coalescing.md).
+
+### Summary progress streams
+
+Wire contract moved to [summary progress streams](changes/2026-12-23-summary-progress-streams.md).
 
 ### Abandoned conversation audio purges
 

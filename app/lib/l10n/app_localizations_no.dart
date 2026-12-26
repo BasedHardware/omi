@@ -17839,6 +17839,21 @@ class AppLocalizationsNo extends AppLocalizations {
   String get playRestoreUnavailableTitle => 'Gjenopprettingen ble ikke fullført';
 
   @override
+  String get summaryReadingTranscript => 'Leser transkripsjon…';
+
+  @override
+  String get summaryGeneratingTitle => 'Genererer tittel…';
+
+  @override
+  String get summarySafeToLeave => 'Kjører i bakgrunnen · trygt å forlate';
+
+  @override
+  String get summaryStageTranscriptReady => 'Transkripsjon klar';
+
+  @override
+  String get summaryStageTitleAndActionItems => 'Tittel og gjøremål';
+
+  @override
   String get freePlanPhoneOnlyDesc =>
       'Gratisplanen din transkriberer på telefonen din. Oppgrader for å transkribere i skyen.';
 

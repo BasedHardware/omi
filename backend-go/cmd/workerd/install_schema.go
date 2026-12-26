@@ -170,7 +170,8 @@ func manualOnly(name string) bool {
 		"014_soniox_staging.sql",
 		"015_summary_cohort.sql",
 		"018_record_retention.sql",
-		"020_summary_cohort_deletions.sql":
+		"020_summary_cohort_deletions.sql",
+		"023_speech_due.sql":
 		return true
 	}
 	return false

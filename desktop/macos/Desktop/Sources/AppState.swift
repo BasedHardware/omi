@@ -267,14 +267,7 @@ enum DesktopConversationMatchPolicy {
       return nil
     }
 
-    let fractionalFormatter = ISO8601DateFormatter()
-    fractionalFormatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-    if let date = fractionalFormatter.date(from: string) {
-      return date
-    }
-
-    let formatter = ISO8601DateFormatter()
-    return formatter.date(from: string)
+    return OmiISO8601.date(from: string)
   }
 }
 
@@ -390,6 +383,8 @@ class AppState: ObservableObject {
   @Published var filteredConversationsCount: Int? = nil  // Count matching the active conversations filters.
   let conversationRepository = ConversationRepository()
   let conversationRestored = PassthroughSubject<ServerConversation, Never>()
+  /// Sent once the server stored a change. Search results are a separate copy that the repository does not update.
+  let conversationChanged = PassthroughSubject<(id: String, deleted: Bool), Never>()
 
   // Conversation filters
   @Published var showStarredOnly: Bool = false

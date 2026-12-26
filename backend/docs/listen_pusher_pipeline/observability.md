@@ -154,7 +154,9 @@ excluding provider connection latency. Actual completed text still determines
 recovery. Exhausted STT fallback children are exposed at zero on process start,
 so a first burst after the first scrape is visible to Prometheus `increase()`.
 Late upgrade rejection recovery also applies to control sessions that started on Soniox or Modulate: an eligible next provider is attempted
-before terminal closure. These sessions have no window replay ring, so their un-emitted cross-provider tail is not preserved.
+before terminal closure. These sessions have no window replay ring, so their un-emitted cross-provider tail is not preserved, with one
+exception: Soniox can answer 429 about a second after a connection opens, and audio written in the first three seconds of that connection
+goes to the next provider if none of it became text.
 Before the first window transcript, 12 seconds after the active speech episode
 starts or four consecutive empty speech-containing POSTs ends the Parakeet leg.
 A fully answered-empty episode with less than one admitted second and at least

@@ -166,14 +166,18 @@ def test_first_seen_and_created_stamps_are_set_once(store):
     users.set_integration(UID, 'notion', {'b': 2})
     row = store.rows[('users', UID, 'integrations', 'notion')]
     assert (row['a'], row['b'], row['created_at']) == (1, 2, first) and row['updated_at'] > first
+    users.set_task_integration(UID, 'todoist', {'access_token': 't'})
+    assert store.rows[('users', UID, 'task_integrations', 'todoist')]['created_at']
 
 
 @pytest.mark.parametrize('headroom', [False, True])
 def test_a_full_conversation_write_always_asks_for_the_owner(store, monkeypatch, headroom):
     monkeypatch.setattr(conversation_headroom, 'enabled', lambda: headroom)
     store.rows[('account_deletions', UID)] = {'wipe_status': 'completed'}
-    with pytest.raises((AccountUnavailable, ValueError)):
+    with pytest.raises(AccountUnavailable):
         conversation_headroom.guard_owner(store.transaction(), store, UID)
+    store.rows[('account_deletions', UID)] = {'wipe_status': 'pending_deletion'}
+    conversation_headroom.guard_owner(store.transaction(), store, UID)
     conversation_headroom.guard_owner(store.transaction(), store, OTHER)
 
 

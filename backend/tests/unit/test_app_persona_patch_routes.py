@@ -109,10 +109,12 @@ def test_app_patch_upload_failure_keeps_old_logo_and_db_and_cleans_staging(monke
     assert not list(staging.iterdir())
 
 
-def test_app_patch_success_deletes_old_logo_only_after_db_write(monkeypatch, storage, staging):
+def test_app_patch_keeps_published_logo_during_review(monkeypatch, storage, staging):
     assert _app_patch(monkeypatch, storage) == {'status': 'ok'}
 
-    assert storage == [('upload', 'app-1'), ('db', NEW_LOGO), ('delete', OLD_LOGO)]
+    upload, write = storage
+    assert upload[0] == 'upload' and upload[1].startswith('app-1-')
+    assert write == ('db', NEW_LOGO)
     assert not list(staging.iterdir())
 
 

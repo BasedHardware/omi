@@ -1674,6 +1674,17 @@
             ],
             "title": "Unresolved Questions"
           },
+          "visibility": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Visibility"
+          },
           "window_end": {
             "anyOf": [
               {

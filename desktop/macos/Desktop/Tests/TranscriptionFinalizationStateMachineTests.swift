@@ -594,7 +594,7 @@ final class TranscriptionFinalizationStateMachineTests: XCTestCase {
     XCTAssertTrue(ids.contains(recoverableId))
     XCTAssertTrue(ids.contains(legacyBackendBoundId))
     XCTAssertFalse(ids.contains(emptyExhaustedId))
-    XCTAssertFalse(ids.contains(tooManyFallbackFailuresId))
+    XCTAssertTrue(ids.contains(tooManyFallbackFailuresId), "saved text may be the only copy, so it is never given up")
   }
 
   func testRecoverPendingFinalizationsProcessesExhaustedBackendBoundLocalFallback() async throws {
@@ -669,7 +669,8 @@ final class TranscriptionFinalizationStateMachineTests: XCTestCase {
     XCTAssertEqual(postRequests.first?.url.path, "/v1/conversations/from-segments")
     XCTAssertEqual(
       getRequests.filter { !$0.url.path.hasSuffix("/finalization") }.map(\.url.path),
-      ["/v1/conversations/local-fallback-conversation"]
+      ["/v1/conversations/client-fallback-id", "/v1/conversations/local-fallback-conversation"],
+      "the server is asked for its own copy before the saved text goes up"
     )
     XCTAssertEqual(
       getRequests.filter { $0.url.path.hasSuffix("/finalization") }.map(\.url.path),
