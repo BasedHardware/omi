@@ -491,9 +491,8 @@ def tests(host: str, matcher: dict) -> list[dict]:
     """
     out = [{'description': 'api default', 'host': host, 'path': '/url-map-sample-default',
             'service': default_target(matcher)['service']}]
-    for path in rule_samples(matcher):
-        if not isinstance(path, str) or '?' in path:
-            continue  # a test holds a path, no query; headers would fix no method either
+    for path in dict.fromkeys(p for p in rule_samples(matcher) if isinstance(p, str) and '?' not in p):
+        # a test holds a path, no query; headers would fix no method either
         found = [resolve(matcher, method, path) for method in METHODS]
         if 'service' in found[0] and all(t == found[0] for t in found):
             out.append({'description': f'api {path}', 'host': host, 'path': path, 'service': found[0]['service']})
