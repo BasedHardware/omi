@@ -4457,12 +4457,19 @@ _add(
     )
 )
 _add(
+    DriverEntry(
+        'database.action_item_refresh.replaceable',
+        base={'uid': UID, 'conversation_id': 'conv-1'},
+    )
+)
+_add(
     CoveredByEntry(
         'database.action_item_refresh._membership',
         (
             'database.action_item_refresh.keeps_tasks',
             'database.action_item_refresh.has_unmatched',
             'database.action_item_refresh.are_new',
+            'database.action_item_refresh.replaceable',
         ),
         'One transactional snapshot of the conversation and its task rows; all callers run it.',
         expect_observed=False,
