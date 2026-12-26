@@ -86,6 +86,7 @@ from utils import cancel_grace, cancel_grace_reads
 from utils import stripe_dunning_grace, stripe_subscription_replacement
 from utils import payment_recovery_push
 from utils import local_currency
+from utils import paid_app_checkout
 from utils import subscription_schedule_discounts as schedule_discounts
 from utils import trial_reminder
 from models.stripe_subscription_write import StripeSubscriptionWrite
@@ -2289,6 +2290,24 @@ async def _handle_stripe_event(event: dict, background_tasks: BackgroundTasks | 
         await _schedule_trial_ending_notification(background_tasks, event['data']['object'])
         return {"status": "success", "message": "Trial ending reminder handled."}
 
+    if event['type'] == 'checkout.session.async_payment_succeeded':
+        session = event['data']['object']
+        if (session.get('metadata') or {}).get('app_id'):
+            early_message = await paid_app_checkout.process_paid_app_checkout(
+                session,
+                run_blocking=run_blocking,
+                stripe_executor=stripe_executor,
+                db_executor=db_executor,
+                deletion_blocks=_deletion_webhook_blocks_entitlement,
+                record_subscription_id=apps_db.record_paid_app_subscription_id,
+                modify_subscription=stripe_utils.modify_subscription,
+                set_customer_id=set_user_app_sub_customer_id,
+                grant_paid_app=paid_app,
+            )
+            if early_message is not None:
+                return {"status": "success", "message": early_message}
+        return {"status": "success"}
+
     if event['type'] == 'checkout.session.completed':
         session = event['data']['object']
         client_reference_id = session.get('client_reference_id')
@@ -2296,42 +2315,19 @@ async def _handle_stripe_event(event: dict, background_tasks: BackgroundTasks | 
         # App payments for creators
         session_metadata = session.get('metadata') or {}
         if session_metadata.get('app_id'):
-            logger.info(f"Payment completed for session: {session['id']}")
-            app_id = session_metadata['app_id']
-            uid = session.get('client_reference_id')
-            if not uid or len(uid) < 4:
-                raise HTTPException(status_code=400, detail="Invalid client")
-            uid = uid[4:]
-
-            if await _deletion_webhook_blocks_entitlement(uid, session.get('subscription')):
-                return {"status": "success", "message": "Account deletion is in progress."}
-
-            current_period_end = None
-            if session.get("subscription"):
-                subscription_id = session["subscription"]
-                try:
-                    await run_blocking(
-                        db_executor, apps_db.record_paid_app_subscription_id, uid, app_id, subscription_id
-                    )
-                except Exception as error:
-                    # Acknowledge only when a later cancel can find this purchase without Stripe Search.
-                    logger.warning('App subscription checkout receipt failed: %s', type(error).__name__)
-                    raise HTTPException(503, 'App subscription receipt unavailable') from error
-                try:
-                    subscription = await run_blocking(
-                        stripe_executor,
-                        stripe_utils.modify_subscription,
-                        subscription_id,
-                        metadata={"uid": uid, "app_id": app_id},
-                    )
-                except Exception:  # modify_subscription logs; keep granting the app as before
-                    subscription = None
-                current_period_end = subscription.get('current_period_end') if subscription else None
-                # Store the customer ID for app subscription so that it is easy to cancel the subscription
-                customer_id = session.get("customer")
-                if customer_id:
-                    await run_blocking(db_executor, set_user_app_sub_customer_id, app_id, uid, customer_id)
-            await run_blocking(db_executor, paid_app, app_id, uid, current_period_end)
+            early_message = await paid_app_checkout.process_paid_app_checkout(
+                session,
+                run_blocking=run_blocking,
+                stripe_executor=stripe_executor,
+                db_executor=db_executor,
+                deletion_blocks=_deletion_webhook_blocks_entitlement,
+                record_subscription_id=apps_db.record_paid_app_subscription_id,
+                modify_subscription=stripe_utils.modify_subscription,
+                set_customer_id=set_user_app_sub_customer_id,
+                grant_paid_app=paid_app,
+            )
+            if early_message is not None:
+                return {"status": "success", "message": early_message}
 
         # Regular user subscription - check for sub_type metadata or client_reference_id
         elif client_reference_id or session_metadata.get('sub_type'):
