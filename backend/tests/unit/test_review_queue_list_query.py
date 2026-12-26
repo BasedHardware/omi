@@ -18,6 +18,7 @@ os.environ.setdefault(
 )
 
 from database import read_boundary, review_queue
+from database.conversation_markers import ConversationMarkersUnavailable
 
 
 class _Snapshot:
@@ -215,7 +216,7 @@ class _Firestore:
         assert name == 'users'
         return _Users(self)
 
-    def get_all(self, refs):
+    def get_all(self, refs, **kwargs):
         refs = list(refs)
         self.batch_get_log.append([ref.id for ref in refs])
         return [_Snapshot(ref.id, self.store.get(ref.path), reference=ref) for ref in refs]
@@ -252,6 +253,71 @@ def _review(
 
 def _queue_store(uid: str, items):
     return {f'users/{uid}/memory_review_queue/{item["review_id"]}': item for item in items}
+
+
+def test_queue_checks_ranked_sparse_and_canonical_sources_without_repairing_hidden_rows(monkeypatch):
+    uid = 'owner'
+    now = datetime(2026, 7, 28, tzinfo=timezone.utc)
+    ranked, sparse, detached = [_review(key, impact=0.5, created_at=now) for key in ('ranked', 'sparse', 'detached')]
+    canonical = _review('canonical', impact=1.0, created_at=now, canonical=True)
+    mixed = [{'conversation_id': 'live'}, {'source_type': 'conversation', 'source_id': 'gone'}]
+    ranked['candidate']['evidence'] = mixed
+    sparse.pop('impact')
+    sparse['candidate']['evidence_set'] = {'references': mixed}
+    detached['candidate']['evidence'] = [{'source_type': 'explicit_user_correction', 'source_id': 'gone'}]
+    store = _queue_store(uid, [ranked, sparse, canonical, detached])
+    store[f'users/{uid}/memory_items/memory-canonical'] = {
+        'uid': uid,
+        'memory_id': canonical['fact_id'],
+        'content': 'canonical',
+        'version': 1,
+        'tier': 'long_term',
+        'status': 'active',
+        'processing_state': 'processed',
+        'source_state': 'active',
+        'sensitivity_labels': [],
+        'visibility': 'private',
+        'user_asserted': True,
+        'captured_at': now,
+        'updated_at': now,
+        'ledger_commit_id': canonical['source_commit_id'],
+        'ledger_sequence': 1,
+        'content_hash': canonical['source_content_hash'],
+        'promotion': {'route': 'review'},
+        'evidence': [
+            {
+                'evidence_id': cid,
+                'source_type': 'conversation',
+                'source_id': cid,
+                'source_version': 'v1',
+                'artifact_preservation': 'preserved',
+            }
+            for cid in ('live', 'gone')
+        ],
+    }
+    database = _Firestore(store)
+    monkeypatch.setattr(review_queue, 'db', database)
+    assert review_queue.get_review_conflict(uid, 'canonical') == canonical
+    store[f'users/{uid}/deleted_conversations/gone'] = {}
+    assert review_queue.list_review_conflicts(uid) == [detached]
+    assert review_queue.list_review_conflicts(uid, status='') == [detached]
+    for key in ('canonical', 'sparse', 'ranked'):
+        assert review_queue.get_review_conflict(uid, key) is None
+    assert review_queue.get_review_conflict(uid, 'detached') == detached
+    canonical['status'] = 'rejected'
+    assert review_queue.list_review_conflicts(uid, status='rejected') == []
+    assert review_queue.get_review_conflict(uid, 'canonical') is None
+    assert database.write_log == []
+
+    get_all = database.get_all
+    monkeypatch.setattr(
+        database, 'get_all', lambda refs, **kw: [] if '/deleted_conversations/' in refs[0].path else get_all(refs, **kw)
+    )
+    with pytest.raises(ConversationMarkersUnavailable):
+        review_queue.list_review_conflicts(uid)
+    with pytest.raises(ConversationMarkersUnavailable):
+        review_queue.get_review_conflict(uid, 'canonical')
+    assert database.write_log == []
 
 
 def test_expire_is_paged_non_destructive_and_idempotent(monkeypatch):

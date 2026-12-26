@@ -7,6 +7,8 @@ from fastapi import HTTPException
 from google.cloud.firestore_v1 import FieldFilter, LastUpdateOption, Query
 
 from config.memory_confidence import CONFIDENCE_BANDS
+from database.conversation_markers import deleted_ids
+from database.conversation_sources import linked_conversation_ids
 from database.legal_holds import assert_destructive_gate_still_ours
 from database import memory_ledger
 from database.firestore_index_registry import (
@@ -40,7 +42,6 @@ REVIEW_LIST_LEGACY_CURSOR_SCHEMA_VERSION = 'memory_review_legacy_scan_cursor.v1'
 REVIEW_LIST_LEGACY_CREATED_AT_SENTINEL = datetime.min.replace(tzinfo=timezone.utc)
 REVIEW_EXPIRE_PAGE_SIZE = 100
 REVIEW_EXPIRE_REASON = 'review_queue_expired_by_owner'
-_UNREAD_SOURCE_SNAPSHOT = object()
 
 ACTION_POLICY: Dict[str, Set[str]] = {
     'accepted': {'answers', 'actions'},
@@ -370,10 +371,9 @@ def _review_matches_source(item: Dict[str, Any], source: MemoryItem) -> bool:
 
 
 def _authoritative_canonical_review_projection(
-    uid: str,
     item: Dict[str, Any],
     *,
-    source_snapshot: Any = _UNREAD_SOURCE_SNAPSHOT,
+    source_snapshot: Any,
 ) -> Dict[str, Any]:
     """Fail closed when a derived canonical review no longer owns its source item."""
     if not _is_canonical_review_item(item):
@@ -392,8 +392,6 @@ def _authoritative_canonical_review_projection(
     if not memory_id:
         return {**redacted, 'status': 'tombstoned', 'reason': 'canonical_review_identity_missing'}
     snapshot = source_snapshot
-    if snapshot is _UNREAD_SOURCE_SNAPSHOT:
-        snapshot = db.collection(users_collection).document(uid).collection('memory_items').document(memory_id).get()
     if not getattr(snapshot, 'exists', False):
         return {**redacted, 'status': 'tombstoned', 'reason': 'canonical_review_source_missing'}
     source = parse_snapshot_or_none(MemoryItem, snapshot)
@@ -404,15 +402,13 @@ def _authoritative_canonical_review_projection(
     return item
 
 
-def _authoritative_canonical_review_page(uid: str, items: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+def _authoritative_canonical_review_page(uid: str, items: List[Dict[str, Any]]) -> List[Optional[Dict[str, Any]]]:
     """Batch canonical source reads so each bounded queue page costs one source round trip."""
     canonical_memory_ids = sorted(
         {
             str(item.get('fact_id') or '').strip()
             for item in items
-            if _is_canonical_review_item(item)
-            and item.get('status') in {'pending', 'pending_review'}
-            and str(item.get('fact_id') or '').strip()
+            if _is_canonical_review_item(item) and str(item.get('fact_id') or '').strip()
         }
     )
     source_snapshots: Dict[str, Any] = {memory_id: None for memory_id in canonical_memory_ids}
@@ -424,20 +420,23 @@ def _authoritative_canonical_review_page(uid: str, items: List[Dict[str, Any]]) 
             if source_id in source_snapshots:
                 source_snapshots[source_id] = snapshot
 
-    projected: List[Dict[str, Any]] = []
-    for item in items:
-        if _is_canonical_review_item(item):
-            memory_id = str(item.get('fact_id') or '').strip()
-            projected.append(
-                _authoritative_canonical_review_projection(
-                    uid,
-                    item,
-                    source_snapshot=source_snapshots.get(memory_id),
-                )
-            )
-        else:
-            projected.append(item)
-    return projected
+    # The candidate can carry its own evidence, or only a copy of the canonical text.
+    snapshots = [
+        source_snapshots.get(str(item.get('fact_id') or '').strip()) if _is_canonical_review_item(item) else None
+        for item in items
+    ]
+    links = [
+        linked_conversation_ids(
+            item, item.get('candidate'), snapshot.to_dict() if snapshot and snapshot.exists else None
+        )
+        for item, snapshot in zip(items, snapshots)
+    ]
+    removed = deleted_ids(uid, set().union(*links), client=db) if any(links) else set()
+    # Keep slots aligned with the snapshots for repairs. Hidden rows must never be repaired as stale.
+    return [
+        _authoritative_canonical_review_projection(item, source_snapshot=snapshot) if ids.isdisjoint(removed) else None
+        for item, ids, snapshot in zip(items, links, snapshots)
+    ]
 
 
 def _stale_review_self_heal_update(
@@ -467,13 +466,15 @@ def _stale_review_self_heal_update(
 def _repair_scanned_review_documents(
     documents: List[Any],
     original_items: List[Dict[str, Any]],
-    projected_items: List[Dict[str, Any]],
+    projected_items: List[Optional[Dict[str, Any]]],
     *,
     backfill_rank_fields: bool = False,
 ) -> None:
     """Redact stale rows and drain sparse rows into the normal ranked query."""
     now = datetime.now(timezone.utc)
     for document, item, projected in zip(documents, original_items, projected_items):
+        if projected is None:
+            continue
         update = _stale_review_self_heal_update(item, projected, now=now) or {}
         if backfill_rank_fields:
             if 'impact' not in item:
@@ -573,7 +574,7 @@ def list_review_conflicts(uid: str, status: str = 'pending', limit: int = 100) -
     review_ids: Set[str] = set()
     stale_documents: List[Any] = []
     stale_original_items: List[Dict[str, Any]] = []
-    stale_projected_items: List[Dict[str, Any]] = []
+    stale_projected_items: List[Optional[Dict[str, Any]]] = []
     cursor: Any = None
     for _page_number in range(max_pages):
         page_query = query.start_after(cursor) if cursor is not None else query
@@ -583,7 +584,7 @@ def list_review_conflicts(uid: str, status: str = 'pending', limit: int = 100) -
         page_items: List[Dict[str, Any]] = []
         for document in documents:
             raw: object = document.to_dict()
-            item: Dict[str, Any] = cast(Dict[str, Any], raw) if isinstance(raw, dict) else {}
+            item = cast(Dict[str, Any], raw) if isinstance(raw, dict) else {}
             item.setdefault('review_id', document.id)
             page_items.append(item)
         projected_page = _authoritative_canonical_review_page(uid, page_items)
@@ -592,7 +593,7 @@ def list_review_conflicts(uid: str, status: str = 'pending', limit: int = 100) -
             stale_original_items.extend(page_items)
             stale_projected_items.extend(projected_page)
         for item in projected_page:
-            if status and item.get('status') != status:
+            if item is None or (status and item.get('status') != status):
                 continue
             review_id = str(item.get('review_id') or '').strip()
             if review_id in review_ids:
@@ -655,7 +656,7 @@ def list_review_conflicts(uid: str, status: str = 'pending', limit: int = 100) -
         documents=legacy_documents,
     )
     for item in projected_legacy_items:
-        if status and item.get('status') != status:
+        if item is None or (status and item.get('status') != status):
             continue
         review_id = str(item.get('review_id') or '').strip()
         if review_id in review_ids:
@@ -681,7 +682,7 @@ def get_review_conflict(uid: str, review_id: str) -> Optional[Dict[str, Any]]:
     raw: object = doc.to_dict()
     item: Dict[str, Any] = cast(Dict[str, Any], raw) if isinstance(raw, dict) else {}
     item.setdefault('review_id', review_id)
-    return _authoritative_canonical_review_projection(uid, item)
+    return _authoritative_canonical_review_page(uid, [item])[0]
 
 
 def timeout_decision(item: Dict[str, Any], current_veracity: float) -> str:

@@ -1,8 +1,12 @@
 from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
+from types import SimpleNamespace
 from unittest.mock import MagicMock
 
+import pytest
+
+from database.conversation_markers import ConversationMarkersUnavailable
 from models.memory_apply import memory_content_hash
 from models.memory_evidence import ArtifactPreservationState, MemoryEvidence, SourceState
 from models.product_memory import MemoryItem, MemoryItemStatus, MemoryLayer, ProcessingState
@@ -75,6 +79,42 @@ def _query_with_batches(*batches: list[MemoryItem]):
     return spec, query
 
 
+def _marker_db(marked):
+    db = MagicMock()
+    markers = db.collection.return_value.document.return_value.collection.return_value
+    markers.document.side_effect = lambda cid: SimpleNamespace(id=cid)
+    markers.select.return_value.limit.return_value.stream.side_effect = lambda **kw: list(marked)[:1]
+    db.get_all.side_effect = lambda refs, **kw: [SimpleNamespace(id=ref.id, exists=ref.id in marked) for ref in refs]
+    return db
+
+
+def test_rejections_check_all_sources_before_deduplication_and_recheck_warm_cache(monkeypatch):
+    mixed = _item("mixed", "Repeated text")
+    mixed.evidence.extend(_item("other", "Other").evidence)
+    detached = _item("detached", "Owner correction")
+    detached.evidence[0].source_type = "explicit_user_correction"
+    kept = _Snapshot(_item("kept", "Repeated text"))
+    kept._payload["conversation_id"] = "additional-source"
+    spec, query = _query_with_batches()
+    query.stream.side_effect = [[_Snapshot(mixed), kept, _Snapshot(detached)]]
+    monkeypatch.setattr(feedback, "RECENT_REJECTED_MEMORY_FEEDBACK_QUERY", spec)
+    feedback.clear_rejected_memory_feedback_cache()
+    marked = {"conv-other", "conv-detached"}
+    db = _marker_db(marked)
+    first = feedback.get_recent_rejected_memory_feedback(UID, db_client=db, now=NOW)
+    assert [row.memory_id for row in first] == ["kept", "detached"]
+    marked.add("additional-source")
+    assert feedback.get_recent_rejected_memory_examples(UID, db_client=db, now=NOW) == ("Owner correction",)
+    db.get_all.side_effect = TimeoutError()
+    with pytest.raises(ConversationMarkersUnavailable):
+        feedback.get_recent_rejected_memory_examples(UID, db_client=db, now=NOW)
+    assert query.stream.call_count == 1
+    feedback.clear_rejected_memory_feedback_cache()
+    query.stream.side_effect = [[_Snapshot(mixed)]]
+    with pytest.raises(ConversationMarkersUnavailable):
+        feedback.get_recent_rejected_memory_examples(UID, db_client=db, now=NOW)
+
+
 def test_recent_rejected_feedback_is_bounded_sensitivity_safe_cached_and_invalidatable(monkeypatch):
     eligible = [
         _item(f"mem-{index}", f"Rejected durable-looking fact {index} " + "x" * 400)
@@ -107,7 +147,7 @@ def test_recent_rejected_feedback_is_bounded_sensitivity_safe_cached_and_invalid
     )
     monkeypatch.setattr(feedback, "RECENT_REJECTED_MEMORY_FEEDBACK_QUERY", spec)
     feedback.clear_rejected_memory_feedback_cache()
-    db = MagicMock()
+    db = _marker_db(set())
 
     first = feedback.get_recent_rejected_memory_examples(UID, db_client=db, now=NOW)
     cached = feedback.get_recent_rejected_memory_examples(UID, db_client=db, now=NOW)

@@ -166,7 +166,7 @@ class ExtractKnowledgeGraphResponse(BaseModel):
 
 def _legacy_knowledge_graph_response(uid: str) -> "KnowledgeGraphResponse":
     """Bounded read of the pre-canonical graph, used when canonical is unavailable."""
-    graph = kg_db.get_knowledge_graph(uid)
+    graph = kg_db.get_knowledge_graph(uid, check_sources=True)
     nodes = graph.get('nodes', [])
     edges = graph.get('edges', [])
     return KnowledgeGraphResponse(
