@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'package:omi/providers/capture_provider.dart';
 import 'package:omi/services/audio_sources/microphone_input.dart';
 import 'package:omi/services/capture/recording_lifecycle_telemetry.dart';
 import 'package:omi/services/capture/calendar_capture_gap_monitor.dart';
@@ -585,7 +586,7 @@ class CaptureReplayWorld {
     _controllerDisposed = false;
   }
 
-  CaptureController get controller => _controller!;
+  CaptureProvider get controller => _controller!;
 
   void setConnected(bool value) {
     if (connected == value) return;
@@ -689,7 +690,7 @@ class CaptureReplayWorld {
 /// [CaptureController.openConversationSocket]: it returns a REAL
 /// [TranscriptSegmentSocketService] over the scripted transport, mirroring
 /// the pool (start, then null when not connected).
-class _ReplayCaptureController extends CaptureController {
+class _ReplayCaptureController extends CaptureProvider {
   final CaptureReplayWorld world;
 
   _ReplayCaptureController({
