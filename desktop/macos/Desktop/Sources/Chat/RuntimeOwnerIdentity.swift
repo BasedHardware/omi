@@ -446,6 +446,7 @@ enum RuntimeOwnerIdentity {
     nextOwner: String?,
     defaults: UserDefaults
   ) async {
+    if previousOwner != nextOwner { await ChatLabWindowManager.shared.closeWindow() }
     if AccountSettings.handOver(
       from: previousOwner, to: nextOwner, sharedFolder: LocalSkillsStore.sharedRootURL, defaults: defaults)
     {

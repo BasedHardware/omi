@@ -9,6 +9,7 @@ final class AccountSettingsTests: XCTestCase {
   private var defaults = UserDefaults()
   private var sharedFolder = URL(fileURLWithPath: "/")
   private let apiKey = "dev_openai_api_key"
+  private let otherApiKey = "dev_gemini_api_key"
   private let vaultPath = "memoryExportObsidianVaultPath"
   private let appearance = "appearance"
   private let prompt = "memoryAnalysisPrompt"
@@ -82,8 +83,8 @@ final class AccountSettingsTests: XCTestCase {
     defaults.set("vault-a", forKey: vaultPath)
     defaults.set("dark", forKey: appearance)
 
-    XCTAssertFalse(signIn(nil, after: "a"), "signing out leaves settings in place")
-    XCTAssertEqual(defaults.string(forKey: apiKey), "key-a")
+    XCTAssertFalse(signIn(nil, after: "a"))
+    XCTAssertEqual(defaults.string(forKey: vaultPath), "vault-a", "signing out leaves settings in place")
 
     XCTAssertTrue(signIn("b"))
     XCTAssertNil(defaults.string(forKey: apiKey))
@@ -98,6 +99,57 @@ final class AccountSettingsTests: XCTestCase {
 
     XCTAssertTrue(signIn("b", after: "a"))
     XCTAssertEqual(defaults.string(forKey: apiKey), "key-b")
+  }
+
+  func testProviderKeysAreInPlaceOnlyWhileTheirAccountIsSignedIn() {
+    signIn("a")
+    defaults.set("key-a", forKey: apiKey)
+    defaults.set("a", forKey: .byokOwnerUid)
+    defaults.set([BYOKProvider.openai.rawValue: "print"], forKey: DefaultsKey.byokEnrolledFingerprints.rawValue)
+
+    signIn(nil, after: "a")
+    for key in AccountSettings.providerKeys { XCTAssertNil(defaults.object(forKey: key), key) }
+    signIn(nil)
+    defaults.set("nobody", forKey: otherApiKey)
+
+    XCTAssertFalse(signIn("a"))
+    XCTAssertEqual(defaults.string(forKey: apiKey), "key-a")
+    XCTAssertEqual(defaults.string(forKey: .byokOwnerUid), "a")
+    XCTAssertEqual(
+      defaults.dictionary(forKey: DefaultsKey.byokEnrolledFingerprints.rawValue) as? [String: String],
+      [BYOKProvider.openai.rawValue: "print"])
+    XCTAssertNil(defaults.string(forKey: otherApiKey), "a key without an owner is given to nobody")
+    XCTAssertNil(defaults.object(forKey: AccountSettings.savedProviderKeysKey(for: "a")))
+
+    defaults.removeObject(forKey: apiKey)
+    signIn(nil, after: "a")
+    signIn("a")
+    XCTAssertNil(defaults.string(forKey: apiKey), "a key that was removed stays removed")
+  }
+
+  func testProviderKeysSurviveASignOutThatWasInterrupted() {
+    signIn("a")
+    defaults.set("rest", forKey: otherApiKey)
+    defaults.set(
+      [apiKey: "key-a", otherApiKey: "rest"], forKey: AccountSettings.savedProviderKeysKey(for: "a"))
+
+    signIn(nil)
+    XCTAssertNil(defaults.string(forKey: otherApiKey))
+    XCTAssertTrue(signIn("b"))
+    XCTAssertNil(defaults.string(forKey: apiKey))
+    XCTAssertTrue(signIn("a", after: "b"))
+    XCTAssertEqual(defaults.string(forKey: apiKey), "key-a")
+    XCTAssertEqual(defaults.string(forKey: otherApiKey), "rest")
+  }
+
+  func testEarlierProviderKeysArePutAsideWhileNobodyIsSignedIn() {
+    defaults.set("key", forKey: apiKey)
+    signIn(nil, accountsHere: ["a", "b"])
+    XCTAssertNil(defaults.string(forKey: apiKey))
+    signIn("a")
+    XCTAssertNil(defaults.string(forKey: apiKey), "nobody knows whose it is")
+    XCTAssertEqual(
+      defaults.dictionary(forKey: AccountSettings.savedProviderKeysKey(for: "unknown"))?[apiKey] as? String, "key")
   }
 
   func testRetentionAndExcludedAppsStayForAnAccountWithoutSettings() {
@@ -191,6 +243,12 @@ final class AccountSettingsTests: XCTestCase {
     erase("b")
     signIn("b", after: "c")
     XCTAssertNil(defaults.string(forKey: apiKey))
+
+    defaults.set("key-b", forKey: apiKey)
+    signIn(nil, after: "b")
+    erase("b")
+    signIn("b")
+    XCTAssertNil(defaults.string(forKey: apiKey), "neither do keys that were put aside")
   }
 
   func testRetentionStaysWhenAnAccountIsDeleted() {

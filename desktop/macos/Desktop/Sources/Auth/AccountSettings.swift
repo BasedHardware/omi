@@ -6,8 +6,8 @@ import WebKit
 ///
 /// Their keys hold one account's values at a time. When a different account
 /// signs in, the values in place are put aside for the account they belong to
-/// and the new account gets its own back. Signing out, and signing in again as
-/// the same person, exchange nothing.
+/// and the new account gets its own back. Signing out puts only the provider
+/// keys aside, and signing in again as the same person puts them back.
 enum AccountSettings {
   /// The account the values in place belong to. Empty while they are exchanged.
   static let holderKey = "accountSettings.holder"
@@ -16,13 +16,18 @@ enum AccountSettings {
   static let firstHolderKey = "accountSettings.firstHolder"
 
   static func savedKey(for ownerID: String) -> String { "accountSettings.saved.\(ownerID)" }
+  /// The provider keys of an account that signed out.
+  static func savedProviderKeysKey(for ownerID: String) -> String { "accountSettings.savedProviderKeys.\(ownerID)" }
 
-  static let keys: Set<String> = [
-    // Provider keys
+  /// Nothing may use these while nobody is signed in.
+  static let providerKeys: Set<String> = [
     "dev_anthropic_api_key", "dev_deepgram_api_key", "dev_gemini_api_key", "dev_openai_api_key",
     "dev_openrouter_api_key", "chatlab_anthropic_api_key",
     DefaultsKey.byokLLMProvider.rawValue, DefaultsKey.byokEnrolledFingerprints.rawValue,
     DefaultsKey.byokOwnerUid.rawValue, DefaultsKey.byokOwnerResetNotice.rawValue,
+  ]
+
+  static let keys: Set<String> = providerKeys.union([
     // Connections and paired devices
     "playwrightExtensionToken", "localAgentAPIEnabled",
     DefaultsKey.gmailSelectedCookiePath.rawValue, DefaultsKey.gmailSelectedAccountLabel.rawValue,
@@ -44,7 +49,7 @@ enum AccountSettings {
     // Suggestions made from the person's own data
     "postOnboardingPromptSuggestions", "showPostOnboardingPromptPopup",
     "dismissedPostOnboardingPromptSuggestions",
-  ]
+  ])
 
   static let keyPrefixes = [
     "memoryExport", "appsImportConnector", "onboardingChatGPTImport", "onboardingClaudeImport", "assistantPrompt.",
@@ -85,12 +90,17 @@ enum AccountSettings {
       defaults.set(holder ?? "", forKey: firstHolderKey)
     }
     if claimsSharedFolder, let first = defaults.string(forKey: firstHolderKey) { claim(sharedFolder, for: first) }
+    let inPlace = domain.flatMap { defaults.persistentDomain(forName: $0) }?.filter { isAccountKey($0.key) } ?? [:]
     guard let nextOwner, nextOwner != holder else {
       if let holder { defaults.set(holder, forKey: holderKey) }
+      if let nextOwner {
+        putBackProviderKeys(of: nextOwner, defaults: defaults)
+      } else {
+        putAsideProviderKeys(inPlace, of: holder ?? "unknown", defaults: defaults)
+      }
       return false
     }
 
-    let inPlace = domain.flatMap { defaults.persistentDomain(forName: $0) }?.filter { isAccountKey($0.key) } ?? [:]
     if holder != "" {
       // Values with no known owner are kept, but given to nobody.
       defaults.set(inPlace, forKey: savedKey(for: holder ?? "unknown"))
@@ -105,7 +115,27 @@ enum AccountSettings {
     for (key, value) in own ?? [:] { defaults.set(value, forKey: key) }
     defaults.set(nextOwner, forKey: holderKey)
     defaults.removeObject(forKey: savedKey(for: nextOwner))
+    putBackProviderKeys(of: nextOwner, defaults: defaults)
     return true
+  }
+
+  private static func putAsideProviderKeys(_ inPlace: [String: Any], of ownerID: String, defaults: UserDefaults) {
+    let values = inPlace.filter { providerKeys.contains($0.key) }
+    guard !values.isEmpty else { return }
+    if !ownerID.isEmpty {
+      // Stopped halfway, only a part is still in place the next time.
+      let saved = defaults.dictionary(forKey: savedProviderKeysKey(for: ownerID)) ?? [:]
+      defaults.set(saved.merging(values) { $1 }, forKey: savedProviderKeysKey(for: ownerID))
+    }
+    for key in values.keys { defaults.removeObject(forKey: key) }
+  }
+
+  private static func putBackProviderKeys(of ownerID: String, defaults: UserDefaults) {
+    guard let own = defaults.dictionary(forKey: savedProviderKeysKey(for: ownerID)) else { return }
+    // What was stored while nobody was signed in has no known owner.
+    for key in providerKeys where own[key] == nil { defaults.removeObject(forKey: key) }
+    for (key, value) in own { defaults.set(value, forKey: key) }
+    defaults.removeObject(forKey: savedProviderKeysKey(for: ownerID))
   }
 
   /// Whose settings are in place when nothing recorded it: the only account with
@@ -160,6 +190,7 @@ enum AccountSettings {
       logError("AccountSettings: could not remove the files of a deleted account", error: error)
     }
     defaults.removeObject(forKey: savedKey(for: ownerID))
+    defaults.removeObject(forKey: savedProviderKeysKey(for: ownerID))
     let isInPlace = defaults.string(forKey: holderKey) ?? ownerID == ownerID
     for key in defaults.dictionaryRepresentation().keys {
       let namesAccount = "\(key).".contains("\(ownerMarker)\(ownerID).")

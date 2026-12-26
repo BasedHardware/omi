@@ -1163,4 +1163,10 @@ class ChatLabWindowManager {
 
     window = w
   }
+
+  /// The window holds a provider key and answers from its session.
+  func closeWindow() {
+    window?.close()
+    window = nil
+  }
 }
