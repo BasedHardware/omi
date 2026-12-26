@@ -46,6 +46,12 @@ def stopped(phase):
     logger.error('event=v3_sweep phase=%s outcome=stopped', phase)
 
 
+def paused(phase):
+    """A phase that is switched off owes its work to a later sweep; it neither finished nor failed."""
+    metrics.safe_metric(lambda: metrics.SWEEP_STEPS.labels(phase, 'paused').inc())
+    logger.info('event=v3_sweep phase=%s outcome=paused', phase)
+
+
 async def run_phase(phase, run):
     """Return the failure count even when this phase runs out of time."""
     try:

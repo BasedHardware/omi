@@ -2,8 +2,8 @@ package telemetrystore
 
 import (
 	"context"
+	"strings"
 
-	"github.com/BasedHardware/omi/backend-go/internal/api/pilot"
 	"github.com/BasedHardware/omi/backend-go/internal/api/telemetry"
 	"github.com/BasedHardware/omi/backend-go/internal/api/usernotifications"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
@@ -22,17 +22,15 @@ func NewFeedbackActivity(store usernotifications.ClientActivityStore) telemetry.
 // headers as Python's get_current_user_uid does, and reports whether either the
 // platform or the device write applies.
 func ClientActivity(platform, deviceHash, version string) (usernotifications.ClientActivity, bool) {
-	device := pilot.Device{Platform: platform, Hash: deviceHash, Version: version}
-	platformWrite, trackPlatform := device.PlatformWrite()
-	deviceWrite, trackDevice := device.Registration()
-	if !trackPlatform && !trackDevice {
+	os := strings.ToLower(strings.TrimSpace(platform))
+	coarse := coarsePlatform(os)
+	id := clientDeviceID(os, deviceHash)
+	if coarse == "" && id == "" {
 		return usernotifications.ClientActivity{}, false
 	}
-	os := platformWrite.OS
-	if trackDevice {
-		os = deviceWrite.Platform
+	client := usernotifications.ClientActivity{OS: os, Platform: coarse, DeviceID: id}
+	if id != "" {
+		client.Version = strings.TrimSpace(version)
 	}
-	return usernotifications.ClientActivity{
-		OS: os, Platform: platformWrite.Coarse, DeviceID: deviceWrite.ID, Version: deviceWrite.Version,
-	}, true
+	return client, true
 }

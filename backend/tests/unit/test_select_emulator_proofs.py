@@ -1,0 +1,48 @@
+"""Regression cases for the path-only full-suite fallback."""
+
+import sys
+import unittest
+from pathlib import Path
+from unittest.mock import Mock, patch
+
+BACKEND = Path(__file__).resolve().parents[2]
+# The CLI imports backend_import_graph from its script directory.
+with patch.object(sys, 'path', [str(BACKEND), str(BACKEND / 'scripts'), *sys.path]):
+    from scripts import select_emulator_proofs as selector
+
+
+class SelectorTest(unittest.TestCase):
+    def test_late_fallback_does_not_build_graph(self):
+        with patch.object(selector, 'cached_import_graph') as build:
+            for trigger in (
+                'backend/readme.md',
+                'backend/conftest.py',
+                'firebase.json',
+                'backend/scripts/backend_import_graph.py',
+                'backend/scripts/select_emulator_proofs.py',
+                'firestore.rules',
+                '.github/workflows/backend-emulator-proofs.yml',
+                '.github/actions/ci-tier/action.yml',
+            ):
+                for paths in (['backend/a.py', trigger], [trigger, 'backend/a.py']):
+                    self.assertEqual(selector.select(paths, []), '')
+            build.assert_not_called()
+
+    def test_each_group_uses_its_own_diff(self):
+        proofs = [('ordinary', {'tests/a.py'}, ''), ('privacy', set(), '')]
+        graph = Mock(path_modules={'a.py', 'b.py'}, unparseable=set())
+        graph.dependent_tests.side_effect = lambda name, _: {'tests/a.py'} if name == 'a.py' else set()
+        with patch.object(selector, 'cached_import_graph', return_value=graph), patch.object(
+            selector, 'protected', return_value=False
+        ):
+            self.assertEqual(selector.select(['backend/a.py'], proofs), '0,1')
+            self.assertEqual(selector.select(['backend/a.py', 'backend/data.json'], proofs), '')
+            self.assertEqual(selector.select(['backend/b.py'], proofs), '1')
+            self.assertEqual(selector.select(['backend/deleted.py'], proofs), '')
+            graph.unparseable.add('b.py')
+            self.assertEqual(selector.select(['backend/b.py'], proofs), '')
+            self.assertEqual(selector.select([], proofs), '')
+
+
+if __name__ == '__main__':
+    unittest.main()

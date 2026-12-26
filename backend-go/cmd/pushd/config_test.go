@@ -22,6 +22,9 @@ func TestConfigDefaultsToShadowAndRefusesServeWithoutAdapters(t *testing.T) {
 	if _, serveErr := readConfig(env(map[string]string{"PUSHD_MODE": "serve"})); serveErr == nil {
 		t.Fatal("serve mode must be refused until its adapters exist")
 	}
+	if _, zeroErr := readConfig(env(map[string]string{"PUSHD_RECEIVE_TIMEOUT": "0s"})); zeroErr == nil {
+		t.Fatal("a zero receive timeout closes every socket at admission")
+	}
 	for key, value := range map[string]string{
 		"PUSHD_MODE": "other", "PUSHD_MAX_SESSIONS": "0", "PUSHD_RECEIVE_TIMEOUT": "-1s",
 		"PUSHD_MAX_FRAME_BYTES": "10", "PUSHD_SHADOW_WEBHOOK_SECONDS": "x",

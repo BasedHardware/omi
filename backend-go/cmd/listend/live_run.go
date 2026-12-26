@@ -14,6 +14,7 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/listenlive"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/opusdec"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
+	"github.com/BasedHardware/omi/backend-go/internal/stream/listen/rules"
 	"github.com/BasedHardware/omi/backend-go/internal/stream/listen/soniox"
 )
 
@@ -80,6 +81,9 @@ func writeProvider(c *websocket.Conn, frame soniox.Frame) error {
 }
 
 func (r *liveRun) audio(data []byte) error {
+	if len(data) <= rules.MaxTinyBytes {
+		return nil
+	}
 	pcm, err := r.decoder.Decode(nil, data)
 	if err != nil {
 		return err
