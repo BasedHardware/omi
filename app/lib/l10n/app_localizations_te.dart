@@ -38,7 +38,8 @@ class AppLocalizationsTe extends AppLocalizations {
       'మీ ఖాతా మరియు సింక్ చేసిన అన్ని పరికరాల నుంచి క్లౌడ్ కాపీలు తొలగించబడతాయి. రద్దు చేసే సమయం ముగిశాక వాటిని తిరిగి పొందలేరు.';
 
   @override
-  String get deleteConversationMessage => 'ఇది సంబంధిత జ్ఞాపకాలు, పనులు మరియు ఆడియో ఫైల్‌లను కూడా తొలగిస్తుంది.';
+  String get deleteConversationMessage =>
+      'సంబంధిత పనులు, ఆడియో, జ్ఞాపకాలు కూడా తొలగించబడతాయి. మీరు రాసిన లేదా సవరించిన జ్ఞాపకాలు ఉంటాయి.';
 
   @override
   String get confirm => 'ఖచ్చితం చేయండి';
@@ -10078,7 +10079,8 @@ class AppLocalizationsTe extends AppLocalizations {
   }
 
   @override
-  String get deleteConversationsMessage => 'ఇది వాటి జ్ఞాపకాలు, పనులు మరియు ఆడియో ఫైల్‌లను కూడా తొలగిస్తుంది.';
+  String get deleteConversationsMessage =>
+      'సంబంధిత పనులు, ఆడియో, జ్ఞాపకాలు కూడా తొలగించబడతాయి. మీరు రాసిన లేదా సవరించిన జ్ఞాపకాలు ఉంటాయి.';
 
   @override
   String conversationsDeletedCount(int count) {
