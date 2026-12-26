@@ -226,6 +226,13 @@ def validate_merge_compatibility(
     return True, None, warning_msg
 
 
+def _earlier_sources(conversations: List[Dict]) -> List[str]:
+    """What the sources were themselves merged from. Their rows go, and a later deletion must still find the result."""
+    merges = [(conv.get('external_data') or {}).get('merge_metadata') or {} for conv in conversations]
+    keys = ('source_conversation_ids', 'earlier_source_ids')
+    return sorted({cid for merge in merges for key in keys for cid in merge.get(key) or []})
+
+
 def perform_merge_async(
     uid: str,
     conversation_ids: List[str],
@@ -401,6 +408,7 @@ def perform_merge_async(
         merge_metadata = {
             "merged_at": datetime.now(timezone.utc).isoformat(),
             "source_conversation_ids": conversation_ids,
+            "earlier_source_ids": _earlier_sources(sorted_convs),
             "source_details": [
                 {
                     "id": c["id"],
@@ -516,6 +524,14 @@ def perform_merge_async(
         ):
             # Undo receipts now name the merged record. Recovery must retain it.
             failure_phase = MergeFailurePhase.SOURCE_DELETION_STARTED
+
+        # Before the held effects write its tasks, so that they repeat none of the owner's. Twice: a source can hold
+        # a task equal to one that only a later source brings.
+        for conv in sorted_convs * 2:
+            try:
+                _keep_touched_tasks(uid, conv['id'], new_conversation_id)
+            except Exception as e:  # Removing the source below does it again, and stops if it can't.
+                logger.error(f"Error keeping touched tasks of {conv['id']}: {e}")
 
         # transfer() returns only once committed, so failure handling now keeps the merged
         # record; had it raised, the rollback would have deleted it. Announce it only now.
@@ -811,6 +827,7 @@ def _copy_audio_chunks_for_merge(
         deletion_attempt: Set, to the attempt number, when the caller deletes the sources next.
             Every source is then listed before anything is copied, and stored audio the listing
             skipped must be covered by another copy or the merge stops with its sources intact.
+            Audio that only its time covers is stored under the new conversation as well.
 
     Returns:
         List of AudioFile objects
@@ -846,11 +863,12 @@ def _copy_audio_chunks_for_merge(
         return list_audio_chunks(uid, conv_id, require_archive=True, **identity, **collect)
 
     checked: List[Tuple[List[Dict], List[Dict]]] = []
+    carried: List[List[Dict]] = []
     if deletion_attempt is not None:
         for conv in conversations:
             skipped: List[Dict] = []
             checked.append((listing(conv["id"], skipped=skipped), skipped))
-        require_skipped_audio_covered(
+        carried = require_skipped_audio_covered(
             checked,
             attempt=deletion_attempt,
             read_chunk=lambda chunk: stored_chunk_pcm(
@@ -884,6 +902,14 @@ def _copy_audio_chunks_for_merge(
             else:
                 identity = _copied_source_identity(chunk)
                 _copy_bridge_chunk(uid, target, source_blob, new_path, identity, existing_in(name).get(new_path))
+
+    # Audio the listing left out. No playback reader finds these copies.
+    if checked:
+        from utils.conversations.merge_carried_audio import carry_audio
+
+        unlisted = [item for items in carried for item in items]
+        private = _get_storage_client().bucket(private_cloud_sync_bucket)
+        carry_audio(uid, new_conversation_id, unlisted, [conv["id"] for conv in conversations], private)
 
     # Create AudioFile records from copied chunks
     files: List[AudioFile] = []
@@ -1099,11 +1125,28 @@ def _cancel_open_dated_task_reminders(uid: str, items: List[Dict]) -> None:
             )
 
 
-def _delete_conversation_tasks(uid: str, conversation_id: str) -> None:
-    """Delete a conversation's tasks with their reminders and vectors. Raises only if a task may still be there."""
+def _keep_touched_tasks(uid: str, source_id: str, target_id: str, *, removing: bool = False) -> List[Dict]:
+    """Give the tasks its owner touched to the merged conversation. Returns the source's other tasks."""
+    from utils.conversations.action_item_refresh import carry_touched
+
+    copies, rest = carry_touched(uid, source_id, target_id, removing=removing)
+    _forget_deleted_tasks(uid, target_id, copies)
+    return rest
+
+
+def _delete_conversation_tasks(uid: str, conversation_id: str, merged_into: Optional[str] = None) -> None:
+    """Delete a conversation's tasks with their reminders and vectors. Raises only if a task may still be there.
+
+    A merge source first gives the tasks its owner touched to the merged conversation.
+    """
     # Import here to avoid circular imports
     import database.action_items as action_items_db
 
+    if merged_into:
+        _forget_deleted_tasks(
+            uid, conversation_id, _keep_touched_tasks(uid, conversation_id, merged_into, removing=True)
+        )
+        return
     # Read them first: a deleted row can still own a client-scheduled reminder, and the client only cancels
     # it on the deletion data message (#5085), so the merge has to send one per open dated task, like the
     # conversation delete path does.
@@ -1313,10 +1356,10 @@ def _delete_conversation_and_related_data(
         raise
 
     try:
-        _delete_conversation_tasks(uid, conversation_id)
+        _delete_conversation_tasks(uid, conversation_id, merged_into)
     except Exception as e:
         logger.error(f"Error deleting action items for {conversation_id}: {e}")
-        if retain_capture:
+        if retain_capture or merged_into:
             raise
 
     if retain_capture:

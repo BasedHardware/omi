@@ -167,3 +167,36 @@ describe('ConversationListRow right-click context menu', () => {
     expect(screen.queryByRole('menu', { name: 'Conversation actions' })).toBeNull()
   })
 })
+
+describe('ConversationListRow — inline rename', () => {
+  const rowAt = (title: string, onRename: ReturnType<typeof vi.fn>): React.JSX.Element => (
+    <MemoryRouter>
+      <ConversationListRow
+        row={{ ...BASE, title }}
+        folders={[]}
+        selectMode={false}
+        selected={false}
+        onToggleSelect={vi.fn()}
+        onStar={vi.fn()}
+        onMoveToFolder={vi.fn()}
+        onRename={onRename}
+        onDelete={vi.fn()}
+      />
+    </MemoryRouter>
+  )
+
+  it('does not save the old name over one that arrived while the box was open', () => {
+    const onRename = vi.fn()
+    const { rerender } = render(rowAt('6:02 AM · 5m 30s', onRename))
+    fireEvent.click(screen.getByLabelText('Rename'))
+    rerender(rowAt('Planning sync', onRename)) // the server named it meanwhile
+    fireEvent.blur(screen.getByRole('textbox'))
+    expect(onRename).not.toHaveBeenCalled()
+    expect(screen.getByText('Planning sync')).toBeTruthy()
+
+    fireEvent.click(screen.getByLabelText('Rename'))
+    fireEvent.change(screen.getByRole('textbox'), { target: { value: 'My name' } })
+    fireEvent.blur(screen.getByRole('textbox'))
+    expect(onRename).toHaveBeenCalledWith(expect.anything(), 'My name')
+  })
+})

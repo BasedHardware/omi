@@ -44,7 +44,12 @@ vi.mock('../../../lib/actionItems', () => ({
   fetchAllActionItems: () => Promise.resolve(h.tasks)
 }))
 
-import { invalidateConversationsCache, publishConversationsCache } from '../../../lib/pageCache'
+import {
+  conversationsCache,
+  invalidateConversationsCache,
+  publishConversationsCache,
+  type ConversationRow
+} from '../../../lib/pageCache'
 import { getCachedHubStats } from './hubStatsCache'
 import { useHubStats } from './useHubStats'
 
@@ -161,5 +166,33 @@ describe('useHubStats — live screenshot count', () => {
       h.rewindCapturedCb?.()
     })
     expect(h.frameCountCalls).toBe(callsAfterMount + 1)
+  })
+})
+
+describe('useHubStats — conversation count', () => {
+  const rows = (n: number): ConversationRow[] =>
+    Array.from({ length: n }, (_, i) => ({
+      id: `c${i}`,
+      title: 't',
+      subtitle: '',
+      preview: '',
+      source: 'cloud',
+      sortAt: i
+    }))
+  const next = { offset: 60, limit: 50, overlaps: true }
+
+  it.each([
+    ['more pages to read', 60, next, true],
+    ['every page read', 350, null, false],
+    ['a full page of unknown completeness', 100, undefined, true],
+    ['a short snapshot', 5, undefined, false]
+  ])('%s', (_name, count, nextPage, atLeast) => {
+    const { result } = renderHook(() => useHubStats())
+    act(() => {
+      conversationsCache.next = nextPage
+      publishConversationsCache(rows(count))
+    })
+    expect(result.current.conversations).toBe(count)
+    expect(result.current.conversationsAtLeast).toBe(atLeast)
   })
 })

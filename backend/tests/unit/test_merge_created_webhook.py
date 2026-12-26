@@ -140,3 +140,23 @@ def test_one_source_that_shares_no_meeting_pictures_keeps_the_merged_note_from_s
     _install(monkeypatch, lambda: True, **source)
     merge.perform_merge_async('u1', ['c1', 'c2'])
     assert merge.Conversation.call_args.kwargs['screenshot_sharing_enabled'] is shared
+
+
+def test_the_owners_tasks_move_before_the_new_ones_are_written(monkeypatch, no_regional_merge_routes):
+    events, fail = _install(monkeypatch, lambda: True)
+
+    def keep(uid, source_id, target_id):
+        events.append(('keep', source_id, target_id))
+        if source_id == 'c1':
+            raise RuntimeError('store unavailable')  # Removing the source tries again.
+
+    monkeypatch.setattr(merge, '_keep_touched_tasks', keep)
+
+    merge.perform_merge_async('u1', ['c1', 'c2'])
+
+    merged_id = next(event[1] for event in events if event[0] == 'transfer')
+    # Twice: what c2 brings can stand for a task of c1.
+    looks = [('keep', 'c1', merged_id), ('keep', 'c2', merged_id)] * 2
+    assert events[:6] == [('transfer', merged_id), *looks, ('created_webhook', merged_id)]
+    assert ('delete', 'c1') in events
+    fail.assert_not_called()

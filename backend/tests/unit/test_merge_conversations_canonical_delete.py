@@ -114,6 +114,13 @@ def _meeting_pictures_are_settled_elsewhere():
         yield
 
 
+@pytest.fixture(autouse=True)
+def _sources_without_touched_tasks():
+    """No case here is about the tasks a merge keeps, but one, which replaces this."""
+    with patch("utils.conversations.merge_conversations._keep_touched_tasks", return_value=[]):
+        yield
+
+
 def test_delete_conversation_related_data_always_retracts_through_universal_service():
     service = MagicMock()
 
@@ -401,6 +408,22 @@ def test_retained_merge_cleanup_skips_donor_prefixes_and_row():
     ):
         merge_mod._delete_conversation_and_related_data('owner', 'donor', merged_into='successor')
     delete_prefixes.assert_not_called()
+    delete_source.assert_not_called()
+
+
+def test_a_merge_source_stays_until_its_owners_tasks_have_moved():
+    merge_mod = sys.modules['utils.conversations.merge_conversations']
+    with (
+        patch.object(merge_mod, 'MemoryService', return_value=MagicMock()),
+        patch.object(merge_mod, 'fence_record_audio_removal', return_value=False),
+        patch.object(merge_mod, '_keep_touched_tasks', side_effect=RuntimeError('store unavailable')) as keep,
+        patch.object(merge_mod, 'delete_conversation_audio_files') as delete_audio,
+        patch.object(merge_mod, 'delete_conversation_with_sync_sources') as delete_source,
+    ):
+        with pytest.raises(RuntimeError, match='store unavailable'):
+            merge_mod.delete_merged_source('owner', 'source', 'merged')
+    keep.assert_called_once_with('owner', 'source', 'merged', removing=True)
+    delete_audio.assert_not_called()
     delete_source.assert_not_called()
 
 
