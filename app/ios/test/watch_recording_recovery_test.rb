@@ -9,7 +9,7 @@ Encoding.default_external = Encoding::UTF_8
 
 class WatchRecordingRecoveryTest < Minitest::Test
   IOS = File.expand_path('..', __dir__)
-  SCENARIOS = %w[roundtrip custody restart_tail stale_session storage_full unbound wrong_owner receipt_after_delete conflicting_retry corrupt_audio invalid_metadata out_of_order_rotation damaged_partial conflicting_partial oversized_partial transfer_queue transfer_owner_restart bounded_writer].freeze
+  SCENARIOS = %w[roundtrip custody restart_tail stale_session storage_full unbound wrong_owner receipt_after_delete conflicting_retry corrupt_audio invalid_metadata out_of_order_rotation damaged_partial conflicting_partial oversized_partial transfer_queue transfer_owner_restart four_stuck_transfers refusal_reasons stale_folder bounded_writer].freeze
 
   def self.binary
     return @binary if @binary
@@ -49,9 +49,28 @@ class WatchRecordingRecoveryTest < Minitest::Test
   def test_capture_and_recovery_use_the_same_watch_account
     watch = File.read(File.join(IOS, 'omiWatchApp/WatchAudioRecorderViewModel.swift'))
     start = watch.split('func startRecording()', 2).last.split('func stopRecording()', 2).first
-    drain = watch.split('private func drainRecoveryTransfers()', 2).last.split('private func receiveRecoveryReceipt', 2).first
+    drain = watch.split('private func drainRecoveryTransfers(', 2).last.split('private func receiveRecoveryReceipt', 2).first
     assert_includes start, 'let owner = self.recoveryOwnerUID'
     assert_includes drain, 'let owner = recoveryOwnerUID'
     assert_equal 2, drain.scan(/pendingRecoverySegments = WatchRecoveryTransferQueue\.filesForOwner\(.*ownerUID: owner\)\.count/).size
+  end
+
+  def test_refused_files_are_explained_and_only_a_tap_cancels_transfers
+    watch = File.read(File.join(IOS, 'omiWatchApp/WatchAudioRecorderViewModel.swift'))
+    view = File.read(File.join(IOS, 'omiWatchApp/ContentView.swift'))
+    phone = File.read(File.join(IOS, 'Runner/AppDelegate.swift'))
+    receiver = phone.split('func session(_ session: WCSession, didReceive file: WCSessionFile)', 2).last.split('// Receive a message from watch', 2).first
+    assert_equal 4, receiver.scan('refuseWatchRecording(').size, 'signed out, unreadable and failed files each answer the watch'
+    assert_includes receiver, '"method": "watchRecordingRefused"'
+    assert_includes watch, 'case "watchRecordingRefused":'
+    assert_includes view, '.onAppear { viewModel.resumeRecoveryTransfers() }'
+    assert_includes view, 'Button("watch.recovery.retry") { viewModel.retryRecoveryTransfers() }'
+    assert_equal 1, watch.scan('.cancelStuck(').size
+    refute_includes watch, 'removeItem', 'only the store may release a recording'
+    strings = File.read(File.join(IOS, 'omiWatchApp/Localizable.xcstrings'))
+    %w[signedOut otherAccount noSpace incomplete unavailable].each do |reason|
+      assert_includes watch, "watch.recovery.refused.#{reason}"
+      assert_includes strings, "\"watch.recovery.refused.#{reason}\""
+    end
   end
 end

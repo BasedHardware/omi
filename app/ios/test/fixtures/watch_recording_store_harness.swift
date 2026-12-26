@@ -64,6 +64,87 @@ struct WatchRecordingStoreHarness {
             check(WatchRecoveryTransferQueue.candidates(files, ownerUID: "", inFlight: [], attempts: [:], uptime: 100).isEmpty)
             check(WatchRecoveryTransferQueue.candidates(files, ownerUID: "user-a",
                 inFlight: Set(first.map { $0.0.lastPathComponent }), attempts: [:], uptime: 100).isEmpty)
+        } else if scenario == "four_stuck_transfers" {
+            final class Transfer {
+                let name: String
+                var cancelled = false
+                init(_ name: String) { self.name = name }
+            }
+            func restart(_ transfers: [Transfer], _ attempts: [String: TimeInterval], _ uptime: TimeInterval) -> Set<String> {
+                WatchRecoveryTransferQueue.cancelStuck(transfers, name: { $0.name }, attempts: attempts,
+                                                       uptime: uptime, cancel: { $0.cancelled = true })
+            }
+            for index in 0..<5 {
+                try store.begin(ownerUID: "user-a", startedAt: 1720000000 + Int64(index * 100))
+                try store.append(Data(repeating: UInt8(index + 1), count: 640))
+                try store.finish()
+            }
+            let files = try store.pending()
+            let sound = try files.map { try payload($0.0) }
+            let sent = WatchRecoveryTransferQueue.candidates(files, ownerUID: "user-a", inFlight: [], attempts: [:], uptime: 100)
+            check(sent.count == 4)
+            let transfers = sent.map { Transfer($0.0.lastPathComponent) }
+            let names = Set(transfers.map(\.name))
+            let attempts = Dictionary(uniqueKeysWithValues: names.map { ($0, TimeInterval(100)) })
+            // Without cancelling, four transfers that never finish block every later retry.
+            check(WatchRecoveryTransferQueue.candidates(files, ownerUID: "user-a", inFlight: names, attempts: [:], uptime: 9999).isEmpty)
+            // A tap soon after they started leaves them running.
+            check(restart(transfers, attempts, 159).isEmpty)
+            check(transfers.allSatisfy { !$0.cancelled })
+            check(restart(transfers, attempts, 160) == names)
+            check(transfers.allSatisfy { $0.cancelled })
+            let again = WatchRecoveryTransferQueue.candidates(files, ownerUID: "user-a",
+                inFlight: names.subtracting(names), attempts: [:], uptime: 160)
+            check(Set(again.map { $0.0.lastPathComponent }) == names)
+            // Transfers left by an earlier launch have no start time here and count as stuck.
+            check(restart(names.map(Transfer.init), [:], 1) == names)
+            try store.pruneAcknowledged(excluding: [])
+            check(try store.pending().map { try payload($0.0) } == sound)
+            check(try WatchRecordingStore(directory: watch, hasSpace: { true }).pending().map { try payload($0.0) } == sound)
+        } else if scenario == "refusal_reasons" {
+            try store.begin(ownerUID: "user-a", startedAt: 1720000000)
+            try store.append(Data(repeating: 7, count: 640))
+            try store.finish()
+            let (file, metadata) = try store.pending()[0]
+            func refusal(owner: String, source: URL = file, directory: URL = phone) -> WatchRecordingRefusal? {
+                do { _ = try WatchRecordingInbox.receive(source, metadata: metadata, directory: directory, ownerUID: owner) }
+                catch { return WatchRecordingRefusal(error) }
+                return nil
+            }
+            // Wrong account: refused with its reason, nothing written on the phone, kept on the watch.
+            check(refusal(owner: "user-b") == .otherAccount)
+            check(!FileManager.default.fileExists(atPath: phone.appendingPathComponent(metadata.fileName).path))
+            try store.pruneAcknowledged(excluding: [])
+            check(try store.pending().count == 1)
+            let torn = root.appendingPathComponent("torn.bin")
+            try Data(contentsOf: file).dropLast(1).write(to: torn)
+            check(refusal(owner: "user-a", source: torn) == .incomplete)
+            let blocked = root.appendingPathComponent("blocked")
+            try Data([1]).write(to: blocked)
+            check(refusal(owner: "user-a", directory: blocked) == .unavailable)
+            check(WatchRecordingRefusal(CocoaError(.fileWriteOutOfSpace)) == .noSpace)
+            check(WatchRecordingRefusal(POSIXError(.ENOSPC)) == .noSpace)
+            check(WatchRecordingRefusal(NSError(domain: NSCocoaErrorDomain, code: NSFileWriteUnknownError,
+                userInfo: [NSUnderlyingErrorKey: NSError(domain: NSPOSIXErrorDomain, code: Int(ENOSPC))])) == .noSpace)
+            check(WatchRecordingRefusal(WatchRecordingError.conflictingReceipt) == .unavailable)
+            check(WatchRecordingRefusal.first(of: [.incomplete, .otherAccount]) == .otherAccount)
+            check(WatchRecordingRefusal.first(of: []) == nil)
+            check(WatchRecordingRefusal.allCases.map(\.rawValue)
+                == ["signedOut", "otherAccount", "noSpace", "incomplete", "unavailable"])
+            // The right account still gets it, and only then does the watch let go.
+            check(refusal(owner: "user-a") == nil)
+            try store.acknowledge(fileName: metadata.fileName, digest: WatchRecordingStore.digest(file))
+            try store.pruneAcknowledged(excluding: [])
+            check(try store.pending().isEmpty)
+        } else if scenario == "stale_folder" {
+            try FileManager.default.createDirectory(at: phone, withIntermediateDirectories: true)
+            let other = root.appendingPathComponent("documents")
+            let plain = root.appendingPathComponent("plain")
+            try Data([1]).write(to: plain)
+            check(WatchRecordingInbox.directory(configured: phone.path, documents: other).path == phone.path)
+            for stale in ["", root.appendingPathComponent("moved").path, plain.path] {
+                check(WatchRecordingInbox.directory(configured: stale, documents: other) == other)
+            }
         } else if scenario == "transfer_owner_restart" {
             try store.begin(ownerUID: "user-a", startedAt: 1720000000)
             try store.append(Data(repeating: 1, count: 320))
