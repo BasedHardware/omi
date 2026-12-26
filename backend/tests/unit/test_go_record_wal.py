@@ -516,6 +516,8 @@ async def test_a_file_from_an_earlier_go_epoch_is_answered_or_retried(monkeypatc
 
     def submit(method, path, uid, body, **kwargs):
         wire = json.loads(body)
+        if path == go_session.REPEATS_PATH:
+            return dict(version=1, chunks=[])
         calls.append(wire)
         return dict(version=1, disposition='accepted', upload_id='bp_go_' + wire['chunk_keys'][0])
 
