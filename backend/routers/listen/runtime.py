@@ -878,7 +878,9 @@ class ListenSessionRuntime:
         for _ in range(12):
             if await self.wait(5):
                 return True
-            if getattr(getattr(getattr(self, 'receiver', None), 'cap_admission', None), 'ran_out', False) is True:
+            admission = getattr(getattr(self, 'receiver', None), 'cap_admission', None)
+            if getattr(admission, 'ran_out', False) is True:
+                admission.ran_out = False  # Consume the early wake even if the balance read fails.
                 break
         return False
 

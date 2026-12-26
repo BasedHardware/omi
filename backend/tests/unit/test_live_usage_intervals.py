@@ -285,3 +285,30 @@ def test_a_late_interval_uses_the_write_once_path_in_its_own_hour(monkeypatch):
     assert once.call_args.kwargs['marker_expires_at'] == spoken + timedelta(days=2)
     analytics.record_usage('synthetic', transcription_seconds=60, idempotency_key='content')
     assert 'marker_expires_at' not in once.call_args.kwargs
+
+
+@pytest.mark.anyio
+async def test_running_out_wakes_the_mac_once_even_when_the_store_is_down(session, monkeypatch):
+    from utils import stt_cap_dispatch as cap
+
+    runtime = session.runtime
+    runtime.client_device_context = SimpleNamespace(platform='macos')
+    admission = runtime.receiver.cap_admission = cap.LiveAdmission('synthetic', 'desktop')
+    admission.remaining, admission.managed, admission.omi_selected = 1, True, True
+    monkeypatch.setattr(listen_runtime, 'FAIR_USE_ENABLED', False)
+    read = Mock(side_effect=ConnectionError('store unavailable'))
+    _balance(session, monkeypatch, cached=1, read=read)
+    runtime.live_usage.owe(transcription_seconds=1)  # The previous interval is still unpaid.
+    session.faults = ['refused'] * 14
+    admission.send(Mock(), bytes(32000), 'parakeet', 16000)
+    assert admission.remaining == 0 and admission.ran_out
+
+    async def wait(seconds):
+        session.now += seconds
+        return session.now > 1065
+
+    runtime.wait = wait
+    await runtime._record_usage_periodically()
+    assert len(session.writes) == 2  # At 5 seconds, then a minute later, retrying the same unpaid second.
+    assert session.writes[0] == session.writes[1]
+    assert read.call_count == 2

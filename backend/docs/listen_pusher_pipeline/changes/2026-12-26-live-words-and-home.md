@@ -15,6 +15,7 @@ One pull request with separate changes. Each section is one of them.
 - **Live usage.** Each interval has its own key and hour and is counted once, whether its write failed or only its reply was
   lost. This adds one expiring marker document per flush. A balance that cannot be refreshed is counted down locally.
   A failure of the separate speech meter no longer prevents settlement of pending usage at close.
+  Running out on macOS wakes the meter once. If the balance read fails, retries keep their normal minute interval.
 - **Held audio.** Recovery erased a held recording even when its playback upload had failed. It now waits for the upload or
   keeps the held copy. See
   [Cap-held live audio and durable redrive](../entitlement-and-caps.md#cap-held-live-audio-and-durable-redrive).
