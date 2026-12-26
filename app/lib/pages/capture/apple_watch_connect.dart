@@ -15,6 +15,7 @@ import 'package:omi/gen/assets.gen.dart';
 import 'package:omi/gen/pigeon_communicator.g.dart';
 import 'package:omi/l10n/app_localizations.dart';
 import 'package:omi/pages/onboarding/apple_watch_permission_page.dart';
+import 'package:omi/providers/capture_provider.dart';
 import 'package:omi/providers/device_provider.dart';
 import 'package:omi/providers/onboarding_provider.dart';
 import 'package:omi/providers/phone_call_provider.dart';
@@ -49,10 +50,13 @@ class _NotConnected implements Exception {
 ///
 /// The microphone comes before the link: a linked Watch takes the place of the Omi in use, so one who backs
 /// out must not have linked it.
+///
+/// With [reasonOnRow] the caller shows by itself what keeps the app from streaming a Watch, so no message repeats it.
 Future<void> connectAppleWatch(
   BuildContext context, {
   required BtDevice device,
   required VoidCallback onConnected,
+  bool reasonOnRow = false,
 }) async {
   final provider = context.read<OnboardingProvider>();
   if (provider.isClicked) return;
@@ -60,7 +64,10 @@ Future<void> connectAppleWatch(
   try {
     if (await _connectWatch(context, device, provider) && context.mounted) onConnected();
   } on _NotConnected catch (e) {
-    if (context.mounted) OmiFeedback.info(context, e.reason(context.l10n));
+    if (!context.mounted) return;
+    final reason = e.reason(context.l10n);
+    final shown = reasonOnRow ? _captureTaken(provider.deviceProvider!)?.call(context.l10n) : null;
+    if (reason != shown) OmiFeedback.info(context, reason);
   } catch (e) {
     Logger.debug('Error connecting Apple Watch: $e');
     if (context.mounted) OmiFeedback.error(context, context.l10n.errorConnectingAppleWatch(readableError(e)));
@@ -137,16 +144,21 @@ Future<void> _linkAndRecord(BtDevice watch, DeviceProvider devices) async {
   if (!recorded) throw _NotConnected((l10n) => l10n.appleWatchNotReachable);
 }
 
-/// The app streams no Watch while the phone records or an Omi call runs, so none is linked meanwhile.
+/// What keeps the app from streaming a Watch now: an Omi call, or the phone's own recording. Null when nothing does.
+String Function(AppLocalizations l10n)? _captureTakenBy(PhoneCallState call, String? liveSource) => switch (call) {
+      PhoneCallState.connecting || PhoneCallState.ringing || PhoneCallState.active => (l10n) =>
+          l10n.callAlreadyInProgress,
+      _ when liveSource == ConversationSource.phone.name => (l10n) => l10n.recordingWithYourPhone,
+      _ => null,
+    };
+
+String Function(AppLocalizations l10n)? _captureTaken(DeviceProvider devices) =>
+    _captureTakenBy(PhoneCallProvider.callStateListenable.value, devices.captureProvider?.liveCaptureSource);
+
+/// No Watch is linked while the app could not stream it.
 void _requireFreeCapture(DeviceProvider devices) {
-  switch (PhoneCallProvider.callStateListenable.value) {
-    case PhoneCallState.connecting || PhoneCallState.ringing || PhoneCallState.active:
-      throw _NotConnected((l10n) => l10n.callAlreadyInProgress);
-    default:
-  }
-  if (devices.captureProvider?.liveCaptureSource == ConversationSource.phone.name) {
-    throw _NotConnected((l10n) => l10n.recordingWithYourPhone);
-  }
+  final taken = _captureTaken(devices);
+  if (taken != null) throw _NotConnected(taken);
 }
 
 /// Ends the link to [watch]. Returns once the app no longer counts the Watch as connected, as onboarding goes on
@@ -232,7 +244,7 @@ class _AppleWatchConnectRowState extends State<AppleWatchConnectRow> with Widget
 
   Future<void> _connect(BtDevice watch) async {
     OmiHaptics.selection();
-    await connectAppleWatch(context, device: watch, onConnected: widget.onConnected);
+    await connectAppleWatch(context, device: watch, onConnected: widget.onConnected, reasonOnRow: true);
   }
 
   @override
@@ -242,18 +254,26 @@ class _AppleWatchConnectRowState extends State<AppleWatchConnectRow> with Widget
     // The provider's, not this row's: a connect goes on when its page is left and opened again.
     final held = context.select<OnboardingProvider, bool>((pairing) => pairing.isClicked);
     final connecting = context.select<OnboardingProvider, bool>((p) => p.connectingToDeviceId == watch.id);
+    final liveSource = context.select<CaptureProvider?, String?>((capture) => capture?.liveCaptureSource);
     return Padding(
       padding: const EdgeInsets.only(top: OmiSpacing.md),
       child: ClipRRect(
         borderRadius: OmiRadius.lgAll,
         child: Material(
           color: OmiColors.surface1,
-          child: OmiSettingsRow(
-            key: const Key('connect_apple_watch'),
-            leading: Assets.images.appleWatch.image(width: 36, height: 36, excludeFromSemantics: true),
-            title: context.l10n.pairingTitleAppleWatch,
-            trailing: connecting ? const OmiSpinner(size: OmiSpinnerSize.small) : null,
-            onTap: widget.enabled && !held ? () => unawaited(_connect(watch)) : null,
+          child: ValueListenableBuilder(
+            valueListenable: PhoneCallProvider.callStateListenable,
+            builder: (context, call, _) {
+              final taken = _captureTakenBy(call, liveSource);
+              return OmiSettingsRow(
+                key: const Key('connect_apple_watch'),
+                leading: Assets.images.appleWatch.image(width: 36, height: 36, excludeFromSemantics: true),
+                title: context.l10n.pairingTitleAppleWatch,
+                subtitle: taken?.call(context.l10n),
+                trailing: connecting ? const OmiSpinner(size: OmiSpinnerSize.small) : null,
+                onTap: widget.enabled && !held && taken == null ? () => unawaited(_connect(watch)) : null,
+              );
+            },
           ),
         ),
       ),
