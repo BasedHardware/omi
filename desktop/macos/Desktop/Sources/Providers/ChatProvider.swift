@@ -1381,7 +1381,6 @@ class ChatProvider: ObservableObject {
   private var cachedGoals: [Goal] = []
   private var goalsLoaded = false
   private var cachedTasks: [TaskActionItem] = []
-  private var cachedAIProfile: String = ""
   private var cachedDatabaseSchema: String = ""
   private var schemaLoaded = false
 
@@ -1804,7 +1803,6 @@ class ChatProvider: ObservableObject {
     cachedGoals = []
     goalsLoaded = false
     cachedTasks = []
-    cachedAIProfile = ""
     cachedDatabaseSchema = ""
     schemaLoaded = false
   }
@@ -1959,7 +1957,7 @@ class ChatProvider: ObservableObject {
     let memoryText = formatMemoriesSection(citations: promptCitationLedger)
     let goalText = includesLegacyGoals ? formatGoalSection(citations: promptCitationLedger) : ""
     let taskText = formatTasksSection(citations: promptCitationLedger)
-    let identityText = formatAIProfileSection()
+    let identityText = await aiProfileSection()
     var surfacePayload: [String: Any] = [
       "presentation": systemPromptStyle == .floating ? "floating" : "main",
       "onboarding": isOnboarding,
@@ -2508,7 +2506,7 @@ class ChatProvider: ObservableObject {
 
   // MARK: - Load Context (Memories)
 
-  /// Loads prompt knowledge from the released local memory and profile stores.
+  /// Loads prompt knowledge from the released local memory store.
   private func refreshMemoriesForPrompt() async {
     do {
       cachedMemories = try await MemoryStorage.shared.getLocalMemories(limit: 50)
@@ -2518,8 +2516,6 @@ class ChatProvider: ObservableObject {
       logError("Failed to load memories from local DB", error: error)
       // Continue without memories - non-critical
     }
-
-    await loadAIProfileIfNeeded()
   }
 
   /// Formats cached memories into a string for the prompt
@@ -2668,19 +2664,13 @@ class ChatProvider: ObservableObject {
     return lines.joined(separator: "\n")
   }
 
-  // MARK: - Load AI User Profile
+  // MARK: - AI User Profile
 
-  /// Reads the backend-owned AI user profile from the service's in-memory cache, so an
-  /// edit or a backend refresh reaches the next turn without a network read per prompt.
-  private func loadAIProfileIfNeeded() async {
-    cachedAIProfile = await AIUserProfileService.shared.getLatestProfile()?.profileText ?? ""
-  }
-
-  /// Formats AI profile into a prompt section
-  private func formatAIProfileSection() -> String {
-    let trimmed = cachedAIProfile.trimmingCharacters(in: .whitespacesAndNewlines)
-    guard !trimmed.isEmpty else { return "" }
-    return "\n<ai_user_profile>\n\(cachedAIProfile)\n</ai_user_profile>"
+  /// The prompt section with the backend-owned AI user profile. No copy is kept here: a deleted
+  /// conversation ends the profile in its service, and typed and voice turns ask it each time.
+  func aiProfileSection(from service: AIUserProfileService = .shared) async -> String {
+    guard let profile = await service.getProfileForPrompt() else { return "" }
+    return "\n<ai_user_profile>\n\(profile.profileText)\n</ai_user_profile>"
   }
 
   // MARK: - Load Database Schema
@@ -2812,7 +2802,7 @@ class ChatProvider: ObservableObject {
   // MARK: - Chat Lab Helpers
 
   /// Build a system prompt for the Chat Lab using a custom template but real user context.
-  func labBuildSystemPrompt(floatingPrefix: String, mainTemplate: String) -> String {
+  func labBuildSystemPrompt(floatingPrefix: String, mainTemplate: String) async -> String {
     let userName = AuthService.shared.displayName.isEmpty ? "User" : AuthService.shared.givenName
 
     var prompt = floatingPrefix + "\n\n" + mainTemplate
@@ -2838,7 +2828,7 @@ class ChatProvider: ObservableObject {
       of: "{goal_section}", with: formatGoalSection(citations: citationLedger))
     prompt = prompt.replacingOccurrences(
       of: "{tasks_section}", with: formatTasksSection(citations: citationLedger))
-    prompt = prompt.replacingOccurrences(of: "{ai_profile_section}", with: formatAIProfileSection())
+    prompt = prompt.replacingOccurrences(of: "{ai_profile_section}", with: await aiProfileSection())
     prompt = prompt.replacingOccurrences(of: "{database_schema}", with: cachedDatabaseSchema)
 
     return prompt

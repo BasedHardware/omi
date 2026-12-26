@@ -103,6 +103,8 @@ actor AIUserProfileService {
   static let cacheTTL: TimeInterval = 5 * 60
   /// After a failed read, consumers do not retry for this long.
   static let failureBackoff: TimeInterval = 60
+  /// How long a prompt waits for the backend before it goes without the profile.
+  static let promptWait: Duration = .seconds(2)
   /// Backend limit on `profile_text`.
   static let maxProfileLength = 10_000
   static let explorationSeparator = "\n\n--- File Exploration Insights ---\n"
@@ -132,7 +134,7 @@ actor AIUserProfileService {
     case current(AIUserProfile?)
     /// The read failed.
     case failed
-    /// The owner changed while the read was in flight.
+    /// The owner changed or a conversation was deleted while the read was in flight.
     case superseded
   }
 
@@ -156,7 +158,7 @@ actor AIUserProfileService {
   }
 
   /// A conversation was deleted on this Mac: the profile may hold its words, so the next read
-  /// asks the backend. An answer to a read that started earlier is not kept.
+  /// asks the backend. An answer to anything that started earlier is not kept.
   func conversationDeleted() {
     writeRevision += 1
     inFlight = nil
@@ -174,6 +176,22 @@ actor AIUserProfileService {
     if let lastFailureAt, now().timeIntervalSince(lastFailureAt) < Self.failureBackoff { return nil }
     guard case .current(let profile) = await startFetch().value else { return nil }
     return profile
+  }
+
+  /// ``getLatestProfile()`` for a prompt that a person waits for. A slow answer serves the next one.
+  func getProfileForPrompt(within limit: Duration = promptWait) async -> AIUserProfile? {
+    let (answers, answer) = AsyncStream.makeStream(of: AIUserProfile?.self)
+    Task {
+      answer.yield(await self.getLatestProfile())
+      answer.finish()
+    }
+    let timer = Task {
+      try? await Task.sleep(for: limit)
+      answer.finish()
+    }
+    defer { timer.cancel() }
+    for await profile in answers { return profile }
+    return nil
   }
 
   /// Read the profile from the backend now (Settings open). Joins a read already in flight;
@@ -225,7 +243,7 @@ actor AIUserProfileService {
         lastFailureAt = nil
       }
       salvageLocalHistory(owner: owner, epoch: epoch)
-      return .current(cached)
+      return cachedAt == nil ? .superseded : .current(cached)
     case .failure(let error):
       lastFailureAt = now()
       log("AIUserProfileService: Fetch failed: \(error.localizedDescription)")
@@ -246,7 +264,7 @@ actor AIUserProfileService {
         await self.isUnchanged(epoch: epoch, revision: revision)
       }
       guard case .restored(let profile, _) = outcome else { return }
-      _ = self.store(profile, epoch: epoch)
+      _ = self.store(profile, epoch: epoch, revision: revision)
     }
   }
 
@@ -267,10 +285,10 @@ actor AIUserProfileService {
     guard !isRefreshing else { throw AIUserProfileRefreshError.alreadyRefreshing }
     isRefreshing = true
     defer { isRefreshing = false }
-    let epoch = ownerEpoch
+    let (epoch, revision) = (ownerEpoch, writeRevision)
     do {
       let response = try await client.refresh()
-      return store(AIUserProfile(response), epoch: epoch)
+      return await settle(AIUserProfile(response), epoch: epoch, revision: revision)
     } catch {
       log("AIUserProfileService: Refresh failed: \(error.localizedDescription)")
       throw AIUserProfileRefreshError(error)
@@ -281,33 +299,36 @@ actor AIUserProfileService {
   func updateProfileText(_ text: String, source: AIUserProfileEditSource = .userEdit) async throws
     -> AIUserProfile?
   {
-    let epoch = ownerEpoch
+    let (epoch, revision) = (ownerEpoch, writeRevision)
     let response = try await client.update(text, source)
-    return store(AIUserProfile(response), epoch: epoch)
+    return await settle(AIUserProfile(response), epoch: epoch, revision: revision)
   }
 
   /// Delete the profile. The backend generates a new one on its next trigger.
   func deleteProfile() async throws {
-    let epoch = ownerEpoch
+    let (epoch, revision) = (ownerEpoch, writeRevision)
     try await client.delete()
-    _ = store(nil, epoch: epoch)
+    _ = store(nil, epoch: epoch, revision: revision)
   }
 
   /// Fold a file-exploration answer into the profile (or start one with it).
   ///
   /// A read-modify-write, so it needs a read the backend answered right before the write:
   /// a failed read is not "no profile yet", and writing then would replace the profile with
-  /// the exploration text alone. Returns false without writing when that read fails.
+  /// the exploration text alone. Returns false without writing when that read fails, and false
+  /// when the backend did not keep the insights.
   func appendExploration(_ text: String) async -> Bool {
     let epoch = ownerEpoch
-    guard case .current(let profile) = await startFetch().value, epoch == ownerEpoch else {
+    var read = await startFetch().value
+    if case .superseded = read, epoch == ownerEpoch { read = await startFetch().value }
+    guard case .current(let profile) = read, epoch == ownerEpoch else {
       log("AIUserProfileService: Skipped exploration save: the current profile could not be read")
       return false
     }
     let combined = Self.combine(existing: profile?.profileText, exploration: text)
     do {
-      _ = try await updateProfileText(combined, source: .exploration)
-      return true
+      let saved = try await updateProfileText(combined, source: .exploration)
+      return saved?.profileText.contains(text.prefix(Self.maxProfileLength)) ?? false
     } catch {
       log("AIUserProfileService: Failed to save exploration: \(error.localizedDescription)")
       return false
@@ -325,13 +346,19 @@ actor AIUserProfileService {
     return String(existing.prefix(room)) + explorationSeparator + insights
   }
 
-  private func store(_ profile: AIUserProfile?, epoch: Int) -> AIUserProfile? {
-    guard epoch == ownerEpoch else { return nil }
+  /// What the backend answered to a change, or what it has now if something newer happened since.
+  private func settle(_ answer: AIUserProfile?, epoch: Int, revision: Int) async -> AIUserProfile? {
+    if store(answer, epoch: epoch, revision: revision) { return answer }
+    return epoch == ownerEpoch ? await getLatestProfile() : nil
+  }
+
+  private func store(_ profile: AIUserProfile?, epoch: Int, revision: Int) -> Bool {
+    guard isUnchanged(epoch: epoch, revision: revision) else { return false }
     writeRevision += 1
     inFlight = nil
     cached = profile
     cachedAt = now()
     lastFailureAt = nil
-    return profile
+    return true
   }
 }

@@ -82,6 +82,47 @@ final class AIUserProfileServiceTests: XCTestCase {
     XCTAssertEqual(backend.fetchCount, 2)
   }
 
+  func testAProfileIsConfirmedAfterFiveMinutes() async {
+    let backend = FakeBackend(profile: "first")
+    let clock = TestClock()
+    let service = AIUserProfileService(client: backend.client, localHistory: .inert, now: clock.now)
+    _ = await service.getLatestProfile()
+    clock.advance(299)
+    _ = await service.getLatestProfile()
+    XCTAssertEqual(backend.fetchCount, 1)
+    clock.advance(1)
+    _ = await service.getLatestProfile()
+    XCTAssertEqual(backend.fetchCount, 2)
+  }
+
+  func testAPromptDoesNotWaitLongForTheProfile() async {
+    let backend = FakeBackend(profile: "slow")
+    let release = Gate()
+    backend.beforeFetch = { await release.wait() }
+    let service = AIUserProfileService(client: backend.client, localHistory: .inert, now: TestClock().now)
+
+    let without = await service.getProfileForPrompt(within: .milliseconds(50))
+    XCTAssertNil(without)
+    release.open()
+    let next = await service.getProfileForPrompt(within: .seconds(20))
+    XCTAssertEqual(next?.profileText, "slow")
+    XCTAssertEqual(backend.fetchCount, 1)
+  }
+
+  @MainActor
+  func testAPromptAsksForTheProfileEachTime() async {
+    let backend = FakeBackend(profile: "before")
+    let service = AIUserProfileService(client: backend.client, localHistory: .inert, now: TestClock().now)
+    let chat = ChatProvider()
+
+    let warm = await chat.aiProfileSection(from: service)
+    XCTAssertEqual(warm, "\n<ai_user_profile>\nbefore\n</ai_user_profile>")
+    backend.setProfile(nil)
+    await service.conversationDeleted()
+    let afterDeletion = await chat.aiProfileSection(from: service)
+    XCTAssertEqual(afterDeletion, "")
+  }
+
   func testAnAgedCacheIsNotUsedWithoutAnAnswer() async {
     let backend = FakeBackend(profile: "first")
     let clock = TestClock()
@@ -129,6 +170,34 @@ final class AIUserProfileServiceTests: XCTestCase {
     backend.setProfile("after")
     let next = await service.getLatestProfile()
     XCTAssertEqual(next?.profileText, "after")
+  }
+
+  func testAnAnswerToAChangeFromBeforeADeletionIsNotKept() async throws {
+    for change in ["refresh", "update"] {
+      let backend = FakeBackend(profile: nil)
+      backend.refreshResult = .success(AIUserProfileResponse(profileText: "before", source: "backend"))
+      let started = Gate()
+      let release = Gate()
+      backend.beforeAnswer = {
+        started.open()
+        await release.wait()
+      }
+      let service = AIUserProfileService(client: backend.client, localHistory: .inert, now: TestClock().now)
+
+      let pending = Task {
+        change == "refresh"
+          ? try await service.refresh() : try await service.updateProfileText("before", source: .userEdit)
+      }
+      await started.wait()
+      await service.conversationDeleted()
+      let clean = await service.getLatestProfile()
+      XCTAssertNil(clean, change)
+      release.open()
+      let answer = try await pending.value
+      XCTAssertNil(answer, change)
+      let read = await service.getLatestProfile()
+      XCTAssertNil(read, change)
+    }
   }
 
   func testFailedReadBacksOffInsteadOfRetryingEveryPrompt() async {
@@ -267,6 +336,35 @@ final class AIUserProfileServiceTests: XCTestCase {
     let saved = await service.appendExploration("works on Swift")
     XCTAssertFalse(saved, "a failed read is not \"no profile\"; writing would replace the profile")
     XCTAssertTrue(backend.updates.isEmpty)
+  }
+
+  func testExplorationReadsAgainAfterADeletionDuringItsRead() async {
+    let backend = FakeBackend(profile: "my own words")
+    let started = Gate()
+    let release = Gate()
+    backend.beforeFetch = {
+      started.open()
+      await release.wait()
+    }
+    let service = AIUserProfileService(client: backend.client, localHistory: .inert, now: TestClock().now)
+
+    let pending = Task { await service.appendExploration("works on Swift") }
+    await started.wait()
+    await service.conversationDeleted()
+    release.open()
+    let saved = await pending.value
+    XCTAssertTrue(saved)
+    XCTAssertEqual(
+      backend.updates.map(\.text), ["my own words" + AIUserProfileService.explorationSeparator + "works on Swift"])
+  }
+
+  func testExplorationTheBackendDidNotKeepIsNotReportedAsSaved() async {
+    let backend = FakeBackend(profile: "my own words")
+    backend.keepsUpdates = false
+    let service = AIUserProfileService(client: backend.client, localHistory: .inert, now: TestClock().now)
+    let saved = await service.appendExploration("works on Swift")
+    XCTAssertFalse(saved)
+    XCTAssertEqual(backend.updates.count, 1)
   }
 
   func testExplorationNeedsAFreshReadEvenWithACachedProfile() async {
@@ -443,6 +541,8 @@ private final class FakeBackend: @unchecked Sendable {
   private var _deleteCount = 0
   private var _refreshResult: Result<AIUserProfileResponse, Error> = .failure(APIError.invalidResponse)
   private var _beforeFetch: (@Sendable () async -> Void)?
+  private var _beforeAnswer: (@Sendable () async -> Void)?
+  private var _keepsUpdates = true
 
   init(profile: String?) { profileText = profile }
 
@@ -460,6 +560,17 @@ private final class FakeBackend: @unchecked Sendable {
   var beforeFetch: (@Sendable () async -> Void)? {
     get { locked { _beforeFetch } }
     set { locked { _beforeFetch = newValue } }
+  }
+
+  /// Runs in a refresh or an update, before its answer.
+  var beforeAnswer: (@Sendable () async -> Void)? {
+    get { locked { _beforeAnswer } }
+    set { locked { _beforeAnswer = newValue } }
+  }
+  /// False for a backend that answers with the text it had.
+  var keepsUpdates: Bool {
+    get { locked { _keepsUpdates } }
+    set { locked { _keepsUpdates = newValue } }
   }
 
   func setProfile(_ text: String?, generatedAt: Date? = nil, source: String? = nil) {
@@ -483,11 +594,14 @@ private final class FakeBackend: @unchecked Sendable {
         }
       },
       refresh: { [self] in
-        try self.refreshResult.get()
+        await self.beforeAnswer?()
+        return try self.refreshResult.get()
       },
       update: { [self] text, source in
-        self.locked {
+        await self.beforeAnswer?()
+        return self.locked {
           self._updates.append(Update(text: text, source: source))
+          guard self._keepsUpdates else { return AIUserProfileResponse(profileText: self.profileText) }
           self.profileText = text
           return AIUserProfileResponse(profileText: text, source: source.rawValue)
         }
