@@ -16,6 +16,7 @@ from utils.other.playback_identity import PlaybackSourceChanged
 from utils.capture.coverage_endpoint import router as coverage_router
 from utils.capture import shared_receipt_http
 from utils.sync.owner_cancel_endpoint import router as owner_cancel_router
+from utils.sync.audio_resend_endpoint import router as audio_resend_router
 from utils.observability.sync_upload import compare_recovery_label, observe_hold_age
 import asyncio
 import json
@@ -353,6 +354,7 @@ router = APIRouter(route_class=MultipartMaxPartSizeRoute, dependencies=[Depends(
 router.include_router(coverage_router)
 router.include_router(shared_receipt_http.router)
 router.include_router(owner_cancel_router)
+router.include_router(audio_resend_router)  # Before ``/v2/sync-local-files/{job_id}``, which would match it.
 
 
 async def _renew_custody_lease(uid, conversation_id):

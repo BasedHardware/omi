@@ -35,6 +35,13 @@ class CollectedContextReady(Exception):
     """
 
 
+class ToolLimitReached(Exception):
+    """The turn has used every tool call it may make.
+
+    The agent should answer from what the earlier calls returned.
+    """
+
+
 def _canonical_params(params: Dict[str, Any]) -> tuple:
     """Stable comparable form. Missing keys and None are equivalent."""
     if not params:
@@ -106,13 +113,11 @@ class AgentSafetyGuard:
         Raises:
             SafetyGuardError: If a hard safety limit is exceeded
             CollectedContextReady: Exact-duplicate tool call after useful results exist
+            ToolLimitReached: The turn already made ``max_tool_calls`` calls
         """
         # Check tool call limit
         if self.tool_call_count >= self.max_tool_calls:
-            raise SafetyGuardError(
-                "I'm having trouble finding all the information you need. "
-                "Could you try asking a simpler question or breaking this into separate questions?"
-            )
+            raise ToolLimitReached()
 
         # Check for tool call loops
         if self._is_loop_detected(tool_name, params):
