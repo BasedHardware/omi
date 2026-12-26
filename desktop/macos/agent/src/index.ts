@@ -110,8 +110,10 @@ import {
   adapterIdForHarnessMode,
   ensureRegisteredAdapter,
 } from "./runtime/adapter-selection.js";
+import { createAgentFallbackSupervisor } from "./runtime/agent-fallback.js";
 import {
   SWIFT_ADVERTISED_AGENT_CONTROL_TOOL_NAMES,
+  buildControlRunMcpServers,
   handleAgentControlToolCall,
   isAgentControlToolName,
   DEFAULT_LOCAL_OWNER_ID,
@@ -1706,6 +1708,31 @@ async function main(): Promise<void> {
     },
   });
   kernel.subscribe(rejectPendingToolCallsForKernelEvent);
+  // Cross-agent fallback. A spawn returns before its adapter runs, so the only
+  // place a dead agent can be observed is the terminal run event; the supervisor
+  // retries the task on the next agent the router ranked.
+  //
+  // The retry runs on daemon authority by design: the caller's execution lease
+  // has ended by the time a run fails. It is bounded instead by the originating
+  // caller's persisted allowed set (agentFallbackPlanForRun), by the owner still
+  // holding the runtime, and it gets the same recovery inputs a control-tool
+  // spawn of that agent would (controlRunRecovery).
+  kernel.subscribe(createAgentFallbackSupervisor({
+    planForRun: (runId) => kernel.agentFallbackPlanForRun(runId),
+    spawn: (input) => kernel.spawnBackgroundAgent(input),
+    recoverRunInput,
+    isOwnerActive: (ownerId) => ownerId !== "" && establishedOwnerId() === ownerId,
+    // Built when the retry fires, not now: the control context is assigned
+    // further down, and the servers belong to the retry's own request id.
+    buildMcpServers: (input) => agentControlToolContext
+      ? buildControlRunMcpServers(agentControlToolContext, {
+          ...input,
+          screenContext: true,
+          executionRole: "leaf",
+        })
+      : undefined,
+    log: logErr,
+  }));
   runtimeKernel = kernel;
   let piMonoClasses: typeof import("./adapters/pi-mono.js") | undefined;
   const piMonoAdapters = new Set<import("./adapters/pi-mono.js").PiMonoAdapter>();
@@ -1745,8 +1772,16 @@ async function main(): Promise<void> {
       onCreate: (adapter) => localAcpAdapters.add(adapter),
     });
   };
+  const ensureCodexAdapter = async (): Promise<boolean> => {
+    return ensureRegisteredAdapter(registry, "codex", {
+      log: logErr,
+      maxWorkers: 1,
+      onCreate: (adapter) => localAcpAdapters.add(adapter),
+    });
+  };
   const hermesAvailable = await ensureHermesAdapter();
   const openClawAvailable = await ensureOpenClawAdapter();
+  const codexAvailable = await ensureCodexAdapter();
   if (!piMonoAvailable && defaultAdapterId === "pi-mono" && process.env.OMI_AGENT_ALLOW_CONTROL_ONLY !== "1") {
     const msg = "pi-mono mode requires on-demand model credentials; refusing to start";
     logErr(msg);
@@ -1763,6 +1798,12 @@ async function main(): Promise<void> {
   }
   if (!openClawAvailable && defaultAdapterId === "openclaw") {
     const msg = adapterActivationError("openclaw") ?? "OpenClaw adapter is unavailable.";
+    logErr(msg);
+    send({ type: "error", message: msg });
+    process.exit(1);
+  }
+  if (!codexAvailable && defaultAdapterId === "codex") {
+    const msg = adapterActivationError("codex") ?? "Codex adapter is unavailable.";
     logErr(msg);
     send({ type: "error", message: msg });
     process.exit(1);
