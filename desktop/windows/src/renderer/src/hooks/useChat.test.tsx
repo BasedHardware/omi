@@ -102,8 +102,10 @@ import {
   addAttachments,
   awaitUploadsSettled,
   clearAttachments,
-  getPendingAttachments
+  getPendingAttachments,
+  removeAttachment
 } from '../lib/chatAttachments'
+import { onToast } from '../lib/toast'
 import type { FileChat } from '../lib/omiApi.generated'
 import type { PickedChatFile } from '../../../shared/types'
 
@@ -973,6 +975,71 @@ describe('useChat — chat attachments (file_ids)', () => {
     expect(getPendingAttachments().map((a) => a.status)).toEqual(['failed'])
   })
 
+  it('sends nothing and hands the text back when an attached file did not upload', async () => {
+    const failing = (): Promise<never> => Promise.reject(new Error('upload failed'))
+    addAttachments([pick('plan.pdf')], { upload: failing })
+    const onRefused = vi.fn()
+    const { result } = renderHook(() => useChat())
+    await act(async () => {
+      void result.current.send('what does this say?', { onRefused })
+      await flush()
+    })
+    expect(global.fetch).not.toHaveBeenCalled()
+    expect(onRefused).toHaveBeenCalledTimes(1)
+    expect(result.current.history).toHaveLength(0)
+    expect(result.current.sending).toBe(false)
+    expect(getPendingAttachments().map((a) => a.name)).toEqual(['plan.pdf'])
+  })
+
+  it('does not count a question when a failed upload stops the send', async () => {
+    const failing = (): Promise<never> => Promise.reject(new Error('upload failed'))
+    addAttachments([pick('plan.pdf')], { upload: failing })
+    const { result } = renderHook(() => useChat())
+    await act(async () => {
+      await result.current.send('what does this say?', { onRefused: vi.fn() })
+      await result.current.send('') // the file alone, with no text
+    })
+    expect(global.fetch).not.toHaveBeenCalled()
+    expect(gateMocks.recordQuery).not.toHaveBeenCalled()
+  })
+
+  it('a send dismissed during its upload leaves the next one alone', async () => {
+    const { upload, resolve } = deferredUpload()
+    const [slow] = addAttachments([pick('slow.pdf')], { upload }).accepted
+    const onRefused = vi.fn()
+    const toasts: string[] = []
+    const offToast = onToast((list) => toasts.push(...list.map((t) => t.title)))
+    const { result } = renderHook(() => useChat())
+    await act(async () => {
+      void result.current.send('old question', { onRefused })
+      await flush()
+    })
+    act(() => result.current.reset()) // Esc while the file is uploading
+    removeAttachment(slow.id)
+    await act(async () => {
+      void result.current.send('new question')
+      await waitForStream(0)
+    })
+    const failing = (): Promise<never> => Promise.reject(new Error('upload failed'))
+    addAttachments([pick('next.pdf')], { upload: failing })
+    toasts.length = 0
+    await act(async () => {
+      resolve('slow.pdf')
+      await flush()
+    })
+    offToast()
+    expect(result.current.sending).toBe(true) // the new answer is still streaming
+    expect(onRefused).not.toHaveBeenCalled()
+    expect(toasts).toEqual([])
+    expect(getPendingAttachments().map((a) => a.name)).toEqual(['next.pdf'])
+    expect(global.fetch).toHaveBeenCalledTimes(1)
+    expect(result.current.history.map((m) => m.content)).not.toContain('old question')
+    await act(async () => {
+      streams[0].close()
+      await flush()
+    })
+  })
+
   it('blocks the send until an in-flight upload settles (no half-uploaded send)', async () => {
     const { upload, resolve } = deferredUpload()
     addAttachments([pick('a.txt')], { upload }) // stays `uploading`
@@ -1164,10 +1231,21 @@ describe('useChat — chat quota gate (Mac AgentBridge.quotaExceeded parity)', (
     expect(result.current.sending).toBe(false)
   })
 
+  it('hands the text back when the limit refuses the send', async () => {
+    const onRefused = vi.fn()
+    gateMocks.check.mockResolvedValueOnce({ blocked: true, message: "You've reached your limit." })
+    const { result } = renderHook(() => useChat())
+    await act(async () => {
+      await result.current.send('hello', { onRefused })
+    })
+    expect(onRefused).toHaveBeenCalledTimes(1)
+  })
+
   it('lets an in-quota send through and records the query optimistically', async () => {
+    const onRefused = vi.fn()
     const { result } = renderHook(() => useChat())
     void act(async () => {
-      await result.current.send('hello')
+      await result.current.send('hello', { onRefused })
     })
     await waitForStream(0)
     streams[0].close()
@@ -1177,5 +1255,6 @@ describe('useChat — chat quota gate (Mac AgentBridge.quotaExceeded parity)', (
     expect(global.fetch).toHaveBeenCalledTimes(1)
     expect(gateMocks.recordQuery).toHaveBeenCalledTimes(1)
     expect(showUsageLimitSpy).not.toHaveBeenCalled()
+    expect(onRefused).not.toHaveBeenCalled()
   })
 })

@@ -3791,6 +3791,10 @@
     "@private": {
         "description": "Option for private memory visibility"
     },
+    "transcriptEditLimitReached": "This transcript has reached its edit limit. Your change was not saved.",
+    "@transcriptEditLimitReached": {
+        "description": "Error shown when an edit of a transcript is refused because the transcript already has the maximum number of edits. Saving again does not help."
+    },
     "failedToSaveCheckConnection": "Failed to save. Please check your connection.",
     "@failedToSaveCheckConnection": {
         "description": "Error message when saving memory fails"
@@ -16021,11 +16025,15 @@
     "@paywallTrialBrand": {
         "description": "Paywall header: plan name"
     },
+    "paywallPhoneCallsHeadline": "Record your phone calls with Omi",
+    "@paywallPhoneCallsHeadline": {
+        "description": "Headline of the trial paywall opened from the phone-call screens. Free accounts have no calls, so it never says 'keep recording'."
+    },
     "paywallTrialHeadline": "Here's how your free trial works.",
     "@paywallTrialHeadline": {
         "description": "Paywall headline"
     },
-    "paywallTrialSlideSummariesTitle": "Unlimited summaries, kept forever",
+    "paywallTrialSlideSummariesTitle": "Unlimited summaries, always open on Pro",
     "@paywallTrialSlideSummariesTitle": {
         "description": "Paywall carousel caption"
     },
@@ -16061,7 +16069,7 @@
     "@paywallTrialSlideSpeakersTitle": {
         "description": "Paywall carousel caption"
     },
-    "paywallTrialSlideAskTitle": "Unlimited questions, across every conversation",
+    "paywallTrialSlideAskTitle": "1,000 questions a month, across every conversation",
     "@paywallTrialSlideAskTitle": {
         "description": "Paywall carousel caption"
     },
@@ -16128,7 +16136,7 @@
     "@paywallTrialProofLabel": {
         "description": "Small label above two published customer quotes on the free-trial paywall. The quotes themselves stay in English."
     },
-    "paywallTrialFeatureAsk": "Unlimited Ask Omi",
+    "paywallTrialFeatureAsk": "1,000 questions to Omi a month",
     "@paywallTrialFeatureAsk": {
         "description": "Paywall feature row"
     },
@@ -19823,6 +19831,55 @@
     "@homeLockedSubtitleNoPlans": {
         "description": "Read-only Home row in builds without billing. Recordings are kept safe and processing is paused. Separate the phrases with a middle dot. Do not suggest upgrading."
     },
+    "homeOlderNotesTitle": "{count, plural, =1{1 older note} other{{count} older notes}}",
+    "@homeOlderNotesTitle": {
+        "description": "Title of the one Home row that stands for a day of notes older than the free plan shows. {count} is how many.",
+        "placeholders": {
+            "count": {
+                "type": "int"
+            }
+        }
+    },
+    "homeOlderNotesSubtitle": "Over 30 days old · not deleted",
+    "@homeOlderNotesSubtitle": {
+        "description": "Second line of that Home row. The notes are hidden, not deleted. Separate the phrases with a middle dot."
+    },
+    "olderNotesTitle": "Older than 30 days",
+    "@olderNotesTitle": {
+        "description": "Title of the dialog shown when a hidden older note is tapped."
+    },
+    "olderNotesPlan": "The free plan shows notes from the last 30 days. Pro shows the older ones again.",
+    "@olderNotesPlan": {
+        "description": "Dialog text about the plans, shown only where the app sells plans."
+    },
+    "freeHistoryNoticeTitle": "Older notes will need Pro",
+    "@freeHistoryNoticeTitle": {
+        "description": "Title of the notice a free account gets at least 7 days before its older notes are hidden."
+    },
+    "freeHistoryNoticeBody": "Starting {date}, the free plan shows notes from the last {days} days. Older notes are hidden, not deleted. Pro shows all of them again. You can export everything at any time in Settings, under {page}.",
+    "@freeHistoryNoticeBody": {
+        "description": "Notice text. date is a month and day; page is the Data & Privacy settings group.",
+        "placeholders": {
+            "date": {
+                "type": "String"
+            },
+            "days": {
+                "type": "int"
+            },
+            "page": {
+                "type": "String"
+            }
+        }
+    },
+    "olderNotesSafe": "Nothing is deleted. You can export everything in Settings, under {page}.",
+    "@olderNotesSafe": {
+        "description": "Dialog text: the older notes still exist and can be exported. {page} is the name of the Data & Privacy settings page.",
+        "placeholders": {
+            "page": {
+                "type": "String"
+            }
+        }
+    },
     "homeTakingLonger": "Taking longer than usual",
     "@homeTakingLonger": {
         "description": "Status line on a Home row whose transcription or summary has been running much longer than normal. Shown instead of 'Transcribing…' or 'Writing summary…'."
@@ -22273,22 +22330,9 @@
     "@phoneHelpProBody": {
         "description": "Text under 'Instant with Omi Pro'."
     },
-    "leadAgentTitle": "Lead Agent",
-    "@leadAgentTitle": {
-        "description": "Switch in a connected agent's sheet. On means the agent receives what the person says to their Omi pendant. Title Case feature name."
-    },
-    "leadAgentDescription": "Tap your pendant and talk. {name} gets what you say and replies in its own chat.",
-    "@leadAgentDescription": {
-        "description": "Under the Lead Agent switch: what turning it on does. {name} is the agent's product name, such as OpenClaw.",
-        "placeholders": {
-            "name": {
-                "type": "String"
-            }
-        }
-    },
-    "leadAgentNeedsSetup": "{name} hasn't set up voice yet. Copy this prompt and paste it to {name}. Anything you say before then waits for it.",
+    "leadAgentNeedsSetup": "{name} hasn't set up voice yet. Copy this prompt and paste it to {name} so it can answer your pendant button.",
     "@leadAgentNeedsSetup": {
-        "description": "In a connected agent's sheet, above the Copy Voice Setup Prompt button. {name} is the agent's product name, such as OpenClaw.",
+        "description": "Shown on a connected agent's sheet above the Copy Voice Setup Prompt button. {name} is the AI agent's name.",
         "placeholders": {
             "name": {
                 "type": "String"
@@ -22703,5 +22747,99 @@
     "freshTrialReminder": "We'll remind you before your trial ends.",
     "@freshTrialReminder": {
         "description": "Connect-first onboarding, notifications page, for a reader who just started a free trial"
+    },
+    "doubleTapAskOmi": "Ask Omi (single tap off)",
+    "@doubleTapAskOmi": {
+        "description": "Double tap action in device settings and setup summary. Double tapping starts or stops a voice question and single taps are disabled."
+    },
+    "pendantButtonTitle": "Pendant Button",
+    "@pendantButtonTitle": {
+        "description": "Title of a settings card and of the sheet it opens, where the person chooses which AI agent answers when they press the button on their Omi pendant. Title Case."
+    },
+    "pendantButtonOmi": "Omi (Default)",
+    "@pendantButtonOmi": {
+        "description": "The default choice for who answers the pendant button. Omi is the product name; never translate it."
+    },
+    "pendantButtonOmiDetail": "Answers your pendant button",
+    "@pendantButtonOmiDetail": {
+        "description": "Line under 'Omi (Default)': Omi answers when the person presses the button on their pendant."
+    },
+    "pendantButtonLiveWebhook": "Live · Webhook",
+    "@pendantButtonLiveWebhook": {
+        "description": "Short status under an agent's name: it receives pendant questions at once, through a webhook. Keep the word Webhook and the middle dot."
+    },
+    "pendantButtonLiveListening": "Live · Listening",
+    "@pendantButtonLiveListening": {
+        "description": "Short status under an agent's name: the agent is connected and listening for pendant questions right now. Keep the middle dot."
+    },
+    "pendantButtonQueuing": "Ready · Queuing offline",
+    "@pendantButtonQueuing": {
+        "description": "Short status under an agent's name: voice is set up but the agent is not listening now, so questions wait for it. Keep the middle dot."
+    },
+    "pendantButtonNeedsSetup": "Needs voice setup",
+    "@pendantButtonNeedsSetup": {
+        "description": "Short warning status under an agent's name: it was chosen for the pendant button but cannot receive voice yet."
+    },
+    "pendantButtonSetUpAgent": "Set up an agent for voice…",
+    "@pendantButtonSetUpAgent": {
+        "description": "Last row of the sheet that chooses who answers the pendant button. Explains how to make another agent available. Ends with a single … character."
+    },
+    "pendantButtonSetUpHint": "Tap an agent in this list to connect it or copy its voice setup prompt.",
+    "@pendantButtonSetUpHint": {
+        "description": "Short message shown over the list of agents after tapping 'Set up an agent for voice…'."
+    },
+    "pendantButtonSendTest": "Send Test",
+    "@pendantButtonSendTest": {
+        "description": "Row that sends one test message to the agent chosen for the pendant button. Title Case."
+    },
+    "pendantButtonTestDelivered": "Delivered",
+    "@pendantButtonTestDelivered": {
+        "description": "Result of Send Test: the agent received the test message."
+    },
+    "pendantButtonTestDeliveredIn": "Delivered in {latencyMs} ms",
+    "@pendantButtonTestDeliveredIn": {
+        "description": "Result of Send Test: the agent received the test message. {latencyMs} is a whole number of milliseconds, like 143.",
+        "placeholders": {
+            "latencyMs": {
+                "type": "int"
+            }
+        }
+    },
+    "pendantButtonTestNotConfigured": "Voice inbox not configured yet",
+    "@pendantButtonTestNotConfigured": {
+        "description": "Result of Send Test: the agent has not set up a way to receive pendant voice messages (its voice inbox)."
+    },
+    "pendantButtonTestNotListening": "Agent not listening right now",
+    "@pendantButtonTestNotListening": {
+        "description": "Result of Send Test: the AI agent is not connected at the moment."
+    },
+    "pendantButtonTestWakeUnavailable": "Wake service unavailable — try again",
+    "@pendantButtonTestWakeUnavailable": {
+        "description": "Result of Send Test: Omi's service that wakes the agent did not work."
+    },
+    "pendantButtonTestTimeout": "Timed out waiting for webhook",
+    "@pendantButtonTestTimeout": {
+        "description": "Result of Send Test: the agent's webhook did not answer in time. Keep the word webhook."
+    },
+    "pendantButtonTestUrlRejected": "Webhook URL rejected",
+    "@pendantButtonTestUrlRejected": {
+        "description": "Result of Send Test: the agent's webhook address is not allowed. Keep the words Webhook URL."
+    },
+    "pendantButtonTestStatus": "Webhook returned {code}",
+    "@pendantButtonTestStatus": {
+        "description": "Result of Send Test: the agent's webhook answered with an error. {code} is an HTTP status code like 500. Keep the word Webhook.",
+        "placeholders": {
+            "code": {
+                "type": "String"
+            }
+        }
+    },
+    "pendantButtonTestRateLimited": "Too many tests. Wait a minute and try again.",
+    "@pendantButtonTestRateLimited": {
+        "description": "Result of Send Test: the person sent too many tests in a minute."
+    },
+    "pendantButtonTestFailed": "Couldn't send the test. Try again.",
+    "@pendantButtonTestFailed": {
+        "description": "Result of Send Test: it failed for another reason."
     }
 }

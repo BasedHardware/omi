@@ -1,15 +1,17 @@
-"""One account's Redis keys that have no expiry: the account wipe erases them and its recheck looks for them.
+"""One account's Redis keys that have no expiry, and its waiting uploads, which would outlive the wipe by weeks:
+the account wipe erases them and its recheck looks for them.
 
-Their writers are in ``redis_db.py``. Keys with an expiry are left to it. Every key here is either named
-after the account or, for the two lookups named after something else, holds the account id as its value and
-is erased only while it still does.
+Their writers are in ``redis_db.py`` and ``waiting_uploads.py``. Other keys with an expiry are left to it.
+Every key here is either named after the account (or its hash) or, for the two lookups named after something
+else, holds the account id as its value and is erased only while it still does.
 """
 
 from typing import Any, Iterable
 
-from database import redis_db
+from database import redis_db, waiting_uploads
 from database._client import get_firestore_client
 from database.apps import APP_SUBSCRIPTION_IDS_FIELD
+from database.stuck_people import owner_key
 from models.users import WebhookType
 
 _LOOKUP_CHUNK = 500
@@ -24,6 +26,7 @@ def _account_keys(uid: str) -> list[str]:
         f'user:{uid}:preferred_app',
         f'user:{uid}:data_protection_level',
         f'uid:{uid}:usernames',
+        waiting_uploads.key_of(uid),
         *(f'users:{uid}:developer:webhook:{name}' for name in webhooks),
         *(f'users:{uid}:developer:webhook_status:{name}' for name in webhooks),
     ]
@@ -67,4 +70,6 @@ def remaining_account_keys(uid: str, *, bought_app_ids: Iterable[str] = ()) -> l
     pipe = redis_db.r.pipeline(transaction=False)
     for key in keys:
         pipe.exists(key)
-    return sorted(key.replace(uid, '{uid}') for key, exists in zip(keys, pipe.execute()) if exists)
+    found = zip(keys, pipe.execute())
+    names = (key.replace(uid, '{uid}').replace(owner_key(uid), '{owner_key}') for key, exists in found if exists)
+    return sorted(names)

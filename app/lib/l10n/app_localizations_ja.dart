@@ -3183,6 +3183,9 @@ class AppLocalizationsJa extends AppLocalizations {
   String get public => '公開';
 
   @override
+  String get transcriptEditLimitReached => 'この文字起こしは編集回数の上限に達しました。変更は保存されませんでした。';
+
+  @override
   String get failedToSaveCheckConnection => '保存に失敗しました。接続を確認してください。';
 
   @override
@@ -13077,10 +13080,13 @@ class AppLocalizationsJa extends AppLocalizations {
   String get paywallTrialBrand => 'Omi Pro';
 
   @override
+  String get paywallPhoneCallsHeadline => 'Omiで通話を録音しましょう';
+
+  @override
   String get paywallTrialHeadline => '無料トライアルの仕組みはこちら。';
 
   @override
-  String get paywallTrialSlideSummariesTitle => '無制限の要約、永久保存';
+  String get paywallTrialSlideSummariesTitle => '無制限の要約、Proならいつでも閲覧可能';
 
   @override
   String get paywallTrialSlideSummariesBody => 'すべての会話が次のステップを含む簡潔な要約になり、見落としがなくなります。';
@@ -13107,7 +13113,7 @@ class AppLocalizationsJa extends AppLocalizations {
   String get paywallTrialSlideSpeakersTitle => '話者名を自動検出';
 
   @override
-  String get paywallTrialSlideAskTitle => 'すべての会話で無制限の質問';
+  String get paywallTrialSlideAskTitle => 'すべての会話について月1,000件の質問';
 
   @override
   String get paywallTrialBubbleFollowUp => 'この会議からフォローアップメールを作成。';
@@ -13152,7 +13158,7 @@ class AppLocalizationsJa extends AppLocalizations {
   String get paywallTrialProofLabel => '利用者の声';
 
   @override
-  String get paywallTrialFeatureAsk => 'Ask Omi は無制限';
+  String get paywallTrialFeatureAsk => 'Omi への質問 月1,000件';
 
   @override
   String get paywallTrialBilledMonthly => '月額課金';
@@ -15851,6 +15857,39 @@ class AppLocalizationsJa extends AppLocalizations {
   String get homeLockedSubtitleNoPlans => '安全に保存済み · 処理は一時停止中';
 
   @override
+  String homeOlderNotesTitle(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '以前のメモ$count件',
+      one: '以前のメモ1件',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get homeOlderNotesSubtitle => '30日以上前 · 削除されていません';
+
+  @override
+  String get olderNotesTitle => '30日より前のメモ';
+
+  @override
+  String get olderNotesPlan => '無料プランでは過去30日間のメモが表示されます。Proならそれより前のメモも再び表示されます。';
+
+  @override
+  String get freeHistoryNoticeTitle => '以前のメモの表示にはProが必要になります';
+
+  @override
+  String freeHistoryNoticeBody(String date, int days, String page) {
+    return '$dateから、無料プランでは過去$days日間のメモが表示されます。それより前のメモは非表示になりますが、削除はされません。Proならすべて再び表示されます。設定の「$page」からいつでもすべてエクスポートできます。';
+  }
+
+  @override
+  String olderNotesSafe(String page) {
+    return '何も削除されていません。設定の「$page」からすべてエクスポートできます。';
+  }
+
+  @override
   String get homeTakingLonger => '通常より時間がかかっています';
 
   @override
@@ -17601,16 +17640,8 @@ class AppLocalizationsJa extends AppLocalizations {
   String get phoneHelpProBody => 'アップグレードすると、充電を待たずにリアルタイムのクラウド文字起こしと話者ラベルを利用できます。';
 
   @override
-  String get leadAgentTitle => 'リードエージェント';
-
-  @override
-  String leadAgentDescription(String name) {
-    return 'ペンダントをタップして話しかけてください。$nameがあなたの言葉を受け取り、専用のチャットで返信します。';
-  }
-
-  @override
   String leadAgentNeedsSetup(String name) {
-    return '$nameはまだ音声をセットアップしていません。このプロンプトをコピーして$nameに貼り付けてください。それまでにお話しした内容は順番待ちになります。';
+    return '$nameはまだ音声を設定していません。このプロンプトをコピーして$nameに貼り付けてください。そうするとペンダントボタンに応答できるようになります。';
   }
 
   @override
@@ -17644,65 +17675,62 @@ class AppLocalizationsJa extends AppLocalizations {
   }
 
   @override
-  String get personaSourcesTitle => 'Let Your Persona Use Private Data?';
+  String get personaSourcesTitle => 'ペルソナに非公開データを利用させますか？';
 
   @override
-  String get personaSourcesPublishTitle => 'Make Your Persona Public?';
+  String get personaSourcesPublishTitle => 'ペルソナを公開しますか？';
 
   @override
   String personaSourcesPublicBody(String name) {
-    return '“$name” is public. People who chat with it can learn from anything it uses.';
+    return '「$name」は公開されています。チャットした人は、このペルソナが利用するものすべてから学べます。';
   }
 
   @override
-  String get personaSourcesNow => 'Right now that can include your private memories and recent conversations.';
+  String get personaSourcesNow => '現時点では、これにあなたの非公開の記憶や最近の会話が含まれる可能性があります。';
 
   @override
   String personaSourcesPublishBody(String name) {
-    return 'Once “$name” is public, people who chat with it can learn from anything it uses. Choose what that is.';
+    return '「$name」を公開すると、チャットした人は、このペルソナが利用するものすべてから学べます。利用する内容を選んでください。';
   }
 
   @override
-  String get personaSourcesPublicOnly => 'Use Public Data Only';
+  String get personaSourcesPublicOnly => '公開データのみを使用';
 
   @override
-  String get personaSourcesPublicOnlyDetail =>
-      'Only memories set to public and your connected X posts. Omi rewrites your persona and its description to match.';
+  String get personaSourcesPublicOnlyDetail => '公開に設定した記憶と、連携済みのX投稿のみが使われます。Omiがペルソナとその説明をそれに合わせて書き換えます。';
 
   @override
-  String get personaSourcesAllow => 'Allow Private Data';
+  String get personaSourcesAllow => '非公開データを許可';
 
   @override
-  String get personaSourcesAllowDetail =>
-      'Also your private memories and recent conversations. Other people may find out what\'s in them.';
+  String get personaSourcesAllowDetail => 'あなたの非公開の記憶や最近の会話も使われます。その内容は他の人に知られる可能性があります。';
 
   @override
-  String get personaSourcesLater =>
-      'Nothing changes until you choose. You can answer or change this in Settings, under Data & Privacy.';
+  String get personaSourcesLater => '選択するまで何も変わりません。回答や変更は「設定」の「データとプライバシー」からいつでもできます。';
 
   @override
-  String get personaSourcesChangeLater => 'You can change this later in Settings, under Data & Privacy.';
+  String get personaSourcesChangeLater => 'この設定は後から「設定」の「データとプライバシー」で変更できます。';
 
   @override
-  String get personaSourcesSavedPublicOnly => 'Saved. Omi is rewriting your persona.';
+  String get personaSourcesSavedPublicOnly => '保存しました。Omiがペルソナを書き換えています。';
 
   @override
-  String get personaSourcesSavedAllowed => 'Saved. Your persona can use private data.';
+  String get personaSourcesSavedAllowed => '保存しました。ペルソナは非公開データを利用できます。';
 
   @override
-  String get personaSourcesSetting => 'Public Persona';
+  String get personaSourcesSetting => '公開ペルソナ';
 
   @override
-  String get personaSourcesSettingDetail => 'What people can learn from your persona';
+  String get personaSourcesSettingDetail => 'ペルソナから人が学べること';
 
   @override
-  String get personaSourcesStatePublicOnly => 'Uses public memories and X posts only';
+  String get personaSourcesStatePublicOnly => '公開の記憶とXの投稿のみを使用';
 
   @override
-  String get personaSourcesStateAllowed => 'Can use private memories and conversations';
+  String get personaSourcesStateAllowed => '非公開の記憶と会話を利用できます';
 
   @override
-  String get personaSourcesStateUnanswered => 'Not chosen yet. Can use recent conversations';
+  String get personaSourcesStateUnanswered => '未選択。最近の会話を利用できます';
 
   @override
   String get freshNoOmiGetOne => 'Omiをお持ちでない方はこちら';
@@ -17909,4 +17937,71 @@ class AppLocalizationsJa extends AppLocalizations {
 
   @override
   String get freshTrialReminder => 'トライアルが終わる前にお知らせします。';
+
+  @override
+  String get doubleTapAskOmi => 'Omiに質問（シングルタップ無効）';
+
+  @override
+  String get pendantButtonTitle => 'ペンダントボタン';
+
+  @override
+  String get pendantButtonOmi => 'Omi（デフォルト）';
+
+  @override
+  String get pendantButtonOmiDetail => 'ペンダントボタンに応答します';
+
+  @override
+  String get pendantButtonLiveWebhook => 'ライブ · Webhook';
+
+  @override
+  String get pendantButtonLiveListening => 'ライブ · リスニング中';
+
+  @override
+  String get pendantButtonQueuing => '準備完了 · オフラインで待機中';
+
+  @override
+  String get pendantButtonNeedsSetup => '音声設定が必要です';
+
+  @override
+  String get pendantButtonSetUpAgent => 'エージェントを音声用に設定…';
+
+  @override
+  String get pendantButtonSetUpHint => 'リスト内のエージェントをタップすると、接続または音声設定プロンプトのコピーができます。';
+
+  @override
+  String get pendantButtonSendTest => 'テストを送信';
+
+  @override
+  String get pendantButtonTestDelivered => '配信されました';
+
+  @override
+  String pendantButtonTestDeliveredIn(int latencyMs) {
+    return '$latencyMs ms で配信されました';
+  }
+
+  @override
+  String get pendantButtonTestNotConfigured => 'ボイス受信箱が未設定です';
+
+  @override
+  String get pendantButtonTestNotListening => '現在エージェントはリスニングしていません';
+
+  @override
+  String get pendantButtonTestWakeUnavailable => 'ウェイクサービスを利用できません — もう一度お試しください';
+
+  @override
+  String get pendantButtonTestTimeout => 'Webhookの応答がタイムアウトしました';
+
+  @override
+  String get pendantButtonTestUrlRejected => 'Webhook URLが拒否されました';
+
+  @override
+  String pendantButtonTestStatus(String code) {
+    return 'Webhookが$codeを返しました';
+  }
+
+  @override
+  String get pendantButtonTestRateLimited => 'テストが多すぎます。1分待ってからもう一度お試しください。';
+
+  @override
+  String get pendantButtonTestFailed => 'テストを送信できませんでした。もう一度お試しください。';
 }

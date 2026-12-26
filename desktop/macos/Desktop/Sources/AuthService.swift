@@ -170,7 +170,7 @@ class AuthService {
   /// Returns the SDK only when its default Firebase app exists. Callers must
   /// treat `nil` as an expected runtime mode, never as a reason to read the
   /// Firebase SDK directly.
-  private func configuredFirebaseAuth() -> Auth? {
+  func configuredFirebaseAuth() -> Auth? {
     firebaseAuthAvailability.auth()
   }
 
@@ -241,6 +241,8 @@ class AuthService {
 
   private let sessionCoordinator = AuthSessionCoordinator.shared
   let sessionAttemptFence = AuthSessionAttemptFence()
+  /// Set while a session is ending. A validation started then would run under the ending attempt.
+  var endingSessionAttempt: AuthSessionAttempt?
 
   init() {
     // Initialize without super
@@ -568,6 +570,8 @@ class AuthService {
   }
 
   func retryRestoredSession() async {
+    // Ending the session decides the next phase; a retry must not supersede it.
+    guard endingSessionAttempt == nil else { return }
     let attempt = beginSessionAttempt()
     guard UserDefaults.standard.bool(forKey: .authIsSignedIn) else {
       AuthState.shared.transition(to: .signedOut)
@@ -591,15 +595,7 @@ class AuthService {
       _ = try await sessionCoordinator.refreshSingleFlight(auth: self)
       guard sessionAttemptFence.isCurrent(attempt) else { return }
       NSLog("OMI AUTH: Restored session validated via forced refresh")
-      let userId = storedTokenUserId ?? configuredFirebaseAuth()?.currentUser?.uid
-      guard
-        await commitRestoredSession(
-          userId: userId,
-          email: AuthState.shared.userEmail,
-          attempt: attempt)
-      else {
-        return
-      }
+      guard await commitRestoredSession(attempt: attempt) else { return }
       loadNameFromBackendIfNeeded()
       APIKeyService.shared.startFetchingKeys()
       Task { await APIKeyService.shared.reconcileBYOKActivation() }
@@ -676,8 +672,8 @@ class AuthService {
   private func validateSavedSessionAfterFirebaseNil() async {
     let attempt = currentSessionAttempt()
     let expectedOwnerID = UserDefaults.standard.string(forKey: .authUserId)
-    guard !AuthState.shared.isRestoringAuth else {
-      log("AUTH_LISTENER: skipping REST validation while launch restore is in flight")
+    guard !AuthState.shared.isRestoringAuth, endingSessionAttempt == nil else {
+      log("AUTH_LISTENER: skipping REST validation while launch restore or sign-out is in flight")
       return
     }
     guard storedRefreshToken != nil else {
@@ -691,7 +687,11 @@ class AuthService {
       else {
         return
       }
-      sessionCoordinator.resetAfterSuccessfulSignIn()
+      if savedOwnerStorageIsOpen() {
+        sessionCoordinator.resetAfterSuccessfulSignIn()
+      } else {
+        guard await commitRestoredSession(attempt: attempt) else { return }
+      }
       log("AUTH_LISTENER: saved REST session validated after Firebase nil")
     } catch AuthError.notSignedIn where storedIdToken == nil || storedRefreshToken == nil {
       guard sessionAttemptFence.isCurrent(attempt) else { return }
@@ -2102,11 +2102,11 @@ class AuthService {
     storedTokens()?.idToken
   }
 
-  private var storedRefreshToken: String? {
+  var storedRefreshToken: String? {
     storedTokens()?.refreshToken
   }
 
-  private var storedTokenUserId: String? {
+  var storedTokenUserId: String? {
     let userId = storedTokens()?.tokenUserId ?? ""
     return userId.isEmpty ? nil : userId
   }
@@ -2291,12 +2291,8 @@ class AuthService {
             return token
           }
         }
-        DesktopDiagnosticsManager.shared.recordAuthSessionCleared(
-          reason: "refresh_token_rejected",
-          httpStatusCode: httpResponse.statusCode
-        )
         NSLog("OMI AUTH: Definitive auth failure — invalidating session")
-        await invalidateSession(reason: .definitiveRefreshFailure)
+        await endRejectedSession(httpStatusCode: httpResponse.statusCode)
         throw AuthError.notSignedIn
       }
       throw AuthError.tokenExchangeFailed(httpResponse.statusCode)
@@ -2315,9 +2311,10 @@ class AuthService {
     let userId = (json["user_id"] as? String) ?? storedTokenUserId ?? ""
 
     // Save new tokens only while the refresh's session attempt still owns
-    // the credential store.
+    // the credential store, and never after that session has cleared it.
     let saved =
       try sessionAttemptFence.commitIfCurrent(attempt) {
+        guard storedRefreshToken != nil else { return false }
         try saveTokens(
           idToken: newIdToken,
           refreshToken: newRefreshToken,
@@ -2500,6 +2497,13 @@ class AuthService {
 
   // MARK: - Sign Out
 
+  /// The backend has durably admitted deletion. Persist the cleanup owner before any local transition so a
+  /// crash/relaunch cannot restore this account and migrate its local Rewind data into a new UID.
+  func recordAcceptedAccountDeletion(ownerID: String) {
+    UserDefaults.standard.set(ownerID, forKey: .acceptedAccountDeletionOwnerId)
+    AnalyticsManager.shared.forgetPerson()
+  }
+
   func signOut(acceptedAccountDeletion: Bool = false) async throws {
     let sessionAttempt = beginSessionAttempt()
     let persistedDeletionOwner = UserDefaults.standard.string(forKey: .acceptedAccountDeletionOwnerId)
@@ -2508,7 +2512,7 @@ class AuthService {
       guard let signingOutUserID, !signingOutUserID.isEmpty else {
         throw RewindError.storageError("Accepted account deletion has no cleanup owner")
       }
-      UserDefaults.standard.set(signingOutUserID, forKey: .acceptedAccountDeletionOwnerId)
+      recordAcceptedAccountDeletion(ownerID: signingOutUserID)
     }
     guard
       try await commitSignedOutSession(

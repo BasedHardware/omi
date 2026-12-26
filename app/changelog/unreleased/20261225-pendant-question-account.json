@@ -1,0 +1,4 @@
+{
+  "kind": "none",
+  "reason": "A pendant question recorded before the app has started is sent only for the account that was signed in when it was asked. Nothing changes on screen."
+}

@@ -35,6 +35,8 @@ from utils.conversations.v3.live import (
     FINISH_RECORDING_FIELD,
     FINISH_SOURCE_FIELDS,
 )
+from utils.batch_pipeline import go_usage
+from utils.executors import postprocess_executor
 from utils.batch_pipeline.empty_transcription import EMPTY_OUTCOMES
 from database.batch_pipeline_policy import load_stage_policy
 from database.batch_pipeline_delivered_share import delivery_stamp
@@ -776,7 +778,7 @@ class ProjectionStore:
         nonidle_seconds: dict[str, float] = {}
         idle_execution_seconds = 0.0
         late_seconds: dict[str, float] = {}
-        units: list[tuple[str, dict, float]] = []
+        units: list[tuple[str, dict, float, bool]] = []
         written: dict[str, float | None] = {}
         for sid in binding.segment_ids:
             entry = (
@@ -803,7 +805,7 @@ class ProjectionStore:
                 raise ProjectionBlocked('validated speech accounting receipt required')
             seconds += value
             job = self.ref('jobs', sid).get().to_dict() or {}
-            units.append((sid, job, value))
+            units.append((sid, job, value, entry.get('backlog_release') is True))
             written[sid] = text_written_at(entry)
             if len(binding.segment_ids) > 1:
                 sibling_jobs.append(job)
@@ -814,16 +816,16 @@ class ProjectionStore:
             ledger,
             [
                 (sid, written[sid], value)
-                for sid, job, value in units
+                for sid, job, value, _ in units
                 if not (job.get('idle_backlog') or stamped_period(job) or legacy_period(job))
             ],
         )
         on_time: list[str] = []
-        for sid, job, value in units:
+        for sid, job, value, released in units:
             marker = job.get('idle_backlog')
             period = stamped_period(job)
             late = None if sid in paid else late_period(job, now)
-            if marker or late:  # Not speech spoken now: stays out of the live fair-use windows.
+            if marker or late or released:  # Not speech spoken now: stays out of the live fair-use windows.
                 idle_execution_seconds += value
             if marker and period is None:
                 period = marker['period']
@@ -955,10 +957,12 @@ class ProjectionStore:
         completion_upload = {}
         finish_resolution: list[tuple[str, str]] = []
         finish_receipt = committed_transaction = None
+        landed = False
 
         @track_queue_transaction(firestore.transactional)
         def commit(transaction):
-            nonlocal completion_accounting, finish_receipt, committed_transaction
+            nonlocal completion_accounting, finish_receipt, committed_transaction, landed
+            landed = False
             finish_receipt = committed_transaction = None
             finish_resolution.clear()
             coalescing_receipts.clear()
@@ -1537,6 +1541,7 @@ class ProjectionStore:
                 # written after this commit, is best-effort. Last in the transaction: the row was read above.
                 recording = self.client.collection('users').document(binding.owner_id).collection('conversations')
                 transaction.update(recording.document(cid), {capture_end.UNITS_LANDED_FIELD: sealed_at})
+                landed = True
             return result, True, captured_seconds
 
         with (
@@ -1545,6 +1550,12 @@ class ProjectionStore:
             else writing('usage_month_cache', binding.owner_id)
         ):
             result, changed, seconds = self.run(commit, policy=policy)
+        if landed:
+            # Only the committed seal can prove a repeat. Never wait for usage on the notes path.
+            try:
+                postprocess_executor.submit(go_usage.publish_quietly, binding.owner_id)
+            except Exception:
+                logger.warning('event=go_usage_publish outcome=submit_failed')
         if changed and completion_accounting.get('idle_seconds'):
             from utils.batch_pipeline.idle_metrics import observe_billing
 
