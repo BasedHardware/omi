@@ -311,7 +311,7 @@ func (s SessionWriter) readBoundSession(tx *docstore.Tx, ref docstore.Ref, row s
 	kind, _ := row.Kind.Normalize()
 	follows := merged(stored) && kind != session.NativeRecord
 	if !found || (truthy(stored["deleted"]) && !follows) || value[string](stored, sessionBinding) != row.ID {
-		return nil, session.ErrDeleted
+		return nil, lostSession(row, found, stored)
 	}
 	return stored, nil
 }
