@@ -8,6 +8,7 @@ import 'package:provider/provider.dart';
 import 'package:omi/app_globals.dart';
 import 'package:omi/backend/http/api/account_deletion.dart';
 import 'package:omi/providers/capture_provider.dart';
+import 'package:omi/services/auth_service.dart';
 import 'package:omi/services/services.dart';
 import 'package:omi/services/wals/deleted_account_uids.dart';
 import 'package:omi/services/wals/legacy_pendant_cleanup.dart';
@@ -17,10 +18,13 @@ import 'package:omi/utils/logger.dart';
 /// The account whose accepted deletion runs on this phone right now. A status asked for before it is out of date.
 @visibleForTesting
 String? finishingDeletionUid;
+int _finishingSignIn = 0;
 
-/// Runs [finish] while no older answer can end [uid]'s deletion.
+/// Runs [finish] while no older answer can end [uid]'s deletion. Once the account has signed in again, its status is
+/// about the new sign-in and counts at once.
 Future<void> whileFinishingDeletion(String uid, Future<void> Function() finish) async {
   finishingDeletionUid = uid;
+  _finishingSignIn = AuthService.instance.signInsOf(uid);
   try {
     await finish();
   } finally {
@@ -32,9 +36,9 @@ Future<void> whileFinishingDeletion(String uid, Future<void> Function() finish) 
 /// that stands is finished, as it is at launch for an account that is not signed in.
 /// [AccountStanding.billingFailed] erases nothing and keeps the account listed. [AccountStanding.unknown] changes
 /// nothing.
-Future<void> settleDeletedAccount(String uid, AccountStanding standing,
-    {@visibleForTesting LocalWalSync? phone}) async {
-  if (standing == AccountStanding.unknown || uid == finishingDeletionUid) return;
+Future<void> settleDeletedAccount(String uid, AccountStanding standing, {LocalWalSync? phone}) async {
+  if (standing == AccountStanding.unknown) return;
+  if (uid == finishingDeletionUid && AuthService.instance.signInsOf(uid) == _finishingSignIn) return;
   LocalWalSync audio() => phone ?? ServiceManager.instance().wal.getSyncs().phone as LocalWalSync;
   try {
     final listed = (await readDeletedAccountUids()).contains(uid);

@@ -14,13 +14,14 @@ from google.auth.credentials import AnonymousCredentials
 from google.cloud import storage as gcs
 import pytest
 from requests import Response
-import yaml
 
 from utils.other import gcs_read_reuse as reuse
 from utils.other import raw_audio_read, storage
 from utils.other.playback_identity import PlaybackSourceChanged, source_fingerprint
 from utils.other.private_sync_get_metrics import GCS_READ_HTTP, instrument_storage_session
 from utils.sync import playback
+
+from scripts.attach_cloud_run_gmp_sidecar import load_cloud_run_gmp
 
 OWNER, CONVERSATION = 'synthetic-owner', 'synthetic-conversation'
 PREFIX = f'chunks/{OWNER}/{CONVERSATION}/'
@@ -301,7 +302,7 @@ def test_real_sdk_counts_successful_pages_and_retry_attempts_without_identifiers
 )
 def test_wave1_counters_pass_gmp_keep_rules(profile):
     deploy = Path(__file__).resolve().parents[2] / 'deploy'
-    config = yaml.safe_load((deploy / profile).read_text())
+    config = load_cloud_run_gmp(deploy / profile)
     filters = [
         rule['regex']
         for rule in config['spec']['endpoints'][0]['metricRelabeling']

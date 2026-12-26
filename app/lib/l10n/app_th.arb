@@ -5483,5 +5483,6 @@
     "pendantButtonTestUrlRejected": "Webhook URL ถูกปฏิเสธ",
     "pendantButtonTestStatus": "Webhook คืนค่า {code}",
     "pendantButtonTestRateLimited": "ทดสอบบ่อยเกินไป รอหนึ่งนาทีแล้วลองอีกครั้ง",
-    "pendantButtonTestFailed": "ส่งการทดสอบไม่สำเร็จ กรุณาลองอีกครั้ง"
+    "pendantButtonTestFailed": "ส่งการทดสอบไม่สำเร็จ กรุณาลองอีกครั้ง",
+    "updatePaymentMethod": "อัปเดตวิธีการชำระเงิน"
 }

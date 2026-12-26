@@ -128,10 +128,20 @@ def test_sample_delete_requires_single_path_segments(parameter, invalid_id):
 @pytest.mark.skipif(not _SP_IMPORTABLE, reason="PyAV (av) unavailable locally")
 def test_sample_list_requires_single_person_id_segment():
     with (
-        patch.object(sp_router, 'get_user_person_speech_samples') as list_samples,
+        patch.object(sp_router, 'get_person') as get_person,
         pytest.raises(HTTPException) as exc,
     ):
         sp_router.get_extra_speech_profile_samples(person_id='nested/id', uid='u1')
 
     assert exc.value.status_code == 422
-    list_samples.assert_not_called()
+    get_person.assert_not_called()
+
+
+@pytest.mark.skipif(not _SP_IMPORTABLE, reason="PyAV (av) unavailable locally")
+@pytest.mark.parametrize('person, listed', [({'speech_samples': ['a.wav']}, ['a.wav']), ({}, []), (None, [])])
+def test_the_sample_list_is_what_the_person_names(person, listed):
+    with (
+        patch.object(sp_router, 'get_person', return_value=person),
+        patch.object(sp_router, 'get_speech_sample_signed_urls', side_effect=list),
+    ):
+        assert sp_router.get_extra_speech_profile_samples(person_id='p1', uid='u1') == listed

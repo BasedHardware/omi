@@ -10,6 +10,8 @@ from utils.enrichment import fresh_demotion
 from utils.enrichment import outbox as reprocess
 from utils.enrichment import consumer as consumer_module
 
+from scripts.attach_cloud_run_gmp_sidecar import load_cloud_run_gmp
+
 
 @pytest.fixture
 def fresh_row(split_binding, monkeypatch):  # noqa: F811
@@ -137,9 +139,7 @@ def test_demoted_counter_passes_the_gmp_sync_allowlist():
     import re
     from pathlib import Path
 
-    import yaml
-
-    config = yaml.safe_load((Path(__file__).parents[2] / 'deploy' / 'cloud_run_gmp_sync.yaml').read_text())
+    config = load_cloud_run_gmp(Path(__file__).parents[2] / 'deploy' / 'cloud_run_gmp_sync.yaml')
     rules = config['spec']['endpoints'][0]['metricRelabeling']
     keep = [row['regex'] for row in rules if row['action'] == 'keep' and row['sourceLabels'] == ['__name__']]
     assert any(re.fullmatch(pattern, 'omi_enrichment_fresh_demoted_total') for pattern in keep)

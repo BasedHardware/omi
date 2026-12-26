@@ -220,6 +220,8 @@ func TestObservability(t *testing.T) {
 		{"gatewayd", `func f(){slog.NewTextHandler(w,nil);_=prometheus.GaugeOpts{Name:"requests"};_= "/readyz"}`, "WARN", "WARN", "FAIL"},
 		{"listend", `func f(){slog.Error("e");mux.Handle("/healthz",h);mux.Handle("/readyz",h);_=prometheus.CounterOpts{Namespace:"omi",Name:name}}`, "WARN", "PASS", "PASS"},
 		{"workerd", `func f(){slog.NewJSONHandler(w,nil);slog.Warn("oops");mux.Handle("/livez",h);mux.Handle("/readyz",h);prometheus.NewDesc("bad",help,nil,nil)}`, "WARN", "PASS", "FAIL"},
+		{"pushd", `func f(){slog.NewJSONHandler(w,nil);mux.Handle("/livez",h);mux.Handle("/readyz",h);_=prometheus.GaugeOpts{Name:"pusher_ready"}}`, "PASS", "PASS", "PASS"},
+		{"pushd", `func f(){slog.NewJSONHandler(w,nil);mux.Handle("/livez",h);mux.Handle("/readyz",h);_=prometheus.GaugeOpts{Name:"ready"}}`, "PASS", "PASS", "FAIL"},
 		{"maintd", `func f(){slog.NewJSONHandler(w,nil)}`, "PASS", "PASS", "PASS"},
 		{"future", `// mux.Handle("/readyz",h)`, "WARN", "WARN", "WARN"},
 	} {

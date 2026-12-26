@@ -231,6 +231,7 @@ class StrictFirestoreDocument:
                 ['processing_tier'],
                 ['cloud_admission_grace', 'first_device_paired_at'],
                 ['deleted'],
+                ['deleted', 'discarded', 'sync_merged_into'],
                 ['action_item_refresh', 'structured.action_items', 'deleted', 'discarded', 'sync_relevance_user_kept'],
                 ['sync_merged_into'],
                 [
@@ -328,7 +329,9 @@ class StrictFirestoreDocument:
                     'deleted',
                     'sync_merged_from',
                     'sync_merged_into',
+                    'transcript_corrections_moved_to',
                     'status',
+                    'merge_target_job_id',
                     'sync_batch_session_id',
                     'finished_at',
                     'v3_derived',
@@ -436,6 +439,8 @@ class StrictFirestoreDocument:
                     'home_hidden_reason',
                     'finished_at',
                 ],
+                # speech_profile_deletion: whether a merge has taken its source over.
+                ['deleted', 'transcript_corrections_moved_to'],
                 *_EARLY_RECORDING_FIELDS,
             ):
                 raise UnsupportedFirestoreOperationError(
