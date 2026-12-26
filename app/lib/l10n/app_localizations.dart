@@ -25287,12 +25287,6 @@ abstract class AppLocalizations {
   /// **'Your recordings are saved for later.'**
   String get processingStored;
 
-  /// No description provided for @processingWaiting.
-  ///
-  /// In en, this message translates to:
-  /// **'{duration} waiting · Process now uses about {percent}% of this month'**
-  String processingWaiting(String duration, String percent);
-
   /// Message of the dialog that asks whether to process the waiting recordings. {duration} is 'About 20 minutes', 'About 1.5 hours' or 'Less than a minute'; {percent} is the share of the plan's transcription time for this month that it uses.
   ///
   /// In en, this message translates to:
@@ -25304,12 +25298,6 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'We\'ll process the newest recordings first, up to what fits. The rest will stay waiting.'**
   String get processingNewestFirst;
-
-  /// No description provided for @processingAction.
-  ///
-  /// In en, this message translates to:
-  /// **'Process waiting recordings'**
-  String get processingAction;
 
   /// No description provided for @processingProgress.
   ///

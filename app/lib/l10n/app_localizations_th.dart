@@ -14105,20 +14105,12 @@ class AppLocalizationsTh extends AppLocalizations {
   String get processingStored => 'Your recordings are saved for later.';
 
   @override
-  String processingWaiting(String duration, String percent) {
-    return 'รออยู่ $duration · ประมวลผลตอนนี้ใช้ประมาณ $percent% ของเดือนนี้';
-  }
-
-  @override
   String processingEstimate(String duration, String percent) {
     return '$duration, $percent% of this month\'s time.';
   }
 
   @override
   String get processingNewestFirst => 'เราจะประมวลผลบันทึกใหม่ล่าสุดก่อนตามโควตาที่เหลือ ส่วนที่เหลือจะยังรออยู่';
-
-  @override
-  String get processingAction => 'ประมวลผลบันทึกที่รออยู่';
 
   @override
   String get processingProgress => 'กำลังประมวลผลบันทึกที่รออยู่…';

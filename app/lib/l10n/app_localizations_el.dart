@@ -14266,11 +14266,6 @@ class AppLocalizationsEl extends AppLocalizations {
   String get processingStored => 'Your recordings are saved for later.';
 
   @override
-  String processingWaiting(String duration, String percent) {
-    return '$duration σε αναμονή · Η επεξεργασία τώρα χρησιμοποιεί περίπου $percent% του μήνα';
-  }
-
-  @override
   String processingEstimate(String duration, String percent) {
     return '$duration, $percent% of this month\'s time.';
   }
@@ -14278,9 +14273,6 @@ class AppLocalizationsEl extends AppLocalizations {
   @override
   String get processingNewestFirst =>
       'Θα επεξεργαστούμε πρώτα τις νεότερες εγγραφές μέχρι το διαθέσιμο όριο. Οι υπόλοιπες θα παραμείνουν σε αναμονή.';
-
-  @override
-  String get processingAction => 'Επεξεργασία εγγραφών σε αναμονή';
 
   @override
   String get processingProgress => 'Γίνεται επεξεργασία των εγγραφών σε αναμονή…';

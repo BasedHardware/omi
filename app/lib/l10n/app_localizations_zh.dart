@@ -13949,20 +13949,12 @@ class AppLocalizationsZh extends AppLocalizations {
   String get processingStored => 'Your recordings are saved for later.';
 
   @override
-  String processingWaiting(String duration, String percent) {
-    return '$duration等待中 · 立即处理将使用本月约$percent%的额度';
-  }
-
-  @override
   String processingEstimate(String duration, String percent) {
     return '$duration, $percent% of this month\'s time.';
   }
 
   @override
   String get processingNewestFirst => '我们会在剩余额度内优先处理最新的录音，其余录音将继续等待。';
-
-  @override
-  String get processingAction => '处理等待中的录音';
 
   @override
   String get processingProgress => '正在处理等待中的录音…';

@@ -14176,11 +14176,6 @@ class AppLocalizationsFi extends AppLocalizations {
   String get processingStored => 'Your recordings are saved for later.';
 
   @override
-  String processingWaiting(String duration, String percent) {
-    return '$duration odottaa · Käsittely nyt käyttää noin $percent% tämän kuun kiintiöstä';
-  }
-
-  @override
   String processingEstimate(String duration, String percent) {
     return '$duration, $percent% of this month\'s time.';
   }
@@ -14188,9 +14183,6 @@ class AppLocalizationsFi extends AppLocalizations {
   @override
   String get processingNewestFirst =>
       'Käsittelemme uusimmat tallenteet ensin käytettävissä olevan kiintiön rajoissa. Loput jäävät odottamaan.';
-
-  @override
-  String get processingAction => 'Käsittele odottavat tallenteet';
 
   @override
   String get processingProgress => 'Käsitellään odottavia tallenteitasi…';

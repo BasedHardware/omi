@@ -14236,11 +14236,6 @@ class AppLocalizationsMk extends AppLocalizations {
   String get processingStored => 'Your recordings are saved for later.';
 
   @override
-  String processingWaiting(String duration, String percent) {
-    return '$duration на чекање · Обработката сега користи околу $percent% од месечниот лимит';
-  }
-
-  @override
   String processingEstimate(String duration, String percent) {
     return '$duration, $percent% of this month\'s time.';
   }
@@ -14248,9 +14243,6 @@ class AppLocalizationsMk extends AppLocalizations {
   @override
   String get processingNewestFirst =>
       'Прво ќе ги обработиме најновите снимки до достапниот лимит. Останатите ќе останат на чекање.';
-
-  @override
-  String get processingAction => 'Обработи снимки на чекање';
 
   @override
   String get processingProgress => 'Обработка на вашите снимки на чекање…';

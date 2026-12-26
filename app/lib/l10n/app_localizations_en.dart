@@ -14157,11 +14157,6 @@ class AppLocalizationsEn extends AppLocalizations {
   String get processingStored => 'Your recordings are saved for later.';
 
   @override
-  String processingWaiting(String duration, String percent) {
-    return '$duration waiting · Process now uses about $percent% of this month';
-  }
-
-  @override
   String processingEstimate(String duration, String percent) {
     return '$duration, $percent% of this month\'s time.';
   }
@@ -14169,9 +14164,6 @@ class AppLocalizationsEn extends AppLocalizations {
   @override
   String get processingNewestFirst =>
       'We\'ll process the newest recordings first, up to what fits. The rest will stay waiting.';
-
-  @override
-  String get processingAction => 'Process waiting recordings';
 
   @override
   String get processingProgress => 'Processing your waiting recordings…';

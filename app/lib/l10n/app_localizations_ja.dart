@@ -13964,20 +13964,12 @@ class AppLocalizationsJa extends AppLocalizations {
   String get processingStored => 'Your recordings are saved for later.';
 
   @override
-  String processingWaiting(String duration, String percent) {
-    return '$duration待機中 · 今すぐ処理すると今月の約$percent%を使用します';
-  }
-
-  @override
   String processingEstimate(String duration, String percent) {
     return '$duration, $percent% of this month\'s time.';
   }
 
   @override
   String get processingNewestFirst => '利用枠に収まる分だけ、新しい録音から順に処理します。残りは待機したままになります。';
-
-  @override
-  String get processingAction => '待機中の録音を処理';
 
   @override
   String get processingProgress => '待機中の録音を処理しています…';

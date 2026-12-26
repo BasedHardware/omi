@@ -327,6 +327,8 @@ void main() {
           findsOneWidget,
           reason: 'the action is reachable from Processing history',
         );
+        expect(find.text('2 recordings waiting'), findsOneWidget);
+        expect(find.text("About 15 minutes, 5% of this month's time."), findsOneWidget);
         expect(attempts, isEmpty);
 
         await tester.tap(process);

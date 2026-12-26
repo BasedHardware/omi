@@ -57,7 +57,7 @@ Future<void> showProcessingLimitUsed(BuildContext context) async {
 /// The one confirmation for waiting recordings, opened from Activity and from Home.
 Future<void> confirmProcessingBacklog(BuildContext context) async {
   if (!context.mounted) return;
-  final label = context.l10n.processingAction;
+  final label = context.l10n.process;
   try {
     await _confirm(context);
   } catch (error, stack) {
@@ -73,7 +73,7 @@ Future<void> _confirm(BuildContext context) async {
   final l10n = context.l10n;
   // Compared before processing starts: a changed estimate asks again.
   (String title, String message) question(ProcessingBacklog backlog) => (
-        l10n.processingConfirmTitle(backlog.heldAudioCount + backlog.deferredConversations),
+        l10n.processingConfirmTitle(backlog.waitingCount),
         [_estimate(context, backlog), if (backlog.exceedsRemaining) l10n.processingNewestFirst].join('\n\n'),
       );
 
@@ -134,9 +134,6 @@ class ProcessingBacklogChoiceCard extends StatelessWidget {
       return const SizedBox.shrink();
     }
     final l10n = context.l10n;
-    final percent = _percentFormat(
-      context,
-    ).format(backlog.estimatedPercent.round());
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: OmiSpacing.sm),
       child: DecoratedBox(
@@ -149,17 +146,13 @@ class ProcessingBacklogChoiceCard extends StatelessWidget {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              Text(
-                l10n.processingWaiting(
-                  OmiDuration.long(backlog.waitingSeconds, l10n),
-                  percent,
-                ),
-                style: OmiType.subhead,
-              ),
+              Text(l10n.homeLockedTitle(backlog.waitingCount), style: Theme.of(context).textTheme.titleMedium),
+              const SizedBox(height: 3),
+              Text(_estimate(context, backlog), style: OmiType.subhead.copyWith(color: OmiColors.textTertiary)),
               const SizedBox(height: OmiSpacing.sm),
               OmiButton.secondary(
                 key: const Key('processing_backlog_process'),
-                label: l10n.processingAction,
+                label: l10n.process,
                 expand: true,
                 isLoading: submitting,
                 maxLines: null,

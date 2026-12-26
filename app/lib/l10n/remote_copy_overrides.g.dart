@@ -3183,7 +3183,6 @@ const remoteCopyCatalog = RemoteCopyCatalog(
     'processedFilesDeleted',
     'processedStatus',
     'processing',
-    'processingAction',
     'processingAudio',
     'processingConversationProgress',
     'processingDeferred',
@@ -4990,7 +4989,6 @@ const remoteCopyCatalog = RemoteCopyCatalog(
     'privateAppsCount': ['count'],
     'processingEstimate': ['duration', 'percent'],
     'processingOnServerProgress': ['current', 'total'],
-    'processingWaiting': ['duration', 'percent'],
     'publicAppsCount': ['count'],
     'quoteJumpToTime': ['duration'],
     'ratingsCount': ['count'],
@@ -18528,9 +18526,6 @@ mixin RemoteCopyOverrides on AppLocalizations {
   String get processing => RemoteCopy.active?.text('processing', localeName) ?? super.processing;
 
   @override
-  String get processingAction => RemoteCopy.active?.text('processingAction', localeName) ?? super.processingAction;
-
-  @override
   String get processingAudio => RemoteCopy.active?.text('processingAudio', localeName) ?? super.processingAudio;
 
   @override
@@ -18583,11 +18578,6 @@ mixin RemoteCopyOverrides on AppLocalizations {
   @override
   String get processingTakingLonger =>
       RemoteCopy.active?.text('processingTakingLonger', localeName) ?? super.processingTakingLonger;
-
-  @override
-  String processingWaiting(String duration, String percent) =>
-      RemoteCopy.active?.format('processingWaiting', localeName, [duration, percent]) ??
-      super.processingWaiting(duration, percent);
 
   @override
   String get productName => RemoteCopy.active?.text('productName', localeName) ?? super.productName;
