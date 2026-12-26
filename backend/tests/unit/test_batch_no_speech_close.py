@@ -189,6 +189,7 @@ def test_the_phone_is_done_with_the_upload_and_nothing_else_happens(upload):
     assert answer['processed_segments'] == answer['successful_segments'] == answer['total_segments'] == 3
     assert answer['result']['updated_memories'] == ['talk'] and answer['result']['no_recoverable_speech_segments'] == 1
     assert 'held_segments' not in answer['result'] and _ledger(client)['completed_at'].timestamp() == NOW
+    assert answer['result']['archive_evidence_version'] == 1  # As every finished upload of several pieces.
     # No card, charge, queue entry or notification: no document appears, and of the person's own only the upload's
     # record changed.
     assert client.rows.keys() == before.keys()
@@ -197,6 +198,14 @@ def test_the_phone_is_done_with_the_upload_and_nothing_else_happens(upload):
     piece = _row(client, 'jobs', 'quiet')
     assert (piece['state'], piece['recovery_state'], piece['merge_pending']) == ('quarantine_parked', 'parked', False)
     assert (KEYS['results'], 'quiet') not in client.rows
+
+
+def test_another_failed_piece_still_counts_as_failed(upload):
+    """Only the pieces this change closed are done without words."""
+    client, store, _ = upload
+    assert _close(upload) == 'closed'
+    _row(client, 'jobs', 'talk-1').update(state='quarantined', recovery_state='failed_held')
+    assert intake.durable_status(store, UID, JOB, poll=True)['failed_segments'] == 1
 
 
 def test_the_sound_is_kept_for_thirty_days(upload):
@@ -227,6 +236,19 @@ def test_reopening_puts_every_row_back(upload):
     assert intake.durable_status(store, UID, JOB, poll=True)['reason_code'] == intake.HELD_REASON_CODE
     assert _reopen(upload) == 'not_ours'
     assert _close(upload, NOW + 2 * DAY, 'second') == 'closed'
+
+
+def test_a_file_with_another_end_keeps_it(upload):
+    client, day = upload[0], datetime.fromtimestamp(NOW + 9 * DAY, timezone.utc)
+    _row(client, 'artifacts', 'a-voice')['cleanup_after'] = day
+    assert _close(upload) == 'closed'
+    _row(client, 'artifacts', 'a-talk')['cleanup_after'] = day
+    assert _reopen(upload) == 'reopened'
+    assert [_row(client, 'artifacts', key).get('cleanup_after') for key in ('a-voice', 'a-talk', 'a-quiet')] == [
+        day,
+        day,
+        None,
+    ]
 
 
 def test_what_was_erased_in_between_stays_erased(upload):
@@ -265,6 +287,10 @@ def _newer(client, table):
         lambda client: _row(client, 'jobs', 'talk-1').update(state='result_ready'),
         lambda client: client.rows.pop((KEYS['intakes'], JOB)),
         lambda client: _row(client, 'jobs', 'quiet').update(state='quarantined'),
+        lambda client: _row(client, 'jobs', 'quiet').update(token='worker', lease_until=NOW + 2 * DAY),
+        lambda client: _row(client, 'jobs', 'quiet').update(result={'outcome': 'success'}),
+        lambda client: _row(client, 'jobs', 'quiet').update(speech_redrive={'state': 'prepared'}),
+        lambda client: client.rows.update({(KEYS['results'], 'quiet'): {'result': {'outcome': 'success'}}}),
         lambda client: _row(client, 'jobs', 'quiet')[NO_SPEECH_CLOSE].update(plan='other'),
     ],
 )
@@ -397,6 +423,8 @@ def test_a_second_run_changes_nothing(upload):
     assert _reopen(upload, plan='other') == 'not_ours'
     assert _reopen(upload, NOW + 29 * DAY) == 'too_late'
     assert client.rows == once
+    _ledger(client)['status'] = 'processing'  # The phone sent it again.
+    assert _close(upload, NOW + DAY) == 'changed'
 
 
 @pytest.mark.parametrize('fields', [{'status': 'processing'}, {'result': {**PARTIAL, 'updated_memories': ['another']}}])
@@ -443,18 +471,41 @@ def _binding(**fields):
         (_recovery(recognizers={'modulate': _empty('modulate'), 'soniox': _empty('soniox', 2.0)}), 'speech'),
         (_recovery(recognizers={'modulate': _empty('modulate', None), 'soniox': _empty('soniox')}), 'not_measured'),
         (_set('jobs', 'quiet', worker_vad_receipt={'version': 1, 'speech_samples': 1}), 'not_measured'),
+        (
+            _recovery(recognizers={'modulate': _empty('modulate', float('nan')), 'soniox': _empty('soniox')}),
+            'not_measured',
+        ),
         (_recovery(recognizers={'modulate': _empty('modulate')}), 'not_heard_twice'),
         (_recovery(failure='provider_error'), 'not_heard_twice'),
         (_recovery(settled_at=None), 'not_heard_twice'),
         (_set('jobs', 'quiet', state='quarantined', recovery_state='failed_held'), 'not_parked'),
         (_set('jobs', 'quiet', lease_until=NOW + 60), 'in_use'),
+        (_set('jobs', 'quiet', token='worker'), 'in_use'),
+        (_set('jobs', 'quiet', result={'outcome': 'success'}), 'in_use'),
+        (_set('jobs', 'quiet', merge_pending=True), 'in_use'),
+        (_set('jobs', 'quiet', source_alias='another'), 'in_use'),
+        (_set('jobs', 'quiet', source_alias_of='another'), 'in_use'),
+        (_set('jobs', 'quiet', shadow=True), 'in_use'),
         (_set('jobs', 'quiet', speech_redrive={'state': 'prepared'}), 'in_use'),
         (_set('jobs', 'quiet', quarantine_reason='unsupported_audio'), 'in_use'),
         (_binding(native_record=True), 'server_recording'),
+        (_binding(record_origin='pendant'), 'server_recording'),
         (_set('results', 'talk-1', projection_state='pending'), 'sibling_waits'),
         (_set('results', 'talk-1', projection={'state': 'quarantined'}), 'sibling_waits'),
         (_set('results', 'talk-1', projection_parts={'0': {'state': 'quarantined'}}), 'sibling_waits'),
         (_set('results', 'talk-1', projection_parts={'0': {'state': 'ready'}, '1': None}), 'sibling_waits'),
+        (
+            _set('results', 'talk-1', projection={'state': 'ready', 'disposition': 'output_deleted'}),
+            'sibling_deleted',
+        ),
+        (
+            _set('results', 'talk-1', projection_parts={'0': {'state': 'ready', 'disposition': 'output_deleted'}}),
+            'sibling_deleted',
+        ),
+        (
+            _set('results', 'talk-1', projection={'state': 'ready', 'privacy_reason': 'conversation_deleted'}),
+            'sibling_deleted',
+        ),
         (_set('results', 'talk-1', owner_key='someone-else'), 'sibling_waits'),
         (_set('results', 'talk-1', expires_at=NOW), 'has_an_end'),
         (_set('jobs', 'talk-1', expires_at=NOW), 'has_an_end'),
@@ -477,11 +528,14 @@ def _binding(**fields):
         (_set('intakes', JOB, owner_cancelled_at=NOW), 'upload_changed'),
         (_set('intakes', JOB, coalesce_group='group'), 'upload_changed'),
         (_set('intakes', JOB, owner_id='someone-else'), 'upload_changed'),
+        (_set('intakes', JOB, content_id='another'), 'upload_changed'),
         (_of_ledger(status='processing'), 'upload_changed'),
         (_of_ledger(coalescing=True), 'upload_changed'),
         (_of_ledger(end_checkpoint={'at': NOW}), 'upload_changed'),
         (_of_ledger(result={**PARTIAL, 'held_segments': 2, 'failed_segments': 2}), 'upload_changed'),
+        (_of_ledger(result={**PARTIAL, 'failed_segments': 2}), 'upload_changed'),
         (_of_ledger(result={**PARTIAL, 'reason_code': 'speech_detected_no_text'}), 'upload_changed'),
+        (_set('artifacts', 'a-quiet', kind='transcript'), 'sound_missing'),
         (_set('artifacts', 'a-quiet', uri=None), 'sound_missing'),
         (_set('artifacts', 'a-quiet', erasure_requested=True), 'sound_missing'),
         (_set('artifacts', 'a-quiet', cleanup_after=datetime.fromtimestamp(NOW, timezone.utc)), 'sound_missing'),
@@ -606,6 +660,38 @@ def test_the_program_closes_the_plan_it_was_approved_for_and_undoes_it(upload, r
     assert run('apply', *name) == {'uploads': {'already': 1}}
     assert run('undo', *name) == {'uploads': {'reopened': 1}}
     assert client.settled() and _ledger(client)['status'] == 'partial'
+
+
+def test_the_program_refuses_what_was_not_prepared_for_it(upload, run, monkeypatch, tmp_path):
+    client, store, _ = upload
+    name = ('--checksum', run('plan')['checksum'])
+    before = deepcopy(client.rows)
+    (tmp_path / 'plan.json').chmod(0o644)
+    with pytest.raises(SystemExit, match='only its owner'):
+        run('apply', *name)
+    (tmp_path / 'plan.json').chmod(0o600)
+    with monkeypatch.context() as patch:
+        patch.setattr(store, 'namespace', 'batch_pipeline_dev')
+        with pytest.raises(SystemExit, match='not the plan'):
+            run('apply', *name)
+    for text, why in (('uid\n', 'empty'), ('uid\nsomebody\n""\n', 'without an account'), ('name\nx\n', 'no uid')):
+        (tmp_path / 'others.csv').write_text(text)
+        with pytest.raises(SystemExit, match=why):
+            run('apply', *name)
+    assert client.rows == before
+
+
+def test_an_excluded_account_is_neither_planned_nor_closed(upload, run, tmp_path):
+    client = upload[0]
+    name = ('--checksum', run('plan')['checksum'])
+    before = deepcopy(client.rows)
+    with pytest.raises(SystemExit, match='names no piece'):
+        run('plan', plan='empty.json', named=())
+    (tmp_path / 'others.csv').write_text(f'uid\n{UID}\n')  # Added after the plan was approved.
+    assert run('apply', *name) == {'uploads': {'excluded': 1}}
+    said = run('plan', plan='second.json')
+    assert (said['uploads'], said['people'], said['closes_pieces']) == ({'excluded': 1}, 0, 0)
+    assert client.rows == before
 
 
 def test_an_upload_with_only_silence_beside_it_says_so(upload):

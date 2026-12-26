@@ -37,7 +37,7 @@ from database.sync_ledger import (
 )
 from database.sync_ledger_ownership import BATCH_PARTIAL_STATUS
 from utils.batch_pipeline.contracts import bound_vad_receipt, held_vad_census
-from utils.batch_pipeline.held_terminal import OPERATOR_INTENTS, assignment_held_without_recovery
+from utils.batch_pipeline.held_terminal import OPERATOR_INTENTS
 from utils.batch_pipeline.scheduler import owner_key
 
 SOUND_KEPT = timedelta(days=30)
@@ -111,14 +111,21 @@ def _settled(job: dict, entry: dict, uid: str) -> bool:
     """This sibling is already on its card, or has nothing to show."""
     if entry.get('owner_key') != owner_key(uid):
         return False
-    # The parts are read too: a held one must not go with the files under a summary that says "ready".
-    receipts = [entry.get('projection') or {}, *(entry.get('projection_parts') or {}).values()]
     return (
         job.get('state') == 'committed'
         and entry.get('projection_state') in {'ready', 'completed', 'quarantine_held'}
-        and all((part or {}).get('state') == 'ready' for part in receipts)
-        and not assignment_held_without_recovery(job, entry)
+        and all((part or {}).get('state') == 'ready' for part in _receipts(entry))
     )
+
+
+def _receipts(entry: dict) -> list:
+    """The summary and every part: a held or deleted part can sit under a summary that says "ready"."""
+    return [entry.get('projection') or {}, *(entry.get('projection_parts') or {}).values()]
+
+
+def _deleted(entry: dict) -> bool:
+    """Somebody deleted a talk of this sibling. The ordinary end tells the phone so; this one would not."""
+    return any(part.get('disposition') == 'output_deleted' or part.get('privacy_reason') for part in _receipts(entry))
 
 
 def _facts(job: dict, entry: dict) -> str:
@@ -231,6 +238,8 @@ class NoSpeechClose:
                     pieces.append(sid)
                 elif not _settled(job, entry, uid):
                     return 'sibling_waits'
+                elif _deleted(entry):
+                    return 'sibling_deleted'
                 else:
                     outcome = (entry.get('result') or {}).get('outcome')
                     if outcome == 'no_recoverable_speech' and (why := _spoken(job)):
@@ -316,8 +325,9 @@ class NoSpeechClose:
                 return 'upload_changed'
             for sid in closed['pieces']:
                 job, _ = self.fence.checked(tx, sid, allow_no_speech_close=True)
-                if (job.get(NO_SPEECH_CLOSE) or {}).get('plan') != plan or job.get('state') != 'quarantine_parked':
-                    return 'upload_changed'
+                ours = (job.get(NO_SPEECH_CLOSE) or {}).get('plan') == plan
+                if not ours or refusal(job, now) or tx.get('results', sid):
+                    return 'upload_changed'  # It was heard again, or somebody works on it.
             siblings = {}
             for sid, was in closed['siblings'].items():
                 entry = tx.get('results', sid)
