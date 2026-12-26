@@ -71,7 +71,8 @@ vi.mock('../hooks/useMemoryGraph', () => ({
   })
 }))
 
-vi.mock('../lib/toast', () => ({ toast: vi.fn() }))
+const toast = vi.fn()
+vi.mock('../lib/toast', () => ({ toast: (...args: unknown[]) => toast(...args) }))
 // memoriesBulk (pulled in for manage mode) imports the axios client at module
 // load; stub it so the import doesn't touch the network.
 const apiGet = vi.fn()
@@ -202,7 +203,74 @@ describe('Memories — Delete selected', () => {
   beforeEach(() => {
     apiGet.mockReset()
     apiDelete.mockReset().mockResolvedValue({})
+    toast.mockReset()
     vi.spyOn(window, 'confirm').mockReturnValue(true)
+  })
+
+  const deletedPaths = (): unknown[] => apiDelete.mock.calls.map((c) => c[0])
+
+  it('deletes only the ticked memories', async () => {
+    serve([mem('a', 'Memory A'), mem('b', 'Memory B')])
+    await renderPage()
+    fireEvent.click(screen.getByText('Select'))
+    fireEvent.click(await screen.findByText('Memory A'))
+    fireEvent.click(await screen.findByText('Delete selected (1)'))
+    await waitFor(() => expect(refresh).toHaveBeenCalled())
+    expect(deletedPaths()).toEqual(['/v3/memories/a'])
+    expect(screen.getByText('Memory B')).toBeTruthy()
+  })
+
+  it('deletes nothing when the confirmation is declined', async () => {
+    serve([mem('a', 'Memory A')])
+    const button = await selectAll(1)
+    apiGet.mockClear()
+    vi.mocked(window.confirm).mockReturnValue(false)
+    fireEvent.click(button)
+    await new Promise((r) => setTimeout(r, 50))
+    expect(window.confirm).toHaveBeenCalledTimes(1)
+    expect(apiGet).not.toHaveBeenCalled()
+    expect(apiDelete).not.toHaveBeenCalled()
+  })
+
+  it('locks the ticks while it runs', async () => {
+    serve([mem('a', 'Memory A'), mem('b', 'Memory B')])
+    const button = await selectAll(2)
+    let answer = (): void => {}
+    apiDelete.mockImplementationOnce(() => new Promise<void>((r) => (answer = r)))
+    fireEvent.click(button)
+    await waitFor(() => expect(apiDelete).toHaveBeenCalled())
+    const boxes = screen.getAllByRole<HTMLInputElement>('checkbox')
+    expect(boxes.map((b) => b.disabled)).toEqual([true, true])
+    fireEvent.click(screen.getByText('Memory B'))
+    expect(screen.getByText('Delete selected (2)')).toBeTruthy()
+    fireEvent.click(screen.getByText('Stop'))
+    answer()
+    await waitFor(() => expect(refresh).toHaveBeenCalled())
+    expect(deletedPaths()).toEqual(['/v3/memories/a'])
+    expect(toast).toHaveBeenCalledWith(
+      'Deleted 1 of 2',
+      expect.objectContaining({ body: '1 not tried, you stopped.' })
+    )
+    fireEvent.click(screen.getByText('Memory B'))
+    expect(await screen.findByText('Delete selected (0)')).toBeTruthy()
+  })
+
+  it('names both the failed and the changed ones', async () => {
+    serve([mem('a', 'Memory A'), mem('b', 'Memory B')])
+    const button = await selectAll(2)
+    apiDelete.mockImplementation(async () => {
+      serve([mem('a', 'Memory A'), mem('b', 'New text')])
+      throw { response: { status: 400 } }
+    })
+    fireEvent.click(button)
+    await waitFor(() => expect(refresh).toHaveBeenCalled())
+    expect(toast).toHaveBeenCalledWith(
+      'Nothing was deleted',
+      expect.objectContaining({
+        tone: 'warn',
+        body: '1 failed. 1 had changed or were already gone. Reason: HTTP 400'
+      })
+    )
   })
 
   it('leaves a memory alone that was rewritten elsewhere since the list was opened', async () => {
@@ -211,7 +279,7 @@ describe('Memories — Delete selected', () => {
     serve([mem('a', 'New text from the phone'), mem('b', 'Memory B')])
     fireEvent.click(button)
     await waitFor(() => expect(refresh).toHaveBeenCalled())
-    expect(apiDelete.mock.calls.map((c) => c[0])).toEqual(['/v3/memories/b'])
+    expect(deletedPaths()).toEqual(['/v3/memories/b'])
     expect(screen.getByText('New text from the phone')).toBeTruthy()
   })
 

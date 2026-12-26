@@ -1,5 +1,6 @@
 {
   "changes": [
-    "Removed the clean-up of old app and file notes: it picked by wording and could pick real memories. You can still select and delete memories yourself on the Memories page."
+    "Removed the clean-up of old app and file notes: it picked by wording and could pick real memories. You can still select and delete memories yourself on the Memories page.",
+    "\"Delete selected\" on the Memories page looks at each memory again right before deleting it and leaves it if it changed on another device."
   ]
 }

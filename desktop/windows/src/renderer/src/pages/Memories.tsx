@@ -188,7 +188,7 @@ export function Memories(): React.JSX.Element {
   const [manageFilter, setManageFilter] = useState('')
   const [selected, setSelected] = useState<Set<string>>(new Set())
   const [deleting, setDeleting] = useState(false)
-  const [tally, setTally] = useState({ deleted: 0, failed: 0 })
+  const [tally, setTally] = useState({ deleted: 0, failed: 0, changed: 0 })
   const stopRef = useRef({ stop: false }).current
 
   const closeCompose = (): void => {
@@ -356,53 +356,43 @@ export function Memories(): React.JSX.Element {
     if (selected.size === 0 || deleting) return
     if (
       !window.confirm(
-        `Delete ${selected.size} selected memories? The server allows ~60 deletes/hour, so this pauses when the limit is hit (you can stop and resume anytime). This cannot be undone.`
+        `Delete ${selected.size} selected memories? Any that changed on another device since this list was loaded will stay. You can stop at any time. This cannot be undone.`
       )
     )
       return
     setDeleting(true)
     stopRef.stop = false
-    setTally({ deleted: 0, failed: 0 })
-    // Another device may have rewritten a memory since this list was loaded. Look again
-    // and delete only what still reads the way the person saw it.
-    let fresh: Memory[]
-    try {
-      fresh = await fetchAllMemories()
-    } catch (e) {
-      toast('Nothing was deleted', { tone: 'error', body: (e as Error).message })
-      setDeleting(false)
-      return
-    }
-    const seen = new Map(manageSource.map((m) => [m.id, m.content]))
-    const ids = fresh
-      .filter((m) => selected.has(m.id) && m.content === seen.get(m.id))
-      .map((m) => m.id)
-    const stayed = selected.size - ids.length
-    setAll(fresh)
-    setSelected(new Set(ids))
+    setTally({ deleted: 0, failed: 0, changed: 0 })
+    const picked = manageSource.filter((m) => selected.has(m.id))
     const res = await deleteMemoriesPaced(
-      ids,
-      (id, ok, t) => {
+      picked,
+      (id, outcome, t, now) => {
         setTally(t)
-        if (ok) {
-          setAll((prev) => (prev ?? []).filter((m) => m.id !== id))
-          setSelected((s) => {
-            const n = new Set(s)
-            n.delete(id)
-            return n
-          })
-        }
+        if (outcome === 'failed') return
+        const stays = outcome === 'changed' && now ? [now] : []
+        setAll((prev) => (prev ?? []).flatMap((m) => (m.id === id ? stays : [m])))
+        setSelected((s) => {
+          const n = new Set(s)
+          n.delete(id)
+          return n
+        })
       },
       () => stopRef.stop
     )
     setDeleting(false)
-    toast(`Deleted ${res.deleted} of ${ids.length}`, {
-      tone: res.failed ? 'warn' : 'success',
-      body: res.failed
-        ? `${res.failed} failed${res.firstError ? ` — ${res.firstError}` : ''}.`
-        : stayed
-          ? `${stayed} had changed or were already gone.`
-          : undefined
+    const untouched = picked.length - res.deleted - res.failed - res.changed
+    const body = [
+      res.failed && `${res.failed} failed.`,
+      res.changed && `${res.changed} had changed or were already gone.`,
+      untouched && `${untouched} not tried${stopRef.stop ? ', you stopped' : ''}.`,
+      res.firstError && `Reason: ${res.firstError}`
+    ]
+      .filter(Boolean)
+      .join(' ')
+    toast(res.deleted ? `Deleted ${res.deleted} of ${picked.length}` : 'Nothing was deleted', {
+      tone: res.firstError ? 'warn' : body ? 'info' : 'success',
+      body: body || undefined,
+      duration: body ? 10_000 : undefined
     })
     await refresh()
   }
@@ -472,7 +462,7 @@ export function Memories(): React.JSX.Element {
           <input
             value={manageFilter}
             onChange={(e) => setManageFilter(e.target.value)}
-            placeholder="Filter by text (e.g. local projects include)…"
+            placeholder="Filter by text…"
             className="input-field max-w-xs flex-1 py-1.5 text-sm"
           />
           <button
@@ -686,7 +676,7 @@ export function Memories(): React.JSX.Element {
               return (
                 <li
                   key={m.id}
-                  onClick={() => toggleSel(m.id)}
+                  onClick={() => !deleting && toggleSel(m.id)}
                   className={`surface-card-interactive group cursor-pointer p-5 ${
                     isSel ? 'ring-2 ring-white/40' : ''
                   }`}
@@ -695,6 +685,7 @@ export function Memories(): React.JSX.Element {
                     <input
                       type="checkbox"
                       checked={isSel}
+                      disabled={deleting}
                       onChange={() => toggleSel(m.id)}
                       onClick={(e) => e.stopPropagation()}
                       className="mt-1.5 h-4 w-4 shrink-0"
