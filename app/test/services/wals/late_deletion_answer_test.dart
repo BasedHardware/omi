@@ -129,10 +129,16 @@ void main() {
   });
 
   for (final sqlite in [false, true]) {
-    for (final late in [true, false]) {
+    for (final (late, gone, next) in [
+      (true, false, _next),
+      (false, false, _next),
+      (true, true, _next),
+      (true, true, null),
+    ]) {
       testWidgets(
-          '${sqlite ? 'wal_index.sqlite' : 'wals.json'}: an account that signs in '
-          '${late ? 'before the answer' : 'during the clean-up'} keeps its session and its recordings', (tester) async {
+          '${sqlite ? 'wal_index.sqlite' : 'wals.json'}: ${next == null ? 'nobody signed in' : 'an account that signs in'} '
+          '${late ? 'before the answer' : 'during the clean-up'}${gone ? ', the page is gone' : ''}: '
+          'only the deleted recordings go', (tester) async {
         late LocalWalSyncImpl phone;
         late BuildContext screen;
         final capture = _Capture();
@@ -166,18 +172,24 @@ void main() {
             ),
           ),
         );
+        final uid = accountToDelete();
+        if (gone) await tester.pumpWidget(const SizedBox());
         await tester.runAsync(() async {
-          final uid = accountToDelete();
           expect(uid, _asked);
           if (late) {
             phone.clearUserData(ownerUid: _asked);
-            signInNext();
+            if (next == null) {
+              session.uid = null;
+              SharedPreferencesUtil().uid = '';
+            } else {
+              signInNext();
+            }
             await phone.rehydrateForCurrentUser();
           }
           await clearFinishedDeletion(screen, uid, phone: phone);
 
           final prefs = SharedPreferencesUtil();
-          expect([session.uid, prefs.uid, prefs.email], [_next, _next, 'next@sample.org']);
+          expect([session.uid, prefs.uid, prefs.email], [next, next ?? '', next == null ? '' : 'next@sample.org']);
           expect(capture.cleared, late ? 0 : 1, reason: 'the capture of the account that is signed in goes on');
           expect(await readDeletedAccountUids(), [_asked]);
           Future<List<bool>> onDisk() async => [
@@ -192,7 +204,7 @@ void main() {
           await SharedPreferencesUtil.init();
           await WalFileManager.init();
           phone = await launch();
-          expect(phone.testWals.map((wal) => wal.fileBasename), [name(0)]);
+          if (next != null) expect(phone.testWals.map((wal) => wal.fileBasename), [name(0)]);
           expect(await onDisk(), [true, false]);
         });
       });

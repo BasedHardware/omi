@@ -40,24 +40,28 @@ class _RestoreAccountState extends State<RestoreAccount> {
       _busy = true;
       _restoring = restoring;
     });
+    final page = context;
+    var uid = '';
+    // The page speaks only to the account that asked, and that one can be gone when the answer comes.
+    bool stillHere() => mounted && !accountToDeleteReplaced(uid);
     try {
-      final uid = accountToDelete();
+      uid = accountToDelete();
       final result = restoring
           ? await (widget.restore ?? const AccountDeletionApi().restore)()
           : await (widget.finish ?? const AccountDeletionApi().finishDeleting)();
-      if (!mounted) return;
       if (result case ApiSuccess<bool>(data: true)) {
         if (restoring) {
-          widget.onRestored();
+          if (mounted) widget.onRestored();
         } else {
-          await clearFinishedDeletion(context, uid);
-          if (mounted) widget.onFinished();
+          // An accepted deletion is finished on the phone, also when the page is gone.
+          await clearFinishedDeletion(page, uid);
+          if (stillHere()) widget.onFinished();
         }
-      } else {
+      } else if (mounted && stillHere()) {
         OmiFeedback.error(context, restoring ? context.l10n.somethingWentWrong : context.l10n.deleteAccountFailed);
       }
     } catch (_) {
-      if (mounted) {
+      if (mounted && stillHere()) {
         OmiFeedback.error(context, restoring ? context.l10n.somethingWentWrong : context.l10n.deleteAccountFailed);
       }
     } finally {

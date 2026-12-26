@@ -325,28 +325,35 @@ class _DeleteConfirmStepState extends State<_DeleteConfirmStep> {
     FocusScope.of(context).unfocus();
     setState(() => _isDeleting = true);
     final details = _flow.detailsText;
+    final page = context;
+    var uid = '';
+    // The page speaks only to the account that asked, and that one can be gone when the answer comes.
+    bool stillHere() => mounted && !accountToDeleteReplaced(uid);
 
     try {
-      final uid = accountToDelete();
+      uid = accountToDelete();
       final ok = await deleteAccount(reason: _flow.reason, reasonDetails: details);
-      if (!mounted) return;
       if (!ok) {
+        if (!mounted || !stillHere()) return;
         OmiFeedback.error(context, context.l10n.deleteAccountFailed);
         setState(() => _isDeleting = false);
         return;
       }
-      PlatformManager.instance.analytics.deleteAccountConfirmed();
-      PlatformManager.instance.analytics.deleteAccountFeedbackSubmitted(
-        reason: _flow.reason ?? 'unspecified',
-        details: details,
-      );
-      if (accountToDelete() == uid) PlatformManager.instance.analytics.deleteUser();
+      if (stillHere()) {
+        PlatformManager.instance.analytics.deleteAccountConfirmed();
+        PlatformManager.instance.analytics.deleteAccountFeedbackSubmitted(
+          reason: _flow.reason ?? 'unspecified',
+          details: details,
+        );
+        PlatformManager.instance.analytics.deleteUser();
+      }
       _flow.exit.finished = true;
-      await clearFinishedDeletion(context, uid);
-      if (!mounted) return;
+      // An accepted deletion is finished on the phone, also when the page is gone.
+      await clearFinishedDeletion(page, uid);
+      if (!mounted || !stillHere()) return;
       routeToPage(context, const AppShell(), replace: true);
     } catch (_) {
-      if (!mounted) return;
+      if (!mounted || !stillHere()) return;
       OmiFeedback.error(context, context.l10n.deleteAccountFailed);
       setState(() => _isDeleting = false);
     }

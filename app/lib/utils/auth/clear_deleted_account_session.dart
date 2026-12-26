@@ -10,7 +10,7 @@ const deletedAccountPairingCleanupTimeout = Duration(seconds: 5);
 /// Whether somebody else than [uid] is signed in, by Firebase or by what the app has saved.
 bool accountReplaced(AuthService authService, String uid) =>
     uid.isNotEmpty &&
-    {authService.firebaseUid ?? '', SharedPreferencesUtil().uid}.any((other) => other.isNotEmpty && other != uid);
+    {authService.signingUid ?? '', SharedPreferencesUtil().uid}.any((other) => other.isNotEmpty && other != uid);
 
 /// [uid] is the deleted account. Everything after [purgeAccountAudio] belongs to whoever is signed in, so it stops as
 /// soon as that is somebody else.
@@ -25,7 +25,7 @@ Future<void> clearDeletedAccountSession({
   Future<void> Function(bool Function() isCancelled)? forgetPairedDevices,
   Duration pairingCleanupTimeout = deletedAccountPairingCleanupTimeout,
 }) async {
-  final deleted = uid ?? authService.firebaseUid ?? '';
+  final deleted = uid ?? authService.signingUid ?? '';
   bool replaced() => accountReplaced(authService, deleted);
   // The deleted account's local recordings go first, while the WAL session
   // still belongs to that account: clearUserState retires them otherwise and

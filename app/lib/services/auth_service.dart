@@ -293,9 +293,6 @@ class AuthService {
 
   Stream<int> get sessionGenerationEvents => _sessionGenerationController.stream;
 
-  /// Firebase's account, whatever the state of its session.
-  String? get firebaseUid => _tokenGateway.currentUser?.uid;
-
   AuthSessionSnapshot? captureSessionSnapshot({String? expectedUid}) {
     handleAuthUserChanged(_tokenGateway.currentUser?.uid);
     final user = _tokenGateway.currentUser;

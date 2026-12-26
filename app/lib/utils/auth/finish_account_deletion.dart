@@ -90,7 +90,10 @@ Future<void> clearPreferencesForDeletion() => SharedPreferencesUtil().clear(keep
 
 /// The account a request to delete speaks for. Read it before the request: another one can be signed in when the answer
 /// comes.
-String accountToDelete() => AuthService.instance.firebaseUid ?? SharedPreferencesUtil().uid;
+String accountToDelete() => AuthService.instance.signingUid ?? SharedPreferencesUtil().uid;
+
+/// Whether somebody else is signed in by now.
+bool accountToDeleteReplaced(String uid) => accountReplaced(AuthService.instance, uid);
 
 /// Shared with the normal deletion flow: erase local audio only after the server accepts deletion. [uid] is
 /// [accountToDelete] from before the request.
@@ -102,11 +105,18 @@ Future<void> _clearFinishedDeletion(BuildContext context, String uid, LocalWalSy
   final deleted = await readDeletedAccountUids();
   final owners = withDeletedAccountUid(deleted, uid);
   LocalWalSync audio() => phoneOverride ?? ServiceManager.instance().wal.getSyncs().phone as LocalWalSync;
-  final replaced = accountReplaced(AuthService.instance, uid);
-  if (!context.mounted || replaced) {
-    if (uid.isNotEmpty) await saveDeletedAccountUids(owners);
-    // Signing in as somebody else has already cleared the rest.
-    if (replaced) await audio().purgeAccountWals(uid);
+  if (!context.mounted || accountToDeleteReplaced(uid)) {
+    if (uid.isEmpty) return;
+    try {
+      await saveDeletedAccountUids(owners);
+    } finally {
+      // Leaving the account has already cleared the rest.
+      try {
+        await audio().purgeAccountWals(uid);
+      } catch (_) {
+        // The next load erases what is left of a listed account.
+      }
+    }
     return;
   }
   // Read before anything clears them; the preferences wipe removes the saved devices.
