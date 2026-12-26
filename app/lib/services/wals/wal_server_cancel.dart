@@ -10,7 +10,7 @@ part of 'local_wal_sync.dart';
 /// keep waiting on the job while the cancel is unanswered (their job is not polled), and return
 /// to local custody to re-upload on their own only once the server confirms nothing will be
 /// transcribed. If the job was already processed they are acknowledged by the normal poll.
-const walServerCancelTombstonesKey = 'walServerCancelTombstones';
+const walServerCancelTombstonesKey = SharedPreferencesUtil.walServerCancelTombstonesKey;
 const _serverCancelsPerPass = 5;
 const _serverCancelRetryDelays = [Duration(minutes: 5), Duration(minutes: 30), Duration(hours: 6)];
 

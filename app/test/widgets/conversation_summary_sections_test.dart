@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:omi/backend/preferences.dart';
@@ -30,6 +31,15 @@ ServerConversation _conversationWithSections(
     appResults: appResults,
     transcriptSegments: transcriptSegments,
   );
+}
+
+class _SummarySaveProvider extends ConversationDetailProvider {
+  _SummarySaveProvider(this.save);
+
+  final Future<bool> Function() save;
+
+  @override
+  Future<bool> persistSummaryEdit(String conversationId, String? appId, String content) => save();
 }
 
 Future<void> _pumpSummary(
@@ -229,6 +239,82 @@ void main() {
     final editor = tester.widget<TextField>(find.byType(TextField));
     expect(editor.controller!.text, ConversationSummarySelection.select(conversation).content);
     expect(editor.controller!.text, contains('Risks'));
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pump(const Duration(seconds: 1));
+  });
+
+  testWidgets('a summary edit that did not save is back in the editor when it is reopened', (tester) async {
+    SharedPreferences.setMockInitialValues({});
+    await SharedPreferencesUtil.init();
+    final conversation = _conversationWithSections();
+    final original = ConversationSummarySelection.select(conversation).content;
+    var online = false;
+    final provider = _SummarySaveProvider(() async => online);
+    addTearDown(provider.dispose);
+    provider.selectedDate = conversationLocalDayKey(conversation.createdAt);
+    provider.setCachedConversation(conversation);
+    await tester.pumpWidget(
+      ChangeNotifierProvider<ConversationDetailProvider>.value(
+        value: provider,
+        child: MaterialApp(
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          supportedLocales: AppLocalizations.supportedLocales,
+          home: Scaffold(
+            body: SingleChildScrollView(
+              child: Consumer<ConversationDetailProvider>(
+                builder: (_, value, __) => AppResultDetailWidget(
+                  summarySelection: value.getSummarySelection(),
+                  app: null,
+                  conversation: conversation,
+                  onSaveSummarySelection: value.saveEditingSummarySelection,
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    Future<TextField> openEditor(String visible) async {
+      final body = find.textContaining(visible, findRichText: true).first;
+      await tester.tap(body);
+      await tester.pump(const Duration(milliseconds: 50));
+      await tester.tap(body);
+      await tester.pumpAndSettle();
+      return tester.widget<TextField>(find.byType(TextField));
+    }
+
+    // Text of another summary that did not save is not this editor's to throw away.
+    final other = ServerConversation(
+      id: 'other',
+      createdAt: conversation.createdAt,
+      structured: Structured('Other', 'Other overview'),
+    );
+    provider.setCachedConversation(other);
+    await provider.saveEditingSummarySelection(provider.getSummarySelection(), 'Rewrite of another summary');
+    provider.setCachedConversation(conversation);
+    await tester.pumpAndSettle();
+    await openEditor('Ship the beta on Friday');
+    await tester.tap(find.text('Cancel'));
+    await tester.pumpAndSettle();
+    expect(provider.unsavedSummaryEdit('other', null)?.content, 'Rewrite of another summary');
+
+    expect((await openEditor('Ship the beta on Friday')).controller!.text, original);
+    await tester.enterText(find.byType(TextField), 'My careful rewrite');
+    await tester.tap(find.text('Save'));
+    await tester.pumpAndSettle();
+
+    final reopened = await openEditor('Ship the beta on Friday');
+    expect(reopened.controller!.text, 'My careful rewrite');
+    await tester.tap(find.text('Cancel'));
+    await tester.pumpAndSettle();
+    expect((await openEditor('Ship the beta on Friday')).controller!.text, original, reason: 'Cancel lets it go');
+
+    await tester.enterText(find.byType(TextField), 'My careful rewrite');
+    await tester.tap(find.text('Save'));
+    await tester.pumpAndSettle();
+    online = true;
+    await provider.retryUnsavedSummaryEdit(provider.lastUnsavedSummaryEdit!);
+    expect(conversation.structured.overview, 'My careful rewrite');
     await tester.pumpWidget(const SizedBox.shrink());
     await tester.pump(const Duration(seconds: 1));
   });

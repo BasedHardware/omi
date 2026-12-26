@@ -7,8 +7,7 @@ import 'package:omi/l10n/app_localizations.dart';
 import 'package:omi/l10n/app_localizations_en.dart';
 import 'package:omi/pages/settings/permissions_page.dart';
 
-// Settings > Permissions > Bluetooth on Android: the same Nearby devices request and Settings decision
-// as Connect (FC-android-plugin-denial-read-as-askable).
+// Settings > Permissions on Android: every row uses the request and Settings decision Connect uses (FC-android-plugin-denial-read-as-askable).
 void main() {
   final binding = TestWidgetsFlutterBinding.ensureInitialized();
   const permissions = MethodChannel('flutter.baseflow.com/permissions/methods');
@@ -28,6 +27,8 @@ void main() {
           return {for (final p in call.arguments as List) p as int: 0};
         case 'shouldShowRequestPermissionRationale':
           return rationale;
+        case 'checkServiceStatus':
+          return 1; // Location services are on.
         case 'openAppSettings':
           settingsOpened++;
           return true;
@@ -38,16 +39,18 @@ void main() {
   });
   tearDown(() => binding.defaultBinaryMessenger.setMockMethodCallHandler(permissions, null));
 
-  Future<void> tapBluetooth(WidgetTester tester) async {
+  Future<void> tapRow(WidgetTester tester, String title) async {
     await tester.pumpWidget(const MaterialApp(
       localizationsDelegates: AppLocalizations.localizationsDelegates,
       supportedLocales: [Locale('en')],
       home: PermissionsPage(),
     ));
     await tester.pumpAndSettle();
-    await tester.tap(find.text(AppLocalizationsEn().bluetooth));
+    await tester.tap(find.text(title));
     await tester.pumpAndSettle();
   }
+
+  Future<void> tapBluetooth(WidgetTester tester) => tapRow(tester, AppLocalizationsEn().bluetooth);
 
   final both = unorderedEquals([Permission.bluetoothScan.value, Permission.bluetoothConnect.value]);
 
@@ -63,4 +66,26 @@ void main() {
     expect(requests, [both]);
     expect(settingsOpened, 0);
   });
+
+  final l = AppLocalizationsEn();
+  for (final (title, permission) in [
+    (l.notifications, Permission.notification),
+    (l.microphone, Permission.microphone),
+    (l.location, Permission.locationWhenInUse),
+  ]) {
+    testWidgets('$title: Enable opens Settings when Android will not ask again', (tester) async {
+      await tapRow(tester, title);
+      expect(requests, [
+        [permission.value]
+      ]);
+      expect(settingsOpened, 1);
+    });
+
+    testWidgets('$title: a denial Android can still ask about stays in the app', (tester) async {
+      rationale = true;
+      await tapRow(tester, title);
+      expect(requests, hasLength(1));
+      expect(settingsOpened, 0);
+    });
+  }
 }

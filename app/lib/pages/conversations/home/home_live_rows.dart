@@ -23,7 +23,9 @@ import 'package:omi/providers/capture_provider.dart';
 import 'package:omi/providers/conversation_provider.dart';
 import 'package:omi/providers/conversations_v3_provider.dart';
 import 'package:omi/providers/phone_call_provider.dart';
+import 'package:omi/services/capture/capture_mute_source.dart';
 import 'package:omi/services/capture/optimistic_processing.dart';
+import 'package:omi/services/experiments/paused_pendant_reminder.dart';
 import 'package:omi/services/live_preview/live_preview_controller.dart';
 import 'package:omi/ui/components/local_stt_recovery_notice.dart';
 import 'package:omi/ui/ui.dart';
@@ -36,27 +38,34 @@ typedef HomeCaptureRowSnapshot = ({
   CaptureDisplayState state,
   String? source,
   bool verified,
+  bool awaitingFirstAudio,
   bool admitted,
   LivePreviewController? preview,
   DeviceType? deviceType,
   bool socketReady,
   bool segmentsEmpty,
   bool photosEmpty,
+  bool resume,
 });
 
 /// Fields the capture row reads. Stable when segments change but stay empty or
 /// stay non-empty, and when only [CaptureProvider.segmentsPhotosVersion] bumps.
-HomeCaptureRowSnapshot homeCaptureRowSnapshot(CaptureProvider capture) => (
-      state: EpisodePresentation.displayState(capture),
-      source: capture.liveCaptureSource,
-      verified: capture.pendantCaptureVerified,
-      admitted: capture.liveWordsShown,
-      preview: capture.livePreview,
-      deviceType: capture.recordingDevice?.type,
-      socketReady: capture.transcriptServiceReady,
-      segmentsEmpty: capture.segments.isEmpty,
-      photosEmpty: capture.photos.isEmpty,
-    );
+HomeCaptureRowSnapshot homeCaptureRowSnapshot(CaptureProvider capture) {
+  final state = EpisodePresentation.displayState(capture);
+  return (
+    state: state,
+    source: capture.liveCaptureSource,
+    verified: capture.pendantCaptureVerified,
+    awaitingFirstAudio: state == CaptureDisplayState.connecting && capture.pendantAwaitingFirstAudio,
+    admitted: capture.liveWordsShown,
+    preview: capture.livePreview,
+    deviceType: capture.recordingDevice?.type,
+    socketReady: capture.transcriptServiceReady,
+    segmentsEmpty: capture.segments.isEmpty,
+    photosEmpty: capture.photos.isEmpty,
+    resume: capture.isPaused && PausedPendantReminder.instance.offersResume,
+  );
+}
 
 /// The one live row, first in Today while anything captures.
 class HomeLiveRowView extends StatelessWidget {
@@ -116,7 +125,18 @@ class _CaptureRow extends StatelessWidget {
     final copy = captureCardCopy(l10n, state, micTaken: micTaken, socketDown: !socketReady);
     final listening = EpisodePresentation.isListening(state);
     final noAudio = state == CaptureDisplayState.noAudio;
+    final resumable = snap.resume && state == CaptureDisplayState.paused && source != 'phone' && !capture.isCallActive;
     final checking = source == null || state == CaptureDisplayState.connecting;
+    if (checking && snap.awaitingFirstAudio) {
+      // Connected again, and only a sound is missing: nothing is being checked, and it is not a claim
+      // to be listening either.
+      return HomeRowShell(
+        key: const Key('home_live_row'),
+        tile: HomeRowTile(child: Icon(Icons.circle, size: 10, color: OmiColors.textTertiary)),
+        title: l10n.waitingForSound,
+        subtitle: l10n.connected,
+      );
+    }
     if (checking) {
       return HomeRowShell(
         key: const Key('home_live_row'),
@@ -177,12 +197,12 @@ class _CaptureRow extends StatelessWidget {
 
     void open() => routeToPage(context, LiveEpisodePage(topConversationId: capture.topConversationId));
 
-    void reconnect() {
+    void attempt(Future<void> Function() action) {
       OmiHaptics.medium();
-      capture.reconnectRecordingPendant().catchError((Object _) {
-        // Say so where the reader is, with the way forward: try the reconnect again.
+      action().catchError((Object _) {
+        // Say so where the reader is, with the way forward: try it again.
         if (context.mounted) {
-          OmiFeedback.error(context, l10n.somethingWentWrong, actionLabel: l10n.retry, onAction: reconnect);
+          OmiFeedback.error(context, l10n.somethingWentWrong, actionLabel: l10n.retry, onAction: () => attempt(action));
         }
       });
     }
@@ -213,9 +233,17 @@ class _CaptureRow extends StatelessWidget {
         semanticsHint: l10n.liveTranscript,
         // No chevron: no Home row carries one; the row itself is the tap target.
         trailing: noAudio
-            ? HomeRowAction(key: const Key('home_live_reconnect'), label: l10n.reconnect, onPressed: reconnect)
-            : null,
-        actionTrailing: noAudio,
+            ? HomeRowAction(
+                key: const Key('home_live_reconnect'),
+                label: l10n.reconnect,
+                onPressed: () => attempt(capture.reconnectRecordingPendant))
+            : resumable
+                ? HomeRowAction(
+                    key: const Key('home_live_resume'),
+                    label: l10n.resume,
+                    onPressed: () => attempt(() => capture.resumeCapture(source: CaptureMuteSource.homeRow)))
+                : null,
+        actionTrailing: noAudio || resumable,
         onTap: open,
       ),
     );

@@ -137,6 +137,7 @@ class _MemoryEditSheetState extends State<MemoryEditSheet> {
               children: [
                 if (_categoryLabel(l10n, memory.category) case final label?)
                   _MemoryChip(icon: Icons.label_outline, label: label),
+                if (memory.ownerOnly) _MemoryChip(icon: Icons.lock_outline, label: l10n.memoryOnlyYouCanSee),
                 if (_isBaseline) _MemoryChip(icon: Icons.flag, label: l10n.baselineMemory),
               ],
             ),
@@ -281,7 +282,7 @@ class _MemoryChip extends StatelessWidget {
         children: [
           Icon(icon, size: 14, color: OmiColors.textSecondary),
           const SizedBox(width: OmiSpacing.xxs),
-          Text(label, style: OmiType.footnote),
+          Flexible(child: Text(label, style: OmiType.footnote)),
         ],
       ),
     );

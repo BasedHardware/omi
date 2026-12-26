@@ -129,7 +129,7 @@ void main() {
       socket.send(Uint8List.fromList([1]));
       socket.flushNow();
       socket.stop();
-      async.flushMicrotasks();
+      async.elapse(const Duration(seconds: 10));
       provider.pending.complete(SttTranscriptionResult(segments: [SttSegment(text: 'late', start: 0, end: 1)]));
       async.flushMicrotasks();
       expect(listener.messages, isEmpty);

@@ -19,16 +19,21 @@ void main() {
   late Map<String, String> legacy;
   late int legacyWrites;
 
-  WalCoverageFileStore store({Future<String> Function()? directory}) => WalCoverageFileStore(
-        directory ?? () async => dir.path,
-        legacyRead: (key) => legacy[key] ?? '',
-        legacyWrite: (key, value) async {
-          legacyWrites++;
-          legacy[key] = value;
-          return true;
-        },
-        legacyRemove: (key) async => legacy.remove(key) != null,
-      );
+  // A store keeps the preferences of the test that made it: a save still running when that test ends
+  // must not land in the next test's.
+  WalCoverageFileStore store({Future<String> Function()? directory}) {
+    final (root, prefs) = (dir.path, legacy);
+    return WalCoverageFileStore(
+      directory ?? () async => root,
+      legacyRead: (key) => prefs[key] ?? '',
+      legacyWrite: (key, value) async {
+        if (identical(prefs, legacy)) legacyWrites++;
+        prefs[key] = value;
+        return true;
+      },
+      legacyRemove: (key) async => prefs.remove(key) != null,
+    );
+  }
 
   WalCoverageWaits waitsOn(WalCoverageFileStore files) => WalCoverageWaits(
         () => now,

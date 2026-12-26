@@ -170,7 +170,7 @@ final settingsPagesScenarios = <AuditScenario>[
         IntegrationSettingsPage(
           appName: 'Asana',
           appKey: 'asana',
-          disconnectService: () async {},
+          disconnectService: () async => true,
         ),
       );
       await a.shot('Open the Asana integration settings page');
