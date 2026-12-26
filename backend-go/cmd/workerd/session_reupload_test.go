@@ -17,8 +17,9 @@ func (m *restagedObjects) Stage(_ context.Context, a queue.Admitting, key sessio
 	m.staged++
 	return session.ObjectRef{URI: handoverURI(a.Tenant(), key), Generation: int64(7 + m.staged)}, nil
 }
-func (m *restagedObjects) Restage(ctx context.Context, a queue.Admitting, key session.IdempotencyKey, _ session.ObjectRef, audio []byte) (session.ObjectRef, error) {
-	return m.Stage(ctx, a, key, audio)
+func (m *restagedObjects) Restage(ctx context.Context, a queue.Admitting, key session.IdempotencyKey, _ session.ObjectRef, audio []byte) (session.ObjectRef, bool, error) {
+	ref, err := m.Stage(ctx, a, key, audio)
+	return ref, false, err
 }
 func (*restagedObjects) Open(context.Context, queue.Admitting, session.IdempotencyKey, session.ObjectRef) ([]byte, error) {
 	return nil, errors.New("unused")
