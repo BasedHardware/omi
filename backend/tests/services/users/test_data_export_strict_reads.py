@@ -607,6 +607,76 @@ def _get_export(stream: str, *, complete: bool = True) -> tuple[Dict[str, Any], 
 
 
 @pytest.mark.parametrize('streaming', [True, False])
+@pytest.mark.parametrize('photo', [True, False])
+def test_missing_stored_image_is_a_permanent_gap_without_a_retry(fake_db, monkeypatch, streaming, photo):
+    row = {'id': 'image', 'conversation_id': 'parent', 'storage_id': 'known', 'state': 'uploaded'}
+    if photo:
+        fake_db.photos = [_photo_doc(UID, 'parent', 'image', row)]
+    else:
+        fake_db.collections['frame_requests'] = [row]
+    fetch = MagicMock(side_effect=data_export.NotFound('internal-object-path'))
+    monkeypatch.setattr(data_export, 'download_frame_request_pixels', fetch)
+    body = _export_body(streaming)
+    payload = json.loads(body)
+    assert fetch.call_count == 1 and 'internal-object-path' not in body
+    assert payload['export_complete'] is False
+    assert payload['export_issues'] == {'An image file could not be found.': 1}
+    assert not {'export_error', 'retry_after_seconds'} & payload.keys()
+    image = payload['conversation_photo_manifest'][0] if photo else payload['frame_requests'][0]['image_manifest']
+    assert image['bytes_available'] is False and image['bytes_unavailable_reason'] == 'missing_object'
+    assert 'export_manifest' in payload
+
+
+def test_slow_marker_scan_retries_only_the_unfinished_page(fake_db, monkeypatch):
+    page_size = data_export._export_iterators.MARKER_PAGE_SIZE
+    now = [0.0]
+    monkeypatch.setattr(data_export.rpc_deadline, 'now', lambda: now[0])
+    starts = []
+
+    class Markers:
+        def select(self, fields):
+            assert fields == ['id']
+            return self
+
+        def order_by(self, field):
+            assert field == '__name__'
+            return self
+
+        def limit(self, count):
+            assert count == page_size
+            self.start = 0
+            return self
+
+        def document(self, key):
+            return key
+
+        def start_after(self, cursor):
+            self.start = int(cursor['__name__']) + 1
+            return self
+
+        def stream(self, *, retry, timeout):
+            assert retry is None and 0 < timeout <= 5
+            starts.append(self.start)
+            now[0] += 3
+            if len(starts) == 2:
+                yield _Doc({'id': 'already-hidden'}, '0200', '', fake_db)
+                raise TimeoutError
+            for i in range(self.start, min(2 * page_size + 1, self.start + page_size)):
+                yield _Doc({}, f'{i:04d}', '', fake_db)
+
+    original = _UserDocument.collection
+    monkeypatch.setattr(
+        _UserDocument,
+        'collection',
+        lambda self, name: Markers() if name == 'deleted_conversations' else original(self, name),
+    )
+    ids = set(data_export._export_marker_ids(UID))
+    assert starts == [0, page_size, page_size, 2 * page_size]
+    assert now[0] == 12
+    assert ids == {f'{i:04d}' for i in range(2 * page_size + 1)} | {'already-hidden'}
+
+
+@pytest.mark.parametrize('streaming', [True, False])
 @pytest.mark.parametrize('section', ['conversations', 'photos', 'frame_requests'])
 def test_invalid_parent_is_permanent_and_never_requests_another_download(fake_db, monkeypatch, streaming, section):
     if section == 'photos':
@@ -752,7 +822,7 @@ def test_export_visibility_read_retries_once_before_a_retryable_response(fake_db
 def test_export_visibility_stops_at_a_record_boundary_on_read_failure(fake_db, monkeypatch, streaming, stage):
     attempts = 0
 
-    def fail(*args):
+    def fail(*args, marker_after=None):
         nonlocal attempts
         attempts += 1
         raise TimeoutError('private-path')
@@ -793,7 +863,7 @@ def test_export_marker_retry_keeps_deletions_observed_before_the_failed_page(fak
     original = data_export._iter_user_subcollection
     attempts = 0
 
-    def rows(uid, section):
+    def rows(uid, section, *, marker_after=None):
         nonlocal attempts
         if section != 'deleted_conversations':
             yield from original(uid, section)

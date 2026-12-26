@@ -132,7 +132,7 @@ def export_env(monkeypatch):
         )
         monkeypatch.setattr(data_export, 'export_plugin_user_state', lambda uid: {})
         monkeypatch.setattr(data_export.chat_db, 'iter_all_messages', lambda uid: iter(()))
-        monkeypatch.setattr(data_export, '_iter_user_subcollection', lambda uid, name: iter(()))
+        monkeypatch.setattr(data_export, '_iter_user_subcollection', lambda uid, name, *, marker_after=None: iter(()))
         monkeypatch.setattr(data_export, '_iter_user_nested_subcollection', lambda uid, *a: iter(()))
         monkeypatch.setattr(data_export, '_list_user_collections', lambda _uid: [])
         monkeypatch.setattr(data_export, '_iter_user_child_collections', lambda *_args, **_kwargs: iter(()))
@@ -475,6 +475,24 @@ def test_omissions_count_each_conversation_once_and_never_count_recordings(expor
     assert all(item['id'] not in body for item in rows[1:])
 
 
+@pytest.mark.parametrize('order', ['source-first', 'card-first', 'source-only'])
+def test_pending_recording_is_not_counted_twice_with_its_card(export_env, order):
+    start = datetime(2026, 12, 18, tzinfo=timezone.utc)
+    card = dict(_doc('card', started_at=start, quarantined=False), v3_recording_ids=['source'])
+    source = dict(
+        _doc('source', started_at=start, recording=True, quarantined=False),
+        v3_audio_purge_pending=True,
+        capture_time_trust='trusted',
+    )
+    rows = {'source-first': [source, card], 'card-first': [card, source], 'source-only': [source]}
+    export_env(start, {'source': source}, rows[order])
+    result = json.loads(''.join(data_export.iter_user_data_export_streaming('owner-synth')))
+    assert result['conversations'] == []
+    assert result['export_complete'] is False
+    assert sum(result['export_issues'].values()) == 1
+    assert ('Some recording intervals could not be verified.' in result['export_issues']) == (order == 'source-only')
+
+
 @pytest.mark.parametrize('fields', [dict(v3_audio_purge_pending=True), dict(owner_uid='other', deleted=True)])
 def test_unconfirmed_exclusion_still_marks_the_file_incomplete(export_env, fields):
     start = datetime(2026, 12, 18, tzinfo=timezone.utc)
@@ -648,7 +666,9 @@ def test_deleted_words_appear_nowhere_in_the_export(export_env, monkeypatch, pat
     stored['open_loops'].append(_loop('whole', 'intact sentence', then='erased sentence'))
     # A quote that names no conversation cannot be shown to be safe; a row with neither is not speech.
     stored['review_answers'] += [{'item': {'quote': 'erased sentence'}}, {'item': {'title': 'plain answer'}}]
-    monkeypatch.setattr(data_export, '_iter_user_subcollection', lambda uid, name: iter(stored.get(name, ())))
+    monkeypatch.setattr(
+        data_export, '_iter_user_subcollection', lambda uid, name, *, marker_after=None: iter(stored.get(name, ()))
+    )
 
     def children(uid, parent, wanted, found, parent_ids=None):
         if parent == 'conversations':

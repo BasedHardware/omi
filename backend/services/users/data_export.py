@@ -22,6 +22,8 @@ from typing import (
     cast,
 )
 
+from google.api_core.exceptions import NotFound
+
 from database import chat as chat_db
 from database.conversation_disclosure import Disclosure, disclose
 from database.conversation_markers import ConversationMarkersUnavailable, InvalidConversationReference
@@ -106,6 +108,29 @@ def _retry_read(read: Callable[[], _T]) -> _T:
             if attempt:
                 raise ExportReadUnavailable from exc
     raise AssertionError('unreachable')
+
+
+def _export_marker_ids(uid: str) -> Iterator[str]:
+    """Retry only the current page. A partial attempt can add exclusions but never erase them."""
+    cursor = None
+    while True:
+        observed: set[str] = set()
+
+        def page(after: str | None = cursor) -> str | None:
+            last = None
+            count = 0
+            for row in _iter_user_subcollection(uid, 'deleted_conversations', marker_after=after or ''):
+                last = str(row.get('marker_cursor', row['id']))
+                observed.update((last, str(row['id'])))
+                count += 1
+            if after and last and last <= after:
+                raise InvalidConversationReference('Invalid marker cursor')
+            return last if count == _export_iterators.MARKER_PAGE_SIZE else None
+
+        cursor = _retry_read(page)
+        yield from observed
+        if cursor is None:
+            return
 
 
 def _export_card(uid: str, conv: JsonRecord, audio: ExportAudio | None) -> tuple[Disclosure, str | None, bool]:
@@ -260,7 +285,12 @@ def _spool_export_memories_json(uid: str) -> IO[str]:
 
 
 def _export_photo_manifest(
-    uid: str, conversation_id: str, photo: Mapping[str, Any], *, require_bytes: bool = True
+    uid: str,
+    conversation_id: str,
+    photo: Mapping[str, Any],
+    *,
+    require_bytes: bool = True,
+    issues: Counter[str] | None = None,
 ) -> JsonRecord:
     """Return a portable photo manifest, including durable bytes when present.
 
@@ -299,12 +329,17 @@ def _export_photo_manifest(
         return result
     storage_id = photo.get("storage_id")
     if isinstance(storage_id, str) and storage_id:
-        # A retained image is part of the portability boundary.  If its bytes
-        # cannot be read, abort the export so the job can retry; returning a
-        # nominally successful archive with ``bytes_available: false`` would
-        # silently omit durable user data.
+        # Only the account API can describe a missing object in an explicitly incomplete file.
+        # The private job must still stop before publishing an archive.
         check_portability_read()
-        payload = download_frame_request_pixels(uid, storage_id)
+        try:
+            payload = download_frame_request_pixels(uid, storage_id)
+        except NotFound:
+            if issues is None:
+                raise
+            issues['An image file could not be found.'] += 1
+            result['bytes_unavailable_reason'] = 'missing_object'
+            return result
         if not payload:
             raise PortabilityExportIncomplete("retained image object is empty")
         result["bytes_base64"] = base64.b64encode(payload).decode("ascii")
@@ -408,13 +443,30 @@ def _iter_user_data_export_from_spool(
     def read(operation: Callable[[], _T]) -> _T:
         return operation() if audio is not None else _retry_read(operation)
 
+    issues: Counter[str] = Counter()
+    omitted: set[str] = set()
+    uncertain_recordings: set[str] = set()
+    affected_sources: set[str] = set()
+
+    def explanations() -> str:
+        counts = issues.copy()
+        if unmatched := len(uncertain_recordings - affected_sources):
+            counts['Some recording intervals could not be verified.'] += unmatched
+        fields = []
+        if omitted:
+            fields.append('  "export_omissions": ' + _dumps({_EXCLUDED: len(omitted)}))
+        if counts:
+            fields.append('  "export_issues": ' + _dumps(counts))
+        return ',\n'.join(fields)
+
     def failure_tail(error: Exception) -> str:
         if audio is not None:
             # The private archive worker needs the underlying failure to stop audio preparation.
             audio.complete = False
             raise error
         if isinstance(error, InvalidConversationReference):
-            return '  "export_issues": ' + _dumps({_INVALID_REFERENCE: 1}) + ',\n  "export_complete": false\n}\n'
+            issues[_INVALID_REFERENCE] += 1
+            return explanations() + ',\n  "export_complete": false\n}\n'
         if memories_spool is not None or recheck:
             raise ExportReadUnavailable from error
         # Headers have been sent. Stop at a record boundary before writing any derived sections.
@@ -437,9 +489,7 @@ def _iter_user_data_export_from_spool(
 
     yield '  "conversations": [\n'
     first = True
-    issues: Counter[str] = Counter()
     incomplete = False
-    omitted: set[str] = set()
     restricted = False
     quarantined_conv_ids: set[str] = set()
     sources = ExportSources()
@@ -542,9 +592,15 @@ def _iter_user_data_export_from_spool(
             incomplete |= visible.incomplete
             restricted |= reduced
             if audio is None and reason is not None:
-                if visible.row is not None:
-                    reason = 'Only part of the conversation could be verified.'
-                issues[reason] += 1
+                if conv.get('recording') and isinstance(conv_id, str):
+                    uncertain_recordings.add(conv_id)
+                else:
+                    links = conv.get('v3_recording_ids')
+                    if isinstance(links, list):
+                        affected_sources.update(link for link in links if isinstance(link, str))
+                    if visible.row is not None:
+                        reason = 'Only part of the conversation could be verified.'
+                    issues[reason] += 1
             elif (
                 audio is None
                 and visible.row is None
@@ -580,13 +636,12 @@ def _iter_user_data_export_from_spool(
 
         whole = frozenset(whole_conv_ids)
         if not recheck:
-            # A marker outlives its conversation. On retry restart the marker stream, retaining
-            # previous exclusions in the set, so a failed page can never clear a known deletion.
-            def settle_sources() -> None:
-                markers = (str(row['id']) for row in _iter_user_subcollection(uid, 'deleted_conversations'))
-                sources.settle(markers, hidden=quarantined_conv_ids, whole=whole)
-
-            read(settle_sources)
+            markers = (
+                _export_marker_ids(uid)
+                if audio is None
+                else (str(row['id']) for row in _iter_user_subcollection(uid, 'deleted_conversations'))
+            )
+            sources.settle(markers, hidden=quarantined_conv_ids, whole=whole)
     except (
         ExportReadUnavailable,
         ConversationMarkersUnavailable,
@@ -699,7 +754,9 @@ def _iter_user_data_export_from_spool(
     if memories_spool is None:
         photo_source = iter_portability_guarded(conversations_db.iter_all_conversation_photos(uid))
         photo_rows = (
-            _export_photo_manifest(uid, str(conversation_id), photo, require_bytes=False)
+            _export_photo_manifest(
+                uid, str(conversation_id), photo, require_bytes=False, issues=issues if audio is None else None
+            )
             for conversation_id, photo in photo_source
             if isinstance(photo, Mapping)
             and str(conversation_id) not in quarantined_conv_ids
@@ -730,7 +787,9 @@ def _iter_user_data_export_from_spool(
                     photo_spool.write(",\n")
                 photo_spool.write("    ")
                 _dump(
-                    _export_photo_manifest(uid, str(conversation_id), photo, require_bytes=False),
+                    _export_photo_manifest(
+                        uid, str(conversation_id), photo, require_bytes=False, issues=issues if audio is None else None
+                    ),
                     photo_spool,
                     indent=4,
                 )
@@ -787,6 +846,7 @@ def _iter_user_data_export_from_spool(
                             "content_type": request.get("content_type"),
                             "created_at": request.get("created_at"),
                         },
+                        issues=issues if audio is None else None,
                     )
                 yield request
         finally:
@@ -810,11 +870,9 @@ def _iter_user_data_export_from_spool(
 
     if restricted:
         yield ',\n  "recording_redactions": {"applied": true}'
-    if omitted:
-        yield ',\n  "export_omissions": ' + _dumps({_EXCLUDED: len(omitted)})
-    if issues:
-        yield ',\n  "export_issues": ' + _dumps(issues)
-    if incomplete:
+    if fields := explanations():
+        yield ',\n' + fields
+    if incomplete or issues:
         if audio is not None:
             audio.complete = False
         yield ',\n  "export_complete": false\n}\n'
