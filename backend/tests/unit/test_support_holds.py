@@ -616,10 +616,12 @@ def test_status_reports_staging_hold_coverage(client):
 def test_staging_bucket_follows_the_runtime_binding(client, monkeypatch):
     monkeypatch.setenv(holds.STAGING_BUCKET_ENV, "based-hardware-dev-batch-pipeline-staging")
     monkeypatch.setenv(holds.SYNCING_LOCAL_BUCKET_ENV, "syncing-local-development")
+    monkeypatch.setenv("BUCKET_PRIVATE_CLOUD_SYNC", "private-sync-development")
     _run(holds.status, _ctx())
     assert {bucket for bucket, _, _ in client.storage.listed} == {
         "based-hardware-dev-batch-pipeline-staging",
         "syncing-local-development",
+        "private-sync-development",
     }
 
 

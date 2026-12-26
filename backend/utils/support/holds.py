@@ -19,6 +19,10 @@ was there first. Re-running ``place`` on an active hold is the idempotent
 backfill. Chat voice messages and import archives uploaded after a ``place``
 protect themselves (``utils/other/temporary_files.py``); other objects staged
 later are not covered until ``place`` runs again.
+
+``status`` counts and ``release`` clears the same markers on the account's held
+audio (``chunks/{uid}/cap-held/`` in the private sync bucket) too, in every
+object version. ``place`` does not set them there.
 """
 
 from __future__ import annotations
@@ -32,6 +36,7 @@ from typing import Any, Callable, Iterator
 
 from google.cloud import storage
 
+from config.record_wal_storage import private_archive_bucket
 from database import legal_holds
 from database.account_deletion_marker import account_deletion_firestore_client
 from database.account_deletion_operational_holds import (
@@ -178,6 +183,10 @@ def _syncing_local_bucket() -> str:
     return (os.getenv(SYNCING_LOCAL_BUCKET_ENV) or "").strip() or DEFAULT_SYNCING_LOCAL_BUCKET
 
 
+def _held_audio_prefixes(uid: str) -> tuple[str, ...]:
+    return (f"chunks/{uid}/cap-held/",)
+
+
 def _session_staging_prefixes(uid: str) -> tuple[str, ...]:
     owner = privacy_owner_key(uid)
     return tuple(f"batch-pipeline/{namespace}/session-staging/owners/{owner}/" for namespace in STAGING_NAMESPACES)
@@ -223,20 +232,22 @@ def _iter_blob_pages(client: Any, bucket: str, prefix: str, *, page_size: int) -
     """Yield GCS blobs one page at a time without loading an entire account into memory.
 
     ``syncing-local`` keeps versions: a delete without a generation only hides a file, and the ``custom_time`` rule
-    erases the hidden version later. Those versions count too.
+    erases the hidden version later. Those versions count too. Held audio also keeps versions (joining live fragments
+    hides them) and no rule erases one, so every version counts.
     """
-    versions = {"versions": True} if bucket == _syncing_local_bucket() else {}
+    held_audio = bucket == private_archive_bucket()
+    versions = {"versions": True} if held_audio or bucket == _syncing_local_bucket() else {}
     iterator = client.list_blobs(bucket, prefix=prefix, page_size=page_size, **versions)
     pages = getattr(iterator, "pages", None)
     if pages is not None:
         for page in pages:
-            batch = [blob for blob in page if not versions or _stored(blob)]
+            batch = [blob for blob in page if held_audio or not versions or _stored(blob)]
             if batch:
                 yield batch
         return
     batch: list[Any] = []
     for blob in iterator:
-        if versions and not _stored(blob):
+        if versions and not held_audio and not _stored(blob):
             continue
         batch.append(blob)
         if len(batch) >= page_size:
@@ -515,6 +526,7 @@ def status(args: argparse.Namespace, ctx: ActionContext, record: ActionRecord) -
         include_custom_time=True,
         blob_allowed=lambda name: _syncing_local_blob_owned(name, args.uid),
     )
+    held_audio = _held_audio_counts(storage_client, args.uid)
     record.summary = {
         "hold_exists": state["hold"] is not None,
         "active": hold.get("active") is True,
@@ -524,8 +536,21 @@ def status(args: argparse.Namespace, ctx: ActionContext, record: ActionRecord) -
         "syncing_local_objects": syncing_local["objects"],
         "syncing_local_legal_held": syncing_local["legal_held"],
         "syncing_local_capped": syncing_local["capped"],
+        "held_audio_objects": held_audio["objects"],
+        "held_audio_legal_held": held_audio["legal_held"],
+        "held_audio_capped": held_audio["capped"],
     }
-    return {"uid": args.uid, **state, "staging": staging, "syncing_local": syncing_local}
+    return {
+        "uid": args.uid,
+        **state,
+        "staging": staging,
+        "syncing_local": syncing_local,
+        "held_audio": held_audio,
+    }
+
+
+def _held_audio_counts(client: Any, uid: str) -> dict[str, Any]:
+    return _scan_bucket_counts(client, uid, private_archive_bucket(), _held_audio_prefixes(uid))
 
 
 def _record_place_bucket_summary(
@@ -740,11 +765,13 @@ def release(args: argparse.Namespace, ctx: ActionContext, record: ActionRecord) 
             include_custom_time=True,
             blob_allowed=sync_allowed,
         )
+        held_audio = _held_audio_counts(storage_client, args.uid)
         staging_marked = staging["legal_held"] + staging["marked_without_hold"]
         syncing_marked = syncing_local["legal_held"] + syncing_local["marked_without_hold"]
-        any_capped = staging["capped"] or syncing_local["capped"]
+        held_audio_marked = held_audio["legal_held"] + held_audio["marked_without_hold"]
+        any_capped = staging["capped"] or syncing_local["capped"] or held_audio["capped"]
         # A released hold whose storage cleanup did not finish (or was capped) can be released again for cleanup alone.
-        if not active and not (staging_marked + syncing_marked) and not any_capped:
+        if not active and not (staging_marked + syncing_marked + held_audio_marked) and not any_capped:
             raise HoldCommandError("no active legal hold to release")
         record.summary = {
             "was_active": active,
@@ -752,6 +779,8 @@ def release(args: argparse.Namespace, ctx: ActionContext, record: ActionRecord) 
             "staging_capped": staging["capped"],
             "syncing_local_marked": syncing_marked,
             "syncing_local_capped": syncing_local["capped"],
+            "held_audio_marked": held_audio_marked,
+            "held_audio_capped": held_audio["capped"],
         }
         return {
             "uid": args.uid,
@@ -759,6 +788,7 @@ def release(args: argparse.Namespace, ctx: ActionContext, record: ActionRecord) 
             "would_release": active,
             "staging": {**staging, "would_release": staging_marked},
             "syncing_local": {**syncing_local, "would_release": syncing_marked},
+            "held_audio": {**held_audio, "would_release": held_audio_marked},
             **before,
         }
 
@@ -782,6 +812,7 @@ def release(args: argparse.Namespace, ctx: ActionContext, record: ActionRecord) 
         "released": 0,
         "failed": 0,
     }
+    held_audio_cleared: dict[str, Any] = {**_empty_bucket_counts(private_archive_bucket()), "released": 0, "failed": 0}
     bucket_errors: list[str] = []
 
     try:
@@ -812,22 +843,38 @@ def release(args: argparse.Namespace, ctx: ActionContext, record: ActionRecord) 
         bucket_errors.append(f"syncing-local ({type(exc).__name__})")
         record.summary["syncing_local_error"] = type(exc).__name__
 
+    try:
+        _release_bucket_prefixes(
+            storage_client,
+            args.uid,
+            private_archive_bucket(),
+            _held_audio_prefixes(args.uid),
+            state=held_audio_cleared,
+            on_progress=lambda st: _record_release_bucket_summary(record, "held_audio", st),
+        )
+    except Exception as exc:  # noqa: BLE001 - audit committed counts and report failure
+        bucket_errors.append(f"held audio ({type(exc).__name__})")
+        record.summary["held_audio_error"] = type(exc).__name__
+
     total_marked = (
         staging_cleared["legal_held"]
         + staging_cleared["marked_without_hold"]
         + syncing_cleared["legal_held"]
         + syncing_cleared["marked_without_hold"]
+        + held_audio_cleared["legal_held"]
+        + held_audio_cleared["marked_without_hold"]
     )
-    total_failed = staging_cleared["failed"] + syncing_cleared["failed"]
-    any_capped = staging_cleared["capped"] or syncing_cleared["capped"]
+    total_failed = staging_cleared["failed"] + syncing_cleared["failed"] + held_audio_cleared["failed"]
+    any_capped = staging_cleared["capped"] or syncing_cleared["capped"] or held_audio_cleared["capped"]
 
     if not active and total_marked == 0 and not any_capped and not bucket_errors:
         raise HoldCommandError("no active legal hold to release")
     if total_failed or any_capped or bucket_errors:
         err_suffix = f" and storage errors on {', '.join(bucket_errors)}" if bucket_errors else ""
         raise HoldCommandError(
-            f"the account hold is released but {staging_cleared['failed']} staging and "
-            f"{syncing_cleared['failed']} syncing-local object(s) kept the legal hold"
+            f"the account hold is released but {staging_cleared['failed']} staging, "
+            f"{syncing_cleared['failed']} syncing-local and {held_audio_cleared['failed']} held audio object(s) kept "
+            f"the legal hold"
             f"{' and a storage scan hit its cap' if any_capped else ''}{err_suffix}; rerun hold release (idempotent)"
         )
     deferred = after["held_deferred_deletes"]
@@ -851,6 +898,7 @@ def release(args: argparse.Namespace, ctx: ActionContext, record: ActionRecord) 
         "follow_up": follow_up,
         "staging": staging_cleared,
         "syncing_local": syncing_cleared,
+        "held_audio": held_audio_cleared,
         **after,
     }
 
