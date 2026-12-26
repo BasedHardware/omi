@@ -1,6 +1,7 @@
 package sessionstore
 
 import (
+	"context"
 	"fmt"
 	"strings"
 	"sync"
@@ -110,7 +111,11 @@ func TestOverdueSpeechIndex(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer func() { _ = tx.Rollback(ctx) }()
+	defer func() {
+		if err := tx.Rollback(context.Background()); err != nil {
+			t.Error(err)
+		}
+	}()
 	// Production already has this index. The migration arrives in #30851.
 	if _, err := tx.Exec(ctx, `CREATE INDEX IF NOT EXISTS session_speech_due ON session_chunks(uid,capture_start_s,chunk_key)
  WHERE state='complete' AND metadata ? 'speech_due';
