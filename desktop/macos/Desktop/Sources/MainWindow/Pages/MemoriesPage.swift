@@ -565,6 +565,7 @@ class MemoriesViewModel: ObservableObject {
     memories.removeAll { $0.comesOnly(from: deletedConversationIDs) }
     do {
       let hidden = try await MemoryStorage.shared.hideMemories(ofDeletedConversation: conversationId)
+      guard hidden > 0 else { return }
       log("MemoriesViewModel: Hid \(hidden) local memories of a deleted conversation")
     } catch {
       logError("MemoriesViewModel: Failed to hide the memories of a deleted conversation", error: error)
@@ -1137,6 +1138,7 @@ class MemoriesViewModel: ObservableObject {
       do {
         try await MemoryStorage.shared.syncServerMemories(fetchedMemories)
         log("MemoriesViewModel: Synced \(fetchedMemories.count) memories to local cache")
+        let deletedBefore = try await MemoryStorage.shared.deletedConversationIDs()
 
         let visibleMemories = MemoryPageProjection.visibleMemories(
           cachedMemories: [],
@@ -1150,6 +1152,7 @@ class MemoriesViewModel: ObservableObject {
           isLoading = false
           return
         }
+        deletedConversationIDs.formUnion(deletedBefore)
         memories = visibleMemories
         currentOffset = visibleMemories.count
         // Track the raw backend cursor for subsequent loadMore() fetches.
@@ -1255,6 +1258,8 @@ class MemoriesViewModel: ObservableObject {
     var cursor: String? = nil
     let batchSize = 500
     let deletesBefore = conversationDeleteInvocations
+    // A memory saved while the list loads isn't on it. The clocks may differ a little.
+    let listed = Date().addingTimeInterval(-300)
     var backendIds = Set<String>()
     let authorizationSnapshot = RuntimeOwnerIdentity.captureAuthorizationSnapshot()
     // A nil snapshot means the owner was mid-transition when the reconcile
@@ -1314,7 +1319,8 @@ class MemoriesViewModel: ObservableObject {
       }
       let pruned = try await MemoryStorage.shared.softDeleteSyncedOrphans(
         keepingBackendIds: backendIds,
-        within: .allIncludingArchive
+        within: .allIncludingArchive,
+        createdBefore: listed
       )
       // A conversation deleted during the pull needs another one, which the
       // reload below starts.

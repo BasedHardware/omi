@@ -509,9 +509,14 @@ actor MemoryStorage {
           skipped += 1
           continue
         }
-        let wasHidden = existingRecord.toServerMemory()?.comesOnly(from: deletedConversations) ?? false
+        let wasHidden = existingRecord.deleted && existingRecord.updatedAt == hiddenWithConversation
         existingRecord.updateFrom(memory)
-        if isHidden || wasHidden { existingRecord.deleted = isHidden }
+        if isHidden, wasHidden || !existingRecord.deleted {
+          existingRecord.deleted = true
+          existingRecord.updatedAt = hiddenWithConversation
+        } else if wasHidden {
+          existingRecord.deleted = false
+        }
         try existingRecord.update(database)
         changed.append(memory.id)
         Self.appendIndexable(existingRecord, into: &index)
@@ -787,11 +792,13 @@ actor MemoryStorage {
   /// Soft-delete synced memories whose backendId is no longer present on the
   /// backend. Used by the one-time cache reconcile to clear orphaned local rows
   /// that diverged from the authoritative backend (e.g. after the server-side
-  /// category cleanup). Local-only unsynced memories (backendId NULL) are kept.
+  /// category cleanup). Local-only unsynced memories (backendId NULL) are kept,
+  /// and so are those the list of `keep` is too old to know.
   @discardableResult
   func softDeleteSyncedOrphans(
     keepingBackendIds keep: Set<String>,
-    within scope: MemoryLayerScope
+    within scope: MemoryLayerScope,
+    createdBefore listed: Date = .distantFuture
   ) async throws -> Int {
     let db = try await ensureInitialized()
     let removedIds = try await db.write { database -> [String] in
@@ -803,7 +810,7 @@ actor MemoryStorage {
       let candidates = try query.fetchAll(database)
       var removedIds: [String] = []
       for var record in candidates {
-        guard let backendId = record.backendId, !keep.contains(backendId) else { continue }
+        guard let backendId = record.backendId, !keep.contains(backendId), record.createdAt < listed else { continue }
         record.deleted = true
         record.updatedAt = Date()
         try record.update(database)

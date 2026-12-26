@@ -8,6 +8,7 @@ final class DeletedConversationMemoriesTests: XCTestCase {
   private var testUserId = ""
   private var userDir: URL?
   private var authSnapshot: RewindStorageTestIsolation.AuthSnapshot?
+  private var viewModels: [() -> MemoriesViewModel?] = []
 
   override func setUp() async throws {
     authSnapshot = RewindStorageTestIsolation.captureAuthSnapshot()
@@ -20,6 +21,12 @@ final class DeletedConversationMemoriesTests: XCTestCase {
   }
 
   override func tearDown() async throws {
+    // A view model that still loads would change the next test's memories.
+    let deadline = Date().addingTimeInterval(10)
+    while viewModels.contains(where: { $0() != nil }), Date() < deadline {
+      try await Task.sleep(for: .milliseconds(10))
+    }
+    XCTAssertFalse(viewModels.contains { $0() != nil }, "a view model is still at work")
     if let authSnapshot {
       RewindStorageTestIsolation.restoreAuthSnapshot(authSnapshot)
       RuntimeOwnerAuthorizationAuthority.shared.beginTransition()
@@ -42,6 +49,10 @@ final class DeletedConversationMemoriesTests: XCTestCase {
     XCTAssertEqual(Set(viewModel.filteredMemories.map(\.id)), ["shared", "other"])
     let suggested = try await MemoryStorage.shared.searchLocalMemories(query: "synthetic")
     XCTAssertEqual(Set(suggested.map(\.id)), ["shared", "other"])
+
+    let afterRelaunch = makeViewModel(server: [only, shared, other])
+    await afterRelaunch.loadMemories()
+    XCTAssertEqual(Set(afterRelaunch.filteredMemories.map(\.id)), ["shared", "other"])
   }
 
   func testAMemoryWithAnotherSourceComesBackFromTheServer() async throws {
@@ -49,6 +60,7 @@ final class DeletedConversationMemoriesTests: XCTestCase {
     try await MemoryStorage.shared.syncServerMemories([
       memory("shared", conversation: "deleted"), memory("rejected", conversation: "kept"),
     ])
+    try await MemoryStorage.shared.updateVisibilityByBackendId("shared", visibility: "public")
     try await MemoryStorage.shared.deleteMemory(surfacedId: "rejected")
     try await deleteConversation("deleted")
     let hidden = try await MemoryStorage.shared.hideMemories(ofDeletedConversation: "deleted")
@@ -63,8 +75,24 @@ final class DeletedConversationMemoriesTests: XCTestCase {
     XCTAssertEqual(shown.map(\.id), ["shared"], "a memory the person deleted stays deleted")
   }
 
+  func testAMemorySavedWhileTheListLoadsStays() async throws {
+    try await MemoryStorage.shared.syncServerMemories([
+      memory("only", conversation: "deleted"), memory("gone", conversation: nil),
+    ])
+    let viewModel = makeViewModel(server: [])
+    viewModel.reconcilePageFetch = { [self] _, _, _ in
+      try await MemoryStorage.shared.syncServerMemories([memory("new", conversation: "kept", createdAt: Date())])
+      return page([])
+    }
+    await viewModel.handleConversationDeleted("deleted")
+
+    let shown = try await MemoryStorage.shared.getLocalMemories()
+    XCTAssertEqual(shown.map(\.id), ["new"])
+  }
+
   func testAMemoryStaysWhenItNamesNoSourceOrARedactedOne() {
     XCTAssertFalse(memory("manual", conversation: nil).comesOnly(from: ["deleted"]))
+    XCTAssertFalse(memory("unreadable", conversation: "deleted", state: .invalid).comesOnly(from: ["deleted"]))
     XCTAssertFalse(memory("other", conversation: "kept", evidence: ["deleted"]).comesOnly(from: ["deleted"]))
     XCTAssertTrue(memory("both", conversation: "a", evidence: ["b"]).comesOnly(from: ["a", "b"]))
     XCTAssertTrue(
@@ -73,12 +101,15 @@ final class DeletedConversationMemoriesTests: XCTestCase {
   }
 
   func testAConversationDeletedDuringAReconcileStartsAnother() async throws {
+    try await MemoryStorage.shared.syncServerMemories([
+      memory("a", conversation: "first"), memory("b", conversation: "second"),
+    ])
     let viewModel = makeViewModel(server: [])
     let second = expectation(description: "the cache is compared with the server again")
     var pulls = 0
-    viewModel.reconcilePageFetch = { [self] _, _, _ in
+    viewModel.reconcilePageFetch = { [self, weak viewModel] _, _, _ in
       pulls += 1
-      if pulls == 1 { await viewModel.handleConversationDeleted("second") }
+      if pulls == 1 { await viewModel?.handleConversationDeleted("second") }
       if pulls == 2 { second.fulfill() }
       return page([])
     }
@@ -98,6 +129,7 @@ final class DeletedConversationMemoriesTests: XCTestCase {
 
   private func makeViewModel(server memories: [ServerMemory]) -> MemoriesViewModel {
     let viewModel = MemoriesViewModel()
+    viewModels.append { [weak viewModel] in viewModel }
     let page = page(memories)
     viewModel.reconcilePageFetch = { _, _, _ in page }
     viewModel.memoriesPageFetch = { _, _, _, _, _, _ in page }
@@ -111,7 +143,8 @@ final class DeletedConversationMemoriesTests: XCTestCase {
   }
 
   private func memory(
-    _ id: String, conversation: String?, evidence sources: [String] = [], status: String = "active"
+    _ id: String, conversation: String?, evidence sources: [String] = [], status: String = "active",
+    state: ServerMemoryEvidenceState? = nil, createdAt: Date = Date(timeIntervalSince1970: 1)
   ) -> ServerMemory {
     let evidence = sources.map {
       ServerMemoryEvidence(
@@ -120,11 +153,11 @@ final class DeletedConversationMemoriesTests: XCTestCase {
         sourceSignal: nil, sourceType: "conversation")
     }
     return ServerMemory(
-      id: id, content: "A synthetic memory \(id)", category: .system, createdAt: Date(timeIntervalSince1970: 1),
+      id: id, content: "A synthetic memory \(id)", category: .system, createdAt: createdAt,
       updatedAt: Date(timeIntervalSince1970: 2), conversationId: conversation, reviewed: false, userReview: nil,
       visibility: "private", manuallyAdded: false, scoring: nil, source: "desktop", confidence: nil, sourceApp: nil,
       contextSummary: nil, isRead: false, isDismissed: false, tags: [], reasoning: nil, currentActivity: nil,
       inputDeviceName: nil, windowTitle: nil, headline: nil,
-      evidenceState: evidence.isEmpty ? .absent : .valid(evidence))
+      evidenceState: state ?? (evidence.isEmpty ? .absent : .valid(evidence)))
   }
 }

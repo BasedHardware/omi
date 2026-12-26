@@ -3,8 +3,10 @@ import GRDB
 
 extension ServerMemory {
   /// Whether every source this memory still names is one of `conversations`.
-  /// A memory that names no source at all, or any other one, is not.
+  /// A memory that names no source at all, or any other one, is not. Neither is
+  /// one whose sources can't be read.
   func comesOnly(from conversations: Set<String>) -> Bool {
+    if case .invalid = evidenceState { return false }
     var sources = evidence.filter { ($0.redactionStatus ?? "active") == "active" }.map(\.sourceId)
     if let conversationId { sources.append(conversationId) }
     return !sources.isEmpty && sources.allSatisfy { $0.map(conversations.contains) ?? false }
@@ -19,9 +21,15 @@ extension MemoryStorage {
       database, sql: "SELECT backendId FROM transcription_sessions WHERE deleted = 1 AND backendId IS NOT NULL")
   }
 
-  /// Hides the memories whose only source is a deleted conversation. `updatedAt`
-  /// stays as it is, so the server's copy still counts as the newer one and can
-  /// bring a memory back when it names another source.
+  func deletedConversationIDs() async throws -> Set<String> {
+    try await ensureInitialized().read { try Self.deletedConversationIDs(in: $0) }
+  }
+
+  /// `updatedAt` of a memory that is hidden with its conversation. Any copy from the
+  /// server is newer, so it can bring the memory back when it names another source.
+  static let hiddenWithConversation = Date(timeIntervalSince1970: 0)
+
+  /// Hides the memories whose only source is a deleted conversation.
   @discardableResult
   func hideMemories(ofDeletedConversation conversationId: String) async throws -> Int {
     let db = try await ensureInitialized()
@@ -32,8 +40,9 @@ extension MemoryStorage {
         .filter(Column("deleted") == false)
         .filter(Column("conversationId") == conversationId || Column("ledgerEvidenceJson").like("%\(conversationId)%"))
         .fetchAll(database)
-        .filter { $0.toServerMemory()?.comesOnly(from: deleted) ?? true }
-      try MemoryRecord.filter(keys: hidden.compactMap(\.id)).updateAll(database, Column("deleted").set(to: true))
+        .filter { $0.toServerMemory()?.comesOnly(from: deleted) ?? false }
+      try MemoryRecord.filter(keys: hidden.compactMap(\.id)).updateAll(
+        database, Column("deleted").set(to: true), Column("updatedAt").set(to: Self.hiddenWithConversation))
       return hidden
     }
     if !hidden.isEmpty {
