@@ -109,3 +109,10 @@ func TestDreamJournalAudience(t *testing.T) {
 		}
 	}
 }
+
+func TestOrderedFieldsTruthUsesValues(t *testing.T) {
+	t.Parallel()
+	if truthy(orderedFields{}) || !truthy(orderedFields{values: map[string]any{"x": nil}}) {
+		t.Fatal("ordered fields should be truthy exactly when values are present")
+	}
+}
