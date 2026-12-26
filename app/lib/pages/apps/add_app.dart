@@ -18,6 +18,7 @@ import 'package:omi/pages/apps/widgets/notification_scopes_chips_widget.dart';
 import 'package:omi/pages/payments/payment_method_provider.dart';
 import 'package:omi/pages/payments/payments_page.dart';
 import 'package:omi/providers/app_provider.dart';
+import 'package:omi/providers/auth_provider.dart';
 import 'package:omi/ui/ui.dart';
 import 'package:omi/utils/other/temp.dart';
 import 'package:omi/widgets/confirmation_dialog.dart';
@@ -411,7 +412,10 @@ class _AddAppPageState extends State<AddAppPage> {
                         const SizedBox(height: 10),
                         GestureDetector(
                           onTap: () {
-                            launchUrl(Uri.parse('https://omi.me/pages/privacy'));
+                            launchUrl(
+                              Uri.parse(AuthenticationProvider.privacyPolicyUrl),
+                              mode: AuthenticationProvider.legalPageMode,
+                            );
                           },
                           child: Text.rich(
                             TextSpan(

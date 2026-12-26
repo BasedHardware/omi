@@ -5441,5 +5441,6 @@
     "freshKickerAlmostThere": "Fast geschafft",
     "freshUseOnMac": "Nutze Omi auf deinem Mac",
     "freshWhileYouWait": "Während du wartest",
-    "freshTrialReminder": "Wir erinnern dich, bevor deine Testphase endet."
+    "freshTrialReminder": "Wir erinnern dich, bevor deine Testphase endet.",
+    "doubleTapAskOmi": "Omi fragen (einzelnes Tippen deaktiviert)"
 }

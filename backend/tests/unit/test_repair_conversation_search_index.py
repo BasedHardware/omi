@@ -8,9 +8,11 @@ import logging
 import re
 from types import SimpleNamespace
 from typing import Any
+from unittest.mock import Mock
 
 import pytest
 
+from database import conversation_search_index_jobs
 from scripts import repair_conversation_search_index as repair
 from utils.conversations import typesense_index
 
@@ -164,6 +166,32 @@ def test_failed_source_read_touches_nothing_and_is_an_error(tmp_path):
     totals = run(items, source(items, RuntimeError('timed out')), index, tmp_path)
     assert index.calls == []
     assert (totals.errors, totals.timeouts, totals.deleted) == (1, 0, 0)
+
+
+@pytest.mark.parametrize('failure', ['upsert', 'delete', 'opted_out_delete', 'source_read'])
+def test_failed_item_is_left_to_the_checkpoint_not_the_retry_queue(tmp_path, monkeypatch, failure):
+    enqueue = Mock()
+    monkeypatch.setattr(conversation_search_index_jobs, 'enqueue', enqueue)
+    items = make_items(1)
+    firestore = source(items, {'delete': None, 'source_read': RuntimeError('timed out')}.get(failure, LIVE))
+    if failure == 'opted_out_delete':
+        firestore.docs['users/user-a'] = {'data_protection_level': 'e2ee'}
+    index = Typesense(stored=('conv-0',), fail=lambda n: ReadTimeout('timed out'))
+    assert run(items, firestore, index, tmp_path).errors == 1
+    enqueue.assert_not_called()
+
+    # The same failure outside the script does ask for a retry.
+    monkeypatch.setattr(typesense_index, '_typesense_client', lambda: index)
+    assert not typesense_index.sync_conversation_index_after_write(
+        'user-a', 'conv-0', firestore_client=firestore, db_client=firestore
+    )
+    enqueue.assert_called_once()
+
+    # A resume picks the item up again.
+    if failure == 'source_read':
+        firestore.docs.update(source(items).docs)
+    index.fail = lambda n: None
+    assert run(items, firestore, index, tmp_path).errors == 0
 
 
 def test_unindexable_live_source_is_reported_not_removed(tmp_path):
@@ -507,11 +535,23 @@ def test_no_identifier_reaches_output_logs_or_checkpoint(tmp_path, monkeypatch, 
     wire_main(monkeypatch, firestore, lambda timeout: index)
     caplog.set_level(logging.DEBUG)
 
-    # Control: the same failure does log the identifiers outside the script.
+    # The index module logs the failure without identifiers, whoever calls it.
     with monkeypatch.context() as patch:
         patch.setattr(typesense_index, '_typesense_client', lambda: index)
-        assert not typesense_index.delete_conversation_index_doc(uid, cid)
+        assert not typesense_index.delete_conversation_index_doc(uid, cid, record_retry=False)
+    assert 'ReadTimeout' in caplog.text and 'sentinel' not in caplog.text
+    caplog.clear()
+
+    # Control: a client library that logs the item is captured here, so the script has something to suppress.
+    def fail(call: int) -> Exception:
+        logging.getLogger('typesense').warning('request failed %s/%s', uid, cid)
+        return ReadTimeout(f'timed out {uid} {cid}')
+
+    index.fail = fail
+    with pytest.raises(ReadTimeout):
+        index.upsert({'id': cid})
     assert uid in caplog.text and cid in caplog.text
+    index.calls.clear()
     caplog.clear()
     capfd.readouterr()
 
@@ -529,6 +569,7 @@ def test_no_identifier_reaches_output_logs_or_checkpoint(tmp_path, monkeypatch, 
     assert repair.main(arguments) == 1
     output = capfd.readouterr()
     assert json.loads(output.out)['errors'] == 3
+    assert len(index.calls) == 2  # the third item failed on its source read
     assert 'sentinel' not in output.out + output.err + caplog.text + checkpoint.read_text()
     assert logging.root.manager.disable == logging.NOTSET
 

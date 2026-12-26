@@ -75,16 +75,16 @@ def _install(monkeypatch, transfer_result):
         lambda uid, new_id, conversation_ids: events.append(('merge_completed', new_id)),
     )
 
-    def process(uid, language, conversation, *, created_webhook_observer=None, **kwargs):
+    def process(uid, language, conversation, *, when_permanent=None, **kwargs):
         # process_conversation's MERGE contract (not a reprocess): send the created
-        # webhook during processing, or hand that send to the observer.
+        # webhook during processing, or hand that send to the merge.
         def send():
             events.append(('created_webhook', conversation.id))
 
-        if created_webhook_observer is None:
+        if when_permanent is None:
             send()
         else:
-            created_webhook_observer(send)
+            when_permanent(send)
         return conversation
 
     monkeypatch.setattr(sys.modules['utils.conversations.process_conversation'], 'process_conversation', process)

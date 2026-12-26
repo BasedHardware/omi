@@ -392,6 +392,15 @@ def _restore_runtime_stage():
 
 
 @pytest.fixture(autouse=True)
+def no_deleted_conversations(monkeypatch):
+    """Unit tests have no Firestore, so conversation processing sees nothing deleted unless a test says so."""
+    for name in ('process_conversation', 'lazy_enrichment', 'export_marker'):
+        module = sys.modules.get(f'utils.conversations.{name}')
+        if hasattr(module, 'deleted_ids'):
+            monkeypatch.setattr(module, 'deleted_ids', lambda uid, ids: set())
+
+
+@pytest.fixture(autouse=True)
 def isolated_dream_dynamic_control(monkeypatch):
     """Unit tests inject flag state instead of reading remote operator config."""
     from config import dream_control
