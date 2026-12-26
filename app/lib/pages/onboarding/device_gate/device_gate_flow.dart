@@ -22,11 +22,14 @@ import 'package:omi/pages/onboarding/permissions/permission_priming_step.dart';
 import 'package:omi/pages/onboarding/primary_language/primary_language_widget.dart';
 import 'package:omi/pages/voice_profile/activation_capture.dart';
 import 'package:omi/providers/appearance_provider.dart';
+import 'package:omi/providers/capture_provider.dart';
 import 'package:omi/providers/device_provider.dart';
 import 'package:omi/providers/usage_provider.dart';
+import 'package:omi/services/capture/capture_mute_source.dart';
 import 'package:omi/services/retention_tuning.dart';
 import 'package:omi/ui/ui.dart';
 import 'package:omi/utils/device.dart';
+import 'package:omi/utils/l10n_extensions.dart';
 import 'package:omi/utils/other/temp.dart';
 import 'package:omi/utils/platform/platform_manager.dart';
 
@@ -218,6 +221,20 @@ class _DeviceGateFlowState extends State<DeviceGateFlow> {
   /// How often the reader was sent back to wait for the Omi: each time is a new Connect screen.
   int _waits = 0;
 
+  /// Connecting an Omi here is asking it to record: a pause left on this phone by the account before
+  /// would leave the training and the first recording without sound.
+  Future<void> _startRecording() async {
+    final capture = context.read<CaptureProvider>();
+    if (!capture.isPaused) return;
+    try {
+      await capture.resumeCapture(source: CaptureMuteSource.deviceSettings);
+    } catch (_) {
+      if (!mounted) return;
+      OmiFeedback.error(context, context.l10n.somethingWentWrong,
+          actionLabel: context.l10n.tryAgain, onAction: () => unawaited(_startRecording()));
+    }
+  }
+
   /// Out of Connect: the wrapper's offer if it has one here, then the training, then the next step.
   /// Connect stays on screen underneath, so a second call in that time does nothing: one step
   /// completion, one pass. From here on a relaunch never asks for a first connection again.
@@ -231,6 +248,7 @@ class _DeviceGateFlowState extends State<DeviceGateFlow> {
         final analytics = PlatformManager.instance.analytics;
         analytics.track('Onboarding Device Choice', properties: {'choice': connected ? 'connected' : 'skipped'});
         analytics.onboardingStepCompleted('Pairing');
+        if (connected) unawaited(_startRecording());
       }
       await SharedPreferencesUtil()
           .saveString(DeviceGateFlow.resumeKey(SharedPreferencesUtil().uid), DeviceGateFlowStep.training.name);
