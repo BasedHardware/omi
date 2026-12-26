@@ -2460,7 +2460,8 @@ async def reconcile(
                     ),
                 )
             # An open skips the backoff: left out, or one person who opens the app often would count as several.
-            day = since and not on_open and datetime.now(timezone.utc) - since >= timedelta(days=1)
+            counts = since and not on_open and reason != 'account_deletion'
+            day = counts and datetime.now(timezone.utc) - since >= timedelta(days=1)
             metrics.safe_metric(lambda: metrics.BLOCKED.labels(reason, 'over_a_day' if day else 'under_a_day').inc())
             blocked = reason
             primary_failed = False

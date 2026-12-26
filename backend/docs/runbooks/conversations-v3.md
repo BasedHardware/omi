@@ -503,7 +503,8 @@ audio lists already fill the document is refused on every pass that loads it, wh
   its claimed lines only, and another copy of its talk gets its own card. Leave a recording that is itself at the limit
   without a reason. Start with one parked owner (`scripts/rollout_cohort.py`). Look at the list again a minute after
   adding them, once every process has read the new membership: an ordinary pass in between can list a recording without
-  the reason. Expect that log line, a cleared park and a falling pending count. Removing the member restores the owner-wide park after the cache refresh. So does turning
+  the reason. Expect that log line, a cleared park and a falling pending count.
+  Removing the member restores the owner-wide park after the cache refresh. So does turning
   the transcript size cap off or storing the owner's cards in parts. Passes then read entries with the reason `full_card`
   as ordinary size holds at once, so no stored row needs a repair. With `CONVERSATIONS_V3_HEAD_SET_ASIDE` off as well
   (it is on in production), the sweep retries such an owner as if nothing were held; the cards come out the same.
@@ -688,8 +689,9 @@ backoff or cursor state stored on the lease document is `work`.
 Watch `omi_conversations_v3_blocked_total{reason,stopped}` and `omi_conversations_v3_adopted_total`; an owner
 blocked for hours needs investigation. An owner whose builder has committed nothing for a day parks about once an hour
 with `stopped="over_a_day"`, so this is about how many owners stand still, by reason:
-`sum by (reason) (increase(omi_conversations_v3_blocked_total{stopped="over_a_day"}[24h])) / 24`. An owner who no longer
-records counts too while an old recording waits. With `CONVERSATIONS_V3_BOUNDED_PENDING` on, a legacy
+`sum by (reason) (increase(omi_conversations_v3_blocked_total{stopped="over_a_day"}[24h])) / 24`. This is a lower
+estimate: an app open that commits starts the day again, and one that is refused delays the hourly retry. An owner who no
+longer records counts too while an old recording waits. With `CONVERSATIONS_V3_BOUNDED_PENDING` on, a legacy
 closure-budget or document-size park gets an early background attempt. A closure-budget park
 starts with eight seeds and can fall back to one. A document-size park starts with one seed.
 The final commit remembers a successful smaller page on the builder lease. Before loading

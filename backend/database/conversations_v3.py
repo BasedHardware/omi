@@ -681,8 +681,10 @@ def record_blocked(
             return False
         count = int(row.get('v3_blocked_count') or 0) + 1
         delay = min(BLOCKED_BACKOFF_MAX, timedelta(minutes=5) * (2 ** min(count - 1, 6)))
-        # A run of parks from before the field starts here too.
-        stopped_since = (row.get('v3_blocked_since') if count > 1 else None) or now
+        # A run of parks from before the field starts here too, and so does one whose stored start is no usable time.
+        stored_since = row.get('v3_blocked_since')
+        usable = count > 1 and isinstance(stored_since, datetime) and stored_since.tzinfo is not None
+        stopped_since = stored_since if usable else now
         update = {
             'v3_blocked_count': count,
             'v3_blocked_since': stopped_since,

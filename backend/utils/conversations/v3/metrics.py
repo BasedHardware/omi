@@ -62,6 +62,7 @@ for _reason in (
     'target_exists',
     'v3_derived_budget',
     'v3_multipart_budget',
+    'v3_multipart_writer_disabled',
     'v3_source_closure_budget',
 ):
     BLOCKED.labels(_reason, 'over_a_day')  # From zero: increase() misses the first count of a new series.
