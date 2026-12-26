@@ -22,7 +22,7 @@ from config.sync_live_dedupe import sync_live_dedupe_active_for
 from config.sync_safety_wal import sync_safety_wal_enabled
 from config.sync_lineage import sync_lineage_resolve_enabled
 from database import recording_cuts, transcript_pointer
-from database.go_conversation_purge import made_by_go
+from database.go_conversation_purge import MAX_MERGE_HOPS, made_by_go
 from database.home_feed_writer import note_stored_conversation
 from database._client import firestore_document_kind, firestore_error_document_path, is_document_size_limit_error
 from database.batch_account_authority_schema import account_recording_policy_denies, recording_policy_denies
@@ -150,6 +150,20 @@ def capture_mismatch(left: dict, right: dict, uid: str | None = None) -> str:
     if not assignment_keys_compatible(left, right, uid):
         fields.append('capture_key')
     return '_'.join(fields) or 'none'
+
+
+def _merged_into(cid: str | None, load: Callable, tombstoned: Callable) -> tuple[str | None, dict | None]:
+    """The living conversation at the end of these redirects, or none: then the audio is matched by time alone."""
+    seen: set[str] = set()
+    while cid and cid not in seen and len(seen) <= MAX_MERGE_HOPS:
+        seen.add(cid)
+        row = load(cid)
+        if tombstoned(cid):
+            raise SyncAssignmentSuperseded('sync target survivor was deleted')
+        if not row or not row.get('sync_merged_into'):
+            return (None, None) if not row or row.get('deleted') else (cid, row)
+        cid = row['sync_merged_into']
+    return None, None
 
 
 def interval_matches(row: dict, incoming: dict) -> bool:
@@ -458,8 +472,6 @@ def assign_in_transaction(
                     raise SyncAssignmentSuperseded('sync target survivor was deleted')
                 target_id, target = redirect_id, nxt
                 redirected = True
-            else:
-                target_id, target = None, None
         elif target and target.get('deleted') and (target.get('smart_merge') or {}).get('role') == 'donor':
             raise SyncAssignmentConflict(
                 'smart merge donor tombstone lacks a redirect', subtype=Reason.DONOR_TOMBSTONE_NO_REDIRECT
@@ -469,6 +481,11 @@ def assign_in_transaction(
         # redirects its late repair audio to the survivor; temporal fallback would
         # recreate the donor as a duplicate row. A deleted survivor supersedes it.
         target_id, target = resolve(target_id)
+    if target and target.get('sync_merged_into'):
+        # Merged by a person or by an earlier sync. Its audio belongs to the living conversation, if it is from that time.
+        target_id, target = _merged_into(target_id, load, tombstoned)
+        if target and not interval_matches(target, incoming):
+            target_id, target = None, None
 
     if discovered_target and target and recording_policy_denies(target, True):
         # A dynamically discovered live target (never an explicit intake target)

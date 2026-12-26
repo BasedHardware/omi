@@ -444,6 +444,7 @@ ROW_ONLY = {
     # Checks the markers itself, next to the read.
     'routers/action_items.py': 1,
     'routers/developer.py': 3,
+    'routers/speaker_tag_prompts.py': 1,
     'utils/developer_item_reads.py': 1,
     'utils/entity_pages.py': 1,
     'utils/recording_speakers.py': 2,
@@ -461,8 +462,6 @@ ROW_ONLY = {
     'utils/conversations/screen_frame_evidence.py': 1,
     'utils/conversations/summary_auto_retry.py': 1,
     'utils/speaker_auto_enroll.py': 1,
-    # Has a change of its own.
-    'routers/speaker_tag_prompts.py': 1,
 }
 
 

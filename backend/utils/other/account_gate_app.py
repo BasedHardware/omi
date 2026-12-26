@@ -90,7 +90,7 @@ async def _edit_history_full(request: Request, _error: Exception) -> Response:
     return await http_exception_handler(request, HTTPException(status, detail=detail))
 
 
-async def _deletion_unknown(request: Request, error: Exception) -> Response:
+async def _deletion_unknown(request: Request, error: BaseException) -> Response:
     path = getattr(request.scope.get('route'), 'path', '')
     logger.warning('conversation check unavailable: %s %s %s', request.method, path, type(error).__name__)
     unavailable = HTTPException(503, detail='Conversation temporarily unavailable', headers={'Retry-After': '2'})
@@ -104,6 +104,8 @@ async def _http_error(request: Request, error: Exception) -> Response:
         for cause in _chain(error):
             if isinstance(cause, _GATE_ERRORS) or is_contention(cause):
                 return await _busy(request, cause)
+            if isinstance(cause, ConversationMarkersUnavailable):
+                return await _deletion_unknown(request, cause)
     # The routes answer 409 for every ValueError; the cause tells a full history from a stale speaker.
     if error.status_code == 409 and any(isinstance(cause, TranscriptRetirementQueueFull) for cause in _chain(error)):
         return await _edit_history_full(request, error)

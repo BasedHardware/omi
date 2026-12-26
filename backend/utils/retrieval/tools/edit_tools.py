@@ -91,6 +91,7 @@ def update_conversation(
         patch['summary_due_at'] = None
     if overview is not None:
         structured['overview'] = overview.strip()
+        structured['sections'] = []  # As the edit screen does: shared pages show sections before the overview.
         patch['user_overview'] = overview.strip()
         patch['summary_due_at'] = None
     patch['structured'] = structured

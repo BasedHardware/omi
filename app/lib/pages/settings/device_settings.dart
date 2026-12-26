@@ -216,6 +216,8 @@ class _DeviceSettingsState extends State<DeviceSettings> {
         return context.l10n.deviceOnboardingMuteUnmute;
       case 2:
         return context.l10n.starConversation;
+      case 3:
+        return context.l10n.doubleTapAskOmi;
       default:
         return context.l10n.endConversation;
     }
@@ -224,7 +226,11 @@ class _DeviceSettingsState extends State<DeviceSettings> {
   Future<void> _pickDoubleTapAction() async {
     final action = await showDoubleTapActionSheet(context, current: SharedPreferencesUtil().doubleTapAction);
     if (action == null || !mounted) return;
-    setState(() => SharedPreferencesUtil().doubleTapAction = action);
+    final prefs = SharedPreferencesUtil();
+    if (prefs.doubleTapAsks != (action == 3)) {
+      _maybeProvider<CaptureProvider>(context, listen: false)?.cancelActiveVoiceSession();
+    }
+    setState(() => prefs.doubleTapAction = action);
   }
 
   Future<void> _findDevice(DeviceProvider provider) async {

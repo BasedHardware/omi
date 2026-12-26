@@ -53,7 +53,12 @@ def _line_label(is_user, person_id):
     return 'user' if is_user else (person_id or None)
 
 
-def members(uid, conversation_id, *, extra_scopes=()) -> tuple[list[dict[str, Any]], str]:
+def members(uid, conversation_id, *, extra_scopes=(), to_edit=False) -> tuple[list[dict[str, Any]], str]:
+    """The conversations of a recording that still exist, and whether that is all of them.
+
+    If the others cannot be checked, a reader gets the open one alone. ``to_edit`` raises
+    ``ConversationMarkersUnavailable`` instead: a rename must not skip them and look complete.
+    """
     anchor = _current_conversation(uid, conversation_id)
     conversation_id = anchor['id']
     if anchor.get('v3_derived') is True:
@@ -68,11 +73,12 @@ def members(uid, conversation_id, *, extra_scopes=()) -> tuple[list[dict[str, An
     if anchor.get('is_locked'):
         raise PermissionError('Conversation is locked')
     try:
-        rows, coverage = _lineage(uid, anchor, extra_scopes)
+        rows, coverage = _lineage(uid, anchor, extra_scopes, to_edit)
     except RecordingLimitExceeded:
         if extra_scopes:
             raise
         # A recording over budget must not block naming lines in the open conversation.
+        anchor = _current_conversation(uid, conversation_id)
         check_budget(1, len(anchor.get('transcript_segments') or []))
         rows, coverage = [anchor], 'partial'
     if coverage == 'partial':
@@ -80,7 +86,7 @@ def members(uid, conversation_id, *, extra_scopes=()) -> tuple[list[dict[str, An
     return [dict(row, transcript_segments=assignment_segments(row)) for row in rows], coverage
 
 
-def _lineage(uid, anchor, extra_scopes) -> tuple[list[dict[str, Any]], str]:
+def _lineage(uid, anchor, extra_scopes, to_edit) -> tuple[list[dict[str, Any]], str]:
     conversation_id = anchor['id']
     scopes = ({s.get('speaker_id_scope') for s in anchor.get('transcript_segments') or []} | set(extra_scopes)) - {
         None,
@@ -111,13 +117,17 @@ def _lineage(uid, anchor, extra_scopes) -> tuple[list[dict[str, Any]], str]:
         for row in rows
         if row and not row.get('deleted') and not row.get('is_locked') and not is_relevance_discarded(row)
     ]
-    others = [row['id'] for row in rows if row['id'] != conversation_id]
-    try:
-        gone = deleted_ids(uid, [key for cid in others for key in marker_ids[cid]])
-    except ConversationMarkersUnavailable:
-        # The open conversation is already checked; naming its lines still works without the others.
-        gone = set(others)
-    rows = [row for row in rows if row['id'] == conversation_id or gone.isdisjoint(marker_ids[row['id']])]
+    if scopes:
+        try:
+            # Again for the open conversation: it can be deleted while the others are read.
+            gone = deleted_ids(uid, [key for row in rows for key in marker_ids[row['id']]])
+            rows = [row for row in rows if gone.isdisjoint(marker_ids[row['id']])]
+        except ConversationMarkersUnavailable:
+            if to_edit:
+                raise
+            rows = [row for row in rows if row['id'] == conversation_id]
+        if all(row['id'] != conversation_id for row in rows):
+            raise LookupError('Conversation not found')
     if len(rows) != len(ids) or any(row.get(SCOPE_INDEX_AT_CREATION_FIELD) is not True for row in rows):
         coverage = 'partial'
     return rows, coverage
@@ -162,7 +172,7 @@ def transcript(uid, conversation_id):
 
 def assign(uid, conversation_id, body: RecordingSpeakerRequest, background_tasks):
     check_budget(len({s.conversation_id for s in body.selections}), sum(len(s.segment_ids) for s in body.selections))
-    rows, coverage = members(uid, conversation_id)
+    rows, coverage = members(uid, conversation_id, to_edit=True)
     by_id = {row['id']: row for row in rows}
     selections = [
         (
@@ -197,7 +207,7 @@ def assign(uid, conversation_id, body: RecordingSpeakerRequest, background_tasks
         or []
     }
     if selected_scopes - anchor_scopes:
-        rows, coverage = members(uid, conversation_id, extra_scopes=selected_scopes)
+        rows, coverage = members(uid, conversation_id, extra_scopes=selected_scopes, to_edit=True)
         by_id = {row['id']: row for row in rows}
     targets = {}
     voice_cache, segment_voice_cache, expanded = {}, {}, set()
@@ -332,7 +342,9 @@ def assign(uid, conversation_id, body: RecordingSpeakerRequest, background_tasks
             applied.append({'conversation_id': raw['id'], 'applied_count': len(resolved)})
         except (ValueError, LookupError, PermissionError):
             applied.append({'conversation_id': cid, 'applied_count': 0, 'error': 'stale_speaker'})
-        except Exception:
+        except Exception as error:
+            if isinstance(error, ConversationMarkersUnavailable) and all(row.get('error') for row in applied):
+                raise  # Nothing is written yet, so the whole request can be sent again.
             # Earlier members may already be committed. Report every outcome so
             # clients never roll those labels back after a later member fails.
             record_fallback(component='other', from_mode='other', to_mode='none', reason='other', outcome='degraded')

@@ -97,7 +97,7 @@ TRANSCRIPT_UNREADABLE_REASON = 'transcript_unreadable'
 # Holds a new content revision must be able to clear: ``mark`` reopens the row and only
 # the newest bytes are classified. ``HELD_DOCUMENT_SIZE_LIMIT`` keeps its existing
 # rollover semantics and is deliberately not listed here.
-TERMINAL_HOLD_REASONS = frozenset({TRANSCRIPT_UNREADABLE_REASON})
+TERMINAL_HOLD_REASONS = frozenset({TRANSCRIPT_UNREADABLE_REASON, ConsumerReason.SUMMARY_CLAIM_TOO_LARGE.value})
 
 
 def custody_deferred_since(row: Row, reason: str, now: float) -> float:
