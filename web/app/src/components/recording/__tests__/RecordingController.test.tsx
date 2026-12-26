@@ -9,6 +9,7 @@ import {
 } from '@/components/recording/RecordingContext';
 
 const doubles = vi.hoisted(() => ({
+  recorder: { uid: 'recorder' },
   channel: {
     onmessage: null as null | ((event: MessageEvent) => void),
     postMessage: vi.fn(),
@@ -63,6 +64,7 @@ vi.mock('@/lib/transcriptionSocket', async (importOriginal) => ({
   }),
 }));
 
+vi.mock('@/lib/firebase', () => ({ auth: { currentUser: doubles.recorder } }));
 vi.mock('@/lib/api', () => ({
   getTranscriptionPreferences: vi.fn().mockResolvedValue({ language: 'en' }),
   processInProgressConversation: vi.fn().mockResolvedValue(undefined),
@@ -186,6 +188,7 @@ describe('RecordingController server batch flow', () => {
     expect(screen.getByText('live')).toBeInTheDocument();
     expect(doubles.finalizeConversationById).toHaveBeenLastCalledWith(
       'server-web-conversation',
+      doubles.recorder,
     );
     fireEvent.click(screen.getByRole('button', { name: 'Start' }));
     await waitFor(() => expect(screen.getByText('recording')).toBeInTheDocument());
