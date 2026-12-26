@@ -764,18 +764,7 @@ class AuthService {
     NSLog("OMI AUTH: Got Apple identity token")
 
     // Save user name if provided (Apple only sends name on first sign-in)
-    var capturedFreshAppleName = false
-    if let fullName = appleCredential.fullName {
-      let given = fullName.givenName ?? ""
-      let family = fullName.familyName ?? ""
-      if !given.isEmpty {
-        givenName = given
-        familyName = family
-        capturedFreshAppleName = true
-        NSLog("OMI AUTH: Saved name from Apple")
-        postNameDidUpdate()
-      }
-    }
+    let freshAppleName = appleCredential.fullName.flatMap { ($0.givenName ?? "").isEmpty ? nil : $0 }
     if let email = appleCredential.email {
       AuthState.shared.userEmail = email
     }
@@ -815,9 +804,16 @@ class AuthService {
       FirebaseAuthAvailability.recordNativeAppleFallback(reason: fallbackReason)
     }
 
+    // The name belongs to the account that is in place only from here on.
+    if let freshAppleName {
+      givenName = freshAppleName.givenName ?? ""
+      familyName = freshAppleName.familyName ?? ""
+      NSLog("OMI AUTH: Saved name from Apple")
+      postNameDidUpdate()
+    }
     if givenName.isEmpty {
       loadNameFromBackendIfNeeded()
-    } else if capturedFreshAppleName {
+    } else if freshAppleName != nil {
       // Session is live now; persist the first-auth Apple name to Firebase +
       // backend so it survives reinstalls (Apple won't resend it).
       let capturedName = displayName
@@ -839,7 +835,6 @@ class AuthService {
     Task { await FloatingBarUsageLimiter.shared.fetchPlan() }
 
     NSLog("OMI AUTH: Apple Sign in complete!")
-    fetchConversations()
   }
 
   // MARK: - Sign in with Google (Web OAuth Flow)
@@ -1027,13 +1022,6 @@ class AuthService {
         throw AuthError.cancelled
       }
 
-      // Save user info from OAuth response immediately (before Firebase sign-in)
-      // This ensures we have the name even if Firebase session doesn't persist
-      if let extractedGivenName = tokenResult.givenName, !extractedGivenName.isEmpty {
-        givenName = extractedGivenName
-        familyName = tokenResult.familyName ?? ""
-        NSLog("OMI AUTH: Saved name from OAuth")
-      }
       if let extractedEmail = tokenResult.email {
         AuthState.shared.userEmail = extractedEmail
       }
@@ -1099,6 +1087,14 @@ class AuthService {
         throw AuthError.cancelled
       }
 
+      // The name belongs to the account that is in place only from here on.
+      if let extractedGivenName = tokenResult.givenName, !extractedGivenName.isEmpty {
+        givenName = extractedGivenName
+        familyName = tokenResult.familyName ?? ""
+        NSLog("OMI AUTH: Saved name from OAuth")
+        postNameDidUpdate()
+      }
+
       // Try to load name from backend profile (Firestore), then Firebase Auth as fallback
       if givenName.isEmpty {
         loadNameFromBackendIfNeeded()
@@ -1132,9 +1128,6 @@ class AuthService {
       Task { await FloatingBarUsageLimiter.shared.fetchPlan() }
 
       NSLog("OMI AUTH: Sign in complete!")
-
-      // Fetch conversations after successful sign-in
-      fetchConversations()
 
     } catch AuthError.cancelled {
       // User-initiated cancel: clear any stale error and stay silent.
@@ -2490,34 +2483,6 @@ class AuthService {
     return nil
   }
 
-  // MARK: - Fetch User Conversations
-
-  /// Fetches and logs user conversations (called after sign-in or on startup)
-  func fetchConversations() {
-    Task {
-      do {
-        log("Fetching user conversations...")
-        let conversations = try await APIClient.shared.getConversations(limit: 10)
-        log("Fetched \(conversations.count) conversations")
-
-        for (index, conversation) in conversations.prefix(5).enumerated() {
-          log(
-            "[\(index + 1)] \(conversation.structured.emoji) \(conversation.title) (\(conversation.formattedDuration))")
-          if !conversation.overview.isEmpty {
-            let preview = String(conversation.overview.prefix(100))
-            log("    Summary: \(preview)\(conversation.overview.count > 100 ? "..." : "")")
-          }
-        }
-
-        if conversations.count > 5 {
-          log("... and \(conversations.count - 5) more conversations")
-        }
-      } catch {
-        logError("Failed to fetch conversations", error: error)
-      }
-    }
-  }
-
   // MARK: - Sign Out
 
   /// The backend has durably admitted deletion. Persist the cleanup owner before any local transition so a
@@ -2554,6 +2519,10 @@ class AuthService {
           try await RewindDatabase.shared.applyAcceptedAccountDeletionLocalDataPolicy(
             ownerID: signingOutUserID ?? previousOwner,
             accepted: acceptedAccountDeletion)
+          if acceptedAccountDeletion, let signingOutUserID {
+            AccountSettings.erase(signingOutUserID, sharedFolder: LocalSkillsStore.sharedRootURL)
+            await AccountSettings.announceChange()
+          }
         })
     else {
       log("AuthService: stale sign-out completion ignored")

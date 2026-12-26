@@ -153,6 +153,7 @@ final class EffectiveOwnerDatabaseBoundaryTests: XCTestCase {
         Self.restore(override, forKey: .automationOwnerOverride, in: defaults)
         Self.restore(backup, forKey: .automationOwnerABackup, in: defaults)
       })
+    RuntimeOwnerAuthorityTestFixture.clearAccountSettings()
     for ownerID in createdOwnerIDs {
       try? FileManager.default.removeItem(at: userDirectory(ownerID))
     }

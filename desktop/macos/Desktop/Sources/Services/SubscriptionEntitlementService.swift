@@ -154,13 +154,15 @@ final class SubscriptionEntitlementService: @unchecked Sendable {
     } catch {
       response = nil
     }
-    withLock {
+    return withLock {
+      // Invalidated meanwhile: this answer is for an earlier session.
+      guard !Task.isCancelled else { return nil }
       inflight = nil
       if let response {
         cached = (response, now().addingTimeInterval(ttl))
       }
+      return response
     }
-    return response
   }
 }
 

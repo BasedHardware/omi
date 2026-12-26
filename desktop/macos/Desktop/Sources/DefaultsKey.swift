@@ -33,6 +33,14 @@ enum DefaultsKey: String {
   /// account deletion. It survives a crash between HTTP acceptance and the
   /// owner transition, and is cleared only after local teardown completes.
   case acceptedAccountDeletionOwnerId = "accepted_account_deletion_owner_id"
+  /// Rewind and task chat settings, kept per account by `AccountSettings`.
+  case rewindRetentionDays
+  case rewindExcludedApps
+  case rewindRemovedDefaultApps
+  case taskChatAgentEnabled
+  case taskAgentWorkingDirectory
+  case taskAgentPromptPrefix
+  case taskAgentDefaultPrompt
   /// Non-prod gauntlet owner swap: synthetic kernel owner that must NOT replace
   /// `auth_userId` (that mismatch triggers AuthService.clearTokens()).
   case automationOwnerOverride = "automation_owner_override"
@@ -314,6 +322,8 @@ extension UserDefaults {
   func bool(forKey key: DefaultsKey) -> Bool { bool(forKey: key.rawValue) }
   func integer(forKey key: DefaultsKey) -> Int { integer(forKey: key.rawValue) }
   func double(forKey key: DefaultsKey) -> Double { double(forKey: key.rawValue) }
+  func array(forKey key: DefaultsKey) -> [Any]? { array(forKey: key.rawValue) }
+  func stringArray(forKey key: DefaultsKey) -> [String]? { stringArray(forKey: key.rawValue) }
   func string(forKey key: ScopedDefaultsKey) -> String? { string(forKey: key.rawValue) }
   func data(forKey key: ScopedDefaultsKey) -> Data? { data(forKey: key.rawValue) }
   func bool(forKey key: ScopedDefaultsKey) -> Bool { bool(forKey: key.rawValue) }

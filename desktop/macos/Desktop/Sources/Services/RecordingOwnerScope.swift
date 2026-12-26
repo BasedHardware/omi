@@ -58,7 +58,8 @@ enum RecordingOwnerScope {
     priority: _Concurrency.TaskPriority? = nil,
     _ operation: @escaping @Sendable () async -> Void
   ) -> Task<Void, Never>? {
-    guard let session = authorization ?? RuntimeOwnerIdentity.captureAuthorizationSnapshot(expectedOwnerID: ownerID)
+    guard let session = authorization ?? RuntimeOwnerIdentity.captureAuthorizationSnapshot(),
+      ownerID == nil || ownerID == session.ownerID
     else { return nil }
     return Task.detached(priority: priority) { await $authorization.withValue(session) { await operation() } }
   }

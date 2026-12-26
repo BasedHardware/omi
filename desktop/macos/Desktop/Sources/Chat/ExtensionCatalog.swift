@@ -129,7 +129,7 @@ enum ExtensionCatalog {
     Source(kind: .skill, feed: .githubSkillsRepo(repo: "obra/superpowers", ref: "main")),
   ]
 
-  static var configURL: URL { LocalSkillsStore.rootURL.appendingPathComponent("catalogs.json") }
+  static var configURL: URL { LocalSkillsStore.sharedRootURL.appendingPathComponent("catalogs.json") }
 
   /// Sources for one kind, from `~/.omi/catalogs.json`, falling back to the defaults. A file that
   /// lists catalogs for only one kind still gets the default for the other.

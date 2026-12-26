@@ -141,7 +141,7 @@ Bundle vs PostHog vs `runtime_env` is catalogued in [`backend/docs/feature-flag-
 
 ### User MCP Servers & Skills (Apps page)
 User-managed MCP servers (~/.omi/mcp.json, incl. native OAuth) and skills
-(`~/.omi/skills/<slug>/SKILL.md`), fully local and fail-open. Contract and
+(`~/.omi/skills/<slug>/SKILL.md`), local, per account, fail-open. Contract and
 runtime wiring: [`.github/agent-docs/desktop-user-extensions.md`](../../.github/agent-docs/desktop-user-extensions.md).
 
 ## Development Workflow

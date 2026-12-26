@@ -159,6 +159,21 @@ final class DeviceProvider: ObservableObject {
     if let persistedDevice {
       logger.info("Loaded paired device: \(persistedDevice.displayName)")
     }
+
+    notificationCenter.publisher(for: .accountSettingsDidChange)
+      .sink { [weak self] _ in Task { @MainActor in await self?.reloadPairedDevice() } }
+      .store(in: &cancellables)
+  }
+
+  /// The paired device is one of the account's settings.
+  func reloadPairedDevice() async {
+    await usePairedDevice(Self.loadPairedDevice(from: userDefaults), insteadOf: pairedDevice)
+  }
+
+  private func usePairedDevice(_ device: BtDevice?, insteadOf current: BtDevice?) async {
+    guard device?.id != current?.id else { return }
+    await sessionCoordinator.replacePairedDevice(device)
+    resetSessionPresentation(scheduleReconnectNotification: false)
   }
 
   /// Initialize Bluetooth bindings - call this when Bluetooth features are needed
@@ -304,6 +319,7 @@ final class DeviceProvider: ObservableObject {
     reconnectRequest: DeviceReconnectRequest?
   ) async {
     errorMessage = nil
+    let session = RuntimeOwnerIdentity.captureAuthorizationSnapshot()
 
     do {
       let connection: DeviceConnection
@@ -313,10 +329,16 @@ final class DeviceProvider: ObservableObject {
         connection = try await sessionCoordinator.connect(to: device)
       }
       let generation = connection.sessionGeneration
-
-      // Save as paired device
-      savePairedDevice(connection.device)
-      recordPairingAnalytics(for: connection.device)
+      guard sessionCoordinator.isReady(generation: generation) else { return }
+      // The device is one of the settings of the account that connected it.
+      if session == RuntimeOwnerIdentity.captureAuthorizationSnapshot() {
+        // Save as paired device
+        savePairedDevice(connection.device)
+        recordPairingAnalytics(for: connection.device)
+      } else {
+        await usePairedDevice(Self.loadPairedDevice(from: userDefaults), insteadOf: connection.device)
+        guard sessionCoordinator.isReady(generation: generation) else { return }
+      }
 
       // Start battery monitoring
       await startBatteryMonitoring(connection: connection, generation: generation)

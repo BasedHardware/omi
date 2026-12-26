@@ -138,6 +138,7 @@ final class TaskChatCoordinator: ObservableObject {
     activeWorkstreamId = nil
     activeThreadProjection = nil
     activeTaskState = nil
+    workspacePath = TaskAgentSettings.shared.workingDirectory
     isPanelOpen = false
     isOpening = false
     errorMessage = nil

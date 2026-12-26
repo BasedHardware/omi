@@ -9,6 +9,8 @@ covers:
   - desktop/macos/Desktop/Sources/MainWindow/Pages/MemoryExport/MemoryExportDestination.swift
   - desktop/macos/Desktop/Sources/MainWindow/Pages/MemoryExport/MemoryExportModels.swift
   - desktop/macos/Desktop/Sources/MemoryExportService.swift
+  - desktop/macos/Desktop/Sources/NotionConnect/MemoryExportServiceNotion.swift
+  - desktop/macos/Desktop/Sources/NotionConnect/NotionMCPConnector.swift
   - desktop/macos/Desktop/Sources/Integrations/AgentContextSkillInstaller.swift
   - desktop/macos/Desktop/Sources/MemoryExportExecutor.swift
   - desktop/macos/Desktop/Sources/MainWindow/Pages/MemoryExportDestinationSheet.swift

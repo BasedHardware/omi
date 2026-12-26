@@ -851,6 +851,7 @@ private final class TwoSiriAccounts {
     UserDefaults(suiteName: suite)?.removePersistentDomain(forName: suite)
     await RewindDatabase.shared.close()
     await fixture.restore()
+    RuntimeOwnerAuthorityTestFixture.clearAccountSettings()
     RewindDatabase.currentUserId = nil
     for owner in [first, second] {
       try? FileManager.default.removeItem(at: RewindStorageTestIsolation.userDirectory(for: owner))
@@ -999,7 +1000,9 @@ extension SiriIntentServiceTests {
     SiriDonations.donate { await donations.delete("held back") }
     await donations.waitForRequest()
     let system = IndexDeletions()
-    let first = Task { await SiriDonations.wipe { await system.delete("\($0)") } }
+    let first = Task {
+      await SiriDonations.wipe(waitingForDonation: .seconds(3600)) { await system.delete("\($0)") }
+    }
     let end = ContinuousClock.now + .seconds(60)
     while SiriDonations.eligible("task"), ContinuousClock.now < end { await Task.yield() }
     let early = await system.requested

@@ -1307,7 +1307,7 @@ extension SBOnboardingModel {
         memoryCount: result.memoryCount,
         lastDeltaCount: result.newItems
       )
-      markGoogleContextImported(contextID)
+      if RecordingOwnerScope.isAuthorized { markGoogleContextImported(contextID) }
       return .success(
         message: message,
         metrics: ConnectorImportRunner.RunMetrics(

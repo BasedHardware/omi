@@ -297,11 +297,8 @@ actor SuggestionAssistant: ProactiveAssistant {
   /// Fire-and-forget goal refresh. Never awaited by grounding: the next evaluation gets the
   /// fresher list, this one is not delayed for it.
   ///
-  /// Owner-scoped end to end. Goals are personal, and `getGoals()` documents that its
-  /// short-lived shared cache is **not** owner-validated — an unsnapshotted call can hand
-  /// back the previous account's goals, which would then sit in this cache and be pasted
-  /// into the next owner's prompt for up to `goalsRefreshInterval`. So: capture a snapshot,
-  /// fetch under it, and store only if that authorization is still current on arrival.
+  /// Owner-scoped end to end: capture a snapshot, fetch under it, and store only if that
+  /// authorization is still current on arrival.
   private func refreshGoalsIfStale() {
     guard Date().timeIntervalSince(lastGoalsRefresh) >= goalsRefreshInterval else { return }
     guard let snapshot = RuntimeOwnerIdentity.captureAuthorizationSnapshot() else {

@@ -32,6 +32,11 @@ class LiveTranscriptMonitor: ObservableObject {
     savedSegments = []
   }
 
+  func reset() {
+    segments = []
+    savedSegments = []
+  }
+
   /// Check if there are any segments
   var isEmpty: Bool {
     segments.isEmpty
