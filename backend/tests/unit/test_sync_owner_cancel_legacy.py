@@ -383,3 +383,22 @@ def test_projected_audio_is_never_reported_cancelled(mixed):
             assert store.rows[('summary', OWNER, 'current')]['seconds'] == 90
         else:
             assert store.rows == before
+
+
+@pytest.mark.parametrize('state', ['gone', 'purged', 'retained'])
+def test_mixed_cancellation_after_go_settlement_preserves_processed_part(state):
+    store = MemoryLegacyStore()
+    processed = hold(30, state=state, go_usage_job='bp_go_job', go_usage_seconds=0.25)
+    held_upload(store, {'h1': processed, 'h2': hold(10)}, raw_capture_paths=['shared'])
+    key = ('hold', OWNER, 'h1')
+    if state == 'gone':
+        del store.rows[key]
+    expected = Outcome.ALREADY_PROCESSED if state == 'retained' else Outcome.NOT_CANCELLABLE
+    eraser = FakeLegacyEraser(store, fail_holds=1)
+    assert cancel(store, eraser).outcome is Outcome.IN_PROGRESS
+    for _ in range(2):
+        assert cancel(store, eraser).outcome is expected
+        assert not eraser.archives and len(eraser.erased) == 1
+        assert ('hold', OWNER, 'h2') not in store.rows
+        assert store.rows.get(key) == (None if state == 'gone' else processed)
+        assert store.rows[('ledger', OWNER, CONTENT)]['raw_capture_paths'] == ['shared']
