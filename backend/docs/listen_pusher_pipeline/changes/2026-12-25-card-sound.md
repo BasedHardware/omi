@@ -33,16 +33,16 @@ Only sound changes: claims, words, notes, summaries, minutes and transcription a
 also marks what the conversation plays there, so lent sound goes with the conversation. For a piece whose file was
 replaced since, or that names no time, that is the time the conversation claims on any of its recordings. Time another
 conversation claims stays, as before. A conversation shows no title and no line across a deletion on a recording it
-names, so lent sound is not marked inside the whole time of another living conversation that claims part of the same
-recording. The recording still holds that sound, and the neighbour can play it if it later gets live words around it,
-as before. Only where the deleted conversation claims nothing on the recording but is known to play it, all of that
-sound outside the claims of others is marked, also as before.
-On a recording that another living conversation claims, a mark needs a start before its end: any other mark hides all
-of that conversation. A claim on a single instant is marked a millisecond around it, cut where another claim starts or
-ends. When claims touch the instant from both sides nothing is left, so the bare instant is marked and hides them:
-without it the next line across that instant would show the deleted word. The builder drops a line of one instant also
-at the edge of a mark (`outline._deleted`). A claim without a start or an end marks only time outside the living ones,
-and on a recording nobody else claims, the whole time of the deleted conversation.
+names, and gets no notes when the deletion reaches one of its lines, so lent sound is not marked inside the whole time
+of another living conversation that claims part of the same recording. The recording still holds that sound, and the
+neighbour can play it if it later gets live words around it, as before. Only where the deleted conversation claims
+nothing on the recording but is known to play it, all of that sound outside the claims of others is marked, also as
+before. On a recording that another living conversation claims, a mark needs a start before its end: any other mark
+hides all of that conversation. A claim on a single instant is marked a millisecond around it, cut where another claim
+starts or ends. When claims touch the instant from both sides nothing is left, so the bare instant is marked and hides
+them: without it the next line across that instant would show the deleted word. The builder drops a line of one instant
+also at the edge of a mark (`outline._deleted`). A claim without a start or an end marks only time outside the living
+ones, and on a recording nobody else claims, the whole time of the deleted conversation.
 
 How this fits [one commit per delete](2026-12-24-card-delete-one-commit.md):
 

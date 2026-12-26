@@ -81,7 +81,7 @@ def _played(row, rid, recording):
         try:
             file = next(af for af in recording.get('audio_files') or [] if af.get('id') == piece.get('audio_file_id'))
             origin = playback_origin(file, recording)
-            yield tuple(origin + timedelta(seconds=piece[edge]) for edge in ('start', 'end'))
+            yield origin and tuple(origin + timedelta(seconds=piece[edge]) for edge in ('start', 'end'))
         except (ArithmeticError, AttributeError, KeyError, StopIteration, TypeError, ValueError):
             yield None
 
