@@ -14,6 +14,7 @@ import pytest
 
 from database import conversation_merge_jobs as jobs, conversation_tombstones, review_overlay_merge
 from database.conversation_markers import ConversationMarkersUnavailable
+from database.conversation_merge_policy import TARGET_JOB
 from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore
 from utils.conversations import merge_conversations as merge, merge_conversations_job, process_conversation as pc
 
@@ -78,14 +79,14 @@ async def test_an_unreadable_marker_ends_the_merge_with_every_source_back(world)
 async def test_the_sources_wait_while_nobody_can_tell_if_the_owner_deleted_the_merged_card(world, monkeypatch):
     uid, store, clock = world
     job = jobs.admit(uid, list(SOURCES), True)
-    readable = conversation_tombstones.is_deleted
-    monkeypatch.setattr(conversation_tombstones, 'is_deleted', MagicMock(side_effect=ServiceUnavailable('down')))
+    readable = conversation_tombstones.deletion_of
+    monkeypatch.setattr(conversation_tombstones, 'deletion_of', MagicMock(side_effect=ServiceUnavailable('down')))
 
     assert await merge_conversations_job.run(job['job_id']) == 'recovery_pending'
     merge._delete_conversation_and_related_data.assert_not_called()
     assert statuses(uid, store) == {'merging'}  # Not shown again: the owner may have deleted these words.
 
-    monkeypatch.setattr(conversation_tombstones, 'is_deleted', readable)
+    monkeypatch.setattr(conversation_tombstones, 'deletion_of', readable)
     clock[0] += jobs.LEASE + timedelta(seconds=1)
     assert merge_conversations_job.reconcile(job['job_id']) == 'rolled_back'
     assert statuses(uid, store) == {'completed'}
@@ -117,7 +118,7 @@ async def test_a_failed_summary_gives_every_source_back_even_when_the_first_roll
     job = jobs.admit(uid, list(SOURCES), True)
     # The merged record stays until a rollback removes it.
     target = ('users', uid, 'conversations', job['merge_target_id'])
-    store.rows[target] = {'id': job['merge_target_id'], 'status': 'processing'}
+    store.rows[target] = {'id': job['merge_target_id'], 'status': 'processing', TARGET_JOB: job['job_id']}
     cleanup = MagicMock(side_effect=[False, True])
     monkeypatch.setattr(merge, 'cleanup_failed_merge_target', cleanup)
 

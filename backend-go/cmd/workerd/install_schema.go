@@ -12,7 +12,6 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/sessionstore"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/pg"
@@ -40,7 +39,7 @@ func installSchema(ctx context.Context, command string, lookup lookupEnv, out io
 	}
 	ctx, cancel := context.WithTimeout(ctx, 110*time.Second)
 	defer cancel()
-	pool, err := pgxpool.New(ctx, cfg.databaseURL)
+	pool, err := openPostgresPool(ctx, cfg.databaseURL)
 	if err != nil {
 		return errors.New("cannot open migration pool")
 	}
@@ -171,7 +170,8 @@ func manualOnly(name string) bool {
 		"015_summary_cohort.sql",
 		"018_record_retention.sql",
 		"020_summary_cohort_deletions.sql",
-		"023_speech_due.sql":
+		"023_speech_due.sql",
+		"025_upload_lookup_fastupdate.sql":
 		return true
 	}
 	return false

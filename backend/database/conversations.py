@@ -14,6 +14,7 @@ from database import conversation_visibility_counts, processing_backlog, speaker
 from database.live_speaker_diagnostics import merge_owner_diagnostics as _merge_owner_diagnostics
 from database.live_producer import LiveProducer, permits_flush
 from database.conversation_epoch import EpochWriter, bump_conversation_epoch, bump_conversation_epochs
+from database import conversation_merge_policy
 from database import conversation_recorded_time, conversations_v3_backfill_runs, conversations_v3_fence
 from database import conversation_markers, home_feed_writer, home_visibility_index, pipeline_ledger
 from database.batch_privacy_masked_writes import masked_writes_enabled
@@ -101,7 +102,7 @@ from utils.conversations.home_titles import (
     project_home,
     title_for_stability,
 )
-from utils.conversations import transcribing_hold
+from utils.conversations import home_step, transcribing_hold
 from database.mcp_read_queries import MCP_CONVERSATION_CARD_FIELD_PATHS, MCP_CONVERSATION_TRANSCRIPT_FIELD_PATHS
 from database.quiet_check_retirement import restore_quiet_check_in_transaction, stop_quiet_check_for_conversation
 from database import firestore_write_equality
@@ -888,6 +889,7 @@ def prepare_conversation_for_read(
             if current_portability_read() is not None:
                 raise
             data['transcript_segments'] = []
+    data.pop('action_item_refresh', None)  # Internal task identities and deletion fingerprints.
     data.pop('live_transcript_replay_receipt', None)
     _reveal_user_corrections_for_read(data, uid)
     if is_completed_rule_discard(data):
@@ -1968,6 +1970,7 @@ def upsert_conversation_with_lifecycle(uid: str, conversation_data: dict):
 
     user_ref = db.collection('users').document(uid)
     conversation_ref = user_ref.collection(conversations_collection).document(conversation_data['id'])
+    summary_tx = None
     summary_receipt = None
     delivery_outcome = None
     summary_changed = False
@@ -1978,6 +1981,8 @@ def upsert_conversation_with_lifecycle(uid: str, conversation_data: dict):
     @track_queue_transaction(firestore.transactional)
     def _write_processing_result(transaction):
         nonlocal summary_receipt, summary_changed, delivery_outcome, ledger_stages, source_revision
+        nonlocal summary_tx
+        summary_tx = transaction
         summary_receipt = None
         delivery_outcome = None
         summary_changed = False
@@ -1993,6 +1998,9 @@ def upsert_conversation_with_lifecycle(uid: str, conversation_data: dict):
         source_revision = pipeline_ledger.source_revision(existing_snapshot)
         if getattr(existing_snapshot, 'exists', False):
             existing = existing_snapshot.to_dict() or {}
+            merge_job = write_data.get(conversation_merge_policy.TARGET_JOB)
+            if merge_job is not None and existing.get(conversation_merge_policy.TARGET_JOB) != merge_job:
+                raise conversation_merge_policy.MergeTargetTaken()
             if existing.get('deleted'):
                 return
             if idle_automatic and not preserve_idle_processing_write(existing, write_data):
@@ -2103,6 +2111,7 @@ def upsert_conversation_with_lifecycle(uid: str, conversation_data: dict):
         transaction.set(conversation_ref, stamped)
 
     run_preloaded_transactional(db, _write_processing_result)
+    summary_delivery.report_go_commit(uid, conversation_data['id'], summary_receipt, summary_tx)
     if ledger_stages:
         # After the real commit, in the ledger's own fenced transaction.
         pipeline_ledger.record_summary(
@@ -2230,6 +2239,7 @@ def persist_processing_result_with_lifecycle(
 
     stale_sync_revision = False
     first_completed = False
+    summary_tx = None
     summary_receipt = None
     delivery_outcome = None
     summary_changed = False
@@ -2244,11 +2254,12 @@ def persist_processing_result_with_lifecycle(
     @track_queue_transaction(firestore.transactional)
     def _persist(transaction) -> Literal['stored', 'fenced'] | conversations_v3_fence.PersistenceDecline:
         nonlocal stale_sync_revision, first_completed, summary_receipt, summary_changed, notes_refresh_state_write, delivery_outcome, terminal_refusal, ledger_stages, source_revision
-        nonlocal first_v3_summary
+        nonlocal first_v3_summary, summary_tx
         first_v3_summary = None
         repairs.clear()
         terminal_refusal = None
         summary_changed = False
+        summary_tx = transaction
         summary_receipt = None
         delivery_outcome = None
         stale_sync_revision = False
@@ -2628,6 +2639,8 @@ def persist_processing_result_with_lifecycle(
             outcome if isinstance(outcome, conversations_v3_fence.PersistenceDecline) else None,
         )
     persisted = outcome == 'stored'
+    if persisted:
+        summary_delivery.report_go_commit(uid, conversation_data['id'], summary_receipt, summary_tx)
     if persisted and first_v3_summary is not None:
         v3_metrics.safe_metric(
             lambda: v3_metrics.observe_server_to_summary(first_v3_summary, datetime.now(timezone.utc))
@@ -3277,6 +3290,8 @@ def get_conversations_without_photos(
                 'sync_bridge_pending',
                 # held_for_notes evidence for the legacy Home list (show_held).
                 'sync_processing_hold',
+                'sync_batch_session_id',
+                *home_step.WAIT_FIELDS,
                 'relevance_decision',
                 'sync_relevance_user_kept',
                 'has_photos',

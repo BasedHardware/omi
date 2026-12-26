@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/prometheus/client_golang/prometheus"
 
 	"github.com/BasedHardware/omi/backend-go/internal/platform/pg"
@@ -38,7 +39,14 @@ func (l *leader) Acquire(ctx context.Context) bool {
 		}
 		l.drop(ctx)
 	}
-	conn, err := pgx.Connect(bound, l.dsn)
+	cfg, err := pgxpool.ParseConfig(l.dsn)
+	if err != nil {
+		return false
+	}
+	if err = pg.DetectDisconnects(bound, cfg.ConnConfig); err != nil {
+		return false
+	}
+	conn, err := pgx.ConnectConfig(bound, cfg.ConnConfig)
 	if err != nil {
 		return false
 	}
@@ -88,7 +96,7 @@ func closeConn(ctx context.Context, conn *pgx.Conn) {
 func (l *leader) collector() prometheus.Collector {
 	return prometheus.NewGaugeFunc(prometheus.GaugeOpts{
 		Name: "omi_go_batch_sampler_leader",
-		Help: "1 while this replica holds the lock that lets it take fleet-wide Go Batch samples (custody, ages, held audio); exactly one replica should report 1.",
+		Help: "1 while this replica holds the lock that lets it take fleet-wide Go Batch samples (unpublished sessions, ages, held audio); exactly one replica should report 1.",
 	}, func() float64 {
 		if l.Leading() {
 			return 1

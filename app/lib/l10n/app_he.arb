@@ -10477,7 +10477,7 @@
     "chatScopeAbout": "אודות: {title}",
     "askAboutThisConversation": "שאל על זה",
     "sendRawAudioToOmi": "שליחת שמע גולמי ל-Omi",
-    "sendRawAudioToOmiDescription": "כבו כדי למנוע שליחת שמע גולמי ל-Omi. תמלילים ונתונים הדרושים לתכונות הענן עדיין עשויים להישלח ל-Omi.",
+    "sendRawAudioToOmiDescription": "כיבוי האפשרות מפסיק את שליחת עותק השמע בזמן אמת לצד התמלול מהספק שלך. שאלות קוליות ותכונות אחרות עדיין יכולות לשלוח שמע אל Omi.",
     "findDevice": "איתור",
     "diagnosticsShareFailed": "לא ניתן היה לשתף את האבחון. נסה שוב.",
     "appDisabledTitle": "האפליקציה הזו מושבתת ולא ניתן להתקין אותה.",

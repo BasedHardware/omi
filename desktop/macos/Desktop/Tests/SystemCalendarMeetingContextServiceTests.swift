@@ -92,6 +92,26 @@ final class SystemCalendarMeetingContextServiceTests: XCTestCase {
     }
   }
 
+  @MainActor
+  func testEachAccountGetsItsOwnCopyOfAnEvent() async {
+    let owners = RuntimeOwnerAuthorityTestFixture()
+    let provider = SystemCalendarProviderStub(
+      state: .allowed,
+      snapshots: [
+        snapshot(id: "event", title: "Call", start: referenceDate, end: referenceDate.addingTimeInterval(600))
+      ])
+    let uploader = SystemCalendarUploaderStub()
+    let service = SystemCalendarMeetingContextService(provider: provider, uploader: uploader)
+    let recording = DateInterval(start: referenceDate, duration: 600)
+    for (owner, total) in [("alice", 1), ("alice", 1), ("bob", 2), ("alice", 2)] {
+      await owners.establish(authOwnerID: owner)
+      await service.syncAuthorizedEvents(overlapping: recording)
+      let uploads = await uploader.uploadedPayloads()
+      XCTAssertEqual(uploads.count, total, owner)
+    }
+    await owners.restore()
+  }
+
   func testPayloadSelectionIsBoundedDeduplicatedAndPrivacyScoped() throws {
     let interval = DateInterval(
       start: referenceDate.addingTimeInterval(-1_800),
@@ -165,7 +185,10 @@ final class SystemCalendarMeetingContextServiceTests: XCTestCase {
     XCTAssertEqual(teams?.platform, "Teams")
   }
 
+  @MainActor
   func testDeniedPermissionDoesNotPromptAgainOrReadEvents() async {
+    let owners = RuntimeOwnerAuthorityTestFixture()
+    await owners.establish(authOwnerID: "calendar-test")
     let provider = SystemCalendarProviderStub(state: .notDetermined, grantsAccess: false)
     let uploader = SystemCalendarUploaderStub()
     let service = SystemCalendarMeetingContextService(provider: provider, uploader: uploader)
@@ -180,9 +203,13 @@ final class SystemCalendarMeetingContextServiceTests: XCTestCase {
     XCTAssertEqual(counts.requests, 1)
     XCTAssertEqual(counts.reads, 0)
     XCTAssertTrue(uploaded.isEmpty)
+    await owners.restore()
   }
 
+  @MainActor
   func testAuthorizedSyncUploadsEachEventIdentifierOnlyOnce() async {
+    let owners = RuntimeOwnerAuthorityTestFixture()
+    await owners.establish(authOwnerID: "calendar-test")
     let event = snapshot(
       id: "event-1",
       title: "Weekly sync",
@@ -202,6 +229,7 @@ final class SystemCalendarMeetingContextServiceTests: XCTestCase {
     let counts = await provider.counts()
     XCTAssertEqual(uploaded.map(\.calendarEventID), ["event-1"])
     XCTAssertEqual(counts.reads, 2)
+    await owners.restore()
   }
 
   func testMeetingBriefReadNeverPromptsOrUploads() async {

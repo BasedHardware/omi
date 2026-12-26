@@ -232,6 +232,33 @@ def test_full_32_label_float32_payload_fits_64k_without_precision_truncation():
     assert schema.decode(body) == data
 
 
+def test_excluded_turns_only_veto_overlap_inside_the_recording():
+    wav = audio_unit(1, b'\x01\x00' * (4 * 16000)).wav
+    turns = [
+        {'speaker': 'SPEAKER_00', 'start': 0, 'end': 4},
+        {'speaker': 'SPEAKER_01', 'start': 3, 'end': 4.005},
+        {'speaker': 'SPEAKER_02', 'start': 4.005, 'end': 4.01},
+    ]
+    windows = {}
+    extract = Mock(return_value=VECTOR)
+    payload = schema.extract(
+        wav, turns, 1, extract, exclude_labels={'SPEAKER_01', 'SPEAKER_02'}, measured_windows=windows
+    )
+    assert [(row['label'], row['seconds']) for row in payload['labels']] == [('SPEAKER_00', 3)]
+    assert windows == {'SPEAKER_00': [(1, 4)]}
+    extract.assert_called_once()
+
+
+@pytest.mark.parametrize('start, end, excluded', [(3, 4.005, False), (3, float('inf'), True), (5, 4, True)])
+def test_invalid_voice_clocks_still_fail_before_embedding(start, end, excluded):
+    wav = audio_unit(1, b'\x01\x00' * (4 * 16000)).wav
+    extract = Mock(return_value=VECTOR)
+    turns = [{'speaker': 'SPEAKER_00', 'start': start, 'end': end}]
+    with pytest.raises(ValueError, match='invalid diarization clocks'):
+        schema.extract(wav, turns, 1, extract, exclude_labels={'SPEAKER_00'} if excluded else set())
+    extract.assert_not_called()
+
+
 def test_exclusive_union_measures_once_and_never_embeds_overlap():
     wav = audio_unit(1, b'\x01\x00' * (10 * 16000)).wav
     turns = [

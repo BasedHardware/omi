@@ -1533,4 +1533,9 @@ def execute_tool(
         return other.get_daily_summaries(
             user_id, arguments, auth_context, max_response_chars=MCP_CONVERSATION_BATCH_RESPONSE_MAX_CHARS
         )
+    if spec.name == "get_chat_messages":
+        # Same split: REST clients page chat by offset.
+        return other.get_chat_messages(
+            user_id, arguments, auth_context, max_response_chars=MCP_CONVERSATION_BATCH_RESPONSE_MAX_CHARS
+        )
     return spec.handler(user_id, arguments, auth_context)
