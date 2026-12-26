@@ -767,7 +767,7 @@ class ProjectionStore:
         from utils.batch_pipeline.late_part import verdict
 
         def parent() -> dict:
-            return self.ref('jobs', intake['record_partial_parent']).get().to_dict() or {}
+            return self.ref('jobs', key).get().to_dict() or {} if (key := intake.get('record_partial_parent')) else {}
 
         return verdict(self.client, binding.owner_id, intake, jobs, parent, now)
 

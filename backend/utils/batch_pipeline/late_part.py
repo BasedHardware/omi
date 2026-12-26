@@ -89,7 +89,8 @@ def page_wait(mark: dict | None, received_at: float | None) -> dict:
 def verdict(client, uid: str, intake: dict, jobs: list[dict], parent: Callable[[], dict], now: float) -> str | None:
     """``free``, why late sound is charged all the same, or None for sound that is not late.
 
-    ``jobs`` are the units of the page, ``parent`` reads the coordinator of its recording.
+    ``jobs`` are the units of the page, ``parent`` reads the coordinator of its recording. An allowance that cannot be read
+    raises: the whole step fails and is tried again later, nothing is charged for it now.
     """
     wait = intake.get('record_partial_wait') or {}
     if not wait.get('received_at'):

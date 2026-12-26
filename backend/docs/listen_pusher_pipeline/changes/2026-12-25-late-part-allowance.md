@@ -16,7 +16,9 @@
      the return, which also covers units of an outside provider, which are never held.
 - The intake of a page carries the first two as `record_partial_wait: {received_at, minutes_since, generation}`.
 - A plan staged before this change has no arrival times. Its pages look them up once, when they are admitted, so recordings
-  that already wait are treated like all others. If the listing fails, the page goes on and is charged.
+  that already wait are treated like all others. If the listing fails, it is tried again on every poll for ten minutes
+  (`partial_run.arrival_failed: {page, since}`). Then the page goes on and is charged.
+- An allowance that cannot be read at the charge does not charge the page. The step fails and is tried again later.
 - Marks start with this change. No page is free during the first 72 hours after it is live, nor in the first 72 hours of a month.
 - What a page charged on time stays charged. If the rest settles after the limit, only the rest is free. If the owner runs
   out of minutes between two steps, only the rest is charged. Free seconds stay out of the live fair-use windows, like
