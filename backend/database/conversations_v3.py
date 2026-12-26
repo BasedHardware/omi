@@ -29,6 +29,7 @@ from database.conversations_v3_projection_budget import (
     partition_rows,
 )
 from database import conversations_v3_outline_cache as outline_cache_storage
+from config.firestore_size_limit import firestore_size_limit
 from database._client import firestore_failure_reason, get_firestore_client
 from database.firestore_retry import FIRESTORE_NO_RETRY
 from database import conversation_headroom, transcript_multipart, transcript_part_retirement, transcript_pointer
@@ -2066,11 +2067,6 @@ def unique_claims(claims):
     return list({(c.get('conversation_id'), c.get('start'), c.get('end')): c for c in claims}.values())
 
 
-# Firestore's per-document limit is 1 MiB ("... exceeds the maximum allowed size"); a commit request is
-# separately capped ("Request payload size exceeds the limit: N bytes").
-DOCUMENT_TOO_LARGE = 'exceeds the maximum allowed size'
-PROPERTY_TOO_LARGE = ('The value of property', 'is longer than')  # one field over 1 MiB: parks like a document
-REQUEST_TOO_LARGE = 'Request payload size exceeds the limit'
 # Derived-row bytes per transaction, and every write in it (rows, source claim updates, lease): batches
 # split on whichever fills first, so the source rewrites each batch repeats count against the request.
 BATCH_ROW_BYTES = 2 * 1024 * 1024
@@ -2157,16 +2153,6 @@ def _existing_targets(taken, rows, recordings):
             sum(near(doc) for _, doc in docs),
         )
     )
-
-
-def size_error(error):
-    """'document' or 'request' when a Firestore InvalidArgument is a size limit, else None."""
-    text = str(error)
-    if DOCUMENT_TOO_LARGE in text or all(marker in text for marker in PROPERTY_TOO_LARGE):
-        return 'document'
-    if REQUEST_TOO_LARGE in text:
-        return 'request'
-    return None
 
 
 def fixed_write_bytes(recordings, rows, encrypted_cache):
@@ -3039,7 +3025,7 @@ def commit_projection(
             raise
         except Exception as error:
             watch.failed(error, client, coll, held)
-            if isinstance(error, InvalidArgument) and size_error(error):
+            if isinstance(error, InvalidArgument) and firestore_size_limit(error):
                 metrics.safe_metric(lambda: log_largest_write(staged, batch=index, batches=len(batches)))
             metrics.safe_metric(
                 lambda: logger.warning(

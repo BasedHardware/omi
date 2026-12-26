@@ -236,7 +236,6 @@ async def run_scenario(
         admit,
         clear_admission,
         install_attribution,
-        install_emulator_size_errors,
     )
     from testing.pipeline_lab.v3.tasks import LoopbackTasks
     from testing.pipeline_lab.vector import install_vector_index
@@ -277,7 +276,6 @@ async def run_scenario(
             clock.now, log=lambda row: append_jsonl(out_dir / 'v3_tasks.jsonl', row), **queue_models(scenario)
         )
         tasks.install(stack)
-        install_emulator_size_errors(stack)
         install_attribution(stack)
         counter = budgets.install(stack, env.firestore, budgets.OpCounter(write_sites=trace_writes))
         stack.enter_context(installed_clock(clock))

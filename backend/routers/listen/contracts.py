@@ -159,6 +159,8 @@ class ListenSessionState:
     remaining_seconds_cache: Optional[int] = None
     remaining_seconds_cache_ts: float = 0.0
     remaining_seconds_cache_initialized: bool = False
+    allowance_read_failures: int = 0
+    allowance_retry_at: float = 0.0
     fair_use_last_check_ts: float = 0.0
     fair_use_dg_budget_exhausted: bool = False
     fair_use_track_dg_usage: bool = False

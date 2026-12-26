@@ -1,5 +1,6 @@
 """v3 rotation through the real create path on a socket that names its client recording."""
 
+import asyncio
 from datetime import timedelta
 from unittest.mock import AsyncMock
 
@@ -230,3 +231,77 @@ async def test_rotation_successor_stays_v3_for_a_held_out_owner(monkeypatch):
     assert successor != first and sealed == [first]
     assert continuations == [False, True]
     assert harness.rows[successor]['recording'] is True
+
+
+def _background_tasks(monkeypatch):
+    """Collect the displaced rows' background finalizations so a test can wait for them."""
+    from routers.listen import conversations as controller_module
+
+    tasks = []
+    monkeypatch.setattr(
+        controller_module,
+        'start_background_task',
+        lambda coro, *, name: tasks.append(asyncio.ensure_future(coro)) or tasks[-1],
+    )
+    return tasks
+
+
+@pytest.mark.anyio
+async def test_a_full_row_is_left_every_time_even_when_the_live_pointer_names_it(monkeypatch):
+    """A day-long recording fills several rows. From the second one on the pointer names the full row itself."""
+    harness = _harness(monkeypatch)
+    controller, sealed = _connect(harness)
+    tasks = _background_tasks(monkeypatch)
+    await controller.prepare()
+    ids = [controller.host.state.current_conversation_id]
+    for _ in range(3):
+        harness.now += timedelta(seconds=5)
+        await controller.rollover_unwritable_conversation()
+        ids.append(controller.host.state.current_conversation_id)
+    await asyncio.gather(*tasks)
+    assert len(set(ids)) == 4
+    assert sealed == ids[:-1]
+    assert harness.store.rows[ROOT]['live_continuation']['conversation_id'] == ids[-1]
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize('pointer', ['absent', 'other_owner'])
+async def test_a_full_row_is_left_without_a_pointer_of_its_own_to_move(monkeypatch, pointer):
+    harness = _harness(monkeypatch)
+    controller, sealed = _connect(harness)
+    tasks = _background_tasks(monkeypatch)
+    await controller.prepare()
+    full = controller.host.state.current_conversation_id
+    if pointer == 'absent':
+        harness.store.rows.pop(ROOT)
+    else:
+        other = harness.row('other')
+        harness.rows['other'] = other
+        harness.store.rows[('users', 'u', 'conversations', 'other')] = other
+        harness.store.rows[ROOT]['live_continuation'] = dict(conversation_id='other', recording_session_id='s2')
+    await controller.rollover_unwritable_conversation()
+    await asyncio.gather(*tasks)
+    current = controller.host.state.current_conversation_id
+    assert current != full and sealed == [full]
+    if pointer == 'other_owner':
+        assert current == 'other'  # the other socket's row wins; its pointer is never taken
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize('recording', [True, False])
+async def test_only_a_v3_recording_hands_v3_intake_to_its_successor(monkeypatch, recording):
+    harness = _harness(monkeypatch)
+    controller, _ = _connect(harness)
+    tasks = _background_tasks(monkeypatch)
+    await controller.prepare()
+    call, continuations = harness.call, []
+
+    async def spy(fn, *args, **kwargs):
+        if fn.__name__ == 'create_in_progress_conversation':
+            continuations.append(kwargs.get('v3_continuation', False))
+        return await call(fn, *args, **kwargs)
+
+    controller.host.persistence.call = spy
+    await controller.rollover_unwritable_conversation(v3_recording=recording)
+    await asyncio.gather(*tasks)
+    assert continuations == [recording]

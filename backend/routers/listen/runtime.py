@@ -8,9 +8,11 @@ from utils.conversations import quiet_finalization
 import asyncio
 import logging
 import os
+import random
 import time
 import uuid
 from dataclasses import replace
+from functools import cached_property
 from typing import Any, Awaitable, Callable, Dict, List, Optional, cast
 
 from fastapi.websockets import WebSocketDisconnect
@@ -115,9 +117,10 @@ from utils.stt.live_metrics import (
 from config.live_stt_registry import routing_on
 from config.policy.listen import current_listen_policy, routing_mode_raw, listen_value
 from routers.listen.policy import initialize_session_policy
+from routers.listen.usage_intervals import LiveUsage
 from config.live_stt_recovery import current_recovery_enabled, recovery_enabled, session_recovery_enabled
 from utils.stt.language_policy import LiveLanguageObservations, LiveLanguageProfile
-from utils.subscription import TRANSCRIPTION_ALLOWANCE_TRANSIENT_REASONS, get_remaining_transcription_seconds
+from utils.subscription import TRANSCRIPTION_ALLOWANCE_TRANSIENT_REASONS, resolve_transcription_allowance
 from utils.transcribe_decisions import (
     effective_conversation_timeout,
     normalize_codec_frame,
@@ -843,12 +846,15 @@ class ListenSessionRuntime:
 
     def _allowance_billable_clock(self) -> float:
         admission = getattr(getattr(self, 'receiver', None), 'cap_admission', None)
-        return billable_transcription_window_seconds(
-            self.state.last_usage_record_timestamp,
-            self.state.last_audio_received_time,
-            time.time(),
-            getattr(self.state, 'last_audio_resume_time', None),
-            held_seconds=admission.held_seconds_between if admission is not None else None,
+        return (
+            billable_transcription_window_seconds(
+                self.state.last_usage_record_timestamp,
+                self.state.last_audio_received_time,
+                time.time(),
+                getattr(self.state, 'last_audio_resume_time', None),
+                held_seconds=admission.held_seconds_between if admission is not None else None,
+            )
+            + self.live_usage.owed_seconds
         )
 
     def _meter_threshold_seconds(self) -> int:
@@ -868,6 +874,13 @@ class ListenSessionRuntime:
             if getattr(getattr(getattr(self, 'receiver', None), 'cap_admission', None), 'ran_out', False) is True:
                 break
         return False
+
+    @cached_property
+    def live_usage(self) -> LiveUsage:
+        return LiveUsage()
+
+    async def _write_usage(self, **interval: Any) -> None:
+        await self.persistence.call(record_usage, self.request.uid, **interval)
 
     async def _record_usage_periodically(self) -> None:
         await self.persistence.call(reset_session_census)
@@ -925,31 +938,50 @@ class ListenSessionRuntime:
     async def _refresh_credits(self, *, transcription_seconds: int = 0) -> None:
         admission = getattr(getattr(self, 'receiver', None), 'cap_admission', None)
         now = time.time()
+        balance = self.state.remaining_seconds_cache
+        if balance is not None and transcription_seconds > 0:
+            # Count down here first: a store that cannot be read must not leave an old balance in force.
+            self.state.remaining_seconds_cache = max(0, balance - transcription_seconds)
+        try:
+            read = await self._read_credits(admission, now, balance)
+        except Exception as error:
+            read = False
+            logger.error('Live credit refresh failed type=%s', type(error).__name__)
+        if not read:
+            # The capped path debits its own balance per packet; the cache was counted down above.
+            counted = self._credit_admission(admission)
+            remaining = self.state.remaining_seconds_cache if counted is None else counted.remaining
+            unread = counted is not None and counted.reason in TRANSCRIPTION_ALLOWANCE_TRANSIENT_REASONS
+            if remaining is not None and not unread:  # An unknown or unlimited amount is not used up.
+                self.user_has_credits = remaining > 0
+
+    def _credit_admission(self, admission: Any) -> Any:
+        """The capped path's balance, when it is the one that decides this session's credits."""
+        if admission is None or getattr(admission, 'reason', None) == 'legacy_dispatch_disabled':
+            return None
+        return admission if admission.omi_selected or not customer_funded(self.stt_service) else None
+
+    async def _read_credits(self, admission: Any, now: float, balance: Optional[int]) -> bool:
+        """Apply the stored balance; False while a read that is due waits out its earlier failures."""
+        invalidated = await self.persistence.call(check_credits_invalidation, self.request.uid)
+        if invalidated:
+            # Due until a read succeeds: the signal may expire first. A plan change never waits.
+            self.state.remaining_seconds_cache_ts = 0.0
+            self.state.allowance_read_failures, self.state.allowance_retry_at = 0, 0.0
         subscription = await self.persistence.call(user_db.get_user_valid_subscription, self.request.uid)
         ladder_session = False
-        invalidated = await self.persistence.call(check_credits_invalidation, self.request.uid)
         if admission is not None:
             await admission.refresh(force=bool(invalidated), subscription=subscription)
             if getattr(self.receiver, 'cap_paused', False) and admission.managed:
                 if await self.receiver.initialize_stt() and not getattr(self.receiver, 'cap_paused', False):
                     self.receiver.note_deferred_stream_opened()
                     self.receiver.ensure_live_demand_routing()
-        credit_admission = (
-            admission
-            if admission is not None
-            and getattr(admission, 'reason', None) != 'legacy_dispatch_disabled'
-            and (admission.omi_selected or not customer_funded(self.stt_service))
-            else None
-        )
+        credit_admission = self._credit_admission(admission)
         needs_refresh = (
             not self.state.remaining_seconds_cache_initialized
             or invalidated
             or now - self.state.remaining_seconds_cache_ts >= self.limits.credits_refresh_seconds
-            or (
-                self.state.remaining_seconds_cache is not None
-                and self.state.remaining_seconds_cache <= 0
-                and now - self.state.remaining_seconds_cache_ts >= 60
-            )
+            or (balance is not None and balance <= 0 and now - self.state.remaining_seconds_cache_ts >= 60)
         )
         if ladder_session and credit_admission is not None:
             # The funded admission above already read this flush's shared budget.
@@ -957,25 +989,33 @@ class ListenSessionRuntime:
             self.state.remaining_seconds_cache = credit_admission.remaining
             self.state.remaining_seconds_cache_ts = now
             self.state.remaining_seconds_cache_initialized = True
+        elif needs_refresh and now < self.state.allowance_retry_at:
+            if credit_admission is None:
+                return False
         elif needs_refresh:
-            self.state.remaining_seconds_cache = await self.persistence.call(
-                get_remaining_transcription_seconds, self.request.uid, source=self.request.source
+            # Counted as failed until it answers: 1, 2, 4 ... minutes up to the normal refresh, spread over sessions.
+            ceiling = min(self.limits.credits_refresh_seconds, 60 * 2**self.state.allowance_read_failures)
+            self.state.allowance_read_failures += 1
+            self.state.allowance_retry_at = now + random.uniform(ceiling / 2, ceiling)
+            allowance = await self.persistence.call(
+                resolve_transcription_allowance, self.request.uid, source=self.request.source
+            )
+            if allowance.reason in TRANSCRIPTION_ALLOWANCE_TRANSIENT_REASONS:
+                raise RuntimeError(allowance.reason)  # its 0 means unread, not used up
+            self.state.allowance_read_failures, self.state.allowance_retry_at = 0, 0.0
+            stored = allowance.remaining_seconds
+            self.state.remaining_seconds_cache = (
+                None if stored is None else max(0, stored - self.live_usage.owed_seconds)
             )
             self.state.remaining_seconds_cache_ts = now
             self.state.remaining_seconds_cache_initialized = True
-        elif self.state.remaining_seconds_cache is not None and transcription_seconds > 0:
-            self.state.remaining_seconds_cache = max(0, self.state.remaining_seconds_cache - transcription_seconds)
         remaining = self.state.remaining_seconds_cache
         if credit_admission is not None:
+            if credit_admission.reason in TRANSCRIPTION_ALLOWANCE_TRANSIENT_REASONS:
+                raise RuntimeError(credit_admission.reason)
             remaining = credit_admission.remaining
         threshold = self._meter_threshold_seconds()
-        # An allowance that could not be read is 0 too, but nobody knows that nothing is left.
-        unread = (
-            threshold == 0
-            and credit_admission is not None
-            and getattr(credit_admission, 'reason', None) in TRANSCRIPTION_ALLOWANCE_TRANSIENT_REASONS
-        )
-        if remaining is not None and remaining <= threshold and not unread and not self.state.freemium_threshold_sent:
+        if remaining is not None and remaining <= threshold and not self.state.freemium_threshold_sent:
             if should_emit_plus_meter_warning(subscription):
                 await self.asend_event(
                     FreemiumThresholdReachedEvent(
@@ -1001,6 +1041,7 @@ class ListenSessionRuntime:
                     await send_silent_user_notification(self.request.uid)
                 except Exception as error:
                     logger.error('Silent-user notification refresh failed type=%s', type(error).__name__)
+        return True
 
     async def _flush_usage(self, *, final: bool) -> int:
         scope = getattr(self, 'allowance_operation', None)
@@ -1009,8 +1050,9 @@ class ListenSessionRuntime:
         if getattr(self, 'server_batch_only', False):
             return 0  # Batch projection owns transcription usage; no live provider ran.
         if self.state.fair_use_track_dg_usage and self.state.dg_usage_ms_pending > 0:
-            await self.persistence.call(record_dg_usage_ms, self.request.uid, self.state.dg_usage_ms_pending)
-            self.state.dg_usage_ms_pending = 0
+            pending_ms = self.state.dg_usage_ms_pending
+            self.state.dg_usage_ms_pending = 0  # before the await: audio sent meanwhile adds to the next flush
+            await self.persistence.call(record_dg_usage_ms, self.request.uid, pending_ms)
         if self.use_custom_stt:
             # Exempt from transcription billing and live STT caps. Speech still
             # drives Omi-paid LLM post-processing: meter the isolated fair-use
@@ -1019,17 +1061,16 @@ class ListenSessionRuntime:
             custom_speech_ms = 0
             if self.receiver.vad_gate is not None:
                 custom_speech_ms = self.receiver.vad_gate.consume_speech_ms_delta()
+                if custom_speech_ms >= 1000:
+                    self.live_usage.owe(
+                        speech_seconds=custom_speech_ms // 1000, usage_metadata=live_usage_metadata(self)
+                    )
                 if FAIR_USE_ENABLED and custom_speech_ms:
                     await self.persistence.call(record_speech_ms, self.request.uid, custom_speech_ms, 'custom_stt')
-            if custom_speech_ms:
-                await self.persistence.call(
-                    record_usage,
-                    self.request.uid,
-                    speech_seconds=custom_speech_ms // 1000,
-                    usage_metadata=live_usage_metadata(self),
-                )
+            await self._settle_usage(final=final)
             return 0
         if not self.state.last_usage_record_timestamp:
+            await self._settle_usage(final=final)
             if final and scope is not None:
                 await self.persistence.call(scope.billed, 0)
             return 0
@@ -1053,8 +1094,6 @@ class ListenSessionRuntime:
                     platform=getattr(getattr(self, 'client_device_context', None), 'platform', None),
                     seconds=speech_ms / 1000,
                 )
-            if FAIR_USE_ENABLED and speech_ms:
-                await self.persistence.call(record_speech_ms, self.request.uid, speech_ms)
         now = time.time()
         # STT cap held (untranscribed) receipt spans are metered once, by recovery.
         # Without a cap admission, or with no held spans, billing is unchanged.
@@ -1067,14 +1106,6 @@ class ListenSessionRuntime:
             held_seconds=admission.held_seconds_between if admission is not None else None,
         )
         words = self.state.words_transcribed_since_last_record
-        if seconds and getattr(self, 'allowance_operation', None) is None:
-            from utils.stt.allowance_watch import observe_async
-            from utils.stt_cap_dispatch import customer_funded
-
-            provider = getattr(self, 'stt_service', None)
-            await observe_async(
-                self.request.uid, 'live_billing', provider, seconds, customer_funded=customer_funded(provider)
-            )
         self.state.words_transcribed_since_last_record = 0
         usage_metadata: Dict[str, Any] = live_usage_metadata(self)
         if (
@@ -1084,10 +1115,10 @@ class ListenSessionRuntime:
         ):
             # The managed session consumes only speech from accepted sends, excluding replay.
             usage_metadata = dict(usage_metadata, accepted_speech_seconds=speech_ms / 1000)
-        if seconds or words or speech_seconds:
-            await self.persistence.call(
-                record_usage,
-                self.request.uid,
+        # Everything above is consumed without an await: the interval is fixed, owed and closed before any store call.
+        owes = bool(seconds or words or speech_seconds)
+        if owes:
+            self.live_usage.owe(
                 transcription_seconds=seconds,
                 words_transcribed=words,
                 speech_seconds=speech_seconds,
@@ -1098,13 +1129,30 @@ class ListenSessionRuntime:
                     else {}
                 ),
             )
-        elif final and scope is not None:
-            await self.persistence.call(scope.billed, 0)
         if not final:
             self.state.last_usage_record_timestamp = now
-            if scope is not None and scope.reference is None and scope.provider != 'unknown':
-                await scope.reserve_async(scope.provider, customer_funded=scope.customer_funded)
+        if FAIR_USE_ENABLED and speech_ms:
+            await self.persistence.call(record_speech_ms, self.request.uid, speech_ms)
+        if seconds and getattr(self, 'allowance_operation', None) is None:
+            from utils.stt.allowance_watch import observe_async
+            from utils.stt_cap_dispatch import customer_funded
+
+            provider = getattr(self, 'stt_service', None)
+            await observe_async(
+                self.request.uid, 'live_billing', provider, seconds, customer_funded=customer_funded(provider)
+            )
+        await self._settle_usage(final=final)
+        if final and scope is not None and not owes:
+            await self.persistence.call(scope.billed, 0)
+        if not final and scope is not None and scope.reference is None and scope.provider != 'unknown':
+            await scope.reserve_async(scope.provider, customer_funded=scope.customer_funded)
         return seconds
+
+    async def _settle_usage(self, *, final: bool) -> None:
+        if not await self.live_usage.settle(self._write_usage) and final:
+            start_background_task(
+                self.live_usage.settle_after_close(self._write_usage), name='listen_usage_after_close'
+            )
 
     def refresh_mobile_batch_admission(self) -> bool:
         """Renew the pinned local-preview grant and restore routing on revocation."""
@@ -1529,7 +1577,11 @@ class ListenSessionRuntime:
         except Exception as error:
             logger.error('STT finish failed type=%s', type(error).__name__)
         if not owner_persistence_blocked:
-            await self._flush_usage(final=True)
+            try:
+                await self._flush_usage(final=True)
+            except Exception as error:
+                # The rest of this teardown finalizes the recording.
+                logger.error('Final usage flush failed type=%s', type(error).__name__)
         await self._observe_pending_client_close()
         if self.request.websocket.client_state == WebSocketState.CONNECTED and not self.state.stt_terminal_failure:
             try:

@@ -628,7 +628,6 @@ def test_park_cause_reads_firestore_byte_counts_with_thousands_separators():
         "400 Document 'projects/p/databases/d/documents/users/secret-owner/conversations/secret-row' cannot be "
         'written because its size (1,049,630 bytes) exceeds the maximum allowed size of 1,048,576 bytes.'
     )
-    assert service.store.DOCUMENT_TOO_LARGE in text
     parked = service.Conflict('document_too_large')
     parked.__cause__ = InvalidArgument(text)
     logged = service.redacted_cause(parked)

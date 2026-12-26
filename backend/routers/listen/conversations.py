@@ -145,6 +145,8 @@ class LiveConversationController:
         self._rotation_pointer_confirmed = False
         self._rotation_pointer_uncertain = False
         self._rotation_pointer_attempted = False
+        self._supersede_continues_v3 = True
+        self._supersede_lock = asyncio.Lock()  # the lifecycle loop and the persist loop can both move the capture
         self._batch_producer_tokens: dict[str, str] = {}
         self._batch_renewed_at: datetime | None = None
         self._epoch: lifecycle_epoch.EpochState | None = None
@@ -1005,8 +1007,8 @@ class LiveConversationController:
             request.uid,
             payload,
             idempotent=idempotent_create,
-            # Only a v3 rotation (of a ``recording`` row) supersedes: its successor continues that capture.
-            **({'v3_continuation': True} if supersede else {}),
+            # The successor of a ``recording`` row continues that capture; any other row stays on its own intake.
+            **({'v3_continuation': True} if supersede and self._supersede_continues_v3 else {}),
             **(
                 {
                     'server_batch_requested': True,
@@ -1170,20 +1172,26 @@ class LiveConversationController:
         self.send_conversation_session(binding, self.host.recording_session_id)
         return True if pointer_required else None
 
-    async def rollover_after_transcript_decode_failure(self) -> None:
-        """Move live speech first, then finalize the displaced generation normally.
+    async def rollover_unwritable_conversation(self, *, v3_recording: bool = False) -> None:
+        """Leave a row that can take no more speech (full, refused or undecodable), then finalize it normally.
 
+        Once a rollover or reconnect has moved the origin's live pointer onto this row, an ordinary
+        rollover resumes it: the row is recent, only unwritable. So the pointer is superseded first.
+        The ordinary rollover remains for an origin without a pointer, or one another socket has moved.
         This also covers multi-channel sessions, which have no lifecycle sweep.
         Finalization outlives socket teardown and cannot block the persist loop.
         """
         previous_id = self.host.state.current_conversation_id
         try:
-            await self.create_new_in_progress_conversation(rollover=True)
+            if previous_id and self.host.client_conversation_id and not self.host.is_multi_channel:
+                await self._supersede_recording(previous_id, v3_continuation=v3_recording)
+            if self.host.state.current_conversation_id == previous_id:
+                await self.create_new_in_progress_conversation(rollover=True)
         finally:
             if previous_id and self.host.state.current_conversation_id != previous_id:
                 start_background_task(
-                    self._finalize_isolated(self.process_conversation, previous_id, stage='transcript_decode_rollover'),
-                    name='listen_transcript_decode_finalization',
+                    self._finalize_isolated(self.process_conversation, previous_id, stage='unwritable_rollover'),
+                    name='listen_unwritable_finalization',
                 )
 
     async def prepare(self) -> Optional[str]:
@@ -1453,11 +1461,26 @@ class LiveConversationController:
     async def _rotate_recording(self, previous_id: str, *, timeout_rollover: bool = False) -> None:
         """Move live audio to a successor first, then seal the previous recording.
 
-        The order of rollover_after_transcript_decode_failure: once the binding switches, the
+        The order of rollover_unwritable_conversation: once the binding switches, the
         archive retargets any frame still addressed to the previous id, so its custody is final
         before it seals. A failed successor keeps the current recording and backs off.
         """
         await self.host.transcripts.flush_speaker_assignments(previous_id)
+        if not await self._supersede_recording(previous_id):
+            return
+        self._unsealed_rotations[previous_id] = _PendingSeal(self.clock(), timeout_rollover)
+        self._rotation_retry_at = None
+        await self._seal_rotated()
+
+    async def _supersede_recording(self, previous_id: str, *, v3_continuation: bool = True) -> bool:
+        """Switch to a successor and retarget late audio; False when this call did not switch."""
+        async with self._supersede_lock:
+            if self.host.state.current_conversation_id != previous_id:
+                return False
+            return await self._supersede_recording_locked(previous_id, v3_continuation=v3_continuation)
+
+    async def _supersede_recording_locked(self, previous_id: str, *, v3_continuation: bool) -> bool:
+        self._supersede_continues_v3 = v3_continuation
         previous_session = self.host.recording_session_id
         previous_capture = getattr(self.host, 'batch_record_capture', None)
         bindings = dict(getattr(self.host, 'recording_session_ids_by_conversation', {}))
@@ -1496,21 +1519,19 @@ class LiveConversationController:
                 record_rotation('create_failed' if failed is not None else 'same_row')
             if isinstance(failed, WebSocketException):
                 raise failed  # ownership changed or the producer-token cap: close like any other create
-            return
+            return False
 
         if not successor or successor == previous_id:
             # A confirmed pointer with no local successor is an invariant failure; keep the old
             # recording live and let stale recovery reconcile it instead of sealing it here.
             self._rotation_retry_at = self.clock() + timedelta(seconds=ROTATION_RETRY_SECONDS)
             record_rotation('same_row')
-            return
+            return False
 
         archive = getattr(getattr(self.host, 'receiver', None), 'raw_archive', None)
         if archive is not None:
             await archive.retarget(previous_id, successor)
-        self._unsealed_rotations[previous_id] = _PendingSeal(self.clock(), timeout_rollover)
-        self._rotation_retry_at = None
-        await self._seal_rotated()
+        return True
 
     async def _clear_failed_successor(self, previous_id: str, strays: dict[str, str], failed: BaseException) -> None:
         """Best effort after a failed create: point Redis back and delete each bound, empty successor.

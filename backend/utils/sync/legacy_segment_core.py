@@ -99,7 +99,7 @@ from utils.stt_cap_dispatch import sync_allowed, funded_allowance, CapAllowanceD
 from utils.observability.stt_cap_dispatch import DispatchPath
 from utils.observability.stt_cap_dispatch import record_audio as record_cap_audio
 from utils.stt.pre_recorded import get_prerecorded_service, postprocess_words, prerecorded
-from utils.sync import empty_success_guard, minimal_redrive
+from utils.sync import empty_success_guard, held_audio, minimal_redrive
 from utils.stt.outcomes import (
     TranscriptionFailure,
     TranscriptionOutcome,
@@ -1437,7 +1437,7 @@ def process_segment(  # pyright: ignore[reportGeneralTypeIssues] — segment pip
             language=language,
             audio_enabled=bool(private_cloud_sync_enabled and survivors),
             store_audio=partial(
-                _store_intake_audio,
+                partial(held_audio.store, cap_recovery_checkpoint, incoming) if cap_recovery else _store_intake_audio,
                 uid,
                 timestamp,
                 audio_bytes,
