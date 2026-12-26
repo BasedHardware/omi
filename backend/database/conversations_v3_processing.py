@@ -290,9 +290,19 @@ def store_summary(
             return _STALE_NATIVE_SOURCE
         # The owner can edit these lists while notes are being generated, including clearing the last item.
         stored = current.get('structured') or {}
-        if current.get(ACTION_ITEMS_EDIT_REVISION):
+        original = (summary_input or {}).get('structured') or {}
+        # Accepting a task adds its link without advancing the list's edit revision.
+        if (
+            current.get(ACTION_ITEMS_EDIT_REVISION)
+            or (summary_input is not None and stored.get('action_items') != original.get('action_items'))
+            or any(isinstance(item, dict) and item.get('target_task_id') for item in stored.get('action_items') or [])
+        ):
             patch['structured']['action_items'] = stored.get('action_items', [])
-        if current.get(EVENTS_EDIT_REVISION) or conversations.has_created_calendar_events(stored):
+        if (
+            current.get(EVENTS_EDIT_REVISION)
+            or conversations.has_created_calendar_events(stored)
+            or (summary_input is not None and stored.get('events') != original.get('events'))
+        ):
             patch['structured']['events'] = stored.get('events', [])
         if current.get('user_overview'):
             # The user's own summary stands alone: shared pages show sections first.
@@ -306,8 +316,8 @@ def store_summary(
                 overview=patch['structured'].get('overview') or '',
             )
             patch['structured']['emoji'] = (current.get('structured') or {}).get('emoji', '')
-        if current.get('user_title'):
-            patch['structured']['title'] = current['user_title']
+        if owner_title := conversations.effective_user_title(current.get('user_title')):
+            patch['structured']['title'] = owner_title
         # The scoped reconcile may time out while its outline is still running.
         # A successful scoped reconcile can also have locked the card before notes are written.
         # Finish either explicit Open path here while retaining any other owed processing.
