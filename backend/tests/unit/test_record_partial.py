@@ -486,7 +486,9 @@ async def test_scoped_hold_stops_partial_work_before_storage_reads(source, monke
     assert all(not tx.updates and not tx.sets for tx in source[1].transactions)
 
 
-@pytest.mark.parametrize('refusal', ['byok', 'discarded', 'retained', 'v3_audio_purge_pending', 'v3_audio_erased', 'repair_hold'])
+@pytest.mark.parametrize(
+    'refusal', ['byok', 'discarded', 'retained', 'v3_audio_purge_pending', 'v3_audio_erased', 'repair_hold']
+)
 async def test_continuation_intake_rechecks_after_staging_race(source, audio, monkeypatch, refusal):
     audio.add(100)
     assert finish(source) == 'partial_finished'
