@@ -312,7 +312,11 @@ def outside(cards, now, committed=False):
             reasons.add('unknown_time')
         elif not (creation_age_guard_enabled() and auto_export_age_guard_enabled()):
             reasons.add('age_guard_disabled')
-        elif not too_old_to_auto_export(end, now):
+        elif not too_old_to_auto_export(end, now) and not (
+            committed
+            and card.get('v3_quiet_repair') is True
+            and card.get('live_archive_repair') == {'state': 'completed'}
+        ):
             reasons.add('too_recent')
     return reasons
 

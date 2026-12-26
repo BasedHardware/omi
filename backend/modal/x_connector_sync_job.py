@@ -17,6 +17,7 @@ from utils.observability.firestore_probe_export import terminal_probe_totals
 from utils.x_connector import is_oauth_configured, raise_if_x_sync_job_failed, run_x_sync_job
 
 logging.basicConfig(level=logging.INFO)
+logging.getLogger('httpx').setLevel(logging.WARNING)
 
 logger = logging.getLogger(__name__)
 

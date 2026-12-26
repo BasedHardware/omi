@@ -48,7 +48,9 @@ jobs:
     if: >-
       ${{ (github.event_name != 'pull_request' || !github.event.pull_request.draft) &&
           (github.event_name == 'pull_request' || github.event_name == 'merge_group') }}
-    runs-on: ubuntu-latest
+    # Pull requests scope on ubuntu-slim, which has its own runner pool
+    # (SCA-9202). Kill switch: repository variable OMI_CI_SLIM_DISABLED=true.
+    runs-on: ${{ github.event_name == 'pull_request' && vars.OMI_CI_SLIM_DISABLED != 'true' && 'ubuntu-slim' || 'ubuntu-latest' }}
     # Bounds the checkout, its hydration recovery and the two scopes, so a
     # recovering checkout can never reach the job ceiling as cancelled.
     timeout-minutes: 30
@@ -161,7 +163,7 @@ jobs:
         with:
           python-version: "3.12"
       - name: Install port task dependency
-        run: python -m pip install PyYAML==6.0.3
+        run: python3 -m pip install PyYAML==6.0.3
       - name: Scope the PR to Go behavior
         id: scope
         if: github.event_name == 'pull_request'
@@ -180,11 +182,11 @@ jobs:
           scripts/changed-files --null "origin/$BASE_REF...$HEAD_SHA" > "$RUNNER_TEMP/pr-paths.nul"
           jq -Rs 'split("\u0000") | map(select(length > 0) | {filename: .})' \
             < "$RUNNER_TEMP/pr-paths.nul" > "$RUNNER_TEMP/pr-files.json"
-          go_changed=$(python .github/scripts/go_port_tasks.py --scope-only < "$RUNNER_TEMP/pr-files.json")
+          go_changed=$(python3 .github/scripts/go_port_tasks.py --scope-only < "$RUNNER_TEMP/pr-files.json")
           echo "go_changed=$go_changed" >> "$GITHUB_OUTPUT"
-          go_uncached=$(python .github/scripts/go_port_tasks.py --uncached-only < "$RUNNER_TEMP/pr-files.json")
+          go_uncached=$(python3 .github/scripts/go_port_tasks.py --uncached-only < "$RUNNER_TEMP/pr-files.json")
           echo "go_uncached=$go_uncached" >> "$GITHUB_OUTPUT"
-          mapped=$(python .github/scripts/go_port_tasks.py --mapped-only < "$RUNNER_TEMP/pr-files.json")
+          mapped=$(python3 .github/scripts/go_port_tasks.py --mapped-only < "$RUNNER_TEMP/pr-files.json")
           if jq -e 'length > 0' <<< "$mapped" > /dev/null; then
             jq -r 'to_entries[] | .key as $family | .value[] | "::warning file=\(.),title=Go-mapped (\($family))::backend-go mirrors this file. Port the behavior in this PR or say in the PR body why Go needs no change."' <<< "$mapped"
             {
@@ -208,13 +210,13 @@ jobs:
           bash .github/actions/ci-tier/merge_group_changed_files.sh "$RUNNER_TEMP/group-paths.nul"
           jq -Rs 'split("\u0000") | map(select(length > 0) | {filename: .})' \
             < "$RUNNER_TEMP/group-paths.nul" > "$RUNNER_TEMP/group-files.json"
-          go_changed=$(python .github/scripts/go_port_tasks.py --scope-only < "$RUNNER_TEMP/group-files.json")
+          go_changed=$(python3 .github/scripts/go_port_tasks.py --scope-only < "$RUNNER_TEMP/group-files.json")
           echo "go_changed=$go_changed" >> "$GITHUB_OUTPUT"
-          go_uncached=$(python .github/scripts/go_port_tasks.py --uncached-only < "$RUNNER_TEMP/group-files.json")
+          go_uncached=$(python3 .github/scripts/go_port_tasks.py --uncached-only < "$RUNNER_TEMP/group-files.json")
           echo "go_uncached=$go_uncached" >> "$GITHUB_OUTPUT"
       - name: Test the port generator and mapped paths
         if: steps.scope.outputs.go_changed == 'true' || steps.merge-group-scope.outputs.go_changed == 'true'
-        run: python -m unittest discover -s .github/scripts -p test_go_port_tasks.py -v
+        run: python3 -m unittest discover -s .github/scripts -p test_go_port_tasks.py -v
 
   # A nightly call reports the caller's event name (schedule), never
   # 'workflow_call', so it is recognised by its input. Until 2026-12-22 the

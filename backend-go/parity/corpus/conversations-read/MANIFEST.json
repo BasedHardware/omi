@@ -189,6 +189,30 @@
       "sha256": "793e367d3a5bdf18ca5e21a7d9f12f45595435a2533f3b59e42a34cc5c1e16db"
     },
     {
+      "id": "conversations-read-detail-open-cut-all",
+      "sha256": "dfd3c08a2601348f02e017981a2bddd74db9e4daa8c2b81f0ff47b4b88444514"
+    },
+    {
+      "id": "conversations-read-detail-open-cut-deferred",
+      "sha256": "ec23a802ce3cb3b5f3f60a44764e9aec2a77bdaa59fe93562c3a4beb25f6a9c9"
+    },
+    {
+      "id": "conversations-read-detail-open-cut-gone",
+      "sha256": "ddfc10beded9163d8e87199391f96c5f90a54dd7c5f82a012f26d93724f03bd5"
+    },
+    {
+      "id": "conversations-read-detail-open-cut-middle",
+      "sha256": "0719658341b90d9d673dabc814c008a3e0ebcc7d620c8935714262b4c2d1c0b9"
+    },
+    {
+      "id": "conversations-read-detail-open-cut-silent",
+      "sha256": "b96a41ccef19953c5fae727c818070d3bc296ac50bf88e84ac3385210574e3de"
+    },
+    {
+      "id": "conversations-read-detail-open-cut-whole",
+      "sha256": "e001743cf077f157c1d9b71193c0f68c9c07429795c80c44777c16888980c80b"
+    },
+    {
       "id": "conversations-read-detail-open-deferred-idle",
       "sha256": "2d1612d7f55c14491b51a97723699e25a5cf7631735b8498dd32d938946dcbaf"
     },
@@ -327,6 +351,146 @@
     {
       "id": "conversations-read-detail-photos-two",
       "sha256": "4093ecd6cb7f4ffbc71aafff059fe9f2ee1701bd25bdeec7279732d070cab5da"
+    },
+    {
+      "id": "conversations-read-detail-poll-cut-across",
+      "sha256": "bc7a2ca0191cdb2980d1a24b022ea1f9b10d8387effeb10c57ece64357aedad0"
+    },
+    {
+      "id": "conversations-read-detail-poll-cut-all",
+      "sha256": "84efbce83e86141d8ef234144a6ad94fc60d8e8694a8c61e5b97196eeb6c9f6d"
+    },
+    {
+      "id": "conversations-read-detail-poll-cut-bad-id",
+      "sha256": "a0ea16db22cc5ed1eebd179257f29da63d043abdcb80d175c67adeb3b1239e48"
+    },
+    {
+      "id": "conversations-read-detail-poll-cut-broken-span",
+      "sha256": "e34a2a2efd8c151cf71f02462bbdc06a9f20f4570c48edefaac5629d57969205"
+    },
+    {
+      "id": "conversations-read-detail-poll-cut-card-erased",
+      "sha256": "979f9c56446db9f478824b6346d3c57b303fdc5081fc44c4bf2d4b353db3a0fa"
+    },
+    {
+      "id": "conversations-read-detail-poll-cut-card-purging",
+      "sha256": "807e8df2dafa17c533647b0386b05861fdf6ed2a0fff787aa236c1962cec13af"
+    },
+    {
+      "id": "conversations-read-detail-poll-cut-deferred",
+      "sha256": "556dcab47d9fef4d15863550425ac82a426b4d2f68a928ea88cd668436fab7aa"
+    },
+    {
+      "id": "conversations-read-detail-poll-cut-discarded",
+      "sha256": "3301b7ba50722c9b0aaff5526c1091bc47f1e00b327bc640815a6f8a0da29963"
+    },
+    {
+      "id": "conversations-read-detail-poll-cut-elsewhere",
+      "sha256": "ec1a96a64ed81c71fcdf9f3edc63c47896e4709855d784d45694059a00884fc2"
+    },
+    {
+      "id": "conversations-read-detail-poll-cut-emptied",
+      "sha256": "0a321e8eb582beadb8f5ed7dc8be5118b2e4a0853716f0d3d3e10f918144f267"
+    },
+    {
+      "id": "conversations-read-detail-poll-cut-gone-marked",
+      "sha256": "3fb458f1950f2285c93ceda3edad623d8af75da946bffbbc62885ad1c9628183"
+    },
+    {
+      "id": "conversations-read-detail-poll-cut-gone",
+      "sha256": "f16bb9bded1b1844549ada78d42ffc6ded5aee833d744b4ff505080ef4e1f25d"
+    },
+    {
+      "id": "conversations-read-detail-poll-cut-half-locked",
+      "sha256": "b976016405788dd022f79a30cf19fba5811a280b71fde233b6ff1f48e6e77e49"
+    },
+    {
+      "id": "conversations-read-detail-poll-cut-hole",
+      "sha256": "7be073af40b58a69d8bdc189828980cdaca3c74f89e7936ac5a456d23c01bb88"
+    },
+    {
+      "id": "conversations-read-detail-poll-cut-live-late-claim",
+      "sha256": "ae34d6cf1a2548e42f5fd83b7eb7d4932c4fceef0aae7ab662819193d722625e"
+    },
+    {
+      "id": "conversations-read-detail-poll-cut-merged-unproven",
+      "sha256": "24063d364444f2dc5283e486573e1827e971640b30a94b3aedf1ae8876d58a47"
+    },
+    {
+      "id": "conversations-read-detail-poll-cut-merged",
+      "sha256": "b09b1133f9b56198919f43a65a63c961dfe5003a7ac59a33de971202d0c66922"
+    },
+    {
+      "id": "conversations-read-detail-poll-cut-middle",
+      "sha256": "7943716dc48173da56932108f8ad258272b9c8d0b2b8473eff1f6d3791083ca1"
+    },
+    {
+      "id": "conversations-read-detail-poll-cut-neighbour-deleted",
+      "sha256": "fc5038dbdcc23019a63e1b612349ecbc06662543175a63a3503004b167752b28"
+    },
+    {
+      "id": "conversations-read-detail-poll-cut-neighbour-live",
+      "sha256": "3b245f23ee7fc9372b5ac0d005f0cff3323d5317c86602918d543a1be1b2ecc6"
+    },
+    {
+      "id": "conversations-read-detail-poll-cut-pause",
+      "sha256": "8633b33f5d0b0eb9c0b6d762fc9bd2ddf3ced31bd376bf2d49be64644f5a4c7c"
+    },
+    {
+      "id": "conversations-read-detail-poll-cut-purging",
+      "sha256": "dd80003499d3c9a523a0efb7ef988c9081f0e56fe253c2c66bad0dfb1b64e4e9"
+    },
+    {
+      "id": "conversations-read-detail-poll-cut-silent-middle",
+      "sha256": "08beabc9687d323ccb4701e3ad641a78d274f9ea5ae0bad6db7918472437a49e"
+    },
+    {
+      "id": "conversations-read-detail-poll-cut-silent",
+      "sha256": "4bb8f635307321e0aa2e3de759c5c454705c787a7a8c06fecc22dd5388d36b5d"
+    },
+    {
+      "id": "conversations-read-detail-poll-cut-source-omi",
+      "sha256": "2eb4ce492fb04b181fa78223ad49d3e10a4f135f8eb5bf52699c82f2604770b7"
+    },
+    {
+      "id": "conversations-read-detail-poll-cut-source-other",
+      "sha256": "2502ae6d4cc18db7e38b84bdb0eca406e10fb07b9796e460e20ddc0b7d5ae6c1"
+    },
+    {
+      "id": "conversations-read-detail-poll-cut-unnamed-cut",
+      "sha256": "8fccaf456c15953e3bca513bd53ad0bcf8653c6e6e9a1b9eed27098acef2597d"
+    },
+    {
+      "id": "conversations-read-detail-poll-cut-unnamed",
+      "sha256": "0196cb9036cc8d571968a3b9246e4596ad9877be9403663ea24382977ab236e7"
+    },
+    {
+      "id": "conversations-read-detail-poll-cut-untrusted-device",
+      "sha256": "107dcf4d8e9a97094496bd22cc0c201b7fbd957c19dcde68a628b15bcb9e3e69"
+    },
+    {
+      "id": "conversations-read-detail-poll-cut-untrusted-early",
+      "sha256": "a4b08ff54e27aeb8c2a6a4c1c0389fe97e07bd9c9aad10bb9ba929fe1673cf84"
+    },
+    {
+      "id": "conversations-read-detail-poll-cut-untrusted-ended",
+      "sha256": "6e3817a743f8b24741c731f6d55f9cd24b8de60dc307ad4c3d328b4149b16829"
+    },
+    {
+      "id": "conversations-read-detail-poll-cut-untrusted-recording",
+      "sha256": "312ac5e55426224b5a8216c90e9fe1b200323651df9b027534da44f26af6a6ed"
+    },
+    {
+      "id": "conversations-read-detail-poll-cut-untrusted-skew",
+      "sha256": "db300729e101a6f78975c581282215f211270793389d418ba8d866eb86e48dfd"
+    },
+    {
+      "id": "conversations-read-detail-poll-cut-untrusted",
+      "sha256": "7b38b4ab07e6bc1df311ed98807b1578e6caa1042b21ba5f6d9b87de23ac49bd"
+    },
+    {
+      "id": "conversations-read-detail-poll-cut-whole",
+      "sha256": "965ac7a3029cda622ddaad607be9b9d0432ad962071df89901215dcfdd962c3b"
     },
     {
       "id": "conversations-read-detail-poll-deleted",

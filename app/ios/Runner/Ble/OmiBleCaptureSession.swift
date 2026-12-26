@@ -302,11 +302,14 @@ struct OmiPendingVoiceQuestion {
     // 15 s of 10 ms codec frames, with room for retransmits.
     private static let maxFrames = 2000
 
+    let ownerUid: String
     let peripheralUuid: String
     let startedAt: Date
     private(set) var frames: [Data] = []
 
-    init(peripheralUuid: String, startedAt: Date) {
+    /// `ownerUid`: the account signed in at the first tap. Dart sends the question only for it.
+    init(ownerUid: String, peripheralUuid: String, startedAt: Date) {
+        self.ownerUid = ownerUid
         self.peripheralUuid = peripheralUuid
         self.startedAt = startedAt
     }
@@ -324,6 +327,7 @@ struct OmiPendingVoiceQuestion {
         guard !frames.isEmpty else { return nil }
         return try? SafeJSON.data(withJSONObject: [
             "version": 1,
+            "owner_uid": ownerUid,
             "peripheral_uuid": peripheralUuid,
             "created_at_ms": CheckedIntegerConversion.epochMs(startedAt),
             "frames": frames.map { $0.base64EncodedString() },

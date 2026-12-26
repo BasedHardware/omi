@@ -1,0 +1,7 @@
+{
+  "version": "0.12.599",
+  "date": "2026-12-25",
+  "changes": [
+    "Corrected the message shown before a memory is made public"
+  ]
+}
