@@ -568,24 +568,24 @@ final class TranscriptionFinalizationStateMachineTests: XCTestCase {
       try await TranscriptionStorage.shared.incrementRetryCount(id: emptyExhaustedId)
     }
 
-    let tooManyFallbackFailuresId = try await TranscriptionStorage.shared.startSession(
+    let longExhaustedId = try await TranscriptionStorage.shared.startSession(
       source: "desktop",
       finalizationStrategy: .cloudReconcile
     )
-    try await TranscriptionStorage.shared.finishSession(id: tooManyFallbackFailuresId, reason: .userStop)
+    try await TranscriptionStorage.shared.finishSession(id: longExhaustedId, reason: .userStop)
     try await TranscriptionStorage.shared.appendSegment(
-      sessionId: tooManyFallbackFailuresId,
+      sessionId: longExhaustedId,
       speaker: 0,
       text: "already retried fallback",
       startTime: 0,
       endTime: 1
     )
     try await TranscriptionStorage.shared.markSessionFailed(
-      id: tooManyFallbackFailuresId,
+      id: longExhaustedId,
       error: "local fallback upload failed"
     )
     for _ in 0..<8 {
-      try await TranscriptionStorage.shared.incrementRetryCount(id: tooManyFallbackFailuresId)
+      try await TranscriptionStorage.shared.incrementRetryCount(id: longExhaustedId)
     }
 
     let recoverable = try await TranscriptionStorage.shared.getExhaustedCloudSessionsWithLocalSegments()
@@ -594,7 +594,7 @@ final class TranscriptionFinalizationStateMachineTests: XCTestCase {
     XCTAssertTrue(ids.contains(recoverableId))
     XCTAssertTrue(ids.contains(legacyBackendBoundId))
     XCTAssertFalse(ids.contains(emptyExhaustedId))
-    XCTAssertFalse(ids.contains(tooManyFallbackFailuresId))
+    XCTAssertTrue(ids.contains(longExhaustedId))
   }
 
   func testRecoverPendingFinalizationsProcessesExhaustedBackendBoundLocalFallback() async throws {

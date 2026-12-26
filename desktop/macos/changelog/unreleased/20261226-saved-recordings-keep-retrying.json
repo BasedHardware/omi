@@ -1,0 +1,3 @@
+{
+  "change": "Fixed recordings that stopped trying to save after several failed attempts"
+}

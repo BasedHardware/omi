@@ -104,10 +104,7 @@ actor ConversationFinalizationService {
     do {
       let sessions = try await TranscriptionStorage.shared.getSessionsNeedingFinalization(maxRetries: maxRetries)
       let exhaustedLocalFallbackSessions = try await TranscriptionStorage.shared
-        .getExhaustedCloudSessionsWithLocalSegments(
-          maxRetries: maxRetries,
-          maxLocalFallbackRetries: maxLocalFallbackRetries
-        )
+        .getExhaustedCloudSessionsWithLocalSegments(maxRetries: maxRetries)
       let sessionsById = Dictionary(
         grouping: sessions + exhaustedLocalFallbackSessions,
         by: { $0.id ?? -1 }
@@ -133,7 +130,9 @@ actor ConversationFinalizationService {
       let exhaustedLocalFallbackIds = Set(exhaustedLocalFallbackSessions.compactMap(\.id))
       let recoveryTime = clock()
       for session in sessionsById
-      where Self.isDueForRecovery(session, now: recoveryTime, maxRetries: maxRetries) {
+      where Self.isDueForRecovery(
+        session, now: recoveryTime, maxRetries: maxRetries, maxLocalFallbackRetries: maxLocalFallbackRetries)
+      {
         guard RecordingOwnerScope.isAuthorized else { return }
         if let sessionId = session.id, exhaustedLocalFallbackIds.contains(sessionId) {
           await finalizeExhaustedCloudSessionFromLocalSegments(session)
@@ -151,13 +150,22 @@ actor ConversationFinalizationService {
   }
 
   /// Unfinished work is always due. Failed sessions wait out their backoff, except exhausted cloud
-  /// sessions, which get their bounded local-fallback attempts on the next tick.
-  static func isDueForRecovery(_ session: TranscriptionSessionRecord, now: Date, maxRetries: Int) -> Bool {
+  /// sessions, whose first local-fallback attempts run on the next tick.
+  static func isDueForRecovery(
+    _ session: TranscriptionSessionRecord,
+    now: Date,
+    maxRetries: Int,
+    maxLocalFallbackRetries: Int = 3
+  ) -> Bool {
     guard session.status == .failed else { return true }
     if session.isReadyForRetry(now: now) {
       return true
     }
-    return session.effectiveFinalizationStrategy == .cloudReconcile && session.retryCount >= maxRetries
+    guard session.effectiveFinalizationStrategy == .cloudReconcile, session.retryCount >= maxRetries else {
+      return false
+    }
+    return session.retryCount < maxRetries + maxLocalFallbackRetries
+      || now.timeIntervalSince(session.updatedAt) >= session.retryBackoffSeconds
   }
 
   private func finalizeExhaustedCloudSessionFromLocalSegments(_ session: TranscriptionSessionRecord) async {
@@ -172,6 +180,14 @@ actor ConversationFinalizationService {
       }
       guard let latestSession = try await TranscriptionStorage.shared.getSession(id: sessionId) else {
         throw TranscriptionStorageError.sessionNotFound
+      }
+      // These attempts can run long after the recording, so ask for the conversation first. Only its
+      // absence allows the upload: from-segments would store the same recording under another id.
+      if session.retryCount >= maxRetries + maxLocalFallbackRetries,
+        try await completeFromBackendCopy(session: latestSession, sessionId: sessionId)
+      {
+        await postMeetingCompletionIfReady(session: latestSession, reason: .retry, meetingTreatmentEligible: nil)
+        return
       }
       // This recovery path bypasses `finalizeSession`, so the identity upload that must precede the
       // notes (and the OCR flush inside `uploadLocalSegments`) runs here.
@@ -191,6 +207,34 @@ actor ConversationFinalizationService {
     } catch {
       await markRetryableFailure(sessionId: sessionId, error: error)
     }
+  }
+
+  /// Completes the session from the conversation stored under its own recording id. Returns false
+  /// when the backend has none. A status read, because `/finalize` allows ten calls an hour and many
+  /// recordings can be waiting; only an unfinished conversation needs that call. The answer can carry
+  /// another id when the recording was merged into a longer conversation.
+  private func completeFromBackendCopy(session: TranscriptionSessionRecord, sessionId: Int64) async throws -> Bool {
+    guard let recordingId = session.clientConversationId, !recordingId.isEmpty else { return false }
+    var conversation: ServerConversation
+    do {
+      conversation = try await apiClient.getConversation(id: recordingId, includeDiscarded: true, polling: true)
+    } catch APIError.httpError(statusCode: 404, detail: _) {
+      return false
+    }
+    if conversation.status == .inProgress {
+      conversation = try await finalizeBackendConversation(id: conversation.id, session: session)
+    }
+    guard conversation.status != .inProgress else {
+      throw TranscriptionStorageError.invalidState("Backend conversation is not completed")
+    }
+    try await TranscriptionStorage.shared.markSessionCompleted(
+      id: sessionId,
+      backendId: conversation.id,
+      conversationStatus: LocalConversationStatus(rawValue: conversation.status.rawValue) ?? .processing,
+      allowBackendIdOverride: true
+    )
+    log("ConversationFinalization: Exhausted session \(sessionId) was already saved as \(conversation.id)")
+    return true
   }
 
   private func finalizeSession(
@@ -807,13 +851,14 @@ actor ConversationFinalizationService {
           )
           return
         }
-      } else if retryCount >= maxRetries {
+      } else if (maxRetries...maxRetries + maxLocalFallbackRetries).contains(retryCount) {
         // Retries are exhausted. The in-line reconciliation fallback (resolveExhaustedCloudReconciliation)
         // only runs when the final attempt returns cleanly with no match; when it fails by *throwing*
         // (backend/network error), we land here instead and would abandon the session, dropping any
         // recorded audio/transcript we still hold locally (#9083). Try to finalize from saved local
-        // segments first so the recording is not lost.
-        if let session {
+        // segments first so the recording is not lost. Later attempts are that upload themselves, and
+        // the hourly ones that follow are not reported again.
+        if let session, session.retryCount < maxRetries {
           do {
             let outcome = try await resolveExhaustedCloudReconciliation(session: session, sessionId: sessionId)
             if outcome.handled {
