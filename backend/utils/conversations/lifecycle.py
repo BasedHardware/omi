@@ -582,6 +582,12 @@ def settle_own_key_upload_failure(
     expected_updated_at: datetime | None = None,
 ) -> bool:
     """Only the upload that owns this admission may stop or release it."""
+    from database.segment_upload_guard import current_upload
+
+    # Live processors must still own the original session and words. A retry
+    # has no live context and must instead pin its checked document revision.
+    if current_upload(uid, conversation_id) is None and (expected_updated_at is None or expected_metadata is None):
+        return False
     # No error object survives a lost settlement. A stale reserved attempt is
     # uncertain and must never be automatically dispatched again.
     failures = prior_failures + int(started)

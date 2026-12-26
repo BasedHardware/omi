@@ -226,12 +226,12 @@ def test_from_segments_keeps_transcript_shape_for_integration_sources(
         lambda _request: SimpleNamespace(client_device_id=None, platform=None),
     )
 
-    def process(_uid, _language, conversation, *, trigger):
+    def process(_uid, _language, conversation, *, trigger, persistence_observer=None):
         assert trigger is developer.ProcessingTrigger.CLIENT_FINALIZE
         captured.append(conversation)
         return Conversation(
             **conversation.model_dump(exclude={'id', 'created_at', 'structured', 'status'}),
-            id='integration-segments-result',
+            id=getattr(conversation, 'id', None) or 'integration-segments-result',
             created_at=NOW,
             structured={'title': 'Synthetic summary'},
             status=ConversationStatus.completed,
@@ -274,7 +274,7 @@ def test_blank_client_session_id_gets_server_derived_retry_identity(monkeypatch,
         lambda _request: SimpleNamespace(client_device_id=None, platform=None),
     )
 
-    def process(_uid, _language, conversation, *, trigger):
+    def process(_uid, _language, conversation, *, trigger, persistence_observer=None):
         captured.append(conversation)
         conversation.status = ConversationStatus.completed
         return conversation
@@ -784,7 +784,7 @@ def test_stale_claim_reuses_transcript_and_fences_takeover(monkeypatch, segment_
         'uid1',
         conversation_id,
         expected_fields={'processing_admitted_at': old, 'external_data': metadata},
-        extra_updates={'external_data.from_segments_claimed_at': ANY},
+        extra_updates={'external_data.from_segments_claimed_at': ANY, 'processing_admitted_at': ANY},
     )
     processor.assert_not_called()
     delete.assert_not_called()

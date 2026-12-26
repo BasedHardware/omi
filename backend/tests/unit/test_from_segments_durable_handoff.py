@@ -21,6 +21,7 @@ from utils.byok import set_byok_keys
 from utils.conversations import deleted_upload, finalizer
 
 PATH = '/v1/conversations/from-segments'
+_REAL_PERSIST = conversations_db.persist_processing_result_with_lifecycle
 
 
 DISPATCH_BINDING = (
@@ -550,6 +551,8 @@ def _exercise_shaped_notes(store, client, monkeypatch, stage):
 
     if stage == 'admission':
         monkeypatch.setattr(notes.v3_models, 'within_notes_admission', blocked)
+    bounded = MagicMock(wraps=notes.await_within_request_deadline)
+    monkeypatch.setattr(notes, 'await_within_request_deadline', bounded)
 
     def transport():
         return httpx.AsyncClient(transport=httpx.MockTransport(pending))
@@ -586,6 +589,7 @@ def _exercise_shaped_notes(store, client, monkeypatch, stage):
         return
     assert client.post(PATH, json=_body()).status_code == 503
     assert cancelled.is_set()
+    bounded.assert_called_once()
     assert client.post(PATH, json=_body()).status_code == 200
     assert calls == ([] if stage == 'admission' else [1])
     assert not store.jobs and not store.persisted
@@ -685,6 +689,10 @@ def test_verified_discard_is_terminal_without_publishing_or_overwriting(store, c
     assert client.post(PATH, json=changed).status_code == 503
     assert developer.process_conversation.call_count == 1
     assert row == before and not store.jobs
+    # This replay can also be reached after losing creation, without the initial lookup.
+    with pytest.raises(developer.HTTPException) as refusal:
+        developer._replay_from_segments('uid', row, developer.CreateConversationFromTranscriptRequest(**changed))
+    assert refusal.value.status_code == 503
 
 
 @pytest.mark.parametrize('remove_key', [False, True])
@@ -795,6 +803,10 @@ def test_no_upload_success_can_replace_newer_words(store, client, claims, monkey
     [row] = store.rows.values()
     row['status'] = ConversationStatus.completed
     if route == 'lost-create':
+        # Check before a mismatching replay can even bind a late projection.
+        monkeypatch.setattr(
+            developer, '_bind_late_client_projection', MagicMock(side_effect=AssertionError('late bind'))
+        )
         # The competing Mac committed between this request's lookup and its create.
         monkeypatch.setattr(conversations_db, 'get_conversation', MagicMock(side_effect=[None, copy.deepcopy(row)]))
     elif route == 'poll':
@@ -887,7 +899,17 @@ def test_single_upload_call_uses_the_chosen_format(store, client, claims, byok, 
                 await asyncio.sleep(5)
             finally:
                 cancelled.set()
-        content = 'Selected format' if template else '{"title":"Test plan","overview":"Synthetic appointment."}'
+        import json
+
+        output = {
+            'title': 'Test plan',
+            'overview': 'Synthetic appointment.',
+            'action_items': [{'description': 'Send the revised test plan to the team', 'completed': False}],
+        }
+        if template:
+            assert b'template_result' in request.content
+            output['template_result'] = 'Selected format'
+        content = json.dumps(output)
         return httpx.Response(
             200,
             json={
@@ -921,6 +943,8 @@ def test_single_upload_call_uses_the_chosen_format(store, client, claims, byok, 
     if response == 'ok':
         assert first.status_code == 200
         processed = developer.process_conversation.call_args.args[2]
+        assert processed.structured.overview
+        assert len(processed.structured.action_items) == 1
         if template:
             assert [(x.app_id, x.content) for x in processed.apps_results] == [(app.id, 'Selected format')]
             coordinator.record_app_usage.assert_called_once()
@@ -1031,3 +1055,55 @@ def test_an_upload_a_live_socket_may_have_delivered_is_not_sent(store, client, s
 
     assert len(store.rows) == 1
     assert sinks.webhook == sinks.app == []
+
+
+@pytest.mark.parametrize('committed', [False, True])
+def test_inline_processor_commit_is_authoritative(store, client, byok, sinks, committed):
+    def process(uid, language, conversation, **kwargs):
+        conversation.status = ConversationStatus.completed
+        kwargs['persistence_observer'](committed)
+        return conversation
+
+    developer.process_conversation.side_effect = process
+    response = client.post(PATH, json=_recent(client_session_id=ON_DEVICE), headers=MAC)
+    assert response.status_code == (200 if committed else 503)
+    assert not store.persisted
+    assert len(sinks.webhook) == len(sinks.app) == int(committed)
+
+
+@pytest.mark.parametrize('failure', [True, False], ids=['timeout', 'completed'])
+@pytest.mark.parametrize('race', ['account', 'session', 'words', 'job', 'admission', 'raw', 'derived'])
+def test_changed_upload_never_publishes(store, client, byok, sinks, monkeypatch, failure, race):
+    import inspect
+    from tests.unit import test_conversation_terminal_family as terminal
+
+    fake = terminal.store.__wrapped__(monkeypatch)
+    persist = inspect.unwrap(_REAL_PERSIST)
+    # The fixture replaces the write entrypoint. Run its real transaction below.
+    monkeypatch.setattr(conversations_db, 'persist_processing_result_with_lifecycle', persist)
+
+    def process(uid, language, conversation, **kwargs):
+        row = fake.rows[('users', uid, 'conversations', conversation.id)] = copy.deepcopy(store.rows[conversation.id])
+        if race == 'account':
+            fake.rows[('account_deletions', uid)] = {'wipe_status': 'running'}
+        elif race == 'session':
+            row['external_data']['from_segments_client_session_id'] = 'other'
+        elif race == 'words':
+            row['transcript_segments'][0]['text'] = 'newer words from a different writer'
+        elif race == 'job':
+            row['finalization_job_id'] = 'job'
+        elif race == 'admission':
+            row['processing_admitted_at'] += timedelta(seconds=1)
+        else:
+            identity = ON_DEVICE if race == 'raw' else conversation.id
+            fake.rows[('users', uid, 'deleted_conversations', identity)] = {'deleted': True}
+        if failure:
+            raise httpx.ReadTimeout('timeout')
+        conversation.status = ConversationStatus.completed
+        conversation.structured.title = 'Automatic'
+        return conversation
+
+    developer.process_conversation.side_effect = process
+    assert client.post(PATH, json=_recent(client_session_id=ON_DEVICE), headers=MAC).status_code == 503
+    assert not sinks.webhook and not sinks.app
+    assert fake.transactions and not fake.transactions[-1].updates and not fake.transactions[-1].sets

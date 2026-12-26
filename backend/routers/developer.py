@@ -42,7 +42,7 @@ import database.users as users_db
 import database.daily_summaries as daily_summaries_db
 from database._client import db
 from database.conversation_epoch import EpochWriter, bump_conversation_epoch
-from database import conversation_tombstones
+from database import conversation_tombstones, segment_upload_guard
 from database.firestore_read_metrics import FirestoreReadSite
 
 from models.calendar_context import DevCalendarMeetingContext
@@ -2531,18 +2531,21 @@ def _process_from_segments_inline(
     if create_conversation_obj is None:
         raise retryable_processing_response('from_segments_processing_in_flight')
     require_request_budget()
-    admitted_at = datetime.now(timezone.utc)
+    admission = segment_upload_guard.current_upload(uid, conversation_id)
+    admitted_at = admission.admitted_at if admission else datetime.now(timezone.utc)
     prior_failures = 0
     if conversation_id:
+        if admission and create_payload is not None:
+            create_payload['processing_admitted_at'] = admitted_at
         if own_key_upload_active():
             prior_failures = int((create_conversation_obj.external_data or {}).get('own_key_notes_failures') or 0)
             if create_payload is not None:
-                create_payload['processing_admitted_at'] = admitted_at
                 create_payload['external_data']['from_segments_own_key_attempt'] = True
         if create_payload is None:
             claim_updates: dict[str, Any] = {'external_data.from_segments_claimed_at': admitted_at}
-            if own_key_upload_active():
+            if admission:
                 claim_updates['processing_admitted_at'] = admitted_at
+            if own_key_upload_active():
                 claim_updates['external_data.from_segments_own_key_attempt'] = True
             if stale_claim is None:
                 if own_key_upload_active():
@@ -2585,10 +2588,10 @@ def _process_from_segments_inline(
     # processing row; the admission guard's lease heartbeat keeps it fresh so the
     # crash-orphan sweep can never terminalize active work. rollback_on_failure is
     # False because this route owns failure classification and claim cleanup.
-    # Only pass client_projection when accepted: mocks and other callers that
-    # still use a 3-positional signature stay compatible, and omitting it is
-    # the same as None on the coordinator.
     process_kwargs: dict = {}
+    commits: list[bool] = []
+    if admission:
+        process_kwargs['persistence_observer'] = commits.append
     if client_projection is not None:
         process_kwargs['client_projection'] = client_projection
     # A client-uploaded, already-final transcript is not a capture-time event. Run it now,
@@ -2658,6 +2661,8 @@ def _process_from_segments_inline(
     if client_projection is not None and not request.client_session_id:
         conversations_db.bind_client_processing(uid, conversation.id, client_processing_mutation(client_projection))
     if request.client_session_id:
+        if admission and conversation.id != admission.conversation_id:
+            raise retryable_processing_response('from_segments_processing_in_flight')
         # A delete committing while processing ran must win: re-check intent
         # before the final persist, otherwise the loser of the admission race
         # re-persists the row the user just deleted. Both identities are
@@ -2678,7 +2683,9 @@ def _process_from_segments_inline(
         payload = omit_null_processing_state(strip_client_processing(conversation.model_dump()))
         if resumable_processing:
             _check_saved_upload(payload, request)
-        persisted = lifecycle_service.persist_processed_conversation(uid, payload)
+        # The coordinator normally committed the notes already. Replaying its
+        # stale snapshot here can undo an edit made after that transaction.
+        persisted = commits[-1] if commits else lifecycle_service.persist_processed_conversation(uid, payload)
         if resumable_processing and persisted is False:
             raise retryable_processing_response('from_segments_processing_in_flight')
 
@@ -2834,7 +2841,10 @@ async def create_conversation_from_segments_user(
     )
 
     def process_and_send(upload: _FromSegmentsUpload) -> ConversationResponse:
-        answer = _process_from_segments_inline(uid, upload, client_kind=client_kind, app_build=app_build)
+        with segment_upload_guard.bind_upload(
+            uid, upload.conversation_id, upload.request.client_session_id, upload.conversation.transcript_segments
+        ):
+            answer = _process_from_segments_inline(uid, upload, client_kind=client_kind, app_build=app_build)
         if answer.status != 'deleted':
             _send_uploaded_transcript(uid, upload, client_kind)
         return answer

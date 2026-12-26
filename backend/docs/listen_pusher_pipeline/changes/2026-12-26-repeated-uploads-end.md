@@ -7,8 +7,9 @@ running after the HTTP wait ended. The next retry could start another call after
 
 For an upload using a personal language model key, preparation, queueing and processing share the HTTP wait. A repeatable upload
 has 20 seconds. The worker reserves the last second for settling its row. Notes use a single model attempt with no
-SDK retry, agent expansion, repair or rerouting. A usable preferred template takes the notes slot. The result
-is saved in `apps_results` with a model-free title, without a second overview or task extraction. The upload skips
+SDK retry, agent expansion, repair or rerouting. A usable preferred template joins the notes request. The response
+contains the template alongside the regular overview and task extraction. Task matching uses lexical overlap
+even when vector search is enabled. The upload skips
 the language-model relevance fallback and separate model work for folders, vectors, memories, goals and profile.
 The local asynchronous request is cancelled at the deadline.
 Cancellation cannot recall an upstream request already received by a provider. Managed notes, speech-only keys,
@@ -19,7 +20,10 @@ is released if the budget runs out before processing starts. If the worker crash
 a matching repeat after the lease expires settles the reservation without another model call. This can leave
 a transcript without notes even when the crash happened before the provider received the request.
 
-The worker checks the account, both recording identities and ownership of the admission in its transaction.
+Both the normal and timeout transactions check the active account, both recording identities, the original
+session, admission time, job ownership and stored words. Recovery checks eligibility before supplying a title.
+The inline processor preserves existing template results and stored segments. An accepted commit needs no
+second route write. A refused commit cannot trigger transcript delivery.
 After processing starts, only a connection failure with an unused dispatch permit allows automatic retry, up to
 five attempts. Any uncertain delivery, including an interrupted successful response, ends automatic attempts. The failing request retains its error response. A matching repeat sees the saved recording
 with its transcript and no generated notes. On Mac, use “Summarize with an app” to request notes manually. A key rejection can trigger the existing

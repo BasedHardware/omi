@@ -566,7 +566,7 @@ recovery skips personal-key uploads claimed in the last day. A verified discard 
 Inline uploads on a personal model key share a single deadline with the HTTP wait.
 A repeatable upload allows 19 seconds of work and reserves one second for settlement.
 Admission reserves an attempt before dispatch. A stale reservation with no recorded result
-settles without a new call. A usable preferred template takes the single notes request.
+settles without a new call. A preferred template, overview and tasks share one request.
 Once processing starts, only a connection failure before dispatch permits another attempt,
 up to five. Uncertain delivery ends automatic attempts. The next matching upload gets the saved
 transcript. The user can request notes through the app picker. Competing uploads and polls

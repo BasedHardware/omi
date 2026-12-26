@@ -113,3 +113,20 @@ def test_personal_upload_keeps_task_proposals_without_a_second_wake_word_model(m
     propose.assert_called_once_with('uid', conversation, None)
     coordinator._propose_action_items('uid', conversation, [], retryable=True)
     classify.assert_called_once()
+
+
+def test_personal_notes_never_buy_task_embeddings_when_vectors_enabled(monkeypatch):
+    from unittest.mock import MagicMock
+    from utils.conversations import notes_task_context as tasks
+
+    vector = MagicMock(return_value=[])
+    plain = MagicMock(return_value=[{'description': 'garden plan'}])
+    monkeypatch.setattr(tasks, 'pinecone_enabled', lambda: True)
+    monkeypatch.setattr(tasks, 'probe_recent_dedup_ids', lambda *_: ['task'])
+    monkeypatch.setattr(tasks, '_lexically_related_tasks', plain)
+    monkeypatch.setattr(tasks, 'find_similar_action_items', vector)
+    with own_key_upload_budget(20):
+        assert tasks.fetch_dedup_candidates_for_query('uid', 'garden plan') == plain.return_value
+    vector.assert_not_called()
+    tasks.fetch_dedup_candidates_for_query('uid', 'garden plan')
+    vector.assert_called_once()

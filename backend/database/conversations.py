@@ -2288,16 +2288,29 @@ def persist_processing_result_with_lifecycle(
         if multipart and existing.get('is_locked'):
             return declined('locked', transient=True)
         handback = current_handback()
-        if handback is not None or (not multipart and conversation_headroom.enabled()):
-            marker = account_deletion_document(uid, firestore_client=db).get(transaction=transaction)
-            if account_deletion_marker_blocks_access(
-                marker_exists=marker.exists, raw_status=(marker.to_dict() or {}).get('wipe_status')
-            ):
+        from database.segment_upload_guard import current_upload, upload_permitted
+
+        upload = current_upload(uid, conversation_data['id'])
+        if upload:
+            if not upload_permitted(transaction, db, uid, conversation_data['id'], existing):
+                return declined('processing_owner_changed')
+            # Only notes belong to the processor. Keep the original encoding,
+            # speaker changes and any template text the owner has already saved.
+            for field in ('transcript_segments', 'transcript_segments_compressed', 'data_protection_level'):
+                write_data.pop(field, None)
+            if existing.get('apps_results'):
+                write_data.pop('apps_results', None)
+        else:
+            if handback is not None or (not multipart and conversation_headroom.enabled()):
+                marker = account_deletion_document(uid, firestore_client=db).get(transaction=transaction)
+                if account_deletion_marker_blocks_access(
+                    marker_exists=marker.exists, raw_status=(marker.to_dict() or {}).get('wipe_status')
+                ):
+                    return declined('deleted')
+            # A delete writes this marker first and can stop before it flags the row.
+            tombstone = user_ref.collection('deleted_conversations').document(conversation_data['id'])
+            if tombstone.get(transaction=transaction).exists:
                 return declined('deleted')
-        # A delete writes this marker first and can stop before it flags the row.
-        tombstone = user_ref.collection('deleted_conversations').document(conversation_data['id'])
-        if tombstone.get(transaction=transaction).exists:
-            return declined('deleted')
         if handback is not None:
             try:
                 current = HandedBackNotes.from_row(uid, conversation_data['id'], existing)
@@ -5053,20 +5066,9 @@ def claim_conversation_status(
         ):
             return False
         if guard_upload:
-            from database.conversation_effect_fence import (
-                ConversationEffectFenced,
-                require_active_account,
-                require_conversation_not_tombstoned,
-            )
+            from database.segment_upload_guard import upload_permitted
 
-            session = (current.get('external_data') or {}).get('from_segments_client_session_id')
-            if not session:
-                return False
-            try:
-                require_active_account(transaction, db, uid)
-                for identity in (conversation_id, session):
-                    require_conversation_not_tombstoned(transaction, db, uid, identity)
-            except ConversationEffectFenced:
+            if not upload_permitted(transaction, db, uid, conversation_id, current):
                 return False
         bound_updates = None
         if extra_updates:

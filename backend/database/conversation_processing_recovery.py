@@ -71,8 +71,24 @@ def stamp_processing_admission_if_absent(uid: str, conversation_id: str, *, fire
     )
 
 
+def _orphan_permitted(transaction, client, uid, ref, row):
+    if not (row.get('external_data') or {}).get('from_segments_client_session_id'):
+        return True
+    from database import conversations
+    from database.segment_upload_guard import upload_permitted
+
+    return bool(uid) and upload_permitted(
+        transaction, client if client is not None else conversations.db, uid, ref.id, row
+    )
+
+
 def _complete_unstampable_orphan_conversation_txn(
-    transaction: Any, conversation_ref: Any, stale_before: datetime, job_ref_for_id: Callable | None = None
+    transaction: Any,
+    conversation_ref: Any,
+    stale_before: datetime,
+    job_ref_for_id: Callable | None = None,
+    *,
+    firestore_client: Any = None,
 ) -> bool:
     """Terminalize a legacy orphan whose admission fence can never be stamped.
 
@@ -102,6 +118,8 @@ def _complete_unstampable_orphan_conversation_txn(
     if last_written is None or last_written > stale_before:
         return False
     uid = uid_from_conversation_path(str(getattr(conversation_ref, 'path', '') or ''))
+    if not _orphan_permitted(transaction, firestore_client, uid, conversation_ref, data):
+        return False
     terminal = kept_row_terminal_update(
         uid or '',
         data,
@@ -133,6 +151,7 @@ def complete_unstampable_orphan_conversation(
             .document(conversation_id),
             datetime.now(timezone.utc) - stale_after,
             lambda job_id: client.collection(jobs.FINALIZATION_JOBS_COLLECTION).document(job_id),
+            firestore_client=client,
         )
     if completed:
         stop_quiet_check_for_conversation(uid, conversation_id, firestore_client=client)
@@ -149,6 +168,7 @@ def _complete_orphan_conversation_txn(
     job_ref_for_id: Callable | None = None,
     *,
     expected_idle_open_at: datetime | None = None,
+    firestore_client: Any = None,
 ) -> bool:
     """Terminalize exactly the scanned orphan generation, fencing every live owner.
 
@@ -185,6 +205,8 @@ def _complete_orphan_conversation_txn(
     if opened_at != expected_idle_open_at:
         return False
     uid = uid or uid_from_conversation_path(str(getattr(conversation_ref, 'path', '') or ''))
+    if not _orphan_permitted(transaction, firestore_client, uid, conversation_ref, data):
+        return False
     terminal: dict[str, Any] = {'status': 'completed'}
     if opened_at is not None and not (data.get('summary_output_present') or data.get('summary_completed_at')):
         terminal.update(deferred=True, idle_backlog={**data['idle_backlog'], 'opened_at': None})
@@ -227,6 +249,7 @@ def complete_orphan_conversation(
             lambda zone_uid: user_time_zone(client, zone_uid),
             lambda job_id: client.collection(jobs.FINALIZATION_JOBS_COLLECTION).document(job_id),
             expected_idle_open_at=expected_idle_open_at,
+            firestore_client=client,
         )
     if completed:
         stop_quiet_check_for_conversation(uid, conversation_id, firestore_client=client)

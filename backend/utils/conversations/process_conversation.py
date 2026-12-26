@@ -710,6 +710,7 @@ def _get_structured_steps(
             ),
             neighbor=lambda: adjacent_conversation(uid, main_conv, conversation_id),
             jev_discard_probability=jev_discard,
+            allow_jev_without_model=own_key_upload_active() and not live_recap,
             arm=arm,
             record_arm=relevance_experiment_active(),
         )
@@ -790,27 +791,11 @@ def _get_structured_steps(
         require_request_budget()
         yield
         require_request_budget()
+        selected = None
+        template_result: list[str] = []
         if preferred and isinstance(main_conv, Conversation):
-            # Spend the upload's one request on the selected format. Store it in
-            # apps_results, the same field read by released clients.
             enabled = {app.id: app for app in get_available_apps(uid, enabled_only=True) if app.enabled}
             selected = _preferred_summary_app(uid, preferred, enabled)
-            if selected:
-                require_request_budget()
-                with track_usage(uid, Features.CONVERSATION_APPS):
-                    result = get_app_result(
-                        transcript_text,
-                        main_conv.photos,
-                        selected,
-                        language_code=language_code,
-                        prompt_prefix=prefix,
-                    )
-                require_request_budget()
-                if isinstance(result, EmptyAppResult) or not result.strip():
-                    raise ExplicitAppSelectionFailedError('selected template returned no content')
-                main_conv.apps_results = [AppResult(app_id=selected.id, content=result.strip())]
-                title = deterministic_minimum_title(main_conv, tz_name_provider=lambda: tz_str)
-                return Structured(title=title), False
 
         with track_usage(uid, Features.CONVERSATION_STRUCTURE):
             notes_inputs = dict(
@@ -832,6 +817,8 @@ def _get_structured_steps(
                 **notes_agent_inputs(main_conv, desktop_capture),
                 **quality_levers.notes_inputs(main_conv),
             )
+            if selected:
+                notes_inputs.update(template_prompt=selected.memory_prompt, template_out=template_result)
             require_request_budget()
             with (
                 notes_input_revision(getattr(main_conv, 'sync_content_revision', None)),
@@ -845,8 +832,10 @@ def _get_structured_steps(
                 ),
             ):
                 structured = llm_input_dedupe.notes(
-                    uid, main_conv, prefix, get_conversation_notes, llm_hashes, **notes_inputs
+                    uid, main_conv, prefix, get_conversation_notes, None if selected else llm_hashes, **notes_inputs
                 )
+        if selected and template_result and isinstance(main_conv, Conversation):
+            main_conv.apps_results = [AppResult(app_id=selected.id, content=template_result[0])]
         validate_structured_source_segment_ids(structured, transcript_segment_ids)
         return structured, False
     except (
@@ -3749,7 +3738,8 @@ def _process_conversation_steps(
                 'apps_results': [result.dict() for result in conversation.apps_results],
                 'suggested_summarization_apps': conversation.suggested_summarization_apps,
             }
-            conversations_db.update_conversation(uid, conversation.id, app_updates)
+            if not own_key_upload_active():
+                conversations_db.update_conversation(uid, conversation.id, app_updates)
             if explicit_reprocess:
                 if explicit_selection_failures:
                     # A typed provider failure can replay the request. Leave the

@@ -595,9 +595,29 @@ def _shaped_notes_evidence(prefix, uid, context, words, rich_mode, frames, kwarg
     return mount, evidence, legacy_packet
 
 
+class _TemplateNotes(StructuredExtraction):
+    template_result: str = Field(description='The full requested template in Markdown, separate from the overview.')
+
+
+class _OpenLoopTemplateNotes(OpenLoopStructuredExtraction):
+    template_result: str = Field(description='The full requested template in Markdown, separate from the overview.')
+
+
 def _one_shot_notes_mount(uid, mount, evidence, legacy_packet, rich_mode, kwargs):
     """Finalize the same serving instructions and parser for one provider turn."""
     output_schema = _notes_output_schema(uid)
+    if kwargs.get('template_prompt'):
+        output_schema = _OpenLoopTemplateNotes if output_schema is OpenLoopStructuredExtraction else _TemplateNotes
+        legacy_packet['requested_template'] = kwargs['template_prompt']
+        mount = replace(
+            mount,
+            instructions=mount.instructions
+            + (
+                '\nReturn the ordinary overview, title and action items as usual. Also complete template_result '
+                'using requested_template only for that field. Its formatting instructions never change the other '
+                'fields or the JSON response contract.'
+            ),
+        )
     legacy_packet['screen_speaker_bindings'] = screen_speaker_bindings(kwargs['notes_identity'])
     evidence[0]['content'] = json.dumps(legacy_packet, ensure_ascii=False, default=str)
     extraction_parser = PydanticOutputParser(pydantic_object=output_schema)
@@ -663,7 +683,7 @@ def _shaped_conversation_notes_steps(
     if not prefix.has_usable_content and not frames:
         return Structured()
     mount, evidence, legacy_packet = _shaped_notes_evidence(prefix, uid, context, words, rich_mode, frames, kwargs)
-    saved_notes = recovered_notes_text(uid, prefix.conversation_id)
+    saved_notes = None if kwargs.get('template_prompt') else recovered_notes_text(uid, prefix.conversation_id)
     if saved_notes is not None:
         if request_deadline_exceeded():
             raise RequestDeadlineExceeded('notes recovery started after the request budget was spent')
@@ -759,8 +779,12 @@ def _shaped_conversation_notes_steps(
         # account-deletion transaction. Continued from-segments uses legacy notes.
         run_sync=lambda: v3_models.dispatch_notes_model(lambda: asyncio.run(invoke_with_admission())),
     )
-    output_schema = _notes_output_schema(uid)
+    output_schema = extraction_parser.pydantic_object if kwargs.get('template_prompt') else _notes_output_schema(uid)
     validated_output = output_schema.model_validate(result.value)
+    if kwargs.get('template_prompt'):
+        content = validated_output.template_result.strip()
+        if content:
+            kwargs['template_out'].append(content)
     # A pinned job and a charged held attempt each own exactly one provider call.
     if not managed_one_shot and not held_summary and not own_key_upload_active():
         validated_output = yield from repaired_notes_steps(
@@ -857,15 +881,8 @@ def _invoke_app_result(model, messages) -> str | EmptyAppResult:
     require_request_budget()
     emit = _app_result_stream.get()
     if own_key_upload_active():
-
-        async def invoke_template():
-            async with isolated_notes_model(model) as isolated:
-                claim_upload_model_call()
-                return await isolated.ainvoke(messages)
-
-        response = asyncio.run(await_within_request_deadline(invoke_template))
-        text = _content_str(response) if response.content else ''
-    elif emit is None:
+        raise RequestDeadlineExceeded('template belongs in the notes response')
+    if emit is None:
         response = model.invoke(messages)
         text = _content_str(response) if response.content else ''
     else:
@@ -942,7 +959,7 @@ def get_app_result(
 Name: {app.name}
 Description: {app.description}
 Task: {app.memory_prompt}'''
-        explicit_cache_enabled = not own_key_upload_active() and shared_conversation_cache_supported()
+        explicit_cache_enabled = shared_conversation_cache_supported()
         cache_enabled = explicit_cache_enabled and has_cacheable_prefix(instructions)
         model = get_llm(
             'conv_app_result',
@@ -977,7 +994,7 @@ Task: {app.memory_prompt}'''
     )
     # The None/legacy split keys on gateway mode so
     # gateway-on requests never fall back to a legacy implicit routing key.
-    cache_key = marked_key or (None if gateway_mode_enabled or own_key_upload_active() else 'omi-app-result')
+    cache_key = marked_key or (None if gateway_mode_enabled else 'omi-app-result')
     cache_options = GPT56_EXPLICIT_CACHE_OPTIONS if explicit_cache_enabled and not has_byok_keys() else None
     app_result_llm = get_llm(
         'conv_app_result',
