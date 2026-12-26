@@ -705,7 +705,10 @@ longer records counts too while an old recording waits. See the
 [change note](../listen_pusher_pipeline/changes/2026-12-25-v3-stopped-people-count.md). With `CONVERSATIONS_V3_BOUNDED_PENDING` on, a legacy
 closure-budget or document-size park gets an early background attempt. A closure-budget park
 starts with eight seeds and can fall back to one. A document-size park starts with one seed.
-The final commit remembers a successful smaller page on the builder lease. Before loading
+The final commit remembers a successful smaller page on the builder lease (`v3_bounded_pending_limit`) and when
+(`v3_bounded_pending_at`). Thirty minutes later one pass tries the next larger size: 1, 8, then the full page. It writes
+the new time first, so whatever stops it, later passes use the size that worked and the next try waits thirty minutes. A
+size that does not load falls back in the same pass; one that cannot be saved costs that pass and its backoff. Before loading
 the projection, the builder can clear discarded or deleted markers within the oldest 50
 pending rows under that lease. A pass loads owner-wide unlocked windows one page at a time and,
 while windows remain unvisited, wakes itself a minute later with a task named by its lease token.
@@ -722,6 +725,18 @@ SCA-9095); version 4 is version 3 plus Support's parked account (Chief of Staff 
 clean check; paired with `CONVERSATIONS_V3_LOCKED_DAILY_PASSES` `'40'` on all four loaders). Rollback from
 version 4 / `'40'`: pin `version: '3'` and `CONVERSATIONS_V3_LOCKED_DAILY_PASSES` `'20'`. Owner tags never go in Git (this repository is public), so the list reaches
 the loaders only through Secret Manager. Rollback: pin version 1 and roll the four loaders.
+
+The runtime cohort `v3-locked-closure` admits an owner to the same allowance without a new secret version or a roll. It is
+empty by default. The owner limits and the cost approval below (SCA-2173) count its members too.
+1. Add one owner: `scripts/rollout_cohort.py --add --cohort v3-locked-closure`. It applies within a minute.
+2. The owner's next hourly retry uses it, or clear the park as below. A recording already on the set-aside list waits
+   out its hold, up to 24 hours.
+3. Before the next owner, check that the pending count falls, `v3_locked_passes` stays under the daily cap and no
+   conversation appears twice.
+
+An unreadable membership counts as no. Undo with `--remove`. A pass that loaded with the allowance keeps its batch cap in
+its save even when the owner is removed meanwhile. What an interrupted save has stored stays, and the rest stays owed until
+the owner is added again.
 
 **Before the first owner (done 2026-12-10, #27910; kept for a rebuild).** This step needs an operator with Secret Manager and
 IAM rights in `based-hardware`; Release's `ro-prod` identity cannot verify or create secrets or grants.
@@ -837,11 +852,12 @@ time. A closure that needs more batches for those reasons still parks at the com
 Each attempt is charged to the pass's own builder lease token: a stale pass, whose token no longer holds the
 lease, charges nothing and loads with the origin bound.
 
-Kill switches: an empty list, or `CONVERSATIONS_V3_LOCKED_DERIVED_ALLOWANCE`, `_DERIVED_BYTES`, `_MAX_BATCHES` or
+Kill switches: an empty list and an empty cohort, or `CONVERSATIONS_V3_LOCKED_DERIVED_ALLOWANCE`, `_DERIVED_BYTES`, `_MAX_BATCHES` or
 `_DAILY_PASSES` (each `CONVERSATIONS_V3_LOCKED_*`) set to `0`, restores the origin bound for every owner; a
 negative or unparseable value keeps the default.
 
-An owner that still parks needs the fragment repair (SCA-2918). To undo, add a secret version without the tag (or `none`) and roll the four loaders.
+An owner that still parks needs the fragment repair (SCA-2918). To undo, add a secret version without the tag (or `none`) and roll the four loaders;
+for a cohort member, use `--remove`.
 `CONVERSATIONS_V3_COMMIT_LEASE_RENEWAL=off` stops the lease renewal before each later projection batch.
 A renewal that fails mid-commit leaves the batches already written: a committed prefix, as any multi-batch
 commit can today. Pending stays owed, and the next pass completes the closure.
