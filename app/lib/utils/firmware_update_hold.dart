@@ -1,33 +1,24 @@
-// Remembers, per pendant, a firmware release that uploaded but did not install.
-//
-// Some original CV1 pendants run a stock bootloader that rejects new application
-// images: the upload completes, the pendant restarts and comes back on its old
-// version with its data intact. Offering the same release again would repeat a
-// slow upload that cannot succeed, so the app holds that release for that
-// pendant and presents it as the newest firmware the device supports.
-//
-// The hold only suppresses repeat offers. It is not a safety boundary: losing it
-// (reinstall, another phone) costs one more harmless attempt.
-//
-// Firmware 3.0.21 is the last version those stock pendants run, and an update over
-// Bluetooth cannot replace the bootloader. A pendant still on it after one rejection
-// will reject every later release too, so no release is offered to it again. On any
-// other firmware only the held release is withheld and a newer one is offered.
+// A CV1 that reconnects on its known previous firmware after a forward
+// install gets one attempt per app installation. Firmware revision alone
+// cannot identify the bootloader. Legacy records lack the before/after
+// observations, so they continue to suppress only the recorded release.
 import 'dart:convert';
 
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:omi/backend/schema/bt_device/bt_device.dart';
+import 'package:omi/utils/firmware_install_verification.dart';
 
 class FirmwareUpdateHold {
   FirmwareUpdateHold(this._prefs);
 
   static const String storageKey = 'firmwareUpdateHoldsV1';
 
-  /// Bound on remembered pendants; the oldest entries are dropped first.
-  static const int maxEntries = 16;
+  // Keep device locks independent of the bounded release cache and its cleanup.
+  static String _lockKey(String deviceId) => 'ota_locked:$deviceId';
 
-  static const String _stockBootloaderFirmware = '3.0.21';
+  /// Bound on release-specific holds only.
+  static const int maxEntries = 16;
 
   final SharedPreferences _prefs;
 
@@ -56,19 +47,33 @@ class FirmwareUpdateHold {
   /// The held release for [deviceId], if any.
   String? heldVersion(String deviceId) => deviceId.isEmpty ? null : _read()[deviceId];
 
-  /// Whether [version] is withheld from [device]; see [isHeld].
+  /// Shared by the home prompt and the firmware page.
   static Future<bool> heldFor(BtDevice device, String version) async =>
-      (await load()).isHeld(deviceId: device.id, version: version, currentFirmware: device.firmwareRevision);
+      (await load()).isHeld(deviceId: device.id, version: version);
 
-  /// True when [version] already failed to install on [deviceId], or when the pendant rejected any
-  /// release and still runs the stock firmware ([currentFirmware]).
-  bool isHeld({required String deviceId, required String version, required String currentFirmware}) {
-    final held = heldVersion(deviceId);
-    if (held == null || version.trim().isEmpty) return false;
-    return held == _normalize(version) || _normalize(currentFirmware) == _stockBootloaderFirmware;
+  /// A verified rejection suppresses every offer for this pendant.
+  bool isHeld({required String deviceId, required String version}) {
+    if (deviceId.trim().isEmpty || _normalize(version).isEmpty) return false;
+    if (_prefs.getBool(_lockKey(deviceId)) == true) return true;
+    return heldVersion(deviceId) == _normalize(version);
   }
 
-  /// Records that [version] uploaded to [deviceId] but the pendant kept its old firmware.
+  /// Called only for a CV1 forward update with a fresh notInstalled result.
+  Future<void> recordRejection({
+    required String deviceId,
+    required String version,
+    required String fromVersion,
+    required String? observedVersion,
+  }) async {
+    if (deviceId.trim().isEmpty || !isKnownFirmwareVersion(_normalize(version))) return;
+    if (isKnownFirmwareVersion(fromVersion) && observedVersion?.trim() == fromVersion.trim()) {
+      await _prefs.setBool(_lockKey(deviceId), true);
+      return;
+    }
+    await hold(deviceId: deviceId, version: version);
+  }
+
+  /// Without a verified unchanged revision, withhold this release only.
   Future<void> hold({required String deviceId, required String version}) async {
     final normalized = _normalize(version);
     if (deviceId.isEmpty || normalized.isEmpty) return;
@@ -80,7 +85,7 @@ class FirmwareUpdateHold {
     await _prefs.setString(storageKey, jsonEncode(holds));
   }
 
-  /// Forgets the hold for [deviceId], for example after a successful install.
+  /// A successful install (including rollback) clears only a release-specific hold.
   Future<void> clear(String deviceId) async {
     final holds = _read();
     if (holds.remove(deviceId) == null) return;

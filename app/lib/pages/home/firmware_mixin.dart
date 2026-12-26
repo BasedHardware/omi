@@ -506,7 +506,12 @@ mixin FirmwareMixin<T extends StatefulWidget> on State<T> {
         targetVersion.isNotEmpty;
     final holds = await FirmwareUpdateHold.load();
     if (held) {
-      await holds.hold(deviceId: device.id, version: targetVersion);
+      await holds.recordRejection(
+        deviceId: device.id,
+        version: targetVersion,
+        fromVersion: attempt.fromVersion,
+        observedVersion: result.observedVersion,
+      );
     } else if (result.outcome == FirmwareInstallOutcome.installed) {
       await holds.clear(device.id);
     }

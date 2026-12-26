@@ -1,0 +1,4 @@
+{
+  "kind": "none",
+  "reason": "Refines the unshipped CV1 one-try behavior in #29727. The December 22 changelog already covers it."
+}
