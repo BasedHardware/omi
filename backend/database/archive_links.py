@@ -71,6 +71,7 @@ def register(uid, content, path, hint, *, firestore_client=None):
 
 
 WAIT_REASONS = (
+    'answered_success',
     'deferred_open_record',
     'audio_coverage_unproven',
     'record_jobs_missing',
@@ -80,7 +81,8 @@ WAIT_REASONS = (
 
 
 def note_wait(uid, content, reason, archived_at, *, firestore_client=None):
-    # Diagnostic only. A concurrent registration or delivery wins.
+    # Repairs, clock rejections, legacy fences, Go refusals and exceptions can leave the prior reason or "other".
+    # A successful annotation can invalidate a worker snapshot, delaying delivery by one sweep.
     try:
         if not enabled():
             return
@@ -253,6 +255,8 @@ def transition(row, state):
     if row['state'] == state:
         return {}
     change = {'state': state, row['state'] + '_since': firestore.DELETE_FIELD, state + '_since': row['since']}
+    if state == 'ready' and 'ready_at' not in row:
+        change['ready_at'] = time.time()
     if row.get('expiry'):
         change[row['state'] + '_expiry'] = firestore.DELETE_FIELD
         change[state + '_expiry'] = row['expiry']

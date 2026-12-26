@@ -1522,20 +1522,24 @@ async def sync_local_files_v2(
                     db_executor, mobile_batch_guard.mark_archived, uid, recording_session_id, supplied_conversation_id
                 )
 
-        async def annotate_coverage_wait(response: JSONResponse) -> None:
-            if archive_paths:
-                from starlette.background import BackgroundTasks
-
+        def track_archive_answer(response):
+            if archive_paths and isinstance(response, Response):
                 reason = getattr(response, 'wait_reason', None)
-                if response.status_code == 409:
+                if 200 <= response.status_code < 300:
+                    reason = 'answered_success'
+                elif response.status_code == 409:
                     reason = 'record_capture_conflict'
                 elif getattr(response, 'archive_record_open', False):
                     reason = 'deferred_open_record'
                 elif reason not in ('audio_coverage_unproven', 'record_jobs_missing'):
                     reason = 'other'
-                tasks = BackgroundTasks([response.background] if response.background else [])
-                tasks.add_task(archive_links.note_wait, uid, content_id, str(reason), archived_at)
-                response.background = tasks
+                start_background_task(
+                    run_blocking(db_executor, archive_links.note_wait, uid, content_id, str(reason), archived_at),
+                    name='archive_wait_reason',
+                )
+            return response
+
+        async def annotate_coverage_wait(response: JSONResponse) -> None:
             if recording_session_id:
                 await late_rollover.erase_left_behind(uid, paths, response)
             # Batch intake can discover a registered owner after the direct lookup
@@ -1813,7 +1817,7 @@ async def sync_local_files_v2(
                     conversation_id,
                     audio_end_seconds if isinstance(audio_end_seconds, (float, int)) else None,
                 )
-            return record_response
+            return track_archive_answer(record_response)
 
         if session_pin is None:
             await archive_originals(hint_cid=supplied_conversation_id)
@@ -1972,7 +1976,7 @@ async def sync_local_files_v2(
                         conversation_id,
                         audio_end_seconds if isinstance(audio_end_seconds, (float, int)) else None,
                     )
-                return batch_response
+                return track_archive_answer(batch_response)
             if session_pin is not None:
                 raise sync_finalization_retrying()
             sequencer_registration_started = False
@@ -2008,7 +2012,7 @@ async def sync_local_files_v2(
         await run_blocking(sync_executor, shutil.rmtree, job_dir, True)
         if decision.ownership is legacy_dark.LegacyOwnership.OWNER_CANCELLED:
             await erase_rejected_archives()
-        return (
+        return track_archive_answer(
             legacy_dark.fence_response(decision, total_files=len(files), lane=lane_decision.lane.value)
             or legacy_dark.admission_refused_response()
         )

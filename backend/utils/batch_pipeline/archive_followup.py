@@ -62,7 +62,11 @@ def patch(blob, uid, ids, uncertain, *, completed_empty=False, incomplete=False,
     return set(combined)
 
 
-OUTCOMES = Counter('omi_sync_archive_outcomes_total', 'Retired upload rows', ['outcome'])
+OUTCOMES = Counter(
+    'omi_sync_archive_outcomes_total',
+    'Uploads, not files, measured from first ready to row retirement, which can be later than first linkage.',
+    ['outcome', 'within_3h'],
+)
 
 
 def _outcome(row, current):
@@ -77,7 +81,11 @@ def _outcome(row, current):
 def _retired(row, outcome):
     # Generation-specific retry children and suppression receipts are not uploads.
     if 'generation' not in row:
-        OUTCOMES.labels(_outcome(row, outcome)).inc()
+        ready_at = row.get('ready_at')
+        within = 'unknown'
+        if isinstance(ready_at, (float, int)):
+            within = 'yes' if time.time() - ready_at <= 3 * 3600 else 'no'
+        OUTCOMES.labels(_outcome(row, outcome), within).inc()
 
 
 def settle(client, snapshot, blob, applied, edges, suppressed, uncertain, partial, gone=False):
@@ -87,7 +95,8 @@ def settle(client, snapshot, blob, applied, edges, suppressed, uncertain, partia
     if gone:
         outcome = 'file_gone'
     elif applied:
-        outcome = 'linked_incomplete' if suppressed or (blob.metadata or {}).get(links.UNCERTAIN) else 'linked'
+        incomplete = suppressed or (blob.metadata or {}).get(links.UNCERTAIN) == links.INCOMPLETE
+        outcome = 'linked_incomplete' if incomplete else 'linked'
     elif snapshot.to_dict().get('empty') and not suppressed and not partial:
         outcome = 'no_sound'
 
@@ -310,24 +319,29 @@ REASON_AGE = Gauge('omi_sync_archive_waiting_oldest_seconds', 'Oldest waiting up
 def waiting_report(work, now):
     totals = {reason: [0, 0, 0] for reason in links.WAIT_REASONS}
     # Same sparse index as the oldest-age report. Bound this diagnostic
-    # projection to 7.2M daily reads at a ten-minute cadence, never publish a partial count.
-    waiting = work.order_by('waiting_since').limit(50_001)
-    # Rebundling can put the same original on multiple upload rows.
-    latest = {}
-    rows = waiting.select(['wait_reason', 'since', 'registered', 'paths']).stream(timeout=5, retry=None)
-    for index, snap in enumerate(rows):
-        if index == 50_000:
-            logger.warning('event=archive_followup outcome=reason_report_overflow')
-            return None
-        row = snap.to_dict()
-        reason = row.get('wait_reason')
-        reason = reason if reason in links.WAIT_REASONS else 'other'
-        totals[reason][0] += 1
-        totals[reason][2] = max(totals[reason][2], now - row['since'])
-        registered = row.get('registered', row['since'])
-        for path in row['paths']:
-            if path not in latest or registered > latest[path][0]:
-                latest[path] = (registered, reason)
+    # projection to about 720k daily reads at a ten-minute cadence, never publish a partial count.
+    try:
+        waiting = work.order_by('waiting_since').limit(5_001)
+        # Rebundling can put the same original on multiple upload rows.
+        latest = {}
+        rows = waiting.select(['wait_reason', 'since', 'registered', 'paths']).stream(timeout=5, retry=None)
+        for index, snap in enumerate(rows):
+            if index == 5_000:
+                logger.warning('event=archive_followup outcome=reason_report_overflow')
+                return None
+            row = snap.to_dict()
+            reason = row.get('wait_reason')
+            reason = reason if reason in links.WAIT_REASONS else 'other'
+            totals[reason][0] += 1
+            totals[reason][2] = max(totals[reason][2], now - row['since'])
+            registered = row.get('registered', row['since'])
+            for path in row['paths']:
+                if path not in latest or registered > latest[path][0]:
+                    latest[path] = (registered, reason)
+    except Exception as error:
+        # A diagnostic scan failure must not reset the sweep cadence.
+        logger.warning('event=archive_followup outcome=reason_report_failed exception_type=%s', type(error).__name__)
+        return None
     for _, reason in latest.values():
         totals[reason][1] += 1
     return totals

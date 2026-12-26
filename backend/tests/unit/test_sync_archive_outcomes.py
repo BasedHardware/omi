@@ -1,3 +1,4 @@
+import asyncio
 from datetime import timedelta
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
@@ -67,9 +68,22 @@ def uploaded(client, monkeypatch):
     monkeypatch.setattr(live.record_wal_sample, 'observe', AsyncMock())
     monkeypatch.setattr(live.record_wal_settle_shadow, 'observe', AsyncMock())
 
+    tasks = []
+    start = sync.start_background_task
+
+    def schedule(coro, *, name, **kwargs):
+        if name == 'archive_wait_reason':
+            tasks.append(coro)
+            return
+        return start(coro, name=name, **kwargs)
+
+    monkeypatch.setattr(sync, 'start_background_task', schedule)
+
     def post(reason='record_jobs_missing', opened=False, expired=False):
         async def answer(*args, **kwargs):
             await args[11](hint_cid='source')
+            if isinstance(reason, int):
+                return sync.JSONResponse(status_code=reason, content={})
             return live._pending(live.RecordUploadWait(reason))
 
         async def route(**kwargs):
@@ -90,11 +104,15 @@ def uploaded(client, monkeypatch):
 
         monkeypatch.setattr(live, '_answer_registered_upload', answer)
         monkeypatch.setattr(sync, 'registered_record_response', route)
-        return client.post(
+        response = client.post(
             '/v2/sync-local-files',
             params={'conversation_id': 'source'},
             files=[('files', (_filename(-10), bytes(32), 'application/octet-stream'))],
         )
+
+        assert len(tasks) == 1
+        asyncio.run(tasks.pop())
+        return response
 
     stash.post = post
     return stash
@@ -138,7 +156,7 @@ def test_multipart_retirement(uploaded, outcome):
         blob.time_created -= timedelta(seconds=1)
     snap = ref.get()
     snap.reference = ref
-    metric = follow.OUTCOMES.labels(outcome)
+    metric = follow.OUTCOMES.labels(outcome, 'unknown')
     before = metric._value.get()
     follow.deliver(db, Mock(blob=Mock(return_value=blob)), snap)
     assert ref.path not in db.rows
@@ -161,6 +179,8 @@ def test_wait_report_counts_rows_and_file_references(monkeypatch):
         ]
     ]
     totals = follow.waiting_report(work, 10)
+    work.order_by.assert_called_once_with('waiting_since')
+    work.order_by.return_value.limit.assert_called_once_with(5_001)
     assert totals['record_jobs_missing'] == [2, 3, 6]
     assert totals['other'] == [1, 1, 3]
     assert totals['audio_coverage_unproven'] == [0, 0, 0]
@@ -171,11 +191,12 @@ def test_wait_report_counts_rows_and_file_references(monkeypatch):
 
 
 @pytest.mark.parametrize('row', [None, {'state': 'ready'}, {'state': 'waiting', 'registered': 11}])
-def test_reason_never_overrides_worker_or_new_upload(row, monkeypatch):
-    ref = Mock()
+def test_reason_never_overrides_worker_or_new_upload(row, uploaded):
+    db = Mock()
+    ref = links.pending(db, 'owner', 'content')
     ref.get.return_value.to_dict.return_value = row
-    monkeypatch.setattr(links, 'pending', lambda *_: ref)
-    links.note_wait('owner', 'content', 'record_jobs_missing', 10, firestore_client=Mock())
+    links.note_wait('owner', 'content', 'record_jobs_missing', 10, firestore_client=db)
+    ref.get.assert_called_once()
     ref.update.assert_not_called()
     ref.create.assert_not_called()
 
@@ -188,14 +209,26 @@ def test_note_failure_preserves_answer(uploaded, monkeypatch):
     assert 'wait_reason' not in uploaded.ref.get().to_dict()
 
 
-def test_repeat_registration_can_only_advance_due(monkeypatch):
-    ref = Mock()
+@pytest.mark.parametrize('delay', [20, 200])
+def test_repeat_registration_can_only_advance_due(uploaded, delay):
+    now = links.time.time()
+    original = now + delay
+    stored = {'due': original, 'state': 'ready'}
+
+    def update(patch, **kwargs):
+        transform = patch.pop('due')
+        assert isinstance(transform, links.firestore.Minimum)
+        stored['due'] = min(stored['due'], transform.value)
+        stored.update(patch)
+
+    db = Mock()
+    ref = links.pending(db, 'owner', 'content')
     ref.create.side_effect = links.AlreadyExists('exists')
-    monkeypatch.setattr(links, 'pending', lambda *_: ref)
-    links.register('owner', 'content', 'synthetic', None, firestore_client=Mock())
-    patch = ref.update.call_args.args[0]
-    assert isinstance(patch['due'], links.firestore.Minimum)
-    assert 'state' not in patch
+    ref.update.side_effect = update
+    links.register('owner', 'content', 'synthetic', None, firestore_client=db)
+    ref.update.assert_called_once()
+    assert min(original, now + 60) <= stored['due'] <= min(original, links.time.time() + 60)
+    assert stored['state'] == 'ready'
 
 
 def test_one_outcome_for_mixed_upload(uploaded):
@@ -204,7 +237,7 @@ def test_one_outcome_for_mixed_upload(uploaded):
     row = db.rows[ref.path]
     row.update(state='ready', ids=['source'])
     row['paths'].append(blob.name + '-gone')
-    metric = follow.OUTCOMES.labels('linked_incomplete')
+    metric = follow.OUTCOMES.labels('linked_incomplete', 'unknown')
     before = metric._value.get()
     # A removed path restarts delivery at offset zero. Replaying the
     # already patched sibling must not produce another outcome.
@@ -216,3 +249,91 @@ def test_one_outcome_for_mixed_upload(uploaded):
         follow.deliver(db, Mock(blob=Mock(return_value=blob)), snap)
     assert metric._value.get() == before + 1
     assert ref.path not in db.rows
+
+
+@pytest.mark.parametrize('status', [200, 202])
+def test_success_waiting_for_delivery(uploaded, status):
+    response = uploaded.post(status)
+    assert response.status_code == status
+    assert uploaded.ref.get().to_dict()['wait_reason'] == 'answered_success'
+
+
+@pytest.mark.parametrize('elapsed,expected', [(10800, 'yes'), (10801, 'no')])
+def test_retirement_clock_is_first_ready(uploaded, monkeypatch, elapsed, expected):
+    assert uploaded.post(202).status_code == 202
+    ref = uploaded.ref
+    row = uploaded.db.rows[ref.path]
+    row.update(links.transition(row, 'ready'), ids=['source'])
+    first = row['ready_at']
+    monkeypatch.setattr(follow.time, 'time', lambda: first + elapsed)
+    row.update(links.transition(row, 'waiting'))
+    row.update(links.transition(row, 'ready'))
+    assert row['ready_at'] == first
+    snap = ref.get()
+    snap.reference = ref
+    metric = follow.OUTCOMES.labels('linked', expected)
+    before = metric._value.get()
+    follow.deliver(uploaded.db, Mock(blob=Mock(return_value=uploaded.blob)), snap)
+    assert metric._value.get() == before + 1
+
+
+@pytest.mark.parametrize('size', [5000, 5001])
+def test_report_overflow(size):
+    work = Mock()
+    stream = work.order_by.return_value.limit.return_value.select.return_value.stream
+    stream.return_value = [Mock(to_dict=lambda: {'since': 1, 'paths': ['same']})] * size
+    totals = follow.waiting_report(work, 10)
+    if size == 5000:
+        assert totals['other'] == [5000, 1, 9]
+    else:
+        assert totals is None
+
+
+def test_failed_reason_scan_preserves_existing_gauges(monkeypatch):
+    work = Mock()
+    work.order_by.return_value.select.return_value.limit.return_value.stream.return_value = iter([])
+    work.where.return_value.count.return_value.get.return_value = [[SimpleNamespace(value=3)]]
+
+    def broken(**kwargs):
+        yield Mock(to_dict=lambda: {'since': 1, 'paths': []})
+        raise TimeoutError
+
+    work.order_by.return_value.limit.return_value.select.return_value.stream.side_effect = broken
+    monkeypatch.setattr(follow, '_next_counts', 600)
+    rows, reasons = follow.report(work, 10)
+    assert reasons is None
+    follow.publish_report(rows, reasons)
+    assert follow.WAITING.labels('waiting')._value.get() == 3
+    assert follow.OVERDUE.labels('waiting')._value.get() == 3
+    assert follow._next_counts == 600
+    follow.clear_report()
+
+
+@pytest.mark.parametrize(
+    'marker,expected', [('true', 'linked'), (links.LEGACY, 'linked'), (links.INCOMPLETE, 'linked_incomplete')]
+)
+def test_linked_uncertainty(uploaded, marker, expected):
+    uploaded.post()
+    db, ref, blob = uploaded.db, uploaded.ref, uploaded.blob
+    db.rows[ref.path].update(state='ready', ids=['source'], uncertain=True)
+    blob.metadata = {links.UNCERTAIN: marker}
+    snap = ref.get()
+    snap.reference = ref
+    metric = follow.OUTCOMES.labels(expected, 'unknown')
+    before = metric._value.get()
+    follow.deliver(db, Mock(blob=Mock(return_value=blob)), snap)
+    assert metric._value.get() == before + 1
+
+
+def test_gone_at_patch_retires_once(uploaded):
+    uploaded.post()
+    db, ref, blob = uploaded.db, uploaded.ref, uploaded.blob
+    db.rows[ref.path].update(state='ready', ids=['source'])
+    blob.patch.side_effect = NotFound('gone')
+    snap = ref.get()
+    snap.reference = ref
+    metric = follow.OUTCOMES.labels('file_gone', 'unknown')
+    before = metric._value.get()
+    follow.deliver(db, Mock(blob=Mock(return_value=blob)), snap)
+    assert ref.path not in db.rows
+    assert metric._value.get() == before + 1
