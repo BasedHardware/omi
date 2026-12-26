@@ -1,0 +1,19 @@
+{
+  "schema_version": 1,
+  "id": "FC-rollback-switch-leaves-shared-render-unpinned",
+  "family": "flag-binding",
+  "violated_contract": "A kill switch that restores a previous data model must also restore what viewers see. When the switch lives in the API but the presentation layer (a provisioned dashboard, its selectors, field mappings and descriptions) is shared by both modes and rewritten for the new model, flipping the switch serves the old rows into a renderer that no longer draws them as before: lines drop out of a stack while the total still counts them, groups merge, and a selector that yields no result becomes a query error. The rollback reads as restored while the render is not.",
+  "canonical_prevention": "Pin the pre-change presentation artifact as a fixture and rebuild it exactly for the rollback rows; let the new model's rendering switch only on a field the new rows carry. Evaluate the shared selectors in the real renderer for both shapes and an empty frame, record the frames, and test that the rollback frames equal the pre-change ones.",
+  "canonical_prevention_artifact": [
+    "web/admin/grafana/test_build_wall_dashboard.py",
+    "web/admin/grafana/test_fixtures/pre_ledger_panels.json",
+    "web/admin/grafana/verify_cost_panel_local.py"
+  ],
+  "evidence_prs": [],
+  "scope_hints": [
+    "web/admin/grafana/build_wall_dashboard.py",
+    "web/admin/grafana/dashboards/omi-tv-v2.json",
+    "web/admin/lib/wall-ledger.ts"
+  ],
+  "status": "open"
+}

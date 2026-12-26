@@ -1,6 +1,11 @@
 import { describe, it, expect } from 'vitest'
 import type { Conversation } from '../omiApi.generated'
-import { conversationDuration, displayCategory, formatDuration } from './detailFormat'
+import {
+  conversationDuration,
+  displayCategory,
+  formatDuration,
+  unfinishedRecordingTitle
+} from './detailFormat'
 
 function conv(over: Partial<Conversation> = {}): Conversation {
   return {
@@ -51,5 +56,46 @@ describe('displayCategory', () => {
     expect(displayCategory(conv({ structured: { category: 'other' } }))).toBeNull()
     expect(displayCategory(conv({ structured: { category: 'work' } }))).toBe('work')
     expect(displayCategory(conv({ structured: {} }))).toBeNull()
+  })
+})
+
+describe('unfinishedRecordingTitle', () => {
+  const now = new Date(2026, 6, 15, 18, 0)
+  const at = (day: number, hour: number, over: Partial<Conversation> = {}): Conversation => {
+    const start = new Date(2026, 6, day, hour, 2)
+    return conv({
+      status: 'processing',
+      started_at: start.toISOString(),
+      finished_at: new Date(start.getTime() + 330_000).toISOString(),
+      structured: { title: 'Transcribing…' } as Conversation['structured'],
+      ...over
+    })
+  }
+  const time = (day: number, hour: number, opts: Intl.DateTimeFormatOptions = {}): string =>
+    new Date(2026, 6, day, hour, 2).toLocaleString(undefined, {
+      hour: 'numeric',
+      minute: '2-digit',
+      ...opts
+    })
+
+  it('names it by start time and length, with the day once it is not today', () => {
+    expect(unfinishedRecordingTitle(at(15, 6), now)).toBe(`${time(15, 6)} · 5m 30s`)
+    expect(unfinishedRecordingTitle(at(14, 6), now)).toBe(
+      `${time(14, 6, { weekday: 'short' })} · 5m 30s`
+    )
+    expect(unfinishedRecordingTitle(at(2, 6), now)).toBe(
+      `${time(2, 6, { month: 'short', day: 'numeric' })} · 5m 30s`
+    )
+  })
+
+  it('also names one with no title, and leaves the length out when unknown', () => {
+    const c = at(15, 6, { structured: {} as Conversation['structured'], finished_at: null })
+    expect(unfinishedRecordingTitle(c, now)).toBe(time(15, 6))
+  })
+
+  it('leaves real titles and finished conversations alone', () => {
+    const named = { title: 'Planning sync' } as Conversation['structured']
+    expect(unfinishedRecordingTitle(at(15, 6, { structured: named }), now)).toBeNull()
+    expect(unfinishedRecordingTitle(at(15, 6, { status: 'completed' }), now)).toBeNull()
   })
 })

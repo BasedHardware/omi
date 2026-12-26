@@ -1,0 +1,73 @@
+{
+  "expect_go": null,
+  "given": {
+    "clock": "2026-12-12T22:00:00Z",
+    "faults": [],
+    "firestore": {},
+    "id_seed": 16,
+    "objects": {},
+    "providers": [],
+    "redis": {}
+  },
+  "id": "action-items-batch-delete-no-ids",
+  "normalize": [
+    "validation-message"
+  ],
+  "python": {
+    "commit": "455c07b9e7d746b74086d57bd669256db37da279",
+    "recorder": "port-goldens/1"
+  },
+  "rules": [
+    "action-items.batch-delete",
+    "action-items.validation"
+  ],
+  "schema": "parity-case/v1",
+  "then": {
+    "body": {
+      "detail": [
+        {
+          "ctx": {
+            "actual_length": 0,
+            "field_type": "List",
+            "min_length": 1
+          },
+          "input": [],
+          "loc": [
+            "body",
+            "ids"
+          ],
+          "msg": "List should have at least 1 item after validation, not 0",
+          "type": "too_short"
+        }
+      ]
+    },
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 3,
+      "firestore_writes": 0,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {},
+    "headers": {
+      "content-type": "application/json"
+    },
+    "status": 422
+  },
+  "unit": "action-items",
+  "when": {
+    "headers": [
+      [
+        "authorization",
+        "Bearer apitest-admin-key-0123456789abcdefuid-test-1"
+      ]
+    ],
+    "json": {
+      "ids": []
+    },
+    "method": "POST",
+    "path": "/v1/action-items/batch-delete",
+    "query": []
+  }
+}

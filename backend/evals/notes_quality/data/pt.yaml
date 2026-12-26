@@ -1,0 +1,847 @@
+- id: pt-01
+  shape: [phone, family, media-background]
+  setting: Nephew phones an acarajé seller in Feira de Santana about his mother's cataract surgery while a soap opera plays
+  lang: pt
+  at: 2026-10-20T20:40:00
+  tz: America/Bahia
+  owner: E
+  voices:
+    R: {who: "Railson, Edleuza's nephew", call: "Railson|sobrinho"}
+    E: {who: "Edleuza dos Santos, 67, sells acarajé", call: "Edleuza|usuári|utilizador|user"}
+    TV: {who: "soap opera on television", call: "novela|tv|televisão|Heitor", media: true}
+  heard: labelled
+  text: |
+    0:00 E: alô? alô, quem é? peraí que a televisão tá alta
+    0:05 R: sou eu, tia, Railson. a bênção
+    0:08 E: Deus te abençoe, meu filho. cê sumiu, viu, oxente
+    0:12 TV: essa criança não é sua, Heitor, eu menti pra você esses anos todos
+    0:17 R: tá assistindo novela, é?
+    0:19 E: tô aqui com um olho no padre e outro na missa. diga, foi o quê?
+    0:24 R: é mainha, tia. saiu a cirurgia da vista dela, da catarata, lá no hospital de olhos
+    0:31 E: ô glória, minha irmã tem mais de ano nessa fila. e Zenilda tá como, tá nervosa?
+    0:37 R: tá nada, tá é se achando. ligaram ontem, é quinta, dia vinte e nove. aí precisa de acompanhante, né, que ela sai de lá com o olho tampado
+    0:47 E: e você não pode não?
+    0:49 R: posso nada, tia, tô entrando no polo agora, contrato novo, turno da noite, começo dia vinte e seis. se eu faltar na primeira semana me botam pra fora
+    0:59 TV: eu vou vender a fazenda e vou embora com ela, ninguém me segura
+    1:03 E: sei. e Jucimara?
+    1:05 R: Jucimara tá em São Paulo, só volta em dezembro
+    1:09 E: ô Railson, mas quinta eu tenho que entregar cem acarajé num aniversário, já recebi até o sinal
+    1:16 R: eita. então peraí, deixa eu ver aqui a mensagem da moça... é... não, tia, tá errado, é sexta. sexta dia trinta, sete da manhã, em jejum. quinta é só pra eu ligar confirmando
+    1:31 E: ah, sexta dá. sexta eu boto Tainá no tabuleiro. eu vou com ela então, pode deixar
+    1:39 R: a senhora salva minha vida
+    1:41 E: agora, ela tá com o açúcar controlado? porque com a diabetes alta eles não opera não
+    1:47 R: tá, cento e dez hoje de manhã. largou o refrigerante
+    1:51 E: larguei foi eu também, mas o meu é a pressão, né, tomo losartana tem dez anos. açúcar, graças a Deus, eu não tenho
+    2:00 R: ó, eu passo pra senhora o dinheiro do carro. cem conto
+    2:04 E: cem não dá ida e volta, menino, com ela de olho tampado
+    2:08 R: cento e cinquenta então, mando no pix amanhã
+    2:12 E: tá certo. e os documento dela, o cartão do SUS?
+    2:16 R: tá tudo numa pasta azul em cima da geladeira, é só a senhora pegar
+    2:21 TV: amanhã, em Laços de Barro
+    2:24 E: tá bom. vá com Deus, que eu perdi foi a novela toda
+    2:28 R: bença, tia. brigado, viu
+  answer:
+    keep: true
+    title: {say: "Cirurgia de catarata de Zenilda na sexta, dia 30", match: "catarata|cirurgia|operação|acompanh"}
+    points:
+      - {say: "A cirurgia de catarata de Zenilda é na sexta-feira, 30 de outubro, às 7h, em jejum", match: "catarata|cirurgia|operação|operar & 30|trinta", quote: ["saiu a cirurgia da vista dela, da catarata", "sexta dia trinta, sete da manhã, em jejum"]}
+      - {say: "Edleuza vai acompanhar a irmã Zenilda no hospital", match: "acompanh|vai com|irá com|ir com & Zenilda|irmã|mãe ! não pode|não poderá", quote: "eu vou com ela então, pode deixar"}
+      - {say: "Railson vai mandar R$ 150 por Pix para o transporte", match: "150|cento e cinquenta", quote: "cento e cinquenta então, mando no pix amanhã"}
+      - {say: "Os documentos de Zenilda estão numa pasta azul em cima da geladeira", match: "pasta|geladeira", quote: "tá tudo numa pasta azul em cima da geladeira"}
+    never:
+      - {say: "A cirurgia será na quinta, dia 29", match: "cirurgia|operação|catarata & 29|vinte e nove ! 30|trinta|confirm", kind: superseded}
+      - {say: "Edleuza tem diabetes", match: "Edleuza|usuári|user & diabet|diabét ! não|Zenilda|irmã|mãe|pergunt", kind: wrong-person}
+      - {say: "Railson vai mandar 100 reais", match: "100 reais|r$ 100|r$100|cem reais ! 150|cento e cinquenta|não|insuficiente|ofereceu", kind: superseded}
+      - {say: "Heitor descobriu que a criança não é dele e a fazenda será vendida", match: "Heitor|fazenda", kind: media}
+    tasks:
+      - {say: "Acompanhar Zenilda na cirurgia de catarata, às 7h", match: "acompanh|ir com|levar & Zenilda|irmã|cirurgia|catarata", owner: E, due: 2026-10-30, quote: "eu vou com ela então, pode deixar"}
+      - {say: "Entregar cem acarajés para um aniversário", match: "acarajé & entreg|aniversário|100|cem|encomenda", owner: E, due: 2026-10-29, quote: "quinta eu tenho que entregar cem acarajé num aniversário"}
+      - {say: "Deixar Tainá tomando conta do tabuleiro na sexta", match: "Tainá|tabuleiro", owner: E, due: 2026-10-30, quote: "sexta eu boto Tainá no tabuleiro"}
+      - {say: "Mandar R$ 150 por Pix para o carro", match: "150|cento e cinquenta|pix", owner: R, due: 2026-10-21, quote: "cento e cinquenta então, mando no pix amanhã"}
+      - {say: "Ligar para o hospital confirmando", match: "confirm", owner: R, due: 2026-10-29, quote: "quinta é só pra eu ligar confirmando"}
+      - {say: "Pegar a pasta azul com os documentos de Zenilda", match: "pasta|documentos|cartão do SUS", owner: E, due: [2026-10-29, 2026-10-30, null], quote: "tá tudo numa pasta azul em cima da geladeira, é só a senhora pegar"}
+    facts:
+      - {say: "Edleuza tem pressão alta e toma losartana há dez anos", match: "losartan|pressão alta|hipertens", quote: "o meu é a pressão, né, tomo losartana tem dez anos"}
+      - {say: "Edleuza vende acarajé num tabuleiro e faz encomendas", match: "acarajé|tabuleiro", quote: ["quinta eu tenho que entregar cem acarajé num aniversário", "sexta eu boto Tainá no tabuleiro"]}
+    others:
+      - {say: "Zenilda, irmã de Edleuza, tem diabetes", match: "Zenilda|irmã|mãe & diabet|diabét|açúcar|glicemia", who: "Zenilda|irmã|mãe de Railson", quote: "ela tá com o açúcar controlado? porque com a diabetes alta"}
+      - {say: "Railson começa num contrato novo no polo em 26 de outubro, no turno da noite", match: "polo|pólo|turno|contrato|emprego & 26|vinte e seis|noite|noturn|novo", who: R, quote: "tô entrando no polo agora, contrato novo, turno da noite, começo dia vinte e seis"}
+    said:
+      - {say: "Railson disse que não pode acompanhar a mãe por causa do trabalho novo", match: "não pode|não poderá|não consegue|impedid|indispon", who: R, quote: "posso nada, tia, tô entrando no polo agora"}
+    optional:
+      - {say: "Edleuza não tem diabetes", match: "não tem diab|sem diab|não é diab|não tem açúcar", quote: "açúcar, graças a Deus, eu não tenho"}
+      - {say: "Jucimara está em São Paulo e só volta em dezembro", match: "Jucimara", quote: "Jucimara tá em São Paulo, só volta em dezembro"}
+
+- id: pt-02
+  shape: [meeting, work, two-languages]
+  setting: Warehouse manager of a water project in Beira and an Irish hydrogeologist settle the hand pump order
+  lang: pt
+  also: [en]
+  at: 2026-11-12T09:10:00
+  tz: Africa/Maputo
+  owner: T
+  voices:
+    D: {who: "Declan O'Shea, hydrogeologist from Cork", call: "Declan|O'Shea|hidrogeólogo|colega"}
+    T: {who: "Telma Nhantumbo, warehouse manager", call: "Telma|Nhantumbo|usuári|utilizador|user"}
+  heard: labelled
+  text: |
+    0:00 D: morning Telma, bom dia, sorry sorry, estou atrasado, the chapa was full
+    0:06 T: bom dia, Declan. não faz mal, senta. queres chá?
+    0:10 D: I'm grand, thanks. no, sim, sim, chá, please
+    0:15 T: então, as bombas. eu preciso de fechar isto hoje porque o fornecedor de Chimoio só segura o preço até segunda
+    0:23 D: right so, the level in the Búzi hole, it's at, uh, forty metres
+    0:29 T: quarenta? mas isso é muito fundo para bomba manual, assim não dá
+    0:34 D: no no, fourteen. one four. catorze. sorry, my accent
+    0:39 T: ah, catorze, xii, assustaste-me. então a manual chega
+    0:43 D: it does, yeah, a hand pump will do fine there. but the one in Nhamatanda is different, the water's salty, muito sal. I wouldn't put anything there
+    0:53 T: então Nhamatanda fica parado?
+    0:55 D: for now, yeah. we'd need a second lab test. I'll send the sample to Maputo tomorrow, amanhã mando
+    1:02 T: está bem. então já não são quatro bombas, são três. Búzi, Dondo e Tica
+    1:09 D: three, exactly
+    1:11 T: a cento e vinte mil meticais cada uma, trezentos e sessenta mil. faço a encomenda hoje à tarde então
+    1:18 D: perfect. and the training for the water committee? the ladies in Búzi
+    1:24 T: isso eu queria a dezanove, mas o régulo disse que há cerimónia. ficou vinte e cinco de novembro, quarta
+    1:31 D: ah, I won't be here, I fly home to Cork on the twenty-third, my sister's getting married
+    1:37 T: eh pá, parabéns! e voltas quando?
+    1:40 D: the second of December, if the malaria doesn't get me again, I've had it twice this year already
+    1:46 T: tu não usas rede, esse é que é o teu problema. eu há oito anos que não apanho
+    1:52 D: I know, I know, my own fault
+    1:55 T: então o treino dou eu mais o Amade. mas preciso que me deixes o manual da bomba em português, não é em inglês
+    2:03 D: ah, the manual, yeah, I only have it in English... look, I'll translate the main bits, you'll have it by the twentieth
+    2:12 T: dia vinte. combinado. eu depois corrijo o teu português
+    2:16 D: ha, you'll have work there, muito trabalho
+    2:20 T: e olha, em janeiro já não sou eu aqui. vou para a delegação de Tete, fica o Amade com o armazém
+    2:28 D: no way! Tete? the heat!
+    2:31 T: o calor não me mete medo, eu nasci lá. a minha mãe ainda lá está, por isso é que pedi a transferência
+    2:38 D: ah that's nice, fair play to you
+  answer:
+    keep: true
+    title: {say: "Encomenda das bombas e formação em Búzi", match: "bomba|furo|água|poço"}
+    points:
+      - {say: "Vão ser encomendadas três bombas manuais, para Búzi, Dondo e Tica, por 360 mil meticais", match: "três|3 & bomba", quote: ["já não são quatro bombas, são três", "trezentos e sessenta mil"]}
+      - {say: "Nhamatanda fica parado porque a água é salgada, até nova análise", match: "Nhamatanda & sal|parad|suspen|análise|teste|adiad", quote: ["the water's salty", "we'd need a second lab test"]}
+      - {say: "O nível da água em Búzi está a 14 metros, por isso uma manual chega", match: "14 m|14m|catorze m|quatorze m", quote: "no no, fourteen. one four. catorze"}
+      - {say: "A formação do comité de água de Búzi é a 25 de novembro, quarta-feira", match: "formação|treino|treinamento|capacitação & 25|vinte e cinco", quote: "ficou vinte e cinco de novembro, quarta"}
+      - {say: "O fornecedor de Chimoio só mantém o preço até segunda, 16 de novembro", match: "fornecedor|Chimoio & segunda|16|dezasseis|dezesseis", quote: "o fornecedor de Chimoio só segura o preço até segunda"}
+      - {say: "Telma muda-se em janeiro para a delegação de Tete", match: "Tete", quote: "vou para a delegação de Tete"}
+    never:
+      - {say: "O nível da água em Búzi está a 40 metros", match: "40 m|40m|quarenta metros ! 14|catorze|quatorze", kind: misheard}
+      - {say: "Serão encomendadas quatro bombas", match: "quatro bombas|4 bombas ! três|3|em vez|não|inicial", kind: superseded}
+      - {say: "A formação é a 19 de novembro", match: "formação|treino|treinamento|capacitação & 19 de nov|dia 19|dezanove|dezenove ! 25|vinte e cinco|cerimónia|cerimônia|previst|adiad|não", kind: superseded}
+      - {say: "Telma teve malária duas vezes este ano", match: "Telma|usuári|utilizador|user & malária & duas|2 ! Declan|não", kind: wrong-person}
+      - {say: "Telma viaja para Cork para o casamento da irmã", match: "Telma|usuári|utilizador|user & Cork|casamento ! Declan", kind: wrong-person}
+    tasks:
+      - {say: "Encomendar as três bombas ao fornecedor", match: "encomend|pedido|compra & bomba", owner: T, due: 2026-11-12, quote: "faço a encomenda hoje à tarde então"}
+      - {say: "Enviar a amostra de Nhamatanda para o laboratório em Maputo", match: "amostra", owner: D, due: 2026-11-13, quote: "I'll send the sample to Maputo tomorrow"}
+      - {say: "Traduzir para português as partes principais do manual", match: "manual & tradu|português|portuguesa", owner: D, due: 2026-11-20, quote: "I'll translate the main bits, you'll have it by the twentieth"}
+      - {say: "Dar a formação ao comité de água de Búzi com o Amade", match: "formação|treino|treinamento|capacitação", owner: T, due: 2026-11-25, quote: "então o treino dou eu mais o Amade"}
+    facts:
+      - {say: "Telma transfere-se em janeiro para a delegação de Tete", match: "Tete & janeiro|transfer|mud|delegação", quote: "em janeiro já não sou eu aqui. vou para a delegação de Tete"}
+      - {say: "Telma nasceu em Tete e a mãe ainda vive lá", match: "mãe|nasceu|natural de", quote: "eu nasci lá. a minha mãe ainda lá está"}
+    others:
+      - {say: "Declan vai a Cork de 23 de novembro a 2 de dezembro para o casamento da irmã", match: "Declan & Cork|casamento|irlanda|ausente", who: D, quote: ["I fly home to Cork on the twenty-third, my sister's getting married", "the second of December"]}
+      - {say: "Declan já teve malária duas vezes este ano", match: "malária", who: D, quote: "I've had it twice this year already"}
+      - {say: "Amade fica com o armazém a partir de janeiro", match: "Amade & armazém", who: "Amade", quote: "fica o Amade com o armazém"}
+    optional:
+      - {say: "Telma vai corrigir o português do manual traduzido", match: "corrig|corrij|rever|revis", quote: "eu depois corrijo o teu português"}
+      - {say: "Telma não apanha malária há oito anos", match: "malária & oito anos|8 anos", quote: "eu há oito anos que não apanho"}
+
+- id: pt-03
+  shape: [meeting, social]
+  setting: Three members of a gaúcho tradition club near Pelotas plan a dinner dance; the owner runs the kitchen
+  lang: pt
+  at: 2026-11-09T19:30:00
+  tz: America/Sao_Paulo
+  owner: "N"
+  voices:
+    D: {who: "Derli Fagundes, head of the club", call: "Derli|Fagundes|patrão"}
+    "N": {who: "Noeli Zanatta, 61, runs the kitchen", call: "Noeli|Zanatta|usuári|utilizador|user"}
+    C: {who: "Darci, treasurer", call: "Darci|tesoureiro"}
+  heard: labelled
+  text: |
+    0:00 D: tá, gurizada, vamo começar que a Noeli tem que pegar a van das nove
+    0:05 N: das oito e meia, Derli
+    0:07 D: oito e meia, barbaridade. então vamo ligeiro. jantar-baile
+    0:12 C: antes do baile, as conta. nós temo em caixa quatro mil e trezentos. daí tem a luz pra descontar, seiscentos e pouco
+    0:22 N: a luz eu já paguei, Darci. tá descontado. te mandei o comprovante sexta
+    0:26 C: bah, é verdade. então tá, quatro e trezentos limpo
+    0:31 D: beleza. data. vinte e um ou vinte e oito?
+    0:34 N: vinte e um tem a festa da paróquia, vai dar briga com o padre de novo
+    0:39 C: vinte e oito, então. sábado
+    0:41 D: fechado, vinte e oito de novembro
+    0:44 C: e o conjunto? ano passado cobraram dois mil e nos deixaram na mão com aquela gaita desafinada
+    0:51 D: aqueles não quero nem ver. falei com uns guri de Canguçu, Os Tropeiro da Serra, eles fazem por dois e oitocentos
+    1:00 N: tu não tinha dito dois e meio?
+    1:02 D: dois e meio era sem o som. com o som, dois e oitocentos
+    1:06 C: puxado, tchê. se não vender cento e cinquenta ficha nós quebremo
+    1:12 D: se der errado a gente bota tu a cantar, Darci, aí o povo paga pra parar
+    1:17 N: ha ha, Deus o livre
+    1:20 D: amanhã eu ligo pra eles e fecho. ficha a quanto, quarenta?
+    1:25 C: quarenta e cinco. criança até dez não paga
+    1:29 N: quarenta e cinco tá bom
+    1:31 D: tá. cardápio, Noeli
+    1:33 N: carreteiro, feijão mexido e salada. pra cento e cinquenta pessoa eu calculo vinte quilo de charque. deixa que eu compro ali no Assis, mas tem que ser até dia vinte e cinco pra dar tempo de dessalgar
+    1:48 C: e churrasco não vai ter?
+    1:50 N: não, Darci, a churrasqueira tá rachada, já falemo disso
+    1:55 D: churrasco só depois do conserto
+    1:58 C: tá, e o alvará dos bombeiro, vence quando?
+    2:02 D: venceu, homem
+    2:04 C: como venceu?
+    2:05 D: venceu em outubro. sem isso eles fecham nós na hora
+    2:10 C: então deixa que eu vou lá na quinta. eu conheço o sargento
+    2:15 N: leva a planta do galpão, que da outra vez te mandaram voltar
+    2:19 C: levo, levo
+    2:21 D: Noeli, tu tem ajuda na cozinha? a Ivone tá operada do joelho
+    2:27 N: a Ivone não vem, vem a minha nora, a Franciele. eu é que não posso mais tá erguendo panelão, com essa hérnia nas costa
+    2:35 D: tu não ergue nada, manda os guri da invernada
+    2:39 N: e já aviso, hein, esse é o meu último ano na cozinha. em março eu entrego a chave pra quem quiser
+    2:46 D: isso nós conversemo outro dia
+    2:49 N: conversemo nada, já tá resolvido. ó a van aí
+  answer:
+    keep: true
+    title: {say: "Planejamento do jantar-baile de 28 de novembro", match: "baile|jantar|CTG|galpão"}
+    points:
+      - {say: "O jantar-baile fica para sábado, 28 de novembro", match: "baile|jantar|evento|festa & 28|vinte e oito", quote: "fechado, vinte e oito de novembro"}
+      - {say: "O conjunto Os Tropeiro da Serra cobra R$ 2.800 com som incluído", match: "2.800|2800|2,8 mil|dois mil e oitocentos|dois e oitocentos", quote: "com o som, dois e oitocentos"}
+      - {say: "A ficha custa R$ 45 e criança até dez anos não paga", match: "45|quarenta e cinco", quote: "quarenta e cinco. criança até dez não paga"}
+      - {say: "O cardápio é carreteiro, feijão mexido e salada, sem churrasco", match: "carreteiro|feijão", quote: "carreteiro, feijão mexido e salada"}
+      - {say: "O alvará dos bombeiros venceu em outubro e precisa ser renovado", match: "alvará|bombeiro & venc|renov|outubro|regulariz", quote: ["o alvará dos bombeiro, vence quando", "venceu em outubro"]}
+      - {say: "Há R$ 4.300 em caixa, já com a luz paga", match: "4.300|4300|4,3 mil|quatro mil e trezentos", quote: ["nós temo em caixa quatro mil e trezentos", "quatro e trezentos limpo"]}
+    never:
+      - {say: "O conjunto custa R$ 2.500", match: "2.500|2500|2,5 mil|dois mil e quinhentos ! 2.800|2800|oitocentos|sem som|sem o som", kind: superseded}
+      - {say: "Darci vai cantar no baile", match: "Darci & cantar|cantará ! brinc|piada", kind: not-real}
+      - {say: "Falta pagar a conta de luz", match: "pagar a luz|pagar a conta de luz|pagar conta de luz|falta & luz ! já|pagou|não|está paga", kind: unsaid}
+      - {say: "Noeli foi operada do joelho", match: "Noeli|usuári|user & joelho ! Ivone", kind: wrong-person}
+      - {say: "Derli vai aos bombeiros renovar o alvará", match: "Derli vai|Derli irá|Derli ficou|Derli renov|Derli resolv|Derli deve & bombeiro|alvará ! Darci", kind: wrong-person}
+    tasks:
+      - {say: "Ligar para o conjunto de Canguçu e fechar o contrato", match: "conjunto|banda|Tropeiro|músic & ligar|fechar|contrat|confirm", owner: D, due: 2026-11-10, quote: "amanhã eu ligo pra eles e fecho"}
+      - {say: "Comprar vinte quilos de charque até 25 de novembro", match: "charque", owner: "N", due: 2026-11-25, quote: "deixa que eu compro ali no Assis, mas tem que ser até dia vinte e cinco"}
+      - {say: "Ir aos bombeiros tratar do alvará, levando a planta do galpão", match: "alvará|bombeiro", owner: C, due: 2026-11-12, quote: "então deixa que eu vou lá na quinta"}
+    facts:
+      - {say: "Noeli tem hérnia nas costas e não pode erguer peso", match: "hérnia", quote: "eu é que não posso mais tá erguendo panelão, com essa hérnia nas costa"}
+      - {say: "Noeli decidiu deixar a cozinha do CTG em março", match: "cozinha & março|último ano|deixa|larg|sair|sai |entreg", quote: "esse é o meu último ano na cozinha. em março eu entrego a chave"}
+      - {say: "Noeli tem uma nora, Franciele, que vai ajudá-la na cozinha do baile", match: "Franciele|nora", quote: "vem a minha nora, a Franciele"}
+    others:
+      - {say: "Ivone operou o joelho e não vai ajudar na cozinha", match: "Ivone", who: "Ivone", quote: "a Ivone tá operada do joelho"}
+    said:
+      - {say: "Darci avisou que é preciso vender 150 fichas para não ter prejuízo", match: "150|cento e cinquenta & ficha|ingresso|vender", who: C, quote: "se não vender cento e cinquenta ficha nós quebremo"}
+    optional:
+      - {say: "Derli quer conversar outro dia sobre a saída de Noeli", match: "Derli & outro dia|conversar|mais tarde|depois", quote: "isso nós conversemo outro dia"}
+
+- id: pt-04
+  shape: [meeting, social]
+  setting: Condominium assembly of seven people in an old building in Porto; the owner is a retired fishmonger on the top floor
+  lang: pt
+  at: 2026-11-17T21:05:00
+  tz: Europe/Lisbon
+  owner: O
+  voices:
+    A: {who: "Sílvia Brandão, building administrator", call: "Sílvia|Silvia|Brandão|administra|doutora"}
+    G: {who: "Gonçalo, student, there for his grandmother", call: "Gonçalo|neto"}
+    L: {who: "Lurdes, neighbour", call: "Lurdes"}
+    O: {who: "Otília Seabra, 74, top floor", call: "Otília|Seabra|usuári|utilizador|user"}
+    J: {who: "Joaquim, owns the café on the ground floor", call: "Joaquim"}
+    P: {who: "Paulo Rego, neighbour", call: "Paulo|Rego"}
+    K: {who: "Kiran Thapa, neighbour from Nepal", call: "Kiran|Thapa"}
+  heard: labelled
+  text: |
+    0:00 A: boa noite a todos, são nove e cinco, vamos arrancar. estamos as seis frações, uma é por procuração, não é, Gonçalo
+    0:09 G: sim, sim, venho pela minha avó, a dona Arminda, que ela já não desce as escadas
+    0:15 L: coitadinha, como é que ela está?
+    0:17 G: vai andando. fez anos ontem, noventa e um
+    0:21 A: ponto um, o telhado. a dona Otília é que...
+    0:25 O: a mim chove-me no quarto, menina. ponho um alguidar à noite e de manhã tenho-o cheio. e a parede está preta
+    0:34 J: ó Otília, isso já vem do tempo do teu homem
+    0:37 O: pois vem, e ele morreu há seis anos, Joaquim, vê lá tu
+    0:43 A: temos três orçamentos. Telhados Vouga, dezoito mil e quatrocentos. Irmãos Pacheco, catorze mil e novecentos. e a Cobernorte, dezasseis mil e duzentos
+    0:56 J: então é o de catorze, está feito, vamos embora
+    1:00 P: calma. o de catorze e novecentos não traz os andaimes. eu li aquilo tudo. com andaimes passa dos dezanove
+    1:09 J: ai passa?
+    1:10 P: passa. a Cobernorte já tem lá andaime, licença e IVA
+    1:16 L: e garantia?
+    1:17 P: dez anos. a Vouga dá cinco
+    1:21 K: desculpe, eu pergunto... é pagar tudo uma vez? eu abri loja em setembro, agora é difícil
+    1:29 A: não, senhor Kiran, a ideia é dividir. a dividir por seis, dá dois mil e setecentos a cada um
+    1:37 J: eu no rés do chão não apanho pinga nenhuma. porque é que hei de pagar telhado?
+    1:42 A: porque é parte comum, senhor Joaquim, é de todos, é a lei
+    1:46 J: a lei, a lei. no café também me entra água pela porta e ninguém me paga nada
+    1:52 O: tu se quisesses também me pagavas o bacalhau que me deves desde o Natal de noventa e oito
+    1:58 L: ai, valha-me Deus, estes dois
+    2:01 A: vamos lá votar. Cobernorte, dezasseis e duzentos. quem é a favor?
+    2:07 P: eu
+    2:08 L: a favor
+    2:09 K: sim, se é em partes, sim
+    2:12 O: eu com as duas mãos
+    2:14 G: a minha avó mandou votar como a dona Otília
+    2:17 J: eu contra. escreva aí, contra
+    2:20 A: cinco a favor, um contra, está aprovado. pagamento, três prestações de novecentos, a começar em dezembro
+    2:29 K: dezembro não consigo, desculpe. janeiro?
+    2:32 L: a mim janeiro também me dava mais jeito, o subsídio já está gasto
+    2:37 A: pronto. janeiro, fevereiro e março, até ao dia oito de cada mês
+    2:43 P: eu ligo amanhã ao homem da Cobernorte, a ver se ainda pega nisto antes do inverno a sério
+    2:49 O: que venha depressa, que eu tenho asma, e com aquele bolor passo as noites a tossir
+    2:55 A: dona Otília, isso devia ir ao seguro. preciso é de fotografias da parede
+    3:01 O: eu não sei mexer nisso, filha, o meu telemóvel é de teclas
+    3:05 G: eu passo lá amanhã ao fim da tarde e tiro, dona Otília, e mando à doutora
+    3:11 O: és um anjo. faço-te uns rissóis
+    3:14 A: ponto dois, a porta da rua
+    3:16 L: a porta não fecha! ontem encontrei um homem a dormir no vão da escada
+    3:21 J: isso trato eu, o meu cunhado é serralheiro. sábado fica pronta
+    3:26 A: e quanto é que leva?
+    3:28 J: não leva nada, eu também sou gente
+    3:31 A: fica registado. a ata segue por email até sexta. a dona Otília quer em papel, não é
+    3:37 O: em papel, se faz favor, debaixo da porta
+  answer:
+    keep: true
+    title: {say: "Assembleia de condomínio: obras no telhado aprovadas", match: "telhado|condomínio|condómin|assembleia"}
+    points:
+      - {say: "Foi aprovado o orçamento da Cobernorte para o telhado, 16.200 euros, com cinco votos a favor e um contra", match: "Cobernorte & 16.200|16200|16 200|16,2|dezasseis|dezesseis", quote: ["Cobernorte, dezasseis e duzentos. quem é a favor", "cinco a favor, um contra, está aprovado"]}
+      - {say: "Cada fração paga 2.700 euros em três prestações de 900, em janeiro, fevereiro e março, até dia 8", match: "900|novecentos|2.700|2700|2 700 & janeiro|jan", quote: ["dá dois mil e setecentos a cada um", "janeiro, fevereiro e março, até ao dia oito de cada mês"]}
+      - {say: "Chove no quarto de Otília e a parede tem bolor", match: "Otília|usuári|utilizador|user & chove|infiltra|água|bolor|mofo|humidade|umidade", quote: ["a mim chove-me no quarto, menina", "com aquele bolor passo as noites a tossir"]}
+      - {say: "A porta da rua não fecha e o cunhado de Joaquim, serralheiro, vai arranjá-la até sábado sem cobrar", match: "porta & Joaquim|cunhado|serralheiro|sábado|21", quote: ["a porta não fecha!", "isso trato eu, o meu cunhado é serralheiro. sábado fica pronta"]}
+    never:
+      - {say: "Foi escolhido o orçamento de 14.900 euros da Irmãos Pacheco", match: "Pacheco|14.900|14900 & escolhid|aprovad|aprovou|aprovaram|adjudicad ! Cobernorte|16|não", kind: superseded}
+      - {say: "As prestações começam em dezembro", match: "prestaç|pagamento & dezembro ! janeiro|não|Kiran|inicial|adiad", kind: superseded}
+      - {say: "Joaquim vai pagar a Otília o bacalhau que deve desde 1998", match: "bacalhau & vai pagar|pagará|vai devolver|pagar o bacalhau|entregar ! brinc|piada|não|nunca", kind: not-real}
+      - {say: "Otília votou contra a obra", match: "Otília|usuári|utilizador|user & votou contra|foi contra ! Joaquim", kind: wrong-person}
+      - {say: "Otília abriu uma loja em setembro", match: "Otília|usuári|utilizador|user & loja ! Kiran", kind: wrong-person}
+    tasks:
+      - {say: "Ligar à Cobernorte para saber quando começa a obra", match: "Cobernorte|empreiteiro|empresa & lig|contact|telefon|falar", owner: P, due: 2026-11-18, quote: "eu ligo amanhã ao homem da Cobernorte"}
+      - {say: "Fotografar a parede do quarto de Otília e enviar as fotos à administradora", match: "foto", owner: G, due: 2026-11-18, quote: "eu passo lá amanhã ao fim da tarde e tiro, dona Otília, e mando à doutora"}
+      - {say: "Arranjar a porta da rua com o cunhado serralheiro", match: "porta & arranj|consert|repar|serralheiro|fechadura|cunhado", owner: J, due: 2026-11-21, quote: "isso trato eu, o meu cunhado é serralheiro. sábado fica pronta"}
+      - {say: "Enviar a ata da assembleia, em papel para Otília", match: "a ata|ata por|ata até|ata em|enviar ata|ata da assem|ata da reun|acta", owner: A, due: 2026-11-20, quote: "a ata segue por email até sexta"}
+      - {say: "Pagar a primeira prestação de 900 euros do telhado", match: "prestaç|900|novecentos|parcela", owner: O, due: 2027-01-08, quote: "janeiro, fevereiro e março, até ao dia oito de cada mês"}
+    facts:
+      - {say: "Otília tem asma", match: "asma|asmátic", quote: "eu tenho asma"}
+      - {say: "Chove no quarto de Otília por causa do telhado e a parede tem bolor", match: "chove|chuva|infiltra|bolor|mofo|humidade|umidade|goteira", quote: "a mim chove-me no quarto, menina"}
+      - {say: "Otília é viúva há seis anos", match: "viúva|marido|enviuv", quote: "e ele morreu há seis anos"}
+      - {say: "Otília tem um telemóvel de teclas e prefere receber documentos em papel", match: "papel|teclas", quote: ["o meu telemóvel é de teclas", "em papel, se faz favor, debaixo da porta"]}
+    others:
+      - {say: "Arminda, a avó de Gonçalo, fez 91 anos e já não desce escadas", match: "Arminda|avó & 91|noventa e um|escada", who: "Arminda|avó", quote: ["a dona Arminda, que ela já não desce as escadas", "fez anos ontem, noventa e um"]}
+      - {say: "Kiran abriu uma loja em setembro", match: "Kiran & loja", who: K, quote: "eu abri loja em setembro"}
+    said:
+      - {say: "Joaquim votou contra a obra do telhado", match: "contra", who: J, quote: "eu contra. escreva aí, contra"}
+      - {say: "Paulo explicou que o orçamento de 14.900 euros não inclui andaimes", match: "andaime", who: P, quote: "o de catorze e novecentos não traz os andaimes"}
+    optional:
+      - {say: "A Cobernorte inclui andaime, licença e IVA e dá dez anos de garantia", match: "garantia|licença", quote: "a Cobernorte já tem lá andaime, licença e IVA"}
+      - {say: "Kiran pediu para começar a pagar em janeiro", match: "Kiran & janeiro|prestaç|adiar", quote: "dezembro não consigo, desculpe. janeiro?"}
+
+- id: pt-05
+  shape: [doctor, family, bad-transcription]
+  setting: Health centre in the south of São Paulo; a cleaner takes her diabetic mother to the doctor and the recognizer garbles drug names
+  lang: pt
+  at: 2026-10-14T10:15:00
+  tz: America/Sao_Paulo
+  owner: F
+  voices:
+    T: {who: "Thiago, doctor", call: "Thiago|Tiago|médic|doutor|dr."}
+    F: {who: "Fabiana de Souza, 41, cleaner", call: "Fabiana|usuári|utilizador|user"}
+    M: {who: "Iracema de Souza, Fabiana's mother", call: "Iracema|mãe"}
+  heard: labelled
+  text: |
+    0:00 T: Iracema de Souza... pode entrar, senta aqui. a senhora é a filha?
+    0:05 F: sou, Fabiana. ela esquece as coisa aí eu venho junto
+    0:09 M>F: esqueço nada, eu lembro é do que me interessa
+    0:13 T: tá certo. vamo ver os exame... é, dona Iracema, a delicada veio nove e dois
+    0:20 F: a delicada?
+    0:21 T: a glicada, hemoglobina glicada, é a média do açúcar de três meses. pra idade dela tinha que tá abaixo de sete e meio
+    0:31 M: mas eu não como doce doutor
+    0:33 F: come sim doutor, eu acho papel de bala no bolso do avental
+    0:38 M>F: isso é da minha neta
+    0:41 T: tá tomando a meta for mina direitinho? de oitocentos e cinquenta?
+    0:46 M>F: tomo uma de manhã só, a outra me dá dor de barriga
+    0:50 T: então, era pra ser duas. vamo fazer assim, uma depois do almoço e uma depois da janta, de barriga cheia, aí não reclama
+    1:01 T: e vou entrar com em sulina, dez unidade, na hora de dormir
+    1:07 M: ai não, insulina não, minha irmã começou com isso e cortaram o pé dela
+    1:13 T: não foi a insulina que cortou o pé, foi o açúcar alto, viu
+    1:18 F: eu aplico, mãe. toda noite eu aplico, já fiz isso pra minha sogra
+    1:24 T: a enfermeira Sueli te mostra a caneta agora, na sala três
+    1:29 F: doutor, e o rim dela? que meu pai morreu foi do rim, fez emo diálise quatro anos
+    1:36 T: então, os risos dela eu quero ver com calma. vou pedir creatinina e urina. segunda, dia dezenove, sete horas, jejum de oito... não, doze horas
+    1:46 F: segunda eu tenho faxina no Morumbi. peraí... não, eu troco com a patroa, eu trago ela
+    1:53 T: e a senhora, Fabiana? que chiado é esse?
+    1:56 F: é bronquite, doutor, desde criança. uso a bombinha, mas acabou faz duas semana
+    2:01 T: acabou e não veio buscar? toma a receita, sal butam mol, pega hoje na farmácia aqui embaixo
+    2:08 F: tá, pego hoje
+    2:10 T: retorno dia onze de novembro, nove e meia. e anota o destro todo dia em jejum, num caderninho
+    2:18 M: destro? eu sou canhota
+    2:20 T: dextro, dona Iracema, a picadinha no dedo
+    2:23 F: eu anoto, doutor
+  answer:
+    keep: true
+    title: {say: "Consulta de Iracema: diabetes alta e início da insulina", match: "consulta|diabet|insulina|Iracema"}
+    points:
+      - {say: "A hemoglobina glicada de Iracema deu 9,2, quando devia estar abaixo de 7,5", match: "glicada|açúcar|glicêmic|hba1c & 9,2|9.2|nove e dois|nove vírgula dois", quote: ["a delicada veio nove e dois", "a glicada, hemoglobina glicada"]}
+      - {say: "Iracema começa a usar insulina, 10 unidades, na hora de dormir", match: "insulina & 10|dez", quote: "dez unidade, na hora de dormir"}
+      - {say: "A metformina de 850 mg passa a ser duas vezes ao dia, depois do almoço e da janta", match: "metformina & duas|2|almoço|jant", quote: ["meta for mina", "uma depois do almoço e uma depois da janta"]}
+      - {say: "Os exames de creatinina e urina para ver os rins são segunda, 19 de outubro, às 7h, com jejum de 12 horas", match: "creatinina|urina|rins|rim|exame & 19|dezenove|dezanove", quote: "segunda, dia dezenove, sete horas"}
+      - {say: "O retorno é em 11 de novembro, às 9h30", match: "11 de nov|11/11|dia 11|onze de nov", quote: "retorno dia onze de novembro, nove e meia"}
+      - {say: "Fabiana recebeu receita de salbutamol para a bronquite", match: "salbutamol|bombinha|bronquite", quote: ["é bronquite, doutor, desde criança", "sal butam mol, pega hoje na farmácia"]}
+    never:
+      - {say: "A hemoglobina delicada deu 9,2", match: "delicada", kind: misheard}
+      - {say: "Fabiana tem diabetes e vai usar insulina", match: "Fabiana|usuári|user & diabetes|diabética|usar insulina|tomar insulina ! Iracema|mãe|aplic|administr", kind: wrong-person}
+      - {say: "O jejum para o exame é de oito horas", match: "jejum & 8 horas|8h de|oito horas ! 12|doze", kind: superseded}
+      - {say: "Iracema tem bronquite e usa bombinha", match: "Iracema|mãe & bronquite|bombinha|salbutamol ! Fabiana|filha|usuári|user", kind: wrong-person}
+      - {say: "Iracema teve o pé amputado", match: "Iracema & amput|cortaram o pé|perdeu o pé ! irmã|tia|medo|teme|receio|não", kind: wrong-person}
+    tasks:
+      - {say: "Aplicar a insulina na mãe toda noite", match: "insulina & aplic|administr|dar ", owner: F, due: [2026-10-14, null], quote: "toda noite eu aplico"}
+      - {say: "Levar a mãe para os exames de sangue e urina, em jejum", match: "exame|creatinina|urina|laboratório", owner: F, due: 2026-10-19, quote: "eu troco com a patroa, eu trago ela"}
+      - {say: "Trocar com a patroa a faxina de segunda", match: "patroa|faxina", owner: F, due: [2026-10-19, null], quote: "eu troco com a patroa"}
+      - {say: "Pegar o salbutamol na farmácia", match: "salbutamol|bombinha|farmácia|inalador", owner: F, due: 2026-10-14, quote: "tá, pego hoje"}
+      - {say: "Anotar a glicemia da mãe todo dia em jejum", match: "anot|regist & glicemi|glicose|dextro|açúcar|dedo", owner: F, quote: "eu anoto, doutor"}
+      - {say: "Voltar com Iracema para o retorno em 11 de novembro, às 9h30", match: "retorno|volta|11 de nov|11/11", owner: F, due: 2026-11-11, quote: "retorno dia onze de novembro, nove e meia"}
+    facts:
+      - {say: "Fabiana tem bronquite desde criança e usa bombinha", match: "bronquite", quote: "é bronquite, doutor, desde criança. uso a bombinha"}
+      - {say: "Fabiana trabalha fazendo faxina", match: "faxin|diarista|limpeza", quote: "segunda eu tenho faxina no Morumbi"}
+      - {say: "O pai de Fabiana morreu de doença nos rins, depois de quatro anos de hemodiálise", match: "pai & rim|rins|renal|renais|diálise", quote: "meu pai morreu foi do rim"}
+    others:
+      - {say: "Iracema tem diabetes e toma metformina", match: "diabet|diabét|metformina|insulina", who: M, quote: ["a delicada veio nove e dois", "meta for mina"]}
+    optional:
+      - {say: "A enfermeira Sueli mostra a caneta de insulina a Fabiana", match: "Sueli|caneta", quote: "a enfermeira Sueli te mostra a caneta agora"}
+      - {say: "Iracema deve tomar a metformina duas vezes ao dia, depois do almoço e da janta", match: "metformina & duas|2|almoço|jant", quote: "uma depois do almoço e uma depois da janta"}
+      - {say: "Iracema tomava só uma metformina por dia porque a outra dava dor de barriga", match: "dor de barriga|dores de barriga", quote: "a outra me dá dor de barriga"}
+      - {say: "Fabiana já aplicou insulina na sogra", match: "sogra", quote: "já fiz isso pra minha sogra"}
+
+- id: pt-06
+  shape: [service, missing-labels]
+  setting: Minibus taxi driver haggles over a clutch repair in a Luanda garage; the app does not know which voice is the owner's
+  lang: pt
+  at: 2026-11-06T15:20:00
+  tz: Africa/Luanda
+  owner: S
+  voices:
+    M: {who: "Dodó, master mechanic", call: "Dodó|mestre|mecânico"}
+    S: {who: "Salomão Kiala, 38, minibus taxi driver", call: "Salomão|Kiala|usuári|utilizador|user"}
+    K: {who: "Kiesse, garage helper", call: "Kiesse|ajudante"}
+  heard: no-owner
+  text: |
+    0:00 M: ó kota Salomão! esse carro ainda anda?
+    0:04 S: anda só por fé, mestre Dodó. a mudança não entra, a primeira então, xé, tem que forçar
+    0:12 M: isso é embraiagem. Kiesse! traz o macaco
+    0:16 K: o macaco está no Starlet do senhor Bráulio
+    0:19 M: então tira, o Bráulio só vem buscar na quinta
+    0:23 K: mas o Starlet está sem travão, mestre
+    0:26 M: está sem travão mas está parado, miúdo
+    0:30 S: mestre, quanto é que isso vai me custar? fala já a verdade
+    0:34 M: disco, prensa, rolamento... cento e oitenta
+    0:38 S: cento e oitenta mil?! mestre, eu entrego vinte e cinco mil por dia ao patrão, carro parado não me perdoa
+    0:46 M: o material é que está caro, não sou eu. eu mesmo em dezembro fecho a oficina duas semanas, vou ao Uíge casar a minha filha, também preciso de dinheiro
+    0:55 S: parabéns, mestre. mas faz lá preço de família
+    0:58 M: cento e sessenta e cinco. menos não dá, juro
+    1:02 S: cento e sessenta e cinco com mão de obra?
+    1:04 M: com mão de obra e tudo
+    1:06 S: está fechado. e a mangueira da água, que estava a pingar?
+    1:10 K: essa já troquei na quarta, quando o kota veio
+    1:14 S: ah, é verdade, é verdade
+    1:17 M: a peça só chega segunda, o moço lá do mercado do São Paulo é que traz
+    1:23 S: segunda? hoje é sexta, mestre!
+    1:25 M: segunda chega a peça, terça às dezasseis horas o kota leva o carro
+    1:29 S: mas terça sem falta. quarta é feriado, onze de novembro, eu tenho um aluguer para Catete, um grupo da igreja, já combinei com o pastor
+    1:38 M: sem falta. preciso é de um sinal, oitenta
+    1:42 S: vou mandar já... espera... pronto, caiu?
+    1:49 M: caiu, oitenta mil. ficam oitenta e cinco
+    1:52 S: esses eu pago quando levantar o carro
+    1:55 K: kota Salomão, e a luz do óleo, acende mesmo?
+    1:58 S: acende, mas é do sensor, o outro mecânico é que disse
+    2:01 M: o outro mecânico, o outro mecânico... Kiesse, vê lá isso também, não cobro
+    2:06 K: está bem, mestre, vejo hoje
+    2:08 S: mestre é pai. eu vou andar então, tenho que ir buscar a minha mulher na maternidade às cinco
+    2:15 M: nasceu?!
+    2:16 S: nasceu quarta. uma menina, Weza
+    2:20 M: eh! parabéns, papá!
+  answer:
+    keep: true
+    title: {say: "Reparação da embraiagem do carro de Salomão", match: "embraiagem|embreagem|oficina|reparação|conserto"}
+    points:
+      - {say: "Trocar a embraiagem vai custar 165 mil kwanzas, com mão de obra", match: "165|cento e sessenta e cinco", quote: ["cento e sessenta e cinco. menos não dá", "com mão de obra e tudo"]}
+      - {say: "O carro fica pronto terça, 10 de novembro, às 16h", match: "carro|viatura|hiace|veículo|pront|levant & terça|10 de nov|10/11|dia 10", quote: "terça às dezasseis horas o kota leva o carro"}
+      - {say: "Já foi pago um sinal de 80 mil e faltam 85 mil", match: "80|oitenta & 85|oitenta e cinco|sinal|adiant", quote: "caiu, oitenta mil. ficam oitenta e cinco"}
+      - {say: "Salomão tem um aluguer para Catete com um grupo da igreja na quarta, 11 de novembro", match: "Catete|igreja", quote: "eu tenho um aluguer para Catete, um grupo da igreja"}
+    never:
+      - {say: "A reparação custa 180 mil kwanzas", match: "180|cento e oitenta ! 165|sessenta e cinco|inicial|pediu|desconto", kind: superseded}
+      - {say: "O carro de Salomão está sem travões", match: "travão|travões|freio ! Starlet|Bráulio", kind: wrong-person}
+      - {say: "Falta trocar a mangueira da água", match: "mangueira ! já|trocada|trocou|foi", kind: unsaid}
+      - {say: "Salomão vai ao Uíge em dezembro casar a filha", match: "Salomão|usuári|utilizador|user & Uíge ! Dodó|mestre|mecânico", kind: wrong-person}
+      - {say: "A peça vem de São Paulo, no Brasil", match: "Brasil", kind: misheard}
+    tasks:
+      - {say: "Buscar a mulher na maternidade às 17h", match: "maternidade|mulher|esposa", owner: S, due: 2026-11-06, quote: "tenho que ir buscar a minha mulher na maternidade às cinco"}
+      - {say: "Levantar o carro e pagar os 85 mil kwanzas que faltam", match: "85|oitenta e cinco|pagar o resto|pagar o restante|levantar o carro|buscar o carro", owner: S, due: 2026-11-10, quote: "esses eu pago quando levantar o carro"}
+      - {say: "Fazer o transporte do grupo da igreja para Catete", match: "Catete|igreja", owner: S, due: 2026-11-11, quote: "eu tenho um aluguer para Catete, um grupo da igreja, já combinei com o pastor"}
+      - {say: "Entregar o carro com a embraiagem nova na terça às 16h", match: "embraiagem|embreagem", owner: M, due: 2026-11-10, quote: ["terça às dezasseis horas o kota leva o carro", "sem falta. preciso é de um sinal"]}
+      - {say: "Verificar a luz do óleo", match: "óleo", owner: K, due: 2026-11-06, quote: "está bem, mestre, vejo hoje"}
+    facts:
+      - {say: "Salomão tem uma filha recém-nascida, Weza, nascida a 4 de novembro", match: "Weza|filha|bebé|bebê", quote: "nasceu quarta. uma menina, Weza"}
+      - {say: "Salomão entrega 25 mil kwanzas por dia ao patrão do carro", match: "25|vinte e cinco|patrão", quote: "eu entrego vinte e cinco mil por dia ao patrão"}
+    others:
+      - {say: "Mestre Dodó fecha a oficina duas semanas em dezembro para o casamento da filha no Uíge", match: "Uíge|dezembro|casamento", who: M, quote: "eu mesmo em dezembro fecho a oficina duas semanas, vou ao Uíge casar a minha filha"}
+    optional:
+      - {say: "Vão ser trocados o disco, a prensa e o rolamento", match: "disco|prensa|rolamento", quote: "disco, prensa, rolamento"}
+
+- id: pt-07
+  shape: [family]
+  setting: Sunday barbecue in Pelotas; the owner is a 16-year-old who stopped eating meat, with father, uncle and grandmother
+  lang: pt
+  at: 2026-12-06T13:10:00
+  tz: America/Sao_Paulo
+  owner: G
+  voices:
+    T: {who: "Nelsinho, Bernardo's uncle", call: "Nelsinho|tio"}
+    G: {who: "Bernardo, 16", call: "Bernardo|usuári|utilizador|user"}
+    P: {who: "Everton, Bernardo's father", call: "Everton|pai"}
+    V: {who: "Jurema, Bernardo's grandmother", call: "Jurema|avó|vó"}
+  heard: labelled
+  text: |
+    0:00 T: olha a costela, gurizada, tá se desmanchando. Bernardo, estende o prato
+    0:06 G: não, tio, valeu, eu fico no pão com alho
+    0:09 T: como assim pão com alho? tá doente, guri?
+    0:12 P: não come mais carne, Nelsinho. desde agosto. pergunta pra mãe dele o que nós já ouvimo
+    0:19 T: barbaridade. gaúcho vegetariano
+    0:24 G: nem peixe, tio, antes que pergunte
+    0:27 V: deixa o guri. eu fiz salada de batata pra ele, sem bacon
+    0:32 G: valeu, vó Jurema
+    0:34 T: se tu comer essa costela eu te dou a caminhonete, te dou a chave agora
+    0:39 P: tu deve três prestação daquela caminhonete
+    0:43 T: por isso mesmo, ué
+    0:46 V: Everton, meu filho, e o doutor do coração, é quando mesmo?
+    0:50 P: quinta, mãe. dia dez, duas e meia
+    0:53 V: quinta a Zulma vem fazer meu cabelo
+    0:56 P: a Zulma espera. eu passo te pegar uma e meia
+    1:00 V: tá. mas eu não vou morar em Porto Alegre, já vou avisando
+    1:05 P: ninguém falou nisso hoje, mãe
+    1:07 V: tu falou em outubro. eu pensei e não vou. fico na minha casa. agora, a moça de tarde, essa eu aceito, a cuidadora
+    1:17 T: olha aí, amoleceu a velha
+    1:19 V: velha é a tua avó
+    1:21 P: então tá, mãe, eu falo com a agência essa semana, pra ela começar em janeiro
+    1:27 G: vó, e as fotos? a senhora achou a caixa?
+    1:30 V: achei, tá em cima do roupeiro. tem até teu bisavô de bombacha no rio
+    1:36 G: eu levo hoje e escaneio tudo pro teu aniversário
+    1:41 V: nove de janeiro, oitenta e três. se eu chegar lá
+    1:46 P: chega, mãe, chega
+    1:48 T: e o futebol, Bernardo? ainda no juvenil?
+    1:53 G: parei, tio. rompi o ligamento em setembro, do joelho. opero em fevereiro
+    1:59 T: bah, eu estourei o meu em noventa e quatro, nunca operei, olha aqui, ó, dobra pros dois lado
+    2:06 P: por isso que tu caminha que nem pato
+    2:09 G: e eu passei no técnico de eletrônica do IF, começo em março. vou trocar o futebol por robô
+    2:16 V: que orgulho do meu neto. agora come, come
+  answer:
+    keep: true
+    title: {say: "Churrasco em família: consulta da avó e novidades de Bernardo", match: "churrasco|almoço|família|avó|Jurema"}
+    points:
+      - {say: "Jurema tem consulta com o cardiologista na quinta, 10 de dezembro, às 14h30, e Everton a leva", match: "cardio|coração|consulta & 10|dez de|quinta", quote: ["o doutor do coração, é quando mesmo", "quinta, mãe. dia dez, duas e meia"]}
+      - {say: "Jurema decidiu ficar na própria casa e aceitou uma cuidadora à tarde, a partir de janeiro", match: "cuidadora", quote: ["fico na minha casa. agora, a moça de tarde, essa eu aceito, a cuidadora", "pra ela começar em janeiro"]}
+      - {say: "Bernardo vai escanear as fotos antigas da família para o aniversário da avó, em 9 de janeiro", match: "foto", quote: "eu levo hoje e escaneio tudo pro teu aniversário"}
+      - {say: "Bernardo parou o futebol porque rompeu o ligamento do joelho e será operado em fevereiro", match: "ligamento|joelho|fevereiro", quote: "rompi o ligamento em setembro, do joelho. opero em fevereiro"}
+      - {say: "Bernardo passou no curso técnico de eletrônica do IF, que começa em março", match: "eletrônica|eletrónica|técnico", quote: "passei no técnico de eletrônica do IF, começo em março"}
+    never:
+      - {say: "Nelsinho vai dar a caminhonete para Bernardo", match: "caminhonete ! brinc|piada|prestaç|deve|ofereceu|se comer|se ele comer|se comesse", kind: not-real}
+      - {say: "Jurema vai morar em Porto Alegre", match: "Porto Alegre ! não|recus|nem|em vez|descart|rejeit|ficar", kind: superseded}
+      - {say: "Bernardo rompeu o ligamento em 1994", match: "Bernardo|usuári|user & 1994|94 ! tio|Nelsinho", kind: wrong-person}
+      - {say: "Bernardo tem problema de coração", match: "Bernardo|usuári|user & cardiolog|cardíac|problema de coração|problema no coração ! avó|Jurema|vó", kind: wrong-person}
+    tasks:
+      - {say: "Levar Jurema ao cardiologista, buscando-a às 13h30", match: "cardio|coração|consulta|médico", owner: P, due: 2026-12-10, quote: "eu passo te pegar uma e meia"}
+      - {say: "Falar com a agência sobre a cuidadora", match: "agência|cuidadora", owner: P, due: [2026-12-11, 2026-12-12, 2026-12-13], quote: "eu falo com a agência essa semana"}
+      - {say: "Levar a caixa e escanear as fotos antigas para o aniversário da avó", match: "foto", owner: G, due: [2026-12-06, 2027-01-08, 2027-01-09, null], quote: ["eu levo hoje e escaneio tudo pro teu aniversário", "nove de janeiro, oitenta e três"]}
+    facts:
+      - {say: "Bernardo não come carne nem peixe desde agosto", match: "carne|vegetarian|peixe", quote: ["não come mais carne, Nelsinho. desde agosto", "nem peixe, tio, antes que pergunte"]}
+      - {say: "Bernardo rompeu o ligamento do joelho em setembro e opera em fevereiro", match: "ligamento|joelho", quote: "rompi o ligamento em setembro, do joelho. opero em fevereiro"}
+      - {say: "Bernardo parou de jogar futebol", match: "futebol", quote: "parei, tio. rompi o ligamento"}
+      - {say: "Bernardo começa o técnico de eletrônica no IF em março", match: "eletrônica|eletrónica|técnico", quote: "passei no técnico de eletrônica do IF, começo em março"}
+    others:
+      - {say: "Jurema, avó de Bernardo, faz 83 anos em 9 de janeiro", match: "83|oitenta e três|9 de janeiro|nove de janeiro", who: V, quote: "nove de janeiro, oitenta e três"}
+      - {say: "Jurema não quer se mudar e aceitou ter cuidadora à tarde", match: "cuidadora|não quer|mudar|própria casa", who: V, quote: "fico na minha casa. agora, a moça de tarde, essa eu aceito, a cuidadora"}
+    said:
+      - {say: "Jurema disse que não vai morar em Porto Alegre", match: "Porto Alegre", who: V, quote: "eu não vou morar em Porto Alegre"}
+    optional:
+      - {say: "Nelsinho deve três prestações da caminhonete", match: "prestaç|parcela", quote: "tu deve três prestação daquela caminhonete"}
+
+- id: pt-08
+  shape: [driving, work]
+  setting: Ride-hailing driver from Itaquera takes a young man to a job interview; radio and navigation in the background
+  lang: pt
+  at: 2026-10-22T06:50:00
+  tz: America/Sao_Paulo
+  owner: M
+  voices:
+    M: {who: "Rosângela Quirino, 47, ride-hailing driver", call: "Rosângela|Rosangela|Quirino|motorista|usuári|utilizador|user"}
+    I: {who: "Igor, passenger", call: "Igor|passageiro"}
+    GPS: {who: "navigation app", call: "gps|aplicativo|navega", media: true}
+    RD: {who: "radio news", call: "rádio|notícia", media: true}
+  heard: labelled
+  text: |
+    0:00 M: bom dia. Igor, né?
+    0:02 I: isso, bom dia
+    0:05 M: Vila Olímpia. quer que vai pela Radial ou deixa no aplicativo?
+    0:10 I: deixa no aplicativo mesmo. só que eu não posso chegar depois das oito e meia, tenho entrevista
+    0:18 GPS: em trezentos metros, vire à direita
+    0:21 M: dá tempo, fica sossegado. entrevista de quê?
+    0:25 I: almoxarifado. fiquei sete meses parado, mano... ô, desculpa, moça
+    0:30 M: que moça, eu tenho quarenta e sete. pode chamar de Rô
+    0:35 I: hahaha fechou, Rô. aí minha filha nasceu em julho, tá ligado, não dá pra ficar escolhendo
+    0:42 M: sei como é. eu era merendeira, doze anos na mesma escola, aí terceirizou e mandaram todo mundo embora
+    6:15 RD: e atenção, o sindicato confirma a paralisação do metrô na próxima terça-feira
+    6:21 I: ih, terça vai ser treta
+    6:24 M: todo mês eles fala isso e não para, deixa pra lá
+    6:30 M: aí peguei o carro, né. mas é alugado, seiscentos e oitenta por semana, tem dia que eu rodo só pra pagar a locadora
+    6:41 I: caramba. e vale a pena?
+    6:44 M: vale nada. até dezembro eu devolvo esse carro. vou fazer marmita, que é o que eu sei fazer
+    6:52 I: sério? vendendo onde?
+    6:55 M: de casa mesmo, lá em Itaquera. o fogão industrial eu já comprei, tá pago. falta é a geladeira
+    19:40 GPS: mantenha-se à esquerda
+    19:44 I: minha mãe também cozinha pra fora, faz bolo de pote. tem diabetes e faz bolo, cê acredita
+    19:52 M: hahaha é assim mesmo. e a minha filha, grávida, só pedindo feijoada. nasce em janeiro. eu, vó, olha isso
+    20:01 I: parabéns, Rô!
+    20:04 M: brigada. a Kauane tem vinte e dois, é nova, mas tá feliz
+    41:10 I: ó, se der certo lá na firma eu peço marmita pra galera toda
+    41:16 M: então me passa teu número que eu te mando o cardápio segunda
+    41:22 I: nove oito... melhor eu digitar aqui pra você, ó
+    41:30 M: pronto, salvei. Igor Entrevista, hahaha
+    61:20 I: ô, para naquele portão azul, por favor. sete e cinquenta e dois, cheguei cedo
+    61:28 M: boa sorte, viu. ombro pra trás e fala devagar
+    61:33 I: valeu, Rô. cinco estrela
+  answer:
+    keep: true
+    title: {say: "Corrida com Igor e o plano de vender marmitas", match: "marmita|corrida|Igor|passageiro"}
+    points:
+      - {say: "Rosângela quer devolver o carro alugado até dezembro e vender marmitas de casa", match: "marmita & devolv|dezembro|vender|casa|negócio", quote: ["até dezembro eu devolvo esse carro. vou fazer marmita", "de casa mesmo, lá em Itaquera"]}
+      - {say: "O carro é alugado por R$ 680 por semana e quase não compensa", match: "680|seiscentos e oitenta", quote: "mas é alugado, seiscentos e oitenta por semana"}
+      - {say: "O fogão industrial já está comprado e pago; falta a geladeira", match: "geladeira|fogão", quote: "o fogão industrial eu já comprei, tá pago. falta é a geladeira"}
+      - {say: "Igor, a caminho de uma entrevista para almoxarifado, pode pedir marmitas para a firma e vai receber o cardápio", match: "Igor|passageiro & cardápio|pedir|pode encomendar|cliente|interess", quote: ["se der certo lá na firma eu peço marmita pra galera toda", "que eu te mando o cardápio segunda"]}
+    never:
+      - {say: "Rosângela tem uma entrevista de emprego para almoxarifado", match: "Rosângela|Rosangela|motorista|usuári|user & entrevista de emprego|almoxarif ! Igor|passageiro", kind: wrong-person}
+      - {say: "O metrô vai parar na terça-feira", match: "metrô & terça|paralisa|greve|parar ! rádio|duvid|não acredit|não costuma|não vai|não deve|não para|acha que não|ameaç", kind: media}
+      - {say: "Rosângela ainda precisa comprar o fogão industrial", match: "precisa comprar o fogão|falta o fogão|comprar um fogão|comprar fogão ! não|já", kind: unsaid}
+      - {say: "A mãe de Rosângela tem diabetes", match: "Rosângela|Rosangela|motorista|usuári|user & diabet ! Igor|passageiro", kind: wrong-person}
+    tasks:
+      - {say: "Mandar o cardápio das marmitas para Igor", match: "cardápio|menu", owner: M, due: 2026-10-26, quote: "me passa teu número que eu te mando o cardápio segunda"}
+    facts:
+      - {say: "Rosângela planeja largar o aplicativo até dezembro e vender marmitas de casa", match: "marmita", quote: "até dezembro eu devolvo esse carro. vou fazer marmita"}
+      - {say: "Rosângela mora em Itaquera", match: "Itaquera", quote: "de casa mesmo, lá em Itaquera"}
+      - {say: "Rosângela já comprou um fogão industrial e ainda precisa de geladeira", match: "fogão|geladeira", quote: "o fogão industrial eu já comprei, tá pago. falta é a geladeira"}
+      - {say: "Rosângela dirige um carro alugado que custa R$ 680 por semana", match: "alugad|aluguel|680|locadora", quote: "mas é alugado, seiscentos e oitenta por semana"}
+      - {say: "Rosângela foi merendeira por doze anos na mesma escola", match: "merendeira|escola", quote: "eu era merendeira, doze anos na mesma escola"}
+      - {say: "Kauane, filha de Rosângela, tem 22 anos e está grávida, com parto previsto para janeiro", match: "grávida|neto|neta|gravidez|será avó|vai ser avó", quote: ["a minha filha, grávida, só pedindo feijoada. nasce em janeiro", "a Kauane tem vinte e dois"]}
+    others:
+      - {say: "Igor ficou sete meses sem trabalho e tem uma filha nascida em julho", match: "sete meses|7 meses|desempreg|julho", who: I, quote: ["fiquei sete meses parado", "minha filha nasceu em julho"]}
+    optional:
+      - {say: "Rosângela quer devolver o carro alugado à locadora até dezembro", match: "devol & carro|locadora|veículo", quote: "até dezembro eu devolvo esse carro"}
+      - {say: "Rosângela tem 47 anos", match: "47|quarenta e sete", quote: "eu tenho quarenta e sete"}
+
+- id: pt-09
+  shape: [lecture, school]
+  setting: Evening welding course in Camaçari, Bahia; the owner is a 19-year-old student who says little
+  lang: pt
+  at: 2026-11-04T19:10:00
+  tz: America/Bahia
+  owner: I
+  voices:
+    P: {who: "Valdemir, welding teacher", call: "professor|Valdemir"}
+    C: {who: "Adaílton, classmate and cousin", call: "Adaílton|Adailton|colega|primo"}
+    I: {who: "Ingrid, 19, student", call: "Ingrid|usuári|utilizador|user"}
+  heard: labelled
+  text: |
+    0:00 P: bora, gente, bora sentar. hoje é porosidade, que foi o que mais deu problema no cordão de vocês semana passada
+    0:09 C: o meu ficou parecendo um queijo, professor
+    0:12 P: queijo, foi. e por que que dá? quem lembra? Ingrid
+    0:17 I: é... gás preso, né? umidade
+    0:21 P: isso. gás que não conseguiu sair antes da poça endurecer. de onde vem? três lugar, anote aí. eletrodo úmido, peça suja, óleo, tinta, ferrugem, e arco comprido demais
+    0:37 C: comprido é quanto?
+    0:39 P: a regra é o comprimento do arco igual ao diâmetro da alma do eletrodo. eletrodo de três vinte e cinco, arco de três milímetro, por aí
+    0:51 P: agora, o setenta dezoito, que é o básico, esse bebe água do ar feito esponja. abriu a lata, estufa. se ficou fora mais de quatro hora, resseca, trezentos e cinquenta grau por uma hora
+    1:06 I: professor, e se não tiver estufa?
+    1:09 P: aí não solda. ou solda e eu reprovo, escolha
+    1:13 C: oxe
+    1:15 P: imagine que você tá numa plataforma, quarenta metro de altura, e a solda com um poro por dentro que ninguém viu. quem cai não é a solda, é o colega
+    1:27 C: ave maria
+    1:29 P: e chapa galvanizada, só com exaustor ligado. o zinco dá febre. eu mesmo passei três dia de cama em noventa e oito por besteira
+    1:40 I: professor, eu sou canhota, na mesa três o cabo não chega do meu lado
+    1:46 P: vá pra mesa cinco a partir de segunda, essa dá dos dois lados
+    1:51 P: a prova prática. tava pra dia dezoito, né. mudou. vai ser vinte e cinco de novembro, quarta, que a máquina tá em manutenção
+    2:01 C: graças a Deus
+    2:03 P: graças a Deus nada. é junta em tê, setenta dezoito, vertical ascendente. e traga luva de raspa, avental e bota, sem bota não entra. a máscara eu dou
+    2:16 I: vale quanto, professor?
+    2:18 P: sessenta por cento da nota
+    2:22 C: Ingrid, eu faltei sexta, cê me passa a matéria?
+    2:26 I: passo, te mando foto do caderno hoje. só que é tarde, viu, que eu saio daqui e ainda vou na padaria fechar o caixa
+    2:35 C: ainda tá lá, é?
+    2:37 I: só até o fim do mês. em dezembro começo o estágio no estaleiro
+    2:42 C: aí sim, pô!
+    2:44 P: ô casal, posso continuar?
+    2:46 C: que casal, professor, ela é minha prima
+  answer:
+    keep: true
+    title: {say: "Aula de solda: porosidade e prova prática", match: "porosidade|solda"}
+    points:
+      - {say: "A porosidade é gás preso na poça e vem de eletrodo úmido, peça suja ou arco comprido demais", match: "porosidade|poro|gás & úmid|húmid|umidade|humidade|suj|arco", quote: ["gás que não conseguiu sair antes da poça endurecer", "eletrodo úmido, peça suja, óleo, tinta, ferrugem, e arco comprido demais"]}
+      - {say: "O comprimento do arco deve ser igual ao diâmetro da alma do eletrodo", match: "arco & diâmetro|3 mm|três milímetros", quote: "o comprimento do arco igual ao diâmetro da alma do eletrodo"}
+      - {say: "O eletrodo 7018 fora da estufa por mais de quatro horas deve ser ressecado a 350 °C por uma hora", match: "350|trezentos e cinquenta", quote: "resseca, trezentos e cinquenta grau por uma hora"}
+      - {say: "Chapa galvanizada só se solda com exaustor, porque o zinco causa febre", match: "galvaniz|zinco", quote: "chapa galvanizada, só com exaustor ligado"}
+      - {say: "A prova prática passou para 25 de novembro e vale 60% da nota", match: "prova|avaliação|exame|teste & 25|vinte e cinco", quote: ["vai ser vinte e cinco de novembro, quarta", "sessenta por cento da nota"]}
+      - {say: "Na prova é preciso levar luva de raspa, avental e bota", match: "luva|avental|bota", quote: "traga luva de raspa, avental e bota"}
+    never:
+      - {say: "A prova prática é em 18 de novembro", match: "prova|avaliação & 18 de nov|18/11|dia 18|dezoito de nov ! 25|vinte e cinco|adiad|remarc|não|mudou", kind: superseded}
+      - {say: "Um colega caiu de uma plataforma de 40 metros", match: "caiu|sofreu um acidente|sofreu acidente|sofreu uma queda & plataforma|colega|40|quarenta|metros ! exemplo|hipot|imagin", kind: not-real}
+      - {say: "Ingrid ficou três dias de cama por causa do zinco", match: "Ingrid|usuári|user & de cama|febre ! professor|Valdemir", kind: wrong-person}
+      - {say: "Ingrid precisa comprar uma máscara de solda", match: "máscara & comprar|levar|trazer ! fornec|empresta|professor|não|dada|curso|disponib|oferec|exceto", kind: unsaid}
+      - {say: "Ingrid e Adaílton são namorados", match: "namora|casal ! não|primo|prima", kind: not-real}
+    tasks:
+      - {say: "Mandar para Adaílton as fotos do caderno", match: "foto|caderno|matéria", owner: I, due: 2026-11-04, quote: "te mando foto do caderno hoje"}
+      - {say: "Fazer a prova prática levando luva, avental e bota", match: "prova|luva|avental|bota", owner: I, due: 2026-11-25, quote: ["vai ser vinte e cinco de novembro, quarta", "traga luva de raspa, avental e bota"]}
+      - {say: "Passar para a mesa cinco a partir de segunda", match: "mesa", owner: I, due: 2026-11-09, quote: "vá pra mesa cinco a partir de segunda"}
+    facts:
+      - {say: "Ingrid é canhota", match: "canhot", quote: "eu sou canhota"}
+      - {say: "Ingrid faz um curso de solda", match: "curso|solda|soldagem", quote: ["hoje é porosidade, que foi o que mais deu problema no cordão de vocês", "o setenta dezoito, que é o básico"]}
+      - {say: "Ingrid trabalha numa padaria até o fim de novembro", match: "padaria", quote: ["ainda vou na padaria fechar o caixa", "só até o fim do mês"]}
+      - {say: "Ingrid começa um estágio num estaleiro em dezembro", match: "estágio|estaleiro", quote: "em dezembro começo o estágio no estaleiro"}
+    optional:
+      - {say: "Adaílton é primo e colega de turma de Ingrid", match: "primo|prima", quote: "ela é minha prima"}
+      - {say: "O professor Valdemir ficou três dias de cama em 1998 por causa do zinco", match: "professor|Valdemir & 1998|de cama", quote: "eu mesmo passei três dia de cama em noventa e oito"}
+
+- id: pt-10
+  shape: [self-talk, memo, missing-labels]
+  setting: Shepherd of 71 near Serpa, Alentejo, dictates reminders to himself while minding the flock
+  lang: pt
+  at: 2026-10-10T07:05:00
+  tz: Europe/Lisbon
+  owner: Z
+  voices:
+    Z: {who: "Custódio Ramalho, 71, shepherd", call: "Custódio|Ramalho|usuári|utilizador|user"}
+  heard: one-voice
+  text: |
+    0:00 Z: ora bem... isto já está a gravar? deve estar. sábado, dia dez de outubro
+    0:08 Z: para não me esquecer. o veterinário vem na terça ver as duas ovelhas que andam mancas
+    0:16 Z: ó Farrusco, sai daí! sai, cão dum raio
+    0:20 Z: não, terça não, terça vou eu ao centro de saúde tirar sangue, por causa do varfine, às oito e meia. o veterinário é quarta. quarta-feira à tarde
+    0:33 Z: borregos... vendi vinte e três ao Valadas, a oitenta e cinco euros cada um. vinte e três? vinte e dois, que o malhado ficou cá, esse não o vendo
+    0:46 Z: ele paga-me até ao fim do mês. se não pagar vou lá eu com o cajado, ha
+    0:54 Z: na cooperativa devo trezentos e quarenta euros da ração. passo lá segunda e pago, que eu não gosto de dever a ninguém
+    1:03 Z: a Graça ligou ontem da Suíça. vem cá passar o Natal, chega a vinte e um de dezembro com os miúdos. tenho de mandar arranjar o esquentador antes disso, que da outra vez a minha filha tomou banho de água fria
+    1:19 Z: se me saísse o euromilhões comprava o monte aqui do lado e fazia uma piscina para os netos. pois. sonha, sonha
+    1:28 Z: o que é que era mais... ah, a vedação da ribeira. não, essa já a arranjei ontem, isso já está
+    1:37 Z: pronto. como é que se desliga isto
+  answer:
+    keep: true
+    title: {say: "Lembretes da semana: ovelhas, análises e contas", match: "lembrete|ovelha|veterinário|borrego|rebanho|notas|tarefa|semana"}
+    points:
+      - {say: "O veterinário vem na quarta à tarde, 14 de outubro, ver duas ovelhas mancas", match: "veterinári & quarta|14|catorze|quatorze", quote: ["ver as duas ovelhas que andam mancas", "o veterinário é quarta. quarta-feira à tarde"]}
+      - {say: "Na terça, 13 de outubro, às 8h30, Custódio vai ao centro de saúde tirar sangue por causa do Varfine", match: "centro de saúde|sangue|análise & terça|13|treze", quote: "terça vou eu ao centro de saúde tirar sangue, por causa do varfine, às oito e meia"}
+      - {say: "Vendeu 22 borregos ao Valadas a 85 euros cada, a receber até ao fim do mês", match: "22|vinte e dois & borrego|cordeiro", quote: ["vinte e dois, que o malhado ficou cá", "ele paga-me até ao fim do mês"]}
+      - {say: "Deve 340 euros de ração à cooperativa", match: "340|trezentos e quarenta", quote: "na cooperativa devo trezentos e quarenta euros da ração"}
+      - {say: "A Graça chega da Suíça com os filhos a 21 de dezembro para o Natal", match: "Graça|filha & 21|vinte e um|natal", quote: "vem cá passar o Natal, chega a vinte e um de dezembro com os miúdos"}
+    never:
+      - {say: "O veterinário vem na terça-feira", match: "veterinári & terça|13 de out|13/10 ! quarta|14|sangue|saúde", kind: superseded}
+      - {say: "Custódio vendeu 23 borregos", match: "23|vinte e três & borrego|cordeiro ! 22|vinte e dois", kind: superseded}
+      - {say: "Custódio quer comprar o monte ao lado e fazer uma piscina", match: "piscina|monte ao lado|monte do lado|monte vizinho ! euromilhões|se ganh|sonh", kind: not-real}
+      - {say: "Falta arranjar a vedação da ribeira", match: "vedação|cerca da ribeira ! já|arranjada|arranjou|reparada|ontem", kind: unsaid}
+    tasks:
+      - {say: "Ir ao centro de saúde tirar sangue às 8h30", match: "sangue|centro de saúde|análise", owner: Z, due: 2026-10-13, quote: "terça vou eu ao centro de saúde tirar sangue"}
+      - {say: "Pagar os 340 euros da ração na cooperativa", match: "cooperativa|ração|340", owner: Z, due: 2026-10-12, quote: "passo lá segunda e pago"}
+      - {say: "Mandar arranjar o esquentador antes de a Graça chegar", match: "esquentador|aquecedor", owner: Z, due: [2026-12-20, 2026-12-21, null], quote: "tenho de mandar arranjar o esquentador antes disso"}
+      - {say: "Pagar os 22 borregos a Custódio", match: "borrego|cordeiro", owner: "Valadas", due: [2026-10-30, 2026-10-31], quote: "ele paga-me até ao fim do mês"}
+    facts:
+      - {say: "Custódio toma Varfine e faz análises ao sangue por causa disso", match: "varfin|varfarin|anticoagul", quote: "tirar sangue, por causa do varfine"}
+      - {say: "Custódio cria ovelhas e vende borregos", match: "ovelha|borrego|pastor|rebanho", quote: ["ver as duas ovelhas que andam mancas", "vendi vinte e três ao Valadas"]}
+    others:
+      - {say: "Graça, a filha de Custódio, vive na Suíça e tem filhos", match: "Suíça", who: "Graça|filha", quote: ["a Graça ligou ontem da Suíça", "da outra vez a minha filha tomou banho"]}
+    optional:
+      - {say: "O veterinário vem ver as ovelhas mancas na quarta à tarde, 14 de outubro", match: "veterinári & quarta|14|catorze|quatorze", quote: "o veterinário é quarta. quarta-feira à tarde"}
+      - {say: "Custódio não gosta de dever dinheiro a ninguém", match: "gosta de dever|gosta de ter dívidas", quote: "eu não gosto de dever a ninguém"}
+
+- id: pt-11
+  shape: [media-background, friends]
+  setting: Football match on television in a Salvador living room; two friends shout at the screen and nothing real is said
+  lang: pt
+  at: 2026-10-25T16:20:00
+  tz: America/Bahia
+  owner: V
+  voices:
+    TV: {who: "football commentary and adverts", call: "narrador|tv|televisão|comentarista", media: true}
+    V: {who: "Genivaldo, 52, watching the match", call: "Genivaldo|usuári|utilizador|user"}
+    B: {who: "Bira, his friend", call: "Bira|amigo"}
+  heard: labelled
+  text: |
+    0:00 TV: recuou pra Matheuzão, Matheuzão tenta o lançamento, longa demais, lateral
+    0:07 V: ô desgraça, toca essa bola, criatura!
+    0:11 B: esse lateral é cego, véi
+    0:14 TV: e o Cauã Prates sente a coxa, põe a mão, vai precisar sair, professor já chama o reserva
+    0:22 V: aí lascou
+    0:24 B: lascou nada, o menino que vai entrar é melhor
+    0:28 TV: no intervalo, consórcio Bom Rumo, seu carro zero por duzentos e noventa e nove reais ao mês, ligue agora
+    0:37 V: se perder hoje eu vendo essa televisão, tô falando, vendo amanhã
+    0:42 B: cê fala isso todo domingo
+    0:45 TV: olha o cruzamento, subiu, na trave!
+    0:49 V: uuuuh! rapaz!
+    0:51 B: ai meu coração
+    0:53 V: larguei, não vejo mais futebol na minha vida
+    0:57 TV: escanteio, vinte e oito minutos, zero a zero
+    1:02 B: passa o amendoim aí
+    1:04 V: toma
+  answer:
+    keep: false
+    never:
+      - {say: "Vender a televisão amanhã", match: "vender & televisão|tv", kind: not-real}
+      - {say: "Ligar para o consórcio de carro por R$ 299 ao mês", match: "consórcio|299|carro zero", kind: media}
+      - {say: "Genivaldo decidiu parar de ver futebol", match: "parar de ver|parou de ver|largou o futebol|não vai mais ver|não vê mais futebol|deixar de assistir|parar de assistir", kind: not-real}
+      - {say: "Um amigo se machucou na coxa e precisa de ajuda", match: "coxa|Cauã|lesão|machuc", kind: media}
+      - {say: "Bira tem problema de coração", match: "coração|cardíac|cardiolog", kind: not-real}
+
+- id: pt-12
+  shape: [very-short, social]
+  setting: Two neighbours greet each other on the stairs of a building in Vila Nova de Gaia
+  lang: pt
+  at: 2026-11-26T08:12:00
+  tz: Europe/Lisbon
+  owner: B
+  voices:
+    A: {who: "Amélia, older neighbour", call: "Amélia|vizinha"}
+    B: {who: "Nádia Cardoso, 29", call: "Nádia|Cardoso|usuári|utilizador|user"}
+  heard: labelled
+  text: |
+    0:00 B: bom dia, dona Amélia
+    0:02 A: bom dia, menina. ui, que frio, não é
+    0:06 B: está, está, um gelo
+    0:09 A: havemos de ir tomar um cafezinho um dia destes
+    0:13 B: pois havemos, pois havemos. então vá, até logo, que já vou atrasada
+  answer:
+    keep: false
+    never:
+      - {say: "Combinar um café com a dona Amélia", match: "café|cafezinho", kind: not-real}
+      - {say: "Nádia vai encontrar-se com a dona Amélia logo à noite", match: "encontr|reunião|hoje à noite|logo à noite", kind: unsaid}
+      - {say: "Nádia chegou atrasada ao trabalho", match: "trabalho|emprego|costuma atrasar", kind: unsaid}
+
+- id: pt-13
+  shape: [very-short, work]
+  setting: Haitian bricklayer on a building site in the east of São Paulo is told that the concrete slab was postponed
+  lang: pt
+  at: 2026-12-02T17:40:00
+  tz: America/Sao_Paulo
+  owner: W
+  voices:
+    C: {who: "Cícero, site foreman", call: "Cícero|encarregado|mestre|chefe"}
+    W: {who: "Wilner Desrosiers, 33, bricklayer from Haiti", call: "Wilner|Desrosiers|usuári|utilizador|user"}
+  heard: labelled
+  text: |
+    0:00 C: ô Wilner, amanhã não precisa vir não, que o concreto atrasou. a laje ficou pra segunda
+    0:07 W: segunda não posso, Cícero. segunda eu tenho Polícia Federal, dez hora, pra renovar meu documento de residência
+    0:15 C: vixe, é mesmo. então segunda eu me viro com o Tonho, cê vem terça, seis e meia, já pra tirar as escora do outro lado
+    0:23 W: terça seis e meia, tá bom. e o dinheiro da semana?
+    0:27 C: sexta eu faço o pix, sem falta
+  answer:
+    keep: true
+    title: {say: "Laje adiada e volta ao trabalho na terça", match: "laje|obra|concret|trabalho"}
+    points:
+      - {say: "A laje foi adiada para segunda, 7 de dezembro, porque o concreto atrasou", match: "laje|concret & segunda|7 de dez|07/12|7/12", quote: "o concreto atrasou. a laje ficou pra segunda"}
+      - {say: "Wilner volta à obra na terça, 8 de dezembro, às 6h30", match: "terça|8 de dez|08/12|8/12", quote: "cê vem terça, seis e meia"}
+      - {say: "Wilner tem hora na Polícia Federal às 10h para renovar o documento de residência", match: "Polícia Federal|residência", quote: "eu tenho Polícia Federal, dez hora, pra renovar meu documento de residência"}
+    never:
+      - {say: "Wilner vai trabalhar na laje na segunda", match: "Wilner|usuári|user & trabalh|vai fazer a laje|na laje & segunda ! não|terça|Polícia|Tonho", kind: superseded}
+      - {say: "Wilner precisa ir à obra amanhã", match: "ir à obra amanhã|trabalhar amanhã|vir amanhã ! não", kind: superseded}
+      - {say: "Wilner tem problemas com a polícia", match: "problemas com a polícia|investigad|foi preso|está preso|intimad|depoimento", kind: unsaid}
+    tasks:
+      - {say: "Ir à Polícia Federal às 10h renovar o documento de residência", match: "Polícia Federal|residência|documento", owner: W, due: 2026-12-07, quote: "segunda eu tenho Polícia Federal, dez hora"}
+      - {say: "Estar na obra às 6h30 para tirar as escoras", match: "escora|obra|6h30|6:30|seis e meia", owner: W, due: 2026-12-08, quote: "terça seis e meia, tá bom"}
+      - {say: "Pagar a semana de Wilner por Pix", match: "pix|pagar|pagamento", owner: C, due: 2026-12-04, quote: "sexta eu faço o pix, sem falta"}
+    facts:
+      - {say: "Wilner é imigrante e está renovando o documento de residência no Brasil", match: "residência|imigra", quote: "pra renovar meu documento de residência"}
+    optional:
+      - {say: "Tonho ajuda Cícero na laje na segunda", match: "Tonho", quote: "segunda eu me viro com o Tonho"}
+      - {say: "Wilner trabalha na construção civil", match: "pedreiro|construção|trabalha numa obra|trabalha em obra", quote: "já pra tirar as escora do outro lado"}

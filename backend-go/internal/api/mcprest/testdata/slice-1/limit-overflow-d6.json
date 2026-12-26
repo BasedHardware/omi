@@ -1,0 +1,21 @@
+{
+  "path": "/v1/mcp/action-items?limit=1000000000000000000000000000000",
+  "scopes": [
+    "goals.read",
+    "action_items.read"
+  ],
+  "status": 422,
+  "body": {
+    "detail": [
+      {
+        "type": "int_parsing",
+        "loc": [
+          "query",
+          "limit"
+        ],
+        "msg": "Input should be a valid integer, unable to parse string as an integer",
+        "input": "1000000000000000000000000000000"
+      }
+    ]
+  }
+}

@@ -31,7 +31,7 @@ class ActiveCallBanner extends StatelessWidget {
         return GestureDetector(
           onTap: () {
             PlatformManager.instance.analytics.track('Phone Call Banner Tapped');
-            routeToPage(context, const ActiveCallPage());
+            routeToPage(context, const ActiveCallPage(), fullWindow: true);
           },
           child: Container(
             margin: const EdgeInsets.fromLTRB(OmiSpacing.md, OmiSpacing.sm, OmiSpacing.md, OmiSpacing.xxs),
@@ -112,14 +112,14 @@ class _CallInfoRow extends StatelessWidget {
 
     return Row(
       children: [
-        // Phone icon — green when transcribing, orange when reconnecting, red when failed
+        // Phone icon — green when transcribing, neutral while reconnecting, red when failed
         Builder(
           builder: (context) {
             final provider = context.watch<PhoneCallProvider>();
             Color iconColor;
             switch (provider.transcriptionStatus) {
               case TranscriptionStatus.reconnecting:
-                iconColor = OmiColors.warning;
+                iconColor = OmiColors.textTertiary;
                 break;
               case TranscriptionStatus.failed:
                 iconColor = OmiColors.danger;
@@ -337,7 +337,7 @@ class ActiveCallTopBar extends StatelessWidget {
         return GestureDetector(
           onTap: () {
             PlatformManager.instance.analytics.track('Phone Call Top Bar Tapped');
-            routeToPage(context, const ActiveCallPage());
+            routeToPage(context, const ActiveCallPage(), fullWindow: true);
           },
           child: Container(
             width: double.infinity,

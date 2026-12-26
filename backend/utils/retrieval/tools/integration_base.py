@@ -41,7 +41,8 @@ def get_integration_checked(
     try:
         integration = users_db.get_integration(uid, key)
     except Exception as e:
-        return None, f"{error_prefix}: {str(e)}"
+        logger.error(f"Failed to fetch integration {key} for user {uid}: {e}", exc_info=True)
+        return None, f"{error_prefix}. Please try again later."
     if not integration or not integration.get('connected'):
         return None, not_connected_msg
     return integration, None
@@ -54,10 +55,6 @@ def get_access_token_checked(
     if not token:
         return None, missing_msg
     return token, None
-
-
-def cap_limit(value: int, cap: int) -> int:
-    return value if value <= cap else cap
 
 
 def ensure_capped(value: int, cap: int, warn_msg: str) -> int:
@@ -81,7 +78,8 @@ def parse_iso_with_tz(
             return None, f"Error: {field_name} must include timezone {tz_required_msg}: {value}"
         return dt, None
     except ValueError as e:
-        return None, f"Error: Invalid {field_name} format. Expected {tz_required_msg}: {value} - {str(e)}"
+        logger.error(f"Invalid {field_name} format for value {value}: {e}", exc_info=True)
+        return None, f"Error: Invalid {field_name} format. Expected {tz_required_msg}: {value}"
 
 
 def prepare_access(
@@ -111,37 +109,6 @@ def prepare_access(
     return uid, integration, token, None
 
 
-def retry_on_auth(
-    call_fn: Callable[..., Any],
-    call_kwargs: Dict[str, Any],
-    refresh_fn: Callable[..., Any],
-    uid: str,
-    integration: Dict[str, Any],
-    expired_msg: str,
-    markers: Tuple[str, ...] = (
-        "Authentication failed",
-        "401",
-        "token may be expired",
-        "token may be expired or invalid",
-    ),
-) -> Tuple[Any, Optional[str]]:
-    try:
-        return call_fn(**call_kwargs), None
-    except Exception as e:
-        msg = str(e)
-        if any(m in msg for m in markers):
-            new_token = refresh_fn(uid, integration)
-            if new_token:
-                call_kwargs = dict(call_kwargs)
-                call_kwargs['access_token'] = new_token
-                try:
-                    return call_fn(**call_kwargs), None
-                except Exception as e2:
-                    return None, f"Error after token refresh: {str(e2)}"
-            return None, expired_msg
-        return None, f"Error: {msg}"
-
-
 async def retry_on_auth_async(
     call_fn: Callable[..., Awaitable[Any]],
     call_kwargs: Dict[str, Any],
@@ -160,14 +127,20 @@ async def retry_on_auth_async(
         return await call_fn(**call_kwargs), None
     except Exception as e:
         msg = str(e)
+        logger.error(f"Error in retry_on_auth_async for user {uid}: {e}", exc_info=True)
         if any(m in msg for m in markers):
-            new_token = await refresh_fn(uid, integration)
+            try:
+                new_token = await refresh_fn(uid, integration)
+            except Exception as ref_err:
+                logger.error(f"Error refreshing token for user {uid}: {ref_err}", exc_info=True)
+                return None, expired_msg
             if new_token:
                 call_kwargs = dict(call_kwargs)
                 call_kwargs['access_token'] = new_token
                 try:
                     return await call_fn(**call_kwargs), None
                 except Exception as e2:
-                    return None, f"Error after token refresh: {str(e2)}"
+                    logger.error(f"Error after token refresh for user {uid}: {e2}", exc_info=True)
+                    return None, "Error after token refresh. Please try again later."
             return None, expired_msg
-        return None, f"Error: {msg}"
+        return None, "Error executing request. Please try again later."

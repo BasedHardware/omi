@@ -1,0 +1,12 @@
+{
+  "version": 1,
+  "images": [
+    {
+      "file": "001-mobile-ios-sync-pause-before-after.png",
+      "platform": "mobile-ios",
+      "description": "Flutter widget renders with Auto-Sync off, before (left) and after (right). Multi-file dispatch hold above and classic fair use below.",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    }
+  ]
+}

@@ -1,3 +1,9 @@
+// The Rewind page: the screen-activity timeline with integrated inline search.
+//
+// The timeline is the primary interface -- search results highlight inline on
+// it rather than replacing it -- and the page carries an optional brain
+// destination because it can be opened in place of another page (task
+// evidence, a citation) and must hand navigation back.
 @preconcurrency import AppKit
 import Combine
 import OmiTheme
@@ -271,9 +277,9 @@ struct RewindPage: View {
         guard span > 0, viewModel.activeSearchQuery == nil else { return }
         Task { await viewModel.loadTimelineWindow(from: start, to: start + span) }
       }
-      .onChange(of: viewModel.activeSearchQuery) { oldQuery, newQuery in
-        // When search becomes active, default to results view
-        if oldQuery == nil && newQuery != nil {
+      .onChange(of: viewModel.activeSearchQuery) { _, newQuery in
+        // Every new search opens on its results, also from inside a result of the last one
+        if newQuery != nil {
           searchViewMode = .results
           selectedGroupIndex = 0
         }
@@ -816,23 +822,12 @@ struct RewindPage: View {
   }
 
   private var activeFrameSourceToken: String {
-    let screenshots = activeScreenshots
-    let currentScreenshotID: String
-    if currentIndex < screenshots.count {
-      let screenshot = screenshots[currentIndex]
-      currentScreenshotID =
-        screenshot.id.map(String.init)
-        ?? "\(screenshot.timestamp.timeIntervalSince1970):\(screenshot.videoChunkPath ?? screenshot.imagePath ?? "")"
-    } else {
-      currentScreenshotID = "none"
-    }
-    return [
-      searchViewMode.map(String.init(describing:)) ?? "timeline",
-      viewModel.activeSearchQuery ?? "",
-      String(selectedGroupIndex),
-      String(screenshots.count),
-      currentScreenshotID,
-    ].joined(separator: "|")
+    RewindTimelineNavigation.frameSourceToken(
+      mode: searchViewMode.map(String.init(describing:)) ?? "timeline",
+      query: viewModel.activeSearchQuery ?? "",
+      groupIndex: selectedGroupIndex,
+      screenshots: activeScreenshots,
+      index: currentIndex)
   }
 
   // MARK: - Timeline with Search
@@ -1142,7 +1137,10 @@ struct RewindPage: View {
     // Try to load the requested frame. Scrubbing can launch several loads;
     // only the newest request is allowed to update visible state.
     if let image = await tryLoadFrame(at: requestedIndex) {
-      guard isCurrentFrameLoad(index: requestedIndex, requestID: requestID, sourceToken: sourceToken) else { return }
+      guard isCurrentFrameLoad(index: requestedIndex, requestID: requestID, sourceToken: sourceToken) else {
+        clearLoadingIfUnsuperseded(requestID: requestID)
+        return
+      }
       currentImage = image
       viewModel.selectScreenshot(screenshots[requestedIndex])
       if viewModel.activeSearchQuery == nil {
@@ -1154,8 +1152,16 @@ struct RewindPage: View {
 
     // Frame failed to load (likely in an unfinalized video chunk).
     // Do NOT move currentIndex — keep the user's position and show the last valid image.
-    guard isCurrentFrameLoad(index: requestedIndex, requestID: requestID, sourceToken: sourceToken) else { return }
+    guard isCurrentFrameLoad(index: requestedIndex, requestID: requestID, sourceToken: sourceToken) else {
+      clearLoadingIfUnsuperseded(requestID: requestID)
+      return
+    }
     isLoadingFrame = false
+  }
+
+  /// A stale result leaves the spinner up only when a newer request owns it to clear later.
+  private func clearLoadingIfUnsuperseded(requestID: UUID) {
+    if frameLoadRequestID == requestID { isLoadingFrame = false }
   }
 
   /// Try to load a frame at a specific index, returns nil if failed
@@ -1271,7 +1277,7 @@ struct RewindPage: View {
           AnalyticsManager.shared.screenCaptureResetClicked(source: "rewind_empty_state")
           // Re-enable screen analysis so it auto-starts after the restart
           screenAnalysisEnabled = true
-          AssistantSettings.shared.screenAnalysisEnabled = true
+          SettingsSyncManager.shared.setUserScreenAnalysisEnabled(true)
           ScreenCaptureService.resetScreenCapturePermissionAndRestart()
         } label: {
           Text("Reset & Restart")
@@ -1307,7 +1313,7 @@ struct RewindPage: View {
         Button {
           // Re-enable screen analysis so it auto-starts after permission is granted and app restarts
           screenAnalysisEnabled = true
-          AssistantSettings.shared.screenAnalysisEnabled = true
+          SettingsSyncManager.shared.setUserScreenAnalysisEnabled(true)
           ScreenCaptureService.requestScreenRecordingAccessAndOpenSettings()
         } label: {
           Text("Grant Permission")
@@ -1519,8 +1525,7 @@ struct RewindPage: View {
           people: appState.people,
           currentPersonId: appState.liveSpeakerPersonMap[segment.speaker],
           onSave: { personId in
-            appState.liveSpeakerPersonMap[segment.speaker] = personId
-            selectedSpeakerSegment = nil
+            await appState.assignLiveSpeaker(speakerId: segment.speaker, personId: personId)
           },
           onCreatePerson: { name in
             return await appState.createPerson(name: name)

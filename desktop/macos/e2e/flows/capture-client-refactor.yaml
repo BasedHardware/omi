@@ -1,0 +1,26 @@
+version: 2
+name: capture-client-refactor
+tier: manual
+description: Verify legacy speaker assignment and long recording segments against a local fixture backend
+app: non-prod
+covers:
+  - desktop/macos/Desktop/Sources/CaptureRefactor/AppState+SpeakerEvidence.swift
+  - desktop/macos/Desktop/Sources/CaptureRefactor/ClientRefactorFlags.swift
+  - desktop/macos/Desktop/Sources/CaptureRefactor/LegacySegmentCompaction.swift
+  - desktop/macos/Desktop/Sources/CaptureRefactor/TranscriptionStorage+SpeakerLabels.swift
+preconditions:
+  - auth_ready
+  - backend_reachable
+steps:
+  - id: S1
+    name: Configure an isolated client cohort
+    do: "Use a named omi-* test bundle with a local fixture backend and synthetic account. Run xcrun swift test --package-path Desktop --filter ClientCaptureRefactor as the hermetic prerequisite. Do not use production accounts or change a production cohort."
+  - id: S2
+    name: Preserve a local speaker assignment
+    do: "Assign a speaker to a named person during a synthetic capture, refresh the saved recording, verify the local assignment remains."
+  - id: S4
+    name: Upload a long recording within the segment limit
+    do: "Finalize a synthetic local recording with 1201 alternating-speaker segments. Inspect fixture requests: one from-segments request with 500 compacted segments, one client_session_id and no chunk_index or chunk_count. Fail the request, retry, and verify one deterministic conversation."
+  - id: S6
+    name: Prove rollback and fail-closed upload behavior
+    do: "Resolve the upload flags false or unreadable and repeat a short capture: legacy label/compaction behavior remains. This catalogued manual flow is separate from the hermetic XCTest receipt; record a named-bundle run before expanding a real cohort."

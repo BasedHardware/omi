@@ -49,6 +49,7 @@ struct DesktopMeetingPayload: Equatable, Sendable {
   let participants: [DesktopMeetingParticipant]
   let platform: String?
   let meetingLink: String?
+  var observedCallTiles: [DesktopMeetingParticipant]? = nil
 
   var calendarSource: String { source.calendarSource }
 
@@ -73,11 +74,34 @@ struct DesktopMeetingPayload: Equatable, Sendable {
           return value
         },
       ]
+      if let observedCallTiles {
+        body["participant_sources"] = [
+          "observed_screen_listing": body["participants"] ?? [],
+          "observed_call_tiles": observedCallTiles.map { participant in
+            var value: [String: String] = [:]
+            if let name = participant.name { value["name"] = name }
+            if let email = participant.email { value["email"] = email }
+            return value
+          },
+        ]
+      }
       if let platform { body["platform"] = platform }
       if let meetingLink { body["meeting_link"] = meetingLink }
       return body
     }
   }
+}
+
+/// An in-progress calendar event with a supported conferencing link. Local detector evidence only:
+/// it is never uploaded and never leaves the process.
+struct ActiveCalendarMeeting: Equatable, Sendable {
+  let calendarEventID: String
+  let title: String
+  let startTime: Date
+  let endTime: Date
+  /// `SystemCalendarMeetingContextService.conferencingIdentity` platform label ("Google Meet", "Zoom", ...).
+  let platform: String
+  let meetingLink: URL
 }
 
 protocol SystemCalendarEventProviding: Sendable {
@@ -223,11 +247,14 @@ actor SystemCalendarMeetingContextService {
   static let searchTolerance: TimeInterval = 30 * 60
   static let maximumEventsPerSync = 20
   static let maximumTriggerEvents = 32
+  private static let activeEventCacheInterval: TimeInterval = 15
+  private static let activeEventLookahead: TimeInterval = 15
 
   private let provider: any SystemCalendarEventProviding
   private let uploader: any DesktopMeetingUploading
   private var requestedAccessThisLaunch = false
   private var uploadedEventIDs = Set<String>()
+  private var activeEventsCache: (at: Date, events: [SystemCalendarEventSnapshot])?
 
   init(
     provider: any SystemCalendarEventProviding = EventKitSystemCalendarProvider(),
@@ -237,7 +264,8 @@ actor SystemCalendarMeetingContextService {
     self.uploader = uploader
   }
 
-  /// Called asynchronously when a meeting is detected. This is the only path that can prompt.
+  /// Called asynchronously when a meeting is detected. This recording-context path can prompt;
+  /// the meeting-brief setting also has an explicit user-initiated request path.
   /// A denied/restricted decision is terminal until macOS reports a different authorization state.
   func prepareAroundNow(now: Date = Date()) async {
     switch await provider.authorizationState() {
@@ -260,36 +288,69 @@ actor SystemCalendarMeetingContextService {
     await sync(interval: Self.queryInterval(overlapping: recordingInterval))
   }
 
+  /// Local continuity evidence only: never prompts or uploads. Short caching keeps the
+  /// one-second audio probe from repeatedly querying EventKit; end times are checked every call.
+  func activeEventIDs(now: Date = Date(), covering previousCaptureEnd: Date? = nil) async -> Set<String> {
+    Set(
+      await inProgressEvents(now: now).filter { event in
+        previousCaptureEnd.map { end in event.startTime <= end && event.endTime > end } ?? true
+      }.map(\.calendarEventID))
+  }
+
+  /// In-progress events that carry a supported conferencing link. Same local, never-prompting,
+  /// never-uploading read as `activeEventIDs`, sharing its short cache.
+  func activeMeetings(now: Date = Date()) async -> [ActiveCalendarMeeting] {
+    await inProgressEvents(now: now).compactMap { event in
+      guard let conference = Self.conferencingIdentity(in: event.urlCandidates) else { return nil }
+      return ActiveCalendarMeeting(
+        calendarEventID: event.calendarEventID, title: event.title, startTime: event.startTime,
+        endTime: event.endTime, platform: conference.platform, meetingLink: conference.url)
+    }
+  }
+
+  private func inProgressEvents(now: Date) async -> [SystemCalendarEventSnapshot] {
+    guard await provider.authorizationState() == .allowed else {
+      activeEventsCache = nil
+      return []
+    }
+    let events: [SystemCalendarEventSnapshot]
+    if let cache = activeEventsCache, now >= cache.at,
+      now.timeIntervalSince(cache.at) < Self.activeEventCacheInterval
+    {
+      events = cache.events
+    } else {
+      events = await provider.events(
+        in: DateInterval(
+          start: now.addingTimeInterval(-1),
+          end: now.addingTimeInterval(Self.activeEventLookahead)))
+      activeEventsCache = (now, events)
+    }
+    return events.filter { event in
+      !event.isAllDay && !event.isCanceled && !event.calendarEventID.isEmpty
+        && event.startTime <= now && event.endTime > now
+    }
+  }
+
+  /// A deliberate settings gesture may request Calendar access for the local meeting-brief pilot.
+  /// Reading upcoming events never uploads them or triggers the recording-context sync path.
+  func requestBriefAccess() async -> Bool {
+    switch await provider.authorizationState() {
+    case .allowed: return true
+    case .notDetermined: return await provider.requestAccess()
+    case .unavailable: return false
+    }
+  }
+
+  func upcomingAuthorizedEvents(now: Date, horizon: TimeInterval) async -> [SystemCalendarEventSnapshot] {
+    guard await provider.authorizationState() == .allowed, horizon > 0 else { return [] }
+    let interval = DateInterval(start: now, end: now.addingTimeInterval(horizon))
+    return await provider.events(in: interval)
+      .filter { !$0.isAllDay && !$0.isCanceled && $0.startTime > now && $0.startTime <= interval.end }
+      .sorted { $0.startTime < $1.startTime }
+  }
+
   /// Local trigger observations consume an existing calendar grant only. This
   /// path never calls requestAccess and never uploads event content.
-  func authorizedTriggerEvents(
-    around date: Date,
-    maximumCount: Int = maximumTriggerEvents
-  ) async -> [KnowledgeLedgerTriggerCalendarEvent] {
-    guard await provider.authorizationState() == .allowed,
-      maximumCount > 0,
-      maximumCount <= Self.maximumTriggerEvents
-    else { return [] }
-    let interval = Self.queryInterval(overlapping: DateInterval(start: date, end: date))
-    var seen = Set<KnowledgeLedgerTriggerCalendarEvent>()
-    return await provider.events(in: interval)
-      .filter {
-        !$0.isCanceled && !$0.isAllDay && $0.startTime < interval.end
-          && $0.endTime > interval.start && $0.endTime > $0.startTime
-      }
-      .sorted {
-        if $0.startTime == $1.startTime { return $0.calendarEventID < $1.calendarEventID }
-        return $0.startTime < $1.startTime
-      }
-      .compactMap { snapshot in
-        let title = snapshot.title.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !title.isEmpty else { return nil }
-        let event = KnowledgeLedgerTriggerCalendarEvent(title: title, eventType: "meeting")
-        return seen.insert(event).inserted ? event : nil
-      }
-      .prefix(maximumCount)
-      .map { $0 }
-  }
 
   private func sync(interval: DateInterval) async {
     let payloads = Self.payloads(from: await provider.events(in: interval), within: interval)

@@ -1,0 +1,16 @@
+{
+  "id": "mobile-conversation-ask-state",
+  "kind": "question",
+  "owner": "Mobile product",
+  "question": "When people open Ask on a conversation page, is that conversation still going (live), ended but still being transcribed or summarised (finishing), or finished? Counts are taps on Ask, not questions sent.",
+  "query": "contracts/analytics/consumers/mobile-conversation-ask-state.sql",
+  "events": [
+    "conversationAskOpened"
+  ],
+  "namespace_property": "$app_namespace",
+  "dimensions": [
+    "git_sha",
+    "build_number"
+  ],
+  "zero_policy": "No rows means nobody opened Ask from a conversation page in this namespace/build; compare with Conversation Action ask_omi before inferring an instrumentation failure."
+}

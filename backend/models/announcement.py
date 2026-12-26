@@ -2,7 +2,25 @@ from datetime import datetime, timezone
 from enum import Enum
 from typing import Any, List, Mapping, Optional, TypeVar, cast
 
-from pydantic import BaseModel, ValidationError
+from pydantic import BaseModel, ValidationError, field_validator
+
+
+def _ensure_utc(value: Optional[datetime]) -> Optional[datetime]:
+    if value is None:
+        return None
+    return value if value.tzinfo is not None else value.replace(tzinfo=timezone.utc)
+
+
+def _coerce_utc_datetime(value: Any, fallback: Optional[datetime] = None) -> Optional[datetime]:
+    if isinstance(value, datetime):
+        return _ensure_utc(value)
+    if isinstance(value, str) and value.strip():
+        try:
+            parsed = datetime.fromisoformat(value.strip().replace("Z", "+00:00"))
+            return _ensure_utc(parsed)
+        except ValueError:
+            return fallback
+    return fallback
 
 
 class AnnouncementType(str, Enum):
@@ -51,6 +69,11 @@ class Display(BaseModel):
     dismissible: bool = True  # Can user skip?
     show_once: bool = True  # Only show once per user
 
+    @field_validator("start_at", "expires_at", mode="after")
+    @classmethod
+    def _normalize_display_datetimes(cls, v: Optional[datetime]) -> Optional[datetime]:
+        return _ensure_utc(v)
+
     def to_dict(self) -> dict[str, Any]:
         return {
             "priority": self.priority,
@@ -67,45 +90,6 @@ def _nested_dict(value: Any) -> Optional[dict[str, Any]]:
     return dict(cast(Mapping[str, Any], value))
 
 
-# Changelog content models
-class ChangelogItem(BaseModel):
-    title: str
-    description: str
-    icon: Optional[str] = None
-
-
-class ChangelogContent(BaseModel):
-    title: str
-    changes: List[ChangelogItem]
-
-
-# Feature content models
-class FeatureStep(BaseModel):
-    title: str
-    description: str
-    image_url: Optional[str] = None
-    video_url: Optional[str] = None
-    highlight_text: Optional[str] = None
-
-
-class FeatureContent(BaseModel):
-    title: str
-    steps: List[FeatureStep]
-
-
-# Announcement content models
-class AnnouncementCTA(BaseModel):
-    text: str
-    action: str  # e.g., "navigate:/settings/premium" or "url:https://example.com"
-
-
-class AnnouncementContent(BaseModel):
-    title: str
-    body: str
-    image_url: Optional[str] = None
-    cta: Optional[AnnouncementCTA] = None
-
-
 # Main announcement model
 _SubModel = TypeVar("_SubModel", bound=BaseModel)
 
@@ -120,6 +104,27 @@ def _optional_submodel(model_cls: type[_SubModel], sub_data: Optional[Mapping[st
         return model_cls(**sub_data)
     except ValidationError:
         return None
+
+
+def _plain(fields: Mapping[str, Any], *keys: str) -> dict[str, Any]:
+    return {k: fields[k] for k in keys if k in fields and not isinstance(fields[k], (Mapping, list))}
+
+
+def _content_for_app(content: Mapping[str, Any]) -> dict[str, Any]:
+    out = _plain(content, "title", "body", "image_url", "starts_on", "days")
+    cta = _nested_dict(content.get("cta"))
+    if cta is not None:
+        out["cta"] = _plain(cta, "text", "action")
+    lists = {
+        "steps": ("title", "description", "image_url", "video_url", "highlight_text"),
+        "changes": ("title", "description", "icon"),
+    }
+    for name, keys in lists.items():
+        items = content.get(name)
+        if isinstance(items, list):
+            parts = [_nested_dict(item) for item in cast(List[Any], items)]
+            out[name] = [_plain(part, *keys) for part in parts if part is not None]
+    return out
 
 
 class Announcement(BaseModel):
@@ -143,14 +148,15 @@ class Announcement(BaseModel):
     # Content - will be one of ChangelogContent, FeatureContent, or AnnouncementContent
     content: dict[str, Any]
 
-    def get_changelog_content(self) -> ChangelogContent:
-        return ChangelogContent(**self.content)
+    @field_validator("created_at", mode="after")
+    @classmethod
+    def _normalize_created_at(cls, v: datetime) -> datetime:
+        return v if v.tzinfo is not None else v.replace(tzinfo=timezone.utc)
 
-    def get_feature_content(self) -> FeatureContent:
-        return FeatureContent(**self.content)
-
-    def get_announcement_content(self) -> AnnouncementContent:
-        return AnnouncementContent(**self.content)
+    @field_validator("expires_at", mode="after")
+    @classmethod
+    def _normalize_expires_at(cls, v: Optional[datetime]) -> Optional[datetime]:
+        return _ensure_utc(v)
 
     def get_effective_targeting(self) -> Targeting:
         """Get targeting config, falling back to legacy fields if not set."""
@@ -175,6 +181,22 @@ class Announcement(BaseModel):
             expires_at=self.expires_at,
         )
 
+    def for_app(self) -> "Announcement":
+        """What an app receives: declared fields only. The stored record is for administrators.
+
+        AnnouncementForApp in backend-go/internal/api/telemetry/rules is the same list.
+        """
+        targeting = self.targeting and Targeting(
+            app_version_min=self.targeting.app_version_min,
+            app_version_max=self.targeting.app_version_max,
+            firmware_version_min=self.targeting.firmware_version_min,
+            firmware_version_max=self.targeting.firmware_version_max,
+            device_models=self.targeting.device_models,
+            platforms=self.targeting.platforms,
+            trigger=self.targeting.trigger,
+        )
+        return self.model_copy(update={"targeting": targeting, "content": _content_for_app(self.content)})
+
     @staticmethod
     def from_dict(data: Mapping[str, Any]) -> "Announcement":
         targeting_data = _nested_dict(data.get("targeting"))
@@ -191,20 +213,29 @@ class Announcement(BaseModel):
         # Tolerate a legacy doc missing id or created_at the same way a missing type is tolerated above,
         # so a single malformed announcement cannot 500 the whole list. A missing created_at sorts as
         # the epoch.
-        announcement_id = cast(str, data.get("id")) or ""
-        created_at = cast(datetime, data.get("created_at")) or datetime.fromtimestamp(0, tz=timezone.utc)
+        announcement_id = str(data.get("id") or "")
+        created_at = _coerce_utc_datetime(
+            data.get("created_at"),
+            fallback=datetime.fromtimestamp(0, tz=timezone.utc),
+        ) or datetime.fromtimestamp(0, tz=timezone.utc)
+        expires_at = _coerce_utc_datetime(data.get("expires_at"), fallback=None)
+        raw_active = data.get("active")
+        active = raw_active if isinstance(raw_active, bool) else True
+        content = _nested_dict(data.get("content")) or {}
+        raw_devices = data.get("device_models")
+        device_models = [str(d) for d in raw_devices if d is not None] if isinstance(raw_devices, list) else None
         return Announcement(
             id=announcement_id,
             type=announcement_type,
             created_at=created_at,
-            active=data.get("active", True),
-            app_version=data.get("app_version"),
-            firmware_version=data.get("firmware_version"),
-            device_models=data.get("device_models"),
-            expires_at=data.get("expires_at"),
+            active=active,
+            app_version=str(data["app_version"]) if data.get("app_version") is not None else None,
+            firmware_version=str(data["firmware_version"]) if data.get("firmware_version") is not None else None,
+            device_models=device_models,
+            expires_at=expires_at,
             targeting=_optional_submodel(Targeting, targeting_data),
             display=_optional_submodel(Display, display_data),
-            content=data.get("content", {}),
+            content=content,
         )
 
     def to_dict(self) -> dict[str, Any]:
@@ -224,16 +255,3 @@ class Announcement(BaseModel):
         if self.display:
             result["display"] = self.display.to_dict()
         return result
-
-
-# API Response models
-class ChangelogResponse(BaseModel):
-    changelogs: List[Announcement]
-
-
-class FeatureResponse(BaseModel):
-    features: List[Announcement]
-
-
-class AnnouncementListResponse(BaseModel):
-    announcements: List[Announcement]

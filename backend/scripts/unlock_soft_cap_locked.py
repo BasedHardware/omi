@@ -18,19 +18,25 @@ Usage:
     # The UIDs file should contain one UID per line (blank lines and # comments ignored).
 """
 
+from contextlib import nullcontext
+
 import argparse
 import logging
 import sys
+from pathlib import Path
 from typing import Any, cast
 
 import firebase_admin
-from firebase_admin import firestore
 from google.cloud.firestore_v1.base_query import FieldFilter
+
+# Keep the documented direct-script invocation usable from any working directory.
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from database.action_item_fence import fenced_action_item_commit
+from database.operator_firestore import migration_firestore_client
 
 # firebase_admin ships partial/py.typed stubs that surface as partially-unknown
 # member types; the SDK boundary is treated as Any (mirrors database/_client.py).
 fa: Any = cast(Any, firebase_admin)
-fs: Any = cast(Any, firestore)
 
 logging.basicConfig(level=logging.INFO, format='%(asctime)s %(levelname)s %(message)s')
 logger = logging.getLogger(__name__)
@@ -78,11 +84,13 @@ def unlock_collection(db: Any, uid: str, collection_name: str) -> int:
         batch.update(doc.reference, {'is_locked': False})
         count += 1
         if count % 499 == 0:
-            batch.commit()
+            with fenced_action_item_commit(uid) if collection_name == 'action_items' else nullcontext():
+                batch.commit()
             batch = db.batch()
 
     if count % 499 != 0:
-        batch.commit()
+        with fenced_action_item_commit(uid) if collection_name == 'action_items' else nullcontext():
+            batch.commit()
 
     return count
 
@@ -103,9 +111,8 @@ def main() -> None:
     logger.info('Loaded %d UIDs from %s', len(uids), args.uids_file)
     logger.info('Mode: %s', 'EXECUTE' if args.execute else 'DRY-RUN')
 
-    if not fa._apps:
-        fa.initialize_app()
-    db: Any = fs.client()
+    app = fa.get_app() if fa._apps else fa.initialize_app()
+    db: Any = migration_firestore_client(app)
 
     collections = ['conversations', 'memories', 'action_items']
     total_unlocked = 0

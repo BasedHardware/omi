@@ -16,12 +16,15 @@ import os
 from datetime import datetime, timedelta, timezone
 from unittest.mock import MagicMock
 
+import pytest
+
 os.environ.setdefault(
     'ENCRYPTION_SECRET',
     'omi_ZwB2ZNqB2HHpMK6wStk7sTpavJiPTFg7gXUHnc4tFABPU6pZ2c2DKgehtfgi4RZv',
 )
 
 import database.users as users
+from database.account_deletion_policy import DELETION_WIPE_RETRY_MAX_DELAY, deletion_wipe_retry_delay
 
 
 def _doc(doc_id, data):
@@ -35,6 +38,14 @@ def _doc(doc_id, data):
 class _Query:
     def __init__(self, docs):
         self._docs = docs
+
+    def order_by(self, field):
+        assert field == '__name__'
+        return _Query(sorted(self._docs, key=lambda doc: doc.id))
+
+    def start_after(self, cursor):
+        after = cursor['__name__'].id
+        return _Query([doc for doc in self._docs if doc.id > after])
 
     def limit(self, n):
         return _Query(self._docs[:n])
@@ -54,6 +65,13 @@ class _Collection:
 
     def document(self, _uid):
         return self._doc_ref
+
+
+@pytest.fixture(autouse=True)
+def _reconcile_cursors_start_at_the_head():
+    users._RECONCILE_LANE_CURSORS.clear()
+    yield
+    users._RECONCILE_LANE_CURSORS.clear()
 
 
 def _patch_db(monkeypatch, by_status=None, doc_ref=None):
@@ -77,11 +95,11 @@ def _uids(rows):
 
 
 def test_backoff_doubles_per_attempt_and_saturates():
-    assert users.deletion_wipe_retry_delay(1) == timedelta(0)
-    assert users.deletion_wipe_retry_delay(2) == timedelta(minutes=5)
-    assert users.deletion_wipe_retry_delay(3) == timedelta(minutes=10)
-    assert users.deletion_wipe_retry_delay(4) == timedelta(minutes=20)
-    assert users.deletion_wipe_retry_delay(50) == users.DELETION_WIPE_RETRY_MAX_DELAY
+    assert deletion_wipe_retry_delay(1) == timedelta(0)
+    assert deletion_wipe_retry_delay(2) == timedelta(minutes=5)
+    assert deletion_wipe_retry_delay(3) == timedelta(minutes=10)
+    assert deletion_wipe_retry_delay(4) == timedelta(minutes=20)
+    assert deletion_wipe_retry_delay(50) == DELETION_WIPE_RETRY_MAX_DELAY
 
 
 def test_first_failure_is_retried_on_the_next_tick(monkeypatch):
@@ -131,6 +149,10 @@ def test_record_without_a_failure_timestamp_stays_actionable(monkeypatch):
 
 
 def test_marking_a_wipe_failed_counts_the_attempt(monkeypatch):
+    # This fixture verifies the update payload without emulating Firestore.
+    # The default-on transaction and increment also run in the writer matrix.
+    monkeypatch.setenv('BATCH_ACCOUNT_PRIVACY_WRITER_ENABLED', 'false')
+    monkeypatch.setattr(users, 'account_deletion_firestore_client', lambda: MagicMock())
     doc_ref = MagicMock()
     _patch_db(monkeypatch, doc_ref=doc_ref)
 

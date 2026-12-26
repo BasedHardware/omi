@@ -98,7 +98,9 @@ class LiveNotesMonitor: ObservableObject {
 
   private convenience init() {
     self.init(
-      noteGeneratorFactory: { try GeminiClient(model: ModelQoS.Gemini.lightweight, workload: .extraction) },
+      noteGeneratorFactory: {
+        try GeminiClient(model: ModelQoS.Gemini.lightweight, lane: .liveNotes, workload: .extraction)
+      },
       noteStorage: NoteStorage.shared,
       subscribeToTranscript: true,
       entitlementDecision: {
@@ -161,8 +163,8 @@ class LiveNotesMonitor: ObservableObject {
     }
 
     // Load any existing notes from DB (for crash recovery)
-    Task {
-      await loadExistingNotes(for: sessionId)
+    RecordingOwnerScope.task {
+      await self.loadExistingNotes(for: sessionId)
     }
   }
 
@@ -184,13 +186,15 @@ class LiveNotesMonitor: ObservableObject {
   // MARK: - Note Operations
 
   /// Add a manual note
-  func addManualNote(text: String) {
+  /// `onFailure` runs when the note was not stored, so the caller can give the text back.
+  func addManualNote(text: String, onFailure: (@MainActor () -> Void)? = nil) {
     guard let sessionId = currentSessionId else {
       log("LiveNotesMonitor: Cannot add note - no active session")
+      onFailure?()
       return
     }
 
-    Task {
+    RecordingOwnerScope.task { [self] in
       do {
         let record = try await noteStorage.createNote(
           sessionId: sessionId,
@@ -210,13 +214,14 @@ class LiveNotesMonitor: ObservableObject {
         }
       } catch {
         logError("LiveNotesMonitor: Failed to add manual note", error: error)
+        onFailure?()
       }
     }
   }
 
   /// Update an existing note
   func updateNote(id: Int64, text: String) {
-    Task {
+    RecordingOwnerScope.task { [self] in
       do {
         try await noteStorage.updateNote(id: id, text: text)
 
@@ -237,7 +242,7 @@ class LiveNotesMonitor: ObservableObject {
 
   /// Delete a note
   func deleteNote(id: Int64) {
-    Task {
+    RecordingOwnerScope.task { [self] in
       do {
         try await noteStorage.deleteNote(id: id)
 
@@ -284,8 +289,10 @@ class LiveNotesMonitor: ObservableObject {
     guard currentSessionId != nil, !isGenerating else { return }
     if shouldSkipManagedAINotes() { return }
 
+    // A note is requested only for a signed-in session, never while it is ending.
     guard let sessionId = currentSessionId,
-      let generator = noteGenerator
+      let generator = noteGenerator,
+      let authorization = RuntimeOwnerIdentity.captureAuthorizationSnapshot()
     else { return }
 
     isGenerating = true
@@ -299,13 +306,15 @@ class LiveNotesMonitor: ObservableObject {
       \(noteGenerationPrompt)
       """
 
-    Task {
+    RecordingOwnerScope.task { [self] in
       do {
-        let response = try await generator.generateNote(
-          prompt: prompt,
-          systemPrompt:
-            "You are a concise note-taker. Generate a single short note (3-10 words) about the key point in the transcript. Do not use quotes. Be direct and specific."
-        )
+        let response = try await RecordingOwnerScope.$authorization.withValue(authorization) {
+          try await generator.generateNote(
+            prompt: prompt,
+            systemPrompt:
+              "You are a concise note-taker. Generate a single short note (3-10 words) about the key point in the transcript. Do not use quotes. Be direct and specific."
+          )
+        }
 
         // Clean up the response
         let noteText =
@@ -418,9 +427,6 @@ class LiveNotesMonitor: ObservableObject {
 
   private static func isPlanGatedGenerationError(_ error: Error) -> Bool {
     if case GeminiClient.GeminiClientError.planGated = error {
-      return true
-    }
-    if case ProactiveLaneClientError.planGated = error {
       return true
     }
     return false

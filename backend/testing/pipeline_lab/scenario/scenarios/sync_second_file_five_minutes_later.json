@@ -1,0 +1,138 @@
+{
+  "name": "sync_second_file_five_minutes_later",
+  "description": "Owner-account shape (2026-12-01), synthetic. Newer speech L from the phone lands at 2519 s. The phone then syncs an older talk as two abutting files: F1 (0-120 s) lands at 2712 s; F2 (121-240 s) waits for batch transcription and lands on F1's recording 5 min 4 s later, at 3016 s, as sync appended it in production. #26771's hold ended at F1's landing + the 5-minute lock delay, 4 s before F2, and the talk became two cards. The held stretch now waits 10 minutes after its latest landing, so the whole recording ends in one conversation at 3616 s.",
+  "env": {
+    "CONVERSATIONS_V3_SETTLE_OLDER_OWNERS": "*"
+  },
+  "origins": [
+    {
+      "id": "O",
+      "source": "omi"
+    }
+  ],
+  "recordings": [
+    {
+      "id": "L",
+      "origin": "O",
+      "session": "S1",
+      "audio": [
+        2402,
+        2492
+      ],
+      "sealed_at": 2492,
+      "transcript_at": 2519,
+      "speech": [
+        {
+          "fill": [
+            2403,
+            2491
+          ],
+          "every": 4,
+          "words": 10,
+          "speakers": [
+            "SPEAKER_00",
+            "SPEAKER_01"
+          ]
+        }
+      ]
+    }
+  ],
+  "sync": [
+    {
+      "id": "F1",
+      "origin": "O",
+      "audio": [
+        0,
+        120
+      ],
+      "arrives_at": 2712,
+      "speech": [
+        {
+          "fill": [
+            1,
+            119
+          ],
+          "every": 4,
+          "words": 10,
+          "speakers": [
+            "SPEAKER_00",
+            "SPEAKER_01"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "F2",
+      "origin": "O",
+      "audio": [
+        121,
+        240
+      ],
+      "arrives_at": 3016,
+      "speech": [
+        {
+          "fill": [
+            122,
+            239
+          ],
+          "every": 4,
+          "words": 10,
+          "speakers": [
+            "SPEAKER_00",
+            "SPEAKER_01"
+          ]
+        }
+      ],
+      "appends_to": "F1"
+    }
+  ],
+  "expect": [
+    {
+      "at": 3013,
+      "label": "first_file_still_held_past_the_lock_delay",
+      "conversation_of": "F1",
+      "holders": 0
+    },
+    {
+      "at": 3615,
+      "label": "held_until_the_window_after_the_second_file",
+      "conversation_of": "F1",
+      "holders": 0
+    },
+    {
+      "label": "older_talk_one_conversation",
+      "conversation_of": "F1",
+      "recordings": [
+        "F1"
+      ],
+      "lines": 60,
+      "visible": true,
+      "on_home": true,
+      "has_notes": true,
+      "holders": 1
+    },
+    {
+      "label": "newer_talk_apart",
+      "conversation_of": "L",
+      "recordings": [
+        "L"
+      ],
+      "visible": true,
+      "holders": 1
+    },
+    {
+      "no_hidden_with": "F1"
+    }
+  ],
+  "budget": {
+    "reads": 413,
+    "writes": 106,
+    "deletes": 2,
+    "noop_writes": 11,
+    "vendor_calls": {
+      "stt": 0,
+      "llm": 13
+    },
+    "note": "Measured 2026-12-01 with F2 appended to F1's recording (375 reads, 96 writes, 2 deletes, 10 no-op, 0 STT, 11 LLM; caps about +10%)."
+  }
+}

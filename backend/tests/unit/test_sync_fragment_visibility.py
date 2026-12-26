@@ -9,9 +9,10 @@ from __future__ import annotations
 
 from copy import deepcopy
 from datetime import datetime, timezone
-from unittest.mock import MagicMock
+from unittest.mock import DEFAULT, MagicMock
 
 import pytest
+from utils.conversations.relevance_rules import RULES_VERSION
 from tests.unit.test_sync_donor_tombstone_visibility import _install_listing
 from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore, StrictFirestoreTransaction
 
@@ -115,17 +116,18 @@ def test_low_signal_policy_protects_only_curated_rows():
     assert is_low_signal_sync_fragment(_review())
     for protected in (
         {'status': 'processing'},
+        {'status': 'in_progress', 'sync_live_target': True},
         {'sync_relevance': 'keep'},
-        {'sync_live_target': True},
         {'has_photos': True},
         {'user_title': 'Keep this'},
         {'starred': True},
         {'folder_user_set': True},
-        {'visibility': 'shared'},
         {'sync_relevance_user_kept': True},
     ):
         row = _review(**protected)
         assert not is_low_signal_sync_fragment(row), protected
+    assert is_low_signal_sync_fragment(_review(sync_live_target=True))
+    assert is_low_signal_sync_fragment(_review(visibility='shared'))
     # Generated output is not curation: the pipeline writes it for everything.
     for generated in (
         {'structured': {'overview': 'Generated summary'}},
@@ -171,6 +173,13 @@ def test_restore_promotes_legacy_review_and_persists_user_choice(monkeypatch):
                 'discarded': False,
                 'sync_relevance': 'keep',
                 'sync_relevance_user_kept': True,
+                'relevance_decision': dict(
+                    verdict='keep',
+                    decided_by='user',
+                    reason='restored',
+                    trigger='user_restore',
+                    rules_version=RULES_VERSION,
+                ),
             },
         )
     ]
@@ -203,10 +212,21 @@ def test_stale_processor_result_cannot_rehide_restored_review(monkeypatch):
         def set(self, ref, data, merge=False):
             ref.written = dict(data)
 
+        def update(self, ref, data):
+            from google.cloud.firestore_v1._helpers import DocumentExtractorForUpdate
+
+            ref.written = DocumentExtractorForUpdate(data).set_fields
+
     ref = _Ref()
     transaction = _Transaction()
     db = MagicMock()
     db.collection.return_value.document.return_value.collection.return_value.document.return_value = ref
+    # The conversation was not deleted: persisting reads an absent deletion marker.
+    absent = MagicMock()
+    absent.document.return_value.get.return_value.exists = False
+    db.collection.return_value.document.return_value.collection.side_effect = lambda name: (
+        absent if name == 'deleted_conversations' else DEFAULT
+    )
     db.transaction.return_value = transaction
     monkeypatch.setattr(conversations, 'db', db)
     monkeypatch.setattr(conversations.firestore, 'transactional', lambda fn: fn)
@@ -276,7 +296,17 @@ def test_restore_of_any_row_persists_the_user_choice(monkeypatch):
     assert db.transactions[0].updates == [
         (
             ('users', 'u', 'conversations', 'restored'),
-            {'discarded': False, 'sync_relevance_user_kept': True},
+            {
+                'discarded': False,
+                'sync_relevance_user_kept': True,
+                'relevance_decision': dict(
+                    verdict='keep',
+                    decided_by='user',
+                    reason='restored',
+                    trigger='user_restore',
+                    rules_version=RULES_VERSION,
+                ),
+            },
         )
     ]
 
@@ -310,6 +340,13 @@ def test_restore_of_jev_discard_stamps_the_marker(monkeypatch):
                 'discarded': False,
                 'sync_relevance_user_kept': True,
                 'jev_discard_restored': True,
+                'relevance_decision': dict(
+                    verdict='keep',
+                    decided_by='user',
+                    reason='restored',
+                    trigger='user_restore',
+                    rules_version=RULES_VERSION,
+                ),
             },
         )
     ]
@@ -382,7 +419,9 @@ def test_restored_jev_discard_survives_reassessment_persist(monkeypatch):
 
     assert conversations.persist_processing_result_with_lifecycle('u', payload) is True
 
-    assert db.transactions[-1].merges == [(('users', 'u', 'conversations', 'restored'), True)]
+    assert len(db.transactions[-1].updates) == 1
+    assert db.transactions[-1].updates[0][0] == ('users', 'u', 'conversations', 'restored')
+    assert db.transactions[-1].merges == []
     stored = db.rows[('users', 'u', 'conversations', 'restored')]
     assert stored['relevance_decision']['decided_by'] == 'user'
     assert stored['relevance_decision']['verdict'] == 'keep'

@@ -1,6 +1,8 @@
 """Behavioral regression coverage for the extracted listen runtime."""
 
 import asyncio
+import json
+import struct
 from collections import deque
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
@@ -10,20 +12,53 @@ import pytest
 from models.transcript_segment import CombineSegmentsResult
 from routers.listen.contracts import ListenRequest
 from routers.listen.conversations import resolve_onboarding_provenance_marker
+from routers.listen.conversations import LiveConversationController
+from routers.listen import conversations as conversation_module
 from routers.listen.runtime import ListenSessionRuntime
 from routers.listen.transcripts import TranscriptProcessor
 from utils.async_tasks import WebSocketTaskSupervisor
+from models.users import PlanType
 from utils.listen_session_bootstrap import ListenConnectBase
+from utils.listen_pusher_session import ListenPusherSession, ListenPusherSessionConfig, ListenPusherSessionDeps
+from utils.sync.live_cap_hold import LiveHeldAudio
 from utils.metrics import OMI_LISTEN_STT_UNAVAILABLE_TOTAL
 from utils.stt.live_failure import terminate_live_stt_backoff
 from utils.onboarding import ONBOARDING_QUESTIONS, OnboardingHandler
 from utils.stt.streaming import STTService
 from starlette.websockets import WebSocketState
+from fastapi.websockets import WebSocketDisconnect
+from routers import pusher
+from tests.unit.test_audio_durable_outbox import inline_session, remote
+from tests.unit.utils.test_listen_pusher_session import make_session
 
 
 @pytest.fixture
 def anyio_backend():
     return 'asyncio'
+
+
+@pytest.fixture(autouse=True)
+def _policy_storage_boundary(monkeypatch):
+    # These partial runtimes exercise onboarding/selection rather than storage.
+    # Full policy startup and Redis faults have their own runtime-boundary suite.
+    from config.policy.listen import resolve_listen_policy
+
+    monkeypatch.setattr(
+        'routers.listen.runtime.initialize_session_policy',
+        AsyncMock(return_value=resolve_listen_policy('runtime-regression', flags={})),
+    )
+
+
+def _capture_product_event_inputs(monkeypatch, module):
+    events = []
+    emit_product_event = module.emit_product_event
+
+    def capture_source_event(**event):
+        events.append(event)
+        return emit_product_event(**event)
+
+    monkeypatch.setattr(module, 'emit_product_event', capture_source_event)
+    return events
 
 
 class _Persistence:
@@ -69,6 +104,252 @@ def _assert_deletion_teardown_skipped_owner_writes(runtime):
     runtime._flush_usage.assert_not_awaited()
     runtime.conversations.process_conversation.assert_not_awaited()
     runtime.parity_capture.persist.assert_not_called()
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    'answer_prepare,prepared_before_disconnect', [(True, False), (False, False), (True, True), (False, True)]
+)
+async def test_negotiated_disconnect_uses_socket_end_proof_without_stranding_prepare(
+    inline_session, monkeypatch, caplog, answer_prepare, prepared_before_disconnect
+):
+    """Real teardown/controller, relay parser, receipts and seal; no repair runner."""
+    monkeypatch.setenv('PUSHER_RECORD_CLOSE_NOTIFY_ENABLED', 'true')
+    monkeypatch.setenv('PUSHER_RECORD_CLOSE_NOTIFY_ENABLED_SERVE_PERCENT', '100')
+    client, path, _, _ = inline_session
+    row = client.rows[path]
+    row.update(
+        id='conversation',
+        source='omi',
+        status='completed',
+        server_batch_only=True,
+        has_content=True,
+        server_batch_audio_start=100,
+        server_batch_audio_end=101,
+    )
+    incoming, replies = asyncio.Queue(), asyncio.Queue()
+    close_controls, proven_pcm, finalizations, prepare_replies = [], [], [], []
+    read = pusher.read_pcm
+
+    def readback(*args):
+        pcm = read(*args)
+        proven_pcm.append(pcm)
+        return pcm
+
+    monkeypatch.setattr(pusher, 'read_pcm', readback)
+
+    class Server:
+        client_state = WebSocketState.CONNECTED
+
+        async def accept(self):
+            pass
+
+        async def send_bytes(self, data):
+            if struct.unpack('<I', data[:4])[0] == 206 and json.loads(data[4:])['phase'] == 'prepare':
+                prepare_replies.append(json.loads(data[4:]))
+            if not answer_prepare and struct.unpack('<I', data[:4])[0] == 206:
+                if json.loads(data[4:])['phase'] == 'prepare':
+                    return  # Also model a prepare ACK lost just before disconnect.
+            replies.put_nowait(data)
+
+        async def receive_bytes(self):
+            data = await incoming.get()
+            if data is None:
+                raise WebSocketDisconnect(1000)
+            return data
+
+        async def close(self, **kwargs):
+            self.client_state = WebSocketState.DISCONNECTED
+
+    class Relay:
+        async def send(self, data):
+            if struct.unpack('<I', data[:4])[0] == 104:
+                close_controls.append(json.loads(data[4:]))
+            incoming.put_nowait(data)
+
+        async def recv(self):
+            return await replies.get()
+
+        async def close(self, code=1000):
+            incoming.put_nowait(None)
+
+    async def persist(fn, *args, **kwargs):
+        if fn.__name__ == '_account_deletion_blocks_owner_persistence':
+            return False
+        if fn is conversation_module.conversations_db.get_conversation:
+            return dict(row)
+        if fn is conversation_module.lifecycle_service.request_finalization:
+            finalizations.append(args[1])
+            return {'route': 'cloud_tasks'}
+        return None
+
+    request = ListenRequest(websocket=SimpleNamespace(client_state=WebSocketState.DISCONNECTED), uid='owner')
+    runtime = _deletion_teardown_runtime(request, persist)
+    runtime.state.current_conversation_id = 'conversation'
+    runtime.client_kind = 'ios'
+    runtime._record_session_transcript_outcome = MagicMock()
+    runtime.conversation_creation_timeout = 120
+    runtime.conversations = LiveConversationController(runtime)
+    runtime.conversations.on_conversation_processing_started = MagicMock()
+    monkeypatch.setattr(conversation_module, 'close_batch_archive', AsyncMock(return_value=dict(row)))
+    monkeypatch.setattr(conversation_module, 'get_byok_keys', lambda: None)
+    session = make_session(
+        ws=Relay(),
+        current_conversation_id='conversation',
+        config_overrides={'uid': 'owner', 'sample_rate': 16000},
+        deps_overrides={
+            'is_active': lambda: runtime.state.active,
+            'finish_recording_audio': AsyncMock(return_value=True),
+        },
+    )
+    runtime.request_recording_close = session.request_recording_close
+    runtime.request_conversation_processing = session.request_conversation_processing
+    runtime.pusher_close = session.close
+    handler = asyncio.create_task(
+        pusher._websocket_util_trigger(Server(), 'owner', 16000, audio_custody=1, record_close_protocol=3)
+    )
+    await session.connect()
+    # A long-lived session reads the capability while an earlier finalization
+    # is pending; an entirely idle receiver deliberately does not poll recv().
+    session.pending_conversation_requests['earlier-finalization'] = {'sent_at': session.deps.now(), 'retries': 0}
+    receiver = asyncio.create_task(session.pusher_receive())
+    try:
+        async with asyncio.timeout(5):
+            while not session.record_close_supported:
+                await asyncio.sleep(0.001)
+        session.pending_conversation_requests.clear()
+        session.audio_bytes_send(b'\x01\x00', 100)
+        await session._audio_bytes_flush()
+        if prepared_before_disconnect:
+            # Cloud Tasks finalization on a live stream can prepare before the
+            # next relay tick commits; losing that socket must retain its fence.
+            assert await runtime.conversations.schedule_finalization('conversation')
+            async with asyncio.timeout(5):
+                while not prepare_replies:
+                    await asyncio.sleep(0.001)
+                assert prepare_replies[-1]['status'] == 'prepared', prepare_replies
+                if answer_prepare:
+                    while not session.pending_record_closes['conversation'].prepared:
+                        await asyncio.sleep(0.001)
+        session.audio_bytes_send(b'\x02\x00', 101)  # Accepted tail is still in listen at disconnect.
+        assert not receiver.done()
+        receiver.cancel()  # Real supervisor drains the receive/tick tasks before teardown.
+        await asyncio.gather(receiver, return_exceptions=True)
+        await asyncio.wait_for(runtime._teardown_components(), 5)
+        await asyncio.wait_for(handler, 5)
+        assert finalizations == ['conversation'] * (2 if prepared_before_disconnect else 1)
+        if prepared_before_disconnect:
+            assert [control['phase'] for control in close_controls] == ['prepare']
+            assert row['record_upload_sessions'] and not row['record_audio_closed']
+            assert 'event=record_close_uncommitted_disconnect records=1' in caplog.text
+            assert 'to=proof_based_repair reason=client_disconnect outcome=degraded' in caplog.text
+            _assert_prepared_disconnect_selected_by_repair(row)
+        else:
+            assert not close_controls and not session.pending_record_closes
+            assert row['record_audio_closed'] and row['record_upload_sessions'] == {}
+        assert b''.join(proven_pcm) == b'\x01\x00\x02\x00'
+        assert not session.audio_runs and not session.audio_total_size
+    finally:
+        receiver.cancel()
+        await asyncio.gather(receiver, return_exceptions=True)
+        if not handler.done():
+            incoming.put_nowait(None)
+        await asyncio.wait_for(handler, 5)
+
+
+def _assert_prepared_disconnect_selected_by_repair(row):
+    from config.record_audio import record_identity
+    from utils.batch_pipeline import record_seal_cluster_repair as repair
+    from utils.batch_pipeline.record_seal_budget import SweepBudget
+    from tests.unit.test_record_seal_cluster_repair import OrderedJobsClient
+    import time
+
+    content, segment = record_identity('owner', 'conversation')
+    job = dict(
+        state='record_pending',
+        owner_id='owner',
+        conversation_id='conversation',
+        record_content_id=content,
+        enqueued_at=time.time() - 120,
+    )
+    document = SimpleNamespace(
+        id=segment, reference=SimpleNamespace(path=f'batch_pipeline_prod_jobs/{segment}'), to_dict=lambda: job
+    )
+    selected, _, _ = repair.discover_jobs(OrderedJobsClient([document]), budget=SweepBudget(10), fresh=True)
+    assert [path for path, _ in selected] == ['users/owner/conversations/conversation']
+    assert repair.pending_blocker(row) == 'producer_pending_tokens'
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize('cap_enforcement', [False, True])
+async def test_uncapped_desktop_close_sends_104_before_pusher_close(monkeypatch, cap_enforcement):
+    """Exercise the real teardown -> controller -> binary handoff with an empty cap sink."""
+    order = []
+    frames = []
+    conversation = {'id': 'conversation-1', 'source': 'desktop', 'transcript_segments': [{'text': 'fixture'}]}
+
+    async def persist(fn, *args, **kwargs):
+        if fn.__name__ == '_account_deletion_blocks_owner_persistence':
+            return False
+        if fn is conversation_module.conversations_db.get_conversation:
+            return conversation
+        if fn is conversation_module.lifecycle_service.request_finalization:
+            return fn(*args, **kwargs)
+        return None
+
+    request = ListenRequest(websocket=SimpleNamespace(client_state=WebSocketState.DISCONNECTED), uid='synthetic')
+    runtime = _deletion_teardown_runtime(request, persist)
+    runtime.state.close_code = 1000
+    runtime.client_kind = 'desktop_unknown_os'
+    runtime._record_session_transcript_outcome = MagicMock()
+    runtime.transcripts.flush_speaker_assignments.side_effect = lambda *_: order.append('speakers')
+    runtime.receiver.flush_multi_channel_tail.side_effect = lambda: order.append('tail')
+
+    async def send(frame):
+        frames.append(bytes(frame))
+        order.append(struct.unpack('I', frame[:4])[0])
+
+    async def close():
+        order.append('pusher_close')
+
+    session = ListenPusherSession(
+        ListenPusherSessionConfig('synthetic', 'session', 16000, False, 'en', False, 8, 8, 8, 8),
+        ListenPusherSessionDeps(
+            get_current_conversation_id=lambda: 'conversation-1',
+            is_active=lambda: runtime.state.active,
+            shutdown_event=runtime.state.shutdown_event,
+            get_byok_keys=lambda: None,
+            on_conversation_processed=lambda _: None,
+            wait_for_event=AsyncMock(return_value=True),
+        ),
+    )
+    session.pusher_ws = SimpleNamespace(send=send)
+    session.pusher_connected = True
+    runtime.request_conversation_processing = session.request_conversation_processing
+    runtime.pusher_close = close
+    runtime.conversations = LiveConversationController(runtime)
+    runtime.conversations.on_conversation_processing_started = MagicMock()
+    monkeypatch.setattr(conversation_module, 'get_byok_keys', lambda: None)
+    monkeypatch.setattr(
+        conversation_module.lifecycle_service,
+        'request_finalization',
+        lambda *args, **kwargs: {'route': 'pusher', 'job_id': 'job-1', 'dispatch_generation': 1},
+    )
+
+    async def finish_session():
+        if cap_enforcement:
+            # Enforcement can be enabled without this account ever holding audio.
+            # Its empty sink must not perform storage IO or delay finalization.
+            await LiveHeldAudio(runtime).finish_updates(None, asyncio.Event())
+        await runtime._teardown_components()
+
+    await asyncio.wait_for(finish_session(), timeout=1)
+    assert order == ['speakers', 104, 'tail', 'pusher_close']
+    assert len(frames) == 1
+    payload = json.loads(frames[0][4:])
+    assert payload['conversation_id'] == 'conversation-1'
+    assert payload['finalization_job_id'] == 'job-1'
+    assert payload['dispatch_generation'] == 1
 
 
 @pytest.mark.anyio
@@ -218,8 +499,8 @@ async def test_bootstrap_forces_single_language_before_selecting_stt_for_onboard
     )
     selected_multi_language_options = []
 
-    def select_stt(language, *, multi_lang_enabled, preferred_service=None, language_profile=None):
-        selected_multi_language_options.append((language, multi_lang_enabled, preferred_service))
+    def select_stt(language, *, multi_lang_enabled, preferred_service=None, language_profile=None, window_uid=None):
+        selected_multi_language_options.append((language, multi_lang_enabled, preferred_service, window_uid))
         return 'test-stt', 'es', 'test-model'
 
     monkeypatch.setattr(runtime_module, 'load_listen_connect_base', lambda *_args, **_kwargs: _async_result(base))
@@ -241,7 +522,7 @@ async def test_bootstrap_forces_single_language_before_selecting_stt_for_onboard
 
     assert await runtime._bootstrap() is True
     await runtime.task_supervisor.drain_all(timeout=1.0, cancel=False)
-    assert selected_multi_language_options == [('es', False, None)]
+    assert selected_multi_language_options == [('es', False, None, 'onboarding-user')]
 
 
 @pytest.mark.anyio
@@ -311,14 +592,16 @@ async def test_bootstrap_sends_first_onboarding_question_before_any_audio(monkey
 
 
 @pytest.mark.anyio
-async def test_bootstrap_admits_speech_profile_redo_despite_completed_onboarding(monkeypatch):
+@pytest.mark.parametrize('sends_redo_hint', [True, False], ids=['current app', 'app before 1.0.552'])
+async def test_bootstrap_admits_speech_profile_redo_despite_completed_onboarding(monkeypatch, sends_redo_hint):
     """Re-recording an existing speech profile from Settings must always work,
     even though the account has already completed onboarding — that account
     state is exactly what the strict onboarding-provenance admission check
     (ensure_backend_onboarding_admission) exists to reject. The client's
     speech_profile_redo flag is only a hint: the runtime must confirm the redo
     from persisted state (an actual stored speech profile) before taking the
-    bypass."""
+    bypass. An app released before the flag gets the same answer once the gate
+    refuses it: it waits on a blank question otherwise."""
     import routers.listen.runtime as runtime_module
 
     sent_events = []
@@ -331,7 +614,7 @@ async def test_bootstrap_admits_speech_profile_redo_despite_completed_onboarding
         uid='redo-user',
         language='en',
         onboarding_mode=True,
-        speech_profile_redo=True,
+        speech_profile_redo=sends_redo_hint,
     )
     runtime = object.__new__(ListenSessionRuntime)
     runtime.request = request
@@ -363,10 +646,9 @@ async def test_bootstrap_admits_speech_profile_redo_despite_completed_onboarding
 
     # The account has already completed onboarding: the strict admission path
     # would refuse it (mirrors ensure_backend_onboarding_admission's real
-    # "completed" check). Fail the test if speech_profile_redo's bypass ever
-    # calls into it instead of skipping it outright.
+    # "completed" check). With the hint the redo must skip it outright.
     def refuse_onboarding_provenance(_uid):
-        raise AssertionError('speech_profile_redo must not go through the onboarding-provenance admission path')
+        assert not sends_redo_hint, 'speech_profile_redo must not go through the onboarding-provenance admission path'
 
     monkeypatch.setattr(runtime_module.user_db, 'ensure_backend_onboarding_admission', refuse_onboarding_provenance)
     monkeypatch.setattr(runtime_module.user_db, 'get_backend_onboarding_admission', refuse_onboarding_provenance)
@@ -625,7 +907,7 @@ async def test_bootstrap_passes_explicit_parakeet_through_capability_aware_selec
         fair_use_dg_budget_exhausted=False,
     )
 
-    def select_stt(language, *, multi_lang_enabled, preferred_service=None, language_profile=None):
+    def select_stt(language, *, multi_lang_enabled, preferred_service=None, language_profile=None, window_uid=None):
         assert (language, multi_lang_enabled, preferred_service) == ('es', True, 'parakeet')
         return STTService.modulate, 'multi', 'velma-2'
 
@@ -645,7 +927,7 @@ async def test_bootstrap_passes_explicit_parakeet_through_capability_aware_selec
 
 
 def test_runtime_emits_speaker_suggestion_event(monkeypatch):
-    import routers.listen.runtime as runtime_module
+    import utils.live_speaker_suggestions as suggestion_module
 
     runtime = object.__new__(ListenSessionRuntime)
     runtime.request = SimpleNamespace(uid='user-1', speaker_auto_assign_enabled=True)
@@ -654,7 +936,7 @@ def test_runtime_emits_speaker_suggestion_event(monkeypatch):
     emitted_events = []
     product_events = []
     runtime.send_event = emitted_events.append
-    monkeypatch.setattr(runtime_module, 'emit_product_event', lambda **event: product_events.append(event))
+    monkeypatch.setattr(suggestion_module, 'emit_product_event', lambda **event: product_events.append(event))
 
     runtime.emit_speaker_suggestion(4, 'person-123', 'Avery', 'segment-123')
 
@@ -675,6 +957,12 @@ def test_runtime_emits_speaker_suggestion_event(monkeypatch):
             },
         }
     ]
+
+    assert 'retracted' not in emitted_events[0].to_json()
+    runtime.emit_speaker_suggestion(4, '', '', 'segment-456', retracted=True)
+    assert emitted_events[-1].to_json()['retracted'] is True
+    assert emitted_events[-1].person_id == ''
+    assert len(product_events) == 1, 'a retraction is not another proposed identity'
 
 
 class _LiveSTTAttempt:
@@ -897,7 +1185,9 @@ def _transcript_processor_for_delivery(monkeypatch, websocket):
     processor.photo_buffer = deque()
     processor.cache = SimpleNamespace(get=cache_get)
     processor.current_session_segments = {}
-    processor.speaker_id_allocator = SimpleNamespace(hydrate=lambda _segments: None, assign=lambda _segment: None)
+    processor.speaker_id_allocator = SimpleNamespace(
+        hydrate=lambda _segments: None, hydrate_receipt=MagicMock(), assign=lambda _segment: None
+    )
     processor._update_live_conversation = update
     processor._translate = no_op
     processor._speaker_detection = no_op
@@ -1122,6 +1412,7 @@ async def test_transcript_loop_still_flushes_speaker_assignments_when_the_client
 
 @pytest.mark.anyio
 async def test_transcript_loop_emits_diarization_completion_after_terminal_flush(monkeypatch):
+    import routers.listen.transcripts as transcripts_module
     from utils.product_telemetry import set_product_telemetry_client_for_tests
 
     websocket = SimpleNamespace(send_json=lambda _payload: _async_result(None))
@@ -1130,18 +1421,21 @@ async def test_transcript_loop_emits_diarization_completion_after_terminal_flush
     processor.host.recording_session_id = 'recording-1'
     telemetry = _ProductTelemetryClient()
     set_product_telemetry_client_for_tests(telemetry)
+    source_events = _capture_product_event_inputs(monkeypatch, transcripts_module)
 
     await processor.process_loop()
 
     assert flushed == ['conversation-1']
     assert telemetry.events[0]['event'] == 'Diarization Completed'
     assert telemetry.events[0]['properties']['speaker_count'] == 1
-    assert telemetry.events[0]['properties']['recording_id'] == 'recording-1'
-    assert telemetry.events[0]['properties']['conversation_id'] == 'conversation-1'
+    assert source_events[0]['properties']['recording_id'] == 'recording-1'
+    assert source_events[0]['properties']['conversation_id'] == 'conversation-1'
+    assert not {'recording_id', 'conversation_id'} & telemetry.events[0]['properties'].keys()
 
 
 @pytest.mark.anyio
 async def test_transcript_loop_attributes_diarization_completion_to_each_conversation(monkeypatch):
+    import routers.listen.transcripts as transcripts_module
     from utils.product_telemetry import set_product_telemetry_client_for_tests
 
     websocket = SimpleNamespace(send_json=lambda _payload: _async_result(None))
@@ -1149,6 +1443,7 @@ async def test_transcript_loop_attributes_diarization_completion_to_each_convers
     processor.host.recording_session_id = 'recording-1'
     telemetry = _ProductTelemetryClient()
     set_product_telemetry_client_for_tests(telemetry)
+    source_events = _capture_product_event_inputs(monkeypatch, transcripts_module)
     processor.segment_buffer[0]['speaker_id'] = 2
     waits = 0
     updates = 0
@@ -1175,11 +1470,16 @@ async def test_transcript_loop_attributes_diarization_completion_to_each_convers
 
     await processor.process_loop()
 
-    assert [event['properties']['conversation_id'] for event in telemetry.events] == [
+    assert [
+        event['properties']['conversation_id']
+        for event in source_events
+        if event.get('event') == 'Diarization Completed'
+    ] == [
         'conversation-1',
         'conversation-2',
     ]
     assert [event['properties']['speaker_count'] for event in telemetry.events] == [1, 1]
+    assert all(not {'recording_id', 'conversation_id'} & event['properties'].keys() for event in telemetry.events)
 
 
 async def _async_result(value):
@@ -1203,6 +1503,7 @@ async def test_custom_stt_flush_meters_speech_in_isolated_lane(monkeypatch):
     def _record_usage(uid, **kwargs):
         if kwargs.get('transcription_seconds', 0):
             raise AssertionError('billed custom STT')
+        assert kwargs.pop('idempotency_key') and kwargs.pop('recorded_at')
         usage_calls.append((uid, kwargs))
 
     monkeypatch.setattr(runtime_module, 'record_usage', _record_usage)
@@ -1222,21 +1523,39 @@ async def test_custom_stt_flush_meters_speech_in_isolated_lane(monkeypatch):
 
     assert await runtime._flush_usage(final=False) == 0
     assert recorded == [('custom-stt-user', 4200, 'custom_stt')]
-    assert usage_calls == [('custom-stt-user', {'speech_seconds': 4})]
+    assert usage_calls == [
+        (
+            'custom-stt-user',
+            {
+                'speech_seconds': 4,
+                'usage_metadata': {'funding': 'custom', 'provider': 'unknown', 'source': 'listen'},
+            },
+        )
+    ]
 
     # No speech delta → no meter write either.
     runtime.receiver = SimpleNamespace(vad_gate=SimpleNamespace(consume_speech_ms_delta=lambda: 0))
     assert await runtime._flush_usage(final=True) == 0
     assert recorded == [('custom-stt-user', 4200, 'custom_stt')]
-    assert usage_calls == [('custom-stt-user', {'speech_seconds': 4})]
+    assert usage_calls == [
+        (
+            'custom-stt-user',
+            {
+                'speech_seconds': 4,
+                'usage_metadata': {'funding': 'custom', 'provider': 'unknown', 'source': 'listen'},
+            },
+        )
+    ]
 
 
 @pytest.mark.anyio
 async def test_flush_usage_meters_live_speech_seconds_exactly_once(monkeypatch):
-    """Live provider audio minutes come from the VAD speech delta consumed in
+    """BYOK live provider audio minutes come from the VAD speech delta consumed in
     _flush_usage: each flushed millimeter of speech reaches the counter once,
     and a zero delta (the periodic loop's next tick) emits nothing extra."""
     import routers.listen.runtime as runtime_module
+
+    monkeypatch.setattr('utils.byok.get_byok_keys', lambda: {'deepgram': 'test-key'})
 
     metered = []
     speech_recorded = []
@@ -1315,3 +1634,136 @@ async def test_heartbeat_stops_after_close_message_instead_of_crashing():
     await runtime._heartbeat()
 
     assert runtime.state.active is False
+
+
+@pytest.mark.anyio
+async def test_quiet_final_billing_window_releases_shadow_hold_without_usage_write(monkeypatch):
+    import routers.listen.runtime as runtime_module
+
+    runtime = object.__new__(ListenSessionRuntime)
+    runtime.request = SimpleNamespace(uid='synthetic')
+    runtime.persistence = _Persistence()
+    runtime.use_custom_stt = False
+    runtime.state = SimpleNamespace(
+        fair_use_track_dg_usage=False,
+        dg_usage_ms_pending=0,
+        last_usage_record_timestamp=123.0,
+        last_audio_received_time=123.0,
+        words_transcribed_since_last_record=0,
+    )
+    runtime.receiver = SimpleNamespace(vad_gate=None)
+    runtime.allowance_operation = SimpleNamespace(closed=False, billed=MagicMock())
+    monkeypatch.setattr(runtime_module, 'billable_transcription_seconds', lambda *a, **kw: 0)
+    monkeypatch.setattr(runtime_module, 'live_usage_metadata', lambda _runtime: {})
+    monkeypatch.setattr(runtime_module, 'ladder_enabled', lambda *_: False)
+    usage = MagicMock()
+    monkeypatch.setattr(runtime_module, 'record_usage', usage)
+
+    assert await runtime._flush_usage(final=True) == 0
+    assert runtime.allowance_operation.closed
+    runtime.allowance_operation.billed.assert_called_once_with(0)
+    usage.assert_not_called()
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize('route', ['cloud_tasks', 'queued', 'blocked_byok'])
+@pytest.mark.parametrize('notify_failure', [False, True])
+async def test_durable_finalization_also_notifies_capture_close_without_pusher_finalizer(
+    monkeypatch, route, notify_failure
+):
+    monkeypatch.setenv('PUSHER_RECORD_CLOSE_NOTIFY_ENABLED', 'true')
+    monkeypatch.setenv('PUSHER_RECORD_CLOSE_NOTIFY_ENABLED_SERVE_PERCENT', '100')
+    fallback = MagicMock()
+    monkeypatch.setattr(conversation_module, 'record_fallback', fallback)
+    host = SimpleNamespace(
+        request=SimpleNamespace(uid='synthetic'),
+        client_kind='omi',
+        request_conversation_processing=AsyncMock(),
+        request_recording_close=AsyncMock(side_effect=OSError('private path') if notify_failure else None),
+        persistence=SimpleNamespace(call=AsyncMock(return_value={'route': route})),
+    )
+    monkeypatch.setattr(conversation_module, 'get_byok_keys', lambda: None)
+    controller = LiveConversationController(host)
+    controller.on_conversation_processing_started = MagicMock()
+    assert await controller.schedule_finalization('conversation-1')
+    host.request_recording_close.assert_awaited_once_with('conversation-1')
+    host.request_conversation_processing.assert_not_awaited()
+    assert fallback.call_count == int(notify_failure)
+    if notify_failure:
+        assert fallback.call_args.kwargs['reason'] == 'unavailable'
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    'usage,told',
+    [
+        ({'transcription_seconds': 10**9}, True),  # used up
+        (ConnectionError('unreadable'), False),
+        ({'transcription_seconds': -5}, False),  # not a balance anyone can trust
+        ({'transcription_seconds': 0}, False),
+    ],
+)
+async def test_connect_says_the_minutes_are_gone_only_when_the_balance_was_read(monkeypatch, usage, told):
+    """Released macOS apps stop recording on this event, whatever it says is left."""
+    import routers.listen.runtime as runtime_module
+    import utils.listen_session_bootstrap as bootstrap_module
+    import utils.subscription as subscription_module
+
+    sent_events, notified = [], []
+    plus = SimpleNamespace(plan=PlanType.plus, status='active')
+
+    async def send_json(event):
+        sent_events.append(event)
+
+    async def notify(uid):
+        notified.append(uid)
+
+    async def persistence_call(function, *args, **_kwargs):
+        return plus if function is runtime_module.user_db.get_user_valid_subscription else False
+
+    def read_usage(*_args, **_kwargs):
+        if isinstance(usage, Exception):
+            raise usage
+        return usage
+
+    runtime = object.__new__(ListenSessionRuntime)
+    runtime.request = ListenRequest(
+        websocket=SimpleNamespace(client_state=WebSocketState.CONNECTED, send_json=send_json),
+        uid='plus-user',
+        language='en',
+        source='desktop',
+    )
+    runtime.use_custom_stt = False
+    runtime.state = SimpleNamespace(
+        speaker_id_enabled=False, audio_ring_buffer=None, active=True, freemium_threshold_sent=False
+    )
+    runtime.persistence = SimpleNamespace(call=persistence_call)
+    runtime.is_multi_channel = False
+    runtime.has_speech_profile = False
+    runtime._build_components = lambda: None
+
+    monkeypatch.setattr(subscription_module, 'is_marketplace_reviewer', lambda _uid: False)
+    monkeypatch.setattr(subscription_module, 'cloud_admission_enabled', lambda _uid: False)
+    monkeypatch.setattr(subscription_module.credits, 'enabled', lambda: False)
+    monkeypatch.setattr(subscription_module.users_db, 'is_byok_active', lambda _uid: False)
+    monkeypatch.setattr(subscription_module.users_db, 'get_user_valid_subscription', lambda _uid, **_kwargs: plus)
+    monkeypatch.setattr(subscription_module, 'get_monthly_usage_for_subscription', read_usage)
+    monkeypatch.setattr(bootstrap_module, 'cloud_admission_upload_scope', lambda _uid, _new: None)
+    monkeypatch.setattr(bootstrap_module.user_db, 'is_exists_user', lambda _uid: True)
+    monkeypatch.setattr(bootstrap_module, 'get_user_transcription_preferences', lambda _uid: {})
+    monkeypatch.setattr(bootstrap_module, 'FAIR_USE_ENABLED', False)
+    monkeypatch.setattr(runtime_module, 'send_credit_limit_notification', notify)
+    monkeypatch.setattr(
+        runtime_module, 'get_stt_service_for_language', lambda _language, **_kwargs: ('test-stt', 'en', 'test-model')
+    )
+    monkeypatch.setattr(runtime_module, 'FAIR_USE_ENABLED', False)
+    monkeypatch.setattr(runtime_module, 'should_load_speech_profile', lambda **_kwargs: False)
+    monkeypatch.setattr(runtime_module, 'should_enable_speaker_identification', lambda **_kwargs: False)
+
+    assert await runtime._bootstrap() is True
+
+    assert [event['type'] for event in sent_events] == (['freemium_threshold_reached'] if told else [])
+    assert notified == (['plus-user'] if told else [])
+    # Not known is still not funded: only the claim that nothing is left is withheld.
+    assert runtime.user_has_credits is (usage == {'transcription_seconds': 0})
+    assert runtime.state.freemium_threshold_sent is told

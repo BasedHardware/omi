@@ -5,6 +5,13 @@ and background processing.
 
 ## Boundaries
 
+- Manual merge admission allocates a new target before dispatch and returns
+  `merged_conversation_id` to clients. All manual admissions use durable jobs
+  regardless of the wider lifecycle canary; consumed-source receipts fence new
+  admission and worker rereads. The target keeps one identity; the optional response remains decodable by released clients. Mobile
+  completion/restart/cache ownership is documented in
+  `app/docs/conversation-merge-recovery.md`.
+
 - `live_continuation.py` coordinates durable reconnect admission through
   `database/listen_continuations.py`. The original recording binding remains
   immutable; its continuation metadata is adopted transactionally. Resume
@@ -23,10 +30,11 @@ and background processing.
   structuring, summary, and memory work (#7690). That gate sits after the
   unpaid desktop on-device / `store_projection` path (#14513) so it cannot
   strip a local summary.
+- `minimum_derived.py` owns intelligence admission and audited short-clip summary-debt waivers; creation delivery stays independent. See [short-recording floor](../../docs/short-recording-floor.md).
 - `processing_trigger.py` owns *why* a conversation is processed. Every caller
   of `process_conversation` (and every finalization job) names a
   `ProcessingTrigger`; its `PROCESSING_MODES` row fixes run-now, reprocess,
-  JIT first-open bypass, and relevance policy together. Callers never pass
+  first-open bypass, and relevance policy together. Callers never pass
   mode flags directly.
 - `relevance.py` owns the one keep/discard decision. Triggers assess unless
   they are themselves a user action (first open, reprocess, merge).
@@ -35,12 +43,13 @@ and background processing.
   the ambiguous middle; a calendar overlap overrides any discard. The outcome
   is stored as `relevance_decision` (server-only, outside the wire model) and
   counted in `omi_conversation_relevance_decision_total`.
-  With `CONVERSATION_RELEVANCE_JEV_ENABLED` (default off) the model tier of a
-  transcript-only conversation asks the Jev decision model instead
-  (`relevance_jev.py`, gateway lane `omi:auto:jev-decisions`) and discards only
-  when P(discard) exceeds `JEV_DISCARD_THRESHOLD`; no answer keeps
-  (`decided_by=jev`, `reason=jev_error`). Photos and wake-word invocations keep
-  `conv_discard`. The record carries the probability under `jev`.
+  Jev replaces the ambiguous `conv_discard` model tier for the stable
+  conversation-hash cohort selected by `CONVERSATION_RELEVANCE_JEV_PERCENT`.
+  An unset value defaults to 0, preserving hosts that were previously off;
+  production stays at 100 and dev stays at 0. There is no keep-all arm, UID
+  allowlist, or relevance shadow path. The value is the sole Jev relevance
+  control and its ops kill setting is 0. Restores, deterministic rules, and
+  calendar overlap retain precedence.
 - `owner_attribution.py` owns typed source-cluster evidence for memory writes.
   A passive memory may be attributed to the account owner only when the
   transcript identifies exactly one owner speaker cluster, keyed by
@@ -53,12 +62,8 @@ and background processing.
   transcripts without cluster IDs fail closed: a `TranscriptSegment` that
   only materialized `speaker_id` from the SPEAKER_00 default is not
   cluster evidence.
-  One flagged exception (`MEMORY_OWNER_JEV_FLIP_ENABLED`, default off,
-  `owner_jev.py`): a candidate capture resolved to a *third party* may be
-  re-attributed to the user when Jev's P(owner = user) is at least 0.9. It
-  never moves a candidate away from the user or out of `unknown`, and the
-  item's `promotion.source_attribution.override` records the probability and
-  the pipeline's original subject so the flip can be audited or reverted.
+  Owner attribution has no Jev override. Untrusted or missing cluster evidence
+  remains fail-closed until the source attribution is corrected.
   `transcript_for_llm.memory_transcript_from_segments` is the memory-only
   renderer: when owner evidence is untrusted it suppresses owner names and
   prefixes an explicit UNTRUSTED header. Summary and action-item rendering keep
@@ -97,7 +102,12 @@ and background processing.
   survivor keeps its id; the donor becomes the sync bridge's redirect tombstone
   (`deleted`/`discarded`/`sync_merged_into`, survivor `sync_merged_from`), so
   existing redirect readers and the deletion purge apply unchanged. The survivor
-  is reprocessed once per merge (`ProcessingTrigger.SMART_MERGE`); an absorb
+  is reprocessed once per merge (`ProcessingTrigger.SMART_MERGE`); a retry of a
+  donor whose cleanup or refresh failed resumes it before the fanout claim, and a
+  failed refresh releases its own invocation lease. Resume first checks the job
+  epoch/generation/binding; terminal or stale deliveries do no work. Active refresh
+  leases exclude even same-job callers, and a processing receipt prevents a vector
+  retry from rerunning the completed bundle. Deferred cleanup remains retryable. An absorb
   requires `refreshed_revision == revision`, so a refresh never persists over a
   newer append. The absorb also advances `sync_content_revision` to fence
   processors that read the old transcript, and refresh persistence checks the
@@ -105,6 +115,14 @@ and background processing.
   processing budget can refuse the required refresh. Decisions are recorded as
   server-only `smart_merge_decision` before the absorb transaction.
   Constants and benchmark provenance live in `config/conversation_smart_merge.py`.
+  `CONVERSATION_SMART_MERGE_MODE` defaults to `merge`; `shadow` observes without
+  absorbing, and `off` is the stop lever. The wall-clock rescue is unconditional
+  after the exact legacy gate skips a pair proven to share a recording. It uses
+  the newest fragment's own server `finished_at` and the new row's `created_at`,
+  then rechecks the legacy-or-wallclock decision inside the absorb transaction.
+  Existing smart-merge logs retain `gap_path=legacy|wallclock`; the shadow-only
+  log and metric path is retired. This change admits about 800 additional
+  merges per day fleet-wide. Revert the change or set `MODE=off` to stop merges.
 - `duplicate_capture.py` owns the advisory cross-source overlap policy (#3244).
   After durable finalization, it links the shorter completed capture using
   `external_data.duplicate_capture_of` plus structured overlap evidence. The
@@ -164,5 +182,13 @@ redirects preserve late audio. `merge_conversations.delete_conversation_with_syn
 owns retained-source purging for user/source deletion, called by the frame-evidence
 service and developer delete endpoint. Raw DB deletion and new-target rollback do
 not orchestrate external cleanup. The shared gap
-predicate lives in `utils/conversation_continuity.py`; both paths supply speech
+predicate lives in `models/conversation_continuity.py`; both paths supply speech
 silence (sync uses the default timeout; realtime can configure it per session). See `utils/sync/ARCHITECTURE.md`.
+
+EXP-004 closed under David's 2026-10-18 rulings. Owner flip and owner
+measurement were retired because label evidence did not meet the bar; attribution
+is being corrected at the source. Relevance shadows and keep-all were retired,
+and the keep-rescue path was removed. Jev relevance remains governed only by
+`CONVERSATION_RELEVANCE_JEV_PERCENT` (prod 100, dev 0, unset 0). Existing
+Firestore shadow records are left untouched and expire through their existing
+TTL. See [the closure record](../../docs/experiments/EXP-004-jev-relevance-owner-ramp.md).

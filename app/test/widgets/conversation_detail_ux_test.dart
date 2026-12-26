@@ -122,21 +122,20 @@ void main() {
     }
   });
 
-  testWidgets('the transcription-outage sentence wraps in the header instead of clipping', (tester) async {
-    // A phone-sized surface: the full sentence cannot fit one title line, so
-    // the header must wrap it rather than ellipsize away the promise that
-    // recording continues and will be processed later.
+  testWidgets('the transcription-outage header is the short state name, never the sentence', (tester) async {
+    // A phone-sized surface: the outage is a heading ("Not transcribing ·
+    // Pendant"), not the full sentence — the recovery banner owns the whole
+    // statement, so the header keeps the one-line treatment of every state.
     tester.view.physicalSize = const Size(390, 844);
     tester.view.devicePixelRatio = 1.0;
     addTearDown(tester.view.reset);
 
-    await tester.pumpWidget(
-        _app(const Scaffold(appBar: ConversationStateAppBar(state: CaptureDisplayState.transcriptionUnavailable))));
+    await tester.pumpWidget(_app(const Scaffold(
+        appBar: ConversationStateAppBar(state: CaptureDisplayState.transcriptionUnavailable, sourceLabel: 'Pendant'))));
     await tester.pump();
 
-    final text = tester.widget<Text>(find.textContaining('recording continues on device'));
-    expect(text.maxLines, greaterThan(1));
-    expect(find.textContaining('will process later'), findsOneWidget);
+    expect(find.text('Not transcribing · Pendant'), findsOneWidget);
+    expect(find.textContaining('recording continues on device'), findsNothing);
     expect(tester.getSize(find.byType(ConversationStateAppBar)).height, kToolbarHeight);
   });
 
@@ -274,6 +273,56 @@ void main() {
       await tester.tap(find.text('Keep Editing'));
       await tester.pumpAndSettle();
       expect(find.byType(EditSegmentSheet), findsOneWidget);
+    });
+
+    testWidgets('a swipe down asks too, and an unchanged sheet still swipes away', (tester) async {
+      await open(tester);
+      await tester.enterText(find.byType(TextField), 'Changed words');
+      await tester.pump();
+      await tester.fling(find.text('You'), const Offset(0, 400), 2000);
+      await tester.pumpAndSettle();
+      expect(find.text('Keep Editing'), findsOneWidget);
+      await tester.tap(find.text('Keep Editing'));
+      await tester.pumpAndSettle();
+      expect(find.text('Changed words').hitTestable(), findsOneWidget, reason: 'the sheet slides back up');
+
+      // A slow drag to the bottom closes by a different framework path.
+      await tester.timedDrag(find.text('You'), const Offset(0, 700), const Duration(seconds: 1));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Discard'));
+      await tester.pumpAndSettle();
+      expect(find.byType(EditSegmentSheet), findsNothing);
+
+      await tester.tap(find.text('edit'));
+      await tester.pumpAndSettle();
+      await tester.fling(find.text('You'), const Offset(0, 400), 2000);
+      await tester.pumpAndSettle();
+      expect(find.byType(EditSegmentSheet), findsNothing);
+      expect(find.text('Keep Editing'), findsNothing);
+    });
+
+    testWidgets('a screen reader dismissing by the handle is asked too; Save and Discard still close', (tester) async {
+      Future<void> activate(String label) async {
+        tester.semantics.tap(find.semantics.byLabel(label));
+        await tester.pumpAndSettle();
+      }
+
+      await open(tester);
+      await activate('Dismiss');
+      expect(find.byType(EditSegmentSheet), findsNothing, reason: 'nothing changed, so it just closes');
+
+      for (final leave in ['Discard', 'Save']) {
+        await tester.tap(find.text('edit'));
+        await tester.pumpAndSettle();
+        await tester.enterText(find.byType(TextField), 'Changed words');
+        await tester.pump();
+        await activate('Dismiss');
+        expect(find.text('Keep Editing'), findsOneWidget);
+        if (leave == 'Save') await activate('Keep Editing');
+        expect(find.text('Changed words'), findsOneWidget);
+        await activate(leave);
+        expect(find.byType(EditSegmentSheet), findsNothing, reason: '$leave closes the sheet');
+      }
     });
   });
 

@@ -3,6 +3,7 @@ import 'package:omi/backend/http/api/conversations.dart';
 import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/backend/schema/conversation.dart';
 import 'package:omi/services/wals/local_wal_sync.dart';
+import 'package:omi/services/wals/sync_job_policy.dart';
 import 'package:omi/services/wals/wal.dart';
 
 void main() {
@@ -37,6 +38,19 @@ void main() {
   });
 
   group('synchronous sync upload policy', () {
+    test('unrecognized 200 cannot discharge a recording, known no-op stops retries', () {
+      for (final body in [
+        '{}',
+        '{"new_memories":[]}',
+        '{"status":"done"}',
+        '{"new_memories":[],"updated_memories":[],"held_audio":true}'
+      ]) {
+        expect(() => decodeCompletedSyncUpload(body), throwsA(isA<SyncUploadIncompleteException>()));
+      }
+      final result = decodeCompletedSyncUpload('{"new_memories":[],"updated_memories":[]}');
+      expect(result.newConversationIds, isEmpty);
+    });
+
     test('rejects a legacy HTTP 200 with failed segments so the WAL remains retryable', () {
       final response = SyncLocalFilesResponse(
         newConversationIds: const ['already-processed-conversation'],

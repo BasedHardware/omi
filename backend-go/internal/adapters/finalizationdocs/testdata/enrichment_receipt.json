@@ -1,0 +1,49 @@
+{
+  "after": {
+    "conversation_id": null,
+    "dispatch": null,
+    "document_id": "396b90fcac583f04d0d076c673c06cf3082082ff81126ef307387e739a6dd0f9",
+    "dormant": true,
+    "due_at": null,
+    "effects_only": false,
+    "expires_at": "2027-02-14T08:00:00+00:00",
+    "go_session_summary": "fixture-session",
+    "language": null,
+    "lease_until": 0,
+    "owner": "lease",
+    "receipt_owner_key": "c0652038990082a8d630af04d0de5da03a3f0b1b3a1b22dd04ed0963b85f0cfb",
+    "summary_expected_revision": null,
+    "summary_lane": "batch",
+    "summary_repair": false,
+    "summary_seen": true,
+    "summary_seen_by": "lease",
+    "task_due_at": 1799999999,
+    "task_token": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "uid": null,
+    "version": 7
+  },
+  "before": {
+    "conversation_id": "fixture-sync",
+    "dispatch": {
+      "queue": "fixture"
+    },
+    "document_id": "396b90fcac583f04d0d076c673c06cf3082082ff81126ef307387e739a6dd0f9",
+    "dormant": false,
+    "due_at": 1799999999,
+    "effects_only": false,
+    "go_session_summary": "fixture-session",
+    "language": "en",
+    "lease_until": 1800000030,
+    "owner": "lease",
+    "summary_lane": "batch",
+    "summary_repair": false,
+    "task_due_at": 1799999999,
+    "task_token": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "uid": "fixture-owner",
+    "version": 7,
+    "wake_check_after": 1800000045
+  },
+  "now": 1800000000,
+  "reads": 2,
+  "writes": 2
+}

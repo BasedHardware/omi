@@ -12,8 +12,10 @@ finalization, not death, and must NOT latch dead.
 """
 
 import asyncio
+from contextlib import asynccontextmanager
 import json
 
+from utils.stt import streaming
 from utils.stt.streaming import ParakeetWebSocketSocket, SafeModulateSocket
 
 
@@ -101,3 +103,88 @@ def test_parakeet_local_drain_close_is_not_death():
     # A local drain/finalization sets _closed before the loop ends; not a failure.
     sock = _run_parakeet_recv([], closed=True)
     assert sock.is_connection_dead is False
+
+
+def test_parakeet_cancelled_flush_reply_cannot_release_the_next_checkpoint():
+    async def run():
+        sock = ParakeetWebSocketSocket(lambda _segments: None, ws_url='ws://unused', sample_rate=16000)
+        first = asyncio.create_task(sock.checkpoint_flush())
+        assert await sock._send_queue.get() == 'flush'
+        first.cancel()
+        await asyncio.gather(first, return_exceptions=True)
+
+        second = asyncio.create_task(sock.checkpoint_flush())
+        assert await sock._send_queue.get() == 'flush'
+
+        async def replies():
+            yield json.dumps({'type': 'flushed'})
+            assert sock._flush_ack is not None
+            assert not sock._flush_ack[1].done()
+            yield json.dumps({'type': 'flushed'})
+
+        await sock._receive_loop(replies())
+        await asyncio.wait_for(second, timeout=1)
+
+    asyncio.run(run())
+
+
+class _StalledParakeetWS:
+    """Admits the stream, then never completes an audio write (a backlog that cannot drain)."""
+
+    def __init__(self):
+        self.sent = []
+        self.closed = asyncio.Event()
+
+    async def recv(self):
+        return json.dumps({'type': 'ready'})
+
+    async def send(self, data):
+        self.sent.append(data)
+        await asyncio.Event().wait()
+
+    def __aiter__(self):
+        return self
+
+    async def __anext__(self):
+        await self.closed.wait()
+        raise StopAsyncIteration
+
+    async def close(self):
+        self.closed.set()
+
+
+def _drain_stalled_parakeet(monkeypatch, *, fill_queue):
+    monkeypatch.setattr(streaming, 'PARAKEET_WS_DRAIN_TIMEOUT', 0.5)
+    ws = _StalledParakeetWS()
+
+    @asynccontextmanager
+    async def connect(_url, **_kwargs):
+        yield ws
+
+    monkeypatch.setattr(streaming.websockets, 'connect', connect)
+
+    async def run():
+        sock = ParakeetWebSocketSocket(lambda _segments: None, ws_url='ws://unused', sample_rate=16000)
+        await sock.start()
+        assert sock.send(b'\x00\x00')
+        await asyncio.sleep(0.01)  # The sender takes that frame and stalls writing it.
+        while fill_queue and not sock._send_queue.full():
+            sock._send_queue.put_nowait(b'\x00\x00')
+        await asyncio.wait_for(sock.drain_and_close(), timeout=5)
+        return sock
+
+    return asyncio.run(run()), ws
+
+
+def test_parakeet_drain_timeout_before_finalize_latches_dead(monkeypatch):
+    sock, ws = _drain_stalled_parakeet(monkeypatch, fill_queue=False)
+    assert sock.is_connection_dead is True
+    assert 'finalize' not in ws.sent
+    assert sock._sender_task.done() and sock._receiver_task.done()
+
+
+def test_parakeet_full_queue_at_drain_latches_dead(monkeypatch):
+    sock, ws = _drain_stalled_parakeet(monkeypatch, fill_queue=True)
+    assert sock.is_connection_dead is True
+    assert sock.death_reason == 'parakeet ws send queue full while draining'
+    assert 'finalize' not in ws.sent

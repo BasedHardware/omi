@@ -112,6 +112,7 @@ _byok_validated_ctx: ContextVar[bool] = ContextVar('byok_validated', default=Fal
 _BYOK_RECOVERY_PATHS = frozenset(
     {
         '/v1/payments/available-plans',
+        '/v1/users/budget-choice',
         '/v1/payments/overage-info',
         '/v1/users/me/byok-active',
         '/v1/users/me/subscription',
@@ -193,7 +194,8 @@ class BYOKMiddleware(BaseHTTPMiddleware):
             value = request.headers.get(header)
             if value:
                 keys[provider] = value
-        token = _byok_ctx.set(keys)
+        # Keep raw headers local until the authenticated enrollment check succeeds.
+        token = _byok_ctx.set(None)
         uid_token = _byok_uid_ctx.set(None)
         validated_token = _byok_validated_ctx.set(False)
         try:
@@ -204,7 +206,7 @@ class BYOKMiddleware(BaseHTTPMiddleware):
                     try:
                         from utils.other.endpoints import verify_token
 
-                        uid = await run_blocking(critical_executor, verify_token, parts[1])
+                        uid = await run_blocking(critical_executor, verify_token, parts[1], request=request)
                         validated_keys, error = await run_blocking(critical_executor, _validated_byok_keys, uid, keys)
                         if error:
                             if request.url.path not in _BYOK_RECOVERY_PATHS:
@@ -220,7 +222,10 @@ class BYOKMiddleware(BaseHTTPMiddleware):
                         set_byok_keys({})
                         set_byok_uid(None)
                         logger.warning('BYOK middleware validation failed; clearing unvalidated keys')
-            return await call_next(request)
+            from utils.product_telemetry import product_telemetry_context
+
+            with product_telemetry_context(headers=request.headers):
+                return await call_next(request)
         finally:
             _byok_ctx.reset(token)
             _byok_uid_ctx.reset(uid_token)

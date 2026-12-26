@@ -10,7 +10,8 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from database import conversations as conversations_db
+from database import conversations as conversations_db, users as users_db
+from models.users import PlanType, Subscription
 from routers import conversations as routes
 
 UID = "test-user-summary-guard"
@@ -29,6 +30,9 @@ def client():
 
 
 def _setup_mock_db(monkeypatch):
+    # The locked-access cases represent an actual Free owner. An unresolved
+    # subscription is now a retryable 503 rather than a purchase denial.
+    monkeypatch.setattr(users_db, 'get_user_valid_subscription', lambda *a, **k: Subscription(plan=PlanType.basic))
     mock_conversations = {
         CONV_LOCKED: {
             "id": CONV_LOCKED,
@@ -53,6 +57,7 @@ def _setup_mock_db(monkeypatch):
     def mock_get_conversation(uid, conversation_id, **kwargs):
         return mock_conversations.get(conversation_id)
 
+    monkeypatch.setattr(routes, 'deleted_ids', lambda uid, ids: set())
     updated_calls = []
 
     def mock_update_conversation_summary(uid, conversation_id, app_id, content):
@@ -89,6 +94,21 @@ def test_patch_conversation_summary_rejects_soft_deleted_conversation_with_404(m
 
     assert response.status_code == 404
     assert response.json()["detail"] == "Conversation not found"
+    assert updated_calls == []
+
+
+def test_patch_conversation_summary_rejects_marked_conversation_before_row_catches_up(monkeypatch, client):
+    updated_calls = _setup_mock_db(monkeypatch)
+
+    def deleted_ids(uid, ids):
+        assert uid == UID
+        assert ids == [CONV_VALID]
+        return {CONV_VALID}
+
+    monkeypatch.setattr(routes, 'deleted_ids', deleted_ids)
+    response = client.patch(f"/v1/conversations/{CONV_VALID}/summary", json={"content": "Attempted edit"})
+
+    assert response.status_code == 404
     assert updated_calls == []
 
 

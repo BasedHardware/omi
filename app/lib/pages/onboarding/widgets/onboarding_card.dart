@@ -1,6 +1,6 @@
 import 'package:flutter/material.dart';
 
-import 'package:omi/ui/omi_tokens.dart';
+import 'package:omi/ui/ui.dart';
 
 /// The black bottom card every first-run step sits in, pinned to the bottom of the step.
 ///
@@ -27,27 +27,36 @@ class OnboardingCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Container(
-      width: double.infinity,
-      padding: padding,
-      decoration: BoxDecoration(
-        color: OmiColors.surface0,
-        borderRadius: const BorderRadius.vertical(top: Radius.circular(OmiRadius.xl)),
+    return OmiEdgeToEdge(
+      background: DecoratedBox(
+        decoration: BoxDecoration(
+          color: OmiColors.surface0,
+          borderRadius: const BorderRadius.vertical(top: Radius.circular(OmiRadius.xl)),
+        ),
       ),
-      child: SafeArea(
-        top: false,
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Flexible(
-              child: SingleChildScrollView(
-                child:
-                    Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: crossAxisAlignment, children: content),
-              ),
+      child: Container(
+        width: double.infinity,
+        padding: padding,
+        child: SafeArea(
+          top: false,
+          child: OmiReadableWidth(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Flexible(
+                  child: SingleChildScrollView(
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: crossAxisAlignment,
+                      children: content,
+                    ),
+                  ),
+                ),
+                ...footer,
+              ],
             ),
-            ...footer,
-          ],
+          ),
         ),
       ),
     );
@@ -63,10 +72,14 @@ class OnboardingStep extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    // Keep clear of the progress dots and back button drawn over the top of the step.
+    // The top padding already includes the progress dots and back button when the wrapper draws
+    // them (OnboardingStepLayout), so this only adds a small gap above a full-height card.
     return Padding(
-      padding: EdgeInsets.only(top: MediaQuery.paddingOf(context).top + 64),
-      child: Column(mainAxisAlignment: MainAxisAlignment.end, children: [Flexible(child: card)]),
+      padding: EdgeInsets.only(top: MediaQuery.paddingOf(context).top + OmiSpacing.md),
+      child: Column(
+        mainAxisAlignment: MainAxisAlignment.end,
+        children: [Flexible(child: card)],
+      ),
     );
   }
 }
