@@ -79,6 +79,10 @@ import logging
 
 logger = logging.getLogger(__name__)
 
+# On the merged row but not in its model, so apps and webhooks never get it.
+MERGED_IDS_FIELD = 'merged_source_ids'
+_MAX_MERGED_IDS = 200
+
 
 class MergeFailurePhase(str, Enum):
     """Where perform_merge_async had progressed when failure handling runs."""
@@ -465,6 +469,7 @@ def perform_merge_async(
         merged_stub = omit_null_processing_state(new_conversation.model_dump())
         if placement_run:
             merged_stub[PLACEMENT_RUN_FIELD] = placement_run
+        merged_stub[MERGED_IDS_FIELD] = _merged_ids(sorted_convs)
         lifecycle_service.create_processing_conversation(uid, merged_stub)
 
         # Build the conversation-level playback artifact for the merged conversation.
@@ -1035,6 +1040,15 @@ def _copy_bridge_chunk(uid: str, bucket: Any, source_blob: Any, new_path: str, i
         OMI_SYNC_BRIDGE_AUDIO_COPY_TOTAL.labels(outcome='raced').inc()
 
 
+def _merged_ids(conversations: List[Dict]) -> List[str]:
+    """Every conversation whose words the merged one holds, with those its sources took over in earlier merges."""
+    ids = [c['id'] for c in conversations]
+    for c in conversations:
+        metadata = (c.get('external_data') or {}).get('merge_metadata') or {}
+        ids.extend(c.get(MERGED_IDS_FIELD) or metadata.get('source_conversation_ids') or [])
+    return list(dict.fromkeys(ids))[:_MAX_MERGED_IDS]
+
+
 def _determine_visibility(conversations: List[Dict]) -> str:
     """
     Determine visibility for merged conversation.
@@ -1261,7 +1275,7 @@ def delete_conversation_with_sync_sources(
             # A merge keeps a Go-bound donor's words, and a tombstone would purge them.
             if not (merged_into and _go_bound(uid, source_id)):
                 conversation_tombstones.record_deletion(
-                    uid, source_id, **({'kept_by_merge': True} if merged_into else {})
+                    uid, source_id, **({'merged_into': merged_into} if merged_into else {})
                 )
             _delete_conversation_and_related_data(
                 uid,

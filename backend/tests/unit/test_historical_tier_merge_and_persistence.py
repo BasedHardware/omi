@@ -12,6 +12,7 @@ import pytest
 import utils.conversations.merge_conversations as merge
 import utils.notifications
 from database import conversations as db
+from models.conversation import Conversation
 from tests.unit.test_merge_audio_chunk_copy_failure import _FakeBucket, _install
 from tests.unit.test_summary_persistence import writer  # noqa: F401  (fixture)
 
@@ -64,6 +65,25 @@ def test_merging_a_placed_card_keeps_its_run_id_so_undo_counts_the_result(monkey
     data = _merged(monkeypatch, [placed, _source('recent', 1)])
     assert data['recovery_run_id'] == 'pilot-1' and data['external_data']['merge_metadata']
     assert 'recovery_run_id' not in _merged(monkeypatch, [_source('a', 2), _source('b', 1)])
+
+
+def test_a_merged_row_lists_every_conversation_it_holds_through_earlier_merges(monkeypatch, no_regional_merge_routes):
+    before = {'merge_metadata': {'source_conversation_ids': ['a', 'b']}}
+    first = _source('c', 3, external_data=before)  # merged before the list was stored
+    second = _merged(monkeypatch, [first, _source('d', 2)])
+    third = _merged(monkeypatch, [{**second, 'id': 'e'}, _source('f', 1)])
+
+    assert second['merged_source_ids'] == ['c', 'd', 'a', 'b']
+    assert third['merged_source_ids'] == ['e', 'f', 'c', 'd', 'a', 'b']
+    # Apps and webhooks get the model, so they learn no more ids than before.
+    assert third['external_data']['merge_metadata']['source_conversation_ids'] == ['e', 'f']
+    assert 'merged_source_ids' not in Conversation(**third).model_dump()
+
+
+def test_the_list_of_merged_conversations_is_capped_and_keeps_the_direct_sources(monkeypatch, no_regional_merge_routes):
+    long = _source('c', 2, merged_source_ids=[f'old-{n}' for n in range(500)])
+    ids = _merged(monkeypatch, [long, _source('d', 1)])['merged_source_ids']
+    assert len(ids) == 200 and ids[:3] == ['c', 'd', 'old-0']
 
 
 def _historical_existing(writer):
