@@ -4,7 +4,8 @@ from datetime import datetime, timezone
 
 import pytest
 
-from database import conversations, legal_holds, review_changes, review_store, review_transcript_changes
+from database import batch_pipeline_purge, conversations, legal_holds, review_changes, review_store
+from database import review_transcript_changes, user_data_deletion
 from database import users as users_db
 from database.review_overlay_merge import transfer
 from models.review import ReviewChange
@@ -35,6 +36,7 @@ def _conversation(owner, cid, segments=None):
     row = {
         'id': cid,
         'status': 'completed',
+        'data_protection_level': 'enhanced',
         'started_at': datetime(2026, 12, 20, 12, tzinfo=timezone.utc),
         'transcript_segments': segments
         or [{'id': 'line-' + cid, 'start': 0, 'end': 4, 'text': 'Invented line of ' + cid}],
@@ -157,11 +159,15 @@ def test_unreadable_corrections_do_not_stop_the_deletion(owner, route):
     assert not _user(owner).collection('conversations').document('gone').get().exists
 
 
-def test_deleting_the_account_removes_every_entry(owner):
+def test_deleting_the_account_removes_every_entry(owner, monkeypatch):
+    # Cloud Storage and Redis steps of the wipe; this owner has nothing there.
+    monkeypatch.setattr(batch_pipeline_purge, 'purge_batch_owner', lambda _uid: None)
+    monkeypatch.setattr(user_data_deletion, 'purge_plugin_user_state', lambda *_args: None)
+    monkeypatch.setattr(user_data_deletion, 'delete_generic_cache', lambda *_args: None)
     _edit(owner, 'gone')
     _retitle(owner, 'kept')
     assert users_db.delete_user_data(owner.uid, preserved_plugin_app_ids=None)['status'] == 'ok'
-    assert list(_user(owner).collection('review_changes').stream()) == []
+    assert list(_user(owner).collections()) == []
 
 
 def test_a_legal_hold_stops_the_account_deletion_before_the_entries(owner):
