@@ -1,13 +1,15 @@
 """Edit-journal entries go with the conversation whose words they hold."""
 
 import logging
-from typing import Any, Iterable
+from typing import Any, Iterable, Iterator
 
+from google.api_core.exceptions import InvalidArgument
 from google.cloud import firestore
 from google.cloud.firestore_v1.base_query import FieldFilter
 
 from database import review_store as store
 from database._client import run_transactional
+from database.conversation_batch_purge_jobs import transaction_too_big
 from models.review import ReviewChange
 
 logger = logging.getLogger(__name__)
@@ -16,17 +18,25 @@ logger = logging.getLogger(__name__)
 CONVERSATION_IDS = 'conversation_ids'
 # Those of them that the entry only quotes: it edits something else, such as a word, a person or a task.
 QUOTED_IDS = 'quoted_conversation_ids'
+# The one of them that the shown excerpt comes from.
+EXCERPT_ID = 'excerpt_conversation_id'
 _BATCH = 400
-# Firestore takes 500 writes in one commit.
-_COMMIT_WRITES = 450
 _IDS_PER_QUERY = 30
+
+
+class MergedCardGone(Exception):
+    """The merged card disappeared before it took over the entries, and its owner did not delete it."""
 
 
 def stored_ids(change: ReviewChange, edited: Iterable[str] = ()) -> dict[str, list[str]]:
     edited = set(edited)
     quoted = sorted(change.cited_conversation_ids - edited)
     named = sorted(edited | set(quoted))
-    return {**({CONVERSATION_IDS: named} if named else {}), **({QUOTED_IDS: quoted} if quoted else {})}
+    return {
+        **({CONVERSATION_IDS: named} if named else {}),
+        **({QUOTED_IDS: quoted} if quoted else {}),
+        **({EXCERPT_ID: change.excerpt_conversation_id} if change.excerpt_conversation_id in named else {}),
+    }
 
 
 def _corrected_entries(uid: str, owner: Any, conversation_id: str, *, found: set[str], client: Any) -> list[Any]:
@@ -61,6 +71,10 @@ def _unreadable(error: Exception) -> None:
     logger.error('Edit journal entry of a deleted conversation unreadable (%s)', type(error).__name__)
 
 
+def _damaged(row: dict) -> bool:
+    return not isinstance(row.get(QUOTED_IDS) or [], list)
+
+
 def _ids(row: dict, field: str) -> set[str]:
     stored = row.get(field) or []
     if not isinstance(stored, list):
@@ -69,16 +83,25 @@ def _ids(row: dict, field: str) -> set[str]:
     return {name for name in stored if isinstance(name, str)}
 
 
-def _named(owner: Any, conversation_ids: list[str], transaction: Any = None) -> list[Any]:
-    options = {'transaction': transaction} if transaction is not None else {}
-    found = {}
+def _page(owner: Any, conversation_ids: list[str], after: Any = None, transaction: Any = None) -> list[Any]:
+    query = owner.collection('review_changes').where(
+        filter=FieldFilter(CONVERSATION_IDS, 'array_contains_any', conversation_ids)
+    )
+    query = query.select([CONVERSATION_IDS, QUOTED_IDS, EXCERPT_ID, 'overlay_merged_from']).limit(_BATCH)
+    if after is not None:
+        query = query.start_after(after)
+    return list(query.stream(**({'transaction': transaction} if transaction is not None else {})))
+
+
+def _pages(owner: Any, conversation_ids: list[str], transaction: Any = None) -> Iterator[list[Any]]:
     for start in range(0, len(conversation_ids), _IDS_PER_QUERY):
-        query = owner.collection('review_changes').where(
-            filter=FieldFilter(CONVERSATION_IDS, 'array_contains_any', conversation_ids[start : start + _IDS_PER_QUERY])
-        )
-        rows = query.select([CONVERSATION_IDS, QUOTED_IDS, 'overlay_merged_from']).stream(**options)
-        found.update((row.reference.path, row) for row in rows)
-    return list(found.values())
+        ids, page = conversation_ids[start : start + _IDS_PER_QUERY], []
+        while True:
+            page = _page(owner, ids, page[-1] if page else None, transaction)
+            if page:
+                yield page
+            if len(page) < _BATCH:
+                break
 
 
 def _sorted_out(entries: list[Any], conversation_ids: list[str]) -> tuple[list[Any], list[Any], list[Any]]:
@@ -86,18 +109,15 @@ def _sorted_out(entries: list[Any], conversation_ids: list[str]) -> tuple[list[A
     gone, quoting, moved = [], [], []
     for snapshot in entries:
         row = snapshot.to_dict()
-        if not (_ids(row, CONVERSATION_IDS) - _ids(row, QUOTED_IDS)) & set(conversation_ids):
-            quoting.append(snapshot.reference)
+        edited = _ids(row, CONVERSATION_IDS) - _ids(row, QUOTED_IDS)
+        if _damaged(row) or not edited & set(conversation_ids):
+            quoting.append(snapshot.reference)  # Read in full there, which settles a damaged one.
         elif row.get('overlay_merged_from') in conversation_ids:
             # Moved by a server that did not change the id.
             moved.append(snapshot.reference)
         else:
             gone.append(snapshot.reference)
     return gone, quoting, moved
-
-
-def _renamed(conversation_ids: set[str], old: str, new: str) -> set[str]:
-    return {new if name == old else name for name in conversation_ids}
 
 
 def _write(client: Any, entries: list[Any], write: Any) -> None:
@@ -108,35 +128,53 @@ def _write(client: Any, entries: list[Any], write: Any) -> None:
         batch.commit()
 
 
-def _without_quote(uid: str, row: dict, conversation_ids: list[str]) -> dict:
-    """The entry without what it took from these conversations. Its own edit stays, and so does its Undo."""
+def _edited(content: dict) -> set[str]:
+    """The conversations that this entry changed, from its own record of the edit."""
+    edits = [edit['document_id'] for edit in content.get('edits') or [] if edit['collection'] == 'conversations']
+    return {*edits, (content.get('transcript_overlay') or {}).get('conversation_id')}
+
+
+def _without_quote(uid: str, row: dict, conversation_ids: list[str]) -> dict | None:
+    """The entry without what it took from these conversations, or None if it edited one of them.
+
+    Its own edit stays, and so do its Undo and an excerpt from another conversation. Nothing records
+    where the words of a reason come from, so they go with any of the quoted conversations.
+    """
     content = store.require_doc(uid, {key: row[key] for key in ('change', 'memory_hygiene') if key in row})
-    change = content['change']
-    edited = _ids(row, CONVERSATION_IDS) - _ids(row, QUOTED_IDS)
-    change.update(
-        context=None,
-        reason=None,
-        snippet=None,
-        refs=[ref for ref in change.get('refs') or [] if ref['type'] != 'conversation' or ref['id'] in edited],
-    )
+    change, gone = content['change'], set(conversation_ids)
+    change['reason'] = None
+    left_named = _ids(row, CONVERSATION_IDS) - gone
+    change['refs'] = [r for r in change.get('refs') or [] if r['type'] != 'conversation' or r['id'] in left_named]
     if change.get('edit_kind') == 'merge_conversations':
         change['after'] = None  # The title of the other conversation.
     if 'memory_hygiene' in content:
         content['memory_hygiene']['edit']['reason'] = ''
-    gone = firestore.ArrayRemove(conversation_ids)
-    return {**store.encode_doc(uid, content), CONVERSATION_IDS: gone, QUOTED_IDS: gone}
+    left = {field: firestore.ArrayRemove(conversation_ids) for field in (CONVERSATION_IDS, QUOTED_IDS)}
+    if _damaged(row):
+        edited, named = _edited(store.require_doc(uid, row)), _ids(row, CONVERSATION_IDS)
+        if edited & gone:
+            return None
+        left = {CONVERSATION_IDS: sorted(named - gone), QUOTED_IDS: sorted(named - gone - edited)}
+    if row.get(EXCERPT_ID) is None or row[EXCERPT_ID] in gone:
+        change.update(context=None, snippet=None)
+        left[EXCERPT_ID] = firestore.DELETE_FIELD
+    return {**store.encode_doc(uid, content), **left}
 
 
 def _remove_quote(transaction: Any, uid: str, snapshot: Any, conversation_ids: list[str]) -> None:
     row = snapshot.to_dict()
-    if row is None or not set(conversation_ids) & _ids(row, QUOTED_IDS):
+    if row is None or not (_damaged(row) or set(conversation_ids) & _ids(row, QUOTED_IDS)):
         return
     try:
-        transaction.update(snapshot.reference, _without_quote(uid, row, conversation_ids))
+        update = _without_quote(uid, row, conversation_ids)
     except (AttributeError, KeyError, TypeError, ValueError) as error:
         # Neither the change list nor Undo can read such an entry, so only its words would stay.
         _unreadable(error)
+        update = None
+    if update is None:
         transaction.delete(snapshot.reference)
+    else:
+        transaction.update(snapshot.reference, update)
 
 
 def _remove_quotes(uid: str, refs: list[Any], conversation_ids: list[str], client: Any) -> None:
@@ -149,10 +187,13 @@ def _remove_quotes(uid: str, refs: list[Any], conversation_ids: list[str], clien
 
 
 def _delete_named(uid: str, owner: Any, conversation_ids: list[str], client: Any) -> set[str]:
-    gone, quoting, moved = _sorted_out(_named(owner, conversation_ids), conversation_ids)
-    _write(client, gone, lambda batch, ref: batch.delete(ref))
-    _remove_quotes(uid, quoting, conversation_ids, client)
-    return {ref.path for ref in [*gone, *moved]}
+    done = set()
+    for page in _pages(owner, conversation_ids):
+        gone, quoting, moved = _sorted_out(page, conversation_ids)
+        _write(client, gone, lambda batch, ref: batch.delete(ref))
+        _remove_quotes(uid, quoting, conversation_ids, client)
+        done |= {ref.path for ref in [*gone, *moved]}
+    return done
 
 
 def release_conversations(uid: str, conversation_ids: list[str], *, client: Any) -> None:
@@ -169,31 +210,34 @@ def delete_with_entries(uid: str, conversations: list[Any], *, client: Any) -> N
     ids = [ref.id for ref in conversations]
 
     @firestore.transactional
-    def commit(transaction) -> bool:
-        gone, quoting, _moved = _sorted_out(_named(owner, ids, transaction), ids)
-        if len(conversations) + len(gone) + len(quoting) > _COMMIT_WRITES:
-            return False
+    def commit(transaction) -> None:
+        entries = {row.reference.path: row for page in _pages(owner, ids, transaction) for row in page}
+        gone, quoting, _moved = _sorted_out(list(entries.values()), ids)
         for snapshot in list(client.get_all(quoting, transaction=transaction)) if quoting else ():
             _remove_quote(transaction, uid, snapshot, ids)
         for ref in [*gone, *conversations]:
             transaction.delete(ref)
-        return True
 
-    if run_transactional(client, commit, transient=True):
-        return
-    if len(conversations) > 1:
-        half = len(conversations) // 2
-        delete_with_entries(uid, conversations[:half], client=client)
-        delete_with_entries(uid, conversations[half:], client=client)
-        return
-    # One conversation with more entries than a commit takes: it goes last, so another try finds it and the rest.
-    release_conversations(uid, ids, client=client)
-    conversations[0].delete()
+    try:
+        run_transactional(client, commit, transient=True)
+    except InvalidArgument as error:
+        if not transaction_too_big(error):
+            raise
+        # Firestore limits a commit by its size, not by the number of its writes.
+        if len(conversations) > 1:
+            half = len(conversations) // 2
+            delete_with_entries(uid, conversations[:half], client=client)
+            delete_with_entries(uid, conversations[half:], client=client)
+            return
+        # Hidden first, so that no visible conversation is without its Undo. Another try finds the hidden row.
+        conversations[0].update({'deleted': True})
+        release_conversations(uid, ids, client=client)
+        conversations[0].delete()
 
 
 def has_entries(uid: str, conversation_id: str, *, client: Any) -> bool:
     """Whether entries still name a source of a merge. Its line edits without an id went over with the corrections."""
-    return bool(_named(client.collection('users').document(uid), [conversation_id]))
+    return bool(_page(client.collection('users').document(uid), [conversation_id]))
 
 
 def release_conversation(uid: str, conversation_id: str, *, merged_into: str | None, client: Any) -> None:
@@ -201,28 +245,64 @@ def release_conversation(uid: str, conversation_id: str, *, merged_into: str | N
 
     An entry that edits the conversation is deleted. One that only quotes it loses the quote.
     """
+    from database import conversation_tombstones
+
     owner = client.collection('users').document(uid)
     if not merged_into:
         found = _delete_named(uid, owner, [conversation_id], client)
         old = _corrected_entries(uid, owner, conversation_id, found=found, client=client)
         _write(client, old, lambda batch, ref: batch.delete(ref))
-        return
+    elif not _give(uid, owner, conversation_id, merged_into, client):
+        # The entries hold words of the merged card, so they go with it. The erasure is owed, and waits for a hold.
+        if not conversation_tombstones.accept_with_merged_card(uid, conversation_id, merged_into):
+            raise MergedCardGone()
 
-    # In the merged conversation an entry can edit one source and quote another. Then it goes with its edit.
-    moved = {}
-    for snapshot in _named(owner, [conversation_id]):
-        row = snapshot.to_dict()
-        quoted = _ids(row, QUOTED_IDS)
-        edited = _renamed(_ids(row, CONVERSATION_IDS) - quoted, conversation_id, merged_into)
-        moved[snapshot.reference.path] = (snapshot.reference, edited, _renamed(quoted, conversation_id, merged_into))
-    for ref in _corrected_entries(uid, owner, conversation_id, found=set(moved), client=client):
-        moved[ref.path] = (ref, {merged_into}, set())
 
-    def give(batch, entry):
-        ref, edited, quoted = entry
-        quoted = sorted(quoted - edited)
-        batch.update(
-            ref, {CONVERSATION_IDS: sorted(edited | set(quoted)), QUOTED_IDS: quoted or firestore.DELETE_FIELD}
-        )
+def _give(uid: str, owner: Any, conversation_id: str, merged_into: str, client: Any) -> bool:
+    """Name the merged card in the entries of its source. False if the card is gone.
 
-    _write(client, list(moved.values()), give)
+    Each commit looks at the card itself, so a deletion comes before it or finds the entries there.
+    """
+    from database.go_conversation_purge import living_survivor
+
+    def renamed(names: set[str], card: str) -> set[str]:
+        return {card if name == conversation_id else name for name in names}
+
+    @firestore.transactional
+    def by_id(transaction, after):
+        page = _page(owner, [conversation_id], after, transaction)
+        card = living_survivor(transaction, owner, merged_into) if page else None
+        if page and card is None:
+            return None
+        for snapshot in page:
+            row = snapshot.to_dict()
+            named, quoted = _ids(row, CONVERSATION_IDS), _ids(row, QUOTED_IDS)
+            # In the merged conversation an entry can edit one source and quote another. Then it goes with its edit.
+            edited = renamed(named - quoted, card.id)
+            update = {CONVERSATION_IDS: sorted(renamed(named, card.id))}
+            if not _damaged(row):
+                update[QUOTED_IDS] = sorted(renamed(quoted, card.id) - edited) or firestore.DELETE_FIELD
+            if row.get(EXCERPT_ID) == conversation_id:
+                update[EXCERPT_ID] = card.id
+            transaction.update(snapshot.reference, update)
+        return page
+
+    @firestore.transactional
+    def by_correction(transaction, refs):
+        card = living_survivor(transaction, owner, merged_into)
+        if card is not None:
+            for ref in refs:
+                transaction.update(ref, {CONVERSATION_IDS: [card.id]})
+        return card is not None
+
+    moved, page = set(), None
+    while page is None or len(page) == _BATCH:
+        page = run_transactional(client, by_id, page[-1] if page else None, transient=True)
+        if page is None:
+            return False
+        moved |= {snapshot.reference.path for snapshot in page}
+    old = _corrected_entries(uid, owner, conversation_id, found=moved, client=client)
+    for start in range(0, len(old), _BATCH):
+        if not run_transactional(client, by_correction, old[start : start + _BATCH], transient=True):
+            return False
+    return True

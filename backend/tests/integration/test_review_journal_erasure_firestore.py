@@ -3,7 +3,7 @@
 from datetime import datetime, timezone
 from types import SimpleNamespace
 
-from google.api_core.exceptions import ServiceUnavailable
+from google.api_core.exceptions import InvalidArgument, ServiceUnavailable
 from google.cloud import firestore
 import pytest
 
@@ -231,11 +231,11 @@ def test_a_failed_removal_at_a_joined_recording_stops_the_delete(owner, route, m
     assert _entries(owner) == []
 
 
-def _clean_up(owner, monkeypatch):
+def _clean_up(owner, monkeypatch, *cited):
     """A merge of both conversations, edited before, that still has to remove its sources."""
     _edit(owner, 'gone')
     _retitle(owner, 'gone')
-    _learn(owner, 'gone')
+    _learn(owner, 'gone', *cited)
     _merged_row(owner)
     for cid in ('gone', 'kept'):
         _user(owner).collection('conversations').document(cid).update({'merge_job_id': 'job'})
@@ -285,6 +285,77 @@ def test_deleting_the_merged_conversation_takes_the_entries_an_interrupted_clean
     (entry,) = _entries(owner)
     assert not entry.get('conversation_ids') and 'Invented' not in str(review_store.require_doc(owner.uid, entry))
     assert _words(owner) == ['Zorblat']
+
+
+@pytest.mark.parametrize('stored_id', [True, False])
+def test_a_merged_conversation_deleted_while_the_clean_up_runs_takes_the_entries(owner, route, monkeypatch, stored_id):
+    resume = _clean_up(owner, monkeypatch)
+    corrections = _user(owner).collection('transcript_corrections').document('gone')
+    stored = corrections.get().to_dict()
+    if not stored_id:
+        _without_ids(owner)
+    _interrupted(monkeypatch, resume)
+    if not stored_id:
+        corrections.set(stored)  # The worker stopped before it removed them.
+    read, deleted = conversations.get_conversation, []
+
+    def delete_after_the_read(uid, cid, *args, **kwargs):
+        row = read(uid, cid, *args, **kwargs)
+        if cid == 'merged' and not deleted:
+            deleted.append(cid)
+            assert _delete(route, 'merged').status_code == 204
+        return row
+
+    monkeypatch.setattr(conversations, 'get_conversation', delete_after_the_read)
+    assert resume() and deleted
+    _drain_erasures(monkeypatch, route)
+    assert not _journal(owner)[0]
+    if stored_id:
+        (entry,) = _entries(owner)
+        assert not entry.get('conversation_ids') and 'Invented' not in str(review_store.require_doc(owner.uid, entry))
+    assert _words(owner) == ['Zorblat']
+
+
+def test_entries_stay_when_the_merged_conversation_is_missing_and_nobody_deleted_it(owner, monkeypatch):
+    _interrupted(monkeypatch, _clean_up(owner, monkeypatch))
+    before = _entries(owner)
+    _user(owner).collection('conversations').document('merged').delete()
+    erasure = conversations.review_journal_erasure
+    with pytest.raises(erasure.MergedCardGone):
+        erasure.release_conversation(owner.uid, 'gone', merged_into='merged', client=owner.client)
+    assert _entries(owner) == before
+
+
+def test_a_legal_hold_stops_a_resumed_clean_up_until_its_release(owner, monkeypatch):
+    resume = _interrupted(monkeypatch, _clean_up(owner, monkeypatch))
+    entries, rows = _entries(owner), _user(owner).collection('conversations')
+    source = rows.document('kept').get().to_dict()
+    _hold(owner)
+    with pytest.raises(legal_holds.LegalHoldActive):
+        resume()
+    assert _entries(owner) == entries and rows.document('kept').get().to_dict() == source
+    _hold(owner, active=False)
+    assert resume()
+    assert {tuple(row['conversation_ids']) for row in _entries(owner)} == {('merged',)}
+    assert {row.id for row in rows.stream()} == {'merged'}
+
+
+def test_a_merge_moves_more_entries_than_one_page(owner):
+    _many(owner, 'gone', 805)
+    _merge(owner)
+    assert [row['conversation_ids'] for row in _entries(owner)] == [['merged']] * 805
+
+
+@pytest.mark.parametrize('deleted', ['other', 'merged'])
+def test_an_excerpt_of_a_source_goes_with_the_merged_conversation_only(owner, route, deleted):
+    _conversation(owner, 'other')
+    _learn(owner, 'gone', 'other')
+    _merge(owner)
+    assert _delete(route, deleted).status_code == 204
+    (entry,) = _entries(owner)
+    assert entry['conversation_ids'] == list({'other', 'merged'} - {deleted})
+    change = review_store.require_doc(owner.uid, entry)['change']
+    assert ('Invented line of gone' in str(change)) is (deleted == 'other')
 
 
 def test_a_line_edit_without_a_stored_id_goes_after_an_interrupted_clean_up_too(owner, route, monkeypatch):
@@ -383,23 +454,85 @@ def _many(owner, cid, count):
         batch.commit()
 
 
-@pytest.mark.parametrize('counts', [{'gone': 260, 'kept': 260}, {'gone': 510}])
-def test_more_entries_than_one_commit_takes_go_with_an_import(owner, monkeypatch, counts):
-    commit, sizes = firestore.Transaction._commit, []
+def _refuse_a_large_commit(monkeypatch, *, writes):
+    """Firestore limits the size of a commit. The emulator takes any."""
+    commit = firestore.Transaction._commit
 
-    def measured(self):
-        sizes.append(len(self._write_pbs))
+    def limited(self):
+        if len(self._write_pbs) > writes:
+            raise InvalidArgument('Transaction too big. Decrease transaction size.')
         return commit(self)
 
-    monkeypatch.setattr(firestore.Transaction, '_commit', measured)
+    monkeypatch.setattr(firestore.Transaction, '_commit', limited)
+
+
+@pytest.mark.parametrize('counts', [{'gone': 260, 'kept': 260}, {'gone': 510}])
+@pytest.mark.parametrize('limit', [None, 300])
+def test_more_entries_than_one_commit_takes_go_with_an_import(owner, monkeypatch, counts, limit):
+    rows = _user(owner).collection('conversations')
     for cid, count in counts.items():
-        _user(owner).collection('conversations').document(cid).update({'imported': True, 'source': 'limitless'})
+        rows.document(cid).update({'imported': True, 'source': 'limitless'})
         _many(owner, cid, count)
+    if limit:
+        _refuse_a_large_commit(monkeypatch, writes=limit)
     result = conversations.delete_imported_limitless_conversations(owner.uid, firestore_client=owner.client)
     assert set(result['deleted_ids']) == set(counts) and _entries(owner) == []
-    left = {row.id for row in _user(owner).collection('conversations').stream()}
-    assert left == {'gone', 'kept'} - set(counts)
-    assert max(sizes) <= 500  # The emulator takes more than Firestore does.
+    assert {row.id for row in rows.stream()} == {'gone', 'kept'} - set(counts)
+
+
+@pytest.mark.parametrize('too_big', [False, True])
+def test_a_failed_import_delete_never_leaves_a_shown_conversation_without_its_entries(owner, monkeypatch, too_big):
+    kept = _user(owner).collection('conversations').document('kept')
+    kept.update({'imported': True, 'source': 'limitless'})
+    _retitle(owner, 'kept')
+    _many(owner, 'kept', 510)
+
+    def fails(original):
+        def delete(self, *args, **kwargs):
+            paths = [write.delete for write in self._write_pbs] if hasattr(self, '_write_pbs') else [self.path]
+            if any(path.endswith('/conversations/kept') for path in paths):
+                raise ServiceUnavailable('store unavailable')
+            return original(self, *args, **kwargs)
+
+        return delete
+
+    def delete():
+        return conversations.delete_imported_limitless_conversations(owner.uid, firestore_client=owner.client)
+
+    with monkeypatch.context() as lost:
+        for kind, name in (
+            (firestore.Transaction, '_commit'),
+            (firestore.WriteBatch, 'commit'),
+            (firestore.DocumentReference, 'delete'),
+        ):
+            lost.setattr(kind, name, fails(getattr(kind, name)))
+        if too_big:
+            _refuse_a_large_commit(lost, writes=300)
+        with pytest.raises(ServiceUnavailable):
+            delete()
+    if too_big:
+        assert kept.get().to_dict()['deleted'] is True
+    else:
+        assert not kept.get().to_dict().get('deleted') and len(_entries(owner)) == 511
+        assert review_changes.set_undone(owner.uid, 'title-kept', True).undone
+    assert delete()['deleted_ids'] == ['kept']
+    assert _entries(owner) == [] and not kept.get().exists
+
+
+def test_an_edit_saved_while_an_import_is_deleted_goes_too(owner, monkeypatch):
+    for cid in ('gone', 'kept'):
+        _user(owner).collection('conversations').document(cid).update({'imported': True, 'source': 'limitless'})
+    erasure = conversations.review_journal_erasure
+    delete = erasure.delete_with_entries
+
+    def saved_after_it(uid, batch, **kwargs):
+        delete(uid, batch, **kwargs)
+        for ref in batch:
+            _many(owner, ref.id, 1)
+
+    monkeypatch.setattr(erasure, 'delete_with_entries', saved_after_it)
+    conversations.delete_imported_limitless_conversations(owner.uid, firestore_client=owner.client, batch_size=1)
+    assert _entries(owner) == []
 
 
 def test_an_import_of_more_conversations_than_one_query_takes_loses_every_entry(owner):
@@ -442,6 +575,21 @@ def test_an_entry_with_a_damaged_field_does_not_stop_the_deletion(owner, route, 
     assert _entries(owner) == []
 
 
+def test_a_damaged_list_of_quotes_costs_the_quote_and_not_the_undo(owner, route):
+    _learn(owner, 'gone')
+    _retitle(owner, 'kept', cited=['gone'])
+    for snapshot in _user(owner).collection('review_changes').stream():
+        snapshot.reference.update({'quoted_conversation_ids': 5})
+    assert _delete(route).status_code == 204
+    entries = {tuple(row['conversation_ids']): row for row in _entries(owner)}
+    assert set(entries) == {(), ('kept',)} and entries[('kept',)]['quoted_conversation_ids'] == []
+    assert 'Invented line' not in str([review_store.require_doc(owner.uid, row) for row in entries.values()])
+    word = review_store.require_doc(owner.uid, entries[()])['change']['change_id']
+    assert review_changes.set_undone(owner.uid, word, True).undone and _words(owner) == []
+    assert _delete(route, 'kept').status_code == 204
+    assert [row['conversation_ids'] for row in _entries(owner)] == [[]]
+
+
 def test_an_entry_that_quotes_the_conversation_loses_the_quote_and_keeps_its_undo(owner, route, monkeypatch):
     monkeypatch.setattr(review_changes, 'eligible', lambda *_args: True)
     _learn(owner, 'gone')
@@ -469,13 +617,22 @@ def test_an_edit_that_quotes_the_other_source_of_a_merge_goes_with_the_merged_co
 
 
 @pytest.mark.parametrize('deleted', ['gone', 'kept'])
-def test_any_of_the_cited_conversations_takes_the_quote_away(owner, route, deleted):
+@pytest.mark.parametrize('known_source', [True, False])
+def test_an_excerpt_goes_with_the_conversation_that_it_comes_from(owner, route, deleted, known_source):
     _learn(owner, 'gone', 'kept')
+    if not known_source:  # Then any of them can be its source.
+        _user(owner).collection('review_changes').document(_entry_id(owner)).update(
+            {'excerpt_conversation_id': firestore.DELETE_FIELD}
+        )
     assert _delete(route, deleted).status_code == 204
     (entry,) = _entries(owner)
     left = {'gone', 'kept'} - {deleted}
     assert set(entry['conversation_ids']) == set(entry['quoted_conversation_ids']) == left
-    assert 'Invented' not in str(review_store.require_doc(owner.uid, entry))
+    change = review_store.require_doc(owner.uid, entry)['change']
+    assert {ref['id'] for ref in change['refs']} == {'gone'} - {deleted}  # It shows a link to the first one only.
+    assert ('Invented line of gone' in str(change)) is (deleted == 'kept' and known_source)
+    assert _delete(route, *left).status_code == 204
+    assert 'Invented' not in str(review_store.require_doc(owner.uid, _entries(owner)[0]))
 
 
 def test_a_same_conversation_mark_loses_the_other_title_and_goes_with_its_own_conversation(owner, route):

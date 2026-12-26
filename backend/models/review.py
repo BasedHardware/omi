@@ -358,13 +358,20 @@ class ReviewChange(BaseModel):
     )
     # The conversations that were read as evidence for this change. Never sent to a client.
     _evidence_conversation_ids: frozenset[str] = PrivateAttr(default=frozenset())
+    _excerpt_conversation_id: Optional[str] = PrivateAttr(default=None)
 
     @property
     def cited_conversation_ids(self) -> frozenset[str]:
         return self._evidence_conversation_ids | {ref.id for ref in self.refs if ref.type == 'conversation'}
 
-    def set_evidence_conversations(self, conversation_ids: Iterable[str]) -> None:
+    @property
+    def excerpt_conversation_id(self) -> Optional[str]:
+        """The conversation that ``context`` shows words from."""
+        return self._excerpt_conversation_id
+
+    def set_evidence_conversations(self, conversation_ids: Iterable[str], excerpt: Optional[str] = None) -> None:
         self._evidence_conversation_ids = frozenset(conversation_ids)
+        self._excerpt_conversation_id = excerpt
 
     @model_serializer(mode='wrap')
     def omit_empty_diff(self, handler):

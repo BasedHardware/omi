@@ -74,27 +74,41 @@ from tests.support import firestore_outside_query_drivers as outside
 _JOURNAL = 'database.review_journal_erasure.'
 _JOURNAL_DRIVERS = (_JOURNAL + 'release_conversation', _JOURNAL + 'release_conversations')
 _JOURNAL_HELPERS = (
-    CoveredByEntry(_JOURNAL + '_named', _JOURNAL_DRIVERS, 'the query of every caller runs here'),
+    CoveredByEntry(_JOURNAL + '_page', _JOURNAL_DRIVERS, 'the query of every caller runs here'),
+    CoveredByEntry(
+        _JOURNAL + '_pages',
+        _JOURNAL_DRIVERS,
+        'only calls _page, which records the query',
+        expect_observed=False,
+        body_digest='9ea7466660dce32fc4dde2bbdbcaadd18c63fdad53735af736dec202ba01b46d',
+    ),
+    CoveredByEntry(
+        _JOURNAL + '_give',
+        _JOURNAL_DRIVERS,
+        'the query of _page, inside the commit that names the merged card',
+        expect_observed=False,
+        body_digest='0ebbea032b20f04fea404594b0e1d8ed8871770f2ff9eae180a93ecdde391382',
+    ),
     CoveredByEntry(
         _JOURNAL + '_delete_named',
         _JOURNAL_DRIVERS,
-        'only calls _named, which records the query',
+        'only calls _page, which records the query',
         expect_observed=False,
-        body_digest='2b6d460eac42399926bcf95f8e5308ad10566eecc4fba56377042d4261172fd2',
+        body_digest='ff1c23b8f775a0ecfa1a613cd96bf8ff0ac6891cb13b218a3cbcc6f33ab4095d',
     ),
     CoveredByEntry(
         _JOURNAL + 'delete_with_entries',
         _JOURNAL_DRIVERS,
-        'the query of _named, inside the commit that deletes',
+        'the query of _page, inside the commit that deletes',
         expect_observed=False,
-        body_digest='a3e119fa5fe3ff6a88da6ad839aec9116f72f4725d3f8a7034ca58b04b2c3099',
+        body_digest='955d40fc47d492ec9d107bc46218459d08d4246a06c647a4ef2666ca462562de',
     ),
     CoveredByEntry(
         _JOURNAL + 'has_entries',
         _JOURNAL_DRIVERS,
-        'only calls _named, which records the query',
+        'only calls _page, which records the query',
         expect_observed=False,
-        body_digest='5e3a232d929c3ac5448605ff7428f0412d907e8f1610ebeda6eaecba60bb0488',
+        body_digest='fec98c7a4e226b0bf8624669393116cdaa8673cffde0f5ac21df848da8a66dbc',
     ),
 )
 

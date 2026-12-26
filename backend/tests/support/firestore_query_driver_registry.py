@@ -193,9 +193,11 @@ RECEIPT_PAYLOAD_BODY_DIGESTS = {
 }
 
 BODY_DIGEST = {
-    'database.review_journal_erasure._delete_named': '2b6d460eac42399926bcf95f8e5308ad10566eecc4fba56377042d4261172fd2',
-    'database.review_journal_erasure.delete_with_entries': 'a3e119fa5fe3ff6a88da6ad839aec9116f72f4725d3f8a7034ca58b04b2c3099',
-    'database.review_journal_erasure.has_entries': '5e3a232d929c3ac5448605ff7428f0412d907e8f1610ebeda6eaecba60bb0488',
+    'database.review_journal_erasure._pages': '9ea7466660dce32fc4dde2bbdbcaadd18c63fdad53735af736dec202ba01b46d',
+    'database.review_journal_erasure._give': '0ebbea032b20f04fea404594b0e1d8ed8871770f2ff9eae180a93ecdde391382',
+    'database.review_journal_erasure._delete_named': 'ff1c23b8f775a0ecfa1a613cd96bf8ff0ac6891cb13b218a3cbcc6f33ab4095d',
+    'database.review_journal_erasure.delete_with_entries': '955d40fc47d492ec9d107bc46218459d08d4246a06c647a4ef2666ca462562de',
+    'database.review_journal_erasure.has_entries': 'fec98c7a4e226b0bf8624669393116cdaa8673cffde0f5ac21df848da8a66dbc',
     'database.action_item_refresh._membership': 'dec819c81c4d33403d2e63a699665a52d2f56d6df793b8b7ad05984279820fc0',
     'database.sync_capture_clock._anchor_probe': '7c792e031505a86736b52aabb9e918326e269fd11d48d0a77e4981f5f3415108',
     'database.conversation_batch_purge_jobs.owner_batch': 'bda70df9bc1a88e5f02ef92e8c43da2cf56bb2f6431b894e9a433595c6a063c9',

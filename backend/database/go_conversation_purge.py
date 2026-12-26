@@ -105,7 +105,7 @@ def _tombstoned(transaction, user_ref, conversation_id):
     return user_ref.collection('deleted_conversations').document(conversation_id).get(transaction=transaction).exists
 
 
-def _living_survivor(transaction, user_ref, conversation_id):
+def living_survivor(transaction, user_ref, conversation_id):
     """The live row that now holds a merge target's words, or None once it is deleted."""
     for _ in range(MAX_MERGE_HOPS):
         if _tombstoned(transaction, user_ref, conversation_id):
@@ -160,7 +160,7 @@ def delete_document(
             user_ref = client.collection('users').document(uid)
             # The owner can delete a source while its merge runs. That deletion wins.
             if not _tombstoned(transaction, user_ref, conversation_id):
-                survivor = _living_survivor(transaction, user_ref, merged_into)
+                survivor = living_survivor(transaction, user_ref, merged_into)
         # A repeat finds the row gone, or already redirected to this survivor.
         repeated = not snapshot.exists or (survivor is not None and row.get('sync_merged_into') == survivor.id)
         if erase_later and not repeated:

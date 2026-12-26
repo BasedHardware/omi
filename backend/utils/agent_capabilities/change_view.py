@@ -70,8 +70,11 @@ def edit_change(uid, edit, records, key):
         created_at=datetime.now(timezone.utc),
     )
     change.set_evidence_conversations(
-        base_ref(ref).partition('/')[2]
-        for ref in (edit.target, edit.other, *edit.evidence)
-        if ref.startswith('conversations/')
+        (
+            base_ref(ref).partition('/')[2]
+            for ref in (edit.target, edit.other, *edit.evidence)
+            if ref.startswith('conversations/')
+        ),
+        excerpt=base_ref(source_ref).partition('/')[2] or None,
     )
     return change

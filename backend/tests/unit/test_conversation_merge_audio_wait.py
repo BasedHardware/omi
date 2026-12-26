@@ -1,4 +1,4 @@
-"""A merge started by a person waits for reserved live audio by queueing itself again."""
+"""A merge started by a person waits for reserved live audio, and its clean-up for a legal hold, by queueing again."""
 
 import asyncio
 from datetime import datetime, timedelta, timezone
@@ -8,6 +8,7 @@ import pytest
 
 from database import conversation_merge_jobs as store
 from database.conversation_merge_policy import UploadPending
+from database.legal_holds import LegalHoldActive
 from tests.unit.fixtures.listen_merge_drain import DATABASE, drain as drain
 from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore
 from utils import cloud_tasks
@@ -90,6 +91,39 @@ def test_audio_that_never_lands_stops_the_merge_and_releases_every_source(world,
     assert world.runs[-1] - started == merge_jobs.AUDIO_WAIT
     assert world.row()['phase'] == 'rolled_back'
     assert world.sources() == ['completed', 'completed']
+
+
+def test_a_clean_up_waits_for_a_legal_hold_longer_than_its_attempts(world, monkeypatch):
+    job_id, held = world.job['job_id'], [True]
+    world.row().update(phase='source_cleanup', attempt_count=4)
+
+    def clean_up(_job):
+        if held[0]:
+            raise LegalHoldActive('held')
+        return True
+
+    monkeypatch.setattr(merge_jobs, 'resume_source_cleanup', clean_up)
+    generation = 1
+    for _ in range(7):
+        assert run(world, generation) == 'held'
+        assert run(world, generation) == 'fenced'  # A repeated old delivery.
+        assert store.begin_recovery(job_id) is None
+        world.now += merge_jobs.HOLD_RECHECK
+        recovery = store.begin_recovery(job_id)
+        assert recovery['recovery'] == 'resume_cleanup'
+        generation = recovery['dispatch_generation']
+    held[0] = False
+    assert run(world, generation) == 'completed'
+
+
+def test_a_worker_that_lost_the_clean_up_does_not_postpone_it(world):
+    world.row().update(phase='source_cleanup')
+    job = store.claim(world.job['job_id'], generation=1)
+    world.now += store.LEASE
+    assert store.begin_recovery(world.job['job_id'])
+    before = dict(world.row())
+    assert merge_jobs._wait_for_hold({**job, 'job_id': world.job['job_id']}) == 'fenced'
+    assert world.row() == before
 
 
 def test_nothing_is_held_during_the_wait_and_only_the_new_delivery_can_run(world):

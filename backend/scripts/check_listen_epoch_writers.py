@@ -471,7 +471,7 @@ INVENTORY: dict[str, Writer] = {
     ),
     'backend/database/review_journal_erasure.py::delete_with_entries': _writer(
         NOT_LIVE,
-        'Deletes only the finished Limitless import cards chosen by delete_imported_limitless_conversations. No socket writes to an import.',
+        'Hides or deletes only the finished Limitless import cards chosen by delete_imported_limitless_conversations. No socket writes to an import.',
     ),
     'backend/database/review_memory_hygiene.py::record_change': _writer(
         NOT_LIVE,
