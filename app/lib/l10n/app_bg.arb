@@ -5483,5 +5483,6 @@
     "pendantButtonTestUrlRejected": "Webhook URL е отхвърлен",
     "pendantButtonTestStatus": "Webhook върна код {code}",
     "pendantButtonTestRateLimited": "Твърде много тестове. Изчакайте минута и опитайте отново.",
-    "pendantButtonTestFailed": "Тестът не беше изпратен. Опитайте отново."
+    "pendantButtonTestFailed": "Тестът не беше изпратен. Опитайте отново.",
+    "updatePaymentMethod": "Актуализирай метода за плащане"
 }
