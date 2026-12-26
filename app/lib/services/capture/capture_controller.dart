@@ -78,6 +78,7 @@ import 'package:omi/services/capture/stt_mode_resolver.dart';
 import 'package:omi/services/capture/recording_lifecycle_telemetry.dart';
 import 'package:omi/backend/http/shared.dart' show accountDeletionWebSocketCloseCode;
 import 'package:omi/services/telemetry/client_telemetry.dart';
+import 'package:omi/services/capture/capture_policy.dart';
 import 'package:omi/services/capture/capture_seams.dart';
 import 'package:omi/services/capture/power_signpost.dart';
 import 'package:omi/services/capture/capture_session_owner.dart';
@@ -110,6 +111,7 @@ import 'package:omi/services/devices/models.dart';
 import 'package:omi/services/devices/transports/device_transport.dart';
 import 'package:omi/services/devices/transports/native_ble_transport.dart';
 import 'package:omi/services/wals.dart';
+import 'package:omi/services/wals/deleted_account_uids.dart';
 import 'package:omi/services/wals/mobile_standard_batch.dart';
 import 'package:omi/services/live_preview/live_preview_controller.dart';
 import 'package:omi/services/live_preview/live_words_coordinator.dart';
@@ -1391,6 +1393,11 @@ class CaptureController extends ChangeNotifier
   bool get isPendantAwaitingReconnect => _reconnectGraceDeadline?.isAfter(_now()) ?? false;
 
   bool get isPendantBatchRecording => _capture.readModel.pendantBatchSession;
+
+  /// The wearer resumed the pendant themselves since the app started, so what it records now was
+  /// asked for, not just worn in the background.
+  bool get pendantResumedByHand => _pendantResumedByHand;
+  bool _pendantResumedByHand = false;
 
   static const _phoneRestorePendingKey = 'capturePhoneRestorePending';
   static const _phoneRestoreMutedKey = 'capturePhoneRestoreMuted';
@@ -3375,6 +3382,12 @@ class CaptureController extends ChangeNotifier
     final stopped = retiring == null || !(await retiring).failed;
     if (accountDeleted) await batch?.buffer.pending;
     return stopped;
+  }
+
+  /// Ends the fences [clearUserData] set for a deleted account the server says is active again.
+  void accountRestored(String uid) {
+    if (_deletingCaptureOwner == uid) _deletingCaptureOwner = null;
+    _mobileStandardBatch?.buffer.allowRestoredOwner(uid);
   }
 
   void _startMetricsTracking() {

@@ -238,8 +238,9 @@ env:
     value: "false"
   - name: STT_CAP_DISPATCH_COHORT
     value: ""
+  # SCA-10944 / R-20261223-01: master switch; per-user control is the cloud_admission_gate rule. Rollback: 'false'.
   - name: CLOUD_ADMISSION_GATE_ENABLED
-    value: "false"
+    value: "true"
   - name: STT_CAP_DISPATCH_LANES
     value: "live"
   - name: BATCH_PIPELINE_READ_ONLY_METRICS_ENABLED
@@ -281,7 +282,7 @@ env:
   - name: AUDIO_CANONICAL_REGIONAL_WAL_PERCENT
     value: "1"
   - name: AUDIO_CANONICAL_REGIONAL_RAW_LIVE_PERCENT
-    value: "25"
+    value: "100"
   - name: AUDIO_CANONICAL_REGIONAL_RAW_LIVE_ENABLED
     value: "true"
   - name: PUSHER_INVENTORY_MANIFEST_LONG_TTL_ENABLED

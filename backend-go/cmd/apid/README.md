@@ -309,9 +309,9 @@ the limiter's Redis script, workerd's reply and the class-B Firestore client are
 records [`python.json`](testdata/statuspoll/python.json). `TestStatusPollMatchesPython` serves
 each recorded workerd reply (queued, processing, completed with and without
 `speech_detected_no_text`, partial failure, failed or owner-cancelled, `allowance_held` queued
-and processing, empty lane) through the unit and compares status, body bytes and `Retry-After`,
-plus the 404, 503, 429 and 422 answers and the Redis key. Workerd emits no `frame_outcomes_v1`,
-`batch_unit_held` or `batch_artifact_missing` for a session, so those class-A rows have no
+and processing, `batch_unit_held`, empty lane) through the unit and compares status, body bytes and `Retry-After`,
+plus the 404, 503, 429 and 422 answers and the Redis key. Workerd emits no `frame_outcomes_v1`
+or `batch_artifact_missing` for a session, so those class-A rows have no
 session form. The class-B answers (malformed `bp_go_` with no row, over 128 characters, a seeded
 ledger row with a view, privacy-blocked, authority-blocked, cancelled, without a view, two rows,
 Python engine) are recorded as Python serves them today, for the cleanup PR; Python's own pins

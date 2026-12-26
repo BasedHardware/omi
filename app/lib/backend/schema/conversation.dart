@@ -434,6 +434,12 @@ class ServerConversation {
   bool get isMergedDonor => syncMergedInto != null && syncMergedInto!.isNotEmpty;
   bool get isHiddenFromDefaultList => discarded || deleted || isMergedDonor;
   final bool isLocked;
+
+  /// Why the server answered this row as locked; null for the plan's recording limit.
+  final String? lockReason;
+
+  /// Hidden only because the free plan shows recent notes. Nothing waits to be processed.
+  bool get isOlderThanPlan => isLocked && lockReason == 'history';
   bool starred;
   String? folderId;
   ConversationVisibility visibility;
@@ -521,6 +527,7 @@ class ServerConversation {
     this.calendarEvent,
     this.status = ConversationStatus.completed,
     this.isLocked = false,
+    this.lockReason,
     this.starred = false,
     this.folderId,
     this.visibility = ConversationVisibility.private_,
@@ -588,6 +595,7 @@ class ServerConversation {
         calendarEvent: calendarEvent,
         status: status,
         isLocked: isLocked,
+        lockReason: lockReason,
         starred: starred,
         folderId: folderId,
         visibility: visibility,
@@ -647,6 +655,7 @@ class ServerConversation {
       transcriptSegmentsLoaded: json['transcript_segments'] is List,
       homeListTranscriptEvidence: HomeListTranscriptEvidence.fromJson(json['home_list_transcript_evidence']),
       homeStep: json['home_step'] is String ? json['home_step'] as String : null,
+      lockReason: json['lock_reason'] is String ? json['lock_reason'] as String : null,
       transcriptionWait: json['transcription_wait'] is String ? json['transcription_wait'] as String : null,
       transcriptionAdmission:
           json['transcription_admission'] is String ? json['transcription_admission'] as String : null,
@@ -671,6 +680,7 @@ class ServerConversation {
     Map<String, dynamic>? onDeviceProvenance,
     Map<String, dynamic>? clientProcessing,
     String? homeStep,
+    String? lockReason,
     String? transcriptionWait,
     String? transcriptionAdmission,
     ConversationV3Fields? v3,
@@ -712,6 +722,7 @@ class ServerConversation {
           ? ConversationStatus.values.asNameMap()[generated.status] ?? ConversationStatus.completed
           : ConversationStatus.completed,
       isLocked: generated.isLocked,
+      lockReason: lockReason,
       starred: generated.starred,
       folderId: generated.folderId,
       visibility: ConversationVisibility.fromString(generated.visibility),
@@ -762,6 +773,7 @@ class ServerConversation {
       'calendar_event': calendarEvent?.toJson(),
       'status': status.toString().split('.').last,
       'is_locked': isLocked,
+      if (lockReason != null) 'lock_reason': lockReason,
       'starred': starred,
       'folder_id': folderId,
       'visibility': visibility.value,

@@ -268,39 +268,6 @@ extension SettingsContentView {
         }
       }
 
-      // Local VAD Gate
-      settingsCard(settingId: "transcription.vadgate") {
-        VStack(alignment: .leading, spacing: OmiSpacing.md) {
-          HStack {
-            Image(systemName: "waveform.badge.minus")
-              .scaledFont(size: OmiType.subheading)
-              .foregroundColor(Ink.secondary)
-
-            VStack(alignment: .leading, spacing: OmiSpacing.xxs) {
-              Text("Local VAD Gate")
-                .scaledFont(size: OmiType.subheading, weight: .medium)
-                .foregroundColor(Ink.primary)
-
-              Text(
-                "Skips silent audio before sending it for transcription. Can cut transcription usage by about 40%."
-              )
-              .scaledFont(size: OmiType.body)
-              .foregroundColor(Ink.secondary)
-              .fixedSize(horizontal: false, vertical: true)
-            }
-
-            Spacer()
-
-            Toggle("", isOn: $vadGateEnabled)
-              .toggleStyle(OmiToggleStyle())
-              .onChange(of: vadGateEnabled) { _, newValue in
-                AssistantSettings.shared.vadGateEnabled = newValue
-                restartTranscriptionIfNeeded()
-              }
-          }
-        }
-      }
-
       // Silent Type
       settingsCard(settingId: "transcription.silenttype") {
         VStack(alignment: .leading, spacing: OmiSpacing.md) {
