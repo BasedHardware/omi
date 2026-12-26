@@ -527,16 +527,17 @@ def test_uncharged_seconds_are_counted_without_identities(page, caplog):
     assert [record.getMessage() for record in caplog.records] == ['event=batch_late_part_unbilled seconds=60']
 
 
-@pytest.mark.parametrize('changed', [True, False])
-def test_a_committed_completion_reports_them_once(page, monkeypatch, changed):
+@pytest.mark.parametrize('stale', [True, False])
+def test_a_committed_completion_reports_its_final_decision_once(page, settlement, stale):
     accounting = page.store.prepare_accounting(page.binding, NOW)
-    seen = []
-    monkeypatch.setattr(idle_metrics, 'observe_billing', lambda *args: seen.append(args))
-    monkeypatch.setattr(page.store, 'policy', lambda segment: None)
-    monkeypatch.setattr(page.store, 'run', lambda commit, policy=None: ({}, changed, 60))
-    monkeypatch.setattr(page.store, '_settle_allowance', lambda *args, **kwargs: None)
-    page.store.complete('a', page.binding, NOW, accounting)
-    assert seen == ([(accounting, NOW)] if changed else [])
+    charged = idle_metrics.LATE_PART_CHARGED.labels('unproven', 'plus')
+    before = charged._value.get(), idle_metrics.LATE_PART._value.get()
+    if stale:
+        settlement.fail = 'monthly_usage_totals'
+    for _ in range(2):
+        settlement.complete(NOW, accounting)
+        assert charged._value.get() == before[0] + (60 if stale else 0)
+        assert idle_metrics.LATE_PART._value.get() == before[1] + (0 if stale else 60)
 
 
 @pytest.mark.parametrize('changed', [True, False])
