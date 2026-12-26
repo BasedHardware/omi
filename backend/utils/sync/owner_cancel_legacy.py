@@ -20,7 +20,7 @@ Same two phases as the batch path:
    objects and its row, then the upload's unlinked private-cloud originals.
 
 A projected Go handoff answers ``already_processed``. Mixed uploads fence
-only the detached subset and leave the shared archive with the projection.
+only untouched pending holds and preserve the shared archive.
 """
 
 from datetime import datetime, timedelta, timezone
@@ -95,38 +95,52 @@ def _fence(tx: Any, uid: str, job_id: str, content_id: str, now: float) -> tuple
     # Every read precedes every write (Firestore transaction rule).
     holds = {hold_id: tx.get('hold', uid, hold_id) for hold_id in hold_ids}
 
-    # A projected Go handoff has no trusted conversation IDs in this ledger.
-    # Never report it cancelled or erase an archive shared with it.
-    def projected_part(row):
-        return row.get('state') == 'awaiting_audio' or (
-            row.get('state') == 'retained'
-            and str(row.get('go_usage_job') or '').startswith('bp_go_')
-            and (row.get('go_usage_seconds', 0) > 0 or row.get('text_coverage'))
-        )
-
-    projected = any(projected_part(row) for row in holds.values() if row)
-    # Go can clear its source without completing the original legacy ledger.
-    # An outstanding key without its row cannot prove either cancellation or publication.
+    # Only a complete, pending set of untouched holds proves whole-upload cancellation.
+    # A Go projection can already have cleared its source without settling this ledger.
+    result = ledger.get('result') or {}
+    projected = bool(result.get('new_memories') or result.get('updated_memories'))
     pending_ids = set(ledger.get('pending_cap_hold_ids') or ())
-    uncertain = any(
-        key in pending_ids and (not row or row.get('state') in ERASED_HOLD_STATES) for key, row in holds.items()
-    )
-    partial = CancelResult(Outcome.ALREADY_PROCESSED if projected else Outcome.NOT_CANCELLABLE)
-    if ledger.get('partially_cancelled_hold_ids'):
-        pending = tuple(key for key, row in holds.items() if row and is_owner_cancelled_hold(row))
-        return partial, pending
+    uncertain = pending_ids != set(hold_ids) or bool(result.get('recovered_segments'))
     summary = tx.get('summary', uid, 'current')
     fenced: dict[str, dict] = {}
     for hold_id, row in holds.items():
         if not row or row.get('state') in ERASED_HOLD_STATES or is_owner_cancelled_hold(row):
+            uncertain = True
             continue
-        if projected_part(row):
+        if row.get('state') == 'awaiting_audio' or (
+            row.get('state') == 'retained' and (row.get('go_usage_seconds') or row.get('text_coverage'))
+        ):
+            projected = True
             continue
         if not _detached(row, now):
             return CancelResult(Outcome.IN_PROGRESS), ()
+        if (
+            hold_id not in pending_ids
+            or row.get('state') != 'held'
+            or any(
+                row.get(k)
+                for k in (
+                    'text_coverage',
+                    'go_usage_job',
+                    'batch_job_id',
+                    'processed_paths',
+                    'piece_receipts',
+                    'settled',
+                    'finalized',
+                    'failed_reconciliation',
+                    'ledger_already_settled',
+                )
+            )
+        ):
+            uncertain = True
+            continue
         fenced[hold_id] = row
+    partial = CancelResult(Outcome.ALREADY_PROCESSED if projected else Outcome.NOT_CANCELLABLE)
+    if ledger.get('partially_cancelled_hold_ids'):
+        pending = tuple(key for key, row in holds.items() if row and is_owner_cancelled_hold(row))
+        return partial, pending
     if projected and not fenced:
-        return CancelResult(Outcome.ALREADY_PROCESSED), ()
+        return partial, ()
     if not fenced:
         processed_ids = set()
         processed = False
@@ -163,7 +177,7 @@ def _fence(tx: Any, uid: str, job_id: str, content_id: str, now: float) -> tuple
         tx.put('summary', uid, 'current', cap_hold.summary_after(summary, delta_seconds, delta_count))
     updated = datetime.fromtimestamp(now, timezone.utc)
     if projected or uncertain:
-        pending = [key for key in ledger.get('pending_cap_hold_ids', hold_ids) if key not in fenced]
+        pending = sorted(pending_ids.difference(fenced))
         tx.put(
             'ledger',
             uid,

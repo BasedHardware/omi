@@ -90,7 +90,7 @@ def hold(seconds, **extra):
 
 
 def held_upload(store, holds=None, **ledger):
-    holds = {'h1': hold(30), 'h2': hold(10, state='retained', failed_reconciliation=True)} if holds is None else holds
+    holds = {'h1': hold(30), 'h2': hold(10)} if holds is None else holds
     for hold_id, row in holds.items():
         store.rows[('hold', OWNER, hold_id)] = row
     store.rows[('summary', OWNER, 'current')] = {'version': 2, 'seconds': 100.0, 'count': 5}
@@ -98,7 +98,7 @@ def held_upload(store, holds=None, **ledger):
         'job_id': JOB,
         'status': 'held',
         'dispatch_protocol': 'stt_cap_hold_v1',
-        'cap_hold_ids': sorted([*holds, 'h-settled']),
+        'cap_hold_ids': sorted(holds),
         'pending_cap_hold_ids': sorted(holds),
         'result': {'held_audio': True, 'new_memories': [], 'updated_memories': []},
         **ledger,
@@ -137,7 +137,7 @@ def test_held_legacy_upload_is_fenced_and_every_copy_erased():
     assert sorted(eraser.erased) == [f'chunks/{OWNER}/cap-held/10.wav.enc', f'chunks/{OWNER}/cap-held/30.wav.enc']
     assert eraser.archives == [(OWNER, JOB)]
     assert ('hold', OWNER, 'h1') not in store.rows and ('hold', OWNER, 'h2') not in store.rows
-    # Both holds had audio waiting; the card's running total drops by exactly that.
+    # Both unprocessed holds leave the owner's pending total.
     assert store.rows[('summary', OWNER, 'current')] == {'version': 2, 'seconds': 60.0, 'count': 3}
     ledger = store.rows[('ledger', OWNER, CONTENT)]
     assert ledger['status'] == 'owner_cancelled' and ledger['pending_cap_hold_ids'] == []
@@ -402,3 +402,28 @@ def test_mixed_cancellation_after_go_settlement_preserves_processed_part(state):
         assert ('hold', OWNER, 'h2') not in store.rows
         assert store.rows.get(key) == (None if state == 'gone' else processed)
         assert store.rows[('ledger', OWNER, CONTENT)]['raw_capture_paths'] == ['shared']
+
+
+@pytest.mark.parametrize(
+    'other',
+    [
+        None,
+        hold(30, state='retained', failed_reconciliation=True),
+        hold(30, piece_receipts={'piece': {'state': 'transcribed'}}),
+        hold(30, processed_paths=['piece']),
+        hold(30, batch_job_id='bp_go_job'),
+        hold(30, settled=True),
+    ],
+)
+def test_uncertain_or_accounted_part_prevents_whole_upload_cancellation(other):
+    store = MemoryLegacyStore()
+    rows = {'h2': hold(10)}
+    if other:
+        rows['h1'] = other
+    held_upload(store, rows, cap_hold_ids=['h1', 'h2'], raw_capture_paths=['shared'])
+    eraser = FakeLegacyEraser(store)
+    for _ in range(2):
+        assert cancel(store, eraser).outcome is Outcome.NOT_CANCELLABLE
+        assert store.rows.get(('hold', OWNER, 'h1')) == other
+        assert ('hold', OWNER, 'h2') not in store.rows
+        assert len(eraser.erased) == 1 and not eraser.archives
