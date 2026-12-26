@@ -448,7 +448,7 @@
     {
       "rule": "ui-sync-file-io",
       "path": "app/lib/providers/voice_recorder_provider.dart",
-      "count": 10,
+      "count": 9,
       "reason": "Voice recorder file handling during an explicit recording session (open, append, stat one file). Move to async I/O when this provider is next touched."
     },
     {
