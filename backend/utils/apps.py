@@ -39,6 +39,7 @@ from database.apps import (
     update_app_in_db,
     get_audio_apps_count,
     get_persona_by_uid_db,
+    get_persona_by_username_db,
     get_omi_personas_by_uid_db,
     get_api_key_by_hash_db,
     get_popular_apps_db,
@@ -46,7 +47,7 @@ from database.apps import (
 )
 from database.auth import get_user_name
 from database.persona_sources import save_persona_build
-from models.persona_sources import omi_writes_prompt, short_persona_description
+from models.persona_sources import omi_writes_prompt, short_persona_description, short_persona_prompt
 from database.account_deletion_marker import account_deletion_blocks_user_work
 from config.pusher_creator_filter import creator_filter_first_enabled
 from database.conversations import get_conversations
@@ -87,6 +88,7 @@ from database.users import get_stripe_connect_account_id
 from models.app import (
     GENERATED_PROMPT_MARK,
     App,
+    AppReview,
     UsageHistoryItem,
     UsageHistoryType,
     has_mcp_integration,
@@ -106,6 +108,34 @@ from utils.marketplace_reviewers import parse_marketplace_reviewers, is_marketpl
 import logging
 
 logger = logging.getLogger(__name__)
+
+
+def is_app_creator_deletion_blocked(
+    app: Optional[Dict[str, Any]], *, fail_closed: bool = True, fresh: bool = False
+) -> bool:
+    """Return True when the app or persona's creator is blocked by an account-deletion marker.
+
+    Preserved ``plugins_data`` records stay in Firestore after their creator's account is
+    deleted; this shared fence ensures they are neither visible nor usable in the product.
+    When ``fail_closed`` is True, an unavailable deletion authority hides the record.
+    """
+    if not isinstance(app, dict):
+        return False
+    creator_uid = app.get('uid')
+    if not isinstance(creator_uid, str) or not creator_uid.strip():
+        return False
+    try:
+        blocked = (
+            account_deletion_blocks_user_work(creator_uid, fresh=True)
+            if fresh
+            else account_deletion_blocks_user_work(creator_uid)
+        )
+        return bool(blocked)
+    except Exception as error:
+        if not fail_closed:
+            raise
+        logger.warning('app hidden because deletion authority is unavailable type=%s', type(error).__name__)
+        return True
 
 
 def active_app_creator_records(records):
@@ -552,9 +582,9 @@ def get_available_app_model_by_id(app_id: str, uid: str | None) -> Optional[App]
 
 def _app_is_available(app: Dict[str, Any], uid: str | None) -> bool:
     creator_uid = app.get('uid')
-    if isinstance(creator_uid, str) and account_deletion_blocks_user_work(creator_uid):
+    if isinstance(creator_uid, str) and creator_uid.strip() and account_deletion_blocks_user_work(creator_uid):
         return False
-    if creator_uid == uid:
+    if uid is not None and creator_uid == uid:
         return True
     if has_mcp_integration(app):
         return bool(app.get('approved') and not app['private'])
@@ -602,6 +632,82 @@ def get_available_app_by_id_with_reviews(app_id: str, uid: str | None) -> Dict[s
     apps_install = get_apps_installs_count([app['id']])
     app['installs'] = apps_install.get(app['id'], 0)
     return app
+
+
+def _pseudonymous_reviewer_id(app_id: str, reviewer_uid: str) -> str:
+    digest = hashlib.sha256(f'{app_id}:{reviewer_uid}'.encode('utf-8')).hexdigest()[:16]
+    return f'anon_{digest}'
+
+
+def _review_for_viewer(review: Any, *, app_id: str, app_owner_uid: Optional[str], viewer_uid: Optional[str]) -> Any:
+    """Keep real reviewer uid for the app owner or self; return a stable pseudonymous id otherwise."""
+    is_owner = viewer_uid is not None and viewer_uid == app_owner_uid
+    if isinstance(review, AppReview):
+        if is_owner or (viewer_uid is not None and review.uid == viewer_uid):
+            return review
+        anon_id = _pseudonymous_reviewer_id(app_id, review.uid) if review.uid else ''
+        return review.model_copy(update={'uid': anon_id})
+    if isinstance(review, dict):
+        raw_uid = review.get('uid')
+        if is_owner or (viewer_uid is not None and raw_uid == viewer_uid):
+            return dict(review)
+        projected = dict(review)
+        if isinstance(raw_uid, str) and raw_uid:
+            projected['uid'] = _pseudonymous_reviewer_id(app_id, raw_uid)
+        return projected
+    return review
+
+
+def reviews_for_viewer(
+    reviews: list[Any], *, app_id: str, app_owner_uid: Optional[str], viewer_uid: Optional[str]
+) -> list[Any]:
+    return [
+        _review_for_viewer(review, app_id=app_id, app_owner_uid=app_owner_uid, viewer_uid=viewer_uid)
+        for review in reviews
+    ]
+
+
+# No client reads these, so a response leaves them out for everyone. Buying an app takes only `payment_link`.
+_UNREAD_APP_FIELDS = (
+    'email',
+    'money_made',
+    'usage_count',
+    'payment_product_id',
+    'payment_price_id',
+    'payment_link_id',
+)
+
+
+def app_for_viewer(record: Optional[Dict[str, Any]], uid: str) -> Optional[App]:
+    """The whole App one signed-in person may read, or None if there is none for them.
+
+    Every route that returns an App to someone who may not own it builds it here. Other people's apps must be
+    public and approved, and come without their owner's fields. Chat, prompts and summaries use the stored record.
+    A prompt its owner typed stays readable: the desktop client applies it when chatting with the app. One that Omi
+    wrote holds the owner's facts and conversations, so other people get a short one in its place.
+    """
+    if not record:
+        return None
+    app = _safe_build_app(record)
+    if not app:
+        return None
+    hidden: Dict[str, Any] = dict.fromkeys(_UNREAD_APP_FIELDS)
+    if app.uid != uid:
+        if app.private or not app.approved:
+            return None
+        hidden['memory_prompt'] = None
+        hidden['reviews'] = reviews_for_viewer(app.reviews, app_id=app.id, app_owner_uid=app.uid, viewer_uid=uid)
+        if app.persona_prompt and omi_writes_prompt(record):
+            hidden['persona_prompt'] = short_persona_prompt(app.name)
+        if GENERATED_PROMPT_MARK in (app.chat_prompt or ''):
+            hidden['chat_prompt'] = None
+    return app.model_copy(update=hidden)
+
+
+def get_persona_for_viewer(username: str, uid: str) -> Optional[Dict[str, Any]]:
+    """The stored persona with this username, if this person may open it. Never return its prompt to them."""
+    persona = get_persona_by_username_db(username)
+    return persona if persona and app_for_viewer(persona, uid) and _app_is_available(persona, uid) else None
 
 
 def get_public_unapproved_apps(uid: str) -> List[Dict[str, Any]]:
@@ -933,7 +1039,7 @@ def is_audio_bytes_app_enabled(uid: str):
 
 def get_persona_by_uid(uid: str):
     persona = get_persona_by_uid_db(uid)
-    if persona:
+    if persona and not is_app_creator_deletion_blocked(persona):
         return persona
     return None
 
@@ -1277,7 +1383,22 @@ def verify_api_key(app_id: str, api_key: str) -> bool:
         api_key = api_key[3:]
     hashed_key = hashlib.sha256(api_key.encode()).hexdigest()
     stored_key = get_api_key_by_hash_db(app_id, hashed_key)
-    return stored_key is not None
+    if stored_key is None:
+        return False
+    try:
+        app = None
+        try:
+            app = get_app_cache_by_id(app_id)
+        except Exception:
+            app = None
+        if not isinstance(app, dict) or not app:
+            app = get_app_by_id_db(app_id)
+        if not app or is_app_creator_deletion_blocked(app, fail_closed=False):
+            return False
+    except Exception as error:
+        logger.warning('verify_api_key temporary check error type=%s', type(error).__name__)
+        raise HTTPException(status_code=503, detail='Temporarily unable to verify app status') from error
+    return True
 
 
 def app_has_action(app: Optional[Dict[str, Any]], action_name: str) -> bool:

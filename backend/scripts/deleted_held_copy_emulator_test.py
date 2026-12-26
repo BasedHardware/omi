@@ -40,6 +40,7 @@ from database import (
     legal_holds,
 )
 from config.conversation_purge_switches import HELD_COPIES_SINCE
+from config.record_wal_duplicate import DEVICE_ORIGINAL_FIELD
 from database.batch_pipeline_privacy import privacy_owner_key
 from utils.batch_pipeline import cap_hold_admission, go_session, owner_cancel
 from utils.batch_pipeline.cap_hold_admission import HeldAdmission, held_content_id
@@ -1325,21 +1326,36 @@ def shared_upload_whose_record_expires(owner):
 
 
 def last_card_of_a_recording(owner):
-    """The person deletes the only card. The upload names the recording, so the recording's own purge must reach it."""
+    """The person deletes the only card of a recording whose upload still waits for its words.
+
+    The recording's own purge owes the batch rows only when the recording has an original on the phone, as before.
+    Otherwise it leaves the unit whole, which another recording can share, and the copy goes with the slow rotation
+    once projection has dropped the words.
+    """
     end = purge_jobs._now()
     span = {'started_at': end - timedelta(minutes=1), 'finished_at': end}
     claims = [{'conversation_id': 'card', 'start': span['started_at'], 'end': end}]
-    for copy_waits in (True, False):
-        name = f'recording-{copy_waits}'
-        owner.conversation(name, recording=True, status='completed', claims=claims)
+    owner.known_to_batch()
+    owner.conversation('live', recording=True, status='completed')
+    for original in (True, False):
+        name, job = f'recording-{original}', f'bp_{original}'
+        phone = {DEVICE_ORIGINAL_FIELD: True} if original else {}
+        owner.conversation(name, recording=True, status='completed', claims=claims, **phone)
         owner.conversation('card', v3_derived=True, status='completed', v3_recording_ids=[name], **span)
-        if copy_waits:
-            owner.python_upload('bp_one', [name])
-            path = owner.held('h', job='bp_one')
+        owner.python_upload(job, [name] if original else [name, 'live'])
+        path = owner.held(f'h-{original}', job=job)
         owner.delete('card')
-        # Only an owner whose copy waits for words pays for the extra purge.
-        assert owner.purge_recording(name) == (('pending', 'done') if copy_waits else ('none', 'none')), copy_waits
-        owner.sweep()
+        assert owner.purge_recording(name) == (('pending', 'done') if original else ('none', 'none')), original
+        owner.sweep(slow_pass_arrived=True)
+        if not original:
+            owner.assert_kept(path)
+            for table, rows in (('jobs', (f'{job}-0', f'{job}-1')), ('intakes', (job,))):
+                for row in rows:
+                    assert owner.client.collection(f'{NS}_{table}').document(row).get().exists, (table, row)
+            owner.transcribed(f'{job}-0', **DROPPED)
+            owner.transcribed(f'{job}-1')
+            owner.complete(job, [name, 'live'])
+            owner.sweep(slow_pass_arrived=True)
         owner.assert_erased(path)
         assert not owner.reserved()
         for row in owner.user.collection('deleted_conversations').stream():
@@ -1407,6 +1423,7 @@ def card_deleted_while_a_manual_merge_takes_its_recording(owner):
     start = purge_jobs._now()
     spans = {name: {'started_at': start, 'finished_at': start + timedelta(minutes=1)} for name in ('source', 'kept')}
     for order in ('delete first', 'merge first'):
+        job = f'bp_{order[:5]}'
         claims = [
             {'conversation_id': card, 'start': span['started_at'], 'end': span['finished_at']}
             for card, span in spans.items()
@@ -1415,8 +1432,8 @@ def card_deleted_while_a_manual_merge_takes_its_recording(owner):
         for card in (*spans, 'merged'):
             span = spans.get(card, spans['source'])
             owner.conversation(card, v3_derived=True, status='completed', v3_recording_ids=['recording'], **span)
-        owner.python_upload('bp_one', ['recording'])
-        path = owner.held('h', job='bp_one')
+        owner.python_upload(job, ['recording'])
+        path = owner.held('h', job=job)
         source = owner.user.collection('conversations').document('source')
         steps = [
             lambda: conversation_tombstones.accept_deletion(owner.uid, 'source', firestore_client=owner.client),
@@ -1441,8 +1458,10 @@ def card_deleted_while_a_manual_merge_takes_its_recording(owner):
             owner.sweep(slow_pass_arrived=True)
             owner.assert_kept(path)
         assert not (recording.get().to_dict() or {})['claims'], order
-        assert owner.purge_recording('recording') == ('pending', 'done')
-        owner.sweep()
+        assert owner.purge_recording('recording') == ('none', 'none')
+        owner.transcribed(f'{job}-0', **DROPPED)
+        owner.complete(job, ['recording'])
+        owner.sweep(slow_pass_arrived=True)
         owner.assert_erased(path)
         for row in owner.user.collection('deleted_conversations').stream():
             row.reference.delete()

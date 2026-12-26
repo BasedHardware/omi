@@ -223,7 +223,6 @@ class AppReviewConfigReason(StrEnum):
     UNKNOWN = 'unknown'
     CREDENTIALS_UNAVAILABLE = 'credentials_unavailable'
     STORE_API_ERROR = 'store_api_error'
-    RECONCILIATION_REPAIR = 'reconciliation_repair'
     LIVE_HIDE_CLEARED = 'live_hide_cleared'
     SUBMISSION_TOKEN_UNAVAILABLE = 'submission_token_unavailable'
     SUBMISSION_TOKEN_REJECTED = 'submission_token_rejected'
@@ -450,6 +449,16 @@ class ConsumerReason(StrEnum):
     EMPTY_OUTPUT_BLOCKED = 'empty_output_blocked'
     V3_CUSTODY_CONFLICT = 'v3_custody_conflict'
     TRANSCRIPT_UNREADABLE = 'transcript_unreadable'
+    LATE_WORDS_OFF = 'late_words_off'
+
+
+class LateNotesSkipReason(StrEnum):
+    """Why an extra notes run for late words was not made."""
+
+    UNKNOWN = 'unknown'
+    LIMIT = 'limit'
+    UNREADABLE = 'unreadable'
+    EXPIRED = 'expired'
 
 
 class RampReason(StrEnum):

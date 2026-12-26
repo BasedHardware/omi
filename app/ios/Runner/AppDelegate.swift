@@ -251,9 +251,41 @@ final class QuickActionsIconPatcher: NSObject {
     return launched
   }
 
+  private static func processStartMicros() -> Int64? {
+    var mib = [CTL_KERN, KERN_PROC, KERN_PROC_PID, getpid()]
+    var info = kinfo_proc()
+    var size = MemoryLayout<kinfo_proc>.size
+    guard sysctl(&mib, 4, &info, &size, nil, 0) == 0, size == MemoryLayout<kinfo_proc>.size else { return nil }
+    let start = info.kp_proc.p_un.__p_starttime
+    guard start.tv_sec > 0 else { return nil }
+    return Int64(start.tv_sec) * 1_000_000 + Int64(start.tv_usec)
+  }
+
   func didInitializeImplicitFlutterEngine(_ engineBridge: FlutterImplicitEngineBridge) {
     GeneratedPluginRegistrant.register(with: engineBridge.pluginRegistry)
     let messenger = engineBridge.applicationRegistrar.messenger()
+    FlutterMethodChannel(name: "com.omi/launch", binaryMessenger: messenger).setMethodCallHandler { call, result in
+      switch call.method {
+      case "processStartMicros":
+        result(AppDelegate.processStartMicros())
+      case "clearLaunchBadge":
+        // iOS 15 only has a synchronous setter. Leave the existing badge alone there.
+        guard #available(iOS 16.0, *) else { return result(nil) }
+        DispatchQueue.global(qos: .utility).async {
+          UNUserNotificationCenter.current().setBadgeCount(0) { error in
+            DispatchQueue.main.async {
+              if error != nil {
+                result(FlutterError(code: "badge_clear_failed", message: nil, details: nil))
+              } else {
+                result(nil)
+              }
+            }
+          }
+        }
+      default:
+        result(FlutterMethodNotImplemented)
+      }
+    }
     FlutterMethodChannel(name: "com.omi/bee_clipboard", binaryMessenger: messenger).setMethodCallHandler { call, result in
       guard call.method == "copy", let key = call.arguments as? String else { return result(FlutterMethodNotImplemented) }
       UIPasteboard.general.setItems([["public.utf8-plain-text": key]],
@@ -1810,8 +1842,8 @@ enum OmiBluetoothLaunchDiagnostics {
   }
 
   /// Dart's SharedPreferences key ("flutter." prefix). A background relaunch has no Flutter scene; a
-  /// question native could not keep (no audio, or the file write failed) is counted here and Dart
-  /// reports the count once its engine runs.
+  /// question native could not keep (nobody signed in, no audio, or the file write failed) is counted
+  /// here and Dart reports the count once its engine runs.
   static let buttonTapsBeforeFlutterKey = "flutter.pendantButtonTapsBeforeFlutter"
 
   static func recordButtonTapBeforeFlutter() {

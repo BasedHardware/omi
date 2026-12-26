@@ -20,11 +20,11 @@ from config.conversation_purge_switches import held_copies_deleted_since
 from database.conversation_batch_purge_jobs import COLLECTION, TOMBSTONES
 from database.conversation_tombstones import TAKEN_IN_FIELDS, taken_in_by
 from database.go_conversation_purge import MAX_MERGE_HOPS
-from database.held_copy_waits import HOLDS
 from database.sync_ledger import is_valid_completed_sync_content_result, sync_content_reference
 from utils.observability.held_content import record_copy_kept
 from utils.observability.reasons import HeldCopyKeptReason as Kept
 
+HOLDS = 'stt_cap_holds'
 OWNER, DUE, ASKED, PENDING = (
     'held_copy_owner',
     'held_copy_due_at',

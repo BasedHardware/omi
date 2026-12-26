@@ -2,12 +2,13 @@
 """Mint an ephemeral Firebase ID token for a release probe.
 
 The script reads the existing Firebase web API key from Secret Manager and
-creates a five-minute custom token for the fixed non-human release-probe UID.
-It can either sign remotely with the authenticated deploy identity or sign
-locally with an explicit mode-0600 service-account credential. The local path
-rejects a signer from a different Firebase project before using its key. The
-caller separately names the expected Firebase auth project, and the exchanged
-ID token must match that audience and issuer.
+obtains an ID token for the fixed non-human release-probe UID (`omi-release-probe`).
+It can sign in directly as that fixed synthetic user via `--probe-password-secret`
+(dev lanes, no IAM `signJwt` needed), sign a five-minute custom token remotely
+with the authenticated deploy identity, or sign locally with an explicit
+mode-0600 service-account credential. The caller separately names the expected
+Firebase auth project, and the exchanged ID token must match that audience,
+issuer, and subject (`omi-release-probe`).
 
 The script never prints a credential, request body, response body, or upstream
 error body. The ID token is written only to a mode-0600 file owned by the
@@ -19,6 +20,7 @@ from __future__ import annotations
 
 import argparse
 import base64
+import http.client
 import json
 import os
 import re
@@ -39,14 +41,20 @@ from typing import Any, Sequence
 # tests/unit/test_release_probe_exemption.py asserts the two literals match.
 PROBE_UID = 'omi-release-probe'
 FIREBASE_API_KEY_SECRET = 'FIREBASE_API_KEY'
+DEFAULT_PROBE_PASSWORD_SECRET = 'FIREBASE_RELEASE_PROBE_PASSWORD_CREDENTIALS'
 CUSTOM_TOKEN_AUDIENCE = 'https://identitytoolkit.googleapis.com/google.identity.identitytoolkit.v1.IdentityToolkit'
 IAM_CREDENTIALS_URL = 'https://iamcredentials.googleapis.com/v1'
 IDENTITY_TOOLKIT_URL = 'https://identitytoolkit.googleapis.com/v1/accounts:signInWithCustomToken'
+PASSWORD_SIGN_IN_URL = 'https://identitytoolkit.googleapis.com/v1/accounts:signInWithPassword'
 CUSTOM_TOKEN_TTL_SECONDS = 300
 HTTP_TIMEOUT_SECONDS = 30
 MAX_TOKEN_CHARS = 8192
 MAX_SIGNER_CREDENTIAL_BYTES = 65536
+MAX_PROBE_PASSWORD_SECRET_BYTES = 4096
+MAX_EMAIL_CHARS = 320
+MAX_PASSWORD_CHARS = 1024
 FIREBASE_PROJECT_ID_PATTERN = re.compile(r'^[a-z][a-z0-9-]{4,62}$')
+SECRET_NAME_PATTERN = re.compile(r'^[A-Za-z0-9_-]{1,255}$')
 
 
 class ProbeTokenError(RuntimeError):
@@ -72,7 +80,9 @@ def _run_gcloud(args: Sequence[str], *, stage: str) -> str:
     return completed.stdout.strip()
 
 
-def _access_secret(project: str) -> str:
+def _access_named_secret(project: str, secret_name: str, *, stage: str) -> str:
+    if not SECRET_NAME_PATTERN.fullmatch(secret_name):
+        raise ProbeTokenError(stage, 'invalid_secret_name')
     value = _run_gcloud(
         [
             'gcloud',
@@ -80,14 +90,76 @@ def _access_secret(project: str) -> str:
             'versions',
             'access',
             'latest',
-            f'--secret={FIREBASE_API_KEY_SECRET}',
+            f'--secret={secret_name}',
             f'--project={project}',
         ],
-        stage='secret_access',
+        stage=stage,
     )
     if not value:
-        raise ProbeTokenError('secret_access')
+        raise ProbeTokenError(stage)
     return value
+
+
+def _access_secret(project: str) -> str:
+    return _access_named_secret(project, FIREBASE_API_KEY_SECRET, stage='secret_access')
+
+
+def _parse_json_object_no_duplicates(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    result: dict[str, Any] = {}
+    for key, value in pairs:
+        if key in result:
+            raise ProbeTokenError('probe_credentials', 'invalid_credentials')
+        result[key] = value
+    return result
+
+
+def _parse_probe_password_credentials(raw: str) -> tuple[str, str]:
+    if not raw or len(raw.encode('utf-8')) > MAX_PROBE_PASSWORD_SECRET_BYTES:
+        raise ProbeTokenError('probe_credentials', 'invalid_credentials')
+    payload: Any = None
+    try:
+        try:
+            payload = json.loads(raw, object_pairs_hook=_parse_json_object_no_duplicates)
+        except json.JSONDecodeError as error:
+            raise ProbeTokenError('probe_credentials', 'invalid_credentials') from error
+        if not isinstance(payload, dict) or set(payload.keys()) != {'email', 'password'}:
+            raise ProbeTokenError('probe_credentials', 'invalid_credentials')
+        email = payload.get('email')
+        password = payload.get('password')
+        if (
+            not isinstance(email, str)
+            or not email
+            or '@' not in email
+            or len(email) > MAX_EMAIL_CHARS
+            or any(ch.isspace() for ch in email)
+            or not isinstance(password, str)
+            or not password
+            or len(password) > MAX_PASSWORD_CHARS
+            or '\n' in password
+            or '\r' in password
+        ):
+            raise ProbeTokenError('probe_credentials', 'invalid_credentials')
+        return email, password
+    finally:
+        if isinstance(payload, dict):
+            payload.clear()
+
+
+def _sign_in_with_password(email: str, password: str, firebase_api_key: str) -> str:
+    url = f'{PASSWORD_SIGN_IN_URL}?key={urllib.parse.quote(firebase_api_key, safe="")}'
+    payload = _request_json(
+        url,
+        body={'email': email, 'password': password, 'returnSecureToken': True},
+        access_token=None,
+        stage='firebase_password_sign_in',
+    )
+    try:
+        id_token = payload.get('idToken')
+    finally:
+        payload.clear()
+    if not isinstance(id_token, str) or not id_token or len(id_token) > MAX_TOKEN_CHARS:
+        raise ProbeTokenError('firebase_password_sign_in', 'invalid_response')
+    return id_token
 
 
 def _validated_service_account(account: str, stage: str, *, firebase_project: str | None = None) -> str:
@@ -153,7 +225,7 @@ def _request_json(
             payload = json.loads(response.read().decode('utf-8'))
     except urllib.error.HTTPError as error:
         raise ProbeTokenError(stage, _http_error_class(int(error.code))) from error
-    except (urllib.error.URLError, OSError, TimeoutError) as error:
+    except (urllib.error.URLError, http.client.HTTPException, OSError, TimeoutError) as error:
         raise ProbeTokenError(stage, 'transport_error') from error
     except (UnicodeDecodeError, json.JSONDecodeError) as error:
         raise ProbeTokenError(stage, 'invalid_response') from error
@@ -356,23 +428,45 @@ def mint_probe_token(
     *,
     signer_credentials_file: Path | None = None,
     signer_service_account: str | None = None,
+    probe_password_secret: str | None = None,
 ) -> str:
+    auth_modes = sum(
+        1
+        for mode in (
+            signer_credentials_file is not None,
+            bool(signer_service_account),
+            probe_password_secret is not None,
+        )
+        if mode
+    )
+    if auth_modes > 1:
+        raise ProbeTokenError('auth_mode', 'conflicting_arguments')
+
     firebase_api_key = ''
     service_account = ''
     access_token = ''
     custom_token = ''
+    raw_probe_secret = ''
+    probe_email = ''
+    probe_password = ''
     id_token = ''
     try:
         firebase_api_key = _access_secret(secret_project)
-        if signer_credentials_file is None:
+        if probe_password_secret is not None:
+            # Sign in directly as the one fixed synthetic release-probe user
+            # (uid == PROBE_UID). This path signs in only as the fixed probe
+            # user; the exchanged ID token is still verified below for aud, iss,
+            # and sub == PROBE_UID.
+            raw_probe_secret = _access_named_secret(
+                secret_project,
+                probe_password_secret,
+                stage='probe_credentials',
+            )
+            probe_email, probe_password = _parse_probe_password_credentials(raw_probe_secret)
+            id_token = _sign_in_with_password(probe_email, probe_password, firebase_api_key)
+        elif signer_credentials_file is None:
             # Identity Toolkit only accepts a custom token whose signer is
-            # authorized for the Firebase project. The development backend
-            # authenticates against production Firebase, so a development
-            # deploy identity cannot sign for it -- that is why the manual
-            # development lane failed at custom_token_signing. Naming the
-            # Firebase project's own signer and impersonating it (requires
-            # roles/iam.serviceAccountTokenCreator on that account) resolves
-            # the mismatch without moving the runtime off production auth.
+            # authorized for the Firebase project.
             service_account = (
                 _validated_service_account(
                     signer_service_account,
@@ -394,9 +488,10 @@ def mint_probe_token(
                 raise ProbeTokenError('signer_service_account', 'project_mismatch')
             access_token = _access_token()
             custom_token = _signed_custom_token(service_account, access_token)
+            id_token = _exchange_custom_token(custom_token, firebase_api_key)
         else:
             custom_token = _signed_custom_token_locally(signer_credentials_file, firebase_project)
-        id_token = _exchange_custom_token(custom_token, firebase_api_key)
+            id_token = _exchange_custom_token(custom_token, firebase_api_key)
         _validate_firebase_id_token_claims(id_token, firebase_project)
         return id_token
     finally:
@@ -404,6 +499,9 @@ def mint_probe_token(
         service_account = ''
         access_token = ''
         custom_token = ''
+        raw_probe_secret = ''
+        probe_email = ''
+        probe_password = ''
         id_token = ''
 
 
@@ -441,11 +539,40 @@ def parse_args(argv: Sequence[str]) -> argparse.Namespace:
         '--signer-service-account',
         help=(
             'Service account to sign the custom token as, via IAM signJwt. '
-            'Use when the Firebase auth project differs from the deploy identity project.'
+            'Mutually exclusive with --signer-credentials-file and --probe-password-secret.'
+        ),
+    )
+    parser.add_argument(
+        '--probe-password-secret',
+        help=(
+            'Secret Manager secret name in --secret-project containing JSON '
+            '{"email","password"} for the fixed synthetic omi-release-probe user. '
+            'Signs in via Identity Toolkit signInWithPassword without IAM signJwt. '
+            'Mutually exclusive with --signer-service-account and --signer-credentials-file.'
         ),
     )
     parser.add_argument('--token-output', required=True, type=Path)
     return parser.parse_args(argv)
+
+
+def _print_probe_credentials_remediation(secret_project: str, secret_name: str) -> None:
+    """Name the active identity and both denial causes for probe secret access failures (stderr only)."""
+    try:
+        caller = _active_service_account()
+    except (ProbeTokenError, OSError):
+        caller = ''
+    caller_label = caller if caller else '<unresolved deploy identity>'
+    print(
+        f'Unable to read probe credentials secret {secret_name} in project {secret_project} '
+        f'(active identity: {caller_label}).',
+        file=sys.stderr,
+    )
+    print(
+        'Check the active identity first: a rotated credential for another service account '
+        'produces this same failure. Otherwise verify the secret exists and grant '
+        'roles/secretmanager.secretAccessor on that secret to the deploy identity.',
+        file=sys.stderr,
+    )
 
 
 def _print_signing_permission_remediation(signer: str, firebase_project: str) -> None:
@@ -494,18 +621,32 @@ def main(argv: Sequence[str] | None = None) -> int:
     try:
         if not FIREBASE_PROJECT_ID_PATTERN.fullmatch(args.firebase_project):
             raise ProbeTokenError('firebase_project')
-        if args.signer_credentials_file is not None and args.signer_service_account:
-            raise ProbeTokenError('signer_service_account')
+        auth_modes = sum(
+            1
+            for mode in (
+                args.signer_credentials_file is not None,
+                bool(args.signer_service_account),
+                args.probe_password_secret is not None,
+            )
+            if mode
+        )
+        if auth_modes > 1:
+            raise ProbeTokenError('auth_mode', 'conflicting_arguments')
         token = mint_probe_token(
             args.secret_project,
             args.firebase_project,
             signer_credentials_file=args.signer_credentials_file,
             signer_service_account=args.signer_service_account,
+            probe_password_secret=args.probe_password_secret,
         )
         write_token(args.token_output, token)
     except ProbeTokenError as error:
         if error.stage == 'custom_token_signing' and error.error_class == 'permission_denied':
             _print_signing_permission_remediation(args.signer_service_account or '', args.firebase_project)
+        elif (
+            error.stage == 'probe_credentials' and error.error_class == 'command_failed' and args.probe_password_secret
+        ):
+            _print_probe_credentials_remediation(args.secret_project, args.probe_password_secret)
         print(
             json.dumps(
                 {

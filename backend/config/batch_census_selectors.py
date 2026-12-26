@@ -142,6 +142,15 @@ EXCEPTIONS: dict[str, SelectorException] = {
         'Replace with held seconds kept on the allowance owner row',
         '1f148f0ee3533f3a94ef7be85399521e2e5bc6b3ca04622f8f70de4eecc6170f',
     ),
+    'database.late_upload_receipts.has_deciding_receipt': SelectorException(
+        'sync intake / SCA-3376',
+        'One late upload asks whether any receipt could change its refusal; a full page takes the full route',
+        4,
+        'once per qualifying late upload; no recurring selector or cursor',
+        date(2027, 1, 31),
+        'delete with SYNC_EARLY_SESSION_CONFLICT_ENABLED',
+        'b5ffebb360319169c82daeb37e3a561eee9d220b3ef278144a5cc683a95e855a',
+    ),
     'database.missing_target_placement_reads.committed_between': SelectorException(
         'omi-pipeline',
         'One owner\'s committed units in the 18 minutes either side of a held unit: a grouping read, not a due selector',
@@ -429,14 +438,6 @@ EXCEPTIONS: dict[str, SelectorException] = {
         'elected cap-hold gauge tick',
         'Publish aged hold distribution from owner transitions',
         'ad0c4d77ced2cff670a3de55eaecf24d3c62407dfb22528636e41fa5f6821067',
-    ),
-    'database.held_copy_waits.awaits_words': _legacy(
-        'Existence read for one owner when their recording is erased, not a recurring page',
-        1,
-        'one read per erased recording',
-        'Name the hold row on the upload record',
-        'be68a1c3590135521d72cab3789c6104db900e888d4c7356fc11b3d7f95f9f69',
-        owner='support / legal holds',
     ),
     'database.cap_hold_redrive.page': _legacy(
         'Paid-first probe examines 64 rows so a free-owner page cannot take every work slot',

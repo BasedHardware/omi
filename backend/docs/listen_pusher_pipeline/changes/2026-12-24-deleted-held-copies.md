@@ -43,11 +43,11 @@ Python rows. It writes no reason there. It reads the upload before the hold, bec
 upload loses the part, and a release refuses if the hold was marked meanwhile. It asks again on each round, and the
 copy stays while the living conversation exists.
 
-Deleting the last card of a v3 recording purges the recording itself. `claim_audio_purge` owes the batch purge for
-every owner with a copy behind an unfinished upload, whether or not that upload names the recording. So such an
-owner's other recordings wait for one batch purge too, about 80 reads for an owner with one upload and more with every
-batch row the owner has. Asking first which uploads name the recording would need all their parts inside the claim's
-transaction.
+Deleting the last card of a v3 recording purges the recording itself. `claim_audio_purge` owes the batch purge under
+the same conditions as before, mostly for a recording with an original on the phone, and that purge releases the copy.
+For any other recording this change starts no batch purge, because one unit can hold the speech of two recordings and
+the purge would take the living one's part as well. Its copy goes with the slow rotation, as before, once projection has
+dropped the words.
 
 Copies that no delete touched keep their place in the slow rotation. Every erase rechecks the legal hold and takes the
 background gate from [the earlier change](2026-12-24-background-erase-gate.md), so live audio stays open.

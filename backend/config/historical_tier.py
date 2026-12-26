@@ -109,7 +109,7 @@ def applies(capture_start: Any, trust: Any, now: Any = None) -> bool:
 
 
 def batch_historical_only(entry: Mapping[str, Any], item: Any, now: float) -> bool:
-    """A metered release carries its own proof, even with an untrusted or recent clock."""
+    """A release mark (``backlog_release.mark``) carries its own proof, whatever the clock says."""
     return default_on(BATCH_ONLY_ENV) and (
         entry.get('backlog_release') is True or applies(item.capture_at, item.capture_time_trust, now)
     )
