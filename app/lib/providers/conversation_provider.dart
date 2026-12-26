@@ -1505,8 +1505,8 @@ class ConversationProvider extends ChangeNotifier with WidgetsBindingObserver {
     return null;
   }
 
-  /// Buckets conversations into day-keyed groups, sorted newest-first both
-  /// at the day-group level and within each day.
+  /// Sorts days and their rows newest-first. The stable sort preserves server
+  /// order when effective timestamps tie, including across page boundaries.
   ///
   /// Why the explicit re-ordering at the end matters: the backend returns
   /// conversations ordered by `created_at` DESC, but we bucket by
@@ -1527,7 +1527,7 @@ class ConversationProvider extends ChangeNotifier with WidgetsBindingObserver {
     }
 
     for (final list in grouped.values) {
-      list.sort((a, b) => (b.startedAt ?? b.createdAt).compareTo(a.startedAt ?? a.createdAt));
+      mergeSort(list, compare: (a, b) => (b.startedAt ?? b.createdAt).compareTo(a.startedAt ?? a.createdAt));
     }
 
     final sortedKeys = grouped.keys.toList()..sort((a, b) => b.compareTo(a));
