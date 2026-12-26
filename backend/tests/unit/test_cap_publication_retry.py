@@ -384,7 +384,9 @@ class _Blob:
             return False
         return True
 
-    def delete(self, if_generation_match=None, timeout=10, retry=None) -> None:
+    def delete(self, if_generation_match=None, timeout=10, retry=None, if_metageneration_match=None) -> None:
+        if if_metageneration_match is not None and if_metageneration_match != self.metageneration:
+            raise PreconditionFailed('metageneration')
         stored = self.bucket.objects.get(self.name)
         if stored is None or not stored.alive:
             raise NotFound(self.name)
@@ -1903,3 +1905,44 @@ def test_discovery_continues_after_the_row_a_sweep_stopped_at(monkeypatch):
     cap_hold_redrive.store.resume_after('cleanup', 'users/a/stt_cap_holds/0')
     cap_hold_redrive.store.discover('cleanup', limit=3)
     assert starts == [None, 'users/a/stt_cap_holds/0']
+
+
+@pytest.mark.parametrize('source', ['pre_claim', 'old_listener', 'guarded_listener', 'expired'])
+def test_new_sync_protects_old_and_new_rows_with_listen_gate_off(store, monkeypatch, source):
+    client = _guarded(monkeypatch)
+    legal_holds.place_legal_hold(UID, issuer='admin')
+    monkeypatch.delenv('CAP_HOLD_GUARDED_SYNC_READY', raising=False)
+    identity, fragment = Publication(UID).identity, Publication(UID).identity
+    path = _plant_fragment_row(store, identity, fragment)
+    ref = _Doc(store, identity)
+    if source == 'pre_claim':
+        store.docs[identity].update(state='held', staging_cleanup=True)
+    elif source == 'old_listener':
+        # The previous listener committed the minute but its inline delete failed.
+        with monkeypatch.context() as failed:
+            failed.setattr(_Blob, 'delete', Mock(side_effect=TimeoutError()))
+            with pytest.raises(TimeoutError):
+                live_cap_staging.seal(UID, identity, guarded=False)
+        store.deletes.clear()
+    else:
+        expired = source == 'expired'
+        assert live_cap_staging.seal(UID, identity, guarded=not expired, expired_only=expired)
+    assert live_cap_staging.cleanup(UID, ref)
+    assert store.docs[identity]['staging_cleanup'] and store.bucket.objects[path].alive
+    assert not store.deletes
+    client.rows.pop(('legal_holds', UID))
+    live_cap_staging.cleanup(UID, ref)
+    assert not store.docs[identity]['staging_cleanup'] and not store.bucket.objects[path].alive
+
+
+def test_old_cleanup_cannot_be_restored_while_a_guarded_retry_exists(store, monkeypatch):
+    client = _guarded(monkeypatch)
+    legal_holds.place_legal_hold(UID, issuer='admin')
+    identity, fragment = Publication(UID).identity, Publication(UID).identity
+    path = _plant_fragment_row(store, identity, fragment)
+    assert live_cap_staging.seal(UID, identity, guarded=True)
+    assert store.docs[identity]['staging_cleanup'] and store.bucket.objects[path].alive
+    # Model an unsafe rollback. Old cleanup ignores the account hold even on an already sealed row.
+    assert not live_cap_staging.seal(UID, identity, guarded=False)
+    assert not store.docs[identity]['staging_cleanup'] and not store.bucket.objects[path].alive
+    assert store.bucket.objects[store.docs[identity]['audio_path']].alive

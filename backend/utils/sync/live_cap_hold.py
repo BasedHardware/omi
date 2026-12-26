@@ -66,6 +66,14 @@ def fragments_enabled() -> bool:
     return os.getenv('CAP_HOLD_LIVE_FRAGMENT_ENABLED', 'true').lower() == 'true'
 
 
+def guarded_sync_ready() -> bool:
+    """Opt in only after every old sweep handler has drained."""
+    try:
+        return os.getenv('CAP_HOLD_GUARDED_SYNC_READY') == 'true'
+    except Exception:
+        return False
+
+
 def _encode_audio(uid: str, data: bytes, rate: int, fragmented: bool) -> bytes:
     with cap_hold.recovery_directory(uid) as directory:
         path = str(Path(directory) / 'source.opus')
@@ -192,6 +200,7 @@ class LiveHeldAudio:
         self.host = host
         _ACTIVE.add(self)
         self.fragmented = fragments_enabled()
+        self._guarded_cleanup = guarded_sync_ready()
         self.bound = MAX_PENDING_SECONDS if self.fragmented else CHUNK_SECONDS
         self._group = None
         self._group_key = None
@@ -382,7 +391,13 @@ class LiveHeldAudio:
         if self._group is None:
             return
         try:
-            await run_blocking(storage_executor, live_cap_staging.seal, self.host.request.uid, self._group.identity)
+            await run_blocking(
+                storage_executor,
+                live_cap_staging.seal,
+                self.host.request.uid,
+                self._group.identity,
+                guarded=self._guarded_cleanup,
+            )
         except Exception as error:
             if not self._group_parts:
                 raise
