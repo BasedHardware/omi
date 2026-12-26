@@ -178,6 +178,102 @@ void main() {
     expect((sent.single.$2['task'] as Map)['dismiss_reason'], 'not_mine');
   });
 
+  testWidgets('an answer that did not save keeps the sheet, the edited task and says so', (tester) async {
+    final answers = <Map<String, dynamic>>[];
+    ApiResult<int> reply = const ApiFailure(ApiProblem(ApiProblemKind.transport));
+    final provider = ReviewProvider(
+      isEligible: () => true,
+      reportChannel: (_, {appBuild}) async => const ApiSuccess<void>(null),
+      loadItems: () async => const ApiSuccess(ReviewItemsResponse(items: [_task], remainingToday: 1)),
+      loadOpenLoopCards: () async => const ApiSuccess(OpenLoopCardsResponse(cards: [])),
+      sendAnswer: (item, answer) async {
+        answers.add(answer.toJson(item.kind));
+        return reply;
+      },
+    );
+    await provider.load();
+    await tester.pumpWidget(_host(
+      provider,
+      Builder(
+        builder: (context) =>
+            TextButton(onPressed: () => showReviewItemSheet(context, _task), child: const Text('open')),
+      ),
+    ));
+    await tester.tap(find.text('open'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byKey(const Key('review_task_title')), 'Send the signed SOW to Mia');
+    await tester.tap(find.byKey(const Key('review_task_add')));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Send the signed SOW to Mia').hitTestable(), findsOneWidget);
+    expect(find.text('Couldn’t save your answer. Try again.').hitTestable(), findsOneWidget);
+
+    reply = const ApiSuccess(0);
+    await tester.tap(find.byKey(const Key('review_task_add')));
+    await tester.pumpAndSettle();
+    expect(find.byType(ReviewItemDetail), findsNothing);
+    expect((answers.last['task'] as Map)['edited_description'], 'Send the signed SOW to Mia');
+  });
+
+  testWidgets('an answer cannot be left while it sends, so a late failure keeps the edited task', (tester) async {
+    final answer = Completer<ApiResult<int>>();
+    final provider = ReviewProvider(
+      isEligible: () => true,
+      reportChannel: (_, {appBuild}) async => const ApiSuccess<void>(null),
+      loadItems: () async => const ApiSuccess(ReviewItemsResponse(items: [_task], remainingToday: 1)),
+      loadOpenLoopCards: () async => const ApiSuccess(OpenLoopCardsResponse(cards: [])),
+      sendAnswer: (_, __) => answer.future,
+    );
+    await provider.load();
+    await tester.pumpWidget(_host(
+      provider,
+      Builder(
+        builder: (context) =>
+            TextButton(onPressed: () => showReviewItemSheet(context, _task), child: const Text('open')),
+      ),
+    ));
+    await tester.tap(find.text('open'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byKey(const Key('review_task_title')), 'Send the signed SOW to Mia');
+    await tester.tap(find.byKey(const Key('review_task_add')));
+    await tester.pump(const Duration(milliseconds: 100));
+
+    await tester.tapAt(const Offset(20, 20)); // the scrim
+    await tester.pump(const Duration(milliseconds: 500));
+    answer.complete(const ApiFailure(ApiProblem(ApiProblemKind.transport)));
+    await tester.pumpAndSettle();
+    expect(find.text('Send the signed SOW to Mia').hitTestable(), findsOneWidget);
+    expect(find.text('Couldn’t save your answer. Try again.').hitTestable(), findsOneWidget);
+
+    await tester.tapAt(const Offset(20, 20));
+    await tester.pumpAndSettle();
+    expect(find.byType(ReviewItemDetail), findsNothing, reason: 'after the answer it closes');
+  });
+
+  testWidgets('a question answered elsewhere closes its sheet and says why', (tester) async {
+    final provider = ReviewProvider(
+      isEligible: () => true,
+      reportChannel: (_, {appBuild}) async => const ApiSuccess<void>(null),
+      loadItems: () async => const ApiSuccess(ReviewItemsResponse(items: [_task], remainingToday: 1)),
+      loadOpenLoopCards: () async => const ApiSuccess(OpenLoopCardsResponse(cards: [])),
+      sendAnswer: (_, __) async => const ApiFailure(ApiProblem(ApiProblemKind.rejected, statusCode: 409)),
+    );
+    await provider.load();
+    await tester.pumpWidget(_host(
+      provider,
+      Builder(
+        builder: (context) =>
+            TextButton(onPressed: () => showReviewItemSheet(context, _task), child: const Text('open')),
+      ),
+    ));
+    await tester.tap(find.text('open'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('review_task_add')));
+    await tester.pumpAndSettle();
+    expect(find.byType(ReviewItemDetail), findsNothing);
+    expect(find.text('This question is out of date, so nothing changed.').hitTestable(), findsOneWidget);
+  });
+
   testWidgets('the Home entry draws nothing while Review is off, and hides when caught up', (tester) async {
     final off = ReviewProvider(
         isEligible: () => true,

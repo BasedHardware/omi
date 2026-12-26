@@ -934,12 +934,12 @@ ROLLBACK_PACKET_FIELDS = {
     "traffic_distribution",
 }
 ROLLBACK_POLICY_EXPECTED = {
-    "AUDIO_CANONICAL_REGIONAL_RAW_LIVE_PERCENT": "0",
     "AUDIO_CANONICAL_REGIONAL_WAL_PERCENT": "1",
     "AUDIO_CANONICAL_REGIONAL_RAW_LIVE_ENABLED": "true",
     "BUCKET_AUDIO_CANONICAL_REGIONAL": "omi-audio-canonical-uc1",
     "BUCKET_AUDIO_DERIVED": "omi-audio-derived-uc1",
 }
+ROLLBACK_RAW_LIVE_PERCENT_KEY = "AUDIO_CANONICAL_REGIONAL_RAW_LIVE_PERCENT"
 PUSHER_WORKFLOW_PATH = ".github/workflows/gcp_backend_pusher.yml"
 PREROLL_RECEIPT_BASE_FIELDS = {
     "schema",
@@ -1112,7 +1112,7 @@ def deployment_template_sha256(deployment: dict[str, Any]) -> str:
 
 
 def rollback_policy_errors(manifest_path: Path) -> list[str]:
-    """The recorded pre-roll Pusher policy must restore 0% raw-live, WAL, both buckets and discovery."""
+    """The recorded pre-roll Pusher policy must declare raw-live, WAL, both buckets and its enable switch."""
     try:
         projection = pusher_runtime_env_projection(manifest_path)
     except (OSError, ValueError, TypeError, KeyError, AttributeError, yaml.YAMLError) as exc:
@@ -1124,6 +1124,12 @@ def rollback_policy_errors(manifest_path: Path) -> list[str]:
         value = entry.get("value") if isinstance(entry, dict) else None
         if value != expected:
             errors.append(f"pre-roll Pusher policy {key} must be {expected!r}, got {value!r}")
+    entry = pusher_env.get(ROLLBACK_RAW_LIVE_PERCENT_KEY)
+    value = entry.get("value") if isinstance(entry, dict) else None
+    if not isinstance(value, str) or not value.isdigit() or not 0 <= int(value) <= 100:
+        errors.append(
+            f"pre-roll Pusher policy {ROLLBACK_RAW_LIVE_PERCENT_KEY} must declare a percentage 0-100, got {value!r}"
+        )
     return errors
 
 
@@ -1649,6 +1655,13 @@ def verify_rollback_restored(
         for key, expected in ROLLBACK_POLICY_EXPECTED.items():
             if env.get(key) != expected:
                 errors.append(f"restored explicit env {key} must be {expected!r}, got {env.get(key)!r}")
+        # Raw-live follows the recorded pre-roll source's own manifest (SCA-10870); the exact restored
+        # template hash above pins its value, so no fixed percentage is required here.
+        raw_live = env.get(ROLLBACK_RAW_LIVE_PERCENT_KEY)
+        if not isinstance(raw_live, str) or not raw_live.isdigit() or not 0 <= int(raw_live) <= 100:
+            errors.append(
+                f"restored explicit env {ROLLBACK_RAW_LIVE_PERCENT_KEY} must be a percentage 0-100, got {raw_live!r}"
+            )
         if (service.get("spec") or {}).get("trafficDistribution") not in (None, ""):
             errors.append("restored Pusher Service re-added trafficDistribution")
         if not DIGEST_RE.fullmatch(forward_config_sha256):

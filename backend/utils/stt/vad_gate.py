@@ -876,6 +876,10 @@ class GatedSTTSocket(STTSocket):
     def idle_close_enabled(self) -> bool:
         return getattr(self._conn, 'idle_close_enabled', False) is True
 
+    def note_dropped(self, start_sample: int, samples: int, *, resent: bool = False) -> None:
+        if self._send_tracker is not None:
+            self._send_tracker.note_dropped(start_sample, samples)
+
     async def complete_send(self) -> bool:
         offset = getattr(self._conn, 'set_resume_provider_offset', None)
         if self._send_tracker is not None and callable(offset):

@@ -391,3 +391,28 @@ async def test_failed_reopen_keeps_the_buffer_for_the_next_stream(h):
     assert h.watched.socket is None
     assert socket.held_at_finish == 0  # Taken back before close() finished the stream.
     assert [pcm for pcm, _ in h.watched.pending] == [FRAME]
+
+
+async def test_a_blocked_account_opens_no_stream(h):
+    h.host.request.owner_persistence_blocked = asyncio.Event()
+    h.host.request.owner_persistence_blocked.set()
+    module.observe_client_state(h.receiver, VISIBLE)
+    await flush(h)
+    h.dial.assert_not_awaited()
+    assert not h.watched.pending  # Its audio is not kept for a later stream either.
+
+
+async def test_blocking_the_account_stops_its_audio_and_its_queued_lines(h):
+    blocked = h.host.request.owner_persistence_blocked = asyncio.Event()
+    module.observe_client_state(h.receiver, VISIBLE)
+    await settle(h)
+    await flush(h)
+    h.dial.call_args.args[0]([word('synthetic', 0.0, 0.4)])  # Queued: the sender has not run yet.
+    blocked.set()
+    await settle(h)
+    await flush(h)
+    assert sent(h) == []
+    assert h.raw.send.call_count == 1
+    h.raw.finish.assert_called_once()
+    assert h.watched.socket is None and not h.watched.pending
+    assert h.host.state.active is True  # Only the display stream closes here.

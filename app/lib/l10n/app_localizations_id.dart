@@ -38,7 +38,8 @@ class AppLocalizationsId extends AppLocalizations {
       'Salinan di cloud akan dihapus dari akun Anda dan semua perangkat yang disinkronkan. Penghapusan bersifat permanen setelah waktu untuk membatalkan habis.';
 
   @override
-  String get deleteConversationMessage => 'Ini juga akan menghapus kenangan, tugas, dan file audio terkait.';
+  String get deleteConversationMessage =>
+      'Tugas, audio, dan kenangan terkait juga dihapus. Kenangan yang Anda tulis atau edit tetap tersimpan.';
 
   @override
   String get confirm => 'Konfirmasi';
@@ -10034,7 +10035,8 @@ class AppLocalizationsId extends AppLocalizations {
   }
 
   @override
-  String get deleteConversationsMessage => 'Ini juga menghapus kenangan, tugas, dan file audionya.';
+  String get deleteConversationsMessage =>
+      'Tugas, audio, dan kenangan terkait juga dihapus. Kenangan yang Anda tulis atau edit tetap tersimpan.';
 
   @override
   String conversationsDeletedCount(int count) {
@@ -14213,25 +14215,16 @@ class AppLocalizationsId extends AppLocalizations {
   String get processingPaused => 'Pemrosesan dijeda. Anda telah mencapai batas bulan ini.';
 
   @override
-  String get processingStored =>
-      'Rekaman dan transkrip Anda disimpan. Rekaman yang menunggu akan tetap menunggu hingga Anda memilih untuk memprosesnya.';
+  String get processingStored => 'Rekaman Anda disimpan untuk nanti.';
 
   @override
-  String processingWaiting(String duration, String percent) {
-    return '$duration menunggu · Proses sekarang memakai sekitar $percent% jatah bulan ini';
-  }
-
-  @override
-  String processingEstimate(String hours, String percent) {
-    return 'Sekitar $hours jam pemrosesan · $percent% jatah bulan ini.';
+  String processingEstimate(String duration, String percent) {
+    return '$duration, $percent% dari waktu bulan ini.';
   }
 
   @override
   String get processingNewestFirst =>
       'Kami akan memproses rekaman terbaru terlebih dahulu sesuai sisa jatah. Sisanya akan tetap menunggu.';
-
-  @override
-  String get processingAction => 'Proses rekaman yang menunggu';
 
   @override
   String get processingProgress => 'Memproses rekaman Anda yang menunggu…';
@@ -18269,6 +18262,102 @@ class AppLocalizationsId extends AppLocalizations {
 
   @override
   String get doubleTapAskOmi => 'Tanya Omi (ketukan tunggal nonaktif)';
+
+  @override
+  String get memoryOnlyYouCanSee => 'Only you can see this';
+
+  @override
+  String get summaryEditChanged =>
+      'Ringkasan telah berubah, jadi suntingan Anda tidak disimpan. Ketuk dua kali ringkasan untuk melihat teks Anda.';
+
+  @override
+  String taskAppNotDefault(String appName) {
+    return 'Pilihan Anda tersimpan, tetapi $appName belum menerima tugas Anda.';
+  }
+
+  @override
+  String get chooseAList => 'Choose a list';
+
+  @override
+  String otaUnconfirmed(Object deviceName) {
+    return '$deviceName belum mengonfirmasi bahwa pembaruan selesai. Tunggu sebentar, lalu coba lagi untuk memeriksa versinya.';
+  }
+
+  @override
+  String get omiStillPaused => 'Omi masih dijeda';
+
+  @override
+  String get phoneCallNumberInvalid =>
+      'Nomor telepon ini sepertinya tidak benar. Periksa lagi, atau tambahkan kode negara.';
+
+  @override
+  String get planChangedNowMessage => 'Paket baru Anda kini aktif.';
+
+  @override
+  String get planChangedAfterTrialMessage =>
+      'Uji coba gratis Anda berlanjut. Paket baru Anda dimulai setelah uji coba berakhir.';
+
+  @override
+  String get planChangeScheduledMonthlyMessage =>
+      'Perubahan dijadwalkan! Paket tahunan Anda berlanjut sampai akhir periode penagihan Anda, lalu otomatis beralih ke paket bulanan.';
+
+  @override
+  String get transcriptLineChanged => 'Baris ini berubah saat Anda mengedit. Buka lagi untuk memperbaikinya.';
+
+  @override
+  String get aiGenIconFailedSendAgain =>
+      'Aplikasi Anda sudah siap, tetapi ikonnya gagal. Kirim ulang prompt Anda untuk mencoba ulang hanya ikonnya.';
+
+  @override
+  String get summaryTranscriptionFailedTitle => 'Tidak bisa mentranskrip';
+
+  @override
+  String get tasksLoadFailed => 'Tidak bisa memuat tugas Anda.';
+
+  @override
+  String get couldNotLoadTask => 'Tidak bisa memuat tugas ini';
+
+  @override
+  String get homeLockedProcess => 'Ketuk untuk memproses';
+
+  @override
+  String get processingLimitReached => 'Batas bulanan tercapai';
+
+  @override
+  String processingConfirmTitle(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Proses $count rekaman?',
+      one: 'Proses $count rekaman?',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String processingAboutMinutes(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Sekitar $count menit',
+      one: 'Sekitar $count menit',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String processingAboutHours(num count, String hours) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Sekitar $hours jam',
+      one: 'Sekitar $hours jam',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get waitingForSound => 'Menunggu audio';
 
   @override
   String get pendantButtonTitle => 'Tombol Liontin';

@@ -5,6 +5,7 @@ This app provides Hive project management integration through API key authentica
 and chat tools for managing projects, tasks, actions, and searching.
 """
 import os
+import re
 from typing import Optional, Dict, Any, List, Tuple
 from urllib.parse import quote
 
@@ -96,7 +97,6 @@ def hive_graphql_request(
 
     print(f"🐝 Hive GraphQL Request:")
     print(f"   URL: {HIVE_GRAPHQL_URL}")
-    print(f"   Query: {query[:100]}...")
 
     try:
         response = requests.post(
@@ -998,9 +998,10 @@ async def tool_hive_update_task_status(request: Request):
         # Map status common terms to Hive status
         # Hive usually uses 'completed' or 'todo'
         hive_status = status.lower()
-        if "done" in hive_status or "complete" in hive_status or "finished" in hive_status:
+        unfinished = re.search(r"\bnot\b|n't\b|\bun(?:done|finished|completed)|\bincomplete", hive_status)
+        if not unfinished and any(word in hive_status for word in ("done", "complete", "finished")):
             hive_status = "completed"
-        elif "todo" in hive_status or "not started" in hive_status:
+        elif "todo" in hive_status or unfinished:
             hive_status = "todo"
         elif "progress" in hive_status:
             hive_status = "in progress"

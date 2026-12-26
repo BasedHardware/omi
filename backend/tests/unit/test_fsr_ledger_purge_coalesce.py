@@ -101,7 +101,17 @@ def harness(monkeypatch):
         service = service_mod.MemoryService(db_client=db)
         service.history.all_live = MagicMock(
             return_value=[
-                SimpleNamespace(memory=SimpleNamespace(id=mid, conversation_id=CONVERSATION, evidence=[]))
+                SimpleNamespace(
+                    memory=SimpleNamespace(
+                        id=mid,
+                        conversation_id=CONVERSATION,
+                        evidence=[],
+                        edited=False,
+                        manually_added=False,
+                        user_review=None,
+                        invalid_at=None,
+                    )
+                )
                 for mid in historical_ids
             ]
         )
@@ -244,6 +254,26 @@ def test_final_pass_sees_late_history_and_retains_deletion_receipts(harness, mon
         receipt = db.docs[f"users/{UID}/memory_deletion_receipts/{privacy_deletion_receipt_id(UID, mid)}"]
         assert receipt["schema_version"] == "memory_deletion_receipt.v2"
         assert mid not in repr(receipt)
+
+
+@pytest.mark.parametrize("coalesce", [False, True])
+def test_old_copy_of_an_edited_memory_goes_away_without_hiding_the_memory(harness, monkeypatch, coalesce):
+    _enable(monkeypatch, coalesce)
+    db, ids = harness.make_db()
+    edited, *untouched = ids
+    row = f"users/{UID}/memory_items/{edited}"
+    db.docs[row] = {**db.docs[row], "content": "My own words", "user_asserted": True}
+    service = harness.service_for(db, historical_ids=[edited])
+    suppressed = []
+    monkeypatch.setattr(service, "_write_historical_overrides", lambda uid, mids, status: suppressed.extend(mids))
+
+    result = service.retract_conversation_memories(UID, CONVERSATION)
+
+    assert set(result["retracted_memory_ids"]) == set(untouched)
+    assert (db.docs[row]["content"], db.docs[row]["status"]) == ("My own words", "active")
+    assert ("historical", edited) in harness.events
+    assert edited not in suppressed
+    assert not any(f"users/{UID}/memory_items/{mid}" in db.docs for mid in untouched)
 
 
 @pytest.mark.parametrize("claim_gate", [False, True])

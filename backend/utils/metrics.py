@@ -1044,40 +1044,6 @@ LLM_GATEWAY_CLIENT_FIRST_BYTE_SECONDS = Histogram(
     buckets=(0.1, 0.25, 0.5, 1, 2, 3, 5, 10, 15, 30),
 )
 
-DESKTOP_UPDATE_RESOLUTION_TOTAL = Counter(
-    'desktop_update_resolution_total',
-    (
-        'Desktop update channel resolutions by platform, channel, source, and app build. '
-        'Counters are per-pod; alert queries must sum() across job=backend-listen-metrics. '
-        'Server-to-server emitters omit app_build (unknown).'
-    ),
-    ['platform', 'channel', 'source', 'app_build'],
-)
-
-DESKTOP_UPDATE_POINTER_MISMATCH_TOTAL = Counter(
-    'desktop_update_pointer_mismatch_total',
-    'Desktop update pointer and legacy release mismatches',
-    ['platform', 'channel', 'field'],
-)
-
-DESKTOP_UPDATE_POINTER_AGE_SECONDS = Gauge(
-    'desktop_update_pointer_age_seconds',
-    'Age of the selected desktop update pointer',
-    ['platform', 'channel'],
-)
-
-DESKTOP_UPDATE_LKG_AGE_SECONDS = Gauge(
-    'desktop_update_lkg_age_seconds',
-    'Age of the selected desktop update last-known-good cache entry',
-    ['platform', 'channel'],
-)
-
-DESKTOP_UPDATE_FEED_VALID = Gauge(
-    'desktop_update_feed_valid',
-    'Whether a valid desktop update was resolved for a channel',
-    ['platform', 'channel'],
-)
-
 OMI_SYNC_DISPATCH_ATTEMPTS_TOTAL = Counter(
     'omi_sync_dispatch_attempts_total',
     (
@@ -1515,7 +1481,7 @@ OMI_SYNC_LINEAGE_RESOLVE_TOTAL = Counter(
 # Task identity is emitted by all processing hosts; event=action_item_identity logs cover unscraped hosts.
 OMI_ACTION_ITEM_IDENTITY_TOTAL = Counter(
     'omi_action_item_identity_total',
-    'Task identity on replace: reused_identity|new|skipped_already_exported|disabled',
+    'Tasks per rewrite of a conversation: reused_identity|new|kept|replaced',
     ['outcome'],
 )
 
@@ -1650,6 +1616,11 @@ for _list_route in ('action-items', 'conversations', 'memories'):
     LIST_READ_SECONDS.labels(route=_list_route)
     for _list_outcome in ('complete', 'truncated'):
         LIST_READ_REQUEST_TOTAL.labels(route=_list_route, outcome=_list_outcome)
+
+MEMORY_KEPT_ON_CONVERSATION_DELETION_TOTAL = Counter(
+    'omi_memory_kept_on_conversation_deletion_total',
+    'Committed detachments preserving a person-written or edited memory across both stores',
+)
 
 MEMORY_HISTORICAL_MATERIALIZATION_TOTAL = Counter(
     'memory_historical_materialization_total',

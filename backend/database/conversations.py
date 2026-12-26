@@ -4114,7 +4114,10 @@ def refresh_conversation_after_chat_edit(uid: str, conversation_id: str) -> None
 
 
 def record_batch_enrichment(uid: str, source, source_version, results: dict) -> None:
-    """Commit apps and their replay checkpoint together on the same settled source."""
+    """Commit apps and their replay checkpoint together on the same settled source.
+
+    Without ``source_version`` the content revision and owner epoch that ``source`` names must still be current.
+    """
     from database.conversation_effect_fence import require_active_account, require_conversation_not_tombstoned
 
     client = get_firestore_client()
@@ -4123,20 +4126,38 @@ def record_batch_enrichment(uid: str, source, source_version, results: dict) -> 
     @firestore.transactional
     def commit(transaction):
         require_active_account(transaction, client, uid)
+        if source_version is None:
+            source.validate(transaction, client, uid)
+            transaction.update(ref, results)
+            return
         require_conversation_not_tombstoned(transaction, client, uid, source.conversation_id)
         transaction.update(ref, results, option=firestore.LastUpdateOption(source_version))
 
     commit(client.transaction())
 
 
+def update_unchanged_conversation(
+    uid: str, conversation_id: str, version, patch: dict, *, firestore_client: Any = None
+):
+    """Update exactly the row that was read at ``version`` and return its new version. Reads nothing."""
+    from database.conversation_effect_fence import ConversationEffectSourceChanged
+
+    client = firestore_client if firestore_client is not None else get_firestore_client()
+    ref = client.collection('users').document(uid).collection(conversations_collection).document(conversation_id)
+    try:
+        return ref.update(patch, option=firestore.LastUpdateOption(version)).update_time
+    except (FailedPrecondition, NotFound) as error:
+        raise ConversationEffectSourceChanged('conversation changed since it was read') from error
+
+
 def record_demand_enrichment_checkpoint(
-    uid: str, conversation_id: str, digest: str, *, firestore_client: Any = None
+    uid: str, conversation_id: str, digest: str, *, firestore_client: Any = None, **marks: Any
 ) -> bool:
     """Blind metadata-only checkpoint. Never recreate a removed conversation."""
     client = firestore_client if firestore_client is not None else get_firestore_client()
     ref = client.collection('users').document(uid).collection(conversations_collection).document(conversation_id)
     try:
-        ref.update({'demand_enrichment_applied_hash': digest})
+        ref.update({'demand_enrichment_applied_hash': digest, **marks})
     except NotFound:
         return False
     return True
@@ -4629,18 +4650,42 @@ def get_conversations_to_migrate(uid: str, target_level: str) -> List[dict]:
     return to_migrate
 
 
+_PHOTO_MIGRATION_BATCH_BYTES = 8 * 1024 * 1024  # Firestore refuses a commit above 10 MiB.
+
+
+def _migrate_photos_level(uid: str, conversation_ref: Any, target_level: str) -> None:
+    batch = db.batch()
+    batch_count = batch_bytes = 0
+    for photo_doc in conversation_ref.collection('photos').select(['data_protection_level', 'base64']).stream():
+        photo_data = photo_doc.to_dict()
+        if photo_data.get('data_protection_level', 'standard') == target_level:
+            continue
+        update = prepare_photo_for_write(prepare_photo_for_read(photo_data, uid) or {}, uid, target_level)
+        size = len(update.get('base64') or '')
+        if batch_count >= 100 or (batch_count and batch_bytes + size > _PHOTO_MIGRATION_BATCH_BYTES):
+            batch.commit()
+            batch = db.batch()
+            batch_count = batch_bytes = 0
+        batch.update(photo_doc.reference, update)
+        batch_count += 1
+        batch_bytes += size
+    if batch_count:
+        batch.commit()
+
+
 def migrate_conversations_level_batch(uid: str, conversation_ids: List[str], target_level: str):
     """
-    Migrates each conversation atomically; photos retain their batched migration path.
+    Migrates each conversation atomically, after its photos: a failed photo leaves the
+    conversation at its old level, so the next request picks both up again.
     """
-    batch = db.batch()
-    batch_count = 0
     conversations_ref = db.collection('users').document(uid).collection(conversations_collection)
     doc_refs = [conversations_ref.document(conv_id) for conv_id in conversation_ids]
     doc_snapshots = db.get_all(
         doc_refs,
         field_paths=[
             'data_protection_level',
+            'deleted',
+            'visibility',
             'transcript_segments',
             'transcript_segments_compressed',
             'manual_speaker_assignments',
@@ -4690,6 +4735,9 @@ def migrate_conversations_level_batch(uid: str, conversation_ids: List[str], tar
                     current[OPEN_LOOP_EXTRACTIONS_FIELD],
                     bool(current.get(OPEN_LOOP_EXTRACTIONS_COMPRESSED_FIELD)),
                 )
+            if 'user_corrections' in current:
+                _reveal_user_corrections_for_read(current, uid)
+                payload['user_corrections'] = current['user_corrections']
             if 'manual_speaker_assignments' in current:
                 payload['manual_speaker_assignments'] = decode_manual_speaker_assignments(
                     uid,
@@ -4714,38 +4762,13 @@ def migrate_conversations_level_batch(uid: str, conversation_ids: List[str], tar
             transaction.update(doc_snapshot.reference, prepared)
             return True
 
-        if not run_preloaded_transactional(db, _migrate):
-            continue
+        listed = doc_snapshot.to_dict() or {}
+        if not listed.get('deleted') and listed.get('visibility') not in ('public', 'shared'):
+            _migrate_photos_level(uid, doc_snapshot.reference, target_level)
+        if run_preloaded_transactional(db, _migrate):
+            # Photos stored between the first pass and the conversation's change of level.
+            _migrate_photos_level(uid, doc_snapshot.reference, target_level)
 
-        # Photos retain their separate batched migration path.
-        photos_ref = doc_snapshot.reference.collection('photos')
-        photos_stream = photos_ref.select(['data_protection_level', 'base64']).stream()
-        for photo_doc in photos_stream:
-            photo_data = photo_doc.to_dict()
-            current_photo_level = photo_data.get('data_protection_level', 'standard')
-            if current_photo_level == target_level:
-                continue
-
-            # Decrypt first to get a clean state
-            plain_photo_data = prepare_photo_for_read(photo_data, uid)
-
-            # Prepare the specific fields for update
-            photo_update_payload = {'data_protection_level': target_level}
-            if target_level == 'enhanced':
-                photo_update_payload['base64'] = encryption.encrypt(plain_photo_data['base64'], uid)
-            else:  # Moving from enhanced to standard
-                photo_update_payload['base64'] = plain_photo_data['base64']
-
-            # Add photo update to the batch
-            batch.update(photo_doc.reference, photo_update_payload)
-            batch_count += 1
-            if batch_count >= 100:
-                batch.commit()
-                batch = db.batch()
-                batch_count = 0
-
-    if batch_count > 0:
-        batch.commit()
     if prior_ids:
         # After rows and photos: a live re-derive's undo copies stored at another level are emptied.
         conversations_v3_backfill_runs.purge_conversation_priors(

@@ -38,7 +38,8 @@ class AppLocalizationsRu extends AppLocalizations {
       'Облачные копии удаляются из вашего аккаунта и со всех синхронизированных устройств. Когда истечёт время на отмену, восстановить их будет нельзя.';
 
   @override
-  String get deleteConversationMessage => 'Это также удалит связанные воспоминания, задачи и аудиофайлы.';
+  String get deleteConversationMessage =>
+      'Связанные задачи, аудиозаписи и воспоминания тоже удалятся. Воспоминания, которые вы написали или отредактировали, останутся.';
 
   @override
   String get confirm => 'Подтвердить';
@@ -10067,7 +10068,8 @@ class AppLocalizationsRu extends AppLocalizations {
   }
 
   @override
-  String get deleteConversationsMessage => 'Также будут удалены их воспоминания, задачи и аудиофайлы.';
+  String get deleteConversationsMessage =>
+      'Связанные задачи, аудиозаписи и воспоминания тоже удалятся. Воспоминания, которые вы написали или отредактировали, останутся.';
 
   @override
   String conversationsDeletedCount(int count) {
@@ -14246,25 +14248,16 @@ class AppLocalizationsRu extends AppLocalizations {
   String get processingPaused => 'Обработка приостановлена. Вы достигли лимита на этот месяц.';
 
   @override
-  String get processingStored =>
-      'Ваши записи и расшифровки сохранены. Ожидающие записи останутся в ожидании, пока вы не выберете обработку.';
+  String get processingStored => 'Ваши записи сохранены на потом.';
 
   @override
-  String processingWaiting(String duration, String percent) {
-    return '$duration в ожидании · Обработка сейчас использует около $percent% месячного лимита';
-  }
-
-  @override
-  String processingEstimate(String hours, String percent) {
-    return 'Около $hours часов обработки · $percent% лимита на этот месяц.';
+  String processingEstimate(String duration, String percent) {
+    return '$duration, $percent% времени этого месяца.';
   }
 
   @override
   String get processingNewestFirst =>
       'Сначала обработаем самые новые записи в пределах доступного лимита. Остальные останутся в ожидании.';
-
-  @override
-  String get processingAction => 'Обработать ожидающие записи';
 
   @override
   String get processingProgress => 'Обработка ожидающих записей…';
@@ -18299,6 +18292,103 @@ class AppLocalizationsRu extends AppLocalizations {
 
   @override
   String get doubleTapAskOmi => 'Спросить Omi (одиночное касание отключено)';
+
+  @override
+  String get memoryOnlyYouCanSee => 'Only you can see this';
+
+  @override
+  String get summaryEditChanged =>
+      'Резюме изменилось, поэтому ваша правка не сохранена. Дважды коснитесь резюме, чтобы увидеть свой текст.';
+
+  @override
+  String taskAppNotDefault(String appName) {
+    return 'Ваш выбор сохранён, но $appName пока не получает ваши задачи.';
+  }
+
+  @override
+  String get chooseAList => 'Choose a list';
+
+  @override
+  String otaUnconfirmed(Object deviceName) {
+    return '$deviceName не подтверждает завершение обновления. Подождите немного, затем повторите попытку, чтобы проверить версию.';
+  }
+
+  @override
+  String get omiStillPaused => 'Omi всё ещё на паузе';
+
+  @override
+  String get phoneCallNumberInvalid =>
+      'Этот номер телефона выглядит неправильно. Проверьте его или добавьте код страны.';
+
+  @override
+  String get planChangedNowMessage => 'Ваш новый тариф уже активен.';
+
+  @override
+  String get planChangedAfterTrialMessage =>
+      'Ваш бесплатный пробный период продолжается. Новый тариф начнёт действовать после его окончания.';
+
+  @override
+  String get planChangeScheduledMonthlyMessage =>
+      'Изменение запланировано! Ваш годовой тариф действует до конца платёжного периода, затем автоматически сменится на месячный.';
+
+  @override
+  String get transcriptLineChanged =>
+      'Эта строка изменилась, пока вы редактировали. Откройте её снова, чтобы исправить.';
+
+  @override
+  String get aiGenIconFailedSendAgain =>
+      'Ваше приложение готово, но его значок создать не удалось. Отправьте запрос ещё раз, чтобы повторить только значок.';
+
+  @override
+  String get summaryTranscriptionFailedTitle => 'Не удалось расшифровать';
+
+  @override
+  String get tasksLoadFailed => 'Не удалось загрузить ваши задачи.';
+
+  @override
+  String get couldNotLoadTask => 'Не удалось загрузить эту задачу';
+
+  @override
+  String get homeLockedProcess => 'Нажмите, чтобы обработать';
+
+  @override
+  String get processingLimitReached => 'Достигнут месячный лимит';
+
+  @override
+  String processingConfirmTitle(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Обработать записи ($count)?',
+      one: 'Обработать $count запись?',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String processingAboutMinutes(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Около $count минут',
+      one: 'Около $count минуты',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String processingAboutHours(num count, String hours) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Около $hours ч',
+      one: 'Около $hours часа',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get waitingForSound => 'Ожидание звука';
 
   @override
   String get pendantButtonTitle => 'Кнопка Pendant';

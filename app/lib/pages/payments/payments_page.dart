@@ -68,48 +68,56 @@ class _PaymentsPageState extends State<PaymentsPage> {
             leading: const OmiBackButton(),
             title: Text(context.l10n.payments),
           ),
-          body: Skeletonizer(
-            enabled: provider.isLoading,
-            child: SingleChildScrollView(
-              child: Padding(
-                padding: const EdgeInsets.all(24.0),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      context.l10n.selectedPaymentMethod,
-                      style: OmiType.title3,
-                    ),
-                    const SizedBox(height: 18),
-                    Consumer<PaymentMethodProvider>(
-                      builder: (context, provider, child) {
-                        // PayPal is no longer offered; only treat Stripe as a valid active method.
-                        final activeMethod =
-                            provider.activeMethod == PaymentMethodType.stripe ? provider.activeMethod : null;
-                        final hasActiveMethod = activeMethod != null;
+          body: provider.statusFailed && !provider.isLoading
+              ? OmiErrorState(
+                  message: context.l10n.checkConnectionTryAgain,
+                  onRetry: provider.getPaymentMethodsStatus,
+                )
+              : Skeletonizer(
+                  enabled: provider.isLoading,
+                  child: SingleChildScrollView(
+                    child: Padding(
+                      padding: const EdgeInsets.all(24.0),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            context.l10n.selectedPaymentMethod,
+                            style: OmiType.title3,
+                          ),
+                          const SizedBox(height: 18),
+                          Consumer<PaymentMethodProvider>(
+                            builder: (context, provider, child) {
+                              // PayPal is no longer offered; only treat Stripe as a valid active method.
+                              final activeMethod =
+                                  provider.activeMethod == PaymentMethodType.stripe ? provider.activeMethod : null;
+                              final hasActiveMethod = activeMethod != null;
 
-                        return Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            if (!hasActiveMethod) ...[_buildInfoCard(), const SizedBox(height: 28)],
-                            if (hasActiveMethod) ...[_buildActiveMethodCard(provider), const SizedBox(height: 24)],
-                            Text(
-                              context.l10n.availablePaymentMethods,
-                              style: OmiType.title3,
-                            ),
-                            const SizedBox(height: 16),
-                            ..._buildOtherMethodCards(provider, activeMethod),
-                            const SizedBox(height: 12),
-                            _buildComingSoonCard(),
-                          ],
-                        );
-                      },
+                              return Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  if (!hasActiveMethod) ...[_buildInfoCard(), const SizedBox(height: 28)],
+                                  if (hasActiveMethod) ...[
+                                    _buildActiveMethodCard(provider),
+                                    const SizedBox(height: 24)
+                                  ],
+                                  Text(
+                                    context.l10n.availablePaymentMethods,
+                                    style: OmiType.title3,
+                                  ),
+                                  const SizedBox(height: 16),
+                                  ..._buildOtherMethodCards(provider, activeMethod),
+                                  const SizedBox(height: 12),
+                                  _buildComingSoonCard(),
+                                ],
+                              );
+                            },
+                          ),
+                        ],
+                      ),
                     ),
-                  ],
+                  ),
                 ),
-              ),
-            ),
-          ),
         );
       },
     );

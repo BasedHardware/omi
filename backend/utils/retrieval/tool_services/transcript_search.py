@@ -13,6 +13,7 @@ from database.transcript_search import (
     read_transcript_search_page,
 )
 from models.conversation import Conversation
+from utils.conversations import history_gate
 from utils.conversations.factory import deserialize_conversation
 from utils.conversations.mcp_transcript_search import build_transcript_match_snippets
 from utils.conversations.search import conversation_matches_date_range
@@ -53,6 +54,8 @@ def search_saved_transcripts_text(
     if cursor is not None and conversation_id:
         return 'Error: a transcript cursor cannot be used with an exact conversation; start that search again.'
     limit = max(1, min(limit, 20))
+    history = history_gate.HistoryGate(uid)
+    history_cutoff = None if conversation_id else history.cutoff()
     budget = ListReadBudget.for_request(None, route='chat_transcript_search', seconds=6.0, max_documents=50)
     # Reserve matching/rendering time for both history and exact-record reads.
     read_budget = ListReadBudget.for_request(None, route='chat_transcript_search', seconds=4.0, max_documents=50)
@@ -62,10 +65,16 @@ def search_saved_transcripts_text(
                 uid, [conversation_id], include_discarded=True, read_budget=read_budget
             )
             read_budget.check()
-            page = TranscriptScanPage([TranscriptScanRow(row, '') for row in owned], exhausted=True)
+            page = TranscriptScanPage([TranscriptScanRow(row, '') for row in history.rows(owned)], exhausted=True)
         else:
             page = read_transcript_search_page(
-                uid, query, cursor=cursor, start_date=start_date, end_date=end_date, budget=read_budget
+                uid,
+                query,
+                cursor=cursor,
+                start_date=start_date,
+                end_date=end_date,
+                not_before=history_cutoff,
+                budget=read_budget,
             )
     except InvalidTranscriptCursor:
         return 'Error: invalid or expired transcript cursor. Restart with the same transcript_query and no cursor.'
@@ -188,6 +197,8 @@ def search_saved_transcripts_text(
         coverage += '\nSearch incomplete. Continue the same search with: ' + json.dumps(args)
     else:
         coverage += '\nEnd of this scan. A literal-word miss is not proof that the underlying fact was never recorded.'
+    if note := history_gate.search_note(history_cutoff):
+        coverage += '\n' + note
     if unreadable:
         coverage += '\nSome records could not be read; coverage is incomplete. Retry before making any absence claim.'
         record_fallback(

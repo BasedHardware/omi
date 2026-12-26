@@ -20,8 +20,6 @@ import 'package:omi/providers/capture_provider.dart';
 import 'package:omi/services/auth/auth_token_result.dart';
 import 'package:omi/services/auth_service.dart';
 import 'package:omi/services/on_device/held_replay_queue.dart';
-import 'package:omi/services/pendant_journal/runtime.dart';
-import 'package:omi/services/pendant_journal/store.dart';
 import 'package:omi/services/wals/deleted_account_uids.dart';
 import 'package:omi/services/wals/live_wal_receipt.dart';
 import 'package:omi/services/wals/local_wal_sync.dart';
@@ -33,6 +31,7 @@ import 'package:omi/utils/auth/settle_deleted_account.dart';
 import 'package:omi/utils/wal_file_manager.dart';
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:sqlite3/sqlite3.dart';
 
 class _Listener implements IWalSyncListener {
   @override
@@ -406,7 +405,7 @@ void main() {
       await recordedThenSignedOut();
       SharedPreferencesUtil().uid = _owner;
 
-      await settleDeletedAccount(_owner, AccountStanding.active, phone: _Phone(), journal: PendantJournal());
+      await settleDeletedAccount(_owner, AccountStanding.active, phone: _Phone());
 
       expect(await readDeletedAccountUids(), isEmpty);
       expect(SharedPreferencesUtil().getStringList(returnedAccountUidsKey), isEmpty);
@@ -469,58 +468,6 @@ void main() {
     await HeldReplayQueue.open(_owner);
   });
 
-  group('the pendant journal', () {
-    final key = (owner: _owner, device: 'ab' * 32, epoch: 'cd' * 16, generation: 1);
-    final later = (owner: _owner, device: key.device, epoch: 'ef' * 16, generation: 2);
-    String path() => '${dir.path}/omi-pendant-v1.sqlite';
-
-    /// Erased with the deletion, then one packet recorded under the next generation.
-    Future<void> recordedAfterTheDeletion() async {
-      final store = PendantJournalStore.open(path())..start(key);
-      store.erase(_owner, pendingOnly: false);
-      expect(() => store.start(key), throwsStateError);
-      expect(store.append(store.start(later), 1, 0, const [0x98, 1, 2]), isTrue);
-      store.dispose();
-      await deletedThenSignedInAgain();
-    }
-
-    PendantJournalStore stored() {
-      final store = PendantJournalStore.open(path());
-      addTearDown(store.dispose);
-      return store;
-    }
-
-    test('takes a restored account again and keeps what it recorded since', () async {
-      await recordedAfterTheDeletion();
-
-      await settleDeletedAccount(_owner, AccountStanding.active, phone: _Phone(), journal: PendantJournal());
-
-      expect(await readDeletedAccountUids(), isEmpty);
-      final store = stored();
-      expect(store.pendingFrames(_owner), 1);
-      store.start(key);
-    });
-
-    test('is erased when the deletion stands', () async {
-      await recordedAfterTheDeletion();
-
-      await settleDeletedAccount(_owner, AccountStanding.deleting, phone: _Phone(), journal: PendantJournal());
-
-      final store = stored();
-      expect(store.pendingFrames(_owner), 0);
-      expect(() => store.start(later), throwsStateError);
-    });
-
-    test('that cannot be opened does not keep a restored account listed', () async {
-      await deletedThenSignedInAgain();
-      await File(path()).writeAsString('not a database' * 100);
-
-      await settleDeletedAccount(_owner, AccountStanding.active, phone: _Phone(), journal: PendantJournal());
-
-      expect(await readDeletedAccountUids(), isEmpty);
-    });
-  });
-
   testWidgets('an active account ends the fences of the live capture too', (tester) async {
     final capture = _Capture();
     await tester.pumpWidget(ChangeNotifierProvider<CaptureProvider>.value(
@@ -532,6 +479,28 @@ void main() {
     expect(capture.restored, isEmpty);
     await settleDeletedAccount(_owner, AccountStanding.active, phone: _Phone());
     expect(capture.restored, [_owner]);
+  });
+
+  test('leaving the deletion screen erases only that owner, then launch drains a deferred owner', () async {
+    final file = File('${dir.path}/omi-pendant-v1.sqlite');
+    final db = sqlite3.open(file.path);
+    try {
+      db.execute('CREATE TABLE sources(id INTEGER PRIMARY KEY, owner TEXT NOT NULL)');
+      db.execute('INSERT INTO sources(owner) VALUES (?), (?)', [_owner, 'deferred']);
+    } finally {
+      db.dispose();
+    }
+    await saveDeletedAccountUids(['deferred']);
+    await clearFinishedDeletion(_LeftScreen());
+
+    final remaining = sqlite3.open(file.path, mode: OpenMode.readOnly);
+    try {
+      expect(remaining.select('SELECT owner FROM sources').single['owner'], 'deferred');
+    } finally {
+      remaining.dispose();
+    }
+    await restart();
+    expect(await file.exists(), isFalse);
   });
 
   test('the deletion screen holds back an older answer until it is finished', () async {

@@ -176,6 +176,26 @@ CaptureProvider _provider({
   );
 }
 
+class _LiveActivityCapture extends CaptureProvider {
+  _LiveActivityCapture(_RecordingActions actions)
+      : super(
+          externalActions: actions,
+          walService: _GatedWal(_GatedPhoneSync(Completer<void>()..complete())),
+          processRequestSender: (_) async => null,
+          connectivity: CaptureConnectivityBoundary(
+            initiallyConnected: true,
+            changes: const Stream.empty(),
+            isConnected: () => true,
+          ),
+          bleListeners: _NoopBle(),
+          inProgressConversationLoader: () async {},
+          localSegmentStore: LocalSegmentStore.disabled(),
+        );
+
+  @override
+  String? get activeRecordingId => 'recording-1';
+}
+
 ServerConversation _conversation({
   required String id,
   String title = '',
@@ -241,6 +261,24 @@ void main() {
       '{"live_conversation_id":"window-2"}',
     ]);
     expect(result.absence, ProcessAbsence.notFound);
+  });
+
+  test('End on the Live Activity shows Finishing on Home, as Finish in the app does', () async {
+    Env.overrideApiBaseUrl('https://finish.test/');
+    addTearDown(Env.clearApiBaseUrlOverride);
+    final actions = _RecordingActions();
+    final provider = _LiveActivityCapture(actions);
+    addTearDown(provider.dispose);
+
+    await provider.performSystemSurfaceAction(
+      'finish',
+      recordingId: 'recording-1',
+      conversationRevision: provider.systemSurfaceConversationRevision,
+    );
+    await _flushEventQueue();
+
+    expect(actions.manualFinishRow, isNotNull);
+    expect(actions.manualFinishFailed, isTrue, reason: 'a Finish that got no answer is not left as Finishing');
   });
 
   test('end_open_conversation: every End carries the moment it was asked for; off, no header is sent', () async {

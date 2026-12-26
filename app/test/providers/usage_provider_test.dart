@@ -2,6 +2,7 @@ import 'package:flutter_test/flutter_test.dart';
 
 import 'package:omi/models/subscription.dart';
 import 'package:omi/models/transcription_allowance.dart';
+import 'package:omi/models/new_owner_offer.dart';
 import 'package:omi/providers/usage_provider.dart';
 
 UserSubscriptionResponse _proSubscription() {
@@ -96,6 +97,13 @@ void main() {
       expect(provider.error, isNull);
       expect(notified, isTrue);
     });
+  });
+
+  test('the new-owner price of the account that left is not offered to the next one', () {
+    final usage = UsageProvider()
+      ..debugSetNewOwnerOffer(NewOwnerOffer(state: NewOwnerOfferState.open, expiresAt: DateTime(2026, 12, 9)))
+      ..clearUserData();
+    expect(usage.newOwnerOffer, isNull);
   });
 
   group('UsageProvider credit gating across tiers', () {

@@ -30,7 +30,6 @@ from tenacity import (
     RetryCallState,
     Retrying,
     retry_if_exception,
-    stop_after_attempt,
     wait_exponential_jitter,
 )
 
@@ -41,7 +40,10 @@ from omi_cli.errors import CliError, NotFoundError, RateLimitError, ServerError,
 USER_AGENT = f"omi-cli/{__version__} (+https://github.com/BasedHardware/omi)"
 DEFAULT_TIMEOUT = httpx.Timeout(30.0, connect=10.0)
 CHAT_STREAM_TIMEOUT = httpx.Timeout(120.0, connect=10.0)
+# Tries for one request, or for all the pages of one list or lookup together (see _RetryBudget).
 MAX_RETRY_ATTEMPTS = 4
+# Reads one ``list`` command may use to continue pages the server cut short.
+MAX_LIST_READS = 5
 # Maximum server-supplied Retry-After the CLI will wait before retrying. When
 # the hint exceeds this, automatic retries stop and the caller gets the mapped
 # CliError immediately instead of sleeping a truncated delay and retrying early.
@@ -124,12 +126,54 @@ class OmiClient:
     def get(self, path: str, *, params: Optional[Mapping[str, Any]] = None) -> Any:
         return self._request("GET", path, params=params)
 
+    def list_rows(self, path: str, params: Mapping[str, Any]) -> tuple[Any, Optional[CliError]]:
+        """Read one list, continuing pages the server cut short from the server's own position.
+
+        Returns the rows and, when they are only the first part of what was asked for, the error
+        to raise once they are printed. Without a single row the error is raised here.
+        """
+        query, limit = dict(params), params["limit"]
+        rows: list[Any] = []
+        unfinished: CliError = ServerError(
+            message="The Omi API could not finish this read; results are incomplete. Retry, or ask for a smaller range."
+        )
+        retries = _RetryBudget()
+        for _ in range(MAX_LIST_READS):
+            try:
+                page, headers = self._request("GET", path, params=query, with_headers=True, retries=retries)
+            except CliError as exc:
+                if not rows:
+                    raise
+                message = f"{exc.message}; results are incomplete"
+                unfinished = CliError(message, exc.exit_code, detail=exc.detail, extra=exc.extra)
+                break
+            truncated = headers.get("X-Omi-List-Truncated", "").strip().lower() == "true"
+            if not isinstance(page, list):
+                return page, unfinished if truncated else None
+            rows += page
+            if not truncated or len(rows) >= limit:
+                return rows, None
+            cursor, resume = headers.get("X-Omi-Next-Cursor"), headers.get("X-Omi-Next-Offset", "")
+            if not page:
+                break
+            if cursor:
+                query.update(cursor=cursor, offset=0)
+            elif "cursor" not in query and resume.isdecimal() and len(resume) <= 5 and int(resume) > query["offset"]:
+                query["offset"] = int(resume)
+            else:
+                break
+            query["limit"] = limit - len(rows)
+        if not rows:
+            raise unfinished
+        return rows, unfinished
+
     def find_by_id(self, path: str, item_id: str, label: str, *, page_size: int, max_pages: int) -> dict[str, Any]:
         """Scan developer lists without treating a budget stop as proof of absence."""
         offset = 0
+        retries = _RetryBudget()
         for _ in range(max_pages):
             page, headers = self._request(
-                "GET", path, params={"limit": page_size, "offset": offset}, with_headers=True
+                "GET", path, params={"limit": page_size, "offset": offset}, with_headers=True, retries=retries
             )
             if isinstance(page, list):
                 for item in page:
@@ -213,15 +257,19 @@ class OmiClient:
         params: Optional[Mapping[str, Any]] = None,
         json_body: Optional[Mapping[str, Any]] = None,
         with_headers: bool = False,
+        retries: Optional[_RetryBudget] = None,
     ) -> Any:
-        """Return the parsed body and, for list scans, the matching response headers."""
+        """Return the parsed body and, for list scans, the matching response headers.
+
+        Pass one ``retries`` to every page of a list so that an outage is not retried per page.
+        """
         # Filter ``None`` out of params so callers can pass optional fields
         # without sentinel checks.
         cleaned_params = {k: v for k, v in (params or {}).items() if v is not None} or None
 
         retrying = Retrying(
             reraise=True,
-            stop=stop_after_attempt(MAX_RETRY_ATTEMPTS),
+            stop=retries or _RetryBudget(),
             # Honor server-supplied Retry-After when present, otherwise fall
             # back to exponential jitter. See ``_retry_wait`` for the logic.
             wait=_retry_wait,
@@ -353,6 +401,17 @@ class OmiClient:
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------
+
+
+class _RetryBudget:
+    """Tenacity stop rule: the retries left, for one request or shared by several."""
+
+    def __init__(self) -> None:
+        self.left = MAX_RETRY_ATTEMPTS - 1
+
+    def __call__(self, _retry_state: RetryCallState) -> bool:
+        self.left -= 1
+        return self.left < 0
 
 
 class _RetryableHttp(Exception):

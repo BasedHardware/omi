@@ -26,16 +26,63 @@ class OmiCompanionManager(
     companion object {
         private const val TAG = "OmiBle.CompanionMgr"
         const val COMPANION_REQUEST_CODE = 42
+
+        /** Longer than the system's own device search, so it only ends one that never answers. */
+        internal const val DISCOVERY_TIMEOUT_MS = 30_000L
     }
 
     private val companionDeviceManager =
         context.getSystemService(Context.COMPANION_DEVICE_SERVICE) as CompanionDeviceManager
 
+    private var endSearch: (reason: String) -> Unit = {}
+
+    /** Ends a search that is still running; its late chooser stays closed. */
+    fun cancelSearch() = endSearch("activity_destroyed")
+
     /**
      * Start association flow — scans for BLE devices and shows system chooser UI.
      * Optionally filters by a service UUID (e.g., Omi service UUID).
+     *
+     * [onEnded] runs at most once, and only when no chooser result will come: the search failed or
+     * never answered, or the chooser could not open. Otherwise the answer is [onActivityResult].
      */
-    fun associate(deviceAddress: String? = null, serviceUuid: String? = null) {
+    fun associate(deviceAddress: String? = null, serviceUuid: String? = null, onEnded: () -> Unit) {
+        val handler = Handler(Looper.getMainLooper())
+        var searching = true
+        fun end(reason: String) {
+            if (!searching) return
+            searching = false
+            handler.removeCallbacksAndMessages(null)
+            Log.w(TAG, "associate() ended without a chooser: $reason")
+            onEnded()
+        }
+        endSearch = ::end
+        val callback = object : CompanionDeviceManager.Callback() {
+            override fun onDeviceFound(chooserLauncher: android.content.IntentSender) {
+                // The caller has moved on; a late chooser would open over whatever is on screen.
+                if (!searching) return
+                Log.d(TAG, "onDeviceFound → launching chooser")
+                if (!launchChooser(chooserLauncher)) return end("chooser_not_opened")
+                searching = false
+                handler.removeCallbacksAndMessages(null)
+            }
+
+            override fun onFailure(error: CharSequence?) = end("failed: $error")
+        }
+        handler.postDelayed({ end("no_answer") }, DISCOVERY_TIMEOUT_MS)
+        try {
+            requestAssociation(deviceAddress, serviceUuid, callback, handler)
+        } catch (e: Exception) {
+            end("refused: ${e.message}")
+        }
+    }
+
+    private fun requestAssociation(
+        deviceAddress: String?,
+        serviceUuid: String?,
+        callback: CompanionDeviceManager.Callback,
+        handler: Handler,
+    ) {
         disassociateAll()
 
         val requestBuilder = AssociationRequest.Builder()
@@ -73,45 +120,28 @@ class OmiCompanionManager(
 
         Log.d(TAG, "Calling CompanionDeviceManager.associate")
         if (Build.VERSION.SDK_INT >= 33) {
-            val executor = ContextCompat.getMainExecutor(context)
-            companionDeviceManager.associate(request, executor, object : CompanionDeviceManager.Callback() {
-                override fun onDeviceFound(chooserLauncher: android.content.IntentSender) {
-                    Log.d(TAG, "onDeviceFound → launching chooser")
-                    launchChooser(chooserLauncher)
-                }
-
-                override fun onFailure(error: CharSequence?) {
-                    Log.e(TAG, "associate() failed: $error")
-                }
-            })
+            companionDeviceManager.associate(request, ContextCompat.getMainExecutor(context), callback)
         } else {
             @Suppress("deprecation")
-            companionDeviceManager.associate(request, object : CompanionDeviceManager.Callback() {
-                override fun onDeviceFound(chooserLauncher: android.content.IntentSender) {
-                    Log.d(TAG, "onDeviceFound → launching chooser")
-                    launchChooser(chooserLauncher)
-                }
-
-                override fun onFailure(error: CharSequence?) {
-                    Log.e(TAG, "associate() failed: $error")
-                }
-            }, Handler(Looper.getMainLooper()))
+            companionDeviceManager.associate(request, callback, handler)
         }
     }
 
-    private fun launchChooser(chooserLauncher: android.content.IntentSender) {
+    private fun launchChooser(chooserLauncher: android.content.IntentSender): Boolean {
         val activity = getActivity()
         if (activity == null) {
             Log.e(TAG, "Cannot launch chooser: activity is null")
-            return
+            return false
         }
-        try {
+        return try {
             activity.startIntentSenderForResult(
                 chooserLauncher, COMPANION_REQUEST_CODE,
                 null, 0, 0, 0
             )
+            true
         } catch (e: Exception) {
             Log.e(TAG, "Failed to start chooser", e)
+            false
         }
     }
 

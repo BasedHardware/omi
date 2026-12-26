@@ -39,7 +39,7 @@ class AppLocalizationsDe extends AppLocalizations {
 
   @override
   String get deleteConversationMessage =>
-      'Dadurch werden auch zugehörige Erinnerungen, Aufgaben und Audiodateien gelöscht.';
+      'Auch zugehörige Aufgaben, Audiodateien und Erinnerungen werden gelöscht. Erinnerungen, die du geschrieben oder bearbeitet hast, bleiben.';
 
   @override
   String get confirm => 'Bestätigen';
@@ -10114,7 +10114,8 @@ class AppLocalizationsDe extends AppLocalizations {
   }
 
   @override
-  String get deleteConversationsMessage => 'Dadurch werden auch ihre Erinnerungen, Aufgaben und Audiodateien gelöscht.';
+  String get deleteConversationsMessage =>
+      'Auch zugehörige Aufgaben, Audiodateien und Erinnerungen werden gelöscht. Erinnerungen, die du geschrieben oder bearbeitet hast, bleiben.';
 
   @override
   String conversationsDeletedCount(int count) {
@@ -14312,25 +14313,16 @@ class AppLocalizationsDe extends AppLocalizations {
   String get processingPaused => 'Verarbeitung pausiert. Du hast das Limit für diesen Monat erreicht.';
 
   @override
-  String get processingStored =>
-      'Deine Aufnahmen und Transkripte sind gespeichert. Wartende Aufnahmen bleiben gespeichert, bis du ihre Verarbeitung auswählst.';
+  String get processingStored => 'Deine Aufnahmen bleiben für später gespeichert.';
 
   @override
-  String processingWaiting(String duration, String percent) {
-    return '$duration warten · Jetzt verarbeiten nutzt etwa $percent% dieses Monats';
-  }
-
-  @override
-  String processingEstimate(String hours, String percent) {
-    return 'Etwa $hours Stunden Verarbeitung · $percent% des Kontingents dieses Monats.';
+  String processingEstimate(String duration, String percent) {
+    return '$duration, $percent% deines Monatskontingents.';
   }
 
   @override
   String get processingNewestFirst =>
       'Wir verarbeiten zuerst die neuesten Aufnahmen, soweit das Kontingent reicht. Der Rest wartet weiter.';
-
-  @override
-  String get processingAction => 'Wartende Aufnahmen verarbeiten';
 
   @override
   String get processingProgress => 'Deine wartenden Aufnahmen werden verarbeitet…';
@@ -18399,6 +18391,103 @@ class AppLocalizationsDe extends AppLocalizations {
 
   @override
   String get doubleTapAskOmi => 'Omi fragen (einzelnes Tippen deaktiviert)';
+
+  @override
+  String get memoryOnlyYouCanSee => 'Only you can see this';
+
+  @override
+  String get summaryEditChanged =>
+      'Die Zusammenfassung hat sich geändert, daher wurde deine Bearbeitung nicht gespeichert. Tippe doppelt auf die Zusammenfassung, um deinen Text zu sehen.';
+
+  @override
+  String taskAppNotDefault(String appName) {
+    return 'Deine Auswahl ist gespeichert, aber $appName erhält deine Aufgaben noch nicht.';
+  }
+
+  @override
+  String get chooseAList => 'Choose a list';
+
+  @override
+  String otaUnconfirmed(Object deviceName) {
+    return '$deviceName hat nicht bestätigt, dass das Update abgeschlossen ist. Warte einen Moment und versuche es dann erneut, um die Version zu prüfen.';
+  }
+
+  @override
+  String get omiStillPaused => 'Omi ist noch pausiert';
+
+  @override
+  String get phoneCallNumberInvalid =>
+      'Diese Telefonnummer scheint nicht richtig zu sein. Prüfe sie oder ergänze die Ländervorwahl.';
+
+  @override
+  String get planChangedNowMessage => 'Dein neuer Tarif ist jetzt aktiv.';
+
+  @override
+  String get planChangedAfterTrialMessage =>
+      'Deine kostenlose Testphase läuft weiter. Dein neuer Tarif startet, sobald sie endet.';
+
+  @override
+  String get planChangeScheduledMonthlyMessage =>
+      'Änderung geplant! Dein Jahres-Tarif läuft bis zum Ende deines Abrechnungszeitraums weiter und wechselt dann automatisch zum Monats-Tarif.';
+
+  @override
+  String get transcriptLineChanged =>
+      'Diese Zeile hat sich während deiner Bearbeitung geändert. Öffne sie erneut, um sie zu korrigieren.';
+
+  @override
+  String get aiGenIconFailedSendAgain =>
+      'Deine App ist fertig, aber ihr Symbol konnte nicht erstellt werden. Sende deinen Prompt noch einmal, um nur das Symbol erneut zu versuchen.';
+
+  @override
+  String get summaryTranscriptionFailedTitle => 'Transkription fehlgeschlagen';
+
+  @override
+  String get tasksLoadFailed => 'Deine Aufgaben konnten nicht geladen werden.';
+
+  @override
+  String get couldNotLoadTask => 'Diese Aufgabe konnte nicht geladen werden';
+
+  @override
+  String get homeLockedProcess => 'Zum Verarbeiten tippen';
+
+  @override
+  String get processingLimitReached => 'Monatslimit erreicht';
+
+  @override
+  String processingConfirmTitle(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count Aufnahmen verarbeiten?',
+      one: '$count Aufnahme verarbeiten?',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String processingAboutMinutes(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Etwa $count Minuten',
+      one: 'Etwa $count Minute',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String processingAboutHours(num count, String hours) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Etwa $hours Stunden',
+      one: 'Etwa $hours Stunde',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get waitingForSound => 'Warten auf Ton';
 
   @override
   String get pendantButtonTitle => 'Anhänger-Taste';

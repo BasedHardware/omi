@@ -1,9 +1,8 @@
 # updatesstore: Redis caches and the Firestore registry
 
-Implements the release-list cache and the channel pointer cache that
-`backend/utils/github_releases.py` and `backend/utils/desktop_update_resolver.py` keep through
-`database/redis_db.py`'s generic cache. Both runtimes read and write the same keys
-(`cache:` + base64 of the path), so the values stay in Python's shape: a release list is the
+Implements the release-list cache and the channel pointer cache. Python writers in
+`backend/database/desktop_update_cache.py` share the pointer keys and format through
+`database/redis_db.py`. Keys use `cache:` + base64 of the path. A release list is the
 JSON list of releases exactly as GitHub sent them, and a pointer is
 `{"pointer": …, "manifest": …, "cached_at": …}`.
 

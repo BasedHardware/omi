@@ -186,9 +186,19 @@ func TestRedis(t *testing.T) {
 	check(t, r.Client.SetEX(ctx, "notion_database_id:"+uid, "db", time.Minute))
 	_, err := r.Client.Do(ctx, "SADD", "zapier_subscribes:"+uid, "hook")
 	check(t, err)
+	_, err = r.Client.Do(ctx, "SADD", "notion_crm_refused:"+uid, "conversation")
+	check(t, err)
+	_, err = r.Client.Do(ctx, "SADD", "notion_crm_skipped:"+uid, "conversation")
+	check(t, err)
+	_, err = r.Client.Do(ctx, "ZADD", "notion_crm_deliveries:"+uid, "1", "saved:delivery")
+	check(t, err)
+	_, err = r.Client.Do(ctx, "ZADD", "zapier_delivered:"+uid, "1", "delivery:digest")
+	check(t, err)
 	check(t, r.Clear(ctx, uid, "a"))
 	check(t, r.Release(ctx, uid, "a"))
-	remaining, err := r.Client.Do(ctx, "EXISTS", "notion_database_id:"+uid, "zapier_subscribes:"+uid)
+	remaining, err := r.Client.Do(ctx, "EXISTS", "notion_database_id:"+uid, "zapier_subscribes:"+uid,
+		"notion_crm_refused:"+uid, "notion_crm_skipped:"+uid,
+		"notion_crm_deliveries:"+uid, "zapier_delivered:"+uid)
 	check(t, err)
 	if remaining.Int != 0 {
 		t.Fatal("mirror survived")

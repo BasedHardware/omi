@@ -5450,7 +5450,10 @@
             "buy_yearly",
             "buy_monthly",
             "restore",
-            "close"
+            "close",
+            "account_opened",
+            "account_sign_out",
+            "account_delete"
           ]
         },
         "outcome": {
@@ -8774,6 +8777,118 @@
       },
       "consumers": [
         "on-device-capability"
+      ],
+      "correlation": null
+    },
+    {
+      "id": "pausedOmiReminderEnrolled",
+      "wire_name": "Paused Omi Reminder Enrolled",
+      "status": "active",
+      "replaced_by": null,
+      "phase": "point",
+      "intent": null,
+      "properties": {
+        "arm": {
+          "type": "enum",
+          "wire_name": "arm",
+          "values": [
+            "control",
+            "test"
+          ]
+        },
+        "hoursPaused": {
+          "type": "int",
+          "wire_name": "hours_paused"
+        },
+        "notificationsAllowed": {
+          "type": "bool",
+          "wire_name": "notifications_allowed"
+        }
+      },
+      "consumers": [
+        "paused-pendant-reminder"
+      ],
+      "correlation": null
+    },
+    {
+      "id": "pausedOmiReminderNotified",
+      "wire_name": "Paused Omi Reminder Notified",
+      "status": "active",
+      "replaced_by": null,
+      "phase": "point",
+      "intent": null,
+      "properties": {},
+      "consumers": [
+        "paused-pendant-reminder"
+      ],
+      "correlation": null
+    },
+    {
+      "id": "pausedOmiReminderTapped",
+      "wire_name": "Paused Omi Reminder Tapped",
+      "status": "active",
+      "replaced_by": null,
+      "phase": "point",
+      "intent": null,
+      "properties": {},
+      "consumers": [
+        "paused-pendant-reminder"
+      ],
+      "correlation": null
+    },
+    {
+      "id": "pausedOmiReminderResumed",
+      "wire_name": "Paused Omi Reminder Resumed",
+      "status": "active",
+      "replaced_by": null,
+      "phase": "point",
+      "intent": null,
+      "properties": {
+        "arm": {
+          "type": "enum",
+          "wire_name": "arm",
+          "values": [
+            "control",
+            "test"
+          ]
+        },
+        "notified": {
+          "type": "bool",
+          "wire_name": "notified"
+        },
+        "onHome": {
+          "type": "bool",
+          "wire_name": "on_home"
+        }
+      },
+      "consumers": [
+        "paused-pendant-reminder"
+      ],
+      "correlation": null
+    },
+    {
+      "id": "pausedOmiReminderRecorded",
+      "wire_name": "Paused Omi Reminder Recorded",
+      "status": "active",
+      "replaced_by": null,
+      "phase": "point",
+      "intent": null,
+      "properties": {
+        "arm": {
+          "type": "enum",
+          "wire_name": "arm",
+          "values": [
+            "control",
+            "test"
+          ]
+        },
+        "hoursSinceEnrolled": {
+          "type": "int",
+          "wire_name": "hours_since_enrolled"
+        }
+      },
+      "consumers": [
+        "paused-pendant-reminder"
       ],
       "correlation": null
     }

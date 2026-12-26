@@ -24,8 +24,8 @@ const maxDepth = 64
 
 // transcriptBody is the realtime transcript webhook body exactly as httpx 0.28 encodes
 // {'segments': [...], 'session_id': uid}: compact separators, non-ASCII kept (ensure_ascii
-// off). With ascii set it is the DLQ copy, which json.dumps encodes ASCII-only.
-func transcriptBody(segments []json.RawMessage, uid string, ascii bool) ([]byte, error) {
+// off).
+func transcriptBody(segments []json.RawMessage, uid string) ([]byte, error) {
 	var b bytes.Buffer
 	b.WriteString(`{"segments":[`)
 	hidden := clientHiddenFields()
@@ -39,12 +39,12 @@ func transcriptBody(segments []json.RawMessage, uid string, ascii bool) ([]byte,
 		if err != nil || start != json.Delim('{') {
 			return nil, errPayload
 		}
-		if err := encodeObject(&b, dec, ascii, 1, hidden); err != nil {
+		if err := encodeObject(&b, dec, 1, hidden); err != nil {
 			return nil, err
 		}
 	}
 	b.WriteString(`],"session_id":`)
-	writeString(&b, uid, ascii)
+	writeString(&b, uid, false)
 	b.WriteByte('}')
 	return b.Bytes(), nil
 }
@@ -52,7 +52,7 @@ func transcriptBody(segments []json.RawMessage, uid string, ascii bool) ([]byte,
 // encodeObject re-encodes an object whose '{' was consumed. Python's json.loads keeps a
 // repeated key at its first position with its last value, so this does too. drop names
 // keys to leave out at this level only.
-func encodeObject(b *bytes.Buffer, dec *json.Decoder, ascii bool, depth int, drop map[string]bool) error {
+func encodeObject(b *bytes.Buffer, dec *json.Decoder, depth int, drop map[string]bool) error {
 	if depth > maxDepth {
 		return errPayload
 	}
@@ -68,7 +68,7 @@ func encodeObject(b *bytes.Buffer, dec *json.Decoder, ascii bool, depth int, dro
 			return errPayload
 		}
 		var value bytes.Buffer
-		if err := encodeValue(&value, dec, ascii, depth+1); err != nil {
+		if err := encodeValue(&value, dec, depth+1); err != nil {
 			return err
 		}
 		if _, seen := values[key]; !seen {
@@ -89,7 +89,7 @@ func encodeObject(b *bytes.Buffer, dec *json.Decoder, ascii bool, depth int, dro
 			b.WriteByte(',')
 		}
 		first = false
-		writeString(b, key, ascii)
+		writeString(b, key, false)
 		b.WriteByte(':')
 		b.Write(values[key])
 	}
@@ -97,7 +97,7 @@ func encodeObject(b *bytes.Buffer, dec *json.Decoder, ascii bool, depth int, dro
 	return nil
 }
 
-func encodeValue(b *bytes.Buffer, dec *json.Decoder, ascii bool, depth int) error {
+func encodeValue(b *bytes.Buffer, dec *json.Decoder, depth int) error {
 	token, err := dec.Token()
 	if err != nil {
 		return errPayload
@@ -106,13 +106,13 @@ func encodeValue(b *bytes.Buffer, dec *json.Decoder, ascii bool, depth int) erro
 	case json.Delim:
 		switch v {
 		case '{':
-			return encodeObject(b, dec, ascii, depth, nil)
+			return encodeObject(b, dec, depth, nil)
 		case '[':
-			return encodeArray(b, dec, ascii, depth)
+			return encodeArray(b, dec, depth)
 		}
 		return errPayload
 	case string:
-		writeString(b, v, ascii)
+		writeString(b, v, false)
 	case json.Number:
 		// listen encodes numbers with Python's json.dumps, whose literals round-trip.
 		b.WriteString(v.String())
@@ -126,7 +126,7 @@ func encodeValue(b *bytes.Buffer, dec *json.Decoder, ascii bool, depth int) erro
 	return nil
 }
 
-func encodeArray(b *bytes.Buffer, dec *json.Decoder, ascii bool, depth int) error {
+func encodeArray(b *bytes.Buffer, dec *json.Decoder, depth int) error {
 	if depth > maxDepth {
 		return errPayload
 	}
@@ -135,7 +135,7 @@ func encodeArray(b *bytes.Buffer, dec *json.Decoder, ascii bool, depth int) erro
 		if i > 0 {
 			b.WriteByte(',')
 		}
-		if err := encodeValue(b, dec, ascii, depth+1); err != nil {
+		if err := encodeValue(b, dec, depth+1); err != nil {
 			return err
 		}
 	}

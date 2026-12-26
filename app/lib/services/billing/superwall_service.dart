@@ -150,6 +150,9 @@ abstract final class SuperwallService {
     } catch (_) {}
   }
 
+  @visibleForTesting
+  static bool Function(String placement)? wouldPresentForTesting;
+
   /// Whether registering [placement] would show a paywall to this reader now, answered from the
   /// configuration the SDK holds. False (holdout, no audience match, unknown placement, paywall
   /// not available, an error or no answer within [timeout]) means today's paywall.
@@ -158,6 +161,8 @@ abstract final class SuperwallService {
     Map<String, Object> params, {
     Duration timeout = const Duration(milliseconds: 1500),
   }) async {
+    final answer = wouldPresentForTesting;
+    if (answer != null) return answer(placement);
     if (!_ready) return false;
     try {
       final result = await Superwall.shared.getPresentationResult(placement, params: params).timeout(timeout);

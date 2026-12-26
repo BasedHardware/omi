@@ -22,7 +22,7 @@ from google.api_core.exceptions import NotFound
 from prometheus_client import Counter
 
 from config.batch_pipeline_vendor_failover import min_speech_seconds
-from config.refactor_modes import repeat_audio_trim_enabled
+from config.refactor_modes import CAPTURE_COVERAGE_MODE_ENV, repeat_audio_trim_enabled, serving_for
 from database._client import get_firestore_client
 from utils.batch_pipeline import go_session, pcm_overlap
 from utils.batch_pipeline.audio import RATE
@@ -48,22 +48,21 @@ PRIOR_CACHE = 2
 MIN_LEFT_SPEECH_SECONDS = 2.0  # Above every floor under which a piece by itself is taken for silence.
 
 
-def eligible(intake_context, *, device, platform, conversation, record, decode, content_id) -> bool:
-    """New uploads that may be trimmed. A retry is cut by its receipt whatever this says."""
+def eligible(uid, intake_context, *, device, platform) -> bool:
+    """Called after Go intake has excluded targeted uploads, Record and custom decoders.
+
+    A phone recording ID alone does not bind a Go upload to a conversation. Frame claims in shadow
+    only annotate the decode, and Go stores no frame map. Leave serving coverage alone because it
+    can change which samples the decoder returns on retry.
+    """
+    context = intake_context or {}
     return bool(
-        content_id
+        device
+        and platform in PLATFORMS
         and repeat_audio_trim_enabled()
-        and pcm_overlap.eligible(
-            intake_context,
-            device=device,
-            platform=platform,
-            conversation=conversation,
-            record=record,
-            sampled=False,
-            group=None,
-            decode=decode,
-            platforms=PLATFORMS,
-        )
+        and not context.get('capture_clock_policy')
+        and not context.get('capture_source_conversation_id')
+        and not (context.get('capture_evidence_claims') and serving_for(CAPTURE_COVERAGE_MODE_ENV, uid))
     )
 
 
@@ -118,7 +117,7 @@ class Repeats:
     def trim(self, unit):
         if self._whole:
             return [unit]
-        compare = self.comparing and pcm_overlap.trimmable(unit, time.time())
+        compare = self.comparing and pcm_overlap.trusted_clock(unit, time.time())
         try:
             held = self._held(unit) if not self._receipt and (compare or not self._asked) else []
             if self._receipt:

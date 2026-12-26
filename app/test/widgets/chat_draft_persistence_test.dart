@@ -41,6 +41,29 @@ class _QuietMessages extends MessageProvider {
   Future refreshMessages({bool dropdownSelected = false}) async {}
 }
 
+class _DictatedNote extends VoiceRecorderProvider {
+  bool _active = true;
+  Function(String, bool)? _ready;
+
+  @override
+  VoiceRecorderState get state => _active ? VoiceRecorderState.transcribing : VoiceRecorderState.idle;
+
+  @override
+  bool get isActive => _active;
+
+  @override
+  void setCallbacks({Function(String transcript, bool autoSend)? onTranscriptReady, VoidCallback? onClose}) =>
+      _ready = onTranscriptReady;
+
+  void deliver(String text, {required bool autoSend}) => _ready!(text, autoSend);
+
+  @override
+  void close() {
+    _active = false;
+    notifyListeners();
+  }
+}
+
 ServerMessage _aiMessage(String text) {
   return ServerMessage(
       'reply-$text', DateTime.utc(2026, 10, 29), text, MessageSender.ai, MessageType.text, null, false, [], [], []);
@@ -94,7 +117,7 @@ void main() {
     PlatformManager.initializeForLocalHarness();
   });
 
-  Future<void> mountChat(WidgetTester tester, MessageProvider provider) async {
+  Future<void> mountChat(WidgetTester tester, MessageProvider provider, {VoiceRecorderProvider? voice}) async {
     await tester.pumpWidget(MaterialApp(
       localizationsDelegates: AppLocalizations.localizationsDelegates,
       supportedLocales: const [Locale('en')],
@@ -109,7 +132,7 @@ void main() {
           ChangeNotifierProvider<MessageProvider>.value(value: provider),
           ChangeNotifierProvider(create: (_) => ConnectivityProvider()),
           ChangeNotifierProvider(create: (_) => HomeProvider()),
-          ChangeNotifierProvider(create: (_) => VoiceRecorderProvider()),
+          ChangeNotifierProvider(create: (_) => voice ?? VoiceRecorderProvider()),
           ChangeNotifierProvider(create: (_) => AppProvider()),
           ChangeNotifierProvider(
             create: (_) => IntegrationProvider(
@@ -143,6 +166,24 @@ void main() {
     await mountChat(tester, provider);
 
     expect(find.text('half-written question'), findsOneWidget);
+  });
+
+  testWidgets('dictating beside a restored draft keeps both and leaves Send to the person', (tester) async {
+    SharedPreferencesUtil().chatMessageDraft = 'half-written question';
+    final sent = <String>[];
+    final provider = _QuietMessages()
+      ..replyStreamOverride = (text, {appId, filesId, context, chatSessionId}) async* {
+        sent.add(text);
+      };
+    addTearDown(provider.dispose);
+    final voice = _DictatedNote();
+
+    await mountChat(tester, provider, voice: voice);
+    voice.deliver('about tomorrow', autoSend: true);
+    await tester.pump(const Duration(milliseconds: 400));
+
+    expect(sent, isEmpty);
+    expect(find.text('half-written question about tomorrow'), findsOneWidget);
   });
 
   testWidgets('an empty persisted draft does not resurrect stale text', (tester) async {

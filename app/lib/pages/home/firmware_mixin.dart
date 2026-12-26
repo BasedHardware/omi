@@ -36,7 +36,7 @@ enum FirmwareUpdateFailure {
   /// The firmware file could not be downloaded (network).
   download,
 
-  /// iOS confirmed the radio is off before starting the transfer.
+  /// The phone's radio is off.
   bluetoothOff,
 
   /// The device did not accept the update (connection lost, device rejected it).
@@ -234,19 +234,26 @@ mixin FirmwareMixin<T extends StatefulWidget> on State<T> {
     } catch (error) {
       Logger.debug('DFU disconnect failed: $error');
       attempt.failed(failureClass: 'disconnected');
-      final off = mounted && defaultTargetPlatform == TargetPlatform.iOS && await _isBluetoothOff();
-      if (identical(attempt, _firmwareTelemetry)) {
-        _fail(off ? FirmwareUpdateFailure.bluetoothOff : FirmwareUpdateFailure.install);
-      }
+      await _failInstall(attempt);
       return false;
     }
   }
 
+  /// An interrupted update, named for its cause: a radio that is off needs Bluetooth back on, anything
+  /// else needs the pendant charged and close.
+  Future<void> _failInstall(FirmwareUpdateTelemetry attempt) async {
+    final off = mounted && await _isBluetoothOff();
+    if (!identical(attempt, _firmwareTelemetry)) return;
+    _fail(off ? FirmwareUpdateFailure.bluetoothOff : FirmwareUpdateFailure.install);
+  }
+
   // The iOS plugin can return an unusable manager after reporting a powered-off radio.
   // An accessory grant can still work without app-wide authorization.
+  // Android drops the pendant while the radio is still turning off, which it reports as 'resetting'.
   Future<bool> _isBluetoothOff() async {
     try {
-      return await BleHostApi().getBluetoothState().timeout(const Duration(seconds: 1)) == 'off';
+      final state = await BleHostApi().getBluetoothState().timeout(const Duration(seconds: 1));
+      return state == 'off' || (state == 'resetting' && defaultTargetPlatform == TargetPlatform.android);
     } catch (error) {
       recordFallback(ApiFallbackEvent(
         reason: error is TimeoutException ? ApiFallbackReason.timeout : ApiFallbackReason.error,
@@ -259,7 +266,7 @@ mixin FirmwareMixin<T extends StatefulWidget> on State<T> {
   Future<void> _failMcu(FirmwareUpdateTelemetry attempt, String classification) async {
     attempt.failed(failureClass: classification);
     await _awaitMcuCleanup('DFU manager cleanup timed out after failure');
-    if (identical(attempt, _firmwareTelemetry)) _fail(FirmwareUpdateFailure.install);
+    await _failInstall(attempt);
   }
 
   Future<void> startMCUDfu(BtDevice btDevice, {bool fileInAssets = false, String? zipFilePath}) async {
@@ -296,9 +303,11 @@ mixin FirmwareMixin<T extends StatefulWidget> on State<T> {
       _fail(FirmwareUpdateFailure.download);
       return;
     }
+    // The pendant's settings hold the owner's mute, its name, mic gain and clock
+    // history. Erasing them would bring a muted pendant back recording.
     const configuration = mcumgr.FirmwareUpgradeConfiguration(
       estimatedSwapTime: Duration(seconds: 0),
-      eraseAppSettings: true,
+      eraseAppSettings: false,
       pipelineDepth: 1,
     );
 
@@ -307,14 +316,12 @@ mixin FirmwareMixin<T extends StatefulWidget> on State<T> {
       final images = await processZipFile(bytes);
       await _awaitMcuCleanup('DFU manager cleanup timed out before starting update');
       for (var attempt = 0; mounted; attempt++) {
-        if (defaultTargetPlatform == TargetPlatform.iOS) {
-          final off = await _isBluetoothOff();
-          if (!mounted || !identical(telemetry, _firmwareTelemetry)) return;
-          if (off) {
-            telemetry.failed(failureClass: 'disconnected');
-            _fail(FirmwareUpdateFailure.bluetoothOff);
-            return;
-          }
+        final off = await _isBluetoothOff();
+        if (!mounted || !identical(telemetry, _firmwareTelemetry)) return;
+        if (off) {
+          telemetry.failed(failureClass: 'disconnected');
+          _fail(FirmwareUpdateFailure.bluetoothOff);
+          return;
         }
         final manager = await managerFactory!.getUpdateManager(target.id);
         if (!mounted) {
@@ -406,6 +413,7 @@ mixin FirmwareMixin<T extends StatefulWidget> on State<T> {
     }
     final target = btDevice.copyWith();
     _startFirmwareTelemetry(target, 'nordic_dfu');
+    final telemetry = _firmwareTelemetry!;
     setState(() {
       isInstalling = true;
       isInstalled = false;
@@ -413,7 +421,7 @@ mixin FirmwareMixin<T extends StatefulWidget> on State<T> {
       observedFirmwareVersion = null;
       updateFailure = null;
     });
-    if (!await _prepareDfu(_firmwareTelemetry!, target.id)) return;
+    if (!await _prepareDfu(telemetry, target.id)) return;
     String firmwareFile = zipFilePath ?? '${(await getApplicationDocumentsDirectory()).path}/firmware.zip';
     if (!fileInAssets && !await File(firmwareFile).exists()) {
       _firmwareTelemetry?.failed(failureClass: 'firmware_file_missing');
@@ -449,7 +457,7 @@ mixin FirmwareMixin<T extends StatefulWidget> on State<T> {
           dfuFinished = true;
           _firmwareTelemetry?.failed(failureClass: 'native_dfu_error');
           Logger.debug('deviceAddress: $deviceAddress, error: $error, errorType: $errorType, message: $message');
-          _fail(FirmwareUpdateFailure.install);
+          unawaited(_failInstall(telemetry));
         },
         onDeviceConnecting: (deviceAddress) => Logger.debug('deviceAddress: $deviceAddress, onDeviceConnecting'),
         onDeviceConnected: (deviceAddress) => Logger.debug('deviceAddress: $deviceAddress, onDeviceConnected'),
@@ -470,7 +478,7 @@ mixin FirmwareMixin<T extends StatefulWidget> on State<T> {
       if (dfuFinished) return;
       _firmwareTelemetry?.failed(failureClass: 'native_dfu_error');
       Logger.debug('Legacy DFU failed: $e');
-      _fail(FirmwareUpdateFailure.install);
+      await _failInstall(telemetry);
     }
   }
 
@@ -541,8 +549,6 @@ mixin FirmwareMixin<T extends StatefulWidget> on State<T> {
     String? serialNumber,
     String? bootloaderSha256,
   }) async {
-    // Only CV1 reads the server's "nothing newer" answer as an outcome; other devices keep the failed check.
-    final noNewerAsUpToDate = isCv1FirmwareModel(deviceModelNumber);
     final debugLookup = debugLatestFirmwareLookup;
     final details = debugLookup != null
         ? latestFirmwareAnswer(
@@ -553,7 +559,7 @@ mixin FirmwareMixin<T extends StatefulWidget> on State<T> {
               manufacturerName: manufacturerName,
               serialNumber: serialNumber,
             ),
-            noNewerAsUpToDate: noNewerAsUpToDate)
+            noNewerAsUpToDate: true)
         : await getLatestFirmwareVersion(
             deviceModelNumber: deviceModelNumber,
             firmwareRevision: firmwareRevision,
@@ -561,7 +567,7 @@ mixin FirmwareMixin<T extends StatefulWidget> on State<T> {
             manufacturerName: manufacturerName,
             serialNumber: serialNumber,
             bootloaderSha256: bootloaderSha256,
-            noNewerAsUpToDate: noNewerAsUpToDate,
+            noNewerAsUpToDate: true,
           );
     latestFirmwareDetails = details ?? {};
     if (details == null) return false;

@@ -38,7 +38,8 @@ class AppLocalizationsIt extends AppLocalizations {
       'Le copie nel cloud vengono eliminate dal tuo account e da tutti i dispositivi sincronizzati. L’eliminazione è definitiva quando scade il tempo per annullarla.';
 
   @override
-  String get deleteConversationMessage => 'Questo eliminerà anche i ricordi, le attività e i file audio associati.';
+  String get deleteConversationMessage =>
+      'Vengono eliminati anche le attività, l’audio e i ricordi associati. I ricordi che hai scritto o modificato vengono conservati.';
 
   @override
   String get confirm => 'Conferma';
@@ -10084,7 +10085,8 @@ class AppLocalizationsIt extends AppLocalizations {
   }
 
   @override
-  String get deleteConversationsMessage => 'Verranno eliminati anche i relativi ricordi, attività e file audio.';
+  String get deleteConversationsMessage =>
+      'Vengono eliminati anche le attività, l’audio e i ricordi associati. I ricordi che hai scritto o modificato vengono conservati.';
 
   @override
   String conversationsDeletedCount(int count) {
@@ -14274,25 +14276,16 @@ class AppLocalizationsIt extends AppLocalizations {
   String get processingPaused => 'Elaborazione in pausa. Hai raggiunto il limite di questo mese.';
 
   @override
-  String get processingStored =>
-      'Le registrazioni e le trascrizioni sono salvate. Le registrazioni in attesa rimarranno tali finché non sceglierai di elaborarle.';
+  String get processingStored => 'Le tue registrazioni sono salvate per dopo.';
 
   @override
-  String processingWaiting(String duration, String percent) {
-    return '$duration in attesa · Elaborare ora usa circa il $percent% di questo mese';
-  }
-
-  @override
-  String processingEstimate(String hours, String percent) {
-    return 'Circa $hours ore di elaborazione · $percent% della quota di questo mese.';
+  String processingEstimate(String duration, String percent) {
+    return '$duration, $percent% del tempo di questo mese.';
   }
 
   @override
   String get processingNewestFirst =>
       'Elaboreremo prima le registrazioni più recenti, entro la quota disponibile. Le altre rimarranno in attesa.';
-
-  @override
-  String get processingAction => 'Elabora registrazioni in attesa';
 
   @override
   String get processingProgress => 'Elaborazione delle registrazioni in attesa…';
@@ -18342,6 +18335,102 @@ class AppLocalizationsIt extends AppLocalizations {
 
   @override
   String get doubleTapAskOmi => 'Chiedi a Omi (tocco singolo disattivato)';
+
+  @override
+  String get memoryOnlyYouCanSee => 'Only you can see this';
+
+  @override
+  String get summaryEditChanged =>
+      'Il riepilogo è cambiato, quindi la tua modifica non è stata salvata. Tocca due volte il riepilogo per vedere il tuo testo.';
+
+  @override
+  String taskAppNotDefault(String appName) {
+    return 'La tua scelta è salvata, ma $appName non riceve ancora le tue attività.';
+  }
+
+  @override
+  String get chooseAList => 'Choose a list';
+
+  @override
+  String otaUnconfirmed(Object deviceName) {
+    return '$deviceName non ha confermato il completamento dell\'aggiornamento. Attendi un momento, poi riprova per controllare la versione.';
+  }
+
+  @override
+  String get omiStillPaused => 'Omi è ancora in pausa';
+
+  @override
+  String get phoneCallNumberInvalid =>
+      'Questo numero di telefono non sembra corretto. Controllalo o aggiungi il prefisso internazionale.';
+
+  @override
+  String get planChangedNowMessage => 'Il tuo nuovo piano è ora attivo.';
+
+  @override
+  String get planChangedAfterTrialMessage =>
+      'La tua prova gratuita continua. Il tuo nuovo piano inizia quando termina.';
+
+  @override
+  String get planChangeScheduledMonthlyMessage =>
+      'Modifica programmata! Il tuo piano annuale continua fino alla fine del periodo di fatturazione, poi passa automaticamente a quello mensile.';
+
+  @override
+  String get transcriptLineChanged => 'Questa riga è cambiata mentre la modificavi. Aprila di nuovo per correggerla.';
+
+  @override
+  String get aiGenIconFailedSendAgain =>
+      'La tua app è pronta, ma l’icona non è riuscita. Invia di nuovo il prompt per riprovare solo l’icona.';
+
+  @override
+  String get summaryTranscriptionFailedTitle => 'Trascrizione non riuscita';
+
+  @override
+  String get tasksLoadFailed => 'Impossibile caricare le tue attività.';
+
+  @override
+  String get couldNotLoadTask => 'Impossibile caricare questa attività';
+
+  @override
+  String get homeLockedProcess => 'Tocca per elaborare';
+
+  @override
+  String get processingLimitReached => 'Limite mensile raggiunto';
+
+  @override
+  String processingConfirmTitle(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Elaborare $count registrazioni?',
+      one: 'Elaborare $count registrazione?',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String processingAboutMinutes(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Circa $count minuti',
+      one: 'Circa $count minuto',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String processingAboutHours(num count, String hours) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Circa $hours ore',
+      one: 'Circa $hours ora',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get waitingForSound => 'In attesa dell\'audio';
 
   @override
   String get pendantButtonTitle => 'Pulsante del pendente';
