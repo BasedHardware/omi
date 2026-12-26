@@ -31,7 +31,7 @@ from google.api_core import exceptions as google_exceptions
 import database.conversations as conversations_db
 from database.record_audio import fence_record_audio_removal
 from database import conversation_tombstones, conversations_v3_backfill_runs
-from database.conversation_merge_policy import UploadPending, source_has_merge_receipt
+from database.conversation_merge_policy import TARGET_JOB, UploadPending, source_has_merge_receipt
 from database._client import db as firestore_db
 from database.go_conversation_purge import GO_SESSION_BINDING, merged_cloud_sync
 from database.vector_db import delete_action_item_vectors_batch, delete_vector
@@ -469,6 +469,8 @@ def perform_merge_async(
         merged_stub = omit_null_processing_state(new_conversation.model_dump())
         if placement_run:
             merged_stub[PLACEMENT_RUN_FIELD] = placement_run
+        if merge_job_id is not None:
+            merged_stub[TARGET_JOB] = merge_job_id
         lifecycle_service.create_processing_conversation(uid, merged_stub)
 
         # Build the conversation-level playback artifact for the merged conversation.
@@ -1438,12 +1440,17 @@ def _delete_conversation_and_related_data(
         logger.error(f"Error deleting conversation {conversation_id}: {e}")
 
 
-def cleanup_failed_merge_target(uid: str, merged_conversation_id: str, source_ids: Sequence[str]) -> bool:
+def cleanup_failed_merge_target(
+    uid: str, merged_conversation_id: str, source_ids: Sequence[str], *, claim: Any = None
+) -> bool:
     """Retract merged-target memories and remove its tasks and artifacts. The sources' own tasks stay as they are.
 
     Returns True when cleanup completed. Canonical retraction failure aborts
     artifact deletion so live memories cannot be left dangling. Nor does it
     complete while a task or the row is left: the caller tries again.
+
+    With a ``claim``, the transaction that deletes the row checks it again, and the sound stays. The rolled-back
+    job then owes its removal (``merge_leftovers``), which deletes exact versions and only if nothing took this ID.
     """
     try:
         MemoryService(db_client=firestore_db).retract_conversation_memories(uid, merged_conversation_id)
@@ -1478,18 +1485,21 @@ def cleanup_failed_merge_target(uid: str, merged_conversation_id: str, source_id
         conversations_db.delete_conversation_photos(uid, merged_conversation_id)
     except Exception as e:
         logger.error(f"Error deleting merged conversation photos for {merged_conversation_id}: {e}")
-    try:
-        delete_conversation_audio_files(
-            uid, merged_conversation_id, keep_shared_originals=released_audio_purge_paused()
-        )
-    except Exception as e:
-        logger.error(f"Error deleting merged conversation audio for {merged_conversation_id}: {e}")
+    if claim is None:
+        try:
+            delete_conversation_audio_files(
+                uid, merged_conversation_id, keep_shared_originals=released_audio_purge_paused()
+            )
+        except Exception as e:
+            logger.error(f"Error deleting merged conversation audio for {merged_conversation_id}: {e}")
     try:
         delete_vector(uid, merged_conversation_id)
     except Exception as e:
         logger.error(f"Error deleting merged conversation vector for {merged_conversation_id}: {e}")
     try:
-        conversations_db.delete_conversation(uid, merged_conversation_id, **_erase_later())
+        conversations_db.delete_conversation(
+            uid, merged_conversation_id, **({'merge_claim': claim} if claim else _erase_later())
+        )
     except Exception as e:
         logger.error(f"Error deleting merged conversation {merged_conversation_id}: {e}")
         return False

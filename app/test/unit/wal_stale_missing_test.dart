@@ -8,6 +8,9 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:omi/backend/schema/conversation.dart';
 import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/services/wals/local_wal_sync.dart';
+import 'package:omi/services/wals/recording_wait_deferrals.dart';
+import 'package:omi/services/wals/sync_rate_limiter.dart';
+import 'package:omi/services/wals/sync_upload_gate.dart';
 import 'package:omi/services/wals/wal.dart';
 import 'package:omi/services/wals/wal_backlog_telemetry.dart';
 import 'package:omi/services/wals/wal_interfaces.dart';
@@ -128,6 +131,49 @@ void main() {
     now = now.add(const Duration(days: 1));
     sync.didChangeAppLifecycleState(AppLifecycleState.resumed);
     expect((await received.future).unsupportedAudioCount, 1);
+  });
+  test('startup and resume report the files that a 503 refused', () async {
+    var now = start;
+    final dir = await Directory.systemTemp.createTemp('wal_refusals_');
+    addTearDown(() => dir.delete(recursive: true));
+    final world = await CaptureReplayWorld.boot(tempDir: dir, initialPrefs: {'uid': 'owner'});
+    addTearDown(world.dispose);
+    final waits = RecordingWaitDeferrals(() => now);
+    await waits.defer({'wal:a.bin'}, 30);
+    var received = Completer<WalRefusalRecoveryDaily>();
+    final sync = LocalWalSyncImpl(
+      Listener(),
+      now: () => now,
+      loadWals: () async => [],
+      periodic: world.scheduler.periodic,
+      uploadGate: SyncUploadGate(
+        limiter: SyncRateLimiter.instance,
+        fairUseStatusLoader: () async => null,
+        recordingWaits: waits,
+        uploader: (files,
+                {onUploadProgress,
+                conversationId,
+                captureEvidence,
+                recordingSessionId,
+                audioStartSeconds,
+                audioEndSeconds,
+                claimLiveCapture = false,
+                geolocation}) async =>
+            throw StateError('nothing is sent'),
+      ),
+      backlogTelemetry: WalBacklogTelemetry(emit: (event) {
+        if (event is WalRefusalRecoveryDaily) received.complete(event);
+      }),
+    );
+    sync.start();
+    addTearDown(sync.stop);
+    await sync.walReady;
+    expect((await received.future).stillWaitingCount, 1);
+    received = Completer<WalRefusalRecoveryDaily>();
+    now = now.add(const Duration(days: 1));
+    await waits.clear({'wal:a.bin'});
+    sync.didChangeAppLifecycleState(AppLifecycleState.resumed);
+    expect((await received.future).wait1To3dCount, 1);
   });
   test('telemetry failure does not abort recovery or remove recordings', () {
     final sync = LocalWalSyncImpl(Listener(), now: () => start, staleWalTelemetry: (_) => throw StateError('analytics'))
