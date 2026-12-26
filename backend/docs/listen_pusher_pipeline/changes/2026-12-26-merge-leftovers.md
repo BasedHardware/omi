@@ -33,5 +33,5 @@ marker lacks this job's ID, or a listen session has the merged ID, the deleted r
 originals are neither deleted nor brought back: the job ends as `held` / `merge_deletion_unproven`, without an expiry,
 for a person.
 
-That rollback no longer deletes the sound itself: a recording could take the ID between its check and the delete. It
+A rollback no longer deletes the sound itself: a recording could take the ID between its check and the delete. It
 removes the row in a transaction that checks the job's ID, and the job then owes the sound to the steps above.
