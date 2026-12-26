@@ -2240,14 +2240,16 @@ _add(
 )
 _add(
     DriverEntry(
-        'database.device_pairing_state.first_trusted_omi_use',
-        base={'user_ref': ref_document(f'users/{UID}'), 'before': T0},
+        'database.first_omi_use.first_trusted_omi_use',
+        base={'user_ref': ref_document(f'users/{UID}')},
     )
 )
 _add(
     DriverEntry(
-        'database.device_pairing_state._first_use_before_first_pairing',
-        base={'user_ref': ref_document(f'users/{UID}'), 'device_hash': 'synthetic', 'now_utc': T0},
+        'database.first_omi_use.remember_first_omi_use',
+        base={'uid': UID},
+        neutrals={'firestore_client': (None, 'default global firestore client used by driver harness')},
+        patchers=(_stub('database.first_omi_use.claim_look', True),),
     )
 )
 _add(

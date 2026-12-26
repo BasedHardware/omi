@@ -15,8 +15,9 @@ QUARANTINE_HOLD_FIELD = 'pre_pairing_quarantine_hold'
 SKEW_MARGIN = timedelta(minutes=15)
 RETENTION_DAYS = 30
 DEVICE_KEY_HASH_LENGTH = 32
-# On ``users/{uid}``: the first Omi recording with a trusted clock, stored with the first pairing date when it is older.
+# On ``users/{uid}``: when the first Omi recording with a trusted clock started, and when that was looked up.
 FIRST_USE_FIELD = 'first_omi_use_at'
+FIRST_USE_CHECKED_FIELD = 'first_omi_use_checked_at'
 # What arrives this soon after a pairing is compared with that pairing, whatever the account recorded before.
 NEW_PAIRING_WINDOW = timedelta(hours=24)
 
@@ -75,17 +76,21 @@ def hash_device_key(device_key: str) -> str:
 
 @dataclass(frozen=True)
 class PairingDates:
-    """The dates an untrusted capture is compared with when one pairing date does not fit every recording."""
+    """The dates an untrusted capture is compared with once the account's first use is known.
+
+    What arrived before ``checked_at`` keeps the first pairing date.
+    """
 
     stamps: tuple[datetime, ...]
-    first_use: datetime | None = None
+    first_use: datetime
+    checked_at: datetime
 
     def for_arrival(self, arrival: Any) -> datetime:
         arrived = utc_datetime(arrival)
-        if arrived is None:
+        if arrived is None or arrived < self.checked_at:
             return min(self.stamps)
         recent = [stamp for stamp in self.stamps if stamp <= arrived < stamp + NEW_PAIRING_WINDOW]
-        return max(recent) if recent else self.first_use or min(self.stamps)
+        return max(recent) if recent else min(self.first_use, *self.stamps)
 
 
 def anchor_for(anchor: datetime | PairingDates | None, sources: Iterable[Mapping[str, Any]]) -> datetime | None:

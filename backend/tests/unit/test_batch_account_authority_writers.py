@@ -172,9 +172,13 @@ KNOWN_RAW = {
         1,
         'Integration preference can provision a profile and remains observed.',
     ),
+    ('database/first_omi_use.py', 'remember_first_omi_use._store', 'users', 'update'): (
+        1,
+        'Set-once first_omi_use_at and first_omi_use_checked_at on an existing root, for the pre-pairing quarantine comparison; never writes account, entitlement, privacy, or deletion fields and never creates a root.',
+    ),
     ('database/device_pairing_state.py', 'get_or_update_device_pairing_state._mark', 'users', 'set'): (
         1,
-        'Records only paired_pendants, first_device_paired_at and first_omi_use_at (set-once) for pre-pairing quarantine anchor resolution; never writes account, entitlement, privacy, or deletion fields.',
+        'Records only paired_pendants and first_device_paired_at (set-once) for pre-pairing quarantine anchor resolution; never writes account, entitlement, privacy, or deletion fields.',
     ),
     ('database/voice_preferences.py', 'set_assistant_voice', 'users', 'set'): (
         1,

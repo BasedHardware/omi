@@ -68,11 +68,13 @@ func (c *Cards) anchor(row map[string]any) (time.Time, error) {
 	return time.Time{}, ErrPairingUnknown
 }
 
-// arrivedWith is PairingDates.for_arrival: the latest pairing in whose first day the row arrived, else
-// the first use, else every pairing date.
+// arrivedWith is PairingDates.for_arrival: every pairing date, or for what arrived after the first use
+// was looked up the latest pairing in whose first day it arrived, else the first use with them.
 func (c *Cards) arrivedWith(row map[string]any, paired []any) []any {
 	arrived, known := instant(row["arrival_at"])
-	if !known || earliest(paired...).IsZero() {
+	first, used := instant(c.user["first_omi_use_at"])
+	checked, looked := instant(c.user["first_omi_use_checked_at"])
+	if !known || !used || !looked || arrived.Before(checked) || earliest(paired...).IsZero() {
 		return paired
 	}
 	var recent time.Time
@@ -85,10 +87,7 @@ func (c *Cards) arrivedWith(row map[string]any, paired []any) []any {
 	if !recent.IsZero() {
 		return []any{recent}
 	}
-	if first, ok := instant(c.user["first_omi_use_at"]); ok {
-		return []any{first}
-	}
-	return paired
+	return append(paired, first)
 }
 
 func pairedAt(pendant any) any { return as[map[string]any](pendant)["first_paired_at"] }

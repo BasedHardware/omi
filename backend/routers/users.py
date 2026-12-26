@@ -36,6 +36,7 @@ from database import (
     users as users_db,
 )
 import database.device_pairing_state as device_pairing_state_db
+import database.first_omi_use as first_omi_use_db
 from database.pendant_journal_erasure import revoke_journal_recordings
 from database.account_deletion_marker import account_deletion_blocks_user_work
 from omi_logging import trace_context
@@ -173,7 +174,7 @@ from database import (
     speaker_evidence_verification as evidence_verification,
 )
 from database.speaker_evidence_verification import observe_sweep
-from utils.executors import db_executor, erasure_executor, llm_executor, run_blocking
+from utils.executors import db_executor, erasure_executor, llm_executor, run_blocking, submit_with_context
 from utils.hidden_paywall_signups import start_hidden_signup_check
 from utils.http_client import UnsafeWebhookURLError, safe_request_target
 from utils.log_sanitizer import sanitize
@@ -3045,7 +3046,7 @@ async def device_pairing_state(
     uid: str = Depends(auth.get_current_user_uid),
 ):
     """Read or idempotently record server-side pairing state for a pendant device."""
-    return await run_blocking(
+    state = await run_blocking(
         db_executor,
         device_pairing_state_db.get_or_update_device_pairing_state,
         uid,
@@ -3053,3 +3054,6 @@ async def device_pairing_state(
         firmware_version=body.firmware_version,
         mark_paired=body.mark_paired,
     )
+    if state['first_device_paired_at']:
+        submit_with_context(db_executor, first_omi_use_db.remember_first_omi_use, uid)  # The app does not wait.
+    return state

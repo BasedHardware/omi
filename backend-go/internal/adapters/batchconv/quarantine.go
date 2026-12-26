@@ -17,9 +17,10 @@ const (
 	quarantineSkewMargin   = 15 * time.Minute
 	quarantineRetention    = 30 * 24 * time.Hour
 	deviceKeyHashLength    = 32
-	// firstUseField on users/{uid} is the first Omi recording with a trusted clock, stored when it is older than the
-	// first pairing date.
-	firstUseField = "first_omi_use_at"
+	// firstUseField on users/{uid} is when the first Omi recording with a trusted clock started, firstUseCheckedField
+	// when that was looked up.
+	firstUseField        = "first_omi_use_at"
+	firstUseCheckedField = "first_omi_use_checked_at"
 	// newPairingWindow is pre_pairing_quarantine.NEW_PAIRING_WINDOW.
 	newPairingWindow = 24 * time.Hour
 )
@@ -122,8 +123,8 @@ func devicePairingAnchor(pendants map[string]any, clientDeviceID string) time.Ti
 	return time.Time{}
 }
 
-// pairingAnchor is PairingDates.for_arrival: the latest pairing in whose first day the recording arrived, else the
-// first use, else the first pairing.
+// pairingAnchor is PairingDates.for_arrival: the first pairing, or for what arrived after the first use was looked up
+// the latest pairing in whose first day the recording arrived, else the first use.
 func pairingAnchor(policy, pendants map[string]any, arrived time.Time) time.Time {
 	stamps := []time.Time{parsePolicyTime(policy["first_device_paired_at"])}
 	for _, raw := range pendants {
@@ -143,10 +144,14 @@ func pairingAnchor(policy, pendants map[string]any, arrived time.Time) time.Time
 			recent = at
 		}
 	}
-	if earliest.IsZero() || !recent.IsZero() {
+	firstUse, checked := parsePolicyTime(policy[firstUseField]), parsePolicyTime(policy[firstUseCheckedField])
+	if earliest.IsZero() || firstUse.IsZero() || checked.IsZero() || arrived.Before(checked) {
+		return earliest
+	}
+	if !recent.IsZero() {
 		return recent
 	}
-	if firstUse := parsePolicyTime(policy[firstUseField]); !firstUse.IsZero() {
+	if firstUse.Before(earliest) {
 		return firstUse
 	}
 	return earliest

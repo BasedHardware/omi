@@ -9,6 +9,7 @@ from typing import Any
 from database._client import get_firestore_client
 from models.pre_pairing_quarantine import (
     DEVICE_KEY_HASH_LENGTH,
+    FIRST_USE_CHECKED_FIELD,
     FIRST_USE_FIELD,
     PairingDates,
     QUARANTINE_EXPIRES_FIELD,
@@ -127,8 +128,7 @@ def resolve_pairing_anchor(
 ) -> datetime | PairingDates | None:
     """Resolve the owner's earliest safe capture anchor when untrusted recordings exist.
 
-    It is ``PairingDates`` when the date depends on when a recording arrived: the account used an Omi before
-    its first stored pairing date, or paired more than one.
+    It is ``PairingDates`` when the account's first use is known: the date then depends on when a recording arrived.
 
     Returns ``None`` with zero Firestore reads when ``recordings`` is provided and
     contains no ``capture_time_trust == 'untrusted'`` rows.
@@ -150,9 +150,10 @@ def resolve_pairing_anchor(
         stamps = _pairing_stamps(user_data)
         if stamps:
             first_use = utc_datetime(user_data.get(FIRST_USE_FIELD))
-            if first_use is None and len(stamps) == 1:
+            checked_at = utc_datetime(user_data.get(FIRST_USE_CHECKED_FIELD))
+            if first_use is None or checked_at is None:
                 return stamps[0]
-            return PairingDates(tuple(stamps), first_use)
+            return PairingDates(tuple(stamps), first_use, checked_at)
         first_pairing_seen = utc_datetime(user_data.get('first_pairing_seen_at'))
         if first_pairing_seen is not None:
             return first_pairing_seen

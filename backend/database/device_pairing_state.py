@@ -4,24 +4,14 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from datetime import datetime, timezone
-import logging
 from typing import Any
 
 from google.cloud.firestore_v1 import transactional
 
 from database._client import get_firestore_client, run_transactional
-from database.firestore_retry import FIRESTORE_NO_RETRY
-from database.notifications import OMI_DEVICE_SOURCES
-from models.pre_pairing_quarantine import FIRST_USE_FIELD, hash_device_key, is_pre_pairing_quarantined, utc_datetime
-from models.recorded_span import RecordedClock
-
-logger = logging.getLogger(__name__)
+from models.pre_pairing_quarantine import hash_device_key, utc_datetime
 
 _MAX_PAIRED_PENDANTS = 50
-_FIRST_USE_ROWS = 300
-_FIRST_USE_TIMEOUT_SECONDS = 3.0
-_PENDANT_SOURCES = (*OMI_DEVICE_SOURCES, 'sdcard')
-_GUESSED_CLOCKS = (RecordedClock.estimated_device.value, RecordedClock.imported.value)
 
 
 def _iso_utc(dt: datetime | None) -> str | None:
@@ -88,56 +78,6 @@ def _has_prior_non_untrusted_conversation(user_ref: Any) -> bool:
         if isinstance(data, Mapping) and data.get('capture_time_trust') != 'untrusted':
             return True
     return False
-
-
-def first_trusted_omi_use(user_ref: Any, before: datetime) -> datetime | None:
-    """When the account's oldest Omi recording with a trusted clock started, among those older than ``before``."""
-    docs = (
-        user_ref.collection('conversations')
-        .order_by('created_at')
-        .select(
-            [
-                'source',
-                'started_at',
-                'created_at',
-                'capture_time_trust',
-                'clock',
-                'pre_pairing_quarantined',
-                'home_hidden_reason',
-            ]
-        )
-        .limit(_FIRST_USE_ROWS)
-        .stream(timeout=_FIRST_USE_TIMEOUT_SECONDS, retry=FIRESTORE_NO_RETRY)
-    )
-    starts: list[datetime] = []
-    for doc in docs:
-        row = doc.to_dict() or {}
-        if (
-            row.get('source') not in _PENDANT_SOURCES
-            or row.get('capture_time_trust') == 'untrusted'
-            or row.get('clock') in _GUESSED_CLOCKS
-            or is_pre_pairing_quarantined(row)
-        ):
-            continue
-        started = utc_datetime(row.get('started_at')) or utc_datetime(row.get('created_at'))
-        if started is not None and started < before:
-            starts.append(started)
-    return min(starts) if starts else None
-
-
-def _first_use_before_first_pairing(user_ref: Any, device_hash: str, now_utc: datetime) -> datetime | None:
-    """Look only while no pairing date is stored. A failed look keeps the pairing date as the only date."""
-    try:
-        snap = user_ref.get(
-            field_paths=['first_device_paired_at', 'paired_pendants'],
-            timeout=_FIRST_USE_TIMEOUT_SECONDS,
-            retry=FIRESTORE_NO_RETRY,
-        )
-        _, _, earliest, _ = _extract_pairing_state(snap.to_dict() or {}, device_hash)
-        return first_trusted_omi_use(user_ref, now_utc) if earliest is None else None
-    except Exception as error:
-        logger.warning('event=first_pairing_first_use outcome=failed error=%s', type(error).__name__)
-        return None
 
 
 def _stamp_first_pairing_seen(client: Any, user_ref: Any, now_utc: datetime) -> datetime:
@@ -208,7 +148,6 @@ def get_or_update_device_pairing_state(
 
     now_utc = utc_datetime(now) or datetime.now(timezone.utc)
     normalized_fw = firmware_version.strip() if isinstance(firmware_version, str) and firmware_version.strip() else None
-    first_use = _first_use_before_first_pairing(user_ref, device_hash, now_utc)
 
     @transactional
     def _mark(transaction):
@@ -244,8 +183,6 @@ def get_or_update_device_pairing_state(
         updates: dict[str, Any] = {'paired_pendants': pendants}
         if utc_datetime(user_data.get('first_device_paired_at')) != earliest_first:
             updates['first_device_paired_at'] = earliest_first
-        if first_use is not None and prior_earliest is None:
-            updates[FIRST_USE_FIELD] = first_use
 
         if exists:
             transaction.update(user_ref, updates)

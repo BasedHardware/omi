@@ -30,7 +30,7 @@
   "hidden": false
  },
  {
-  "name": "earlier use: arrived with the pairing",
+  "name": "first use known: arrived with the pairing",
   "user": {
    "created_at": "2026-06-01T00:00:00+00:00",
    "first_device_paired_at": "2026-12-20T12:00:00+00:00",
@@ -39,14 +39,15 @@
      "first_paired_at": "2026-12-20T12:00:00+00:00"
     }
    },
-   "first_omi_use_at": "2026-12-10T12:00:00+00:00"
+   "first_omi_use_at": "2026-12-10T12:00:00+00:00",
+   "first_omi_use_checked_at": "2026-12-20T12:00:30+00:00"
   },
   "started_at": "2026-12-15T12:00:00+00:00",
   "arrival_at": "2026-12-20T18:00:00+00:00",
   "hidden": true
  },
  {
-  "name": "earlier use: arrived the moment of the pairing",
+  "name": "first use known: arrived a day later",
   "user": {
    "created_at": "2026-06-01T00:00:00+00:00",
    "first_device_paired_at": "2026-12-20T12:00:00+00:00",
@@ -55,30 +56,15 @@
      "first_paired_at": "2026-12-20T12:00:00+00:00"
     }
    },
-   "first_omi_use_at": "2026-12-10T12:00:00+00:00"
-  },
-  "started_at": "2026-12-15T12:00:00+00:00",
-  "arrival_at": "2026-12-20T12:00:00+00:00",
-  "hidden": true
- },
- {
-  "name": "earlier use: arrived a day later",
-  "user": {
-   "created_at": "2026-06-01T00:00:00+00:00",
-   "first_device_paired_at": "2026-12-20T12:00:00+00:00",
-   "paired_pendants": {
-    "a": {
-     "first_paired_at": "2026-12-20T12:00:00+00:00"
-    }
-   },
-   "first_omi_use_at": "2026-12-10T12:00:00+00:00"
+   "first_omi_use_at": "2026-12-10T12:00:00+00:00",
+   "first_omi_use_checked_at": "2026-12-20T12:00:30+00:00"
   },
   "started_at": "2026-12-15T12:00:00+00:00",
   "arrival_at": "2026-12-21T12:00:00+00:00",
   "hidden": false
  },
  {
-  "name": "earlier use: arrived before the pairing",
+  "name": "first use known: older than it",
   "user": {
    "created_at": "2026-06-01T00:00:00+00:00",
    "first_device_paired_at": "2026-12-20T12:00:00+00:00",
@@ -87,30 +73,83 @@
      "first_paired_at": "2026-12-20T12:00:00+00:00"
     }
    },
-   "first_omi_use_at": "2026-12-10T12:00:00+00:00"
-  },
-  "started_at": "2026-12-15T12:00:00+00:00",
-  "arrival_at": "2026-12-16T12:00:00+00:00",
-  "hidden": false
- },
- {
-  "name": "earlier use: older than the first use",
-  "user": {
-   "created_at": "2026-06-01T00:00:00+00:00",
-   "first_device_paired_at": "2026-12-20T12:00:00+00:00",
-   "paired_pendants": {
-    "a": {
-     "first_paired_at": "2026-12-20T12:00:00+00:00"
-    }
-   },
-   "first_omi_use_at": "2026-12-10T12:00:00+00:00"
+   "first_omi_use_at": "2026-12-10T12:00:00+00:00",
+   "first_omi_use_checked_at": "2026-12-20T12:00:30+00:00"
   },
   "started_at": "2026-12-09T12:00:00+00:00",
   "arrival_at": "2026-12-23T12:00:00+00:00",
   "hidden": true
  },
  {
-  "name": "earlier use: arrival not stored",
+  "name": "first use known: arrival not stored",
+  "user": {
+   "created_at": "2026-06-01T00:00:00+00:00",
+   "first_device_paired_at": "2026-12-20T12:00:00+00:00",
+   "paired_pendants": {
+    "a": {
+     "first_paired_at": "2026-12-20T12:00:00+00:00"
+    }
+   },
+   "first_omi_use_at": "2026-12-10T12:00:00+00:00",
+   "first_omi_use_checked_at": "2026-12-20T12:00:30+00:00"
+  },
+  "started_at": "2026-12-15T12:00:00+00:00",
+  "arrival_at": null,
+  "hidden": true
+ },
+ {
+  "name": "first use known: arrived before the look, as without it",
+  "user": {
+   "created_at": "2026-06-01T00:00:00+00:00",
+   "first_device_paired_at": "2026-12-20T12:00:00+00:00",
+   "paired_pendants": {
+    "a": {
+     "first_paired_at": "2026-12-20T12:00:00+00:00"
+    }
+   },
+   "first_omi_use_at": "2026-12-10T12:00:00+00:00",
+   "first_omi_use_checked_at": "2026-12-22T12:00:00+00:00"
+  },
+  "started_at": "2026-12-15T12:00:00+00:00",
+  "arrival_at": "2026-12-22T11:59:00+00:00",
+  "hidden": true
+ },
+ {
+  "name": "first use known: arrived at the look",
+  "user": {
+   "created_at": "2026-06-01T00:00:00+00:00",
+   "first_device_paired_at": "2026-12-20T12:00:00+00:00",
+   "paired_pendants": {
+    "a": {
+     "first_paired_at": "2026-12-20T12:00:00+00:00"
+    }
+   },
+   "first_omi_use_at": "2026-12-10T12:00:00+00:00",
+   "first_omi_use_checked_at": "2026-12-22T12:00:00+00:00"
+  },
+  "started_at": "2026-12-15T12:00:00+00:00",
+  "arrival_at": "2026-12-22T12:00:00+00:00",
+  "hidden": false
+ },
+ {
+  "name": "first use known: arrived before the pairing, as without it",
+  "user": {
+   "created_at": "2026-06-01T00:00:00+00:00",
+   "first_device_paired_at": "2026-12-20T12:00:00+00:00",
+   "paired_pendants": {
+    "a": {
+     "first_paired_at": "2026-12-20T12:00:00+00:00"
+    }
+   },
+   "first_omi_use_at": "2026-12-10T12:00:00+00:00",
+   "first_omi_use_checked_at": "2026-12-20T12:00:30+00:00"
+  },
+  "started_at": "2026-12-15T12:00:00+00:00",
+  "arrival_at": "2026-12-16T12:00:00+00:00",
+  "hidden": true
+ },
+ {
+  "name": "first use without the time of the look, as without it",
   "user": {
    "created_at": "2026-06-01T00:00:00+00:00",
    "first_device_paired_at": "2026-12-20T12:00:00+00:00",
@@ -122,11 +161,44 @@
    "first_omi_use_at": "2026-12-10T12:00:00+00:00"
   },
   "started_at": "2026-12-15T12:00:00+00:00",
-  "arrival_at": null,
+  "arrival_at": "2026-12-23T12:00:00+00:00",
   "hidden": true
  },
  {
-  "name": "second Omi: arrived with it",
+  "name": "time of the look without a first use, as without it",
+  "user": {
+   "created_at": "2026-06-01T00:00:00+00:00",
+   "first_device_paired_at": "2026-12-20T12:00:00+00:00",
+   "paired_pendants": {
+    "a": {
+     "first_paired_at": "2026-12-20T12:00:00+00:00"
+    }
+   },
+   "first_omi_use_checked_at": "2026-12-20T12:00:30+00:00"
+  },
+  "started_at": "2026-12-15T12:00:00+00:00",
+  "arrival_at": "2026-12-23T12:00:00+00:00",
+  "hidden": true
+ },
+ {
+  "name": "first use later than the pairing: between them",
+  "user": {
+   "created_at": "2026-06-01T00:00:00+00:00",
+   "first_device_paired_at": "2026-12-20T12:00:00+00:00",
+   "paired_pendants": {
+    "a": {
+     "first_paired_at": "2026-12-20T12:00:00+00:00"
+    }
+   },
+   "first_omi_use_at": "2026-12-21T12:00:00+00:00",
+   "first_omi_use_checked_at": "2026-12-20T12:00:30+00:00"
+  },
+  "started_at": "2026-12-20T13:00:00+00:00",
+  "arrival_at": "2026-12-23T12:00:00+00:00",
+  "hidden": false
+ },
+ {
+  "name": "second Omi, first use not known: arrived with it, as without it",
   "user": {
    "created_at": "2026-06-01T00:00:00+00:00",
    "first_device_paired_at": "2026-12-20T12:00:00+00:00",
@@ -140,6 +212,66 @@
    }
   },
   "started_at": "2026-12-22T12:00:00+00:00",
+  "arrival_at": "2026-12-24T18:00:00+00:00",
+  "hidden": false
+ },
+ {
+  "name": "second Omi: arrived with it before the look, as without it",
+  "user": {
+   "created_at": "2026-06-01T00:00:00+00:00",
+   "first_device_paired_at": "2026-12-20T12:00:00+00:00",
+   "paired_pendants": {
+    "a": {
+     "first_paired_at": "2026-12-20T12:00:00+00:00"
+    },
+    "b": {
+     "first_paired_at": "2026-12-24T12:00:00+00:00"
+    }
+   },
+   "first_omi_use_at": "2026-12-10T12:00:00+00:00",
+   "first_omi_use_checked_at": "2026-12-24T19:00:00+00:00"
+  },
+  "started_at": "2026-12-22T12:00:00+00:00",
+  "arrival_at": "2026-12-24T18:00:00+00:00",
+  "hidden": false
+ },
+ {
+  "name": "second Omi: arrived with it, older than its pairing",
+  "user": {
+   "created_at": "2026-06-01T00:00:00+00:00",
+   "first_device_paired_at": "2026-12-20T12:00:00+00:00",
+   "paired_pendants": {
+    "a": {
+     "first_paired_at": "2026-12-20T12:00:00+00:00"
+    },
+    "b": {
+     "first_paired_at": "2026-12-24T12:00:00+00:00"
+    }
+   },
+   "first_omi_use_at": "2026-12-10T12:00:00+00:00",
+   "first_omi_use_checked_at": "2026-12-20T12:00:30+00:00"
+  },
+  "started_at": "2026-12-22T12:00:00+00:00",
+  "arrival_at": "2026-12-24T18:00:00+00:00",
+  "hidden": true
+ },
+ {
+  "name": "second Omi: arrived with it, older than both pairings",
+  "user": {
+   "created_at": "2026-06-01T00:00:00+00:00",
+   "first_device_paired_at": "2026-12-20T12:00:00+00:00",
+   "paired_pendants": {
+    "a": {
+     "first_paired_at": "2026-12-20T12:00:00+00:00"
+    },
+    "b": {
+     "first_paired_at": "2026-12-24T12:00:00+00:00"
+    }
+   },
+   "first_omi_use_at": "2026-12-10T12:00:00+00:00",
+   "first_omi_use_checked_at": "2026-12-20T12:00:30+00:00"
+  },
+  "started_at": "2026-12-15T12:00:00+00:00",
   "arrival_at": "2026-12-24T18:00:00+00:00",
   "hidden": true
  },
@@ -155,7 +287,9 @@
     "b": {
      "first_paired_at": "2026-12-24T12:00:00+00:00"
     }
-   }
+   },
+   "first_omi_use_at": "2026-12-10T12:00:00+00:00",
+   "first_omi_use_checked_at": "2026-12-20T12:00:30+00:00"
   },
   "started_at": "2026-12-22T12:00:00+00:00",
   "arrival_at": "2026-12-25T13:00:00+00:00",
@@ -173,58 +307,23 @@
     "b": {
      "first_paired_at": "2026-12-24T12:00:00+00:00"
     }
-   }
-  },
-  "started_at": "2026-12-21T12:00:00+00:00",
-  "arrival_at": "2026-12-23T12:00:00+00:00",
-  "hidden": false
- },
- {
-  "name": "second Omi and earlier use: arrived with it",
-  "user": {
-   "created_at": "2026-06-01T00:00:00+00:00",
-   "first_device_paired_at": "2026-12-20T12:00:00+00:00",
-   "paired_pendants": {
-    "a": {
-     "first_paired_at": "2026-12-20T12:00:00+00:00"
-    },
-    "b": {
-     "first_paired_at": "2026-12-24T12:00:00+00:00"
-    }
    },
-   "first_omi_use_at": "2026-12-10T12:00:00+00:00"
-  },
-  "started_at": "2026-12-15T12:00:00+00:00",
-  "arrival_at": "2026-12-24T18:00:00+00:00",
-  "hidden": true
- },
- {
-  "name": "second Omi and earlier use: arrived between the pairings",
-  "user": {
-   "created_at": "2026-06-01T00:00:00+00:00",
-   "first_device_paired_at": "2026-12-20T12:00:00+00:00",
-   "paired_pendants": {
-    "a": {
-     "first_paired_at": "2026-12-20T12:00:00+00:00"
-    },
-    "b": {
-     "first_paired_at": "2026-12-24T12:00:00+00:00"
-    }
-   },
-   "first_omi_use_at": "2026-12-10T12:00:00+00:00"
+   "first_omi_use_at": "2026-12-10T12:00:00+00:00",
+   "first_omi_use_checked_at": "2026-12-20T12:00:30+00:00"
   },
   "started_at": "2026-12-15T12:00:00+00:00",
   "arrival_at": "2026-12-23T12:00:00+00:00",
   "hidden": false
  },
  {
-  "name": "no pairing: only the first use is stored",
+  "name": "no pairing: compared with the creation of the account",
   "user": {
-   "created_at": "2026-12-18T12:00:00+00:00",
-   "first_omi_use_at": "2026-12-10T12:00:00+00:00"
+   "created_at": "2026-06-01T00:00:00+00:00",
+   "first_omi_use_at": "2026-12-10T12:00:00+00:00",
+   "first_omi_use_checked_at": "2026-12-20T12:00:30+00:00"
   },
   "started_at": "2026-12-15T12:00:00+00:00",
   "arrival_at": "2026-12-23T12:00:00+00:00",
-  "hidden": true
+  "hidden": false
  }
 ]
