@@ -141,6 +141,8 @@ def test_marker_timeout_fails_closed_even_when_retry_exceeds_budget(
     assert all(0 < call.kwargs['timeout'] <= 2 for call in marker_stream.call_args_list)
 
 
+# Only the downstream media disclosure lookup is stubbed. The page still checks marker_stream.
+@pytest.mark.usefixtures('nothing_deleted')
 def test_marker_retry_filters_tombstone_before_returning_cards(client_factory, marker_stream):
     marker_stream.side_effect = [DeadlineExceeded('first attempt'), [SimpleNamespace(id='0')]]
     client = client_factory(seconds_ago=0, executor=_ImmediateExecutor())
@@ -154,6 +156,7 @@ def test_marker_retry_filters_tombstone_before_returning_cards(client_factory, m
     assert 'X-Next-Cursor' not in response.headers
 
 
+@pytest.mark.usefixtures('nothing_deleted')
 def test_budget_limited_verified_prefix_resumes_after_last_checked_tombstone(
     client_factory, monkeypatch, marker_stream
 ):
