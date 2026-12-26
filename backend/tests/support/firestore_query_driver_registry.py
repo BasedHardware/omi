@@ -531,6 +531,13 @@ _add(
         neutrals={'now': (1_800_000_000.0, 'fixed epoch; only the due_at bound value changes'), 'limit': _LIMIT},
     )
 )
+# Conversation search-index retries: one single-field ``due_at`` range, oldest first.
+_add(
+    DriverEntry(
+        'database.conversation_search_index_jobs.due',
+        neutrals={'now': (1_800_000_000.0, 'fixed epoch; only the due_at bound value changes'), 'limit': _LIMIT},
+    )
+)
 _add(
     DriverEntry(
         'database.go_conversation_purge.reconcile',
@@ -4035,6 +4042,17 @@ _add(
         'database.account_deletion_recheck.list_due_t7_rechecks',
         neutrals={
             'limit': _LIMIT,
+            'firestore_client': (None, 'injected Firestore client; uses default data-plane client'),
+            'now': _NOW,
+        },
+    )
+)
+_add(
+    DriverEntry(
+        'database.account_deletion_analytics.list_due_analytics_erases',
+        neutrals={
+            'limit': _LIMIT,
+            'after': (None, 'cursor inside the same ordered query; does not alter its shape'),
             'firestore_client': (None, 'injected Firestore client; uses default data-plane client'),
             'now': _NOW,
         },
