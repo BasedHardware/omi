@@ -136,6 +136,10 @@ export function useActionItems(): UseActionItemsReturn {
   const pendingChangesRef = useRef(0);
   const rereadRef = useRef(false);
 
+  // Tasks whose delete has not been answered yet. A list read that answers in the
+  // meantime still has them, and must not put them back on screen.
+  const deletingRef = useRef(new Set<string>());
+
   // Read the task list once
   const loadItems = useCallback(async () => {
     try {
@@ -156,7 +160,11 @@ export function useActionItems(): UseActionItemsReturn {
       // Keep what is shown; the queued read replaces it.
       if (refetchQueuedRef.current && hasLoadedRef.current) return;
       // Ensure we always set an array
-      setItems(Array.isArray(data) ? data : []);
+      setItems(
+        Array.isArray(data)
+          ? data.filter((item) => !deletingRef.current.has(item.id))
+          : [],
+      );
       hasLoadedRef.current = true;
     } catch (err) {
       console.error('Failed to fetch action items:', err);
@@ -581,6 +589,7 @@ export function useActionItems(): UseActionItemsReturn {
 
       setActionError(null);
       // Optimistic update
+      deletingRef.current.add(id);
       setItems((prev) => prev.filter((i) => i.id !== id));
 
       try {
@@ -590,6 +599,8 @@ export function useActionItems(): UseActionItemsReturn {
         // Revert on error
         setItems((prev) => [...prev, item]);
         setActionError(err instanceof Error ? err.message : 'Failed to delete task');
+      } finally {
+        deletingRef.current.delete(id);
       }
     },
     [items],
@@ -617,9 +628,12 @@ export function useActionItems(): UseActionItemsReturn {
       const locked = items.filter((item) => item.is_locked && selected.has(item.id));
       for (const item of locked) selected.delete(item.id);
       if (selected.size) {
+        selected.forEach((id) => deletingRef.current.add(id));
         setItems((prev) => prev.filter((item) => !selected.has(item.id)));
         try {
-          await deleteActionItemsBatch([...selected]);
+          await deleteActionItemsBatch([...selected]).finally(() =>
+            selected.forEach((id) => deletingRef.current.delete(id)),
+          );
         } catch {
           // The batch invalidates even on failure. Wait through any older
           // list read and its queued refresh instead of restoring stale rows.

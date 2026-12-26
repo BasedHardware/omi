@@ -103,7 +103,13 @@ describe('useActionItems', () => {
   it('refreshes after an ambiguous failure without resurrecting committed deletes', async () => {
     vi.mocked(getActionItems)
       .mockResolvedValueOnce({ items: [item('a'), item('b'), item('c')], hasMore: false })
-      .mockResolvedValueOnce({ items: [item('b')], hasMore: false });
+      // Asked for when the delete has been answered, so it answers after it.
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) =>
+            setTimeout(() => resolve({ items: [item('b')], hasMore: false })),
+          ),
+      );
     vi.mocked(deleteActionItemsBatch).mockImplementation(async () => {
       invalidateCache(invalidationPatterns.actionItems);
       throw new Error('Cleanup failed after commit');
@@ -204,6 +210,45 @@ describe('useActionItems', () => {
         expect.objectContaining({ id: 'b', completed: true }),
       ]);
     });
+
+    it.each(['one', 'several'])(
+      'keeps %s deleted when a read answers before the delete and the next read fails',
+      async (count) => {
+        const oldRead = deferred<never>();
+        const write = deferred<void>();
+        const old = { items: [item('a'), item('b')], hasMore: false } as never;
+        vi.mocked(getActionItems)
+          .mockResolvedValueOnce(old)
+          .mockReturnValueOnce(oldRead.promise)
+          .mockRejectedValue(new Error('offline'));
+        const request = async () => {
+          await write.promise;
+          invalidateCache(invalidationPatterns.actionItems);
+        };
+        vi.mocked(deleteActionItem).mockImplementation(request);
+        vi.mocked(deleteActionItemsBatch).mockImplementation(request);
+        const { result } = renderHook(() => useActionItems());
+        await waitFor(() => expect(result.current.loading).toBe(false));
+
+        let removal!: Promise<void>;
+        act(() => {
+          void result.current.refresh();
+          removal =
+            count === 'one'
+              ? result.current.removeItem('a')
+              : result.current.bulkDelete(['a']);
+        });
+        await act(async () => oldRead.resolve(old));
+        expect(result.current.items).toEqual([item('b')]);
+
+        await act(async () => {
+          write.resolve();
+          await removal;
+        });
+        await waitFor(() => expect(result.current.error).toBe('offline'));
+        expect(result.current.items).toEqual([item('b')]);
+      },
+    );
 
     it('waits for a pending change before it reads again', async () => {
       const read = deferred<never>();
