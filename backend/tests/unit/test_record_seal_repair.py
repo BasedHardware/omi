@@ -348,6 +348,7 @@ def test_cli_dry_run_accepts_read_or_operator_tier_without_applying(cli, monkeyp
         ('ro-prod', [], True, 'wrong identity'),
         ('prod-operator', [], True, 'wrong identity'),
         ('prod-operator', ['--apply', '--approve-plan-sha256', 'digest'], True, 'wrong identity'),
+        ('prod-operator', ['--diagnostics', '--apply', '--approve-plan-sha256', 'digest'], False, 'not allowed'),
     ],
 )
 def test_cli_refuses_unsafe_operation_before_cloud_access(cli, monkeypatch, capsys, tier, extra_args, emulator, error):
