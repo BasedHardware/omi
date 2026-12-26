@@ -635,14 +635,14 @@ def test_cloud_storage_turned_off_or_no_account(world, free):
 
 
 def test_a_recording_with_too_many_pieces_stays_held(world, monkeypatch):
-    monkeypatch.setattr(free_ready, 'MAX_ROWS', 4)
     monkeypatch.setattr(free_ready, 'PAGE_ROWS', 2)
     for index in range(9):
         world.piece(f'p{index}', DEC + index * MINUTE, 1, upload=f'v{index}')
     world.piece('next', DEC + 3600, 1)
-    assert world.drain() == ['next'] and world.passed() == ['free_unfinished'], 'none of them starts another'
-    monkeypatch.setattr(free_ready, 'MAX_ROWS', 9)
-    assert len(world.drain()) == 9
+    for limit, goes in ((4, ['next']), (9, [f'p{index}' for index in range(9)])):
+        monkeypatch.setattr(free_ready, 'MAX_ROWS', limit)
+        assert world.drain() == goes, 'none of them starts another'
+        assert limit == 9 or world.passed() == ['free_unfinished']
 
 
 def test_an_upload_of_too_many_pieces_does_not_stop_the_account(world, monkeypatch):
