@@ -114,8 +114,9 @@ def held(monkeypatch, tmp_path):
 
 @pytest.mark.asyncio
 async def test_admits_under_the_derived_identity_and_is_idempotent(held):
-    first = await adapter.admit_held(UID, held.snapshot, {'state': 'held'})
-    second = await adapter.admit_held(UID, held.snapshot, {'state': 'held'})
+    row = {'state': 'held', 'created_at': 1700000100.0}
+    first = await adapter.admit_held(UID, held.snapshot, row)
+    second = await adapter.admit_held(UID, held.snapshot, row)
     content_id = adapter.held_content_id(UID, 'hold-1')
     assert first == second == adapter.HeldAdmission('admitted', 'bp_' + content_id[:32])
     call = held.calls[0]
@@ -123,8 +124,16 @@ async def test_admits_under_the_derived_identity_and_is_idempotent(held):
     assert call['should_lock'] is False and 'byok_enabled' not in call
     assert call['vendor_table'] is False
     assert (call['conversation_id'], call['source'], call['lane']) == ('conv-1', 'omi', 'backfill')
+    assert call['backfill'].capture_facts() == {'hold_accepted_at': '2023-11-14T22:15:00+00:00'}
     assert held.calls[1]['content_id'] == content_id  # a retried sweep re-presents the same content
     assert held.directory.cleaned
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('created_at', [None, 0, 'yesterday'])
+async def test_a_held_file_without_a_usable_time_is_released_all_the_same(held, created_at):
+    result = await adapter.admit_held(UID, held.snapshot, {'state': 'held', 'created_at': created_at})
+    assert result.outcome == 'admitted' and held.calls[0]['backfill'].capture_facts() == {}
 
 
 @pytest.mark.asyncio
@@ -154,6 +163,7 @@ async def test_early_hold_enters_batch_with_frozen_storage_clock_and_raw_identit
         (JSONResponse(status_code=409, content={'code': 'sync_content_in_progress', 'job_id': 'bp_other'}), 'retry'),
         (JSONResponse(status_code=409, content={'code': 'sync_batch_privacy_blocked'}), 'privacy_blocked'),
         (JSONResponse(status_code=503, content={'code': 'sync_batch_unavailable'}), 'retry'),
+        (JSONResponse(status_code=503, content={'code': 'record_capture_pending'}), 'deferred'),
         (None, 'retry'),
     ],
 )
@@ -198,12 +208,12 @@ async def test_privacy_blocked_distinguishes_owner_wide_from_per_hold_branches(h
     'branch,expected',
     [
         ('go_missing_target', 'deferred'),
-        ('python_intake_refused', 'deferred'),
-        ('go_record_target', 'retry'),
+        ('python_intake_refused', 'waiting'),
+        ('go_record_target', 'deferred'),
         ('intake_error', 'retry'),
     ],
 )
-async def test_go_missing_target_is_deferred_while_other_unavailable_branches_retry(held, branch, expected):
+async def test_an_unusable_target_passes_the_hold_over_and_refused_intake_waits(held, branch, expected):
     from utils.sync import capture_receipt_telemetry
 
     response = JSONResponse(status_code=503, content={'code': 'sync_batch_unavailable'})
@@ -301,8 +311,9 @@ async def test_unadmitted_hold_stays_held_for_the_next_sweep(hook, monkeypatch):
     [
         adapter.HeldAdmission('privacy_blocked'),
         adapter.HeldAdmission('deferred'),
+        adapter.HeldAdmission('waiting'),
     ],
-    ids=['per-hold-privacy', 'go-missing-target'],
+    ids=['per-hold-privacy', 'go-missing-target', 'refused-python-intake'],
 )
 async def test_per_hold_privacy_or_deferred_raises_and_releases_lease_without_erasing(hook, monkeypatch, result):
     monkeypatch.setattr(adapter, 'enabled_for', lambda row, mode=None, uid=None: True)

@@ -194,7 +194,7 @@ family: unknown/future families are retained by the complementary filters.
 | Privacy shadow | `privacy-check-shadow.md`: all `privacy_*` counters, cycle histogram and cache-disabled gauge | Entire prefix stays 15s, including all buckets. |
 | Firestore cost attribution | Firestore read/spend runbooks and GMP cost queries: caller/collection/kind/service_name, origin, tier, document reads | All labels retained. Caller paging input remains 15s; origin, tier and other diagnostic/cost copies become 60s. No label coalescing. |
 | Episode and batch histograms | Episode composer docs, batch-worker runbook, batch HPA chain busy `_sum` and other batch rules | Listen/pusher copies become 60s; every bucket retained. Batch worker PodMonitoring and its short HPA freshness contract are untouched. |
-| FinOps and parity tools | `scripts/finops/pull_prometheus.py` uses local daily increases plus Cloud Run-only GMP; `scripts/parity/soak_check.py` uses long-window legacy-sync increases | No collector used by FinOps changes. Long-window managed diagnostic reads retain every family. |
+| FinOps tools | `scripts/finops/pull_prometheus.py` uses local daily increases plus Cloud Run-only GMP | No collector used by FinOps changes. Long-window managed diagnostic reads retain every family. |
 
 Read-only live inspection used **ro-prod**, no customer/account documents.
 The live HPAs, adapter ConfigMap/deployment arguments, Prometheus resource and

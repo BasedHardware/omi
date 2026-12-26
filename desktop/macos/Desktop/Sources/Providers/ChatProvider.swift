@@ -1381,7 +1381,6 @@ class ChatProvider: ObservableObject {
   private var cachedGoals: [Goal] = []
   private var goalsLoaded = false
   private var cachedTasks: [TaskActionItem] = []
-  private var tasksLoaded = false
   private var cachedAIProfile: String = ""
   private var cachedDatabaseSchema: String = ""
   private var schemaLoaded = false
@@ -1805,7 +1804,6 @@ class ChatProvider: ObservableObject {
     cachedGoals = []
     goalsLoaded = false
     cachedTasks = []
-    tasksLoaded = false
     cachedAIProfile = ""
     cachedDatabaseSchema = ""
     schemaLoaded = false
@@ -1949,6 +1947,9 @@ class ChatProvider: ObservableObject {
     // enabled Chat-first session must not quietly inject legacy GoalStorage
     // rows into the model context.
     let includesLegacyGoals = !isChatFirstEnabled(for: surface)
+    // Typed and voice turns both pass here. Read the list each time, or a task added or finished
+    // since launch is missing from the answer.
+    await refreshTasksForPrompt()
     let promptCitationLedger =
       includePromptCitations
       ? makePromptCitationLedger(
@@ -2635,20 +2636,16 @@ class ChatProvider: ObservableObject {
   // MARK: - Load Tasks
 
   /// Fetches the latest 20 active tasks from local database for context
-  private func loadTasksIfNeeded() async {
-    guard !tasksLoaded else { return }
-
+  private func refreshTasksForPrompt() async {
     do {
       cachedTasks = try await loadForCurrentSession {
         try await ActionItemStorage.shared.getLocalActionItems(limit: 20, completed: false)
       }
-      tasksLoaded = true
       log("ChatProvider loaded \(cachedTasks.count) tasks for context")
     } catch is CancellationError {
       // Loaded again for the session that is current now.
     } catch {
       logError("Failed to load tasks for chat context", error: error)
-      tasksLoaded = true
     }
   }
 
@@ -2928,7 +2925,7 @@ class ChatProvider: ObservableObject {
     if !isChatFirstMainChatEnabled {
       await loadGoalsIfNeeded()
     }
-    await loadTasksIfNeeded()
+    await refreshTasksForPrompt()
     await loadSchemaIfNeeded()
     await discoverClaudeConfig()
 
@@ -4242,8 +4239,10 @@ class ChatProvider: ObservableObject {
     telemetryAttempt.bindSessionAdapter(pinnedSession.profile.adapterId)
     telemetryAttempt.bindBridgeModePreference(bridgeMode)
     let turnUsesOmiAccount = accountingPolicy.usesOmiAccountQuota
-    if turnUsesOmiAccount, usageLimiter.serverQuota == nil {
-      await usageLimiter.syncQuota()
+    // A refusal is re-checked: an upgrade on another device leaves this snapshot blocking.
+    // A slow network must not hold the send, so the snapshot decides after two seconds.
+    if turnUsesOmiAccount, usageLimiter.serverQuota == nil || usageLimiter.isLimitReached {
+      await usageLimiter.syncQuota(waitingAtMost: .seconds(2))
     }
     guard
       ChatQueryResultAuthority.acceptsContinuation(
@@ -5678,36 +5677,7 @@ class ChatProvider: ObservableObject {
         daysBack: 0, daysForward: 1, maxResults: 50)
     else { return [] }
 
-    // Compute "today" in the user's local timezone. ISO8601DateFormatter defaults to
-    // UTC, but event start_time date strings carry the calendar's local offset, so a
-    // UTC prefix would drop today's meetings for any user behind/ahead of UTC near the
-    // day boundary.
-    let localDayFormatter = ISO8601DateFormatter()
-    localDayFormatter.timeZone = TimeZone.current
-    let todayPrefix = localDayFormatter.string(from: Date()).prefix(10)
-    let plain = ISO8601DateFormatter()
-    let fractional = ISO8601DateFormatter()
-    fractional.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-
-    let timeFormatter = DateFormatter()
-    timeFormatter.locale = Locale.current
-    timeFormatter.setLocalizedDateFormatFromTemplate("jmm")
-
-    let cutoff = Date().addingTimeInterval(-30 * 60)  // include a meeting that just started
-
-    return
-      events
-      .filter { !$0.isAllDay && $0.startTime.prefix(10) == todayPrefix }
-      .compactMap { event -> (Date, OnboardingMeetingBrief)? in
-        guard let start = plain.date(from: event.startTime) ?? fractional.date(from: event.startTime),
-          start >= cutoff
-        else { return nil }
-        let title = event.summary.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !title.isEmpty else { return nil }
-        return (start, OnboardingMeetingBrief(title: title, time: timeFormatter.string(from: start)))
-      }
-      .sorted { $0.0 < $1.0 }
-      .map(\.1)
+    return OnboardingOpenerComposer.remainingMeetingsToday(in: events, now: Date())
   }
 
   /// Sends the active main-chat composer and clears only the exact draft that

@@ -153,6 +153,7 @@ struct SpineStream: View {
     .onDisappear { hydrator.stop() }
     .onReceive(appState.$conversations) { _ in ingest() }
     .onReceive(HomeFailurePlacementStore.shared.$enabled) { confirmed in ingest(confirmedPlacement: confirmed) }
+    .onReceive(HomeFailurePlacementStore.shared.$stillWorking) { rows in ingest(stillWorking: rows) }
     .onReceive(memoriesViewModel.$streamMemories) { _ in ingest() }
     .onReceive(tasksStore.$incompleteTasks) { _ in ingest() }
     .onChange(of: request) { _, newValue in
@@ -161,10 +162,12 @@ struct SpineStream: View {
     }
   }
 
-  private func ingest(confirmedPlacement: Bool? = nil) {
+  private func ingest(confirmedPlacement: Bool? = nil, stillWorking: [String: ServerConversation]? = nil) {
+    let placement = HomeFailurePlacementStore.shared
     store.ingest(
       conversations: ConversationFailurePlacement.home(
-        appState.conversations, confirmed: confirmedPlacement ?? HomeFailurePlacementStore.shared.enabled),
+        appState.conversations, confirmed: confirmedPlacement ?? placement.enabled,
+        stillWorking: stillWorking ?? placement.stillWorking),
       memories: memoriesViewModel.streamMemories,
       tasks: tasksStore.incompleteTasks
     )

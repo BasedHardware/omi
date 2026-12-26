@@ -21,6 +21,7 @@ def retry(writer, monkeypatch):  # noqa: F811
     monkeypatch.delenv(CREATION_AGE_GUARD_ENV)  # The writer fixture turns the rule off.
     due = {'id': 't1', 'description': 'Send the budget', 'completed': False, 'due_at': RECENT}
     monkeypatch.setattr(pc.action_items_db, 'get_action_items_by_ids', lambda uid, ids: [due])
+    monkeypatch.setattr(pc, 'replaceable', lambda *a: None)
     monkeypatch.setattr(pc, '_get_structured', lambda *a, **k: (MagicMock(), False))
     monkeypatch.setattr(pc.lifecycle_service, 'persist_processed_conversation', lambda *a, **k: True)
     for name in ('trigger_conversation_apps', '_extract_memories', 'update_goal_progress', 'record_usage'):
@@ -70,7 +71,7 @@ def test_quiet_retry_makes_no_tasks_and_sends_nothing_then_user_retry_does_both(
     create = pc.action_items_db.create_action_items_batch
     commit = MagicMock()
     monkeypatch.setattr(pc.action_items_db, 'create_action_items_batch', commit)
-    monkeypatch.setattr(pc, 'submit_with_context', lambda _executor, fn, *args: fn(*args))
+    monkeypatch.setattr(pc, 'submit_with_context', lambda _executor, fn, *args, **kwargs: fn(*args, **kwargs))
     monkeypatch.setattr(pc, 'save_structured_vector', MagicMock())
     assert retry(RECENT, True, quiet=True) == (0, 0, 0)
     commit.assert_not_called()
@@ -167,7 +168,7 @@ def test_quiet_eager_and_lazy_enrichment_never_trigger_apps_or_memory(monkeypatc
         monkeypatch.setattr(pc, name, MagicMock())
     monkeypatch.setattr(pc, '_conversation_people', lambda *a: [])
     monkeypatch.setattr(pc.ai_profile_refresh, 'refresh_for_finalization', MagicMock())
-    card = SimpleNamespace(v3_quiet_repair=True, language='en')
+    card = SimpleNamespace(id='c', v3_quiet_repair=True, language='en')
     pc.apply_settled_enrichment('u', card, include_vector=False)
     pc.apply_eager_sync_enrichment('u', card, effect_source=None)
     for fn in (pc.trigger_conversation_apps, pc.extract_memories, pc._save_action_items, pc.update_goal_progress):

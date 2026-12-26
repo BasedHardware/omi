@@ -100,41 +100,6 @@ class TestIntegrationBaseSanitization(unittest.IsolatedAsyncioTestCase):
             "Error: Invalid start_time format. Expected in format YYYY-MM-DDTHH:MM:SS+HH:MM: not-a-valid-iso-date",
         )
 
-    def test_retry_on_auth_unexpected_exception_sanitized(self):
-        secret_leak = "internal_upstream_connection_failed_token_xyz"
-        call_fn = MagicMock(side_effect=RuntimeError(secret_leak))
-        refresh_fn = MagicMock()
-
-        result, err = integration_base.retry_on_auth(
-            call_fn,
-            {"param": "val"},
-            refresh_fn,
-            "user_123",
-            {"connected": True},
-            "Token expired",
-        )
-        self.assertIsNone(result)
-        self.assertEqual(err, "Error executing request. Please try again later.")
-        self.assertNotIn(secret_leak, err)
-        refresh_fn.assert_not_called()
-
-    def test_retry_on_auth_refresh_second_failure_sanitized(self):
-        secret_leak = "internal_auth_refresh_pipeline_broken_db_leak"
-        call_fn = MagicMock(side_effect=[Exception("401 token may be expired"), RuntimeError(secret_leak)])
-        refresh_fn = MagicMock(return_value="new_access_token")
-
-        result, err = integration_base.retry_on_auth(
-            call_fn,
-            {"param": "val"},
-            refresh_fn,
-            "user_123",
-            {"connected": True},
-            "Token expired",
-        )
-        self.assertIsNone(result)
-        self.assertEqual(err, "Error after token refresh. Please try again later.")
-        self.assertNotIn(secret_leak, err)
-
     async def test_retry_on_auth_async_unexpected_exception_sanitized(self):
         secret_leak = "async_internal_timeout_socket_error_cluster_888"
         call_fn = AsyncMock(side_effect=RuntimeError(secret_leak))

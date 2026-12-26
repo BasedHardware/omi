@@ -15,8 +15,7 @@ extension AppState {
     if isTranscribing {
       AssistantSettings.shared.audioRecordingMode = .off
     } else {
-      let selected = AssistantSettings.shared.audioRecordingMode
-      let requested: AssistantSettings.AudioRecordingMode = selected == .off ? .onlyMeetings : selected
+      let requested = AssistantSettings.shared.audioRecordingModeWhenEnabled
       if !AudioCaptureService.checkPermission() {
         requestMicrophonePermission()
       }
@@ -192,9 +191,6 @@ extension AppState {
 
         // Initialize audio mixer for combining mic and system audio
         audioMixer = AudioMixer()
-
-        // VAD gate not used for Python backend streaming (backend handles its own VAD)
-        vadGateService = nil
 
         // Initialize system audio capture if supported (macOS 14.4+). The user's one Audio
         // Recording mode controls intent + meeting gating; a hidden developer override may suppress
@@ -1130,7 +1126,16 @@ extension AppState {
         outcome: .exhausted,
         extra: ["source": currentConversationSource.rawValue])
       captureAttempt?.noteErrorTerminal()
+      let wasRecording = isTranscribing
       stopTranscription(finalizationReason: .sttFallback)
+      if wasRecording, let ownerID = RuntimeOwnerIdentity.currentOwnerId() {
+        NotificationService.shared.sendNotification(
+          ownerID: ownerID,
+          title: "Recording stopped",
+          message: "Omi lost its connection for too long. Open Omi to start recording again.",
+          deliverSystemBanner: true,
+          respectFrequency: false)
+      }
       return
     }
     sttSession.beginCloudToLocalFallback()
@@ -1495,9 +1500,6 @@ extension AppState {
     // Stop audio mixer
     audioMixer?.stop()
     audioMixer = nil
-
-    // Clear VAD gate
-    vadGateService = nil
 
     // Stop transcription service
     let unsent = transcriptionService?.stop() ?? Data()

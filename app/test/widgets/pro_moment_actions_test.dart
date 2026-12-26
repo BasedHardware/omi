@@ -1,6 +1,8 @@
 // Every Pro moment on its real screen: the tap opens the offer, and after the reader closes it the
-// action they tapped for happens, as it does without the offer.
+// action they tapped for happens, as it does without the offer. Where that action cannot happen
+// (no target, no permission, nothing to work on, a failed save) there is no offer and it is not used up.
 // `--dart-define=OMI_RENDER_OUTPUT=<dir>` also writes each screen before and after the tap.
+import 'dart:async';
 import 'dart:io';
 
 import 'package:file_picker/file_picker.dart';
@@ -9,8 +11,10 @@ import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:image_picker_platform_interface/image_picker_platform_interface.dart';
 import 'package:nested/nested.dart';
 import 'package:path_provider_platform_interface/path_provider_platform_interface.dart';
+import 'package:permission_handler/permission_handler.dart';
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -42,6 +46,8 @@ import 'package:omi/pages/conversation_detail/widgets/create_template_bottom_she
 import 'package:omi/pages/paywall/paywall_pacing.dart';
 import 'package:omi/pages/paywall/paywall_router.dart';
 import 'package:omi/pages/paywall/trial_paywall_page.dart';
+import 'package:omi/pages/paywall/value_moment_paywall.dart';
+import 'package:omi/pages/phone_calls/phone_calls_feature.dart';
 import 'package:omi/pages/phone_calls/phone_setup_intro_page.dart';
 import 'package:omi/pages/phone_calls/phone_setup_number_page.dart';
 import 'package:omi/pages/settings/daily_summary_detail_page.dart';
@@ -51,6 +57,7 @@ import 'package:omi/pages/settings/task_integrations_page.dart';
 import 'package:omi/providers/action_items_provider.dart';
 import 'package:omi/providers/app_provider.dart';
 import 'package:omi/providers/capture_provider.dart';
+import 'package:omi/providers/connectivity_provider.dart';
 import 'package:omi/providers/conversation_provider.dart';
 import 'package:omi/providers/device_provider.dart';
 import 'package:omi/providers/home_provider.dart';
@@ -59,6 +66,7 @@ import 'package:omi/providers/messaging_channels_provider.dart';
 import 'package:omi/providers/people_provider.dart';
 import 'package:omi/providers/task_integration_provider.dart';
 import 'package:omi/providers/usage_provider.dart';
+import 'package:omi/services/integrations/apple_reminders_service.dart';
 import 'package:omi/ui/prompts/prompt_queue.dart';
 import 'package:omi/utils/platform/platform_manager.dart';
 import 'package:omi/widgets/conversation_bottom_bar.dart' show ConversationTab;
@@ -99,6 +107,39 @@ class _Files extends FilePicker {
   }
 }
 
+/// Photos and the camera: counts how often they open.
+class _Photos extends ImagePickerPlatform {
+  int opened = 0;
+  @override
+  Future<List<XFile>> getMedia({required MediaOptions options}) async {
+    opened++;
+    return [];
+  }
+
+  @override
+  Future<XFile?> getImageFromSource({
+    required ImageSource source,
+    ImagePickerOptions options = const ImagePickerOptions(),
+  }) async {
+    opened++;
+    return null;
+  }
+}
+
+class _Reminders implements AppleRemindersService {
+  _Reminders({required this.has, this.grants = false});
+  final bool has;
+  final bool grants;
+  @override
+  bool get isAvailable => true;
+  @override
+  Future<bool> hasPermission() async => has;
+  @override
+  Future<bool> requestPermission() async => grants;
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
 class _InertAddApp extends AddAppProvider {
   @override
   Future init({bool presetForConversationAnalysis = false, bool presetExternalIntegration = false}) async {}
@@ -135,23 +176,37 @@ TranscriptSegment _line(String id, int speaker, String text, double start) => Tr
       translations: const [],
     );
 
-ServerConversation _conversation() => ServerConversation(
-      id: 'c1',
+ServerConversation _conversation({
+  String id = 'c1',
+  String? overview,
+  List<String>? words,
+  String? transcriptionWait,
+  bool locked = false,
+  ConversationStatus status = ConversationStatus.completed,
+}) =>
+    ServerConversation(
+      id: id,
+      isLocked: locked,
       createdAt: DateTime(2026, 12, 21, 9, 30),
       startedAt: DateTime(2026, 12, 21, 9, 30),
       finishedAt: DateTime(2026, 12, 21, 9, 54),
       structured: Structured(
         'Planning the spring workshop',
-        'The workshop moves to the second week of April, in the larger room. Invitations go out on '
-            'Friday, once the agenda is final.',
+        overview ??
+            'The workshop moves to the second week of April, in the larger room. Invitations go out on '
+                'Friday, once the agenda is final.',
         emoji: '🗓️',
         category: 'work',
       ),
-      status: ConversationStatus.completed,
+      status: status,
+      transcriptionWait: transcriptionWait,
       transcriptSegments: [
-        _line('a', 1, 'Can we move the workshop to the second week of April?', 0),
-        _line('b', 2, 'Yes, the larger room is free then.', 6),
-        _line('c', 1, 'Great. I will finish the agenda and send the invitations on Friday.', 12),
+        for (final (i, text) in (words ?? const <String>[]).indexed) _line('w$i', 1, text, i * 6),
+        if (words == null) ...[
+          _line('a', 1, 'Can we move the workshop to the second week of April?', 0),
+          _line('b', 2, 'Yes, the larger room is free then.', 6),
+          _line('c', 1, 'Great. I will finish the agenda and send the invitations on Friday.', 12),
+        ],
       ],
     );
 
@@ -173,18 +228,19 @@ void _nameFont(RenderObject object, TargetPlatform platform) {
   object.visitChildren((child) => _nameFont(child, platform));
 }
 
-final _recap = DailySummary.fromJson({
-  'id': 's1',
-  'date': '2026-12-21',
-  'created_at': '2026-12-22T03:00:00Z',
-  'headline': 'The workshop has a date',
-  'overview': 'The spring workshop moves to the second week of April, in the larger room. '
-      'The agenda comes first, then the invitations.',
-  'day_emoji': '',
-  'stats': {'total_conversations': 4, 'total_duration_minutes': 96, 'action_items_count': 3},
-  'highlights': <Object>[],
-  'action_items': <Object>[],
-});
+DailySummary _recap({String? overview}) => DailySummary.fromJson({
+      'id': 's1',
+      'date': '2026-12-21',
+      'created_at': '2026-12-22T03:00:00Z',
+      'headline': 'The workshop has a date',
+      'overview': overview ??
+          'The spring workshop moves to the second week of April, in the larger room. '
+              'The agenda comes first, then the invitations.',
+      'day_emoji': '',
+      'stats': {'total_conversations': 4, 'total_duration_minutes': 96, 'action_items_count': 3},
+      'highlights': <Object>[],
+      'action_items': <Object>[],
+    });
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -194,8 +250,13 @@ void main() {
   late List<MethodCall> shares;
   late Directory temp;
   late String offeredMoment;
+  late FakeProMomentConnection connection;
+  late PermissionStatus permission;
+  late List<int> permissionReads;
+  late String? arm;
   final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
   const share = MethodChannel('dev.fluttercommunity.plus/share');
+  const permissions = MethodChannel('flutter.baseflow.com/permissions/methods');
 
   setUpAll(() async {
     await loadFonts();
@@ -212,9 +273,18 @@ void main() {
     assigned = [];
     regenerations = 0;
     shares = [];
+    connection = FakeProMomentConnection();
+    permission = PermissionStatus.denied;
+    permissionReads = [];
+    arm = 'test';
     messenger.setMockMethodCallHandler(share, (call) async {
       shares.add(call);
       return 'dev.fluttercommunity.plus/share/success';
+    });
+    messenger.setMockMethodCallHandler(permissions, (call) async {
+      if (call.method != 'checkPermissionStatus') return null;
+      permissionReads.add(call.arguments as int);
+      return permission.index;
     });
     temp = Directory.systemTemp.createTempSync('pro-moment-');
     final paths = PathProviderPlatform.instance;
@@ -222,17 +292,20 @@ void main() {
     addTearDown(() {
       PathProviderPlatform.instance = paths;
       messenger.setMockMethodCallHandler(share, null);
+      messenger.setMockMethodCallHandler(permissions, null);
+      ValueMomentPaywall.phoneCallsVisible = PhoneCallsFeature.visible;
       temp.deleteSync(recursive: true);
       PromptQueue.instance.reset();
     });
   });
 
   Future<void> pump(WidgetTester tester, Widget page, {List<SingleChildWidget> providers = const []}) async {
-    await tester.runAsync(() => assignProMoments('test'));
+    await tester.runAsync(() => assignProMoments(arm));
     await pumpRenderApp(tester, page, brightness: Brightness.light, platform: defaultTargetPlatform, providers: [
       ChangeNotifierProvider<UsageProvider>.value(value: usage),
       ChangeNotifierProvider<CaptureProvider>(create: (_) => _IdleCapture()),
       ChangeNotifierProvider<DeviceProvider>(create: (_) => _IdleDevice()),
+      ChangeNotifierProvider<ConnectivityProvider>.value(value: connection),
       ...providers,
     ]);
   }
@@ -253,6 +326,13 @@ void main() {
     await shot(tester, '$moment-2-after');
   }
 
+  /// The tap did what it does today: no offer, and the moment is still there for another time.
+  Future<void> notOffered(WidgetTester tester, {String? reason}) async {
+    await settleRenderFrames(tester, frames: 14);
+    expect(find.byType(TrialPaywallPage), findsNothing, reason: reason);
+    expect(SharedPreferencesUtil().getStringList('proMomentsShown:reader'), isEmpty, reason: reason);
+  }
+
   Future<void> close(WidgetTester tester) async {
     Navigator.of(tester.element(find.byType(TrialPaywallPage))).pop(false);
     await settleRenderFrames(tester, frames: 10);
@@ -265,8 +345,9 @@ void main() {
     await tester.pump(const Duration(seconds: 10));
   }
 
-  Future<void> openConversation(WidgetTester tester, {ConversationTab? tab}) async {
-    final item = _conversation();
+  Future<void> openConversation(WidgetTester tester,
+      {ConversationTab? tab, ServerConversation? conversation, bool speakerSaves = true, Future<void>? saving}) async {
+    final item = conversation ?? _conversation();
     final apps = AppProvider();
     final conversations = ConversationProvider(isSignedIn: () => false)
       ..conversations = [item]
@@ -274,7 +355,8 @@ void main() {
     final detail = ConversationDetailProvider(
       assignSpeaker: (_, ids, {isUser, personId, speakerId}) async {
         assigned.add('$personId:${ids.join(',')}');
-        return true;
+        await saving;
+        return speakerSaves;
       },
       reprocess: conversationReprocess((id, {appId, requireSpeakerReceipt = false}) async {
         regenerations++;
@@ -320,7 +402,28 @@ void main() {
     await end(tester);
   }, variant: phones);
 
-  testWidgets('phone_calls: the number setup opens', (tester) async {
+  testWidgets('speaker_naming: a name that was not saved brings no offer', (tester) async {
+    await openConversation(tester, tab: ConversationTab.transcript, speakerSaves: false);
+    await tester.tap(find.bySemanticsLabel('Identify speaker').first);
+    await settleRenderFrames(tester);
+    await tester.tap(find.byKey(const Key('tag_speaker_person_maya')));
+    await settleRenderFrames(tester);
+    await tester.tap(find.text('Save'));
+    await notOffered(tester);
+    expect(assigned.single, startsWith('maya:'));
+    await end(tester);
+  });
+
+  testWidgets('phone_calls: while the feature is hidden the number setup opens at once', (tester) async {
+    await pump(tester, const PhoneSetupIntroPage());
+    await tester.tap(find.text('Get Started'));
+    await notOffered(tester);
+    expect(find.byType(PhoneSetupNumberPage), findsOneWidget);
+    await end(tester);
+  }, variant: phones);
+
+  testWidgets('phone_calls: once the feature is visible the number setup opens after the offer', (tester) async {
+    ValueMomentPaywall.phoneCallsVisible = true;
     await pump(tester, const PhoneSetupIntroPage());
     await shot(tester, '02-phone_calls-1-before');
     await tester.tap(find.text('Get Started'));
@@ -367,34 +470,145 @@ void main() {
     await end(tester);
   }, variant: phones);
 
+  for (final (what, conversation) in [
+    ('without a transcript', _conversation(words: const [])),
+    ('that is not transcribed yet', _conversation(transcriptionWait: 'overdue')),
+    ('that is locked', _conversation(locked: true)),
+    ('that is only on this phone', _conversation(id: 'ondevice-1')),
+  ]) {
+    testWidgets('regenerate_summary: a conversation $what brings no offer and is not counted', (tester) async {
+      await openConversation(tester, conversation: conversation);
+      for (var i = 0; i < 2; i++) {
+        await openMenu(tester);
+        await tester.tap(find.text('Reprocess'));
+        await notOffered(tester);
+      }
+      expect(ValueMomentPaywall.regeneratedBefore(), isFalse);
+      await end(tester);
+    });
+  }
+
+  testWidgets('regenerate_summary: while a name is still being saved there is no offer and no count', (tester) async {
+    final saving = Completer<void>();
+    await openConversation(tester, tab: ConversationTab.transcript, saving: saving.future);
+    await tester.tap(find.bySemanticsLabel('Identify speaker').first);
+    await settleRenderFrames(tester);
+    await tester.tap(find.byKey(const Key('tag_speaker_person_maya')));
+    await settleRenderFrames(tester);
+    await tester.tap(find.text('Save'));
+    await settleRenderFrames(tester);
+    for (var i = 0; i < 2; i++) {
+      await openMenu(tester);
+      await tester.tap(find.text('Reprocess'));
+      await notOffered(tester);
+    }
+    expect(regenerations, 0);
+    expect(ValueMomentPaywall.regeneratedBefore(), isFalse);
+    saving.complete();
+    await end(tester);
+  });
+
+  /// Writing the transcript file needs real time.
+  Future<void> waitFor(WidgetTester tester, bool Function() done) => tester.runAsync(() async {
+        for (var i = 0; i < 500 && !done(); i++) {
+          await Future<void>.delayed(const Duration(milliseconds: 20));
+          await tester.pump(const Duration(milliseconds: 50));
+        }
+      });
+
+  testWidgets('export: a transcript without words is shared without an offer', (tester) async {
+    await openConversation(tester, conversation: _conversation(words: const [' ']));
+    await openMenu(tester);
+    await tester.tap(find.text('Export Transcript'));
+    await waitFor(tester, () => shares.isNotEmpty);
+    expect(shares, hasLength(1));
+    await notOffered(tester);
+    await end(tester);
+  });
+
+  testWidgets('export: a file that cannot be written says so, without an offer', (tester) async {
+    // A file where the folder would go.
+    PathProviderPlatform.instance = _Temp((File('${temp.path}/taken')..createSync()).path);
+    await openConversation(tester);
+    await openMenu(tester);
+    await tester.tap(find.text('Export Transcript'));
+    final failed = find.text('Export failed. Please try again.');
+    await waitFor(tester, () => failed.evaluate().isNotEmpty);
+    expect(failed, findsOneWidget);
+    await notOffered(tester);
+    expect(shares, isEmpty);
+    await end(tester);
+  });
+
   testWidgets('export: the share sheet gets the transcript file', (tester) async {
     await openConversation(tester);
     await openMenu(tester);
     await shot(tester, '05-export-1-before');
     await tester.tap(find.text('Export Transcript'));
+    await waitFor(tester, () => find.byType(TrialPaywallPage).evaluate().isNotEmpty);
     await offered(tester, '05-export');
     expect(shares, isEmpty);
-    await tester.runAsync(() async {
-      Navigator.of(tester.element(find.byType(TrialPaywallPage))).pop(false);
-      // Writing the file needs real time.
-      for (var i = 0; i < 500 && shares.isEmpty; i++) {
-        await Future<void>.delayed(const Duration(milliseconds: 20));
-        await tester.pump(const Duration(milliseconds: 50));
-      }
-    });
+    await close(tester);
+    await waitFor(tester, () => shares.isNotEmpty);
     expect(shares, hasLength(1));
     expect(shares.single.arguments.toString(), contains('Planning the spring workshop.txt'));
     await end(tester);
   }, variant: phones);
 
-  testWidgets('chat_attachment: the file picker opens', (tester) async {
-    final files = _Files();
-    FilePicker.platform = files;
+  Future<void> openAttachments(WidgetTester tester) async {
     await pump(tester, const Scaffold(body: SizedBox.expand()));
     openChatSheet(tester.element(find.byType(Scaffold).first), const ChatPage(isPivotBottom: false)).ignore();
     await settleRenderFrames(tester);
     await tester.tap(find.bySemanticsLabel('Add attachment'));
     await settleRenderFrames(tester);
+  }
+
+  _Photos photoPicker() {
+    final photos = _Photos();
+    final real = ImagePickerPlatform.instance;
+    ImagePickerPlatform.instance = photos;
+    addTearDown(() => ImagePickerPlatform.instance = real);
+    return photos;
+  }
+
+  testWidgets('chat_attachment: outside the experiment the phone is asked nothing and the camera opens',
+      (tester) async {
+    final photos = photoPicker();
+    arm = null;
+    await openAttachments(tester);
+    await tester.tap(find.text('Take Photo'));
+    await tester.pump();
+    expect(permissionReads, isEmpty);
+    await notOffered(tester);
+    expect(photos.opened, 1);
+    await end(tester);
+  }, variant: phones);
+
+  for (final label in const ['Photo Library', 'Take Photo']) {
+    testWidgets('chat_attachment: $label when the phone refuses access', (tester) async {
+      final photos = photoPicker();
+      permission = PermissionStatus.permanentlyDenied;
+      await openAttachments(tester);
+      await tester.tap(find.text(label));
+      if (label == 'Take Photo' && defaultTargetPlatform == TargetPlatform.iOS) {
+        await notOffered(tester);
+        expect(permissionReads, [Permission.camera.value]);
+      } else {
+        // The photo picker of both systems and Android's camera ask for nothing.
+        await offered(tester, 'chat_attachment-$label');
+        expect(photos.opened, 0);
+        await close(tester);
+        expect(permissionReads, isEmpty);
+      }
+      expect(photos.opened, 1);
+      await end(tester);
+    }, variant: phones);
+  }
+
+  testWidgets('chat_attachment: the file picker opens', (tester) async {
+    final files = _Files();
+    FilePicker.platform = files;
+    await openAttachments(tester);
     await shot(tester, '06-chat_attachment-1-before');
     await tester.tap(find.text('Choose File'));
     await offered(tester, '06-chat_attachment');
@@ -404,8 +618,13 @@ void main() {
     await end(tester);
   }, variant: phones);
 
-  testWidgets('task_integration: the selected task is exported', (tester) async {
-    final writes = <TaskIntegrationApp>[];
+  /// The task list with one task selected; [writes] gets what is exported.
+  Future<ActionItemsProvider> openTasks(
+    WidgetTester tester,
+    List<TaskIntegrationApp> writes, {
+    required Future<TaskIntegrationsResponse?> Function() status,
+    bool exported = false,
+  }) async {
     final tasks = ActionItemsProvider(
       getActionItems: ({
         int limit = 50,
@@ -417,10 +636,11 @@ void main() {
         DateTime? dueStartDate,
         DateTime? dueEndDate,
       }) async =>
-          const ActionItemsResponse(actionItems: [
-        ActionItemWithMetadata(id: 't1', description: 'Finish the workshop agenda', completed: false),
-        ActionItemWithMetadata(id: 't2', description: 'Book the larger room', completed: false),
-        ActionItemWithMetadata(id: 't3', description: 'Send the invitations on Friday', completed: false),
+          ActionItemsResponse(actionItems: [
+        ActionItemWithMetadata(
+            id: 't1', description: 'Finish the workshop agenda', completed: false, exported: exported),
+        const ActionItemWithMetadata(id: 't2', description: 'Book the larger room', completed: false),
+        const ActionItemWithMetadata(id: 't3', description: 'Send the invitations on Friday', completed: false),
       ]),
       exportActionItem: (item, app) async {
         writes.add(app);
@@ -430,11 +650,8 @@ void main() {
     await tasks.ensureLoaded();
     tasks.startSelectionWithItem('t1');
     final apps = TaskIntegrationProvider(
-      supportsAppleReminders: true,
-      readApplePermission: () async => true,
-      fetchStatus: () async => TaskIntegrationsResponse(defaultApp: 'todoist', integrations: {
-        'todoist': {'connected': true},
-      }),
+      supportsAppleReminders: false,
+      fetchStatus: status,
     );
     await apps.loadFromBackend();
     await pump(
@@ -454,6 +671,16 @@ void main() {
         ChangeNotifierProvider<HomeProvider>(create: (_) => HomeProvider()..setIndex(HomeProvider.tasksTab)),
       ],
     );
+    return tasks;
+  }
+
+  Future<TaskIntegrationsResponse?> todoist() async => TaskIntegrationsResponse(defaultApp: 'todoist', integrations: {
+        'todoist': {'connected': true},
+      });
+
+  testWidgets('task_integration: the selected task is exported, once', (tester) async {
+    final writes = <TaskIntegrationApp>[];
+    await openTasks(tester, writes, status: todoist);
     await shot(tester, '07-task_integration-1-before');
     await tester.tap(find.text('Export · 1'));
     await offered(tester, '07-task_integration');
@@ -463,7 +690,83 @@ void main() {
     await end(tester);
   }, variant: phones);
 
-  testWidgets('calendar: the calendar page opens', (tester) async {
+  for (final (what, status, exported, message) in [
+    (
+      'no task app is connected',
+      () async => TaskIntegrationsResponse(integrations: {}),
+      false,
+      'Connect a task app in Settings to export'
+    ),
+    ('the task app cannot be read', () async => null, false, 'Something went wrong! Please try again later.'),
+    ('everything selected is exported already', todoist, true, 'All selected tasks already exported'),
+  ]) {
+    testWidgets('task_integration: no offer when $what', (tester) async {
+      final writes = <TaskIntegrationApp>[];
+      await openTasks(tester, writes, status: status, exported: exported);
+      await tester.tap(find.text('Export · 1'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(find.textContaining(message), findsOneWidget);
+      await notOffered(tester);
+      expect(writes, isEmpty);
+      await end(tester);
+    });
+  }
+
+  testWidgets('task_integration: nothing is exported when the selection changed behind the offer', (tester) async {
+    final writes = <TaskIntegrationApp>[];
+    final tasks = await openTasks(tester, writes, status: todoist);
+    await tester.tap(find.text('Export · 1'));
+    await offered(tester, 'task_integration-changed');
+    tasks.toggleItemSelection('t2');
+    await close(tester);
+    expect(writes, isEmpty);
+    expect(tasks.selectedCount, 2);
+    await end(tester);
+  });
+
+  /// The task apps in Settings, with Apple Reminders tapped; the result gets the app that is then chosen.
+  Future<List<String>> openTaskApps(WidgetTester tester, _Reminders reminders) async {
+    final chosen = <String>[];
+    final apps = TaskIntegrationProvider(
+      supportsAppleReminders: true,
+      readApplePermission: () async => false,
+      setDefaultTaskIntegrationFn: (key) async {
+        chosen.add(key);
+        return true;
+      },
+      fetchStatus: () async => TaskIntegrationsResponse(integrations: {}),
+    );
+    await pump(tester, TaskIntegrationsPage(reminders: reminders), providers: [
+      ChangeNotifierProvider<TaskIntegrationProvider>.value(value: apps),
+    ]);
+    await tester.tap(find.text('Apple Reminders'));
+    return chosen;
+  }
+
+  testWidgets('task_integration: Apple Reminders without access brings no offer', (tester) async {
+    final chosen = await openTaskApps(tester, _Reminders(has: false));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(find.text('Open Settings'), findsOneWidget);
+    await notOffered(tester);
+    expect(chosen, isEmpty);
+    await end(tester);
+  });
+
+  for (final has in [true, false]) {
+    testWidgets('task_integration: Apple Reminders ${has ? 'with access' : 'just allowed'} connects after the offer',
+        (tester) async {
+      final chosen = await openTaskApps(tester, _Reminders(has: has, grants: true));
+      await offered(tester, 'task_integration-reminders');
+      expect(chosen, isEmpty);
+      await close(tester);
+      expect(chosen, ['apple_reminders']);
+      await end(tester);
+    });
+  }
+
+  Future<void> openCalendar(WidgetTester tester) async {
     await pump(tester, const IntegrationsPage(), providers: [
       ChangeNotifierProvider<IntegrationProvider>.value(
         value: IntegrationProvider(
@@ -478,6 +781,27 @@ void main() {
     await shot(tester, '08-calendar-1-before');
     await tester
         .tap(find.text(defaultTargetPlatform == TargetPlatform.iOS ? 'Apple Calendar' : 'Device Calendar').first);
+  }
+
+  testWidgets('calendar: a phone that refuses calendar access opens the page without an offer', (tester) async {
+    permission = PermissionStatus.permanentlyDenied;
+    await openCalendar(tester);
+    await notOffered(tester);
+    expect(find.byType(DeviceCalendarDetailPage), findsOneWidget);
+    await end(tester);
+  }, variant: phones);
+
+  testWidgets('calendar: outside the experiment the phone is asked nothing and the page opens', (tester) async {
+    arm = null;
+    await openCalendar(tester);
+    await notOffered(tester);
+    expect(find.byType(DeviceCalendarDetailPage), findsOneWidget);
+    expect(permissionReads, isEmpty);
+    await end(tester);
+  }, variant: phones);
+
+  testWidgets('calendar: the calendar page opens', (tester) async {
+    await openCalendar(tester);
     await offered(tester, '08-calendar');
     expect(find.byType(DeviceCalendarDetailPage, skipOffstage: false), findsNothing);
     await close(tester);
@@ -485,20 +809,31 @@ void main() {
     await end(tester);
   }, variant: phones);
 
-  testWidgets('daily_recap: leaving the recap goes back first, and the offer comes on the page behind', (tester) async {
+  Future<void> readRecap(WidgetTester tester, {String? overview}) async {
     await pump(tester, const HomeRenderShell(requestInitialLoad: false), providers: [
       ChangeNotifierProvider<ConversationProvider>.value(value: seededHomeConversationProvider()),
     ]);
     globalNavigatorKey.currentState!.push(MaterialPageRoute<void>(
       builder: (_) => DailySummaryDetailPage(
         summaryId: 's1',
-        summary: _recap,
+        summary: _recap(overview: overview),
         loadChanges: ({cursor}) async => const ApiSuccess(ReviewChangesPage(changes: [])),
       ),
     ));
     await settleRenderFrames(tester, frames: 14);
     await shot(tester, '09-daily_recap-1-before');
     await globalNavigatorKey.currentState!.maybePop();
+  }
+
+  testWidgets('daily_recap: leaving an empty recap brings no offer', (tester) async {
+    await readRecap(tester, overview: ' ');
+    await notOffered(tester);
+    expect(find.byType(HomeRenderShell), findsOneWidget);
+    await end(tester);
+  });
+
+  testWidgets('daily_recap: leaving the recap goes back first, and the offer comes on the page behind', (tester) async {
+    await readRecap(tester);
     await offered(tester, '09-daily_recap');
     expect(find.byType(DailySummaryDetailPage, skipOffstage: false), findsNothing);
     await close(tester);
@@ -517,6 +852,31 @@ void main() {
     expect(find.byType(TrialPaywallPage), findsNothing);
     await end(tester);
   });
+
+  testWidgets('transcript_tab: an empty summary brings no offer', (tester) async {
+    await openConversation(tester, tab: ConversationTab.transcript, conversation: _conversation(overview: ''));
+    await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 3100)));
+    await tester.tap(find.text('Summary').first);
+    await notOffered(tester);
+    expect(tester.state<ConversationDetailPageState>(find.byType(ConversationDetailPage)).selectedTab,
+        ConversationTab.summary);
+    await end(tester);
+  });
+
+  for (final (what, conversation) in [
+    ('a locked', _conversation(locked: true)),
+    ('an unfinished', _conversation(status: ConversationStatus.processing)),
+  ]) {
+    testWidgets('transcript_tab: $what summary brings no offer', (tester) async {
+      await openConversation(tester, tab: ConversationTab.transcript, conversation: conversation);
+      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 3100)));
+      await tester.tap(find.text('Summary').first);
+      await notOffered(tester);
+      expect(tester.state<ConversationDetailPageState>(find.byType(ConversationDetailPage)).selectedTab,
+          ConversationTab.summary);
+      await end(tester);
+    });
+  }
 
   testWidgets('transcript_tab: the summary is shown, and the offer comes over it', (tester) async {
     await openConversation(tester, tab: ConversationTab.transcript);

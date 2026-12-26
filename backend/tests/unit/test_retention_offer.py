@@ -4,6 +4,7 @@ import copy
 import os
 import threading
 import uuid
+from datetime import datetime, timezone
 from types import SimpleNamespace
 
 import pytest
@@ -196,6 +197,7 @@ class _FakeStripe:
             sub['discounts'] = [{'id': 'di_' + sid, 'source': {'coupon': {'id': kw['discounts'][0]['coupon']}}}]
         if 'cancel_at_period_end' in kw:
             sub['cancel_at_period_end'] = kw['cancel_at_period_end']
+            sub['cancel_at'] = None  # Stripe drops a fixed end too
 
     def cus_retrieve(self, cid, **kw):
         if self.before_customer_read:
@@ -231,6 +233,69 @@ def test_accept_claims_customer_then_discounts_and_clears_cancel(monkeypatch):
     assert fake.subs['sub_1']['cancel_at_period_end'] is False and fake.discounted() == ['sub_1']
     assert fake.calls[1][2]['idempotency_key'] == 'retention-apply-sub_1'  # fixed per subscription
     assert fake.coupons[ro.COUPON_ID]['percent_off'] == 50 and fake.locks == {}
+
+
+def _at(*date):
+    return int(datetime(*date, 9, 30, tzinfo=timezone.utc).timestamp())
+
+
+@pytest.mark.parametrize(
+    'start,anchor,cancel_at,eligible',
+    [
+        (_at(2027, 1, 10), _at(2026, 10, 10), _at(2027, 1, 20), False),
+        (_at(2027, 1, 10), _at(2026, 10, 10), _at(2027, 2, 9), False),
+        (_at(2027, 1, 10), _at(2026, 10, 10), _at(2027, 2, 10), True),  # an ordinary cancel at the month's end
+        (_at(2026, 12, 10), _at(2026, 10, 10), _at(2027, 1, 10), True),
+        (_at(2027, 2, 28), _at(2026, 12, 31), _at(2027, 3, 30), False),  # a month anchored on the 31st
+        (_at(2027, 2, 28), _at(2026, 12, 31), _at(2027, 3, 31), True),
+        (_at(2027, 1, 10), _at(2026, 10, 10), _at(2027, 5, 20), False),  # after the paid month
+        (_at(2027, 1, 10), _at(2026, 10, 10), None, True),
+        (None, None, _at(2027, 1, 20), False),  # the paid month is unknown: keep the end
+    ],
+)
+def test_a_fixed_end_survives_the_stay_offer(monkeypatch, start, anchor, cancel_at, eligible):
+    # Stripe reports the earlier end as current_period_end too.
+    sub = _sub(
+        cancel_at=cancel_at,
+        cancel_at_period_end=False,
+        current_period_start=start,
+        current_period_end=cancel_at,
+        billing_cycle_anchor=anchor,
+    )
+    fake = _FakeStripe(monkeypatch, [sub])
+
+    assert ro.get_offer('sub_1').eligible is eligible
+    if eligible:
+        ro.accept('sub_1')
+        assert fake.subs['sub_1']['cancel_at'] is None and fake.discounted() == ['sub_1']
+        return
+    with pytest.raises(ValueError, match='fixed_end'):
+        ro.accept('sub_1')
+    assert fake.calls == [] and fake.subs['sub_1']['cancel_at'] == cancel_at  # no claim, no write
+
+
+@pytest.mark.parametrize('status', ['trialing', 'active'])
+@pytest.mark.parametrize('cancel_at', [_at(2027, 1, 20), _at(2027, 5, 20), _at(2027, 12, 10)])
+def test_a_prepaid_year_with_a_fixed_end_is_never_offered_the_stay_discount(monkeypatch, status, cancel_at):
+    year = {'coupon': {'id': 'omi_shopify_pro_year_20261102'}, 'end': _at(2027, 12, 10)}
+    sub = _sub(status=status, discount=year, discounts=['di_1'], cancel_at=cancel_at, cancel_at_period_end=False)
+    fake = _FakeStripe(monkeypatch, [sub])
+
+    assert not ro.get_offer('sub_1').eligible
+    with pytest.raises(ValueError):
+        ro.accept('sub_1')
+    assert fake.calls == [] and fake.subs['sub_1']['cancel_at'] == cancel_at
+
+
+def test_a_period_end_cancellation_can_still_take_the_offer_without_proration(monkeypatch):
+    start, end = _at(2027, 1, 10), _at(2027, 2, 10)
+    fake = _FakeStripe(
+        monkeypatch,
+        [_sub(cancel_at_period_end=True, cancel_at=end, current_period_start=start, billing_cycle_anchor=start)],
+    )
+
+    assert ro.accept('sub_1').discounted_amount == 1499
+    assert fake.calls[1][2]['proration_behavior'] == 'none'
 
 
 def test_second_subscription_of_same_customer_is_refused(monkeypatch):

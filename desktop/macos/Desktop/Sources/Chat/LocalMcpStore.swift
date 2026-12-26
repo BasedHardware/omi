@@ -51,7 +51,7 @@ enum LocalMcpStore {
     guard let command = parts.first, !command.isEmpty else {
       throw storeError("Enter the command to run, e.g. npx @playwright/mcp@latest")
     }
-    var servers = readServers()
+    var servers = try serversForWriting()
     var entry: [String: Any] = ["command": command]
     if parts.count > 1 { entry["args"] = Array(parts.dropFirst()) }
     servers[slug] = entry
@@ -102,14 +102,14 @@ enum LocalMcpStore {
     return parts
   }
 
-  static func removeServer(name: String) {
-    var servers = readServers()
+  static func removeServer(name: String) throws {
+    var servers = try serversForWriting()
     servers.removeValue(forKey: name)
-    try? writeServers(servers)
+    try writeServers(servers)
   }
 
   static func upsertServer(_ name: String, entry: [String: Any], in file: URL = fileURL) throws {
-    var servers = readServers(in: file)
+    var servers = try serversForWriting(in: file)
     servers[name] = entry
     try writeServers(servers, to: file)
   }
@@ -142,13 +142,30 @@ enum LocalMcpStore {
     return json["mcpServers"] as? [String: Any] ?? [:]
   }
 
-  private static func writeServers(_ servers: [String: Any], to file: URL = fileURL) throws {
-    var root: [String: Any] = [:]
-    if let data = try? Data(contentsOf: file),
-      let existing = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
-    {
-      root = existing
+  private static func serversForWriting(in file: URL = fileURL) throws -> [String: Any] {
+    guard let servers = try rootForWriting(in: file)["mcpServers"] else { return [:] }
+    guard let servers = servers as? [String: Any] else { throw unreadableFileError() }
+    return servers
+  }
+
+  /// The file as it stands, or an error when it holds something this build cannot
+  /// read: writing over a hand-edit with a typo would erase every other server.
+  private static func rootForWriting(in file: URL) throws -> [String: Any] {
+    guard FileManager.default.fileExists(atPath: file.path) else { return [:] }
+    guard let data = try? Data(contentsOf: file) else { throw unreadableFileError() }
+    if data.allSatisfy({ [0x09, 0x0A, 0x0D, 0x20].contains($0) }) { return [:] }
+    guard let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+      throw unreadableFileError()
     }
+    return root
+  }
+
+  private static func unreadableFileError() -> Error {
+    storeError("~/.omi/mcp.json has a mistake in it, so nothing was changed. Fix the file, then try again.")
+  }
+
+  private static func writeServers(_ servers: [String: Any], to file: URL = fileURL) throws {
+    var root = try rootForWriting(in: file)
     root["mcpServers"] = servers
     let fm = FileManager.default
     let folder = file.deletingLastPathComponent()

@@ -90,45 +90,6 @@ def _nested_dict(value: Any) -> Optional[dict[str, Any]]:
     return dict(cast(Mapping[str, Any], value))
 
 
-# Changelog content models
-class ChangelogItem(BaseModel):
-    title: str
-    description: str
-    icon: Optional[str] = None
-
-
-class ChangelogContent(BaseModel):
-    title: str
-    changes: List[ChangelogItem]
-
-
-# Feature content models
-class FeatureStep(BaseModel):
-    title: str
-    description: str
-    image_url: Optional[str] = None
-    video_url: Optional[str] = None
-    highlight_text: Optional[str] = None
-
-
-class FeatureContent(BaseModel):
-    title: str
-    steps: List[FeatureStep]
-
-
-# Announcement content models
-class AnnouncementCTA(BaseModel):
-    text: str
-    action: str  # e.g., "navigate:/settings/premium" or "url:https://example.com"
-
-
-class AnnouncementContent(BaseModel):
-    title: str
-    body: str
-    image_url: Optional[str] = None
-    cta: Optional[AnnouncementCTA] = None
-
-
 # Main announcement model
 _SubModel = TypeVar("_SubModel", bound=BaseModel)
 
@@ -175,15 +136,6 @@ class Announcement(BaseModel):
     @classmethod
     def _normalize_expires_at(cls, v: Optional[datetime]) -> Optional[datetime]:
         return _ensure_utc(v)
-
-    def get_changelog_content(self) -> ChangelogContent:
-        return ChangelogContent(**self.content)
-
-    def get_feature_content(self) -> FeatureContent:
-        return FeatureContent(**self.content)
-
-    def get_announcement_content(self) -> AnnouncementContent:
-        return AnnouncementContent(**self.content)
 
     def get_effective_targeting(self) -> Targeting:
         """Get targeting config, falling back to legacy fields if not set."""
@@ -266,16 +218,3 @@ class Announcement(BaseModel):
         if self.display:
             result["display"] = self.display.to_dict()
         return result
-
-
-# API Response models
-class ChangelogResponse(BaseModel):
-    changelogs: List[Announcement]
-
-
-class FeatureResponse(BaseModel):
-    features: List[Announcement]
-
-
-class AnnouncementListResponse(BaseModel):
-    announcements: List[Announcement]

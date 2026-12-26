@@ -174,7 +174,23 @@ count. A frame table is not one continuous wall span. Both generations and
 both plaintext hashes still gate each part's receipt; no ACK waits for an
 entire conversation. Raw and projection discovery read the committed frame
 table, never treating a media-only orphan as custody. Percent 0 restores the
-per-pause writer while readers retain support for existing framed objects.
+per-pause writer for new Pusher windows. Readers and merges still honor existing framed receipts.
+
+**Rollback and merges.** Even with `AUDIO_CUSTODY_FRAMED_PERCENT=0`, `backend-sync` calls
+`commit_capture` for an existing framed projection. It writes the original media and a new
+manifest under the merged ID, then publishes the playback file with its new receipt.
+With `AUDIO_CANONICAL_REGIONAL_RAW_LIVE_ENABLED=true` and `BUCKET_AUDIO_CANONICAL_REGIONAL`
+bound, it transactionally reserves `users/{uid}/raw_live_routes/{route_id}` and publishes
+the pins there after both regional objects commit. Private reservations stay unpublished.
+Setting `AUDIO_CANONICAL_REGIONAL_RAW_LIVE_PERCENT=0` sends new assignments to private storage.
+Retries honor prior reservations. Keep both buckets, discovery and permissions available
+through [regional rollback](sync-ingest-archive.md#raw-live-custody).
+
+Before rollout, verify the serving `backend-sync` identity can list, read, create and delete
+objects under `raw-live/` and `audio-outbox/` in both buckets and can read, query, create,
+update and delete route documents in the serving Firestore database, including transactions.
+Check the effective policies and any conditions read-only. Deployment settings alone do not
+prove access. A failed recommit or projection write must leave the sources intact.
 
 For consented capture, listen retains original packs through capacity pressure,
 upload errors and cancellation. Four commits can run at once; the fifth waits
@@ -225,9 +241,10 @@ the gate is released. With `LIVE_AUDIO_HOLD_ENABLED` on (the default), Listen tr
 - Any other refusal, such as a storage or database error, a permission error or a replaced producer, can belong to
   this pod alone. The pack gets one retry; if that is refused too, the next frame closes the socket with 1011, even if
   storage has recovered by then, so the client can connect to another pod. The packs still get their retries after that.
-- Shutdown: `drain_held_audio` runs before executors and clients close. preStop ends within 285 s of the 360 s grace.
+- Shutdown: `drain_held_audio` runs before executors and clients close. preStop ends within 220 s of the 360 s grace.
   Retries keep running through uvicorn's graceful shutdown, which can use its whole 60 s; the drain then waits for the
-  rest of the first 60 s after SIGTERM, but at least 8 s. What is left is then counted as expired.
+  rest of the first 85 s after SIGTERM, but at least 8 s. What is left is then counted as expired. A process without
+  held audio or unsettled writers does not wait.
 
 `omi_listen_audio_hold_total{event}` counts `refused_gate`, `refused_storage`, `refused_other`, `recovered`, `deleted`,
 `merged`, `expired` and `limit`. `omi_listen_audio_held_bytes` is the memory in use.
@@ -248,9 +265,10 @@ A `limit` event while storage is healthy means the process limit is too low. Whe
 
 Undecodable frames are stored but have no duration, so they do not appear in these seconds. Alert
 `omi-live-audio-not-stored` fires on any of the last five reasons. A pod in shutdown is no longer scraped, so its last
-counts never reach Prometheus. Every expiry also logs `event=live_audio_hold outcome=expired`, and the log metric and
-alert in `backend/deploy/monitoring/live-audio-expired.*.json` count that line. No workflow applies those two files, so an operator with log-metric and
-alert-policy write access runs this once, from the repository root:
+counts never reach Prometheus. Every expiry also logs `event=live_audio_hold outcome=expired` with the length of the
+lost audio (`lost_seconds`, per channel like the counter, no content; 0 for undecodable frames), and the log metric and
+alert in `backend/deploy/monitoring/live-audio-expired.*.json` count that line. No workflow applies those two files, so an
+operator with log-metric and alert-policy write access runs this once, from the repository root:
 
 ```bash
 gcloud logging metrics create live_audio_expired --project "$PROJECT" \
@@ -495,6 +513,10 @@ verify PCM sample count/digest against the manifest. The raw playback index is
 independent of the former pod's in-memory projection queue. A crash between
 media and manifest commit issues no receipt; retry preserves the existing
 immutable media. Never infer custody from a log, a transcript or readiness.
+
+For [merged framed audio](../listen_pusher_pipeline/changes/2026-12-26-merged-framed-audio.md),
+verify that the playback file's `framed_receipt` names media and a manifest under the
+merged recording. The merge deletes the source objects.
 
 Release acceptance requires the fault suite (queue >20, 20 MiB budget, pending
 overflow, four concurrent commits, failed uploads, cancellation, restart and

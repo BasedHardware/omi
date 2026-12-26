@@ -110,12 +110,22 @@ void main() {
     return [for (final event in analytics.propertiesOf('Pendant Voice Question Dropped')) event['reason']];
   }
 
-  Future<void> connect() async {
+  /// Real file work has no fixed length on a busy machine. Waits until [done], at most ten seconds. Without
+  /// [done] nothing is expected to change, so the wait is short.
+  Future<void> fileWork([bool Function()? done]) async {
+    await Future<void>.delayed(const Duration(milliseconds: 50));
+    final waited = Stopwatch()..start();
+    while (done != null && !done() && waited.elapsed < const Duration(seconds: 10)) {
+      await Future<void>.delayed(const Duration(milliseconds: 10));
+    }
+    await world.settle();
+  }
+
+  Future<void> connect([bool Function()? done]) async {
     await world.controller.streamDeviceRecording(device: pendant);
     await world.settle();
     // The sender reads real files; let that I/O finish.
-    await Future<void>.delayed(const Duration(milliseconds: 50));
-    await world.settle();
+    await fileWork(done);
   }
 
   test('questions saved by native are sent in order, unspoken, once the pendant button is heard', () async {
@@ -126,7 +136,7 @@ void main() {
     final second = save('2000-b', frames: const [
       [7]
     ]);
-    await connect();
+    await connect(() => !first.existsSync() && !second.existsSync());
     expect(asked.sent.map((s) => s.frames), [
       [
         [9, 9],
@@ -144,14 +154,13 @@ void main() {
   test('a question with no answer path yet stays for the next connection', () async {
     final question = save('1000-a');
     asked.reply = const VoiceQuestionResult.failed(VoiceQuestionFailure.unavailable);
-    await connect();
+    await connect(() => asked.sent.length == 1);
     expect(asked.sent, hasLength(1));
     expect(question.existsSync(), isTrue);
 
     asked.reply = const VoiceQuestionResult.answered('answer');
     await world.controller.streamButton(pendant.id);
-    await Future<void>.delayed(const Duration(milliseconds: 50));
-    await world.settle();
+    await fileWork(() => asked.sent.length == 2 && !question.existsSync());
     expect(asked.sent, hasLength(2));
     expect(question.existsSync(), isFalse);
   });
@@ -160,7 +169,7 @@ void main() {
     final stale = save('1000-a', createdAt: world.clock.now().subtract(const Duration(hours: 25)));
     final broken = File('${pending.path}/2000-b.json')..writeAsStringSync('{');
     final other = save('3000-c', peripheral: 'PENDANT-2');
-    await connect();
+    await connect(() => !stale.existsSync() && !broken.existsSync());
     expect(asked.sent, isEmpty);
     expect(stale.existsSync() || broken.existsSync(), isFalse);
     expect(other.existsSync(), isTrue);
@@ -177,7 +186,7 @@ void main() {
       save('5000-e', owner: ''),
     ];
     final own = save('6000-f');
-    await connect();
+    await connect(() => !own.existsSync());
     expect(asked.sent, hasLength(1));
     expect(own.existsSync(), isFalse);
     expect(kept.every((file) => file.existsSync()), isTrue);
@@ -189,24 +198,34 @@ void main() {
     final gone = save('1000-a', owner: 'gone');
     final kept = save('2000-b', owner: 'someone-else');
     final own = save('3000-c');
-    await connect();
+    await connect(() => !gone.existsSync() && !own.existsSync());
     expect(asked.sent, hasLength(1));
     expect(gone.existsSync() || own.existsSync(), isFalse);
     expect(kept.existsSync(), isTrue);
     expect(await drops(), isEmpty);
   });
 
+  test('a question of a deleted account that came back stays while the server has not answered', () async {
+    await SharedPreferencesUtil().saveStringList('deletedAccountUids', ['came-back']);
+    await SharedPreferencesUtil().saveStringList('returnedAccountUids', ['came-back']);
+    final kept = save('1000-a', owner: 'came-back');
+    final own = save('2000-b'); // Its turn comes after the kept one.
+    await connect(() => !own.existsSync());
+    expect(asked.sent, hasLength(1));
+    expect(own.existsSync(), isFalse);
+    expect(kept.existsSync(), isTrue);
+  });
+
   test('an old question stays when the account changes while an earlier one is being answered', () async {
     final answer = Completer<VoiceQuestionResult>();
     asked.pending = answer;
-    save('1000-a');
+    final first = save('1000-a');
     final old = save('2000-b', createdAt: world.clock.now().subtract(const Duration(hours: 25)));
-    await connect();
+    await connect(() => asked.sent.length == 1);
     expect(asked.sent, hasLength(1));
     SharedPreferencesUtil().uid = 'someone-else';
     answer.complete(const VoiceQuestionResult.answered('answer'));
-    await Future<void>.delayed(const Duration(milliseconds: 50));
-    await world.settle();
+    await fileWork(() => !first.existsSync());
     expect(old.existsSync(), isTrue);
     expect(await drops(), isEmpty);
   });
@@ -227,31 +246,33 @@ void main() {
       final answer = Completer<VoiceQuestionResult>();
       asked.pending = answer;
       final question = save('1000-a');
-      await connect();
+      await connect(() => asked.sent.length == 1);
       expect(asked.sent, hasLength(1));
       SharedPreferencesUtil().uid = 'someone-else';
       answer.complete(reply);
-      await Future<void>.delayed(const Duration(milliseconds: 50));
-      await world.settle();
+      await fileWork(() => question.existsSync() == stays);
       expect(question.existsSync(), stays);
     });
   }
 
   test('a question is not sent when the account changes while the pendant is being asked for its codec', () async {
     final question = save('1000-a');
-    await connect();
+    await connect(() => !question.existsSync());
     expect(asked.sent, hasLength(1));
     expect(question.existsSync(), isFalse);
 
     final next = save('2000-b');
     final codec = Completer<BleAudioCodec?>();
-    world.audioCodecRead = (_) => codec.future;
+    var reading = false;
+    world.audioCodecRead = (_) {
+      reading = true;
+      return codec.future;
+    };
     await world.controller.streamButton(pendant.id);
-    await Future<void>.delayed(const Duration(milliseconds: 50));
+    await fileWork(() => reading);
     SharedPreferencesUtil().uid = 'someone-else';
     codec.complete(BleAudioCodec.opus);
-    await Future<void>.delayed(const Duration(milliseconds: 50));
-    await world.settle();
+    await fileWork();
     expect(asked.sent, hasLength(1));
     expect(next.existsSync(), isTrue);
   });

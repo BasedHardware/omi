@@ -9,10 +9,11 @@ from typing import IO, Any, Collection, Generator, Iterable, Iterator, Mapping, 
 
 from database import chat as chat_db
 from database.conversation_disclosure import Disclosure, disclose
-from utils.conversations.media_disclosure import project_card
+from utils.conversations.media_disclosure import pairing_allows, project_card
 from database import conversations as conversations_db
 from database.action_items import iter_all_action_items
 from database.plugin_user_state import export_plugin_user_state
+from database.recording_cuts import SEND_BLOCKED
 from utils.retrieval.frame_request_storage import download_frame_request_pixels
 from database.users import get_people, get_user_profile
 from services.users.data_export_sources import ExportSources
@@ -435,6 +436,11 @@ def _iter_user_data_export_from_spool(
                 if audio is not None and projected is conv:
                     audio.resolve_merges(conv_id, redirects)
             if audio is not None:
+                # The app's pairing and owner checks, also when the pairing date is unknown. A failed read stops the export.
+                if isinstance(conv_id, str) and not pairing_allows(uid, conv, strict=True):
+                    audio.block(conv_id, 'before_pairing')
+                elif isinstance(conv_id, str) and conv.get('owner_uid') not in (None, '', uid):
+                    audio.block(conv_id, 'unrecognized')
                 audio.observe(conv, whole=visible.row is conv and not visible.incomplete)
             incomplete |= visible.incomplete
             if visible.row is not conv:
@@ -449,7 +455,9 @@ def _iter_user_data_export_from_spool(
             # Below or beside a cut conversation, no raw transcript, quote or correction has a trustworthy boundary.
             if visible.row is conv and isinstance(conv_id, str) and conv_id:
                 whole_conv_ids.append(conv_id)
-            yield "    " + _dumps_record(visible.row, indent=4)
+            # Names a conversation the user deleted, and only a vendor send check reads it.
+            shown = {key: value for key, value in visible.row.items() if key != SEND_BLOCKED}
+            yield "    " + _dumps_record(shown, indent=4)
     finally:
         raw_conversations.close()
     yield "\n  ],\n"

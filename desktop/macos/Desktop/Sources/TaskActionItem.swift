@@ -1,4 +1,5 @@
 import Foundation
+import OmiSupport
 
 // MARK: - Action Item Model (Standalone)
 
@@ -254,11 +255,8 @@ struct TaskActionItem: Codable, Identifiable, Equatable {
     // Keep the generated app-client contract as the wire authority while the
     // domain model continues to carry desktop-only state and legacy aliases.
     let wire = try? OmiAPI.ActionItemResponse(from: decoder)
-    let fractional = ISO8601DateFormatter()
-    fractional.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-    let standard = ISO8601DateFormatter()
     func parseWireDate(_ value: String?) -> Date? {
-      value.flatMap { fractional.date(from: $0) ?? standard.date(from: $0) }
+      value.flatMap(OmiISO8601.date(from:))
     }
 
     id = try wire?.id ?? container.decode(String.self, forKey: .id)

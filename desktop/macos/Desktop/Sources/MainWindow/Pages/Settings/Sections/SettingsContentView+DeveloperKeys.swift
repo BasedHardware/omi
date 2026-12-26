@@ -284,11 +284,7 @@ extension SettingsContentView {
           return false
         } ?? false
       if selectedLLMValid {
-        let fingerprints = candidateSnapshot.reduce(into: [String: String]()) { acc, entry in
-          if let status = results[entry.key], case .ok = status {
-            acc[entry.key.rawValue] = entry.value.fingerprint
-          }
-        }
+        let fingerprints = APIKeyService.fingerprintsToEnroll(keys: snapshot, statuses: results)
         do {
           try await APIClient.shared.activateBYOK(fingerprints: fingerprints, authorizationSnapshot: session)
           APIKeyService.persistEnrolledFingerprints(fingerprints, in: session)

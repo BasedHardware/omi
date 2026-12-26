@@ -87,6 +87,49 @@ def test_the_run_is_the_backoff_ladder_of_an_owner_nothing_else_unparks():
     assert sum(delays[:-1], timedelta()) == store.HEAD_SET_ASIDE_SPAN
 
 
+def test_a_park_answers_since_when_the_owner_has_been_stopped(lease):
+    timed(lease, 'a')
+    row = lease.rows[LEASE]
+    assert store.record_blocked('u', 'token', BUDGET) == row['v3_blocked_since']
+    began = row['v3_blocked_since'] = row['v3_blocked_since'] - timedelta(hours=30)
+    assert store.record_blocked('u', 'token', BUDGET) == row['v3_blocked_since'] == began
+    assert store.record_blocked('u', 'stale', BUDGET) is None
+    row['v3_blocked_count'] = 0  # A commit.
+    assert store.record_blocked('u', 'token', BUDGET) == row['v3_blocked_since'] > began + timedelta(hours=29)
+
+
+def test_a_run_of_parks_from_before_the_start_time_starts_its_day_now(lease):
+    timed(lease, 'a')
+    before = datetime.now(timezone.utc)
+    lease.rows[LEASE]['v3_blocked_count'] = 200
+    since = store.record_blocked('u', 'token', BUDGET)
+    assert before <= since == lease.rows[LEASE]['v3_blocked_since'] == store.record_blocked('u', 'token', BUDGET)
+
+
+@pytest.mark.parametrize('stored', [None, '2026-12-01', 1796000000.5, datetime(2026, 12, 1)])
+def test_a_stored_start_that_is_no_usable_time_starts_the_day_now(lease, stored):
+    timed(lease, 'a')
+    lease.rows[LEASE].update(v3_blocked_count=5, v3_blocked_since=stored)
+    before = datetime.now(timezone.utc)
+    assert before <= store.record_blocked('u', 'token', BUDGET) == lease.rows[LEASE]['v3_blocked_since']
+
+
+def test_another_reason_or_an_open_does_not_start_the_day_again(lease):
+    timed(lease, 'a')
+    began = store.record_blocked('u', 'token', BUDGET)
+    assert store.record_blocked('u', 'token', 'document_too_large') == began
+    assert store.record_blocked('u', 'token', BUDGET, on_open=True) == began
+    assert store.record_blocked('u', 'token', 'target_deleted') == began == lease.rows[LEASE]['v3_blocked_since']
+
+
+def test_the_series_an_alert_reads_exist_before_the_first_park():
+    rows = [sample.labels for metric in metrics.BLOCKED.collect() for sample in metric.samples]
+    series = {row['reason'] for row in rows if row['stopped'] == 'over_a_day'}
+    offline = ('backfill_', 'rederive_', 'remove_')
+    live = {reason for reason in service.BLOCKED if not reason.startswith(offline)}
+    assert live - {'account_deletion'} <= series
+
+
 def test_a_head_is_set_aside_after_its_run_and_the_next_seed_skips_the_backoff(lease, switched_on):
     timed(lease, 'a')
     timed(lease, 'b', 1)
@@ -1222,6 +1265,16 @@ async def test_completed_copy_inside_a_derived_budget_head_no_longer_blocks_unre
     assert all(rows[C + rid]['v3_pending'] for rid in 'ab')
     rows[LEASE].update(hold('a', 'b', ago=store.SIZE_QUARANTINE_HOLD))
     assert store.size_quarantined('u') == frozenset()
+
+
+@pytest.mark.asyncio
+async def test_a_lapsed_full_card_hold_does_not_keep_the_group_from_being_held(frozen, budget_group):
+    held = frozen.rows[LEASE]
+    held.update(hold('a', ago=2 * store.SIZE_QUARANTINE_HOLD), **{WHY: {'a': store.FULL_CARD}})
+    assert await frozen.run(PASSES - 1) == ['blocked'] * (PASSES - 1)
+    ripen(held)
+    assert await frozen.run(2) == ['blocked', 'committed']
+    assert held[LIST] == ['a', 'b'] and held[WHY] == dict.fromkeys('ab', BUDGET)
 
 
 def test_all_contained_peers_must_fit_together_before_any_is_held(frozen, budget_group, monkeypatch):
