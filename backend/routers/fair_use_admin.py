@@ -14,6 +14,7 @@ from database.serving_query_reads import find_fair_use_case_snapshots
 from utils.admin_key import has_valid_admin_key
 from utils.other.endpoints import get_current_user_uid, rate_limit_dependency
 from utils.fair_use import (
+    fair_use_caps_for_user,
     get_rolling_speech_ms,
     get_dg_budget_status,
     invalidate_enforcement_cache,
@@ -21,9 +22,6 @@ from utils.fair_use import (
     FAIR_USE_ENABLED,
     FAIR_USE_THROTTLE_DECAY_ENABLED,
     FAIR_USE_STAGE_QUIET_PERIOD,
-    FAIR_USE_DAILY_SPEECH_MS,
-    FAIR_USE_3DAY_SPEECH_MS,
-    FAIR_USE_WEEKLY_SPEECH_MS,
 )
 from utils.fair_use_disclosure import disclosed_event
 
@@ -282,6 +280,9 @@ def get_my_fair_use_status(uid: str = Depends(get_current_user_uid)):
     three_day_ms = speech.get('three_day_ms', 0)
     weekly_ms = speech.get('weekly_ms', 0)
 
+    # The caps this account is held to: unlimited plans have raised ones.
+    daily_cap, three_day_cap, weekly_cap = fair_use_caps_for_user(uid)
+
     # DG budget (only meaningful for restrict stage, but always returned for frontend simplicity)
     dg_budget = get_dg_budget_status(uid)
 
@@ -292,14 +293,14 @@ def get_my_fair_use_status(uid: str = Depends(get_current_user_uid)):
         'speech_hours_3day': round(three_day_ms / 3600000, 2),
         'speech_hours_weekly': round(weekly_ms / 3600000, 2),
         'limits': {
-            'daily_hours': round(FAIR_USE_DAILY_SPEECH_MS / 3600000, 2),
-            'three_day_hours': round(FAIR_USE_3DAY_SPEECH_MS / 3600000, 2),
-            'weekly_hours': round(FAIR_USE_WEEKLY_SPEECH_MS / 3600000, 2),
+            'daily_hours': round(daily_cap / 3600000, 2),
+            'three_day_hours': round(three_day_cap / 3600000, 2),
+            'weekly_hours': round(weekly_cap / 3600000, 2),
         },
         'usage_pct': {
-            'daily': round(daily_ms / FAIR_USE_DAILY_SPEECH_MS * 100, 1) if FAIR_USE_DAILY_SPEECH_MS else 0,
-            'three_day': round(three_day_ms / FAIR_USE_3DAY_SPEECH_MS * 100, 1) if FAIR_USE_3DAY_SPEECH_MS else 0,
-            'weekly': round(weekly_ms / FAIR_USE_WEEKLY_SPEECH_MS * 100, 1) if FAIR_USE_WEEKLY_SPEECH_MS else 0,
+            'daily': round(daily_ms / daily_cap * 100, 1) if daily_cap else 0,
+            'three_day': round(three_day_ms / three_day_cap * 100, 1) if three_day_cap else 0,
+            'weekly': round(weekly_ms / weekly_cap * 100, 1) if weekly_cap else 0,
         },
         'dg_budget': dg_budget,
         'message': _user_facing_message(stage, case_ref),
