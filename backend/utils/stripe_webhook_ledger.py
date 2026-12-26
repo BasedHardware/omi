@@ -7,6 +7,7 @@ from uuid import uuid4
 
 from fastapi import HTTPException
 
+from models.stripe_subscription_write import subscription_event
 from utils.billing_flags import webhook_ledger_enabled
 from utils.observability.billing_ledger import record_outcome
 from utils.observability import checkout as checkout_metrics
@@ -42,6 +43,15 @@ async def _ledger_call(run_db: Callable, function: Callable, *args, **kwargs):
 
 
 async def dispatch_with_ledger(event: dict, handler: Callable[[], Awaitable[dict]], run_db: Callable) -> dict:
+    subscription = event.get('type') in ('customer.subscription.created', 'customer.subscription.updated')
+    token = subscription_event.set((event.get('data') or {}).get('object') if subscription else None)
+    try:
+        return await _dispatch(event, handler, run_db)
+    finally:
+        subscription_event.reset(token)
+
+
+async def _dispatch(event, handler, run_db):
     if not webhook_ledger_enabled():
         result = await handler()
         checkout_metrics.completion(event, deduplicated=False)

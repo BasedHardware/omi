@@ -1,5 +1,6 @@
 """Conversation-scoped GCS discovery for encoded chunks and raw playback coverage."""
 
+from datetime import datetime
 from itertools import chain, count
 import time
 from typing import Any
@@ -100,6 +101,8 @@ def list_chunk_inventory(
                 if source_metadata and hasattr(blob, 'metadata'):
                     entry['metadata'] = dict(blob.metadata or {})
                     entry['metageneration'] = getattr(blob, 'metageneration', None)
+                    if isinstance(created := getattr(blob, 'time_created', None), datetime):
+                        entry['created_at'] = created.timestamp()
                     if require_archive:
                         entry['source_metadata_reuse'] = True
                         entry['storage_class'] = getattr(blob, 'storage_class', None)

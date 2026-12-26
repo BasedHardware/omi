@@ -289,6 +289,17 @@ retained uncertainty, kill switches, three new group indexes, deployment order,
 15-second SIGKILL residual window and measured cost increase. Enforcement flags
 remain off; this source change does not activate the cap cohort.
 
+## Late pages of partial recordings
+
+For a partial recording, the planner keeps the latest storage creation time per page in `page_received_at`.
+Admission copies that time to `record_partial_wait.received_at`. Only the first complete settlement more
+than 72 hours later can waive usage. All siblings must be present and have no allowance hold history.
+The ledger transaction rechecks the intake, confirmed monthly Stripe Plus term, matching customer
+and remaining verified minutes. Both `paid_term_since` and the monthly total's `rebuilt_at` must cover the
+whole wait. The term and UTC month must have over five minutes left. Missing or stale proof triggers
+ordinary billing in the same attempt. Live usage follows the committed steps. See the
+[change note](changes/2026-12-25-late-part-allowance.md).
+
 ## Paid-plan release of parked Go chunks
 
 workerd holds an uncovered owner's Go session chunks at admission and fails them six days later;

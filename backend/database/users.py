@@ -97,7 +97,7 @@ from database.redis_db import (
 )
 from utils.other.request_deadline import request_deadline_remaining_seconds
 from utils.other.list_budget import ListReadBudget, budgeted_document_get, budgeted_get_all
-from models.stripe_subscription_write import StripeSubscriptionWrite
+from models.stripe_subscription_write import StripeSubscriptionWrite, monthly_plus_customer
 from models.users import (
     LOCATION_CONTEXT_DISCLOSED_PROVIDERS,
     LOCATION_CONTEXT_PURPOSE,
@@ -1936,7 +1936,7 @@ def get_stripe_customer_id(uid: str) -> Optional[str]:
 
 def set_stripe_customer_id(uid: str, customer_id: str):
     user_ref = db.collection('users').document(uid)
-    user_ref.update({'stripe_customer_id': customer_id})
+    user_ref.update({'stripe_customer_id': customer_id, 'paid_term_since': None})
 
 
 def get_user_by_stripe_customer_id(customer_id: str):
@@ -2232,9 +2232,13 @@ def update_user_subscription(
 ) -> StripeGraceWriteOutcome | None:
     """Store commercial fields, optionally fencing an invoice-grace downgrade at commit."""
     subscription_data_to_store = subscription_data.copy()
-    for field in ('features', 'limits', '_first_week_trialing'):
+    for field in ('features', 'limits', '_first_week_trialing', 'paid_term_customer'):
         subscription_data_to_store.pop(field, None)
     payment_status = subscription_data_to_store.pop('_first_week_payment_status', None)
+    # Replace the proof on every full save. Old writers also erase the nested customer on rollback.
+    customer = monthly_plus_customer(subscription_data_to_store) if payment_status == 'active' else None
+    if customer:
+        subscription_data_to_store['paid_term_customer'] = customer
     trial_conversion = subscription_data_to_store.pop('_first_week_trial_conversion', None)
     paid_since_at = subscription_data_to_store.pop('_first_week_paid_since', None)
     feature_enabled = first_week_enabled()
@@ -2290,7 +2294,7 @@ def update_user_subscription(
     invalidate_subscription(uid)
     try:
         if not (feature_enabled or guard or checkout_token or go_paid_release.above_free(subscription_data_to_store)):
-            user_ref.update({'subscription': subscription_data_to_store})
+            user_ref.update({'subscription': subscription_data_to_store, 'paid_term_since': None})
             return None
 
         @transactional
@@ -2339,6 +2343,7 @@ def update_user_subscription(
                 user_ref,
                 {
                     'subscription': subscription_data_to_store,
+                    'paid_term_since': firestore.SERVER_TIMESTAMP if customer else None,
                     **paid_patch,
                     **trialing_patch,
                     **pending_patch,

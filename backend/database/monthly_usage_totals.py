@@ -237,7 +237,7 @@ def _rebuild(
             data[GO_PUBLISHED_FIELD] = published
         # Replace: a reset may have invalidated stale daily fields, and concurrent
         # increments must conflict/retry rather than merge into an old baseline.
-        transaction.set(ref, data)
+        transaction.set(ref, {**data, 'rebuilt_at': firestore.SERVER_TIMESTAMP})
         return data, read_time
 
 

@@ -229,6 +229,7 @@ class StrictFirestoreDocument:
                     'wal_duplicate_merge_target_v1',
                 ],
                 ['subscription'],
+                ['subscription', 'stripe_customer_id', 'paid_term_since'],
                 ['subscription', 'stripe_renewal_state'],
                 ['subscription', 'stripe_renewal_state', 'stripe_customer_id'],
                 ['subscription', 'stripe_renewal_state', 'subscription_promo'],

@@ -336,8 +336,8 @@ from utils.batch_pipeline.speech_steps import (
 
 
 def record_speech(binding, accounting: dict, now: float) -> None:
-    """Fair-use speech before an ordinary completion; after a partial only the remainder."""
-    if not accounting['completed']:
+    """Partial recordings use the committed ledger. Other uploads dispatch before completion."""
+    if not binding.partial_record and not accounting['completed']:
         steps = list(accounting.get('steps') or [0.0])
         times: list[float | None] = list(accounting.get('step_times') or [None] * (len(steps) - 1))
         fair_use_seconds = accounting.get('fair_use_seconds', accounting['seconds'])

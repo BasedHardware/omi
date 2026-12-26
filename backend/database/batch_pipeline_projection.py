@@ -73,6 +73,7 @@ from utils.metrics import OMI_SYNC_SPEECH_DETECTED_NO_TEXT_COMPLETIONS_TOTAL
 from utils.batch_pipeline.contracts import ProjectionBinding, text_written_at
 from utils.batch_pipeline.projection_hold_observability import log_projection_hold
 from utils.batch_pipeline.scheduler import owner_key
+from utils.batch_pipeline.speech_steps import record_speech_steps
 from utils.sync.processing_hold import MAX_HOLD_SECONDS
 from utils.sync import capture_end, processing_hold
 from database import batch_pipeline_native_finish as native_finish
@@ -94,7 +95,7 @@ from database.batch_pipeline_projection_protocol import (
     binding_from_hint,
     normalized_binding,
 )
-from utils.batch_pipeline import tail_priority_metrics
+from utils.batch_pipeline import late_part, tail_priority_metrics
 from utils.conversations.v3.policy import native_manual_binding
 from database.batch_pipeline_projection_session import (
     ProjectionSession as ProjectionSession,
@@ -888,6 +889,10 @@ class ProjectionStore:
             ledger.get('usage_committed_seconds_idle', {}) if ledger.get('status') == BATCH_PARTIAL_STATUS else {}
         )
         previous_nonidle = ledger.get('usage_committed_nonidle_periods') if charged else None
+        verdict = None
+        if binding.partial_record:
+            jobs = [] if held else [job for _, job, _, _ in units]
+            verdict = late_part.verdict(self.client, binding, intake, jobs, ledger, now)
         if intake.get('usage_period'):  # The owner chose the month that pays; a late close keeps it.
             late_seconds = {'intake': sum(late_seconds.values())} if late_seconds else {}
         for period, value in bill_late(late_seconds, (previous_nonidle or {}).get('intake', 0.0)).items():
@@ -905,11 +910,15 @@ class ProjectionStore:
         by_hour = {}
         billing_delta = 0
         idle_billed = {}
+        late_charged = None
         if ledger.get('status') != 'completed' and deltas:
             from database.llm_usage import resolve_usage_plan_id
             from database.hourly_usage_updates import prepare_hourly_usage_updates
 
-            plan = resolve_usage_plan_id(binding.owner_id, firestore_client=self.client)
+            plan = (
+                'plus' if verdict == 'free' else resolve_usage_plan_id(binding.owner_id, firestore_client=self.client)
+            )
+            late_charged = ('unproven' if verdict == 'free' else verdict, plan or 'unknown') if verdict else None
             for hour, (delta, idle_delta) in deltas.items():
                 key = hour.strftime('%Y-%m-%d-%H')
                 updates = prepare_hourly_usage_updates(
@@ -924,7 +933,7 @@ class ProjectionStore:
                     if idle_delta:
                         idle_billed[key[:7]] = idle_delta
         hour_key = next(iter(by_hour), stamp.strftime('%Y-%m-%d-%H'))
-        return {
+        ordinary = {
             'seconds': seconds,
             'source': source,
             'tail_sibling_order': tail_priority_metrics.sibling_order(sibling_jobs),
@@ -933,6 +942,8 @@ class ProjectionStore:
             'billing_hours': by_hour,
             'billing_delta': billing_delta,
             'idle_billed': idle_billed,
+            'late_part_charged': late_charged,
+            'late_part_seconds': 0,
             'idle_seconds': idle_seconds,
             'previous_idle': previous_idle,
             'extra_usage': [{'hour': key, 'updates': updates} for key, updates in by_hour.items() if key != hour_key],
@@ -947,6 +958,21 @@ class ProjectionStore:
                 if ledger.get('usage_committed_at') is not None
                 else datetime.fromtimestamp(now, timezone.utc)
             ),
+        }
+
+        if verdict != 'free':
+            return ordinary
+        return {
+            **ordinary,
+            'billing_hours': {},
+            'updates': {},
+            'extra_usage': [],
+            'billing_delta': 0,
+            'idle_billed': {},
+            'late_part_charged': None,
+            'late_part_seconds': seconds,
+            'fair_use_seconds': 0,
+            'ordinary': ordinary,
         }
 
     def complete(
@@ -964,10 +990,12 @@ class ProjectionStore:
         finish_resolution: list[tuple[str, str]] = []
         finish_receipt = committed_transaction = None
         landed = False
+        committed_steps = None
 
         @track_queue_transaction(firestore.transactional)
         def commit(transaction):
-            nonlocal completion_accounting, finish_receipt, committed_transaction, landed
+            nonlocal completion_accounting, finish_receipt, committed_transaction, landed, committed_steps
+            committed_steps = None
             landed = False
             finish_receipt = committed_transaction = None
             finish_resolution.clear()
@@ -1014,6 +1042,7 @@ class ProjectionStore:
             )
             receipts = []
             live_siblings = []
+            late_jobs = []
             sibling_policies = {}
             finish_jobs, speech_jobs = [], []
             erased_count = 0
@@ -1111,6 +1140,8 @@ class ProjectionStore:
                         and isfinite(measured_speech)
                         and measured_speech >= _PHONE_RETENTION_MIN_SPEECH_SECONDS
                     )
+                if completion_accounting.get('late_part_seconds'):
+                    late_jobs.append(job)
                 live_siblings.append(sibling)
                 sibling_policies[sibling] = ProjectionPolicy.from_dict(
                     (job.get('policy_parts') or {}).get('projection') or {}
@@ -1277,6 +1308,16 @@ class ProjectionStore:
             )
             if seconds != completion_accounting['seconds']:
                 raise ProjectionBlocked('speech accounting changed during completion')
+            if completion_accounting.get('late_part_seconds'):
+                late_part.recheck(
+                    self.client,
+                    binding,
+                    self.ref('intakes', binding.job_id),
+                    late_jobs,
+                    session.ledger,
+                    now,
+                    transaction,
+                )
             cid = binding.target_conversation_id
             silent = silent_count == len(binding.segment_ids) or result['outcome'] == 'expected_silence'
             recording_ref = None
@@ -1524,7 +1565,7 @@ class ProjectionStore:
                 transaction.update(recording_ref, finish_update)
                 finish_resolution.append((recording_ref.id, finish_outcome))
             if not source_deleted:
-                self._commit_usage(
+                committed_steps = self._commit_usage(
                     transaction, session.ledger_ref, session.ledger, binding, completion_accounting, seconds, now
                 )
             from database.sync_ledger import complete_batch_projection_in_transaction
@@ -1580,14 +1621,28 @@ class ProjectionStore:
             if accounting is None or accounting.get('source_deleted')
             else writing('usage_month_cache', binding.owner_id)
         ):
-            result, changed, seconds = self.run(commit, policy=policy)
+            try:
+                result, changed, seconds = self.run(commit, policy=policy)
+            except late_part.ProofLost:
+                # Leave a timed-out transaction behind. All normal completion fences still run.
+                accounting = accounting['ordinary']
+                result, changed, seconds = self.run(commit, policy=policy)
+        if (
+            binding.partial_record
+            and 'fair_use_seconds' in completion_accounting
+            and result is not None
+            and result.get('reason_code') != 'source_deleted'
+        ):
+            # A replay must follow the winner's ledger even if this worker prepared a different charge.
+            steps, times = committed_steps or charge_chain(completion_upload)
+            record_speech_steps(binding, completion_accounting['source'], steps, times, now)
         if landed:
             # Only the committed seal can prove a repeat. Never wait for usage on the notes path.
             try:
                 postprocess_executor.submit(go_usage.publish_quietly, binding.owner_id)
             except Exception:
                 logger.warning('event=go_usage_publish outcome=submit_failed')
-        if changed and completion_accounting.get('idle_seconds'):
+        if changed:
             from utils.batch_pipeline.idle_metrics import observe_billing
 
             observe_billing(completion_accounting, now)
@@ -1695,8 +1750,10 @@ class ProjectionStore:
         updated = sorted({cid for cid, created in mapped if not created})
         return new, updated
 
-    def _commit_usage(self, transaction, ledger_ref, ledger, binding, accounting, seconds, now) -> None:
-        commit_usage(self.client, transaction, ledger_ref, ledger, binding, accounting, seconds, now, queue_increment)
+    def _commit_usage(self, transaction, ledger_ref, ledger, binding, accounting, seconds, now):
+        return commit_usage(
+            self.client, transaction, ledger_ref, ledger, binding, accounting, seconds, now, queue_increment
+        )
 
     def complete_partial(
         self, binding: ProjectionBinding, now: float, accounting: dict

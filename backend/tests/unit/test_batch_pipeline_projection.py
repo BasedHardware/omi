@@ -1329,8 +1329,8 @@ def native_finish_completion(
     monkeypatch.setattr(store, 'run', run or (lambda operation, **_: operation(db.transaction())))
     accounting = {'seconds': 0.0 if empty_outcome else float(unit_count), 'updates': {}}
 
-    def complete(now):
-        return store.complete(binding.segment_ids[0], binding, now, accounting)
+    def complete(now, prepared=None):
+        return store.complete(binding.segment_ids[0], binding, now, accounting if prepared is None else prepared)
 
     return complete, ledger.path, [db.rows[f'{namespace}_results', sid]['projection'] for sid in binding.segment_ids]
 

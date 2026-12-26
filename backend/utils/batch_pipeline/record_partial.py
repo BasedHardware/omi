@@ -4,11 +4,12 @@ from dataclasses import replace
 from enum import StrEnum
 import json
 import logging
+
 from prometheus_client import Counter
 
 from config import record_partial as config
 from config.record_audio import require_record_audio_barrier
-from utils.batch_pipeline import live_receipt_overlap, record_raw_gaps
+from utils.batch_pipeline import late_part, live_receipt_overlap, record_raw_gaps
 from utils.batch_pipeline.record_provider import admit_record_units
 from database.batch_pipeline_policy import load_job_policy
 from database.batch_pipeline_privacy import BatchPrivacyReason
@@ -114,6 +115,30 @@ def unit_coverage(units):
     ]
 
 
+def list_sound(pending, raw_gaps):
+    return list_audio_chunks(
+        pending['owner_id'],
+        pending['conversation_id'],
+        max_count=config.MAX_SOURCES,
+        require_archive=True,
+        source_metadata=True,
+        strict_raw=True,
+        raw_gaps=raw_gaps,
+    )
+
+
+async def page_received_at(pending, plan, run, units):
+    if 'page_received_at' in plan:
+        return plan['page_received_at'][run['page']]
+    # Staged before the plan kept the arrival times. The page may have waited for days, so look them up now.
+    try:
+        chunks = await run_blocking(storage_executor, list_sound, pending, [])
+    except Exception as error:  # A proof that cannot be read must not hold the page back.
+        logger.warning('event=batch_late_part_arrival outcome=unavailable exception_type=%s', type(error).__name__)
+        return None
+    return late_part.newest_received(units, late_part.received_times(chunks))
+
+
 def unit_settled(job):
     """Its page waits for nothing from this unit."""
     recovery_cancelled = job.get('state') == 'quarantined' and job.get('recovery_state') == 'cancelled'
@@ -151,19 +176,7 @@ def listed_again(run, coverage, now):
 async def prepare_run(store, pending, current, barrier, client, artifacts, units_reader, now):
     previous = pending.get('partial_run')
     raw_gaps = []
-
-    def list_partial_chunks():
-        return list_audio_chunks(
-            pending['owner_id'],
-            pending['conversation_id'],
-            max_count=config.MAX_SOURCES,
-            require_archive=True,
-            source_metadata=True,
-            strict_raw=True,
-            raw_gaps=raw_gaps,
-        )
-
-    chunks = await run_blocking(storage_executor, list_partial_chunks)
+    chunks = await run_blocking(storage_executor, list_sound, pending, raw_gaps)
     if raw_gaps and not chunks:
         raise record_raw_gaps.refusal(raw_gaps)
     gaps = {'raw_gaps': record_raw_gaps.recorded(raw_gaps), 'raw_gap_count': len(raw_gaps)}
@@ -207,7 +220,17 @@ async def prepare_run(store, pending, current, barrier, client, artifacts, units
             iterator.close()
 
     units, _ = await run_blocking(storage_executor, collect)
-    plan = {'version': 1, 'fingerprint': fingerprint, 'units': units, 'prior_coverage': coverage}
+    received = late_part.received_times(chunks)
+    plan = {
+        'version': 1,
+        'fingerprint': fingerprint,
+        'units': units,
+        'prior_coverage': coverage,
+        'page_received_at': [
+            late_part.newest_received(units[first : first + config.PAGE_UNITS], received)
+            for first in range(0, len(units), config.PAGE_UNITS)
+        ],
+    }
     uri = await run_blocking(
         storage_executor,
         artifacts.stage_record_plan,
@@ -482,6 +505,8 @@ async def admit_page(
         **({'language_receipts': language_receipts} if language_receipts else {}),
         **({'server_batch_only': True} if row.get('server_batch_only') is True else {}),
     }
+    received_at = await page_received_at(pending, plan, run, units)
+    intake['record_partial_wait'] = {'received_at': received_at}
     live_receipt_proof = None
     if live_receipt_overlap.enabled() and live_receipt_overlap.live_candidate(row, binding):
         staged, live_receipt_proof = await run_blocking(

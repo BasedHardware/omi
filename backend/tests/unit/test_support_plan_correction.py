@@ -243,7 +243,7 @@ def test_apply_and_rollback_write_only_the_verified_subscription_fields(monkeypa
     monkeypatch.setattr(repair, 'append_receipt', lambda *_: None)
     result = operator.process(OWNER, None, None, rollback=False)
     assert result['outcome'] == 'corrected'
-    patch = {'subscription.plan': 'basic'}
+    patch = {'subscription.plan': 'basic', 'paid_term_since': None}
     if with_stale_price:
         patch['subscription.current_price_id'] = None
     if cancel_flag:
@@ -290,7 +290,7 @@ def test_apply_and_rollback_write_only_the_verified_subscription_fields(monkeypa
     txn = StrictFirestore.transaction(store, max_attempts=1)
     txn.write_results = [SimpleNamespace(update_time=version)]
     assert operator.process(OWNER, None, result, rollback=True)['outcome'] == 'rolled_back'
-    assert store.rows[('users', OWNER)] == profile
+    assert store.rows[('users', OWNER)] == {**profile, 'paid_term_since': None}
     ((_, rollback_audit),) = txn.creates
     assert rollback_audit['summary']['rollback_of'] == result['action']
 
