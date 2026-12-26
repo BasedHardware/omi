@@ -80,3 +80,13 @@ def test_verification_and_reload_share_one_read_budget(store, read, monkeypatch,
 @pytest.mark.parametrize('device', [[], {}])
 def test_untrusted_capture_with_invalid_device_is_hidden(device):
     assert not media_disclosure.pairing_allows(UID, dict(capture_time_trust='untrusted', device_key=device))
+
+
+def test_source_batch_stops_before_exceeding_the_document_budget(store, monkeypatch):
+    row = _add(store, 'card', sources=['one', 'two'])
+    for rid in row['v3_recording_ids']:
+        _source(store, rid, [_claim('card')])
+    monkeypatch.setenv('OMI_LIST_READ_MAX_DOCUMENTS', '3')
+    with pytest.raises(handlers.ToolExecutionError) as error:
+        handlers._visible_cards(UID, [dict(row, transcript_segments=SPEECH)])
+    assert error.value.http_status == 503 and not store.points

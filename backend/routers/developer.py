@@ -1636,9 +1636,6 @@ def get_conversations(
                 status = 200
                 returned_count = len(rows)
                 return cached
-        verification_budget = budget or list_read_budget_for_request(
-            request, route='developer-conversations', owner_uid=uid, context=auth
-        )
         budget_kwargs = {'budget': budget} if budget is not None else {}
 
         next_cursor = None
@@ -1697,6 +1694,9 @@ def get_conversations(
             storage_rows = page.get('storage_rows')
             if isinstance(storage_rows, int) and not isinstance(storage_rows, bool):
                 offset_advance = storage_rows - (1 if over else 0)
+            verification_budget = budget or list_read_budget_for_request(
+                request, route='developer-conversations', owner_uid=uid, context=auth
+            )
             conversations = media_disclosure.visible_cards(
                 uid, conversations[:limit], owner=True, budget=verification_budget
             )

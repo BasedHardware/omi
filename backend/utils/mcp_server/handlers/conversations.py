@@ -115,8 +115,17 @@ def _visible_cards(
                 uid, ids, include_transcript=True, budget=budget, extra_field_paths=extra_field_paths
             )
 
-    with _retry_if_unreadable():
-        cards = media_disclosure.visible_cards(uid, rows, owner=True, load=load if listed else None, budget=budget)
+    # Standalone tool reads by id have no surrounding page to handle exhaustion.
+    standalone = budget is None
+    if standalone:
+        budget = ListReadBudget.for_request(None, route='mcp_conversation_detail', owner_uid=uid)
+    try:
+        with _retry_if_unreadable():
+            cards = media_disclosure.visible_cards(uid, rows, owner=True, load=load if listed else None, budget=budget)
+    except ListReadBudgetExhausted as exc:
+        if not standalone:
+            raise
+        raise ToolExecutionError('Conversation temporarily unavailable.', code=-32009, http_status=503) from exc
     for card in cards:
         card.update(paging[card['id']])
         if isinstance(card, media_disclosure.IntervalView) and card.get('transcript_segments'):
@@ -185,9 +194,7 @@ def conversation_cards_page_core(
 
     page: List[Dict[str, Any]] = []
     resume = after
-    verification_budget = budget or ListReadBudget(
-        deadline_monotonic=time.monotonic() + LIST_READ_DEFAULT_BUDGET_SECONDS
-    )
+    verification_budget = budget or ListReadBudget.for_request(None, route=cursor_kind, owner_uid=uid)
     try:
         for _ in range(MAX_PAGE_READS):
             with _retry_if_unreadable():
