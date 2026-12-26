@@ -90,3 +90,6 @@ not ported. No native-record unit carries that marker today.
 
 Session flushes preserve the first server arrival, including when the last
 words land later. See `TestLaterWordsKeepFirstArrival`.
+
+A session transcript write invalidates cached Home transcript evidence and
+its version together. See `TestLateWordsInvalidateHomeTranscript`.
