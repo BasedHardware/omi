@@ -11,7 +11,8 @@ import (
 // Every label value is a fixed string: a route, a reason from routeReasons or a truncation
 // cause, never an id or a value. A refusal goes to exactly one of two counters: deferred, a
 // shape a URL-map rule keeps off Go (deferredReason), or refused, every other request Go
-// answers without Python's row (503 or Python's 500); refused holds a rollout stage.
+// answers without Python's row (503 or Python's 500); refused holds a rollout stage. A detail
+// read handed to Python instead (forwardedReasons) goes to neither: forwardedTotal counts it.
 type ReadMetrics struct {
 	refusedTotal   *prometheus.CounterVec
 	deferredTotal  *prometheus.CounterVec

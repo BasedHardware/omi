@@ -2,6 +2,8 @@ package apix
 
 import (
 	"errors"
+	"net/url"
+	"slices"
 	"strconv"
 )
 
@@ -60,8 +62,17 @@ func ShellReasons() []Reason {
 	}
 }
 
-// ForwardableDetailQuery admits the bare detail GET and the exact status poll to a handoff.
-func ForwardableDetailQuery(raw string) bool { return raw == "" || raw == "status_poll=1" }
+// ForwardableDetailQuery admits a detail GET to a handoff: only the parameters the apps send on
+// one, each at most once.
+func ForwardableDetailQuery(raw string) bool {
+	query, err := url.ParseQuery(raw)
+	for name, values := range query {
+		if len(values) != 1 || !slices.Contains([]string{"source", "include_discarded", "status_poll"}, name) {
+			return false
+		}
+	}
+	return err == nil
+}
 
 // ErrForwardDetail requests one handoff after an admitted read that only Python can answer.
 // Only the detail route with CanForwardDetail may return it.

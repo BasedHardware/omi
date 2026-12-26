@@ -68,16 +68,24 @@ func detailUnit(t *testing.T) (apix.Unit, *prometheus.Registry) {
 			t.Fatal(err)
 		}
 	}
-	undated := map[string]any{"id": "undated", "source": "omi", "created_at": now, "started_at": now, "finished_at": now.Add(time.Minute), "structured": map[string]any{"title": "fixture"}, "status": "completed", "discarded": false, "capture_time_trust": "untrusted"}
-	if _, err := fs.Raw.Doc("users/"+detailOwner+"/conversations/undated").Set(t.Context(), undated); err != nil {
-		t.Fatal(err)
+	// Nothing in the owner's document dates these captures: a conversation, a V3 card and its recording.
+	for id, extra := range map[string]map[string]any{
+		"undated":   {"capture_time_trust": "untrusted"},
+		"card":      {"v3_derived": true, "v3_recording_ids": []any{"recording"}},
+		"recording": {"capture_time_trust": "untrusted", "recording": true, "claims": []any{map[string]any{"conversation_id": "card", "start": now, "end": now.Add(time.Minute)}}},
+	} {
+		row := map[string]any{"id": id, "source": "omi", "created_at": now, "started_at": now, "finished_at": now.Add(time.Minute), "structured": map[string]any{"title": "fixture"}, "status": "completed", "discarded": false}
+		maps.Copy(row, extra)
+		if _, err := fs.Raw.Doc("users/"+detailOwner+"/conversations/"+id).Set(t.Context(), row); err != nil {
+			t.Fatal(err)
+		}
 	}
 	return u, reg
 }
 
-// Only Firebase Auth dates this account, and only Python asks it: the plain read and the status
-// poll are Python's answer, a 404 included. A poll with more in its query, or one that already
-// came from Go, stays a refusal the phone retries.
+// Only Firebase Auth dates this account, and only Python asks it: every read the apps make of its
+// conversation or card is Python's answer, a 404 included. A read that already came from Go stays a
+// refusal. The raw recording is a 404 in both, so Go answers it alone.
 func TestDetailFallbackUndatedAccount(t *testing.T) {
 	u, reg := detailUnit(t)
 	deps := apitest.Deps{Gate: apitest.OpenGate{}, Limiter: apitest.Unlimited{}}
@@ -87,7 +95,8 @@ func TestDetailFallbackUndatedAccount(t *testing.T) {
 			return incumbentReply(code, r.URL.RequestURI()), nil
 		})
 		h := apitest.Open(t, u, deps).Handler()
-		for _, path := range []string{"undated", "undated?status_poll=1"} {
+		reads := []string{"undated", "undated?status_poll=1", "undated?source=omi&include_discarded=false", "card", "card?include_discarded=true"}
+		for _, path := range reads {
 			if got := readDetail(h, path, auth, nil); got.Code != code || got.Body.String() != "/v1/conversations/"+path {
 				t.Errorf("%s: got %d %s, want Python's %d", path, got.Code, got.Body, code)
 			}
@@ -95,13 +104,14 @@ func TestDetailFallbackUndatedAccount(t *testing.T) {
 				t.Errorf("%s from Go: got %d want 503", path, got.Code)
 			}
 		}
-		for _, query := range []string{"?status_poll=1&source=omi", "?status_poll=1&include_discarded=false"} {
-			if got := readDetail(h, "undated"+query, auth, nil); got.Code != 503 {
-				t.Errorf("%s: got %d want 503", query, got.Code)
-			}
+		if got := readDetail(h, "undated?unknown=1", auth, nil); got.Code != 503 {
+			t.Errorf("unknown parameter: got %d want 503", got.Code)
+		}
+		if got := readDetail(h, "recording", auth, nil); got.Code != 404 || got.Body.String() == "/v1/conversations/recording" {
+			t.Errorf("raw recording: got %d %s, want Go's 404", got.Code, got.Body)
 		}
 	}
-	checkDetailMetrics(t, reg, "pairing_unknown", 4)
+	checkDetailMetrics(t, reg, "pairing_unknown", 2, 10)
 }
 
 func TestDetailFallbackBurst(t *testing.T) {
@@ -150,10 +160,10 @@ func TestDetailFallbackBurst(t *testing.T) {
 	if sent.Load() != 4 {
 		t.Fatalf("sent %d", sent.Load())
 	}
-	checkDetailMetrics(t, reg, "enrichment_owed", 4)
+	checkDetailMetrics(t, reg, "enrichment_owed", 4, 4)
 }
 
-func checkDetailMetrics(t *testing.T, reg *prometheus.Registry, reason string, want float64) {
+func checkDetailMetrics(t *testing.T, reg *prometheus.Registry, reason string, refused, forwarded float64) {
 	t.Helper()
 	all, err := reg.Gather()
 	if err != nil {
@@ -163,6 +173,10 @@ func checkDetailMetrics(t *testing.T, reg *prometheus.Registry, reason string, w
 	for _, family := range all {
 		if family.GetName() != "omi_apid_conversation_detail_fallback_total" && family.GetName() != "omi_apid_conversation_read_refused_total" {
 			continue
+		}
+		want := refused
+		if family.GetName() == "omi_apid_conversation_detail_fallback_total" {
+			want = forwarded
 		}
 		for _, m := range family.GetMetric() {
 			for _, l := range m.GetLabel() {
@@ -201,7 +215,7 @@ func TestDetailFallbackFences(t *testing.T) {
 		{"note-0?status_poll=1", auth, nil, 200},
 		{"note-0?source=omi", auth, nil, 404},
 		{"note-0?include_translations=false", auth, nil, 503},
-		{"note-0?include_discarded=false", auth, nil, 503},
+		{"note-0?include_discarded=false&unknown=1", auth, nil, 503},
 		{"note-0", auth, http.Header{"X-Omi-Recording-Detail": {"1"}}, 503},
 		{"note-0", auth, http.Header{conversations.DetailFallbackHeader: {"1"}}, 503},
 		{"note-4", auth, http.Header{conversations.DetailFallbackHeader: {"1"}}, 503},

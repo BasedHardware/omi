@@ -608,16 +608,16 @@ paid-lock repair and the deferred enrichment lease. Require sampled zero refusal
 both `detail paid_lock_heal` and `detail enrichment_owed`. Missing or positive
 counts hold D1.
 
-Once a gated, read-only snapshot finds enrichment due (bare GET only) or an account only
-Firebase Auth can date (`pairing_unknown`, bare GET or exact `status_poll=1`), apid
+Once a gated, read-only snapshot finds enrichment due or an account only Firebase Auth can
+date (`pairing_unknown`), and the query has only `source`, `include_discarded` or `status_poll`, apid
 forwards once to the pinned HTTPS API host with the fallback header. Python checks
 the original credential and deletion state again, reads the current row and owns
 all writes. This costs a second read path on those requests. The header grants
 no authority and never marks an explicit open. A marked request reaching Go
 fails closed. The handoff shares a 25 s budget from request start under the 30 s
 load balancer timeout. Watch `omi_apid_conversation_detail_fallback_total`
-alongside HTTP outcomes and refused reads. A handoff is an attempt and Python
-can still return an error. Roll D1 to zero before reverting the image or guard.
+alongside HTTP outcomes and refused reads. It counts decisions to hand over, not
+requests sent, and Python can still return an error. Roll D1 to zero before reverting the image or guard.
 
 ### Prerequisites per wave
 
