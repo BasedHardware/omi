@@ -1,0 +1,5 @@
+{
+  "changes": [
+    "Push-to-talk can no longer leave your speakers muted: the mute is now released if the recording bar crashes or reloads mid-hold, if the PC locks or sleeps, or if a hold runs away."
+  ]
+}

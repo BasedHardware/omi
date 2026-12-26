@@ -1,4 +1,5 @@
 import { spawn, type ChildProcessWithoutNullStreams } from 'child_process'
+import type { WebContents } from 'electron'
 import { resolveAudioHelperPath } from './resolveHelperPath'
 import { encodeRequest, FrameDecoder } from '../ocr/helperProtocol'
 import { OP_MUTE, OP_RESTORE, OP_HELLO, PROTOCOL_VERSION } from './protocol'
@@ -22,6 +23,10 @@ import { recordVoiceFlight } from '../voice/flightRecorder'
 //     quit or crash self-heals), we shut it down gracefully rather than
 //     TerminateProcess-ing it (which would skip that), and if it dies anyway we
 //     re-spawn and replay RESTORE with the device id we watched it mute.
+//   * Main owns the mute too, not only the renderer that asked for it: if that
+//     renderer is lost mid-hold, the session locks or the system suspends, or a
+//     hold outlives MUTE_MAX_HOLD_MS, main sends RESTORE itself. Omi running in
+//     the background must never be why the user's speakers are silent.
 
 const REQUEST_TIMEOUT_MS = 4000
 const MAX_BACKOFF_MS = 10000
@@ -31,6 +36,12 @@ const SHUTDOWN_GRACE_MS = 1500
 // Bound the re-spawn attempts to heal a stranded mute, so a helper that dies on
 // every launch can't become a spawn loop.
 const MAX_STRANDED_RECOVERIES = 3
+
+// Runaway bound for a held mute, not a UX timer. A hold is user-bounded and
+// "may legitimately run for minutes" (the renderer's WATCHDOG_MS is deliberately
+// post-release only), so this sits far past any real hold — yet finite, so a
+// mute whose renderer and key-up both disappeared cannot outlive the session.
+export const MUTE_MAX_HOLD_MS = 10 * 60 * 1000
 
 type Pending = {
   resolve: (json: string) => void
@@ -55,6 +66,9 @@ class SystemAudioMuteBridge {
   // Set on app quit — stops the recovery path from re-spawning a helper into a
   // shutting-down app (the graceful stdin close already makes it self-unmute).
   private disposed = false
+
+  // Main-process ownership of the engaged mute — see claimOwnership().
+  private ownership: { release: () => void } | null = null
 
   private ensureStarted(): void {
     if (this.child || this.unavailable || this.disposed) return
@@ -173,6 +187,8 @@ class SystemAudioMuteBridge {
       p.reject(new Error('helper exited'))
     }
     this.backoff = Math.min(this.backoff * 2, MAX_BACKOFF_MS)
+    // The mute now belongs to the recovery path below, not to the renderer.
+    this.releaseOwnership()
     this.recoverStrandedMute()
   }
 
@@ -255,8 +271,9 @@ class SystemAudioMuteBridge {
 
   /** Mute the default output device (gated helper-side on audio-is-playing +
    *  not-already-user-muted, idempotent). Fire-and-forget: never throws, never
-   *  blocks PTT — a missing/dead helper is swallowed. */
-  async muteSystemAudio(): Promise<void> {
+   *  blocks PTT — a missing/dead helper is swallowed. `owner` is the renderer
+   *  that asked (the IPC sender): main releases the mute itself if it is lost. */
+  async muteSystemAudio(owner?: WebContents): Promise<void> {
     try {
       const json = await this.request(OP_MUTE, '{}')
       // A refusal is a legitimate no-op (nothing playing / the user muted the
@@ -277,6 +294,10 @@ class SystemAudioMuteBridge {
         // evidence the 2026-07-18 muted-reply failure needed (device id only —
         // an opaque endpoint GUID, no PII).
         recordVoiceFlight('main', 'system_audio', { action: 'mute', engaged: true })
+        // Say so: a skip is logged, and an engaged mute that leaves no line is
+        // exactly what a "why are my speakers muted" report cannot answer.
+        console.log(`[win-audio-helper] mute engaged: ${res.deviceId}`)
+        this.claimOwnership(owner ?? null)
       } else if (!res.muted && res.reason) {
         console.log(`[win-audio-helper] mute skipped: ${res.reason} (peak=${res.peak ?? 0})`)
         recordVoiceFlight('main', 'system_audio', {
@@ -295,12 +316,14 @@ class SystemAudioMuteBridge {
    *  mid-mute) can still unmute the exact endpoint we muted. */
   async restoreSystemAudio(): Promise<void> {
     const deviceId = this.heldDeviceId
+    this.releaseOwnership() // a mute being restored has no owner left to lose
     try {
       await this.request(OP_RESTORE, JSON.stringify(deviceId ? { deviceId } : {}))
       // Only clear once the helper has confirmed — a rejected restore must leave
       // heldDeviceId set so the recovery path can retry it.
       if (deviceId !== null) {
         recordVoiceFlight('main', 'system_audio', { action: 'restore', held: true })
+        console.log('[win-audio-helper] mute restored')
       }
       this.heldDeviceId = null
       this.strandedRecoveries = 0
@@ -309,10 +332,71 @@ class SystemAudioMuteBridge {
     }
   }
 
+  /** Main-process ownership of the mute the helper just engaged. In the normal
+   *  flow the renderer that asked for it owns the hold — its capture teardown
+   *  sends RESTORE — so when that renderer is lost (crash, window closed,
+   *  reload) nobody is left to restore. Main restores instead, and bounds the
+   *  hold for the case where the renderer lives on but its key-up never
+   *  arrives. */
+  private claimOwnership(owner: WebContents | null): void {
+    this.releaseOwnership()
+    const forceRestore = (why: string): void => {
+      this.releaseOwnership() // fires once per hold, whatever else is pending
+      console.warn(`[win-audio-helper] system-audio mute outlived its holder (${why}) — restoring`)
+      // Fail-open: the user's audio comes back; this hold just stops muting.
+      recordFallback({
+        component: 'other',
+        from: 'system_audio_mute',
+        to: 'none',
+        reason: 'other',
+        outcome: 'recovered',
+        trigger: why
+      })
+      void this.restoreSystemAudio()
+    }
+    const timer = setTimeout(
+      () => forceRestore(`held over ${MUTE_MAX_HOLD_MS}ms`),
+      MUTE_MAX_HOLD_MS
+    )
+    timer.unref?.()
+    const release: Array<() => void> = [() => clearTimeout(timer)]
+    if (owner && !owner.isDestroyed()) {
+      const onDestroyed = (): void => forceRestore('destroyed')
+      const onCrashed = (): void => forceRestore('render-process-gone')
+      const onNavigated = (
+        _event: unknown,
+        _url: string,
+        isInPlace: boolean | undefined,
+        isMainFrame: boolean | undefined
+      ): void => {
+        // A hash route change is the same live requester, mid-hold. Only a real
+        // document navigation (a reload) throws its state — and its restore.
+        if (isMainFrame && !isInPlace) forceRestore('reload')
+      }
+      // `on`, not `once`: the navigation listener has to survive hash changes.
+      owner.once('destroyed', onDestroyed)
+      owner.once('render-process-gone', onCrashed)
+      owner.on('did-start-navigation', onNavigated)
+      release.push(() => {
+        owner.removeListener('destroyed', onDestroyed)
+        owner.removeListener('render-process-gone', onCrashed)
+        owner.removeListener('did-start-navigation', onNavigated)
+      })
+    }
+    this.ownership = { release: () => release.splice(0).forEach((fn) => fn()) }
+  }
+
+  private releaseOwnership(): void {
+    const ownership = this.ownership
+    this.ownership = null
+    ownership?.release()
+  }
+
   dispose(): void {
     // Suppress recovery re-spawns: we're shutting down, and closing stdin makes
     // the helper unmute itself on the way out (its exit `finally`).
     this.disposed = true
+    this.releaseOwnership()
     this.recycle()
   }
 }

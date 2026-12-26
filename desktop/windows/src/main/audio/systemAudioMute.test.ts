@@ -1,5 +1,6 @@
 import { EventEmitter } from 'node:events'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import type { WebContents } from 'electron'
 import { OP_HELLO, OP_MUTE, OP_RESTORE, PROTOCOL_VERSION } from './protocol'
 
 // The main-process half of PTT system-audio muting (Track 2 A4). What matters
@@ -324,5 +325,93 @@ describe('systemAudioMuteBridge — never leave the user muted', () => {
     } finally {
       vi.useRealTimers()
     }
+  })
+
+  // The mute is requested by a renderer (the IPC sender), and in the normal flow
+  // that same renderer sends the RESTORE from its capture teardown. So every way
+  // that renderer can stop existing mid-hold — crash, window closed, reload — is
+  // a "speakers stay muted" bug unless main, which owns the helper, restores.
+  describe('main-process owner', () => {
+    /** The renderer that asked for the mute: enough of WebContents to own one. */
+    function requester(): WebContents {
+      const owner = new EventEmitter() as EventEmitter & { isDestroyed: () => boolean }
+      owner.isDestroyed = () => false
+      return owner as unknown as WebContents
+    }
+
+    it.each(['destroyed', 'render-process-gone', 'did-start-navigation'])(
+      'restores when the renderer that requested the mute is lost (%s)',
+      async (event) => {
+        const ops: number[] = []
+        spawnMock.mockImplementation(liveHelper((opcode) => ops.push(opcode)))
+        const { systemAudioMuteBridge } = await loadBridge()
+        const owner = requester()
+
+        await systemAudioMuteBridge.muteSystemAudio(owner)
+        expect(systemAudioMuteBridge.isHoldingMute()).toBe(true)
+
+        // A hash route change is the same live renderer: the hold keeps its mute.
+        owner.emit('did-start-navigation', {}, 'http://localhost/bar.html#/reply', true, true)
+        expect(systemAudioMuteBridge.isHoldingMute()).toBe(true)
+        expect(ops).not.toContain(OP_RESTORE)
+
+        // Crash, window closed, or a real reload: that renderer's teardown never runs.
+        owner.emit(event, {}, 'http://localhost/bar.html', false, true)
+        await vi.waitFor(() => expect(systemAudioMuteBridge.isHoldingMute()).toBe(false))
+        expect(ops).toEqual([OP_HELLO, OP_MUTE, OP_RESTORE])
+        // Durable in the field: the hold lost its owner, and main healed it.
+        expect(recordFallbackMock).toHaveBeenCalledWith(
+          expect.objectContaining({
+            outcome: 'recovered',
+            trigger: event === 'did-start-navigation' ? 'reload' : event
+          })
+        )
+      }
+    )
+
+    it('restores a runaway hold once it outlives MUTE_MAX_HOLD_MS', async () => {
+      vi.useFakeTimers()
+      try {
+        const ops: number[] = []
+        spawnMock.mockImplementation(liveHelper((opcode) => ops.push(opcode)))
+        const { systemAudioMuteBridge, MUTE_MAX_HOLD_MS } = await loadBridge()
+
+        await systemAudioMuteBridge.muteSystemAudio(requester())
+        await vi.advanceTimersByTimeAsync(MUTE_MAX_HOLD_MS - 1)
+        expect(ops).not.toContain(OP_RESTORE) // a long real hold is left alone
+
+        await vi.advanceTimersByTimeAsync(1)
+        expect(ops).toContain(OP_RESTORE)
+        expect(systemAudioMuteBridge.isHoldingMute()).toBe(false)
+      } finally {
+        vi.useRealTimers()
+      }
+    })
+
+    it('ends ownership with the restore, so nothing restores twice', async () => {
+      vi.useFakeTimers()
+      try {
+        const ops: number[] = []
+        spawnMock.mockImplementation(liveHelper((opcode) => ops.push(opcode)))
+        const { systemAudioMuteBridge, MUTE_MAX_HOLD_MS } = await loadBridge()
+        const owner = requester()
+
+        // Two holds in a row from one renderer re-arm a single owner.
+        await systemAudioMuteBridge.muteSystemAudio(owner)
+        await systemAudioMuteBridge.muteSystemAudio(owner)
+        expect(owner.listenerCount('destroyed')).toBe(1)
+
+        await systemAudioMuteBridge.restoreSystemAudio() // the normal teardown
+        expect(owner.eventNames()).toEqual([])
+
+        owner.emit('destroyed')
+        owner.emit('render-process-gone')
+        await vi.advanceTimersByTimeAsync(MUTE_MAX_HOLD_MS)
+        expect(ops.filter((opcode) => opcode === OP_RESTORE)).toHaveLength(1)
+        expect(recordFallbackMock).not.toHaveBeenCalled()
+      } finally {
+        vi.useRealTimers()
+      }
+    })
   })
 })
