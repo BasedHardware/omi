@@ -541,7 +541,7 @@ _add(
 _add(
     DriverEntry(
         'database.go_conversation_purge.reconcile',
-        neutrals={'limit': _LIMIT},
+        neutrals={'limit': _LIMIT, 'budget_seconds': (20, 'stops the pass between rows; the query is the same')},
         patchers=(
             _stub('database.go_conversation_purge.workerd_url', 'https://fixture.invalid'),
             lambda client: unittest.mock.patch('database._client.get_firestore_client', return_value=client),
