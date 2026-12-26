@@ -196,7 +196,7 @@ BODY_DIGEST = {
     'database.review_journal_erasure._pages': '9ea7466660dce32fc4dde2bbdbcaadd18c63fdad53735af736dec202ba01b46d',
     'database.review_journal_erasure._give': '0ebbea032b20f04fea404594b0e1d8ed8871770f2ff9eae180a93ecdde391382',
     'database.review_journal_erasure._delete_named': 'ff1c23b8f775a0ecfa1a613cd96bf8ff0ac6891cb13b218a3cbcc6f33ab4095d',
-    'database.review_journal_erasure.delete_with_entries': '955d40fc47d492ec9d107bc46218459d08d4246a06c647a4ef2666ca462562de',
+    'database.review_journal_erasure.delete_with_entries': '6b22890b10800d64e44905af383ee219d765d57fcece0d4b0ce43ac8aa3e377e',
     'database.review_journal_erasure.has_entries': 'fec98c7a4e226b0bf8624669393116cdaa8673cffde0f5ac21df848da8a66dbc',
     'database.action_item_refresh._membership': 'dec819c81c4d33403d2e63a699665a52d2f56d6df793b8b7ad05984279820fc0',
     'database.sync_capture_clock._anchor_probe': '7c792e031505a86736b52aabb9e918326e269fd11d48d0a77e4981f5f3415108',

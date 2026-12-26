@@ -225,6 +225,9 @@ class _EmptyEditJournal:
     def select(self, fields):
         return self
 
+    def limit(self, count):
+        return self
+
     def stream(self, transaction=None):
         return []
 

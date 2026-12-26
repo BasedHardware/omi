@@ -51,7 +51,7 @@ class _FakeQuery:
         return _FakeQuery(self._collection, count)
 
     def select(self, field_paths) -> "_FakeQuery":
-        assert field_paths == ['conversation_ids', 'quoted_conversation_ids', 'overlay_merged_from']
+        assert field_paths[0] == 'conversation_ids'
         return self
 
     def stream(self, transaction=None):

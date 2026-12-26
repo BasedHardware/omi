@@ -101,7 +101,7 @@ _JOURNAL_HELPERS = (
         _JOURNAL_DRIVERS,
         'the query of _page, inside the commit that deletes',
         expect_observed=False,
-        body_digest='955d40fc47d492ec9d107bc46218459d08d4246a06c647a4ef2666ca462562de',
+        body_digest='6b22890b10800d64e44905af383ee219d765d57fcece0d4b0ce43ac8aa3e377e',
     ),
     CoveredByEntry(
         _JOURNAL + 'has_entries',

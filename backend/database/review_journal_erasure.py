@@ -9,7 +9,6 @@ from google.cloud.firestore_v1.base_query import FieldFilter
 
 from database import review_store as store
 from database._client import run_transactional
-from database.conversation_batch_purge_jobs import transaction_too_big
 from models.review import ReviewChange
 
 logger = logging.getLogger(__name__)
@@ -206,6 +205,8 @@ def delete_with_entries(uid: str, conversations: list[Any], *, client: Any) -> N
 
     While a conversation is there, so are the Undo of its edits and the quotes from it.
     """
+    from database.conversation_batch_purge_jobs import transaction_too_big
+
     owner = client.collection('users').document(uid)
     ids = [ref.id for ref in conversations]
 
