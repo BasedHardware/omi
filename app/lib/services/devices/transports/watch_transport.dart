@@ -16,6 +16,10 @@ class WatchTransport extends DeviceTransport {
 
   DeviceTransportState _state = DeviceTransportState.disconnected;
 
+  /// Set before the app gives this link up by itself, to link again or because linking failed: what the Watch
+  /// records goes on. Without it the link ends with the recording, as Disconnect and Forget do.
+  bool leaveRecording = false;
+
   static AppleWatchFlutterBridge? _bridge;
   static final List<StreamController<List<int>>> _audioControllers = [];
   static final List<StreamController<List<int>>> _batteryControllers = [];
@@ -130,7 +134,7 @@ class WatchTransport extends DeviceTransport {
     _updateState(DeviceTransportState.disconnecting);
 
     try {
-      await stopRecording();
+      if (!leaveRecording) await stopRecording();
     } catch (e) {
       Logger.debug('Watch Transport: Error stopping recording during disconnect: $e');
     }
@@ -303,19 +307,10 @@ class WatchTransport extends DeviceTransport {
     }
   }
 
-  Future<void> requestMainAppMicrophonePermission() async {
-    try {
-      await _hostAPI.requestMainAppMicrophonePermission();
-    } catch (e) {
-      Logger.debug('Watch Transport: Error requesting mic permission: $e');
-      rethrow;
-    }
-  }
-
   @override
   Future<void> dispose() async {
     try {
-      await stopRecording();
+      if (!leaveRecording) await stopRecording();
     } catch (e) {
       Logger.debug('Watch Transport: Error stopping recording during dispose: $e');
     }

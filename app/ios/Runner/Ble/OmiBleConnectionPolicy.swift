@@ -93,6 +93,88 @@ struct OmiSavedReconnectTelemetry {
     }
 }
 
+/// Spaces the connects of one peripheral after a failure, whoever holds the wait.
+///
+/// A wait normally goes to the OS as a connect start delay, which survives app suspension. If iOS fails
+/// such a request at once instead of waiting, repeating it only fails again: from then on the app holds
+/// the wait for that peripheral and sends a connect without a delay. Learned per process.
+struct OmiConnectPacing {
+    /// The shortest time between a connect that failed and the next one. Equal to the first step of
+    /// `savedRetryDelay`, so it adds nothing to a retry that already backs off.
+    static let floor: TimeInterval = 1
+    /// iOS lets an app it woke for Bluetooth run for about ten seconds; a longer backoff held by the
+    /// app would freeze with it and leave no request with the OS.
+    static let appHeldLimit: TimeInterval = 8
+    /// Undelayed wakes sent for a pendant Dart keeps missing, if iOS refuses the delayed ones. Each can
+    /// connect at once and costs up to `OmiHeadlessAdoptionHold.limit` of runtime, so they are few.
+    static let undelayedWakeLimit = 3
+
+    private(set) var refusesDelay: Set<String> = []
+    /// When the outstanding request may start; the earliest one if several overlap.
+    private var startsAt: [String: TimeInterval] = [:]
+    private var lastUndelayed: [String: TimeInterval] = [:]
+    private var notBefore: [String: TimeInterval] = [:]
+    private var undelayedWakes: [String: Int] = [:]
+
+    /// The start delay iOS is asked for. It must be sent as an integer: bluetoothd logs "XPC object is not
+    /// an integer" for a Double, even 2.0, and iOS fails the connect at once. Rounded up, so never early.
+    static func wholeSeconds(_ delay: TimeInterval) -> Int { Int(max(0, delay).rounded(.up)) }
+
+    mutating func submitted(_ uuid: String, startDelay: TimeInterval, now: TimeInterval) {
+        startsAt[uuid] = min(startsAt[uuid] ?? .infinity, now + startDelay)
+        if startDelay <= 0 { lastUndelayed[uuid] = now }
+    }
+
+    /// The outstanding request ended without a failure: it connected or the link went down.
+    mutating func settled(_ uuid: String) {
+        startsAt.removeValue(forKey: uuid)
+        lastUndelayed.removeValue(forKey: uuid)
+        notBefore.removeValue(forKey: uuid)
+    }
+
+    /// True when this failure is the first to show that the peripheral's delayed connects are refused:
+    /// the request ended with an error before it was due to start. Any other error than "invalid
+    /// parameters" must be early by more than a second, because iOS may start a delay slightly early.
+    mutating func failed(_ uuid: String, error: Error?, now: TimeInterval) -> Bool {
+        if let sent = lastUndelayed.removeValue(forKey: uuid) { notBefore[uuid] = sent + Self.floor }
+        guard let start = startsAt.removeValue(forKey: uuid), let error,
+              start - now > ((error as? CBError)?.code == .invalidParameters ? 0 : 1) else { return false }
+        return refusesDelay.insert(uuid).inserted
+    }
+
+    func floorRemaining(_ uuid: String, now: TimeInterval) -> TimeInterval {
+        max(0, (notBefore[uuid] ?? 0) - now)
+    }
+
+    enum UndelayedWake: Equatable { case send, pending, wait(TimeInterval), spent }
+
+    /// What to do about a wake whose delay iOS refuses: a suspended app cannot keep the time itself, so
+    /// a connect without a delay is left with the OS while any are left.
+    func undelayedWake(_ uuid: String, now: TimeInterval) -> UndelayedWake {
+        if let start = startsAt[uuid], start <= now { return .pending }
+        guard undelayedWakes[uuid, default: 0] < Self.undelayedWakeLimit else { return .spent }
+        let floor = floorRemaining(uuid, now: now)
+        return floor > 0 ? .wait(floor) : .send
+    }
+
+    mutating func sentUndelayedWake(_ uuid: String) { undelayedWakes[uuid, default: 0] += 1 }
+
+    /// Dart manages the pendant again.
+    mutating func adopted(_ uuid: String) { undelayedWakes.removeValue(forKey: uuid) }
+
+    /// The backoff after a failed connect, shortened when the app has to hold it.
+    func retryDelay(_ uuid: String, attempt: Int) -> TimeInterval {
+        let delay = OmiBleConnectionPolicy.savedRetryDelay(attempt: attempt)
+        return refusesDelay.contains(uuid) ? min(Self.appHeldLimit, delay) : delay
+    }
+
+    mutating func forget(_ uuid: String) {
+        settled(uuid)
+        adopted(uuid)
+        refusesDelay.remove(uuid)
+    }
+}
+
 /// CoreBluetooth relaunches the app in the background and iOS suspends it again
 /// within seconds, before Dart has started and asked for the saved pendant.
 /// Tracks which restored pendants still wait for Dart so the manager can hold
@@ -212,5 +294,42 @@ struct OmiSavedReconnectIntent {
         case .disconnected: return .connect
         @unknown default: return .keepPending
         }
+    }
+}
+
+/// Bee bracelets only. These choices follow a CoreBluetooth central that is known to keep a Bee
+/// connected: a Bee holds one BLE link at a time, so an instant reconnect after a drop can collide with
+/// another app still holding that link. Every other device keeps `OmiBleConnectionPolicy` unchanged.
+enum OmiBeeLinkPolicy {
+    static let serviceUuid = CBUUID(string: "03D5D5C4-A86C-11EE-9D89-8F2089A49E7E")
+    /// The 16-bit form of the Bee service that a Bee may advertise instead of the 128-bit one.
+    static let advertisedServiceUuid = CBUUID(string: "D5C4")
+    static let controlCharacteristicUuid = CBUUID(string: "05E1F93C-D8D0-5ED8-DD88-379E4C1A3E3E")
+    static let audioCharacteristicUuid = CBUUID(string: "B189A505-A86C-11EE-A5FB-8F2089A49E7E")
+    private static let omiServiceUuid = CBUUID(string: "19B10000-E8F2-537E-4F6C-D104768A1214")
+
+    /// The pause before a Bee reconnects after its link dropped or a connect failed.
+    static let reconnectDelay: TimeInterval = 2
+
+    /// Connect requests made straight from a drop or a failed connect, which hand the 2 s pause to the
+    /// OS. The timer-driven retries ("saved_retry", "native_recovery") have already waited in the app,
+    /// and every other source (a pick, manageDevice, a scan result, restoration) connects at once.
+    private static let afterDropSources: Set<String> = ["unexpected_disconnect", "saved_retry_pending"]
+
+    /// A Bee's connect start delay: a flat pause after a drop, never an exponential backoff.
+    static func startDelay(source: String) -> TimeInterval {
+        afterDropSources.contains(source) ? reconnectDelay : 0
+    }
+
+    /// The in-app wait before a non-saved peripheral's native recovery connect.
+    static func recoveryDelay(bee: Bool) -> TimeInterval {
+        bee ? reconnectDelay : 0.2
+    }
+
+    /// True when an advertisement or a GATT table carries the Bee service and not the Omi service.
+    /// The name is never used here, so an Omi device whose name contains "bee" is never a Bee.
+    static func isBee(services: [CBUUID]) -> Bool {
+        !services.contains(omiServiceUuid)
+            && (services.contains(serviceUuid) || services.contains(advertisedServiceUuid))
     }
 }

@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import math
 import uuid
+from bisect import bisect_right
 from dataclasses import dataclass, field
 from collections import deque
 from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence, Tuple, cast
@@ -110,7 +111,7 @@ def segment_wall_window(conversation: Mapping, start: float, end: float) -> Opti
     return (started + start_f, started + end_f)
 
 
-def _validated_chunk_spans(audio_files: Optional[Sequence]) -> Optional[List[Tuple[float, float]]]:
+def validated_chunk_spans(audio_files: Optional[Sequence]) -> Optional[List[Tuple[float, float]]]:
     """Union-merge the validated ``chunk_spans`` of every audio file.
 
     Returns None when no file carries spans (legacy lists) or any span is
@@ -144,6 +145,19 @@ def _validated_chunk_spans(audio_files: Optional[Sequence]) -> Optional[List[Tup
     return merged
 
 
+def windows_covered(audio_files: Optional[Sequence], windows: Sequence[Tuple[float, float]]) -> Optional[bool]:
+    """``covered_window`` for every window, validating the spans once. None: no valid spans, so nothing is known."""
+    spans = validated_chunk_spans(audio_files)
+    if spans is None:
+        return None
+    starts = [start for start, _ in spans]
+    for start, end in windows:
+        at = bisect_right(starts, start) - 1
+        if end <= start or at < 0 or spans[at][1] < end - COVERAGE_TOLERANCE_SECONDS:
+            return False
+    return True
+
+
 def covered_window(
     audio_files: Optional[Sequence], abs_start: float, abs_end: float, *, tolerance: float = COVERAGE_TOLERANCE_SECONDS
 ) -> bool:
@@ -155,7 +169,7 @@ def covered_window(
     """
     if abs_end <= abs_start:
         return False
-    spans = _validated_chunk_spans(audio_files)
+    spans = validated_chunk_spans(audio_files)
     if spans is None:
         return False
     remaining_start, remaining_end = abs_start, abs_end
@@ -189,7 +203,7 @@ def coverage_outcome(conversation: Mapping, start: float, end: float) -> Coverag
         return 'no_audio'
     if not audio_files:
         return 'pending_upload'
-    spans = _validated_chunk_spans(audio_files)
+    spans = validated_chunk_spans(audio_files)
     if spans is None:
         return 'unsupported'
     abs_start, abs_end = window

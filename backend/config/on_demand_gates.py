@@ -5,7 +5,8 @@ effect on the next request or job tick.
 
 - ``OMI_MEMORY_L1_ACTIVE_ONLY_ENABLED`` (default on): background L1 memory
   extraction runs only for owners with recent hosted-MCP or Chat activity.
-  False restores extraction for every owner.
+  Recordings from the owner's first day are exempt. False restores extraction
+  for every owner.
 - ``OMI_KG_PRUNE_ENABLED`` (default on): prune retracted memory citations from
   the owner's knowledge graph. False pauses the prune and its whole-graph reads;
   a deleted memory's entities then stay in the graph Chat traverses, so the

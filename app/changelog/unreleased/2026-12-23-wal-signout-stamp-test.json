@@ -1,0 +1,4 @@
+{
+  "kind": "none",
+  "reason": "Only the WAL sign-out test changes. It waits for the pending owner stamp to finish before clearing the simulated failure."
+}

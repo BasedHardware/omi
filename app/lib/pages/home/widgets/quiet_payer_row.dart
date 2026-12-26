@@ -1,5 +1,5 @@
 // Home's quiet row for a reader whose saved Omi has recorded nothing for 5 days: every paying monthly
-// reader and, behind the mobile-home-quiet-owner-row-v2 test, half of every other owner.
+// reader and, while the mobile-home-quiet-owner-row-v2 rule is on, every other owner.
 // It decides who sees it (unknown answers show nothing) and sends its two Subscription events.
 
 import 'dart:async';
@@ -82,20 +82,22 @@ DateTime? _lastPendantConnection() => PendantAbsence.instance.lastConnectedAt(Sh
 /// the device page, the one the Home device chip opens for a paired Omi.
 ///
 /// Every other owner in the same situation whose plan is read and is not a paid monthly price (the
-/// free plan, or a Stripe plan the yearly-switch answer calls yearly, trial or discounted) is in the
-/// `mobile-home-quiet-owner-row-v2` test (see [_QuietOwnerSlot]). A paid plan whose interval the app
-/// cannot read (billed by Google Play, set to cancel, not active) is in neither.
+/// free plan, or a Stripe plan the yearly-switch answer calls yearly, trial or discounted) gets it
+/// while the `mobile-home-quiet-owner-row-v2` rule is on (see [_QuietOwnerSlot]). A paid plan whose
+/// interval the app cannot read (billed by Google Play, set to cancel, not active) never does.
 class QuietPayerRow extends StatefulWidget {
   const QuietPayerRow({
     super.key,
+    this.fallback = const SizedBox.shrink(),
     this.loadMonthlyPayer,
     this.rememberedDevice,
     this.lastPendantConnection,
     this.devicePage,
     this.readOwnerFlag,
-    this.assignOwnerArm,
-    this.recordOwnerExposure,
   });
+
+  /// The next prompt when this row has nothing to show.
+  final Widget fallback;
 
   /// Tests swap in a fake; defaults to the yearly-switch read.
   final MonthlyPayerLoader? loadMonthlyPayer;
@@ -110,18 +112,15 @@ class QuietPayerRow extends StatefulWidget {
   /// The page Check opens; tests swap in a plain page. Defaults to [DeviceSettings].
   final Widget Function()? devicePage;
 
-  /// The quiet-owner test's rule read, arm and exposure; tests swap in fakes. Default to [HomeQuietOwnerRowGate].
+  /// The quiet-owner rule read; tests swap in a fake. Defaults to [HomeQuietOwnerRowGate.read].
   final Future<bool?> Function()? readOwnerFlag;
-  final String Function(String uid)? assignOwnerArm;
-  final void Function(String arm)? recordOwnerExposure;
 
   static final Map<String, Future<bool?>> _monthlyBySubscription = {};
   static final Map<String, bool?> _monthlyAnswered = {};
   static bool _shownThisSession = false;
 
-  /// Accounts the quiet-owner rule enrolled this app session, and those whose exposure is recorded.
+  /// Accounts the quiet-owner rule enrolled this app session.
   static final Set<String> _ownerEnrolled = {};
-  static final Set<String> _ownerExposed = {};
 
   @visibleForTesting
   static void resetSession() {
@@ -129,7 +128,6 @@ class QuietPayerRow extends StatefulWidget {
     _monthlyAnswered.clear();
     _shownThisSession = false;
     _ownerEnrolled.clear();
-    _ownerExposed.clear();
   }
 
   @override
@@ -178,12 +176,12 @@ class _QuietPayerRowState extends State<QuietPayerRow> {
     });
     if (!list.refreshing) _settledNewest = list.newest;
     final newest = _settledNewest;
-    if (plan == null || !omiOffline || newest == null) return const SizedBox.shrink();
+    if (plan == null || !omiOffline || newest == null) return widget.fallback;
     final now = clock.now();
-    if (now.difference(newest) <= quietPayerAfter) return const SizedBox.shrink();
+    if (now.difference(newest) <= quietPayerAfter) return widget.fallback;
     // It connected recently and still nothing arrived: the owner wore it, so "check your Omi" is wrong.
     final connected = (widget.lastPendantConnection ?? _lastPendantConnection)();
-    if (connected != null && now.difference(connected) <= quietPayerAfter) return const SizedBox.shrink();
+    if (connected != null && now.difference(connected) <= quietPayerAfter) return widget.fallback;
     return _NothingInFlight(row: widget, subscriptionId: plan.subscriptionId);
   }
 }
@@ -216,7 +214,7 @@ class _NothingInFlight extends StatelessWidget {
     );
     // The open v3 conversation is Home's top row and is not in the conversation list.
     final liveWindow = context.select<ConversationsV3Provider?, bool>((v3) => v3 == null || v3.live != null);
-    if (capturing || processing || held || waitingOnPendant || liveWindow) return const SizedBox.shrink();
+    if (capturing || processing || held || waitingOnPendant || liveWindow) return row.fallback;
     final id = subscriptionId;
     if (id == null) return _QuietOwnerSlot(row: row);
     if (QuietPayerRow._monthlyAnswered.containsKey(id)) return _forPlan(QuietPayerRow._monthlyAnswered[id]);
@@ -225,22 +223,24 @@ class _NothingInFlight extends StatelessWidget {
       QuietPayerRow._monthlyAnswered[id] = answer;
       return answer;
     });
-    return FutureBuilder<bool?>(future: monthly, builder: (context, snapshot) => _forPlan(snapshot.data));
+    return FutureBuilder<bool?>(
+        future: monthly,
+        builder: (context, snapshot) =>
+            snapshot.connectionState == ConnectionState.done ? _forPlan(snapshot.data) : const SizedBox.shrink());
   }
 
-  /// A paid monthly price keeps the row; any other answer is an owner in the test; none is nothing.
+  /// A paid monthly price keeps the row; any other answer is another owner; none is nothing.
   Widget _forPlan(bool? monthly) => switch (monthly) {
         true => _QuietRow(devicePage: row.devicePage),
         false => _QuietOwnerSlot(row: row),
-        null => const SizedBox.shrink(),
+        null => row.fallback,
       };
 }
 
-/// The `mobile-home-quiet-owner-row-v2` test at its opportunity: an owner who is not paying monthly, signed
-/// in, with the Home tab selected in the foreground. The rule is read there; an on answer holds for the
-/// app session, an off, failed or late one shows nothing and is read again at the next opportunity.
-/// Both arms record the exposure once per app session; the test arm shows the same row, control
-/// shows nothing (today's Home).
+/// The same row for an owner who is not paying monthly, while the `mobile-home-quiet-owner-row-v2`
+/// rule is on. The rule is read when they are signed in with the Home tab selected in the foreground;
+/// an on answer holds for the app session, an off, failed or late one shows nothing and is read again
+/// at the next opportunity.
 class _QuietOwnerSlot extends StatefulWidget {
   const _QuietOwnerSlot({required this.row});
 
@@ -255,8 +255,8 @@ class _QuietOwnerSlotState extends State<_QuietOwnerSlot> with WidgetsBindingObs
     null || AppLifecycleState.resumed => true,
     _ => false,
   };
-  bool _onHome = false;
   String? _readFor;
+  bool _reading = false;
 
   @override
   void initState() {
@@ -284,26 +284,20 @@ class _QuietOwnerSlotState extends State<_QuietOwnerSlot> with WidgetsBindingObs
   Widget build(BuildContext context) {
     final uid = SharedPreferencesUtil().uid;
     final index = context.select<HomeProvider?, int?>((home) => home?.selectedIndex);
-    _onHome = (index == null || index == HomeProvider.homeTab) && (ModalRoute.isCurrentOf(context) ?? true);
-    if (uid.isEmpty) return const SizedBox.shrink();
+    final onHome = (index == null || index == HomeProvider.homeTab) && (ModalRoute.isCurrentOf(context) ?? true);
+    if (uid.isEmpty) return widget.row.fallback;
     if (!QuietPayerRow._ownerEnrolled.contains(uid)) {
-      if (_onHome && _foreground && _readFor != uid) {
+      if (onHome && _foreground && _readFor != uid) {
         _readFor = uid;
+        _reading = true;
         unawaited((widget.row.readOwnerFlag ?? HomeQuietOwnerRowGate.read)().then((on) {
           if (on == true) QuietPayerRow._ownerEnrolled.add(uid);
-          if (mounted) setState(() {});
+          if (mounted && _readFor == uid) setState(() => _reading = false);
         }));
       }
-      return const SizedBox.shrink();
+      return _reading ? const SizedBox.shrink() : widget.row.fallback;
     }
-    final arm = (widget.row.assignOwnerArm ?? HomeQuietOwnerRowGate.arm)(uid);
-    if (_onHome && _foreground && !QuietPayerRow._ownerExposed.contains(uid)) {
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (!mounted || !_onHome || !_foreground || SharedPreferencesUtil().uid != uid) return;
-        if (QuietPayerRow._ownerExposed.add(uid)) (widget.row.recordOwnerExposure ?? HomeQuietOwnerRowGate.record)(arm);
-      });
-    }
-    return arm == 'test' ? _QuietRow(devicePage: widget.row.devicePage, owner: true) : const SizedBox.shrink();
+    return _QuietRow(devicePage: widget.row.devicePage, owner: true);
   }
 }
 
@@ -312,7 +306,7 @@ class _QuietRow extends StatefulWidget {
 
   final Widget Function()? devicePage;
 
-  /// An owner in the quiet-owner test rather than a paying monthly reader; both events carry it.
+  /// An owner who is not a paying monthly reader; both events carry it.
   final bool owner;
 
   @override

@@ -85,3 +85,16 @@ func TestSyncFieldMaskAppOutputs(t *testing.T) {
 		t.Errorf("wrong legacy results %#v", fields["plugins_results"])
 	}
 }
+
+func TestSyncFieldMaskLeavesAMissingCloudSyncFlagMissing(t *testing.T) {
+	t.Parallel()
+	for name, row := range map[string]map[string]any{"missing": nil, "on": {"private_cloud_sync_enabled": true}} {
+		fields := make(map[string]any)
+		if err := stageSyncDefaults(fields, row); err != nil {
+			t.Fatal(err)
+		}
+		if value, staged := fields["private_cloud_sync_enabled"]; staged {
+			t.Errorf("%s: staged %v", name, value)
+		}
+	}
+}

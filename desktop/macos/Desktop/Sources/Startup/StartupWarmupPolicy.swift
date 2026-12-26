@@ -78,6 +78,16 @@ struct DelayedFileIndexingBackfillState {
     isScheduled = false
     shouldMarkComplete = false
   }
+
+  /// A scan counts only when it ran to its end in its own session. Otherwise it
+  /// stays due, and the next sign-in or launch schedules it again.
+  mutating func recordScan(ranToItsEnd: Bool, sessionIsCurrent: Bool) {
+    if ranToItsEnd && sessionIsCurrent {
+      markScanCompleted()
+    } else {
+      releaseReservation()
+    }
+  }
 }
 
 enum TasksPageFirstUseLoadPolicy {

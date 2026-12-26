@@ -132,6 +132,10 @@ actor TaskPrioritizationService {
   /// the ones that need re-ranking. A persisted attempt time prevents a failed
   /// model response from being retried by every five-minute scheduler check.
   private func runFullRescore() async {
+    await RecordingOwnerScope.forCurrentSession { await rescoreStagedTasks() }
+  }
+
+  private func rescoreStagedTasks() async {
     guard await legacyRankingEnabled() else {
       log("TaskPrioritize: Canonical or unresolved mode; staged ranking skipped")
       return
@@ -327,6 +331,7 @@ actor TaskPrioritizationService {
       do {
         let applied: Bool =
           try await TaskLegacyEffectGate.live.perform(.ranking) {
+            try RecordingOwnerScope.requireAuthorization()
             try await StagedTaskStorage.shared.applySelectiveReranking(reranks)
             return true
           } ?? false

@@ -7,14 +7,20 @@ import { auth } from './firebase'
 import { forceReauth, refreshIdToken } from './authSession'
 import { withByokHeadersIfActive } from './byokKeys'
 import { getWindowsDeviceIdHash } from './clientDevice'
+import { retryAfterMs } from './retryAfter'
 
 // Retried statuses: 429 (rate limited) and 503 (transient). Anything else fails
 // fast as before. 401 is handled separately (refresh → retry → reauth).
 const RETRY_STATUSES = new Set([429, 503])
 const MAX_RETRIES = 5
+// A read refused with 503 met a server that is already short of capacity: ask once
+// more, not five times.
+const MAX_UNAVAILABLE_READ_RETRIES = 1
 
 // __noRetry lets a caller (e.g. the paced bulk-delete loop) own 429 handling
 // itself, so the interceptor's short backoff doesn't fight a longer rate window.
+// __maxRetries caps the 429/503 retries only: a background pass over many rows sets 0,
+// so the pass itself decides when to ask again. A 401 is still refreshed once.
 // __reauthTried marks that a 401 already triggered one forced-refresh retry, so a
 // still-401 response after that goes straight to reauth instead of looping.
 // __sessionPreserving is the macOS RequestAuthPolicy.sessionPreserving knob: a
@@ -22,9 +28,10 @@ const MAX_RETRIES = 5
 // kicking the user to the sign-in screen (it still gets the refresh+retry).
 type RetryConfig = InternalAxiosRequestConfig & {
   /** Optional operation-owner fence, rechecked after auth waits and every retry. */
-  __canSend?: () => boolean
+  __canSend?: () => boolean | Promise<boolean>
   __retryCount?: number
   __noRetry?: boolean
+  __maxRetries?: number
   __reauthTried?: boolean
   __sessionPreserving?: boolean
 }
@@ -41,7 +48,7 @@ export async function responseErrorHandler(
 ): Promise<AxiosResponse> {
   const config = error.config
   const status = error.response?.status
-  if (config?.__canSend && !config.__canSend()) return Promise.reject(error)
+  if (config?.__canSend && !(await config.__canSend())) return Promise.reject(error)
 
   // 401: the backend rejected our Firebase token. Force-refresh once and retry.
   // Mirrors macOS refresh→retry→classify: a DEFINITIVE death (no user, permanent
@@ -54,7 +61,7 @@ export async function responseErrorHandler(
     const preserving = config.__sessionPreserving === true
     if (!config.__reauthTried) {
       const outcome = await refreshIdToken()
-      if (config.__canSend && !config.__canSend()) return Promise.reject(error)
+      if (config.__canSend && !(await config.__canSend())) return Promise.reject(error)
       if (outcome.status === 'ok') {
         config.__reauthTried = true // consumed our one retry
         config.headers.Authorization = `Bearer ${outcome.token}`
@@ -77,12 +84,13 @@ export async function responseErrorHandler(
   if (!config || config.__noRetry || status === undefined || !RETRY_STATUSES.has(status))
     return Promise.reject(error)
   config.__retryCount = (config.__retryCount ?? 0) + 1
-  if (config.__retryCount > MAX_RETRIES) return Promise.reject(error)
-  const retryAfter = Number(error.response?.headers?.['retry-after'])
+  const isUnavailableRead = status === 503 && (config.method ?? 'get').toLowerCase() === 'get'
+  const maxRetries =
+    config.__maxRetries ?? (isUnavailableRead ? MAX_UNAVAILABLE_READ_RETRIES : MAX_RETRIES)
+  if (config.__retryCount > maxRetries) return Promise.reject(error)
   const waitMs =
-    Number.isFinite(retryAfter) && retryAfter > 0
-      ? retryAfter * 1000
-      : Math.min(1000 * 2 ** (config.__retryCount - 1), 16_000) + Math.random() * 400
+    retryAfterMs(error.response?.headers) ??
+    Math.min(1000 * 2 ** (config.__retryCount - 1), 16_000) + Math.random() * 400
   await new Promise((resolve) => setTimeout(resolve, waitMs))
   return client(config)
 }
@@ -130,7 +138,7 @@ function makeClient(baseURL: string): AxiosInstance {
 
   client.interceptors.request.use(async (config) => {
     const canSend = (config as RetryConfig).__canSend
-    if (canSend && !canSend()) throw new Error('Request owner changed')
+    if (canSend && !(await canSend())) throw new Error('Request owner changed')
     // Platform + version tag on every request — same convention as the macOS/
     // Flutter clients (their shared header builders), so the backend can give
     // Windows-appropriate answers, version-gate features, and attribute quota.
@@ -138,7 +146,7 @@ function makeClient(baseURL: string): AxiosInstance {
     const user = auth.currentUser
     if (user) {
       const token = await user.getIdToken()
-      if (canSend && !canSend()) throw new Error('Request owner changed')
+      if (canSend && !(await canSend())) throw new Error('Request owner changed')
       config.headers.Authorization = `Bearer ${token}`
     }
     // BYOK: when the user has a full key set, attach X-BYOK-* (all-or-none) so
@@ -149,7 +157,7 @@ function makeClient(baseURL: string): AxiosInstance {
     }
     config.headers['X-App-Platform'] = 'windows'
     config.headers['X-Device-Id-Hash'] = await getWindowsDeviceIdHash()
-    if (canSend && !canSend()) throw new Error('Request owner changed')
+    if (canSend && !(await canSend())) throw new Error('Request owner changed')
     return config
   })
 

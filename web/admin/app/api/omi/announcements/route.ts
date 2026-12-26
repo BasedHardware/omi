@@ -16,9 +16,13 @@ export async function GET(request: NextRequest) {
     const type = url.searchParams.get("type");
     const activeOnly = url.searchParams.get("active_only") === "true";
 
-    let apiUrl = `${OMI_API_URL}/v1/announcements/all?`;
-    if (type) apiUrl += `type=${type}&`;
-    if (activeOnly) apiUrl += `active_only=true&`;
+    const upstream = new URLSearchParams();
+    if (type) upstream.set("announcement_type", type);
+    if (activeOnly) upstream.set("active_only", "true");
+    const query = upstream.toString();
+    const apiUrl = `${OMI_API_URL}/v1/announcements/all${
+      query ? `?${query}` : ""
+    }`;
 
     const res = await fetch(apiUrl, {
       headers: {

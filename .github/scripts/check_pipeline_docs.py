@@ -9,6 +9,12 @@ backend/docs/listen_pusher_pipeline/. This check keeps that shape:
 1. Index budget: the index stays within INDEX_BUDGET.
 2. Topic budgets: every topic doc has a TOPIC_BUDGETS row and stays within it; a
    row without a file fails too. Budgets ratchet down, never up.
+   A budget is enforced in two bands (`--mode`, default from GITHUB_EVENT_NAME):
+   - `pr` (local pre-push and pull_request): 95 % of each budget. Two PRs that each
+     fit can overflow a doc once the merge queue composes them; the 5 % they leave
+     makes that rarer. It is headroom, not a guarantee: large additions to one doc
+     can still sum past the budget and fail the merge group.
+   - `hard-cap` (merge_group, push, and scheduled or manual runs on main): exactly 100 %.
 3. Index completeness: the index links every topic doc, and every relative link
    in the index resolves.
 4. Anchors resolve: every `listen_pusher_pipeline.mdx#x` or
@@ -22,6 +28,8 @@ The check reads only the working tree and the git index: deterministic, no calen
 
 from __future__ import annotations
 
+import argparse
+import os
 import posixpath
 import re
 import subprocess
@@ -52,12 +60,22 @@ TOPIC_BUDGETS: dict[str, tuple[int, int]] = {
     "sync-and-recovery.md": (1500, 105_000),
 }
 
+# PRs and local pre-push stop here; the rest is the merge queue's composition buffer.
+PR_HEADROOM_PERCENT = 95
+PR_EVENTS = {"", "pull_request"}  # "" is a laptop: no GITHUB_EVENT_NAME
+
 # Files that quote broken anchors on purpose (this checker and its fixtures).
 SELF = {".github/scripts/check_pipeline_docs.py", ".github/scripts/test_check_pipeline_docs.py"}
 
 BUDGET_HINT = (
     "Move rollout narrative to a dated note under backend/docs/listen_pusher_pipeline/changes/, "
     "or split the topic into a new topic doc with its own budget row. Never raise a budget."
+)
+BUFFER_HINT = (
+    f"PRs and local pre-push stop at {PR_HEADROOM_PERCENT} % of a budget: the last {100 - PR_HEADROOM_PERCENT} % is the "
+    "merge-queue composition buffer, room for other queued PRs that grow the same doc. "
+    "Trim this doc before pushing: collapse duplicated prose, or move rollout narrative to a linked runbook or a dated note "
+    "under backend/docs/listen_pusher_pipeline/changes/. Never raise a budget."
 )
 
 FENCE = re.compile(r"^\s*(```|~~~)")
@@ -111,14 +129,21 @@ def measure(data: bytes) -> tuple[int, int]:
     return data.count(b"\n") + (0 if data.endswith(b"\n") or not data else 1), len(data)
 
 
-def budget_errors(path: str, data: bytes, budget: tuple[int, int]) -> list[str]:
-    max_lines, max_bytes = budget
-    lines, size = measure(data)
+def ceiling(cap: int, percent: int) -> int:
+    return cap * percent // 100
+
+
+def budget_errors(path: str, data: bytes, budget: tuple[int, int], percent: int = 100) -> list[str]:
     errors = []
-    if lines > max_lines:
-        errors.append(f"{path}: {lines} lines exceeds budget of {max_lines} by {lines - max_lines}. {BUDGET_HINT}")
-    if size > max_bytes:
-        errors.append(f"{path}: {size} bytes exceeds budget of {max_bytes} by {size - max_bytes}. {BUDGET_HINT}")
+    for used, cap, unit in zip(measure(data), budget, ("lines", "bytes")):
+        limit = ceiling(cap, percent)
+        if used > cap:
+            errors.append(f"{path}: {used} {unit} exceeds budget of {cap} by {used - cap}. {BUDGET_HINT}")
+        elif used > limit:
+            errors.append(
+                f"{path}: {used} {unit} exceeds the {percent} % PR ceiling of {limit} by {used - limit} "
+                f"(budget {cap}). {BUFFER_HINT}"
+            )
     return errors
 
 
@@ -183,7 +208,7 @@ def check_link(source: str, number: int, target: str, docs: Docs, tracked: set[s
     return []
 
 
-def check(root: Path) -> list[str]:
+def check(root: Path, percent: int = 100) -> list[str]:
     errors: list[str] = []
     tracked = tracked_paths(root)
     docs = Docs(root)
@@ -195,7 +220,7 @@ def check(root: Path) -> list[str]:
     if not index_path.is_file():
         return [f"{INDEX}: missing"]
     index_text = index_path.read_text(encoding="utf-8")
-    errors += budget_errors(INDEX, index_path.read_bytes(), INDEX_BUDGET)
+    errors += budget_errors(INDEX, index_path.read_bytes(), INDEX_BUDGET, percent)
 
     # 2. topic budgets
     for name in topics:
@@ -207,7 +232,7 @@ def check(root: Path) -> list[str]:
                 "deliberate budget (its size plus 5 %)"
             )
             continue
-        errors += budget_errors(rel, (topic_dir / name).read_bytes(), budget)
+        errors += budget_errors(rel, (topic_dir / name).read_bytes(), budget, percent)
     for name in sorted(set(TOPIC_BUDGETS) - set(topics)):
         errors.append(f"{TOPIC_DIR}/{name}: TOPIC_BUDGETS row has no file; delete the row")
 
@@ -264,20 +289,42 @@ def repo_root() -> Path:
     )
 
 
+def default_mode(event: str | None) -> str:
+    """A PR or a laptop leaves the buffer free; every other event checks a tree that may already use it."""
+    return "pr" if (event or "") in PR_EVENTS else "hard-cap"
+
+
+def parse_mode(argv: list[str] | None) -> str:
+    parser = argparse.ArgumentParser(description="Budget and link check for the Listen + Pusher pipeline docs.")
+    group = parser.add_mutually_exclusive_group()
+    group.add_argument(
+        "--mode",
+        choices=("pr", "hard-cap"),
+        default=default_mode(os.environ.get("GITHUB_EVENT_NAME")),
+        help=f"pr: {PR_HEADROOM_PERCENT} %% of each budget; hard-cap: 100 %%. Default: pr locally and on pull_request, else hard-cap.",
+    )
+    group.add_argument("--strict-hard-cap", dest="mode", action="store_const", const="hard-cap", help="--mode hard-cap")
+    return parser.parse_args(argv).mode
+
+
 def main(argv: list[str] | None = None) -> int:
-    del argv
+    mode = parse_mode(argv)
+    percent = PR_HEADROOM_PERCENT if mode == "pr" else 100
     root = repo_root()
     if not (root / TOPIC_DIR).is_dir() or not fully_checked_out(root):
         print(f"pipeline docs: {TOPIC_DIR} is not fully checked out (sparse checkout); skipped")
         return 0
-    errors = check(root)
+    errors = check(root, percent)
     if errors:
-        print("pipeline docs check failed:", file=sys.stderr)
+        print(f"pipeline docs check failed ({mode}, {percent} % of each budget):", file=sys.stderr)
         for error in errors:
             print(f"  {error}", file=sys.stderr)
         return 1
     size = (root / INDEX).stat().st_size
-    print(f"pipeline docs: index {size} bytes (cap {INDEX_BUDGET[1]}), {len(TOPIC_BUDGETS)} topic docs within budget")
+    print(
+        f"pipeline docs: index {size} bytes (cap {INDEX_BUDGET[1]}), {len(TOPIC_BUDGETS)} topic docs within "
+        f"{percent} % of budget ({mode})"
+    )
     print(f"pipeline docs: least headroom {tightest_headroom(root)}")
     return 0
 

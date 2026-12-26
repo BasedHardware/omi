@@ -15,8 +15,6 @@ from typing import Any, cast
 _CURSOR_PREFIX = 'v3'
 _CURSOR_SCHEMA_VERSION = 1
 _KEYSET_ORDER = ('created_at_desc', 'memory_id_desc')
-_DEFAULT_MAX_LIMIT = 500
-_LEGACY_FIRST_PAGE_OVERRIDE_LIMIT = 5000
 
 
 class V3CursorError(ValueError):
@@ -53,14 +51,6 @@ class V3CursorClaims:
     keyset: V3Keyset
     expires_at_epoch_seconds: int
     keyset_order: tuple[str, str] = _KEYSET_ORDER
-
-
-@dataclass(frozen=True)
-class V3CursorPageRequest:
-    limit: int
-    cursor: str | None
-    allows_offset: bool = False
-    applies_first_page_5000_override: bool = False
 
 
 def _b64encode(raw: bytes) -> str:
@@ -168,15 +158,3 @@ def parse_v3_cursor(cursor: str, context: V3CursorContext, secret: bytes) -> V3C
     if claims.read_mode != context.read_mode:
         raise V3CursorError('read_mode_mismatch')
     return claims
-
-
-def validate_v3_cursor_request(*, limit: int, cursor: str | None, offset: int | None) -> V3CursorPageRequest:
-    """Validate memory cursor-mode request semantics without legacy offset behavior."""
-
-    if offset is not None:
-        raise V3CursorError('offset_not_allowed_in_v3_cursor_mode')
-    if limit == _LEGACY_FIRST_PAGE_OVERRIDE_LIMIT:
-        raise V3CursorError('legacy_first_page_5000_not_allowed_in_v3_cursor_mode')
-    if limit < 1 or limit > _DEFAULT_MAX_LIMIT:
-        raise V3CursorError('limit_out_of_range')
-    return V3CursorPageRequest(limit=limit, cursor=cursor)

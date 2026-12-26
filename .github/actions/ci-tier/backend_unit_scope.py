@@ -13,23 +13,25 @@ use backend and Flutter backend client paths. Other callers can use the workflow
         --repo OWNER/REPO --pr 123        # writes applies=true|false and reason=... to $GITHUB_OUTPUT
     backend_unit_scope.py --workflow .github/workflows/backend-unit-tests.yml --event merge_group \
         --changed-files-file /tmp/merge-group-paths
-    backend_unit_scope.py --event pull_request --paths-preset emulator-proofs \
-        --changed-files-file /tmp/pull-request-paths
+    backend_unit_scope.py --workflow .github/workflows/backend-emulator-proofs.yml --event merge_group \
+        --paths-preset emulator-proofs --changed-files-file /tmp/merge-group-paths
 """
+
 import argparse
 import os
 import re
+import runpy
 import subprocess
 import sys
+from pathlib import Path
 
-FILE_LIMIT = 3000      # the pull-request files API stops here; at or past it the list is not trusted
+FILE_LIMIT = 3000  # the pull-request files API stops here; at or past it the list is not trusted
 FLUTTER_BACKEND_CLIENT_PATH = "app/lib/backend/**"
 
 # The emulator proofs' path policy. It lives here, not in the workflow's
 # `pull_request.paths` filter, because the required "Backend emulator proofs"
-# check must report on every pull request (#27478, SCA-6392): an eligible
-# change runs the proofs, and a path-ineligible change reports the same check
-# with the proof steps skipped. The merge group reads this same list.
+# check must report on every pull request (#27478, SCA-6392). Only the merge
+# group reads this list: pull requests report the check without the proofs.
 #
 # One glob per line in GitHub path-filter syntax. Re-derive from
 # run-emulator-proofs.sh when a proof is added.
@@ -113,13 +115,17 @@ EMULATOR_PROOF_PATHS = (
     "backend/tests/integration/test_conversation_purge_coalescing_emulator.py",
     "backend/tests/integration/test_conversation_purge_mixed_version_emulator.py",
     "backend/tests/integration/test_conversations_v3_finish_emulator.py",
+    "backend/tests/integration/test_delayed_purge_emulator.py",
     "backend/tests/integration/test_firestore_read_budget_batch_unit.py",
     "backend/tests/integration/test_firestore_read_budget_conversation_page.py",
     "backend/tests/integration/test_firestore_read_budget_idle.py",
     "backend/tests/integration/test_firestore_read_budget_sync.py",
+    "backend/tests/integration/test_go_handback_release_hold_firestore.py",
+    "backend/tests/integration/test_go_transcript_parts_app_delete_firestore.py",
     "backend/tests/integration/test_held_custody_conformance.py",
     "backend/tests/integration/test_held_partial_cursor_emulator.py",
     "backend/tests/integration/test_parity_outbox_durability.py",
+    "backend/tests/integration/test_repair_live_archive_firestore.py",
     "backend/tests/integration/test_partial_pull_conformance.py",
     "backend/tests/integration/test_pending_deletion_conformance.py",
     "backend/tests/integration/test_pipeline_ledger_firestore.py",
@@ -128,6 +134,8 @@ EMULATOR_PROOF_PATHS = (
     "backend/tests/integration/test_recovery_custody_conformance.py",
     "backend/tests/integration/test_replay_harness_privacy_firestore.py",
     "backend/tests/integration/test_screen_sync_frame_queue_emulator.py",
+    "backend/tests/integration/test_session_audio_purge_emulator.py",
+    "backend/tests/integration/test_transcript_parts_owner_edits_firestore.py",
     "backend/tests/integration/test_store_conformance.py",
     "backend/tests/integration/test_summary_debt_repair_firestore.py",
     "backend/tests/integration/test_sync_reprocess_emulator.py",
@@ -183,7 +191,7 @@ def workflow_paths(text, event):
         if re.fullmatch(rf"  {event}:\s*", line):
             state = "event"
         elif state and re.fullmatch(r"  \S.*", line):
-            break                                   # the next trigger
+            break  # the next trigger
         elif state == "event" and re.fullmatch(r"    paths:\s*", line):
             state = "paths"
         elif state == "paths":
@@ -219,16 +227,42 @@ def covers(patterns, files):
 
 
 def changed_files(repo, pr, runner=subprocess.run):
-    done = runner(["gh", "api", "--paginate", f"repos/{repo}/pulls/{pr}/files?per_page=100",
-                   "--jq", ".[] | .filename, (.previous_filename // empty)"],
-                  capture_output=True, text=True, timeout=120)
+    done = runner(
+        [
+            "gh",
+            "api",
+            "--paginate",
+            f"repos/{repo}/pulls/{pr}/files?per_page=100",
+            "--jq",
+            ".[] | .filename, (.previous_filename // empty)",
+        ],
+        capture_output=True,
+        text=True,
+        timeout=120,
+    )
     if done.returncode:
         raise RuntimeError(f"gh api exited {done.returncode}: {(done.stderr or '').strip()[:200]}")
     return [line for line in done.stdout.splitlines() if line]
 
 
-def decide(event, workflow_text, repo, pr, runner=subprocess.run, merge_group_files=None,
-           merge_group_filter="backend", path_patterns=None, pull_request_files=None):
+def app_reader(files):
+    if not any(name.startswith("app/") for name in files):
+        return None
+    selector = runpy.run_path(str(Path(__file__).resolve().parents[3] / "backend/scripts/select_backend_unit_tests.py"))
+    return min(selector["app_reader_tests"](files, selector["discover_all_tests"]()), default=None)
+
+
+def decide(
+    event,
+    workflow_text,
+    repo,
+    pr,
+    runner=subprocess.run,
+    merge_group_files=None,
+    merge_group_filter="backend",
+    path_patterns=None,
+    pull_request_files=None,
+):
     """(applies, reason). Anything unexpected applies."""
     if event == "merge_group":
         try:
@@ -248,6 +282,8 @@ def decide(event, workflow_text, repo, pr, runner=subprocess.run, merge_group_fi
             hit = covers(patterns, files) if files else None
             if hit:
                 return True, f"changes {hit!r}"
+            if path_patterns is None and merge_group_filter == "backend" and (reader := app_reader(files)):
+                return True, f"app path referenced by backend unit test: {reader}"
             if not files:
                 return False, "merge group has no changed paths"
             return False, f"none of {len(files)} merge-group changed paths is covered by the suite"
@@ -274,6 +310,8 @@ def decide(event, workflow_text, repo, pr, runner=subprocess.run, merge_group_fi
         hit = covers(patterns, files)
         if hit:
             return True, f"changes {hit}"
+        if path_patterns is None and (reader := app_reader(files)):
+            return True, f"app path referenced by backend unit test: {reader}"
         return False, f"none of {len(files)} changed paths is covered by the suite"
     except Exception as error:  # noqa: BLE001 - run the suite rather than skip it on any doubt
         return True, f"scope lookup failed: {error}"
@@ -303,7 +341,10 @@ def main(argv=None):
             pass
     patterns = PATH_PRESETS[args.paths_preset] if args.paths_preset else None
     applies, reason = decide(
-        args.event, text, args.repo, args.pr,
+        args.event,
+        text,
+        args.repo,
+        args.pr,
         merge_group_files=changed if args.event == "merge_group" else None,
         merge_group_filter=args.merge_group_filter,
         path_patterns=patterns,

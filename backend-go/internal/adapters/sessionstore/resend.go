@@ -110,6 +110,7 @@ func (s *Store) FailVendor(ctx context.Context, a queue.Admitting, held Lease, c
 			s.observeHandoverTo("soniox")
 		}
 		s.observeInterruptedChunks(held.Chunk.Route, cause, true, 1)
+		s.observeResent(settledAudio{held.Chunk.Route, held.Chunk.CaptureEnd - held.Chunk.CaptureStart}, paid)
 		return true, nil
 	}
 	changed, err := s.Settle(ctx, a, key, token, session.Result{Paid: paid, Failed: true, FailureReason: string(cause)})
@@ -134,7 +135,7 @@ const expireAuthorizedSQL = `WITH due AS (
 			metadata=COALESCE(c.metadata,'{}'::jsonb)||'{"failure_reason":"lease_expired"}'::jsonb,
 			retention_ambiguous=CASE WHEN c.kind='native_record' THEN true END
 		FROM due d WHERE d.next IS NULL AND c.uid=d.uid AND c.chunk_key=d.chunk_key
-		RETURNING d.route,d.next
+		RETURNING d.route,d.next,c.capture_end_s-c.capture_start_s AS seconds
 	), retried AS (
 		UPDATE session_chunks c SET state='pending',route=d.next,lease_until=NULL,reservation=NULL,reserved_at=NULL,authorized_at=NULL,
 			attempts=CASE WHEN d.next=d.route THEN c.attempts ELSE 0 END,
@@ -145,8 +146,8 @@ const expireAuthorizedSQL = `WITH due AS (
 				ELSE (COALESCE(c.metadata,'{}'::jsonb)-'vendor_job')||'{"vendor_resend":"lease_expired"}'::jsonb END,
 			retention_ambiguous=CASE WHEN c.kind='native_record' THEN true END
 		FROM due d WHERE d.next IS NOT NULL AND c.uid=d.uid AND c.chunk_key=d.chunk_key
-		RETURNING d.route,d.next
-	) SELECT route,COALESCE(next,''),count(*) FROM (SELECT * FROM failed UNION ALL SELECT * FROM retried) e GROUP BY 1,2`
+		RETURNING d.route,d.next,c.capture_end_s-c.capture_start_s AS seconds
+	) SELECT route,COALESCE(next,''),count(*),COALESCE(sum(seconds),0) FROM (SELECT * FROM failed UNION ALL SELECT * FROM retried) e GROUP BY 1,2`
 
 // ExpireAuthorized recovers reservations whose worker was lost after its grant,
 // even if no compute workers are polling for their route. A GPU chunk retries
@@ -160,6 +161,7 @@ func (s *Store) ExpireAuthorized(ctx context.Context, gpuAttempts int) error {
 	type expired struct {
 		Route, Next session.Route
 		Count       int
+		Seconds     float64
 	}
 	groups, err := pgx.CollectRows(rows, pgx.RowToStructByPos[expired])
 	if err != nil {
@@ -167,6 +169,12 @@ func (s *Store) ExpireAuthorized(ctx context.Context, gpuAttempts int) error {
 	}
 	for _, group := range groups {
 		s.observeInterruptedChunks(group.Route, leaseExpired, group.Next != "", group.Count)
+		if group.Next == "" {
+			// A lease that expired with its last try used was paid for and settles failed.
+			s.observeSettled(settledAudio{route: group.Route, seconds: group.Seconds}, session.Result{Paid: true, Failed: true})
+		} else if group.Next != group.Route { // A chunk that stays on Soniox resumes its paid job.
+			s.observeResent(settledAudio{group.Route, group.Seconds}, true)
+		}
 		if group.Route == session.GPU && group.Next == session.Modulate {
 			for range group.Count {
 				s.observeHandoverTo("modulate")

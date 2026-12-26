@@ -303,7 +303,6 @@ def _is_remote(value: str) -> bool:
 # Addresses the application embeds in user-facing links or compares as an
 # identifier. Nothing connects to them from a harness stack.
 _NEVER_DIALLED = (
-    "REFERRAL_PUBLIC_BASE_URL",
     "PUBLIC_SHARED_CONVERSATION_CHAT_FRONTEND_AUDIENCE",
     "POSTHOG_HOST",
     "PROACTIVITY_V2_POSTHOG_HOST",

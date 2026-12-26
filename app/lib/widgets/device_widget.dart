@@ -96,8 +96,6 @@ class _DeviceAnimationWidgetState extends State<DeviceAnimationWidget>
                         width: (MediaQuery.sizeOf(context).height <= 700 ? 360 : 390) * widget.sizeMultiplier,
                         cacheHeight:
                             ((MediaQuery.sizeOf(context).height <= 700 ? 360 : 390) * widget.sizeMultiplier).round(),
-                        cacheWidth:
-                            ((MediaQuery.sizeOf(context).height <= 700 ? 360 : 390) * widget.sizeMultiplier).round(),
                       ),
                     ),
                   )
@@ -126,7 +124,6 @@ class _DeviceAnimationWidgetState extends State<DeviceAnimationWidget>
             height: imageHeight,
             width: imageWidth,
             cacheHeight: (imageHeight * pixelRatio).round(),
-            cacheWidth: (imageWidth * pixelRatio).round(),
           ),
           // Blue light overlay when connected TODO: improve this or just use the image itself
           AnimatedOpacity(
@@ -156,7 +153,6 @@ class _DeviceAnimationWidgetState extends State<DeviceAnimationWidget>
       height: imageHeight,
       width: imageWidth,
       cacheHeight: (imageHeight * pixelRatio).round(),
-      cacheWidth: (imageWidth * pixelRatio).round(),
     );
   }
 }

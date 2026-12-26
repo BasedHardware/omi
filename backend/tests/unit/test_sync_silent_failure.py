@@ -646,6 +646,7 @@ class TestMergeSurvivorAudio:
         mock_upload = MagicMock()
         mock_storage = ModuleType('utils.other.storage')
         mock_storage.upload_audio_chunk = mock_upload
+        mock_storage.StoredChunkConflict = type('StoredChunkConflict', (RuntimeError,), {})
         mock_storage.link_archive_captures = MagicMock()
 
         with (
@@ -1551,7 +1552,6 @@ class TestVoiceMessageRuntimeErrorHandling:
         fakes['utils.notifications'].send_notification_async = AsyncMock()
         fakes['utils.notifications'].send_client_displayed_notification = MagicMock()
         fakes['utils.notifications'].send_client_displayed_notification_async = AsyncMock()
-        fakes['utils.retrieval.graph'].execute_graph_chat = MagicMock()
         fakes['utils.retrieval.graph'].execute_graph_chat_stream = MagicMock()
         fakes['utils.log_sanitizer'].sanitize = lambda v: v
         fakes['database.redis_db'].r = MagicMock()
@@ -1604,7 +1604,6 @@ class TestVoiceMessageRuntimeErrorHandling:
             patch.setattr(firestore_client, '_firestore_client', MagicMock())
             chat = import_module('utils.chat')
             cls._transcribe_fn = staticmethod(chat.transcribe_voice_message_segment)
-            cls._process_fn = staticmethod(chat.process_voice_message_segment)
             cls._process_stream_fn = staticmethod(chat.process_voice_message_segment_stream)
             yield
 
@@ -1619,17 +1618,6 @@ class TestVoiceMessageRuntimeErrorHandling:
             with pytest.raises(TranscriptionFailure) as exc_info:
                 self._transcribe_fn('/tmp/test.wav', 'uid', language='en')
         assert exc_info.value.outcome == TranscriptionOutcome.UPSTREAM_ERROR
-
-    def test_process_voice_message_propagates_typed_failure(self):
-        """The chat-producing wrapper does not swallow provider failures."""
-        from utils.stt.outcomes import TranscriptionFailure
-
-        with patch(
-            'utils.chat.prerecorded',
-            side_effect=RuntimeError('Deepgram transcription failed after 2 attempts: timeout'),
-        ):
-            with pytest.raises(TranscriptionFailure):
-                self._process_fn('/tmp/test.wav', 'uid', language='en')
 
     def test_process_voice_message_stream_propagates_typed_failure(self):
         """The SSE utility propagates; the router converts this to a typed error frame."""

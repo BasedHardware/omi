@@ -155,12 +155,19 @@ def validate_workflow(text: str) -> list[str]:
         errors.append(
             "release eligibility result job may only skip pull requests and must not be otherwise skipped or tolerated"
         )
-    require_fragment(
-        errors,
-        text,
-        "uses: actions/checkout@v7\n        with:\n          ref: ${{ github.sha }}\n          fetch-depth: 0",
-        "release eligibility must check out the exact GitHub SHA with complete history",
-    )
+    checkout_step = named_step_block(text, "Checkout exact SHA", 6)
+    if checkout_step is None:
+        errors.append("release eligibility must check out the exact GitHub SHA with complete history")
+    else:
+        for fragment, message in (
+            ("uses: actions/checkout@v7", "release eligibility must check out the exact GitHub SHA with complete history"),
+            ("          ref: ${{ github.sha }}", "release eligibility must check out the exact GitHub SHA with complete history"),
+            ("          fetch-depth: 0", "release eligibility must check out the exact GitHub SHA with complete history"),
+            ("        id: checkout", "release eligibility checkout must expose an id for its recovery step"),
+            ("        continue-on-error: true", "release eligibility checkout must tolerate a transient failure for its recovery step"),
+            ("        timeout-minutes: 10", "release eligibility checkout must carry a bounded 10-minute ceiling"),
+        ):
+            require_fragment(errors, checkout_step, fragment, message)
     require_fragment(
         errors,
         text,
@@ -226,14 +233,25 @@ def validate_workflow(text: str) -> list[str]:
             f"          {name}: {expression}",
             f"release eligibility must pass {name} as {expression}",
         )
+    reuse = named_step_block(text, "Find successful merge-group proof for this tree", 6) or ""
+    for fragment in (
+        "        id: reuse",
+        "        if: github.event_name == 'push' && github.ref == 'refs/heads/main'",
+        'release-eligibility.yml/runs?event=merge_group&status=success',
+        'select(.sha == $sha) | .tree.sha',
+        '[[ "$group_tree" == "$push_tree" ]]',
+    ):
+        require_fragment(errors, reuse, fragment, "release eligibility requires exact merge-group tree evidence")
     invocation = named_step_block(text, "Verify release eligibility", 6)
     if invocation is None:
         errors.append("release eligibility workflow is missing its action invocation step")
-    elif re.search(r"(?m)^        [\"']?(?:if|continue-on-error)[\"']?:", invocation):
+    elif re.findall(r"(?m)^        [\"']?(?:if|continue-on-error)[\"']?:.*$", invocation) != [
+        "        if: github.event_name != 'push' || steps.reuse.outputs.matched != 'true'"
+    ]:
         errors.append("release eligibility action invocation must not be conditionally skipped or tolerated")
     permissions = mapping_block(text, "permissions", 0)
-    if permissions is None or [line.strip() for line in permissions.splitlines() if line.strip()] != ["contents: read"]:
-        errors.append("release eligibility must use only repository contents: read permissions")
+    if permissions is None or [line.strip() for line in permissions.splitlines() if line.strip()] != ["contents: read", "actions: read"]:
+        errors.append("release eligibility must use only contents: read and actions: read permissions")
     if re.search(r"(?m)^    permissions:", job or ""):
         errors.append("release eligibility result job must not override least-privilege workflow permissions")
     return errors

@@ -68,7 +68,6 @@ test('comment filtering matches the implementation approver IDs; reviews trigger
   const workflow = readFileSync(join(__dirname,'../../workflows/ui-author-approval.yml'),'utf8');
   const source = readFileSync(join(__dirname,'../ui-author-approval.cjs'),'utf8');
   const resolveJob = workflow.split('  resolve:\n')[1].split('\n  guard:\n')[0];
-  const priorityJob = workflow.split('  priority:\n')[1].split('\n  resolve:\n')[0];
   const declarations = Object.fromEntries([...source.matchAll(/const (NIK_ID|ACTOR_ID|ARYAN_ID|PETER_ID) = (\d+);/g)]
     .map(([,name,id]) => [name,Number(id)]));
   assert.deepEqual(declarations,{ACTOR_ID:9387252,NIK_ID:43514161,PETER_ID:20745917,ARYAN_ID:106255197});
@@ -87,10 +86,6 @@ test('comment filtering matches the implementation approver IDs; reviews trigger
   assert.ok(commentIds,'the comment condition must list the allowed approver IDs');
   assert.deepEqual(sorted(commentIds[1]),approverIds);
   assert.equal(workflow.match(/ref: \$\{\{ github\.workflow_sha \}\}/g)?.length,2);
-  // Priority routing: every approver's command comment; the author policy stays the one shared with
-  // mobile-pr-checks.yml and mobile-app-checks.yml (scripts/ci/test_nightly_main_workflow.py).
-  const priorityComment = [...priorityJob.matchAll(/github\.event\.comment\.user\.id == (\d+)/g)].map(([,id]) => Number(id));
-  assert.deepEqual(priorityComment.sort((a,b) => a-b),approverIds);
   // Both jobs load the shared path rules next to the script.
   assert.equal(workflow.match(/\n            \.github\/scripts\/ui-paths\.json\n/g)?.length,2);
 });

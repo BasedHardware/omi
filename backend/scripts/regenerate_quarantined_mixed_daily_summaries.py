@@ -160,12 +160,11 @@ def _eligible_buyer_conversations(
     summary: Mapping[str, Any],
     date_str: str,
 ) -> Tuple[datetime, datetime, Optional[Dict[str, Any]], List[Any]]:
-    window_kept = recap_window.stored_window(dict(summary))
-    if window_kept:
-        start_utc, end_utc, raw_rows = recap_window.regenerate_inputs(uid, dict(summary))
-    else:
-        start_utc, end_utc = _day_window_utc(uid, date_str)
-        raw_rows, _carry = recap_window.read_window_conversations(uid, start_utc, end_utc, [])
+    window_kept = recap_window.stored_fields(dict(summary)) or None
+    start_utc, end_utc = recap_window.stored_range(dict(summary)) or _day_window_utc(uid, date_str)
+    raw_rows = recap_window.recorded_rows(uid, dict(summary))
+    if raw_rows is None:
+        raw_rows = recap_window.read_started_between(uid, start_utc, end_utc)
 
     filtered_raw = [
         row

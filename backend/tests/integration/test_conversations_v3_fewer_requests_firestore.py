@@ -32,6 +32,7 @@ from testing.firestore_read_budget import delta_reads, snapshot_reads
 from utils.conversations.v3 import service
 from utils.encryption import decrypt, encrypt
 from utils.home_feed.projection import DISPLAY, VERSION, reveal_display
+from tests.unit.fixtures.card_cut import cut_card
 
 NEW = 'lean_builder_pass,outline_context_on_demand,tombstone_check_written_rows'
 RPCS = ('begin_transaction', 'commit', 'rollback', 'batch_get_documents', 'run_query', 'run_aggregation_query')
@@ -422,7 +423,7 @@ async def test_a_deleted_conversation_is_handled_the_same_once_the_delete_releas
     for arm in pair.arms:
         cid = arm.conversation_of('first')
         tombstone(arm, cid)
-        store.release_claims(arm.user.id, store.decode_row(arm.user.id, arm.coll.document(cid).get()))
+        cut_card(arm.user.id, store.decode_row(arm.user.id, arm.coll.document(cid).get()), firestore_client=arm.client)
     pair.patch('second', lambda doc: more_speech(doc, 4))
     old, new = await pair.step('late speech next to a deleted conversation')
     assert old['result'] == 'committed'

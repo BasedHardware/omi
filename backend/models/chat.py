@@ -5,7 +5,7 @@ from pathlib import Path
 from typing import Any, Callable, Dict, List, Literal, Optional, Union
 from zoneinfo import ZoneInfo
 
-from pydantic import BaseModel, Field, ValidationInfo, field_validator, model_validator
+from pydantic import BaseModel, Field, ValidationInfo, field_validator, model_serializer, model_validator
 
 from models.feedback import MAX_COMMENT_LENGTH, FeedbackReason
 
@@ -60,8 +60,10 @@ class MessageConversation(BaseModel):
         return out
 
 
-# Chat Completions `file` content parts (purpose=user_data) accept these document
-# types. Images stay on the separate vision / image_url path and are not listed here.
+# Documents accepted at upload. Chat Completions takes only PDF as a `file` content part; the
+# text of the others is read at upload (utils.media.document_text). A type it cannot read, such
+# as the old binary .doc, is still accepted and explained in the chat reply. Images stay on the
+# separate vision / image_url path and are not listed here.
 # Source: https://platform.openai.com/docs/guides/pdf-files
 # (File inputs → "Accepted file types" and "Full list of accepted file types").
 # Read 2026-09-08 from a saved copy of that page. Non-PDF documents are
@@ -596,6 +598,21 @@ class Message(BaseModel):
     message_source: Optional[str] = None
     journal_revision: Optional[int] = None
     chart_data: Optional[Union[ChartData, dict]] = None  # Inline chart visualization data
+    # Pendant prompt handed to the user's Lead Agent (utils/voice_inbox.py) instead of Omi's model.
+    routed_to_agent_key_id: Optional[str] = None
+    routed_to_agent_name: Optional[str] = None
+    delivery_status: Optional[str] = None  # 'pending' | 'delivered'
+    delivered_at: Optional[datetime] = None
+
+    # No return annotation: one would replace the model's response schema with a plain object.
+    @model_serializer(mode='wrap')
+    def _omit_unset_routing(self, handler):
+        """Every message that was not routed keeps its exact released payload."""
+        data = handler(self)
+        if self.routed_to_agent_key_id is None:
+            for field in ('routed_to_agent_key_id', 'routed_to_agent_name', 'delivery_status', 'delivered_at'):
+                data.pop(field, None)
+        return data
 
     @model_validator(mode='before')
     @classmethod

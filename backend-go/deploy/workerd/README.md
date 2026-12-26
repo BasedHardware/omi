@@ -36,8 +36,8 @@ effective lifecycle configuration before enabling intake. This rule is the hard
 stop for staged objects, including results written by a late external worker.
 
 For [#29267](https://github.com/BasedHardware/omi/issues/29267), apid upload
-startup and workerd preflight also accept a 14-day Delete rule from December 22,
-2026 through January 5, 2027 UTC. It must cover only
+startup and workerd preflight also accept a 14-day or 21-day Delete rule from December 22,
+2026 through January 26, 2027 UTC. It must cover only
 `batch-pipeline/batch_pipeline_prod/session-staging/` in
 `based-hardware-batch-pipeline-staging` with no other condition. This covers
 all staged generations under the prefix, including results. Deploy compatible
@@ -45,10 +45,51 @@ binaries before replacing the rule. Verify the effective policy separately,
 including the absence of a shorter overlapping Delete. The rule does not
 change SQL deadlines, entitlements or explicit erasure.
 
-Restore seven days by January 5 at 14:00 UTC after checking for dependent
-inputs older than seven days. Seven days remains valid throughout. The
-exception ends January 6 at 00:00 UTC and does not itself modify GCS.
+Restore seven days only through SCA-10711, no earlier than January 11 at 18:00 UTC.
+First verify lasting copies of Go audio and check for dependent inputs older than
+seven days. Seven days remains valid throughout. The exception ends January 27
+at 00:00 UTC, when apid upload startup and workerd preflight accept only seven days.
+It does not itself modify GCS.
+`expiredFence` in `sessionstore/cover.go` returns to the seven-day limit by itself at
+January 11, 14:00 UTC. The restore is planned for January 11, 18:00 UTC to January 12,
+00:00 UTC, so the playback saver can still read 14-day copies while it catches up.
+If that window moves, move this date too. Restoring seven days earlier
+deletes expired audio a paying owner could still get back, so deploy the earlier date in
+`expiredFence` first.
 `TestStagingIncidentWindow` covers both boundaries and early rollback.
+
+**Do not restore seven days until the Go audio backfill has finished.** Until
+Python saves a recording under `chunks/`, which has no delete rule, the staged
+copy is the only one. The backfill must also finish before the first kept copy
+is 14 days old. Finished means both of these:
+
+1. `max(omi_go_batch_session_audio_unsaved)` is near 0: it counts the sessions
+   that owe a save now.
+2. This query returns no row for `not saved` that has not been explained:
+
+```sql
+SELECT COALESCE(c.audio_state, 'not saved') AS state, count(*) AS pieces, count(DISTINCT s.session_id) AS recordings,
+       min(c.received_at) + interval '14 days' AS first_expiry
+FROM sessions s JOIN session_chunks c USING (uid, session_id)
+WHERE s.kind='external_upload' AND s.deleted_at IS NULL AND s.conversation_id IS NOT NULL
+  AND c.state='complete' AND c.result IS NOT NULL AND NOT COALESCE(c.metadata ? 'phone_retry_blocked', false)
+GROUP BY 1;
+```
+
+`conflict` (other audio has every name within 5 ms of the piece's start), `no_retained_text` (its text
+is not in the conversation), `row_sync_off` (the conversation's row has cloud
+sync off) and `unlisted_card` (a merged v3 card, which would not list the audio)
+also have no saved copy. Keep the staged files of
+those pieces: exclude them from any earlier deletion by `audio_state`.
+
+Dry-run `backend/scripts/backfill_go_session_audio.py` first. With `--apply` it
+starts 25 sessions a minute and stops once 100 of them ended owed or in error.
+Start it only after every Python service that can hold the conversation purge
+lease (`backend`, `backend-sync`, `backend-listen`) serves the `session_audio`
+task kind and all `omi-go-session-audio-*` alerts are live.
+
+If the backfill cannot finish in time, extend the 14-day exception in code and
+in the bucket first. Startup refuses a 14-day rule after the exception ends.
 
 ## Development
 
@@ -128,6 +169,13 @@ gauges. Leave optional maintenance and serving settings unset. Python owns ordin
   with `DATABASE_URL`, and `prod-omi-workerd-runtime` with the runtime role's `DATABASE_URL` and
   `ENCRYPTION_SECRET`. The production overlay selects the prod registry and
   `FIRESTORE_PROJECT=based-hardware`.
+- To store oversized transcripts in parts (SCA-10726), set `intake.multipartWrites: "on"` with either
+  `multipartWriteCohort` or `multipartWriteCohortSecret: true`. The second reads
+  `CONVERSATIONS_V3_MULTIPART_WRITE_COHORT` from `prod-omi-workerd-runtime`; use it for a list of
+  users (`uid:a,uid:b`), because user IDs must not enter Git or the release values. Add that one key
+  and leave the others untouched. A missing, empty or malformed value admits nobody. Restart the pods
+  one at a time after changing the key; `go_batch_transcript_parts` in the log then gives the number of
+  users, never their IDs.
 
 ### Release identity and carry-forward
 

@@ -161,7 +161,7 @@ def test_grant_write_refuses_a_deleting_or_already_credited_account(monkeypatch)
     from database import allowance_grace as grace_db
 
     stored = {'exists': True, 'data': {}}
-    updates = []
+    updates, owed = [], []
 
     class Ref:
         def get(self, fields, transaction=None):
@@ -170,6 +170,9 @@ def test_grant_write_refuses_a_deleting_or_already_credited_account(monkeypatch)
     class Transaction:
         def update(self, ref, values):
             updates.append(values)
+
+        def set(self, ref, values):
+            owed.append(values['uid'])
 
     # The real decorator drives a live transaction; the body is what is under test.
     monkeypatch.setattr(grace_db.firestore, 'transactional', lambda body: body)
@@ -193,6 +196,7 @@ def test_grant_write_refuses_a_deleting_or_already_credited_account(monkeypatch)
     stored['exists'], deleting['exists'] = True, True
     assert grace_db.write_grant('synthetic-owner', 'auto_grace', entry, firestore_client=client) is False
     assert len(updates) == 1
+    assert owed == ['synthetic-owner']  # the grant asks for the owner's held audio in the same transaction
 
 
 def test_a_free_owner_without_a_declined_charge_gets_no_grace(world):

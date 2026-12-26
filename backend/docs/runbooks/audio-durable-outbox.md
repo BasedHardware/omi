@@ -174,7 +174,36 @@ count. A frame table is not one continuous wall span. Both generations and
 both plaintext hashes still gate each part's receipt; no ACK waits for an
 entire conversation. Raw and projection discovery read the committed frame
 table, never treating a media-only orphan as custody. Percent 0 restores the
-per-pause writer while readers retain support for existing framed objects.
+per-pause writer for new Pusher windows. Readers and merges still honor existing framed receipts.
+
+**Rollback and merges.** Even with `AUDIO_CUSTODY_FRAMED_PERCENT=0`, `backend-sync` copies
+existing framed audio under the merged ID before deleting sources. It writes new `raw-live/`
+media and `audio-outbox/` manifests to private cloud sync storage at every regional percentage,
+then publishes the playback file with its receipt. It never reserves or publishes a destination
+route for this copy. Live capture routing is unchanged.
+
+With `AUDIO_CANONICAL_REGIONAL_RAW_LIVE_ENABLED=true` and `BUCKET_AUDIO_CANONICAL_REGIONAL`
+bound, the merge reads `users/{uid}/raw_live_routes/{route_id}` for a previous attempt.
+It verifies and reuses a published regional receipt without rewriting either object. A pending
+regional reservation, failed lookup, invalid receipt or failed copy stops source deletion.
+Keep all configured buckets and discovery available through [regional rollback](sync-ingest-archive.md#raw-live-custody).
+
+**Access for merges and source cleanup.** Effective production IAM remains unverified.
+Keep `AUDIO_CUSTODY_FRAMED_PERCENT=0` until read-only checks confirm that the serving
+`backend-sync` identity has the following access.
+
+- **Objects.** The merge must read source objects and create private destination objects. Cleanup
+  requires object list and delete access, including older generations, in the private bucket
+  (`BUCKET_PRIVATE_CLOUD_SYNC`) and, when configured, the derived (`BUCKET_AUDIO_DERIVED`)
+  and canonical regional (`BUCKET_AUDIO_CANONICAL_REGIONAL`) buckets. The production overlay
+  configures both additional buckets.
+- **Firestore.** Allow route document reads for retries. When a distinct canonical regional
+  bucket is configured, cleanup queries `users/{uid}/raw_live_routes` by source `conversation_id`
+  and deletes matching documents. Verify query and document delete permissions. With purge
+  authority active, each batch of deletes requires a Firestore transaction that checks ownership.
+  Without purge authority, cleanup uses batched writes.
+
+Copying a framed projection requires neither regional object creation nor route creation or updates.
 
 For consented capture, listen retains original packs through capacity pressure,
 upload errors and cancellation. Four commits can run at once; the fifth waits
@@ -195,6 +224,81 @@ and WAL release. It is never an audio-only receipt or proof of an immutable
 audio archive. This preserves bounded client retention without inventing an
 archive obligation. With storage consent, an empty archive cannot certify
 coverage; its accepted-frame checkpoint must have committed original audio.
+
+### Audio that waits for storage
+
+A deletion takes an account-wide gate, and `external_write_fence` refuses every storage write for that owner until
+the gate is released. With `LIVE_AUDIO_HOLD_ENABLED` on (the default), Listen treats that refusal as "wait":
+
+- The refused pack stays in memory, frames keep arriving, and one retry loop per session tries again after 0.5 s,
+  backing off to 5 s. No `audio_custody` or `capture_committed` event is sent until the pack is stored.
+- Every attempt passes the gate and tombstone fences again. If the owner deleted the recording, or an account
+  deletion can no longer be cancelled, its audio is dropped as `user_deleted`. An unreadable tombstone means wait.
+- A merge deletes its sources without a tombstone, so those fences would accept audio that arrives later and store it
+  where nothing can reach or delete it. After the socket ends, each retry or queued write therefore looks first, and a pack whose
+  recording a merge has deleted is dropped as `merged_away`. A lookup that fails never drops audio: the pack keeps
+  waiting. A merge that starts during that write is still a gap; the merge guard (SCA-10644) replaces this check.
+- A pack keeps its first encoding, so a retry cannot store the same audio under a second name.
+- When the socket ends, audio that was refused or is queued gets one retry at once, and the conversation completes
+  only after each piece is stored or refused again. Otherwise a merge could delete the source before a write that would have
+  succeeded. The session's shutdown limit (about 30 s) still bounds this wait.
+- The loop then keeps the remaining packs for up to 300 s, outside the session's task supervisor.
+  `close` and `finish_recording` still raise until the audio is stored, so a recording is never sealed over a gap.
+- Memory: 32 MiB for a session and 512 MiB for the process, counting open, waiting and running packs, their encoded
+  copy and 512 bytes per frame. Every frame checks both while its session has a closed pack that is not stored yet, so
+  a session can pass a limit by the pack it is closing, and no more. That adds up across sessions, so 512 MiB is
+  where intake stops, not a hard ceiling. At a limit the frame in hand is kept and the socket closes with 1011. The client keeps unsent and unacknowledged frames.
+- A socket that ends while the process is over its limit gets 15 s instead of 300 s.
+- A session runs at most four writes at once. When its time is up, a write that is still running is given up too: a
+  late finish sends no receipt and changes no count. Its thread keeps its own copy until the storage client returns.
+- Any other refusal, such as a storage or database error, a permission error or a replaced producer, can belong to
+  this pod alone. The pack gets one retry; if that is refused too, the next frame closes the socket with 1011, even if
+  storage has recovered by then, so the client can connect to another pod. The packs still get their retries after that.
+- Shutdown: `drain_held_audio` runs before executors and clients close. preStop ends within 220 s of the 360 s grace.
+  Retries keep running through uvicorn's graceful shutdown, which can use its whole 60 s; the drain then waits for the
+  rest of the first 85 s after SIGTERM, but at least 8 s. What is left is then counted as expired. A process without
+  held audio or unsettled writers does not wait.
+
+`omi_listen_audio_hold_total{event}` counts `refused_gate`, `refused_storage`, `refused_other`, `recovered`, `deleted`,
+`merged`, `expired` and `limit`. `omi_listen_audio_held_bytes` is the memory in use.
+A `limit` event while storage is healthy means the process limit is too low. When a session settles,
+`omi_listen_session_audio_seconds_total{client_platform,outcome,reason}` reports `received`, `committed` and
+`discarded`; the first always equals the sum of the other two. Seconds are per channel. Discard reasons:
+
+| reason | meaning |
+| --- | --- |
+| `muted` | Always zero today: clients send nothing while muted, so the server never receives it |
+| `consent_off` | Cloud audio storage is off for the account |
+| `user_deleted` | The owner deleted the recording or the account |
+| `hold_expired_client_copy` | Not stored in time; the client negotiated receipts, got none, and keeps its copy |
+| `hold_expired` | Not stored in time, and the client has no receipt protocol: assume the audio is lost |
+| `merged_away` | A merge deleted the recording before its held audio was stored: the audio is lost |
+| `storage_refused` | The switch is off and teardown's single retry failed |
+| `interrupted` | The session was cancelled before the frame entered a pack |
+
+Undecodable frames are stored but have no duration, so they do not appear in these seconds. Alert
+`omi-live-audio-not-stored` fires on any of the last five reasons. A pod in shutdown is no longer scraped, so its last
+counts never reach Prometheus. Every expiry also logs `event=live_audio_hold outcome=expired` with the length of the
+lost audio (`lost_seconds`, per channel like the counter, no content; 0 for undecodable frames), and the log metric and
+alert in `backend/deploy/monitoring/live-audio-expired.*.json` count that line. No workflow applies those two files, so an
+operator with log-metric and alert-policy write access runs this once, from the repository root:
+
+```bash
+gcloud logging metrics create live_audio_expired --project "$PROJECT" \
+  --config-from-file=backend/deploy/monitoring/live-audio-expired.metric.json
+gcloud monitoring policies create --project "$PROJECT" --notification-channels="$CHANNELS" \
+  --policy-from-file=backend/deploy/monitoring/live-audio-expired.alert.json
+```
+
+After a release, storage recoveries without loss look like this:
+
+```promql
+sum by (event) (increase(omi_listen_audio_hold_total{job="backend-listen-metrics"}[1h]))
+sum by (outcome, reason) (increase(omi_listen_session_audio_seconds_total{job="backend-listen-metrics"}[1h]))
+```
+
+Rollback: set `LIVE_AUDIO_HOLD_ENABLED=off` on backend-listen. New sockets then end on a second refusal, and teardown
+tries once, as before. Custody itself stays on.
 
 Pusher commits every incoming PCM run before trimming overlap or adding it to
 any derivative buffer. Its queue holds at most 20 generation-pinned receipts.
@@ -235,6 +339,26 @@ may wait into the following active window as well. A partial idle window stays u
 closes its window or disconnect flushes it. During outages, WAL retention lasts
 through successful retry; there is no timed early release. A mid-window pod
 loss has issued no audio or coverage custody ACK for that uncommitted window.
+
+## Live session ended with unreceipted audio
+
+For the [live receipt alert](../listen_pusher_pipeline/changes/2026-12-22-live-audio-receipt-alert.md),
+check scrape health for Listen, Pusher and live pushd pods, then run
+`sum by (job, reason, bucket_mode) (increase(omi_live_audio_unreceipted_sessions_total[5m]))`.
+An empty result means telemetry is missing. Check each job separately because
+one healthy job can keep the aggregate present. Compare affected bucket modes
+with the current rollout. Preserve deletion gates and client replay while investigating.
+
+[Confirmed deletion discards](../listen_pusher_pipeline/changes/2026-12-25-live-receipt-deletion-discards.md)
+are excluded at the producer. Investigate remaining `deletion_gate` events as possible
+refusals, including account-wide gates. For `other`, compare hold state, interrupted
+flushes and admission failures by pod. Do not filter either reason.
+
+Before import, Release verifies the corrected emitters are serving and fresh for a full
+five-minute window. A shadow pushd with custody off emits no custody samples. Verify
+`omi-live-audio-unreceipted` on `prometheus` uses
+`sum(increase(omi_live_audio_unreceipted_sessions_total[5m]))` above zero, no pending
+delay and no-data alerting. To roll back, withhold import and revert the emitter fix.
 
 ## Recovery and acceptance
 
@@ -402,6 +526,10 @@ verify PCM sample count/digest against the manifest. The raw playback index is
 independent of the former pod's in-memory projection queue. A crash between
 media and manifest commit issues no receipt; retry preserves the existing
 immutable media. Never infer custody from a log, a transcript or readiness.
+
+For [merged framed audio](../listen_pusher_pipeline/changes/2026-12-26-merged-framed-audio.md),
+verify that the playback file's `framed_receipt` names media and a manifest under the
+merged recording. The merge deletes the source objects.
 
 Release acceptance requires the fault suite (queue >20, 20 MiB budget, pending
 overflow, four concurrent commits, failed uploads, cancellation, restart and

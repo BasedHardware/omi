@@ -171,9 +171,11 @@ def test_backend_hermetic_gate_is_always_reported_and_fails_closed() -> None:
     assert (
         "  pull_request:\n    types: [opened, synchronize, reopened, ready_for_review]\n    branches: main\n" in trigger
     )
-    # Not a required check, so it holds no merge-queue runners (2026-12-16).
+    # Merge groups run Hermetic Backend E2E in backend-unit-tests.yml (SCA-9202).
     assert "\n  merge_group:" not in trigger
-    assert 'paths:' not in trigger
+    # No ruleset requires it either, so pull requests outside the hermetic scope
+    # start no run (test_main_push_ci_economy.py checks the filter's coverage).
+    assert "    paths:\n      - 'backend/**'\n" in trigger
 
     assert '  scope:\n' in workflow
     scope = workflow.split('  scope:\n', 1)[1].split('\n  hermetic-e2e:\n', 1)[0]
@@ -215,12 +217,12 @@ def test_backend_hermetic_gate_is_always_reported_and_fails_closed() -> None:
 
     for job_name in ('hermetic-e2e', 'listen-pusher-stack-gauntlet', 'sync-cloud-tasks-stack-gauntlet'):
         job = workflow.split(f'  {job_name}:\n', 1)[1]
-        assert 'needs: scope' in job
+        assert re.search(r'^    needs: (scope|\[scope, listen-pusher-stack-gauntlet\])$', job, re.MULTILINE)
         assert "github.event_name != 'merge_group' && (needs.scope.outputs.applies == 'true'" in job
 
     gate = workflow.split('  merge-gate:\n', 1)[1]
     assert 'name: Backend Hermetic Merge Gate' in gate
-    pipeline_lab = workflow.split('  pipeline-lab-scenarios:\n', 1)[1].split('\n  hermetic-e2e-merge-group:\n', 1)[0]
+    pipeline_lab = workflow.split('  pipeline-lab-scenarios:\n', 1)[1].split('\n  merge-gate:\n', 1)[0]
     assert "github.event_name != 'pull_request'" in pipeline_lab
     assert "github.event_name != 'push'" in pipeline_lab
     merge_gate = gate.split('\n  post-merge-failure-issues:\n', 1)[0]
@@ -238,9 +240,6 @@ def test_backend_hermetic_gate_is_always_reported_and_fails_closed() -> None:
         'hermetic-e2e',
         'listen-pusher-stack-gauntlet',
         'sync-cloud-tasks-stack-gauntlet',
-        'hermetic-e2e-merge-group',
-        'listen-pusher-stack-gauntlet-merge-group',
-        'sync-cloud-tasks-stack-gauntlet-merge-group',
     ):
         assert job_name in gate_needs
     assert "true) required_result='success'" in gate
@@ -401,7 +400,12 @@ def test_every_self_sourced_ubuntu_refresh_retries_a_mirror_sync() -> None:
             if not stripped.startswith('until ') and not stripped.startswith('recycle_download '):
                 offenders.append(f'{path.name}:{number}: {stripped}')
 
-    assert self_sourced == ['backend-emulator-proofs.yml', 'backend-hermetic-e2e.yml', 'backend-unit-tests.yml']
+    assert self_sourced == [
+        'backend-emulator-proofs.yml',
+        'backend-hermetic-e2e.yml',
+        'backend-unit-tests.yml',
+        'mobile-app-checks.yml',
+    ]
     assert not offenders, 'apt index refresh must retry a mirror sync:\n' + '\n'.join(offenders)
 
 

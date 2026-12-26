@@ -18,17 +18,21 @@ from unittest.mock import MagicMock
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
+from google.api_core.exceptions import Aborted, InvalidArgument
 
 from database import conversation_batch_purge_jobs as purge_jobs
 from database import conversation_tombstones, legal_holds
 from database.account_deletion_projection_fence import ACCOUNT_DELETION_COLLECTION
+from database.firestore_transaction_retry import run_with_transaction_contention_retry
 from routers import conversations
 from routers import users as users_router
 from utils import cloud_tasks
 from utils.conversations import deletion_batch_purge
+from utils.memory import memory_service
 from utils.memory.memory_system import CanonicalApplyStateUnavailable, ensure_canonical_apply_control_state
 from utils.other import storage
 from utils.support import holds
+from tests.support.pre_coalescing_worker import load_worker
 from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore
 from tests.unit.test_conversation_delete_gate_wait import (  # noqa: F401 - fixtures
     GATE_PATH,
@@ -70,12 +74,12 @@ def _hold(client, active=True):
     }
 
 
-def _due(client, now=None, collection=purge_jobs.COLLECTION, limit=None):
+def _due(client, now=None, collection=purge_jobs.COLLECTION, limit=None, field='due_at'):
     now = now or purge_jobs._now()
     rows = sorted(
-        (row['due_at'], path)
+        (row[field], path)
         for path, row in client.docs.items()
-        if path.startswith(f'{collection}/') and path.count('/') == 1 and row.get('due_at') and row['due_at'] <= now
+        if path.startswith(f'{collection}/') and path.count('/') == 1 and row.get(field) and row[field] <= now
     )
     return [_RefSnapshot(client, path) for _due_at, path in rows][:limit]
 
@@ -169,8 +173,8 @@ def cascade(monkeypatch, plane):
     monkeypatch.setattr(
         purge_jobs,
         'due_jobs',
-        lambda **kwargs: _due(
-            plane, kwargs.get('now'), kwargs.get('collection', purge_jobs.COLLECTION), kwargs.get('limit')
+        lambda *, now=None, collection=purge_jobs.COLLECTION, limit=None, post_window=False: _due(
+            plane, now, collection, limit, 'post_window_due_at' if post_window else 'due_at'
         ),
     )
     app = FastAPI()
@@ -402,6 +406,111 @@ def test_erasure_behind_a_busy_gate_retries_soon_without_failing(plane, cascade,
     assert owed['last_outcome'] == 'busy' and owed['attempts'] == 0 and owed['lease_until'] is None
     assert owed['due_at'] <= purge_jobs._now() + purge_jobs.timedelta(seconds=purge_jobs.BUSY_RETRY_SECONDS + 1)
     assert cascade.erased == []
+
+
+@pytest.fixture
+def erasure_task(plane, cascade):
+    plane.docs[GATE_PATH] = _gate_doc()
+    assert _accept_behind_peer(cascade).status_code == 204
+    plane.docs.pop(GATE_PATH)
+    deletion_batch_purge.reconcile_conversation_batch_purges()
+    [(job, generation, _)] = cascade.sent
+    payload = {'kind': 'erasure', 'job_id': job, 'generation': generation}
+    cascade.app.include_router(users_router.router)
+    cascade.app.dependency_overrides[users_router.verify_conversation_batch_purge_cloud_tasks_oidc] = lambda: 0
+    with TestClient(cascade.app) as client:
+        yield lambda: client.post(cloud_tasks.CONVERSATION_BATCH_PURGE_PATH, json=payload)
+
+
+def _assert_erasure_retry(response, plane, cascade):
+    assert response.status_code == 409
+    assert response.json() == {'detail': 'account_gate_busy'}
+    assert response.headers['Retry-After'] == '2'
+    owed = _erasure(plane, 'c1')
+    assert owed['last_outcome'] == 'busy' and owed['due_at'] and owed['lease_until'] is None
+    assert _tombstone(plane, 'c1') and _hidden(plane, 'c1') and cascade.erased == []
+
+
+@pytest.mark.parametrize(
+    'target, operation, error_type, rollback',
+    [
+        (legal_holds, 'acquire_destructive_operation', InvalidArgument, False),
+        (conversations, '_delete_conversation_under_gate', InvalidArgument, True),
+        (conversations, '_delete_conversation_under_gate', Aborted, False),
+    ],
+)
+def test_expired_erasure_transaction_is_retryable(
+    plane, cascade, erasure_task, monkeypatch, target, operation, error_type, rollback
+):
+    error = error_type('The referenced transaction has expired or is no longer valid.')
+    with monkeypatch.context() as patch:
+        patch.setattr(target, operation, MagicMock(side_effect=error))
+        response = erasure_task()
+    _assert_erasure_retry(response, plane, cascade)
+
+    if rollback:
+        old = load_worker().jobs
+        monkeypatch.setattr(old, '_in_transaction', purge_jobs._in_transaction)
+        monkeypatch.setattr(old, 'get_firestore_client', lambda: plane)
+        monkeypatch.setattr(users_router, 'conversation_batch_purge_jobs', old)
+    retry = erasure_task()
+    assert retry.status_code == 200 and retry.json() == {'status': 'done', 'outcome': 'erased'}
+    assert erasure_task().json()['outcome'] == 'missing'
+    assert cascade.erased == ['c1'] and _erasure(plane, 'c1') is None
+
+
+@pytest.mark.parametrize(
+    'error, exhaust_retry, expected_status',
+    [
+        (InvalidArgument('The referenced transaction has expired or is no longer valid.'), False, 409),
+        (Aborted('The referenced transaction has expired or is no longer valid.'), True, 409),
+        (Aborted('Too much contention on these documents.'), True, 500),
+        (ValueError('unrelated'), False, 500),
+    ],
+)
+def test_erasure_memory_cleanup_wraps_storage_failure(
+    plane, cascade, erasure_task, monkeypatch, error, exhaust_retry, expected_status
+):
+    # Exercise MemoryService's real 503 wrapper, including an exhausted transaction retry beneath it.
+    def fail_purge(*args, **kwargs):
+        if exhaust_retry:
+            run_with_transaction_contention_retry(
+                object, MagicMock(side_effect=error), operation_name='memory_cleanup', max_attempts=1
+            )
+        raise error
+
+    with monkeypatch.context() as patch:
+        patch.setenv('FIRESTORE_READ_LEVERS', '{"ledger_purge_coalesce": 0}')
+        patch.setattr(conversations, 'MemoryService', memory_service.MemoryService)
+        patch.setattr(conversations, 'retraction_can_be_skipped', lambda *args, **kwargs: False)
+        patch.setattr(
+            memory_service,
+            'retract_conversation_sourced_memories',
+            MagicMock(return_value={'retracted_memory_ids': ['m1']}),
+        )
+        patch.setattr(memory_service.memory_source_index, 'retraction_historical_ids', MagicMock(return_value=[]))
+        patch.setattr(memory_service.MemoryService, '_write_historical_overrides', MagicMock())
+        purge = MagicMock(side_effect=fail_purge)
+        patch.setattr(memory_service, 'purge_canonical_memory_projections', purge)
+        response = erasure_task()
+    purge.assert_called_once()
+    assert response.status_code == expected_status
+    if expected_status == 500:
+        assert response.json() == {'status': 'retry'}
+        assert _erasure(plane, 'c1')['last_outcome'] == 'failed'
+        return
+    _assert_erasure_retry(response, plane, cascade)
+    _advance(plane, purge_jobs.BUSY_RETRY_SECONDS + 1)
+    assert _drain_erasures(plane, cascade)[0] == ['erased']
+    assert cascade.erased == ['c1'] and _erasure(plane, 'c1') is None
+
+
+@pytest.mark.parametrize('error', [ValueError('unrelated'), InvalidArgument('bad field')])
+def test_unrelated_erasure_failure_still_returns_500(plane, erasure_task, monkeypatch, error):
+    monkeypatch.setattr(conversations, '_delete_conversation_under_gate', MagicMock(side_effect=error))
+    response = erasure_task()
+    assert response.status_code == 500 and response.json() == {'status': 'retry'}
+    assert _erasure(plane, 'c1')['last_outcome'] == 'failed'
 
 
 def test_account_wipe_at_request_time_still_rejects_and_writes_nothing(plane, cascade):
@@ -807,16 +916,38 @@ def test_accept_transaction_reads_before_it_writes_and_keeps_the_first_tombstone
     else:
         monkeypatch.setenv('CONVERSATION_PARKED_TERMINAL_STATUS_ENABLED', enabled)
     path = ('users', UID, 'conversations', 'c1')
-    store = StrictFirestore({path: {'created_at': 'original', 'sync_merged_from': ['donor'], 'status': 'processing'}})
+    start = datetime.now(timezone.utc)
+    row = {'created_at': 'original', 'started_at': start, 'sync_merged_from': ['donor'], 'status': 'processing'}
+    store = StrictFirestore({path: row})
     monkeypatch.setattr(legal_holds, 'assert_account_deletion_permitted', lambda *a, **k: None)
     conversation_tombstones.accept_deletion(UID, 'c1', firestore_client=store, expected_exists=True)
     first = dict(store.rows[('users', UID, conversation_tombstones.COLLECTION, 'c1')])
+    assert first['started_at'] == start and first['has_merged_sources'] is True
+    assert 'sync_merged_from' not in first
+    store.rows[path].pop('started_at')
     conversation_tombstones.accept_deletion(UID, 'c1', firestore_client=store)
     assert store.rows[('users', UID, conversation_tombstones.COLLECTION, 'c1')] == first
     assert store.rows[path]['deleted'] is True
     assert store.rows[path]['status'] == status
     owed = store.rows[(ERASURES, purge_jobs.erasure_job_id(UID, 'c1'))]
     assert owed['audio_source_ids'] == ['donor'] and owed['uid'] == UID
+
+
+@pytest.mark.parametrize(
+    'external, flagged',
+    [({'merge_metadata': {'source_conversation_ids': ['a', 'b']}}, True), ({'recording_session_id': 'r'}, False)],
+)
+def test_accept_marks_a_manual_merge_without_copying_its_sources(monkeypatch, external, flagged):
+    from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore
+
+    start = datetime.now(timezone.utc)
+    row = {'created_at': start, 'started_at': start, 'external_data': external}
+    store = StrictFirestore({('users', UID, 'conversations', 'c1'): row})
+    monkeypatch.setattr(legal_holds, 'assert_account_deletion_permitted', lambda *a, **k: None)
+    conversation_tombstones.accept_deletion(UID, 'c1', firestore_client=store, expected_exists=True)
+    marker = store.rows[('users', UID, conversation_tombstones.COLLECTION, 'c1')]
+    assert marker.get('has_merged_sources', False) is flagged
+    assert 'merge_metadata' not in str(marker)
 
 
 def test_accept_rejects_a_stale_delete_after_undo_removed_the_observed_copy(monkeypatch):

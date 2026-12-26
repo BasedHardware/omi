@@ -17,6 +17,7 @@ import pytz
 import utils.other.silent_device_push as push
 import utils.other.wear_sequence_config as config
 from database.notifications import NewestConversation
+from tests.unit.fixtures.deletion_marks import DeletionMarks
 from utils.executors import run_blocking as real_run_blocking
 from utils.notification_dispatch import NotificationDispatchOutcome, NotificationDispatchStatus, NotificationKind
 from utils.omi_flags import FlagRule, Snapshot
@@ -53,6 +54,7 @@ class World:
 
     def __init__(self, monkeypatch: pytest.MonkeyPatch) -> None:
         self.now = NOW
+        self.marks = DeletionMarks(monkeypatch)
         self.users: Dict[str, Dict[str, Any]] = {UID: _user()}
         self.newest: Dict[str, Optional[datetime]] = {UID: NOW - timedelta(hours=50)}
         # (source, client_platform) of each account's newest conversation.
@@ -248,7 +250,8 @@ def test_tap_target_is_the_page_the_home_quiet_row_opens():
     alias, page_id = route.strip('/').split('/')
     settings_case = re.search(rf"case '{alias}':(.*?)\n    case ", deep_links, re.DOTALL)
     assert settings_case, 'the settings deep link is gone'
-    assert f"if (id == '{page_id}') unawaited(routeToPage(context, const DeviceSettings()));" in settings_case.group(1)
+    assert f"'{page_id}' => const DeviceSettings()" in settings_case.group(1)
+    assert 'if (page != null) unawaited(Navigator.of(context).push(' in settings_case.group(1)
 
     notifications = (app / 'services' / 'notifications.dart').read_text()
     assert "final navigateTo = data['navigate_to'];" in notifications
@@ -1198,6 +1201,20 @@ def test_edu_arm_is_the_rule_the_email_sequence_uses():
     assert 150 < sum(arm == 'control' for arm in arms.values()) < 250
 
 
+def test_a_closed_tests_winner_gives_every_trial_the_lessons(monkeypatch: pytest.MonkeyPatch):
+    import hashlib
+
+    uid = next(f'uid-{n}' for n in range(1000) if push.morning.edu_arm_for(f'uid-{n}') == 'control')
+    start = int(push.morning.EDU_CUTOVER)
+    roster = {hashlib.sha256(f'{uid}:sub_1'.encode()).hexdigest(): [start, start + 7 * 86400]}
+    at = datetime.fromtimestamp(start + 3600, tz=timezone.utc)
+    for variant, arm in ((None, 'control'), ('test', 'test'), ('typo', 'control')):
+        resolved = push.morning.omi_flags.Resolved(True, variant=variant)
+        monkeypatch.setattr(push.morning.omi_flags, 'resolve', lambda key, uid, r=resolved: r)
+        member = push.morning.member(roster, uid, {'subscription': {'stripe_subscription_id': 'sub_1'}}, at)
+        assert (member.key, member.arm) == ('wear-trial-edu-v1', arm)
+
+
 LA = pytz.timezone('America/Los_Angeles')
 # 08:30 in Los Angeles on NOW's local day: NOW is trial day 1.
 TRIAL_START = int((NOW - timedelta(hours=2)).timestamp())
@@ -1751,3 +1768,30 @@ def test_an_active_rule_never_raises_a_dry_run_env_to_on(world: World, monkeypat
     monkeypatch.setenv(push.MODE_ENV, 'dry_run')
     assert push.mode() == 'dry_run'
     assert world.run()[push.WOULD_SEND] == 1 and world.sent == []
+
+
+# ------------------------------------------------------------------ accounts that asked for deletion
+
+
+def test_a_marked_account_gets_no_push_until_the_mark_is_cleared(world: World) -> None:
+    world.add_silent_owner('other')
+    world.marks.uids = {UID}
+    outcomes = world.run()
+    assert [intent.user_id for intent in world.sent] == ['other']
+    assert outcomes['mass_send_skipped'] == 1 and world.marks.loads == 1
+    world.marks.uids = set()
+    world.run()
+    assert [intent.user_id for intent in world.sent] == ['other', UID]
+
+
+def test_no_push_goes_out_while_the_marks_cannot_be_read(world: World) -> None:
+    world.marks.readable = False
+    assert world.run()['mass_send_skipped'] == 1 and world.sent == []
+
+
+def test_a_marked_account_gets_no_trial_lesson(world: World, morning_world: Any) -> None:
+    world.newest[UID] = NOW - timedelta(minutes=40)
+    world.marks.uids = {UID}
+    assert world.run()['mass_send_skipped'] == 1 and world.sent == []
+    world.marks.uids = set()
+    assert world.run()['morning_sent'] == 1

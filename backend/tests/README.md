@@ -84,7 +84,7 @@ component coverage.
 `BACKEND_PYTEST_TIMING_SUMMARY=1` is enabled by default and prints the slowest unit tests and files.
 `test.sh` partitions selected files using `scripts/check_module_stub_pollution.py --print-isolate-set`:
 files with import-time or direct `sys.modules` mutations (or outside `tests/`) run in isolated pytest
-processes, while the clean complement runs in bounded chunks (`BACKEND_PYTEST_BATCH_CHUNK`, default and maximum `20`)
+processes, while the clean complement runs in bounded chunks (`BACKEND_PYTEST_BATCH_CHUNK`, default and maximum `60`)
 through the same `BACKEND_PYTEST_WORKERS` pool. Set `BACKEND_PYTEST_PARALLEL_SESSION=0` to fall back to
 one pytest process per file, or `BACKEND_PYTEST_FILE_ISOLATION=0` to try one pytest session with xdist.
 
@@ -117,7 +117,7 @@ credential, emulator or Parakeet model settings at import time (including transi
 `sys.modules` writers, clean-slate `sys.modules` probes, top-level `import main` files, and non-`tests/` files keep
 per-file isolation. Process profilers and the order-sensitive fixtures listed in `PROCESS_ISOLATED_TESTS` also
 run separately. The runner deals the remaining files round-robin across chunks so the heaviest files can run
-concurrently. The clean complement runs in bounded chunks of `BACKEND_PYTEST_BATCH_CHUNK` (default and maximum `20`, no
+concurrently. The clean complement runs in bounded chunks of `BACKEND_PYTEST_BATCH_CHUNK` (default and maximum `60`, no
 xdist `-n`) through the same worker pool so memory stays bounded while amortizing Python/pytest startup across
 chunks. `tests/unit/conftest.py` snapshots and restores function-scope `sys.modules` / `sys.meta_path` / root
 logging mutations per test and guards `google.cloud.firestore_v1` / `google._upb._message` identity across
@@ -164,7 +164,7 @@ the budget silently stopped blocking the moment the suite ran in one parallel se
 failure fails no individual test, it also prints a `BACKEND-UNIT-FAILED-FILE <path>` line that `test.sh` reads so
 the rerun list still names the file.
 
-Genuinely non-unit tests (real `asyncio` sleeps, network/Redis, stress, codebase-wide greps, full-app
+Genuinely non-unit tests (real `asyncio` sleeps, network/Redis, stress, codebase-wide greps over the CPU budget, full-app
 wiring, per-test fresh module reload) must be marked `@pytest.mark.slow` / `@pytest.mark.integration` so they
 leave the PR lane (`not integration and not slow`) rather than being allowlisted.
 
@@ -175,6 +175,9 @@ hour, because nothing ran the pin. If you mark a **guardrail** `slow` — a code
 an exact-set pin — add its file to `tests/slow_guardrail_manifest.txt` so
 `scripts/run-slow-guardrails-ci.sh` runs it. That lane is unselected and unconditional by design: a check
 whose job is to notice a change nobody anticipated cannot be gated on the change set that triggered the run.
+It runs on in-scope merge groups and nightly, not on pull requests, so a failure there ejects the pull request from
+the queue. A guardrail whose tests each fit the fast-unit budget does not belong in it: leave the marker off and add
+the source it reads to `SOURCE_GUARD_TESTS` in `scripts/select_backend_unit_tests.py`, so its pull request fails.
 Stress and network tests still belong in `slow` with no manifest entry.
 
 ## Asana project chooser regression

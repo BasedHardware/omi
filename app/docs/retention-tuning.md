@@ -9,7 +9,8 @@ applies.
 
 ## Values
 
-All values are whole numbers. A key left out keeps its default.
+All values are whole numbers. A key left out keeps its default. `onboarding_connect_first` and `fresh_look`
+are switches: 0 is off.
 
 | Payload key | Default | Range | What it changes |
 |---|---|---|---|
@@ -23,6 +24,8 @@ All values are whole numbers. A key left out keeps its default.
 | `sync_stall_hours` | 24 | 12–168 | Hours with no recording activity before the sync-stalled alert |
 | `sync_stall_alert_cooldown_hours` | 24 | 6–168 | Hours between two sync-stalled notifications |
 | `update_toast_after_days` | 2 | 1–30 | Days behind the store version before the update toast |
+| `onboarding_connect_first` | 0 | 0–100 | Percent of accounts whose onboarding starts with connecting an Omi, in the omi.me look (`DeviceGateFlow`). The others get the order before it. The place is permanent per account: raising the number only adds accounts |
+| `fresh_look` | 0 | 0–1 | 1: the omi.me look outside onboarding (page colour, buttons, the wash behind Home) in light mode |
 
 `quiet_row_days` cannot go below 5: the row's title says "No recordings in 5 days" in every
 locale. A shorter wait needs the title changed to take the number, which is a store build.
@@ -34,19 +37,32 @@ Two keys take a list of ids. A key left out, or an empty list, is the shipped be
 | Payload key | Ids it accepts | What it changes |
 |---|---|---|
 | `home_prompt_order` | `voice_profile`, `device_guide`, `new_owner_offer`, `free_minutes`, `locked_row`, `review` | Home shows one prompt at a time. The listed prompts are tried first, in the listed order; the ones left out follow in the shipped order (the order of this row). Nothing is ever dropped. |
-| `onboarding_skip` | `first_memory`, `device_tutorial`, `found_omi`, `ai_tools` | Onboarding steps that are not shown: the first recording, the button walkthrough after it, "How did you find us?" and the AI tools step. |
+| `onboarding_skip` | `first_memory`, `device_tutorial`, `about`, `found_omi`, `ai_tools` | Steps that are not shown: the first recording, the button walkthrough right after connecting, "What do you do?" (connect-first onboarding only), "How did you find us?" and the AI tools step. |
 
 Fixed, and refused if listed:
 
 - Home: a declined payment, the notice of an automatic move to monthly, recordings at risk on the
   phone and the plan choice always come before the six prompts above. The rows that fill an empty
   slot (switch to yearly, the discovery cards, the quiet row) keep their place too.
-- Onboarding: sign-in, the data notice, the name, every permission screen, the language and
-  pairing are always shown.
+- Onboarding: sign-in, the data notice, the name (when sign-in brought none), every permission
+  screen, the language and pairing are always shown.
 
 A skipped onboarding step sends no `Onboarding Step … Completed` event, so compare funnels by the
-steps both groups see. A new account reads the rule a few seconds after sign-in, which is before
-it reaches any of the four steps; an account that reads no answer in time sees every step.
+steps both groups see.
+
+## Connect-first onboarding and the look
+
+- **On:** `onboarding_connect_first` between 1 and 100. A new run asks once, when the reader leaves the
+  sign-up paywall. No answer by then means the previous order.
+- **Off, for a bug:** set it to 0. New runs get the previous order. Someone at or before Connect moves to it
+  at their next launch, and someone standing at Connect gets **Not Now** as soon as the app reads the answer.
+  A run past Connect ends in the order it began in: nobody is held there.
+- **Who saw what:** `Onboarding Order Shown` (`order` = `connect_first` or `previous`), once per new run
+  while the number is above 0.
+- `fresh_look` is separate, for everyone, without a control group. Set 0 and the app wears the previous look
+  again without a restart.
+- Sign-in and the data notice come before the account is known, so they wear the new look whatever the
+  payload says. Taking that back needs a Shorebird patch.
 
 ## Fail-safe rules
 
@@ -128,5 +144,5 @@ surface, read `knob.value` at the call site, add it to the table above, the regi
 as a Shorebird patch.
 
 A new id for a list goes in `RetentionList.allowed` and the code that reads it
-(`homePromptIds` in `home_prompt_slot.dart`, `_skipped` in `pocket_onboarding_flow.dart`). Do not
+(`homePromptIds` in `home_prompt_slot.dart`, `_skipped` in `pocket_onboarding_flow.dart` and `device_gate_flow.dart`). Do not
 add a step or prompt the lists above call fixed.

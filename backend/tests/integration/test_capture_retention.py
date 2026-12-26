@@ -1,21 +1,52 @@
 """Run only against an isolated, empty local emulator."""
 
 from datetime import datetime, timedelta, timezone
+import json
 import os
+from pathlib import Path
 from types import SimpleNamespace
 
 from google.api_core.exceptions import FailedPrecondition
 from google.cloud import firestore
 import pytest
+import requests
 
 from config.capture_retention import RETAINED_AT
 from database.lifecycle_metrics_queries import in_progress_capture_stock
 from scripts import retain_closed_captures as migration
+from scripts import retention_control as control
 
 pytestmark = pytest.mark.skipif(
     not os.getenv('FIRESTORE_EMULATOR_HOST', '').startswith('127.0.0.1:'),
     reason='requires a fresh loopback Firestore emulator',
 )
+
+
+def test_guard_rollback_counts_all_markers_from_runbook():
+    client = firestore.Client(project='demo-retain-rollback')
+    runbook = Path(__file__).resolve().parents[2] / 'docs/runbooks/retain-closed-captures.md'
+    rollback = runbook.read_text().split('## Guard rollback\n', 1)[1]
+    query = json.loads(rollback.split('```json\n', 1)[1].split('```', 1)[0])
+    host = os.environ['FIRESTORE_EMULATOR_HOST']
+    url = f'http://{host}/v1/projects/{client.project}/databases/(default)/documents:runAggregationQuery'
+
+    def count():
+        response = requests.post(url, json=query, timeout=10)
+        response.raise_for_status()
+        (result,) = response.json()
+        assert result['readTime']
+        return result['result']['aggregateFields']['markers']['integerValue']
+
+    client.document('users/a/conversations/unmarked').create({'status': 'in_progress'})
+    client.document('users/b/conversations/unmarked').create({'record_audio_closed': True})
+    assert count() == '0'
+    now = datetime.now(timezone.utc)
+    client.document('users/b/conversations/statusless').create({RETAINED_AT: now})
+    assert count() == '1'
+    client.document('users/a/conversations/marked').create({'status': 'completed', RETAINED_AT: now})
+    assert count() == '2'
+    client.document('users/b/conversations/null').create({RETAINED_AT: None})
+    assert count() == '3'
 
 
 def test_retained_stock_above_cap():
@@ -92,24 +123,32 @@ def test_migration_interrupt_retry_race_and_rollback(tmp_path, monkeypatch):
     dry = migration.run(client, db, args)
     assert (dry['scan_complete'], dry['eligible'], dry['skipped'], dry['marked']) == (1, 52, 2, 0)
     assert rows.document('old00').get().to_dict() == original
+    control.initialize(client)
+
+    def authorized_run():
+        epoch = control.arm(client, control.hold(client), db, args.rollback)
+        return migration.run(client, db, args, epoch=epoch)
+
     args.apply = True
     batch_type = type(client.batch())
     commit = batch_type.commit
 
     def lose_ack(batch, **kw):
-        commit(batch, **kw)
-        raise KeyboardInterrupt
+        results = commit(batch, **kw)
+        if len(results) > 1:
+            raise KeyboardInterrupt
+        return results
 
     with monkeypatch.context() as patch:
         patch.setattr(batch_type, 'commit', lose_ack)
         with pytest.raises(KeyboardInterrupt):
-            migration.run(client, db, args)
+            authorized_run()
     db.close()
     db = migration.checkpoint(path, False)
     args.pages = 3
-    assert migration.run(client, db, args)['marked'] == 52
+    assert authorized_run()['marked'] == 52
     assert len(calls) == 52 and all(action == 'block' for _, action in calls)
-    assert migration.run(client, db, args)['remaining'] == 0
+    assert authorized_run()['remaining'] == 0
     tagged = rows.document('old00').get().to_dict()
     assert tagged.pop(RETAINED_AT)
     assert tagged == original
@@ -119,17 +158,17 @@ def test_migration_interrupt_retry_race_and_rollback(tmp_path, monkeypatch):
     args.rollback, args.apply = True, False
     rows.document('old01').update({RETAINED_AT: before})
     with pytest.raises(ValueError):
-        migration.run(client, db, args)
+        authorized_run()
     with monkeypatch.context() as patch:
         patch.setattr(batch_type, 'commit', lose_ack)
         with pytest.raises(KeyboardInterrupt):
-            migration.run(client, db, args)
+            authorized_run()
     db.close()
     db = migration.checkpoint(path, False)
     assert migration.summary(db)['pending'] == 50
-    resumed = migration.run(client, db, args)
+    resumed = authorized_run()
     assert (resumed['undone'], resumed['changed'], resumed['pending']) == (51, 1, 0)
-    assert migration.run(client, db, args)['remaining'] == 0
+    assert authorized_run()['remaining'] == 0
     assert sum(action == 'check-undo' for _, action in calls) == 51
     assert sum(action == 'undo' for _, action in calls) == 51
     assert rows.document('old00').get().to_dict() == original
@@ -147,6 +186,8 @@ def test_precondition_rejects_eligibility_race(tmp_path, monkeypatch):
     doc.create(dict(status='in_progress', record_audio_closed=True, finished_at=migration.CUTOFF - timedelta(days=1)))
     db = migration.checkpoint(tmp_path / 'private.sqlite', True)
     assert not migration.scan_page(client, db)
+    control.initialize(client)
+    args = SimpleNamespace(apply=True, rollback=False, expected_eligible=1, pages=1, rate=200)
     get_all = client.get_all
 
     def race(*args, **kwargs):
@@ -157,9 +198,11 @@ def test_precondition_rejects_eligibility_race(tmp_path, monkeypatch):
     with monkeypatch.context() as patch:
         patch.setattr(client, 'get_all', race)
         with pytest.raises(FailedPrecondition):
-            migration.write_page(client, db, False)
+            migration.run(client, db, args, epoch=control.arm(client, control.hold(client), db, False))
     with pytest.raises(ValueError):
-        migration.write_page(client, db, False)
-    assert migration.summary(db)['changed'] == 1
+        migration.run(client, db, args, epoch=control.arm(client, control.hold(client), db, False))
+    # The precondition failed after block. Do not discard pending privacy work as drift.
+    assert migration.summary(db)['pending'] == 1
+    assert control.hold(client).get('state') == 'stopped'
     assert RETAINED_AT not in doc.get().to_dict()
     db.close()

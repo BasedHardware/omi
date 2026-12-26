@@ -1,10 +1,12 @@
 import 'package:omi/pages/paywall/new_owner_offer_sheet.dart';
+import 'package:omi/pages/onboarding/widgets/onboarding_step_layout.dart';
 import 'package:omi/providers/auth_provider.dart';
 import 'package:omi/backend/http/api/account_deletion.dart';
 import 'package:omi/backend/http/api_result.dart';
 import 'dart:async';
 
 import 'package:clock/clock.dart';
+import 'package:omi/services/notifications.dart' show NotificationUtil;
 import 'package:omi/services/onboarding_sync_runtime.dart';
 import 'onboarding_step_telemetry.dart';
 import 'package:omi/utils/platform/platform_manager.dart';
@@ -17,6 +19,8 @@ import 'package:omi/backend/preferences.dart';
 import 'package:omi/pages/home/page.dart';
 import 'package:omi/pages/onboarding/ai_consent_widget.dart';
 import 'package:omi/pages/onboarding/auth.dart';
+import 'package:omi/pages/onboarding/device_gate/device_gate_flow.dart';
+import 'package:omi/pages/onboarding/device_gate/device_gate_state.dart';
 import 'package:omi/pages/onboarding/signup_offers.dart';
 import 'package:omi/pages/onboarding/variants/pocket/pocket_onboarding_flow.dart';
 import 'package:omi/pages/paywall/trial_upsell_sheet.dart';
@@ -26,7 +30,7 @@ import 'package:omi/services/experiments/onboarding_paywall_hard_position.dart';
 import 'package:omi/services/experiments/onboarding_trial_paywall_placement.dart';
 import 'package:omi/services/experiments/paywall_decline_experiment.dart';
 import 'package:omi/services/experiments/paywall_experiment.dart';
-import 'package:omi/pages/onboarding/widgets/onboarding_step_layout.dart';
+import 'package:omi/services/retention_tuning.dart';
 import 'package:omi/providers/home_provider.dart';
 import 'package:omi/providers/usage_provider.dart';
 import 'package:omi/services/auth_service.dart';
@@ -107,6 +111,7 @@ class _OnboardingWrapperState extends State<OnboardingWrapper> with SingleTicker
     // Start initial animations
     _backgroundAnimationController.forward();
     WidgetsBinding.instance.addPostFrameCallback((_) async {
+      if (mounted && _entryPage != null) unawaited(NotificationUtil.clearLaunchBadge());
       if (!widget.forceAuthPage && AuthService.instance.isSignedIn()) {
         if (mounted) {
           context.read<HomeProvider>().setupHasSpeakerProfile();
@@ -472,7 +477,7 @@ class _OnboardingWrapperState extends State<OnboardingWrapper> with SingleTicker
       final placement = plan == null ? _placement() : null;
       final afterConnect = placement == SignupOffers.afterConnect;
       final both = placement == SignupOffers.both;
-      final resumesPastConnect = PocketOnboardingFlow.resumesPastPairing(uid);
+      final resumesPastConnect = DeviceGateFlow.resumesPastConnect(uid) || PocketOnboardingFlow.resumesPastPairing(uid);
       if (plan != null) {
         if (!plan.atEnd) {
           await _showPlannedPaywall(plan);
@@ -494,24 +499,48 @@ class _OnboardingWrapperState extends State<OnboardingWrapper> with SingleTicker
         await (afterConnect ? _showOffersAfterConnect() : _showSecondPaywall());
         if (!mounted) return;
       }
+      Future<bool> onComplete({required bool paywallShown}) =>
+          _finishOnboarding(paywallShown: paywallShown || _signupPaywallShown, plan: plan);
+      final afterPairing = afterConnect
+          ? _showOffersAfterConnect
+          : both
+              ? _showSecondPaywall
+              : null;
+      final connectFirst = _connectFirst(uid);
+      // Who was shown which order, while both are given out; a relaunch in the middle is not a new run.
+      if (DeviceGateFlow.savedStep(uid) == null &&
+          !PocketOnboardingFlow.resumes(uid) &&
+          RetentionKnob.onboardingConnectFirst.value > 0) {
+        const TypedEvents().emit(OnboardingOrderShown(
+          order: connectFirst ? OnboardingOrderShownOrder.connectFirst : OnboardingOrderShownOrder.previous,
+        ));
+      }
       await routeToPage(
         context,
-        PocketOnboardingFlow(
-          onComplete: ({required bool paywallShown}) =>
-              _finishOnboarding(paywallShown: paywallShown || _signupPaywallShown, plan: plan),
-          afterPairing: afterConnect
-              ? _showOffersAfterConnect
-              : both
-                  ? _showSecondPaywall
-                  : null,
-        ),
+        connectFirst
+            ? DeviceGateFlow(
+                onComplete: onComplete,
+                onUseDifferentAccount: _useDifferentAccount,
+                onAlreadyFinished: () => unawaited(_routeHome(context)),
+                readStanding: _rerunForTesting ? () async => DeviceGateStanding.newcomer : readDeviceGateStanding,
+                afterPairing: afterPairing,
+              )
+            : PocketOnboardingFlow(onComplete: onComplete, afterPairing: afterPairing),
       );
     } finally {
       if (mounted) setState(() => _enteringSteps = false);
     }
   }
 
-  /// "Use a Different Account" on the consent step: sign out and start again from the beginning.
+  /// Whether this run starts with an Omi ([DeviceGateFlow]). One past Connect ends in the order it
+  /// began in; a new one, or one up to Connect, follows the tuning payload as it is here, after
+  /// the paywall.
+  bool _connectFirst(String uid) =>
+      DeviceGateFlow.resumesPastConnect(uid) ||
+      !PocketOnboardingFlow.resumes(uid) && RetentionTuning.picks(RetentionKnob.onboardingConnectFirst);
+
+  /// "Use a Different Account" on the consent and connect steps: sign out and start again from the
+  /// beginning.
   Future<void> _useDifferentAccount() async {
     _closeEnrollment();
     final navigator = Navigator.of(context, rootNavigator: true);
@@ -591,10 +620,7 @@ class _OnboardingWrapperState extends State<OnboardingWrapper> with SingleTicker
         body: Stack(
           children: [
             _background(),
-            OnboardingStepLayout(
-              reserveHeader: false,
-              child: _enteringSteps || page == null ? const SizedBox.shrink() : pages[page],
-            ),
+            if (!_enteringSteps && page != null) Positioned.fill(child: pages[page]),
           ],
         ),
       ),

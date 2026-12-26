@@ -450,7 +450,9 @@ def _copy_timing_fixture(backend):
     (backend / 'tests/unit').mkdir(parents=True)
     (backend / 'testing').mkdir()
     shutil.copy2(source / 'tests/conftest.py', backend / 'tests/conftest.py')
+    shutil.copy2(source / 'testing/fast_collect.py', backend / 'testing/fast_collect.py')
     shutil.copy2(source / 'testing/hermetic_network.py', backend / 'testing/hermetic_network.py')
+    shutil.copy2(source / 'testing/import_isolation.py', backend / 'testing/import_isolation.py')
 
 
 def test_call_cpu_subtracts_the_outermost_cold_import(tmp_path):

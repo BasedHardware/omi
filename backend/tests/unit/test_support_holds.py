@@ -159,7 +159,7 @@ class _Storage:
         self.blobs[(bucket_name, name)] = blob
         return blob
 
-    def list_blobs(self, bucket, prefix, max_results=None, page_size=None):
+    def list_blobs(self, bucket, prefix, max_results=None, page_size=None, versions=False):
         self.listed.append((bucket, prefix, page_size if page_size is not None else max_results))
         rows = [
             blob for (b_name, name), blob in sorted(self.blobs.items()) if b_name == bucket and name.startswith(prefix)
@@ -420,7 +420,7 @@ def test_released_hold_is_never_review_overdue(client):
 def test_operator_cli_wires_every_group_and_audits_the_run(client, capsys, monkeypatch):
     parser = ops.build_parser()
     groups = {action.dest: action for action in parser._actions}["group"].choices
-    assert set(groups) == {"hold", "retention", "dsar", "account", "transcription-credit"}
+    assert set(groups) == {"hold", "deletion-request", "retention", "dsar", "account", "transcription-credit"}
     with pytest.raises(SystemExit):
         parser.parse_args(["hold", "list"])  # --ticket/--actor/--reason are required
 

@@ -194,15 +194,6 @@ def mark_device_tool_inflight(uid: str, call_id: str) -> None:
     redis_client.setex(device_tool_inflight_key(uid, call_id), DEVICE_TOOL_RESULT_TTL_SECONDS, '1')
 
 
-def claim_device_tool_inflight(uid: str, call_id: str) -> bool:
-    """Consume the in-flight marker, returning whether this call was expected.
-
-    DELETE reports how many keys it removed, so the check and the consume are one
-    atomic operation: two racing submissions cannot both be accepted.
-    """
-    return bool(redis_client.delete(device_tool_inflight_key(uid, call_id)))
-
-
 def clear_device_tool_inflight(uid: str, call_id: str) -> None:
     try:
         redis_client.delete(device_tool_inflight_key(uid, call_id))

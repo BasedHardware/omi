@@ -11,6 +11,7 @@ from fastapi.testclient import TestClient
 
 from tests.unit.fixtures.subscription_mutation import subscription_locks  # noqa: F401
 from models.users import PlanType, Subscription, SubscriptionStatus
+from database import checkout_intents
 from routers import payment, redeem_code
 from utils import prepaid_code_redemption as prepaid
 from utils import promotion_redemption as redemption
@@ -99,6 +100,10 @@ def case(subscription_locks, monkeypatch):
         lambda **kw: SimpleNamespace(data=[stripe.PromotionCode.construct_from(promo, 'fake')]),
     )
     monkeypatch.setattr(stripe.Coupon, 'retrieve', lambda *a, **kw: stripe.Coupon.construct_from(coupon, 'fake'))
+    stub(checkout_intents, 'rollout', 'qa')
+    stub(checkout_intents, 'intent', {'seed': 'fixture', 'customer': 'cus_fixture'})
+    stub(stripe.Subscription, 'search', SimpleNamespace(data=[]))
+    stub(stripe.checkout.Session, 'list', SimpleNamespace(data=[]))
     state.checkout = stub(
         stripe.checkout.Session, 'create', SimpleNamespace(id='cs_fixture', url='https://example.com')
     )
@@ -298,3 +303,14 @@ def test_no_stripe_write_if_subscription_lock_unavailable(case, subscription_loc
     case.schedule.assert_not_called()
     case.claim.assert_not_called()
     case.deactivate.assert_not_called()
+
+
+@pytest.mark.parametrize('path', [CHANGE, REDEEM])
+def test_prepaid_account_lock_blocks_plan_and_promotion_before_subscription_write(case, monkeypatch, path):
+    monkeypatch.setattr(payment.subscription_mutation, 'trial_overlap_enabled', lambda uid: True)
+    with payment.subscription_mutation.claim_lock('fixture'):
+        response = case.client.post(path, json={'price_id': YEAR} if path == CHANGE else {'code': 'TEST'})
+    assert response.status_code == 503
+    case.modify.assert_not_called()
+    case.schedule.assert_not_called()
+    case.claim.assert_not_called()

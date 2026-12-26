@@ -1,8 +1,35 @@
 # Pre-registration: a paywall with or without a close, at the start or the end of onboarding (`onboarding-paywall-hard-position`)
 
-**Status: built, not enrolling.** No rule exists. Nik ordered the test on Dec 21 2026; the rule is
-created by the launch owner once the preconditions at the end of this page are closed. The paywall,
-prices, trial terms and plans are the shipped ones in every arm.
+**Status: enrolling since 2026-12-22**, Omi rule v327, PostHog 715894 (results only). Nik ordered
+the test on Dec 21 2026. The paywall, prices, trial terms and plans are the shipped ones in every
+arm.
+
+## Changes since launch
+
+- **2026-12-24 14:29 UTC, rule v327:** weights went from 25/25/25/25 to `soft_start` 50 and
+  `hard_start` 50. `soft_end` and `hard_end` stay in the payload at 0, so they take no new readers
+  and keep the ones they have. Nik's experiments consultant asked for it, so the two start arms fill
+  twice as fast. The start arms were 1:1 before and after, so their data can be pooled. The
+  comparison of start against end stops at the accounts enrolled by then. A pooled hard against
+  soft comparison must be split by position or use the start arms only.
+- **2026-12-23 23:31 UTC, inside Superwall:** English iOS readers get one of two versions of the
+  same paywall, 50/50: a close button, or a text link that closes it. A hard arm hides both.
+
+## Stop and read plan, set Dec 24 2026 before any paid result
+
+This replaces the sample size, the decision rule's enrolment targets and the 300-per-arm safety stop
+in the pre-registration below.
+
+- Enrol to 600 exposed accounts in each start arm, about Dec 31, 2026. No winner is called earlier.
+- Read paid subscriptions per exposed account on Jan 8, 2027, with connected hours per account.
+- Stop earlier only for harm (a broken paywall, crashes, failing purchases) or on the word of Nik or
+  his experiments consultant.
+- Report the accounts in `soft_end` and `hard_end` separately. Never pool them into the start arms.
+- 600 per arm finds only a large paid difference, about 45% relative. A smaller gap
+  reads as "not shown", not as "no effect".
+- Shipping a hard arm stays Nik's call.
+
+## Pre-registration
 
 **Question.** Two questions in one test, read as two main effects and their interaction:
 1. Does a paywall the reader cannot close start more subscriptions per onboarding entrant than the
@@ -14,10 +41,8 @@ prices, trial terms and plans are the shipped ones in every arm.
 - Nik, Dec 21 2026: some readers get a paywall with no close, and the read is total conversion into
   a subscription; a paywall at the very end of onboarding may do better because the reader has
   already put in the work. One test over soft/hard and start/end.
-- Dec 12 to 18, 2026: 20.3% of first-time onboarding entrants started a trial or a paid
-  subscription within 3 days (486 of 2,389; iOS 21.7%, Android 17.7%). 91% of entrants saw the
-  sign-up paywall, and 74% of those who saw it also saw the 30-day downsell, so about three in
-  four close the first paywall.
+- Most first-time onboarding entrants see the sign-up paywall, and most of those close it. The rates
+  are private.
 - Test 3 (`onboarding-trial-paywall-after-connect`) moves the paywall to the Connect step on
   Android only. This test moves it past every step and covers iOS, where Superwall draws the
   paywall.
@@ -147,11 +172,9 @@ A hard arm is expected to finish onboarding less often: a reader who will not st
 pass. That cost is read on connected hours, paid invoices and revenue per exposed entrant, not on
 `Onboarding Completed` alone.
 
-**Sample size.** Dec 12 to 18, 2026, accounts that first opened the onboarding paywall per day:
-iOS 222, Android 102 (Dec 12 to 20). That is the eligible flow: 324 a day, 81 per arm (iOS 56,
-Android 25). Entrants at consent: iOS 237, Android 119.
+**Sample size.** The daily count of eligible accounts is private.
 - Main effects (two arms against two): 2,600 per side, 1,300 per arm, detects a 15% relative
-  change from 22% (3.3 points) at 80% power, two-sided 5%. About 16 days of enrolment.
+  change at 80% power, two-sided 5%. About 16 days of enrolment.
 - One arm against control, and the interaction: 2,600 per arm, about 32 days.
 - A 10% relative change needs 2,900 per arm for a main effect, about 36 days.
 Add 7 days for the primary metric and 21 for paid invoices. iOS showed no sign-up paywall on

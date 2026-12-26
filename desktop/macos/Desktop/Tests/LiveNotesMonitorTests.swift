@@ -5,6 +5,44 @@ import XCTest
 
 @MainActor
 final class LiveNotesMonitorTests: XCTestCase {
+  private let owner = RuntimeOwnerAuthorityTestFixture()
+
+  override func setUp() async throws {
+    await owner.establish(authOwnerID: "live-notes-owner")
+  }
+
+  override func tearDown() async throws {
+    await owner.restore()
+  }
+
+  func testNoNoteIsRequestedWithoutASignedInSession() async throws {
+    let generator = FakeLiveNoteGenerator(results: [.success("after signing in")])
+    let storage = FakeLiveNoteStorage()
+    let monitor = LiveNotesMonitor(
+      noteGeneratorFactory: { generator },
+      noteStorage: storage,
+      entitlementDecision: { .allowManagedProactivity }
+    )
+    monitor.startSession(sessionId: 42)
+    await waitForSessionLoad(storage)
+
+    await owner.establish(authOwnerID: nil)
+    monitor.handleSegmentsUpdate([segment(text: words(50, prefix: "first"), start: 0, end: 1)])
+    await waitForAsyncWorkToSettle()
+    let signedOutPrompts = await generator.prompts().count
+    XCTAssertEqual(signedOutPrompts, 0)
+    XCTAssertFalse(monitor.isGenerating)
+
+    await owner.establish(authOwnerID: "live-notes-owner")
+    monitor.handleSegmentsUpdate([
+      segment(text: words(50, prefix: "first"), start: 0, end: 1),
+      segment(text: words(50, prefix: "second"), start: 1, end: 2),
+    ])
+    await waitUntil("the next note is generated once signed in") {
+      monitor.notes.map(\.text) == ["after signing in"] && !monitor.isGenerating
+    }
+  }
+
   func testAiGenerationSuccessPersistsAndAppendsNote() async throws {
     let generator = FakeLiveNoteGenerator(results: [.success("\"Project timeline settled\"")])
     let storage = FakeLiveNoteStorage()
@@ -309,6 +347,26 @@ final class LiveNotesMonitorTests: XCTestCase {
       monitor.notes.map(\.text) == ["typed by the user"]
     }
     XCTAssertEqual(monitor.notes.first?.isAiGenerated, false)
+  }
+
+  func testManualNoteThatCannotBeStoredIsHandedBack() async throws {
+    let storage = FakeLiveNoteStorage(
+      createError: DatabaseError(resultCode: .SQLITE_FULL, message: "disk full"))
+    let monitor = LiveNotesMonitor(
+      noteGeneratorFactory: { FakeLiveNoteGenerator(results: []) },
+      noteStorage: storage,
+      entitlementDecision: { .allowManagedProactivity }
+    )
+    let failures = TestCounter()
+
+    monitor.addManualNote(text: "typed after the recording stopped") { failures.value += 1 }
+    XCTAssertEqual(failures.value, 1)
+
+    monitor.startSession(sessionId: 42)
+    await waitForSessionLoad(storage)
+    monitor.addManualNote(text: "typed while the disk is full") { failures.value += 1 }
+    await waitUntil("failed note reported") { failures.value == 2 }
+    XCTAssertTrue(monitor.notes.isEmpty)
   }
 
   func testTypedPlanGatedFailureCallsGeneratorOnceAndSkipsErrorLog() async throws {

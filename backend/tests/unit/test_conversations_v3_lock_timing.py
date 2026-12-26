@@ -148,7 +148,9 @@ def test_locked_refinement_keeps_earliest_id_notes_and_single_copy_of_audio():
     assert rebuilt['recording_pieces'] == merged['recording_pieces']
 
 
-@pytest.mark.parametrize('field', ['manual_end', 'v3_open_locked', 'v3_unlocked', 'v3_process_pending'])
+@pytest.mark.parametrize(
+    'field', ['manual_end', 'v3_open_locked', 'v3_unlocked', 'v3_process_pending', 'v3_quiet_repair']
+)
 def test_locked_refinement_respects_finalization_barriers(field):
     from utils.conversations.v3 import refinement
 

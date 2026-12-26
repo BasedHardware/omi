@@ -12,6 +12,7 @@ import { Label } from "@/components/ui/label";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { Button } from "@/components/ui/button";
+import { isPersona } from "@/lib/app-rows";
 import type { OmiApp } from "@/lib/services/omi-api/types";
 import { useAuthFetch } from "@/hooks/useAuthToken";
 import { Loader2, Save, UploadCloud } from "lucide-react";
@@ -110,7 +111,8 @@ export function EditAppDrawer({
       if (hasMemories && memoryPrompt)
         form.append("memory_prompt", memoryPrompt);
       if (hasChat && chatPrompt) form.append("chat_prompt", chatPrompt);
-      if (hasPersona && personaPrompt)
+      // Omi may have rewritten the prompt since this drawer was opened, so it is sent only if edited here.
+      if (hasPersona && personaPrompt && personaPrompt !== app.persona_prompt)
         form.append("persona_prompt", personaPrompt);
 
       // Image precedence: uploaded file > picked thumbnail > typed URL
@@ -171,6 +173,9 @@ export function EditAppDrawer({
                 id="description"
                 rows={4}
                 value={description}
+                placeholder={
+                  isPersona(app) ? "Written by Omi, not shown" : undefined
+                }
                 onChange={(e) => setDescription(e.target.value)}
               />
             </div>
@@ -206,6 +211,7 @@ export function EditAppDrawer({
                   id="persona_prompt"
                   rows={3}
                   value={personaPrompt}
+                  placeholder="Written by Omi, not shown. Text entered here replaces it."
                   onChange={(e) => setPersonaPrompt(e.target.value)}
                 />
               </div>
