@@ -463,7 +463,6 @@ __all__ = [
     "L1MemoryArchiveClass",
     "L1MemoryArchiveItem",
     "LifecycleState",
-    "DURABLE_MEMORY_PATCH_FACT_SOURCE",
     "WorkingMemoryObservation",
     "WorkingObservation",
     "WorkingObservationArchiveItem",
