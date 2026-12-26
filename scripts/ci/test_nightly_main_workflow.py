@@ -132,7 +132,16 @@ REMOVED_NIGHTLY_JOBS = {
         "ios-compile-check-merge-group",
     },
     "repo-checks.yml": {"metadata-preflight"},
-    "backend-hermetic-e2e.yml": {"replay-harness-phase0a-gauntlet"},
+    "backend-hermetic-e2e.yml": {
+        "replay-harness-phase0a-gauntlet",
+        # SCA-9202: merge groups use the shared scope and hermetic-e2e jobs.
+        "hermetic-e2e-merge-group",
+        "listen-pusher-stack-gauntlet-merge-group",
+        "sync-cloud-tasks-stack-gauntlet-merge-group",
+        "cancel-failed-hermetic-e2e-merge-group",
+        "cancel-failed-listen-pusher-stack-gauntlet-merge-group",
+        "cancel-failed-sync-cloud-tasks-stack-gauntlet-merge-group",
+    },
     # Ran on main pushes only, where its one output was always false.
     "backend-go-checks.yml": {"port-tasks"},
 }
@@ -322,14 +331,6 @@ INTENTIONAL_BUDGET_CHANGES = {
     ("backend-hermetic-e2e.yml", "hermetic-e2e", "timeout-minutes"): "25",
     ("backend-hermetic-e2e.yml", "listen-pusher-stack-gauntlet", "timeout-minutes"): "30",
     ("backend-hermetic-e2e.yml", "sync-cloud-tasks-stack-gauntlet", "timeout-minutes"): "30",
-    # These merge-group-only lanes self-scope so the queue path skips the
-    # separate detector runner. They are excluded from the pinned nightly graph.
-    ("backend-hermetic-e2e.yml", "hermetic-e2e-merge-group", "runs-on"): "ubuntu-latest",
-    ("backend-hermetic-e2e.yml", "hermetic-e2e-merge-group", "timeout-minutes"): "25",
-    ("backend-hermetic-e2e.yml", "listen-pusher-stack-gauntlet-merge-group", "runs-on"): "ubuntu-latest",
-    ("backend-hermetic-e2e.yml", "listen-pusher-stack-gauntlet-merge-group", "timeout-minutes"): "30",
-    ("backend-hermetic-e2e.yml", "sync-cloud-tasks-stack-gauntlet-merge-group", "runs-on"): "ubuntu-latest",
-    ("backend-hermetic-e2e.yml", "sync-cloud-tasks-stack-gauntlet-merge-group", "timeout-minutes"): "30",
     # The Android merge-group copies never start (the workflow has no
     # merge_group trigger); test_android_maven_mirror.py still reads them.
     ("mobile-app-checks.yml", "android-compile-smoke-merge-group", "runs-on"): "ubuntu-latest",

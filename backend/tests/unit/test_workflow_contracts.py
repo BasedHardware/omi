@@ -1233,82 +1233,54 @@ def test_backend_unit_suite_gate_rejects_two_shard_verdicts(shard, pr_shard, tmp
     assert _run_step("set -e\n" + step["run"], env, {}, tmp_path)[0].returncode != 0
 
 
-def test_backend_hermetic_merge_group_work_self_scopes_and_gate_fails_closed():
-    repo = BACKEND_DIR.parent
-    workflow_path = repo / ".github/workflows/backend-hermetic-e2e.yml"
-    workflow = yaml.safe_load(workflow_path.read_text(encoding="utf-8"))
-    if "on" not in workflow and True in workflow:
-        workflow["on"] = workflow.pop(True)
+def test_backend_hermetic_merge_groups_run_only_the_e2e_job_and_fail_closed(tmp_path):
+    workflow = yaml.safe_load(
+        (BACKEND_DIR.parent / ".github/workflows/backend-hermetic-e2e.yml").read_text(encoding="utf-8")
+    )
     jobs = workflow["jobs"]
-    assert jobs["scope"]["if"] == (
-        "${{ (github.event_name != 'pull_request' || !github.event.pull_request.draft)"
-        " && github.event_name != 'merge_group' }}"
-    )
+    assert (workflow.get("on") or workflow[True])["merge_group"] == {"types": ["checks_requested"]}
+    assert "github.event_name != 'merge_group'" not in jobs["scope"]["if"]
+    assert "merge_group" not in jobs["hermetic-e2e"]["if"]
+    for job_id in ("listen-pusher-stack-gauntlet", "sync-cloud-tasks-stack-gauntlet", "pipeline-lab-scenarios"):
+        assert "&& github.event_name != 'merge_group' &&" in " ".join(jobs[job_id]["if"].replace("(", "").split())
+    assert "github.event_name == 'schedule'" in jobs["post-merge-failure-issues"]["if"]
 
-    merge_group_jobs = (
-        "hermetic-e2e-merge-group",
-        "listen-pusher-stack-gauntlet-merge-group",
-        "sync-cloud-tasks-stack-gauntlet-merge-group",
-    )
-    for job_id in merge_group_jobs:
-        job = jobs[job_id]
-        assert job["if"] == "github.event_name == 'merge_group'"
-        assert "needs" not in job
-        checkout = next(i for i, step in enumerate(job["steps"]) if step.get("uses") == "actions/checkout@v7")
-        scope = next(i for i, step in enumerate(job["steps"]) if step.get("uses") == "./.github/actions/detect-changes")
-        # Checkout hygiene only (the hydration recovery) may sit between the
-        # checkout and the self-scoping step; no real work may run first.
-        between = job["steps"][checkout + 1 : scope]
-        assert [step.get("name") for step in between] == ["Recover checkout after a truncated blob fetch"]
-        assert job["steps"][checkout].get("continue-on-error") is True
-        assert job["steps"][scope]["with"]["backend_hermetic"] == "true"
-        assert job["steps"][scope].get("continue-on-error") is True
-        assert any(
-            "steps.merge_group_scope.outputs.applies != 'false'" in str(step.get("if", ""))
-            for step in job["steps"][scope + 1 :]
-        )
+    # One run holds two standard runners, not four: sync starts after listen and
+    # the pipeline lab after hermetic-e2e, whatever their results (SCA-9202).
+    assert jobs["hermetic-e2e"]["needs"] == jobs["listen-pusher-stack-gauntlet"]["needs"] == "scope"
+    assert jobs["sync-cloud-tasks-stack-gauntlet"]["needs"] == ["scope", "listen-pusher-stack-gauntlet"]
+    assert jobs["pipeline-lab-scenarios"]["needs"] == ["scope", "hermetic-e2e"]
+    for job_id in ("sync-cloud-tasks-stack-gauntlet", "pipeline-lab-scenarios"):
+        assert "!cancelled()" in jobs[job_id]["if"]
 
-    gate = jobs["merge-gate"]
-    assert set(merge_group_jobs) <= set(gate["needs"])
-    gate_text = (
-        workflow_path.read_text(encoding="utf-8")
-        .split("  merge-gate:\n", 1)[1]
-        .split("  post-merge-failure-issues:\n", 1)[0]
-    )
-    assert 'if [[ "$SCOPE_RESULT" != \'skipped\' ]]' in gate_text
-    assert 'if [[ "$scope_ready" != true ]]' in gate_text
-    assert 'if [[ "$result" != success ]]' in gate_text
-    assert 'if [[ "$selected" != true && "$selected" != false ]]' in gate_text
-    assert (
-        "steps.merge_group_scope.outputs.run_listen == 'true'"
-        in jobs["listen-pusher-stack-gauntlet-merge-group"]["outputs"]["scope_ready"]
-    )
-    assert (
-        "steps.merge_group_scope.outputs.run_sync == 'true'"
-        in jobs["sync-cloud-tasks-stack-gauntlet-merge-group"]["outputs"]["scope_ready"]
-    )
+    run = "set -e\n" + jobs["merge-gate"]["steps"][0]["run"]
 
-    # PR jobs retain the shared scope dependency and applicability expression.
-    # Sync starts after listen and the pipeline lab after hermetic-e2e, whatever
-    # their results: one run holds two standard runners, not four (SCA-9202).
-    for job_id, needs in (
-        ("hermetic-e2e", "scope"),
-        ("listen-pusher-stack-gauntlet", "scope"),
-        ("sync-cloud-tasks-stack-gauntlet", ["scope", "listen-pusher-stack-gauntlet"]),
-    ):
-        assert jobs[job_id]["needs"] == needs
-        assert ("!cancelled()" in jobs[job_id]["if"]) == (needs != "scope")
-        assert "needs.scope.outputs.applies" in jobs[job_id]["if"]
+    def gate(**overrides: str) -> bool:
+        env = {
+            "EVENT_NAME": "merge_group",
+            "SCOPE_RESULT": "success",
+            "SCOPE_APPLIES": "true",
+            "FULL_CI": "true",
+            "RUN_LISTEN": "true",
+            "RUN_SYNC": "true",
+            "TRAIN_PR": "false",
+            "HERMETIC_E2E_RESULT": "success",
+            "LISTEN_PUSHER_RESULT": "skipped",
+            "SYNC_CLOUD_TASKS_RESULT": "skipped",
+            "GITHUB_STEP_SUMMARY": str(tmp_path / "summary.md"),
+            **overrides,
+        }
+        return _run_step(run, env, {}, tmp_path)[0].returncode == 0
 
-    pipeline_lab = jobs["pipeline-lab-scenarios"]
-    assert pipeline_lab["needs"] == ["scope", "hermetic-e2e"]
-    assert "!cancelled()" in pipeline_lab["if"]
-    assert any(
-        step.get("uses") == "./.github/actions/detect-changes"
-        and step.get("if") == "github.event_name == 'merge_group'"
-        and step["with"]["backend_hermetic"] == "true"
-        for step in pipeline_lab["steps"]
-    )
+    assert gate()
+    assert gate(SCOPE_APPLIES="false", HERMETIC_E2E_RESULT="skipped")
+    # A timed-out job reports cancelled, and nothing supersedes a merge group.
+    for result in ("failure", "cancelled", "skipped"):
+        assert not gate(HERMETIC_E2E_RESULT=result), result
+        assert not gate(SCOPE_RESULT=result, SCOPE_APPLIES="", HERMETIC_E2E_RESULT="skipped"), result
+    assert not gate(SCOPE_APPLIES="", HERMETIC_E2E_RESULT="skipped")
+    # The fork deferral is for pull requests: a missing tier never skips the queue's run.
+    assert not gate(FULL_CI="", HERMETIC_E2E_RESULT="skipped")
 
 
 def test_python_cli_fork_deferral_uses_the_standard_notice():
@@ -1467,18 +1439,6 @@ def _mobile_eligibility_env(**overrides: str) -> dict[str, str]:
     "workflow, gate_id, gate_name, work_ids, scope_env, result_prefixes",
     [
         (
-            "backend-hermetic-e2e.yml",
-            "merge-gate",
-            "Backend Hermetic Merge Gate",
-            [
-                "hermetic-e2e-merge-group",
-                "listen-pusher-stack-gauntlet-merge-group",
-                "sync-cloud-tasks-stack-gauntlet-merge-group",
-            ],
-            {"SCOPE_RESULT": "skipped"},
-            ["MG_HERMETIC", "MG_LISTEN", "MG_SYNC"],
-        ),
-        (
             "desktop-swift-ci.yml",
             "desktop-swift",
             "Desktop Swift Build & Tests",
@@ -1535,9 +1495,6 @@ def test_merge_group_cancellation_is_isolated_and_fails_closed(
     env = {"EVENT_NAME": "merge_group", "GITHUB_STEP_SUMMARY": str(tmp_path / "summary.md"), **scope_env}
     for prefix in result_prefixes:
         env[f"{prefix}_RESULT"] = "success"
-        if prefix.startswith("MG_"):
-            env[f"{prefix}_SCOPE_READY"] = "true"
-            env[f"{prefix}_SELECTED"] = "true"
     # The default Actions bash runner enables errexit.
     script = "set -e\n" + step["run"]
     passed, _ = _run_step(script, env, {}, tmp_path)

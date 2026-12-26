@@ -102,15 +102,14 @@ runs:
       shell: bash
       env:
         EVENT_NAME: ${{ github.event_name }}
-        PR_BASE_REF: ${{ github.base_ref }}
+        PR_BASE_REF: ${{ github.base_ref || github.event.merge_group.base_ref }}
         PUSH_BEFORE: ${{ github.event.before }}
-        MERGE_GROUP_BASE_SHA: ${{ github.event.merge_group.base_sha }}
       run: |
         set -euo pipefail
+        PR_BASE_REF="${PR_BASE_REF#refs/heads/}"
         case "$EVENT_NAME" in
-          pull_request) git fetch --unshallow --filter=blob:none --no-tags --prune origin \
+          pull_request|merge_group) git fetch --unshallow --filter=blob:none --no-tags --prune origin \
               "+refs/heads/${PR_BASE_REF}:refs/remotes/origin/${PR_BASE_REF}" ;;
-          merge_group)  git fetch --no-tags origin "$MERGE_GROUP_BASE_SHA" ;;
           push)         git fetch --unshallow --filter=blob:none --no-tags origin "${PUSH_BEFORE:-HEAD^}" ;;
         esac
 
@@ -126,9 +125,8 @@ runs:
       env:
         EVENT_NAME: ${{ github.event_name }}
         NIGHTLY_MAIN_SHA: ${{ inputs.nightly_main_sha }}
-        PR_BASE_REF: origin/${{ github.base_ref }}
+        PR_BASE_REF: ${{ github.base_ref || github.event.merge_group.base_ref }}
         PUSH_BEFORE: ${{ github.event.before }}
-        MERGE_GROUP_BASE_SHA: ${{ github.event.merge_group.base_sha }}
       run: |
         set -euo pipefail
 
@@ -141,8 +139,10 @@ runs:
         fi
 
         case "$EVENT_NAME" in
-          pull_request) base_sha="$PR_BASE_REF"; diff_spec="$base_sha...HEAD" ;;
-          merge_group) base_sha="$MERGE_GROUP_BASE_SHA"; diff_spec="$base_sha..HEAD" ;;
+          # merge_group.base_sha is the previous queue entry. Diff a group from
+          # where it left the base branch, as merge_group_changed_files.sh does, so
+          # a docs-only last entry never skips for a backend change ahead of it.
+          pull_request|merge_group) base_sha="origin/${PR_BASE_REF#refs/heads/}"; diff_spec="$base_sha...HEAD" ;;
           push) base_sha="${PUSH_BEFORE:-HEAD^}"; diff_spec="$base_sha...HEAD" ;;
           schedule|workflow_dispatch)
             echo "applies=true" >> "$GITHUB_OUTPUT"

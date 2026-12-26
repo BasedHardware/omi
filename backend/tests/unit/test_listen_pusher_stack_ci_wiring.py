@@ -171,8 +171,8 @@ def test_backend_hermetic_gate_is_always_reported_and_fails_closed() -> None:
     assert (
         "  pull_request:\n    types: [opened, synchronize, reopened, ready_for_review]\n    branches: main\n" in trigger
     )
-    # Not a required check, so it holds no merge-queue runners (2026-12-16).
-    assert "\n  merge_group:" not in trigger
+    # Merge groups run Hermetic Backend E2E only (SCA-9202).
+    assert "\n  merge_group:\n    types: [checks_requested]\n" in trigger
     # No ruleset requires it either, so pull requests outside the hermetic scope
     # start no run (test_main_push_ci_economy.py checks the filter's coverage).
     assert "    paths:\n      - 'backend/**'\n" in trigger
@@ -185,13 +185,15 @@ def test_backend_hermetic_gate_is_always_reported_and_fails_closed() -> None:
     # (FC-stale-event-payload-diff-base, #10785).
     assert 'github.event.pull_request.base.sha' not in scope
     assert 'uses: ./.github/actions/detect-changes' in scope
-    assert 'PR_BASE_REF: origin/${{ github.base_ref }}' in scope_action
-    assert 'github.event.merge_group.base_sha' in scope_action
+    assert scope_action.count('PR_BASE_REF: ${{ github.base_ref || github.event.merge_group.base_ref }}') == 2
     assert 'timeout-minutes: 15' in scope
     assert 'fetch-depth: 0' not in scope_action
     assert 'git fetch --unshallow --filter=blob:none --no-tags' in scope_action
     assert '--filter=blob:none' in scope_action
-    assert 'merge_group) base_sha="$MERGE_GROUP_BASE_SHA"; diff_spec="$base_sha..HEAD" ;;' in scope_action
+    assert (
+        'pull_request|merge_group) base_sha="origin/${PR_BASE_REF#refs/heads/}"; diff_spec="$base_sha...HEAD" ;;'
+        in scope_action
+    )
     assert 'git diff --name-only "$diff_spec"' in scope_action
     assert (
         "^(backend/|package\\.json$|package-lock\\.json$|\\.github/workflows/backend-hermetic-e2e\\.yml$)"
@@ -218,12 +220,13 @@ def test_backend_hermetic_gate_is_always_reported_and_fails_closed() -> None:
     for job_name in ('hermetic-e2e', 'listen-pusher-stack-gauntlet', 'sync-cloud-tasks-stack-gauntlet'):
         job = workflow.split(f'  {job_name}:\n', 1)[1]
         assert re.search(r'^    needs: (scope|\[scope, listen-pusher-stack-gauntlet\])$', job, re.MULTILINE)
-        assert "github.event_name != 'merge_group' && (needs.scope.outputs.applies == 'true'" in job
+        assert "needs.scope.outputs.applies == 'true' && needs.scope.outputs.full_ci == 'true'" in job
 
     gate = workflow.split('  merge-gate:\n', 1)[1]
     assert 'name: Backend Hermetic Merge Gate' in gate
-    pipeline_lab = workflow.split('  pipeline-lab-scenarios:\n', 1)[1].split('\n  hermetic-e2e-merge-group:\n', 1)[0]
+    pipeline_lab = workflow.split('  pipeline-lab-scenarios:\n', 1)[1].split('\n  merge-gate:\n', 1)[0]
     assert "github.event_name != 'pull_request'" in pipeline_lab
+    assert "github.event_name != 'merge_group'" in pipeline_lab
     assert "github.event_name != 'push'" in pipeline_lab
     merge_gate = gate.split('\n  post-merge-failure-issues:\n', 1)[0]
     assert 'pipeline-lab-scenarios' not in merge_gate
@@ -240,9 +243,6 @@ def test_backend_hermetic_gate_is_always_reported_and_fails_closed() -> None:
         'hermetic-e2e',
         'listen-pusher-stack-gauntlet',
         'sync-cloud-tasks-stack-gauntlet',
-        'hermetic-e2e-merge-group',
-        'listen-pusher-stack-gauntlet-merge-group',
-        'sync-cloud-tasks-stack-gauntlet-merge-group',
     ):
         assert job_name in gate_needs
     assert "true) required_result='success'" in gate

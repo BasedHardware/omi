@@ -27,7 +27,8 @@ events do not share the main-push group; a manual run on a branch shares that
 branch's PR group instead. Its merge groups use their exact head
 SHA so groups stay independent of each other and main pushes. A cancelled push
 check fails ``scripts/pre_push_ci_verified.py``. Backend hermetic E2E no longer
-triggers on push; its scheduled and main runs keep per-run groups.
+triggers on push; its merge groups use their exact head SHA too, and its
+scheduled and main runs keep per-run groups.
 
 Every workflow in COLLAPSE_WORKFLOW_GROUPS also isolates its nightly
 ``workflow_call`` runs (unique ``nightly-{run_id}``) from the push group.
@@ -81,7 +82,7 @@ PUSH_RANGE_WORKFLOW_GROUPS = {
 
 TRIMMED_MAIN_PUSH_WORKFLOWS = {
     "backend-checks.yml": {"workflow_call"},
-    "backend-hermetic-e2e.yml": {"workflow_call", "pull_request", "schedule", "workflow_dispatch"},
+    "backend-hermetic-e2e.yml": {"workflow_call", "pull_request", "merge_group", "schedule", "workflow_dispatch"},
     "openapi-contract.yml": {"workflow_call", "workflow_dispatch"},
     "desktop-backend-contracts.yml": {"workflow_call"},
     "runtime_image_contracts.yml": {"workflow_call", "workflow_dispatch"},
@@ -369,7 +370,7 @@ class MainPushCICollapseContractTests(unittest.TestCase):
         workflow = load_workflow("backend-hermetic-e2e.yml")
         group = workflow["concurrency"]["group"]
         expected = (
-            "backend-hermetic-e2e-${{ " + PR_KEY + " || " + BRANCH_KEY + " || format('run-{0}', github.run_id) }}-"
+            "backend-hermetic-e2e-${{ " + PR_KEY + " || (github.event_name == 'merge_group' && format('merge-group-{0}', github.event.merge_group.head_sha)) || " + BRANCH_KEY + " || format('run-{0}', github.run_id) }}-"
             + NIGHTLY_SUFFIX
         )
         self.assertEqual(expected, group)
