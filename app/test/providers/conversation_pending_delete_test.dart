@@ -335,9 +335,7 @@ void main() {
 
     await provider.deleteConversationLocally(a);
     await provider.deleteConversationLocally(b);
-    provider.commitPendingDelete(a.id);
-    provider.commitPendingDelete(b.id);
-    await Future<void>.delayed(Duration.zero);
+    await Future.wait([provider.commitPendingDelete(a.id), provider.commitPendingDelete(b.id)]);
 
     final reopened = makeProvider([]);
     await reopened.fetchConversations();

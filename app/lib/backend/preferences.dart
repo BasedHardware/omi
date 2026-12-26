@@ -150,7 +150,7 @@ class SharedPreferencesUtil {
     _conversationCacheReadSession++;
     _cachedConversationsGeneration++;
     _confirmedConversationDeletes.clear();
-    ConversationDeletePreferences._active.clear();
+    ConversationDeletePreferences._resetActive();
     ConversationDeletePreferences._cleanupNeeded.clear();
     _uncommittedConversationWrite = null;
     _unverifiedConversationOwner = false;
@@ -1552,7 +1552,7 @@ class SharedPreferencesUtil {
 
   /// Fence stale writers and persist the confirmed deletion before cache eviction.
   Future<void> recordConfirmedConversationDelete(String id) async {
-    ConversationDeletePreferences._active.remove((uid, id));
+    releaseConversationDeleteAttempt(id);
     if (_confirmedConversationDeletes.add(id)) _cachedConversationsGeneration++;
     final ownerUid = uid;
     if (ownerUid.isEmpty) return;
@@ -1987,7 +1987,7 @@ class SharedPreferencesUtil {
   void clearAccountDisplayData(String ownerUid) {
     _scopeLegacyUserData(ownerUid);
     _conversationCacheReadSession++;
-    ConversationDeletePreferences._active.clear();
+    ConversationDeletePreferences._resetActive();
     _cachedConversationsGeneration++;
     _cachedConversationsSave++;
     _uncommittedConversationWrite = null;
@@ -2152,7 +2152,7 @@ class SharedPreferencesUtil {
       if (value != uid) {
         _conversationCacheReadSession++;
         _confirmedConversationDeletes.clear();
-        ConversationDeletePreferences._active.clear();
+        ConversationDeletePreferences._resetActive();
       }
     }
     final changed = key == 'btDevice' && _preferences?.getString(key) != value;
@@ -2190,7 +2190,7 @@ class SharedPreferencesUtil {
   Future<bool> clear({Set<String> keep = const {}}) async {
     _conversationCacheReadSession++;
     _uncommittedConversationWrite = null;
-    ConversationDeletePreferences._active.clear();
+    ConversationDeletePreferences._resetActive();
     // Drop any in-flight background conversation cache write (sign-out, account deletion).
     _cachedConversationsGeneration++;
     _confirmedConversationDeletes.clear();
@@ -2200,6 +2200,10 @@ class SharedPreferencesUtil {
     _appsListRevision++;
     final prefs = _preferences;
     if (prefs == null) return false;
+    final receiptsByKey = {
+      for (final key in prefs.getKeys())
+        if (key.startsWith('${ConversationDeletePreferences._pendingKey}:')) key: _receiptsForClear(key),
+    };
     // "Use a Different Account" resets even device settings. The pending owner belongs to the
     // recording index and must survive until its stamp commits. The upload identity is the phone's,
     // not the account's: recordings still waiting here are refused under any other.
@@ -2217,7 +2221,13 @@ class SharedPreferencesUtil {
       if (isRecordingWaitsKey(key)) continue;
       final removal = prefs.remove(key);
       _noteAccountBtDevice(key);
-      await removal;
+      final receipts = receiptsByKey[key];
+      if (await removal && receipts != null) {
+        ConversationDeletePreferences._cleanupNeeded.remove(key);
+        for (final receipt in receipts) {
+          if (await receipt.exists()) await receipt.clear();
+        }
+      }
     }
     await retainRecordingParks(prefs);
     return true;

@@ -107,11 +107,11 @@ void main() {
     expect(attempts, 16); // t = 0, 2, …, 30 s
   });
 
-  test('500 and a missing response fail without retrying', () async {
+  test('distinguish a refusal from a missing response without retrying', () async {
     expect(await delete((_) => http.Response('', 500)), isFalse);
     expect(attempts, 1);
     attempts = 0;
-    expect(await delete((_) => null), isFalse);
+    await expectLater(delete((_) => null), throwsA(isA<ConversationDeleteUncertain>()));
     expect(attempts, 1);
     expect(waits, isEmpty);
   });

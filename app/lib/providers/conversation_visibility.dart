@@ -1,5 +1,40 @@
 part of 'conversation_provider.dart';
 
+/// Home and Day can hide the same row at different times. Keep a single
+/// restore value only while a swipe or its request is outstanding.
+class _HiddenConversation {
+  static final _rows = <(int, String), _HiddenConversation>{};
+  static int _revision = 0;
+  static int beginPage() => ++_revision;
+
+  final (int, String) key;
+  ServerConversation row;
+  int revision = ++_revision;
+  int _references = 0;
+
+  _HiddenConversation(this.key, this.row);
+
+  static _HiddenConversation hold(int session, ServerConversation row) {
+    final key = (session, row.id);
+    final value = _rows[key] ??= _HiddenConversation(key, row);
+    value._references++;
+    return value;
+  }
+
+  static void update(ServerConversation row, {int? page}) {
+    final hidden = _rows[(SharedPreferencesUtil().conversationCacheSession, row.id)];
+    if (hidden == null || row.deleted || row.isMergedDonor) return;
+    // An older response can arrive after a swipe, an edit or a newer page.
+    if (page != null && page < hidden.revision) return;
+    hidden.revision = page ?? ++_revision;
+    hidden.row = row.keepingTranscriptOf(hidden.row);
+  }
+
+  void release() {
+    if (--_references == 0) _rows.remove(key);
+  }
+}
+
 /// Visibility is reconciled across canonical, search and grouped projections.
 extension _ConversationVisibility on ConversationProvider {
   bool _matchesActiveConversationFilters(ServerConversation conversation) {
@@ -97,6 +132,47 @@ extension _ConversationVisibility on ConversationProvider {
     }
     SiriIntegration.current.queueUpsertConversations([conversation]);
     _publishConversationChange();
+  }
+
+  // If both stores disappeared after preflight, an unrelated page can be
+  // the first sign of connectivity. Check at most one missed ID per page.
+  Future<void> _checkInterruptedDelete() async {
+    final prefs = SharedPreferencesUtil();
+    final owner = prefs.uid;
+    final session = prefs.conversationCacheSession;
+    final generation = _sessionGeneration;
+    for (final entry in prefs.unresolvedConversationDeletes.entries) {
+      if (!_checkedDeleteAttempts.add(entry.value)) continue;
+      bool current() =>
+          generation == _sessionGeneration &&
+          owner == prefs.uid &&
+          session == prefs.conversationCacheSession &&
+          _isSignedIn() &&
+          !_isHiddenByDelete(entry.key) &&
+          prefs.unresolvedConversationDeletes[entry.key] == entry.value;
+      final row = await _readAfterDelete(entry.key, current);
+      if (row != null && current()) {
+        prefs.reconcileConversationDeletes([row]);
+        await _restoreDeletedConversation(row, updateLists: _matchesActiveConversationFilters(row));
+      }
+      break;
+    }
+  }
+
+  // Never reuse a detail GET started before the DELETE. A read for another
+  // sign-in, an inaccessible row or a network error cannot confirm a rollback.
+  Future<ServerConversation?> _readAfterDelete(String id, bool Function() current) async {
+    if (!current()) return null;
+    try {
+      final read = conversationDetailsFetcherOverride;
+      if (read == null && (conversationDeleteFetcherOverride != null || _conversationListFetcher != null)) return null;
+      final row = read == null ? (await getConversationDetailReadResult(id, canSend: current)).item : await read(id);
+      if (!current() || row == null || row.id != id || row.deleted || row.isMergedDonor) return null;
+      return row;
+    } catch (error) {
+      Logger.debug('Conversation delete check unavailable: ${error.runtimeType}');
+      return null;
+    }
   }
 
   /// Undo and refused deletes also repair a refresh that saved the list while this row was hidden.

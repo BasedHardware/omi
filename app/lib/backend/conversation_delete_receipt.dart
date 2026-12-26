@@ -15,16 +15,46 @@ class ConversationDeleteReceipt {
   final String id;
   final String attempt;
 
-  Future<File> _file() async {
+  Future<File> _file({bool reserve = false}) async {
     final directory =
         Platform.isAndroid || Platform.isIOS ? await getApplicationSupportDirectory() : Directory.systemTemp;
     final name = sha256.convert(utf8.encode(jsonEncode([owner, id, attempt])));
-    return File('${directory.path}/omi-refused-$name');
+    return File('${directory.path}/omi-${reserve ? 'pending' : 'refused'}-$name');
+  }
+
+  File? _reserved;
+
+  // Allocate the directory entry before DELETE. If cleanup is refused later
+  // we can rename an existing file even when new files cannot be created.
+  Future<bool> reserve() async {
+    try {
+      _reserved = await (await _file(reserve: true)).create(exclusive: true);
+      return true;
+    } catch (error) {
+      Logger.debug('Conversation receipt reservation failed: ${error.runtimeType}');
+      return false;
+    }
+  }
+
+  Future<void> release({bool interrupted = false}) async {
+    try {
+      final file = interrupted ? await _file(reserve: true) : _reserved;
+      _reserved = null;
+      if (file != null && await file.exists()) await file.delete();
+    } catch (error) {
+      Logger.debug('Conversation receipt release failed: ${error.runtimeType}');
+    }
   }
 
   Future<void> record() async {
     try {
-      await (await _file()).create();
+      final file = await _file();
+      if (_reserved != null) {
+        await _reserved!.rename(file.path);
+        _reserved = null;
+      } else {
+        await file.create();
+      }
     } catch (error) {
       Logger.debug('Conversation refusal receipt unavailable: ${error.runtimeType}');
     }

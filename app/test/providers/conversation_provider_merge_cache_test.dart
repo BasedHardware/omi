@@ -212,7 +212,12 @@ void main() {
     final snapshot = [sourceA, sourceB, target, keep];
     final prefs = SharedPreferencesUtil();
     await prefs.cacheConversations(snapshot);
-    final day = ConversationProvider(isSignedIn: () => true)..conversationDeleteFetcherOverride = (_) async => true;
+    final sent = Completer<void>();
+    final day = ConversationProvider(isSignedIn: () => true)
+      ..conversationDeleteFetcherOverride = (_) async {
+        sent.complete();
+        return true;
+      };
     addTearDown(day.dispose);
     final readStarted = Completer<void>();
     final read = Completer<List<ServerConversation>>();
@@ -229,7 +234,8 @@ void main() {
 
     await day.deleteConversationLocally(target);
     final deletion = day.deleteConversationOnServer(target.id);
-    // The confirmation is immediate, but eviction queues behind this held merge read.
+    // Wait for preflight I/O, then check confirmation while eviction is still queued.
+    await sent.future;
     await Future<void>.delayed(Duration.zero);
     expect(prefs.isConversationDeleteConfirmed(target.id), isTrue);
     read.complete(snapshot);

@@ -541,9 +541,15 @@ Duration conversationDeleteRetryDelay(http.Response response, DateTime Function(
   return delay;
 }
 
+/// The server may already have applied DELETE. Check the row before restoring it.
+class ConversationDeleteUncertain implements Exception {
+  const ConversationDeleteUncertain();
+}
+
 /// Deletes a conversation with everything derived from it; true only on 204. A 409 is retried
 /// after its Retry-After within [conversationDeleteRetryBudget]; any other answer fails at once.
 /// [send], [wait] and [now] are test seams.
+/// A missing response leaves the outcome unknown. Never replay a lost DELETE.
 Future<bool> deleteConversationServer(
   String conversationId, {
   bool Function()? canSend,
@@ -564,11 +570,15 @@ Future<bool> deleteConversationServer(
           url: '${Env.apiBaseUrl}v1/conversations/$conversationId?cascade=true',
           headers: {},
           method: 'DELETE',
+          retries: 0,
           canSend: current,
           execution: execution,
           body: '',
         ));
-    if (response == null) return false;
+    if (response == null) {
+      if (!current()) return false;
+      throw const ConversationDeleteUncertain();
+    }
     Logger.debug('deleteConversation: ${response.statusCode}');
     if (response.statusCode != 409) return response.statusCode == 204;
     final delay = conversationDeleteRetryDelay(response, clock);
@@ -679,11 +689,13 @@ Future<List<CalendarEventLink>> listGoogleCalendarEvents({
 typedef ConversationByIdResult = ({ServerConversation? item, bool ok, bool inaccessible});
 
 Future<ConversationByIdResult> getConversationDetailReadResult(String conversationId,
-    {bool userInitiated = false}) async {
+    {bool userInitiated = false, bool Function()? canSend}) async {
   var response = await makeApiCall(
     url: '${Env.apiBaseUrl}v1/conversations/$conversationId',
     headers: conversationDetailHeaders(userOpen: userInitiated),
     method: 'GET',
+    canSend: canSend,
+    shareGet: canSend == null,
     body: '',
   );
   if (response == null) return (item: null, ok: false, inaccessible: false);

@@ -3,12 +3,38 @@
 part of 'preferences.dart';
 
 extension ConversationDeletePreferences on SharedPreferencesUtil {
-  static final _active = <(String, String)>{};
+  static final _active = <(String, String), ConversationDeleteReceipt>{};
+
+  static void _resetActive() {
+    for (final receipt in _active.values) {
+      unawaited(receipt.release());
+    }
+    _active.clear();
+  }
+
+  void releaseConversationDeleteAttempt(String id) {
+    final receipt = _active.remove((uid, id));
+    if (receipt != null) unawaited(receipt.release());
+  }
+
   // The plugin optimistically removes IDs even when the disk write fails.
   // Remember which owners still need their current pending set flushed.
   static final _cleanupNeeded = <String, List<ConversationDeleteReceipt>>{};
 
-  String _pendingDeleteKey(String owner) => _userScopedKey('pendingConversationDeletes', owner);
+  static const _pendingKey = 'pendingConversationDeletes';
+  String _pendingDeleteKey(String owner) => _userScopedKey(_pendingKey, owner);
+
+  // A different account may be signed in when preferences are cleared.
+  // Capture the attempts before removing their only durable reference.
+  List<ConversationDeleteReceipt> _receiptsForClear(String key) {
+    final owner = key.substring(_pendingKey.length + 1);
+    final receipts = [...?_cleanupNeeded[key]];
+    for (final entry in getStringList(key)) {
+      final id = _attemptId(entry);
+      if (id != null) receipts.add(ConversationDeleteReceipt(owner, id, entry));
+    }
+    return receipts;
+  }
 
   // A refresh can omit a row while DELETE is in flight. On refusal replace its
   // pending ID and publish the missing row in the same write, until the main list
@@ -43,7 +69,7 @@ extension ConversationDeletePreferences on SharedPreferencesUtil {
     final owner = uid;
     final key = _pendingDeleteKey(owner);
     final pending = getStringList(key);
-    final refused = missing.where((row) => _active.contains((owner, row.id)) && pending.contains(row.id)).toList();
+    final refused = missing.where((row) => _active.containsKey((owner, row.id)) && pending.contains(row.id)).toList();
     if (refused.isEmpty) return;
     final ids = refused.map((row) => row.id).toSet();
     await _saveRemainingDeletes(key, [
@@ -82,6 +108,7 @@ extension ConversationDeletePreferences on SharedPreferencesUtil {
       final id = _attemptId(entry);
       if (id == null) continue;
       final receipt = ConversationDeleteReceipt(owner, id, entry);
+      await receipt.release(interrupted: true);
       if (!await receipt.exists()) continue;
       if (uid != owner || accountSession != session) return;
       final pending = getStringList(key);
@@ -93,11 +120,22 @@ extension ConversationDeletePreferences on SharedPreferencesUtil {
 
   Future<bool> beginConversationDelete(String id) async {
     final owner = uid;
-    if (owner.isEmpty || !_active.add((owner, id))) return false;
+    final session = accountSession;
+    if (owner.isEmpty || _active.containsKey((owner, id))) return false;
     final key = _pendingDeleteKey(owner);
+    final attempt = '$_attemptPrefix${const Uuid().v4()}:$id';
+    final receipt = ConversationDeleteReceipt(owner, id, attempt);
+    _active[(owner, id)] = receipt;
     try {
+      if (owner == cachedConversationsOwner) {
+        final reserved = await receipt.reserve();
+        if (!reserved || session != accountSession || uid != owner || _active[(owner, id)] != receipt) {
+          if (_active[(owner, id)] == receipt) _active.remove((owner, id));
+          await receipt.release();
+          return false;
+        }
+      }
       final pending = getStringList(key).where((entry) => _attemptId(entry) != id);
-      final attempt = '$_attemptPrefix${const Uuid().v4()}:$id';
       if (await _writePendingDeletes(key, {...pending, id, attempt}.toList())) return true;
     } catch (error) {
       Logger.debug('Pending conversation delete write failed: ${error.runtimeType}');
@@ -108,7 +146,7 @@ extension ConversationDeletePreferences on SharedPreferencesUtil {
   }
 
   Future<void> finishConversationDelete(String owner, String id, {bool refused = false}) async {
-    _active.remove((owner, id));
+    final receipt = _active.remove((owner, id));
     final key = _pendingDeleteKey(owner);
     final pending = getStringList(key);
     final session = accountSession;
@@ -125,10 +163,9 @@ extension ConversationDeletePreferences on SharedPreferencesUtil {
     }
     if (session == accountSession && uid == owner && _cleanupNeeded.containsKey(key)) {
       await _saveRemainingDeletes(key, getStringList(key));
-      if (refused && _cleanupNeeded.containsKey(key)) {
-        final attempt = pending.firstWhereOrNull((entry) => _attemptId(entry) == id);
-        if (attempt == null) return;
-        final receipt = ConversationDeleteReceipt(owner, id, attempt);
+      // Staging may already have removed the attempt from the plugin's
+      // optimistic map. The active request still owns its original receipt.
+      if (refused && receipt != null && _cleanupNeeded.containsKey(key)) {
         await receipt.record();
         final cleanup = _cleanupNeeded[key];
         if (cleanup == null) {
@@ -138,6 +175,20 @@ extension ConversationDeletePreferences on SharedPreferencesUtil {
         }
       }
     }
+    await receipt?.release();
+  }
+
+  Map<String, String> get unresolvedConversationDeletes {
+    final owner = uid;
+    final result = <String, String>{};
+    if (owner.isEmpty) return result;
+    for (final entry in getStringList(_pendingDeleteKey(owner))) {
+      final id = _attemptId(entry);
+      if (id != null && !_active.containsKey((owner, id)) && !isConversationDeleteConfirmed(id)) {
+        result[id] = entry;
+      }
+    }
+    return result;
   }
 
   /// Only a positive server result resolves an interrupted request. An empty or
@@ -151,7 +202,7 @@ extension ConversationDeletePreferences on SharedPreferencesUtil {
       for (final row in page)
         if (!row.deleted &&
             !row.isMergedDonor &&
-            !_active.contains((owner, row.id)) &&
+            !_active.containsKey((owner, row.id)) &&
             !isConversationDeleteConfirmed(row.id))
           row.id,
     };
