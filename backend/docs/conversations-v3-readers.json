@@ -1215,6 +1215,10 @@
     "policy": "both",
     "reason": "Pre-pairing first-time buyer classification: performs one bounded .select(['capture_time_trust']).limit(5) probe across owner conversations when neither paired_pendants nor first_pairing_seen_at is set; never reads transcript or user content."
   },
+  "backend/scripts/mark_go_session_audio.py:collection": {
+    "policy": "operator",
+    "reason": "Reads by id whether the conversation a recording would be saved in is still live. No text."
+  },
   "backend/scripts/regenerate_quarantined_mixed_daily_summaries.py:get_conversations_by_id": {
     "policy": "operator",
     "reason": "Operator mixed daily-summary regeneration script: inspects carried conversation IDs solely to strip pre_pairing_quarantined IDs from preserved recap window metadata; never prints or exposes conversation content."

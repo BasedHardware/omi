@@ -88,6 +88,9 @@ Start it only after every Python service that can hold the conversation purge
 lease (`backend`, `backend-sync`, `backend-listen`) serves the `session_audio`
 task kind and all `omi-go-session-audio-*` alerts are live.
 
+It saves one recording at a time. For more than a few hundred, let `workerd` do it:
+[Saving older recordings](../../../backend/docs/runbooks/batch-runtime-ramp.md#saving-older-recordings).
+
 If the backfill cannot finish in time, extend the 14-day exception in code and
 in the bucket first. Startup refuses a 14-day rule after the exception ends.
 
