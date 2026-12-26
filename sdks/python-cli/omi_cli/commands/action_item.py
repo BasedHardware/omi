@@ -59,8 +59,9 @@ def list_action_items(
         params["end_date"] = end_date.isoformat()
 
     with ctx.make_client() as client:
-        items = client.get("/v1/dev/user/action-items", params=params)
+        items, hint = client.get_page("/v1/dev/user/action-items", params=params)
 
+    ctx.renderer.incomplete_list(hint)
     if ctx.renderer.json_mode:
         ctx.renderer.emit(items)
         return

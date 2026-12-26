@@ -381,6 +381,9 @@ The CLI is built so an LLM can use it without a wrapper:
 
 * `--json` returns valid JSON to stdout. Nothing else writes to stdout in JSON
   mode (errors go to stderr as `{"error": "...", "detail": "..."}`).
+* When the server stops a `memory`, `conversation` or `action-item` list early,
+  the command still exits 0 with the rows it got, and stderr says so
+  (`{"warning": "...", "detail": "..."}` in JSON mode).
 * `--timeout SECONDS` bounds individual HTTP operations against the Developer
   API and the local Desktop API (retries/backoff may exceed this limit; defaults to
   30s read/write, 10s connect).

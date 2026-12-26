@@ -135,6 +135,17 @@ class Renderer:
             return
         self._stderr.print(f"[yellow]![/yellow] {message}")
 
+    def incomplete_list(self, hint: Optional[str]) -> None:
+        """Report a list the server cut short. JSON mode reports it too: the rows alone look complete."""
+        if hint is None:
+            return
+        message = "Incomplete list: the server stopped before reading every matching item."
+        if self.json_mode:
+            sys.stderr.write(json.dumps({"warning": message, "detail": hint}) + "\n")
+            sys.stderr.flush()
+        else:
+            self.warn(f"{message} {hint}")
+
     def error(self, message: str, *, detail: Optional[str] = None, extra: Optional[Mapping[str, Any]] = None) -> None:
         # Errors are emitted in BOTH modes — JSON mode keeps stdout pristine,
         # but error messages still need to reach the user via stderr.

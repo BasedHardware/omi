@@ -81,7 +81,7 @@ def list_conversations(
     ctx = _ctx(typer_ctx)
     with ctx.make_client() as client:
         if limit <= server_page_size:
-            items = client.get(
+            items, hint = client.get_page(
                 "/v1/dev/user/conversations",
                 params={
                     "limit": limit,
@@ -93,6 +93,7 @@ def list_conversations(
                 },
             )
         else:
+            hint = None
             items = []
             current_offset = offset
             while len(items) < limit:
@@ -115,6 +116,7 @@ def list_conversations(
             if len(items) > limit:
                 items = items[:limit]
 
+    ctx.renderer.incomplete_list(hint)
     if ctx.renderer.json_mode:
         ctx.renderer.emit(items)
         return
