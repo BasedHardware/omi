@@ -192,6 +192,10 @@ class ConversationDetailProvider extends ChangeNotifier
     return id;
   }
 
+  /// Whether the open conversation is the one a page opened as [conversationId], also after a sync
+  /// bridge gave it another id.
+  bool isOpen(String conversationId) => conversationOrNull?.id == _bridgedId(conversationId);
+
   @visibleForTesting
   Set<String> get trackedSpeakerConversationIds => {
         ..._speakerEditGenerationByConversation.keys,
