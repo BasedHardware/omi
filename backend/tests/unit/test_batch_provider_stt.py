@@ -2377,6 +2377,75 @@ def dispatch(client, work=item('p1', 10), **kwargs):
     return None
 
 
+DELETED_TIME = ('users', OWNER, 'deletion_times', 'current')
+
+
+def owner_deleted_before(client, seconds, **change):
+    span = {'start': None, 'end': at(seconds), 'set_at': at(seconds), **change}
+    client.rows[DELETED_TIME] = {'version': 1, 'revision': 1, 'spans': [span]}
+
+
+@pytest.mark.parametrize(
+    'mode,before,expected',
+    [
+        ('on', 15, 'span_overlap'),  # the piece is second 10 to 15; it waits and is never erased
+        ('on', 10, None),
+        ('on', 12, None),  # it runs on into kept time
+        ('off', 15, None),
+        (None, 15, None),
+    ],
+)
+def test_sound_from_the_time_its_owner_deleted_waits(world, monkeypatch, mode, before, expected):
+    monkeypatch.delenv('DELETED_TIME_ENABLED', raising=False)
+    if mode is not None:
+        monkeypatch.setenv('DELETED_TIME_ENABLED', mode)
+    client = world[0].client
+    owner_deleted_before(client, before)
+    assert dispatch(client) == expected
+
+
+@pytest.mark.parametrize('off', ['off', '', None])
+def test_off_leaves_the_shared_read_alone(world, monkeypatch, off):
+    client = world[0].client
+    owner_deleted_before(client, 15)
+    read = Mock(wraps=client.get_all)
+    monkeypatch.setattr(client, 'get_all', read)
+    monkeypatch.delenv('DELETED_TIME_ENABLED', raising=False)
+    if off is not None:
+        monkeypatch.setenv('DELETED_TIME_ENABLED', off)
+    monkeypatch.setenv('DELETED_TIME_MODE', 'on')
+    assert dispatch(client) is None
+    assert read.call_args.kwargs['field_paths'] == batch_provider_dispatch.FIELDS
+    assert not [ref for call in read.call_args_list for ref in call.args[0] if 'deletion_times' in ref.path]
+
+
+def test_a_deleted_card_still_ends_its_sound_and_a_lost_clock_waits(world, monkeypatch):
+    monkeypatch.setenv('DELETED_TIME_ENABLED', 'on')
+    client = world[0].client
+    owner_deleted_before(client, -86400, set_at=datetime.now(timezone.utc))
+    assert dispatch(client) is None
+    assert dispatch(client, replace(item('p1', 10), capture_time_trust='untrusted')) == 'span_overlap'
+    client.rows[DELETED_TIME]['version'] = 2
+    assert dispatch(client) == 'span_unknown'
+    client.rows[CARDS + ('conv-1',)].update(deleted=True)
+    assert dispatch(client) == 'deleted'
+
+
+def test_the_owners_newer_sound_is_sent_while_the_old_piece_waits(world, monkeypatch):
+    monkeypatch.setenv('DELETED_TIME_ENABLED', 'on')
+    customer, store = world
+    owner_deleted_before(customer.client, 30)
+    admit(monkeypatch, store, [item('old', 10), item('new', 40)], 'content-p', JA)
+    sent = {name: Vendor() for name in ('old', 'new')}
+    outcomes = {name: stage(store, Artifacts(), vendor).run(name) for name, vendor in sent.items()}
+    assert {name: vendor.calls for name, vendor in sent.items()} == {'old': 0, 'new': 1}
+    assert outcomes['old'].defer_cause == 'dispatch_span_overlap_1' and outcomes['new'].outcome == 'done'
+    waiting = job(store, 'old')
+    assert waiting['state'] == PENDING and waiting[provider_stt.CUT_FIELD] is True
+    del customer.client.rows[DELETED_TIME]  # taken back
+    assert stage(store, Artifacts(), sent['old']).run('old').outcome == 'done'
+
+
 def test_a_deletion_under_legal_hold_blocks_only_the_deleted_part(world, monkeypatch):
     """Accepted but not erasable yet: the mark exists, the claim stays and no span is published until the hold ends."""
     customer, store = world

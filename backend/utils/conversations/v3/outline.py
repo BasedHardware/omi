@@ -22,6 +22,7 @@ from utils.conversations import quality_text
 from utils.conversations.v3 import pending_hold, policy, receipt_copy, sync_repeats
 from utils.conversations.v3.finish_stamp import FINALIZATION_JOB_PATH, FINISH_STAMP_FIELD
 from utils.speakers.display import outline_speaker_labels
+from config.deleted_time import cut_spans
 from config.output_language import episode_output_language_pinned
 from utils.llm.output_language import capture_output_language, normalize_language
 from utils.user_language import LANGUAGE_NAME_TO_BASE, PRIMARY_LANGUAGE_OPTIONS
@@ -557,7 +558,7 @@ def stretches(
             # not also hide the sync line that kept its speech. A deleted live line still covers its copy.
             if dedupe_sync_repeats and not independent_copy and sync_repeats.covers(segment, row):
                 covering.append((start, end, text))
-            if any(start < utc(span['end']) and end > utc(span['start']) for span in row.get('deleted_spans') or []):
+            if any(start < utc(span['end']) and end > utc(span['start']) for span in cut_spans(row) or []):
                 if dedupe_sync_repeats and sync_repeats.is_sync(segment, row):
                     spent.append(
                         {'start': start, 'end': end, 'text': text, 'segment': segment, 'conversation_id': row['id']}

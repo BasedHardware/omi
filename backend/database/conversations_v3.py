@@ -77,7 +77,7 @@ from models.finalization_owner import ENGINE_FIELD, EPOCH_FIELD, python_owns_fin
 from utils.encryption import encrypt, decrypt
 from utils.firestore_document_size import FIRESTORE_MAX_DOCUMENT_BYTES, estimate_firestore_document_bytes
 from utils.home_feed.projection import stamp as stamp_home_display
-from database import go_conversation_purge, recording_cuts, session_audio_purge_jobs
+from database import deleted_time, go_conversation_purge, recording_cuts, session_audio_purge_jobs
 from database.conversation_batch_purge_jobs import arm_fields, job_ref
 from database.record_wal_merge import adds_original_claim, original_claims_changed, projection_blocked
 from config.record_wal_duplicate import (
@@ -2565,6 +2565,7 @@ def commit_projection(
     key='builder',
     bounded_pending_limit=None,
     unlocked_page=None,
+    account_deleted=None,
     firestore_client=None,
 ):
     """Commit derived rows and source claims; returns the ids of source recordings that kept moving.
@@ -2763,6 +2764,10 @@ def commit_projection(
             raise Conflict('account_deletion')
         if lease.get('token') != token or not lease.get('until') or lease['until'] <= now:
             raise Conflict('lease_lost')
+        if account_deleted is not None and account_deleted != deleted_time.deleted_intervals(
+            uid, firestore_client=client, transaction=tx
+        ):
+            raise Conflict('source_changed')
         # Firestore requires every read before every write, including tombstones.
         inputs = {**recordings, **existing}
         watch.phase('documents')

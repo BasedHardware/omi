@@ -9,12 +9,19 @@ import (
 
 	firestoreapi "cloud.google.com/go/firestore/apiv1"
 	pb "cloud.google.com/go/firestore/apiv1/firestorepb"
+
+	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
 )
 
 // DeletionReader uses a field mask so no conversation content crosses this boundary.
 type DeletionReader struct {
 	client   *firestoreapi.Client
 	database string
+	// Time is off unless the binary turns it on, and then needs Clock.
+	// Judged reports each verdict and may be nil.
+	Time   DeletedTimeMode
+	Clock  clock.Clock
+	Judged func(DeletedTimeVerdict)
 }
 
 // OpenDeletionReader connects to the same named database as the session writer.
@@ -31,7 +38,7 @@ func OpenDeletionReader(ctx context.Context, cfg Config, accounting ...Accountin
 	if db == "" {
 		db = "(default)"
 	}
-	return &DeletionReader{client, "projects/" + cfg.Project + "/databases/" + db}, nil
+	return &DeletionReader{client: client, database: "projects/" + cfg.Project + "/databases/" + db}, nil
 }
 
 // Close releases the Firestore connection.
@@ -40,8 +47,30 @@ func (r *DeletionReader) Close() error { return r.client.Close() }
 // Deleted reports whether every chunk has a deleted binding or is fully erased. Batch by hop
 // across sessions, keeping their decisions separate. Reuse documents within
 // this check so cycles exhaust the hop budget without repeated reads.
+//
+// A chunk that no card deletes can still lie in a time that its owner deleted. It waits as a partial
+// deletion does, and is never reported as deleted: a recorder's date is no proof. Only a send asks for it.
 func (r *DeletionReader) Deleted(ctx context.Context, live Live, groups []DeletionBinding) (bool, error) {
 	docs := map[string]*pb.Document{}
+	gone, err := r.deleted(ctx, live, groups, docs)
+	if gone || err != nil {
+		return gone, err
+	}
+	if !r.holdsTime(groups) {
+		return false, nil
+	}
+	path, err := r.timePath(live.Tenant())
+	if err != nil {
+		return false, err
+	}
+	doc, answered := docs[path]
+	if !answered {
+		return false, io.ErrUnexpectedEOF
+	}
+	return false, r.outsideDeletedTime(doc, groups)
+}
+
+func (r *DeletionReader) deleted(ctx context.Context, live Live, groups []DeletionBinding, docs map[string]*pb.Document) (bool, error) {
 	var pending error
 	for hop := 0; len(groups) > 0; hop++ {
 		if err := live.Err(); err != nil {
@@ -136,6 +165,13 @@ func (r *DeletionReader) sendBlocked(ctx context.Context, uid string, b *Deletio
 func (r *DeletionReader) loadBindings(ctx context.Context, uid string, groups []DeletionBinding, docs map[string]*pb.Document) ([][]string, error) {
 	paths := make([][]string, len(groups))
 	missing := map[string]bool{}
+	if r.holdsTime(groups) && len(docs) == 0 {
+		path, err := r.timePath(uid)
+		if err != nil {
+			return nil, err
+		}
+		missing[path] = true
+	}
 	for i, binding := range groups {
 		pairs, err := deletionPaths(uid, binding.IDs)
 		if err != nil {
@@ -156,8 +192,12 @@ func (r *DeletionReader) loadBindings(ctx context.Context, uid string, groups []
 }
 
 func (r *DeletionReader) read(ctx context.Context, paths []string, docs map[string]*pb.Document) error {
+	fields := []string{"deleted", "sync_merged_into", "v3_audio_purge_pending", "v3_audio_erased", "deleted_spans", "send_blocked_spans", "claims"}
+	if r.Time == DeletedTimeOn {
+		fields = append(fields, "version", "spans")
+	}
 	stream, err := r.client.BatchGetDocuments(ctx, &pb.BatchGetDocumentsRequest{
-		Database: r.database, Documents: paths, Mask: &pb.DocumentMask{FieldPaths: []string{"deleted", "sync_merged_into", "v3_audio_purge_pending", "v3_audio_erased", "deleted_spans", "send_blocked_spans", "claims"}},
+		Database: r.database, Documents: paths, Mask: &pb.DocumentMask{FieldPaths: fields},
 	})
 	if err != nil {
 		return classify(err)

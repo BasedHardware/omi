@@ -700,6 +700,7 @@ class _ConflictBranch(StrEnum):
     RECOVERY_NOT_READY = 'recovery_not_ready'
     HANDOFF_CONFLICT = 'handoff_conflict'
     REPLAY_NOT_READY = 'replay_not_ready'
+    DELETED_TIME = 'deleted_time'
 
 
 def _custody_conflict(branch: RecordUploadWait | _ConflictBranch):
@@ -710,6 +711,11 @@ def _custody_conflict(branch: RecordUploadWait | _ConflictBranch):
     # Keep the wire code and aggregate reason stable. Only the metric distinguishes these exits.
     capture_receipt_telemetry.mark(response, reason='record_capture_conflict', branch=branch.value)
     return response
+
+
+def deleted_time_conflict():
+    """The phone keeps sound its owner may have deleted, and asks again (``utils.sync.deleted_time_door``)."""
+    return _custody_conflict(_ConflictBranch.DELETED_TIME)
 
 
 async def registered_record_response(

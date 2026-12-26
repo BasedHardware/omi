@@ -166,6 +166,10 @@ spec:
             {{- if not (has . (list "on" "off")) }}{{ fail "intake.keepStagedAudio must be on, off or empty" }}{{ end }}
             - {name: GO_BATCH_KEEP_STAGED_AUDIO, value: {{ . | quote }}}
             {{- end }}
+            {{- with .Values.intake.deletedTime }}
+            {{- if not (has . (list "off" "on")) }}{{ fail "intake.deletedTime must be off, on or empty" }}{{ end }}
+            - {name: DELETED_TIME_ENABLED, value: {{ . | quote }}}
+            {{- end }}
             {{- with .Values.intake.saveSessionAudio }}
             {{- if not (has . (list "on" "off" "pull")) }}{{ fail "intake.saveSessionAudio must be on, off, pull or empty" }}{{ end }}
             {{- if and (eq . "pull") (not $.Values.intake.audioSaverSecret) }}{{ fail "pull requires intake.audioSaverSecret" }}{{ end }}

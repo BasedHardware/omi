@@ -815,6 +815,62 @@ even a decodable prefix because a 202 would release the tail. The mobile ledger 
 resends `audio_decode_failed`, size or part-count refusals; others retry daily for seven days (capture-time
 ones then weekly). It reports any refusal after seven days, asking nothing of the user.
 
+### Deleted time
+
+`users/{uid}/deletion_times/current` holds the periods, or everything so far, that the account's owner deleted. Only
+`scripts/support/ops.py deleted-time` writes it. It belongs to the account, not to a recorder, and goes with the
+account. Deleting single conversations never sets it. A time in the future is refused.
+
+`config/deleted_time.py` compares it with the time a piece was **recorded**, half-open. The arrival time is not used.
+
+| Recorded | Answer |
+| --- | --- |
+| Outside every deleted time | Goes on, from the first second |
+| Runs into kept time, with at most 120 s of deleted time | Goes on |
+| Inside, or with more than 120 s of deleted time | Held |
+| No sure date: the recorder doubted its clock, a date before 2024 or in the future, or a receipt time | Held for 60 days after the time was set, then goes on |
+
+A necklace that lost power goes on from the time it last saved, so new speech can carry a past date that looks right.
+That is why the only answer is to hold: the sound is neither shown nor erased. No answer tells a phone that it is done,
+because older apps then erase their file.
+
+| Way in | With `on` |
+| --- | --- |
+| `POST /v2/sync-local-files`, before anything is staged | `409 record_capture_conflict`. Unreadable: `503` |
+| The same route served by Go | Handed to Python before Go reads the body, if the owner has a deleted time or it cannot be read |
+| Any piece before a vendor call, Python and Go: live, late, held and released, recovered | Waits like a partly deleted piece. Newer sound passes it |
+| GPU admission | Waits an hour, spends nothing. An owner whose time answers slower than 1 s waits for the next round alone |
+| Finish on the phone | The fast pass is refused before it sends anything, and again inside the write. The queue then decides piece by piece |
+| v3 builder | Lines from the deleted time join no conversation. The time is read before the recordings and compared inside the commit, so one set in between stops that commit. Unreadable: no commit, retried |
+| Reading a recording, playing a conversation, data export, the waiting card | Without the deleted time |
+
+`DELETED_TIME_ENABLED` is `off` (default, also when empty or not set) or `on`, in exactly these words. Any other word
+stops the process as it starts, in Python and in Go. Off reads nothing of it, also not what an earlier run left behind:
+no document, no field, no metric, and `ops.py` has no `deleted-time` command. A data export then lists a leftover
+`deletion_times` as `undeclared`, as it does any collection it does not know.
+
+An earlier draft called the switch `DELETED_TIME_MODE` (Helm: `intake.deletedTime`). This code ignores the old name, but
+the draft's images obey it and the chart refuses or carries over the old value. Remove both from every service and
+values file, and drain draft images, before relying on off. Turn on workerd and the batch workers first, then the upload
+route; turn off in the opposite order. While some of them are on and others off, held sound can still get through, so
+set no real time until all of them are on.
+
+Cost while on: one more document in the batched read before a vendor call and in the builder's commit, and one small read
+per upload, per owner in a GPU admission batch, per Finish, per builder pass and per recording shown. Counters:
+`omi_deleted_time_verdicts_total{site,verdict}` and `omi_go_deleted_time_verdicts_total{verdict}`.
+
+The builder keeps the deleted time in memory only (`ACCOUNT_DELETED`). Stored on a recording as `deleted_spans` it would
+start the erasure of its sound. After `lift`, held pieces go on by themselves, those on a
+phone until about 90 days after they were recorded (`waiting_uploads`, best effort from day 60). A recording that was already built
+shows its lines again at its next build.
+
+Not covered: up to 120 s of deleted time in a piece that runs into kept time still reaches the vendor, though the
+builder shows none of it. Text from an app, an import, on-device transcription or a replay of held sound
+is not held, nor is sound on the live socket.
+
+A piece that waits on the server still follows the staging bucket's lifecycle. The phone then finds no job, sends its
+file again and gets the `409`, so its copy stays with the phone.
+
 ### Sync full-processing settle window (occasion architecture step 1)
 
 `SYNC_PROCESSING_HOLD_ENABLED` is a default-on kill switch. WAL assignment stamps

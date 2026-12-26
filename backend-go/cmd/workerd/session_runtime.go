@@ -87,7 +87,7 @@ func newCustodyFailures() *prometheus.CounterVec {
 
 func openSessionRuntime(ctx, startup context.Context, cfg config, q *queue.Store, registry *prometheus.Registry, logger *slog.Logger) (*sessionRuntime, error) {
 	s := cfg.session
-	store, privacy, docs, closeRuntime, err := openSessionStores(ctx, startup, cfg, q, newSessionFirestoreAccounting(registry), logger)
+	store, privacy, docs, closeRuntime, err := openSessionStores(ctx, startup, cfg, q, newSessionFirestoreAccounting(registry), newDeletedTimeMetrics(registry), logger)
 	if err != nil {
 		return nil, err
 	}
@@ -241,7 +241,7 @@ func registerSessionMetrics(registry *prometheus.Registry, store *sessionstore.S
 	return operations, intakes, invalid, steps, releases
 }
 
-func openSessionStores(ctx, startup context.Context, cfg config, q *queue.Store, accounting docstore.Accounting, logger *slog.Logger) (*sessionstore.Store, sessionprivacy.Store, *docstore.Store, func(), error) {
+func openSessionStores(ctx, startup context.Context, cfg config, q *queue.Store, accounting docstore.Accounting, judged func(docstore.DeletedTimeVerdict), logger *slog.Logger) (*sessionstore.Store, sessionprivacy.Store, *docstore.Store, func(), error) {
 	pool, err := pgxpool.New(startup, cfg.databaseURL)
 	if err != nil {
 		return nil, sessionprivacy.Store{}, nil, nil, errors.New("could not open session Postgres pool")
@@ -280,6 +280,7 @@ func openSessionStores(ctx, startup context.Context, cfg config, q *queue.Store,
 		privacyPool.Close()
 		return nil, sessionprivacy.Store{}, nil, nil, errors.Join(err, docs.Close())
 	}
+	deletions.Time, deletions.Clock, deletions.Judged = cfg.session.deletedTime, clock.System{}, judged
 	store.ReadDeletion = deletions.Deleted
 	closeRuntime := func() {
 		if closeErr := deletions.Close(); closeErr != nil {
@@ -450,6 +451,15 @@ func (s *sessionRuntime) observeStep(phase string, err error) {
 			outcome = "error"
 		}
 		s.steps.WithLabelValues(phase, outcome).Inc()
+	}
+}
+
+// newDeletedTimeMetrics matches Python's counter (backend/utils/observability/deleted_time.py).
+func newDeletedTimeMetrics(registry *prometheus.Registry) func(docstore.DeletedTimeVerdict) {
+	verdicts := prometheus.NewCounterVec(prometheus.CounterOpts{Name: "omi_go_deleted_time_verdicts_total", Help: "Send checks for accounts with a deleted time, by what the rule says."}, []string{"verdict"})
+	registry.MustRegister(verdicts)
+	return func(verdict docstore.DeletedTimeVerdict) {
+		verdicts.WithLabelValues(string(verdict)).Inc()
 	}
 }
 

@@ -271,6 +271,7 @@ def attribute(answer: Any) -> tuple[str, str, str, str]:
 _LOG_BRANCHES = (REASONS - BODY_CODES) | frozenset("""
     - body_code body_code_unlisted http_exception unmarked attribution_error
     session_invalid session_mismatch recovery_invalid recovery_not_ready handoff_conflict replay_not_ready
+    deleted_time deleted_time_unread
     conversation coverage settle capacity privacy wal_invalid exact_original_write limiter custody_lease coalescing_wait
     caller_owner caller_target caller_byok pin_not_external pin_changed user_byok lane_owner deleted merged source device
     attestation_stale bind_raced proof_raced privacy_blocked

@@ -8,6 +8,7 @@ from typing import Any
 from fastapi import HTTPException
 
 from database import conversations as conversations_db
+from database.deleted_time import deleted_intervals
 from utils.conversations.media_disclosure import audio_allowed
 from utils.conversations.v3.outline import utc, playback_origin
 from models.pre_pairing_quarantine import utc_datetime
@@ -72,6 +73,7 @@ def playback_snapshot(uid, conversation) -> dict[str, Any]:
     owner = conversations_db.get_conversation(uid, conversation['id'])
     if not owner or owner.get('is_locked') or not audio_allowed(uid, conversation['id'], owner):
         raise HTTPException(404, 'Conversation not found')
+    account_deleted = deleted_intervals(uid)
     parts = []
     for piece in owner.get('recording_pieces') or []:
         alias = next(
@@ -97,6 +99,8 @@ def playback_snapshot(uid, conversation) -> dict[str, Any]:
                 spans = recording.get('deleted_spans', [])
                 if not isinstance(spans, list):
                     raise HTTPException(404)
+                if account_deleted:
+                    spans = [*spans, *account_deleted]
                 for span in spans:
                     if not isinstance(span, dict):
                         raise HTTPException(404)

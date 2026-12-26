@@ -1,0 +1,330 @@
+[
+ {
+  "name": "nothing was deleted",
+  "spans": [],
+  "start": 1799913600.0,
+  "seconds": 60.0,
+  "trusted": true,
+  "now": 1800086400.0,
+  "verdict": "keep"
+ },
+ {
+  "name": "nothing was deleted and no date",
+  "spans": [],
+  "start": null,
+  "seconds": 60.0,
+  "trusted": false,
+  "now": 1800086400.0,
+  "verdict": "keep"
+ },
+ {
+  "name": "everything: long before",
+  "spans": [
+   {
+    "start": null,
+    "end": 1800000000.0,
+    "set_at": 1800000000.0
+   }
+  ],
+  "start": 1792224000.0,
+  "seconds": 60.0,
+  "trusted": true,
+  "now": 1800086400.0,
+  "verdict": "hold"
+ },
+ {
+  "name": "everything: ends exactly at the time",
+  "spans": [
+   {
+    "start": null,
+    "end": 1800000000.0,
+    "set_at": 1800000000.0
+   }
+  ],
+  "start": 1799999940.0,
+  "seconds": 60.0,
+  "trusted": true,
+  "now": 1800086400.0,
+  "verdict": "hold"
+ },
+ {
+  "name": "everything: starts exactly at the time",
+  "spans": [
+   {
+    "start": null,
+    "end": 1800000000.0,
+    "set_at": 1800000000.0
+   }
+  ],
+  "start": 1800000000.0,
+  "seconds": 60.0,
+  "trusted": true,
+  "now": 1800086400.0,
+  "verdict": "keep"
+ },
+ {
+  "name": "everything: after the time",
+  "spans": [
+   {
+    "start": null,
+    "end": 1800000000.0,
+    "set_at": 1800000000.0
+   }
+  ],
+  "start": 1800000005.0,
+  "seconds": 60.0,
+  "trusted": true,
+  "now": 1800086400.0,
+  "verdict": "keep"
+ },
+ {
+  "name": "everything: runs over the time, little deleted",
+  "spans": [
+   {
+    "start": null,
+    "end": 1800000000.0,
+    "set_at": 1800000000.0
+   }
+  ],
+  "start": 1799999880.0,
+  "seconds": 600.0,
+  "trusted": true,
+  "now": 1800086400.0,
+  "verdict": "keep"
+ },
+ {
+  "name": "everything: runs over the time, more deleted",
+  "spans": [
+   {
+    "start": null,
+    "end": 1800000000.0,
+    "set_at": 1800000000.0
+   }
+  ],
+  "start": 1799999879.0,
+  "seconds": 600.0,
+  "trusted": true,
+  "now": 1800086400.0,
+  "verdict": "hold"
+ },
+ {
+  "name": "period: older than its start",
+  "spans": [
+   {
+    "start": 1797408000.0,
+    "end": 1798272000.0,
+    "set_at": 1800000000.0
+   }
+  ],
+  "start": 1797321600.0,
+  "seconds": 60.0,
+  "trusted": true,
+  "now": 1800086400.0,
+  "verdict": "keep"
+ },
+ {
+  "name": "period: inside",
+  "spans": [
+   {
+    "start": 1797408000.0,
+    "end": 1798272000.0,
+    "set_at": 1800000000.0
+   }
+  ],
+  "start": 1797840000.0,
+  "seconds": 60.0,
+  "trusted": true,
+  "now": 1800086400.0,
+  "verdict": "hold"
+ },
+ {
+  "name": "period: exactly at its start",
+  "spans": [
+   {
+    "start": 1797408000.0,
+    "end": 1798272000.0,
+    "set_at": 1800000000.0
+   }
+  ],
+  "start": 1797408000.0,
+  "seconds": 60.0,
+  "trusted": true,
+  "now": 1800086400.0,
+  "verdict": "hold"
+ },
+ {
+  "name": "period: exactly at its end",
+  "spans": [
+   {
+    "start": 1797408000.0,
+    "end": 1798272000.0,
+    "set_at": 1800000000.0
+   }
+  ],
+  "start": 1798272000.0,
+  "seconds": 60.0,
+  "trusted": true,
+  "now": 1800086400.0,
+  "verdict": "keep"
+ },
+ {
+  "name": "period: kept time after it",
+  "spans": [
+   {
+    "start": 1797408000.0,
+    "end": 1798272000.0,
+    "set_at": 1800000000.0
+   }
+  ],
+  "start": 1799136000.0,
+  "seconds": 60.0,
+  "trusted": true,
+  "now": 1800086400.0,
+  "verdict": "keep"
+ },
+ {
+  "name": "period: runs over its start, little deleted",
+  "spans": [
+   {
+    "start": 1797408000.0,
+    "end": 1798272000.0,
+    "set_at": 1800000000.0
+   }
+  ],
+  "start": 1797407940.0,
+  "seconds": 180.0,
+  "trusted": true,
+  "now": 1800086400.0,
+  "verdict": "keep"
+ },
+ {
+  "name": "period: runs over its start, more deleted",
+  "spans": [
+   {
+    "start": 1797408000.0,
+    "end": 1798272000.0,
+    "set_at": 1800000000.0
+   }
+  ],
+  "start": 1797407940.0,
+  "seconds": 181.0,
+  "trusted": true,
+  "now": 1800086400.0,
+  "verdict": "hold"
+ },
+ {
+  "name": "two periods that touch: over both",
+  "spans": [
+   {
+    "start": 1797408000.0,
+    "end": 1798272000.0,
+    "set_at": 1800000000.0
+   },
+   {
+    "start": 1798272000.0,
+    "end": 1798358400.0,
+    "set_at": 1800000000.0
+   }
+  ],
+  "start": 1798271970.0,
+  "seconds": 60.0,
+  "trusted": true,
+  "now": 1800086400.0,
+  "verdict": "hold"
+ },
+ {
+  "name": "no trusted date, soon after",
+  "spans": [
+   {
+    "start": null,
+    "end": 1800000000.0,
+    "set_at": 1800000000.0
+   }
+  ],
+  "start": 1800000005.0,
+  "seconds": 60.0,
+  "trusted": false,
+  "now": 1800086400.0,
+  "verdict": "hold"
+ },
+ {
+  "name": "no trusted date, 60 days later",
+  "spans": [
+   {
+    "start": null,
+    "end": 1800000000.0,
+    "set_at": 1800000000.0
+   }
+  ],
+  "start": 1800000005.0,
+  "seconds": 60.0,
+  "trusted": false,
+  "now": 1805184000.0,
+  "verdict": "keep"
+ },
+ {
+  "name": "no start",
+  "spans": [
+   {
+    "start": null,
+    "end": 1800000000.0,
+    "set_at": 1800000000.0
+   }
+  ],
+  "start": null,
+  "seconds": 60.0,
+  "trusted": true,
+  "now": 1800086400.0,
+  "verdict": "hold"
+ },
+ {
+  "name": "no length",
+  "spans": [
+   {
+    "start": null,
+    "end": 1800000000.0,
+    "set_at": 1800000000.0
+   }
+  ],
+  "start": 1799568000.0,
+  "seconds": 0.0,
+  "trusted": true,
+  "now": 1800086400.0,
+  "verdict": "hold"
+ },
+ {
+  "name": "two periods that touch: inside the first",
+  "spans": [
+   {
+    "start": 1797408000.0,
+    "end": 1798272000.0,
+    "set_at": 1800000000.0
+   },
+   {
+    "start": 1798272000.0,
+    "end": 1798358400.0,
+    "set_at": 1800000000.0
+   }
+  ],
+  "start": 1797840000.0,
+  "seconds": 60.0,
+  "trusted": true,
+  "now": 1800086400.0,
+  "verdict": "hold"
+ },
+ {
+  "name": "a past date after a power loss, no trusted date",
+  "spans": [
+   {
+    "start": null,
+    "end": 1800000000.0,
+    "set_at": 1800000000.0
+   }
+  ],
+  "start": 1799568000.0,
+  "seconds": 60.0,
+  "trusted": false,
+  "now": 1800086400.0,
+  "verdict": "hold"
+ }
+]

@@ -190,7 +190,10 @@ type Ports struct {
 	Polled func(throttled bool)
 	// RetryMarked, when set, counts what the phone sees of an upload 503
 	// (Python omi_sync_upload_retry_mark_total).
-	RetryMarked                         func(method, outcome, client, reason string)
+	RetryMarked func(method, outcome, client, reason string)
+	// DeletedTime, when set, reports an owner who deleted a period or everything. Python's door
+	// decides their uploads (backend/utils/sync/deleted_time_door.py).
+	DeletedTime                         func(context.Context, apix.Call) bool
 	Aux                                 Auxiliary
 	Clock                               clock.Clock
 	Secret                              []byte

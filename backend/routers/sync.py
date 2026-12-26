@@ -299,7 +299,7 @@ from utils.sync import legacy_dark, stage as sync_stage
 from utils.sync.capture_receipt_telemetry import MARKER_ATTR
 from utils.sync.provenance import capture_matches_server_conversation as _capture_matches_server_conversation
 
-from utils.sync import batch_census, cap_hold_redrive, stuck_people, waiting_uploads
+from utils.sync import batch_census, cap_hold_redrive, deleted_time_door, stuck_people, waiting_uploads
 
 logger = logging.getLogger(__name__)
 
@@ -1243,6 +1243,12 @@ async def sync_local_files_v2(
     source = detect_source_from_filenames([f.filename for f in files])
 
     byok_enabled = has_byok_keys()
+
+    # Before anything is stored: sound from a time the owner deleted stays on the phone.
+    deleted_answer = await deleted_time_door.answer(uid, filenames)
+    if deleted_answer is not None:
+        future_capture_request.mark(FutureCaptureOutcome.PREFLIGHT_REFUSED)
+        return deleted_answer
 
     measurement_clock = (request.headers.get('x-request-start-time'), upload_arrived_at) if request else None
     # Every gate above has answered. Most late uploads end in one certain 409: give it before staging and hashing.

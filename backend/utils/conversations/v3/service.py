@@ -106,6 +106,9 @@ from utils.conversations.v3.word_floor import MIN_TASK_WORDS, has_unspaced_scrip
 from utils.conversations.processing_trigger import ProcessingTrigger
 from utils.conversations.meeting_treatment import deduplicated_transcribed_speech_seconds
 from utils.executors import run_blocking, db_executor, llm_executor, postprocess_executor, storage_executor
+from config import deleted_time
+from config.deleted_time import ACCOUNT_DELETED, AccountIntervals
+from database.deleted_time import deleted_intervals
 from database.firestore_retry import FIRESTORE_NO_RETRY
 from utils.observability.fallback import record_fallback
 
@@ -294,6 +297,35 @@ def _backfill_runs(window, recordings):
         if run and run not in found:
             found.append(run)
     return found
+
+
+def _planned_native_finish(recordings, existing):
+    return any(policy.NATIVE_MANUAL_READY in row for row in recordings.values()) or any(
+        row.get(field)
+        for row in existing.values()
+        for field in (
+            policy.NATIVE_MANUAL_BINDING,
+            policy.NATIVE_MANUAL_NOTES_VISIBILITY,
+            policy.NATIVE_MANUAL_SETTLED,
+        )
+    )
+
+
+async def _account_deleted(uid):
+    """What the commit compares, as its argument. Empty, and nothing read, unless the deleted time is on."""
+    if deleted_time.mode() is not deleted_time.Mode.ON:
+        return {}
+    return {'account_deleted': await run_blocking(db_executor, deleted_intervals, uid)}
+
+
+def _mark_account_deleted(recordings, account_deleted):
+    """Lines from a time the owner deleted join no conversation. The recording itself keeps them."""
+    intervals = account_deleted.get('account_deleted')
+    for row in recordings.values() if intervals else ():
+        start, end = outline.utc(row.get('started_at')), outline.utc(row.get('finished_at'))
+        reached = [s for s in intervals if (start is None or start < s['end']) and (end is None or end > s['start'])]
+        if reached:
+            row[ACCOUNT_DELETED] = AccountIntervals(reached)
 
 
 def historical_stretches(eligible, now, *, since, until, internal_end=False):
@@ -2036,6 +2068,8 @@ async def reconcile(
         # recording during the pass moves its deadline, and a later clock would release the stale plan on the old one.
         settles_older = not (derive or on_open) and settle_older_enabled(uid)
         settle_clock: dict[str, Any] = {'settle_now': datetime.now(timezone.utc)} if settles_older else {}
+        # Read before the sources, and compared again inside the commit: a time set in between is never missed.
+        account_deleted = await _account_deleted(uid)
         if derive and live:
             recordings, existing, cached, skipped = await run_blocking(
                 db_executor, rederive_store.load_live_rederive, uid, since=since, until=until, run_id=run_id
@@ -2073,24 +2107,9 @@ async def reconcile(
                 lease_token=token,
             )
         pass_timing.mark('load')
+        _mark_account_deleted(recordings, account_deleted)
         # The legacy backfill delete set must never depend on native Finish planning.
-        if (
-            derive
-            and rederive
-            and not live
-            and (
-                any(policy.NATIVE_MANUAL_READY in row for row in recordings.values())
-                or any(
-                    row.get(field)
-                    for row in existing.values()
-                    for field in (
-                        policy.NATIVE_MANUAL_BINDING,
-                        policy.NATIVE_MANUAL_NOTES_VISIBILITY,
-                        policy.NATIVE_MANUAL_SETTLED,
-                    )
-                )
-            )
-        ):
+        if derive and rederive and not live and _planned_native_finish(recordings, existing):
             raise Conflict('backfill_native_finish_unsupported')
         if on_open and existing.get(conversation_id, {}).get(policy.NATIVE_MANUAL_SETTLED):
             return 'stored'
@@ -2343,6 +2362,7 @@ async def reconcile(
                 bounded_pending_limit=bounded_pending_limit,
                 unlocked_page=unlocked_page,
                 **({'settle': settle} if settle else {}),
+                **account_deleted,
             )
         except Exception:
             if live:
@@ -2607,6 +2627,7 @@ def _commit(
     key='builder',
     bounded_pending_limit=None,
     unlocked_page=None,
+    account_deleted=None,
 ):
     from google.api_core.exceptions import InvalidArgument
 
@@ -2628,6 +2649,7 @@ def _commit(
             **({'settle': settle} if settle else {}),
             **({'bounded_pending_limit': bounded_pending_limit} if bounded_pending_limit is not None else {}),
             **({'unlocked_page': unlocked_page} if unlocked_page is not None else {}),
+            **({'account_deleted': account_deleted} if account_deleted is not None else {}),
         )
     except InvalidArgument as error:
         # A document over Firestore's 1 MiB limit, or a commit request over its payload limit, fails the
