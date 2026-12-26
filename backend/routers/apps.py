@@ -727,13 +727,17 @@ def _project_payment_links(items: list[dict], http_request: Optional[Request], u
 
 
 def _keep_server_address(app: dict, integration: dict) -> None:
-    """A list read without its author's sign-in has no addresses. Saving that copy must not stop deliveries."""
+    """A list read without its author's sign-in has no addresses. Saving that copy must not stop deliveries.
+
+    An app without a server of its own cannot clear its manifest address by hand: that looks the same as such a copy.
+    """
     stored = app.get('external_integration') or {}
     if stored.get('webhook_url') and integration.get('triggers_on') and integration.get('webhook_url') == '':
         integration['webhook_url'] = stored['webhook_url']
-        integration['chat_tools_manifest_url'] = integration.get('chat_tools_manifest_url') or stored.get(
-            'chat_tools_manifest_url'
-        )
+    elif stored.get('webhook_url') or integration.get('webhook_url'):
+        return
+    if manifest := stored.get('chat_tools_manifest_url'):
+        integration['chat_tools_manifest_url'] = integration.get('chat_tools_manifest_url') or manifest
 
 
 def _public_list_viewer_uid(http_request: Optional[Request]) -> Optional[str]:
