@@ -148,6 +148,12 @@ clients retain local audio for re-upload. The 200 schema and terminal status
 strings are unchanged. Failed/partial backfill polls can also perform durable
 claim/dead-letter cleanup; healthy in-progress polls only read Redis job state.
 
+A durable upload (`bp_` handles) whose units are all transcribed and wait only
+for the provider backlog release answers `processing` with a `poll_after_ms` of
+four to six hours while the release is closed and one to two hours while it is
+open, fixed per upload. The gate state is read at most once a minute per process;
+a stale, missing or unreadable gate keeps the ordinary interval. Do not lengthen the hint for uploads that can still move.
+
 ## Transcription completion contract
 
 VAD is the eligibility owner for offline sync. A batch for which VAD produces

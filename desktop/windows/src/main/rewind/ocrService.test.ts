@@ -27,6 +27,7 @@ const boundaryState = vi.hoisted(() => ({
 }))
 
 import { helperProcess } from '../ocr/helperProcess'
+import { setRewindAccount } from './rewindAccount'
 import {
   signalRewindOcrPending,
   startRewindOcr,
@@ -49,6 +50,7 @@ beforeEach(() => {
   unindexedRewindFrames.mockReset().mockReturnValue([])
   persistFrameOcr.mockReset()
   setPending(false)
+  setRewindAccount('a')
 })
 
 describe('OCR backlog sweep — idle gate', () => {
@@ -160,6 +162,50 @@ describe('Rewind OCR backfill boundary', () => {
 
     expect(boundaryState.ocr).toHaveBeenCalledWith(Buffer.from('jpeg'))
     expect(persistFrameOcr).toHaveBeenCalledWith(1, 'text', { app: 'App', windowTitle: 'w' }, [])
+  })
+
+  it('waits while signed out', async () => {
+    setRewindAccount(null)
+    signalRewindOcrPending()
+    await backfill()
+    expect(unindexedRewindFrames).not.toHaveBeenCalled()
+    expect(getPending()).toBe(true)
+  })
+
+  it('drops the result when the account changes during OCR', async () => {
+    const root = await frameRoot()
+    const frame = join(root, '1.jpg')
+    await writeFile(frame, Buffer.from('jpeg'))
+    boundaryState.frames = [
+      { id: 1, imagePath: frame, app: 'App', windowTitle: 'w' },
+      { id: 2, imagePath: frame, app: 'App', windowTitle: 'w' }
+    ]
+    boundaryState.ocr.mockImplementation(async () => {
+      setRewindAccount('b')
+      return { ok: true, fullText: 'text', lines: [] }
+    })
+    signalRewindOcrPending()
+
+    await backfill()
+
+    expect(boundaryState.ocr).toHaveBeenCalledTimes(1)
+    expect(persistFrameOcr).not.toHaveBeenCalled()
+    expect(getPending()).toBe(true)
+  })
+
+  it('does not start OCR when the account changes while the file is read', async () => {
+    const root = await frameRoot()
+    const frame = join(root, '1.jpg')
+    await writeFile(frame, Buffer.from('jpeg'))
+    boundaryState.frames = [{ id: 1, imagePath: frame, app: 'App', windowTitle: 'w' }]
+    signalRewindOcrPending()
+
+    const sweep = backfill()
+    setRewindAccount(null)
+    await sweep
+
+    expect(boundaryState.ocr).not.toHaveBeenCalled()
+    expect(persistFrameOcr).not.toHaveBeenCalled()
   })
 
   it('does not OCR a frame that escapes through a reparse link', async () => {

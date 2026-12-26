@@ -99,12 +99,11 @@ The hold takes one build, so first make sure that it no longer protects another 
 
 For a declared production incident or customer blocker (ruling: R-20261211-01),
 dispatch `train` with `platform=ios`, `pin_ios=X.Y.Z/build` and `ios_urgent`
-set to `production-incident` or `customer-blocking`. Urgent submissions still use `MANUAL` because
-the submission receipt can hide the paywall after the urgent precheck. The
+set to `production-incident` or `customer-blocking`. Urgent submissions still use `MANUAL`. The
 approved build needs normal soak, health, phase and paywall admission.
 On a paywall hold, Release checks the exact ASC version/build against
-`omi-uc1` before release and again at first live observation. Preserve active
-review hides. Clear only a confirmed matching stale hide and verify again.
+`omi-uc1` before release and again at first live observation. Clear only a
+confirmed matching stale hide and verify again.
 Request expedited review at https://developer.apple.com/contact/app-store/?topic=expedite
 after submission. Never withdraw another submission.
 
@@ -492,11 +491,9 @@ already-uploaded build, and attaches the derived notes as the store "What's
 New" text. Deriving notes never submits anything; a missing or invalid release
 file fails the promotion closed. With held-changes mode enabled, an Android
 production release is written as `draft` and committed with
-`changesNotSentForReview=true`; it stays hidden until Play reports the release
-as completed. A successful manual submission and the daily train both emit an
-app-review receipt. If a receipt is missing, the lifecycle sweep creates a
-bounded hide on first sight of a non-completed production release; an expired
-tombstone prevents later sweeps from re-arming that version.
+`changesNotSentForReview=true`. A successful manual submission and the daily
+train both emit an app-review receipt. It records the submission and never hides
+subscription screens from store reviewers.
 
 ## Daily store train
 
@@ -910,11 +907,10 @@ further human console press (previously: manual developer release on iOS and
 a Play production draft). The Play Publishing overview → Send for review
 press required 2026-10-26 → 10-27, 2026-10-28 → 11-21 and again since 2026-11-21 is part of
 Play's held-changes mode (see "Store and distribution behavior"). The app-review
-lease begins when the successful held submission is recorded, or when the
-sweep first observes its non-completed production release if the receipt is
-missing. It does not begin when an operator later presses Send for review;
-time spent waiting in Publishing overview therefore uses part of the 14-day
-protection window. A held production draft also blocks the rollout brake's
+record's 14-day deadline begins when the held submission is recorded, not when
+an operator later presses Send for review. The record hides nothing. For a
+version that is already in `hidden_versions` and has no record, the deadline
+begins when the sweep first sees its non-completed production release. A held production draft also blocks the rollout brake's
 stage path by design; use Play Console to resolve that state during an
 incident.
 

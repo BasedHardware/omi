@@ -27,9 +27,9 @@ class PromptTextField extends StatelessWidget {
           labelText: label,
           hintText: hint,
           hintMaxLines: 4,
-          labelStyle: TextStyle(color: Colors.grey.shade400),
+          labelStyle: TextStyle(color: OmiColors.textSecondary),
           hintStyle: OmiType.subhead.copyWith(color: OmiColors.textTertiary),
-          floatingLabelStyle: TextStyle(color: Colors.grey.shade300),
+          floatingLabelStyle: TextStyle(color: OmiColors.textSecondary),
           alignLabelWithHint: true,
           contentPadding: const EdgeInsets.symmetric(horizontal: 12.0, vertical: 16.0),
           border: OutlineInputBorder(
