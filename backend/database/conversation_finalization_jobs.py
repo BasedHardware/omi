@@ -30,7 +30,6 @@ from config.policy.kill_switches import kill_switch
 from config.refactor_modes import cohort_configured
 from database import conversations as conversations_db
 from database.go_conversation_purge import GO_SESSION_BINDING
-from database import processing_attention
 from utils.batch_pipeline import empty_transcription
 from utils.sync import capture_end
 from utils.conversations.fragment_visibility import is_relevance_discarded
@@ -2165,6 +2164,8 @@ def _dead_letter_finalization_job(
         and conversation.get('finalization_job_id') == job_ref.id
         and conversation.get('finalization_revision') == job.get('finalization_revision')
     ):
+        from database import processing_attention
+
         attention = None
         if conversation.get('status') == 'processing':
             conversation_updates = dead_letter_conversation_updates(
@@ -2184,8 +2185,7 @@ def _dead_letter_finalization_job(
             and not empty_transcription.terminal(conversation)
             and not capture_end.units_landed(conversation)
             and RETAINED_AT not in conversation
-            and not conversation.get(GO_SESSION_BINDING)
-            and not conversation.get('sync_merged_into')
+            and not (conversation.get(GO_SESSION_BINDING) or conversation.get('sync_merged_into'))
             and not conversations_db.is_soft_deleted(conversation)
         ):
             try:
