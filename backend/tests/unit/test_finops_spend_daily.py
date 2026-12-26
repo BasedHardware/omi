@@ -938,7 +938,10 @@ def test_book_only_load_writes_only_that_dates_plan_book(modules, monkeypatch, t
         loader, 'load_plan_revenue', lambda rows, dates, snap, *a: loaded.append((rows, dates, snap)) or len(rows)
     )
     book = {'plan': 'unlimited_v2', 'paying_subs': 3, 'trialing_subs': 1, 'mrr_usd': 90.0, 'arpu_usd': 30.0}
-    write(tmp_path / 'stripe_plan_mrr.json', {'by_plan': [book, dict(book, plan='unmapped:price_x')]})
+    write(
+        tmp_path / 'stripe_plan_mrr.json',
+        {'by_plan': [book, dict(book, plan='unmapped:price_x')], 'snapshot_date': '2026-12-18'},
+    )
     import sys
 
     argv = ['load_bigquery.py', '--raw', str(tmp_path), '--run-id', 'book-only_r', '--book-only', DAY]
@@ -947,9 +950,9 @@ def test_book_only_load_writes_only_that_dates_plan_book(modules, monkeypatch, t
     [(rows, dates, snap)] = loaded
     assert dates == [DAY]
     assert [(r['date'], r['plan'], r['mrr_usd'], r['run_id']) for r in rows] == [
-        (DAY, 'unlimited_v2', 90.0, 'book-only_r')
+        ('2026-12-18', 'unlimited_v2', 90.0, 'book-only_r')
     ]
-    assert rows[0]['snapshot_date'] == snap
+    assert rows[0]['snapshot_date'] == '2026-12-18'
 
 
 def test_spend_only_load_writes_no_unit_cost_drivers_or_mrr_rows(modules, monkeypatch, tmp_path):
@@ -1858,3 +1861,13 @@ def test_subscription_fee_line_takes_the_recognized_figure_when_present(modules,
     assert rows['stripe_fees_subscription']['usd'] == pytest.approx(61.25)
     assert 'billing period' in rows['stripe_fees_subscription']['note']
     assert rows['stripe_fees_other']['usd'] == pytest.approx(10.0)
+
+
+def test_invoice_follows_daily_read_units_or_preserves_existing_days(modules):
+    units = {f'2026-12-{i:02d}': 1 for i in range(1, 32)}
+    units['2026-12-01'] = 280
+    share = modules.assemble.pinecone_invoice_share
+    assert share('2026-12-23', 10, units) == pytest.approx(1)
+    assert sum(share(d, 10, units) for d in units) == pytest.approx(310)
+    del units['2026-12-01']
+    assert share('2026-12-23', 10, units) is None
