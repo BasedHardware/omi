@@ -1361,6 +1361,24 @@ def test_no_raw_audio_when_deletion_cannot_be_excluded(seams, apply, in_json):
     assert not seams.created
 
 
+@pytest.mark.parametrize("deleted", [False, "row", "part"])
+def test_copy_without_audio_says_why(seams, deleted):
+    clients = _data_plane_clients()
+    if deleted == "part":
+        dsar_export._export_chunks.side_effect = lambda uid, **kwargs: iter(
+            ['{"recording_redactions":{"applied":true}}']
+        )
+    clients["data_plane"].collection.return_value.select.return_value.limit.return_value.stream.return_value = (
+        [object()] if deleted == "row" else []
+    )
+    with patch.object(dsar_export, "_export_firestore_clients", return_value=clients):
+        dsar_export.export(_args(audio=False), _ctx(apply=True), ActionRecord(action_id="note"))
+    readme = zipfile.ZipFile(io.BytesIO(_uploaded(seams).data)).read("README.txt").decode()
+    assert "- Audio is not included in this copy." in readme
+    assert "not requested" not in readme
+    assert ("You deleted a conversation or part of one" in readme) is bool(deleted)
+
+
 def test_deletion_after_audio_enumeration_stops_publication(seams):
     clients = _data_plane_clients()
     clients["data_plane"].collection.return_value.select.return_value.limit.return_value.stream.side_effect = [
