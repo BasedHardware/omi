@@ -39,6 +39,13 @@ def upload_decoder(uid, device_id, context):
     return decode_units
 
 
+def estimated_capture(unit) -> bool:
+    """An ordinary unit with a replaced or estimated clock keeps its original assignment and receipt."""
+    return not getattr(unit, 'recovery_id', None) and (
+        getattr(unit, 'stored_capture_at', None) is not None or getattr(unit, 'estimated_clock', False)
+    )
+
+
 def upload_capture_trust(context):
     return (
         'untrusted' if (context or {}).get('capture_clock_policy') in {FUTURE_CLOCK_POLICY, ESTIMATED_POLICY} else None

@@ -43,6 +43,7 @@ from utils.batch_pipeline.artifact_policy import artifacts_for
 from utils.batch_pipeline.go_transport import AdmissionFailure, GoAdmissionUnavailable
 from utils.subscription import TRANSCRIPTION_ALLOWANCE_TRANSIENT_REASONS
 from utils.batch_pipeline.intake_support import (
+    estimated_capture,
     next_unit,
     select_intake_route,
     source_decode_context,
@@ -696,6 +697,7 @@ async def admit_session_upload(
                         'is_locked': locked,
                         'fresh': seed.priority == Priority.FRESH,
                         'untrusted_capture': bool(recovery_id),
+                        **({'estimated_capture': True} if estimated_capture(unit) else {}),
                         # SCA-10804: hold this field until serving workerd includes 14ce0baf68.
                         **evidence_fields,
                         **(backfill.metadata() if backfill else {}),

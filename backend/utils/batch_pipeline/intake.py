@@ -87,6 +87,7 @@ from utils.batch_pipeline.erased_receipt import batch_receipt_response
 from utils.batch_pipeline.intake_outcome import IntakeRouteEvidence
 from utils.batch_pipeline.go_session_intake import admit_session_upload
 from utils.batch_pipeline.intake_support import (
+    estimated_capture,
     next_unit,
     select_intake_route,
     source_decode_context,
@@ -1441,6 +1442,7 @@ async def accept_upload(
             return item
 
         def unit_work_item(unit, index):
+            estimated = estimated_capture(unit)
             return replace(
                 seed,
                 segment_id=hashlib.sha256(f'{content_id}:{index}'.encode()).hexdigest(),
@@ -1456,7 +1458,8 @@ async def accept_upload(
                 # Only built-in WAL decoding proves sync timing.
                 timing_store='sync' if decode is None else None,
                 source_reuse_key=getattr(unit, 'source_reuse_key', None),
-                capture_time_trust='untrusted' if getattr(unit, 'recovery_id', None) else None,
+                capture_time_trust='untrusted' if estimated or getattr(unit, 'recovery_id', None) else None,
+                estimated_capture=estimated,
                 receipt_clock_group=receipt_group if getattr(unit, 'recovery_id', None) else None,
                 capture_clock_reset=getattr(unit, 'stored_capture_at', None) is not None,
             )

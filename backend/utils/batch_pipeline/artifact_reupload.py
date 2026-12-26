@@ -133,7 +133,7 @@ async def restore_upload(
     per_file = overlap['per_file'] if overlap else any(job.get('source_reuse_key') for job in jobs)
     if decode is not None:
         iterator = decode(ceiling)
-    elif any(job.get('capture_time_trust') == 'untrusted' for job in jobs):
+    elif any(WorkItem.from_dict(job).receipt_recovery for job in jobs):
         # The original durable jobs select repair semantics, even after a kill
         # switch or retry context changes. Retained anchors freeze placement.
         context = {**context, 'capture_received_at': context.get('capture_received_at') or time.time()}

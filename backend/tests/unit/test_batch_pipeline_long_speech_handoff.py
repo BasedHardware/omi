@@ -225,5 +225,5 @@ async def test_intake_freezes_the_resolved_stt_language(monkeypatch, inherit, us
     except Captured:
         pass
     assert len(frozen) == 1 and frozen[0]['stt_language'] == expected
-    assert frozen_work[0].capture_time_trust == ('untrusted' if clock == 'future' else None)
+    assert frozen_work[0].capture_time_trust == ('untrusted' if clock != 'trusted' else None)
     assert frozen_work[0].capture_at == (1800000000 if clock != 'trusted' else 100)

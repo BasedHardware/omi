@@ -402,3 +402,61 @@ func TestCaptureGapBinding(t *testing.T) {
 		}
 	})
 }
+
+type captureWriter struct {
+	initialized, flushed session.Metadata
+}
+
+func (w *captureWriter) Initialize(_ context.Context, _ queue.Admitting, row session.Session) (session.Conversation, error) {
+	w.initialized = row.Metadata
+	return session.Conversation{ID: row.ID}, nil
+}
+
+func (w *captureWriter) Flush(_ context.Context, _ queue.Admitting, row session.Session, _ []session.Chunk) error {
+	w.flushed = row.Metadata
+	return nil
+}
+
+func TestEstimatedCaptureKeepsBindingAndReachesPublication(t *testing.T) {
+	s, q := testStore(t)
+	const uid = "estimated"
+	ctx := t.Context()
+	var writer captureWriter
+	err := q.Tenant(ctx, uid, func(sc *queue.Scope) error {
+		a := sc.Admitting()
+		admit := func(at float64, metadata string) session.Chunk {
+			c, _, err := s.Admit(ctx, a, session.Chunk{
+				UID: uid, Key: session.Key(uid, at, sha256.Sum256([]byte("clip"))),
+				CaptureStart: at, CaptureEnd: at + 1, State: session.Pending, Route: session.GPU,
+				Object: session.ObjectRef{URI: "gs://test/a", Generation: 1}, Metadata: []byte(metadata),
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			return c
+		}
+		first := admit(100, `{"source":"omi","estimated_capture":false}`)
+		const estimated = `{"source":"omi","estimated_capture":true}`
+		if admit(101, estimated).SessionID != first.SessionID || admit(100, estimated).SessionID != first.SessionID {
+			t.Fatal("estimate or retry changed session")
+		}
+		if err := s.Publish(ctx, a, first.SessionID, time.Now(), &writer); err != nil {
+			return err
+		}
+		if _, err := s.pool.Exec(ctx, `UPDATE session_chunks SET state='complete',result='{"words":[]}'::jsonb WHERE uid=$1`, uid); err != nil {
+			return err
+		}
+		if _, err := s.pool.Exec(ctx, `UPDATE sessions SET revision=1,dirty_since=now()-interval '1 hour',last_result_at=now()-interval '1 hour' WHERE uid=$1`, uid); err != nil {
+			return err
+		}
+		return s.Publish(ctx, a, first.SessionID, time.Now(), &writer)
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, meta := range []session.Metadata{writer.initialized, writer.flushed} {
+		if !meta.EstimatedCapture || meta.UntrustedCapture || meta.RecoveryID != "" {
+			t.Fatal("estimate did not survive publication independently of recovery")
+		}
+	}
+}

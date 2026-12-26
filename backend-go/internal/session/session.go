@@ -269,6 +269,13 @@ type Metadata struct {
 	VendorResend string `json:"vendor_resend,omitempty"`
 	// V3 is Python's verdict that the owner's new speech feeds the v3 builder.
 	V3 bool `json:"v3,omitempty"`
+	// EstimatedCapture changes only the published clock trust. UntrustedCapture also isolates recovery sessions.
+	EstimatedCapture bool `json:"estimated_capture,omitempty"`
+}
+
+// UncertainTime reports whether the recording needs the pairing check.
+func (m Metadata) UncertainTime() bool {
+	return m.UntrustedCapture || m.EstimatedCapture
 }
 
 // ResendRecovered marks a chunk an old worker failed and the one-time rescue sent again.
