@@ -29,7 +29,9 @@ Only the doc names the files, so whatever removes a conversation must remove its
 - If the living conversation is itself merged away meanwhile, the move is repeated where its words went: a redirect, a
   manual merge's receipt, or its job once the row is gone. A picture that reaches the source meanwhile is moved too, and
   a source with a merge receipt takes no new ones. The deletion record a merge writes for an earlier donor carries
-  `sync_merged_into`, so it is not taken for the owner's.
+  `sync_merged_into`, the next conversation ID. Follow each link inside the same account, starting at the original
+  donor even if the worker still names an older destination. Only a final owner deletion removes the donor's
+  pictures without a copy. Missing, invalid, cyclic or overlong redirects leave the pictures in place.
 - Which pictures are shown is final: no retry and no later merge puts one where the owner has since deleted another.
   Pictures an earlier automatic merge left with its hidden row move along with a later merge by hand, marked `not_shown`.
 - The merged conversation stops sharing pictures when either side did not share them.

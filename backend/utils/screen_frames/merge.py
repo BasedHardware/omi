@@ -110,20 +110,27 @@ def _settle(uid: str, donor_id: str, survivor_id: Optional[str], donor_kept: boo
     # meanwhile, or when a picture reached the donor meanwhile.
     for _ in range(_MAX_ROUNDS):
         frames = screen_frames_db.get_conversation_screen_frames(uid, donor_id)
-        if donor_kept:
-            frames = [frame for frame in frames if not _stays_with_a_kept_donor(frame)]
         if not frames:
             return
-        living_id, deleted_by_owner = _living_end(uid, survivor_id or donor_id)
-        deleted_by_owner = deleted_by_owner or _deleted_by_owner(uid, donor_id)
+        living_id, deleted_by_owner = _living_end(uid, donor_id, survivor_id)
+        if deleted_by_owner:
+            # The owner deleted the final card. Even a retained donor can still hold overflow pictures.
+            bucket = storage.configured_screen_frames_bucket()
+            settled = {f['id'] for f in frames if not donor_kept or frame_storage_bucket(f) == bucket}
+            if not settled:
+                return
+            with destructive_operation_gate(uid):
+                screen_frame_store.delete_conversation_screen_frames(uid, donor_id, defer_refused=True, only=settled)
+            continue
+        if donor_kept:
+            frames = [frame for frame in frames if not _stays_with_a_kept_donor(frame)]
+            if not frames or living_id in (None, donor_id):
+                return
+        if living_id in (None, donor_id):
+            raise RuntimeError('no living conversation holds the merged words, so the pictures stay')
         assert_account_deletion_permitted(uid)
-        if donor_kept and (deleted_by_owner or living_id in (None, donor_id)):
-            return
-        if not deleted_by_owner:
-            if living_id in (None, donor_id):
-                raise RuntimeError('no living conversation holds the merged words, so the pictures stay')
-            if not _move(uid, donor_id, str(living_id), frames, donor_kept):
-                continue
+        if not _move(uid, donor_id, str(living_id), frames, donor_kept):
+            continue
         if donor_kept:
             # A bridge runs beside live capture and must not take the exclusive gate, so it checks the hold again.
             assert_account_deletion_permitted(uid)
@@ -142,21 +149,20 @@ def _stays_with_a_kept_donor(frame: Dict[str, Any]) -> bool:
     return bool(bucket) and frame_storage_bucket(frame) != bucket
 
 
-def _deleted_by_owner(uid: str, conversation_id: str) -> bool:
-    record = conversation_tombstones.deletion_record(uid, conversation_id)
-    return record is not None and not record.get('sync_merged_into')
-
-
-def _living_end(uid: str, conversation_id: str) -> Tuple[Optional[str], bool]:
-    """The live conversation that now holds these words, or None, and whether the owner deleted them on the way."""
+def _living_end(uid: str, donor_id: str, survivor_id: Optional[str] = None) -> Tuple[Optional[str], bool]:
+    """Follow same-owner IDs. Only a terminal owner deletion authorizes removing the original pictures."""
     deleted_by_owner = False
 
     def read(cid: str) -> Dict[str, Any]:
         nonlocal deleted_by_owner
         record = conversation_tombstones.deletion_record(uid, cid)
         if record is not None:
-            deleted_by_owner = not record.get('sync_merged_into')
+            # A malformed successor stops traversal without proving the owner deleted anything.
+            deleted_by_owner = 'sync_merged_into' not in record
             return {**record, 'deleted': True}
+        if cid == donor_id and survivor_id and survivor_id != donor_id:
+            # The worker knows the intended destination until a durable marker supersedes it.
+            return {'deleted': True, 'sync_merged_into': survivor_id}
         fields = ['deleted', 'sync_merged_into', 'transcript_corrections_moved_to']
         row = conversations_db.get_conversation_raw_snapshot(uid, cid, field_paths=fields)
         if row is None:
@@ -167,7 +173,7 @@ def _living_end(uid: str, conversation_id: str) -> Tuple[Optional[str], bool]:
         # A live row can lack every field asked for, and must not read as a missing one.
         return {'deleted': False, **row}
 
-    return merge_end(conversation_id, read(conversation_id), read), deleted_by_owner
+    return merge_end(donor_id, read(donor_id), read), deleted_by_owner
 
 
 def _move(uid: str, donor_id: str, survivor_id: str, frames: List[Dict[str, Any]], donor_kept: bool) -> bool:

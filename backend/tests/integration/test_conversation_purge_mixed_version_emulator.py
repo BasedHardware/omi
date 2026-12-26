@@ -521,7 +521,7 @@ def test_meeting_pictures_follow_a_merges_deletion_marker(monkeypatch, world):
 
     monkeypatch.delenv('GO_BATCH_WORKERD_URL', raising=False)
     user = world.client.collection('users').document(world.uid)
-    for cid in ('source', 'target', 'removed'):
+    for cid in ('source', 'target', 'last', 'removed'):
         user.collection('conversations').document(cid).set({'status': 'completed'})
     conversation_tombstones.record_deletion(world.uid, 'source', merged_into='target')
     conversation_tombstones.record_deletion(world.uid, 'removed')
@@ -529,7 +529,12 @@ def test_meeting_pictures_follow_a_merges_deletion_marker(monkeypatch, world):
     assert conversation_tombstones.marked_by_merge(world.uid, 'source')
     assert 'merged_into' not in marker
     assert merge._living_end(world.uid, 'source') == ('target', False)
-    assert not merge._deleted_by_owner(world.uid, 'source')
+    conversation_tombstones.record_deletion(world.uid, 'target', merged_into='last')
+    assert merge._living_end(world.uid, 'source', 'removed') == ('last', False)
+    # Same ID in a different account is not evidence of an owner deletion.
+    world.client.document('users/other/deleted_conversations/last').set({'conversation_id': 'last'})
+    assert merge._living_end(world.uid, 'source') == ('last', False)
+    conversation_tombstones.record_deletion(world.uid, 'last')
+    assert merge._living_end(world.uid, 'source') == (None, True)
     assert not conversation_tombstones.marked_by_merge(world.uid, 'removed')
     assert merge._living_end(world.uid, 'removed') == (None, True)
-    assert merge._deleted_by_owner(world.uid, 'removed')

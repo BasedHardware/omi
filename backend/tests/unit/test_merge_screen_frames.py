@@ -859,11 +859,13 @@ def test_deleting_the_merged_conversation_during_a_move_leaves_no_copy_without_a
 
     world.meanwhile = owner_deletes_it
     merge.retract_sync_bridge_source(UID, 'donor')
-    left = sorted(path for _bucket, path in world.files if '/merged/' in path)
-    assert left and left == world.recorded_paths() and world.frames('merged') == {}
+    # The owner deletion reaches the original too. Both file pairs are owed while storage refuses deletes.
+    assert world.files_of('donor') == _pair('a') and len(world.files_of('merged')) == 2
+    assert sorted(path for _bucket, path in world.files) == world.recorded_paths()
+    assert world.frames('merged') == world.frames('donor') == {}
     world.refused_buckets = set()
     world.an_hour_later()
-    assert frame_store.drain_screen_frame_cleanups() == 1 and world.files_of('merged') == []
+    assert frame_store.drain_screen_frame_cleanups() == 2 and not world.files
 
 
 def test_two_donors_at_once_keep_the_cap_and_one_banner(world):
@@ -1007,6 +1009,59 @@ def test_a_source_stays_when_nothing_says_where_its_words_went(world, undone_mer
     with pytest.raises(RuntimeError, match='no living conversation'):
         _merge()
     assert world.get('donor') and world.names('donor') == {'a'} and world.files_of('donor') == _pair('a')
+
+
+@pytest.mark.parametrize('bridge', [False, True])
+def test_deleting_the_last_card_reaches_pictures_of_an_earlier_marked_donor(world, bridge):
+    world.frame('donor', 'a')
+    world.frame('donor', 'hidden', not_shown=True)
+    world.frame('donor', 'stayed', moved_to='middle', moved_as=None)
+    world.delete_by_owner('donor', sync_merged_into='middle')
+    world.row('middle', deleted=True, sync_merged_into='later')
+    world.delete_by_owner('later', sync_merged_into='last')
+    world.delete_by_owner('last')
+    # The original worker still has an old target. Only the stored chain leads to the owner's deletion.
+    (_bridge if bridge else _merge)()
+    assert not world.frames('donor') and not world.files and not world.copies
+
+
+def test_a_terminal_owner_deletion_does_not_override_a_hold_or_touch_another_bucket_on_a_bridge(world):
+    world.frame('donor', 'held', not_shown=True)
+    world.frame('donor', 'foreign', bucket=OTHER_BUCKET)
+    world.delete_by_owner('donor', sync_merged_into='last')
+    world.delete_by_owner('last')
+    world.hold()
+    _bridge()
+    assert len(world.files) == 4 and world.names('donor') == {'held', 'foreign'}
+    del world.store.rows['legal_holds', UID]
+    _bridge()
+    assert world.files_of('donor') == [] and world.files_of('donor', OTHER_BUCKET) == _pair('foreign')
+    assert world.names('donor') == {'foreign'} and not world.records()
+
+
+@pytest.mark.parametrize('next_id', ['missing', 'donor', 'other/account', '', None, False])
+def test_an_unproven_donor_chain_never_inherits_a_stale_targets_deletion(world, next_id):
+    world.frame('donor', 'a')
+    world.delete_by_owner('merged')
+    world.delete_by_owner('donor', sync_merged_into='middle')
+    world.delete_by_owner('middle', sync_merged_into=next_id)
+    world.store.rows['users', 'someone-else', 'deleted_conversations', 'missing'] = {'conversation_id': 'missing'}
+    with pytest.raises(RuntimeError, match='no living conversation'):
+        _merge()
+    world.undamaged('donor', ['a'])
+    assert not world.copies
+
+
+def test_overlong_merge_history_does_not_establish_an_owner_deletion(world):
+    world.frame('donor', 'a')
+    world.delete_by_owner('merged')
+    world.delete_by_owner('donor', sync_merged_into='0')
+    for i in range(40):
+        world.delete_by_owner(str(i), sync_merged_into=str(i + 1))
+    world.delete_by_owner('40')
+    with pytest.raises(RuntimeError, match='no living conversation'):
+        _merge()
+    world.undamaged('donor', ['a'])
 
 
 def test_the_owners_deletion_of_the_later_conversation_deletes_the_pictures_too(world):
