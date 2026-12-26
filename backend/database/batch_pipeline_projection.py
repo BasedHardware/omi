@@ -1546,10 +1546,10 @@ class ProjectionStore:
             else writing('usage_month_cache', binding.owner_id)
         ):
             result, changed, seconds = self.run(commit, policy=policy)
-        if read_pair.CONTROL_PERCENT and not binding.native_record and result is not None:
-            outcome = 'deleted' if result.get('reason_code') == 'source_deleted' else 'complete'
-            for original in delivered_uploads if coalescing_receipts else ([completion_upload] if changed else []):
-                read_pair.terminal(binding.owner_id, original, outcome, time())
+        if read_pair.CONTROL_PERCENT and changed and not binding.native_record:
+            read_pair.projection_terminals(
+                binding.owner_id, completion_upload, result, time(), completed_members=delivered_uploads
+            )
         if changed and completion_accounting.get('idle_seconds'):
             from utils.batch_pipeline.idle_metrics import observe_billing
 
@@ -1816,7 +1816,7 @@ class ProjectionStore:
         with nullcontext() if accounting.get('source_deleted') else writing('usage_month_cache', binding.owner_id):
             outcome, changed, settled_ids = self.run(commit)
         if changed and previous and not binding.native_record:
-            read_pair.terminal(binding.owner_id, previous, 'partial', time())
+            read_pair.projection_terminals(binding.owner_id, previous, outcome[0], time())
         native_finish_transcript.observe(finish_receipt, committed_transaction)
         if outcome is not None and outcome[0].get('reason_code') != 'source_deleted':
             self._settle_allowance(binding, now, accounting, settled_ids)
