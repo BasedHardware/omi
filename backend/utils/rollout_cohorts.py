@@ -147,6 +147,8 @@ def _in_rollout_cohort(
             raise policy.RolloutCohortUnavailable('conversations v3 holdout membership unavailable')
         if name == policy.V3_FULL_CARDS_COHORT:
             raise policy.RolloutCohortUnavailable('v3 full cards membership unavailable')
+        if name == policy.NO_UPLOAD_AGE_LIMIT_COHORT:
+            raise policy.RolloutCohortUnavailable('upload age limit membership unavailable')
         return False
     try:
         members = members.get(rollout_environment(), {})

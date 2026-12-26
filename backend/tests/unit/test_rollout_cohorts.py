@@ -50,15 +50,16 @@ def test_all_flags_share_one_read_and_refresh_at_sixty_seconds(monkeypatch):
     assert len(reads) == 2
 
 
-def test_a_failed_read_of_the_full_cards_group_is_unknown_and_not_a_no(monkeypatch):
+@pytest.mark.parametrize('name', ['v3-full-cards', 'no-upload-age-limit'])
+def test_a_failed_read_of_a_group_whose_no_is_final_is_unknown_and_not_a_no(monkeypatch, name):
     def read(uid):
         raise RuntimeError('synthetic outage')
 
     cache(monkeypatch, read)
     with pytest.raises(cohorts.policy.RolloutCohortUnavailable):
-        cohorts.in_rollout_cohort('synthetic-owner', 'v3-full-cards')
+        cohorts.in_rollout_cohort('synthetic-owner', name)
     cache(monkeypatch, lambda uid: {})
-    assert not cohorts.in_rollout_cohort('synthetic-owner', 'v3-full-cards')
+    assert not cohorts.in_rollout_cohort('synthetic-owner', name)
 
 
 def test_missing_documents_negative_members_and_errors_are_cached(monkeypatch, caplog):
