@@ -41060,7 +41060,7 @@
     "for": "5m",
     "keep_firing_for": "0s",
     "annotations": {
-      "summary": "The playback saver ended a round after ten minutes with claimed recordings that it had not started.",
+      "summary": "The playback saver ended a round after ten minutes with claimed recordings that it had not started. Either their work was not finished in ten minutes, or the pod was waiting for its daily budget.",
       "threshold": "Any recording left over for lack of time in 30 minutes, for 5m.",
       "user_impact": "Such a recording stays claimed for 15 minutes and then waits again. If this goes on, the longest owed are claimed again and again and never saved, and their staged copies expire.",
       "scope": "Only omi_go_audio_saver_sessions_left_total with reason time. shutdown and money are normal and not counted here. The saver runs in production only.",
