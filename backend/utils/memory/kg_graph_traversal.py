@@ -12,6 +12,7 @@ import os
 from dataclasses import dataclass, field, replace
 from typing import Any, Dict, Iterable, List, Optional, Set, Tuple, cast
 
+from config import flag_evaluations
 from database._client import db as default_db_client
 from database import knowledge_graph as kg_db
 from utils.memory.atom_keyword_index import is_indexable_long_term_atom
@@ -235,6 +236,7 @@ def traverse_knowledge_graph(
     edges = cast(List[GraphEdge], raw_edges) if isinstance(raw_edges, list) else []
     result.seed_node_ids = _resolve_seed_node_ids(nodes, entity_query)
     serve_current = os.getenv("KG_CHAT_LABELS_MODE", "count") == "current"
+    flag_evaluations.record("KG_CHAT_LABELS_MODE", not serve_current)
     if serve_current and not result.seed_node_ids:
         # Count mode never expands the original lookup on a miss.
         result.seed_node_ids = kg_chat_labels.current_seeds(sources, entity_query)
