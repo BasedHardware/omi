@@ -20,6 +20,7 @@ from typing import (
     Literal,
     NoReturn,
     Optional,
+    Sequence,
     Set,
     Tuple,
     cast,
@@ -35,7 +36,11 @@ from pydantic import ValidationError
 import database.memories as memories_db
 from database import memory_source_index, rpc_deadline
 from database.conversation_markers import ConversationMarkersUnavailable, has_markers
-from database.conversation_sources import memory_conversation_ids, visible_records
+from database.conversation_sources import (
+    deletions_carried_out,
+    memory_conversation_ids,
+    visible_records,
+)
 from database.pinecone_query_metrics import HISTORICAL_KEYWORD_SEARCHES
 import database.vector_db as vector_db
 from utils.mcp_memory_reads import collect_filtered_mcp_memories
@@ -407,6 +412,7 @@ class CanonicalMemoryBackend:
         budget: Optional[ListReadBudget] = None,
         view: str = 'released',
         as_of: Optional[datetime] = None,
+        include_own_sensitive: bool = False,
     ) -> List[MemoryDB]:
         # Offset and other list reads walk the same indexed keyset as the first
         # page. They must not stream ``users/{uid}/memory_items`` through
@@ -421,6 +427,7 @@ class CanonicalMemoryBackend:
             now=now,
             budget=budget,
             as_of=as_of,
+            include_own_sensitive=include_own_sensitive,
         )
 
     def read_authoritative(
@@ -468,6 +475,7 @@ class CanonicalMemoryBackend:
         now: Optional[datetime],
         budget: Optional[ListReadBudget],
         as_of: Optional[datetime],
+        include_own_sensitive: bool = False,
     ) -> List[MemoryDB]:
         """Fill one offset window from bounded canonical keyset pages.
 
@@ -504,6 +512,8 @@ class CanonicalMemoryBackend:
                 }
                 if as_of is not None:
                     scan_kwargs["as_of"] = as_of
+                if include_own_sensitive:
+                    scan_kwargs["include_own_sensitive"] = True
                 try:
                     slots, exhausted = memory_store_read(read_canonical_scan_page, uid, **scan_kwargs)
                 except ListReadBudgetExhausted:
@@ -673,6 +683,30 @@ class HistoricalMemoryRecord:
     # False when the row is an index stub (id + sort timestamps only). Merge
     # and suppression use stubs; the mixed list hydrates only the emitted page.
     hydrated: bool = True
+    # The API model normalizes memory_id and ignores evidence.conversation_id.
+    historical_sources: frozenset[str] = frozenset()
+
+
+def _inactive_sources(raw: Dict[str, Any]) -> frozenset[str]:
+    """Read source identities before API normalization. Unknown evidence stops a destructive scan."""
+    sources = []
+    legacy = raw.get('memory_id')
+    if legacy is not None and legacy != raw.get('id'):
+        sources.append(legacy)
+    evidence = raw.get('evidence')
+    if evidence is not None:
+        if not isinstance(evidence, list):
+            raise MemoryBackingStoreUnavailable("Historical evidence unavailable", stream="historical")
+        for entry in evidence:
+            if not isinstance(entry, dict):
+                raise MemoryBackingStoreUnavailable("Historical evidence unavailable", stream="historical")
+            if entry.get('conversation_id') is not None:
+                sources.append(entry['conversation_id'])
+            if entry.get('source_type') == 'conversation' and entry.get('source_id') is not None:
+                sources.append(entry['source_id'])
+    if not all(isinstance(key, str) for key in sources):
+        raise MemoryBackingStoreUnavailable("Historical evidence unavailable", stream="historical")
+    return frozenset(sources)
 
 
 def _memory_word_matcher(query: str) -> Optional[Callable[[str], bool]]:
@@ -996,6 +1030,7 @@ class HistoricalMemoryAdapter:
         device_scope_request: Optional[DeviceScopeRequest],
         drop_updated_at_present: bool = False,
         include_locked_content: bool = False,
+        include_inactive: bool = False,
     ) -> List[Tuple[Optional[HistoricalMemoryRecord], Tuple[datetime, str]]]:
         slots: List[Tuple[Optional[HistoricalMemoryRecord], Tuple[datetime, str]]] = []
         for raw, scan_cursor in zip(payloads, cursors):
@@ -1004,13 +1039,20 @@ class HistoricalMemoryAdapter:
                 # Owned by the updated_at stream — advance created cursor only.
                 slots.append((None, scan_cursor))
                 continue
-            if raw.get('user_review') is False or raw.get('invalid_at') is not None:
+            if not include_inactive and (raw.get('user_review') is False or raw.get('invalid_at') is not None):
                 slots.append((None, scan_cursor))
                 continue
             decrypted = memories_db.prepare_memory_for_read(raw, uid) or raw
             decrypted = dict(decrypted)
             decrypted['id'] = raw.get('id')
+            sources: frozenset[str] = frozenset()
+            if include_inactive and (raw.get('user_review') is False or raw.get('invalid_at') is not None):
+                sources = _inactive_sources(decrypted)
+                # Old evidence need not have a modern evidence_id. The scan only uses the links.
+                decrypted.pop('evidence', None)
             record = self._adapt(uid, decrypted, include_locked_content=include_locked_content)
+            if record is not None and sources:
+                record = replace(record, historical_sources=sources)
             if record is None or not self.matches_device(record, device_scope_request):
                 slots.append((None, scan_cursor))
             else:
@@ -1055,6 +1097,7 @@ class HistoricalMemoryAdapter:
         start_after: Optional[Tuple[datetime, str]] = None,
         device_scope_request: Optional[DeviceScopeRequest] = None,
         include_locked_content: bool = False,
+        include_inactive: bool = False,
         budget: Optional[ListReadBudget] = None,
     ) -> Tuple[List[Tuple[Optional[HistoricalMemoryRecord], Tuple[datetime, str]]], bool]:
         """Bounded updated_at-present historical keyset page."""
@@ -1079,6 +1122,7 @@ class HistoricalMemoryAdapter:
             device_scope_request=device_scope_request,
             drop_updated_at_present=False,
             include_locked_content=include_locked_content,
+            include_inactive=include_inactive,
         )
         return slots, exhausted
 
@@ -1090,6 +1134,7 @@ class HistoricalMemoryAdapter:
         start_after: Optional[Tuple[datetime, str]] = None,
         device_scope_request: Optional[DeviceScopeRequest] = None,
         include_locked_content: bool = False,
+        include_inactive: bool = False,
         budget: Optional[ListReadBudget] = None,
     ) -> Tuple[List[Tuple[Optional[HistoricalMemoryRecord], Tuple[datetime, str]]], bool]:
         """Bounded created_at historical keyset page with updated_at-present filtered out."""
@@ -1114,6 +1159,7 @@ class HistoricalMemoryAdapter:
             device_scope_request=device_scope_request,
             drop_updated_at_present=True,
             include_locked_content=include_locked_content,
+            include_inactive=include_inactive,
         )
         return slots, exhausted
 
@@ -1258,8 +1304,12 @@ class HistoricalMemoryAdapter:
         page_size: int = 500,
         device_scope_request: Optional[DeviceScopeRequest] = None,
         include_locked_content: bool = True,
+        include_inactive: bool = False,
     ) -> Iterator[HistoricalMemoryRecord]:
-        """Stream every historical live row through stable dual-keyset scans."""
+        """Stream every historical live row through stable dual-keyset scans.
+
+        ``include_inactive`` adds the rows their owner rejected and the ones that stopped being true.
+        """
         page_size = max(1, min(int(page_size or 500), self.MAX_PAGE_SIZE))
 
         def records(kind: str) -> Generator[HistoricalMemoryRecord, None, None]:
@@ -1274,6 +1324,7 @@ class HistoricalMemoryAdapter:
                     start_after=cursor,
                     device_scope_request=device_scope_request,
                     include_locked_content=include_locked_content,
+                    include_inactive=include_inactive,
                 )
                 if not slots and not exhausted:
                     raise HTTPException(status_code=503, detail="Historical memory scan made no progress")
@@ -1305,9 +1356,11 @@ class HistoricalMemoryAdapter:
             updated.close()
             created.close()
 
-    def all_live(self, uid: str, *, page_size: int = 500) -> List[HistoricalMemoryRecord]:
-        """Enumerate historical live rows in bounded pages for explicit export only."""
-        records = list(self.iter_all_live(uid, page_size=page_size))
+    def all_live(
+        self, uid: str, *, page_size: int = 500, include_inactive: bool = False
+    ) -> List[HistoricalMemoryRecord]:
+        """Enumerate bounded pages for export or retraction. Only retraction includes inactive rows."""
+        records = list(self.iter_all_live(uid, page_size=page_size, include_inactive=include_inactive))
         records.sort(
             key=lambda record: (
                 -self._timestamp(record.memory).timestamp(),
@@ -1725,6 +1778,7 @@ class _CanonicalCursorStream:
         as_of: Optional[datetime] = None,
         budget: Optional[_ScanRowBudget] = None,
         rpc_budget: Optional[ListReadBudget] = None,
+        include_own_sensitive: bool = False,
     ) -> None:
         self._service = service
         self._uid = uid
@@ -1739,6 +1793,7 @@ class _CanonicalCursorStream:
         self._now = now
         self._view = view
         self._as_of = as_of
+        self._include_own_sensitive = include_own_sensitive
         self._page_limit = max(1, int(page_limit or 100))
         self._consumed_count = 0
         self._filtered_slots = False
@@ -1779,6 +1834,8 @@ class _CanonicalCursorStream:
                 scan_kwargs["view"] = self._view
             if self._as_of is not None:
                 scan_kwargs["as_of"] = self._as_of
+            if self._include_own_sensitive:
+                scan_kwargs["include_own_sensitive"] = True
             raw_slots, stream_exhausted = memory_store_read(read_canonical_scan_page, self._uid, **scan_kwargs)
         except (HTTPException, ListReadBudgetExhausted):
             raise
@@ -2082,6 +2139,7 @@ class MemoryService:
                 subject_entity_id=prior.subject_entity_id,
                 curation_weight=prior.curation_weight,
                 visibility=cast(Literal["private", "public", "shared"], prior.visibility),
+                sensitivity_labels=prior.sensitivity_labels,
                 db_client=self.db_client,
             )
         except (RuntimeError, ValueError) as exc:
@@ -2699,6 +2757,7 @@ class MemoryService:
         view: str = 'released',
         as_of: Optional[datetime] = None,
         authoritative: bool = False,
+        include_own_sensitive: bool = False,
     ) -> List[MemoryDB]:
         try:
             window = limit + offset
@@ -2715,6 +2774,8 @@ class MemoryService:
             }
             if as_of is not None:
                 read_kwargs["as_of"] = as_of
+            if include_own_sensitive:
+                read_kwargs["include_own_sensitive"] = True
             reader = self._canonical.read_authoritative if authoritative else self._canonical.read
             return reader(uid, **read_kwargs)
         except (HTTPException, ListReadBudgetExhausted):
@@ -2754,6 +2815,7 @@ class MemoryService:
         authoritative: bool = False,
         category_filter: Optional[Set[str]] = None,
         reuse_compatibility_reads: bool = False,
+        include_own_sensitive: bool = False,
     ) -> List[MemoryDB]:
         kwargs: Dict[str, Any] = dict(
             device_scope_request=device_scope_request,
@@ -2765,6 +2827,8 @@ class MemoryService:
             as_of=as_of,
             authoritative=authoritative,
         )
+        if include_own_sensitive:
+            kwargs["include_own_sensitive"] = True
         if budget is not None and max_scan_rows is not None:
             budget.enable_scan_cap(max_scan_rows)
         if reuse_compatibility_reads:
@@ -2857,6 +2921,7 @@ class MemoryService:
         as_of: Optional[datetime] = None,
         authoritative: bool = False,
         read_state: Optional[CompatibilityReadState] = None,
+        include_own_sensitive: bool = False,
     ) -> List[MemoryDB]:
         bounded_limit = max(1, min(int(limit or 100), HistoricalMemoryAdapter.MAX_COMPATIBILITY_WINDOW))
         bounded_offset = max(0, int(offset or 0))
@@ -2880,6 +2945,8 @@ class MemoryService:
             }
             if as_of is not None:
                 canonical_kwargs["as_of"] = as_of
+            if include_own_sensitive:
+                canonical_kwargs["include_own_sensitive"] = True
             if authoritative and budget is not None and budget.scan_cap_enabled:
                 # The collection scan can otherwise spend all rows before
                 # visibility checks. Keep one per candidate plus probe room.
@@ -3230,6 +3297,7 @@ class MemoryService:
         request_budget: Optional[ListReadBudget] = None,
         view: str = 'released',
         as_of: Optional[datetime] = None,
+        include_own_sensitive: bool = False,
     ) -> UniversalMemoryListPage:
         """Merge bounded canonical/historical keysets under signed scope/archive claims.
         Suppressed rows advance without emission; legacy offset paging stays on read.
@@ -3271,6 +3339,7 @@ class MemoryService:
                     secret=secret,
                     view=temporal_view,
                     as_of=temporal_as_of_iso,
+                    include_own_sensitive=include_own_sensitive,
                 )
             except UniversalListCursorError as exc:
                 raise HTTPException(status_code=400, detail=f"invalid_or_stale_cursor:{exc.reason}") from exc
@@ -3304,6 +3373,7 @@ class MemoryService:
                 historical_created_exhausted=False,
                 view=temporal_view,
                 as_of=temporal_as_of_iso,
+                include_own_sensitive=include_own_sensitive,
             )
         # One budget per request, shared by both streams: the cost that has to
         # stay bounded is the total skipped-row walk behind a single page. When
@@ -3323,6 +3393,7 @@ class MemoryService:
             now=temporal_clock,
             view=temporal_view,
             as_of=temporal_as_of,
+            include_own_sensitive=include_own_sensitive,
             page_limit=bounded_limit,
             budget=budget,
             rpc_budget=request_budget,
@@ -3465,6 +3536,7 @@ class MemoryService:
                         historical_created_exhausted=historical.created_exhausted,
                         view=temporal_view,
                         as_of=temporal_as_of_iso,
+                        include_own_sensitive=include_own_sensitive,
                     )
                     next_cursor = encode_universal_list_cursor(next_state, secret=secret)
             except ListReadBudgetExhausted:
@@ -4628,7 +4700,7 @@ class MemoryService:
             memory = record.memory
             if (
                 not (memory.edited or memory.manually_added)
-                or memory.user_review is False
+                or memory_source_index.inactive(record)
                 or not memory_source_index.names(record, conversation_id)
                 # Once the new storage knows the id, this row is only a leftover copy.
                 or self._canonical_status(uid, memory.id) is not None
@@ -4657,6 +4729,34 @@ class MemoryService:
             )
         return current
 
+    def _inactive_rows_to_leave(
+        self, uid: str, conversation_id: str, records: List[HistoricalMemoryRecord], *, cascade_sources: frozenset[str]
+    ) -> set[str]:
+        """Rejected and ended rows go only when their owner deletes the last conversation behind them."""
+        protected: set[str] = set()
+        others: dict[str, set[str]] = {}
+        for record in records:
+            memory = record.memory
+            if not memory_source_index.inactive(record) or not memory_source_index.in_retraction(
+                record, conversation_id, cascade_sources
+            ):
+                continue
+            if not cascade_sources or memory.edited or memory.manually_added or memory.category == 'manual':
+                protected.add(memory.id)
+                continue
+            others[memory.id] = {
+                source
+                for source in memory_source_index.conversation_sources(record)
+                if source != conversation_id and source not in cascade_sources
+            }
+        if not others:
+            return protected
+        try:
+            deleted = deletions_carried_out(uid, set().union(*others.values()), client=self.db_client)
+        except ConversationMarkersUnavailable as exc:
+            raise MemoryBackingStoreUnavailable("Historical memory unavailable", stream="historical") from exc
+        return protected | {memory_id for memory_id, sources in others.items() if sources - deleted}
+
     @_legal_hold_gated_deletion
     def retract_conversation_memories(
         self,
@@ -4665,7 +4765,10 @@ class MemoryService:
         *,
         on_authoritative_commit: Optional[Callable[[], None]] = None,
         claim_destructive_gate: bool = True,
+        cascade_sources: frozenset[str] = frozenset(),
     ) -> Optional[Dict[str, Any]]:
+        if cascade_sources and not claim_destructive_gate:
+            raise ValueError("A conversation cascade requires the account gate")
         coalesce = firestore_read_levers.lever_enabled('ledger_purge_coalesce', uid)
         deferred_ids: List[str] = []
         if coalesce:
@@ -4691,26 +4794,65 @@ class MemoryService:
         # target instead of deleting both source and target memories.
         if on_authoritative_commit is not None:
             on_authoritative_commit()
-        # The source index skips the full legacy scan for a donor no live row names.
-        historical_ids = memory_source_index.retraction_historical_ids(
+        self._finish_retraction(
+            uid, conversation_id, cascade_sources, result=result, deferred_ids=deferred_ids, coalesce=coalesce
+        )
+        return result
+
+    @_legal_hold_gated_deletion
+    def retract_inactive_conversation_memories(
+        self, uid: str, conversation_id: str, cascade_sources: frozenset[str]
+    ) -> None:
+        """Finish a developer cascade after the audio gate, without repeating the canonical commit."""
+        self._finish_retraction(uid, conversation_id, cascade_sources, inactive_only=True)
+
+    def _finish_retraction(
+        self,
+        uid: str,
+        conversation_id: str,
+        cascade_sources: frozenset[str],
+        *,
+        result: Optional[Dict[str, Any]] = None,
+        deferred_ids: Sequence[str] = (),
+        coalesce: bool = False,
+        inactive_only: bool = False,
+    ) -> None:
+        left_alone: set[str] = set()
+
+        def scan() -> List[HistoricalMemoryRecord]:
+            records = self.history.all_live(uid, include_inactive=True)
+            if inactive_only:
+                # Index the full scan even though this pass owns only inactive rows.
+                left_alone.update(r.memory.id for r in records if not memory_source_index.inactive(r))
+            else:
+                records = self._keep_person_history(uid, conversation_id, records)
+            left_alone.update(
+                self._inactive_rows_to_leave(uid, conversation_id, records, cascade_sources=cascade_sources)
+            )
+            return records
+
+        # The source index skips the full legacy scan for a donor no row names.
+        named_ids = memory_source_index.retraction_historical_ids(
             uid,
             conversation_id,
-            scan=lambda: self._keep_person_history(uid, conversation_id, self.history.all_live(uid)),
+            scan=scan,
+            cascade_sources=cascade_sources,
             fresh_pages=memories_db.historical_scan_memo_suspended,
             firestore_client=self.db_client,
         )
+        historical_ids = [memory_id for memory_id in named_ids if memory_id not in left_alone]
         # The old copy of a new-storage row that stays is erased, but must not suppress that row.
         old_copies = {
             memory_id
             for memory_id in historical_ids
-            if read_canonical_memory_item(uid, memory_id, db_client=self.db_client) is not None
+            if read_canonical_memory_item(uid, memory_id, db_client=self.db_client, include_inactive=True) is not None
         }
         retracted_ids = list(dict.fromkeys(list(result.get("retracted_memory_ids") or []) if result else []))
         all_ids = list(
             dict.fromkeys(retracted_ids + [memory_id for memory_id in historical_ids if memory_id not in old_copies])
         )
         if coalesce:
-            all_ids = list(dict.fromkeys(all_ids + deferred_ids))
+            all_ids = list(dict.fromkeys([*all_ids, *deferred_ids]))
         if all_ids:
             # Historical suppression must commit before the authoritative fence
             # advances. A suppression failure leaves the callback unfired so
@@ -4752,8 +4894,12 @@ class MemoryService:
                     reason="conversation_memory_retraction",
                     preserve_source_replacement_receipts=True,
                 )
-        for memory_id in historical_ids:
-            HistoricalMemoryAdapter.cleanup(uid, memory_id, db_client=self.db_client, required=True)
+        try:
+            for memory_id in historical_ids:
+                HistoricalMemoryAdapter.cleanup(uid, memory_id, db_client=self.db_client, required=True)
+        finally:
+            if historical_ids and cascade_sources:
+                self._invalidate_prompt_cache(uid)
         _delete_historical_privacy_overrides(uid, all_ids, db_client=self.db_client)
         if retracted_ids:
             try:
@@ -4770,7 +4916,6 @@ class MemoryService:
                     status_code=503,
                     detail="Conversation memory replacement receipt cleanup unavailable",
                 ) from exc
-        return result
 
     def replace_conversation_memories(
         self,

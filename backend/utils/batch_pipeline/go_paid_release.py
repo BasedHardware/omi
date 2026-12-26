@@ -14,9 +14,8 @@ audio waits for the owner's own Process choice.
 """
 
 from collections import Counter
-from collections.abc import Callable
 from datetime import datetime, timezone
-from functools import partial
+import hashlib
 import json
 import logging
 import time
@@ -102,27 +101,6 @@ def _released_seconds(reply: dict | None) -> float:
     return CALL_SECONDS if _repeated(reply) else reply['seconds']
 
 
-def _booked(now: float, release: Callable[[], dict | None]) -> dict | None:
-    """Count the most one call can release before asking, then give back what it did not.
-
-    Nothing is released while Redis cannot count it. A lost answer is given back here and
-    counted in full when its key is asked again.
-    """
-    booked = _released_key(now)
-    redis_db.r.incrby(booked, CALL_SECONDS)
-    redis_db.r.expire(booked, 2 * 86400)
-    released: float = 0
-    try:
-        reply = release()
-        released = _released_seconds(reply)
-        return reply
-    finally:
-        try:
-            redis_db.r.incrby(booked, int(released) - CALL_SECONDS)
-        except Exception as error:  # noqa: BLE001 - the day then closes early, never late
-            logger.warning('event=go_paid_release outcome=booking_kept error=%s', type(error).__name__)
-
-
 def _answer_intent(uid: str, key: str) -> dict | None:
     if not kill_switch(SWITCH, log=False):
         return _release(uid, key, None)
@@ -130,8 +108,8 @@ def _answer_intent(uid: str, key: str) -> dict | None:
     return None if claim is None else _release(uid, key, claim)
 
 
-# The intent step owns its reservation. A pending booking can ask Go again
-# under the same key. A settled booking only owes the Firestore write.
+# Each intent step or review owner owns one reservation. A pending booking
+# can ask Go again under the same key. A settled one returns its receipt.
 RESERVE_STEP = """
 local saved = redis.call('GET', KEYS[2])
 if saved == KEYS[1] then return 'reserved' end
@@ -179,8 +157,8 @@ def _schedule(now: float, attempts: int, reply: dict | None) -> tuple[float, int
     return None
 
 
-def _reserve_step(day: str, step: str) -> tuple[str, str | None]:
-    args = (DAILY_SECONDS, CALL_SECONDS, GIVE_UP_SECONDS)
+def _reserve_step(day: str, step: str, bound: int) -> tuple[str, str | None]:
+    args = (bound, CALL_SECONDS, GIVE_UP_SECONDS)
     saved = redis_db.r.eval(RESERVE_STEP, 2, day, step, *args)
     if isinstance(saved, bytes):
         saved = saved.decode()
@@ -224,7 +202,7 @@ def reconcile(limit: int = 4) -> int:
         day = _released_key(now)
         step = f'go_cover_continue:{key}'
         try:
-            saved, previous_day = _reserve_step(day, step)
+            saved, previous_day = _reserve_step(day, step, DAILY_SECONDS)
             if saved == 'full':
                 store.defer(snapshot, due_at=now + MAX_RETRY_WAIT_SECONDS, attempts=attempts - 1)
                 continue
@@ -271,6 +249,45 @@ def _fallback(to_mode: str, reason: str, outcome: str) -> None:
     )
 
 
+_REVIEW_UNITS = ('chunks', 'seconds', 'reopened', 'over_limit', 'already_recorded')
+
+
+def _review_owner(now: float, uid: str, key: str, enabled: bool) -> dict | None:
+    """Return the counts, or None when the daily limit stops the page."""
+    # Workerd scopes this shared review key by owner. Restore a settled
+    # owner's counts even if the release consumed their remaining allowance.
+    step = f'go_cover_review_step:{key}:{hashlib.sha256(uid.encode()).hexdigest()}'
+    if enabled:
+        receipt = redis_db.r.get(step)
+        if isinstance(receipt, bytes):
+            receipt = receipt.decode()
+        if receipt and not receipt.startswith('go_cover_released:'):
+            return json.loads(receipt)
+        if not receipt and not _day_open(now, REVIEW_DAILY_SECONDS):
+            return None
+    claim = cover(uid)
+    if claim is None:
+        return {}
+    if not enabled:
+        return _release(uid, key, claim, dry_run=True) or {}
+    day = _released_key(now)
+    saved, previous_day = _reserve_step(day, step, REVIEW_DAILY_SECONDS)
+    if saved == 'full':
+        return None
+    if saved != 'reserved':
+        return json.loads(saved)
+    try:
+        reply = _release(uid, key, claim)
+    except Exception:
+        if not previous_day:
+            _settle_step(day, step, 0, '')
+        raise
+    counts = {unit: reply.get(unit, 0) for unit in _REVIEW_UNITS} if reply else {}
+    repeat_day = previous_day if reply and _repeated(reply) else None
+    _settle_step(day, step, _released_seconds(reply), json.dumps(counts), repeat_day)
+    return counts
+
+
 def review(now: float) -> None:
     """Resolve one page of owners at risk and release what is covered. A dry run while the switch is off.
 
@@ -289,6 +306,8 @@ def review(now: float) -> None:
             state['found'] += found
             if not state['after']:
                 state['owners'] = [uid for _oldest, uid in sorted(state.pop('found'))]
+                # Pin the review key before releasing even on a single-page walk.
+                _save_review(state)
                 break
             _save_review(state)
         else:
@@ -296,16 +315,16 @@ def review(now: float) -> None:
     enabled = kill_switch(SWITCH, log=False)
     totals: Counter[str] = Counter(state['totals'])
     page = 0
-    while state['owners'] and page < REVIEW_PAGE and (not enabled or _day_open(now, REVIEW_DAILY_SECONDS)):
+    while state['owners'] and page < REVIEW_PAGE:
         page += 1
         uid = state['owners'].pop(0)
         totals['owners'] += 1
         try:
-            claim = cover(uid)
-            reply = None
-            if claim is not None:
-                release = partial(_release, uid, f'cover-review:{state["started"]}', claim, dry_run=not enabled)
-                reply = _booked(now, release) if enabled else release()
+            reply = _review_owner(now, uid, f'cover-review:{state["started"]}', enabled)
+            if reply is None:
+                state['owners'].insert(0, uid)
+                totals['owners'] -= 1
+                break
         except Exception as error:  # noqa: BLE001 - one owner must not stop the rest for long
             logger.warning('event=go_cover_review outcome=owner_failed error=%s', type(error).__name__)
             totals['failed'] += 1
@@ -320,7 +339,7 @@ def review(now: float) -> None:
         if not reply:
             continue
         totals['covered'] += 1
-        for unit in ('chunks', 'seconds', 'reopened', 'over_limit', 'already_recorded'):
+        for unit in _REVIEW_UNITS:
             totals[unit] += int(reply.get(unit, 0))
         if enabled and (reply['chunks'] or reply.get('already_recorded')) and reply.get('over_limit'):
             state['partial'] = True
@@ -330,12 +349,13 @@ def review(now: float) -> None:
     elif not state['owners']:
         totals['failed_remaining'] = len(state['failed'])
         mode = 'release' if enabled else 'dry_run'
+        # One call releases 8 h at most. Look again once workerd has worked through those.
+        wait = CALL_SECONDS / RELEASE_RATE if state.get('partial') else REVIEW_EVERY_SECONDS
+        _save_review({'next_at': now + wait})
         logger.info(
             'event=go_cover_review outcome=complete mode=%s totals=%s', mode, json.dumps(totals, sort_keys=True)
         )
-        # One call releases 8 h at most. Look again once workerd has worked through those.
-        wait = CALL_SECONDS / RELEASE_RATE if state.get('partial') else REVIEW_EVERY_SECONDS
-        state = {'next_at': now + wait}
+        return
     _save_review(state)
 
 

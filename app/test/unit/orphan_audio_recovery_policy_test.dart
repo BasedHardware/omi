@@ -19,6 +19,8 @@ import 'package:omi/utils/analytics/adapters/posthog_adapter.dart';
 import 'package:omi/utils/analytics/analytics_manager.dart';
 import 'package:omi/utils/wal_file_manager.dart';
 
+import '../support/wait_for_condition.dart';
+
 /// The shipped flag cache and reload, without the PostHog SDK behind them.
 class _Flags extends PostHogAnalyticsAdapter {
   _Flags(Future<Map<String, OmiFlag>?> Function() fetch) : super(apiKey: 'test', omiFlags: fetch);
@@ -409,7 +411,7 @@ void main() {
       final l = await ledger();
       // The wake the app makes itself when it comes to the front.
       l.sync.didChangeAppLifecycleState(AppLifecycleState.resumed);
-      await pumpEventQueue(times: 200);
+      await waitForCondition(() => l.reclaims.isNotEmpty, 'foreground recovery and reclaim to report');
       expect(await l.sync.recoverOrphanAudio(), isNull);
 
       expect(l.passes, isNotEmpty);
