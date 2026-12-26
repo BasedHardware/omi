@@ -69,8 +69,8 @@ def setup(store, monkeypatch):
                 'id': 'segment-one',
                 'text': 'Qorby plans an invented workshop. Qorbi is the spelling.',
                 'is_user': True,
-                'start': 0,
-                'end': 5,
+                'start': 0.0,
+                'end': 5.0,
             }
         ],
         structured={'title': 'Qorby workshop', 'overview': 'Qorby plans an invented workshop.'},
@@ -323,3 +323,189 @@ def test_manual_edit_keeps_capture_and_restores_projection_invalidations(store, 
     assert seen()['transcript_segments'][0]['text'].startswith('Qorby')
     review_changes.set_undone(UID, change_id, False)
     assert seen()['transcript_segments'][0]['text'] == 'Owner corrected synthetic workshop text.'
+
+
+def entries(store):
+    return review_store.decode_doc(UID, store.rows[('users', UID, 'transcript_corrections', 'one')])['source']
+
+
+def gain_earlier_speech(store, *, seconds=7.3):
+    """What the card builder writes when a finished conversation gains words from before its first line."""
+    row = store.rows[('users', UID, 'conversations', 'one')]
+    kept = conversations.decode_transcript_segments_verified(UID, row['transcript_segments'], True)
+    lines = [{'id': f'earlier-{seconds}', 'start': 0.0, 'end': 2.0, 'text': 'Qorby is here first.'}]
+    lines += [{**line, 'start': line['start'] + seconds, 'end': line['end'] + seconds} for line in kept]
+    row.update(conversations.encode_conversation_for_write(UID, {'transcript_segments': lines}, 'enhanced'))
+
+
+def manual(store, text, line='segment-one'):
+    return conversations.update_conversation_segment_text(UID, 'one', line, text, firestore_client=store)
+
+
+@pytest.mark.parametrize('authority', ['person', 'dream'])
+def test_a_correction_stays_on_its_line_when_the_conversation_gains_earlier_speech(store, monkeypatch, authority):
+    seen, raw = setup(store, monkeypatch)
+    if authority == 'person':
+        assert manual(store, 'Qorbi plans, corrected by hand.') == 'ok'
+    else:
+        tools.apply_edit(UID, correction(), {'conversations/one': seen()}, authority='dream')
+    corrected = seen()['transcript_segments'][0]['text']
+    gain_earlier_speech(store)
+
+    assert [line['text'] for line in seen()['transcript_segments']] == ['Qorby is here first.', corrected]
+
+    review_changes.set_undone(UID, entries(store)[0]['change_id'], True)
+    assert seen()['transcript_segments'][1]['text'].startswith('Qorby plans')
+    review_changes.set_undone(UID, entries(store)[0]['change_id'], False)
+    assert seen()['transcript_segments'][1]['text'] == corrected
+
+
+def test_a_moved_line_can_be_corrected_again_and_undone_in_order(store, monkeypatch):
+    seen, _ = setup(store, monkeypatch)
+    assert manual(store, 'First correction.') == 'ok'
+    gain_earlier_speech(store)
+    assert manual(store, 'Second correction.') == 'ok'
+    assert manual(store, 'The new line, corrected.', line='earlier-7.3') == 'ok'
+    gain_earlier_speech(store, seconds=0.1)
+    texts = [line['text'] for line in seen()['transcript_segments']]
+    assert texts == ['Qorby is here first.', 'The new line, corrected.', 'Second correction.']
+
+    first, second, other = entries(store)
+    assert second['depends_on'] == [first['change_id']] and other['depends_on'] == []
+    for change in (other, second, first):
+        review_changes.set_undone(UID, change['change_id'], True)
+    texts = [line['text'] for line in seen()['transcript_segments']]
+    assert texts[1] == 'Qorby is here first.' and texts[2].startswith('Qorby plans')
+
+
+def test_a_newer_correction_of_a_moved_line_stops_the_undo_of_the_first(store, monkeypatch):
+    seen, _ = setup(store, monkeypatch)
+    tools.apply_edit(UID, correction(), {'conversations/one': seen()}, authority='dream')
+    gain_earlier_speech(store)
+    corrected = seen()
+    tools.apply_edit(
+        UID, correction(before='Qorbi', after='Qorbix'), {'conversations/one': corrected}, authority='dream'
+    )
+    first, second = entries(store)
+    assert (first['segment_index'], second['segment_index']) == (0, 1)
+    with pytest.raises(review_store.ReviewConflict, match='newer'):
+        review_changes.set_undone(UID, first['change_id'], True)
+
+
+def test_undo_of_a_moved_line_still_refuses_other_speech(store, monkeypatch):
+    setup(store, monkeypatch)
+    assert manual(store, 'Corrected by hand.') == 'ok'
+    gain_earlier_speech(store)
+    row = store.rows[('users', UID, 'conversations', 'one')]
+    lines = conversations.decode_transcript_segments_verified(UID, row['transcript_segments'], True)
+    lines[1]['text'] = 'Other speech'
+    row.update(conversations.encode_conversation_for_write(UID, {'transcript_segments': lines}, 'enhanced'))
+    with pytest.raises(review_store.ReviewConflict, match='Original speech changed'):
+        review_changes.set_undone(UID, entries(store)[0]['change_id'], True)
+
+
+@pytest.mark.parametrize('ids', [('twin', 'twin'), (None, None)], ids=['two-lines-one-id', 'lines-without-ids'])
+def test_a_line_its_id_cannot_name_is_found_by_place_and_start(ids):
+    lines = [{'id': sid, 'start': at, 'end': at + 5, 'text': 'Same words'} for sid, at in zip(ids, (0, 5))]
+    entry = {
+        'undone': False,
+        'segment_index': 1,
+        'segment_id': ids[1],
+        'start': 5,
+        'before': 'Same words',
+        'after': 'Corrected',
+        'kind': 'transcript',
+    }
+    assert [line['text'] for line in transcripts.apply_entries(lines, [entry])] == ['Same words', 'Corrected']
+    with pytest.raises(review_store.ReviewConflict, match='anchor changed'):  # no place from the end, as in Go
+        transcripts.apply_entries(lines, [{**entry, 'segment_index': -1}])
+    with pytest.raises(review_store.ReviewConflict, match='anchor changed'):
+        transcripts.apply_entries([{**line, 'start': line['start'] + 1} for line in lines], [entry])
+    # The line before it is gone, so its place is too.
+    with pytest.raises(review_store.ReviewConflict, match='anchor changed'):
+        transcripts.apply_entries([{**lines[1], 'id': None}], [{**entry, 'segment_id': None}])
+
+
+@pytest.mark.parametrize(
+    'line, segment_id',
+    [
+        ({'id': None, 'start': 1, 'end': 6, 'text': 'Same words'}, None),
+        ({'id': 'one', 'start': 0, 'end': 5, 'text': 'Other words'}, 'one'),
+    ],
+    ids=['moved-without-an-id', 'other-words-under-the-id'],
+)
+def test_a_correction_refuses_a_line_it_cannot_be_sure_of(line, segment_id):
+    entry = {'undone': False, 'segment_index': 0, 'segment_id': segment_id, 'start': 0, 'kind': 'transcript'}
+    with pytest.raises(review_store.ReviewConflict):
+        transcripts.apply_entries([line], [{**entry, 'before': 'Same words', 'after': 'Corrected'}])
+
+
+def test_two_lines_with_one_id_keep_their_corrections_apart(store, monkeypatch):
+    setup(store, monkeypatch)
+    row = store.rows[('users', UID, 'conversations', 'one')]
+    twins = [
+        {'id': 'twin', 'start': at, 'end': at + 5, 'text': text} for at, text in ((0, 'Hello.'), (5, 'Qorby said.'))
+    ]
+    row.update(conversations.encode_conversation_for_write(UID, {'transcript_segments': twins}, 'enhanced'))
+
+    def seen():
+        return conversations.prepare_conversation_for_read(row, UID)
+
+    monkeypatch.setattr(tools, 'proposal_record', lambda uid, ref, snapshot: seen())
+    assert manual(store, 'Hello there.', line='twin') == 'ok'
+    tools.apply_edit(UID, correction('conversations/one'), {'conversations/one': seen()}, authority='user')
+    first, second = entries(store)
+    assert (first['segment_index'], second['segment_index'], second['depends_on']) == (0, 1, [])
+    assert [line['text'] for line in seen()['transcript_segments']] == ['Hello there.', 'Qorbi said.']
+    review_changes.set_undone(UID, first['change_id'], True)
+    assert [line['text'] for line in seen()['transcript_segments']] == ['Hello.', 'Qorbi said.']
+
+
+def test_undo_of_an_old_edit_in_the_speech_sees_a_newer_correction_that_moved(store, monkeypatch):
+    from datetime import datetime, timezone
+    from models.review import ReviewChange
+    from database.review_changes import AgentEdit
+
+    setup(store, monkeypatch)
+    assert manual(store, 'Qorbix plans, corrected by hand.') == 'ok'
+    gain_earlier_speech(store)
+    row = store.rows[('users', UID, 'conversations', 'one')]
+    before = deepcopy(row['transcript_segments'])
+    lines = conversations.decode_transcript_segments_verified(UID, before, True)
+    lines[1]['text'] = lines[1]['text'].replace('invented', 'other')
+    edited = conversations.encode_conversation_for_write(UID, {'transcript_segments': lines}, 'enhanced')
+    old = ReviewChange(change_id='old', kind='rename', title='Old edit', created_at=datetime.now(timezone.utc))
+    patch = {'transcript_segments': edited['transcript_segments']}
+    review_changes.record_agent_change(
+        UID, old, [AgentEdit(collection='conversations', document_id='one', patch=patch)], edit_key='old-key'
+    )
+    with pytest.raises(review_store.ReviewConflict, match='dependent newer correction'):
+        review_changes.set_undone(UID, 'old', True)
+
+
+def test_a_line_named_only_by_its_segment_id_is_followed():
+    entry = {
+        'undone': False,
+        'segment_index': 0,
+        'segment_id': 'old',
+        'start': 0.0,
+        'before': 'Qorby',
+        'after': 'Corby',
+        'kind': 'transcript',
+    }
+    lines = [{'start': 0.0, 'end': 2.0, 'text': 'x'}, {'segment_id': 'old', 'start': 7.0, 'end': 9.0, 'text': 'Qorby'}]
+    assert [line['text'] for line in transcripts.apply_entries(lines, [entry])] == ['x', 'Corby']
+
+
+def test_a_line_without_times_answers_with_a_conflict_not_an_error():
+    line = {'id': 'one', 'start': 7.0, 'end': 9.0, 'text': 'x'}
+    row = conversations.encode_conversation_for_write(UID, {'transcript_segments': [line]}, 'enhanced')
+    was = {'segment_id': 'one', 'segment_index': 0, 'start': None}
+    assert transcripts.original_fingerprint(UID, row, corrections=[was]) == transcripts.original_fingerprint(UID, row)
+
+
+def test_the_reprocess_guard_follows_a_moved_line():
+    moved = [{'id': sid, 'start': at, 'end': at + 1, 'text': sid} for at, sid in enumerate(('earlier', 'one', 'two'))]
+    entry = {'segment_index': 0, 'segment_id': 'one', 'undone': False}
+    assert transcripts.preserves_correction_anchors(moved, [{**moved[0], 'text': 'x'}, *moved[1:]], [entry])
+    assert not transcripts.preserves_correction_anchors(moved, [moved[0], {**moved[1], 'text': 'x'}], [entry])

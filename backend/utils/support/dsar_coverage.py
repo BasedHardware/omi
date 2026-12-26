@@ -75,6 +75,15 @@ def exclusions(counts: Mapping[str, int | dict[str, int]], *, audio: bool, stagi
         )
     lines += [
         "- We leave out summaries and other derived text if we cannot verify every source or a source is restricted.",
+        "- Memories, tasks and other records made from conversations you deleted, and the history of deleted memories,",
+        "  including ones Omi replaced. Records Omi still shows are kept, without the link to a deleted conversation",
+        "  and quotes from it.",
+        "- The assistant's saved tool results and reasoning in chat, and message text made from them, if any",
+        "  conversation was deleted. Previews of chat sessions, which repeat the start of the last message.",
+        "- We treat a conversation as deleted while the account keeps a record of the deletion.",
+        "- A person's voice samples, if one of them came from a conversation you deleted all or part of.",
+        "- Parts of some records. $source_hidden marks one whose conversation is hidden or only partly in this copy,",
+        "  and $undecodable marks one we could not read in full.",
         "- Desktop screen history, including screenshots, window titles, focus sessions and screen-based coaching.",
         "- Original chat attachment files. Messages may still contain file details or links.",
         "- Chat edit history and delivery logs, speaker matching history and internal copies of earlier transcripts.",

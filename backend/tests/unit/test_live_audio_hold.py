@@ -17,6 +17,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
+import yaml
 from google.api_core.exceptions import PermissionDenied, ServiceUnavailable
 
 from config.refactor_modes import live_audio_hold_enabled
@@ -991,6 +992,36 @@ async def test_expiry_log_feeds_the_alert_that_survives_a_stopped_scrape(world, 
         await settled(archive)
     lines = [record.getMessage() for record in caplog.records if re.search(pattern, record.getMessage())]
     assert [re.search(label, line).group(1) for line in lines] == ['hold_expired_client_copy']
+    # The scrape that would have carried the seconds is gone too, so the line names the length.
+    assert [re.search(r' lost_seconds=(\S+)', line).group(1) for line in lines] == ['5.0']
+
+
+def test_shutdown_waits_for_held_audio_within_the_pods_grace():
+    """preStop, this wait and the steps after it must fit the chart, or the pod is killed mid-write."""
+    charts = Path(__file__).resolve().parents[2] / 'charts' / 'backend-listen'
+    for environment in ('dev', 'prod'):
+        values = yaml.safe_load((charts / f'{environment}_omi_backend_listen_values.yaml').read_text())
+        command = values['lifecycle']['preStop']['exec']['command']
+        before_sigterm = int(command[command.index('-m') + 1])
+        after_sigterm = values['terminationGracePeriodSeconds'] - before_sigterm
+        # At their limits: stragglers and writers 3 s, batch serving 8, cap-held audio 28, background tasks 10,
+        # spend ledger 1, metrics 2, last writers 2.
+        assert hold.DRAIN_SECONDS_AFTER_SIGTERM + 54 <= after_sigterm
+        assert hold.DRAIN_SECONDS_AFTER_SIGTERM > 60  # Longer than uvicorn's own graceful shutdown.
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('since_sigterm,waits', [(10, 75), (60, 25), (80, 8), (200, 8)])
+async def test_the_wait_counts_from_sigterm_and_keeps_a_last_attempt(monkeypatch, since_sigterm, waits):
+    drain_packs = AsyncMock()
+    monkeypatch.setattr(hold, 'drain_elapsed', lambda: since_sigterm)
+    monkeypatch.setattr(hold, '_drain_packs', drain_packs)
+    monkeypatch.setattr(hold, '_holding', {})
+    await hold.drain_held_audio()
+    drain_packs.assert_not_awaited()
+    monkeypatch.setattr(hold, '_holding', {object(): None})
+    await hold.drain_held_audio()
+    drain_packs.assert_awaited_once_with(waits)
 
 
 @pytest.mark.asyncio

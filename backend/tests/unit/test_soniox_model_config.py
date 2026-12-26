@@ -44,7 +44,6 @@ async def test_model_env_selects_wire_config_and_reported_clock(monkeypatch, mod
             sock = await soniox.process_audio_soniox(lambda _: None, rate, 'multi')
             config = json.loads(ws.send.await_args.args[0])
             assert config == {
-                'api_key': 'test-key',
                 'model': model or 'stt-rt-v6',
                 'audio_format': 'pcm_s16le',
                 'sample_rate': rate,
@@ -53,6 +52,7 @@ async def test_model_env_selects_wire_config_and_reported_clock(monkeypatch, mod
                 'enable_language_identification': True,
             }
             assert connect.await_args.args[0] == (url or 'wss://stt-rt.soniox.com/transcribe-websocket')
+            assert connect.await_args.kwargs['extra_headers'] == {'Authorization': 'Bearer test-key'}
             assert type(sock._provider_clock) is clock_type
             sock._send_task.cancel()
             await asyncio.gather(sock._send_task, sock._recv_task, return_exceptions=True)

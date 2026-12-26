@@ -329,6 +329,18 @@ void main() {
     expect(provider.showTypingIndicator, isTrue);
   });
 
+  test('a failed reply is forgotten with its chat', () async {
+    final provider =
+        chat(voice: (files, {language, source, abort}) => Stream.error(const SocketException('no connection')));
+    await provider.sendVoiceMessageStreamToServer([
+      [1]
+    ], codec: BleAudioCodec.opus);
+    final reply = provider.messages.last;
+    expect(provider.isReplyFailed(reply), isTrue);
+    provider.clearUserData();
+    expect(provider.isReplyFailed(reply), isFalse);
+  });
+
   test('a voice question nobody answered yet can be asked again', () async {
     final provider = chat(voice: (files, {language, source, abort}) async* {
       await Completer<void>().future;

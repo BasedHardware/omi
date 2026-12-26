@@ -9,6 +9,7 @@
 import 'package:omi/pages/chat/widgets/chat_budget_pause.dart';
 import 'dart:async';
 
+import 'package:omi/pages/paywall/value_moment_paywall.dart';
 import 'package:omi/utils/platform/platform_manager.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
@@ -779,6 +780,11 @@ class ChatPageState extends State<ChatPage> with AutomaticKeepAliveClientMixin, 
     );
   }
 
+  Future<void> _attach(void Function(MessageProvider messages) pick) async {
+    if (!mounted || !await ValueMomentPaywall.proMoment(context, ProMoment.chatAttachment)) return;
+    if (mounted) pick(context.read<MessageProvider>());
+  }
+
   Widget _buildAttachButton(BuildContext context, MessageProvider provider) {
     return PullDownButton(
       itemBuilder: (context) => [
@@ -787,7 +793,7 @@ class ChatPageState extends State<ChatPage> with AutomaticKeepAliveClientMixin, 
           iconWidget: const FaIcon(FontAwesomeIcons.camera, size: 16),
           onTap: () {
             OmiHaptics.selection();
-            if (mounted) this.context.read<MessageProvider>().captureImage();
+            unawaited(_attach((messages) => messages.captureImage()));
           },
         ),
         PullDownMenuItem(
@@ -795,7 +801,7 @@ class ChatPageState extends State<ChatPage> with AutomaticKeepAliveClientMixin, 
           iconWidget: const FaIcon(FontAwesomeIcons.images, size: 16),
           onTap: () {
             OmiHaptics.selection();
-            if (mounted) this.context.read<MessageProvider>().selectImage();
+            unawaited(_attach((messages) => messages.selectImage()));
           },
         ),
         PullDownMenuItem(
@@ -803,7 +809,7 @@ class ChatPageState extends State<ChatPage> with AutomaticKeepAliveClientMixin, 
           iconWidget: const FaIcon(FontAwesomeIcons.folder, size: 16),
           onTap: () {
             OmiHaptics.selection();
-            if (mounted) this.context.read<MessageProvider>().selectFile();
+            unawaited(_attach((messages) => messages.selectFile()));
           },
         ),
       ],
