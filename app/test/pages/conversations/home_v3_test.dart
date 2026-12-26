@@ -271,6 +271,9 @@ class _WalService implements IWalService {
 /// The phone's own recogniser with scripted lines.
 class _HeardOnPhone extends ChangeNotifier implements LivePreviewController {
   @override
+  bool get vendorFallbackActive => false;
+
+  @override
   final List<LivePreviewLine> lines = [];
 
   void say(String id, String text, DateTime startedAt) {
