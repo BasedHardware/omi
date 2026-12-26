@@ -74,7 +74,7 @@ def test_mixed_and_legacy_only_search_query_counts(monkeypatch, restore):
     monkeypatch.setattr(vector_db, 'owner_index', Mock(return_value=owner))
     monkeypatch.setattr(vector_db, 'embeddings', Mock())
     monkeypatch.setattr(atom_keyword_index, 'keyword_search_memory_ids', Mock(return_value=['old']))
-    monkeypatch.setattr(recent_word_candidates, 'recent_exact_word_memory_ids', Mock(return_value=[]))
+    monkeypatch.setattr(recent_word_candidates, 'recent_word_memory_ids', Mock(return_value=[]))
     monkeypatch.setattr(
         memory_service.memories_db, 'get_memories_by_ids', Mock(return_value=[_sample_memory_dict('old')])
     )
@@ -390,3 +390,32 @@ def test_owner_summary_projection_preserves_attribution_without_changing_chat_de
     assert shared.category.value == 'interesting' and shared.subject_attribution.value == 'unknown'
     assert summary.category.value == 'system' and summary.subject_attribution.value == 'third_party'
     assert summary.kind.value == 'document' and summary.subject_scope.value == 'third_party'
+
+
+@pytest.mark.parametrize(
+    'overview',
+    ['We repaired the greenhouse heater. ' * 400, '温室の暖房を修理しました。' * 400],
+    ids=['english', 'japanese'],
+)
+def test_composer_queries_fit_the_keyword_index_url_limit(overview, monkeypatch):
+    """Typesense refuses a search whose encoded query string passes 4,000 characters."""
+    from urllib.parse import quote_plus
+
+    from utils.summary_context import composer_context
+
+    # English runs above four characters a token. Without the tokenizer's data file the real
+    # bound falls back to bytes, which would hide the long queries production builds.
+    monkeypatch.setattr(composer_context, 'bounded_text', lambda text, tokens, **_: text[: tokens * 5])
+    queries = composer_context.retrieval_queries(
+        [{'structured': {'title': 'Greenhouse', 'overview': overview}, 'transcript_segments': []}] * 3
+    )
+
+    assert queries
+    assert all(len(quote_plus(query)) <= 3200 for query in queries)
+    assert queries[0].startswith('People/projects named in this transcript: ')
+
+
+def test_a_short_composer_query_is_not_changed():
+    from utils.summary_context.composer_context import _fits_search_url
+
+    assert _fits_search_url('Dana, greenhouse 温室') == 'Dana, greenhouse 温室'

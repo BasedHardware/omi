@@ -44,6 +44,12 @@ legacy keys. A malformed or unsupported canonical policy denies capture. The
 legacy fallback is an installation migration, never an alternative writable
 policy; new application code cannot write the old keys.
 
+A mute belongs to the phone, not to the account: `SharedPreferencesUtil.clear`
+keeps it, with the pause windows, on sign-out, Use a Different Account and
+account deletion (`recording_choices.dart`). Leaving during a phone recording
+first returns to the policy that preceded it. A pendant that reports its own
+mute still decides when it connects.
+
 ## Live sources
 
 One source captures at a time: the pendant, the phone microphone, or an Omi

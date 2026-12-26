@@ -1,0 +1,19 @@
+{
+  "version": 1,
+  "images": [
+    {
+      "file": "001-web-app-page-price-before.png",
+      "platform": "web",
+      "description": "Live h.omi.me app page, banner says $89",
+      "captured_by": "agent",
+      "source": "screencapture"
+    },
+    {
+      "file": "002-web-app-page-price-after.png",
+      "platform": "web",
+      "description": "Local build of this branch, same page, banner says $129",
+      "captured_by": "agent",
+      "source": "screencapture"
+    }
+  ]
+}
