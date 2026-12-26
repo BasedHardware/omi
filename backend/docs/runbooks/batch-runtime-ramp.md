@@ -178,9 +178,16 @@ expect about six minutes without claims after every install. A peak of about a m
   then shows as one peak. Watch the CPU of the instance as well, and set `off` by hand if that stays high.
 - `max by (reason) (omi_go_batch_session_audio_claims_paused_since_seconds) > 0` is the Unix time a pause began. `busy`:
   the load reached the limit. `unread`: no reading for three minutes, a failed one, or a fresh start.
-- **No alert reports a long pause.** An ordinary load above the lower limit, or a peak every few minutes, keeps it paused
-  for good. While `pull` is set, look at this time once an hour: a pause older than an hour needs new limits or `off`.
-  Waiting sessions need their staged audio, which the bucket deletes after 7 to 21 days.
+- **`omi-go-session-audio-claims-paused` fires when a replica has been paused for more than an hour.** An ordinary load
+  above the lower limit, or a peak every few minutes, keeps it paused for good: it then needs new limits or `off`. Waiting
+  sessions need their staged audio, which the bucket deletes after 7 to 21 days. One paused replica is enough. In `off` and
+  `on` the metric is 0 and the rule is quiet. A restart starts the pause anew, so a `workerd` that restarts more than once
+  an hour stays below the limit. With no `workerd` at all there is no metric: then `omi-go-batch-route-age-missing` fires.
+- **Its state is in Grafana, and nobody gets a message.** Like every Go Batch rule it belongs to the Telegram channel
+  "Omi - Services Alerting" and is muted there at all times (`omi-tier-silent`). While `pull` is set, look at the
+  Go-batch group on https://monitor.omi.me/alerting/list. A merge does not create a rule. Someone has to run
+  `gh workflow run grafana_dashboard_provisioning.yml --ref main -f environment=prod`, which needs approval and applies
+  every rule and dashboard on `main`.
 - To go on sooner, raise the limits with an install. To stop by hand, set `off`.
 
 **Access of its service account, and nothing wider:**

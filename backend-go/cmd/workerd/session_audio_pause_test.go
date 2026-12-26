@@ -140,6 +140,7 @@ func TestLoadIsShownWithoutASaver(t *testing.T) {
 	if m.shown() != 0 {
 		t.Fatal("a failed reading leaves the old load")
 	}
+	m.want(t, false, "", m.now) // Without a saver there is no pause, so its alert stays quiet.
 }
 
 func TestTheLimitsAtTheirEdges(t *testing.T) {

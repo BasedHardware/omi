@@ -9,6 +9,7 @@ from prometheus_client import CollectorRegistry
 from prometheus_client.parser import text_string_to_metric_families
 
 from paging.redis_probe.probe import Probe
+from scripts.alert_backtest import math_expression
 from scripts.redis_pager_route import REDIS_PAGER_RECEIVER, REDIS_PAGER_TARGET, REDIS_PAGER_UID
 from tests.support.gmp_queue_rules import queue_recording_names
 from tests.unit.test_timeliness_metrics_are_scraped import FRESH_NEWEST, NEWEST
@@ -1367,6 +1368,7 @@ EXTERNAL_ALERT_METRICS = {
     "omi_go_batch_route_chunks_total": "backend-go/internal/adapters/sessionstore/routes.go",
     "omi_go_batch_route_oldest_runnable_age_seconds": "backend-go/cmd/workerd/session_routes.go",
     "omi_go_batch_session_audio_oldest_owed_seconds": "backend-go/cmd/workerd/session_audio.go",
+    "omi_go_batch_session_audio_claims_paused_since_seconds": "backend-go/cmd/workerd/session_audio_pause.go",
     # Cloud Logging declarations, queried directly through GMP (never the local exporter).
     "logging_googleapis_com:user_omi_pipeline_upload_admission_503": "batch-projection/log-metrics.json",
     "logging_googleapis_com:user_omi_pipeline_firestore_contention_exhausted": "batch-projection/log-metrics.json",
@@ -2376,6 +2378,20 @@ def test_go_audio_conflict_needs_no_minimum_volume():
             'outcome="conflict"}[30m])) or vector(0)'
         )
         assert nodes['C']['expression'] == '$A > 0'
+
+
+def test_go_audio_pause_of_one_replica_is_reported_after_an_hour():
+    for rules in _all_rule_exports().values():
+        rule = rules['omi-go-session-audio-claims-paused']
+        # "> 0" leaves out replicas that are not paused: without it their 0 would pass for a pause since 1970.
+        assert rule['data'][0]['model']['expr'] == (
+            'max(time() - (omi_go_batch_session_audio_claims_paused_since_seconds{job="prod-omi-workerd"} > 0))'
+            ' or vector(0)'
+        )
+        condition = rule['data'][1]['model']['expression']
+        assert [bool(math_expression(condition, {'A': age})) for age in (0, 3600, 3601)] == [False, False, True]
+        assert (rule['for'], rule['noDataState'], rule['isPaused']) == ('5m', 'OK', False)
+        assert rule['notification_settings'] == rules['omi-go-session-audio-overdue']['notification_settings']
 
 
 def test_go_audio_age_does_not_need_a_task_and_share_covers_both_savers():

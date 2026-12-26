@@ -390,6 +390,136 @@
     "record": null
   },
   {
+    "uid": "omi-go-session-audio-claims-paused",
+    "orgID": 1,
+    "folderUID": "betdycdziadc0e",
+    "ruleGroup": "Go-batch",
+    "title": "Go Batch gives the playback saver no new recordings for over an hour",
+    "condition": "D",
+    "data": [
+      {
+        "refId": "A",
+        "queryType": "",
+        "relativeTimeRange": {
+          "from": 600,
+          "to": 0
+        },
+        "datasourceUid": "gmp-cloud-run",
+        "model": {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "gmp-cloud-run"
+          },
+          "expr": "max(time() - (omi_go_batch_session_audio_claims_paused_since_seconds{job=\"prod-omi-workerd\"} > 0)) or vector(0)",
+          "instant": true,
+          "intervalMs": 1000,
+          "maxDataPoints": 43200,
+          "refId": "A"
+        }
+      },
+      {
+        "refId": "C",
+        "queryType": "",
+        "relativeTimeRange": {
+          "from": 0,
+          "to": 0
+        },
+        "datasourceUid": "__expr__",
+        "model": {
+          "datasource": {
+            "type": "__expr__",
+            "uid": "__expr__"
+          },
+          "expression": "$A > 3600",
+          "intervalMs": 1000,
+          "maxDataPoints": 43200,
+          "refId": "C",
+          "type": "math"
+        }
+      },
+      {
+        "refId": "D",
+        "queryType": "",
+        "relativeTimeRange": {
+          "from": 0,
+          "to": 0
+        },
+        "datasourceUid": "__expr__",
+        "model": {
+          "conditions": [
+            {
+              "evaluator": {
+                "params": [],
+                "type": "gt"
+              },
+              "operator": {
+                "type": "and"
+              },
+              "query": {
+                "params": [
+                  "D"
+                ]
+              },
+              "reducer": {
+                "params": [],
+                "type": "last"
+              },
+              "type": "query"
+            }
+          ],
+          "datasource": {
+            "type": "__expr__",
+            "uid": "__expr__"
+          },
+          "expression": "C",
+          "intervalMs": 1000,
+          "maxDataPoints": 43200,
+          "reducer": "last",
+          "refId": "D",
+          "type": "reduce"
+        }
+      }
+    ],
+    "updated": "2026-12-26T07:00:00Z",
+    "noDataState": "OK",
+    "execErrState": "KeepLast",
+    "for": "5m",
+    "keep_firing_for": "0s",
+    "annotations": {
+      "summary": "A workerd replica has paused claims of the playback saver for more than an hour.",
+      "threshold": "Oldest pause of any replica above 3600 seconds for 5m.",
+      "user_impact": "New recordings have no player until claims go on. Waiting sessions need their staged copy, which the bucket deletes after 7 to 21 days.",
+      "scope": "Only while GO_BATCH_SAVE_SESSION_AUDIO is pull. The metric is 0 in off and on. One paused replica is enough. A restart of a replica starts its pause anew.",
+      "verification": "max by (pod, reason) (omi_go_batch_session_audio_claims_paused_since_seconds) > 0 names the replica and the reason: busy or unread. Compare max(omi_go_batch_database_running_statements) with both limits. Without any workerd this rule is quiet and omi-go-batch-route-age-missing fires.",
+      "safe_next_action": "busy: compare the load with the processor use of the instance, then install higher limits or set intake.saveSessionAudio=off. unread: look for database_load warnings in the workerd log. Never set on.",
+      "dashboard_url": "https://monitor.omi.me/d/omi-core-features"
+    },
+    "labels": {
+      "component": "go-batch",
+      "impact": "infrastructure",
+      "severity": "ticket",
+      "instatus_component": "api",
+      "alert_identity": "omi-go-session-audio-claims-paused",
+      "tier": "agent",
+      "audience": "agent",
+      "owner": "two-lane-lead"
+    },
+    "isPaused": false,
+    "notification_settings": {
+      "receiver": "Omi - Services Alerting (Telegram)",
+      "group_by": [
+        "alertname"
+      ],
+      "group_wait": "5m",
+      "group_interval": "1h",
+      "repeat_interval": "24h",
+      "mute_time_intervals": [
+        "omi-tier-silent"
+      ]
+    },
+    "record": null
+  },
+  {
     "uid": "omi-go-session-audio-unsaved-share",
     "orgID": 1,
     "folderUID": "betdycdziadc0e",
