@@ -8,8 +8,7 @@
 // consolidation script lands, import the notes we intend to surface this build.
 import { app } from 'electron'
 import { getAppSettings, setAppSettings } from './appSettings'
-import phase8Fragment from '../../changelog/unreleased/2026-07-phase-8-windows-redesign.json'
-import chatRefreshFragment from '../../changelog/unreleased/2026-08-chat-panel-background-refresh.json'
+import releaseFragment from '../../changelog/unreleased/20261226-whats-new.json'
 import type { WhatsNewPayload } from '../shared/types'
 
 // Fragment schema: { "changes": string[] } or { "change": string }.
@@ -20,10 +19,7 @@ function changesFromFragment(fragment: unknown): string[] {
   return []
 }
 
-const CHANGES: string[] = [
-  ...changesFromFragment(phase8Fragment),
-  ...changesFromFragment(chatRefreshFragment),
-]
+const CHANGES: string[] = changesFromFragment(releaseFragment)
 
 /** Decide whether to show the what's-new toast this launch, advancing the stored
  *  marker as a side effect so it fires at most once per version. Returns the
