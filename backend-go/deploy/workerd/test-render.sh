@@ -11,6 +11,10 @@ render() {
 
 disabled="$(render --set migration.enabled=false)"
 enabled="$(render --set migration.enabled=true)"
+for setting in 'replicas: 2' 'minReadySeconds: 60' 'maxSurge: 1' 'maxUnavailable: 0'; do
+  grep -Eq "^[[:space:]]+$setting$" <<< "$disabled" ||
+    { echo "unexpected prod rollout setting, expected $setting" >&2; exit 1; }
+done
 [[ "$disabled" == *'terminationGracePeriodSeconds: 65'* ]] ||
   { echo 'workerd requires 65s for drain, claim release and shutdown' >&2; exit 1; }
 for fragment in 'kind: Job'; do
@@ -112,6 +116,7 @@ fi
 # SCA-10393: recovery is off in the chart's own values; only values-prod.yaml selects the count, which sends nothing.
 chart_default="$(helm template prod-omi-workerd "$chart" --namespace prod-omi-backend --set-string "image.digest=$digest" \
   --set-string environment=prod --set-string firestoreDatabaseId=omi-uc1 "${intake[@]}")"
+[[ "$chart_default" != *minReadySeconds* ]] || { echo 'the ready delay is production only' >&2; exit 1; }
 [[ "$chart_default" == *'{name: GO_BATCH_CHUNK_RECOVERY, value: "off"}'* ]] || { echo 'recovery must default off' >&2; exit 1; }
 [[ "$intake_render" == *'{name: GO_BATCH_CHUNK_RECOVERY, value: "count"}'* ]] || { echo 'prod must count older failures and enable the final try after two errors' >&2; exit 1; }
 [[ "$(render "${intake[@]}" --set intake.chunkRecovery=50)" == *'{name: GO_BATCH_CHUNK_RECOVERY, value: "50"}'* ]] || { echo 'recovery refused a limit' >&2; exit 1; }

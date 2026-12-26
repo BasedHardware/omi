@@ -5,6 +5,8 @@ firestoreServiceAccount: workerd-runtime@based-hardware.iam.gserviceaccount.com
 image:
   digest: ""
 replicaCount: 2
+# Keep the previous pod available while the new worker starts serving traffic.
+minReadySeconds: 60
 # SCA-4373 (David Zhang, 2026-12-14): memory limit 512Mi -> 2Gi for the external Go Batch ramp (156 MiB admission
 # payloads). Replicas and CPU stay put: the workerd-install preflight compares live and candidate `.spec.replicas`.
 resources:
