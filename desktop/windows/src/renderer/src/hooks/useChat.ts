@@ -959,7 +959,7 @@ export function useChat(): UseChat {
         // `Error: <technical string>` bubble (chat error taxonomy, Mac parity). Log
         // the RAW error first: the friendly copy reads as transient ("try again"),
         // so a deterministic contract/logic failure (e.g. a 400) would otherwise be
-        // invisible in logs/Sentry. The bubble stays friendly; the log stays raw.
+        // invisible in logs. The bubble stays friendly; the log stays raw.
         console.error('[chat] kernel turn failed:', result.error)
         errored = true
         errorLine = friendlyChatError(result.error ?? '')

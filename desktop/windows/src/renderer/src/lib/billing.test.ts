@@ -1,8 +1,7 @@
-import { afterEach, beforeEach, describe, it, expect, vi } from 'vitest'
+import { afterEach, describe, it, expect, vi } from 'vitest'
 import {
   detectLegacyCatalog,
   reportLegacyCatalog,
-  resetLegacyCatalogReport,
   isCurrentSubscriptionOperator,
   resolvePlanTitle,
   hasPaidSubscription,
@@ -682,7 +681,6 @@ describe('detectLegacyCatalog', () => {
 })
 
 describe('reportLegacyCatalog', () => {
-  beforeEach(() => resetLegacyCatalogReport())
   afterEach(() => vi.restoreAllMocks())
 
   it('does not fire the canary for the correct catalog', () => {

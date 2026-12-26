@@ -143,7 +143,6 @@ import { scheduleStartupSteps } from './startupScheduler'
 // Dev-only benchmarking / sandbox machinery. Every call below is behind
 // `import.meta.env.DEV`, so this module is tree-shaken out of packaged main.
 import * as devBench from './dev/bench'
-import { initSentry, captureMessage } from './sentry'
 import { initMainLog } from './mainLog'
 import { registerMicPermissionHandlers } from './ipc/micPermission'
 import { initCrashSentinel, crashDetectedOnBoot, markCleanExit, noteFault } from './crashSentinel'
@@ -332,11 +331,10 @@ app.on('child-process-gone', (_e, details) => {
 // alive but wedged, so none of the handlers above see it. Electron surfaces this
 // as the webContents 'unresponsive' event (there is no app-level equivalent), so
 // attach it as each webContents is created — covering every window (main /bar
-// /capture /insight-toast /glow) uniformly. Log + report to Sentry at message
-// level, mirroring the crash handlers above. Purely OBSERVATIONAL: we do NOT kill
-// or force-reload the window — a hang often self-clears (recorded by 'responsive'),
-// and auto-killing a wedged-but-recoverable UI is a heavier behavior change out of
-// scope here.
+// /capture /insight-toast /glow) uniformly. Log it, mirroring the crash handlers
+// above. Purely OBSERVATIONAL: we do NOT kill or force-reload the window — a hang
+// often self-clears (recorded by 'responsive'), and auto-killing a
+// wedged-but-recoverable UI is a heavier behavior change out of scope here.
 app.on('web-contents-created', (_e, wc) => {
   const urlOf = (): string => {
     try {
@@ -347,15 +345,10 @@ app.on('web-contents-created', (_e, wc) => {
   }
   wc.on('unresponsive', () => {
     logFatal('unresponsive', `url=${urlOf()} webContents=${wc.id}`)
-    captureMessage('Renderer unresponsive', {
-      area: 'lifecycle-unresponsive',
-      level: 'warning',
-      extra: { url: urlOf(), webContentsId: wc.id }
-    })
   })
   // The recovery signal — a transient hang that cleared. Console-only (not a fatal
-  // event, and we don't Sentry-report heals, matching how render-process-gone
-  // skips clean exits) so crash.log stays a log of things that actually went wrong.
+  // event, matching how render-process-gone skips clean exits) so crash.log stays a
+  // log of things that actually went wrong.
   wc.on('responsive', () => {
     console.log(`[lifecycle] renderer responsive again: url=${urlOf()} webContents=${wc.id}`)
   })
@@ -407,11 +400,6 @@ if (gotSingleInstanceLock) initMainLog(app.getPath('userData'))
 // second launch can't delete the RUNNING instance's live caches; still before
 // whenReady/first-window, so it lands ahead of GPU-process init.
 if (import.meta.env.DEV && gotSingleInstanceLock) devBench.clearStaleGpuCaches()
-
-// Crash/error reporting. After the lock check so the throwaway second-launch
-// process doesn't pay SDK setup; no-op unless a DSN is configured, and only
-// enabled for packaged builds (see sentry.ts).
-if (gotSingleInstanceLock) initSentry()
 
 // Clean-shutdown sentinel: detect a crash on the PREVIOUS launch (a hard crash /
 // OS kill / main-process death that bypassed uncaughtException leaves no trace

@@ -102,7 +102,7 @@ class SystemAudioMuteBridge {
           // Durable signal: a field user's "PTT doesn't mute my music" otherwise
           // records nothing. Inside the !unavailable guard, so it fires at most once.
           // PTT still works without muting, so this is a fail-open degrade and belongs
-          // in the shared fallback emitter rather than Sentry (hard errors only).
+          // in the shared fallback emitter.
           recordFallback({
             component: 'other',
             from: 'system_audio_mute',
@@ -146,7 +146,7 @@ class SystemAudioMuteBridge {
           // Durable signal for a stale helper build in the field. Guarded so it
           // fires at most once (before we latch unavailable below). PTT still works
           // without muting, so this is a fail-open degrade for the shared fallback
-          // emitter rather than Sentry (hard errors only).
+          // emitter.
           recordFallback({
             component: 'other',
             from: 'system_audio_mute',

@@ -14,10 +14,10 @@ vi.mock('child_process', () => ({ spawn: (...a: unknown[]) => spawnMock(...a) })
 vi.mock('./resolveHelperPath', () => ({
   resolveAudioHelperPath: () => 'C:/nonexistent/win-audio-helper.exe'
 }))
-// The bridge emits a durable Sentry diagnostic when the helper is confirmed
+// The bridge emits a durable diagnostic when the helper is confirmed
 // missing/incompatible — a field user's "PTT doesn't mute my music" must not be
 // silent. PTT still works without muting, so this is a fail-open degrade and routes
-// through the shared fallback emitter rather than Sentry (#10240). Mock it so we can
+// through the shared fallback emitter (#10240). Mock it so we can
 // assert it fires (exactly once, behind the guard).
 const recordFallbackMock = vi.fn()
 vi.mock('../observability/fallback', () => ({
