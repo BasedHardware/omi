@@ -23,6 +23,8 @@
 // (remote-side) transcript. The mic side is backend-owned (its own cloud
 // conversation, via either the continuous session or this meeting's mic lane), so
 // saving mic lines here too would duplicate it.
+import { auth, onAuthStateChanged } from '../lib/firebase'
+import { captureOwner } from '../lib/ownerGuard'
 import {
   LISTEN_CLOSED_ERROR,
   LISTEN_TRANSPORT_ERROR,
@@ -77,6 +79,12 @@ export async function startMeetingSession(args: {
   let systemHandle: TranscriptionHandle | null = null
   let idleRestarts = 0
   let releaseMicHold = (): void => {}
+  let offLiveMicHealth = (): void => {}
+  let offSession = (): void => {}
+  // A meeting ends with its session: both lanes and the local save need the account that
+  // started it.
+  const startedBy = auth.currentUser?.uid ?? null
+  const sameOwner = captureOwner()
   // Reconnect state per lane. `openedAt` stays undefined until the lane first connects.
   type Drops = {
     attempts: number
@@ -124,6 +132,8 @@ export async function startMeetingSession(args: {
     clearTimeout(drops.mic.timer)
     clearTimeout(drops.system.timer)
     releaseMicHold()
+    offLiveMicHealth()
+    offSession()
     for (const handle of startingHandles) {
       try {
         handle.stop()
@@ -133,6 +143,21 @@ export async function startMeetingSession(args: {
     }
   }
   args.signal?.addEventListener('abort', stopStartingHandles, { once: true })
+
+  // The main window reports a new session before this window's own sign-in state follows.
+  const onSession = (uid: string | null): void => {
+    if (stopped || uid === startedBy) return
+    stopStartingHandles()
+    args.onError('the session of this meeting ended')
+  }
+  const offAuth = onAuthStateChanged(auth, (user) => onSession(user?.uid ?? null))
+  const offCommand = window.omi.onCaptureCommand?.((cmd) => {
+    if (cmd.type === 'auth-changed') onSession(cmd.uid)
+  })
+  offSession = () => {
+    offAuth()
+    offCommand?.()
+  }
 
   // Both lanes ride the normal capture path: startTranscription opens the
   // main-process listen WS and issues the audio-start command that
@@ -183,7 +208,8 @@ export async function startMeetingSession(args: {
       },
       mode,
       undefined,
-      args.signal
+      args.signal,
+      () => !stopped && sameOwner()
     ).then((handle) => {
       if (stopped) {
         handle.stop()
@@ -234,24 +260,23 @@ export async function startMeetingSession(args: {
     throw new Error('continuous microphone transcription did not remain ready')
   }
   args.signal?.removeEventListener('abort', stopStartingHandles)
-  const offLiveMicHealth = delegatedMic
-    ? onLiveMicSessionHealth((health) => {
-        // 'connecting' is that session's own limited reconnect; it ends in ready or failed.
-        if (!stopped && health !== 'ready' && health !== 'connecting') {
-          args.onError('microphone: continuous transcription stopped')
-        }
-      })
-    : () => {}
+  if (delegatedMic && !stopped) {
+    offLiveMicHealth = onLiveMicSessionHealth((health) => {
+      // 'connecting' is that session's own limited reconnect; it ends in ready or failed.
+      if (!stopped && health !== 'ready' && health !== 'connecting') {
+        args.onError('microphone: continuous transcription stopped')
+      }
+    })
+  }
 
   return {
     stop: async (): Promise<void> => {
       if (stopped) return
       stopStartingHandles()
-      offLiveMicHealth()
       const transcript = formatMeetingTranscript(systemLines)
       // Nothing on the system lane worth saving (mic already went to the
       // backend's own conversation pipeline) — skip the empty row.
-      if (!transcript) return
+      if (!transcript || !sameOwner()) return
       await window.omi.insertLocalConversation({
         id: `local-${crypto.randomUUID()}`,
         startedAt,

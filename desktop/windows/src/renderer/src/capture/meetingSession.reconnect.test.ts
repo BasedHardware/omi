@@ -14,7 +14,11 @@ const h = vi.hoisted(() => ({
 }))
 const lanes = h.lanes as { mic: Lane[]; system: Lane[] }
 
-vi.mock('../lib/firebase', () => ({ auth: { currentUser: null } }))
+vi.mock('../lib/firebase', () => ({
+  auth: { currentUser: null },
+  onAuthStateChanged: () => () => {}
+}))
+vi.mock('../lib/ownerGuard', () => ({ captureOwner: () => () => true }))
 vi.mock('../lib/omiListenClient', () => ({ LISTEN_TRANSPORT_ERROR: 'ListenTransportError' }))
 vi.mock('../lib/transcriptionClient', async (original) => ({
   ...(await original<typeof import('../lib/transcriptionClient')>()),
