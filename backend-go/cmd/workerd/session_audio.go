@@ -154,10 +154,11 @@ func (s sessionHTTP) audioSaved(w http.ResponseWriter, r *http.Request, uid stri
 }
 
 type audioTasks struct {
-	send         func(context.Context, docstore.Live, sessionstore.AudioTarget) error
-	offered      *prometheus.CounterVec
-	owed, oldest prometheus.Gauge
-	on           bool
+	send                        func(context.Context, docstore.Live, sessionstore.AudioTarget) error
+	offered                     *prometheus.CounterVec
+	owed, oldest                prometheus.Gauge
+	promoted, promotionFailures prometheus.Counter
+	on                          bool
 }
 
 func newAudioTasks(registry *prometheus.Registry, send func(context.Context, docstore.Live, sessionstore.AudioTarget) error) *audioTasks {
@@ -171,7 +172,15 @@ func newAudioTasks(registry *prometheus.Registry, send func(context.Context, doc
 		Name: "omi_go_batch_session_audio_oldest_owed_seconds",
 		Help: "Age of the oldest owed session publication regardless of dispatch mode or lease. Use max.",
 	})}
-	registry.MustRegister(t.offered, t.owed, t.oldest)
+	t.promoted = prometheus.NewCounter(prometheus.CounterOpts{
+		Name: "omi_go_batch_session_audio_promoted_total",
+		Help: "Due saves moved forward for an expiring staged copy.",
+	})
+	t.promotionFailures = prometheus.NewCounter(prometheus.CounterOpts{
+		Name: "omi_go_batch_session_audio_promotion_failures_total",
+		Help: "Failed passes to move expiring audio forward.",
+	})
+	registry.MustRegister(t.offered, t.owed, t.oldest, t.promoted, t.promotionFailures)
 	for _, outcome := range []string{"first", "next", "retry", "overdue", "error"} {
 		t.offered.WithLabelValues(outcome)
 	}
@@ -205,6 +214,25 @@ func (t *audioTasks) OfferAudio(ctx context.Context, g queue.Admitting, target s
 		}
 	}
 	t.offered.WithLabelValues(outcome).Inc()
+}
+
+// The staging rule deletes copies after 14 days. Leave five days to save them.
+const audioPromotionAge = 9 * 24 * time.Hour
+
+func (s *sessionRuntime) promoteAudio(ctx context.Context) error {
+	if !s.ages.leader.Acquire(ctx) {
+		return nil
+	}
+	pass, cancel := context.WithTimeout(ctx, 2*time.Minute)
+	defer cancel()
+	now := s.ages.now()
+	n, err := s.store.PromoteExpiringAudio(pass, now, now.Add(-audioPromotionAge))
+	if err != nil {
+		s.audio.promotionFailures.Inc()
+		return err
+	}
+	s.audio.promoted.Add(float64(n))
+	return nil
 }
 
 // saveAudio repeats the requests Python never answered. Switched off, it only counts.

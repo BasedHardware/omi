@@ -81,6 +81,22 @@ func (s *Store) OverdueAudio(ctx context.Context, now time.Time) ([]AudioTarget,
 	return s.claimAudio(ctx, now, time.Time{}, audioRetryPage)
 }
 
+// PromoteExpiringAudio moves due saves forward by the age of their oldest unheld copy.
+// Recheck the lease on the update in case a saver claimed the session during the scan.
+func (s *Store) PromoteExpiringAudio(ctx context.Context, now, before time.Time) (int64, error) {
+	tag, err := s.pool.Exec(ctx, `WITH copies AS (
+		SELECT s.uid,s.session_id,min(CASE WHEN c.object_generation>1000000000000000
+			THEN to_timestamp(c.object_generation/1000000.0) ELSE c.received_at END) AS oldest
+		FROM sessions s JOIN session_chunks c ON `+unsavedAudio+`
+		WHERE s.audio_retry_at<=$1 AND s.deleted_at IS NULL AND NOT COALESCE(c.metadata ? 'held_copy',false)
+		GROUP BY s.uid,s.session_id
+	)
+	UPDATE sessions s SET audio_retry_at=c.oldest FROM copies c
+	WHERE s.uid=c.uid AND s.session_id=c.session_id AND s.deleted_at IS NULL
+		AND s.audio_retry_at<=$1 AND c.oldest<$2 AND c.oldest<s.audio_retry_at`, now, before)
+	return tag.RowsAffected(), err
+}
+
 // ClaimAudio leases a batch for the saver. It scans twice, so claims must be large and rare.
 //
 // The saver has a daily budget, so days that went unsaved are caught up beside new recordings, not before them. Three

@@ -374,6 +374,14 @@ func (s *sessionRuntime) run(ctx context.Context, logger *slog.Logger) {
 	group.Go(func() { s.tick(ctx, logger, "retention_seed", 10*time.Second, s.retentionPass) })
 	if s.audio != nil {
 		group.Go(func() { s.tick(ctx, logger, "session_audio", time.Minute, s.saveAudio) })
+		if s.store.AudioPull {
+			group.Go(func() {
+				if err := s.promoteAudio(ctx); err != nil && ctx.Err() == nil {
+					logger.Warn("session log pass failed", "operation", "promote_audio")
+				}
+				s.tick(ctx, logger, "promote_audio", time.Hour, s.promoteAudio)
+			})
+		}
 	}
 	if s.nativeRecord {
 		group.Go(func() { s.tick(ctx, logger, "promote", time.Second, s.promote) })

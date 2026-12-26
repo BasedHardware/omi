@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -13,6 +14,9 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/prometheus/client_golang/prometheus"
 
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/sessionprivacy"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/sessionstore"
@@ -239,5 +243,148 @@ func TestAudioPullAsksPythonOnlyForWhatIsHandedBack(t *testing.T) {
 	f.settle("saved", true)
 	if code, reply := f.call("owner", sessionAudioSavedPath, body); code != http.StatusOK || reply.Saved || f.slot() != nil || len(sent) != 1 {
 		t.Fatalf("finished session: %d %+v, slot = %v, sent = %d", code, reply, f.slot(), len(sent))
+	}
+}
+
+func TestAudioPromotion(t *testing.T) {
+	f := newSessionAudioFixture(t)
+	ctx := t.Context()
+	before := f.now.Add(-9 * 24 * time.Hour)
+	old := before.Add(-time.Hour)
+	for _, id := range []string{"old", "legacy", "held", "leased", "saved", "gone", "earlier", "edge", "absent"} {
+		f.seed("owner", id, id, 2)
+	}
+	f.exec("UPDATE sessions SET audio_retry_at=$1,last_result_at=$2", f.now, before)
+	f.exec("UPDATE sessions SET deleted_at=$1 WHERE session_id='gone'", f.now)
+	f.exec("UPDATE sessions SET audio_retry_at=$1 WHERE session_id='leased'", f.now.Add(time.Minute))
+	f.exec("UPDATE sessions SET audio_retry_at=$1 WHERE session_id='earlier'", old.Add(-time.Hour))
+	f.exec("UPDATE session_chunks SET object_generation=$1 WHERE capture_start_s=104", old.UnixMicro())
+	f.exec("UPDATE session_chunks SET object_generation=7,received_at=$1 WHERE session_id='legacy'", old.Add(-time.Minute))
+	f.exec("UPDATE session_chunks SET object_generation=$1,received_at=$2 WHERE session_id='edge'", before.UnixMicro(), old)
+	f.exec("UPDATE session_chunks SET object_generation=NULL,object_uri=NULL WHERE session_id='absent'")
+	f.exec("UPDATE session_chunks SET metadata='{\"held_copy\":true}' WHERE session_id='held'")
+	f.exec("UPDATE session_chunks SET audio_state='saved' WHERE session_id='saved'")
+	for _, want := range []int64{2, 0} {
+		if n, err := f.s.PromoteExpiringAudio(ctx, f.now, before); err != nil || n != want {
+			t.Fatalf("promoted %d want %d: %v", n, want, err)
+		}
+	}
+	for _, want := range []string{"earlier", "legacy", "old"} {
+		claims, err := f.s.ClaimAudio(ctx, f.now, 1)
+		if err != nil || len(claims) != 1 || claims[0].ID != want {
+			t.Fatal(want, claims, err)
+		}
+	}
+	if n, err := f.s.PromoteExpiringAudio(ctx, f.now.Add(sessionstore.AudioRetry), before); err != nil || n != 4 {
+		t.Fatalf("promoted after lease expiry = %d: %v", n, err)
+	}
+}
+
+func TestAudioPromotionRechecksLease(t *testing.T) {
+	f := newSessionAudioFixture(t)
+	f.seed("owner", "one", "one", 1)
+	f.exec("UPDATE sessions SET audio_retry_at=$1", f.now)
+	f.exec("UPDATE session_chunks SET object_generation=$1", f.now.Add(-12*24*time.Hour).UnixMicro())
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	tx, err := f.pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		if e := tx.Rollback(t.Context()); e != nil && !errors.Is(e, pgx.ErrTxClosed) {
+			t.Error(e)
+		}
+	}()
+	if _, err = tx.Exec(ctx, "UPDATE sessions SET audio_retry_at=$1", f.now.Add(sessionstore.AudioRetry)); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() {
+		_, passErr := f.s.PromoteExpiringAudio(ctx, f.now, f.now.Add(-audioPromotionAge))
+		done <- passErr
+	}()
+	for {
+		var waiting bool
+		if err = f.pool.QueryRow(ctx, "SELECT EXISTS(SELECT FROM pg_locks WHERE NOT granted AND $1=ANY(pg_blocking_pids(pid)))", int(tx.Conn().PgConn().PID())).Scan(&waiting); err != nil {
+			t.Fatal(err)
+		}
+		if waiting {
+			break
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	if err = tx.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err = <-done; err != nil {
+		t.Fatal(err)
+	}
+	if claims, claimErr := f.s.ClaimAudio(ctx, f.now, 1); claimErr != nil || len(claims) != 0 {
+		t.Fatal(claims, claimErr)
+	}
+}
+
+func TestAudioPromotionLeaderAndCounters(t *testing.T) {
+	f := newSessionAudioFixture(t)
+	f.seed("owner", "old", "old", 1)
+	f.exec("UPDATE sessions SET audio_retry_at=$1", f.now)
+	f.exec("UPDATE session_chunks SET object_generation=$1", f.now.Add(-10*24*time.Hour).UnixMicro())
+	ctx := t.Context()
+	dsn := f.pool.Config().ConnString()
+	a, b := &leader{dsn: dsn}, &leader{dsn: dsn}
+	defer a.Close(ctx)
+	defer b.Close(ctx)
+	reg := prometheus.NewRegistry()
+	s := sessionRuntime{store: f.s, ages: newAgeCollector(f.s, b, 3), audio: newAudioTasks(reg, nil)}
+	s.ages.now = func() time.Time { return f.now }
+	if !a.Acquire(ctx) || s.promoteAudio(ctx) != nil {
+		t.Fatal("leader setup")
+	}
+	if !strings.Contains(scrape(t, metricsHandler(reg)), "omi_go_batch_session_audio_promoted_total 0") {
+		t.Fatal("follower promoted")
+	}
+	a.Close(ctx)
+	if err := s.promoteAudio(ctx); err != nil {
+		t.Fatal(err)
+	}
+	f.exec("ALTER TABLE session_chunks RENAME COLUMN object_generation TO unavailable")
+	if s.promoteAudio(ctx) == nil {
+		t.Fatal("wanted a failed pass")
+	}
+	body := scrape(t, metricsHandler(reg))
+	if !strings.Contains(body, "omi_go_batch_session_audio_promoted_total 1") || !strings.Contains(body, "omi_go_batch_session_audio_promotion_failures_total 1") {
+		t.Fatal(body)
+	}
+	if claims, err := f.s.ClaimAudio(ctx, f.now, 1); err != nil || len(claims) != 1 {
+		t.Fatal(claims, err)
+	}
+}
+
+func TestAudioPromotionPreservesFreshShare(t *testing.T) {
+	f := newSessionAudioFixture(t)
+	for i := range 128 {
+		id := strconv.Itoa(i)
+		f.seed("owner", id, id, 1)
+	}
+	f.exec("UPDATE sessions SET audio_retry_at=$1,last_result_at=$1", f.now)
+	old := f.now.Add(-10 * 24 * time.Hour)
+	f.exec("UPDATE sessions SET last_result_at=$1 WHERE session_id::int<64", old)
+	f.exec("UPDATE session_chunks SET object_generation=$1 WHERE session_id::int<64", old.UnixMicro())
+	if n, err := f.s.PromoteExpiringAudio(t.Context(), f.now, f.now.Add(-audioPromotionAge)); err != nil || n != 64 {
+		t.Fatal(n, err)
+	}
+	claims, err := f.s.ClaimAudio(t.Context(), f.now, 64)
+	if err != nil || len(claims) != 64 {
+		t.Fatal(len(claims), err)
+	}
+	fresh := 0
+	for _, claim := range claims {
+		if claim.Published.Equal(f.now) {
+			fresh++
+		}
+	}
+	if fresh != 48 {
+		t.Fatalf("fresh = %d, want 48", fresh)
 	}
 }
