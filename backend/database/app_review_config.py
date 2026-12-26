@@ -25,11 +25,8 @@ from utils.other.list_budget import ListReadBudgetExhausted
 
 logger = logging.getLogger(__name__)
 
-logger = logging.getLogger(__name__)
-
 _CACHE_KEY_PREFIX = "app_review_config:"
 _CACHE_TTL_SECONDS = 60  # short so flag flips propagate within a minute
-_SUPPORTED_PLATFORMS = {"ios", "macos"}
 
 
 def _fetch_review_config(platform: object, client: Any = None) -> dict[str, Any]:

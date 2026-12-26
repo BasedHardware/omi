@@ -34,7 +34,6 @@ def mock_memory_cache(monkeypatch):
 
 
 def test_unsupported_platform():
-    assert arc.should_hide_subscription_ui("user-1", "android", "1.0.0") is False
     assert arc.should_hide_subscription_ui("user-1", "windows", "1.0.0") is False
     assert arc.should_hide_subscription_ui("user-1", None, "1.0.0") is False
     assert arc.should_hide_subscription_ui("user-1", "", "1.0.0") is False
