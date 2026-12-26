@@ -76,6 +76,19 @@ RACES = Counter(
     'Retryable reconcile outcomes answered with a coalesced wake or a task retry',
     ['reason'],
 )
+# CONVERSATIONS_V3_WATCH_LIVE_MODE=shadow only (watch_live_count.py): nothing is counted while it is off.
+WATCH_LIVE_PAIRS = Counter(
+    'omi_conversations_v3_watch_live_pairs_total',
+    'Placed iPhone sync recordings judged against the live Watch conversations of the same minutes, late '
+    'files apart; joins is whether Go Batch would put the words into the live row itself',
+    ['outcome', 'joins'],
+)
+WATCH_LIVE_LINES = Counter(
+    'omi_conversations_v3_watch_live_lines_total',
+    'Transcript lines of those recordings: all, repeating the live words, hidden, trimmed, still shown twice when '
+    'planned together, and hidden without a live counterpart',
+    ['kind', 'outcome'],
+)
 CREATED_DELIVERIES = Counter(
     'omi_conversations_v3_created_deliveries_total',
     'Conversation-created integration deliveries for derived conversations',

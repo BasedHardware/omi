@@ -100,7 +100,7 @@ from utils.conversations.v3 import end_priority, end_record, end_requests, live_
 from utils.conversations.v3 import capture_device, capture_timezone, late_absorb, outline_calls, owner_language, retitle
 from utils.conversations.v3 import outline_replay, outline_reuse, quiet_late, size_park
 from utils.llm import margin_attribution
-from utils.conversations.v3 import full_card
+from utils.conversations.v3 import full_card, watch_live_count
 from utils.conversations.v3.word_floor import MIN_TASK_WORDS, has_unspaced_script, text_word_count
 from utils.conversations.processing_trigger import ProcessingTrigger
 from utils.conversations.meeting_treatment import deduplicated_transcribed_speech_seconds
@@ -2093,6 +2093,7 @@ async def reconcile(
             # v3_pending_since. Same rows, no extra read. Backfill/derive and single-conversation
             # on-open passes measure different work, so they stay out of the matched-builder series.
             metrics.safe_metric(lambda: metrics.observe_live_pending_age(eligible, now))
+            await watch_live_count.observe_pass(uid, eligible, now, silence_seconds, lock_seconds)  # off by default
         custom_timing = (silence_seconds, lock_seconds) != (DEFAULT_BOUNDARY_SECONDS, DEFAULT_BOUNDARY_SECONDS)
         silence_gap, lock_delay = timedelta(seconds=silence_seconds), timedelta(seconds=lock_seconds)
         owner_cuts = []
