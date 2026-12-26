@@ -1865,6 +1865,13 @@ _add(
     )
 )
 _add(
+    CoveredByEntry(
+        'database.conversation_visibility_counts.count_early_with_geolocation',
+        covered_by=('database.conversations.count_conversations_with_geolocation',),
+        reason='equality reads of the marked rows that the geolocation count leaves out',
+    )
+)
+_add(
     DriverEntry(
         'database.conversations.discover_public_conversation_owner',
         base={'conversation_id': 'conv-1'},

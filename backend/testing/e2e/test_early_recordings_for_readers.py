@@ -200,9 +200,42 @@ def test_entity_pages(account, monkeypatch):
     from utils import entity_pages
 
     monkeypatch.setenv('REVIEW_SURFACE_MODE', 'on')
-    assert set(entity_pages._entity_page_conversation_page(UID)) == {'later'}
+    page, _withheld = entity_pages._entity_page_conversation_page(UID)
+    assert set(page) == {'later'}
     assert account('/v1/conversations/early/entities').status_code == 404
     assert account('/v1/conversations/later/entities').status_code == 200
+
+
+def test_failed_summaries(account, live_user):
+    from database.processing_attention import SIZE_QUARANTINE
+
+    items = live_user.collection('processing_attention_items')
+    started = PAIRED - timedelta(days=3)
+    row('early', started, structured={'title': WORD}, **MARK)
+    row('later', PAIRED + timedelta(days=1), structured={'title': 'harbor'})
+    row('early-source', started, recording=True, v3_pending=True, **MARK)
+    item = {
+        'kind': 'conversation_summary_failed',
+        'active': True,
+        'seen': False,
+        'generation': 'g',
+        'title': None,
+        'started_at': started,
+        'duration_seconds': 60,
+        'failure_code': 'provider_error',
+        'retryable': True,
+        'created_at': PAIRED,
+        'retry': {'state': 'none', 'operation_id': None},
+    }
+    for cid in ('early', 'later'):
+        items.document(cid).set({**item, 'id': cid, 'conversation_id': cid})
+    source = {'id': 'early-source', 'conversation_id': 'early-source', 'failure_code': SIZE_QUARANTINE}
+    items.document('early-source').set({**item, **source})
+
+    answer = account('/v1/attention-items')
+    assert answer.status_code == 200, answer.text
+    assert [(card['conversation_id'], card['title']) for card in answer.json()['items']] == [('later', 'harbor')]
+    assert all(items.document(cid).get().to_dict()['active'] for cid in ('early', 'early-source'))
 
 
 def test_questions_about_voices(live_user, stop_at, monkeypatch):

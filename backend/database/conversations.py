@@ -3184,15 +3184,15 @@ def count_conversations_with_geolocation(uid: str, *, firestore_client: Any = No
     Single-field ``geolocation.latitude != null`` aggregation, served by
     Firestore's automatic single-field index. Adding ``discarded == False``
     would combine an inequality with an equality and need a composite index
-    that is not declared, so discarded conversations (including redirect
-    tombstones, which are stamped ``discarded=True``) are included in this count.
+    that is not declared, so discarded conversations and redirect tombstones are included.
     """
     client = firestore_client if firestore_client is not None else get_firestore_client()
     conversations_ref = client.collection('users').document(uid).collection(conversations_collection)
     query = conversations_ref.where(filter=FieldFilter('geolocation.latitude', '!=', None))
     result = query.count().get()
     recording_count = query.where(filter=FieldFilter('recording', '==', True)).count().get()
-    return max(0, int(result[0][0].value or 0) - int(recording_count[0][0].value or 0))
+    hidden = conversation_visibility_counts.count_early_with_geolocation(conversations_ref)
+    return max(0, int(result[0][0].value or 0) - int(recording_count[0][0].value or 0) - hidden)
 
 
 @transcript_multipart.bounded_read_attempt

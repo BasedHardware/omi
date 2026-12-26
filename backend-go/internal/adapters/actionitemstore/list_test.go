@@ -235,8 +235,10 @@ func TestConversationReportsVisibilityAndLock(t *testing.T) {
 	set("plain", map[string]any{"title": "x"})
 	set("locked", map[string]any{"is_locked": true})
 	set("gone", map[string]any{"deleted": true})
+	set("early", map[string]any{"pre_pairing_quarantined": true})
+	set("early-reason", map[string]any{"home_hidden_reason": "pre_account_untrusted_capture"})
 	want := map[string]actionitemstore.ConversationState{
-		"plain": {Visible: true}, "locked": {Visible: true, Locked: true}, "gone": {}, "never": {},
+		"early": {}, "early-reason": {}, "plain": {Visible: true}, "locked": {Visible: true, Locked: true}, "gone": {}, "never": {},
 	}
 	for id, state := range want {
 		got, err := b.store.Conversation(t.Context(), b.call, id)

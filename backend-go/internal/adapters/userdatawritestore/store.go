@@ -14,6 +14,7 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/redisx"
+	"github.com/BasedHardware/omi/backend-go/internal/playback"
 )
 
 type doc = userdatawrite.Document
@@ -199,7 +200,7 @@ func (m *mutation) actions(id string) (doc, error) {
 	if err != nil {
 		return nil, err
 	}
-	if conv == nil || conv["deleted"] == true {
+	if conv == nil || conv["deleted"] == true || playback.Quarantined(conv) {
 		return nil, userdatawrite.Refusal(404, "Conversation not found")
 	}
 	if conv["is_locked"] == true {

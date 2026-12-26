@@ -118,7 +118,7 @@ def test_an_enabled_app_neither_lists_nor_finds_it(account, client, monkeypatch)
     import routers.integration as routes
 
     monkeypatch.setattr(routes, 'verify_api_key', lambda *_args: True)
-    monkeypatch.setattr(routes.apps_db, 'get_app_by_id_db', lambda _app: {'id': 'app'})
+    monkeypatch.setattr(routes.apps_utils, 'get_available_app_by_id', lambda *_args, **_options: {'id': 'app'})
     monkeypatch.setattr(routes.redis_db, 'get_enabled_apps', lambda _uid: ['app'])
     monkeypatch.setattr(routes.apps_utils, 'app_can_read_conversations', lambda _app: True)
     page = {'items': [{'id': 'early'}, {'id': 'later'}], 'total_pages': 1, 'current_page': 1, 'per_page': 10}
