@@ -165,7 +165,7 @@ func failCompute(in ComputeInput, inputURIHash string) (ComputeDecision, error) 
 		!validVADObservation(in.Unit, ev.SpeechSeconds, ev.VAD, inputURIHash) {
 		return ComputeDecision{}, errors.New("invalid compute VAD evidence")
 	}
-	in.PreviousSpeech = maxMeasuredSpeech(in.PreviousSpeech, ev.SpeechSeconds)
+	in.PreviousSpeech = MaxMeasuredSpeech(in.PreviousSpeech, ev.SpeechSeconds)
 	if ev.VAD != nil {
 		in.PreviousVAD = ev.VAD
 	}

@@ -7,6 +7,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/BasedHardware/omi/backend-go/internal/platform/pg"
 	"github.com/BasedHardware/omi/backend-go/internal/queue"
 	"github.com/BasedHardware/omi/backend-go/internal/session"
 )
@@ -18,7 +19,8 @@ const handedOver = "COALESCE(c.metadata ? 'gpu_handover',false)"
 
 // HandoverGPU acts on a terminal GPU failure under its live reservation: a
 // reported terminal failure, or one that used the last attempt. spans is the
-// speech to transcribe; nil settles the chunk as complete with no words. False
+// speech to transcribe; nil settles the chunk as complete with no words, and
+// advances the session of a recording as any other silence does. False
 // means nothing changed and the caller keeps its ordinary failure path.
 func (s *Store) HandoverGPU(ctx context.Context, a queue.Admitting, key session.IdempotencyKey, token string, maxAttempts int, terminal bool, spans []session.SpeechSpan) (bool, error) {
 	if err := a.Err(); err != nil {
@@ -34,22 +36,37 @@ func (s *Store) HandoverGPU(ctx context.Context, a queue.Admitting, key session.
 	}
 	var handles []string
 	var seconds float64
-	err := s.pool.QueryRow(ctx, `UPDATE session_chunks c SET
-		state=CASE WHEN $6::jsonb IS NULL THEN 'complete' ELSE 'pending' END,
-		route=CASE WHEN $6::jsonb IS NULL THEN c.route ELSE 'modulate' END,
-		settled_at=CASE WHEN $6::jsonb IS NULL THEN statement_timestamp() END,
-		reservation=CASE WHEN $6::jsonb IS NULL THEN c.reservation END,
-		reserved_at=CASE WHEN $6::jsonb IS NULL THEN c.reserved_at END,
-		authorized_at=CASE WHEN $6::jsonb IS NULL THEN c.authorized_at END,
-		attempts=CASE WHEN $6::jsonb IS NULL THEN c.attempts ELSE 0 END,
-		lease_until=NULL,ready_at=statement_timestamp(),
-		staging_purge_at=CASE WHEN $6::jsonb IS NULL AND `+keepNoAudio+` THEN statement_timestamp() ELSE c.staging_purge_at END,
-		metadata=CASE WHEN $6::jsonb IS NULL THEN c.metadata
-			ELSE (COALESCE(c.metadata,'{}'::jsonb)-'vendor_spans')||jsonb_build_object('gpu_handover',$6::jsonb) END
-		FROM sessions s
-		WHERE c.route='gpu' AND ($5 OR c.attempts >= $4) AND `+liveComputeReservation+` AND `+visibleSession+`
-		RETURNING CASE WHEN c.kind='external_upload' THEN c.upload_ids END,c.capture_end_s-c.capture_start_s`,
-		a.Tenant(), key, token, maxAttempts, terminal, moved).Scan(&handles, &seconds)
+	uid := a.Tenant()
+	err := pg.InTx(ctx, s.pool, func(tx pgx.Tx) error {
+		if moved == nil {
+			if err := lockSettling(ctx, tx, uid, key, token, session.Result{}); err != nil {
+				return err
+			}
+		}
+		var sid string
+		var recording bool
+		err := tx.QueryRow(ctx, `UPDATE session_chunks c SET
+			state=CASE WHEN $6::jsonb IS NULL THEN 'complete' ELSE 'pending' END,
+			route=CASE WHEN $6::jsonb IS NULL THEN c.route ELSE 'modulate' END,
+			settled_at=CASE WHEN $6::jsonb IS NULL THEN statement_timestamp() END,
+			reservation=CASE WHEN $6::jsonb IS NULL THEN c.reservation END,
+			reserved_at=CASE WHEN $6::jsonb IS NULL THEN c.reserved_at END,
+			authorized_at=CASE WHEN $6::jsonb IS NULL THEN c.authorized_at END,
+			attempts=CASE WHEN $6::jsonb IS NULL THEN c.attempts ELSE 0 END,
+			lease_until=NULL,ready_at=statement_timestamp(),
+			staging_purge_at=CASE WHEN $6::jsonb IS NULL AND `+keepNoAudio+` THEN statement_timestamp() ELSE c.staging_purge_at END,
+			metadata=CASE WHEN $6::jsonb IS NULL THEN c.metadata
+				ELSE (COALESCE(c.metadata,'{}'::jsonb)-'vendor_spans')||jsonb_build_object('gpu_handover',$6::jsonb) END
+			FROM sessions s
+			WHERE c.route='gpu' AND ($5 OR c.attempts >= $4) AND `+liveComputeReservation+` AND `+visibleSession+`
+			RETURNING CASE WHEN c.kind='external_upload' THEN c.upload_ids END,c.capture_end_s-c.capture_start_s,
+			c.session_id,c.kind='native_record'`,
+			uid, key, token, maxAttempts, terminal, moved).Scan(&handles, &seconds, &sid, &recording)
+		if err != nil || moved != nil || !recording {
+			return err
+		}
+		return advanceSession(ctx, tx, uid, sid, key, false)
+	})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return false, nil
 	}

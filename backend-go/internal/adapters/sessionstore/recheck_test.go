@@ -32,7 +32,7 @@ func TestGPURecheckRequiresCurrentPaidReservation(t *testing.T) {
 			if changed, err := s.DeferAuthorizedGPU(ctx, a, key, token, time.Minute); err != nil || changed {
 				t.Fatalf("defer crossed fence = %t, %v", changed, err)
 			}
-			if _, err := s.FailGPU(ctx, a, key, token, DefaultMaxAttempts, false); !errors.Is(err, session.ErrLease) {
+			if _, err := s.FailGPU(ctx, a, key, token, DefaultMaxAttempts, false, nil); !errors.Is(err, session.ErrLease) {
 				t.Fatalf("retry crossed fence: %v", err)
 			}
 		}

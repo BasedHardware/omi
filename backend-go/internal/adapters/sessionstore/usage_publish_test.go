@@ -313,7 +313,7 @@ func TestAFileThatSucceedsOnlyWhenSentAgainIsCharged(t *testing.T) {
 		}
 	}
 	run(session.GPU, func(a queue.Admitting, l Lease) error {
-		_, err := s.FailGPU(t.Context(), a, l.Chunk.Key, l.Reservation(), 1, true)
+		_, err := s.FailGPU(t.Context(), a, l.Chunk.Key, l.Reservation(), 1, true, nil)
 		return err
 	})
 	admitWithMetadata(t, s, "free", 3000, 1, `{}`, edge) // gives the 100 back

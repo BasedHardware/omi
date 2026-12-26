@@ -206,7 +206,7 @@ type replayRetry struct {
 }
 
 func (r *sessionReplay) retryCompute(ctx context.Context, a queue.Admitting, lease sessionstore.Lease, terminal bool) error {
-	state, err := r.store.FailGPU(ctx, a, lease.Chunk.Key, lease.Reservation(), r.attempts, terminal)
+	state, err := r.store.FailGPU(ctx, a, lease.Chunk.Key, lease.Reservation(), r.attempts, terminal, nil)
 	if err == nil && state == session.Pending {
 		r.retries[lease.Chunk.Key] = replayRetry{lease.Chunk.UID, r.Elapsed() + rules.ComputeRetryDelay(lease.Attempt)}
 	}

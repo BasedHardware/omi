@@ -311,9 +311,16 @@ func (s *Store) DeferAuthorizedGPU(ctx context.Context, a queue.Admitting, key s
 	return tag.RowsAffected() == 1, err
 }
 
-// FailGPU records a definitive failed GPU report. ExpireAuthorized retries a
-// grant whose worker never reported.
-func (s *Store) FailGPU(ctx context.Context, a queue.Admitting, key session.IdempotencyKey, token string, maxAttempts int, terminal bool) (session.State, error) {
+// heardSQL keeps the most speech measured in the chunk's copy. A copy that a new upload
+// replaced has its own measurements.
+const heardSQL = `CASE WHEN $6::float8 IS NULL THEN c.metadata ELSE COALESCE(c.metadata,'{}'::jsonb)||jsonb_build_object('gpu_speech',
+	jsonb_build_object('generation',c.object_generation,'seconds',GREATEST($6::float8,
+		CASE WHEN c.metadata->'gpu_speech'->'generation'=to_jsonb(c.object_generation) THEN (c.metadata->'gpu_speech'->>'seconds')::float8 END))) END`
+
+// FailGPU records a definitive failed GPU report and the speech it measured, if
+// any, so that a later attempt that hears less cannot pass for silence.
+// ExpireAuthorized retries a grant whose worker never reported.
+func (s *Store) FailGPU(ctx context.Context, a queue.Admitting, key session.IdempotencyKey, token string, maxAttempts int, terminal bool, speech *float64) (session.State, error) {
 	if err := a.Err(); err != nil {
 		return "", err
 	}
@@ -322,10 +329,10 @@ func (s *Store) FailGPU(ctx context.Context, a queue.Admitting, key session.Idem
 	err := s.pool.QueryRow(ctx, `UPDATE session_chunks c SET
         state=CASE WHEN $5 OR attempts >= $4 THEN 'failed' ELSE 'pending' END,
         reservation=NULL,reserved_at=NULL,lease_until=NULL,authorized_at=NULL,
-        ready_at=statement_timestamp()+`+gpuBackoff+`
+        ready_at=statement_timestamp()+`+gpuBackoff+`,metadata=`+heardSQL+`
         FROM sessions s
         WHERE c.route='gpu' AND `+liveComputeReservation+`
-        RETURNING c.state,c.capture_end_s-c.capture_start_s`, a.Tenant(), key, token, maxAttempts, terminal).Scan(&state, &seconds)
+        RETURNING c.state,c.capture_end_s-c.capture_start_s`, a.Tenant(), key, token, maxAttempts, terminal, speech).Scan(&state, &seconds)
 	if errors.Is(err, pgx.ErrNoRows) {
 		err = session.ErrLease
 	}

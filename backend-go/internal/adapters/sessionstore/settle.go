@@ -223,20 +223,26 @@ func (s *Store) settle(ctx context.Context, tx pgx.Tx, uid string, key session.I
 	}
 	// Native silence replaces provisional text and can complete a sealed Finish.
 	if publish && !result.Failed {
-		// Flush takes the same session lock. Record which side of that flush
-		// this result belongs to, even when chunks settle concurrently.
-		_, err = tx.Exec(ctx, `WITH advanced AS (
+		err = advanceSession(ctx, tx, uid, sid, key, due)
+	}
+	return true, err
+}
+
+// advanceSession gives a settled chunk the next revision of its session and marks the session for publication.
+// Flush takes the same session lock. The revision records which side of that flush this result belongs to,
+// even when chunks settle concurrently.
+func advanceSession(ctx context.Context, tx pgx.Tx, uid, sid string, key session.IdempotencyKey, speechDue bool) error {
+	_, err := tx.Exec(ctx, `WITH advanced AS (
 			UPDATE sessions SET revision=revision+1,`+reopenEmptySQL+`,
 				dirty_since=COALESCE(dirty_since,clock_timestamp()),last_result_at=clock_timestamp()
 			WHERE uid=$1 AND session_id=$2 AND deleted_at IS NULL RETURNING revision
 		)
 		UPDATE session_chunks SET result_revision=(SELECT revision FROM advanced),
-            metadata=CASE WHEN $4 THEN metadata||'{"speech_due":true}'::jsonb ELSE metadata END,
+			metadata=CASE WHEN $4 THEN metadata||'{"speech_due":true}'::jsonb ELSE metadata END,
 			backfill_revision=CASE WHEN metadata ? 'journal_content' OR metadata ? 'hold_content'
 				THEN COALESCE((SELECT revision FROM advanced),0) ELSE backfill_revision END
-		WHERE uid=$1 AND chunk_key=$3`, uid, sid, key, due)
-	}
-	return true, err
+		WHERE uid=$1 AND chunk_key=$3`, uid, sid, key, speechDue)
+	return err
 }
 
 // byokChunk is true for a chunk the edge admitted with BYOK funding. Funding
