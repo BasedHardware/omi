@@ -5,6 +5,7 @@ from database import transcript_pointer
 import logging
 from copy import deepcopy
 from datetime import datetime, timezone
+from os.path import commonprefix
 from uuid import uuid4
 from types import SimpleNamespace
 
@@ -26,13 +27,49 @@ from utils.review_projection import (
     sync_conversations,
     sync_transcript_chunks,
 )
-from utils.agent_capabilities.transcripts import original_fingerprint, apply_entries
+from utils.agent_capabilities.transcripts import apply_entries, line_index, line_places, original_fingerprint
 
 logger = logging.getLogger(__name__)
+
+_EDIT_SIZES_KEPT = 500
+_SMALL_EDIT_CHARACTERS = 20
+
+
+# Every hand edit of any line writes these, so they say nothing about the line being undone.
+SHARED_EDIT_FIELDS = ('updated_at', 'has_user_transcript_corrections')
 
 
 class _AlreadySettled(Exception):
     pass
+
+
+def edit_size(before: str, after: str) -> str:
+    """How much an edit changed a line. Everything between the first and the last change counts as changed."""
+    if len(after) <= 2:
+        return 'short' if after else 'blank'
+    start = len(commonprefix([before, after]))
+    end = len(commonprefix([before[start:][::-1], after[start:][::-1]]))
+    changed = max(len(before), len(after)) - start - end
+    return 'small' if changed <= _SMALL_EDIT_CHARACTERS else 'large'
+
+
+def edit_sizes(overlays, corrections=()):
+    """Size marks of a person's own line edits, stored beside the encrypted corrections and deleted with them.
+
+    A mark holds a size class and a time, never text or a length. A failure keeps the edit and drops the marks.
+    """
+    try:
+        marks = [mark for overlay in overlays for mark in (overlay or {}).get('edit_sizes') or []]
+        marks += [
+            {'size': edit_size(row['before'], row['after']), 'at': row['created_at']}
+            for row in corrections
+            if row.get('source') == 'user' and row.get('kind') == 'transcript'
+        ]
+        marks = sorted(marks, key=lambda mark: mark['at'])[-_EDIT_SIZES_KEPT:]
+        return {'edit_sizes': marks} if marks else {}
+    except Exception as error:
+        logger.warning('Transcript edit size not stored (%s)', type(error).__name__)
+        return {}
 
 
 def record_change(
@@ -85,7 +122,7 @@ def record_change(
             uid, current.get('transcript_segments') or [], bool(current.get('transcript_segments_compressed'))
         )
         projected = apply_entries(segments, data['source'])
-        enriched = deepcopy(corrections)
+        enriched, places = deepcopy(corrections), line_places(segments)
         for correction in enriched:
             index = correction['segment_index']
             if index >= len(projected) or correction['before'] not in projected[index]['text']:
@@ -97,7 +134,7 @@ def record_change(
                     row['change_id']
                     for row in data['source']
                     if not row['undone']
-                    and row['segment_index'] == index
+                    and line_index(places, row) == index
                     and (
                         correction['kind'] == 'transcript'
                         or row['kind'] == 'transcript'
@@ -110,6 +147,7 @@ def record_change(
             json.dumps(combined, default=str).encode()
         ) > 700000:
             raise ValueError('dream_transcript_overlay_budget')
+        sizes = edit_sizes([data], enriched)
         anchor_indices = sorted({row['segment_index'] for row in enriched})
         receipt = {
             'conversation_id': conversation_id,
@@ -140,7 +178,7 @@ def record_change(
                     'transcript_correction_overlay': store.encode_doc(uid, {'source': combined}),
                 },
             )
-            transaction.set(overlay, store.encode_doc(uid, {'source': combined}))
+            transaction.set(overlay, {**store.encode_doc(uid, {'source': combined}), **sizes})
             transaction.set(journal, store.encode_doc(uid, result))
 
         return {
@@ -180,24 +218,28 @@ def set_undone(uid, change_id, undone):
         target = owner.collection('conversations').document(receipt['conversation_id'])
         overlay = owner.collection('transcript_corrections').document(receipt['conversation_id'])
         current = target.get(transaction=tx).to_dict()
-        rows = store.require_doc(uid, overlay.get(transaction=tx).to_dict())['source']
+        stored = store.require_doc(uid, overlay.get(transaction=tx).to_dict())
+        rows = stored['source']
         if not current or current.get('deleted') or current.get('is_locked'):
             raise store.ReviewConflict('Transcript no longer available')
-        if (
-            original_fingerprint(uid, current, receipt.get('original_anchor_indices'))
-            != receipt['original_fingerprint']
-        ):
+        if original_fingerprint(uid, current, corrections=receipt['corrections']) != receipt['original_fingerprint']:
             raise store.ReviewConflict('Original speech changed after this correction')
         expected, destination = ('after', 'before') if undone else ('before', 'after')
         if any(
             read_field_state(current, field) != value
             for field, value in receipt[expected].items()
-            if field not in PROJECTION_FAMILY_FIELDS
+            if field not in PROJECTION_FAMILY_FIELDS and field not in SHARED_EDIT_FIELDS
         ):
             raise store.ReviewConflict('Conversation has a newer edit')
         selected = [row for row in rows if row['change_id'] == change_id]
         if len(selected) != len(receipt['corrections']):
             raise store.ReviewConflict('Transcript correction receipt changed')
+        from database.conversations import decode_transcript_segments_verified
+
+        speech = decode_transcript_segments_verified(
+            uid, current.get('transcript_segments') or [], bool(current.get('transcript_segments_compressed'))
+        )
+        places = line_places(speech)
         # Later active overlays may depend on this spelling; do not silently
         # disable a newer correction when Undo changes its input.
         for row in selected:
@@ -207,7 +249,7 @@ def set_undone(uid, change_id, undone):
                 if (
                     not later['undone']
                     and later['change_id'] != change_id
-                    and later['segment_index'] == row['segment_index']
+                    and line_index(places, later) == line_index(places, row)
                     and (
                         row['kind'] == 'transcript'
                         or change_id in later.get('depends_on', [])
@@ -230,16 +272,16 @@ def set_undone(uid, change_id, undone):
         result['change'] = {**data['change'], 'undone': undone}
 
         restored_fields = {field: write_field_state(value) for field, value in receipt[destination].items()}
+        if 'updated_at' in restored_fields:
+            restored_fields['updated_at'] = datetime.now(timezone.utc)
+        if 'has_user_transcript_corrections' in restored_fields:
+            by_hand = any(row.get('source') != 'dream' and not row['undone'] for row in updated)
+            restored_fields['has_user_transcript_corrections'] = True if by_hand else firestore.DELETE_FIELD
         # Client output is a derived cache. A fresh result for corrected speech
         # must not block Undo, and an older cache may only return when its digest
         # matches the projection after this reversal.
         candidate = restored_fields.get('client_processing')
         if isinstance(candidate, dict) and isinstance(candidate.get('transcript_sha256'), str):
-            from database.conversations import decode_transcript_segments_verified
-
-            speech = decode_transcript_segments_verified(
-                uid, current.get('transcript_segments') or [], bool(current.get('transcript_segments_compressed'))
-            )
             if candidate['transcript_sha256'] != transcript_sha256_for_binding(apply_entries(speech, updated)):
                 restored_fields['client_processing'] = firestore.DELETE_FIELD
 
@@ -247,7 +289,7 @@ def set_undone(uid, change_id, undone):
             transaction.update(
                 target, {**restored_fields, 'transcript_correction_overlay': store.encode_doc(uid, {'source': updated})}
             )
-            transaction.set(overlay, store.encode_doc(uid, {'source': updated}))
+            transaction.set(overlay, {**store.encode_doc(uid, {'source': updated}), **edit_sizes([stored])})
             transaction.update(journal, store.encode_doc(uid, {'change': result['change']}))
             if undone:
                 transaction.set(

@@ -37,7 +37,7 @@ extension _WalAccountPurge on LocalWalSyncImpl {
         if (!owners.contains(wal.ownerUid)) walStoredFileKey(wal.fileBasename),
     };
     return WalFileManager.purgeDeletedBatchJournals(owners,
-        worker: _workerCleanup,
+        worker: _useSqliteWorker,
         mayDelete: (name) =>
             _isCurrent(generation) &&
             revision == _retentionRevision &&
@@ -65,7 +65,9 @@ extension _WalAccountPurge on LocalWalSyncImpl {
         if (!_isCurrent(generation)) break;
         await HeldReplayQueue.purge(uid);
         await _purgeCoverageWaits(uid);
+        await eraseLegacyPendantRecordings(uid);
       }
+      await StorageSpoolFile.purge(deleted);
       if (!_isCurrent(generation)) {
         if (!_walReady.isCompleted) _walReady.complete();
         return false;
@@ -152,6 +154,7 @@ extension _WalAccountPurge on LocalWalSyncImpl {
     }
     await HeldReplayQueue.purge(uid);
     await _purgeCoverageWaits(uid);
+    await StorageSpoolFile.purge({uid});
     if (_isCurrent(generation)) _evictCold();
     DebugLogManager.logEvent('wal_orphan_purge', {
       'phase': 'account_deleted',
@@ -167,7 +170,7 @@ extension _WalAccountPurge on LocalWalSyncImpl {
   Future<Set<Wal>> _purgeRows(List<Wal> doomed, int generation, bool Function(Wal) owned,
       {bool accountPurge = false, LiveWalPurgeSnapshot? snapshot}) async {
     if (doomed.isEmpty) return const {};
-    if (_workerCleanup) {
+    if (_useSqliteWorker) {
       return _cleanupRows(doomed, generation,
           eligible: owned, purge: true, checkPending: accountPurge, snapshot: snapshot);
     }

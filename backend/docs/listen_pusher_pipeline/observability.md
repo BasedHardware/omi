@@ -154,7 +154,9 @@ excluding provider connection latency. Actual completed text still determines
 recovery. Exhausted STT fallback children are exposed at zero on process start,
 so a first burst after the first scrape is visible to Prometheus `increase()`.
 Late upgrade rejection recovery also applies to control sessions that started on Soniox or Modulate: an eligible next provider is attempted
-before terminal closure. These sessions have no window replay ring, so their un-emitted cross-provider tail is not preserved.
+before terminal closure. These sessions have no window replay ring, so their un-emitted cross-provider tail is not preserved, with one
+exception: Soniox can answer 429 about a second after a connection opens, and audio written in the first three seconds of that connection
+goes to the next provider if none of it became text.
 Before the first window transcript, 12 seconds after the active speech episode
 starts or four consecutive empty speech-containing POSTs ends the Parakeet leg.
 A fully answered-empty episode with less than one admitted second and at least
@@ -335,3 +337,27 @@ Page zero can include up to 192 `capture_intervals` from the last day, newest fi
 - `pending_ranges` and `pending_wals` are end-of-interval snapshots of unacknowledged journal leaves and eligible post-enrollment disk WALs awaiting upload. Never sum these snapshots. Journal and WAL coverage can differ. Native-only capture and the independent ring reader do not establish a live Dart subscription.
 
 Named support operators can post `uid`, a 12-hour UTC `window` and the optional `after` cursor to `/v1/admin/chunk-diagnostics/lookup`. Follow `next` for additional pages. Distinguish capture intervals, server acceptance, server completion and mobile confirmation. Missing evidence is unknown. See the [report fields, retention setup and cost examples](changes/2026-12-02-private-chunk-timeline.md).
+
+### Phone Listen reconnect timing
+
+After a drop, the phone adds one optional header on subsequent upgrade attempts
+for the same recording. A new recording starts empty. A stop with no reconnect
+is invisible. No timing here proves that the server received audio.
+
+`X-Omi-Reconnect: v=1;c=bluetooth;q=1000;a=10;i=wifi>cellular;h=unknown;b=0;n=1;w=3000;k=100;d=500`
+
+At close, c is peer, busy, error, bluetooth, user or local. q and a are ages
+of the last server message (including text heartbeat) and last source audio
+callback. i gives observed interfaces at open and close (wifi, cellular, other,
+none or unknown). h is age of the last observed interface set change, including
+loss of connectivity. b is the background bit. Missing observations use unknown.
+n counts failed attempts (maximum 999). w is close to attempt start, including
+failed dial time d. k is request setup. Times are milliseconds capped at one hour.
+
+Go listend ignores missing, duplicate, invalid and over-128-byte reports.
+On accepted relay and direct batch upgrades, omi_listend_reconnect_seconds
+measures (w+k)/1000, excluding the current dial. The counter
+omi_listend_reconnect_failed_tries_total adds n. Every hundredth valid report
+per process emits one listen_reconnect log with the fields together and no IDs.
+Compare source and server ages with interface history in that sample. An
+interface change alone does not establish the cause of a drop.

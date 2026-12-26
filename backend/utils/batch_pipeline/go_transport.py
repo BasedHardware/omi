@@ -44,6 +44,7 @@ class AdmissionFailure(StrEnum):
     INVALID_RECEIPT_MANIFEST = 'invalid_receipt_manifest'
     INVALID_STAGED_KEY = 'invalid_staged_key'
     INVALID_STAGED_METADATA = 'invalid_staged_metadata'
+    INVALID_COVERED_CHANGED = 'invalid_covered_changed'
     INVALID_WAV_HEADER = 'invalid_wav_header'
     INVALID_WAV_SIZE = 'invalid_wav_size'
     INVALID_WAV_DUPLICATE_FORMAT = 'invalid_wav_duplicate_format'

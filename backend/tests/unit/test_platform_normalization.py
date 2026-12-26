@@ -48,6 +48,9 @@ import pytest
 from google.api_core.exceptions import NotFound
 
 import database.users as users_db
+from tests.support.direct_account_writes import direct_account_writes  # noqa: F401
+
+pytestmark = pytest.mark.usefixtures('direct_account_writes')
 
 
 def _user_ref(monkeypatch, *, exists, update_error=None):

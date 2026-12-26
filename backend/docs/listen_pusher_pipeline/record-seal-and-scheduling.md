@@ -8,18 +8,15 @@ Part of the [Listen + Pusher pipeline](../listen_pusher_pipeline.mdx).
 `BATCH_PIPELINE_COALESCING_BACKLOG_WINDOW_SECONDS` (free non-fresh) each default
 to **60**; valid extended values are bounded at **900** seconds. Paid, trial and
 unknown entitlement retain 60 seconds and legacy packing. R7-parked backlog
-stays parked. Setting both windows to 60 rolls back new extended holds.
+stays parked. Set both to 60 to stop new extended holds.
 
-Accepted hold rows freeze `profile`, `window_seconds` and the first-member
-`release_by`; joining never slides the deadline. `extended_v2` bounds membership
-at 16, source audio at 600 seconds and capture span at 600 seconds, with existing
-byte/file/owner/global quotas unchanged. Missing, expired or incomplete fleet
-capability evidence uses legacy packing; the rollout owner must attest every
-reader/completion release before enabling extended creation. Keep compatible readers until accepted groups finish. Quota saturation keeps
-ordinary admission.
+Holds freeze `profile`, `window_seconds` and the first member’s `release_by` on acceptance. Joins never extend it.
+`extended_v2` caps groups at 16 members, 600 seconds of audio and 600 seconds of capture span. Byte/file/owner/global quotas
+still apply. Saturation uses ordinary admission. Missing, expired or incomplete fleet evidence selects legacy packing.
+Before enabling extended creation, the rollout owner must attest every reader/completion release. Keep compatible readers
+until accepted groups finish.
 
-Server-authored `upload_arrived_at` and `upload_entitlement` survive original intakes and merged completion. Entitlement labels are only
-paid/trial/free/unknown.
+Server `upload_arrived_at` and `upload_entitlement` (paid/trial/free/unknown) survive intake and merged completion.
 
 - `omi_batch_pipeline_created_units_total` counts first non-shadow unit admission.
 - `omi_batch_pipeline_upload_to_transcript_seconds` measures each accepted original through first durable transcript publication.
@@ -31,21 +28,20 @@ paid/trial/free/unknown.
   `boundary=within_group|between_groups`. Replays, bypasses, missing/reordered clocks, retired/missing heads and final pauses without a next
   upload are unmeasured.
 
-See the [change note](changes/2026-11-17-tiered-upload-coalescing.md) and [rollout/capability
+See [change note](changes/2026-11-17-tiered-upload-coalescing.md) and [rollout/capability
 schema](../runbooks/batch-upload-coalescing.md).
 
 ## Partial finishes for retained recordings
 
-Batch GPU compute admission returns partial receipts within a four-second server budget, below the worker client's five-second timeout.
-Completed decisions survive a slow dependency; unfinished and unreached leases receive `retry_after: 30` without an allow or a policy hold.
-Evaluation remains serial. Each blocking substage uses the DB executor and exports identifier-free stage timing; per-lease errors log only a
-bounded exception class. Cancellation cannot stop an already running database RPC or commit: it may finish a conservative backfill
-reservation or lease-fenced seal, but cannot grant unfinished work or schedule another substage.
+Batch GPU compute admission returns partial receipts within 4s (worker timeout 5s). Completed decisions stand.
+Unfinished or unreached leases get only `retry_after: 30`, no allow or policy hold. Serial evaluation runs blocking stages
+on the DB executor with identifier-free timings. Lease errors log only a bounded exception class. Cancellation cannot stop
+in-flight DB calls or commits, including conservative backfill reservations or lease-fenced seals. It grants no unfinished
+work and schedules no further stages.
 
-Recording admission runs on its own serving loop, with a stop-aware 20-second wait after each pass, independently of reconciliation and
-recovery dispatch. Each pass selects ten due `record_pending` rows and runs at most four admissions concurrently; all finish before the next
-pass starts, and the intake transactions and partial-generation CAS remain authoritative. `event=batch_drain_pass` reports selected
-`row_count`, observed `partial_count` and elapsed `seconds`, without recording identifiers.
+Independent of reconciliation and recovery dispatch, recording admission takes ten due `record_pending` rows per pass,
+runs up to four concurrently, then waits for all before a stop-aware 20s pause. Intake transactions and partial-generation
+CAS govern writes. `event=batch_drain_pass` logs selected `row_count`, observed `partial_count` and elapsed `seconds` without IDs.
 
 [ADR 0007](../adr/0007-partial-retained-recordings.md) separates availability from complete-tail proof. Repair may mark a completed,
 batch-owned recording partial after 1,800 seconds when complete proof refuses its tail or size budget. Fresh producer inventory is still
@@ -91,6 +87,30 @@ explicit partial finishes from unfinished.
 Closed metrics: `omi_record_audio_partial_reruns_total{phase,outcome}` on the CPU serving process; the repair log metric
 `omi_record_audio_partial_finishes` by reason. Repair row/pass logs count partial separately from complete seals. The durable marker is the
 census.
+
+### Exact-membership repair hold
+
+The guard is disabled when both the expected revision and manifest are absent.
+When enabled, repair writers read an exact path list from the dedicated Secret
+`recordRepairHold.secretName`; `recordRepairHold.revision` must match the
+manifest revision. Missing, malformed or mismatched input refuses the write.
+The hold checks exact `users/{uid}/conversations/{cid}` paths at seal, no-job
+backfill, partial-finish, partial continuation, atomic continuation admission,
+producer seals, lease recovery, WAL wakes, orphan registration and native
+admission. It adds no recording marker and emits no membership paths; deleted
+and privacy-blocked rows, phone late-upload acceptance, session custody, upload
+revisions and receipts keep their existing paths.
+
+There is no time-based expiry. Release only individually cleared recordings
+with a new reviewed revision. For the Dec 23 incident, fix the refusal and
+verify decoding and interior coverage, including raw-live files and confirmed
+pauses. Keep unexplained gaps pending, leave gaps of at least 30 seconds open
+for phone uploads, and release five clean recordings first. Check one transcript
+per recording, no extra conversation or notification, and remaining budget
+before expanding; recheck newly arrived bytes before each release. Activation
+uses private revision-pinned Secrets wired to the serving charts and the four
+production Cloud Run `RECORD_REPAIR_HOLD_REVISION` values; rollout, validation
+and undo steps are in the [change note](changes/2026-12-25-exact-record-repair-hold.md).
 
 Release order: keep `recordSealRules.partialEnabled=false` until every old pusher has drained. Roll pusher first; require rollout completion
 **and** an authoritative PodList with zero old-image pusher instances, including terminating ones. Roll all CPU admission/projection hosts
@@ -385,6 +405,10 @@ removes the staged upload files.
 - **Match rule.** A packet matches only by identity: equal (SHA-256, duration, size) to the live packet at a unique position placed by an
   anchor of four distinct consecutive digests or by one diagonal step from a placed neighbour, with placements strictly increasing and
   time-contiguous, and no live packet claimed twice.
+- **Near packs first.** The manifests of packs captured within 10 s of the uploaded files are read first. If every packet of every file is
+  there, no more than 10 s from its own time, the answer is `matched` (`near=True` in the log) and the rest of the record is not read. A gap,
+  a phone clock further off, the same bytes twice in the packs read, or a pack without capture times leads to the full read below, with the same
+  limits: if it does not finish, the phone keeps its file.
 - **Admitted audio only.** A live packet counts only inside the record jobs' admitted source slices, so audio dropped by overlap trimming
   never matches. `enforce` strictly requires the intake's `wal_duplicate_source_v1` attestation for the current record revision and units.
   `shadow` alone may derive slices from committed jobs' authenticated `OMIRECORD1` manifests.
@@ -404,7 +428,7 @@ removes the staged upload files.
 
 Metrics: `omi_record_wal_handoff_packet_diff_total{mode,state}`, `..._pcm_total{state,pcm}` (what the PCM check answered beside each
 verdict), `..._audio_seconds_total{mode,outcome}`, `..._seconds_total`, `..._fetch_bytes_total`, `..._duration_seconds` and
-`..._manifest_bytes`. See the [change note](changes/2026-12-09-record-wal-packet-diff.md), [unblock
+`..._manifest_bytes`. See [change note](changes/2026-12-09-record-wal-packet-diff.md), [unblock
 note](changes/2026-12-14-record-wal-packet-diff-unblock.md), and [shadow windows
 note](changes/2026-12-14-record-wal-packet-diff-shadow-windows.md).
 
@@ -424,13 +448,24 @@ switch (2026-11-17-drop-hold-regate.md).
 
 `listen_batch_producer` is server-owned metadata: version, producer token, origin, session binding, phase, lease expiry, hard boundary,
 drain proof, and optional fixed deadline. It contains no audio/transcript. Claim, renewal, drain release, quiet expiry and normal
-finalization conflict on the same parent document. Only the current token may publish audio bounds, close the archive, or release its lease.
+finalization conflict on the same parent document. Only the current token may close the archive or release its lease. A window that
+another socket of the same recording has already stored (a replaced connection, or a phone's native background socket) is accepted and
+receipted while the recording is open and not deleted. It moves the audio bounds only over a pause of at most 120 s with no other
+recording of the device and nothing deleted in between
+([2026-12-25-late-window-from-another-socket.md](changes/2026-12-25-late-window-from-another-socket.md)).
 A new socket never clears `server_batch_audio_closed`, a batch job ID, revision, generation or terminal status. Archive capture-session IDs
 keep each socket's packs immutable; custody ACKs still require their committed receipts.
 
-Keep the rollout flag off until readers and every listen pod run the new revision and all old sockets have drained: old listeners can bypass
-producer tokens, so mixed active revisions are unsafe. Rollback: switch off on new binaries, drain their active sockets, wait >120 seconds
-plus one observed reconciler period, verify zero marked in-progress rows, then roll back listen. Keep upgraded workers until outstanding
-finalization work drains.
+Old listeners can bypass producer tokens. Enable only after upgrading all readers and listen pods and draining old sockets.
+To roll back, disable on new binaries, drain sockets, wait >120 s plus one observed reconciler period, verify zero marked
+in-progress rows, then revert listen. Keep upgraded workers until finalization drains.
+
+`LISTEN_PRODUCER_WAIT_ENABLED` (ops_kill, default on) lets returning `Dart/` sockets on builds 1789+ wait 10 s for the
+holder, or 15 s if closing, before 1013. Reject parallel Android background sockets and older builds immediately.
+Only the app sends each packet to one socket, and older builds may treat sending as delivery.
+Waiting preserves the lease and token. Store and ACK only after claiming. On `listen_batch_producer.handover`, a holder
+that received no packets for 5 s closes, stores audio and releases with `last_packet_at`. Reject held packets (`overlap`) unless that same
+holder drained and released with both its last packet and stored end preceding the new connection.
+[Wait limits](changes/2026-12-25-reconnect-wait.md) per process are 256 sockets, 512 KiB each and 16 MiB total.
 Details, aggregate readback query and ramp:
 [change note](changes/2026-11-16-batch-reconnect-grace.md).

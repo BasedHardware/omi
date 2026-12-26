@@ -70,7 +70,7 @@ func suggestionIdentity(row Document) string {
 		key := taskKey(task, row)
 		identity = key
 		if row["reminder_origin"] != nil {
-			identity = [3]any{key, conversationEvidence(row), reminderPrecision(task)}
+			identity = [3]any{key, ConversationEvidence(row), reminderPrecision(task)}
 		}
 	case "workstream":
 		proposal := nested(row["workstream_proposal"])
@@ -86,7 +86,8 @@ func suggestionIdentity(row Document) string {
 	return string(encoded)
 }
 
-func conversationEvidence(row Document) []string {
+// ConversationEvidence lists the conversations a Candidate cites, in ID order.
+func ConversationEvidence(row Document) []string {
 	var ids []string
 	if evidence, ok := row["evidence_refs"].([]any); ok {
 		for _, value := range evidence {
@@ -122,6 +123,12 @@ type suggestion struct {
 	key string
 }
 
+// OpenSuggestion reports whether a Candidate still waits for a decision inside its window.
+func OpenSuggestion(row Document, now time.Time) bool {
+	created := timestamp(row["created_at"], time.Time{})
+	return row["status"] == "pending" && now.Before(timestamp(row["expires_at"], created.Add(48*time.Hour)))
+}
+
 func suggested(rows []Document, overrides map[string]bool, now time.Time, limit int) []Document {
 	closed := make(map[string]time.Time)
 	suppressed := make(map[string]bool)
@@ -135,8 +142,7 @@ func suggested(rows []Document, overrides map[string]bool, now time.Time, limit 
 		suppressed[key] = suppressed[key] || muted
 		switch row["status"] {
 		case "pending":
-			created := timestamp(row["created_at"], time.Time{})
-			if now.Before(timestamp(row["expires_at"], created.Add(48*time.Hour))) {
+			if OpenSuggestion(row, now) {
 				eligible = append(eligible, suggestion{row: row, key: key})
 			}
 		case "accepted", "rejected":

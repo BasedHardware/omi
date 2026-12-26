@@ -55,6 +55,7 @@ FEED_FIELDS = [
     'home_has_tasks',
     'home_finished_at',
     'home_started_at',
+    'created_at',
 ]
 CONVERSATION_FIELDS = [
     'v3_derived',
@@ -109,6 +110,7 @@ CONVERSATION_FIELDS = [
     'episode_transcription_deadline_at',
     'server_batch_audio_start',
     'server_batch_audio_end',
+    *home_step.WAIT_FIELDS,
     *SETTLING_FIELDS,
     *SUMMARY_DEBT_FIELDS,
     *transcribing_hold.READ_FIELDS,
@@ -453,6 +455,7 @@ def feed(
             'kind': kind,
             'detail_id': row['id'],
             'sort_at': row['home_sort_at'],
+            'created_at': row.get('created_at'),
             'started_at': row.get('home_started_at'),
             'finished_at': row.get('home_finished_at'),
             'title': '' if locked else title,

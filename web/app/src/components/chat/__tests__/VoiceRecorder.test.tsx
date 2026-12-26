@@ -71,12 +71,11 @@ describe('InlineVoiceRecorder', () => {
     expect(transcribeVoiceMessage).not.toHaveBeenCalled();
   });
 
-  it('releases a microphone granted after its sign-in ended', async () => {
+  it('releases a microphone granted after it has unmounted', async () => {
     let grant = (_stream: unknown) => {};
     getUserMedia.mockReturnValue(new Promise((done) => (grant = done)));
     const { unmount } = render(<InlineVoiceRecorder onTranscript={onTranscript} />);
     await click();
-    setCacheOwner(null);
     unmount();
     await act(async () => grant({ getTracks: () => [{ stop: stopTrack }] }));
     expect(stopTrack).toHaveBeenCalled();

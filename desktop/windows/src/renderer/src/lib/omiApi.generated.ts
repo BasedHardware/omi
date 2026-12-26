@@ -2217,6 +2217,7 @@ export interface DailySummaryResponse {
   overview?: string | null;
   stats?: DailySummaryDayStats | null;
   unresolved_questions?: Array<DailySummaryUnresolvedQuestion> | null;
+  visibility?: string | null;
   window_end?: string | null;
   window_start?: string | null;
   [key: string]: unknown;
@@ -3349,10 +3350,12 @@ export interface GoogleCalendarEvent {
   attendees?: Array<string>;
   description?: string;
   end_time: string;
+  end_time_local?: string | null;
   event_id: string;
   html_link?: string | null;
   location?: string;
   start_time: string;
+  start_time_local?: string | null;
   title: string;
 }
 
@@ -3590,6 +3593,16 @@ export interface KnowledgeGraphResponse {
 
 export interface LeadAgentResponse {
   lead_agent_key_id?: string | null;
+}
+
+export interface LeadAgentTestResponse {
+  agent_name: string;
+  error?: string | null;
+  latency_ms?: number | null;
+  mode?: "webhook" | "long_poll" | null;
+  ok: boolean;
+  status_code?: number | null;
+  test_id?: string | null;
 }
 
 export interface LeadAgentUpdate {
@@ -5148,6 +5161,10 @@ export interface ReminderOrigin {
   speaker_evidence_revision: string;
 }
 
+export interface RemoveFcmTokenRequest {
+  fcm_token: string;
+}
+
 export interface ReorderFoldersRequest {
   folder_ids: Array<string>;
 }
@@ -6507,6 +6524,12 @@ export interface TaskIntegrationMutationResponse {
 export interface TaskIntegrationStatus {
   app_key: string;
   connected: boolean;
+  default_list_id?: string | null;
+  list_id?: string | null;
+  project_gid?: string | null;
+  space_id?: string | null;
+  team_id?: string | null;
+  workspace_gid?: string | null;
 }
 
 export interface TaskIntegrationsResponse {
@@ -7007,6 +7030,8 @@ export interface VoiceInboxAck {
 }
 
 export interface VoiceInboxConfigResponse {
+  active_lead_agent_name?: string | null;
+  is_lead_agent: boolean;
   mode: "webhook" | "long_poll";
   ready: boolean;
   webhook_secret?: string | null;
@@ -7028,6 +7053,8 @@ export interface VoiceInboxItem {
 }
 
 export interface VoiceInboxResponse {
+  active_lead_agent_name?: string | null;
+  is_lead_agent: boolean;
   items: Array<VoiceInboxItem>;
 }
 
@@ -7036,6 +7063,18 @@ export interface VoiceInboxStatus {
   listening?: boolean;
   mode?: "webhook" | "long_poll" | null;
   ready?: boolean;
+}
+
+export interface VoiceInboxStatusResponse {
+  active_lead_agent_name?: string | null;
+  is_lead_agent: boolean;
+  last_delivery_error?: string | null;
+  last_seen_at?: string | null;
+  listening: boolean;
+  mode?: "webhook" | "long_poll" | null;
+  pending_count: number;
+  ready: boolean;
+  webhook_url?: string | null;
 }
 
 export interface VoiceInboxTestResponse {
@@ -7711,6 +7750,7 @@ export interface OmiApiSchemas {
   "InterventionSurface": InterventionSurface;
   "KnowledgeGraphResponse": KnowledgeGraphResponse;
   "LeadAgentResponse": LeadAgentResponse;
+  "LeadAgentTestResponse": LeadAgentTestResponse;
   "LeadAgentUpdate": LeadAgentUpdate;
   "LearnedMemoryRef": LearnedMemoryRef;
   "LedgerWriteReason": LedgerWriteReason;
@@ -7919,6 +7959,7 @@ export interface OmiApiSchemas {
   "ReleaseChannel": ReleaseChannel;
   "ReminderIntent": ReminderIntent;
   "ReminderOrigin": ReminderOrigin;
+  "RemoveFcmTokenRequest": RemoveFcmTokenRequest;
   "ReorderFoldersRequest": ReorderFoldersRequest;
   "ReplyToReviewRequest": ReplyToReviewRequest;
   "ResponseMessage": ResponseMessage;
@@ -8172,6 +8213,7 @@ export interface OmiApiSchemas {
   "VoiceInboxItem": VoiceInboxItem;
   "VoiceInboxResponse": VoiceInboxResponse;
   "VoiceInboxStatus": VoiceInboxStatus;
+  "VoiceInboxStatusResponse": VoiceInboxStatusResponse;
   "VoiceInboxTestResponse": VoiceInboxTestResponse;
   "VoiceInboxWake": VoiceInboxWake;
   "VoiceMatch": VoiceMatch;
@@ -9663,6 +9705,16 @@ export interface OmiApiPaths {
   message: string;
 };
 };
+      };
+    };
+  };
+  "/v1/conversations/{conversation_id}/reprocess/stream": {
+    post: {
+      operationId: "reprocess_conversation_stream_v1_conversations__conversation_id__reprocess_stream_post";
+      responses: {
+        "200": Conversation;
+        "401": void;
+        "422": HTTPValidationError;
       };
     };
   };
@@ -11400,6 +11452,13 @@ export interface OmiApiPaths {
     };
   };
   "/v1/mcp/voice-inbox/config": {
+    get: {
+      operationId: "get_voice_inbox_config_v1_mcp_voice_inbox_config_get";
+      responses: {
+        "200": VoiceInboxStatusResponse;
+        "401": void;
+      };
+    };
     put: {
       operationId: "configure_voice_inbox_v1_mcp_voice_inbox_config_put";
       responses: {
@@ -12780,6 +12839,14 @@ export interface OmiApiPaths {
         "422": HTTPValidationError;
       };
     };
+    delete: {
+      operationId: "remove_token_v1_users_fcm_token_delete";
+      responses: {
+        "200": FcmTokenResponse;
+        "401": void;
+        "422": HTTPValidationError;
+      };
+    };
   };
   "/v1/users/geolocation": {
     patch: {
@@ -12822,6 +12889,16 @@ export interface OmiApiPaths {
       operationId: "set_lead_agent_v1_users_lead_agent_put";
       responses: {
         "200": LeadAgentResponse;
+        "401": void;
+        "422": HTTPValidationError;
+      };
+    };
+  };
+  "/v1/users/lead-agent/test": {
+    post: {
+      operationId: "test_lead_agent_v1_users_lead_agent_test_post";
+      responses: {
+        "200": LeadAgentTestResponse;
         "401": void;
         "422": HTTPValidationError;
       };
@@ -17054,6 +17131,28 @@ export async function reprocess_conversation_v1_conversations__conversation_id__
   return _res.status === 204 ? (undefined as any) : await _res.json();
 }
 
+export async function reprocess_conversation_stream_v1_conversations__conversation_id__reprocess_stream_post(path: { conversation_id: string }, query: { language_code?: string | null, app_id?: string | null, source?: "omi" | null }, header: { authorization?: string, X_App_Platform?: string, X_Device_Id_Hash?: string, X_App_Version?: string }, init?: OmiApiClientInit): Promise<Conversation> {
+  const _base = init?.baseURL ?? "";
+  const _path = `/v1/conversations/${path.conversation_id}/reprocess/stream`;
+  const _params = query ? Object.entries(query)
+    .filter(([, v]) => v !== undefined && v !== null)
+    .map(([k, v]) => `${k}=${encodeURIComponent(String(v))}`).join('&') : '';
+  const _search = _params ? `?${_params}` : "";
+  const _res = await fetch(`${_base}${_path}${_search}`, {
+    method: "POST",
+    headers: {
+      ...(init?.token ? { Authorization: `Bearer ${init.token}` } : {}),
+      ...init?.headers,
+      ...(header.authorization !== undefined ? { "authorization": String(header.authorization) } : {}),
+      ...(header.X_App_Platform !== undefined ? { "X-App-Platform": String(header.X_App_Platform) } : {}),
+      ...(header.X_Device_Id_Hash !== undefined ? { "X-Device-Id-Hash": String(header.X_Device_Id_Hash) } : {}),
+      ...(header.X_App_Version !== undefined ? { "X-App-Version": String(header.X_App_Version) } : {}),
+    },
+  });
+  if (!_res.ok) throw new OmiApiError(_res.status, _res);
+  return _res.status === 204 ? (undefined as any) : await _res.json();
+}
+
 export async function update_conversation_screenshot_sharing_v1_conversations__conversation_id__screenshot_sharing_patch(path: { conversation_id: string }, header: { authorization?: string, X_App_Platform?: string, X_Device_Id_Hash?: string, X_App_Version?: string }, body: ScreenFrameSharingUpdateRequest, init?: OmiApiClientInit): Promise<ConversationScreenFrameSet> {
   const _base = init?.baseURL ?? "";
   const _path = `/v1/conversations/${path.conversation_id}/screenshot-sharing`;
@@ -20313,6 +20412,21 @@ export async function list_voice_inbox_v1_mcp_voice_inbox_get(query: { status?: 
   return _res.status === 204 ? (undefined as any) : await _res.json();
 }
 
+export async function get_voice_inbox_config_v1_mcp_voice_inbox_config_get(init?: OmiApiClientInit): Promise<VoiceInboxStatusResponse> {
+  const _base = init?.baseURL ?? "";
+  const _path = `/v1/mcp/voice-inbox/config`;
+  const _search = "";
+  const _res = await fetch(`${_base}${_path}${_search}`, {
+    method: "GET",
+    headers: {
+      ...(init?.token ? { Authorization: `Bearer ${init.token}` } : {}),
+      ...init?.headers,
+    },
+  });
+  if (!_res.ok) throw new OmiApiError(_res.status, _res);
+  return _res.status === 204 ? (undefined as any) : await _res.json();
+}
+
 export async function configure_voice_inbox_v1_mcp_voice_inbox_config_put(body: VoiceInboxConfigUpdate, init?: OmiApiClientInit): Promise<VoiceInboxConfigResponse> {
   const _base = init?.baseURL ?? "";
   const _path = `/v1/mcp/voice-inbox/config`;
@@ -23020,6 +23134,27 @@ export async function save_token_v1_users_fcm_token_post(header: { X_App_Platfor
   return _res.status === 204 ? (undefined as any) : await _res.json();
 }
 
+export async function remove_token_v1_users_fcm_token_delete(header: { authorization?: string, X_App_Platform?: string, X_Device_Id_Hash?: string, X_App_Version?: string }, body: RemoveFcmTokenRequest, init?: OmiApiClientInit): Promise<FcmTokenResponse> {
+  const _base = init?.baseURL ?? "";
+  const _path = `/v1/users/fcm-token`;
+  const _search = "";
+  const _res = await fetch(`${_base}${_path}${_search}`, {
+    method: "DELETE",
+    headers: {
+      ...(body ? { 'Content-Type': 'application/json' } : {}),
+      ...(init?.token ? { Authorization: `Bearer ${init.token}` } : {}),
+      ...init?.headers,
+      ...(header.authorization !== undefined ? { "authorization": String(header.authorization) } : {}),
+      ...(header.X_App_Platform !== undefined ? { "X-App-Platform": String(header.X_App_Platform) } : {}),
+      ...(header.X_Device_Id_Hash !== undefined ? { "X-Device-Id-Hash": String(header.X_Device_Id_Hash) } : {}),
+      ...(header.X_App_Version !== undefined ? { "X-App-Version": String(header.X_App_Version) } : {}),
+    },
+    body: body ? JSON.stringify(body) : undefined,
+  });
+  if (!_res.ok) throw new OmiApiError(_res.status, _res);
+  return _res.status === 204 ? (undefined as any) : await _res.json();
+}
+
 export async function set_user_geolocation_v1_users_geolocation_patch(header: { authorization?: string, X_App_Platform?: string, X_Device_Id_Hash?: string, X_App_Version?: string }, body: GeolocationInput, init?: OmiApiClientInit): Promise<UserStatusResponse> {
   const _base = init?.baseURL ?? "";
   const _path = `/v1/users/geolocation`;
@@ -23116,6 +23251,25 @@ export async function set_lead_agent_v1_users_lead_agent_put(header: { authoriza
       ...(header.X_App_Version !== undefined ? { "X-App-Version": String(header.X_App_Version) } : {}),
     },
     body: body ? JSON.stringify(body) : undefined,
+  });
+  if (!_res.ok) throw new OmiApiError(_res.status, _res);
+  return _res.status === 204 ? (undefined as any) : await _res.json();
+}
+
+export async function test_lead_agent_v1_users_lead_agent_test_post(header: { authorization?: string, X_App_Platform?: string, X_Device_Id_Hash?: string, X_App_Version?: string }, init?: OmiApiClientInit): Promise<LeadAgentTestResponse> {
+  const _base = init?.baseURL ?? "";
+  const _path = `/v1/users/lead-agent/test`;
+  const _search = "";
+  const _res = await fetch(`${_base}${_path}${_search}`, {
+    method: "POST",
+    headers: {
+      ...(init?.token ? { Authorization: `Bearer ${init.token}` } : {}),
+      ...init?.headers,
+      ...(header.authorization !== undefined ? { "authorization": String(header.authorization) } : {}),
+      ...(header.X_App_Platform !== undefined ? { "X-App-Platform": String(header.X_App_Platform) } : {}),
+      ...(header.X_Device_Id_Hash !== undefined ? { "X-Device-Id-Hash": String(header.X_Device_Id_Hash) } : {}),
+      ...(header.X_App_Version !== undefined ? { "X-App-Version": String(header.X_App_Version) } : {}),
+    },
   });
   if (!_res.ok) throw new OmiApiError(_res.status, _res);
   return _res.status === 204 ? (undefined as any) : await _res.json();
@@ -23742,10 +23896,13 @@ export async function set_person_pinned_v1_users_people__person_id__pinned_patch
   return _res.status === 204 ? (undefined as any) : await _res.json();
 }
 
-export async function delete_person_speech_sample_endpoint_v1_users_people__person_id__speech_samples__sample_index__delete(path: { person_id: string, sample_index: number }, header: { authorization?: string, X_App_Platform?: string, X_Device_Id_Hash?: string, X_App_Version?: string }, init?: OmiApiClientInit): Promise<UserStatusResponse> {
+export async function delete_person_speech_sample_endpoint_v1_users_people__person_id__speech_samples__sample_index__delete(path: { person_id: string, sample_index: number }, query: { sample_id?: string | null }, header: { authorization?: string, X_App_Platform?: string, X_Device_Id_Hash?: string, X_App_Version?: string }, init?: OmiApiClientInit): Promise<UserStatusResponse> {
   const _base = init?.baseURL ?? "";
   const _path = `/v1/users/people/${path.person_id}/speech-samples/${path.sample_index}`;
-  const _search = "";
+  const _params = query ? Object.entries(query)
+    .filter(([, v]) => v !== undefined && v !== null)
+    .map(([k, v]) => `${k}=${encodeURIComponent(String(v))}`).join('&') : '';
+  const _search = _params ? `?${_params}` : "";
   const _res = await fetch(`${_base}${_path}${_search}`, {
     method: "DELETE",
     headers: {
@@ -25386,7 +25543,7 @@ export async function transcribe_voice_message_v2_voice_message_transcribe_post(
   return _res.status === 204 ? (undefined as any) : await _res.json();
 }
 
-export async function get_memories_v3_memories_get(query: { limit?: number, offset?: number, cursor?: string | null, include_archive?: boolean, device_scope?: string, client_device_id?: string | null, view?: string, as_of?: string | null }, header: { X_App_Platform?: string, X_Device_Id_Hash?: string, authorization?: string, X_App_Version?: string }, init?: OmiApiClientInit): Promise<Array<MemoryDB>> {
+export async function get_memories_v3_memories_get(query: { limit?: number, offset?: number, cursor?: string | null, include_archive?: boolean, device_scope?: string, client_device_id?: string | null, view?: string, as_of?: string | null, include_own_sensitive?: boolean }, header: { X_App_Platform?: string, X_Device_Id_Hash?: string, authorization?: string, X_App_Version?: string }, init?: OmiApiClientInit): Promise<Array<MemoryDB>> {
   const _base = init?.baseURL ?? "";
   const _path = `/v3/memories`;
   const _params = query ? Object.entries(query)

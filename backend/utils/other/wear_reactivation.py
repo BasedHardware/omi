@@ -72,7 +72,7 @@ import utils.other.first_week_silence_push as first_week
 import utils.other.skip_day_silence_push as skip_day
 import utils.other.wear_sequence_config as config
 from database.account_deletion_marker import account_deletion_blocks_user_work
-from utils import omi_flags
+from utils import mass_sends, omi_flags
 from utils.executors import db_executor, run_blocking
 from utils.notification_dispatch import NotificationIntent, NotificationKind, dispatch_notification
 from utils.observability.fallback import record_fallback
@@ -629,6 +629,11 @@ async def run_wear_reactivation(now: Optional[datetime] = None) -> Optional[Coun
         in_hour: List[str] = []
     else:
         in_hour = await _owners_in_hour(now, None if dry_run else room, outcomes, plan)
+        if in_hour:
+            skip = await run_blocking(db_executor, mass_sends.skips)
+            if left_out := sum(map(skip, in_hour)):
+                outcomes['mass_send_skipped'] = left_out
+            in_hour = [uid for uid in in_hour if not skip(uid)]
     start = 0
     while start < len(in_hour):
         at = monotonic()

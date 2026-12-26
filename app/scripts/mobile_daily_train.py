@@ -70,9 +70,8 @@ IN_FLIGHT_STATES = (
     "PENDING_APPLE_RELEASE",
     "PROCESSING_FOR_APP_STORE",
 )
-EDITABLE_IOS_STATES = (
-    "PREPARE_FOR_SUBMISSION", "DEVELOPER_REJECTED", "REJECTED", "METADATA_REJECTED", "INVALID_BINARY",
-)
+REFUSED_IOS_STATES = ("DEVELOPER_REJECTED", "REJECTED", "METADATA_REJECTED", "INVALID_BINARY")
+EDITABLE_IOS_STATES = ("PREPARE_FOR_SUBMISSION", *REFUSED_IOS_STATES)
 PENDING_STATE = "PENDING_DEVELOPER_RELEASE"
 LIVE_STATE = "READY_FOR_SALE"
 PLAY_SOURCE_TRACKS = ("internal", "alpha")
@@ -1760,15 +1759,26 @@ def run_ios(
             return f"ios=held-health {candidate.version} ({candidate.build_number}) ({admit_verdict.summary})"
     else:
         log("MANUAL review now; release waits for exact-build TestFlight soak and health")
+    hold = promote.submission_hold("ios", candidate.version, str(candidate.build_number))
+    if hold:
+        return f"ios=hold ({hold})"
+    # A cancelled build and a first submission that stopped halfway look the same here, so a person decides.
+    version_id = ios_build_version_id(asc, candidate.build_id)
+    if version_id and any(v.id == version_id for s in REFUSED_IOS_STATES for v in ios_versions_in_state(asc, s)):
+        attached = f"{candidate.version}/{candidate.build_number} is attached to a cancelled or rejected version"
+        reason = os.environ.get("TRAIN_IOS_REPLACEMENT_REASON", "").strip()
+        if scoped_pin is None or not reason:
+            return f"ios=hold ({attached}; submit it in App Store Connect, or pin it with ios_replacement_reason)"
+        log(f"{attached}; submitting it for {reason!r}")
     release_path = ensure_release_notes(
         candidate.version, release_date, write=not dry_run, since=lambda: ios_live_notes_set_at(asc, live_id, state.live_version), store="ios",
         build=str(candidate.build_number)
     )
     notes = promote.require_notes(release_path, candidate.version, "ios") if release_path.is_file() else "<collected at run time>"
     locales = ios_live_locales(asc, live_id)
-    # The self-gated cycle can resume its editable draft. submit_ios_candidate
-    # checks the editable state before attaching a build. Pinned replacements
-    # still need the operator's reason.
+    # The self-gated cycle can resume its draft only from PREPARE_FOR_SUBMISSION.
+    # submit_ios_candidate checks the editable state before attaching a build.
+    # Pinned replacements still need the operator's reason.
     if scoped_pin is not None:
         check_ios_replacement(candidate)
     if dry_run:
@@ -2373,10 +2383,12 @@ def run_android(*, dry_run: bool, release_date: str, advance_only: bool = False,
             if plan.action == "refuse":
                 raise TrainError(plan.reason)
             if plan.action == "supersede":
-                weekly_hold = android_weekly_hold(production, candidate)
-                if weekly_hold:
+                hold = android_weekly_hold(production, candidate) or promote.submission_hold(
+                    "android", candidate.version, candidate.version_code
+                )
+                if hold:
                     promote.discard_play_edit(client, edit_id)
-                    return f"android=hold ({candidate.version} ({candidate.version_code}): {weekly_hold})"
+                    return f"android=hold ({candidate.version} ({candidate.version_code}): {hold})"
                 if not _sampling_ready(candidate.version_code, platform="android", dry_run=dry_run):
                     promote.discard_play_edit(client, edit_id)
                     return f"android=hold (unverified PostHog sampling for {candidate.version_code})"
@@ -2642,10 +2654,12 @@ def run_android(*, dry_run: bool, release_date: str, advance_only: bool = False,
             f"TRAIN_PIN_ANDROID {'none' if pin.is_none else f'{pin.version}/{pin.build}'} does not match the selected "
             f"candidate {candidate.version}/{candidate.version_code}; refusing to release an unaudited build"
         )
-    weekly_hold = android_weekly_hold(production, candidate)
-    if weekly_hold:
+    hold = android_weekly_hold(production, candidate) or promote.submission_hold(
+        "android", candidate.version, candidate.version_code
+    )
+    if hold:
         promote.discard_play_edit(client, edit_id)
-        return f"android=hold ({candidate.version} ({candidate.version_code}): {weekly_hold})"
+        return f"android=hold ({candidate.version} ({candidate.version_code}): {hold})"
     if not _sampling_ready(candidate.version_code, platform="android", dry_run=dry_run):
         promote.discard_play_edit(client, edit_id)
         return f"android=hold (unverified PostHog sampling for {candidate.version_code})"

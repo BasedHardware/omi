@@ -981,8 +981,10 @@ jobs:
           if [[ -n "${LISTEN_EDGE_PRIVATE_VALUES_FILE:-}" ]]; then
             PRIVATE_ARGS=(-f "$LISTEN_EDGE_PRIVATE_VALUES_FILE")
           fi
+          CHART_SOURCE_COMMIT="$(git rev-parse --verify HEAD)"
           helm -n ${{ vars.ENV }}-omi-backend upgrade --install ${{ vars.ENV }}-omi-listen-edge \
             ./backend/charts/listen-edge \
+            --set-string "chartSourceCommit=$CHART_SOURCE_COMMIT" \
             -f ./backend/charts/listen-edge/${{ vars.ENV }}_omi_listen_edge_values.yaml \
             --set image.repository="${LISTEN_EDGE_IMAGE_REPOSITORY}" \
             --set-string image.digest="${LISTEN_EDGE_IMAGE_DIGEST}" \
@@ -1052,6 +1054,7 @@ jobs:
           IMAGE_DIGEST: ${{ needs.helm-upgrade.outputs.neg_coverage_exporter_image_digest }}
         run: |
           set -euo pipefail
+          CHART_SOURCE_COMMIT="$(git rev-parse --verify HEAD)"
           report_exporter_failure() {
             local stage="$1"
             echo "::error title=NEG coverage exporter ${stage} failed::The listen rollout job succeeded; this exporter job fails independently."
@@ -1066,6 +1069,7 @@ jobs:
           if ! helm -n prod-omi-monitoring upgrade --install prod-omi-neg-coverage-exporter \
             ./backend/charts/monitoring/neg-coverage-exporter \
             -f ./backend/charts/monitoring/neg-coverage-exporter/prod-values.yaml \
+            --set-string "chartSourceCommit=$CHART_SOURCE_COMMIT" \
             --set-string "image.digest=${IMAGE_DIGEST}" --set-string image.tag= \
             --dry-run; then
             report_exporter_failure "Helm dry run"
@@ -1073,6 +1077,7 @@ jobs:
           if ! helm -n prod-omi-monitoring upgrade --install prod-omi-neg-coverage-exporter \
             ./backend/charts/monitoring/neg-coverage-exporter \
             -f ./backend/charts/monitoring/neg-coverage-exporter/prod-values.yaml \
+            --set-string "chartSourceCommit=$CHART_SOURCE_COMMIT" \
             --set-string "image.digest=${IMAGE_DIGEST}" --set-string image.tag= \
             --atomic --wait --timeout 5m; then
             report_exporter_failure "Helm upgrade"

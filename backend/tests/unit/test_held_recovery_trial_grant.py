@@ -79,6 +79,12 @@ async def test_trial_start_grants_newest_25_hours_once(owner):
     assert owner.choice()['token'] == first['token'] and owner.choice()['remaining'] == GRANT
 
 
+async def test_a_new_choice_does_not_inherit_an_old_intake_pause(owner):
+    owner.choice().update(state='waiting_choice', intake_wait={'count': 6, 'until': TRIAL_START + 6 * 3600})
+    await worker.trial_started_async(UID, trialing())
+    assert owner.choice()['state'] == 'processing' and owner.choice()['intake_wait'] == {}
+
+
 async def test_month_rollover_never_starts_a_second_trial_grant(owner):
     await worker.trial_started_async(UID, trialing())
     owner.choice().update(state='waiting_choice')  # the grant finished in November

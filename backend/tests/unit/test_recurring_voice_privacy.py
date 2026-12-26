@@ -1,19 +1,21 @@
 """Consent commits before physical cleanup, and scheduled retries resume safely."""
 
 from collections import Counter
+from datetime import datetime, timezone
 from types import SimpleNamespace
 from unittest.mock import Mock
 
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
-from google.api_core.exceptions import DeadlineExceeded
+from google.api_core.exceptions import DeadlineExceeded, InternalServerError
 from google.auth.credentials import AnonymousCredentials
 from google.cloud import firestore
 from google.cloud.firestore_v1.types import firestore as firestore_pb
 
 from database import (
     conversations,
+    legal_holds,
     recurring_voice_privacy as scrub,
     recurring_voices,
     rpc_deadline,
@@ -21,6 +23,7 @@ from database import (
     voice_profiles,
 )
 from tests.support.dream_firestore import DreamFirestore
+from utils.other.account_gate_app import register_account_gate_handlers
 from utils.other.timeout import TimeoutMiddleware
 
 UID = 'synthetic-owner'
@@ -271,6 +274,7 @@ def privacy_http_client(monkeypatch, store):
     app = FastAPI()
     app.include_router(users_router.router)
     app.add_middleware(TimeoutMiddleware, methods_timeout={'POST': 600})
+    register_account_gate_handlers(app)
     app.dependency_overrides[users_router.auth.get_current_user_uid] = lambda: UID
     return TestClient(app)
 
@@ -283,6 +287,121 @@ def test_private_cloud_sync_returns_200_before_scrub(store, monkeypatch):
     assert store.rows[OWNER]['private_cloud_sync_enabled'] is False
     assert store.rows[OWNER][scrub.SCRUB_FIELD]['cursor'] is None
     assert read_segments(store, 'a')[0]['recurring_voice_id'] == 'revoked-id'
+
+
+GATE = (legal_holds.LEGAL_HOLD_DELETION_GATES_COLLECTION, UID)
+
+
+@pytest.fixture
+def switch(store, monkeypatch, clock):
+    """Press the switch while an erase holds the account; ``waited`` sums the seconds the request slept."""
+    state = SimpleNamespace(waited=0.0, on_sleep=lambda: None)
+
+    def sleep(seconds):
+        state.waited += seconds
+        clock.now += seconds
+        state.on_sleep()
+
+    monkeypatch.setattr(legal_holds, '_gate_wait_sleep', sleep)
+    client = privacy_http_client(monkeypatch, store)
+    monkeypatch.setattr('utils.other.timeout.time', SimpleNamespace(monotonic=lambda: clock.now, time=lambda: 0.0))
+    state.press = lambda value='false': client.post('/v1/users/private-cloud-sync', params={'value': value})
+    state.hold = lambda kind='explicit_memory_deletion': store.rows.__setitem__(
+        GATE,
+        {
+            'schema_version': legal_holds.LEGAL_HOLD_DELETION_GATE_SCHEMA_VERSION,
+            'uid': UID,
+            'kind': kind,
+            'state': 'running',
+            'token': 'erase',
+            'started_at': datetime.now(timezone.utc),
+        },
+    )
+    return state
+
+
+@pytest.mark.parametrize('value', ['false', 'true'])
+def test_cloud_switch_waits_for_a_short_erase_and_is_saved(store, switch, value):
+    store.rows[OWNER]['private_cloud_sync_enabled'] = value == 'false'
+    switch.hold('audio_conversation_deletion')
+    # One step per sleep: the next short erase takes the account between the release and the retry.
+    steps = [(4, lambda: store.rows.pop(GATE)), (4, switch.hold), (8, lambda: store.rows.pop(GATE))]
+
+    def on_sleep():
+        if steps and switch.waited >= steps[0][0]:
+            steps.pop(0)[1]()
+
+    switch.on_sleep = on_sleep
+    assert switch.press(value).status_code == 200
+    assert store.rows[OWNER]['private_cloud_sync_enabled'] is (value == 'true')
+    assert 8 <= switch.waited < 9
+
+
+@pytest.mark.parametrize('older, newer', [('false', 'true'), ('true', 'false')])
+def test_a_waiting_cloud_switch_does_not_undo_a_later_one(store, switch, older, newer):
+    switch.hold()
+    later = []
+
+    def on_sleep():
+        switch.on_sleep = lambda: None
+        store.rows.pop(GATE)
+        later.append(switch.press(newer).status_code)
+        switch.hold()
+        switch.on_sleep = lambda: store.rows.pop(GATE, None)
+
+    switch.on_sleep = on_sleep
+    response = switch.press(older)
+    assert (response.status_code, later) == (409, [200])
+    assert response.json()['detail'] == {'code': 'privacy_choice_superseded'}
+    assert store.rows[OWNER]['private_cloud_sync_enabled'] is (newer == 'true')
+
+
+def test_cloud_switch_answers_in_time_when_the_erase_goes_on(store, switch):
+    switch.hold()
+    response = switch.press()
+    assert response.status_code == 503
+    assert store.rows[OWNER]['private_cloud_sync_enabled'] is True
+    assert switch.waited == pytest.approx(15)
+
+
+@pytest.mark.parametrize('blocker', ['account wipe', 'deleted account', 'unreadable gate', 'unreadable account'])
+def test_cloud_switch_stops_waiting_for_an_account_deletion_or_an_unreadable_record(
+    store, switch, monkeypatch, blocker
+):
+    marker = f'account_deletions/{UID}'
+    document = legal_holds._document
+
+    def refuse_marker(client, path):
+        if path == marker:
+            raise InternalServerError('synthetic read failure')
+        return document(client, path)
+
+    def block():
+        if blocker == 'account wipe':
+            switch.hold('account_deletion')
+        elif blocker == 'deleted account':
+            store.rows[('account_deletions', UID)] = {'wipe_status': 'pending'}
+        elif blocker == 'unreadable gate':
+            store.rows[GATE] = {'uid': UID, 'state': 'running'}
+        else:
+            monkeypatch.setattr(legal_holds, '_document', refuse_marker)
+
+    switch.hold()
+    switch.on_sleep = lambda: block() if switch.waited >= 2 else None
+    assert switch.press().status_code == 503
+    assert store.rows[OWNER]['private_cloud_sync_enabled'] is True
+    assert switch.waited < 3
+
+
+@pytest.mark.parametrize('blocker', ['account wipe', 'deleted account'])
+def test_cloud_switch_is_refused_at_once_for_an_account_deletion(store, switch, blocker):
+    if blocker == 'account wipe':
+        switch.hold('account_deletion')
+    else:
+        store.rows[('account_deletions', UID)] = {'wipe_status': 'pending'}
+    assert switch.press().status_code == 503
+    assert store.rows[OWNER]['private_cloud_sync_enabled'] is True
+    assert switch.waited == 0
 
 
 @pytest.mark.parametrize('expiry', ['before_begin', 'begin', 'before_commit', 'commit'])

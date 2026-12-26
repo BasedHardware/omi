@@ -40,7 +40,7 @@ class _ChatGptPageState extends State<ChatGptPage> {
     setState(() => _disconnecting = true);
     try {
       await widget.service.disconnectChatGpt(widget.connections);
-      if (mounted) Navigator.of(context).pop(true);
+      if (mounted) omiPop(context, true);
     } catch (_) {
       if (!mounted) return;
       setState(() => _disconnecting = false);

@@ -40,7 +40,8 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/session"
 )
 
-const registrySeriesBudget = 10_000
+// registrySeriesBudget bounds every registered route together. A series exists only after a request makes it.
+const registrySeriesBudget = 30_000
 
 // batch owns the shared clients for one server lifetime, including partial boot.
 type batch struct {
@@ -199,7 +200,7 @@ func (b *batch) configureProxies(cfg *apix.Config, opt options) error {
 	if err := configureMCPProxy(cfg, opt, b.metrics, transport); err != nil {
 		return err
 	}
-	return configureDetailProxy(cfg, opt, b.primary, b.metrics, transport)
+	return configureDetailProxy(cfg, opt, b.primary, transport)
 }
 
 // quietSuccess drops successful request lines (SCA-3664). Counts and latency

@@ -23,6 +23,8 @@ before an upload's first words land and clears it when the upload held none, so 
 ## Conversation ownership after End
 
 For accounts with `end_open_conversation`, a locked conversation carries its owner's End instant.
+It is the first End after its last line starts, also when that line
+[runs past the End](changes/2026-12-26-v3-end-instant-crossing-line.md).
 Its stored transcript and recording claims retain priority. It can also take unclaimed speech from
 up to one silence gap before its start, bounded by the previous End and the end of an earlier
 conversation. Its reach stops at its End or the start of a later row that begins at or after
@@ -276,6 +278,12 @@ previously computed merge verdict. Both captures and their original speech stay
 intact. Dream's duplicate-capture correction uses a reversible hide-with-link
 instead of this ingest absorb path.
 
+A correction names its line by segment id. The stored index and start serve only a line whose id is missing or shared:
+a finished conversation can gain speech from before the corrected line, which moves the line down and, when the
+conversation starts earlier, shifts its start. Undo compares the line with its times put back by that shift. Three
+readers keep this rule: Python `utils/agent_capabilities/transcripts.py`, Go `rowprep/corrections.go` (reads) and Go
+`convwritestore/codec.go` (edits).
+
 One more deterministic gate never reaches Jev: a discarded capture of the same source and `client_device_id` whose
 `started_at`/`finished_at` interval intersects the open gap (survivor `finished_at` to the donor's `max(started_at, created_at)`) refuses
 the fold with `event=smart_merge decision=skip reason=intervening_discarded`. Endpoint touches and rows wholly outside the gap do not block.
@@ -316,9 +324,10 @@ user-managed rejects the absorb with no writes; the decision-time
 commit. An explicit sync target carrying `sync_merged_into` resolves in one
 hop inside the assignment transaction only when the row is smart-merge
 lineage (a smart-merge donor tombstone or a redirect to a smart-merge
-survivor); ordinary sync tombstones keep the prior temporal fallback — a
-deleted or discarded survivor supersedes, a longer chain or cycle conflicts —
-so late uploads land on the survivor. Bridge cleanup and the flattened ancestors' transfer, retraction
+survivor), where a deleted or discarded survivor supersedes and a longer chain
+or cycle conflicts. Any other merged target is followed to its living
+conversation and used only for audio of its time and device, else the temporal
+fallback applies — so late uploads land on the survivor. Bridge cleanup and the flattened ancestors' transfer, retraction
 and audio copy finish on the donor marker's persisted count even after the
 flag is off. Absorbs and bounded rejection reasons count in
 `omi_conversation_smart_merge_flatten_total`; the audit sibling carries the
@@ -407,6 +416,10 @@ fanout boundary with a persistent idempotency key. It passes that key to the
 integration endpoint and records `fanout_status=completed` only after the
 call returns. Lease recovery retries the same key, so a crash after an
 integration call cannot silently drop fanout or create an unkeyed duplicate.
+
+For [marketplace fanout](changes/2026-12-23-marketplace-read-selection.md),
+the integration worker selects enabled apps only. It checks current app records
+and creator deletion status before dispatch.
 
 Zero-preview server-batch captures use a narrower boundary after successful
 `register_recording`: one transaction completes the processing conversation
@@ -525,8 +538,8 @@ and earlier additions in the same refresh. Token-set Jaccard similarity must be 
 map; substitutions are refused and extra content is limited to final/latest/updated/revised modifiers. Numbers, codes, negation and
 directional/time qualifiers stay distinct. No model or embedding call is added, and matching is scoped to one conversation. A bounded
 conversation receipt (`action_item_refresh`, generation + hashed keys and task ids) retains aliases after edits and suppresses recreation
-after hard deletion; soft-deleted rows also suppress it. **Hard deletions and original titles edited before the first receipt are
-unknowable.**
+after hard deletion; soft-deleted rows also suppress it. **The commit that creates tasks writes the first receipt; for older
+tasks, hard deletions and original titles edited before it are unknowable.**
 
 Before smart-merge or sync-bridge donor cleanup, an atomic transaction transfers donor task ids to the survivor without delivery. Exact
 matches are annotated with `refresh_duplicate_of`; ordinary unedited generated duplicates are soft-hidden, keeping the survivor ID.
@@ -534,16 +547,16 @@ Completion transfers to an active survivor only when current descriptions match 
 rows stay visible, as do rows with possible edits or without usable timestamps. Donor provenance and user/external fields stay on their own
 rows. Pending donor delivery markers retire on transfer, so survivor refresh cannot export or reschedule them; donor deletion receipts
 transfer too. Existing duplicate external objects are not deleted or reconciled. Transactions read current rows before writes, check the
-conversation sync revision and account generation, and never fall back to replace on error. Bounds are 200 task documents, 200 identity
-hashes and 400 alias slots; overflow fails closed for that conversation until explicitly resolved. Manual task creation is unaffected;
-rollback restores the destructive legacy behavior and must not be treated as a lossless capacity recovery.
+conversation sync revision and account generation, and never fall back to replace on error. Refresh and merge allow 2,000 task documents, 2,000 identity
+hashes and 4,000 alias slots; overflow fails closed for that conversation until explicitly resolved. Manual task creation is unaffected;
+rollback sends refreshes through the rewrite below.
 
 New tasks persist atomically with the receipt, then receive vectors, then a durable one-time delivery claim. Exported, completed, deleted,
 Apple-linked or pending Apple tasks are not delivered; the worker rereads current rows first. Retries before a claim recover pending tasks;
 **a crash after a claim or ambiguous provider failure can leave an unexported task**. This is at-most-once submission, not provider
 exactly-once delivery.
 
-`ACTION_ITEM_REFRESH_PRESERVE_ENABLED` is default on (blank/unset/on/true/yes/1/enabled); false or any unknown value restores legacy
+`ACTION_ITEM_REFRESH_PRESERVE_ENABLED` is default on (blank/unset/on/true/yes/1/enabled); false or any unknown value restores
 replacement and donor cleanup for future work, without undoing prior transfers. Declare it on backend, backend-sync, backend-sync-backfill,
 backend-integration, pusher and backend-listen. The content-free `event=action_item_identity mode=preserve` log and
 `omi_action_item_refresh_total` count kept_existing, added_new, transferred_from_donor, skipped_duplicate and disabled.
@@ -559,25 +572,35 @@ Skips log `event=task_auto_export outcome=skipped_old` and count
 Reconciling N existing rows and A additions reads two control/conversation documents, N projected results, N full rows and A collision
 reads, and writes A tasks and one receipt. Pending P rows add P vector-payload reads, P+2 claim reads and up to P claim writes and P worker
 reads. Donor transfer adds one conversation read, a second query/full-read pair, one patch per donor and the survivor receipt. Retries
-multiply these counts. Unscoped triggers and flag-off add no Firestore reads.
+multiply these counts.
+A manual merge carries touched tasks with `carry_touched` and filters known suggestions with `drop_known`.
+Every rewrite (first capture, a second finish, `USER_REPROCESS`, `SERVER_RECOVERY`, first open, or
+automatic preservation disabled) is one transaction in `action_item_refresh.stage_rewrite`. It reads the conversation and all of its
+task rows, and commits the new tasks, the removals, the receipt and the notes' own task list together, so a stopped worker
+leaves either the old tasks or the new ones, and of two workers the second sees what the first wrote.
 
-Legacy processing (`USER_REPROCESS`, `SERVER_RECOVERY`, first processing without
-prior rows/receipt, or preservation disabled) replaces the conversation's tasks. A new item whose description has the
-same exact canonical form (width/typography normalized, ordinary text case-folded,
-sentence punctuation and whitespace collapsed; internal punctuation, numeric signs,
-numeric compatibility symbols and Unicode joiners retained; code-bearing descriptions
-retain case) as a prior
-row of the same conversation keeps that row's id and export
-marker (`utils/conversations/action_item_identity.py`), so its cloud task-app
-copy (Todoist, Asana, ClickUp, Google Tasks) is not created again; reworded or
-new items are delivered as before. Apple Reminders keeps the previous behavior:
-an Apple-linked or pending row (`apple_reminder_id` set, `export_platform` =
-`apple_reminders`, or `sync_requested` set) never lends its id, so a reprocess
-pushes a second reminder. Pending pushes use fresh ids too, so a delayed client
-callback cannot attach an old Apple copy to the replacement row. The old Omi local notification is cancelled; the old Apple Reminders copy
-is left alone, because Reminders sync is last-writer-wins on Omi `updated_at` vs `lastModifiedDate` and a kept link would let the extraction
-overwrite a title or due date the user edited there. With prior rows, delivery is queued only after the task vectors are written. Planner
-errors fall back to fresh ids. `event=action_item_identity` logs the per-replace counts and the processing `trigger`.
+- **Only a task nobody touched is replaced:** extracted from the conversation, open, of the current account generation, and
+  known to be untouched by the same check a manual merge uses. A delivery claim alone does not make the task the
+  owner's. A completion, cancellation, edit, soft deletion, export or accepted suggestion does. An unknown history
+  keeps the task.
+- **No new item repeats a task that stays or that the receipt knows is gone or reworded**, by exact identity or the
+  conservative near-duplicate rule. An untouched task with the same identity and due time is not written at all.
+- **Tasks linked to an outside app always stay.** That app may hold changes Omi has not read yet. New items are delivered.
+- **The receipt is joined, never replaced.** When it would pass 200 identities or 400 ids, or a conversation with tasks passes
+  200 rows, it is marked `full`. The rewrite reads at most 201 task documents, including the overflow check.
+  Later notes, refreshes included, then leave that conversation's tasks alone.
+- **The notes' `structured.action_items` follow the person:** done, reworded and redated tasks show so; deleted, cancelled and
+  superseded ones are left out. A line is matched by `target_task_id`, else to one task by words, due time and completion.
+- **A deleted or discarded conversation gets no tasks**, except one being restored (`sync_relevance_user_kept`). The
+  transaction reads the deletion marker itself, because a delete can stop before it flags the row. If the marker cannot be
+  read, nothing is committed and the old tasks stay.
+- **Tasks and receipts of an earlier account generation stay as they are and block nothing.**
+
+With prior rows, delivery is queued only after the task vectors are written; a retry delivers again what is still untouched.
+With N rows, S of them staying and A new, a rewrite reads the conversation, its deletion marker (again before the reminders and
+before the export), the control document (twice when A > 0), N rows and S+A rows for reminders, and writes A tasks, the removed rows and the conversation. `event=action_item_identity` and
+`omi_action_item_identity_total` count reused_identity, new, kept and replaced. See
+[the change note](changes/2026-12-25-task-rewrite.md).
 
 Notes, memory, and app prompts share
 a normalized meeting roster in the CONVERSATION METADATA prefix: participant
@@ -1016,6 +1039,11 @@ retries. Previously consumed source receipts are refused rather than merged agai
 restart, cache and
 release verification.
 
+If the owner deletes the merged card before the merge is over, its sources are deleted with it, also when the merge is
+rolled back or resumed. Under a legal hold they are hidden and kept. While the delete mark can't be read, the sources stay
+held and the sweeper tries again. A merged card that is gone without a mark, or that another merge took in, never deletes
+its sources. Details: [a resumed merge](changes/2026-12-25-merge-cleanup-deleted-card.md).
+
 ### P4: grounded task descriptions and valid conversation sources
 
 The notes extraction call asks for self-contained actions and outcomes, using cited context and P2's shared speaker-role projection. No
@@ -1064,6 +1092,12 @@ instruction bypasses the short-clip compute minimum and shares the explicit-inst
 classification and minimum salience. This only preserves input for normal adjudication; it does not create an event or action, join
 speakers, or override privacy/manual-selection contracts. Explicit `false` (also off/0/no) restores the previous reminder-only exemption.
 
+### Accepted conversation erasure
+
+For `kind=erasure`, an [expired gate or cascade transaction](changes/2026-12-26-accepted-erasure-expiry.md)
+on `POST /v1/conversations/deletion-batch-purges/run` returns 409 `account_gate_busy` with `Retry-After: 2`.
+The job stays due for redelivery. Losing the gate to a recognized peer still returns 200 with outcome `busy`.
+
 ### Conversation deletion owner-scan switch
 
 `CONVERSATION_BATCH_PURGE_COALESCING_ENABLED` defaults on. The backend-sync
@@ -1074,6 +1108,10 @@ Task payloads and the reconciler protocol are unchanged. The workspace release
 floor excludes older workers whose completion cannot fence a re-arm. For
 emergency handback, roll out the switch off to all purge consumers. See the
 [rollback and canary contract](../runbooks/conversation-purge-coalescing.md).
+
+### Summary progress streams
+
+Wire contract moved to [summary progress streams](changes/2026-12-23-summary-progress-streams.md).
 
 ### Abandoned conversation audio purges
 

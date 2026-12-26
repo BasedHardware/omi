@@ -24,14 +24,19 @@ const USER_SCOPED_LOCALSTORAGE_KEYS = [
   POST_HISTORY_KEY // from-segments post history (backfill dedupe)
 ]
 
-/** Resolves to false when the local store could not be wiped. Everything else is
+/** `uid` is the account that is leaving. On 'sign-out' its local history is erased; on
+ *  'switch' (its session ended and another account signed in) it is kept for its return.
+ *  Resolves to false when the local store could not be wiped. Everything else is
  *  still cleared. */
-export async function teardownUserData(): Promise<boolean> {
+export async function teardownUserData(
+  uid: string | null,
+  change: 'sign-out' | 'switch'
+): Promise<boolean> {
   let wiped = true
   // 1. Local SQLite: every table holds user data (conversations + outbox,
   //    captions, local KG, rewind frames, app usage, insights, indexed files).
   try {
-    await window.omi?.wipeUserData?.()
+    await window.omi?.wipeUserData?.(uid, change)
   } catch (e) {
     wiped = false
     console.warn('[auth-teardown] wipeUserData failed:', (e as Error).message)
@@ -113,7 +118,7 @@ export async function teardownUserData(): Promise<boolean> {
 // Machine-scoped: the last uid we hydrated for, used by the account-switch guard
 // below. Deliberately NOT in USER_SCOPED_LOCALSTORAGE_KEYS — it must survive
 // teardown so the NEXT sign-in can still tell whether the account changed.
-const LAST_UID_KEY = 'omi.lastSignedInUid'
+export const LAST_UID_KEY = 'omi.lastSignedInUid'
 
 /**
  * Account-switch guard, called on every auth-state change with the resolved user
@@ -161,7 +166,7 @@ async function reconcileNow(uid: string): Promise<void> {
   }
   if (stored && stored !== uid) {
     readyFor = null
-    if (!(await teardownUserData())) throw new Error('local data was not cleared')
+    if (!(await teardownUserData(stored, 'switch'))) throw new Error('local data was not cleared')
     resetOnboarding()
   }
   try {

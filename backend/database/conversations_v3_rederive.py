@@ -26,7 +26,7 @@ from database.owner_edit_fields import OWNER_EDIT_FIELDS as OWNER_EDIT_FIELDS
 from database.conversations_v3_undo_removals import removal_ref
 from database.home_feed_fields import COMMIT_STAMPED_FIELDS
 from database.recurring_voice_privacy import filter_processing_write
-from database.transcript_pointer import TranscriptBlobAbsent, TranscriptShredded
+from database.transcript_pointer import MultipartTranscriptUnreadable, TranscriptBlobAbsent, TranscriptShredded
 from utils.conversations.v3 import Conflict, policy
 
 # Documents (sources and rows) one partition's started_at read may return; more blocks the partition.
@@ -103,7 +103,7 @@ def summary_edited(raw):
 
 def live_source_block(raw):
     """Why a source recording must not be replanned now (None: it is sealed and settled)."""
-    if raw.get('deleted') or raw.get('sync_merged_into'):
+    if raw.get('deleted') or raw.get('sync_merged_into') or raw.get(policy.OWNER_DELETED):
         return 'deleted'
     if raw.get('discarded'):
         return 'discarded'
@@ -249,7 +249,15 @@ def load_live_rederive(uid, *, since, until, run_id, firestore_client=None):
             reason = 'source_missing'
         try:
             row = store.decode_row(uid, snapshot)
-        except (ValueError, TypeError, FileNotFoundError, TranscriptBlobAbsent, TranscriptShredded, Conflict):
+        except (
+            ValueError,
+            TypeError,
+            FileNotFoundError,
+            TranscriptBlobAbsent,
+            TranscriptShredded,
+            MultipartTranscriptUnreadable,
+            Conflict,
+        ):
             row = None
         if row is None:
             # Undecodable: kept as it is, and its claims still fence the replan.

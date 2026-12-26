@@ -2,7 +2,7 @@
 // signed in, while sign-out clears local data, and at launch until the main window
 // has resolved auth. Capture and OCR stop while it is null.
 //
-// The epoch moves on every change. Work that awaits something pins it first and drops
+// The epoch moves on every request to change it. Work that awaits something pins it first and drops
 // its result if it moved.
 
 let account: string | null = null
@@ -16,9 +16,9 @@ export function onRewindAccountChange(fn: (account: string | null) => void): voi
 
 export function setRewindAccount(uid: string | null): void {
   const next = uid || null
+  epoch += 1
   if (next === account) return
   account = next
-  epoch += 1
   for (const fn of listeners) {
     try {
       fn(next)

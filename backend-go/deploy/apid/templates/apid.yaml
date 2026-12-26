@@ -178,6 +178,10 @@
 apiVersion: apps/v1
 kind: Deployment
 metadata:
+  {{- with $.Values.chartSourceCommit }}
+  annotations:
+    omi.ai/chart-source-commit: {{ . | quote }}
+  {{- end }}
   name: {{ .Release.Name }}
 spec:
   replicas: {{ .Values.replicaCount }}
@@ -190,6 +194,10 @@ spec:
     matchLabels: {{ toYaml $labels | nindent 6 }}
   template:
     metadata:
+      {{- with $.Values.chartSourceCommit }}
+      annotations:
+        omi.ai/chart-source-commit: {{ . | quote }}
+      {{- end }}
       labels: {{ toYaml $labels | nindent 8 }}
         service_name: apid
         omi_image_revision: {{ .Values.image.digest | trimPrefix "sha256:" | trunc 40 | quote }}

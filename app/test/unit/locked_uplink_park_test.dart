@@ -1203,6 +1203,15 @@ void main() {
       expect(events.first, 'wake');
     });
 
+    test('Ask Omi leaves the uplink parked on single taps and legacy long-press start/release', () async {
+      await SharedPreferencesUtil().saveDoubleTapAction(3);
+      await lockAndPark();
+      for (final state in [1, 3, 5]) {
+        world.controller.handleButtonEventForTesting(pendant.id, state);
+        expect(world.controller.lockedUplinkParkForTesting.parked, isTrue);
+      }
+    });
+
     test('a voice question unparks and holds the park while it runs', () async {
       await lockAndPark();
       world.controller.debugArmVoiceCommandTimeout(pendant.id);

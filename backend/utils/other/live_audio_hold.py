@@ -51,12 +51,12 @@ SESSION_HELD_BYTES = 2 * MAX_PACK_BYTES
 PROCESS_HELD_BYTES = 512 * 1024 * 1024
 # Python objects kept beside each frame. Small Opus frames cost more here than in payload.
 FRAME_OVERHEAD_BYTES = 512
-# The listen chart allows 360 s from the start of preStop. Its drain ends within 285 s
-# (20 s deregister + 240 s jitter + 25 s acknowledgement), which leaves 75 s after SIGTERM.
-# Held audio keeps retrying through uvicorn's graceful shutdown, which can use its whole
-# 60 s before the shutdown hook runs. The hook then gets what is left of these 60 s, or
-# the floor: one last real attempt that still leaves time for the remaining steps.
-DRAIN_SECONDS_AFTER_SIGTERM = 60.0
+# The listen chart allows 360 s from the start of preStop, whose drain call ends within 220 s.
+# That leaves 140 s after SIGTERM. Held audio keeps retrying for the first 85 s of them,
+# through uvicorn's graceful shutdown (up to 60 s) and then the shutdown hook. The steps after
+# it need up to 53 s when each of them runs to its limit. When uvicorn takes longer, the hook
+# still gets the floor: one last real attempt. Without held audio or unsettled writers it does not wait.
+DRAIN_SECONDS_AFTER_SIGTERM = 85.0
 DRAIN_FLOOR_SECONDS = 8.0
 WRITER_DRAIN_FLOOR_SECONDS = 2.0
 
@@ -99,9 +99,45 @@ for _event in (
     'deleted',
     'merged',
     'expired',
+    'close_wait_warning',
     'limit',
 ):
     HOLD_EVENTS.labels(_event).inc(0)
+
+
+CLOSE_WARNING_SECONDS = 180.0
+# A timer per disconnected queue, never a reference to the archive or its frames.
+_closing: dict[asyncio.TimerHandle, float] = {}
+CLOSE_AGE = Gauge(
+    'omi_listen_audio_hold_after_close_oldest_seconds',
+    'Age of the oldest unfinished Listen audio queue since its receiver left',
+)
+
+
+def _oldest_close_age() -> float:
+    # Scrapes can run on another thread.
+    started = min(_closing.copy().values(), default=None)
+    return max(0.0, time.monotonic() - started) if started is not None else 0.0
+
+
+CLOSE_AGE.set_function(_oldest_close_age)
+
+
+def watch_close() -> asyncio.TimerHandle:
+    started = time.monotonic()
+
+    def warn() -> None:
+        HOLD_EVENTS.labels('close_wait_warning').inc()
+        logger.warning('event=live_audio_hold outcome=waiting_after_close age_seconds=%.1f', time.monotonic() - started)
+
+    timer = asyncio.get_running_loop().call_later(CLOSE_WARNING_SECONDS, warn)
+    _closing[timer] = started
+    return timer
+
+
+def finish_close(timer: asyncio.TimerHandle) -> None:
+    _closing.pop(timer, None)
+    timer.cancel()
 
 
 def refusal_kind(error: BaseException) -> str:

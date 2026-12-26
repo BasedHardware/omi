@@ -282,7 +282,7 @@ class EnrichmentConsumer:
         from utils.enrichment import outbox as rows
         from config.action_item_identity import enrichment_revision_race_retry_enabled
         from database.action_item_refresh import RefreshRevisionChanged
-        from utils.enrichment.callback import SyncConversationPersistenceFenced
+        from utils.enrichment.callback import SummaryClaimTooLarge, SyncConversationPersistenceFenced
 
         now = time.time()
         row: dict[str, Any] = {**claim.payload, 'uid': claim.owner_id, 'document_id': claim.row_id}
@@ -340,6 +340,7 @@ class EnrichmentConsumer:
         )
         if context is not None:
             context.update(
+                hold_oversized_claim=True,
                 sync_hold=bool(row.get('sync_hold')),
                 merge_hold=bool(row.get('merge_hold')),
                 sync_hold_requested=bool(row.get('sync_hold_requested')),
@@ -405,6 +406,8 @@ class EnrichmentConsumer:
                 available_at=now + LIVE_DEFER_SECONDS,
                 defer_cause='held_summary_over_bound',
             )
+        except SummaryClaimTooLarge:
+            return Result(Outcome.DISCARDED, ConsumerReason.SUMMARY_CLAIM_TOO_LARGE)
         except rows.TranscriptUnreadable:
             # SCA-4178: the stored ciphertext cannot be decrypted, so rerunning this
             # delivery cannot produce a summary. Park the obligation on the FIRST delivery

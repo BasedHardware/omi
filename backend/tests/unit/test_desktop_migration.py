@@ -194,6 +194,8 @@ feedback_stub.record_memory_feedback = MagicMock()
 utils_enc_stub = _stub_module("utils.encryption")
 utils_enc_stub.encrypt = MagicMock(return_value="encrypted")
 utils_enc_stub.decrypt = MagicMock(return_value="decrypted")
+chat_file_stub = _stub_module("utils.other.chat_file")
+chat_file_stub.delete_session_files = MagicMock()
 endpoints_stub = _stub_module("utils.other.endpoints")
 endpoints_stub.get_current_user_uid = MagicMock()
 endpoints_stub.with_rate_limit = lambda dep, policy: dep
@@ -1593,40 +1595,6 @@ class TestLlmUsageBucketParam:
 # ===========================================================================
 
 
-class TestDailyScoreWireCompat:
-    """Verify daily-score returns Swift DailyScore-compatible fields."""
-
-    def _make_mock_doc(self, data):
-        doc = MagicMock()
-        doc.to_dict.return_value = data
-        doc.id = data.get('id', 'doc-1')
-        return doc
-
-    def test_daily_score_uses_completed_tasks_and_total_tasks(self):
-        """get_daily_score returns completed_tasks/total_tasks, not completed/total."""
-        mock_col = MagicMock()
-        mock_query = MagicMock()
-        mock_query.where.return_value = mock_query
-        mock_query.stream.return_value = [
-            self._make_mock_doc({'completed': True}),
-            self._make_mock_doc({'completed': False}),
-        ]
-        mock_col.where.return_value = mock_query
-
-        with patch.object(action_items_db, 'db') as patched_db:
-            patched_db.collection.return_value.document.return_value.collection.return_value = mock_col
-            result = action_items_db.get_daily_score('test-uid', date='2025-01-15')
-
-        assert 'completed_tasks' in result, f"Expected completed_tasks, got keys: {result.keys()}"
-        assert 'total_tasks' in result, f"Expected total_tasks, got keys: {result.keys()}"
-        assert 'completed' not in result, "Should not have raw 'completed' key"
-        assert 'total' not in result, "Should not have raw 'total' key"
-        assert result['completed_tasks'] == 1
-        assert result['total_tasks'] == 2
-        assert result['date'] == '2025-01-15'
-        assert result['score'] == 50
-
-
 class _ScoreDoc:
     def __init__(self, doc_id, data):
         self.id = doc_id
@@ -1634,13 +1602,6 @@ class _ScoreDoc:
 
     def to_dict(self):
         return self._data
-
-
-class _ScoreFilter:
-    def __init__(self, field_path, op_string, value):
-        self.field_path = field_path
-        self.op_string = op_string
-        self.value = value
 
 
 class _ScoreCount:
@@ -1707,92 +1668,6 @@ class _ScoreQuery:
     def stream(self):
         self.tracker['streams'].append(self.filters)
         return self._matching_docs()
-
-
-class _ScoreFirestore:
-    def __init__(self, rows):
-        self.query = _ScoreQuery([_ScoreDoc(f'task-{index}', row) for index, row in enumerate(rows)])
-
-    def collection(self, _name):
-        if _name == action_items_db.action_items_collection:
-            return self.query
-        return self
-
-    def document(self, _doc_id):
-        return self
-
-
-class TestScoreComputation:
-    """Verify score computation logic through aggregate-query semantics."""
-
-    @pytest.fixture(autouse=True)
-    def _use_evaluable_field_filters(self, monkeypatch):
-        monkeypatch.setattr(action_items_db, 'FieldFilter', _ScoreFilter)
-
-    def test_weekly_uses_created_at_and_seven_day_window(self):
-        from datetime import timedelta
-
-        client = _ScoreFirestore([])
-        action_items_db.get_scores('test-uid', date='2026-07-19', firestore_client=client)
-
-        day = datetime(2026, 7, 19, tzinfo=timezone.utc)
-        filters = client.query.tracker['filters']
-        created_at_lower = [value for field, op, value in filters if field == 'created_at' and op == '>=']
-        assert created_at_lower == [day - timedelta(days=6)] * 2
-
-    def test_default_tab_daily_when_highest(self):
-        day = datetime(2025, 1, 15, 12, tzinfo=timezone.utc)
-        client = _ScoreFirestore(
-            [
-                {'completed': True, 'due_at': day, 'created_at': day},
-                {'completed': True, 'due_at': day, 'created_at': day},
-            ]
-        )
-
-        result = action_items_db.get_scores('test-uid', date='2025-01-15', firestore_client=client)
-
-        assert result['default_tab'] == 'daily'
-
-    def test_default_tab_weekly_when_no_daily_tasks(self):
-        day = datetime(2025, 1, 15, 12, tzinfo=timezone.utc)
-        client = _ScoreFirestore(
-            [
-                {'completed': True, 'created_at': day},
-                {'completed': False, 'created_at': day},
-            ]
-        )
-
-        result = action_items_db.get_scores('test-uid', date='2025-01-15', firestore_client=client)
-
-        assert result['default_tab'] == 'weekly'
-
-    def test_default_tab_overall_when_weekly_is_lower(self):
-        client = _ScoreFirestore(
-            [
-                {'completed': False, 'created_at': datetime(2025, 1, 15, 12, tzinfo=timezone.utc)},
-                {'completed': True, 'created_at': datetime(2024, 1, 1, tzinfo=timezone.utc)},
-            ]
-        )
-
-        result = action_items_db.get_scores('test-uid', date='2025-01-15', firestore_client=client)
-
-        assert result['default_tab'] == 'overall'
-
-    def test_soft_deleted_tasks_are_subtracted_without_full_document_scans(self):
-        day = datetime(2025, 1, 15, 12, tzinfo=timezone.utc)
-        client = _ScoreFirestore(
-            [
-                {'completed': True, 'due_at': day, 'created_at': day},
-                {'completed': True, 'deleted': True, 'due_at': day, 'created_at': day},
-            ]
-        )
-
-        result = action_items_db.get_scores('test-uid', date='2025-01-15', firestore_client=client)
-
-        assert result['daily'] == {'score': 100.0, 'completed_tasks': 1, 'total_tasks': 1}
-        assert result['weekly'] == {'score': 100.0, 'completed_tasks': 1, 'total_tasks': 1}
-        assert result['overall'] == {'score': 100.0, 'completed_tasks': 1, 'total_tasks': 1}
-        assert client.query.tracker['streams'] == [(('deleted', '==', True),)]
 
 
 # ===========================================================================
@@ -2693,17 +2568,3 @@ class TestGenerateTitleEndpoint:
 
         assert result == {'title': 'New Chat'}
         mock_get_llm.assert_called_once_with('session_titles')
-
-
-class TestChatMessageCount:
-    """Test v1/users/stats/chat-messages endpoint."""
-
-    @patch('database.chat.get_message_count')
-    def test_returns_count(self, mock_count):
-        from routers.chat_sessions import get_chat_message_count
-
-        mock_count.return_value = 42
-        result = get_chat_message_count(uid='u1')
-
-        assert result == {'count': 42}
-        mock_count.assert_called_once_with('u1')

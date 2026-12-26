@@ -75,6 +75,10 @@ def test_image_reference_and_image_tag_are_never_combined(tmp_path):
 
 def test_chart_only_argv_keeps_backend_digest():
     digest = 'sha256:' + 'a' * 64
-    argv = builder.helm_args('chart', 'values', digest, 'based-hardware', 'based-hardware', [])
+    argv = builder.helm_args(
+        SCRIPTS.parents[1] / 'backend/charts/backend-listen', 'values', digest, 'based-hardware', 'based-hardware', []
+    )
+    source = subprocess.check_output(['git', '-C', str(SCRIPTS), 'rev-parse', 'HEAD'], text=True).strip()
+    assert argv[-2:] == ['--set-string', f'chartSourceCommit={source}']
     assert f'image.digest={digest}' in argv
     assert not any(arg.startswith('image.tag=') for arg in argv)

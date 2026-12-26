@@ -3,6 +3,7 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { useRouter } from '@tschk/moonshine-next/navigation';
 import Image from '@tschk/moonshine-next/image';
+import { LoadError } from '@/components/ui/LoadError';
 import { cn } from '@/lib/utils';
 import {
   getAppCategories,
@@ -173,6 +174,8 @@ export function AppForm({ mode, app }: AppFormProps) {
   const [capabilities, setCapabilities] = useState<AppCapability[]>([]);
   const [notificationScopes, setNotificationScopes] = useState<NotificationScope[]>([]);
   const [paymentPlans, setPaymentPlans] = useState<PaymentPlan[]>([]);
+  const [loadFailed, setLoadFailed] = useState(false);
+  const [loadAttempt, setLoadAttempt] = useState(0);
 
   // Form data
   const [name, setName] = useState('');
@@ -248,6 +251,8 @@ export function AppForm({ mode, app }: AppFormProps) {
   // Load metadata
   useEffect(() => {
     async function loadMetadata() {
+      setIsLoading(true);
+      setLoadFailed(false);
       try {
         const [cats, caps, scopes, plans] = await Promise.all([
           getAppCategories(),
@@ -261,13 +266,13 @@ export function AppForm({ mode, app }: AppFormProps) {
         setPaymentPlans(plans);
       } catch (err) {
         console.error('Failed to load metadata:', err);
-        setError('Failed to load form data');
+        setLoadFailed(true);
       } finally {
         setIsLoading(false);
       }
     }
     loadMetadata();
-  }, []);
+  }, [loadAttempt]);
 
   // Load app data for edit mode
   useEffect(() => {
@@ -551,14 +556,31 @@ export function AppForm({ mode, app }: AppFormProps) {
     );
   }
 
+  const header = (
+    <PageHeader
+      title={mode === 'create' ? 'Create App' : 'Edit App'}
+      icon={LayoutGrid}
+      showBackButton
+    />
+  );
+
+  // A form with options missing would look as if the app could not have them.
+  if (loadFailed) {
+    return (
+      <div className="flex h-full flex-col">
+        {header}
+        <LoadError
+          what="the app options"
+          onRetry={() => setLoadAttempt((n) => n + 1)}
+          className="mx-auto mt-6 w-full max-w-2xl"
+        />
+      </div>
+    );
+  }
+
   return (
     <div className="flex h-full flex-col">
-      {/* Page Header */}
-      <PageHeader
-        title={mode === 'create' ? 'Create App' : 'Edit App'}
-        icon={LayoutGrid}
-        showBackButton
-      />
+      {header}
 
       {/* Toolbar with Actions */}
       <div className="flex-shrink-0 border-b border-bg-tertiary bg-bg-secondary px-6 py-3">

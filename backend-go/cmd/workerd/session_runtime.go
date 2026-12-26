@@ -113,7 +113,7 @@ func openSessionRuntime(ctx, startup context.Context, cfg config, q *queue.Store
 	}
 	gpu := sessionGPU{logger: logger, queue: q, store: store, objects: objects, lease: cfg.policy.Lease, maxAttempts: cfg.policy.MaxAttempts, language: newLanguageGate(sessionstore.PreferenceReader{Docs: docs}, registry)}
 	ambientText := newAmbientText(registry)
-	writer := batchconv.SessionWriter{Docs: docs, CheckJournal: sessionstore.CheckJournal, Codec: codec, Clock: clock.System{},
+	writer := batchconv.SessionWriter{Docs: docs, Codec: codec, Clock: clock.System{},
 		ObserveAmbientText: ambientText.Observe,
 		Count:              func(path, op string, n int) { ops.WithLabelValues(path, op).Add(float64(n)) },
 		PartsEnabled:       s.parts.admits,
@@ -134,9 +134,6 @@ func openSessionRuntime(ctx, startup context.Context, cfg config, q *queue.Store
 	compute := batchComputeEndpoint{compute: gpu,
 		caller: authorizeBatchCompute(validator.Validate, s.audience, s.subject)}
 	mux := http.NewServeMux()
-	if s.namespace == "batch_pipeline_prod" {
-		edge.journalBucket = s.bucket
-	}
 	edge.mount(mux)
 	mux.Handle(batchComputePath, compute.routes())
 	privacyAuth := batchComputeEndpoint{
@@ -188,6 +185,7 @@ func registerSamplers(registry *prometheus.Registry, store *sessionstore.Store, 
 
 func sessionVendors(s sessionConfig, registry *prometheus.Registry, gpu *sessionGPU, sampler *leader, logger *slog.Logger, staging speech.SonioxStaging) map[session.Route]sessionVendor {
 	gpu.store.ObserveDeletion = newDeletionMetrics(registry)
+	gpu.store.ObserveServerText = newServerTextMetrics(registry)
 	var count429 map[session.Route]func()
 	if s.routeMetrics {
 		count429 = registerRoutes(registry, gpu, sampler)
@@ -250,6 +248,7 @@ func openSessionStores(ctx, startup context.Context, cfg config, q *queue.Store,
 		return nil, sessionprivacy.Store{}, nil, nil, errors.New("could not open session Postgres pool")
 	}
 	store := sessionstore.New(pool, q)
+	store.DisableRepeatCheck = cfg.session.disableRepeatCheck
 	store.DisableAmbientIdleOnly = cfg.session.disableAmbientIdleOnly
 	store.SecondTranscriber = cfg.session.secondTranscriber
 	store.KeepStagedAudio = cfg.session.keepStagedAudio
@@ -283,6 +282,9 @@ func openSessionStores(ctx, startup context.Context, cfg config, q *queue.Store,
 		return nil, sessionprivacy.Store{}, nil, nil, errors.Join(err, docs.Close())
 	}
 	store.ReadDeletion = deletions.Deleted
+	store.ReadServerTextOff = func(ctx context.Context, live docstore.Live) (bool, error) {
+		return deletions.ServerTextOff(ctx, live, cfg.identityStage)
+	}
 	closeRuntime := func() {
 		if closeErr := deletions.Close(); closeErr != nil {
 			logger.Warn("could not close session deletion reader")
@@ -374,6 +376,7 @@ func (s *sessionRuntime) run(ctx context.Context, logger *slog.Logger) {
 	}
 	group.Go(func() { s.tick(ctx, logger, "compute_expiry", 15*time.Second, s.expireCompute) })
 	group.Go(func() { s.tick(ctx, logger, "reopen_hidden", time.Minute, s.store.ReopenHidden) })
+	group.Go(func() { s.tick(ctx, logger, "overdue_speech", 5*time.Minute, s.store.ResolveOverdueSpeech) })
 	if soniox, ok := s.vendors[session.Soniox].(*speech.ReservedSoniox); ok {
 		group.Go(func() { s.tick(ctx, logger, "soniox_staging", 30*time.Second, soniox.SweepStaging) })
 	}
@@ -459,4 +462,16 @@ func newDeletionMetrics(registry *prometheus.Registry) func(string, string) {
 	checks := prometheus.NewCounterVec(prometheus.CounterOpts{Name: "omi_session_vendor_deletion_checks_total", Help: "Deletion checks by boundary and outcome, including discarded provider replies."}, []string{"stage", "outcome"})
 	registry.MustRegister(checks)
 	return func(stage, outcome string) { checks.WithLabelValues(stage, outcome).Inc() }
+}
+
+func newServerTextMetrics(registry *prometheus.Registry) func(string, string) {
+	checks := prometheus.NewCounterVec(prometheus.CounterOpts{Name: "omi_session_server_text_checks_total",
+		Help: "Checks before sound reaches a recogniser whether its owner allows server text, by recogniser and outcome."}, []string{"recogniser", "outcome"})
+	for _, recogniser := range []string{"gpu", "vendor"} {
+		for _, outcome := range []string{"allow", "off", "unavailable"} {
+			checks.WithLabelValues(recogniser, outcome)
+		}
+	}
+	registry.MustRegister(checks)
+	return func(recogniser, outcome string) { checks.WithLabelValues(recogniser, outcome).Inc() }
 }

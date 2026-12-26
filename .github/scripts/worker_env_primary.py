@@ -67,6 +67,16 @@ ALLOWLIST = {
         "- {name: BATCH_PIPELINE_PARAKEET_PHRASE_BOOSTING_ENABLED, value: {{ .Values.parakeetPhraseBoostingEnabled | quote }}}",
         re.compile(r"true"),
     ),
+    # SCA-10944 / R-20261223-01: prod master switch; per-user control is the cloud_admission_gate rule.
+    "CLOUD_ADMISSION_GATE_ENABLED": (
+        "worker.cloudAdmissionGateEnabled",
+        "- {name: CLOUD_ADMISSION_GATE_ENABLED, value: {{ .Values.worker.cloudAdmissionGateEnabled | quote }}}",
+        re.compile(r"true"),
+    ),
+}
+# Keys whose off side is a literal in the reviewed chart and the live primary instead of unset.
+LITERAL_OFF = {
+    "CLOUD_ADMISSION_GATE_ENABLED": "false",
 }
 # Budget left in the 115-minute workflow step after a full forward wait: the inverse is written under CAS
 # and this wait reports whether its roll finished. Kubernetes keeps rolling after the step ends.
@@ -84,15 +94,28 @@ def git_show(source):
 
 
 def chart_value(text, key):
-    pattern = re.compile(rf'{re.escape(key)}:[ \t]*(?:"([^"\n]*)"|([^\s"#]*))[ \t]*')
-    matches = [m for m in map(pattern.fullmatch, text.splitlines()) if m]
-    require(len(matches) == 1, f"expected exactly one top-level literal {key} in the reviewed values")
+    *parents, leaf = key.split(".")
+    pattern = re.compile(rf'{re.escape(leaf)}:[ \t]*(?:"([^"\n]*)"|([^\s"#]*))[ \t]*')
+    matches, path = [], []
+    for line in text.splitlines():
+        stripped = line.strip()
+        if not stripped or stripped.startswith("#"):
+            continue
+        indent = len(line) - len(line.lstrip(" "))
+        while path and path[-1][0] >= indent:
+            path.pop()
+        match = pattern.fullmatch(stripped)
+        if match and [name for _, name in path] == parents:
+            matches.append(match)
+        if stripped.endswith(":") and " " not in stripped[:-1]:
+            path.append((indent, stripped[:-1]))
+    require(len(matches) == 1, f"expected exactly one literal {key} in the reviewed values")
     quoted, bare = matches[0].groups()
     return quoted if quoted is not None else bare
 
 
 def reviewed_change(change, read):
-    """Admit only {key, from, to} where one side is the reviewed production value and the other is unset."""
+    """Admit only {key, from, to} where one side is the reviewed production value and the other is off."""
     require(isinstance(change, dict) and change.keys() == {"key", "from", "to"}, "change must be {key, from, to}")
     key, before, after = change["key"], change["from"], change["to"]
     require(key in ALLOWLIST, "env key is not allowlisted for the primary env writer")
@@ -101,11 +124,15 @@ def reviewed_change(change, read):
     require(rendered.count(line) == 1, f"reviewed chart must render {key} from {values_key} exactly once")
     value = chart_value(read(PROD_VALUES), values_key)
     require(accepted.fullmatch(value or ""), f"reviewed production {values_key} is not an accepted value")
-    require(chart_value(read(BASE_VALUES), values_key) == "", f"reviewed chart default {values_key} must be unset")
-    unset = ("", None)
+    default = chart_value(read(BASE_VALUES), values_key)
+    if key in LITERAL_OFF:
+        require(default == LITERAL_OFF[key], f"reviewed chart default {values_key} must be {LITERAL_OFF[key]!r}")
+    else:
+        require(default == "", f"reviewed chart default {values_key} must be unset")
+    unset = ("", None) + ((LITERAL_OFF[key],) if key in LITERAL_OFF else ())
     require(
         before in unset and after == value or before == value and after in unset,
-        "change must move between unset (\"\" or null = absent) and the reviewed production value",
+        "change must move between the off value and the reviewed production value",
     )
     return key, before, after
 

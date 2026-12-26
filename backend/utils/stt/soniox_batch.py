@@ -20,7 +20,7 @@ from config.batch_language_recovery import MAX_AUDIO_SECONDS, allowed
 from config.batch_pipeline import second_multilingual_enabled
 from config.prerecorded_stt import SONIOX_HELD_RECOVERY_MODEL, require_provider_environment
 from utils.http_client import get_stt_client, get_stt_semaphore
-from utils.stt import long_finish_metrics
+from utils.stt import long_finish_metrics, server_text_send
 
 from config.stt_provider_policy import (
     normalized_stt_language,
@@ -216,7 +216,8 @@ def transcript_words(payload, duration, *, mark_fallback=False):
     """Join subword tokens, retaining their original capture-axis timestamps.
 
     ``mark_fallback`` flags every word ``speaker_fallback`` when any token lacked a
-    real vendor speaker, so a caller never treats the default label as diarization.
+    real vendor speaker, so a caller never treats the default label as diarization, and
+    gives each word the ``language`` Soniox reported for it, or None.
     """
     if not isinstance(payload, dict) or not isinstance(payload.get('tokens'), list):
         raise SonioxBatchError('invalid_response')
@@ -250,6 +251,8 @@ def transcript_words(payload, duration, *, mark_fallback=False):
             words[-1]['timestamp'][1] = max(end, words[-1]['timestamp'][1])
         else:
             words.append({'text': text.strip(), 'timestamp': [start, end], 'speaker': speaker})
+            if mark_fallback:
+                words[-1]['language'] = detected
         boundary = text[-1].isspace()
     # A nonempty transcript with missing tokens is malformed, never empty evidence.
     if not isinstance(payload.get('text'), str) or (payload['text'].strip() and not words):
@@ -271,11 +274,16 @@ def transcribe(
     takeover_max_seconds=None,
     until=None,
     poll_seconds=2.0,
+    on_admission_refused=None,
     client_factory=httpx.Client,
     clock=time.monotonic,
     sleep=time.sleep,
 ):
     """``until`` (a ``clock()`` value) ends the call earlier than DEADLINE_SECONDS; ``poll_seconds`` paces the status reads."""
+    try:
+        server_text_send.require('soniox')
+    except server_text_send.ServerTextOff:
+        raise SonioxBatchError('admission_refused') from None
     headers = authorization(
         duration,
         second_chance=second_chance,
@@ -320,7 +328,10 @@ def transcribe(
                         submitted = True
                     return response.json()
                 except AdmissionRefused:
-                    raise SonioxBatchError('rate_limited', submitted=False) from None
+                    # Other chunks must see the stop before the potentially slow file DELETE.
+                    if on_admission_refused is not None:
+                        on_admission_refused()
+                    raise SonioxBatchError('admission_refused', submitted=False) from None
                 except Exception as error:
                     if not retry_rate_limits and isinstance(error, SonioxBatchError) and error.kind == 'rate_limited':
                         raise
@@ -395,6 +406,10 @@ async def transcribe_async(
     Failures are typed ``SonioxBatchError`` kinds; ``submitted`` is set once ``POST
     /transcriptions`` left this process without a non-2xx answer (the paid step).
     """
+    try:
+        await server_text_send.require_async('soniox')
+    except server_text_send.ServerTextOff:
+        raise SonioxBatchError('admission_refused') from None
     headers = authorization(duration, second_chance=second_chance, failover=failover)
     client = get_stt_client() if client is None else client
     semaphore = get_stt_semaphore() if semaphore is None else semaphore

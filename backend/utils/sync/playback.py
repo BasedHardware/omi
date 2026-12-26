@@ -582,7 +582,7 @@ def _stream_audio_response(
     headers = {
         "Content-Disposition": f"attachment; filename={filename}",
         "Accept-Ranges": "bytes",
-        "Cache-Control": "public, max-age=3600",
+        "Cache-Control": "private, no-store",
     }
 
     start, stop = 0, file_size
@@ -623,7 +623,7 @@ def _stream_audio_response(
 
 def original_audio_response(pcm: bytes, request: Request, audio_format: str) -> Response:
     wav = audio_format == 'wav'
-    response = _stream_audio_response(
+    return _stream_audio_response(
         pcm_to_wav(pcm) if wav else pcm,
         'audio/wav' if wav else 'application/octet-stream',
         audio_format,
@@ -631,8 +631,6 @@ def original_audio_response(pcm: bytes, request: Request, audio_format: str) -> 
         'original',
         request.headers.get('range'),
     )
-    response.headers['Cache-Control'] = 'private, no-store'
-    return response
 
 
 SIGNED_AUDIO_HOST = 'storage.googleapis.com'

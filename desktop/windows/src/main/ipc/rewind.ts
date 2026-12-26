@@ -21,14 +21,14 @@ import { mergeRewindSearchResults, type VectorHit } from '../rewind/vectorSearch
 import {
   getRewindSettings,
   updateRewindSettings,
+  announceRewindSettings,
   ingestRewindFrame
 } from '../rewind/captureService'
 import { getCaptureDirective } from '../rewind/captureDirective'
 import { pruneRewindOnce } from '../rewind/retentionRunner'
 import { rebuildRewindIndexFromDisk } from '../rewind/rebuildIndex'
-import { rewindRoot } from '../rewind/paths'
-import { readRewindFrame } from '../rewind/frameFile'
-import { getRewindAccountEpoch } from '../rewind/rewindAccount'
+import { readAccountFrame } from '../rewind/frameFile'
+import { getRewindAccount, getRewindAccountEpoch } from '../rewind/rewindAccount'
 import type { RewindSettings } from '../../shared/types'
 
 /** How many semantic neighbours to pull before the similarity floor + the
@@ -64,18 +64,23 @@ async function vectorHits(query: string): Promise<VectorHit[]> {
 // results (type "invoice", then "receipt": invoice's vectors land last).
 let searchSeq = 0
 
+/** No history while no account is open: rows may still be there from an unfinished erase. */
+function forAccount<T>(none: T, read: () => T): T {
+  return getRewindAccount() === null ? none : read()
+}
+
 export function registerRewindHandlers(): void {
   ipcMain.handle('rewind:frames', async (_e, from: number, to: number) =>
-    listRewindFrames(from, to)
+    forAccount([], () => listRewindFrames(from, to))
   )
   // A day's frames, evenly down-sampled to ~500 (macOS parity + row-limit backstop).
   // The day-scoped timeline loads through this; 'rewind:frames' stays the unsampled
   // primitive for the small incremental live-append.
   ipcMain.handle('rewind:framesSampled', async (_e, from: number, to: number) =>
-    listRewindFramesSampled(from, to)
+    forAccount([], () => listRewindFramesSampled(from, to))
   )
-  ipcMain.handle('rewind:dayBounds', async () => rewindDayBounds())
-  ipcMain.handle('rewind:frameCount', async () => rewindFrameCount())
+  ipcMain.handle('rewind:dayBounds', async () => forAccount(null, rewindDayBounds))
+  ipcMain.handle('rewind:frameCount', async () => forAccount(0, rewindFrameCount))
   // Hybrid search, in TWO PHASES.
   //
   // Phase 1 (this handler, synchronous): keyword results (FTS5/BM25), returned
@@ -91,7 +96,8 @@ export function registerRewindHandlers(): void {
   // `try?`), which is only true if keyword results don't depend on it.
   ipcMain.handle('rewind:search', async (e, query: string) => {
     const q = query.trim()
-    if (!q) return []
+    if (!q || getRewindAccount() === null) return []
+    const epoch = getRewindAccountEpoch()
     const seq = ++searchSeq
     const fts = searchRewindFrames(q)
 
@@ -101,6 +107,7 @@ export function registerRewindHandlers(): void {
       const hits = await vectorHits(q)
       if (hits.length === 0) return // keyword-only; the phase-1 reply already stands
       if (seq !== searchSeq) return // a newer query has since been issued
+      if (epoch !== getRewindAccountEpoch()) return
       if (e.sender.isDestroyed()) return
       // Which frames were keyword hits, so groupFrames can flag the purely-semantic
       // groups (those that exist only because vector recall added them).
@@ -122,22 +129,17 @@ export function registerRewindHandlers(): void {
   )
   // --- Track 4 --- Per-line OCR bounding boxes for the search highlight overlay.
   ipcMain.handle('rewind:frameOcrLines', async (_e, frameId: number) =>
-    getRewindFrameOcrLines(frameId)
+    forAccount([], () => getRewindFrameOcrLines(frameId))
   )
   ipcMain.handle('rewind:frameImage', async (_e, imagePath: string) => {
-    const buf = await readRewindFrame(rewindRoot(), imagePath)
+    const buf = await readAccountFrame(imagePath)
     return `data:image/jpeg;base64,${buf.toString('base64')}`
   })
   ipcMain.handle('rewind:getSettings', async () => getRewindSettings())
   ipcMain.handle('rewind:setSettings', async (_e, next: RewindSettings) => {
     updateRewindSettings(next)
-    const current = getRewindSettings()
-    // Notify the renderer capture host so it can start/stop the stream and
-    // re-pace immediately, without waiting for a re-mount or a poll.
-    for (const w of BrowserWindow.getAllWindows()) {
-      w.webContents.send('rewind:settings', current)
-    }
-    return current
+    announceRewindSettings()
+    return getRewindSettings()
   })
   // Current runtime capture directive (pause + effective cadence). The capture
   // host fetches this on mount, then reacts to pushes on 'rewind:capture-directive'.

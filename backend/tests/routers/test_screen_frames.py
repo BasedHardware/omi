@@ -269,6 +269,19 @@ class TestAuthenticatedScreenshotsRoute:
         assert result.revision == 3 and result.trusted_selection_fingerprint is None
         fake_enforcement.build_frame_set_response.assert_called_once_with(UID, CONVERSATION_ID)
 
+    def test_only_a_conversation_that_still_exists_has_screenshots(self, monkeypatch):
+        fake_enforcement = MagicMock()
+        monkeypatch.setattr(screen_frames_mod, "enforcement", fake_enforcement)
+        tombstones = screen_frames_mod.conversation_tombstones
+        tombstones.is_deleted.return_value = True
+        with pytest.raises(HTTPException) as gone:
+            screen_frames_mod.get_conversation_screenshots(CONVERSATION_ID, uid=UID)
+        tombstones.is_deleted.side_effect = RuntimeError("firestore unavailable")
+        with pytest.raises(HTTPException) as unchecked:
+            screen_frames_mod.get_conversation_screenshots(CONVERSATION_ID, uid=UID)
+        assert (gone.value.status_code, unchecked.value.status_code) == (404, 503)
+        fake_enforcement.build_frame_set_response.assert_not_called()
+
 
 class TestSharedScreenshotsRoute:
     def test_empty_when_conversation_id_unknown(self, monkeypatch):

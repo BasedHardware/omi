@@ -738,6 +738,7 @@ class _DeviceDiagnosticsState extends State<DeviceDiagnostics> {
             padding: const EdgeInsets.all(2),
             decoration: BoxDecoration(color: OmiColors.surface2, borderRadius: OmiRadius.smAll),
             child: Row(
+              mainAxisSize: MainAxisSize.min,
               children: [
                 _segmentButton(context.l10n.day, _batteryDayView, () => _selectBatteryWindow(true)),
                 _segmentButton(context.l10n.week, !_batteryDayView, () => _selectBatteryWindow(false)),

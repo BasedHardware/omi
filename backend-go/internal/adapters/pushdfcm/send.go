@@ -18,6 +18,7 @@ import (
 
 	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/pyvalue"
 )
 
 // Tokens is the owner's FCM token store.
@@ -25,8 +26,9 @@ type Tokens interface {
 	// Tokens returns get_all_tokens(uid) in Python's order. It returns
 	// docstore.ErrOwnerDeleting when the owner's deletion marker forbids user work.
 	Tokens(ctx context.Context, uid string) ([]string, error)
-	// Remove deletes the owner's token documents holding any of tokens.
-	Remove(ctx context.Context, uid string, tokens []string) error
+	// Remove deletes the owner's token documents holding a refused token, given with its
+	// platform code. One created after freshSince survives "not registered".
+	Remove(ctx context.Context, uid string, refused map[string]string, freshSince time.Time) error
 }
 
 // Outcome is the closed result of one Notify call.
@@ -133,7 +135,7 @@ func (s *Sender) notify(ctx context.Context, uid, title, body string) (Outcome, 
 	if err != nil {
 		return Cancelled, err
 	}
-	var invalid []string
+	invalid := map[string]string{}
 	succeeded, aborted := 0, false
 	for i, r := range results {
 		s.obs.Device(r.code)
@@ -143,7 +145,7 @@ func (s *Sender) notify(ctx context.Context, uid, title, body string) (Outcome, 
 		case r.code == codeOK:
 			succeeded++
 		case permanentFailure(r.code):
-			invalid = append(invalid, tokens[i])
+			invalid[tokens[i]] = r.code
 		}
 	}
 	if aborted {
@@ -161,8 +163,8 @@ func (s *Sender) notify(ctx context.Context, uid, title, body string) (Outcome, 
 
 // removed reports whether the invalid tokens were deleted. Python's failure is logged, not
 // raised, so it becomes an outcome rather than an error.
-func (s *Sender) removed(ctx context.Context, uid string, invalid []string) bool {
-	return s.tokens.Remove(ctx, uid, invalid) == nil
+func (s *Sender) removed(ctx context.Context, uid string, invalid map[string]string) bool {
+	return s.tokens.Remove(ctx, uid, invalid, s.clock.Now().Add(-freshTokenGrace)) == nil
 }
 
 // sendEach posts every message concurrently, as send_each's thread pool does.
@@ -310,7 +312,11 @@ const (
 // permanentFailure is Python's PERMANENT_FAILURE_CODES. Only NOT_FOUND can occur:
 // firebase_admin reports UNREGISTERED as an UnregisteredError, whose code is NOT_FOUND.
 func permanentFailure(code string) bool {
-	return code == "UNREGISTERED" || code == "INVALID_REGISTRATION_TOKEN" || code == "NOT_FOUND"
+	return notRegistered(code) || code == "INVALID_REGISTRATION_TOKEN"
+}
+
+func notRegistered(code string) bool {
+	return code == "UNREGISTERED" || code == "NOT_FOUND"
 }
 
 // canonical is firebase_admin's _ERROR_CODE_TO_EXCEPTION_TYPE: any other code is UNKNOWN.
@@ -406,7 +412,7 @@ func classify(status int, body []byte) result {
 			return result{code: codeAbortedParse, abort: true}
 		}
 	default:
-		if truthy(v) {
+		if pyvalue.FloatOrBool(v) {
 			code = "UNKNOWN"
 		}
 	}
@@ -479,16 +485,4 @@ func fcmCode(errorDict map[string]any) (string, bool) {
 		}
 	}
 	return "", false
-}
-
-func truthy(v any) bool {
-	switch v := v.(type) {
-	case nil:
-		return false
-	case bool:
-		return v
-	case float64:
-		return v != 0
-	}
-	return true
 }

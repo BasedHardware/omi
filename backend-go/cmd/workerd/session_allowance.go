@@ -27,7 +27,7 @@ const (
 	coverDueTimeout        = 25 * time.Second
 )
 
-// allowanceClaim reads "<seconds|funded>:<period>.<signature>", signed over the
+// allowanceClaim reads "<seconds|funded|recording>:<period>.<signature>", signed over the
 // request and the owner proof's subject, so it cannot be moved to another owner,
 // route or proof window. Anything else is no claim.
 func (s sessionHTTP) allowanceClaim(r *http.Request, subject string) *session.AllowanceClaim {
@@ -38,7 +38,9 @@ func (s sessionHTTP) allowanceClaim(r *http.Request, subject string) *session.Al
 		return nil
 	}
 	out := &session.AllowanceClaim{Period: period}
-	if amount == "funded" {
+	// "recording" lets one recording through and says nothing about the owner's uploads. An older
+	// workerd doesn't know the word and reads the plan, where "funded" would release all held audio.
+	if amount == "funded" || amount == "recording" {
 		out.Funded = true
 	} else if n, err := strconv.ParseInt(amount, 10, 64); err != nil || n < 0 {
 		return nil
@@ -64,6 +66,19 @@ func (s sessionHTTP) usage(w http.ResponseWriter, r *http.Request, uid string) {
 		return
 	}
 	writeBatchCompute(w, http.StatusOK, map[string]any{"version": 1, "periods": periods, "fresh": fresh, "metered": metered})
+}
+
+// waiting reports what usage does not have yet, so Python can keep room for it before it
+// gives the owner's minutes to something else. Apart from usage, which every publish reads.
+func (s sessionHTTP) waiting(w http.ResponseWriter, r *http.Request, uid string) {
+	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
+	defer cancel()
+	waiting, err := s.store.OwnerWaiting(ctx, uid, s.clock.Now())
+	if err != nil {
+		batchComputeError(w, http.StatusServiceUnavailable)
+		return
+	}
+	writeBatchCompute(w, http.StatusOK, map[string]any{"version": 1, "waiting": waiting})
 }
 
 // paidRelease returns the proved owner's held audio to work once Python has saved

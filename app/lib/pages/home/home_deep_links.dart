@@ -39,6 +39,7 @@ import 'package:omi/providers/home_provider.dart';
 import 'package:omi/pages/episodes/live_episode_page.dart';
 import 'package:omi/ui/feedback/omi_feedback.dart';
 import 'package:omi/ui/feedback/omi_missing_target.dart';
+import 'package:omi/ui/omi_routes.dart';
 import 'package:omi/utils/l10n_extensions.dart';
 import 'package:omi/utils/other/temp.dart';
 import 'package:omi/utils/share_links.dart';
@@ -287,8 +288,10 @@ Future<bool> openHomeDeepLink(
     case 'settings':
       // The sheet is pushed synchronously, so a page pushed next lands on top of it.
       unawaited(openSettings());
-      if (id == 'data-privacy') unawaited(routeToPage(context, const DataPrivacyPage()));
-      if (id == 'device') unawaited(routeToPage(context, const DeviceSettings()));
+      final page =
+          switch (id) { 'data-privacy' => const DataPrivacyPage(), 'device' => const DeviceSettings(), _ => null };
+      // Onto Settings, not from Home: with two panes that would take the pane Settings just got.
+      if (page != null) unawaited(Navigator.of(context).push(omiPageRoute<void>(builder: (_) => page)));
     case 'memories':
     case 'facts':
       unawaited(routeToPage(context, const MemoriesPage()));
@@ -431,5 +434,5 @@ Future<void> _prepareChat(BuildContext context, String? id) async {
   if (appId.isNotEmpty) selectedApp = await appProvider.getAppFromId(appId);
   appProvider.setSelectedChatAppId(appId);
   await messageProvider.refreshMessages();
-  if (messageProvider.messages.isEmpty) messageProvider.sendInitialAppMessage(selectedApp);
+  messageProvider.greetIfEmpty(selectedApp);
 }

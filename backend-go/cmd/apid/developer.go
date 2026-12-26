@@ -63,7 +63,7 @@ func (b *batch) developerCards() (apix.Unit, error) {
 		return developer.Cards(nil, nil, developer.Fences{}), nil
 	}
 	fences := developer.Fences{Cutover: developerFence("ACCOUNT_CUTOVER_ENFORCEMENT"), Directory: developerFence("DIRECTORY_ROUTING_MODE"), DailyCap: developerFence("LADDER_V1_MCP_DAILY_CAPS_ENABLED")}
-	read := devapistore.New(b.docs, 0).Cards(conversationviews.DeveloperCard, folderstore.NamesInSnapshot, clock.System{}.Now)
+	read := devapistore.New(b.docs, clock.System{}, 0).Cards(conversationviews.DeveloperCard, folderstore.NamesInSnapshot, clock.System{}.Now)
 	take := func(ctx context.Context, _ apix.Call, limit apix.RateLimit, key string) (apix.Count, error) {
 		return b.Take(ctx, limit, key)
 	}
