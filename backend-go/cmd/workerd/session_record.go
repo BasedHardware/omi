@@ -168,14 +168,14 @@ func (s *sessionRuntime) observeHandoff() {
 
 // Start replicas at different points in the owner index so frequent restarts
 // do not keep revisiting the first page. The normal scan wraps at the end.
-func initialFinishCursor() sessionstore.PublicationTarget {
+func initialFinishCursor() sessionstore.FinishCursor {
 	const alphabet = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"
 	var prefix [5]byte
 	rand.Read(prefix[:])
 	for i := range prefix {
 		prefix[i] = alphabet[int(prefix[i])%len(alphabet)]
 	}
-	return sessionstore.PublicationTarget{UID: string(prefix[:])}
+	return sessionstore.FinishCursor{UID: string(prefix[:])}
 }
 
 // Take the same subject lock and privacy checks as ordinary publication.

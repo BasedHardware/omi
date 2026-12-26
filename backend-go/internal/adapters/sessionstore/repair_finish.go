@@ -9,32 +9,40 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/session"
 )
 
+// FinishCursor includes a session when a page ends inside one recording.
+type FinishCursor struct {
+	UID, Conversation, Session string
+}
+
 // FinishPage limits the retention keys before looking up sessions. Old workers
 // may have closed a silence-only session and cleared its conversation_id.
-func (s *Store) FinishPage(ctx context.Context, after PublicationTarget) ([]PublicationTarget, PublicationTarget, error) {
+func (s *Store) FinishPage(ctx context.Context, after FinishCursor) ([]PublicationTarget, FinishCursor, error) {
 	rows, err := s.pool.Query(ctx, `WITH page AS MATERIALIZED (
  SELECT uid,conversation_id,blocked FROM session_record_retention
- WHERE (uid,conversation_id)>($1,$2) ORDER BY uid,conversation_id LIMIT 64)
+ WHERE (uid,conversation_id)>=($1,$2) AND ($3::text<>'' OR (uid,conversation_id)>($1,$2))
+ ORDER BY uid,conversation_id LIMIT 64)
  SELECT p.uid,p.conversation_id,COALESCE(s.session_id,'') FROM page p
  LEFT JOIN sessions s ON NOT p.blocked AND s.uid=p.uid AND s.target_conversation_id=p.conversation_id
  AND s.target_conversation_id<>'' AND s.kind='native_record' AND s.deleted_at IS NULL AND s.closed_at IS NULL
  AND s.revision=s.flushed AND s.dirty_since IS NULL
- ORDER BY p.uid,p.conversation_id`, after.UID, after.ID)
+ AND ((p.uid,p.conversation_id)>($1,$2) OR s.session_id>$3)
+ ORDER BY p.uid,p.conversation_id,s.session_id`, after.UID, after.Conversation, after.Session)
 	if err != nil {
 		return nil, after, err
 	}
 	defer rows.Close()
-	var next PublicationTarget
+	var next FinishCursor
 	var targets []PublicationTarget
 	for rows.Next() {
 		var id string
-		if err := rows.Scan(&next.UID, &next.ID, &id); err != nil {
+		if err := rows.Scan(&next.UID, &next.Conversation, &id); err != nil {
 			return nil, after, err
 		}
 		if id != "" {
 			targets = append(targets, PublicationTarget{UID: next.UID, ID: id})
 			// Skip irrelevant keys cheaply, but keep the remote work bounded.
 			if len(targets) == 8 {
+				next.Session = id
 				break
 			}
 		}

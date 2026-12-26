@@ -3,10 +3,12 @@ package main
 import (
 	"context"
 	"fmt"
+	"maps"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/BasedHardware/omi/backend-go/internal/adapters/sessionstore"
 	"github.com/BasedHardware/omi/backend-go/internal/queue"
 	"github.com/BasedHardware/omi/backend-go/internal/session"
 )
@@ -81,14 +83,20 @@ func TestFinishRepairAcrossReplicas(t *testing.T) {
 }
 
 func TestFinishRepairHonorsFences(t *testing.T) {
+	// Every refused attempt leaves the SQL state untouched. Restore the
+	// original document and cursor so each fence sees the same session.
+	f := legacySilence(t, true, false)
+	original := f.recording()
 	for name, fields := range map[string]map[string]any{
 		"no seal": {"record_sealed_at": nil}, "zero seal": {"record_sealed_at": 0}, "notes": {"summary_completed_at": "x"}, "merged": {"sync_merged_into": "o"}, "discarded": {"discarded": true},
 		"uploads open": {"record_upload_sessions": map[string]any{"a": 1}}, "failed": {"record_upload_failed": true}, "retained": {"retained_without_transcription_at": 5.0},
 		"deleted": {"deleted": true}, "locked": {"is_locked": true}, "new seal": {"record_upload_revision": 2}, "open": {"record_audio_closed": false}, "cancelled": {"v3_manual_end_requested": false}, "private": {"private_cloud_sync_enabled": false},
 	} {
 		t.Run(name, func(t *testing.T) {
-			f := legacySilence(t, true, false)
-			f.edit("recording", fields)
+			doc := maps.Clone(original)
+			maps.Copy(doc, fields)
+			f.setConversation("recording", doc)
+			f.runtime.finishCursor = sessionstore.FinishCursor{}
 			if err := f.runtime.repairFinishes(t.Context()); err != nil {
 				t.Fatal(err)
 			}

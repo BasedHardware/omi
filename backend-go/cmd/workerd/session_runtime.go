@@ -44,7 +44,7 @@ type sessionRuntime struct {
 	chunkRecovery chunkRecovery
 	// nativeRecord runs the promotion pass; record kinds are admitted only when on.
 	nativeRecord  bool
-	finishCursor  sessionstore.PublicationTarget
+	finishCursor  sessionstore.FinishCursor
 	nativeSummary *batchEnrichment
 	// Only the single promotion ticker advances the scan. A restart rechecks from the beginning.
 	outbox            batchfollow.SessionOutbox
