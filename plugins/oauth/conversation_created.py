@@ -6,6 +6,7 @@ from fastapi import HTTPException, Request, APIRouter
 from fastapi.responses import HTMLResponse
 from fastapi.templating import Jinja2Templates
 from models import Conversation, EndpointResponse
+from redis.exceptions import RedisError
 
 try:
     from .client import get_notion, DEFAULT_TIMEOUT
@@ -109,8 +110,14 @@ async def callback_auth_notion_crm(request: Request, state: str, code: str):
         )
 
     # Save
-    store_notion_crm_api_key(uid, access_token)
-    store_notion_database_id(uid, database_id)
+    try:
+        store_notion_crm_api_key(uid, access_token)
+        store_notion_database_id(uid, database_id)
+    except RedisError:
+        # The store is down, or the account is in deletion.
+        return response_setup_notion_crm_page(
+            request, uid, "Something went wrong. Please try again! \n (code: 400006)"
+        )
     return templates.TemplateResponse("okpage.html", {"request": request, "uid": uid})
 
 
