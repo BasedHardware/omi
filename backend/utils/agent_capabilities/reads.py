@@ -7,6 +7,7 @@ import zlib
 from typing import Any
 
 from fastapi import HTTPException
+from database.conversation_sources import ConversationMarkersUnavailable, visible_records
 from database import conversations, action_items, users, candidates, transcript_multipart
 from utils.entity_pages import _facts, resolve_entity  # pyright: ignore[reportPrivateUsage]
 from utils.memory.canonical_memory_adapter import read_canonical_memory_item, memory_item_to_memorydb
@@ -181,6 +182,12 @@ def _read_memory_record(uid, key, *, require_available=False, budget=None):
                 if require_available:
                     raise AgentRecordUnavailable('Dream memory temporarily unavailable')
                 return None
+            # Projection can drop a conversation link on non-conversation evidence.
+            try:
+                if not visible_records(uid, [canonical], client=None, budget=budget):
+                    return None
+            except ConversationMarkersUnavailable as exc:
+                raise HTTPException(status_code=503, detail='Memory read temporarily unavailable') from exc
         if budget_check is not None:
             budget_check()
         row = (
