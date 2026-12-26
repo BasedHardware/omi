@@ -30,6 +30,46 @@ class ConversationWalSnapshot {
   final Map<Wal, String?> _walRecordings;
   String? _linkAwaitingSave;
 
+  // Only a mark made by this cut can be cleared by its successful Finish.
+  final _pendingTranscript = <Wal>{};
+
+  Future<void> setTranscriptPending(String id, {required bool incomplete}) => _ledger._enqueueBuffer(() async {
+        if (id.isEmpty || !_ledger._ownsConversationSnapshot(this)) return;
+        final previous = <Wal, (String?, bool)>{};
+        for (final wal in _walRecordings.keys) {
+          if (!identical(_ledger._conversationWalReservations[wal], _reservation) ||
+              wal.recordingSessionId != _recordingSessionId ||
+              !_ledger._isTrackedWal(wal) ||
+              !_ledger._isLiveOnDeviceConfirmEligible(wal, _ownerUid)) {
+            continue;
+          }
+          if (!_pendingTranscript.contains(wal) &&
+              (!incomplete || wal.keptForTranscriptRecovery || wal.conversationId != null)) {
+            continue;
+          }
+          if (wal.conversationId == id && wal.keptForTranscriptRecovery == incomplete) continue;
+          previous[wal] = (wal.conversationId, wal.keptForTranscriptRecovery);
+          wal.conversationId = id;
+          wal.keptForTranscriptRecovery = incomplete;
+        }
+        if (previous.isEmpty) return;
+        try {
+          if (!await _ledger._saveWalsToFile(_generation)) throw StateError('Could not save transcript status');
+        } catch (_) {
+          previous.forEach((wal, before) {
+            wal.conversationId = before.$1;
+            wal.keptForTranscriptRecovery = before.$2;
+          });
+          rethrow;
+        }
+        if (incomplete) {
+          _pendingTranscript.addAll(previous.keys);
+        } else {
+          _pendingTranscript.removeAll(previous.keys);
+        }
+        if (_ledger._ownsConversationSnapshot(this)) _ledger._notifyUpdated(_generation);
+      });
+
   ConversationWalSnapshot._(
     this._ledger,
     this._generation,

@@ -89,6 +89,10 @@ bool isRetryableConversationProcessingResponse(http.Response? response) {
   }
 }
 
+// Pass only the response text across the isolate boundary, never the account or transport.
+CreateConversationResponse _decodeFinish(String body) =>
+    CreateConversationResponse.fromGeneratedWireJson(jsonDecode(body) as Map<String, dynamic>);
+
 /// Sends the serialized Process Now request.
 typedef InProgressConversationRequestSender = Future<http.Response?> Function(ApiRequest request);
 
@@ -129,6 +133,10 @@ Map<String, String> endCheckpointHeaders(
     };
 
 Future<InProgressProcessOutcome> processInProgressConversationOutcome({
+  // Unlike live_conversation_id, the exact route never resolves the user's
+  // current recording. Never retry a detached phone close on the generic route.
+  String? finalizeId,
+  bool Function()? canSend,
   String? liveConversationId,
   DateTime? endedAt,
   // When the person asked for this End ([endTappedAtHeader]); sent whatever the experiments.
@@ -145,15 +153,18 @@ Future<InProgressProcessOutcome> processInProgressConversationOutcome({
   @visibleForTesting void Function(http.Response)? reportUnexpectedResponse,
 }) async {
   final request = ApiRequest(
-    url: '${Env.apiBaseUrl}v1/conversations',
+    url: finalizeId == null
+        ? '${Env.apiBaseUrl}v1/conversations'
+        : '${Env.apiBaseUrl}v1/conversations/${Uri.encodeComponent(finalizeId)}/finalize',
     headers: {
-      ...endCheckpointHeaders(endedAt: endedAt, endId: endId, endLane: endLane, endBarrier: endBarrier),
+      if (finalizeId == null)
+        ...endCheckpointHeaders(endedAt: endedAt, endId: endId, endLane: endLane, endBarrier: endBarrier),
       ...endTappedAtHeaders(endTappedAt),
     },
     method: 'POST',
     body: jsonEncode({
-      if (liveConversationId != null) 'live_conversation_id': liveConversationId,
-      if (liveTail != null) 'live_tail': liveTail,
+      if (finalizeId == null && liveConversationId != null) 'live_conversation_id': liveConversationId,
+      if (finalizeId == null && liveTail != null) 'live_tail': liveTail,
     }),
   );
   Future<http.Response?> sendProductionRequest(ApiRequest request) => makeApiCall(
@@ -162,28 +173,48 @@ Future<InProgressProcessOutcome> processInProgressConversationOutcome({
         method: request.method,
         body: request.body,
         retries: 1,
+        canSend: canSend,
         retryServerErrors: false,
       );
 
   final send = sendRequest ?? sendProductionRequest;
-  var response = await send(request);
-  if (isRetryableConversationProcessingResponse(response)) {
+  CreateConversationResponse? decoded;
+  Future<http.Response?> attempt() async {
+    if (canSend?.call() == false) return null;
+    final response = await send(request);
+    if (canSend?.call() == false) return null;
+    decoded = response != null && response.statusCode == 200 && !endAcceptedWithNoConversationYet(response)
+        ? await ConversationApi.decodeOffUi(response.body, _decodeFinish)
+        : null;
+    return canSend?.call() == false ? null : response;
+  }
+
+  bool waiting(http.Response? reply) {
+    final row = decoded?.conversation;
+    return finalizeId != null &&
+        (reply?.statusCode == 503 || (row?.id == finalizeId && row?.status == ConversationStatus.in_progress));
+  }
+
+  var response = await attempt();
+  if (waiting(response) || isRetryableConversationProcessingResponse(response)) {
     final delay = parseApiRetryAfter(response!, DateTime.now) ?? const Duration(seconds: 2);
     await (waitBeforeRetry ?? (duration) => Future<void>.delayed(duration))(delay);
-    // This typed failure rolls back admission, so replay the same request once.
-    // Other 5xx responses may have left work in flight.
-    response = await send(request);
+    // Only retry typed admission failures or the idempotent exact close.
+    response = await attempt();
   }
-  if (response == null) return const InProgressProcessOutcome(absence: ProcessAbsence.transport);
+  if (response == null || waiting(response)) return const InProgressProcessOutcome(absence: ProcessAbsence.transport);
   Logger.debug('createConversationServer: ${response.statusCode}');
   if (response.statusCode == 200) {
     if (endAcceptedWithNoConversationYet(response)) {
       Logger.debug('processInProgressConversation: End stored; its conversation has not landed yet');
       return InProgressProcessOutcome(absence: ProcessAbsence.notFound, endStoredAt: endedAt);
     }
-    final parsed = CreateConversationResponse.fromGeneratedWireJson(jsonDecode(response.body) as Map<String, dynamic>);
+    final parsed = decoded!;
     if (parsed.conversation == null) {
       return InProgressProcessOutcome(response: parsed, absence: ProcessAbsence.emptyBody);
+    }
+    if (finalizeId != null && parsed.conversation!.id != finalizeId) {
+      return const InProgressProcessOutcome(absence: ProcessAbsence.transport);
     }
     return InProgressProcessOutcome(response: parsed);
   } else if (isBenignInProgressConversationCreateStatus(response.statusCode)) {

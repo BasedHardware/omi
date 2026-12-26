@@ -34,6 +34,73 @@ extension _MicrophoneCapture on CaptureController {
     }
   }
 
+  // Stop retires the recording, not its account. Keep both the recognizer and the HTTP
+  // close tied to the detached listen connection even if the user starts another recording.
+  Future<InProgressProcessOutcome?>? _finishPhoneTranscript(
+    _ConversationClose close,
+    DateTime tappedAt,
+    Future<InProgressProcessOutcome> Function(String, bool Function()) process,
+  ) {
+    if (!_capture.state.phoneOwns || _microphone != null || !close.customStt) return null;
+    final service = _socket;
+    final socket = service?.socket;
+    if (service == null || socket is! CompositeTranscriptionSocket || customSttPollingSocket(socket) == null) {
+      return null;
+    }
+    final binding = _liveSocketIdentity;
+    final owner = _preferences.uid;
+    final recording = close.recordingId;
+    // Listen initially proposes this client's recording ID. A conversation_session
+    // event on this socket takes precedence, including after a silence rollover.
+    if (recording == null ||
+        recording.isEmpty ||
+        service.clientConversationId != recording ||
+        binding?.recordingId != recording ||
+        binding?.uid != owner) {
+      return null;
+    }
+    final original = service.liveRecording?.recordingId ?? recording;
+    bool owns() =>
+        !_captureControllerDisposed &&
+        !lifetime.isClosed &&
+        owner.isNotEmpty &&
+        _auth.isSignedIn() &&
+        owner == _preferences.uid &&
+        _closeStoreIsCurrent(close);
+    socket.prepareForStop(tappedAt, owns);
+    final lease = Platform.isIOS ? SyncTransferKeepAlive.instance.acquireScoped() : null;
+    final drain = _abandonTranscriptionSocket(reason: 'microphone stopped', userStop: true);
+    Future<void> mark(String id, bool incomplete) async {
+      try {
+        final cut = await close.snapshot;
+        if (cut != null && owns()) await cut.setTranscriptPending(id, incomplete: incomplete);
+      } catch (error) {
+        Logger.error('Could not persist phone transcript status: ${error.runtimeType}');
+      }
+    }
+
+    return (() async {
+      try {
+        // A process kill cannot run finally. Save the conservative state before
+        // waiting for the provider, and clear only our own mark after admission.
+        final pending = mark(original, true);
+        await drain;
+        if (!owns()) return null;
+        final id = service.lastStopConversationId ?? original;
+        final result = await process(id, owns);
+        if (!owns()) return null;
+        await pending;
+        final incomplete = socket.transcriptIncomplete ||
+            result.response?.conversation == null ||
+            result.response?.conversation?.status == ConversationStatus.in_progress;
+        await mark(id, incomplete);
+        return owns() ? result : null;
+      } finally {
+        if (lease != null) unawaited(lease.then((release) => release()));
+      }
+    })();
+  }
+
   Future<void> _restoreMicrophonePolicy(bool? muted) async {
     final uid = _capture.state.active?.accountId;
     _recordingTelemetry.complete(reason: _micStopReason);

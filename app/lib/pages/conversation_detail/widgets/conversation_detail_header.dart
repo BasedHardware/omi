@@ -22,6 +22,7 @@ import 'package:omi/pages/conversations/home/home_model.dart' show isUnnamedUnfi
 import 'package:omi/pages/conversations/widgets/move_to_folder_sheet.dart';
 import 'package:omi/providers/conversations_v3_provider.dart';
 import 'package:omi/providers/folder_provider.dart';
+import 'package:omi/providers/sync_provider.dart';
 import 'package:omi/providers/transcription_pending_conversations.dart';
 import 'package:omi/utils/conversations/capture_groups.dart';
 import 'package:omi/utils/conversations/conversation_title.dart';
@@ -59,6 +60,8 @@ class ConversationDetailHeader extends StatelessWidget {
         conversation.v3?.tileState == ConversationTileState.live &&
         LiveConversationPauseButton.pausedFor(context, conversation);
     final recordings = CaptureGroupPresentation.recordings(conversation);
+    final incomplete = context.select<SyncProvider?, bool>(
+        (sync) => sync?.derivedWals.hasIncompleteTranscript(SharedPreferencesUtil().uid, conversation.id) ?? false);
     return Padding(
       padding: const EdgeInsets.fromLTRB(OmiSpacing.md, OmiSpacing.xxs, OmiSpacing.md, OmiSpacing.sm),
       child: Column(
@@ -84,7 +87,7 @@ class ConversationDetailHeader extends StatelessWidget {
                 crossAxisAlignment: WrapCrossAlignment.center,
                 children: [
                   _whenChip(context, conversation, paused: paused),
-                  if (conversation.captureCoverage == 'incomplete')
+                  if (conversation.captureCoverage == 'incomplete' || incomplete)
                     ConversationDetailChip(
                       key: const Key('conversation_partial_recording'),
                       icon: const Icon(Icons.mic_none_outlined),

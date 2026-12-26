@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:omi/utils/logger.dart';
+import 'package:omi/utils/off_ui_isolate.dart';
 import 'package:omi/utils/reliability_experiments.dart';
 import 'package:omi/backend/http/api/conversations.dart';
 import 'package:omi/backend/http/api_result.dart';
@@ -39,6 +40,71 @@ http.Response retryableProcessingFailure({String retryAfter = '2'}) => http.Resp
 /// non-injectable makeApiCall / crashReporter singletons.
 void main() {
   setUpAll(() => Env.init(_TestEnv()));
+
+  group('finish a detached recording', () {
+    http.Response reply(String id, ConversationStatus status) {
+      final saved = ServerConversation(
+          id: id, createdAt: DateTime.utc(2026, 12, 26), structured: Structured('Saved', ''), status: status);
+      return http.Response(jsonEncode({'conversation': saved.toJson(), 'messages': []}), 200);
+    }
+
+    test('a large Finish reply crosses the isolate boundary once without capturing the sender', () async {
+      final previous = conversationListBackgroundParseBytes;
+      addTearDown(() => conversationListBackgroundParseBytes = previous);
+      conversationListBackgroundParseBytes = 0;
+      final completed = offUiIsolateWorkerCompletions;
+      final fallbacks = offUiIsolateFallbacks;
+      final result = await processInProgressConversationOutcome(
+        finalizeId: 'old',
+        sendRequest: (_) async => reply('old', ConversationStatus.processing),
+      );
+      expect(result.response?.conversation?.id, 'old');
+      expect(offUiIsolateWorkerCompletions, completed + 1);
+      expect(offUiIsolateFallbacks, fallbacks);
+    });
+
+    for (final code in [503, 200, 404, 409]) {
+      test('HTTP $code stays on the same ID and never sends a current-recording cut', () async {
+        final urls = <String>[];
+        final outcome = await processInProgressConversationOutcome(
+            finalizeId: 'old',
+            liveConversationId: 'new',
+            endedAt: DateTime.utc(2026, 12, 26),
+            waitBeforeRetry: (_) async {},
+            reportUnexpectedResponse: (_) {},
+            sendRequest: (request) async {
+              urls.add(request.url);
+              expect(jsonDecode(request.body), isEmpty);
+              expect(request.headers.containsKey('X-Omi-Ended-At'), isFalse);
+              if (urls.length > 1) return reply('old', ConversationStatus.processing);
+              return code == 200 ? reply('old', ConversationStatus.in_progress) : http.Response('{}', code);
+            });
+        final retried = code == 200 || code == 503;
+        expect(urls, List.filled(retried ? 2 : 1, 'https://api.example.test/v1/conversations/old/finalize'));
+        expect(outcome.response?.conversation?.id, retried ? 'old' : null);
+      });
+    }
+
+    test('account change cancels a retry and a mismatched response never binds', () async {
+      var issued = 0;
+      var owns = true;
+      final cancelled = await processInProgressConversationOutcome(
+          finalizeId: 'old',
+          canSend: () => owns,
+          waitBeforeRetry: (_) async {
+            owns = false;
+          },
+          sendRequest: (_) async {
+            issued++;
+            return http.Response('{}', 503);
+          });
+      expect(issued, 1);
+      expect(cancelled.response, isNull);
+      final wrong = await processInProgressConversationOutcome(
+          finalizeId: 'old', sendRequest: (_) async => reply('new', ConversationStatus.processing));
+      expect(wrong.response, isNull);
+    });
+  });
 
   group('isBenignInProgressConversationCreateStatus', () {
     test('404 is benign (WS already finalized the conversation) — no crash', () {

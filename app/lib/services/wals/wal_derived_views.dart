@@ -360,7 +360,19 @@ class WalDerivedViews {
   bool get hasPhoneBackups => _backupCount > 0;
   int get phoneBackupSeconds => _backupSeconds;
 
+  // Multiple files can belong to one close. Read the same incremental index as the backup counts.
+  final _incomplete = <(String, String), int>{};
+  bool hasIncompleteTranscript(String owner, String id) => _incomplete.containsKey((owner, id));
+
   void _countPhone(_ViewEntry entry, int delta) {
+    if (entry.incomplete case final key?) {
+      final count = (_incomplete[key] ?? 0) + delta;
+      if (count == 0) {
+        _incomplete.remove(key);
+      } else {
+        _incomplete[key] = count;
+      }
+    }
     if (!entry.processing.isPhonePending) return;
     final seconds = max(0, entry.seconds) * delta;
     if (entry.processing == WalProcessing.phoneAllowance) {
@@ -677,7 +689,13 @@ class _ViewBucket {
 class _ViewEntry {
   factory _ViewEntry(Wal w) => _ViewEntry._(w, w.syncDisplayState, _moving(w));
   _ViewEntry._(Wal w, this.display, bool moving)
-      : processing = w.processing,
+      : incomplete = w.keptForTranscriptRecovery &&
+                w.onDeviceOnly &&
+                (w.ownerUid?.isNotEmpty ?? false) &&
+                (w.conversationId?.isNotEmpty ?? false)
+            ? (w.ownerUid!, w.conversationId!)
+            : null,
+        processing = w.processing,
         reviewable = w.canReviewPhoneAudio,
         linkedKept = w.isLinkedAudioKept,
         id = w.id,
@@ -719,6 +737,7 @@ class _ViewEntry {
   final WalSyncDisplayState display;
   final int start;
   final int seconds;
+  final (String, String)? incomplete;
   final Object recording;
   final int? expires;
   final bool allowanceHeld;

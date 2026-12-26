@@ -8,6 +8,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:omi/backend/http/api/conversations.dart';
 import 'package:omi/backend/preferences.dart';
+import 'package:omi/backend/schema/bt_device/bt_device.dart' show BleAudioCodec;
 import 'package:omi/backend/schema/conversation.dart';
 import 'package:omi/backend/schema/structured.dart';
 import 'package:omi/backend/schema/transcript_segment.dart';
@@ -21,11 +22,23 @@ import 'package:omi/pages/conversation_detail/widgets.dart';
 import 'package:omi/pages/conversation_detail/widgets/conversation_detail_header.dart';
 import 'package:omi/providers/conversation_provider.dart';
 import 'package:omi/providers/folder_provider.dart';
+import 'package:omi/providers/sync_provider.dart';
 import 'package:omi/providers/transcription_pending_conversations.dart';
+import 'package:omi/services/wals/wal.dart';
+import 'package:omi/services/wals/wal_derived_sync_views.dart';
 import 'package:omi/services/experiments/summary_generation_gate.dart';
 import 'package:omi/ui/ui.dart';
+import '../helpers/render_shells.dart' show captureRenderFrame, loadFonts, omiRenderOutput;
 import '../helpers/reprocess_fakes.dart';
 import '../helpers/transcription_hold_wire.dart';
+
+class _PhoneFiles extends ChangeNotifier with WalDerivedSyncViews implements SyncProvider {
+  @override
+  final allWals = <Wal>[];
+  void changed() => notifyListeners();
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
 
 TranscriptSegment _segment(String text) => TranscriptSegment(
       id: 'seg',
@@ -477,6 +490,44 @@ void main() {
     ));
     expect(field.decoration!.hintText, 'Venue talk.');
     expect(field.decoration!.hintText, isNot(l10n.untitledConversation));
+  });
+
+  testWidgets('a local transcript timeout marks just the linked conversation for this account', (tester) async {
+    SharedPreferencesUtil().uid = 'owner';
+    final conversation = _conversation();
+    final detail = _detail(conversation);
+    final folders = FolderProvider(foldersFetcher: () async => []);
+    final files = _PhoneFiles();
+    addTearDown(detail.dispose);
+    addTearDown(folders.dispose);
+    addTearDown(files.dispose);
+    final file =
+        Wal(timerStart: 1, codec: BleAudioCodec.opus, seconds: 15, status: WalStatus.miss, storage: WalStorage.disk)
+          ..onDeviceOnly = true
+          ..conversationId = conversation.id
+          ..ownerUid = 'other'
+          ..keptForTranscriptRecovery = true;
+    files.allWals.add(file);
+    const key = Key('partial-detail');
+    if (omiRenderOutput.isNotEmpty) await loadFonts();
+    final header = Material(color: OmiColors.surface0, child: ConversationDetailHeader(onOpenRecordings: (_) {}));
+    final frame = RepaintBoundary(key: key, child: SizedBox(width: 390, child: header));
+    final body = ChangeNotifierProvider<SyncProvider>.value(
+      value: files,
+      child: SingleChildScrollView(child: Align(alignment: Alignment.topLeft, child: frame)),
+    );
+    await tester.pumpWidget(_app(detail, body, folders: folders));
+    final badge = find.byKey(const Key('conversation_partial_recording'));
+    expect(badge, findsNothing);
+    file.ownerUid = 'owner';
+    files.changed();
+    await tester.pumpAndSettle();
+    expect(badge, findsOneWidget);
+    await captureRenderFrame(tester, 'stop-partial', boundaryKey: key, precache: false, pixelRatio: 2);
+    file.keptForTranscriptRecovery = false;
+    files.changed();
+    await tester.pumpAndSettle();
+    expect(badge, findsNothing);
   });
 
   for (final coverage in <String?>['incomplete', 'mapped', 'unknown', null]) {

@@ -129,7 +129,8 @@ void main() {
       socket.send(Uint8List.fromList([1]));
       socket.flushNow();
       socket.stop();
-      async.elapse(const Duration(seconds: 10));
+      async.elapse(AudioPollingConfig.defaultStopDrainLimit);
+      expect(socket.transcriptIncomplete, isTrue);
       provider.pending.complete(SttTranscriptionResult(segments: [SttSegment(text: 'late', start: 0, end: 1)]));
       async.flushMicrotasks();
       expect(listener.messages, isEmpty);

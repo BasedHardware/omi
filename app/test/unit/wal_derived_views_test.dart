@@ -11,6 +11,29 @@ Wal _row(int start, WalStatus status, {WalStorage storage = WalStorage.disk}) =>
     Wal(timerStart: start, codec: BleAudioCodec.opus, seconds: 30, status: status, storage: storage);
 
 void main() {
+  test('the last incomplete phone file clears only its own conversation and owner', () {
+    Wal part(int index) => _row(index, WalStatus.miss)
+      ..ownerUid = 'owner'
+      ..onDeviceOnly = true
+      ..conversationId = 'a'
+      ..keptForTranscriptRecovery = true;
+    final first = part(1);
+    final second = part(2);
+    final view = WalDerivedViews([first, second]);
+    addTearDown(view.dispose);
+    expect(view.hasIncompleteTranscript('owner', 'a'), isTrue);
+    expect(view.hasIncompleteTranscript('other', 'a'), isFalse);
+    first.keptForTranscriptRecovery = false;
+    view.refresh();
+    expect(view.hasIncompleteTranscript('owner', 'a'), isTrue);
+    second.conversationId = 'b';
+    view.refresh();
+    expect(view.hasIncompleteTranscript('owner', 'a'), isFalse);
+    expect(view.hasIncompleteTranscript('owner', 'b'), isTrue);
+    view.sync([first]);
+    expect(view.hasIncompleteTranscript('owner', 'b'), isFalse);
+  });
+
   test('legacy pending lists and counts only the phone copy of an uploaded device twin', () {
     final device = _row(1700000000, WalStatus.miss, storage: WalStorage.sdcard);
     final phone = _row(1700000000, WalStatus.uploaded)..originalStorage = WalStorage.sdcard;

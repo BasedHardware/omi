@@ -4541,24 +4541,53 @@ class CaptureController extends ChangeNotifier
         return;
       }
       _resetLiveConversationWindow();
-      final Future<InProgressProcessOutcome> request = _processInProgressOutcomeOverride != null
-          ? _processInProgressOutcomeOverride!()
-          : _processInProgressConversationOverride != null
-              ? _processInProgressConversationOverride!().then((result) =>
-                  InProgressProcessOutcome(response: result, absence: result == null ? ProcessAbsence.transport : null))
-              : processInProgressConversationOutcome(
-                  liveConversationId: liveConversationId,
-                  endedAt: endedAt,
-                  endTappedAt: endTappedAt,
-                  liveTail: liveTail,
-                  endId: end?.endId,
-                  endLane: endLane,
-                  endBarrier: end?.barrier,
-                  sendRequest: _processRequestSender);
+      Future<InProgressProcessOutcome> process([String? exactId, bool Function()? owns]) =>
+          _processInProgressOutcomeOverride != null
+              ? _processInProgressOutcomeOverride!()
+              : _processInProgressConversationOverride != null
+                  ? _processInProgressConversationOverride!().then((result) => InProgressProcessOutcome(
+                      response: result, absence: result == null ? ProcessAbsence.transport : null))
+                  : processInProgressConversationOutcome(
+                      finalizeId: exactId,
+                      canSend: owns,
+                      liveConversationId: liveConversationId,
+                      endedAt: endedAt,
+                      endTappedAt: endTappedAt,
+                      liveTail: liveTail,
+                      endId: end?.endId,
+                      endLane: endLane,
+                      endBarrier: end?.barrier,
+                      sendRequest: _processRequestSender);
+      // StopPhoneLiveStage has already turned off input and verified the disk copy. Release the
+      // coordinator now. Only the old socket and its own Process Now request wait for the text.
+      final tail = manualFinish ? _finishPhoneTranscript(close, endTappedAt, process) : null;
+      final Future<InProgressProcessOutcome?> request;
+      if (tail == null) {
+        final immediate = process();
+        request = immediate;
+        if (confirmedProcessing) _lastProcessRequest = immediate;
+        _processInFlight = immediate.then((_) {}, onError: (_) {});
+      } else {
+        if (confirmedProcessing) {
+          _lastProcessRequest = Future.value(const InProgressProcessOutcome(awaitingLastWords: true));
+        }
+        _processInFlight = null;
+        request = tail;
+      }
       requestAdmitted = true;
-      if (confirmedProcessing) _lastProcessRequest = request;
-      _processInFlight = request.then((_) {}, onError: (_) {});
       request.then<void>((outcome) async {
+        if (outcome == null) {
+          // The account owning the detached close was retired.
+          close.bind(null);
+          _pendingProcessCloses.remove(close);
+          if (_captureControllerDisposed || !_closeStoreIsCurrent(close) || lifetime.isClosed) return;
+          if (ordinal == _endOrdinal) forget();
+          actions.onManualFinishSettled(placeholder, null, showFailure: false);
+          if (placeholderOwner == _processingPlaceholderOwner) {
+            actions.removeProcessingConversation(OptimisticProcessingPlaceholder.id);
+          }
+          return;
+        }
         forget();
         // Bind before any asynchronous publication and before awaiting the ordered stamp slot.
         final saved = outcome.response?.conversation;
@@ -4570,7 +4599,10 @@ class CaptureController extends ChangeNotifier
             _unansweredEndAt = null;
             _unansweredEndCheckpoint = null;
           }
-          if (saved?.status != ConversationStatus.in_progress) liveWordsOnEndAccepted?.call(endedAt);
+          if (saved?.status != ConversationStatus.in_progress &&
+              (tail == null || ordinal == _endOrdinal && activeRecordingId == null)) {
+            liveWordsOnEndAccepted?.call(endedAt);
+          }
         }
         close.bind(conversationId);
         _pendingProcessCloses.remove(close);
