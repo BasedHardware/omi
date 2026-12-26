@@ -248,7 +248,9 @@ class _OnboardingWrapperState extends State<OnboardingWrapper> with SingleTicker
       Logger.error('Sign-out from the held paywall failed: ${error.runtimeType}');
       (OnboardingWrapper.reopenForTesting ?? reopenApp)();
       final root = globalNavigatorKey.currentContext;
-      if (root != null && root.mounted) OmiFeedback.error(root, root.l10n.somethingWentWrong);
+      if (root == null || !root.mounted) return;
+      OmiFeedback.error(root, root.l10n.somethingWentWrong,
+          actionLabel: root.l10n.tryAgain, onAction: () => unawaited(_signOutWhileHeld()));
     }
   }
 

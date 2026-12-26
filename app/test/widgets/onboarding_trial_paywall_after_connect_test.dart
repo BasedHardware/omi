@@ -1487,7 +1487,8 @@ void main() {
 
       testWidgets('a failed sign-out opens the app again instead of a page that can be closed', (tester) async {
         final world = await _launch(tester, stored: planned(_hardStart));
-        OnboardingWrapper.signOutForTesting = () async => throw StateError('offline');
+        var tries = 0;
+        OnboardingWrapper.signOutForTesting = () async => ++tries == 1 ? throw StateError('offline') : null;
         OnboardingWrapper.reopenForTesting = () => unawaited(globalNavigatorKey.currentState!.pushAndRemoveUntil(
             MaterialPageRoute<void>(builder: (_) => const Scaffold(body: Text('opened again'))), (_) => false));
         await confirmSignOut(tester);
@@ -1495,6 +1496,9 @@ void main() {
         expect(find.byType(TrialPaywallPage), findsNothing);
         expect(find.byType(TrialUpsellContent), findsNothing);
         expect(world.stored(_paywallKey), 'presented');
+        await tester.tap(find.text('Try Again')); // signs out again, with the setup page long gone
+        await _settle(tester);
+        expect(tries, 2);
         expect(tester.takeException(), isNull);
         await tester.pump(const Duration(seconds: 10));
       });
