@@ -11,12 +11,20 @@ from google.cloud import firestore
 from database import _client, conversation_merge_jobs, conversation_tombstones, go_conversation_purge, merged_sources
 from database import review_overlay_merge, session_audio_purge_jobs as later_erasures
 from database import conversations as conversations_db
-from database.legal_holds import LegalHoldActive
+from database.legal_holds import LEGAL_HOLD_SCHEMA_VERSION, LEGAL_HOLDS_COLLECTION, LegalHoldActive
 from services import conversation_frame_evidence
 from utils.conversations import merge_conversations as merge
 from utils.other import lake_wipe
 
 PLACES = ('chunks', 'raw-live', 'audio-outbox', 'record-wal')
+# The parts of the service that run erasures again later are set up.
+SETTINGS = {
+    'GO_BATCH_WORKERD_URL': 'https://workerd.invalid',
+    'ACCOUNT_DELETION_DISPATCH_MODE': 'cloud_tasks',
+    'ACCOUNT_DELETION_HANDLER_URL': 'https://handler.invalid/run',
+    'ACCOUNT_DELETION_TASKS_QUEUE': 'erasures',
+    'SYNC_TASKS_INVOKER_SA': 'invoker@invalid',
+}
 
 
 def row_of(cid):
@@ -151,12 +159,12 @@ def into(target, bound=True, **fields):
 def world(monkeypatch):
     def build(**rows):
         db = World(**rows)
-        monkeypatch.setenv('GO_BATCH_WORKERD_URL', 'https://workerd.invalid')
+        for name, value in SETTINGS.items():
+            monkeypatch.setenv(name, value)
         monkeypatch.setattr(firestore, 'transactional', lambda body: body)
         monkeypatch.setattr(_client, 'run_transactional', lambda client, body, *args, **_: body(Writer(), *args))
         monkeypatch.setattr(_client, 'db', db)
         monkeypatch.setattr(conversation_tombstones, 'db', db)
-        monkeypatch.setattr(merged_sources, '_later_erasures_run', lambda: True)
         monkeypatch.setattr('database.batch_pipeline_purge.purge_batch_owner', lambda *a, **k: 0)
         monkeypatch.setattr('database.from_segments_chunks.purge_chunks', lambda *a, **k: None)
         for name in ('_purge_rederive_priors', 'record_survivor_deleted'):
@@ -413,10 +421,14 @@ def test_a_full_page_of_listings_answers_nothing(world):
 
 
 @pytest.mark.parametrize('reason', BROKEN)
-def test_a_legal_hold_keeps_the_source(world, monkeypatch, reason):
+def test_a_legal_hold_keeps_the_source(world, reason):
     db = broken(world, reason)
     before = db.state('d')
-    monkeypatch.setattr(conversation_tombstones, '_held', lambda *a: True)
+    db.rows[(LEGAL_HOLDS_COLLECTION, 'u')] = {
+        'schema_version': LEGAL_HOLD_SCHEMA_VERSION,
+        'issuer': 'admin',
+        'active': True,
+    }
     with pytest.raises(LegalHoldActive):
         delete('s')
     assert db.state('d') == before
@@ -555,10 +567,9 @@ def test_a_failed_read_of_a_source_fails_the_delete_before_it_writes(world, unre
 
 
 @pytest.fixture
-def manual_merge(world, monkeypatch):
+def manual_merge(world):
     """``a`` lists a source with no row or mark. The two real steps of merging ``a`` and ``b`` into ``n``: the commit
     that moves the words, and the clean-up of a source."""
-    monkeypatch.setattr(merge, 'is_conversation_batch_purge_dispatch_configured', lambda: True)
 
     def build(**a):
         db = world(a={'sync_merged_from': ['lost'], **a}, b={}, n={}, m={}, lost={})
@@ -619,16 +630,13 @@ def test_the_ids_follow_the_words_through_a_second_merge(manual_merge, second):
 
 
 @pytest.mark.parametrize('reason', BROKEN)
-def test_a_manual_merge_passes_on_every_source_it_cannot_place(world, monkeypatch, reason):
-    monkeypatch.setattr(merge, 'is_conversation_batch_purge_dispatch_configured', lambda: True)
+def test_a_manual_merge_passes_on_every_source_it_cannot_place(world, reason):
     db = broken(world, reason, b={}, n={})
     before, count = db.state('d'), counted('passed_on', reason)
     review_overlay_merge.transfer('u', ['s', 'b'], 'n', firestore_client=db)
     assert db.rows[row_of('n')][FIELD] == ['d']
     # Until its clean-up is over, the source still lists it and is not hidden, so nothing is erased.
-    with pytest.MonkeyPatch.context() as patched:
-        patched.setattr(conversation_tombstones, '_held', lambda *a: False)
-        assert merged_sources.claim('u', 'n', ['d']) == []
+    assert merged_sources.claim('u', 'n', ['d']) == []
     for cid in ('s', 'b'):
         merge.delete_conversation_with_sync_sources('u', cid, merged_into='n')
     assert db.state('d') == before and counted('passed_on', reason) == count + 1
@@ -637,8 +645,7 @@ def test_a_manual_merge_passes_on_every_source_it_cannot_place(world, monkeypatc
 
 
 @pytest.mark.parametrize('reason', BROKEN)
-def test_a_merge_that_is_undone_leaves_the_source_on_its_first_list_only(world, monkeypatch, reason):
-    monkeypatch.setattr(merge, 'is_conversation_batch_purge_dispatch_configured', lambda: True)
+def test_a_merge_that_is_undone_leaves_the_source_on_its_first_list_only(world, reason):
     db = broken(world, reason, b={}, n={})
     before = copy.deepcopy(db.rows)
     db.rows[row_of('b')]['deleted'] = True  # Deleted meanwhile: the commit that moves the words refuses.
