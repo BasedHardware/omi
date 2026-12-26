@@ -13,8 +13,10 @@ from tests.unit.fixtures.cap_rollout import full_cap_dispatch_rollout  # noqa: F
 from tests.unit.test_batch_provider_stt import world  # noqa: F401
 from tests.unit.test_desktop_batch_only import host
 from tests.unit.test_listen_runtime_regressions import _heartbeat_runtime
+from tests.unit.test_sync_capture_time_skew import client  # noqa: F401
 from tests.unit.test_sync_future_recovery_admission import admission  # noqa: F401
 from tests.unit.test_sync_pre_connection_gate import recording, send
+from tests.unit.test_sync_receipt_clock_anchor import anchors  # noqa: F401
 from utils import rollout_cohorts, stt_cap_dispatch as cap
 from utils.batch_pipeline.provider_stt_admission import SttRoute
 from utils.observability.stt_cap_dispatch import DispatchPath, DispatchReason

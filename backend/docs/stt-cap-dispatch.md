@@ -105,7 +105,7 @@ sound itself is kept:
 
 | Sound | What happens |
 |---|---|
-| Upload | `POST /v2/sync-local-files` answers the capacity pause (429, `backfill_capacity`, `Retry-After: 86400`, or 60 while the list is unread) before it stores anything. The phone keeps the file. It tries again after a day, and after each start of the app, because the pause lives in the app's memory: that try sends up to five minutes of sound, which the server throws away. |
+| Upload | `POST /v2/sync-local-files` answers the capacity pause (429, `backfill_capacity`, `Retry-After: 86400`, or 60 while the list is unread) before it stores anything. The phone keeps the file. It tries again after a day, and after each start of the app, because the pause lives in the app's memory: that try sends up to five minutes of sound, which the server throws away. The part of an iPhone that uploads while the phone is locked does not know the pause and tries each new file up to nine times. No try is counted against a file, but a file that is older than `SYNC_BACKFILL_MAX_AGE_SECONDS` (60 days) when the owner comes off the list is refused for good. |
 | Live session | Nothing is sent to a recogniser. The sound goes to the held store, as past a spent allowance, and no release sends it on while the owner is listed. An open session that is not checked at each packet (its sound goes to the queue, or no spending check applied when it started) is closed with 1013 within ten seconds and reconnects into the held store. |
 | Piece already in the Python queue | Waits with `server_text_off`; its attempt is given back. |
 | Piece already in the Go queue | Goes back to `pending` for an hour with its attempt. Its copy in `session-staging/` is still deleted 14 days after the upload, so decide before then. |
