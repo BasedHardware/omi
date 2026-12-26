@@ -81,6 +81,15 @@ extension _WalCleanup on LocalWalSyncImpl {
   Future<Map<Wal, int>> _probeCopies(List<Wal> copies, int generation, {bool existenceOnly = false}) async {
     final sizes = HashMap<Wal, int>.identity();
     if (copies.isEmpty) return sizes;
+    if (!existenceOnly && (!_useSqliteWorker || _walFileLengthOverride != null)) {
+      for (var i = 0; i < copies.length && _isCurrent(generation); i++) {
+        if (i > 0 && i % 100 == 0) await Future<void>.delayed(Duration.zero);
+        final wal = copies[i];
+        final length = await (_walFileLengthOverride ?? _walFileLength)(wal);
+        if (length != null) sizes[wal] = length;
+      }
+      return sizes;
+    }
     final documents = (await getApplicationDocumentsDirectory()).path;
     String? cache;
     for (var start = 0; start < copies.length && _isCurrent(generation); start += 100) {
@@ -201,12 +210,16 @@ extension _WalCleanup on LocalWalSyncImpl {
           if (batch.isEmpty) continue;
           if (!batch.every(allowed)) break;
           walReferenceCheckVisitsForTesting += batch.length;
-          final result = await WalFileManager.cleanupBatch(plan.generation, rows, counts);
-          if (result == null || !_isCurrent(generation)) break;
+          final result = await WalFileManager.cleanupBatch(plan.generation, rows, counts,
+              automatic: !purge && batch.any((wal) => !wal.playbackCopy));
+          if (result == null || (purge && !_isCurrent(generation))) break;
           plan.counts.addAll(result.remaining);
           for (final i in result.removed) {
             final wal = batch[i];
-            if (!_isTrackedWal(wal) || walRowKey(wal) != keys[i] || key(wal) != rows[i][1] || !eligible(wal)) continue;
+            // Retirement can stamp a previously ownerless row. Match the same
+            // object and file binding before recording an unlink already done.
+            if (!_isTrackedWal(wal) || key(wal) != rows[i][1] || wal.liveFileWriteId != rows[i][2]) continue;
+            if (_isCurrent(generation) && (walRowKey(wal) != keys[i] || !eligible(wal))) continue;
             gone.add(wal);
             if (pending(wal) != null) _receiptlessDirectorySyncPending.remove(wal.id);
           }

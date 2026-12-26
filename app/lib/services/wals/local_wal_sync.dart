@@ -115,6 +115,7 @@ import 'package:omi/services/experiments/client_refactor_flags.dart';
 import 'package:omi/services/wals/upload_trace.dart';
 import 'package:omi/services/wals/upload_health.dart';
 import 'package:omi/services/wals/local_audio_retention.dart';
+import 'package:omi/services/wals/retention_permit.dart';
 import 'package:omi/services/phone_first/phone_first.dart';
 
 part 'capture_committed_custody.dart';
@@ -608,6 +609,7 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
     _heldWalSignal.clearUserData();
     _orphanFrameCache = const OrphanAudioFrameCache.empty();
     stopReceiptWait();
+    RetentionPermit.cancel();
     _sessionGeneration++;
     _onDeviceClaims.clear();
     DrainedAudioCustody.clearApproval();
@@ -1489,6 +1491,7 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
   Future<void> stop() async {
     final pending = _stopDrain;
     if (pending != null) return pending;
+    _cancelBlockedCleanup();
     _orphanFrameCache = const OrphanAudioFrameCache.empty();
     final generation = _sessionGeneration;
     BleBridge.instance.removeBatchRecordingFinalizedListener(
@@ -1660,6 +1663,7 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
 
   @override
   void setDeviceInfo(String? deviceId, String? deviceModel) {
+    if (deviceId != _deviceId) _cancelBlockedCleanup();
     if (deviceId == 'phone-mic') sourceDeviceType = null;
     _bufferDeviceType = sourceDeviceType;
     if (deviceId != _deviceId) _refusedRecordingWrite = null;
@@ -2780,18 +2784,8 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
     final sizes = HashMap<Wal, int>.identity();
     if (estimatedKept > policy.capBytes * 0.8 || lowDisk) {
       // Use real sizes for recent and speech-protected audio when approaching a storage limit.
-      if (_useSqliteWorker && _walFileLengthOverride == null) {
-        sizes.addAll(await _probeCopies(keptByAge, generation));
-        if (!_isCurrent(generation)) return 0;
-      } else {
-        for (var i = 0; i < keptByAge.length; i++) {
-          if (i > 0 && i % 100 == 0) await Future<void>.delayed(Duration.zero);
-          final wal = keptByAge[i];
-          final length = await (_walFileLengthOverride ?? _walFileLength)(wal);
-          if (!_isCurrent(generation)) return 0;
-          if (length != null) sizes[wal] = length;
-        }
-      }
+      sizes.addAll(await _probeCopies(keptByAge, generation));
+      if (!_isCurrent(generation)) return 0;
     }
     int sizeOf(Wal wal) => sizes[wal] ?? LocalAudioRetention.estimatedBytes(wal);
     final doomed = policy.select(
@@ -2807,7 +2801,7 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
     }
     final allowed = await _warnBeforeCleanup(doomed, generation);
     if (!_isCurrent(generation)) return 0;
-    doomed.removeWhere((wal) => !allowed.contains(wal));
+    doomed.removeWhere((wal) => !allowed(wal));
     if (doomed.isEmpty) return 0;
     final protectedAtSelection = HashSet<Wal>.identity()
       ..addAll(doomed.where((wal) => LocalAudioRetention.speechAgeProtected(wal, nowSeconds)));
@@ -2820,7 +2814,8 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
           LocalAudioRetention.deletable(wal) &&
           !_playbackLeases.containsKey(wal.id) &&
           (!LocalAudioRetention.speechAgeProtected(wal, nowSeconds) || protectedAtSelection.contains(wal)) &&
-          (!ageRemovals.contains(wal) || policy.expiresByAge(wal, nowSeconds)),
+          (!ageRemovals.contains(wal) || policy.expiresByAge(wal, nowSeconds)) &&
+          allowed(wal),
       sizeOf: sizeOf,
       onRemoved: (wal) {
         if (ageRemovals.contains(wal) && LocalAudioRetention.speechAgeProtected(wal, nowSeconds)) {
@@ -3158,9 +3153,10 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
       }
     }
     if (candidates.isEmpty) return 0;
-    final warned = await _warnBeforeCleanup(candidates.map((c) => c.$1).toList(), generation);
+    final noticeAllows = await _warnBeforeCleanup(candidates.map((c) => c.$1).toList(), generation);
     if (!allowed()) return 0;
-    candidates.removeWhere((c) => !warned.contains(c.$1));
+    bool canReclaim(Wal wal) => noticeAllows(wal) && eligible(wal);
+    candidates.removeWhere((c) => !canReclaim(c.$1));
     if (candidates.isEmpty) return 0;
     var revision = _retentionRevision;
     await _refreshWatchCoverageFor(candidates.map((c) => c.$1));
@@ -3194,7 +3190,7 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
             final stamp = verified[wal];
             if (stamp == null) continue;
             if (!allowed() || revision != _retentionRevision) return;
-            if (eligible(wal) && reclaimConfirmedCopy(fullPath(wal), wal.liveFileWriteId, stamp)) acknowledge(i);
+            if (canReclaim(wal) && reclaimConfirmedCopy(fullPath(wal), wal.liveFileWriteId, stamp)) acknowledge(i);
           }
         }
 
@@ -3204,7 +3200,7 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
           if (!allowed() || revision != _retentionRevision) break;
           final indexes = [
             for (final (i, (wal, _)) in batch.indexed)
-              if (eligible(wal) && !_liveWalWrites.contains(wal.fileBasename)) i
+              if (canReclaim(wal) && !_liveWalWrites.contains(wal.fileBasename)) i
           ];
           final requests = <List<Object?>>[
             for (final i in indexes)
@@ -3249,6 +3245,7 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
       }();
 
   Future<int> _runLegacyAudioRetention({required bool recent, required int days}) async {
+    bool Function(Wal)? noticeAllows;
     final generation = _sessionGeneration;
     final nowSeconds = _now().millisecondsSinceEpoch ~/ 1000;
     final cutoff = nowSeconds - days * Duration.secondsPerDay;
@@ -3258,6 +3255,7 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
         !LocalAudioRetention.keepsUploadWindow(wal, nowSeconds, free) &&
         !wal.audioReclaimed &&
         _audioExportHolds == 0 &&
+        (noticeAllows?.call(wal) ?? true) &&
         wal.syncedAt <= cutoff &&
         !LocalAudioRetention.speechAgeProtected(wal, nowSeconds) &&
         // An on-device result's audio is its only copy: the server holds text, not audio.
@@ -3280,11 +3278,9 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
     }
     final rows = [..._retiredWals, ..._foreignWals, ..._wals];
     final expired = rows.where(pastAge).toList();
-    if (expired.isNotEmpty) {
-      final allowed = await _warnBeforeCleanup(expired, generation);
-      if (!_isCurrent(generation)) return 0;
-      expired.removeWhere((wal) => !allowed.contains(wal));
-    }
+    noticeAllows = await _warnBeforeCleanup(expired, generation);
+    if (!_isCurrent(generation)) return 0;
+    expired.removeWhere((wal) => !pastAge(wal));
     if (expired.isEmpty) {
       _reportSpeechRetention(rows, 'synced_age_days', 0, LocalAudioRetention.estimatedBytes);
       return 0;

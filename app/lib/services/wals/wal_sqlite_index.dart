@@ -6,6 +6,7 @@
 // omi-perf-allow comments below mark file I/O that only ever runs in those isolates.
 import 'dart:convert';
 import 'dart:io';
+import 'dart:isolate';
 
 import 'package:omi/services/wals/custody_index.dart';
 import 'package:omi/services/playback/local_conversation_audio.dart';
@@ -157,7 +158,8 @@ Object? walSqliteWorkerHandle(Object? message) {
     case WalSqliteOp.cleanupPlan:
       return planWalCleanup(path, _strings(m[2]), _strings(m[3]), _strings(m[4]), m[5] as bool);
     case WalSqliteOp.cleanupBatch:
-      return runWalCleanup(path, m[2] as int, m[3] as List<List<Object?>>, m[4] as Map<String, int>, m[5] as bool);
+      return runWalCleanup(path, m[2] as int, m[3] as List<List<Object?>>, m[4] as Map<String, int>, m[5] as bool,
+          permit: m[6] as SendPort?);
     case WalSqliteOp.cleanupLengths:
       return walCleanupLengths(m[2] as List<String?>, m[3] as bool);
     case WalSqliteOp.retentionFence:

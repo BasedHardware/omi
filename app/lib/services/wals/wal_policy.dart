@@ -76,18 +76,27 @@ extension _FreeDiskBytes on LocalWalSyncImpl {
 
 /// Alert decisions use measured volume space after cleanup, never transfer reservations.
 extension CaptureStorageNotice on LocalWalSyncImpl {
+  // The SQLite writer may already be verifying a file when the blocked
+  // write ends. Revoke its permission before replacing the recording.
+  void _cancelBlockedCleanup() {
+    if (_refusedRecordingWrite != null) RetentionPermit.cancel();
+  }
+
   // Only automatic removal of confirmed recordings waits. Playback cache
   // eviction and an explicit request to clear storage are separate operations.
-  Future<Set<Wal>> _warnBeforeCleanup(List<Wal> copies, int generation) async {
-    if (copies.every((wal) => wal.playbackCopy)) return copies.toSet();
+  Future<bool Function(Wal)> _warnBeforeCleanup(List<Wal> copies, int generation) async {
+    if (copies.every((wal) => wal.playbackCopy)) return (Wal wal) => wal.playbackCopy;
+    final pending = _refusedRecordingWrite;
     final cutoff = AudioCleanupNotice.instance.warnedThrough();
+    final unwarned = HashSet<Wal>.identity()
+      ..addAll(copies.where((wal) => !wal.playbackCopy && (cutoff == null || wal.syncedAt > cutoff)));
     final allowed = copies.toList();
-    await _limitEarlyRemoval(
-      allowed,
-      (wal) => !wal.playbackCopy && (cutoff == null || wal.syncedAt > cutoff),
-      generation,
-    );
-    return HashSet<Wal>.identity()..addAll(allowed);
+    await _limitEarlyRemoval(allowed, unwarned.contains, generation);
+    final selected = HashSet<Wal>.identity()..addAll(allowed);
+    // File verification, watch coverage and batch scheduling can outlast
+    // the blocked write. A different recording cannot inherit its exception.
+    return (Wal wal) =>
+        selected.contains(wal) && (!unwarned.contains(wal) || (_flushingTimer != null && _stillRecording(pending)));
   }
 
   Future<bool> _belowAfterWrites(int threshold) async {
@@ -215,6 +224,7 @@ extension _WalStorageAdmission on LocalWalSyncImpl {
     String? blockReason;
     var unknownSpaceDiagnostic = false;
     final free = await _freeDiskBytes();
+    if (recording != null && _isCurrent(admittedGeneration)) _cancelBlockedCleanup();
     if (!_isCurrent(admittedGeneration)) return false;
     final blocked = recording != null &&
         recording.device == _deviceId &&
