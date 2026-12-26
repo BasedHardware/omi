@@ -198,15 +198,15 @@ func TestProcessedSecondsComeOffOnce(t *testing.T) {
 	s := claimStore(t, map[string]map[string]any{"free": {}})
 	s.Plans.Clock = clock.System{}
 	month := thisMonth()
-	admitWithMetadata(t, s, "free", 1000, 6000, `{}`, &session.AllowanceClaim{Seconds: 0, Period: month}) // held
+	admitWithMetadata(t, s, "free", 1000, 6000, `{"fresh":true}`, &session.AllowanceClaim{Seconds: 0, Period: month}) // held
 	setDecision(t, s, "free", 18000)
 	if state, seconds := processFor(t, s, "free", "press", time.Now()); state != "processing" {
 		t.Fatalf("released %q %v", state, seconds)
 	}
 	settleNext(t, s, "free", session.Result{SpeechSeconds: 2000, Payload: []byte(`{"speech_seconds":1}`)})
-	all, _, tagged, err := s.OwnerSpeech(t.Context(), "free")
-	if err != nil || all[month] != 2000 || tagged[month] != 2000 {
-		t.Fatalf("published %v, added back %v: %v", all, tagged, err)
+	all, fresh, tagged, err := s.OwnerSpeech(t.Context(), "free")
+	if err != nil || all[month] != 2000 || tagged[month] != 2000 || len(fresh) != 0 {
+		t.Fatalf("published %v, added back %v, fresh %v: %v", all, tagged, fresh, err)
 	}
 	// The edge signs 18000 - 2000 published + 2000 added back.
 	admitWithMetadata(t, s, "free", 90000, 1, `{}`, &session.AllowanceClaim{Seconds: 18000, Period: month})
