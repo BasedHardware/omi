@@ -9,7 +9,8 @@ import pytest
 from database import batch_pipeline_backfill_usage as backfill_usage
 from database import llm_usage, monthly_usage_totals
 from utils import subscription
-from utils.batch_pipeline import go_usage, go_session_intake
+from utils.batch_pipeline import go_uncounted, go_usage, go_session_intake
+from utils.sync import cap_hold_reservations
 
 NOW = datetime(2026, 12, 15, 12, 30, tzinfo=timezone.utc)
 LOCK = threading.RLock()
@@ -344,3 +345,63 @@ def test_only_seconds_reserved_under_the_claim_are_added_back_and_erasure_takes_
     assert ledger.data[totals]['go_published_seconds'] == 20
     publish(ledger, {'2026-12': 120}, metered={'2026-12': 70})
     assert ledger.data[totals]['go_published_seconds'] == 70 and seconds_on(ledger) == 800
+
+
+def test_what_go_has_not_charged_is_read_in_the_order_it_moves(ledger, monkeypatch):
+    """A file that settles, or a debit, between two reads is counted twice and never left out."""
+    read = []
+
+    def waiting(uid):
+        read.append('waiting')
+        return {'2026-12': 100, '2026-11': 7.5}
+
+    def usage(uid):
+        read.append('usage')
+        return {'periods': {'2026-12': 600.5, '2026-10': 50}, 'fresh': {}, 'metered': {}}
+
+    monkeypatch.setattr(go_usage.go_session, 'waiting', waiting)
+    monkeypatch.setattr(go_usage.go_session, 'usage', usage)
+    ledger.data['users/u/go_usage_cursor/2026-12'] = {'seconds': 400}
+    ledger.data['users/u/go_usage_cursor/2026-10'] = {'seconds': 90}  # Never less than nothing.
+    assert go_uncounted.uncounted('u', client=ledger) == {'2026-12': 300.5, '2026-11': 7.5, '2026-10': 0}
+    assert read == ['waiting', 'usage']
+
+
+@pytest.mark.parametrize('silent', ['waiting', 'usage'])
+def test_an_owner_go_does_not_answer_for_is_not_nothing(ledger, monkeypatch, silent):
+    monkeypatch.setattr(go_usage.go_session, 'waiting', lambda _: None if silent == 'waiting' else {})
+    monkeypatch.setattr(go_usage.go_session, 'usage', lambda _: None if silent == 'usage' else {'periods': {}})
+    with pytest.raises(go_uncounted.UsageUnknown):
+        go_uncounted.uncounted('u', client=ledger)
+
+
+@pytest.mark.parametrize(
+    ('reply', 'answer'),
+    [
+        ({'version': 1, 'waiting': {'2026-12': 90}}, {'2026-12': 90}),
+        ({'version': 1, 'waiting': {}}, {}),
+        (None, None),  # A workerd without the route answers 404.
+        ({'version': 1}, None),
+        ({'version': 2, 'waiting': {}}, None),
+    ],
+)
+def test_only_a_complete_answer_about_what_waits_is_one(monkeypatch, reply, answer):
+    asked = []
+    monkeypatch.setattr(go_usage.go_session, '_call', lambda method, path, uid, **_: asked.append(path) or reply)
+    assert go_usage.go_session.waiting('u') == answer and asked == ['/internal/batch/session-waiting']
+
+
+@pytest.mark.parametrize(
+    ('entries', 'open_there'),
+    [
+        (None, False),
+        ({}, False),
+        ({'a': {'batch_job_id': 'bp_1'}}, False),
+        ({'a': {'batch_job_id': 'bp_1'}, 'b': {'batch_job_id': 'bp_go_2'}}, True),
+    ],
+)
+def test_audio_over_the_cap_that_go_has_is_known(entries, open_there):
+    store = Store()
+    if entries is not None:
+        cap_hold_reservations._ref('u', store).set({'entries': entries})
+    assert go_uncounted.open_in_go('u', client=store) is open_there

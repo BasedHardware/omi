@@ -644,6 +644,19 @@
     },
     {
       "site": "backend/database/batch_pipeline_store.py",
+      "expression": "f'{self.namespace}_results'",
+      "collection_pattern": "batch_pipeline_*_results",
+      "owner": "Ready text of a free owner (free-ready-text)",
+      "unit": "one read of what a listed free owner's audio still costs (unsettled_pieces)",
+      "reads_per_unit_budget": 5302,
+      "reads_per_day_budget": 10604000,
+      "basis": "planning-bound",
+      "source": "unsettled_pieces in backend/database/batch_pipeline_store.py: at most 301 result names (MAX_UNSETTLED + 1) and 5,000 quarantined job rows (MAX_QUARANTINED), plus one index read unit => 5,302 at the caps; an owner over either cap is refused. Only for owners in the free-ready-text cohort that are also on the backlog release list: with the empty cohort 0 reads. A process reads an owner at most once a minute, and only when that owner's queue changed since the last answer or the answer is older than 120 s. Planning envelope 2,000 reads a day at the caps => 10,604,000. Not a runtime cap; measure and revisit before the cohort is opened to a percentage.",
+      "retention": "Read-only here: existing result and job rows, no new documents. They are removed by the existing batch pipeline retention and account purge paths.",
+      "reviewed": "2026-12-26"
+    },
+    {
+      "site": "backend/database/batch_pipeline_store.py",
       "expression": "f'{namespace}_jobs'",
       "collection_pattern": "batch_pipeline_*_jobs",
       "owner": "Pipeline allowance parking (SCA-2195)",

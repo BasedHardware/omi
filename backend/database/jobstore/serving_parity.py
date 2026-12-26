@@ -48,6 +48,7 @@ STORE_QUERIES = frozenset(
         'ready_owners',
         'allowance_owners',
         'allowance_page',
+        'unsettled_pieces',
         'projection_pending',
         'projection_page',
         'projection_page_with_outbox',

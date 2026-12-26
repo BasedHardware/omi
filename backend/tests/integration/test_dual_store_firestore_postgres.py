@@ -126,6 +126,8 @@ READ_CASES = [
     ('allowance_page', ('owner', None, 2), {}),
     ('allowance_page', ('owner', (1.0, 'h'), 2), {}),
     ('allowance_page', (None, (1.0, 'h'), 1), {}),
+    ('unsettled_pieces', ('owner', 3), {}),
+    ('unsettled_pieces', ('owner', 1), {}),
 ]
 TX_READ_CASES = [
     ('get', ('queues', 'q'), {}),
@@ -194,6 +196,7 @@ def _seed_queries(store):
     rows['jobs', 'r2'] = {**rows['jobs', 'r'], 'segment_id': 'r2', 'owner_key': 'owner2', 'owner_id': 'synthetic2'}
     rows['jobs', 'h2'] = {**rows['jobs', 'h'], 'segment_id': 'h2', 'capture_at': 2.0}
     rows['allowance_holds', 'owner2'] = {'active': True, 'check_at': 20.0}
+    rows['jobs', 'k'] = {**rows['jobs', 'h'], 'segment_id': 'k', 'state': 'quarantined', 'capture_at': 3.0}
     # A completed marker: an implementation that always answers False would otherwise pass.
     rows['control', BACKFILL_KEY] = {'version': BACKFILL_VERSION, 'complete': True}
     for key in ['a', 'b']:

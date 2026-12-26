@@ -4,6 +4,7 @@ import hashlib
 import logging
 import os
 
+from config.conversations_v3_timing import DEFAULT_BOUNDARY_SECONDS, boundary_seconds
 from config.flag_evaluations import record as record_evaluation
 from config.refactor_modes import default_off, default_on
 from config.rollout_cohorts import (
@@ -431,29 +432,11 @@ def settle_older_enabled(uid) -> bool:
     )
 
 
-DEFAULT_BOUNDARY_SECONDS = 300
 DEFAULT_MAX_WINDOW_SECONDS = 10800
 HISTORICAL_SITDOWN_TIMING = (900, 3600)
 # Stamped by the transaction that makes new recording speech visible. Live stretch cohesion settles from it
 # (default timing under CONVERSATIONS_V3_SETTLE_ON_LANDING, custom timing always).
 SPEECH_LANDED_FIELD = 'v3_speech_landed_at'
-
-
-def _boundary_seconds(key: str, maximum: int) -> int:
-    try:
-        value = int(os.getenv(key, str(DEFAULT_BOUNDARY_SECONDS)))
-    except ValueError:
-        return DEFAULT_BOUNDARY_SECONDS
-    return value if 120 <= value <= maximum else DEFAULT_BOUNDARY_SECONDS
-
-
-def boundary_seconds(*, cohesion: bool) -> tuple[int, int]:
-    if not cohesion:
-        return DEFAULT_BOUNDARY_SECONDS, DEFAULT_BOUNDARY_SECONDS
-    return (
-        _boundary_seconds('CONVERSATIONS_V3_SILENCE_GAP_SECONDS', 1800),
-        _boundary_seconds('CONVERSATIONS_V3_LOCK_SECONDS', 3600),
-    )
 
 
 def max_window_seconds() -> int:

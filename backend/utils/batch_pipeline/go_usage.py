@@ -34,6 +34,7 @@ from database import batch_pipeline_backfill_usage as backfill_usage, llm_usage,
 from utils import fair_use
 from database._client import get_data_plane_firestore_client
 from utils.batch_pipeline import go_session
+from utils.batch_pipeline.go_uncounted import USAGE_CURSOR
 
 logger = logging.getLogger(__name__)
 PUBLISHES = Counter(
@@ -42,7 +43,6 @@ PUBLISHES = Counter(
     ('outcome',),
 )
 PUBLISHED_SECONDS = Counter('omi_go_usage_publish_seconds_total', 'Speech seconds debited by the Go usage publisher')
-USAGE_CURSOR = 'go_usage_cursor'
 START = 'start'  # beside the per-month cursors: present once the owner's starting point is recorded
 # Live capture plus a full backfill day, every day of the month, twice over. More is a wrong number.
 MAX_MONTH_SECONDS = 4 * 31 * 86400

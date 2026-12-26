@@ -269,6 +269,13 @@ EXCEPTIONS: dict[str, SelectorException] = {
         'Consume due tagged holds from owner ledger',
         '2b4bea4931c80a26a4521227dbea547cd3384a54efa1554505da7992441e0eba',
     ),
+    'database.batch_pipeline_store.FirestoreStore.unsettled_pieces': _legacy(
+        'Everything one free owner is not charged for yet; a cut-off answer releases nothing',
+        5000,
+        'at most once a minute and process for an owner of the free-ready-text cohort',
+        'Keep uncharged seconds on the owner row, or retire with the cohort',
+        'ec3b7f3da5fec624d7e80053497013d4a6fe6c4a423dcf781a7f79091479b098',
+    ),
     'database.batch_pipeline_store.FirestoreStore.packing_candidates': _legacy(
         'Projected owner prefix includes intervening unready rows to detect order barriers',
         17,
@@ -574,6 +581,12 @@ _SQL_PORTS = (
         'FirestoreStore.allowance_page',
         100,
         '1f31fc414facaf2c2f1c0fa89f9ba0552cdc7ec1e5d4c33047389c1d3160ce2e',
+    ),
+    (
+        'PostgresStore.unsettled_pieces',
+        'FirestoreStore.unsettled_pieces',
+        5000,
+        '1e18ae3506c24ca4975461588fdb71d3b894464a47bc90497c2c42d4e315dae5',
     ),
     ('PostgresStore.due', 'due', 100, 'c3e6159d781d54bcf3f6c1c8598ecdb3c3c40e3544cb73e7e4e4cec4c1285d04'),
     (

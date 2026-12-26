@@ -19,7 +19,7 @@ def paid_on_time(ledger: dict, units: list[tuple[str, float | None, float]]):
     are different workers' clocks and a privacy replay can move or keep one, so the answer counts only when those
     segments add up to exactly the seconds billed. Otherwise none is named and ``bill_late`` estimates the month.
     """
-    from database.sync_ledger import BATCH_PARTIAL_STATUS
+    from database.sync_ledger_ownership import BATCH_PARTIAL_STATUS
 
     if ledger.get('status') != BATCH_PARTIAL_STATUS:
         return ()
@@ -104,7 +104,7 @@ def billing_parts(stamp, intake_period, idle, nonidle, previous_idle, previous_n
 
 def commit_usage(client, transaction, ledger_ref, ledger, binding, accounting, seconds, now, queue_increment) -> None:
     """Charge projected speech once; a partial's later completion charges only the rest."""
-    from database.sync_ledger import BATCH_PARTIAL_STATUS
+    from database.sync_ledger_ownership import BATCH_PARTIAL_STATUS
     from database.batch_pipeline_projection_protocol import ProjectionBlocked
 
     partial = ledger.get('status') == BATCH_PARTIAL_STATUS

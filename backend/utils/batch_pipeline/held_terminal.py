@@ -53,6 +53,18 @@ def held_without_recovery(job: dict) -> bool:
     )
 
 
+# What ``held_without_recovery`` reads of a quarantined row.
+HELD_FIELDS = ('dead_letter_reason', 'result', *OPERATOR_INTENTS, 'recovery_state', 'recovery', 'policy_parts')
+MAX_QUARANTINED = 5000
+
+
+def may_come_back(rows: list[tuple[str, dict]]) -> list[str]:
+    """Those of an owner's quarantined pieces that something automatic can still bring back."""
+    if len(rows) >= MAX_QUARANTINED:
+        raise ValueError('more quarantined pieces than one read covers')
+    return [key for key, row in rows if not held_without_recovery({**row, 'state': 'quarantined'})]
+
+
 def assignment_held_without_recovery(job: dict, entry: dict) -> bool:
     """An assignment-quarantined unit that nothing automatic will change.
 
