@@ -332,6 +332,8 @@ run_proof "job-store conformance (fenced pulls, projection scan fallback, custod
   tests/integration/test_recovery_custody_conformance.py \
   scripts/batch_parking_emulator_test.py
 
+run_proof "old uploads without words (close, exact undo, kept sound, account deletion)" \
+  "$PYTHON" -m pytest -q -p no:cacheprovider scripts/batch_no_speech_close_emulator_test.py
 run_proof "allowance parking (migration, month rollover and closed-month idle drain)" \
   env "OMI_REQUIRE_STORE_BACKENDS=${OMI_REQUIRE_STORE_BACKENDS:-sim,emulator}" \
   "$PYTHON" -m pytest -q -p no:cacheprovider tests/integration/test_batch_allowance_holds.py -k 'migration or pl1003 or pl1004'

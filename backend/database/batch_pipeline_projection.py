@@ -20,6 +20,7 @@ from utils.observability.queue_flow_transaction import track_queue_transaction
 from google.cloud import firestore
 
 from config.batch_pipeline import projection_followup_page_enabled, projection_source_deleted_enabled
+from config.batch_pipeline_empty_asr import PHONE_KEEPS_SPEECH_SECONDS
 from config.firestore_read_levers import lever_enabled
 from config.record_latency import recent_native_record_notes, record_notes_eager_enabled
 from config.reliability_experiments import enabled as experiment
@@ -103,9 +104,6 @@ from database.batch_pipeline_projection_session import (
 )
 
 logger = logging.getLogger(__name__)
-
-# Phone copy retention policy. Vendor recovery may tune its admission floor independently.
-_PHONE_RETENTION_MIN_SPEECH_SECONDS = 2.0
 
 
 class ProjectionStore:
@@ -1109,7 +1107,7 @@ class ProjectionStore:
                     speech_detected_no_text |= (
                         isinstance(measured_speech, (int, float))
                         and isfinite(measured_speech)
-                        and measured_speech >= _PHONE_RETENTION_MIN_SPEECH_SECONDS
+                        and measured_speech >= PHONE_KEEPS_SPEECH_SECONDS
                     )
                 live_siblings.append(sibling)
                 sibling_policies[sibling] = ProjectionPolicy.from_dict(

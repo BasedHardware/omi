@@ -12,6 +12,9 @@ from database.batch_privacy_write_authority import job_privacy_conversation_ids
 from database.sync_ledger_ownership import batch_projection_ledger_owner_matches
 from utils.sync.capture import chunk_identity
 
+# On a ledger and on its parked pieces: the upload was finished without words (database/batch_no_speech_close.py).
+NO_SPEECH_CLOSE = 'no_speech_close'
+
 
 class RetainedCapture(ProjectionBlocked):
     """Keep the obligation and audio. Neither supersession nor privacy cleanup applies."""
@@ -40,6 +43,7 @@ class RecoveryFence:
         allow_completed_speech_redrive=False,
         allow_completed_terminal=False,
         allow_completed_recovery=False,
+        allow_no_speech_close=False,
     ):
         job = tx.get('jobs', segment_id)
         if not job or not job.get('projection_binding'):
@@ -94,6 +98,12 @@ class RecoveryFence:
                     and ledger.get('job_id') == binding.job_id
                     and job.get('terminal_disposition', {}).get('state') == 'completed'
                     and job.get('result', {}).get('outcome') == job['terminal_disposition'].get('outcome')
+                )
+                or (
+                    allow_no_speech_close
+                    and ledger.get('status') == 'completed'
+                    and ledger.get('job_id') == binding.job_id
+                    and bool(ledger.get(NO_SPEECH_CLOSE))
                 )
             )
         ):

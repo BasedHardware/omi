@@ -624,6 +624,10 @@ other's case:
   is never asked of Soniox, so it stays held. The settlement counter reports these closes as `language_guarded="true"`,
   `result="no_recoverable_speech"`.
 
+Pieces parked before those switches keep their upload `partial`. An operator can finish such uploads by the same rule with
+`scripts/batch_no_speech_close.py`; see [old uploads without words](../runbooks/batch-no-speech-close.md). Only the upload's record
+moves to `completed`: its `no_speech_close` field names the pieces, which stay `quarantine_parked` and count as done for the phone.
+
 A provider error, a refusal, a missing receipt or words from either recognizer keep a unit `failed_held` under both. The sub-threshold
 silence rule is unchanged.
 

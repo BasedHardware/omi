@@ -11,6 +11,9 @@ PARKED_EMPTY_ASR_RECOVERY_MAX_PER_HOUR_ENV = 'BATCH_PIPELINE_PARKED_EMPTY_ASR_RE
 ALL_OWNERS = '*'
 DEFAULT_PARKED_EMPTY_ASR_MAX_PER_HOUR = 200
 MAX_PARKED_EMPTY_ASR_MAX_PER_HOUR = 2000
+# With this much measured speech and no words the phone keeps its own copy of the recording. Vendor recovery may
+# tune its own floor independently.
+PHONE_KEEPS_SPEECH_SECONDS = 2.0
 _OWNER_TAG_RE = re.compile(r'^[0-9a-f]{12}$')
 
 

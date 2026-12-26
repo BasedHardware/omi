@@ -164,7 +164,7 @@ async def test_a_broken_store_or_the_kill_switch_never_changes_the_answer(monkey
 
 
 def _jobs(monkeypatch, rows):
-    """rows: (state, owner_key, enqueued_at, decision[, last hold]), served in owner order like the index."""
+    """rows: (state, owner_key, enqueued_at, decision[, last hold[, closed]]), served in owner order like the index."""
 
     def next_job(_client, state, after, before, *, seen=None):
         for index, (row_state, owner, enqueued_at, decision, *hold) in enumerate(rows):
@@ -177,7 +177,8 @@ def _jobs(monkeypatch, rows):
                 job['capture_at'] = 1  # like the real rows, uncaptured ones have none
             if seen is not None:
                 seen['capture_at']  # the real cursor needs it
-            last = {'reason': hold[0]} if hold else None
+            last = {'reason': hold[0]} if hold and hold[0] else None
+            job['no_speech_close'] = hold[1] if len(hold) > 1 else None
             return {**job, 'enqueued_at': enqueued_at, 'compute_decision': decision, 'last_policy_hold': last}
         return None
 
@@ -226,6 +227,19 @@ def test_a_limit_held_job_does_not_hide_the_same_persons_stuck_job(monkeypatch):
 def test_an_old_hold_does_not_excuse_a_transcript_that_is_already_made(monkeypatch):
     _jobs(monkeypatch, [('result_ready', '0a', NOW - 9 * DAY, None, 'allowance_exhausted')])
     assert _held('result_ready') == {'0a': NOW - 9 * DAY}
+
+
+def test_a_piece_whose_upload_was_finished_without_words_is_not_stuck(monkeypatch):
+    closed = {'at': NOW}
+    _jobs(
+        monkeypatch,
+        [
+            ('quarantine_parked', '0a', NOW - 9 * DAY, None, None, closed),
+            ('quarantine_parked', '0a', NOW - 5 * DAY, None),
+            ('quarantine_parked', '0b', NOW - 9 * DAY, None, None, closed),
+        ],
+    )
+    assert _held('quarantine_parked') == {'0a': NOW - 5 * DAY}
 
 
 @pytest.mark.asyncio

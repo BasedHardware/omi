@@ -1,0 +1,351 @@
+"""An old upload whose last waiting pieces have no words is finished, and can be put back exactly as it was."""
+
+from copy import deepcopy
+from dataclasses import asdict, replace
+from datetime import datetime, timedelta, timezone
+import hashlib
+
+from google.cloud.firestore_v1 import DELETE_FIELD
+import pytest
+
+from database import batch_no_speech_close as closing
+from database.batch_no_speech_close import NoSpeechClose, SOUND_KEPT, refusal
+from database.batch_account_authority_schema import PRIVACY_COLLECTION
+from database.batch_pipeline_privacy import BatchPrivacyBlocked, privacy_owner_key
+from database.batch_pipeline_projection_protocol import ProjectionBlocked
+from database.batch_pipeline_recovery_fence import NO_SPEECH_CLOSE, RecoveryFence
+from database.batch_pipeline_store import FirestoreStore
+from database.batch_pipeline_terminal_empty import EMPTY_FAILURE
+from database.legal_holds import LEGAL_HOLD_SCHEMA_VERSION, LegalHoldActive
+from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore
+from utils.batch_pipeline import intake
+from utils.batch_pipeline.contracts import Priority, ProjectionBinding, WorkItem
+from utils.batch_pipeline.scheduler import owner_key
+
+UID, CONTENT, JOB, NOW = 'synthetic-owner', 'content', 'bp_upload', 1_800_000_000.0
+DAY = 86400
+PARTIAL = {
+    'outcome': 'partial',
+    'new_memories': [],
+    'updated_memories': ['talk'],
+    'failed_segments': 1,
+    'held_segments': 1,
+    'total_segments': 3,
+    'errors': [],
+}
+NAMESPACE = 'batch_pipeline_prod'
+KEYS = {table: f'{NAMESPACE}_{table}' for table in ('jobs', 'results', 'artifacts', 'intakes')}
+
+
+class Rows(StrictFirestore):
+    """The server's rows: a field that was dropped is gone."""
+
+    def transaction(self, max_attempts=None, read_only=False):
+        transaction = super().transaction(max_attempts)
+        if read_only:
+            transaction.update = None  # Firestore refuses a write in one.
+        return transaction
+
+    def settled(self):
+        for value in self.rows.values():
+            for field in [field for field, kept in value.items() if kept is DELETE_FIELD]:
+                del value[field]
+        return self.rows
+
+
+def _empty(provider, speech=0.4):
+    return {'provider': provider, 'outcome': 'empty', 'word_count': 0, 'vad_speech_seconds': speech}
+
+
+def _piece(sid, binding, capture_at):
+    item = WorkItem(sid, UID, capture_at, f'gs://synthetic/{sid}', 5, Priority.FRESH, privacy_generation=0)
+    job = {**asdict(item), 'projection_binding': asdict(binding), 'owner_key': owner_key(UID), 'protocol_version': 1}
+    return {**job, 'token': '', 'lease_until': 0, 'enqueued_at': NOW - 40 * DAY, 'merge_pending': False}
+
+
+def _receipt(job, speech):
+    receipt = {'version': 1, 'state': 'measured', 'captured_samples': 5 * 16000, 'sample_rate_hz': 16000}
+    source = hashlib.sha256(job['audio_uri'].encode()).hexdigest()
+    return {**receipt, 'speech_samples': round(speech * 16000), 'input_uri_sha256': source}
+
+
+def _parked(sid, binding, capture_at, speech=0.4):
+    recovery = {'failure': EMPTY_FAILURE, 'settled_at': NOW - 39 * DAY, 'privacy_generation': 0}
+    recovery['recognizers'] = {name: _empty(name, speech) for name in ('modulate', 'soniox')}
+    state = {'state': 'quarantine_parked', 'recovery_state': 'parked', 'quarantine_reason': 'worker_failed'}
+    piece = {**_piece(sid, binding, capture_at), **state, 'recovery': recovery}
+    return {**piece, 'measured_held_vad_speech_seconds': speech, 'worker_vad_receipt': _receipt(piece, speech)}
+
+
+def _shown(sid, binding, capture_at, state='ready', outcome='success'):
+    result = {'segment_id': sid, 'result_uri': f'gs://synthetic/{sid}.json', 'outcome': outcome}
+    entry = {'protocol_version': 1, 'segment_id': sid, 'owner_key': owner_key(UID), 'capture_at': capture_at}
+    entry |= {'result': result, 'projection_state': state, 'projection': {'state': 'ready', 'speech_seconds': 3}}
+    return {**_piece(sid, binding, capture_at), 'state': 'committed', 'result': result}, entry
+
+
+def seed(namespace):
+    """One upload of three pieces: a quiet one that waits, one on its card, one already finished."""
+    jobs, results, artifacts = (f'{namespace}_{table}' for table in ('jobs', 'results', 'artifacts'))
+    binding = ProjectionBinding(UID, JOB, CONTENT, ('quiet', 'talk-1', 'talk-2'))
+    first, first_entry = _shown('talk-1', binding, 10)
+    second, second_entry = _shown('talk-2', binding, 20, 'completed')
+    route = {'protocol_version': 1, 'namespace': namespace, 'segment_ids': list(binding.segment_ids)}
+    sound = {'kind': 'audio', 'owner_id': UID, 'owner_key': owner_key(UID)}
+    return {
+        ('users', UID): {'data_protection_level': 'standard'},
+        ('users', UID, 'conversations', 'talk'): {'id': 'talk', 'status': 'completed'},
+        ('users', UID, 'sync_content_ledger', CONTENT): {
+            'dispatch_protocol': 'batch_v1',
+            'status': 'partial',
+            'job_id': JOB,
+            'batch_pipeline': route,
+            'result': PARTIAL,
+            'updated_at': datetime.fromtimestamp(NOW - 39 * DAY, timezone.utc),
+        },
+        (f'{namespace}_intakes', JOB): {
+            'owner_id': UID,
+            'content_id': CONTENT,
+            'segment_ids': list(binding.segment_ids),
+            'lane': 'fresh',
+            'total_files': 1,
+        },
+        (jobs, 'quiet'): _parked('quiet', binding, 1),
+        (jobs, 'talk-1'): first,
+        (results, 'talk-1'): first_entry,
+        (jobs, 'talk-2'): second,
+        (results, 'talk-2'): second_entry,
+        (artifacts, 'a-quiet'): {**sound, 'segment_id': 'quiet', 'uri': 'gs://synthetic/quiet'},
+        (artifacts, 'a-talk'): {**sound, 'segment_id': 'talk-1', 'uri': 'gs://synthetic/talk-1'},
+        (artifacts, 'a-gone'): {**sound, 'segment_id': 'talk-2', 'erasure_requested': True},
+    }
+
+
+@pytest.fixture
+def upload(monkeypatch):
+    monkeypatch.setenv('OMI_ENV_STAGE', 'prod')
+    client = Rows(seed(NAMESPACE))
+
+    def artifacts(_client, namespace, segment_id, transaction):
+        table = client.collection(f'{namespace}_artifacts')
+        return [
+            table.document(path[1]).get(transaction=transaction)
+            for path, value in sorted(client.rows.items())
+            if path[0] == f'{namespace}_artifacts' and value['segment_id'] == segment_id
+        ]
+
+    monkeypatch.setattr(closing, 'segment_artifacts', artifacts)
+    monkeypatch.setattr(intake, 'experiment', lambda *_: False)
+    store = FirestoreStore(NAMESPACE, firestore_client=client)
+    return client, store, NoSpeechClose(store)
+
+
+def _row(client, table, key):
+    return client.settled()[(KEYS[table], key)]
+
+
+def _ledger(client):
+    return client.settled()[('users', UID, 'sync_content_ledger', CONTENT)]
+
+
+def _close(upload, now=NOW, plan='plan'):
+    client, _, close = upload
+    outcome = close.close(UID, CONTENT, plan, now)
+    client.settled()
+    return outcome
+
+
+def _reopen(upload, now=NOW + DAY, plan='plan'):
+    client, _, close = upload
+    outcome = close.reopen(UID, CONTENT, plan, now)
+    client.settled()
+    return outcome
+
+
+def test_the_phone_is_done_with_the_upload_and_nothing_else_happens(upload):
+    client, store, _ = upload
+    before = deepcopy(client.rows)
+    waiting = intake.durable_status(store, UID, JOB, poll=True)
+    assert (waiting['status'], waiting['failed_segments']) == ('processing', 1)
+    assert _close(upload) == 'closed'
+
+    answer = intake.durable_status(store, UID, JOB, poll=True)
+    assert (answer['status'], answer['failed_segments'], answer['errors'], answer['poll_after_ms']) == (
+        'completed',
+        0,
+        [],
+        0,
+    )
+    assert answer['processed_segments'] == answer['successful_segments'] == answer['total_segments'] == 3
+    assert answer['result']['updated_memories'] == ['talk'] and answer['result']['no_recoverable_speech_segments'] == 1
+    # No card, charge, queue entry or notification: no document appears, and of the person's own only the upload's
+    # record changed.
+    assert client.rows.keys() == before.keys()
+    changed = {path for path in before if client.rows[path] != before[path]}
+    assert {path for path in changed if path[0] == 'users'} == {('users', UID, 'sync_content_ledger', CONTENT)}
+    piece = _row(client, 'jobs', 'quiet')
+    assert (piece['state'], piece['recovery_state'], piece['merge_pending']) == ('quarantine_parked', 'parked', False)
+    assert (KEYS['results'], 'quiet') not in client.rows
+
+
+def test_the_sound_is_kept_for_thirty_days(upload):
+    client = upload[0]
+    assert _close(upload) == 'closed'
+    until = datetime.fromtimestamp(NOW, timezone.utc) + timedelta(days=30)
+    assert SOUND_KEPT == timedelta(days=30)
+    for key in ('a-quiet', 'a-talk'):
+        row = _row(client, 'artifacts', key)
+        assert row['uri'] and row['cleanup_after'] == until
+    # What somebody asked to erase is not given more time.
+    assert 'cleanup_after' not in _row(client, 'artifacts', 'a-gone')
+    # The ordinary step after a finished upload would keep the sound for a day only. It stops at this date.
+    assert all(_row(client, 'results', key)['expires_at'] > until for key in ('talk-1', 'talk-2'))
+    assert _row(client, 'jobs', 'quiet')['expires_at'] > until and _ledger(client)['expires_at'] > until
+
+
+def test_reopening_puts_every_row_back(upload):
+    client, store, _ = upload
+    before = deepcopy(client.rows)
+    assert _close(upload) == 'closed'
+    assert _reopen(upload) == 'reopened'
+    clocks = {'projection_finish_due_at', 'projection_finish_backoff_step', 'projection_followup_due_at'}
+    for path, value in before.items():
+        assert {key: kept for key, kept in client.rows[path].items() if key not in clocks} == value, path
+    assert client.rows.keys() == before.keys()
+    assert intake.durable_status(store, UID, JOB, poll=True)['reason_code'] == intake.HELD_REASON_CODE
+    assert _reopen(upload) == 'not_ours'
+    assert _close(upload, NOW + 2 * DAY, 'second') == 'closed'
+
+
+def test_what_was_erased_in_between_stays_erased(upload):
+    client = upload[0]
+    assert _close(upload) == 'closed'
+    _row(client, 'results', 'talk-1').update(projection_state='erased')
+    _row(client, 'artifacts', 'a-talk').update(erasure_requested=True)
+    assert _reopen(upload) == 'reopened'
+    assert _row(client, 'results', 'talk-1')['projection_state'] == 'erased'
+    assert _row(client, 'artifacts', 'a-talk')['cleanup_after'] and _row(client, 'artifacts', 'a-talk')['uri']
+
+
+def test_asking_writes_nothing_and_a_legal_hold_is_an_answer(upload):
+    client, _, close = upload
+    before = deepcopy(client.rows)
+    assert close.close(UID, CONTENT, 'plan', NOW, write=False) == 'closed'
+    assert client.rows == before
+    hold = {'schema_version': LEGAL_HOLD_SCHEMA_VERSION, 'issuer': 'admin', 'active': True}
+    client.rows[('legal_holds', UID)] = hold
+    with pytest.raises(LegalHoldActive):
+        close.close(UID, CONTENT, 'plan', NOW)
+    del client.rows[('legal_holds', UID)]
+    assert client.rows == before
+
+
+def test_a_second_run_changes_nothing(upload):
+    client = upload[0]
+    assert _close(upload) == 'closed'
+    once = deepcopy(client.rows)
+    assert _close(upload, NOW + DAY) == 'already'
+    assert _close(upload, NOW + DAY, 'other') == 'changed'
+    assert _reopen(upload, plan='other') == 'not_ours'
+    assert _reopen(upload, NOW + 29 * DAY) == 'too_late'
+    assert client.rows == once
+
+
+def test_no_recovery_touches_a_closed_piece_until_it_is_reopened(upload):
+    _, store, _ = upload
+    checked = RecoveryFence(store).checked
+    assert store.run(lambda tx: checked(tx, 'quiet'))
+    assert _close(upload) == 'closed'
+    with pytest.raises(ProjectionBlocked, match='content owner lost'):
+        store.run(lambda tx: checked(tx, 'quiet'))
+    assert _reopen(upload) == 'reopened'
+    assert store.run(lambda tx: checked(tx, 'quiet'))
+
+
+def _set(table, key, **fields):
+    return lambda client: client.rows[(KEYS[table], key)].update(fields)
+
+
+def _recovery(**fields):
+    return lambda client: client.rows[(KEYS['jobs'], 'quiet')]['recovery'].update(fields)
+
+
+def _of_ledger(**fields):
+    return lambda client: client.rows[('users', UID, 'sync_content_ledger', CONTENT)].update(fields)
+
+
+def _binding(**fields):
+    return lambda client: client.rows[(KEYS['jobs'], 'quiet')]['projection_binding'].update(fields)
+
+
+@pytest.mark.parametrize(
+    'change, reason',
+    [
+        (_set('jobs', 'quiet', measured_held_vad_speech_seconds=2.0), 'speech'),
+        (_recovery(recognizers={'modulate': _empty('modulate'), 'soniox': _empty('soniox', 2.0)}), 'speech'),
+        (_recovery(recognizers={'modulate': _empty('modulate', None), 'soniox': _empty('soniox')}), 'not_measured'),
+        (_set('jobs', 'quiet', worker_vad_receipt={'version': 1, 'speech_samples': 1}), 'not_measured'),
+        (_recovery(recognizers={'modulate': _empty('modulate')}), 'not_heard_twice'),
+        (_recovery(failure='provider_error'), 'not_heard_twice'),
+        (_recovery(settled_at=None), 'not_heard_twice'),
+        (_set('jobs', 'quiet', state='quarantined', recovery_state='failed_held'), 'not_parked'),
+        (_set('jobs', 'quiet', lease_until=NOW + 60), 'in_use'),
+        (_set('jobs', 'quiet', speech_redrive={'state': 'prepared'}), 'in_use'),
+        (_set('jobs', 'quiet', quarantine_reason='unsupported_audio'), 'in_use'),
+        (_binding(native_record=True), 'server_recording'),
+        (_set('results', 'talk-1', projection_state='pending'), 'sibling_waits'),
+        (_set('results', 'talk-1', projection={'state': 'quarantined'}), 'sibling_waits'),
+        (_set('jobs', 'talk-1', state='result_ready'), 'sibling_waits'),
+        (_set('intakes', JOB, owner_cancelled_at=NOW), 'upload_changed'),
+        (_set('intakes', JOB, coalesce_group='group'), 'upload_changed'),
+        (_set('intakes', JOB, owner_id='someone-else'), 'upload_changed'),
+        (_of_ledger(status='processing'), 'upload_changed'),
+        (_of_ledger(result={**PARTIAL, 'held_segments': 2, 'failed_segments': 2}), 'upload_changed'),
+        (_of_ledger(result={**PARTIAL, 'reason_code': 'speech_detected_no_text'}), 'upload_changed'),
+        (_set('artifacts', 'a-quiet', uri=None), 'sound_missing'),
+        (_set('artifacts', 'a-quiet', erasure_requested=True), 'sound_missing'),
+        (_set('artifacts', 'a-quiet', cleanup_after=datetime.fromtimestamp(NOW, timezone.utc)), 'sound_missing'),
+    ],
+)
+def test_any_doubt_leaves_the_upload_as_it_is(upload, change, reason):
+    client = upload[0]
+    change(client)
+    before = deepcopy(client.rows)
+    assert _close(upload) == reason
+    assert client.rows == before
+
+
+@pytest.mark.parametrize(
+    'path, fields',
+    [
+        (('users', UID), {'data_protection_level': 'e2ee'}),
+        ((PRIVACY_COLLECTION, privacy_owner_key(UID)), {'generation': 1}),
+        (('users', UID, 'deleted_conversations', 'talk'), {'deleted': True}),
+    ],
+)
+def test_a_privacy_change_or_a_deletion_stops_it(upload, path, fields):
+    client = upload[0]
+    _row(client, 'jobs', 'quiet')['conversation_id'] = 'talk'
+    client.rows.setdefault(path, {}).update(fields)
+    before = deepcopy(client.rows)
+    with pytest.raises(BatchPrivacyBlocked):
+        _close(upload)
+    assert client.rows == before
+
+
+def test_the_highest_of_all_measurements_counts(upload):
+    job = _row(upload[0], 'jobs', 'quiet')
+    assert refusal({**job, 'worker_vad_receipt': _receipt(job, 1.99)}, NOW) is None
+    assert refusal({**job, 'worker_vad_receipt': _receipt(job, 2.0)}, NOW) == 'speech'
+    assert refusal({**job, 'worker_vad_receipt': _receipt({'audio_uri': 'another'}, 0)}, NOW) == 'not_measured'
+    assert refusal({**job, 'measured_held_vad_speech_seconds': 1.9}, NOW) is None
+    assert refusal({**job, 'measured_held_vad_speech_seconds': None}, NOW) == 'not_measured'
+
+
+def test_an_upload_with_only_silence_beside_it_says_so(upload):
+    client = upload[0]
+    for key in ('talk-1', 'talk-2'):
+        _row(client, 'results', key)['result']['outcome'] = 'silence'
+    _ledger(client)['result'] = {**PARTIAL, 'updated_memories': [], 'no_recoverable_speech_segments': 0}
+    assert _close(upload) == 'closed'
+    assert _ledger(client)['result']['silent_segments'] == 2

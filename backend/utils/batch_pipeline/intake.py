@@ -53,7 +53,7 @@ from database.batch_pipeline_intake import admit, cache_completed
 from database.batch_pipeline_privacy import BatchPrivacyBlocked
 from database.privacy_check_metrics import STATUS_SKIP
 from utils.batch_pipeline.artifact_reads import status_read_budget
-from database.batch_pipeline_recovery_fence import RecoveryFence
+from database.batch_pipeline_recovery_fence import NO_SPEECH_CLOSE, RecoveryFence
 from database.batch_pipeline_store import FirestoreStore
 from database.batch_pipeline_shadow_hook import shadow_from_env
 from database.sync_record_wait_cache import cached_decode_failure, remember_decode_failure
@@ -453,10 +453,13 @@ def durable_status(store, uid: str, job_id: str, *, poll: bool = False) -> dict 
             job.get('state') == 'quarantined' and job.get('recovery_state') in {'held', 'prepared', 'running'}
             for job in jobs
         )
+        # Finished without words: these pieces stay parked and count as done, not as failed.
+        no_words = set((ledger.get(NO_SPEECH_CLOSE) or {}).get('pieces') or ()) if completed else set()
         failed = sum(
             _terminally_held(job)
             or (job.get('state') == 'quarantined' and job.get('recovery_state') not in {'held', 'prepared', 'running'})
             for job in jobs
+            if job.get('segment_id') not in no_words
         )
         held = None if completed else _held_status(jobs)
         if held is not None:
@@ -515,7 +518,7 @@ def durable_status(store, uid: str, job_id: str, *, poll: bool = False) -> dict 
             'lane': intake['lane'],
             'total_files': intake['total_files'],
             'total_segments': result.get('total_segments', len(jobs)) if completed else len(jobs),
-            'processed_segments': sum(job.get('state') == 'committed' for job in jobs),
+            'processed_segments': len(no_words) + sum(job.get('state') == 'committed' for job in jobs),
             'successful_segments': result.get('total_segments', len(jobs)) if completed else 0,
             'failed_segments': failed,
             'errors': ['batch_worker_quarantined'] if failed else [],
