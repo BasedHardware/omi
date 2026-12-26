@@ -166,7 +166,7 @@ func (s *Store) RefuseVendor(ctx context.Context, a queue.Admitting, l Lease, ca
 		return session.ErrLease
 	}
 	if stage == AfterReply {
-		s.observeResent(settledAudio{l.Chunk.Route, l.Chunk.CaptureEnd - l.Chunk.CaptureStart}, true)
+		s.observeResent(settledAudio{route: l.Chunk.Route, seconds: l.Chunk.CaptureEnd - l.Chunk.CaptureStart}, true)
 	}
 	if deleted {
 		s.releaseSettled(ctx, a.Tenant())

@@ -433,7 +433,7 @@ corrected or translated line instead of the recognized words. A caller must neit
 
 A hole in the list proves nothing, and the caller waits on it as on `unknown`. Audio whose capture time is a
 guess is listed only where the guess falls, and rows that a privacy purge removed are not listed. The caller
-checks deletions itself.
+checks deletions itself. `omi_session_pieces_seconds` times the Postgres part of each question.
 
 | Rule | Test |
 | --- | --- |
@@ -502,6 +502,8 @@ compute reports. Expiry and privacy fences can also reduce depth.
 `omi_go_batch_interrupted_chunks_total{route,cause,outcome}` counts vendor sends
 without a transcript and grants whose worker was lost. `outcome="failed"` is a
 chunk with no attempt or resend left; its row keeps the cause as `failure_reason`.
+`outcome="recovered"` is a chunk whose second vendor send brought words, under the
+route and cause of its first. A resumed Soniox job is not counted there.
 
 Before a chunk goes to a vendor, and before its reply is stored, workerd checks
 that nobody deleted its card. The check has one second.

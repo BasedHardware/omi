@@ -109,10 +109,12 @@ func vendorAttempt(route session.Route, paid, failed, hasPayload bool) (vendor, 
 }
 
 // settledAudio is what settle read from the row it changed: the route the chunk
-// actually ran on (the route column, not the gpu-handover display route) and its length.
+// actually ran on (the route column, not the gpu-handover display route), its length and why
+// its first vendor send brought no words, if this was the second.
 type settledAudio struct {
 	route   session.Route
 	seconds float64
+	resent  VendorFailure
 }
 
 // observeResent counts a paid send that failed while its chunk moves on to the other vendor.
@@ -123,6 +125,9 @@ func (s *Store) observeResent(a settledAudio, paid bool) {
 }
 
 func (s *Store) observeSettled(a settledAudio, r session.Result) {
+	if r.Payload != nil && !r.Failed {
+		s.observeRecovered(a)
+	}
 	if s.observeAudioEvent == nil {
 		return
 	}

@@ -110,7 +110,7 @@ func (s *Store) FailVendor(ctx context.Context, a queue.Admitting, held Lease, c
 			s.observeHandoverTo("soniox")
 		}
 		s.observeInterruptedChunks(held.Chunk.Route, cause, true, 1)
-		s.observeResent(settledAudio{held.Chunk.Route, held.Chunk.CaptureEnd - held.Chunk.CaptureStart}, paid)
+		s.observeResent(settledAudio{route: held.Chunk.Route, seconds: held.Chunk.CaptureEnd - held.Chunk.CaptureStart}, paid)
 		return true, nil
 	}
 	changed, err := s.Settle(ctx, a, key, token, session.Result{Paid: paid, Failed: true, FailureReason: string(cause)})
@@ -173,7 +173,7 @@ func (s *Store) ExpireAuthorized(ctx context.Context, gpuAttempts int) error {
 			// A lease that expired with its last try used was paid for and settles failed.
 			s.observeSettled(settledAudio{route: group.Route, seconds: group.Seconds}, session.Result{Paid: true, Failed: true})
 		} else if group.Next != group.Route { // A chunk that stays on Soniox resumes its paid job.
-			s.observeResent(settledAudio{group.Route, group.Seconds}, true)
+			s.observeResent(settledAudio{route: group.Route, seconds: group.Seconds}, true)
 		}
 		if group.Route == session.GPU && group.Next == session.Modulate {
 			for range group.Count {
@@ -198,4 +198,17 @@ func (s *Store) observeInterruptedChunks(route session.Route, cause VendorFailur
 		outcome = "retried"
 	}
 	s.observeInterrupted(route, cause, outcome, count)
+}
+
+// observeRecovered counts a chunk whose second vendor send brought words, under the route and
+// cause of its first. A chunk that Recover reopened has no such cause and is not counted.
+func (s *Store) observeRecovered(a settledAudio) {
+	if s.observeInterrupted == nil || a.resent == "" || a.resent == "recovered" {
+		return
+	}
+	first := session.Modulate
+	if a.route == session.Modulate {
+		first = session.Soniox
+	}
+	s.observeInterrupted(first, a.resent, "recovered", 1)
 }
