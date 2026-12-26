@@ -968,16 +968,20 @@ class LiveAudioArchive:
                     observation=self._windows[id(pack)],
                 )
                 self._windows[id(pack)].stored = True
-            cid = pack.conversation_id
-            project = cid and not getattr(self.host, 'is_multi_channel', False) and projection_debt_enabled()
+            linked = pack.conversation_id
+            cid = (
+                linked
+                if linked and not getattr(self.host, 'is_multi_channel', False) and projection_debt_enabled()
+                else None
+            )
             if id(pack) not in self._committed:
                 samples = sum(frame['samples'] for frame in frames)
                 self._committed.add(id(pack))
                 self.audio.committed += samples
                 SAMPLES.labels(stage='committed').inc(samples)
-                if project and writer and receipt.conversation_id == cid and receipt.samples == samples > 0:
+                if cid and writer and receipt.conversation_id == cid and receipt.samples == samples > 0:
                     self._unmarked[cid] = object()
-            if project:
+            if cid:
                 # A successful relay send is not proof that pusher consumed it.
                 # Persist socket-independent, coalesced recovery work before
                 # releasing this pack or publishing any phone custody receipt.
