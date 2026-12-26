@@ -7,7 +7,7 @@ from unittest.mock import Mock
 
 import pytest
 
-from database import audio_purge as purge
+from database import audio_purge as purge, privacy_check_metrics as metrics
 
 
 @pytest.mark.parametrize('enabled', [False, True])
@@ -53,3 +53,20 @@ def test_open_rows_are_checked_by_owner_and_path(monkeypatch):
         query.stream.return_value = [Mock(to_dict=lambda: {**row, **fields})]
         assert purge.archive_links.open_paths('u', firestore_client=db) is None
     query.stream.assert_called_with(timeout=2, retry=None)
+
+
+@pytest.mark.parametrize('broken', ['first', 'open', 'count'])
+def test_a_failed_check_is_never_a_clear_pass(broken):
+    rows = Mock()
+    rows.where.return_value.limit.return_value.stream.return_value = []
+    rows.order_by.return_value.limit.return_value.stream.return_value = []
+    target = {
+        'first': rows.where.return_value.limit.return_value.stream,
+        'open': rows.order_by.return_value.limit.return_value.stream,
+        'count': rows.order_by.return_value.count.return_value.get,
+    }[broken]
+    target.side_effect = RuntimeError('unavailable')
+    seen = {name: metrics.SESSION_AUDIO_PURGE_PASSES.labels(name)._value.get() for name in ('clear', 'error')}
+    metrics.observe_session_audio_overdue(rows, None)
+    assert metrics.SESSION_AUDIO_PURGE_PASSES.labels('clear')._value.get() == seen['clear']
+    assert metrics.SESSION_AUDIO_PURGE_PASSES.labels('error')._value.get() == seen['error'] + 1
