@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 import 'package:omi/backend/preferences.dart';
+import 'package:omi/services/on_device/keep_on_phone.dart';
 import 'package:omi/services/on_device/on_device_engine.dart';
 import 'package:omi/services/on_device/on_device_projection.dart';
 import 'package:omi/backend/schema/conversation.dart';
@@ -156,7 +157,10 @@ class OnDeviceTranscriptionController extends ChangeNotifier {
     await SharedPreferencesUtil().saveBool(
         'onDeviceOverflowConfigured',
         _runnerOn &&
-            ((_storefront && _settings.enabled) || SharedPreferencesUtil().onDeviceSttSelected || _phoneFirst));
+            ((_storefront && _settings.enabled) ||
+                KeepOnPhone.on ||
+                SharedPreferencesUtil().onDeviceSttSelected ||
+                _phoneFirst));
     final active = shouldKeepAudioLocal;
     await SharedPreferencesUtil().saveBool('onDeviceOverflowActive', active);
     if (active && !_overflowActive) {
@@ -175,10 +179,10 @@ class OnDeviceTranscriptionController extends ChangeNotifier {
   }
 
   bool get shouldKeepAudioLocal =>
-      storefrontActive && _settings.enabled && (_atCap || (_paid && _settings.saveLiveHours));
+      KeepOnPhone.on || (storefrontActive && _settings.enabled && (_atCap || (_paid && _settings.saveLiveHours)));
   ServerConversation displayConversation(ServerConversation row) => applyOnDeviceProjection(row, enabled: isActive);
   bool get runnerEnabled => _runnerOn;
-  bool get isActive => _runnerOn && (_storefront || SharedPreferencesUtil().onDeviceSttSelected);
+  bool get isActive => _runnerOn && (_storefront || KeepOnPhone.on || SharedPreferencesUtil().onDeviceSttSelected);
 
   /// The runner saw the kill switch after this controller loaded: every surface and the native
   /// overflow configuration turn off now. Phone-only audio is untouched.
@@ -188,7 +192,7 @@ class OnDeviceTranscriptionController extends ChangeNotifier {
     notifyListeners();
     if (manageNativeCustody) {
       await SharedPreferencesUtil().saveBool('onDeviceOverflowConfigured', false);
-      await SharedPreferencesUtil().saveBool('onDeviceOverflowActive', false);
+      await SharedPreferencesUtil().saveBool('onDeviceOverflowActive', shouldKeepAudioLocal);
       PhoneFirst.update(active: false, capable: false);
     }
   }
@@ -209,7 +213,7 @@ class OnDeviceTranscriptionController extends ChangeNotifier {
     if (!await _readGate()) {
       if (manageNativeCustody) {
         await SharedPreferencesUtil().saveBool('onDeviceOverflowConfigured', false);
-        await SharedPreferencesUtil().saveBool('onDeviceOverflowActive', false);
+        await SharedPreferencesUtil().saveBool('onDeviceOverflowActive', shouldKeepAudioLocal);
         PhoneFirst.update(active: false, capable: false);
       }
       return;
@@ -226,6 +230,7 @@ class OnDeviceTranscriptionController extends ChangeNotifier {
       _phoneFirst = false;
     }
     _runnerOn = true;
+    await KeepOnPhone.noteTime();
     model.addListener(notifyListeners);
     model.addListener(_onModelChanged);
     await _syncNativeCustody();
@@ -249,8 +254,11 @@ class OnDeviceTranscriptionController extends ChangeNotifier {
   Future<void> updateSettings(OnDeviceSettings settings) async {
     if (settings == _settings) return;
     _settings = settings;
+    // Stored before anyone is told: listeners read [KeepOnPhone.on].
+    final saved = (_store ??= OnDeviceSettingsStore()).save(settings);
     notifyListeners();
-    await (_store ??= OnDeviceSettingsStore()).save(settings);
+    await saved;
+    await KeepOnPhone.noteTime();
     await _syncNativeCustody();
   }
 

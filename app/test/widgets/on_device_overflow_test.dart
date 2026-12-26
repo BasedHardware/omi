@@ -299,6 +299,16 @@ void main() {
       debugDefaultTargetPlatformOverride = null;
     });
 
+    testWidgets('while keep-everything is on, the switch is there to turn it off', (tester) async {
+      final controller = _controller(settings: const OnDeviceSettings(enabled: true, keepEverythingOnDevice: true))
+        ..recordProvenance('c1',
+            const OnDeviceProvenance(summary: OnDeviceSummaryOrigin.none, reason: OnDeviceReason.savingLiveHours));
+      await _pump(tester, OnDeviceProvenanceSection(conversationId: 'c1', controller: controller));
+      await tester.tap(find.text(l10n.onDeviceKeepEverything));
+      await tester.pump();
+      expect(controller.settings.keepEverythingOnDevice, isFalse);
+    });
+
     testWidgets('list chip appears only for on-device conversations', (tester) async {
       final controller = _controller()
         ..recordProvenance(

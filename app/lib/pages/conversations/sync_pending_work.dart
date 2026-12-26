@@ -50,6 +50,7 @@ String walWaitingLabel(Iterable<Wal> wals, AppLocalizations l, AutoUploadOff? of
 
 /// Why automatic upload is off and what sends the recordings, in one line.
 String autoUploadOffLine(AutoUploadOff off, AppLocalizations l) => switch (off) {
+      AutoUploadOff.keptOnPhone => l.onDeviceKeepEverything,
       AutoUploadOff.customStt => l.autoUploadOffCustomStt,
       AutoUploadOff.autoSyncOff => l.autoUploadOffAutoSync,
     };

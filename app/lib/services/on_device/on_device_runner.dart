@@ -14,6 +14,7 @@ import 'package:omi/backend/schema/structured.dart';
 import 'package:omi/backend/schema/transcript_segment.dart';
 import 'package:omi/services/auth_service.dart';
 import 'package:omi/services/capture/phone_transcription_choice.dart';
+import 'package:omi/services/on_device/keep_on_phone.dart';
 import 'package:omi/services/on_device/on_device_overflow_intake.dart';
 import 'package:omi/services/on_device/server_held_local_replay.dart';
 
@@ -271,7 +272,7 @@ class OnDeviceRunner with WidgetsBindingObserver {
       // the remaining phone inventory independently of model readiness.
       final pending = all.where((w) {
         final state = w.processing;
-        return state.canRunLocally(overflowEnabled: controller.settings.enabled) ||
+        return state.canRunLocally(overflowEnabled: controller.settings.enabled || KeepOnPhone.kept(w)) ||
             state == WalProcessing.phonePrepared;
       }).toList();
       // Newest first: the conversation the user just had appears before an old backlog.
@@ -336,7 +337,8 @@ class OnDeviceRunner with WidgetsBindingObserver {
         }
         // File/model/thermal checks yield. A confirmed handoff can win in between.
         if (generation != sync.sessionGeneration ||
-            group.any((w) => !w.processing.canRunLocally(overflowEnabled: controller.settings.enabled))) {
+            group.any((w) =>
+                !w.processing.canRunLocally(overflowEnabled: controller.settings.enabled || KeepOnPhone.kept(w)))) {
           continue;
         }
         sync.claimForOnDevice(group);

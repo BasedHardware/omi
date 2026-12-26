@@ -21,11 +21,12 @@ abstract final class DrainedAudioCustody {
   static bool phoneOnlyAtPersist() {
     final prefs = SharedPreferencesUtil();
     final approval = _approval;
-    return prefs.onDeviceSttSelected &&
-        (approval == null ||
-            approval.owner != prefs.uid ||
-            approval.revision != prefs.sttRevision ||
-            !now().isBefore(approval.until));
+    return KeepOnPhone.on ||
+        prefs.onDeviceSttSelected &&
+            (approval == null ||
+                approval.owner != prefs.uid ||
+                approval.revision != prefs.sttRevision ||
+                !now().isBefore(approval.until));
   }
 
   @visibleForTesting

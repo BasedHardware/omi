@@ -87,6 +87,7 @@ import 'package:omi/services/wals/sync_rate_limiter.dart';
 import 'package:omi/services/wals/sync_job_poller.dart';
 import 'package:omi/services/wals/sync_job_policy.dart';
 import 'package:omi/services/wals/sync_upload_batch.dart';
+import 'package:omi/services/on_device/keep_on_phone.dart';
 import 'package:omi/services/on_device/on_device_transcription_controller.dart';
 import 'package:omi/services/on_device/on_device_overflow_intake.dart';
 import 'package:omi/services/wals/recording_wait_deferrals.dart';
@@ -5200,6 +5201,7 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
     IWalSyncProgressListener? progress,
   }) async {
     if (wal.onDeviceOnly) return null;
+    if (KeepOnPhone.on) return null;
     // Home's Process now may retry a held refusal after a server fix. It never
     // releases the hold or the automatic drain's consent fence. Deterministic
     // byte/part limits keep their existing no-retry guard.

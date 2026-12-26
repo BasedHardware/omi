@@ -8,6 +8,7 @@ import 'package:omi/services/live_preview/live_preview_controller.dart';
 import 'package:omi/services/live_preview/live_tail.dart';
 import 'package:omi/services/live_preview/live_words_log.dart';
 import 'package:omi/services/live_preview/vendor_live_words.dart';
+import 'package:omi/services/on_device/keep_on_phone.dart';
 import 'package:omi/utils/enums.dart';
 import 'package:omi/utils/reliability_experiments.dart';
 
@@ -135,7 +136,7 @@ class LiveWordsCoordinator {
       final active = capturing && _inFront;
       // Off, nothing below uses the language: skip the preference read on every capture change.
       final language = on ? _language() : 'multi';
-      vendor.setState(capturing: capturing, inFront: active, language: language);
+      vendor.setState(capturing: capturing && !KeepOnPhone.on, inFront: active, language: language);
       preview.setFrontCapture(active, language: language);
       if (active != _wasActive) {
         _wasActive = active;

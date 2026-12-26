@@ -73,6 +73,7 @@ import 'package:omi/services/capture/conversation_source_for_device.dart';
 import 'package:omi/services/capture/conversation_location_capture.dart';
 import 'package:omi/services/capture/native_ble_stream_config.dart';
 import 'package:omi/services/capture/freemium_threshold_tracker.dart';
+import 'package:omi/services/on_device/keep_on_phone.dart';
 import 'package:omi/services/on_device/on_device_transcription_controller.dart';
 import 'package:omi/services/capture/stt_mode_resolver.dart';
 import 'package:omi/services/capture/recording_lifecycle_telemetry.dart';
@@ -713,6 +714,7 @@ class CaptureController extends ChangeNotifier
       if (next == retainedOnPhone) return;
       retainedOnPhone = next;
       unawaited(_reconcileNativeBackgroundStreamingPolicy());
+      if (KeepOnPhone.on) unawaited(_closeSocketForKeptAudio());
     }
 
     OnDeviceTranscriptionController.instance.addListener(onOverflowChanged);
@@ -2212,6 +2214,7 @@ class CaptureController extends ChangeNotifier
     final socketWasReconnecting = _socketReconnectPending;
     if (_socketSttRevision[socket] != _preferences.sttRevision ||
         _deviceIdentityStale(deviceRevision) ||
+        KeepOnPhone.on ||
         _lockedPark.holdsUplink()) {
       await _releaseStaleTranscriptionSocket(socket);
       return;

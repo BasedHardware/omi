@@ -8,6 +8,7 @@ import 'package:omi/services/capture/on_device_stt_preparer.dart';
 import 'package:omi/services/capture/phone_transcription_choice.dart';
 import 'package:omi/services/capture/transcription_allowance_cache.dart';
 import 'package:omi/services/freemium_transcription_service.dart';
+import 'package:omi/services/on_device/keep_on_phone.dart';
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/services/sockets/transcription_service.dart';
@@ -147,6 +148,7 @@ class SttModeResolver {
     required BleAudioCodec codec,
     bool Function()? isCurrent,
   }) async {
+    if (KeepOnPhone.on) return const SttModeDecision(path: SttResolvedPath.blocked, reason: 'kept_on_phone');
     FreemiumReadiness readiness = FreemiumReadiness.ready;
     final pinned = pinnedReader();
     // The kill switch never governs a Custom STT the reader set up themselves; only read it when

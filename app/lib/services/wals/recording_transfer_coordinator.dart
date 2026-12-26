@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart';
 import 'package:omi/utils/logger.dart';
 import 'package:omi/utils/reliability_experiments.dart';
 import 'package:omi/services/experiments/locked_park_v2.dart';
+import 'package:omi/services/on_device/keep_on_phone.dart';
 import 'package:omi/services/wals/sync_wake_scope.dart';
 import 'package:omi/services/wals/sync_job_poller.dart';
 import 'package:omi/services/wals/upload_trace.dart';
@@ -914,7 +915,8 @@ class RecordingTransferCoordinator {
       if (heldNow()) return await hold();
 
       bool permitted() =>
-          trigger == WakeTrigger.userRetry || trigger == WakeTrigger.manualRingUpload || _autoUploadEnabled();
+          !KeepOnPhone.on &&
+          (trigger == WakeTrigger.userRetry || trigger == WakeTrigger.manualRingUpload || _autoUploadEnabled());
       if (!permitted()) {
         UploadTrace.instance.noteGate('auto_upload_off');
         if (reconcileFailed) _scheduleRetry('reconcile pass failed');

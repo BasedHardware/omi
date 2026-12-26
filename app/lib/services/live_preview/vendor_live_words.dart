@@ -7,6 +7,7 @@ import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/env/env.dart';
 import 'package:omi/services/live_preview/live_preview_controller.dart';
 import 'package:omi/services/live_preview/live_preview_engine.dart';
+import 'package:omi/services/on_device/keep_on_phone.dart';
 import 'package:omi/services/sockets/pure_socket.dart';
 
 /// Reliability experiment `vendor_recognizer_on_opened_app`: the phone's end of the display-only
@@ -178,7 +179,7 @@ class VendorLiveWords implements IPureSocketListener {
     while (_ringMs - _ring.first.ms >= leadIn.inMilliseconds && _ring.length > 1) {
       _ringMs -= _ring.removeFirst().ms;
     }
-    if (!wanted) return;
+    if (!wanted || KeepOnPhone.on) return;
     if (_connected && _socketCodec == codec) {
       _send(frame);
       if (_sentMs - _ackedMs > maxBacklog.inMilliseconds && now.difference(_connectedAt ?? now) > maxBacklog) {

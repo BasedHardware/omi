@@ -43,7 +43,7 @@ extension _PhoneRecordingHandoff on LocalWalSyncImpl {
     final before = <Wal, ({bool? captured, bool kept, int retries, String? reclaimedJobId})>{};
 
     bool prepare() {
-      if (owner != _currentWalOwnerUid() || validate?.call() == false) return false;
+      if (KeepOnPhone.on || owner != _currentWalOwnerUid() || validate?.call() == false) return false;
       final active = _wals.toSet();
       for (final entry in selected.entries) {
         final w = entry.key;
