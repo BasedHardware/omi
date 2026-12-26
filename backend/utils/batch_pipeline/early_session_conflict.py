@@ -25,7 +25,7 @@ A Python-custody owner is answered from any earlier content receipt, which only 
 takes the full route. ``SYNC_EARLY_SESSION_CONFLICT_ENABLED`` (ops kill, default on) turns this off.
 """
 
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Mapping, MutableMapping, Sequence
 import logging
 import re
 from typing import Any
@@ -92,25 +92,51 @@ def _plain_id(value: object) -> bool:
     return isinstance(value, str) and 0 < len(value.encode()) <= 256 and value == value.strip() and '/' not in value
 
 
-def _expired_ordinary_files(names: Sequence[str], trailing_slack: float) -> bool:
-    """Files of one recording, all with ordinary clocks, old under every end time the route could compute."""
-    if not 0 < len(names) <= MAX_BACKFILL_FILES or len(set(names)) != len(names):
-        return False
+def route_skip(
+    repair_identity: object,
+    manifest_claims: object,
+    coverage_recovery: object,
+    recovery_hint: bool,
+    end_id: object,
+    byok_enabled: bool,
+) -> str | None:
+    """First route-level reason the full upload handler must decide."""
+    if repair_identity is not None:
+        return 'repair'
+    if manifest_claims is not None:
+        return 'manifest'
+    if coverage_recovery is not None:
+        return 'coverage_recovery'
+    if recovery_hint:
+        return 'recovery_hint'
+    if end_id:
+        return 'end_checkpoint'
+    if byok_enabled:
+        return 'byok'
+    return None
+
+
+def _file_skip(names: Sequence[str], trailing_slack: float) -> str | None:
+    if not 0 < len(names) <= MAX_BACKFILL_FILES:
+        return 'file_count'
+    if len(set(names)) != len(names):
+        return 'duplicate_name'
     if not all(_NAME.fullmatch(name) for name in names):
-        return False
-    # Same source, codec and device part: a mixed bundle keeps the full route.
+        return 'filename'
     if len({name.rsplit('_', 1)[0] for name in names}) != 1:
-        return False
+        return 'mixed_recordings'
     if any(capture_clock_run_from_path(name) for name in names):
-        return False
+        return 'clock_run'
     stamps = [get_timestamp_from_path(name) for name in names]
     # The route clips a claimed end to the latest start plus this slack, so no claim can make the upload recent.
-    return not any(is_early_capture_time(stamp) for stamp in stamps) and live_upload.record_wait_expired(
-        max(stamps) + trailing_slack
-    )
+    if any(is_early_capture_time(stamp) for stamp in stamps):
+        return 'early_capture'
+    if not live_upload.record_wait_expired(max(stamps) + trailing_slack):
+        return 'not_expired'
+    return None
 
 
-def _request_can_qualify(
+def _request_skip(
     uid: str,
     conversation_id: object,
     recording_session_id: object,
@@ -119,23 +145,37 @@ def _request_can_qualify(
     capture_claims: Mapping[str, Any],
     resolve_policy: Callable[[str], BatchUnitPolicy],
     trailing_slack: float,
-) -> bool:
-    if not (_plain_id(conversation_id) and _plain_id(recording_session_id) and conversation_id != '-'):
-        return False
-    if not _expired_ordinary_files(names, trailing_slack):
-        return False
-    if evidence_header is not None and (selected_unsigned_owner(uid) or selected_old_original_owner(uid)):
-        return False
-    return not (
-        # These need the staged bytes, or can answer before the session check.
-        record_wal_duplicate.has_positions(record_upload_claims(evidence_header, names, capture_claims))
-        or record_seal_rules.token_lease_serving(uid)
-        or mobile_late_upload.guard_active()
-        or record_wal_rollover_shadow.sampling()
-        or step0_session_cohort_contains(uid)
-        or not session_log_configured()
-        or not go_session_intake.external_record_enabled(uid, resolve_policy(uid), established=True)
-    )
+) -> str | None:
+    if not _plain_id(conversation_id):
+        return 'conversation_id'
+    if not _plain_id(recording_session_id):
+        return 'session_id'
+    if conversation_id == '-':
+        return 'conversation_placeholder'
+    file_skip = _file_skip(names, trailing_slack)
+    if file_skip:
+        return file_skip
+    if evidence_header is not None:
+        if selected_unsigned_owner(uid):
+            return 'unsigned_owner'
+        if selected_old_original_owner(uid):
+            return 'old_original_owner'
+    # These need the staged bytes, or can answer before the session check.
+    if record_wal_duplicate.has_positions(record_upload_claims(evidence_header, names, capture_claims)):
+        return 'wal_positions'
+    if record_seal_rules.token_lease_serving(uid):
+        return 'token_lease'
+    if mobile_late_upload.guard_active():
+        return 'mobile_late_guard'
+    if record_wal_rollover_shadow.sampling():
+        return 'rollover_sampling'
+    if step0_session_cohort_contains(uid):
+        return 'step0_cohort'
+    if not session_log_configured():
+        return 'session_log_unconfigured'
+    if not go_session_intake.external_record_enabled(uid, resolve_policy(uid), established=True):
+        return 'go_intake_disabled'
+    return None
 
 
 def _snapshot_verdict(
@@ -202,7 +242,7 @@ async def _decide(
     resolve_policy: Callable[[str], BatchUnitPolicy],
     trailing_slack: float,
 ) -> tuple[str | None, bool]:
-    if not _request_can_qualify(
+    request_skip = _request_skip(
         uid,
         conversation_id,
         recording_session_id,
@@ -211,8 +251,9 @@ async def _decide(
         capture_claims,
         resolve_policy,
         trailing_slack,
-    ):
-        return 'request', False
+    )
+    if request_skip:
+        return request_skip, False
     if await run_blocking(db_executor, late_session_may_act, uid):
         return 'late_session', False
     assert conversation_id is not None and recording_session_id is not None
@@ -232,14 +273,16 @@ async def _decide(
     return await run_blocking(db_executor, read)
 
 
-async def refusal(*, qualifies: bool, names: Sequence[str], **request: Any) -> JSONResponse | None:
+async def refusal(
+    *, request_skip: str | None, scope: MutableMapping[str, Any] | None, names: Sequence[str], **request: Any
+) -> JSONResponse | None:
     """The ``session_mismatch`` 409 when the full route could only answer the same 409, else None. Never raises."""
     reason: str | None
     bound = False
     if not default_on(SWITCH_ENV):
         reason = 'disabled'
-    elif not qualifies:
-        reason = 'request'
+    elif request_skip is not None:
+        reason = request_skip
     else:
         try:
             reason, bound = await _decide(names=names, **request)
@@ -248,7 +291,10 @@ async def refusal(*, qualifies: bool, names: Sequence[str], **request: Any) -> J
             logger.info('event=sync_early_session_conflict outcome=fallthrough exception_type=%s', type(error).__name__)
             reason = 'error'
     if reason is not None:
-        OUTCOMES.labels('fallthrough', reason).inc()
+        # Keep the all-upload series stable. Only the final HTTP answer can identify a refused upload.
+        if scope is not None:
+            scope['omi.early_session_skip'] = reason
+        OUTCOMES.labels('fallthrough', reason if reason in _REASONS else 'request').inc()
         return None
     OUTCOMES.labels('early_409_hit', 'session_mismatch').inc()
     for _ in names:

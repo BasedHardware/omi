@@ -211,6 +211,7 @@ from utils.sync.input_limits import BackfillInputLimitExceeded, validate_backfil
 from config.rollout_cohorts import warm_rollout_cohorts
 from utils.sync.recording_lineage import parse_s1_upload_claims
 from utils.batch_pipeline import early_session_conflict
+from utils.batch_pipeline.early_session_conflict import route_skip
 from utils.batch_pipeline.record_wal_positions import observe_upload
 from utils.batch_pipeline.record_wal_rollover import strict_s1
 from utils.batch_pipeline import record_wal_unsigned
@@ -1239,7 +1240,6 @@ async def sync_local_files_v2(
                 },
             )
 
-    # Detect source
     source = detect_source_from_filenames([f.filename for f in files])
 
     byok_enabled = has_byok_keys()
@@ -1247,10 +1247,10 @@ async def sync_local_files_v2(
     measurement_clock = (request.headers.get('x-request-start-time'), upload_arrived_at) if request else None
     # Every gate above has answered. Most late uploads end in one certain 409: give it before staging and hashing.
     refusal = await early_session_conflict.refusal(
-        qualifies=repair_identity is None
-        and manifest_claims is None
-        and x_omi_wal_coverage_recovery is None
-        and not (recovery_hint or end_id or byok_enabled),
+        request_skip=route_skip(
+            repair_identity, manifest_claims, x_omi_wal_coverage_recovery, recovery_hint, end_id, byok_enabled
+        ),
+        scope=request.scope if request else None,
         uid=uid,
         conversation_id=conversation_id,
         recording_session_id=recording_session_id,
