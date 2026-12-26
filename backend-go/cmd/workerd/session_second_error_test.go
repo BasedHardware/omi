@@ -231,24 +231,32 @@ func TestSecondErrorLiveFences(t *testing.T) {
 	}
 }
 
-// A live recording may still be going a day after the piece failed. The extra try waits
-// until a finished conversation covers the piece.
-func TestSecondErrorWaitsForTheLiveRecording(t *testing.T) {
-	f := twoErrors(t)
-	f.card("shown", map[string]any{"recording": true})
-	f.retryDue()
-	f.want(session.Failed, session.Soniox)
-	var waits bool
-	if err := f.pool.QueryRow(t.Context(), `SELECT metadata ? 'second_error_due'
+// A conversation may be unfinished a day after the piece failed. The extra try waits until
+// a finished one covers the piece.
+func TestSecondErrorWaitsForAFinishedConversation(t *testing.T) {
+	for name, unfinished := range map[string]func(*handoverFixture){
+		"live recording":  func(f *handoverFixture) { f.card("shown", map[string]any{"recording": true}) },
+		"not published":   func(f *handoverFixture) { f.exec("UPDATE sessions SET conversation_id=NULL") },
+		"notes still due": func(f *handoverFixture) { f.exec("UPDATE sessions SET summary_at=NULL") },
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := twoErrors(t)
+			unfinished(f)
+			f.retryDue()
+			f.want(session.Failed, session.Soniox)
+			var waits bool
+			if err := f.pool.QueryRow(t.Context(), `SELECT metadata ? 'second_error_due'
  AND ready_at BETWEEN now()+interval '59 minutes' AND now()+interval '1 hour' FROM session_chunks`).Scan(&waits); err != nil || !waits {
-		t.Fatalf("the extra try did not wait an hour: %v", err)
+				t.Fatalf("the extra try did not wait an hour: %v", err)
+			}
+			start := time.Unix(int64(handoverKeyStart), 0)
+			f.card("shown", liveClaim(3600))
+			f.card("card", map[string]any{"kind": "conversation", "v3_notes_written": true, "started_at": start, "finished_at": start.Add(time.Hour)})
+			f.dueNow()
+			f.retryDue()
+			f.want(session.Pending, session.Modulate)
+		})
 	}
-	start := time.Unix(int64(handoverKeyStart), 0)
-	f.card("shown", liveClaim(3600))
-	f.card("card", map[string]any{"kind": "conversation", "v3_notes_written": true, "started_at": start, "finished_at": start.Add(time.Hour)})
-	f.dueNow()
-	f.retryDue()
-	f.want(session.Pending, session.Modulate)
 }
 
 func TestSecondErrorRollingBudget(t *testing.T) {

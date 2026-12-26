@@ -23,8 +23,8 @@ const (
 
 // RetrySecondErrors runs on the leader connection. A failed piece does not
 // hold the session open while it waits. Retire refusals, rotate unknown reads,
-// ask again hourly while a live recording has no finished conversation around the
-// piece, and leave over-budget audio due. The staged copy's end stops all of them.
+// ask again hourly while no finished conversation surrounds the piece, and leave
+// over-budget audio due. The staged copy's end stops all of them.
 func (s *Store) RetrySecondErrors(ctx context.Context, conn *pgx.Conn) error {
 	if !s.SecondError {
 		return nil

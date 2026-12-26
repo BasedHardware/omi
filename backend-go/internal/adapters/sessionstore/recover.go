@@ -49,8 +49,8 @@ const (
 	RecoveryRefused RecoveryOutcome = "refused"
 	// RecoveryNotShown has no conversation its owner sees now, so its words could add one.
 	RecoveryNotShown RecoveryOutcome = "not_shown"
-	// RecoveryRecording is a live recording with no finished conversation around the piece, so
-	// its words could start one or change notes.
+	// RecoveryRecording has no finished conversation around the piece yet, so its words could
+	// start one or change notes.
 	RecoveryRecording RecoveryOutcome = "recording"
 	// RecoveryCopyGone has lost its audio.
 	RecoveryCopyGone RecoveryOutcome = "copy_gone"
@@ -186,6 +186,9 @@ func (s *Store) Recover(ctx context.Context, conn *pgx.Conn, p *RecoveryPiece, s
 	allowed, joins, err := readRecovery(ctx, conn, p)
 	if err != nil || !allowed {
 		return RecoveryRefused, err
+	}
+	if !joins && p.extra {
+		return RecoveryRecording, nil // it may be published or summarized later, so ask again
 	}
 	if !joins {
 		return RecoveryNotShown, nil
