@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -76,6 +77,9 @@ func TestAudioOwedIndex(t *testing.T) {
 		t.Fatal("a migration created the index: only an operator may")
 	}
 	owe()
+	if err = pgx.BeginFunc(ctx, pool, func(tx pgx.Tx) error { _, txErr := tx.Exec(ctx, audioOwedIndexSQL); return txErr }); err == nil {
+		t.Fatal("the statement runs in a transaction, so it is not CONCURRENTLY and blocks every write")
+	}
 	exec(audioOwedIndexSQL)
 	if n := read("SELECT reltuples::bigint FROM pg_class WHERE relname='session_audio_owed'"); n != 999 {
 		t.Fatalf("the index holds %d sessions, not only those that owe a save", n)
@@ -83,16 +87,22 @@ func TestAudioOwedIndex(t *testing.T) {
 	const scans = "SELECT seq_scan FROM pg_stat_user_tables WHERE relname='sessions'"
 	const fetched = "SELECT idx_tup_fetch FROM pg_stat_user_tables WHERE relname='sessions'"
 	flush := func() { t.Helper(); exec("SELECT pg_stat_force_next_flush()") }
-	flush()
-	fetchedBefore := read(fetched)
-	targets, err := s.claimAudio(ctx, now, now.Add(-24*time.Hour), 48)
-	if err != nil || len(targets) != 48 {
-		t.Fatal(len(targets), err)
-	}
-	flush()
-	// 48 to choose, up to 48 to lock and 48 to change. The 900 older ones must not be read.
-	if n := read(fetched) - fetchedBefore; n > 200 {
-		t.Errorf("a claim for the last day read %d sessions", n)
+	// Each session is read to choose, to lock and to change it. The others that owe a save must not be read.
+	for _, part := range []struct {
+		name  string
+		since time.Time
+		limit int
+	}{{"for the last day", now.Add(-24 * time.Hour), 48}, {"of the longest owed", time.Time{}, 16}} {
+		flush()
+		fetchedBefore := read(fetched)
+		targets, claimErr := s.claimAudio(ctx, now, part.since, part.limit)
+		if claimErr != nil || len(targets) != part.limit {
+			t.Fatal(part.name, len(targets), claimErr)
+		}
+		flush()
+		if n := read(fetched) - fetchedBefore; n > int64(4*part.limit+8) {
+			t.Errorf("a claim %s read %d sessions", part.name, n)
+		}
 	}
 	owe()
 	flush()

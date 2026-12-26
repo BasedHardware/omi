@@ -227,10 +227,12 @@ own yes from the owner of the ledger and is recorded with its time. Merging the 
 
 It costs a little on every save: a change of `audio_retry_at` then writes to the indexes of the row, which most such
 changes skip without it. On made-up rows (400,000 sessions) the three changes of one save took 0.4 ms together instead
-of 0.2 ms, with a fifth more write-ahead log. A claim read 1,200 pages instead of 14,000.
+of 0.2 ms, wrote a fifth to 2.5 times more write-ahead log, and left three dead rows instead of one. A claim read 1,200
+pages instead of 14,000.
 
 Create it while the ledger's CPU is below 65%, with the login that owns the tables (the migrator's), from a checkout of
-`main`. Don't run a `workerd` install or migration meanwhile: a migration waits for the build, and writes wait behind it.
+`main`. Don't run a `workerd` install or migration meanwhile. One that changes `sessions` holds up reads and writes for up
+to 5 seconds and then fails, or the build ends with `deadlock detected` and leaves an invalid index.
 
 ```sh
 export PGOPTIONS='-c statement_timeout=0 -c lock_timeout=0 -c max_parallel_maintenance_workers=0'
@@ -256,11 +258,13 @@ SELECT idx_scan, idx_tup_read FROM pg_stat_user_indexes WHERE indexrelname = 'se
 SELECT seq_scan, seq_tup_read FROM pg_stat_user_tables WHERE relname = 'sessions';
 ```
 
-To stop a build, press Ctrl-C. A build that broke off leaves an index with `indisvalid = f`. No query uses it, but writes
+To stop a build, press Ctrl-C. If only the connection is lost, the build goes on in the server: look at the progress before
+you drop anything. A build that broke off leaves an index with `indisvalid = f`. No query uses it, but writes
 may still maintain it, and creating it again fails because the name is taken. Drop it, then create it again. The way back
 from a finished index is the same command. It doesn't block reads or writes either:
 
 ```sh
+export PGOPTIONS='-c statement_timeout=0 -c lock_timeout=0'
 psql "$MIGRATOR_DATABASE_URL" -X -v ON_ERROR_STOP=1 -c 'DROP INDEX CONCURRENTLY IF EXISTS session_audio_owed'
 ```
 
