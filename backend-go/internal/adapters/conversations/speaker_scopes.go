@@ -11,6 +11,8 @@ import (
 	"strconv"
 	"strings"
 	"unicode/utf16"
+
+	"github.com/BasedHardware/omi/backend-go/internal/platform/pyvalue"
 )
 
 // RecordingSpeakerScopes mirrors the Python scope index over the exact
@@ -97,9 +99,9 @@ func ownerIdentityRow(segment map[string]any) (identityObservationRow, bool) {
 		return identityObservationRow{}, false
 	}
 	identity := "unknown"
-	if identityTruthy(isUser) {
+	if pyvalue.KnownScalar(isUser) {
 		identity = "owner"
-	} else if identityTruthy(person) {
+	} else if pyvalue.KnownScalar(person) {
 		identity = "known_person"
 	}
 	return identityObservationRow{
@@ -115,21 +117,6 @@ func identityScalar(value any) bool {
 		return true
 	}
 	return false
-}
-
-func identityTruthy(value any) bool {
-	switch typed := value.(type) {
-	case bool:
-		return typed
-	case string:
-		return typed != ""
-	case int64:
-		return typed != 0
-	case float64:
-		return typed != 0
-	default:
-		return false
-	}
 }
 
 func (a *identityAvailabilityAmounts) observe(entry identityObservationRow) bool {
