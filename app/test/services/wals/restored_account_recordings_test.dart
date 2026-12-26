@@ -405,7 +405,7 @@ void main() {
       await recordedThenSignedOut();
       SharedPreferencesUtil().uid = _owner;
 
-      await settleDeletedAccount(_owner, AccountStanding.active, phone: _Phone(), journal: PendantJournal());
+      await settleDeletedAccount(_owner, AccountStanding.active, phone: _Phone());
 
       expect(await readDeletedAccountUids(), isEmpty);
       expect(SharedPreferencesUtil().getStringList(returnedAccountUidsKey), isEmpty);
