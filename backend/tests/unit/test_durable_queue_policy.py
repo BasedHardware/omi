@@ -2,8 +2,6 @@ from datetime import datetime, timezone
 import pytest
 
 from utils.durable_queue_policy import (
-    AttemptDecision,
-    EnqueueDecision,
     OutcomeKind,
     ProcessOutcome,
     QueuePolicy,
@@ -46,10 +44,10 @@ def test_backoff_seconds_exponential_and_cap():
     assert backoff_seconds(policy, 1) == 2.0  # 2.0 * (2**0)
     assert backoff_seconds(policy, 2) == 4.0  # 2.0 * (2**1)
     assert backoff_seconds(policy, 3) == 8.0  # 2.0 * (2**2)
-    assert backoff_seconds(policy, 4) == 16.0 # 2.0 * (2**3)
-    assert backoff_seconds(policy, 5) == 32.0 # 2.0 * (2**4)
-    assert backoff_seconds(policy, 6) == 50.0 # capped at max_backoff_seconds
-    assert backoff_seconds(policy, 100) == 50.0 # capped safely
+    assert backoff_seconds(policy, 4) == 16.0  # 2.0 * (2**3)
+    assert backoff_seconds(policy, 5) == 32.0  # 2.0 * (2**4)
+    assert backoff_seconds(policy, 6) == 50.0  # capped at max_backoff_seconds
+    assert backoff_seconds(policy, 100) == 50.0  # capped safely
 
 
 def test_decide_attempt_ack_raises_value_error():
