@@ -26,15 +26,7 @@ func (s Store) CloseConversation(ctx context.Context, uid, conversation string) 
 			return err
 		}
 		// Wait for a publication or a settling chunk before looking.
-		rows, err := tx.Query(ctx, "SELECT session_id FROM sessions WHERE "+matchesPurge, uid, conversation)
-		if err != nil {
-			return err
-		}
-		ids, err := pgx.CollectRows(rows, pgx.RowTo[string])
-		if err != nil {
-			return err
-		}
-		if err = pg.LockSessions(ctx, tx, uid, session.LockOrder(ids)); err != nil {
+		if err = lockSessions(ctx, tx, uid, conversation); err != nil {
 			return err
 		}
 		if err = tx.QueryRow(ctx, `SELECT NOT EXISTS (SELECT FROM sessions s WHERE s.`+matchesPurge+` AND s.deleted_at IS NULL
@@ -46,4 +38,17 @@ func (s Store) CloseConversation(ctx context.Context, uid, conversation string) 
 		return err
 	})
 	return closed && err == nil, err
+}
+
+// lockSessions locks a conversation's sessions in the order of every other writer.
+func lockSessions(ctx context.Context, tx pgx.Tx, uid, conversation string) error {
+	rows, err := tx.Query(ctx, "SELECT session_id FROM sessions WHERE "+matchesPurge, uid, conversation)
+	if err != nil {
+		return err
+	}
+	ids, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		return err
+	}
+	return pg.LockSessions(ctx, tx, uid, session.LockOrder(ids))
 }

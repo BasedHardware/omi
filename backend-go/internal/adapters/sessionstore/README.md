@@ -70,8 +70,8 @@ Four places go back, each for a stated reason:
   kind, and every other writer of both holds `queue_tenants`, except the cleanup below.
 - A failed chunk that gets another try takes its month back (`retake`) before the next chunk is taken. A settle that
   corrects the month never holds a failed chunk, and the other writers hold `queue_tenants`.
-- The cleanup of a deleted session removes its chunks one by one, gives back what each one reserved, and removes the
-  session last. It holds the owner's privacy lock alone. An upload and a paid release share that lock. A release
+- The cleanup of a deleted session locks the session, then removes its chunks one by one and gives back what each one
+  reserved. It holds the owner's privacy lock alone. An upload and a paid release share that lock. A release
   after a settle, the late count of a phone file (`decideSpeech`) and the closing of a chunk whose copy is gone
   (`CloseCopyGone`) give up when it is taken, and a later one tries again. `CloseCopyGone` hands its claim back
   without the attempt, so a cleanup can't use up the chunk's last one. The owner's own Process choice

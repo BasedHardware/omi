@@ -47,7 +47,7 @@ func lockHeld(ctx context.Context, tx pgx.Tx, uid string) error {
 }
 
 // lockSettlingSQL takes the session of a chunk whose result is about to advance it: words, or the silence of a recording.
-// A deleted session is not advanced, and its cleanup removes chunks first.
+// A deleted session is not advanced. A settle that waited while it was deleted keeps the lock, so the cleanup locks it first too.
 const lockSettlingSQL = `SELECT FROM sessions s JOIN session_chunks c USING(uid,session_id)
 	WHERE c.uid=$1 AND c.chunk_key=$2 AND c.reservation=$3 AND c.state='reserved' AND s.deleted_at IS NULL
 	  AND (c.kind='native_record' OR $4)

@@ -240,6 +240,11 @@ func (s Store) runPurge(ctx context.Context, tx pgx.Tx, uid, conversation string
 		if !known {
 			return nil, finishPurge(ctx, tx, uid, conversation)
 		}
+		// Sessions before chunks (sessionstore README, "Lock order"). A settle that waited while a session
+		// was fenced still holds it, though it finds the session deleted.
+		if err = lockSessions(ctx, tx, uid, conversation); err != nil {
+			return nil, err
+		}
 	}
 	if err = work.permit(ctx, uid); err != nil {
 		return err, nil
