@@ -170,7 +170,7 @@ def test_production_shape_retained_legacy_tombstone_does_not_offer_dead_controls
     store.active('keep')
     original = _summary('gone', 'keep')
     before = original.model_dump()
-    monkeypatch.setattr(users.daily_summaries_db, 'get_daily_summary', lambda *_: before)
+    monkeypatch.setattr(users.daily_summaries_db, 'get_daily_summary', lambda *_, **_reader: before)
     result = users.get_daily_summary('recap', uid=UID)
     assert [ref.memory_id for ref in result.memories_learned] == ['keep']
     assert result.stats.memories_learned_count == 1
@@ -343,7 +343,7 @@ def test_list_and_detail_share_resolution_and_candidate_validation_stays_pure(st
     store.active('current')
     raw = _summary('old').model_dump()
     monkeypatch.setattr(users.daily_summaries_db, 'get_daily_summaries', lambda *_, **__: [raw])
-    monkeypatch.setattr(users.daily_summaries_db, 'get_daily_summary', lambda *_: raw)
+    monkeypatch.setattr(users.daily_summaries_db, 'get_daily_summary', lambda *_, **_reader: raw)
     listed = users.get_daily_summaries(limit=30, offset=0, uid=UID)['summaries']
     detailed = users.get_daily_summary('recap', uid=UID)
     assert listed[0].memories_learned == detailed.memories_learned
@@ -358,7 +358,9 @@ def test_list_and_detail_share_resolution_and_candidate_validation_stays_pure(st
 def test_http_recap_successor_supports_released_right_wrong_and_fix_requests(store, monkeypatch):
     store.closed('old', superseded_by='current')
     store.active('current')
-    monkeypatch.setattr(users.daily_summaries_db, 'get_daily_summary', lambda *_: _summary('old').model_dump())
+    monkeypatch.setattr(
+        users.daily_summaries_db, 'get_daily_summary', lambda *_, **_reader: _summary('old').model_dump()
+    )
     monkeypatch.setattr(memories, 'MemoryService', store.service)
     monkeypatch.setattr(memories.db_client_module, 'db', store)
     monkeypatch.setattr(memories, '_validate_mutable_memory', lambda uid, mid, **_: store.service().fetch(uid, mid))

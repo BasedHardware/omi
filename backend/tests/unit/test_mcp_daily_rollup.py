@@ -347,7 +347,7 @@ def test_hosted_recap_has_both_counts_and_explains_missing_days(monkeypatch):
         'window_start': '2026-12-06T01:00:00+00:00',
         'stats': {'total_conversations': 132, 'watching_minutes': 1440},
     }
-    by_date = Mock(side_effect=lambda uid, date, *, read_budget: recap if date == recap['date'] else None)
+    by_date = Mock(side_effect=lambda uid, date, *, read_budget, reader, page: recap if date == recap['date'] else None)
     monkeypatch.setattr(other.daily_summaries_db, 'get_daily_summary_by_date', by_date)
     monkeypatch.setattr(other.daily_summaries_db, 'get_daily_summary_generation_status', Mock(return_value=None))
     monkeypatch.setattr(other.daily_summaries_db, 'get_day_recording_count', Mock(return_value=91))
@@ -366,7 +366,12 @@ def test_hosted_recap_has_both_counts_and_explains_missing_days(monkeypatch):
     budget = by_date.call_args_list[0].kwargs['read_budget']
     assert all(call.kwargs['read_budget'] is budget for call in by_date.call_args_list)
     ahead.assert_called_once_with(
-        'synthetic-owner', limit=8, start_date='2026-12-10', end_date='2026-12-17', read_budget=budget
+        'synthetic-owner',
+        limit=8,
+        start_date='2026-12-10',
+        end_date='2026-12-17',
+        read_budget=budget,
+        reader='outside',
     )
 
 

@@ -3,6 +3,7 @@
 import json
 import re
 from collections.abc import Mapping
+from types import NoneType
 from typing import TypeVar
 
 from database.conversation_markers import BATCH_READ_SECONDS, ConversationMarkersUnavailable, deleted_ids
@@ -12,6 +13,16 @@ from database.public_sources import any_hidden, names_a_document
 T = TypeVar('T')
 # The conversations behind the earlier recaps a recap was written from.
 EARLIER_RECAP_REFS = 'earlier_recap_refs'
+# The lists of a recap, and where an entry of each names its conversations.
+SUMMARY_SOURCE_FIELDS = {
+    'conversation_refs': 'id',
+    'highlights': 'conversation_ids',
+    'action_items': 'source_conversation_id',
+    'unresolved_questions': 'conversation_id',
+    'decisions_made': 'conversation_id',
+    'knowledge_nuggets': 'conversation_id',
+    'locations': 'conversation_id',
+}
 
 # A stored tool call keeps its input and output as text that can be cut anywhere, so it cannot be parsed.
 _TOOL_IDS = re.compile(
@@ -166,7 +177,7 @@ def memory_conversation_ids(row):
                 yield from _evidence_sources(evidence)
 
 
-def _earlier_recap_ids(row) -> list:
+def earlier_recap_ids(row) -> list:
     """The ids in a list of ``{'id': <document id>}``. Anything else in the field gives None."""
     refs = row.get(EARLIER_RECAP_REFS)
     if refs is None:
@@ -176,34 +187,45 @@ def _earlier_recap_ids(row) -> list:
     return [ref.get('id') if isinstance(ref, Mapping) else None for ref in refs]
 
 
-def _summary_sources(row):
-    for field in (
-        'conversation_refs',
-        'highlights',
-        'action_items',
-        'unresolved_questions',
-        'decisions_made',
-        'knowledge_nuggets',
-        'locations',
-    ):
-        for item in row.get(field) or ():
-            if not isinstance(item, Mapping):
-                continue
-            if field == 'conversation_refs':
-                yield item.get('id')
-            elif field == 'highlights':
-                values = item.get('conversation_ids')
-                if isinstance(values, list):
-                    yield from values
-            elif field == 'action_items':
-                yield item.get('source_conversation_id')
-            else:
-                yield item.get('conversation_id')
+def earlier_recaps_readable(row) -> bool:
+    return all(isinstance(key, str) and names_a_document(key) for key in earlier_recap_ids(row))
+
+
+def summary_sources(row):
+    """What the lists of a recap name, in whatever shape it was stored."""
+    for field, name in SUMMARY_SOURCE_FIELDS.items():
+        entries = row.get(field)
+        for entry in entries if isinstance(entries, list) else ():
+            value = entry.get(name) if isinstance(entry, Mapping) else None
+            yield from value if isinstance(value, list) else [value]
+
+
+def summary_sources_readable(row) -> bool:
+    """Whether a recap says for sure which conversations its entries came from. An entry may name none.
+
+    The Go link check has the same rule (sourcesReadable, recap_sources.go).
+    """
+    for field, name in SUMMARY_SOURCE_FIELDS.items():
+        entries = row.get(field)
+        if not isinstance(entries, (list, NoneType)):
+            return False
+        for entry in entries or ():
+            if not isinstance(entry, Mapping):
+                return False
+            value = entry.get(name)
+            if isinstance(value, list) != (field == 'highlights') and value is not None:
+                return False
+            named = value if isinstance(value, list) else [value]
+            if field == 'conversation_refs' and not value:
+                return False
+            if not all(key in (None, '') or isinstance(key, str) and names_a_document(key) for key in named):
+                return False
+    return True
 
 
 def visible_records(uid: str, rows: list[T], *, client, budget=None, summaries: bool = False) -> list[T]:
     """Keep unlinked rows. Suppress only records with a known removed source."""
-    sources = _summary_sources if summaries else memory_conversation_ids
+    sources = summary_sources if summaries else memory_conversation_ids
     refs = [{cid for cid in sources(row) if isinstance(cid, str) and cid} for row in rows]
     ids = set().union(*refs)
     if not ids:
@@ -249,12 +271,12 @@ class SourceRemoved(LookupError):
 def shared_summary_source_gone(uid: str, row: dict, *, client) -> bool:
     """A recap mixes every source in its text, so one that is gone or untrusted closes the public link."""
     # Only the link asks for these. For its owner a recap goes with the conversations it names itself.
-    earlier = _earlier_recap_ids(row)
-    if not all(isinstance(key, str) and names_a_document(key) for key in earlier):
+    if not earlier_recaps_readable(row):
         raise ConversationMarkersUnavailable('Conversation visibility unavailable')
-    values = [key for value in _summary_sources(row) for key in (value if isinstance(value, list) else [value])]
-    named = {key for key in values if isinstance(key, str) and names_a_document(key)}
-    return any_hidden(uid, named | set(earlier), set(), client=client)
+    if not summary_sources_readable(row):
+        return True
+    named = {key for key in summary_sources(row) if key}
+    return any_hidden(uid, named | set(earlier_recap_ids(row)), set(), client=client)
 
 
 def filter_chat_sources(uid: str, messages: list[dict], *, client, public: bool = False, budget=None) -> set[str]:

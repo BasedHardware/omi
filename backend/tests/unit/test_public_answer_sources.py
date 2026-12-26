@@ -55,7 +55,9 @@ class Store(FakeFirestore):
 @pytest.fixture
 def store(monkeypatch):
     stream = FakeQuery.stream
-    monkeypatch.setattr(FakeQuery, 'stream', lambda query: iter(stream(query)))  # as the Firestore client does
+    monkeypatch.setattr(
+        FakeQuery, 'stream', lambda query, **_options: iter(stream(query))
+    )  # as the Firestore client does
     fake = Store()
     for module in (users, chat):
         monkeypatch.setattr(module, 'account_deletion_blocks_user_work', lambda _uid: False)
@@ -70,6 +72,7 @@ def store(monkeypatch):
 
 def fill(store, case):
     store.docs[f'users/{UID}'] = case.get('user', {})
+    store.docs[f'users/{UID}/conversations/live'] = {}
     store.signed_up = case.get('signed_up')
     for collection in ('conversations', 'deleted_conversations'):
         for key, row in copy.deepcopy(case.get(collection, {})).items():
@@ -101,7 +104,9 @@ def opened(router, path):
 
 NAMED = {
     'recap': lambda store: recap(store, conversation_refs=[{'id': 'source'}]),
-    'earlier-recap': lambda store: recap(store, earlier_recap_refs=[{'id': 'source'}]),
+    'earlier-recap': lambda store: recap(
+        store, conversation_refs=[{'id': 'live'}], earlier_recap_refs=[{'id': 'source'}]
+    ),
     'chat': lambda store: answer(store, memories_id=['source']),
 }
 

@@ -34,6 +34,7 @@ from pydantic import AliasChoices, BaseModel, ConfigDict, Field, ValidationError
 import database.folders as folders_db
 import database.conversations as conversations_db
 from database.conversation_markers import ConversationMarkersUnavailable, has_markers
+from database.recap_sources import OUTSIDE
 import database.action_items as action_items_db
 from utils.action_item_visibility import MARKER_RESERVE_SECONDS, visible_action_items
 import database.goals as goals_db
@@ -1316,7 +1317,13 @@ def get_developer_daily_summaries(
     try:
         try:
             summaries = read_daily_summary_page(
-                auth.uid, limit=limit, offset=offset, start_date=start_date, end_date=end_date, request=request
+                auth.uid,
+                limit=limit,
+                offset=offset,
+                start_date=start_date,
+                end_date=end_date,
+                request=request,
+                reader=OUTSIDE,
             )
         except DailySummaryUnavailable:
             status = 503
@@ -1357,7 +1364,11 @@ def get_developer_daily_summary(
             raise HTTPException(
                 404, detail='Daily summary not found', headers={'X-Omi-List-Cache': 'negative; max-age=10'}
             )
-        summary = daily_summaries_db.get_daily_summary(auth.uid, summary_id)
+        try:
+            summary = daily_summaries_db.get_daily_summary(auth.uid, summary_id, reader=OUTSIDE)
+        except ConversationMarkersUnavailable:
+            status = 503
+            raise HTTPException(status_code=503, detail='Daily recap data is temporarily unavailable') from None
         if summary is None and negative_key:
             polling_cache.remember_missing(external_lists._redis(), negative_key)
         if not summary:

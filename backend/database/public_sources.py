@@ -1,7 +1,7 @@
 """Whether everything behind an answer that anyone can open can still be shown."""
 
 import re
-from collections.abc import Iterable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 
 from google.api_core.exceptions import GoogleAPICallError, RetryError
 
@@ -65,15 +65,15 @@ def _listed(row: dict, path: tuple[str, ...]) -> list[str]:
 class _Behind:
     """The rows and deletion markers of some conversations, and of all that was merged into or from them."""
 
-    def __init__(self, uid: str, ids: set[str], *, client):
-        self.uid, self.client = uid, client
+    def __init__(self, uid: str, ids: set[str], *, client, known: dict[str, dict], allow: Callable[[int], float]):
+        self.uid, self.client, self.known, self.allow = uid, client, known, allow
         self.user = client.collection('users').document(uid)
         self.rows: dict[str, dict | None] = {}
         self.markers: dict[str, dict | None] = {}
         self.donors: dict[str, set[str]] = {}
         self.by_hand: dict[str, set[str]] = {}
         self.recordings: set[str] = set()
-        self.anchors: dict = {}
+        self.anchors = known.setdefault('anchors', {})
         links: dict[str, set[str]] = {}
         named = ids
         for _step in range(_MOST_STEPS):
@@ -96,21 +96,21 @@ class _Behind:
 
     def _read(self, collection: str, ids: Iterable[str], fields: list[str]) -> dict[str, dict | None]:
         unreadable = MarkerReadUnavailable if collection == 'deleted_conversations' else ConversationMarkersUnavailable
-        keys, rows = sorted(ids), {}
+        rows = self.known.setdefault(collection, {})
+        keys = sorted(set(ids) - rows.keys())
         for start in range(0, len(keys), 100):
             batch = keys[start : start + 100]
             refs = [self.user.collection(collection).document(key) for key in batch]
+            seconds = self.allow(len(batch))
             try:
-                docs = list(
-                    self.client.get_all(refs, field_paths=fields, timeout=BATCH_READ_SECONDS, retry=FIRESTORE_NO_RETRY)
-                )
+                docs = list(self.client.get_all(refs, field_paths=fields, timeout=seconds, retry=FIRESTORE_NO_RETRY))
             except (GoogleAPICallError, RetryError, TimeoutError) as exc:
                 raise unreadable('Conversation visibility unavailable') from exc
             if sorted(doc.id for doc in docs) != batch:
                 # An answer that leaves one out does not say that it is there.
                 raise unreadable('Conversation visibility unavailable')
             rows |= {doc.id: (doc.to_dict() or {}) if doc.exists else None for doc in docs}
-        return rows
+        return {key: rows[key] for key in ids}
 
     def _linked(self, key: str) -> set[str]:
         """The other conversations to look at because of this one. Raises if its row can't be shown."""
@@ -180,14 +180,24 @@ class _Behind:
         return end in self.donors[holder] and not row.get('deleted')
 
 
-def any_hidden(uid: str, named: set[str], mentioned: set[str], *, client) -> bool:
+def any_hidden(
+    uid: str,
+    named: set[str],
+    mentioned: set[str],
+    *,
+    client,
+    known: dict[str, dict] | None = None,
+    allow: Callable[[int], float] = lambda _documents: BATCH_READ_SECONDS,
+) -> bool:
     """Whether a conversation behind a public answer, or anything it was made from, is gone or untrusted.
 
     An id a tool call only ``mentioned`` may not be a conversation, so its missing row proves nothing. Recordings are
     named by the row of their conversation, which lists only stored ones: a missing one was removed.
+    ``known`` keeps what was read for the next question about the same conversations. ``allow`` is asked before each
+    read of that many documents: it answers how long the read may take, or raises.
     """
     try:
-        behind = _Behind(uid, named | mentioned, client=client)
+        behind = _Behind(uid, named | mentioned, client=client, known={} if known is None else known, allow=allow)
         named = named | behind.recordings
         return not (
             all(behind.ends_live(key, may_be_missing=key not in named) for key in named | mentioned)

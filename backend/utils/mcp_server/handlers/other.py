@@ -16,6 +16,7 @@ import database.users as users_db
 from database._client import db
 from database.conversation_markers import ConversationMarkersUnavailable
 from database.person_aliases import normalized_person_alias
+from database.recap_sources import OUTSIDE, one_page
 import database.vector_db as vector_db
 import database.x_posts as x_posts_db
 from config.llm_spend import pinecone_enabled
@@ -624,8 +625,12 @@ def _list_daily_summaries(
         first = datetime.strptime(start_date, '%Y-%m-%d').date()
         available = max(0, (last - first).days + 1 - offset)
         dates = [(last - timedelta(days=offset + index)).isoformat() for index in range(min(limit, available))]
+        checks = one_page()
         rows_by_date = {
-            date: daily_summaries_db.get_daily_summary_by_date(uid, date, read_budget=budget) for date in dates
+            date: daily_summaries_db.get_daily_summary_by_date(
+                uid, date, read_budget=budget, reader=OUTSIDE, page=checks
+            )
+            for date in dates
         }
         later_windows = {
             date: window for date, row in rows_by_date.items() if (window := _generated_recap_start(row)) is not None
@@ -669,6 +674,7 @@ def _list_daily_summaries(
                             start_date=(newest + timedelta(days=1)).isoformat(),
                             end_date=(newest + _LONGEST_RECAP_SPAN + timedelta(days=1)).isoformat(),
                             read_budget=budget,
+                            reader=OUTSIDE,
                         )
                         later_windows |= {
                             candidate['date']: start
@@ -694,7 +700,13 @@ def _list_daily_summaries(
         consumed = len(dates)
     else:
         fetched = daily_summaries_db.get_daily_summaries(
-            uid, limit=limit + 1, offset=offset, start_date=start_date, end_date=end_date, read_budget=budget
+            uid,
+            limit=limit + 1,
+            offset=offset,
+            start_date=start_date,
+            end_date=end_date,
+            read_budget=budget,
+            reader=OUTSIDE,
         )
         budget.check()
         raw_page, consumed, has_more = offset_page(fetched, limit)

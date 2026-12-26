@@ -6,7 +6,7 @@ from unittest.mock import MagicMock
 import pytest
 from google.api_core.exceptions import DeadlineExceeded
 
-from database import daily_summaries
+from database import daily_summaries, recap_sources
 from database.firestore_retry import FIRESTORE_NO_RETRY
 from utils.mcp_server import transport
 from utils.mcp_server.auth import MCPAuthContext
@@ -30,9 +30,20 @@ def reads(monkeypatch):
     for method in ('where', 'order_by', 'limit', 'select'):
         getattr(query, method).return_value = query
     query.stream.return_value = [_summary()]
+    # Every conversation is stored. These tests time the read of the deletion markers.
+    row = lambda key: SimpleNamespace(id=key, exists=True, to_dict=dict)
+    stored = SimpleNamespace(document=row, where=query.where)
+    client.collection.return_value.document.return_value.collection.side_effect = lambda name: (
+        stored if name == 'conversations' else query
+    )
+    markers = MagicMock()
+    client.get_all = lambda refs, **options: (
+        refs if isinstance(refs[0], SimpleNamespace) else markers(refs, **options)
+    )
     monkeypatch.setattr(daily_summaries, 'db', client)
     monkeypatch.setattr(daily_summaries, 'get_firestore_client', lambda: client)
-    return query, client.get_all
+    monkeypatch.setattr(recap_sources, '_nothing_hidden', lambda *_args, **_options: None)
+    return query, markers
 
 
 def _assert_retry(monkeypatch, arguments):
@@ -72,13 +83,15 @@ def test_retry_filters_tombstone_and_returns_only_verified_summary(reads):
     query.stream.return_value = [_summary(), _summary(source='second')]
     markers.side_effect = [
         DeadlineExceeded('first attempt'),
-        [SimpleNamespace(id='first', exists=True)],
-        [SimpleNamespace(id='second', exists=False)],
+        [
+            SimpleNamespace(id='first', exists=True, to_dict=dict),
+            SimpleNamespace(id='second', exists=False),
+        ],
     ]
     query.count.return_value.get.return_value = [[SimpleNamespace(value=0)]]
     result = other.get_daily_summaries('u', {**DAY, 'fields': ['id']})
     assert result == {'daily_summaries': [{'date': '2026-01-02', 'id': 'second'}]}
-    assert markers.call_count == 3
+    assert markers.call_count == 2
     assert query.count.return_value.get.call_args.kwargs['retry'] is FIRESTORE_NO_RETRY
 
 

@@ -545,6 +545,7 @@ class TestDevApiHttpLayer:
             end_date='2026-08-20',
             record_filter=ANY,
             read_budget=ANY,
+            reader='outside',
         )
         # The store pages readable records under the same bounded request, rather than
         # dropping corrupt rows after a raw limit and hiding later valid recaps.
@@ -562,7 +563,7 @@ class TestDevApiHttpLayer:
 
         assert response.status_code == 404
         assert response.json() == {'detail': 'Daily summary not found'}
-        _mock_get_daily_summary.assert_called_once_with('uid1', 'missing')
+        _mock_get_daily_summary.assert_called_once_with('uid1', 'missing', reader='outside')
 
     def test_daily_summaries_require_conversations_read_scope(self):
         from fastapi import FastAPI

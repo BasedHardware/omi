@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/BasedHardware/omi/backend-go/internal/api/usercontent"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
@@ -23,12 +24,13 @@ func list(section, field string, sources ...any) map[string]any {
 	return map[string]any{section: rows}
 }
 
-// The fields are those of _summary_sources (backend/database/conversation_sources.py).
+// The fields are those of summary_sources (backend/database/conversation_sources.py).
 func TestSharedHidesARecapWithADeletedSource(t *testing.T) {
 	t.Parallel()
 	b := openSliceBBench(t)
 	owner := "users/" + b.owner + "/"
-	b.setDoc(t, owner+"deleted_conversations/gone", map[string]any{"conversation_id": "gone"})
+	// Of another day, so a recap that lists no conversations stays open.
+	b.setDoc(t, owner+"deleted_conversations/gone", map[string]any{"conversation_id": "gone", "started_at": "2025-06-01T10:00:00Z"})
 	b.setDoc(t, "users/other/deleted_conversations/kept", map[string]any{"conversation_id": "kept"})
 	// A merge leaves either a redirect alone or a marker that names the survivor.
 	b.setDoc(t, owner+"conversations/redirected", map[string]any{"deleted": true, "sync_merged_into": "kept"})
@@ -84,8 +86,8 @@ func TestSharedHidesARecapWithADeletedSource(t *testing.T) {
 		"an early one by its reason": {list("highlights", "conversation_ids", []any{"early-reason"}), 404},
 		"merged into an early one":   {list("highlights", "conversation_ids", []any{"to-early"}), 404},
 		"only in the carry list":     {map[string]any{"carry_conversation_ids": []any{"gone"}}, 200},
-		"malformed sections":         {map[string]any{"highlights": nil, "conversation_refs": "gone", "locations": map[string]any{"a": map[string]any{"conversation_id": "gone"}}}, 200},
-		"malformed rows":             {map[string]any{"conversation_refs": []any{"gone", 7, nil, map[string]any{"id": 7}}}, 200},
+		"malformed sections":         {map[string]any{"highlights": nil, "conversation_refs": "gone", "locations": map[string]any{"a": map[string]any{"conversation_id": "gone"}}}, 404},
+		"malformed rows":             {map[string]any{"conversation_refs": []any{"gone", 7, nil, map[string]any{"id": 7}}}, 404},
 		"merged, redirect only":      {list("highlights", "conversation_ids", []any{"redirected"}), 200},
 		"merged twice":               {list("highlights", "conversation_ids", []any{"twice"}), 200},
 		"merged, then deleted":       {list("highlights", "conversation_ids", []any{"to-gone"}), 404},
@@ -127,8 +129,8 @@ func TestSharedHidesARecapWithADeletedSource(t *testing.T) {
 		"private, unreadable marker": {map[string]any{"visibility": "private", "conversation_refs": []any{map[string]any{"id": "a/b"}}}, 404},
 		"hidden, unreadable marker":  {map[string]any{"hidden": true, "conversation_refs": []any{map[string]any{"id": "a/b"}}}, 404},
 		"after 100 other sources":    {list("highlights", "conversation_ids", append(many, "gone")), 404},
-		"a reserved id":              {list("highlights", "conversation_ids", []any{"kept", "__reserved__"}), 200},
-		"an id that names no marker": {list("highlights", "conversation_ids", []any{"kept", "a/b"}), 200},
+		"a reserved id":              {list("highlights", "conversation_ids", []any{"kept", "__reserved__"}), 404},
+		"an id that names no marker": {list("highlights", "conversation_ids", []any{"kept", "a/b"}), 404},
 	} {
 		row := map[string]any{"headline": "synthetic", "date": "2026-01-02", "visibility": "shared"}
 		maps.Copy(row, tc.sections)
@@ -146,6 +148,45 @@ func TestSharedHidesARecapWithADeletedSource(t *testing.T) {
 			t.Errorf("%s: %v, %v, want %d", name, body, refusal, tc.status)
 		case tc.status == 404 && (refusal.Reason != missing.Reason || refusal.Detail != missing.Detail):
 			t.Errorf("%s: %+v differs from a missing recap", name, refusal)
+		}
+	}
+}
+
+// A deletion that was over before the recap was written took nothing from it. The other cases are in
+// contracts/public_answer_sources.json, which can't hold a stored time.
+func TestSharedLooksOnlyAtDeletionsAfterARecapWasWritten(t *testing.T) {
+	t.Parallel()
+	written := time.Date(2026, 1, 2, 20, 0, 0, 0, time.UTC)
+	for name, tc := range map[string]struct {
+		created any
+		deleted time.Time
+		status  int
+	}{
+		"long before":               {written.Format(time.RFC3339), written.Add(-time.Hour - time.Second), 200},
+		"while it was written":      {written.Format(time.RFC3339), written.Add(-time.Hour), 404},
+		"after it, a stored time":   {written, written.Add(time.Minute), 404},
+		"before it, a stored time":  {written, written.Add(-2 * time.Hour), 200},
+		"nobody knows when written": {nil, written.Add(-24 * time.Hour), 404},
+	} {
+		b := openSliceBBench(t)
+		b.setDoc(t, "users/"+b.owner+"/deleted_conversations/gone", map[string]any{
+			"deleted_at": tc.deleted, "started_at": written.Add(-3 * time.Hour),
+		})
+		if got := openRecap(t, b, b.base, map[string]any{"created_at": tc.created}); got != tc.status {
+			t.Errorf("%s: %d, want %d", name, got, tc.status)
+		}
+	}
+}
+
+func TestSharedClosesAnUnlistedRecapBehindTooManyDeletions(t *testing.T) {
+	t.Parallel()
+	for records, status := range map[int]int{499: 200, 500: 404} {
+		b := openSliceBBench(t)
+		for i := range records {
+			b.setDoc(t, fmt.Sprintf("users/%s/deleted_conversations/%d", b.owner, i), map[string]any{"started_at": "2025-06-01T10:00:00Z"})
+		}
+		if got := openRecap(t, b, b.base, nil); got != status {
+			t.Errorf("%d deletions: %d, want %d", records, got, status)
 		}
 	}
 }

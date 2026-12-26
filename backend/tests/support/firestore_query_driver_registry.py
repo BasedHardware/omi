@@ -22,6 +22,7 @@ from types import SimpleNamespace
 from typing import Any
 
 from tests.support.firestore_query_drivers import (
+    CLIENT,
     FROZEN_LATER,
     FROZEN_NOW,
     FROZEN_TODAY,
@@ -193,6 +194,14 @@ RECEIPT_PAYLOAD_BODY_DIGESTS = {
 }
 
 BODY_DIGEST = {
+    'database.daily_summaries._shown': '64dde3fba663f46d896e95a912d7f247f332915d585b0914e22bc895fc45029a',
+    'database.daily_summaries.get_daily_summary': 'f9ff69a3ec687a2e5c854dd79604ae8bb45d8c84e76b82ea726b532cc5375364',
+    'database.daily_summaries._may_be_public': '2635bc63586e90e6560b07734168954ec6933137733456b0bcf923166ba1c390',
+    'database.daily_summaries.may_be_shared': '3d45e410aeecca6e82a224395e44790d549c7a3438a8dec08c296e811cec0bd4',
+    'database.recap_sources.visible_summaries': '0269c4fb6731cc79f2709ec045cf702a7218a0938054463a5174c9aaabd29035',
+    'database.recap_sources._follow_merges': 'd330e802e2d19b41551ef7361d8ec24e053ab56fecdf8eabef6bffc33609f352',
+    'database.recap_sources._named_by_markers': 'b00c750d4ce4ce159fd1e5cc9fb52edad7abd6a034a09945f6a1b0ffa484b016',
+    'database.recap_sources._merged_away': '64579b96e259c314379079b1666f57939b9212be8ce9eee86dc342ae37efcbba',
     'database.action_item_refresh._membership': 'dec819c81c4d33403d2e63a699665a52d2f56d6df793b8b7ad05984279820fc0',
     'database.sync_capture_clock._anchor_probe': '7c792e031505a86736b52aabb9e918326e269fd11d48d0a77e4981f5f3415108',
     'database.conversation_batch_purge_jobs.owner_batch': 'bda70df9bc1a88e5f02ef92e8c43da2cf56bb2f6431b894e9a433595c6a063c9',
@@ -1842,6 +1851,79 @@ _add(
     )
 )
 _add(
+    DriverEntry(
+        'database.recap_sources.check_sources',
+        base={'uid': UID, 'ids': {f'conv-{i}' for i in range(31)}, 'client': CLIENT},
+        neutrals={
+            'budget': (None, 'timeout and accounting only'),
+            'page': (None, 'remembers a failed read; no query effect'),
+        },
+        # An account without a deletion marker reads nothing more.
+        patchers=(lambda client: unittest.mock.patch('database.recap_sources.has_markers', return_value=True),),
+    )
+)
+_add(
+    DriverEntry(
+        'database.recap_sources._nothing_hidden',
+        base={'uid': UID, 'client': CLIENT, 'most': 20},
+        neutrals={'budget': (None, 'timeout and accounting only')},
+    )
+)
+_add(
+    DriverEntry(
+        'database.recap_sources._within_reach',
+        base={'uid': UID, 'client': CLIENT, 'most': 20},
+        neutrals={'budget': (None, 'timeout and accounting only')},
+    )
+)
+_add(
+    DriverEntry(
+        'database.recap_sources._all_stored',
+        base={'uid': UID, 'ids': {'conv-1', 'conv-2'}, 'client': CLIENT},
+        neutrals={'budget': (None, 'timeout and accounting only')},
+    )
+)
+_add(
+    CoveredByEntry(
+        'database.recap_sources._listed_by',
+        covered_by=('database.recap_sources.check_sources',),
+        reason='looks up merges by hand of sources that are not stored, at most 30 per query',
+    )
+)
+_add(
+    DriverEntry(
+        'database.recap_sources._those_stored',
+        base={
+            'reads': lambda _documents, read: read(2.0),
+            'collection': ref_collection(f'users/{UID}/conversations'),
+            'ids': {f'conv-{i}' for i in range(31)},
+            'fields': ['sync_merged_into'],
+        },
+    )
+)
+_add(
+    CoveredByEntry(
+        'database.recap_sources._few',
+        covered_by=('database.recap_sources._within_reach',),
+        reason='counts and lists what that function asks for, at most as many as the page has sources',
+    )
+)
+for _key, _reason in {
+    'visible_summaries': 'its only query is that of check_sources',
+    '_follow_merges': 'reads documents by id; its queries are those of _listed_by',
+    '_merged_away': 'its queries are those of _listed_by',
+    '_named_by_markers': 'its only query is that of _listed_by, when a read of check_sources failed',
+}.items():
+    _add(
+        CoveredByEntry(
+            f'database.recap_sources.{_key}',
+            covered_by=('database.recap_sources.check_sources',),
+            reason=_reason,
+            expect_observed=False,
+            body_digest=BODY_DIGEST[f'database.recap_sources.{_key}'],
+        )
+    )
+_add(
     CoveredByEntry(
         'database.conversations._collect_visible_conversation_page',
         covered_by=(
@@ -2279,6 +2361,7 @@ _add(
             'offset': _OFFSET,
             'record_filter': (bool, 'post-stream response validation; no server filter/order or index effect'),
             'read_budget': _BUDGET,
+            'reader': (None, 'decides what is shown of a row after the read; its source checks have their own entries'),
         },
     )
 )
@@ -2286,7 +2369,11 @@ _add(
     DriverEntry(
         'database.daily_summaries.get_daily_summary_by_date',
         base={'uid': UID, 'date': '2026-01-01'},
-        neutrals={'read_budget': _BUDGET},
+        neutrals={
+            'read_budget': _BUDGET,
+            'reader': (None, 'decides what is shown of a row after the read; its source checks have their own entries'),
+            'page': (None, 'remembers a failed source check; no server filter/order or index effect'),
+        },
     )
 )
 _add(
@@ -2294,9 +2381,27 @@ _add(
         'database.daily_summaries.without_deleted_days',
         base={'uid': UID},
         domains={'summaries': [[{'date': '2026-01-01'}], [{'date': '2026-01-01', 'created_at': T0}]]},
-        neutrals={'client': (None, 'defaults to the shared Firestore client')},
+        neutrals={
+            'client': (None, 'defaults to the shared Firestore client'),
+            'budget': (None, 'timeout and accounting only'),
+        },
     )
 )
+for _key, _reason in {
+    '_shown': 'its source checks have their own entries',
+    'get_daily_summary': 'reads one recap by id; its source checks have their own entries',
+    '_may_be_public': 'its only query is that of without_deleted_days',
+    'may_be_shared': 'its only query is that of without_deleted_days',
+}.items():
+    _add(
+        CoveredByEntry(
+            f'database.daily_summaries.{_key}',
+            covered_by=('database.daily_summaries.without_deleted_days', 'database.recap_sources.check_sources'),
+            reason=_reason,
+            expect_observed=False,
+            body_digest=BODY_DIGEST[f'database.daily_summaries.{_key}'],
+        )
+    )
 _add(
     DriverEntry(
         'database.daily_summaries._count_quarantined_day_recordings',

@@ -27,6 +27,7 @@ from database import recording_cuts
 from database.privacy_negative_cache import decide
 
 COLLECTION = 'deleted_conversations'
+_MAX_MERGED_SOURCES = 500
 # What a card's row says about the recordings it was cut from.
 CARD_FIELDS = (
     'finished_at',
@@ -98,13 +99,18 @@ def defer_batch_purges(uid: str) -> Iterator[List[str]]:
 
 
 def deletion_metadata(conversation_id: str, row: dict, now: datetime) -> dict:
-    """Keep the start bound for lost device matches, without copying donor IDs or content."""
+    """Keep the start bound for lost device matches and what the conversation was merged from. No content.
+
+    A merge removes its sources, so after this deletion nothing else ties their ids to it.
+    """
     marker = {
         'conversation_id': conversation_id,
         'deleted_at': now,
         'created_at': row.get('created_at'),
         'started_at': row.get('started_at'),
     }
+    if sources := merged_sources(row):
+        marker['merged_source_ids'] = sources
     # A manual merge names its sources in merge_metadata. Its own times come
     # from one source and cannot exclude the others.
     external = row.get('external_data')
@@ -114,6 +120,16 @@ def deletion_metadata(conversation_id: str, row: dict, now: datetime) -> dict:
     if row.get(TARGET_JOB):
         marker[TARGET_JOB] = row[TARGET_JOB]
     return marker
+
+
+def merged_sources(row: dict) -> List[str]:
+    """Every conversation whose words this one took over, as far as its row lists them."""
+    external = row.get('external_data')
+    merge = external.get('merge_metadata') if isinstance(external, dict) else None
+    merge = merge if isinstance(merge, dict) else {}
+    lists = (merge.get('source_conversation_ids'), merge.get('earlier_source_ids'), row.get('sync_merged_from'))
+    named = [key for ids in lists if isinstance(ids, list) for key in ids if isinstance(key, str) and key]
+    return list(dict.fromkeys(named))[:_MAX_MERGED_SOURCES]
 
 
 def _recording_at_delete(rid, recording, conversation_id, row):

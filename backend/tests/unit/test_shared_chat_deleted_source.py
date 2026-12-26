@@ -120,7 +120,9 @@ class Store(FakeFirestore):
 @pytest.fixture
 def store(monkeypatch):
     stream = FakeQuery.stream
-    monkeypatch.setattr(FakeQuery, 'stream', lambda query: iter(stream(query)))  # as the Firestore client does
+    monkeypatch.setattr(
+        FakeQuery, 'stream', lambda query, **_options: iter(stream(query))
+    )  # as the Firestore client does
     fake = Store()
     fake.conversation('live')
     fake.conversation('also-live')

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"slices"
+	"time"
 
 	"github.com/BasedHardware/omi/backend-go/internal/api/usercontent"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
@@ -31,17 +32,57 @@ func (s *Store) sharedRecap(ctx context.Context, c docstore.Live, id string) (re
 		if readErr != nil {
 			return readErr
 		}
-		sources := append(recapSources(row), earlier...)
-		// An id that names no document names no conversation, as in Python.
-		sources = slices.DeleteFunc(sources, func(id string) bool { return !docstore.StorableID(id) })
+		named, readable := recapSources(row)
+		if !readable {
+			return usercontent.ErrMissing
+		}
+		sources := append(named, earlier...)
 		slices.Sort(sources)
 		gone, readErr := anyHidden(tx, c.Tenant(), slices.Compact(sources))
+		if refs, _ := row["conversation_refs"].([]any); readErr == nil && !gone && len(refs) == 0 {
+			gone, readErr = deletedDay(tx, row)
+		}
 		if readErr == nil && gone {
 			return usercontent.ErrMissing
 		}
 		return readErr
 	})
 	return row, err
+}
+
+// The limits of without_deleted_days (backend/database/daily_summaries.py).
+const (
+	recapWritingTime   = time.Hour
+	maxDeletionRecords = 500
+)
+
+// deletedDay reports whether a recap that doesn't list its conversations can hold words of one that was
+// deleted after it was written. The oracle is without_deleted_days (backend/database/daily_summaries.py).
+func deletedDay(tx docstore.TenantReadTx, row record) (bool, error) {
+	written, known := playback.StoredInstant(row["created_at"])
+	query := docstore.Stream{
+		Collection: "deleted_conversations", Limit: maxDeletionRecords,
+		Fields: []string{"deleted_at", "started_at", "created_at", "has_merged_sources", "sync_merged_into"},
+	}
+	if known {
+		query.Filters = []docstore.Filter{{Field: "deleted_at", Operator: ">=", Value: written.Add(-recapWritingTime)}}
+	}
+	// It doesn't store its time zone: the day goes from UTC+14 to UTC-12.
+	date, _ := row["date"].(string)
+	day, err := time.Parse("2006-1-2", date)
+	first, end := day.Add(-14*time.Hour), day.Add(36*time.Hour)
+	records, covered := 0, false
+	readErr := tx.StreamChildren(query, func(found docstore.ScanRow) (bool, error) {
+		records++
+		started, dated := playback.StoredInstant(found.Fields["started_at"])
+		created, _ := playback.StoredInstant(found.Fields["created_at"])
+		within := func(at time.Time) bool { return !at.IsZero() && !at.Before(first) && at.Before(end) }
+		// A merge keeps the words in another conversation. A record without a start can be of any day.
+		covered = covered || !playback.Truthy(found.Fields["sync_merged_into"]) &&
+			(err != nil || !dated || playback.Truthy(found.Fields["has_merged_sources"]) || within(started) || within(created))
+		return false, nil
+	})
+	return covered || records == maxDeletionRecords, readErr
 }
 
 // earlierRecapIDs lists the conversations behind the earlier recaps a recap was written from. The
@@ -67,10 +108,10 @@ func earlierRecapIDs(row record) ([]string, error) {
 	return ids, nil
 }
 
-// recapSources lists each conversation the recap's own fields name, from those _summary_sources
-// (backend/database/conversation_sources.py) reads, private ones included.
-func recapSources(row record) []string {
-	var ids []string
+// recapSources lists each conversation the recap's own fields name, private ones included. It is false for
+// a recap that doesn't say for sure where its entries came from: summary_sources_readable
+// (backend/database/conversation_sources.py) has the same rule.
+func recapSources(row record) (ids []string, readable bool) {
 	for _, source := range []struct{ list, field string }{
 		{"conversation_refs", "id"},
 		{"highlights", "conversation_ids"},
@@ -81,24 +122,33 @@ func recapSources(row record) []string {
 		{"locations", "conversation_id"},
 	} {
 		items, ok := row[source.list].([]any)
-		if !ok {
-			continue
+		if !ok && row[source.list] != nil {
+			return nil, false
 		}
 		for _, item := range items {
 			fields, ok := item.(record)
 			if !ok {
-				continue
+				return nil, false
 			}
-			values, ok := fields[source.field].([]any)
-			if !ok {
-				values = []any{fields[source.field]}
+			value := fields[source.field]
+			values, several := value.([]any)
+			if value != nil && several != (source.field == "conversation_ids") {
+				return nil, false
+			}
+			if !several {
+				values = []any{value}
 			}
 			for _, value := range values {
-				if id, ok := value.(string); ok && id != "" {
-					ids = append(ids, id)
+				id, ok := value.(string)
+				if nothing := value == nil || ok && id == ""; nothing && source.field != "id" {
+					continue
 				}
+				if !ok || !docstore.StorableID(id) {
+					return nil, false
+				}
+				ids = append(ids, id)
 			}
 		}
 	}
-	return ids
+	return ids, true
 }

@@ -3361,7 +3361,7 @@
       }
     },
     "an id that names no document": {
-      "shown": true,
+      "shown": false,
       "conversations": {
         "source": {}
       },
@@ -3394,6 +3394,568 @@
             ]
           }
         ]
+      }
+    },
+    "a list that is no list": {
+      "shown": false,
+      "recap": {
+        "conversation_refs": [
+          {
+            "id": "source"
+          }
+        ],
+        "highlights": "source"
+      },
+      "conversations": {
+        "source": {}
+      }
+    },
+    "a list that is a map": {
+      "shown": false,
+      "recap": {
+        "conversation_refs": [
+          {
+            "id": "source"
+          }
+        ],
+        "locations": {
+          "a": {
+            "conversation_id": "source"
+          }
+        }
+      },
+      "conversations": {
+        "source": {}
+      }
+    },
+    "an entry that is only a name": {
+      "shown": false,
+      "recap": {
+        "conversation_refs": [
+          "source"
+        ]
+      },
+      "conversations": {
+        "source": {}
+      }
+    },
+    "an entry that is nothing": {
+      "shown": false,
+      "recap": {
+        "conversation_refs": [
+          {
+            "id": "source"
+          }
+        ],
+        "action_items": [
+          null
+        ]
+      },
+      "conversations": {
+        "source": {}
+      }
+    },
+    "a reference without an id": {
+      "shown": false,
+      "recap": {
+        "conversation_refs": [
+          {
+            "id": "source"
+          },
+          {
+            "title": "A talk"
+          }
+        ]
+      },
+      "conversations": {
+        "source": {}
+      }
+    },
+    "a reference with an empty id": {
+      "shown": false,
+      "recap": {
+        "conversation_refs": [
+          {
+            "id": "source"
+          },
+          {
+            "id": ""
+          }
+        ]
+      },
+      "conversations": {
+        "source": {}
+      }
+    },
+    "a name in place of a list": {
+      "shown": false,
+      "recap": {
+        "conversation_refs": [
+          {
+            "id": "source"
+          }
+        ],
+        "highlights": [
+          {
+            "conversation_ids": "source"
+          }
+        ]
+      },
+      "conversations": {
+        "source": {}
+      }
+    },
+    "a list in place of a name": {
+      "shown": false,
+      "recap": {
+        "conversation_refs": [
+          {
+            "id": "source"
+          }
+        ],
+        "action_items": [
+          {
+            "source_conversation_id": [
+              "source"
+            ]
+          }
+        ]
+      },
+      "conversations": {
+        "source": {}
+      }
+    },
+    "a number in place of a name": {
+      "shown": false,
+      "recap": {
+        "conversation_refs": [
+          {
+            "id": "source"
+          }
+        ],
+        "decisions_made": [
+          {
+            "conversation_id": 7
+          }
+        ]
+      },
+      "conversations": {
+        "source": {}
+      }
+    },
+    "false in place of a name": {
+      "shown": false,
+      "recap": {
+        "conversation_refs": [
+          {
+            "id": "source"
+          }
+        ],
+        "knowledge_nuggets": [
+          {
+            "conversation_id": false
+          }
+        ]
+      },
+      "conversations": {
+        "source": {}
+      }
+    },
+    "a map in place of a name": {
+      "shown": false,
+      "recap": {
+        "conversation_refs": [
+          {
+            "id": "source"
+          }
+        ],
+        "unresolved_questions": [
+          {
+            "conversation_id": {
+              "id": "source"
+            }
+          }
+        ]
+      },
+      "conversations": {
+        "source": {}
+      }
+    },
+    "a number in a list of names": {
+      "shown": false,
+      "recap": {
+        "conversation_refs": [
+          {
+            "id": "source"
+          }
+        ],
+        "highlights": [
+          {
+            "conversation_ids": [
+              "source",
+              7
+            ]
+          }
+        ]
+      },
+      "conversations": {
+        "source": {}
+      }
+    },
+    "a path in a list of names": {
+      "shown": false,
+      "recap": {
+        "conversation_refs": [
+          {
+            "id": "source"
+          }
+        ],
+        "highlights": [
+          {
+            "conversation_ids": [
+              "source",
+              "a/b"
+            ]
+          }
+        ]
+      },
+      "conversations": {
+        "source": {}
+      }
+    },
+    "a reserved name": {
+      "shown": false,
+      "recap": {
+        "conversation_refs": [
+          {
+            "id": "source"
+          }
+        ],
+        "locations": [
+          {
+            "conversation_id": "__source__"
+          }
+        ]
+      },
+      "conversations": {
+        "source": {}
+      }
+    },
+    "entries that name nothing": {
+      "shown": true,
+      "recap": {
+        "conversation_refs": [
+          {
+            "id": "source"
+          }
+        ],
+        "highlights": [
+          {
+            "topic": "A",
+            "summary": "B",
+            "conversation_ids": []
+          }
+        ],
+        "locations": [
+          {
+            "latitude": 0.5,
+            "longitude": 0.5,
+            "conversation_id": null
+          }
+        ],
+        "action_items": [
+          {
+            "description": "C",
+            "source_conversation_id": ""
+          },
+          {
+            "description": "D"
+          }
+        ],
+        "decisions_made": []
+      },
+      "conversations": {
+        "source": {}
+      }
+    },
+    "no list of its conversations, one of that day deleted": {
+      "shown": false,
+      "recap": {
+        "date": "2026-12-20",
+        "highlights": [
+          {
+            "conversation_ids": [
+              "source"
+            ]
+          }
+        ]
+      },
+      "conversations": {
+        "source": {}
+      },
+      "deleted_conversations": {
+        "another": {
+          "started_at": "2026-12-20T10:00:00+00:00"
+        }
+      }
+    },
+    "an empty list of its conversations, one of that day deleted": {
+      "shown": false,
+      "recap": {
+        "date": "2026-12-20",
+        "highlights": [
+          {
+            "conversation_ids": [
+              "source"
+            ]
+          }
+        ],
+        "conversation_refs": []
+      },
+      "conversations": {
+        "source": {}
+      },
+      "deleted_conversations": {
+        "another": {
+          "started_at": "2026-12-20T10:00:00+00:00"
+        }
+      }
+    },
+    "a list of its conversations, another of that day deleted": {
+      "shown": true,
+      "recap": {
+        "date": "2026-12-20",
+        "highlights": [
+          {
+            "conversation_ids": [
+              "source"
+            ]
+          }
+        ],
+        "conversation_refs": [
+          {
+            "id": "source"
+          }
+        ]
+      },
+      "conversations": {
+        "source": {}
+      },
+      "deleted_conversations": {
+        "another": {
+          "started_at": "2026-12-20T10:00:00+00:00"
+        }
+      }
+    },
+    "no list, one of another day deleted": {
+      "shown": true,
+      "recap": {
+        "date": "2026-12-20",
+        "highlights": [
+          {
+            "conversation_ids": [
+              "source"
+            ]
+          }
+        ]
+      },
+      "conversations": {
+        "source": {}
+      },
+      "deleted_conversations": {
+        "another": {
+          "started_at": "2026-12-18T23:00:00+00:00"
+        }
+      }
+    },
+    "no list, one of the first hour of that day in the east deleted": {
+      "shown": false,
+      "recap": {
+        "date": "2026-12-20",
+        "highlights": [
+          {
+            "conversation_ids": [
+              "source"
+            ]
+          }
+        ]
+      },
+      "conversations": {
+        "source": {}
+      },
+      "deleted_conversations": {
+        "another": {
+          "started_at": "2026-12-19T10:00:00+00:00"
+        }
+      }
+    },
+    "no list, one from just before that day in the east deleted": {
+      "shown": true,
+      "recap": {
+        "date": "2026-12-20",
+        "highlights": [
+          {
+            "conversation_ids": [
+              "source"
+            ]
+          }
+        ]
+      },
+      "conversations": {
+        "source": {}
+      },
+      "deleted_conversations": {
+        "another": {
+          "started_at": "2026-12-19T09:59:59+00:00"
+        }
+      }
+    },
+    "no list, one of the last hour of that day in the west deleted": {
+      "shown": false,
+      "recap": {
+        "date": "2026-12-20",
+        "highlights": [
+          {
+            "conversation_ids": [
+              "source"
+            ]
+          }
+        ]
+      },
+      "conversations": {
+        "source": {}
+      },
+      "deleted_conversations": {
+        "another": {
+          "started_at": "2026-12-21T11:59:59+00:00"
+        }
+      }
+    },
+    "no list, one from just after that day in the west deleted": {
+      "shown": true,
+      "recap": {
+        "date": "2026-12-20",
+        "highlights": [
+          {
+            "conversation_ids": [
+              "source"
+            ]
+          }
+        ]
+      },
+      "conversations": {
+        "source": {}
+      },
+      "deleted_conversations": {
+        "another": {
+          "started_at": "2026-12-21T12:00:00+00:00"
+        }
+      }
+    },
+    "no list, one saved on that day deleted": {
+      "shown": false,
+      "recap": {
+        "date": "2026-12-20",
+        "highlights": [
+          {
+            "conversation_ids": [
+              "source"
+            ]
+          }
+        ]
+      },
+      "conversations": {
+        "source": {}
+      },
+      "deleted_conversations": {
+        "another": {
+          "started_at": "2026-12-01T10:00:00+00:00",
+          "created_at": "2026-12-20T10:00:00+00:00"
+        }
+      }
+    },
+    "no list, one with an unknown start deleted": {
+      "shown": false,
+      "recap": {
+        "date": "2026-12-20",
+        "highlights": [
+          {
+            "conversation_ids": [
+              "source"
+            ]
+          }
+        ]
+      },
+      "conversations": {
+        "source": {}
+      },
+      "deleted_conversations": {
+        "another": {}
+      }
+    },
+    "no list, one that held others deleted": {
+      "shown": false,
+      "recap": {
+        "date": "2026-12-20",
+        "highlights": [
+          {
+            "conversation_ids": [
+              "source"
+            ]
+          }
+        ]
+      },
+      "conversations": {
+        "source": {}
+      },
+      "deleted_conversations": {
+        "another": {
+          "started_at": "2026-12-01T10:00:00+00:00",
+          "has_merged_sources": true
+        }
+      }
+    },
+    "no list, one of that day merged": {
+      "shown": true,
+      "recap": {
+        "date": "2026-12-20",
+        "highlights": [
+          {
+            "conversation_ids": [
+              "source"
+            ]
+          }
+        ]
+      },
+      "conversations": {
+        "source": {}
+      },
+      "deleted_conversations": {
+        "another": {
+          "started_at": "2026-12-20T10:00:00+00:00",
+          "sync_merged_into": "source"
+        }
+      }
+    },
+    "no list and no day, one deleted": {
+      "shown": false,
+      "recap": {
+        "date": "a day",
+        "highlights": [
+          {
+            "conversation_ids": [
+              "source"
+            ]
+          }
+        ]
+      },
+      "conversations": {
+        "source": {}
+      },
+      "deleted_conversations": {
+        "another": {
+          "started_at": "2026-12-01T10:00:00+00:00"
+        }
       }
     }
   }

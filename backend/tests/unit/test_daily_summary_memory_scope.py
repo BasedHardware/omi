@@ -58,7 +58,7 @@ def _dev_client(monkeypatch, *, scopes, app_id='developer_api', key_id='key-1', 
         'read_daily_summary_page',
         lambda uid, **kw: [dev_router.require_daily_summary(_raw_summary(), uid=uid, operation='test')],
     )
-    monkeypatch.setattr(dev_router.daily_summaries_db, 'get_daily_summary', lambda uid, sid: _raw_summary())
+    monkeypatch.setattr(dev_router.daily_summaries_db, 'get_daily_summary', lambda uid, sid, reader: _raw_summary())
 
     grant_mock = MagicMock()
     if grant_exc is not None:
