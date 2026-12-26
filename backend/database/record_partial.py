@@ -19,7 +19,6 @@ from utils.batch_pipeline.record_producer_proof import producer_tokens_dead, lea
 from database import record_token_lease_metrics as lease_metrics
 from config import record_seal_rules as lease
 from utils.batch_pipeline.input_retention import sync_input_age_deleted
-from utils.batch_pipeline.scheduler import owner_key
 
 PAYER_REFUSALS = Counter('omi_record_audio_partial_byok_refusals_total', 'Partial finishes refused for BYOK')
 
@@ -229,6 +228,9 @@ def next_page_turn(tx, pending: dict, run: dict, units: int, now: float, *, take
     The day begins with an hour in which nothing is admitted and the longest waits are listed. Then a recording goes ahead
     when its page fits behind all listed ones that wait longer. Accounts appear only as the hash the jobs carry.
     """
+    # Not at import time: the seal row must not load the web framework.
+    from utils.batch_pipeline.scheduler import owner_key
+
     limit = config.next_page_daily_units(now)
     if not limit:
         return False
