@@ -205,7 +205,9 @@ export async function deleteMemoriesPaced(
       }
       try {
         // __noRetry: this loop owns the retries, so none is sent without a new lookup.
-        await omiApi.delete(`/v3/memories/${id}`, { ...({ __noRetry: true } as object) })
+        // __canSend: a stop while the request still waits for its token keeps it from going out.
+        const options = { __noRetry: true, __canSend: () => !shouldStop?.() }
+        await omiApi.delete(`/v3/memories/${id}`, options as object)
         outcome = 'deleted'
       } catch (e) {
         const resp = (e as { response?: { status?: number; headers?: Record<string, string> } })

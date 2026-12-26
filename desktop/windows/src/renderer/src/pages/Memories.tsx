@@ -190,6 +190,15 @@ export function Memories(): React.JSX.Element {
   const [deleting, setDeleting] = useState(false)
   const [tally, setTally] = useState({ deleted: 0, failed: 0, changed: 0 })
   const stopRef = useRef({ stop: false }).current
+  // Leaving the page, also by signing out, ends a run: its Stop button is gone too, and
+  // the next request would go to whoever is signed in by then.
+  const pageGone = useRef(false)
+  useEffect(() => {
+    pageGone.current = false
+    return () => {
+      pageGone.current = true
+    }
+  }, [])
 
   const closeCompose = (): void => {
     setComposing(false)
@@ -356,7 +365,7 @@ export function Memories(): React.JSX.Element {
     if (selected.size === 0 || deleting) return
     if (
       !window.confirm(
-        `Delete ${selected.size} selected memories? Any that changed on another device since this list was loaded will stay. You can stop at any time. This cannot be undone.`
+        `Delete ${selected.size} selected memories? Any whose text changed on another device since this list was loaded will stay. You can stop at any time, and leaving this page stops it too. This cannot be undone.`
       )
     )
       return
@@ -377,14 +386,15 @@ export function Memories(): React.JSX.Element {
           return n
         })
       },
-      () => stopRef.stop
+      () => stopRef.stop || pageGone.current
     )
     setDeleting(false)
     const untouched = picked.length - res.deleted - res.failed - res.changed
     const body = [
       res.failed && `${res.failed} failed.`,
       res.changed && `${res.changed} had changed or were already gone.`,
-      untouched && `${untouched} not tried${stopRef.stop ? ', you stopped' : ''}.`,
+      untouched &&
+        `${untouched} not tried${stopRef.stop ? ', you stopped' : pageGone.current ? ', you left the page' : ''}.`,
       res.firstError && `Reason: ${res.firstError}`
     ]
       .filter(Boolean)

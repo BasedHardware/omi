@@ -480,6 +480,39 @@ describe('deleteMemoriesPaced looks again before every delete', () => {
     expect(omiApiDelete).not.toHaveBeenCalled()
   })
 
+  it('does not delete when Stop is pressed during the lookup', async () => {
+    let stop = false
+    omiApiGet.mockImplementation(async () => {
+      stop = true
+      return page(['a'])
+    })
+    const run = deleteMemoriesPaced(
+      picks('a'),
+      () => {},
+      () => stop
+    )
+    await vi.runAllTimersAsync()
+    expect(await run).toEqual({ deleted: 0, failed: 0, changed: 0, firstError: undefined })
+    expect(omiApiDelete).not.toHaveBeenCalled()
+  })
+
+  it('has the API client neither repeat a delete nor send one after Stop', async () => {
+    let stop = false
+    await deleteMemoriesPaced(
+      picks('a'),
+      () => {},
+      () => stop
+    )
+    const options = omiApiDelete.mock.calls[0][1] as {
+      __noRetry: boolean
+      __canSend: () => boolean
+    }
+    expect(options.__noRetry).toBe(true)
+    expect(options.__canSend()).toBe(true)
+    stop = true
+    expect(options.__canSend()).toBe(false)
+  })
+
   it('stops paging once the memory is found', async () => {
     omiApiGet.mockImplementation(fakeBackend(2500))
     await deleteMemoriesPaced(picks('m600'), () => {})

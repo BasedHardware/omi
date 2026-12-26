@@ -255,6 +255,24 @@ describe('Memories — Delete selected', () => {
     expect(await screen.findByText('Delete selected (0)')).toBeTruthy()
   })
 
+  it('ends the run when the page goes away during a rate-limit pause', async () => {
+    serve([mem('a', 'Memory A'), mem('b', 'Memory B')])
+    const button = await selectAll(2)
+    apiDelete.mockRejectedValueOnce({ response: { status: 429, headers: { 'retry-after': '1' } } })
+    fireEvent.click(button)
+    await waitFor(() => expect(apiDelete).toHaveBeenCalledTimes(1))
+    apiGet.mockClear()
+    cleanup() // signing out or opening a conversation removes the page
+    await waitFor(() => expect(toast).toHaveBeenCalled())
+    await new Promise((r) => setTimeout(r, 1500))
+    expect(apiGet).not.toHaveBeenCalled()
+    expect(apiDelete).toHaveBeenCalledTimes(1)
+    expect(toast).toHaveBeenCalledWith(
+      'Nothing was deleted',
+      expect.objectContaining({ body: '2 not tried, you left the page.' })
+    )
+  })
+
   it('names both the failed and the changed ones', async () => {
     serve([mem('a', 'Memory A'), mem('b', 'Memory B')])
     const button = await selectAll(2)
