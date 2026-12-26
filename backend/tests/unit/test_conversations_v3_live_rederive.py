@@ -580,12 +580,14 @@ async def test_a_recording_its_owner_deleted_does_not_block_the_rebuild(owner, s
 @pytest.mark.asyncio
 async def test_undo_restores_every_row_and_claim_exactly(owner, strict, ledger):
     sources, rows = lunch()
+    rows[0]['action_item_refresh'] = {'generation': 0, 'removed': {'old': {'at': 1}}}
     rows[3]['user_title'] = 'Kept'
     extra = source('r9', AT + timedelta(minutes=30), words=400)
     owner(*sources, *rows, extra)
     before = conversations(strict)
     await rederive()
     changed = conversations(strict)
+    assert changed['c0']['action_item_refresh'] == before['c0']['action_item_refresh']
     assert changed != before and any(row.get('sync_merged_into') for row in changed.values())
     assert not any('r9' in (row.get('v3_recording_ids') or []) for row in before.values())
     assert any(row.get('v3_recording_ids') == ['r9'] for row in changed.values())
@@ -620,7 +622,15 @@ async def test_undo_refuses_after_the_owner_deleted_a_rebuilt_row(owner, strict,
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize('edit', [{'user_title': 'Renamed'}, {'starred': True}, {'has_photos': True}])
+@pytest.mark.parametrize(
+    'edit',
+    [
+        {'user_title': 'Renamed'},
+        {'starred': True},
+        {'has_photos': True},
+        {'action_item_refresh': {'removed': {'t': {'at': 1}}}},
+    ],
+)
 async def test_undo_refuses_after_the_owner_edited_a_rebuilt_or_created_row(owner, strict, ledger, edit):
     sources, rows = lunch(count=3)
     extra = source('r9', AT + timedelta(minutes=30), words=400)

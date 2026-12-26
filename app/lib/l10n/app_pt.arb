@@ -3175,7 +3175,7 @@
     "chatScopeAbout": "Sobre: {title}",
     "askAboutThisConversation": "Perguntar sobre isto",
     "sendRawAudioToOmi": "Enviar áudio em bruto para o Omi",
-    "sendRawAudioToOmiDescription": "Desative para impedir o envio de áudio em bruto para o Omi. As transcrições e os dados necessários às funcionalidades na nuvem ainda podem ser enviados para o Omi.",
+    "sendRawAudioToOmiDescription": "Ao desativar esta opção, uma cópia do áudio ao vivo deixa de ser enviada junto com a transcrição do seu provedor. Perguntas por voz e outros recursos ainda podem enviar áudio para o Omi.",
     "findDevice": "Encontrar",
     "diagnosticsShareFailed": "Não foi possível partilhar o diagnóstico. Tente novamente.",
     "appDisabledTitle": "Esta app está desativada e não pode ser instalada.",

@@ -16,7 +16,8 @@ from models.memory_promotion import (
     build_memory_graph_assertion,
     canonical_graph_entity_id,
 )
-from utils.memory import kg_graph_traversal
+from models.product_memory import MemoryItem
+from utils.memory import kg_chat_access, kg_graph_traversal
 
 UID = "uid-memory-graph-read"
 NOW = datetime(2026, 7, 27, 12, 0, tzinfo=timezone.utc)
@@ -486,17 +487,21 @@ def test_bounded_graph_read_returns_only_edges_closed_over_the_node_page(monkeyp
 def test_existing_graph_traversal_sees_atomic_assertion_without_an_llm_call(monkeypatch):
     assertion = _assertion()
     graph = kg_db.merge_knowledge_graph_records({"nodes": [], "edges": []}, [assertion])
-    monkeypatch.setattr(kg_graph_traversal, "user_allows_kg_traversal", lambda *_args, **_kwargs: True)
-    monkeypatch.setattr(
-        kg_graph_traversal,
-        "_long_term_memory_ids",
-        lambda *_args, **_kwargs: {assertion.memory_id},
+    item = MemoryItem.model_validate(
+        _active_item(
+            assertion,
+            version=1,
+            content="Live fact",
+            evidence=[],
+            visibility="private",
+            user_asserted=True,
+            sensitivity_labels=[],
+            captured_at=NOW,
+            updated_at=NOW,
+        )
     )
-    monkeypatch.setattr(
-        kg_graph_traversal,
-        "fetch_authoritative_product_memory_items_by_ids",
-        lambda *_args, **_kwargs: [],
-    )
+    monkeypatch.setattr(kg_chat_access, "_read_access", lambda *_: (4, set()))
+    monkeypatch.setattr(kg_graph_traversal, "fetch_authoritative_product_memory_items_by_ids", lambda *a, **kw: [item])
 
     result = kg_graph_traversal.traverse_knowledge_graph(
         UID,

@@ -95,7 +95,7 @@ def terminal_hold(uid, content_id, handle):
         row.get('found') is True
         and row.get('job_id') == handle
         and terminal
-        and type(seconds) in (int, float)
+        and (type(seconds) is int or type(seconds) is float)
         and math.isfinite(seconds)
         and 0 <= seconds <= 128 * 7200
     ):

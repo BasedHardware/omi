@@ -3140,7 +3140,7 @@
     "chatScopeAbout": "Par: {title}",
     "askAboutThisConversation": "Jautāt par šo",
     "sendRawAudioToOmi": "Sūtīt neapstrādātu audio uz Omi",
-    "sendRawAudioToOmiDescription": "Izslēdziet, lai neapstrādāts audio netiktu sūtīts uz Omi. Transkripcijas un mākoņfunkcijām nepieciešamie dati joprojām var tikt sūtīti uz Omi.",
+    "sendRawAudioToOmiDescription": "Izslēdzot šo opciju, kopā ar pakalpojumu sniedzēja transkripciju vairs netiks sūtīta audio kopija reāllaikā. Balss jautājumi un citas funkcijas joprojām var sūtīt audio uz Omi.",
     "findDevice": "Atrast",
     "diagnosticsShareFailed": "Neizdevās kopīgot diagnostiku. Mēģiniet vēlreiz.",
     "appDisabledTitle": "Šī lietotne ir atspējota, un to nevar instalēt.",

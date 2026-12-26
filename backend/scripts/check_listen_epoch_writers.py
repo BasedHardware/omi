@@ -202,10 +202,6 @@ INVENTORY: dict[str, Writer] = {
         NOT_LIVE,
         'Updates only the job doc (conversation_finalization_jobs.py:929)',
     ),
-    'backend/database/conversation_finalization_jobs.py::_terminalize_exhausted_requeued_job_txn': _writer(
-        NOT_LIVE,
-        "The row update is gated on status=='processing' (conversation_finalization_jobs.py:2075). Write at 2106",
-    ),
     'backend/database/conversation_merge_jobs.py::admit': _writer(
         NOT_LIVE,
         "All sources must have status=='completed' (conversation_merge_jobs.py:58) before setting status='merging'",
