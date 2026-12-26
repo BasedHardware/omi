@@ -503,6 +503,30 @@ class TestGetPersonIds:
         assert conv.get_person_ids() == []
 
 
+class TestAsDictCleanedDates:
+    """as_dict_cleaned_dates recursive datetime conversion."""
+
+    def test_datetimes_converted_to_iso(self):
+        from models.conversation import Conversation
+        from models.conversation_enums import ConversationSource
+        from models.structured import Structured
+
+        now = datetime(2025, 6, 15, 10, 30, 0, tzinfo=timezone.utc)
+        conv = Conversation(
+            id="dates-1",
+            created_at=now,
+            started_at=now,
+            finished_at=now,
+            source=ConversationSource.omi,
+            structured=Structured(title="Test"),
+        )
+        d = conv.as_dict_cleaned_dates()
+        assert isinstance(d['created_at'], str)
+        assert '2025-06-15' in d['created_at']
+        assert isinstance(d['started_at'], str)
+        assert isinstance(d['finished_at'], str)
+
+
 class TestImportedFlag:
     """imported marks ZIP/external imports; default False for normal captures."""
 
@@ -539,7 +563,9 @@ class TestImportedFlag:
         )
         assert conv.imported is True
         dumped = conv.model_dump()
+        cleaned = conv.as_dict_cleaned_dates()
         assert dumped['imported'] is True
+        assert cleaned['imported'] is True
 
     def test_missing_firestore_field_defaults_false(self):
         from models.conversation import Conversation
