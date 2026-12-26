@@ -424,6 +424,7 @@ def assign_in_transaction(
         apply_idle_contribution(result, incoming, [current], survivors)
         if result.get('transcript_segments') != current.get('transcript_segments'):
             rearm_on_revision_change(current, result)
+            quiet_server.announce_new_words(result)
             if current.get('recording'):
                 # v3: the landing time commits with the appended speech.
                 result[SPEECH_LANDED_FIELD] = datetime.now(timezone.utc)
@@ -1213,6 +1214,7 @@ def assign_in_transaction(
         result.update(write_span(result, arrival_at=incoming.get('arrival_at')))
         if survivors or transfers:
             rearm_on_revision_change(current or {}, result)
+            quiet_server.announce_new_words(result)
             if result.get('recording'):
                 # v3: the landing time commits with the speech it describes.
                 result[SPEECH_LANDED_FIELD] = datetime.now(timezone.utc)
