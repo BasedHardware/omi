@@ -1,0 +1,33 @@
+{
+  "version": 1,
+  "images": [
+    {
+      "file": "001-mobile-ios-pendant-button-card-dark.png",
+      "platform": "mobile-ios",
+      "description": "Connect an Agent on TestFlight, dark: the Pendant Button card on top with its single row, Hermes live over a webhook",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "002-mobile-ios-pendant-button-card-light.png",
+      "platform": "mobile-ios",
+      "description": "The same Pendant Button card in light mode",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "003-mobile-ios-pendant-button-picker-dark.png",
+      "platform": "mobile-ios",
+      "description": "The Pendant Button sheet, dark: Omi (Default), then voice-ready agents with their status, Hermes checked with Send Test under it showing Delivered in 143 ms, and Set up an agent for voice",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "004-mobile-ios-pendant-button-picker-light.png",
+      "platform": "mobile-ios",
+      "description": "The same Pendant Button sheet in light mode",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    }
+  ]
+}

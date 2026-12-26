@@ -81,24 +81,24 @@ final class RecordingRotationAccountTests: XCTestCase {
     for cut in Cut.allCases {
       await Self.signIn(alice)
       let state = try await startRecording()
-      let account = try XCTUnwrap(state.captureAccount)
+      let connection = try XCTUnwrap(state.transcriptionService)
       if cut == .fourHourLimitAfterAConversation { _ = await state.finishConversation(allowEmptyRotation: true) }
 
       // Alice is signed out and Bob is not in yet: nobody owns what is heard now.
       await Self.signIn(bob) {
-        XCTAssertNil(OwnerBoundWork.accountToBind())
+        XCTAssertNil(RecordingOwnerScope.session)
         await self.perform(cut, on: state)
       }
 
       XCTAssertFalse(state.isTranscribing, "\(cut): no part may start without the recording's account")
       XCTAssertNil(state.transcriptionService, "\(cut): no connection without an expected owner")
-      XCTAssertEqual(state.captureAccount, account, "\(cut): the account from the start stays")
+      XCTAssertFalse(connection.shouldReconnect)
     }
   }
 
   func testAnEngineChangeDuringAnAccountChangeEndsTheRecording() async throws {
     let state = try await startRecording()
-    let account = try XCTUnwrap(state.captureAccount)
+    let connection = try XCTUnwrap(state.transcriptionService)
     state.sttSession.activeMode = .local
 
     await Self.signIn(bob) {
@@ -108,7 +108,7 @@ final class RecordingRotationAccountTests: XCTestCase {
 
     XCTAssertFalse(state.isTranscribing)
     XCTAssertNil(state.transcriptionService)
-    XCTAssertEqual(state.captureAccount, account, "no part may start without the recording's account")
+    XCTAssertFalse(connection.shouldReconnect)
   }
 
   func testWordsWaitingForTheirRowAtARotationStayWithTheirAccount() async throws {
@@ -120,7 +120,6 @@ final class RecordingRotationAccountTests: XCTestCase {
     let state = makeState()
     state.sttSession.activeMode = .cloud
     state.isTranscribing = true
-    state.captureAccount = OwnerBoundWork.accountToBind()
     let (gate, release) = AsyncStream<Void>.makeStream()
     state.sessionCreationTask = Task {
       for await _ in gate {}
@@ -130,13 +129,11 @@ final class RecordingRotationAccountTests: XCTestCase {
     let rotation = Task { await state.finishConversation(allowEmptyRotation: true) }
     await wait { state.sessionCreationTask == nil }
 
-    await Self.signIn(bob)
-    NotificationCenter.default.post(name: .runtimeOwnerDidChange, object: nil)
+    await Self.signIn(bob, deadline: 0.01)
     XCTAssertFalse(state.isTranscribing)
     // Bob records before Alice's row is known.
     state.recordingGeneration &+= 1
     state.isTranscribing = true
-    state.captureAccount = OwnerBoundWork.accountToBind()
     state.currentSessionId = bobRow
     release.finish()
     _ = await rotation.value
@@ -153,7 +150,7 @@ final class RecordingRotationAccountTests: XCTestCase {
   /// The sign-in is slow, the socket never opens, and the token is refreshed during the cut. What was
   /// heard meanwhile goes to the next connection, which signs in as the same account.
   func testOneAccountKeepsRecordingThroughEveryCut() async throws {
-    let account = try XCTUnwrap(OwnerBoundWork.accountToBind())
+    let account = try XCTUnwrap(RecordingOwnerScope.session)
     for cut in Cut.allCases {
       let state = try await startRecording()
       if cut == .fourHourLimitAfterAConversation { _ = await state.finishConversation(allowEmptyRotation: true) }
@@ -171,12 +168,11 @@ final class RecordingRotationAccountTests: XCTestCase {
       _ = try await refresh.value
 
       XCTAssertTrue(state.isTranscribing, "\(cut)")
-      XCTAssertEqual(state.captureAccount, account, "\(cut)")
       let next = try XCTUnwrap(state.transcriptionService, "\(cut)")
       XCTAssertFalse(next === connection, "\(cut)")
       XCTAssertEqual(next.account, account, "\(cut)")
       XCTAssertTrue(next.shouldReconnect, "\(cut)")
-      XCTAssertFalse(state.stopRecordingIfItsAccountLeft(), "\(cut)")
+      XCTAssertTrue(RuntimeOwnerIdentity.isAuthorizationCurrent(account), "\(cut)")
       let nextRow = await state.sessionCreationTask?.value
       XCTAssertNotNil(nextRow, "\(cut)")
       XCTAssertNotEqual(nextRow, row, "\(cut)")
@@ -188,7 +184,7 @@ final class RecordingRotationAccountTests: XCTestCase {
   }
 
   func testAShortSleepWhileARotationWaitsLosesNothing() async throws {
-    let account = try XCTUnwrap(OwnerBoundWork.accountToBind())
+    let account = try XCTUnwrap(RecordingOwnerScope.session)
     for sleeps in [false, true] {
       let state = try await startRecording()
       let row = try XCTUnwrap(state.currentSessionId)
@@ -213,7 +209,6 @@ final class RecordingRotationAccountTests: XCTestCase {
       _ = await rotation.value
 
       XCTAssertTrue(state.isTranscribing, "sleeps=\(sleeps)")
-      XCTAssertEqual(state.captureAccount, account)
       XCTAssertEqual(state.transcriptionService?.account, account)
       let nextRow = await state.sessionCreationTask?.value
       XCTAssertNotNil(nextRow)
@@ -302,13 +297,17 @@ final class RecordingRotationAccountTests: XCTestCase {
   /// The real account boundary, including the local database; only voice and the agent are left out.
   /// `during` runs while the previous account is out and the next one is not in yet.
   nonisolated private static func signIn(
-    _ owner: String, during: (@MainActor @Sendable () async -> Void)? = nil
+    _ owner: String, deadline: TimeInterval = 10, during: (@MainActor @Sendable () async -> Void)? = nil
   ) async {
     do {
       try await RuntimeOwnerIdentity.performEffectiveOwnerTransition(
         allowAutomationOverride: true,
         plannedNextOwner: { _, _ in owner },
-        quiesceVoice: { _, _ in await during?() },
+        quiesceCapture: {
+          await during?()
+          await AppState.current?.quiesceCaptureForOwnerTransition(deadline: deadline)
+        },
+        quiesceVoice: { _, _ in },
         revokeKernelOwner: { _, _ in },
         ownerDidChange: {},
         { defaults in

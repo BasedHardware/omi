@@ -15,8 +15,7 @@ extension AppState {
       sessionId: sessionId,
       clientConversationId: clientConversationId,
       startedAt: startedAt,
-      source: source,
-      account: captureAccount
+      source: source
     )
     if pendingFinishedRecordings.contains(envelope) { return }
     if pendingFinishedRecordings.count >= Self.maxPendingFinishedRecordings {

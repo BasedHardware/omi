@@ -75,16 +75,16 @@ def _install(monkeypatch, transfer_result):
         lambda uid, new_id, conversation_ids: events.append(('merge_completed', new_id)),
     )
 
-    def process(uid, language, conversation, *, created_webhook_observer=None, **kwargs):
+    def process(uid, language, conversation, *, when_permanent=None, **kwargs):
         # process_conversation's MERGE contract (not a reprocess): send the created
-        # webhook during processing, or hand that send to the observer.
+        # webhook during processing, or hand that send to the merge.
         def send():
             events.append(('created_webhook', conversation.id))
 
-        if created_webhook_observer is None:
+        if when_permanent is None:
             send()
         else:
-            created_webhook_observer(send)
+            when_permanent(send)
         return conversation
 
     monkeypatch.setattr(sys.modules['utils.conversations.process_conversation'], 'process_conversation', process)
@@ -128,4 +128,24 @@ def test_committed_merge_announces_the_merged_conversation_once_transfer_succeed
         ('delete', 'c2'),
         ('merge_completed', merged_id),
     ]
+    fail.assert_not_called()
+
+
+def test_the_owners_tasks_move_before_the_new_ones_are_written(monkeypatch, no_regional_merge_routes):
+    events, fail = _install(monkeypatch, lambda: True)
+
+    def keep(uid, source_id, target_id):
+        events.append(('keep', source_id, target_id))
+        if source_id == 'c1':
+            raise RuntimeError('store unavailable')  # Removing the source tries again.
+
+    monkeypatch.setattr(merge, '_keep_touched_tasks', keep)
+
+    merge.perform_merge_async('u1', ['c1', 'c2'])
+
+    merged_id = next(event[1] for event in events if event[0] == 'transfer')
+    # Twice: what c2 brings can stand for a task of c1.
+    looks = [('keep', 'c1', merged_id), ('keep', 'c2', merged_id)] * 2
+    assert events[:6] == [('transfer', merged_id), *looks, ('created_webhook', merged_id)]
+    assert ('delete', 'c1') in events
     fail.assert_not_called()

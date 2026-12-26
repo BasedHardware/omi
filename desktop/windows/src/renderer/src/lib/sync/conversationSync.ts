@@ -8,6 +8,7 @@ import { omiApi } from '../apiClient'
 import { auth } from '../firebase'
 import { getPreferences } from '../preferences'
 import { recordingRecoveryEnabled, trackRecordingRecovery } from '../recordingRecovery'
+import { retryAfterMs } from '../retryAfter'
 import {
   FROM_SEGMENTS_PATH,
   MAX_UPLOAD_SEGMENTS,
@@ -20,16 +21,17 @@ import {
 } from './outbox'
 import type { ConversationSyncState, LocalConversation } from '../../../../shared/types'
 
-/** Give up on AUTOMATIC retries after this many attempts. The row stays visible
- * as 'Sync failed'; the user can push it again with the explicit per-row "Retry
- * sync" action (resyncConversation), which resets the attempt counter. */
+/** Give up on frequent AUTOMATIC retries after this many attempts. The user can push the
+ * row again with the explicit per-row "Retry sync" action (resyncConversation), which
+ * resets the attempt counter. */
 export const MAX_AUTO_SYNC_ATTEMPTS = 10
+/** A row that gave up without an answer about itself (see mayStillArrive) goes on once a
+ * day, up to this many attempts in all. */
+export const MAX_SLOW_SYNC_ATTEMPTS = MAX_AUTO_SYNC_ATTEMPTS + 30
 
 const RETRYABLE: ConversationSyncState[] = ['pending', 'posting', 'failed', 'unconfirmed']
 
-// POSTs in flight in THIS process — the one case where a 'posting' row is not a
-// crash leftover. Everything found 'posting' outside this set is recovered as
-// 'unconfirmed' (the app died mid-POST: ambiguous by definition).
+// Rows this window is working on.
 const inFlight = new Set<string>()
 
 /** Classify an axios failure for the outbox: an HTTP error RESPONSE proves the
@@ -46,15 +48,32 @@ function classifyPostError(e: unknown): SyncFailure {
   return { ambiguous: true, message: e instanceof Error ? e.message : String(e) }
 }
 
+/** One retry pass over the waiting rows. Its requests are sent once each; `outage` is set
+ * when an answer (or none) says the server, not the row, is the problem. */
+type RetryPass = { outage: { retryAfterMs: number | null } | null }
+
+function noteOutage(pass: RetryPass, e: unknown): void {
+  if (!axios.isAxiosError(e)) return
+  const status = e.response?.status
+  // A 500 is left out: it can be about the row itself.
+  if (status === undefined || [401, 408, 429, 502, 503, 504].includes(status))
+    pass.outage = { retryAfterMs: retryAfterMs(e.response?.headers) }
+}
+
 async function postFromSegments(
   req: FromSegmentsRequest,
   owner: string | undefined,
-  ticket: number | null
+  ticket: number | null,
+  pass?: RetryPass
 ): Promise<{ id: string }> {
   let id: string | undefined
   // A retry waits, then signs with the current account: never send to a different one,
   // or once sign-out has paused uploads.
-  const config: AxiosRequestConfig & { __canSend: () => Promise<boolean> } = {
+  const config: AxiosRequestConfig & {
+    __canSend: () => Promise<boolean>
+    __maxRetries?: number
+  } = {
+    ...(pass && { __maxRetries: 0 }),
     __canSend: async () =>
       (await window.omi.mayUpload(ticket)) && auth.currentUser?.uid === owner
   }
@@ -62,6 +81,7 @@ async function postFromSegments(
     const r = await omiApi.post<{ id?: string }>(FROM_SEGMENTS_PATH, req, config)
     id = r.data?.id
   } catch (e) {
+    if (pass) noteOutage(pass, e)
     throw classifyPostError(e)
   }
   // A 2xx without an id: the server most likely created something → ambiguous.
@@ -69,9 +89,14 @@ async function postFromSegments(
   return { id }
 }
 
-async function listRecentCloud(): Promise<CloudConversationLite[]> {
-  const r = await omiApi.get<CloudConversationLite[]>('/v1/conversations', {
-    params: { limit: 30, offset: 0 }
+async function listRecentCloud(pass?: RetryPass): Promise<CloudConversationLite[]> {
+  const config: AxiosRequestConfig & { __maxRetries?: number } = {
+    params: { limit: 30, offset: 0 },
+    ...(pass && { __maxRetries: 0 })
+  }
+  const r = await omiApi.get<CloudConversationLite[]>('/v1/conversations', config).catch((e) => {
+    if (pass) noteOutage(pass, e)
+    throw e
   })
   if (!Array.isArray(r.data) || r.data.some((c) => !c || typeof c.id !== 'string' || !c.id)) {
     throw new Error('Invalid recent conversation list')
@@ -104,7 +129,8 @@ function refusedForSize(c: LocalConversation): boolean {
 async function driveOutbox(
   row: LocalConversation,
   syncState: ConversationSyncState,
-  manual: boolean
+  manual: boolean,
+  pass?: RetryPass
 ): Promise<SyncOutcome> {
   const owner = auth.currentUser?.uid
   let ticket: number | null = null
@@ -121,8 +147,8 @@ async function driveOutbox(
       cloudId: row.cloudId
     },
     {
-      post: (req) => postFromSegments(req, owner, ticket),
-      listRecent: listRecentCloud,
+      post: (req) => postFromSegments(req, owner, ticket, pass),
+      listRecent: () => listRecentCloud(pass),
       persist: (id, patch) =>
         window.omi.updateLocalConversationSync(
           id,
@@ -130,6 +156,13 @@ async function driveOutbox(
             ? { ...patch, syncError: COMPACTED_PREFIX + patch.syncError }
             : patch
         ),
+      // The row can have moved on while the check was out: count only what still waits.
+      countFailedCheck: (id) =>
+        window.omi.updateLocalConversationSync(id, {
+          syncState: 'unconfirmed',
+          onlyFrom: 'unconfirmed',
+          attempts: manual ? 'restart' : 'add'
+        }),
       // Reset the attempt cap only when the manual retry wins the database claim.
       claim: async (id) => {
         ticket = await window.omi.beginUpload()
@@ -137,7 +170,7 @@ async function driveOutbox(
       }
     },
     getPreferences().language
-  ).finally(() => (ticket === null ? undefined : window.omi.endUpload()))
+  ).finally(() => (ticket === null ? undefined : window.omi.endUpload(row.id)))
   if (compacted && out.status !== 'skipped') {
     trackRecordingRecovery(
       {
@@ -163,23 +196,20 @@ export function resyncConversation(id: string): Promise<SyncOutcome | null> {
 
 // Both entry points must own the row before the first IPC read. Otherwise a
 // late manual retry can overwrite an automatic sync that already finished.
-async function driveConversation(id: string, manual: boolean): Promise<SyncOutcome | null> {
+async function driveConversation(
+  id: string,
+  manual: boolean,
+  pass?: RetryPass
+): Promise<SyncOutcome | null> {
   if (inFlight.has(id)) return null
   inFlight.add(id)
   try {
     const fresh = await window.omi.getLocalConversation(id)
     if (!fresh || (manual && !fresh.segments?.length)) return null
-    let state = fresh.syncState ?? 'local_only'
-    if (state === 'posting') {
-      // A 'posting' row with no in-process owner is a crash mid-POST (ambiguous):
-      // recover to 'unconfirmed' so the dedupe check runs before any re-post.
-      await window.omi.updateLocalConversationSync(fresh.id, {
-        syncState: 'unconfirmed',
-        syncError: 'recovered: app closed during a previous post'
-      })
-      state = 'unconfirmed'
-    }
-    return await driveOutbox(fresh, state, manual)
+    const state = fresh.syncState ?? 'local_only'
+    // Another window is sending it: reading a row recovers a leftover 'posting'.
+    if (state === 'posting') return null
+    return await driveOutbox(fresh, state, manual, pass)
   } finally {
     inFlight.delete(id)
   }
@@ -188,32 +218,98 @@ async function driveConversation(id: string, manual: boolean): Promise<SyncOutco
 // Opportunistic retry throttle: at most one pass per minute (a Conversations
 // mount triggers it; without the throttle every navigation would re-poke the API).
 const RETRY_PASS_MIN_INTERVAL_MS = 60_000
-let lastRetryPassAt = 0
+let nextRetryPassAt = 0
+let retryPassRunning = false
+// When given-up rows may be tried again. Stored, so that a restart does not start over.
+const SLOW_RETRY_INTERVAL_MS = 24 * 60 * 60_000
+const SLOW_RETRY_AT_KEY = 'omi.syncSlowRetryAt'
+
+function slowRetryIsDue(now: number): boolean {
+  const next = Number(localStorage.getItem(SLOW_RETRY_AT_KEY) ?? 0)
+  // Further off than one interval: the clock was set back.
+  return !(now < next && next - now <= SLOW_RETRY_INTERVAL_MS)
+}
+
+/** Whether the last attempt says nothing against the row: its answer was lost, so the server
+ * may have it (syncConversation looks there before it sends again), or the server was down. */
+function mayStillArrive(c: LocalConversation): boolean {
+  return (
+    c.syncState === 'unconfirmed' ||
+    /^(compacted: )?HTTP (401|408|429|502|503|504)\b/.test(c.syncError ?? '')
+  )
+}
+
+/** The list's badge. 'failed' offers Retry, so it includes a row with no automatic retry left. */
+export function syncBadgeFor(c: LocalConversation): 'pending' | 'failed' | undefined {
+  if (c.kind === 'chat') return undefined
+  const s = c.syncState
+  if (s === 'failed' || (s === 'unconfirmed' && isOutOfRetries(c))) return 'failed'
+  if (s === 'pending' || s === 'posting' || s === 'unconfirmed') return 'pending'
+  return undefined
+}
+
+function isOutOfRetries(c: LocalConversation): boolean {
+  return (c.syncAttempts ?? 0) >= MAX_SLOW_SYNC_ATTEMPTS
+}
+
+/** Rows that need the cloud list go last, so a failing list cannot hold back the others;
+ * then fewest attempts first, so one row that always times out cannot either. */
+function byRetryOrder(a: LocalConversation, b: LocalConversation): number {
+  const needsList = (c: LocalConversation): number => Number(c.syncState === 'unconfirmed')
+  return needsList(a) - needsList(b) || (a.syncAttempts ?? 0) - (b.syncAttempts ?? 0)
+}
 
 /**
  * Retry every local row still awaiting sync (serially — the unconfirmed dedupe
- * must see the previous row's outcome in the cloud list). Returns true when at
- * least one row reached 'done' so the caller can refresh the cloud list.
+ * must see the previous row's outcome in the cloud list), with one attempt per row.
+ * The first shared outage ends the pass, and the next one waits as long as the server
+ * asked. Returns true when at least one row reached 'done' so the caller can refresh
+ * the cloud list.
  */
-export async function retryUnsyncedConversations(locals: LocalConversation[], now = Date.now()): Promise<boolean> {
-  if (now - lastRetryPassAt < RETRY_PASS_MIN_INTERVAL_MS) return false
-  lastRetryPassAt = now
+export async function retryUnsyncedConversations(
+  locals: LocalConversation[],
+  now = Date.now()
+): Promise<boolean> {
+  if (retryPassRunning || now < nextRetryPassAt) return false
+  retryPassRunning = true
+  try {
+    return await runRetryPass(locals, now)
+  } finally {
+    retryPassRunning = false
+  }
+}
+
+async function runRetryPass(locals: LocalConversation[], now: number): Promise<boolean> {
+  nextRetryPassAt = now + RETRY_PASS_MIN_INTERVAL_MS
+  const slowRetryDue = slowRetryIsDue(now)
+  const startedAt = Date.now()
+  const pass: RetryPass = { outage: null }
   let anyDone = false
-  for (const c of locals) {
+  for (const c of [...locals].sort(byRetryOrder)) {
     if (!isAwaitingSync(c)) continue
     const outOfAttempts = (c.syncAttempts ?? 0) >= MAX_AUTO_SYNC_ATTEMPTS
-    if (outOfAttempts && !refusedForSize(c)) continue
+    const freshAttempts = outOfAttempts && refusedForSize(c)
+    if (outOfAttempts && !freshAttempts) {
+      if (!slowRetryDue || !mayStillArrive(c) || isOutOfRetries(c)) continue
+      localStorage.setItem(SLOW_RETRY_AT_KEY, String(now + SLOW_RETRY_INTERVAL_MS))
+    }
     try {
-      const out = await (outOfAttempts ? resyncConversation(c.id) : syncLocalConversation(c))
+      const out = await driveConversation(c.id, freshAttempts, pass)
       if (out?.status === 'done') anyDone = true
     } catch (e) {
       console.warn('[conv-sync] retry failed for', c.id, e)
+    }
+    if (pass.outage) {
+      const startedAgo = Math.max(0, Date.now() - startedAt)
+      nextRetryPassAt = Math.max(nextRetryPassAt, now + startedAgo + (pass.outage.retryAfterMs ?? 0))
+      break
     }
   }
   return anyDone
 }
 
-/** Test hook: reset the throttle (module state persists across tests). */
+/** Test hook: forget what a restart forgets (module state persists across tests). */
 export function __resetRetryThrottle(): void {
-  lastRetryPassAt = 0
+  nextRetryPassAt = 0
+  retryPassRunning = false
 }

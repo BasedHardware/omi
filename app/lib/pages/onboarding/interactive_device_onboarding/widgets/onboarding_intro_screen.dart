@@ -48,7 +48,11 @@ class _OnboardingIntroScreenState extends State<OnboardingIntroScreen> with Sing
       );
     }
     final pixelRatio = MediaQuery.of(context).devicePixelRatio;
-    const imageSize = 190.0;
+    // Smaller on a short window, so the title and Get Started stay in view.
+    final short = MediaQuery.sizeOf(context).height < 640;
+    final imageSize = short ? 120.0 : 190.0;
+    final glowSize = short ? 160.0 : 240.0;
+    final heroSize = short ? 170.0 : 280.0;
 
     return Stack(
       children: [
@@ -70,14 +74,14 @@ class _OnboardingIntroScreenState extends State<OnboardingIntroScreen> with Sing
               ),
               const Spacer(flex: 2),
               SizedBox(
-                width: 280,
-                height: 280,
+                width: heroSize,
+                height: heroSize,
                 child: Stack(
                   alignment: Alignment.center,
                   children: [
                     Container(
-                      width: 240,
-                      height: 240,
+                      width: glowSize,
+                      height: glowSize,
                       decoration: BoxDecoration(
                         shape: BoxShape.circle,
                         gradient: RadialGradient(colors: [Colors.white.withValues(alpha: 0.10), Colors.transparent]),

@@ -1,3 +1,0 @@
-{
-  "change": "Fixed the last few seconds of an on-device recording going missing when you sign out while it is running"
-}

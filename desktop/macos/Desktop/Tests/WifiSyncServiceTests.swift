@@ -7,7 +7,6 @@ import XCTest
 final class WifiSyncServiceTests: XCTestCase {
 
   private var walDir: URL!
-  private var owner: RuntimeOwnerAuthorityTestFixture?
   private var walService: WALService!
   private var wifiSync: WifiSyncService!
 
@@ -18,12 +17,10 @@ final class WifiSyncServiceTests: XCTestCase {
     walDir = FileManager.default.temporaryDirectory
       .appendingPathComponent("wifi-sync-test-\(UUID().uuidString)", isDirectory: true)
     try FileManager.default.createDirectory(at: walDir, withIntermediateDirectories: true)
-    owner = RuntimeOwnerAuthorityTestFixture()
-    await owner?.establish(authOwnerID: "wifi-sync-owner")
 
     walService = WALService(
       apiClient: APIClient(session: makeMockSession()),
-      walDirectoryForTesting: walDir
+      walDirectory: walDir
     )
     walService.setWalsForTesting([])
     walService.uploadLocalFilesHandler = nil
@@ -34,7 +31,6 @@ final class WifiSyncServiceTests: XCTestCase {
   override func tearDown() async throws {
     walService.uploadLocalFilesHandler = nil
     AccountCutoverControlManager.shared.resetForTesting()
-    await owner?.restore()
     try? FileManager.default.removeItem(at: walDir)
   }
 

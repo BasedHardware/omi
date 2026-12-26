@@ -5,6 +5,8 @@ import hashlib
 
 from config.capture_retention import RETAINED_AT
 from config.record_audio import record_identity
+from config.record_partial import rearmed_run
+from database.record_repair_hold import suppress_transition
 from database.record_recovery_gate import publication_ready, WAITING_STATE
 from database.batch_pipeline_privacy import assert_batch_write_allowed
 from database.batch_pipeline_policy import policy_in_transaction
@@ -47,7 +49,7 @@ def prepare_recovery(client, tx, uid, cid, row, revision, now):
         ):
             # Input has not been admitted. Admission reads the current barrier
             # and CAS-validates it after staging, so an older plan must retry.
-            return {'record_audio_closed': False}, None
+            return ({} if suppress_transition(uid, cid) else {'record_audio_closed': False}), None
         # A closed legacy row without the native reservation may have already
         # published through another intake. Preserve a conservative obligation.
     # Existing partial captures retain their coordinator and sample coverage.
@@ -59,6 +61,8 @@ def prepare_recovery(client, tx, uid, cid, row, revision, now):
     job = original_job if ref == original_ref else ref.get(transaction=tx).to_dict() or {}
     ready = ref == original_ref or publication_ready(client, tx, namespace, uid, cid, original_job)
     generation = assert_batch_write_allowed(client, tx, uid, conversation_ids=(cid,))
+    if suppress_transition(uid, cid):
+        return {}, None
     snapshot = {
         key: row.get(key)
         for key in (
@@ -108,10 +112,7 @@ def prepare_recovery(client, tx, uid, cid, row, revision, now):
     if partial_run:
         if not isinstance(partial_run, dict):
             raise ValueError('partial recovery run must be a mapping')
-        run = dict(partial_run)
-        run.pop('retired_at', None)
-        run.update(next_inventory_at=now, inventory_changed_at=now, complete=True, fingerprint='')
-        job['partial_run'] = run
+        job['partial_run'] = rearmed_run(partial_run, now)
     # Copy a recorded admission snapshot. Pre-policy reservations use the
     # canonical first-writer fallback and persist it on this obligation in the
     # same transaction; a later append never re-resolves its policy.

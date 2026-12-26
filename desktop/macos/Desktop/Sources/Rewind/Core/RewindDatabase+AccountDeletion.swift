@@ -1,6 +1,5 @@
 import Foundation
 import OmiSupport
-import OmiWAL
 
 extension RewindDatabase {
   /// Apply the local-data half of the account-deletion acceptance boundary.
@@ -35,18 +34,6 @@ extension RewindDatabase {
       .appendingPathComponent(ownerID, isDirectory: true)
     if fileManager.fileExists(atPath: ownerDirectory.path) {
       try fileManager.removeItem(at: ownerDirectory)
-    }
-
-    // Pendant audio is kept in one folder for every account. Only what names this one goes.
-    let audioDirectory = resolvedProfileRoot.appendingPathComponent("wals", isDirectory: true)
-    for index in ["wals.json", "wals_backup.json"] {
-      guard let data = try? Data(contentsOf: audioDirectory.appendingPathComponent(index)),
-        let metadata = try? JSONDecoder().decode(WALMetadata.self, from: data)
-      else { continue }
-      for file in metadata.wals.filter({ $0.owner == ownerID }).compactMap(\.filePath) where !file.isEmpty {
-        let target = audioDirectory.appendingPathComponent(file)
-        if fileManager.fileExists(atPath: target.path) { try fileManager.removeItem(at: target) }
-      }
     }
 
     let shouldDeleteLegacy =

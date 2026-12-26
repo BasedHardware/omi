@@ -1,5 +1,8 @@
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 
+import 'package:omi/ui/navigation/omi_panes.dart';
 import 'package:omi/ui/omi_tokens.dart';
 
 import 'package:omi/utils/l10n_extensions.dart';
@@ -48,7 +51,7 @@ Color get _infoIconColor => OmiColors.textSecondary;
 abstract final class OmiFeedback {
   /// Extra space the root screen needs above the safe area while it is the visible route: the home
   /// shell's tab bar and chat bar, the sign-in screen's buttons. Set through [claimBottomClearance];
-  /// ignored whenever another route is on top.
+  /// ignored whenever another route covers it.
   static double Function(BuildContext context)? bottomClearance;
 
   /// Sets [bottomClearance] for a root screen, from `initState`; call the release from `dispose`.
@@ -185,9 +188,10 @@ abstract final class OmiFeedback {
     bool showClose = false,
     IconData? icon,
   }) {
+    final side = _sideMargin(context);
     return SnackBar(
       behavior: SnackBarBehavior.floating,
-      margin: EdgeInsets.fromLTRB(16, 0, 16, 12 + _extraBottom(context)),
+      margin: EdgeInsets.fromLTRB(side, 0, side, 12 + _extraBottom(context)),
       duration: duration,
       // Flutter persists any snackbar with an action unless told otherwise; ours time out, or an
       // Undo would never commit its delete.
@@ -210,13 +214,24 @@ abstract final class OmiFeedback {
     );
   }
 
+  /// A page over the whole of a wide window keeps its toasts a readable width. A docked page's toast,
+  /// and one raised without a page, shows in a pane, which is narrow already.
+  static double _sideMargin(BuildContext context) {
+    final overWindow = ModalRoute.of(context) is PageRoute && !OmiPanes.isDocked(context);
+    final width = overWindow ? MediaQuery.maybeSizeOf(context)?.width ?? 0 : 0;
+    return math.max(16, (width - 568) / 2);
+  }
+
   static double _extraBottom(BuildContext context) {
     final local = context.getInheritedWidgetOfExactType<OmiFeedbackClearance>();
     if (local != null) return local.bottom;
     final clearance = bottomClearance;
     if (clearance == null) return 0;
     final navigator = Navigator.maybeOf(context, rootNavigator: true);
-    if (navigator == null || navigator.canPop()) return 0;
+    if (navigator == null) return 0;
+    // Home keeps its bar while another page stands beside it.
+    final onRoot = (ModalRoute.isFirstOf(context) ?? false) && OmiPanes.isVisible(context);
+    if (navigator.canPop() && !onRoot) return 0;
     return clearance(navigator.context);
   }
 

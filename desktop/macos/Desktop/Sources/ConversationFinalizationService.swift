@@ -6,7 +6,7 @@ actor ConversationFinalizationService {
   private let maxRetries = 5
   private let maxLocalFallbackRetries = 3
   private var apiClient = APIClient.shared
-  /// Conversation IDs waiting for one Chat wake, by the session they were finalized in.
+  /// Coalesce meeting wakes only within a single signed-in session.
   private var pendingMeetingCompletions: [UInt64: Set<String>] = [:]
   private var pendingFinalizationProjectionPolls = Set<String>()
   private var pendingScreenEvidenceRetries = Set<String>()
@@ -52,26 +52,36 @@ actor ConversationFinalizationService {
     meetingContextSyncForTesting = sync
   }
 
+  /// Finalization reads rows by per-account id and sends them over many awaits,
+  /// so one attempt is bound to one account and one signed-in session for its
+  /// whole length. With nobody signed in, or another account's database open,
+  /// the row waits for its own account.
+  private func withSignedInOwner(_ operation: () async -> Void) async {
+    guard let authorization = RecordingOwnerScope.session, RecordingOwnerScope.isAuthorized,
+      authorization.ownerID == RecordingOwnerScope.binding
+    else {
+      log("ConversationFinalization: Deferred until the open account is signed in")
+      return
+    }
+    await RecordingOwnerScope.$authorization.withValue(authorization) {
+      await RecordingOwnerScope.$ownerID.withValue(authorization.ownerID) {
+        await operation()
+      }
+    }
+  }
+
   func finalizeSession(
     id sessionId: Int64,
     reason: TranscriptionFinalizationReason,
     allowCloudForceProcess: Bool = false
   ) async {
-    guard let account = OwnerBoundWork.accountToBind() else { return }
-    await OwnerBoundWork.$account.withValue(account) {
-      await finalizeOwnedSession(id: sessionId, reason: reason, allowCloudForceProcess: allowCloudForceProcess)
+    await withSignedInOwner {
+      await loadAndFinalizeSession(id: sessionId, reason: reason, allowCloudForceProcess: allowCloudForceProcess)
     }
   }
 
-  func recoverPendingFinalizations() async {
-    guard let account = OwnerBoundWork.accountToBind() else { return }
-    await OwnerBoundWork.$account.withValue(account) { await recoverOwnedFinalizations() }
-  }
-
-  private func finalizeOwnedSession(
-    id sessionId: Int64,
-    reason: TranscriptionFinalizationReason,
-    allowCloudForceProcess: Bool
+  private func loadAndFinalizeSession(
+    id sessionId: Int64, reason: TranscriptionFinalizationReason, allowCloudForceProcess: Bool
   ) async {
     do {
       guard let session = try await TranscriptionStorage.shared.getSession(id: sessionId) else {
@@ -83,7 +93,11 @@ actor ConversationFinalizationService {
     }
   }
 
-  private func recoverOwnedFinalizations() async {
+  func recoverPendingFinalizations() async {
+    await withSignedInOwner { await finalizePendingSessions() }
+  }
+
+  private func finalizePendingSessions() async {
     do {
       let sessions = try await TranscriptionStorage.shared.getSessionsNeedingFinalization(maxRetries: maxRetries)
       let exhaustedLocalFallbackSessions = try await TranscriptionStorage.shared
@@ -117,6 +131,7 @@ actor ConversationFinalizationService {
       where Self.isDueForRecovery(
         session, now: recoveryTime, maxRetries: maxRetries, maxLocalFallbackRetries: maxLocalFallbackRetries)
       {
+        guard RecordingOwnerScope.isAuthorized else { return }
         let isExhausted = session.id.map(exhaustedLocalFallbackIds.contains) ?? false
         if isExhausted || session.effectiveFinalizationStrategy == .localSegments {
           guard claimRecoveryUpload() else {
@@ -455,8 +470,10 @@ actor ConversationFinalizationService {
     )
   }
 
-  private func makeProductionSummarizer() async -> ConversationChunkSummarizer? {
-    guard let queue = await RewindDatabase.shared.getDatabaseQueue(), (try? OwnerBoundWork.require()) != nil
+  func makeProductionSummarizer() async -> ConversationChunkSummarizer? {
+    // Resolve the pool within the recording's scope; it closes with that account.
+    guard let queue = await RewindDatabase.shared.getDatabaseQueue(),
+      RecordingOwnerScope.isCurrent, RecordingOwnerScope.isAuthorized
     else { return nil }
     return ConversationChunkSummarizer(
       runtime: LocalInferenceRuntime.makeDefault(),
@@ -556,6 +573,8 @@ actor ConversationFinalizationService {
         if status.status == "dead_letter" { return false }
       } catch APIError.httpError(statusCode: 404, detail: _) {
         return true
+      } catch is CancellationError {
+        return false  // The session this conversation was finished under has ended.
       } catch {
         continue
       }
@@ -864,6 +883,8 @@ actor ConversationFinalizationService {
               )
               return
             }
+          } catch is CancellationError {
+            return
           } catch {
             logError(
               "ConversationFinalization: Local fallback for exhausted session \(sessionId) failed",
@@ -1027,6 +1048,8 @@ actor ConversationFinalizationService {
         // Old inline finalization has no authoritative treatment result. Fail
         // closed so a short meeting cannot bypass the backend policy.
         return false
+      } catch is CancellationError {
+        return false  // The session this conversation was finished under has ended.
       } catch {
         // Transient status-read failures should not make a completed meeting
         // permanently silent; continue through the bounded retry window.
@@ -1062,6 +1085,8 @@ actor ConversationFinalizationService {
           if status?.status == "dead_letter" { return }
         } catch APIError.httpError(statusCode: 404, detail: _) {
           return
+        } catch is CancellationError {
+          return  // The session this conversation was finished under has ended.
         } catch {
           continue
         }
@@ -1087,7 +1112,7 @@ actor ConversationFinalizationService {
   /// The materializer fetches all ready receipts, so one notification is enough
   /// and avoids bypassing its foreground debounce once per stale session.
   func scheduleMeetingCompletionNotification(conversationID: String) {
-    guard let account = OwnerBoundWork.accountToBind(), RuntimeOwnerIdentity.isAuthorizationCurrent(account)
+    guard let account = RecordingOwnerScope.session, RuntimeOwnerIdentity.isAuthorizationCurrent(account)
     else { return }
     let session = account.authorizationGeneration
     let isFirst = pendingMeetingCompletions[session] == nil
@@ -1109,7 +1134,7 @@ actor ConversationFinalizationService {
   @MainActor
   static func postMeetingCompletion(conversationIDs: [String], for account: RuntimeOwnerAuthorizationSnapshot) {
     guard RuntimeOwnerIdentity.isAuthorizationCurrent(account) else { return }
-    OwnerBoundWork.$account.withValue(account) {
+    RecordingOwnerScope.$authorization.withValue(account) {
       NotificationCenter.default.post(
         name: .desktopMeetingConversationDidComplete,
         object: MeetingCompletionNotification(conversationIDs: conversationIDs)

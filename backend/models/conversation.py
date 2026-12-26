@@ -34,8 +34,6 @@ from models.conversation_enums import (
     ConversationStatus,
     ConversationVisibility,
     ExternalIntegrationConversationSource,
-    PostProcessingModel,
-    PostProcessingStatus,
 )
 from models.conversation_photo import ConversationPhoto
 from models.geolocation import Geolocation
@@ -62,10 +60,8 @@ __all__ = [
     'ConversationSyncMutationRequest',
     'ConversationSyncMutationResponse',
     'ConversationSyncState',
-    'ConversationPostProcessing',
     'CreateConversation',
     'CreateConversationResponse',
-    'CreateMemoryResponse',
     'DeleteActionItemRequest',
     'ExternalIntegrationCreateConversation',
     'MergeConversationsRequest',
@@ -94,15 +90,9 @@ __all__ = [
     'SetConversationEventsStateRequest',
     'TestPromptRequest',
     'UpdateActionItemDescriptionRequest',
-    'UpdateConversation',
     'UpdateSegmentTextRequest',
     'UpdateSummaryRequest',
 ]
-
-
-class UpdateConversation(BaseModel):
-    title: Optional[str] = None
-    overview: Optional[str] = None
 
 
 class SharedConversationChatHistoryMessage(BaseModel):
@@ -342,12 +332,6 @@ class CalendarEventLink(BaseModel):
     start_time: datetime = Field(description="Event start time")
     end_time: datetime = Field(description="Event end time")
     html_link: Optional[str] = Field(default=None, description="Direct link to open event in Google Calendar")
-
-
-class ConversationPostProcessing(BaseModel):
-    status: PostProcessingStatus
-    model: PostProcessingModel
-    fail_reason: Optional[str] = None
 
 
 class ConversationAudioSpan(BaseModel):
@@ -710,7 +694,7 @@ class Conversation(BaseModel):
             data.pop('processing_deferred', None)
         if self.live_summary is None:
             data.pop('live_summary', None)
-        for name in ('home_step', 'transcription_wait', 'transcription_admission'):
+        for name in ('home_step', 'transcription_wait', 'transcription_admission', 'lock_reason'):
             if getattr(self, name) is None:
                 data.pop(name, None)
         for name in ('processing_tier', 'summary_on_open'):
@@ -777,6 +761,9 @@ class Conversation(BaseModel):
 
     status: Optional[ConversationStatus] = ConversationStatus.completed
     is_locked: bool = False
+    # Read answer, never stored: why `is_locked` is true when it is not the transcription allowance.
+    # 'history' = older than the free plan shows (utils/conversations/history_gate.py).
+    lock_reason: SkipJsonSchema[Optional[Literal['history']]] = None
     # Lazy processing (freemium cost cut): True when this desktop conversation was stored as a
     # raw transcript with no LLM enrichment yet — enrichment runs on first open
     # (get_conversation_by_id → process_conversation). Cleared once enriched.
@@ -1151,12 +1138,6 @@ class ConversationFinalizationStatusResponse(BaseModel):
     meeting_treatment_eligible: bool = False
     terminal_outcome: Literal['success', 'failure', 'stale', 'unknown'] = 'unknown'
     fanout_status: Literal['pending', 'leased', 'completed', 'fenced', 'unknown'] = 'unknown'
-
-
-# MIGRATE: For backward compatibility with the old memories routes and app
-class CreateMemoryResponse(BaseModel):
-    memory: Conversation
-    messages: List[Message] = []
 
 
 class SetConversationEventsStateRequest(BaseModel):

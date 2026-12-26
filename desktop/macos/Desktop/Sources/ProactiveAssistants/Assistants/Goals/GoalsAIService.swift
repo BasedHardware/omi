@@ -240,11 +240,11 @@ actor GoalsAIService {
 
   /// Automatically generate and create a goal based on rich user context, for the account it was read from
   func generateGoal() async throws -> Goal {
-    guard let account = OwnerBoundWork.accountToBind() else { throw CancellationError() }
-    return try await OwnerBoundWork.$account.withValue(account) { try await generateOwnedGoal() }
+    guard let session = RecordingOwnerScope.session else { throw CancellationError() }
+    return try await RecordingOwnerScope.$authorization.withValue(session) { try await createSuggestedGoal() }
   }
 
-  private func generateOwnedGoal() async throws -> Goal {
+  private func createSuggestedGoal() async throws -> Goal {
     guard let client = getGeminiClient() else {
       throw GoalsAIError.clientNotInitialized
     }
@@ -315,6 +315,7 @@ actor GoalsAIService {
     )
 
     // Sync to local storage
+    try RecordingOwnerScope.requireAuthorization()
     _ = try? await GoalStorage.shared.syncServerGoal(goal)
 
     log("GoalsAI: Auto-created goal (id: \(goal.id))")
@@ -400,7 +401,10 @@ actor GoalsAIService {
   /// Extract progress for all active goals from text (e.g., after chat or conversation)
   func extractProgressFromAllGoals(text: String) async {
     guard text.count >= 10 else { return }
+    await RecordingOwnerScope.forCurrentSession { await extractProgressOfEachGoal(text: text) }
+  }
 
+  private func extractProgressOfEachGoal(text: String) async {
     do {
       let goals = try await APIClient.shared.getGoals()
       guard !goals.isEmpty else { return }

@@ -135,14 +135,10 @@ deliberately absent from vector projection and therefore cannot be recovered
 reliably as vector neighbors.
 
 `decision_path_telemetry.py` emits the stable
-`canonical_memory_decision_path.v1` event for persisted capture, applied or
-blocked promotion routes, and daily-sweep candidate-gate decisions. Capture
+`canonical_memory_decision_path.v1` event for persisted capture. Capture
 events carry conversation source, resolved subject attribution, a non-PII
 classification of model-authored `about`, disagreement, distinct speaker-ID count,
-and `owner_trust`. Promotion events carry the route, stage status, and
-structured reason fields. Sweep events carry per-day counters
-(`dropped_subjectless`, `dropped_basis_proposed`, `demoted_owner_untrusted`,
-`skipped_duplicate_lookup`) with no memory or transcript text.
+and `owner_trust`, with no memory or transcript text.
 
 ## Owner attribution at capture and daily sweep
 

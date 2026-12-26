@@ -229,7 +229,7 @@ struct BackendDesktopMeetingUploader: DesktopMeetingUploading {
     let headers = try await apiClient.buildHeaders(
       requireAuth: true, includeBYOK: false, expectedAuthOwnerId: authorizationSnapshot?.ownerID)
     // Nothing waits between these checks and the request.
-    try OwnerBoundWork.require()
+    try RecordingOwnerScope.requireAuthorization()
     if let authorizationSnapshot, !RuntimeOwnerIdentity.isAuthorizationCurrent(authorizationSnapshot) {
       throw AuthError.userChangedDuringRequest
     }
@@ -356,8 +356,10 @@ actor SystemCalendarMeetingContextService {
   /// path never calls requestAccess and never uploads event content.
 
   private func sync(interval: DateInterval) async {
-    let account = OwnerBoundWork.accountToBind()
-    await OwnerBoundWork.$account.withValue(account) { await syncEvents(in: interval, ownerID: account?.ownerID) }
+    let account = RecordingOwnerScope.session
+    await RecordingOwnerScope.$authorization.withValue(account) {
+      await syncEvents(in: interval, ownerID: account?.ownerID)
+    }
   }
 
   private func syncEvents(in interval: DateInterval, ownerID: String?) async {

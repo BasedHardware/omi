@@ -269,9 +269,6 @@ environments:
             value: '1'
           PARAKEET_WINDOW_MAX_SESSIONS: {category: rollout, value: '1'}
           PARAKEET_WINDOW_POST_TIMEOUT_SECONDS: {value: '8', category: rollout}
-          PARAKEET_WINDOW_DEADLINE_CUT_POST_LATENCY_SECONDS:
-            value: '1.2'
-            category: reliability
           PARAKEET_WINDOW_PACE_SECONDS: {value: '6', category: rollout}
           PARAKEET_WINDOW_MAX_CONTEXT_SECONDS: {value: '24', category: rollout}
           PARAKEET_BATCH_PRESSURE_POOL_HOST:
@@ -377,9 +374,6 @@ environments:
             config_map:
               name: dev-omi-backend-config
               key: MCP_RESOURCE_URL
-          REFERRAL_PUBLIC_BASE_URL:
-            category: service_discovery
-            value: https://api.omiapi.com
           DREAM_AGENT_ELIGIBILITY: {value: allowlist, category: rollout}
           DREAM_AGENT_UID_ALLOWLIST: {category: rollout, value: ''}
           DREAM_ON_DEMAND_ENABLED: {value: 'true', category: rollout}
@@ -706,10 +700,6 @@ environments:
             secret:
               name: dev-omi-backend-secrets
               key: OPENAI_API_KEY
-          FAL_KEY:
-            secret:
-              name: dev-omi-backend-secrets
-              key: FAL_KEY
           PINECONE_API_KEY:
             secret:
               name: dev-omi-backend-secrets
@@ -769,10 +759,6 @@ environments:
             secret:
               name: dev-omi-backend-secrets
               key: ENCRYPTION_SECRET
-          DD_API_KEY:
-            secret:
-              name: dev-omi-backend-secrets
-              key: DD_API_KEY
           LANGCHAIN_API_KEY:
             secret:
               name: dev-omi-backend-secrets
@@ -1334,9 +1320,6 @@ environments:
               value: 'on'
             MEMORY_TYPESENSE_COLLECTION:
               value: canonical_memory_atoms
-              category: memory_rollout
-            MEMORY_V3_CURSOR_SECRET_VERSION:
-              value: dev-v1
               category: memory_rollout
             DREAM_AGENT_ELIGIBILITY: {value: allowlist, category: rollout}
             DREAM_ON_DEMAND_ENABLED: {value: 'true', category: rollout}
@@ -2584,9 +2567,6 @@ environments:
             MEMORY_TYPESENSE_COLLECTION:
               value: canonical_memory_atoms
               category: memory_rollout
-            MEMORY_V3_CURSOR_SECRET_VERSION:
-              value: dev-v1
-              category: memory_rollout
             POSTHOG_HOST:
               category: telemetry
               value: https://app.posthog.com
@@ -2737,6 +2717,19 @@ environments:
           - REPEAT_WORK_REVISION_ENABLED
       jobs:
         notifications-job:
+          forbidden_env:
+          - HOSTED_PUSHER_API_URL
+          - HOSTED_VAD_API_URL
+          - HOSTED_SPEECH_PROFILE_API_URL
+          - ADMIN_KEY
+          - DEEPGRAM_API_KEY
+          - FAL_KEY
+          - GITHUB_TOKEN
+          - GROQ_API_KEY
+          - SONIOX_API_KEY
+          - STRIPE_API_KEY
+          - STRIPE_WEBHOOK_SECRET
+          - WORKFLOW_API_KEY
           flags:
             --task-timeout: 3600s
             --memory: 2Gi
@@ -2815,10 +2808,6 @@ environments:
             CONVERSATIONS_V3_FIRST_APP_BUILD:
               value: ''
               category: config
-          forbidden_env:
-          - HOSTED_PUSHER_API_URL
-          - HOSTED_VAD_API_URL
-          - HOSTED_SPEECH_PROFILE_API_URL
         x-connector-sync-job:
           flags:
             --task-timeout: 3600s
@@ -3333,9 +3322,6 @@ environments:
             value: '100'
           PARAKEET_WINDOW_MAX_SESSIONS: {category: rollout, value: '16'}
           PARAKEET_WINDOW_POST_TIMEOUT_SECONDS: {value: '8', category: rollout}
-          PARAKEET_WINDOW_DEADLINE_CUT_POST_LATENCY_SECONDS:
-            value: '1.2'
-            category: reliability
           PARAKEET_WINDOW_PACE_SECONDS: {value: '6', category: rollout}
           PARAKEET_WINDOW_MAX_CONTEXT_SECONDS: {value: '24', category: rollout}
           PARAKEET_BATCH_PRESSURE_POOL_HOST:
@@ -3441,9 +3427,6 @@ environments:
             config_map:
               name: prod-omi-backend-config
               key: MCP_RESOURCE_URL
-          REFERRAL_PUBLIC_BASE_URL:
-            category: service_discovery
-            value: https://omi.me
           DREAM_AGENT_ELIGIBILITY: {value: allowlist, category: rollout}
           DREAM_AGENT_UID_ALLOWLIST: {category: rollout, value: vi7SA9ckQCe4ccobWNxlbdcNdC23}
           DREAM_ON_DEMAND_ENABLED: {value: 'false', category: rollout}
@@ -4259,6 +4242,11 @@ environments:
       services:
         backend:
           forbidden_env:
+          - LANGSMITH_API_KEY
+          - LANGSMITH_ENDPOINT
+          - LANGSMITH_PROJECT
+          - OMI_LANGSMITH_AGENTIC_PROMPT_NAME
+          - OMI_LANGSMITH_PROMPT_CACHE_TTL_SECONDS
           - OMI_HOME_VISIBILITY_INDEX_OWNERS
           - BATCH_HELD_POLL_SKIP_ENABLED
           - BATCH_PROJECTION_FINISH_BACKOFF_ENABLED
@@ -4677,9 +4665,6 @@ environments:
             MEMORY_TYPESENSE_COLLECTION:
               value: canonical_memory_atoms
               category: memory_rollout
-            MEMORY_V3_CURSOR_SECRET_VERSION:
-              value: prod-v1
-              category: memory_rollout
             DREAM_AGENT_ELIGIBILITY: {value: paid, category: rollout}
             DREAM_ON_DEMAND_ENABLED: {value: 'false', category: rollout}
             PROACTIVITY_V2_POSTHOG_TOKEN: {value: phc_z3qUFhGUgYIOMYnfxVSrLmYISQvbgph8iREQv3sez3Y, category: rollout}
@@ -4717,6 +4702,7 @@ environments:
             BATCH_PIPELINE_PROJECTION_PAGINATION_ENABLED: {value: 'true', category: rollout}
             BATCH_PIPELINE_ASYNC_PROJECTION_ENABLED: {value: 'true', category: rollout}
             BATCH_PIPELINE_RECOVERY_MODE: {value: 'off', category: rollout}
+            RECORD_REPAIR_HOLD_REVISION: {value: '', category: rollout}
             OMI_LEXICAL_RECALL_ENABLED:
               value: 'false'
               category: ops_kill
@@ -4776,8 +4762,6 @@ environments:
             FIRESTORE_MIGRATION_EPOCH: {value: '2026-12-05T23:37:00Z', category: rollout}
             BATCH_PRIVACY_LATE_SWEEP_EXECUTE_REASONS: {value: account_deleted, category: rollout}
             TYPESENSE_HOST_PORT: {value: '443', category: rollout}
-            OMI_LANGSMITH_PROMPT_CACHE_TTL_SECONDS: {value: '3600', category: rollout}
-            OMI_LANGSMITH_AGENTIC_PROMPT_NAME: {value: agentic-chat-main, category: rollout}
             NOTES_SHORT_CLIP_FLOOR: {value: 'false', category: rollout}
             LANGSMITH_TRACING: {value: 'false', category: rollout}
             LANGCHAIN_TRACING_V2: {value: 'false', category: rollout}
@@ -4787,6 +4771,7 @@ environments:
             HTTP_AUDIO_MERGE_RUN_TIMEOUT: {value: '600', category: rollout}
             HOME_FEED_ENABLED: {value: 'false', category: rollout}
             OMI_HOME_VISIBILITY_INDEX_STAGE: {value: beta, category: rollout}
+            OMI_HOME_VISIBILITY_INDEX_PERCENT: {value: '1', category: rollout}
             OMI_HOME_VISIBILITY_INDEX_AUDIT_PERCENT: {value: '100', category: rollout}
             OMI_HOME_VISIBILITY_INDEX_WRITERS_SERVING_AT: {value: '2026-12-02T05:15:00Z', category: rollout}
             OMI_INDEXED_LIST_READS_ENABLED: {value: 'true', category: rollout}
@@ -5139,6 +5124,9 @@ environments:
             ASANA_CLIENT_SECRET:
               secret: ASANA_CLIENT_SECRET
               version: latest
+            POSTHOG_PERSON_ERASE_API_KEY:
+              secret: POSTHOG_PERSON_ERASE_API_KEY
+              version: '1'
             RECORD_WAL_RETAIN_ORIGINAL_OWNER_KEY:
               secret: RECORD_WAL_ROLLOVER_S1_OWNER_KEY
               version: '2'
@@ -5495,6 +5483,7 @@ environments:
             BATCH_PIPELINE_PROJECTION_PAGINATION_ENABLED: {value: 'true', category: rollout}
             BATCH_PIPELINE_ASYNC_PROJECTION_ENABLED: {value: 'true', category: rollout}
             BATCH_PIPELINE_RECOVERY_MODE: {value: 'off', category: rollout}
+            RECORD_REPAIR_HOLD_REVISION: {value: '', category: rollout}
             OMI_LEXICAL_RECALL_ENABLED:
               value: 'false'
               category: ops_kill
@@ -5562,6 +5551,9 @@ environments:
               value: 'on'
               category: config
             CONVERSATIONS_V3_HEAD_SET_ASIDE: {value: 'on', category: rollout}
+            CONVERSATIONS_V3_MULTIPART_RECLAIM:
+              value: 'on'
+              category: config
             BATCH_PIPELINE_RECORD_PROTOCOL_READY: {value: 'true', category: rollout}
             BATCH_ADMISSION_GUARDED_UNIT_PROVIDER_ENABLED:
               value: 'true'
@@ -6234,6 +6226,7 @@ environments:
             BATCH_PIPELINE_PROJECTION_PAGINATION_ENABLED: {value: 'true', category: rollout}
             BATCH_PIPELINE_ASYNC_PROJECTION_ENABLED: {value: 'true', category: rollout}
             BATCH_PIPELINE_RECOVERY_MODE: {value: 'off', category: rollout}
+            RECORD_REPAIR_HOLD_REVISION: {value: '', category: rollout}
             CONVERSATIONS_V3_WAKE_COALESCE: {value: passes, category: rollout}
             CONVERSATIONS_V3_WAKE_COALESCE_ON_PERCENT: {value: '0', category: rollout}
             OMI_V3_UNOPENED_DELAY: {value: 'off', category: rollout}
@@ -6897,9 +6890,6 @@ environments:
             MEMORY_TYPESENSE_COLLECTION:
               value: canonical_memory_atoms
               category: memory_rollout
-            MEMORY_V3_CURSOR_SECRET_VERSION:
-              value: prod-v1
-              category: memory_rollout
             POSTHOG_HOST:
               category: telemetry
               value: https://us.posthog.com
@@ -6935,6 +6925,7 @@ environments:
             BATCH_PIPELINE_PROJECTION_PAGINATION_ENABLED: {value: 'true', category: rollout}
             BATCH_PIPELINE_ASYNC_PROJECTION_ENABLED: {value: 'true', category: rollout}
             BATCH_PIPELINE_RECOVERY_MODE: {value: 'on', category: rollout}
+            RECORD_REPAIR_HOLD_REVISION: {value: '', category: rollout}
             OMI_LEXICAL_RECALL_ENABLED:
               value: 'false'
               category: ops_kill
@@ -7119,13 +7110,13 @@ environments:
               value: closed
               category: config
             BATCH_PIPELINE_BACKLOG_RELEASE_RATE_PER_HOUR:
-              value: '25000'
+              value: '100'
               category: config
             BATCH_PIPELINE_BACKLOG_RELEASE_REACH_SECONDS:
               value: '0'
               category: config
             BATCH_PIPELINE_BACKLOG_RELEASE_MODE:
-              value: all
+              value: allowlist_only
               category: config
             BATCH_FINAL_PASS_ENABLED:
               value: 'false'
@@ -7341,6 +7332,17 @@ environments:
           service_account: backend-runtime@based-hardware.iam.gserviceaccount.com
       jobs:
         notifications-job:
+          forbidden_env:
+          - HOSTED_PUSHER_API_URL
+          - ADMIN_KEY
+          - DEEPGRAM_API_KEY
+          - FAL_KEY
+          - GITHUB_TOKEN
+          - GROQ_API_KEY
+          - SONIOX_API_KEY
+          - STRIPE_API_KEY
+          - STRIPE_WEBHOOK_SECRET
+          - WORKFLOW_API_KEY
           flags:
             --task-timeout: 3600s
             --memory: 2Gi

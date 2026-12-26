@@ -248,15 +248,45 @@ final class FinalizationAccountChangeTests: XCTestCase {
     XCTAssertTrue(done.backendSynced)
   }
 
+  func testOneFailedCrashDoesNotBlockTheNextCrash() async throws {
+    let first = try await makeUnfinishedRecording(clientID: "first")
+    _ = try await makeUnfinishedRecording(clientID: "second")
+    let db = try await TranscriptionStorage.shared.ensureInitialized()
+    try await db.write { database in
+      try database.execute(
+        sql: """
+          CREATE TRIGGER fail_first BEFORE UPDATE ON transcription_sessions WHEN NEW.id = \(first)
+          BEGIN SELECT RAISE(ABORT, 'test'); END
+          """)
+    }
+
+    try await TranscriptionRetryService.shared.recoverOpenAccount()
+    XCTAssertEqual(AccountChangeUploadStub.uploadedClientIDs, ["second"])
+    try await db.write { try $0.execute(sql: "DROP TRIGGER fail_first") }
+    try await TranscriptionRetryService.shared.recoverOpenAccount()
+    XCTAssertEqual(AccountChangeUploadStub.uploadedClientIDs, ["second", "first"])
+  }
+
+  func testAccountLeavingDuringAnUploadDoesNotFailTheDatabase() async throws {
+    _ = try await makeUnfinishedRecording(clientID: "interrupted")
+    let bob = self.bob
+    AccountChangeUploadStub.reset { await Self.signIn(bob) }
+    let service = TranscriptionRetryService.shared
+    await service.processRetryQueue()
+    XCTAssertEqual(AccountChangeUploadStub.uploadedClientIDs, ["interrupted"])
+    XCTAssertEqual(RuntimeOwnerIdentity.currentOwnerId(), bob)
+    XCTAssertNotEqual(service.uploadQueueProperties()["upload_queue"], "database_failing")
+  }
+
   func testAnAccountLeavingIsNotCountedAsADatabaseFailure() async throws {
     let service = TranscriptionRetryService.shared
-    let ended = try XCTUnwrap(OwnerBoundWork.accountToBind())
+    let ended = try XCTUnwrap(RecordingOwnerScope.session)
     await Self.signIn(bob)
     service.resumeAfterDatabaseRecovery()
     defer { service.stop() }
 
     for _ in 0..<3 {
-      await OwnerBoundWork.$account.withValue(ended) { await service.processRetryQueue() }
+      await RecordingOwnerScope.$authorization.withValue(ended) { await service.processRetryQueue() }
     }
 
     XCTAssertNotNil(service.retryTimer, "three sign-outs in a row must not stop the timer")
@@ -267,7 +297,7 @@ final class FinalizationAccountChangeTests: XCTestCase {
   // MARK: - Screen text
 
   func testScreenTextWorkForAnEndedSessionLeavesTheNextAccountsRowsAlone() async throws {
-    let ended = try XCTUnwrap(OwnerBoundWork.accountToBind())
+    let ended = try XCTUnwrap(RecordingOwnerScope.session)
     await Self.signIn(bob)
     let start = Date(timeIntervalSince1970: 1_700_000_100)
     let meeting = DateInterval(start: start, duration: 200)
@@ -281,15 +311,15 @@ final class FinalizationAccountChangeTests: XCTestCase {
     }
     let deadline = Date().addingTimeInterval(5)
 
-    await OwnerBoundWork.$account.withValue(ended) {
+    await RecordingOwnerScope.$authorization.withValue(ended) {
       await ScreenActivitySyncService.shared.flushMeetingWindow(
         meeting, deadline: deadline, isEnabled: { true })
     }
     let afterEnded = try await pendingScreenRows()
     XCTAssertEqual(afterEnded, 2, "Alice's meeting must not mark Bob's screen rows")
 
-    let current = try XCTUnwrap(OwnerBoundWork.accountToBind())
-    await OwnerBoundWork.$account.withValue(current) {
+    let current = try XCTUnwrap(RecordingOwnerScope.session)
+    await RecordingOwnerScope.$authorization.withValue(current) {
       await ScreenActivitySyncService.shared.flushMeetingWindow(
         meeting, deadline: deadline, isEnabled: { true })
     }
@@ -303,16 +333,16 @@ final class FinalizationAccountChangeTests: XCTestCase {
     let service = ConversationFinalizationService.shared
     let woken = WokenMeetings()
     defer { woken.stop() }
-    let aliceSession = try XCTUnwrap(OwnerBoundWork.accountToBind())
-    await OwnerBoundWork.$account.withValue(aliceSession) {
+    let aliceSession = try XCTUnwrap(RecordingOwnerScope.session)
+    await RecordingOwnerScope.$authorization.withValue(aliceSession) {
       await service.scheduleMeetingCompletionNotification(conversationID: "alice-waiting")
     }
     await owners?.establish(authOwnerID: bob)
-    let bobSession = try XCTUnwrap(OwnerBoundWork.accountToBind())
-    await OwnerBoundWork.$account.withValue(bobSession) {
+    let bobSession = try XCTUnwrap(RecordingOwnerScope.session)
+    await RecordingOwnerScope.$authorization.withValue(bobSession) {
       await service.scheduleMeetingCompletionNotification(conversationID: "bob-meeting")
     }
-    await OwnerBoundWork.$account.withValue(aliceSession) {
+    await RecordingOwnerScope.$authorization.withValue(aliceSession) {
       await service.scheduleMeetingCompletionNotification(conversationID: "alice-late")
     }
 
@@ -324,7 +354,7 @@ final class FinalizationAccountChangeTests: XCTestCase {
   func testAWakeIsCheckedAgainWhenItIsPosted() async throws {
     let woken = WokenMeetings()
     defer { woken.stop() }
-    let ended = try XCTUnwrap(OwnerBoundWork.accountToBind())
+    let ended = try XCTUnwrap(RecordingOwnerScope.session)
     await owners?.establish(authOwnerID: bob)
     ConversationFinalizationService.postMeetingCompletion(conversationIDs: ["alice-meeting"], for: ended)
     XCTAssertEqual(woken.conversationIDs, [])
@@ -337,18 +367,16 @@ final class FinalizationAccountChangeTests: XCTestCase {
     let state = makeState()
     state.sttSession.activeMode = .cloud
     state.isTranscribing = true
-    state.captureAccount = OwnerBoundWork.accountToBind()
     state.currentSessionId = aliceRow
     state.currentBackendConversationId = "alice-server-copy"
     let (gate, release) = AsyncStream<Void>.makeStream()
     state.transcriptPersistenceTail = Task { for await _ in gate {} }
     state.handleBackendSegments([segment("alice's last words")])
-    let stopped = expectation(forNotification: .conversationsPageDidLoad, object: nil)
 
     state.stopTranscription()
-    await Self.signIn(bob)
+    await Self.signIn(bob, deadline: 0.01)
     release.finish()
-    await fulfillment(of: [stopped], timeout: 30)
+    await state.waitForStopWrites()
 
     try await assertUntouched(bobRow)
     await Self.signIn(alice)
@@ -361,13 +389,15 @@ final class FinalizationAccountChangeTests: XCTestCase {
     let state = makeState()
     state.sttSession.activeMode = .local
     state.isTranscribing = true
-    state.captureAccount = OwnerBoundWork.accountToBind()
     state.currentSessionId = aliceRow
     state.handleBackendSegments([segment("alice's words")])
     await state.flushTranscriptPersistence()
 
+    let recording = RecordingOwnerScope.binding
     await Self.signIn(bob)
-    state.handleBackendSegments([segment("alice's last words")])
+    RecordingOwnerScope.resume(recording) {
+      state.handleBackendSegments([segment("alice's last words")])
+    }
     await state.stopTranscription()?.value
 
     XCTAssertFalse(state.isTranscribing)
@@ -375,8 +405,8 @@ final class FinalizationAccountChangeTests: XCTestCase {
     try await assertUntouched(bobRow)
 
     await Self.signIn(alice)
-    let account = try XCTUnwrap(OwnerBoundWork.accountToBind())
-    try await OwnerBoundWork.$account.withValue(account) {
+    let account = try XCTUnwrap(RecordingOwnerScope.session)
+    try await RecordingOwnerScope.$authorization.withValue(account) {
       try await TranscriptionRetryService.shared.recoverAbandonedRecordingSessions(
         createdOnOrAfter: .distantPast, now: Date().addingTimeInterval(601))
       await ConversationFinalizationService.shared.recoverPendingFinalizations()
@@ -388,21 +418,20 @@ final class FinalizationAccountChangeTests: XCTestCase {
     let state = makeState()
     state.sttSession.activeMode = .cloud
     state.isTranscribing = true
-    state.captureAccount = OwnerBoundWork.accountToBind()
-    XCTAssertFalse(state.stopRecordingIfItsAccountLeft())
-
-    await owners?.establish(authOwnerID: bob)
-    NotificationCenter.default.post(name: .runtimeOwnerDidChange, object: nil)
-
+    await Self.signIn(bob)
     XCTAssertFalse(state.isTranscribing)
   }
 
   func testAudioIsCarriedOnlyIntoTheSameAccountsNextRecording() async throws {
     let audio = Data([1, 2, 3])
-    let aliceSession = try XCTUnwrap(OwnerBoundWork.accountToBind())
-    XCTAssertEqual(AppState.carriedAudio(audio, from: aliceSession, to: aliceSession), audio)
-    await owners?.establish(authOwnerID: bob)
-    XCTAssertEqual(AppState.carriedAudio(audio, from: aliceSession, to: OwnerBoundWork.accountToBind()), Data())
+    let owner = RecordingOwnerScope.binding
+    var replay = Data()
+    RecordingOwnerScope.resume(owner) { replay = audio }
+    XCTAssertEqual(replay, audio)
+    await Self.signIn(bob)
+    replay = Data()
+    RecordingOwnerScope.resume(owner) { replay = audio }
+    XCTAssertTrue(replay.isEmpty)
   }
 
   func testAFinishIsNotRetriedOnceItsAccountLeft() async throws {
@@ -433,7 +462,7 @@ final class FinalizationAccountChangeTests: XCTestCase {
       ) { [weak self] note in
         guard let self, let completion = note.object as? MeetingCompletionNotification else { return }
         self.conversationIDs += completion.conversationIDs
-        self.accounts.append(OwnerBoundWork.account)
+        self.accounts.append(RecordingOwnerScope.authorization)
         self.first.fulfill()
       }
     }
@@ -569,11 +598,12 @@ final class FinalizationAccountChangeTests: XCTestCase {
   }
 
   /// The real account boundary, including the local database; only voice and the agent are left out.
-  nonisolated private static func signIn(_ owner: String?) async {
+  nonisolated private static func signIn(_ owner: String?, deadline: TimeInterval = 10) async {
     do {
       try await RuntimeOwnerIdentity.performEffectiveOwnerTransition(
         allowAutomationOverride: true,
         plannedNextOwner: { _, _ in owner },
+        quiesceCapture: { await AppState.current?.quiesceCaptureForOwnerTransition(deadline: deadline) },
         quiesceVoice: { _, _ in },
         revokeKernelOwner: { _, _ in },
         ownerDidChange: {},

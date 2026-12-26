@@ -19,18 +19,8 @@ firebase.initializeApp({
 
 const messaging = firebase.messaging();
 
-// Log all push events for debugging
-self.addEventListener('push', (event) => {
-  console.log('[firebase-messaging-sw.js] Push event received:', event);
-  if (event.data) {
-    console.log('[firebase-messaging-sw.js] Push data:', event.data.json());
-  }
-});
-
 // Handle background messages
 messaging.onBackgroundMessage((payload) => {
-  console.log('[firebase-messaging-sw.js] Received background message:', payload);
-
   const notificationTitle = payload.notification?.title || payload.data?.title || 'Omi';
   const notificationOptions = {
     body: payload.notification?.body || payload.data?.body || '',
@@ -47,8 +37,6 @@ messaging.onBackgroundMessage((payload) => {
 
 // Handle notification clicks for deep linking
 self.addEventListener('notificationclick', (event) => {
-  console.log('[firebase-messaging-sw.js] Notification clicked:', event.notification);
-
   event.notification.close();
 
   const data = event.notification.data || {};

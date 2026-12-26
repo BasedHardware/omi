@@ -193,6 +193,7 @@ class StrictFirestoreDocument:
             # semantics as the already supported projection below.
             supported_field_paths = [field for field in field_paths if field != 'recording']
             if supported_field_paths not in (
+                ['id'],
                 ['retained_without_transcription_at'],
                 ['stripe_checkout_state'],
                 ['stripe_checkout_intent', 'stripe_customer_id'],
@@ -271,6 +272,12 @@ class StrictFirestoreDocument:
                 ["language"],
                 ["private_cloud_sync_enabled"],
                 ['data_protection_level', 'private_cloud_sync_enabled'],
+                [
+                    'private_cloud_sync_enabled',
+                    'deleted',
+                    'deletion_requested_at',
+                    'speaker_auto_enroll_privacy_version',
+                ],
                 ['uses_custom_stt', 'private_cloud_sync_enabled', 'data_protection_level'],
                 [
                     'uses_custom_stt',
@@ -278,6 +285,7 @@ class StrictFirestoreDocument:
                     'data_protection_level',
                     'retained_without_transcription_at',
                 ],
+                ['owner_id', 'content_id', 'wal_overlap_repair', 'archive_cut', 'coalesce_target'],
                 ['discarded', 'deleted', 'sync_merged_into'],
                 [
                     'deleted',
@@ -686,7 +694,8 @@ class StrictFirestoreTransaction:
             if (ref.path[0] in ('app_review_config', 'legal_holds') and len(ref.path) == 2) or (
                 len(ref.path) == 4
                 and ref.path[0] == 'users'
-                and ref.path[2] in ('memory_historical_overrides', 'summary_auto_retry', 'stt_cap_live_storage')
+                and ref.path[2]
+                in ('memory_historical_overrides', 'summary_auto_retry', 'processing_backlog', 'stt_cap_live_storage')
             ):
                 # App-review persists a complete top-level config snapshot with
                 # merge=True, preserving fields owned by other writers. A legal
@@ -694,6 +703,7 @@ class StrictFirestoreTransaction:
                 # release fields, release keeps placement fields). Historical
                 # memory overrides preserve fields owned by other writers. The automatic
                 # summary retry arm merges flat fields and keeps the sweep's attempt marker.
+                # A new backlog choice sets flat fields and empty maps, and Firestore writes an empty map whole.
                 # The held-audio month counter merges two flat numbers.
                 prior = deepcopy(self._database.rows.get(ref.path) or {})
                 prior.update(payload)
@@ -826,9 +836,10 @@ class StrictFirestore:
         transaction: StrictFirestoreTransaction | None = None,
     ) -> list[StrictFirestoreSnapshot]:
         if timeout is not None:
-            assert 0 < timeout <= 3 and retry is None
+            assert 0 < timeout <= 3 and (retry is None or field_paths == ['id'])
         # Whole-document BatchGet (no field mask), the folder-membership mask and the v3 size quarantine's
-        # pending-marker masks (a non-transactional read of one or two fields) are modelled.
+        # pending-marker masks (a non-transactional read of one or two fields) are modelled,
+        # and so is the existence check of conversation markers.
         if field_paths is not None and field_paths not in (
             _MOBILE_LATE_FIELDS,
             _STT_DISPATCH_FIELDS,
@@ -836,6 +847,7 @@ class StrictFirestore:
             ['folder_id'],
             ['v3_pending'],
             ['v3_pending', 'v3_pending_since'],
+            ['id'],
             _CUT_FIELDS,
         ):
             raise UnsupportedFirestoreOperationError('unsupported BatchGet field mask')

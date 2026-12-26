@@ -35,7 +35,7 @@ final class PendantAudioOwnerTests: XCTestCase {
     try await deleteAccount(alice)
 
     XCTAssertEqual(uploads, [])
-    XCTAssertEqual(service.wals.map(\.status), [.miss, .miss])
+    XCTAssertTrue(service.wals.isEmpty)
     XCTAssertEqual(try filesOnDisk(), ["0.bin", "1.bin"])
   }
 
@@ -46,7 +46,7 @@ final class PendantAudioOwnerTests: XCTestCase {
     try await deleteAccount(alice)
 
     XCTAssertEqual(uploads, ["0.bin"])
-    XCTAssertEqual(service.wals.map(\.status), [.synced, .miss, .miss])
+    XCTAssertEqual(service.wals.map(\.status), [.synced])
     XCTAssertEqual(try filesOnDisk(), ["1.bin", "2.bin"])
   }
 
@@ -71,10 +71,16 @@ final class PendantAudioOwnerTests: XCTestCase {
     service.createWalFromCurrentFramesForTesting()
     service.addFrame(Data([2]))
     await owner?.establish(authOwnerID: bob)
+    service.addFrame(Data([3]))
     service.stopRecording()
     await service.waitForFrameWriteForTesting()
 
-    XCTAssertEqual(service.wals.map(\.owner), [alice, nil])
+    XCTAssertEqual(service.ownerID, alice)
+    XCTAssertEqual(service.wals.count, 2)
+    let files = try service.wals.map { try XCTUnwrap(service.getWalFilePath($0)) }
+    XCTAssertEqual(
+      try files.map { try Data(contentsOf: $0) }, [Data([1]), Data([2])].map { WALService.encodeFrames([$0]) })
+    XCTAssertTrue(WALOwnerStores.store(for: bob, root: root).wals.isEmpty)
   }
 
   // MARK: - Helpers
@@ -82,7 +88,8 @@ final class PendantAudioOwnerTests: XCTestCase {
   private var audio: URL { root.appendingPathComponent("wals", isDirectory: true) }
 
   private func filesOnDisk() throws -> [String] {
-    try FileManager.default.contentsOfDirectory(atPath: audio.path).filter { $0.hasSuffix(".bin") }.sorted()
+    let files = try XCTUnwrap(FileManager.default.enumerator(at: root, includingPropertiesForKeys: nil))
+    return files.compactMap { ($0 as? URL)?.lastPathComponent }.filter { $0.hasSuffix(".bin") }.sorted()
   }
 
   private func deleteAccount(_ id: String) async throws {
@@ -91,16 +98,18 @@ final class PendantAudioOwnerTests: XCTestCase {
   }
 
   private func makeService(owners: [String?]) throws -> WALService {
-    let service = WALService(walDirectoryForTesting: audio)
-    service.setWalsForTesting(
-      try owners.enumerated().map { index, owner in
-        try Data([1]).write(to: audio.appendingPathComponent("\(index).bin"))
+    for account in [alice, bob, nil] {
+      let directory = account.flatMap { WALOwnerStores.directory(for: $0, root: root) } ?? audio
+      try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+      let entries = try owners.enumerated().filter { $0.element == account }.map { index, _ in
+        try Data([1]).write(to: directory.appendingPathComponent("\(index).bin"))
         return WALEntry(
-          timerStart: Int(Date().timeIntervalSince1970) + index, codec: "opus", owner: owner, status: .miss,
+          timerStart: Int(Date().timeIntervalSince1970) + index, codec: "opus", status: .miss,
           storage: .disk, filePath: "\(index).bin", device: "pendant", deviceModel: "Omi")
-      })
-    service.saveWals()
-    service.waitForWalMetadataWritesForTesting()
+      }
+      try JSONEncoder().encode(WALMetadata(wals: entries)).write(to: directory.appendingPathComponent("wals.json"))
+    }
+    let service = WALOwnerStores.store(for: alice, root: root)
     service.uploadLocalFilesHandler = { [weak self] url in
       self?.uploads.append(url.lastPathComponent)
       return .done(

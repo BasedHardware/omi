@@ -956,7 +956,10 @@ struct RescanFilesRow: View {
   private func rescan() {
     state = .scanning
     Task {
-      await FileIndexerService.shared.backgroundRescan()
+      guard await FileIndexerService.shared.backgroundRescan() else {
+        state = .idle
+        return
+      }
       let indexed = await FileIndexerService.shared.getIndexedFileCount()
       state = .finished(indexedFiles: indexed)
     }

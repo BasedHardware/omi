@@ -12,6 +12,7 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 
+from database import batch_pipeline_projection as projection
 from database import conversations_v3 as store
 from utils.conversations.v3 import outline, policy
 from utils.sync import capture_end
@@ -454,6 +455,8 @@ def test_twelve_sources_matching_one_successor_read_its_ledger_once(monkeypatch)
 def test_the_sibling_completion_stamps_the_seal_it_proves(monkeypatch, job_seal):
     # The real completion transaction: a two-unit native record whose job carries the seal it was admitted at.
     monkeypatch.setenv('OMI_ENV_STAGE', 'offline')
+    submitted = []
+    monkeypatch.setattr(projection.postprocess_executor, 'submit', lambda *args: submitted.append(args))
     uid, cid = 'synthetic-owner', 'capture'
     row = ('users', uid, 'conversations', cid)
     db = StrictFirestore({row: {'recording': True, 'status': 'completed', 'record_sealed_at': 1234.5}})
@@ -466,6 +469,7 @@ def test_the_sibling_completion_stamps_the_seal_it_proves(monkeypatch, job_seal)
     # older generation can never overwrite the newer one's proof.
     assert (capture_end.UNITS_LANDED_FIELD in db.rows[row]) is capture_end.units_landed(db.rows[row])
     assert capture_end.units_landed(db.rows[row]) is (job_seal == 1234.5)
+    assert submitted == ([(projection.go_usage.publish_quietly, uid)] if job_seal == 1234.5 else [])
 
 
 # ---- builder passes: the real loader, reconcile and commit --------------------------------------------------

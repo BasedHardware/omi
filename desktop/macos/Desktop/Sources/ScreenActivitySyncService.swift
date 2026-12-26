@@ -254,7 +254,8 @@ actor ScreenActivitySyncService {
     guard await isEnabled() else { return }
     // Owner-bound (auth-session invariant): work for the recovery's own account, never for whoever
     // is signed in by now; recheck after every read, and send every batch under that session only.
-    guard OwnerBoundWork.account != nil, let authorization = MeetingEvidenceAuthorization.captureCurrentOwner(),
+    guard RecordingOwnerScope.authorization != nil,
+      let authorization = MeetingEvidenceAuthorization.captureCurrentOwner(),
       let dbPool = await getDBPool()
     else { return }
     await Self.flushMeetingWindow(

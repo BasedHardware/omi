@@ -174,21 +174,22 @@ private actor NetworkPathFlag {
 }
 
 final class LocalSegmentsFinalizationRetryTests: XCTestCase {
+  private var ownerFixture: RuntimeOwnerAuthorityTestFixture?
   private var userDir: URL?
   private let clock = ElapsedTimeClock()
   private let network = NetworkPathFlag()
-  private var owner: RuntimeOwnerAuthorityTestFixture?
 
   override func setUp() async throws {
     try await super.setUp()
     let testUserId = "local-segments-retry-test-\(UUID().uuidString)"
-    owner = await RuntimeOwnerAuthorityTestFixture()
-    await owner?.establish(authOwnerID: testUserId)
     await RewindDatabase.shared.close()
     await TranscriptionStorage.shared.invalidateCache()
     RewindDatabase.currentUserId = testUserId
     await RewindDatabase.shared.configure(userId: testUserId)
     try await RewindDatabase.shared.initialize()
+    // Finalization runs only for the signed-in account whose database is open.
+    ownerFixture = await RuntimeOwnerAuthorityTestFixture()
+    await ownerFixture?.establish(authOwnerID: testUserId)
 
     let appSupport = try XCTUnwrap(
       FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
@@ -213,6 +214,7 @@ final class LocalSegmentsFinalizationRetryTests: XCTestCase {
   }
 
   override func tearDown() async throws {
+    await ownerFixture?.restore()
     let service = ConversationFinalizationService.shared
     await service.setAPIClientForTesting(nil)
     await service.setClockForTesting(nil)
@@ -222,7 +224,6 @@ final class LocalSegmentsFinalizationRetryTests: XCTestCase {
     await RewindDatabase.shared.close()
     await TranscriptionStorage.shared.invalidateCache()
     RewindDatabase.currentUserId = nil
-    await owner?.restore()
     if let userDir {
       try? FileManager.default.removeItem(at: userDir)
     }

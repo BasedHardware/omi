@@ -49,7 +49,7 @@ actor RewindRepository {
     let pool = try await currentPool()
     // An account change ends the session before it swaps the pool, so a session that is still
     // current here proves the pool is that account's.
-    try OwnerBoundWork.require()
+    try RecordingOwnerScope.requireAuthorization()
     return pool
   }
 

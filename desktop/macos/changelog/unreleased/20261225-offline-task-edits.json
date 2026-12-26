@@ -1,3 +1,0 @@
-{
-  "change": "Task changes made while offline are sent once Omi reconnects, without creating duplicates"
-}

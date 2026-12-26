@@ -528,6 +528,8 @@ extension AppState {
       backendConversationId: currentBackendConversationId ?? pendingBackendConversationId,
       sessionId: currentSessionId
     )
+    let owner = RecordingOwnerScope.binding
+    let session = RuntimeOwnerIdentity.captureAuthorizationSnapshot()
     let ownerGeneration = ownerScopeGeneration
     let generation = recordingGeneration
     let useLocalSTT = sttSession.useLocalSTT
@@ -546,16 +548,21 @@ extension AppState {
       context: context,
       isCurrent: isCurrent,
       persistBackend: { backendId in
-        let updated = try await APIClient.shared.assignConversationSpeaker(
-          conversationId: backendId, speakerId: speakerId, personId: personId)
+        guard let session else { throw APIError.unauthorized }
+        let updated = try await RecordingOwnerScope.$authorization.withValue(session) {
+          try await APIClient.shared.assignConversationSpeaker(
+            conversationId: backendId, speakerId: speakerId, personId: personId)
+        }
         guard updated.id == backendId else { throw APIError.invalidResponse }
         return updated.transcriptSegments
           .filter { $0.speakerId == speakerId && $0.personId == personId && !$0.isUser }
           .compactMap(\.id)
       },
       persistLocal: { sessionId in
-        try await TranscriptionStorage.shared.updateLiveSpeakerAssignment(
-          sessionId: sessionId, speakerId: speakerId, personId: personId)
+        try await RecordingOwnerScope.$ownerID.withValue(owner) {
+          try await TranscriptionStorage.shared.updateLiveSpeakerAssignment(
+            sessionId: sessionId, speakerId: speakerId, personId: personId)
+        }
       },
       flushPendingWrites: { await flushTranscriptPersistence() },
       notifySocket: { [weak self] segmentIds in

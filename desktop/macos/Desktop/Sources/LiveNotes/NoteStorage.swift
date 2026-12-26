@@ -19,6 +19,7 @@ actor NoteStorage {
     guard let databasePool = try await repository.databasePool() else {
       throw LiveNoteError.databaseNotInitialized
     }
+    try RecordingOwnerScope.requireCurrentOwner()
     return databasePool
   }
 

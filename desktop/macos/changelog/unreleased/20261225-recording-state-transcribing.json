@@ -1,3 +1,0 @@
-{
-  "change": "Fixed recordings that were still being transcribed showing as failed or stuck, sharing one name, and offering a retry that could not work"
-}

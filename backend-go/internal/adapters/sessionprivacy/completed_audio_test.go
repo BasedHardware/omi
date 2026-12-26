@@ -13,8 +13,11 @@ func TestEveryPurgeErasesACompletedChunksAudio(t *testing.T) {
 		"account wipe": func(s Store) error {
 			return s.Apply(t.Context(), Notice{UID: "owner", Revision: time.Unix(1234, 0), Refused: true, Deleting: true})
 		},
-		"policy refusal": func(s Store) error {
+		"end-to-end encryption": func(s Store) error {
 			return s.Apply(t.Context(), Notice{UID: "owner", Revision: time.Unix(1234, 0), Refused: true, PurgeStaging: true})
+		},
+		"cloud sync off": func(s Store) error {
+			return s.Apply(t.Context(), Notice{UID: "owner", Revision: time.Unix(1234, 0), PurgeStaging: true})
 		},
 	} {
 		t.Run(name, func(t *testing.T) {

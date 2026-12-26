@@ -48,6 +48,10 @@ class MultipartPointerReadExpired(TranscriptPointerFetchError):
     """A multipart reader needs a fresh parent snapshot before retrying."""
 
 
+class MultipartTranscriptUnreadable(TranscriptPointerFetchError):
+    """The stored manifest or one of its parts is missing or invalid."""
+
+
 class TranscriptBlobAbsent(TranscriptPointerError):
     """Deleted object."""
 
@@ -215,7 +219,7 @@ def _ref(uid, pointer):
         try:
             return transcript_multipart.Manifest.parse(pointer)
         except transcript_multipart.InvalidMultipartTranscript as error:
-            raise TranscriptPointerFetchError('Invalid multipart transcript manifest') from error
+            raise MultipartTranscriptUnreadable('Invalid multipart transcript manifest') from error
     ref = object_lake.LakeObjectRef.from_pointer_dict(dict(pointer))
     if ref.key.split('/')[2] != uid or ref.data_class != 'transcript':
         raise object_lake.LakeObjectCorrupt('Transcript pointer owner or class mismatch')
@@ -263,7 +267,7 @@ def preload_pointer(uid, pointer) -> None:
         except transcript_multipart.MultipartReadExpired as error:
             raise MultipartPointerReadExpired('Multipart transcript read deadline expired') from error
         except (ValueError, TypeError, RecursionError, zlib.error) as error:
-            raise TranscriptPointerFetchError('Multipart transcript could not be verified') from error
+            raise MultipartTranscriptUnreadable('Multipart transcript could not be verified') from error
         _memo().decoded[_memo_key(uid, ref)] = _CachedMultipart(value, deadline)
         return
 

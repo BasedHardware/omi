@@ -3,6 +3,10 @@
     "policy": "operator",
     "reason": "Private job list scoped to the source recording and its claimed cards."
   },
+  "backend/database/archive_links.py:collection": {
+    "policy": "storage",
+    "reason": "Owner-scoped lifecycle and merge redirect metadata only, used to resolve archive delivery."
+  },
   "backend/database/action_item_refresh.py:collection": {
     "policy": "storage",
     "reason": "Persistence boundary: user-scoped storage and authoritative lifecycle/privacy/custody metadata. Public-facing methods apply the central visibility predicate."
@@ -115,6 +119,10 @@
     "policy": "storage",
     "reason": "Persistence boundary: user-scoped storage and authoritative lifecycle/privacy/custody metadata. Public-facing methods apply the central visibility predicate."
   },
+  "backend/database/held_live_target.py:collection": {
+    "policy": "storage",
+    "reason": "Reads only the fields that place a recording in time and custody for one owner-scoped conversation, by id, to count whether the live lane stored the held minutes; a deletion marker reads as gone and nothing is written."
+  },
   "backend/database/conversation_tombstones.py:collection": {
     "policy": "both",
     "reason": "Capture, audio, sync, custody, retention, export, deletion or v3 construction owns recording-layer access; all lookups remain scoped to their owner."
@@ -178,6 +186,10 @@
   "backend/database/frame_requests.py:collection": {
     "policy": "storage",
     "reason": "Persistence boundary: user-scoped storage and authoritative lifecycle/privacy/custody metadata. Public-facing methods apply the central visibility predicate."
+  },
+  "backend/database/free_history.py:collection": {
+    "policy": "conversations",
+    "reason": "Asks only whether an account has a note older than a date before it is told that older notes will be hidden. Skips recordings, deleted, discarded, locked and hidden rows, and returns no content."
   },
   "backend/database/hidden_noise_counts.py:collection": {
     "policy": "storage",
@@ -711,6 +723,10 @@
     "policy": "storage",
     "reason": "Audio custody: matches the Go session binding, reads the owner's protection level and cloud-sync choice, and marks that session's own row and the v3 cards that start with it. Scoped to the owner; returns no content."
   },
+  "backend/utils/batch_pipeline/go_session_repeats.py:collection": {
+    "policy": "storage",
+    "reason": "Audio custody (SCA-10803): before audio is left out of a Go upload, checks that the earlier session's own conversation is still there. Reads only the deleted, merge and Go session binding fields, scoped to the owner; returns no content."
+  },
   "backend/utils/batch_pipeline/live.py:collection": {
     "policy": "both",
     "reason": "Capture, audio, sync, custody, retention, export, deletion or v3 construction owns recording-layer access; all lookups remain scoped to their owner."
@@ -866,6 +882,10 @@
   "backend/utils/conversations/merge_conversations_job.py:get_conversation": {
     "policy": "both",
     "reason": "Explicit recording-layer pipeline/finalization/recovery exception. Reads persisted ownership; recording processing exits before model calls."
+  },
+  "backend/utils/conversations/merge_conversations_job.py:get_conversation_raw_snapshot": {
+    "policy": "both",
+    "reason": "Merge cleanup retry: checks a source's job binding, scoped to the owner, before deleting it. The transcript may already be gone. Never returned on product reads."
   },
   "backend/utils/conversations/process_conversation.py:get_conversation": {
     "policy": "both",
@@ -1199,6 +1219,10 @@
     "policy": "both",
     "reason": "Placement guard: one owner's conversations of every layer (legacy rows, v3 recordings and windows) near a held unit's capture, metadata fields only, so a deletion or another conversation nearby keeps the unit held; never returns conversation content."
   },
+  "backend/database/backlog_release_reads.py:collection": {
+    "policy": "both",
+    "reason": "Held speech release: one account's recordings of every layer near a held piece, its first ones, and the times on its deletion markers, metadata fields only, so sound that is already recorded, deleted or older than the first connection stays held; never returns conversation content."
+  },
   "backend/utils/batch_pipeline/missing_target_placement_guard.py:collection": {
     "policy": "both",
     "reason": "Placement fence: inside the assignment transaction, reads by id the owner's rows the plan would change, to refuse any row placement did not create or that carries a user edit; never returns conversation content."
@@ -1225,7 +1249,7 @@
   },
   "backend/utils/conversations/merge_conversations.py:get_conversation_raw_snapshot": {
     "policy": "both",
-    "reason": "Merge custody: reads only the Go session binding, scoped to the owner, to decide whether a merged source keeps its redirect. Never returned on product reads."
+    "reason": "Merge custody, scoped to the owner: the Go session binding decides whether a merged source keeps its redirect, and a merged source's donors and folder are read without its transcript. Never returned on product reads."
   },
   "backend/database/conversation_sources.py:collection": {
     "policy": "both",

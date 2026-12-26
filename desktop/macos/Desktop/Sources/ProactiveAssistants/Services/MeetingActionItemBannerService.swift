@@ -123,7 +123,7 @@ final class MeetingActionItemBannerService {
         // it never journals a Chat row — the durable Chat surface is the
         // conversation-link card the backend materializes.
         // The account the meeting was fetched for; a replaced one is refused by `sendNotification`.
-        guard let snapshot = OwnerBoundWork.accountToBind() else { return }
+        guard let snapshot = RecordingOwnerScope.session else { return }
         NotificationService.shared.sendNotification(
           ownerID: snapshot.ownerID,
           title: title,

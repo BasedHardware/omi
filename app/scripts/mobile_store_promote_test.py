@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import importlib.util
+import io
 import json
 import subprocess
 import sys
@@ -138,6 +139,41 @@ class InputTests(unittest.TestCase):
                     self.assertEqual(promote.main(), 1)
             ios.assert_not_called()
             android.assert_not_called()
+
+    def test_promotion_needs_the_exact_allowed_build(self):
+        for platform in ("ios", "android"):
+            argv = ["promote.py", "--confirm", "submit-for-review", "--platform", platform, "--version", "1.2.3", f"--{platform}-build", "11"]
+            name = f"{platform.upper()}_SUBMIT_ALLOWED_BUILD"
+            for value, allowed in (
+                (None, False), ("", False), ("unset", False), ("1.2.3/12", False), ("1.2.3", False),
+                ("1.2.3/11", True), (" 1.2.3/11\n", True),
+            ):
+                with self.subTest(platform=platform, value=value), patch.dict(
+                    promote.os.environ, {} if value is None else {name: value}
+                ), patch.object(sys, "argv", argv), patch.object(promote, "require_notes", return_value="n"), patch.object(
+                    promote, f"prepare_{platform}", return_value=("client", "edit")
+                ) as prepare, patch.object(promote, "ios_live_locales", return_value=["en-US"]), patch.object(
+                    promote, f"submit_{platform}"
+                ) as submit, patch("sys.stderr", new_callable=io.StringIO) as stderr:
+                    self.assertEqual(promote.main(), 0 if allowed else 1)
+                    self.assertEqual((prepare.call_count, submit.call_count), (1, 1) if allowed else (0, 0))
+                    self.assertEqual(name in stderr.getvalue(), not allowed)
+
+    def test_one_missing_allowed_build_stops_a_promotion_of_both_platforms(self):
+        argv = ["promote.py", "--confirm", "submit-for-review", "--platform", "both", "--version", "1.2.3", "--ios-build", "11", "--android-build", "22"]
+        with patch.dict(promote.os.environ, {"IOS_SUBMIT_ALLOWED_BUILD": "1.2.3/11"}), patch.object(
+            sys, "argv", argv
+        ), patch.object(promote, "prepare_ios") as ios, patch.object(promote, "prepare_android") as android:
+            self.assertEqual(promote.main(), 1)
+        ios.assert_not_called()
+        android.assert_not_called()
+
+    def test_codemagic_store_lanes_declare_the_allowed_build(self):
+        text = (Path(promote.__file__).resolve().parents[2] / "codemagic.yaml").read_text(encoding="utf-8")
+        for lane in ("mobile-store-promote", "mobile-daily-train"):
+            header = text.split(f"\n  {lane}:\n")[1].split("\n    scripts:\n")[0]
+            for name in ("IOS_SUBMIT_ALLOWED_BUILD", "ANDROID_SUBMIT_ALLOWED_BUILD"):
+                self.assertIn(f'        {name}: "unset"', header)
 
     def test_missing_release_file_prevents_store_calls(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -411,7 +447,9 @@ class AndroidChecks(unittest.TestCase):
         ]
         with patch.object(promote, "CHANGES_NOT_SENT_FOR_REVIEW", True), patch.object(
             promote, "require_notes", return_value="New line"
-        ), patch.object(promote, "prepare_android", return_value=(client, "edit-id")), patch.object(sys, "argv", argv):
+        ), patch.object(promote, "prepare_android", return_value=(client, "edit-id")), patch.object(
+            sys, "argv", argv
+        ), patch.dict(promote.os.environ, {"ANDROID_SUBMIT_ALLOWED_BUILD": "1.2.3/23"}):
             self.assertEqual(promote.main(), 0)
 
         release = client.edits().tracks().update.call_args.kwargs["body"]["releases"][0]

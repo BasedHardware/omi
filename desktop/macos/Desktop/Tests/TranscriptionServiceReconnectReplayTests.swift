@@ -1,5 +1,6 @@
 import Foundation
 import XCTest
+import os
 
 @testable import Omi_Computer
 
@@ -105,7 +106,7 @@ import XCTest
       let owners = RuntimeOwnerAuthorityTestFixture()
       await owners.establish(authOwnerID: "alice")
       let log = FrameLog()
-      let service = try makeService(log, account: XCTUnwrap(OwnerBoundWork.accountToBind()))
+      let service = try makeService(log, account: XCTUnwrap(RecordingOwnerScope.session))
       service.reconnectDelayOverrideForTesting = 0.05
       let calls = Calls()
       service.connectHookForTesting = { @Sendable in calls.connects += 1 }
@@ -135,7 +136,7 @@ import XCTest
       let owners = RuntimeOwnerAuthorityTestFixture()
       await owners.establish(authOwnerID: "alice")
       let log = FrameLog()
-      let service = try makeService(log, account: XCTUnwrap(OwnerBoundWork.accountToBind()))
+      let service = try makeService(log, account: XCTUnwrap(RecordingOwnerScope.session))
       service.shouldReconnect = true
       for i in 0..<4 { service.sendAudio(chunk(i)) }
 
@@ -153,9 +154,9 @@ import XCTest
     func testATokenRefreshThatFailsWhileTheAccountChangesIsNotTriedAgain() async throws {
       let owners = RuntimeOwnerAuthorityTestFixture()
       await owners.establish(authOwnerID: "alice")
-      let service = try makeService(FrameLog(), account: XCTUnwrap(OwnerBoundWork.accountToBind()))
+      let service = try makeService(FrameLog(), account: XCTUnwrap(RecordingOwnerScope.session))
       service.reconnectDelayOverrideForTesting = 0
-      service.authHeaderHookForTesting = {
+      service.authHeaderForTesting = {
         await owners.establish(authOwnerID: "bob")
         throw URLError(.notConnectedToInternet)
       }
@@ -298,10 +299,13 @@ import XCTest
       let retried = expectation(description: "connect is tried again after an offline token refresh")
       let ended = expectation(description: "the last attempt has ended")
       let (thirdAttempt, release) = AsyncStream<Void>.makeStream()
-      var attempts = 0
-      service.authHeaderHookForTesting = {
-        attempts += 1
-        if attempts == 3 {
+      let attempts = OSAllocatedUnfairLock(initialState: 0)
+      service.authHeaderForTesting = {
+        let attempt = attempts.withLock { count in
+          count += 1
+          return count
+        }
+        if attempt == 3 {
           retried.fulfill()
           for await _ in thirdAttempt {}
           ended.fulfill()
@@ -325,7 +329,7 @@ import XCTest
       for refusal in [AuthError.notSignedIn, .userChangedDuringRequest] {
         let service = try makeService(FrameLog())
         let failed = expectation(description: "\(refusal) is surfaced")
-        service.authHeaderHookForTesting = { throw refusal }
+        service.authHeaderForTesting = { throw refusal }
         service.start(onSegments: { _ in }, onEvent: { _ in }, onError: { _ in failed.fulfill() })
         await fulfillment(of: [failed], timeout: 10)
         XCTAssertEqual(service.reconnectAttempts, 0)

@@ -32,10 +32,17 @@ extension AppState {
     userInitiated: Bool = true,
     armedRetry: Bool = false,
     launchContext: CaptureLaunchContext.Kind? = nil,
-    replayPCM: Data = Data(),
-    account continuedAccount: RuntimeOwnerAuthorizationSnapshot? = nil
+    replayPCM: Data = Data()
   ) {
     guard !isTranscribing else { return }
+    // A recording belongs to a signed-in account: none starts during an account
+    // change, nor from a delayed restart whose account has since been replaced.
+    guard let account = RecordingOwnerScope.session, account.ownerID == RecordingOwnerScope.binding,
+      RecordingOwnerScope.isCurrent, RecordingOwnerScope.isAuthorized
+    else {
+      log("Transcription: start ignored — no current account for this recording")
+      return
+    }
     if ArmedCaptureRecoveryPolicy.shouldDeferStart(
       transitionInFlight: armedMicrophoneTransitionInFlight, userInitiated: userInitiated)
     {
@@ -125,10 +132,6 @@ extension AppState {
       }
     }
 
-    // Still the previous recording's account here; what it could not send stays with it.
-    let account = continuedAccount ?? OwnerBoundWork.accountToBind()
-    let replayPCM = Self.carriedAudio(replayPCM, from: captureAccount, to: account)
-
     do {
       // Get effective language from settings (handles auto-detect vs single language)
       let languageSelection = AssistantSettings.shared.transcriptionLanguageSelection
@@ -193,9 +196,6 @@ extension AppState {
         // Initialize audio mixer for combining mic and system audio
         audioMixer = AudioMixer()
 
-        // VAD gate not used for Python backend streaming (backend handles its own VAD)
-        vadGateService = nil
-
         // Initialize system audio capture if supported (macOS 14.4+). The user's one Audio
         // Recording mode controls intent + meeting gating; a hidden developer override may suppress
         // only the system tap without creating another user-facing policy.
@@ -217,24 +217,25 @@ extension AppState {
       // Streaming mode: start transcription service first, then audio on connect.
       // Local (Parakeet) mode has no WebSocket — start capture immediately instead.
       if sttSession.useLocalSTT {
-        Task { [weak self] in
+        RecordingOwnerScope.task { [weak self] in
+          guard RecordingOwnerScope.isCurrent else { return }
           await self?.startAudioCapture(source: effectiveSource, userInitiated: userInitiated)
         }
       } else {
+        let owner = RecordingOwnerScope.binding
         transcriptionService?.start(
           onSegments: { [weak self] segments in
             Task { @MainActor in
-              self?.handleBackendSegments(segments)
+              RecordingOwnerScope.resume(owner) { self?.handleBackendSegments(segments) }
             }
           },
           onEvent: { [weak self] event in
             Task { @MainActor in
-              self?.handleListenEvent(event)
+              RecordingOwnerScope.resume(owner) { self?.handleListenEvent(event) }
             }
           },
           onError: { [weak self] error in
             Task { @MainActor in
-              if self?.stopRecordingIfItsAccountLeft() == true { return }
               logError("Transcription error", error: error)
               AnalyticsManager.shared.recordingError(
                 error: error.localizedDescription,
@@ -244,14 +245,18 @@ extension AppState {
               )
               // Cloud WS gave up (reconnects exhausted) → try to keep recording on-device
               // instead of dropping it. Falls through to stopTranscription if not possible.
-              self?.handleCloudSTTReconnectFailure()
+              RecordingOwnerScope.resume(owner) { self?.handleCloudSTTReconnectFailure() }
             }
           },
           onConnected: { [weak self] in
             Task { @MainActor in
               log("Transcription: Connected to Python backend")
               // Start audio capture once connected
-              await self?.startAudioCapture(source: effectiveSource, userInitiated: userInitiated)
+              RecordingOwnerScope.resume(owner) {
+                RecordingOwnerScope.task {
+                  await self?.startAudioCapture(source: effectiveSource, userInitiated: userInitiated)
+                }
+              }
             }
           },
           onDisconnected: {
@@ -261,7 +266,6 @@ extension AppState {
       }
 
       isTranscribing = true
-      captureAccount = account
       recordingGeneration &+= 1
       audioSource = effectiveSource
       currentTranscript = ""
@@ -309,7 +313,7 @@ extension AppState {
       let sessionCaptureAttemptId = captureAttempt?.attemptId
       let sessionUsesLocalSTT = sttSession.useLocalSTT
       let initialInputDeviceName = recordingInputDeviceName
-      sessionCreationTask = Task { () -> Int64? in
+      sessionCreationTask = RecordingOwnerScope.task { [self] () -> Int64? in
         var createdSessionId: Int64?
         var resolvedInputDeviceName = initialInputDeviceName
         do {
@@ -330,20 +334,17 @@ extension AppState {
           // The row is written even if this recording stopped (or a newer one
           // started) during the lookup: its stop adopts the row so segments
           // captured before it existed persist. Only the bind is generation-fenced.
-          let sessionInputDeviceName =
-            recordingGeneration == sessionGeneration ? recordingInputDeviceName : resolvedInputDeviceName
-          let sessionId = try await OwnerBoundWork.$account.withValue(account) {
-            try await TranscriptionStorage.shared.startSession(
-              source: sessionSource,
-              language: languageSelection.effective,
-              timezone: TimeZone.current.identifier,
-              inputDeviceName: sessionInputDeviceName,
-              clientConversationId: sessionUsesLocalSTT ? nil : clientConversationId,
-              conversationRole: sessionConversationRole,
-              finalizationStrategy: sessionUsesLocalSTT ? .localSegments : .cloudReconcile,
-              captureAttemptId: sessionCaptureAttemptId
-            )
-          }
+          let sessionId = try await TranscriptionStorage.shared.startSession(
+            source: sessionSource,
+            language: languageSelection.effective,
+            timezone: TimeZone.current.identifier,
+            inputDeviceName: recordingGeneration == sessionGeneration
+              ? recordingInputDeviceName : resolvedInputDeviceName,
+            clientConversationId: sessionUsesLocalSTT ? nil : clientConversationId,
+            conversationRole: sessionConversationRole,
+            finalizationStrategy: sessionUsesLocalSTT ? .localSegments : .cloudReconcile,
+            captureAttemptId: sessionCaptureAttemptId
+          )
           createdSessionId = sessionId
           // Stale after creation: the stop that ended this recording adopts the
           // row (or the reconciler sweeps it); never point a newer recording at
@@ -364,51 +365,7 @@ extension AppState {
       maxRecordingTimer = Timer.scheduledTimer(
         withTimeInterval: maxRecordingDuration, repeats: false
       ) { [weak self] _ in
-        Task { @MainActor in
-          guard let self = self, self.isTranscribing else { return }
-          log("Transcription: 4-hour limit reached - restarting session")
-          let sessionId = self.currentSessionId
-          let account = self.captureAccount
-          let conversationRole = self.currentConversationRole
-          let wasLocalSTT = self.sttSession.useLocalSTT
-          let mic = self.localMicService
-          let sys = self.localSystemService
-          if wasLocalSTT {
-            self.localMicService = nil
-            self.localSystemService = nil
-          }
-          // Stop, durably queue finalization, and restart with the unsent PCM.
-          let replay = self.stopAudioCapture()
-          if wasLocalSTT {
-            await mic?.finish()
-            await sys?.finish()
-            await self.flushTranscriptPersistence()
-          }
-          self.captureFinishedRecordingForLifecycleIfCloud(wasLocalSTT: wasLocalSTT)
-          if let sessionId {
-            try? await OwnerBoundWork.$account.withValue(account) {
-              try await TranscriptionStorage.shared.finishSession(id: sessionId, reason: .maxDurationRotation)
-            }
-          }
-          self.clearTranscriptionState(
-            finalizationReason: .maxDurationRotation,
-            runFinalizer: false,
-            allowCloudForceProcess: false,
-            finishSession: false
-          )
-          if let sessionId {
-            Task {
-              await OwnerBoundWork.$account.withValue(account) {
-                await ConversationFinalizationService.shared.finalizeSession(
-                  id: sessionId,
-                  reason: .maxDurationRotation,
-                  allowCloudForceProcess: false
-                )
-              }
-            }
-          }
-          self.startNextPart(of: account, conversationRole: conversationRole, replayPCM: replay)
-        }
+        Task { @MainActor in self?.rotateAtMaxDuration() }
       }
 
       // Track transcription started
@@ -707,6 +664,7 @@ extension AppState {
     }
 
     captureGateInFlight = true
+    let attempt = captureAttempt?.attemptId
 
     // A retained local session keeps its wall-clock timestamps across a closed meeting gate.
     if sttSession.useLocalSTT {
@@ -719,6 +677,8 @@ extension AppState {
     if let mic = audioCaptureService {
       if shouldCapture, !mic.capturing {
         let started = await startMicCaptureIfNeeded()
+        // The recording this start belonged to has ended, and the gate now belongs to the next one.
+        guard captureAttempt?.attemptId == attempt else { return }
         if !started, isTranscribing, !continueOnLiveSystemAudioAfterMicrophoneLoss() {
           // Hard mic failure on a required start — stop the session rather than leave it silently
           // "recording" with no audio (the silent-mic watchdog handles zero-sample mics separately).
@@ -745,6 +705,7 @@ extension AppState {
       if let systemService = systemAudioCaptureService as? SystemAudioCaptureService {
         if systemShouldCapture, !systemService.capturing {
           await startSystemAudioCaptureIfNeeded()
+          guard captureAttempt?.attemptId == attempt else { return }
         } else if !systemShouldCapture, systemService.capturing {
           systemService.stopCapture()
           AudioLevelMonitor.shared.updateSystemLevel(0)
@@ -813,6 +774,7 @@ extension AppState {
       return
     }
 
+    let attempt = captureAttempt?.attemptId
     // Start BLE audio processing and pipe directly to transcription
     await BleAudioService.shared.startProcessing(
       from: connection,
@@ -825,7 +787,8 @@ extension AppState {
       }
     )
 
-    // Start listening for button events
+    // Start listening for button events, unless this recording ended in the meantime
+    guard captureAttempt?.attemptId == attempt else { return }
     startButtonEventListener()
 
     log("Transcription: BLE audio capture started (device: \(connection.device.displayName))")
@@ -885,53 +848,13 @@ extension AppState {
     buttonStreamTask = nil
   }
 
-  /// Stop a recording whose account signed out or was replaced: what it hears next is not that
-  /// account's, and what it heard so far is not the next one's. Returns whether the account left.
-  @discardableResult
-  func stopRecordingIfItsAccountLeft() -> Bool {
-    guard let captureAccount, !RuntimeOwnerIdentity.isAuthorizationCurrent(captureAccount) else { return false }
-    if isTranscribing {
-      log("Transcription: stopping, the recording's account left")
-      stopTranscription()
-    }
-    return true
-  }
-
-  /// Start the next part of a recording that was cut: at the 4-hour limit, or to change speech
-  /// engine. It stays with the account the recording began in. Once that account has left, there is
-  /// no next part, even while the account change is still under way and nobody is signed in.
-  func startNextPart(
-    of account: RuntimeOwnerAuthorizationSnapshot?, source: AudioSource? = nil,
-    conversationRole: MeetingConversationBoundaryPolicy.Role, replayPCM: Data = Data()
-  ) {
-    if let account, !RuntimeOwnerIdentity.isAuthorizationCurrent(account) {
-      log("Transcription: not continuing, the recording's account left bytes=\(replayPCM.count)")
-      return
-    }
-    startTranscription(
-      source: source, conversationRole: conversationRole, userInitiated: false, replayPCM: replayPCM,
-      account: account)
-  }
-
-  /// Audio a stopped recording could not send, for the recording that replaces it; empty when the
-  /// next one belongs to another account.
-  static func carriedAudio(
-    _ audio: Data, from previous: RuntimeOwnerAuthorizationSnapshot?, to next: RuntimeOwnerAuthorizationSnapshot?
-  ) -> Data {
-    guard previous != next, !audio.isEmpty else { return audio }
-    log("Transcription: audio_dropped_on_account_change bytes=\(audio.count)")
-    return Data()
-  }
-
   /// Stop real-time transcription.
   /// The Python backend handles conversation lifecycle automatically when the WebSocket closes.
   /// When `/v4/listen` has announced the backend conversation id, finalize that exact conversation
   /// instead of relying on the user's current in-progress pointer.
-  /// Sign-out sets `waitForModel`: words heard while the speech model loads have no later chance.
   @discardableResult
   func stopTranscription(
     finalizationReason: TranscriptionFinalizationReason = .userStop,
-    waitForModel: Bool = false,
     handoffUnsentPCM: ((Data) -> Void)? = nil
   ) -> Task<Void, Never>? {
     // WS-1: PCM the cloud socket never sent goes to a restarting caller, or is logged.
@@ -956,13 +879,10 @@ extension AppState {
     // already ended in failure must dismiss its banner.
     guard isTranscribing else {
       transcriptionServiceError = nil
-      return runningStop?.task
+      return nil
     }
     preferredMicrophoneReconnectMonitor.stop()
     let meetingCaptureEnd = audioRecordingMode == .onlyMeetings ? meetingDetector?.resumeOffAt : nil
-    // Signing out stops the recording after its account is gone. The row then stays with that
-    // account, and `TranscriptionRetryService` queues it when the person signs in again.
-    let account = captureAccount
     // A short take can stop while its DB row is still being written; the stop
     // adopts that row rather than abandoning the segments buffered for it.
     // On-device path: await both Parakeet tail flushes before clearing state so the last words persist to the current conversation.
@@ -970,12 +890,10 @@ extension AppState {
       // Leave ownership intact until teardown runs. Sleep may take over
       // before this task gets a turn on the main actor.
       let attempt = captureAttempt?.attemptId
-      if let runningStop, let attempt, runningStop.attempt == attempt { return runningStop.task }
-      let stop = Task { @MainActor in
+      return RecordingOwnerScope.task {
         guard self.isTranscribing, self.captureAttempt?.attemptId == attempt else { return }
-        let drain = self.drainCapture(
-          reason: finalizationReason, stoppedAt: meetingCaptureEnd ?? Date(), waitForModel: waitForModel
-        ) { sessionId in
+        let drain = self.drainCapture(reason: finalizationReason, stoppedAt: meetingCaptureEnd ?? Date()) {
+          sessionId in
           // Same stop contract as cloud: hold the Live card's slot with the
           // Saving card until the finalized conversation is loaded as a row.
           self.isFinalizingCapture = sessionId != nil
@@ -988,32 +906,34 @@ extension AppState {
           self.silentMicFallbackInProgress = false
           // Teardown ends here; callers (settings restart, Siri) await only that.
           // Finalization and the list reload follow without holding them up.
-          Task { @MainActor in
-            if let sessionId {
-              await OwnerBoundWork.$account.withValue(account) {
-                guard
-                  await Self.finishStoppedSession(
-                    id: sessionId, reason: finalizationReason, finishedAt: meetingCaptureEnd)
-                else { return }
-                await ConversationFinalizationService.shared.finalizeSession(
-                  id: sessionId,
-                  reason: finalizationReason,
-                  allowCloudForceProcess: false
-                )
-              }
+          Self.beginStopWrite(attempt)
+          let finished = self.trackStopWrites(
+            RecordingOwnerScope.task {
+              defer { Self.endStopWrite(attempt) }
+              guard let sessionId else { return false }
+              return await Self.finishStoppedSession(
+                id: sessionId, reason: finalizationReason, finishedAt: meetingCaptureEnd)
+            })
+          RecordingOwnerScope.task {
+            if let sessionId, await finished.value {
+              await ConversationFinalizationService.shared.finalizeSession(
+                id: sessionId,
+                reason: finalizationReason,
+                allowCloudForceProcess: false
+              )
             }
-            await self.loadConversations()
+            if RecordingOwnerScope.isCurrent { await self.loadConversations() }
           }
         }
         settleUnsent(self.stopAudioCapture())
         await drain.value
       }
-      runningStop = (attempt, stop)
-      return stop
     }
     // Capture session metadata BEFORE clearing state (clearTranscriptionState sets sessionId to nil).
     let sessionCreation = sessionCreationTask
     sessionCreationTask = nil
+    let attempt = captureAttempt?.attemptId
+    Self.beginStopWrite(attempt)
     let capturedSessionId = currentSessionId
     let capturedBackendId = currentBackendConversationId ?? pendingBackendConversationId
     let bufferedSegments = takeSegmentsBufferedBeforeSession()
@@ -1027,14 +947,15 @@ extension AppState {
     )
     silentMicFallbackInProgress = false
 
-    Task {
-      await OwnerBoundWork.$account.withValue(account) {
+    let finished = trackStopWrites(
+      RecordingOwnerScope.task { [self] () -> (sessionId: Int64, persistedBackendId: String?)? in
+        defer { Self.endStopWrite(attempt) }
         guard
           let sessionId = await adoptStoppedRecordingSession(
             sessionAtStop: capturedSessionId,
             bufferedSegments: bufferedSegments,
             creation: sessionCreation)
-        else { return }
+        else { return nil }
         await flushTranscriptPersistence()
         var persistedBackendId: String?
         if let backendId = capturedBackendId, !backendId.isEmpty {
@@ -1050,19 +971,22 @@ extension AppState {
         }
         guard
           await Self.finishStoppedSession(id: sessionId, reason: finalizationReason, finishedAt: meetingCaptureEnd)
-        else { return }
-
+        else { return nil }
+        return (sessionId, persistedBackendId)
+      })
+    RecordingOwnerScope.task { [self] in
+      if let finished = await finished.value {
         await ConversationFinalizationService.shared.finalizeSession(
-          id: sessionId,
+          id: finished.sessionId,
           reason: finalizationReason,
           allowCloudForceProcess: DesktopConversationMatchPolicy.canForceProcessBoundCloudSession(
             capturedBackendId: capturedBackendId,
-            persistedBackendId: persistedBackendId
+            persistedBackendId: finished.persistedBackendId
           )
         )
       }
 
-      await loadConversations()
+      if RecordingOwnerScope.isCurrent { await loadConversations() }
     }
     return nil
   }
@@ -1086,9 +1010,7 @@ extension AppState {
       await handleMeetingObservation(active: pending)
     }
     guard stillCurrent(), let backendId = matchingBackendConversationId else { return }
-    try await OwnerBoundWork.$account.withValue(captureAccount) {
-      try await TranscriptionStorage.shared.bindBackendConversation(id: id, backendId: backendId)
-    }
+    try await TranscriptionStorage.shared.bindBackendConversation(id: id, backendId: backendId)
     guard stillCurrent() else { return }
     currentBackendConversationId = backendId
     pendingBackendConversationId = nil
@@ -1115,11 +1037,10 @@ extension AppState {
           try await TranscriptionStorage.shared.finishSession(id: id, reason: reason, finishedAt: finishedAt)
         }
         return true
+      } catch is CancellationError {
+        return false
       } catch TranscriptionStorageError.sessionNotFound {
         logError("Transcription: DB session \(id) vanished before it could be finished")
-        return false
-      } catch is CancellationError {
-        log("Transcription: DB session \(id) left for its account's next sign-in")
         return false
       } catch {
         logError("Transcription: Failed to finish DB session \(id) (attempt \(attempt)/\(attempts))", error: error)
@@ -1142,11 +1063,16 @@ extension AppState {
       OmiToastCenter.shared.notice(
         "Part of this recording couldn't be transcribed on this Mac.", systemImage: "exclamationmark.triangle")
     }
+    let owner = RecordingOwnerScope.binding
     func start(isUser: Bool) -> LocalTranscriptionService {
       let service = LocalTranscriptionService(language: language, isUser: isUser, onWindowGap: onGap)
       service.start(
-        onSegments: { [weak self] in self?.handleBackendSegments($0) },
-        onModelLoadFailed: { [weak self] in self?.handleLocalSTTModelLoadFailure() }
+        onSegments: { [weak self] segments in
+          RecordingOwnerScope.resume(owner) { self?.handleBackendSegments(segments) }
+        },
+        onModelLoadFailed: { [weak self] in
+          RecordingOwnerScope.resume(owner) { self?.handleLocalSTTModelLoadFailure() }
+        }
       )
       return service
     }
@@ -1173,19 +1099,18 @@ extension AppState {
       stage: "fallback"
     )
     let source = audioSource
-    let account = captureAccount
     let conversationRole = currentConversationRole
     captureAttempt?.noteErrorTerminal()
     stopTranscription(finalizationReason: .sttFallback)
     // Restart in cloud mode once stop has settled (isTranscribing flips false inside the stop's
     // async teardown). Bounded wait avoids racing the `!isTranscribing` guard in startTranscription.
-    Task { @MainActor [weak self] in
+    RecordingOwnerScope.task { [weak self] in
       guard let self else { return }
       for _ in 0..<20 {
         if !self.isTranscribing { break }
         try? await Task.sleep(nanoseconds: 100_000_000)
       }
-      self.startNextPart(of: account, source: source, conversationRole: conversationRole)
+      self.startTranscription(source: source, conversationRole: conversationRole, userInitiated: false)
       self.sttSession.completeFallback()
     }
   }
@@ -1241,30 +1166,26 @@ extension AppState {
       stage: "fallback"
     )
     let source = audioSource
-    let account = captureAccount
     let conversationRole = currentConversationRole
     captureAttempt?.noteErrorTerminal()
     // The cloud replay buffer holds the audio of the outage; hand it to Parakeet.
     var replay = Data()
     stopTranscription(finalizationReason: .sttFallback, handoffUnsentPCM: { replay = $0 })
-    Task { @MainActor [weak self] in
+    RecordingOwnerScope.task { [weak self] in
       guard let self else { return }
       for _ in 0..<20 {
         if !self.isTranscribing { break }
         try? await Task.sleep(nanoseconds: 100_000_000)
       }
-      self.startNextPart(of: account, source: source, conversationRole: conversationRole, replayPCM: replay)
+      self.startTranscription(
+        source: source, conversationRole: conversationRole, userInitiated: false, replayPCM: replay)
       self.sttSession.completeFallback()
     }
   }
 
-  /// Finish the current conversation and keep recording for a new one.
-  /// Disconnects the WebSocket (triggers backend conversation processing) then reconnects.
-  func finishConversation(
-    finalizationReason: TranscriptionFinalizationReason = .finishAndContinue,
-    allowEmptyRotation: Bool = false,
-    nextConversationRole: MeetingConversationBoundaryPolicy.Role? = nil,
-    finishedAt: Date? = nil
+  func rotateConversation(
+    finalizationReason: TranscriptionFinalizationReason, allowEmptyRotation: Bool,
+    nextConversationRole: MeetingConversationBoundaryPolicy.Role?, finishedAt: Date?
   ) async -> FinishConversationResult {
     guard isTranscribing else { return .error("transcription is no longer active") }
     // One rotation at a time, across every caller. `meetingBoundaryInProgress`
@@ -1284,13 +1205,14 @@ extension AppState {
     }
     conversationRotationInFlight = true
     let rotationAttempt = captureAttempt?.attemptId
+    Self.beginStopWrite(rotationAttempt)
     defer {
+      Self.endStopWrite(rotationAttempt)
       if captureAttempt?.attemptId == rotationAttempt { conversationRotationInFlight = false }
     }
     log("Transcription: Finishing conversation — reason=\(finalizationReason.rawValue)")
     recordingGeneration &+= 1
     let rotationGeneration = recordingGeneration
-    let account = captureAccount
 
     // Capture state before rotation; memory_created may arrive on the new WebSocket.
     let finishedUsesLocalSTT = sttSession.useLocalSTT
@@ -1332,20 +1254,27 @@ extension AppState {
       let creation = sessionCreationTask
       sessionCreationTask = nil
       let buffered = takeSegmentsBufferedBeforeSession()
-      // Bound like a stop: the wait can outlast this recording, and the live one may be another's.
-      let adopted = await OwnerBoundWork.$account.withValue(account) {
-        await adoptStoppedRecordingSession(sessionAtStop: nil, bufferedSegments: buffered, creation: creation)
-      }
+      let adopted = await trackStopWrites(
+        RecordingOwnerScope.task { [self] in
+          let id = await adoptStoppedRecordingSession(
+            sessionAtStop: nil, bufferedSegments: buffered, creation: creation)
+          await flushTranscriptPersistence()
+          return id
+        }
+      ).value
       sessionToFinalize = adopted
-      await flushTranscriptPersistence()
       guard isTranscribing, recordingGeneration == rotationGeneration else {
         // A stop landed while this rotation held the row; it cannot see it,
         // so finish what this rotation adopted instead of orphaning it.
         if let adopted {
+          Self.beginStopWrite(rotationAttempt)
+          let finished = trackStopWrites(
+            Task {
+              defer { Self.endStopWrite(rotationAttempt) }
+              return await Self.finishStoppedSession(id: adopted, reason: finalizationReason, finishedAt: finishedAt)
+            })
           Task {
-            await OwnerBoundWork.$account.withValue(account) {
-              guard await Self.finishStoppedSession(id: adopted, reason: finalizationReason, finishedAt: finishedAt)
-              else { return }
+            if await finished.value {
               await ConversationFinalizationService.shared.finalizeSession(
                 id: adopted, reason: finalizationReason, allowCloudForceProcess: false)
             }
@@ -1359,10 +1288,8 @@ extension AppState {
     // (backend will process it; memory_created event may arrive on the new session's WebSocket)
     if let sessionId = sessionToFinalize {
       do {
-        try await OwnerBoundWork.$account.withValue(account) {
-          try await TranscriptionStorage.shared.finishSession(
-            id: sessionId, reason: finalizationReason, finishedAt: finishedAt)
-        }
+        try await TranscriptionStorage.shared.finishSession(
+          id: sessionId, reason: finalizationReason, finishedAt: finishedAt)
         log("Transcription: Finished DB session \(sessionId) before reconnect")
       } catch {
         logError("Transcription: Failed to finish DB session \(sessionId)", error: error)
@@ -1370,15 +1297,6 @@ extension AppState {
     }
     guard isTranscribing, recordingGeneration == rotationGeneration else {
       return .error("transcription session changed during rotation")
-    }
-    // The next conversation stays with the recording's account. If that account left, stop here:
-    // during an account change nobody is signed in, and going on would leave the recording, and
-    // the cloud connection, with no account at all. One begun signed out takes whoever is here now.
-    let nextAccount = account ?? OwnerBoundWork.accountToBind()
-    guard nextAccount.map(RuntimeOwnerIdentity.isAuthorizationCurrent) ?? finishedUsesLocalSTT else {
-      log("Transcription: stopping at the rotation, the recording's account left bytes=\(cloudReplay.count)")
-      stopTranscription()
-      return .error("the recording's account left")
     }
 
     // Clear currentSessionId BEFORE reconnecting — any segments arriving on the new WebSocket
@@ -1415,13 +1333,11 @@ extension AppState {
 
     if let sessionId = sessionToFinalize {
       Task {
-        await OwnerBoundWork.$account.withValue(account) {
-          await ConversationFinalizationService.shared.finalizeSession(
-            id: sessionId,
-            reason: finalizationReason,
-            allowCloudForceProcess: !finishedUsesLocalSTT
-          )
-        }
+        await ConversationFinalizationService.shared.finalizeSession(
+          id: sessionId,
+          reason: finalizationReason,
+          allowCloudForceProcess: !finishedUsesLocalSTT
+        )
       }
     }
 
@@ -1429,50 +1345,10 @@ extension AppState {
     maxRecordingTimer?.invalidate()
     maxRecordingTimer = Timer.scheduledTimer(withTimeInterval: maxRecordingDuration, repeats: false) { [weak self] _ in
       Task { @MainActor in
-        guard let self = self, self.isTranscribing else { return }
-        log("Transcription: 4-hour limit reached — stopping and restarting")
-        let sessionId = self.currentSessionId
-        let account = self.captureAccount
-        let conversationRole = self.currentConversationRole
-        let wasLocalSTT = self.sttSession.useLocalSTT
-        let mic = self.localMicService
-        let sys = self.localSystemService
-        if wasLocalSTT {
-          self.localMicService = nil
-          self.localSystemService = nil
-        }
+        guard let self, self.isTranscribing else { return }
         self.transcriptionService?.markFinalizationReason(
           TranscriptionFinalizationReason.maxDurationRotation.rawValue)
-        let replay = self.stopAudioCapture()
-        if wasLocalSTT {
-          await mic?.finish()
-          await sys?.finish()
-          await self.flushTranscriptPersistence()
-        }
-        self.captureFinishedRecordingForLifecycleIfCloud(wasLocalSTT: wasLocalSTT)
-        if let sessionId {
-          try? await OwnerBoundWork.$account.withValue(account) {
-            try await TranscriptionStorage.shared.finishSession(id: sessionId, reason: .maxDurationRotation)
-          }
-        }
-        self.clearTranscriptionState(
-          finalizationReason: .maxDurationRotation,
-          runFinalizer: false,
-          allowCloudForceProcess: false,
-          finishSession: false
-        )
-        if let sessionId {
-          Task {
-            await OwnerBoundWork.$account.withValue(account) {
-              await ConversationFinalizationService.shared.finalizeSession(
-                id: sessionId,
-                reason: .maxDurationRotation,
-                allowCloudForceProcess: false
-              )
-            }
-          }
-        }
-        self.startNextPart(of: account, conversationRole: conversationRole, replayPCM: replay)
+        self.rotateAtMaxDuration()
       }
     }
 
@@ -1495,22 +1371,19 @@ extension AppState {
     let sessionGeneration = recordingGeneration
     let sessionUsesLocalSTT = sttSession.useLocalSTT
     let sessionCaptureAttemptId = captureAttempt?.attemptId
-    captureAccount = nextAccount
-    sessionCreationTask = Task { () -> Int64? in
+    sessionCreationTask = RecordingOwnerScope.task { [self] () -> Int64? in
       var createdSessionId: Int64?
       do {
-        let sessionId = try await OwnerBoundWork.$account.withValue(nextAccount) {
-          try await TranscriptionStorage.shared.startSession(
-            source: currentConversationSource.rawValue,
-            language: lang,
-            timezone: TimeZone.current.identifier,
-            inputDeviceName: recordingInputDeviceName,
-            clientConversationId: nextClientConversationId,
-            conversationRole: sessionConversationRole,
-            finalizationStrategy: sessionUsesLocalSTT ? .localSegments : .cloudReconcile,
-            captureAttemptId: sessionCaptureAttemptId
-          )
-        }
+        let sessionId = try await TranscriptionStorage.shared.startSession(
+          source: currentConversationSource.rawValue,
+          language: lang,
+          timezone: TimeZone.current.identifier,
+          inputDeviceName: recordingInputDeviceName,
+          clientConversationId: nextClientConversationId,
+          conversationRole: sessionConversationRole,
+          finalizationStrategy: sessionUsesLocalSTT ? .localSegments : .cloudReconcile,
+          captureAttemptId: sessionCaptureAttemptId
+        )
         createdSessionId = sessionId
         guard self.isTranscribing,
           self.bindCreatedSession(sessionId, recordingGeneration: sessionGeneration)
@@ -1543,34 +1416,40 @@ extension AppState {
         }
         log("Transcription: Re-armed on-device Parakeet (mic + system) for next conversation")
       } else {
+        guard let account = RecordingOwnerScope.session, account.ownerID == RecordingOwnerScope.binding,
+          RecordingOwnerScope.isCurrent, RecordingOwnerScope.isAuthorized
+        else {
+          stopCaptureWithoutFinalizing(reason: .sessionEnded)
+          return .error("transcription session changed before reconnect")
+        }
         transcriptionService = try TranscriptionService(
           language: languageSelection.effective,
           clientConversationId: nextClientConversationId,
           conversationRole: nextConversationRole ?? currentConversationRole,
-          account: nextAccount
+          account: account
         )
-        transcriptionService?.enqueueReplayPrefix(Self.carriedAudio(cloudReplay, from: account, to: nextAccount))
+        transcriptionService?.enqueueReplayPrefix(cloudReplay)
+        let owner = RecordingOwnerScope.binding
         transcriptionService?.start(
           onSegments: { [weak self] segments in
             Task { @MainActor in
-              self?.handleBackendSegments(segments)
+              RecordingOwnerScope.resume(owner) { self?.handleBackendSegments(segments) }
             }
           },
           onEvent: { [weak self] event in
             Task { @MainActor in
-              self?.handleListenEvent(event)
+              RecordingOwnerScope.resume(owner) { self?.handleListenEvent(event) }
             }
           },
           onError: { [weak self] error in
             Task { @MainActor in
-              if self?.stopRecordingIfItsAccountLeft() == true { return }
               logError("Transcription error (reconnect)", error: error)
               // Mirror startTranscription: on cloud reconnect exhaustion, fail
               // over to on-device Parakeet (Apple Silicon) instead of hard-
               // stopping capture mid-meeting. Plain stopTranscription() here
               // dropped the cloud->local resilience for every conversation after
               // the first.
-              self?.handleCloudSTTReconnectFailure()
+              RecordingOwnerScope.resume(owner) { self?.handleCloudSTTReconnectFailure() }
             }
           },
           onConnected: {
@@ -1646,9 +1525,6 @@ extension AppState {
     audioMixer?.stop()
     audioMixer = nil
 
-    // Clear VAD gate
-    vadGateService = nil
-
     // Stop transcription service
     let unsent = transcriptionService?.stop() ?? Data()
     transcriptionService = nil
@@ -1705,7 +1581,6 @@ extension AppState {
     }
 
     // Clear segments after finalization
-    runningStop = nil
     speakerSegments = []
     (liveSpeakerPersonMap, liveManualSpeakerPersonMap) = ([:], [:])
     LiveTranscriptMonitor.shared.clear()
@@ -1767,6 +1642,9 @@ extension AppState {
       }
       return ["error": "real capture session already active"]
     }
+    guard RuntimeOwnerIdentity.currentOwnerId() == RecordingOwnerScope.binding, RecordingOwnerScope.isCurrent else {
+      return ["error": "no current account for this recording"]
+    }
     do {
       let sessionId = try await TranscriptionStorage.shared.startSession(
         source: currentConversationSource.rawValue,
@@ -1779,7 +1657,6 @@ extension AppState {
       currentSessionId = sessionId
       recordingStartTime = Date()
       isTranscribing = true
-      captureAccount = OwnerBoundWork.accountToBind()
       sttSession.activeMode = .local
       speakerSegments = []
       totalSegmentCount = 0

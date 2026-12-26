@@ -3,6 +3,8 @@
 from datetime import datetime, timedelta, timezone
 from unittest.mock import MagicMock, patch
 
+import pytest
+
 from database import users as users_db
 from models.users import (
     LOCATION_CONTEXT_DISCLOSED_PROVIDERS,
@@ -10,6 +12,9 @@ from models.users import (
     LocationContextConsent,
     LocationContextConsentStatus,
 )
+from tests.support.direct_account_writes import direct_account_writes  # noqa: F401
+
+pytestmark = pytest.mark.usefixtures('direct_account_writes')
 
 
 def _client_with_consent(payload):

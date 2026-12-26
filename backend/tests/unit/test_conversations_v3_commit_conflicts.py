@@ -6,7 +6,7 @@ from datetime import datetime, timedelta, timezone
 import pytest
 
 from database import conversations_v3 as store, conversations_v3_leases as leases
-from utils.conversations.v3 import Conflict, adoption, service
+from utils.conversations.v3 import Conflict, adoption, metrics, service
 from tests.unit.test_conversations_v3_review import AT, MemoryQuery, builder, source  # noqa: F401
 from tests.unit.test_conversations_v3_transactions import L, R, strict  # noqa: F401
 
@@ -508,6 +508,29 @@ async def test_oversized_document_parks_the_owner_instead_of_retrying(builder, m
     monkeypatch.setattr(store, 'record_blocked', lambda uid, token, why, **kw: blocked.append(why))
     assert await service.reconcile('u') == 'blocked'
     assert blocked == ['document_too_large']
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    'hours, on_open, stopped',
+    [(0, False, 'under_a_day'), (23.9, False, 'under_a_day'), (24, False, 'over_a_day'), (48, True, 'under_a_day')],
+)
+async def test_a_park_counts_whether_the_builder_has_stood_still_for_a_day(
+    builder, monkeypatch, hours, on_open, stopped
+):
+    def refuse(*a, **kw):
+        raise Conflict('v3_derived_budget')
+
+    def counted():
+        labels = ('under_a_day', 'over_a_day')
+        return {label: metrics.BLOCKED.labels('v3_derived_budget', label)._value.get() for label in labels}
+
+    monkeypatch.setattr(store, 'load', lambda *a, **kw: ({'r': source()}, {}, []))
+    monkeypatch.setattr(service, '_commit', refuse)
+    monkeypatch.setattr(store, 'record_blocked', lambda *a, **kw: datetime.now(timezone.utc) - timedelta(hours=hours))
+    before = counted()
+    assert await service.reconcile('u', on_open=on_open) == 'blocked'
+    assert counted() == {**before, stopped: before[stopped] + 1}
 
 
 def test_other_invalid_arguments_still_raise(monkeypatch):

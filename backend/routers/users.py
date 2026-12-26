@@ -46,7 +46,6 @@ from services.users.go_queue_erase import go_queue_erase_required
 from database.sync_jobs import release_job_run_lock, try_acquire_job_run_lock
 from services.users.data_export import iter_user_data_export, iter_user_data_export_streaming
 from services.users.data_export_response import DataExportStreamingResponse
-from database.account_deletion_policy import ACCOUNT_DELETION_HOLD_BLOCKED_STATUS
 from services.users.account_deletion import run_deletion_wipe_with_lease
 from routers.account_deletion import router as account_deletion_router
 from database.app_review_config import should_hide_subscription_ui
@@ -85,6 +84,7 @@ from utils import auto_monthly
 from utils.observability.fallback import record_fallback
 from utils.observability.reasons import RetryReason
 from utils.workers.retry import retry_response
+from utils.other.account_gate_http import account_gate_busy_http_exception
 from config import play_billing as play_billing_config
 from config import prepaid_code_redeem as prepaid_code_config
 from config import shopify_prepaid_grant as shopify_grant_config
@@ -172,6 +172,7 @@ from database import (
     session_audio_purge_jobs,
     speaker_evidence_verification as evidence_verification,
 )
+from database.speaker_auto_enroll import NewerPrivacyChoiceSaved
 from database.speaker_evidence_verification import observe_sweep
 from utils.executors import db_executor, erasure_executor, llm_executor, run_blocking
 from utils.hidden_paywall_signups import start_hidden_signup_check
@@ -280,10 +281,6 @@ class UserDataExportResponse(BaseModel):
     task_data: Dict[str, List[Dict[str, Any]]] = Field(default_factory=dict)
     chat_messages: List[Dict[str, Any]] = Field(default_factory=list)
     export_complete: Optional[bool] = None
-
-
-class PrivateCloudSyncResponse(BaseModel):
-    private_cloud_sync_enabled: bool
 
 
 class OnboardingStateResponse(BaseModel):
@@ -425,14 +422,10 @@ async def run_account_deletion_wipe(
             outcome = await run_deletion_wipe_with_lease(
                 uid, task_authentication.retry_count, terminal, lock_token, *erase_args
             )
-        if outcome == ACCOUNT_DELETION_HOLD_BLOCKED_STATUS:
-            if receipt is not None:
-                await run_blocking(db_executor, evidence_verification.complete_task, receipt)
-            return JSONResponse(status_code=200, content={'status': outcome})
         if outcome:
             if receipt is not None:
                 await run_blocking(db_executor, evidence_verification.complete_task, receipt)
-            return JSONResponse(status_code=200, content={'status': 'done'})
+            return JSONResponse(status_code=200, content={'status': 'done' if outcome is True else outcome})
 
         if terminal:
             logger.error(
@@ -494,6 +487,8 @@ async def run_conversation_batch_purge(
         )
         return JSONResponse(status_code=500, content={'status': 'retry'})
     logger.info('conversation_batch_purge handler: job=%s generation=%d outcome=%s', job_id, generation, outcome)
+    if kind == 'erasure' and outcome == 'expired_transaction':
+        raise account_gate_busy_http_exception()
     return JSONResponse(status_code=200, content={'status': 'done', 'outcome': outcome})
 
 
@@ -717,6 +712,9 @@ def set_private_cloud_sync(request: Request, value: bool, uid: str = Depends(aut
     trace = trace_context(dict(request.scope.get('headers', ())))
     try:
         set_user_private_cloud_sync_enabled(uid, value, request_deadline=deadline, trace_id=trace[0] if trace else '-')
+    except NewerPrivacyChoiceSaved:
+        # Not a 503: a client repeats that, and the repeat would undo the later choice.
+        raise HTTPException(status_code=409, detail={'code': 'privacy_choice_superseded'}) from None
     except Exception as error:
         retryable = (rpc_deadline.RpcDeadlineExceeded, DeadlineExceeded, ServiceUnavailable)
         # The SDK's rollback can mask a begin or commit deadline with its own error.
@@ -737,11 +735,6 @@ def resume_recurring_voice_privacy(_retry_count: int = Depends(verify_cloud_task
         return recurring_voice_privacy.resume_pending_scrubs()
     except (rpc_deadline.RpcDeadlineExceeded, DeadlineExceeded, ServiceUnavailable):
         raise HTTPException(status_code=503, detail='Privacy sweep temporarily unavailable') from None
-
-
-@router.get('/v1/users/private-cloud-sync', tags=['v1'], response_model=PrivateCloudSyncResponse)
-def get_private_cloud_sync(uid: str = Depends(auth.get_current_user_uid)):
-    return {'private_cloud_sync_enabled': get_user_private_cloud_sync_enabled(uid)}
 
 
 # ****************************************
@@ -1072,6 +1065,8 @@ def handle_migration_requests(
     - If 'id' and 'type' are present, it migrates a single object.
     - Otherwise, it initiates the data migration process for a 'target_level'.
     """
+    if request.target_level != 'enhanced':
+        raise HTTPException(status_code=400, detail="Invalid target_level. Only migration to 'enhanced' is supported.")
     if isinstance(request, MigrationRequest):
         # This is for migrating a single object
         if request.type == 'conversation':
@@ -1099,11 +1094,6 @@ def handle_migration_requests(
             raise HTTPException(status_code=400, detail=f"Unknown object type for migration: {request.type}")
     elif isinstance(request, MigrationTargetRequest):
         # This is for starting the migration process
-        if request.target_level != 'enhanced':
-            raise HTTPException(
-                status_code=400, detail="Invalid target_level. Only migration to 'enhanced' is supported."
-            )
-
         set_migration_status(uid, request.target_level)
         return {'status': 'ok', 'message': 'Migration status set.'}
 
@@ -1126,6 +1116,8 @@ def handle_batch_migration_requests(
     batch_request: BatchMigrationRequest, uid: str = Depends(auth.get_current_user_uid)
 ):
     """Migrates a batch of data objects to the target protection level."""
+    if any(req.target_level != 'enhanced' for req in batch_request.requests):
+        raise HTTPException(status_code=400, detail="Invalid target_level. Only migration to 'enhanced' is supported.")
     errors = []
 
     # Group requests by type and target_level
@@ -1232,12 +1224,6 @@ def set_training_data_opt_in_status(enable_cloud_sync: bool = False, uid: str = 
     send_training_data_submitted_notification(uid)
 
     return {'status': 'ok', 'message': 'Your request has been submitted for review. We will let you know soon.'}
-
-
-@router.get('/v1/users/location-context-consent', tags=['v1'], response_model=LocationContextConsentResponse)
-def get_location_context_consent(uid: str = Depends(auth.get_current_user_uid)):
-    """Return the current city-context disclosure and active server-side consent state."""
-    return _location_context_consent_response(users_db.get_user_location_context_consent(uid))
 
 
 @router.put('/v1/users/location-context-consent', tags=['v1'], response_model=LocationContextConsentResponse)
@@ -1891,20 +1877,6 @@ def get_user_chat_usage_quota(
     )
 
 
-class PaywallStatusResponse(BaseModel):
-    paywalled: bool
-
-
-@router.get('/v1/users/me/paywall', tags=['users'], response_model=PaywallStatusResponse)
-def get_user_paywall_status(
-    uid: str = Depends(auth.get_current_user_uid),
-    x_app_platform: Optional[str] = Header(None, alias='X-App-Platform'),
-    platform: Optional[str] = Query(None),
-):
-    """Released desktop middleware still reads this permanently disabled gate."""
-    return PaywallStatusResponse(paywalled=False)
-
-
 # **************************************
 # ****** Daily Summary Settings ********
 # **************************************
@@ -2470,7 +2442,7 @@ def regenerate_daily_summary(
     conversations_data = recap_window.recorded_rows(uid, summary)
     if conversations_data is None:
         conversations_data = conversations_db.get_conversations(
-            uid, start_date=start_date_utc, end_date=end_date_utc, date_field='started_at'
+            uid, start_date=start_date_utc, end_date=end_date_utc, date_field='started_at', complete=True
         )
     else:
         start_date_utc, end_date_utc = recap_window.stored_range(summary) or (start_date_utc, end_date_utc)
@@ -2612,56 +2584,8 @@ def update_mentor_notification_settings(
 # LLM Usage Tracking Endpoints
 
 
-class LlmUsageFeatureResponse(BaseModel):
-    feature: str
-    input_tokens: int = 0
-    output_tokens: int = 0
-    total_tokens: int = 0
-    call_count: int = 0
-
-
-class LlmUsageResponse(BaseModel):
-    summary: Dict[str, Any] = Field(default_factory=dict)
-    top_features: List[LlmUsageFeatureResponse] = Field(default_factory=list)
-    period_days: int
-
-
 class LlmUsageRecordResponse(BaseModel):
     status: str
-
-
-@router.get('/v1/users/me/llm-usage', tags=['users'], response_model=LlmUsageResponse)
-def get_llm_usage(
-    days: int = Query(default=30, ge=1, le=365),
-    uid: str = Depends(auth.get_current_user_uid),
-):
-    """
-    Get LLM token usage summary for the current user.
-
-    Returns usage breakdown by feature for the specified time period.
-    """
-    summary = llm_usage_db.get_usage_summary(uid, days=days)
-    top_features = llm_usage_db.get_top_features(uid, days=days, limit=5)
-
-    return {
-        'summary': summary,
-        'top_features': top_features,
-        'period_days': days,
-    }
-
-
-@router.get('/v1/users/me/llm-usage/top-features', tags=['users'], response_model=List[LlmUsageFeatureResponse])
-def get_llm_top_features(
-    days: int = Query(default=30, ge=1, le=365),
-    limit: int = Query(default=3, ge=1, le=10),
-    uid: str = Depends(auth.get_current_user_uid),
-):
-    """
-    Get top features by LLM token usage for the current user.
-
-    Returns the top N features sorted by total token consumption.
-    """
-    return llm_usage_db.get_top_features(uid, days=days, limit=limit)
 
 
 # response_model omitted: this streams a chunked JSON document via StreamingResponse (not a single JSON object);

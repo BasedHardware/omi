@@ -96,7 +96,7 @@ class TranscriptionService: @unchecked Sendable {
   // MARK: - Properties
 
   private let apiKey: String
-  private var webSocketTask: URLSessionWebSocketTask?
+  private(set) var webSocketTask: URLSessionWebSocketTask?
   /// Main-actor owned; see attachClientState().
   private var clientStateSubscription: AnyCancellable?
   private var urlSession: URLSession?
@@ -121,9 +121,6 @@ class TranscriptionService: @unchecked Sendable {
   private let contextKeywords: [String]
   private let clientConversationId: String?
   private let conversationRole: MeetingConversationBoundaryPolicy.Role
-  /// The account whose speech this is. Every connect signs in as this one, and audio held through an
-  /// outage is dropped, not sent, once its session ends. Nil when the caller has no account to bind.
-  let account: RuntimeOwnerAuthorizationSnapshot?
 
   /// Python backend base URL for transcription endpoints.
   /// Resolution order: explicit OMI_PYTHON_API_URL → production https://api.omi.me/
@@ -176,6 +173,8 @@ class TranscriptionService: @unchecked Sendable {
   var reconnectAttempts = 0
   let maxReconnectAttempts = 10
   private var reconnectTask: Task<Void, Never>?
+  /// Fetches the token and opens the socket for the current connection attempt.
+  private(set) var connectTask: Task<Void, Never>?
 
   // Watchdog: detect stale connections where WebSocket dies silently
   private var watchdogTask: Task<Void, Never>?
@@ -208,8 +207,8 @@ class TranscriptionService: @unchecked Sendable {
     let sendCompletionQueueForTesting = DispatchQueue(label: "TranscriptionService.sendCompletionForTesting")
     /// Test seam: when set, `connect()` calls this instead of fetching auth and opening a socket.
     var connectHookForTesting: (() -> Void)?
-    /// DEBUG test seam: replaces the auth-header lookup made before each connect.
-    var authHeaderHookForTesting: (() async throws -> String)?
+    /// Test seam: replaces the auth token fetch that precedes opening a socket.
+    var authHeaderForTesting: (@Sendable () async throws -> String)?
     /// Test seam: replaces the exponential reconnect backoff delay.
     var reconnectDelayOverrideForTesting: TimeInterval?
   #endif
@@ -239,6 +238,9 @@ class TranscriptionService: @unchecked Sendable {
     return batch.generation != socketGeneration
   }
 
+  /// Only this session may open a new socket or receive buffered speech.
+  let account: RuntimeOwnerAuthorizationSnapshot?
+
   // MARK: - Initialization
 
   /// Initialize the transcription service for streaming.
@@ -253,13 +255,13 @@ class TranscriptionService: @unchecked Sendable {
     conversationRole: MeetingConversationBoundaryPolicy.Role = .ambient,
     account: RuntimeOwnerAuthorizationSnapshot? = nil
   ) throws {
+    self.account = account
     self.apiKey = ""  // Not needed — Python backend uses Firebase auth
     self.language = language
     self.streamingMode = mode
     self.contextKeywords = Self.sanitizedContextKeywords(contextKeywords)
     self.clientConversationId = clientConversationId?.trimmingCharacters(in: .whitespacesAndNewlines)
     self.conversationRole = conversationRole
-    self.account = account
     log(
       "TranscriptionService: Initialized for \(mode == .conversation ? "/v4/listen" : "/v2/voice-message/transcribe-stream"), language=\(language), contextKeywords=\(self.contextKeywords.count)"
     )
@@ -271,6 +273,7 @@ class TranscriptionService: @unchecked Sendable {
   ///   - language: Language code
   ///   - forBatchOnly: Must be true
   init(apiKey: String? = nil, language: String = "en", forBatchOnly: Bool) throws {
+    self.account = nil
     guard forBatchOnly else {
       throw TranscriptionError.webSocketError("Use init(language:) for streaming mode")
     }
@@ -281,7 +284,6 @@ class TranscriptionService: @unchecked Sendable {
     self.contextKeywords = []
     self.clientConversationId = nil
     self.conversationRole = .ambient
-    self.account = nil
     log("TranscriptionService: Initialized for batch (PTT) mode via Python backend")
   }
 
@@ -344,6 +346,8 @@ class TranscriptionService: @unchecked Sendable {
     // `isConnected`: a connected stop must still send on this socket.
     let unsent = discardBufferedAudio ? Data() : flushOrTakePendingAudio()
     shouldReconnect = false
+    connectTask?.cancel()
+    connectTask = nil
     reconnectTask?.cancel()
     reconnectTask = nil
     watchdogTask?.cancel()
@@ -691,6 +695,18 @@ class TranscriptionService: @unchecked Sendable {
 
   // MARK: - Private Methods (Connection)
 
+  private func authHeaderForConnect() async throws -> String {
+    #if DEBUG
+      if let authHeaderForTesting { return try await authHeaderForTesting() }
+    #endif
+    let authService = await MainActor.run { AuthService.shared }
+    if let account {
+      return try await authService.getAuthHeader(
+        forceRefresh: self.reconnectAttempts > 0, expectedUserId: account.ownerID)
+    }
+    return try await authService.getAuthHeader(forceRefresh: self.reconnectAttempts > 0)
+  }
+
   /// False once the recording's account has signed out or been replaced. Ends the service then: the
   /// error is final, and no one but that account may receive the audio held here.
   private func accountIsCurrent() -> Bool {
@@ -721,34 +737,27 @@ class TranscriptionService: @unchecked Sendable {
       return
     }
     // Always use Firebase auth for Python backend
-    Task { [weak self] in
+    connectTask = Task { [weak self] in
       guard let self = self else { return }
       do {
-        #if DEBUG
-          if let hook = self.authHeaderHookForTesting { _ = try await hook() }
-        #endif
-        let authService = await MainActor.run { AuthService.shared }
-        let authHeader: String
-        if let account = self.account {
-          authHeader = try await authService.getAuthHeader(
-            forceRefresh: self.reconnectAttempts > 0, expectedUserId: account.ownerID)
-        } else {
-          authHeader = try await authService.getAuthHeader(forceRefresh: self.reconnectAttempts > 0)
+        let authHeader = try await self.authHeaderForConnect()
+        await MainActor.run {
+          // `stop()` also runs on the main actor, possibly while the token was being fetched.
+          guard self.accountIsCurrent(), self.shouldReconnect else { return }
+          self.connectToBackend(authHeader: authHeader)
         }
-        // The sign-in can take seconds; the recording may have stopped or changed hands meanwhile.
-        guard self.accountIsCurrent(), self.shouldReconnect else { return }
-        self.connectToBackend(authHeader: authHeader)
       } catch {
-        // A replaced account is final, whatever the sign-in reported.
-        guard self.accountIsCurrent() else { return }
-        logError("TranscriptionService: Failed to get auth token", error: error)
-        switch error {
-        case AuthError.notSignedIn, AuthError.userChangedDuringRequest:
-          self.onError?(TranscriptionError.connectionFailed(error))
-        default:
-          // Offline, the token refresh fails before the socket is even tried. That is the
-          // same outage as an unreachable socket and gets the same reconnect budget.
-          self.cleanupAndReconnect()
+        await MainActor.run {
+          guard self.accountIsCurrent(), self.shouldReconnect else { return }
+          logError("TranscriptionService: Failed to get auth token", error: error)
+          switch error {
+          case AuthError.notSignedIn, AuthError.userChangedDuringRequest:
+            self.stop(discardBufferedAudio: true)
+            self.onError?(TranscriptionError.connectionFailed(error))
+          default:
+            // A transient token refresh failure uses the same budget as an unreachable socket.
+            self.cleanupAndReconnect()
+          }
         }
       }
     }

@@ -8,6 +8,7 @@ allowed are the backfill stamps and the notes marker the backfill drains itself.
 import asyncio
 import json
 import os
+import time
 from concurrent.futures import ThreadPoolExecutor
 from copy import deepcopy
 from datetime import datetime, timedelta, timezone
@@ -22,6 +23,7 @@ from database import conversations_v3 as store
 from database import conversations_v3_backfill_runs as runs
 from database import conversations_v3_leases as leases
 from database import conversations_v3_processing as writers
+from utils.conversations import media_disclosure
 from utils.conversations.processing_trigger import ProcessingTrigger
 from utils.conversations.v3 import backfill, outline, service
 from tests.unit.test_conversations_v3_review import AT, builder  # noqa: F401
@@ -770,6 +772,49 @@ async def test_drain_reaches_python_notes_behind_saturated_foreign_page(direct, 
         assert collection.document.call_args_list == [((first[-1].id,), {})] * 2
         decode.assert_called_once_with('u', tail, data={})
         assert pending == {doc.id for doc in first}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('read', ['unreadable', 'releasing'])
+async def test_a_row_that_waits_for_a_deletion_keeps_its_owed_notes(direct, monkeypatch, read):
+    """The real pass stops before it begins. The row is not settled, and the next step is not at once."""
+    row = legacy('c', AT, 40, v3_derived=True, v3_backfill_process_pending=True)
+    ledger = Ledger(1, status='running')
+    ledger.run['partitions'][0]['status'] = 'notes'
+    monkeypatch.setattr(runs, 'get_run', ledger.get)
+    monkeypatch.setattr(runs, 'update_run', ledger.update)
+    monkeypatch.setattr(
+        store,
+        'pending_backfill_processing',
+        lambda *args, **kwargs: ([row] if row['v3_backfill_process_pending'] else [], None),
+    )
+    monkeypatch.setattr(leases, 'acquire', lambda *args: 'token')
+    released = Mock()
+    monkeypatch.setattr(leases, 'release', released)
+    card = Mock(
+        side_effect=media_disclosure.CardUnreadable if read == 'unreadable' else None,
+        return_value=media_disclosure.CardRead(None, holds_deleted=True, releasing=True),
+    )
+    monkeypatch.setattr(media_disclosure, 'read_card', card)
+    begin = Mock(return_value=writers.TERMINAL)
+    monkeypatch.setattr(writers, 'begin_processing', begin)
+    settle = Mock(side_effect=lambda *args, **kwargs: row.update(v3_backfill_process_pending=False) or 'settled')
+    monkeypatch.setattr(writers, 'settle_backfill_processing', settle)
+    enqueue = Mock()
+    monkeypatch.setattr(backfill, 'enqueue_step', enqueue)
+    monkeypatch.setattr(backfill, 'time', SimpleNamespace(time=lambda: 1000, monotonic=time.monotonic))
+
+    assert await backfill.run_step('u', RUN, 0, 'drain') == {'outcome': 'draining', 'remaining': 1}
+    settle.assert_not_called()
+    begin.assert_not_called()
+    released.assert_called_once()
+    assert enqueue.call_args.kwargs == {'schedule_at': 1000 + backfill.DELETION_RECHECK_SECONDS}
+    assert ledger.run['partitions'][0]['status'] == 'notes'
+
+    card.side_effect, card.return_value = None, media_disclosure.CardRead(row)
+    assert (await backfill.run_step('u', RUN, 0, 'drain'))['outcome'] == 'committed'
+    begin.assert_called_once()
+    settle.assert_called_once()
 
 
 def test_expired_backfill_page_never_calls_firestore(monkeypatch):

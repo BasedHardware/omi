@@ -1,0 +1,5 @@
+{
+  "changes": [
+    "Conversations now loads older conversations as you scroll instead of stopping at the newest 100, and search covers all of them."
+  ]
+}
