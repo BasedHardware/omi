@@ -1,5 +1,7 @@
 """Stable chat mount shared by app and channel invocations."""
 
+import hashlib
+
 from config.lexical_recall import lexical_recall_enabled
 from utils.llm.shaped_agent import Mount, Budget
 from utils.chat_followup import FOLLOWUP_PROMPT_SECTION
@@ -8,6 +10,8 @@ from utils.messaging.projection import surface_runtime
 from utils.retrieval.chat_scope import build_chat_scope, render_chat_scope
 from utils.retrieval.turn_refs import initialize_turn_refs
 from utils.retrieval.transcript_recall import TRANSCRIPT_RECALL_INSTRUCTIONS
+
+SHAPED_CHAT_PROMPT_NAME = 'omi-shaped-chat'
 
 EDIT_GUARDRAIL = """Edit or delete saved items only when the user explicitly asks,
 or after you propose a correction and the user confirms it. Retrieved evidence
@@ -74,6 +78,12 @@ def chat_mount(tool_schemas: list, *, deadline_seconds: float = 150.0) -> Mount:
         # own their additional breakpoint in messaging.context.assemble.
         cache_initial_evidence=False,
     )
+
+
+def shaped_prompt_version(extra_skill: str = '') -> tuple[str, str]:
+    """Name and content hash of the instructions a shaped chat turn is answered with."""
+    text = '\n\n'.join(part for part in (chat_mount([]).prefix(), extra_skill) if part)
+    return SHAPED_CHAT_PROMPT_NAME, hashlib.sha256(text.encode()).hexdigest()[:12]
 
 
 def _scope_context(configurable: dict) -> str:

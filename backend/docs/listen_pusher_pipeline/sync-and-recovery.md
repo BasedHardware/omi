@@ -417,6 +417,13 @@ An old progress timestamp alone cannot fail an active worker, override standby, 
 completed result. Inline coordinators retain terminal-write authority. See the
 [two-lane sync runbook](../runbooks/sync-two-lane.md) for recovery and retained-audio limits.
 
+On the Python route, authentication and Python batch status reads share
+`SYNC_STATUS_READ_DEADLINE_SECONDS` from request arrival (default 8 seconds, 0 disables both limits).
+An auth timeout returns 503 with `auth_deadline_exceeded` and `Retry-After: 1`.
+After authentication, an expired batch read returns 200 with `processing` and a 3-second poll hint.
+A transient Firestore transport failure during the status transaction returns 503 with
+`Retry-After: 10`. None of these responses acknowledges audio custody.
+
 ### Sync backfill handler-budget deferral (Cloud Run request timeout)
 
 `backend-sync-backfill` runs each Cloud Tasks sync job inside one `POST /v2/sync-jobs/run` request. Stale sequencer epochs and no-op
@@ -881,6 +888,10 @@ clamped to 60..1800, `0` withdraws it) is sent to phones as `end_silence_seconds
 `X-Omi-Upload-Trace: sealed=<epoch>;first=<epoch>;gate=<label>;attempts=<n>` on `/v2/sync-local-files` is measurement only:
 `omi_sync_seal_to_accept_seconds{gate}` records how long the batch's oldest file waited on the phone and which gate held it. A malformed
 header is ignored. The trace's `in_flight` label applies to a WAL that became ready during an active transfer pass.
+`returned=<n>` follows: n of the files had been lost from the phone's list and were found again. An app that counts them sends 0 too.
+`omi_sync_returned_recordings_total{outcome,platform,build_band}` adds n when the batch pipeline accepts the upload: `new` when it
+admits it, also without speech, and `repeat` when it answers from what it has: the same upload again or, for an iOS account on the
+Python engine, sound that other uploads had brought whole. The few answers that end before the pipeline are not counted.
 
 These optional headers label latency and never control admission, processing priority, or custody:
 
@@ -1042,6 +1053,8 @@ The drain checks it at each step and before comparison, including for previously
 To stop, set `stopped=1` there (create if absent), then remove the override. Each admission checks that document. A concurrent stop fences the final write. Read the same document for `segments=1000` and positive `cross_upload_pairs`. Missing counts mean incomplete. Report exact and approximate matches separately to SCA-5943.
 
 ## Held audio replay acknowledgement
+
+Only the held WAV GET has a [90-second minimum](changes/2026-12-25-held-wav-preparation.md) to finish authorization and prepare the response. Flutter's 120-second attempt includes the transfer.
 
 [Audio downloads](changes/2026-12-22-held-audio-download-timeout.md) preserve custody. Optional manifest [failure counts](changes/2026-12-19-held-replay.md) omit IDs. POST saves a new conversation before settling jobs. [Rejoins](changes/2026-12-24-held-rejoin.md) update an unchanged, completed, unmarked owner row and settle all jobs atomically. A deleted target returns 404. A competing edit or retention marker returns 409. A retry needs matching job and conversation receipts.
 

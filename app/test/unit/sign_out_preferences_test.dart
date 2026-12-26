@@ -10,6 +10,7 @@ import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/pages/settings/sign_out.dart';
 import 'package:omi/services/devices/accessory_setup.dart';
 import 'package:omi/services/wals/deleted_account_uids.dart';
+import 'package:omi/utils/firmware_update_hold.dart';
 import 'package:omi/utils/wal_file_manager.dart';
 
 void main() {
@@ -35,6 +36,15 @@ void main() {
     expect(prefs.getString('deviceName'), 'Omi');
     expect(prefs.getInt('doubleTapAction'), 2);
     expect(prefs.getBool('showShortConversations'), isTrue);
+  });
+
+  test('a pendant that refused an update is still not offered it after sign out', () async {
+    await (await FirmwareUpdateHold.load()).hold(deviceId: 'AA:BB', version: '3.0.26');
+    await clearPreferencesForSignOut();
+    await SharedPreferencesUtil.init();
+    final pendant = BtDevice(id: 'AA:BB', name: 'Omi', type: DeviceType.omi, rssi: -40, firmwareRevision: '3.0.21');
+    expect(await FirmwareUpdateHold.heldFor(pendant, '3.0.26'), isTrue);
+    expect(FirmwareUpdateHold.mayOffer(pendant, '3.0.27'), isFalse);
   });
 
   test('sign out clears account-scoped values', () async {

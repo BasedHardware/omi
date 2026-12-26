@@ -45,6 +45,7 @@ import 'package:omi/pages/paywall/value_moment_paywall.dart';
 import 'package:omi/providers/connectivity_provider.dart';
 import 'package:omi/providers/conversation_provider.dart';
 import 'package:omi/providers/integration_provider.dart';
+import 'package:omi/providers/transcription_pending_conversations.dart';
 import 'package:omi/providers/usage_provider.dart';
 import 'package:omi/pages/settings/integrations_page.dart' show IntegrationApp, IntegrationsPage;
 import 'package:omi/services/audio_download_service.dart';
@@ -128,7 +129,17 @@ const int _transcriptTabIndex = 1;
 @visibleForTesting
 bool conversationDetailShowsDeveloperTools() => kDebugMode || SharedPreferencesUtil().devModeEnabled;
 
-class ConversationDetailPage extends StatefulWidget {
+class ConversationDetailPage extends StatefulWidget implements OmiPanePage {
+  /// Every page that shows the detail provider's open conversation. There is one provider, so two of
+  /// them are never on screen together.
+  static const Object group = 'conversation-detail';
+
+  @override
+  Object get paneGroup => group;
+
+  @override
+  Object get paneKey => conversation.id;
+
   final ServerConversation conversation;
 
   /// Kept for existing callers; it no longer changes navigation (back always pops).
@@ -242,6 +253,54 @@ class ConversationDetailPageState extends State<ConversationDetailPage>
   bool _providerInitialized = false;
   late final String _routeUid;
   late final int _routeIdentityEpoch;
+
+  /// How many of these pages are mounted. More than one share the provider.
+  static int _pages = 0;
+
+  OmiPanesController? _panes;
+  ModalRoute<Object?>? _route;
+  bool _rebinding = false;
+
+  /// What this page last showed as its own, and the page built from it.
+  late ServerConversation _bound = widget.conversation;
+  Widget? _ownPage;
+
+  /// Holds a page still while it leaves, after the provider went back to the page under it.
+  final SnapshotController _leaving = SnapshotController();
+
+  bool get _holdsProvider => _detailProvider.isOpen(_bound.id);
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _route = ModalRoute.of(context);
+    final panes = OmiPanes.controllerOf(context);
+    if (identical(panes, _panes)) return;
+    _panes?.removeListener(_onPanesChanged);
+    _panes = panes?..addListener(_onPanesChanged);
+  }
+
+  /// Back on an earlier conversation, the provider still holds the later one: take it back.
+  void _onPanesChanged() {
+    final route = _route;
+    if (!mounted || route == null) return;
+    if (!route.isActive) {
+      if (_pages > 1) _leaving.allowSnapshotting = true;
+      return;
+    }
+    if (_rebinding || !_providerInitialized || _holdsProvider || !_panes!.isVisible(route)) return;
+    _rebinding = true;
+    // After the frame that froze the page on its way out.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _rebinding = false;
+      if (!mounted || _holdsProvider || !_panes!.isVisible(route)) return;
+      _detailProvider.setCachedConversation(_bound);
+      ConversationDetailPage._selectDay(_detailProvider, context.read<ConversationProvider>(), _bound);
+      unawaited(_detailProvider.initConversation());
+      unawaited(_detailProvider.refreshConversation());
+    });
+    WidgetsBinding.instance.ensureVisualUpdate();
+  }
 
   void _onRouteIdentityChanged() {
     if (mounted) setState(() {});
@@ -384,6 +443,7 @@ class ConversationDetailPageState extends State<ConversationDetailPage>
 
   /// Experimental design: the header scrolls away with the open tab's content.
   final _headerScroll = ConversationScrollingHeaderController(2);
+  final _tabsKey = GlobalKey(debugLabel: 'conversation tabs');
 
   late final AnimationController _tabsReveal = AnimationController(
     vsync: this,
@@ -450,7 +510,7 @@ class ConversationDetailPageState extends State<ConversationDetailPage>
         controller.offset.abs() < 0.001 &&
         !_tabScrollInProgress &&
         !_liveEndRequested &&
-        ModalRoute.isCurrentOf(context) != false &&
+        OmiPanes.isVisible(context) &&
         SharedPreferencesUtil().uid == _routeUid &&
         AnalyticsManager.identityEpoch == _routeIdentityEpoch;
   }
@@ -528,7 +588,7 @@ class ConversationDetailPageState extends State<ConversationDetailPage>
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _summaryOpenCheckQueued = false;
       if (!mounted || !_summaryOpenPending) return;
-      if (ModalRoute.isCurrentOf(context) == false) {
+      if (!OmiPanes.isVisible(context)) {
         _summaryOpenPending = false;
         return;
       }
@@ -565,13 +625,19 @@ class ConversationDetailPageState extends State<ConversationDetailPage>
     });
   }
 
-  /// The reader moved to the Summary tab after reading the transcript. A tab the page chose itself
+  /// The reader moved to a written summary after reading the transcript. A tab the page chose itself
   /// is not a choice of theirs. A tapped tab changes before the tap is reported ([_onDetailTabTap]),
   /// so whose choice it was is read just after.
   void _offerProAfterTranscript(ConversationTab tab) {
     final since = _transcriptShownAt;
     if (tab != ConversationTab.summary || since == null) return;
     if (DateTime.now().difference(since) < ValueMomentPaywall.summaryDwell) return;
+    final read = _detailProvider.conversationOrNull;
+    if (read == null || read.transcriptSegments.isEmpty || !ValueMomentPaywall.summarized(read)) return;
+    if (_detailProvider.loadingReprocessConversation ||
+        _detailProvider.getDisplayedSummarySelection().content.trim().isEmpty) {
+      return;
+    }
     scheduleMicrotask(() {
       if (!mounted || !_hasExplicitTabSelection && !_tabDragStartedOnTranscript) return;
       unawaited(ValueMomentPaywall.proMoment(context, ProMoment.transcriptTab));
@@ -581,6 +647,7 @@ class ConversationDetailPageState extends State<ConversationDetailPage>
   @override
   void initState() {
     super.initState();
+    _pages++;
     if (widget.revealTabs) _tabsReveal.forward();
     _routeUid = SharedPreferencesUtil().uid;
     _routeIdentityEpoch = AnalyticsManager.identityEpoch;
@@ -591,7 +658,7 @@ class ConversationDetailPageState extends State<ConversationDetailPage>
     _liveRefresher = LiveConversationRefresher(
         read: () => _detailProvider.conversationOrNull,
         refresh: _detailProvider.refreshConversation,
-        inFront: () => mounted && ModalRoute.of(context)?.isCurrent != false)
+        inFront: () => mounted && OmiPanes.isVisible(context) && _holdsProvider)
       ..start();
     // Reliability experiment fast_end_feedback: after this conversation is ended (from this page or any
     // other way), the app's waiting requests return it when it is committed with its outline and when its
@@ -698,8 +765,7 @@ class ConversationDetailPageState extends State<ConversationDetailPage>
     if (_resultViewedRecorded || !mounted || identityEpoch != AnalyticsManager.identityEpoch) return;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (_resultViewedRecorded || !mounted || identityEpoch != AnalyticsManager.identityEpoch) return;
-      final route = ModalRoute.of(context);
-      if (route != null && !route.isCurrent) return;
+      if (!OmiPanes.isVisible(context)) return;
       final conversation = provider.conversationOrNull;
       if (conversation == null ||
           conversation.id.isEmpty ||
@@ -831,12 +897,15 @@ class ConversationDetailPageState extends State<ConversationDetailPage>
 
   @override
   void dispose() {
+    _pages--;
+    _panes?.removeListener(_onPanesChanged);
+    _leaving.dispose();
     WidgetsBinding.instance.removeObserver(this);
     AnalyticsManager.identityChanges.removeListener(_onRouteIdentityChanged);
     final summaryShownAt = _summaryShownAt;
     if (summaryShownAt != null && DateTime.now().difference(summaryShownAt) >= ValueMomentPaywall.summaryDwell) {
       ValueMomentPaywall.offer(PaywallMoment.ahaFirstSummary,
-          conversation: _detailProvider.conversationOrNull ?? widget.conversation);
+          conversation: _holdsProvider ? _detailProvider.conversationOrNull! : _bound);
     }
     // Leaving mid-pass auto-confirms it: one summary update for the labels already saved.
     _detailProvider.leaveSpeakerLabelingSession(widget.conversation.id);
@@ -946,16 +1015,12 @@ class ConversationDetailPageState extends State<ConversationDetailPage>
       OmiFeedback.error(context, context.l10n.captureRecordingOpenFailed);
       return;
     }
-    Navigator.pushReplacement(
-      context,
-      omiPageRoute(
-        builder: (_) => ConversationDetailPage(
-          conversation: target,
-          isFromOnboarding: widget.isFromOnboarding,
-          initialTab: selectedTab,
-        ),
-      ),
+    final page = ConversationDetailPage(
+      conversation: target,
+      isFromOnboarding: widget.isFromOnboarding,
+      initialTab: selectedTab,
     );
+    omiReplace(context, omiPageRoute<dynamic>(builder: (_) => page, page: page));
   }
 
   /// Separation is sticky on the server; afterwards the detail and the list
@@ -1024,7 +1089,12 @@ class ConversationDetailPageState extends State<ConversationDetailPage>
           ConnectivityProvider.showNoInternetDialog(context);
           break;
         }
-        if (ValueMomentPaywall.regeneratedBefore()) {
+        // Nothing to write a summary from, or a request that would be refused: no offer, not counted.
+        if (provider.canReprocess &&
+            provider.conversation.transcriptSegments.isNotEmpty &&
+            !provider.conversation.isLocked &&
+            !TranscriptionPendingConversations.shows(provider.conversation) &&
+            ValueMomentPaywall.regeneratedBefore()) {
           if (!await ValueMomentPaywall.proMoment(context, ProMoment.regenerateSummary)) break;
           if (!mounted || provider.loadingReprocessConversation) break;
         }
@@ -1088,7 +1158,7 @@ class ConversationDetailPageState extends State<ConversationDetailPage>
     final conversation = provider.conversation;
     if (!await confirmConversationDelete(context, conversation) || !context.mounted) return;
     final listContext = Navigator.of(context).context;
-    Navigator.pop(context, {'deleted': true}); // Close detail page
+    omiPop(context, {'deleted': true}); // Close detail page
     unawaited(deleteConversationsWithUndo(listContext, [conversation]));
   }
 
@@ -1276,7 +1346,6 @@ class ConversationDetailPageState extends State<ConversationDetailPage>
   /// written first so a failure lands here, not as an unhandled error behind the sheet.
   Future<void> _exportTranscript(ConversationDetailProvider provider) async {
     if (_isSharing) return; // one export or share at a time, Try Again included
-    if (!await ValueMomentPaywall.proMoment(context, ProMoment.export) || !mounted || _isSharing) return;
     final l10n = context.l10n;
     final dates = OmiDateFormat.of(context);
     final origin = shareSheetOrigin(_shareButtonKey);
@@ -1285,6 +1354,9 @@ class ConversationDetailPageState extends State<ConversationDetailPage>
       final conversation = provider.conversation;
       final file = await writeConversationTranscript(conversation, dates: dates, l10n: l10n);
       if (!mounted) return;
+      if (conversation.transcriptSegments.any((line) => line.text.trim().isNotEmpty)) {
+        if (!await ValueMomentPaywall.proMoment(context, ProMoment.export) || !mounted) return;
+      }
       setState(() => _isSharing = false);
       await shareConversationTranscriptFile(file, conversation, sharePositionOrigin: origin);
     } catch (e) {
@@ -1462,6 +1534,7 @@ class ConversationDetailPageState extends State<ConversationDetailPage>
   /// Ask about this conversation (#4515), from the bottom bar's Ask button or Ask Omi bar. Chat is a
   /// pushed page (D1).
   void _openAskOmi(ConversationDetailProvider provider) {
+    if (OmiPanes.askOmiBeside(context)) return;
     trackConversationAction(ConversationActionAction.askOmi, ConversationActionSurface.detailBody);
     final convo = provider.conversation;
     trackConversationAskOpened(
@@ -1817,13 +1890,24 @@ class ConversationDetailPageState extends State<ConversationDetailPage>
 
   // One group for the page's frosted controls, top bar and footer: one read of the page for all.
   @override
-  Widget build(BuildContext context) => FooterGlassGroup(child: _page(context));
+  Widget build(BuildContext context) {
+    final page = _page(context);
+    return FooterGlassGroup(
+      child: _pages > 1 ? SnapshotWidget(controller: _leaving, mode: SnapshotMode.permissive, child: page) : page,
+    );
+  }
 
   Widget _page(BuildContext context) {
     // Empty shell on first build (before initState's setCachedConversation
     // post-frame); after init, an unresolved conversation pops the route.
     final detailProvider = context.watch<ConversationDetailProvider>();
     final conversation = detailProvider.conversationOrNull;
+    // Another conversation page has the provider: stay as this one left off.
+    if (_panes != null && !_holdsProvider) {
+      if (_ownPage case final page?) return page;
+    } else if (conversation != null) {
+      _bound = conversation;
+    }
     context.select<CaptureProvider?, (LivePreviewController?, bool, bool, String?)>((capture) => (
           capture?.livePreview,
           capture?.liveWordsShown ?? false,
@@ -1859,10 +1943,8 @@ class ConversationDetailPageState extends State<ConversationDetailPage>
     if (conversation == null) {
       if (_providerInitialized) {
         WidgetsBinding.instance.addPostFrameCallback((_) {
-          if (!mounted) return;
-          if (Navigator.of(context).canPop()) {
-            Navigator.of(context).pop();
-          }
+          if (!mounted || !OmiPanes.isVisible(context)) return;
+          if (Navigator.of(context).canPop()) omiPop(context);
         });
       }
       return const Scaffold();
@@ -1876,7 +1958,7 @@ class ConversationDetailPageState extends State<ConversationDetailPage>
         (context.select<ConversationsV3Provider?, bool>((p) => p?.v3 ?? false) &&
             conversation.v3?.tileState == ConversationTileState.live);
 
-    return MessageListener<ConversationDetailProvider>(
+    return _ownPage = MessageListener<ConversationDetailProvider>(
       showError: (error) {
         switch (error) {
           case 'REPROCESS_FAILED':
@@ -1973,8 +2055,12 @@ class ConversationDetailPageState extends State<ConversationDetailPage>
                 // conversation (D2), and the iOS edge swipe always goes back.
                 onTap: _closeSearchIfEmpty,
                 child: Builder(builder: (context) {
-                  final scrolls = ExperimentalDesign.of(context);
-                  final summaryHidden = scrolls && !_endKeepsPage && _hidesSummaryTab(conversation);
+                  final experimental = ExperimentalDesign.of(context);
+                  // On a short landscape phone a fixed title and tab row leave the text too little
+                  // room. The height is the window's, not what the keyboard leaves: moving the title
+                  // while it is being edited would drop the edit.
+                  final scrolls = experimental || MediaQuery.sizeOf(context).height < 520;
+                  final summaryHidden = experimental && !_endKeepsPage && _hidesSummaryTab(conversation);
                   _followSummaryTab(summaryHidden);
                   final header = <Widget>[
                     // Title and facts, shared by both tabs (#17297), then the tab row (v3).
@@ -2019,6 +2105,8 @@ class ConversationDetailPageState extends State<ConversationDetailPage>
                   // Each tab owns the page's side margin, so a section can scroll edge to edge
                   // (the Summary tab's screenshot strip) instead of clipping at the margin.
                   final Widget tabs = NotificationListener<ScrollNotification>(
+                    // Folding and rotating move the pages between the two layouts below.
+                    key: _tabsKey,
                     onNotification: _onDetailTabScroll,
                     child: TabBarView(
                       controller: _controller,
@@ -2135,6 +2223,7 @@ class ConversationDetailPageState extends State<ConversationDetailPage>
                     },
                     mode: ConversationBottomBarMode.detail,
                     onAskOmi: () => _openAskOmi(detailProvider),
+                    askOmiBeside: OmiPanes.askOmiBeside(context),
                     askDimmed: _arrivalDim,
                     selectedTab: selectedTab,
                     conversation: conversation,

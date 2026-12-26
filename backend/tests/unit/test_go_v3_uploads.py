@@ -254,12 +254,40 @@ def test_go_wake_runs_the_builder_trigger_python_uses(wake):
     assert wake.changed.call_count == 1
 
 
-@pytest.mark.parametrize('bound', [True, False])
-def test_erasing_a_stamped_source_also_tells_go(monkeypatch, bound):
+@pytest.mark.parametrize('bound,go_runs', [(True, True), (True, False), (False, True), (False, False)])
+def test_erasing_a_source_also_tells_go(monkeypatch, bound, go_runs):
     strict = StrictFirestore()
+    monkeypatch.setattr(
+        store.go_conversation_purge, 'workerd_url', lambda: 'https://workerd.invalid' if go_runs else ''
+    )
     monkeypatch.setattr(store, 'get_firestore_client', lambda: strict)
     row = {'recording': True, 'status': 'completed', 'claims': [], 'v3_audio_purge_pending': True}
     strict.rows[('users', UID, 'conversations', 'go')] = {**row, **({'sync_batch_session_id': 'go'} if bound else {})}
     assert store.claim_audio_purge(UID, 'go', go_closed={'go'}, firestore_client=strict)
     notices = [value for value in strict.rows.values() if value.get('go_owner')]
-    assert [(n['go_owner'], n['conversation_id']) for n in notices] == ([(UID, 'go')] if bound else [])
+    assert [(n['go_owner'], n['conversation_id']) for n in notices] == ([(UID, 'go')] if bound or go_runs else [])
+
+
+@pytest.mark.parametrize(
+    'end,go_runs,told', [('go', True, ['go', 'python']), ('other', True, ['go']), ('go', False, [])]
+)
+def test_erasing_a_recording_tells_go_about_every_row_that_ends_at_it(monkeypatch, end, go_runs, told):
+    strict = StrictFirestore()
+    monkeypatch.setattr(
+        store.go_conversation_purge, 'workerd_url', lambda: 'https://workerd.invalid' if go_runs else ''
+    )
+    recording, merged = (('users', UID, 'conversations', cid) for cid in ('go', 'python'))
+    strict.rows[recording] = {
+        'recording': True,
+        'status': 'completed',
+        'claims': [],
+        'v3_audio_purge_pending': True,
+        'sync_merged_from': ['python'],
+    }
+    strict.rows[merged] = {'deleted': True, 'sync_merged_into': end}
+    strict.rows[('users', UID, 'conversations', 'other')] = {'status': 'completed'}
+    asked = store.go_purge_sources(UID, 'go', firestore_client=strict)
+    claim = store.claim_audio_purge(UID, 'go', go_closed=asked, firestore_client=strict)
+    assert sorted(asked) == sorted(n['conversation_id'] for n in strict.rows.values() if n.get('go_owner')) == told
+    # Nothing proves that Go saved audio under it, so its own is left alone.
+    assert claim and claim.go_source_ids == () and 'v3_audio_erased' not in strict.rows[merged]

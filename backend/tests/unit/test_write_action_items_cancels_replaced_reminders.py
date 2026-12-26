@@ -23,7 +23,8 @@ os.environ.setdefault(
     "omi_ZwB2ZNqB2HHpMK6wStk7sTpavJiPTFg7gXUHnc4tFABPU6pZ2c2DKgehtfgi4RZv",
 )
 
-from utils.conversations import process_conversation
+from database.conversation_markers import ConversationMarkersUnavailable
+from utils.conversations import export_marker, process_conversation
 
 DUE = datetime(2026, 9, 21, 9, tzinfo=timezone.utc)
 
@@ -60,7 +61,7 @@ def writer(monkeypatch):
     monkeypatch.setattr(
         process_conversation.action_items_db,
         "create_action_items_batch",
-        lambda uid, data, document_ids=None: [(document_ids or [None])[0] or "new-task"][: len(data)],
+        lambda uid, data, document_ids=None, **kw: [(document_ids or [None])[0] or "new-task"][: len(data)],
     )
     monkeypatch.setattr(process_conversation.action_items_db, "delete_action_items_for_conversation", MagicMock())
     monkeypatch.setattr(
@@ -201,3 +202,23 @@ def test_failed_post_create_reminder_read_does_not_fail_committed_processing(mon
         reason='other',
         outcome='degraded',
     )
+
+
+OLD = [{"id": "old-open", "description": "Send the budget", "due_at": DUE, "completed": False}]
+
+
+def test_old_tasks_stay_while_the_deletion_marker_cannot_be_read(monkeypatch, writer):
+    monkeypatch.setattr(export_marker, 'deleted_ids', MagicMock(side_effect=ConversationMarkersUnavailable('down')))
+    monkeypatch.setattr(export_marker.time, 'sleep', lambda _seconds: None)
+    with pytest.raises(ConversationMarkersUnavailable):
+        _write(monkeypatch, writer, OLD)
+    writer.action_items_db.delete_action_items_for_conversation.assert_not_called()
+    writer.delete_action_item_vectors_batch.assert_not_called()
+    writer.sync_action_item_reminder.assert_not_called()
+
+
+def test_a_deleted_conversation_gets_no_new_tasks_in_place_of_its_old_ones(monkeypatch, writer):
+    monkeypatch.setattr(export_marker, 'deleted_ids', lambda _uid, ids: set(ids))
+    _write(monkeypatch, writer, OLD)
+    writer.action_items_db.delete_action_items_for_conversation.assert_not_called()
+    writer.emit_product_event.assert_not_called()

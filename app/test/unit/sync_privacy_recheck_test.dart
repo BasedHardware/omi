@@ -204,9 +204,10 @@ void main() {
     await expectLater(upload(), rejected);
     final shared = SyncUploadGate.instance;
     var confirmed = false;
+    var saved = false;
     final provider = UserProvider(
         pendantJournal: _NoJournal(),
-        privateCloudSyncFetcher: () async => false,
+        privateCloudSyncFetcher: () async => saved,
         privateCloudSyncSetter: (_) async => confirmed);
     addTearDown(provider.dispose);
     await provider.loadPrivateCloudSyncStatus();
@@ -218,6 +219,11 @@ void main() {
     expect(shared.isRecordingWaiting(filePath: file.path), isFalse);
     expect(await provider.setPrivateCloudSync(false), isTrue);
     expect(shared.isRecordingWaiting(filePath: file.path), isTrue);
+    // Saved, but answered with an error.
+    confirmed = false;
+    saved = true;
+    expect(await provider.setPrivateCloudSync(true), isTrue);
+    expect(shared.isRecordingWaiting(filePath: file.path), isFalse);
   });
 
   test('legacy privacy, BYOK and missing identity never wake', () async {
