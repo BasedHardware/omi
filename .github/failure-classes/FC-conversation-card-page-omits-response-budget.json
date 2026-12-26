@@ -1,0 +1,16 @@
+{
+  "schema_version": 1,
+  "id": "FC-conversation-card-page-omits-response-budget",
+  "family": "work-bounded-resumable",
+  "violated_contract": "The hosted conversation list must fit the serialized tool response budget for cards as well as transcripts. Pagination must never skip an omitted card because the response hit the size budget before the requested count.",
+  "canonical_prevention": "Measure escaped wire output for admitted cards, including both tool payload representations. Use the existing keyset cursor after the last emitted row and return an explicit smaller-fields error when a single card cannot fit.",
+  "canonical_prevention_artifact": [
+    "backend/tests/unit/test_mcp_batch_tools.py"
+  ],
+  "evidence_prs": [],
+  "scope_hints": [
+    "backend/utils/mcp_server/handlers/conversations.py",
+    "backend/utils/mcp_server/payloads.py"
+  ],
+  "status": "open"
+}

@@ -1,0 +1,16 @@
+WITH samples AS (
+ SELECT timestamp, distinct_id AS actor, properties.$os AS os, properties.capture_source AS src, properties.capture_mode AS mode, toString(properties.battery_observation_build) AS build, toFloat64OrNull(toString(properties.battery_interval_seconds)) AS seconds, toUnixTimestamp64Milli(properties.battery_sample_at_ms) AS end_ms, toUnixTimestamp64Milli(properties.previous_battery_sample_at_ms) AS start_ms, toFloat64OrNull(toString(properties.battery_level)) AS end_level, toFloat64OrNull(toString(properties.previous_battery_level)) AS start_level,
+ properties.battery_interval_validity = 'same_build' AND toString(properties.battery_charging)='false' AND toString(properties.previous_battery_charging)='false' AND (properties.charging_observed_in_interval IS NULL OR toString(properties.charging_observed_in_interval)='false') AND start_level BETWEEN 0 AND 100 AND end_level BETWEEN 0 AND start_level AND seconds BETWEEN 300 AND 1200 AND end_ms > start_ms AND abs((end_ms-start_ms) / 1000.0 - seconds) <= 1 AS usable
+ FROM events WHERE event='Phone Battery Sample' AND properties.schema_version = 2 AND properties.$os IN ('Android','iOS') AND properties.$device_type = 'Mobile' AND {filters} AND (NOT (toDateTime(0) >= {filters.dateRange.from}) OR timestamp >= multiIf(dashboard_timeline = 'Daily · 30 days', today() - 29, dashboard_timeline = 'Weekly · 12 weeks', toDate(toStartOfWeek(today(), 1)) - 77, dashboard_timeline = 'Monthly · 6 months', addMonths(toStartOfMonth(today()), -5), today() - 30))
+), endpoint AS (
+ SELECT actor,os,build,end_ms,end_level,any(src) AS endpoint_src,any(mode) AS endpoint_mode
+ FROM samples WHERE src IN ('phone_mic','pendant','none') AND mode IN ('live','batch','none')
+ GROUP BY actor,os,build,end_ms,end_level HAVING uniqExact(tuple(src,mode))=1
+), paired AS (
+ SELECT s.timestamp AS ts,s.os AS os,s.src AS src,s.mode AS mode,s.seconds AS seconds,s.start_level-s.end_level AS drop_pp
+ FROM samples AS s INNER JOIN endpoint AS p ON s.actor=p.actor AND s.os=p.os AND s.build=p.build AND s.start_ms=p.end_ms AND s.start_level=p.end_level
+ WHERE s.usable AND s.src=p.endpoint_src AND s.mode=p.endpoint_mode
+ AND ((s.src='none' AND s.mode='none') OR (s.src IN ('phone_mic','pendant') AND s.mode IN ('live','batch')))
+)
+SELECT multiIf(src='none','No capture',src='phone_mic' AND mode='live','Phone mic · live',src='phone_mic','Phone mic · batch',mode='live','Pendant · live','Pendant · batch') AS capture, @@measures@@
+FROM paired GROUP BY capture ORDER BY multiIf(capture='No capture',1,capture='Phone mic · live',2,capture='Phone mic · batch',3,capture='Pendant · live',4,5) LIMIT 10

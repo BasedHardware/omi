@@ -3,17 +3,27 @@ from enum import Enum
 import math
 from typing import Any, Callable, Iterable, List, Literal, Mapping, Optional
 
-from zoneinfo import ZoneInfo
-
 from pydantic import BaseModel, Field, field_validator, model_validator
 from pydantic.json_schema import SkipJsonSchema
 
 from models.person_confidence import person_confidence
+from models.time_zone_admission import is_schedulable_time_zone
 
 
 class SaveFcmTokenRequest(BaseModel):
     fcm_token: str
     time_zone: str
+    registration_order: int | None = Field(default=None, strict=True, ge=1, le=9007199254740991)
+
+    @field_validator("time_zone")
+    @classmethod
+    def validate_timezone(cls, value: str) -> str:
+        stripped = value.strip()
+        if not stripped:
+            raise ValueError("time_zone must be a non-empty IANA timezone")
+        if not is_schedulable_time_zone(stripped):
+            raise ValueError("time_zone must be a schedulable IANA timezone")
+        return stripped
 
 
 class SyncUserTimeZoneRequest(BaseModel):
@@ -25,33 +35,17 @@ class SyncUserTimeZoneRequest(BaseModel):
         stripped = value.strip()
         if not stripped:
             raise ValueError("time_zone must be a non-empty IANA timezone")
-        try:
-            ZoneInfo(stripped)
-        except Exception as exc:
-            raise ValueError("time_zone must be a valid IANA timezone") from exc
+        if not is_schedulable_time_zone(stripped):
+            raise ValueError("time_zone must be a schedulable IANA timezone")
         return stripped
+
+
+class RemoveFcmTokenRequest(BaseModel):
+    fcm_token: str = Field(min_length=1, max_length=4096)
 
 
 class FcmTokenResponse(BaseModel):
     status: str
-
-
-class SendNotificationRequest(BaseModel):
-    uid: str
-    title: str
-    body: str
-    data: dict = Field(default_factory=dict)
-
-
-class SendAppNotificationRequest(BaseModel):
-    aid: str
-    message: str
-    uid: str
-
-
-class UploadProfile(BaseModel):
-    bytes: List[List[int]]
-    duration: int
 
 
 class CreatePerson(BaseModel):
@@ -179,10 +173,7 @@ class Person(BaseModel):
                 if learning_state != 'disabled':
                     data = {**data, 'voice_learning_state': 'learned'}
             elif learning_state in (None, 'learned'):
-                data = {
-                    **data,
-                    'voice_learning_state': 'pending' if data.get('voice_learning_outcome') else 'unknown',
-                }
+                data = {**data, 'voice_learning_state': 'unknown'}
         return data
 
     def refresh_confidence(self) -> None:

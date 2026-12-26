@@ -3,7 +3,7 @@ import io
 import re
 import wave
 from dataclasses import dataclass
-from typing import Any, Dict, List, Mapping, Optional, cast
+from typing import Any, Dict, List, Mapping, Optional, Tuple, cast
 
 import av
 import numpy as np
@@ -16,8 +16,15 @@ from utils.audio_timeline import (
     chunk_span_bounds,
     coverage_outcome,
     is_audio_timeline_v2,
-    segment_wall_window,
 )
+from utils.conversations.audio_placement import (
+    CAPTURE_RETRY_MIN_SHIFT_SECONDS,
+    capture_shift,
+    capture_window,
+    locate,
+    provisional_window,
+)
+from utils.conversations.teaching_placement import OMI_SPEAKER_CAPTURE_RETRY_TOTAL, recover_teaching_clip
 from utils.executors import db_executor, storage_executor, sync_executor, run_blocking
 from utils.metrics import OMI_AUDIO_TIMELINE_COVERAGE_TOTAL, OMI_PERSON_VOICE_LEARNING_TOTAL
 from utils.speaker_learning_policy import (
@@ -34,8 +41,13 @@ from utils.other.storage import (
     upload_person_speech_sample_from_bytes,
 )
 from utils.speaker_sample import verify_and_transcribe_sample, delete_sample_from_storage
+from utils.speaker_audio import legacy_speaker_clip_pcm
+from utils.other.audio_chunks import AudioChunkReadSession
 from utils.speaker_tag_prompts.clips import v2_relevant_timestamps
+from utils.stt import server_text_send
 from utils.stt.speaker_embedding import extract_embedding_from_bytes
+from database import speaker_auto_enroll as auto_enroll_db
+from utils.speakers import auto_enroll
 import logging
 
 logger = logging.getLogger(__name__)
@@ -132,6 +144,17 @@ def _trim_pcm_audio(pcm_data: bytes, sample_rate: int, start_sec: float, end_sec
     return np.concatenate(trimmed_samples).astype(np.int16).tobytes()
 
 
+# A Latin-script name: a capital letter, then any letters. With ASCII-only classes,
+# "Me llamo José", "Ich heiße Jürgen" and "Nazywam się Łukasz" matched nothing: the
+# trailing \b cannot fall inside a word. Python's re has no \p{Lu}, so the capital is
+# spelled out as every uppercase letter in Basic Latin through Latin Extended-B, plus
+# Latin Extended Additional for Vietnamese capitals such as "Ấ". The first letter must
+# still be uppercase, so "Ich bin müde" and "Tôi là đàn ông" name nobody.
+_LATIN_UPPERCASE = ''.join(
+    char for char in map(chr, [*range(0x0041, 0x0250), *range(0x1E00, 0x1F00)]) if char.isupper()
+)
+_LATIN_NAME = rf"[{_LATIN_UPPERCASE}][^\W\d_]*"
+
 # Language-specific patterns for speaker identification from text
 # Each pattern should have a capture group for the name.
 # The name is expected to be the last capture group.
@@ -140,53 +163,53 @@ SPEAKER_IDENTIFICATION_PATTERNS = {
         r"\b(Аз съм|аз съм|Казвам се|казвам се|Името ми е|името ми е)\s+([А-Я][а-я]*)\b",
     ],
     'ca': [  # Catalan
-        r"\b(Sóc|sóc|Em dic|em dic|El meu nom és|el meu nom és)\s+([A-Z][a-zA-Z]*)\b",
+        rf"\b(Sóc|sóc|Em dic|em dic|El meu nom és|el meu nom és)\s+({_LATIN_NAME})\b",
     ],
     'zh': [  # Chinese
         r"(我的名字是|我叫)\s*([\u4e00-\u9fa5]{2,5}?)(?:[，。！？、,.!?\s]|$)",
         r"(我是)\s*([\u4e00-\u9fa5]{2,4}?)(?:[，。！？、,.!?\s]|$)",
     ],
     'cs': [  # Czech
-        r"\b(Jsem|jsem|Jmenuji se|jmenuji se)\s+([A-Z][a-zA-Z]*)\b",
+        rf"\b(Jsem|jsem|Jmenuji se|jmenuji se)\s+({_LATIN_NAME})\b",
     ],
     'da': [  # Danish
-        r"\b(Jeg er|jeg er|Jeg hedder|jeg hedder|Mit navn er|mit navn er)\s+([A-Z][a-zA-Z]*)\b",
+        rf"\b(Jeg er|jeg er|Jeg hedder|jeg hedder|Mit navn er|mit navn er)\s+({_LATIN_NAME})\b",
     ],
     'de': [  # German
-        r"\b(ich bin|Ich bin|ich heiße|Ich heiße|mein Name ist|Mein Name ist)\s+([A-Z][a-zA-Z]*)\b",
+        rf"\b(ich bin|Ich bin|ich heiße|Ich heiße|mein Name ist|Mein Name ist)\s+({_LATIN_NAME})\b",
     ],
     'el': [  # Greek
         r"\b(Είμαι|είμαι|Με λένε|με λένε|Το όνομά μου είναι|το όνομά μου είναι)\s+([\u0370-\u03ff\u1f00-\u1fff]+)\b",
     ],
     'en': [  # English
-        r"\b(I am|I'm|i am|i'm|My name is|my name is)\s+([A-Z][a-zA-Z]*)\b",
-        r"\b([A-Z][a-zA-Z]*)\s+is my name\b",
+        rf"\b(I am|I'm|i am|i'm|My name is|my name is)\s+({_LATIN_NAME})\b",
+        rf"\b({_LATIN_NAME})\s+is my name\b",
     ],
     'es': [  # Spanish
-        r"\b(soy|Soy|me llamo|Me llamo|mi nombre es|Mi nombre es)\s+([A-Z][a-zA-Z]*)\b",
-        r"\b([A-Z][a-zA-Z]*)\s+es mi nombre\b",
+        rf"\b(soy|Soy|me llamo|Me llamo|mi nombre es|Mi nombre es)\s+({_LATIN_NAME})\b",
+        rf"\b({_LATIN_NAME})\s+es mi nombre\b",
     ],
     'et': [  # Estonian
-        r"\b(Ma olen|ma olen|Minu nimi on|minu nimi on)\s+([A-Z][a-zA-Z]*)\b",
+        rf"\b(Ma olen|ma olen|Minu nimi on|minu nimi on)\s+({_LATIN_NAME})\b",
     ],
     'fi': [  # Finnish
-        r"\b(Olen|olen|Minun nimeni on|minun nimeni on)\s+([A-Z][a-zA-Z]*)\b",
+        rf"\b(Olen|olen|Minun nimeni on|minun nimeni on)\s+({_LATIN_NAME})\b",
     ],
     'fr': [  # French
-        r"\b(je suis|Je suis|je m'appelle|Je m'appelle|mon nom est|Mon nom est)\s+([A-Z][a-zA-Z]*)\b",
+        rf"\b(je suis|Je suis|je m'appelle|Je m'appelle|mon nom est|Mon nom est)\s+({_LATIN_NAME})\b",
     ],
     'hi': [  # Hindi
         r"(मैं हूँ|मेरा नाम है)\s+([\u0900-\u097F]+)",
     ],
     'hu': [  # Hungarian
-        r"\b(Én vagyok|én vagyok|A nevem|a nevem)\s+([A-Z][a-zA-Z]*)\b",
-        r"\b([A-Z][a-zA-Z]*)\s+vagyok\b",
+        rf"\b(Én vagyok|én vagyok|A nevem|a nevem)\s+({_LATIN_NAME})\b",
+        rf"\b({_LATIN_NAME})\s+vagyok\b",
     ],
     'id': [  # Indonesian
-        r"\b(Saya|saya|Nama saya|nama saya)\s+([A-Z][a-zA-Z]*)\b",
+        rf"\b(Saya|saya|Nama saya|nama saya)\s+({_LATIN_NAME})\b",
     ],
     'it': [  # Italian
-        r"\b(Sono|sono|Mi chiamo|mi chiamo|Il mio nome è|il mio nome è)\s+([A-Z][a-zA-Z]*)\b",
+        rf"\b(Sono|sono|Mi chiamo|mi chiamo|Il mio nome è|il mio nome è)\s+({_LATIN_NAME})\b",
     ],
     'ja': [  # Japanese
         r"(私の名前は|わたしのなまえは)\s*([\u3040-\u309F\u30A0-\u30FF\u4E00-\u9FAF]{2,6}?)(?:です|だ|でーす|だよ|と申します|ともうします|と言います|といいます|[、。，．！？!?\s]|$)",
@@ -196,49 +219,49 @@ SPEAKER_IDENTIFICATION_PATTERNS = {
         r"(저는|제\s*이름은)\s*([\uac00-\ud7a3]{2,5}?)(?:입니다|이에요|예요|이라고\s*합니다|라고\s*합니다|이야|야|[.,!?\s]|$)",
     ],
     'lt': [  # Lithuanian
-        r"\b(Aš esu|aš esu|Mano vardas yra|mano vardas yra)\s+([A-Z][a-zA-Z]*)\b",
+        rf"\b(Aš esu|aš esu|Mano vardas yra|mano vardas yra)\s+({_LATIN_NAME})\b",
     ],
     'lv': [  # Latvian
-        r"\b(Es esmu|es esmu|Mans vārds ir|mans vārds ir)\s+([A-Z][a-zA-Z]*)\b",
+        rf"\b(Es esmu|es esmu|Mans vārds ir|mans vārds ir)\s+({_LATIN_NAME})\b",
     ],
     'ms': [  # Malay
-        r"\b(Saya|saya|Nama saya|nama saya)\s+([A-Z][a-zA-Z]*)\b",
+        rf"\b(Saya|saya|Nama saya|nama saya)\s+({_LATIN_NAME})\b",
     ],
     'nl': [  # Dutch / Flemish
-        r"\b(Ik ben|ik ben|Mijn naam is|mijn naam is|Ik heet|ik heet)\s+([A-Z][a-zA-Z]*)\b",
+        rf"\b(Ik ben|ik ben|Mijn naam is|mijn naam is|Ik heet|ik heet)\s+({_LATIN_NAME})\b",
     ],
     'no': [  # Norwegian
-        r"\b(Jeg er|jeg er|Jeg heter|jeg heter|Navnet mitt er|navnet mitt er)\s+([A-Z][a-zA-Z]*)\b",
+        rf"\b(Jeg er|jeg er|Jeg heter|jeg heter|Navnet mitt er|navnet mitt er)\s+({_LATIN_NAME})\b",
     ],
     'pl': [  # Polish
-        r"\b(Jestem|jestem|Nazywam się|nazywam się|Mam na imię|mam na imię)\s+([A-Z][a-zA-Z]*)\b",
+        rf"\b(Jestem|jestem|Nazywam się|nazywam się|Mam na imię|mam na imię)\s+({_LATIN_NAME})\b",
     ],
     'pt': [  # Portuguese
-        r"\b(Eu sou|eu sou|Chamo-me|chamo-me|O meu nome é|o meu nome é)\s+([A-Z][a-zA-Z]*)\b",
+        rf"\b(Eu sou|eu sou|Chamo-me|chamo-me|O meu nome é|o meu nome é)\s+({_LATIN_NAME})\b",
     ],
     'ro': [  # Romanian
-        r"\b(Sunt|sunt|Mă numesc|mă numesc|Numele meu este|numele meu este)\s+([A-Z][a-zA-Z]*)\b",
+        rf"\b(Sunt|sunt|Mă numesc|mă numesc|Numele meu este|numele meu este)\s+({_LATIN_NAME})\b",
     ],
-    'ru': [  # Russian
-        r"\b(Я|я|Меня зовут|меня зовут|Моё имя|моё имя)\s+([А-Я][а-я]*)\b",
+    'ru': [  # Russian; Ё/ё sit outside the А-Я/а-я ranges ("Фёдор", "Пётр")
+        r"\b(Я|я|Меня зовут|меня зовут|Моё имя|моё имя)\s+([А-ЯЁ][а-яё]*)\b",
     ],
     'sk': [  # Slovak
-        r"\b(Som|som|Volám sa|volám sa)\s+([A-Z][a-zA-Z]*)\b",
+        rf"\b(Som|som|Volám sa|volám sa)\s+({_LATIN_NAME})\b",
     ],
     'sv': [  # Swedish
-        r"\b(Jag är|jag är|Jag heter|jag heter|Mitt namn är|mitt namn är)\s+([A-Z][a-zA-Z]*)\b",
+        rf"\b(Jag är|jag är|Jag heter|jag heter|Mitt namn är|mitt namn är)\s+({_LATIN_NAME})\b",
     ],
     'th': [  # Thai
         r"(ผมชื่อ|ฉันชื่อ|ผมคือ|ฉันคือ)\s*([\u0e00-\u0e7f]+)",
     ],
     'tr': [  # Turkish
-        r"\b(Benim adım|benim adım)\s+([A-Z][a-zA-Z]*)\b",
+        rf"\b(Benim adım|benim adım)\s+({_LATIN_NAME})\b",
     ],
     'uk': [  # Ukrainian
         r"\b(Я|я|Мене звати|мене звати|Моє ім'я|моє ім'я)\s+([А-ЯІЇЄҐ][а-яіїєґ]*)\b",
     ],
     'vi': [  # Vietnamese
-        r"\b(Tôi là|tôi là|Tên tôi là|tên tôi là)\s+([A-Z][a-zA-Z]*)\b",
+        rf"\b(Tôi là|tôi là|Tên tôi là|tên tôi là)\s+({_LATIN_NAME})\b",
     ],
 }
 
@@ -299,7 +322,7 @@ COPULAR_SELF_REFERENCE_LEAD_INS = frozenset(
 # Name-first patterns capture the name in group 1, so there is no lead-in to
 # classify. Only Hungarian "<Name> vagyok" is a bare copula; "<Name> is my name"
 # and "<Name> es mi nombre" are explicit introductions.
-_NAME_FIRST_COPULAR_PATTERNS = frozenset({r"\b([A-Z][a-zA-Z]*)\s+vagyok\b"})
+_NAME_FIRST_COPULAR_PATTERNS = frozenset({rf"\b({_LATIN_NAME})\s+vagyok\b"})
 
 # CJK stopwords and grammatical elements to avoid false-positive speaker creation
 # from ordinary conversational sentences (#12900).
@@ -759,10 +782,12 @@ def detect_speaker_introduction(text: str, language: Optional[str] = None) -> Op
             if not _is_valid_cjk_speaker_name(name, pattern_lang=matched_lang):
                 continue
 
+            # Capitalize only the first letter. People are looked up by exact name, and
+            # str.capitalize() lowercased the rest: "McDonald" became "Mcdonald".
             normalized = (
                 name
                 if re.search(r'[\u3040-\u309F\u30A0-\u30FF\u4E00-\u9FAF\uAC00-\uD7A3]', name)
-                else name.capitalize()
+                else name[:1].capitalize() + name[1:]
             )
             return SpeakerNameDetection(name=normalized, explicit=_is_explicit_introduction(pattern, match))
     return None
@@ -776,12 +801,64 @@ def _verify_outcome(reason: str) -> str:
     return outcome if outcome in _VERIFY_OUTCOMES else 'error'
 
 
+async def _audio_enrollment_guard(uid: str, required: bool) -> Tuple[Optional[Dict[str, Any]], Optional[str]]:
+    if not required:
+        return None, None
+    guard = await run_blocking(db_executor, auto_enroll_db.audio_guard, uid)
+    if not auto_enroll.retained(guard):
+        return guard, 'disabled'
+    if auto_enroll.unit(guard.get('speaker_embedding')) is None:
+        return guard, 'rejected_embedding'
+    return guard, None
+
+
+def _audio_enrollment_allows(guard: Optional[Dict[str, Any]], embedding: List[float]) -> bool:
+    return guard is None or auto_enroll.audio_allowed(guard, embedding, guard.get(auto_enroll_db.PRIVACY_VERSION, 0))
+
+
+def _audio_enrollment_kwargs(guard: Optional[Dict[str, Any]]) -> Dict[str, Any]:
+    return {'enrollment_privacy_version': guard.get(auto_enroll_db.PRIVACY_VERSION, 0)} if guard is not None else {}
+
+
+def _audio_source_outcome(required: bool, conversation: Dict[str, Any], person_id: str) -> Optional[str]:
+    if not required:
+        return None
+    if conversation.get('private_cloud_sync_enabled') is not True:
+        return 'disabled'
+    return None if auto_enroll.explicit_segments(conversation, person_id) else 'no_authorized_segments'
+
+
+def _audio_teaching_segments(conversation: Dict[str, Any], person_id: str, required: bool) -> Any:
+    return (
+        auto_enroll.explicit_segments(conversation, person_id)
+        if required
+        else authorized_teaching_segments(conversation, person_id)
+    )
+
+
+async def _person_sample_embedding(
+    wav_bytes: bytes, guard: Optional[Dict[str, Any]]
+) -> Tuple[Optional[List[float]], str]:
+    try:
+        embedding = await run_blocking(sync_executor, extract_embedding_from_bytes, wav_bytes, "sample.wav")
+    except Exception:
+        return None, 'embedding_failed'
+    embedding_list = embedding.flatten().tolist()
+    if not embedding_list or not np.isfinite(embedding).all() or not np.any(embedding):
+        return None, 'embedding_failed'
+    if not _audio_enrollment_allows(guard, embedding_list):
+        return None, 'rejected_embedding'
+    return embedding_list, 'stored'
+
+
 async def extract_speaker_samples(
     uid: str,
     person_id: str,
     conversation_id: str,
     segment_ids: List[str],
     sample_rate: int = 16000,
+    *,
+    require_owner_exclusion: bool = False,
 ) -> str:
     """
     Extract a pooled speech sample for ``person_id`` and store it as their voice profile.
@@ -796,6 +873,10 @@ async def extract_speaker_samples(
     person: Optional[Dict[str, Any]] = None
     clean_seconds = 0.0
     try:
+        enrollment_guard, guard_outcome = await _audio_enrollment_guard(uid, require_owner_exclusion)
+        if guard_outcome:
+            outcome = guard_outcome
+            return outcome
         # The user can turn off saving other people's voices; this is the one choke
         # point every teaching path (tag sheet, tag prompts, live socket) reaches.
         settings = await run_blocking(db_executor, voice_profiles_db.get_voice_profile_settings, uid)
@@ -816,6 +897,10 @@ async def extract_speaker_samples(
         if not conversation:
             outcome = 'conversation_missing'
             return outcome
+        source_outcome = _audio_source_outcome(require_owner_exclusion, conversation, person_id)
+        if source_outcome:
+            outcome = source_outcome
+            return outcome
 
         # Sample extraction runs live, while the conversation is still processing, so
         # conversation['language'] (only resolved at finalization) is normally empty here.
@@ -829,8 +914,6 @@ async def extract_speaker_samples(
         if not started_at:
             outcome = 'no_audio'
             return outcome
-
-        started_at_ts = started_at.timestamp() if hasattr(started_at, 'timestamp') else float(started_at)
 
         # Build segment lookup from conversation's transcript_segments
         conv_segments = conversation.get('transcript_segments', [])
@@ -849,13 +932,10 @@ async def extract_speaker_samples(
             outcome = 'no_chunks'
             return outcome
 
-        # Build chunks list in expected format
-        chunks: List[Dict[str, Any]] = [{'timestamp': ts} for ts in sorted(set(all_timestamps))]
-
         requested_ids = {sid for sid in (segment_ids or []) if sid}
         receipt = conversation.get('manual_speaker_assignments') or {}
         if receipt.get('segments') or receipt.get('speakers'):
-            authorized = authorized_teaching_segments(conversation, person_id)
+            authorized = _audio_teaching_segments(conversation, person_id, require_owner_exclusion)
             anchor_groups = {segment_group(s) for s in authorized if s.get('id') in requested_ids}
             if not anchor_groups:
                 anchor_groups = {segment_group(s) for s in authorized}
@@ -876,6 +956,11 @@ async def extract_speaker_samples(
         plan = plan_pooled_intervals(candidates, conv_segments, allowed_source_ids=authorized_ids)
         clean_seconds = plan.total_seconds
 
+        coverage_conversation: Any = conversation
+        origin_window = provisional_window(conversation, 0.0, 1.0)
+        if origin_window is not None:
+            coverage_conversation = {**conversation, 'started_at': origin_window[0]}
+
         if is_audio_timeline_v2(conversation):
             # v2: extract only from validated coverage; an uncovered
             # window is unavailable, never an embedding of other audio.
@@ -883,7 +968,7 @@ async def extract_speaker_samples(
             kept_contributors: List[Any] = []
             uncovered = False
             for interval, contributors in zip(plan.intervals, plan.contributors):
-                coverage = coverage_outcome(conversation, interval[0], interval[1])
+                coverage = coverage_outcome(coverage_conversation, interval[0], interval[1])
                 OMI_AUDIO_TIMELINE_COVERAGE_TOTAL.labels(mode='v2', outcome=coverage).inc()
                 if coverage == 'covered':
                     kept_intervals.append(interval)
@@ -900,34 +985,81 @@ async def extract_speaker_samples(
             outcome = 'contaminated' if plan.contaminated else 'insufficient_speech'
             return outcome
 
-        contributing: Dict[Any, Mapping] = {}
-        for contributors in plan.contributors:
-            for seg in contributors:
-                if seg.get('id'):
-                    contributing[seg['id']] = seg
-        ordered_contributors = sorted(
-            contributing.values(), key=lambda seg: (float(seg.get('start') or 0.0), str(seg.get('id')))
-        )
-        expected_text = ' '.join(
-            str(seg.get('text') or '').strip() for seg in ordered_contributors if str(seg.get('text') or '').strip()
-        )
-        contributing_ids = [seg['id'] for seg in ordered_contributors if seg['id'] in authorized_ids]
-
-        sorted_chunks = sorted(chunks, key=lambda c: c['timestamp'])
         timeline_v2 = is_audio_timeline_v2(conversation)
-        clips: List[bytes] = []
-        decoded_seconds = 0.0
-        covered_end: Optional[float] = None
-        for start, end in plan.intervals:
-            clip_start = start if covered_end is None else max(start, covered_end)
-            if clip_start >= end:
-                continue
-            covered_end = end
-            if timeline_v2:
-                window = segment_wall_window(conversation, clip_start, end)
-                if window is None:
+        read_session = AudioChunkReadSession(uid, conversation_id, sample_rate)
+        use_capture = False
+        legacy_outcome: Optional[str] = None
+
+        def capture_retry(failed: str) -> bool:
+            # The legacy position failed to yield verified speech. Live text and stored audio run on
+            # different clocks, so try once more where the receiver recorded hearing these segments.
+            # If that fails too, the attempt reports what the legacy position found.
+            nonlocal use_capture, legacy_outcome
+            if use_capture or timeline_v2:
+                return False
+            shifts = [
+                capture_shift(conversation, start, end, segments=contributors)
+                for (start, end), contributors in zip(plan.intervals, plan.contributors)
+            ]
+            if not any(shift is not None and abs(shift) >= CAPTURE_RETRY_MIN_SHIFT_SECONDS for shift in shifts):
+                return False
+            use_capture = True
+            legacy_outcome = failed
+            OMI_SPEAKER_CAPTURE_RETRY_TOTAL.labels(target='person', outcome='attempted').inc()
+            return True
+
+        while True:
+            clips: List[bytes] = []
+            kept_contributors = []
+            fully_decoded: List[Tuple[float, float, List[Mapping[str, Any]]]] = []
+            unavailable_window = False
+            decoded_seconds = 0.0
+            covered_end: Optional[float] = None
+            for (start, end), contributors in zip(plan.intervals, plan.contributors):
+                clip_start = start if covered_end is None else max(start, covered_end)
+                if clip_start >= end:
                     continue
-                abs_start, abs_end = window
+                covered_end = end
+                placement = locate(conversation, clip_start, end, segments=contributors)
+                if placement.reason in ('unplaced', 'invalid_window', 'missing_origin'):
+                    continue
+                if not timeline_v2:
+                    window = (
+                        placement.window
+                        or (
+                            capture_window(conversation, clip_start, end, segments=contributors)
+                            if use_capture
+                            else None
+                        )
+                        or provisional_window(conversation, clip_start, end)
+                    )
+                    if window is None:
+                        continue
+                    clip = await run_blocking(
+                        sync_executor,
+                        legacy_speaker_clip_pcm,
+                        uid,
+                        conversation_id,
+                        window[0],
+                        window[1],
+                        sample_rate,
+                        session=read_session,
+                        timestamps=all_timestamps,
+                        caller='teaching',
+                    )
+                    if clip is None:
+                        unavailable_window = True
+                        continue
+                    clips.append(clip)
+                    kept_contributors.extend(contributors)
+                    decoded_seconds += len(clip) / (sample_rate * 2)
+                    needed_bytes = (round(end * sample_rate) - round(clip_start * sample_rate)) * 2
+                    if len(clip) == needed_bytes:
+                        fully_decoded.append((clip_start, end, contributors))
+                    continue
+                if placement.reason != 'v2' or placement.window is None:
+                    continue
+                abs_start, abs_end = placement.window
                 relevant_timestamps = v2_relevant_timestamps(conversation, abs_start, abs_end)
                 span_starts = [
                     bounds[0]
@@ -938,72 +1070,107 @@ async def extract_speaker_samples(
                 if not relevant_timestamps or not span_starts:
                     continue
                 buffer_start = min(span_starts)
-            else:
-                abs_start = started_at_ts + clip_start
-                abs_end = started_at_ts + end
-                # Find relevant chunks
-                # Find first chunk that starts at or before abs_start
-                first_idx = 0
-                for i, chunk in enumerate(sorted_chunks):
-                    if chunk['timestamp'] <= abs_start:
-                        first_idx = i
-                    else:
-                        break
-                # Collect from first_idx up to abs_end
-                relevant_timestamps = [
-                    chunk['timestamp'] for chunk in sorted_chunks[first_idx:] if chunk['timestamp'] <= abs_end
-                ]
-                if not relevant_timestamps:
+                # Download, merge, and extract (sync_executor avoids parent-child deadlock on storage_executor, #7387)
+                try:
+                    merged = await run_blocking(
+                        sync_executor,
+                        download_audio_chunks_and_merge,
+                        uid,
+                        conversation_id,
+                        relevant_timestamps,
+                        fill_gaps=True,
+                        sample_rate=sample_rate,
+                    )
+                except FileNotFoundError:
                     continue
-                buffer_start = min(relevant_timestamps)
-            # Download, merge, and extract (sync_executor avoids parent-child deadlock on storage_executor, #7387)
-            try:
-                merged = await run_blocking(
-                    sync_executor,
-                    download_audio_chunks_and_merge,
-                    uid,
-                    conversation_id,
-                    relevant_timestamps,
-                    fill_gaps=True,
-                    sample_rate=sample_rate,
+                # Use av for sample-accurate trimming
+                clip = _trim_pcm_audio(merged or b'', sample_rate, abs_start - buffer_start, abs_end - buffer_start)
+                clip = clip[: int(round((end - clip_start) * sample_rate)) * 2]
+                if clip:
+                    clips.append(clip)
+                    kept_contributors.extend(contributors)
+                    decoded_seconds += len(clip) / (sample_rate * 2)
+                    needed_bytes = (round(end * sample_rate) - round(clip_start * sample_rate)) * 2
+                    if len(clip) == needed_bytes:
+                        fully_decoded.append((clip_start, end, contributors))
+
+            if not clips:
+                failed = 'uncovered_audio' if unavailable_window else 'no_chunks'
+                if capture_retry(failed):
+                    continue
+                clean_seconds = 0.0
+                outcome = legacy_outcome or failed
+                return outcome
+            sample_audio = b''.join(clips)
+            clean_seconds = min(plan.total_seconds, decoded_seconds)
+            if decoded_seconds < TEACHING_MIN_TOTAL_SECONDS:
+                failed = 'uncovered_audio' if unavailable_window else 'insufficient_speech'
+                if capture_retry(failed):
+                    continue
+                outcome = legacy_outcome or failed
+                return outcome
+
+            # Missing intervals must not abort later usable speech or contribute
+            # transcript text to the verification of audio we did not include.
+            contributing = {seg['id']: seg for seg in kept_contributors if seg.get('id')}
+            ordered_contributors = sorted(
+                contributing.values(), key=lambda seg: (float(seg.get('start') or 0.0), str(seg.get('id')))
+            )
+            expected_text = ' '.join(str(seg.get('text') or '').strip() for seg in ordered_contributors)
+            contributing_ids = [seg['id'] for seg in ordered_contributors if seg['id'] in authorized_ids]
+
+            wav_bytes = _pcm_to_wav_bytes(sample_audio, sample_rate)
+
+            with server_text_send.sound_of(uid):
+                transcript, is_valid, reason = await verify_and_transcribe_sample(
+                    wav_bytes, sample_rate, expected_text, language=sample_language
                 )
-            except FileNotFoundError:
-                continue
-            # Use av for sample-accurate trimming
-            clip = _trim_pcm_audio(merged or b'', sample_rate, abs_start - buffer_start, abs_end - buffer_start)
-            clip = clip[: int(round((end - clip_start) * sample_rate)) * 2]
-            if clip:
-                clips.append(clip)
-                decoded_seconds += len(clip) / (sample_rate * 2)
-
-        if not clips:
-            outcome = 'no_chunks'
-            return outcome
-        sample_audio = b''.join(clips)
-        clean_seconds = min(plan.total_seconds, decoded_seconds)
-        if decoded_seconds < TEACHING_MIN_TOTAL_SECONDS:
-            outcome = 'insufficient_speech'
-            return outcome
-
-        wav_bytes = _pcm_to_wav_bytes(sample_audio, sample_rate)
-
-        transcript, is_valid, reason = await verify_and_transcribe_sample(
-            wav_bytes, sample_rate, expected_text, language=sample_language
-        )
-        if not is_valid or transcript is None:
-            outcome = _verify_outcome(reason)
-            return outcome
+            if not is_valid or transcript is None:
+                # Bounded text search belongs to the legacy cut and runs before the capture retry.
+                if (
+                    not use_capture
+                    and reason.startswith('text_mismatch')
+                    and len(plan.intervals) == len(clips) == len(fully_decoded) == 1
+                ):
+                    rec_start, rec_end, rec_contributors = fully_decoded[0]
+                    ordered_rec = sorted(
+                        (seg for seg in rec_contributors if seg.get('id')),
+                        key=lambda seg: (float(seg.get('start') or 0.0), str(seg.get('id'))),
+                    )
+                    if (
+                        rec_end - rec_start >= TEACHING_MIN_TOTAL_SECONDS
+                        and ordered_rec
+                        and len({segment_group(seg) for seg in ordered_rec}) == 1
+                    ):
+                        rec_text = ' '.join(str(seg.get('text') or '').strip() for seg in ordered_rec)
+                        recovered = await recover_teaching_clip(
+                            uid,
+                            conversation,
+                            rec_start,
+                            rec_end,
+                            rec_text,
+                            sample_language,
+                            sample_rate,
+                            session=read_session,
+                            anchor_offset=rec_start - float(ordered_rec[0].get('start') or 0.0),
+                        )
+                        if recovered is not None:
+                            sample_audio, transcript = recovered
+                            wav_bytes = _pcm_to_wav_bytes(sample_audio, sample_rate)
+                            is_valid = True
+                if not is_valid or transcript is None:
+                    failed = _verify_outcome(reason)
+                    if not reason.startswith('transcription_failed') and capture_retry(failed):
+                        continue
+                    outcome = legacy_outcome or failed
+                    return outcome
+            break
 
         # Complete embedding work before replacing anything. A failed provider
         # call leaves the prior profile intact and allows a later retry.
-        try:
-            embedding = await run_blocking(sync_executor, extract_embedding_from_bytes, wav_bytes, "sample.wav")
-        except Exception:
-            outcome = 'embedding_failed'
-            return outcome
-        embedding_list = embedding.flatten().tolist()
-        if not embedding_list or not np.isfinite(embedding).all() or not np.any(embedding):
-            outcome = 'embedding_failed'
+        embedding_list, embedding_outcome = await _person_sample_embedding(wav_bytes, enrollment_guard)
+        if embedding_list is None:
+            outcome = embedding_outcome
             return outcome
         path = await run_blocking(
             storage_executor, upload_person_speech_sample_from_bytes, sample_audio, uid, person_id, sample_rate
@@ -1020,12 +1187,16 @@ async def extract_speaker_samples(
             conversation_id,
             contributing_ids,
             speech_seconds=clean_seconds,
+            expected_receipt_generation=receipt.get('generation', 0),
+            **_audio_enrollment_kwargs(enrollment_guard),
         )
         if old_samples is None:
             await run_blocking(storage_executor, delete_sample_from_storage, path)
             outcome = 'stale_assignment'
             return outcome
         outcome = 'stored'
+        if use_capture:
+            OMI_SPEAKER_CAPTURE_RETRY_TOTAL.labels(target='person', outcome='stored').inc()
         try:
             for old_path in old_samples:
                 if old_path != path:

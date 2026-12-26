@@ -14,6 +14,7 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 while IFS= read -r var; do
   unset "$var"
 done < <(git rev-parse --local-env-vars)
+unset GIT_NAMESPACE
 TMPDIR="$(mktemp -d "${TMPDIR:-/tmp}/omi-make-setup.XXXXXX")"
 trap 'rm -rf "$TMPDIR"' EXIT
 
@@ -108,6 +109,13 @@ fi
 if [ "$1" = "pip" ] && [ "$2" = "sync" ]; then
   exit 0
 fi
+if [ "$1" = "pip" ] && [ "$2" = "install" ]; then
+  [[ " $* " == *" -r "*cheap-gate-python-packages.txt" "* ]] || {
+    echo "unexpected install arguments: $*" >&2
+    exit 1
+  }
+  exit 0
+fi
 echo "unexpected uv invocation: $*" >&2
 exit 1
 EOF
@@ -119,6 +127,15 @@ chmod +x "$TMPDIR/sync/bin/uv"
 )
 
 echo "backend dependency sync rerun test passed."
+
+mkdir -p "$TMPDIR/sync/scripts/dev-harness"
+cp "$ROOT/scripts/dev-harness/cheap-gate-python-packages.txt" "$TMPDIR/sync/scripts/dev-harness/"
+(
+  cd "$TMPDIR/sync/backend"
+  PATH="$TMPDIR/sync/bin:$PATH" bash scripts/sync-python-deps.sh --cheap-gate >/dev/null
+)
+
+echo "cheap-gate sync avoids the full backend lock."
 
 # Regression: when `git rev-parse --show-toplevel` cannot resolve a work tree
 # (a linked worktree whose git context resolves to a git dir exits 128 here with

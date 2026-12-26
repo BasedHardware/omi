@@ -6,6 +6,8 @@ from pathlib import Path
 from types import ModuleType
 
 import pytest
+from google.api_core.exceptions import Aborted, DeadlineExceeded, InvalidArgument, ServiceUnavailable
+from google.cloud.firestore_v1.transaction import transactional
 
 from testing.import_isolation import load_module_fresh, stub_modules
 from utils.mcp_memories import (
@@ -101,7 +103,7 @@ class _DB:
         self._collections.setdefault(name, _Collection())
         return self._collections[name]
 
-    def transaction(self):
+    def transaction(self, **_kwargs):
         return _Transaction()
 
 
@@ -241,6 +243,34 @@ def _fake_redis(monkeypatch):
     return fake
 
 
+def test_first_party_chatgpt_narrow_scope_request_is_widened_to_read_floor():
+    """ChatGPT's directory flow requests only `memories.read`; the hosted
+    registry and the Connect-an-Agent screens expect the standard read set, so
+    normalization widens first-party ChatGPT requests to the read floor (and
+    re-consent can then upgrade legacy narrow grants via scope union)."""
+    client = mcp_oauth.get_client('omi-chatgpt-prod')
+    assert mcp_oauth.normalize_scopes('memories.read', client) == sorted(mcp_oauth.CHATGPT_READ_SCOPE_FLOOR)
+    # Even a request that already names two floor scopes comes back complete.
+    assert mcp_oauth.normalize_scopes('memories.read conversations.read', client) == sorted(
+        mcp_oauth.CHATGPT_READ_SCOPE_FLOOR
+    )
+    # Write scopes are never implied by the floor: a narrow read-only request
+    # widens to read scopes only, never adds memories.write on its own.
+    assert 'memories.write' not in mcp_oauth.normalize_scopes('memories.read', client)
+    # Third-party and public clients are untouched: what they ask for is what
+    # they get.
+    public = mcp_oauth.get_client('omi-mcp-public')
+    assert mcp_oauth.normalize_scopes('memories.read', public) == ['memories.read']
+    assert mcp_oauth.normalize_scopes(None, public) == sorted(
+        item for item in public['allowed_scopes'] if item.endswith('.read')
+    )
+    third_party = {
+        'id': 'https://cursor.com/oauth/mcp-client.json',
+        'allowed_scopes': ['memories.read', 'conversations.read'],
+    }
+    assert mcp_oauth.normalize_scopes('memories.read', third_party) == ['memories.read']
+
+
 def test_authorization_code_exchange_issues_scoped_tokens_and_rejects_reuse():
     client = mcp_oauth.get_client('omi-chatgpt-prod')
     assert client['token_endpoint_auth_method'] == 'none'
@@ -282,7 +312,10 @@ def test_authorization_code_exchange_issues_scoped_tokens_and_rejects_reuse():
 
     auth_context = mcp_oauth.validate_access_token(token_pair['access_token'], mcp_oauth.MCP_RESOURCE_URL)
     assert auth_context['uid'] == 'user-1'
-    assert auth_context['scopes'] == ['conversations.read', 'memories.read']
+    # First-party ChatGPT clients get the read-scope floor widened onto any
+    # narrow explicit request, so a memories.read+conversations.read request
+    # yields the whole floor (see test_first_party_chatgpt_narrow_scope_request_is_widened_to_read_floor).
+    assert auth_context['scopes'] == sorted(mcp_oauth.CHATGPT_READ_SCOPE_FLOOR)
 
 
 def test_consent_transaction_creates_grant_and_code_together():
@@ -865,6 +898,68 @@ def test_claude_prod_client_is_registered_for_cloud_connector_callback():
     assert not mcp_oauth.validate_redirect_uri(client, 'https://example.com/api/mcp/auth_callback')
 
 
+def test_muse_client_is_builtin_public_read_only_with_meta_callback():
+    client = mcp_oauth.get_client('meta-muse')
+
+    assert client['id'] == 'meta-muse'
+    assert client['name'] == 'Muse (Meta)'
+    assert client['token_endpoint_auth_method'] == 'none'
+    assert mcp_oauth.verify_client_auth(client, None)
+    assert not mcp_oauth.verify_client_auth(client, 'unexpected-secret')
+    assert mcp_oauth.validate_resource(client, mcp_oauth.MCP_RESOURCE_URL)
+    assert mcp_oauth.validate_redirect_uri(client, 'https://agent.meta.ai/api/hatch/oauth/callback')
+    assert not mcp_oauth.validate_redirect_uri(client, 'https://agent.meta.ai/api/hatch/oauth/callback/x')
+    assert not mcp_oauth.validate_redirect_uri(client, 'https://evil.example/api/hatch/oauth/callback')
+    read = 'memories.read conversations.read action_items.read goals.read'
+    assert mcp_oauth.normalize_scopes(read, client) == sorted(read.split())
+    with pytest.raises(ValueError):
+        mcp_oauth.normalize_scopes('memories.read memories.write', client)
+
+
+def test_disabled_muse_document_falls_back_to_the_builtin_client():
+    collection = mcp_oauth.db.collection('mcp_oauth_clients')
+    original_docs = dict(collection._docs)
+    try:
+        collection.document('meta-muse').set(
+            {
+                'id': 'meta-muse',
+                'name': 'Muse (manual)',
+                'allowed_redirect_uris': ['https://agent.meta.ai/api/hatch/oauth/callback'],
+                'token_endpoint_auth_method': 'none',
+                'disabled_at': '2026-12-06T00:00:00Z',
+            }
+        )
+        client = mcp_oauth.get_client('meta-muse')
+        assert client['name'] == 'Muse (Meta)'
+        assert not client.get('disabled_at')
+        assert mcp_oauth.validate_redirect_uri(client, 'https://agent.meta.ai/api/hatch/oauth/callback')
+    finally:
+        collection._docs.clear()
+        collection._docs.update(original_docs)
+
+
+@pytest.mark.parametrize(
+    ('registered', 'requested', 'allowed'),
+    [
+        ('http://localhost/callback', 'http://localhost:56911/callback', True),
+        ('http://127.0.0.1/callback', 'http://127.0.0.1:62577/callback', True),
+        ('http://[::1]/callback', 'http://[::1]:5000/callback', True),
+        ('http://localhost:8080/callback', 'http://localhost:9090/callback', True),
+        ('http://localhost/callback', 'http://localhost:56911/other', False),
+        ('http://localhost/callback', 'http://localhost:56911/callback?next=x', False),
+        ('http://localhost/callback', 'http://127.0.0.1:56911/callback', False),
+        ('http://localhost/callback', 'https://localhost:56911/callback', False),
+        ('http://localhost/callback', 'http://user@localhost:56911/callback', False),
+        ('https://app.example.com/callback', 'https://app.example.com:8443/callback', False),
+        ('http://app.example.com/callback', 'http://app.example.com:8080/callback', False),
+    ],
+)
+def test_loopback_redirect_ignores_port_only(registered, requested, allowed):
+    """RFC 8252 section 7.3: native apps listen on a random loopback port."""
+    client = {'allowed_redirect_uris': [registered], 'allowed_redirect_uri_prefixes': []}
+    assert mcp_oauth.validate_redirect_uri(client, requested) is allowed
+
+
 def test_chatgpt_token_auth_method_env_can_force_confidential_client(monkeypatch):
     monkeypatch.setenv('MCP_OAUTH_CHATGPT_CLIENT_ID', 'omi-chatgpt-prod')
     monkeypatch.setenv('MCP_OAUTH_CHATGPT_CLIENT_SECRET', 'client-secret')
@@ -979,6 +1074,8 @@ def test_default_clients_can_request_all_supported_tool_scopes():
             'chat.read',
             'screen_activity.read',
             'people.read',
+            'people.rename',
+            'people.cleanup',
         ]
     )
 
@@ -1005,10 +1102,20 @@ def test_refresh_token_rotates_and_old_refresh_reuse_revokes_grant():
     assert second_pair['refresh_token'] != first_pair['refresh_token']
     assert mcp_oauth.validate_access_token(second_pair['access_token'], mcp_oauth.MCP_RESOURCE_URL)['uid'] == 'user-2'
 
+    mcp_oauth.db.collection('mcp_oauth_refresh_tokens').document(
+        mcp_oauth.hash_secret(first_pair['refresh_token'])
+    ).update({'used_at': mcp_oauth._now() - timedelta(minutes=10)})
+    outcomes = []
     assert (
-        mcp_oauth.rotate_refresh_token(first_pair['refresh_token'], 'omi-chatgpt-prod', mcp_oauth.MCP_RESOURCE_URL)
+        mcp_oauth.rotate_refresh_token(
+            first_pair['refresh_token'], 'omi-chatgpt-prod', mcp_oauth.MCP_RESOURCE_URL, on_outcome=outcomes.append
+        )
         is None
     )
+    assert outcomes == ['replay_revoked']
+    revoked = mcp_oauth.db.collection('mcp_oauth_grants').document(grant['id']).get().to_dict()
+    assert revoked['replay_detected'] is True
+    assert revoked['status'] == 'revoked'
     assert mcp_oauth.validate_access_token(second_pair['access_token'], mcp_oauth.MCP_RESOURCE_URL) is None
 
     new_grant = mcp_oauth.create_or_update_grant('user-2', 'omi-chatgpt-prod', mcp_oauth.MCP_RESOURCE_URL, scopes)
@@ -1017,6 +1124,283 @@ def test_refresh_token_rotates_and_old_refresh_reuse_revokes_grant():
         mcp_oauth.rotate_refresh_token(second_pair['refresh_token'], 'omi-chatgpt-prod', mcp_oauth.MCP_RESOURCE_URL)
         is None
     )
+
+
+def _install_rotation_commit_failures(monkeypatch, errors):
+    """Exercise the real SDK decorator with atomic, read-before-write commits."""
+    transactions = []
+    sleeps = []
+
+    class CommitTransaction:
+        _read_only = False
+
+        def __init__(self, max_attempts):
+            self._max_attempts = max_attempts
+            self._id = None
+            self.writes = []
+
+        def _clean_up(self):
+            self._id = None
+
+        def _begin(self, retry_id=None):
+            assert retry_id is None  # Every attempt starts a new transaction.
+            self._id = str(len(transactions)).encode()
+
+        def set(self, ref, data, merge=False):
+            self.writes.append(lambda: ref.set(data, merge=merge))
+
+        def update(self, ref, data):
+            self.writes.append(lambda: ref.update(data))
+
+        def _commit(self):
+            if errors:
+                raise errors.pop(0)
+            for write in self.writes:
+                write()
+
+        def _rollback(self):
+            self.writes.clear()
+
+    original_get = _DocReference.get
+
+    def strict_get(ref, transaction=None, **kwargs):
+        if transaction is not None:
+            assert not transaction.writes, 'Firestore forbids reads after writes'
+        return original_get(ref, transaction=transaction, **kwargs)
+
+    def fresh_transaction(*, max_attempts=1):
+        assert max_attempts == 1
+        transaction = CommitTransaction(max_attempts)
+        transactions.append(transaction)
+        return transaction
+
+    monkeypatch.setattr(_DocReference, 'get', strict_get)
+    monkeypatch.setattr(mcp_oauth.db, 'transaction', fresh_transaction)
+    monkeypatch.setattr(mcp_oauth, '_typed_transactional', transactional)
+    monkeypatch.setattr(mcp_oauth.time, 'sleep', sleeps.append)
+    return transactions, sleeps
+
+
+_TRANSIENT_ROTATION_ERRORS = [
+    InvalidArgument('The referenced transaction has expired or is no longer valid.'),
+    Aborted('contention'),
+    ServiceUnavailable('unavailable'),
+    DeadlineExceeded('deadline'),
+]
+
+
+@pytest.mark.parametrize('error', _TRANSIENT_ROTATION_ERRORS, ids=lambda error: type(error).__name__)
+def test_refresh_rotation_retries_failed_commit_with_fresh_transaction(monkeypatch, error):
+    grant = mcp_oauth.create_or_update_grant(
+        'retry-user', 'omi-chatgpt-prod', mcp_oauth.MCP_RESOURCE_URL, ['memories.read']
+    )
+    first = mcp_oauth.issue_token_pair(grant, scopes=['memories.read'])
+    transactions, sleeps = _install_rotation_commit_failures(monkeypatch, [error])
+    outcomes = []
+
+    rotated = mcp_oauth.rotate_refresh_token(
+        first['refresh_token'], 'omi-chatgpt-prod', None, on_outcome=outcomes.append
+    )
+
+    assert len(transactions) == 2
+    assert transactions[0] is not transactions[1]
+    assert sleeps == [0.1]
+    assert outcomes == ['rotated']
+    assert mcp_oauth.validate_access_token(rotated['access_token'])['grant_id'] == grant['id']
+
+
+@pytest.mark.parametrize('error', _TRANSIENT_ROTATION_ERRORS, ids=lambda error: type(error).__name__)
+def test_refresh_rotation_transient_exhaustion_raises_unavailable(monkeypatch, error):
+    grant = mcp_oauth.create_or_update_grant(
+        'exhaust-user', 'omi-chatgpt-prod', mcp_oauth.MCP_RESOURCE_URL, ['memories.read']
+    )
+    first = mcp_oauth.issue_token_pair(grant, scopes=['memories.read'])
+    transactions, sleeps = _install_rotation_commit_failures(monkeypatch, [error] * 3)
+    outcomes = []
+
+    with pytest.raises(mcp_oauth.RefreshRotationUnavailable):
+        mcp_oauth.rotate_refresh_token(first['refresh_token'], 'omi-chatgpt-prod', None, on_outcome=outcomes.append)
+
+    assert len(transactions) == 3
+    assert len({id(transaction) for transaction in transactions}) == 3
+    assert sleeps == [0.1, 0.3]
+    assert outcomes == []
+    old = mcp_oauth.db.collection('mcp_oauth_refresh_tokens').document(mcp_oauth.hash_secret(first['refresh_token']))
+    assert old.get().to_dict()['used_at'] is None
+    assert mcp_oauth.get_active_grant(grant['id']) is not None
+
+
+@pytest.mark.parametrize('error', [InvalidArgument('invalid document'), ValueError('invalid transaction input')])
+def test_refresh_rotation_does_not_retry_permanent_errors(monkeypatch, error):
+    grant = mcp_oauth.create_or_update_grant(
+        'permanent-user', 'omi-chatgpt-prod', mcp_oauth.MCP_RESOURCE_URL, ['memories.read']
+    )
+    first = mcp_oauth.issue_token_pair(grant, scopes=['memories.read'])
+    transactions, sleeps = _install_rotation_commit_failures(monkeypatch, [error])
+    with pytest.raises(type(error)):
+        mcp_oauth.rotate_refresh_token(first['refresh_token'], 'omi-chatgpt-prod', None)
+    assert len(transactions) == 1
+    assert sleeps == []
+
+
+def test_refresh_replay_grace_reissues_valid_pair_without_extending_window(caplog):
+    # Claude's client has no implied scopes, so an explicit narrower refresh scope is honoured.
+    scopes = ['memories.read', 'conversations.read']
+    grant = mcp_oauth.create_or_update_grant('grace-user', 'omi-claude-prod', mcp_oauth.MCP_RESOURCE_URL, scopes)
+    first = mcp_oauth.issue_token_pair(grant, scopes=scopes)
+    rotated = mcp_oauth.rotate_refresh_token(first['refresh_token'], 'omi-claude-prod', None)
+    old = mcp_oauth.db.collection('mcp_oauth_refresh_tokens').document(mcp_oauth.hash_secret(first['refresh_token']))
+    original_used_at = old.get().to_dict()['used_at']
+    outcomes = []
+
+    reissued = mcp_oauth.rotate_refresh_token(
+        first['refresh_token'], 'omi-claude-prod', None, 'memories.read', on_outcome=outcomes.append
+    )
+
+    assert outcomes == ['replay_grace_reissued']
+    assert reissued['refresh_token'] not in (first['refresh_token'], rotated['refresh_token'])
+    assert reissued['access_token'] not in (first['access_token'], rotated['access_token'])
+    assert reissued['scope'] == 'memories.read'
+    assert old.get().to_dict()['replayed_at'] >= original_used_at
+    assert old.get().to_dict()['used_at'] == original_used_at
+    assert old.get().to_dict()['replaced_by'] == mcp_oauth.hash_secret(rotated['refresh_token'])
+    assert mcp_oauth.get_active_grant(grant['id']) is not None
+    assert mcp_oauth.validate_access_token(reissued['access_token'])['grant_id'] == grant['id']
+    assert mcp_oauth.validate_access_token(rotated['access_token']) is not None
+    assert 'replay grace reissue' in caplog.text
+    assert first['refresh_token'] not in caplog.text
+    assert 'grace-user' not in caplog.text
+    assert mcp_oauth.rotate_refresh_token(reissued['refresh_token'], 'omi-claude-prod', None) is not None
+
+
+def test_refresh_replay_without_used_at_revokes_grant():
+    grant = mcp_oauth.create_or_update_grant(
+        'missing-used-at', 'omi-chatgpt-prod', mcp_oauth.MCP_RESOURCE_URL, ['memories.read']
+    )
+    pair = mcp_oauth.issue_token_pair(grant, scopes=['memories.read'])
+    mcp_oauth.db.collection('mcp_oauth_refresh_tokens').document(mcp_oauth.hash_secret(pair['refresh_token'])).update(
+        {'replaced_by': 'issued-pair-hash'}
+    )
+    assert mcp_oauth.rotate_refresh_token(pair['refresh_token'], 'omi-chatgpt-prod', None) is None
+    assert mcp_oauth.get_active_grant(grant['id']) is None
+
+
+@pytest.mark.parametrize('age_seconds, expected_outcome', [(120, 'replay_grace_reissued'), (121, 'replay_revoked')])
+def test_refresh_replay_grace_boundary(monkeypatch, age_seconds, expected_outcome):
+    grant = mcp_oauth.create_or_update_grant(
+        'boundary-user', 'omi-chatgpt-prod', mcp_oauth.MCP_RESOURCE_URL, ['memories.read']
+    )
+    pair = mcp_oauth.issue_token_pair(grant, scopes=['memories.read'])
+    now = mcp_oauth._now()
+    monkeypatch.setattr(mcp_oauth, '_now', lambda: now)
+    monkeypatch.setattr(mcp_oauth, 'MCP_OAUTH_REPLAY_GRACE_SECONDS', 120)
+    mcp_oauth.db.collection('mcp_oauth_refresh_tokens').document(mcp_oauth.hash_secret(pair['refresh_token'])).update(
+        {'used_at': now - timedelta(seconds=age_seconds)}
+    )
+    outcomes = []
+    result = mcp_oauth.rotate_refresh_token(pair['refresh_token'], 'omi-chatgpt-prod', None, on_outcome=outcomes.append)
+    assert outcomes == [expected_outcome]
+    assert (result is not None) == (expected_outcome == 'replay_grace_reissued')
+
+
+def test_refresh_replay_grace_rejects_scope_escalation():
+    grant = mcp_oauth.create_or_update_grant(
+        'scope-grace', 'omi-chatgpt-prod', mcp_oauth.MCP_RESOURCE_URL, ['memories.read']
+    )
+    pair = mcp_oauth.issue_token_pair(grant, scopes=['memories.read'])
+    mcp_oauth.rotate_refresh_token(pair['refresh_token'], 'omi-chatgpt-prod', None)
+    outcomes = []
+    assert (
+        mcp_oauth.rotate_refresh_token(
+            pair['refresh_token'], 'omi-chatgpt-prod', None, 'memories.write', on_outcome=outcomes.append
+        )
+        is None
+    )
+    assert outcomes == ['invalid']
+    assert mcp_oauth.get_active_grant(grant['id']) is not None
+
+
+def test_refresh_upgrades_legacy_narrow_chatgpt_grant_to_read_floor():
+    # Grants approved before the ChatGPT read floor carry memories.read only.
+    # Refresh upgrades the grant and the rotated token family server-side.
+    grant = mcp_oauth.create_or_update_grant(
+        'legacy-chatgpt', 'omi-chatgpt-prod', mcp_oauth.MCP_RESOURCE_URL, ['memories.read']
+    )
+    pair = mcp_oauth.issue_token_pair(grant, scopes=['memories.read'])
+    rotated = mcp_oauth.rotate_refresh_token(pair['refresh_token'], 'omi-chatgpt-prod', mcp_oauth.MCP_RESOURCE_URL)
+    floor = sorted(mcp_oauth.CHATGPT_READ_SCOPE_FLOOR)
+    assert rotated['scope'].split(' ') == floor
+    stored = mcp_oauth.db.collection('mcp_oauth_grants').document(grant['id']).get().to_dict()
+    assert stored['scopes'] == floor
+    assert stored['scopes_upgraded_at'] is not None
+    identity = mcp_oauth.validate_access_token(rotated['access_token'], mcp_oauth.MCP_RESOURCE_URL)
+    assert identity['scopes'] == floor
+    again = mcp_oauth.rotate_refresh_token(rotated['refresh_token'], 'omi-chatgpt-prod', mcp_oauth.MCP_RESOURCE_URL)
+    assert again['scope'].split(' ') == floor
+
+
+def test_refresh_with_explicit_narrow_scope_still_carries_chatgpt_floor():
+    grant = mcp_oauth.create_or_update_grant(
+        'legacy-chatgpt-scope', 'omi-chatgpt-prod', mcp_oauth.MCP_RESOURCE_URL, ['memories.read']
+    )
+    pair = mcp_oauth.issue_token_pair(grant, scopes=['memories.read'])
+    rotated = mcp_oauth.rotate_refresh_token(
+        pair['refresh_token'], 'omi-chatgpt-prod', mcp_oauth.MCP_RESOURCE_URL, 'memories.read'
+    )
+    assert rotated['scope'].split(' ') == sorted(mcp_oauth.CHATGPT_READ_SCOPE_FLOOR)
+
+
+def test_refresh_upgrade_keeps_existing_write_scopes_and_never_implies_writes():
+    scopes = ['memories.read', 'memories.write']
+    grant = mcp_oauth.create_or_update_grant('chatgpt-writer', 'omi-chatgpt-prod', mcp_oauth.MCP_RESOURCE_URL, scopes)
+    pair = mcp_oauth.issue_token_pair(grant, scopes=scopes)
+    rotated = mcp_oauth.rotate_refresh_token(pair['refresh_token'], 'omi-chatgpt-prod', mcp_oauth.MCP_RESOURCE_URL)
+    issued = set(rotated['scope'].split(' '))
+    assert issued == set(mcp_oauth.CHATGPT_READ_SCOPE_FLOOR) | {'memories.write'}
+    assert not any(scope.endswith('.write') and scope != 'memories.write' for scope in issued)
+
+
+def test_refresh_does_not_upgrade_non_chatgpt_grants():
+    grant = mcp_oauth.create_or_update_grant(
+        'claude-narrow', 'omi-claude-prod', mcp_oauth.MCP_RESOURCE_URL, ['memories.read']
+    )
+    pair = mcp_oauth.issue_token_pair(grant, scopes=['memories.read'])
+    rotated = mcp_oauth.rotate_refresh_token(pair['refresh_token'], 'omi-claude-prod', mcp_oauth.MCP_RESOURCE_URL)
+    assert rotated['scope'] == 'memories.read'
+    stored = mcp_oauth.db.collection('mcp_oauth_grants').document(grant['id']).get().to_dict()
+    assert stored['scopes'] == ['memories.read']
+    assert 'scopes_upgraded_at' not in stored
+
+
+def test_refresh_replay_grace_reissues_are_count_capped_then_revoke_grant():
+    # The window bounds duration; the reissue cap bounds count. One replayed
+    # token must never mint unbounded durable pairs (review finding).
+    grant = mcp_oauth.create_or_update_grant(
+        'grace-cap', 'omi-chatgpt-prod', mcp_oauth.MCP_RESOURCE_URL, ['memories.read']
+    )
+    pair = mcp_oauth.issue_token_pair(grant, scopes=['memories.read'])
+    mcp_oauth.rotate_refresh_token(pair['refresh_token'], 'omi-chatgpt-prod', None)
+
+    outcomes: list = []
+    reissues = [
+        mcp_oauth.rotate_refresh_token(pair['refresh_token'], 'omi-chatgpt-prod', None, on_outcome=outcomes.append)
+        for _ in range(mcp_oauth.MCP_OAUTH_REPLAY_REISSUE_LIMIT)
+    ]
+    assert outcomes == ['replay_grace_reissued'] * mcp_oauth.MCP_OAUTH_REPLAY_REISSUE_LIMIT
+    assert all(reissued is not None for reissued in reissues)
+    # The issued pairs are distinct: each reissue is a real usable pair.
+    assert len({reissued['refresh_token'] for reissued in reissues}) == mcp_oauth.MCP_OAUTH_REPLAY_REISSUE_LIMIT
+    for reissued in reissues:
+        assert mcp_oauth.validate_access_token(reissued['access_token']) is not None
+
+    # One replay past the cap: same window, same source token → revoke.
+    outcomes.clear()
+    assert (
+        mcp_oauth.rotate_refresh_token(pair['refresh_token'], 'omi-chatgpt-prod', None, on_outcome=outcomes.append)
+        is None
+    )
+    assert outcomes == ['replay_revoked']
+    assert mcp_oauth.get_active_grant(grant['id']) is None
 
 
 def test_revoke_user_grant_invalidates_tokens():
@@ -1283,6 +1667,23 @@ def test_deduped_listing_resorts_after_active_replaces_revoked():
     assert [grant['id'] for grant in listed] == [between['id'], active['id']]
 
 
+def test_listed_chatgpt_grant_carries_the_read_floor_its_next_token_gets():
+    # A grant stored before the floor widened is listed with the scopes refresh will
+    # issue, so the app does not ask the person to reconnect for access they keep.
+    uid = 'user-floor-listing'
+    chatgpt = mcp_oauth.create_or_update_grant(uid, 'omi-chatgpt-prod', mcp_oauth.MCP_RESOURCE_URL, ['memories.read'])
+    other = mcp_oauth.create_or_update_grant(uid, 'omi-mcp-public', mcp_oauth.MCP_RESOURCE_URL, ['memories.read'])
+    listed = {grant['id']: grant for grant in mcp_oauth.list_user_grants(uid)}
+    assert set(listed[chatgpt['id']]['scopes']) == mcp_oauth.CHATGPT_READ_SCOPE_FLOOR
+    assert listed[other['id']]['scopes'] == ['memories.read']
+    stored = mcp_oauth.db.collection('mcp_oauth_grants').document(chatgpt['id']).get().to_dict()
+    assert stored['scopes'] == ['memories.read']
+
+    assert mcp_oauth.revoke_user_grant(uid, chatgpt['id']) is True
+    revoked = {grant['id']: grant for grant in mcp_oauth.list_user_grants(uid)}[chatgpt['id']]
+    assert revoked['scopes'] == ['memories.read']
+
+
 def test_revoke_user_grant_leaves_other_clients_and_hosts_untouched():
     uid = 'user-iso'
     scopes = ['memories.read']
@@ -1295,3 +1696,23 @@ def test_revoke_user_grant_leaves_other_clients_and_hosts_untouched():
     survivors = {grant['id']: grant for grant in mcp_oauth.list_user_grants(uid)}
     assert survivors[other_client['id']]['status'] == 'active'
     assert survivors[other_host['id']]['status'] == 'active'
+
+
+def test_registry_preserves_chatgpt_read_floor_exactly():
+    from config.mcp_scopes import CONNECTOR_ACCESS_REGISTRY
+
+    # David, 2026-12-14: the floor is the full default read surface, so live ChatGPT
+    # grants pick up every read scope on their next refresh, with no reconnect.
+    assert mcp_oauth.CHATGPT_READ_SCOPE_FLOOR == frozenset(
+        {
+            "memories.read",
+            "conversations.read",
+            "action_items.read",
+            "goals.read",
+            "chat.read",
+            "screen_activity.read",
+            "people.read",
+        }
+    )
+    assert mcp_oauth.CHATGPT_READ_SCOPE_FLOOR == frozenset(CONNECTOR_ACCESS_REGISTRY["chatgpt"]["required_scopes"])
+    assert mcp_oauth.PUBLIC_CHATGPT_CLIENT_IDS == set(CONNECTOR_ACCESS_REGISTRY["chatgpt"]["client_ids"])

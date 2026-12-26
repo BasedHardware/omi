@@ -15,18 +15,6 @@ vi.mock('@tschk/moonshine-next/link', () => ({
 vi.mock('@tschk/moonshine-next/image', () => ({
   default: (props: Record<string, unknown>) => <img {...props} alt="" />,
 }));
-vi.mock('@/lib/api/public', () => ({
-  findAppById: vi.fn(async () => null),
-  getAppsV2: vi.fn(async () => ({
-    groups: [],
-    meta: { capabilities: [], groupCount: 0, limit: 20, offset: 0 },
-  })),
-  transformToPlugin: (raw: { capabilities?: string[] }) => ({
-    ...raw,
-    capabilities: new Set(raw.capabilities ?? []),
-  }),
-}));
-
 import PluginDetailPage, { applyAppDetailMetadata } from '@/app/(public)/apps/[id]/page';
 
 afterEach(() => {
@@ -34,7 +22,47 @@ afterEach(() => {
 });
 
 describe('app detail not-found', () => {
+  it('does not report a missing app after a failed lookup', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => new Response(null, { status: 502 })),
+    );
+    const { findByRole, queryByTestId } = render(<PluginDetailPage />);
+    expect(await findByRole('button', { name: 'Retry' })).toBeTruthy();
+    expect(queryByTestId('app-not-found')).toBeNull();
+  });
+
+  it('stops paging when the requested app is found', async () => {
+    const fetchPage = vi.fn(async () =>
+      Response.json({
+        groups: [
+          {
+            data: [
+              {
+                id: 'missing-app',
+                name: 'Found App',
+                category: 'other',
+                description: 'Test',
+                installs: 0,
+              },
+            ],
+            pagination: { hasNext: true },
+          },
+        ],
+        meta: { limit: 100, offset: 0 },
+      }),
+    );
+    vi.stubGlobal('fetch', fetchPage);
+    const { findByRole } = render(<PluginDetailPage />);
+    expect(await findByRole('heading', { name: 'Found App' })).toBeTruthy();
+    expect(fetchPage).toHaveBeenCalledOnce();
+  });
+
   it('renders an explicit not-found state instead of a blank page', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => Response.json({ groups: [], meta: { limit: 100, offset: 0 } })),
+    );
     const { getByTestId, getByText } = render(<PluginDetailPage />);
     await waitFor(() => expect(getByTestId('app-not-found')).toBeTruthy());
     expect(getByText('App not found')).toBeTruthy();

@@ -104,6 +104,10 @@ class Person {
     List<String>? speechSamples,
     bool? pinned,
     DateTime? Function()? pinnedAt,
+    int? Function()? conversationCount,
+    DateTime? Function()? lastHeardAt,
+    double? Function()? talkSeconds,
+    int? Function()? autoConversationCount,
   }) {
     return Person(
       id: id,
@@ -115,10 +119,10 @@ class Person {
       speechSamplesVersion: speechSamplesVersion,
       colorIdx: colorIdx,
       voiceReadiness: voiceReadiness,
-      conversationCount: conversationCount,
-      lastHeardAt: lastHeardAt,
-      talkSeconds: talkSeconds,
-      autoConversationCount: autoConversationCount,
+      conversationCount: conversationCount != null ? conversationCount() : this.conversationCount,
+      lastHeardAt: lastHeardAt != null ? lastHeardAt() : this.lastHeardAt,
+      talkSeconds: talkSeconds != null ? talkSeconds() : this.talkSeconds,
+      autoConversationCount: autoConversationCount != null ? autoConversationCount() : this.autoConversationCount,
       pinned: pinned ?? this.pinned,
       pinnedAt: pinnedAt != null ? pinnedAt() : this.pinnedAt,
       confidence: confidence,
@@ -130,6 +134,34 @@ class Person {
       voiceNeededSeconds: voiceNeededSeconds,
     );
   }
+
+  /// This person with the voice-learning fields of a fresher read of them, and the confidence the
+  /// server derives from them (a learned voice can promote the band), keeping everything else (a
+  /// single-person read leaves out the speech samples).
+  Person withVoiceOf(Person fresh) => Person(
+        id: id,
+        name: name,
+        createdAt: createdAt,
+        updatedAt: updatedAt,
+        speechSamples: speechSamples,
+        speechSampleTranscripts: speechSampleTranscripts,
+        speechSamplesVersion: speechSamplesVersion,
+        colorIdx: colorIdx,
+        voiceReadiness: fresh.voiceReadiness,
+        conversationCount: conversationCount,
+        lastHeardAt: lastHeardAt,
+        talkSeconds: talkSeconds,
+        autoConversationCount: autoConversationCount,
+        pinned: pinned,
+        pinnedAt: pinnedAt,
+        confidence: fresh.confidence,
+        confidenceReasons: fresh.confidenceReasons,
+        labelsToConfirm: fresh.labelsToConfirm,
+        lastLabeledAt: lastLabeledAt,
+        voiceLearningState: fresh.voiceLearningState,
+        voiceSpeechSeconds: fresh.voiceSpeechSeconds,
+        voiceNeededSeconds: fresh.voiceNeededSeconds,
+      );
 
   /// How many of a confidence reason, or 0 when absent.
   int reasonCount(String code) => confidenceReasons.firstWhereOrNull((r) => r.code == code)?.count ?? 0;
@@ -203,4 +235,24 @@ class Person {
   Map<String, dynamic> toJson() {
     return {...toGenerated().toJson(), 'color_idx': colorIdx};
   }
+}
+
+List<Person> preserveCachedPeopleStats(List<Person> incoming, List<Person> cached) {
+  final byId = {for (final person in cached) person.id: person};
+  return incoming.map((person) {
+    final prior = byId[person.id];
+    if (prior == null ||
+        (prior.conversationCount == null &&
+            prior.lastHeardAt == null &&
+            prior.talkSeconds == null &&
+            prior.autoConversationCount == null)) {
+      return person;
+    }
+    return person.copyWith(
+      conversationCount: () => prior.conversationCount,
+      lastHeardAt: () => prior.lastHeardAt,
+      talkSeconds: () => prior.talkSeconds,
+      autoConversationCount: () => prior.autoConversationCount,
+    );
+  }).toList();
 }

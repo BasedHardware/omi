@@ -1,0 +1,45 @@
+{
+  "name": "finish_landing_wake",
+  "description": "After a reconnect, the user ends B and sees its provisional transcript. The builder holds the cut for A's late batch text. A lands in the minute already used by a sync fragment. The landing wake should settle A, B and the fragment together before the next timed reconcile.",
+  "origins": [{"id": "O", "source": "omi"}],
+  "recordings": [
+    {
+      "id": "A",
+      "origin": "O",
+      "session": "S1",
+      "audio": [0, 64],
+      "sealed_at": 109,
+      "transcript_at": 174,
+      "speech": [{"fill": [3, 64], "every": 4, "words": 10, "speakers": ["SPEAKER_00", "SPEAKER_01"]}]
+    },
+    {
+      "id": "B",
+      "origin": "O",
+      "session": "S2",
+      "audio": [129, 154],
+      "transcript_at": 229,
+      "speech": [{"fill": [129.5, 154], "every": 4, "words": 10, "speakers": ["SPEAKER_00", "SPEAKER_01"]}]
+    }
+  ],
+  "gaps": [{"origin": "O", "between": ["A", "B"], "reason": "reconnect"}],
+  "sync": [
+    {
+      "id": "F",
+      "origin": "O",
+      "audio": [1.5, 2.7],
+      "arrives_at": 162,
+      "speech": [{"at": 1.5, "end": 2.7, "text": "Lantern harbor maple.", "speaker": "SPEAKER_00", "is_user": true}]
+    }
+  ],
+  "finish": {"at": 152, "fast_finish": true, "provisional_latency": 17},
+  "env": {"OMI_RELIABILITY_EXPERIMENTS": "manual_end_landing_wake"},
+  "expect": [
+    {"conversation_of": "@finish", "at": 173, "manual_end": false, "has_notes": false, "label": "waiting_for_final_text"},
+    {"conversation_of": "@finish", "at": 177, "recordings": ["A", "B", "F"], "visible": true, "manual_end": true, "has_notes": true, "label": "settled_before_timed_wake"},
+    {"no_hidden_with": "A"}
+  ],
+  "budget": {
+    "reads": 318, "writes": 86, "deletes": 1, "noop_writes": 9, "vendor_calls": {"stt": 1, "llm": 8},
+    "note": "Measured 288 reads, 78 writes, 1 delete, 9 no-op writes, 1 STT and 7 LLM calls with the flag on. Every no-op was a builder lease renewal while the scenario clock was frozen."
+  }
+}

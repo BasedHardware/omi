@@ -9,26 +9,28 @@ from functools import lru_cache
 
 import pytest
 
-from config.live_stt_registry import DEFAULT_TARGETS, Target, assigned
-from utils.stt import live_chain, live_health, live_router, streaming as st
-from utils.stt.live_cost_health import PREFIX
+from config.live_stt_registry import Target, assigned
+from tests.unit.fixtures.live_stt_registry import ENABLED_TARGETS as DEFAULT_TARGETS
+from utils.stt import live_cost_health, live_failure, live_chain, live_health, live_router, streaming as st
+from config import live_stt_state
 from utils.stt.live_gate import GateState, begin_trial, transition, gate_rate
 from utils.stt.live_signal import provider_observation
 from utils.stt.live_metrics import COST_STAGE, COST_STATE_KNOWN, COST_EVENTS, COST_SNAPSHOT_AT, COST_ALL_DEGRADED
-from tests.unit.test_live_cost_router import MemoryRedis, controls
+from tests.unit.test_live_cost_router import MemoryRedis, controls  # noqa: F401 -- autouse fixture
 
 
+@pytest.mark.parametrize('sessions', [2000, pytest.param(20000, marks=pytest.mark.slow)])
 @pytest.mark.parametrize('floor', [0.05, 0.07, 0.10])
 @pytest.mark.parametrize('seed', range(20))
-def test_audio_noise_floor_cannot_bench_provider(floor, seed):
+def test_audio_noise_floor_cannot_bench_provider(floor, seed, sessions):
     rng, state = random.Random(seed), GateState()
-    for n in range(20000):
+    for n in range(sessions):
         outcome = 'no_text' if rng.random() < floor else 'text'
         failed = provider_observation(outcome)
         if failed is not None:
             state = transition(state, failed, n, witness=f'{n:016x}')
         assert state.stage == 100
-    assert state.failures == 0 and 17000 < state.n <= 20000
+    assert state.failures == 0 and 0.85 * sessions < state.n <= sessions
 
 
 @pytest.mark.parametrize(
@@ -135,9 +137,10 @@ def test_no_text_does_not_fill_trial_or_mask_later_provider_failure(monkeypatch)
     leg.send(b'\x01\x00' * 16000)
     leg._first_speech_at -= 60
     leg._check_no_text_deadline()
-    assert not leg._cost_recorded
+    assert not leg.leg_outcome.settled
     leg._replay_failure_reason = 'modulate_serve_error'
     leg._dead = True
+    live_failure.settle_terminal_socket(leg, 'modulate', 'connection_lost')
     leg.finish()
     leg.finish()
     assert health._cost_local[('modulate-velma-2', 'all')].failures == 1
@@ -150,6 +153,7 @@ def test_deadline_only_failover_is_censored_even_with_vad_speech():
     leg.send(b'\x01\x00' * 16000)
     leg._replay_failure_reason = 'first_text_deadline'
     leg._dead = True
+    live_failure.settle_terminal_socket(leg, 'modulate', 'connection_lost')
     leg.finish()
     assert not live_chain.health._cost_local
 
@@ -196,17 +200,28 @@ def test_rnnt_outcomes_cannot_alias_window_health():
     assert not live_chain.health._cost_local
 
 
-def test_trial_terminal_remains_a_failover_leg_when_cheaper_healthy_target_exists():
+@pytest.mark.parametrize('guarded', [True, False])
+def test_soniox_trial_joins_guarded_escape_or_remains_a_last_resort(monkeypatch, guarded):
+    monkeypatch.setenv('LISTEN_STT_SOLE_PRIMARY_HOLD_ENABLED', 'true' if guarded else 'false')
     health = live_chain.health
     health._cost_local[('soniox', 'all')] = GateState(stage=5)
+    health._cost_fresh.update({(t.id, lang): 0.0 for t in DEFAULT_TARGETS for lang in ('all', 'en')})
     uid = next(str(i) for i in range(1000) if not assigned(str(i), 'stt-reentry:soniox', 5))
     tail = []
-    chain = live_router.propose(health, ['modulate', 'soniox'], uid, 'en', 'modulate', last_resorts=tail)
-    assert [target.id for target in chain] == ['modulate-velma-2']
-    assert [target.id for target in tail] == ['soniox']
+    decision = {}
+    chain = live_router.propose(
+        health, ['modulate', 'soniox'], uid, 'en', 'modulate', last_resorts=tail, decision=decision
+    )
+    # With the hold on, Modulate is projected below full share and the actual
+    # two-provider chain escapes with Soniox included despite its trial cohort.
+    assert [target.id for target in chain] == ['modulate-velma-2', *(['soniox'] if guarded else [])]
+    assert [target.id for target in tail] == ([] if guarded else ['soniox'])
+    assert decision['states']['modulate-velma-2'].stage == (25 if guarded else 100)
 
 
-def test_terminal_share_is_unrestricted_and_all_degraded_chain_uses_health_order():
+@pytest.mark.parametrize('exclude_benched', [True, False])
+def test_terminal_share_is_unrestricted_and_all_degraded_chain_uses_health_order(monkeypatch, exclude_benched):
+    monkeypatch.setenv('LISTEN_STT_ESCAPE_EXCLUDES_BENCHED_ENABLED', 'true' if exclude_benched else 'false')
     target = DEFAULT_TARGETS[-1]
     for stage in (0, 5, 25):
         for uid in map(str, range(100)):
@@ -223,10 +238,11 @@ def test_terminal_share_is_unrestricted_and_all_degraded_chain_uses_health_order
         for i in range(1000)
         if not any(assigned(str(i), 'stt-reentry:' + t.id, states[t.id].stage) for t in DEFAULT_TARGETS)
     )
+    # The benched window stays out while stage>0 targets can serve (2026-10-20).
     assert [target.id for target in live_router.select(DEFAULT_TARGETS, states, uid, 'en')] == [
         'soniox',
         'modulate-velma-2',
-        'parakeet-window',
+        *([] if exclude_benched else ['parakeet-window']),
     ]
     assert metric._value.get() == before + 1
     states = {target.id: GateState(stage=0, n=100, failures=10) for target in DEFAULT_TARGETS}
@@ -240,7 +256,7 @@ async def test_idle_pods_refresh_global_gauges_and_unknown_is_not_healthy():
     redis = MemoryRedis(clock=lambda: now[0])
     pods = [live_health.FleetHealth(redis_client=redis, clock=lambda: now[0]) for _ in range(2)]
     target = DEFAULT_TARGETS[0]
-    redis.data[f'{PREFIX}:{target.id}:all'] = json.dumps(GateState(stage=5, generation=2).encode())
+    redis.data[live_stt_state.cost_key(target, 'all')] = json.dumps(GateState(stage=5, generation=2).encode())
     for pod in pods:
         assert not pod._cost_interests
         await pod.refresh_cost_once()
@@ -248,7 +264,7 @@ async def test_idle_pods_refresh_global_gauges_and_unknown_is_not_healthy():
         assert COST_STATE_KNOWN.labels(target=target.id)._value.get() == 1
         assert math.isnan(COST_STAGE.labels(target='soniox')._value.get())
     now[0] += 5
-    redis.data[f'{PREFIX}:{target.id}:all'] = json.dumps(GateState(stage=25, generation=3).encode())
+    redis.data[live_stt_state.cost_key(target, 'all')] = json.dumps(GateState(stage=25, generation=3).encode())
     for pod in pods:
         await pod.refresh_cost_once()
         assert pod._cost_cached[(target.id, 'all')].stage == 25
@@ -257,9 +273,10 @@ async def test_idle_pods_refresh_global_gauges_and_unknown_is_not_healthy():
 
 
 @pytest.mark.asyncio
-async def test_initialised_transition_counters_count_global_and_language_cas():
+async def test_initialised_transition_counters_count_global_and_language_cas(monkeypatch):
     target = Target('shadow-test', 'modulate', 0.055)
     pod = live_chain.health
+    monkeypatch.setattr(live_cost_health, 'registry', lambda: (target,))
     pod._init_cost_metrics([target])
     for scope, lang in (('global', 'all'), ('language', 'ja')):
         metric = COST_EVENTS.labels(target=target.id, event='bench', scope=scope)

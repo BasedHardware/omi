@@ -2,19 +2,29 @@
 
 from __future__ import annotations
 
+from utils.stt.allowance_session import Operation
+from utils.conversations import quiet_finalization
+
 import asyncio
 import logging
 import os
+import random
 import time
 import uuid
 from dataclasses import replace
+from functools import cached_property
 from typing import Any, Awaitable, Callable, Dict, List, Optional, cast
 
 from fastapi.websockets import WebSocketDisconnect
 from starlette.websockets import WebSocketState
 
+from config.ladder_v1 import enabled as ladder_enabled
+from config.refactor_modes import default_on
+from database import conversation_tombstones
+from database.privacy_check_metrics import with_session_census, flush_session_census, reset_session_census
 from database.firestore_read_metrics import FirestoreReadSite
 from database.live_language_profile import get_live_language_sessions
+from models.capture_coverage import CaptureCommittedEvent
 from models.message_event import (
     FREEMIUM_ACTION_SETUP_ON_DEVICE_STT,
     FreemiumThresholdReachedEvent,
@@ -22,12 +32,22 @@ from models.message_event import (
     MessageServiceStatusEvent,
 )
 from models.users import PlanType
-from utils.analytics import billable_transcription_seconds, record_usage
+from utils.analytics import billable_transcription_seconds, billable_transcription_window_seconds, record_usage
+from utils.usage_provenance import live_usage_metadata
 from utils.apps import is_audio_bytes_app_enabled
+from config.server_batch import owned as server_batch_owned
+from config import listen_reconnect
+from routers.listen.batch_close import resumable_after_drop
+from routers.listen.edge import EDGE_SESSIONS
+from routers.listen.producer_wait import early_packets_pending
+from routers.listen.local_preview import preview_status_fields, renew_local_preview, restore_non_preview_path
+from utils.observability.background_transport import record_teardown as record_background_transport_teardown
 from utils.async_tasks import WebSocketTaskSupervisor, drain_tasks, wait_for_event
 from utils.byok import get_byok_keys
 from utils.client_device import resolve_client_device_from_headers
 from utils.journey_metrics_contract import resolve_client_kind_from_headers
+from config.listen_finalization import pushd_endpoint, pushd_mirror_endpoint
+from utils.cloud_tasks import is_listen_finalization_dispatch_enabled
 from utils.executors import db_executor, run_blocking, start_background_task, storage_executor
 from utils.fair_use import (
     FAIR_USE_CHECK_INTERVAL_SECONDS,
@@ -43,26 +63,66 @@ from utils.fair_use import (
     trigger_classifier_if_needed,
 )
 from utils.listen_pusher_session import ListenPusherSession, ListenPusherSessionConfig, ListenPusherSessionDeps
-from utils.listen_session_bootstrap import finalize_listen_connect_context, load_listen_connect_base
+from utils.listen_session_bootstrap import (
+    finalize_listen_connect_context,
+    load_first_run_live_words,
+    load_listen_connect_base,
+)
 from utils.listen_reconnect_budget import listen_reconnect_budget
 from utils.metrics import BACKEND_LISTEN_ACTIVE_WS_CONNECTIONS
 from utils.notifications import send_credit_limit_notification, send_silent_user_notification
 from utils.onboarding import OnboardingHandler
 from utils.observability.journeys import ClientJourneyAttempt
+from utils.observability.listen_close import (
+    CLOSE_FRAME_DRAIN_SECONDS,
+    live_failure_source,
+    log_live_teardown_failure,
+    note_ws_close,
+    record_listen_ws_close,
+    teardown_failure_cause,
+)
+from utils.observability.listen_loop import ensure_loop_lag_probe
+from utils.observability.listen_rollout import socket_for as rollout_socket_for
+from utils.observability.live_speaker_ordinals import LiveSpeakerOrdinalTracker, record_live_speaker_ordinals
+from utils.observability.routing_cohort import RoutingCohort, current_routing_cohort
 from utils.observability.transcription import (
     LiveSTTAttempt,
+    ListenNoAudioObservation,
     LiveSessionTranscriptOutcome,
     record_live_session_transcript_outcome,
     record_live_stt_audio_seconds,
 )
 from utils.pusher import PusherCircuitBreakerOpen
 from utils.live_speaker_suggestions import emit_speaker_suggestion as emit_live_speaker_suggestion
+from utils.stt import server_text
 from utils.stt.streaming import get_stt_service_for_language
+import utils.stt.replay_delivery as replay_delivery
 from utils.stt.live_failure import terminate_live_stt_backoff
-from utils.stt.live_rollout import managed_chain_enabled, window_allocation, window_selection_kwargs
-from utils.stt.live_metrics import WINDOW_CANARY_OUTCOME
+from config.live_demand import DemandSelection
+from routers.listen.demand_routing import capture_demand_admission
+from utils.observability.demand_cohort import record_metric
+from utils.observability.demand_cohort import (
+    DemandTelemetry,
+    current_demand,
+    host_cohort,
+    host_telemetry,
+    telemetry_call,
+)
+from utils.stt.live_rollout import WindowSelection, managed_chain_enabled, window_allocation, window_selection_kwargs
+from utils.stt.live_metrics import (
+    current_listen_edge,
+    COST_CANARY_OUTCOME,
+    LIVE_SESSION_TERMINAL_AFTER_TEXT,
+    WINDOW_CANARY_OUTCOME,
+    provider_family,
+)
+from config.live_stt_registry import routing_on
+from config.policy.listen import current_listen_policy, routing_mode_raw, listen_value
+from routers.listen.policy import initialize_session_policy
+from routers.listen.usage_intervals import LiveUsage
+from config.live_stt_recovery import current_recovery_enabled, recovery_enabled, session_recovery_enabled
 from utils.stt.language_policy import LiveLanguageObservations, LiveLanguageProfile
-from utils.subscription import get_remaining_transcription_seconds, is_trial_paywalled
+from utils.subscription import TRANSCRIPTION_ALLOWANCE_TRANSIENT_REASONS, resolve_transcription_allowance
 from utils.transcribe_decisions import (
     effective_conversation_timeout,
     normalize_codec_frame,
@@ -83,6 +143,8 @@ from .contracts import ListenLimits, ListenRequest, ListenSessionState
 from .conversations import LiveConversationController
 from .persistence import ListenPersistence
 from .parity_capture import ListenParityCapture
+from utils.stt_cap_dispatch import customer_funded
+from . import receiver as receiver_module
 from .receiver import ListenReceiver
 from .registry import register as register_listen_session
 from .registry import unregister as unregister_listen_session
@@ -90,6 +152,7 @@ from .speakers import SpeakerMatcher
 from .transcripts import TranscriptProcessor
 from utils.listen_audio import build_channel_config
 from utils.observability.transcription import record_listen_no_audio_teardown, record_listen_session_accepted
+from utils.product_metrics import sanitize_app_build
 
 logger = logging.getLogger(__name__)
 
@@ -106,6 +169,15 @@ def should_emit_plus_meter_warning(subscription: Any) -> bool:
     return getattr(subscription, 'plan', None) == PlanType.plus
 
 
+def meter_warning_threshold_seconds(platform: Optional[str]) -> int:
+    """Seconds left at which this client may be sent the meter event.
+
+    Released macOS apps ignore ``remaining_seconds`` and stop recording and screen
+    capture on the event itself, so to them it may only mean "nothing left".
+    """
+    return 0 if platform == 'macos' else FREEMIUM_THRESHOLD_SECONDS
+
+
 def _account_deletion_blocks_owner_persistence(uid: str) -> bool:
     status = user_db.get_user_deletion_wipe_status(uid)
     return account_deletion_blocks_access(status)
@@ -120,17 +192,48 @@ def _normalize_client_conversation_id(value: Optional[str]) -> Optional[str]:
         return None
 
 
+def _desktop_idle_heartbeat_mode(request: ListenRequest, *, batch_only: bool) -> str:
+    """Negotiate only after admission. Both direct and LEP1 relay text in order."""
+    if (
+        request.source != 'desktop'
+        or not request.uid
+        or request.codec != 'pcm16'
+        or request.channels != 1
+        or request.sample_rate != 16000
+        or batch_only
+    ):
+        return 'other'
+    if request.websocket.headers.get('x-listen-idle') != 'v1':
+        return 'legacy'
+    return 'text' if default_on('LISTEN_IDLE_HEARTBEAT_ENABLED') else 'control'
+
+
 class ListenSessionRuntime:
     """Stateful session coordinator; subcomponents only communicate through this surface."""
 
+    demand_telemetry: DemandTelemetry | None = None
+    _demand_cohort: str | None = None
+    receiver: Any = None
+
     def __init__(self, request: ListenRequest):
+        self.batch_record_capture: dict[str, Any] | None = None
+        self.batch_preview_admitted = False
+        self.demand_telemetry = None
+        self._demand_cohort = None
+        self.recovery_enabled = recovery_enabled()
         self.request = request
         self.declared_codec = request.codec
         self.limits = ListenLimits()
         self.persistence = ListenPersistence()
         self.state = ListenSessionState()
         self.session_id = str(uuid.uuid4())
+        self.allowance_operation = Operation(request.uid, 'live_open', operation=f'live:{self.session_id}', live=True)
+        self.allowance_operation.clock = self._allowance_billable_clock
         self.client_conversation_id = _normalize_client_conversation_id(request.client_conversation_id)
+        self.rollout_socket = rollout_socket_for(request.websocket)
+        if self.rollout_socket is not None:
+            self.rollout_socket.listen_edge = getattr(request, 'listen_edge', False)
+            self.rollout_socket.bind_capture(request.uid, self.client_conversation_id)
         self.recording_session_id = self.client_conversation_id or str(uuid.uuid4())
         self.recording_session_ids_by_conversation: Dict[str, str] = {}
         self.client_device_context = request.client_device_context or resolve_client_device_from_headers(
@@ -138,6 +241,7 @@ class ListenSessionRuntime:
         )
         self.client_kind = resolve_client_kind_from_headers(request.websocket.headers)
         self.use_custom_stt = request.custom_stt_mode.value == 'enabled'
+        self.server_batch_byok = bool(get_byok_keys())
         self.pusher_enabled = PUSHER_ENABLED
         self.is_multi_channel = request.channels >= 2
         self.language = request.language
@@ -151,14 +255,21 @@ class ListenSessionRuntime:
         self.translation_language: Optional[str] = None
         self.user_has_credits = True
         self.private_cloud_sync_enabled = False
+        # Mobile local-preview lane, pinned once before STT starts (routers/listen/local_preview.py).
+        self.local_preview_batch = False
+        self.server_batch_only = False
+        self.server_batch_initialized = False
         self.has_speech_profile = False
         self.conversation_creation_timeout = request.conversation_timeout
+        self.opened_at = time.time()
         self.lc3_frame_duration_us: Optional[int] = None
         self.task_supervisor = WebSocketTaskSupervisor(
             uid=request.uid, label='listen', gauge=BACKEND_LISTEN_ACTIVE_WS_CONNECTIONS
         )
         self.state.shutdown_event = self.task_supervisor.shutdown_event
         self.request_conversation_processing: Optional[Callable[..., Awaitable[Any]]] = None
+        self.request_recording_close: Optional[Callable[..., Awaitable[Any]]] = None
+        self.send_external_finalization_notice: Optional[Callable[..., Awaitable[bool]]] = None
         self.transcript_send: Optional[Callable[..., Any]] = None
         self.audio_bytes_send: Optional[Callable[..., Any]] = None
         self.send_speaker_sample_request: Optional[Callable[..., Awaitable[Any]]] = None
@@ -167,12 +278,14 @@ class ListenSessionRuntime:
         self.onboarding_handler: Optional[OnboardingHandler] = None
         self.onboarding_admitted = False
         self.onboarding_session_id: Optional[str] = None
+        self.first_run_live_words = False  # config/server_batch.py FIRST_RUN_LIVE_WORDS_BUILDS
         self.onboarding_omi_speaker_id = OnboardingHandler.OMI_SPEAKER_ID
         self.receiver: Any = None
         self.speakers: Any = None
         self.transcripts: Any = None
         self.conversations: Any = None
         self.parity_capture = ListenParityCapture(None)
+        self.speaker_ordinal_tracker = LiveSpeakerOrdinalTracker()
 
     def _build_components(self) -> None:
         channels = build_channel_config(self.request.source or 'phone_call') if self.is_multi_channel else []
@@ -192,24 +305,29 @@ class ListenSessionRuntime:
     async def drain(self, tasks: List[asyncio.Task[Any]], *, timeout: float, label: str) -> None:
         await drain_tasks(tasks, timeout=timeout, label=label, cancel=False)
 
-    async def asend_event(self, event: MessageEvent) -> bool:
+    async def asend_event(self, event: MessageEvent | CaptureCommittedEvent) -> bool:
         if not self.state.active:
             return False
         try:
             await self.request.websocket.send_json(event.to_json())
             return True
         except WebSocketDisconnect:
-            self.state.active = False
+            self._phone_gone()
         except RuntimeError as error:
             # The ASGI server refuses a send after close: the socket is gone, so stop
             # queueing events for it instead of failing once per remaining event.
-            self.state.active = False
+            self._phone_gone()
             logger.warning('Listen event delivery after close type=%s', type(error).__name__)
         except Exception as error:
             logger.error('Listen event delivery failed type=%s', type(error).__name__)
         return False
 
-    def send_event(self, event: MessageEvent) -> None:
+    def _phone_gone(self) -> None:
+        # Sound the phone sent while it waited for its recording is stored first; the hang-up is read after it.
+        if not early_packets_pending(self):
+            self.state.active = False
+
+    def send_event(self, event: MessageEvent | CaptureCommittedEvent) -> None:
         if self.state.active:
             self.spawn(self.asend_event(event), name='message_event')
 
@@ -229,7 +347,7 @@ class ListenSessionRuntime:
 
     def start_live_transcription(self) -> None:
         """Accept the journey once the listen socket has received real audio."""
-        if self.use_custom_stt:
+        if self.use_custom_stt or getattr(self, 'server_batch_only', False):
             return
         if self.state.live_transcription_attempt is None:
             self.state.live_transcription_attempt = LiveSTTAttempt(
@@ -268,6 +386,7 @@ class ListenSessionRuntime:
 
     def complete_live_transcription(self) -> None:
         """Record the first nonempty transcript successfully delivered to the client."""
+        telemetry_call(self, 'demand_telemetry', 'delivered')
         self.state.live_transcript_delivered = True
         if self.state.live_transcription_attempt is not None:
             self.state.live_transcription_attempt.finish('success', phase='transcript_delivery')
@@ -285,7 +404,10 @@ class ListenSessionRuntime:
             if self.state.live_transcription_failed or self.state.stt_terminal_failure or self.state.close_code == 1011
             else 'cancelled'
         )
+        was_finished = getattr(attempt, 'finished', False) is True
         attempt.finish(outcome, phase='teardown')
+        if outcome == 'failure' and not was_finished:
+            self.state.live_teardown_failure = (attempt, teardown_failure_cause(self.state))
         client_attempt = getattr(self.state, 'client_live_transcription_attempt', None)
         if client_attempt is not None and not client_attempt.finished:
             if outcome == 'failure':
@@ -351,40 +473,104 @@ class ListenSessionRuntime:
             return 'too_short'
         return 'no_transcript'
 
+    def _capture_cost_routing_arm(self) -> None:
+        self._cost_routing_arm: str | None = None
+        self._routing_cohort: RoutingCohort | None = None
+        if managed_chain_enabled(self):
+            policy = getattr(self.state, 'listen_policy', None)
+            if policy is not None:
+                self._cost_routing_arm = policy.routing_arm
+                self._routing_cohort = RoutingCohort(policy.routing_cohort)
+                return
+            try:
+                self._cost_routing_arm = 'on' if routing_on(self.request.uid) else 'control'
+            except (ValueError, TypeError):
+                # Selection owns invalid-config diagnostics and static fallback.
+                # A cohort metric must never prevent that serving path running.
+                self._cost_routing_arm = 'control'
+            arm = (
+                'on'
+                if self._cost_routing_arm == 'on'
+                else 'shadow' if routing_mode_raw().lower() == 'shadow' else 'off'
+            )
+            self._routing_cohort = RoutingCohort(arm)
+
     def _record_session_transcript_outcome(self) -> None:
-        """Emit omi_live_session_transcript_outcome_total exactly once per session.
-
-        Session-end seam: _teardown_components reaches this on every disconnect
-        path after STT initialization (the run() finally). Limitations, on
-        purpose: (1) sessions that fail admission/_bootstrap or crash before
-        the supervisor starts never tear down and are not counted — the same
-        seam the existing LiveSTTAttempt terminal uses; (2) the unit is one
-        accepted backend-STT WebSocket, so a client that reconnects mid
-        conversation counts once per socket: the runtime cannot see the prior
-        socket's transcripts without cross-connection state, and each
-        transcript-less reconnect is itself a user-felt failure. Custom-STT
-        sessions are skipped: their transcripts are the client's own.
-        """
-
+        """Count each supervised socket once, including reconnects. Custom STT is client owned."""
         if getattr(self, '_session_transcript_outcome_recorded', False):
             return
         self._session_transcript_outcome_recorded = True
-        # getattr: harness-constructed runtimes may predate this field; a real
-        # session always sets it in __init__ and defaults to counting.
         if getattr(self, 'use_custom_stt', False):
+            return
+        edge = getattr(self.request, 'listen_edge', False)
+        if getattr(self, 'server_batch_only', False):
+            if edge:
+                # A batch socket owes no live text. Only a terminal server error is a fault.
+                EDGE_SESSIONS.labels('batch_failed' if self.state.close_code == 1011 else 'batch_closed').inc()
             return
         try:
             outcome = self._session_transcript_outcome()
+            if edge and outcome in ('transcribed', 'no_transcript'):
+                EDGE_SESSIONS.labels(outcome).inc()
+            rollout = getattr(self, 'rollout_socket', None)
+            if rollout is not None:
+                if rollout.terminal == 'other' and self.state.stt_terminal_failure:
+                    rollout.terminal = 'explicit_stt_terminal'
+                rollout.session_outcome(outcome)
             record_live_session_transcript_outcome(
                 outcome=outcome,
+                demand_cohort=host_cohort(self),
                 uid=self.request.uid,
                 source=self.request.source,
                 platform=self.client_device_context.platform,
                 recording_id=self.request.client_conversation_id,
             )
-            WINDOW_CANARY_OUTCOME.labels(
-                arm='window' if window_allocation(self.request.uid) else 'control', outcome=outcome
-            ).inc()
+            telemetry_call(self, 'demand_telemetry', 'finish')
+            policy = getattr(self.state, 'listen_policy', None)
+            record_metric(
+                WINDOW_CANARY_OUTCOME,
+                {
+                    'arm': (
+                        'window'
+                        if (policy.window_allocated if policy is not None else window_allocation(self.request.uid))
+                        else 'control'
+                    ),
+                    'outcome': outcome,
+                    'demand_cohort': host_cohort(self),
+                },
+                1,
+            )
+            arm = getattr(self, '_cost_routing_arm', None)
+            if arm is not None:
+                record_metric(
+                    COST_CANARY_OUTCOME, {'arm': arm, 'outcome': outcome, 'demand_cohort': host_cohort(self)}, 1
+                )
+            if (
+                session_recovery_enabled(self)
+                and self.state.live_transcript_delivered
+                and self.state.stt_terminal_failure
+            ):
+                provider = (
+                    getattr(getattr(self, 'stt_service', None), 'value', None)
+                    or getattr(self.state, 'stt_provider', None)
+                    or getattr(self.state, 'requested_provider', None)
+                    or 'unknown'
+                )
+                record_metric(
+                    LIVE_SESSION_TERMINAL_AFTER_TEXT,
+                    {'provider': provider_family(provider), 'demand_cohort': host_cohort(self)},
+                    1,
+                )
+            cohort = getattr(self, '_routing_cohort', None)
+            if cohort is not None:
+                self._routing_cohort_completion = (
+                    outcome,
+                    bool(
+                        session_recovery_enabled(self)
+                        and self.state.live_transcript_delivered
+                        and self.state.stt_terminal_failure
+                    ),
+                )
         except Exception as error:
             logger.warning('Listen session transcript outcome metric failed type=%s', type(error).__name__)
 
@@ -402,12 +588,12 @@ class ListenSessionRuntime:
                 retry_after=retry_after,
             )
             return False
-        if await run_blocking(db_executor, is_trial_paywalled, self.request.uid, self.request.source):
-            await self.request.websocket.send_json(
-                FreemiumThresholdReachedEvent(remaining_seconds=0, action=FREEMIUM_ACTION_SETUP_ON_DEVICE_STT).to_json()
-            )
-            await self.wait(0.5)
-            await self.request.websocket.close(code=1008, reason='trial_expired')
+        if self.client_conversation_id and await self.persistence.call(
+            conversation_tombstones.is_deleted, self.request.uid, self.client_conversation_id
+        ):
+            # Check before bootstrap/registration so rejection has no session to tear down.
+            # A create already past this point can still race a deletion commit.
+            await self.request.websocket.close(code=1008, reason='Conversation was deleted')
             return False
         error = validate_audio_format(self.request.codec, self.request.sample_rate)
         if error:
@@ -416,6 +602,9 @@ class ListenSessionRuntime:
         return True
 
     async def _bootstrap(self) -> bool:
+        self.demand_telemetry = host_telemetry(self)
+        self._demand_cohort = getattr(self, '_demand_cohort', None)
+        self.recovery_enabled = session_recovery_enabled(self)
         request = self.request
         base = await load_listen_connect_base(request.uid, source=request.source, use_custom_stt=self.use_custom_stt)
         if not base.user_exists:
@@ -441,14 +630,7 @@ class ListenSessionRuntime:
             # utils/onboarding.py) when none is supplied, and explicitly
             # clearing onboarding_session_id here keeps any resulting
             # conversation untagged as onboarding-provenance.
-            try:
-                has_profile = await self.persistence.call(get_user_has_speech_profile, request.uid)
-            except Exception as error:
-                # Fail closed: an unverifiable redo claim is treated as a
-                # plain onboarding request and judged by the gate below.
-                logger.warning('Speech profile redo check failed type=%s', type(error).__name__)
-                has_profile = False
-            if has_profile:
+            if await self._has_stored_speech_profile():
                 self.onboarding_admitted = True
                 self.onboarding_session_id = None
                 speech_profile_redo_admitted = True
@@ -466,6 +648,16 @@ class ListenSessionRuntime:
                 else None
             )
             self.onboarding_admitted = isinstance(self.onboarding_session_id, str)
+            if not self.onboarding_admitted and not request.speech_profile_redo:
+                # Released apps before 1.0.552 re-record from Settings without the redo hint and
+                # wait for the questions. The stored profile proves the redo just the same.
+                self.onboarding_admitted = await self._has_stored_speech_profile()
+        self.first_run_live_words = await load_first_run_live_words(
+            request, getattr(self, 'client_device_context', None)
+        )
+        policy = await initialize_session_policy(self)
+        current_listen_policy.set(policy)
+        current_recovery_enabled.set(policy.failover_recovery_enabled)
         self.user_has_credits = base.user_has_credits
         self.language = normalize_language(request.language)
         single_language_mode = should_force_single_language(
@@ -479,7 +671,7 @@ class ListenSessionRuntime:
         if (
             language_profile_in_scope
             and self.multi_lang_enabled
-            and os.getenv('STT_LEARNED_LANGUAGE_PROFILE', 'false').lower() == 'true'
+            and str(listen_value('learned_language_profile', 'STT_LEARNED_LANGUAGE_PROFILE', 'false')).lower() == 'true'
         ):
             try:
                 learned_sessions = await asyncio.wait_for(
@@ -495,12 +687,17 @@ class ListenSessionRuntime:
             learned_sessions=learned_sessions,
         )
         self.language_observations = LiveLanguageObservations(self.language_profile)
+        capture_demand_admission(self)
+        demand_vendor_start = self._demand_cohort == 'admitted'
+        window_kwargs: WindowSelection = {} if demand_vendor_start else window_selection_kwargs(self, request.uid)
+        demand_kwargs: DemandSelection = {'exclude': frozenset({'parakeet'})} if demand_vendor_start else {}
         self.stt_service, self.stt_language, self.stt_model = get_stt_service_for_language(
             self.language,
             multi_lang_enabled=self.multi_lang_enabled,
             preferred_service=request.stt_service,
             language_profile=self.language_profile,
-            **window_selection_kwargs(self, request.uid),
+            **window_kwargs,
+            **demand_kwargs,
         )
         # The provider the serving policy chose, captured before `_create_stt_socket`
         # can walk the fallback chain. Only the *selected* value is safe to hold onto:
@@ -540,11 +737,12 @@ class ListenSessionRuntime:
         include_profile = should_include_speech_profile(
             request.include_speech_profile, self.is_multi_channel, request.onboarding_mode
         )
-        if should_load_speech_profile(
+        profile_eligible = should_load_speech_profile(
             use_custom_stt=self.use_custom_stt,
             is_multi_channel=self.is_multi_channel,
             include_speech_profile=include_profile,
-        ):
+        )
+        if profile_eligible:
             # A Firestore voiceprint is sufficient for matching even if its GCS
             # audio cache has disappeared. Only probe audio for legacy profiles
             # whose embedding still needs to be extracted.
@@ -561,7 +759,7 @@ class ListenSessionRuntime:
         self.state.speaker_id_enabled = should_enable_speaker_identification(
             use_custom_stt=self.use_custom_stt,
             private_cloud_sync_enabled=self.private_cloud_sync_enabled,
-            has_speech_profile=self.has_speech_profile,
+            has_speech_profile=self.has_speech_profile or profile_eligible,
         )
         if self.state.speaker_id_enabled:
             self.state.audio_ring_buffer = AudioRingBuffer(self.limits.ring_buffer_duration, request.sample_rate)
@@ -572,7 +770,7 @@ class ListenSessionRuntime:
         self.request = replace(request, codec=decision.codec)
         self.lc3_frame_duration_us = decision.lc3_frame_duration_us
         self._build_components()
-        if not self.user_has_credits:
+        if not self.user_has_credits and not base.credits_unread:
             try:
                 subscription = await self.persistence.call(user_db.get_user_valid_subscription, request.uid)
                 if should_emit_plus_meter_warning(subscription):
@@ -603,6 +801,14 @@ class ListenSessionRuntime:
             self.spawn(self.onboarding_handler.send_current_question(), name='onboarding_first_question')
         return True
 
+    async def _has_stored_speech_profile(self) -> bool:
+        """Durable proof of a redo. Fail closed: an unverifiable claim is judged by the provenance gate."""
+        try:
+            return bool(await self.persistence.call(get_user_has_speech_profile, self.request.uid))
+        except Exception as error:
+            logger.warning('Speech profile redo check failed type=%s', type(error).__name__)
+            return False
+
     async def _send_ping(self) -> bool:
         """Write one keepalive frame, owning a gone peer the same way `asend_event` does.
 
@@ -614,18 +820,36 @@ class ListenSessionRuntime:
             await self.request.websocket.send_text('ping')
             return True
         except WebSocketDisconnect:
-            self.state.active = False
+            self._phone_gone()
         except RuntimeError as error:
-            self.state.active = False
+            self._phone_gone()
             logger.warning('Listen heartbeat send after close type=%s', type(error).__name__)
-        return False
+        return self.state.active
+
+    def _sends_past_the_list(self) -> bool:
+        """Whether this session was admitted without the check that stops its sound at each packet."""
+        if getattr(self, 'server_batch_only', False):
+            return True
+        receiver = getattr(self, 'receiver', None)
+        return receiver is not None and not self.use_custom_stt and receiver.cap_admission is None
 
     async def _heartbeat(self) -> None:
         while self.state.active:
+            telemetry_call(getattr(self, 'receiver', None), 'lane_meter', 'flush')
             if self.request.websocket.client_state != WebSocketState.CONNECTED:
                 self.state.active = False
                 break
+            observation = getattr(self, '_no_audio_observation', None)
+            if observation is not None:
+                observation.observe(
+                    has_audio=self.state.first_audio_byte_timestamp is not None,
+                    audio_received_at=self.state.last_audio_received_time,
+                )
             if not await self._send_ping():
+                break
+            if self._sends_past_the_list() and server_text.refused(self.request.uid):
+                # This session's sound goes to the queue or to a recogniser. The next one goes to the held store.
+                await self.conversations.reconnect_for_capture_policy()
                 break
             if self.state.last_activity_time and time.time() - self.state.last_activity_time > 90:
                 self.state.close_code = 1001
@@ -634,10 +858,57 @@ class ListenSessionRuntime:
             if await self.wait(10):
                 break
 
-    async def _record_usage_periodically(self) -> None:
-        while self.state.active:
-            if await self.wait(60):
+    async def _allowance_watch(self) -> None:
+        scope = getattr(self, 'allowance_operation', None)
+        if scope is not None:
+            await scope.monitor()
+
+    def _allowance_billable_clock(self) -> float:
+        admission = getattr(getattr(self, 'receiver', None), 'cap_admission', None)
+        return (
+            billable_transcription_window_seconds(
+                self.state.last_usage_record_timestamp,
+                self.state.last_audio_received_time,
+                time.time(),
+                getattr(self.state, 'last_audio_resume_time', None),
+                held_seconds=admission.held_seconds_between if admission is not None else None,
+            )
+            + self.live_usage.owed_seconds
+        )
+
+    def _meter_threshold_seconds(self) -> int:
+        return meter_warning_threshold_seconds(getattr(getattr(self, 'client_device_context', None), 'platform', None))
+
+    async def _wait_for_usage_flush(self) -> bool:
+        """Wait a minute; true when the session ends.
+
+        A client that is only told when nothing is left hears it from the refresh after this
+        wait, so for it the wait ends within 5 seconds of its live minutes running out.
+        """
+        if self._meter_threshold_seconds() > 0:
+            return await self.wait(60)
+        for _ in range(12):
+            if await self.wait(5):
+                return True
+            admission = getattr(getattr(self, 'receiver', None), 'cap_admission', None)
+            if admission is not None and getattr(admission, 'ran_out', False) is True:
+                admission.ran_out = False  # Consume the early wake even if the balance read fails.
                 break
+        return False
+
+    @cached_property
+    def live_usage(self) -> LiveUsage:
+        return LiveUsage()
+
+    async def _write_usage(self, **interval: Any) -> None:
+        await self.persistence.call(record_usage, self.request.uid, **interval)
+
+    async def _record_usage_periodically(self) -> None:
+        await self.persistence.call(reset_session_census)
+        while self.state.active:
+            if await self._wait_for_usage_flush():
+                break
+            await self.persistence.call(flush_session_census)
             transcription_seconds = await self._flush_usage(final=False)
             if self.use_custom_stt:
                 continue
@@ -686,33 +957,92 @@ class ListenSessionRuntime:
             await self._refresh_credits(transcription_seconds=transcription_seconds)
 
     async def _refresh_credits(self, *, transcription_seconds: int = 0) -> None:
+        admission = getattr(getattr(self, 'receiver', None), 'cap_admission', None)
         now = time.time()
+        balance = self.state.remaining_seconds_cache
+        if balance is not None and transcription_seconds > 0:
+            # Count down here first: a store that cannot be read must not leave an old balance in force.
+            self.state.remaining_seconds_cache = max(0, balance - transcription_seconds)
+        try:
+            read = await self._read_credits(admission, now, balance)
+        except Exception as error:
+            read = False
+            logger.error('Live credit refresh failed type=%s', type(error).__name__)
+        if not read:
+            # The capped path debits its own balance per packet; the cache was counted down above.
+            counted = self._credit_admission(admission)
+            remaining = self.state.remaining_seconds_cache if counted is None else counted.remaining
+            unread = counted is not None and counted.reason in TRANSCRIPTION_ALLOWANCE_TRANSIENT_REASONS
+            if remaining is not None and not unread:  # An unknown or unlimited amount is not used up.
+                self.user_has_credits = remaining > 0
+
+    def _credit_admission(self, admission: Any) -> Any:
+        """The capped path's balance, when it is the one that decides this session's credits."""
+        if admission is None or getattr(admission, 'reason', None) == 'legacy_dispatch_disabled':
+            return None
+        return admission if admission.omi_selected or not customer_funded(self.stt_service) else None
+
+    async def _read_credits(self, admission: Any, now: float, balance: Optional[int]) -> bool:
+        """Apply the stored balance; False while a read that is due waits out its earlier failures."""
         invalidated = await self.persistence.call(check_credits_invalidation, self.request.uid)
+        if invalidated:
+            # Due until a read succeeds: the signal may expire first. A plan change never waits.
+            self.state.remaining_seconds_cache_ts = 0.0
+            self.state.allowance_read_failures, self.state.allowance_retry_at = 0, 0.0
+        subscription = await self.persistence.call(user_db.get_user_valid_subscription, self.request.uid)
+        ladder_session = False
+        if admission is not None:
+            await admission.refresh(force=bool(invalidated), subscription=subscription)
+            if getattr(self.receiver, 'cap_paused', False) and admission.managed and not admission.text_off:
+                if await self.receiver.initialize_stt() and not getattr(self.receiver, 'cap_paused', False):
+                    self.receiver.note_deferred_stream_opened()
+                    self.receiver.ensure_live_demand_routing()
+        credit_admission = self._credit_admission(admission)
         needs_refresh = (
             not self.state.remaining_seconds_cache_initialized
             or invalidated
             or now - self.state.remaining_seconds_cache_ts >= self.limits.credits_refresh_seconds
-            or (
-                self.state.remaining_seconds_cache is not None
-                and self.state.remaining_seconds_cache <= 0
-                and now - self.state.remaining_seconds_cache_ts >= 60
-            )
+            or (balance is not None and balance <= 0 and now - self.state.remaining_seconds_cache_ts >= 60)
         )
-        if needs_refresh:
-            self.state.remaining_seconds_cache = await self.persistence.call(
-                get_remaining_transcription_seconds, self.request.uid, source=self.request.source
+        if ladder_session and credit_admission is not None:
+            # The funded admission above already read this flush's shared budget.
+            # Reuse it rather than scanning the same monthly rollups twice.
+            self.state.remaining_seconds_cache = credit_admission.remaining
+            self.state.remaining_seconds_cache_ts = now
+            self.state.remaining_seconds_cache_initialized = True
+        elif needs_refresh and now < self.state.allowance_retry_at:
+            if credit_admission is None:
+                return False
+        elif needs_refresh:
+            # Counted as failed until it answers: 1, 2, 4 ... minutes up to the normal refresh, spread over sessions.
+            ceiling = min(self.limits.credits_refresh_seconds, 60 * 2**self.state.allowance_read_failures)
+            self.state.allowance_read_failures += 1
+            self.state.allowance_retry_at = now + random.uniform(ceiling / 2, ceiling)
+            allowance = await self.persistence.call(
+                resolve_transcription_allowance, self.request.uid, source=self.request.source
+            )
+            if allowance.reason in TRANSCRIPTION_ALLOWANCE_TRANSIENT_REASONS:
+                raise RuntimeError(allowance.reason)  # its 0 means unread, not used up
+            self.state.allowance_read_failures, self.state.allowance_retry_at = 0, 0.0
+            stored = allowance.remaining_seconds
+            self.state.remaining_seconds_cache = (
+                None if stored is None else max(0, stored - self.live_usage.owed_seconds)
             )
             self.state.remaining_seconds_cache_ts = now
             self.state.remaining_seconds_cache_initialized = True
-        elif self.state.remaining_seconds_cache is not None and transcription_seconds > 0:
-            self.state.remaining_seconds_cache = max(0, self.state.remaining_seconds_cache - transcription_seconds)
         remaining = self.state.remaining_seconds_cache
-        subscription = await self.persistence.call(user_db.get_user_valid_subscription, self.request.uid)
-        if remaining is not None and remaining <= FREEMIUM_THRESHOLD_SECONDS and not self.state.freemium_threshold_sent:
-            if should_emit_plus_meter_warning(subscription):
+        if credit_admission is not None:
+            if credit_admission.reason in TRANSCRIPTION_ALLOWANCE_TRANSIENT_REASONS:
+                raise RuntimeError(credit_admission.reason)
+            remaining = credit_admission.remaining
+        threshold = self._meter_threshold_seconds()
+        # A lost write reply can temporarily count the same seconds twice. The Mac stops on this event.
+        provisional = threshold == 0 and credit_admission is not None and self.live_usage.owed_seconds > 0
+        if remaining is not None and remaining <= threshold and not self.state.freemium_threshold_sent:
+            if not provisional and should_emit_plus_meter_warning(subscription):
                 await self.asend_event(
                     FreemiumThresholdReachedEvent(
-                        remaining_seconds=remaining, action=FREEMIUM_ACTION_SETUP_ON_DEVICE_STT
+                        remaining_seconds=int(remaining), action=FREEMIUM_ACTION_SETUP_ON_DEVICE_STT
                     )
                 )
                 self.state.freemium_threshold_sent = True
@@ -721,7 +1051,7 @@ class ListenSessionRuntime:
                 except Exception as error:
                     logger.error('Credit-limit notification refresh failed type=%s', type(error).__name__)
         self.user_has_credits = remaining is None or remaining > 0
-        if self.user_has_credits and (remaining is None or remaining > FREEMIUM_THRESHOLD_SECONDS):
+        if self.user_has_credits and (remaining is None or remaining > threshold):
             self.state.freemium_threshold_sent = False
         if not subscription or subscription.plan == PlanType.basic:
             last_words = self.state.last_transcript_time or self.state.first_audio_byte_timestamp
@@ -734,31 +1064,51 @@ class ListenSessionRuntime:
                     await send_silent_user_notification(self.request.uid)
                 except Exception as error:
                     logger.error('Silent-user notification refresh failed type=%s', type(error).__name__)
+        return True
 
     async def _flush_usage(self, *, final: bool) -> int:
-        if self.state.fair_use_track_dg_usage and self.state.dg_usage_ms_pending:
-            await self.persistence.call(record_dg_usage_ms, self.request.uid, self.state.dg_usage_ms_pending)
-            self.state.dg_usage_ms_pending = 0
-        if self.use_custom_stt:
-            # Exempt from transcription billing and live STT caps. Speech still
-            # drives Omi-paid LLM post-processing: meter the isolated fair-use
-            # lane and record speech_seconds (never transcription_seconds) so
-            # the processing budget can cap enrichment (#7690).
-            custom_speech_ms = 0
-            if self.receiver.vad_gate is not None:
-                custom_speech_ms = self.receiver.vad_gate.consume_speech_ms_delta()
-                if FAIR_USE_ENABLED and custom_speech_ms:
-                    await self.persistence.call(record_speech_ms, self.request.uid, custom_speech_ms, 'custom_stt')
-            if custom_speech_ms:
-                await self.persistence.call(
-                    record_usage,
-                    self.request.uid,
-                    speech_seconds=custom_speech_ms // 1000,
-                )
-            return 0
-        if not self.state.last_usage_record_timestamp:
-            return 0
+        scope = getattr(self, 'allowance_operation', None)
+        if scope is not None and final:
+            scope.closed = True
+        if getattr(self, 'server_batch_only', False):
+            return 0  # Batch projection owns transcription usage; no live provider ran.
+        try:
+            if self.state.fair_use_track_dg_usage and self.state.dg_usage_ms_pending > 0:
+                pending_ms = self.state.dg_usage_ms_pending
+                self.state.dg_usage_ms_pending = 0  # before the await: audio sent meanwhile adds to the next flush
+                await self.persistence.call(record_dg_usage_ms, self.request.uid, pending_ms)
+            if self.use_custom_stt:
+                # Exempt from transcription billing and live STT caps. Speech still
+                # drives Omi-paid LLM post-processing: meter the isolated fair-use
+                # lane and record speech_seconds (never transcription_seconds) so
+                # the processing budget can cap enrichment (#7690).
+                custom_speech_ms = 0
+                if self.receiver.vad_gate is not None:
+                    custom_speech_ms = self.receiver.vad_gate.consume_speech_ms_delta()
+                    if custom_speech_ms >= 1000:
+                        self.live_usage.owe(
+                            speech_seconds=custom_speech_ms // 1000, usage_metadata=live_usage_metadata(self)
+                        )
+                    if FAIR_USE_ENABLED and custom_speech_ms:
+                        await self.persistence.call(record_speech_ms, self.request.uid, custom_speech_ms, 'custom_stt')
+                return 0
+            if not self.state.last_usage_record_timestamp:
+                if not final:
+                    return 0
+                seconds, owes = 0, False
+            else:
+                seconds, owes = await self._record_usage_interval(final=final)
+        finally:
+            await self._settle_usage(final=final)
+        if final and scope is not None and not owes:
+            await self.persistence.call(scope.billed, 0)
+        if not final and scope is not None and scope.reference is None and scope.provider != 'unknown':
+            await scope.reserve_async(scope.provider, customer_funded=scope.customer_funded)
+        return seconds
+
+    async def _record_usage_interval(self, *, final: bool) -> tuple[int, bool]:
         speech_seconds = 0
+        speech_ms = 0
         if self.receiver.vad_gate is not None:
             speech_ms = self.receiver.vad_gate.consume_speech_ms_delta()
             speech_seconds = speech_ms // 1000
@@ -777,30 +1127,79 @@ class ListenSessionRuntime:
                     platform=getattr(getattr(self, 'client_device_context', None), 'platform', None),
                     seconds=speech_ms / 1000,
                 )
-            if FAIR_USE_ENABLED and speech_ms:
-                await self.persistence.call(record_speech_ms, self.request.uid, speech_ms)
         now = time.time()
+        # STT cap held (untranscribed) receipt spans are metered once, by recovery.
+        # Without a cap admission, or with no held spans, billing is unchanged.
+        admission = getattr(self.receiver, 'cap_admission', None)
         seconds = billable_transcription_seconds(
             self.state.last_usage_record_timestamp,
             self.state.last_audio_received_time,
             now,
             getattr(self.state, 'last_audio_resume_time', None),
+            held_seconds=admission.held_seconds_between if admission is not None else None,
         )
         words = self.state.words_transcribed_since_last_record
         self.state.words_transcribed_since_last_record = 0
-        if seconds or words or speech_seconds:
-            await self.persistence.call(
-                record_usage,
-                self.request.uid,
+        usage_metadata: Dict[str, Any] = live_usage_metadata(self)
+        if (
+            ladder_enabled('LADDER_V1_LANE_METERING_ENABLED')
+            and managed_chain_enabled(self)
+            and self.receiver.vad_gate is not None
+        ):
+            # The managed session consumes only speech from accepted sends, excluding replay.
+            usage_metadata = dict(usage_metadata, accepted_speech_seconds=speech_ms / 1000)
+        # Everything above is consumed without an await: the interval is fixed, owed and closed before any store call.
+        owes = bool(seconds or words or speech_seconds)
+        if owes:
+            self.live_usage.owe(
                 transcription_seconds=seconds,
                 words_transcribed=words,
                 speech_seconds=speech_seconds,
+                usage_metadata=usage_metadata,
+                **(
+                    {'allowance_operation': self.allowance_operation}
+                    if getattr(self, 'allowance_operation', None) is not None
+                    else {}
+                ),
             )
+        if admission is not None:
+            # The closed interval now belongs to the retry queue. Later sends debit the next interval.
+            admission.unflushed_seconds = 0.0
+            admission.owed_seconds = self.live_usage.owed_seconds
         if not final:
             self.state.last_usage_record_timestamp = now
-        return seconds
+        if FAIR_USE_ENABLED and speech_ms:
+            await self.persistence.call(record_speech_ms, self.request.uid, speech_ms)
+        if seconds and getattr(self, 'allowance_operation', None) is None:
+            from utils.stt.allowance_watch import observe_async
+            from utils.stt_cap_dispatch import customer_funded
+
+            provider = getattr(self, 'stt_service', None)
+            await observe_async(
+                self.request.uid, 'live_billing', provider, seconds, customer_funded=customer_funded(provider)
+            )
+        return seconds, owes
+
+    async def _settle_usage(self, *, final: bool) -> None:
+        settled = await self.live_usage.settle(self._write_usage)
+        admission = getattr(self.receiver, 'cap_admission', None)
+        if admission is not None:
+            admission.owed_seconds = self.live_usage.owed_seconds
+        if not settled and final:
+            start_background_task(
+                self.live_usage.settle_after_close(self._write_usage), name='listen_usage_after_close'
+            )
+
+    def refresh_mobile_batch_admission(self) -> bool:
+        """Renew the pinned local-preview grant and restore routing on revocation."""
+        was_local_preview = bool(getattr(self, 'local_preview_batch', False))
+        admitted = renew_local_preview(self)
+        if was_local_preview and not admitted:
+            restore_non_preview_path(self.receiver)
+        return admitted
 
     async def _start_pusher(self) -> None:
+        self.refresh_mobile_batch_admission()
         if not PUSHER_ENABLED:
             return
         audio_bytes_enabled = (
@@ -825,6 +1224,13 @@ class ListenSessionRuntime:
                 # STT — always on internally) AND the AUDIO_TIMELINE_V2
                 # persistence admission AND a pusher capability acknowledgment.
                 audio_timeline_v2=bool(getattr(self.state, 'capture_timeline_v2', False)),
+                audio_timeline_spans=bool(getattr(self.state, 'capture_timeline_spans', False)),
+                mirror_url=pushd_mirror_endpoint(self.request.uid, private_cloud=self.private_cloud_sync_enabled),
+                pushd_url=pushd_endpoint(
+                    self.request.uid,
+                    cloud_tasks=is_listen_finalization_dispatch_enabled(),
+                    listen_local_byok=self.conversations.listen_local_byok,
+                ),
             ),
             ListenPusherSessionDeps(
                 get_current_conversation_id=lambda: self.state.current_conversation_id,
@@ -833,12 +1239,18 @@ class ListenSessionRuntime:
                 get_byok_keys=get_byok_keys,
                 on_conversation_processed=self.conversations.on_conversation_processed,
                 wait_for_event=wait_for_event,
+                finish_recording_audio=(
+                    getattr(self.receiver, 'finish_recording_audio', None) if self.private_cloud_sync_enabled else None
+                ),
             ),
         )
         self.pusher_close = session.close
+        self.pusher_audio_session = session
         self.transcript_send = session.transcript_send
         self.audio_bytes_send = session.audio_bytes_send if session.config.audio_bytes_enabled else None
         self.request_conversation_processing = session.request_conversation_processing
+        self.request_recording_close = session.request_recording_close
+        self.send_external_finalization_notice = session.send_external_finalization_notice
         self.send_speaker_sample_request = session.send_speaker_sample_request
         try:
             await session.connect()
@@ -869,22 +1281,67 @@ class ListenSessionRuntime:
         terminal-failure path, which is why this reads `_serving_provider()` here rather
         than reusing a value from bootstrap.
 
-        Both fields are optional and dropped by `exclude_none=True`, so a client that does
-        not read them sees exactly the payload it sees today.
+        Optional fields use `exclude_none=True`, preserving the legacy payload when absent.
         """
         if self.use_custom_stt:
             # Custom-STT clients produce their own transcripts; no backend provider serves.
             return MessageServiceStatusEvent(status='ready')
+        idle_heartbeat = None
+        platform = getattr(getattr(self, 'client_device_context', None), 'platform', None)
+        if platform == 'windows':
+            self.state.idle_heartbeat_mode = _desktop_idle_heartbeat_mode(
+                self.request, batch_only=getattr(self, 'server_batch_only', False)
+            )
+            if self.state.idle_heartbeat_mode == 'text':
+                idle_heartbeat = 'v1'
+        local_preview = bool(getattr(self, 'local_preview_batch', False))
+        if getattr(self.receiver, 'cloud_live_suppressed', False):
+            # Deferred stream: nothing serves yet, so name no provider.
+            return MessageServiceStatusEvent(
+                status='ready',
+                idle_heartbeat=idle_heartbeat,
+                **preview_status_fields(self, local_preview),
+                server_batch_only=True if getattr(self, 'server_batch_only', False) else None,
+            )
         serving = self.receiver._serving_provider()
         selected = getattr(self.stt_service_selected, 'value', self.stt_service_selected)
         fell_back = bool(serving) and bool(selected) and serving != selected
         return MessageServiceStatusEvent(
             status='ready',
+            idle_heartbeat=idle_heartbeat,
             provider=serving,
+            **preview_status_fields(self, local_preview),
             reason=f'fallback_from_{selected}' if fell_back else None,
         )
 
+    @with_session_census('listen')
     async def run(self) -> None:
+        if not isinstance(getattr(self, 'recovery_enabled', None), bool):
+            self.recovery_enabled = session_recovery_enabled(self)
+        token = current_recovery_enabled.set(self.recovery_enabled)
+        cohort_token = current_routing_cohort.set(None)
+        edge_token = current_listen_edge.set(getattr(self.request, 'listen_edge', False))
+        demand_token = current_demand.set(None)
+        policy_token = current_listen_policy.set(None)
+        self._receive_scheduled = False
+        try:
+            await self._run()
+        finally:
+            if (early := getattr(self, 'early_packets', None)) is not None:
+                await early.close()
+            # Also a session that ended before _teardown (prepare's 1013 refusal): the registry is process-wide.
+            unregister_listen_session(self)
+            current_listen_policy.reset(policy_token)
+            current_demand.reset(demand_token)
+            current_listen_edge.reset(edge_token)
+            current_routing_cohort.reset(cohort_token)
+            current_recovery_enabled.reset(token)
+            if not self._receive_scheduled:
+                archive = getattr(getattr(self, 'receiver', None), 'raw_archive', None)
+                if archive is not None and getattr(archive, 'durable', False) is True:
+                    archive.finish_idle_writers()
+
+    async def _run(self) -> None:
         if not await self._admit() or not await self._bootstrap():
             return
         register_listen_session(self)
@@ -911,11 +1368,42 @@ class ListenSessionRuntime:
             await self.asend_event(
                 MessageServiceStatusEvent(status='stt_initiating', status_text='STT Service Starting')
             )
+            # Intent-to-treat cohort: snapshot before selection, including
+            # initialization failures and fail-open sessions in the on arm.
+            self._capture_cost_routing_arm()
+            current_routing_cohort.set(self._routing_cohort)
+            rollout = getattr(self, 'rollout_socket', None)
+            if rollout is not None:
+                rollout.terminal = 'initializing'
             if not await self.receiver.initialize_stt():
                 return
-            record_listen_session_accepted(source=self.request.source, platform=self.client_device_context.platform)
+            if rollout is not None:
+                rollout.terminal = 'other'
+            demand_task = self.receiver.ensure_live_demand_routing()
+            if demand_task is not None:
+                background.append(demand_task)
+            record_listen_session_accepted(
+                source=self.request.source,
+                platform=self.client_device_context.platform,
+                app_build=sanitize_app_build(getattr(self.client_device_context, 'app_version', None)),
+            )
+            if not self.use_custom_stt:
+                self._no_audio_observation = ListenNoAudioObservation()
+            # Do not advertise phone-file routing until empty cleanup is fenced.
+            if self.local_preview_batch:
+                cid = self.state.current_conversation_id
+                if not cid or not await self.persistence.call(
+                    quiet_finalization.arm,
+                    self.request.uid,
+                    cid,
+                    self.conversation_creation_timeout,
+                    mobile_preview=True,
+                ):
+                    self.local_preview_batch = False
+                    restore_non_preview_path(self.receiver)
             await self._start_pusher()
             receive_task = self.task_supervisor.create_task(self.receiver.receive_data(), name='receive')
+            self._receive_scheduled = True
             background.extend(
                 [
                     self.task_supervisor.create_lifetime_task(self._heartbeat(), name='heartbeat'),
@@ -926,6 +1414,10 @@ class ListenSessionRuntime:
                     *self.pusher_tasks,
                 ]
             )
+            if getattr(self, 'allowance_operation', None) is not None:
+                background.append(
+                    self.task_supervisor.create_lifetime_task(self._allowance_watch(), name='allowance_watch')
+                )
             if self.is_multi_channel:
                 self.state.speaker_id_done.set()
             else:
@@ -943,31 +1435,144 @@ class ListenSessionRuntime:
             self.send_event(self._ready_event())
             result = await self.task_supervisor.supervise(receive_task=receive_task)
             logger.info('Listen supervisor exited reason=%s', result.reason)
-            if result.reason in {'crash', 'lifetime_done'}:
+            ordinary_close = self._ordinary_client_close(result)
+            if self._supervisor_failed_transcription(result, ordinary_close=ordinary_close):
                 self.state.live_transcription_failed = True
+                self.state.live_transcription_failure_source = live_failure_source(result.reason)
             if receive_task.done() and not receive_task.cancelled():
                 receive_error = receive_task.exception()
                 if receive_error is not None:
                     raise receive_error
+            close_bound: Optional[float] = None
+            if self.recovery_enabled:
+                if self.receiver.shutdown_deadline is None:
+                    self.receiver.shutdown_deadline = (
+                        replay_delivery.clock() + receiver_module.SHUTDOWN_DELIVERY_SECONDS
+                    )
+                close_bound = self.receiver.shutdown_deadline + receiver_module.SHUTDOWN_CLEANUP_SECONDS
             if not receive_task.done():
                 self.state.active = False
-                receive_task.cancel()
-                try:
-                    await receive_task
-                except asyncio.CancelledError:
-                    pass
+                if ordinary_close:
+                    await self._complete_receive(receive_task, deadline=cast(float, close_bound))
+                elif self.recovery_enabled:
+                    receive_task.cancel()
+                    await self._complete_receive(receive_task, deadline=cast(float, close_bound))
+                else:
+                    receive_task.cancel()
+                    try:
+                        await receive_task
+                    except asyncio.CancelledError:
+                        pass
             self.state.shutdown_event.set()
-            await self.task_supervisor.drain_monitored(timeout=self.limits.bg_drain_timeout, cancel=False)
+            scope = getattr(self, 'allowance_operation', None)
+            if scope is not None:
+                scope.closed = True
+                scope.changed.set()
+            if self.recovery_enabled:
+                await self.task_supervisor.drain_monitored(
+                    timeout=self.limits.bg_drain_timeout, cancel=False, deadline=cast(float, close_bound)
+                )
+            else:
+                await self.task_supervisor.drain_monitored(timeout=self.limits.bg_drain_timeout, cancel=False)
         except Exception as error:
             logger.error('Listen WebSocket operation failed type=%s', type(error).__name__)
             self.state.live_transcription_failed = True
+            if getattr(self.state, 'live_transcription_failure_source', None) is None:
+                self.state.live_transcription_failure_source = live_failure_source(operation_error=True)
         finally:
             await self._teardown()
 
+    def _supervisor_failed_transcription(self, result: Any, *, ordinary_close: bool) -> bool:
+        # ASGI 1006 is a departed client, not evidence of a provider failure.
+        # A heartbeat may finish first after that same departure. Keep drain
+        # policy separate from outcome classification: abnormal peers cannot
+        # receive the graceful tail, but their attempts still match control.
+        if (
+            self.recovery_enabled
+            and result.reason in {'disconnect', 'lifetime_done'}
+            and self.receiver.client_closing
+            and not self.state.stt_terminal_failure
+            and self.state.close_code != 1011
+            and not self.request.owner_persistence_blocked.is_set()
+        ):
+            return False
+        return not ordinary_close and (
+            result.reason in {'crash', 'lifetime_done'}
+            or (result.reason == 'disconnect' and self.recovery_enabled and self.state.close_code == 1011)
+        )
+
+    def _ordinary_client_close(self, result: Any) -> bool:
+        if not self.recovery_enabled or result.reason != 'lifetime_done':
+            return False
+        if self.state.stt_terminal_failure or self.request.owner_persistence_blocked.is_set():
+            return False
+        if self.state.close_code not in (1000, 1001):
+            return False
+        return (
+            getattr(self.receiver, 'client_closing', False)
+            or self.request.websocket.client_state != WebSocketState.CONNECTED
+        )
+
+    async def _complete_receive(self, receive_task: asyncio.Task[Any], *, deadline: float) -> None:
+        remaining = lambda: max(0.0, deadline - replay_delivery.clock())
+        _, pending = await asyncio.wait({receive_task}, timeout=remaining())
+        if pending:
+            receive_task.cancel()
+            _, _ = await asyncio.wait({receive_task}, timeout=remaining())
+        if receive_task.done() and not receive_task.cancelled():
+            error = receive_task.exception()
+            if error is not None:
+                raise error
+
+    async def _observe_pending_client_close(self) -> None:
+        # A sender's WebSocketDisconnect carries a synthetic 1006 whatever the peer
+        # sent, so read the queued disconnect frame for the client's real code. Data
+        # frames queue ahead of it; the receive loop has left, so they are discarded.
+        websocket = self.request.websocket
+        if (
+            getattr(self.state, 'ws_close_initiator', None) is not None
+            or getattr(self.receiver, '_receiving', False)
+            or websocket.client_state != WebSocketState.CONNECTED
+        ):
+            return
+        deadline = time.monotonic() + CLOSE_FRAME_DRAIN_SECONDS
+        while (remaining := deadline - time.monotonic()) > 0:
+            try:
+                message = await asyncio.wait_for(websocket.receive(), timeout=remaining)
+            except Exception:
+                return
+            if message.get('type') == 'websocket.disconnect':
+                note_ws_close(self.state, 'client', message.get('code', 1000))
+                return
+
+    def _cap_held_at_close(self) -> bool:
+        # Paused at onset (cap_paused) or holding denied audio mid-session (live_hold.paused).
+        receiver = getattr(self, 'receiver', None)
+        hold = getattr(receiver, 'live_hold', None)
+        return getattr(receiver, 'cap_paused', False) is True or getattr(hold, 'paused', False) is True
+
     async def _teardown(self) -> None:
+        observation = getattr(self, '_no_audio_observation', None)
+        if observation is not None:
+            observation.close()
+        teardown_started_at = time.monotonic()
+        held_at_close = self._cap_held_at_close()
         try:
             await self._teardown_components()
         finally:
+            record_listen_ws_close(self.state, held=held_at_close, teardown_started_at=teardown_started_at)
+            if (failed_attempt := getattr(self.state, 'live_teardown_failure', None)) is not None:
+                log_live_teardown_failure(self.state, *failed_attempt)
+            try:
+                record_background_transport_teardown(self, ended_at=teardown_started_at)
+            except Exception as error:
+                logger.warning('Background transport telemetry failed type=%s', type(error).__name__)
+            # Receiver finish/drain can settle an exhausted leg or admit a
+            # pending paid onset. Count the complete socket after those seams.
+            cohort = getattr(self, '_routing_cohort', None)
+            completion = getattr(self, '_routing_cohort_completion', None)
+            if cohort is not None and completion is not None:
+                cohort.finish(completion[0], terminal_after_text=completion[1])
             if not self.request.owner_persistence_blocked.is_set():
                 try:
                     await run_blocking(storage_executor, self.parity_capture.persist)
@@ -998,19 +1603,38 @@ class ListenSessionRuntime:
             except Exception as error:
                 logger.error('Translation flush failed type=%s', type(error).__name__)
         self.state.active = False
+        telemetry_call(getattr(self, 'receiver', None), 'lane_meter', 'close')
+        demand = getattr(self.receiver, 'live_demand', None)
+        if demand is not None:
+            demand.close()
+            await demand.publish()
         try:
             self.receiver.finish()
         except Exception as error:
             logger.error('STT finish failed type=%s', type(error).__name__)
         if not owner_persistence_blocked:
-            await self._flush_usage(final=True)
+            try:
+                await self._flush_usage(final=True)
+            except Exception as error:
+                # The rest of this teardown finalizes the recording.
+                logger.error('Final usage flush failed type=%s', type(error).__name__)
+        await self._observe_pending_client_close()
         if self.request.websocket.client_state == WebSocketState.CONNECTED and not self.state.stt_terminal_failure:
             try:
                 await self.request.websocket.close(code=self.state.close_code)
+                note_ws_close(self.state, 'server', self.state.close_code)
             except Exception:
                 pass
+        if not owner_persistence_blocked and hasattr(getattr(self, 'conversations', None), 'drain_rotations'):
+            await self.conversations.drain_rotations()  # per-row errors are contained; leftovers keep their quiet check
         conversation_id = self.state.current_conversation_id
         if conversation_id and not owner_persistence_blocked:
+            archive = getattr(getattr(self, 'receiver', None), 'raw_archive', None)
+            if archive is not None and getattr(archive, 'hold', False) is True:
+                # An error close cancels the receiver before its audio is stored.
+                closing = self.receiver.shutdown_deadline
+                bound = None if closing is None else closing + receiver_module.SHUTDOWN_CLEANUP_SECONDS
+                await archive.leave(within=None if bound is None else bound - replay_delivery.clock())
             try:
                 if self.is_multi_channel:
                     await self.persistence.call(redis_db.remove_in_progress_conversation_id, self.request.uid)
@@ -1023,22 +1647,56 @@ class ListenSessionRuntime:
                         conversation_id,
                         read_site=FirestoreReadSite.LISTEN_RUNTIME_TEARDOWN,
                     )
+                    quiet_armed = False
+                    if conversation and conversation.get('source') in {'omi', 'phone'} and quiet_finalization.enabled():
+                        try:
+                            quiet_armed = await self.persistence.call(
+                                quiet_finalization.arm,
+                                self.request.uid,
+                                conversation_id,
+                                self.conversation_creation_timeout,
+                                requires_byok=bool(get_byok_keys()),
+                                **({'mobile_preview': True} if getattr(self, 'local_preview_batch', False) else {}),
+                            )
+                        except Exception as error:
+                            logger.error('Quiet disconnect check persistence failed type=%s', type(error).__name__)
                     finalization_reason = getattr(self.state, 'finalization_reason', None)
-                    if conversation and finalization_reason:
-                        external_data = dict(conversation.get('external_data') or {})
-                        external_data['conversation_finalization_reason'] = finalization_reason
+                    batch_disconnect = 'legacy'
+                    if conversation and server_batch_owned(conversation):
+                        batch_disconnect = await self.conversations.disconnect_batch_producer(
+                            conversation_id, reason=finalization_reason
+                        )
+                    if conversation and finalization_reason and batch_disconnect != 'fenced':
                         await self.persistence.call(
                             conversations_db.update_conversation,
                             self.request.uid,
                             conversation_id,
-                            {'external_data': external_data},
+                            {'external_data.conversation_finalization_reason': finalization_reason},
                         )
-                        conversation['external_data'] = external_data
-                    if (
+                    if batch_disconnect == 'held':
+                        await self.transcripts.flush_speaker_assignments(conversation_id)
+                    elif (
+                        batch_disconnect == 'legacy'
+                        and listen_reconnect.enabled()
+                        and await resumable_after_drop(self, conversation_id, conversation, quiet_owned=quiet_armed)
+                    ):
+                        # Holding a dropped capture open is part of the reconnect protocol. With the
+                        # protocol off nothing can end the hold (no producer to drain), so the row
+                        # never gets its close barrier and every reconnect rolls into a new empty
+                        # generation. Off means finalize on drop, as before the protocol shipped.
+                        await self.transcripts.flush_speaker_assignments(conversation_id)
+                    elif (
                         conversation
-                        and self.state.close_code == 1000
-                        and getattr(conversation.get('source'), 'value', conversation.get('source')) == 'desktop'
-                        and (conversation.get('transcript_segments') or conversation.get('photos'))
+                        and batch_disconnect != 'fenced'
+                        and (
+                            server_batch_owned(conversation)
+                            or (
+                                self.state.close_code == 1000
+                                and getattr(conversation.get('source'), 'value', conversation.get('source'))
+                                == 'desktop'
+                                and (conversation.get('transcript_segments') or conversation.get('photos'))
+                            )
+                        )
                     ):
                         await self.transcripts.flush_speaker_assignments(conversation_id)
                         if await self.conversations.process_conversation(conversation_id):
@@ -1052,20 +1710,25 @@ class ListenSessionRuntime:
             except Exception as error:
                 logger.error('Conversation disconnect finalization failed type=%s', type(error).__name__)
         try:
+            try:
+                if not owner_persistence_blocked:
+                    await self.receiver.flush_multi_channel_tail()
+            finally:
+                if self.pusher_close:
+                    try:
+                        await self.pusher_close()
+                    except Exception as error:
+                        logger.error('Pusher close failed type=%s', type(error).__name__)
+            if self.onboarding_handler:
+                self.onboarding_handler.cleanup()
+            if self.language_observations is not None:
+                await self.language_observations.summarize(None if owner_persistence_blocked else self.request.uid)
             if not owner_persistence_blocked:
-                await self.receiver.flush_multi_channel_tail()
+                await self.task_supervisor.drain_all(timeout=5.0, cancel=True)
         finally:
-            if self.pusher_close:
-                try:
-                    await self.pusher_close()
-                except Exception as error:
-                    logger.error('Pusher close failed type=%s', type(error).__name__)
-        if self.onboarding_handler:
-            self.onboarding_handler.cleanup()
-        if self.language_observations is not None:
-            await self.language_observations.summarize(None if owner_persistence_blocked else self.request.uid)
-        if not owner_persistence_blocked:
-            await self.task_supervisor.drain_all(timeout=5.0, cancel=True)
+            # After the transcript loop drained and before the matcher's maps clear (also when
+            # cleanup failed): the ordinal ledger needs both the final segments and final naming.
+            record_live_speaker_ordinals(getattr(self, 'speaker_ordinal_tracker', None), self.speakers)
         self.receiver.clear()
         self.transcripts.clear()
         self.speakers.clear()
@@ -1074,11 +1737,14 @@ class ListenSessionRuntime:
 async def run_listen_session(request: ListenRequest) -> None:
     runtime: Optional[ListenSessionRuntime] = None
     try:
+        ensure_loop_lag_probe()
+    except Exception as error:
+        logger.warning('listen loop lag probe start failed: %s', type(error).__name__)
+    try:
         runtime = ListenSessionRuntime(request)
         await runtime.run()
     finally:
         if runtime is not None and runtime.state.first_audio_byte_timestamp is None:
             record_listen_no_audio_teardown(
-                source=request.source,
-                platform=runtime.client_device_context.platform,
+                source=request.source, platform=runtime.client_device_context.platform, state=runtime.state
             )

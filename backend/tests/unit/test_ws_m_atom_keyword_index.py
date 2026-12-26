@@ -3,14 +3,13 @@
 from __future__ import annotations
 
 import os
-import re
 import types
 import importlib
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from unittest.mock import MagicMock, patch
+from unittest.mock import ANY, MagicMock, patch
 
 import pytest
 
@@ -303,6 +302,8 @@ def _universal_memory(monkeypatch):
         }
     )
     configure_universal_memory(monkeypatch, CANONICAL_UID)
+    # These index fixtures provide candidates without a conversation store.
+    monkeypatch.setattr("database.conversation_sources.deleted_ids", lambda *a, **kw: set())
     monkeypatch.setattr(atom_index, "ensure_canonical_apply_control_state", lambda *args, **kwargs: None)
 
     @contextmanager
@@ -327,8 +328,26 @@ def mock_typesense():
     typesense_client = MagicMock()
 
     def _quoted_filter_values(filter_by):
-        values = re.findall(r"`((?:\\.|[^`])*)`", filter_by)
-        return [re.sub(r"\\(.)", r"\1", value) for value in values]
+        values = []
+        index = 0
+        while index < len(filter_by):
+            if filter_by[index] != '`':
+                index += 1
+                continue
+            index += 1
+            value = []
+            while index < len(filter_by):
+                char = filter_by[index]
+                if char == '`':
+                    index += 1
+                    break
+                if char == '\\' and index + 1 < len(filter_by):
+                    index += 1
+                    char = filter_by[index]
+                value.append(char)
+                index += 1
+            values.append(''.join(value))
+        return values
 
     def _upsert(doc):
         docs_store[doc["id"]] = doc
@@ -383,6 +402,7 @@ def mock_typesense():
 
     with (
         patch("utils.memory.atom_keyword_index._typesense_client", return_value=typesense_client),
+        patch("utils.memory.atom_keyword_index._typesense_search_client", return_value=typesense_client),
         patch("utils.memory.atom_keyword_index.default_db_client", _data_protection_db()),
     ):
         yield typesense_client, docs_store
@@ -392,7 +412,7 @@ class TestIndexability:
     def test_long_term_active_processed_is_indexable(self):
         assert is_indexable_long_term_atom(_long_term_item()) is True
 
-    def test_short_term_excluded(self):
+    def test_short_term_never_becomes_a_graph_citation(self):
         item = _long_term_item(tier=MemoryTier.short_term, memory_id="mem_st")
         assert is_indexable_long_term_atom(item) is False
 
@@ -528,124 +548,6 @@ class TestKeywordSearchAndHybrid:
         assert len(results) == 1
         assert results[0]["memory_id"] == item.memory_id
         assert NEEDLE in results[0]["content"]
-
-    def test_temporal_search_reaches_retained_history_without_leaking_it_into_useful_now(self, monkeypatch):
-        monkeypatch.setenv("MEMORY_BELIEF_MODEL_ENABLED", "true")
-        now = datetime(2026, 9, 14, 12, 0, tzinfo=timezone.utc)
-
-        def ledger(item: MemoryItem, **updates) -> MemoryItem:
-            return item.model_copy(
-                update={
-                    "ledger_schema_version": "knowledge_ledger.v1",
-                    "kind": MemoryKind.fact,
-                    "intent_backed": True,
-                    "write_reason": LedgerWriteReason.agent_reusable_conclusion,
-                    "belief_class": "state",
-                    "half_life_days": 30.0,
-                    **updates,
-                }
-            )
-
-        current = ledger(
-            _long_term_item(memory_id="mem-current", content=f"Current coffee fact {NEEDLE}", observed_at=now),
-        )
-        dated = ledger(
-            _long_term_item(memory_id="mem-dated", content=f"Dated coffee fact {NEEDLE}", observed_at=now),
-            valid_to=now - timedelta(days=1),
-        )
-        superseded = ledger(
-            _long_term_item(
-                memory_id="mem-superseded",
-                content=f"Superseded coffee fact {NEEDLE}",
-                status=MemoryItemStatus.superseded,
-                observed_at=now - timedelta(days=2),
-            ),
-            ledger_commit_id="commit_ws_m_superseded",
-            ledger_sequence=2,
-            superseded_by=current.memory_id,
-        )
-        suppressed = ledger(
-            _long_term_item(memory_id="mem-suppressed", content=f"Suppressed coffee fact {NEEDLE}", observed_at=now),
-            arguments={"memory_use": {"suppressed": True}},
-        )
-        items = [current, dated, superseded, suppressed]
-        by_id = {item.memory_id: item for item in items}
-
-        monkeypatch.setattr(
-            "utils.memory.atom_keyword_index.keyword_search_memory_ids",
-            # The real derived indexes retain active candidates, not superseded
-            # history. The bounded canonical supplement must supply that row.
-            lambda *args, **kwargs: [current.memory_id, dated.memory_id, suppressed.memory_id],
-        )
-        scan_calls = []
-
-        def historical_page(uid, **kwargs):
-            assert uid == CANONICAL_UID
-            assert kwargs['limit'] == 60
-            assert kwargs['include_archive'] is False
-            assert kwargs['as_of'] == now
-            scan_calls.append(kwargs)
-            return (
-                [
-                    (canonical_adapter_mod.memory_item_to_memorydb(item), (item.updated_at, item.memory_id))
-                    for item in (superseded, suppressed)
-                ],
-                False,  # More rows exist; search must not traverse this cursor.
-            )
-
-        monkeypatch.setattr(canonical_adapter_mod, 'read_canonical_scan_page', historical_page)
-        monkeypatch.setattr(
-            "utils.memory.canonical_memory_adapter.fetch_authoritative_product_memory_items_by_ids",
-            lambda uid, memory_ids, *, db_client: [by_id[memory_id] for memory_id in memory_ids if memory_id in by_id],
-        )
-        monkeypatch.setattr(
-            "utils.memory.canonical_memory_adapter.fetch_authoritative_product_memory_items",
-            lambda **kwargs: pytest.fail("temporal search must remain bounded to provider candidates"),
-        )
-
-        useful = search_canonical_memories(
-            CANONICAL_UID,
-            NEEDLE,
-            limit=10,
-            vector_query=_empty_vector_query,
-            db_client=_data_protection_db(),
-            view="useful_now",
-            as_of=now,
-        )
-        assert scan_calls == []
-        history = search_canonical_memories(
-            CANONICAL_UID,
-            NEEDLE,
-            limit=10,
-            vector_query=_empty_vector_query,
-            db_client=_data_protection_db(),
-            view="history",
-            as_of=now,
-        )
-
-        assert [row["memory_id"] for row in useful] == [current.memory_id]
-        assert {row["memory_id"] for row in history} == {
-            dated.memory_id,
-            superseded.memory_id,
-        }
-        assert len(scan_calls) == 1
-
-        # The canonical supplement is not a recovery route around a failed
-        # provider or global readiness check.
-        def unavailable(*args, **kwargs):
-            raise RuntimeError('provider unavailable')
-
-        monkeypatch.setattr('utils.memory.atom_keyword_index.keyword_search_memory_ids', unavailable)
-        with pytest.raises(RuntimeError, match='provider unavailable'):
-            search_canonical_memories(
-                CANONICAL_UID,
-                NEEDLE,
-                vector_query=_empty_vector_query,
-                db_client=_data_protection_db(),
-                view='history',
-                as_of=now,
-            )
-        assert len(scan_calls) == 1
 
     def test_ledger_search_hydrates_only_candidate_and_lineage_ids(self, monkeypatch):
         candidate = _long_term_item(memory_id="mem-ledger-candidate").model_copy(
@@ -877,6 +779,52 @@ class TestKeywordSearchAndHybrid:
         assert [row["memory_id"] for row in results] == [short_term.memory_id, long_term.memory_id]
         assert [row["tier"] for row in results] == [MemoryTier.short_term.value, MemoryTier.long_term.value]
 
+    def test_similarity_ranked_search_orders_by_cosine_not_keyword_position(self, mock_typesense, monkeypatch):
+        # Prod repro 2026-12-14: "where David lives" ranked a Korea memory first because
+        # every memory shares the keyword "David" and keyword ids lead the hybrid order.
+        korea = _long_term_item(
+            memory_id="mem_korea",
+            content="David likes Korea and considers it a good destination for digital nomads",
+        )
+        home = _long_term_item(memory_id="mem_home", content="David is currently based in New York City")
+        keyword_only = _long_term_item(memory_id="mem_keyword_only", content="David drinks oat milk")
+
+        monkeypatch.setattr(
+            "utils.memory.atom_keyword_index.keyword_search_memory_ids",
+            lambda *args, **kwargs: [korea.memory_id, keyword_only.memory_id],
+        )
+        _patch_product_search_items(monkeypatch, [korea, home, keyword_only])
+
+        def _vector_query(*args, **kwargs):
+            return _VectorResult(
+                hits=[
+                    _VectorHit(memory_id=home.memory_id, score=0.6017),
+                    _VectorHit(memory_id=korea.memory_id, score=0.41),
+                ]
+            )
+
+        def search(**kwargs):
+            return search_canonical_memories(
+                CANONICAL_UID,
+                "where David lives",
+                limit=5,
+                vector_query=_vector_query,
+                db_client=_data_protection_db(),
+                **kwargs,
+            )
+
+        hybrid = search()
+        # Hybrid order lets a keyword-only hit outrank the closest memory.
+        assert hybrid[0]["memory_id"] != home.memory_id
+        assert all("vector_score" not in row for row in hybrid)
+
+        ranked = search(similarity_ranked=True)
+        assert [(row["memory_id"], row["vector_score"]) for row in ranked] == [
+            (home.memory_id, 0.6017),
+            (korea.memory_id, 0.41),
+            (keyword_only.memory_id, 0.0),
+        ]
+
     def test_search_applies_item_filter_before_result_limit(self, mock_typesense, monkeypatch):
         facts = [
             _long_term_item(memory_id=f"mem_fact_{index}").model_copy(
@@ -982,65 +930,6 @@ class TestKeywordSearchAndHybrid:
         assert duplicate_short_term.memory_id not in {row["memory_id"] for row in first}
         assert first[1]["tier"] == MemoryTier.short_term.value
 
-    def test_temporal_empty_search_uses_bounded_scan_and_filters_negative_rows(self, monkeypatch):
-        now = datetime(2026, 9, 15, tzinfo=timezone.utc)
-        visible = _long_term_item(memory_id='mem-empty-visible', observed_at=now)
-        suppressed = _long_term_item(memory_id='mem-empty-suppressed', observed_at=now).model_copy(
-            update={'arguments': {'memory_use': {'suppressed': True}}}
-        )
-        negative = _long_term_item(memory_id='mem-empty-negative', observed_at=now).model_copy(
-            update={'promotion': {'user_review': False}}
-        )
-        scan_calls = []
-
-        def bounded_scan(uid, **kwargs):
-            assert uid == CANONICAL_UID
-            scan_calls.append(kwargs)
-            assert kwargs['limit'] == 60
-            return (
-                [
-                    (canonical_adapter_mod.memory_item_to_memorydb(item), (item.updated_at, item.memory_id))
-                    for item in (visible, suppressed, negative)
-                ],
-                True,
-            )
-
-        monkeypatch.setenv('MEMORY_BELIEF_MODEL_ENABLED', 'true')
-        monkeypatch.setattr(canonical_adapter_mod, 'read_canonical_scan_page', bounded_scan)
-        monkeypatch.setattr(
-            canonical_adapter_mod,
-            'fetch_authoritative_product_memory_items',
-            lambda **kwargs: pytest.fail('temporal empty search must not scan the full collection'),
-        )
-
-        results = search_canonical_memories(
-            CANONICAL_UID,
-            '',
-            limit=5,
-            db_client=_data_protection_db(),
-            view='history',
-            as_of=now,
-            item_filter=lambda item: True,
-        )
-
-        assert [row['memory_id'] for row in results] == [visible.memory_id]
-        assert results[0]['date'] == now.isoformat()
-        assert len(scan_calls) == 1
-        assert callable(scan_calls[0]['item_filter'])
-
-        # Beta keeps the bounded/suppressed-safe path even when callers omit
-        # the new view argument and receive the released default.
-        scan_calls.clear()
-        default_results = search_canonical_memories(
-            CANONICAL_UID,
-            '',
-            limit=5,
-            db_client=_data_protection_db(),
-            as_of=now,
-        )
-        assert [row['memory_id'] for row in default_results] == [visible.memory_id]
-        assert len(scan_calls) == 1
-
     def test_product_search_follows_lineage_pointers_without_full_scan(self, monkeypatch):
         survivor = _long_term_item(
             memory_id="mem-root",
@@ -1088,6 +977,8 @@ class TestKeywordSearchAndHybrid:
         assert read_batches == [(alias.memory_id,), (survivor.memory_id,)]
 
     def test_memory_service_search_hybrid_for_canonical(self, mock_typesense, monkeypatch):
+        from utils.memory.memory_service import memories_db
+
         _, docs_store = mock_typesense
         item = _long_term_item()
         upsert_atom_keyword_doc(item)
@@ -1112,11 +1003,97 @@ class TestKeywordSearchAndHybrid:
         def _empty_vector(*args, **kwargs):
             return _EmptyVectorResult()
 
+        recent = MagicMock(return_value=[])
+        monkeypatch.setattr(memories_db, "HISTORICAL_SEARCH_WINDOW", 32)
+        monkeypatch.setattr(memories_db, "recent_search_memories", recent)
+        monkeypatch.delenv('MEMORY_HISTORICAL_SEARCH_ENABLED', raising=False)
         with patch("database.vector_db.query_memory_vector_candidates", side_effect=_empty_vector):
             matches = MemoryService().search(CANONICAL_UID, NEEDLE, limit=5)
 
+        recent.assert_called_once_with(CANONICAL_UID, budget=ANY, firestore_client=None)
         assert len(matches) == 1
         assert matches[0].memory.id == item.memory_id
+
+
+class TestRecentWordCandidates:
+    """A memory saved before any index has it stays findable by its own words."""
+
+    def _search(self, monkeypatch, query, *, listed, stored=None, vector_ids=(), **kwargs):
+        scans = []
+
+        def _scan(uid, **scan_kwargs):
+            scans.append(scan_kwargs)
+            slots = []
+            for item in listed:
+                kept = scan_kwargs["item_filter"](item)
+                memory = canonical_adapter_mod.memory_item_to_memorydb(item) if kept else None
+                slots.append((memory, (item.updated_at, item.memory_id)))
+            return slots, True
+
+        def _vector(*_args, **_kwargs):
+            hits = [types.SimpleNamespace(memory_id=memory_id, score=0.4) for memory_id in vector_ids]
+            return _EmptyVectorResult(hits=hits)
+
+        monkeypatch.setattr(canonical_adapter_mod, "read_canonical_scan_page", _scan)
+        _patch_product_search_items(monkeypatch, stored or [])
+        results = search_canonical_memories(
+            CANONICAL_UID, query, limit=5, vector_query=_vector, db_client=_data_protection_db(), **kwargs
+        )
+        return [row["memory_id"] for row in results], scans
+
+    def test_saved_memory_is_found_by_its_word_before_any_index_has_it(self, mock_typesense, monkeypatch):
+        # Prod 2026-12-14: a memory saved hours earlier was listed, had no keyword
+        # or vector entry, and a search for one of its words returned other memories.
+        saved = _long_term_item(
+            memory_id="mem-saved-today",
+            content="Paid order lines with zero stock move to Floship.",
+            tier=MemoryTier.short_term,
+        )
+        indexed = _long_term_item(memory_id="mem-indexed", content="Shipping partner handles hardware logistics")
+
+        ids, scans = self._search(
+            monkeypatch, "floship", listed=[saved], stored=[saved, indexed], vector_ids=[indexed.memory_id]
+        )
+
+        assert ids == [saved.memory_id, indexed.memory_id]
+        assert len(scans) == 1 and scans[0]["limit"] == 100
+
+    def test_whole_words_only_and_most_words_first(self, mock_typesense, monkeypatch):
+        both = _long_term_item(memory_id="mem-both", content="Call link only for deals above 1000 units")
+        two = _long_term_item(memory_id="mem-two", content="Send a link about new deals")
+        substring = _long_term_item(memory_id="mem-substring", content="Recalled the blinking light")
+        stored = [substring, two, both]
+
+        ids, _ = self._search(monkeypatch, "LINK deals units", listed=stored, stored=stored)
+
+        assert ids == [both.memory_id, two.memory_id]
+
+    def test_listed_row_that_is_deleted_restricted_or_rejected_is_not_returned(self, mock_typesense, monkeypatch):
+        listed = [
+            _long_term_item(memory_id="mem-deleted", content="tea deleted"),
+            _long_term_item(memory_id="mem-restricted", content="tea restricted"),
+            _long_term_item(memory_id="mem-rejected", content="tea rejected"),
+            _long_term_item(memory_id="mem-kept", content="tea kept"),
+        ]
+        stored = [
+            listed[0].model_copy(update={"status": MemoryItemStatus.tombstoned}),
+            listed[1].model_copy(update={"sensitivity_labels": ["health"]}),
+            listed[2].model_copy(update={"promotion": {"user_review": False}}),
+            listed[3],
+        ]
+
+        ids, _ = self._search(monkeypatch, "tea", listed=listed, stored=stored)
+
+        assert ids == ["mem-kept"]
+
+    def test_no_scan_without_a_usable_word_or_outside_default_search(self, mock_typesense, monkeypatch):
+        item = _long_term_item(memory_id="mem-any", content="to be or no")
+
+        ids, scans = self._search(monkeypatch, "to be", listed=[item], stored=[item])
+        assert (ids, scans) == ([], [])
+
+        _, scans = self._search(monkeypatch, "anything", listed=[item], stored=[item], vector_only=True)
+        assert scans == []
 
 
 class TestPurgeAndRebuild:
@@ -1176,6 +1153,49 @@ class TestPurgeAndRebuild:
 
         assert delete_atom_keyword_doc(CANONICAL_UID, "mem-already-absent") is True
         documents.delete.assert_called_once()
+
+    def test_delete_confirms_absence_when_typesense_unconfigured(self, monkeypatch):
+        # FC-privacy-delete-fails-on-unprovisioned-derived-store: a deployment
+        # without either Typesense binding never writes the keyword projection,
+        # so the privacy delete must confirm the desired absence without
+        # constructing a client (an unconfigured client raising used to fail
+        # every explicit memory delete closed). The fail-open must be visible
+        # to the shared fallback metric, not only the warning log.
+        fallback = MagicMock()
+        monkeypatch.delenv("TYPESENSE_HOST", raising=False)
+        monkeypatch.delenv("TYPESENSE_API_KEY", raising=False)
+        monkeypatch.setattr("utils.memory.atom_keyword_index.record_fallback", fallback)
+        monkeypatch.setattr(
+            "utils.memory.atom_keyword_index._typesense_client",
+            MagicMock(side_effect=AssertionError("client must not be constructed")),
+        )
+
+        assert delete_atom_keyword_doc(CANONICAL_UID, "mem-unconfigured-typesense") is True
+        fallback.assert_called_once_with(
+            component="other",
+            from_mode="atom_keyword_delete",
+            to_mode="confirmed_absence",
+            reason="unconfigured",
+            outcome="recovered",
+            log=ANY,
+        )
+
+    @pytest.mark.parametrize("bound", ["TYPESENSE_HOST", "TYPESENSE_API_KEY"])
+    def test_delete_fails_closed_when_typesense_partially_bound(self, monkeypatch, bound):
+        # A partial binding does not prove the projection absent: sibling
+        # services (backend-sync, memory-maintenance-job) hold both bindings
+        # against the same cluster, so the delete must still contact Typesense,
+        # and a client that cannot authenticate fails closed instead of
+        # confirming an absence it cannot observe.
+        unbound = "TYPESENSE_API_KEY" if bound == "TYPESENSE_HOST" else "TYPESENSE_HOST"
+        monkeypatch.setenv(bound, "partially-bound-value")
+        monkeypatch.delenv(unbound, raising=False)
+        monkeypatch.setattr(
+            "utils.memory.atom_keyword_index._typesense_client",
+            MagicMock(side_effect=RuntimeError("typesense unreachable")),
+        )
+
+        assert delete_atom_keyword_doc(CANONICAL_UID, "mem-partial-typesense") is False
 
     def test_strict_keyword_purge_raises_on_typesense_failure(self, monkeypatch):
         monkeypatch.setattr(
@@ -1293,11 +1313,11 @@ class TestPurgeAndRebuild:
 
         report = rebuild_atom_keyword_index(CANONICAL_UID)
         assert isinstance(report, AtomKeywordRebuildReport)
-        assert report.expected_count == 2
-        assert report.indexed_count == 2
+        assert report.expected_count == 3
+        assert report.indexed_count == 3
         assert report.verified is True
         assert set(docs_store) == {
-            *(_provider_id(item) for item in items[:2]),
+            *(_provider_id(item) for item in items),
             other_doc["id"],
         }
 
@@ -1378,15 +1398,45 @@ class TestPurgeAndRebuild:
         assert report.verified is True
         assert docs_store == {}
 
-    def test_sync_removes_short_term_from_index(self, mock_typesense):
+    @pytest.mark.parametrize(
+        "left_state",
+        [
+            {"status": MemoryItemStatus.superseded, "superseded_by": "mem_newer"},
+            {"status": MemoryItemStatus.tombstoned},
+            {"tier": MemoryTier.archive, "expires_at": None},
+            {"source_state": SourceState.missing},
+            {"sensitivity_labels": ["financial"]},
+            {"promotion": {"user_review": False}},
+        ],
+        ids=["replaced", "deleted", "expired_to_archive", "source_gone", "became_restricted", "rejected"],
+    )
+    def test_short_term_is_indexed_until_it_leaves_the_searchable_state(self, mock_typesense, left_state):
         _, docs_store = mock_typesense
-        long_item = _long_term_item(memory_id="mem_lt")
-        upsert_atom_keyword_doc(long_item)
-        assert _provider_id(long_item) in docs_store
+        item = _long_term_item(memory_id="mem_st", tier=MemoryTier.short_term, content="Locker code is 4471")
 
-        short_item = _long_term_item(memory_id="mem_lt", tier=MemoryTier.short_term, content="gone")
-        sync_atom_keyword_index_for_item(short_item)
-        assert _provider_id(long_item) not in docs_store
+        assert sync_atom_keyword_index_for_item(item)
+        assert docs_store[_provider_id(item)]["layer"] == MemoryTier.short_term.value
+        assert keyword_search_memory_ids(CANONICAL_UID, "locker") == ["mem_st"]
+
+        assert sync_atom_keyword_index_for_item(item.model_copy(update=left_state))
+        assert docs_store == {}
+
+    def test_promotion_rewrites_the_same_document(self, mock_typesense):
+        _, docs_store = mock_typesense
+        for tier in (MemoryTier.short_term, MemoryTier.long_term):
+            sync_atom_keyword_index_for_item(_long_term_item(memory_id="mem_same", tier=tier))
+
+        assert [doc["layer"] for doc in docs_store.values()] == [MemoryTier.long_term.value]
+
+    def test_the_index_accepts_exactly_what_the_outbox_worker_sends_it_to_write(self):
+        from itertools import product
+
+        from database.memory_outbox_worker import _is_search_projection_indexable
+        from utils.memory.atom_keyword_index import is_indexable_atom
+
+        for tier, status, labels in product(MemoryTier, MemoryItemStatus, ([], ["financial"])):
+            item = _long_term_item().model_copy(update={"tier": tier, "status": status, "sensitivity_labels": labels})
+            assert is_indexable_atom(item) == _is_search_projection_indexable(item), (tier, status, labels)
 
 
 class TestDocumentShape:

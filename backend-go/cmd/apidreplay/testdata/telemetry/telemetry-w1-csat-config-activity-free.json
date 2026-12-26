@@ -1,0 +1,154 @@
+{
+  "expect_go": null,
+  "given": {
+    "clock": "2026-01-02T03:04:05Z",
+    "firestore": {
+      "users/uid-test-w1": {
+        "fields": {
+          "name": {
+            "stringValue": "W1 Owner"
+          },
+          "time_zone": {
+            "stringValue": "Europe/Berlin"
+          }
+        }
+      }
+    },
+    "id_seed": 7,
+    "providers": [],
+    "redis": {}
+  },
+  "id": "telemetry-w1-csat-config-activity-free",
+  "normalize": [
+    "server-timestamp-in-window"
+  ],
+  "python": {
+    "commit": "7fda5858eb81a9363506345636d3a5a3e2c52603",
+    "recorder": "port-goldens/1"
+  },
+  "rules": [
+    "w1.activity"
+  ],
+  "schema": "parity-case/v1",
+  "then": {
+    "body": {
+      "body": "",
+      "comment_max_score": 3,
+      "enabled": true,
+      "question_threshold": 3,
+      "refer_cta_text": "Enjoying Omi? Give a friend a free month.",
+      "revision": 0,
+      "thank_you_text": "Thank you!",
+      "title": "How would you rate Omi Desktop?"
+    },
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 6,
+      "firestore_writes": 2,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {
+      "users/uid-test-w1": {
+        "fields": {
+          "last_active_at": {
+            "timestampValue": "2026-01-02T03:04:05Z"
+          },
+          "last_active_at_desktop": {
+            "timestampValue": "2026-01-02T03:04:05Z"
+          },
+          "last_active_os": {
+            "stringValue": "macos"
+          },
+          "last_active_platform": {
+            "stringValue": "desktop"
+          },
+          "name": {
+            "stringValue": "W1 Owner"
+          },
+          "platforms_used": {
+            "arrayValue": {
+              "values": [
+                {
+                  "stringValue": "desktop"
+                }
+              ]
+            }
+          },
+          "signup_os": {
+            "stringValue": "macos"
+          },
+          "signup_platform": {
+            "stringValue": "desktop"
+          },
+          "signup_platform_at": {
+            "timestampValue": "2026-01-02T03:04:05Z"
+          },
+          "time_zone": {
+            "stringValue": "Europe/Berlin"
+          }
+        }
+      },
+      "users/uid-test-w1/client_devices/macos_abcdef02": {
+        "fields": {
+          "app_version": {
+            "stringValue": "0.11.300"
+          },
+          "device_class": {
+            "stringValue": "desktop"
+          },
+          "first_seen_at": {
+            "timestampValue": "2026-01-02T03:04:05Z"
+          },
+          "last_seen_at": {
+            "timestampValue": "2026-01-02T03:04:05Z"
+          },
+          "platform": {
+            "stringValue": "macos"
+          }
+        }
+      }
+    },
+    "headers": {
+      "content-type": "application/json"
+    },
+    "redis_changed": {
+      "users:uid-test-w1:client_device_write:macos_abcdef02": {
+        "ttl": 600,
+        "type": "string",
+        "value": "1"
+      },
+      "users:uid-test-w1:platform_write:desktop": {
+        "ttl": 600,
+        "type": "string",
+        "value": "1"
+      }
+    },
+    "status": 200
+  },
+  "unit": "telemetry",
+  "when": {
+    "headers": [
+      [
+        "Authorization",
+        "Bearer apitest-admin-key-0123456789abcdefuid-test-w1"
+      ],
+      [
+        "X-App-Platform",
+        "macos"
+      ],
+      [
+        "X-Device-Id-Hash",
+        "abcdef02"
+      ],
+      [
+        "X-App-Version",
+        "0.11.300"
+      ]
+    ],
+    "method": "GET",
+    "path": "/v1/csat/config",
+    "query": []
+  }
+}

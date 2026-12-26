@@ -1,0 +1,12 @@
+[
+  ["cold", "GET", "/ready", "127.0.0.1"],
+  ["warm", "GET", "/ready", "127.0.0.1"],
+  ["empty-peer", "POST", "/__internal/drain", ""],
+  ["remote", "POST", "/__internal/drain", "192.0.2.1"],
+  ["after-refusal", "GET", "/ready", "::1"],
+  ["drain", "POST", "/__internal/drain", "127.0.0.1"],
+  ["unavailable", "GET", "/ready", "127.0.0.1"],
+  ["retry", "POST", "/__internal/drain", "::1"],
+  ["still-draining", "GET", "/ready", "::1"],
+  ["live", "GET", "/health", "::1"]
+]

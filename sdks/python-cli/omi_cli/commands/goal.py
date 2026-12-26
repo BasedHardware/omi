@@ -9,11 +9,13 @@ import typer
 from rich.markup import escape
 
 from omi_cli.client import path_segment
-from omi_cli.errors import UsageError
+from omi_cli.errors import PermissionDeniedError, UsageError
 from omi_cli.models import GoalType
 from omi_cli.output import shorten
+from omi_cli.validation import bounded_text
 
 if TYPE_CHECKING:
+    from omi_cli.client import OmiClient
     from omi_cli.main import AppContext
 
 
@@ -102,6 +104,7 @@ def create_goal(
     ),
 ) -> None:
     ctx = _ctx(typer_ctx)
+    title = bounded_text(title, label="goal title")
     has_metrics = any(value is not None for value in (target_value, goal_type, current_value, min_value, max_value))
     if unit is not None and not has_metrics:
         # The backend only persists ``unit`` on metric-backed goals; sending it on a
@@ -116,6 +119,13 @@ def create_goal(
         raise UsageError(
             message="--target is required when using metric options",
             detail="Pass --target, or omit --type/--current/--min/--max/--unit to create a qualitative goal.",
+        )
+    if min_value is not None and max_value is not None and min_value > max_value:
+        # A scale with an inverted range can never show progress; reject it before
+        # the request instead of letting the backend store a broken goal.
+        raise UsageError(
+            message="Invalid scale range: --min cannot be greater than --max",
+            detail=f"--min ({min_value}) cannot be greater than --max ({max_value}).",
         )
     body: dict[str, object] = {"title": title}
     if unit is not None:
@@ -151,7 +161,7 @@ def update_goal(
         raise UsageError(message="Conflicting options", detail="--unit and --clear-unit are mutually exclusive.")
     body: dict[str, object] = {}
     if title is not None:
-        body["title"] = title
+        body["title"] = bounded_text(title, label="goal title")
     if target_value is not None:
         body["target_value"] = target_value
     if current_value is not None:
@@ -160,19 +170,48 @@ def update_goal(
         body["min_value"] = min_value
     if max_value is not None:
         body["max_value"] = max_value
-    if clear_unit:
-        body["unit"] = None
-    elif unit is not None:
+    if unit is not None:
         body["unit"] = unit
-    if not body:
+    if min_value is not None and max_value is not None and min_value > max_value:
+        raise UsageError(
+            message="Invalid scale range: --min cannot be greater than --max",
+            detail=f"--min ({min_value}) cannot be greater than --max ({max_value}).",
+        )
+    if not body and not clear_unit:
         raise UsageError(
             message="No fields to update",
             detail="Provide one of --title/--target/--current/--min/--max/--unit/--clear-unit.",
         )
     with ctx.make_client() as client:
+        if clear_unit:
+            # The API ignores a null unit on PATCH, so an empty string is what clears it.
+            # But any unit patch makes the API build a metric, and a goal without one
+            # (a qualitative goal) would become a 0/0 scale goal. Only clear the unit
+            # when the goal will have a metric: one is being set here, or it already has one.
+            sets_metric = any(v is not None for v in (target_value, current_value, min_value, max_value))
+            current = None if sets_metric else _read_goal(client, goal_id)
+            if current is None or current.get("metric") is not None:
+                body["unit"] = ""
+            else:
+                ctx.renderer.info(f"Goal {escape(goal_id)} has no metric, so it has no unit to clear.")
+                if not body:
+                    ctx.renderer.emit(current)
+                    return
         result = client.patch(f"/v1/dev/user/goals/{path_segment(goal_id)}", json_body=body)
     ctx.renderer.success(f"Updated goal [bold]{escape(goal_id)}[/bold].")
     ctx.renderer.emit(result)
+
+
+def _read_goal(client: OmiClient, goal_id: str) -> dict[str, object]:
+    try:
+        goal = client.get(f"/v1/dev/user/goals/{path_segment(goal_id)}")
+    except PermissionDeniedError as exc:
+        raise PermissionDeniedError(
+            message="--clear-unit needs read access to the goal",
+            detail="It reads the goal first so a goal without a metric is not given one. "
+            "Use an API key with the goals:read scope.",
+        ) from exc
+    return goal if isinstance(goal, dict) else {}
 
 
 @app.command("progress", help="Update only the current_value of a goal (shortcut).")
@@ -211,7 +250,7 @@ def delete_goal(
 ) -> None:
     ctx = _ctx(typer_ctx)
     if not confirm:
-        typer.confirm(f"Delete goal {goal_id}?", abort=True)
+        typer.confirm(f"Delete goal {goal_id}?", abort=True, err=ctx.renderer.json_mode)
     with ctx.make_client() as client:
         result = client.delete(f"/v1/dev/user/goals/{path_segment(goal_id)}")
     if ctx.renderer.json_mode:

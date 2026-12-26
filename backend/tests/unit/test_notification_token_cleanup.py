@@ -72,6 +72,10 @@ def _loaded_notifications() -> Iterator[tuple[ModuleType, ModuleType, ModuleType
         'firebase_admin.messaging': messaging,
         'firebase_admin.auth': auth,
         'database.notifications': notification_db,
+        'database.account_deletion_marker': _module(
+            'database.account_deletion_marker',
+            account_deletion_blocks_user_work=MagicMock(return_value=False),
+        ),
         'database.redis_db': _module(
             'database.redis_db',
             set_credit_limit_notification_sent=MagicMock(),
@@ -109,7 +113,7 @@ def test_send_notification_removes_not_found_tokens() -> None:
 
         notifications.send_notification('user-1', 'omi', 'hello')
 
-        notification_db.remove_bulk_tokens.assert_called_once_with(['dead-token'])
+        notification_db.remove_bulk_tokens.assert_called_once_with({'dead-token': 'NOT_FOUND'})
 
 
 def test_send_notification_keeps_transient_failures() -> None:

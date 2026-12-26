@@ -4,6 +4,7 @@ Dropbox Integration App for Omi.
 Automatically saves conversation summaries, transcripts, and audio to Dropbox.
 """
 
+import html
 import io
 import os
 import secrets
@@ -22,7 +23,9 @@ from urllib.parse import quote, urlencode
 
 import requests
 from dotenv import load_dotenv
-from fastapi import FastAPI, Query, Request
+import asyncio
+
+from fastapi import Depends, FastAPI, Query, Request
 from fastapi.responses import HTMLResponse, RedirectResponse, JSONResponse
 
 from db import (
@@ -37,7 +40,23 @@ from db import (
     store_user_settings,
 )
 from models import Conversation, EndpointResponse
+from omi_plugin_auth import (
+    auth_ready,
+    clear_oauth,
+    finish_oauth,
+    page_account,
+    require_query_delivery,
+    require_query_raw_delivery,
+    require_session,
+    require_status,
+    require_tool_call,
+    signin_required_page,
+    start_oauth,
+    start_session,
+)
 from dropbox_client import DropboxClient
+
+REQUEST_TIMEOUT = (5, 30)
 
 load_dotenv()
 
@@ -161,7 +180,7 @@ def refresh_access_token_full(refresh_token: str) -> Optional[Dict[str, Any]]:
                 "client_id": DROPBOX_APP_KEY,
                 "client_secret": DROPBOX_APP_SECRET,
             },
-            timeout=10,
+            timeout=REQUEST_TIMEOUT,
         )
 
         if response.status_code == 200:
@@ -261,10 +280,16 @@ def get_home_page_html(
     if settings is None:
         settings = get_user_settings(uid)
 
-    # uid is reflected into form actions and hrefs below — percent-encode
-    # it so quotes cannot break the attribute and &, #, or .. cannot
-    # corrupt the query (same hardening as the other plugin apps).
+    # uid arrives straight off the query string on an unauthenticated route and
+    # is reflected into href/action attributes below; percent-encode it once so
+    # a quote cannot break out of the attribute and &/# cannot corrupt the
+    # query. display_name/email come from Dropbox and folder_name is set by the
+    # user via POST /settings, so they are HTML-escaped for their text and
+    # attribute contexts.
     uid_q = quote(uid or "", safe="")
+    display_name_h = html.escape(display_name or "")
+    email_h = html.escape(email or "")
+    folder_name_h = html.escape(str(settings.get("folder_name", "Omi Conversations")))
 
     if connected:
         return f"""
@@ -297,14 +322,14 @@ def get_home_page_html(
         <h1>Dropbox Connected</h1>
         <p class="status">Your Dropbox account is connected</p>
         <div class="user-info">
-            <strong>{display_name}</strong><br>
-            <span style="color: #666;">{email}</span>
+            <strong>{display_name_h}</strong><br>
+            <span style="color: #666;">{email_h}</span>
         </div>
 
         <form class="settings-form" method="POST" action="/settings?uid={uid_q}">
             <div class="form-group">
                 <label for="folder_name">Folder Name</label>
-                <input type="text" id="folder_name" name="folder_name" value="{settings.get('folder_name', 'Omi Conversations')}" placeholder="Omi Conversations">
+                <input type="text" id="folder_name" name="folder_name" value="{folder_name_h}" placeholder="Omi Conversations">
             </div>
 
             <div class="form-group">
@@ -330,7 +355,7 @@ def get_home_page_html(
 
             <div class="actions">
                 <button type="submit" class="btn btn-primary">Save Settings</button>
-                <a href="/disconnect?uid={uid_q}" class="btn btn-danger">Disconnect</a>
+                <button type="submit" formaction="/disconnect?uid={uid_q}" formmethod="post" class="btn btn-danger">Disconnect</button>
             </div>
         </form>
     </div>
@@ -368,7 +393,7 @@ def get_home_page_html(
 
 
 @app.get("/", response_class=HTMLResponse)
-async def home(uid: str = Query(None)):
+async def home(request: Request, uid: str = Query(None), omi_token: str = Query(None)):
     """Home page - shows connection status and settings."""
     if not uid:
         return JSONResponse(
@@ -379,29 +404,37 @@ async def home(uid: str = Query(None)):
             }
         )
 
+    if await asyncio.to_thread(page_account, request, uid, omi_token) is None:
+        return signin_required_page("Dropbox")
+
     tokens = get_dropbox_tokens(uid)
     if tokens:
-        return HTMLResponse(
-            get_home_page_html(
-                uid=uid,
-                connected=True,
-                display_name=tokens.get("display_name", ""),
-                email=tokens.get("email", ""),
-            )
+        return start_session(
+            HTMLResponse(
+                get_home_page_html(
+                    uid=uid,
+                    connected=True,
+                    display_name=tokens.get("display_name", ""),
+                    email=tokens.get("email", ""),
+                )
+            ),
+            uid,
         )
     else:
-        return HTMLResponse(get_home_page_html(uid=uid, connected=False))
+        return start_session(HTMLResponse(get_home_page_html(uid=uid, connected=False)), uid)
 
 
 @app.get("/health")
 async def health():
+    await asyncio.to_thread(auth_ready)
     """Health check endpoint."""
     return {"status": "healthy"}
 
 
 @app.get("/setup/dropbox")
-async def check_setup(uid: str = Query(...)):
+async def check_setup(request: Request, uid: str = Query(...)):
     """Check if user has completed setup (for Omi)."""
+    require_status(request, uid)
     tokens = get_dropbox_tokens(uid)
     return {"is_setup_completed": tokens is not None}
 
@@ -410,10 +443,14 @@ async def check_setup(uid: str = Query(...)):
 
 
 @app.get("/auth/dropbox")
-async def auth_dropbox(uid: str = Query(...)):
-    """Start Dropbox OAuth flow."""
-    # Generate state for CSRF protection
-    state = f"{uid}:{secrets.token_urlsafe(32)}"
+async def auth_dropbox(request: Request, uid: str = Query(...), omi_token: str = Query(None)):
+    """Start Dropbox OAuth flow for the signed-in account."""
+    if await asyncio.to_thread(page_account, request, uid, omi_token) is None:
+        return signin_required_page("Dropbox")
+
+    # A random state, held server-side per account and bound to this browser.
+    response = RedirectResponse(url="/")
+    state = start_oauth(response, uid)
     store_oauth_state(uid, state)
 
     # Build authorization URL
@@ -425,12 +462,13 @@ async def auth_dropbox(uid: str = Query(...)):
         "state": state,
     }
 
-    auth_url = f"{DROPBOX_AUTH_URL}?{urlencode(params)}"
-    return RedirectResponse(url=auth_url)
+    response.headers["location"] = f"{DROPBOX_AUTH_URL}?{urlencode(params)}"
+    return start_session(response, uid)
 
 
 @app.get("/auth/dropbox/callback")
 async def auth_callback(
+    request: Request,
     code: str = Query(None),
     state: str = Query(None),
     error: str = Query(None),
@@ -446,7 +484,7 @@ async def auth_callback(
 <head><title>Authorization Failed</title></head>
 <body style="font-family: sans-serif; text-align: center; padding: 50px;">
     <h1 style="color: #dc3545;">Authorization Failed</h1>
-    <p>{html.escape(error_description or error, quote=True)}</p>
+    <p>{html.escape(str(error_description or error), quote=True)}</p>
 </body>
 </html>
 """,
@@ -456,16 +494,16 @@ async def auth_callback(
     if not code or not state:
         return HTMLResponse("Missing code or state", status_code=400)
 
-    # Extract uid from state
-    try:
-        uid = state.split(":")[0]
-    except Exception:
-        return HTMLResponse("Invalid state format", status_code=400)
+    # The account comes from the signed state cookie of the browser that started
+    # this flow, never from the state value itself.
+    uid = finish_oauth(request, state)
+    if not uid:
+        return HTMLResponse("This sign-in link expired. Open Dropbox settings from Omi again.", status_code=400)
 
-    # Verify state for CSRF protection
+    # Verify state against the value held server-side for that account
     stored_state = get_oauth_state(uid)
-    if stored_state != state:
-        return HTMLResponse("State mismatch - possible CSRF attack", status_code=400)
+    if not isinstance(stored_state, str) or not secrets.compare_digest(stored_state.encode(), state.encode()):
+        return HTMLResponse("State mismatch", status_code=400)
 
     # Clean up state
     delete_oauth_state(uid)
@@ -481,10 +519,11 @@ async def auth_callback(
                 "client_id": DROPBOX_APP_KEY,
                 "client_secret": DROPBOX_APP_SECRET,
             },
+            timeout=REQUEST_TIMEOUT,
         )
 
         if response.status_code != 200:
-            return HTMLResponse(f"Token exchange failed: {response.text}", status_code=400)
+            return HTMLResponse("Token exchange failed. Please try connecting again.", status_code=400)
 
         token_data = response.json()
         access_token = token_data.get("access_token")
@@ -519,19 +558,20 @@ async def auth_callback(
             email=email,
         )
 
-        # Redirect to home page (uid is server-verified here, but keep it
-        # percent-encoded so a hostile stored uid cannot corrupt the query)
-        return RedirectResponse(url=f"/?uid={quote(uid, safe='')}")
+        # Redirect to home page
+        return clear_oauth(start_session(RedirectResponse(url=f"/?uid={quote(uid, safe='')}", status_code=303), uid))
 
     except Exception as e:
-        return HTMLResponse(f"Error during authorization: {str(e)}", status_code=500)
+        print(f"[OAUTH] Error during authorization: {type(e).__name__}")
+        return HTMLResponse("Error during authorization. Please try connecting again.", status_code=500)
 
 
-@app.get("/disconnect")
-async def disconnect(uid: str = Query(...)):
-    """Disconnect Dropbox account."""
+@app.post("/disconnect")
+async def disconnect(request: Request, uid: str = Query(...)):
+    """Disconnect Dropbox account. Requires the signed-in settings session for this account."""
+    require_session(request, uid)
     delete_dropbox_tokens(uid)
-    return RedirectResponse(url=f"/?uid={quote(uid, safe='')}")
+    return RedirectResponse(url=f"/?uid={quote(uid, safe='')}", status_code=303)
 
 
 # ============== Settings Endpoint ==============
@@ -539,7 +579,8 @@ async def disconnect(uid: str = Query(...)):
 
 @app.post("/settings")
 async def update_settings(request: Request, uid: str = Query(...)):
-    """Update user settings."""
+    """Update user settings. Requires the signed-in settings session for this account."""
+    require_session(request, uid)
     form_data = await request.form()
 
     settings = {
@@ -556,7 +597,7 @@ async def update_settings(request: Request, uid: str = Query(...)):
 # ============== Webhook Endpoint ==============
 
 
-@app.post("/conversation", response_model=EndpointResponse)
+@app.post("/conversation", response_model=EndpointResponse, dependencies=[Depends(require_query_delivery)])
 async def on_conversation_created(
     conversation: Conversation,
     uid: str = Query(...),
@@ -566,14 +607,12 @@ async def on_conversation_created(
     Saves summary and transcript to Dropbox.
     """
     print(f"[WEBHOOK] Received conversation for uid={uid}")
-    print(f"[WEBHOOK] Title: {conversation.structured.title}")
-    print(f"[WEBHOOK] Overview: {conversation.structured.overview[:100]}...")
     print(f"[WEBHOOK] Discarded: {conversation.discarded}")
     print(f"[WEBHOOK] Segments count: {len(conversation.transcript_segments)}")
     print(f"[WEBHOOK] Action items count: {len(conversation.structured.action_items)}")
     print(f"[WEBHOOK] Plugins results count: {len(conversation.plugins_results)}")
     for i, pr in enumerate(conversation.plugins_results):
-        print(f"[WEBHOOK] Plugin {i}: {pr.plugin_id} -> {pr.content[:100] if pr.content else 'empty'}...")
+        print(f"[WEBHOOK] Plugin {i}: {pr.plugin_id} -> {len(pr.content or '')} chars")
 
     # Check if user is connected
     access_token = get_valid_access_token(uid)
@@ -611,7 +650,6 @@ async def on_conversation_created(
     conv_folder_name = create_folder_name(conversation.structured.title, finished_at)
     root_path = f"/{folder_name}"
     conv_path = f"{root_path}/{conv_folder_name}"
-    print(f"[WEBHOOK] Folder path: {conv_path}")
 
     # Ensure root folder exists
     success, error = client.ensure_folder_exists(root_path)
@@ -748,7 +786,7 @@ async def get_omi_tools_manifest():
     }
 
 
-@app.post("/tools/search")
+@app.post("/tools/search", dependencies=[Depends(require_tool_call)])
 async def tool_search_dropbox(request: Request):
     """Search for files in Dropbox."""
     try:
@@ -801,7 +839,7 @@ async def tool_search_dropbox(request: Request):
         return {"error": f"Search error: {str(e)}"}
 
 
-@app.post("/tools/list")
+@app.post("/tools/list", dependencies=[Depends(require_tool_call)])
 async def tool_list_dropbox(request: Request):
     """List files in Dropbox folder."""
     try:
@@ -858,7 +896,7 @@ async def tool_list_dropbox(request: Request):
         return {"error": f"List error: {str(e)}"}
 
 
-@app.post("/tools/read")
+@app.post("/tools/read", dependencies=[Depends(require_tool_call)])
 async def tool_read_dropbox_file(request: Request):
     """Read and extract text content from a file in Dropbox."""
     try:
@@ -980,7 +1018,7 @@ async def tool_read_dropbox_file(request: Request):
 # ============== Audio Streaming Endpoint ==============
 
 
-@app.post("/audio")
+@app.post("/audio", dependencies=[Depends(require_query_raw_delivery)])
 async def receive_audio(
     request: Request,
     uid: str = Query(...),

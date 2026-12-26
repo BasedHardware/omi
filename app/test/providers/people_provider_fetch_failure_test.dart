@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'package:omi/backend/http/api/users.dart';
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/backend/schema/person.dart';
 import 'package:omi/env/env.dart';
@@ -40,14 +41,14 @@ void main() {
   test('Clean Up waits for fresh evidence and excludes cached people after a failed refresh', () async {
     final unverified = Person.fromJson({...alice.toJson(), 'confidence': 'unverified'});
     SharedPreferencesUtil().cachedPeople = [unverified];
-    final result = Completer<List<Person>?>();
+    final result = Completer<PeopleListResponse?>();
     var fail = false;
     final provider = PeopleProvider(loadPeople: () => fail ? Future.value(null) : result.future);
     addTearDown(provider.dispose);
     expect(provider.cleanUpCandidates, isEmpty);
     final loading = provider.initialize();
     expect(provider.cleanUpCandidates, isEmpty);
-    result.complete([unverified]);
+    result.complete(PeopleListResponse(people: [unverified]));
     await loading;
     expect(provider.cleanUpCandidates.map((p) => p.id), [alice.id]);
     fail = true;
@@ -57,6 +58,19 @@ void main() {
     provider.clearUserData();
     provider.people = [unverified];
     expect(provider.cleanUpCandidates, isEmpty);
+  });
+
+  test('a late people response cannot refill the list or disk cache after an account change', () async {
+    final result = Completer<PeopleListResponse?>();
+    final provider = PeopleProvider(loadPeople: () => result.future);
+    addTearDown(provider.dispose);
+    final read = provider.refresh();
+    provider.clearUserData();
+    SharedPreferencesUtil().cachedPeople = [];
+    result.complete(PeopleListResponse(people: [alice]));
+    await read;
+    expect(provider.people, isEmpty);
+    expect(SharedPreferencesUtil().cachedPeople, isEmpty);
   });
 
   test('legacy cached people stay Unknown on a failed refresh', () async {

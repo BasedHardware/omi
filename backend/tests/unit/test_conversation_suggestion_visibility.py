@@ -3,18 +3,21 @@
 INVARIANT I1 says extraction never writes a task. That is only half a product:
 the other half is that what it *does* write reaches the Suggested surface. A
 proposal nobody can see is the same as a dropped one, so these tests walk the
-whole path — policy outcome, Candidate creation, and the suggested-surface
-projection — rather than stopping at "a Candidate exists".
+whole path — policy outcome, Candidate creation, and the suggested surface's
+floor — rather than stopping at "a Candidate exists". apid serves that surface
+(``GET /v1/candidates``, backend-go/internal/api/stagedtasks/suggested.go);
+``_on_suggested_surface`` states its floor for a pending create.
 """
 
 from datetime import datetime, timedelta, timezone
 
 import pytest
 
-import routers.candidates as candidates_router
+import database.candidates as candidates_db
 from models.action_item import EvidenceRef, TaskCreatePayload
 from models.candidate import CandidateRecord
 from utils.task_intelligence.backend_capture import BackendCaptureSignals, adapt_backend_capture
+from utils.task_intelligence.capture_policy import MINIMUM_CAPTURE_CONFIDENCE
 
 NOW = datetime(2026, 8, 20, tzinfo=timezone.utc)
 
@@ -39,9 +42,18 @@ def _stored(proposal, *, created_at=NOW):
     )
 
 
+def _on_suggested_surface(candidate, *, now):
+    return bool(
+        candidate.capture_confidence >= MINIMUM_CAPTURE_CONFIDENCE
+        and candidate.ownership_confidence >= MINIMUM_CAPTURE_CONFIDENCE
+        and candidate.evidence_refs
+        and not candidates_db.candidate_has_lapsed(candidate, now=now)
+    )
+
+
 def _visible(decision, *, created_at=NOW, now=NOW):
     assert decision.candidate is not None
-    return candidates_router._is_suggested_candidate(_stored(decision.candidate, created_at=created_at), now=now)
+    return _on_suggested_surface(_stored(decision.candidate, created_at=created_at), now=now)
 
 
 @pytest.mark.parametrize(

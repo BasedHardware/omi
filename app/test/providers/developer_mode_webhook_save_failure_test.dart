@@ -7,6 +7,7 @@ import 'package:omi/backend/preferences.dart';
 import 'package:omi/env/env.dart';
 import 'package:omi/l10n/app_localizations.dart';
 import 'package:omi/providers/developer_mode_provider.dart';
+import '../helpers/developer_webhook_auth_fixture.dart';
 
 class _UnreachableApiEnv implements EnvFields {
   @override
@@ -33,7 +34,7 @@ void main() {
         home: const Scaffold(),
       ),
     );
-    final provider = DeveloperModeProvider();
+    final provider = DeveloperModeProvider(execution: DeveloperWebhookAuthFixture().unavailableExecution);
     provider.webhookOnTranscriptReceived.text = 'https://example.com/hook';
 
     provider.saveSettings();

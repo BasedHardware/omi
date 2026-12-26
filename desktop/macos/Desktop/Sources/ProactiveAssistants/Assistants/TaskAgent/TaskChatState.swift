@@ -15,6 +15,13 @@ struct TaskChatOwnerLease: Equatable, Sendable {
   var ownerID: String { authorizationSnapshot.ownerID }
 }
 
+/// Historical recovery is display state only. It never grants producing-turn
+/// authority or rewrites the failed turn when a thread is reopened.
+struct TaskChatProviderRecovery: Equatable, Sendable {
+  let adapterID: String
+  let failure: AgentRuntimeFailure
+}
+
 enum TaskChatTerminalDisposition: Equatable {
   case succeeded
   case failed
@@ -96,6 +103,18 @@ struct TaskChatProducingRunProjection: Equatable {
 /// Task-scoped UI projected over one kernel-owned workstream conversation.
 @MainActor
 class TaskChatState: ObservableObject {
+  typealias LoadProviderRecoveryOperation =
+    @MainActor (
+      _ workstreamId: String,
+      _ workspacePath: String,
+      _ authorizationSnapshot: RuntimeOwnerAuthorizationSnapshot
+    ) async throws -> TaskChatProviderRecovery?
+  typealias UseOmiAIOperation =
+    @MainActor (
+      _ workstreamId: String,
+      _ workspacePath: String,
+      _ authorizationSnapshot: RuntimeOwnerAuthorizationSnapshot
+    ) async throws -> Void
   typealias AttachJournalEventsOperation = (
     _ workstreamId: String,
     _ authorizationSnapshot: RuntimeOwnerAuthorizationSnapshot,
@@ -155,6 +174,8 @@ class TaskChatState: ObservableObject {
     }
   }
   @Published var errorMessage: String?
+  @Published private(set) var failedAdapterID: String?
+  @Published private(set) var isSwitchingProvider = false
   @Published var chatMode: ChatMode = .act
   /// Monotonic token that increments each time the local user sends a message
   /// in this task chat. ChatMessagesView observes this for turn anchoring.
@@ -171,6 +192,7 @@ class TaskChatState: ObservableObject {
   private var runtimeProjectionCancellable: AnyCancellable?
   private var surfacedFailureKeys: Set<String> = []
   private var activeAssistantMessageId: String?
+  private var activeSendTurnId: String?
   private var producingRunProjection = TaskChatProducingRunProjection()
   private var journalEventToken: UUID?
   private var journalHighWater = 0
@@ -187,6 +209,9 @@ class TaskChatState: ObservableObject {
   private let queryOperation: QueryOperation?
   private let updateJournalMessageOperation: UpdateJournalMessageOperation
   private let terminalizeJournalMessageOperation: TerminalizeJournalMessageOperation
+  private let useOmiAIOperation: UseOmiAIOperation
+  private let loadProviderRecoveryOperation: LoadProviderRecoveryOperation
+  private let providerPreference: @MainActor () -> String?
   private var ownerGeneration: UInt64 = 0
   private var isOwnerInvalidated = false
 
@@ -209,7 +234,12 @@ class TaskChatState: ObservableObject {
     recordJournalExchangeOperation: RecordJournalExchangeOperation? = nil,
     queryOperation: QueryOperation? = nil,
     updateJournalMessageOperation: UpdateJournalMessageOperation? = nil,
-    terminalizeJournalMessageOperation: TerminalizeJournalMessageOperation? = nil
+    terminalizeJournalMessageOperation: TerminalizeJournalMessageOperation? = nil,
+    providerPreference: @escaping @MainActor () -> String? = {
+      UserDefaults.standard.string(forKey: .chatBridgeMode)
+    },
+    useOmiAIOperation: UseOmiAIOperation? = nil,
+    loadProviderRecoveryOperation: LoadProviderRecoveryOperation? = nil
   ) {
     let ownerID = Self.normalizedOwnerID(ownerIDProvider()) ?? ""
     self.activeTaskId = taskId
@@ -251,6 +281,16 @@ class TaskChatState: ObservableObject {
         )
       }
     self.queryOperation = queryOperation
+    self.providerPreference = providerPreference
+    self.loadProviderRecoveryOperation = loadProviderRecoveryOperation ?? Self.loadProviderRecovery
+    self.useOmiAIOperation =
+      useOmiAIOperation ?? { workstreamId, workspacePath, authorizationSnapshot in
+        _ = try await TaskChatRuntime.useOmiAI(
+          workstreamId: workstreamId,
+          workspacePath: workspacePath,
+          authorizationSnapshot: authorizationSnapshot
+        )
+      }
     self.updateJournalMessageOperation =
       updateJournalMessageOperation ?? {
         workstreamId, ownerID, authorizationSnapshot, message, status in
@@ -302,6 +342,7 @@ class TaskChatState: ObservableObject {
     messages.removeAll()
     surfacedFailureKeys.removeAll()
     activeAssistantMessageId = nil
+    activeSendTurnId = nil
     producingRunProjection.clear()
     journalHighWater = 0
     journalGeneration = 0
@@ -311,6 +352,8 @@ class TaskChatState: ObservableObject {
     isSending = false
     isStopping = false
     errorMessage = nil
+    failedAdapterID = nil
+    isSwitchingProvider = false
     draftText = ""
     onQueryCompleted = nil
     onAuthRequired = nil
@@ -379,6 +422,8 @@ class TaskChatState: ObservableObject {
       observeRuntimeProjectionFailures()
       await refreshJournal(reset: true, lease: lease)
       guard isCurrent(lease) else { return }
+      await restoreProviderRecovery(lease: lease)
+      guard isCurrent(lease) else { return }
       surfaceCurrentRuntimeFailureIfNeeded()
       log("TaskChatState[\(workstreamId)]: Loaded \(messages.count) kernel journal messages")
     } catch {
@@ -387,6 +432,92 @@ class TaskChatState: ObservableObject {
         log("TaskChatState[\(workstreamId)]: journal load failed (code=journal_load_failed)")
       }
     }
+  }
+
+  private func restoreProviderRecovery(lease: TaskChatOwnerLease) async {
+    guard !isSending, errorMessage == nil else { return }
+    let sendGeneration = localSendToken.generation
+    do {
+      let recovery = try await loadProviderRecoveryOperation(workstreamId, workspacePath, lease.authorizationSnapshot)
+      guard isCurrent(lease), !isSending, errorMessage == nil, localSendToken.generation == sendGeneration,
+        let recovery, recovery.adapterID == AgentAdapterId.acp.rawValue
+      else { return }
+      errorMessage = AgentFailureTranscriptFormatter.userFacingFailure(
+        for: BridgeError.agentRuntimeFailure(recovery.failure))
+      failedAdapterID = recovery.adapterID
+    } catch {
+      if isCurrent(lease) {
+        log("TaskChatState[\(workstreamId)]: provider recovery read failed (code=provider_recovery_read_failed)")
+      }
+    }
+  }
+
+  private static func loadProviderRecovery(
+    workstreamId: String,
+    workspacePath: String,
+    authorizationSnapshot: RuntimeOwnerAuthorizationSnapshot
+  ) async throws -> TaskChatProviderRecovery? {
+    let session = try await TaskChatRuntime.prepareSession(
+      workstreamId: workstreamId,
+      workspacePath: workspacePath,
+      authorizationSnapshot: authorizationSnapshot
+    )
+    guard RuntimeOwnerIdentity.isAuthorizationCurrent(authorizationSnapshot) else {
+      throw LocalMutationAuthorizationError.revoked
+    }
+    guard session.profile.adapterId == AgentAdapterId.acp.rawValue else { return nil }
+    let raw = try await TaskChatRuntime.controlTool(
+      name: "list_agent_sessions",
+      input: ["sessionId": session.sessionId, "surfaceKind": "workstream", "limit": 1],
+      authorizationSnapshot: authorizationSnapshot
+    )
+    guard RuntimeOwnerIdentity.isAuthorizationCurrent(authorizationSnapshot) else {
+      throw LocalMutationAuthorizationError.revoked
+    }
+    return providerRecovery(
+      from: raw,
+      session: session,
+      workstreamID: workstreamId,
+      ownerID: authorizationSnapshot.ownerID
+    )
+  }
+
+  static func providerRecovery(
+    from raw: String,
+    session: AgentSurfaceSession,
+    workstreamID: String,
+    ownerID: String
+  ) -> TaskChatProviderRecovery? {
+    guard session.profile.adapterId == AgentAdapterId.acp.rawValue,
+      let data = raw.data(using: .utf8),
+      let payload = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+      payload["ok"] as? Bool == true,
+      let summaries = payload["sessions"] as? [[String: Any]],
+      let summary = summaries.first(where: {
+        let candidate = $0["session"] as? [String: Any]
+        return candidate?["sessionId"] as? String == session.sessionId
+          && candidate?["ownerId"] as? String == ownerID
+          && candidate?["surfaceKind"] as? String == "workstream"
+          && candidate?["externalRefKind"] as? String == "workstream"
+          && candidate?["externalRefId"] as? String == workstreamID
+          && candidate?["defaultAdapterId"] as? String == session.profile.adapterId
+          && candidate?["executionProfileGeneration"] as? Int == session.profile.profileGeneration
+      }),
+      summary["activeRun"] is NSNull,
+      let run = summary["latestRun"] as? [String: Any],
+      let runID = run["runId"] as? String, !runID.isEmpty,
+      run["sessionId"] as? String == session.sessionId,
+      run["profileGeneration"] as? Int == session.profile.profileGeneration,
+      let statusText = run["status"] as? String,
+      let status = AgentRunProjectionStatus.fromWire(statusText),
+      status == .failed || status == .timedOut || status == .orphaned
+    else { return nil }
+    let failure = AgentRuntimeFailure(
+      code: run["errorCode"] as? String ?? "agent_execution_failed",
+      userMessage: run["errorMessage"] as? String ?? "Agent failed",
+      adapterId: session.profile.adapterId
+    )
+    return TaskChatProviderRecovery(adapterID: session.profile.adapterId, failure: failure)
   }
 
   private func refreshJournal(
@@ -580,6 +711,29 @@ class TaskChatState: ObservableObject {
 
   // MARK: - Send Message
 
+  var canUseOmiAI: Bool {
+    guard hasCurrentOwner, errorMessage != nil, failedAdapterID == AgentAdapterId.acp.rawValue else { return false }
+    let mode = ChatProvider.BridgeMode(rawValue: providerPreference() ?? "piMono") ?? .piMono
+    return mode == .piMono || mode == .omiAI
+  }
+
+  func useOmiAI() async {
+    guard canUseOmiAI, !isSending, !isSwitchingProvider, let lease = captureOwnerLease() else { return }
+    isSwitchingProvider = true
+    defer { if isCurrent(lease) { isSwitchingProvider = false } }
+    do {
+      try await useOmiAIOperation(workstreamId, workspacePath, lease.authorizationSnapshot)
+      guard isCurrent(lease) else { return }
+      errorMessage = nil
+      failedAdapterID = nil
+      OmiToastCenter.shared.confirm("Thread now uses Omi AI")
+    } catch {
+      guard isCurrent(lease) else { return }
+      errorMessage = "Could not switch this thread to Omi AI. Reopen the task and try again."
+      logError("TaskChatState: explicit provider change failed", error: error)
+    }
+  }
+
   func sendMessage(
     _ text: String,
     taskContext: String? = nil,
@@ -589,13 +743,11 @@ class TaskChatState: ObservableObject {
     guard let lease = captureOwnerLease() else { return }
     let trimmedText = text.trimmingCharacters(in: .whitespacesAndNewlines)
     guard !trimmedText.isEmpty else { return }
+    guard !isSwitchingProvider else { return }
     guard !isSending else {
       log("TaskChatState[\(workstreamId)]: sendMessage called while already sending, ignoring")
       return
     }
-
-    isSending = true
-    errorMessage = nil
 
     let continuityKey = UUID().uuidString
     let createdAt = Date()
@@ -617,6 +769,16 @@ class TaskChatState: ObservableObject {
       isStreaming: true,
       turnOwner: .taskChat(workstreamId)
     )
+
+    isSending = true
+    // A Stop belongs to one turn; one left over from a failed admission must not cancel this one.
+    isStopping = false
+    activeSendTurnId = aiMessageId
+    defer {
+      if activeSendTurnId == aiMessageId { activeSendTurnId = nil }
+    }
+    errorMessage = nil
+    failedAdapterID = nil
     do {
       let writes = [
         userMessage.journalWrite(
@@ -715,6 +877,8 @@ class TaskChatState: ObservableObject {
         }
       }
 
+      // Stop pressed during journal admission reached no runtime turn; honor it here.
+      if isStopping { throw BridgeError.stopped }
       let queryResult = try await runQuery(
         prompt: trimmedText,
         producingTurnId: aiMessageId,
@@ -749,7 +913,9 @@ class TaskChatState: ObservableObject {
       if let index = messages.firstIndex(where: { $0.id == aiMessageId }) {
         if terminalDisposition != .succeeded {
           let failureText =
-            queryResult.failure?.displayMessage
+            queryResult.failure.map {
+              AgentFailureTranscriptFormatter.userFacingFailure(for: BridgeError.agentRuntimeFailure($0))
+            }
             ?? (terminalDisposition == .cancelled
               ? "Agent cancelled"
               : terminalDisposition == .invalid
@@ -795,9 +961,13 @@ class TaskChatState: ObservableObject {
 
       log("TaskChatState[\(workstreamId)]: response complete (cost=$\(queryResult.costUsd))")
       if !canonicalSucceeded {
+        failedAdapterID = queryResult.failure?.adapterId
         let failureText =
           AgentRuntimeStatusStore.shared.projection(for: .workstream(workstreamId: workstreamId))
           .flatMap(AgentFailureTranscriptFormatter.errorText(for:))
+          ?? queryResult.failure.map {
+            AgentFailureTranscriptFormatter.userFacingFailure(for: BridgeError.agentRuntimeFailure($0))
+          }
           ?? (terminalDisposition == .cancelled
             ? "Agent cancelled"
             : terminalDisposition == .invalid
@@ -831,7 +1001,9 @@ class TaskChatState: ObservableObject {
           messages[index].isStreaming = false
         } else {
           if !failedByUserStop {
-            Self.applyFailureTextIfNeeded(to: &messages[index], errorDescription: error.localizedDescription)
+            Self.applyFailureTextIfNeeded(
+              to: &messages[index],
+              errorDescription: AgentFailureTranscriptFormatter.taskQueryFailure(for: error))
           }
           messages[index].isStreaming = false
           completeRemainingToolCalls(
@@ -848,7 +1020,10 @@ class TaskChatState: ObservableObject {
       await failUnboundJournalMessage(messageId: aiMessageId, lease: lease)
 
       if !failedByUserStop {
-        errorMessage = error.localizedDescription
+        errorMessage = AgentFailureTranscriptFormatter.taskQueryFailure(for: error)
+        if let bridgeError = error as? BridgeError, case .agentRuntimeFailure(let failure) = bridgeError {
+          failedAdapterID = failure.adapterId
+        }
       }
       logError("TaskChatState[\(workstreamId)]: query failed", error: error)
     }
@@ -870,6 +1045,8 @@ class TaskChatState: ObservableObject {
     onThinkingDelta: @escaping AgentBridge.ThinkingDeltaHandler,
     onToolResultDisplay: @escaping AgentBridge.ToolResultDisplayHandler
   ) async throws -> AgentBridge.QueryResult {
+    try TaskChatRuntime.beginTurn(workstreamId: workstreamId, turnId: producingTurnId)
+    defer { TaskChatRuntime.endTurn(workstreamId: workstreamId, turnId: producingTurnId) }
     if let queryOperation {
       return try await queryOperation(prompt, workstreamId, producingTurnId, authorizationSnapshot)
     }
@@ -997,6 +1174,7 @@ class TaskChatState: ObservableObject {
 
     requestJournalRefreshForRuntimeFailure(producingMessageID: producingMessageID)
     errorMessage = errorText
+    failedAdapterID = projection.failure?.adapterId
   }
 
   private func observeRuntimeProjectionFailures() {
@@ -1035,11 +1213,12 @@ class TaskChatState: ObservableObject {
 
   func stopAgent() {
     guard let lease = captureOwnerLease() else { return }
-    guard isSending else { return }
+    guard isSending, let turnId = activeSendTurnId else { return }
     isStopping = true
     Task {
       await TaskChatRuntime.interrupt(
         workstreamId: workstreamId,
+        turnId: turnId,
         authorizationSnapshot: lease.authorizationSnapshot
       )
     }

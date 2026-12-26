@@ -1,0 +1,41 @@
+{
+  "version": 1,
+  "target": "Confirmed accounts in the private support watchlist for the batch sync pipeline.",
+  "population": {
+    "source": "Private support watchlist supplied to the producer",
+    "denominator": "One candidate account per watchlist entry; confirmed mappings are assessed and unmapped or incomplete evidence is unknown.",
+    "not_population_wide": true
+  },
+  "window": "48 hours",
+  "signatures": {
+    "whole_lane_stopped": "A recent accepted upload exists and the latest valid completion is absent or older than 48 hours.",
+    "orphaned_accepted_backlog": "The oldest pending merge is at least 48 hours old, its lease is inactive, newer work was accepted, and a valid completion exists within 48 hours.",
+    "uploaded_unfinalized": "A receipt-to-finalization custody join for the same opaque work scope shows a receipt at least 48 hours old without completed finalization. Missing or mismatched evidence is unknown."
+  },
+  "inclusions": [
+    "Confirmed account mappings from a private support watchlist",
+    "Fresh private evidence for the account's latest upload clock; absent or stale evidence remains unknown",
+    "Existing batch pipeline and per-account sync ledger records read with the six bounded query shapes",
+    "Same-work completion observations only when the latest valid ledger completion and SCA-4936 custody evidence share the opaque scope"
+  ],
+  "exclusions": [
+    "Accounts outside the private support watchlist",
+    "Unmapped accounts, unjoined receipt/finalization evidence, unsupported lanes, stale evidence, and query failures are unknown rather than clear",
+    "No collection scan, pagination, index creation, production configuration change, or product write"
+  ],
+  "read_budget": {
+    "attempts_per_pass": 160,
+    "read_operations_per_account": 6,
+    "maximum_read_operations_per_pass": 960,
+    "maximum_count_per_query": 500,
+    "maximum_pass_duration_seconds": 900,
+    "maximum_passes_per_day": 1,
+    "stop_on": ["missing index or authority", "read-budget deviation", "coverage deviation", "query failure", "15-minute deadline"]
+  },
+  "freshness": "current.md expires 24 hours after observed_at.",
+  "rulings": [
+    {"ref": "SCA-6004 issue scope", "recorded_at": "2026-12-01", "decision": "First release covers confirmed accounts in the private support watchlist; population-wide detection requires an authoritative candidate source."},
+    {"ref": "SCA-6004 Pipeline owner scope ruling", "recorded_at": "2026-12-01", "decision": "All three signatures and assessed versus unknown coverage are required; incomplete joins stay unknown."},
+    {"ref": "SCA-6005 consumer contract", "recorded_at": "2026-12-01", "decision": "Recovery output uses schema 1, producer SCA-6004, observed_at, valid_until, confirmed account, signature, opaque affected-work scope, recovered_at, and private evidence reference."}
+  ]
+}

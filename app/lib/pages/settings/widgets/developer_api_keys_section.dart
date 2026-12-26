@@ -34,8 +34,8 @@ class DeveloperApiKeysSection extends StatelessWidget {
           children: [
             OmiSectionHeader(
               context.l10n.developerApi,
-              trailing: Row(
-                mainAxisSize: MainAxisSize.min,
+              trailing: Wrap(
+                spacing: OmiSpacing.xs,
                 children: [
                   OmiButton.secondary(
                     label: context.l10n.docs,
@@ -45,7 +45,6 @@ class DeveloperApiKeysSection extends StatelessWidget {
                       PlatformManager.instance.analytics.pageOpened('Developer API Docs');
                     },
                   ),
-                  const SizedBox(width: OmiSpacing.xs),
                   OmiButton.secondary(
                     label: context.l10n.createKey,
                     leading: const FaIcon(FontAwesomeIcons.plus),
@@ -64,12 +63,16 @@ class DeveloperApiKeysSection extends StatelessWidget {
               builder: (context, provider, child) {
                 if (provider.isLoading && provider.keys.isEmpty) {
                   return _card(
-                      const Padding(padding: EdgeInsets.all(OmiSpacing.xl), child: Center(child: OmiSpinner())));
+                    const Padding(
+                      padding: EdgeInsets.all(OmiSpacing.xl),
+                      child: Center(child: OmiSpinner()),
+                    ),
+                  );
                 }
                 if (provider.error != null) {
                   return _card(
                     OmiErrorState(
-                      message: context.l10n.errorWithMessage(provider.error!),
+                      message: context.l10n.couldNotLoadApiKeys,
                       onRetry: () => provider.fetchKeys(force: true),
                     ),
                   );

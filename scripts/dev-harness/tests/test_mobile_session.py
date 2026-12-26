@@ -58,26 +58,56 @@ class TestAcquire:
 
         root = ms.sessions_root(REPO_ROOT, env)
         offsets = list(range(ms.PORT_OFFSET_MIN, ms.PORT_OFFSET_MAX + 1, ms.PORT_OFFSET_STEP))
-        port_sets = {
-            offset: set(config.harness_ports_from_env({config.PORT_OFFSET_ENV: str(offset)}).values())
+        port_sets = {offset: set(ms.session_ports(offset, env).values()) for offset in offsets}
+        assert all(
+            set(config.harness_ports_from_env({config.PORT_OFFSET_ENV: str(offset)}).values()) < port_sets[offset]
             for offset in offsets
-        }
+        ), "a session claims its derived service ports on top of the core harness ports"
         intersecting = [(left, right) for left, right in combinations(offsets, 2) if port_sets[left] & port_sets[right]]
         assert intersecting, "the configured offset space must include cross-role port collisions"
         for left, right in intersecting:
             first_ports = ms._claim_port_offset(
-                root, f"oms-left-{left}", requested_offset=left, listeners=_no_listeners
+                root, f"oms-left-{left}", requested_offset=left, listeners=_no_listeners, env=env
             )[1]
             assert set(first_ports.values()) == port_sets[left]
             for port in port_sets[left]:
                 assert (root / "ports" / f"port-{port}.json").is_file()
             with pytest.raises(ms.SessionError, match="already claimed"):
-                ms._claim_port_offset(root, f"oms-right-{right}", requested_offset=right, listeners=_no_listeners)
-            ms._release_port_offset(root, left, f"oms-left-{left}")
+                ms._claim_port_offset(
+                    root, f"oms-right-{right}", requested_offset=right, listeners=_no_listeners, env=env
+                )
+            ms._release_port_offset(root, left, f"oms-left-{left}", env=env)
             for port in port_sets[left]:
                 assert not (root / "ports" / f"port-{port}.json").exists()
-            ms._claim_port_offset(root, f"oms-right-{right}", requested_offset=right, listeners=_no_listeners)
-            ms._release_port_offset(root, right, f"oms-right-{right}")
+            ms._claim_port_offset(root, f"oms-right-{right}", requested_offset=right, listeners=_no_listeners, env=env)
+            ms._release_port_offset(root, right, f"oms-right-{right}", env=env)
+
+    def test_session_ports_add_the_derived_services_the_session_stack_starts(self) -> None:
+        from dev_harness import local_finalize, local_stripe, local_stt, local_voice
+
+        ports = ms.session_ports(100, {})  # sessions default to offline providers
+        assert ports["local_stripe"] == ports["backend"] + local_stripe.PORT_OFFSET == 8106
+        assert ports["fake_llm"] == ports["backend"] + local_finalize.FAKE_LLM_PORT_OFFSET == 8107
+        assert "local_stt" not in ports
+        assert "local_voice" not in ports
+        parakeet = ms.session_ports(100, {"OMI_LOCAL_STT": "parakeet"})
+        assert parakeet["local_stt"] == 8100 + local_stt.PORT_OFFSET
+        assert parakeet["local_voice"] == 8100 + local_voice.PORT_OFFSET
+        assert "local_voice" not in ms.session_ports(100, {"OMI_LOCAL_STT": "parakeet", "OMI_LOCAL_VOICE_EMBEDDING": "off"})
+        assert "local_stripe" not in ms.session_ports(100, {"OMI_LOCAL_STRIPE": "off"})
+        assert "fake_llm" not in ms.session_ports(100, {"PROVIDER_MODE": "real"})
+
+    def test_a_held_local_stripe_port_refuses_the_offset_and_its_claim_is_released(self, env: dict) -> None:
+        with pytest.raises(ms.SessionError, match="port 8106 held"):
+            ms.acquire(REPO_ROOT, env, name="busy", offset=100, listeners=lambda port: (4242,) if port == 8106 else ())
+        lease = ms.acquire(REPO_ROOT, env, name="stripe", offset=100, listeners=_no_listeners)
+        assert lease["ports"]["local_stripe"] == 8106 and lease["ports"]["fake_llm"] == 8107
+        claims = ms.sessions_root(REPO_ROOT, env) / "ports"
+        assert json.loads((claims / "port-8106.json").read_text("utf-8"))["session_id"] == lease["session_id"]
+        ms._release_port_offset(
+            ms.sessions_root(REPO_ROOT, env), 100, lease["session_id"], ports=lease["ports"], env={"OMI_LOCAL_STRIPE": "off"}
+        )
+        assert not (claims / "port-8106.json").exists(), "release follows the lease, not today's environment"
 
     def test_duplicate_name_is_refused_with_owner_hint(self, tmp_path: Path, env: dict) -> None:
         ms.acquire(REPO_ROOT, env, name="dup", listeners=_no_listeners)
@@ -388,6 +418,99 @@ def test_default_device_runner_missing_binary_is_127_not_a_traceback(monkeypatch
     code, out = ms._default_device_runner(["adb", "devices"])
     assert code == 127
     assert "adb" in out
+
+
+def test_default_device_runner_android_timeout_keeps_android_diagnosis(monkeypatch: pytest.MonkeyPatch) -> None:
+    """An adb hang is an Android tooling problem, not an Xcode first-launch one.
+
+    The Xcode first-launch probe must not run for non-xcrun commands: it would
+    send the operator to alter unrelated Xcode state (and misreport an
+    adb-server/USB hang as an Xcode remedy).
+    """
+
+    def hung(command: Sequence[str], **_kwargs: object) -> object:
+        assert command[0] == "adb", command
+        raise subprocess.TimeoutExpired(cmd=list(command), timeout=180)
+
+    monkeypatch.setattr(ms.subprocess, "run", hung)
+    code, out = ms._default_device_runner(["adb", "devices"])
+    assert code == 124
+    assert "adb timed out" in out
+    assert "Xcode first launch" not in out
+
+
+def test_default_device_runner_xcrun_timeout_diagnoses_xcode_first_launch(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Only xcrun timeouts may probe and report the Xcode first-launch state."""
+
+    class Probe:
+        returncode = 1  # first launch pending
+
+    def hung(command: Sequence[str], **_kwargs: object) -> object:
+        if command[0] == "xcrun":
+            raise subprocess.TimeoutExpired(cmd=list(command), timeout=180)
+        if command[0] == "xcodebuild":
+            return Probe()
+        raise AssertionError(f"unexpected command: {command}")
+
+    monkeypatch.setattr(ms.subprocess, "run", hung)
+    code, out = ms._default_device_runner(["xcrun", "devicectl", "list", "devices"])
+    assert code == 124
+    assert "xcrun timed out" in out
+    assert "Xcode first launch is pending" in out
+
+
+def test_default_device_runner_xcrun_timeout_keeps_generic_diagnosis_when_first_launch_complete(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """First launch already complete: no admin remedy, just the tooling-hang step.
+
+    The diagnosis must keep the generic retry/daemon guidance (PHYSICAL_DEVICES
+    promises the smallest applicable step) and must not send the operator to
+    redo an already-finished first launch.
+    """
+
+    class Probe:
+        returncode = 0  # first launch complete
+
+    def hung(command: Sequence[str], **_kwargs: object) -> object:
+        if command[0] == "xcrun":
+            raise subprocess.TimeoutExpired(cmd=list(command), timeout=180)
+        if command[0] == "xcodebuild":
+            return Probe()
+        raise AssertionError(f"unexpected command: {command}")
+
+    monkeypatch.setattr(ms.subprocess, "run", hung)
+    code, out = ms._default_device_runner(["xcrun", "devicectl", "list", "devices"])
+    assert code == 124
+    assert "xcrun timed out" in out
+    assert "Xcode first launch is complete" in out
+    assert "runFirstLaunch" not in out
+
+
+def test_default_device_runner_xcrun_timeout_marks_pending_first_launch_as_operator_action(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A pending first launch needs admin rights, so the diagnosis is explicit
+    operator-action guidance (the doctor classifies on the pending marker)."""
+
+    class Probe:
+        returncode = 1  # first launch pending
+
+    def hung(command: Sequence[str], **_kwargs: object) -> object:
+        if command[0] == "xcrun":
+            raise subprocess.TimeoutExpired(cmd=list(command), timeout=180)
+        if command[0] == "xcodebuild":
+            return Probe()
+        raise AssertionError(f"unexpected command: {command}")
+
+    monkeypatch.setattr(ms.subprocess, "run", hung)
+    code, out = ms._default_device_runner(["xcrun", "devicectl", "list", "devices"])
+    assert code == 124
+    # The literal marker is the shared contract: device_doctor keys its
+    # operator-action-needed classification on this exact text.
+    assert "Xcode first launch is pending" in out
+    assert "admin" in out
+    assert "operator action" in out
 
 
 def _android_sdk(tmp_path: Path, *, emulator: bool = True, sdkmanager: bool = True, image: bool = False) -> Path:

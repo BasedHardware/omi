@@ -16,17 +16,79 @@ import 'package:omi/gen/pigeon_communicator.g.dart';
 import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/providers/base_provider.dart';
 import 'package:omi/providers/device_provider.dart';
+import 'package:omi/pages/onboarding/permissions/onboarding_permission_decision.dart';
+import 'package:omi/services/bridges/ble_bridge.dart';
 import 'package:omi/services/devices.dart';
+import 'package:omi/services/devices/accessory_setup.dart';
 import 'package:omi/services/devices/bluetooth_readiness.dart';
+import 'package:omi/services/devices/connectors/device_connection.dart';
+import 'package:omi/services/devices/pairing_failure.dart';
 import 'package:omi/services/notifications.dart';
+import 'package:omi/utils/analytics/registry/events.g.dart';
+import 'package:omi/utils/analytics/registry/typed_events.dart';
+import 'package:omi/services/devices/discovery/native_bluetooth_discoverer.dart';
 import 'package:omi/services/services.dart';
 import 'package:omi/utils/audio/foreground.dart';
+import 'package:omi/utils/debug_log_manager.dart';
 import 'package:omi/utils/logger.dart';
-import 'package:omi/utils/platform/platform_service.dart';
 import 'package:omi/utils/analytics/product_telemetry.dart';
 
 class OnboardingProvider extends BaseProvider with MessageNotifierMixin implements IDeviceServiceSubsciption {
   DeviceProvider? deviceProvider;
+  DeviceConnectFailureShownFailureReason? pairingFailureReason;
+  int pairingFailureVersion = 0;
+
+  void dismissPairingFailure() {
+    pairingFailureReason = null;
+    notifyListeners();
+  }
+
+  /// The last Bluetooth (iOS) or Nearby devices (Android) request came back denied for good: the OS
+  /// will not ask again, so only this app's Settings page can grant it.
+  bool _bluetoothPermissionNeedsSettings = false;
+
+  /// The same for location, which Android 11 and older need to search.
+  bool _locationPermissionNeedsSettings = false;
+
+  /// The pairing card leads with Open Settings: Try Again alone would hit the same block at once.
+  bool get pairingBlockNeedsSettings =>
+      _bluetoothPermissionNeedsSettings && _isBluetoothPermissionBlock(pairingFailureReason) ||
+      _locationPermissionNeedsSettings && _isLocationPermissionBlock(pairingFailureReason);
+
+  static bool _isBluetoothPermissionBlock(DeviceConnectFailureShownFailureReason? reason) =>
+      reason == DeviceConnectFailureShownFailureReason.bluetoothPermissionDenied ||
+      reason == DeviceConnectFailureShownFailureReason.nearbyDevicesDenied;
+
+  static bool _isLocationPermissionBlock(DeviceConnectFailureShownFailureReason? reason) =>
+      reason == DeviceConnectFailureShownFailureReason.locationPermissionMissing;
+
+  /// Back in the app (from Settings or anywhere else) while a permission block shows: reads the
+  /// permission again without prompting. True when it is now granted, so the page can search again by
+  /// itself.
+  Future<bool> recheckPermissionBlock() async {
+    final reason = pairingFailureReason;
+    if (_isDisposed || isConnected) return false;
+    if (!_isBluetoothPermissionBlock(reason) && !_isLocationPermissionBlock(reason)) return false;
+    return await readBluetoothPermission() && await maySearch();
+  }
+
+  /// Whether Omi may search for devices now, read without prompting. Android 11 and older also need
+  /// location for it.
+  Future<bool> maySearch() async {
+    if (!hasBluetoothPermission && !await readBluetoothPermission()) return false;
+    await _ensureOsFacts();
+    return !_searchNeedsLocation || await Permission.locationWhenInUse.isGranted;
+  }
+
+  /// Android 11 and older search for Bluetooth devices only with the location permission.
+  bool get _searchNeedsLocation => _osAndroidSdk > 0 && _osAndroidSdk <= 30;
+
+  @visibleForTesting
+  void debugSetAndroidSdk(int sdk) {
+    _osAndroidSdk = sdk;
+    _osFactsLoaded = true;
+  }
+
   bool isClicked = false;
   bool isConnected = false;
   int batteryPercentage = -1;
@@ -38,20 +100,65 @@ class OnboardingProvider extends BaseProvider with MessageNotifierMixin implemen
   List<BtDevice> savedDeviceList = [];
   Timer? _didNotMakeItTimer;
   Timer? _connectSettleTimer;
+  Completer<void>? _connectSettle;
+
+  /// Per device (upper-case id), bumped only by [cancelConnect]: an attempt whose device was stopped
+  /// ends at its next step instead of connecting or saving it. A newer tap never cancels an attempt,
+  /// so a connect already in its settle still finishes when another device is tapped.
+  final Map<String, int> _cancelEpochs = {};
+
+  /// The device whose tap-to-connect is in its 2 s settle, so stopping another device leaves it alone.
+  String? _settlingDeviceId;
+
+  /// A tap-to-connect is connected and in its settle, before it persists the device and calls
+  /// goNext. [isConnected] stays true afterwards, so it cannot tell a settling attempt apart.
+  bool get isSettlingConnection => _connectSettleTimer != null;
+
+  /// Devices (upper-case id) whose tap-to-connect has its link and is being saved: they stay connected
+  /// when the reader leaves the screen.
+  final Set<String> _saving = {};
+  bool isSaving(BtDevice device) => _saving.contains(device.id.toUpperCase());
+
+  /// A connect that does not run through [handleTap] (an Apple Watch) holds the pairing screens as a tapped
+  /// device does, until null: one connect at a time.
+  void holdPairing(BtDevice? device) {
+    if (_isDisposed) return;
+    isClicked = device != null;
+    connectingToDeviceId = device?.id;
+    notifyListeners();
+  }
+
+  /// The Watch is being connected, so an Omi waits. An Omi's own connect, also one from a page that was left, does not
+  /// hold the other rows.
+  bool get isConnectingWatch => connectingToDeviceId == 'apple-watch';
+
   int _scanEpoch = 0;
+  bool _reportNativeScanBlocks = false;
+  final OnboardingPermissionDecisionLog _permissionDecisions = OnboardingPermissionDecisionLog();
+  String? _lastPairingBlockKey;
+  int _osAndroidSdk = 0;
+  int _osIosVersion = 0;
+  bool _osFactsLoaded = false;
+  VoidCallback? _removeScanBlockedListener;
   bool _isDisposed = false;
   bool enableInstructions = false;
+
+  /// The search ran for a while and no device answered.
+  bool get foundNothing => deviceList.isEmpty && enableInstructions && pairingFailureReason == null;
   Map<String, BtDevice> foundDevicesMap = {};
 
   OnboardingProvider() {
     _syncSavedDevices();
+    _removeScanBlockedListener = BleBridge.instance.addScanBlockedListener(_onNativeScanBlocked);
+    unawaited(_ensureOsFacts());
   }
 
+  /// Only devices advertising in the current scan; saved ones sort first.
   List<BtDevice> get visibleDeviceList {
     final visibleDevices = <BtDevice>[];
     for (final savedDevice in savedDeviceList) {
       final onlineDevice = foundDevicesMap[savedDevice.id];
-      visibleDevices.add(onlineDevice ?? savedDevice);
+      if (onlineDevice != null) visibleDevices.add(onlineDevice);
     }
     for (final device in deviceList) {
       if (!visibleDevices.any((visibleDevice) => visibleDevice.id == device.id)) {
@@ -97,6 +204,7 @@ class OnboardingProvider extends BaseProvider with MessageNotifierMixin implemen
 
   void updateBluetoothPermission(bool value) {
     hasBluetoothPermission = value;
+    if (value) _bluetoothPermissionNeedsSettings = false;
     notifyListeners();
   }
 
@@ -134,24 +242,26 @@ class OnboardingProvider extends BaseProvider with MessageNotifierMixin implemen
       surface: ProductSurface.onboarding,
     );
     try {
-      if (Platform.isIOS) {
+      if (Platform.isIOS && await AccessorySetup.instance.isActive()) {
+        // iOS 18+ AccessorySetupKit: there is no Bluetooth permission to ask for (the request returns
+        // denied without a prompt, and would create a second CoreBluetooth central). Apple's
+        // accessory picker authorizes each device instead.
+        _bluetoothPermissionNeedsSettings = false;
+        updateBluetoothPermission(true);
+      } else if (Platform.isIOS) {
         PermissionStatus bleStatus = await Permission.bluetooth.request();
         Logger.debug('bleStatus: $bleStatus');
+        _bluetoothPermissionNeedsSettings = permissionStatusIsPermanentDenial(bleStatus);
         updateBluetoothPermission(bleStatus.isGranted);
       } else {
-        PermissionStatus bleScanStatus = await Permission.bluetoothScan.request();
-        PermissionStatus bleConnectStatus = await Permission.bluetoothConnect.request();
-        updateBluetoothPermission(bleConnectStatus.isGranted && bleScanStatus.isGranted);
-        // Android 11 and below require location permission for BLE scanning
-        if (PlatformService.isAndroid) {
-          final deviceInfo = await DeviceInfoPlugin().androidInfo;
-          if (deviceInfo.version.sdkInt <= 30) {
-            PermissionStatus locationStatus = await Permission.locationWhenInUse.request();
-            updateLocationPermission(locationStatus.isGranted);
-          }
-        }
+        final nearby = await requestNearbyDevicesPermission();
+        _bluetoothPermissionNeedsSettings = nearby.needsSettings;
+        updateBluetoothPermission(nearby.granted);
+        await _ensureOsFacts();
+        if (_searchNeedsLocation) updateLocationPermission(await _askForSearchLocation());
       }
-      if (hasBluetoothPermission) {
+      // Without location the pairing card says what is missing; the Bluetooth prompt would cover it.
+      if (hasBluetoothPermission && (!_searchNeedsLocation || hasLocationPermission)) {
         await BluetoothReadiness.instance.ensureReady(BluetoothUse.discovery);
       }
       attempt.complete(
@@ -165,14 +275,56 @@ class OnboardingProvider extends BaseProvider with MessageNotifierMixin implemen
     notifyListeners();
   }
 
+  /// Whether Omi may scan for and connect to Bluetooth devices, read without prompting.
+  Future<bool> readBluetoothPermission() async {
+    final granted = Platform.isIOS
+        ? (await AccessorySetup.instance.isActive() || await Permission.bluetooth.isGranted)
+        : await Permission.bluetoothScan.isGranted && await Permission.bluetoothConnect.isGranted;
+    if (granted != hasBluetoothPermission) updateBluetoothPermission(granted);
+    return granted;
+  }
+
+  /// Starts looking for nearby devices in the background, without prompts, when Bluetooth is
+  /// already allowed. "Connect your Omi" then shows the device the moment it opens.
+  Future<void> startQuietDeviceScan() async {
+    if (_isDisposed || isConnected) return;
+    // iOS 18+: devices are found by Apple's accessory picker, not by the app's scan.
+    if (await AccessorySetup.instance.isActive()) return;
+    if (!await readBluetoothPermission()) return;
+    // Only when the radio is already on: an off adapter would raise the shared "Enable Bluetooth"
+    // guidance over an unrelated step. "Connect your Omi" handles that case itself.
+    try {
+      if (BluetoothReadiness.parse(await BleHostApi().getBluetoothState()) != BluetoothAdapterState.on) return;
+    } catch (_) {
+      return;
+    }
+    if (_isDisposed) return;
+    ServiceManager.instance().device.subscribe(this, this);
+    await deviceProvider?.initiateConnection('OnboardingEarlyScan');
+  }
+
+  /// Ends a search screen's session: stops scanning and clears "nothing found", so the next search
+  /// screen (onboarding's Connect Omi or the in-app pairing page, which share this provider) starts
+  /// fresh instead of opening on a stale "No Omi Found".
+  void endSearch() {
+    cancelActiveScan();
+    enableInstructions = false;
+  }
+
   Future askForNotificationPermissions() async {
     final attempt = ProductTelemetry.instance.start(
       ProductJourney.permission,
       surface: ProductSurface.onboarding,
     );
     try {
-      var isAllowed = await NotificationService.instance.requestNotificationPermissions();
+      var isAllowed = await NotificationService.instance.requestNotificationPermissions(onboarding: true);
       updateNotificationPermission(isAllowed);
+      final status = await Permission.notification.status;
+      _recordOnboardingPermission(
+        permission: OnboardingPermissionResultPermission.notifications,
+        granted: isAllowed,
+        permanentlyDenied: !isAllowed && permissionStatusIsPermanentDenial(status),
+      );
       attempt.complete(
         isAllowed ? ProductOutcome.success : ProductOutcome.failure,
         failure: isAllowed ? ProductFailure.none : ProductFailure.permissionDenied,
@@ -194,6 +346,11 @@ class OnboardingProvider extends BaseProvider with MessageNotifierMixin implemen
       await FlutterForegroundTask.requestIgnoreBatteryOptimization();
       var isAllowed = await ForegroundUtil().isIgnoringBatteryOptimizations;
       updateBackgroundPermission(isAllowed);
+      _recordOnboardingPermission(
+        permission: OnboardingPermissionResultPermission.backgroundActivity,
+        granted: isAllowed,
+        permanentlyDenied: false,
+      );
       attempt.complete(
         isAllowed ? ProductOutcome.success : ProductOutcome.failure,
         failure: isAllowed ? ProductFailure.none : ProductFailure.permissionDenied,
@@ -214,9 +371,20 @@ class OnboardingProvider extends BaseProvider with MessageNotifierMixin implemen
       if (await Permission.location.serviceStatus.isDisabled) {
         Logger.debug('Location service is disabled');
         attempt.complete(ProductOutcome.failure, failure: ProductFailure.permissionDenied);
-        return (false, PermissionStatus.permanentlyDenied);
+        _recordOnboardingPermission(
+          permission: OnboardingPermissionResultPermission.location,
+          granted: false,
+          permanentlyDenied: false,
+          servicesDisabled: true,
+        );
+        return (false, PermissionStatus.denied);
       }
       var res = await Permission.locationWhenInUse.request();
+      _recordOnboardingPermission(
+        permission: OnboardingPermissionResultPermission.location,
+        granted: res.isGranted,
+        permanentlyDenied: permissionStatusIsPermanentDenial(res),
+      );
       attempt.complete(
         res.isGranted ? ProductOutcome.success : ProductOutcome.failure,
         failure: res.isGranted ? ProductFailure.none : ProductFailure.permissionDenied,
@@ -265,59 +433,124 @@ class OnboardingProvider extends BaseProvider with MessageNotifierMixin implemen
     deviceProvider = provider;
   }
 
+  @visibleForTesting
+  Future<void> askCompanionAssociation(String deviceId) async {
+    // Android asks in its own window. The "Improve Connection" dialog only sends people back here to be asked
+    // again, so once they were, whatever they answered, it has nothing to say over the next screen.
+    SharedPreferencesUtil().companionAssociationPrompted = true;
+    try {
+      BleHostApi().stopScan();
+      final associatedAddress = await BleHostApi().requestCompanionDeviceAssociation(deviceId);
+      Logger.debug('CompanionDeviceManager association result: $associatedAddress');
+    } catch (e) {
+      Logger.debug('CompanionDeviceManager association failed (non-fatal): $e');
+    }
+  }
+
+  /// The link of the device tapped in the list.
+  ///
+  /// On Android the tapped device is kept in the service's list first: every scan replaces that list, and the
+  /// one Android's own question cut short can end without it, which failed the connect while Android already
+  /// held the link. Android also often drops a first link within seconds (GATT status 133) and makes the next
+  /// one, so a quick failure is tried once more before the reader sees it.
+  @visibleForTesting
+  Future<DeviceConnection?> linkTapped(
+    BtDevice device, {
+    required bool Function() cancelled,
+    required bool android,
+    Duration pause = const Duration(seconds: 1),
+  }) async {
+    final service = ServiceManager.instance().device;
+    if (android) service.addAuthorizedDevice(device);
+    final tried = Stopwatch()..start();
+    final first = await service.ensureConnection(device.id, force: true, cancelled: cancelled);
+    if (!android ||
+        first?.status == DeviceConnectionState.connected ||
+        tried.elapsed > const Duration(seconds: 15) ||
+        const {BluetoothAdapterState.off, BluetoothAdapterState.unauthorized}
+            .contains(BluetoothReadiness.instance.state)) {
+      return first;
+    }
+    await Future<void>.delayed(pause);
+    // Forgetting the device meanwhile also ends the attempt: a second link would bring it back.
+    if (cancelled() || !service.canAutoReconnectDevice(device.id)) return null;
+    service.addAuthorizedDevice(device);
+    return service.ensureConnection(device.id, force: true, cancelled: cancelled);
+  }
+
   // Method to handle taps on devices
   Future<void> handleTap({required BtDevice device, required bool isFromOnboarding, VoidCallback? goNext}) async {
+    VoidCallback? finishFirstChargePreparation;
+    final cancelKey = device.id.toUpperCase();
+    int? epoch;
+    bool cancelled() => _isDisposed || (epoch != null && (_cancelEpochs[cancelKey] ?? 0) != epoch);
     try {
       if (isClicked) return;
+      pairingFailureReason = null;
       isClicked = true;
 
       connectingToDeviceId = device.id;
       notifyListeners();
+      epoch = _cancelEpochs[cancelKey] ?? 0;
+      _logConnectStep(device.id, 'start');
 
       // On Android, associate via CompanionDeviceManager BEFORE GATT connection.
       // Device must still be advertising for the system chooser to find it.
       // Stop our scan first so CompanionDeviceManager's scan doesn't conflict.
-      if (Platform.isAndroid) {
-        try {
-          BleHostApi().stopScan();
-          final associatedAddress = await BleHostApi().requestCompanionDeviceAssociation(device.id);
-          Logger.debug('CompanionDeviceManager association result: $associatedAddress');
-        } catch (e) {
-          Logger.debug('CompanionDeviceManager association failed (non-fatal): $e');
-        }
-      }
+      if (Platform.isAndroid) await askCompanionAssociation(device.id);
 
-      final connection = await ServiceManager.instance().device.ensureConnection(device.id, force: true);
+      final resolvedDeviceType = DeviceConnectionFactory.resolveDeviceType(device);
+      final firstOmiPairing = resolvedDeviceType == DeviceType.omi &&
+          !SharedPreferencesUtil().btDevices.any((saved) => saved.id.toUpperCase() == device.id.toUpperCase());
+      if (firstOmiPairing) finishFirstChargePreparation = deviceProvider?.prepareFirstChargeCheck(device.id);
+      final connection = await linkTapped(device, cancelled: cancelled, android: Platform.isAndroid);
+      if (cancelled()) return _logConnectStep(device.id, 'cancelled');
       if (connection == null || connection.status != DeviceConnectionState.connected) {
         throw StateError('Device initialization did not complete');
       }
       Logger.debug('Connected to device: ${device.name}');
+      _logConnectStep(device.id, 'link_ready');
+      _saving.add(cancelKey);
       deviceId = device.id;
+      SharedPreferencesUtil().recordPendantLink(device);
       await SharedPreferencesUtil().btDeviceSet(device);
       _syncSavedDevices();
       deviceName = device.name;
       deviceType = device.type;
       var cDevice = await _getConnectedDevice(deviceId);
+      if (cancelled()) return _logConnectStep(device.id, 'cancelled');
       if (cDevice != null) {
-        deviceProvider!.setConnectedDevice(cDevice);
+        unawaited(deviceProvider!.setConnectedDevice(cDevice));
         SharedPreferencesUtil().deviceName = cDevice.name;
         deviceProvider!.setIsConnected(true);
       }
       await deviceProvider?.scanAndConnectToDevice();
+      if (cancelled()) return _logConnectStep(device.id, 'cancelled');
+      _logConnectStep(device.id, 'provider_connected');
+      finishFirstChargePreparation?.call();
+      finishFirstChargePreparation = null;
       var connectedDevice = deviceProvider!.connectedDevice;
       batteryPercentage = deviceProvider!.batteryLevel;
       isConnected = true;
       isClicked = false;
       connectingToDeviceId = null; // Reset the connecting device
       notifyListeners();
-      _connectSettleTimer?.cancel();
-      final settle = Completer<void>();
+      // A newer tap or dispose ends this wait through [_endConnectSettle] rather than leaving it
+      // pending forever.
+      _endConnectSettle();
+      final settle = _connectSettle = Completer<void>();
+      _settlingDeviceId = cancelKey;
       _connectSettleTimer = Timer(const Duration(seconds: 2), () {
         if (!settle.isCompleted) settle.complete();
       });
       await settle.future;
-      _connectSettleTimer = null;
-      if (_isDisposed) return;
+      if (identical(_connectSettle, settle)) {
+        _connectSettleTimer = null;
+        _connectSettle = null;
+        _settlingDeviceId = null;
+      }
+      if (cancelled()) return _logConnectStep(device.id, 'cancelled');
+      _logConnectStep(device.id, 'settled');
       SharedPreferencesUtil().btDevice = connectedDevice!;
       _syncSavedDevices();
       SharedPreferencesUtil().deviceName = connectedDevice.name;
@@ -331,20 +564,81 @@ class OnboardingProvider extends BaseProvider with MessageNotifierMixin implemen
       }
     } catch (e) {
       Logger.debug('Error connecting to device: $e');
-      if (!isSavedDevice(device)) {
-        foundDevicesMap.remove(device.id);
-        deviceList.removeWhere((element) => element.id == device.id);
-      }
+      // A stopped attempt fails as its link is dropped; the screen has already moved on.
+      if (cancelled()) return _logConnectStep(device.id, 'cancelled');
+      _logConnectStep(device.id, 'failed', error: e.runtimeType.toString());
       isClicked = false; // Allow clicks again after finishing the operation
       connectingToDeviceId = null; // Reset the connecting device
-      deviceProvider!.setIsConnected(false);
+      deviceProvider?.setIsConnected(false);
+      pairingFailureVersion++;
+      pairingFailureReason =
+          connectFailureReason(e, staleBond: ServiceManager.instance().device.staleBondRecoveryRequired);
+      PlatformManager.instance.analytics.deviceConnectFailed(classifyDeviceConnectError(e));
+      notifyError('DEVICE_CONNECT_FAILED');
       notifyListeners();
+    } finally {
+      if (epoch != null) _saving.remove(cancelKey);
+      finishFirstChargePreparation?.call();
     }
 
     notifyListeners();
   }
 
-  void deviceAlreadyUnpaired() {
+  /// iOS 18+: connects a device Apple's accessory picker just authorized, by its identifier, through
+  /// the same path as a tap in the list ([handleTap]: saving, settling and failure reasons behave the
+  /// same). No scan and no Bluetooth permission are involved. True once connected and saved.
+  Future<bool> connectAuthorizedDevice(BtDevice device) async {
+    ServiceManager.instance().device.addAuthorizedDevice(device);
+    var connected = false;
+    await handleTap(device: device, isFromOnboarding: true, goNext: () => connected = true);
+    return connected;
+  }
+
+  /// Stops [device]'s tap-to-connect (the pairing screen gave up on it, or the person stopped it): the
+  /// attempt ends at its next step. Another device's attempt is left alone. A device that is not the
+  /// app's current device also has the link it may have made dropped, so a pendant left showing blue
+  /// does not hold the next attempt; the current device keeps its link and reconnects on its own.
+  Future<void> cancelConnect(BtDevice device) async {
+    final key = device.id.toUpperCase();
+    _cancelEpochs[key] = (_cancelEpochs[key] ?? 0) + 1;
+    if (_settlingDeviceId == key) _endConnectSettle();
+    final wasConnecting = connectingToDeviceId == device.id;
+    if (wasConnecting) {
+      isClicked = false;
+      connectingToDeviceId = null;
+    }
+    final current = SharedPreferencesUtil().btDevice.id.toUpperCase() == key;
+    // Stopped in its final settle: the link is about to drop, so the page must not stay "connected".
+    if (!current && isConnected && deviceId == device.id) {
+      isConnected = false;
+      deviceProvider?.setIsConnected(false);
+    }
+    if (!_isDisposed) notifyListeners();
+    _logConnectStep(device.id, 'stopped', error: wasConnecting ? null : 'not_connecting');
+    if (current) return;
+    await ServiceManager.instance().device.disconnectDevice(device.id);
+  }
+
+  void _endConnectSettle() {
+    _connectSettleTimer?.cancel();
+    _connectSettleTimer = null;
+    _settlingDeviceId = null;
+    final settle = _connectSettle;
+    _connectSettle = null;
+    if (settle != null && !settle.isCompleted) settle.complete();
+  }
+
+  /// One line per tap-to-connect step in the debug log a person can share, so a connect that hangs
+  /// shows where it stopped.
+  void _logConnectStep(String deviceId, String step, {String? error}) {
+    unawaited(DebugLogManager.logEvent('pairing_connect', {
+      'device_id': deviceId,
+      'step': step,
+      if (error != null) 'error': error,
+    }));
+  }
+
+  void _resetPairingPresentation() {
     batteryPercentage = -1;
     isConnected = false;
     deviceName = '';
@@ -362,12 +656,15 @@ class OnboardingProvider extends BaseProvider with MessageNotifierMixin implemen
     return connection?.device;
   }
 
-  Future<void> scanDevices({required VoidCallback onShowDialog, VoidCallback? onShowLocationDialog}) async {
+  Future<void> scanDevices({required VoidCallback onShowDialog}) async {
     final epoch = ++_scanEpoch;
-    if (SharedPreferencesUtil().btDevice.id.isEmpty) {
-      // it means the device has been unpaired
-      deviceAlreadyUnpaired();
+    _reportNativeScanBlocks = true;
+    // The provider outlives the picker. A previous success hides the device list.
+    if (!isSettlingConnection && (isConnected || SharedPreferencesUtil().btDevice.id.isEmpty)) {
+      _resetPairingPresentation();
     }
+    if (_isDisposed || epoch != _scanEpoch) return;
+    await _ensureOsFacts();
     if (_isDisposed || epoch != _scanEpoch) return;
 
     // Subscribe before checking the adapter so a successful enable action can
@@ -375,44 +672,160 @@ class OnboardingProvider extends BaseProvider with MessageNotifierMixin implemen
     ServiceManager.instance().device.subscribe(this, this);
 
     // check if bluetooth is enabled on both platforms
-    if (!hasBluetoothPermission) {
+    final asksBluetooth = !hasBluetoothPermission;
+    if (asksBluetooth) {
       await askForBluetoothPermissions();
       if (_isDisposed || epoch != _scanEpoch) return;
       if (!hasBluetoothPermission) {
+        _emitPairingBlocked(
+          pairingBlockBeforeScan(
+            isAndroid: Platform.isAndroid,
+            androidSdk: _osAndroidSdk,
+            bluetoothGranted: false,
+            locationGranted: hasLocationPermission,
+            adapterOff: false,
+          ),
+        );
+        _armInstructionsTimer(epoch, scanStarted: false);
         onShowDialog();
         return;
       }
     }
 
-    // Android 11 and below: location permission required for BLE scanning
-    if (PlatformService.isAndroid) {
-      final deviceInfo = await DeviceInfoPlugin().androidInfo;
+    // Onboarding connects before its own location step, so the search asks for location, once per search.
+    if (_searchNeedsLocation) {
+      final locationGranted =
+          asksBluetooth ? await Permission.locationWhenInUse.isGranted : await _askForSearchLocation();
       if (_isDisposed || epoch != _scanEpoch) return;
-      if (deviceInfo.version.sdkInt <= 30) {
-        final locationGranted = await Permission.locationWhenInUse.isGranted;
-        updateLocationPermission(locationGranted);
-        if (!locationGranted) {
-          onShowLocationDialog?.call();
-          return;
-        }
+      updateLocationPermission(locationGranted);
+      if (!locationGranted) {
+        _emitPairingBlocked(DevicePairingBlockedReason.locationPermissionMissing);
+        _armInstructionsTimer(epoch, scanStarted: false);
+        return;
       }
     }
 
     if (!await BluetoothReadiness.instance.ensureReady(BluetoothUse.discovery)) {
+      if (_isDisposed || epoch != _scanEpoch) return;
+      _emitPairingBlocked(_pairingBlockForAdapter(BluetoothReadiness.instance.state),
+          adapterState: BluetoothReadiness.instance.state);
+      _armInstructionsTimer(epoch, scanStarted: false);
       return;
     }
     if (_isDisposed || epoch != _scanEpoch) return;
 
-    _didNotMakeItTimer = Timer(const Duration(seconds: 10), () {
-      if (_isDisposed) return;
-      enableInstructions = true;
-      notifyListeners();
-    });
+    _armInstructionsTimer(epoch, scanStarted: true);
 
+    // The saved-device reconnect only looks for that device. A manual search
+    // must also find replacements without changing the saved pairing.
+    final service = ServiceManager.instance().device;
+    if (SharedPreferencesUtil().btDevice.id.isNotEmpty) {
+      if (!service.staleBondRecoveryRequired) await service.discover();
+      return;
+    }
     await deviceProvider?.initiateConnection("Onboarding");
   }
 
+  Future<bool> _askForSearchLocation() async {
+    final status = await Permission.locationWhenInUse.request();
+    _locationPermissionNeedsSettings = !status.isGranted &&
+        androidDenialNeedsSettings(status,
+            showsRationale: await Permission.locationWhenInUse.shouldShowRequestRationale);
+    return status.isGranted;
+  }
+
+  /// Arms the delayed "No Omi Found" help (Scan Again, pairing guide, Contact Support). A blocked
+  /// search arms it too, so the help never depends on discovery having started; only a scan that
+  /// actually ran reports Device Scan Empty (a blocked one already reported Device Pairing Blocked).
+  void _armInstructionsTimer(int epoch, {required bool scanStarted}) {
+    _didNotMakeItTimer?.cancel();
+    final scanWindow = NativeBluetoothDiscoverer.markScanWindow();
+    _didNotMakeItTimer = Timer(const Duration(seconds: deviceScanEmptyAfterSeconds), () {
+      if (_isDisposed || epoch != _scanEpoch) return;
+      if (scanStarted && shouldReportEmptyDeviceScan(deviceCount: deviceList.length)) {
+        PlatformManager.instance.analytics.deviceScanEmpty(afterSeconds: deviceScanEmptyAfterSeconds);
+        final scan = NativeBluetoothDiscoverer.scanSince(scanWindow);
+        const TypedEvents()
+            .emit(DeviceScanEmptyDiagnosis(scanOutcome: scan.outcome, peripheralsSeen: scan.peripheralsSeen));
+      }
+      enableInstructions = true;
+      notifyListeners();
+    });
+  }
+
+  void _recordOnboardingPermission({
+    required OnboardingPermissionResultPermission permission,
+    required bool granted,
+    required bool permanentlyDenied,
+    bool servicesDisabled = false,
+  }) {
+    if (!_permissionDecisions.claim(
+      permission: permission,
+      granted: granted,
+      permanentlyDenied: permanentlyDenied,
+      servicesDisabled: servicesDisabled,
+    )) {
+      return;
+    }
+    PlatformManager.instance.analytics.onboardingPermissionResult(
+      permission: permission,
+      granted: granted,
+      permanentlyDenied: permanentlyDenied,
+      servicesDisabled: servicesDisabled,
+    );
+  }
+
+  Future<void> _ensureOsFacts() async {
+    if (_osFactsLoaded) return;
+    try {
+      if (Platform.isAndroid) {
+        _osAndroidSdk = (await DeviceInfoPlugin().androidInfo).version.sdkInt;
+      } else if (Platform.isIOS) {
+        _osIosVersion = iosMajorVersion((await DeviceInfoPlugin().iosInfo).systemVersion);
+      }
+    } catch (error) {
+      Logger.debug('pairing OS facts unavailable: $error');
+    }
+    _osFactsLoaded = true;
+  }
+
+  void _onNativeScanBlocked(String reason) {
+    if (!_reportNativeScanBlocks) return;
+    _emitPairingBlocked(pairingBlockFromNativeScan(reason));
+  }
+
+  DevicePairingBlockedReason? _pairingBlockForAdapter(BluetoothAdapterState state) {
+    return switch (state) {
+      BluetoothAdapterState.unauthorized => pairingBlockBeforeScan(
+          isAndroid: Platform.isAndroid,
+          androidSdk: _osAndroidSdk,
+          bluetoothGranted: hasBluetoothPermission,
+          locationGranted: hasLocationPermission,
+          adapterOff: false,
+        ),
+      BluetoothAdapterState.on => null,
+      _ => DevicePairingBlockedReason.bluetoothOff,
+    };
+  }
+
+  void _emitPairingBlocked(DevicePairingBlockedReason? reason, {BluetoothAdapterState? adapterState}) {
+    if (reason == null) return;
+    final key = '$_scanEpoch|${reason.wireName}';
+    if (_lastPairingBlockKey == key) return;
+    _lastPairingBlockKey = key;
+    pairingFailureVersion++;
+    pairingFailureReason = blockedFailureReason(reason, adapterState: adapterState);
+    notifyListeners();
+    PlatformManager.instance.analytics.devicePairingBlocked(
+      reason: reason,
+      androidSdk: _osAndroidSdk < 0 ? 0 : _osAndroidSdk,
+      iosVersion: _osIosVersion < 0 ? 0 : _osIosVersion,
+    );
+  }
+
   void cancelActiveScan() {
+    _reportNativeScanBlocks = false;
+    pairingFailureReason = null;
     _scanEpoch++;
     _didNotMakeItTimer?.cancel();
     _didNotMakeItTimer = null;
@@ -422,9 +835,10 @@ class OnboardingProvider extends BaseProvider with MessageNotifierMixin implemen
   @override
   void dispose() {
     _isDisposed = true;
+    _removeScanBlockedListener?.call();
+    _removeScanBlockedListener = null;
     cancelActiveScan();
-    _connectSettleTimer?.cancel();
-    _connectSettleTimer = null;
+    _endConnectSettle();
     ServiceManager.instance().device.unsubscribe(this);
     super.dispose();
   }
@@ -455,10 +869,14 @@ class OnboardingProvider extends BaseProvider with MessageNotifierMixin implemen
     // Convert the values of the map back to a list
     List<BtDevice> orderedDevices = foundDevicesMap.values.toList();
     deviceList = orderedDevices;
-    if (orderedDevices.isNotEmpty || savedDeviceList.isNotEmpty) {
-      notifyListeners();
+    if (visibleDeviceList.isNotEmpty) {
+      if (pairingFailureReason == DeviceConnectFailureShownFailureReason.notFoundOrDropped) {
+        pairingFailureReason = null;
+      }
       _didNotMakeItTimer?.cancel();
     }
+    // Also when the list empties, so a device that stopped advertising leaves the screen.
+    notifyListeners();
   }
 
   @override

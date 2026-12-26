@@ -8,6 +8,8 @@ import openai
 import httpx
 from dotenv import load_dotenv
 
+REQUEST_TIMEOUT = (5, 30)
+
 # Load environment variables from .env file
 load_dotenv()
 
@@ -94,10 +96,10 @@ def extract_memories_with_gpt(text):
 
         # Call the OpenAI API using the client we configured above
         response = client.chat.completions.create(
-            model="gpt-4o",  # Using GPT-4o for best quality
+            model="gpt-6-luna",
             messages=[{"role": "system", "content": system_prompt}, {"role": "user", "content": user_prompt}],
-            temperature=0.2,  # Low temperature for more factual, consistent output
-            max_tokens=2000,  # Total token limit for the response
+            reasoning_effort="none",
+            max_completion_tokens=2000,  # Total token limit for the response
         )
 
         # Extract the response content
@@ -308,7 +310,7 @@ def submit_memories():
                 time.sleep(0.5)  # Half second delay between requests
 
             # Send the request to OMI API with dynamic user_id
-            response = requests.post(f"{API_URL}?uid={user_id}", headers=headers, data=json.dumps(memory_data))
+            response = requests.post(f"{API_URL}?uid={user_id}", headers=headers, data=json.dumps(memory_data), timeout=REQUEST_TIMEOUT)
 
             # Record result
             result = {
@@ -384,4 +386,4 @@ if __name__ == '__main__':
     print("=" * 50)
     print("Submit memories through the web interface and watch responses here!")
     print("=" * 50 + "\n")
-    app.run(host='0.0.0.0', port=5001, debug=True)
+    app.run(host='0.0.0.0', port=5001, debug=os.environ.get('FLASK_DEBUG') == '1')

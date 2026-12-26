@@ -6,6 +6,7 @@ after the first write fail exactly as they would in production.
 
 from copy import deepcopy
 from datetime import datetime, timedelta, timezone
+from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 import pytest
@@ -45,6 +46,9 @@ def row(id, source, start=0, end=600, text=MEETING, **extra):
         'discarded': False,
         'started_at': T0 + timedelta(seconds=start),
         'finished_at': T0 + timedelta(seconds=end),
+        # The capture receipt proves the full recording, including silent tails.
+        'recorded_start': T0 + timedelta(seconds=start),
+        'recorded_end': T0 + timedelta(seconds=end),
         'created_at': T0,
         'structured': {},
         'transcript_segments': segments(text),
@@ -139,6 +143,37 @@ def test_pair_founds_a_group_with_independent_id_and_longest_primary(store):
     assert store.rows[path('pendant')]['capture_group']['revision'] == 1
 
 
+def test_legacy_call_group_is_readable_and_never_relinked_or_migrated(store):
+    members = [
+        {'id': 'desktop', 'source': 'desktop', 'started_at': T0, 'finished_at': T0 + timedelta(seconds=600)},
+        {'id': 'pendant', 'source': 'omi', 'started_at': T0, 'finished_at': T0 + timedelta(seconds=300)},
+        {'id': 'extra', 'source': 'omi', 'started_at': T0, 'finished_at': T0 + timedelta(seconds=100)},
+    ]
+    legacy_group = {
+        'id': 'stored-call-group',
+        'kind': 'desktop_pendant_call',
+        'primary_id': 'desktop',
+        'revision': 4,
+        'members': members,
+    }
+    store.rows.update(
+        {
+            path(member['id']): row(member['id'], member['source'], capture_group=deepcopy(legacy_group))
+            for member in members
+        }
+    )
+    before = deepcopy(store.rows)
+
+    assert groups_db.join_capture_group(UID, 'desktop', 'pendant', evidence()) is None
+    assert store.rows == before
+    assert groups_db.leave_capture_group(UID, 'extra', sticky=False) is True
+    retained = store.rows[path('desktop')]['capture_group']
+    assert retained['id'] == 'stored-call-group'
+    assert retained['kind'] == 'desktop_pendant_call'
+    assert retained['primary_id'] == 'desktop'
+    assert {member['id'] for member in retained['members']} == {'desktop', 'pendant'}
+
+
 def test_third_capture_joins_through_a_member_and_primary_moves_without_new_id(store):
     store.rows.update(
         {
@@ -167,12 +202,12 @@ def test_captures_in_different_groups_are_not_bridged(store):
     assert store.rows == before and first != second
 
 
-@pytest.mark.parametrize('change', ['discarded', 'processing', 'deleted', 'missing', 'window'])
+@pytest.mark.parametrize('change', ['discarded', 'deferred', 'processing', 'deleted', 'missing', 'window'])
 def test_ineligible_or_changed_captures_are_fenced(store, change):
     store.rows.update({path('pendant'): row('pendant', 'omi'), path('desktop'): row('desktop', 'desktop', 100, 590)})
     target = store.rows[path('desktop')]
-    if change == 'discarded':
-        target['discarded'] = True
+    if change in {'discarded', 'deferred'}:
+        target[change] = True
     elif change == 'processing':
         target['status'] = 'processing'
     elif change == 'deleted':
@@ -231,12 +266,28 @@ def test_delete_conversation_leaves_its_group_first(monkeypatch):
     fake_ref = MagicMock()
     fake_ref.collections.return_value = []
     fake_db = MagicMock()
-    fake_db.collection.return_value.document.return_value.collection.return_value.document.return_value = fake_ref
+    fake_db.document.return_value.get.return_value.exists = False
+    overlay_ref = MagicMock()
+    owner = fake_db.collection.return_value.document.return_value
+    owner.get.return_value.to_dict.return_value = {}
+    fake_ref.get.return_value.to_dict.return_value = {'id': 'desktop'}
+    captures, overlays = MagicMock(), MagicMock()
+    captures.document.return_value = fake_ref
+    overlays.document.return_value = overlay_ref
+    owner.collection.side_effect = lambda name: {'conversations': captures, 'transcript_corrections': overlays}.get(
+        name, MagicMock()
+    )
     monkeypatch.setattr(conversations_db, 'db', fake_db)
     monkeypatch.setattr(conversations_db, '_delete_conversation_search_index', lambda *a: None)
+    transaction = fake_db.transaction.return_value
+
+    def delete_after_group_exit(reference):
+        assert calls == [((UID, 'desktop'), {'sticky': False, 'close': True, 'firestore_client': fake_db})]
+
+    transaction.delete.side_effect = delete_after_group_exit
     conversations_db.delete_conversation(UID, 'desktop')
-    assert calls == [((UID, 'desktop'), {'sticky': False, 'close': True, 'firestore_client': fake_db})]
-    fake_ref.delete.assert_called_once()
+    transaction.delete.assert_called_once_with(fake_ref)
+    overlay_ref.delete.assert_called_once()
 
 
 def test_processing_writes_never_clobber_membership(monkeypatch):
@@ -263,6 +314,39 @@ def test_processing_writes_never_clobber_membership(monkeypatch):
     assert conversations_db.persist_processing_result_with_lifecycle(UID, stale)
     assert fake.rows[path('pendant')]['capture_group'] == group
     assert fake.rows[path('pendant')]['structured'] == {'title': 'x'}
+
+
+def test_notes_refresh_write_is_fenced_by_the_exact_group_revision(monkeypatch):
+    fake = StrictFirestore()
+    current_group = {
+        'id': 'g',
+        'primary_id': 'pendant',
+        'revision': 2,
+        'members': [],
+    }
+    fake.rows[path('pendant')] = {
+        **row('pendant', 'omi', status='processing'),
+        'capture_group': current_group,
+        'structured': {'title': 'before'},
+    }
+    monkeypatch.setattr(conversations_db, 'db', fake)
+    monkeypatch.setattr(conversations_db, '_sync_conversation_search_index', lambda *a: None)
+    monkeypatch.setattr(conversations_db, '_reapply_current_manual_assignments', lambda *a: None)
+    stale = {
+        'id': 'pendant',
+        'status': 'completed',
+        'data_protection_level': 'standard',
+        'capture_group': None,
+        'structured': {'title': 'stale revision notes'},
+    }
+
+    assert not conversations_db.persist_processing_result_with_lifecycle(
+        UID,
+        stale,
+        expected_capture_group=('g', 1),
+    )
+    assert fake.rows[path('pendant')]['capture_group'] == current_group
+    assert fake.rows[path('pendant')]['structured'] == {'title': 'before'}
 
 
 # --------------------------------------------------------------- finalization seam
@@ -296,29 +380,6 @@ def test_confirmed_overlap_is_grouped_and_linked(store, seam):
     assert desktop['external_data']['duplicate_capture_of'] == 'pendant'
     assert desktop['capture_group'] == pendant['capture_group']
     assert ('capture_group_joined', 'applied') in seam
-
-
-def test_shadow_enabled_keeps_grouping_unchanged(store, seam, monkeypatch):
-    monkeypatch.setenv('CAPTURE_JEV_SHADOW_ENABLED', 'true')
-    shadow_pairs = []
-    monkeypatch.setattr(policy, 'submit_same_scene', lambda *args: shadow_pairs.append(args))
-    monkeypatch.setattr(policy, 'submit_resummary', lambda *args: None)
-    store.rows.update({path('pendant'): row('pendant', 'omi'), path('desktop'): row('desktop', 'desktop', 100, 590)})
-    policy.link_duplicate_captures(UID, Conversation(**store.rows[path('desktop')]))
-    assert store.rows[path('desktop')]['capture_group'] == store.rows[path('pendant')]['capture_group']
-    assert shadow_pairs
-
-
-def test_later_capture_join_submits_resummary_with_existing_primary(store, seam, monkeypatch):
-    submitted = []
-    monkeypatch.setattr(policy, 'submit_same_scene', lambda *args: None)
-    monkeypatch.setattr(policy, 'submit_resummary', lambda *args: submitted.append(args))
-    store.rows.update({path('pendant'): row('pendant', 'omi'), path('desktop'): row('desktop', 'desktop', 100, 590)})
-    policy.link_duplicate_captures(UID, Conversation(**store.rows[path('desktop')]))
-    store.rows[path('late')] = row('late', 'phone', 150, 580)
-    policy.link_duplicate_captures(UID, Conversation(**store.rows[path('late')]))
-    assert (UID, 'pendant', 'late') in submitted
-    assert store.rows[path('late')]['capture_group'] == store.rows[path('pendant')]['capture_group']
 
 
 def test_window_overlap_without_shared_speech_is_linked_but_not_grouped(store, seam):
@@ -395,7 +456,7 @@ def test_closing_an_ungrouped_capture_fences_a_racing_join(store):
     assert groups_db.join_capture_group(UID, 'pendant', 'desktop', evidence()) is None
 
 
-@pytest.mark.parametrize('gone', ['soft_deleted', 'hard_deleted', 'departed'])
+@pytest.mark.parametrize('gone', ['soft_deleted', 'hidden', 'hard_deleted', 'departed'])
 def test_stale_members_are_pruned_when_the_group_is_touched_again(store, gone):
     store.rows.update(
         {
@@ -409,6 +470,8 @@ def test_stale_members_are_pruned_when_the_group_is_touched_again(store, gone):
     assert store.rows[path('desktop')]['capture_group']['primary_id'] == 'long'
     if gone == 'soft_deleted':  # e.g. absorbed by sync, which never calls the delete hook
         store.rows[path('long')].update(deleted=True, discarded=True)
+    elif gone == 'hidden':
+        store.rows[path('long')].update(pre_pairing_quarantined=True)
     elif gone == 'hard_deleted':
         del store.rows[path('long')]
     else:
@@ -418,6 +481,21 @@ def test_stale_members_are_pruned_when_the_group_is_touched_again(store, gone):
     assert {m['id'] for m in record['members']} == {'frag1', 'desktop'}
     assert record['primary_id'] == 'desktop' and record['revision'] == 3
     assert store.rows[path('frag1')]['capture_group'] == record
+
+
+def test_leaving_a_group_drops_a_hidden_member(store):
+    store.rows.update(
+        {
+            path('frag1'): row('frag1', 'omi', 0, 300),
+            path('desktop'): row('desktop', 'desktop', 0, 600),
+            path('long'): row('long', 'omi', 0, 1800),
+        }
+    )
+    groups_db.join_capture_group(UID, 'frag1', 'desktop', evidence())
+    groups_db.join_capture_group(UID, 'long', 'desktop', evidence())
+    store.rows[path('long')].update(pre_pairing_quarantined=True)
+    assert groups_db.leave_capture_group(UID, 'frag1', sticky=True)
+    assert store.rows[path('desktop')]['capture_group'] is None
 
 
 # --------------------------------------------------------------- route
@@ -430,8 +508,6 @@ def test_separate_route_is_sticky_and_idempotent(monkeypatch):
         lambda uid, cid: {'id': cid, 'capture_group': {'members': [{'id': cid}, {'id': 'pendant'}]}},
     )
     calls = []
-    outcomes = []
-    monkeypatch.setattr(router, 'record_capture_outcome', lambda *args, **kwargs: outcomes.append((args, kwargs)))
     results = iter([True, False])
     monkeypatch.setattr(
         router.conversations_db, 'leave_capture_group', lambda *a, **kw: calls.append((a, kw)) or next(results)
@@ -439,4 +515,46 @@ def test_separate_route_is_sticky_and_idempotent(monkeypatch):
     assert router.separate_conversation_from_capture_group('desktop', uid=UID).status == 'ok'
     assert router.separate_conversation_from_capture_group('desktop', uid=UID).status == 'unchanged'
     assert calls[0] == ((UID, 'desktop'), {'sticky': True})
-    assert outcomes == [((UID, 'separate', ['desktop', 'pendant']), {'separated_id': 'desktop'})]
+
+
+@pytest.mark.parametrize('stale_external', [None, {}, {'integration': 'kept'}])
+def test_from_segments_repersist_keeps_the_link_written_during_processing(store, seam, monkeypatch, stale_external):
+    # from-segments: process_conversation links the upload, then the router merges its
+    # pre-link in-memory conversation (external_data None for a desktop upload) again.
+    store.rows.update({path('pendant'): row('pendant', 'omi'), path('desktop'): row('desktop', 'desktop', 100, 590)})
+    policy.link_duplicate_captures(UID, Conversation(**store.rows[path('desktop')]))
+    linked = deepcopy(store.rows[path('desktop')]['external_data'])
+    assert linked['duplicate_capture_of'] == 'pendant'
+    monkeypatch.setattr(conversations_db, 'db', store)
+    original_set = StrictFirestoreTransaction.set
+
+    def merge_set(self, ref, data, merge=False):
+        # Top-level merge: a dumped external_data replaces the stored map, the worst case.
+        return original_set(self, ref, {**store.rows.get(ref.path, {}), **data} if merge else data)
+
+    monkeypatch.setattr(StrictFirestoreTransaction, 'set', merge_set)
+    monkeypatch.setattr(conversations_db, '_sync_conversation_search_index', lambda *a: None)
+    monkeypatch.setattr(conversations_db, '_reapply_current_manual_assignments', lambda *a: None)
+    stale = {
+        'id': 'desktop',
+        'status': 'completed',
+        'data_protection_level': 'standard',
+        'external_data': deepcopy(stale_external),
+        'structured': {'title': 'x'},
+    }
+    assert conversations_db.persist_processing_result_with_lifecycle(UID, stale)
+    external = store.rows[path('desktop')]['external_data']
+    assert {key: external[key] for key in groups_db.DUPLICATE_HINT_FIELDS} == {
+        key: linked[key] for key in groups_db.DUPLICATE_HINT_FIELDS
+    }
+    assert external.get('integration') == (stale_external or {}).get('integration')
+    assert store.rows[path('desktop')]['structured'] == {'title': 'x'}
+
+
+def test_hint_preservation_leaves_writes_without_external_data_alone():
+    write = {'id': 'desktop'}
+    groups_db.preserve_duplicate_hint(write, {'external_data': {'duplicate_capture_of': 'pendant'}})
+    assert write == {'id': 'desktop'}
+    write = {'external_data': None}
+    groups_db.preserve_duplicate_hint(write, {'external_data': {}})
+    assert write == {'external_data': None}

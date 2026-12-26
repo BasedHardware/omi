@@ -327,7 +327,7 @@ struct TaskSourceClassification: Equatable {
 
 // MARK: - Task Priority
 
-enum TaskPriority: String, Codable {
+enum TaskPriority: String, Codable, Sendable {
   case high
   case medium
   case low
@@ -405,7 +405,7 @@ enum TaskClassification: String, Codable, CaseIterable {
   }
 }
 
-struct ExtractedTask: Codable {
+struct ExtractedTask: Codable, Sendable {
   let title: String
   let description: String?
   let priority: TaskPriority
@@ -535,7 +535,7 @@ struct TaskExtractionContext {
 }
 
 /// Result from vector/FTS search during tool-calling extraction
-struct TaskSearchResult: Codable {
+struct TaskSearchResult: Codable, Sendable {
   /// Stable backend action-item ID when this result can be mutated. Local and
   /// staged rows remain search evidence but deliberately have no task ID.
   let taskID: String?
@@ -550,41 +550,5 @@ struct TaskSearchResult: Codable {
     case description, status, similarity
     case matchType = "match_type"
     case relevanceScore = "relevance_score"
-  }
-}
-
-// MARK: - Task Event (for Flutter communication)
-
-struct TaskEvent {
-  let eventType: TaskEventType
-  let task: ExtractedTask?
-  let contextSummary: String?
-  let timestamp: Date
-
-  enum TaskEventType: String {
-    case taskExtracted = "taskExtracted"
-    case taskUpdated = "taskUpdated"
-    case taskCompleted = "taskCompleted"
-    case activityChanged = "activityChanged"
-  }
-
-  init(eventType: TaskEventType, result: TaskExtractionResult) {
-    self.eventType = eventType
-    self.task = result.task
-    self.contextSummary = result.contextSummary
-    self.timestamp = Date()
-  }
-
-  /// Convert to dictionary for Flutter EventChannel
-  func toDictionary() -> [String: Any] {
-    var dict: [String: Any] = [
-      "eventType": eventType.rawValue,
-      "contextSummary": contextSummary ?? "",
-      "timestamp": ISO8601DateFormatter().string(from: timestamp),
-    ]
-    if let task = task {
-      dict["task"] = task.toDictionary()
-    }
-    return dict
   }
 }
