@@ -775,6 +775,57 @@ class TestMemoryToolFiltering:
         assert reads == [(50, 0), (500, 50), (1650, 550), (2800, 2200)]
         assert sum(limit + offset for limit, offset in reads) < 8000
 
+    @staticmethod
+    def _memories_text(ages_in_days, **arguments):
+        """Run the REST memory list over rows created and updated that many days ago: (text, reads)."""
+        from models.memories import MemoryDB
+        from utils.model_text import DisplayClock
+        from utils.retrieval.tool_services import memories as service
+
+        now = datetime(2026, 9, 1, tzinfo=timezone.utc)
+        rows = []
+        for index, (created, updated) in enumerate(ages_in_days):
+            payload = _make_memory(locked=False, memory_id=f'mem-{index}')
+            payload['content'] = f'FACT-{index}-END'
+            payload['created_at'] = now - timedelta(days=created)
+            payload['updated_at'] = now - timedelta(days=updated)
+            rows.append(MemoryDB.model_validate(payload))
+        reads = []
+
+        def fake_read(uid, *, limit, offset, now):
+            reads.append((limit, offset))
+            return rows[offset : offset + limit]
+
+        with patch.object(service, 'MemoryService') as memory_service, patch.object(service, 'clock_for_uid') as clock:
+            clock.return_value = DisplayClock.utc()
+            memory_service.return_value.read.side_effect = fake_read
+            return service.get_memories_text('test-uid', **arguments), reads
+
+    def test_memory_list_stops_once_the_walk_is_older_than_the_start_date(self):
+        ages = [(day, day) for day in range(3)] + [(30 + i / 100, 30 + i / 100) for i in range(4997)]
+        text, reads = self._memories_text(ages, limit=50, start_date='2026-08-25T00:00:00+00:00')
+
+        assert all(f'FACT-{i}-END' in text for i in range(3)) and 'FACT-3-END' not in text
+        # Every read walks rows 0..offset+limit, so this used to be 28,000 rows in 11 reads.
+        assert reads == [(50, 0)]
+
+    def test_memory_list_keeps_walking_while_a_later_row_can_match(self):
+        # 60 old memories edited today come first; the one created in range was never edited.
+        ages = [(200, 0)] * 60 + [(3, 3)] + [(100, 100)] * 1000
+        text, reads = self._memories_text(ages, limit=50, start_date='2026-08-25T00:00:00+00:00')
+        assert 'FACT-60-END' in text
+        assert reads == [(50, 0), (500, 50)]
+
+        # A row whose update clock is slightly behind its creation is still found.
+        ages = [(40, 7.5)] * 50 + [(6.5, 7.6)] + [(100, 100)] * 1000
+        text, _ = self._memories_text(ages, limit=50, start_date='2026-08-25T00:00:00+00:00')
+        assert 'FACT-50-END' in text
+
+    def test_memory_list_without_a_start_date_reads_as_before(self):
+        text, reads = self._memories_text([(1, 1)] * 1200, limit=50, end_date='2026-08-01T00:00:00+00:00')
+        assert 'No memories found' in text
+        assert reads == [(50, 0), (500, 50), (500, 550), (500, 1050)]
+
     def test_search_memories_filters_locked(self):
         """search_memories_tool must exclude locked memories from results."""
         from models.memories import MemoryDB

@@ -23,6 +23,9 @@ from one owner's week of feedback (2026-12-07..14).
   - An event longer than 3 h that the card covers less than half of is never linked.
   - A remote-call event is linked to a non-call, non-desktop card only when the transcript shares a title or attendee
     word.
+  - The meeting active when a recording started (listen's stamp and the desktop Redis mapping) passes the same rules at
+    enrichment, with the finished conversation. A refused one is cleared and overlap linking decides. These count as
+    `source="stamp"` and `source="mapped"`.
   - The discard override, failed-finalization retain check and manual link endpoint keep longest-overlap selection.
 - **Tasks** (`ACTION_ITEM_CREATION_AGE_GUARD_ENABLED`): `_write_action_items` returns before any write, refresh or
   delete when an automatic trigger processes a conversation that ended more than 3 days ago. It uses the same window
