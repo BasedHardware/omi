@@ -17,10 +17,22 @@ var (
 	ErrStagingChunk  = errors.New("invalid session staging chunk")
 )
 
+// StagingExpired only lists versions. A missing card never authorizes a delete.
+func (s SessionObjects) StagingExpired(ctx context.Context, uid, chunk string) (bool, error) {
+	if chunk == "" {
+		return false, ErrStagingChunk
+	}
+	return s.scanStaged(ctx, uid, chunk, nil)
+}
+
 // RemoveStaged addresses only the session staging subtree. A chunk key comes from the
 // owner's SQL rows and narrows a conversation purge to that chunk's versions.
 // It stops cleanly once spent says so, and reports whether everything is gone.
 func (s SessionObjects) RemoveStaged(ctx context.Context, uid, chunk string, spent func() bool) (bool, error) {
+	return s.scanStaged(ctx, uid, chunk, spent)
+}
+
+func (s SessionObjects) scanStaged(ctx context.Context, uid, chunk string, spent func() bool) (bool, error) {
 	if uid == "" || s.Objects == nil || s.Bucket == "" || strings.Contains(s.Bucket, "/") ||
 		!strings.HasPrefix(s.Namespace, "batch_pipeline_") || strings.Contains(s.Namespace, "/") {
 		return false, errors.New("invalid session staging scope")
@@ -34,7 +46,7 @@ func (s SessionObjects) RemoveStaged(ctx context.Context, uid, chunk string, spe
 	}
 	for {
 		gone, err := s.deletePage(ctx, prefix, spent)
-		if err != nil || gone || spent() {
+		if err != nil || gone || spent == nil || spent() {
 			return gone, err
 		}
 	}
@@ -49,7 +61,7 @@ func (s SessionObjects) deletePage(ctx context.Context, prefix string, spent fun
 			return false, ErrStagingList
 		}
 		for _, object := range page.Items {
-			if spent() {
+			if spent == nil || spent() {
 				return false, nil
 			}
 			if err := s.deleteVersion(ctx, prefix, object); err != nil {

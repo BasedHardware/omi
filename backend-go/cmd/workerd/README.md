@@ -487,17 +487,23 @@ Use `max by (kind) (omi_session_privacy_pending_age_seconds)` across replicas.
 Account and conversation ages start at enqueue. Staging age starts when the
 cleanup first came due and includes retries scheduled for later. Correct waits
 (a legal hold, an account deletion that is not final, a live conversation that
-needs its session back) are not late, so these ages leave them out. The existing
+needs its session back or a missing card with no deletion evidence) are not late, so these ages leave them out. The existing
 `omi_session_privacy_oldest_pending_purge_age_seconds` is their maximum.
 A failed age read leaves the previous sample in place and does not stop the cleanup.
 
 `omi_session_privacy_waiting_rows` and `omi_session_privacy_waiting_age_seconds`
 report every unfinished cleanup by kind (`account`, `conversation`, `staging`,
-`upload_part`) and by reason (`pending`, `held`, `owner_deleting`, `restore`,
+`upload_part`) and by reason (`pending`, `held`, `owner_deleting`, `restore`, `missing`,
 `storage_error`, `unknown`). Each replica reports the same table, so take the
 maximum. A handback to Python waits for every account and conversation row, for
-any reason but `restore`. `POST /internal/batch/session-seal` with `"early": true` waits for those rows
+any reason except `restore` or `missing`. `POST /internal/batch/session-seal` with `"early": true` waits for those rows
 only, not for transcription or publication; without the field its answer is unchanged.
+
+Alert on the first missing card using
+`max(omi_session_privacy_waiting_rows{kind="conversation",reason="missing"}) > 0`
+or `sum(increase(omi_session_privacy_missing_waits_total[10m])) > 0`.
+The counter counts committed entries into this wait. A later re-entry after
+another reason can count again. The gauge includes rows from before a restart.
 
 `omi_session_privacy_purge_failures_total` counts failed age reads and failed
 cleanup rows by stage (`age_read` or `cleanup`) and cause. Correct waits are not failures.

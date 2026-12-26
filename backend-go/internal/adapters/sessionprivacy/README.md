@@ -46,12 +46,23 @@
 | An inferred purge follows a merged conversation: a live survivor erases nothing and keeps the row waiting, and deleting the survivor or the account still erases it | `TestMergedConversationIsNotPurged` and `TestInferredPurgeErasesRealDeletions` in workerd |
 | A standalone purge blocks replay of every admitted chunk before, during and after removal. The existing time window applies to targetless captures. | `TestNamedStandaloneReplayAfterLostReply` in workerd |
 
-Cleanup waits have a reason, saved on the row for the backlog
-metric: `held`, `owner_deleting` and `restore` are correct waits and retry hourly.
+An inferred cleanup follows merge redirects on both cards and deletion markers.
+A terminal deletion marker or soft deletion permits cleanup. A missing card
+without a marker, or a marker with only `kept_by_merge`, leaves publication
+closed and enters `missing`. The worker checks again hourly. An explicit
+notice wakes it immediately. After seven days from enqueue, the shortest
+supported staging lifetime, it also checks for natural expiry. Only an empty
+version listing for a chunk permits retirement of that chunk's database row.
+The worker never deletes a staged object on this evidence. A hold, a failed
+listing or a stalled bucket lifecycle can extend the wait. Account erasure
+and privacy refusals still run independently.
+
+The backlog metric uses the reason saved on the row. `held`, `owner_deleting`,
+`missing` and `restore` are expected waits and retry hourly.
 `storage_error` and `unknown` are failures and retry after a tenth of their age,
 from 30 seconds to 15 minutes. `restore` is an inferred purge whose conversation
 turned out to be live. It erases nothing and keeps its row until the session is
-returned to work. Every other unfinished purge keeps the owner's epoch from draining.
+returned to work. Both `restore` and `missing` allow the owner's epoch to drain.
 
 A device match commits only the native conversation ID under
 `users/{uid}/sync_device_bindings/{session_id}` alongside its live binding.

@@ -85,6 +85,9 @@ func TestStagingRemovesOnlyExactVersionInChunkPrefix(t *testing.T) {
 	staging := SessionObjects{Objects: client.Objects, Bucket: "fixture", Namespace: "batch_pipeline_dev"}
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
+	if gone, err := staging.StagingExpired(ctx, "owner", key); gone || err != nil {
+		t.Fatalf("live versions: %t %v", gone, err)
+	}
 	if gone, err := staging.RemoveStaged(ctx, "owner", key, func() bool { return true }); gone || err != nil {
 		t.Fatalf("removal after the time was up: gone=%t %v", gone, err)
 	}
@@ -96,6 +99,9 @@ func TestStagingRemovesOnlyExactVersionInChunkPrefix(t *testing.T) {
 	}
 	if gone, err := staging.RemoveStaged(ctx, "owner", key, func() bool { return false }); !gone || err != nil {
 		t.Fatalf("staged audio was not removed: gone=%t %v", gone, err)
+	}
+	if gone, err := staging.StagingExpired(ctx, "owner", key); !gone || err != nil {
+		t.Fatalf("expired prefix: %t %v", gone, err)
 	}
 	mu.Lock()
 	defer mu.Unlock()

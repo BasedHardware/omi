@@ -80,7 +80,8 @@ func (s Store) AdmitPrepared(ctx context.Context, uid string, prepare PrepareCap
 	})
 }
 
-const purgeDueSQL = `SELECT uid,conversation_id,fenced_at IS NOT NULL,inferred FROM session_privacy_purges
+const purgeDueSQL = `SELECT uid,conversation_id,fenced_at IS NOT NULL,inferred,
+        wait_reason IS DISTINCT FROM 'missing',enqueued_at <= statement_timestamp()-interval '7 days' FROM session_privacy_purges
 			WHERE finished_at IS NULL AND retry_at<=statement_timestamp()
 			ORDER BY retry_at,enqueued_at LIMIT 1 FOR UPDATE SKIP LOCKED`
 
@@ -92,12 +93,12 @@ func waitPurgeSQL() string {
 // purgeDeleted processes one deleted conversation or account.
 func (s Store) purgeDeleted(ctx context.Context, e Eraser) (bool, error) {
 	var uid, conversation string
-	var found bool
+	var found, entered bool
 	var wait error
 	ctx, work := e.slice(ctx)
 	err := pg.InTx(ctx, s.pool, func(tx pgx.Tx) error {
-		var fenced, inferred bool
-		err := tx.QueryRow(ctx, purgeDueSQL).Scan(&uid, &conversation, &fenced, &inferred)
+		var fenced, inferred, newWait, checkStorage bool
+		err := tx.QueryRow(ctx, purgeDueSQL).Scan(&uid, &conversation, &fenced, &inferred, &newWait, &checkStorage)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil
 		}
@@ -106,17 +107,26 @@ func (s Store) purgeDeleted(ctx context.Context, e Eraser) (bool, error) {
 		}
 		found = true
 		if inferred {
-			var deleted bool
-			deleted, wait, err = s.verify(ctx, tx, e, uid, conversation)
-			if err != nil || !deleted {
+			wait, err = s.verify(ctx, tx, work, uid, conversation, checkStorage)
+			if err != nil {
 				return err
 			}
 		}
 		// A failure after some chunks are gone keeps that progress.
-		wait, err = s.runPurge(ctx, tx, uid, conversation, fenced, work)
+		if wait == nil {
+			wait, err = s.runPurge(ctx, tx, uid, conversation, fenced, work)
+		}
+		if err == nil && errors.Is(wait, errMissing) {
+			// Save the wait under the row lock so it cannot postpone an explicit notice.
+			entered, wait = newWait, nil
+			_, err = tx.Exec(ctx, waitPurgeSQL(), string(WaitMissing), uid, conversation)
+		}
 		return err
 	})
 	work.end(ctx, err)
+	if err == nil && entered && e.Missing != nil {
+		e.Missing()
+	}
 	if err == nil {
 		err = wait
 	}
@@ -126,33 +136,55 @@ func (s Store) purgeDeleted(ctx context.Context, e Eraser) (bool, error) {
 	return s.settle(ctx, err, waitPurgeSQL(), uid, conversation)
 }
 
-// An inferred purge was queued because publication could not find the conversation. Only the
-// conversation's own deletion or a finished account erase lets it erase. An account deletion that
-// can still be cancelled proves neither. A live conversation keeps everything it has.
+// Only a confirmed deletion permits storage deletes. Without proof, the bucket
+// expires audio and results before their database rows can be retired.
 // A wait leaves the transaction usable, as in runPurge.
-func (s Store) verify(ctx context.Context, tx pgx.Tx, e Eraser, uid, conversation string) (deleted bool, wait, err error) {
+func (s Store) verify(ctx context.Context, tx pgx.Tx, e *slice, uid, conversation string, checkStorage bool) (wait, err error) {
 	if e.Verify == nil {
-		return false, nil, errors.New("missing conversation authority")
+		return nil, errors.New("missing conversation authority")
 	}
 	verdict, err := e.Verify(ctx, uid, conversation)
 	if err != nil {
-		return false, nil, err
+		return nil, err
 	}
 	switch verdict {
 	case VerdictDeleted:
-		return true, nil, nil
+		return nil, nil
+	case VerdictMissing:
+		// Seven days is the shortest bucket rule. Longer rules, replacement
+		// copies and delayed lifecycle runs are respected by checking every prefix.
+		if !checkStorage {
+			_, err = tx.Exec(ctx, waitRangeSQL, uid, conversation)
+			return errMissing, err
+		}
+		e.Remove = e.requireExpired
+		return nil, nil
 	case VerdictOwnerDeleting:
 		// Until it is fenced, a purge blocks every capture without a target. This one can wait
 		// for days, so give it the recording's own range.
 		_, err = tx.Exec(ctx, waitRangeSQL, uid, conversation)
-		return false, errOwnerDeleting, err
+		return errOwnerDeleting, err
 	case VerdictLive:
 		// Dropping the row would leave the session marked deleted with nothing to find it by.
 		_, err = tx.Exec(ctx, waitRangeSQL, uid, conversation)
-		return false, errRestore, err
+		return errRestore, err
 	case VerdictUnknown:
 	}
-	return false, nil, errors.New("unknown conversation state")
+	return nil, errors.New("unknown conversation state")
+}
+
+func (w *slice) requireExpired(ctx context.Context, uid, key string) error {
+	if w.Expired == nil || key == "" {
+		return errors.New("missing staging expiry check")
+	}
+	expired, err := w.Expired(ctx, uid, key)
+	if err != nil {
+		return err
+	}
+	if !expired {
+		return errMissing
+	}
+	return nil
 }
 
 func (s Store) purgeRefusedStaging(ctx context.Context, e Eraser) (bool, error) {
@@ -245,7 +277,7 @@ func (s Store) runPurge(ctx context.Context, tx pgx.Tx, uid, conversation string
 		return err, nil
 	}
 	done, err := purgeObjects(ctx, tx, uid, conversation, work.remove)
-	if errors.Is(err, ErrStorage) {
+	if errors.Is(err, ErrStorage) || errors.Is(err, errMissing) {
 		return err, nil
 	}
 	if err != nil && !errors.Is(err, ErrMore) {
@@ -317,7 +349,8 @@ func fencePurge(ctx context.Context, tx pgx.Tx, uid, conversation string) error 
 	}
 	// Existing external workers may still be returning results. Allow their
 	// already-issued leases time to settle before clearing their chunk prefix.
-	_, err := tx.Exec(ctx, `UPDATE session_privacy_purges SET fenced_at=clock_timestamp(),wait_reason=NULL,
+	_, err := tx.Exec(ctx, `UPDATE session_privacy_purges SET fenced_at=clock_timestamp(),
+        wait_reason=CASE WHEN wait_reason='missing' THEN wait_reason END,
 		retry_at=GREATEST(clock_timestamp(), COALESCE((
 			SELECT LEAST(COALESCE(max(c.lease_until),clock_timestamp()),clock_timestamp()+interval '15 minutes')
 			FROM session_chunks c JOIN sessions s USING (uid,session_id)

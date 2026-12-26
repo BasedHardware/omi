@@ -383,8 +383,9 @@ func (s sessionGPU) complete(ctx context.Context, a queue.Admitting, key session
 	}
 	if receipt.Changed {
 		receipt.Disposition = rules.ComputeReady
+		s.reportCleanup(s.releaseStaged(ctx, a, chunk))
 	}
-	s.reportCleanup(errors.Join(s.releaseStaged(ctx, a, chunk), s.objects.DeleteResult(ctx, a, key, ref)))
+	s.reportCleanup(s.objects.DeleteResult(ctx, a, key, ref))
 	return nil
 }
 

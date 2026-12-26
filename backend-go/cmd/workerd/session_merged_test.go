@@ -151,12 +151,8 @@ func TestMergedConversationIsNotPurged(t *testing.T) {
 
 func TestInferredPurgeErasesRealDeletions(t *testing.T) {
 	for name, change := range map[string]func(*recordFixture){
-		"removed":      func(f *recordFixture) { f.removeConversation(f.sid) },
-		"soft deleted": func(f *recordFixture) { f.setConversation(f.sid, map[string]any{"deleted": true}) },
-		"survivor removed": func(f *recordFixture) {
-			f.mergeAway(f.sid, "recording")
-			f.removeConversation("recording")
-		},
+		"removed with marker": func(f *recordFixture) { f.removeConversation(f.sid); f.writeTombstone(f.sid) },
+		"soft deleted":        func(f *recordFixture) { f.setConversation(f.sid, map[string]any{"deleted": true}) },
 		"survivor deletion accepted": func(f *recordFixture) {
 			f.mergeAway(f.sid, "recording")
 			f.writeTombstone("recording")
@@ -164,6 +160,7 @@ func TestInferredPurgeErasesRealDeletions(t *testing.T) {
 		"survivor of two merges removed": func(f *recordFixture) {
 			f.mergeAway(f.sid, "middle")
 			f.mergeAway("middle", "gone")
+			f.writeTombstone("gone")
 		},
 	} {
 		t.Run(name, func(t *testing.T) {

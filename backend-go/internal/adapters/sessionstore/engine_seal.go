@@ -20,7 +20,7 @@ var (
 // A purge waiting on a live conversation erases nothing and may wait for good,
 // so it does not hold the epoch open. Any other unfinished purge does: it decides
 // which receipts are cancelled, and it may wait on a legal hold.
-const purgingOwner = `EXISTS (SELECT FROM session_privacy_purges WHERE uid=$1 AND finished_at IS NULL AND wait_reason IS DISTINCT FROM 'restore')`
+const purgingOwner = `EXISTS (SELECT FROM session_privacy_purges WHERE uid=$1 AND finished_at IS NULL AND COALESCE(wait_reason,'') NOT IN ('restore','missing'))`
 
 // A retained, fully published recording keeps its Go summary obligation.
 // The receipt transfer neither dispatches it nor marks it accepted.
