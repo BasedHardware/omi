@@ -11,6 +11,7 @@ at application shutdown via ``close_all_clients()``.
 """
 
 import asyncio
+import contextlib
 import ipaddress
 import logging
 import socket
@@ -203,6 +204,33 @@ async def pinned_request(
             )
         except PINNED_FALLBACK_ERRORS as e:
             last_error = e
+    assert last_error is not None  # safe_request_targets never returns an empty list
+    raise last_error
+
+
+@contextlib.asynccontextmanager
+async def pinned_stream(client: httpx.AsyncClient, url: str, headers: dict[str, str]):
+    """Open a GET stream to a user-supplied URL through the public-address guard,
+    trying each checked address in order (see `pinned_request`)."""
+    last_error: Exception | None = None
+    for pinned_url, pin in await safe_request_targets_async(url):
+        cm = client.stream(
+            'GET',
+            pinned_url,
+            headers={**headers, **pin['headers']},
+            extensions=pin['extensions'],
+            follow_redirects=False,
+        )
+        try:
+            stream = await cm.__aenter__()
+        except PINNED_FALLBACK_ERRORS as e:
+            last_error = e
+            continue
+        try:
+            yield stream
+        finally:
+            await cm.__aexit__(None, None, None)
+        return
     assert last_error is not None  # safe_request_targets never returns an empty list
     raise last_error
 
@@ -686,10 +714,10 @@ def get_tts_client() -> httpx.AsyncClient:
 
 
 def get_web_fetch_client() -> httpx.AsyncClient:
-    """Return a shared async HTTP client for user-initiated URL fetches.
+    """Return a shared async HTTP client for fixed external sites (GitHub releases).
 
-    Isolated from the webhook pool so slow/stalled external pages don't
-    compete with partner webhook delivery slots.
+    Isolated from the webhook pool so slow external replies don't compete with
+    partner webhook delivery slots. A user-supplied URL goes through `pinned_stream`.
     """
     return _get_client(
         'web_fetch',
