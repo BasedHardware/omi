@@ -13,7 +13,7 @@ from hashlib import sha256
 from typing import Any, Callable
 
 from config.action_item_identity_key import identity_key
-from config.action_item_similarity import extends_tokens, near_duplicate_tokens, tokens
+from config.action_item_similarity import core_tokens, extends_tokens, near_duplicate_tokens, tokens
 
 LIMIT = 2000  # Also after a merge by hand, which keeps the tasks of all its sources.
 RECEIPT = 'action_item_refresh'
@@ -55,8 +55,12 @@ def protected_donor(row: dict, aliases: list[str]) -> bool:
     return not created or not updated or updated != created
 
 
+def retired(row: dict) -> bool:
+    return row.get('status') in ('cancelled', 'superseded')
+
+
 def _lives(row: dict) -> bool:
-    return not row.get('deleted') and row.get('status') not in ('cancelled', 'superseded')
+    return not row.get('deleted') and not retired(row)
 
 
 def _done(row: dict) -> bool:
@@ -68,21 +72,38 @@ def _lines(row: dict) -> set[str]:
     return {line for ref in row.get('provenance') or [] for line in ref.get('transcript_segment_ids') or []}
 
 
-Read = Callable[[object], tuple[str, frozenset[str]]]
+Read = Callable[[object], tuple[str, frozenset[str], frozenset[str]]]
 
 
-def _read(description: object) -> tuple[str, frozenset[str]]:
-    return key(description), tokens(description)
+def reader() -> Read:
+    """The words of a description, kept for the next look: a merge compares every task with every other one."""
+
+    def read(description: object) -> tuple[str, frozenset[str], frozenset[str]]:
+        words = tokens(description)
+        return key(description), words, core_tokens(words)
+
+    return cache(read)
 
 
 def _same(row: dict, other: dict, read: Read) -> bool:
-    (identity, words), (known, others) = read(row.get('description')), read(other.get('description'))
-    return bool(identity) and identity == known or near_duplicate_tokens(words, others)
+    identity, words, core = read(row.get('description'))
+    known, others, other_core = read(other.get('description'))
+    return core == other_core and (bool(identity) and identity == known or near_duplicate_tokens(words, others))
 
 
-def repeats(row: dict, keys: dict[str, list[str]], kept: dict[str, dict], read: Read = _read) -> bool:
+def repeats(row: dict, keys: dict[str, list[str]], kept: dict[str, dict], read: Read) -> bool:
     """Whether a task says the same as a kept one."""
-    return key(row.get('description')) in keys or any(_same(row, other, read) for other in kept.values())
+    return read(row.get('description'))[0] in keys or any(_same(row, other, read) for other in kept.values())
+
+
+def current_receipt(rows: dict[str, dict], receipt: dict) -> dict:
+    """The receipt, or nothing if it lacks a task the notes wrote.
+
+    A reprocess replaced them all since, so its missing ones do not mean that their owner removed them.
+    """
+    recorded = {task_id for task_ids in (receipt.get('keys') or {}).values() for task_id in task_ids}
+    by_notes = {i for i, row in rows.items() if row.get('source') == 'conversation' and not row.get('candidate_id')}
+    return {} if by_notes - recorded else receipt
 
 
 def kept_wordings(
@@ -92,16 +113,11 @@ def kept_wordings(
 
     ``rows`` are all tasks of the source, ``listed`` the descriptions in its notes. Notes keep the first wording of a
     task its owner reworded in the task list. With such a task, a listed wording that no task has counts as its. If
-    the notes also lack a task nobody touched, they were written anew since, and that tells nothing. Nor does a
-    receipt that lacks a task the notes wrote: a reprocess replaced them all since, so its missing ones do not mean
-    that their owner removed them.
+    the notes also lack a task nobody touched, they were written anew since, and that tells nothing.
     """
     keys: dict[str, list[str]] = {}
     enroll(keys, kept)
     recorded = receipt.get('keys') or {}
-    by_notes = {i for i, row in rows.items() if row.get('source') == 'conversation' and not row.get('candidate_id')}
-    if by_notes - {task_id for task_ids in recorded.values() for task_id in task_ids}:
-        recorded = {}
     for identity, task_ids in recorded.items():
         known = [task_id for task_id in task_ids if task_id in kept or task_id not in rows]
         if known:
@@ -116,14 +132,18 @@ def kept_wordings(
 
 
 def rewordings(
-    kept: dict[str, dict], items: list[dict], keys: dict[str, list[str]], read: Read = _read
+    kept: dict[str, dict], items: list[dict], keys: dict[str, list[str]], read: Read | None = None
 ) -> dict[str, list[str]]:
     """The wordings in ``items`` that say a kept task with more or fewer words, heard in the same transcript lines.
 
     Only for a merge: its notes are written anew, and seldom word a task as before. A kept task that an item repeats
     as it is has no other wording there, so that item is a task of its own.
     """
+    read = read or reader()
+    heard = set[str]().union(*(_lines(item) for item in items))
     kept = {task_id: row for task_id, row in kept.items() if _lives(row) and _lines(row)}
+    if heard.isdisjoint(line for row in kept.values() for line in _lines(row)):
+        return {}
     left = [item for item in items if key(item.get('description')) and not repeats(item, keys, kept, read)]
     said = {
         i
@@ -133,9 +153,9 @@ def rewordings(
     }
     found: dict[str, list[str]] = {}
     for item in left:
-        _, words = read(item.get('description'))
+        words = read(item.get('description'))[1]
         for task_id in sorted(kept.keys() - said):
-            _, others = read(kept[task_id].get('description'))
+            others = read(kept[task_id].get('description'))[1]
             if len(words & others) > 1 and extends_tokens(words, others) and _lines(item) & _lines(kept[task_id]):
                 found[key(item.get('description'))] = [task_id]
                 said.add(task_id)
@@ -163,9 +183,10 @@ def carry(
     ``rows`` are the source's tasks, ``kept`` those its owner touched. ``there`` are the merged conversation's, ``own``
     those its notes wrote, ``ledger`` the wordings it knows, ``named`` the id its notes give a task. Returns the new
     ledger, the tasks to move and those of ``own`` to hide. A task nobody touched moves too if the merged notes will
-    not repeat it and no living task stands for it: its owner did or removed an equal one, not this one.
+    not repeat it and no living task stands for it: its owner did or removed an equal one, not this one. Nor does an
+    equal one of the same source that its owner has on another day.
     """
-    read = cache(_read)
+    read = reader()
     keys = kept_wordings(rows, kept, listed, receipt)
     keys.update(rewordings(kept, list(own.values()), keys, read))
     copies = {task_id: row for task_id, row in own.items() if repeats(row, keys, kept, read)}
@@ -175,6 +196,7 @@ def carry(
     }
     # The merged notes wrote these for all sources, so what their owner did with one counts for each source's.
     written = {named(identity) for identity, task_ids in ledger.items() if named(identity) in task_ids}
+    removed = written - {task_id for task_id, row in there.items() if not retired(row)}
     moving = dict(kept)
     known = {**there, **{task_id: {**row, 'deleted': True} for task_id, row in copies.items()}, **kept}
     for task_id, row in sorted(rows.items()):
@@ -182,21 +204,22 @@ def carry(
         said_by = ledger.get(identity, [])
         if task_id in kept or task_id in said_by or not _lives(row):
             continue
-        living = {i: other for i, other in known.items() if _lives(other)}
         # What its owner has done does not stand for the same task still open.
-        standing = {i: other for i, other in living.items() if _done(row) or not _done(other) or i in written}
-        equal = {i for i, other in standing.items() if _same(row, other, read)}
-        if equal:
-            if equal - own.keys() - written:  # Its owner's. Remember it: that one may be done or gone at the next look.
+        open_too = lambda i: _lives(known[i]) and (_done(row) or not _done(known[i]) or i in written)
+        alike = {i for i, other in known.items() if _same(row, other, read)}
+        days = {i: (row.get('due_at'), kept[i].get('due_at')) for i in alike & kept.keys()}
+        other_day = {i for i, (mine, its) in days.items() if mine and its and mine != its}
+        standing = {i for i in alike - other_day if open_too(i)}
+        if standing:
+            if standing - own.keys() - written:  # Its owner's. Remember it: it may be done or gone at the next look.
                 enroll(ledger, {task_id: row})
             continue
-        if named(identity) in written - there.keys():
+        if named(identity) in removed:
             continue  # The merged notes wrote it again, and its owner removed that.
-        brought = {i: other for i, other in living.items() if i not in own}
         if (
-            (said_by and not standing.keys() & set(said_by))
-            or any(_same(row, other, read) for other in known.values())
-            or rewordings(brought, [row], ledger, read)
+            alike
+            or (said_by and not any(i in known and open_too(i) for i in said_by))
+            or rewordings({i: other for i, other in known.items() if i not in own}, [row], ledger, read)
         ):
             moving[task_id] = known[task_id] = row
             enroll(ledger, {task_id: row})

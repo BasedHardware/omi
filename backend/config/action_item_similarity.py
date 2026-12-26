@@ -42,6 +42,11 @@ def extends_tokens(a: frozenset[str], b: frozenset[str]) -> bool:
     return a <= b or b <= a
 
 
+def core_tokens(words: frozenset[str]) -> frozenset[str]:
+    """Near duplicates have the same ones, so comparing these first is a cheap way to tell most texts apart."""
+    return words - _ELABORATION
+
+
 def near_duplicate_tokens(a: frozenset[str], b: frozenset[str]) -> bool:
     """Compare cached token sets; exact identities are checked separately by the planner."""
     if not extends_tokens(a, b) or (a ^ b) - _ELABORATION:

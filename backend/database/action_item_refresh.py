@@ -23,7 +23,19 @@ from database.conversation_tombstones import COLLECTION as TOMBSTONES
 from database.action_items import typed_doc
 from database.action_items import _prepare_action_item_for_write  # pyright: ignore[reportPrivateUsage]
 from database.action_items_cache import bump_action_items_list_version
-from database.action_item_refresh_policy import LIMIT, RECEIPT, carry, key, new_id, plan, rewordings
+from database.action_item_refresh_policy import (
+    LIMIT,
+    RECEIPT,
+    carry,
+    current_receipt,
+    enroll,
+    key,
+    new_id,
+    plan,
+    reader,
+    retired,
+    rewordings,
+)
 from database.owner_edit_fields import ACTION_ITEMS_EDIT_REVISION
 
 UNDONE = Counter(
@@ -115,7 +127,7 @@ def are_new(uid: str, conversation_id: str, items: list[dict]) -> list[bool]:
     receipt = conversation.get(RECEIPT) or {}
     generation = receipt.get('generation', 0)
     keys = receipt.get('keys') or {}
-    receipt = {'generation': generation, 'keys': {**keys, **rewordings(rows, items, keys)}}
+    receipt = {'generation': generation, 'keys': {**keys, **rewordings(rows, items, keys, reader())}}
     return [
         not key(item.get('description')) or plan(conversation_id, rows, [item], receipt, generation)[3]['added_new'] > 0
         for item in items
@@ -224,18 +236,32 @@ def reconcile(
     return result
 
 
-def forget_replaced(uid: str, conversation_id: str, task_ids: list[str]) -> None:
-    """Drop from the receipt the tasks a reprocess is about to replace: a missing one means its owner removed it."""
+def replaceable(uid: str, conversation_id: str) -> set[str]:
+    """The recorded tasks a reprocess is about to delete. A task its owner removed is not one: it stays recorded."""
+    try:
+        conversation, rows = _membership(uid, conversation_id, rows=True)
+    except ValueError:
+        return set()  # Over the budget: no refresh reads its receipt.
+    return {i for i, row in rows.items() if not retired(row)} if conversation.get(RECEIPT) else set()
+
+
+def record_replaced(uid: str, conversation_id: str, replaced: set[str], written: dict[str, dict]) -> None:
+    """Enter the tasks a reprocess wrote in place of the ``replaced`` ones.
+
+    A recorded task without a row means that its owner removed it, and the notes must not write it again.
+    """
     client = get_firestore_client()
     ref = client.collection('users').document(uid).collection('conversations').document(conversation_id)
 
     @firestore.transactional
     def write(transaction: Any) -> None:
-        receipt = typed_doc(ref.get(transaction=transaction)).get(RECEIPT) or {}
-        keys = receipt.get('keys') or {}
-        left = {identity: [i for i in ids if i not in task_ids] for identity, ids in keys.items()}
-        if left != keys:
-            transaction.update(ref, {RECEIPT: {**receipt, 'keys': {k: ids for k, ids in left.items() if ids}}})
+        receipt = typed_doc(ref.get(transaction=transaction)).get(RECEIPT)
+        if not receipt:
+            return
+        gone = replaced - written.keys()
+        keys = {identity: [i for i in ids if i not in gone] for identity, ids in (receipt.get('keys') or {}).items()}
+        enroll(keys, written)
+        transaction.update(ref, {RECEIPT: {**receipt, 'keys': {k: ids for k, ids in keys.items() if ids}}})
 
     run_transactional(client, write)
 
@@ -415,16 +441,20 @@ def carry_touched(
             new = of(target_ref.id, transaction)
             noted = (source.get('structured') or {}).get('action_items') or []
             receipt: dict[str, Any] = target.get(RECEIPT) or {'generation': generation}
+            # The one that absorbed it took over its tasks and its receipt, which says only what is gone from here.
+            recorded = {} if source.get('sync_merged_into') else source.get(RECEIPT) or {}
+            if not removing and recorded and not current_receipt(rows, recorded):
+                transaction.update(source_ref, {RECEIPT: firestore.DELETE_FIELD})  # The next look sees fewer tasks.
+            written_in = receipt.get('generation', generation)
             ledger, moved, copies = carry(
                 rows,
                 kept,
                 [task.get('description') for task in noted if isinstance(task, dict)],
-                # The one that absorbed it took over its tasks and its receipt, which says only what is gone from here.
-                {} if source.get('sync_merged_into') else source.get(RECEIPT) or {},
+                current_receipt(rows, recorded),
                 {task_id: row for task_id, (_, row) in new.items()},
                 {task_id: row for task_id, (untouched, row) in new.items() if untouched},
                 receipt.get('keys') or {},
-                lambda identity: new_id(target_id, generation, identity),
+                lambda identity: new_id(target_id, written_in, identity),
             )
             for task_id, row in moved.items():
                 patch = {'conversation_id': target_ref.id, 'account_generation': generation}

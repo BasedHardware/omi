@@ -53,7 +53,8 @@ def writer(monkeypatch):
     """Run the real replacement writer with every I/O seam recorded."""
     monkeypatch.setattr(process_conversation.conversation_capture, "canonical_conversation_fields", lambda *a, **k: {})
     monkeypatch.setattr(process_conversation, "delete_action_item_vectors_batch", MagicMock())
-    monkeypatch.setattr(process_conversation, "forget_replaced", MagicMock())
+    monkeypatch.setattr(process_conversation, "replaceable", MagicMock(return_value={"old-dropped", "old-open"}))
+    monkeypatch.setattr(process_conversation, "record_replaced", MagicMock())
     monkeypatch.setattr(process_conversation, "upsert_action_item_vectors_batch", MagicMock())
     monkeypatch.setattr(process_conversation, "emit_product_event", MagicMock())
     monkeypatch.setattr(process_conversation, "send_action_item_data_message", MagicMock())
@@ -126,7 +127,8 @@ def test_a_kept_task_is_rescheduled_once_and_only_dropped_rows_are_cancelled(mon
         ),
     ]
     writer.send_action_item_data_message.assert_not_called()
-    writer.forget_replaced.assert_called_once_with("uid-1", "conv-1", ["old-dropped"])
+    [recorded] = writer.record_replaced.call_args_list
+    assert recorded.args[:3] == ("uid-1", "conv-1", {"old-dropped", "old-open"}) and "old-open" in recorded.args[3]
 
 
 def test_a_first_processing_with_no_previous_tasks_cancels_nothing(monkeypatch, writer):

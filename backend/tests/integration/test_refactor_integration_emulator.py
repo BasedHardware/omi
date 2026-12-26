@@ -433,6 +433,11 @@ def _tasks(user, cid):
     return {row['description']: row for row in rows if row['conversation_id'] == cid and not row.get('deleted')}
 
 
+def _tasks_with_ids(user, cid):
+    rows = {row.id: row.to_dict() for row in user.collection('action_items').stream()}
+    return {task_id: row for task_id, row in rows.items() if row['conversation_id'] == cid}
+
+
 def _task_id(user, description):
     (row,) = [row for row in user.collection('action_items').stream() if row.to_dict()['description'] == description]
     return row.id
@@ -1009,6 +1014,114 @@ def test_later_words_do_not_repeat_a_task_reworded_after_a_reprocess(world, monk
     assert _living(user, target.id) == ['Fix the kitchen tap']
 
 
+@pytest.mark.parametrize('before', ['reworded', 'in a task app'])
+@pytest.mark.parametrize('after', ['removed', 'reworded'])
+def test_what_its_owner_does_after_a_reprocess_stays_done(world, monkeypatch, before, after):
+    """The reprocess writes a task of the owner's anew under another id. Later words must not bring that back."""
+    client, owner, user, target = _merged_world(world, monkeypatch)
+    said = ['Call the plumber', 'Water the plants']
+    _notes_write(owner, 'a', *said)
+    _notes_write(owner, 'a', *said, trigger=ProcessingTrigger.SYNC_UPDATE)
+    change = {'description': 'Fix the kitchen tap'} if before == 'reworded' else {'apple_reminder_id': 'x'}
+    action_items.update_action_item(owner, _task_id(user, 'Call the plumber'), change)
+    _notes_write(owner, 'a', *said, trigger=ProcessingTrigger.USER_REPROCESS)
+    assert _living(user, 'a') == said
+    if after == 'removed':
+        action_items.delete_action_item(owner, _task_id(user, 'Call the plumber'))
+    else:
+        action_items.update_action_item(
+            owner, _task_id(user, 'Call the plumber'), {'description': 'Paint the garden fence'}
+        )
+    _notes_write(owner, 'a', *said, trigger=ProcessingTrigger.SYNC_UPDATE)
+    assert _living(user, 'a') == (['Paint the garden fence'] if after == 'reworded' else []) + ['Water the plants']
+
+
+@pytest.mark.parametrize('failing', ['delete_action_items_for_conversation', 'record_replaced'])
+def test_a_reprocess_that_stops_halfway_loses_no_task(world, monkeypatch, failing):
+    client, owner, user, target = _merged_world(world, monkeypatch)
+    _notes_write(owner, target.id, 'Call the plumber', 'Water the plants')
+    action_items.delete_action_item(owner, _task_id(user, 'Water the plants'))
+    with monkeypatch.context() as broken:
+        where = process_conversation if failing == 'record_replaced' else process_conversation.action_items_db
+        broken.setattr(where, failing, Mock(side_effect=RuntimeError('synthetic')))
+        try:
+            _notes_write(owner, target.id, 'Order 3 lamps', trigger=ProcessingTrigger.USER_REPROCESS)
+        except RuntimeError:
+            assert failing != 'record_replaced'
+    left = _living(user, target.id)
+    assert left == (['Order 3 lamps'] if failing == 'record_replaced' else ['Call the plumber'])
+    _notes_write(owner, target.id, *left, 'Water the plants', trigger=ProcessingTrigger.SYNC_UPDATE)
+    assert _living(user, target.id) == left
+
+
+def test_later_words_bring_back_a_task_whose_copy_was_hidden_before_a_reprocess(world, monkeypatch):
+    client, owner, user, target = _merged_world(world, monkeypatch, listed=['Call the plumber'])
+    _notes_write(owner, 'a', 'Call the plumber')
+    _notes_write(owner, target.id, 'Call the plumber', 'Water the plants')
+    (old,) = _tasks_with_ids(user, 'a')
+    action_items.update_action_item(owner, old, {'due_at': datetime(2027, 1, 5, tzinfo=timezone.utc)})
+    _clean_up(owner, target)
+    _notes_write(owner, target.id, 'Water the plants', trigger=ProcessingTrigger.USER_REPROCESS)
+    assert _living(user, target.id) == ['Water the plants']
+    _notes_write(owner, target.id, 'Call the plumber', trigger=ProcessingTrigger.SYNC_UPDATE)
+    assert _living(user, target.id) == ['Call the plumber', 'Water the plants']
+
+
+@pytest.mark.parametrize('late', [False, True])
+def test_of_two_equal_tasks_due_on_two_days_a_merge_keeps_both(world, monkeypatch, late):
+    """Its owner moved one of them to a third day, before the merged notes were written or after."""
+    client, owner, user, target = _merged_world(world, monkeypatch, listed=['Call mom', 'Call mom'])
+    day = lambda number: datetime(2027, 1, number, tzinfo=timezone.utc)
+    said = lambda: [ActionItem(description='Call mom', due_at=day(number)) for number in (2, 9)]
+    _write_tasks(owner, 'a', *said())
+    (first,) = [i for i, row in _tasks_with_ids(user, 'a').items() if row['due_at'] == day(2)]
+    move = lambda: action_items.update_action_item(owner, first, {'due_at': day(3)})
+    if not late:
+        move()
+    for cid in ('a', 'b') * 2:
+        worker._keep_touched_tasks(owner, cid, target.id)
+    _write_tasks(owner, target.id, *said())
+    if late:
+        move()
+    _clean_up(owner, target)
+    left = [row['due_at'] for row in _tasks_with_ids(user, target.id).values() if not row.get('deleted')]
+    assert sorted(left) == [day(3), day(9)]
+
+
+def test_a_new_task_done_after_the_account_generation_moved_on_stays_done(world, monkeypatch):
+    client, owner, user, target = _merged_world(world, monkeypatch, listed=['Call the plumber'])
+    _notes_write(owner, 'a', 'Call the plumber')
+    worker._keep_touched_tasks(owner, 'a', target.id)
+    _notes_write(owner, target.id, 'Call the plumber')
+    (new,) = _tasks_with_ids(user, target.id)
+    user.collection('task_intelligence_control').document('state').set({'account_generation': 1})
+    action_items.mark_action_item_completed(owner, new)
+    _clean_up(owner, target)
+    assert [row.get('completed') for row in _tasks_with_ids(user, target.id).values()] == [True]
+
+
+def test_a_new_task_retired_during_the_merge_does_not_come_back(world, monkeypatch):
+    client, owner, user, target = _merged_world(world, monkeypatch, listed=['Call the plumber'])
+    _notes_write(owner, 'a', 'Call the plumber')
+    worker._keep_touched_tasks(owner, 'a', target.id)
+    _notes_write(owner, target.id, 'Call the plumber')
+    action_items.retire_action_items_for_conversation(owner, target.id, active_ids=[])
+    _clean_up(owner, target)
+    assert _living(user, target.id) == []
+
+
+def test_a_record_from_before_a_reprocess_silences_no_task_at_any_look(world, monkeypatch):
+    """The reprocess ran before replaced tasks were recorded. Only the task it wrote anew shows that, and it moves."""
+    client, owner, user, target = _merged_world(world, monkeypatch, listed=['Call the plumber', 'Pay the rent'])
+    monkeypatch.setattr(process_conversation, 'replaceable', lambda *args: set())
+    for trigger in (ProcessingTrigger.MERGE, ProcessingTrigger.SYNC_UPDATE):
+        _notes_write(owner, 'a', 'Call the plumber', 'Water the plants', trigger=trigger)
+    _notes_write(owner, 'a', 'Call the plumber', 'Pay the rent', trigger=ProcessingTrigger.USER_REPROCESS)
+    action_items.mark_action_item_completed(owner, _task_id(user, 'Pay the rent'))
+    _merge(owner, target, 'Call the plumber', 'Water the plants', 'Pay the rent')
+    assert _living(user, target.id) == ['Call the plumber', 'Pay the rent', 'Water the plants']
+
+
 def test_a_merge_writes_its_tasks_when_the_account_generation_moved_on(world, monkeypatch):
     said = ['Call the plumber', 'Water the plants', 'Pay the rent']
     client, owner, user, target = _merged_world(world, monkeypatch, listed=said)
@@ -1018,6 +1131,7 @@ def test_a_merge_writes_its_tasks_when_the_account_generation_moved_on(world, mo
     user.collection('task_intelligence_control').document('state').set({'account_generation': 1})
     _notes_write(owner, target.id, 'Call the plumber', 'Water the plants')
     action_items.mark_action_item_completed(owner, _task_id(user, 'Pay the rent'))
+    assert _living(user, target.id) == ['Fix the kitchen tap', 'Water the plants']
     _clean_up(owner, target)
     assert _living(user, target.id) == ['Fix the kitchen tap', 'Pay the rent', 'Water the plants']
     assert {row['account_generation'] for row in _tasks(user, target.id).values()} == {1}

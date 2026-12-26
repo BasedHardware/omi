@@ -4403,7 +4403,6 @@ _add(
     DriverEntry(
         'database.action_item_refresh.task_refs',
         base={'user': ref_document(f'users/{UID}'), 'conversation_id': 'conv-1', 'transaction': ref_transaction()},
-        domains={'limit': [200, 2000]},
     )
 )
 

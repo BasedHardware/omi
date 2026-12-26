@@ -15,7 +15,7 @@ from google.api_core.exceptions import Aborted
 
 from config.action_item_identity import action_item_refresh_preserve_enabled
 from database import action_item_refresh as db
-from database.action_item_refresh_policy import RECEIPT, carry, kept_wordings, key, rewordings
+from database.action_item_refresh_policy import RECEIPT, carry, current_receipt, kept_wordings, key, rewordings
 from database.conversation_markers import ConversationMarkersUnavailable
 from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore, StrictFirestoreTransaction
 from utils.conversations import action_item_refresh as flow, export_marker
@@ -283,7 +283,8 @@ A, B, C, D = (key(text) for text in ('Send the draft', 'Water the plants', 'Pay 
 )
 def test_the_wordings_a_merge_must_not_repeat(rows, kept, listed, receipt, wordings):
     rows = {task_id: {'description': text, 'source': 'conversation'} for task_id, text in rows.items()}
-    assert kept_wordings(rows, {i: rows[i] for i in kept}, listed, {'keys': receipt}) == wordings
+    current = current_receipt(rows, {'keys': receipt})
+    assert kept_wordings(rows, {i: rows[i] for i in kept}, listed, current) == wordings
 
 
 @pytest.mark.parametrize(

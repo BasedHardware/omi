@@ -44,7 +44,7 @@ from utils.sync.repeat_work_metrics import (
 
 import database._client as db_client_module
 from database import redis_db
-from database.action_item_refresh import forget_replaced
+from database.action_item_refresh import record_replaced, replaceable
 from database.conversation_markers import deleted_ids
 from database.conversation_effect_fence import (
     ConversationEffectFenced,
@@ -2343,12 +2343,13 @@ def _write_action_items(
     # A task that survives re-extraction keeps its id and export marker (no re-send).
     identity = plan_replacement(conversation.id, action_items_data, old_items, trigger)
     old_ids = [item['id'] for item in old_items]
+    replaced: set[str] = set()
     if old_ids:
         # An unreadable marker raises here, before the old tasks go: the write below could not replace them.
         if deleted_after_wait(uid, conversation.id):
             return
         delete_action_item_vectors_batch(uid, old_ids)
-        forget_replaced(uid, conversation.id, [i for i in old_ids if i not in identity.reused_ids])
+        replaced = replaceable(uid, conversation.id)
     action_items_db.delete_action_items_for_conversation(uid, conversation.id)
     try:
         for item in old_items:
@@ -2373,6 +2374,12 @@ def _write_action_items(
         )
     except ConversationEffectFenced:
         return
+    try:
+        if replaced:
+            record_replaced(uid, conversation.id, replaced, dict(zip(action_item_ids, identity.items)))
+    except Exception as e:
+        # The tasks are written. Without the record later words only cannot bring a replaced one back.
+        logger.error(f"Error recording replaced tasks for {conversation.id}: {type(e).__name__}")
     _deliver_written_action_items(uid, conversation, identity, action_item_ids)
 
 
