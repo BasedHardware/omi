@@ -106,6 +106,10 @@ class _CustomVocabularyPageState extends State<CustomVocabularyPage> {
                 child: TextField(
                   controller: _vocabularyController,
                   enabled: !isAdding,
+                  // A single-line field strips pasted newlines before we can split the list.
+                  minLines: 1,
+                  maxLines: 2,
+                  textInputAction: TextInputAction.done,
                   style: OmiType.subhead,
                   decoration: InputDecoration(
                     hintText: l10n.vocabularyHint,
@@ -153,19 +157,25 @@ class _CustomVocabularyPageState extends State<CustomVocabularyPage> {
                 final isPendingDelete = _pendingDeletions.contains(word);
 
                 return Container(
-                  padding: const EdgeInsets.only(left: 14),
+                  padding: const EdgeInsetsDirectional.only(start: 14),
                   decoration: BoxDecoration(
                     color: isPendingDelete ? OmiColors.surface1 : OmiColors.surface2,
-                    borderRadius: OmiRadius.pillAll,
+                    borderRadius: OmiRadius.xlAll,
                   ),
                   child: Row(
                     mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.end,
                     children: [
-                      Text(
-                        word,
-                        style: OmiType.subhead.copyWith(
-                          color: isPendingDelete ? OmiColors.textTertiary : OmiColors.textPrimary,
-                          fontWeight: FontWeight.w500,
+                      Flexible(
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(vertical: OmiSpacing.sm),
+                          child: Text(
+                            word,
+                            style: OmiType.subhead.copyWith(
+                              color: isPendingDelete ? OmiColors.textTertiary : OmiColors.textPrimary,
+                              fontWeight: FontWeight.w500,
+                            ),
+                          ),
                         ),
                       ),
                       if (isPendingDelete)
@@ -198,8 +208,7 @@ class _CustomVocabularyPageState extends State<CustomVocabularyPage> {
     final input = _vocabularyController.text;
     if (input.trim().isEmpty) return;
 
-    // Parse comma-separated words; Chinese and Japanese input types ， or 、 for a comma.
-    final words = input.split(RegExp(r'[,，、]')).map((w) => w.trim()).where((w) => w.isNotEmpty).toList();
+    final words = input.split(RegExp(r'[,，、\r\n]')).map((w) => w.trim()).where((w) => w.isNotEmpty).toList();
 
     if (words.isEmpty) return;
 
