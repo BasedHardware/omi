@@ -1,6 +1,6 @@
 """Restrictive lease revocation for privacy-fenced work, without resurrection."""
 
-from typing import Any
+from typing import Any, Iterable
 from utils.observability.queue_flow_transaction import track_queue_transaction
 from database import batch_pipeline_queue_flow as flow
 from google.cloud import firestore
@@ -11,6 +11,7 @@ from database.batch_pipeline_privacy import (
     BatchPrivacyBlocked,
     BatchPrivacyReason,
     assert_batch_write_allowed,
+    privacy_owner_key,
 )
 from database.batch_pipeline_shadow_hook import mirror_refresh
 from database.batch_privacy_write_authority import job_privacy_conversation_ids
@@ -153,6 +154,57 @@ def retire_deleted_conversation_head(client: Any, namespace: str, segment_id: st
         transaction.update(reference, update)
         touched.append(('jobs', segment_id))
         return reason.value
+
+    retired = retire(client.transaction())
+    if retired:
+        mirror_refresh(namespace, touched)  # A2 shadow: no-op unless shadow mode
+    return retired
+
+
+def retire_deleted_held_units(
+    client: Any, namespace: str, uid: str, conversation_id: str, segment_ids: Iterable[str], now: float
+) -> int:
+    """Close the held units of a recording whose owner deleted what they cover; return how many.
+
+    Nothing else releases such a hold, so the units would stay ``allowance_held`` forever. They become
+    ``conversation_deleted`` dead heads, never owner-cancelled and never linked to a replay conversation. Once the
+    recording itself is deleted, ``Store.run`` refuses any write for it, so like the retirement above this one only
+    makes rows terminal and runs beside the store. The account's own erasure owns the units of a deleted account.
+    """
+    from database.conversation_effect_fence import AccountUnavailable, require_active_account
+
+    jobs = client.collection(f'{namespace}_jobs')
+    hold_ref = client.collection(f'{namespace}_allowance_holds').document(privacy_owner_key(uid))
+    touched: list[tuple[str, str]] = []
+
+    @track_queue_transaction(firestore.transactional)
+    def retire(transaction):
+        touched.clear()
+        try:
+            require_active_account(transaction, client, uid)
+        except AccountUnavailable:
+            return 0
+        held = []
+        for snapshot in client.get_all([jobs.document(key) for key in segment_ids], transaction=transaction):
+            job = snapshot.to_dict() or {}
+            if (
+                job.get('owner_id') == uid
+                and job.get('state') == 'allowance_held'
+                and not job.get('local_replay_conversation_id')
+                and (job.get('projection_binding') or {}).get('record_origin')
+                and job.get('conversation_id') == conversation_id
+            ):
+                held.append((snapshot.reference, job))
+        hold = hold_ref.get(transaction=transaction)
+        update = deleted_head_update(now)
+        for reference, job in held:
+            flow.stage_job(transaction, job, {**job, **update})
+            transaction.update(reference, update)
+            touched.append(('jobs', reference.id))
+        if held and hold.exists:
+            left = max(0, int((hold.to_dict() or {}).get('held_count') or 0) - len(held))
+            transaction.update(hold_ref, {'held_count': left, 'active': left > 0})
+        return len(held)
 
     retired = retire(client.transaction())
     if retired:

@@ -288,7 +288,7 @@ def clear_legal_hold_deferral(uid: str, conversation_id: str, *, firestore_clien
 def marked_by_merge(uid: str, conversation_id: str) -> bool:
     """A merge removed this card with the one that had absorbed it. The owner did not delete it."""
     mark = db.collection('users').document(uid).collection(COLLECTION).document(conversation_id).get()
-    return bool((mark.to_dict() or {}).get('sync_merged_into'))
+    return recording_cuts.written_by_merge(mark.to_dict() or {})
 
 
 def defer_audio_erasure(uid: str, conversation_id: str, *, source_ids: List[str]) -> None:

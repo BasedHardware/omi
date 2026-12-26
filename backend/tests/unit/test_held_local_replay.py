@@ -5,7 +5,7 @@ from __future__ import annotations
 from copy import deepcopy
 from datetime import datetime, timedelta, timezone
 from typing import Any
-from unittest.mock import Mock
+from unittest.mock import ANY, Mock
 
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
@@ -47,6 +47,8 @@ class _FakeTx(FirestoreTransaction):
 
 
 class _FakeBatchStore:
+    namespace = 'batch_pipeline_test_held'
+
     def __init__(self):
         self.client = StrictFirestore()
         self.conversations = _FakeConversationStore()
@@ -726,16 +728,18 @@ def test_retry_after_the_replay_conversation_is_deleted_is_not_already_committed
 
 
 @pytest.mark.parametrize('gone', ['soft_deleted', 'erased'])
-def test_deleted_live_target_retires_its_held_units_without_owner_cancel(monkeypatch, gone):
-    from utils.batch_pipeline.owner_cancel import is_owner_cancelled
-
+@pytest.mark.parametrize(
+    'mark, closed', [({}, 2), ({}, 0), ({'kept_by_merge': True}, None), ({'sync_merged_into': 'x'}, None), (None, None)]
+)
+def test_only_a_target_its_owner_deleted_closes_its_held_units(monkeypatch, gone, mark, closed):
     store = _FakeBatchStore()
     store.seed_job('one', _live_job('owner', capture_at=1000, conversation_id='target'))
     store.seed_job('two', _live_job('owner', capture_at=1016, conversation_id='target'))
-    store.seed_job('other', _live_job('owner', capture_at=2000, conversation_id='kept'))
     conversations = _FakeConversationStore()
     if gone == 'soft_deleted':
         conversations.seed('owner', 'target', {'deleted': True, 'status': 'completed'})
+    if mark is not None:
+        store.client.rows['users', 'owner', 'deleted_conversations', 'target'] = mark
     invalidated: list[str] = []
     client = _make_client(
         monkeypatch,
@@ -745,20 +749,21 @@ def test_deleted_live_target_retires_its_held_units_without_owner_cancel(monkeyp
         conv_store=conversations,
         invalidated=invalidated,
     )
+    # What it writes is proved in the emulator tests.
+    close = Mock(return_value=closed)
+    monkeypatch.setattr(replay, 'retire_deleted_held_units', close)
+    counted = replay.HELD_REPLAY_DELETED_TEXT.labels(outcome='refused')
+    before = counted._value.get()
     result = client.post('/v2/sync-local-files/held-audio/commit', json=_commit_payload(['one', 'two']))
 
-    assert result.status_code == 404
     assert conversations.upsert_calls == 0
-    for seg in ('one', 'two'):
-        job = store.tables['jobs'][seg]
-        assert job['state'] == 'privacy_blocked'
-        assert job['privacy_blocked_reason'] == 'conversation_deleted'
-        assert 'owner_cancelled_at' not in job
-        assert 'local_replay_conversation_id' not in job
-        assert not is_owner_cancelled(job)
-    assert store.tables['jobs']['other']['state'] == 'allowance_held'
-    assert store.tables['allowance_holds'][replay.owner_key_for('owner')]['held_count'] == 1
-    assert invalidated == ['owner']
+    if closed is None:  # A merge, or nobody knows: the units stay held.
+        assert result.status_code == 409 and result.json()['detail'] == {'code': 'replay_not_persisted'}
+        assert not close.called and (invalidated, counted._value.get()) == ([], before)
+        return
+    assert result.status_code == 404
+    close.assert_called_once_with(store.client, store.namespace, 'owner', 'target', ('one', 'two'), ANY)
+    assert (invalidated, counted._value.get() - before) == ((['owner'], 1) if closed else ([], 0))
 
 
 def test_unknown_explicit_target_for_sync_units_keeps_them_held(monkeypatch):
