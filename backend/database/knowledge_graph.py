@@ -763,7 +763,7 @@ def merge_knowledge_graph_records(
                 assertion_labels is not None
                 and isinstance(label, str)
                 and label.strip()
-                and not label.strip().startswith('person:')
+                and not (original_id.startswith('person:') and label.strip() == original_id)
             ):
                 source = (assertion.memory_id, assertion.assertion_id, assertion.item_revision)
                 assertion_labels.setdefault(resolved_id, {})[source] = label
