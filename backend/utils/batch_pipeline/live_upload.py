@@ -163,6 +163,7 @@ class _WaitResponse(JSONResponse):
     handoff_held: bool = False
     awaiting_recovery: bool = False
     waiting_for_jobs: bool = False
+    archive_record_open: bool = False
 
 
 # A failed read or write is not an intentional wait, even though it shares the same
