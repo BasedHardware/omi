@@ -417,9 +417,5 @@ async def promote_desktop_channel(request: DesktopChannelPromotionRequest, secre
         )
     except ValueError as exc:
         raise HTTPException(status_code=409, detail=_sanitize_update_error(exc)) from exc
-    await run_blocking(
-        db_executor,
-        delete_generic_cache,
-        live_cache_key(request.platform, request.channel),
-    )
+    await run_blocking(db_executor, lambda: delete_generic_cache(live_cache_key(request.platform, request.channel)))
     return {"success": True, "pointer": pointer}
