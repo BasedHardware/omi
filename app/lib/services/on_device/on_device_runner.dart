@@ -885,8 +885,7 @@ class OnDeviceRunner with WidgetsBindingObserver {
     final generation = sync.sessionGeneration;
     final wals = (await sync.getAllWals()).where((w) => w.onDeviceConversation?['id'] == row.id).toList();
     if (wals.isEmpty) return false;
-    final json = row.toJson()..['on_device_provenance'] = wals.first.onDeviceConversation!['on_device_provenance'];
-    return sync.persistOnDeviceConversation(wals.first, json, generation, alsoFor: wals.sublist(1));
+    return sync.persistOnDeviceConversation(wals.first, row.toJson(), generation, alsoFor: wals.sublist(1));
   }
 
   Future<void> cancel() async {
