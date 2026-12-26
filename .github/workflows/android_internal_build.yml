@@ -314,6 +314,9 @@ jobs:
             exit 1
           fi
 
+      - name: Check signed ARM64 libraries
+        run: python3 scripts/check_arm64_bundle.py build/app/outputs/bundle/prodRelease/*.aab
+
       - name: Report Android build diagnostics
         if: always()
         working-directory: ${{ github.workspace }}

@@ -389,6 +389,35 @@ static setting broke publishing as soon as Play disagreed with it:
   code 1608 with no "already used" error: Play does not commit a rejected
   edit, so a failed attempt leaves nothing behind.
 
+### Android CPU compatibility
+
+After signing and before Play, the automatic and tagged Codemagic builds,
+the GitHub builder and the re-sign job run
+`python3 app/scripts/check_arm64_bundle.py path/to/signed.aab`. This also runs
+for verification-only builds. Use JDK 21 and Android NDK 28.2.13676358 under
+`ANDROID_HOME`. Keep the AAB digest and the per-library results with the release.
+
+The Armv8-A decoder checks executable sections in every packaged ARM64 shared
+object. The 1877 Whisper library fails on an inline LSE atomic, including
+the instruction at 0xbd924. The NDK outlined helpers must branch around LSE
+when the feature byte is zero and fall back to exclusive loads.
+Other optimized kernels can dispatch through tables far from the instruction.
+For these, `app/scripts/arm64_dispatch.json` pins the whole library and the
+ordered (address, word) pairs reported by the baseline decoder. Static
+decoding alone cannot prove runtime dispatch in stripped third-party code.
+
+A changed profile blocks publishing. Check the feature test and fallback in
+the matching source and binary, review every new site and replay the affected
+path on baseline hardware. Include that evidence with the profile change
+for independent review. Never refresh hashes solely to turn a failed check green.
+
+Before each 10% rollout, use the same Play bundle on a physical Galaxy A05s
+without HWCAP_ATOMICS in Test Lab. Require an installed ARM64 Whisper SHA-256
+matching the bundle and the expected words from synthetic audio. Keep test
+accounts isolated. A launch alone or an unavailable device is inconclusive.
+
+### Play upload receipts
+
 Internal publishing self-heals since 2026-11-22. `android-internal-auto` has
 no built-in `google_play` block; its last script step, "Publish to Google
 Play internal (self-healing review mode)", runs

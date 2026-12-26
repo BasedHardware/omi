@@ -96,6 +96,11 @@ jobs:
         if: always()
         run: rm -rf "$RUNNER_TEMP"/upload-key.*
 
+      - name: Check signed ARM64 libraries
+        run: |
+          python3 .github/scripts/install_android_ndk.py --ndk-version 28.2.13676358
+          python3 app/scripts/check_arm64_bundle.py "$RUNNER_TEMP/bundle/app-prod-release.aab"
+
       - name: Publish to Google Play internal
         if: ${{ inputs.upload }}
         env:

@@ -1,0 +1,83 @@
+{
+  "base/lib/arm64-v8a/libcrashlytics-common.so": {
+    "sha256": "db3c33bc6e1c0d049466280c32bd7419f9708f53ca8f5f95d584ef281996918f",
+    "sites": 4,
+    "sites_sha256": "e0bbf1633211f475a73da2d07aca0bd9717c7ebf392326bb40550e114fdc4236",
+    "dispatch": [
+      "NDK outlined atomics"
+    ]
+  },
+  "base/lib/arm64-v8a/libcrashlytics-handler.so": {
+    "sha256": "810521d2e125c4f87a8bd5fa70e73877dd832494acac9e9f86734258f359935f",
+    "sites": 2,
+    "sites_sha256": "e4d9565d42b5b651b31a2c33a29d80e24cf74db28090a860becf83db32c75237",
+    "dispatch": [
+      "NDK outlined atomics"
+    ]
+  },
+  "base/lib/arm64-v8a/libcrashlytics.so": {
+    "sha256": "cad4bd6e1a6fb97cea9d02ac3f2c9c0e90c62064f7b018cf26b0a806e1489b6e",
+    "sites": 2,
+    "sites_sha256": "22bc41ef10abbdb9305f3dccc1c5314d3394cc2dbe69bf058f0207928943232b",
+    "dispatch": [
+      "NDK outlined atomics"
+    ]
+  },
+  "base/lib/arm64-v8a/libflutter.so": {
+    "sha256": "0680804f3df20a375e3ef8a99c84a27eba8a991b2171733aaec75967c573ac0c",
+    "sites": 2936,
+    "sites_sha256": "0dc8f64b5fce129f422cbd4af547b22d6038f79c445c5799a70af4e580686c42",
+    "dispatch": [
+      "NDK outlined atomics",
+      "libunwind tagged frame",
+      "engine accelerated codecs and checksums"
+    ]
+  },
+  "base/lib/arm64-v8a/libonnxruntime.so": {
+    "sha256": "b67e18edab9f63f8672c2d4843266e226558099f1aaefe66bd033fdbe365987b",
+    "sites": 10750,
+    "sites_sha256": "05e98cb10f330ac3e70d378a317f8dbb73ce6e7c08c1348e2192a38038fba1af",
+    "dispatch": [
+      "NDK outlined atomics",
+      "libunwind tagged frame",
+      "ONNX Runtime 1.23.2 CPU kernels"
+    ]
+  },
+  "base/lib/arm64-v8a/libsherpa-onnx-c-api.so": {
+    "sha256": "991f271b31788a367b8cdca14768ed6ca9efeda2f9225ecb40eaf02b833641c7",
+    "sites": 4,
+    "sites_sha256": "7fc79f4aa09383c95d3dd9e7f4aab8a609d003e092a97e309b8e6d1ae133a460",
+    "dispatch": [
+      "NDK outlined atomics",
+      "libunwind tagged frame"
+    ]
+  },
+  "base/lib/arm64-v8a/libsherpa-onnx-cxx-api.so": {
+    "sha256": "112dc8cc97762bf62e7623e58703b7f3fbafc82c915fb41528c4b79011c00eed",
+    "sites": 6,
+    "sites_sha256": "4314a486633c9871eba09941846b9aa96a14e88a757d35fa4c56de4052956e78",
+    "dispatch": [
+      "NDK outlined atomics",
+      "libunwind tagged frame"
+    ]
+  },
+  "base/lib/arm64-v8a/libtwilio_voice_android_so.so": {
+    "sha256": "e036948686fbd8df329f2161354913c9eba22099b823dd66db2ae462e1709c49",
+    "sites": 1342,
+    "sites_sha256": "9f038b042d42e2f1d220e2e4673cfa979cc2302a4970e28177c037fa6ab3f98b",
+    "dispatch": [
+      "NDK outlined atomics",
+      "libunwind tagged frame",
+      "Twilio accelerated codecs"
+    ]
+  },
+  "base/lib/arm64-v8a/libwhisper.so": {
+    "sha256": "9ac8b1b4e33bb29458e02ea2ec3d0b29d4bc07040ae33da2c10af23ccd809ac3",
+    "sites": 4,
+    "sites_sha256": "cad6d41b349302d901ee7a0382451773988c6bb36a0764b8a35129f089e58850",
+    "dispatch": [
+      "NDK outlined atomics",
+      "libunwind tagged frame"
+    ]
+  }
+}
