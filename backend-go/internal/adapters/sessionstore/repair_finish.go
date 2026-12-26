@@ -14,7 +14,7 @@ import (
 func (s *Store) FinishPage(ctx context.Context, after PublicationTarget) ([]PublicationTarget, PublicationTarget, error) {
 	rows, err := s.pool.Query(ctx, `WITH page AS MATERIALIZED (
  SELECT uid,conversation_id,blocked FROM session_record_retention
- WHERE (uid,conversation_id)>($1,$2) ORDER BY uid,conversation_id LIMIT 8)
+ WHERE (uid,conversation_id)>($1,$2) ORDER BY uid,conversation_id LIMIT 64)
  SELECT p.uid,p.conversation_id,COALESCE(s.session_id,'') FROM page p
  LEFT JOIN sessions s ON NOT p.blocked AND s.uid=p.uid AND s.target_conversation_id=p.conversation_id
  AND s.target_conversation_id<>'' AND s.kind='native_record' AND s.deleted_at IS NULL AND s.closed_at IS NULL
@@ -33,6 +33,10 @@ func (s *Store) FinishPage(ctx context.Context, after PublicationTarget) ([]Publ
 		}
 		if id != "" {
 			targets = append(targets, PublicationTarget{UID: next.UID, ID: id})
+			// Skip irrelevant keys cheaply, but keep the remote work bounded.
+			if len(targets) == 8 {
+				break
+			}
 		}
 	}
 	return targets, next, rows.Err()

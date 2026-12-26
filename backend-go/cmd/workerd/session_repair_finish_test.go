@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"fmt"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -81,6 +82,8 @@ func TestFinishRepairAcrossReplicas(t *testing.T) {
 
 func TestFinishRepairHonorsFences(t *testing.T) {
 	for name, fields := range map[string]map[string]any{
+		"no seal": {"record_sealed_at": nil}, "zero seal": {"record_sealed_at": 0}, "notes": {"summary_completed_at": "x"}, "merged": {"sync_merged_into": "o"}, "discarded": {"discarded": true},
+		"uploads open": {"record_upload_sessions": map[string]any{"a": 1}}, "failed": {"record_upload_failed": true}, "retained": {"retained_without_transcription_at": 5.0},
 		"deleted": {"deleted": true}, "locked": {"is_locked": true}, "new seal": {"record_upload_revision": 2}, "open": {"record_audio_closed": false}, "cancelled": {"v3_manual_end_requested": false}, "private": {"private_cloud_sync_enabled": false},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -93,5 +96,81 @@ func TestFinishRepairHonorsFences(t *testing.T) {
 				t.Fatal("unsafe Finish")
 			}
 		})
+	}
+}
+
+func TestFinishRepairShownWords(t *testing.T) {
+	for _, stop := range []bool{false, true} {
+		for _, zero := range []bool{false, true} {
+			t.Run(fmt.Sprintf("stop=%t/zero=%t", stop, zero), func(t *testing.T) {
+				f := legacySilence(t, zero, stop)
+				seg := []any{map[string]any{"id": "p", "text": "live words", "start": 1.5, "end": 4.5, "speaker": "SPEAKER_00", "speaker_id": int64(0), "is_user": false}}
+				f.edit("recording", map[string]any{"transcript_segments": seg, "has_content": true})
+
+				text := f.rawTranscript()
+				for range 3 {
+					if err := f.runtime.repairFinishes(t.Context()); err != nil {
+						t.Fatal(err)
+					}
+				}
+				m := f.recording()
+				if m["v3_manual_end"] != true || m["record_transcription_empty"] != nil || m["v3_manual_finish_empty"] == true || f.rawTranscript() != text || f.count("SELECT paid_calls FROM owner_usage") != 1 {
+					t.Fatalf("end %v revision %v", m["v3_manual_end"], m["record_projection_revision"])
+				}
+			})
+		}
+	}
+}
+
+func TestFinishRepairReachesTailAfterRestart(t *testing.T) {
+	f := legacySilence(t, true, false)
+	for i := range 40 {
+		if _, err := f.pool.Exec(t.Context(), "INSERT INTO queue_tenants(uid) VALUES ($1)", fmt.Sprintf("a%03d", i)); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := f.pool.Exec(t.Context(), "INSERT INTO owner_usage(uid) VALUES ($1)", fmt.Sprintf("a%03d", i)); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := f.pool.Exec(t.Context(), "INSERT INTO session_record_retention(uid,conversation_id,blocked) VALUES ($1,'c',false)", fmt.Sprintf("a%03d", i)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for range 10 { // ten restarts, four passes each
+		pod := &sessionRuntime{finishCursor: initialFinishCursor(), store: f.store, privacy: f.privacy, gpu: f.runtime.gpu, records: f.runtime.records}
+		for range 4 {
+			if err := pod.repairFinishes(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	if f.recording()["v3_manual_end"] != true {
+		t.Fatal("missed recording after restart")
+	}
+}
+
+// Two parts: words published by the old worker, silence settled without a revision.
+func TestFinishRepairMixed(t *testing.T) {
+	f := openRecordFixture(t, nil)
+	f.edit("recording", map[string]any{"recording": true, "record_audio_closed": true, "private_cloud_sync_enabled": true, "record_upload_revision": 1, "record_sealed_at": f.finish.SealedAt,
+		"v3_manual_end_requested": true, "v3_finish_no_pointer_recording": true, "has_content": true, "record_projection_revision": 1, "sync_batch_session_revision": 1})
+	wire := recordAdmission(f.audio, sessionRecordWire{Kind: session.NativeRecord, RecordRanges: f.ranges})
+	c := wire.Chunks[0]
+	c.Capture += 6
+	wire.Chunks = append(wire.Chunks, c)
+	if code := f.post(f.uid, wire); code != 200 {
+		t.Fatal(code)
+	}
+	f.settleRecord(false)
+	if _, err := f.pool.Exec(t.Context(), "UPDATE session_chunks SET result=NULL,speech_seconds=0,result_revision=NULL WHERE capture_start_s=(SELECT max(capture_start_s) FROM session_chunks); UPDATE sessions SET revision=1,flushed=1,dirty_since=NULL,conversation_id=target_conversation_id"); err != nil {
+		t.Fatal(err)
+	}
+	text := f.rawTranscript()
+	for range 3 {
+		if err := f.runtime.repairFinishes(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if f.recording()["v3_manual_end"] != true || f.rawTranscript() != text || f.count("SELECT count(*) FROM session_chunks WHERE result_revision IS NULL") != 0 || f.count("SELECT paid_calls FROM owner_usage") != 2 {
+		t.Fatalf("end %v paid %d", f.recording()["v3_manual_end"], f.count("SELECT paid_calls FROM owner_usage"))
 	}
 }

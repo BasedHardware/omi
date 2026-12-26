@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"crypto/rand"
 	"errors"
 	"log/slog"
 	"maps"
@@ -11,6 +12,7 @@ import (
 
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/batchconv"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/sessionprivacy"
+	"github.com/BasedHardware/omi/backend-go/internal/adapters/sessionstore"
 	"github.com/BasedHardware/omi/backend-go/internal/queue"
 	"github.com/BasedHardware/omi/backend-go/internal/session"
 	"github.com/BasedHardware/omi/backend-go/internal/session/rules"
@@ -162,6 +164,18 @@ func (s *sessionRuntime) observeHandoff() {
 	if s.records.logger != nil {
 		s.records.logger.Warn("native record publication needs a rollover; session parked", "operation", "publish")
 	}
+}
+
+// Start replicas at different points in the owner index so frequent restarts
+// do not keep revisiting the first page. The normal scan wraps at the end.
+func initialFinishCursor() sessionstore.PublicationTarget {
+	const alphabet = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"
+	var prefix [5]byte
+	rand.Read(prefix[:])
+	for i := range prefix {
+		prefix[i] = alphabet[int(prefix[i])%len(alphabet)]
+	}
+	return sessionstore.PublicationTarget{UID: string(prefix[:])}
 }
 
 // Take the same subject lock and privacy checks as ordinary publication.

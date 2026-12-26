@@ -19,15 +19,20 @@ var errReadTaken = errors.New("recordings already read this minute")
 
 // Like the claim clock, this receipt is excluded from reservation sums, even
 // on old pods. Commit before Firestore, so failures also spend the minute.
-func (s *Store) takeRecordingRead(ctx context.Context, uid string) error {
-	tag, err := s.pool.Exec(ctx, `INSERT INTO session_audio_reservations(uid,request_key,period,state,seconds)
- VALUES($1,'claimat:recordings','','none',extract(epoch FROM statement_timestamp()))
- ON CONFLICT(uid,request_key) DO UPDATE SET seconds=excluded.seconds
- WHERE session_audio_reservations.seconds<=excluded.seconds-60`, uid)
-	if err == nil && tag.RowsAffected() == 0 {
-		return errReadTaken
+// The clock has no billing period. Its period column stores an ordinal for
+// usage passes so another replica can continue rotating the starting window.
+// An automatic release shares the minute but does not advance that ordinal.
+func (s *Store) takeRecordingRead(ctx context.Context, uid string, usage bool) (int, error) {
+	var turn int
+	err := s.pool.QueryRow(ctx, `INSERT INTO session_audio_reservations AS r(uid,request_key,period,state,seconds)
+ VALUES($1,'claimat:recordings',CASE WHEN $2 THEN '1' ELSE '' END,'none',extract(epoch FROM statement_timestamp()))
+ ON CONFLICT(uid,request_key) DO UPDATE SET seconds=excluded.seconds,
+ period=CASE WHEN $2 THEN (COALESCE(NULLIF(r.period,''),'0')::bigint+1)::text ELSE r.period END
+ WHERE r.seconds<=excluded.seconds-60 RETURNING COALESCE(NULLIF(period,''),'0')::bigint`, uid, usage).Scan(&turn)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return 0, errReadTaken
 	}
-	return err
+	return turn, err
 }
 
 type dueFile struct {
@@ -69,7 +74,7 @@ func (s *Store) resolveSpeech(ctx context.Context, uid string) error {
 			return err
 		}
 		due, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (d dueFile, err error) {
-			d.dated, d.due = true, true
+			d.dated = true
 			return d, row.Scan(&d.key, &d.at.start, &d.at.end, &d.by.source, &d.by.device, &d.settled, &d.period, &d.pastGrace)
 		})
 		if err != nil || len(due) == 0 {
@@ -136,6 +141,11 @@ func (s *Store) applyDue(ctx context.Context, uid string, due []dueFile, recorde
 	if len(recorded) == 0 {
 		return nil
 	}
+	// A publication can win the shared read just before a settlement.
+	// Let already available seconds fund checked holds in that case too.
+	if len(freed) == 0 && s.Plans.Clock != nil {
+		freed[s.Plans.Clock.Now().UTC().Format("2006-01")] = true
+	}
 	for period := range freed {
 		if err := s.releaseCompared(ctx, uid, period, recorded); err != nil {
 			return err
@@ -144,23 +154,41 @@ func (s *Store) applyDue(ctx context.Context, uid string, due []dueFile, recorde
 	return nil
 }
 
-// Give files past grace priority over held audio and files still in grace.
+// Give overdue files first turn, then alternate with newer files and
+// held audio when there is competing work. All share one read per minute.
 func (s *Store) compareDue(ctx context.Context, a queue.Admitting, due []dueFile) (map[session.IdempotencyKey]float64, error) {
 	if s.Plans == nil || s.Plans.Docs == nil {
 		return map[session.IdempotencyKey]float64{}, nil
 	}
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
 	defer cancel()
-	var old []dueFile
+	turn, err := s.takeRecordingRead(ctx, a.Tenant(), true)
+	if err != nil {
+		return nil, err
+	}
+	var old, other []coveredChunk
 	for _, d := range due {
 		if d.pastGrace {
-			old = append(old, d)
+			old = append(old, d.coveredChunk)
+		} else {
+			other = append(other, d.coveredChunk)
 		}
 	}
-	if len(old) > 0 {
-		return s.compareOverdue(ctx, a, old)
+	if len(old) == 0 || turn%2 == 0 {
+		held, err := s.coveredChunks(ctx, a.Tenant())
+		if err != nil {
+			return nil, err
+		}
+		for _, c := range held {
+			if !c.expired {
+				other = append(other, c)
+			}
+		}
+		if len(other) > 0 {
+			return s.comparePending(ctx, a, other, turn/2)
+		}
 	}
-	return s.recordedSeconds(ctx, a, nil, due...)
+	return s.comparePending(ctx, a, old, (turn-1)/2)
 }
 
 // While due, edge allowance minus Go reservations is exactly as for a file

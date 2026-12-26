@@ -70,12 +70,8 @@ func (w RecordWriter) finishFields(row session.Session, parts []session.FinishPa
 	if !c.silent && (r.ProjectionRevision == 0 || !truthy(m["has_content"])) {
 		return nil, false, nil
 	}
-	c.silent = c.silent && !truthy(m["has_content"]) && !truthy(m["transcript_segments"])
 	if c.silent {
-		next["record_projection_revision"] = r.ProjectionRevision + 1
-		for _, part := range parts {
-			rules.StampSilentRecord(next, part.Start, part.End)
-		}
+		c.silent = repairSilentProjection(next, parts, r.ProjectionRevision)
 	}
 	err := c.apply(next, row.ConversationID, w.Clock.Now(), func(id string) (session.FinishWindow, error) {
 		window, err := read.document("conversations/" + id)
@@ -101,4 +97,19 @@ func repairable(r session.RecordRow, revision int64, id string) bool {
 	return revision > 0 && r.UploadRevision.Is(revision) && r.ID == id && r.LaneOwner == session.RecordLaneOwner &&
 		r.Recording && r.Status == "completed" && r.AudioClosed && !r.UploadSessions && !r.UploadFailed && !r.AudioPartial &&
 		!r.Deleted && !r.Discarded && !r.Locked && !r.Retained && r.MergedInto == "" && r.ProtectionLevel != "private" && r.PrivateCloudSync
+}
+
+// A silent batch can complete a recording with live words. Only a genuinely
+// empty card gets empty spans. Preserve an existing projection of live words.
+func repairSilentProjection(next rules.AssignmentRow, parts []session.FinishPart, revision int64) bool {
+	empty := !truthy(next["has_content"]) && !truthy(next["transcript_segments"])
+	if empty || revision == 0 {
+		next["record_projection_revision"] = revision + 1
+	}
+	if empty {
+		for _, part := range parts {
+			rules.StampSilentRecord(next, part.Start, part.End)
+		}
+	}
+	return empty
 }

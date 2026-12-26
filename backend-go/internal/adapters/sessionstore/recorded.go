@@ -3,6 +3,7 @@ package sessionstore
 import (
 	"cmp"
 	"context"
+	"maps"
 	"math"
 	"slices"
 	"time"
@@ -68,7 +69,6 @@ type coveredChunk struct {
 	// dated is false for a chunk whose capture time is a guess or whose device ID does not name one
 	// phone, which cannot show a repeat, for one that is no phone upload and for one an operator cleared.
 	dated bool
-	due   bool // A truncated lookup must not make a pending charge final.
 }
 
 func (c coveredChunk) seconds() float64 { return c.at.end - c.at.start }
@@ -80,21 +80,20 @@ func scanCovered(row pgx.CollectableRow) (c coveredChunk, err error) {
 // recordedSeconds looks up how many seconds of each chunk a release may return are
 // already in the owner's conversations: zero when too few to matter, absent when not
 // looked up. It runs before the release takes a lock.
-func (s *Store) recordedSeconds(ctx context.Context, a queue.Admitting, copies map[stagedCopy]bool, due ...dueFile) (map[session.IdempotencyKey]float64, error) {
-	rows, err := s.pool.Query(ctx, coveredSQL, a.Tenant())
+func (s *Store) recordedSeconds(ctx context.Context, a queue.Admitting, copies map[stagedCopy]bool) (map[session.IdempotencyKey]float64, error) {
+	chunks, err := s.coveredChunks(ctx, a.Tenant())
 	if err != nil {
 		return nil, err
-	}
-	chunks, err := pgx.CollectRows(rows, scanCovered)
-	if err != nil {
-		return nil, err
-	}
-	// A repeat can free enough seconds for held audio. Include both sets
-	// in one read so the release need not wait another minute.
-	for _, d := range due {
-		chunks = append(chunks, d.coveredChunk)
 	}
 	return s.compareRecordings(ctx, a, chunks, copies)
+}
+
+func (s *Store) coveredChunks(ctx context.Context, uid string) ([]coveredChunk, error) {
+	rows, err := s.pool.Query(ctx, coveredSQL, uid)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, scanCovered)
 }
 
 func (s *Store) compareRecordings(ctx context.Context, a queue.Admitting, chunks []coveredChunk, copies map[stagedCopy]bool) (map[session.IdempotencyKey]float64, error) {
@@ -117,7 +116,7 @@ func (s *Store) compareRecordings(ctx context.Context, a queue.Admitting, chunks
 		case !c.dated:
 			out[c.key] = 0
 		// The oldest goes by what was read, or one crowded half day would block the rest.
-		case c.at.end <= through || (!compared && !c.due):
+		case c.at.end <= through || !compared:
 			out[c.key], compared = repeated(c.at, audio[c.by]), true
 		}
 	}
@@ -131,7 +130,7 @@ func (s *Store) readRecordings(ctx context.Context, a queue.Admitting, around []
 		return map[capture][]span{}, 0, nil
 	}
 	if automatic {
-		if err := s.takeRecordingRead(ctx, a.Tenant()); err != nil {
+		if _, err := s.takeRecordingRead(ctx, a.Tenant(), false); err != nil {
 			return nil, 0, err
 		}
 	}
@@ -144,7 +143,7 @@ func recordingStream(w span) docstore.Stream {
 		Fields: []string{"started_at", "finished_at", "source", "client_device_id", "has_content", "record_sealed_at", "record_units_landed_seal_at",
 			"sync_merged_from", "smart_merge", "external_data.merge_metadata", "audio_files", "record_audio_closed",
 			"record_upload_sessions", "record_upload_failed", "record_audio_partial", "record_transcription_empty",
-			"retained_without_transcription_at"},
+			"retained_without_transcription_at", "record_lane_owner", "recording", "status", "sync_merged_into"},
 		Filters: []docstore.Filter{{Field: "started_at", Operator: ">=", Value: moment(w.start)}, {Field: "started_at", Operator: "<=", Value: moment(w.end)}},
 		Orders:  []docstore.ScanOrder{{Field: "started_at"}},
 	}
@@ -273,26 +272,52 @@ func repeated(chunk span, spans []span) (seconds float64) {
 	return seconds
 }
 
-// compareOverdue reserves the read budget for pending files after grace.
-// Never infer a non-match from an unvisited window or an incomplete recording.
-func (s *Store) compareOverdue(ctx context.Context, a queue.Admitting, due []dueFile) (map[session.IdempotencyKey]float64, error) {
-	if err := s.takeRecordingRead(ctx, a.Tenant()); err != nil {
-		return nil, err
+// Group starts within half a day of the first capture. Chaining overlapping
+// lookbacks would let one crowded day block every subsequent day.
+type pendingWindow struct {
+	span
+	files []coveredChunk
+}
+
+func pendingWindows(files []coveredChunk, out map[session.IdempotencyKey]float64) []pendingWindow {
+	slices.SortFunc(files, func(a, b coveredChunk) int { return cmp.Compare(a.at.start, b.at.start) })
+	var windows []pendingWindow
+	for _, file := range files {
+		if !file.dated {
+			out[file.key] = 0
+			continue
+		}
+		start := file.at.start - 2*longestRecording
+		if n := len(windows); n == 0 || start-windows[n-1].start >= longestRecording {
+			windows = append(windows, pendingWindow{span: span{start, file.at.end}})
+		}
+		w := &windows[len(windows)-1]
+		w.end = max(w.end, file.at.end)
+		w.files = append(w.files, file)
 	}
-	var windows []span
-	for _, d := range due {
-		windows = append(windows, span{d.at.start - longestRecording, d.at.end})
+	return windows
+}
+
+func (s *Store) comparePending(ctx context.Context, a queue.Admitting, files []coveredChunk, turn int) (map[session.IdempotencyKey]float64, error) {
+	base := map[session.IdempotencyKey]float64{}
+	windows := pendingWindows(files, base)
+	if len(windows) == 0 {
+		return base, nil
 	}
-	windows = disjoint(windows)
-	windows = windows[:min(recordedWindows, len(windows))]
 	var out map[session.IdempotencyKey]float64
 	err := s.Plans.Docs.ReadTenant(ctx, a, func(tx docstore.TenantReadTx) error {
-		out = make(map[session.IdempotencyKey]float64)
+		out = maps.Clone(base)
 		remaining := recordedReads + 1
-		for i, w := range windows {
-			// Include starts on the preceding day for recordings spanning the night.
-			w.start -= longestRecording
-			used, err := compareWindow(tx, w, remaining/(len(windows)-i), due, out)
+		n := min(recordedWindows, len(windows))
+		for i := 0; i < n && remaining > 0; i++ {
+			w := windows[(turn+i)%len(windows)]
+			budget := remaining
+			// First try even distant empty windows. Later passes can
+			// spend the entire budget on the rotating first window.
+			if turn == 0 {
+				budget -= n - i - 1
+			}
+			used, err := compareWindow(tx, w, budget, out)
 			if err != nil {
 				return err
 			}
@@ -303,50 +328,61 @@ func (s *Store) compareOverdue(ctx context.Context, a queue.Admitting, due []due
 	return out, err
 }
 
-func compareWindow(tx docstore.TenantReadTx, w span, budget int, due []dueFile, out map[session.IdempotencyKey]float64) (int, error) {
-	audio := map[capture][]span{}
-	uncertain := map[capture][]span{}
-	used := 0
-	err := tx.StreamChildren(recordingStream(w), func(row docstore.ScanRow) (bool, error) {
+func compareWindow(tx docstore.TenantReadTx, w pendingWindow, budget int, out map[session.IdempotencyKey]float64) (int, error) {
+	audio, uncertain := map[capture][]span{}, map[capture][]span{}
+	used, through := 0, math.Inf(1)
+	stream := recordingStream(w.span)
+	stream.Limit = budget
+	err := tx.StreamChildren(stream, func(row docstore.ScanRow) (bool, error) {
 		used++
 		if used == budget {
+			through, _ = epoch(row.Fields["started_at"])
 			return true, nil
 		}
 		by, spans := conversationAudio(row)
-		if len(spans) > 0 {
+		if len(spans) > 0 && !unsettledRecording(row.Fields) {
 			audio[by] = append(audio[by], spans...)
 		} else {
 			noteIncomplete(uncertain, row)
 		}
 		return false, nil
 	})
-	if err != nil || used == budget {
+	if err != nil {
 		return used, err
 	}
 	for by, spans := range audio {
 		audio[by] = disjoint(spans)
 	}
-	for _, d := range due {
-		if d.at.start-2*longestRecording < w.start || d.at.end > w.end {
-			continue
-		}
+	for _, d := range w.files {
 		repeat := repeated(d.at, audio[d.by])
-		if repeat > 0 || !slices.ContainsFunc(uncertain[d.by], func(r span) bool { return r.start < d.at.end && r.end > d.at.start }) {
+		if repeat > 0 || (d.at.end <= through && !slices.ContainsFunc(uncertain[d.by], func(r span) bool { return r.start < d.at.end && r.end > d.at.start })) {
 			out[d.key] = repeat
 		}
 	}
 	return used, nil
 }
 
+func unsettledRecording(f map[string]any) bool {
+	sealed, _ := epoch(f["record_sealed_at"])
+	landed, _ := epoch(f["record_units_landed_seal_at"])
+	status := as[string](f["status"])
+	return sealed <= 0 || landed != sealed || f["record_audio_closed"] != true ||
+		(status != "" && status != "completed") || session.Truthy(f["record_upload_sessions"]) ||
+		session.Truthy(f["record_upload_failed"]) || session.Truthy(f["record_audio_partial"])
+}
+
 func noteIncomplete(uncertain map[capture][]span, row docstore.ScanRow) {
 	f := row.Fields
-	if f["record_sealed_at"] == nil && f["record_audio_closed"] == nil && f["record_upload_sessions"] == nil {
+	if f["record_sealed_at"] == nil && f["record_audio_closed"] == nil && f["record_upload_sessions"] == nil &&
+		f["record_lane_owner"] != session.RecordLaneOwner && f["recording"] != true && f["status"] != "in_progress" &&
+		f["smart_merge"] == nil && f["sync_merged_from"] == nil && f["sync_merged_into"] == nil &&
+		as[map[string]any](f["external_data"])["merge_metadata"] == nil && !session.Truthy(f["audio_files"]) {
 		return
 	}
 	by := capture{cmp.Or(as[string](f["source"]), "omi"), as[string](f["client_device_id"])}
 	start, _ := epoch(f["started_at"])
 	end, ok := epoch(f["finished_at"])
-	if !ok || end <= start {
+	if !ok || end <= start || unsettledRecording(f) {
 		end = math.Inf(1)
 	}
 	uncertain[by] = append(uncertain[by], span{start, end})
