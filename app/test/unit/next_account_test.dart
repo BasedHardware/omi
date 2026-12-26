@@ -89,9 +89,11 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
   test('every value Sign Out keeps has a declared owner that is not the account', () {
-    expect(kPreferencesKeptOnSignOut.difference(_kept.keys.toSet()), isEmpty,
+    // recordingChoicesToKeep always adds the pause requests.
+    final kept = {...kPreferencesKeptOnSignOut, SharedPreferencesUtil.pendantMuteRequestsKey};
+    expect(kept.difference(_kept.keys.toSet()), isEmpty,
         reason: 'declare whether the phone or the pendant owns it; an account value must not be kept');
-    expect(_kept.keys.toSet().difference(kPreferencesKeptOnSignOut), isEmpty);
+    expect(_kept.keys.toSet().difference(kept), isEmpty);
   });
 
   test('only code that handles the hardware reads the saved device without asking whose it is', () {
