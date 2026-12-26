@@ -68,7 +68,6 @@ func (f *resendFixture) readGone() {
 	clear(f.objects.staged)
 	f.gone.Store(true)
 	defer f.gone.Store(false)
-	f.failGPU(nil)
 	leases, err := f.gpu.claimVendor(f.t.Context(), session.Modulate)
 	if err != nil || len(leases) != 1 {
 		f.t.Fatalf("vendor claim: %v %v", leases, err)
@@ -82,12 +81,14 @@ func (f *resendFixture) readGone() {
 // send the recording again, and its minutes are taken once.
 func TestAHeldCopyThatIsGoneMayBeSentAgain(t *testing.T) {
 	f := newResendFixture(t)
+	f.gpu.store.WaiveServiceRecovery = true
 	handle := f.mustSend(0, clipAt(handoverKeyStart)).Handle
 	f.expireHolds()
 	f.objects.held = true
 	f.mustSend(600, clipAt(handoverKeyStart))
 	taken := f.reserved()
 	f.objects.held = false
+	f.failGPU(nil)
 	f.readGone()
 	if status, withheld := f.status(handle); status.Status != "failed" || status.Reason != "allowance_expired" || !withheld {
 		t.Fatalf("receipt of a copy that is gone: %+v withheld %t", status, withheld)
@@ -99,6 +100,56 @@ func TestAHeldCopyThatIsGoneMayBeSentAgain(t *testing.T) {
 		t.Fatalf("claimed %d", n)
 	}
 	f.want(session.Complete, session.GPU)
+	if f.one("SELECT count(*) FROM session_chunks WHERE service_recovery IS FALSE") != 1 {
+		t.Fatal("expired balance hold acquired a service waiver")
+	}
+}
+
+// A direct vendor claim has no earlier GPU failure to mark the recovery.
+func TestServiceRecoveryVendorCopyGone(t *testing.T) {
+	for _, enabled := range []bool{false, true} {
+		f := newResendFixture(t)
+		f.gpu.store.WaiveServiceRecovery = enabled
+		clip := clipAt(handoverKeyStart)
+		clip.Route = session.Modulate
+		clip.Metadata = []byte(`{"engine_epoch":1,"language":"xx","client_device_id":"ios_0123abcd","vendor_spans":[{"start":0,"end":9}]}`)
+		first := f.mustSend(600, clip)
+		old := f.want(session.Pending, session.Modulate).Object
+		f.readGone()
+		if f.reserved() != 0 || f.one("SELECT count(*) FROM session_chunks WHERE service_recovery") != 1 {
+			t.Fatalf("missing copy failed to return its grant or record recovery, enabled %t", enabled)
+		}
+		second := f.mustSend(600, clip)
+		if !second.Inserted || first.Handle != second.Handle || f.want(session.Pending, session.Modulate).Object.Generation == old.Generation {
+			t.Fatal("resend did not reopen the same receipt with a new generation")
+		}
+		if !f.vendor(session.Modulate, &countingVendor{words: heardWords()}) {
+			t.Fatal("no vendor work after resend")
+		}
+		f.want(session.Complete, session.Modulate)
+		f.exec("UPDATE session_chunks SET settled_at=now()-interval '24 hours'")
+		gross := f.one("SELECT speech_seconds FROM session_chunks")
+		if gross <= 0 || f.one("SELECT speech_seconds FROM owner_usage") != gross || f.one("SELECT paid_calls FROM owner_usage") != 1 {
+			t.Fatal("vendor cost or gross usage missing or duplicated")
+		}
+		want := gross
+		if enabled {
+			want = 0
+		}
+		for range 2 {
+			published, _, _, err := f.gpu.store.OwnerSpeech(t.Context(), "owner")
+			if err != nil {
+				t.Fatal(err)
+			}
+			var total float64
+			for _, seconds := range published {
+				total += seconds
+			}
+			if total != want || f.reserved() != want {
+				t.Fatalf("enabled %t published %v reserved %v want %v", enabled, total, f.reserved(), want)
+			}
+		}
+	}
 }
 
 // A new upload replaced the copy after the claim. The chunk stays open for the next claim to read it.

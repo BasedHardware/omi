@@ -134,6 +134,20 @@ func releaseWaived(ctx context.Context, tx pgx.Tx, uid string, key session.Idemp
 	return err
 }
 
+// Introductory grants reserve the full capture duration, even across month
+// boundaries. Consume the admission receipt once, in the same transaction
+// that completes the waiver or closes a lost copy before a new admission.
+func releaseIntro(ctx context.Context, tx pgx.Tx, uid string, key session.IdempotencyKey) error {
+	_, err := tx.Exec(ctx, `WITH returned AS (
+    UPDATE session_chunks c SET intro_receipt=NULL FROM session_audio_reservations r
+    WHERE c.uid=$1 AND c.chunk_key=$2 AND c.service_recovery AND c.recovery_eligible
+      AND r.uid=c.uid AND r.request_key=c.intro_receipt AND r.request_key='intro:'||r.period
+    RETURNING r.request_key, c.capture_end_s-c.capture_start_s AS duration)
+    UPDATE session_audio_reservations r SET seconds=GREATEST(0,r.seconds-g.duration)
+    FROM returned g WHERE r.uid=$1 AND r.request_key=g.request_key`, uid, key)
+	return err
+}
+
 // A closed grant can also be an expired attempt. A transcript is durable
 // only at its own revision. Silence and repeated failure reports carry no text.
 const matchingSettlement = `state=$4 AND
@@ -192,9 +206,12 @@ func (s *Store) settle(ctx context.Context, tx pgx.Tx, uid string, key session.I
 		if ordinary && recovered && s.WaiveServiceRecovery {
 			ordinary = false
 			if *charged != "" {
-				if err = releaseWaived(ctx, tx, uid, key, *charged); err != nil {
-					return false, err
-				}
+				err = releaseWaived(ctx, tx, uid, key, *charged)
+			} else {
+				err = releaseIntro(ctx, tx, uid, key)
+			}
+			if err != nil {
+				return false, err
 			}
 		}
 		due = ordinary && result.SpeechSeconds > 0 && *charged != "" && dated && !s.DisableRepeatCheck

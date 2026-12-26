@@ -268,6 +268,7 @@ const parkSQL = `WITH inputs AS (
  SELECT chunk_key,blocked OR ($3 AND $4::bigint=0 AND seconds>$5) AS held FROM inputs
  ), stamped AS (
  UPDATE session_chunks c SET ready_at=CASE WHEN d.held THEN 'infinity' ELSE c.ready_at END,
+ intro_receipt=CASE WHEN NOT d.held AND $6::text='' THEN NULLIF($7::text,'') END,
  recovery_eligible=NOT d.held,service_recovery=CASE WHEN d.held THEN false ELSE c.service_recovery END,
  allowance_deadline=CASE WHEN d.held THEN ` + parkDeadline + ` ELSE c.allowance_deadline END,
  metadata=CASE WHEN $4>0 THEN COALESCE(c.metadata,'{}'::jsonb)||jsonb_build_object('paid_until',$4)
@@ -336,7 +337,7 @@ func stampAdmission(ctx context.Context, tx pgx.Tx, uid string, kind session.Kin
 		}
 	}
 	var seconds float64
-	err := tx.QueryRow(ctx, parkSQL, uid, keys, terms.capped, terms.paidUntil, terms.remaining, terms.period).Scan(&seconds)
+	err := tx.QueryRow(ctx, parkSQL, uid, keys, terms.capped, terms.paidUntil, terms.remaining, terms.period, terms.receipt).Scan(&seconds)
 	if err != nil {
 		return err
 	}

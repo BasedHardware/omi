@@ -62,6 +62,7 @@ func (s *Store) CloseCopyGone(ctx context.Context, a queue.Admitting, held Lease
 		}
 		var period string
 		err := tx.QueryRow(ctx, `UPDATE session_chunks c SET state='failed',lease_until=NULL,
+			service_recovery=`+recoveryDecision+`,
 			settled_at=statement_timestamp(),allowance_deadline=statement_timestamp()
 			WHERE c.uid=$1 AND c.chunk_key=$2 AND c.reservation=$3 AND c.state='reserved'
 			  AND c.authorized_at IS NULL AND c.object_generation=$4
@@ -71,8 +72,14 @@ func (s *Store) CloseCopyGone(ctx context.Context, a queue.Admitting, held Lease
 			return nil
 		}
 		closed = err == nil
-		if err != nil || period == "" {
+		if err != nil {
 			return err
+		}
+		if period == "" {
+			if s.WaiveServiceRecovery {
+				return releaseIntro(ctx, tx, uid, held.Chunk.Key)
+			}
+			return nil
 		}
 		_, err = tx.Exec(ctx, settleReservedSQL, uid, period, grantKey+period)
 		return err
@@ -87,7 +94,7 @@ func (s *Store) CloseCopyGone(ctx context.Context, a queue.Admitting, held Lease
 // attempt gets its full time.
 const reopenExpiredSQL = `WITH reopened AS (
 	UPDATE session_chunks c SET state='pending',route=$3,object_uri=$4,object_generation=$5,attempts=0,
-		settled_at=NULL,allowance_deadline=NULL,service_recovery=COALESCE(c.service_recovery,false),ready_at=statement_timestamp(),
+		settled_at=NULL,allowance_deadline=NULL,intro_receipt=NULL,service_recovery=COALESCE(c.service_recovery,false),ready_at=statement_timestamp(),
 		metadata=(COALESCE($6::jsonb,'{}'::jsonb)-` + bindingKeys + `)||COALESCE((SELECT jsonb_object_agg(key,value)
 			FROM jsonb_each(c.metadata) WHERE key=ANY(` + bindingKeys + `)),'{}'::jsonb)
 			||CASE WHEN $7::boolean THEN '{"held_copy":true}'::jsonb ELSE '{}'::jsonb END
