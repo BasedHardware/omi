@@ -55,7 +55,8 @@ def test_sound_is_taken_back_once_another_deletion_is_done(phone, monkeypatch, b
     monkeypatch.setattr(resent_audio, 'GATE_WAITS', (0, 0, 0))
     phone.world.bucket.after = lambda *_args: phone.world.row.update(deleted_spans=_deleted(0, 26))
     assert phone.send() == 'later' and phone.asked == 1
-    assert len(phone.world.stored) == left  # A deletion that never ends leaves it to the erasure that this save owes.
+    # If that deletion never ends, the part stays until the recording is deleted.
+    assert len(phone.world.stored) == left
     assert phone.world.projected == []
 
 

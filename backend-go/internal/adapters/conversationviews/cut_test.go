@@ -105,6 +105,10 @@ func TestDetailCutUnread(t *testing.T) {
 	req.Header.Set("Authorization", apitest.Bearer(ownerID))
 	res := httptest.NewRecorder()
 	f.kit.Handler().ServeHTTP(res, req)
+	// The shell answers at the deadline, while the handler may still be on its way to the counter.
+	for wait := 0; wait < 250 && f.refusedDetail(reasonDeletionUnread) == 0; wait++ {
+		time.Sleep(20 * time.Millisecond)
+	}
 	if counted := f.refusedDetail(reasonDeletionUnread); res.Code != http.StatusGatewayTimeout || counted != 1 {
 		t.Errorf("%d, counted %v", res.Code, counted)
 	}

@@ -38,6 +38,7 @@ firestore_collections:
   audio_resend: {"retention_class": "user_data", "notes": "Stretches of recorded time a phone is asked to send again: times, piece keys, session and conversation ids, no sound or words. Under users/{uid}, so the account wipe erases it; a finished stretch is removed at once"}
   recording_sessions: {"retention_class": "internal_ttl:30d", "notes": "Live capture session bookkeeping"}
   import_jobs: {"retention_class": "internal_ttl:30d", "notes": "Import job state", "owner": "field:uid"}
+  conversation_search_index_jobs: {"retention_class": "user_data", "owner": "field:uid", "notes": "Pending search-index retries: account and conversation ids, no content. The worker deletes a row once the index confirms it"}
   conversation_finalization_jobs: {"retention_class": "internal_ttl:14d", "notes": "Finalization worker bookkeeping", "owner": "code"}
   processing_retry_claims: {"retention_class": "internal_ttl:7d", "notes": "Retry claim leases"}
   processing_attention_items: {"retention_class": "internal_ttl:30d", "notes": "Attention queue bookkeeping"}
@@ -73,6 +74,7 @@ firestore_collections:
   counts: {"retention_class": "user_data", "owner": "unreviewed", "notes": "Declared from code; retention and erasure not yet reviewed"}
   csat_config: {"retention_class": "user_data", "owner": "unreviewed", "notes": "Declared from code; retention and erasure not yet reviewed"}
   csat_ratings: {"retention_class": "user_data", "owner": "field:uid", "keep": ["platform", "score", "created_at"], "notes": "One rating per account and platform; the account wipe keeps the score unlinked and erases the comment"}
+  deletion_requests: {"retention_class": "user_data", "owner": "doc_id", "notes": "Mark set by Support: the owner asked for deletion and waits for it"}
   desktop_beta_admission: {"retention_class": "user_data", "owner": "unreviewed", "notes": "Declared from code; retention and erasure not yet reviewed"}
   desktop_beta_breakglass_audits: {"retention_class": "user_data", "owner": "unreviewed", "notes": "Declared from code; retention and erasure not yet reviewed"}
   desktop_preview_manifests: {"retention_class": "user_data", "owner": "unreviewed", "notes": "Declared from code; retention and erasure not yet reviewed"}

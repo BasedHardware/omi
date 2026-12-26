@@ -102,6 +102,7 @@ def test_encrypted_entity_summaries_and_video_transcripts_are_readable():
         ('entity_pages', review_store.encode_doc('uid', {'summary': 'about Ada'}), {'summary': 'about Ada'}),
         ('files', {'video': video}, {'video': {'duration_seconds': 3, 'transcript': 'spoken words'}}),
         ('files', {'name': 'a.pdf', 'video': None}, {'name': 'a.pdf', 'video': None}),
+        ('files', {'document_text': encryption.encrypt('typed words', 'uid')}, {'document_text': 'typed words'}),
     ):
         entry = registry.WITHHELD.get(path) or registry.USER_COLLECTIONS[path]
         assert isinstance(entry, registry.Export)

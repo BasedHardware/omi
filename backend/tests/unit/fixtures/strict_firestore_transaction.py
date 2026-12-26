@@ -36,6 +36,7 @@ from datetime import datetime, timezone
 from threading import RLock
 from typing import Any
 
+from google.cloud.firestore_v1.base_query import FieldFilter, Or
 from google.cloud.firestore_v1.transforms import SERVER_TIMESTAMP, Increment
 from google.cloud.firestore_v1.field_path import FieldPath
 
@@ -458,6 +459,8 @@ class StrictFirestoreCollection:
     def where(self, *args: Any, filter: Any = None) -> StrictFirestoreIdQuery | StrictFirestoreKeyRangeProbe:
         if args or filter is None:
             raise UnsupportedFirestoreOperationError(f'StrictFirestore supports only {_SUPPORTED_OPERATIONS}')
+        if isinstance(filter, Or):
+            return StrictFirestoreIdQuery(self._database, self._path).where_any(filter)
         if filter.field_path == '__name__':
             return StrictFirestoreKeyRangeProbe(self._database, self._path).where(filter=filter)
         return StrictFirestoreIdQuery(self._database, self._path).where(filter=filter)
@@ -557,9 +560,11 @@ class StrictFirestoreIdQuery:
         self._filters: tuple[tuple[str, str, Any], ...] = ()
         self._projection: tuple[str, ...] | None = None
         self._limit: int | None = None
+        self._any: Or | None = None
 
     def _copy(self) -> StrictFirestoreIdQuery:
         result = StrictFirestoreIdQuery(self._database, self._path)
+        result._any = self._any
         result._filters = self._filters
         result._projection = self._projection
         result._limit = self._limit
@@ -573,8 +578,28 @@ class StrictFirestoreIdQuery:
         result._filters += ((filter.field_path, filter.op_string, filter.value),)
         return result
 
+    def where_any(self, filter: Or) -> StrictFirestoreIdQuery:
+        """Flat equality-only disjunction; test_early_session_conflict_emulator.py proves the shape."""
+        for leaf in filter.filters:
+            if not isinstance(leaf, FieldFilter) or leaf.op_string != '==':
+                raise UnsupportedFirestoreOperationError(f'StrictFirestore supports only {_SUPPORTED_OPERATIONS}')
+            if leaf.field_path == '__name__':
+                # Production refuses a document-name branch without a composite index.
+                raise UnsupportedFirestoreOperationError(f'StrictFirestore supports only {_SUPPORTED_OPERATIONS}')
+        result = self._copy()
+        result._any = filter
+        return result
+
+    def _matches_any(self, value: dict[str, Any]) -> bool:
+        return self._any is None or any(
+            leaf.field_path in value and value[leaf.field_path] == leaf.value for leaf in self._any.filters
+        )
+
     def select(self, fields: tuple[str, ...]) -> StrictFirestoreIdQuery:
-        if fields and not (self._path[-1] == 'action_items' and fields == ('conversation_id',)):
+        if fields and not (
+            (self._path[-1] == 'action_items' and fields == ('conversation_id',))
+            or (self._any is not None and fields == ('status', 'engine'))
+        ):
             raise UnsupportedFirestoreOperationError(f'StrictFirestore supports only {_SUPPORTED_OPERATIONS}')
         result = self._copy()
         result._projection = fields
@@ -588,7 +613,7 @@ class StrictFirestoreIdQuery:
         return result
 
     def stream(self, *, transaction: StrictFirestoreTransaction | None = None):
-        if not self._filters or self._projection is None or self._limit is None:
+        if not (self._filters or self._any) or self._projection is None or self._limit is None:
             raise UnsupportedFirestoreOperationError(f'StrictFirestore supports only {_SUPPORTED_OPERATIONS}')
         if transaction is not None:
             if transaction._database is not self._database:
@@ -598,9 +623,13 @@ class StrictFirestoreIdQuery:
             raise UnsupportedFirestoreOperationError(f'StrictFirestore supports only {_SUPPORTED_OPERATIONS}')
         rows = []
         for path, value in sorted(self._database.rows.items()):
-            if path[:-1] == self._path and all(
-                field in value and (value[field] == expected if op == '==' else value[field] in expected)
-                for field, op, expected in self._filters
+            if (
+                path[:-1] == self._path
+                and self._matches_any(value)
+                and all(
+                    field in value and (value[field] == expected if op == '==' else value[field] in expected)
+                    for field, op, expected in self._filters
+                )
             ):
                 snapshot = StrictFirestoreSnapshot(
                     {field: value[field] for field in self._projection if field in value}
@@ -663,7 +692,8 @@ class StrictFirestoreTransaction:
             if (ref.path[0] in ('app_review_config', 'legal_holds') and len(ref.path) == 2) or (
                 len(ref.path) == 4
                 and ref.path[0] == 'users'
-                and ref.path[2] in ('memory_historical_overrides', 'summary_auto_retry', 'stt_cap_live_storage')
+                and ref.path[2]
+                in ('memory_historical_overrides', 'summary_auto_retry', 'processing_backlog', 'stt_cap_live_storage')
             ):
                 # App-review persists a complete top-level config snapshot with
                 # merge=True, preserving fields owned by other writers. A legal
@@ -671,6 +701,7 @@ class StrictFirestoreTransaction:
                 # release fields, release keeps placement fields). Historical
                 # memory overrides preserve fields owned by other writers. The automatic
                 # summary retry arm merges flat fields and keeps the sweep's attempt marker.
+                # A new backlog choice sets flat fields and empty maps, and Firestore writes an empty map whole.
                 # The held-audio month counter merges two flat numbers.
                 prior = deepcopy(self._database.rows.get(ref.path) or {})
                 prior.update(payload)

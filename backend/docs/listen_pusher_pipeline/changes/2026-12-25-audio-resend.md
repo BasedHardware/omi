@@ -24,8 +24,10 @@
   piece can be stored in parts; the account and the recording are read before each of them.
 - **A recording that changes while it is saved:** deleted, cut, hidden, merged, its cloud sync off or a line gone:
   nothing more is written and the answer is `later`. What was written since the last look is erased at once, those
-  objects only, by their generation (`Save.check_owner`). A deleted or merged recording and one under a hold are left
-  to the erasure that every save owes, because a merge may be copying the sound.
+  objects only, by their generation (`Save.check_owner`). While another deletion of the owner's runs, it tries again for
+  up to 14 s. In rare cases (that deletion runs longer, the server stops right after a write, the recording can't be read
+  twice in a row) one part stays until the recording or the account is deleted. A deleted or merged recording and one
+  under a hold are left to the erasure that every save owes, because a merge may be copying the sound.
 - **Switched off:** new requests get 404 at once. An upload that is already being stored finishes the recording it is at
   and starts no other.
 - **How much a phone still has:** `POST /v2/sync-local-files/audio-resend/{page}/held` takes a number of stretches and
