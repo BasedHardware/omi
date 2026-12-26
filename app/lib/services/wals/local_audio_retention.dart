@@ -58,6 +58,31 @@ class LocalAudioRetention {
   /// Kill switch: only an explicit `true` restores the legacy 30-day sweep for new installs.
   static const killSwitchFlag = 'local_audio_retention_v2_off';
 
+  static final _uploadWindowStart = DateTime.utc(2026, 12, 13, 16, 51).millisecondsSinceEpoch ~/ 1000;
+  static final _uploadWindowEnd = DateTime.utc(2026, 12, 23, 5, 10).millisecondsSinceEpoch ~/ 1000;
+  static final _uploadWindowKeptUntil = DateTime.utc(2027, 1, 31).millisecondsSinceEpoch ~/ 1000;
+
+  /// Below 2 GB free the other recordings go first; these only once less than this is free. New
+  /// recordings are refused below 512 MB, so they must go before that.
+  static const uploadWindowFloorBytes = 768 * 1024 * 1024;
+
+  /// Finished without the server ever confirming the sound, so this file may be the only copy:
+  /// released on a transcript match, transcribed on the phone, or written by an app that stored no
+  /// evidence.
+  static bool _lacksAudioEvidence(Wal wal) =>
+      !wal.playbackCopy && wal.syncedAt > 0 && wal.audioEvidence != WalAudioEvidence.serverAudio;
+
+  /// What automatic clean-up keeps past every age and size limit. Audio without evidence stays however
+  /// full the phone is. Recordings from these dates stay until January 31, unless it is nearly full:
+  /// the stored upload time alone cannot tell them (a reply without a job leaves it empty and a later
+  /// attempt replaces it), nor can the recording time (a device clock can run ahead).
+  static bool keepsUploadWindow(Wal wal, int nowSeconds, int? freeBytes) =>
+      _lacksAudioEvidence(wal) ||
+      (freeBytes == null || freeBytes >= uploadWindowFloorBytes) &&
+          nowSeconds < _uploadWindowKeptUntil &&
+          (wal.uploadedAt >= _uploadWindowStart || wal.syncedAt >= _uploadWindowStart) &&
+          (wal.timerStart <= _uploadWindowEnd || (wal.uploadedAt > 0 && wal.uploadedAt <= _uploadWindowEnd));
+
   final int days;
   final int capBytes;
 
@@ -113,6 +138,7 @@ class LocalAudioRetention {
     final age = nowSeconds - wal.syncedAt;
     return !wal.playbackCopy &&
         deletable(wal) &&
+        !keepsUploadWindow(wal, nowSeconds, null) &&
         wal.filePath?.endsWith('.bin') == true &&
         age >= defaultDays * Duration.secondsPerDay &&
         age >= confirmationGraceSeconds &&
