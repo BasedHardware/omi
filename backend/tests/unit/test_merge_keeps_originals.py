@@ -18,6 +18,7 @@ import pytest
 
 import database.action_items as action_items_db
 from database import (
+    action_item_refresh,
     audio_purge,
     batch_pipeline_purge,
     conversation_merge_jobs,
@@ -89,7 +90,8 @@ def world(audio_world, monkeypatch):  # noqa: F811
         world.removed.append((cid, world.labels()))
         world.rows.pop(cid, None)
 
-    def record_deletion(uid, cid, *, merged_into=None, voice_samples_too=None):
+    def record_deletion(uid, cid, *, merged_into=None, voice_samples_too=None, kept_by_merge=False):
+        assert kept_by_merge == bool(merged_into)
         assert not (merged_into and voice_samples_too)  # A merge keeps the voices too.
         markers[marker(cid)] = {'sync_merged_into': merged_into} if merged_into else BY_OWNER
 
@@ -106,6 +108,8 @@ def world(audio_world, monkeypatch):  # noqa: F811
         (merge, 'retraction_can_be_skipped', lambda *_a, **_k: True),
         (merge, 'delete_vector', nothing),
         (merge, '_purge_rederive_priors', nothing),
+        (merge, '_says_deleted_words', lambda *_a: False),
+        (action_item_refresh, 'undo_merge', lambda *_a, **_k: []),
         (action_items_db, 'get_action_items_by_conversation', lambda *_a: []),
         (action_items_db, 'delete_action_items_for_conversation', nothing),
         (conversations_db, 'delete_conversation_photos', nothing),
@@ -282,11 +286,11 @@ def test_a_rollback_that_cannot_return_an_original_keeps_its_row_and_is_repeated
     world.original('late', conversation_id='m1')
     with monkeypatch.context() as patch:
         patch.setattr(LocalBlob, 'patch', lost_connection)
-        assert merge.cleanup_failed_merge_target(UID, 'm1') is False
+        assert merge.cleanup_failed_merge_target(UID, 'm1', ['a', 'b']) is False
     assert 'm1' in world.rows and world.labels() == {'late': ('m1', None)}
     assert 'outcome=originals_not_moved exception_type=StoragePrefixPurgeError' in caplog.text
     assert 'raw-' not in caplog.text
-    assert merge.cleanup_failed_merge_target(UID, 'm1') is True
+    assert merge.cleanup_failed_merge_target(UID, 'm1', ['a', 'b']) is True
     assert 'm1' not in world.rows and world.labels() == {'late': ('multiple', '["a", "b"]')}
 
 
@@ -299,7 +303,7 @@ def test_a_rollback_keeps_an_original_that_arrives_while_it_runs(world, monkeypa
         world.original('late', conversation_id='m1')
 
     monkeypatch.setattr(merge, 'move_conversation_originals', move_and_receive)
-    assert merge.cleanup_failed_merge_target(UID, 'm1') is True
+    assert merge.cleanup_failed_merge_target(UID, 'm1', ['a', 'b']) is True
     assert 'm1' not in world.rows and world.labels() == {'late': ('m1', None)}
 
 
