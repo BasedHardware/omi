@@ -73,7 +73,7 @@ func (s sessionHTTP) usage(w http.ResponseWriter, r *http.Request, uid string) {
 func (s sessionHTTP) waiting(w http.ResponseWriter, r *http.Request, uid string) {
 	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
 	defer cancel()
-	waiting, err := s.store.OwnerWaiting(ctx, uid)
+	waiting, err := s.store.OwnerWaiting(ctx, uid, s.clock.Now())
 	if err != nil {
 		batchComputeError(w, http.StatusServiceUnavailable)
 		return

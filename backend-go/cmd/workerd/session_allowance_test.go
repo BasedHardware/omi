@@ -170,10 +170,13 @@ func TestWaitingIsReportedToItsOwnerOnly(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	ask := func(uid, signedPath string) *httptest.ResponseRecorder {
-		subject := base64.RawURLEncoding.EncodeToString([]byte(uid)) + ":" + strconv.FormatInt(now.Unix()+30, 10)
+	proof := func(uid, path string, expires time.Duration) string {
+		subject := base64.RawURLEncoding.EncodeToString([]byte(uid)) + ":" + strconv.FormatInt(now.Add(expires).Unix(), 10)
+		return signOwner(http.MethodGet, path, subject)
+	}
+	ask := func(signed string) *httptest.ResponseRecorder {
 		request := httptest.NewRequestWithContext(t.Context(), http.MethodGet, sessionWaitingPath, nil)
-		request.Header.Set("X-Omi-Session-Owner", signOwner(http.MethodGet, signedPath, subject))
+		request.Header.Set("X-Omi-Session-Owner", signed)
 		response := httptest.NewRecorder()
 		mux.ServeHTTP(response, request)
 		return response
@@ -183,14 +186,17 @@ func TestWaitingIsReportedToItsOwnerOnly(t *testing.T) {
 			Version int             `json:"version"`
 			Waiting json.RawMessage `json:"waiting"`
 		}
-		response := ask(uid, sessionWaitingPath)
+		response := ask(proof(uid, sessionWaitingPath, 30*time.Second))
 		if err := json.Unmarshal(response.Body.Bytes(), &reply); err != nil || response.Code != http.StatusOK || reply.Version != 1 || string(reply.Waiting) != want {
 			t.Fatalf("%s: %d %s: %v", uid, response.Code, response.Body, err)
 		}
 	}
-	// A proof signed for another route is no proof here.
-	if response := ask("owner", sessionUsagePath); response.Code == http.StatusOK {
-		t.Fatalf("a proof for usage was accepted: %s", response.Body)
+	for name, signed := range map[string]string{
+		"none": "", "for another route": proof("owner", sessionUsagePath, 30*time.Second), "expired": proof("owner", sessionWaitingPath, -time.Second),
+	} {
+		if response := ask(signed); response.Code == http.StatusOK {
+			t.Fatalf("proof %s was accepted: %s", name, response.Body)
+		}
 	}
 }
 

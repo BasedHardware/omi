@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"strings"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 
@@ -157,9 +158,6 @@ const matchingSettlement = `state=$4 AND
 // keepNoAudio is true for a chunk whose audio must go once it is transcribed: its owner has cloud sync off.
 const keepNoAudio = `(c.object_uri IS NOT NULL AND EXISTS (SELECT FROM session_owner_privacy o WHERE o.uid=c.uid AND o.purge_staging))`
 
-// ordinaryChunk is true for an uploaded file whose speech is charged here. Every other kind is charged where it was made.
-const ordinaryChunk = `c.kind='external_upload' AND NOT (COALESCE(c.metadata ? 'journal_generation',false) OR COALESCE(c.metadata ? 'journal_content',false) OR COALESCE(c.metadata ? 'hold_content',false))`
-
 const settleSQL = `UPDATE session_chunks c SET state=$4,result=$5,speech_seconds=$6,paid=$7,
 		metadata=CASE WHEN $8 THEN COALESCE(metadata,'{}'::jsonb) || '{"speech_detected_no_text":true}'::jsonb
 			WHEN $9<>'' THEN COALESCE(metadata,'{}'::jsonb) || jsonb_build_object('failure_reason',$9::text) ELSE metadata END,
@@ -168,7 +166,7 @@ const settleSQL = `UPDATE session_chunks c SET state=$4,result=$5,speech_seconds
 		WHERE uid=$1 AND chunk_key=$2 AND reservation=$3 AND state='reserved' AND authorized_at IS NOT NULL
 		  AND $6 <= capture_end_s-capture_start_s+0.0000625
 		RETURNING CASE WHEN COALESCE(c.metadata ? 'gpu_handover',false) THEN 'gpu' ELSE COALESCE(route,'') END,session_id,CASE WHEN c.kind='external_upload' THEN c.upload_ids END,` + byokChunk + `,
-		` + ordinaryChunk + `,
+		c.kind='external_upload' AND NOT (COALESCE(c.metadata ? 'journal_generation',false) OR COALESCE(c.metadata ? 'journal_content',false) OR COALESCE(c.metadata ? 'hold_content',false)),
 		COALESCE(c.metadata->'fresh'='true'::jsonb,false),
 		COALESCE(c.metadata->>'free_period',to_char(c.received_at AT TIME ZONE 'UTC','YYYY-MM')),COALESCE(c.metadata->>'free_period',''),
 		COALESCE(c.route,''),c.capture_end_s-c.capture_start_s,COALESCE(c.metadata ? 'recovery_metered',false),
@@ -292,19 +290,29 @@ func (s *Store) OwnerSpeech(ctx context.Context, uid string) (all, fresh, metere
 	return all, fresh, metered, rows.Err()
 }
 
-// waitingSQL leaves out a held chunk: it runs only once the owner's allowance has room for it.
-const waitingSQL = `SELECT COALESCE(c.metadata->>'free_period',to_char(c.received_at AT TIME ZONE 'UTC','YYYY-MM')),
- sum(CASE WHEN c.state='complete' THEN c.speech_seconds ELSE c.capture_end_s-c.capture_start_s END)
- FROM session_chunks c WHERE c.uid=$1 AND ` + ordinaryChunk + ` AND NOT ` + byokChunk + ` AND (c.state='reserved'
+// waitingSQL counts a held file in every month whose latest decision still gives seconds: Go
+// then releases it by itself, and charges it to that month. The minute more is for a release
+// that began in time and commits after it.
+const waitingSQL = `SELECT period,sum(seconds) FROM (
+ SELECT COALESCE(c.metadata->>'free_period',to_char(c.received_at AT TIME ZONE 'UTC','YYYY-MM')) AS period,
+ CASE WHEN c.state='complete' THEN c.speech_seconds ELSE c.capture_end_s-c.capture_start_s END AS seconds
+ FROM session_chunks c WHERE c.uid=$1 AND c.kind='external_upload' AND NOT ` + byokChunk + ` AND (c.state='reserved'
  OR (c.state='pending' AND NOT ` + parkedChunk + `) OR (c.state='complete' AND c.metadata ? 'speech_due'))
- GROUP BY 1`
+ UNION ALL
+ SELECT d.period,c.capture_end_s-c.capture_start_s FROM session_audio_reservations d
+ JOIN session_audio_reservations a ON a.uid=d.uid AND a.request_key=$3||d.period AND a.seconds>0
+ JOIN session_chunks c ON c.uid=d.uid AND c.kind='external_upload' AND c.state='pending'
+ WHERE d.uid=$1 AND d.request_key=$2||d.period AND d.seconds>=$4 AND NOT ` + byokChunk + ` AND ` + parkedChunk + `
+ ) AS files GROUP BY period`
 
-// OwnerWaiting is the most each month's receipt can still grow by without a new upload or a
-// release: the length of every file not transcribed yet, and the speech of one whose repeat
-// check is not over. A caller that needs both reads this before OwnerSpeech: a file that
-// settles in between is then in both, never in neither.
-func (s *Store) OwnerWaiting(ctx context.Context, uid string) (map[string]float64, error) {
-	rows, err := s.pool.Query(ctx, waitingSQL, uid)
+// OwnerWaiting is the most the owner's files can still add to each month without a new upload,
+// a release somebody asks for, or a failed file sent again by recovery. Files Python charges
+// itself, a journal's and those that were over the cap, are here until they are transcribed.
+// A caller that needs both reads this before OwnerSpeech: a file that settles in between is
+// then in both, never in neither.
+func (s *Store) OwnerWaiting(ctx context.Context, uid string, now time.Time) (map[string]float64, error) {
+	since := float64(now.Add(-claimTTL - time.Minute).Unix())
+	rows, err := s.pool.Query(ctx, waitingSQL, uid, claimAtKey, claimKey, since)
 	if err != nil {
 		return nil, err
 	}
