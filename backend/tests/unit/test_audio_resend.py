@@ -14,6 +14,7 @@ from google.cloud import firestore
 import pytest
 from starlette.requests import ClientDisconnect, Request
 
+from config.deleted_time import DeletedSpan
 from database import audio_resend
 from scripts import load_audio_resend_windows as loader
 from tests.unit.test_go_session_audio import (  # noqa: F401
@@ -195,6 +196,31 @@ def test_the_phones_files_become_the_missing_playable_audio(phone):
     assert phone.world.projected == [(UID, CID)] and phone.asked == 0
     assert phone.world.finished == 0  # A save workerd asked for keeps its own turn.
     assert phone.world.fetches == []
+
+
+@pytest.mark.parametrize('recording', [False, True])
+def test_sound_from_a_time_its_owner_deleted_is_not_asked_for_and_not_stored(phone, monkeypatch, recording):
+    """Also when the conversation still exists. It is stored once the time is taken back: no try and no day was spent."""
+    phone.world.row['recording'] = recording
+    window, spans = phone.window, [DeletedSpan(None, START + 12.0, START + 12.0)]
+    monkeypatch.setenv('DELETED_TIME_ENABLED', 'on')
+    monkeypatch.setattr(resent_audio, 'scoped_spans', Mock(side_effect=lambda _uid: tuple(spans)))
+    assert resent_audio.wanted(UID, 0) == ([], None)
+    assert phone.send(window=window) == 'later' and phone.world.stored == {} and phone.asked == 1
+    assert 'days' not in phone.pages[0]['windows'][window.partition('.')[2]]
+    resent_audio.scoped_spans.side_effect = TimeoutError()
+    assert resent_audio.wanted(UID, 0) == ([], None) and phone.send(window=window) == 'later'
+    resent_audio.scoped_spans.side_effect = [(), tuple(spans)]  # Set while the files were being proven.
+    assert phone.send(window=window) == 'later' and phone.world.stored == {}
+    spans.clear()
+    resent_audio.scoped_spans.side_effect = lambda _uid: ()
+    assert phone.send(window=window) == 'stored' and len(phone.world.stored) == 2
+
+
+def test_the_deleted_time_is_not_read_for_resent_sound_while_it_is_off(phone, monkeypatch):
+    monkeypatch.setenv('DELETED_TIME_ENABLED', 'off')
+    monkeypatch.setattr(resent_audio, 'scoped_spans', Mock(side_effect=AssertionError('the time was read')))
+    assert len(resent_audio.wanted(UID, 0)[0]) == 1 and phone.send() == 'stored'
 
 
 def test_real_opus_files_prove_their_pieces_and_other_opus_sound_does_not(world, tmp_path, monkeypatch):  # noqa: F811

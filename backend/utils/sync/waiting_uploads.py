@@ -4,6 +4,9 @@
 reason would be lost at the ordinary limit. Each refusal for a reason in ``KEEPS`` ("Retain local audio") of a
 file from ``RECORD_FROM`` on is recorded, and a recorded file passes the age check until ``MAXIMUM_AGE``;
 every later check still applies. The record is the only proof: without it the ordinary limit decides.
+
+Owners in the ``no-upload-age-limit`` cohort have no limit: their sound waited because the server took none
+(``no-server-text``), which leaves no record here.
 """
 
 from __future__ import annotations
@@ -18,6 +21,7 @@ from typing import Any
 
 from fastapi.responses import JSONResponse
 
+from config.rollout_cohorts import NO_UPLOAD_AGE_LIMIT_COHORT, in_rollout_cohort
 from database import waiting_uploads as store
 from database.sync_content_documents import LEDGER_RETENTION_DAYS
 from utils.request_validation import parse_sync_filename_timestamp
@@ -103,17 +107,19 @@ def _keep() -> JSONResponse:
 
 
 def past_limit(uid: str, names: Iterable[str], decision: SyncLaneDecision) -> JSONResponse | None:
-    """The answer to an upload past the ordinary age limit. None: every file past it is on record."""
+    """The answer to an upload past the ordinary age limit. None: every file past it is on record, or no limit."""
     verdict = 'refuse'
     captured = _captured(names, maximum_backfill_age_seconds(), time.time())
-    if captured and decision.maximum_age_seconds is not None and decision.maximum_age_seconds <= MAXIMUM_AGE:
-        try:
+    try:
+        if in_rollout_cohort(uid, NO_UPLOAD_AGE_LIMIT_COHORT):
+            verdict = 'admit'
+        elif captured and decision.maximum_age_seconds is not None and decision.maximum_age_seconds <= MAXIMUM_AGE:
             recorded, others = store.lookup(uid, captured)
             # The final refusal would make the phone give up this owner's older recorded files too.
             verdict = 'admit' if recorded else 'keep' if others else 'refuse'
-        except Exception as error:
-            logger.warning('event=waiting_upload_lookup outcome=error exception_type=%s', type(error).__name__)
-            verdict = 'keep'
+    except Exception as error:
+        logger.warning('event=waiting_upload_lookup outcome=error exception_type=%s', type(error).__name__)
+        verdict = 'keep'
     logger.info('event=waiting_upload_past_limit verdict=%s', verdict)
     if verdict == 'admit':
         return None

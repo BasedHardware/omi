@@ -14,7 +14,7 @@ from config.deleted_time import Mode, mode, parse_spans
 from database._client import get_firestore_client, run_transactional
 from database.account_deletion_marker import account_deletion_document
 from database.account_deletion_policy import account_deletion_marker_blocks_access
-from database.deleted_time import READ_SECONDS, reference
+from database.deleted_time import fetch, reference
 
 MAX_SPANS = 50
 # A recording is shorter than this, and speech that landed this long before the time was set may be built after it.
@@ -98,7 +98,7 @@ def _pick(rows: list[dict], index: int) -> dict:
 def read_document(uid: str, *, firestore_client: Any = None) -> dict[str, Any]:
     """The stored spans with who set them and why, for the Support command."""
     client = firestore_client if firestore_client is not None else get_firestore_client()
-    document = reference(client, uid).get(timeout=READ_SECONDS).to_dict()
+    document = fetch(uid, client=client)
     parse_spans(document)
     return document or {'version': 1, 'revision': 0, 'spans': []}
 
@@ -121,7 +121,7 @@ def _change(
     @transactional
     def body(transaction: Any) -> dict[str, Any]:
         account = user.get(transaction=transaction)
-        document = ref.get(transaction=transaction).to_dict()
+        document = fetch(uid, client=client, transaction=transaction)
         if not account.exists:
             raise DeletedTimeRefused('no such account')
         deletion = account_deletion_document(uid, firestore_client=client).get(transaction=transaction)

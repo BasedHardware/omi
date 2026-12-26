@@ -10,10 +10,15 @@ import runpy
 import subprocess
 import sys
 import time
-from typing import Any
 from types import SimpleNamespace
+from typing import Any
 from unittest.mock import MagicMock, Mock
 
+from google.api_core.exceptions import Aborted, DeadlineExceeded
+from google.auth.credentials import AnonymousCredentials
+from google.cloud import firestore
+from google.cloud.firestore_v1 import _helpers
+from google.cloud.firestore_v1.types import BatchGetDocumentsResponse, Document
 import pytest
 
 from config import deleted_time as rule
@@ -165,8 +170,8 @@ def body(response) -> dict:
     return json.loads(response.body)
 
 
-async def ask(*names: str, too_old: bool = False, platform: str = 'ios', version: str = '1.0.620+1900') -> door.Door:
-    return await door.judge(UID, names, too_old=too_old, platform=platform, app_version=version)
+async def ask(*names: str, platform: str = 'ios', version: str = '1.0.620+1900') -> door.Door:
+    return await door.judge(UID, names, platform=platform, app_version=version)
 
 
 async def status(*names: str, **given: Any) -> int | None:
@@ -174,11 +179,10 @@ async def status(*names: str, **given: Any) -> int | None:
     return answer and answer.status_code
 
 
-@pytest.mark.parametrize('too_old', [False, True])
-async def test_old_sound_stays_on_the_phone_whatever_its_age(account, too_old):
+async def test_old_sound_stays_on_the_phone_whatever_its_age(account):
     _, _, now = account
     before = counted(Site.UPLOAD, 'hold')
-    answer = (await ask(name(now - 400 * DAY), name(now - 11 * DAY), too_old=too_old)).answer
+    answer = (await ask(name(now - 400 * DAY), name(now - 11 * DAY))).answer
     assert answer.status_code == 409
     assert body(answer) == {'code': 'record_capture_conflict', 'detail': 'Retain local audio', 'retryable': False}
     assert counted(Site.UPLOAD, 'hold') == before + 2
@@ -211,10 +215,10 @@ async def test_a_file_that_waited_passes_the_age_limit_once_the_time_is_taken_ba
     times, _, now = account
     times.lifted, times.spans = times.spans, []
     waited, other = name(now - 95 * DAY), name(now - 5 * DAY)
-    assert (await ask(waited, too_old=True)) == door.Door(passes_age=True)
-    assert (await ask(other, too_old=True)) == door.Door()
-    assert await status(waited, other, too_old=True) == 413
-    assert (await ask(waited, other)) == door.Door()
+    assert (await ask(waited)) == door.Door(passes_age=True)
+    assert (await ask(other)) == door.Door()
+    both = await ask(waited, other)
+    assert (both.answer, both.passes_age) == (None, False) and both.if_too_old.status_code == 413
 
 
 @pytest.mark.parametrize('doubted', ['clock_run', 'before_2024', 'future', 'no_date'])
@@ -228,7 +232,7 @@ async def test_sound_without_a_sure_date_is_held_for_as_long_as_the_time_stands(
     }
     assert await status(names[doubted]) == 409
     monkeypatch.setattr(door.time, 'time', lambda: now + 200 * DAY)
-    assert await status(names[doubted], too_old=True) == 409
+    assert await status(names[doubted]) == 409
 
 
 async def test_a_deleted_period_leaves_older_and_newer_sound_alone(account):
@@ -303,7 +307,7 @@ async def test_off_reads_nothing_and_says_nothing(account, monkeypatch, caplog, 
     counts = Mock()
     monkeypatch.setattr(door, 'observe', counts)
     with caplog.at_level('DEBUG'):
-        assert await ask(name(now - 40 * DAY), too_old=True) == door.Door()
+        assert await ask(name(now - 40 * DAY)) == door.Door()
     read.assert_not_called()
     counts.assert_not_called()
     assert not [record for record in caplog.records if record.name == door.__name__]
@@ -366,6 +370,7 @@ def test_a_failing_list_still_clears_the_others_for_six_hours():
     assert accounts.after(3600) == (False, True)
     loads = accounts.loads
     assert accounts.after(10) == (False, True) and accounts.loads == loads
+    assert not accounts.scope.clears('without', within=stored.SCOPE_SECONDS)
     assert accounts.after(6 * 3600) == (False, False)
 
 
@@ -376,29 +381,99 @@ def test_without_a_whole_list_every_account_is_looked_up(names, error):
     assert accounts.after(0) == (False, False)
 
 
-@pytest.fixture
-def lookup(monkeypatch):
-    monkeypatch.setattr(stored, 'scope', Accounts().scope)
-
-
-@pytest.mark.usefixtures('lookup')
-def test_an_account_that_never_deleted_anything_is_not_read_at_all():
-    unreachable = Mock(collection=Mock(side_effect=TimeoutError()))
-    assert stored.scoped_times('without', firestore_client=unreachable) == AccountTimes()
-    with pytest.raises(TimeoutError):
-        stored.scoped_times('with', firestore_client=unreachable)
-
-
-def test_the_list_names_the_owners_and_nothing_else():
+@pytest.mark.parametrize('counted', [[[SimpleNamespace(value=2)]], [[SimpleNamespace(value=3)]], []])
+def test_the_list_names_the_owners_and_must_be_whole(counted):
+    """An answer that broke off, or none at all, would clear an account that has a deleted time."""
     client = MagicMock()
-    query = client.collection_group.return_value.select.return_value.limit.return_value
+    group = client.collection_group.return_value
     owners = [SimpleNamespace(reference=SimpleNamespace(parent=SimpleNamespace(parent=Mock(id=uid)))) for uid in 'ab']
-    query.stream.return_value = owners
-    assert stored.list_accounts(client) == {'a', 'b'}
-    client.collection_group.assert_called_once_with('deletion_times')
-    client.collection_group.return_value.select.assert_called_once_with([])
-    query.stream.return_value = owners * (stored.SCOPE_LIMIT // 2)
+    group.select.return_value.limit.return_value.stream.return_value = owners
+    group.count.return_value.get.return_value = counted
+    if counted and counted[0][0].value == 2:
+        assert stored.list_accounts(client) == {'a', 'b'}
+        client.collection_group.assert_called_once_with('deletion_times')
+        group.select.assert_called_once_with([])
+    else:
+        with pytest.raises(stored.DeletedTimeUnanswered):
+            stored.list_accounts(client)
+    group.select.return_value.limit.return_value.stream.return_value = owners * (stored.SCOPE_LIMIT // 2)
     assert stored.list_accounts(client) is None
+
+
+# ------------------------------------------------------------------ what the database answers
+
+AT = f'projects/synthetic/databases/(default)/documents/users/{UID}/deletion_times/current'
+STORED = {'version': 1, 'spans': [{'start': None, 'end': NOW, 'set_at': NOW}]}
+
+
+def found(name: str) -> BatchGetDocumentsResponse:
+    return BatchGetDocumentsResponse({'found': Document(name=name, fields=_helpers.encode_dict(STORED))}, read_time=NOW)
+
+
+def missing(name: str) -> BatchGetDocumentsResponse:
+    return BatchGetDocumentsResponse({'missing': name}, read_time=NOW)
+
+
+BROKEN = {
+    'nothing': [],
+    'only_a_time': [BatchGetDocumentsResponse(read_time=NOW)],
+    'another_found': [found(AT.replace(UID, 'somebody'))],
+    'another_missing': [missing(AT.replace(UID, 'somebody'))],
+    'timeout': DeadlineExceeded('late'),
+}
+
+
+@pytest.fixture
+def database(monkeypatch):
+    """The real client over a transport that answers what the test says, for an account that is or is not listed."""
+
+    def answers(given, *, listed: bool = True):
+        client = firestore.Client(project='synthetic', credentials=AnonymousCredentials())
+        get = Mock(side_effect=given) if isinstance(given, Exception) else Mock(side_effect=lambda **_: iter(given))
+        monkeypatch.setattr(client, '_firestore_api_internal', SimpleNamespace(batch_get_documents=get))
+        accounts = Accounts()
+        accounts.names = frozenset({UID} if listed else ())
+        monkeypatch.setattr(stored, 'scope', accounts.scope)
+        return client, get
+
+    return answers
+
+
+def test_found_and_missing_are_the_only_answers(database):
+    client, _ = database([found(AT)])
+    assert stored.read_spans(UID, firestore_client=client) == rule.parse_spans(STORED)
+    client, _ = database([missing(AT)])
+    assert stored.read_spans(UID, firestore_client=client) == ()
+
+
+@pytest.mark.parametrize('broken', BROKEN)
+@pytest.mark.parametrize('read', [stored.read_spans, stored.scoped_spans])
+def test_no_clear_answer_is_a_failed_read(database, broken, read):
+    client, _ = database(BROKEN[broken])
+    with pytest.raises((stored.DeletedTimeUnanswered, DeadlineExceeded)):
+        read(UID, firestore_client=client)
+
+
+@pytest.mark.parametrize('broken', BROKEN)
+def test_an_account_without_one_never_suffers_from_a_failed_read(database, broken):
+    client, get = database(BROKEN[broken], listed=False)
+    assert stored.scoped_spans(UID, firestore_client=client) == ()
+    get.assert_not_called()
+    assert stored.read_spans(UID, firestore_client=client) == ()
+    get.assert_called_once()
+
+
+def test_a_transaction_that_must_start_again_is_told_so(database):
+    client, _ = database(Aborted('contention'), listed=False)
+    with pytest.raises(Aborted):
+        stored.read_spans(UID, firestore_client=client)
+
+
+def test_a_damaged_time_is_never_cleared_by_the_list(database):
+    damaged = BatchGetDocumentsResponse({'found': Document(name=AT)}, read_time=NOW)
+    client, _ = database([damaged], listed=False)
+    with pytest.raises(DeletedTimeUnreadable):
+        stored.read_spans(UID, firestore_client=client)
 
 
 # ------------------------------------------------------------------ the Support command

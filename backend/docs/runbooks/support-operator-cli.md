@@ -137,7 +137,8 @@ Look twice: run `show`, compare the times with the owner's own words, then run t
 It is refused if anything changed in between. Check the account id against the ticket: a wrong one holds a stranger's
 sound until somebody lifts it.
 
-A new time is in force everywhere after five minutes. Before that, look at nothing the owner might still see.
+A new time is in force everywhere after five minutes. Before that, erase nothing and look at nothing the owner might
+still see: a server may still use its last list of accounts.
 
 The command erases nothing that is stored. Without `DELETED_TIME_ENABLED=on` where it runs, `ops.py` knows only `show`.
 Set it only when every server has it on too: `switch` is the setting of the command, not of the servers, and

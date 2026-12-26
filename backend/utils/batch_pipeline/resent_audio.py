@@ -24,10 +24,12 @@ from typing import Any, Callable, Literal, get_args
 from fastapi import HTTPException
 from prometheus_client import Counter
 
+from config import deleted_time
 from database import audio_resend, transcript_pointer
 from database.audio_timeline import chunk_span
 from database.batch_pipeline_privacy import BatchPrivacyBlocked
 from database.conversation_disclosure import disclose
+from database.deleted_time import scoped_spans
 from database.legal_holds import DestructiveOperationInProgress
 from database.missing_target_placement_reads import rows_touching
 from models.pre_pairing_quarantine import is_pre_pairing_quarantine_held
@@ -74,10 +76,11 @@ def wanted(uid: str, page: int) -> tuple[list[dict], int | None]:
     row = audio_resend.read(uid, page)
     if row is None or not _consented(uid, row):
         return [], None
+    outside = _outside_deleted_time(uid)
     windows = [
         {'id': f'{page}.{name}', 'start': window['start'], 'end': window['end']}
         for name, window in row['windows'].items()
-        if not _given_up(window)
+        if not _given_up(window) and outside(window)
     ]
     return sorted(windows, key=lambda window: window['start']), None if row['last'] else page + 1
 
@@ -93,6 +96,23 @@ def _given_up(window: dict) -> bool:
 
 def _consented(uid: str, row: dict) -> bool:
     return audio_resend.consent(uid) == row['consent']
+
+
+def _outside_deleted_time(uid: str) -> Callable[[dict], bool]:
+    """Whether a stretch lies outside the time its owner deleted. One that does not stays on its page and costs no day,
+    so that a phone is asked for it once the time is taken back. Without an answer all of them wait."""
+    if deleted_time.mode() is deleted_time.Mode.OFF:
+        return lambda _window: True
+    try:
+        spans = scoped_spans(uid)
+    except Exception as error:  # noqa: BLE001 - the phone asks again another day
+        logger.warning('event=audio_resend_deleted_time_unread exception_type=%s', type(error).__name__)
+        return lambda _window: False
+    return lambda window: all(
+        deleted_time.judge(spans, piece['start'], piece['end'] - piece['start'], trusted=True)
+        is deleted_time.Verdict.KEEP
+        for piece in window['pieces']
+    )
 
 
 def report(uid: str, page: int, held: int, held_seconds: float) -> None:
@@ -436,7 +456,7 @@ def receive(uid: str, window_id: str, paths: list[str], switched_on: Callable[[]
     if row is None or window is None:
         WINDOWS.labels('not_needed').inc()
         return 'not_needed'
-    if not _consented(uid, row):
+    if not _consented(uid, row) or not _outside_deleted_time(uid)(window):
         # Not finished: a hold may end, and the list a phone asks for next is empty until then.
         WINDOWS.labels('later').inc()
         return 'later'
@@ -450,7 +470,7 @@ def receive(uid: str, window_id: str, paths: list[str], switched_on: Callable[[]
             sessions.setdefault((piece['session'], piece['conversation_id']), []).append(piece)
     for (session, origin), group in sessions.items():
         # Read again: proving takes seconds, and the owner may have switched or deleted something meanwhile.
-        if switched_on() and _consented(uid, row):
+        if switched_on() and _consented(uid, row) and _outside_deleted_time(uid)(window):
             counts += _save_session(uid, session, origin, group, wavs, row['consent'])
         else:
             counts['later'] += len(group)

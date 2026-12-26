@@ -7,14 +7,16 @@ from unittest.mock import Mock
 
 import pytest
 
+from config.deleted_time import DeletedSpan
 from config.recorded_time_tolerances import CLOCK_SKEW_SECONDS
+from database.deleted_time import AccountTimes
 from routers import sync as router
 from tests.unit.test_batch_pipeline_audio import pcm
 from tests.unit.test_sync_capture_time_skew import client, _default_skew
 from tests.unit.test_sync_future_recovery_admission import admission, ordinary_intake_for_synthetic_audio
 from tests.unit.test_sync_receipt_clock_anchor import anchors, RECEIVED
 from utils.other import storage
-from utils.sync import pre_connection_gate as gate
+from utils.sync import deleted_time_door, pre_connection_gate as gate
 
 CREATED = int(RECEIVED) - 600
 BEFORE = CREATED - 3600
@@ -68,6 +70,28 @@ def test_sound_from_before_the_account_is_stored_and_not_transcribed(owner, tmp_
         assert [(key, raw) for key, raw, _ in state['stored']] == originals * attempt
     assert {details['reason'] for _, _, details in state['stored']} == {'before_account_created'}
     assert not state['staged']
+
+
+@pytest.mark.parametrize(
+    'switch,read,status',
+    [
+        ('on', Mock(return_value=AccountTimes((DeletedSpan(None, CREATED + 100.0, CREATED + 100.0),))), 409),
+        ('on', Mock(side_effect=TimeoutError()), 503),
+        ('on', Mock(return_value=AccountTimes()), 200),
+        ('off', Mock(side_effect=AssertionError('the time was read')), 200),
+    ],
+    ids=['deleted', 'unread', 'nothing_deleted', 'off'],
+)
+def test_a_deleted_time_is_asked_for_before_a_file_counts_as_delivered(
+    owner, tmp_path, monkeypatch, switch, read, status
+):
+    """A 200 lets the phone drop its file. So nothing is archived or acknowledged for an owner who deleted that time."""
+    http, state = owner
+    monkeypatch.setenv('DELETED_TIME_ENABLED', switch)
+    monkeypatch.setattr(deleted_time_door, 'scoped_times', read)
+    response = send(http, recording(tmp_path, BEFORE), recording(tmp_path, BEFORE + 60))
+    assert response.status_code == status, response.text
+    assert len(state['stored']) == (2 if status == 200 else 0) and not state['staged']
 
 
 def test_no_limit_is_read_for_it(owner, tmp_path, monkeypatch):

@@ -185,6 +185,27 @@ async def test_a_time_that_cannot_be_read_builds_nothing(account, monkeypatch):
     assert derived(account.strict) == []
 
 
+@pytest.mark.parametrize('listed', [True, False])
+async def test_an_answer_without_the_time_stops_only_the_commit_of_an_account_that_has_one(
+    account, monkeypatch, listed
+):
+    account.deletes()
+    get_all = account.strict.get_all
+
+    def leaves_it_out(references, **options):
+        return get_all([ref for ref in references if ref.path != PLACE], **options)
+
+    monkeypatch.setattr(account.strict, 'get_all', leaves_it_out)
+    monkeypatch.setattr(stored, 'scope', stored.AccountScope(lambda: frozenset({UID} if listed else ())))
+    if listed:
+        with pytest.raises(stored.DeletedTimeUnanswered):
+            await build(account, monkeypatch, 'on')
+        assert derived(account.strict) == []
+    else:
+        await build(account, monkeypatch, 'on')
+        assert len(words(derived(account.strict))) == 8
+
+
 # ------------------------------------------------------------------ Finish
 
 UNITS = [(5000.0, 60.0, b'new'), (1000.0, 60.0, b'old')]

@@ -36,10 +36,12 @@ SPLITS_BATCHES_FROM = (1, 0, 573, 0)
 
 @dataclass(frozen=True)
 class Door:
-    """``answer`` keeps the upload on the phone. ``passes_age``: every file only grew old while it was held."""
+    """``answer`` keeps the upload on the phone. The rest is for an upload that the ordinary age limit would refuse:
+    with ``passes_age`` every file only grew old while it was held, and ``if_too_old`` is the answer if some did."""
 
     answer: JSONResponse | None = None
     passes_age: bool = False
+    if_too_old: JSONResponse | None = None
 
 
 def _capture(name: str, now: float) -> float | None:
@@ -65,17 +67,14 @@ def _one_by_one() -> JSONResponse:
     )
 
 
-def _keep(uneven: bool, platform: str | None, app_version: str | None) -> Door:
+def _keep(uneven: bool, platform: str | None, app_version: str | None) -> JSONResponse:
     """``uneven``: the files of this request need different answers."""
     if uneven and _splits_batches(platform, app_version):
-        return Door(_one_by_one())
-    return Door(live_upload.deleted_time_conflict())
+        return _one_by_one()
+    return live_upload.deleted_time_conflict()
 
 
-async def judge(
-    uid: str, names: Sequence[str], *, too_old: bool, platform: str | None, app_version: str | None
-) -> Door:
-    """``too_old``: the ordinary age limit would refuse this upload."""
+async def judge(uid: str, names: Sequence[str], *, platform: str | None, app_version: str | None) -> Door:
     if deleted_time.mode() is Mode.OFF or not names:
         return Door()
     try:
@@ -90,8 +89,8 @@ async def judge(
     for verdict in verdicts if times.spans else ():
         observe(Site.UPLOAD, verdict)
     if Verdict.HOLD in verdicts:
-        return _keep(Verdict.KEEP in verdicts, platform, app_version)
-    if not (too_old and times.lifted):
-        return Door()
+        return Door(_keep(Verdict.KEEP in verdicts, platform, app_version))
     waited = [at is not None and deleted_time.may_touch(times.lifted, at) for at in starts]
-    return Door(passes_age=True) if all(waited) else _keep(True, platform, app_version) if any(waited) else Door()
+    if all(waited) or not any(waited):
+        return Door(passes_age=all(waited))
+    return Door(if_too_old=_keep(True, platform, app_version))

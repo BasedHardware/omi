@@ -362,6 +362,18 @@ def _reset_live_stt_fleet_health():
 
 
 @pytest.fixture(autouse=True)
+def _unbind_server_text_list():
+    """A test that binds the rollout runtime must not leave later tests an owner list that no one can read.
+
+    Such a list holds every owner's sound, as a production process does until its first read.
+    """
+    module = sys.modules.get('utils.stt.server_text')
+    if module is not None:
+        module._list = None
+    yield
+
+
+@pytest.fixture(autouse=True)
 def _restore_logging_disable():
     """Undo ``logging.disable`` left by a script ``main()`` under test.
 

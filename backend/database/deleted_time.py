@@ -4,8 +4,9 @@ It belongs to the account, never to a recorder: the next owner of a necklace doe
 with the account. Only a deletion of a period or of everything sets it. Deleting single conversations never does.
 
 Hardly any account has one. ``scoped_spans`` asks a list of those that do, so that nobody else waits for a lookup or
-is refused because of one. That list may be ``SCOPE_SECONDS`` old. The checks before a send and inside a commit read
-the document itself, so a time that was just set is never missed there.
+is refused because of one. That list may be ``SCOPE_SECONDS`` old. The checks before a send and inside a commit ask for
+the document itself, so a time that was just set is not missed there; only if that fails does the list answer for them.
+So whoever sets a time waits ``SCOPE_SECONDS`` before erasing anything.
 """
 
 from collections.abc import Callable
@@ -16,6 +17,8 @@ import math
 import threading
 import time
 from typing import Any
+
+from google.api_core.exceptions import Aborted, GoogleAPICallError, RetryError
 
 from config.deleted_time import (
     COLLECTION,
@@ -41,16 +44,44 @@ SCOPE_LIMIT = 2000
 _EPOCH = datetime(1970, 1, 1, tzinfo=timezone.utc)
 
 
+class DeletedTimeUnanswered(DeletedTimeUnreadable):
+    """The database answered without saying whether the document exists."""
+
+
 def reference(client: Any, uid: str) -> Any:
     return client.collection('users').document(uid).collection(COLLECTION).document(DOCUMENT)
+
+
+def fetch(uid: str, *, client: Any, transaction: Any = None) -> dict[str, Any] | None:
+    """The stored document, or None only when the database says that there is none.
+
+    ``DocumentReference.get`` turns an answer without any document into "does not exist". ``get_all`` leaves it out,
+    and refuses an answer about another document.
+    """
+    try:
+        answers = list(
+            client.get_all([reference(client, uid)], transaction=transaction, retry=None, timeout=READ_SECONDS)
+        )
+    except ValueError as error:
+        raise DeletedTimeUnanswered('another document') from error
+    if len(answers) != 1:
+        raise DeletedTimeUnanswered('no document')
+    return (answers[0].to_dict() or {}) if answers[0].exists else None
 
 
 def list_accounts(client: Any = None) -> frozenset[str] | None:
     """The accounts that have the document. None if there are too many to list."""
     client = client if client is not None else get_firestore_client()
-    query = client.collection_group(COLLECTION).select([]).limit(SCOPE_LIMIT)
-    found = [snapshot.reference.parent.parent.id for snapshot in query.stream(retry=None, timeout=READ_SECONDS)]
-    return frozenset(found) if len(found) < SCOPE_LIMIT else None
+    group = client.collection_group(COLLECTION)
+    snapshots = group.select([]).limit(SCOPE_LIMIT).stream(retry=None, timeout=READ_SECONDS)
+    found = [snapshot.reference.parent.parent.id for snapshot in snapshots]
+    if len(found) >= SCOPE_LIMIT:
+        return None
+    # A list that broke off looks like a short one, and an empty one like "nobody".
+    counted = [cell.value for row in group.count().get(retry=None, timeout=READ_SECONDS) for cell in row]
+    if counted != [len(found)]:
+        raise DeletedTimeUnanswered('list')
+    return frozenset(found)
 
 
 class AccountScope:
@@ -64,8 +95,8 @@ class AccountScope:
         self._at = self._failed_at = -math.inf
         self._refreshing = threading.Lock()
 
-    def clears(self, uid: str) -> bool:
-        """True only if the list proves that this account has no deleted time."""
+    def clears(self, uid: str, *, within: float = SCOPE_MAX_AGE_SECONDS) -> bool:
+        """True only if a list at most ``within`` old proves that this account has no deleted time."""
         if self._age() > SCOPE_SECONDS:
             with self._refreshing:
                 if self._age() > SCOPE_SECONDS:
@@ -73,7 +104,7 @@ class AccountScope:
         elif self._age() > REFRESH_SECONDS and self._refreshing.acquire(blocking=False):
             threading.Thread(target=self._refresh_and_release, name='deleted-time-scope', daemon=True).start()
         accounts = self._accounts
-        return accounts is not None and self._age() <= SCOPE_MAX_AGE_SECONDS and uid not in accounts
+        return accounts is not None and self._age() <= within and uid not in accounts
 
     def _age(self) -> float:
         return self._clock() - self._at
@@ -100,11 +131,19 @@ class AccountScope:
 scope = AccountScope(list_accounts)
 
 
-def read_spans(uid: str, *, firestore_client: Any = None, transaction: Any = None) -> tuple[DeletedSpan, ...]:
-    """The deleted spans. Raises when they cannot be read: a failed read is not "nothing was deleted"."""
+def _document(uid: str, firestore_client: Any, transaction: Any = None) -> dict[str, Any] | None:
+    """Raises when it cannot be read: a failed read is not "nothing was deleted". Only an account that a current list
+    clears goes on without it.
+    """
     client = firestore_client if firestore_client is not None else get_firestore_client()
-    snapshot = reference(client, uid).get(transaction=transaction, retry=None, timeout=READ_SECONDS)
-    return parse_spans(snapshot.to_dict() if snapshot.exists else None)
+    try:
+        return fetch(uid, client=client, transaction=transaction)
+    except Aborted:
+        raise  # The transaction starts again.
+    except (GoogleAPICallError, RetryError, TimeoutError, DeletedTimeUnanswered):
+        if not scope.clears(uid, within=SCOPE_SECONDS):
+            raise
+        return None
 
 
 @dataclass(frozen=True)
@@ -115,12 +154,16 @@ class AccountTimes:
     lifted: tuple[DeletedSpan, ...] = ()
 
 
+def read_spans(uid: str, *, firestore_client: Any = None, transaction: Any = None) -> tuple[DeletedSpan, ...]:
+    """The deleted spans, from the document itself."""
+    return parse_spans(_document(uid, firestore_client, transaction))
+
+
 def scoped_times(uid: str, *, firestore_client: Any = None) -> AccountTimes:
     """Without a read for an account that the list clears. Raises like ``read_spans``."""
     if scope.clears(uid):
         return AccountTimes()
-    client = firestore_client if firestore_client is not None else get_firestore_client()
-    document = reference(client, uid).get(retry=None, timeout=READ_SECONDS).to_dict()
+    document = _document(uid, firestore_client)
     return AccountTimes(parse_spans(document), parse_lifted(document))
 
 
@@ -156,9 +199,11 @@ def deleted_intervals(
 
 __all__ = [
     'AccountTimes',
+    'DeletedTimeUnanswered',
     'DeletedTimeUnreadable',
     'as_interval',
     'deleted_intervals',
+    'fetch',
     'list_accounts',
     'read_spans',
     'reference',
