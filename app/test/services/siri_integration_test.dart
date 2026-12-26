@@ -5,6 +5,8 @@ import 'package:fake_async/fake_async.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter/services.dart';
 import 'package:firebase_auth/firebase_auth.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import 'package:omi/backend/preferences.dart';
 import 'package:omi/backend/schema/action_item.dart';
 import 'package:omi/backend/http/api/memories.dart';
 import 'package:omi/backend/http/api_result.dart';
@@ -140,6 +142,21 @@ class _ColdOwnerHost extends SiriIndexApi {
   Future<List<SiriTelemetryRecord>> takeTelemetry() async => [];
 }
 
+class _RefreshHost extends _ColdOwnerHost {
+  _RefreshHost(super.owner);
+
+  @override
+  Future<bool> isEnabled() async => true;
+  @override
+  Future<SiriPendingRoute?> takePendingRoute() async => null;
+  @override
+  Future<void> reconcileTasks(String uid, List<SiriTask> rows, bool includeCompleted) async {}
+  @override
+  Future<void> reconcileConversations(String uid, List<SiriConversation> rows, int? coveredAfterMs) async {}
+  @override
+  Future<void> reconcileMemories(String uid, List<SiriMemory> rows) async {}
+}
+
 class _HungIndexHost extends SiriIndexApi {
   final release = Completer<void>();
   int calls = 0;
@@ -149,6 +166,11 @@ class _HungIndexHost extends SiriIndexApi {
     calls++;
     await release.future;
   }
+}
+
+class _RefusingHost extends _CooldownHost {
+  @override
+  Future<void> deleteEntities(String uid, String type, List<String> ids) async => throw StateError('refused');
 }
 
 class _CooldownHost extends RecordingSiriHost {
@@ -628,6 +650,132 @@ void main() {
     expect(host.publications, 1);
   });
 
+  group('the daily owner-wide refresh', () {
+    late int requests;
+    late bool online;
+
+    setUp(() async {
+      SharedPreferences.setMockInitialValues({});
+      await SharedPreferencesUtil.init();
+      requests = 0;
+      online = true;
+    });
+
+    // A process start: nothing in memory, the native index and preferences as the last one left them.
+    void launch(FakeAsync time, _ColdOwnerHost host, {String uid = 'owner-race'}) {
+      final siri = SiriIntegration.forTest(
+        host,
+        uid,
+        coldStart: true,
+        sessionConfig: (user, token, generation) => SiriSessionConfig(
+          uid: user.uid,
+          generation: generation,
+          baseUrl: 'http://127.0.0.1:8977',
+          profile: 'local_dev',
+          appVersion: 'test',
+          appBuild: '0',
+          deviceIdHash: 'test',
+          token: token.token,
+          tokenExpiresAtMs: token.expirationTime?.millisecondsSinceEpoch,
+        ),
+        taskPageFetcher: ({required limit, required offset, required completed}) async {
+          requests++;
+          return const ApiSuccess(ActionItemsResponse(actionItems: [], hasMore: false));
+        },
+        conversationPageFetcher: ({required limit, required offset, required startDate}) async {
+          requests++;
+          return online
+              ? const ApiSuccess<List<ServerConversation>>([])
+              : const ApiFailure<List<ServerConversation>>(ApiProblem(ApiProblemKind.transport));
+        },
+        memoryPageFetcher: ({required limit, required offset, cursor}) async {
+          requests++;
+          return const GetMemoriesResult([], true);
+        },
+      );
+      requests = 0;
+      unawaited(siri.accountChanged(_RaceUser(uid)));
+      time.elapse(const Duration(seconds: 5));
+    }
+
+    test('runs once for an account however often the app starts that day', () {
+      fakeAsync((time) {
+        final host = _RefreshHost('owner-race');
+        launch(time, host);
+        expect(requests, 4);
+        launch(time, host);
+        expect(requests, 0);
+        time.elapse(const Duration(hours: 23));
+        launch(time, host);
+        expect(requests, 0);
+        time.elapse(const Duration(hours: 1));
+        launch(time, host);
+        expect(requests, 4);
+        expect(host.wipes, 0);
+      });
+    });
+
+    test('a page that never answered leaves the next launch to try again', () {
+      fakeAsync((time) {
+        final host = _RefreshHost('owner-race');
+        online = false;
+        launch(time, host);
+        online = true;
+        launch(time, host);
+        expect(requests, 4);
+        launch(time, host);
+        expect(requests, 0);
+      });
+    });
+
+    test('an index the phone emptied is filled again at once', () {
+      fakeAsync((time) {
+        final host = _RefreshHost('owner-race');
+        launch(time, host);
+        host.owner = null;
+        launch(time, host);
+        expect(host.wipes, 1);
+        expect(requests, 4);
+        launch(time, host, uid: 'owner-b');
+        expect(requests, 4);
+      });
+    });
+  });
+
+  test('thousands of rows that left the index are removed in one call, without wiping it', () {
+    fakeAsync((time) {
+      final host = _CooldownHost()..firstDelete.complete();
+      final siri = SiriIntegration.forTest(host, 'owner-a');
+      final old = DateTime.now().subtract(const Duration(days: 90));
+      siri.queueUpsertTasks([
+        for (var i = 0; i < 5000; i++)
+          ActionItemWithMetadata(id: 'old-$i', description: 'x', completed: true, completedAt: old, createdAt: old),
+      ]);
+      time.elapse(const Duration(minutes: 1));
+      expect(host.repairs, 0);
+      expect(host.deletions, hasLength(1));
+      expect(host.deletions.single.$3, hasLength(5000));
+    });
+  });
+
+  test('removals the phone keeps refusing still end in an owner repair', () {
+    fakeAsync((time) {
+      final host = _RefusingHost();
+      final siri = SiriIntegration.forTest(
+        host,
+        'owner-a',
+        taskPageFetcher: ({required limit, required offset, required completed}) async =>
+            const ApiSuccess(ActionItemsResponse(actionItems: [], hasMore: false)),
+        conversationPageFetcher: ({required limit, required offset, required startDate}) async =>
+            const ApiSuccess<List<ServerConversation>>([]),
+        memoryPageFetcher: ({required limit, required offset, cursor}) async => const GetMemoriesResult([], true),
+      );
+      unawaited(siri.deleteMany('task', List.generate(257, (i) => 'gone-$i')));
+      time.elapse(const Duration(minutes: 1));
+      expect(host.repairs, 1);
+    });
+  });
+
   test('Siri starts and stops device listening only when needed', () async {
     var listening = false;
     var starts = 0;
@@ -897,6 +1045,7 @@ void main() {
       ('deleted', memory(deleted: true), false),
       ('dismissed', memory(dismissed: true), false),
       ('locked', memory(locked: true), false),
+      ('only for its owner', memory()..ownerOnly = true, false),
       ('rejected', memory(userReview: false), false),
       ('archive', memory(layer: MemoryLayer.archive), false),
       ('expired', memory(invalidAt: date), false),

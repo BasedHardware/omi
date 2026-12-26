@@ -194,7 +194,6 @@ class Mount:
 # the pre-B8 include order in main.py (asserted by the census test).
 ROUTER_MOUNTS: tuple[Mount, ...] = (
     Mount(pendant_journal),
-    Mount(pendant_journal, 'stream', API_REALTIME),
     Mount(budget_choice),
     Mount(held_local_replay),
     Mount(messaging),
