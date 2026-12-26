@@ -10,6 +10,7 @@ from database.conversation_markers import ConversationMarkersUnavailable
 from models.memory_apply import memory_content_hash
 from models.memory_evidence import ArtifactPreservationState, MemoryEvidence, SourceState
 from models.product_memory import MemoryItem, MemoryItemStatus, MemoryLayer, ProcessingState
+from utils.conversations import llm_input_dedupe as dedupe
 from utils.memory import rejected_memory_feedback as feedback
 
 NOW = datetime(2026, 8, 20, 12, 0, tzinfo=timezone.utc)
@@ -86,6 +87,32 @@ def _marker_db(marked):
     markers.select.return_value.limit.return_value.stream.side_effect = lambda **kw: list(marked)[:1]
     db.get_all.side_effect = lambda refs, **kw: [SimpleNamespace(id=ref.id, exists=ref.id in marked) for ref in refs]
     return db
+
+
+def test_source_checks_reuse_existing_l1_checkpoint_until_examples_change(monkeypatch):
+    monkeypatch.setenv("CONVERSATION_LLM_INPUT_DEDUPE_ENABLED", "true")
+    monkeypatch.setenv("EPISODE_COMPOSER_REUSE", "true")
+    spec, query = _query_with_batches([_item("first", "Example")])
+    monkeypatch.setattr(feedback, "RECENT_REJECTED_MEMORY_FEEDBACK_QUERY", spec)
+    feedback.clear_rejected_memory_feedback_cache()
+    marked = set()
+    db = _marker_db(marked)
+    inputs = {"prefix": "Synthetic", "segments": [], "rejected_examples": ("Example",)}
+    suffix = dedupe.stable_implementation("l1").split(":", 1)[1]
+    saved = dedupe._fingerprint("l1", inputs, f"l1-3:{suffix}")
+    monkeypatch.setattr(dedupe, "_stored", lambda *args, **kwargs: {dedupe.L1_HASH: saved})
+
+    def reused():
+        examples = feedback.get_recent_rejected_memory_examples(UID, db_client=db, now=NOW)
+        return dedupe.l1_input(UID, SimpleNamespace(id="test"), {**inputs, "rejected_examples": examples})[1]
+
+    assert reused()
+    marked.add("unrelated")
+    assert reused()
+    marked.add("conv-first")
+    assert not reused()
+    assert query.stream.call_count == 1
+    feedback.clear_rejected_memory_feedback_cache()
 
 
 def test_rejections_check_all_sources_before_deduplication_and_recheck_warm_cache(monkeypatch):

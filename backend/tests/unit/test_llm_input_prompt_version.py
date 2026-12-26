@@ -150,7 +150,9 @@ PINNED: dict[str, dict[str, str]] = {
         'l1-2': '19633fc8713c7a0ff2e24d1fc6926219668b738c19c9f0f59fe4df31a053f339',
         # l1-3 adds the unlabelled-owner prompt (MEMORY_L1_OWNER_INFERENCE_ENABLED, default on); the labelled prompt
         # is byte-identical, so l1-2 and l1-1 checkpoints remain reusable.
-        'l1-3': 'de6ad27e977725c1899f9ce74a44929f0db9d0f86b6b80d7932dfe8b34912e0b',
+        # Filtering rejected examples changes the input tuple, already part of the checkpoint key.
+        # Identical examples still produce the same prompt and reuse the existing checkpoint.
+        'l1-3': 'b075a1c28104587b54d1a2a04e8e0211bdedf0981043d96b986f097e9b6c35c2',
     },
 }
 
