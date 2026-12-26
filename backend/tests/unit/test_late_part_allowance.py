@@ -538,30 +538,17 @@ def test_a_page_charged_while_a_unit_is_held_reports_them_once(page, monkeypatch
 
 @pytest.mark.parametrize('change', ['usage', 'cancel', 'restored', 'held', 'arrival', 'fast clock', 'stable'])
 def test_settlement_rechecks_proof_in_the_ledger_transaction(page, monkeypatch, change):
-    from contextlib import nullcontext
-    from dataclasses import asdict
     from database import batch_pipeline_projection as projection
     from tests.unit.fixtures.strict_firestore_transaction import StrictFirestoreDocument
+    from tests.unit.test_batch_pipeline_projection import native_finish_completion
 
     store = page.store
-    db = store.client
-    for unit in page.binding.segment_ids:
-        page.rows[JOBS, unit]['projection_binding'] = asdict(page.binding)
-        page.rows[RESULTS, unit]['result'] = {'outcome': 'success'}
-    page.rows[LEDGER].update(dispatch_protocol='batch_v1', batch_pipeline={'segment_ids': ['a', 'b']})
-    session = Mock(
-        job={},
-        ledger=page.rows[LEDGER],
-        ledger_ref=db.collection('users').document('owner').collection('sync_content_ledger').document('content'),
+    del page.rows[LEDGER]
+    complete, _, receipts = native_finish_completion(
+        monkeypatch, store.client, 'owner', None, 2, admitted_binding=page.binding, namespace='batch_pipeline_dev'
     )
-    monkeypatch.setattr(store, 'session', lambda *a, **kw: session)
-    monkeypatch.setattr(store, 'run', lambda operation, **kw: operation(db.transaction()))
-    monkeypatch.setattr(store, 'policy', lambda _: None)
-    monkeypatch.setattr(store, '_settle_allowance', Mock())
-    monkeypatch.setattr(store, '_observe_transcription', Mock())
-    monkeypatch.setattr(store, '_mirror', Mock())
-    monkeypatch.setattr(projection, 'writing', lambda *a: nullcontext())
-    monkeypatch.setattr(projection, 'record_notes_eager_enabled', lambda: False)
+    for receipt in receipts:
+        receipt['speech_seconds'] = 30
     original = StrictFirestoreDocument.get
     reads = []
 
@@ -587,12 +574,12 @@ def test_settlement_rechecks_proof_in_the_ledger_transaction(page, monkeypatch, 
     if change == 'arrival':
         page.wait['record_partial_wait']['received_at'] = NOW
     if change == 'stable':
-        store.complete('a', page.binding, NOW, accounting)
+        complete(NOW, accounting)
         assert ('users', 'owner') in reads and ('users', 'owner', 'monthly_usage_totals', '2027-01') in reads
         assert page.rows[LEDGER]['allowance_billed_seconds'] == 0 and page.rows[LEDGER]['usage_committed_seconds'] == 60
         return
     with pytest.raises(projection.ProjectionBlocked, match='late part proof changed'):
-        store.complete('a', page.binding, NOW, accounting)
+        complete(NOW, accounting)
     assert 'usage_committed_at' not in page.rows[LEDGER]
     fresh = store.prepare_accounting(page.binding, NOW - 1)
     assert commit(page, fresh, 'completed') == 60
