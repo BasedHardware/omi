@@ -1,85 +1,159 @@
-// The files of recovered rows without a proven owner (Wal.ownerUnproven), read from the stored text of the index.
+// Finds the audio files of recovered rows without a proven owner (Wal.ownerUnproven) in the stored text of the index.
 //
-// The index readers skip, repair or drop a row they cannot decode. Its mark and its file name can still be there, so
-// this looks for the mark itself, in every copy of the index the phone has, before any reader runs. It never needs a
-// whole file or a whole row to be readable.
+// Earlier versions restored without leaving a mark (waiting_audio_file.dart). The marks for their rows are made once,
+// from what every copy of the index still says, before anything reads, repairs or rewrites one. The index readers skip
+// or drop a row they cannot decode; here such a row is one without a proven owner.
 
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
+import 'package:omi/services/wals/waiting_audio_file.dart';
+import 'package:omi/services/wals/wal_sqlite_store.dart';
 import 'package:omi/utils/wal_index_journal.dart';
 import 'package:omi/utils/wal_index_row.dart';
 
-const _mark = '"recovered_orphan"';
-final _marked = RegExp(r'\s*:(?!\s*(?:false|null)\b)');
+final _rowStart = RegExp(r'\{"(?:timer_start|file_path)"');
+final _mark = RegExp(r'"recovered_orphan"\s*:\s*(?!(?:false|null)\b)');
 final _filePath = RegExp(r'"file_path"\s*:\s*("(?:[^"\\]|\\.)*")');
+final _time = RegExp(r'\d{10,}');
+// What tells which recording a damaged row is about: its start time, or an audio file name with one.
+final _subject = RegExp(r'"timer_start"\s*:\s*\d{10}|_\d{10}');
+// Native recordings never go through the restore.
+final _native = RegExp('^audio_omi(?:mobile)?(?:batch|locked)');
 
-/// One entry per row in [text] that waits: its file name, or null when the row names none that can be read.
-/// [text] holds one byte per character (latin1), so damaged bytes never stop the search.
-Iterable<String?> waitingFilesInText(String text) sync* {
-  var from = 0;
-  for (var at = text.indexOf(_mark); at >= 0;) {
-    final after = at + _mark.length, next = text.indexOf(_mark, after);
-    if (_marked.matchAsPrefix(text, after) != null) {
-      final start = _rowStart(text, at, from), end = _rowEnd(text, after, next < 0 ? text.length : next);
-      Object? row;
-      if (start != null && end != null) row = _decode(text.substring(start, end));
-      if (row is Map) {
-        if (row['owner_proven'] != true) yield _name(row['file_path']);
-      } else {
-        // A damaged row: the name behind the mark, where every version writes it, or else the one before it.
-        final other = text.indexOf('{"timer_start"', after);
-        final limit = [end, if (other >= 0) other, if (next >= 0) next].whereType<int>().fold(text.length, _min);
-        final path = _filePath.firstMatch(text.substring(after, limit)) ??
-            _filePath.allMatches(text.substring(start ?? from, at)).lastOrNull;
-        yield path == null ? null : _name(_decode(path[1]!));
+final _head = RegExp(r'^\s*(?:\{(?:"\w+"\s*:\s*\d+\s*,\s*)*"wals"\s*:\s*)?\[');
+final _headOnly = RegExp(r'^\s*(?:\{[\w":,\s]*\}?)?$');
+final _between = RegExp(r'^\s*,\s*$');
+final _tail = RegExp(r'^\s*(?:,\s*|\].*)?$', dotAll: true);
+
+/// Collects the [waiting] among the audio [files] in Documents. Unless this phone has [restored] recordings, a damaged
+/// row is no sign of one: then only a mark that can still be read counts.
+class WaitingAudioScan {
+  WaitingAudioScan(Iterable<String> files, {required bool restored}) : _restored = restored {
+    for (final file in files) {
+      _files[walStoredFileKey(file)] = file;
+      for (final time in _timesIn(file)) {
+        (_byTime[time] ??= {}).add(file);
       }
     }
-    from = after;
-    at = next;
   }
-}
 
-int _min(int a, int b) => a < b ? a : b;
+  final bool _restored;
+  final _files = <String, String>{}, _byTime = <String, Set<String>>{};
+  final waiting = <String>{};
 
-String? _name(Object? path) => path is String && path.isNotEmpty ? path.split('/').last : null;
+  static Iterable<String> _timesIn(String text) => _time.allMatches(text).map((time) => time[0]!.substring(0, 10));
 
-Object? _decode(String latin) {
-  try {
-    return jsonDecode(utf8.decode(latin1.encode(latin), allowMalformed: true));
-  } on FormatException {
-    return null;
+  /// One copy of the JSON index. Returns the files it lists in whole rows, not marked. [current]: the index itself; a
+  /// copy of it that was cut off says nothing more. [unfinished]: a write that never ended, so nothing in it was ever
+  /// restored. A damaged row without a readable mark takes no file in [listed] along.
+  Set<String> copy(String text,
+      {String? current, bool unfinished = false, Set<String> listed = const {}, DateTime? writtenAt}) {
+    final whole = {...listed};
+    if (_headOnly.hasMatch(text) || (current != null && text.length < current.length && current.startsWith(text))) {
+      return whole;
+    }
+    var at = _head.firstMatch(text)?.end ?? 0, row = at, unnamed = false;
+    void damaged(String part) {
+      final marked = part.contains('"recovered_orphan"');
+      if ((unfinished || !_restored) && !marked) return;
+      if (_subject.hasMatch(part)) {
+        waiting.addAll(_aboutTimesIn(part).difference(marked ? const {} : listed));
+      } else {
+        unnamed = true;
+      }
+    }
+
+    while (true) {
+      final next = text.indexOf(_rowStart, at), gap = text.substring(at, next < 0 ? text.length : next);
+      if (!(next < 0 ? _tail : (at == row ? RegExp(r'^\s*$') : _between)).hasMatch(gap)) {
+        // Behind a whole row this can be the rest of it, or another row whose start is damaged.
+        final rest = at > row && !gap.startsWith(RegExp(r'\s*,\s*\{'));
+        if (rest) damaged(text.substring(row, at + gap.length));
+        if (!rest || !gap.contains('":')) damaged(gap);
+      }
+      if (next < 0) break;
+      var following = text.indexOf(_rowStart, next + 1);
+      if (following < 0) following = text.length;
+      final end = _rowEnd(text, next + 1, following);
+      row = next;
+      if (end != null && _row(text.substring(next, end), whole)) {
+        at = end;
+      } else {
+        row = at = following;
+        damaged(text.substring(next, at));
+      }
+    }
+    if (unnamed) _allBut(whole, writtenAt);
+    return whole;
   }
-}
 
-/// Where the object around [at] begins, read backwards from a place outside any string. Null when not after [limit].
-int? _rowStart(String text, int at, int limit) {
-  var depth = 0;
-  for (var i = at - 1; i >= limit; i--) {
-    switch (text[i]) {
-      case '"':
-        do {
-          i = i > limit ? text.lastIndexOf('"', i - 1) : -1;
-        } while (i >= limit && _escaped(text, i));
-      case '}' || ']':
-        depth++;
-      case '{' || '[':
-        if (depth-- == 0) return i;
+  /// The row changes beside the JSON index, which lists [listed]. A frame that holds has a checksum: its rows are whole.
+  void journal(Uint8List bytes, {Set<String> listed = const {}, DateTime? writtenAt}) {
+    final scan = scanWalJournal(bytes), whole = {...listed};
+    for (final record in scan.records) {
+      for (final row in record.changed.values) {
+        _row(jsonEncode(row), whole);
+      }
+    }
+    if (!scan.torn) return;
+    final rest = Uint8List.sublistView(bytes, scan.validLength);
+    copy(utf8.decode(rest, allowMalformed: true),
+        unfinished: rest.length < 8 || ByteData.sublistView(rest).getUint32(0) + 8 >= rest.length,
+        listed: whole,
+        writtenAt: writtenAt);
+  }
+
+  /// One stored row of the SQLite index that is marked or damaged.
+  void stored(String? filePath, int timerStart, String payload) {
+    final columns = '"timer_start":$timerStart,"file_path":${jsonEncode(filePath ?? '')}';
+    if (_row(payload, {}, columns) || !_restored && !payload.contains('"recovered_orphan"')) return;
+    waiting.addAll(_aboutTimesIn('$columns $payload'));
+  }
+
+  /// False when [text] is no whole row.
+  bool _row(String text, Set<String> listed, [String columns = '']) {
+    final Object? row;
+    try {
+      row = jsonDecode(text);
+      decodeWalIndexRow(row);
+    } catch (_) {
+      return false;
+    }
+    final paths = _filePath.allMatches('$text $columns').map((path) => '${jsonDecode(path[1]!)}'.split('/').last);
+    final files = [
+      for (final name in paths)
+        if (_files[walStoredFileKey(name)] case final file?) file,
+    ];
+    final waits = _mark.hasMatch(text) && (row as Map)['owner_proven'] != true;
+    (waits ? waiting : listed).addAll(files);
+    return !waits || paths.isNotEmpty;
+  }
+
+  Set<String> _aboutTimesIn(String text) => {for (final time in _timesIn(text)) ...?_byTime[time]};
+
+  /// A row that no longer tells what it is about can be about every recording that is older than its copy and that the
+  /// copy does not list in a [whole] row.
+  void _allBut(Set<String> whole, DateTime? writtenAt) {
+    final until = (writtenAt ?? DateTime.now()).millisecondsSinceEpoch ~/ 1000;
+    for (final file in _files.values) {
+      final time = _timesIn(file).lastOrNull;
+      if (time == null || int.parse(time) > until || _native.hasMatch(file) || whole.contains(file)) continue;
+      waiting.add(file);
     }
   }
-  return null;
 }
 
-/// Behind the end of the object around [at]. Null when not before [limit].
+/// Behind the end of the object around [at], a place outside any string. Null when it has none before [limit].
 int? _rowEnd(String text, int at, int limit) {
   var depth = 0;
   for (var i = at; i < limit; i++) {
     switch (text[i]) {
       case '"':
-        do {
-          i = text.indexOf('"', i + 1);
-          if (i < 0) return null;
-        } while (_escaped(text, i));
+        for (i++; i < limit && text[i] != '"'; i++) {
+          if (text[i] == r'\') i++;
+        }
       case '{' || '[':
         depth++;
       case '}' || ']':
@@ -89,35 +163,38 @@ int? _rowEnd(String text, int at, int limit) {
   return null;
 }
 
-bool _escaped(String text, int quote) {
-  var slashes = 0;
-  while (quote > slashes && text[quote - slashes - 1] == r'\') {
-    slashes++;
-  }
-  return slashes.isOdd;
-}
-
-/// The names in every copy of the index in [documents]: wal_index.sqlite, which [inStore] reads, and the JSON files,
-/// current, backup, journal, set aside as damaged or left half written. Throws when one is there and cannot be read.
-/// Synchronous: only the SQLite worker calls it.
-List<String> waitingFilesInIndexes(String documents, Iterable<String> Function(String path) inStore) {
-  final names = <String>{};
+/// The files that wait according to every copy of the index in [documents]: wal_index.sqlite, read by [stored], and the
+/// JSON files, current, backup, journal, set aside as damaged or left half written. Throws when one is there and cannot
+/// be read. Synchronous: only the SQLite worker calls it.
+List<String> waitingFilesInIndexes(String documents, void Function(String path, WaitingAudioScan scan) stored) {
+  const index = 'wals.json', copies = [index, 'wals_backup.json', walIndexJournalName];
   // omi-perf-allow: sync-file-io -- runs on the wal_sqlite worker isolate.
-  for (final entry in Directory(documents).listSync(followLinks: false)) {
-    if (entry is Directory) continue;
-    final name = entry.path.split('/').last;
-    if (name == 'wal_index.sqlite') names.addAll(inStore(entry.path));
-    if (!_holdsIndexRows(name)) continue;
+  final entries = Directory(documents).listSync(followLinks: false).where((entry) => entry is! Directory);
+  final names = {for (final entry in entries) entry.path.split('/').last};
+  final scan = WaitingAudioScan(names.where((name) => name.startsWith('audio_')),
+      restored: names.contains(WaitingAudioFile.restoreBudgetName));
+  if (names.contains(WalSqliteStore.fileName)) stored('$documents/${WalSqliteStore.fileName}', scan);
+  String? current;
+  var listed = const <String>{};
+  for (final name in [if (names.remove(index)) index, ...names]) {
+    final copyOf = copies
+        .where((copy) => name == copy || name == '$copy.tmp' || name.startsWith(walIndexQuarantinePrefix(copy)))
+        .firstOrNull;
+    if (copyOf == null) continue;
+    final file = File('$documents/$name');
     try {
       // omi-perf-allow: sync-file-io -- runs on the wal_sqlite worker isolate.
-      final text = latin1.decode(File(entry.path).readAsBytesSync());
-      names.addAll(waitingFilesInText(text).nonNulls);
+      final bytes = file.readAsBytesSync(), writtenAt = file.lastModifiedSync();
+      if (copyOf == walIndexJournalName) {
+        scan.journal(bytes, listed: listed, writtenAt: writtenAt);
+        continue;
+      }
+      final text = utf8.decode(bytes, allowMalformed: true);
+      final whole = scan.copy(text, current: current, unfinished: name.endsWith('.tmp'), writtenAt: writtenAt);
+      if (name == index) (current, listed) = (text, whole);
     } on PathNotFoundException {
       continue;
     }
   }
-  return names.toList();
+  return scan.waiting.toList();
 }
-
-bool _holdsIndexRows(String name) => const ['wals.json', 'wals_backup.json', walIndexJournalName]
-    .any((index) => name == index || name == '$index.tmp' || name.startsWith(walIndexQuarantinePrefix(index)));

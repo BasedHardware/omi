@@ -1,27 +1,29 @@
 part of 'local_wal_sync.dart';
 
-/// The files of recovered rows without a proven owner ([Wal.ownerUnproven]), by name and without an account
-/// ([WaitingAudioFile]). A name stays when its row goes: no account sees, plays, exports or uploads the file through any
-/// other row, and nothing erases it.
+/// The files of recovered rows without a proven owner ([Wal.ownerUnproven]), each marked on disk by name and without an
+/// account ([WaitingAudioFile]). A mark stays when its row goes: no account sees, plays, exports or uploads the file
+/// through any other row, and nothing erases it. The marks are kept here in memory for lists; whatever sends, reads or
+/// erases a file asks the disk once more.
 extension WalWaitingAudio on LocalWalSyncImpl {
-  /// True for every name while the list cannot be read.
+  /// True for every name while the marks cannot be read.
   bool audioWaits(String name) => _waitingAudioUnreadable || _waitingAudio.contains(walStoredFileKey(name));
 
-  /// A playback copy lives in the cache: it can share a name, never the file. Sound still in memory has no file yet.
+  /// A playback copy lives in the cache, whatever the row calls itself: it can share a name, never the file. Sound still
+  /// in memory has no file yet.
   bool _waits(Wal wal) =>
       wal.ownerUnproven ||
       (_waitingAudio.isNotEmpty || _waitingAudioUnreadable) &&
-          !wal.playbackCopy &&
+          !(wal.filePath?.startsWith('$walPlaybackCopyDirectory/') ?? false) &&
           (wal.storage != WalStorage.mem || (wal.filePath?.isNotEmpty ?? false)) &&
           audioWaits(wal.fileBasename);
 
   /// Whether this account may see, play or save [wal] right now.
   bool available(Wal wal) => !_waits(wal);
 
-  /// Throws when the list cannot be read: nobody can then tell which audio waits, so all of it goes out of sight.
+  /// Throws when the marks cannot be read: nobody can then tell which audio waits, so all of it goes out of sight.
   Future<void> _readWaitingAudio() async {
     try {
-      _waitingAudio.addAll((await WaitingAudioFile.read()).map(walStoredFileKey));
+      _waitingAudio.addAll(await WaitingAudioFile.read());
     } catch (_) {
       if (!_waitingAudioUnreadable) {
         _waitingAudioUnreadable = true;
@@ -33,12 +35,12 @@ extension WalWaitingAudio on LocalWalSyncImpl {
   }
 
   /// [_readWaitingAudio] for everyone but the start. The first good read after a failed one lists and uploads the other
-  /// audio again, and repeats a start that failed.
+  /// audio again, and repeats a start that failed. A new mark takes its rows out of the lists.
   Future<void> loadWaitingAudio() async {
-    final failed = _waitingAudioUnreadable;
+    final failed = _waitingAudioUnreadable, known = _waitingAudio.length;
     await _readWaitingAudio();
     if (_initialIndexAdmissionPending) return _repeatFailedStart();
-    if (!failed) return;
+    if (!failed && _waitingAudio.length == known) return;
     await _saveWaitingAudio();
     await _logTickFailure('waiting audio', _reconcileAndPersistCurrentOwner());
     heldRevision.value++;
@@ -81,18 +83,15 @@ extension WalWaitingAudio on LocalWalSyncImpl {
     if (!_waitingAudioUnreadable) await walReady;
   }
 
-  void _noteWaitingAudio(Iterable<Wal> rows) => _noteWaitingNames([
-        for (final wal in rows)
-          if (wal.ownerUnproven && (wal.filePath?.isNotEmpty ?? false)) wal.fileBasename,
-      ]);
-
-  void _noteWaitingNames(Iterable<String> names) {
-    for (final name in names.map(walStoredFileKey)) {
+  void _noteWaitingAudio(Iterable<Wal> rows) {
+    for (final wal in rows) {
+      if (!wal.ownerUnproven || (wal.filePath?.isEmpty ?? true)) continue;
+      final name = walStoredFileKey(wal.fileBasename);
       if (_waitingAudio.add(name)) _unsavedWaitingAudio.add(name);
     }
   }
 
-  /// False when a name is not on disk. Its row then has to stay.
+  /// False when a mark is not on disk. Its row then has to stay.
   Future<bool> _saveWaitingAudio() async {
     if (_waitingAudioUnreadable) return false;
     final names = _unsavedWaitingAudio.toList();

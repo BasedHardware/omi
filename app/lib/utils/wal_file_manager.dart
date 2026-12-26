@@ -105,8 +105,6 @@ class WalFileManager {
     _ownerStampFailed = false;
     failOwnerStampForTesting = false;
     _indexStoreResolvedFor = null;
-    _waitingNames.clear();
-    _waitingNamesRead = _waitingNamesKept = false;
     _sqlitePath = null;
     _sqliteStoreAllowed = null;
     _followDiskAuthority = false;
@@ -197,7 +195,6 @@ class WalFileManager {
             _dropMirror();
             _observedVersion = version;
           }
-          if (!_waitingNamesRead) await _collectWaitingNames();
           return operation();
         });
       });
@@ -228,6 +225,7 @@ class WalFileManager {
       _coldBefore = null;
       _dropMirror();
       try {
+        await _markRestoredRows(directory.path);
         await _resolveIndexStore(directory.path);
         _indexStoreResolvedFor = directory.path;
       } catch (_) {
@@ -238,41 +236,17 @@ class WalFileManager {
     }
   }
 
-  static final _waitingNames = <String>{};
-  static bool _waitingNamesRead = false, _waitingNamesKept = false;
-
-  /// The files whose rows wait for a proven owner, from every copy of the index as this process found it.
-  static Set<String> get waitingNames => _waitingNames;
-
-  /// Runs before anything reads, repairs or rewrites an index, which can each lose a row they cannot decode. Only the
-  /// import into SQLite may come first: it changes no JSON file, and a repair on its way searches before it starts.
-  /// Throws when a copy cannot be read: nobody can then tell which audio waits, and the next call tries again.
-  static Future<void> _collectWaitingNames() async {
-    waitingScansForTesting++;
-    final documents = _walFile!.parent.path;
-    _waitingNames
-        .addAll(await _sqliteIsolate<List<String>>(WalSqliteOp.unprovenFiles, walSqlitePath(documents), [documents]));
-    _waitingNamesRead = true;
-    _waitingNamesKept = false;
-    try {
-      await _keepWaitingNames();
-    } on FileSystemException catch (error) {
-      // The rows still hold them. Whatever could lose one of those asks again first.
-      Logger.debug('WalFileManager: waiting names not saved: ${error.runtimeType}');
-    }
-  }
-
-  @visibleForTesting
-  static int waitingScansForTesting = 0;
-
-  /// Throws when a name is not on disk ([WaitingAudioFile]). No row may be dropped then.
-  static Future<void> _keepWaitingNames() async {
-    if (_waitingNamesKept) return;
-    if (!_waitingNamesRead) await _collectWaitingNames();
-    if (_waitingNames.isNotEmpty) {
-      await WaitingAudioFile.append(_waitingNames.difference((await WaitingAudioFile.read()).toSet()));
-    }
-    _waitingNamesKept = true;
+  /// Marks the recordings an earlier version restored ([WaitingAudioFile]), from every copy of the index as it is now.
+  /// Runs before any of them is read, repaired or written anew. Throws when one cannot be read or a mark cannot be kept:
+  /// no index loads then, and the next [init] tries again.
+  static Future<void> _markRestoredRows(String documents) async {
+    final budget = await WaitingAudioFile.unsearched();
+    if (budget == null) return;
+    await withWalIndexLock(_walFile!.path, () async {
+      await WaitingAudioFile.append(
+          await _sqliteIsolate<List<String>>(WalSqliteOp.waitingFiles, walSqlitePath(documents), [documents]));
+      await WaitingAudioFile.setSearched(budget);
+    });
   }
 
   /// Reads the kill switch once per process, and once more after start-up so a
@@ -314,7 +288,6 @@ class WalFileManager {
       final allowed = walSqliteStoreOverride ?? await (_sqliteStoreAllowed ??= _readSqliteStoreGate());
       await withWalIndexLock(_walFile!.path, () async {
         if (!allowed) {
-          await _keepWaitingNames(); // The JSON files are written anew.
           if (await File(path).exists() && await _sqliteIsolate<bool>(WalSqliteOp.relinquish, documents)) {
             await _markMutation();
             await BootJournal.instance.record('wal_sqlite_index', 'relinquished');
@@ -1228,7 +1201,6 @@ class WalFileManager {
   static Future<void> Function(File file)? quarantineRenameForTesting;
 
   static Future<void> _quarantineIndex(File file, String reason) async {
-    await _keepWaitingNames();
     _invalidateIndex();
     try {
       if (await file.exists()) {
@@ -1287,7 +1259,11 @@ class WalFileManager {
     _withIndex(() {
       if (identical(_queued, save)) _queued = null;
       return _saveWals(save.wals, superseded: save.superseded);
-    }).then(save.completer.complete, onError: save.completer.completeError);
+    }).then(save.completer.complete, onError: (Object error, StackTrace stack) {
+      // An index that did not open never started this save. The next one must not join it.
+      if (identical(_queued, save)) _queued = null;
+      save.completer.completeError(error, stack);
+    });
     return save.completer.future;
   }
 
@@ -1331,7 +1307,6 @@ class WalFileManager {
 
     final sqlite = _sqlitePath;
     if (sqlite != null) {
-      await _keepWaitingNames(); // Rows that could not be decoded go.
       final watch = Stopwatch()..start();
       final rows = await offUiIsolate(() => [for (final wal in wals) wal.toJson()],
           size: wals.length, threshold: backgroundEncodeThreshold, debugName: 'wal_sqlite_snapshot_encode');
@@ -1463,11 +1438,7 @@ class WalFileManager {
     return success;
   }
 
-  /// Clears the index of every account. The names of audio without a proven owner are kept first ([WaitingAudioFile]);
-  /// when that fails nothing is cleared.
   static Future<void> clearAll() => _withIndex(() async {
-        await _collectWaitingNames();
-        await _keepWaitingNames();
         await _markMutation();
         _invalidateIndex();
         final sqlite = _sqlitePath;

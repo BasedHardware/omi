@@ -99,7 +99,7 @@ enum WalSqliteOp {
   commit,
   replaceAll,
   ownerStamp,
-  unprovenFiles,
+  waitingFiles,
   // Read-only cold-history ops: WalFileManager runs these on its second
   // (reader) worker, so a long history summary never delays a commit.
   coldRows,
@@ -202,9 +202,9 @@ Object? walSqliteWorkerHandle(Object? message) {
           path,
           (store) => store.coldFileReferences(m[2] as int, _strings(m[3]).toSet(),
               exclude: _strings(m[4]), foldCase: m[5] as bool));
-    case WalSqliteOp.unprovenFiles:
+    case WalSqliteOp.waitingFiles:
       return waitingFilesInIndexes(
-          m[2] as String, (path) => withWalSqliteStore(path, (store) => store.filesWithoutProvenOwner()));
+          m[2] as String, (path, scan) => withWalSqliteStore(path, (store) => store.scanWaiting(scan)));
     case WalSqliteOp.fileKnown:
       return withWalSqliteStore(path, (store) => _strings(m[2]).any((name) => store.namesFile(name)));
   }

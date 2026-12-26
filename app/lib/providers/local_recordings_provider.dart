@@ -332,13 +332,13 @@ class LocalRecordingsProvider extends ChangeNotifier {
   Future<({ShareResultStatus status, int saved, int skipped})> saveAllAudio(List<LocalRecording> recordings,
       {required Future<bool> Function(int count) confirmUnmatched,
       void Function(int done, int total)? onProgress}) async {
-    final wals = [
-      for (final r in recordings)
-        if (_walFor(r) case final wal? when _audio.canPlayOrShare(wal)) wal,
-    ];
     // Reclaim waits until the WAVs are built: a file listed here is never unlinked mid-export.
     return _ledger.holdingReclaimForExport(() async {
       final orphans = await _readOwnerUnknownAudio();
+      final wals = [
+        for (final r in recordings)
+          if (_walFor(r) case final wal? when _audio.canPlayOrShare(wal)) wal,
+      ];
       if (wals.isEmpty && orphans.isEmpty) throw StateError('No audio on this phone to save');
       final unmatched = orphans.where((f) => !f.matchesAccount).length;
       if (unmatched > 0 && !await confirmUnmatched(unmatched)) {

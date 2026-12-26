@@ -231,7 +231,7 @@ extension LocalOrphanRecovery on LocalWalSyncImpl {
       result = fence() ?? 'completed';
       if (result != 'completed') return null;
       // Kept outside account preferences, which logout can clear.
-      final budgetFile = File('${documents.path}/orphan_audio_recovery_budget.json');
+      final budgetFile = File('${documents.path}/${WaitingAudioFile.restoreBudgetName}');
       final budgetExists = await budgetFile.exists();
       result = fence() ?? 'completed';
       if (result != 'completed') return null;
@@ -447,6 +447,13 @@ extension LocalOrphanRecovery on LocalWalSyncImpl {
           room--;
         }
         if ((counts['adopted'] ?? 0) == 0) return;
+        // The marks are on disk before any index names these files.
+        _noteWaitingAudio(admitted);
+        if (!await _saveWaitingAudio()) {
+          rollbackUnpublished();
+          result = 'failed';
+          return;
+        }
         returned = null;
         try {
           if (!await _saveWalsToFile(generation)) {
@@ -471,8 +478,6 @@ extension LocalOrphanRecovery on LocalWalSyncImpl {
         published = true;
         heldRevision.value++;
         _notifyUpdated(generation);
-        _noteWaitingAudio(admitted);
-        await _saveWaitingAudio();
       });
       result = published ? 'completed' : fence() ?? result;
     } on RecordingCensusCancelled {

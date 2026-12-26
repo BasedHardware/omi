@@ -30,8 +30,8 @@ extension _WalAccountPurge on LocalWalSyncImpl {
   /// A journal can name four files. Reuse one snapshot for the pass rather
   /// than copying every bucket before each unlink. If membership changes,
   /// leave the rest for the next tombstone retry.
-  Future<int> _purgeBatchJournals(Set<String> owners, int generation) {
-    final revision = _retentionRevision;
+  Future<int> _purgeBatchJournals(Set<String> owners, int generation) async {
+    final documents = (await getApplicationDocumentsDirectory()).path, revision = _retentionRevision;
     late final reserved = {
       for (final wal in _ledgerRows)
         if (!owners.contains(wal.ownerUid)) walStoredFileKey(wal.fileBasename),
@@ -43,6 +43,7 @@ extension _WalAccountPurge on LocalWalSyncImpl {
             revision == _retentionRevision &&
             !_liveWalWrites.contains(name) &&
             !audioWaits(name) &&
+            !WaitingAudioFile.waits('$documents/$name') &&
             !reserved.contains(walStoredFileKey(name)));
   }
 
@@ -171,9 +172,10 @@ extension _WalAccountPurge on LocalWalSyncImpl {
   Future<Set<Wal>> _purgeRows(List<Wal> doomed, int generation, bool Function(Wal) owned,
       {bool accountPurge = false, LiveWalPurgeSnapshot? snapshot}) async {
     if (doomed.isEmpty) return const {};
-    // Nobody can say that such a file is the account's own: only its row goes, once the name is kept without it.
+    // Nobody can say that such a file is the account's own: only its row goes, once the file is marked.
     final gone = HashSet<Wal>.identity()..addAll(doomed.where(_waits));
     if (gone.isNotEmpty) {
+      _noteWaitingAudio(gone);
       doomed = doomed.where((wal) => !gone.contains(wal)).toList();
       final kept = await _saveWaitingAudio();
       if (!_isCurrent(generation)) return const {};
@@ -237,7 +239,7 @@ extension _WalAccountPurge on LocalWalSyncImpl {
     if (!LiveWalReceipt.purgeEnabled || !_isCurrent(generation)) {
       return (removed: removed, referenceScanIncomplete: false);
     }
-    final revision = _referenceRevision;
+    final documents = (await getApplicationDocumentsDirectory()).path, revision = _referenceRevision;
     final receipts = await WalFileManager.purgeUnindexedLiveWalReceipts(
       owners: owners,
       reservedNames: _liveWalReservedNames(),
@@ -245,6 +247,7 @@ extension _WalAccountPurge on LocalWalSyncImpl {
           _isCurrent(generation) &&
           revision == _referenceRevision &&
           !audioWaits(name) &&
+          !WaitingAudioFile.waits('$documents/$name') &&
           !_liveWalWrites.any((writer) => writer.toLowerCase() == name.toLowerCase()),
       initialReferenceSnapshot: initialReferenceSnapshot,
       initialReferenceScanComplete: initialReferenceScanComplete,

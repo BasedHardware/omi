@@ -524,7 +524,7 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
   final Future<void> Function(String) _purgeCoverageWaits;
   final _deletedOwners = <String>{};
 
-  // Names of files nobody can say belong to an account (wal_waiting_audio.dart).
+  // Files nobody can say belong to an account, by name (wal_waiting_audio.dart).
   final _waitingAudio = <String>{}, _unsavedWaitingAudio = <String>{};
   bool _waitingAudioUnreadable = false;
 
@@ -1371,7 +1371,7 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
         return;
       }
       await _readWaitingAudio();
-      _noteWaitingNames(WalFileManager.waitingNames);
+      _noteWaitingAudio(loaded); // A version without marks can have restored since the last start.
       await _saveWaitingAudio();
       if (!_isCurrent(generation)) {
         if (!_walReady.isCompleted) _walReady.complete();
@@ -2908,6 +2908,7 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
       if (_referenceRevision != countedAt || !stillDeletable(wal)) return false;
       // Absence permits forgetting the old row, never unlinking a file that has since taken its name.
       if (stamp?.type == FileSystemEntityType.notFound) return true;
+      if (WaitingAudioFile.waits(fullPath)) return false;
       try {
         await file.delete();
         if (wal.liveFileWriteId != null) await LiveWalReceipt.retireAfterFileDeletion(file, wal);
@@ -3454,6 +3455,7 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
           if (shared) {
             if (wal.liveFileWriteId != null && !await LiveWalReceipt.retireForSharedDeletion(file, wal)) return false;
           } else if (stamp?.type != FileSystemEntityType.notFound) {
+            if (WaitingAudioFile.waits(fullPath)) return false;
             await file.delete();
             if (wal.liveFileWriteId != null) await LiveWalReceipt.retireAfterFileDeletion(file, wal);
             final sidecar = File(nativeBatchGeolocationSidecarPath(fullPath));
@@ -4873,7 +4875,10 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
         try {
           result = await _uploadGate.upload(
             files,
-            sessionCurrent: () => current() && batchWals.every(_walAdmittedAtLoad),
+            sessionCurrent: () =>
+                current() &&
+                batchWals.every(_walAdmittedAtLoad) &&
+                !files.any((file) => WaitingAudioFile.waits(file.path)),
             onDispatch: () => _observePendantWals(batchWals),
             conversationId: batchWals.first.conversationId,
             captureEvidence: captureEvidenceUploadHeader(batchWals, files),
@@ -5329,7 +5334,8 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
         sessionCurrent: () =>
             _isCurrent(generation) &&
             session == SharedPreferencesUtil().accountSession &&
-            _walAdmittedAtLoad(walToSync),
+            _walAdmittedAtLoad(walToSync) &&
+            !WaitingAudioFile.waits(walFile!.path),
         onDispatch: () => _observePendantWals([walToSync]),
         conversationId: walToSync.conversationId,
         captureEvidence: captureEvidenceUploadHeader([walToSync], [walFile]),

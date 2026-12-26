@@ -658,13 +658,14 @@ class WalSqliteStore {
         .map((row) => row['file_path'] as String);
   }
 
-  /// The files of all rows that wait for a proven owner ([Wal.ownerUnproven]), also of rows no reader can decode.
-  List<String> filesWithoutProvenOwner() => [
-        for (final row in _db.select('SELECT file_path, CAST(payload_json AS BLOB) payload FROM wals '
-            "WHERE instr(payload_json, 'recovered_orphan') > 0"))
-          for (final name in waitingFilesInText(latin1.decode(row['payload'] as List<int>)))
-            if (name ?? (row['file_path'] as String?)?.split('/').last case final file? when file.isNotEmpty) file,
-      ];
+  /// Hands [scan] every row that can be about a file without a proven owner: marked ones and damaged ones.
+  void scanWaiting(WaitingAudioScan scan) {
+    for (final row in _db.select('SELECT file_path, timer_start, CAST(payload_json AS BLOB) payload FROM wals '
+        "WHERE instr(payload_json, 'recovered_orphan') > 0 OR NOT json_valid(payload_json)")) {
+      scan.stored(row['file_path'] as String?, row['timer_start'] as int,
+          utf8.decode(row['payload'] as List<int>, allowMalformed: true));
+    }
+  }
 
   /// Cold rows naming each of [basenames] (keyed by [walStoredFileKey] with [foldCase]), counted per name.
   /// [exclude] row keys (rows the caller already holds) do not count.

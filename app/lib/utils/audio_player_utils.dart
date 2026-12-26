@@ -17,6 +17,7 @@ import 'package:omi/utils/audio/wal_wav_worker.dart';
 import 'package:omi/services/wals.dart';
 import 'package:omi/services/wals/local_audio_retention.dart';
 import 'package:omi/services/wals/orphan_audio_export.dart';
+import 'package:omi/services/wals/waiting_audio_file.dart';
 import 'package:omi/utils/alerts/app_snackbar.dart';
 import 'package:omi/utils/l10n_extensions.dart';
 import 'package:omi/utils/logger.dart';
@@ -289,6 +290,7 @@ class AudioPlayerUtils extends ChangeNotifier {
       }
       for (final file in files) {
         try {
+          if (WaitingAudioFile.waits(file.path)) throw StateError('no proven owner');
           final isOpus = file.info.codec.isOpusSupported();
           final result = await compute(
             decodeWalWorkItemInIsolate,
@@ -479,6 +481,8 @@ class AudioPlayerUtils extends ChangeNotifier {
     String? outputPath,
   }) async {
     final cacheKey = forSharing ? '${wal.id}_share' : wal.id;
+    final storedPath = await Wal.getFilePath(wal.filePath);
+    if (storedPath != null && WaitingAudioFile.waits(storedPath)) return null;
 
     if (!forSharing && _audioFileCache.containsKey(cacheKey)) {
       final cachedPath = _audioFileCache[cacheKey]!;
@@ -497,11 +501,7 @@ class AudioPlayerUtils extends ChangeNotifier {
     }
 
     // Resolve platform directories here; frame traversal and all byte conversion belong to the worker.
-    String? audioFilePath;
-    if (wal.filePath != null && wal.filePath!.isNotEmpty) {
-      final path = await Wal.getFilePath(wal.filePath);
-      if (path != null && await File(path).exists()) audioFilePath = path;
-    }
+    final audioFilePath = storedPath != null && await File(storedPath).exists() ? storedPath : null;
     if (audioFilePath == null && wal.data.isEmpty) return null;
 
     final isOpus = wal.codec.isOpusSupported();
@@ -575,18 +575,7 @@ class AudioPlayerUtils extends ChangeNotifier {
 
   String? getCachedAudioPath(String id) => _audioFileCache[id];
 
-  Future<String?> ensureAudioFileExists(Wal wal) async {
-    final cacheKey = wal.id;
-
-    if (_audioFileCache.containsKey(cacheKey)) {
-      final cachedPath = _audioFileCache[cacheKey]!;
-      if (await File(cachedPath).exists()) {
-        return cachedPath;
-      }
-    }
-
-    return await _getOrCreateAudioFile(wal, forSharing: false);
-  }
+  Future<String?> ensureAudioFileExists(Wal wal) => _getOrCreateAudioFile(wal);
 
   @override
   void dispose() {

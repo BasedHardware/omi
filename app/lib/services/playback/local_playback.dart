@@ -5,6 +5,7 @@ import 'package:omi/backend/schema/conversation.dart';
 import 'package:omi/services/playback/local_conversation_audio.dart';
 import 'package:omi/services/services.dart';
 import 'package:omi/services/wals/local_wal_sync.dart';
+import 'package:omi/services/wals/waiting_audio_file.dart';
 import 'package:omi/services/wals/wal.dart';
 import 'package:omi/services/wals/wal_cold_history.dart';
 import 'package:omi/utils/analytics/analytics_manager.dart';
@@ -68,7 +69,9 @@ abstract final class LocalPlayback {
       if (audio.coverage != LocalAudioCoverage.full) return audio;
       for (final part in audio.parts) {
         final path = await Wal.getFilePath(part.wal.filePath);
-        if (path == null || !await File(path).exists()) return LocalConversationAudio.partialMissingFile;
+        if (path == null || WaitingAudioFile.waits(path) || !await File(path).exists()) {
+          return LocalConversationAudio.partialMissingFile;
+        }
       }
       return SharedPreferencesUtil().uid == uid ? audio : LocalConversationAudio.none;
     } catch (_) {

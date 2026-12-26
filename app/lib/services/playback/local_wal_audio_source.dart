@@ -9,6 +9,7 @@ import 'package:just_audio/just_audio.dart';
 import 'package:path_provider/path_provider.dart';
 
 import 'package:omi/backend/schema/bt_device/bt_device.dart' show BleAudioCodec;
+import 'package:omi/services/wals/waiting_audio_file.dart';
 import 'package:omi/services/wals/wal.dart';
 import 'package:omi/utils/audio/pcm_wav_header.dart';
 import 'package:omi/utils/audio/wal_wav_worker.dart';
@@ -20,7 +21,7 @@ typedef WalWavDecoder = Future<File?> Function(Wal wal, String tempDirectory);
 /// Opus through opus_dart, PCM16 copied). Reads the WAL, never changes it.
 Future<File?> decodeWalToWav(Wal wal, String tempDirectory) async {
   final path = await Wal.getFilePath(wal.filePath);
-  if (path == null || !await File(path).exists()) return null;
+  if (path == null || WaitingAudioFile.waits(path) || !await File(path).exists()) return null;
   final isOpus = wal.codec.isOpusSupported();
   final result = await compute(
     decodeWalWorkItemInIsolate,

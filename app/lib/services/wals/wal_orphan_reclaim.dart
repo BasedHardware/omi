@@ -241,6 +241,7 @@ extension LocalOrphanReclaim on LocalWalSyncImpl {
               // Legacy pending paths can use a container/directory alias. Reserve
               // their basenames conservatively even when census path strings differ.
               if (audioWaits(path.basename(file.filePath)) ||
+                  WaitingAudioFile.waits(file.filePath) ||
                   legacyReferenceNames.contains(path.basename(file.filePath).toLowerCase())) {
                 return 'referenced';
               }

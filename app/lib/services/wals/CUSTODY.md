@@ -836,22 +836,33 @@ audio into the signed-in account; this risk is accepted.
 A `recovered_orphan` row without `owner_proven` (`Wal.ownerUnproven`) belongs to no session, whatever its status: an
 upload, also a confirmed one, proves nothing. Its file waits on the phone, by name and for every account: no row that
 names it is listed, played, exported, polled or uploaded, and nothing erases the file, also not after its row went with
-a deleted account. The names are in `Documents/waiting_audio.txt` (`WalWaitingAudio`), without an account, only ever
-appended (`WaitingAudioFile`), so it outlives the index and the settings. A name is on disk before its row may go, also
-in `WalFileManager.clearAll`; if it cannot be written the row stays. The names are taken from the stored text of the
-index, not from decoded rows (`utils/waiting_audio_scan.dart`): once per process, before anything reads, repairs or
-rewrites it (the import into SQLite changes no JSON file and may come first), from wal_index.sqlite and every JSON copy (current, backup, journal, `.tmp`, set aside as damaged). So a row
-that cannot be decoded, or a broken file around it, costs no name, and the other rows load as before. If one of these
-files cannot be read at all, no index loads and the next call tries again. While the list cannot
-be read every file waits, ordinary ones too: nothing is listed, sent or erased, rows already listed go out of sight, and
-at a start the index does not load. Sound still in memory is no file yet and goes on being recorded.
-A pull, a return to the app, an index save (so every upload pass) or an export reads it again and repeats a start that
-failed; the first good read lists and
-uploads the ordinary files again. A pull ends within `recordingsReadable`'s limit and says it could not refresh.
-`_walAdmittedAtLoad` asks the list at load, when recovery adds a row
-and again right before every upload; the readers of older history leave out what waits when their answer arrives; retention, orphan reclaim, export and the account purge ask it before they touch
-a file. Merging rows of one file in SQLite keeps the unproven one, which also stays resident instead of cold. An older
-app version ignores the list. Guard: `test/services/wals/recovered_rows_wait_test.dart`.
+a deleted account. What says so is a mark: `Documents/waiting_audio` holds one empty file per recording, with the
+recording's name and no account (`WaitingAudioFile`). It is outside both indexes and the settings, so it outlives a
+damaged row, a new import and an account deletion. Recovery puts the mark on disk before any index names the file, and
+restores nothing when it cannot. A row goes only when its mark is there. Nothing takes a mark away yet: that needs an
+explicit release of a proven recording. A recording that has a mark but no row (the app was killed, or the save failed)
+goes on waiting and is not recovered again.
+
+Every upload, erasure, playback and export asks the disk right before it touches the file (`WaitingAudioFile.waits`);
+only a missing mark is a no. Lists use the marks in memory (`WalWaitingAudio`): `_walAdmittedAtLoad` at load and before
+an upload, the readers of older history when their answer arrives, retention, reclaim, export and the account purge. A
+row that calls itself a playback copy but names a file in Documents waits like any other.
+
+Versions up to 1.0.622 restored without a mark. `WalFileManager._markRestoredRows` makes those marks from what the index
+still says (`utils/waiting_audio_scan.dart`), before anything reads, repairs, imports or rewrites it: wal_index.sqlite
+and every JSON copy (current, backup, journal, `.tmp`, set aside as damaged). It runs once, and again when the restore
+budget changed since, because a version without marks may have restored in between. A damaged row counts as one without a
+proven owner: every recording with a start time in it waits, and when it no longer tells what it is about, every older
+recording that its copy does not list in a whole row. That holds only on a phone that has a restore budget, so one that
+ever restored; elsewhere, and in a write that never ended, only a readable mark counts. A row behind the end of a copy
+that was cut off cannot be known. If a copy cannot be read or a mark not be written, no index loads.
+
+While the marks cannot be read every file waits, ordinary ones too: nothing is listed, sent or erased, and at a start the
+index does not load. Sound still in memory is no file yet and goes on being recorded. A pull, a return to the app, an
+index save (so every upload pass) or an export tries again and repeats a start that failed; the first good read lists
+and uploads the ordinary files again. A pull ends within `recordingsReadable`'s limit and says it could not refresh.
+Merging rows of one file in SQLite keeps the unproven one, which also stays resident instead of cold. An older app
+version ignores the marks. Guard: `test/services/wals/recovered_rows_wait_test.dart`.
 A capture journal's owner hash must match the current UID. No inference from
 filenames or the currently signed-in account overrides historical ownership.
 

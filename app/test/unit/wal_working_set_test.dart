@@ -23,6 +23,7 @@ import 'package:omi/services/wals/local_wal_sync.dart';
 import 'package:omi/services/wals/native_recording_intake.dart';
 import 'package:omi/services/wals/recording_inventory.dart';
 import 'package:omi/services/wals/storage_clear.dart';
+import 'package:omi/services/wals/waiting_audio_file.dart';
 import 'package:omi/services/wals/wal.dart';
 import 'package:omi/services/wals/wal_cold_history.dart';
 import 'package:omi/services/wals/wal_interfaces.dart';
@@ -39,7 +40,7 @@ final class _CleanupIO extends IOOverrides {
   int audioFiles = 0;
   @override
   File createFile(String path) {
-    if (path.endsWith('.bin')) audioFiles++;
+    if (path.endsWith('.bin') && !path.contains('/${WaitingAudioFile.directoryName}/')) audioFiles++;
     return super.createFile(path);
   }
 

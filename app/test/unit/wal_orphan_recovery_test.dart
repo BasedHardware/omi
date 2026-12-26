@@ -20,6 +20,7 @@ import 'package:omi/services/wals/sync_rate_limiter.dart';
 import 'package:omi/services/wals/local_wal_sync.dart';
 import 'package:omi/services/wals/live_wal_receipt.dart';
 import 'package:omi/services/wals/deleted_account_uids.dart';
+import 'package:omi/services/wals/waiting_audio_file.dart';
 import 'package:omi/services/wals/wal_coverage_waits.dart';
 import 'package:omi/services/wals/pendant_ring_custody.dart';
 import 'package:omi/services/capture/local_stt_custody.dart';
@@ -561,6 +562,10 @@ void main() {
     ];
     sync.testForeignWals.removeWhere(parked.contains);
     sync.waitingAudioForTesting.clear();
+    // Releasing a proven recording takes its mark away, which no version does yet.
+    for (final wal in parked) {
+      File('${dir.path}/${WaitingAudioFile.directoryName}/${wal.fileBasename}').deleteSync();
+    }
   }
 
   Future<LocalWalSyncImpl> ledger({
@@ -3923,7 +3928,7 @@ void main() {
   );
 
   test(
-    'production delta worker rolls back failed orphan publication and retries',
+    'production delta worker rolls back failed orphan publication and the file goes on waiting',
     () async {
       final file = await audio(name(now));
       final bytes = await file.readAsBytes();
@@ -3941,12 +3946,9 @@ void main() {
       expect(await sync.indexWorkerForTesting, isNotNull);
       expect(await file.readAsBytes(), bytes);
       await tmp.delete();
+      expect(WaitingAudioFile.waits(file.path), isTrue);
       await sync.recoverOrphanAudio();
-      expect(missing(sync).length, 1);
-      expect(
-        (await WalFileManager.loadIndexedWals()).where((w) => w.filePath == name(now)).length,
-        1,
-      );
+      expect(missing(sync), isEmpty, reason: 'its mark came before the row');
       expect(await file.readAsBytes(), bytes);
     },
   );
@@ -3990,7 +3992,7 @@ void main() {
   );
 
   test(
-    'failed index save rolls back unpublished held rows and a later pass retries them',
+    'failed index save rolls back unpublished held rows and a later pass takes the next recording',
     () async {
       final file = await audio(name(now));
       final bytes = await file.readAsBytes();
@@ -4018,6 +4020,8 @@ void main() {
       expect(saves, 1);
       expect(await file.readAsBytes(), bytes);
       fail = false;
+      expect(WaitingAudioFile.waits(file.path), isTrue, reason: 'its mark came before the row and stays');
+      await audio(name(now - 1));
       await sync.recoverOrphanAudio();
       expect(
         missing(sync).single.holdForUser,

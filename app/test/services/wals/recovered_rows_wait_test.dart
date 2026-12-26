@@ -109,16 +109,37 @@ void main() {
   }
 
   File audio(int second) => File('${dir.path}/${name(second)}');
-  File waitingList() => File('${dir.path}/waiting_audio.txt');
+  Directory marks() => Directory('${dir.path}/${WaitingAudioFile.directoryName}');
 
   /// The next launch meets the files as they are then, as a new process does.
   Future<void> closed() => WalFileManager.resetIndexStoreForTesting();
-  Future<void> withoutList() async {
-    if (waitingList().existsSync()) waitingList().deleteSync();
+
+  /// As an earlier version leaves the phone.
+  Future<void> withoutMarks() async {
+    if (marks().existsSync()) marks().deleteSync(recursive: true);
     await closed();
   }
 
-  Set<String> waitingNames() => waitingList().readAsLinesSync().where((line) => line.isNotEmpty).toSet();
+  /// The marks are there and cannot be read until the returned function ran.
+  Future<Future<void> Function()> wall() async {
+    final aside = marks().existsSync() ? await marks().rename('${dir.path}/aside') : null;
+    final wall = await File(marks().path).create();
+    return () async {
+      await wall.delete();
+      await aside?.rename(marks().path);
+    };
+  }
+
+  /// A version that restores was here before.
+  Future<void> restoredBefore([String budget = '{}']) =>
+      File('${dir.path}/${WaitingAudioFile.restoreBudgetName}').writeAsString(budget);
+
+  Set<String> waitingNames() => !marks().existsSync()
+      ? {}
+      : {
+          for (final mark in marks().listSync())
+            if (!mark.path.endsWith('/.searched')) mark.path.split('/').last
+        };
   Future<Set<String>> exported(LocalWalSyncImpl phone) async =>
       {for (final file in await ownerUnknownAudioForExport(phone, now: now)) file.path.split('/').last};
 
@@ -233,10 +254,38 @@ void main() {
     }
   });
 
-  test('a name is kept behind a line that was cut off', () async {
-    await waitingList().writeAsString('\na.bin\nb.b');
-    await WaitingAudioFile.append(['c.bin']);
-    expect(await WaitingAudioFile.read(), ['a.bin', 'b.b', 'c.bin']);
+  test('only a missing mark is a no', () async {
+    expect(await WaitingAudioFile.read(), isEmpty);
+    expect(WaitingAudioFile.waits(audio(0).path), isFalse);
+    await WaitingAudioFile.append([name(0)]);
+    await WaitingAudioFile.append([name(0), name(1)]);
+    expect(await WaitingAudioFile.read(), {name(0), name(1)});
+    expect([for (var i = 0; i < 3; i++) WaitingAudioFile.waits(audio(i).path)], [true, true, false]);
+    await File('${marks().path}/${name(1)}').delete();
+    await Directory('${marks().path}/${name(1)}').create();
+    expect(WaitingAudioFile.waits(audio(1).path), isTrue, reason: 'there, but no file');
+    final open = await wall();
+    expect([for (var i = 0; i < 3; i++) WaitingAudioFile.waits(audio(i).path)], [true, true, true]);
+    await expectLater(WaitingAudioFile.read(), throwsA(isA<FileSystemException>()));
+    await expectLater(WaitingAudioFile.append([name(5)]), throwsA(isA<FileSystemException>()));
+    await open();
+    await Process.run('chmod', ['000', marks().path]);
+    if (!File('${marks().path}/${name(0)}').openable) {
+      expect(WaitingAudioFile.waits(audio(2).path), isTrue, reason: 'nobody can tell');
+    }
+    await Process.run('chmod', ['700', marks().path]);
+  });
+
+  test('a mark counts only once the folder is on disk to stay', () async {
+    final flushed = <String>[];
+    LiveWalReceipt.syncDirectoryForTesting = (directory) async {
+      expect(File('${marks().path}/${name(0)}').existsSync(), isTrue);
+      flushed.add(directory.path);
+    };
+    await WaitingAudioFile.append([name(0)]);
+    expect(flushed, [marks().path, dir.path]);
+    LiveWalReceipt.syncDirectoryForTesting = (_) async => throw const FileSystemException('flush');
+    await expectLater(WaitingAudioFile.append([name(0)]), throwsException);
   });
 
   test('a changed proof is a changed row', () {
@@ -455,20 +504,22 @@ void main() {
       }
     }
 
-    test('$store: a row stays while the phone cannot keep its name', () async {
+    test('$store: a row stays while the phone cannot keep its mark', () async {
       await seed([
         row(0, {'recovered_orphan': true}),
         row(1000),
       ], sqlite);
-      await withoutList();
-      final broken = await Link(waitingList().path).create('${dir.path}/missing/list');
       var phone = await launch();
+      await marks().delete(recursive: true);
+      phone.waitingAudioForTesting.clear();
+      LiveWalReceipt.syncDirectoryForTesting = (_) async => throw const FileSystemException('flush');
       await phone.purgeAccountWals('owner');
       expect(files(await WalFileManager.loadIndexedWals()), {name(0)});
       expect(await audio(0).exists(), isTrue);
       expect(await audio(1000).exists(), isFalse);
 
-      await broken.delete();
+      LiveWalReceipt.syncDirectoryForTesting = (_) async {};
+      LiveWalReceipt.resetDirectorySyncCircuitForTesting();
       await saveDeletedAccountUids(['owner']);
       SharedPreferencesUtil().uid = 'next';
       phone = await launch(phone);
@@ -483,15 +534,6 @@ void main() {
         row(500, {'recovered_orphan': true, 'owner_uid': 'next'}),
       ], sqlite);
       var phone = await launch();
-      final broken = await Link('${waitingList().path}.broken').create('${dir.path}/missing/list');
-      final list = await waitingList().rename('${waitingList().path}.kept');
-      await broken.rename(waitingList().path);
-      await expectLater(WalFileManager.clearAll(), throwsA(isA<FileSystemException>()));
-      expect(files(await WalFileManager.loadIndexedWals()), {name(0), name(500)},
-          reason: 'no name kept, no row cleared');
-      await Link(waitingList().path).delete();
-      await list.delete();
-
       // As clearFinishedDeletion does it, with the purge of the audio cut short.
       await saveDeletedAccountUids(['owner']);
       await phone.stop();
@@ -535,7 +577,7 @@ void main() {
         row(1000),
         row(2000, {'owner_uid': 'next'}),
       ], sqlite);
-      final wall = await Directory(waitingList().path).create();
+      final open = await wall();
       await audio(5000).writeAsBytes(frames);
       online = true;
       var phone = await launch(null, false);
@@ -546,7 +588,7 @@ void main() {
       await phone.reclaimOrphanAudio();
       expect(await exported(phone), isEmpty);
       await phone.purgeAccountWals('owner');
-      expect(phone.audioWaits(name(5000)), isTrue, reason: 'it could be on the list');
+      expect(phone.audioWaits(name(5000)), isTrue, reason: 'it could have a mark');
       expect(sent, isEmpty);
       for (final second in [0, 1000, 2000, 5000]) {
         expect(await audio(second).exists(), isTrue);
@@ -554,8 +596,8 @@ void main() {
       expect(files(await WalFileManager.loadIndexedWals()), {name(0), name(1000), name(2000)});
 
       later = false;
-      await wall.delete();
-      await waitingList().writeAsString('\n${name(0)}\n');
+      await open();
+      await WaitingAudioFile.append([name(0)]);
       await saveDeletedAccountUids(['owner']);
       SharedPreferencesUtil().uid = 'next';
       phone = await launch(phone);
@@ -586,9 +628,7 @@ void main() {
           false
         ], reason: 'an ordinary held recording is listed');
 
-        // The list is there and cannot be opened.
-        final list = await waitingList().rename('${dir.path}/aside');
-        final wall = await Directory(waitingList().path).create();
+        final open = await wall();
         await view.refreshExportAvailability();
         expect(view.unavailable, isTrue);
         online = true;
@@ -598,8 +638,7 @@ void main() {
         expect([shown(), view.unavailable, view.isLoading], [<String>{}, true, false]);
         expect(sent, isEmpty);
 
-        await wall.delete();
-        await list.rename(waitingList().path);
+        await open();
         switch (trigger) {
           case 'refresh':
             await view.refresh();
@@ -644,14 +683,12 @@ void main() {
         final view = LocalRecordingsProvider(ledger: phone);
         addTearDown(view.dispose);
         await view.refresh();
-        final list = await waitingList().rename('${dir.path}/aside');
-        final wall = await Directory(waitingList().path).create();
+        final open = await wall();
         await view.refreshExportAvailability();
         if (sorted) await phone.rehydrateForCurrentUser();
         await view.refresh();
         expect([view.recordings.length, view.unavailable], [0, true]);
-        await wall.delete();
-        await list.rename(waitingList().path);
+        await open();
 
         final uploads = <Set<String>>[];
         RecordingTransferCoordinator.instance.configure(
@@ -684,13 +721,11 @@ void main() {
       final view = LocalRecordingsProvider(ledger: phone);
       addTearDown(view.dispose);
       await view.refresh();
-      final list = await waitingList().rename('${dir.path}/aside');
-      final wall = await Directory(waitingList().path).create();
+      final open = await wall();
       await expectLater(phone.loadWaitingAudio(), throwsA(isA<FileSystemException>()));
       await view.refresh();
       expect(view.unavailable, isTrue);
-      await wall.delete();
-      await list.rename(waitingList().path);
+      await open();
       await phone.loadWaitingAudio();
       await pumpEventQueue(times: 100);
       expect([view.unavailable, view.recordings.length], [false, 0]);
@@ -702,8 +737,8 @@ void main() {
         row(1000),
         recoveredBy621(2000, held: true),
       ], sqlite);
-      await withoutList();
-      final wall = await Directory(waitingList().path).create();
+      await withoutMarks();
+      final open = await wall();
       final phone = await launch(null, false);
       final view = LocalRecordingsProvider(ledger: phone, initialize: false);
       addTearDown(view.dispose);
@@ -711,7 +746,7 @@ void main() {
         await view.refresh().timeout(const Duration(seconds: 5));
         expect([view.recordings.length, view.unavailable, view.isLoading], [0, true, false]);
       }
-      await wall.delete();
+      await open();
       await view.refresh().timeout(const Duration(seconds: 5));
       expect((view.unavailable, view.isLoading), (false, false));
       expect(view.recordings.map((recording) => recording.fileName), [name(0)]);
@@ -768,7 +803,7 @@ void main() {
           await inStore(0, change);
           // A row SQLite took in after the import is in no other copy.
           if (sqlite) await File('${dir.path}/wals_backup.json').copy('${dir.path}/wals.json');
-          await withoutList();
+          await withoutMarks();
           SharedPreferencesUtil().uid = second == 'next' ? 'next' : 'owner';
           online = true;
           later = true;
@@ -826,7 +861,7 @@ void main() {
         final text = copy.startsWith('wals.journal') ? journal(rows) : jsonEncode({'wals': rows});
         await File('${dir.path}/$copy').writeAsBytes(
             latin1.encode(whole ? text : text.substring(0, text.indexOf('"seconds"', text.length - 700))));
-        await withoutList();
+        await withoutMarks();
         online = true;
         final phone = await launch();
         expect(waitingNames(), {name(0)});
@@ -845,7 +880,7 @@ void main() {
       await copy.writeAsString(jsonEncode({
         'wals': [recoveredBy621(0)]
       }));
-      await withoutList();
+      await withoutMarks();
       await Process.run('chmod', ['000', copy.path]);
       if (copy.openable) return markTestSkipped('this user may read every file');
       final phone = await launch(null, false);
@@ -860,49 +895,54 @@ void main() {
       expect(waitingNames(), {name(0)});
     });
 
-    test('$store: no repair, import back or full rewrite drops a damaged row before its name is kept', () async {
+    test('$store: no repair, import back or full rewrite drops a damaged row before its file is marked', () async {
       await seed([
         recoveredBy621(0),
         row(5, {'file_path': name(0), 'owner_uid': null}),
         row(1000)
       ], sqlite);
       await inStore(0, damages.values.first);
-      await withoutList();
-      final broken = await Link(waitingList().path).create('${dir.path}/missing/list');
+      await withoutMarks();
+      final open = await wall();
       bool stored() => sqlite
           ? (sqlite3.open('${dir.path}/wal_index.sqlite')..execute('PRAGMA busy_timeout=5000'))
               .select("SELECT 1 FROM wals WHERE instr(payload_json, '\"retry_count\":\"x\"') > 0")
               .isNotEmpty
           : File('${dir.path}/wals.json').readAsStringSync().contains('"retry_count":"x"');
       online = true;
-      var phone = await launch(null, sqlite); // SQLite leaves the row in place, JSON has to repair the file first.
+      var phone = await launch(null, false);
       await syncAll(phone);
-      expect(sent, sqlite ? [name(1000)] : isEmpty);
+      expect(sent, isEmpty);
       for (final rewrite in [
         WalFileManager.clearAll,
-        if (sqlite) () => WalFileManager.saveWals([Wal.fromJson(row(1000))]),
-        if (!sqlite) WalFileManager.loadIndexedWals,
-        if (!sqlite) WalFileManager.loadCustodyIndex,
+        () => WalFileManager.saveWals([Wal.fromJson(row(1000))]),
+        WalFileManager.loadIndexedWals,
+        WalFileManager.loadCustodyIndex,
       ]) {
         await expectLater(rewrite(), throwsA(isA<FileSystemException>()));
         expect(stored(), isTrue);
       }
-      if (sqlite) {
-        walSqliteStoreOverride = false; // Back to the JSON files, which are written anew.
-        await phone.stop();
-        await closed();
-        await WalFileManager.init();
-        expect(WalFileManager.sqliteIndexActive, isTrue);
-        expect(stored(), isTrue);
-      }
-      await broken.delete();
-      sent.clear();
+      walSqliteStoreOverride = false; // Back to the JSON files, which are written anew.
+      await expectLater(WalFileManager.init(), throwsA(isA<FileSystemException>()));
+      expect(stored(), isTrue);
+      await open();
       phone = await launch(phone);
       expect(WalFileManager.sqliteIndexActive, isFalse);
       expect(waitingNames(), {name(0)});
       await syncAll(phone);
       expect(sent, isNot(contains(name(0))));
       expect(files(await phone.getAllWals()), isNot(contains(name(0))));
+    });
+
+    test('$store: a save that failed at the marks does not fail the next one', () async {
+      await seed([row(1000)], sqlite);
+      await withoutMarks();
+      final open = await wall();
+      final rows = [Wal.fromJson(row(1000)), Wal.fromJson(row(2000))];
+      await expectLater(WalFileManager.saveWals(rows), throwsA(isA<FileSystemException>()));
+      await open();
+      expect(await WalFileManager.saveWals(rows), isTrue);
+      expect(files(await WalFileManager.loadIndexedWals()), {name(1000), name(2000)});
     });
 
     for (final (reader, read) in <(String, Future<Object?> Function())>[
@@ -920,20 +960,55 @@ void main() {
           row(1000)
         ], sqlite);
         await inStore(0, damages.values.first);
-        await withoutList();
+        await withoutMarks();
         await read();
         expect(waitingNames(), {name(0)});
       });
     }
 
-    test('$store: an index the start went over once is not searched again, and no name is written twice', () async {
+    test('$store: a full disk stops the start only while a mark is missing', () async {
+      Future<T> onFullDisk<T>(Future<T> Function() run) => IOOverrides.runZoned(run, createFile: (path) {
+            final file = Zone.root.run(() => File(path));
+            return path.startsWith('${marks().path}/') ? _FullDisk(file) : file;
+          });
+      await seed([row(1000)], sqlite);
+      await withoutMarks();
+      var phone = await onFullDisk(launch);
+      expect(files(await phone.getAllWals()), {name(1000)});
+
+      await phone.stop();
+      (await phone.indexWorkerForTesting)?.close();
       await seed([recoveredBy621(0), row(1000)], sqlite);
-      LocalWalSyncImpl? phone;
-      for (var i = 0; i < 3; i++) {
-        phone = await launch(phone);
-        await phone.persistRetryMetadata(phone.testWals.single);
-      }
-      expect(waitingList().readAsLinesSync().where((line) => line.isNotEmpty), [name(0)]);
+      await withoutMarks();
+      online = true;
+      phone = await onFullDisk(() async {
+        final phone = await launch(null, false);
+        await syncAll(phone);
+        expect(await phone.getAllWals(), isEmpty);
+        return phone;
+      });
+      expect(sent, isEmpty);
+      phone = await launch(phone);
+      expect(waitingNames(), {name(0)});
+      await syncAll(phone);
+      expect(sent, [name(1000)]);
+    });
+
+    test('$store: the copies are searched again only after a version without marks may have restored', () async {
+      await seed([recoveredBy621(0), row(1000), row(2000)], sqlite);
+      await restoredBefore();
+      await withoutMarks();
+      var phone = await launch();
+      expect(waitingNames(), {name(0)});
+      await File('${dir.path}/wals.json.corrupt-1').writeAsString(jsonEncode({
+        'wals': [recoveredBy621(1000)]
+      }));
+      phone = await launch(phone);
+      expect(waitingNames(), {name(0)});
+      await restoredBefore('{"*":[]}');
+      phone = await launch(phone);
+      expect(waitingNames(), {name(0), name(1000)});
+      expect(files(await phone.getAllWals()), {name(2000)});
     });
 
     for (final (damage, change) in [
@@ -1007,14 +1082,14 @@ void main() {
         row(1000),
         recoveredBy621(2000)
       ], sqlite);
-      await withoutList();
-      final wall = await Directory(waitingList().path).create();
+      await withoutMarks();
+      final open = await wall();
       final phone = await launch(null, false);
       final view = LocalRecordingsProvider(ledger: phone);
       addTearDown(view.dispose);
       await view.refresh();
       expect(view.unavailable, isTrue);
-      await wall.delete();
+      await open();
       await view.refreshExportAvailability();
       expect(phone.fleetInventoryReady, isTrue);
       for (var tries = 0; view.recordings.isEmpty && tries < 100; tries++) {
@@ -1035,8 +1110,7 @@ void main() {
       await view.refresh();
       final shown = view.recordings.single;
       expect(view.canPlay(shown), isTrue);
-      final list = await waitingList().rename('${dir.path}/aside');
-      final wall = await Directory(waitingList().path).create();
+      final open = await wall();
       online = true;
       await view.refreshExportAvailability();
       expect(await phone.getAllWals(), isEmpty);
@@ -1046,8 +1120,7 @@ void main() {
       await expectLater(view.saveAudio([shown]), throwsStateError);
       expect(sent, isEmpty);
       expect(await audio(0).exists(), isTrue);
-      await wall.delete();
-      await list.rename(waitingList().path);
+      await open();
       await view.refresh();
       expect(view.canPlay(view.recordings.single), isTrue);
     });
@@ -1063,41 +1136,136 @@ void main() {
           ownerUid: 'owner',
           data: List.generate(50, (_) => [1, 0, 0, 0, 7]));
       phone.testWals.add(live);
-      await Directory(waitingList().path).create();
+      await wall();
       await expectLater(phone.loadWaitingAudio(), throwsA(isA<FileSystemException>()));
       await phone.rehydrateForCurrentUser();
       expect(phone.testWals, [live]);
       expect(files(phone.testForeignWals), {name(1000)});
     });
 
-    test('$store: a cut-off or damaged line spoils no other name', () async {
-      await seed([
-        row(0),
-        row(1000, {'recovered_orphan': true}),
-        row(2000),
-      ], sqlite);
-      await closed();
-      await waitingList().writeAsBytes([0xff, 0xfe, 10, ...utf8.encode('${name(0)}\n${name(2000).substring(0, 20)}')]);
-      online = true;
-      var phone = await launch();
-      await syncAll(phone);
-      await phone.purgeAccountWals('owner');
-      expect(sent, [name(2000)]);
-      phone = await launch(phone);
-      expect(phone.waitingAudioForTesting, containsAll([name(0), name(1000)]));
-      expect(await audio(0).exists() && await audio(1000).exists(), isTrue);
-    });
-
-    test('$store: what this version recovers is on the list at once', () async {
+    test('$store: a restore marks its file before the index names it, and marks nothing it cannot keep', () async {
       await seed([row(1000)], sqlite);
       await audio(0).writeAsBytes(frames);
       final phone = await launch();
-      expect(waitingList().existsSync(), isFalse);
+      expect(waitingNames(), isEmpty);
       recovery = true;
+      LiveWalReceipt.syncDirectoryForTesting = (_) async => throw const FileSystemException('flush');
       await phone.recoverOrphanAudio();
+      expect(passes.last, 'failed');
+      expect(phone.testForeignWals, isEmpty);
+      expect(files(await WalFileManager.loadIndexedWals()), {name(1000)});
+
+      LiveWalReceipt.resetDirectorySyncCircuitForTesting();
+      phone.waitingAudioForTesting.clear();
+      Set<String>? indexed;
+      LiveWalReceipt.syncDirectoryForTesting = (_) async => indexed ??= files(await WalFileManager.loadIndexedWals());
+      await phone.recoverOrphanAudio();
+      expect(indexed, {name(1000)});
+      expect(files(await WalFileManager.loadIndexedWals()), {name(0), name(1000)});
       expect(files(phone.testForeignWals), {name(0)});
       expect(waitingNames(), {name(0)});
     });
+
+    for (final (killed, marked, indexed) in [('between mark and row', true, false), ('without a mark', false, true)]) {
+      test('$store: a restore that was killed $killed gives nobody the file', () async {
+        await seed([if (indexed) recoveredBy621(0), row(1000)], sqlite);
+        await audio(0).writeAsBytes(frames);
+        await restoredBefore();
+        await WaitingAudioFile.setSearched(utf8.encode('{}'));
+        if (marked) await WaitingAudioFile.append([name(0)]);
+        if (!marked && File('${marks().path}/${name(0)}').existsSync()) {
+          await File('${marks().path}/${name(0)}').delete();
+        }
+        online = later = recovery = true;
+        LocalWalSyncImpl? phone;
+        for (var i = 0; i < 2; i++) {
+          phone = await launch(phone);
+          expect(waitingNames(), {name(0)});
+          expect(files(await phone.getAllWals()), {name(1000)});
+          expect(await exported(phone), isEmpty);
+          await syncAll(phone);
+          await phone.recoverOrphanAudio();
+          await phone.reclaimOrphanAudio();
+        }
+        expect(sent, [name(1000)]);
+        expect(await audio(0).exists(), isTrue);
+      });
+    }
+
+    for (final (sign, worker) in [('mark', true), ('mark', false), ('wall', true), ('wall', false)]) {
+      test('$store: the disk is asked last, whatever is known in memory ($sign, worker $worker)', () async {
+        workerOff = !worker;
+        await seed([
+          row(0, {'hold_for_user': true}),
+          row(1000),
+          row(2000, {'status': 'synced', 'synced_at': start + 2060}),
+        ], sqlite);
+        await audio(3000).writeAsBytes(frames);
+        final phone = await launch();
+        final view = LocalRecordingsProvider(ledger: phone, initialize: false);
+        addTearDown(view.dispose);
+        await view.refresh();
+        final shown = view.recordings.single;
+        if (sign == 'mark') {
+          await WaitingAudioFile.append([name(0), name(1000), name(2000), name(3000)]);
+        } else {
+          await wall();
+        }
+        expect([phone.waitingAudioForTesting, phone.waitingAudioUnreadable], [isEmpty, false]);
+        expect(await view.getWaveform(shown), isEmpty);
+        await expectLater(view.saveAudio([shown]), throwsException);
+        online = true;
+        await phone.syncAll();
+        expect(sent, isEmpty);
+        later = true;
+        await phone.applySyncedCopyRetention();
+        await phone.reclaimOrphanAudio();
+        await phone.purgeAccountWals('owner');
+        for (final second in [0, 1000, 2000, 3000]) {
+          expect(await audio(second).exists(), isTrue, reason: '$second');
+        }
+      });
+    }
+
+    test('$store: a row that calls a stored file a playback copy gives nobody the file', () async {
+      await seed([
+        row(5, {'playback_copy': true, 'file_path': name(0)}),
+        row(1000)
+      ], sqlite);
+      await File('${dir.path}/wals_backup.json').writeAsString(jsonEncode({
+        'wals': [recoveredBy621(0)]
+      }));
+      await withoutMarks();
+      online = later = true;
+      final phone = await launch();
+      expect(files(await phone.getAllWals()), {name(1000)});
+      await syncAll(phone);
+      expect(sent, [name(1000)]);
+      await phone.applySyncedCopyRetention();
+      await phone.purgeAccountWals('owner');
+      expect(await audio(0).exists(), isTrue);
+    });
+
+    for (final cut in ['', '"timer_start"', '"recovered_orphan"', '"file_path"', '","seconds"']) {
+      test('$store: a copy that was cut off at ${cut.isEmpty ? 'the start of the row' : cut} still counts', () async {
+        await seed([
+          row(5, {'file_path': name(0)}),
+          row(1000)
+        ], sqlite);
+        final text = jsonEncode({
+          'wals': [row(1000), recoveredBy621(0)]
+        });
+        final from = text.indexOf('{"timer_start"');
+        await File('${dir.path}/wals_backup.json').writeAsString(text.substring(0, text.indexOf(cut, from) + 1));
+        await restoredBefore();
+        await withoutMarks();
+        online = true;
+        final phone = await launch();
+        await syncAll(phone);
+        expect(waitingNames(), {name(0)});
+        expect(sent, [name(1000)]);
+      });
+    }
 
     test('$store: deleting the account keeps the sound of recordings without a proven owner', () async {
       final rows = [
@@ -1122,7 +1290,7 @@ void main() {
         name(2000),
         name(5000),
       ]);
-      // Names only: nothing in the list says whose the recordings were.
+      // Names only: nothing says whose the recordings were.
       expect(waitingNames(), {name(0), name(1000), name(2000), name(5000)});
     });
 
@@ -1147,6 +1315,29 @@ void main() {
       expect((await WalFileManager.loadIndexedWals()).single.ownerProven, isTrue);
     });
   }
+
+  test('a second import of the JSON index keeps the only mark, which SQLite had', () async {
+    await seed([recoveredBy621(0), row(1000)], true);
+    await closed();
+    walSqliteStoreOverride = false; // SQLite keeps its rows and is the index no longer.
+    await WalFileManager.init();
+    for (final copy in ['wals.json', 'wals_backup.json']) {
+      await File('${dir.path}/$copy').writeAsString(jsonEncode({
+        'wals': [
+          row(5, {'file_path': name(0)}),
+          row(1000)
+        ]
+      }));
+    }
+    await withoutMarks();
+    walSqliteStoreOverride = online = true;
+    final phone = await launch();
+    expect(files(await phone.getAllWals()), {name(1000)});
+    await syncAll(phone);
+    expect(sent, [name(1000)]);
+    await phone.purgeAccountWals('owner');
+    expect(await audio(0).exists(), isTrue);
+  });
 
   test('a start that fails for another reason ends the wait at once', () async {
     final phone = LocalWalSyncImpl(CustodyListener(), loadWals: () async => throw const FileSystemException('index'));
@@ -1191,7 +1382,7 @@ void main() {
     unawaited(view.togglePlayback(view.recordings.single));
     await Future<void>.delayed(const Duration(milliseconds: 100));
     expect(view.currentPlayingId, isNotNull);
-    await Directory(waitingList().path).create();
+    await wall();
     await view.refreshExportAvailability();
     for (var tries = 0; view.currentPlayingId != null && tries < 100; tries++) {
       await Future<void>.delayed(const Duration(milliseconds: 20));
@@ -1224,7 +1415,7 @@ void main() {
           "WHERE owner_uid IS NULL");
       expect(db.updatedRows, 1);
       db.dispose();
-      await withoutList();
+      await withoutMarks();
       var phone = await launch();
       expect(waitingNames(), {name(0)});
       expect(files((await phone.coldHistoryPage(limit: 100)).rows), {name(20), name(400)});
@@ -1252,10 +1443,8 @@ void main() {
       final db = sqlite3.open('${dir.path}/wal_index.sqlite');
       db.execute('UPDATE wals SET resident = 0');
       db.dispose();
-      await withoutList();
-      WalFileManager.waitingScansForTesting = 0;
+      await withoutMarks();
       var phone = await launch();
-      expect(WalFileManager.waitingScansForTesting, 1, reason: 'the index is read through once');
       expect(phone.testForeignWals, isEmpty, reason: 'its row is not in memory');
       expect(waitingNames(), {name(0)});
       expect(files((await phone.coldHistoryPage(limit: 100)).rows), {name(20), name(400)});
@@ -1263,12 +1452,10 @@ void main() {
       Future<Set<String>> playable() async => files(await phone.coldPlaybackCandidates('conversation', 'owner',
           startSeconds: start, endSeconds: start + 500, window: (start: start - 1.0, end: start + 501.0)));
       expect(await playable(), {name(20), name(400)});
-      final list = await waitingList().rename('${dir.path}/aside');
-      final wall = await Directory(waitingList().path).create();
+      final open = await wall();
       await expectLater(phone.loadWaitingAudio(), throwsA(isA<FileSystemException>()));
       expect([(await phone.coldHistoryPage(limit: 100)).rows, await playable()], [isEmpty, isEmpty]);
-      await wall.delete();
-      await list.rename(waitingList().path);
+      await open();
       await phone.loadWaitingAudio();
       expect(await playable(), {name(20), name(400)});
 
@@ -1280,6 +1467,28 @@ void main() {
       expect(phone.waitingAudioForTesting, {name(0)});
     });
   }
+}
+
+class _FullDisk implements File {
+  _FullDisk(this._file);
+
+  final File _file;
+  static const _full = FileSystemException('full', '', OSError('No space left on device', 28));
+
+  @override
+  String get path => _file.path;
+  @override
+  Directory get parent => _file.parent;
+  @override
+  RandomAccessFile openSync({FileMode mode = FileMode.read}) => _file.openSync(mode: mode);
+  @override
+  Future<Uint8List> readAsBytes() => _file.readAsBytes();
+  @override
+  Future<File> create({bool recursive = false, bool exclusive = false}) async => throw _full;
+  @override
+  Future<File> writeAsBytes(List<int> bytes, {FileMode mode = FileMode.write, bool flush = false}) async => throw _full;
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
 
 extension on File {
