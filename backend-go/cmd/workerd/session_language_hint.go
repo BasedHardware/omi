@@ -36,6 +36,7 @@ const (
 type languageGate struct {
 	prefs     singleLanguagePrefs
 	fallbacks *prometheus.CounterVec
+	replies   *prometheus.CounterVec
 }
 
 func newLanguageGate(prefs singleLanguagePrefs, registry prometheus.Registerer) languageGate {
@@ -46,8 +47,31 @@ func newLanguageGate(prefs singleLanguagePrefs, registry prometheus.Registerer) 
 	for _, reason := range []hintFallback{hintTimeout, hintUnavailable} {
 		fallbacks.WithLabelValues(hintFallbackLabels(reason)...)
 	}
-	registry.MustRegister(fallbacks)
-	return languageGate{prefs: prefs, fallbacks: fallbacks}
+	// Python counts its own vendor replies under the same name and labels.
+	replies := prometheus.NewCounterVec(prometheus.CounterOpts{
+		Name: "omi_batch_pipeline_vendor_language_total",
+		Help: "Vendor replies with words, by requested language and whether most of the text came back in it",
+	}, []string{"provider", "language", "outcome"})
+	// The exporter drops a series' first sample, so a count that starts at 1 would be lost.
+	for _, route := range []session.Route{session.Modulate, session.Soniox} {
+		for _, language := range speech.CountedLanguages() {
+			for _, outcome := range []speech.LanguageOutcome{speech.LanguageSame, speech.LanguageOther, speech.LanguageUnknown} {
+				replies.WithLabelValues(string(route), language, string(outcome))
+			}
+		}
+	}
+	registry.MustRegister(fallbacks, replies)
+	return languageGate{prefs: prefs, fallbacks: fallbacks, replies: replies}
+}
+
+// reply counts one vendor reply with words. A language outside the closed set,
+// including automatic, asks for nothing to compare.
+func (g languageGate) reply(route session.Route, language string, lines []speech.Utterance) {
+	requested := speech.ModulateLanguageHint(language)
+	if g.replies == nil || requested == "" || len(lines) == 0 {
+		return
+	}
+	g.replies.WithLabelValues(string(route), requested, string(speech.OutcomeIn(requested, lines))).Inc()
 }
 
 func hintFallbackLabels(reason hintFallback) []string {

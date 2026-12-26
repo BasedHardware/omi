@@ -32,8 +32,19 @@ env:
   GIT_HTTP_LOW_SPEED_TIME: '60'
 
 jobs:
+  approve:
+    name: Approve like a production deploy
+    if: github.repository == 'BasedHardware/omi' && github.ref == 'refs/heads/main'
+    # The same required reviewers as a production deploy. This job uses no secret.
+    environment: prod
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - run: echo "Approved for $GITHUB_SHA"
+
   resign:
     name: Re-sign the Codemagic bundle
+    needs: approve
     # The release environment gives its secrets to main only. Forks have no such environment.
     if: github.repository == 'BasedHardware/omi' && github.ref == 'refs/heads/main'
     environment: release
@@ -49,12 +60,12 @@ jobs:
           echo "::error::ANDROID_INTERNAL_BUILD_PAUSED allows only a run without upload."
           exit 1
 
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
 
-      - uses: actions/setup-java@v5
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5.7.0
         with:
           distribution: temurin
           java-version: '21'
@@ -91,7 +102,8 @@ jobs:
           GCLOUD_SERVICE_ACCOUNT_CREDENTIALS: ${{ secrets.GCLOUD_SERVICE_ACCOUNT_CREDENTIALS }}
         run: |
           python3 -m venv "$RUNNER_TEMP/store-cli"
-          "$RUNNER_TEMP/store-cli/bin/pip" install 'codemagic-cli-tools==0.57.0'
+          "$RUNNER_TEMP/store-cli/bin/pip" install --require-hashes --only-binary=:all: --no-deps \
+            -r .github/scripts/codemagic_cli_requirements.txt
           PATH="$RUNNER_TEMP/store-cli/bin:$PATH" python3 app/scripts/play_internal_publish.py \
             --bundle-dir "$RUNNER_TEMP/bundle" --out-dir "$RUNNER_TEMP/play-internal-publish" \
             | tee -a "$GITHUB_STEP_SUMMARY"

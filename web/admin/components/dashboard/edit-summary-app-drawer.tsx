@@ -17,7 +17,8 @@ interface EditSummaryAppDrawerProps {
   app: {
     id: string;
     name: string;
-    description: string;
+    /** Missing for an app whose description Omi writes. */
+    description?: string;
     memory_prompt?: string;
   } | null;
   onSave: () => void;
@@ -54,7 +55,7 @@ export function EditSummaryAppDrawer({ isOpen, onClose, app, onSave }: EditSumma
         body: JSON.stringify({
           appId: app.id,
           name: formData.name,
-          description: formData.description,
+          description: app.description === undefined ? undefined : formData.description,
           memory_prompt: formData.memory_prompt,
         }),
       });
@@ -104,17 +105,19 @@ export function EditSummaryAppDrawer({ isOpen, onClose, app, onSave }: EditSumma
             />
           </div>
 
-          <div className="space-y-2">
-            <Label htmlFor="description">Description</Label>
-            <Textarea
-              id="description"
-              value={formData.description}
-              onChange={(e) => handleInputChange('description', e.target.value)}
-              placeholder="Enter app description"
-              rows={3}
-              required
-            />
-          </div>
+          {app?.description !== undefined && (
+            <div className="space-y-2">
+              <Label htmlFor="description">Description</Label>
+              <Textarea
+                id="description"
+                value={formData.description}
+                onChange={(e) => handleInputChange('description', e.target.value)}
+                placeholder="Enter app description"
+                rows={3}
+                required
+              />
+            </div>
+          )}
 
           <div className="space-y-2">
             <Label htmlFor="memory_prompt">Memory Prompt</Label>

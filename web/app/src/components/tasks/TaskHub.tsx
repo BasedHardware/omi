@@ -4,6 +4,7 @@ import { formatDateInputValue } from '@/lib/dateInput';
 
 import { useState, useCallback, useMemo, useEffect } from 'react';
 import { LayoutGrid, List, CheckSquare, Square } from 'lucide-react';
+import { LoadError } from '@/components/ui/LoadError';
 import { cn } from '@/lib/utils';
 import { useActionItems } from '@/hooks/useActionItems';
 import { useTaskKeyboardShortcuts } from '@/hooks/useTaskKeyboardShortcuts';
@@ -41,6 +42,8 @@ export function TaskHub() {
     sortedFlatList,
     loading,
     error,
+    loadFailed,
+    refresh,
     stats,
     addItem,
     toggleComplete,
@@ -427,7 +430,8 @@ export function TaskHub() {
   });
 
   // Filter tasks based on view mode and selected date
-  const isEmpty = !loading && items.length === 0;
+  const unknown = loadFailed && !loading && items.length === 0;
+  const isEmpty = !unknown && !loading && items.length === 0;
 
   return (
     <div className="flex h-full flex-col overflow-hidden">
@@ -532,10 +536,14 @@ export function TaskHub() {
             )}
 
             {/* Error state */}
-            {error && (
-              <div className="rounded-xl border border-error/20 bg-error/10 p-4 text-sm text-error">
-                {error}
-              </div>
+            {unknown ? (
+              <LoadError what="your tasks" onRetry={refresh} />
+            ) : (
+              error && (
+                <div className="rounded-xl border border-error/20 bg-error/10 p-4 text-sm text-error">
+                  {error}
+                </div>
+              )
             )}
 
             {/* Loading state */}

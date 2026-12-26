@@ -4,7 +4,7 @@
  * Hand-written rather than generated: the scores router is absent from
  * `docs/api-reference/app-client-openapi.json`, which is what
  * `omiApi.generated.ts` is built from. Keep in sync with
- * `backend/models/score.py`.
+ * `backend-go/internal/adapters/goalstore/`.
  */
 
 export interface ScorePeriod {

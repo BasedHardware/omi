@@ -8,6 +8,8 @@ const FORWARDED_RESPONSE_HEADERS = [
   'X-Omi-Memory-Device-Scope-Supported',
   'X-Omi-Memory-Next-Cursor',
   'X-Omi-List-Truncated',
+  'X-Omi-Conversation-Page-Size',
+  'X-Omi-Has-More',
 ];
 
 function forwardedResponseHeaders(response: Response, initial?: HeadersInit): Headers {
@@ -30,6 +32,10 @@ export async function GET(request: Request) {
 }
 
 export async function POST(request: Request) {
+  return handleRequest(request);
+}
+
+export async function PUT(request: Request) {
   return handleRequest(request);
 }
 
@@ -96,9 +102,10 @@ async function handleRequest(request: Request) {
       headers,
     };
 
-    // Include body for POST/PATCH/DELETE requests
+    // Include body for POST/PUT/PATCH/DELETE requests
     if (
       request.method === 'POST' ||
+      request.method === 'PUT' ||
       request.method === 'PATCH' ||
       request.method === 'DELETE'
     ) {

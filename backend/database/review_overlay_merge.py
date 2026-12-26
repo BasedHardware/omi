@@ -9,6 +9,7 @@ from datetime import datetime, timezone
 from google.cloud import firestore
 from database.account_deletion_policy import account_deletion_marker_blocks_access
 from database import review_store as store
+from database.review_transcript_changes import edit_sizes
 from utils.agent_capabilities.transcripts import apply_entries, corrected_line, line_places, original_fingerprint
 
 
@@ -66,7 +67,7 @@ def transfer(
         segments = decode_transcript_segments_verified(
             uid, raw_target.get('transcript_segments') or [], bool(raw_target.get('transcript_segments_compressed'))
         )
-        combined, journals, sources, placed = [], {}, [], []
+        combined, journals, sources, placed, overlays = [], {}, [], [], []
         offset = 0
         source_rows = {}
         for source_index, source_id in enumerate(source_ids):
@@ -82,6 +83,9 @@ def transfer(
                 raise store.ReviewConflict('Merge source unavailable')
             if source.get('transcript_corrections_moved_to'):
                 raise store.ReviewConflict('Correction anchors already moved by another merge')
+            if owner.collection('deleted_conversations').document(source_id).get(transaction=tx).exists:
+                # Deleted after the merge read it. The merge rolls back, and its text does not live on in the target.
+                raise store.ReviewConflict('Merge source deleted')
             sources.append(source_ref)
             source_rows[source_id] = source
             captured = decode_transcript_segments_verified(
@@ -96,6 +100,7 @@ def transfer(
             if source.get('has_transcript_corrections'):
                 overlay = owner.collection('transcript_corrections').document(source_id).get(transaction=tx).to_dict()
                 rows = store.require_doc(uid, overlay)['source']
+                overlays.append(overlay)
                 places = line_places(captured)
                 named = {segment.get(key) for segment in captured for key in ('id', 'segment_id')}
                 for row in rows:
@@ -173,7 +178,7 @@ def transfer(
                 'transcript_correction_overlay': encoded,
             },
         )
-        tx.set(owner.collection('transcript_corrections').document(destination_id), encoded)
+        tx.set(owner.collection('transcript_corrections').document(destination_id), {**encoded, **edit_sizes(overlays)})
         for source_ref in sources:
             tx.update(
                 source_ref,

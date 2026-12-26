@@ -1,8 +1,7 @@
 import { helperProcess } from '../ocr/helperProcess'
 import { unindexedRewindFrames } from '../ipc/db'
 import { persistFrameOcr } from './ocrPersist'
-import { rewindRoot } from './paths'
-import { readRewindFrame } from './frameFile'
+import { readAccountFrame } from './frameFile'
 import { getRewindAccount, getRewindAccountEpoch } from './rewindAccount'
 
 const BACKFILL_INTERVAL_MS = 4000
@@ -45,7 +44,7 @@ async function backfill(): Promise<void> {
       const context = { app: f.app, windowTitle: f.windowTitle }
       let jpeg: Buffer
       try {
-        jpeg = await readRewindFrame(rewindRoot(), f.imagePath)
+        jpeg = await readAccountFrame(f.imagePath)
       } catch {
         if (epoch !== getRewindAccountEpoch()) break
         persistFrameOcr(f.id, '', context) // image gone; mark indexed so we stop retrying

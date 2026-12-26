@@ -14,7 +14,8 @@ class _Blob:
     def __init__(self, body):
         self.body = body
 
-    def exists(self):
+    def exists(self, *, timeout):
+        assert timeout == 10
         return self.body is not None
 
     def download_as_bytes(self):

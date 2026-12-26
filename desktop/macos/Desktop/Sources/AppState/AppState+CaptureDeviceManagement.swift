@@ -221,10 +221,13 @@ extension AppState {
       captureAttempt?.noteErrorTerminal()
       if shouldArm { armedMicrophoneTransitionInFlight = true }
       let teardown = stopTranscription(finalizationReason: .silentMicExhausted)
+      let stoppedGeneration = recordingGeneration
       if shouldArm {
         await teardown?.value
         armedMicrophoneTransitionInFlight = false
-        guard !isTranscribing, AssistantSettings.shared.audioRecordingMode != .off else { return }
+        guard !isTranscribing, recordingGeneration == stoppedGeneration,
+          AssistantSettings.shared.audioRecordingMode != .off
+        else { return }
         armedMicrophoneRecovery.enter(
           appState: self, launchContext: exhaustedLaunchContext,
           updateAttemptID: exhaustedUpdateAttemptID, inputIsBuiltIn: exhaustedInputIsBuiltIn)

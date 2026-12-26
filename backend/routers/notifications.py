@@ -6,6 +6,7 @@ from fastapi.responses import JSONResponse
 from database.redis_db import get_enabled_apps
 from database.chat import add_integration_chat_message
 from utils.admin_key import has_valid_admin_key
+from utils.app_account_access import require_account_open_to_apps
 from utils.apps import (
     verify_api_key,
     get_available_app_by_id,
@@ -139,6 +140,7 @@ def send_app_notification_to_user(
     user_enabled = set(get_enabled_apps(uid))
     if app.id not in user_enabled:
         raise HTTPException(status_code=403, detail='User does not have this app installed')
+    require_account_open_to_apps(uid, 'User does not have this app installed')
 
     message = cast(str, data['message'])
 

@@ -760,13 +760,13 @@ def ended_by_owner(row):
     return bool(row and row.get('manual_end') and isinstance(row.get(CUT_FIELD), datetime))
 
 
-def ending_cut(finished_at, cuts, silence_gap):
-    """The owner-level cut that ends a stretch whose last speech is ``finished_at``; None when none does.
+def ending_cut(lines, finished_at, cuts, silence_gap):
+    """The owner-level cut that ends the stretch of ``lines`` whose last speech is ``finished_at``; None when none does.
 
-    The same test ``outline.stretches`` applies: the first cut at or after the last speech, and only
-    while the stretch is still open at that cut (less than ``silence_gap`` after its last speech).
+    The test ``outline.stretches`` applies: the first cut after its last line starts (a line belongs to the side it
+    starts on, even if it crosses the cut), and only less than ``silence_gap`` after the stretch's last speech.
     """
-    cut = next((c for c in sorted(cuts or ()) if c >= finished_at), None)
+    cut = next((c for c in sorted(cuts or ()) if all(line['start'] < c for line in lines)), None)
     return cut if cut is not None and cut - finished_at < silence_gap else None
 
 
@@ -1129,7 +1129,8 @@ def build(
             'title': title or '',
             # A manual Finish publishes its name before notes. The outline's one-line
             # topic is not the summary the user is waiting for.
-            'overview': (
+            'overview': prior.get('user_overview')
+            or (
                 ''
                 if manual_end
                 and not (
@@ -1165,10 +1166,9 @@ def build(
     # Stored sections have no line anchors. Keep the original metadata only on its own card.
     reused_outline = window.get('_deferred_outline_owner') == cid
     if not prior.get('summary_covers_through') and not reused_outline:
-        row['structured']['sections'] = [
-            {'heading': str(s.get('title') or '')[:120], 'body_markdown': ''}
-            for s in section_clip.own(window.get('sections'), lines)
-        ]
+        # The user's own summary stands alone: shared pages show sections first.
+        own = [] if prior.get('user_overview') else section_clip.own(window.get('sections'), lines)
+        row['structured']['sections'] = [{'heading': str(s.get('title') or '')[:120], 'body_markdown': ''} for s in own]
         row['structured']['participants'] = [
             {'name': name, 'source': 'transcript'} for name in window.get('people') or []
         ]

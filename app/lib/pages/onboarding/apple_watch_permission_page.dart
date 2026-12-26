@@ -1,15 +1,18 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
-import 'package:omi/services/devices/connectors/apple_watch_connection.dart';
+import 'package:permission_handler/permission_handler.dart';
+
+import 'package:omi/gen/pigeon_communicator.g.dart';
 import 'package:omi/ui/ui.dart';
 import 'package:omi/utils/error_message.dart';
 import 'package:omi/utils/l10n_extensions.dart';
 
+/// Asks for the microphone before an Apple Watch is connected. Pops with true once it is allowed and the
+/// Watch can be reached; Back leaves without.
 class AppleWatchPermissionPage extends StatefulWidget {
-  final AppleWatchDeviceConnection connection;
-  final VoidCallback? onPermissionGranted;
-
-  const AppleWatchPermissionPage({super.key, required this.connection, this.onPermissionGranted});
+  const AppleWatchPermissionPage({super.key});
 
   @override
   State<AppleWatchPermissionPage> createState() => _AppleWatchPermissionPageState();
@@ -62,7 +65,7 @@ class _AppleWatchPermissionPageState extends State<AppleWatchPermissionPage> {
                   onPressed: _requestPermission,
                 )
               else ...[
-                OmiButton(label: context.l10n.continueButton, expand: true, onPressed: _continueAndStartRecording),
+                OmiButton(label: context.l10n.continueButton, expand: true, onPressed: _continue),
                 const SizedBox(height: OmiSpacing.md),
                 OmiButton.tertiary(label: context.l10n.needHelp, onPressed: _showHelpDialog),
               ],
@@ -76,26 +79,34 @@ class _AppleWatchPermissionPageState extends State<AppleWatchPermissionPage> {
   /// The button shows its own spinner while this runs.
   Future<void> _requestPermission() async {
     try {
-      await widget.connection.requestPermissionAndStartRecording();
+      // iOS asks only once; after a no, the switch is in Settings.
+      if (await Permission.microphone.isPermanentlyDenied) {
+        await openAppSettings();
+      } else {
+        await WatchRecorderHostAPI().requestMainAppMicrophonePermission();
+      }
       if (mounted) setState(() => _permissionRequested = true);
     } catch (e) {
       if (mounted) OmiFeedback.error(context, context.l10n.errorRequestingPermission(readableError(e)));
     }
   }
 
-  Future<void> _continueAndStartRecording() async {
+  Future<void> _continue() async {
     try {
-      final bool recordingStarted = await widget.connection.checkPermissionAndStartRecording();
-
-      if (recordingStarted) {
-        if (mounted) OmiFeedback.confirm(context, context.l10n.recordingStartedSuccessfully);
-
-        widget.onPermissionGranted?.call();
-        if (mounted) {
-          Navigator.of(context).pop();
-        }
+      final watch = WatchRecorderHostAPI();
+      final allowed = await watch.checkMainAppMicrophonePermission();
+      final reachable = allowed && await watch.isWatchReachable();
+      final denied = !allowed && await Permission.microphone.isPermanentlyDenied;
+      if (!mounted) return;
+      if (reachable) {
+        Navigator.of(context).pop(true);
       } else {
-        if (mounted) OmiFeedback.info(context, context.l10n.permissionNotGrantedYet);
+        OmiFeedback.info(
+          context,
+          allowed ? context.l10n.appleWatchNotReachable : context.l10n.permissionNotGrantedYet,
+          actionLabel: denied ? context.l10n.openSettings : null,
+          onAction: denied ? () => unawaited(openAppSettings()) : null,
+        );
       }
     } catch (e) {
       if (mounted) OmiFeedback.error(context, context.l10n.errorStartingRecording(readableError(e)));

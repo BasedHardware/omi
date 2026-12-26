@@ -156,7 +156,7 @@ class ExternalIntegration(BaseModel):
     chat_messages_enabled: bool = False
     chat_messages_target: Literal['main', 'app'] = 'app'
     chat_messages_notify: bool = False
-    # The MCP endpoint is display data. Its OAuth credentials stay on the stored document.
+    # Only the author and app review read it. The OAuth credentials stay on the stored document.
     mcp_server_url: Optional[str] = None
     # The stored sign-in was refused; the owner has to authorize the connection again.
     mcp_sign_in_required: bool = False
@@ -428,6 +428,15 @@ class AppUpdate(BaseModel):
     source_code_url: Optional[str] = None
     disabled: Optional[bool] = None
     disabled_reason: Optional[str] = None
+
+    def firestore_patch(self) -> dict[str, Any]:
+        # Firestore arrays need stable ordering for comparison with the approved version.
+        patch = self.model_dump(exclude_unset=True)
+        if self.capabilities is not None:
+            patch['capabilities'] = sorted(self.capabilities)
+        if self.proactive_notification is not None:
+            patch['proactive_notification']['scopes'] = sorted(self.proactive_notification.scopes)
+        return patch
 
 
 class UsageHistoryType(str, Enum):

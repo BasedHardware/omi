@@ -56,7 +56,7 @@ def world(monkeypatch, tmp_path):
             if start not in holes:
                 pack(start, sound(start, start + PACK_SECONDS))
 
-    def upload(*files, late=0, most_packs=None):
+    def upload(*files, late=0, most_packs=None, evidence=None):
         """The verdict on files of (first second, packets), named by a phone whose clock is ``late``."""
         paths = []
         for start, packets in files:
@@ -67,7 +67,7 @@ def world(monkeypatch, tmp_path):
         size = max(blob.size for name, blob in archive.blobs.items() if name.startswith('audio-outbox/'))
         limit = pd.MAX_MANIFEST_TOTAL if most_packs is None else size * most_packs
         budget = pd.ArtifactReadBudget(float('inf'), limit, pd.MAX_OBJECTS)
-        return pd.verdict(paths, UID, CID, 'omi', 'd', object(), budget, True, {'slices': slices})
+        return pd.verdict(paths, UID, CID, 'omi', 'd', object(), budget, True, {'slices': slices}, evidence=evidence)
 
     return SimpleNamespace(
         archive=archive, pack=pack, record=record, upload=upload, read=read, rechecked=rechecked, slices=slices
@@ -81,6 +81,31 @@ def test_a_file_of_a_long_record_is_found_in_the_packs_around_it(world):
     # The packs from 10 seconds before the file to 10 seconds after it, and only these are checked again.
     assert sorted(world.read) == sorted(world.rechecked)
     assert sorted(world.read) == [f'raw-live/{UID}/{CID}/pack{start:06.1f}/0.bin' for start in range(50, 76, 2)]
+
+
+def test_a_count_reads_every_pack_so_not_found_never_means_not_read(world):
+    world.record()
+    # The phone's answer stops at the near packs. A count of the same file does not, and finds the same sound.
+    answer = world.upload((60, sound(60, 66)))
+    assert (answer.state, answer.near, len(world.read)) == ('matched', True, 13)
+    evidence = pd.Evidence()
+    counted = world.upload((60, sound(60, 66)), evidence=evidence)
+    assert (counted.state, counted.near, len(world.read)) == ('matched', False, PACKS)
+    assert len(evidence.runs) == PACKS
+    assert [len(placed) for placed in evidence.placed.values()] == [6 * PER_SECOND]
+    # Asking for the count left nothing behind that changes the next answer.
+    assert world.upload((60, sound(60, 66))) == answer
+
+
+def test_a_count_that_cannot_read_every_pack_gives_no_result(world):
+    world.record()
+    for start, packets in ((60, sound(60, 66)), (60, sound(300, 306))):
+        evidence = pd.Evidence()
+        assert world.upload((start, packets), most_packs=15, evidence=evidence).state == 'over_limit'
+        assert not evidence.runs and not evidence.placed
+    evidence = pd.Evidence()
+    assert world.upload((60, sound(300, 306)), evidence=evidence).state == 'unmatched'
+    assert len(world.read) == len(evidence.runs) == PACKS
 
 
 def test_every_file_of_an_upload_has_its_own_near_packs(world):

@@ -24,9 +24,10 @@ from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore
 from tests.unit.test_batch_pipeline_projection_donor_dedupe import batch_projection  # noqa: F401
 from tests.unit.test_conversations_v3_review import builder, source  # noqa: F401
 from tests.unit.test_reliability_experiment_outline_keep_stored import passes  # noqa: F401
+from utils import app_integrations
 from utils.batch_pipeline import go_session, go_usage
 from utils.conversations import home_step
-from utils.conversations.v3 import service, triggers
+from utils.conversations.v3 import memory, policy, service, summary, triggers
 
 UID = 'synthetic-owner'
 CASES = json.loads((Path(__file__).parents[1] / 'fixtures/go_v3_upload_rows.json').read_text())
@@ -145,6 +146,36 @@ async def test_late_words_reach_the_cards_python_gives_and_a_repeated_publish_ch
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    'name,age,loud', [('fresh', timedelta(hours=2), True), ('over_72_hours', timedelta(days=4), False)]
+)
+async def test_the_card_of_an_upload_over_three_days_old_reaches_nobody(
+    passes, monkeypatch, name, age, loud
+):  # noqa: F811
+    """No notes, tasks, push, app or webhook for it (late_rollover sends old speech only because of this)."""
+    run, prompts, _ = passes
+    words = (0, 60, 'planning words of the meeting ' * 40, 'final:batch:a')
+    (card,) = (await run({'go': _go_row(name, datetime.now(timezone.utc) - age, words)}))[4]
+    assert 'planning words' in _text(card) and not card.get('recording')
+    # Notes come first: tasks, the push and the created delivery all follow from them.
+    assert bool(card.get('v3_process_pending')) is loud
+    assert summary.summary_eligible(card) is loud
+    assert not loud or prompts
+    done = {**card, 'status': 'completed', 'v3_notes_written': True}
+    assert policy.created_eligible(done) is loud
+
+    extract, asked = Mock(), Mock(return_value=True)
+    monkeypatch.setattr(memory, 'extract_memories', extract)
+    monkeypatch.setattr(app_integrations, 'account_deletion_blocks_user_work', asked)
+    if not loud:
+        memory._extract(UID, card['id'], done)
+    delivered = SimpleNamespace(discarded=False, is_locked=False, processing_tier=card.get('processing_tier'))
+    assert await app_integrations.trigger_external_integrations(UID, delivered) == []
+    extract.assert_not_called()
+    assert asked.called is loud  # the first step of a delivery
+
+
+@pytest.mark.asyncio
 async def test_rescued_words_inside_a_finished_card_change_only_its_transcript(passes):  # noqa: F811
     """Go adds rescued words to a live recording only inside one finished card (``rules.TakesRescuedWords``)."""
     run, _, _ = passes
@@ -200,8 +231,9 @@ def test_only_owners_python_admits_send_the_verdict(monkeypatch, enabled, held_o
 
 def test_an_oversized_place_never_costs_the_verdict():
     upload = go_session.Upload(UID)
-    upload.bind_capture({'v3': True, 'geolocation': {'address': 'x' * 5000}})
-    assert json.loads(upload._capture) == {'v3': True}
+    accepted = {'hold_accepted_at': '2026-12-01T09:30:00+00:00'}
+    upload.bind_capture({'v3': True, **accepted, 'geolocation': {'address': 'x' * 5000}})
+    assert json.loads(upload._capture) == {'v3': True, **accepted}
     upload.close()
 
 
@@ -254,12 +286,40 @@ def test_go_wake_runs_the_builder_trigger_python_uses(wake):
     assert wake.changed.call_count == 1
 
 
-@pytest.mark.parametrize('bound', [True, False])
-def test_erasing_a_stamped_source_also_tells_go(monkeypatch, bound):
+@pytest.mark.parametrize('bound,go_runs', [(True, True), (True, False), (False, True), (False, False)])
+def test_erasing_a_source_also_tells_go(monkeypatch, bound, go_runs):
     strict = StrictFirestore()
+    monkeypatch.setattr(
+        store.go_conversation_purge, 'workerd_url', lambda: 'https://workerd.invalid' if go_runs else ''
+    )
     monkeypatch.setattr(store, 'get_firestore_client', lambda: strict)
     row = {'recording': True, 'status': 'completed', 'claims': [], 'v3_audio_purge_pending': True}
     strict.rows[('users', UID, 'conversations', 'go')] = {**row, **({'sync_batch_session_id': 'go'} if bound else {})}
     assert store.claim_audio_purge(UID, 'go', go_closed={'go'}, firestore_client=strict)
     notices = [value for value in strict.rows.values() if value.get('go_owner')]
-    assert [(n['go_owner'], n['conversation_id']) for n in notices] == ([(UID, 'go')] if bound else [])
+    assert [(n['go_owner'], n['conversation_id']) for n in notices] == ([(UID, 'go')] if bound or go_runs else [])
+
+
+@pytest.mark.parametrize(
+    'end,go_runs,told', [('go', True, ['go', 'python']), ('other', True, ['go']), ('go', False, [])]
+)
+def test_erasing_a_recording_tells_go_about_every_row_that_ends_at_it(monkeypatch, end, go_runs, told):
+    strict = StrictFirestore()
+    monkeypatch.setattr(
+        store.go_conversation_purge, 'workerd_url', lambda: 'https://workerd.invalid' if go_runs else ''
+    )
+    recording, merged = (('users', UID, 'conversations', cid) for cid in ('go', 'python'))
+    strict.rows[recording] = {
+        'recording': True,
+        'status': 'completed',
+        'claims': [],
+        'v3_audio_purge_pending': True,
+        'sync_merged_from': ['python'],
+    }
+    strict.rows[merged] = {'deleted': True, 'sync_merged_into': end}
+    strict.rows[('users', UID, 'conversations', 'other')] = {'status': 'completed'}
+    asked = store.go_purge_sources(UID, 'go', firestore_client=strict)
+    claim = store.claim_audio_purge(UID, 'go', go_closed=asked, firestore_client=strict)
+    assert sorted(asked) == sorted(n['conversation_id'] for n in strict.rows.values() if n.get('go_owner')) == told
+    # Nothing proves that Go saved audio under it, so its own is left alone.
+    assert claim and claim.go_source_ids == () and 'v3_audio_erased' not in strict.rows[merged]
