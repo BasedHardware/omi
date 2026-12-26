@@ -173,7 +173,7 @@ def boot() -> SimpleNamespace:
         setattr(module, 'get_llm', get_llm)
     notes.isolated_notes_model = isolated
     auth_db.auth = SimpleNamespace(get_user=account)
-    pc.get_available_apps = lambda _uid: []
+    pc.get_available_apps = lambda _uid, *, enabled_only=False: []
     pc.submit_with_context = run_now
     pc.ai_profile_refresh = SimpleNamespace(schedule_refresh=lambda *_a, **_k: None)
 
