@@ -589,10 +589,11 @@ BigQuery sink, same window). Each URL goes through (i) the wave's rule, simulate
   though, makes their install carry everything before them, including `synchttp-receipts-wait`
   and its Cloud SQL env. Their install therefore follows receipts-wait's own approved install. Their env pins apid's conversation settings to the serving backend's, read at `ro-prod` 2026-12-15T12:32-12:43Z (`test_wave_plan.py` `PROD_BACKEND`), and the `conversation-reads` precondition re-reads them at every stage. The chart now accepts those names.
 
-**D1, plain detail (SCA-9171).** Start at zero. Before applying D1, verify every
-serving apid runs the enrichment handoff in routes mode on the production Firestore
+**D1, plain detail (SCA-9171).** Start at zero. Before applying D1 or P2, verify every
+serving apid runs an image with #30751 (it hands over `enrichment_owed` and `pairing_unknown`,
+and serves a merge chain past a quarantined donor) in routes mode on the production Firestore
 plane with read-only activity recording off. Use the matching planner and check
-that priority 195 sends `X-Omi-Apid-Fallback: 1` to the Python backend.
+that priority 195 (D1) or 155 (P2) sends `X-Omi-Apid-Fallback: 1` to the Python backend.
 The first guard keeps translations (either parameter present), `/live`, `/count` and
 `/hidden-noise-counts` on Python. P2 then gets its exact `status_poll=1` at its existing
 weight. D1's second guard sends every remaining `status_poll` and explicit open
@@ -618,7 +619,7 @@ no authority and never marks an explicit open. A marked request reaching Go
 fails closed. The handoff shares a 25 s budget from request start under the 30 s
 load balancer timeout. Watch `omi_apid_conversation_detail_fallback_total`
 alongside HTTP outcomes and refused reads. It counts decisions to hand over, not
-requests sent, and Python can still return an error. Roll D1 to zero before reverting the image or guard.
+requests sent, and Python can still return an error. Roll D1 and P2 to zero before reverting the image or guard.
 
 ### Prerequisites per wave
 

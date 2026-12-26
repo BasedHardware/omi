@@ -1997,6 +1997,12 @@ _add(
 )
 _add(
     DriverEntry(
+        'database.late_rollover_reads.deletions_since',
+        base={'uid': UID, 'since': T0},
+    )
+)
+_add(
+    DriverEntry(
         'database.recording_speakers.scope_conversation_ids',
         base={'uid': UID, 'scopes': frozenset({'stream:1'})},
     )
@@ -5761,6 +5767,24 @@ for _entry in (
             'limit': (10001, 'merge inventory cap with one overflow sentinel'),
             'timeout': (10, 'RPC deadline only, orthogonal to the query shape'),
         },
+    ),
+    DriverEntry(
+        'utils.batch_pipeline.archive_followup.due',
+        base={'work': ref_collection('sync_archive_links'), 'now': T0.timestamp()},
+    ),
+    DriverEntry(
+        'utils.batch_pipeline.archive_followup.report',
+        base={'work': ref_collection('sync_archive_links'), 'now': T0.timestamp()},
+    ),
+    DriverEntry(
+        'database.archive_links.resolve',
+        base={'uid': UID, 'cid': 'conv-1'},
+        domains={'tx': [None, ref_transaction()]},
+        neutrals={'edges': (None, 'remembered destinations affect resolution only after the same lookup')},
+    ),
+    DriverEntry(
+        'database.archive_links.manual_target',
+        base={'uid': UID, 'cid': 'conv-1', 'tx': ref_transaction()},
     ),
     DriverEntry(
         'database.conversation_merge_jobs.merged_away',

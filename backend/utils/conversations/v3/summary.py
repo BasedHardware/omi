@@ -64,25 +64,30 @@ def done(row):
     return 'done: ' + base64.b64encode(json.dumps(content, default=str).encode()).decode() + '\n\n'
 
 
-def write(uid, row, emit):
+def write(uid, row, emit, emit_title=None):
     # Preserve the Q12-owned notes pipeline rather than duplicating its prompt.
     from utils.conversations.process_conversation import _get_structured  # pyright: ignore[reportPrivateUsage]
     from utils.generated_compute import generated_compute_scope
 
     live_recap = recap_telemetry.active()
+    preserve_title = row.get('title_locked') or (
+        not live_recap and row.get('v3_unlocked') and (row.get('structured') or {}).get('title')
+    )
     with (
         generated_compute_scope(uid),
         models.notes_mode(
-            uid, foreground=True, emit=emit, backfilled=bool(row.get('v3_derived') and row.get('backfilled'))
+            uid,
+            foreground=True,
+            emit=emit,
+            emit_title=None if preserve_title or row.get('user_title') else emit_title,
+            backfilled=bool(row.get('v3_derived') and row.get('backfilled')),
         ),
         observe_foreground_completion(None if live_recap else row),
     ):
         structured, _discarded = _get_structured(
             uid, row.get('language') or 'en', Conversation(**row), live_recap=live_recap
         )
-    if row.get('title_locked') or (
-        not recap_telemetry.active() and row.get('v3_unlocked') and (row.get('structured') or {}).get('title')
-    ):
+    if preserve_title:
         structured.title = quality_levers.synthesized_title(
             row, (row.get('structured') or {}).get('title', ''), structured.title, overview=structured.overview
         )
@@ -92,9 +97,14 @@ def write(uid, row, emit):
     return structured.model_dump()
 
 
+def text_frame(kind: str, text: str) -> str:
+    escaped = text.replace('\r\n', '\n').replace('\r', '\n').replace('\n', '__CRLF__')
+    return f'{kind}: {escaped}\n\n'
+
+
 def section_frame(markdown: str) -> str:
     """One streamed section in the chat SSE framing: newlines travel as __CRLF__, which the app decodes."""
-    return 'data: ' + markdown.replace('\n', '__CRLF__') + '\n\n'
+    return text_frame('data', markdown)
 
 
 def paid_notes_refused(uid, row):
@@ -236,14 +246,25 @@ async def _frames(
     queue = asyncio.Queue(maxsize=128)
     sent = set()
 
-    def deliver(text):
-        if text not in sent and not queue.full():
-            sent.add(text)
-            queue.put_nowait(text)
+    writing = False
+
+    def deliver(kind, text):
+        nonlocal writing
+        if not writing:
+            writing = True
+            queue.put_nowait('stage: writing\n\n')
+        if (kind != 'data' or text not in sent) and not queue.full():
+            if kind == 'data':
+                sent.add(text)
+            queue.put_nowait(text_frame(kind, text))
 
     def emit(text):
         if not live and row.get(policy.NATIVE_MANUAL_BINDING) is None:
-            loop.call_soon_threadsafe(deliver, text)
+            loop.call_soon_threadsafe(deliver, 'data', text)
+
+    def emit_title(text):
+        if row.get(policy.NATIVE_MANUAL_BINDING) is None:
+            loop.call_soon_threadsafe(deliver, 'title', text)
 
     def write_live():
         if not live_recap_enabled(uid):
@@ -310,15 +331,20 @@ async def _frames(
             return
         # run_blocking is awaited by a tracked task and never holds a DB worker
         # while waiting on a model. Request cancellation cannot authorize a write.
-        work = run_blocking(llm_executor, write_live) if live else run_blocking(llm_executor, write, uid, row, emit)
+        if not live:
+            yield 'stage: reading\n\n'
+        work = (
+            run_blocking(llm_executor, write_live)
+            if live
+            else run_blocking(llm_executor, write, uid, row, emit, emit_title)
+        )
         worker = start_background_task(work, name='v3-summary-open')
         from utils.conversations.v3.service import renew_until_done
 
         keeper = start_background_task(renew_until_done(uid, 'summary-' + cid, token, worker), name='v3-summary-lease')
         while not worker.done() or not queue.empty():
             try:
-                section = await asyncio.wait_for(queue.get(), timeout=1)
-                yield section_frame(section)
+                yield await asyncio.wait_for(queue.get(), timeout=1)
             except asyncio.TimeoutError:
                 if not worker.done():
                     yield ': heartbeat\n\n'
@@ -328,6 +354,8 @@ async def _frames(
             _record(observation, 'cohort_revoked')
             yield _LIVE_UNAVAILABLE
             return
+        if not live:
+            yield 'stage: finalizing\n\n'
         armed = await run_blocking(
             db_executor,
             writers.store_summary,

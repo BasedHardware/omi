@@ -294,6 +294,9 @@ func TestDetailFallbackFences(t *testing.T) {
 	if got := readDetail(h, "note-0", auth, nil); got.Code != 403 || got.Body.String() != "Python deletion gate" || sent != 1 {
 		t.Fatalf("upstream auth: %d sent %d", got.Code, sent)
 	}
+	if got := readDetail(h, "note-0?include_discarded=true", auth, nil); got.Code != 403 || sent != 2 {
+		t.Fatalf("a deferred row with include_discarded: %d sent %d", got.Code, sent)
+	}
 }
 
 func TestDetailFallbackNoReplay(t *testing.T) {

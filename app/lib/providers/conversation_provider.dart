@@ -387,13 +387,13 @@ class ConversationProvider extends ChangeNotifier with WidgetsBindingObserver {
     notifyListeners();
   }
 
-  void _projectTypedList(ApiResult<List<ServerConversation>> result) {
-    _listViewState = presentApiResult(
-      result,
-      previous: conversations.isNotEmpty ? conversations : null,
-      isEmpty: (rows) => rows.isEmpty,
-      fallback: recordFallback,
-    );
+  void _projectTypedList(ApiResult<List<ServerConversation>> result, {bool keepEmptyOffline = false}) {
+    final next = presentApiResult(result,
+        previous: conversations.isNotEmpty ? conversations : null,
+        isEmpty: (rows) => rows.isEmpty,
+        fallback: recordFallback);
+    final hadEmpty = _listViewState.data != null && conversations.isEmpty;
+    if (!(keepEmptyOffline && hadEmpty && next.phase == ApiViewPhase.error)) _listViewState = next;
   }
 
   void _loadSettings() {
@@ -905,7 +905,7 @@ class ConversationProvider extends ChangeNotifier with WidgetsBindingObserver {
         if (_conversationLoadingRevision == fetchRevision) setLoadingConversations(false);
         return;
       }
-      if (result.typed != null) _projectTypedList(result.typed!);
+      if (result.typed != null) _projectTypedList(result.typed!, keepEmptyOffline: since != null);
       if (!_isSignedIn()) {
         setLoadingConversations(false);
         return;

@@ -31,7 +31,7 @@ def notes(monkeypatch):
         assert token == lane.held
         lane.held = None
 
-    def write(uid, conversation, emit):
+    def write(uid, conversation, emit, emit_title):
         lane.started.set()
         assert lane.finish.wait(10)
         return NOTES
@@ -70,7 +70,7 @@ async def _open_and_leave(lane, *, after_first_frame):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize('after_first_frame', [False, True], ids=['before the first frame', 'during the heartbeat'])
+@pytest.mark.parametrize('after_first_frame', [False, True], ids=['before the first frame', 'after the reading stage'])
 async def test_leaving_the_open_stores_the_notes_and_frees_the_lease(notes, after_first_frame):
     await _open_and_leave(notes, after_first_frame=after_first_frame)
     assert await asyncio.to_thread(notes.started.wait, 5)
