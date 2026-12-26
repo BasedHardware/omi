@@ -1840,7 +1840,7 @@ export function rewindFramesByIds(ids: number[]): RewindFrame[] {
  *  caller's blocklist still cannot run through `.all()`. Returns column names +
  *  row arrays. Never log the rows — they are raw OCR/screen text. */
 export function runReadonlySelect(sql: string): { columns: string[]; rows: unknown[][] } {
-  const stmt = get().prepare(sql)
+  const stmt = getReadonly().prepare(sql)
   if (stmt.reader === false) throw new Error('statement is not a read query')
   const columns = stmt.columns().map((c) => c.name)
   const rows = stmt.raw().all() as unknown[][]
