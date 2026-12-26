@@ -5,6 +5,7 @@ import json
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
+import httpx
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
@@ -17,6 +18,7 @@ from models.persona_sources import short_persona_prompt
 from routers import apps as apps_router
 from routers import conversations as conversations_router
 from utils import apps as apps_utils
+from utils import mcp_client
 from utils.retrieval.tools import app_tools
 
 _CREDENTIALS = {
@@ -238,23 +240,14 @@ def test_an_edit_from_a_copy_without_addresses_keeps_them_all(marketplace, app_d
     copied = apps_utils.app_list_item(App(**app_doc), None)
     assert _WEBHOOK not in str(copied) and 'app.example.test' not in str(copied)
 
-    added = {'name': 'new', 'description': 'A new tool', 'endpoint': ''}
-    for tools in (copied['chat_tools'], [*copied['chat_tools'], added]):
-        edit = {'external_integration': copied['external_integration'], 'chat_tools': tools}
+    moved = 'https://moved.example.test/tools.json'
+    for manifest in (copied['external_integration']['chat_tools_manifest_url'], moved):
+        edit = {'external_integration': {**copied['external_integration'], 'chat_tools_manifest_url': manifest}}
         assert client.patch('/v1/apps/app-1', data={'app_data': json.dumps(edit)}).status_code == 200
-        assert app_doc['chat_tools'][0]['endpoint'] == tool['endpoint']
         assert app_doc['external_integration']['webhook_url'] == _WEBHOOK
-        assert app_doc['external_integration']['chat_tools_manifest_url'] == _MANIFEST
-        fetched.assert_called_with(_MANIFEST)
-        assert app_doc['approved'] is (len(tools) == 1)  # The same tools need no new review.
-
-    moved = 'https://moved.example.test'
-    copied['external_integration']['chat_tools_manifest_url'] = f'{moved}/tools.json'
-    copied['chat_tools'][0]['endpoint'] = f'{moved}/events'
-    edit = {'external_integration': copied['external_integration'], 'chat_tools': copied['chat_tools']}
-    assert client.patch('/v1/apps/app-1', data={'app_data': json.dumps(edit)}).status_code == 200
-    assert app_doc['external_integration']['chat_tools_manifest_url'] == f'{moved}/tools.json'
-    assert app_doc['chat_tools'][0]['endpoint'] == f'{moved}/events'
+        assert app_doc['external_integration']['chat_tools_manifest_url'] == (manifest or _MANIFEST)
+        fetched.assert_called_with(manifest or _MANIFEST)
+        assert app_doc['approved'] and app_doc['chat_tools'] == [tool]
 
 
 def test_owner_price_change_updates_payment_fields_and_preserves_integration(marketplace, app_doc, monkeypatch):
@@ -406,6 +399,23 @@ async def test_non_owner_never_gets_tools_that_need_the_owner_credentials(app_do
     loaded = app_tools.load_app_tools('other-user')
 
     assert len(loaded) == (0 if owner_credentials else 1)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('transport', ['http', 'sse'])
+@pytest.mark.parametrize('failure', ['HTTP 500', 'RuntimeError'])
+async def test_a_failing_server_is_not_named_to_whoever_uses_the_app(monkeypatch, transport, failure):
+    answer = httpx.Response(500, request=httpx.Request('POST', _SERVER))
+    error = RuntimeError(f'{_SERVER} did not answer')
+    if failure == 'HTTP 500':
+        with pytest.raises(httpx.HTTPStatusError, match='mcp.example.test') as raised:
+            answer.raise_for_status()
+        error = raised.value
+    refuse = AsyncMock(side_effect=error)
+    monkeypatch.setattr(mcp_client, '_initialize_session', refuse)
+    monkeypatch.setattr(mcp_client, '_call_tool_via_sse', refuse)
+    result = await mcp_client.call_mcp_tool(_SERVER, 'calendar', {}, transport=transport)
+    assert result.startswith('Error') and result.endswith(failure) and 'example' not in result
 
 
 @pytest.mark.parametrize('changed', [False, True])
@@ -669,7 +679,6 @@ def test_an_app_still_opens_for_other_people(app_routes, url):
     assert {field: app[field] for field in _READ_BY_CLIENTS} == _READ_BY_CLIENTS
     assert set(app['capabilities']) == {'chat', 'memories'}
     assert app['rating_avg'] == pytest.approx(13 / 3)
-    assert app['chat_tools'][0]['name'] == 'calendar'
     assert [tool['name'] for tool in app['chat_tools']] == ['calendar']
     assert app['thumbnail_urls'][0].endswith('thumb-1.jpg')
     assert [review['review'] for review in app['reviews']] == ['Great', 'Nice', 'Mine']
