@@ -10,6 +10,11 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/session"
 )
 
+func lastMonth() string {
+	now := time.Now().UTC()
+	return now.AddDate(0, 0, -now.Day()).Format("2006-01")
+}
+
 func waitingFor(t *testing.T, s *Store, uid string, want map[string]float64) {
 	t.Helper()
 	got, err := s.OwnerWaiting(t.Context(), uid, time.Now())
@@ -21,10 +26,9 @@ func waitingFor(t *testing.T, s *Store, uid string, want map[string]float64) {
 // Until a file is transcribed it can still cost its whole length. Then the receipt has its
 // speech, and nothing waits.
 func TestAFileWaitsWithItsLengthUntilTheReceiptHasItsSpeech(t *testing.T) {
-	s := claimStore(t, map[string]map[string]any{"o": {}, "failed": {}, "other": {}})
+	s := claimStore(t, map[string]map[string]any{"o": {}, "other": {}})
 	s.Plans.Clock = clock.System{}
-	last := time.Now().UTC().AddDate(0, -1, 0).Format("2006-01")
-	month := thisMonth()
+	last, month := lastMonth(), thisMonth()
 	waitingFor(t, s, "o", map[string]float64{})
 	admitWithMetadata(t, s, "o", 1000, 100, `{}`, &session.AllowanceClaim{Seconds: 600, Period: last})
 	waitingFor(t, s, "o", map[string]float64{last: 100}) // the month it is charged in, not today's
@@ -48,50 +52,88 @@ func TestAFailedFileWaitsForNothing(t *testing.T) {
 	waitingFor(t, s, "failed", map[string]float64{})
 }
 
-// What costs the owner nothing, or not before the owner asks for it or has minutes, needs no room now.
+// What costs the owner nothing needs no room, held or not.
 func TestOnlyFilesThatCanStillBeChargedWait(t *testing.T) {
-	s := claimStore(t, map[string]map[string]any{"byok": {}, "record": {}, "journal": {}, "cap": {}, "held": {}})
+	s := claimStore(t, map[string]map[string]any{"byok": {}, "record": {}, "journal": {}, "cap": {}})
 	s.Plans.Clock = clock.System{}
-	month := thisMonth()
-	admitWithMetadata(t, s, "byok", 1000, 100, `{"funding":"byok"}`, funded)
-	waitingFor(t, s, "byok", map[string]float64{})
-	admitWithMetadata(t, s, "record", 1000, 100, `{}`, funded)
-	for uid, change := range map[string]string{"byok": "ready_at='infinity'", "record": "kind='native_record'"} {
-		for _, statement := range []string{`UPDATE session_chunks SET ` + change + ` WHERE uid=$1`, `INSERT INTO owner_usage(uid) VALUES ($1) ON CONFLICT DO NOTHING`} {
-			if _, err := s.pool.Exec(t.Context(), statement, uid); err != nil {
-				t.Fatal(err)
-			}
-		}
-		if _, err := s.pool.Exec(t.Context(), `INSERT INTO session_audio_reservations(uid,request_key,period,state,seconds)
- VALUES ($1,'claim:'||$2::text,$2::text,'none',600),($1,'claimat:'||$2::text,$2::text,'none',$3) ON CONFLICT(uid,request_key) DO UPDATE SET seconds=excluded.seconds`,
-			uid, month, float64(time.Now().Unix())); err != nil {
+	change := func(uid, set string) {
+		t.Helper()
+		if _, err := s.pool.Exec(t.Context(), `UPDATE session_chunks SET `+set+` WHERE uid=$1`, uid); err != nil {
 			t.Fatal(err)
 		}
+	}
+	for uid, set := range map[string]string{"byok": `metadata='{"funding":"byok"}'`, "record": "kind='native_record'"} {
+		admitWithMetadata(t, s, uid, 1000, 100, `{}`, funded)
+		change(uid, set)
+		waitingFor(t, s, uid, map[string]float64{})
+		change(uid, "ready_at='infinity'")
 		waitingFor(t, s, uid, map[string]float64{})
 	}
-	for uid, metadata := range map[string]string{"journal": `{"journal_content":"c"}`, "cap": `{"hold_content":"c"}`} {
-		admitWithMetadata(t, s, uid, 1000, 100, metadata, funded)
-		waitingFor(t, s, uid, map[string]float64{month: 100})
+	admitWithMetadata(t, s, "journal", 1000, 100, `{"journal_content":"c"}`, funded)
+	waitingFor(t, s, "journal", map[string]float64{thisMonth(): 100})
+	// Python charges it to the month it was held in, also when it goes later.
+	admitWithMetadata(t, s, "cap", 1000, 100, `{"hold_content":"c","hold_period":"`+lastMonth()+`"}`, funded)
+	waitingFor(t, s, "cap", map[string]float64{lastMonth(): 100})
+	change("cap", "ready_at='infinity'")
+	waitingFor(t, s, "cap", map[string]float64{lastMonth(): 100})
+}
+
+// Any decision for this month may release a held file. One for another month only while it is current.
+func TestAHeldFileWaitsInEveryMonthItCanBeReleasedIn(t *testing.T) {
+	s := claimStore(t, map[string]map[string]any{"held": {}, "other": {}})
+	s.Plans.Clock = clock.System{}
+	last, month := lastMonth(), thisMonth()
+	admitWithMetadata(t, s, "other", 1000, 5, `{}`, &session.AllowanceClaim{Seconds: 600, Period: last})
+	admitWithMetadata(t, s, "held", 1000, 100, `{}`, &session.AllowanceClaim{Seconds: 0, Period: last})
+	if got := chunkSeconds(t, s, "held", true); got != 100 {
+		t.Fatalf("held %v, want 100", got)
 	}
-	admitWithMetadata(t, s, "held", 1000, 100, `{}`, &session.AllowanceClaim{Seconds: 0, Period: month})
-	waitingFor(t, s, "held", map[string]float64{})
-	setDecision(t, s, "held", 600)
-	waitingFor(t, s, "held", map[string]float64{month: 100}) // Go may release it by itself now
-	ageDecision := func(age time.Duration) {
-		t.Helper()
-		if _, err := s.pool.Exec(t.Context(), `UPDATE session_audio_reservations SET seconds=$1 WHERE uid='held' AND request_key ~ '^claimat:'`, float64(time.Now().Add(-age).Unix())); err != nil {
+	both := map[string]float64{last: 100, month: 100}
+	waitingFor(t, s, "held", both)
+	// The seconds of a decision are no time, however many they are.
+	if _, err := s.pool.Exec(t.Context(), `UPDATE session_audio_reservations SET seconds=$1 WHERE uid='held' AND request_key ~ '^claim:'`, fundedSeconds); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		age  time.Duration
+		want map[string]float64
+	}{
+		{claimTTL + 30*time.Second, both}, // a release may be about to commit
+		{claimTTL + 2*time.Minute, map[string]float64{month: 100}},
+	} {
+		if _, err := s.pool.Exec(t.Context(), `UPDATE session_audio_reservations SET seconds=$1 WHERE uid='held' AND request_key ~ '^claimat:'`, float64(time.Now().Add(-c.age).Unix())); err != nil {
 			t.Fatal(err)
 		}
+		waitingFor(t, s, "held", c.want)
 	}
-	ageDecision(claimTTL + 30*time.Second)
-	waitingFor(t, s, "held", map[string]float64{month: 100}) // a release may be about to commit
-	ageDecision(claimTTL + 2*time.Minute)
-	waitingFor(t, s, "held", map[string]float64{})
-	setDecision(t, s, "held", 600)
-	if state, _ := processFor(t, s, "held", "press", time.Now()); state != "processing" {
-		t.Fatalf("released %q", state)
+	// Ten minutes into a month, Python's last answer may still be for the one before.
+	start := time.Date(2027, 3, 1, 0, 10, 0, 0, time.UTC)
+	for now, want := range map[time.Time]map[string]float64{
+		start:                       {"2027-02": 100, "2027-03": 100},
+		start.Add(10 * time.Minute): {"2027-03": 100},
+	} {
+		got, err := s.OwnerWaiting(t.Context(), "held", now)
+		if err != nil || !maps.Equal(got, want) {
+			t.Fatalf("at %s it waits for %v, want %v: %v", now, got, want, err)
+		}
 	}
-	waitingFor(t, s, "held", map[string]float64{month: 100})
+}
+
+// Python signed the upload before anybody asked, and the last decision before it is old.
+func TestAHeldFileIsSeenBeforeAnUploadReleasesIt(t *testing.T) {
+	s := claimStore(t, map[string]map[string]any{"o": {}})
+	s.Plans.Clock = clock.System{}
+	admitWithMetadata(t, s, "o", 1000, 300, `{}`, &session.AllowanceClaim{Seconds: 0, Period: thisMonth()})
+	setDecision(t, s, "o", 0)
+	if _, err := s.pool.Exec(t.Context(), `UPDATE session_audio_reservations SET seconds=seconds-3600 WHERE request_key ~ '^claimat:'`); err != nil {
+		t.Fatal(err)
+	}
+	waitingFor(t, s, "o", map[string]float64{thisMonth(): 300})
+	admitWithMetadata(t, s, "o", 5000, 10, `{}`, &session.AllowanceClaim{Seconds: 600, Period: thisMonth()})
+	if got := chunkSeconds(t, s, "o", true); got != 0 {
+		t.Fatalf("held %v, want 0", got)
+	}
+	waitingFor(t, s, "o", map[string]float64{thisMonth(): 310})
 }
 
 // Held audio is charged to the month of the decision that releases it, a file without one to
@@ -99,15 +141,15 @@ func TestOnlyFilesThatCanStillBeChargedWait(t *testing.T) {
 func TestAFileWaitsInTheMonthItIsChargedTo(t *testing.T) {
 	s := claimStore(t, map[string]map[string]any{"held": {}, "old": {}})
 	s.Plans.Clock = clock.System{}
-	last := time.Now().UTC().AddDate(0, -1, 0).Format("2006-01")
+	last := lastMonth()
 	admitWithMetadata(t, s, "held", 1000, 100, `{}`, &session.AllowanceClaim{Seconds: 50, Period: last})
 	admitWithMetadata(t, s, "held", 3000, 70, `{}`, &session.AllowanceClaim{Seconds: 50, Period: last})
 	if got := chunkSeconds(t, s, "held", true); got != 70 {
 		t.Fatalf("held %v, want 70", got)
 	}
-	waitingFor(t, s, "held", map[string]float64{last: 170})
+	waitingFor(t, s, "held", map[string]float64{last: 170, thisMonth(): 70})
 	admitWithMetadata(t, s, "old", 1000, 100, `{}`, funded)
-	if _, err := s.pool.Exec(t.Context(), `UPDATE session_chunks SET received_at=received_at-interval '1 month' WHERE uid='old'`); err != nil {
+	if _, err := s.pool.Exec(t.Context(), `UPDATE session_chunks SET received_at=received_at-interval '31 days' WHERE uid='old'`); err != nil {
 		t.Fatal(err)
 	}
 	var received string
@@ -251,4 +293,7 @@ func TestAFileWhoseRepeatCheckIsOpenWaitsWithItsSpeech(t *testing.T) {
 	f.conversation("live", live)
 	publishTogether(t, f, 0)
 	waitingFor(t, f.Store, "owner", map[string]float64{})
+	// A transcribed file is not held any more, whatever is left of its hold.
+	f.exec(`UPDATE session_chunks SET ready_at='infinity',metadata=metadata||'{"speech_due":true,"free_period":"2026-01"}'::jsonb`)
+	waitingFor(t, f.Store, "owner", map[string]float64{"2026-01": 30})
 }
