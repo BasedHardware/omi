@@ -219,7 +219,7 @@ BODY_DIGEST = {
     'database.conversations_v3._oldest_pending': 'e2da208a3dcbae7d7c7c59335883b422e27dc71c9cfae51568883aa452bcfc57',
     'database.conversations_v3._pending_started_between': 'af14329acd9cc36912cc6202c2e3a3db8d90acd3cf1aa4633a03df6c5c292a77',
     'database.conversations_v3.record_blocked': '6b2b866396550223961f9d200e4a6381dc35816bc95115c43887ba431a2f0c26',
-    'database.conversations_v3.commit_projection': 'f0b6383865e9f08c2b1e6c1bf5ee272a2fdf352f43ed5de75c41a9efa041d957',
+    'database.conversations_v3.commit_projection': 'f19424bb33776517c58f9e4171d46f723345669e3cee1a9bc0a1859fc435a03f',
     'services.first_week_summary_closeout.durable_outcome_counts': '2d897eaed1ab4b371b208b10e3297bf4f02d7090f0c4f82aa97b25bf8c2d20a2',
     'database.batch_pipeline_conversation_purge_scans._claim': 'fa8b615ce3c7e54c72b26017c4f9bf4b2e83b7a227a554dc03f8ad3b70d4ca7d',
     'database.batch_privacy_dead_letter_stock.publish_dead_letter_stock': '95836f087ba8b4a8087b7b15f85c14f4f370844024fa786fff25a0d761d90617',
@@ -552,6 +552,8 @@ _add(
     )
 )
 # Paid-release intents (F6): one single-field ``due_at`` range, oldest first.
+_add(DriverEntry('database.free_history.get_app_versions', base={'uid': UID}))
+_add(DriverEntry('database.free_history.has_note_before', base={'uid': UID, 'before': T0}))
 _add(
     DriverEntry(
         'database.go_paid_release.due',
@@ -1614,7 +1616,7 @@ _add(
     DriverEntry(
         'database.transcript_search.read_transcript_search_page',
         base={'uid': UID, 'query': 'invoice'},
-        domains={'start_date': [None, T0], 'end_date': [None, T1]},
+        domains={'start_date': [None, T0], 'end_date': [None, T1], 'not_before': [None, T0]},
         neutrals={
             'cursor': _CURSOR,
             'budget': (
@@ -2217,6 +2219,13 @@ _add(
             f'users/{UID}/conversations/conv-1',
             {'visibility': 'private', 'data_protection_level': 'standard', 'created_at': T0},
         ),
+    )
+)
+_add(
+    CoveredByEntry(
+        'database.conversations._migrate_photos_level',
+        ('database.conversations.migrate_conversations_level_batch',),
+        "One conversation's photos, read once before and once after its row changes level.",
     )
 )
 _add(DriverEntry('database.conversations.unlock_all_conversations', base={'uid': UID}, domains={'limit': [None, 100]}))
@@ -3489,6 +3498,7 @@ _add(
     )
 )
 _add(DriverEntry('database.notifications.remove_invalid_token', base={'token': 'token-1'}))
+_add(DriverEntry('database.notifications.remove_token', base={'uid': UID, 'token': 'token-1'}))
 _add(
     DriverEntry(
         'database.notifications.save_token',
