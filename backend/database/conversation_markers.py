@@ -36,7 +36,11 @@ class InvalidConversationReference(ConversationMarkersUnavailable):
     """A stored reference cannot name a conversation. Asking again gives the same answer."""
 
 
-class PartialMarkerCheck(ConversationMarkersUnavailable):
+class MarkerReadUnavailable(ConversationMarkersUnavailable):
+    """A deletion-marker lookup failed, as distinct from an unreadable source."""
+
+
+class PartialMarkerCheck(MarkerReadUnavailable):
     """Only IDs in fully checked batches have a known deletion status."""
 
     def __init__(self, checked: set[str], deleted: set[str]):
@@ -80,10 +84,10 @@ def has_markers(uid: str, *, client=None, budget=None, timeout_limit: float = 2.
             budget.charge()
         timeout = timeout_limit if budget is None else min(timeout_limit, budget.remaining_seconds / 2)
         if timeout <= 0:
-            raise ConversationMarkersUnavailable()
+            raise MarkerReadUnavailable()
         return bool(list(markers.select([]).limit(1).stream(retry=FIRESTORE_NO_RETRY, timeout=timeout)))
     except Exception as exc:
-        raise ConversationMarkersUnavailable('Conversation visibility unavailable') from exc
+        raise MarkerReadUnavailable('Conversation visibility unavailable') from exc
 
 
 def deleted_ids(
@@ -168,17 +172,17 @@ def deleted_ids(
                     hits = list(query.stream(retry=FIRESTORE_NO_RETRY, timeout=timeout))
                     found = {hit.id for hit in hits}
                     if len(found) != len(hits) or not found.issubset(batch):
-                        raise ConversationMarkersUnavailable()
+                        raise MarkerReadUnavailable()
                     deleted.update(found)
                 else:
                     snapshots = client.get_all(refs, field_paths=['id'], retry=FIRESTORE_NO_RETRY, timeout=timeout)
                     seen = {}
                     for snapshot in snapshots:
                         if snapshot.id in seen or type(snapshot.exists) is not bool:
-                            raise ConversationMarkersUnavailable()
+                            raise MarkerReadUnavailable()
                         seen[snapshot.id] = snapshot.exists
                     if seen.keys() != set(batch):
-                        raise ConversationMarkersUnavailable()
+                        raise MarkerReadUnavailable()
                     deleted.update(key for key, exists in seen.items() if exists)
                 start += len(batch)
                 break
@@ -191,7 +195,7 @@ def deleted_ids(
                     if isinstance(exc, ConversationMarkersUnavailable):
                         # Preserve the probe's timeout cause for verified-prefix recovery.
                         raise
-                    raise ConversationMarkersUnavailable('Conversation visibility unavailable') from exc
+                    raise MarkerReadUnavailable('Conversation visibility unavailable') from exc
                 timed_out = isinstance(exc, (DeadlineExceeded, TimeoutError)) or (
                     isinstance(exc, ConversationMarkersUnavailable) and exc.budget_or_timeout
                 )

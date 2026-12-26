@@ -12,7 +12,12 @@ from routers import metrics
 from utils import external_list_reads as cache
 from utils.metrics import metrics_response
 from utils.other.timeout import TimeoutMiddleware
-from utils.observability.external_lists import EXTERNAL_LIST_HTTP_TOTAL, ExternalListMetricsMiddleware, ROUTES
+from utils.observability.external_lists import (
+    CONVERSATION_LIST_503,
+    EXTERNAL_LIST_HTTP_TOTAL,
+    ExternalListMetricsMiddleware,
+    ROUTES,
+)
 
 
 @pytest.fixture(autouse=True)
@@ -383,3 +388,31 @@ def test_queued_population_preserves_expiry_and_drops_expired_work(storage, popu
     mono[0] += 11
     populations.drain()
     assert len(storage.entries) == 1  # The expired queued writer added nothing.
+
+
+@pytest.mark.parametrize('path', ['/v1/dev/user/conversations', '/v1/mcp/conversations'])
+@pytest.mark.parametrize('reason', ['budget', 'marker_read', 'other'])
+def test_conversation_list_503_is_counted_once_with_bounded_reason(path, reason):
+    api = FastAPI()
+    api.add_middleware(ExternalListMetricsMiddleware)
+    api.router.route_class = cache.ExternalListCacheRoute
+
+    @api.get(path)
+    def read():
+        try:
+            if reason == 'budget':
+                try:
+                    raise cache.ListReadBudgetExhausted('documents')
+                except cache.ListReadBudgetExhausted as exc:
+                    raise cache.MarkerReadUnavailable() from exc
+            if reason == 'marker_read':
+                raise cache.MarkerReadUnavailable()
+            raise cache.ConversationMarkersUnavailable()
+        except cache.ConversationMarkersUnavailable as exc:
+            raise HTTPException(503) from exc
+
+    failures = CONVERSATION_LIST_503.labels(route=path, reason=reason)
+    total = EXTERNAL_LIST_HTTP_TOTAL.labels(route=path, outcome='server_error')
+    before = failures._value.get(), total._value.get()
+    assert TestClient(api).get(path).status_code == 503
+    assert (failures._value.get(), total._value.get()) == (before[0] + 1, before[1] + 1)

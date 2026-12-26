@@ -110,7 +110,7 @@ def test_trial_profile_stays_within_the_sync_sample_budget():
     sync_regex = sync['spec']['endpoints'][0]['metricRelabeling'][0]['regex']
     assert (
         trial_regex
-        == '(process_resident_memory_bytes|'
+        == '(process_resident_memory_bytes|list_read_(requests_total|documents_total|seconds_(bucket|sum|count))|'
         + sync_regex.replace('|pending_age_seconds|', '|pending_age_seconds|live_pending_age_seconds|', 1)
         .replace(
             '|late_follow_up_presence)_total|',
@@ -528,3 +528,16 @@ def test_main_starts_the_sampler_from_the_maintenance_path():
     assert 'staging_telemetry_enabled()' in maintenance[:400]
     assert 'start_staging_sampler()' in maintenance[:400]
     assert '\n    _start_maintenance()\n' in source
+
+
+@pytest.mark.parametrize('profile', ['sidecar', 'backend_sync', 'backend_integration'])
+def test_conversation_list_metrics_are_scraped(profile):
+    rules = _relabels(BACKEND / 'deploy' / f'cloud_run_gmp_{profile}.yaml')
+    for suffix in ('requests_total', 'documents_total', 'seconds_bucket', 'seconds_count', 'seconds_sum'):
+        assert _kept('list_read_' + suffix, rules)
+    assert not _kept('list_read_seconds_created', rules)
+    if profile != 'backend_sync':
+        assert _kept('omi_external_list_http_requests_total', rules)
+        assert _kept('omi_external_list_conversation_503_total', rules)
+    if profile == 'backend_integration':
+        assert _kept('omi_mcp_tool_calls_total', rules)
