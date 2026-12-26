@@ -15,6 +15,7 @@ from tests.unit.fixtures.strict_firestore_transaction import StrictFirestoreSnap
 from tests.unit.test_manual_speaker_assignments import read, world
 from tests.unit.test_sync_cross_job_assignment import chunk, intake
 from utils.conversations.v3 import triggers
+from utils.enrichment import tail_refresh, tail_repair
 from utils.sync import processing_hold
 from utils.sync.assignment import auto_mergeable
 
@@ -173,18 +174,218 @@ def test_short_tail_on_synced_target_refreshes_once_after_automatic_completion(w
     assert processing_hold.admission(read(world), obligation, now=obligation['due_at'] + 601) == ('late_cap', None)
 
 
-def test_refresh_failure_before_commit_leaves_speech_retryable(capture, monkeypatch):
+@pytest.mark.parametrize('checkpoint', [False, True])
+@pytest.mark.parametrize('failure', [TimeoutError, RuntimeError])
+def test_staging_failure_saves_speech_and_recovers_one_refresh(world, capture, monkeypatch, checkpoint, failure):
+    store, path, fresh = capture
+    store.rows[path].update(status='completed', summary_output_present=True)
+    if checkpoint:
+        store.rows[path]['end_checkpoint_at'] = NOW + timedelta(seconds=5)
+    ref = tail_repair.marker(store, 'u', 'c')
+    key = (transcripts.enrichment.COLLECTION, transcripts.enrichment.key('u', 'c'))
+    metric = MagicMock()
+    monkeypatch.setattr(tail_repair, 'REPAIRS', metric)
+    fail = MagicMock(side_effect=failure())
+    with monkeypatch.context() as patch:
+        patch.setattr(transcripts.FirestoreEnrichmentOutbox, 'enqueue', fail)
+        flush(fresh)
+        initial = store.rows[path][tail_refresh.PENDING]
+        flush(fresh)
+        assert fail.call_count == 1
+        flush(dict(fresh, id='more', start=3, end=4, text='A second tail.'))
+        assert fail.call_count == 2
+        assert key not in store.rows
+        assert store.rows[path]['sync_content_revision'] == 2
+        pending = deepcopy(store.rows[ref.path])
+        assert pending['uid'] == 'u' and pending[tail_refresh.PENDING] == initial
+        assert set(pending) == {
+            'uid',
+            'conversation_id',
+            'finalization_owner_epoch',
+            tail_refresh.PENDING,
+            tail_repair.RETRY_AT,
+            tail_repair.LATEST_AT,
+        }
+        assert any(tx.sets and tx.sets[0][0] == ref.path and tx.updates[0][0] == path for tx in store.transactions)
+        words = ' '.join(s['text'] for s in read(world)['transcript_segments'])
+        assert words.count(fresh['text']) == words.count('A second tail.') == 1
+        now = pending[tail_repair.RETRY_AT] + 300
+        with pytest.raises(failure):
+            tail_repair.repair(store, ref, now)
+        assert store.rows[ref.path] == pending
+        assert metric.labels.return_value.inc.call_count == 2
+    wake = MagicMock(side_effect=TimeoutError())
+    monkeypatch.setattr(transcripts.FirestoreEnrichmentOutbox, '_can_wake', lambda *a, **kw: True)
+    monkeypatch.setattr(transcripts.FirestoreEnrichmentOutbox, 'wake', wake)
+    assert tail_repair.repair(store, ref, now)
+    assert tail_repair.repair(store, ref, now)
+    wake.assert_called_once()
+    assert [call.kwargs['outcome'] for call in metric.labels.call_args_list] == ['pending', 'pending', 'recovered']
+    assert ref.path not in store.rows and not store.rows[path][tail_refresh.PENDING]
+    assert store.rows[key]['version'] == 1 and tail_refresh.pending(store.rows[key])
+    assert store.rows[key]['latest_pending_at'] == pending[tail_repair.RETRY_AT]
+
+
+@pytest.mark.parametrize(
+    'case', ['missing', 'deleted', 'merged', 'tombstone', 'account', 'go', 'epoch', 'private', 'v3']
+)
+def test_repair_cannot_cross_owner_or_privacy_fences(capture, monkeypatch, case):
     store, path, fresh = capture
     store.rows[path]['status'] = 'completed'
-    before = deepcopy(store.rows)
+    ref = tail_repair.marker(store, 'u', 'c')
     with monkeypatch.context() as patch:
         patch.setattr(transcripts.FirestoreEnrichmentOutbox, 'enqueue', MagicMock(side_effect=TimeoutError()))
-        with pytest.raises(TimeoutError):
-            flush(fresh)
-    assert store.rows == before
+        flush(fresh)
+    now = store.rows[ref.path][tail_repair.RETRY_AT] + 1
+    if case == 'missing':
+        del store.rows[path]
+    elif case == 'tombstone':
+        store.rows['users', 'u', 'deleted_conversations', 'c'] = {}
+    elif case == 'account':
+        store.rows['account_deletions', 'u'] = {'wipe_status': 'deleting'}
+    else:
+        store.rows[path].update(
+            {
+                'deleted': {'deleted': True},
+                'merged': {'sync_merged_into': 'other'},
+                'private': {'processing_state': 'local_pending'},
+                'go': {'finalization_owner_epoch': 2, 'finalization_engine': 'go'},
+                'epoch': {'finalization_owner_epoch': 2, 'finalization_engine': 'python'},
+                'v3': {'v3_derived': True},
+            }[case]
+        )
+    assert tail_repair.repair(store, ref, now)
+    assert all(k[0] != transcripts.enrichment.COLLECTION for k in store.rows)
+
+
+@pytest.mark.parametrize('case', ['account', 'tombstone', 'permission', 'missing', 'deleted', 'go', 'epoch'])
+def test_second_transaction_rechecks_authority_before_any_fallback_write(capture, monkeypatch, case):
+    from database.conversation_effect_fence import ConversationEffectFenced
+
+    store, path, fresh = capture
+    store.rows[path]['status'] = 'completed'
+
+    def refuse(*args, **kwargs):
+        if case == 'permission':
+            raise PermissionError()
+        if case == 'account':
+            store.rows['account_deletions', 'u'] = {'wipe_status': 'deleting'}
+        elif case == 'tombstone':
+            store.rows['users', 'u', 'deleted_conversations', 'c'] = {}
+            store.rows[path]['status'] = 'processing'
+        elif case == 'missing':
+            del store.rows[path]
+        elif case == 'deleted':
+            store.rows[path]['deleted'] = True
+        else:
+            store.rows[path].update(finalization_owner_epoch=2, finalization_engine='go' if case == 'go' else 'python')
+        raise TimeoutError()
+
+    monkeypatch.setattr(transcripts.FirestoreEnrichmentOutbox, 'enqueue', refuse)
+    with pytest.raises(PermissionError if case == 'permission' else ConversationEffectFenced):
+        flush(fresh)
+    assert not any(tx.updates or tx.sets for tx in store.transactions)
+    assert all(k[0] != transcripts.enrichment.COLLECTION for k in store.rows)
+
+
+def test_lost_commit_ack_replays_speech_once_without_a_repair_marker(world, capture, monkeypatch):
+    store, path, fresh = capture
+    store.rows[path]['status'] = 'completed'
+    run = db.run_preloaded_transactional
+
+    def lose_ack(client, operation, *args):
+        result = run(client, operation, *args)
+        if not args:
+            raise TimeoutError()
+        return result
+
+    monkeypatch.setattr(db, 'run_preloaded_transactional', lose_ack)
     flush(fresh)
-    assert store.rows[path]['sync_content_revision'] == 1
-    assert store.rows[(transcripts.enrichment.COLLECTION, transcripts.enrichment.key('u', 'c'))]['version'] == 1
+    key = (transcripts.enrichment.COLLECTION, transcripts.enrichment.key('u', 'c'))
+    assert store.rows[key]['version'] == store.rows[path]['sync_content_revision'] == 1
+    assert tail_repair.marker(store, 'u', 'c').path not in store.rows
+    assert ' '.join(s['text'] for s in read(world)['transcript_segments']).count(fresh['text']) == 1
+
+
+@pytest.mark.parametrize('newer', ['enqueue', 'save'])
+def test_pending_refresh_superseded_by_new_speech_or_successful_save(world, capture, monkeypatch, newer):
+    store, path, fresh = capture
+    store.rows[path].update(status='completed', summary_output_present=True)
+    ref = tail_repair.marker(store, 'u', 'c')
+    key = (transcripts.enrichment.COLLECTION, transcripts.enrichment.key('u', 'c'))
+    with monkeypatch.context() as patch:
+        patch.setattr(transcripts.FirestoreEnrichmentOutbox, 'enqueue', MagicMock(side_effect=TimeoutError()))
+        flush(fresh)
+    now = store.rows[ref.path][tail_repair.RETRY_AT] + 1
+    if newer == 'enqueue':
+        flush(dict(fresh, id='more', start=3, end=4, text='A second tail.'))
+    else:
+        store.rows[key] = {'lease_until': now + 60, 'version': 2}
+        assert not tail_repair.repair(store, ref, now)
+        assert db.persist_processing_result_with_lifecycle(
+            'u', dict(read(world), structured={'overview': 'All speech'})
+        )
+    assert tail_repair.repair(store, ref, now + 120)
+    assert store.rows[key]['version'] == (1 if newer == 'enqueue' else 2)
+    assert ref.path not in store.rows and not store.rows[path][tail_refresh.PENDING]
+
+
+@pytest.mark.parametrize('existing', [False, True])
+def test_pending_refresh_preserves_first_summary_deadline(capture, monkeypatch, existing):
+    from types import SimpleNamespace
+
+    store, path, fresh = capture
+    store.rows[path]['status'] = 'completed'
+    key = (transcripts.enrichment.COLLECTION, transcripts.enrichment.key('u', 'c'))
+    ref = tail_repair.marker(store, 'u', 'c')
+    first = NOW.timestamp()
+    now = first
+    monkeypatch.setattr(transcripts, 'time', SimpleNamespace(time=lambda: now))
+    if existing:
+        flush(fresh)
+        row = store.rows[key]
+        deadline = row['summary_deadline_at']
+        row['tail_starts'] = [now - i for i in range(12)]
+    with monkeypatch.context() as patch:
+        patch.setattr(transcripts.FirestoreEnrichmentOutbox, 'enqueue', MagicMock(side_effect=TimeoutError()))
+        if existing:
+            now += 100
+        flush(dict(fresh, id='more', start=3, end=4, text='A second tail.'))
+        now += 180
+        flush(dict(fresh, id='last', start=4, end=5, text='More speech.'))
+    assert tail_repair.repair(store, ref, now + 300)
+    row = store.rows[key]
+    assert row['first_pending_at'] == first
+    if existing:
+        assert row['summary_deadline_at'] == deadline
+    assert row['due_at'] <= row['summary_deadline_at'] <= first + 120
+    assert tail_refresh.admit(row, now + 300) is None
+
+
+@pytest.mark.parametrize('day', [True, False])
+def test_old_pending_marker_preserves_lease_and_newer_tail_limits(capture, monkeypatch, day):
+    store, path, fresh = capture
+    store.rows[path].update(status='completed', summary_output_present=True)
+    key = (transcripts.enrichment.COLLECTION, transcripts.enrichment.key('u', 'c'))
+    ref = tail_repair.marker(store, 'u', 'c')
+    flush(fresh)
+    with monkeypatch.context() as patch:
+        patch.setattr(transcripts.FirestoreEnrichmentOutbox, 'enqueue', MagicMock(side_effect=TimeoutError()))
+        flush(dict(fresh, id='more', start=3, end=4, text='A second tail.'))
+    now = store.rows[ref.path][tail_repair.RETRY_AT] + 3 * 86400
+    starts = [now - 5000 + i * 400 for i in range(12)] if day else [now - 1000 + i * 50 for i in range(6)]
+    cap = starts[0] + (86400 if day else 1800)
+    row = store.rows[key]
+    row.update(tail_starts=starts, latest_pending_at=now - 1, lease_until=now + 700, due_at=cap)
+    before = deepcopy(row)
+    assert not tail_repair.repair(store, ref, now)
+    assert store.rows[key] == before
+    assert tail_repair.repair(store, ref, now + 701)
+    row = store.rows[key]
+    assert row['tail_starts'] == starts and row['latest_pending_at'] == now - 1
+    assert row['due_at'] == cap
+    assert tail_refresh.admit(row, now + 701).deferred
+    assert row['due_at'] == cap
 
 
 @pytest.mark.parametrize('checkpoint', [False, True])

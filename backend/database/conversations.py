@@ -2221,9 +2221,9 @@ def persist_processing_result_with_lifecycle(
     from database.conversation_processing_result import privacy_neutral_update, stamp_native_visibility
     from database.recurring_voice_privacy import filter_processing_write
 
-    from utils.enrichment.tail_refresh import writing_summary
+    from utils.enrichment import tail_refresh
 
-    writing_summary()
+    tail_refresh.writing_summary()
     conversation_data.pop('updated_at', None)
     conversation_data.pop('audio_base64_url', None)
     conversation_data.pop('photos', None)
@@ -2564,6 +2564,9 @@ def persist_processing_result_with_lifecycle(
         stamp_native_visibility(existing, write_data)
         # merge_result may restore a stored outline to an empty processing write.
         has_summary = write_data.get('summary_output_present')
+        write_data.pop(tail_refresh.PENDING, None)
+        if has_summary and existing.get(tail_refresh.PENDING):
+            write_data[tail_refresh.PENDING] = None
         summary_receipt = summary_delivery.merge_result(existing, write_data, uid)
         stage_conversation_flow(transaction, existing, write_data)
         if has_summary and v3_metrics.first_summary_store(existing):
@@ -5809,7 +5812,7 @@ def update_conversation_segments(
     owner_recognition_diagnostics: Optional[dict] = None,
     require_row: Optional[Callable[[dict], bool]] = None,
     guard: Optional[Callable[[Any], None]] = None,
-    stage_tail_rewrite: Optional[Callable[[Any, Any, dict], Callable[[], None] | None]] = None,
+    stage_tail_rewrite: Optional[Callable[[Any, Any, dict, dict, bool], Callable[[], None] | None]] = None,
 ):
     """Merge live speech transactionally against the current receipt and pinned timeline.
 
@@ -5837,14 +5840,21 @@ def update_conversation_segments(
     client = firestore_client if firestore_client is not None else get_firestore_client()
     doc_ref = client.collection('users').document(uid).collection(conversations_collection).document(conversation_id)
 
+    from utils.enrichment import tail_refresh
+
     v3_recording = [False]
     wake_rewrite: Callable[[], None] | None = None
+    staged_rewrite = False
+    rewrite_epoch = None
 
     @track_queue_transaction(firestore.transactional)
-    def _write_segments(transaction):
-        nonlocal wake_rewrite
+    def _write_segments(transaction, deferred=False):
+        nonlocal wake_rewrite, staged_rewrite, rewrite_epoch
         wake_rewrite = None
+        staged_rewrite = False
         doc_snapshot = doc_ref.get(transaction=transaction)
+        if deferred:
+            tail_refresh.require_retry_source(client, transaction, uid, conversation_id, doc_snapshot, rewrite_epoch)
         if not getattr(doc_snapshot, 'exists', False):
             return False
         current = doc_snapshot.to_dict() or {}
@@ -6091,30 +6101,10 @@ def update_conversation_segments(
             clear_client_processing(prepared_payload)
         guard_match_score_size(prepared_payload, current, getattr(doc_ref, 'path', None))
         _merge_owner_diagnostics(prepared_payload, current, getattr(doc_ref, 'path', None))
-        if (
-            rewrite
-            and stage_tail_rewrite is not None
-            and not any(
-                current.get(k)
-                for k in (
-                    'discarded',
-                    'deleted',
-                    'deferred',
-                    'is_locked',
-                    'processing_deferred',
-                    'terminal_no_derived_effects',
-                    'listen_finalization_requires_byok',
-                    'sync_merged_into',
-                    'recording',
-                    'v3_derived',
-                    'record_lane_owner',
-                )
-            )
-            and current.get('processing_state') != 'local_pending'
-            and python_owns_finalization(current)
-        ):
-            # Stage only after every transcript read. A failed wake cannot lose the durable obligation.
-            wake_rewrite = stage_tail_rewrite(client, transaction, current)
+        if rewrite and stage_tail_rewrite is not None and tail_refresh.eligible(current):
+            rewrite_epoch = current.get('finalization_owner_epoch')
+            wake_rewrite = stage_tail_rewrite(client, transaction, current, prepared_payload, deferred)
+            staged_rewrite = True
         if replacement is not None:
             replacement.stage(transaction, doc_ref)
         stage_conversation_flow(transaction, current, prepared_payload)
@@ -6124,7 +6114,16 @@ def update_conversation_segments(
         return accepted if return_segments else True
 
     try:
-        result = run_preloaded_transactional(client, _write_segments)
+        try:
+            result = run_preloaded_transactional(client, _write_segments)
+        except Exception as error:
+            if not isinstance(error, tail_refresh.EnqueueFailed) and not (
+                staged_rewrite and tail_refresh.retry_commit(error, uid, conversation_id)
+            ):
+                raise
+            # Discard any staged writes. Re-read speech, ownership and privacy
+            # fences in a fresh transaction before persisting a repair marker.
+            result = run_preloaded_transactional(client, _write_segments, True)
     except (
         transcript_pointer.TranscriptBlobAbsent,
         transcript_pointer.TranscriptShredded,

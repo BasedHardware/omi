@@ -9,8 +9,10 @@ import uuid
 from prometheus_client import Counter, Histogram
 
 from config.summary_guarantee import first_summary_pending
-from database.enrichment_outbox_schema import summary_receipt_fields
+from database.enrichment_outbox_schema import ENRICHMENT_OUTBOX_COLLECTION, key, summary_receipt_fields
+from models.finalization_owner import python_owns_finalization
 
+PENDING = 'live_tail_pending_at'
 HALF_HOUR = 30 * 60
 DAY = 24 * 60 * 60
 HALF_HOUR_LIMIT = 6
@@ -35,6 +37,60 @@ LIMITED = Counter(
     'Late-speech refreshes deferred by a rolling per-conversation limit',
     ['window'],
 )
+
+
+class EnqueueFailed(RuntimeError):
+    """Abort the entire speech transaction before falling back to durable pending work."""
+
+
+def retry_commit(error: Exception, uid: str, cid: str) -> bool:
+    """An outbox write can first fail at commit. A lost reply is safe to replay by segment ID."""
+    from database._client import firestore_error_document_path, is_retryable_firestore_transaction_error
+
+    return (
+        isinstance(error, TimeoutError)
+        or is_retryable_firestore_transaction_error(error)
+        or firestore_error_document_path(error) == (ENRICHMENT_OUTBOX_COLLECTION, key(uid, cid))
+    )
+
+
+def eligible(current: dict) -> bool:
+    return (
+        current.get('status') in ('processing', 'completed')
+        and not any(
+            current.get(k)
+            for k in (
+                'discarded',
+                'deleted',
+                'deferred',
+                'is_locked',
+                'processing_deferred',
+                'terminal_no_derived_effects',
+                'listen_finalization_requires_byok',
+                'sync_merged_into',
+                'recording',
+                'v3_derived',
+                'record_lane_owner',
+            )
+        )
+        and current.get('processing_state') != 'local_pending'
+        and python_owns_finalization(current)
+    )
+
+
+def require_retry_source(client, tx, uid, cid, snapshot, epoch):
+    """The fresh read can change the decision to enqueue. Check authority even on that path."""
+    from database.conversation_effect_fence import (
+        ConversationEffectSourceChanged,
+        require_active_account,
+        require_conversation_not_tombstoned,
+    )
+
+    current = snapshot.to_dict() or {}
+    if not eligible(current) or current.get('finalization_owner_epoch') != epoch:
+        raise ConversationEffectSourceChanged('late speech owner changed')
+    require_active_account(tx, client, uid)
+    require_conversation_not_tombstoned(tx, client, uid, cid)
 
 
 def metadata(conversation: dict[str, Any]) -> dict[str, bool]:

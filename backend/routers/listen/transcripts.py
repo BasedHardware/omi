@@ -26,7 +26,10 @@ from config.refactor_modes import serving_for
 from utils.metrics import OMI_CAPTURE_EVIDENCE_ENVELOPES_TOTAL
 
 
+from google.api_core.exceptions import Forbidden, Unauthorized
+
 from database.live_producer import LiveProducer
+from models.finalization_owner import FinalizationOwnedElsewhere
 from database.conversation_effect_fence import (
     ConversationEffectFenced,
     require_active_account,
@@ -51,7 +54,7 @@ from models.transcript_segment import (
 from routers.listen.persistence import ConversationCache
 from routers.listen.contracts import persisted_started_seconds
 from utils.app_integrations import trigger_realtime_integrations
-from utils.enrichment import outbox as enrichment
+from utils.enrichment import outbox as enrichment, tail_repair
 from utils.audio_timeline import UNPLACED_SEGMENT_OFFSET
 from utils.conversations.factory import deserialize_conversation
 from utils.conversations.recorded_time import is_late, recorded_span
@@ -135,42 +138,25 @@ def _observe_embedding_admission(speaker, raw, enabled):
         _observe_refusal(speaker, 'already_mapped', raw.get('speaker_id_scope'))
 
 
-def _stage_tail_rewrite(uid: str, conversation_id: str, client, transaction, current: dict):
-    """Commit late speech and its coalesced notes refresh together. Wake only after commit."""
+def _stage_tail_rewrite(
+    uid: str, conversation_id: str, client, transaction, current: dict, updates: dict, deferred: bool
+):
     if not enrichment.owns_runtime():
         return None
-    try:
-        require_active_account(transaction, client, uid)
-        require_conversation_not_tombstoned(transaction, client, uid, conversation_id)
-    except ConversationEffectFenced:
-        return None
-    outbox = FirestoreEnrichmentOutbox(client)
+    if deferred:
+        return tail_repair.remember(client, transaction, uid, conversation_id, current, updates, time.time())
+    require_active_account(transaction, client, uid)
+    require_conversation_not_tombstoned(transaction, client, uid, conversation_id)
     now = time.time()
-    result = outbox.enqueue(
-        enrichment.key(uid, conversation_id),
-        uid,
-        {
-            'conversation_id': conversation_id,
-            'language': current.get('language') or 'en',
-            **enrichment.tail_refresh.metadata(current),
-            'first_week_summary': enrichment.first_week_for_obligation(uid, metadata=current, now=now),
-        },
-        now + 10,
-        now=now,
-        coalesce='end_tail',
-        tx=transaction,
-    )
-    token = result.wake_token
-    if not token:
-        return None
-
-    def wake():
-        try:
-            outbox.wake(result.row_id, token)
-        except Exception as error:
-            # The sequencer sweep wakes the committed row if task creation failed.
-            logger.warning('event=end_tail_schedule outcome=failed exception_type=%s', type(error).__name__)
-
+    try:
+        wake = tail_repair.enqueue(FirestoreEnrichmentOutbox(client), transaction, uid, conversation_id, current, now)
+    except (ConversationEffectFenced, FinalizationOwnedElsewhere, Forbidden, Unauthorized, PermissionError):
+        raise
+    except Exception as error:
+        raise enrichment.tail_refresh.EnqueueFailed() from error
+    if current.get(enrichment.tail_refresh.PENDING):
+        transaction.delete(tail_repair.marker(client, uid, conversation_id))
+        updates[enrichment.tail_refresh.PENDING] = None
     return wake
 
 
