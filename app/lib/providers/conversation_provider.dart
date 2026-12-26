@@ -161,10 +161,9 @@ class ConversationProvider extends ChangeNotifier with WidgetsBindingObserver {
   final Map<String, ConversationMergeWatch> _mergeWatchers = {};
   final Map<String, PendingConversationMerge> _pendingMerges = {};
   final Set<String> _mergedAwayConversationIds = {};
-  // Cache read/modify/write and journal retirement are one ordered operation.
-  // Keep the tail across account clears; queued work rechecks its own scope.
-  Future<void> _conversationPersistence = Future<void>.value();
-  final _cacheRestores = <int, List<ServerConversation>>{};
+  // Home and Day share one cache. Serialize the entire read/modify/write for each sign-in.
+  static final _conversationPersistence = <int, Future<void>>{};
+  final _cacheRestores = <int, List<({ServerConversation row, bool refused})>>{};
   String? _mergeJournalOwner;
   String? _mergeJournalOrigin;
   final MergeConversationFetcher _mergeConversationFetcher;
@@ -429,6 +428,7 @@ class ConversationProvider extends ChangeNotifier with WidgetsBindingObserver {
     final journalOwner = _mergeJournalOwner ?? SharedPreferencesUtil().uid;
     if (journalOwner.isNotEmpty) unawaited(ConversationMergeJournal.clear(journalOwner));
     _mergedAwayConversationIds.clear();
+    _cacheRestores.clear();
     _mergeJournalOwner = null;
     _mergeJournalOrigin = null;
     _sessionGeneration++;
@@ -1963,6 +1963,7 @@ class ConversationProvider extends ChangeNotifier with WidgetsBindingObserver {
     bool current() => generation == _sessionGeneration && ownsCache();
 
     final wasLoadedFromServer = _conversationServerLoadedIds.contains(conversationId);
+    var sent = false;
     bool succeeded;
     try {
       succeeded = await (conversationId.startsWith('ondevice-')
@@ -1972,14 +1973,9 @@ class ConversationProvider extends ChangeNotifier with WidgetsBindingObserver {
               // A queued delete must not go out under a different account.
               if (!ownsCache() || !await prefs.beginConversationDelete(conversationId)) return false;
               if (!ownsCache()) return false;
-              var confirmed = false;
-              try {
-                confirmed = await (conversationDeleteFetcherOverride?.call(conversationId) ??
-                    deleteConversationServer(conversationId));
-                return confirmed;
-              } finally {
-                if (!confirmed && ownsCache()) await prefs.finishConversationDelete(owner, conversationId);
-              }
+              sent = true;
+              return conversationDeleteFetcherOverride?.call(conversationId) ??
+                  deleteConversationServer(conversationId, canSend: ownsCache);
             }));
     } catch (_) {
       succeeded = false;
@@ -1989,8 +1985,10 @@ class ConversationProvider extends ChangeNotifier with WidgetsBindingObserver {
 
     if (!succeeded) {
       final deleted = memoriesToDelete[conversationId];
-      if (deleted != null) {
-        await _restoreDeletedConversation(deleted, updateLists: current());
+      try {
+        if (deleted != null) await _restoreDeletedConversation(deleted, updateLists: current(), refused: sent);
+      } finally {
+        if (sent && ownsCache()) await prefs.finishConversationDelete(owner, conversationId);
       }
       if (!ownsCache()) return;
       if (current()) notifyListeners();
@@ -2528,9 +2526,17 @@ class ConversationProvider extends ChangeNotifier with WidgetsBindingObserver {
   }
 
   Future<void> _queueConversationPersistence(Future<void> Function() action) {
-    final next = _conversationPersistence.then((_) => action());
-    // Let the caller observe a failure, without poisoning later reconciliation.
-    _conversationPersistence = next.catchError((Object _) {});
+    final prefs = SharedPreferencesUtil();
+    final session = prefs.conversationCacheSession;
+    final previous = _conversationPersistence[session] ?? Future<void>.value();
+    final next = previous.then((_) async {
+      if (prefs.conversationCacheSession == session) await action();
+    });
+    // Report failures to the caller while allowing the next operation to run.
+    final tail = _conversationPersistence[session] = next.catchError((Object _) {});
+    unawaited(tail.whenComplete(() {
+      if (identical(_conversationPersistence[session], tail)) _conversationPersistence.remove(session);
+    }));
     return next;
   }
 

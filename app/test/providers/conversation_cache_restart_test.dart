@@ -11,6 +11,7 @@ import 'package:omi/backend/preferences.dart';
 import 'package:omi/backend/schema/conversation.dart';
 import 'package:omi/backend/schema/structured.dart';
 import 'package:omi/providers/conversation_provider.dart';
+import 'package:omi/services/on_device/on_device_transcription_controller.dart';
 import 'package:omi/utils/conversation_cache_encode.dart';
 
 const _rows = 'flutter.cachedConversations';
@@ -34,17 +35,19 @@ class _Disk extends InMemorySharedPreferencesStore {
         });
   final reject = <String>{};
   void Function()? onRows;
+  Future<void> Function(String key)? beforeWrite;
 
   final cuts = <(String, Map<String, Object>)>[];
   Future<void> tail = Future.value();
   Future<bool> _write(String key, Future<bool> Function() op) {
     final next = tail.then((_) async {
+      await beforeWrite?.call(key);
       if (reject.contains(key)) return false;
       final saved = await op();
       cuts.add((key, await super.getAll()));
       return saved;
     });
-    tail = next.then((_) {});
+    tail = next.then<void>((_) {}, onError: (_) {});
     return next;
   }
 
@@ -93,6 +96,145 @@ void main() {
     ..conversations = [old, keep]
     ..groupConversationsByDate();
 
+  for (final delayed in [true, false]) {
+    test('Day Undo preserves edits and additions from Home, delayed save=$delayed', () async {
+      await prefs.cacheConversations([keep]);
+      final day = provider();
+      final home = ConversationProvider(
+        isSignedIn: () => true,
+        conversationListFetcher: () async =>
+            (items: [_row('old')..structured.title = 'Edited', keep, _row('new')], ok: true),
+        dailySummariesChecker: () async => false,
+      );
+      await day.deleteConversationLocally(old);
+      final entered = Completer<void>();
+      final release = Completer<void>();
+      disk.beforeWrite = (key) async {
+        if (key == _rows && !entered.isCompleted) {
+          entered.complete();
+          await release.future;
+        }
+      };
+      await home.fetchConversations();
+      await entered.future;
+      if (!delayed) {
+        release.complete();
+        await disk.tail;
+      }
+      final undo = day.undoDeletedConversation(old);
+      await Future<void>.delayed(Duration.zero);
+      if (delayed) release.complete();
+      await undo;
+      await disk.tail;
+      home.dispose();
+      day.dispose();
+      expect(await _restart(await disk.getAll()), unorderedEquals(['old', 'keep', 'new']));
+      expect(prefs.cachedConversations.singleWhere((row) => row.id == old.id).structured.title, 'Edited');
+    });
+  }
+
+  for (final undo in [true, false]) {
+    test('repair an owned empty list after deleting the last other row, Undo=$undo', () async {
+      final home = provider()..conversationDeleteFetcherOverride = (id) async => id == keep.id;
+      await home.deleteConversationLocally(old);
+      await home.fetchConversations();
+      await Future<void>.delayed(Duration.zero);
+      await home.deleteConversationLocally(keep);
+      await home.deleteConversationOnServer(keep.id);
+      expect((await disk.getAll())[_rows], isEmpty);
+      if (undo) {
+        await home.undoDeletedConversation(old);
+      } else {
+        await home.deleteConversationOnServer(old.id);
+      }
+      home.dispose();
+      expect(await _restart(await disk.getAll()), ['old']);
+    });
+  }
+
+  for (final failure in ['reject', 'throw', 'until refresh']) {
+    test('retry failed refusal cleanup without repeating DELETE ($failure)', () async {
+      var sends = 0, failures = 0, attempts = 0;
+      final home = provider();
+      home.conversationDeleteFetcherOverride = (_) async {
+        sends++;
+        disk.beforeWrite = (key) async {
+          if (key != _pending) return;
+          attempts++;
+          if (failure == 'throw' && attempts == 1) throw StateError('storage unavailable');
+          if (failure == 'until refresh' || attempts == 1) {
+            disk.reject.add(key);
+          } else {
+            disk.reject.remove(key);
+          }
+        };
+        return false;
+      };
+      await home.deleteConversationLocally(old, onFailure: () => failures++);
+      await home.deleteConversationOnServer(old.id);
+      expect(home.conversations.map((row) => row.id), contains('old'));
+      if (failure == 'until refresh') {
+        disk.beforeWrite = null;
+        disk.reject.clear();
+        for (var i = 0; i < 2; i++) {
+          await home.fetchConversations();
+          await Future<void>.delayed(Duration.zero);
+          await disk.tail;
+        }
+      }
+      home.dispose();
+      expect([sends, failures], [1, 1]);
+      expect(await _restart(await disk.getAll()), unorderedEquals(['old', 'keep']));
+    });
+  }
+
+  test('matching pages retry a cleanup rejected after a restart', () async {
+    await disk.setValue('StringList', _pending, ['old']);
+    SharedPreferences.setMockInitialValues({});
+    SharedPreferencesStorePlatform.instance = disk;
+    await SharedPreferencesUtil.init(mirrorNativeAuthToken: false);
+    final home = provider()..conversations = [];
+    await home.showCachedConversations();
+    expect(home.conversations.map((row) => row.id), ['keep']);
+    disk.reject.add(_pending);
+    for (var i = 0; i < 3; i++) {
+      await home.fetchConversations();
+      await Future<void>.delayed(Duration.zero);
+      await disk.tail;
+      disk.reject.clear();
+    }
+    home.dispose();
+    expect(await _restart(await disk.getAll()), unorderedEquals(['old', 'keep']));
+  });
+
+  test('the session check also protects local-only deletes before commit', () async {
+    final controller = OnDeviceTranscriptionController.instance;
+    final previous = controller.deleteLocalConversation;
+    addTearDown(() => controller.deleteLocalConversation = previous);
+    var calls = 0;
+    controller.deleteLocalConversation = (_) async {
+      calls++;
+      return true;
+    };
+    final home = provider();
+    final local = _row('ondevice-old');
+    await home.deleteConversationLocally(local);
+    prefs.uid = 'B';
+    await home.deleteConversationOnServer(local.id);
+    home.dispose();
+    expect(calls, 0);
+  });
+
+  test('a UID changed outside the session setter also supersedes a save', () async {
+    final plugin = await SharedPreferences.getInstance();
+    final session = prefs.accountSession;
+    final saving = prefs.cacheConversations([_row('wrong')]);
+    await plugin.setString('uid', 'B');
+    expect(prefs.accountSession, session);
+    expect(await saving, isFalse);
+    expect(jsonDecode(((await disk.getAll())[_rows] as List).first)['id'], 'old');
+  });
+
   for (final undo in [true, false]) {
     for (final failure in ['none', _rows, _owner, 'remove $_owner']) {
       test('restart after each write during ${undo ? "Undo" : "refusal and late Undo"}, rejected $failure', () async {
@@ -126,12 +268,64 @@ void main() {
         expect(home.conversations.map((r) => r.id), unorderedEquals(['old', 'keep']));
         home.dispose();
         for (final (key, state) in disk.cuts) {
-          expect(await _restart(state), contains('keep'), reason: 'stopped after $key');
+          expect(await _restart(state), unorderedEquals(['old', 'keep']), reason: 'stopped after $key');
         }
-        expect(await _restart(await disk.getAll()), unorderedEquals(failure == _rows ? ['keep'] : ['old', 'keep']));
+        expect(await _restart(await disk.getAll()),
+            unorderedEquals(undo && failure == _rows ? ['keep'] : ['old', 'keep']));
       });
     }
   }
+
+  for (final outcome in ['edit', 'delete again', 'sign out']) {
+    test('a temporary refusal copy retires after $outcome', () async {
+      final home = provider()..conversationDeleteFetcherOverride = (_) async => false;
+      await home.deleteConversationLocally(old);
+      await home.fetchConversations();
+      await Future<void>.delayed(Duration.zero);
+      await disk.tail;
+      disk.reject.add(_rows);
+      await home.deleteConversationOnServer(old.id);
+      expect((await disk.getAll())[_pending], hasLength(1));
+      expect(prefs.cachedConversations.map((c) => c.id), unorderedEquals(['old', 'keep']));
+      disk.reject.clear();
+      if (outcome == 'delete again') {
+        home.conversationDeleteFetcherOverride = (_) async => true;
+        await home.deleteConversationLocally(old);
+        await home.deleteConversationOnServer(old.id);
+      } else if (outcome == 'sign out') {
+        prefs.clearUserDisplayCache();
+      } else {
+        await prefs.cacheConversations([_row('old')..structured.title = 'New edit', keep]);
+      }
+      await disk.tail;
+      home.dispose();
+      final state = await disk.getAll();
+      expect(state[_pending], isEmpty);
+      final restored = await _restart(state);
+      if (outcome == 'edit') {
+        expect(restored, unorderedEquals(['old', 'keep']));
+        expect(prefs.cachedConversations.singleWhere((c) => c.id == old.id).structured.title, 'New edit');
+      } else {
+        expect(restored, outcome == 'sign out' ? isEmpty : ['keep']);
+      }
+    });
+  }
+
+  test('a deferred cleanup cannot drop another pending delete or cross accounts', () async {
+    expect(await prefs.beginConversationDelete('old'), isTrue);
+    expect(await prefs.beginConversationDelete('keep'), isTrue);
+    disk.reject.add(_pending);
+    await prefs.finishConversationDelete('A', 'old');
+    disk.reject.clear();
+    await prefs.saveString('uid', 'B');
+    prefs.reconcileConversationDeletes([old, keep]);
+    await disk.tail;
+    expect((await disk.getAll())[_pending], unorderedEquals(['old', 'keep']));
+    await prefs.saveString('uid', 'A');
+    prefs.reconcileConversationDeletes([old]);
+    await disk.tail;
+    expect((await disk.getAll())[_pending], ['keep']);
+  });
 
   test('Undo restores five rows with one replacement of a large saved list', () async {
     final home = provider();

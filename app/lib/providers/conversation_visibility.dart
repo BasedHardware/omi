@@ -100,7 +100,8 @@ extension _ConversationVisibility on ConversationProvider {
   }
 
   /// Undo and refused deletes also repair a refresh that saved the list while this row was hidden.
-  Future<void> _restoreDeletedConversation(ServerConversation conversation, {required bool updateLists}) async {
+  Future<void> _restoreDeletedConversation(ServerConversation conversation,
+      {required bool updateLists, bool refused = false}) async {
     final prefs = SharedPreferencesUtil();
     final owner = prefs.uid;
     final session = prefs.conversationCacheSession;
@@ -120,24 +121,32 @@ extension _ConversationVisibility on ConversationProvider {
         session == prefs.conversationCacheSession &&
         prefs.uid == owner &&
         _isSignedIn() &&
-        prefs.hasCachedConversationsFor(owner);
+        owner.isNotEmpty &&
+        prefs.cachedConversationsOwner == owner;
     // A bulk Undo starts all restores together. Merge them into the newest saved list once.
-    (_cacheRestores[session] ??= []).add(conversation);
+    (_cacheRestores[session] ??= []).add((row: conversation, refused: refused));
     try {
       await _queueConversationPersistence(() async {
         final batch = _cacheRestores.remove(session);
         if (batch == null || !current()) return;
-        final cached = await prefs.loadCachedConversations(expectedOwnerUid: owner);
-        if (!current() || cached.isEmpty) return;
+        final cached = await prefs.loadCachedConversations(expectedOwnerUid: owner, forRepair: true);
+        // A confirmed deletion can leave a valid, stamped empty list. A failed
+        // decode of a nonempty snapshot must never replace the remaining rows.
+        if (!current() || (cached.isEmpty && prefs.getStringList('cachedConversations').isNotEmpty)) return;
         final ids = cached.map((row) => row.id).toSet();
+        final refusedRows = <ServerConversation>[];
         final count = cached.length;
-        for (final row in batch) {
+        for (final entry in batch) {
+          final row = entry.row;
           if (_isHiddenByDelete(row.id) || _mergedAwayConversationIds.contains(row.id) || !ids.add(row.id)) continue;
+          if (entry.refused) refusedRows.add(row);
           final date = row.startedAt ?? row.createdAt;
           final index = cached.indexWhere((other) => (other.startedAt ?? other.createdAt).isBefore(date));
           cached.insert(index < 0 ? cached.length : index, row);
         }
         if (cached.length == count) return;
+        if (refusedRows.isNotEmpty) await prefs.stageRefusedConversationDeletes(refusedRows);
+        if (!current()) return;
         await prefs.cacheConversations(cached);
       });
     } catch (_) {} // omi-ux-allow: silent-catch -- Home restored the row and the caller reports the refused delete

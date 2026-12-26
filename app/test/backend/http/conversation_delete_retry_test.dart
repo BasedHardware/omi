@@ -1,7 +1,9 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
+import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:omi/backend/http/api/conversations.dart';
+import 'package:omi/backend/preferences.dart';
 
 /// A busy account gate answers DELETE with 409 `account_gate_busy` + Retry-After; the delete waits
 /// and retries within its budget instead of failing (a bulk delete used to lose most of its rows).
@@ -37,6 +39,34 @@ void main() {
     expect(attempts, 2);
     expect(waits, [const Duration(seconds: 3)]);
   });
+
+  for (final change in ['switch', 'return', 'provider closed']) {
+    test('409 retry stops after a session change ($change)', () async {
+      SharedPreferences.setMockInitialValues({'uid': 'A'});
+      await SharedPreferencesUtil.init(mirrorNativeAuthToken: false);
+      final prefs = SharedPreferencesUtil();
+      final sent = <String>[];
+      var current = true;
+      final result = await deleteConversationServer(
+        'c1',
+        canSend: () => current,
+        send: () async {
+          sent.add(prefs.uid);
+          return sent.length == 1 ? busy('1') : http.Response('', 204);
+        },
+        wait: (_) async {
+          if (change == 'provider closed') {
+            current = false;
+          } else {
+            await prefs.saveString('uid', 'B');
+            if (change == 'return') await prefs.saveString('uid', 'A');
+          }
+        },
+      );
+      expect(sent, ['A']);
+      expect(result, isFalse);
+    });
+  }
 
   test('a gate that stays busy gives up at the budget with bounded attempts', () async {
     expect(await delete((_) => busy('2')), isFalse);
