@@ -12,12 +12,12 @@ import {
   cache,
   hydrateFromDisk,
   publish,
+  resetMemoriesCache,
   subscribers,
 } from '../lib/memoriesCache'
 import { auth } from '../lib/firebase'
 import { whenAccountReady } from '../lib/authTeardown'
 import { captureSession, onAccountChange } from '../lib/ownerGuard'
-import { getCacheUid } from '../lib/persistentCache'
 import {
   parseKnowledgeLedgerMemory,
   type KnowledgeLedgerMemory
@@ -58,18 +58,19 @@ async function patchMemoryOptimistic(
   id: string,
   urlPath: string,
   value: string,
+  sameOwner: () => boolean,
   apply: (m: Memory) => Memory
 ): Promise<void> {
-  const originUid = getCacheUid()
+  if (!sameOwner()) throw new Error('Request owner changed')
   const prev = cache.list ?? []
-  const options = { params: { value }, __canSend: captureSession() }
+  const options = { params: { value }, __canSend: sameOwner }
   publish(prev.map((m) => (m.id === id ? apply(m) : m)))
   try {
     await omiApi.patch(urlPath, null, options as object)
   } catch (e) {
-    // Revert only if still the same account — a switch mid-request already reset
-    // A's cache, so re-publishing A's `prev` list would stamp it under B.
-    if (getCacheUid() === originUid) publish(prev)
+    // Revert only in the same session: a sign-out or a switch has already cleared the
+    // list, and the stored uid still names the account that left.
+    if (sameOwner()) publish(prev)
     throw e
   }
 }
@@ -81,23 +82,35 @@ export function useMemories(): {
   // True when the existing device-scope capability establishes lifecycle.
   // Gates the layer filter, including for empty accounts.
   canonicalLifecycleExposed: boolean
-  createMemory: (content: string, extra?: CreateMemoryExtra) => Promise<void>
-  editMemory: (id: string, content: string) => Promise<void>
-  setMemoryVisibility: (id: string, visibility: 'public' | 'private') => Promise<void>
+  // `sameOwner` comes from the moment the draft or the memory was opened (captureSession).
+  createMemory: (
+    content: string,
+    extra: CreateMemoryExtra | undefined,
+    sameOwner: () => boolean
+  ) => Promise<void>
+  editMemory: (id: string, content: string, sameOwner: () => boolean) => Promise<void>
+  setMemoryVisibility: (
+    id: string,
+    visibility: 'public' | 'private',
+    sameOwner: () => boolean
+  ) => Promise<void>
   deleteMemory: (
     memory: PickedMemory,
     sameOwner: () => boolean
   ) => Promise<{ outcome?: DeleteOutcome; reason?: string }>
   refresh: (sameOwner?: () => boolean) => Promise<void>
 } {
-  hydrateFromDisk()
-  const [memories, setMemories] = useState<Memory[]>(cache.list ?? [])
+  // While this device is still being switched to the account, the stored and the cached list
+  // are those of the last one.
+  const [ready] = useState(() => captureSession()())
+  if (ready) hydrateFromDisk()
+  const [memories, setMemories] = useState<Memory[]>(ready ? (cache.list ?? []) : [])
   // Show cached memories immediately on cold start (no spinner) whenever we have a
   // snapshot to render — from disk (hydrateFromDisk) or a prior in-session fetch.
   // Only fall back to the loading state when there is genuinely nothing to show.
   // The revalidating fetch still runs (gated on cache.loaded), so fresh data lands
   // shortly after.
-  const [loading, setLoading] = useState(!cache.loaded && (cache.list?.length ?? 0) === 0)
+  const [loading, setLoading] = useState(!ready || (!cache.loaded && !cache.list?.length))
   const [error, setError] = useState<string | null>(cache.error)
 
   useEffect(() => {
@@ -111,14 +124,17 @@ export function useMemories(): {
     let cancelled = false
     const load = async (): Promise<void> => {
       const uid = auth.currentUser?.uid
-      const originUid = getCacheUid()
+      if (!uid) return
       // Until this device is ready for the account, a list would be stored under the last one.
-      if (uid) await whenAccountReady(uid)
-      const sameOwner = uid
-        ? captureSession()
-        : () => !auth.currentUser && getCacheUid() === originUid
-      if (cancelled || cache.loaded || !sameOwner()) return
+      await whenAccountReady(uid)
+      const sameOwner = captureSession()
+      if (cancelled || !sameOwner()) return
       try {
+        if (cache.loaded) {
+          setMemories(cache.list ?? [])
+          setError(cache.error)
+          return
+        }
         const list = await fetchMemories(sameOwner)
         if (cancelled || !sameOwner()) return
         cache.error = null
@@ -132,15 +148,21 @@ export function useMemories(): {
         cache.error = msg
         setError(msg)
       } finally {
-        if (!cancelled) {
-          // Only for the account it was read for: the next one loads its own list.
-          if (sameOwner()) cache.loaded = true
+        // Only for the account it was read for: the next one loads its own list.
+        if (!cancelled && sameOwner()) {
+          cache.loaded = true
           setLoading(false)
         }
       }
     }
     void load()
-    const off = onAccountChange(() => auth.currentUser && void load())
+    // What is on screen belongs to the account that left. It goes at once, not after the wipe.
+    const off = onAccountChange(() => {
+      resetMemoriesCache()
+      setError(null)
+      setLoading(true)
+      void load()
+    })
     return () => {
       cancelled = true
       off()
@@ -150,10 +172,13 @@ export function useMemories(): {
   // Create a manual memory, then re-fetch so the list reflects whatever the
   // server actually stored (id, timestamps, category) rather than guessing the
   // POST response shape.
-  const createMemory = async (content: string, extra?: CreateMemoryExtra): Promise<void> => {
+  const createMemory = async (
+    content: string,
+    extra: CreateMemoryExtra | undefined,
+    sameOwner: () => boolean
+  ): Promise<void> => {
     const text = content.trim()
     if (!text) return
-    const sameOwner = captureSession()
     const options = { __canSend: sameOwner }
     await omiApi.post('/v3/memories', { content: text, ...extra }, options as object)
     // It is saved. If only the reload fails, the list catches up on the next focus.
@@ -161,21 +186,27 @@ export function useMemories(): {
   }
 
   // Edit a memory's content.
-  const editMemory = async (id: string, content: string): Promise<void> => {
+  const editMemory = async (
+    id: string,
+    content: string,
+    sameOwner: () => boolean
+  ): Promise<void> => {
     const text = content.trim()
     if (!text) return
-    await patchMemoryOptimistic(id, `/v3/memories/${id}`, text, (m) => ({ ...m, content: text }))
+    await patchMemoryOptimistic(id, `/v3/memories/${id}`, text, sameOwner, (m) => ({
+      ...m,
+      content: text
+    }))
   }
 
   // Same query-param contract as editMemory, for PATCH /v3/memories/{id}/visibility.
   const setMemoryVisibility = async (
     id: string,
-    visibility: 'public' | 'private'
+    visibility: 'public' | 'private',
+    sameOwner: () => boolean
   ): Promise<void> => {
-    await patchMemoryOptimistic(id, `/v3/memories/${id}/visibility`, visibility, (m) => ({
-      ...m,
-      visibility
-    }))
+    const path = `/v3/memories/${id}/visibility`
+    await patchMemoryOptimistic(id, path, visibility, sameOwner, (m) => ({ ...m, visibility }))
   }
 
   // Delete a single memory, optimistically dropping it from the list. The Memories page
@@ -187,7 +218,6 @@ export function useMemories(): {
     sameOwner: () => boolean
   ): Promise<{ outcome?: DeleteOutcome; reason?: string }> => {
     if (!sameOwner()) return {}
-    const originUid = getCacheUid()
     const at = cache.list?.findIndex((m) => m.id === memory.id) ?? -1
     const row = cache.list?.[at]
     publish((cache.list ?? []).filter((m) => m.id !== memory.id))
@@ -204,9 +234,9 @@ export function useMemories(): {
       return { outcome }
     }
     // Not confirmed: show the row again, in the list as it is now, then ask the server.
-    // Same account only — see patchMemoryOptimistic.
+    // Same session only — see patchMemoryOptimistic.
     const list = cache.list ?? []
-    if (row && getCacheUid() === originUid && !list.some((m) => m.id === row.id))
+    if (row && sameOwner() && !list.some((m) => m.id === row.id))
       publish([...list.slice(0, at), row, ...list.slice(at)])
     if (outcome === 'changed' || outcome === 'unclear') await refresh(sameOwner).catch(() => {})
     return { outcome, reason }

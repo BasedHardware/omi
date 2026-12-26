@@ -7,10 +7,14 @@ type RefreshOutcome = { status: 'ok'; token: string } | { status: 'dead' } | { s
 const h = vi.hoisted(() => ({
   refreshIdToken: vi.fn<() => Promise<RefreshOutcome>>(),
   forceReauth: vi.fn(async () => {}),
-  deviceHash: vi.fn(async () => 'hash')
+  deviceHash: vi.fn(async () => 'hash'),
+  byok: {} as Record<string, string>
 }))
 
 vi.mock('./firebase', () => ({ auth: { currentUser: null } }))
+vi.mock('./byokKeys', () => ({
+  withByokHeadersIfActive: (headers: object) => ({ ...headers, ...h.byok })
+}))
 vi.mock('./clientDevice', () => ({ getWindowsDeviceIdHash: h.deviceHash }))
 vi.mock('./authSession', () => ({
   refreshIdToken: h.refreshIdToken,
@@ -258,5 +262,103 @@ describe('applyPlatformHeaders — platform identity headers', () => {
     expect(config.headers['X-App-Platform']).toBe('windows')
     expect(config.headers['X-Omi-Plan-Identity']).toBe('1')
     expect('X-App-Version' in config.headers).toBe(false)
+  })
+})
+
+describe('one account per request, also without an owner check of its own', () => {
+  const signedIn = auth as unknown as { currentUser: unknown }
+  const user = (uid: string, token = `token-${uid}`): object => ({
+    uid,
+    getIdToken: async () => token
+  })
+  type Sent = { headers: Record<string, unknown> }
+  beforeEach(() => {
+    vi.useFakeTimers()
+    signedIn.currentUser = user('a')
+  })
+  afterEach(() => {
+    signedIn.currentUser = null
+    vi.useRealTimers()
+  })
+  /** Sends one request; `answers` are the statuses it gets, `then` runs after the first. */
+  async function send(answers: number[], then: () => void): Promise<{ sent: Sent[]; e?: unknown }> {
+    const sent: Sent[] = []
+    const adapter = async (config: Sent): Promise<unknown> => {
+      sent.push({ headers: { ...config.headers } })
+      const status = answers[sent.length - 1] ?? 200
+      if (sent.length === 1) then()
+      const response = { status, data: null, headers: {}, config }
+      if (status === 200) return response
+      throw Object.assign(new Error(`HTTP ${status}`), { config, response })
+    }
+    const done = omiApi.post('/x', {}, { adapter } as object).then(
+      () => ({ sent }),
+      (e) => ({ sent, e })
+    )
+    await vi.runAllTimersAsync()
+    return done
+  }
+
+  it.each([429, 503, 401])('is not sent again as the next account after a %i', async (status) => {
+    h.refreshIdToken.mockResolvedValue({ status: 'ok', token: 'token-b' })
+    const { sent, e } = await send([status], () => (signedIn.currentUser = user('b')))
+    expect(sent.map((s) => s.headers.Authorization)).toEqual(['Bearer token-a'])
+    expect(e).toMatchObject({ message: `HTTP ${status}` })
+    expect(h.refreshIdToken).not.toHaveBeenCalled()
+    expect(h.forceReauth).not.toHaveBeenCalled()
+  })
+
+  it('is not sent again when the account changes during the wait', async () => {
+    const { sent, e } = await send([429], () => {
+      setTimeout(() => (signedIn.currentUser = user('b')), 100)
+    })
+    expect(sent).toHaveLength(1)
+    expect(e).toMatchObject({ message: 'HTTP 429' })
+  })
+
+  it('is not sent again with the old token after a sign-out', async () => {
+    const { sent } = await send([429], () => (signedIn.currentUser = null))
+    expect(sent).toHaveLength(1)
+  })
+
+  it('does not act on a refresh that ends in the next account', async () => {
+    h.refreshIdToken.mockImplementation(async () => {
+      signedIn.currentUser = user('b')
+      return { status: 'dead' }
+    })
+    const { sent } = await send([401], () => {})
+    expect(sent).toHaveLength(1)
+    expect(h.forceReauth).not.toHaveBeenCalled()
+  })
+
+  it('is sent again for the same account, signed anew', async () => {
+    const { sent, e } = await send([429], () => (signedIn.currentUser = user('a', 'newer')))
+    expect(e).toBeUndefined()
+    expect(sent.map((s) => s.headers.Authorization)).toEqual(['Bearer token-a', 'Bearer newer'])
+  })
+
+  it.each(['token', 'device'])('never leaves when the account changes at the %s', async (at) => {
+    const other = (): void => void (signedIn.currentUser = user('b'))
+    signedIn.currentUser = {
+      uid: 'a',
+      getIdToken: async () => {
+        if (at === 'token') other()
+        return 'token-a'
+      }
+    }
+    if (at === 'device')
+      h.deviceHash.mockImplementationOnce(async () => {
+        other()
+        return 'hash'
+      })
+    const { sent, e } = await send([], () => {})
+    expect(sent).toEqual([])
+    expect(e).toMatchObject({ notSent: true })
+  })
+
+  it('drops the provider keys of the first attempt when they are gone', async () => {
+    h.byok = { 'X-BYOK-OpenAI': 'key-a' }
+    const { sent } = await send([429], () => (h.byok = {}))
+    expect(sent.map((s) => s.headers['X-BYOK-OpenAI'])).toEqual(['key-a', undefined])
   })
 })

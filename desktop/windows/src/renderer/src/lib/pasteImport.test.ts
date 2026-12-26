@@ -86,10 +86,30 @@ describe('extractPasteMemories — heuristic fallback', () => {
 describe('importPasteMemories', () => {
   it('batches to /v3/memories/batch and tallies created_count', async () => {
     omiPost.mockResolvedValue({ data: { created_count: 3 } })
-    const r = await importPasteMemories(['a', 'b', 'c'])
-    expect(omiPost).toHaveBeenCalledWith('/v3/memories/batch', {
-      memories: [{ content: 'a' }, { content: 'b' }, { content: 'c' }]
-    })
+    const r = await importPasteMemories(['a', 'b', 'c'], () => true)
+    expect(omiPost).toHaveBeenCalledWith(
+      '/v3/memories/batch',
+      { memories: [{ content: 'a' }, { content: 'b' }, { content: 'c' }] },
+      { __canSend: expect.any(Function) }
+    )
     expect(r).toEqual({ ok: 3, failed: 0, firstError: undefined })
+  })
+
+  it('ends when the account does, between two parts or before a retry, and counts no more', async () => {
+    const items = Array.from({ length: 250 }, (_, i) => `Fact ${i}`)
+    let same = true
+    omiPost.mockImplementation(async () => {
+      same = false
+      return { data: { created_count: 100 } }
+    })
+    expect(await importPasteMemories(items, () => same)).toMatchObject({ ok: 100, failed: 0 })
+    expect(omiPost).toHaveBeenCalledTimes(1)
+
+    same = true
+    omiPost.mockImplementation(async () => {
+      same = false
+      throw Object.assign(new Error('Request owner changed'), { notSent: true })
+    })
+    expect(await importPasteMemories(items, () => same)).toMatchObject({ ok: 0, failed: 0 })
   })
 })

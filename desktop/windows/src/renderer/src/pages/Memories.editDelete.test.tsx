@@ -140,7 +140,9 @@ describe('Memories — detail sheet stays in sync after an edit (FIX 1)', () => 
     })
     fireEvent.click(within(dialog).getByRole('button', { name: 'Save' }))
 
-    await waitFor(() => expect(editMemory).toHaveBeenCalledWith('m1', 'Updated content'))
+    await waitFor(() =>
+      expect(editMemory).toHaveBeenCalledWith('m1', 'Updated content', expect.any(Function))
+    )
 
     // The sheet reflects the edit. The background card still shows the old text
     // (the mocked list is unchanged), so 'Updated content' uniquely marks the
@@ -162,7 +164,11 @@ describe('Memories — composer provenance', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Save' }))
 
     await waitFor(() =>
-      expect(createMemory).toHaveBeenCalledWith('I prefer paper notes', { category: 'manual' })
+      expect(createMemory).toHaveBeenCalledWith(
+        'I prefer paper notes',
+        { category: 'manual' },
+        expect.any(Function)
+      )
     )
   })
 })

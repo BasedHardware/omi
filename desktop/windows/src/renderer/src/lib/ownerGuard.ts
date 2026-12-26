@@ -38,22 +38,34 @@ function watchAccount(): void {
     const uid = user?.uid ?? null
     if (uid === last) return
     last = uid
-    accountChanges++
-    changeListeners.forEach((fn) => fn())
+    accountChanged()
   })
 }
+function accountChanged(): void {
+  accountChanges++
+  for (const fn of changeListeners) {
+    try {
+      fn()
+    } catch (e) {
+      console.warn('[owner-guard] an account listener failed:', (e as Error).message)
+    }
+  }
+}
 
-// True from the moment the person signs out until that is over. Firebase still reports the
-// account during most of it.
-let signingOut = false
+// Above zero from the moment the person signs out until that is over. Firebase still reports
+// the account during most of it.
+let signingOut = 0
 
 /** Ends every session now, before the local wipe. Returns what to call when it is over. */
 export function endSessions(): () => void {
-  signingOut = true
-  accountChanges++
-  changeListeners.forEach((fn) => fn())
+  signingOut++
+  accountChanged()
+  let over = false
   return () => {
-    signingOut = false
+    if (over) return
+    over = true
+    signingOut--
+    accountChanged() // if the sign-out failed, what was cleared for it loads again
   }
 }
 

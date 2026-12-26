@@ -27,6 +27,7 @@ vi.mock('../lib/firebase', () => ({ auth, onAuthStateChanged: () => () => {} }))
 import { useMemories, type Memory } from './useMemories'
 import { reconcileAccountForSignIn } from '../lib/authTeardown'
 import { cache, publish, resetMemoriesCache, subscribers } from '../lib/memoriesCache'
+import { captureSession, endSessions } from '../lib/ownerGuard'
 
 const memory = (id: string, content: string, visibility?: string): unknown => ({
   id,
@@ -87,7 +88,7 @@ describe('useMemories — edit/visibility query-param contract (C9)', () => {
     omiApiPost.mockResolvedValue({ data: memory('m2', 'Added memory', 'private') })
     const { result } = renderHook(() => useMemories())
     await act(async () => {
-      await result.current.createMemory('Added memory', { category: 'manual' })
+      await result.current.createMemory('Added memory', { category: 'manual' }, captureSession())
     })
     expect(omiApiPost).toHaveBeenCalledWith(
       '/v3/memories',
@@ -106,7 +107,7 @@ describe('useMemories — edit/visibility query-param contract (C9)', () => {
     })
     omiApiGet.mockClear()
     await act(async () => {
-      await result.current.createMemory('Only for A')
+      await result.current.createMemory('Only for A', undefined, captureSession())
     })
     expect(omiApiPost).toHaveBeenCalledTimes(1)
     expect(omiApiGet).not.toHaveBeenCalled()
@@ -117,7 +118,7 @@ describe('useMemories — edit/visibility query-param contract (C9)', () => {
     omiApiPost.mockResolvedValue({ data: {} })
     omiApiGet.mockRejectedValue(new Error('offline'))
     await act(async () => {
-      await result.current.createMemory('Saved')
+      await result.current.createMemory('Saved', undefined, captureSession())
     })
   })
 
@@ -128,7 +129,7 @@ describe('useMemories — edit/visibility query-param contract (C9)', () => {
     })
 
     await act(async () => {
-      await result.current.editMemory('m1', 'Updated content')
+      await result.current.editMemory('m1', 'Updated content', captureSession())
     })
 
     expect(omiApiPatch).toHaveBeenCalledTimes(1)
@@ -148,7 +149,7 @@ describe('useMemories — edit/visibility query-param contract (C9)', () => {
     })
 
     await act(async () => {
-      await result.current.setMemoryVisibility('m1', 'public')
+      await result.current.setMemoryVisibility('m1', 'public', captureSession())
     })
 
     expect(omiApiPatch).toHaveBeenCalledTimes(1)
@@ -167,9 +168,9 @@ describe('useMemories — edit/visibility query-param contract (C9)', () => {
       expect(o.__canSend()).toBe(false)
     })
     await act(async () => {
-      await result.current.editMemory('m1', 'Only for A')
+      await result.current.editMemory('m1', 'Only for A', captureSession())
       auth.currentUser = { uid: 'A' }
-      await result.current.setMemoryVisibility('m1', 'public')
+      await result.current.setMemoryVisibility('m1', 'public', captureSession())
     })
     expect(omiApiPatch).toHaveBeenCalledTimes(2)
   })
@@ -183,12 +184,62 @@ describe('useMemories — edit/visibility query-param contract (C9)', () => {
 
     await expect(
       act(async () => {
-        await result.current.editMemory('m1', 'This will not stick')
+        await result.current.editMemory('m1', 'This will not stick', captureSession())
       })
     ).rejects.toThrow('network down')
 
     expect(result.current.memories.find((m) => m.id === 'm1')?.content).toBe('Original content')
   })
+
+  it('changes nothing on screen, on disk or on the server for a session that is over', async () => {
+    const { result } = renderHook(() => useMemories())
+    await act(() => result.current.refresh())
+    const sameOwner = captureSession()
+    await act(async () => endSessions()())
+    act(() => publish([memory('m1', 'Of the next session')] as never))
+    await act(async () => {
+      await expect(result.current.editMemory('m1', 'Old draft', sameOwner)).rejects.toThrow()
+      await expect(result.current.setMemoryVisibility('m1', 'public', sameOwner)).rejects.toThrow()
+    })
+    expect(omiApiPatch).not.toHaveBeenCalled()
+    expect(result.current.memories.map((m) => m.content)).toEqual(['Of the next session'])
+    expect(localStorage.getItem('omi.cache.memories.A')).not.toContain('Old draft')
+  })
+
+  // A sign-out keeps the stored uid, so that alone cannot tell that the list was cleared.
+  it.each(['an edit', 'a delete'])(
+    'brings nothing back when %s fails after a sign-out',
+    async (what) => {
+      const { result } = renderHook(() => useMemories())
+      await act(() => result.current.refresh())
+      let fail = (_: Error): void => {}
+      const pending = (): Promise<never> => new Promise((_, reject) => (fail = reject))
+      omiApiPatch.mockImplementation(pending)
+      omiApiDelete.mockImplementation(pending)
+      const session = captureSession()
+      let done: Promise<unknown> = Promise.resolve()
+      await act(async () => {
+        const picked = { id: 'm1', content: 'Original content' }
+        done =
+          what === 'an edit'
+            ? result.current.editMemory('m1', 'New', session).catch(() => {})
+            : result.current.deleteMemory(picked, session)
+        await new Promise((r) => setTimeout(r, 5))
+      })
+      const signOutOver = endSessions()
+      auth.currentUser = null
+      act(() => resetMemoriesCache())
+      localStorage.removeItem('omi.cache.memories.A')
+      await act(async () => {
+        fail(new Error('offline'))
+        await done
+      })
+      signOutOver()
+      expect(localStorage.getItem('omi.lastSignedInUid')).toBe('A')
+      expect(result.current.memories).toEqual([])
+      expect(localStorage.getItem('omi.cache.memories.A')).toBeNull()
+    }
+  )
 })
 
 describe('useMemories — pagination and delete', () => {
@@ -404,11 +455,12 @@ describe('useMemories — pagination and delete', () => {
   it('deleteMemory does not put the row into the list of the next account', async () => {
     const { ids, del } = await loaded()
     omiApiDelete.mockImplementation(async () => {
+      auth.currentUser = { uid: 'B' }
       localStorage.setItem('omi.lastSignedInUid', 'B')
       publish([memory('b1', 'Only in B') as Memory])
       throw { response: { status: 400 } }
     })
-    await del()
+    await del('c1', captureSession())
     expect(ids()).toEqual(['b1'])
   })
 

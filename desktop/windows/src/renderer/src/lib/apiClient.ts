@@ -29,11 +29,21 @@ const MAX_UNAVAILABLE_READ_RETRIES = 1
 type RetryConfig = InternalAxiosRequestConfig & {
   /** Optional operation-owner fence, rechecked after auth waits and every retry. */
   __canSend?: () => boolean | Promise<boolean>
+  /** The account of the first attempt (null: nobody). No retry goes out as another one. */
+  __ownerUid?: string | null
   __retryCount?: number
   __noRetry?: boolean
   __maxRetries?: number
   __reauthTried?: boolean
   __sessionPreserving?: boolean
+}
+
+const signedInUid = (): string | null => auth.currentUser?.uid ?? null
+
+/** True once a request must not be sent, or sent again: its account or operation is over. */
+async function ownerGone(config: RetryConfig): Promise<boolean> {
+  if (config.__canSend && !(await config.__canSend())) return true
+  return config.__ownerUid !== undefined && config.__ownerUid !== signedInUid()
 }
 
 /**
@@ -48,7 +58,7 @@ export async function responseErrorHandler(
 ): Promise<AxiosResponse> {
   const config = error.config
   const status = error.response?.status
-  if (config?.__canSend && !(await config.__canSend())) return Promise.reject(error)
+  if (config && (await ownerGone(config))) return Promise.reject(error)
 
   // 401: the backend rejected our Firebase token. Force-refresh once and retry.
   // Mirrors macOS refresh→retry→classify: a DEFINITIVE death (no user, permanent
@@ -61,7 +71,7 @@ export async function responseErrorHandler(
     const preserving = config.__sessionPreserving === true
     if (!config.__reauthTried) {
       const outcome = await refreshIdToken()
-      if (config.__canSend && !(await config.__canSend())) return Promise.reject(error)
+      if (await ownerGone(config)) return Promise.reject(error)
       if (outcome.status === 'ok') {
         config.__reauthTried = true // consumed our one retry
         config.headers.Authorization = `Bearer ${outcome.token}`
@@ -92,6 +102,7 @@ export async function responseErrorHandler(
     retryAfterMs(error.response?.headers) ??
     Math.min(1000 * 2 ** (config.__retryCount - 1), 16_000) + Math.random() * 400
   await new Promise((resolve) => setTimeout(resolve, waitMs))
+  if (await ownerGone(config)) return Promise.reject(error)
   return client(config)
 }
 
@@ -136,18 +147,20 @@ function makeClient(baseURL: string): AxiosInstance {
   // request doesn't lock the UI in a perpetual loading state.
   const client = axios.create({ baseURL, timeout: 12_000 })
 
-  const prepare = async (
-    config: InternalAxiosRequestConfig
-  ): Promise<InternalAxiosRequestConfig> => {
-    const canSend = (config as RetryConfig).__canSend
+  const prepare = async (config: RetryConfig): Promise<RetryConfig> => {
+    if (config.__ownerUid === undefined) config.__ownerUid = signedInUid()
     const checkOwner = async (): Promise<void> => {
-      if (canSend && !(await canSend())) throw new Error('Request owner changed')
+      if (await ownerGone(config)) throw new Error('Request owner changed')
     }
     await checkOwner()
     // Platform + version tag on every request — same convention as the macOS/
     // Flutter clients (their shared header builders), so the backend can give
     // Windows-appropriate answers, version-gate features, and attribute quota.
     applyPlatformHeaders(config)
+    // A retry still carries what the first attempt was signed with.
+    for (const name of Object.keys(config.headers)) {
+      if (/^(authorization$|x-byok-)/i.test(name)) delete config.headers[name]
+    }
     const user = auth.currentUser
     if (user) {
       const token = await user.getIdToken()

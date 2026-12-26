@@ -159,3 +159,30 @@ describe('captureSession', () => {
     off()
   })
 })
+
+describe('endSessions', () => {
+  it('stays closed until every sign-out is over, and counts each once', async () => {
+    h.auth.currentUser = { uid: 'a' }
+    await reconcileAccountForSignIn('a')
+    const first = endSessions()
+    const second = endSessions()
+    first()
+    first()
+    expect(captureSession()()).toBe(false)
+    second()
+    expect(captureSession()()).toBe(true)
+  })
+
+  it('tells the other listeners when one fails, also once a failed sign-out is over', () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const offBad = onAccountChange(() => {
+      throw new Error('broken')
+    })
+    const told = vi.fn()
+    const off = onAccountChange(told)
+    endSessions()()
+    expect(told).toHaveBeenCalledTimes(2)
+    offBad()
+    off()
+  })
+})

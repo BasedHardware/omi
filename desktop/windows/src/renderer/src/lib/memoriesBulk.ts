@@ -143,19 +143,24 @@ export type BatchImportTally = { ok: number; failed: number; firstError?: string
 // MEMORIES_IMPORT_BATCH_SIZE, one request per chunk, sequentially. Replaces the
 // old one-POST-per-memory fan-out (up to hundreds of requests for a large
 // import), which could blow through the per-Authorization rate limit and
-// collaterally 429 unrelated chat/sync/goals calls for the same user.
-export async function postMemoriesBatched(contents: string[]): Promise<BatchImportTally> {
+// collaterally 429 unrelated chat/sync/goals calls for the same user. `canSend` is asked before
+// every chunk and retry: once it is false, the rest is neither sent nor counted.
+export async function postMemoriesBatched(
+  contents: string[],
+  canSend: () => boolean
+): Promise<BatchImportTally> {
   let ok = 0
   let failed = 0
   let firstError: string | undefined
   for (let i = 0; i < contents.length; i += MEMORIES_IMPORT_BATCH_SIZE) {
+    if (!canSend()) break
     const chunk = contents.slice(i, i + MEMORIES_IMPORT_BATCH_SIZE)
     try {
-      const r = await omiApi.post('/v3/memories/batch', {
-        memories: chunk.map((content) => ({ content }))
-      })
+      const body = { memories: chunk.map((content) => ({ content })) }
+      const r = await omiApi.post('/v3/memories/batch', body, { __canSend: canSend } as object)
       ok += r.data?.created_count ?? chunk.length
     } catch (e) {
+      if ((e as { notSent?: boolean }).notSent && !canSend()) break
       const msg =
         (e as { response?: { status?: number; data?: { detail?: string } }; message: string })
           .response?.data?.detail ??

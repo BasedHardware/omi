@@ -102,16 +102,16 @@ export async function signOutUser(): Promise<void> {
   const uid = auth.currentUser?.uid ?? null
   // Nothing chosen before this moment may still be deleted during the wipe.
   const signOutOver = endSessions()
-  const token = await auth.currentUser?.getIdToken().catch(() => undefined)
-  await teardownUserData(uid, 'sign-out')
-  if (token) {
-    try {
-      await window.omi.byokDeactivate(token)
-    } catch {
-      /* best-effort; the backend heartbeat TTL also lapses the activation */
-    }
-  }
   try {
+    const token = await auth.currentUser?.getIdToken().catch(() => undefined)
+    await teardownUserData(uid, 'sign-out')
+    if (token) {
+      try {
+        await window.omi.byokDeactivate(token)
+      } catch {
+        /* best-effort; the backend heartbeat TTL also lapses the activation */
+      }
+    }
     await signOut(auth)
   } finally {
     signOutOver()

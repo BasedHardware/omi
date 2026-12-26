@@ -12,7 +12,11 @@ vi.mock('../lib/apiClient', () => ({
   omiApi: { get: vi.fn(), post: vi.fn(), patch: vi.fn(), delete: vi.fn() }
 }))
 
+const auth = vi.hoisted(() => ({ currentUser: null as { uid: string } | null }))
+vi.mock('../lib/firebase', () => ({ auth, onAuthStateChanged: () => () => {} }))
+
 import { useMemories } from './useMemories'
+import { reconcileAccountForSignIn } from '../lib/authTeardown'
 import { cache as memoriesCacheState, resetMemoriesCache } from '../lib/memoriesCache'
 
 const LAST_UID_KEY = 'omi.lastSignedInUid'
@@ -25,6 +29,12 @@ const mem = (id: string): unknown => ({
   updated_at: '2026-01-01T00:00:00Z'
 })
 
+/** As at a start of the app: signed in, and this device is ready for the account. */
+const start = async (uid: string): Promise<void> => {
+  auth.currentUser = { uid }
+  await reconcileAccountForSignIn(uid)
+}
+
 beforeEach(() => {
   localStorage.clear()
   // Fresh module cache per test (the singleton survives across tests in a file).
@@ -35,7 +45,7 @@ afterEach(cleanup)
 
 describe('useMemories — cold-start cache-first', () => {
   it('renders the persisted snapshot immediately with no loading spinner', async () => {
-    localStorage.setItem(LAST_UID_KEY, 'userA')
+    await start('userA')
     localStorage.setItem(KEY_A, JSON.stringify([mem('cached-1'), mem('cached-2')]))
     fetchAllMemoriesPaged.mockResolvedValue([mem('cached-1'), mem('cached-2')])
 
@@ -48,7 +58,7 @@ describe('useMemories — cold-start cache-first', () => {
   })
 
   it('does not use a snapshot that holds memories of another account', async () => {
-    localStorage.setItem(LAST_UID_KEY, 'userA')
+    await start('userA')
     const foreign = { ...(mem('b-secret') as object), uid: 'userB' }
     localStorage.setItem(KEY_A, JSON.stringify([mem('own'), foreign]))
     fetchAllMemoriesPaged.mockResolvedValue([mem('own')])
@@ -57,15 +67,48 @@ describe('useMemories — cold-start cache-first', () => {
     await waitFor(() => expect(result.current.memories.map((m) => m.id)).toEqual(['own']))
   })
 
-  it('still shows the loading state on a true cold start with no snapshot', () => {
+  it('does not use a snapshot with a row that names no account', async () => {
+    await start('userA')
+    const nameless = { ...(mem('whose') as object), uid: undefined }
+    localStorage.setItem(KEY_A, JSON.stringify([mem('own'), nameless]))
+    const { result } = renderHook(() => useMemories())
+    expect(result.current.memories).toEqual([])
+    await waitFor(() => expect(result.current.loading).toBe(false))
+  })
+
+  it.each(['stored', 'cached'])('shows no %s list of A while B is still set up', async (where) => {
+    await start('userA')
+    if (where === 'stored') localStorage.setItem(KEY_A, JSON.stringify([mem('a-secret')]))
+    else memoriesCacheState.list = [mem('a-secret')] as never
+    auth.currentUser = { uid: 'userB' }
+    const { result } = renderHook(() => useMemories())
+    expect(result.current.memories).toEqual([])
+    expect(result.current.loading).toBe(true)
+    if (where === 'stored') expect(memoriesCacheState.list).toBeNull()
+    expect(fetchAllMemoriesPaged).not.toHaveBeenCalled()
+    await act(() => start('userB'))
+    await waitFor(() => expect(result.current.loading).toBe(false))
+    expect(result.current.memories).toEqual([])
+  })
+
+  it('asks the server nothing while nobody is signed in', async () => {
     localStorage.setItem(LAST_UID_KEY, 'userA')
+    auth.currentUser = null
+    renderHook(() => useMemories())
+    await act(async () => {})
+    expect(fetchAllMemoriesPaged).not.toHaveBeenCalled()
+    expect(memoriesCacheState.loaded).toBe(false)
+  })
+
+  it('still shows the loading state on a true cold start with no snapshot', async () => {
+    await start('userA')
     const { result } = renderHook(() => useMemories())
     expect(result.current.loading).toBe(true)
     expect(result.current.memories).toEqual([])
   })
 
   it('revalidates and overwrites the cached snapshot with fresh data', async () => {
-    localStorage.setItem(LAST_UID_KEY, 'userA')
+    await start('userA')
     localStorage.setItem(KEY_A, JSON.stringify([mem('stale')]))
     fetchAllMemoriesPaged.mockResolvedValue([mem('fresh')])
 
@@ -80,11 +123,10 @@ describe('useMemories — cold-start cache-first', () => {
   })
 
   it('does not leak the snapshot across accounts (per-uid scoping)', async () => {
-    localStorage.setItem(LAST_UID_KEY, 'userA')
+    await start('userA')
     localStorage.setItem(KEY_A, JSON.stringify([mem('a-secret')]))
     // A different account signs in (teardown resets the in-memory cache).
-    resetMemoriesCache()
-    localStorage.setItem(LAST_UID_KEY, 'userB')
+    await start('userB')
 
     const { result } = renderHook(() => useMemories())
     expect(result.current.memories).toEqual([])
@@ -92,7 +134,7 @@ describe('useMemories — cold-start cache-first', () => {
   })
 
   it('clears a mounted Memories view immediately when teardown resets the cache', async () => {
-    localStorage.setItem(LAST_UID_KEY, 'userA')
+    await start('userA')
     localStorage.setItem(KEY_A, JSON.stringify([mem('a-visible')]))
 
     const { result } = renderHook(() => useMemories())
@@ -108,7 +150,7 @@ describe('useMemories — cold-start cache-first', () => {
   })
 
   it('does not persist memories cross-account when the account switches mid-fetch', async () => {
-    localStorage.setItem(LAST_UID_KEY, 'userA')
+    await start('userA')
     // The fetch resolves AFTER a switch to userB (teardown already ran, uid flipped).
     fetchAllMemoriesPaged.mockImplementation(async () => {
       localStorage.setItem(LAST_UID_KEY, 'userB')

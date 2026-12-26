@@ -52,7 +52,9 @@ vi.mock('../lib/apiClient', () => {
         }
         return { data: config?.params?.offset ? [] : rows }
       },
-      delete: async (path: string, config?: Config) => send('DELETE', path, config)
+      delete: async (path: string, config?: Config) => send('DELETE', path, config),
+      post: async (path: string, _body: unknown, config?: Config) => send('POST', path, config),
+      patch: async (path: string, _body: unknown, config?: Config) => send('PATCH', path, config)
     }
   }
 })
@@ -247,6 +249,52 @@ describe('Memories — what one account chose is never sent for another', () => 
       expect(deletes()).toEqual([])
     }
   )
+
+  it.each(['the text', 'the visibility', 'the deletion', 'a draft'])(
+    'sends %s for nobody else when the other sign-in is not announced yet',
+    async (what) => {
+      if (what === 'a draft') {
+        fireEvent.click(screen.getByText('New'))
+        fireEvent.change(screen.getByPlaceholderText(/Something Omi should remember/), {
+          target: { value: 'Only for A' }
+        })
+      } else fireEvent.click(screen.getByText('Memory a'))
+      if (what === 'the text') {
+        fireEvent.click(screen.getByTitle('Click to edit'))
+        fireEvent.change(screen.getByRole('dialog').querySelector('textarea')!, {
+          target: { value: 'Only for A' }
+        })
+      }
+      h.auth.currentUser = { uid: 'B' }
+      await act(() => reconcileAccountForSignIn('B'))
+      h.sent.length = 0
+      if (what === 'the text' || what === 'a draft') fireEvent.click(screen.getByText('Save'))
+      if (what === 'the visibility') fireEvent.click(screen.getByLabelText(/public visibility/))
+      if (what === 'the deletion') fireEvent.click(screen.getByLabelText('Delete memory'))
+      await tick(6000)
+      expect(h.sent).toEqual([])
+      expect(h.toast).toHaveBeenCalled()
+      if (what === 'a draft') expect(screen.queryByText('Only for A')).toBeNull()
+    }
+  )
+
+  it('clears the search and what is shown the moment another account signs in', async () => {
+    fireEvent.change(screen.getByPlaceholderText(/Search/), { target: { value: 'Memory a' } })
+    expect(screen.getByText('Memory a')).toBeTruthy()
+    await signIn('B') // this device still belongs to A
+    expect(screen.queryByText('Memory a')).toBeNull()
+    expect((screen.getByPlaceholderText(/Search/) as HTMLInputElement).value).toBe('')
+    expect(h.sent).toEqual([])
+  })
+
+  it('loads the list again when a sign-out fails', async () => {
+    let over = (): void => {}
+    act(() => (over = endSessions()))
+    expect(screen.queryByText('Memory a')).toBeNull()
+    act(over)
+    await tick(0)
+    expect(screen.getByText('Memory a')).toBeTruthy()
+  })
 
   it('keeps an open draft and an open memory from the next account', async () => {
     fireEvent.click(screen.getByText('New'))

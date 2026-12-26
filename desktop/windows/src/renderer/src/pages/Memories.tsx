@@ -1,7 +1,8 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useLocation, useNavigate } from 'react-router-dom'
 import { Brain, Plus, Loader2, CheckSquare, Trash2, X, Search, Maximize2 } from 'lucide-react'
 import { useMemories, type Memory } from '../hooks/useMemories'
+import { useOwnFields } from '../hooks/useOwnFields'
 import { PageHeader } from '../components/layout/PageHeader'
 import { EmptyState } from '../components/ui/EmptyState'
 import { BrainGraph } from '../components/graph/LazyBrainGraph'
@@ -169,7 +170,12 @@ export function Memories(): React.JSX.Element {
   const [layer, setLayer] = useState<MemoryLayerFilter>('default')
 
   // Detail sheet + per-memory mutation busy flags.
-  const [detailMemory, setDetailMemory] = useState<Memory | null>(null)
+  // The open sheet keeps the session it was opened in: its buttons act for no other.
+  const [detail, setDetail] = useState<{ memory: Memory; sameOwner: () => boolean } | null>(null)
+  const openDetail = useCallback(
+    (memory: Memory) => setDetail({ memory, sameOwner: captureSession() }),
+    []
+  )
   const [togglingVis, setTogglingVis] = useState(false)
 
   // Undo-delete: a deleted memory is hidden locally and the server DELETE is
@@ -220,15 +226,19 @@ export function Memories(): React.JSX.Element {
       onAccountChange(() => {
         setPendingDelete(null)
         committedDeleteIds.current.clear()
-        setComposing(false)
-        setDraft('')
-        setDetailMemory(null)
+        setSaving(false)
+        setDetail(null)
+        setTogglingVis(false)
+        setSearch('')
+        setCategories(emptyCategorySet())
+        setLayer('default')
         setManage(false)
         setManageFilter('')
         setAll(null)
         allLoad.current++
         setLoadingAll(false)
         setSelected(new Map())
+        setDeleting(false)
       }),
     []
   )
@@ -237,50 +247,63 @@ export function Memories(): React.JSX.Element {
     setComposing(false)
     setDraft('')
   }
+  const ownDraft = useOwnFields(closeCompose)
 
   const save = async (): Promise<void> => {
     const text = draft.trim()
     if (!text || saving) return
+    const sameOwner = ownDraft()
+    if (!sameOwner) return
     setSaving(true)
     try {
-      await createMemory(text, { category: 'manual' })
+      await createMemory(text, { category: 'manual' }, sameOwner)
+      if (!sameOwner()) return
       toast('Memory created', { tone: 'info' })
       closeCompose()
     } catch (e) {
+      if (!sameOwner()) return
       toast('Could not create memory', { tone: 'error', body: (e as Error).message })
     } finally {
-      setSaving(false)
+      if (sameOwner()) setSaving(false)
     }
   }
 
-  const onEdit = async (id: string, content: string): Promise<void> => {
+  // Reflect a change in the open sheet without a refetch — otherwise the sheet keeps
+  // rendering the stale memory and the change looks like it reverted.
+  const changeDetail = (id: string, change: Partial<Memory>): void =>
+    setDetail((cur) =>
+      cur?.memory.id === id ? { ...cur, memory: { ...cur.memory, ...change } } : cur
+    )
+
+  const onEdit = async (id: string, content: string, sameOwner: () => boolean): Promise<void> => {
+    const ready = sameOwner()
     try {
-      await editMemory(id, content)
-      // Reflect the new content in the open sheet without a refetch — otherwise
-      // the sheet keeps rendering the stale detailMemory prop and the edit looks
-      // like it reverted. Mirrors onToggleVisibility below.
-      setDetailMemory((cur) => (cur && cur.id === id ? { ...cur, content } : cur))
+      if (!ready) throw new Error(ACCOUNT_NOT_READY)
+      await editMemory(id, content, sameOwner)
+      if (sameOwner()) changeDetail(id, { content })
     } catch (e) {
-      toast('Could not update memory', { tone: 'error', body: (e as Error).message })
+      if (!ready || sameOwner())
+        toast('Could not update memory', { tone: 'error', body: (e as Error).message })
       throw e
     }
   }
 
-  const onToggleVisibility = async (m: Memory): Promise<void> => {
+  const onToggleVisibility = async (m: Memory, sameOwner: () => boolean): Promise<void> => {
     if (togglingVis) return
+    if (!sameOwner()) {
+      toast('Could not change visibility', { tone: 'error', body: ACCOUNT_NOT_READY })
+      return
+    }
     setTogglingVis(true)
+    const visibility = m.visibility === 'public' ? 'private' : 'public'
     try {
-      await setMemoryVisibility(m.id, m.visibility === 'public' ? 'private' : 'public')
-      // Reflect the flip in the open sheet without a refetch.
-      setDetailMemory((cur) =>
-        cur && cur.id === m.id
-          ? { ...cur, visibility: m.visibility === 'public' ? 'private' : 'public' }
-          : cur
-      )
+      await setMemoryVisibility(m.id, visibility, sameOwner)
+      if (sameOwner()) changeDetail(m.id, { visibility })
     } catch (e) {
+      if (!sameOwner()) return
       toast('Could not change visibility', { tone: 'error', body: (e as Error).message })
     } finally {
-      setTogglingVis(false)
+      if (sameOwner()) setTogglingVis(false)
     }
   }
 
@@ -306,9 +329,8 @@ export function Memories(): React.JSX.Element {
     else toast('Could not delete memory', { tone: 'error', body: reason })
   }
 
-  const requestDelete = (m: Memory): void => {
-    setDetailMemory(null)
-    const sameOwner = captureSession()
+  const requestDelete = (m: Memory, sameOwner: () => boolean): void => {
+    setDetail(null)
     if (!sameOwner()) {
       toast('Could not delete memory', { tone: 'error', body: ACCOUNT_NOT_READY })
       return
@@ -446,7 +468,7 @@ export function Memories(): React.JSX.Element {
       },
       () => stopRef.stop || leftPage.current || !sameOwner()
     )
-    setDeleting(false)
+    if (sameOwner()) setDeleting(false)
     const untouched = picked.length - res.deleted - res.failed - res.changed - res.unclear
     const ended = !sameOwner()
       ? ', the account was signed out or changed'
@@ -682,7 +704,7 @@ export function Memories(): React.JSX.Element {
               <textarea
                 autoFocus
                 value={draft}
-                onChange={(e) => setDraft(e.target.value)}
+                onChange={(e) => ownDraft() && setDraft(e.target.value)}
                 onKeyDown={(e) => {
                   if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
                     e.preventDefault()
@@ -742,7 +764,7 @@ export function Memories(): React.JSX.Element {
               <MemoryCard
                 key={m.id}
                 memory={m}
-                onOpen={setDetailMemory}
+                onOpen={openDetail}
               />
             ))}
           </ul>
@@ -801,16 +823,16 @@ export function Memories(): React.JSX.Element {
       </div>
 
       {/* Detail sheet */}
-      {detailMemory && (
+      {detail && (
         <MemoryDetailSheet
-          key={detailMemory.id}
-          memory={detailMemory}
-          onClose={() => setDetailMemory(null)}
-          onEdit={onEdit}
-          onToggleVisibility={onToggleVisibility}
-          onDelete={requestDelete}
+          key={detail.memory.id}
+          memory={detail.memory}
+          onClose={() => setDetail(null)}
+          onEdit={(id, content) => onEdit(id, content, detail.sameOwner)}
+          onToggleVisibility={(m) => onToggleVisibility(m, detail.sameOwner)}
+          onDelete={(m) => requestDelete(m, detail.sameOwner)}
           onOpenConversation={(id) => {
-            setDetailMemory(null)
+            setDetail(null)
             navigate(`/conversations/${id}`, { state: { userOpen: id } })
           }}
           togglingVisibility={togglingVis}

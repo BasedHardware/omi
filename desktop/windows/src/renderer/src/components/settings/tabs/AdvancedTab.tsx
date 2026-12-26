@@ -11,6 +11,7 @@ import { toastImportTally } from '../../../lib/importToast'
 import { buildLocalGraph } from '../../../lib/kgSynthesis'
 import { runMemoryExport } from '../../../lib/memoryExport'
 import { useMemories } from '../../../hooks/useMemories'
+import { useOwnFields } from '../../../hooks/useOwnFields'
 import { resetOnboarding } from '../../../lib/preferences'
 import { SettingRow } from '../SettingRow'
 import { IntegrationsTab } from './IntegrationsTab'
@@ -73,9 +74,24 @@ export function AdvancedTab(): React.JSX.Element {
   const [profile, setProfile] = useState('')
   const [extracting, setExtracting] = useState(false)
   const [importing, setImporting] = useState(false)
+  const [notionToken, setNotionToken] = useState('')
+  const [notionPage, setNotionPage] = useState('')
+  const clearImport = (): void => {
+    setDump('')
+    setParsed(null)
+    setProfile('')
+  }
+  // What was pasted or typed on this page, for the import and for Notion.
+  const ownFields = useOwnFields(() => {
+    clearImport()
+    setNotionToken('')
+    setNotionPage('')
+  })
 
   const extractDump = async (): Promise<void> => {
     if (extracting) return
+    const sameOwner = ownFields()
+    if (!sameOwner) return
     setExtracting(true)
     setProfile('')
     try {
@@ -84,10 +100,12 @@ export function AdvancedTab(): React.JSX.Element {
         source,
         memories.map((m) => m.content)
       )
+      if (!sameOwner()) return
       setParsed(r.memories)
       setProfile(r.profile)
       toastForExtractResult(r)
     } catch (e) {
+      if (!sameOwner()) return
       toast('Could not extract memories', { tone: 'error', body: (e as Error).message })
     } finally {
       setExtracting(false)
@@ -96,21 +114,18 @@ export function AdvancedTab(): React.JSX.Element {
 
   const importMemories = async (): Promise<void> => {
     if (!parsed || parsed.length === 0 || importing) return
+    const sameOwner = ownFields()
+    if (!sameOwner) return
     setImporting(true)
-    const tally = await importPasteMemories(parsed)
+    const tally = await importPasteMemories(parsed, sameOwner)
     setImporting(false)
+    if (!sameOwner()) return
     toastImportTally(tally)
-    if (tally.ok > 0) await refresh()
-    if (!tally.failed) {
-      setDump('')
-      setParsed(null)
-      setProfile('')
-    }
+    if (tally.ok > 0) await refresh(sameOwner)
+    if (!tally.failed && sameOwner()) clearImport()
   }
 
   // --- Export memories ---
-  const [notionToken, setNotionToken] = useState('')
-  const [notionPage, setNotionPage] = useState('')
   const [exporting, setExporting] = useState(false)
   const toExportMemories = (): ExportMemory[] =>
     memories.map((m) => ({
@@ -129,6 +144,7 @@ export function AdvancedTab(): React.JSX.Element {
       toast('Enter your Notion token and parent page ID', { tone: 'warn' })
       return
     }
+    if (!ownFields()) return
     setExporting(true)
     try {
       const r = await runMemoryExport(
@@ -180,6 +196,7 @@ export function AdvancedTab(): React.JSX.Element {
           <textarea
             value={dump}
             onChange={(e) => {
+              if (!ownFields()) return
               setDump(e.target.value)
               setParsed(null)
               setProfile('')
@@ -254,13 +271,13 @@ export function AdvancedTab(): React.JSX.Element {
             </p>
             <input
               value={notionToken}
-              onChange={(e) => setNotionToken(e.target.value)}
+              onChange={(e) => ownFields() && setNotionToken(e.target.value)}
               placeholder="Notion integration token (secret_…)"
               className="glass-subtle mb-2 w-full rounded-lg px-4 py-3 text-sm text-text-secondary focus:outline-none"
             />
             <input
               value={notionPage}
-              onChange={(e) => setNotionPage(e.target.value)}
+              onChange={(e) => ownFields() && setNotionPage(e.target.value)}
               placeholder="Parent page ID"
               className="glass-subtle mb-2 w-full rounded-lg px-4 py-3 text-sm text-text-secondary focus:outline-none"
             />
