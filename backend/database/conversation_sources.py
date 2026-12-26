@@ -169,6 +169,22 @@ def memory_conversation_ids(row):
                 yield from _evidence_sources(evidence)
 
 
+def linked_conversation_ids(*rows) -> frozenset[str]:
+    return frozenset(cid for row in rows for cid in memory_conversation_ids(row) if isinstance(cid, str) and cid)
+
+
+HISTORICAL_SOURCE_FIELDS = ('memory_id', 'conversation_id', 'evidence', 'data_protection_level')
+
+
+def historical_memory_sources(mid: str, row: dict) -> dict:
+    """Check decrypted links before the legacy API replaces a conversation id with the memory's own id."""
+    if row.get('evidence') is not None and not isinstance(row['evidence'], list):
+        raise ConversationMarkersUnavailable('Historical evidence unavailable')
+    if row.get('memory_id') and row['memory_id'] != mid:
+        return {**row, 'source_conversation_id': row['memory_id']}
+    return row
+
+
 def _summary_sources(row):
     for field in (
         'conversation_refs',

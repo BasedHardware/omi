@@ -46,7 +46,7 @@ def _canonical_unavailable(*_args, **_kwargs):
 
 def test_serves_the_legacy_graph_when_canonical_is_unavailable(client, monkeypatch):
     monkeypatch.setattr(kg, "get_canonical_knowledge_graph", _canonical_unavailable)
-    monkeypatch.setattr(kg_db, "get_knowledge_graph", lambda uid: dict(LEGACY_GRAPH))
+    monkeypatch.setattr(kg_db, "get_knowledge_graph", lambda uid, **kw: dict(LEGACY_GRAPH))
 
     response = client.get("/v1/knowledge-graph")
 
@@ -63,7 +63,7 @@ def test_an_account_with_no_legacy_graph_gets_an_empty_graph_not_a_503(client, m
     monkeypatch.setattr(
         kg_db,
         "get_knowledge_graph",
-        lambda uid: {"nodes": [], "edges": [], "truncated": False},
+        lambda uid, **kw: {"nodes": [], "edges": [], "truncated": False},
     )
 
     response = client.get("/v1/knowledge-graph")

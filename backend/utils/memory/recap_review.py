@@ -16,7 +16,10 @@ from typing import Any, TypeGuard
 from fastapi import HTTPException
 from google.cloud.firestore_v1 import FieldFilter
 
+from database import memories as memories_db
 from database._client import get_firestore_client
+from database.conversation_markers import ConversationMarkersUnavailable, has_markers
+from database.conversation_sources import HISTORICAL_SOURCE_FIELDS, historical_memory_sources, visible_records
 from database.memory_collections import MemoryCollections
 from models.daily_summary import DailySummaryResponse
 from models.daily_summary_payload import LearnedMemoryRef
@@ -32,6 +35,7 @@ logger = logging.getLogger(__name__)
 MAX_SUCCESSOR_HOPS = 12
 MAX_RESPONSE_READ_SECONDS = 5
 MAX_CONCURRENT_RESOLUTIONS = 4
+MAX_RESPONSE_REFERENCES = 300  # 100 recaps with up to three learning cards each.
 SUCCESSOR_FIELDS = (
     'canonical_memory_id',
     'superseded_by',
@@ -39,7 +43,7 @@ SUCCESSOR_FIELDS = (
     'replaced_by',
     'replacement_memory_id',
 )
-_METADATA_FIELDS = ('uid', 'memory_id', 'id', 'status', 'source_state', *SUCCESSOR_FIELDS)
+_METADATA_FIELDS = ('uid', 'id', 'status', 'source_state', *SUCCESSOR_FIELDS, *HISTORICAL_SOURCE_FIELDS)
 
 
 def _valid_id(value: Any) -> TypeGuard[str]:
@@ -104,8 +108,13 @@ def _canonical_batch(uid: str, memory_ids: list[str], client: Any, deadline: flo
         mid = snapshot.id
         if mid not in memory_ids:
             raise ValueError('Unexpected canonical document identity')
-        raw = snapshot.to_dict() if snapshot.exists else None
-        rows[mid] = raw
+        rows[mid] = snapshot.to_dict() if snapshot.exists else None
+    candidates = [row for row in rows.values() if row]
+    visible = {id(row) for row in visible_records(uid, candidates, client=client)}
+    for mid, raw in rows.items():
+        if raw and id(raw) not in visible:
+            direct[mid] = None
+            continue
         if (
             raw
             and raw.get('status') == 'active'
@@ -180,11 +189,22 @@ class _Resolver:
                     )
                     raw = snapshot.to_dict() if snapshot.exists else None
                 if raw is not None:
+                    historical = collection == f'{collections.user_root}/memories'
+                    if historical:
+                        raw = historical_memory_sources(
+                            current, memories_db.prepare_memory_for_read(raw, self.uid) or {}
+                        )
+                    # The direct batch checked the root. Check each newly followed link before projection.
+                    checked_root = (
+                        current == memory_id and current in self.canonical and collection == collections.memory_items
+                    )
+                    if not checked_root and not visible_records(self.uid, [raw], client=self.client):
+                        return None
                     # Legacy documents may omit uid/id; canonical rows may not.
-                    if raw.get('uid', self.uid) != self.uid or raw.get('memory_id', raw.get('id', current)) != current:
+                    identity = raw.get('id', current) if historical else raw.get('memory_id', raw.get('id', current))
+                    if raw.get('uid', self.uid) != self.uid or identity != current:
                         raise ValueError('Unverified memory identity')
                     canonical = collection == collections.memory_items
-                    historical = collection == f'{collections.user_root}/memories'
                     if canonical and (raw.get('uid') != self.uid or raw.get('memory_id') != current):
                         raise ValueError('Unverified canonical identity')
                     retired = retired or raw.get('status') in {'superseded', 'hidden', 'tombstoned'}
@@ -271,11 +291,15 @@ def _read_results(uid: str, memory_ids: list[str], client: Any, deadline: float)
                 mid = pending.pop(future)
                 try:
                     results[mid] = future.result()
+                except ConversationMarkersUnavailable:
+                    raise
                 except Exception:
-                    # Leave only this reference unresolved, preserving its snapshot.
+                    # The caller checks whether a stored snapshot is still safe.
                     pass
+    except ConversationMarkersUnavailable:
+        raise
     except Exception:
-        # A batch failure or the single wall deadline preserves unfinished refs.
+        # Unfinished refs remain unresolved on a batch failure or the wall deadline.
         pass
     finally:
         if batch is not None:
@@ -293,20 +317,25 @@ def refresh_recap_learning_refs(
     The kill switch is on by default. No collection-wide memory scan, write,
     materialization, or model call is made. Memoization lasts one response only.
     """
-    if os.getenv('DAILY_RECAP_LEARNING_REFS_ENABLED', 'true').lower() in {'false', '0', 'off'}:
-        return summaries
     if not any(summary.memories_learned for summary in summaries):
         return summaries
+    client = firestore_client if firestore_client is not None else get_firestore_client()
+    if os.getenv('DAILY_RECAP_LEARNING_REFS_ENABLED', 'true').lower() in {'false', '0', 'off'}:
+        if not has_markers(uid, client=client):
+            return summaries
     deadline = time.monotonic() + MAX_RESPONSE_READ_SECONDS
-    memory_ids = list(dict.fromkeys(ref.memory_id for summary in summaries for ref in summary.memories_learned[:3]))
-    results = _read_results(uid, memory_ids, firestore_client, deadline)
+    memory_ids = list(dict.fromkeys(ref.memory_id for summary in summaries for ref in summary.memories_learned))
+    results = _read_results(uid, memory_ids[:MAX_RESPONSE_REFERENCES], client, deadline)
+    # A timeout can interrupt a marker check. Stored cards carry no evidence of their own.
+    keep_unresolved = len(results) < len(memory_ids) and not has_markers(uid, client=client)
     refreshed = []
     for summary in summaries:
         items: list[LearnedMemoryRef] = []
         used: set[str] = set()
-        for ref in summary.memories_learned[:3]:
+        for ref in summary.memories_learned:
             if ref.memory_id not in results:
-                items.append(ref)
+                if keep_unresolved:
+                    items.append(ref)
                 continue
             memory = results[ref.memory_id]
             if memory is None or memory.id in used:
@@ -320,9 +349,7 @@ def refresh_recap_learning_refs(
                     captured_at=memory.created_at,
                 )
             )
-        items.extend(summary.memories_learned[3:])
-        # Stored counts may contain more than the displayed cards. Only verified
-        # omissions and duplicate targets change them; unresolved cards have zero delta.
+        # Stored counts may include more than the displayed cards.
         delta = len(items) - len(summary.memories_learned)
         updates: dict[str, Any] = {'memories_learned': items}
         stored_count = (summary.model_extra or {}).get('memories_learned_count')

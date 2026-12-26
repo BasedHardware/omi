@@ -13,6 +13,7 @@ from database.memory_collections import MemoryCollections
 from models.memory_promotion import PromotionGraphPlan, build_memory_graph_assertion
 from routers import knowledge_graph as kg_router
 from utils.memory import canonical_graph as kg
+from utils.other.account_gate_app import register_account_gate_handlers
 
 UID = "uid-canonical-graph"
 NOW = datetime(2026, 8, 2, 12, 0, tzinfo=timezone.utc)
@@ -104,6 +105,8 @@ class _UserRef:
         self.db = db
 
     def collection(self, name: str):
+        if name == "deleted_conversations":
+            return SimpleNamespace(document=lambda cid: _DocumentRef(cid, collection=name))
         if name == "memory_graph_assertions":
             return _AssertionCollection()
         if name == "memory_items":
@@ -156,8 +159,10 @@ class _FakeDB:
         assert path == f"users/{UID}/memory_state/head"
         return SimpleNamespace(get=lambda: _Snapshot("head", self.state))
 
-    def get_all(self, refs):
+    def get_all(self, refs, **kwargs):
         refs = list(refs)
+        if refs[0].collection == "deleted_conversations":
+            return [_Snapshot(ref.id, {}, exists=ref.id == "gone") for ref in refs if ref.id != "unavailable"]
         self.assertion_batch_sizes.append(len(refs))
         assertion_refs = [
             ref
@@ -241,6 +246,36 @@ def _fake_db_for(rows):
 
 def _page_memory_ids(page: kg.CanonicalKnowledgeGraphPage) -> set[str]:
     return {memory_id for record in [*page.nodes, *page.edges] for memory_id in record.get("memory_ids", [])}
+
+
+def test_graph_checks_sources_before_catalog_and_assertions_and_pages_past_hidden_items(monkeypatch):
+    monkeypatch.setenv("MEMORY_V3_CURSOR_SECRET", "canonical-graph-test-secret")
+    mixed, detached, live = [_assertion_and_item(mid, 1) for mid in ("z", "b", "a")]
+    for snapshot, _ in (mixed, detached, live):
+        snapshot._payload["content"] = f"label-{snapshot.id}"
+    mixed[0]._payload["evidence"][0].update(source_type="conversation", source_id="gone")
+    mixed[0]._payload["evidence"].append({"conversation_id": "live"})
+    detached[0]._payload["evidence"][0].update(source_type="explicit_user_correction", source_id="gone")
+    live[0]._payload["evidence"][0].update(conversation_id="live")
+    db = _fake_db_for([mixed, detached, live])
+    monkeypatch.setattr(kg, "get_firestore_client", lambda: db)
+    app = FastAPI()
+    register_account_gate_handlers(app)
+    app.include_router(kg_router.router)
+    app.dependency_overrides[kg_router.auth.get_current_user_uid] = lambda: UID
+    client = TestClient(app)
+    path = "/v1/knowledge-graph"
+    page = client.get(path + "/canonical?limit=1").json()
+    assert [node["label"] for node in page["catalog_nodes"]] == ["label-b"]
+    assert [edge["memory_ids"] for edge in page["edges"]] == [["b"]]
+    next_page = client.get(path + "/canonical", params={"cursor": page["next_cursor"]}).json()
+    assert [node["label"] for node in next_page["catalog_nodes"]] == ["label-a"]
+    assert {mid for node in client.get(path).json()["nodes"] for mid in node["memory_ids"]} == {"a", "b"}
+
+    mixed[0]._payload["evidence"][0]["source_id"] = "unavailable"
+    monkeypatch.setattr(kg_db, "get_knowledge_graph", lambda *a, **kw: pytest.fail("unexpected legacy fallback"))
+    for route in (path, path + "/canonical"):
+        assert client.get(route).status_code == 503
 
 
 def test_canonical_graph_pages_more_than_500_tied_items_without_omissions(monkeypatch):
