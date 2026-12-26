@@ -27,6 +27,7 @@ import 'package:omi/providers/device_provider.dart';
 import 'package:omi/providers/local_recordings_provider.dart';
 import 'package:omi/providers/onboarding_provider.dart';
 import 'package:omi/providers/phone_call_provider.dart';
+import 'package:omi/services/bridges/apple_watch_bridge.dart';
 import 'package:omi/services/bridges/ble_bridge.dart';
 import 'package:omi/services/devices.dart';
 import 'package:omi/services/devices/accessory_setup.dart';
@@ -340,11 +341,13 @@ void main() {
   /// The app closes and is opened again: only what it wrote to storage is left.
   Future<void> restart(WidgetTester tester) async {
     await tester.pumpWidget(const SizedBox.shrink());
-    phone.appGone = true;
+    final before = phone.calls.length;
     devices.dispose();
     onboarding.dispose();
     await tester.runAsync(() async {
       await _service.stop();
+      expect(phone.calls.skip(before), isNot(contains('stopRecording')), reason: 'closing the app');
+      phone.appGone = true;
       _service
         ..savedDeviceReleased = false
         ..start();
@@ -731,6 +734,167 @@ void main() {
       await tester.runAsync(() => _service.disconnectDevice(_watchId, userInitiated: true));
       expect(phone.records, isFalse);
     });
+
+    watchTest('an Omi loses its Bluetooth pairing while the saved Watch records: the recording goes on', (
+      tester,
+    ) async {
+      final connected = await pumpConnectPage(tester);
+      await tapWatch(tester);
+      await settleRenderFrames(tester, frames: 25);
+      expectWatchStreamed(connected);
+      phone.calls.clear();
+      addTearDown(_service.clearStaleBondRecoveryRequirement);
+
+      BleBridge.instance.pairingLostCallback!();
+      await settleLetGo(tester);
+      expect(devices.isConnected, isFalse);
+      expect(phone.calls, isNot(contains('stopRecording')));
+      expect(phone.records, isTrue);
+    });
+
+    for (final reachable in [true, false]) {
+      watchTest(
+          'signing out while the Watch records, ${reachable ? 'in' : 'out of'} reach: it is stopped '
+          '${reachable ? 'then' : 'neither then'}, ${reachable ? 'not' : 'nor'} at the next sign-in, and its live sound '
+          'stays with the account that recorded it', (tester) async {
+        final connected = await pumpConnectPage(tester);
+        await tapWatch(tester);
+        await settleRenderFrames(tester, frames: 25);
+        expectWatchStreamed(connected);
+        void sound() => phone.watchSays(tester, 'onAudioChunk', [Uint8List(8), 1, false, 16000.0]);
+        Future<int> heardWhen(void Function() happens) async {
+          final heard = <List<int>>[];
+          final stream = _service
+              .connectionFor(_watchId)!
+              .transport
+              .getCharacteristicStream('watch-audio-service', 'watch-audio-data')
+              .listen(heard.add);
+          happens();
+          await settleLetGo(tester);
+          unawaited(stream.cancel());
+          return heard.length;
+        }
+
+        expect(await heardWhen(sound), 1);
+        phone
+          ..reachable = reachable
+          ..calls.clear();
+        devices.clearUserData();
+        SharedPreferencesUtil().uid = '';
+        await settleLetGo(tester);
+        expect(phone.calls.where((call) => call == 'stopRecording'), hasLength(reachable ? 1 : 0));
+        expect(phone.records, !reachable);
+
+        phone
+          ..reachable = true
+          ..calls.clear();
+        SharedPreferencesUtil().uid = 'next';
+        await tester.runAsync(() => devices.dropLinkOfPreviousAccount());
+        await tester.runAsync(() => _service.ensureConnection(_watchId, force: true));
+        await settleRenderFrames(tester, frames: 25);
+        expect(await heardWhen(sound), 0, reason: 'recorded for another account');
+        expect(phone.calls, isNot(contains('stopRecording')));
+        expect(phone.calls, isNot(contains('startRecording')));
+
+        phone.watchSays(tester, 'onRecordingStarted');
+        expect(await heardWhen(sound), 1, reason: 'its own recording');
+      });
+    }
+
+    for (final after in ['signing in as the same person', 'nothing']) {
+      watchTest('the live sound of a recording goes on after $after', (tester) async {
+        await pumpConnectPage(tester);
+        await tapWatch(tester);
+        await settleRenderFrames(tester, frames: 25);
+        if (after != 'nothing') {
+          SharedPreferencesUtil().uid = '';
+          SharedPreferencesUtil().uid = 'reader';
+        }
+        AppleWatchFlutterBridge.recording.value = WatchRecording.unknown;
+        phone.watchSays(tester, 'onAudioChunk', [Uint8List(8), 1, false, 16000.0]);
+        await tester.pump();
+        expect(AppleWatchFlutterBridge.recording.value, WatchRecording.running);
+      });
+    }
+
+    watchTest('a tap without an answer leaves a Watch linked that was linked before; Disconnect still ends it', (
+      tester,
+    ) async {
+      await tester.runAsync(() => SharedPreferencesUtil().btDeviceSet(_watchDevice));
+      phone
+        ..records = true
+        ..recordedBeforeLaunch = true
+        ..install(tester);
+      await restart(tester);
+      expect(devices.connectedDevice?.id, _watchId);
+      phone.calls.clear();
+
+      final connected = await pumpConnectPage(tester);
+      await tapWatch(tester);
+      await settleRenderFrames(tester, frames: 25);
+      expect(phone.calls, contains('startRecording'));
+      phone.calls.clear();
+      await waitUntilLetGo(tester);
+      expect(find.text(_l10n.appleWatchNotReachable), findsOneWidget);
+      expect(connected, isEmpty);
+      expect(onboarding.isClicked, isFalse);
+      expect(devices.isConnected, isTrue);
+      expect(devices.connectedDevice?.id, _watchId);
+      expect(devices.capturedDeviceId, _watchId, reason: 'the next recording has live words');
+      expect(phone.calls, contains('getWatchInfo'), reason: 'it replaces a start the iPhone still holds');
+      expect(phone.calls, isNot(contains('stopRecording')));
+      expect(phone.records, isTrue);
+
+      await tester.runAsync(() => _service.disconnectDevice(_watchId, userInitiated: true));
+      expect(phone.records, isFalse);
+    });
+
+    watchTest('a saved Watch that is let go still comes back on its own', (tester) async {
+      await tester.runAsync(() => SharedPreferencesUtil().btDeviceSet(_watchDevice));
+      phone.answer = _Answer.microphoneDenied;
+      await pumpConnectPage(tester);
+      await tapWatch(tester);
+      await settleLetGo(tester);
+      expect(find.text(_l10n.permissionNotGrantedYet), findsOneWidget);
+      expect(devices.isConnected, isFalse);
+      expect(SharedPreferencesUtil().btDevice.id, _watchId);
+      expect(_service.canAutoReconnectDevice(_watchId), isTrue);
+    });
+
+    for (final starts in [true, false]) {
+      watchTest(
+          'a phone recording begins right after the tap and the start '
+          '${starts ? 'arrives late: the Watch is stopped again' : 'fails late: it is replaced after that'}', (
+        tester,
+      ) async {
+        phone.answer = _Answer.nothing;
+        await haveOmi(tester, near: false);
+        final connected = await pumpConnectPage(tester);
+        await tapWatch(tester);
+        await settleRenderFrames(tester, frames: 25);
+        expect(phone.calls, contains('startRecording'));
+        capture.phoneRecording(true);
+        addTearDown(() => capture.phoneRecording(false));
+        phone.calls.clear();
+        await tester.pump(const Duration(seconds: 2));
+        expect(phone.calls, isNot(contains('getWatchInfo')), reason: 'it waits for the answer');
+        if (starts) {
+          phone
+            ..records = true
+            ..watchSays(tester, 'onRecordingStarted');
+        } else {
+          await tester.pump(const Duration(seconds: 3));
+        }
+        await settleLetGo(tester);
+        expect(find.text(_l10n.recordingWithYourPhone), findsOneWidget);
+        expect(phone.calls, contains(starts ? 'stopRecording' : 'getWatchInfo'));
+        expect(phone.calls, isNot(contains(starts ? 'getWatchInfo' : 'stopRecording')));
+        expect(phone.records, isFalse);
+        expect(connected, isEmpty);
+        expect(devices.isConnected, isFalse);
+        expect(SharedPreferencesUtil().btDevice.id, _omiId);
+      });
+    }
 
     watchTest('the microphone already refused: Grant and Continue lead to Settings', (tester) async {
       phone
