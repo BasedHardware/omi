@@ -31,17 +31,19 @@ class Scope(unittest.TestCase):
     def decide(self, files, event="pull_request", text=TEXT, pr="7", code=0, group_files=None):
         return scope.decide(event, text, "BasedHardware/omi", pr, gh(files, code), merge_group_files=group_files)
 
-    def test_app_reader_scope(self):
+    def test_repo_reader_scope(self):
         for event in ("pull_request", "merge_group"):
             for path, expected in (
                 ("app/lib/pages/home/home_deep_links.dart", True),
                 ("app/lib/pages/settings/about_page.dart", False),
+                ("contracts/note_citation_contract.json", True),
+                ("contracts/other/note_citation_contract.json", False),
             ):
                 with self.subTest(event=event, path=path):
                     applies, reason = self.decide([path], event, group_files=[path])
                     self.assertEqual(applies, expected, reason)
                     if applies:
-                        self.assertIn("app path referenced by backend unit test", reason)
+                        self.assertIn("repository path referenced by backend unit test", reason)
 
     def test_reads_the_workflows_own_push_paths(self):
         paths = scope.workflow_paths(TEXT, "push")
@@ -112,6 +114,7 @@ class Scope(unittest.TestCase):
         self.assertEqual(scope.PATH_PRESETS["emulator-proofs"], EMULATOR_PATHS)
         for paths, expected in (
             (["firebase.json"], True),
+            (["contracts/note_citation_contract.json"], False),
             (["backend/database/users.py", "archive/users.py"], True),
             (["backend/utils/new_module.py"], True),
             (["backend/unrelated/data.txt", "README.md"], False),

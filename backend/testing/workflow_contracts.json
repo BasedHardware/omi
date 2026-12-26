@@ -889,6 +889,7 @@
         "backend/scripts/select_emulator_proofs.py",
         "backend/scripts/run-emulator-proofs.sh",
         "backend/scripts/backend_import_graph.py",
+        "backend/scripts/repo_files_read_by_tests.py",
         ".github/workflows/mobile-app-checks.yml",
         ".github/workflows/backend-unit-tests.yml",
         ".github/workflows/desktop-checks.yml",
@@ -904,6 +905,7 @@
       ],
       "tests": [
         "tests/unit/test_backend_import_graph.py",
+        "tests/unit/test_backend_unit_selector_output.py",
         "tests/unit/test_runtime_image_contracts.py",
         "tests/unit/test_app_client_openapi_compatibility.py",
         "tests/unit/test_check_unit_test_discovery.py",

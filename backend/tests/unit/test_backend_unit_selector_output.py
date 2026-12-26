@@ -6,6 +6,8 @@ import runpy
 
 import pytest
 
+from scripts.repo_files_read_by_tests import named_paths
+
 BACKEND_DIR = Path(__file__).resolve().parents[2]
 SELECTOR = BACKEND_DIR / 'scripts' / 'select_backend_unit_tests.py'
 SELECTED_TEST = 'tests/unit/test_workflow_contracts.py'
@@ -110,6 +112,41 @@ def test_flutter_backend_client_changes_select_inventory_tests(selector, path, e
     selected, _ = selector['tests_for_changed_paths']([path], selector['all_tests'])
 
     assert selected == expected
+
+
+@pytest.mark.parametrize('max_hops', [2, None], ids=['pr', 'merge-group'])
+def test_repo_file_readers_are_added_to_app_readers(selector, max_hops):
+    paths = ['contracts/note_citation_contract.json', 'app/lib/pages/home/home_deep_links.dart']
+    selected, _ = selector['tests_for_changed_paths'](paths, selector['all_tests'], max_hops=max_hops)
+    assert selected == [
+        'tests/unit/test_meeting_notes_citation_contract.py',
+        'tests/unit/test_silent_device_push.py',
+        'tests/unit/test_wear_reactivation.py',
+    ]
+
+
+def test_runtime_settings_select_the_retired_name_contract_without_the_graph(selector, monkeypatch):
+    monkeypatch.setenv('BACKEND_UNIT_GRAPH_SELECTION', '0')
+    changed = ['backend/deploy/runtime_env/_base.yaml', 'backend/deploy/runtime_env/dev.overlay.yaml']
+    selected, _ = selector['tests_for_changed_paths'](changed, selector['all_tests'])
+
+    assert 'tests/unit/test_gpu_fleet_retirement.py' in selected
+    assert len(selected) < 100
+
+
+def test_a_path_counts_as_read_only_when_a_test_joins_it():
+    files, folders = named_paths(
+        "app = ROOT / 'app' / 'lib'\n"
+        "page = (app / 'pages' / 'home.dart').read_text()\n"
+        "whole = ROOT / 'config/flags.yaml'\n"
+        "each = [(ROOT / 'docs' / 'api' / name) for name in NAMES]\n"
+        "top = ROOT / 'app' / name\n"
+        "example = 'app/lib/main.dart'\n"
+    )
+
+    assert {'app/lib/pages/home.dart', 'config/flags.yaml'} <= files
+    assert 'app/lib/main.dart' not in files
+    assert folders == {'docs/api'}
 
 
 @pytest.mark.parametrize(
