@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:shared_preferences_platform_interface/shared_preferences_platform_interface.dart';
 
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/l10n/app_localizations.dart';
@@ -49,6 +50,16 @@ class _Flags extends PostHogAnalyticsAdapter {
   void registerSuperProperties(Map<String, Object> properties) {}
 }
 
+class _RejectAlways extends InMemorySharedPreferencesStore {
+  _RejectAlways(super.data) : super.withData();
+
+  @override
+  Future<bool> setValue(String type, String key, Object value) async {
+    if (key == 'flutter.unlimitedLocalStorageEnabled') return false;
+    return super.setValue(type, key, value);
+  }
+}
+
 void main() {
   tearDown(AnalyticsManager.resetForTesting);
 
@@ -67,8 +78,12 @@ void main() {
     expect(lookupAppLocalizations(const Locale('cs')).localAudioKeepDays(30), '30 dní');
   });
 
-  Future<_Sync> pump(WidgetTester tester, Map<String, Object> prefs) async {
+  Future<_Sync> pump(WidgetTester tester, Map<String, Object> prefs, {bool reject = false}) async {
     SharedPreferences.setMockInitialValues(prefs);
+    if (reject) {
+      SharedPreferencesStorePlatform.instance =
+          _RejectAlways({for (final e in prefs.entries) 'flutter.${e.key}': e.value});
+    }
     await SharedPreferencesUtil.init();
     final sync = _Sync();
     await tester.pumpWidget(ChangeNotifierProvider<SyncProvider>.value(
@@ -85,6 +100,23 @@ void main() {
 
   Finder checkOn(String key) => find.descendant(of: find.byKey(Key(key)), matching: find.byIcon(Icons.check));
 
+  for (final always in [false, true]) {
+    testWidgets('a refused write preserves the saved choice, Always=$always', (tester) async {
+      final sync = await pump(
+          tester, always ? {'unlimitedLocalStorageEnabled': true} : {'localAudioRetention': 'recent'},
+          reject: true);
+      await tester.tap(find.byKey(Key(always ? 'keep_audio_recent' : 'keep_audio_always')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text(always ? 'Switch to Last 7 days' : 'Enable'));
+      await tester.pumpAndSettle();
+      expect(checkOn(always ? 'keep_audio_always' : 'keep_audio_recent'), findsOneWidget);
+      expect(sync.retentionPasses, 0);
+      await SharedPreferencesUtil.reload();
+      expect(SharedPreferencesUtil().unlimitedLocalStorageEnabled, always);
+      expect(SharedPreferencesUtil().localAudioRetention, always ? '' : 'recent');
+    });
+  }
+
   testWidgets('upgrade refresh keeps confirmation-based cleanup separate from Last 7 days', (tester) async {
     final flags = <String, OmiFlag>{};
     final sync = await pump(tester, {'autoRemoveSyncedCopies': false});
@@ -97,6 +129,11 @@ void main() {
     await tester.pump();
     expect(find.text('Until you delete it'), findsOneWidget);
     flags[ExistingSyncedAudioRetention.killSwitchFlag] = (enabled: false, variant: null, payloadJson: null);
+    expect(await tester.runAsync(() => AnalyticsManager().reloadFeatureFlags()), isTrue);
+    await tester.pump();
+    expect(find.text('Until you delete it'), findsOneWidget);
+    expect(find.text('7 days'), findsNothing);
+    SharedPreferencesUtil().autoRemoveSyncedCopies = true;
     expect(await tester.runAsync(() => AnalyticsManager().reloadFeatureFlags()), isTrue);
     await tester.pump();
     expect(find.text('Until you delete it'), findsNothing);

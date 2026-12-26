@@ -267,15 +267,24 @@ void main() {
         });
       }
 
-      for (final mode in ['upgrade to 30', 'upgrade to off', 'longer recent period', 'unchanged upgrade']) {
+      for (final mode in [
+        'upgrade to 30',
+        'upgrade to off',
+        'longer recent period',
+        'unchanged upgrade',
+        'retire recent',
+        'retire upgrade',
+        'account switch'
+      ]) {
         test('recheck the policy behind a SQLite writer on $mode', () async {
           final rows = [_row(1), _row(2)];
           await seed(rows, files: true);
           final sync = await startLedger(now: () => day(8));
           await sync.applySyncedCopyRetention();
           autoRemove();
-          if (mode == 'upgrade to off') SharedPreferencesUtil().autoRemoveSyncedCopies = false;
-          if (mode == 'longer recent period') SharedPreferencesUtil().localAudioRetention = 'recent';
+          if (mode == 'longer recent period' || mode == 'retire recent') {
+            SharedPreferencesUtil().localAudioRetention = 'recent';
+          }
           late Future<void> released;
           var batches = 0;
           WalFileManager.sqliteWorkerForTesting.onRequestForTesting = (request) {
@@ -284,6 +293,13 @@ void main() {
             db.execute('BEGIN IMMEDIATE');
             released = () async {
               try {
+                if (mode.startsWith('retire')) sync.clearUserData(ownerUid: _owner);
+                if (mode.startsWith('retire') || mode == 'account switch') {
+                  AnalyticsManager().bindIdentity('next');
+                  await pumpEventQueue();
+                  return;
+                }
+                if (mode == 'upgrade to off') SharedPreferencesUtil().autoRemoveSyncedCopies = false;
                 if (mode.startsWith('upgrade to')) answer(upgrade, true);
                 answer(tuning, true, '{"days":30}');
                 expect(await AnalyticsManager().reloadFeatureFlags(), isTrue);
@@ -1460,7 +1476,7 @@ void main() {
   group('confirmed-copy reclaim and cold rows', () {
     setUp(() async {
       WalFileManager.warmTerminalRows = 10;
-      SharedPreferences.setMockInitialValues({'uid': _owner, 'autoRemoveSyncedCopies': false});
+      SharedPreferences.setMockInitialValues({'uid': _owner, 'unlimitedLocalStorageEnabled': true});
       await SharedPreferencesUtil.init();
     });
 
@@ -1481,6 +1497,8 @@ void main() {
         return !enabled;
       });
       expect(sync.testWals, hasLength(10));
+      await sync.applySyncedCopyRetention();
+      SharedPreferencesUtil().unlimitedLocalStorageEnabled = false;
       enabled = true;
       final removed = await sync.applySyncedCopyRetention();
       expect(hydrate, isNotNull, reason: 'the hydrate started mid-pass');
@@ -1508,6 +1526,8 @@ void main() {
       await seed(rows, files: true);
       var enabled = false;
       final sync = await startLedger(existingRetentionOff: () async => !enabled);
+      await sync.applySyncedCopyRetention();
+      SharedPreferencesUtil().unlimitedLocalStorageEnabled = false;
       enabled = true;
       expect(await sync.applySyncedCopyRetention(), rows.length);
       final cold = (await WalFileManager.readColdRows(const WalColdQuery())).rows.map((r) => r.$2).toList();

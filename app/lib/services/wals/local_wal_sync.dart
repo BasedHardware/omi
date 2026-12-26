@@ -628,6 +628,7 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
     _heldWalSignal.clearUserData();
     _orphanFrameCache = const OrphanAudioFrameCache.empty();
     stopReceiptWait();
+    RetentionPermit.cancel();
     _sessionGeneration++;
     _onDeviceClaims.clear();
     DrainedAudioCustody.clearApproval();
@@ -2871,10 +2872,8 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
       if (removed.isEmpty) return (removed: 0, bytes: 0);
       if (onRemoved != null) removed.forEach(onRemoved);
       final bytes = removed.fold<int>(0, (total, wal) => total + (sizeOf?.call(wal) ?? 0));
-      if (_isCurrent(generation)) {
-        await _saveWalsToFile(generation);
-        _notifyUpdated(generation);
-      }
+      await _saveWalsToFile(_sessionGeneration);
+      _notifyUpdated(generation);
       return (removed: removed.length, bytes: bytes);
     }
     final names = doomed.map(nameOf).toSet();
@@ -3001,10 +3000,11 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
         final results = await Future.wait([
           for (final (wal, _) in batch) release(wal, shared: false),
         ]);
-        if (!_isCurrent(generation)) break;
         for (var i = 0; i < batch.length; i++) {
-          if (results[i]) claim(batch[i].$1, batch[i].$2);
+          final (wal, name) = batch[i];
+          if (results[i] && tracked(wal) && nameOf(wal) == name) claim(wal, name);
         }
+        if (!_isCurrent(generation)) break;
         changed = changed || _referenceRevision != countedAt;
       }
       if (!changed) break;
@@ -3014,10 +3014,8 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
     _wals.removeWhere(gone.contains);
     _retiredWals.removeWhere(gone.contains);
     _foreignWals.removeWhere(gone.contains);
-    if (_isCurrent(generation)) {
-      await _saveWalsToFile(generation);
-      _notifyUpdated(generation);
-    }
+    await _saveWalsToFile(_sessionGeneration);
+    _notifyUpdated(generation);
     return (removed: gone.length, bytes: bytes);
   }
 
@@ -3082,9 +3080,15 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
   Future<int> _sweepRetainedCopies() async {
     final prefs = SharedPreferencesUtil();
     final generation = _sessionGeneration, uid = prefs.uid;
+    final identity = AnalyticsManager.identityChanges.value;
     var removed = await _prunePlaybackCopies();
     final flags = AnalyticsManager().featureFlagRefreshes;
-    while (_isCurrent(generation) && prefs.uid == uid && !prefs.unlimitedLocalStorageEnabled && _accountPurges == 0) {
+    while (_isCurrent(generation) &&
+        AnalyticsManager.identityChanges.value == identity &&
+        prefs.uid == uid &&
+        !prefs.savingAudioRetention &&
+        !prefs.unlimitedLocalStorageEnabled &&
+        _accountPurges == 0) {
       final recent = prefs.localAudioRetention == SharedPreferencesUtil.localAudioRecent;
       final policy = _retentionFlagInputs(recent);
       var changed = false;
@@ -3094,11 +3098,13 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
         RetentionPermit.cancel();
       }
 
+      AnalyticsManager.identityChanges.addListener(RetentionPermit.cancel);
       flags.addListener(onRefresh);
       try {
         removed += await _applyRetentionPolicy(recent, generation, uid);
       } finally {
         flags.removeListener(onRefresh);
+        AnalyticsManager.identityChanges.removeListener(RetentionPermit.cancel);
       }
       // Replan after acknowledging any completed unlinks, in the same joined
       // sweep. Low disk must not wait for the ten-minute trigger cooldown.
@@ -3146,6 +3152,7 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
         !_appBackground &&
         _audioExportHolds == 0 &&
         !prefs.unlimitedLocalStorageEnabled &&
+        prefs.autoRemoveSyncedCopies &&
         prefs.localAudioRetention.isEmpty;
     if (!allowed()) return 0;
     final documents = (await getApplicationDocumentsDirectory()).path;
@@ -3250,8 +3257,8 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
               [fullPath(batch[i].$1), batch[i].$1.filePath, batch[i].$1.liveFileWriteId, batch[i].$1.custodyDigest],
           ];
           final result = await WalFileManager.cleanupBatch(selection.generation, requests, {}, reclaim: true);
-          if (result == null || !_isCurrent(generation)) break;
-          final changed = revision != _retentionRevision;
+          if (result == null) break;
+          final changed = !_isCurrent(generation) || revision != _retentionRevision;
           for (final i in result.removed) {
             final wal = batch[indexes[i]].$1;
             if (wal.filePath == requests[i][1] && wal.liveFileWriteId == requests[i][2]) acknowledge(indexes[i]);
@@ -3263,11 +3270,13 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
         if (revision != _retentionRevision) break;
       }
     } finally {
-      if (removed > cold.length && _isCurrent(generation)) {
-        await _saveWalsToFile(generation);
+      // Sign-out moves the same rows to the retired list. Persist the worker's
+      // acknowledgements even if permission ended midway through the batch.
+      if (removed > cold.length) {
+        await _saveWalsToFile(_sessionGeneration);
         _notifyUpdated(generation);
       }
-      if (cold.isNotEmpty && _isCurrent(generation)) {
+      if (cold.isNotEmpty) {
         // Unloaded rows have no inventory token. Rebase their exact originals
         // via the ordinary durable writer, preserving every other field.
         await WalFileManager.commitSqliteDelta(

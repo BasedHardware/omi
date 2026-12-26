@@ -475,7 +475,7 @@ void main() {
   ]) {
     test('$name clean-up: audio without proof of the sound is never freed', () async {
       SharedPreferencesUtil().localAudioRetention = setting ?? '';
-      if (setting == null) SharedPreferencesUtil().autoRemoveSyncedCopies = false;
+      if (setting == null) SharedPreferencesUtil().autoRemoveSyncedCopies = true;
       now = DateTime.utc(2027, 4, 1);
       // Past the age, past 60 days, over the 2 GB cap, and down to a full phone.
       for (final space in [50 * 1024 * _mb, 1024 * _mb, floor, floor - 1, 0, null]) {

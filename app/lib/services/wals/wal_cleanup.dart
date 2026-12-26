@@ -231,11 +231,14 @@ extension _WalCleanup on LocalWalSyncImpl {
           walReferenceCheckVisitsForTesting += batch.length;
           final result = await WalFileManager.cleanupBatch(plan.generation, rows, counts,
               automatic: !purge && batch.any((wal) => !wal.playbackCopy));
-          if (result == null || !_isCurrent(generation)) break;
+          if (result == null || (purge && !_isCurrent(generation))) break;
           plan.counts.addAll(result.remaining);
           for (final i in result.removed) {
             final wal = batch[i];
-            if (!_isTrackedWal(wal) || walRowKey(wal) != keys[i] || key(wal) != rows[i][1] || !eligible(wal)) continue;
+            // Retirement can stamp a previously ownerless row. Match the same
+            // object and file binding before recording an unlink already done.
+            if (!_isTrackedWal(wal) || key(wal) != rows[i][1] || wal.liveFileWriteId != rows[i][2]) continue;
+            if (_isCurrent(generation) && (walRowKey(wal) != keys[i] || !eligible(wal))) continue;
             gone.add(wal);
             if (pending(wal) != null) _receiptlessDirectorySyncPending.remove(wal.id);
           }
@@ -251,7 +254,7 @@ extension _WalCleanup on LocalWalSyncImpl {
       if (gone.isEmpty) rethrow;
       Logger.debug('WAL cleanup interrupted: $error');
     }
-    if (gone.isNotEmpty && _isCurrent(generation)) {
+    if (gone.isNotEmpty && (!purge || _isCurrent(generation))) {
       _wals.removeWhere(gone.contains);
       _retiredWals.removeWhere(gone.contains);
       _foreignWals.removeWhere(gone.contains);

@@ -1221,7 +1221,42 @@ class SharedPreferencesUtil {
 
   set permissionStoreRecordingsEnabled(bool value) => saveBool('permissionStoreRecordingsEnabled', value);
 
-  bool get unlimitedLocalStorageEnabled => getBool('unlimitedLocalStorageEnabled');
+  // SharedPreferences changes its cache before the platform confirms the write.
+  ({bool always, String policy})? _savingRetention;
+  bool get savingAudioRetention => _savingRetention != null;
+  bool get unlimitedLocalStorageEnabled => _savingRetention?.always ?? getBool('unlimitedLocalStorageEnabled');
+
+  Future<void> chooseAudioRetention({required bool always}) async {
+    final prefs = _preferences;
+    if (prefs == null || savingAudioRetention) throw StateError('Storage settings unavailable');
+    final oldAlways = prefs.getBool('unlimitedLocalStorageEnabled');
+    final oldPolicy = prefs.getString('localAudioRetention');
+    _savingRetention = (always: oldAlways ?? false, policy: oldPolicy ?? '');
+    RetentionPermit.cancel();
+    try {
+      // Write the shorter policy under the protection of Always before releasing it.
+      if (!always && oldPolicy != localAudioRecent) {
+        if (!await prefs.setString('localAudioRetention', localAudioRecent)) throw StateError('Storage write failed');
+      }
+      if (always || oldAlways == true) {
+        if (!await prefs.setBool('unlimitedLocalStorageEnabled', always)) throw StateError('Storage write failed');
+      }
+    } catch (_) {
+      // Restore just the affected keys, including absence, without reloading
+      // unrelated in-flight preferences.
+      await Future.wait([
+        if (prefs.getBool('unlimitedLocalStorageEnabled') != oldAlways)
+          oldAlways == null
+              ? prefs.remove('unlimitedLocalStorageEnabled')
+              : prefs.setBool('unlimitedLocalStorageEnabled', oldAlways),
+        if (prefs.getString('localAudioRetention') != oldPolicy)
+          oldPolicy == null ? prefs.remove('localAudioRetention') : prefs.setString('localAudioRetention', oldPolicy),
+      ]);
+      rethrow;
+    } finally {
+      _savingRetention = null;
+    }
+  }
 
   /// Auto-remove synced phone-local recording copies after [autoRemoveSyncedCopiesDays].
   /// Default ON for new users (no stored value): cloud storage keeps the data, the
@@ -1272,7 +1307,7 @@ class SharedPreferencesUtil {
   /// legacy behaviour (Auto-Remove Synced Copies) that upgraded installs keep. "Always" is
   /// [unlimitedLocalStorageEnabled], under either policy.
   static const localAudioRecent = 'recent';
-  String get localAudioRetention => getString('localAudioRetention');
+  String get localAudioRetention => _savingRetention?.policy ?? getString('localAudioRetention');
   set localAudioRetention(String value) {
     if (value != localAudioRetention) RetentionPermit.cancel();
     saveString('localAudioRetention', value);
@@ -2088,6 +2123,7 @@ class SharedPreferencesUtil {
     if (key == 'uid') {
       _appsListRevision++;
       if (value != uid) {
+        RetentionPermit.cancel();
         _conversationCacheReadSession++;
         _confirmedConversationDeletes.clear();
       }

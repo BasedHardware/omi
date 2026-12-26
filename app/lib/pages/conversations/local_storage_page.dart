@@ -15,7 +15,9 @@ import 'package:omi/utils/l10n_extensions.dart';
 
 // An upgraded phone counts from confirmation, without a low-space shortcut.
 // It has not selected the new recent-audio policy even when both say seven days.
-bool get _upgradeRule => AnalyticsManager().resolvedCachedBoolean(ExistingSyncedAudioRetention.killSwitchFlag) == false;
+bool get _upgradeRule =>
+    SharedPreferencesUtil().autoRemoveSyncedCopies &&
+    AnalyticsManager().resolvedCachedBoolean(ExistingSyncedAudioRetention.killSwitchFlag) == false;
 
 bool get usesLegacyAudioRemoval {
   final prefs = SharedPreferencesUtil();
@@ -77,9 +79,8 @@ class _LocalStoragePageState extends State<LocalStoragePage> {
 
     setState(() => _isSaving = true);
     try {
-      prefs.unlimitedLocalStorageEnabled = always;
-      // Choosing Last 7 days opts an upgraded install into the new policy.
-      if (!always) prefs.localAudioRetention = SharedPreferencesUtil.localAudioRecent;
+      await prefs.chooseAudioRetention(always: always);
+      if (!mounted) return;
       final sync = context.read<SyncProvider>();
       sync.refreshWals();
       if (!always) await sync.applySyncedCopyRetention();
