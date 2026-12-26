@@ -14216,25 +14216,16 @@ class AppLocalizationsTr extends AppLocalizations {
   String get processingPaused => 'İşleme duraklatıldı. Bu ayın sınırına ulaştınız.';
 
   @override
-  String get processingStored =>
-      'Kayıtlarınız ve dökümleriniz kaydedildi. Bekleyen kayıtlar, işlemeyi seçene kadar beklemeye devam eder.';
+  String get processingStored => 'Kayıtlarınız daha sonrası için saklandı.';
 
   @override
-  String processingWaiting(String duration, String percent) {
-    return '$duration bekliyor · Şimdi işleme bu ayın yaklaşık %$percent kadarını kullanır';
-  }
-
-  @override
-  String processingEstimate(String hours, String percent) {
-    return 'Yaklaşık $hours saatlik işleme · Bu ayın kotasının %$percent kadarı.';
+  String processingEstimate(String duration, String percent) {
+    return '$duration, bu ayın süresinin %$percent kadarı.';
   }
 
   @override
   String get processingNewestFirst =>
       'Önce en yeni kayıtları kullanılabilir kotaya sığdığı kadar işleriz. Kalanlar beklemeye devam eder.';
-
-  @override
-  String get processingAction => 'Bekleyen kayıtları işle';
 
   @override
   String get processingProgress => 'Bekleyen kayıtlarınız işleniyor…';
@@ -17856,6 +17847,21 @@ class AppLocalizationsTr extends AppLocalizations {
   String get playRestoreUnavailableTitle => 'Geri yükleme tamamlanmadı';
 
   @override
+  String get summaryReadingTranscript => 'Transkript okunuyor…';
+
+  @override
+  String get summaryGeneratingTitle => 'Başlık oluşturuluyor…';
+
+  @override
+  String get summarySafeToLeave => 'Arka planda çalışıyor · güvenle ayrılabilirsiniz';
+
+  @override
+  String get summaryStageTranscriptReady => 'Transkript hazır';
+
+  @override
+  String get summaryStageTitleAndActionItems => 'Başlık & yapılacaklar';
+
+  @override
   String get freePlanPhoneOnlyDesc =>
       'Ücretsiz planınız transkripti telefonunuzda oluşturur. Bulutta oluşturmak için yükseltin.';
 
@@ -18246,6 +18252,101 @@ class AppLocalizationsTr extends AppLocalizations {
 
   @override
   String get doubleTapAskOmi => 'Omi\'ye sor (tek dokunuş kapalı)';
+
+  @override
+  String get memoryOnlyYouCanSee => 'Only you can see this';
+
+  @override
+  String get summaryEditChanged =>
+      'Özet değişti, bu yüzden düzenlemeniz kaydedilmedi. Metninizi görmek için özete iki kez dokunun.';
+
+  @override
+  String taskAppNotDefault(String appName) {
+    return 'Seçiminiz kaydedildi, ancak $appName henüz görevlerinizi almıyor.';
+  }
+
+  @override
+  String get chooseAList => 'Choose a list';
+
+  @override
+  String otaUnconfirmed(Object deviceName) {
+    return '$deviceName güncellemenin bittiğini onaylamadı. Biraz bekleyin, ardından sürümünü kontrol etmek için tekrar deneyin.';
+  }
+
+  @override
+  String get omiStillPaused => 'Omi hâlâ duraklatılmış';
+
+  @override
+  String get phoneCallNumberInvalid => 'Bu telefon numarası doğru görünmüyor. Kontrol edin veya ülke kodunu ekleyin.';
+
+  @override
+  String get planChangedNowMessage => 'Yeni planınız artık etkin.';
+
+  @override
+  String get planChangedAfterTrialMessage =>
+      'Ücretsiz denemeniz devam ediyor. Yeni planınız denemeniz bittiğinde başlayacak.';
+
+  @override
+  String get planChangeScheduledMonthlyMessage =>
+      'Değişiklik zamanlandı! Yıllık planınız faturalama döneminizin sonuna kadar devam eder, sonra otomatik olarak aylığa geçer.';
+
+  @override
+  String get transcriptLineChanged => 'Bu satır düzenleme sırasında değişti. Düzeltmek için yeniden açın.';
+
+  @override
+  String get aiGenIconFailedSendAgain =>
+      'Uygulamanız hazır, ancak simgesi oluşturulamadı. İsteminizi yeniden göndererek yalnızca simgeyi tekrar oluşturmayı deneyin.';
+
+  @override
+  String get summaryTranscriptionFailedTitle => 'Yazıya dökülemedi';
+
+  @override
+  String get tasksLoadFailed => 'Görevleriniz yüklenemedi.';
+
+  @override
+  String get couldNotLoadTask => 'Bu görev yüklenemedi';
+
+  @override
+  String get homeLockedProcess => 'İşlemek için dokunun';
+
+  @override
+  String get processingLimitReached => 'Aylık sınıra ulaşıldı';
+
+  @override
+  String processingConfirmTitle(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count kaydı işlensin mi?',
+      one: '$count kaydı işlensin mi?',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String processingAboutMinutes(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Yaklaşık $count dakika',
+      one: 'Yaklaşık $count dakika',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String processingAboutHours(num count, String hours) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Yaklaşık $hours saat',
+      one: 'Yaklaşık $hours saat',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get waitingForSound => 'Ses bekleniyor';
 
   @override
   String get pendantButtonTitle => 'Kolye Düğmesi';

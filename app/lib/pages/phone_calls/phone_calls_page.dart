@@ -8,7 +8,6 @@ import 'package:flutter_contacts/flutter_contacts.dart';
 // hide PermissionStatus: flutter_contacts has its own PermissionStatus enum, and this
 // file never spells out permission_handler's version by name (only inferred via `var`).
 import 'package:permission_handler/permission_handler.dart' hide PermissionStatus;
-import 'package:intl_country_data/intl_country_data.dart';
 import 'package:provider/provider.dart';
 
 import 'package:omi/backend/schema/phone_call.dart';
@@ -20,6 +19,7 @@ import 'package:omi/providers/usage_provider.dart';
 import 'package:omi/ui/ui.dart';
 import 'package:omi/utils/l10n_extensions.dart';
 import 'package:omi/utils/other/temp.dart';
+import 'package:omi/utils/phone_number_input.dart';
 
 class PhoneCallsPage extends StatefulWidget {
   const PhoneCallsPage({super.key});
@@ -104,9 +104,6 @@ class _PhoneCallsPageState extends State<PhoneCallsPage> with SingleTickerProvid
   }
 
   Future<void> _makeCall(String phoneNumber, {String? contactName}) async {
-    // Strip spaces, dashes, parens, dots — contacts often have formatted numbers
-    phoneNumber = phoneNumber.replaceAll(RegExp(r'[\s\-\(\).]+'), '');
-
     var provider = context.read<PhoneCallProvider>();
 
     // Block if already on a call
@@ -121,31 +118,28 @@ class _PhoneCallsPageState extends State<PhoneCallsPage> with SingleTickerProvid
       return;
     }
 
-    // If the number doesn't start with '+', prepend the country code from the user's verified number
-    if (!phoneNumber.startsWith('+')) {
-      var verified = provider.verifiedNumbers.first.phoneNumber;
-      var countryCode = _extractCountryCode(verified);
-      if (countryCode != null) {
-        phoneNumber = '$countryCode$phoneNumber';
-      }
+    // Contacts hold numbers as people dial them at home (07…, 1 415…, 00 33…).
+    final number = dialableNumber(phoneNumber, callerE164: provider.verifiedNumbers.first.phoneNumber);
+    if (number == null) {
+      OmiFeedback.error(context, context.l10n.phoneCallNumberInvalid);
+      return;
     }
 
     final atLimit = !context.read<UsageProvider>().canAccessPhoneCalls;
     if (atLimit && !await ValueMomentPaywall.proMoment(context, ProMoment.phoneCalls)) return;
     if (!mounted) return;
 
-    var success = await provider.startCall(phoneNumber);
+    var success = await provider.startCall(number, contactName: contactName);
     if (!mounted) return;
 
     if (success) {
       routeToPage(context, const ActiveCallPage(), fullWindow: true);
     } else {
-      final dialed = phoneNumber;
       OmiFeedback.error(
         context,
         provider.error ?? context.l10n.failedToStartCall,
         actionLabel: context.l10n.tryAgain,
-        onAction: () => _makeCall(dialed, contactName: contactName),
+        onAction: () => _makeCall(number, contactName: contactName),
       );
       if (!atLimit) await _offerProIfRefusedAtLimit();
     }
@@ -165,7 +159,12 @@ class _PhoneCallsPageState extends State<PhoneCallsPage> with SingleTickerProvid
     return Consumer<PhoneCallProvider>(
       builder: (context, provider, _) {
         if (!provider.numbersLoaded) {
-          return Scaffold(appBar: AppBar(leading: const OmiBackButton()), body: const OmiLoadingState());
+          return Scaffold(
+            appBar: AppBar(leading: const OmiBackButton()),
+            body: provider.numbersLoadFailed
+                ? OmiErrorState(message: context.l10n.couldNotLoadPage, onRetry: provider.loadVerifiedNumbers)
+                : const OmiLoadingState(),
+          );
         }
         if (provider.verifiedNumbers.isEmpty) {
           return const PhoneSetupIntroPage();
@@ -261,7 +260,7 @@ class _PhoneCallsPageState extends State<PhoneCallsPage> with SingleTickerProvid
                       name: name,
                       phone: '${phone.label.label.name} ${phone.number}',
                       initial: name.isNotEmpty ? name[0].toUpperCase() : '?',
-                      onCall: () => _makeCall(phone.number, contactName: name),
+                      onCall: () => _makeCall(phone.number, contactName: name.isEmpty ? null : name),
                     );
                   },
                 ),
@@ -484,23 +483,6 @@ class _PhoneCallsPageState extends State<PhoneCallsPage> with SingleTickerProvid
         _dialpadController.text = sanitized;
       });
     }
-  }
-
-  /// Extracts the country code (e.g. "+1", "+91") from an E.164 phone number
-  /// by matching against known country dial codes (longest match first).
-  String? _extractCountryCode(String e164Number) {
-    if (!e164Number.startsWith('+')) return null;
-    var digits = e164Number.substring(1); // strip '+'
-    var allCountries = IntlCountryData.all();
-    // Try longest match first (country codes are 1-3 digits)
-    for (var len = 3; len >= 1; len--) {
-      if (digits.length <= len) continue;
-      var candidate = digits.substring(0, len);
-      if (allCountries.any((c) => c.telephoneCode == candidate)) {
-        return '+$candidate';
-      }
-    }
-    return null;
   }
 }
 

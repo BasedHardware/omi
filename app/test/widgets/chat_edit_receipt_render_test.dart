@@ -12,6 +12,7 @@ import 'package:omi/backend/http/api/chat_receipts.dart';
 import 'package:omi/backend/http/api_result.dart';
 import 'package:omi/backend/schema/chat_content_block.dart';
 import 'package:omi/l10n/app_localizations.dart';
+import 'package:omi/pages/chat/widgets/content_blocks/chat_block_chrome.dart';
 import 'package:omi/pages/chat/widgets/content_blocks/edit_receipt_block.dart';
 import 'package:omi/ui/ui.dart';
 import '../helpers/sfpro_font_fixtures.dart';
@@ -83,7 +84,7 @@ void main() {
 
       Future<ApiResult<EditReceiptUndoResult>> undo(String _) async =>
           const ApiSuccess(EditReceiptUndoResult(undoneAt: '2026-10-11T10:00:00Z'));
-      Future<bool> open(BuildContext _, EditReceiptContentBlock __) async => true;
+      Future<ChatBlockLookup> open(BuildContext _, EditReceiptContentBlock __) async => ChatBlockLookup.found;
       Widget receipt(EditReceiptContentBlock b) => Padding(
             padding: const EdgeInsets.only(bottom: 8),
             child: EditReceiptBlock(block: b, undo: undo, openTarget: open),

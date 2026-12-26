@@ -53,7 +53,7 @@ class _ExpandableTextWidgetState extends State<ExpandableTextWidget> {
             styleSheet: MarkdownStyleSheet.fromTheme(Theme.of(context)).copyWith(
               a: widget.style,
               p: widget.style,
-              blockquote: widget.style.copyWith(backgroundColor: Colors.transparent, color: Colors.black),
+              blockquote: widget.style.copyWith(backgroundColor: Colors.transparent, color: OmiColors.textPrimary),
               blockquoteDecoration: BoxDecoration(
                 color: OmiColors.surface3,
                 borderRadius: const BorderRadius.all(Radius.circular(4)),
@@ -61,7 +61,7 @@ class _ExpandableTextWidgetState extends State<ExpandableTextWidget> {
               code: widget.style.copyWith(
                 backgroundColor: Colors.transparent,
                 decoration: TextDecoration.none,
-                color: Colors.white,
+                color: OmiColors.textPrimary,
                 fontWeight: FontWeight.w500,
               ),
             ),

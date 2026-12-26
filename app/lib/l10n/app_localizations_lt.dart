@@ -14223,24 +14223,15 @@ class AppLocalizationsLt extends AppLocalizations {
   String get processingPaused => 'Apdorojimas pristabdytas. Pasiekėte šio mėnesio limitą.';
 
   @override
-  String get processingStored =>
-      'Jūsų įrašai ir išklotinės išsaugoti. Laukiantys įrašai lauks, kol pasirinksite juos apdoroti.';
+  String get processingStored => 'Jūsų įrašai išsaugoti vėlesniam apdorojimui.';
 
   @override
-  String processingWaiting(String duration, String percent) {
-    return '$duration laukia · Apdoroti dabar naudoja apie $percent% šio mėnesio limito';
-  }
-
-  @override
-  String processingEstimate(String hours, String percent) {
-    return 'Apie $hours val. apdorojimo · $percent% šio mėnesio limito.';
+  String processingEstimate(String duration, String percent) {
+    return '$duration, $percent% šio mėnesio laiko.';
   }
 
   @override
   String get processingNewestFirst => 'Pirmiausia apdorosime naujausius įrašus pagal likusį limitą. Kiti liks laukti.';
-
-  @override
-  String get processingAction => 'Apdoroti laukiančius įrašus';
 
   @override
   String get processingProgress => 'Apdorojami laukiantys įrašai…';
@@ -17870,6 +17861,21 @@ class AppLocalizationsLt extends AppLocalizations {
   String get playRestoreUnavailableTitle => 'Atkūrimas nebuvo baigtas';
 
   @override
+  String get summaryReadingTranscript => 'Skaitoma transkripciją…';
+
+  @override
+  String get summaryGeneratingTitle => 'Generuojamas pavadinimas…';
+
+  @override
+  String get summarySafeToLeave => 'Veikia fone · galima saugiai išeiti';
+
+  @override
+  String get summaryStageTranscriptReady => 'Transkripcija paruošta';
+
+  @override
+  String get summaryStageTitleAndActionItems => 'Pavadinimas ir užduotys';
+
+  @override
   String get freePlanPhoneOnlyDesc =>
       'Jūsų nemokamas planas transkribuoja jūsų telefone. Norėdami transkribuoti debesyje, atnaujinkite planą.';
 
@@ -18259,6 +18265,103 @@ class AppLocalizationsLt extends AppLocalizations {
 
   @override
   String get doubleTapAskOmi => 'Klausti Omi (vienas bakstelėjimas išjungtas)';
+
+  @override
+  String get memoryOnlyYouCanSee => 'Only you can see this';
+
+  @override
+  String get summaryEditChanged =>
+      'Santrauka pasikeitė, todėl jūsų pakeitimas neišsaugotas. Dukart bakstelėkite santrauką, kad pamatytumėte savo tekstą.';
+
+  @override
+  String taskAppNotDefault(String appName) {
+    return 'Jūsų pasirinkimas išsaugotas, bet $appName dar negauna jūsų užduočių.';
+  }
+
+  @override
+  String get chooseAList => 'Choose a list';
+
+  @override
+  String otaUnconfirmed(Object deviceName) {
+    return '$deviceName nepatvirtino, kad naujinimas baigtas. Šiek tiek palaukite, tada bandykite dar kartą, kad patikrintumėte versiją.';
+  }
+
+  @override
+  String get omiStillPaused => 'Omi vis dar pristabdytas';
+
+  @override
+  String get phoneCallNumberInvalid =>
+      'Šis telefono numeris atrodo neteisingai. Patikrinkite jį arba pridėkite šalies kodą.';
+
+  @override
+  String get planChangedNowMessage => 'Naujas planas jau aktyvus.';
+
+  @override
+  String get planChangedAfterTrialMessage =>
+      'Nemokamas bandomasis laikotarpis tęsiasi. Naujas planas prasidės jį pasibaigus.';
+
+  @override
+  String get planChangeScheduledMonthlyMessage =>
+      'Pakeitimas suplanuotas! Jūsų metinis planas veiks iki atsiskaitymo laikotarpio pabaigos, o tada automatiškai pereis prie mėnesinio plano.';
+
+  @override
+  String get transcriptLineChanged =>
+      'Ši eilutė pasikeitė, kol ją redagavote. Norėdami pataisyti, atverkite ją dar kartą.';
+
+  @override
+  String get aiGenIconFailedSendAgain =>
+      'Jūsų programėlė paruošta, bet jos piktogramos sukurti nepavyko. Išsiųskite savo užklausą dar kartą, norėdami pakartoti tik piktogramą.';
+
+  @override
+  String get summaryTranscriptionFailedTitle => 'Nepavyko transkribuoti';
+
+  @override
+  String get tasksLoadFailed => 'Nepavyko įkelti jūsų užduočių.';
+
+  @override
+  String get couldNotLoadTask => 'Nepavyko įkelti šios užduoties';
+
+  @override
+  String get homeLockedProcess => 'Palieskite, kad apdorotumėte';
+
+  @override
+  String get processingLimitReached => 'Pasiektas mėnesio limitas';
+
+  @override
+  String processingConfirmTitle(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Apdoroti $count įrašus?',
+      one: 'Apdoroti $count įrašą?',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String processingAboutMinutes(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Apie $count minutes',
+      one: 'Apie $count minutę',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String processingAboutHours(num count, String hours) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Apie $hours valandas',
+      one: 'Apie $hours valandą',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get waitingForSound => 'Laukiama garso';
 
   @override
   String get pendantButtonTitle => 'Pakabuko mygtukas';

@@ -387,13 +387,13 @@ class ConversationProvider extends ChangeNotifier with WidgetsBindingObserver {
     notifyListeners();
   }
 
-  void _projectTypedList(ApiResult<List<ServerConversation>> result) {
-    _listViewState = presentApiResult(
-      result,
-      previous: conversations.isNotEmpty ? conversations : null,
-      isEmpty: (rows) => rows.isEmpty,
-      fallback: recordFallback,
-    );
+  void _projectTypedList(ApiResult<List<ServerConversation>> result, {bool keepEmptyOffline = false}) {
+    final next = presentApiResult(result,
+        previous: conversations.isNotEmpty ? conversations : null,
+        isEmpty: (rows) => rows.isEmpty,
+        fallback: recordFallback);
+    final hadEmpty = _listViewState.data != null && conversations.isEmpty;
+    if (!(keepEmptyOffline && hadEmpty && next.phase == ApiViewPhase.error)) _listViewState = next;
   }
 
   void _loadSettings() {
@@ -905,7 +905,7 @@ class ConversationProvider extends ChangeNotifier with WidgetsBindingObserver {
         if (_conversationLoadingRevision == fetchRevision) setLoadingConversations(false);
         return;
       }
-      if (result.typed != null) _projectTypedList(result.typed!);
+      if (result.typed != null) _projectTypedList(result.typed!, keepEmptyOffline: since != null);
       if (!_isSignedIn()) {
         setLoadingConversations(false);
         return;
@@ -1236,8 +1236,8 @@ class ConversationProvider extends ChangeNotifier with WidgetsBindingObserver {
           if (_conversationLoadingRevision == fetchRevision) setLoadingConversations(false);
           return false;
         }
-      } else if (selectedFolderId == null) {
-        // Only cache when viewing all folders
+      } else if (!hasActiveHomeFilter) {
+        // The cache stands for the whole list: never save a folder, starred or one-day view as it.
         final cacheRows = List<ServerConversation>.of(conversations);
         final owner = SharedPreferencesUtil().uid;
         unawaited(_queueConversationPersistence(() async {
@@ -1685,12 +1685,11 @@ class ConversationProvider extends ChangeNotifier with WidgetsBindingObserver {
           selectedSpeakerId == null &&
           !showStarredOnly &&
           !showDiscardedConversations;
-      if (siriFetchIsUnfiltered && !pageResult.truncated) {
-        final coveredAfter = _conversationServerHasMore && newConversations.isNotEmpty
-            ? newConversations.map((row) => row.startedAt ?? row.createdAt).reduce((a, b) => a.isBefore(b) ? a : b)
-            : null;
+      // A page adds its own rows. Sending every loaded row again made each page cost the whole list;
+      // only the end of the list, like the daily refresh, can prove a row is gone.
+      if (siriFetchIsUnfiltered && !pageResult.truncated && !_conversationServerHasMore) {
         final serverRows = conversations.where((row) => _conversationServerLoadedIds.contains(row.id)).toList();
-        SiriIntegration.current.queueReconcileConversations(serverRows, coveredAfter: coveredAfter);
+        SiriIntegration.current.queueReconcileConversations(serverRows);
       } else {
         SiriIntegration.current.queueUpsertConversations(visiblePage);
       }

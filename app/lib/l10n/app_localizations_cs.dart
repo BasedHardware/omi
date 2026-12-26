@@ -14202,25 +14202,16 @@ class AppLocalizationsCs extends AppLocalizations {
   String get processingPaused => 'Zpracování pozastaveno. Dosáhli jste limitu pro tento měsíc.';
 
   @override
-  String get processingStored =>
-      'Vaše nahrávky a přepisy jsou uložené. Čekající nahrávky zůstanou čekat, dokud se nerozhodnete je zpracovat.';
+  String get processingStored => 'Vaše nahrávky jsou uloženy na později.';
 
   @override
-  String processingWaiting(String duration, String percent) {
-    return '$duration čeká · Zpracování nyní využije přibližně $percent% měsíčního limitu';
-  }
-
-  @override
-  String processingEstimate(String hours, String percent) {
-    return 'Přibližně $hours hodin zpracování · $percent% limitu pro tento měsíc.';
+  String processingEstimate(String duration, String percent) {
+    return '$duration, $percent % měsíčního času.';
   }
 
   @override
   String get processingNewestFirst =>
       'Nejprve zpracujeme nejnovější nahrávky do výše dostupného limitu. Zbytek zůstane čekat.';
-
-  @override
-  String get processingAction => 'Zpracovat čekající nahrávky';
 
   @override
   String get processingProgress => 'Zpracovávání čekajících nahrávek…';
@@ -17834,6 +17825,21 @@ class AppLocalizationsCs extends AppLocalizations {
   String get playRestoreUnavailableTitle => 'Obnovení nebylo dokončeno';
 
   @override
+  String get summaryReadingTranscript => 'Čtení přepisu…';
+
+  @override
+  String get summaryGeneratingTitle => 'Generování názvu…';
+
+  @override
+  String get summarySafeToLeave => 'Běží na pozadí · můžete klidně odejít';
+
+  @override
+  String get summaryStageTranscriptReady => 'Přepis je připraven';
+
+  @override
+  String get summaryStageTitleAndActionItems => 'Název a úkoly';
+
+  @override
   String get freePlanPhoneOnlyDesc => 'Váš bezplatný plán přepisuje na vašem telefonu. Upgradujte pro přepis v cloudu.';
 
   @override
@@ -18222,6 +18228,101 @@ class AppLocalizationsCs extends AppLocalizations {
 
   @override
   String get doubleTapAskOmi => 'Zeptat se Omi (jedno klepnutí vypnuto)';
+
+  @override
+  String get memoryOnlyYouCanSee => 'Only you can see this';
+
+  @override
+  String get summaryEditChanged =>
+      'Souhrn se změnil, takže vaše úprava nebyla uložena. Dvojitým klepnutím na souhrn zobrazíte svůj text.';
+
+  @override
+  String taskAppNotDefault(String appName) {
+    return 'Vaše volba je uložená, ale $appName zatím nedostává vaše úkoly.';
+  }
+
+  @override
+  String get chooseAList => 'Choose a list';
+
+  @override
+  String otaUnconfirmed(Object deviceName) {
+    return '$deviceName nepotvrdil dokončení aktualizace. Chvíli počkejte a pak to zkuste znovu, abyste ověřili verzi.';
+  }
+
+  @override
+  String get omiStillPaused => 'Omi je stále pozastaven';
+
+  @override
+  String get phoneCallNumberInvalid =>
+      'Toto telefonní číslo nevypadá správně. Zkontrolujte ho, nebo přidejte kód země.';
+
+  @override
+  String get planChangedNowMessage => 'Váš nový tarif je nyní aktivní.';
+
+  @override
+  String get planChangedAfterTrialMessage => 'Vaše bezplatná zkušební verze pokračuje. Nový tarif začne, až skončí.';
+
+  @override
+  String get planChangeScheduledMonthlyMessage =>
+      'Změna naplánována! Váš roční tarif pokračuje do konce fakturačního období a poté se automaticky přepne na měsíční.';
+
+  @override
+  String get transcriptLineChanged => 'Tento řádek se mezitím změnil. Otevřete ho znovu a opravte ho.';
+
+  @override
+  String get aiGenIconFailedSendAgain =>
+      'Vaše aplikace je hotová, ale její ikonu se nepodařilo vytvořit. Odešlete výzvu znovu, zopakuje se jen ikona.';
+
+  @override
+  String get summaryTranscriptionFailedTitle => 'Přepis se nezdařil';
+
+  @override
+  String get tasksLoadFailed => 'Nepodařilo se načíst vaše úkoly.';
+
+  @override
+  String get couldNotLoadTask => 'Úkol se nepodařilo načíst';
+
+  @override
+  String get homeLockedProcess => 'Klepnutím zpracujete';
+
+  @override
+  String get processingLimitReached => 'Dosažen měsíční limit';
+
+  @override
+  String processingConfirmTitle(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Zpracovat $count nahrávky?',
+      one: 'Zpracovat $count nahrávku?',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String processingAboutMinutes(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Asi $count minut',
+      one: 'Asi $count minuta',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String processingAboutHours(num count, String hours) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Asi $hours hodiny',
+      one: 'Asi $hours hodina',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get waitingForSound => 'Čekání na zvuk';
 
   @override
   String get pendantButtonTitle => 'Tlačítko přívěsku';

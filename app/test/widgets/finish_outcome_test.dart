@@ -80,6 +80,9 @@ class _Preview extends ChangeNotifier implements LivePreviewController {
   _Preview(this.lines, this.totalWordsSeen);
 
   @override
+  bool get vendorFallbackActive => false;
+
+  @override
   final List<LivePreviewLine> lines;
 
   @override

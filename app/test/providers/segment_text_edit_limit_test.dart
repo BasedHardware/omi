@@ -68,7 +68,7 @@ void main() {
         ..selectedDate = conversationLocalDayKey(conversation.createdAt)
         ..setCachedConversation(conversation);
 
-      await provider.saveEditingSegmentText(0, 'Corrected');
+      await provider.saveEditingSegmentText(conversation.transcriptSegments.single.id, 'Corrected');
 
       expect(provider.error, error);
       expect(provider.conversation.transcriptSegments.single.text, text);

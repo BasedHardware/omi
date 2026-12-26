@@ -57,6 +57,10 @@ KNOWN_MISSING_ROUTES: Set[str] = {
     # its backend half. Owner: PR #27005, which adds the route, its response
     # model and the regenerated app-client spec; remove this entry when it lands.
     '/v1/users/cloud-held-audio/process',
+    # The app asks for a signed support-chat session and signs in as before on a
+    # 404, so it ships ahead of the backend half. Owner: SCA-11068, which adds the
+    # route; remove this entry when it is in the app-client spec.
+    '/v1/users/support-chat-token',
 }
 
 # Dart route literals: capture from `${Env.apiBaseUrl}` to the closing quote,

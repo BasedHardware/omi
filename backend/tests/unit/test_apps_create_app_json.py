@@ -61,3 +61,23 @@ def test_auth_steps_app_home_backfill_accepts_single_url_step():
     backfill_app_home_url_from_auth_steps(external_integration)
 
     assert external_integration['app_home_url'] == 'https://example.com/oauth'
+
+
+@pytest.mark.parametrize(
+    'link', ['javascript:void(0)//', ' java\nscript:void(0)', 'data:text/html,x', 'https:', 'myapp:open']
+)
+@pytest.mark.parametrize('field', ['home', 'step'])
+def test_app_links_of_another_kind_are_refused(link, field):
+    good = 'https://example.com'
+    integration = {
+        'app_home_url': link if field == 'home' else good,
+        'auth_steps': [{'name': 'a', 'url': good}, {'name': 'b', 'url': link if field == 'step' else good}],
+    }
+    with pytest.raises(HTTPException) as refused:
+        backfill_app_home_url_from_auth_steps(integration)
+    assert refused.value.status_code == 422
+
+
+@pytest.mark.parametrize('link', ['https://example.com/a?b=c:d', 'http://localhost:3000', 'example.com/a:b', '', None])
+def test_web_links_and_old_addresses_without_a_scheme_can_still_be_saved(link):
+    backfill_app_home_url_from_auth_steps({'app_home_url': link, 'auth_steps': None})

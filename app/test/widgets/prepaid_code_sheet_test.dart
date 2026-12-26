@@ -345,6 +345,20 @@ void main() {
       expect(find.text('This code has already been used.'), findsOneWidget);
       expect(find.byType(TrialPaywallPage), findsOneWidget);
     }, variant: TargetPlatformVariant.only(TargetPlatform.android));
+
+    testWidgets('a Stripe paywall still points a discount code to checkout', (tester) async {
+      prepaidCodeRedeemer = (code) async => _refused(400, 'not_prepaid');
+      addTearDown(() => prepaidCodeRedeemer = redeemPrepaidCode);
+      await pumpPaywall(tester, switchOn: true);
+      expect(find.text('Have a code?'), findsOneWidget);
+      await tester.tap(find.byKey(const ValueKey('prepaid_code_entry')));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byKey(const ValueKey('prepaid_code_field')), 'SAVE50');
+      await tester.pump();
+      await tester.tap(find.byKey(const ValueKey('prepaid_code_redeem')));
+      await tester.pumpAndSettle();
+      expect(find.text("This code can't be redeemed here. Use it when you choose a plan."), findsOneWidget);
+    }, variant: TargetPlatformVariant.only(TargetPlatform.android));
   });
 
   testWidgets('a held trial page takes no code and no Account touch while a checkout runs', (tester) async {

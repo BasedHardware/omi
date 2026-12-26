@@ -13991,23 +13991,15 @@ class AppLocalizationsJa extends AppLocalizations {
   String get processingPaused => '処理を一時停止しました。今月の上限に達しました。';
 
   @override
-  String get processingStored => '録音と文字起こしは保存されています。処理を選択するまで、待機中の録音はそのまま保持されます。';
+  String get processingStored => '録音は後で処理できるよう保存されています。';
 
   @override
-  String processingWaiting(String duration, String percent) {
-    return '$duration待機中 · 今すぐ処理すると今月の約$percent%を使用します';
-  }
-
-  @override
-  String processingEstimate(String hours, String percent) {
-    return '約$hours時間の処理 · 今月の利用枠の$percent%。';
+  String processingEstimate(String duration, String percent) {
+    return '$duration、今月の利用時間の$percent%です。';
   }
 
   @override
   String get processingNewestFirst => '利用枠に収まる分だけ、新しい録音から順に処理します。残りは待機したままになります。';
-
-  @override
-  String get processingAction => '待機中の録音を処理';
 
   @override
   String get processingProgress => '待機中の録音を処理しています…';
@@ -17558,6 +17550,21 @@ class AppLocalizationsJa extends AppLocalizations {
   String get playRestoreUnavailableTitle => '復元が完了しませんでした';
 
   @override
+  String get summaryReadingTranscript => '文字起こしを読み込み中…';
+
+  @override
+  String get summaryGeneratingTitle => 'タイトルを生成中…';
+
+  @override
+  String get summarySafeToLeave => 'バックグラウンドで実行中・離れても安全です';
+
+  @override
+  String get summaryStageTranscriptReady => '文字起こしの準備ができました';
+
+  @override
+  String get summaryStageTitleAndActionItems => 'タイトルとアクションアイテム';
+
+  @override
   String get freePlanPhoneOnlyDesc => '無料プランではスマートフォン上で文字起こしを行います。クラウドで文字起こしするにはアップグレードしてください。';
 
   @override
@@ -17940,6 +17947,97 @@ class AppLocalizationsJa extends AppLocalizations {
 
   @override
   String get doubleTapAskOmi => 'Omiに質問（シングルタップ無効）';
+
+  @override
+  String get memoryOnlyYouCanSee => 'Only you can see this';
+
+  @override
+  String get summaryEditChanged => '要約が変更されたため、編集内容は保存されませんでした。要約をダブルタップすると、入力したテキストを確認できます。';
+
+  @override
+  String taskAppNotDefault(String appName) {
+    return '選択内容は保存されましたが、$appNameにはまだタスクが送信されていません。';
+  }
+
+  @override
+  String get chooseAList => 'Choose a list';
+
+  @override
+  String otaUnconfirmed(Object deviceName) {
+    return '$deviceName からアップデート完了の確認が届きませんでした。少し待ってから、もう一度試してバージョンを確認してください。';
+  }
+
+  @override
+  String get omiStillPaused => 'Omiは一時停止したままです';
+
+  @override
+  String get phoneCallNumberInvalid => 'この電話番号は正しくないようです。確認するか、国番号を追加してください。';
+
+  @override
+  String get planChangedNowMessage => '新しいプランが有効になりました。';
+
+  @override
+  String get planChangedAfterTrialMessage => '無料トライアルは継続中です。新しいプランはトライアル終了後に開始します。';
+
+  @override
+  String get planChangeScheduledMonthlyMessage => '変更を予約しました！年間プランは請求期間の終了まで継続し、その後自動的に月額プランに切り替わります。';
+
+  @override
+  String get transcriptLineChanged => '編集中にこの行が変更されました。もう一度開いて修正してください。';
+
+  @override
+  String get aiGenIconFailedSendAgain => 'アプリは完成しましたが、アイコンの生成に失敗しました。プロンプトをもう一度送信すると、アイコンのみ再試行します。';
+
+  @override
+  String get summaryTranscriptionFailedTitle => '文字起こしできませんでした';
+
+  @override
+  String get tasksLoadFailed => 'タスクを読み込めませんでした。';
+
+  @override
+  String get couldNotLoadTask => 'このタスクを読み込めませんでした';
+
+  @override
+  String get homeLockedProcess => 'タップして処理';
+
+  @override
+  String get processingLimitReached => '月間上限に達しました';
+
+  @override
+  String processingConfirmTitle(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count件の録音を処理しますか？',
+      one: '$count件の録音を処理しますか？',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String processingAboutMinutes(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '約$count分',
+      one: '約$count分',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String processingAboutHours(num count, String hours) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '約$hours時間',
+      one: '約$hours時間',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get waitingForSound => '音声待ち';
 
   @override
   String get pendantButtonTitle => 'ペンダントボタン';

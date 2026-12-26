@@ -9,7 +9,7 @@ from typing import IO, Any, Collection, Generator, Iterable, Iterator, Mapping, 
 
 from database import chat as chat_db
 from database.conversation_disclosure import Disclosure, disclose
-from utils.conversations.media_disclosure import project_card
+from utils.conversations.media_disclosure import pairing_allows, project_card
 from database import conversations as conversations_db
 from database.action_items import iter_all_action_items
 from database.plugin_user_state import export_plugin_user_state
@@ -436,6 +436,11 @@ def _iter_user_data_export_from_spool(
                 if audio is not None and projected is conv:
                     audio.resolve_merges(conv_id, redirects)
             if audio is not None:
+                # The app's pairing and owner checks, also when the pairing date is unknown. A failed read stops the export.
+                if isinstance(conv_id, str) and not pairing_allows(uid, conv, strict=True):
+                    audio.block(conv_id, 'before_pairing')
+                elif isinstance(conv_id, str) and conv.get('owner_uid') not in (None, '', uid):
+                    audio.block(conv_id, 'unrecognized')
                 audio.observe(conv, whole=visible.row is conv and not visible.incomplete)
             incomplete |= visible.incomplete
             if visible.row is not conv:

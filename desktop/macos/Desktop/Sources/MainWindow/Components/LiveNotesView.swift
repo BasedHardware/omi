@@ -182,8 +182,12 @@ struct LiveNotesView: View {
     let text = manualNoteText.trimmingCharacters(in: .whitespacesAndNewlines)
     guard !text.isEmpty else { return }
 
-    monitor.addManualNote(text: text)
     manualNoteText = ""
+    monitor.addManualNote(text: text) {
+      // Keep anything typed since.
+      if manualNoteText.isEmpty { manualNoteText = text }
+      OmiToastCenter.shared.notice("Couldn't save the note. Try again.", systemImage: "exclamationmark.triangle")
+    }
   }
 
   private func startEditing(_ note: LiveNote) {

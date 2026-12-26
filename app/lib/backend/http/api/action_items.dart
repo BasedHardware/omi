@@ -426,6 +426,7 @@ Future<Map<String, dynamic>?> shareActionItems(List<String> taskIds) async {
   }
 }
 
+/// Null when the link has expired or never existed (404). Throws when it could not be read.
 Future<Map<String, dynamic>?> getSharedActionItems(String token) async {
   var response = await makeApiCall(
     url: '${Env.apiBaseUrl}v1/action-items/shared/$token',
@@ -434,14 +435,13 @@ Future<Map<String, dynamic>?> getSharedActionItems(String token) async {
     body: '',
   );
 
-  if (response == null) return null;
+  if (response?.statusCode == 404) return null;
 
-  if (response.statusCode == 200) {
+  if (response != null && response.statusCode == 200) {
     var body = utf8.decode(response.bodyBytes);
     return wire.GeneratedSharedActionItemsResponse.fromJson(jsonDecode(body) as Map<String, dynamic>).toJson();
   } else {
-    Logger.debug('getSharedActionItems error ${response.statusCode}');
-    return null;
+    throw Exception('Failed to load shared tasks: ${response?.statusCode}');
   }
 }
 

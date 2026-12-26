@@ -16,7 +16,8 @@ from database.conversation_revisions import firestore_revision_datetime
 from database.conversations_v3_fence import ProcessingPersistenceFenced
 from utils.conversations import pre_pairing_quarantine as pairing
 
-_READ_ERRORS = (GoogleAPICallError, RetryError, TimeoutError)
+# A read that failed. It never means that the conversation is gone.
+READ_ERRORS = (GoogleAPICallError, RetryError, TimeoutError)
 
 PAIRING_FIELDS = (
     'pre_pairing_quarantined',
@@ -55,7 +56,7 @@ def pairing_allows(uid: str, row: dict[str, Any], *, firestore_client: Any = Non
         if row.get('v3_derived'):
             return not pairing.should_quarantine_derived(row, [row], anchor)
         return not pairing.should_quarantine_untrusted_conversation(row, anchor)
-    except _READ_ERRORS:
+    except READ_ERRORS:
         if strict:
             raise
         return False
@@ -395,7 +396,7 @@ def _load_page(client: Any, user: Any, ids: list[str]) -> dict[str, _Source]:
         batch = ids[start : start + 100]
         try:
             sources.update(_load(client, user, batch, **limits))
-        except _READ_ERRORS:
+        except READ_ERRORS:
             sources.update(_load(client, user, batch, **limits))
     return sources
 
@@ -513,7 +514,7 @@ def project_card(
             page=page,
         )
     except CardUnreadable as error:
-        if page and isinstance(error.__cause__, _READ_ERRORS):
+        if page and isinstance(error.__cause__, READ_ERRORS):
             raise error.__cause__
         return None
     return card.view
@@ -606,12 +607,15 @@ def read_card(
             view = _owner_text(row) if owner and not withheld and not cuts else None
         else:
             view = _project(row, [*allowed, *shared], cuts, withheld, reach, elsewhere)
-        if cuts and view is not None and not page:  # a page does not read when each marker was written
-            _stamp(view, row, reads)
+        # A boundary alone can shrink an owner's view until the next claim. Keep the card's own
+        # revision so the full card can replace it. A deletion must supersede the cached full view.
+        # Pages lack marker revisions, and a missing legacy source cannot vouch for a new version.
+        if view is not None and view is not row and page is None and (cuts or (owner and not uncertain)):
+            _stamp(view, row, reads if cuts else [])
         if view is row and resolved_merges is not None:
             resolved_merges.update(redirects)
         return CardRead(view, bool(cuts), holds_deleted, releasing)
-    except (*_READ_ERRORS, KeyError) as error:
+    except (*READ_ERRORS, KeyError) as error:
         raise CardUnreadable from error
     except (ValueError, OverflowError):
         return CardRead(None, holds_deleted=True, releasing=releasing)
@@ -631,8 +635,13 @@ def refuse_deleted_text(uid: str, cid: str, row: dict[str, Any]) -> Callable[[An
     return check
 
 
-def is_visible(uid: str, cid: str | None, row: dict[str, Any], *, marked: bool | None = None) -> bool:
-    """A deletion marker revokes access even if the document still exists. ``marked`` is that marker, already read."""
+def is_visible(
+    uid: str, cid: str | None, row: dict[str, Any], *, marked: bool | None = None, strict: bool = False
+) -> bool:
+    """A deletion marker revokes access even if the document still exists.
+
+    ``marked`` is that marker, already read. ``strict`` raises a failed read.
+    """
     if cid is None or not _valid_id(cid):
         return False
     if row.get('deleted') or row.get('v3_audio_erased') or row.get('v3_audio_purge_pending'):
@@ -640,8 +649,10 @@ def is_visible(uid: str, cid: str | None, row: dict[str, Any], *, marked: bool |
     if marked is not None:
         return not marked and pairing_allows(uid, row, strict=True)
     try:
-        return pairing_allows(uid, row) and not conversation_tombstones.is_deleted(uid, cid)
-    except _READ_ERRORS:
+        return pairing_allows(uid, row, strict=strict) and not conversation_tombstones.is_deleted(uid, cid)
+    except READ_ERRORS:
+        if strict:
+            raise
         return False
 
 
@@ -686,7 +697,7 @@ def visible_cards(uid: str, rows: list[dict[str, Any]], *, owner: bool = False) 
             if is_visible(uid, row.get('id'), row, marked=row.get('id') in deleted)
             and (owner or _origins_kept(uid, row, page, client, markers))
         ]
-    except (*_READ_ERRORS, KeyError) as exc:
+    except (*READ_ERRORS, KeyError) as exc:
         raise ConversationMarkersUnavailable('Conversation visibility unavailable') from exc
     return [card for card in cards if card is not None]
 

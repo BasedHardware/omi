@@ -133,6 +133,18 @@ def test_repl_task_commands_use_user_routes(config_path, cli_runner, respx_mock)
     assert done.calls.last.request.url.params["completed"] == "true"
 
 
+def test_a_cut_task_list_is_not_no_open_tasks(config_path, cli_runner, respx_mock) -> None:
+    _oauth_profile(config_path)
+    respx_mock.get("/v1/action-items").mock(
+        return_value=httpx.Response(
+            200, json={"action_items": [], "has_more": True}, headers={"X-Omi-List-Truncated": "true"}
+        )
+    )
+    result = cli_runner.invoke(app, ["chat"], input="/tasks\n/quit\n")
+    assert "No open tasks" not in result.output
+    assert "incomplete" in result.output
+
+
 def test_stream_error_is_not_reported_as_success(config_path, cli_runner, respx_mock) -> None:
     _oauth_profile(config_path)
     respx_mock.post("/v2/messages").mock(

@@ -14196,25 +14196,16 @@ class AppLocalizationsBn extends AppLocalizations {
   String get processingPaused => 'প্রক্রিয়াকরণ থামানো হয়েছে। আপনি এই মাসের সীমায় পৌঁছেছেন।';
 
   @override
-  String get processingStored =>
-      'আপনার রেকর্ডিং ও প্রতিলিপি সংরক্ষিত আছে। আপনি প্রক্রিয়া করার সিদ্ধান্ত না নেওয়া পর্যন্ত অপেক্ষমাণ রেকর্ডিং অপেক্ষায় থাকবে।';
+  String get processingStored => 'আপনার রেকর্ডিংগুলি পরের জন্য সেভ করে রাখা হয়েছে।';
 
   @override
-  String processingWaiting(String duration, String percent) {
-    return '$duration অপেক্ষমাণ · এখন প্রক্রিয়া করলে এই মাসের প্রায় $percent% ব্যবহার হবে';
-  }
-
-  @override
-  String processingEstimate(String hours, String percent) {
-    return 'প্রায় $hours ঘণ্টার প্রক্রিয়াকরণ · এই মাসের বরাদ্দের $percent%।';
+  String processingEstimate(String duration, String percent) {
+    return '$duration, এই মাসের সময়ের $percent%।';
   }
 
   @override
   String get processingNewestFirst =>
       'আমরা উপলব্ধ সীমার মধ্যে নতুন রেকর্ডিংগুলো আগে প্রক্রিয়া করব। বাকিগুলো অপেক্ষায় থাকবে।';
-
-  @override
-  String get processingAction => 'অপেক্ষমাণ রেকর্ডিং প্রক্রিয়া করুন';
 
   @override
   String get processingProgress => 'আপনার অপেক্ষমাণ রেকর্ডিং প্রক্রিয়া করা হচ্ছে…';
@@ -17825,6 +17816,21 @@ class AppLocalizationsBn extends AppLocalizations {
   String get playRestoreUnavailableTitle => 'পুনরুদ্ধার সম্পূর্ণ হয়নি';
 
   @override
+  String get summaryReadingTranscript => 'প্রতিলিপি পড়া হচ্ছে…';
+
+  @override
+  String get summaryGeneratingTitle => 'শিরোনাম তৈরি হচ্ছে…';
+
+  @override
+  String get summarySafeToLeave => 'পটভূমিতে চলছে · নিরাপদে চলে যেতে পারেন';
+
+  @override
+  String get summaryStageTranscriptReady => 'প্রতিলিপি প্রস্তুত';
+
+  @override
+  String get summaryStageTitleAndActionItems => 'শিরোনাম ও করণীয় কাজ';
+
+  @override
   String get freePlanPhoneOnlyDesc =>
       'আপনার ফ্রি প্ল্যান আপনার ফোনে প্রতিলিপি তৈরি করে। ক্লাউডে প্রতিলিপির জন্য আপগ্রেড করুন।';
 
@@ -18214,6 +18220,101 @@ class AppLocalizationsBn extends AppLocalizations {
 
   @override
   String get doubleTapAskOmi => 'Omi-কে জিজ্ঞাসা করুন (একক ট্যাপ বন্ধ)';
+
+  @override
+  String get memoryOnlyYouCanSee => 'Only you can see this';
+
+  @override
+  String get summaryEditChanged =>
+      'সারসংক্ষেপটি বদলে গেছে, তাই আপনার সম্পাদনা সংরক্ষণ হয়নি। আপনার লেখা দেখতে সারসংক্ষেপে দুবার ট্যাপ করুন।';
+
+  @override
+  String taskAppNotDefault(String appName) {
+    return 'আপনার পছন্দ সংরক্ষিত হয়েছে, কিন্তু $appName এখনও আপনার কাজগুলো পাচ্ছে না।';
+  }
+
+  @override
+  String get chooseAList => 'Choose a list';
+
+  @override
+  String otaUnconfirmed(Object deviceName) {
+    return '$deviceName আপডেট শেষ হওয়ার কথা নিশ্চিত করেনি। একটু অপেক্ষা করুন, তারপর সংস্করণ যাচাই করতে আবার চেষ্টা করুন।';
+  }
+
+  @override
+  String get omiStillPaused => 'Omi এখনও বিরতিতে আছে';
+
+  @override
+  String get phoneCallNumberInvalid => 'এই ফোন নম্বরটি সঠিক মনে হচ্ছে না। এটি দেখে নিন, বা দেশের কোড যোগ করুন।';
+
+  @override
+  String get planChangedNowMessage => 'আপনার নতুন প্ল্যান এখন সক্রিয়।';
+
+  @override
+  String get planChangedAfterTrialMessage =>
+      'আপনার ফ্রি ট্রায়াল চলতে থাকবে। ট্রায়াল শেষ হলে আপনার নতুন প্ল্যান শুরু হবে।';
+
+  @override
+  String get planChangeScheduledMonthlyMessage =>
+      'পরিবর্তনের সময় নির্ধারিত! আপনার বার্ষিক প্ল্যান আপনার বিলিং পিরিয়ড শেষ হওয়া পর্যন্ত চলবে, তারপর স্বয়ংক্রিয়ভাবে মাসিকে বদলে যাবে।';
+
+  @override
+  String get transcriptLineChanged => 'আপনি সম্পাদনা করার সময় এই লাইনটি বদলে গেছে। সংশোধন করতে এটি আবার খুলুন।';
+
+  @override
+  String get aiGenIconFailedSendAgain =>
+      'আপনার অ্যাপ প্রস্তুত, তবে এর আইকন তৈরি হয়নি। শুধু আইকনটি আবার চেষ্টা করতে আপনার প্রম্পট আবার পাঠান।';
+
+  @override
+  String get summaryTranscriptionFailedTitle => 'ট্রান্সক্রাইব করা যায়নি';
+
+  @override
+  String get tasksLoadFailed => 'আপনার কাজগুলি লোড করা যায়নি।';
+
+  @override
+  String get couldNotLoadTask => 'এই কাজটি লোড করা যায়নি';
+
+  @override
+  String get homeLockedProcess => 'প্রক্রিয়া করতে ট্যাপ করুন';
+
+  @override
+  String get processingLimitReached => 'মাসিক সীমা পূর্ণ হয়েছে';
+
+  @override
+  String processingConfirmTitle(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$countটি রেকর্ডিং প্রক্রিয়া করবেন?',
+      one: '$countটি রেকর্ডিং প্রক্রিয়া করবেন?',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String processingAboutMinutes(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'প্রায় $count মিনিট',
+      one: 'প্রায় $count মিনিট',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String processingAboutHours(num count, String hours) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'প্রায় $hours ঘণ্টা',
+      one: 'প্রায় $hours ঘণ্টা',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get waitingForSound => 'শব্দের জন্য অপেক্ষা';
 
   @override
   String get pendantButtonTitle => 'পেন্ড্যান্ট বোতাম';

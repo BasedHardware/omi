@@ -673,6 +673,35 @@ void main() {
       expect(names, isNot(contains('Subscription Payment Issue Monthly Switched')));
     });
 
+    for (final way in ['a swipe down', 'the handle of a screen reader']) {
+      testWidgets('$way cannot hide the sheet while the card is being charged', (tester) async {
+        final answer = Completer<Map<String, dynamic>?>();
+        await _pump(tester, _response(issue: _yearlyPastDue),
+            applyMonthlySwitch: ({required priceId, required expectedAmount}) => answer.future);
+        await openActions(tester);
+        await tester.tap(find.byKey(const ValueKey('payment_issue_monthly')));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const Key('monthly_switch_confirm')));
+        await tester.pump(const Duration(milliseconds: 100));
+
+        if (way == 'a swipe down') {
+          await tester.fling(find.byKey(const Key('monthly_switch_due_today')), const Offset(0, 500), 2000);
+        } else {
+          tester.semantics.tap(find.semantics.byLabel('Dismiss'));
+        }
+        for (var i = 0; i < 10; i++) {
+          await tester.pump(const Duration(milliseconds: 100));
+        }
+        answer.complete({'error': true, 'status_code': 402, 'detail': 'Your card was declined.'});
+        await tester.pumpAndSettle();
+        expect(find.text("Payment declined. Your plan didn't change.").hitTestable(), findsOneWidget);
+
+        tester.semantics.tap(find.semantics.byLabel('Dismiss'));
+        await tester.pumpAndSettle();
+        expect(find.byKey(const Key('monthly_switch_preview')), findsNothing, reason: 'after the answer it closes');
+      });
+    }
+
     testWidgets('a refusal hides Confirm and points at Update', (tester) async {
       await _pump(tester, _response(issue: _yearlyPastDue),
           applyMonthlySwitch: ({required priceId, required expectedAmount}) async =>

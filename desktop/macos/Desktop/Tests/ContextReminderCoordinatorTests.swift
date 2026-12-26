@@ -61,6 +61,34 @@ final class ContextReminderCoordinatorTests: XCTestCase {
     XCTAssertEqual(presented.count, 2)
   }
 
+  func testAReminderWhoseTaskIsClosedIsMarkedDoneInsteadOfShown() async throws {
+    let store = try makeStore()
+    var presented = 0
+    var closed = false
+    let coordinator = ContextReminderCoordinator(
+      store: store,
+      contextProvider: { self.project },
+      presenter: { _, _ in
+        presented += 1
+        return true
+      },
+      dismisser: {},
+      ownerIDProvider: { "owner-1" },
+      createActionItem: { _, _, _, _ in "task-1" },
+      completeActionItem: { _, _, _ in },
+      isActionItemClosed: { id in id == "task-1" && closed })
+    _ = await coordinator.createFromCurrentContext(text: "ping Priya", expectedOwnerID: "owner-1")
+
+    await coordinator.observe(project)
+    XCTAssertEqual(presented, 1)
+    await coordinator.observe(elsewhere)
+    closed = true
+    await coordinator.observe(project)
+    XCTAssertEqual(presented, 1)
+    let saved = try await store.allReminders()
+    XCTAssertNotNil(saved.first?.doneAt)
+  }
+
   func testSnoozeAndDoneSuppressDueDelivery() async throws {
     let store = try makeStore()
     var clock = start

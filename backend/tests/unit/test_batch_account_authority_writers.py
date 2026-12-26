@@ -183,6 +183,12 @@ KNOWN_RAW = {
         'Loopback-only setup and cleanup for synthetic authority fixtures.',
     ),
     (
+        'scripts/provider_merge_emulator_test.py',
+        'test_speech_of_a_deleted_conversation_stays_held',
+        'users',
+        'set',
+    ): (1, 'Loopback-only setup and cleanup for synthetic authority fixtures.'),
+    (
         'scripts/listen_lifecycle_emulator_test.py',
         '_assert_restore_fences_fanout_until_record_registration',
         'users',
@@ -191,6 +197,10 @@ KNOWN_RAW = {
     ('scripts/listen_lifecycle_emulator_test.py', '_assert_batch_reconnect_contention', 'users', 'set'): (
         1,
         'Loopback-only setup and cleanup for synthetic authority fixtures.',
+    ),
+    ('scripts/listen_lifecycle_emulator_test.py', '_assert_projection_settlement', 'users', 'set'): (
+        1,
+        'Seeds cloud sync consent for a fresh synthetic owner in the Firestore emulator to test writer settlement.',
     ),
     ('scripts/erase_barrier_drill.py', 'seed_generation', 'account_deletions', 'delete'): (
         1,

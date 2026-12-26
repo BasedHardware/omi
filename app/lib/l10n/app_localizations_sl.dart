@@ -14225,25 +14225,16 @@ class AppLocalizationsSl extends AppLocalizations {
   String get processingPaused => 'Obdelava je začasno ustavljena. Dosegli ste omejitev za ta mesec.';
 
   @override
-  String get processingStored =>
-      'Vaši posnetki in prepisi so shranjeni. Čakajoči posnetki bodo čakali, dokler ne izberete obdelave.';
+  String get processingStored => 'Vaši posnetki so shranjeni za pozneje.';
 
   @override
-  String processingWaiting(String duration, String percent) {
-    return '$duration čaka · Obdelava zdaj porabi približno $percent% mesečne kvote';
-  }
-
-  @override
-  String processingEstimate(String hours, String percent) {
-    return 'Približno $hours ur obdelave · $percent% kvote tega meseca.';
+  String processingEstimate(String duration, String percent) {
+    return '$duration, $percent % časa za ta mesec.';
   }
 
   @override
   String get processingNewestFirst =>
       'Najprej bomo obdelali najnovejše posnetke do razpoložljive kvote. Ostali bodo še naprej čakali.';
-
-  @override
-  String get processingAction => 'Obdelaj čakajoče posnetke';
 
   @override
   String get processingProgress => 'Obdelovanje vaših čakajočih posnetkov…';
@@ -17866,6 +17857,21 @@ class AppLocalizationsSl extends AppLocalizations {
   String get playRestoreUnavailableTitle => 'Obnovitev ni bila dokončana';
 
   @override
+  String get summaryReadingTranscript => 'Branje prepisa…';
+
+  @override
+  String get summaryGeneratingTitle => 'Ustvarjanje naslova…';
+
+  @override
+  String get summarySafeToLeave => 'Deluje v ozadju · mirno lahko odidete';
+
+  @override
+  String get summaryStageTranscriptReady => 'Prepis je pripravljen';
+
+  @override
+  String get summaryStageTitleAndActionItems => 'Naslov in naloge';
+
+  @override
   String get freePlanPhoneOnlyDesc => 'Vaš brezplačni paket prepisuje v telefonu. Nadgradite za prepis v oblaku.';
 
   @override
@@ -18254,6 +18260,102 @@ class AppLocalizationsSl extends AppLocalizations {
 
   @override
   String get doubleTapAskOmi => 'Vprašaj Omi (enojni tap izklopljen)';
+
+  @override
+  String get memoryOnlyYouCanSee => 'Only you can see this';
+
+  @override
+  String get summaryEditChanged =>
+      'Povzetek se je spremenil, zato vaša sprememba ni shranjena. Dvakrat se dotaknite povzetka, da vidite svoje besedilo.';
+
+  @override
+  String taskAppNotDefault(String appName) {
+    return 'Vaša izbira je shranjena, vendar $appName še ne prejema vaših opravil.';
+  }
+
+  @override
+  String get chooseAList => 'Choose a list';
+
+  @override
+  String otaUnconfirmed(Object deviceName) {
+    return '$deviceName ni potrdil, da je posodobitev končana. Počakajte trenutek in poskusite znova, da preverite različico.';
+  }
+
+  @override
+  String get omiStillPaused => 'Omi je še vedno začasno ustavljen';
+
+  @override
+  String get phoneCallNumberInvalid =>
+      'Ta telefonska številka ni videti pravilna. Preverite jo ali dodajte kodo države.';
+
+  @override
+  String get planChangedNowMessage => 'Vaš novi paket je zdaj aktiven.';
+
+  @override
+  String get planChangedAfterTrialMessage =>
+      'Brezplačno preizkusno obdobje se nadaljuje. Vaš novi paket začne veljati, ko se ta konča.';
+
+  @override
+  String get planChangeScheduledMonthlyMessage =>
+      'Sprememba je načrtovana! Vaš letni paket velja do konca obračunskega obdobja, nato pa samodejno preide na mesečni.';
+
+  @override
+  String get transcriptLineChanged => 'Ta vrstica se je med urejanjem spremenila. Da jo popravite, jo znova odprite.';
+
+  @override
+  String get aiGenIconFailedSendAgain =>
+      'Vaša aplikacija je pripravljena, ikona pa ni bila ustvarjena. Znova pošljite poziv za ponovni poskus samo ikone.';
+
+  @override
+  String get summaryTranscriptionFailedTitle => 'Prepisovanje ni uspelo';
+
+  @override
+  String get tasksLoadFailed => 'Vaših nalog ni bilo mogoče naložiti.';
+
+  @override
+  String get couldNotLoadTask => 'Te naloge ni bilo mogoče naložiti';
+
+  @override
+  String get homeLockedProcess => 'Tapnite za obdelavo';
+
+  @override
+  String get processingLimitReached => 'Mesečna omejitev dosežena';
+
+  @override
+  String processingConfirmTitle(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Obdelati posnetke ($count)?',
+      one: 'Obdelati $count posnetek?',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String processingAboutMinutes(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Približno $count min',
+      one: 'Približno $count minuta',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String processingAboutHours(num count, String hours) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Približno $hours h',
+      one: 'Približno $hours ura',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get waitingForSound => 'Čakanje na zvok';
 
   @override
   String get pendantButtonTitle => 'Gumb na pendantu';

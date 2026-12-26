@@ -30,6 +30,7 @@ class Phone:
     """The phone's end of the connection: a queue of messages to receive, a record of what was sent."""
 
     def __init__(self, install='abc'):
+        self.query_params = {}
         self.headers = {'x-app-platform': 'ios', 'x-device-id-hash': install}
         self.inbox: asyncio.Queue = asyncio.Queue()
         self.sent: list[dict] = []
@@ -87,6 +88,7 @@ def word(text, start, end, speaker='SPEAKER_00'):
 
 
 async def test_off_refuses_before_accepting(monkeypatch, h):
+    monkeypatch.setenv('DISPLAY_ONLY_LIVE_WORDS_FALLBACK_ENABLED', 'false')
     monkeypatch.delenv(reliability_experiments.ENV, raising=False)
     phone = Phone()
     with pytest.raises(WebSocketException) as refused:
@@ -500,3 +502,87 @@ async def test_failed_reopen_returns_held_audio_to_the_next_stream_before_finish
     assert old.held_at_finish == 0  # Taken back before the stream was finished.
     phone.leave()
     await asyncio.wait_for(task, timeout=1)
+
+
+@pytest.fixture
+def fallback(h, monkeypatch):
+    monkeypatch.setattr(module.reliability_experiments, 'enabled', lambda *args: False)
+    monkeypatch.setattr(module, 'check_rate_limit', Mock(return_value=(True, 19, 0)))
+    monkeypatch.setattr(module, 'local_preview_batch_owned', lambda uid: True)
+    monkeypatch.setattr(module, 'get_user_private_cloud_sync_enabled', lambda uid: True)
+    monkeypatch.setattr(module, 'has_transcription_credits', lambda uid: True)
+    monkeypatch.setattr(module, 'is_byok_active', lambda uid: False)
+    return h
+
+
+@pytest.mark.parametrize('refusal', ['batch', 'private', 'credits', 'byok', 'custom', 'rate', 'redis', 'lookup'])
+async def test_fallback_refuses_before_dial(fallback, monkeypatch, refusal):
+    phone = Phone()
+    if refusal == 'batch':
+        monkeypatch.setattr(module, 'local_preview_batch_owned', lambda uid: False)
+    elif refusal == 'private':
+        monkeypatch.setattr(module, 'get_user_private_cloud_sync_enabled', lambda uid: False)
+    elif refusal == 'credits':
+        monkeypatch.setattr(module, 'has_transcription_credits', lambda uid: False)
+    elif refusal == 'byok':
+        monkeypatch.setattr(module, 'is_byok_active', lambda uid: True)
+    elif refusal == 'custom':
+        phone.query_params = {'custom_stt': 'enabled'}
+    elif refusal == 'rate':
+        module.check_rate_limit.return_value = (False, 0, 10)
+    elif refusal == 'redis':
+        module.check_rate_limit.side_effect = TimeoutError()
+    else:
+        monkeypatch.setattr(module, 'has_transcription_credits', Mock(side_effect=TimeoutError()))
+    with pytest.raises(WebSocketException) as error:
+        await start(phone)
+    assert error.value.code == 1008
+    module.check_rate_limit.assert_called_once_with('owner', 'live_words:v4', 20, 300)
+    assert not phone.accepted
+    fallback.dial.assert_not_awaited()
+
+
+@pytest.mark.parametrize('frame_samples', [320, 320, 160], ids=['opusFS320', 'opus-20ms', 'opus-10ms'])
+async def test_header_stripped_opus_round_trip_and_fallback_kill(fallback, monkeypatch, frame_samples):
+    import sys
+
+    # Protected macOS hook processes strip DYLD_* before Python starts.
+    if module.opuslib is None and sys.platform == 'darwin':
+        monkeypatch.setenv('DYLD_FALLBACK_LIBRARY_PATH', '/opt/homebrew/lib:/usr/local/lib:/usr/lib')
+
+    import opuslib
+
+    monkeypatch.setattr(module, 'opuslib', opuslib)
+    from database import conversations
+    from utils import analytics, webhooks
+    from utils.other.live_audio_archive import LiveAudioArchive
+
+    sinks = []
+    for target, name in [
+        (conversations, 'upsert_conversation_with_lifecycle'),
+        (analytics, 'record_usage'),
+        (webhooks, 'realtime_transcript_webhook'),
+        (LiveAudioArchive, 'append'),
+    ]:
+        sinks.append(Mock(side_effect=AssertionError(name)))
+        monkeypatch.setattr(target, name, sinks[-1])
+    phone = Phone()
+    encoder = opuslib.Encoder(16000, 1, opuslib.APPLICATION_VOIP)
+    packet = b'\x01\x00\x00' + encoder.encode(b'\x01\x10' * frame_samples, frame_samples)
+    before = module.DISPLAY_ONLY_CONNECTED._value.get()
+    task = start(phone, codec='opus')
+    phone.audio(packet[3:])
+    await until(lambda: fallback.raw.send.called, timeout=5)
+    session = module._sessions[('owner', module.device_key(phone))]
+    assert session.undecodable == 0
+    assert len(fallback.raw.send.call_args.args[0]) == frame_samples * 2
+    session.provider_opened_at -= 11
+    await until(lambda: module.DISPLAY_ONLY_CONNECTED._value.get() >= before + 11)
+    partial = module.DISPLAY_ONLY_CONNECTED._value.get()
+    monkeypatch.setenv('DISPLAY_ONLY_LIVE_WORDS_FALLBACK_ENABLED', 'off')
+    await asyncio.wait_for(task, timeout=2)
+    assert phone.closed == (1008, 'disabled')
+    assert module.DISPLAY_ONLY_CONNECTED._value.get() - before == pytest.approx(session.provider_seconds)
+    assert module.DISPLAY_ONLY_CONNECTED._value.get() > partial
+    for sink in sinks:
+        sink.assert_not_called()

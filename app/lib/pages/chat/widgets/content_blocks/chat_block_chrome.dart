@@ -1,6 +1,56 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
+import 'package:omi/backend/http/api_result.dart';
+import 'package:omi/pages/conversations/home/home_older_notes_row.dart' show showOlderNotesInfo;
 import 'package:omi/ui/ui.dart';
+import 'package:omi/utils/l10n_extensions.dart';
+
+/// What reading the item behind a block ended in. Only [gone] may say it no longer exists.
+enum ChatBlockLookup {
+  found,
+
+  /// The server answered 404, or this phone deleted it.
+  gone,
+
+  /// The server answered 402: it exists but needs a plan to open.
+  locked,
+
+  /// A conversation older than the free plan shows. It still exists.
+  olderThanPlan,
+
+  /// No usable answer: offline, a timeout or a server error. Trying again can help.
+  failed;
+
+  static ChatBlockLookup of(ApiResult<Object?> result) => switch (result) {
+        ApiSuccess() => found,
+        ApiFailure(:final problem) when problem.kind == ApiProblemKind.notFound => gone,
+        ApiFailure(:final problem) when problem.kind == ApiProblemKind.paymentRequired => locked,
+        ApiFailure() => failed,
+      };
+
+  String message(BuildContext context) => switch (this) {
+        gone => context.l10n.chatBlockUnavailable,
+        locked => context.l10n.upgradeToOpenThisOne,
+        olderThanPlan => context.l10n.olderNotesTitle,
+        found || failed => context.l10n.cantConnectRightNow,
+      };
+
+  /// Says why a tap opened nothing, with Try Again only where it can help.
+  void show(BuildContext context, {required VoidCallback onRetry}) {
+    if (this == found) return;
+    if (this == olderThanPlan) return unawaited(showOlderNotesInfo(context));
+    if (this != failed) return OmiFeedback.info(context, message(context));
+    OmiFeedback.error(
+      context,
+      message(context),
+      actionLabel: context.l10n.tryAgain,
+      onAction: onRetry,
+      icon: Icons.cloud_off_rounded,
+    );
+  }
+}
 
 /// Shared visual chrome for chat content-block components.
 ///
@@ -13,6 +63,7 @@ class ChatBlockCard extends StatelessWidget {
     this.onTap,
     this.semanticsLabel,
     this.explicitChildNodes = false,
+    this.padding = const EdgeInsets.symmetric(horizontal: OmiSpacing.sm, vertical: 10),
   });
 
   final Widget child;
@@ -22,6 +73,7 @@ class ChatBlockCard extends StatelessWidget {
   /// Keep inner controls (an Undo button) as their own accessibility nodes
   /// instead of folding them into the card's label.
   final bool explicitChildNodes;
+  final EdgeInsets padding;
 
   static const BorderRadius radius = OmiRadius.mdAll;
 
@@ -29,7 +81,9 @@ class ChatBlockCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final card = Container(
       width: double.infinity,
-      padding: const EdgeInsets.symmetric(horizontal: OmiSpacing.sm, vertical: 10),
+      // One line of text gets the height of a tick-box row, so a card keeps its size as it loads.
+      constraints: const BoxConstraints(minHeight: kOmiMinTapTarget + 2),
+      padding: padding,
       decoration: BoxDecoration(
         color: OmiColors.surface1,
         borderRadius: radius,
@@ -148,8 +202,9 @@ class ChatBlockLoading extends StatelessWidget {
   }
 }
 
-/// Summary + single destination action, shared by the goal/capture/conversation
-/// /memory link blocks.
+/// Caption, summary and one action, shared by the goal/capture/conversation/memory link blocks.
+///
+/// The whole card is the button; the mark at its right end says that it opens something.
 class ChatBlockLinkCard extends StatelessWidget {
   const ChatBlockLinkCard({
     super.key,
@@ -166,15 +221,22 @@ class ChatBlockLinkCard extends StatelessWidget {
   final IconData icon;
   final String label;
   final String summary;
+
+  /// Read to a screen reader after the summary ("Open in Goals"), not drawn.
   final String actionTitle;
   final Key actionKey;
-  final VoidCallback? onAction;
+  final VoidCallback onAction;
   final bool isOpening;
   final Widget? footer;
 
   @override
   Widget build(BuildContext context) {
-    return ChatBlockCard(
+    return ChatBlockActionCard(
+      key: actionKey,
+      actionTitle: actionTitle,
+      actionIcon: Icons.chevron_right,
+      onAction: onAction,
+      isBusy: isOpening,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         mainAxisSize: MainAxisSize.min,
@@ -183,19 +245,51 @@ class ChatBlockLinkCard extends StatelessWidget {
           const SizedBox(height: 6),
           Text(summary, style: Theme.of(context).textTheme.bodyMedium),
           if (footer != null) ...[const SizedBox(height: 8), footer!],
-          const SizedBox(height: 8),
-          Align(
-            alignment: Alignment.centerLeft,
-            child: OmiButton.tertiary(
-              key: actionKey,
-              label: actionTitle,
-              icon: Icons.open_in_new,
-              size: OmiButtonSize.compact,
-              isLoading: isOpening,
-              onPressed: isOpening ? null : onAction,
-            ),
-          ),
         ],
+      ),
+    );
+  }
+}
+
+/// A card that is one button: [child], then [actionIcon] at the right end, or a spinner while busy.
+class ChatBlockActionCard extends StatelessWidget {
+  const ChatBlockActionCard({
+    super.key,
+    required this.actionTitle,
+    required this.actionIcon,
+    required this.onAction,
+    required this.child,
+    this.isBusy = false,
+  });
+
+  final String actionTitle;
+  final IconData actionIcon;
+  final VoidCallback onAction;
+  final bool isBusy;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    return MergeSemantics(
+      child: Semantics(
+        button: true,
+        child: ChatBlockCard(
+          onTap: isBusy ? null : onAction,
+          child: Row(
+            children: [
+              Expanded(child: child),
+              const SizedBox(width: OmiSpacing.sm),
+              SizedBox.square(
+                dimension: 20,
+                child: Center(
+                  child: isBusy
+                      ? OmiSpinner(size: OmiSpinnerSize.small, color: OmiColors.textSecondary)
+                      : Icon(actionIcon, size: 20, color: OmiColors.textSecondary, semanticLabel: actionTitle),
+                ),
+              ),
+            ],
+          ),
+        ),
       ),
     );
   }

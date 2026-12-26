@@ -327,7 +327,7 @@ def live_owner_profile(monkeypatch):
     monkeypatch.setattr(speakers_module, 'named_speaker_prompts_allowed', lambda uid: True)
     monkeypatch.setattr(runtime_module.user_db, 'get_user_speaker_embedding', world.embedding)
     monkeypatch.setattr(runtime_module, 'get_user_has_speech_profile', world.blob)
-    monkeypatch.setattr(speakers_module, 'get_profile_audio_if_exists', world.audio)
+    monkeypatch.setattr(speakers_module, 'get_profile_audio_bytes', world.audio)
     monkeypatch.setattr(speakers_module, 'extract_embedding_from_bytes', world.extract)
     monkeypatch.setattr(recovery_db, 'get_user_speaker_embedding_recovery_state', lambda uid: (None, None))
     monkeypatch.setattr(recovery_db, 'recover_user_speaker_embedding', world.store)
@@ -424,15 +424,13 @@ class TestTranscribeFirestoreLoading:
         world.audio.assert_not_called()
         world.extract.assert_not_called()
 
-    def test_legacy_blob_extracts_and_persists_embedding(self, live_owner_profile, tmp_path):
+    def test_legacy_blob_extracts_and_persists_embedding(self, live_owner_profile):
         from utils.transcribe_decisions import USER_SELF_PERSON_ID
 
         world = live_owner_profile
         world.embedding.return_value = None
         world.blob.return_value = True
-        audio_path = tmp_path / 'profile.wav'
-        audio_path.write_bytes(b'synthetic-profile-audio')
-        world.audio.return_value = str(audio_path)
+        world.audio.return_value = b'synthetic-profile-audio'
         runtime = asyncio.run(world.start())
 
         assert _owner_segment_can_queue(runtime)
