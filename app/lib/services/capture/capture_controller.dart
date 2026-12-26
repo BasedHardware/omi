@@ -1761,7 +1761,7 @@ class CaptureController extends ChangeNotifier
         next != null && next.id == _sessionRecordingDevice?.id && recordingState == RecordingState.deviceRecord;
     if (!_capture.readModel.phoneOwnsCapture) _rollCaptureSession(next?.id ?? 'none', sameCapture: sameCapture);
     _deviceIdentityRevision++;
-    _recordingDevice = next;
+    _setRecordingDevice(next);
     _syncContinuityWatch();
     if (next == null) _endOfflineSession();
     notifyListeners();
@@ -1776,7 +1776,7 @@ class CaptureController extends ChangeNotifier
         !_capture.readModel.callActive) {
       _rollCaptureSession(device?.id ?? 'none');
     }
-    _recordingDevice = _recordingDevicePreservingNormalizedType(device);
+    _setRecordingDevice(_recordingDevicePreservingNormalizedType(device));
     if (device == null) _forgetPendantMute();
     _syncContinuityWatch();
     notifyListeners();
@@ -2269,8 +2269,7 @@ class CaptureController extends ChangeNotifier
       _mobileStandardBatch?.authorize(false);
       _localPreview.socketPublished(declared: socket.localPreview, send: _sendPendantToSocket);
       _beginWedgeSession(socket);
-      _lockedPark
-          .drainRefusedFrames((bytes) => _sendPendantToSocket(HeldPendantFrame(bytes, null, false, _now(), null)));
+      _sendHeldFrames();
       if (_sessionStartSeconds == 0) {
         liveHeldAudio.reset();
         _sessionStartSeconds = _now().millisecondsSinceEpoch ~/ 1000;

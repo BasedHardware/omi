@@ -17793,6 +17793,9 @@ class AppLocalizationsTl extends AppLocalizations {
   String get beeAudioKeyTitle => 'Bee audio key';
 
   @override
+  String get beeAudioUnreadable => 'Hindi mabasa ng Omi ang audio ng bracelet na ito, kaya walang nare-record.';
+
+  @override
   String get beeAudioKeyIntro =>
       'Ini-encrypt ng Bee firmware 0.6.1 at mas bago ang audio. Dine-decrypt ito ng Omi sa teleponong ito gamit ang key ng iyong bracelet. Hindi tatanggap ng bagong key ang bracelet na may key na, kaya kailangan ng Omi ang key na ginagamit na nito. Kunin ito gamit ang iyong Bee login, o i-paste kung mayroon ka na. Isang beses lang kailangang kunin ang key at muli itong gagamitin pagkatapos.';
 

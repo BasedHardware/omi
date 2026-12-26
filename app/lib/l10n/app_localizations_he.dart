@@ -17503,6 +17503,9 @@ class AppLocalizationsHe extends AppLocalizations {
   String get beeAudioKeyTitle => 'מפתח שמע של Bee';
 
   @override
+  String get beeAudioUnreadable => 'Omi לא מצליח לקרוא את השמע של הצמיד הזה, ולכן שום דבר לא מוקלט.';
+
+  @override
   String get beeAudioKeyIntro =>
       'קושחת Bee בגרסה 0.6.1 ואילך מצפינה את השמע. Omi מפענחת אותו בטלפון הזה בעזרת המפתח של הצמיד שלך. צמיד שכבר יש לו מפתח לא יקבל מפתח חדש, ולכן Omi צריכה את המפתח שהוא כבר משתמש בו. אפשר לאחזר אותו עם פרטי ההתחברות ל-Bee, או להדביק אותו אם הוא כבר אצלך. צריך לאחזר מפתח רק פעם אחת, ואחר כך נעשה בו שימוש חוזר.';
 

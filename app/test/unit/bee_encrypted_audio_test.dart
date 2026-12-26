@@ -653,7 +653,10 @@ void main() {
       expect(await run(''), isTrue);
       expect(transport.writes, [beeCmdGetSecureIds]);
       expect(BeeDeviceConnection.beeCaptureVerified(status()), isFalse);
-      expect(conn.processAudioPackets([0, 0, ...vStreamFrames.first]), [vStreamFrames.first]);
+      // One frame may be noise from an encrypted bracelet: the next header confirms it.
+      expect(conn.processAudioPackets([0, 0, ...vStreamFrames.first]), isEmpty);
+      expect(BeeDeviceConnection.beeCaptureVerified(status()), isFalse);
+      expect(conn.processAudioPackets([0, 0, ...vStreamFrames[1]]), [vStreamFrames.first]);
       expect(BeeDeviceConnection.beeCaptureVerified(status()), isTrue);
       expect(conn.isEncryptedStream, isFalse);
       expect(transport.audioSubscriptions, 1);

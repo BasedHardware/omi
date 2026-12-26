@@ -16,6 +16,9 @@ class _LiveRecoveryState {
   CaptureSessionToken? kickDueToken;
   final List<DateTime> kicks = [];
 
+  /// When the recording Bee last delivered sound it could decode.
+  DateTime? beeHeardAt;
+
   BleDeviceSource? orphanSource;
   int orphanDropped = 0;
   DateTime? lastOrphanAt;
@@ -56,6 +59,9 @@ extension _CaptureLiveRecovery on CaptureController {
   static const _orphanEpisodeGap = Duration(seconds: 5);
   static const _codecReadTimeout = Duration(seconds: 35);
 
+  /// Shorter than the 90 s after which the server closes a socket that hears nothing.
+  static const _beeSilentAfter = Duration(seconds: 60);
+
   /// Close codes the server sends for a session that cannot resume by itself.
   static const _terminalCloseCodes = {1008, 4001, 4002, 4004, 4005};
 
@@ -84,6 +90,43 @@ extension _CaptureLiveRecovery on CaptureController {
   void _kickLiveRecoveryAfterClose(int? closeCode) {
     if (_terminalCloseCodes.contains(closeCode)) return;
     _kickLiveRecovery('socket_closed_${closeCode ?? 'none'}');
+  }
+
+  /// The recording Bee delivers no sound and none is waiting to be sent. Judged by the sound itself,
+  /// never by the setup status, which can be wrong while sound decodes.
+  bool get _beeSilent {
+    if (_recordingDevice?.type != DeviceType.bee || _lockedPark.hasRefusedFrames) return false;
+    final heardAt = _liveRecovery.beeHeardAt;
+    return heardAt == null || _now().difference(heardAt) >= _beeSilentAfter;
+  }
+
+  /// Sound from a silent Bee can find its socket down, because none is reopened in silence: hold the
+  /// packets until the socket is back, so none is lost (INV-CAP-1).
+  void _noteBeeSound() {
+    final wasSilent = _beeSilent;
+    _liveRecovery.beeHeardAt = _now();
+    if (!wasSilent || _transcriptServiceReady || _preferences.batchModeEnabled) return;
+    _lockedPark.awaitReconnect();
+    _kickLiveRecovery('bee_sound');
+  }
+
+  /// The only writer of the recording device. Held Bee sound belongs to that bracelet's recording,
+  /// never to the next device's.
+  void _setRecordingDevice(BtDevice? next) {
+    if (_recordingDevice?.type == DeviceType.bee && _recordingDevice?.id != next?.id) {
+      _liveRecovery.beeHeardAt = null;
+      _lockedPark.clearRefusedFrames();
+    }
+    _recordingDevice = next;
+  }
+
+  /// The live socket is back: held frames go out first, in order. Bee sound does not when "Keep on
+  /// this phone" was chosen while it was held.
+  void _sendHeldFrames() {
+    if (_recordingDevice?.type == DeviceType.bee && OnDeviceTranscriptionController.instance.shouldKeepAudioLocal) {
+      _lockedPark.clearRefusedFrames();
+    }
+    _lockedPark.drainRefusedFrames((bytes) => _sendPendantToSocket(HeldPendantFrame(bytes, null, false, _now(), null)));
   }
 
   /// Bring capture back whenever it should be on: re-install a missing pendant

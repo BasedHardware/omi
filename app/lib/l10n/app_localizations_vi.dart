@@ -17641,6 +17641,9 @@ class AppLocalizationsVi extends AppLocalizations {
   String get beeAudioKeyTitle => 'Khóa âm thanh Bee';
 
   @override
+  String get beeAudioUnreadable => 'Omi không đọc được âm thanh của vòng đeo tay này nên không có gì được ghi lại.';
+
+  @override
   String get beeAudioKeyIntro =>
       'Firmware Bee 0.6.1 trở lên mã hóa âm thanh. Omi giải mã âm thanh trên điện thoại này bằng khóa của vòng đeo tay của bạn. Vòng đeo tay đã có khóa sẽ không nhận khóa mới, vì vậy Omi cần khóa mà vòng đang dùng. Hãy lấy khóa bằng thông tin đăng nhập Bee hoặc dán khóa nếu bạn đã có. Khóa chỉ cần lấy một lần và sau đó được dùng lại.';
 

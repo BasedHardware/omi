@@ -17666,6 +17666,9 @@ class AppLocalizationsId extends AppLocalizations {
   String get beeAudioKeyTitle => 'Kunci audio Bee';
 
   @override
+  String get beeAudioUnreadable => 'Omi tidak dapat membaca audio gelang ini, jadi tidak ada yang direkam.';
+
+  @override
   String get beeAudioKeyIntro =>
       'Firmware Bee 0.6.1 dan yang lebih baru mengenkripsi audio. Omi mendekripsinya di ponsel ini dengan kunci gelang Anda. Gelang yang sudah memiliki kunci tidak akan menerima kunci baru, jadi Omi memerlukan kunci yang sudah digunakannya. Ambil kunci dengan login Bee Anda, atau tempel jika Anda memilikinya. Kunci hanya perlu diambil sekali dan digunakan kembali setelahnya.';
 

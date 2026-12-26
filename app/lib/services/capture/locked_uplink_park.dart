@@ -231,6 +231,11 @@ class LockedUplinkPark {
   /// recheck finds it cannot. Reopening the live socket for those seconds would only wake the radio.
   bool get defersUplink => _uplinkOwed;
 
+  /// Starts holding frames that have no durable copy until the live socket is back.
+  void awaitReconnect() {
+    if (!_closed) _awaitingReconnect = true;
+  }
+
   /// Holds a WAL-refused frame while the uplink recovers after leaving the park.
   void holdRefusedFrame(List<int> payload) {
     if (_closed) return;

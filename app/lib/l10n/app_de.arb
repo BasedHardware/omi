@@ -5262,6 +5262,7 @@
     "storageDeleteAllBackupsNote": "Löscht auch {duration} an Backups gespeicherter Unterhaltungen. Kurze Lücken, die die Transkription auf dem Gerät verpasst hat, lassen sich danach nicht wiederherstellen.",
     "diagnosticsHistoryUnavailable": "Verbindungsverlauf nicht verfügbar",
     "beeAudioKeyTitle": "Bee-Audioschlüssel",
+    "beeAudioUnreadable": "Omi kann die Audiodaten dieses Armbands nicht lesen, daher wird nichts aufgenommen.",
     "beeAudioKeyIntro": "Bee-Firmware ab 0.6.1 verschlüsselt Audio. Omi entschlüsselt es auf diesem Telefon mit dem Schlüssel Ihres Armbands. Ein Armband, das bereits einen Schlüssel hat, akzeptiert keinen neuen, daher braucht Omi den Schlüssel, den es bereits verwendet. Rufen Sie ihn mit Ihrem Bee-Login ab oder fügen Sie ihn ein, wenn Sie ihn haben. Ein Schlüssel muss nur einmal abgerufen werden und wird danach wiederverwendet.",
     "beeAudioKeyStoredNone": "Kein Schlüssel für dieses Armband gespeichert",
     "beeAudioKeyStoredToken": "Gespeichert: vollständiges Bee-Schlüsseltoken",

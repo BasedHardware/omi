@@ -5262,6 +5262,7 @@
     "storageDeleteAllBackupsNote": "Raderar även säkerhetskopior av sparade konversationer ({duration}). Korta avbrott som transkriptionen på enheten missade kan inte återställas efteråt.",
     "diagnosticsHistoryUnavailable": "Anslutningshistorik är inte tillgänglig",
     "beeAudioKeyTitle": "Bee-ljudnyckel",
+    "beeAudioUnreadable": "Omi kan inte läsa ljudet från det här armbandet, så inget spelas in.",
     "beeAudioKeyIntro": "Bee-firmware 0.6.1 och senare krypterar ljud. Omi dekrypterar det på den här telefonen med armbandets nyckel. Ett armband som redan har en nyckel tar inte emot en ny, så Omi behöver nyckeln som armbandet redan använder. Hämta den med din Bee-inloggning eller klistra in den om du har den. En nyckel behöver bara hämtas en gång och återanvänds sedan.",
     "beeAudioKeyStoredNone": "Ingen nyckel sparad för det här armbandet",
     "beeAudioKeyStoredToken": "Sparad: fullständig Bee-nyckeltoken",

@@ -5262,6 +5262,7 @@
     "storageDeleteAllBackupsNote": "Kustutab ka {duration} salvestatud vestluste varukoopiaid. Lühikesi katkeid, mida seadmesisene transkriptsioon vahele jätnud on, ei saa hiljem enam taastada.",
     "diagnosticsHistoryUnavailable": "Ühenduse ajalugu pole saadaval",
     "beeAudioKeyTitle": "Bee helivõti",
+    "beeAudioUnreadable": "Omi ei suuda selle käevõru heli lugeda, seega ei salvestata midagi.",
     "beeAudioKeyIntro": "Bee püsivara 0.6.1 ja uuemad krüpteerivad heli. Omi dekrüpteerib selle selles telefonis teie käevõru võtmega. Käevõru, millel on juba võti, uut võtit vastu ei võta, seega vajab Omi võtit, mida käevõru juba kasutab. Hankige see oma Bee sisselogimisega või kleepige, kui see on teil olemas. Võti tuleb hankida ainult üks kord, seejärel kasutatakse seda uuesti.",
     "beeAudioKeyStoredNone": "Selle käevõru jaoks pole võtit salvestatud",
     "beeAudioKeyStoredToken": "Salvestatud: täielik Bee võtmeluba",

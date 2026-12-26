@@ -17364,6 +17364,9 @@ class AppLocalizationsJa extends AppLocalizations {
   String get beeAudioKeyTitle => 'Bee オーディオキー';
 
   @override
+  String get beeAudioUnreadable => 'Omi はこのブレスレットの音声を読み取れないため、何も録音されていません。';
+
+  @override
   String get beeAudioKeyIntro =>
       'Bee ファームウェア 0.6.1 以降は音声を暗号化します。Omi はブレスレットのキーを使ってこのスマートフォン上で復号します。すでにキーを持つブレスレットは新しいキーを受け付けないため、Omi には現在使用中のキーが必要です。Bee のログイン情報で取得するか、お持ちの場合は貼り付けてください。キーの取得は一度だけで、その後は再利用されます。';
 

@@ -17656,6 +17656,9 @@ class AppLocalizationsFi extends AppLocalizations {
   String get beeAudioKeyTitle => 'Bee-ääniavain';
 
   @override
+  String get beeAudioUnreadable => 'Omi ei pysty lukemaan tämän rannekkeen ääntä, joten mitään ei tallenneta.';
+
+  @override
   String get beeAudioKeyIntro =>
       'Bee-laiteohjelmisto 0.6.1 ja uudemmat salaavat äänen. Omi purkaa salauksen tässä puhelimessa rannekkeesi avaimella. Ranneke, jolla on jo avain, ei hyväksy uutta, joten Omi tarvitsee avaimen, jota ranneke jo käyttää. Hae se Bee-kirjautumisellasi tai liitä se, jos sinulla on se. Avain haetaan vain kerran, ja sen jälkeen sitä käytetään uudelleen.';
 

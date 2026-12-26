@@ -17807,6 +17807,9 @@ class AppLocalizationsFr extends AppLocalizations {
   String get beeAudioKeyTitle => 'Clé audio Bee';
 
   @override
+  String get beeAudioUnreadable => 'Omi ne peut pas lire l\'audio de ce bracelet, donc rien n\'est enregistré.';
+
+  @override
   String get beeAudioKeyIntro =>
       'Le firmware Bee 0.6.1 et ultérieur chiffre l\'audio. Omi le déchiffre sur ce téléphone avec la clé de votre bracelet. Un bracelet qui a déjà une clé n\'en accepte pas de nouvelle, donc Omi a besoin de la clé qu\'il utilise déjà. Récupérez-la avec vos identifiants Bee, ou collez-la si vous l\'avez. La clé ne doit être récupérée qu\'une fois, puis elle est réutilisée.';
 

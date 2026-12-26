@@ -17789,6 +17789,10 @@ class AppLocalizationsDe extends AppLocalizations {
   String get beeAudioKeyTitle => 'Bee-Audioschlüssel';
 
   @override
+  String get beeAudioUnreadable =>
+      'Omi kann die Audiodaten dieses Armbands nicht lesen, daher wird nichts aufgenommen.';
+
+  @override
   String get beeAudioKeyIntro =>
       'Bee-Firmware ab 0.6.1 verschlüsselt Audio. Omi entschlüsselt es auf diesem Telefon mit dem Schlüssel Ihres Armbands. Ein Armband, das bereits einen Schlüssel hat, akzeptiert keinen neuen, daher braucht Omi den Schlüssel, den es bereits verwendet. Rufen Sie ihn mit Ihrem Bee-Login ab oder fügen Sie ihn ein, wenn Sie ihn haben. Ein Schlüssel muss nur einmal abgerufen werden und wird danach wiederverwendet.';
 

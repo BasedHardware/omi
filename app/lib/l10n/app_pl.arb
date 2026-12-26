@@ -5297,6 +5297,7 @@
     "storageDeleteAllBackupsNote": "Spowoduje to również usunięcie zapisanych kopii rozmów ({duration}). Krótkich luk, których transkrypcja na urządzeniu nie uchwyciła, nie będzie można już odzyskać.",
     "diagnosticsHistoryUnavailable": "Historia połączeń jest niedostępna",
     "beeAudioKeyTitle": "Klucz audio Bee",
+    "beeAudioUnreadable": "Omi nie może odczytać dźwięku z tej opaski, więc nic się nie nagrywa.",
     "beeAudioKeyIntro": "Oprogramowanie układowe Bee 0.6.1 i nowsze szyfruje dźwięk. Omi odszyfrowuje go na tym telefonie kluczem Twojej opaski. Opaska, która ma już klucz, nie przyjmie nowego, więc Omi potrzebuje klucza, którego opaska już używa. Pobierz go, logując się do Bee, lub wklej, jeśli go masz. Klucz wystarczy pobrać raz, potem jest używany ponownie.",
     "beeAudioKeyStoredNone": "Brak zapisanego klucza dla tej opaski",
     "beeAudioKeyStoredToken": "Zapisano: pełny token klucza Bee",

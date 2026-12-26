@@ -17739,6 +17739,9 @@ class AppLocalizationsCa extends AppLocalizations {
   String get beeAudioKeyTitle => 'Clau d\'àudio de Bee';
 
   @override
+  String get beeAudioUnreadable => 'Omi no pot llegir l\'àudio d\'aquesta polsera, així que no s\'està gravant res.';
+
+  @override
   String get beeAudioKeyIntro =>
       'El firmware de Bee 0.6.1 i posteriors xifra l\'àudio. Omi el desxifra en aquest telèfon amb la clau de la vostra polsera. Una polsera que ja té una clau no n\'acceptarà una de nova, així que Omi necessita la clau que ja fa servir. Obteniu-la amb el vostre inici de sessió de Bee o enganxeu-la si ja la teniu. Només cal obtenir la clau una vegada i després es reutilitza.';
 

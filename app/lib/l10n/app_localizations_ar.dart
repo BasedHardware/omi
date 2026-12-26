@@ -17532,6 +17532,9 @@ class AppLocalizationsAr extends AppLocalizations {
   String get beeAudioKeyTitle => 'مفتاح صوت Bee';
 
   @override
+  String get beeAudioUnreadable => 'لا يستطيع Omi قراءة صوت هذا السوار، لذلك لا يتم تسجيل أي شيء.';
+
+  @override
   String get beeAudioKeyIntro =>
       'يشفّر البرنامج الثابت لـ Bee بالإصدار 0.6.1 وما بعده الصوت. يفك Omi تشفيره على هذا الهاتف باستخدام مفتاح سوارك. السوار الذي لديه مفتاح بالفعل لا يقبل مفتاحًا جديدًا، لذا يحتاج Omi إلى المفتاح الذي يستخدمه حاليًا. اجلبه بتسجيل دخولك إلى Bee، أو الصقه إن كان لديك. يكفي جلب المفتاح مرة واحدة، ثم يُعاد استخدامه بعد ذلك.';
 

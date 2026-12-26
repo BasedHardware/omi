@@ -12736,6 +12736,7 @@
     "storageDeleteAllBackupsNote": "Tatanggalin din nito ang {duration} na backup ng naka-save na pag-uusap. Hindi na maibabalik pagkatapos ang mga maikling bahaging hindi nahuli ng on-device transcription.",
     "diagnosticsHistoryUnavailable": "Hindi available ang kasaysayan ng koneksyon",
     "beeAudioKeyTitle": "Bee audio key",
+    "beeAudioUnreadable": "Hindi mabasa ng Omi ang audio ng bracelet na ito, kaya walang nare-record.",
     "beeAudioKeyIntro": "Ini-encrypt ng Bee firmware 0.6.1 at mas bago ang audio. Dine-decrypt ito ng Omi sa teleponong ito gamit ang key ng iyong bracelet. Hindi tatanggap ng bagong key ang bracelet na may key na, kaya kailangan ng Omi ang key na ginagamit na nito. Kunin ito gamit ang iyong Bee login, o i-paste kung mayroon ka na. Isang beses lang kailangang kunin ang key at muli itong gagamitin pagkatapos.",
     "beeAudioKeyStoredNone": "Walang naka-save na key para sa bracelet na ito",
     "beeAudioKeyStoredToken": "Naka-save: buong Bee key token",

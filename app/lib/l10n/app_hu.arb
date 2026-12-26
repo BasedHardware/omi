@@ -5355,6 +5355,7 @@
     "storageDeleteAllBackupsNote": "Emellett a mentett beszélgetések biztonsági mentéseit is törli ({duration}). Az eszközön készült átirat által kihagyott rövid kimaradt részek nem lesznek utólag helyreállíthatók.",
     "diagnosticsHistoryUnavailable": "A kapcsolatelőzmények nem érhetők el",
     "beeAudioKeyTitle": "Bee hangkulcs",
+    "beeAudioUnreadable": "Az Omi nem tudja olvasni ennek a karkötőnek a hangját, ezért semmi sem kerül rögzítésre.",
     "beeAudioKeyIntro": "A Bee 0.6.1-es és újabb firmware titkosítja a hangot. Az Omi ezen a telefonon fejti vissza a karkötőd kulcsával. Az a karkötő, amelynek már van kulcsa, nem fogad el újat, ezért az Omi-nak arra a kulcsra van szüksége, amelyet a karkötő már használ. Kérd le a Bee-bejelentkezéseddel, vagy illeszd be, ha megvan. A kulcsot csak egyszer kell lekérni, utána újra felhasználható.",
     "beeAudioKeyStoredNone": "Ehhez a karkötőhöz nincs mentett kulcs",
     "beeAudioKeyStoredToken": "Mentve: teljes Bee-kulcstoken",

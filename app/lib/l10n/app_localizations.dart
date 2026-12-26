@@ -30759,6 +30759,12 @@ abstract class AppLocalizations {
   /// **'Bee audio key'**
   String get beeAudioKeyTitle;
 
+  /// Subtitle of the 'Bee audio key' row on the device page while a connected Bee bracelet sends no audio Omi can read. The row opens the page that explains why.
+  ///
+  /// In en, this message translates to:
+  /// **'Omi can\'t read this bracelet\'s audio, so nothing is being recorded.'**
+  String get beeAudioUnreadable;
+
   /// Explanation at the top of the Bee audio key page.
   ///
   /// In en, this message translates to:

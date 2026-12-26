@@ -268,7 +268,10 @@ extension _CaptureUplinkPolicy on CaptureController {
   bool get _shouldReconnectTranscriptionSocket {
     // locked_uplink_park: no keepalive or recovery reconnects.
     if (_lockedPark.parked || _lockedPark.defersUplink) return false;
-    final activeDeviceCapture = _recordingDevice != null && recordingState == RecordingState.deviceRecord && !isPaused;
+    // The server closes a socket that hears nothing after 90 s and files an empty conversation for
+    // each one opened, so a silent Bee's socket waits for its next sound (_noteBeeSound).
+    final activeDeviceCapture =
+        _recordingDevice != null && recordingState == RecordingState.deviceRecord && !isPaused && !_beeSilent;
     return _microphone != null || activeDeviceCapture || recordingState == RecordingState.systemAudioRecord;
   }
 

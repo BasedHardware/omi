@@ -4,6 +4,9 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/backend/schema/bt_device/bt_device.dart';
+import 'package:omi/services/devices/connectors/bee_connection.dart';
+import 'package:omi/services/on_device/on_device_settings.dart';
+import 'package:omi/services/on_device/on_device_transcription_controller.dart';
 import 'package:omi/utils/enums.dart';
 import 'package:omi/services/sockets/pure_socket.dart';
 import 'package:omi/services/wals/recording_transfer_coordinator.dart';
@@ -11,6 +14,7 @@ import 'package:omi/services/wals/sync_wake_scope.dart';
 
 import '../../support/capture/capture_replay_world.dart';
 import '../../support/capture/scripted_device_connection.dart';
+import '../../support/on_device_fakes.dart';
 
 /// Live-capture recovery after the 2026-10-20 incident: a server close, a
 /// network handover and a reconnect during an upload pass each left a
@@ -202,6 +206,152 @@ void main() {
       await world.elapse(const Duration(seconds: 2));
       expect(world.sockets.length, before);
     });
+  });
+
+  group('a Bee\'s socket follows its sound', () {
+    final bee = BtDevice(id: 'bee-1', name: 'Bee', type: DeviceType.bee, rssi: -40);
+    void status(BeeEncryptionStatus? value) =>
+        BeeDeviceConnection.encryptionStatus.value = value == null ? const {} : {bee.id: value};
+
+    Future<void> connectBee(BeeEncryptionStatus? value) async {
+      await disconnect();
+      status(value);
+      world.deviceConnection = ScriptedDeviceConnection();
+      await world.controller.streamDeviceRecording(device: bee);
+      await world.settle();
+      expect(world.socket!.status, PureSocketStatus.connected);
+    }
+
+    Future<void> serverClosesSilentSocket() async {
+      world.socket!.emitClose(1001);
+      await world.settle();
+      await world.elapse(const Duration(seconds: 20));
+    }
+
+    tearDown(() => status(null));
+
+    for (final value in [
+      BeeEncryptionStatus.awaitingAudio,
+      BeeEncryptionStatus.sealedNoKey,
+      BeeEncryptionStatus.keyDoesNotDecrypt,
+    ]) {
+      test('opens no new socket after the server closes the silent one (${value.name})', () async {
+        await connectBee(value);
+        final before = world.sockets.length;
+
+        await serverClosesSilentSocket();
+        for (var minute = 0; minute < 10; minute++) {
+          await world.elapse(const Duration(minutes: 1));
+        }
+        world.emitNetworkChange();
+        await world.settle();
+        await world.elapse(const Duration(seconds: 20));
+
+        expect(world.sockets.length, before);
+      });
+    }
+
+    // An encrypted bracelet turns ready; plain firmware clears its status.
+    for (final readable in [BeeEncryptionStatus.ready, null]) {
+      test('reopens the socket on the first readable frame (${readable?.name ?? 'plain audio'})', () async {
+        await connectBee(BeeEncryptionStatus.awaitingAudio);
+        await serverClosesSilentSocket();
+        final before = world.sockets.length;
+
+        // The status turns readable inside the first decoded packet, before capture gets that packet.
+        status(readable);
+        for (var frame = 1; frame <= 3; frame++) {
+          world.deviceConnection!.emitRawAudio([0xFF, 0xF1, 0, 0, frame]);
+        }
+        await world.settle();
+        await world.elapse(const Duration(seconds: 1));
+        world.deviceConnection!.emitRawAudio([0xFF, 0xF1, 0, 0, 4]);
+        await world.settle();
+
+        expect(world.sockets.length, before + 1);
+        expect(world.socket!.status, PureSocketStatus.connected);
+        expect(world.socket!.sentBinary.map((packet) => packet.last), [1, 2, 3, 4],
+            reason: 'INV-CAP-1: frames that arrive while the socket reopens are kept, in order');
+      });
+    }
+
+    for (final value in [null, ...BeeEncryptionStatus.values]) {
+      test('reconnects while sound arrives, whatever the setup says (${value?.name ?? 'plain'})', () async {
+        await connectBee(value);
+        world.deviceConnection!.emitRawAudio([0xFF, 0xF1, 0, 0, 1]);
+        await world.settle();
+        final before = world.sockets.length;
+        await serverClosesSilentSocket();
+        expect(world.sockets.length, before + 1);
+        world.deviceConnection!.emitRawAudio([0xFF, 0xF1, 0, 0, 2]);
+        await world.settle();
+        expect(world.socket!.sentBinary.map((packet) => packet.last), [2]);
+      });
+    }
+
+    test('sound held offline still goes out after the Bee falls silent', () async {
+      await connectBee(null);
+      await serverClosesSilentSocket();
+      world.setConnected(false);
+      world.deviceConnection!.emitRawAudio([0xFF, 0xF1, 0, 0, 1]);
+      await world.settle();
+      for (var minute = 0; minute < 5; minute++) {
+        await world.elapse(const Duration(minutes: 1));
+      }
+      world.setConnected(true);
+      for (var minute = 0; minute < 5; minute++) {
+        await world.elapse(const Duration(minutes: 1));
+      }
+      expect(world.socket!.sentBinary.map((packet) => packet.last), [1]);
+    });
+
+    test('held sound never reaches the recording of a device connected next', () async {
+      await connectBee(null);
+      await serverClosesSilentSocket();
+      world.setConnected(false);
+      world.deviceConnection!.emitRawAudio([0xFF, 0xF1, 0, 0, 1]);
+      await world.elapse(const Duration(seconds: 20));
+      world.setConnected(true);
+      final before = world.sockets.length;
+      final omi = BtDevice(id: 'omi-2', name: 'Omi', type: DeviceType.omi, rssi: -40);
+      world.deviceConnection = ScriptedDeviceConnection(orphanDeviceId: omi.id);
+      await world.controller.streamDeviceRecording(device: omi);
+      await world.settle();
+      await world.elapse(const Duration(seconds: 20));
+      expect(world.sockets.length, greaterThan(before));
+      expect(world.sockets.skip(before).expand((socket) => socket.transport.sentBinary), isEmpty);
+    });
+
+    for (final chosen in ['before the sound', 'while the sound is held', 'only while the sound came']) {
+      test('sound kept on this phone is not sent when the socket returns (chosen $chosen)', () async {
+        await connectBee(null);
+        final phone = OnDeviceTranscriptionController(
+            model: FakeOnDeviceModel(), power: FakePhonePowerSource(), manageNativeCustody: false);
+        final prior = OnDeviceTranscriptionController.instance;
+        OnDeviceTranscriptionController.instance = phone;
+        addTearDown(() {
+          OnDeviceTranscriptionController.instance = prior;
+          phone.dispose();
+        });
+        void keepOnPhone() => phone
+          ..debugActivate(settings: const OnDeviceSettings(enabled: true, saveLiveHours: true))
+          ..updateEntitlement(atCap: false, paid: true);
+        if (chosen != 'while the sound is held') keepOnPhone();
+        await serverClosesSilentSocket();
+        world.setConnected(false);
+        world.deviceConnection!.emitRawAudio([0xFF, 0xF1, 0, 0, 1]);
+        await world.settle();
+        if (chosen == 'while the sound is held') keepOnPhone();
+        if (chosen == 'only while the sound came') phone.updateEntitlement(atCap: false, paid: false);
+        expect(phone.shouldKeepAudioLocal, chosen != 'only while the sound came');
+        final before = world.sockets.length;
+        world.setConnected(true);
+        for (var i = 0; i < 6; i++) {
+          await world.elapse(const Duration(seconds: 20));
+        }
+        expect(world.sockets.skip(before).expand((socket) => socket.transport.sentBinary), isEmpty);
+      });
+    }
   });
 
   group('capture start during an upload pass', () {

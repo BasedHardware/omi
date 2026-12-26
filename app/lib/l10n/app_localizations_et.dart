@@ -17640,6 +17640,9 @@ class AppLocalizationsEt extends AppLocalizations {
   String get beeAudioKeyTitle => 'Bee helivõti';
 
   @override
+  String get beeAudioUnreadable => 'Omi ei suuda selle käevõru heli lugeda, seega ei salvestata midagi.';
+
+  @override
   String get beeAudioKeyIntro =>
       'Bee püsivara 0.6.1 ja uuemad krüpteerivad heli. Omi dekrüpteerib selle selles telefonis teie käevõru võtmega. Käevõru, millel on juba võti, uut võtit vastu ei võta, seega vajab Omi võtit, mida käevõru juba kasutab. Hankige see oma Bee sisselogimisega või kleepige, kui see on teil olemas. Võti tuleb hankida ainult üks kord, seejärel kasutatakse seda uuesti.';
 
