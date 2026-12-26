@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:typed_data';
 
+import 'package:clock/clock.dart';
 import 'package:fake_async/fake_async.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:omi/backend/preferences.dart';
@@ -20,6 +21,28 @@ void main() {
     SharedPreferences.setMockInitialValues({});
     await SharedPreferencesUtil.init();
     CustomSttLogService.instance.clear();
+  });
+
+  test('120 replies reach the same conversation when the last one arrives after Stop', () {
+    fakeAsync((async) {
+      final run = _Session(async);
+      for (var i = 1; i <= 120; i++) {
+        run.speak(seconds: 5);
+        async.elapse(const Duration(seconds: 5));
+        if (i == 120) {
+          run.stop();
+          run.speak(seconds: 5); // never admit audio after Stop
+          async.elapse(const Duration(milliseconds: 10080));
+          expect(run.stopped, isFalse);
+        }
+        run.provider.requests.last.answer('part $i');
+        async.flushMicrotasks();
+      }
+      expect(run.stopped, isTrue);
+      expect(run.provider.requests, hasLength(120));
+      expect(run.omi.words, [for (var i = 1; i <= 120; i++) 'part $i']);
+      expect(run.socket.transcriptIncomplete, isFalse);
+    });
   });
 
   test('a request already out when Stop is tapped still delivers its words, then the rest', () {
@@ -55,6 +78,7 @@ void main() {
       async.flushMicrotasks();
 
       expect(run.omi.words, ['bye']);
+      expect(run.socket.transcriptIncomplete, isFalse);
       expect(run.stopped, isTrue);
     });
   });
@@ -71,7 +95,60 @@ void main() {
     });
   });
 
-  test('a provider that never answers holds Stop for ten seconds in all, and its late answer is dropped', () {
+  test('Stop counts time spent saving the audio against the same deadline', () {
+    fakeAsync((async) {
+      final run = _Session(async);
+      run.speak(seconds: 2);
+      run.socket.prepareForStop(clock.now().subtract(const Duration(seconds: 4)), () => true);
+      run.stop();
+      async.elapse(const Duration(milliseconds: 10999));
+      expect(run.stopped, isFalse);
+      async.elapse(const Duration(milliseconds: 1));
+      expect(run.stopped, isTrue);
+      expect(run.socket.transcriptIncomplete, isTrue);
+    });
+  });
+
+  test('a result arriving on resume after the deadline cannot race the suspended timer', () {
+    fakeAsync((async) {
+      final run = _Session(async);
+      run.speak(seconds: 2);
+      final tappedAt = clock.now();
+      run.socket.prepareForStop(tappedAt, () => true);
+      var now = tappedAt;
+      withClock(Clock(() => now), () {
+        run.stop();
+        now = tappedAt.add(const Duration(seconds: 18));
+        run.provider.requests.single.answer('late');
+        async.flushMicrotasks();
+      });
+      expect(run.omi.words, isEmpty);
+      expect(run.socket.transcriptIncomplete, isTrue);
+      expect(run.stopped, isTrue);
+    });
+  });
+
+  test('601 seconds of 16 kHz PCM stays partial even if every remaining request succeeds', () {
+    fakeAsync((async) {
+      final run = _Session(async);
+      final primary = run.socket.primarySocket as PurePollingSocket;
+      for (var second = 0; second < 601; second++) {
+        run.speak(seconds: 1);
+      }
+      expect(primary.audioOffset, 1);
+      expect(primary.bufferedBytes, 600 * _rate * 2);
+      run.stop();
+      for (var part = 0; part < 10; part++) {
+        run.provider.requests[part].answer('minute $part');
+        async.flushMicrotasks();
+      }
+      expect(run.stopped, isTrue);
+      expect(run.omi.words, hasLength(10));
+      expect(run.socket.transcriptIncomplete, isTrue);
+    });
+  });
+
+  test('a provider that never answers holds Stop for fifteen seconds in all, and its late answer is dropped', () {
     fakeAsync((async) {
       final run = _Session(async);
       run.speak(seconds: 5);
@@ -79,10 +156,11 @@ void main() {
       run.speak(seconds: 2);
 
       run.stop();
-      async.elapse(const Duration(milliseconds: 9900));
+      async.elapse(const Duration(milliseconds: 14999));
       expect(run.stopped, isFalse);
-      async.elapse(const Duration(milliseconds: 200));
+      async.elapse(const Duration(milliseconds: 1));
       expect(run.stopped, isTrue);
+      expect(run.socket.transcriptIncomplete, isTrue);
       expect(run.omi.status, PureSocketStatus.disconnected);
 
       run.provider.requests.single.answer('too late');
@@ -102,18 +180,19 @@ void main() {
       run.stop();
       async.elapse(const Duration(seconds: 8));
       run.provider.requests[0].answer('in time');
-      async.elapse(const Duration(milliseconds: 2100));
+      async.elapse(const Duration(milliseconds: 7100));
 
       expect(run.provider.requests, hasLength(2));
       expect(run.stopped, isTrue);
       expect(run.omi.words, ['in time']);
+      expect(run.socket.transcriptIncomplete, isTrue);
     });
   });
 
   group("Omi's connection is lost while the provider still works", () {
     /// Drops the connection, says five seconds that the provider hears, then two more.
     _Session dropped(FakeAsync async) {
-      final run = _Session(async);
+      final run = _Session(async, connectionLimit: const Duration(seconds: 10));
       run.omi.drop();
       run.speak(seconds: 5);
       async.elapse(const Duration(seconds: 5));
@@ -160,8 +239,9 @@ void main() {
         run.stop();
         run.omi.drop();
         run.provider.requests.single.answer('last words');
-        async.elapse(const Duration(seconds: 10));
+        async.elapse(const Duration(seconds: 15));
         expect(run.stopped, isTrue);
+        expect(run.socket.transcriptIncomplete, isTrue);
         expect(_lostCounts(), [1]);
       });
     });
@@ -251,13 +331,14 @@ List<int> _lostCounts() => [
 const _rate = 16000;
 
 class _Session {
-  _Session(this.async) {
+  _Session(this.async, {this.connectionLimit = AudioPollingConfig.defaultStopDrainLimit}) {
     socket.connect();
     async.flushMicrotasks();
     expect(socket.status, PureSocketStatus.connected);
   }
 
   final FakeAsync async;
+  final Duration connectionLimit;
   final provider = _ManualProvider();
   final omi = _OmiSocket();
   late final socket = CompositeTranscriptionSocket(
@@ -270,6 +351,7 @@ class _Session {
       sttProvider: provider,
     ),
     secondarySocket: omi,
+    stopDrainLimit: connectionLimit,
     forwardRawAudioToSecondary: false,
     keepPrimaryWhenSecondaryFails: true,
   );

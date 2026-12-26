@@ -9,6 +9,7 @@ import 'package:omi/backend/preferences.dart';
 import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/backend/schema/conversation.dart';
 import 'package:omi/services/audio_sources/audio_source.dart';
+import 'package:omi/services/capture/local_stt_custody.dart';
 import 'package:omi/services/wals/local_wal_sync.dart';
 import 'package:omi/services/wals/wal.dart';
 import 'package:omi/services/wals/wal_interfaces.dart';
@@ -93,6 +94,33 @@ void main() {
 
   Future<ConversationWalSnapshot> cut({String? recording = 'recording-1'}) async =>
       (await sync.finalizeAndSnapshotSession(sessionStartSeconds: getStart(), recordingSessionId: recording))!;
+
+  test('a clipped phone transcript marks its original cut only and survives reload', () async {
+    LocalSttCustody.selectedLocalRoute = true;
+    addTearDown(() => LocalSttCustody.selectedLocalRoute = false);
+    capture(0, 3);
+    final first = await cut();
+    capture(3, 2);
+    final second = await cut();
+    await first.keepIncompleteTranscript();
+    await sync.stampConversationSnapshot(first, 'first');
+    await sync.stampConversationSnapshot(second, 'second');
+    final disk = await WalFileManager.loadIndexedWals();
+    expect(disk.map((w) => (w.conversationId, w.onDeviceOnly, w.keptForTranscriptRecovery)),
+        [('first', true, true), ('second', true, false)]);
+  });
+
+  test('a failed incomplete marker is rolled back and can be retried', () async {
+    LocalSttCustody.selectedLocalRoute = true;
+    addTearDown(() => LocalSttCustody.selectedLocalRoute = false);
+    capture(0, 3);
+    final first = await cut();
+    failuresRemaining = 1;
+    await expectLater(first.keepIncompleteTranscript(), throwsA(isA<FileSystemException>()));
+    expect(sync.testWals.single.keptForTranscriptRecovery, isFalse);
+    await first.keepIncompleteTranscript();
+    expect((await WalFileManager.loadIndexedWals()).single.keptForTranscriptRecovery, isTrue);
+  });
 
   test('retrying a failed close keeps its exact audio, including after a second failure', () async {
     capture(0, 3);

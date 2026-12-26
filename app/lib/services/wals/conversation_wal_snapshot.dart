@@ -30,6 +30,33 @@ class ConversationWalSnapshot {
   final Map<Wal, String?> _walRecordings;
   String? _linkAwaitingSave;
 
+  /// Protect only this close's phone-only audio. Never requeue it as a new conversation.
+  Future<void> keepIncompleteTranscript() => _ledger._enqueueBuffer(() async {
+        if (!_ledger._ownsConversationSnapshot(this)) return;
+        final marked = <Wal>[];
+        for (final wal in _walRecordings.keys) {
+          if (!identical(_ledger._conversationWalReservations[wal], _reservation) ||
+              wal.recordingSessionId != _recordingSessionId ||
+              !_ledger._isTrackedWal(wal) ||
+              !_ledger._isLiveOnDeviceConfirmEligible(wal, _ownerUid) ||
+              wal.keptForTranscriptRecovery) {
+            continue;
+          }
+          wal.keptForTranscriptRecovery = true;
+          marked.add(wal);
+        }
+        if (marked.isEmpty) return;
+        try {
+          if (!await _ledger._saveWalsToFile(_generation)) throw StateError('Could not save transcript status');
+        } catch (_) {
+          for (final wal in marked) {
+            wal.keptForTranscriptRecovery = false;
+          }
+          rethrow;
+        }
+        if (_ledger._ownsConversationSnapshot(this)) _ledger._notifyUpdated(_generation);
+      });
+
   ConversationWalSnapshot._(
     this._ledger,
     this._generation,

@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:geolocator/geolocator.dart';
@@ -10,6 +11,9 @@ import 'package:omi/backend/schema/phone_call.dart';
 import 'package:omi/backend/schema/transcript_segment.dart';
 import 'package:omi/models/custom_stt_config.dart';
 import 'package:omi/models/stt_provider.dart';
+import 'package:omi/models/stt_result.dart';
+import 'package:omi/services/sockets/composite_transcription_socket.dart';
+import 'package:omi/services/sockets/pure_polling.dart';
 import 'package:omi/services/audio_sources/audio_source.dart';
 import 'package:omi/services/audio_sources/microphone_access.dart';
 import 'package:omi/services/audio_sources/microphone_input.dart';
@@ -52,6 +56,14 @@ class _Input implements MicrophoneInput {
   Future<void> stop() async => stopped = true;
 }
 
+class _HeldWords implements ISttProvider {
+  final reply = Completer<SttTranscriptionResult?>();
+  @override
+  Future<SttTranscriptionResult?> transcribe(Uint8List data, {double audioOffsetSeconds = 0}) => reply.future;
+  @override
+  void dispose() {}
+}
+
 class _Vad implements MobileBatchVad {
   @override
   Future<double> probability(List<int> opus) async => 1;
@@ -62,6 +74,67 @@ class _Vad implements MobileBatchVad {
 void main() {
   const phone = CustomSttConfig(provider: SttProvider.onDeviceWhisper, sendRawAudioToOmi: false);
 
+  for (final scenario in ['fast reply', 'timeout', 'new recording']) {
+    test('Finish releases the mic and waits only for its own words ($scenario)', () async {
+      final timeout = scenario == 'timeout';
+      final directory = await Directory.systemTemp.createTemp('mic-stop-tail-');
+      final input = _Input();
+      final world = await CaptureReplayWorld.boot(
+        tempDir: directory,
+        initialPrefs: {'uid': 'owner', 'customSttConfig': jsonEncode(phone.toJson())},
+        microphoneInput: () => input,
+      );
+      final provider = _HeldWords();
+      final primary = PurePollingSocket(config: const AudioPollingConfig(minBufferSizeBytes: 1), sttProvider: provider);
+      final socket = CompositeTranscriptionSocket(
+          primarySocket: primary,
+          secondarySocket: ScriptedPureSocket(),
+          stopDrainLimit: timeout ? const Duration(seconds: 1) : AudioPollingConfig.defaultStopDrainLimit,
+          keepPrimaryWhenSecondaryFails: true,
+          forwardRawAudioToSecondary: false);
+      world.wrapSocket = (_) => socket;
+      addTearDown(() async {
+        if (!provider.reply.isCompleted) provider.reply.complete(null);
+        await world.dispose();
+        await directory.delete(recursive: true);
+      });
+      await world.controller.startPhoneMic();
+      input.frame(0);
+      final last = primary.flushNow();
+      final finished = Completer<void>();
+      world.onProcessInProgress = finished.complete;
+      final answer = await world.controller.finishCaptureWithOutcome().timeout(const Duration(seconds: 3));
+      expect(answer.awaitingLastWords, isTrue);
+      expect(input.stopped, isTrue);
+      expect(world.controller.canStartPhoneMic, isTrue);
+      expect(world.processCalls, 0);
+      input.frame(160);
+      final rows = await WalFileManager.loadIndexedWals();
+      expect(rows.single.totalFrames, 1, reason: 'no audio accepted after Stop');
+      if (scenario != 'new recording') {
+        if (!timeout) {
+          provider.reply.complete(SttTranscriptionResult(segments: [SttSegment(text: 'last', start: 0, end: 1)]));
+        }
+        await finished.future.timeout(const Duration(seconds: 3));
+        expect(socket.transcriptIncomplete, timeout);
+        final saved = (await WalFileManager.loadIndexedWals()).single;
+        expect(saved.onDeviceOnly, isTrue);
+        expect(saved.keptForTranscriptRecovery, timeout);
+        expect(saved.totalFrames, 1);
+        expect(world.processCalls, 1);
+        return;
+      }
+      world.wrapSocket = null;
+      await world.controller.startPhoneMic();
+      provider.reply.complete(SttTranscriptionResult(segments: [SttSegment(text: 'last', start: 0, end: 1)]));
+      await last;
+      await socket.stop();
+      expect(socket.transcriptIncomplete, isTrue);
+      expect(world.processCalls, 0);
+      expect(world.socket!.closeCalls, 0);
+      await world.controller.stopPhoneMic();
+    });
+  }
   test('offline mic protects the first frame and separates local audio across rapid switches', () async {
     final directory = await Directory.systemTemp.createTemp('mic-offline-route-');
     final input = _Input();

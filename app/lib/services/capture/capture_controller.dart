@@ -4541,7 +4541,7 @@ class CaptureController extends ChangeNotifier
         return;
       }
       _resetLiveConversationWindow();
-      final Future<InProgressProcessOutcome> request = _processInProgressOutcomeOverride != null
+      Future<InProgressProcessOutcome> process() => _processInProgressOutcomeOverride != null
           ? _processInProgressOutcomeOverride!()
           : _processInProgressConversationOverride != null
               ? _processInProgressConversationOverride!().then((result) =>
@@ -4555,10 +4555,39 @@ class CaptureController extends ChangeNotifier
                   endLane: endLane,
                   endBarrier: end?.barrier,
                   sendRequest: _processRequestSender);
+      // StopPhoneLiveStage has already turned off input and verified the disk copy. Release the
+      // coordinator now. Only the old socket and its own Process Now request wait for the text.
+      final tail = manualFinish ? _finishPhoneTranscript(close, endTappedAt) : null;
+      final Future<InProgressProcessOutcome?> request;
+      if (tail == null) {
+        final immediate = process();
+        request = immediate;
+        if (confirmedProcessing) _lastProcessRequest = immediate;
+        _processInFlight = immediate.then((_) {}, onError: (_) {});
+      } else {
+        if (confirmedProcessing) {
+          _lastProcessRequest = Future.value(const InProgressProcessOutcome(awaitingLastWords: true));
+        }
+        _processInFlight = null;
+        request = tail.then<InProgressProcessOutcome?>((current) {
+          if (!current || lifetime.isClosed || !_closeStoreIsCurrent(close) || superseded()) return null;
+          return process();
+        });
+      }
       requestAdmitted = true;
-      if (confirmedProcessing) _lastProcessRequest = request;
-      _processInFlight = request.then((_) {}, onError: (_) {});
       request.then<void>((outcome) async {
+        if (outcome == null) {
+          // Retiring an old session is expected if another recording started while we waited.
+          close.bind(null);
+          _pendingProcessCloses.remove(close);
+          if (_captureControllerDisposed || !_closeStoreIsCurrent(close) || lifetime.isClosed) return;
+          if (ordinal == _endOrdinal) forget();
+          actions.onManualFinishSettled(placeholder, null, showFailure: false);
+          if (placeholderOwner == _processingPlaceholderOwner) {
+            actions.removeProcessingConversation(OptimisticProcessingPlaceholder.id);
+          }
+          return;
+        }
         forget();
         // Bind before any asynchronous publication and before awaiting the ordered stamp slot.
         final saved = outcome.response?.conversation;

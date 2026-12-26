@@ -1,0 +1,12 @@
+{
+  "version": 1,
+  "images": [
+    {
+      "file": "001-mobile-android-partial-recording.png",
+      "platform": "mobile-android",
+      "description": "Conversation header after a phone-only transcription times out, rendered with synthetic audio metadata",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    }
+  ]
+}

@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:typed_data';
 
+import 'package:clock/clock.dart';
 import 'package:omi/models/stt_result.dart';
 import 'package:omi/services/on_device/on_device_usage.dart';
 import 'package:omi/services/sockets/local_stt_failure.dart';
@@ -27,6 +28,7 @@ class AudioPollingConfig {
   // requests of this size, instead of as one upload past the provider's size limit.
   final Duration maxRequestAudio;
   // How long stop() waits, in all, for the provider to answer for the last words.
+  static const defaultStopDrainLimit = Duration(seconds: 15);
   final Duration stopDrainLimit;
 
   const AudioPollingConfig({
@@ -36,7 +38,7 @@ class AudioPollingConfig {
     this.transcoder,
     this.maxBufferBytes = 19200000,
     this.maxRequestAudio = const Duration(seconds: 60),
-    this.stopDrainLimit = const Duration(seconds: 10),
+    this.stopDrainLimit = defaultStopDrainLimit,
   });
 }
 
@@ -150,6 +152,9 @@ class PurePollingSocket implements IPureSocket {
   final List<Uint8List> _audioFrames = [];
   // The request that is out, if any. One at a time.
   Future<bool>? _running;
+  bool _stopping = false;
+  bool _incomplete = false;
+  bool get transcriptIncomplete => _incomplete;
   LocalSttFailure? localFailure;
   DateTime? _nextRecoveryProbe;
   int _connectionGeneration = 0;
@@ -191,6 +196,8 @@ class PurePollingSocket implements IPureSocket {
     final serviceId = config.serviceId ?? 'Polling';
     CustomSttLogService.instance.info(serviceId, 'Connecting...');
     _status = PurePollingStatus.connecting;
+    _incomplete = false;
+    _stopping = false;
     _nextAttemptAt = null; // A reconnect is a fresh start for the provider too.
 
     try {
@@ -289,6 +296,7 @@ class PurePollingSocket implements IPureSocket {
       try {
         audioData = config.transcoder!.transcodeFrames(frames);
       } catch (e, trace) {
+        _incomplete = true;
         Logger.debug("[Polling] Transcoding error: $e");
         onError(e, trace);
         return false;
@@ -427,6 +435,7 @@ class PurePollingSocket implements IPureSocket {
   /// Audio the provider refused is not sent again. The timeline still moves past it so the next
   /// chunk keeps its true start time.
   void _dropRejectedFrames(List<Uint8List> frames, SttProviderFailure failure) {
+    _incomplete = true;
     final droppedBytes = frames.fold<int>(0, (sum, frame) => sum + frame.length);
     _audioOffsetSeconds += _sourceSeconds(frames);
     final serviceId = config.serviceId ?? 'Polling';
@@ -475,6 +484,7 @@ class PurePollingSocket implements IPureSocket {
       serviceId,
       'Buffer cap exceeded while transcription was behind, dropped $droppedBytes bytes of oldest audio',
     );
+    _incomplete = true;
     DebugLogManager.logWarning('polling_socket_buffer_overflow', {
       'service_id': serviceId,
       'dropped_bytes': droppedBytes,
@@ -487,15 +497,18 @@ class PurePollingSocket implements IPureSocket {
   /// One last attempt for what is buffered, a bounded request at a time, stopping at a failure.
   /// [joinRunning] first lets the request that is out finish: it holds words said just before Stop.
   /// The whole wait shares one [AudioPollingConfig.stopDrainLimit]; closing drops any later answer.
-  Future<void> _drainAndClose({required bool joinRunning}) async {
+  Future<void> _drainAndClose({required bool joinRunning, DateTime? deadline}) async {
     _bufferFlushTimer?.cancel();
-    var expired = false;
+    final limit = deadline?.difference(clock.now()) ?? config.stopDrainLimit;
+    var expired = limit <= Duration.zero;
     Future<void> drain() async {
       if (joinRunning) await _running;
-      while (!expired && await _flushBuffer(force: true, last: true)) {}
+      while (!expired &&
+          (deadline == null || clock.now().isBefore(deadline)) &&
+          await _flushBuffer(force: true, last: true)) {}
     }
 
-    await drain().timeout(config.stopDrainLimit, onTimeout: () => expired = true);
+    if (!expired) await drain().timeout(limit, onTimeout: () => expired = true);
     onDeviceUsage?.flush();
 
     _connectionGeneration++;
@@ -505,9 +518,13 @@ class PurePollingSocket implements IPureSocket {
   }
 
   @override
-  Future stop() async {
+  Future stop({DateTime? deadline}) async {
     DebugLogManager.logEvent('polling_socket_stopping', {'service_id': config.serviceId ?? 'Polling'});
-    await _drainAndClose(joinRunning: true);
+    _stopping = true;
+    final ownLimit = clock.now().add(config.stopDrainLimit);
+    await _drainAndClose(
+        joinRunning: true, deadline: deadline != null && deadline.isBefore(ownLimit) ? deadline : ownLimit);
+    if (_running != null || _retry != null || (_audioFrames.isNotEmpty && _tailIsAudible)) _incomplete = true;
     _audioFrames.clear();
     _frameBytes = 0;
     _retry = null;
@@ -545,6 +562,7 @@ class PurePollingSocket implements IPureSocket {
 
   @override
   void send(dynamic message) {
+    if (_stopping) return;
     if (message is Uint8List) {
       _audioFrames.add(message);
       _frameBytes += message.length;

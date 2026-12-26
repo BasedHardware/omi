@@ -280,6 +280,7 @@ class CaptureReplayWorld {
   late StreamController<void> networkChangeStream;
   late RecordingTransferCoordinator coordinator;
   ScriptedPureSocket? socket;
+  IPureSocket Function(ScriptedPureSocket)? wrapSocket;
   int socketCreates = 0;
   bool autoUploadAllowed = true;
 
@@ -751,7 +752,7 @@ class _ReplayCaptureController extends CaptureProvider {
       sampleRate,
       codec,
       language,
-      transport,
+      world.wrapSocket?.call(transport) ?? transport,
       source: source,
       clientConversationId: clientConversationId,
       customSttMode: customSttConfig?.isEnabled ?? false,

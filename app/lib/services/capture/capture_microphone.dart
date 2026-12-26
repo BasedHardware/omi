@@ -34,6 +34,28 @@ extension _MicrophoneCapture on CaptureController {
     }
   }
 
+  Future<bool>? _finishPhoneTranscript(_ConversationClose close, DateTime tappedAt) {
+    if (!_capture.state.phoneOwns || _microphone != null || !close.customStt) return null;
+    final socket = _socket?.socket;
+    if (socket is! CompositeTranscriptionSocket || customSttPollingSocket(socket) == null) return null;
+    final session = _capture.state.sessionSeq;
+    final owner = _preferences.uid;
+    bool current() =>
+        !_captureControllerDisposed &&
+        owner.isNotEmpty &&
+        owner == _preferences.uid &&
+        _closeStoreIsCurrent(close) &&
+        session == _capture.stagedReadModel.state.sessionSeq;
+    socket.prepareForStop(tappedAt, current);
+    return _abandonTranscriptionSocket(reason: 'microphone stopped', userStop: true).then((_) async {
+      if (socket.transcriptIncomplete && _closeStoreIsCurrent(close)) {
+        final cut = await close.snapshot;
+        if (cut != null && _closeStoreIsCurrent(close)) await cut.keepIncompleteTranscript();
+      }
+      return current();
+    });
+  }
+
   Future<void> _restoreMicrophonePolicy(bool? muted) async {
     final uid = _capture.state.active?.accountId;
     _recordingTelemetry.complete(reason: _micStopReason);

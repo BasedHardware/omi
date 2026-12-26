@@ -7,6 +7,7 @@ import 'package:clock/clock.dart';
 
 import 'package:omi/models/stt_provider.dart';
 import 'package:omi/services/custom_stt_log_service.dart';
+import 'package:omi/services/sockets/pure_polling.dart';
 import 'package:omi/services/sockets/pure_socket.dart';
 import 'package:omi/utils/debug_log_manager.dart';
 import 'package:omi/utils/hard_secret_detector.dart';
@@ -67,6 +68,18 @@ class CompositeTranscriptionSocket implements IPureSocket {
 
   /// How long [stop] waits, in all, for the primary's last transcript before closing the Omi socket.
   final Duration stopDrainLimit;
+  Future<void>? _stopping;
+  bool _incomplete = false;
+  bool get transcriptIncomplete =>
+      _incomplete || (primarySocket is PurePollingSocket && (primarySocket as PurePollingSocket).transcriptIncomplete);
+  // When the recorder has been released, this socket must not serve another account or capture.
+  bool Function()? _acceptsFinalWords;
+  DateTime? _deadlineAt;
+  void prepareForStop(DateTime tappedAt, bool Function() current) {
+    _acceptsFinalWords = current;
+    _deadlineAt = tappedAt.add(stopDrainLimit);
+  }
+
   bool _drainingPrimary = false;
 
   /// Text is all Omi gets, so Stop reconnects for the words it did not take: the audio may not be
@@ -92,7 +105,7 @@ class CompositeTranscriptionSocket implements IPureSocket {
     this.keepPrimaryWhenSecondaryFails = false,
     this.secondaryRetryInitialDelay = const Duration(seconds: 5),
     this.secondaryRetryMaxDelay = const Duration(seconds: 60),
-    this.stopDrainLimit = const Duration(seconds: 10),
+    this.stopDrainLimit = AudioPollingConfig.defaultStopDrainLimit,
   }) {
     _nextSecondaryRetryDelay = secondaryRetryInitialDelay;
     _primaryListener = _PrimarySocketListener(this);
@@ -118,6 +131,10 @@ class CompositeTranscriptionSocket implements IPureSocket {
 
     CustomSttLogService.instance.info('Composite', 'Connecting both sockets...');
     _status = PureSocketStatus.connecting;
+    _stopping = null;
+    _acceptsFinalWords = null;
+    _deadlineAt = null;
+    _incomplete = false;
     _dropUnsentTranscripts();
     // A reused composite must not carry degraded state (or a stale retry
     // timer) from a previous session.
@@ -200,6 +217,7 @@ class CompositeTranscriptionSocket implements IPureSocket {
     _pendingSuggestedTranscripts.clear();
     _pendingSuggestedTranscriptCharacters = 0;
     if (lost > 0) {
+      _incomplete = true;
       CustomSttLogService.instance
           .warning('Composite', 'Session ended with $lost transcript message(s) Omi did not take');
     }
@@ -234,7 +252,9 @@ class CompositeTranscriptionSocket implements IPureSocket {
   }
 
   @override
-  Future stop() async {
+  Future<void> stop() => _stopping ??= _stop();
+
+  Future<void> _stop() async {
     CustomSttLogService.instance.info('Composite', 'Stopping...');
     DebugLogManager.logEvent('composite_socket_stopping', {});
 
@@ -246,12 +266,16 @@ class CompositeTranscriptionSocket implements IPureSocket {
     _drainingPrimary = _keepsUnsentText || secondarySocket.status == PureSocketStatus.connected;
     if (!_keepsUnsentText) _clearDegraded();
     final deadline = Completer<void>();
-    final deadlineAt = clock.now().add(stopDrainLimit);
-    final limit = Timer(stopDrainLimit, deadline.complete);
+    final deadlineAt = _deadlineAt ??= clock.now().add(stopDrainLimit);
+    final remaining = deadlineAt.difference(clock.now());
+    final limit = Timer(remaining, deadline.complete);
     if (_secondaryDegraded) unawaited(_retrySecondary());
     try {
-      await Future.any([primarySocket.stop(), deadline.future]);
+      final primary = primarySocket;
+      final stopped = primary is PurePollingSocket ? primary.stop(deadline: deadlineAt) : primary.stop();
+      await Future.any([stopped, deadline.future]);
     } catch (e) {
+      _incomplete = true;
       CustomSttLogService.instance.warning('Composite', 'Primary did not stop cleanly: $e');
     }
     // One more try for the words that are left, within the same limit. A connection that is lost
@@ -263,11 +287,19 @@ class CompositeTranscriptionSocket implements IPureSocket {
       final wake = _stopWake = Completer<void>();
       await Future.any([wake.future, deadline.future]);
     }
-    limit.cancel();
+    if (deadline.isCompleted || !clock.now().isBefore(deadlineAt) || _acceptsFinalWords?.call() == false) {
+      _incomplete = true;
+    }
+    _acceptsFinalWords = null;
     _drainingPrimary = false;
     _clearDegraded();
     _dropUnsentTranscripts();
-    await secondarySocket.stop();
+    try {
+      // Closing the transport shares the same deadline as the recognizer.
+      await Future.any([secondarySocket.stop(), deadline.future]);
+    } finally {
+      limit.cancel();
+    }
   }
 
   void _enterDegraded(String reason) {
@@ -307,7 +339,9 @@ class CompositeTranscriptionSocket implements IPureSocket {
     _secondaryRetryTimer = Timer(delay, () => unawaited(_retrySecondary()));
   }
 
-  bool get _forwards => _status == PureSocketStatus.connected || _drainingPrimary;
+  bool get _forwards =>
+      _status == PureSocketStatus.connected ||
+      (_drainingPrimary && clock.now().isBefore(_deadlineAt!) && (_acceptsFinalWords?.call() ?? true));
 
   /// Joins the attempt that is under way.
   Future<void> _retrySecondary() {
@@ -480,6 +514,7 @@ class CompositeTranscriptionSocket implements IPureSocket {
         if (_unconfirmed.isNotEmpty) _awaitConfirmation(encoded);
       }
     } catch (e) {
+      _incomplete = true;
       CustomSttLogService.instance.error('Composite', 'Error forwarding transcript: $e');
     }
   }
@@ -487,6 +522,7 @@ class CompositeTranscriptionSocket implements IPureSocket {
   void _queueSuggestedTranscript(String message) {
     final length = message.length;
     if (length > _maxPendingSuggestedTranscriptCharacters) {
+      _incomplete = true;
       CustomSttLogService.instance.warning('Composite', 'Omi transcript buffer skipped an oversized message');
       return;
     }
@@ -500,6 +536,7 @@ class CompositeTranscriptionSocket implements IPureSocket {
     _pendingSuggestedTranscripts.addLast(message);
     _pendingSuggestedTranscriptCharacters += length;
     if (dropped > 0) {
+      _incomplete = true;
       CustomSttLogService.instance
           .warning('Composite', 'Omi transcript buffer limit reached; dropped $dropped old message(s)');
     }
