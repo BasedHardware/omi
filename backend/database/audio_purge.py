@@ -15,7 +15,6 @@ from google.cloud.storage.retry import DEFAULT_RETRY
 from prometheus_client import Counter
 
 from database import archive_links, legal_holds as holds, session_audio_purge_jobs as jobs
-from utils.executors import db_executor
 
 logger = logging.getLogger(__name__)
 GCS_DELETES = Counter(
@@ -51,8 +50,7 @@ def _shared(metadata, conversation_id, *, finished=False):
 
 def _open_paths(uid):
     try:
-        future = db_executor.submit(archive_links.open_paths, uid)
-        return future.result(timeout=2)
+        return archive_links.open_paths(uid)  # Its one query has a two-second deadline and no retry.
     except Exception:
         return None
 

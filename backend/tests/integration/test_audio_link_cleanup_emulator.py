@@ -1,10 +1,14 @@
 """Archive cleanup with the Firestore emulator and local object storage."""
 
 import json
+import socket
 import time
 from datetime import timedelta
+from unittest.mock import Mock
 
 import pytest
+from google.auth.credentials import AnonymousCredentials
+from google.cloud import firestore
 
 from database import archive_links as links, legal_holds, owner_data_registry
 from database import conversation_batch_purge_jobs as queue, session_audio_purge_jobs as jobs
@@ -98,17 +102,18 @@ def test_inconclusive_lookup(plane, bucket, monkeypatch, why):
         monkeypatch.setattr(links, 'LINK_LIMIT', 1)
     elif why == 'malformed':
         register(plane, a).update({'paths': 'invalid'})
-    else:
-
-        def read(*args):
-            if why == 'slow':
-                time.sleep(4)
-                return set()
-            raise RuntimeError('unavailable')
-
-        monkeypatch.setattr(links, 'open_paths', read)
+    elif why == 'error':
+        monkeypatch.setattr(links, 'open_paths', Mock(side_effect=RuntimeError('unavailable')))
     start = time.monotonic()
-    sweep(plane)
+    if why == 'slow':
+        with socket.create_server(('127.0.0.1', 0)) as silent, monkeypatch.context() as patch:
+            patch.setenv('FIRESTORE_EMULATOR_HOST', f'127.0.0.1:{silent.getsockname()[1]}')
+            stalled = firestore.Client(project=plane.client.project, credentials=AnonymousCredentials())
+            patch.setattr(links, 'get_firestore_client', lambda: stalled)
+            sweep(plane)
+        assert time.monotonic() - start > 1.5
+    else:
+        sweep(plane)
     assert time.monotonic() - start < 3.5
     assert a.exists() and b.exists()
     (job,) = records(plane)
