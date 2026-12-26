@@ -27,6 +27,7 @@ CURRENT_CHAT_SESSION_SCAN_LIMIT = 200
 
 from models.chat import Message
 from utils import encryption
+from utils.other.list_budget import ListReadBudget, ListReadBudgetExhausted, budgeted_stream_list
 from utils.other.portability_read import (
     check_portability_read,
     iter_portability_guarded,
@@ -36,6 +37,7 @@ from ._client import db, get_data_plane_firestore_client, get_firestore_client
 from .helpers import prepare_for_read, prepare_for_write, set_data_protection_level
 from database.read_boundary import parse_snapshot_or_none
 from database.chat_context_mutations import invalidate_sessions, invalidation_fields
+from database.live_account_writes import set_for_account
 from database.firestore_transaction_retry import run_with_transaction_contention_retry
 from database.pushd_app_integration_claims import Claim, assert_transaction_owner, check_live
 
@@ -166,10 +168,8 @@ def add_message(
         message_data['server_input_source'] = 'voice_upload'
     user_ref = db.collection('users').document(uid)
     messages = user_ref.collection('messages')
-    if document_id:
-        messages.document(document_id).create(message_data)
-    else:
-        messages.add(message_data)
+    message_ref = messages.document(document_id) if document_id else messages.document()
+    set_for_account(uid, message_ref, message_data, client=db, create=True, during_grace=True)
     if message_data.get('sender') == 'human' and message_data.get('plugin_id', message_data.get('app_id')) == 'mentor':
         from database.proactivity_producers import record_mentor_reply
 
@@ -424,6 +424,8 @@ def get_messages(
     include_conversations: bool = False,
     app_id: Optional[str] = None,
     chat_session_id: Optional[str] = None,
+    *,
+    budget: Optional[ListReadBudget] = None,
 ) -> List[Dict[str, Any]]:
     """Return a visible chat page with offset counted only in visible rows.
 
@@ -473,7 +475,7 @@ def get_messages(
         if not hidden_row_seen:
             batch_limit = min(batch_limit, max(1, needed - scanned))
         page_query = query.start_after(cursor_snapshot) if cursor_snapshot is not None else query
-        documents = list(page_query.limit(batch_limit).stream())
+        documents = budgeted_stream_list(page_query.limit(batch_limit), budget)
         if not documents:
             break
 
@@ -498,7 +500,10 @@ def get_messages(
         if len(documents) < batch_limit:
             break
 
-    conversations_id = filter_chat_sources(uid, messages, client=db)
+    # Reaching the scan ceiling without the lookahead does not establish end of history.
+    if budget is not None and scanned >= scan_budget and len(messages) < limit:
+        raise ListReadBudgetExhausted('documents')
+    conversations_id = filter_chat_sources(uid, messages, client=db, budget=budget)
     if not include_conversations:
         return messages
 
