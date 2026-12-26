@@ -101,11 +101,12 @@ def test_app_response_models_exclude_credentials(app_doc, model):
     _assert_projected(model.model_validate(app_doc).model_dump())
 
 
-def test_marketplace_responses_and_cache_entries_exclude_credentials(marketplace):
+def test_marketplace_responses_and_cache_entries_exclude_credentials(marketplace, monkeypatch):
     client, memory, redis = marketplace
+    monkeypatch.setattr(apps_router.auth, 'verify_token', lambda token, request=None: token)
     # Search can populate the public Redis cache independently of the list.
     for url in ('/v2/apps/search', '/v1/apps', '/v1/approved-apps', '/v1/apps/popular', '/v1/apps/app-1'):
-        response = client.get(url)
+        response = client.get(url, headers={'Authorization': 'Bearer owner'})
         assert response.status_code == 200
         data = response.json()
         if url == '/v2/apps/search':
@@ -147,8 +148,9 @@ def test_marketplace_bypasses_legacy_redis_app_projections(marketplace, app_doc,
         return redis.get(key)
 
     monkeypatch.setattr(redis_db.r, 'get', read)
+    monkeypatch.setattr(apps_router.auth, 'verify_token', lambda token, request=None: token)
     for url in ('/v2/apps/search', '/v1/apps', '/v1/approved-apps', '/v1/apps/popular'):
-        response = client.get(url)
+        response = client.get(url, headers={'Authorization': 'Bearer owner'})
         assert response.status_code == 200
         data = response.json()
         _assert_projected((data['data'] if url == '/v2/apps/search' else data)[0])
@@ -216,6 +218,35 @@ def test_an_edit_from_a_list_without_the_address_keeps_it(marketplace, app_doc, 
     response = client.patch('/v1/apps/app-1', data={'app_data': json.dumps({'external_integration': sent})})
     assert response.status_code == 200
     assert app_doc['external_integration']['webhook_url'] == saved
+
+
+def test_an_edit_from_a_copy_without_addresses_keeps_them_all(marketplace, app_doc, monkeypatch):
+    client, _, _ = marketplace
+    tool = {'name': 'events', 'description': 'Read events', 'endpoint': 'https://app.example.test/events'}
+    app_doc['external_integration'] = {
+        'triggers_on': 'memory_creation',
+        'webhook_url': _WEBHOOK,
+        'chat_tools_manifest_url': _MANIFEST,
+    }
+    app_doc.update(status='approved', chat_tools=[tool])
+    fetched = Mock(return_value=None)
+    monkeypatch.setattr(apps_router, 'fetch_app_chat_tools_from_manifest', fetched)
+    monkeypatch.setattr(apps_router, 'update_app_in_db', app_doc.update)
+    monkeypatch.setattr(apps_router, 'upsert_app_payment_link', lambda *args, **kwargs: None)
+    monkeypatch.setattr(apps_router, 'invalidate_approved_apps_cache', lambda: None)
+    monkeypatch.setattr(apps_router, 'delete_app_cache_by_id', lambda app_id: None)
+    copied = apps_utils.app_list_item(App(**app_doc), None)
+    assert _WEBHOOK not in str(copied) and 'app.example.test' not in str(copied)
+
+    added = {'name': 'new', 'description': 'A new tool', 'endpoint': ''}
+    for tools in (copied['chat_tools'], [*copied['chat_tools'], added]):
+        edit = {'external_integration': copied['external_integration'], 'chat_tools': tools}
+        assert client.patch('/v1/apps/app-1', data={'app_data': json.dumps(edit)}).status_code == 200
+        assert app_doc['chat_tools'][0]['endpoint'] == tool['endpoint']
+        assert app_doc['external_integration']['webhook_url'] == _WEBHOOK
+        assert app_doc['external_integration']['chat_tools_manifest_url'] == _MANIFEST
+        fetched.assert_called_with(_MANIFEST)
+        assert app_doc['approved'] is (len(tools) == 1)  # The same tools need no new review.
 
 
 def test_owner_price_change_updates_payment_fields_and_preserves_integration(marketplace, app_doc, monkeypatch):
@@ -594,7 +625,10 @@ def test_a_whole_app_leaves_out_what_only_its_owner_may_read(app_routes, url):
     assert own['uid'] == others['user_review']['uid'] == 'other'
     # The same app opens for both: nothing else differs.
     differing = {field for field in owners if owners[field] != others[field]}
-    assert differing == {'memory_prompt', 'reviews', 'user_review', 'payment_link'}
+    assert differing == {
+        *('memory_prompt', 'reviews', 'user_review', 'payment_link'),
+        *('external_integration', 'chat_tools'),  # The addresses of its server.
+    }
 
 
 # What released clients read: phone schema/app.dart, web/app types/apps.ts, APIClient+Apps.swift, AppDetailSheet.tsx.
@@ -627,7 +661,7 @@ def test_an_app_still_opens_for_other_people(app_routes, url):
     assert {field: app[field] for field in _READ_BY_CLIENTS} == _READ_BY_CLIENTS
     assert set(app['capabilities']) == {'chat', 'memories'}
     assert app['rating_avg'] == pytest.approx(13 / 3)
-    assert app['external_integration']['mcp_server_url'] == _SERVER
+    assert app['chat_tools'][0]['name'] == 'calendar'
     assert [tool['name'] for tool in app['chat_tools']] == ['calendar']
     assert app['thumbnail_urls'][0].endswith('thumb-1.jpg')
     assert [review['review'] for review in app['reviews']] == ['Great', 'Nice', 'Mine']
@@ -925,6 +959,7 @@ def test_other_prompts_are_kept(app_doc, fields):
 
 
 _WEBHOOK, _LAST_ERROR = 'https://hooks.example.test/in', 'HTTP 500 from the fixture server'
+_MANIFEST = 'https://app.example.test/tools.json'
 _PUBLIC_LISTS = [url for url in _LISTS if url.startswith(('/v2/apps', '/v1/approved')) and 'search' not in url]
 
 
@@ -939,7 +974,7 @@ def _first_app(body):
 @pytest.fixture
 def connected_app(app_routes, app_doc, monkeypatch):
     """Read a route as one person. The app has a server, and its last delivery failed."""
-    app_doc['external_integration']['webhook_url'] = _WEBHOOK
+    app_doc['external_integration'].update(webhook_url=_WEBHOOK, chat_tools_manifest_url=_MANIFEST)
     app_doc.update(disabled_reason='webhook_failures', disabled_error=_LAST_ERROR)
 
     def verify_token(token, request=None):
@@ -971,10 +1006,14 @@ def test_only_the_author_reads_the_apps_server_address_and_last_error(connected_
         app = connected_app(url, viewer)
         is_author = viewer == 'owner'
         assert app['external_integration']['webhook_url'] == (_WEBHOOK if is_author else '')
+        assert app['external_integration']['mcp_server_url'] == (_SERVER if is_author else None)
+        assert app['external_integration']['chat_tools_manifest_url'] == (_MANIFEST if is_author else None)
+        for tool in app.get('chat_tools', []):  # Some lists leave the tools out.
+            assert tool['endpoint'] == (_SERVER if is_author else '')
+            assert (tool['name'], tool['description'], tool['is_mcp']) == ('calendar', 'Read events', True)
         if 'disabled_error' in app:
             assert app['disabled_error'] == (_LAST_ERROR if is_author else None)
             assert app['disabled_reason'] == 'webhook_failures'
-        assert app['external_integration']['mcp_server_url'] == _SERVER
 
 
 # Everything another person reads of a public app whose every field has a value. A new field on App or on its
@@ -989,10 +1028,11 @@ _ANYONE_READS = set("""
 _HIDDEN = {*_NOT_FOR_VIEWERS, 'disabled_error'}
 _ANYONE_READS_OF_INTEGRATION = set("""
     triggers_on setup_completed_url setup_instructions_file_path is_instructions_url auth_steps app_home_url actions
-    chat_tools_manifest_url chat_messages_enabled chat_messages_target chat_messages_notify
-    mcp_server_url mcp_sign_in_required
+    chat_messages_enabled chat_messages_target chat_messages_notify mcp_sign_in_required
 """.split())
-_HIDDEN_IN_INTEGRATION = {'webhook_url'}
+_HIDDEN_IN_INTEGRATION = {'webhook_url', 'chat_tools_manifest_url', 'mcp_server_url'}
+# A viewer reads what a tool does and how it is called, but not where.
+_ANYONE_READS_OF_TOOL = set('name description method parameters auth_required status_message is_mcp transport'.split())
 
 
 @pytest.mark.parametrize('url', [_DETAIL, _SUGGESTED])
@@ -1014,8 +1054,8 @@ def test_another_person_reads_exactly_these_fields(connected_app, app_doc, url):
         auth_steps=[{'name': 'Sign in', 'url': 'https://app.example.test/sign-in'}],
         app_home_url='https://app.example.test',
         actions=[{'action': 'read_tasks'}],
-        chat_tools_manifest_url='https://app.example.test/tools.json',
     )
+    app_doc['chat_tools'][0].update(parameters={'type': 'object'}, status_message='Reading events')
 
     app = connected_app(url, 'other')
 
@@ -1026,13 +1066,15 @@ def test_another_person_reads_exactly_these_fields(connected_app, app_doc, url):
     assert filled(app['external_integration']) == _ANYONE_READS_OF_INTEGRATION
     assert set(App.model_fields) == _ANYONE_READS | _HIDDEN
     assert set(ExternalIntegration.model_fields) == _ANYONE_READS_OF_INTEGRATION | _HIDDEN_IN_INTEGRATION
+    assert filled(app['chat_tools'][0]) == _ANYONE_READS_OF_TOOL
+    assert set(ChatTool.model_fields) == _ANYONE_READS_OF_TOOL | {'endpoint'}
 
 
 @pytest.mark.parametrize('token', ['', 'expired', 'no-keys', 'crafted'])
 @pytest.mark.parametrize('url', _PUBLIC_LISTS)
 def test_a_public_list_answers_whatever_token_comes_with_it(connected_app, url, token):
     app = connected_app(url, 'owner', token)
-    assert app['external_integration']['webhook_url'] == ''
+    assert app['external_integration']['webhook_url'] == '' and app['external_integration']['mcp_server_url'] is None
 
 
 @pytest.mark.parametrize('url', _PUBLIC_LISTS)
@@ -1059,5 +1101,6 @@ def test_deliveries_still_know_the_server_after_other_people_read_the_app(connec
         connected_app(url, 'other')
     [app] = apps_utils.get_available_apps('other')
     assert app.external_integration.webhook_url == _WEBHOOK and app.disabled_error == _LAST_ERROR
+    assert app.chat_tools[0].endpoint == app.external_integration.mcp_server_url == _SERVER
     assert apps_utils.get_available_app_by_id('app-1', 'other')['external_integration']['webhook_url'] == _WEBHOOK
     assert app_doc == stored

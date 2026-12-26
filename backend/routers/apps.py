@@ -726,11 +726,19 @@ def _project_payment_links(items: list[dict], http_request: Optional[Request], u
     return items
 
 
-def _keep_server_address(app: dict, integration: dict) -> None:
-    """A list read without its author's sign-in has an empty address. Saving that copy must not stop deliveries."""
-    stored = (app.get('external_integration') or {}).get('webhook_url')
-    if stored and integration.get('triggers_on') and integration.get('webhook_url') == '':
-        integration['webhook_url'] = stored
+def _keep_server_address(app: dict, data: dict) -> None:
+    """A list read without its author's sign-in has no addresses. Saving that copy must not stop deliveries or tools."""
+    integration, stored = data.get('external_integration'), app.get('external_integration') or {}
+    if isinstance(integration, dict) and integration.get('triggers_on') and integration.get('webhook_url') == '':
+        if stored.get('webhook_url'):
+            integration['webhook_url'] = stored['webhook_url']
+            integration['chat_tools_manifest_url'] = integration.get('chat_tools_manifest_url') or stored.get(
+                'chat_tools_manifest_url'
+            )
+    endpoints = {tool.get('name'): tool.get('endpoint') for tool in app.get('chat_tools') or []}
+    for tool in data.get('chat_tools') or []:
+        if isinstance(tool, dict) and tool.get('endpoint') == '' and endpoints.get(tool.get('name')):
+            tool['endpoint'] = endpoints[tool['name']]
 
 
 def _public_list_viewer_uid(http_request: Optional[Request]) -> Optional[str]:
@@ -1464,7 +1472,7 @@ def update_app(
         strip_launch_credentials(app_id, data['external_integration'])
         backfill_app_home_url_from_auth_steps(data['external_integration'])
         _set_instructions_url_flag(data['external_integration'])
-        _keep_server_address(app, data['external_integration'])
+    _keep_server_address(app, data)
 
     for field in ('name', 'category', 'author', 'description', 'image', 'capabilities'):
         if field in data and data[field] is None:
