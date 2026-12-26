@@ -241,7 +241,7 @@ def test_cancel_brings_an_end_date_after_the_paid_period_forward_without_prorati
     cancellation.modify.assert_called_once_with('sub_123', cancel_at_period_end=True, proration_behavior='none')
 
 
-def test_cancel_uses_the_end_date_stripe_holds_at_the_write(cancellation):
+def test_cancel_rereads_stripe_and_keeps_an_end_set_since_the_first_read(cancellation):
     period_end = int(time.time()) + 360 * 86400
     before = {**cancellation.retrieve.return_value, 'current_period_end': period_end}
     refunded = {**before, 'cancel_at': period_end - 86400, 'current_period_end': period_end - 86400}

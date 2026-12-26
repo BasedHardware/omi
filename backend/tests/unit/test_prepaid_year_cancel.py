@@ -253,6 +253,38 @@ def test_cancel_never_extends_a_prepaid_year_that_was_given_an_earlier_end(cance
     )
 
 
+@pytest.mark.parametrize('coupon_shape', ['discount', 'source'])
+@pytest.mark.parametrize('fixed_end', [NOW + 120 * DAY, YEAR_END - 3600])
+@pytest.mark.parametrize(
+    'state',
+    [{}, {'status': 'active', 'current_period_end': NOW + 20 * DAY}],
+    ids=['in_trial', 'monthly_after_trial'],
+)
+def test_cancel_never_cuts_a_prepaid_year_with_a_fixed_end_after_the_period(
+    cancellation, state, fixed_end, coupon_shape
+):
+    sub = _sub(cancel_at=fixed_end, **state)
+    if coupon_shape == 'source':
+        sub.update(discount=None, discounts=[{'id': 'di_1', 'source': {'coupon': COUPON}, 'end': YEAR_END}])
+    cancellation.retrieve.return_value = sub
+
+    assert cancellation.client.delete('/v1/payments/subscription').status_code == 200
+    cancellation.modify.assert_not_called()
+    cancellation.update.assert_called_once_with(
+        'uid_1', 'sub_year', cancel_at_period_end=True, expected_revision='rev_1'
+    )
+
+
+def test_cancel_brings_a_later_end_forward_once_the_prepaid_year_is_over(cancellation):
+    over = _sub(status='active', current_period_end=NOW + 20 * DAY, cancel_at=NOW + 90 * DAY)
+    over['discount']['end'] = NOW - DAY
+    cancellation.retrieve.return_value = over
+    cancellation.modify.return_value = {**over, 'cancel_at': NOW + 20 * DAY, 'cancel_at_period_end': True}
+
+    assert cancellation.client.delete('/v1/payments/subscription').status_code == 200
+    cancellation.modify.assert_called_once_with('sub_year', cancel_at_period_end=True, proration_behavior='none')
+
+
 def test_cancel_again_after_the_year_was_kept_writes_nothing_to_stripe(cancellation):
     cancellation.retrieve.return_value = _kept()
 
