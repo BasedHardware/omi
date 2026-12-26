@@ -1367,6 +1367,8 @@ EXTERNAL_ALERT_METRICS = {
     "omi_go_batch_gpu_handover_total": "backend-go/internal/adapters/sessionstore/routes.go",
     "omi_go_batch_route_chunks_total": "backend-go/internal/adapters/sessionstore/routes.go",
     "omi_go_batch_route_oldest_runnable_age_seconds": "backend-go/cmd/workerd/session_routes.go",
+    "omi_go_batch_audio_claim_refused_total": "backend-go/cmd/workerd/session_audio_list.go",
+    "omi_go_batch_audio_leave_out_age_seconds": "backend-go/cmd/workerd/session_audio_list.go",
     "omi_go_batch_session_audio_oldest_owed_seconds": "backend-go/cmd/workerd/session_audio.go",
     # Cloud Logging declarations, queried directly through GMP (never the local exporter).
     "logging_googleapis_com:user_omi_pipeline_upload_admission_503": "batch-projection/log-metrics.json",

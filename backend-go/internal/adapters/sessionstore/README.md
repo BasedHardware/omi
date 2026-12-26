@@ -43,9 +43,13 @@ that never answers is asked for again after 15 minutes. Which pieces a save gets
 included. NULL is a piece no save has settled. A conflict is not retried on a timer: comparing the same two pieces
 again gives the same answer.
 
-In pull mode the sampler leader advances due retries at startup and hourly. It uses the oldest unsaved staged
+In `pull_listed` the sampler leader advances due retries at startup and hourly. It uses the oldest unsaved staged
 copy over nine days old, ignoring held copies. A lease taken during the scan wins. An expired lease can move
 forward again on the next pass. The publication clock and the share for recent recordings stay unchanged.
+
+Both selections skip refused owners and matches for the owner, session or conversation in the current leave-out
+file before locking a row. A later match returns a gone page so the saver discards earlier pages. Hand-back
+and settlement also recheck the list and leave the retry in place.
 
 A piece due for erasure (`staging_purge_at`) or without an object (erased) is never given to a save, also not after its
 owner switched storage on again. Its words can't turn the conversation's cloud sync on either, whatever a save that was

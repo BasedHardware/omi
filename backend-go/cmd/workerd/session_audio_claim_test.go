@@ -105,9 +105,9 @@ func TestAudioSaverConfig(t *testing.T) {
 		mode, key         string
 		valid, send, pull bool
 	}{
-		{"", "", true, true, false}, {"off", "", true, false, false}, {"pull", "", false, false, false},
-		{"pull", preflightEdgeKey, false, false, false}, {"pull", "short", false, false, false},
-		{"pull", strings.Repeat("x", 32), true, false, true}, {"on", strings.Repeat("x", 32), true, true, false},
+		{"", "", true, true, false}, {"off", "", true, false, false}, {"pull", strings.Repeat("x", 32), false, false, false}, {"pull_listed", "", false, false, false},
+		{"pull_listed", preflightEdgeKey, false, false, false}, {"pull_listed", "short", false, false, false},
+		{"pull_listed", strings.Repeat("x", 32), true, false, true}, {"on", strings.Repeat("x", 32), true, true, false},
 	} {
 		env := preflightFullEnv()
 		env["GO_BATCH_AUDIO_SAVER_KEY"] = tc.key
@@ -128,7 +128,7 @@ func TestAudioClaimsDisjoint(t *testing.T) {
 	f.exec("UPDATE sessions SET audio_retry_at=$1", f.now)
 	f.exec("UPDATE sessions SET audio_retry_at=$1 WHERE session_id='later'", f.now.Add(time.Minute))
 	f.exec("UPDATE sessions SET deleted_at=$1 WHERE session_id='gone'", f.now)
-	s := sessionHTTP{store: f.s, clock: clock.Fixed{T: f.now}, pullAudio: true, saverKey: []byte(strings.Repeat("s", 32))}
+	s := sessionHTTP{store: f.s, clock: clock.Fixed{T: f.now}, audioList: testAudioList(t, f.now), saverKey: []byte(strings.Repeat("s", 32))}
 	mux := http.NewServeMux()
 	s.mount(mux)
 	take := func() *httptest.ResponseRecorder {
@@ -180,7 +180,7 @@ func TestAudioClaimSkipsLockedOldest(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
 	defer cancel()
-	claims, err := f.s.ClaimAudio(ctx, f.now, 1)
+	claims, err := f.s.ClaimAudio(ctx, f.now, 1, testAudioExclusions())
 	if err != nil || len(claims) != 1 || claims[0].ID != "second" {
 		t.Fatal(claims, err)
 	}
@@ -203,7 +203,7 @@ func TestAudioClaimSharesABatchBetweenNewAndOldest(t *testing.T) {
 		"new6 new7 old0 old3 old4 old5 old6 old7", // Too few new ones: their places are not wasted.
 		"",
 	} {
-		claims, err := f.s.ClaimAudio(t.Context(), f.now, 8)
+		claims, err := f.s.ClaimAudio(t.Context(), f.now, 8, testAudioExclusions())
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -220,10 +220,11 @@ func TestAudioClaimSharesABatchBetweenNewAndOldest(t *testing.T) {
 
 // The saver may not list the raw audio of a live or merged recording, so it hands the finished pieces back.
 func TestAudioPullAsksPythonOnlyForWhatIsHandedBack(t *testing.T) {
-	f := newSessionAudioFixture(t)
+	s := newListedSaver(t)
+	replaceAudioFile(t, s.list.path, audioFile(s.now, audioEntry("u", "other")))
+	f := s.sessionAudioFixture
 	f.seed("owner", "bss_a", "conv-a", 2)
 	var sent []sessionstore.AudioTarget
-	f.s.AudioPull = true
 	f.s.Audio = audioOffer(func(_ queue.Admitting, target sessionstore.AudioTarget) { sent = append(sent, target) })
 	f.publish("bss_a", 4)
 	// A partial save leaves the rest to the next claim.
@@ -270,7 +271,7 @@ func TestAudioPromotion(t *testing.T) {
 		}
 	}
 	for _, want := range []string{"earlier", "legacy", "old"} {
-		claims, err := f.s.ClaimAudio(ctx, f.now, 1)
+		claims, err := f.s.ClaimAudio(ctx, f.now, 1, testAudioExclusions())
 		if err != nil || len(claims) != 1 || claims[0].ID != want {
 			t.Fatal(want, claims, err)
 		}
@@ -320,7 +321,7 @@ func TestAudioPromotionRechecksLease(t *testing.T) {
 	if err = <-done; err != nil {
 		t.Fatal(err)
 	}
-	if claims, claimErr := f.s.ClaimAudio(ctx, f.now, 1); claimErr != nil || len(claims) != 0 {
+	if claims, claimErr := f.s.ClaimAudio(ctx, f.now, 1, testAudioExclusions()); claimErr != nil || len(claims) != 0 {
 		t.Fatal(claims, claimErr)
 	}
 }
@@ -356,7 +357,7 @@ func TestAudioPromotionLeaderAndCounters(t *testing.T) {
 	if !strings.Contains(body, "omi_go_batch_session_audio_promoted_total 1") || !strings.Contains(body, "omi_go_batch_session_audio_promotion_failures_total 1") {
 		t.Fatal(body)
 	}
-	if claims, err := f.s.ClaimAudio(ctx, f.now, 1); err != nil || len(claims) != 1 {
+	if claims, err := f.s.ClaimAudio(ctx, f.now, 1, testAudioExclusions()); err != nil || len(claims) != 1 {
 		t.Fatal(claims, err)
 	}
 }
@@ -374,7 +375,7 @@ func TestAudioPromotionPreservesFreshShare(t *testing.T) {
 	if n, err := f.s.PromoteExpiringAudio(t.Context(), f.now, f.now.Add(-audioPromotionAge)); err != nil || n != 64 {
 		t.Fatal(n, err)
 	}
-	claims, err := f.s.ClaimAudio(t.Context(), f.now, 64)
+	claims, err := f.s.ClaimAudio(t.Context(), f.now, 64, testAudioExclusions())
 	if err != nil || len(claims) != 64 {
 		t.Fatal(len(claims), err)
 	}

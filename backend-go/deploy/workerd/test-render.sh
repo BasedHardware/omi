@@ -132,11 +132,20 @@ fi
 ! render "${intake[@]}" --set-string intake.repeatCheck=false >/dev/null 2>&1 || { echo 'intake accepted a repeat check value the binary would not read' >&2; exit 1; }
 
 [[ "$intake_render" == *'GO_BATCH_AUDIO_SAVER_KEY'*'name: "go-playback-saver"'* ]] || { echo 'prod must give workerd the saver key' >&2; exit 1; }
-if render "${intake[@]}" --set-string intake.saveSessionAudio=pull,intake.audioSaverSecret= >/dev/null 2>&1; then
+if render "${intake[@]}" --set-string intake.saveSessionAudio=pull_listed,intake.audioSaverSecret= >/dev/null 2>&1; then
   echo 'pull accepted without saver key binding' >&2; exit 1
 fi
-pull=$(render "${intake[@]}" --set-string intake.saveSessionAudio=pull,intake.audioSaverSecret=saver)
-[[ "$pull" == *'GO_BATCH_AUDIO_SAVER_KEY'* && "$pull" == *'GO_BATCH_SAVE_SESSION_AUDIO, value: "pull"'* ]] ||
+! render "${intake[@]}" --set-string intake.saveSessionAudio=pull >/dev/null 2>&1 || { echo 'legacy pull accepted' >&2; exit 1; }
+[[ "$intake_render" != *audio-leave-out* && "$intake_render" != *GO_BATCH_AUDIO_LEAVE_OUT_FILE* ]]
+listed=$(render "${intake[@]}" --set-string intake.audioLeaveOutSecret=test-list)
+for fragment in 'fsGroup: 65532' 'secretName: "test-list"' 'defaultMode: 0440' 'key: entries, path: entries' \
+  'name: audio-leave-out, mountPath: /var/run/workerd-audio, readOnly: true' \
+  'name: GO_BATCH_AUDIO_LEAVE_OUT_FILE, value: "/var/run/workerd-audio/entries"'; do
+  [[ "$listed" == *"$fragment"* ]] || { echo "missing $fragment" >&2; exit 1; }
+done
+[[ "$listed" != *subPath:* && "$listed" == *'GO_BATCH_SAVE_SESSION_AUDIO, value: "off"'* ]]
+pull=$(render "${intake[@]}" --set-string intake.saveSessionAudio=pull_listed,intake.audioSaverSecret=saver)
+[[ "$pull" == *'GO_BATCH_AUDIO_SAVER_KEY'* && "$pull" == *'GO_BATCH_SAVE_SESSION_AUDIO, value: "pull_listed"'* ]] ||
   { echo 'pull configuration missing' >&2; exit 1; }
 
 # SCA-10726: workerd reads the multipart transcript switch and cohort the Python backend reads. Prod renders

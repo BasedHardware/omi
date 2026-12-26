@@ -57,10 +57,16 @@ func (s sessionHTTP) claimAudio(w http.ResponseWriter, r *http.Request) {
 		Session string `json:"session"`
 	}
 	sessions := make([]claim, 0, request.Limit)
-	if s.pullAudio {
+	if s.audioList != nil {
+		list, _, reason := s.audioList.read(now)
+		if reason != "" {
+			s.audioList.refused.WithLabelValues(reason).Inc()
+			batchComputeError(w, http.StatusServiceUnavailable)
+			return
+		}
 		ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
 		defer cancel()
-		targets, claimErr := s.store.ClaimAudio(ctx, now, request.Limit)
+		targets, claimErr := s.store.ClaimAudio(ctx, now, request.Limit, list)
 		if claimErr != nil {
 			batchComputeError(w, http.StatusServiceUnavailable)
 			return

@@ -25,7 +25,7 @@ type sessionConfig struct {
 	secondTranscriber                 bool
 	keepStagedAudio                   bool
 	saveAudio, pullAudio              bool
-	saverKey                          string
+	saverKey, audioLeaveOutFile       string
 	// vendorConcurrency is every vendor call a pod may hold. sonioxConcurrency of them
 	// are Soniox's own and the rest Modulate's; zero lets both routes share them all.
 	vendorConcurrency, sonioxConcurrency int
@@ -196,11 +196,12 @@ func (s *sessionConfig) readAudio(lookup lookupEnv) error {
 	}
 	const mode = "GO_BATCH_SAVE_SESSION_AUDIO"
 	raw, _ := lookup(mode)
-	s.pullAudio = raw == "pull"
+	s.pullAudio = raw == "pull_listed"
 	if s.pullAudio {
 		if s.saverKey == "" {
-			return errors.New("pull requires GO_BATCH_AUDIO_SAVER_KEY")
+			return errors.New("pull_listed requires GO_BATCH_AUDIO_SAVER_KEY")
 		}
+		s.audioLeaveOutFile, _ = lookup("GO_BATCH_AUDIO_LEAVE_OUT_FILE")
 		s.saveAudio = false
 	} else if s.saveAudio, err = sessionSwitch(lookup, mode); err != nil {
 		return err

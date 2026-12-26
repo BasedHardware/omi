@@ -161,8 +161,30 @@ Cloud Run. A pod spends at a steady rate and waits when it is ahead, so a day ca
 The pods share the limit by `audioSaver.replicas`: change the chart value, never scale the Deployment by hand.
 `sum(increase(omi_go_audio_saver_spent_usd_total[1d]))` is the estimate; compare it with billing after the first day.
 
-Three of four claimed sessions are ones owed for less than a day. The rest are the longest owed, so paused days are
-caught up while new recordings go first. At the limit, saves wait and stay owed.
+A full claim reserves 48 of 64 places for sessions published in the last 24 hours. The rest go in retry order.
+At startup and hourly the sampler leader moves due retries forward to the oldest unsaved, unheld staging write
+over nine days old. That leaves five days under the 14-day rule. At the spending limit saves wait and stay owed.
+
+**Prepare the leave-out Secret.** Refresh the approved file every 12 hours. Use UTF-8 with LF, at most 1 MiB.
+Start with `# version=1 generated_at=<UTC RFC3339> count=<N> body_sha256=<64 lowercase hex>`.
+Follow with N unique lines, then `END` on its own line. Hash the N lines including each LF for the checksum.
+Use `u:` plus the lowercase SHA-256 hex of the uid, or `r:` plus that of `uid/session_id` or
+`uid/conversation_id`. Never print the file. Set `FILE` to its protected local path.
+
+Create or replace the Secret and compare the read-back bytes without displaying them.
+
+```bash
+set -eo pipefail
+kubectl -n prod-omi-backend create secret generic playback-leave-out --from-file=entries="$FILE" \
+  --dry-run=client -o yaml | kubectl -n prod-omi-backend apply --server-side -f -
+kubectl -n prod-omi-backend get secret playback-leave-out -o jsonpath='{.data.entries}' | base64 --decode | cmp - "$FILE"
+```
+
+Only workerd mounts the directory, read-only with mode 0440 for group 65532. Wait for projection on every pod.
+Compare `omi_go_batch_audio_leave_out_lines` and `omi_go_batch_audio_leave_out_age_seconds` across replicas.
+Each claim, page, hand-back and settlement reopens the file. A missing path, empty or invalid file, time over
+five minutes ahead or age over 36 hours means HTTP 503 and no new lease. Alerts warn above 30 hours and after
+10 minutes of continuing refusals. Pause the saver and replace the file if validation fails.
 
 **Access of its service account, and nothing wider:**
 
@@ -189,17 +211,18 @@ Never add `storage.objects.update` or a second bucket. It can't create Cloud Tas
    - a read of any database but `omi-uc1`
    - another Kubernetes account using this one
    - the new key on any other `workerd` route, and a wrong key on the four allowed ones
-2. Install `workerd` with `intake.audioSaverSecret=go-playback-saver` (the install refuses any other Secret) and leave
-   `intake.saveSessionAudio` at `off`. Nothing is claimed.
+2. Check that the release accepts the mounted path. Apply migration 025 first for builds containing #31000.
+   Install `workerd` with `intake.audioSaverSecret=go-playback-saver` and `intake.audioLeaveOutSecret=playback-leave-out`.
+   Leave `intake.saveSessionAudio` at `off`. Nothing is claimed. Wait for all pods to use the new image.
 3. Trial: let the saver claim work by changing the running Deployment, not by an install. Without a saver nothing is
    claimed, as with `off`. This rolls the pods: go on only when they are healthy.
 
    ```bash
-   kubectl -n prod-omi-backend set env deployment/prod-omi-workerd GO_BATCH_SAVE_SESSION_AUDIO=pull
+   kubectl -n prod-omi-backend set env deployment/prod-omi-workerd GO_BATCH_SAVE_SESSION_AUDIO=pull_listed
    kubectl -n prod-omi-backend rollout status deployment/prod-omi-workerd --timeout=10m
    ```
 
-   Install no `workerd` while it is `pull`: the chart says `off`, and Helm refuses a release that differs from a value
+   Install no `workerd` while it is `pull_listed`: the chart says `off`, and Helm refuses a release that differs from a value
    `kubectl set` owns. Then, from the merged commit in `backend/charts/batch-pipeline-worker`, with `DIGEST` the digest the
    live `prod-omi-batch-pipeline-worker` runs, apply only the saver. Don't run a Helm install here either: the live workers
    carry image and depth changes made outside Helm.

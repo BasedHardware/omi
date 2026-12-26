@@ -37,7 +37,7 @@ type sessionHTTP struct {
 	queue          *queue.Store
 	secret         []byte
 	saverKey       []byte
-	pullAudio      bool
+	audioList      *audioList
 	clock          session.Clock
 	vendor         map[session.Route]sessionVendor
 	observeIntake  func(outcome string)

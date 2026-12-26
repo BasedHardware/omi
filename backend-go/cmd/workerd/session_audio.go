@@ -69,11 +69,16 @@ func (s sessionHTTP) audio(w http.ResponseWriter, r *http.Request, uid string) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
 	defer cancel()
+	list, _, reason := s.audioList.read(s.clock.Now())
+	if reason != "" {
+		batchComputeError(w, http.StatusServiceUnavailable)
+		return
+	}
 	var row session.Session
 	var chunks []session.Chunk
 	err := s.queue.Tenant(ctx, uid, func(sc *queue.Scope) error {
 		var err error
-		row, chunks, err = s.store.UnsavedAudio(ctx, sc.Admitting(), request.Session, request.After, sessionAudioPage+1)
+		row, chunks, err = s.store.UnsavedAudio(ctx, sc.Admitting(), request.Session, request.After, sessionAudioPage+1, list)
 		return err
 	})
 	if errors.Is(err, session.ErrAbsent) || errors.Is(err, queue.ErrErased) {
@@ -137,11 +142,16 @@ func (s sessionHTTP) audioSaved(w http.ResponseWriter, r *http.Request, uid stri
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
 	defer cancel()
+	list, _, reason := s.audioList.read(s.clock.Now())
+	if reason != "" {
+		batchComputeError(w, http.StatusServiceUnavailable)
+		return
+	}
 	err := s.queue.Tenant(ctx, uid, func(sc *queue.Scope) error {
 		if request.HandBack {
-			return s.store.HandBackAudio(ctx, sc.Admitting(), request.Session, s.clock.Now())
+			return s.store.HandBackAudio(ctx, sc.Admitting(), request.Session, s.clock.Now(), list)
 		}
-		return s.store.SettleAudio(ctx, sc.Admitting(), request.Session, request.Pieces, request.Finished, s.clock.Now())
+		return s.store.SettleAudio(ctx, sc.Admitting(), request.Session, request.Pieces, request.Finished, s.clock.Now(), list)
 	})
 	switch {
 	case errors.Is(err, session.ErrInvalid):

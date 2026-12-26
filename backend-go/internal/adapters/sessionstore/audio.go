@@ -1,7 +1,9 @@
 package sessionstore
 
 import (
+	"bytes"
 	"context"
+	"crypto/sha256"
 	"errors"
 	"slices"
 	"time"
@@ -75,10 +77,32 @@ func (s *Store) oweAudio(ctx context.Context, tx pgx.Tx, row session.Session, no
 // offersAudio reports whether to ask Python for a save as soon as it is owed.
 func (s *Store) offersAudio() bool { return s.Audio != nil && !s.AudioPull }
 
+// AudioLeaveOut holds the owner and recording digests for one saver request.
+type AudioLeaveOut struct {
+	Owners, Recordings [][]byte
+}
+
+func (l AudioLeaveOut) excludes(uid, id, conversation string) bool {
+	has := func(items [][]byte, key string) bool {
+		sum := sha256.Sum256([]byte(key))
+		return slices.ContainsFunc(items, func(item []byte) bool { return bytes.Equal(item, sum[:]) })
+	}
+	return has(l.Owners, uid) || has(l.Recordings, uid+"/"+id) ||
+		(conversation != "" && has(l.Recordings, uid+"/"+conversation))
+}
+
+// The two selections use the same snapshot of the file. OverdueAudio has no list.
+const audioAllowed = `($4 OR (
+	NOT EXISTS (SELECT FROM session_owner_privacy p WHERE p.uid=s.uid AND p.refused)
+	AND sha256(convert_to(s.uid,'UTF8')) NOT IN (SELECT unnest($5::bytea[]))
+	AND sha256(convert_to(s.uid||'/'||s.session_id,'UTF8')) NOT IN (SELECT unnest($6::bytea[]))
+	AND (s.conversation_id IS NULL OR sha256(convert_to(s.uid||'/'||s.conversation_id,'UTF8')) NOT IN (SELECT unnest($6::bytea[])))
+))`
+
 // OverdueAudio claims the sessions whose save was never answered. It and
 // OwedAudio read the whole sessions table, so call them about once a minute.
 func (s *Store) OverdueAudio(ctx context.Context, now time.Time) ([]AudioTarget, error) {
-	return s.claimAudio(ctx, now, time.Time{}, audioRetryPage)
+	return s.claimAudio(ctx, now, time.Time{}, audioRetryPage, nil)
 }
 
 // PromoteExpiringAudio moves due saves forward by the age of their oldest unheld copy.
@@ -101,27 +125,43 @@ func (s *Store) PromoteExpiringAudio(ctx context.Context, now, before time.Time)
 //
 // The saver has a daily budget, so days that went unsaved are caught up beside new recordings, not before them. Three
 // of four places go to what was published in the last day, longest owed first, and the rest to the longest owed of all.
-func (s *Store) ClaimAudio(ctx context.Context, now time.Time, limit int) ([]AudioTarget, error) {
-	recent, err := s.claimAudio(ctx, now, now.Add(-24*time.Hour), limit-limit/4)
+func (s *Store) ClaimAudio(ctx context.Context, now time.Time, limit int, list AudioLeaveOut) ([]AudioTarget, error) {
+	if len(list.Owners)+len(list.Recordings) == 0 {
+		return nil, errors.New("audio leave-out list required")
+	}
+	recent, err := s.claimAudio(ctx, now, now.Add(-24*time.Hour), limit-limit/4, &list)
 	if err != nil {
 		return nil, err
 	}
 	// A failure here leaves the leases above to expire.
-	oldest, err := s.claimAudio(ctx, now, time.Time{}, limit-len(recent))
+	oldest, err := s.claimAudio(ctx, now, time.Time{}, limit-len(recent), &list)
 	return append(recent, oldest...), err
 }
 
-// claimAudio leases owed sessions published since then, in retry order.
-func (s *Store) claimAudio(ctx context.Context, now, since time.Time, limit int) ([]AudioTarget, error) {
+// Walk in retry order so only the candidates needed to fill the batch pay for digest checks.
+// Recheck eligibility under the row lock before granting the lease.
+func (s *Store) claimAudio(ctx context.Context, now, since time.Time, limit int, list *AudioLeaveOut) ([]AudioTarget, error) {
+	var owners, recordings [][]byte
+	if list != nil {
+		owners, recordings = list.Owners, list.Recordings
+	}
 	rows, err := s.pool.Query(ctx, `WITH due AS (
-			SELECT uid,session_id FROM sessions WHERE audio_retry_at<=$1 AND COALESCE(last_result_at,last_chunk_at)>=$4 AND deleted_at IS NULL
-			ORDER BY audio_retry_at LIMIT $2 FOR NO KEY UPDATE SKIP LOCKED
+			SELECT q.uid,q.session_id FROM (
+				SELECT uid,session_id,audio_retry_at FROM sessions
+				WHERE audio_retry_at<=$1 AND COALESCE(last_result_at,last_chunk_at)>=$7 AND deleted_at IS NULL
+				ORDER BY audio_retry_at
+			) q CROSS JOIN LATERAL (
+				SELECT FROM sessions s WHERE s.uid=q.uid AND s.session_id=q.session_id
+					AND s.audio_retry_at<=$1 AND COALESCE(s.last_result_at,s.last_chunk_at)>=$7 AND s.deleted_at IS NULL
+					AND `+audioAllowed+`
+				FOR NO KEY UPDATE SKIP LOCKED
+			) eligible ORDER BY q.audio_retry_at LIMIT $2
 		), claimed AS (
 			UPDATE sessions s SET audio_retry_at=$1::timestamptz+$3::interval
 			FROM due WHERE s.uid=due.uid AND s.session_id=due.session_id
 			RETURNING s.uid,s.session_id,s.flushed,COALESCE(s.last_result_at,s.last_chunk_at) AS published
 		)
-		SELECT uid,session_id,flushed,published FROM claimed`, now, limit, AudioRetry, since)
+		SELECT uid,session_id,flushed,published FROM claimed`, now, limit, AudioRetry, list == nil, owners, recordings, since)
 	if err != nil {
 		return nil, err
 	}
@@ -142,7 +182,7 @@ func (s *Store) OwedAudio(ctx context.Context) (n int64, oldestSeconds float64, 
 
 // UnsavedAudio returns a page of one session's published pieces without saved
 // audio, in key order. A deleted, unpublished or record session is absent.
-func (s *Store) UnsavedAudio(ctx context.Context, a queue.Admitting, id string, after session.IdempotencyKey, limit int) (session.Session, []session.Chunk, error) {
+func (s *Store) UnsavedAudio(ctx context.Context, a queue.Admitting, id string, after session.IdempotencyKey, limit int, list AudioLeaveOut) (session.Session, []session.Chunk, error) {
 	if err := a.Err(); err != nil {
 		return session.Session{}, nil, err
 	}
@@ -150,7 +190,7 @@ func (s *Store) UnsavedAudio(ctx context.Context, a queue.Admitting, id string, 
 	if err != nil {
 		return row, nil, err
 	}
-	if !row.DeletedAt.IsZero() || row.ConversationID == "" || row.Flushed == 0 || row.Kind != session.ExternalUpload {
+	if !row.DeletedAt.IsZero() || row.ConversationID == "" || row.Flushed == 0 || row.Kind != session.ExternalUpload || list.excludes(a.Tenant(), id, row.ConversationID) {
 		return row, nil, session.ErrAbsent
 	}
 	rows, err := s.pool.Query(ctx, "SELECT "+chunkColumns+` FROM sessions s JOIN session_chunks c ON `+unsavedAudio+`
@@ -184,7 +224,7 @@ func (s *Store) OwnsPieces(ctx context.Context, a queue.Admitting, id string, ke
 // SettleAudio records what one save did with each piece. A finished save frees
 // the session's slot; if pieces were published while it ran, the next save is
 // asked for at once. An unfinished one stays owed and is retried.
-func (s *Store) SettleAudio(ctx context.Context, a queue.Admitting, id string, pieces map[string][]string, finished bool, now time.Time) error {
+func (s *Store) SettleAudio(ctx context.Context, a queue.Admitting, id string, pieces map[string][]string, finished bool, now time.Time, list AudioLeaveOut) error {
 	if err := a.Err(); err != nil {
 		return err
 	}
@@ -197,13 +237,17 @@ func (s *Store) SettleAudio(ctx context.Context, a queue.Admitting, id string, p
 	var offer bool
 	err := pg.InTx(ctx, s.pool, func(tx pgx.Tx) error {
 		// The publication locks the session before its pieces too.
-		err := tx.QueryRow(ctx, `SELECT flushed FROM sessions WHERE uid=$1 AND session_id=$2 AND deleted_at IS NULL FOR NO KEY UPDATE`,
-			target.UID, id).Scan(&target.Revision)
+		var conversation string
+		err := tx.QueryRow(ctx, `SELECT flushed,COALESCE(conversation_id,'') FROM sessions WHERE uid=$1 AND session_id=$2 AND deleted_at IS NULL FOR NO KEY UPDATE`,
+			target.UID, id).Scan(&target.Revision, &conversation)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return session.ErrAbsent
 		}
 		if err != nil {
 			return err
+		}
+		if list.excludes(target.UID, id, conversation) {
+			return session.ErrAbsent
 		}
 		for state, keys := range pieces {
 			if _, err = tx.Exec(ctx, `UPDATE session_chunks SET audio_state=$3 WHERE uid=$1 AND session_id=$2 AND chunk_key=ANY($4)
@@ -225,7 +269,7 @@ func (s *Store) SettleAudio(ctx context.Context, a queue.Admitting, id string, p
 // HandBackAudio asks Python to finish one save: the saver stored the pieces, but
 // their conversation also holds audio it may not list. Unanswered, the lease
 // ends and the saver claims the session again.
-func (s *Store) HandBackAudio(ctx context.Context, a queue.Admitting, id string, now time.Time) error {
+func (s *Store) HandBackAudio(ctx context.Context, a queue.Admitting, id string, now time.Time, list AudioLeaveOut) error {
 	if err := a.Err(); err != nil {
 		return err
 	}
@@ -233,9 +277,11 @@ func (s *Store) HandBackAudio(ctx context.Context, a queue.Admitting, id string,
 		return errors.New("no audio dispatcher")
 	}
 	target := AudioTarget{UID: a.Tenant(), ID: id, Retry: now}
-	err := s.pool.QueryRow(ctx, `UPDATE sessions SET audio_retry_at=$3 WHERE uid=$1 AND session_id=$2
-		AND deleted_at IS NULL AND audio_retry_at IS NOT NULL RETURNING flushed,COALESCE(last_result_at,last_chunk_at)`,
-		target.UID, id, now.Add(AudioRetry)).Scan(&target.Revision, &target.Published)
+	err := s.pool.QueryRow(ctx, `UPDATE sessions s SET audio_retry_at=$3 WHERE uid=$1 AND session_id=$2
+		AND deleted_at IS NULL AND audio_retry_at IS NOT NULL
+		AND `+audioAllowed+`
+		RETURNING flushed,COALESCE(last_result_at,last_chunk_at)`,
+		target.UID, id, now.Add(AudioRetry), !s.AudioPull, list.Owners, list.Recordings).Scan(&target.Revision, &target.Published)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return session.ErrAbsent
 	}

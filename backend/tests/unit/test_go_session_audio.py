@@ -784,3 +784,31 @@ def test_a_piece_is_encoded_once_however_many_names_are_taken(store, monkeypatch
     )
     assert store(_sound('d', 2)) == 'stored'
     assert encoded == [{'complexity': piece_audio.OPUS_COMPLEXITY}]
+
+
+@pytest.mark.parametrize('during_fetch', [False, True])
+def test_deletion_requested_after_claim_blocks_save_before_any_write(world, monkeypatch, during_fetch):
+    def claim(method, path, uid, body, **options):
+        if path == go_session.AUDIO_CLAIM_PATH:
+            return {'version': 1, 'sessions': [{'uid': UID, 'session': SESSION}]}
+        return world.workerd(method, path, uid, body, **options)
+
+    monkeypatch.setattr(go_session, '_call', claim)
+    [target] = go_session.claim_audio()
+
+    def request_deletion():
+        world.client.rows[('account_deletions', UID)] = {'wipe_status': 'pending_deletion'}
+
+    if during_fetch:
+        monkeypatch.setattr(storage, 'uses_real_gcs_bucket', lambda _: True)
+        monkeypatch.setenv('PROVIDER_MODE', 'test')
+        world.on_fetch = request_deletion
+        with pytest.raises(go_session_audio.legal_holds.DestructiveOperationInProgress):
+            go_session_audio.save(*target)
+        assert len(world.fetches) == 1
+    else:
+        request_deletion()
+        assert go_session_audio.save(*target) == {'blocked': 1}
+        assert world.fetches == []
+    assert world.stored == {} and world.projected == []
+    assert world.finished == 0 and world.states == {}
