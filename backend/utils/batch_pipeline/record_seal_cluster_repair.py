@@ -31,6 +31,7 @@ from config import record_partial as partial_config
 from config.record_audio import record_identity
 from config import record_seal_rules as lease
 from database import record_custody_receipts
+from database import record_repair_hold as repair_hold
 from database.batch_pipeline_store import promote_record_recoveries
 from utils.batch_pipeline.record_producer_proof import leases_would_release
 from database.firestore_read_origin import read_origin
@@ -79,6 +80,7 @@ DISPOSITIONS = frozenset(
         'missing_cancelled_fenced',
         'deleted_cancel_eligible',
         'deleted_cancelled',
+        'repair_hold',
     }
 )
 
@@ -147,6 +149,8 @@ def repair_one(store, storage, artifacts, path, *, flags, inventory, budget, mod
 
         record_seal_profile.enter('apply')
         return cancel_deleted(store, uid, cid, preview=mode == 'plan')
+    if repair_hold.is_held(uid, cid):
+        return 'repair_hold'
     partial = bool(job.get('partial_coordinator') or config.jobs_enabled() and row.get('record_audio_partial'))
     if partial:
         # Aged pending/retired barriers retry only with the rollback switch on
