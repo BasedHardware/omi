@@ -137,18 +137,19 @@ def test_invalidated_emitted_when_permanent_failure_tokens_removed():
     """A per-user send that removes dead tokens emits status=invalidated with a count."""
     response = MagicMock()
     response.responses = [_fcm_result(True), _fcm_result(False, "UNREGISTERED")]
-    send_payload = (1, ["dead-token"])
+    send_payload = (1, {"dead-token": "NOT_FOUND"})
 
     with patch.object(notif, "_send_messages", return_value=MagicMock()) as send, patch.object(
         notif, "notification_db"
     ) as ndb, patch.object(notif, "emit_posthog_event") as emit:
         ndb.get_all_tokens.return_value = ["live-token", "dead-token"]
+        ndb.remove_bulk_tokens.return_value = 1
         send.return_value = response
         with patch.object(notif, "_collect_send_results", return_value=send_payload):
             count = notif._send_to_user("user-1", "tag", notification=None, data=None)
 
         assert count == 1
-        ndb.remove_bulk_tokens.assert_called_once_with(["dead-token"])
+        ndb.remove_bulk_tokens.assert_called_once_with({"dead-token": "NOT_FOUND"})
         emit.assert_called_once_with("user-1", "Push Token Status", {"status": "invalidated", "invalidated_count": 1})
 
 
@@ -179,7 +180,7 @@ def test_emit_failure_never_breaks_send():
     ) as ndb, patch.object(notif, "emit_posthog_event", side_effect=RuntimeError("posthog down")):
         ndb.get_all_tokens.return_value = ["live-token", "dead-token"]
         send.return_value = response
-        with patch.object(notif, "_collect_send_results", return_value=(1, ["dead-token"])):
+        with patch.object(notif, "_collect_send_results", return_value=(1, {"dead-token": "NOT_FOUND"})):
             count = notif._send_to_user("user-1", "tag", notification=None, data=None)
 
         assert count == 1
@@ -187,6 +188,26 @@ def test_emit_failure_never_breaks_send():
 
 async def _inline_run_blocking(_executor, fn, *args, **kwargs):
     return fn(*args, **kwargs)
+
+
+def test_no_invalidation_event_when_the_refused_token_is_kept():
+    """A just registered token stays, so the user still has a deliverable one."""
+    import asyncio
+
+    with patch.object(notif, "_send_messages", return_value=MagicMock()), patch.object(
+        notif, "notification_db"
+    ) as ndb, patch.object(notif, "emit_posthog_event") as emit, patch.object(
+        notif, "run_blocking", _inline_run_blocking
+    ), patch.object(
+        notif, "_collect_send_results", return_value=(0, {"fresh-token": "NOT_FOUND"})
+    ):
+        ndb.get_all_tokens.return_value = ["fresh-token"]
+        ndb.remove_bulk_tokens.return_value = 0
+
+        notif._send_to_user("user-1", "tag", notification=None, data=None)
+        asyncio.run(notif._send_to_user_async("user-1", "tag", notification=None, data=None))
+        assert ndb.remove_bulk_tokens.call_count == 2
+        emit.assert_not_called()
 
 
 def test_token_cleanup_failure_keeps_delivered_count():
@@ -198,7 +219,7 @@ def test_token_cleanup_failure_keeps_delivered_count():
     ) as ndb, patch.object(notif, "emit_posthog_event") as emit, patch.object(
         notif, "run_blocking", _inline_run_blocking
     ), patch.object(
-        notif, "_collect_send_results", return_value=(1, ["dead-token"])
+        notif, "_collect_send_results", return_value=(1, {"dead-token": "NOT_FOUND"})
     ):
         ndb.get_all_tokens.return_value = ["live-token", "dead-token"]
         ndb.remove_bulk_tokens.side_effect = RuntimeError("firestore down")

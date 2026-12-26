@@ -3,6 +3,10 @@
     "policy": "operator",
     "reason": "Private job list scoped to the source recording and its claimed cards."
   },
+  "backend/database/archive_links.py:collection": {
+    "policy": "storage",
+    "reason": "Owner-scoped lifecycle and merge redirect metadata only, used to resolve archive delivery."
+  },
   "backend/database/action_item_refresh.py:collection": {
     "policy": "storage",
     "reason": "Persistence boundary: user-scoped storage and authoritative lifecycle/privacy/custody metadata. Public-facing methods apply the central visibility predicate."
@@ -710,6 +714,10 @@
   "backend/utils/batch_pipeline/go_session_audio.py:collection": {
     "policy": "storage",
     "reason": "Audio custody: matches the Go session binding, reads the owner's protection level and cloud-sync choice, and marks that session's own row and the v3 cards that start with it. Scoped to the owner; returns no content."
+  },
+  "backend/utils/batch_pipeline/go_session_repeats.py:collection": {
+    "policy": "storage",
+    "reason": "Audio custody (SCA-10803): before audio is left out of a Go upload, checks that the earlier session's own conversation is still there. Reads only the deleted, merge and Go session binding fields, scoped to the owner; returns no content."
   },
   "backend/utils/batch_pipeline/live.py:collection": {
     "policy": "both",

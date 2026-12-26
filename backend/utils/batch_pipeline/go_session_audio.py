@@ -34,6 +34,7 @@ from database.batch_pipeline_privacy import BatchPrivacyBlocked, assert_batch_wr
 from database.batch_pipeline_store import FirestoreStore
 from database.go_conversation_purge import GO_SESSION_BINDING
 from database.record_projection_rebuild import go_only as _go_only
+from models.pre_pairing_quarantine import is_pre_pairing_quarantined
 from utils.batch_pipeline import go_session, piece_audio
 from utils.batch_pipeline.artifact_policy import artifacts_for
 from utils.batch_pipeline.contracts import Priority, WorkItem
@@ -73,12 +74,13 @@ SETTLED = ('stored', 'present', 'no_words', 'no_retained_text', 'conflict', 'sta
 # ``handed_back``: the saver stored the pieces, and Cloud Run is asked to list them with the conversation's raw audio.
 OWED = ('blocked', 'failed', 'redirect_unresolved', 'merging', 'target_changed', 'handed_back')
 # Nothing may be saved: every piece of the session takes the outcome as its state.
-# ``row_sync_off``: the conversation itself says cloud sync is off, so audio stored there could not be played.
+# ``row_sync_off``: the conversation itself says cloud sync is off, so audio stored there could not be played. Also one
+# that is hidden as from before pairing (``before_pairing``): a hidden recording is not saved.
 # ``unlisted_card``: a manual merge made the target a v3 card without a recording, and nothing lists audio saved there
 # after the merge: ``persist_sync_playback`` skips cards, and the pieces a merge copied name files fixed at the merge.
 # Unlike the others these two are looked at again whenever the session is saved.
 REFUSED = ('gone', 'sync_off', 'row_sync_off', 'unlisted_card', 'unsupported_protection')
-# Why a row's own off was kept: ``_kept_off`` and ``_correct``.
+# Why a row's own off was kept: ``_kept_off`` and ``_correct``. ``before_pairing`` is hidden, whatever its flag says.
 ROW_SYNC_OFF = (
     'joined',
     'merged',
@@ -89,6 +91,7 @@ ROW_SYNC_OFF = (
     'unattributed',
     'unproven',
     'disabled',
+    'before_pairing',
 )
 CORRECT_ENV = 'GO_SESSION_AUDIO_CORRECT_SYNC_OFF_ENABLED'
 UNIT = 'final:batch:'  # Before a piece's key on its lines. Python batch uses it for its own units too.
@@ -520,7 +523,9 @@ def save(uid: str, session: str, *, dry_run: bool = False, last_try: bool = Fals
     state, target, row = _target(client, uid, session, origin)
     if state == 'live' and row is not None:
         outcome, level = _policy(client, uid, row)
-        if outcome is None and row.get('v3_derived'):
+        if outcome is None and is_pre_pairing_quarantined(row):
+            outcome, kept = 'row_sync_off', 'before_pairing'
+        elif outcome is None and row.get('v3_derived'):
             outcome = 'unlisted_card'
         if outcome is None:
             try:
@@ -549,7 +554,8 @@ def save(uid: str, session: str, *, dry_run: bool = False, last_try: bool = Fals
         return {**counts, **notes, outcome: 1}
     if outcome in REFUSED:
         states = {**{piece['key']: outcome for piece in pieces}, **states}
-    if outcome == 'row_sync_off':  # Speech without a player: the unsaved-share alert counts it.
+    # Speech without a player: the unsaved-share alert counts it, unless it is hidden.
+    if outcome == 'row_sync_off' and kept != 'before_pairing':
         PIECES.labels(outcome).inc(sum(1 for piece in pieces if piece['segments']))
     for name, count in counts.items():
         PIECES.labels(name).inc(count)

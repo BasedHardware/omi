@@ -86,7 +86,7 @@ class _AiAppGeneratorPageState extends State<_AiAppGeneratorPageView> {
           leading: OmiBackButton(
             onPressed: () {
               provider.clear();
-              Navigator.pop(context);
+              omiPop(context);
             },
           ),
         ),
@@ -709,7 +709,7 @@ class _AiAppGeneratorPageState extends State<_AiAppGeneratorPageView> {
       // Get the app and navigate to detail page (same as normal app creation flow)
       App? app = await context.read<AppProvider>().getAppFromId(appId);
       if (app != null && mounted && context.mounted) {
-        Navigator.pop(context); // Close AI generator page
+        omiPop(context); // Close AI generator page
         routeToPage(context, AppDetailPage(app: app));
       }
     }

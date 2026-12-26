@@ -363,7 +363,7 @@ extension AppState {
     sessionId: Int64
   ) {
     let previous = transcriptPersistenceTail
-    transcriptPersistenceTail = Task { @MainActor [weak self] in
+    transcriptPersistenceTail = RecordingOwnerScope.task { [weak self] in
       await previous?.value
       guard let self else { return }
       await self.persistBackendSegmentsToStorage(segments, sessionId: sessionId)

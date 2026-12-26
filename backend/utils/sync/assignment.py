@@ -36,7 +36,7 @@ from utils.conversations.size_limit import (
     projected_size_bucket,
 )
 from utils.conversations.summary_delivery import rearm_on_revision_change
-from utils.conversations.v3 import sync_custody
+from utils.conversations.v3 import quiet_server, sync_custody
 from utils.conversations.v3.end_sides import ATTACH_KEY as END_CUTS_KEY, separated_by_end
 from utils.observability.fallback import record_fallback
 from utils.sync.size_telemetry import (
@@ -67,6 +67,7 @@ from utils.sync.assignment_policy import (
     placed_donors,
     undone_anchor,
 )
+from utils.batch_pipeline.empty_transcription import FIELD as EMPTY_RECEIPT_FIELD
 from utils.batch_pipeline.live_projection import replace_record
 from utils.sync.capture_repeat_evidence import capture_covered_indices
 from utils.sync.clock_run import SYNC_CLOCK_RUN_FIELD
@@ -422,6 +423,7 @@ def assign_in_transaction(
         apply_idle_contribution(result, incoming, [current], survivors)
         if result.get('transcript_segments') != current.get('transcript_segments'):
             rearm_on_revision_change(current, result)
+            quiet_server.announce_new_words(result)
             if current.get('recording'):
                 # v3: the landing time commits with the appended speech.
                 result[SPEECH_LANDED_FIELD] = datetime.now(timezone.utc)
@@ -429,6 +431,23 @@ def assign_in_transaction(
         encoded = encode(result)
         estimated = _stored_document_bytes(collection.document(target_id), encoded, target, invalidate)
         remember_size_payload(target_id, result)
+        full = target_id in full_ids or estimated > SYNC_CONVERSATION_BYTE_BUDGET
+        has_transcript = current.get('transcript_segments') and current.get('record_projection_revision')
+        if record_span.get('preserve_existing') and not incoming['transcript_segments'] and (full or has_transcript):
+            # A silent part of a partial record adds and removes no text. A conversation that has its
+            # transcript stays as it is: a new revision would redo its notes or drop the ones being
+            # written. A full one needs no second one beside it. Readers wait for the first
+            # projection receipt: write only that, unless a commit was already refused.
+            if target_id not in full_ids and not current.get('record_projection_revision'):
+                receipt = {
+                    key: result[key] for key in ('record_projection_revision', EMPTY_RECEIPT_FIELD) if key in result
+                }
+                transaction.update(collection.document(target_id), receipt)
+                current.update(receipt)
+            current['id'] = target_id
+            current['_sync_lineage_repeat_only'] = True
+            current['_sync_projected_size_bucket'] = projected_size_bucket(estimated)
+            return current, False, []
         if not survivors and is_automatic_discard(target):
             if target_id in full_ids or estimated > SYNC_CONVERSATION_BYTE_BUDGET:
                 # Rollover would replan an empty set beside the hidden row; keep the hold.
@@ -1194,6 +1213,7 @@ def assign_in_transaction(
         result.update(write_span(result, arrival_at=incoming.get('arrival_at')))
         if survivors or transfers:
             rearm_on_revision_change(current or {}, result)
+            quiet_server.announce_new_words(result)
             if result.get('recording'):
                 # v3: the landing time commits with the speech it describes.
                 result[SPEECH_LANDED_FIELD] = datetime.now(timezone.utc)

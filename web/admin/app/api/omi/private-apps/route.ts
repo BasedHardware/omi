@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { staffAppRow } from "@/lib/app-rows";
 import { requireScope } from "@/lib/auth";
 import { getDb } from "@/lib/firebase/admin";
 
@@ -18,7 +19,7 @@ export async function GET(request: NextRequest) {
 
     const apps = snapshot.docs.map((doc) => ({
       id: doc.id,
-      ...doc.data(),
+      ...staffAppRow(doc.data()),
     }));
 
     return authResult.json({ apps });
