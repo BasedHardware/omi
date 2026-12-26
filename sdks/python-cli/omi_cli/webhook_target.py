@@ -70,7 +70,9 @@ def inspect_target(url: str, resolver: Optional[Resolver] = None) -> TargetRepor
     try:
         parts = urlsplit(url)
     except ValueError:
-        return TargetReport(False, "The URL is malformed", "Check the brackets around the IPv6 address and the overall URL format.")
+        return TargetReport(
+            False, "The URL is malformed", "Check the brackets around the IPv6 address and the overall URL format."
+        )
     if parts.scheme not in ("http", "https"):
         return TargetReport(
             False,
