@@ -63,6 +63,7 @@ from utils.conversations.v3.triggers import enqueue, changed, enqueue_memory
 from utils.conversations.v3.renewal import renew_until_done, leased_work
 from database import conversations as conversations_db, conversations_v3 as store, conversations_v3_fence as fence
 from database.account_deletion_marker import get_user_deletion_wipe_status
+from database.conversation_markers import ConversationMarkersUnavailable
 from database.conversations_v3_row_codec import ESTIMATE_MARK
 from database import (
     batch_go_privacy,
@@ -92,12 +93,13 @@ from utils.conversations.v3 import (
     visibility,
     context,
 )
-from utils.conversations.v3 import manual_cuts, refinement, preview_wakes, rederive_plan, summary_wake
-from utils.conversations.v3 import finish_landing, handoff, pass_budget, pass_timing, triggers, wake_coalesce
+from utils.conversations.v3 import manual_cuts, refinement, preview_wakes, rederive_plan, summary_wake, wake_coalesce
+from utils.conversations.v3 import finish_landing, handoff, pass_budget, pass_timing, quiet_server, triggers
 from utils.conversations.v3 import end_priority, end_record, end_requests, live_tail, locked_append, size_check
 from utils.conversations.v3 import capture_device, capture_timezone, late_absorb, outline_calls, owner_language, retitle
 from utils.conversations.v3 import outline_replay, outline_reuse, quiet_late, size_park
 from utils.llm import margin_attribution
+from utils.conversations.v3 import full_card
 from utils.conversations.v3.word_floor import MIN_TASK_WORDS, has_unspaced_script, text_word_count
 from utils.conversations.processing_trigger import ProcessingTrigger
 from utils.conversations.meeting_treatment import deduplicated_transcribed_speech_seconds
@@ -683,7 +685,16 @@ def _quarantine_park(error, pending_limit, page, *, uid=None):
     size = filtering and str(error) == 'document_too_large' and page is not None
     found = _size_quarantine(str(error), pending_limit, page, commit, oversized)
     if found:
-        return {'quarantine': found}
+        # Without the reason, another copy of the talk these recordings hold would get its own card.
+        feeds = size and commit and full_card.closed({oversized}, commit[1])
+        feeds = feeds and uid and store.full_card_rule(uid, unknown=True)
+        return {'quarantine': found, **({'full_card': True} if feeds else {})}
+    if size and pending_limit == 1 and commit and (feeding := full_card.refused(commit[0])):
+        # The seed is a neighbour whose own talk looks open, because the next recording is not loaded. What a stored
+        # conversation still going on reaches is not held: the wearer may still be talking.
+        talking = full_card.going_on(page.independent, commit[1], datetime.now(timezone.utc))
+        if oversized not in size_park.reached(talking, *commit, page.neighbours):
+            return {'quarantine': feeding, 'full_card': True}
     if size and commit and page.fenced:
         return {'pulled': tuple(sorted(page.fenced))}
     if size and uid and pending_limit == 1 and commit and oversized:
@@ -1271,6 +1282,8 @@ async def _plan_projection(
     # Locked rows whose evidence choice this attempt (``chose``) or an earlier one (``plain``) failed the hard limits:
     # their late turns outside the claims then go to visible continuations instead.
     chose, plain = set(), set()
+    # Closed cards that do not fit however they are rebuilt (v3/full_card), and those this plan left as stored.
+    full, left = set(), set()
 
     async def plan(budgets=None, cuts=None):
         proposed = planner.windows(
@@ -1391,6 +1404,21 @@ async def _plan_projection(
             inline_voice_links = multipart and any(
                 'recurring_voice_id' in segment for segment in row['transcript_segments']
             )
+            if prior and prior['id'] in full:
+                feeding, rest = full_card.split(window, prior, row, recordings)
+                if full_card.may_hold(feeding, recordings, existing, windows):
+                    for rid in feeding:  # it stays owed, and the commit puts it on the size hold list
+                        recordings[rid].update({store.SIZE_HELD: True, store.HOLD_OWED: True})
+                    windows.extend(locked_append.continuations(window, rest, owner=prior))
+                    for rid, recording in recordings.items():
+                        allocated.setdefault(rid, []).extend(
+                            (claim['start'], claim['end'])
+                            for claim in recording.get('claims') or ()
+                            if claim['conversation_id'] == prior['id']
+                        )
+                    left.add(prior['id'])
+                    continue  # unwritten, the stored card and its claims stay exactly as they are
+                full_card.refuse(feeding, recordings)
             if (
                 (size_cap or inline_voice_links)
                 and prior
@@ -1659,6 +1687,9 @@ async def _plan_projection(
                 and not quarantined_row
                 and any(policy.transcription_pending(recordings[l['conversation_id']]) for l in window['lines'])
             )
+            shown = bool(prior and prior.get('home_hidden') and not row.get('home_hidden'))
+            if ended and not (quarantined_row or outline_recovered) and (shown or needs_processing and not waiting):
+                quiet_server.mark(row, recordings, now)
             if ended and waiting and not quarantined_row and (not recovered_native_notes or rewrite):
                 row['tile_state'] = 'transcribing'
                 row['v3_process_pending'] = False
@@ -1769,6 +1800,7 @@ async def _plan_projection(
             continue
         effects = []
         chose.clear()
+        left.clear()
         rows = await build(windows, merge, reserved, effects)
         if not (derive or on_open) and v3_unopened_delay_enabled():
             await run_blocking(db_executor, unopened.mark, uid, rows, existing, now)
@@ -1781,6 +1813,12 @@ async def _plan_projection(
             logger.info('event=v3_locked_late_append outcome=choice_over_limit rows=%d', len(hard & chose))
             plain |= hard & chose
             continue
+        stuck = set()
+        if not (derive or on_open or last):
+            stuck = full_card.closed(hard - full - revoked_native_ids, existing)
+            if stuck and not await run_blocking(db_executor, store.full_card_rule, uid):
+                stuck = set()
+            full |= stuck
         loose = {rid for rid in hard - ownership.released if planner.is_unlocked(existing.get(rid) or {})}
         if loose and not last:
             logger.info('event=v3_transcript_size_check outcome=recut rows=%d', len(loose))
@@ -1788,12 +1826,24 @@ async def _plan_projection(
             ownership.released |= loose
             fallback.update(dict.fromkeys(over, planner.MAIN_TRANSCRIPT_BUDGET))  # cut by main's budget, with topics
             continue
+        if stuck:
+            continue
         if last or over <= fallback.keys():
             break
         logger.info('event=v3_transcript_size_check outcome=replan stretches=%d', len(over - fallback.keys()))
         fallback.update(dict.fromkeys(over, planner.MAIN_TRANSCRIPT_BUDGET))
     for effect in effects:
         await run_blocking(db_executor, effect)
+    if left:
+        held = sum(bool(recording.get(store.HOLD_OWED)) for recording in recordings.values())
+        logger.info('event=v3_full_card outcome=left cards=%d held=%d', len(left), held)
+        record_fallback(
+            component='conversations_v3',
+            from_mode='card_rewrite',
+            to_mode='stored_card',
+            reason='document_size_limit',
+            outcome='degraded',
+        )
     return rows
 
 
@@ -2404,7 +2454,9 @@ async def reconcile(
                     token,
                     reason,
                     on_open=on_open,
-                    **_quarantine_park(error, bounded_pending_limit, unlocked_page, uid=uid),
+                    **await run_blocking(
+                        db_executor, _quarantine_park, error, bounded_pending_limit, unlocked_page, uid=uid
+                    ),
                 )
             blocked = reason
             primary_failed = False
@@ -2874,12 +2926,13 @@ def _process(uid, row, token, lane=handoff.BACKGROUND):
                 decline = fence.persistence_declined()
         except (
             pass_budget.PassBudgetSpent,
+            ConversationMarkersUnavailable,
             models.BackfillNotesDeletionBlocked,
             models.BackfillNotesAdmissionTimeout,
         ) as error:
             if backfill_prior is not None:
                 writers.park_backfill_processing(uid, row['id'], token, backfill_prior)
-            elif isinstance(error, pass_budget.PassBudgetSpent):
+            elif isinstance(error, (pass_budget.PassBudgetSpent, ConversationMarkersUnavailable)):
                 writers.refund_processing_attempt(uid, row, token)
             raise
         if decline is not None:

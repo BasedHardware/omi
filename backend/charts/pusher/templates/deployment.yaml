@@ -1,6 +1,10 @@
 apiVersion: apps/v1
 kind: Deployment
 metadata:
+  {{- with $.Values.chartSourceCommit }}
+  annotations:
+    omi.ai/chart-source-commit: {{ . | quote }}
+  {{- end }}
   name: {{ include "pusher.fullname" . }}
   labels:
     {{- include "pusher.labels" . | nindent 4 }}
@@ -22,7 +26,11 @@ spec:
   {{- end }}
   template:
     metadata:
-      {{- with .Values.podAnnotations }}
+      {{- $annotations := deepCopy (.Values.podAnnotations | default dict) }}
+      {{- with .Values.chartSourceCommit }}
+      {{- $_ := set $annotations "omi.ai/chart-source-commit" . }}
+      {{- end }}
+      {{- with $annotations }}
       annotations:
         {{- toYaml . | nindent 8 }}
       {{- end }}

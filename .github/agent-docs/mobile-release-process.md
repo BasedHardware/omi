@@ -72,6 +72,38 @@ stops before phase attachment and release. Android, TestFlight, App Review
 and active rollouts keep their usual checks. Delete the variable to restore
 normal admission on the next run. It is unset by default.
 
+An iOS build goes to App Review only when repository variable `IOS_SUBMIT_ALLOWED_BUILD`
+names exactly that `X.Y.Z/build`:
+
+```bash
+gh variable set IOS_SUBMIT_ALLOWED_BUILD --repo BasedHardware/omi --body '1.0.622/1942'
+gh variable delete IOS_SUBMIT_ALLOWED_BUILD --repo BasedHardware/omi
+```
+
+Set it only on a written yes from Nik or the chief of staff that names the version and build.
+Delete it as soon as the build is `WAITING_FOR_REVIEW`, and always before you cancel a build.
+The train holds a build that is attached to a cancelled or rejected version, even if the variable
+names it: it was cancelled or rejected, or its first submission onto that version stopped halfway.
+Submit it in App Store Connect, or dispatch `train` with `platform=ios`, the exact `pin_ios` and
+`ios_replacement_reason`. That run writes all What's New texts again and submits. If the version is
+already `READY_FOR_REVIEW`, only App Store Connect can finish it.
+
+Unset or naming another build, the train submits nothing, ends green and reports
+`ios=hold (IOS_SUBMIT_ALLOWED_BUILD ...; nothing submitted)`. This covers scheduled, pinned,
+urgent and `ios-cycle` runs. It lifts no other check. TestFlight, the release of an approved
+version, active rollouts, pauses and halts never read it. A run reads the value when it
+starts, so cancel running and queued trains after changing it. If a newer build replaces the
+named one as the candidate, an unpinned run holds and a pinned run fails. GitHub variables do
+not reach a Codemagic lane started by hand: pass `IOS_SUBMIT_ALLOWED_BUILD` in that request.
+Without it `mobile-store-promote` fails before any store call. App Store Connect does not check it.
+
+`ANDROID_SUBMIT_ALLOWED_BUILD` does the same for a new Google Play production version, in the
+train, in `mobile-store-promote` and in `BRAKE_ACTION=stage`. A rollout already in flight keeps
+advancing, and halt and resume work without it. The same yes is needed. Delete it as soon as the
+staged release is written, and always before you discard that release in Play Console, because
+the train could start it again. A halt never waits for this.
+Play Console does not check it.
+
 To submit one iOS version while the previous one is still in its phased rollout,
 set `IOS_SUBMIT_DURING_PHASE` to the live version, its build and the candidate
 version, for example `1.0.621/1926>1.0.622`. Then dispatch `train` with
@@ -99,12 +131,11 @@ The hold takes one build, so first make sure that it no longer protects another 
 
 For a declared production incident or customer blocker (ruling: R-20261211-01),
 dispatch `train` with `platform=ios`, `pin_ios=X.Y.Z/build` and `ios_urgent`
-set to `production-incident` or `customer-blocking`. Urgent submissions still use `MANUAL` because
-the submission receipt can hide the paywall after the urgent precheck. The
+set to `production-incident` or `customer-blocking`. Urgent submissions still use `MANUAL`. The
 approved build needs normal soak, health, phase and paywall admission.
 On a paywall hold, Release checks the exact ASC version/build against
-`omi-uc1` before release and again at first live observation. Preserve active
-review hides. Clear only a confirmed matching stale hide and verify again.
+`omi-uc1` before release and again at first live observation. Clear only a
+confirmed matching stale hide and verify again.
 Request expedited review at https://developer.apple.com/contact/app-store/?topic=expedite
 after submission. Never withdraw another submission.
 
@@ -492,11 +523,9 @@ already-uploaded build, and attaches the derived notes as the store "What's
 New" text. Deriving notes never submits anything; a missing or invalid release
 file fails the promotion closed. With held-changes mode enabled, an Android
 production release is written as `draft` and committed with
-`changesNotSentForReview=true`; it stays hidden until Play reports the release
-as completed. A successful manual submission and the daily train both emit an
-app-review receipt. If a receipt is missing, the lifecycle sweep creates a
-bounded hide on first sight of a non-completed production release; an expired
-tombstone prevents later sweeps from re-arming that version.
+`changesNotSentForReview=true`. A successful manual submission and the daily
+train both emit an app-review receipt. It records the submission and never hides
+subscription screens from store reviewers.
 
 ## Daily store train
 
@@ -910,11 +939,10 @@ further human console press (previously: manual developer release on iOS and
 a Play production draft). The Play Publishing overview → Send for review
 press required 2026-10-26 → 10-27, 2026-10-28 → 11-21 and again since 2026-11-21 is part of
 Play's held-changes mode (see "Store and distribution behavior"). The app-review
-lease begins when the successful held submission is recorded, or when the
-sweep first observes its non-completed production release if the receipt is
-missing. It does not begin when an operator later presses Send for review;
-time spent waiting in Publishing overview therefore uses part of the 14-day
-protection window. A held production draft also blocks the rollout brake's
+record's 14-day deadline begins when the held submission is recorded, not when
+an operator later presses Send for review. The record hides nothing. For a
+version that is already in `hidden_versions` and has no record, the deadline
+begins when the sweep first sees its non-completed production release. A held production draft also blocks the rollout brake's
 stage path by design; use Play Console to resolve that state during an
 incident.
 
