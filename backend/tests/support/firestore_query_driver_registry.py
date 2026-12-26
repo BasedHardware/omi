@@ -351,7 +351,8 @@ BODY_DIGEST = {
     # Recorded-span recomputation is pure; barrier queries still run under the covered callees.
     # Re-reviewed 2026-11-06: C2 preload runner and deleted-blob refusals; serving query shapes unchanged.
     # Re-reviewed 2026-12-23: the saved-phone-audio refusal (SCA-9435) reads only the two rows already loaded.
-    'database.smart_merge.absorb_conversation': '1e5c1deb61956a882dc07f02c7513aaa9f1945d7de347fcd014a40a9740f8102',
+    # Re-reviewed 2026-12-26: taking the quiet mark off reads only the survivor row already loaded.
+    'database.smart_merge.absorb_conversation': '314f804e213869f626522755cca4a444091867d5adeacb7b23d823d8e3d1729f',
     'database.omi_flags.read_all': '58b65fc434cd3253a55aa54c6defc2a4cfc40dc33b565326b6c688eb8ed374d3',
     'database.omi_flags.read_audit': '12ee243338e5fc080b8e2f81223586837bb454f8d8e14d711f3805c74e258cfa',
     'database.client_telemetry.recent_owner_ids': '65fe8200d7ad9418b793ccb0fa53a172b2576a80bba644caa3b36cdb53b74510',
@@ -2216,6 +2217,14 @@ _add(
         'database.daily_summaries.get_daily_summary_by_date',
         base={'uid': UID, 'date': '2026-01-01'},
         neutrals={'read_budget': _BUDGET},
+    )
+)
+_add(
+    DriverEntry(
+        'database.daily_summaries.without_deleted_days',
+        base={'uid': UID},
+        domains={'summaries': [[{'date': '2026-01-01'}], [{'date': '2026-01-01', 'created_at': T0}]]},
+        neutrals={'client': (None, 'defaults to the shared Firestore client')},
     )
 )
 _add(
@@ -4447,7 +4456,7 @@ _add(
     DriverEntry(
         'database.action_item_refresh.reconcile',
         base={'uid': UID, 'conversation_id': 'conv-1', 'items': [], 'expected_revision': None},
-        domains={'donor_id': [None, 'donor-1']},
+        domains={'donor_id': [None, 'donor-1'], 'merged': [False, True]},
         setup=_refresh_seed,
         patchers=(_redis_noop('database.action_item_refresh.bump_action_items_list_version'),),
     )
@@ -4468,15 +4477,41 @@ _add(
 )
 _add(
     DriverEntry(
+        'database.action_item_refresh.carry_touched',
+        base={'uid': UID, 'source_id': 'donor-1', 'target_id': 'conv-1'},
+        domains={'removing': [False, True]},
+        setup=_refresh_seed,
+        patchers=(_redis_noop('database.action_item_refresh.bump_action_items_list_version'),),
+    )
+)
+_add(
+    DriverEntry(
+        'database.action_item_refresh.are_new',
+        base={'uid': UID, 'conversation_id': 'conv-1', 'items': []},
+    )
+)
+_add(
+    DriverEntry(
         'database.action_item_refresh.has_unmatched',
         base={'uid': UID, 'conversation_id': 'conv-1', 'items': []},
     )
 )
 _add(
+    DriverEntry(
+        'database.action_item_refresh.replaceable',
+        base={'uid': UID, 'conversation_id': 'conv-1'},
+    )
+)
+_add(
     CoveredByEntry(
         'database.action_item_refresh._membership',
-        ('database.action_item_refresh.keeps_tasks', 'database.action_item_refresh.has_unmatched'),
-        'One transactional snapshot of the conversation and its task rows; both callers run it.',
+        (
+            'database.action_item_refresh.keeps_tasks',
+            'database.action_item_refresh.has_unmatched',
+            'database.action_item_refresh.are_new',
+            'database.action_item_refresh.replaceable',
+        ),
+        'One transactional snapshot of the conversation and its task rows; all callers run it.',
         expect_observed=False,
         body_digest=BODY_DIGEST['database.action_item_refresh._membership'],
     )
