@@ -154,6 +154,9 @@ SPOKEN_DATE_ATTEMPTS = Counter(
     'Omi-paid spoken date provider attempts recorded in the ledger, by pricing coverage',
     ['pricing'],
 )
+# Expose both zeroes before the first scrape so increase() sees the first attempt.
+SPOKEN_DATE_ATTEMPTS.labels(pricing='priced')
+SPOKEN_DATE_ATTEMPTS.labels(pricing='unpriced')
 SPOKEN_DATE_COST = Counter(
     'llm_gateway_spoken_task_dates_cost_micro_usd_total',
     'Estimated Omi spend on spoken task dates from priced ledger attempts, in micro USD',
