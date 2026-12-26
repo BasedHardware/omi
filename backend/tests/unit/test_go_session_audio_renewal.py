@@ -3,6 +3,7 @@
 from google.api_core.exceptions import ServiceUnavailable
 import pytest
 
+from models.conversation_enums import ConversationStatus
 from tests.unit.test_go_session_audio import KEYS, save, world  # noqa: F401
 from tests.unit.test_go_session_audio_before_pairing import HIDDEN, _cards
 
@@ -40,7 +41,7 @@ def test_cards_that_cannot_be_read_say_so(world, monkeypatch):  # noqa: F811
         ({'data_protection_level': 'e2ee'}, {}),
         ({}, {'data_protection_level': 'e2ee'}),
         ({}, HIDDEN),
-        ({}, {'status': 'merging'}),
+        ({}, {'status': ConversationStatus.merging.value}),
     ],
 )
 def test_nothing_that_may_not_be_saved_waits_for_a_renewal(world, user, row):  # noqa: F811
