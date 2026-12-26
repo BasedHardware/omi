@@ -722,6 +722,7 @@ and an explicit empty literal renders as `''`.
 | `EXPLICIT_CALENDAR_REQUEST_KEEP` | Default on; preserve direct put-on-calendar and add-content-to-calendar requests through short-clip and relevance thinning | backend | env | open | — | — | — | — | keep | keep | — | quality-lead |
 | `FAIR_USE_KILL_SWITCH` | Emergency stop for fair-use enforcement | backend | env | inverted | — | false (backend-listen (chart)) | false (backend-listen (chart)) | — | keep | keep | — | unowned |
 | `FAIR_USE_THROTTLE_DECAY_ENABLED` | Decay expired throttle and quiet warnings on read; set off to restore restrict-only decay | backend | env | open | — | — | — | — | keep | keep | — | backend |
+| `FINALIZATION_DEAD_LETTER_AUDIO_HANDOFF_ENABLED` | Default on; a conversation whose Finish runs out of retries registers its stored audio for transcription in the same transaction as the terminal. false returns to ending without a transcription job; the conversation stays visible. | backend | env | open | — | — | — | — | keep | keep | — | Goal: Pipeline |
 | `FIRESTORE_READ_LEVERS.conversation_day_list_cursor` | Default on. Resume mobile day pages with a keyset cursor and an offset fallback. | backend | env | open | — | — | — | — | keep | keep | — | Goal: Margin |
 | `FIRESTORE_READ_LEVERS.conversation_reconcile_snapshot_reuse` | Default on. Reuse linked recording snapshots from the same live pending scan. | backend | env | open | — | — | — | — | keep | keep | — | Goal: Margin |
 | `FIRESTORE_READ_LEVERS.sync_status_transaction_reads` | Default on. Share user snapshots within a single status transaction attempt. | backend | env | open | — | — | — | — | keep | keep | — | Goal: Margin |
@@ -1879,6 +1880,7 @@ their code default (`fail` tells you which way a missing value resolves).
 - `EPISODE_OUTPUT_LANGUAGE_PIN` — Default on unless set off (0/false/off/no); pins generated output to a safe language for live episodes, provisional topics, daily recaps, and proactive notifications; multi/auto captures use dominant in-memory segment language (fail: open)
 - `EXPLICIT_CALENDAR_REQUEST_KEEP` — Default on; preserve direct put-on-calendar and add-content-to-calendar requests through short-clip and relevance thinning (fail: open)
 - `FAIR_USE_THROTTLE_DECAY_ENABLED` — Decay expired throttle and quiet warnings on read; set off to restore restrict-only decay (fail: open)
+- `FINALIZATION_DEAD_LETTER_AUDIO_HANDOFF_ENABLED` — Default on; a conversation whose Finish runs out of retries registers its stored audio for transcription in the same transaction as the terminal. false returns to ending without a transcription job; the conversation stays visible. (fail: open)
 - `FIRESTORE_CACHE_ENABLED` — Enable Firestore response cache (fail: closed)
 - `FIRESTORE_READ_LEVERS.conversation_day_list_cursor` — Default on. Resume mobile day pages with a keyset cursor and an offset fallback. (fail: open)
 - `FIRESTORE_READ_LEVERS.conversation_reconcile_snapshot_reuse` — Default on. Reuse linked recording snapshots from the same live pending scan. (fail: open)

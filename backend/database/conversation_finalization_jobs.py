@@ -25,6 +25,7 @@ from config.firestore_read_levers import lever_enabled
 from config.account_cutover import cutover_enforcement_enabled
 from config.listen_quiet_finalization import enabled as quiet_finalization_enabled
 from config.occasion_conversations import LIFECYCLE_V2_MODE_ENV
+from config.policy.kill_switches import kill_switch
 from config.refactor_modes import cohort_configured
 from database import conversations as conversations_db
 from database.go_conversation_purge import GO_SESSION_BINDING
@@ -2167,7 +2168,8 @@ def _dead_letter_finalization_job(
         # Last read phase. Enlist the same deterministic job as Finish before
         # writing either terminal. A transient failure leaves replay in charge.
         if (
-            not job.get('requires_byok')
+            kill_switch('FINALIZATION_DEAD_LETTER_AUDIO_HANDOFF_ENABLED')
+            and not job.get('requires_byok')
             and failure_code != BATCH_PRIVACY_BLOCKED
             and job.get('privacy_outcome') != BATCH_PRIVACY_BLOCKED
             and job.get('last_failure_code') != BATCH_PRIVACY_BLOCKED

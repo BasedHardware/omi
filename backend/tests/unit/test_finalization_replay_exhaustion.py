@@ -823,3 +823,11 @@ def test_stored_audio_registration_refusal_is_terminal(stored_audio, monkeypatch
     assert not _fail(stored_audio)
     refused.assert_called_once()
     assert not _records(stored_audio)
+
+
+def test_stored_audio_handoff_kill_switch(stored_audio, monkeypatch):
+    monkeypatch.setenv('FINALIZATION_DEAD_LETTER_AUDIO_HANDOFF_ENABLED', 'false')
+    assert _fail(stored_audio)
+    assert stored_audio.rows[JOB_PATH]['status'] == 'dead_letter'
+    assert not _records(stored_audio)
+    assert not stored_audio.rows[ROW_PATH]['discarded']
