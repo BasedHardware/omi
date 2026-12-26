@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/BasedHardware/omi/backend-go/internal/api/mcpoauth"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/crypt"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
 )
 
@@ -40,7 +41,7 @@ func (read *memoryRead) charge(n int) error {
 func (read *memoryRead) visible(tx docstore.TenantReadTx, rows []mcpProjection) ([]mcpProjection, error) {
 	pending := map[string]bool{}
 	for i := range rows {
-		rows[i].refs = memoryConversations(rows[i].source.raw)
+		rows[i].refs = append(rows[i].refs, memoryConversations(rows[i].source.raw)...)
 		for _, id := range rows[i].refs {
 			if _, checked := read.deleted[id]; !checked && docstore.StorableID(id) {
 				pending[id] = true
@@ -140,4 +141,34 @@ func addMemoryLinks(raw fields, add func(any)) {
 		}
 	}
 	eachMemoryObject(meta["content_blocks"], block)
+}
+
+// Older copies used memory_id for the conversation. Encrypted evidence
+// contributes references only. Never copy it into the response projection.
+func historicalLinks(uid string, row sourceRow, codec *crypt.Codec) ([]string, bool) {
+	var ids []string
+	if key := row.raw["memory_id"]; key != nil && key != row.point.ID {
+		id, ok := key.(string)
+		if !ok || !docstore.StorableID(id) || strings.TrimSpace(id) != id {
+			return nil, false
+		}
+		ids = append(ids, id)
+	}
+	switch evidence := row.raw["evidence"].(type) {
+	case nil, []any:
+		// Plain evidence is checked by memoryConversations on the stored row.
+	case string:
+		if row.raw["data_protection_level"] != "enhanced" {
+			return nil, false
+		}
+		data, err := codec.Open(uid, evidence)
+		var entries []any
+		if err != nil || json.Unmarshal(data, &entries) != nil || entries == nil {
+			return nil, false
+		}
+		ids = append(ids, memoryConversations(fields{"evidence": entries})...)
+	default:
+		return nil, false
+	}
+	return ids, true
 }

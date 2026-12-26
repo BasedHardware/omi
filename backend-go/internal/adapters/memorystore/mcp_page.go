@@ -156,16 +156,7 @@ func (page *memoryPage) collect(tx docstore.TenantReadTx, uid string, q mcpoauth
 	if err != nil {
 		return err
 	}
-	var candidates []mcpProjection
-	for _, r := range rows {
-		if r.legacy && excluded[r.point.ID] {
-			continue
-		}
-		item, ok := projectMemory(uid, r, q, codec)
-		if ok {
-			candidates = append(candidates, mcpProjection{source: r, item: item})
-		}
-	}
+	candidates := memoryCandidates(uid, q, rows, excluded, codec)
 	visible, err := read.visible(tx, candidates)
 	if err != nil {
 		return err
@@ -359,4 +350,26 @@ func memoryAfter(scan docstore.GroupScan, uid string, after memoryPoint) docstor
 		scan.After, scan.AfterPath = []any{after.Stamp}, "users/"+uid+"/"+scan.Collection+"/"+after.ID
 	}
 	return scan
+}
+
+func memoryCandidates(uid string, q mcpoauth.ReadQuery, rows []sourceRow, excluded map[string]bool, codec *crypt.Codec) []mcpProjection {
+	var candidates []mcpProjection
+	for _, r := range rows {
+		if r.legacy && excluded[r.point.ID] {
+			continue
+		}
+		item, ok := projectMemory(uid, r, q, codec)
+		if !ok {
+			continue
+		}
+		var refs []string
+		if r.legacy {
+			refs, ok = historicalLinks(uid, r, codec)
+			if !ok {
+				continue
+			}
+		}
+		candidates = append(candidates, mcpProjection{source: r, item: item, refs: refs})
+	}
+	return candidates
 }

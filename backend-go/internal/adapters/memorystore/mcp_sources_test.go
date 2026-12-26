@@ -71,6 +71,23 @@ func TestMCPMemoryMarkerReads(t *testing.T) {
 	q := mcpoauth.ReadQuery{Query: "sample", Limit: 1, Sort: "created_desc", Now: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)}
 	c := apitest.CallForTest(t, uid)
 	codec := crypt.New(strings.Repeat("z", 32))
+	seal := func(value string) string {
+		t.Helper()
+		encrypted, err := codec.Seal(uid, []byte(value))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return encrypted
+	}
+	seed("/memories/indirect", productRow{"content": "Sample", "created_at": row["captured_at"], "memory_id": "shared"})
+	for id, evidence := range map[string]string{
+		"encrypted":  seal(`[{"source_type":"summary","conversation_id":"shared"}]`),
+		"unreadable": "not-an-envelope",
+		"malformed":  seal(`{}`),
+	} {
+		seed("/memories/"+id, productRow{"content": seal("Sample"), "created_at": row["captured_at"],
+			"data_protection_level": "enhanced", "evidence": evidence})
+	}
 	refusing := New(b.Refusing(t, codes.PermissionDenied, "/deleted_conversations/"))
 	for _, read := range []func(*Store) (productRow, error){
 		func(s *Store) (productRow, error) { return s.MCPSearch(t.Context(), c, q, KeywordIndex{}) },
@@ -84,5 +101,28 @@ func TestMCPMemoryMarkerReads(t *testing.T) {
 		if out, err := read(refusing); !errors.Is(err, docstore.ErrDeletionsUnread) || out != nil {
 			t.Errorf("unreadable marker: result %v, error %v", out, err)
 		}
+	}
+}
+
+func TestMCPHistoricalLinksStayInternal(t *testing.T) {
+	codec := crypt.New(strings.Repeat("z", 32))
+	const owner = "owner"
+	envelope, err := codec.Seal(owner, []byte(`[{"source_type":"summary","source_id":"not-a-conversation","conversation_id":"live"}]`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	row := sourceRow{legacy: true, point: memoryPoint{ID: "same"}, raw: productRow{
+		"memory_id": "same", "evidence": envelope, "data_protection_level": "enhanced",
+	}}
+	links, ok := historicalLinks(owner, row, &codec)
+	if !ok || !slices.Equal(links, []string{"live"}) || row.raw["evidence"] != envelope {
+		t.Fatal("expected the conversation alone, without changing the projection input")
+	}
+	if _, ok := historicalLinks("another", row, &codec); ok {
+		t.Fatal("unreadable refs must not be treated as a detached memory")
+	}
+	row.raw = productRow{"memory_id": "same"}
+	if links, ok := historicalLinks(owner, row, &codec); !ok || len(links) != 0 {
+		t.Fatal("a normalized ID does not link a detached memory to its source")
 	}
 }
