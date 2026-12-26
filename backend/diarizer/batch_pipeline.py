@@ -42,7 +42,6 @@ from config.batch_pipeline import (
 from utils.observability.stt_cap_dispatch import record_audio
 from config.batch_pipeline_providers import ProviderConfig
 from config.stt_provider_policy import PARAKEET_SUPPORTED_LANGUAGES_BY_MODEL
-from config.sync_live_dedupe import sync_live_dedupe_active_for
 from utils.batch_pipeline.correctness_metrics import record as record_correctness
 from utils.batch_pipeline import leaf_timings
 from diarizer.batch_dispatch_vad import MAX_LOOKAHEAD_AUDIO_SECONDS, DispatchVad
@@ -135,22 +134,6 @@ class Window:
     @property
     def duration(self):
         return len(self.samples) / SAMPLE_RATE
-
-
-@dataclass(frozen=True)
-class LiveWords:
-    """Resolver attestation, bound to this immutable audio reference and full span.
-
-    Source overlap alone is insufficient. The resolver must independently verify
-    lineage coverage and record quality; current lexical post-STT dedupe cannot
-    produce this receipt. No resolver means no pre-STT reuse.
-    """
-
-    audio_uri: str
-    duration_seconds: float
-    words: Sequence[dict]
-    full_source_coverage: bool
-    record_quality: bool
 
 
 def bounded_window_words(words, duration):
@@ -374,7 +357,6 @@ class PipelineWorker:
         diarizers: Mapping[str, Callable],
         persist: Callable,
         config: ProviderConfig | None = None,
-        live_words: Callable | None = None,
         single_speaker: Callable | None = None,
         on_failure: Callable | None = None,
         recover_words: Callable | None = None,
@@ -392,7 +374,7 @@ class PipelineWorker:
         self._biasing = biasing_for(self.words)  # SCA-9157 phrase boosting; None keeps today's ASR call.
         self.diarize = diarizers[self.config.diarizer]
         self.decode, self.vad, self.persist = decode, vad, persist
-        self.live_words, self.single_speaker = live_words, single_speaker
+        self.single_speaker = single_speaker
         self.on_failure = on_failure
         self.recover_words = recover_words
         # Optional packed pyannote stages (diarizer.batch_pipeline_flight).
@@ -401,7 +383,7 @@ class PipelineWorker:
         self._lock = gpu_lock if gpu_lock is not None else _GPU_CHAIN_LOCK
         self._unavailable = False
         self.timings = timings or StageTimings()
-        self.counts = {'items': 0, 'reused_live': 0, 'silence': 0, 'failed': 0, 'left_context': 0}
+        self.counts = {'items': 0, 'silence': 0, 'failed': 0, 'left_context': 0}
         # Same-owner predecessor tails for units whose speech starts at sample 0.
         # Capture stream of a decoded unit (see batch_pipeline_context.capture_stream).
         # Without it only conversation units have a stream.
@@ -1067,7 +1049,6 @@ class PipelineWorker:
                         'words': [],
                         'silence': not clips,
                         'silence_payload': silence,
-                        'reused': False,
                         'speech_spans': speech_spans,
                         'speech_seconds': sum(span['end'] - span['start'] for span in speech_spans),
                         'window_min_samples': min((len(w.samples) for w in clips), default=0),
@@ -1093,23 +1074,7 @@ class PipelineWorker:
                         continue
                     # Every non-silent unit can be a later unit's predecessor.
                     state['vad_raw'] = spans
-                    receipt = None
-                    if not item.shadow and self.config.reuse_live and self.live_words:
-                        if sync_live_dedupe_active_for(item.owner_id):
-                            receipt = self.live_words(item)
-                    if (
-                        receipt is not None
-                        and receipt.audio_uri == item.audio_uri
-                        and abs(receipt.duration_seconds - duration) <= 0.01
-                        and receipt.full_source_coverage
-                        and receipt.record_quality
-                        and receipt.words
-                    ):
-                        state['words'] = validate_words(receipt.words, duration)
-                        state['reused'] = True
-                        self.counts['reused_live'] += 1
-                    else:
-                        state['asr_clips'] = clips
+                    state['asr_clips'] = clips
                 except Exception as exc:
                     fail(item, exc, stage)
 
@@ -1536,7 +1501,7 @@ class PipelineWorker:
                     payload = {
                         'words': words,
                         'diarization': diarization,
-                        'words_provider': 'live_record' if state['reused'] else self.config.words,
+                        'words_provider': self.config.words,
                         'diarizer': self.config.diarizer,
                         'audio_seconds': duration,
                         'speech_seconds': state['speech_seconds'],
@@ -1564,7 +1529,7 @@ class PipelineWorker:
                     if item.language_receipt_enabled:
                         language_receipt = observation(
                             state.get('stt_language'),
-                            'none' if state['silence'] else 'live_record' if state['reused'] else self.config.words,
+                            'none' if state['silence'] else self.config.words,
                             words,
                         )
                     if self._io is not None:

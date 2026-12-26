@@ -521,7 +521,6 @@ def create_local_worker(
     vad_model,
     parakeet_model,
     pyannote_model,
-    live_words=None,
     single_speaker=None,
     on_failure=None,
 ):
@@ -574,7 +573,6 @@ def create_local_worker(
         },
         persist=persist,
         config=config,
-        live_words=live_words,
         single_speaker=single_speaker,
         on_failure=on_failure,
         flight_models=flight,

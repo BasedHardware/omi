@@ -20,7 +20,6 @@ from diarizer import batch_pipeline, batch_pipeline_models
 from utils.batch_pipeline.word_validation import BatchValidationError, ValidationReason
 from diarizer.batch_pipeline import (
     PipelineWorker,
-    LiveWords,
     Window,
     crop_model_vad_spans,
     pack_windows,
@@ -658,29 +657,6 @@ def test_single_skip_requires_coverage():
     resolution.coverage = 0.89
     worker.process_batch([item('b')])
     assert len(diarized) == 1
-
-
-def test_live_reuse_requires_config_lineage_and_quality(monkeypatch):
-    monkeypatch.setenv('SYNC_LINEAGE_RESOLVE_ENABLED', 'true')
-    monkeypatch.setenv('SYNC_LINEAGE_RESOLVE_UID_ALLOWLIST', 'owner-a')
-    monkeypatch.setenv('SYNC_LINEAGE_LIVE_DEDUPE_ENABLED', 'true')
-    receipt = LiveWords('encrypted://a', 2, [{'word': 'live', 'timestamp': [0, 1]}], True, True)
-    worker, words, saved, _, _, _ = setup_worker(config=ProviderConfig(reuse_live=True), live_words=lambda i: receipt)
-    worker.process_batch([item()])
-    assert not words.calls and saved['a']['words_provider'] == 'live_record'
-    receipt = replace(receipt, record_quality=False)
-    worker.process_batch([item()])
-    assert len(words.calls) == 1
-    monkeypatch.setenv('SYNC_LINEAGE_LIVE_DEDUPE_ENABLED', 'false')
-    receipt = replace(receipt, record_quality=True)
-    worker.process_batch([item()])
-    assert len(words.calls) == 2
-
-
-def test_reuse_default_off_never_reads_lineage():
-    worker, words, _, _, _, _ = setup_worker(live_words=lambda i: pytest.fail('off must not read'))
-    worker.process_batch([item()])
-    assert len(words.calls) == 1
 
 
 @pytest.mark.parametrize('spans', [[(-1, 1)], [(0, float('nan'))], [(0, 100)]])

@@ -167,11 +167,7 @@ host envelope (9.795 GiB receipt, 12 GiB request, 14 GiB limit). Attach the rece
 `diarize` stage timers measure GPU time for this path only once they wrap
 `_flight_segment`/`vad_spans` and `_flight_diarize`.
 
-Pre-STT live reuse additionally defaults off. It requires existing lineage gates
-plus an injected resolver's immutable-audio-bound full-source-coverage and
-words-of-record-quality receipt. Current lexical dedupe runs after STT and cannot
-issue that receipt. With no eligible receipt ASR runs normally. Missing or
-ambiguous proof never causes audio loss. Aggregate worker counters have no owner
+Aggregate worker counters have no owner
 labels and are cumulative per instance.
 
 Per-item decode/VAD/diarization/persistence failures return no result for that

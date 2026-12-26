@@ -19,7 +19,6 @@ class ProviderConfig:
     max_padded_seconds: float = 272
     window_seconds: float = 30
     context_seconds: float = 2
-    reuse_live: bool = False
     # Left context from the same owner's contiguous predecessor for a unit whose
     # speech starts at sample 0 (TDT start-state empties). 0 disables; off until
     # the L4 community-1 replay qualifies it.
@@ -99,10 +98,6 @@ def provider_config() -> ProviderConfig:
         max_padded_seconds=float(os.getenv('BATCH_PIPELINE_PADDED_SECONDS', '272')),
         window_seconds=float(os.getenv('BATCH_PIPELINE_WINDOW_SECONDS', '30')),
         context_seconds=float(os.getenv('BATCH_PIPELINE_CONTEXT_SECONDS', '2')),
-        reuse_live=rollout_default_off(
-            'BATCH_PIPELINE_REUSE_LIVE_ENABLED',
-            os.getenv('BATCH_PIPELINE_REUSE_LIVE_ENABLED', 'false').lower() == 'true',
-        ),
         # Off by default; set seconds (e.g. 8) to enable on a qualified pool.
         asr_left_context_seconds=float(os.getenv('BATCH_PIPELINE_ASR_LEFT_CONTEXT_SECONDS', '0')),
         asr_left_context_units=int(os.getenv('BATCH_PIPELINE_ASR_LEFT_CONTEXT_UNITS', '64')),
