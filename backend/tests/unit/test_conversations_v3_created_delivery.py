@@ -55,7 +55,9 @@ def delivery(strict, monkeypatch):
         writers,
         'pending_created',
         lambda uid: [
-            key[-1] for key, row in strict.rows.items() if key[2] == 'conversations' and row.get('v3_created_pending')
+            key[-1]
+            for key, row in strict.rows.items()
+            if len(key) > 2 and key[2] == 'conversations' and row.get('v3_created_pending')
         ],
     )
     monkeypatch.setattr(created.conversations_db, 'get_conversation', lambda uid, cid: dict(strict.rows[C]))
@@ -811,3 +813,51 @@ def test_worker_that_read_before_repair_cannot_begin_even_on_retry(strict):
     strict.rows[C] = dict(row, v3_quiet_repair=True)
     token = leases.acquire('synthetic', 'summary-c', firestore_client=strict)
     assert not writers.begin_processing('synthetic', row, token, force=True, firestore_client=strict)
+
+
+@pytest.mark.asyncio
+async def test_created_without_a_destination_ack_is_not_delivered(strict, delivery, monkeypatch):
+    strict.rows[C] = derived()
+    settle(strict)
+
+    async def suppressed(*a, **kw):
+        return None
+
+    monkeypatch.setattr(created, 'trigger_external_integrations', suppressed)
+    assert await created.deliver('synthetic') == 0
+    assert not strict.rows[C]['v3_created_pending']
+    assert 'v3_created_delivered_at' not in strict.rows[C]
+    assert not delivery.wakes
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    'fields', [{'status': ''}, {'sync_processing_hold': {'held': True}}, {'pre_pairing_quarantine_hold': True}]
+)
+async def test_created_waits_for_a_ready_source_without_spending_attempts(strict, delivery, fields):
+    strict.rows[C] = derived()
+    settle(strict)
+    ready = dict(strict.rows[C])
+    strict.rows[C].update(fields)
+    for _ in range(writers.CREATED_MAX_ATTEMPTS + 2):
+        assert await created.deliver('synthetic') == 0
+        assert strict.rows[C]['v3_created_pending'] and 'v3_created_delivered_at' not in strict.rows[C]
+    assert not delivery.sent and delivery.wakes
+    for key in fields:
+        strict.rows[C][key] = ready.get(key)
+    assert await created.deliver('synthetic') == 1
+    assert len(delivery.sent) == 1 and not delivery.sent[0][2]['last_delivery_attempt']
+
+
+@pytest.mark.asyncio
+async def test_source_changes_at_send_do_not_exhaust_delivery_budget(strict, delivery):
+    strict.rows[C] = derived()
+    settle(strict)
+    for _ in range(writers.CREATED_MAX_ATTEMPTS + 1):
+        delivery.failures.append(created.ConversationMarkersUnavailable('pending'))
+        assert await created.deliver('synthetic') == 0
+        assert strict.rows[C]['v3_created_pending'] and 'v3_created_delivered_at' not in strict.rows[C]
+        assert strict.rows[C]['v3_created_claim_until'] is None
+    assert await created.deliver('synthetic') == 1
+    assert len(delivery.sent) == 1 and not delivery.sent[0][2]['last_delivery_attempt']
+    assert strict.rows[C]['v3_created_delivered_at']

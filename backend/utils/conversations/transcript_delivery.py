@@ -47,6 +47,8 @@ _SOURCE_FIELDS = [
     'v3_audio_erased',
     'v3_audio_purge_pending',
     'deleted_spans',
+    'send_blocked_spans',
+    'claims',
 ]
 
 
@@ -98,10 +100,32 @@ def _source_state(transaction, client, uid, conversation_id, session_id, realtim
             return 'deleted'
     if not snapshot.exists:
         return 'no_row'
-    if not isinstance(row.get('status'), str) or not row['status']:
+    if row.get('send_blocked_spans') or row.get('deleted_spans'):
+        return 'hidden'
+    # A large recording can retain a claim when only the child's marker fits.
+    claims = row.get('claims') or []
+    if not isinstance(claims, list):
+        return 'hidden'
+    seen = {conversation_id}
+    for claim in claims:
+        child = claim.get('conversation_id') if isinstance(claim, dict) else None
+        if not isinstance(child, str) or not names_a_document(child):
+            return 'hidden'
+        if child not in seen and deleted_in(transaction, owner, child):
+            return 'deleted'
+        seen.add(child)
+    if not isinstance(row.get('status'), str) or not row['status'].strip():
         return 'no_status'
     if session_id is not None and session != session_id:
         return 'hidden'
+    if (
+        row.get('pre_pairing_quarantine_hold')
+        or (row.get('sync_processing_hold') or {}).get('held')
+        or row.get('sync_bridge_pending')
+    ):
+        return 'held'
+    if not realtime and row['status'] in ('in_progress', 'merging', 'processing'):
+        return 'held'
     if not conversations.is_visible_conversation(row, hide_home=True, include_recordings=realtime):
         return 'hidden'
     if any(
@@ -109,12 +133,10 @@ def _source_state(transaction, client, uid, conversation_id, session_id, realtim
         for key in (
             'is_locked',
             'sync_merged_into',
-            'pre_pairing_quarantine_hold',
             'v3_audio_erased',
             'v3_audio_purge_pending',
-            'deleted_spans',
         )
-    ) or (row.get('sync_processing_hold') or {}).get('held'):
+    ):
         return 'hidden'
     return 'hidden' if history_gate.hides(uid, row) else 'allowed'
 
@@ -140,6 +162,8 @@ def _check(scope, read, uid, *args, retry_on_error=False):
                     return False
             else:
                 _checks.labels(scope, state).inc()
+                if retry_on_error and state in ('no_row', 'no_status', 'held'):
+                    raise ConversationMarkersUnavailable('Delivery source pending')
                 if attempt or scope != 'realtime' or state not in ('no_row', 'no_status'):
                     return state == 'allowed'
             # Outside the transaction. Only repeat the read, never the outbound request.
@@ -160,6 +184,8 @@ def allowed(
 ) -> bool:
     if not conversation_id:
         _checks.labels('realtime' if realtime else 'conversation', 'no_row').inc()
+        if retry_on_error:
+            raise ConversationMarkersUnavailable('Delivery source missing')
         return False
     return _check(
         'realtime' if realtime else 'conversation',

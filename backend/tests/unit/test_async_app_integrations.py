@@ -393,7 +393,7 @@ class TestDurableExternalIntegrationFanout:
             assert await deliver() == ['stored']
             store.assert_called_once()
         else:
-            assert await deliver() == []
+            assert await deliver() is None
             client.post.assert_awaited_once()
         assert failures == [status == 200]
         settle.assert_called_once_with('delivery', app.id)
@@ -443,7 +443,7 @@ class TestDurableExternalIntegrationFanout:
             'deleted_ids': {'c'} if refused_by == 'marker' else set(),
         }.items():
             monkeypatch.setattr(app_integrations, name, MagicMock(return_value=value))
-        assert await app_integrations.trigger_external_integrations('uid-1', conv, require_delivery=True) == []
+        assert await app_integrations.trigger_external_integrations('uid-1', conv, require_delivery=True) is None
         client.post.assert_not_called()
 
     """The #9687 fanout boundary retries failures with a stable HTTP key."""
@@ -592,7 +592,7 @@ class TestDurableExternalIntegrationFanout:
                 'uid-1', conversation, idempotency_key='fanout-1', require_delivery=True
             )
 
-        assert messages == []
+        assert messages is None
         assert client.post.await_count == 1
 
     @pytest.mark.asyncio
@@ -623,7 +623,7 @@ class TestDurableExternalIntegrationFanout:
                 last_delivery_attempt=True,
             )
 
-        assert messages == []
+        assert messages is None
         assert fallback.call_args.kwargs == {
             'component': 'webhook',
             'from_mode': 'durable_delivery',
@@ -729,7 +729,7 @@ class TestSSRFConfigRejection:
                 'uid-1', conversation, idempotency_key='fanout-1', require_delivery=True
             )
 
-        assert result == []  # no app message produced
+        assert result is None  # no destination accepted the payload
         client.post.assert_not_called()  # never reached the network
         cb.record_failure.assert_not_called()  # circuit breaker untouched
         cb.allow_request.assert_not_called()  # rejected before the breaker was even consulted

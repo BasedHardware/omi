@@ -250,8 +250,11 @@ async def trigger_external_integrations(
     idempotency_key: str | None = None,
     require_delivery: bool = False,
     last_delivery_attempt: bool = False,
-) -> list:
+) -> list | None:
     """ON CONVERSATION CREATED — uses asyncio.gather + httpx (Lane 1).
+
+    Durable callers get None when no destination accepted the message, a list
+    (possibly empty) on acknowledgement, and an exception for a retry.
 
     Finalization workers provide a durable key so a lease replay can safely
     retry an interrupted external fanout without creating a second effect.
@@ -265,11 +268,11 @@ async def trigger_external_integrations(
     """
     if not conversation or conversation.discarded or historical_tier.is_historical(conversation):
         # Historical-tier rows are never exported (config/historical_tier.py).
-        return []
+        return None if require_delivery else []
     if await run_blocking(db_executor, account_deletion_blocks_user_work, uid):
-        return []
+        return None if require_delivery else []
     if conversation.is_locked:
-        return []
+        return None if require_delivery else []
 
     client_kind = resolve_client_kind(
         x_app_platform=getattr(conversation, 'client_platform', None),
@@ -278,16 +281,18 @@ async def trigger_external_integrations(
     apps: List[App] = await run_blocking(db_executor, get_available_apps, uid, enabled_only=True)
     filtered_apps = [app for app in apps if app.triggers_on_conversation_creation() and app.enabled]
     if not filtered_apps:
-        return []
+        return None if require_delivery else []
 
     source_check = partial(transcript_delivery.allowed, uid, conversation.id, None, require_delivery)
     health_check = partial(transcript_delivery.allowed, uid, conversation.id)
+    acknowledged = False
     messages: list = []
     failed_deliveries: list[str] = []
     # Keep safe exception type names only; local config errors can contain secret values.
     processing_failures: list[str] = []
 
     async def _single(app: App):
+        nonlocal acknowledged
         if not app.external_integration.webhook_url:
             return
 
@@ -431,6 +436,7 @@ async def trigger_external_integrations(
                             await run_blocking(db_executor, redis_db.mark_app_delivery_settled, idempotency_key, app.id)
                 return
 
+            acknowledged = True
             journey_attempt.succeed()
             cb.record_success()
 
@@ -518,8 +524,14 @@ async def trigger_external_integrations(
                     failed_deliveries.append(app.id)
             return
 
-    await gather_safe(*[_single(app) for app in filtered_apps], label="trigger_integrations", max_concurrency=10)
+    results = await gather_safe(
+        *[_single(app) for app in filtered_apps], label="trigger_integrations", max_concurrency=10
+    )
 
+    if require_delivery and any(not result.ok for result in results):
+        raise ExternalIntegrationFanoutError('Incomplete integration delivery')
+    if 'visibility_unavailable' in processing_failures:
+        raise ConversationMarkersUnavailable('visibility_unavailable')
     if processing_failures:
         raise RuntimeError(
             f'{len(processing_failures)} finalization app integrations failed during processing '
@@ -529,7 +541,7 @@ async def trigger_external_integrations(
     if failed_deliveries:
         raise ExternalIntegrationFanoutError(f'{len(failed_deliveries)} durable integration deliveries failed')
 
-    return messages
+    return messages if acknowledged or not require_delivery else None
 
 
 async def trigger_realtime_integrations(

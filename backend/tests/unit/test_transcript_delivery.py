@@ -77,6 +77,8 @@ def rows(monkeypatch):
         'pre_pairing_quarantined',
         'sync_processing_hold',
         'v3_audio_erased',
+        'v3_audio_purge_pending',
+        'pre_pairing_quarantine_hold',
         'deleted_spans',
         'history',
     ],
@@ -160,7 +162,10 @@ def test_first_live_check_uses_one_fresh_snapshot(rows, monkeypatch, first, seco
         return real(*args)
 
     monkeypatch.setattr(source, 'run_in_transaction', run)
+    pause = MagicMock()
+    monkeypatch.setattr(source.time, 'sleep', pause)
     assert source.allowed('owner', 'card', SESSION, realtime=True) is (second == 'ready')
+    pause.assert_called_once_with(0.05)
     assert len(calls) == 2
     expected = {'ready': 'allowed', 'missing': 'no_status' if first == 'no_status' else 'no_row', 'blocked': 'deleted'}
     assert realtime_checks() - before == Counter([first, expected[second]])
@@ -191,3 +196,35 @@ def test_snapshot_read_count(rows, aliases, reads):
         rows[CARD].update(id='alias', external_data={'from_segments_client_session_id': SESSION})
     assert source.allowed('owner', 'card', realtime=True)
     assert len(rows.reads) == len(set(rows.reads)) == reads
+
+
+@pytest.mark.parametrize('state', ['no_row', 'no_status', 'held', 'quarantine'])
+def test_unknown_durable_source_is_retryable(rows, state):
+    if state == 'no_row':
+        del rows[CARD]
+    elif state == 'no_status':
+        rows[CARD]['status'] = ' '
+    elif state == 'held':
+        rows[CARD]['sync_processing_hold'] = {'held': True}
+    else:
+        rows[CARD]['pre_pairing_quarantine_hold'] = True
+    with pytest.raises(source.ConversationMarkersUnavailable):
+        source.allowed('owner', 'card', retry_on_error=True)
+
+
+@pytest.mark.parametrize('state', ['blocked', 'marker', 'malformed', 'clean'])
+def test_claimed_source(rows, state):
+    rows[CARD]['claims'] = [{'conversation_id': 'first'}, {'conversation_id': 'second'}]
+    if state == 'blocked':
+        rows[CARD]['send_blocked_spans'] = [{'start': 1, 'end': 2}]
+    if state == 'marker':
+        rows[OWNER + '/deleted_conversations/second'] = {}
+    if state == 'malformed':
+        rows[CARD]['claims'].append({})
+    assert source.allowed('owner', 'card', realtime=True) is (state == 'clean')
+
+
+def test_missing_identifier_and_inactive_owner(rows):
+    assert not source.allowed('owner', None, realtime=True)
+    rows[OWNER]['deleted'] = True
+    assert not source.allowed('owner', 'card', realtime=True)

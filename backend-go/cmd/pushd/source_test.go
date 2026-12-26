@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"testing"
 	"time"
@@ -16,6 +17,9 @@ type sourceRetryClock struct {
 }
 
 func (c sourceRetryClock) After(d time.Duration) <-chan time.Time {
+	if d != 50*time.Millisecond {
+		panic("unexpected source retry delay")
+	}
 	c.onRetry()
 	return c.Fixed.After(d)
 }
@@ -68,14 +72,16 @@ func TestLiveSourceUsesCurrentOwnerAndRecording(t *testing.T) {
 	row := map[string]any{"status": "in_progress", "recording": true, "id": "alias", "external_data": map[string]any{"from_segments_client_session_id": "session"}}
 	put(card, row)
 	verify(true, true)
-	for key, value := range map[string]any{"deleted": true, "is_locked": true, "home_hidden": true, "v3_audio_erased": true, "deleted_spans": []any{1}, "sync_processing_hold": map[string]any{"held": true}} {
+	for key, value := range map[string]any{"deleted": true, "is_locked": true, "home_hidden": true, "v3_audio_erased": true, "deleted_spans": []any{1}, "send_blocked_spans": []any{1}, "claims": []any{map[string]any{}}, "sync_processing_hold": map[string]any{"held": true}} {
 		row[key] = value
 		put(card, row)
 		verify(true, false)
 		delete(row, key)
 	}
+	row["claims"] = []any{map[string]any{"conversation_id": "first"}, map[string]any{"conversation_id": "second"}}
 	put(card, row)
-	for _, id := range []string{"live", "alias", "session"} {
+	verify(true, true)
+	for _, id := range []string{"live", "alias", "session", "second"} {
 		path := owner + "/deleted_conversations/" + id
 		put(path, map[string]any{"deleted": true})
 		verify(true, false)
@@ -117,5 +123,16 @@ func TestSourceReadHasOnlyOneRetry(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestSourceCancelledBeforeFirstRead(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if checkSource(ctx, clock.Fixed{}, newMetrics(), "realtime", func() (string, error) {
+		t.Fatal("unexpected read")
+		return "allowed", nil
+	}) {
+		t.Fatal("allowed cancelled source")
 	}
 }

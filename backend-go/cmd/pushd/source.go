@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"strings"
 	"time"
 
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/conversationviews/readmodel"
@@ -94,7 +95,7 @@ var sourceFields = []string{
 	"record_projection_revision", "record_upload_failed", "record_audio_partial", "record_lane_owner",
 	"summary_blocked_reason", "relevance_decision", "sync_relevance_user_kept", "has_photos", "starred",
 	"folder_user_set", "structured.title_provenance", "external_data.from_segments_client_session_id",
-	"v3_audio_erased", "v3_audio_purge_pending", "deleted_spans",
+	"v3_audio_erased", "v3_audio_purge_pending", "deleted_spans", "send_blocked_spans", "claims",
 }
 
 func recordingState(tx docstore.TenantReadTx, id string, now time.Time) (string, error) {
@@ -116,14 +117,14 @@ func recordingState(tx docstore.TenantReadTx, id string, now time.Time) (string,
 	if !cards[0].Exists {
 		return "no_row", nil
 	}
-	if status, ok := row["status"].(string); !ok || status == "" {
+	if status, ok := row["status"].(string); !ok || strings.TrimSpace(status) == "" {
 		return "no_status", nil
 	}
 	visible, err := rowvisible.Visible(row, readmodel.Visibility{IncludeRecordings: true, HideHome: true, Now: now})
 	if err != nil || !visible {
 		return "hidden", err
 	}
-	for _, key := range []string{"is_locked", "sync_merged_into", "pre_pairing_quarantine_hold", "v3_audio_erased", "v3_audio_purge_pending", "deleted_spans"} {
+	for _, key := range []string{"is_locked", "sync_merged_into", "pre_pairing_quarantine_hold", "v3_audio_erased", "v3_audio_purge_pending", "deleted_spans", "send_blocked_spans"} {
 		if session.Truthy(row[key]) {
 			return "hidden", nil
 		}
@@ -150,6 +151,20 @@ func sourceMarkers(tx docstore.TenantReadTx, id string, row map[string]any) (str
 			return "hidden", nil
 		}
 		ids = append(ids, sid)
+	}
+	if raw := row["claims"]; raw != nil {
+		claims, ok := raw.([]any)
+		if !ok {
+			return "hidden", nil
+		}
+		for _, v := range claims {
+			claim, _ := v.(map[string]any)
+			id, _ := claim["conversation_id"].(string)
+			if !docstore.StorableID(id) {
+				return "hidden", nil
+			}
+			ids = append(ids, id)
+		}
 	}
 	markers, err := tx.DeletedConversations(ids)
 	if err != nil {

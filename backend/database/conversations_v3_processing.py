@@ -694,7 +694,7 @@ def pending_created(uid, *, firestore_client=None):
 
 
 def claim_created(uid, cid, *, firestore_client=None):
-    """Claim one owed delivery for a bounded lease; returns the attempt number or None.
+    """Claim one owed delivery for a bounded lease; returns the lease number, zero while waiting or None.
 
     A row that stopped qualifying (deleted, hidden, locked, discarded, already delivered) drops the
     obligation instead of delivering. A live claim held by another worker is left alone.
@@ -709,13 +709,15 @@ def claim_created(uid, cid, *, firestore_client=None):
         if not snapshot.exists or not python_owns_finalization(row) or not row.get('v3_created_pending'):
             return None
         now = datetime.now(timezone.utc)
+        if policy.created_waiting(row):
+            return 0  # Revisit on the next owner wake without claiming an outbound attempt.
         if not policy.created_eligible(row):
             tx.update(ref, {'v3_created_pending': False, 'v3_created_claim_until': None})
             return None
         if row.get('v3_created_claim_until') and row['v3_created_claim_until'] > now:
             return None
         attempt = int(row.get('v3_created_attempts') or 0) + 1
-        if attempt > CREATED_MAX_ATTEMPTS + 1:
+        if attempt - int(row.get('v3_created_deferrals') or 0) > CREATED_MAX_ATTEMPTS + 1:
             # The final delivery attempt drops failures itself; this bounds a row whose read or
             # claim keeps failing outside the delivery so it never cycles the owner's wakes forever.
             tx.update(ref, {'v3_created_pending': False, 'v3_created_claim_until': None})
@@ -726,7 +728,7 @@ def claim_created(uid, cid, *, firestore_client=None):
     return run_preloaded_transaction_with_contention_retry(client, claim)
 
 
-def finish_created(uid, cid, attempt, *, delivered, dropped=False, firestore_client=None):
+def finish_created(uid, cid, attempt, *, delivered, dropped=False, deferred=False, firestore_client=None):
     """Record the delivery, drop an obligation the row no longer qualifies for, or release the claim.
 
     Fenced by the attempt number so a superseded claimant cannot settle a successor's attempt.
@@ -752,6 +754,14 @@ def finish_created(uid, cid, attempt, *, delivered, dropped=False, firestore_cli
                     'v3_created_claim_until': None,
                     'v3_created_delivered_at': datetime.now(timezone.utc),
                 },
+            )
+        elif deferred:
+            # Lease numbers stay monotonic even when the source was unavailable.
+            if not row.get('v3_created_claim_until'):
+                return False
+            tx.update(
+                ref,
+                {'v3_created_claim_until': None, 'v3_created_deferrals': int(row.get('v3_created_deferrals') or 0) + 1},
             )
         elif dropped:
             tx.update(ref, {'v3_created_pending': False, 'v3_created_claim_until': None})
