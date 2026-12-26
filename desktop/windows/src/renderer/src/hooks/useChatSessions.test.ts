@@ -51,11 +51,24 @@ describe('useChatSessions — load', () => {
     const { result } = render(client)
 
     await waitFor(() => expect(result.current.loading).toBe(false))
-    expect(fns.listSessions).toHaveBeenCalledWith({})
+    expect(fns.listSessions).toHaveBeenCalledWith({ limit: 500 })
     expect(result.current.sessions).toHaveLength(2)
     expect(result.current.error).toBeNull()
     // Continuity: default selection is the shared thread (null), not a session id.
     expect(result.current.currentSessionId).toBeNull()
+  })
+
+  it('lists and finds chats beyond the newest 50', async () => {
+    const all = Array.from({ length: 60 }, (_, i) => session({ id: `${i}`, title: `Chat ${i}` }))
+    const { client, fns } = makeClient(all)
+    // The server's default page when no limit is asked for.
+    fns.listSessions.mockImplementation(async (p?: { limit?: number }) =>
+      all.slice(0, p?.limit ?? 50)
+    )
+    const { result } = render(client)
+    await waitFor(() => expect(result.current.sessions).toHaveLength(60))
+    act(() => result.current.setSearchQuery('chat 59'))
+    expect(result.current.filteredSessions.map((s) => s.id)).toEqual(['59'])
   })
 
   it('surfaces a load error and recovers on retryLoad', async () => {
@@ -170,6 +183,37 @@ describe('useChatSessions — mutations', () => {
   })
 })
 
+describe('useChatSessions — date-bucket labels stay live', () => {
+  it('re-buckets Today into Yesterday after local midnight with no list change', async () => {
+    vi.useFakeTimers()
+    try {
+      const beforeMidnight = new Date(2026, 6, 14, 23, 59, 0).getTime()
+      vi.setSystemTime(beforeMidnight)
+      const { client } = makeClient([
+        session({ id: '1', updatedAt: new Date(beforeMidnight).toISOString() })
+      ])
+      const { result } = render(client)
+      // Flush the initial async listSessions() load (fake timers don't affect
+      // promise microtasks, so this needs no timer advance).
+      await act(async () => {
+        await Promise.resolve()
+      })
+      expect(result.current.loading).toBe(false)
+      expect(result.current.groupedSessions.map((g) => g.label)).toEqual(['Today'])
+
+      // Cross midnight with no session-list change, then let the 60s tick fire.
+      vi.setSystemTime(beforeMidnight + 2 * 60_000)
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(60_000)
+      })
+
+      expect(result.current.groupedSessions.map((g) => g.label)).toEqual(['Yesterday'])
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+})
+
 describe('useChatSessions — filter & search', () => {
   it('toggleStarredFilter re-queries the server with starred=true', async () => {
     const { client, fns } = makeClient([
@@ -181,7 +225,9 @@ describe('useChatSessions — filter & search', () => {
 
     act(() => result.current.toggleStarredFilter())
     await waitFor(() => expect(result.current.showStarredOnly).toBe(true))
-    await waitFor(() => expect(fns.listSessions).toHaveBeenLastCalledWith({ starred: true }))
+    await waitFor(() =>
+      expect(fns.listSessions).toHaveBeenLastCalledWith({ limit: 500, starred: true })
+    )
     expect(result.current.sessions.map((s) => s.id)).toEqual(['2'])
   })
 
@@ -206,7 +252,7 @@ describe('useChatSessions — app scoping (persona picker)', () => {
     const { client, fns } = makeClient([session({ id: '1', appId: 'persona-a' })])
     const { result } = renderHook(() => useChatSessions({ client, appId: 'persona-a' }))
     await waitFor(() => expect(result.current.loading).toBe(false))
-    expect(fns.listSessions).toHaveBeenCalledWith({ appId: 'persona-a' })
+    expect(fns.listSessions).toHaveBeenCalledWith({ limit: 500, appId: 'persona-a' })
 
     await act(async () => {
       await result.current.createNewSession()
@@ -218,7 +264,7 @@ describe('useChatSessions — app scoping (persona picker)', () => {
     const { client, fns } = makeClient([session({ id: '1' })])
     const { result } = renderHook(() => useChatSessions({ client }))
     await waitFor(() => expect(result.current.loading).toBe(false))
-    expect(fns.listSessions).toHaveBeenCalledWith({})
+    expect(fns.listSessions).toHaveBeenCalledWith({ limit: 500 })
 
     await act(async () => {
       await result.current.createNewSession()

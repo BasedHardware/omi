@@ -39,6 +39,8 @@ enum TranscriptionFinalizationReason: String, Codable, CaseIterable {
   case systemSleep = "system_sleep"
   /// App termination teardown.
   case appTerminated = "app_terminated"
+  /// The account that was recording signed out or was replaced.
+  case sessionEnded = "session_ended"
   /// `freemium_threshold_reached` admission stop.
   case paywall = "paywall"
   /// Microphone could not start or lost authorization mid-session.
@@ -65,7 +67,7 @@ enum TranscriptionFinalizationReason: String, Codable, CaseIterable {
       .rotationFailed, .sttFallback:
       return true
     case .userStop, .finishAndContinue, .meetingStarted, .meetingEnded, .maxDurationRotation,
-      .crashRecovery, .retry, .recordingDisabled, .systemSleep, .appTerminated, .settingsChange:
+      .crashRecovery, .retry, .recordingDisabled, .systemSleep, .appTerminated, .sessionEnded, .settingsChange:
       return false
     }
   }
@@ -264,9 +266,26 @@ struct TranscriptionSessionRecord: Codable, FetchableRecord, PersistableRecord, 
 
   // MARK: - Computed Properties
 
-  /// Check if this session can be retried (under max retry count)
+  /// Strategy the canonical finalizer uses: the persisted choice, else the legacy default.
+  var effectiveFinalizationStrategy: TranscriptionFinalizationStrategy {
+    if let finalizationStrategy {
+      return finalizationStrategy
+    }
+    if backendId?.isEmpty == false {
+      return .cloudReconcile
+    }
+    return source == ConversationSource.desktop.rawValue ? .localSegments : .cloudReconcile
+  }
+
+  /// Check if this session can be retried. Local-segment uploads hold the only copy of the
+  /// transcript and are idempotent server-side, so they never exhaust.
   var canRetry: Bool {
-    retryCount < 5
+    effectiveFinalizationStrategy == .localSegments || retryCount < 5
+  }
+
+  /// The last attempt was rejected by the backend rather than failing in transit.
+  var hasPermanentFinalizationFailure: Bool {
+    lastError?.hasPrefix(FinalizationRetryPolicy.permanentFailurePrefix) == true
   }
 
   /// True once the local session has been associated with a backend conversation.
@@ -284,9 +303,10 @@ struct TranscriptionSessionRecord: Codable, FetchableRecord, PersistableRecord, 
 
   /// Calculate backoff delay in seconds based on retry count
   var retryBackoffSeconds: TimeInterval {
-    // Exponential backoff: 2^retryCount minutes
-    // 0 retries = 1 min, 1 = 2 min, 2 = 4 min, 3 = 8 min, 4 = 16 min
-    return pow(2.0, Double(retryCount)) * 60.0
+    FinalizationRetryPolicy.backoffSeconds(
+      retryCount: retryCount,
+      permanentFailure: hasPermanentFinalizationFailure
+    )
   }
 
   /// Check if enough time has passed since last update for retry
@@ -317,6 +337,7 @@ struct TranscriptionSegmentRecord: Codable, FetchableRecord, PersistableRecord, 
   var speakerLabel: String?  // Speaker label (e.g., "SPEAKER_00")
   var isUser: Bool  // Whether this segment is from the user
   var personId: String?  // Associated person ID (if identified)
+  var speakerLabelSource: String? = nil
   var translationsJson: String?  // JSON-encoded [TranscriptTranslation]
 
   static let databaseTableName = "transcription_segments"
@@ -447,6 +468,7 @@ extension TranscriptionSessionRecord {
     case .merging: localStatus = .merging
     case .completed: localStatus = .completed
     case .failed: localStatus = .failed
+    case .unknown: localStatus = .processing
     }
 
     return TranscriptionSessionRecord(
@@ -527,6 +549,7 @@ extension TranscriptionSessionRecord {
     case .merging: self.conversationStatus = .merging
     case .completed: self.conversationStatus = .completed
     case .failed: self.conversationStatus = .failed
+    case .unknown: self.conversationStatus = .processing
     }
     self.discarded = conversation.discarded
     self.deleted = conversation.deleted
@@ -758,6 +781,7 @@ extension TranscriptionSessionRecord {
       updatedAt: serverUpdatedAt,
       startedAt: startedAt,
       finishedAt: finishedAt,
+      isFromCache: true,
       structured: Structured(
         title: title ?? "",
         overview: overview ?? "",

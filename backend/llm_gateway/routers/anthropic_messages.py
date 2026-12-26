@@ -23,6 +23,8 @@ from llm_gateway.gateway.accounting import (
     cache_write_ttl_for_anthropic_request,
 )
 from llm_gateway.gateway.accounting_sink import schedule_attempt_trace
+from llm_gateway.gateway.errors import GatewayInvalidRequestError
+from llm_gateway.gateway.pilot_budget import authorize_pilot, pilot_fields
 from llm_gateway.gateway.auth import ServiceAuthDependency
 from llm_gateway.gateway.config_loader import GatewayConfig
 from llm_gateway.gateway.metrics import (
@@ -82,6 +84,10 @@ async def create_anthropic_message(
         credential_source=_anthropic_credential_source(request),
         request_id=request_id,
     )
+    try:
+        attribution = pilot_fields(request, caller)
+    except GatewayInvalidRequestError as exc:
+        raise HTTPException(status_code=400, detail='invalid pilot attribution') from exc
     accounting_context = AccountingContext.create(
         request_id=request_id,
         caller=caller.name,
@@ -90,6 +96,7 @@ async def create_anthropic_message(
         api_surface='anthropic_messages',
         payer='byok' if _anthropic_credential_source(request) == 'service_forwarded_byok' else 'omi',
         app_platform=caller.app_platform,
+        **attribution,
     )
     attempt_trace = AttemptTrace()
     body['model'] = route.primary.model
@@ -109,6 +116,12 @@ async def create_anthropic_message(
             content={'error': {'message': 'anthropic provider is not configured', 'type': 'api_error'}},
         )
 
+    if attribution:
+        attempt_trace.pilot_context = accounting_context
+        try:
+            await authorize_pilot(attempt_trace, route.primary.provider, route.primary.model, body)
+        except GatewayInvalidRequestError as exc:
+            raise HTTPException(status_code=400, detail='pilot attempt not authorized') from exc
     headers = _anthropic_forward_headers(request, api_key=api_key)
     if is_streaming:
         return await _streaming_anthropic_messages_response(
@@ -199,6 +212,7 @@ async def create_anthropic_message(
             metric_context,
             outcome='error',
             error_class=_provider_status_error_class(response.status_code),
+            upstream_http_status=response.status_code,
             phase='before_output',
         )
         return JSONResponse(status_code=response.status_code, content=_response_json_or_error(response))
@@ -437,6 +451,7 @@ async def _streaming_anthropic_messages_response(
                     metric_context,
                     outcome='error',
                     error_class=_provider_status_error_class(response.status_code),
+                    upstream_http_status=response.status_code,
                     phase='before_output',
                     streaming=True,
                 )
@@ -608,6 +623,7 @@ def _observe_message_terminal(
     phase: str,
     streaming: bool = False,
     ttfb_seconds: float | None = None,
+    upstream_http_status: int | None = None,
 ) -> None:
     try:
         observe_route_result(
@@ -628,6 +644,7 @@ def _observe_message_terminal(
             streaming=streaming,
             phase=phase,
             ttfb_seconds=ttfb_seconds,
+            upstream_http_status=upstream_http_status,
         )
     except Exception:
         report_observation_failure(api_surface='anthropic_messages', request_id=context.request_id)

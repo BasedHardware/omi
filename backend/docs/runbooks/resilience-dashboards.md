@@ -19,7 +19,7 @@ Cross-platform view of backend Prometheus fallbacks, desktop PostHog heals, and 
 | Fallback rate by component & outcome | `sum by (component, outcome) (rate(omi_fallback_total[5m]))` | Dashboard only (`recovered` is expected) |
 | Sync enqueue uncertainty share | `sum(rate(omi_sync_dispatch_attempts_total{mode="enqueue_uncertain"}[10m])) / clamp_min(sum(rate(omi_sync_dispatch_attempts_total[10m])), 1e-9)` | Dashboard only until Cloud Run scrape — see [sync-dispatch-fallback.md](./sync-dispatch-fallback.md) |
 | Pusher degraded sessions & ratio | `pusher_sessions_degraded`, `pusher_active_ws_connections`, ratio | **PAGE** — see [pusher-degraded.md](./pusher-degraded.md) |
-| Real-traffic journey outcomes | `omi_journey_*`, `omi_capture_finalization_reconciliations_total`, `listen_finalization_durable_jobs`, `listen_finalization_oldest_nonterminal_age_seconds` | Traffic-gated product alerts plus separate scrape-source health — see [real-traffic-journeys.md](./real-traffic-journeys.md) |
+| Real-traffic journey outcomes | `omi_journey_*`, `omi_capture_finalization_reconciliations_total`, `listen_finalization_durable_jobs`, `listen_finalization_oldest_nonterminal_age_seconds`, `listen_finalization_archive_waits`, `listen_finalization_oldest_archive_wait_age_seconds` | Traffic-gated product alerts plus separate scrape-source health — see [real-traffic-journeys.md](./real-traffic-journeys.md) |
 | LLM gateway actual fallback rate | `sum(rate(llm_gateway_requests_total{route_serving_class="actual_fallback",fallback_used="true",fallback_reason!="none",outcome="success"}[30m])) / clamp_min(sum(rate(llm_gateway_requests_total{outcome=~"success|error"}[30m])), 1e-9)` | **Ticket** — see [llm-gateway-fallback.md](./llm-gateway-fallback.md) |
 | LLM gateway ordinary LKG serving share | `sum(rate(llm_gateway_requests_total{route_serving_class="lkg",outcome="success"}[30m])) / clamp_min(sum(rate(llm_gateway_requests_total{outcome="success"}[30m])), 1e-9)` | Dashboard-only rollout exposure |
 | 15 — Live STT chain exhaustion ratio | `omi_fallback_total{component="stt_selection",outcome="exhausted"} / omi_listen_accepted_total` on `job=backend-listen-metrics` | **WARN** at 0.35 / **PAGE** at 0.60 — see below |
@@ -176,3 +176,24 @@ Not in this PR; track before adding PAGE alerts:
 | `webhook` | Circuit breaker open → drop or defer partner delivery | `get_webhook_circuit_breaker` state per URL | `record_fallback` with `reason=circuit_open`, bounded URL host label; ticket-tier alert on open-share |
 
 `audio_merge` and `webhook` are in the shared component allowlist so call sites can adopt the helper without schema churn later.
+
+## Client telemetry ingest
+
+Durable upload, voice, ingress, wedge, session, screen-task and fallback
+counters live in Firestore (`client_telemetry_days`), not in process-local
+Prometheus. Server HTTP metrics stay complementary. The process counter
+`omi_client_telemetry_ingest_events_total{result}` only counts collector
+outcomes (`accepted`, `invalid`, `conflict`, `rate_limited`, `too_large`,
+`unavailable`, `truncated`, `stale`, `forbidden`) and resets when a pod
+restarts.
+
+| Signal | Where to look | What not to do |
+|---|---|---|
+| Rejected or conflicting batches | `result=~"invalid\|conflict\|too_large"` | Do not treat a 422/409 as an empty healthy day |
+| Per-owner 429s | `result="rate_limited"` (10 batches/minute, durable) | Do not raise the cap to hide a hot client |
+| Store failures | `result="unavailable"` and HTTP 503 `telemetry_unavailable` | Do not graph a failed read as zero observations |
+| Truncated admin reads | HTTP 503 `telemetry_query_truncated` | Do not drop rows to stay under 50,000 |
+| Stale ingest | aggregate `partial=true` with an unsealed day whose last accept is older than 15 minutes; `result="stale"` | Do not backfill zeros for the missing receipt |
+| Missing rollup receipt | `available=false` until `seal` is recorded for that UTC day | A recent event is not a health receipt |
+
+Detail: [client-telemetry-ingestion.md](./client-telemetry-ingestion.md). PostHog raw-schema shutdown is [posthog-raw-schema-disablement.md](./posthog-raw-schema-disablement.md). Neither flag (`CLIENT_TELEMETRY_TRANSPORT`, `CLIENT_TELEMETRY_READER`, `CLIENT_TELEMETRY_RETIREMENT`) is on by default, and none of them pages.

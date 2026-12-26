@@ -15,16 +15,12 @@ from fastapi.responses import RedirectResponse
 from fastapi.templating import Jinja2Templates
 import pathlib
 import firebase_admin.auth
-from database.referrals import claim_referral_trial
-from database.redis_db import set_auth_session, get_auth_session, set_auth_code, get_auth_code, delete_auth_code
-from utils.executors import critical_executor, db_executor, run_blocking
+from database.redis_db import consume_auth_code, consume_auth_session, set_auth_code, set_auth_session
+from utils.executors import critical_executor, run_blocking
 from utils.http_client import get_auth_client
 from utils.log_sanitizer import sanitize
 from utils.metrics import AUTH_FLOW_DURATION_SECONDS, AUTH_FLOW_EVENTS
-from utils.observability.fallback import record_fallback
 from utils.product_metrics import extract_app_build
-from utils.integration_telemetry import emit_posthog_event
-from utils.referrals import REFERRAL_COOKIE_NAME, REFERRAL_PROGRAM, ReferralCodeError, referrer_uid_from_code
 import logging
 
 logger = logging.getLogger(__name__)
@@ -208,20 +204,8 @@ def _auth_code_data_from_session(oauth_credentials: str, redirect_uri: str, sess
             'provider': session_data.get('provider'),
             'auth_flow_id': session_data.get('auth_flow_id'),
             'created_at': session_data.get('created_at'),
-            'referral_code': session_data.get('referral_code'),
         }
     )
-
-
-def _valid_referral_code_from_request(request: Request) -> Optional[str]:
-    code = request.cookies.get(REFERRAL_COOKIE_NAME)
-    if not code:
-        return None
-    try:
-        referrer_uid_from_code(code)
-    except ReferralCodeError:
-        return None
-    return code
 
 
 def _auth_flow_id_from_state(state: Optional[str]) -> str:
@@ -325,6 +309,7 @@ async def auth_authorize(
     state: Optional[str] = None,
     code_challenge: Optional[str] = None,
     code_challenge_method: Optional[str] = None,
+    select_account: bool = False,
 ):
     """
     User authentication authorization endpoint for the main Omi app
@@ -367,6 +352,28 @@ async def auth_authorize(
             redirect_scheme=redirect_scheme,
             request=request,
         )
+        # Legacy Flutter Mac builds open this native callback without PKCE.
+        # Reject the request as before, but give browser users a safe way out.
+        # Never start a session, reflect request data, or downgrade PKCE.
+        if (
+            exc.detail == "code_challenge is required"
+            and redirect_uri == _DEFAULT_MOBILE_REDIRECT
+            and "text/html"
+            in [media_type.strip() for media_type in request.headers.get("accept", "").lower().split(",")]
+        ):
+            return templates.TemplateResponse(
+                request=request,
+                name="auth_link_expired.html",
+                context={},
+                status_code=400,
+                headers={
+                    "Cache-Control": "no-store",
+                    "Referrer-Policy": "no-referrer",
+                    "X-Content-Type-Options": "nosniff",
+                    "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
+                    "Vary": "Accept",
+                },
+            )
         raise
 
     # Store session for auth flow
@@ -380,7 +387,6 @@ async def auth_authorize(
         'code_challenge_method': normalized_code_challenge_method,
         'auth_flow_id': auth_flow_id,
         'created_at': time.time(),
-        'referral_code': _valid_referral_code_from_request(request),
     }
 
     # Store in Redis with 5-minute expiration
@@ -396,7 +402,7 @@ async def auth_authorize(
 
     # Redirect to provider OAuth
     if provider == 'google':
-        response = await _google_auth_redirect(session_id)
+        response = await _google_auth_redirect(session_id, select_account=select_account)
     else:
         # provider == 'apple' — only 'google'/'apple' reach here (validated above).
         response = await _apple_auth_redirect(session_id)
@@ -434,8 +440,7 @@ async def auth_callback_google(
         )
         raise HTTPException(status_code=400, detail=f"Auth error: {error}")
 
-    # Retrieve session
-    session_data = await run_blocking(critical_executor, get_auth_session, state)
+    session_data = await run_blocking(critical_executor, consume_auth_session, state)
     if not session_data:
         _log_auth_event(
             provider="google",
@@ -524,8 +529,7 @@ async def auth_callback_apple_post(
         )
         raise HTTPException(status_code=400, detail=f"Auth error: {error}")
 
-    # Retrieve session
-    session_data = await run_blocking(critical_executor, get_auth_session, state)
+    session_data = await run_blocking(critical_executor, consume_auth_session, state)
     if not session_data:
         _log_auth_event(
             provider="apple",
@@ -623,8 +627,11 @@ async def auth_token(
         )
         raise HTTPException(status_code=400, detail="Unsupported grant type")
 
-    # Get auth code data from Redis
-    raw_code_data = await run_blocking(critical_executor, get_auth_code, code)
+    # Consume the auth code atomically: it is redeemable exactly once, so the read
+    # and the removal are one operation. A concurrent exchange of the same code
+    # gets None and is rejected here, before any credential or custom-token
+    # issuance. (Same single-use consume as the integrations OAuth state code.)
+    raw_code_data = await run_blocking(critical_executor, consume_auth_code, code)
     if not raw_code_data:
         _log_auth_event(
             provider=provider,
@@ -637,14 +644,10 @@ async def auth_token(
         )
         raise HTTPException(status_code=400, detail="Invalid or expired code")
 
-    # Clean up used code
-    await run_blocking(critical_executor, delete_auth_code, code)
-
     try:
         code_data = json.loads(raw_code_data)
 
         # Support both new format (with redirect_uri binding) and legacy format
-        referral_code: Optional[str] = None
         if 'credentials' in code_data:
             # New format: auth code bound to redirect_uri — fail closed if redirect_uri missing
             stored_redirect_uri = code_data.get('redirect_uri')
@@ -704,7 +707,6 @@ async def auth_token(
                 duration_seconds=(time.time() - created_at) if isinstance(created_at, (int, float)) else None,
             )
             oauth_credentials_json = code_data['credentials']
-            referral_code = code_data.get('referral_code')
             oauth_credentials = (
                 json.loads(oauth_credentials_json)
                 if isinstance(oauth_credentials_json, str)
@@ -743,7 +745,6 @@ async def auth_token(
                     id_token,
                     access_token,
                     display_name=full_name,
-                    referral_code=referral_code,
                 )
                 response["custom_token"] = custom_token
                 _log_auth_event(
@@ -802,7 +803,7 @@ async def auth_token(
         raise HTTPException(status_code=400, detail="Invalid OAuth credentials")
 
 
-async def _google_auth_redirect(session_id: str):
+async def _google_auth_redirect(session_id: str, *, select_account: bool = False):
     """
     Redirect to Google OAuth for authentication
     """
@@ -825,6 +826,8 @@ async def _google_auth_redirect(session_id: str):
         f"state={quote(session_id)}"
     )
 
+    if select_account:
+        google_auth_url += "&prompt=select_account"
     return RedirectResponse(url=google_auth_url)
 
 
@@ -1065,7 +1068,6 @@ async def _generate_custom_token(
     id_token: str,
     access_token: Optional[str] = None,
     display_name: Optional[str] = None,
-    referral_code: Optional[str] = None,
 ) -> str:
     """
     Generate Firebase custom token by signing in with OAuth credentials
@@ -1111,36 +1113,19 @@ async def _generate_custom_token(
         result = response.json()
         firebase_uid = result.get('localId')
 
-        if not firebase_uid:
-            raise Exception("No Firebase UID returned from sign-in")
+        firebase_id_token = result.get('idToken')
+        if (
+            not isinstance(firebase_uid, str)
+            or not firebase_uid
+            or not isinstance(firebase_id_token, str)
+            or not firebase_id_token
+            or any(
+                result.get(field) for field in ('needConfirmation', 'needEmail', 'errorMessage', 'mfaPendingCredential')
+            )
+        ):
+            raise ValueError("Firebase sign-in did not complete")
 
         logger.info(f"Firebase sign-in successful for {provider}, UID: {firebase_uid}")
-
-        if referral_code and result.get('isNewUser') is True:
-            try:
-                referrer_uid = referrer_uid_from_code(referral_code)
-                claimed, reason = await run_blocking(
-                    db_executor,
-                    claim_referral_trial,
-                    firebase_uid,
-                    referrer_uid,
-                    is_new_user=True,
-                )
-                emit_posthog_event(
-                    firebase_uid,
-                    'Referral Claimed',
-                    {'program': REFERRAL_PROGRAM, 'claimed': claimed, 'reason': reason},
-                )
-            except Exception as error:
-                logger.error("Referral entitlement grant failed (non-fatal): %s", sanitize(str(error)))
-                record_fallback(
-                    component='other',
-                    from_mode='referral_entitlement',
-                    to_mode='authenticated_without_referral_entitlement',
-                    reason='other',
-                    outcome='degraded',
-                    log=logger,
-                )
 
         # Apple's id_token has no name and Firebase can't auto-populate it (unlike
         # Google), so persist the first-auth name onto the Firebase user. Only set

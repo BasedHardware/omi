@@ -1,12 +1,23 @@
+import type { AudioUrlsResponse } from './omiApi.generated';
+import { playbackFiles, type PlaybackFile } from './conversationPlayback';
+import type { User } from 'firebase/auth';
 import { getIdToken } from './firebase';
+import { version as webAppVersion } from '../../package.json';
 import { getWebDeviceIdHash } from './clientDevice';
 import {
+  parseStorefront,
+  type PlanStorefront,
+  type StorefrontTrigger,
+} from './planStorefront';
+import {
   invalidateCache,
-  invalidateCacheKey,
+  setCache,
   invalidationPatterns,
   fetchWithCache,
   cacheKeys,
   CACHE_TTL,
+  cacheSession,
+  getCacheOwner,
 } from './cache';
 import type {
   Conversation,
@@ -23,15 +34,18 @@ import type {
   MessageChunk,
   MessageChunkType,
   MessageFile,
-  AudioFileUrlInfo,
 } from '@/types/conversation';
 // Generated REST response envelopes (backend OpenAPI authority).
 import type {
   MergeConversationsResponse,
   CreateConversationResponse,
   ActionItemsResponse,
+  BatchDeleteActionItemsResponse,
   FairUseStatusResponse,
   StoreRecordingPermissionResponse,
+  ClientFlagsResponse,
+  ConnectorAccess,
+  PersonaSources,
 } from './omiApi.generated';
 import {
   normalizeKnowledgeLedgerMemories,
@@ -63,6 +77,20 @@ import type {
 // Always use proxy to avoid CORS (browser → proxy → api.omi.me)
 const API_BASE_URL = '/api/proxy';
 
+/** Retain the status for safe endpoint-specific recovery messages. */
+export class ApiHttpError extends Error {
+  constructor(
+    public readonly status: number,
+    message: string,
+    public readonly state?: string,
+    /** The server's own `detail` sentence, when it sent one. */
+    public readonly detail?: string,
+  ) {
+    super(message);
+    this.name = 'ApiHttpError';
+  }
+}
+
 /**
  * Make an authenticated API request
  */
@@ -71,14 +99,33 @@ interface AuthenticatedResponse<T> {
   response: Response;
 }
 
+/** The token of the current sign-in, or null if that sign-in ends while it loads. */
+async function getSessionToken(): Promise<string | null> {
+  const isCurrent = cacheSession();
+  const token = await getIdToken(getCacheOwner());
+  return isCurrent() ? token : null;
+}
+
+const SESSION_ENDED = 'The signed-in account changed';
+
+/** `fetch` that reports back only within the sign-in that sent the request. */
+async function sessionFetch(url: string, options: RequestInit): Promise<Response> {
+  const isCurrent = cacheSession();
+  const response = await fetch(url, options);
+  if (!isCurrent()) throw new Error(SESSION_ENDED);
+  return response;
+}
+
 async function fetchWithAuthResponse<T>(
   endpoint: string,
   options: RequestInit = {},
+  owner?: User,
 ): Promise<AuthenticatedResponse<T>> {
+  const isCurrent = owner ? () => true : cacheSession();
   let token: string | null = null;
 
   try {
-    token = await getIdToken();
+    token = await (owner ? owner.getIdToken() : getSessionToken());
   } catch (tokenError) {
     console.error('Failed to get auth token:', tokenError);
     throw new Error('Failed to get authentication token');
@@ -99,12 +146,16 @@ async function fetchWithAuthResponse<T>(
   }
   new Headers(options.headers).forEach((value, name) => headers.set(name, value));
   headers.set('X-App-Platform', 'web');
+  headers.set('X-App-Version', webAppVersion);
+  headers.set('X-Omi-Plan-Identity', '1');
   if (deviceIdHash) {
     headers.set('X-Device-Id-Hash', deviceIdHash);
   }
+  // Send only within the sign-in that started the request
+  if (!isCurrent()) throw new Error(SESSION_ENDED);
 
   try {
-    const response = await fetch(url, {
+    const response = await (owner ? fetch : sessionFetch)(url, {
       ...options,
       headers,
     });
@@ -117,9 +168,24 @@ async function fetchWithAuthResponse<T>(
       }
 
       if (response.status === 401) {
-        throw new Error('Unauthorized - please sign in again');
+        throw new ApiHttpError(401, 'Unauthorized - please sign in again');
       }
-      throw new Error(`API error: ${response.status} ${response.statusText}`);
+      let state: string | undefined;
+      let detail: string | undefined;
+      try {
+        const body = JSON.parse(errorText);
+        const value = body?.state ?? body?.detail?.state;
+        if (typeof value === 'string') state = value;
+        if (typeof body?.detail === 'string') detail = body.detail;
+      } catch {
+        /* Non-JSON errors retain their HTTP status. */
+      }
+      throw new ApiHttpError(
+        response.status,
+        `API error: ${response.status} ${response.statusText}`,
+        state,
+        detail,
+      );
     }
 
     // Handle 204 No Content responses (common for DELETE operations)
@@ -127,7 +193,9 @@ async function fetchWithAuthResponse<T>(
       return { data: undefined as T, response };
     }
 
-    return { data: await response.json(), response };
+    const data = await response.json();
+    if (!isCurrent()) throw new Error(SESSION_ENDED);
+    return { data, response };
   } catch (fetchError) {
     if (fetchError instanceof TypeError && fetchError.message === 'Failed to fetch') {
       console.error('Network error - possible CORS issue or API unavailable');
@@ -139,8 +207,12 @@ async function fetchWithAuthResponse<T>(
   }
 }
 
-async function fetchWithAuth<T>(endpoint: string, options: RequestInit = {}): Promise<T> {
-  const { data } = await fetchWithAuthResponse<T>(endpoint, options);
+async function fetchWithAuth<T>(
+  endpoint: string,
+  options: RequestInit = {},
+  owner?: User,
+): Promise<T> {
+  const { data } = await fetchWithAuthResponse<T>(endpoint, options, owner);
   return data;
 }
 
@@ -155,6 +227,47 @@ export interface GetConversationsParams {
   startDate?: Date;
   endDate?: Date;
   folderId?: string;
+  starred?: boolean;
+  /**
+   * How far the server moved through stored rows, and whether more follow. It skips
+   * hidden rows, so the number of conversations returned says neither.
+   */
+  onPage?: (page: { storageRows: number; hasMore: boolean; truncated: boolean }) => void;
+}
+
+/** Flags owned by Omi's flag store for this account; unlisted keys keep reading PostHog. */
+/** Missing/error confirmation keeps the previous Home failure rows. */
+export async function getHomeFailurePlacement(): Promise<boolean> {
+  const snapshot = await fetchWithAuth<import('./omiApi.generated').PendingWorkSnapshot>(
+    '/v1/pending-work',
+  );
+  return snapshot.enabled === true && snapshot.home_processing_today === true;
+}
+
+export async function getAttentionItems(): Promise<{
+  enabled?: boolean;
+  items: import('./attentionItems').AttentionItem[];
+}> {
+  return fetchWithAuth('/v1/attention-items');
+}
+
+export async function retryAttentionItem(
+  id: string,
+  key: string,
+): Promise<{ operation_id: string; state: string }> {
+  return fetchWithAuth(`/v1/attention-items/${encodeURIComponent(id)}/retry`, {
+    method: 'POST',
+    headers: { 'Idempotency-Key': key },
+  });
+}
+
+export async function getClientFlags(): Promise<ClientFlagsResponse> {
+  return fetchWithAuth<ClientFlagsResponse>('/v1/flags?surface=web-app');
+}
+
+/** The server ran out of time and sent only the start of the page. */
+function isTruncated(response: Response): boolean {
+  return response.headers.get('X-Omi-List-Truncated')?.toLowerCase() === 'true';
 }
 
 export async function getConversations(
@@ -168,6 +281,8 @@ export async function getConversations(
     startDate,
     endDate,
     folderId,
+    starred,
+    onPage,
   } = params;
 
   const queryParams = new URLSearchParams({
@@ -189,14 +304,44 @@ export async function getConversations(
     queryParams.set('folder_id', folderId);
   }
 
-  return fetchWithAuth<Conversation[]>(`/v1/conversations?${queryParams}`);
+  if (starred !== undefined) {
+    queryParams.set('starred', starred.toString());
+  }
+
+  const { data, response } = await fetchWithAuthResponse<Conversation[]>(
+    `/v1/conversations?${queryParams}`,
+  );
+  const storageRows = response.headers.get('X-Omi-Conversation-Page-Size');
+  const hasMore = response.headers.get('X-Omi-Has-More');
+  const truncated = isTruncated(response);
+  if ((storageRows !== null && hasMore !== null) || truncated)
+    onPage?.({
+      storageRows: Number(storageRows ?? data.length),
+      hasMore: truncated || hasMore === 'true',
+      truncated,
+    });
+  return data;
 }
 
 /**
  * Get a single conversation by ID
  * Uses centralized cache with request deduplication
  */
-export async function getConversation(id: string): Promise<Conversation> {
+export async function getConversation(
+  id: string,
+  mode: 'read' | 'open' | 'poll' = 'read',
+): Promise<Conversation> {
+  // Neither an auto-selected outline in cache nor an in-flight prefetch can satisfy a click.
+  if (mode !== 'read') {
+    const row = await fetchWithAuth<Conversation>(
+      `/v1/conversations/${encodeURIComponent(id)}${
+        mode === 'poll' ? '?status_poll=1' : ''
+      }`,
+      mode === 'open' ? { headers: { 'X-Omi-Recording-Detail': '1' } } : {},
+    );
+    setCache(cacheKeys.conversation(id), row, CACHE_TTL.SHORT);
+    return row;
+  }
   return fetchWithCache<Conversation>(
     cacheKeys.conversation(id),
     () => fetchWithAuth<Conversation>(`/v1/conversations/${id}`),
@@ -244,7 +389,9 @@ export async function toggleStarred(id: string, starred: boolean): Promise<void>
  * Delete a conversation
  */
 export async function deleteConversation(id: string): Promise<void> {
-  await fetchWithAuth(`/v1/conversations/${id}`, {
+  // The server default is still cascade=false (Q8). Mobile and macOS already
+  // send true, which is what removes memories extracted from the recording.
+  await fetchWithAuth(`/v1/conversations/${id}?cascade=true`, {
     method: 'DELETE',
   });
   invalidateCache(invalidationPatterns.conversations);
@@ -259,19 +406,15 @@ export async function deleteConversation(id: string): Promise<void> {
 
 /**
  * Get the approved screenshot set (banner + strip) for a conversation.
- * Uses the same fetch-with-cache idiom as `getConversation`; a short TTL
- * balances against the frame set's signed URLs expiring after 60 minutes.
+ * Deliberately uncached: every response carries signed URLs that expire
+ * after 60 minutes, and a cached GET that resolved after a delete would
+ * serve the deleted frames again on reopen. The set is small.
  */
 export async function getConversationScreenFrames(
   conversationId: string,
 ): Promise<ConversationScreenFrameSet> {
-  return fetchWithCache<ConversationScreenFrameSet>(
-    cacheKeys.screenFrames(conversationId),
-    () =>
-      fetchWithAuth<ConversationScreenFrameSet>(
-        `/v1/conversations/${conversationId}/screenshots`,
-      ),
-    { ttl: CACHE_TTL.SHORT },
+  return fetchWithAuth<ConversationScreenFrameSet>(
+    `/v1/conversations/${conversationId}/screenshots`,
   );
 }
 
@@ -289,7 +432,6 @@ export async function deleteScreenFrame(
     `/v1/conversations/${conversationId}/screenshots/${frameId}`,
     { method: 'DELETE' },
   );
-  invalidateCacheKey(cacheKeys.screenFrames(conversationId));
   return result;
 }
 
@@ -301,7 +443,6 @@ export async function deleteAllScreenFrames(
     `/v1/conversations/${conversationId}/screenshots`,
     { method: 'DELETE' },
   );
-  invalidateCacheKey(cacheKeys.screenFrames(conversationId));
   return result;
 }
 
@@ -318,7 +459,6 @@ export async function patchScreenFrameSharing(
     `/v1/conversations/${conversationId}/screenshot-sharing`,
     { method: 'PATCH', body: JSON.stringify(body) },
   );
-  invalidateCacheKey(cacheKeys.screenFrames(conversationId));
   return result;
 }
 
@@ -370,9 +510,11 @@ export async function processInProgressConversation(): Promise<CreateConversatio
  * Prefer this over processInProgressConversation when a socket owns a
  * conversation_id — the Redis in_progress pointer is shared across device +
  * web and must not steal a pendant session (#5388).
+ * `owner` sends it for the account that recorded, whoever is signed in by then.
  */
 export async function finalizeConversationById(
   conversationId: string,
+  owner?: User,
 ): Promise<CreateConversationResponse | null> {
   try {
     const result = await fetchWithAuth<CreateConversationResponse>(
@@ -381,6 +523,7 @@ export async function finalizeConversationById(
         method: 'POST',
         body: JSON.stringify({}),
       },
+      owner,
     );
     invalidateCache(invalidationPatterns.conversations);
     return result;
@@ -429,6 +572,11 @@ export async function getActionItems(
   };
 }
 
+/** One action item by id (404 when it is gone or not the caller's). */
+export async function getActionItem(id: string): Promise<ActionItem> {
+  return fetchWithAuth<ActionItem>(`/v1/action-items/${encodeURIComponent(id)}`);
+}
+
 /**
  * Create a new action item
  */
@@ -465,10 +613,11 @@ export async function toggleActionItemCompleted(
 export async function updateActionItemDueDate(
   id: string,
   due_at: string | null,
+  due?: ActionItem['due'],
 ): Promise<void> {
   await fetchWithAuth(`/v1/action-items/${id}`, {
     method: 'PATCH',
-    body: JSON.stringify({ due_at }),
+    body: JSON.stringify({ due_at, ...(due === undefined ? {} : { due }) }),
   });
 }
 
@@ -495,6 +644,38 @@ export async function deleteActionItem(id: string): Promise<void> {
   invalidateCache(invalidationPatterns.actionItems);
 }
 
+// Each vector mutation updates the same owner partition. Keep only one batch
+// in flight, bounded to 499 IDs so the server commits all deletes in one
+// Firestore write batch before vector and reminder cleanup.
+export async function deleteActionItemsBatch(ids: string[]): Promise<void> {
+  const unique = [...new Set(ids)];
+  if (!unique.length) return;
+
+  const pageSize = 499;
+  try {
+    for (let start = 0; start < unique.length; start += pageSize) {
+      const batch = unique.slice(start, start + pageSize);
+      const result = await fetchWithAuth<BatchDeleteActionItemsResponse>(
+        '/v1/action-items/batch-delete',
+        { method: 'POST', body: JSON.stringify({ ids: batch }) },
+      );
+      const deleted = new Set(result.deleted_ids);
+      if (
+        result.status !== 'Ok' ||
+        result.deleted_count !== batch.length ||
+        deleted.size !== batch.length ||
+        !batch.every((id) => deleted.has(id))
+      ) {
+        throw new Error('Incomplete batch deletion');
+      }
+    }
+  } finally {
+    // The database delete can commit before vector cleanup fails. Refresh
+    // once even on an ambiguous response, without replaying the mutation.
+    invalidateCache(invalidationPatterns.actionItems);
+  }
+}
+
 // ============================================================================
 // Memories API
 // ============================================================================
@@ -507,40 +688,28 @@ export interface GetMemoriesParams {
   offset?: number;
   categories?: MemoryCategory[];
   cursor?: string;
-  view?: MemoryView;
+  /** For the Memories list alone, which marks the `owner_only` rows this adds. */
+  includeOwnSensitive?: boolean;
 }
-
-/** Server-selected memory presentation. The server remains authoritative for
- * ordering and eligibility; the web client only selects the read surface. */
-export type MemoryView = 'useful_now' | 'history' | 'all';
 
 export interface MemoriesPage {
   memories: Memory[];
   nextCursor: string | null;
   truncated: boolean;
-  /** `null` means this server predates the beta capability header. */
-  beliefEnabled: boolean | null;
-}
-
-function headerBoolean(response: Response, name: string): boolean | null {
-  const value = response.headers.get(name)?.trim().toLowerCase();
-  if (value === 'true') return true;
-  if (value === 'false') return false;
-  return null;
 }
 
 /** Read one server-ordered page and retain pagination/capability receipts. */
 export async function getMemoriesPage(
   params: GetMemoriesParams = {},
 ): Promise<MemoriesPage> {
-  const { limit = 100, offset = 0, cursor, view } = params;
+  const { limit = 100, offset = 0, cursor, includeOwnSensitive } = params;
 
   const queryParams = new URLSearchParams({
     limit: limit.toString(),
     offset: cursor ? '0' : offset.toString(),
   });
   if (cursor) queryParams.set('cursor', cursor);
-  if (view) queryParams.set('view', view);
+  if (includeOwnSensitive) queryParams.set('include_own_sensitive', 'true');
 
   const { data: raw, response } = await fetchWithAuthResponse<unknown>(
     `/v3/memories?${queryParams}`,
@@ -548,8 +717,7 @@ export async function getMemoriesPage(
   return {
     memories: normalizeKnowledgeLedgerMemories(raw),
     nextCursor: response.headers.get('X-Omi-Memory-Next-Cursor'),
-    truncated: response.headers.get('X-Omi-List-Truncated')?.toLowerCase() === 'true',
-    beliefEnabled: headerBoolean(response, 'X-Omi-Memory-Belief-Enabled'),
+    truncated: isTruncated(response),
   };
 }
 
@@ -564,6 +732,44 @@ export async function getMemoriesPage(
  */
 export async function getMemories(params: GetMemoriesParams = {}): Promise<Memory[]> {
   return (await getMemoriesPage(params)).memories;
+}
+
+/**
+ * Find memories by id. The backend has no memory-by-id read, so this walks the
+ * owner-wide list and stops once every id is found. `complete` is false
+ * when the walk stopped early (page cap, truncated read): an id missing then
+ * may still exist and must not be reported as deleted.
+ */
+export async function findMemoriesByIds(
+  ids: readonly string[],
+  options: { maxPages?: number; fetchPage?: typeof getMemoriesPage } = {},
+): Promise<{ found: Map<string, Memory>; complete: boolean }> {
+  const { maxPages = 20, fetchPage = getMemoriesPage } = options;
+  const wanted = new Set(ids);
+  const found = new Map<string, Memory>();
+  if (wanted.size === 0) return { found, complete: true };
+  const limit = 500;
+  let offset = 0;
+  let cursor: string | undefined;
+  const seenCursors = new Set<string>();
+  for (let page = 0; page < maxPages; page++) {
+    const result = await fetchPage({ limit, offset, cursor });
+    for (const memory of result.memories) {
+      if (wanted.has(memory.id)) found.set(memory.id, memory);
+    }
+    if (found.size === wanted.size) return { found, complete: true };
+    if (result.truncated) return { found, complete: false };
+    if (result.nextCursor) {
+      if (seenCursors.has(result.nextCursor)) return { found, complete: false };
+      seenCursors.add(result.nextCursor);
+      cursor = result.nextCursor;
+    } else if (cursor || result.memories.length < limit) {
+      return { found, complete: true };
+    } else {
+      offset += result.memories.length;
+    }
+  }
+  return { found, complete: false };
 }
 
 /**
@@ -594,9 +800,9 @@ export async function createMemory(params: CreateMemoryParams): Promise<Memory> 
  * Update memory content
  */
 export async function updateMemoryContent(id: string, content: string): Promise<void> {
-  const encodedValue = encodeURIComponent(content);
-  await fetchWithAuth(`/v3/memories/${id}?value=${encodedValue}`, {
+  await fetchWithAuth(`/v3/memories/${id}`, {
     method: 'PATCH',
+    body: JSON.stringify({ value: content }),
   });
   invalidateCache(invalidationPatterns.memories);
 }
@@ -643,21 +849,6 @@ export async function reviewMemory(id: string, accept: boolean): Promise<void> {
   await fetchWithAuth(`/v3/memories/${id}/review?value=${accept}`, {
     method: 'POST',
   });
-}
-
-export type MemoryUseAction = 'suppress' | 'allow' | 'useful';
-
-/** Record an owner's use preference without deleting or rewriting the memory. */
-export async function setMemoryUse(
-  id: string,
-  action: MemoryUseAction,
-  feedbackId: string,
-): Promise<void> {
-  await fetchWithAuth(`/v3/memories/${id}/use`, {
-    method: 'POST',
-    body: JSON.stringify({ action, feedback_id: feedbackId }),
-  });
-  invalidateCache(invalidationPatterns.memories);
 }
 
 // ============================================================================
@@ -1024,10 +1215,11 @@ export async function sendMessageStream(
     } | null;
   },
 ): Promise<void> {
+  const isCurrent = cacheSession();
   let token: string | null = null;
 
   try {
-    token = await getIdToken();
+    token = await getSessionToken();
   } catch (tokenError) {
     console.error('Failed to get auth token:', tokenError);
     throw new Error('Failed to get authentication token');
@@ -1076,6 +1268,18 @@ export async function sendMessageStream(
 
   if (!response.ok) {
     const errorText = await response.text().catch(() => 'No error body');
+    if (response.status === 402) {
+      try {
+        const pause = JSON.parse(errorText)?.detail?.chat_at_cap;
+        if (pause?.state === 'paused' && pause.trigger === 'usage_budget') {
+          if (isCurrent())
+            window.dispatchEvent(new CustomEvent('omi-chat-paused', { detail: pause }));
+          throw new Error(pause.title);
+        }
+      } catch (error) {
+        if (error instanceof Error && !(error instanceof SyntaxError)) throw error;
+      }
+    }
     console.error('Send message error:', response.status, errorText);
     throw new Error(`Failed to send message: ${response.status}`);
   }
@@ -1152,7 +1356,7 @@ export async function uploadChatFiles(
   let token: string | null = null;
 
   try {
-    token = await getIdToken();
+    token = await getSessionToken();
   } catch (tokenError) {
     console.error('Failed to get auth token:', tokenError);
     throw new Error('Failed to get authentication token');
@@ -1177,7 +1381,7 @@ export async function uploadChatFiles(
     formData.append('files', file, file.name);
   }
 
-  const response = await fetch(url, {
+  const response = await sessionFetch(url, {
     method: 'POST',
     headers: {
       Authorization: `Bearer ${token}`,
@@ -1210,7 +1414,7 @@ export async function transcribeVoiceMessage(audioBlob: Blob): Promise<string> {
   let token: string | null = null;
 
   try {
-    token = await getIdToken();
+    token = await getSessionToken();
   } catch (tokenError) {
     console.error('Failed to get auth token:', tokenError);
     throw new Error('Failed to get authentication token');
@@ -1234,7 +1438,7 @@ export async function transcribeVoiceMessage(audioBlob: Blob): Promise<string> {
     headers['X-Device-Id-Hash'] = deviceIdHash;
   }
 
-  const response = await fetch(url, {
+  const response = await sessionFetch(url, {
     method: 'POST',
     headers,
     body: formData,
@@ -1316,6 +1520,10 @@ export async function getApp(appId: string): Promise<App> {
   return fetchWithAuth<App>(`/v1/apps/${appId}`);
 }
 
+export function getPersonaSources(signal: AbortSignal): Promise<PersonaSources[]> {
+  return fetchWithAuth<PersonaSources[]>('/v1/apps/persona-sources', { signal });
+}
+
 /**
  * Get app categories
  */
@@ -1384,7 +1592,7 @@ export async function createApp(
   let token: string | null = null;
 
   try {
-    token = await getIdToken();
+    token = await getSessionToken();
   } catch (tokenError) {
     console.error('Failed to get auth token:', tokenError);
     throw new Error('Failed to get authentication token');
@@ -1402,7 +1610,7 @@ export async function createApp(
     formData.append('file', imageFile, imageFile.name);
   }
 
-  const response = await fetch(url, {
+  const response = await sessionFetch(url, {
     method: 'POST',
     headers: {
       Authorization: `Bearer ${token}`,
@@ -1430,7 +1638,7 @@ export async function updateApp(
   let token: string | null = null;
 
   try {
-    token = await getIdToken();
+    token = await getSessionToken();
   } catch (tokenError) {
     console.error('Failed to get auth token:', tokenError);
     throw new Error('Failed to get authentication token');
@@ -1451,7 +1659,7 @@ export async function updateApp(
     formData.append('file', imageFile, imageFile.name);
   }
 
-  const response = await fetch(url, {
+  const response = await sessionFetch(url, {
     method: 'PATCH',
     headers: {
       Authorization: `Bearer ${token}`,
@@ -1462,7 +1670,19 @@ export async function updateApp(
   if (!response.ok) {
     const errorText = await response.text().catch(() => 'No error body');
     console.error('Update app error:', response.status, errorText);
-    throw new Error(`Failed to update app: ${response.status}`);
+    let detail: unknown = null;
+    if (response.status === 409) {
+      try {
+        detail = JSON.parse(errorText)?.detail;
+      } catch {
+        // Not JSON: the status below is all there is to show.
+      }
+    }
+    throw new Error(
+      typeof detail === 'string' && detail
+        ? detail
+        : `Failed to update app: ${response.status}`,
+    );
   }
 }
 
@@ -1475,7 +1695,7 @@ export async function updateApp(
  * with a specific reason, so that detail is surfaced instead of the status code.
  */
 export async function reEnableApp(appId: string): Promise<void> {
-  const token = await getIdToken();
+  const token = await getSessionToken();
   if (!token) {
     throw new Error('Not authenticated');
   }
@@ -1483,7 +1703,7 @@ export async function reEnableApp(appId: string): Promise<void> {
   const formData = new FormData();
   formData.append('app_data', JSON.stringify({ id: appId, disabled: false }));
 
-  const response = await fetch(`${API_BASE_URL}/v1/apps/${appId}`, {
+  const response = await sessionFetch(`${API_BASE_URL}/v1/apps/${appId}`, {
     method: 'PATCH',
     headers: { Authorization: `Bearer ${token}` },
     body: formData,
@@ -1514,7 +1734,7 @@ export async function uploadAppThumbnail(file: File): Promise<ThumbnailUploadRes
   let token: string | null = null;
 
   try {
-    token = await getIdToken();
+    token = await getSessionToken();
   } catch (tokenError) {
     console.error('Failed to get auth token:', tokenError);
     throw new Error('Failed to get authentication token');
@@ -1529,7 +1749,7 @@ export async function uploadAppThumbnail(file: File): Promise<ThumbnailUploadRes
   const formData = new FormData();
   formData.append('file', file, file.name);
 
-  const response = await fetch(url, {
+  const response = await sessionFetch(url, {
     method: 'POST',
     headers: {
       Authorization: `Bearer ${token}`,
@@ -1571,6 +1791,7 @@ export async function generateAppDescriptionAndEmoji(
   name: string,
   prompt: string,
 ): Promise<{ description: string; emoji: string }> {
+  const isCurrent = cacheSession();
   try {
     const response = await fetchWithAuth<{
       description: string;
@@ -1583,59 +1804,22 @@ export async function generateAppDescriptionAndEmoji(
       description: response.description || '',
       emoji: response.emoji || '✨',
     };
-  } catch {
+  } catch (error) {
+    if (!isCurrent()) throw error;
     // Fallback: generate description only and use default emoji
     const description = await generateAppDescription(name, prompt);
     return { description, emoji: '✨' };
   }
 }
 
-/**
- * Get proactive notification scopes
- * Note: This endpoint may not exist in all API versions, returns empty array on 404
- */
+/** Get the notification scopes an app can ask for. */
 export async function getNotificationScopes(): Promise<NotificationScope[]> {
-  try {
-    const token = await getIdToken();
-    if (!token) return [];
-
-    const response = await fetch(`${API_BASE_URL}/v1/app/proactive-notification-scopes`, {
-      headers: {
-        Authorization: `Bearer ${token}`,
-        'Content-Type': 'application/json',
-        'X-App-Platform': 'web',
-      },
-    });
-
-    if (!response.ok) return [];
-    return response.json();
-  } catch {
-    return [];
-  }
+  return fetchWithAuth<NotificationScope[]>('/v1/app/proactive-notification-scopes');
 }
 
-/**
- * Get available payment plans
- * Note: This endpoint may not exist in all API versions, returns empty array on 404
- */
+/** Get available payment plans */
 export async function getPaymentPlans(): Promise<PaymentPlan[]> {
-  try {
-    const token = await getIdToken();
-    if (!token) return [];
-
-    const response = await fetch(`${API_BASE_URL}/v1/app/plans`, {
-      headers: {
-        Authorization: `Bearer ${token}`,
-        'Content-Type': 'application/json',
-        'X-App-Platform': 'web',
-      },
-    });
-
-    if (!response.ok) return [];
-    return response.json();
-  } catch {
-    return [];
-  }
+  return fetchWithAuth<PaymentPlan[]>('/v1/app/plans');
 }
 
 // ============================================================================
@@ -1737,13 +1921,17 @@ export async function deleteDailySummary(id: string): Promise<void> {
 }
 
 /**
- * Generate a test daily summary for a specific date
+ * Generate or return a recap without requiring or sending push notifications.
  */
-export async function generateTestDailySummary(date: string): Promise<DailySummary> {
-  return fetchWithAuth<DailySummary>('/v1/users/daily-summary-settings/test', {
+export async function createDailySummary(date: string): Promise<DailySummary> {
+  const recap = await fetchWithAuth<DailySummary>('/v1/users/daily-summaries', {
     method: 'POST',
     body: JSON.stringify({ date }),
   });
+  if (!recap || typeof recap.id !== 'string' || !recap.id || recap.date !== date) {
+    throw new Error('Invalid recap response');
+  }
+  return recap;
 }
 
 /**
@@ -1768,11 +1956,24 @@ export async function getDeveloperWebhook(type: WebhookType): Promise<WebhookSet
 }
 
 /**
- * Set developer webhook URL
+ * Set developer webhook URL, which also turns the webhook on
  */
 export async function setDeveloperWebhook(type: WebhookType, url: string): Promise<void> {
   await fetchWithAuth(`/v1/users/developer/webhook/${type}`, {
     method: 'POST',
+    body: JSON.stringify({ url }),
+  });
+}
+
+/**
+ * Save a developer webhook URL without turning the webhook on
+ */
+export async function setDeveloperWebhookUrlOnly(
+  type: WebhookType,
+  url: string,
+): Promise<void> {
+  await fetchWithAuth(`/v1/users/developer/webhook/${type}`, {
+    method: 'PUT',
     body: JSON.stringify({ url }),
   });
 }
@@ -1879,9 +2080,6 @@ export async function getAllUsageData(): Promise<AllUsageData> {
   return { today, monthly, yearly, all_time };
 }
 
-/**
- * Get user subscription info
- */
 export async function getUserSubscription(): Promise<UserSubscription | null> {
   try {
     const response = await fetchWithAuth<UserSubscriptionResponse>(
@@ -1893,9 +2091,10 @@ export async function getUserSubscription(): Promise<UserSubscription | null> {
       plan: plan.raw ?? '',
       plan_identity: plan,
       status: response.subscription?.status || 'active',
-      // Unknown plans are deliberately excluded. A future wire value must not
-      // inherit paid capability merely because it is non-empty.
+      // Unknown plans never infer paid capability.
       is_unlimited: planGrantsPaidCapability(plan),
+      transcription_seconds_used: response.transcription_seconds_used,
+      transcription_seconds_limit: response.transcription_seconds_limit,
       current_period_end: response.subscription?.current_period_end,
       stripe_subscription_id: response.subscription?.stripe_subscription_id,
       cancel_at_period_end: response.subscription?.cancel_at_period_end,
@@ -1925,24 +2124,52 @@ export async function getAvailablePlans(): Promise<AvailablePlansResponse | null
 }
 
 /**
+ * Ladder-v1 plans sheet payload (`GET /v2/payments/plans`). Throws on any
+ * failure so the sheet shows its error state; there is no fallback catalog.
+ */
+export async function getStorefront(params: {
+  source: string;
+  trigger?: StorefrontTrigger | null;
+  locale?: string;
+}): Promise<PlanStorefront> {
+  const query = new URLSearchParams({ source: params.source });
+  if (params.trigger) query.set('trigger', params.trigger);
+  if (params.locale) query.set('locale', params.locale);
+  const raw = await fetchWithAuth<unknown>(`/v2/payments/plans?${query.toString()}`);
+  return parseStorefront(raw);
+}
+
+/**
  * Create a checkout session for subscription
  */
 export async function createCheckoutSession(
   priceId: string,
+  promotionCode?: string,
 ): Promise<CheckoutSessionResponse | null> {
   try {
     const response = await fetchWithAuth<CheckoutSessionResponse>(
       '/v1/payments/checkout-session',
       {
         method: 'POST',
-        body: JSON.stringify({ price_id: priceId }),
+        body: JSON.stringify({
+          price_id: priceId,
+          promotion_code: promotionCode?.trim() || undefined,
+        }),
       },
     );
     return response;
   } catch (error) {
     console.error('createCheckoutSession error:', error);
-    return null;
+    throw error;
   }
+}
+
+/** Apply a promotion code to the current subscription, including during a free trial. */
+export async function redeemCode(code: string): Promise<RedeemCodeResponse> {
+  return fetchWithAuth<RedeemCodeResponse>('/v1/payments/redeem-code', {
+    method: 'POST',
+    body: JSON.stringify({ code }),
+  });
 }
 
 /**
@@ -1962,13 +2189,23 @@ export async function upgradeSubscription(
     return response;
   } catch (error) {
     console.error('upgradeSubscription error:', error);
-    return null;
+    throw error;
   }
 }
 
 /**
  * Cancel subscription
  */
+const cancelSubscriptionRefusalDetails = new Set([
+  'No active Stripe subscription found.',
+  'Stripe subscription not found.',
+  "Your prepaid plan ends on its own and nothing will be charged. It can't be changed until it ends.",
+  'Your Omi Pro subscription is billed through Google Play. ' +
+    'Manage or cancel it in Google Play: https://play.google.com/store/account/subscriptions',
+]);
+const cancelSubscriptionConflict =
+  'Your subscription changed. Refresh your plan and try again.';
+
 export async function cancelSubscription(): Promise<CancelSubscriptionResponse | null> {
   try {
     const response = await fetchWithAuth<CancelSubscriptionResponse>(
@@ -1980,6 +2217,22 @@ export async function cancelSubscription(): Promise<CancelSubscriptionResponse |
     return response;
   } catch (error) {
     console.error('cancelSubscription error:', error);
+    if (
+      error instanceof ApiHttpError &&
+      error.status === 409 &&
+      error.detail === cancelSubscriptionConflict
+    ) {
+      return { status: 'conflict', message: error.detail };
+    }
+    if (
+      error instanceof ApiHttpError &&
+      error.status >= 400 &&
+      error.status < 500 &&
+      error.detail &&
+      cancelSubscriptionRefusalDetails.has(error.detail)
+    ) {
+      return { status: 'error', message: error.detail };
+    }
     return null;
   }
 }
@@ -2080,7 +2333,7 @@ export async function assignBulkTranscriptSegments(
  * (backend returns HTTP 402 for `/segments/text` on gated accounts).
  */
 export class SegmentEditPlanRequiredError extends Error {
-  constructor(message = 'Editing the transcript requires the Unlimited plan.') {
+  constructor(message = 'Editing the transcript requires Omi Pro.') {
     super(message);
     this.name = 'SegmentEditPlanRequiredError';
   }
@@ -2158,15 +2411,17 @@ import type {
   UpgradeSubscriptionResponse,
   CancelSubscriptionResponse,
   CustomerPortalResponse,
+  RedeemCodeResponse,
 } from '@/types/user';
 
-/**
- * Get user's developer API keys
- */
-export async function getDeveloperApiKeys(): Promise<DeveloperApiKey[]> {
+/** Get user's developer API keys; opt into errors for settings. */
+export async function getDeveloperApiKeys(
+  options: { throwOnError?: boolean } = {},
+): Promise<DeveloperApiKey[]> {
   try {
     return await fetchWithAuth<DeveloperApiKey[]>('/v1/dev/keys');
-  } catch {
+  } catch (error) {
+    if (options.throwOnError) throw error;
     return [];
   }
 }
@@ -2179,7 +2434,8 @@ export async function createDeveloperApiKey(
   scopes?: string[],
 ): Promise<DeveloperApiKey> {
   const body: { name: string; scopes?: string[] } = { name };
-  if (scopes && scopes.length > 0) {
+  if (scopes) {
+    if (scopes.length === 0) throw new Error('Select at least one permission');
     body.scopes = scopes;
   }
   return fetchWithAuth<DeveloperApiKey>('/v1/dev/keys', {
@@ -2188,9 +2444,7 @@ export async function createDeveloperApiKey(
   });
 }
 
-/**
- * Delete a developer API key
- */
+/** Delete a developer API key */
 export async function deleteDeveloperApiKey(keyId: string): Promise<void> {
   await fetchWithAuth(`/v1/dev/keys/${keyId}`, {
     method: 'DELETE',
@@ -2201,24 +2455,60 @@ export async function deleteDeveloperApiKey(keyId: string): Promise<void> {
 // MCP API Keys
 // ============================================================================
 
-/**
- * Get user's MCP API keys
- */
-export async function getMcpApiKeys(): Promise<McpApiKey[]> {
+/** Get user's MCP API keys; opt into errors for settings. */
+export async function getMcpApiKeys(
+  options: { throwOnError?: boolean } = {},
+): Promise<McpApiKey[]> {
   try {
     return await fetchWithAuth<McpApiKey[]>('/v1/mcp/keys');
-  } catch {
+  } catch (error) {
+    if (options.throwOnError) throw error;
     return [];
   }
 }
 
-/**
- * Create a new MCP API key
- */
-export async function createMcpApiKey(name: string): Promise<McpApiKey> {
+/** Offline fallback for older/unavailable scope-contract endpoints. */
+export const MCP_READ_ONLY_SCOPES = [
+  'memories.read',
+  'conversations.read',
+  'action_items.read',
+  'goals.read',
+] as const;
+
+async function getMcpDefaultScopes(): Promise<readonly string[]> {
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 5000);
+  try {
+    const contract = await fetchWithAuth<ConnectorAccess>('/v1/mcp/keys/scopes', {
+      signal: controller.signal,
+    });
+    if (
+      Array.isArray(contract.default_scopes) &&
+      contract.default_scopes.length > 0 &&
+      contract.default_scopes.every((scope) => typeof scope === 'string')
+    ) {
+      return contract.default_scopes;
+    }
+  } catch {
+    // Older/offline backends keep the existing explicit read-only request.
+  } finally {
+    clearTimeout(timeout);
+  }
+  console.warn('MCP scope contract unavailable; using read-only fallback');
+  return MCP_READ_ONLY_SCOPES;
+}
+
+/** Create a new MCP API key */
+export async function createMcpApiKey(
+  name: string,
+  scopes?: readonly string[],
+): Promise<McpApiKey> {
+  const isCurrent = cacheSession();
+  const requestedScopes = scopes ?? (await getMcpDefaultScopes());
+  if (!isCurrent()) throw new Error(SESSION_ENDED);
   return fetchWithAuth<McpApiKey>('/v1/mcp/keys', {
     method: 'POST',
-    body: JSON.stringify({ name }),
+    body: JSON.stringify({ name, scopes: requestedScopes }),
   });
 }
 
@@ -2235,25 +2525,93 @@ export async function deleteMcpApiKey(keyId: string): Promise<void> {
 // Data Export & Knowledge Graph
 // ============================================================================
 
-/**
- * Export all user data as a downloadable JSON blob (streamed from backend).
- */
+const EXPORT_ROUTE = '/v1/users/export';
+// Match the backend's final bytes, including the closing brace.
+const EXPORT_COMPLETION_SUFFIX = new TextEncoder().encode(
+  ',\n  "export_complete": true\n}\n',
+);
+
+const EXPORT_ERROR_MESSAGES = {
+  timeout: 'Data export timed out. Please try again.',
+  incomplete: 'The data export was interrupted. Please try again.',
+  failed: 'Failed to export data. Please try again.',
+} as const;
+
+export class DataExportError extends Error {
+  constructor(
+    public readonly reason: keyof typeof EXPORT_ERROR_MESSAGES,
+    public readonly status?: number,
+  ) {
+    super(EXPORT_ERROR_MESSAGES[reason]);
+    this.name = 'DataExportError';
+  }
+}
+
+function hasExportCompletionSuffix(chunks: readonly Uint8Array[]): boolean {
+  let remaining = EXPORT_COMPLETION_SUFFIX.length;
+  for (let i = chunks.length - 1; i >= 0 && remaining > 0; i--) {
+    const chunk = chunks[i];
+    for (let j = chunk.length - 1; j >= 0 && remaining > 0; j--) {
+      if (chunk[j] !== EXPORT_COMPLETION_SUFFIX[--remaining]) return false;
+    }
+  }
+  return remaining === 0;
+}
+
+/** Read the streamed export and build the download only after a complete response. */
 export async function exportAllData(): Promise<Blob> {
-  const token = await getIdToken();
-  if (!token) {
-    throw new Error('Not authenticated');
+  let status: number | undefined;
+  try {
+    const token = await getSessionToken();
+    if (!token) throw new DataExportError('failed');
+
+    const response = await fetch(`${API_BASE_URL}${EXPORT_ROUTE}?stream=true`, {
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    status = response.status;
+    if (status !== 200) {
+      void response.body?.cancel().catch(() => {});
+      throw new DataExportError(
+        status === 504 || status === 408 ? 'timeout' : 'failed',
+        status,
+      );
+    }
+    if (!response.body) throw new DataExportError('incomplete', status);
+
+    const reader = response.body.getReader();
+    const chunks: Uint8Array<ArrayBuffer>[] = [];
+    try {
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        if (value.length > 0) chunks.push(value);
+      }
+    } finally {
+      reader.releaseLock();
+    }
+
+    if (!hasExportCompletionSuffix(chunks))
+      throw new DataExportError('incomplete', status);
+    return new Blob(chunks, {
+      type: response.headers.get('content-type') || 'application/json',
+    });
+  } catch (error) {
+    const failure =
+      error instanceof DataExportError
+        ? error
+        : new DataExportError(
+            error instanceof Error && error.name === 'TimeoutError'
+              ? 'timeout'
+              : status === 200
+              ? 'incomplete'
+              : 'failed',
+            status,
+          );
+    console.error(
+      `GET ${EXPORT_ROUTE} status=${status ?? 'unavailable'} export=${failure.reason}`,
+    );
+    throw failure;
   }
-  const response = await fetch(`${API_BASE_URL}/v1/users/export`, {
-    headers: { Authorization: `Bearer ${token}` },
-  });
-  if (!response.ok) {
-    throw new Error(`Export failed: ${response.status} ${response.statusText}`);
-  }
-  const blob = await response.blob();
-  if (blob.size === 0) {
-    throw new Error('Export failed: server returned an empty file');
-  }
-  return blob;
 }
 
 /**
@@ -2356,16 +2714,20 @@ const INTEGRATION_DEFINITIONS: Array<{
 /**
  * Get individual integration connection status (like mobile app)
  */
-async function getIntegrationStatus(appKey: string): Promise<{ connected: boolean }> {
-  try {
-    const response = await fetchWithAuth<{
-      connected: boolean;
-      app_key: string;
-    }>(`/v1/integrations/${appKey}`);
-    return { connected: response.connected ?? false };
-  } catch {
-    return { connected: false };
-  }
+async function getIntegrationStatus(
+  appKey: string,
+): Promise<{ connected: boolean; available: boolean }> {
+  const response = await fetchWithAuth<{
+    connected: boolean;
+    app_key: string;
+    available?: boolean | null;
+  }>(`/v1/integrations/${appKey}`);
+  // Older servers omit availability; only an explicit false prevents connection.
+  // Failed reads must reach the caller's error state, not invent an available row.
+  return {
+    connected: response.connected ?? false,
+    available: response.available !== false,
+  };
 }
 
 /**
@@ -2382,7 +2744,7 @@ export async function getIntegrations(): Promise<Integration[]> {
       description: def.description,
       icon: def.logo,
       connected: status.connected,
-      coming_soon: def.coming_soon,
+      coming_soon: Boolean(def.coming_soon) || !status.available,
     };
   });
 
@@ -2505,46 +2867,40 @@ export function getAudioStreamUrl(
 export async function getConversationAudioUrls(
   conversationId: string,
   signal?: AbortSignal,
-): Promise<AudioFileUrlInfo[]> {
-  try {
-    const response = await fetchWithAuth<{ audio_files: AudioFileUrlInfo[] }>(
-      `/v1/sync/audio/${conversationId}/urls`,
-      { signal },
-    );
-    return response.audio_files || [];
-  } catch (error) {
-    if (error instanceof Error && error.name === 'AbortError') {
-      return []; // Silently return empty for aborted requests
-    }
-    console.error('Error fetching audio URLs:', error);
-    return [];
-  }
+  onOriginals?: (ids: string[]) => void,
+): Promise<PlaybackFile[]> {
+  const response = await fetchWithAuth<AudioUrlsResponse>(
+    `/v1/sync/audio/${conversationId}/urls`,
+    { signal },
+  );
+  if (!signal?.aborted) onOriginals?.(response.original_file_ids ?? []);
+  return playbackFiles(response);
 }
 
 /**
  * Get signed URLs plus the server's poll hint (poll_after_ms) while
- * playback artifacts are still being built.
+ * playback artifacts are still being built. `failed` means no answer was read.
  * @param conversationId - The conversation ID
  */
 export async function getConversationAudioUrlsWithPoll(
   conversationId: string,
   signal?: AbortSignal,
-): Promise<{ files: AudioFileUrlInfo[]; pollAfterMs: number | null }> {
+): Promise<{ files: PlaybackFile[]; pollAfterMs: number | null; failed?: boolean }> {
   try {
-    const response = await fetchWithAuth<{
-      audio_files: AudioFileUrlInfo[];
-      poll_after_ms?: number | null;
-    }>(`/v1/sync/audio/${conversationId}/urls`, { signal });
+    const response = await fetchWithAuth<AudioUrlsResponse>(
+      `/v1/sync/audio/${conversationId}/urls`,
+      { signal },
+    );
     return {
-      files: response.audio_files || [],
+      files: playbackFiles(response),
       pollAfterMs: response.poll_after_ms ?? null,
     };
   } catch (error) {
     if (error instanceof Error && error.name === 'AbortError') {
-      return { files: [], pollAfterMs: null };
+      return { files: [], pollAfterMs: null, failed: true };
     }
     console.error('Error fetching audio URLs:', error);
-    return { files: [], pollAfterMs: null };
+    return { files: [], pollAfterMs: null, failed: true };
   }
 }
 
@@ -2575,7 +2931,7 @@ export async function precacheConversationAudio(
  * Used when streaming audio directly from API (fallback when signed URLs unavailable)
  */
 export async function getAudioAuthHeaders(): Promise<Record<string, string>> {
-  const token = await getIdToken();
+  const token = await getSessionToken();
   if (!token) {
     throw new Error('Not authenticated');
   }
@@ -2594,11 +2950,12 @@ export async function getAudioAuthHeaders(): Promise<Record<string, string>> {
 export async function fetchAudioBlob(
   conversationId: string,
   audioFileId: string,
+  signal?: AbortSignal,
 ): Promise<string> {
   const headers = await getAudioAuthHeaders();
   const url = getAudioStreamUrl(conversationId, audioFileId);
 
-  const response = await fetch(url, { headers });
+  const response = await fetch(url, { headers, signal, cache: 'no-store' });
   if (!response.ok) {
     throw new Error(`Failed to fetch audio: ${response.status} ${response.statusText}`);
   }
@@ -2632,12 +2989,8 @@ function mapFolderResponse(folder: Folder): Folder {
  * Get all folders for the current user
  */
 export async function getFolders(): Promise<Folder[]> {
-  try {
-    const folders = await fetchWithAuth<Folder[]>('/v1/folders');
-    return folders.map(mapFolderResponse);
-  } catch {
-    return [];
-  }
+  const folders = await fetchWithAuth<Folder[]>('/v1/folders');
+  return folders.map(mapFolderResponse);
 }
 
 /**
@@ -2719,31 +3072,6 @@ export async function registerFCMToken(fcmToken: string): Promise<void> {
       time_zone: timeZone,
     }),
   });
-}
-
-/**
- * Unregister FCM token (called on sign out)
- * @param fcmToken - The FCM registration token to remove
- */
-export async function unregisterFCMToken(fcmToken: string): Promise<void> {
-  try {
-    const deviceIdHash = await getWebDeviceIdHash();
-    if (!deviceIdHash) return;
-
-    await fetchWithAuth('/v1/users/fcm-token', {
-      method: 'DELETE',
-      headers: {
-        'X-App-Platform': 'web',
-        'X-Device-Id-Hash': deviceIdHash,
-      },
-      body: JSON.stringify({
-        fcm_token: fcmToken,
-      }),
-    });
-  } catch (error) {
-    // Silently fail on logout - token cleanup is best-effort
-    console.warn('Failed to unregister FCM token:', error);
-  }
 }
 
 // ============================================================================

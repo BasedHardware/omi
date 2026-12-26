@@ -56,6 +56,35 @@ def _drive(inbound, preseconds=0):
     return captured, sock
 
 
+@pytest.mark.asyncio
+async def test_checkpoint_waits_for_its_own_finalize_and_delivers_retained_word_first():
+    inbox, sent = asyncio.Queue(), asyncio.Queue()
+
+    class Wire(FakeWebSocket):
+        async def send(self, data):
+            await sent.put(data)
+
+        async def __aiter__(self):
+            while (msg := await inbox.get()) is not None:
+                yield json.dumps(msg)
+
+    words = []
+    sock = SafeSonioxSocket(Wire([]), words.extend, asyncio.get_running_loop())
+    sock.finalize()  # An earlier VAD cut shares this wire.
+    checkpoint = asyncio.create_task(sock.checkpoint_flush())
+    for _ in range(2):
+        assert json.loads(await asyncio.wait_for(sent.get(), 1)) == {'type': 'finalize'}
+    fin = {'text': '<fin>', 'is_final': True}
+    await inbox.put({'tokens': [fin]})
+    await asyncio.sleep(0)
+    assert not checkpoint.done()
+    await inbox.put({'tokens': [{'text': 'tail', 'start_ms': 10, 'end_ms': 100, 'is_final': True}, fin]})
+    await asyncio.wait_for(checkpoint, 1)
+    assert [seg['text'] for seg in words] == ['tail']
+    await inbox.put({'finished': True})
+    await sock.drain_and_close()
+
+
 def test_only_final_tokens_reach_the_transcript():
     captured, _ = _drive(
         [
@@ -255,11 +284,11 @@ def _empty_stream():
 def test_soniox_serves_streaming_only_and_backs_velma_there():
     """Soniox is the streaming failover hop directly behind Velma.
 
-    The batch path still has no Soniox client, so it must stay absent from the
-    non-streaming surfaces however the streaming chain is ordered.
+    The batch path admits Soniox on the prerecorded surface only as provider-STT failover capacity
+    (slice D): it stays out of every non-streaming default model order and PTT.
     """
     assert provider_is_enabled(SONIOX_PROVIDER, STTServingSurface.STREAMING)
-    assert not provider_is_enabled(SONIOX_PROVIDER, STTServingSurface.PRERECORDED)
+    assert provider_is_enabled(SONIOX_PROVIDER, STTServingSurface.PRERECORDED)  # batch failover only
     assert not provider_is_enabled(SONIOX_PROVIDER, STTServingSurface.PTT)
 
     streaming = default_models_for_surface(STTServingSurface.STREAMING)

@@ -13,8 +13,10 @@ from pydantic import BaseModel, StrictInt, StrictStr
 from database._client import get_customer_firestore_client
 from database import llm_usage as llm_usage_db
 from utils.executors import db_executor, run_blocking
+from utils.generated_compute import require_generated_compute, generated_compute_configured
 from utils.llm.realtime_usage import client_reported_cost_usd, client_reported_turn
-from utils.other.endpoints import get_current_user_uid
+from utils.other.endpoints import get_current_user_uid, with_rate_limit
+from utils.stt import server_text
 from utils.subscription import enforce_desktop_chat_quota
 
 router = APIRouter()
@@ -76,6 +78,27 @@ def _error(
     return JSONResponse(status_code=status_code, content=body)
 
 
+_PUBLIC_PROVIDER_CODES = frozenset(
+    {
+        "INVALID_ARGUMENT",
+        "PERMISSION_DENIED",
+        "RESOURCE_EXHAUSTED",
+        "UNAUTHENTICATED",
+        "UNAVAILABLE",
+        "insufficient_quota",
+        "invalid_api_key",
+        "rate_limit_exceeded",
+    }
+)
+_PROVIDER_ERROR_MESSAGES = {
+    "provider_quota_exceeded": "Realtime provider quota is exhausted",
+    "provider_auth_failed": "Realtime provider authorization failed",
+    "provider_mint_unavailable": "Realtime provider is temporarily unavailable",
+    "provider_mint_rejected": "Realtime provider rejected the request",
+}
+_MINT_TRANSPORT_ERROR = "Realtime provider request failed"
+
+
 def _upstream_error(provider: str, status_code: int, body: str) -> JSONResponse:
     try:
         parsed = json.loads(body)
@@ -98,23 +121,31 @@ def _upstream_error(provider: str, status_code: int, body: str) -> JSONResponse:
         reason = "provider_mint_unavailable"
     else:
         reason = "provider_mint_rejected"
-    return _error(status_code, reason, message, provider, code, status_code, status_code == 429 or status_code >= 500)
+    return _error(
+        status_code,
+        reason,
+        _PROVIDER_ERROR_MESSAGES[reason],
+        provider,
+        code if code in _PUBLIC_PROVIDER_CODES else None,
+        status_code,
+        status_code == 429 or status_code >= 500,
+    )
 
 
 async def _post_json(
-    url: str, provider: str, headers: dict[str, str], body: dict[str, Any], params: dict[str, str] | None = None
+    url: str, provider: str, headers: dict[str, str], body: dict[str, Any]
 ) -> tuple[dict[str, Any] | None, JSONResponse | None]:
     try:
         async with httpx.AsyncClient(timeout=httpx.Timeout(15.0, connect=10.0)) as client:
-            response = await client.post(url, headers=headers, json=body, params=params)
-    except httpx.HTTPError as error:
-        return None, _error(502, "provider_mint_transport_error", str(error), retryable=True)
+            response = await client.post(url, headers=headers, json=body)
+    except httpx.HTTPError:
+        return None, _error(502, "provider_mint_transport_error", _MINT_TRANSPORT_ERROR, retryable=True)
     if not response.is_success:
         return None, _upstream_error(provider, response.status_code, response.text)
     try:
         data = response.json()
-    except json.JSONDecodeError as error:
-        return None, _error(502, "provider_mint_transport_error", str(error), retryable=True)
+    except ValueError:
+        return None, _error(502, "provider_mint_transport_error", _MINT_TRANSPORT_ERROR, retryable=True)
     if not isinstance(data, dict):
         return None, _error(
             502, "provider_mint_transport_error", "provider mint response was not an object", retryable=True
@@ -145,10 +176,17 @@ async def _persist_session(uid: str, token: str, provider: str, model: str, expi
 
 
 @router.post("/v2/realtime/session")
-async def mint_session(request: MintRequest, uid: str = Depends(get_current_user_uid)) -> JSONResponse:
+async def mint_session(
+    request: MintRequest,
+    uid: str = Depends(with_rate_limit(get_current_user_uid, "realtime:session", fail_closed=True)),
+) -> JSONResponse:
+    if await server_text.refused_async(uid):
+        return _error(503, 'server_transcription_off', server_text.OFF_MESSAGE)
     # The hub only ever mints Omi's own provider token, so a user's BYOK key
     # (Anthropic, for desktop chat) must not exempt them from the cap here.
     await run_blocking(db_executor, enforce_desktop_chat_quota, uid, "desktop", byok_exempt=False)
+    if generated_compute_configured():
+        await run_blocking(db_executor, require_generated_compute, uid, 'desktop_chat_realtime', allow_byok=False)
     if request.provider == "openai":
         key = os.getenv("OPENAI_API_KEY", "").strip()
         if not key:
@@ -181,9 +219,8 @@ async def mint_session(request: MintRequest, uid: str = Depends(get_current_user
         data, error = await _post_json(
             _GEMINI_AUTH_TOKENS_URL,
             "gemini",
-            {},
+            {"x-goog-api-key": key},
             {"uses": 1, "expireTime": expires_at, "newSessionExpireTime": start},
-            {"key": key},
         )
         if error:
             return error

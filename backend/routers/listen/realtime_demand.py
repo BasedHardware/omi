@@ -49,6 +49,10 @@ class RealtimeDemandTracker:
     def reported(self) -> bool:
         return self._state is not None
 
+    @property
+    def in_background(self) -> bool:
+        return self._state == 'background'
+
     def observe(self, payload: Mapping[str, Any]) -> bool:
         """Apply one client_state message. Returns False when it is malformed or over budget."""
 
@@ -68,10 +72,10 @@ class RealtimeDemandTracker:
         self._state = _bucket(foreground or visible, visible)
         return True
 
-    def totals(self) -> dict[str, float]:
-        """Seconds per bucket up to now. Safe to call repeatedly."""
+    def totals(self, *, ended_at: float | None = None) -> dict[str, float]:
+        """Seconds per bucket up to now or the observed teardown boundary."""
 
-        now = self.clock()
+        now = self.clock() if ended_at is None else ended_at
         out = dict(self._seconds)
         out[self._state or 'unreported'] += max(0.0, now - self._since)
         return out

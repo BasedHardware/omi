@@ -119,17 +119,16 @@ sleep 3 && agent-flutter disconnect && agent-flutter connect
 
 ### Screen Map
 ```
-Onboarding (wrapper.dart) — step wizard
-├── 0: Auth (auth.dart) — Google/Apple sign-in
-├── 1: AI Consent
-├── 2: Name (name_widget.dart)
-├── 3: Primary Language (primary_language_widget.dart)
-├── 4: Found Omi (found_omi_widget.dart)
-├── 5: Permissions (permissions_widget.dart)
-├── 6: User Review (user_review_page.dart)
-├── 9: Speech Profile (speech_profile_widget.dart)
-├── 10: Knowledge Graph (knowledge_graph_step.dart)
-└── 11: Complete (complete_screen.dart) → Home
+Onboarding (wrapper.dart)
+├── Auth (auth.dart) → AI Consent
+├── Pocket (variants/pocket/pocket_onboarding_flow.dart)
+│   ├── Connect Omi (required for a new account) ⇄ waiting room (device_gate/device_waiting_room.dart)
+│   ├── Pendant button walkthrough, right after connecting (CV1 only)
+│   ├── Name, when missing from the account → Primary Language
+│   ├── Omi is already listening (first_memory/first_memory_step.dart)
+│   ├── Notifications → Location → Background activity (Android only)
+│   └── How did you hear about us? → AI tools → Home
+└── Returning users with missing permissions → permissions interstitial → Home
 
 Home (home/page.dart) — main app after auth, 4-slot bottom nav
 ├── ["Ask Omi" input bar] → Chat (chat/page.dart) — full-width bar above bottom nav, not a tab
@@ -138,8 +137,7 @@ Home (home/page.dart) — main app after auth, 4-slot bottom nav
 ├── [mic in the bar] → Chat with voice auto-start
 ├── [battery/record widget, top left] (battery_info_widget.dart)
 │   ├── Device connected → battery pill → Connected Device (home/device.dart); phone icon → Phone Calls
-│   └── No device → Connect → Connect Device page; Record pill → Conversation Capturing (conversation_capturing/page.dart)
-│       └── Chevron → record options sheet (Phone Mic record / Phone Call)
+│   └── No device → Connect pill → Connect Device page (Your devices list, Pair a New Device)
 ├── [settings gear, top right] → Settings sheet (settings_drawer.dart) — present on every slot
 │
 ├── [slot 0] Home (home/home_content.dart)
@@ -162,7 +160,7 @@ Home (home/page.dart) — main app after auth, 4-slot bottom nav
 │   ├── Task checkboxes, drag-drop reorder, task → goal linking
 │   └── Top-bar extras on this slot: export → Task Integrations, completed toggle
 │
-└── [slot 3] Apps (apps/page.dart) — "Search 1500+ Apps" / "Featured" (explore_install_page.dart)
+└── [slot 3] Apps (apps/page.dart) — "Search apps" / "Featured" (explore_install_page.dart)
     ├── Popular apps (horizontal scroll)
     ├── Category sections → Category apps page
     ├── App item → App Detail (app_detail/app_detail.dart)
@@ -174,7 +172,7 @@ Plan & Usage, Referral Program · Device … Data & Privacy · Help & About, Fee
 Every top-level row has a ValueKey (`settings_account`, `settings_group_<group>`, or
 `settings_row_<SettingsDestination>` for the direct rows Plan, Referral and Feedback); each page has a
 Scaffold key (`settings_page_<page>`); rows on group/Account pages are `settings_row_<SettingsDestination>`
-(plus `settings_row_voiceResponseMode`, `settings_row_transcribeLater`, `settings_row_backgroundMode`,
+(plus `settings_row_voiceResponseMode`, `settings_row_backgroundMode`,
 `settings_row_name`, `settings_row_email`, `settings_row_userId`, `settings_row_version`).
 ├── Account [settings_account] — shows the name, email as subtitle → Account page (profile.dart, ProfilePage)
 │   ├── Name → Change name dialog; Email (read-only)
@@ -189,7 +187,7 @@ Scaffold key (`settings_page_<page>`); rows on group/Account pages are `settings
 │   └── Permissions (permissions_page.dart) — microphone, Bluetooth, notifications
 ├── Recording & Transcription [settings_group_recording] → settings_groups.dart
 │   ├── Transcription (transcription_settings_page.dart) — provider value; Language; Custom Vocabulary
-│   ├── Voice Profile → guided introduction (onboarding/speech_profile_widget.dart); Identifying Others (people.dart)
+│   ├── Voice Profile → Teach Omi your voice (voice_profile/voice_profile_page.dart); Identifying Others (people.dart)
 │   ├── Voice Response (picker sheet); Conversation Timeout (picker)
 │   └── Recording (BETA): Transcribe Later switch; Background Mode switch (Android only)
 ├── Notifications & Display [settings_group_notifications] → settings_groups.dart
@@ -231,9 +229,10 @@ Connected Device (home/device.dart) — requires BLE
 ├── Actions: Firmware Update, SD Card Sync, Disconnect, Unpair
 └── Device info: Product, Model, Manufacturer, Firmware, ID, Serial
 
-Voice Profile — guided introduction (onboarding/speech_profile_widget.dart, #14514)
-├── Four sentence starters, phone mic, Next / Skip per prompt
-└── Review: edit or uncheck answers, then Save and finish (voice, memories, goal)
+Voice Profile — Teach Omi your voice (voice_profile/voice_profile_page.dart; also Home's "Teach Omi your voice" card)
+├── Same view as onboarding (voice_profile/teach_voice_view.dart): free talk, live transcript, sound meter, voice-sample progress
+├── Listens through the Omi when one is connected, else the phone mic (asks for the mic first)
+└── Continue (after 15 words) closes the talk into a conversation on Home and replaces the voice profile; Skip leaves
 ```
 
 ### Widget Patterns
@@ -244,7 +243,7 @@ Voice Profile — guided introduction (onboarding/speech_profile_widget.dart, #1
 - Navigate home: press the leftmost one
 - iOS (verified 2026-07-11, iPhone XR, 414pt-wide screen): 4 slots at y≈816, x=20/114/207/300, each w=94.
   Left to right: slot 0 = Home, slot 1 = Conversations (folder tabs All/Starred/…), slot 2 = Tasks,
-  slot 3 = Apps marketplace ("Search 1500+ Apps" / "Featured")
+  slot 3 = Apps marketplace ("Search apps" / "Featured")
 
 **Chat entry point (not a bottom-nav tab):**
 - Open chat by tapping the "Ask Omi" input bar on the home screen — a full-width gesture
@@ -455,7 +454,7 @@ Only flows that have been executed, verified, and pushed through the v2 flow-wal
 | Flow | Steps | Prerequisites | What it tests | Reports |
 |------|-------|--------------|---------------|---------|
 | `flows/login.yaml` | 5 | signed_out | Auth screen → Google Sign-In → consent → OAuth → home | [normal](https://flow-walker.beastoin.workers.dev/runs/hao5vbBsBI.html), [replay](https://flow-walker.beastoin.workers.dev/runs/-aeMGlV88w.html) |
-| `flows/onboarding.yaml` | 9 | signed_out + auth | Name → Language → Found Omi → Permissions → Review → Speech → Knowledge → Complete → Home | [normal](https://flow-walker.beastoin.workers.dev/runs/UHqa8Fysj2.html), [replay](https://flow-walker.beastoin.workers.dev/runs/B9Py6uoJaO.html) |
+| `flows/onboarding.yaml` | 7 | signed_out + auth, a powered Omi | Consent → Waiting room → Connect → Training → Name, language → First conversation → Permissions → Survey → Home | [normal](https://flow-walker.beastoin.workers.dev/runs/UHqa8Fysj2.html), [replay](https://flow-walker.beastoin.workers.dev/runs/B9Py6uoJaO.html) |
 | `flows/logout.yaml` | 5 | auth_ready | Home → Settings → Sign Out → Confirm → Auth screen | [normal](https://flow-walker.beastoin.workers.dev/runs/SH4MXH9gkv.html), [replay](https://flow-walker.beastoin.workers.dev/runs/NcZlCUW0W7.html) |
 | `flows/ask-omi-chat.yaml` | 9 | auth_ready | Home → Ask Omi → Chat page → Type message → AI response → Chat apps drawer → Home | [normal](https://flow-walker.beastoin.workers.dev/runs/O5h8bR6izW.html) |
 
@@ -531,6 +530,45 @@ every 700 px, exact bottom) and `server` (the running fixture backend: seed conv
 widgets by stable `Key`s, and keep `expect(...)` checks that prove the intended state rendered.
 `app/test/visual_audit/visual_audit_smoke_test.dart` renders every registered scenario in the
 ordinary `app/test.sh` suite without writing images, so a scenario that breaks fails CI.
+
+`visual_audit_large_text_test.dart` and `visual_audit_light_rtl_test.dart` beside it draw every scenario
+again on a 320×568 phone, at the largest text size and in light right-to-left, and fail on overflow, cut
+or broken words and unreadable text. A new scenario needs nothing more to be covered. To look at the pictures:
+`VISUAL_AUDIT_OUT=<dir> flutter test --no-pub test/visual_audit/`. The states covered: `app/docs/screen-states.md`.
+
+For fast single-checkout widget render tests (`cd app && flutter test --no-pub --dart-define=OMI_RENDER_OUTPUT=<dir> <render_test.dart>`),
+use the shared shells in `app/test/helpers/render_shells.dart` (`setUpAll(loadFonts)`, `pumpHomeShell`, `pumpOnboardingShell`,
+`pumpSheetOnShell`, `captureRenderFrame`) so Home, onboarding, and sheets render with realistic app context.
+
+## Demo walk (one simulator video of those same pages)
+
+`app/scripts/demo_walk.sh` plays a named list of visual-audit scenarios on one booted iOS
+simulator and records it with `simctl io recordVideo`. The pages, fakes, and expects are the
+scenarios above. The script generates the dev flavor files, boots the simulator, and records.
+The test pushes each page as a route, so the recording shows the app's transitions rather than
+a slideshow of PNGs.
+
+```bash
+app/scripts/demo_walk.sh --list
+app/scripts/demo_walk.sh --walk ui-cleanup --out /tmp/omi-demo-walk.mp4
+app/scripts/demo_walk.sh --walk ui-cleanup --device <UDID> --out /tmp/omi-demo-walk.mp4
+```
+
+**Add a page:** register an `AuditScenario` as in Visual audit, then add a `DemoWalkStep` with
+that id in `app/integration_test/visual_audit/walks.dart`. A step can `tap` a visible label.
+`afterTap` is text that tap must reveal; the walk holds it for four seconds. `revealPlans: true`
+waits for the plans sheet and fails if it shows the load-failure state.
+
+The plans sheet in this walk (and in the `settings-plans-ready` scenario) uses `DemoBillingUsage`
+from `app/integration_test/visual_audit/demo_billing.dart`. That catalog is local: no StoreKit
+charge and no payment request. Production billing is still `UsageProvider`'s real payment calls.
+The demo provider is not referenced from `lib/`. It has to sit above the navigator, because the
+sheet looks up `UsageProvider` from the overlay, which is not a child of the page route.
+
+The walk binding does not paint the test pointer crosshair. `OMI_DEMO_WALK_HOLD_MS` changes how
+long each frame is held (default 1600). The video is never committed; `--out` must be outside
+the repository. Recording starts when the test reporter shows the walk is running, then stops
+when the test passes. The walk itself runs in the simulator, so it cannot write a host marker file.
 
 ## Decision Tree
 

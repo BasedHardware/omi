@@ -1,0 +1,17 @@
+{
+  "schema_version": 1,
+  "id": "FC-hpa-sole-metric-from-unserved-source",
+  "family": "observability-gap",
+  "violated_contract": "A serving HPA must keep at least one metric that its own deploy can guarantee is served. An HPA whose only metrics are External or Pods metrics depends on a prometheus-adapter rule and on upstream series names (load-balancer backend names, scrape jobs) that change outside the chart; when either drifts, the HPA reads ScalingActive=False FailedGetExternalMetric and silently holds its current replica count with no signal at all. Observed 2026-12-06 16:09Z..2026-12-10: prod-omi-diarizer (live speaker embedding for listen/pusher/parakeet) had only diarizer_request_latency_p99; the Gateway replaced the ILB, the live adapter rule still named the old ILB backend, and the HPA was pinned at 1 replica for four days.",
+  "canonical_prevention": "Give every serving HPA a Resource (CPU) metric beside any adapter-served metric, with the target pinned by a chart test against measured steady-state usage so it adds no replicas by itself, and null it explicitly in overlays that stack on the same base values but scale on a different signal.",
+  "canonical_prevention_artifact": [
+    "backend/tests/unit/test_diarizer_live_hpa.py"
+  ],
+  "evidence_prs": [],
+  "scope_hints": [
+    "backend/charts/diarizer/templates/hpa.yaml",
+    "backend/charts/diarizer/prod_omi_diarizer_values.yaml",
+    "backend/charts/monitoring/prometheus-adapter/prod_omi_prometheus_adapter.yaml"
+  ],
+  "status": "open"
+}

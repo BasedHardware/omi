@@ -30,7 +30,7 @@ for py in \
   backend/venv/Scripts/python.exe \
   python3; do
   if [ -x "$py" ] || command -v "$py" >/dev/null 2>&1; then
-    if "$py" -c 'import pytest, dotenv, google.auth, posthog, requests' >/dev/null 2>&1; then
+    if "$py" -c 'import pytest, dotenv, google.auth, posthog, requests, yaml' >/dev/null 2>&1; then
       run_pytest "$py"
     fi
   fi
@@ -46,8 +46,9 @@ if command -v uv >/dev/null 2>&1; then
     --with 'google-auth==2.32.0' \
     --with 'posthog==3.5.2' \
     --with 'requests~=2.33.0' \
+    --with 'PyYAML==6.0.1' \
     python -m pytest "${TEST_PATHS[@]}" -q
 fi
 
-echo "dev-harness tests require pytest + python-dotenv + Google ADC + PostHog via a backend venv, python3, or uv; none available" >&2
+echo "dev-harness tests require pytest + python-dotenv + Google ADC + PostHog + PyYAML via a backend venv, python3, or uv; none available" >&2
 exit 1

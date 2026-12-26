@@ -1,20 +1,39 @@
+import asyncio
+import contextvars
+from utils.mcp_dates import local_date_window, rest_datetime_window, localize_timestamps
 from datetime import datetime
-from typing import Any, Dict, List, Optional, Union
+from typing import Any, Dict, List, Literal, Optional, Sequence, Tuple, Union
 
-from utils.executors import postprocess_executor
-from utils.mcp_data import end_of_day_utc, parse_date_only_utc
+from utils.external_list_reads import ExternalListCacheRoute, cached_external_list, lever_enabled
+from utils.other.list_budget import (
+    LIST_READ_MIN_PAGE_SECONDS,
+    ListReadBudget,
+    ListReadBudgetExhausted,
+    finish_list_budget,
+    list_read_budget_for_request,
+    resolve_list_read_budget_seconds,
+)
+from utils.executors import (
+    ExecutorSaturatedError,
+    conversation_list_executor,
+    mcp_memory_search_executor,
+    postprocess_executor,
+)
 
-from fastapi import APIRouter, HTTPException, Depends, Request, Response
-from fastapi.routing import APIRoute
-from pydantic import BaseModel
+from fastapi import APIRouter, HTTPException, Depends, Query, Request, Response
+from fastapi.responses import JSONResponse
+from google.api_core.exceptions import DeadlineExceeded
+from pydantic import BaseModel, Field, ValidationError
 
 import database.users as users_db
 from database._client import db
+from database.conversation_markers import ConversationMarkersUnavailable
 import database.phone_calls as phone_calls_db
 from firebase_admin import auth as firebase_auth
 
-# from database.redis_db import get_filter_category_items
 # from database.vector_db import query_vectors_by_metadata
+from config.mcp_scopes import CONNECTOR_ACCESS_REGISTRY
+from models.connector_access import ConnectorAccess, connector_access
 from models.memories import Memory, MemoryCategory
 from models.conversation_enums import CategoryEnum
 from models.conversation import AppResult
@@ -23,13 +42,16 @@ from utils.conversations.render import populate_speaker_names
 from utils.conversations.mcp_transcript_search import attach_match_snippets_to_conversations
 from utils.apps import update_personas_async
 from utils.llm.memories import identify_category_for_memory
-from utils.memory.memory_service import fetch_memory_dict
+from utils.memory.memory_service import fetch_memory_dict, mcp_keyword_budget
 from dependencies import (
-    get_uid_from_mcp_api_key,
+    ApiKeyAuth,
+    require_mcp_scope,
+    require_mcp_scope_auth,
     get_current_user_id,
     get_mcp_memory_default_memory_read_context,
     get_mcp_memory_default_memory_write_context,
 )
+from database.person_aliases import normalized_person_alias
 from utils.other.endpoints import with_rate_limit, with_rate_limit_context
 from utils.log_sanitizer import sanitize_pii
 from utils.memory.product_authorization import (
@@ -38,6 +60,8 @@ from utils.memory.product_authorization import (
     authorize_memory_external_default_memory_write,
 )
 from utils.mcp_memories import (
+    McpVerifiedAuth,
+    build_mcp_default_memory_read_context,
     parse_mcp_bool,
     parse_mcp_datetime,
     parse_mcp_int,
@@ -47,6 +71,8 @@ from utils.mcp_memories import (
 import database.mcp_oauth as mcp_oauth_db
 import database.mcp_token_cache as mcp_token_cache_db
 from utils.mcp_server.constants import (
+    MCP_REST_CONVERSATION_LIST_TRANSCRIPT_MAX_CHARS,
+    MCP_REST_CONVERSATION_LIST_TRANSCRIPT_MAX_LIMIT,
     MCP_REST_CONVERSATION_MAX_CHARS,
     MCP_REST_CONVERSATION_MAX_SEGMENTS,
 )
@@ -55,8 +81,10 @@ from utils.mcp_server.handlers import action_items as mcp_action_item_handlers
 from utils.mcp_server.handlers import conversations as mcp_conversation_handlers
 from utils.mcp_server.handlers import memories as mcp_memory_handlers
 from utils.mcp_server.handlers import other as mcp_other_handlers
-from utils.mcp_server.helpers import bounded_transcript_segments, conversation_card
-from utils.mcp_server.registry import spec_for_tool
+from utils.mcp_server.handlers import sync as mcp_sync_handlers
+from utils.conversations import transcribing_hold
+from utils.mcp_server.helpers import bounded_transcript_segments, conversation_card, public_transcript_timing
+from utils.mcp_server.registry import TOOL_REQUIRED_SCOPE, spec_for_tool
 import logging
 
 logger = logging.getLogger(__name__)
@@ -67,7 +95,7 @@ logger = logging.getLogger(__name__)
 _REST_RETRY_AFTER = "60"
 
 
-class _McpRoute(APIRoute):
+class _McpRoute(ExternalListCacheRoute):
     """Ensure every 429 leaving this router carries a Retry-After hint.
 
     The Redis-backed limiter sets its own windowed value; the in-process
@@ -93,9 +121,35 @@ class _McpRoute(APIRoute):
 
 router = APIRouter(route_class=_McpRoute)
 
+# REST and hosted tools resolve requirements from the same registry. Profile
+# uses memories.read but does not read canonical memories or require a grant.
+get_uid_with_mcp_memories_read = require_mcp_scope(TOOL_REQUIRED_SCOPE["get_user_profile"])
+get_uid_with_mcp_conversations_read = require_mcp_scope(TOOL_REQUIRED_SCOPE["get_conversations"])
+get_uid_with_mcp_conversations_list_read = require_mcp_scope(
+    TOOL_REQUIRED_SCOPE["get_conversations"], auth_timeout_route="mcp_conversations"
+)
+get_uid_with_mcp_conversations_detail_read = require_mcp_scope(
+    TOOL_REQUIRED_SCOPE["get_conversation_by_id"], auth_timeout_route="mcp_conversation_detail"
+)
+get_auth_with_mcp_conversations_read = require_mcp_scope_auth(TOOL_REQUIRED_SCOPE["get_daily_summaries"])
+get_uid_with_mcp_action_items_read = require_mcp_scope(TOOL_REQUIRED_SCOPE["get_action_items"])
+get_uid_with_mcp_action_items_write = require_mcp_scope(TOOL_REQUIRED_SCOPE["create_action_item"])
+get_uid_with_mcp_goals_read = require_mcp_scope(TOOL_REQUIRED_SCOPE["get_goals"])
+get_uid_with_mcp_chat_read = require_mcp_scope(TOOL_REQUIRED_SCOPE["get_chat_messages"])
+get_uid_with_mcp_people_read = require_mcp_scope(TOOL_REQUIRED_SCOPE["get_people"])
+get_uid_with_mcp_people_rename = require_mcp_scope(TOOL_REQUIRED_SCOPE["rename_person"])
+get_uid_with_mcp_people_cleanup = require_mcp_scope(TOOL_REQUIRED_SCOPE["dismiss_person"])
+get_uid_with_mcp_screen_activity_read = require_mcp_scope(TOOL_REQUIRED_SCOPE["get_screen_activity"])
+
+# Owner-management operations use Firebase identity rather than resource scopes.
+MCP_REST_SCOPE_EXEMPTIONS = {
+    ("GET", "/v1/mcp/oauth/grants"): "Firebase-authenticated owner lists their OAuth grants",
+    ("DELETE", "/v1/mcp/oauth/grants/{grant_id}"): "Firebase-authenticated owner revokes their OAuth grant",
+}
+
 # REST detail/list reads project one extra card field beyond the hosted tool
 # reads: the released desktop client consumes apps_results off the card.
-_REST_CONVERSATION_EXTRA_FIELD_PATHS = ["apps_results"]
+_REST_CONVERSATION_EXTRA_FIELD_PATHS = ["apps_results", *transcribing_hold.READ_FIELDS]
 
 # Detail additionally fetches the manual speaker-assignment receipt so the
 # shared prepare-for-read seam can decode it exactly like the legacy full-doc
@@ -176,6 +230,7 @@ class McpStatusResponse(BaseModel):
 
 class McpOauthGrantsResponse(BaseModel):
     grants: List[Dict[str, Any]] = []
+    connector_access: Dict[str, ConnectorAccess] = {}
 
 
 class McpScreenActivityRow(BaseModel):
@@ -201,7 +256,10 @@ class McpScreenActivitySummaryResponse(BaseModel):
 
 @router.get("/v1/mcp/oauth/grants", tags=["mcp"], response_model=McpOauthGrantsResponse)
 def get_oauth_grants(uid: str = Depends(get_current_user_id)):
-    return {"grants": mcp_oauth_db.list_user_grants(uid)}
+    return {
+        "grants": mcp_oauth_db.list_user_grants(uid),
+        "connector_access": {name: connector_access(name) for name in CONNECTOR_ACCESS_REGISTRY},
+    }
 
 
 @router.delete("/v1/mcp/oauth/grants/{grant_id}", status_code=204, tags=["mcp"])
@@ -325,7 +383,7 @@ def _get_user_contact(uid: str) -> dict:
 
 
 @router.get("/v1/mcp/profile", tags=["mcp"], response_model=UserProfile)
-def get_user_profile(uid: str = Depends(get_uid_from_mcp_api_key)):
+def get_user_profile(uid: str = Depends(get_uid_with_mcp_memories_read)):
     """Omi's cached high-level user profile, if one has been generated."""
     profile = users_db.get_ai_user_profile(uid) or {}
     generated_at = profile.get("generated_at")
@@ -341,6 +399,8 @@ def get_user_profile(uid: str = Depends(get_uid_from_mcp_api_key)):
 
 
 class CleanerMemory(BaseModel):
+    source_at: Optional[datetime] = None
+    extracted_at: Optional[datetime] = None
     id: str
     content: str
     category: MemoryCategory
@@ -359,27 +419,55 @@ class SearchedMemory(CleanerMemory):
 
 
 @router.get("/v1/mcp/memories/search", tags=["mcp"], response_model=List[SearchedMemory])
-def search_memories(
+async def search_memories(
     query: str,
     limit: int = 10,
     auth_context: ProductAuthorizationContext = Depends(get_mcp_memory_default_memory_read_context),
+    request: Request = None,
 ):
-    app_key_grant = authorize_memory_external_default_memory_read(auth_context, db_client=db)
-    if not app_key_grant.allowed:
-        raise HTTPException(
-            status_code=app_key_grant.status_code,
-            detail=app_key_grant.observability,
-        )
-
     uid = auth_context.uid
-    logger.info(f"search_memories {uid} query={sanitize_pii(query)} limit={limit}")
-    result = _call_tool_handler("search_memories", uid, {"query": query, "limit": limit}, auth_context)
-    return result["memories"]
+    budget = list_read_budget_for_request(request, route='historical-search', owner_uid=uid, context=auth_context)
+    # A keyword RPC can consume its entire budget. Allow time to return the
+    # canonical hits in that case, keeping four seconds for the GET response.
+    outer = list_read_budget_for_request(
+        request,
+        route='mcp_memory_search',
+        seconds=resolve_list_read_budget_seconds() + 2,
+        owner_uid=uid,
+        context=auth_context,
+    )
+
+    def read_search():
+        outer.check()
+        app_key_grant = authorize_memory_external_default_memory_read(auth_context, db_client=db)
+        if not app_key_grant.allowed:
+            raise HTTPException(
+                status_code=app_key_grant.status_code,
+                detail=app_key_grant.observability,
+            )
+
+        logger.info(f"search_memories {uid} query={sanitize_pii(query)} limit={limit}")
+        token = mcp_keyword_budget.set(budget)
+        try:
+            result = _call_tool_handler("search_memories", uid, {"query": query, "limit": limit}, auth_context)
+            return result["memories"]
+        finally:
+            mcp_keyword_budget.reset(token)
+
+    try:
+        return await _read_within_budget(read_search, outer, executor=mcp_memory_search_executor)
+    except (ListReadBudgetExhausted, ExecutorSaturatedError):
+        raise HTTPException(
+            status_code=503,
+            detail="Memory search temporarily unavailable. Try again shortly.",
+            headers={"Retry-After": "1"},
+        ) from None
 
 
 @router.get("/v1/mcp/memories", tags=["mcp"], response_model=List[CleanerMemory])
 def get_memories(
     response: Response,
+    request: Request = None,
     auth_context: ProductAuthorizationContext = Depends(get_mcp_memory_default_memory_read_context),
     limit: int = 25,
     offset: int = 0,
@@ -431,6 +519,15 @@ def get_memories(
             detail=app_key_grant.observability,
         )
 
+    budget = (
+        list_read_budget_for_request(request, route='mcp-memories', owner_uid=uid, context=auth_context)
+        if sort in {'created_desc', 'updated_desc', 'manual_first'}
+        and lever_enabled('OMI_MCP_MEMORY_LIST_BUDGET_ENABLED')
+        else None
+    )
+    cached = cached_external_list(request, response, auth_context, locals())
+    if cached is not None:
+        return cached
     try:
         result = mcp_memory_handlers.memories_page_core(
             uid,
@@ -444,14 +541,17 @@ def get_memories(
             updated_after=parsed_updated_after,
             sort=sort,
             categories=[category.value for category in category_list],
-            # The released REST list scanned up to 5000 raw rows through
-            # collect_filtered_memories; keep that window instead of the
-            # smaller MCP tool cap.
+            # Preserve the released REST candidate window. The shared
+            # reader proves completeness within this cap or returns an
+            # explicit bound error instead of a partial sorted prefix.
             max_scan=5000,
             cursor_kind="rest_get_memories",
+            **({'budget': budget} if budget is not None else {}),
         )
     except ToolExecutionError as e:
         raise _http_error_from_tool_error(e)
+    if budget is not None:
+        finish_list_budget(response, budget)
     _next_cursor_header(response, result.get("next_cursor"))
     if result.get("scan_truncated"):
         response.headers["X-Scan-Truncated"] = "true"
@@ -467,7 +567,10 @@ class SimpleStructured(BaseModel):
 class SimpleTranscriptSegment(BaseModel):
     id: Optional[str] = None
     text: str
+    original_text: Optional[str] = None
     speaker_id: Optional[int] = None
+    speaker_key: Optional[str] = None
+    speaker_label: Optional[str] = None
     speaker_name: Optional[str] = None
     start: float
     end: float
@@ -483,16 +586,28 @@ class TranscriptMatchSnippet(BaseModel):
     start_ms: Optional[int] = None
     end_ms: Optional[int] = None
     speaker_id: Optional[int] = None
+    speaker_key: Optional[str] = None
+    speaker_label: Optional[str] = None
 
 
 class SimpleConversation(BaseModel):
     id: str
     started_at: Optional[datetime]
     finished_at: Optional[datetime]
+    arrival_at: Optional[datetime] = None
+    updated_at: Optional[datetime] = None
+    clock: Optional[str] = None
     structured: SimpleStructured
     language: Optional[str] = None
     apps_results: List[AppResult] = []
     match_snippets: List[TranscriptMatchSnippet] = []
+    participants_included: bool = False
+    participants: List[dict] = Field(default_factory=list)
+    person_ids: List[str] = Field(default_factory=list)
+    source: Optional[str] = None
+    is_call: Optional[bool] = None
+    call_platform: Optional[str] = None
+    calendar_event_id: Optional[str] = None
 
 
 class FullConversation(SimpleConversation):
@@ -501,19 +616,25 @@ class FullConversation(SimpleConversation):
     truncated: bool = False
 
 
-# Step 2 do retrieval
-# @router.get("/v1/mcp/conversations/available-filters", tags=["mcp"])
-# def get_conversations_available_filters(uid: str = Header(None)):
-#     return {
-#         "people": get_filter_category_items(uid, "people"),
-#         "topics": get_filter_category_items(uid, "topics"),
-#         "entities": get_filter_category_items(uid, "entities"),
-#     }
+class ListedConversationWithTranscript(FullConversation):
+    # include_transcript=true on the list: why this card carries no transcript
+    # (paid_plan_required, not_found, or read_budget_exhausted); null when attached.
+    transcript_error: Optional[str] = None
 
 
-@router.get("/v1/mcp/conversations", response_model=List[SimpleConversation], tags=["mcp"])
-def get_conversations(
+@router.get(
+    "/v1/mcp/conversations",
+    response_model=List[SimpleConversation],
+    tags=["mcp"],
+    description=(
+        "Newest-first conversation cards. A page cut by the request read budget returns 200 with "
+        "X-Omi-List-Truncated: true and X-Next-Cursor. Retry the same position on an empty truncated page. "
+        "A failed visibility check returns 503 with Retry-After and a JSON detail message."
+    ),
+)
+async def get_conversations(
     response: Response,
+    request: Request = None,
     start_date: Optional[datetime] = None,
     end_date: Optional[datetime] = None,
     categories: Optional[str] = None,
@@ -521,22 +642,25 @@ def get_conversations(
     offset: int = 0,
     cursor: Optional[str] = None,
     updated_since: Optional[str] = None,
-    uid: str = Depends(get_uid_from_mcp_api_key),
+    timezone: Optional[str] = None,
+    include_transcript: bool = False,
+    uid: str = Depends(get_uid_with_mcp_conversations_list_read),
 ):
-    logger.info(f"get_conversations {uid} {limit} {offset} {start_date} {end_date} {categories}")
+    logger.info(
+        f"get_conversations {uid} {limit} {offset} {start_date} {end_date} {categories} "
+        f"include_transcript={include_transcript}"
+    )
     if _parse_updated_since(updated_since) is not None:
         # Generic writes do not persist a queryable updated_at on conversations,
         # so a revision-ordered feed would silently drop updates — a permanent
         # capability gap, not a transient outage.
         _incremental_sync_unsupported(
             "conversations",
-            "page this endpoint with the opaque X-Next-Cursor cursor (created_at DESC, id keyset)",
+            "page this endpoint with the opaque X-Next-Cursor cursor (created_at DESC, id keyset); "
+            "deletions are served by GET /v1/mcp/conversations/deleted?deleted_since=",
         )
-    # Clamp pagination so a negative value cannot reach Firestore .limit()/.offset() (which
-    # raises -> HTTP 500) and an oversized value cannot stream/skip the whole collection.
-    # Mirrors the sibling MCP tool (routers/mcp_sse.py get_conversations) and every other
-    # paginated list endpoint in this file (get_action_items, get_chat_messages, etc.).
-    limit = max(1, min(limit, 1000))
+    # Keep negative and unbounded limits and offsets out of Firestore.
+    limit = max(1, min(limit, MCP_REST_CONVERSATION_LIST_TRANSCRIPT_MAX_LIMIT if include_transcript else 1000))
     offset = max(0, min(offset, 100000))
     try:
         category_list = (
@@ -545,33 +669,253 @@ def get_conversations(
     except ValueError as e:
         raise HTTPException(status_code=400, detail=f"Invalid category {str(e)}")
 
-    try:
+    budget = list_read_budget_for_request(request, route='mcp_conversations')
+    start_dt, end_dt, zone = rest_datetime_window(uid, start_date, end_date, timezone)
+
+    def read_page() -> Tuple[Union[List[SimpleConversation], JSONResponse], Optional[str]]:
+        # Every row read, projection and card conversion stays on one worker of
+        # the conversation-list bulkhead, under the request budget.
         page, next_cursor = mcp_conversation_handlers.conversation_cards_page_core(
             uid,
             limit=limit,
             offset=offset,
             cursor_token=cursor,
-            start_dt=start_date,
-            end_dt=end_date,
+            start_dt=start_dt,
+            end_dt=end_dt,
             categories=category_list,
             cursor_kind="rest_get_conversations",
             extra_field_paths=_REST_CONVERSATION_EXTRA_FIELD_PATHS,
+            budget=budget,
         )
+        if include_transcript:
+            return (
+                _conversations_with_transcripts(
+                    uid,
+                    page,
+                    next_cursor,
+                    zone=zone,
+                    start_date=start_dt,
+                    end_date=end_dt,
+                    categories=category_list,
+                    budget=budget,
+                    cursor=cursor,
+                    offset=offset,
+                ),
+                None,
+            )
+        return _card_list_payload(page, zone), next_cursor
+
+    try:
+        payload, next_cursor = await _read_within_budget(read_page, budget)
     except ToolExecutionError as e:
         raise _http_error_from_tool_error(e)
+    except (ConversationMarkersUnavailable, DeadlineExceeded):
+        raise _http_error_from_tool_error(
+            ToolExecutionError("Conversation list temporarily unavailable. Retry shortly.", code=-32009)
+        ) from None
+    except ListReadBudgetExhausted:
+        # No cards were admitted. Return a truncated 200 at the caller's position.
+        payload = []
+        next_cursor = cursor or mcp_conversation_handlers.rest_conversation_retry_cursor(
+            uid, offset, start_dt, end_dt, category_list
+        )
+    if isinstance(payload, JSONResponse):
+        return payload
     _next_cursor_header(response, next_cursor)
+    finish_list_budget(response, budget)
+    return payload
 
-    # Validate each record individually so one malformed conversation (e.g. a category
-    # no longer in CategoryEnum) cannot 500 the whole page via response_model coercion.
+
+def _card_list_payload(page: List[Dict[str, Any]], zone: Any) -> List[SimpleConversation]:
+    """Project admitted cards onto the released wire shape (no transcripts)."""
     valid_conversations = []
     for conv in page:
-        card = conversation_card(conv)
+        card = conversation_card(transcribing_hold.project(conv))
         card["apps_results"] = conv.get("apps_results") or []
         try:
             valid_conversations.append(SimpleConversation.model_validate(card))
         except Exception as e:  # noqa: BLE001 - one bad record must not 500 the page
             logger.warning(f"Skipping malformed conversation {conv.get('id', 'unknown')} in MCP list: {e}")
-    return valid_conversations
+    return [
+        SimpleConversation.model_validate(localize_timestamps(conv.model_dump(), zone)) for conv in valid_conversations
+    ]
+
+
+async def _read_within_budget(read: Any, budget: ListReadBudget, *, executor: Any = None) -> Any:
+    """Count queue time and blocking work against the request deadline."""
+    if executor is None:
+        executor = conversation_list_executor
+    if budget.remaining_seconds < LIST_READ_MIN_PAGE_SECONDS:
+        budget.mark_exhausted('deadline')
+        raise ListReadBudgetExhausted('deadline')
+    context = contextvars.copy_context()
+    future = executor.submit(context.run, read)
+    try:
+        return await asyncio.wait_for(asyncio.wrap_future(future), timeout=budget.remaining_seconds)
+    except (asyncio.TimeoutError, TimeoutError):
+        budget.mark_exhausted('deadline')
+        if not future.cancelled():
+            future.add_done_callback(_log_abandoned_read_failure)
+        raise ListReadBudgetExhausted('deadline') from None
+    finally:
+        # Cancel queued work. A running sync read retains its slot until it exits.
+        future.cancel()
+
+
+def _log_abandoned_read_failure(future: Any) -> None:
+    """Record, never raise, the outcome of a read abandoned at the budget deadline."""
+    if future.cancelled():
+        return
+    error = future.exception()
+    if error is not None:
+        logger.warning(f"MCP read abandoned after the budget deadline: {type(error).__name__}")
+
+
+# Transcript documents read per batch while admitting REST list cards.
+_REST_LIST_TRANSCRIPT_READ_CHUNK = 10
+
+
+def _conversations_with_transcripts(
+    uid: str,
+    page: List[Dict[str, Any]],
+    next_cursor: Optional[str],
+    *,
+    zone: Any,
+    start_date: Any,
+    end_date: Any,
+    categories: List[str],
+    budget: ListReadBudget,
+    cursor: Optional[str],
+    offset: int,
+) -> JSONResponse:
+    """``include_transcript=true``: the same card page, each with its bounded verbatim transcript.
+
+    Transcript documents are read in small batches as cards are admitted, in order, until their
+    transcripts reach the page character budget; X-Next-Cursor then resumes after the
+    last admitted card, so a sync client pages every conversation without gaps.
+    """
+
+    def name_speakers(rows: List[Dict[str, Any]]) -> None:
+        readable = [row for row in rows if not row.get("is_locked", False)]
+        if readable:
+            budget.check()
+            populate_speaker_names(uid, readable, budget=budget)
+
+    transcripts = mcp_conversation_handlers.CardTranscripts(
+        uid,
+        page,
+        chunk=_REST_LIST_TRANSCRIPT_READ_CHUNK,
+        on_batch=name_speakers,
+        budget=budget,
+        extra_field_paths=_REST_CONVERSATION_EXTRA_FIELD_PATHS,
+    )
+    items: List[dict] = []
+    used_chars = 0
+    last_returned = None
+    for index, conv in enumerate(page):
+        # The card page may already have spent the shared budget. Its cards were
+        # admitted, so return them with an explicit transcript error and keep the
+        # page's post-card cursor instead of discarding them at the request cursor.
+        if budget.truncated:
+            card = conversation_card(transcribing_hold.project(conv))
+            card["apps_results"] = conv.get("apps_results") or []
+            card["transcript_error"] = "read_budget_exhausted"
+        else:
+            try:
+                full = transcripts.get(index)
+            except ListReadBudgetExhausted:
+                next_cursor = (
+                    mcp_conversation_handlers.conversation_list_cursor_after(
+                        uid,
+                        last_returned,
+                        cursor_kind='rest_get_conversations',
+                        start_dt=start_date,
+                        end_dt=end_date,
+                        categories=categories,
+                    )
+                    if last_returned is not None
+                    else None
+                )
+                if next_cursor is None:
+                    next_cursor = cursor or mcp_conversation_handlers.rest_conversation_retry_cursor(
+                        uid, offset, start_date, end_date, categories
+                    )
+                break
+            if full is None:
+                continue
+            # The second read can revoke metadata along with transcript lines.
+            card = conversation_card(full)
+            card["apps_results"] = full.get("apps_results") or []
+            if full.get("is_locked", False):
+                card["transcript_error"] = "paid_plan_required"
+            else:
+                segments, truncated = bounded_transcript_segments(
+                    full.get("transcript_segments"),
+                    max_segments=MCP_REST_CONVERSATION_MAX_SEGMENTS,
+                    max_chars=MCP_REST_CONVERSATION_MAX_CHARS,
+                    extra_keys=("speaker_name",),
+                )
+                chars = sum(len(str(s.get("text") or "")) + len(str(s.get("original_text") or "")) for s in segments)
+                if items and used_chars + chars > MCP_REST_CONVERSATION_LIST_TRANSCRIPT_MAX_CHARS:
+                    next_cursor = mcp_conversation_handlers.conversation_list_cursor_after(
+                        uid,
+                        page[index - 1],
+                        cursor_kind="rest_get_conversations",
+                        start_dt=start_date,
+                        end_dt=end_date,
+                        categories=categories,
+                    )
+                    break
+                used_chars += chars
+                card["transcript_segments"] = segments
+                card["truncated"] = truncated
+        try:
+            model = ListedConversationWithTranscript.model_validate(card)
+        except Exception as e:  # noqa: BLE001 - one malformed record must not 500 the page
+            logger.warning(f"Skipping malformed conversation {conv.get('id', 'unknown')} in MCP list: {e}")
+            continue
+        # Same localize-then-revalidate step as the card list, then pydantic's JSON form,
+        # so timestamps serialize exactly as they do without include_transcript.
+        localized = ListedConversationWithTranscript.model_validate(localize_timestamps(model.model_dump(), zone))
+        items.append(localized.model_dump(mode="json"))
+        last_returned = conv
+    headers = {"X-Next-Cursor": next_cursor} if next_cursor else None
+    response = JSONResponse(content=items, headers=headers)
+    finish_list_budget(response, budget)
+    return response
+
+
+class DeletedConversation(BaseModel):
+    id: str
+    deleted_at: datetime
+
+
+# Declared before /v1/mcp/conversations/{conversation_id} so "deleted" is never read as an id.
+@router.get("/v1/mcp/conversations/deleted", response_model=List[DeletedConversation], tags=["mcp"])
+def get_deleted_conversations(
+    response: Response,
+    deleted_since: Optional[str] = None,
+    limit: int = Query(100, ge=1, le=500),
+    cursor: Optional[str] = None,
+    uid: str = Depends(get_uid_with_mcp_conversations_read),
+):
+    """Deletion feed for clients that keep copies: ``(deleted_at ASC, id ASC)``, ``X-Next-Cursor`` paging."""
+    try:
+        since = parse_sync_timestamp(deleted_since, "deleted_since")
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    try:
+        rows, next_cursor = mcp_sync_handlers.deleted_conversations_page_core(
+            uid,
+            deleted_since=since,
+            limit=limit,
+            cursor_token=cursor,
+            cursor_kind="rest_get_deleted_conversations",
+        )
+    except ToolExecutionError as e:
+        raise _http_error_from_tool_error(e)
+    _next_cursor_header(response, next_cursor)
+    return [DeletedConversation(**row) for row in rows]
 
 
 @router.get("/v1/mcp/conversations/search", response_model=List[SimpleConversation], tags=["mcp"])
@@ -580,24 +924,15 @@ def search_conversations(
     limit: int = 10,
     start_date: Optional[str] = None,
     end_date: Optional[str] = None,
-    uid: str = Depends(get_uid_from_mcp_api_key),
+    timezone: Optional[str] = None,
+    uid: str = Depends(get_uid_with_mcp_conversations_read),
 ):
     logger.info(f"search_conversations {uid} query={sanitize_pii(query)} limit={limit}")
 
-    start_dt = None
-    end_dt = None
-    if start_date:
-        try:
-            start_dt = parse_date_only_utc(start_date)
-        except ValueError:
-            raise HTTPException(
-                status_code=400, detail=f"Invalid start_date format: '{start_date}'. Expected YYYY-MM-DD."
-            )
-    if end_date:
-        try:
-            end_dt = end_of_day_utc(parse_date_only_utc(end_date))
-        except ValueError:
-            raise HTTPException(status_code=400, detail=f"Invalid end_date format: '{end_date}'. Expected YYYY-MM-DD.")
+    try:
+        start_dt, end_dt, zone = local_date_window(uid, start_date, end_date, timezone)
+    except ToolExecutionError as exc:
+        raise _http_error_from_tool_error(exc)
 
     # Summary vectors miss transcript-only phrases; the shared resolver merges
     # transcript-chunk hits and returns lean docs (no photos) for shaping.
@@ -617,19 +952,19 @@ def search_conversations(
 
     # conversation_card() applies redact_conversation_for_list in place, so a
     # locked row reaches the snippet attacher already stripped of transcript.
-    cards = [conversation_card(conv) for conv in conversations]
+    cards = [conversation_card(transcribing_hold.project(conv)) for conv in conversations]
     # Snippets after redaction so locked list rows never leak transcript evidence (#6621).
     conversations = attach_match_snippets_to_conversations(conversations, query)
     for conv, card in zip(conversations, cards):
         card["apps_results"] = conv.get("apps_results") or []
-        card["match_snippets"] = conv.get("match_snippets") or []
+        card["match_snippets"] = [public_transcript_timing(snippet) for snippet in conv.get("match_snippets") or []]
     valid = []
     for card in cards:
         try:
             valid.append(SimpleConversation.model_validate(card))
         except Exception as e:  # noqa: BLE001 - one malformed record must not 500 the page
             logger.warning(f"Skipping malformed conversation {card.get('id', 'unknown')} in MCP search: {e}")
-    return valid
+    return [SimpleConversation.model_validate(localize_timestamps(conv.model_dump(), zone)) for conv in valid]
 
 
 @router.get(
@@ -637,25 +972,54 @@ def search_conversations(
     response_model=FullConversation,
     tags=["mcp"],
 )
-def get_conversation_by_id(
+async def get_conversation_by_id(
     conversation_id: str,
-    uid: str = Depends(get_uid_from_mcp_api_key),
+    response: Response = None,
+    request: Request = None,
+    uid: str = Depends(get_uid_with_mcp_conversations_detail_read),
 ):
     logger.info(f"get_conversation_by_id {uid} {conversation_id}")
     if not mcp_conversation_handlers.is_safe_conversation_id(conversation_id):
         raise HTTPException(status_code=400, detail="conversation_id is not a valid document id")
+    budget = list_read_budget_for_request(request, route='mcp_conversation_detail', owner_uid=uid)
+
+    def read_detail() -> FullConversation:
+        return _conversation_detail_payload(uid, conversation_id, budget)
+
+    try:
+        payload = await _read_within_budget(read_detail, budget)
+    except ToolExecutionError as exc:
+        finish_list_budget(response, budget)
+        raise _http_error_from_tool_error(exc) from exc
+    except ListReadBudgetExhausted:
+        finish_list_budget(response, budget)
+        raise HTTPException(
+            status_code=503,
+            detail="Conversation read temporarily unavailable. Try again shortly.",
+            headers={"Retry-After": "1"},
+        ) from None
+    finish_list_budget(response, budget)
+    return payload
+
+
+def _conversation_detail_payload(uid: str, conversation_id: str, budget: ListReadBudget) -> FullConversation:
     conversation = mcp_conversation_handlers.fetch_conversation_for_detail(
         uid,
         conversation_id,
         extra_field_paths=_REST_CONVERSATION_DETAIL_EXTRA_FIELD_PATHS,
+        budget=budget,
     )
     if conversation is None:
-        raise HTTPException(status_code=404, detail="Conversation not found")
+        raise HTTPException(status_code=404, detail="Conversation not found. Use the full id from get_conversations.")
 
     if conversation.get('is_locked', False):
         raise HTTPException(status_code=402, detail="A paid plan is required to access this conversation.")
 
-    populate_speaker_names(uid, [conversation])
+    try:
+        mcp_conversation_handlers.require_available_transcript(conversation)
+    except ToolExecutionError as error:
+        raise _http_error_from_tool_error(error) from error
+    populate_speaker_names(uid, [conversation], budget=budget)
 
     # The shared bounded reader keeps released clients' full-transcript reads
     # (4096 segments / 500k chars) while flagging clipped output.
@@ -665,7 +1029,7 @@ def get_conversation_by_id(
         max_chars=MCP_REST_CONVERSATION_MAX_CHARS,
         extra_keys=("speaker_name",),
     )
-    payload = conversation_card(conversation)
+    payload = conversation_card(transcribing_hold.project(conversation))
     payload["apps_results"] = conversation.get("apps_results") or []
     payload["transcript_segments"] = transcript_segments
     payload["truncated"] = truncated
@@ -693,11 +1057,34 @@ class SimpleActionItem(BaseModel):
     due_at: Optional[datetime] = None
     completed_at: Optional[datetime] = None
     conversation_id: Optional[str] = None
-    # Additive for the updated_since sync feed: the persisted revision
-    # watermark, and a soft tombstone flag present only on rows that actually
-    # carry deleted:true (hard deletes leave no row and are not reported).
+    source: Optional[str] = None
+    owner: Optional[str] = None
+    # The updated_since feed includes the persisted revision and a tombstone
+    # only on rows with deleted:true. Hard deletes leave no row.
     updated_at: Optional[datetime] = None
     deleted: Optional[bool] = None
+
+    def __getitem__(self, item: str) -> Any:
+        return getattr(self, item)
+
+
+def _validate_simple_action_items(items: Sequence[Any], uid: str) -> List[dict]:
+    """Validate each action item individually so one malformed row cannot 500 the whole page."""
+    valid_items: List[dict] = []
+    for item in items:
+        if not isinstance(item, (dict, SimpleActionItem)):
+            continue
+        try:
+            if isinstance(item, dict):
+                SimpleActionItem.model_validate(item)
+                valid_items.append(item)
+            else:
+                valid_items.append(item.model_dump())
+        except Exception as e:  # noqa: BLE001 - one malformed record must not 500 the page
+            item_id = item.get("id") if isinstance(item, dict) else getattr(item, "id", "unknown")
+            logger.warning(f"Skipping malformed action item {item_id} for uid {uid}: {e}")
+            continue
+    return valid_items
 
 
 @router.get("/v1/mcp/action-items", response_model=List[SimpleActionItem], tags=["mcp"])
@@ -710,7 +1097,7 @@ def get_action_items(
     offset: int = 0,
     cursor: Optional[str] = None,
     updated_since: Optional[str] = None,
-    uid: str = Depends(get_uid_from_mcp_api_key),
+    uid: str = Depends(get_uid_with_mcp_action_items_read),
 ):
     logger.info(f"get_action_items {uid} completed={completed} limit={limit} offset={offset}")
     limit = max(1, min(limit, 500))
@@ -736,7 +1123,7 @@ def get_action_items(
         except ToolExecutionError as e:
             raise _http_error_from_tool_error(e)
         _next_cursor_header(response, next_cursor)
-        return items
+        return _validate_simple_action_items(items, uid)
 
     try:
         items, next_cursor = mcp_action_item_handlers.action_items_list_page_core(
@@ -752,7 +1139,7 @@ def get_action_items(
     except ToolExecutionError as e:
         raise _http_error_from_tool_error(e)
     _next_cursor_header(response, next_cursor)
-    return items
+    return _validate_simple_action_items(items, uid)
 
 
 class McpCreateActionItem(BaseModel):
@@ -801,17 +1188,18 @@ def _call_action_item_handler(tool_name: str, uid: str, arguments: Dict[str, Any
 def search_action_items(
     query: str,
     limit: int = 10,
-    uid: str = Depends(get_uid_from_mcp_api_key),
+    uid: str = Depends(get_uid_with_mcp_action_items_read),
 ):
     logger.info(f"search_action_items {uid} limit={limit}")
     result = _call_action_item_handler("search_action_items", uid, {"query": query, "limit": limit})
-    return result["action_items"]
+    action_items = result.get("action_items") if isinstance(result, dict) else []
+    return _validate_simple_action_items(action_items or [], uid)
 
 
 @router.post("/v1/mcp/action-items", response_model=SimpleActionItem, tags=["mcp"])
 def create_action_item(
     body: McpCreateActionItem,
-    uid: str = Depends(with_rate_limit(get_uid_from_mcp_api_key, "action_items:write")),
+    uid: str = Depends(with_rate_limit(get_uid_with_mcp_action_items_write, "action_items:write")),
 ):
     logger.info(f"create_action_item {uid} completed={body.completed} has_due={body.due_at is not None}")
     result = _call_action_item_handler(
@@ -826,7 +1214,7 @@ def create_action_item(
 def complete_action_item(
     action_item_id: str,
     completed: bool = True,
-    uid: str = Depends(with_rate_limit(get_uid_from_mcp_api_key, "action_items:write")),
+    uid: str = Depends(with_rate_limit(get_uid_with_mcp_action_items_write, "action_items:write")),
 ):
     logger.info(f"complete_action_item {uid} id={action_item_id} completed={completed}")
     result = _call_action_item_handler(
@@ -839,7 +1227,7 @@ def complete_action_item(
 def update_action_item(
     action_item_id: str,
     body: McpUpdateActionItem,
-    uid: str = Depends(with_rate_limit(get_uid_from_mcp_api_key, "action_items:write")),
+    uid: str = Depends(with_rate_limit(get_uid_with_mcp_action_items_write, "action_items:write")),
 ):
     logger.info(f"update_action_item {uid} id={action_item_id}")
     result = _call_action_item_handler(
@@ -853,7 +1241,7 @@ def update_action_item(
 @router.delete("/v1/mcp/action-items/{action_item_id}", tags=["mcp"], response_model=McpStatusResponse)
 def delete_action_item(
     action_item_id: str,
-    uid: str = Depends(with_rate_limit(get_uid_from_mcp_api_key, "action_items:write")),
+    uid: str = Depends(with_rate_limit(get_uid_with_mcp_action_items_write, "action_items:write")),
 ):
     logger.info(f"delete_action_item {uid} id={action_item_id}")
     _call_action_item_handler("delete_action_item", uid, {"action_item_id": action_item_id})
@@ -868,7 +1256,7 @@ def delete_action_item(
 @router.get("/v1/mcp/goals", tags=["mcp"], response_model=List[Dict[str, Any]])
 def get_goals(
     include_inactive: bool = False,
-    uid: str = Depends(get_uid_from_mcp_api_key),
+    uid: str = Depends(get_uid_with_mcp_goals_read),
 ):
     logger.info(f"get_goals {uid} include_inactive={include_inactive}")
     # Shared with the hosted MCP tool of the same name; the REST response is
@@ -890,14 +1278,16 @@ class SimpleChatMessage(BaseModel):
     type: Optional[str] = None
     created_at: Optional[datetime] = None
 
+    input_source: Optional[Literal["voice_upload"]] = None
 
-@router.get("/v1/mcp/chat", response_model=List[SimpleChatMessage], tags=["mcp"])
+
+@router.get("/v1/mcp/chat", response_model=List[SimpleChatMessage], response_model_exclude_unset=True, tags=["mcp"])
 def get_chat_messages(
     response: Response,
     limit: int = 50,
     offset: int = 0,
     cursor: Optional[str] = None,
-    uid: str = Depends(get_uid_from_mcp_api_key),
+    uid: str = Depends(get_uid_with_mcp_chat_read),
 ):
     logger.info(f"get_chat_messages {uid} limit={limit} offset={offset}")
     limit = max(1, min(limit, 200))
@@ -911,6 +1301,37 @@ def get_chat_messages(
     return result["messages"]
 
 
+class VoiceChatWake(BaseModel):
+    cursor: str
+    message_ids: List[str]
+
+
+@router.get("/v1/mcp/chat/wait", response_model=VoiceChatWake, tags=["mcp"])
+async def wait_for_voice_chat_messages(
+    request: Request,
+    response: Response,
+    after: str = Query("0-1", pattern=r"^[0-9]{1,19}-[0-9]{1,19}$"),
+    wait_seconds: int = Query(20, ge=1, le=50),
+    uid: str = Depends(get_uid_with_mcp_chat_read),
+):
+    """Wait for recent voice uploads on this account. Read message bodies through GET /v1/mcp/chat."""
+    from database.voice_chat_wake import WaitUnavailable, wait_for_voice
+    from dependencies import get_mcp_api_key_auth
+    from utils.scopes import has_scope
+
+    response.headers["Cache-Control"] = "private, no-store"
+    try:
+        cursor, ids = await wait_for_voice(uid, after, wait_seconds)
+    except WaitUnavailable:
+        raise HTTPException(status_code=503, detail="Voice wake temporarily unavailable", headers={"Retry-After": "5"})
+    if ids:
+        # Scope, key revocation, and deletion may change during the wait.
+        auth = await get_mcp_api_key_auth(request.headers.get("Authorization", ""), request, response)
+        if auth.uid != uid or not has_scope(auth.scopes, TOOL_REQUIRED_SCOPE["get_chat_messages"]):
+            raise HTTPException(status_code=403, detail="Chat access is no longer available")
+    return VoiceChatWake(cursor=cursor, message_ids=ids)
+
+
 # ---------------------------------------------------------------------------
 # People — the contacts/speakers the user interacts with
 # ---------------------------------------------------------------------------
@@ -922,15 +1343,81 @@ class SimplePerson(BaseModel):
     created_at: Optional[datetime] = None
     speech_sample_transcripts: List[str] = []
 
+    def __getitem__(self, item: str) -> Any:
+        return getattr(self, item)
+
+
+class McpPersonRenameRequest(BaseModel):
+    name: str = Field(min_length=1, max_length=128)
+
+
+class McpPersonMutationResponse(BaseModel):
+    success: bool
+    person_id: str
+    name: Optional[str] = None
+    dismissed: Optional[bool] = None
+
 
 @router.get("/v1/mcp/people", response_model=List[SimplePerson], tags=["mcp"])
-def get_people(uid: str = Depends(get_uid_from_mcp_api_key)):
+def get_people(uid: str = Depends(get_uid_with_mcp_people_read)):
     logger.info(f"get_people {uid}")
     # Shared with the hosted MCP tool of the same name; identical privacy
     # cleaning via utils.mcp_data.clean_person, unwrapped to the REST list.
     spec = spec_for_tool("get_people")
     assert spec is not None
-    return spec.handler(uid, {}, None)["people"]
+    result = spec.handler(uid, {}, None)
+    raw_people = result.get("people", []) if isinstance(result, dict) else []
+    valid_people: List[dict] = []
+    for person in raw_people:
+        if not isinstance(person, (dict, SimplePerson)):
+            continue
+        try:
+            if isinstance(person, dict):
+                SimplePerson.model_validate(person)
+                valid_people.append(person)
+            else:
+                valid_people.append(person.model_dump())
+        except Exception as e:  # noqa: BLE001 - one malformed record must not 500 the page
+            person_id = person.get("id") if isinstance(person, dict) else getattr(person, "id", "unknown")
+            logger.warning(f"Skipping malformed person {person_id} for uid {uid}: {e}")
+            continue
+    return valid_people
+
+
+@router.patch(
+    "/v1/mcp/people/{person_id}/name",
+    response_model=McpPersonMutationResponse,
+    tags=["mcp"],
+)
+def rename_person(
+    person_id: str,
+    request: McpPersonRenameRequest,
+    uid: str = Depends(get_uid_with_mcp_people_rename),
+):
+    person_id = person_id.strip()
+    if not person_id:
+        raise HTTPException(status_code=422, detail="person_id is required")
+    normalized_name = normalized_person_alias(request.name)
+    if normalized_name is None:
+        raise HTTPException(status_code=422, detail="name must contain 1 to 128 characters")
+    if not users_db.update_person(uid, person_id, normalized_name):
+        raise HTTPException(status_code=404, detail="Person not found")
+    return {"success": True, "person_id": person_id, "name": normalized_name}
+
+
+@router.post(
+    "/v1/mcp/people/{person_id}/dismiss",
+    response_model=McpPersonMutationResponse,
+    responses={404: {"description": "Person not found"}},
+    tags=["mcp"],
+)
+def dismiss_person(person_id: str, uid: str = Depends(get_uid_with_mcp_people_cleanup)):
+    person_id = person_id.strip()
+    if not person_id:
+        raise HTTPException(status_code=422, detail="person_id is required")
+    if not users_db.dismiss_person(uid, person_id):
+        raise HTTPException(status_code=404, detail="Person not found")
+    return {"success": True, "person_id": person_id, "dismissed": True}
 
 
 # ---------------------------------------------------------------------------
@@ -951,11 +1438,14 @@ def get_screen_activity(
     summary: bool = False,
     limit: int = 200,
     cursor: Optional[str] = None,
-    uid: str = Depends(get_uid_from_mcp_api_key),
+    timezone: Optional[str] = None,
+    timestamp_format: Optional[str] = None,
+    uid: str = Depends(get_uid_with_mcp_screen_activity_read),
 ):
     logger.info(f"get_screen_activity {uid} summary={summary} app={app} limit={limit}")
     limit = max(1, min(limit, 200))
     try:
+        start_date, end_date, zone = rest_datetime_window(uid, start_date, end_date, timezone)
         result = mcp_other_handlers.screen_activity_core(
             uid,
             start=start_date,
@@ -966,6 +1456,9 @@ def get_screen_activity(
             limit=limit,
             cursor_token=cursor,
             cursor_kind="rest_get_screen_activity",
+            timezone_name=str(zone),
+            timestamp_format=timestamp_format,
+            use_iso_offset=timezone is not None,
         )
     except ToolExecutionError as e:
         raise _http_error_from_tool_error(e)
@@ -988,11 +1481,21 @@ def get_daily_summaries(
     start_date: Optional[str] = None,
     end_date: Optional[str] = None,
     cursor: Optional[str] = None,
-    uid: str = Depends(get_uid_from_mcp_api_key),
+    timezone: Optional[str] = None,
+    auth: ApiKeyAuth = Depends(get_auth_with_mcp_conversations_read),
 ):
+    uid = auth.uid
     logger.info(f"get_daily_summaries {uid} limit={limit} offset={offset}")
     limit = max(1, min(limit, 100))
     offset = max(0, offset)
+    auth_context = build_mcp_default_memory_read_context(
+        McpVerifiedAuth(
+            uid=auth.uid,
+            app_id=auth.app_id,
+            key_id=auth.key_id,
+            scopes=tuple(auth.scopes or ()),
+        )
+    )
     result = _call_tool_handler(
         "get_daily_summaries",
         uid,
@@ -1002,7 +1505,9 @@ def get_daily_summaries(
             "start_date": start_date,
             "end_date": end_date,
             "cursor": cursor,
+            "timezone": timezone,
         },
+        auth_context=auth_context,
     )
     _next_cursor_header(response, result.get("next_cursor"))
     return result["daily_summaries"]

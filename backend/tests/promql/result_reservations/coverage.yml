@@ -1,0 +1,43 @@
+# Offline query reference only. Inputs require original timestamps and an independent inventory.
+groups:
+  - name: result-reservations
+    interval: 30s
+    rules:
+      - record: reservation:observed
+        expr: |
+          count by (writer, instance, worker_process) (
+            count by (writer, instance, worker_process, stage) (
+              time() - timestamp(omi_batch_pipeline_result_reservation_candidates_total{stage=~"upload|recover|attach"}) < 240
+            ) == 1
+          ) == 3
+          and on (writer, instance, worker_process)
+          count by (writer, instance, worker_process) (
+            count by (writer, instance, worker_process, stage) (
+              time() - timestamp(omi_batch_pipeline_result_reservation_reads_total{stage=~"bind|attach"}) < 240
+            ) == 1
+          ) == 2
+      - record: reservation:expected
+        expr: |
+          reservation_writer_expected == 1
+      # One independent fleet snapshot. Zero signals incomplete identity reconciliation.
+      - record: reservation:inventory_total
+        expr: |
+          max(reservation_inventory_complete_targets > 0)
+          and on () (count(reservation_inventory_complete_targets) == 1)
+          and on () (time() - timestamp(reservation_inventory_complete_targets) < 60)
+      - record: reservation:covered
+        expr: |
+          (count(reservation:expected) == reservation:inventory_total)
+          unless on () (count by (writer, instance, worker_process) (reservation:expected) > 1)
+          unless on () ((time() - timestamp(reservation_writer_expected) >= 60) and reservation:expected)
+          unless on () (reservation:expected unless on (writer, instance, worker_process) reservation:observed)
+          unless on () (
+            {__name__=~"omi_batch_pipeline_result_reservation_(candidates|reads)_total"}
+            unless on (writer, instance, worker_process) reservation:expected
+          )
+      - record: reservation:healthy
+        expr: (reservation:covered > bool 0) or vector(0)
+      - record: reservation:day_complete
+        expr: |
+          (count_over_time(reservation:healthy[24h]) >= 2880)
+          and on () (min_over_time(reservation:healthy[24h]) == 1)

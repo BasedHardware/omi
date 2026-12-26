@@ -1,0 +1,160 @@
+{
+  "expect_go": null,
+  "given": {
+    "clock": "2026-12-12T22:00:00Z",
+    "faults": [],
+    "firestore": {
+      "users/uid-test-1/action_items/ai-live": {
+        "fields": {
+          "account_generation": {
+            "integerValue": "0"
+          },
+          "completed": {
+            "booleanValue": false
+          },
+          "created_at": {
+            "timestampValue": "2026-12-01T10:00:00Z"
+          },
+          "description": {
+            "stringValue": "Buy oat milk"
+          },
+          "due_at": {
+            "timestampValue": "2026-12-24T08:00:00Z"
+          },
+          "exported": {
+            "booleanValue": false
+          },
+          "indent_level": {
+            "integerValue": "0"
+          },
+          "is_locked": {
+            "booleanValue": false
+          },
+          "owner": {
+            "stringValue": "user"
+          },
+          "provenance": {
+            "arrayValue": {
+              "values": []
+            }
+          },
+          "sort_order": {
+            "integerValue": "0"
+          },
+          "source": {
+            "stringValue": "manual"
+          },
+          "status": {
+            "stringValue": "active"
+          },
+          "updated_at": {
+            "timestampValue": "2026-12-01T10:00:00Z"
+          }
+        }
+      }
+    },
+    "id_seed": 16,
+    "objects": {},
+    "providers": [],
+    "redis": {}
+  },
+  "id": "action-items-sync-batch-clears-due",
+  "normalize": [],
+  "python": {
+    "commit": "455c07b9e7d746b74086d57bd669256db37da279",
+    "recorder": "port-goldens/1"
+  },
+  "rules": [
+    "action-items.sync"
+  ],
+  "schema": "parity-case/v1",
+  "then": {
+    "body": {
+      "status": "ok",
+      "updated_count": 1
+    },
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 8,
+      "firestore_writes": 1,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {
+      "users/uid-test-1/action_items/ai-live": {
+        "fields": {
+          "account_generation": {
+            "integerValue": "0"
+          },
+          "completed": {
+            "booleanValue": false
+          },
+          "created_at": {
+            "timestampValue": "2026-12-01T10:00:00Z"
+          },
+          "description": {
+            "stringValue": "Buy oat milk"
+          },
+          "due": {
+            "nullValue": null
+          },
+          "due_at": {
+            "nullValue": null
+          },
+          "exported": {
+            "booleanValue": false
+          },
+          "indent_level": {
+            "integerValue": "0"
+          },
+          "is_locked": {
+            "booleanValue": false
+          },
+          "owner": {
+            "stringValue": "user"
+          },
+          "provenance": {
+            "arrayValue": {}
+          },
+          "sort_order": {
+            "integerValue": "0"
+          },
+          "source": {
+            "stringValue": "manual"
+          },
+          "status": {
+            "stringValue": "active"
+          },
+          "updated_at": {
+            "timestampValue": "2026-12-12T22:00:00Z"
+          }
+        }
+      }
+    },
+    "headers": {
+      "content-type": "application/json"
+    },
+    "status": 200
+  },
+  "unit": "action-items",
+  "when": {
+    "headers": [
+      [
+        "authorization",
+        "Bearer apitest-admin-key-0123456789abcdefuid-test-1"
+      ]
+    ],
+    "json": {
+      "items": [
+        {
+          "due_at": null,
+          "id": "ai-live"
+        }
+      ]
+    },
+    "method": "PATCH",
+    "path": "/v1/action-items/sync-batch",
+    "query": []
+  }
+}

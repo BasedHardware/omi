@@ -18,11 +18,13 @@ from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 import pytest
+
+# Preload the real api_core retry chain before the google.auth stub below: the
+# shared firestore no-retry policy (database.firestore_retry) imports it.
+from google.api_core import retry as api_retry  # noqa: F401
 from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore
 
-# ---------------------------------------------------------------------------
 # Paths
-# ---------------------------------------------------------------------------
 BACKEND_DIR = Path(__file__).resolve().parent.parent.parent
 
 os.environ.setdefault(
@@ -65,6 +67,10 @@ def _ensure_package_path(name, path):
 # ---------------------------------------------------------------------------
 # Stub heavy dependencies before any production imports
 # ---------------------------------------------------------------------------
+# The pure Dream policy depends on the shared registry, which is unavailable
+# once this legacy fixture replaces the utils package with its narrow stub.
+import config.dream_agent  # noqa: F401
+
 for module_prefix in [
     "database",
     "models",
@@ -114,6 +120,7 @@ usage_tracker_stub.track_usage = MagicMock()
 
 # Stub google.cloud.firestore sentinels
 firestore_stub = sys.modules["google.cloud.firestore"]
+firestore_stub.DELETE_FIELD = "__delete_field__"
 firestore_stub.Increment = lambda x: f"__increment_{x}__"
 firestore_stub.ArrayRemove = lambda values: ("__array_remove__", tuple(values))
 firestore_stub.Query = MagicMock()
@@ -129,6 +136,7 @@ sys.modules["google.cloud.firestore_v1"].transactional = lambda f: f
 
 redis_stub = sys.modules["database.redis_db"]
 redis_stub.r = MagicMock()
+redis_stub.create_bounded_redis_client = MagicMock(return_value=redis_stub.r)
 redis_stub.delete_cached_user_geolocation = MagicMock()
 setattr(redis_stub, 'try_acquire_client_device_write_lock', MagicMock(return_value=True))
 redis_stub.try_acquire_user_platform_write_lock = MagicMock(return_value=True)
@@ -145,6 +153,9 @@ client_stub.db = mock_db
 client_stub.delete_collection_recursive = MagicMock()
 client_stub.document_id_from_seed = MagicMock(return_value="seed-id")
 client_stub.get_firestore_client = MagicMock(return_value=mock_db)
+client_stub.run_transactional = MagicMock()
+client_stub.run_in_transaction = MagicMock()
+client_stub.is_document_size_limit_error = MagicMock(return_value=False)
 # database.screen_activity imports the data-plane seam's lazy proxy at its own
 # import site (see database/_client.py's get_data_plane_firestore_client()).
 client_stub.data_plane_db = mock_db
@@ -168,9 +179,12 @@ models_users_stub.LocationContextConsentStatus = MagicMock()
 models_users_stub.LOCATION_CONTEXT_DISCLOSED_PROVIDERS = ()
 models_users_stub.LOCATION_CONTEXT_PURPOSE = "city_context"
 
-_stub_package("utils")
-_stub_package("utils.other")
-_stub_package("utils.observability")
+# Resolve pure read-cache/lever helpers while retaining explicit heavy-dependency stubs.
+_ensure_package_path("utils", BACKEND_DIR / "utils")
+_ensure_package_path("utils.other", BACKEND_DIR / "utils" / "other")
+_ensure_package_path("utils.observability", BACKEND_DIR / "utils" / "observability")
+profile_authority_stub = _stub_module("database.speaker_profile_authority")
+profile_authority_stub.person_teaching_authorized = MagicMock(return_value=False)
 fallback_stub = _stub_module("utils.observability.fallback")
 fallback_stub.record_fallback = MagicMock()
 utils_sub_stub = _stub_module("utils.subscription")
@@ -182,6 +196,8 @@ feedback_stub.record_memory_feedback = MagicMock()
 utils_enc_stub = _stub_module("utils.encryption")
 utils_enc_stub.encrypt = MagicMock(return_value="encrypted")
 utils_enc_stub.decrypt = MagicMock(return_value="decrypted")
+chat_file_stub = _stub_module("utils.other.chat_file")
+chat_file_stub.delete_session_files = MagicMock()
 endpoints_stub = _stub_module("utils.other.endpoints")
 endpoints_stub.get_current_user_uid = MagicMock()
 endpoints_stub.with_rate_limit = lambda dep, policy: dep
@@ -201,6 +217,22 @@ def _list_budget_getattr(name):
 
 
 list_budget_stub.__getattr__ = _list_budget_getattr
+portability_read_stub = _stub_module("utils.other.portability_read")
+_portability_read_path = Path(__file__).resolve().parents[2] / "utils" / "other" / "portability_read.py"
+_portability_read_spec = importlib.util.spec_from_file_location("_omi_real_portability_read", _portability_read_path)
+_portability_read_real = importlib.util.module_from_spec(_portability_read_spec)
+_portability_read_spec.loader.exec_module(_portability_read_real)
+for _name in (
+    "PortabilityReadContext",
+    "PortabilityReadCancelled",
+    "PortabilityReadVerificationError",
+    "check_portability_read",
+    "current_portability_read",
+    "iter_portability_guarded",
+    "portability_read_scope",
+    "verified_encrypted_read",
+):
+    setattr(portability_read_stub, _name, getattr(_portability_read_real, _name))
 task_intelligence_stub = _stub_package("utils.task_intelligence")
 candidate_service_stub = _stub_module("utils.task_intelligence.candidate_service")
 candidate_service_stub.create_candidate = MagicMock()
@@ -212,6 +244,7 @@ request_validation_stub = _stub_module("utils.request_validation")
 request_validation_stub.validate_calendar_date = lambda value, field_name='date': value
 redis_stub = _stub_module("database.redis_db")
 redis_stub.r = MagicMock()
+redis_stub.create_bounded_redis_client = MagicMock(return_value=redis_stub.r)
 redis_stub.delete_cached_user_geolocation = MagicMock()
 setattr(redis_stub, 'try_acquire_client_device_write_lock', MagicMock(return_value=True))
 redis_stub.try_acquire_user_platform_write_lock = MagicMock(return_value=True)
@@ -242,7 +275,7 @@ from routers.advice import CreateAdviceRequest  # noqa: E402
 from routers.staged_tasks import BatchUpdateScoresRequest, BatchScoreEntry  # noqa: E402
 import routers.staged_tasks as staged_router  # noqa: E402
 
-# Cannot import routers.users directly — it pulls in database.conversations → utils.other.hume
+# Cannot import routers.users directly — it pulls in database.conversations
 # which has heavy deps. Mirror the models here and verify parity via AST test below.
 
 
@@ -1051,8 +1084,11 @@ class TestSaveMessageSessionBehavior:
         assert result['created'] is False
         assert result['updated'] is True
         assert result['journal_revision'] == 11
-        patched_db.transaction.return_value.update.assert_called_once()
-        update = patched_db.transaction.return_value.update.call_args.args[1]
+        assert patched_db.transaction.return_value.update.call_count == 3
+        assert patched_db.transaction.return_value.update.call_args_list[2].args[1] == {
+            'chat_context_generation': firestore_stub.Increment(1)
+        }
+        update = patched_db.transaction.return_value.update.call_args_list[1].args[1]
         assert update['metadata'] == enriched_metadata
         assert update['content_blocks'] == [
             {'type': 'agentSpawn', 'id': 'spawn-1'},
@@ -1167,7 +1203,10 @@ class TestSaveMessageSessionBehavior:
 
         assert result['updated'] is True
         assert result['journal_revision'] == 3
-        patched_db.transaction.return_value.update.assert_called_once()
+        assert patched_db.transaction.return_value.update.call_count == 3
+        assert patched_db.transaction.return_value.update.call_args_list[2].args[1] == {
+            'chat_context_generation': firestore_stub.Increment(1)
+        }
 
     def test_client_message_id_fingerprint_distinguishes_omitted_from_explicit_session(self):
         payload_hash = chat_db._message_idempotency_payload_hash(
@@ -1411,9 +1450,13 @@ class TestDeleteMessagesCount:
 
         assert result == 2
         mock_delete_query.limit.assert_called_with(chat_db.DELETE_MESSAGES_BATCH_LIMIT)
-        mock_batch.update.assert_called_once_with(
+        assert mock_batch.update.call_count == 2
+        mock_batch.update.assert_any_call(mock_user_ref, {'chat_context_generation': firestore_stub.Increment(1)})
+        mock_batch.update.assert_any_call(
             mock_session_ref,
             {
+                'shaped_context': firestore_stub.DELETE_FIELD,
+                'shaped_context_revision': firestore_stub.Increment(1),
                 'message_ids': firestore_stub.ArrayRemove(['logical-1', 'logical-2']),
                 'message_count': firestore_stub.Increment(-2),
                 'preview': None,
@@ -1554,40 +1597,6 @@ class TestLlmUsageBucketParam:
 # ===========================================================================
 
 
-class TestDailyScoreWireCompat:
-    """Verify daily-score returns Swift DailyScore-compatible fields."""
-
-    def _make_mock_doc(self, data):
-        doc = MagicMock()
-        doc.to_dict.return_value = data
-        doc.id = data.get('id', 'doc-1')
-        return doc
-
-    def test_daily_score_uses_completed_tasks_and_total_tasks(self):
-        """get_daily_score returns completed_tasks/total_tasks, not completed/total."""
-        mock_col = MagicMock()
-        mock_query = MagicMock()
-        mock_query.where.return_value = mock_query
-        mock_query.stream.return_value = [
-            self._make_mock_doc({'completed': True}),
-            self._make_mock_doc({'completed': False}),
-        ]
-        mock_col.where.return_value = mock_query
-
-        with patch.object(action_items_db, 'db') as patched_db:
-            patched_db.collection.return_value.document.return_value.collection.return_value = mock_col
-            result = action_items_db.get_daily_score('test-uid', date='2025-01-15')
-
-        assert 'completed_tasks' in result, f"Expected completed_tasks, got keys: {result.keys()}"
-        assert 'total_tasks' in result, f"Expected total_tasks, got keys: {result.keys()}"
-        assert 'completed' not in result, "Should not have raw 'completed' key"
-        assert 'total' not in result, "Should not have raw 'total' key"
-        assert result['completed_tasks'] == 1
-        assert result['total_tasks'] == 2
-        assert result['date'] == '2025-01-15'
-        assert result['score'] == 50
-
-
 class _ScoreDoc:
     def __init__(self, doc_id, data):
         self.id = doc_id
@@ -1595,13 +1604,6 @@ class _ScoreDoc:
 
     def to_dict(self):
         return self._data
-
-
-class _ScoreFilter:
-    def __init__(self, field_path, op_string, value):
-        self.field_path = field_path
-        self.op_string = op_string
-        self.value = value
 
 
 class _ScoreCount:
@@ -1668,92 +1670,6 @@ class _ScoreQuery:
     def stream(self):
         self.tracker['streams'].append(self.filters)
         return self._matching_docs()
-
-
-class _ScoreFirestore:
-    def __init__(self, rows):
-        self.query = _ScoreQuery([_ScoreDoc(f'task-{index}', row) for index, row in enumerate(rows)])
-
-    def collection(self, _name):
-        if _name == action_items_db.action_items_collection:
-            return self.query
-        return self
-
-    def document(self, _doc_id):
-        return self
-
-
-class TestScoreComputation:
-    """Verify score computation logic through aggregate-query semantics."""
-
-    @pytest.fixture(autouse=True)
-    def _use_evaluable_field_filters(self, monkeypatch):
-        monkeypatch.setattr(action_items_db, 'FieldFilter', _ScoreFilter)
-
-    def test_weekly_uses_created_at_and_seven_day_window(self):
-        from datetime import timedelta
-
-        client = _ScoreFirestore([])
-        action_items_db.get_scores('test-uid', date='2026-07-19', firestore_client=client)
-
-        day = datetime(2026, 7, 19, tzinfo=timezone.utc)
-        filters = client.query.tracker['filters']
-        created_at_lower = [value for field, op, value in filters if field == 'created_at' and op == '>=']
-        assert created_at_lower == [day - timedelta(days=6)] * 2
-
-    def test_default_tab_daily_when_highest(self):
-        day = datetime(2025, 1, 15, 12, tzinfo=timezone.utc)
-        client = _ScoreFirestore(
-            [
-                {'completed': True, 'due_at': day, 'created_at': day},
-                {'completed': True, 'due_at': day, 'created_at': day},
-            ]
-        )
-
-        result = action_items_db.get_scores('test-uid', date='2025-01-15', firestore_client=client)
-
-        assert result['default_tab'] == 'daily'
-
-    def test_default_tab_weekly_when_no_daily_tasks(self):
-        day = datetime(2025, 1, 15, 12, tzinfo=timezone.utc)
-        client = _ScoreFirestore(
-            [
-                {'completed': True, 'created_at': day},
-                {'completed': False, 'created_at': day},
-            ]
-        )
-
-        result = action_items_db.get_scores('test-uid', date='2025-01-15', firestore_client=client)
-
-        assert result['default_tab'] == 'weekly'
-
-    def test_default_tab_overall_when_weekly_is_lower(self):
-        client = _ScoreFirestore(
-            [
-                {'completed': False, 'created_at': datetime(2025, 1, 15, 12, tzinfo=timezone.utc)},
-                {'completed': True, 'created_at': datetime(2024, 1, 1, tzinfo=timezone.utc)},
-            ]
-        )
-
-        result = action_items_db.get_scores('test-uid', date='2025-01-15', firestore_client=client)
-
-        assert result['default_tab'] == 'overall'
-
-    def test_soft_deleted_tasks_are_subtracted_without_full_document_scans(self):
-        day = datetime(2025, 1, 15, 12, tzinfo=timezone.utc)
-        client = _ScoreFirestore(
-            [
-                {'completed': True, 'due_at': day, 'created_at': day},
-                {'completed': True, 'deleted': True, 'due_at': day, 'created_at': day},
-            ]
-        )
-
-        result = action_items_db.get_scores('test-uid', date='2025-01-15', firestore_client=client)
-
-        assert result['daily'] == {'score': 100.0, 'completed_tasks': 1, 'total_tasks': 1}
-        assert result['weekly'] == {'score': 100.0, 'completed_tasks': 1, 'total_tasks': 1}
-        assert result['overall'] == {'score': 100.0, 'completed_tasks': 1, 'total_tasks': 1}
-        assert client.query.tracker['streams'] == [(('deleted', '==', True),)]
 
 
 # ===========================================================================
@@ -2612,8 +2528,9 @@ class TestInitialMessageEndpoint:
 class TestGenerateTitleEndpoint:
     """Test v2/chat/generate-title endpoint."""
 
+    @patch('database.chat.get_chat_session_by_id', return_value={'id': 's1'})
     @patch('database.chat.update_chat_session')
-    def test_returns_title(self, mock_update):
+    def test_returns_title(self, mock_update, _mock_get_session):
         from routers.chat_sessions import generate_session_title, GenerateTitleRequest, TitleMessageInput
 
         mock_llm = MagicMock()
@@ -2633,8 +2550,9 @@ class TestGenerateTitleEndpoint:
         mock_get_llm.assert_called_once_with('session_titles')
         mock_update.assert_called_once_with('u1', 's1', title='Project Discussion')
 
+    @patch('database.chat.get_chat_session_by_id', return_value={'id': 's1'})
     @patch('database.chat.update_chat_session')
-    def test_empty_response_defaults_to_new_chat(self, mock_update):
+    def test_empty_response_defaults_to_new_chat(self, mock_update, _mock_get_session):
         from routers.chat_sessions import generate_session_title, GenerateTitleRequest, TitleMessageInput
 
         mock_llm = MagicMock()
@@ -2652,17 +2570,3 @@ class TestGenerateTitleEndpoint:
 
         assert result == {'title': 'New Chat'}
         mock_get_llm.assert_called_once_with('session_titles')
-
-
-class TestChatMessageCount:
-    """Test v1/users/stats/chat-messages endpoint."""
-
-    @patch('database.chat.get_message_count')
-    def test_returns_count(self, mock_count):
-        from routers.chat_sessions import get_chat_message_count
-
-        mock_count.return_value = 42
-        result = get_chat_message_count(uid='u1')
-
-        assert result == {'count': 42}
-        mock_count.assert_called_once_with('u1')

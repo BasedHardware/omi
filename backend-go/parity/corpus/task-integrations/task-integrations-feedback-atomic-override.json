@@ -1,0 +1,198 @@
+{
+  "expect_go": null,
+  "given": {
+    "clock": "2026-12-01T12:00:00Z",
+    "firestore": {
+      "users/uid-test-1/task_interventions/intervention_5ba10a74401d54ffc5ca1f34dd448be5": {
+        "fields": {
+          "account_generation": {
+            "integerValue": "0"
+          },
+          "attribution_chain_id": {
+            "stringValue": "attr_e62e9418fecb40e53491ccf4f9625fef"
+          },
+          "created_at": {
+            "timestampValue": "2026-12-01T11:50:00Z"
+          },
+          "dedupe_key": {
+            "stringValue": "dedupe-1"
+          },
+          "evidence_refs": {
+            "arrayValue": {
+              "values": []
+            }
+          },
+          "expires_at": {
+            "timestampValue": "2026-12-01T12:20:00Z"
+          },
+          "intervention_id": {
+            "stringValue": "intervention_5ba10a74401d54ffc5ca1f34dd448be5"
+          },
+          "subject_id": {
+            "stringValue": "task-1"
+          },
+          "subject_kind": {
+            "stringValue": "task"
+          },
+          "surface": {
+            "stringValue": "suggested"
+          }
+        }
+      }
+    },
+    "id_seed": 38016,
+    "providers": [],
+    "redis": {}
+  },
+  "id": "task-integrations-feedback-atomic-override",
+  "normalize": [],
+  "python": {
+    "commit": "d757bc0be5b0ccdaa69d4be961b102379375c0ad",
+    "recorder": "port-goldens/1"
+  },
+  "rules": [
+    "feedback-override"
+  ],
+  "schema": "parity-case/v1",
+  "then": {
+    "body": {
+      "action": "dismiss",
+      "attribution_chain_id": "attr_e62e9418fecb40e53491ccf4f9625fef",
+      "context_snapshot_hash": null,
+      "created_at": "2026-12-01T12:00:00Z",
+      "dedupe_key": "dedupe-1",
+      "feedback_id": "feedback_654169c6da65bcf21aa9179d08ec9d5e",
+      "intervention_id": "intervention_5ba10a74401d54ffc5ca1f34dd448be5",
+      "later_until": null,
+      "proposed_completion": false,
+      "proposed_completion_candidate_id": null,
+      "reason": "not_useful",
+      "subject_id": "task-1",
+      "subject_kind": "task"
+    },
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 7,
+      "firestore_writes": 2,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {
+      "users/uid-test-1/task_attention_overrides/override_ba118fb68b4acd0b50eae25c22dc5788": {
+        "fields": {
+          "account_generation": {
+            "integerValue": "0"
+          },
+          "action": {
+            "stringValue": "dismiss"
+          },
+          "created_at": {
+            "timestampValue": "2026-12-01T12:00:00Z"
+          },
+          "dedupe_key": {
+            "stringValue": "dedupe-1"
+          },
+          "expires_at": {
+            "timestampValue": "2026-12-31T12:00:00Z"
+          },
+          "feedback_id": {
+            "stringValue": "feedback_654169c6da65bcf21aa9179d08ec9d5e"
+          },
+          "intervention_id": {
+            "stringValue": "intervention_5ba10a74401d54ffc5ca1f34dd448be5"
+          },
+          "override_id": {
+            "stringValue": "override_ba118fb68b4acd0b50eae25c22dc5788"
+          },
+          "reason": {
+            "stringValue": "not_useful"
+          }
+        }
+      },
+      "users/uid-test-1/task_feedback/feedback_654169c6da65bcf21aa9179d08ec9d5e": {
+        "fields": {
+          "_override_expires_at": {
+            "timestampValue": "2026-12-31T12:00:00Z"
+          },
+          "_request_hash": {
+            "stringValue": "bc94ff7a3e5c06d28e3c1a347a193cb56ef77666d2ede18601ba1e70a261d792"
+          },
+          "account_generation": {
+            "integerValue": "0"
+          },
+          "action": {
+            "stringValue": "dismiss"
+          },
+          "attribution_chain_id": {
+            "stringValue": "attr_e62e9418fecb40e53491ccf4f9625fef"
+          },
+          "context_snapshot_hash": {
+            "nullValue": null
+          },
+          "created_at": {
+            "timestampValue": "2026-12-01T12:00:00Z"
+          },
+          "dedupe_key": {
+            "stringValue": "dedupe-1"
+          },
+          "feedback_id": {
+            "stringValue": "feedback_654169c6da65bcf21aa9179d08ec9d5e"
+          },
+          "intervention_id": {
+            "stringValue": "intervention_5ba10a74401d54ffc5ca1f34dd448be5"
+          },
+          "later_until": {
+            "nullValue": null
+          },
+          "proposed_completion": {
+            "booleanValue": false
+          },
+          "proposed_completion_candidate_id": {
+            "nullValue": null
+          },
+          "reason": {
+            "stringValue": "not_useful"
+          },
+          "subject_id": {
+            "stringValue": "task-1"
+          },
+          "subject_kind": {
+            "stringValue": "task"
+          }
+        }
+      }
+    },
+    "headers": {
+      "content-type": "application/json"
+    },
+    "status": 200
+  },
+  "unit": "task-integrations",
+  "when": {
+    "headers": [
+      [
+        "Authorization",
+        "Bearer apitest-admin-key-0123456789abcdefuid-test-1"
+      ],
+      [
+        "Idempotency-Key",
+        "new-receipt"
+      ],
+      [
+        "X-Account-Generation",
+        "0"
+      ]
+    ],
+    "json": {
+      "action": "dismiss",
+      "intervention_id": "intervention_5ba10a74401d54ffc5ca1f34dd448be5",
+      "reason": "not_useful",
+      "subject_id": "task-1",
+      "subject_kind": "task"
+    },
+    "method": "POST",
+    "path": "/v1/task-intelligence/feedback",
+    "query": []
+  }
+}

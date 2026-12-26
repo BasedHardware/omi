@@ -30,7 +30,7 @@ def module(name, **attributes):
 stubs = {
     "requests": module("requests", get=Mock(), post=Mock(), patch=Mock()),
     "dotenv": module("dotenv", load_dotenv=lambda: None),
-    "fastapi": module("fastapi", FastAPI=Framework, Request=Framework, Query=Framework, HTTPException=Exception),
+    "fastapi": module("fastapi", FastAPI=Framework, Request=Framework, Query=Framework, Depends=Framework, HTTPException=Exception),
     "fastapi.responses": module("fastapi.responses", HTMLResponse=Framework, RedirectResponse=Framework, JSONResponse=Framework),
     "models": module("models", ChatToolResponse=Response),
     "db": module("db", **{name: Mock() for name in (
@@ -499,7 +499,7 @@ class OptionalIntParamTests(unittest.TestCase):
         if max_results is not _ABSENT:
             body["max_results"] = max_results
         request = Mock(json=AsyncMock(return_value=body))
-        api = Mock(return_value={"results": []})
+        api = AsyncMock(return_value={"results": []})
         with patch.object(notion, "get_valid_access_token", return_value="test-placeholder"), patch.object(notion, "log"), patch.object(notion, "notion_api_request", api):
             result = asyncio.run(getattr(notion, handler)(request))
         return result, api

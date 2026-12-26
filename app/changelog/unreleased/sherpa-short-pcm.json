@@ -1,0 +1,4 @@
+{
+  "change": "Fixed a crash when transcribing very short audio on Android.",
+  "platforms": ["android"]
+}

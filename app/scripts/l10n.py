@@ -26,6 +26,7 @@ from typing import Any
 KEY_RE = re.compile(r"^[a-z][a-zA-Z0-9]*$")
 ARB_NAME_RE = re.compile(r"^app_([A-Za-z0-9_]+)\.arb$")
 IDENT_RE = re.compile(r"[A-Za-z][A-Za-z0-9_]*")
+ENGLISH_FALLBACK = "allowEnglishFallback"
 class L10nError(Exception):
     """User-facing failure; message is printed and the process exits 1."""
 
@@ -294,6 +295,39 @@ def require_placeholder_subset(
         )
 
 
+_PLURAL_OR_SELECT = re.compile(r"\{\s*\w+\s*,\s*(plural|select)\b")
+
+
+def has_plural_or_select(message: str, use_escaping: bool = False) -> bool:
+    """Whether the parsed message has a plural/select node (quoted literals don't count)."""
+    try:
+        nodes = parse_icu(message, use_escaping=use_escaping)
+    except L10nError:
+        return bool(_PLURAL_OR_SELECT.search(message))
+    return any(isinstance(node, tuple) and node and node[0] in {"plural", "select"} for node in nodes)
+
+
+def require_placeholders_kept(
+    english: str, translated: str, locale: str, key: str, use_escaping: bool = False
+) -> None:
+    """A simple (no plural/select) translation must keep every English placeholder.
+
+    Dropping one silently hides runtime data ("ETA" instead of "ETA: 5 min"). Plural/select
+    messages are exempt because locales legitimately restructure them.
+    """
+    if has_plural_or_select(english, use_escaping) or has_plural_or_select(translated, use_escaping):
+        return
+    dropped = placeholder_names(english, use_escaping=use_escaping) - placeholder_names(
+        translated, use_escaping=use_escaping
+    )
+    if dropped:
+        raise L10nError(
+            f"locale {locale}: {key!r} drops placeholders {sorted(dropped)} that English uses\n"
+            f"  en: {english}\n"
+            f"  {locale}: {translated}"
+        )
+
+
 # --- ARB mutation ----------------------------------------------------------
 
 
@@ -386,7 +420,13 @@ def apply_add(
     key: str,
     translations: dict[str, str],
     meta: dict[str, Any] | None,
+    before: str | None = None,
 ) -> dict[str, dict[str, Any]]:
+    if before is not None:
+        validate_key(before)
+        missing = [locale for locale, data in loaded.items() if before not in data]
+        if missing:
+            raise L10nError(f"insertion key {before!r} is missing in {', '.join(sorted(missing))}")
     present = [locale for locale, data in loaded.items() if key in data]
     if present:
         if len(present) == len(loaded) and values_and_meta_identical(loaded, key, translations, meta):
@@ -398,10 +438,18 @@ def apply_add(
         )
     out: dict[str, dict[str, Any]] = {}
     for locale, data in loaded.items():
-        new = dict(data)
-        new[key] = translations[locale]
+        addition = {key: translations[locale]}
         if locale == "en" and meta is not None:
-            new[f"@{key}"] = meta
+            addition[f"@{key}"] = meta
+        if before is None:
+            new = dict(data)
+            new.update(addition)
+        else:
+            new = {}
+            for name, value in data.items():
+                if name == before:
+                    new.update(addition)
+                new[name] = value
         out[locale] = new
     return out
 
@@ -427,6 +475,11 @@ def apply_set(
                 existing.update(meta)
                 new[f"@{key}"] = existing
         out[locale] = new
+    english = out["en"]
+    metadata_key = f"@{key}"
+    metadata = english.get(metadata_key)
+    if isinstance(metadata, dict) and ENGLISH_FALLBACK in metadata:
+        english[metadata_key] = {name: value for name, value in metadata.items() if name != ENGLISH_FALLBACK}
     return out
 
 
@@ -599,6 +652,7 @@ def codegen(app_dir: Path, arb_dir: Path, expect_key: str | None) -> None:
                 + "\n".join(f"  {locale}: {', '.join(keys)}" for locale, keys in sorted(leftover.items()))
             )
     run_dart_format(app_dir, generated_dart_files(arb_dir))
+    write_remote_copy(app_dir, arb_dir)
 
 
 def codegen_freshness(app_dir: Path, arb_dir: Path) -> None:
@@ -649,6 +703,139 @@ def codegen_freshness(app_dir: Path, arb_dir: Path) -> None:
                     path.unlink()
                 except OSError:
                     pass
+
+
+# --- remote copy overrides -------------------------------------------------
+
+REMOTE_COPY_FILE = "remote_copy_overrides.g.dart"
+_ABSTRACT_MEMBER = re.compile(r"^  String (?:get (\w+)|(\w+)\(([^;]*?)\));$", re.M | re.S)
+_LOCALE_CLASS = re.compile(r"^class (AppLocalizations\w+) extends AppLocalizations \{", re.M)
+_REMOTE_COPY_TYPES = {"String", "int", "num", "double", "Object"}
+
+
+def remote_copy_path(arb_dir: Path) -> Path:
+    return arb_dir / REMOTE_COPY_FILE
+
+
+def remote_copy_files(arb_dir: Path) -> list[Path]:
+    path = remote_copy_path(arb_dir)
+    return [path] if path.is_file() else []
+
+
+def render_remote_copy(arb_dir: Path, use_escaping: bool = False) -> str:
+    """The Dart seam that lets a server payload replace a message by its l10n key.
+
+    One override per generated getter or method, so no call site changes. Plural, select
+    and formatted messages keep their built-in text: a flat ``{name}`` template cannot say them.
+    """
+    english = load_arb(arb_dir / "app_en.arb")
+    source = (arb_dir / "app_localizations.dart").read_text(encoding="utf-8")
+    body = source[source.index("abstract class AppLocalizations {") : source.index("class _AppLocalizationsDelegate")]
+    plain: list[str] = []
+    methods: dict[str, list[tuple[str, str]]] = {}
+    excluded: list[str] = []
+    for getter, method, raw_params in _ABSTRACT_MEMBER.findall(body):
+        key = getter or method
+        message = english.get(key)
+        if not isinstance(message, str):
+            continue
+        if getter:
+            plain.append(key)
+            continue
+        params = [tuple(part.split()) for part in raw_params.split(",") if part.strip()]
+        metadata = english.get(f"@{key}")
+        placeholders = metadata.get("placeholders") if isinstance(metadata, dict) else None
+        formatted = isinstance(placeholders, dict) and any(
+            isinstance(spec, dict) and "format" in spec for spec in placeholders.values()
+        )
+        if (
+            formatted
+            or has_plural_or_select(message, use_escaping)
+            or any(len(param) != 2 or param[0] not in _REMOTE_COPY_TYPES for param in params)
+        ):
+            excluded.append(key)
+        else:
+            methods[key] = params  # type: ignore[assignment]
+    locales: list[tuple[str, str]] = []
+    for path in generated_dart_files(arb_dir):
+        code = path.stem.removeprefix("app_localizations_")
+        match = _LOCALE_CLASS.search(path.read_text(encoding="utf-8"))
+        if match and code != path.stem and "_" not in code:
+            locales.append((code, match.group(1)))
+    out = [
+        "// GENERATED by scripts/l10n.py from app_en.arb and app_localizations.dart. Do not edit.",
+        "// Lets the remote copy payload (lib/services/remote_copy) replace a message by its l10n key.",
+        "",
+        "// ignore_for_file: type=lint",
+        "",
+        "import 'package:flutter/widgets.dart';",
+        "",
+        "import 'package:omi/services/remote_copy/remote_copy.dart';",
+        "",
+        "import 'app_localizations.dart';",
+        *[f"import 'app_localizations_{code}.dart';" for code, _ in locales],
+        "",
+        "/// Every message a payload may replace; `excluded` ones are plural, select or formatted.",
+        "const remoteCopyCatalog = RemoteCopyCatalog(",
+        "  plain: {" + ", ".join(f"'{key}'" for key in sorted(plain)) + "},",
+        "  placeholders: {"
+        + ", ".join(f"'{key}': [" + ", ".join(f"'{name}'" for _, name in methods[key]) + "]" for key in sorted(methods))
+        + "},",
+        "  excluded: {" + ", ".join(f"'{key}'" for key in sorted(excluded)) + "},",
+        ");",
+        "",
+        "mixin RemoteCopyOverrides on AppLocalizations {",
+    ]
+    for key in sorted([*plain, *methods]):
+        out.append("  @override")
+        if key in methods:
+            params = methods[key]
+            signature = ", ".join(f"{kind} {name}" for kind, name in params)
+            names = ", ".join(name for _, name in params)
+            out.append(
+                f"  String {key}({signature}) => "
+                f"RemoteCopy.active?.format('{key}', localeName, [{names}]) ?? super.{key}({names});"
+            )
+        else:
+            out.append(f"  String get {key} => RemoteCopy.active?.text('{key}', localeName) ?? super.{key};")
+        out.append("")
+    out[-1] = "}"
+    out.append("")
+    for code, name in locales:
+        out.append(f"class _{name.removeprefix('AppLocalizations')} extends {name} with RemoteCopyOverrides {{}}")
+        out.append("")
+    out += [
+        "/// [lookupAppLocalizations], with the remote copy consulted before each built-in message.",
+        "AppLocalizations lookupRemoteCopyLocalizations(Locale locale) => switch (locale.languageCode) {",
+        *[f"  '{code}' => _{name.removeprefix('AppLocalizations')}()," for code, name in locales],
+        "  _ => lookupAppLocalizations(locale),",
+        "};",
+        "",
+    ]
+    return "\n".join(out)
+
+
+def write_remote_copy(app_dir: Path, arb_dir: Path) -> None:
+    path = remote_copy_path(arb_dir)
+    path.write_text(render_remote_copy(arb_dir, read_use_escaping(app_dir)), encoding="utf-8")
+    run_dart_format(app_dir, [path])
+
+
+def remote_copy_freshness(app_dir: Path, arb_dir: Path) -> None:
+    """Regenerate in place, compare, restore: dart format reads the package's page width."""
+    path = remote_copy_path(arb_dir)
+    original = path.read_text(encoding="utf-8") if path.is_file() else None
+    try:
+        write_remote_copy(app_dir, arb_dir)
+        if path.read_text(encoding="utf-8") != original:
+            raise L10nError(
+                f"lib/l10n/{REMOTE_COPY_FILE} is stale; run from app/: python3 scripts/l10n.py remote-copy"
+            )
+    finally:
+        if original is None:
+            path.unlink(missing_ok=True)
+        else:
+            path.write_text(original, encoding="utf-8")
 
 
 # --- commands --------------------------------------------------------------
@@ -712,7 +899,7 @@ def mutate_and_write(
     if not planned:
         return "noop"
     originals = {path: path.read_text(encoding="utf-8") for path in planned}
-    generated = generated_dart_files(arb_dir) if do_codegen else []
+    generated = [*generated_dart_files(arb_dir), *remote_copy_files(arb_dir)] if do_codegen else []
     generated_originals = {path: path.read_text(encoding="utf-8") for path in generated}
     write_atomic(planned)
     if not do_codegen:
@@ -749,7 +936,7 @@ def cmd_add(args: argparse.Namespace) -> int:
     meta = metadata_for(args.description, placeholders)
     translations = load_translations_file(Path(args.translations), set(by_locale), args.en)
     validate_new_values(translations, args.key, use_escaping=use_escaping)
-    updated = apply_add(loaded, args.key, translations, meta)
+    updated = apply_add(loaded, args.key, translations, meta, args.before)
     do_codegen = is_flutter_app(app_dir)
     status = mutate_and_write(by_locale, updated, app_dir, arb_dir, args.key, do_codegen)
     if status == "noop":
@@ -797,7 +984,7 @@ def cmd_set(args: argparse.Namespace) -> int:
     meta = metadata_for(description, placeholders) if update_meta else None
     validate_new_values(translations, args.key, use_escaping=use_escaping)
     updated = apply_set(loaded, args.key, translations, meta, update_meta)
-    if not update_meta and values_and_meta_identical(loaded, args.key, translations, loaded["en"].get(f"@{args.key}") if isinstance(loaded["en"].get(f"@{args.key}"), dict) else None):
+    if not update_meta and updated == loaded:
         print(f"already up to date: {args.key}")
         return 0
     do_codegen = is_flutter_app(app_dir)
@@ -832,12 +1019,20 @@ def cmd_check(args: argparse.Namespace) -> int:
     arb_dir, app_dir = resolve_dirs(args)
     by_locale = discover_arb_files(arb_dir)
     loaded = load_all_arbs(by_locale)
-    template_keys = message_keys(loaded["en"])
+    english_arb = loaded["en"]
+    template_keys = message_keys(english_arb)
+    translated_keys = set().union(*(message_keys(data) for locale, data in loaded.items() if locale != "en"))
+    # The fill lane can take a marked key from English-only to complete.
+    # Once any translation exists, every locale must provide one.
+    fallback_keys = {
+        key for key in template_keys - translated_keys
+        if isinstance(metadata := english_arb.get(f"@{key}"), dict) and metadata.get(ENGLISH_FALLBACK) is True
+    }
     use_escaping = read_use_escaping(app_dir)
     errors: list[str] = []
     for locale, data in sorted(loaded.items()):
         keys = message_keys(data)
-        missing = template_keys - keys
+        missing = template_keys - keys - fallback_keys
         extra = keys - template_keys
         if missing:
             errors.append(f"{locale}: missing {', '.join(sorted(missing)[:12])}{'…' if len(missing) > 12 else ''}")
@@ -853,15 +1048,25 @@ def cmd_check(args: argparse.Namespace) -> int:
             value = data.get(key)
             if not isinstance(value, str):
                 continue
-            try:
-                require_placeholder_subset(english, value, locale, key, use_escaping=use_escaping)
-            except L10nError as exc:
-                errors.append(str(exc))
+            for requirement in (require_placeholder_subset, require_placeholders_kept):
+                try:
+                    requirement(english, value, locale, key, use_escaping=use_escaping)
+                except L10nError as exc:
+                    errors.append(str(exc))
     if errors:
         raise L10nError("l10n check failed:\n" + "\n".join(f"  {e}" for e in errors))
     if is_flutter_app(app_dir) and (app_dir / ".dart_tool" / "package_config.json").is_file():
         codegen_freshness(app_dir, arb_dir)
+        remote_copy_freshness(app_dir, arb_dir)
     print(f"ok: {len(by_locale)} locales, {len(template_keys)} keys")
+    return 0
+
+
+def cmd_remote_copy(args: argparse.Namespace) -> int:
+    arb_dir, app_dir = resolve_dirs(args)
+    require_package_config(app_dir)
+    write_remote_copy(app_dir, arb_dir)
+    print(f"wrote lib/l10n/{REMOTE_COPY_FILE}")
     return 0
 
 
@@ -879,6 +1084,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_add.add_argument("--en", required=True, help="English source string")
     p_add.add_argument("--description", help="Translator description (written on @key in app_en.arb)")
     p_add.add_argument("--placeholders", help="ARB placeholders JSON object")
+    p_add.add_argument("--before", help="Insert before an existing key in every locale to avoid concurrent append conflicts")
     p_add.add_argument("--translations", required=True, help="JSON file mapping locale → string")
     p_add.set_defaults(func=cmd_add)
 
@@ -900,6 +1106,9 @@ def build_parser() -> argparse.ArgumentParser:
 
     p_check = sub.add_parser("check", help="Parse ARBs, compare key sets and placeholders, verify generated Dart")
     p_check.set_defaults(func=cmd_check)
+
+    p_remote = sub.add_parser("remote-copy", help="Regenerate the remote copy overrides from the generated Dart")
+    p_remote.set_defaults(func=cmd_remote_copy)
     return parser
 
 

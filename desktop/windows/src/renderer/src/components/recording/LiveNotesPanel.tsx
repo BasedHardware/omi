@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { Sparkles, Pencil, Trash2, Loader2, Plus, X, Check, NotebookPen } from 'lucide-react'
 import { liveNotesMonitor } from '../../lib/liveNotes/liveNotesMonitor'
+import { toast } from '../../lib/toast'
 import { Toggle } from '../settings/Toggle'
 import type { LiveNote } from '../../../../shared/types'
 
@@ -35,9 +36,14 @@ function NoteRow({ note }: { note: LiveNote }): React.JSX.Element {
     setEditText(note.text)
     setEditing(true)
   }
-  const commit = (): void => {
+  const commit = async (): Promise<void> => {
     const trimmed = editText.trim()
-    if (trimmed && trimmed !== note.text) void liveNotesMonitor.updateNote(note.id, trimmed)
+    if (trimmed && trimmed !== note.text) {
+      if (!(await liveNotesMonitor.updateNote(note.id, trimmed))) {
+        toast('Could not save note', { tone: 'error', body: 'Your text is still here. Try again.' })
+        return
+      }
+    }
     setEditing(false)
   }
   const cancel = (): void => setEditing(false)
@@ -56,7 +62,7 @@ function NoteRow({ note }: { note: LiveNote }): React.JSX.Element {
             value={editText}
             onChange={(e) => setEditText(e.target.value)}
             onKeyDown={(e) => {
-              if (e.key === 'Enter') commit()
+              if (e.key === 'Enter') void commit()
               else if (e.key === 'Escape') cancel()
             }}
             className="w-full rounded border border-white/15 bg-white/5 px-1.5 py-0.5 text-sm text-white/90 outline-none focus:border-white/30"
@@ -75,7 +81,7 @@ function NoteRow({ note }: { note: LiveNote }): React.JSX.Element {
         {editing ? (
           <>
             <button
-              onClick={commit}
+              onClick={() => void commit()}
               title="Save"
               className="text-emerald-400 hover:text-emerald-300"
             >
@@ -127,8 +133,12 @@ export function LiveNotesPanel(): React.JSX.Element {
   const addNote = (): void => {
     const text = draft.trim()
     if (!text) return
-    void liveNotesMonitor.addManualNote(text)
     setDraft('')
+    void liveNotesMonitor.addManualNote(text).then((stored) => {
+      if (stored) return
+      setDraft((now) => now || text)
+      toast('Could not save note', { tone: 'error', body: 'Your text is still here. Try again.' })
+    })
   }
 
   return (

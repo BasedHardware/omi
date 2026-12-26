@@ -1,0 +1,17 @@
+{
+  "schema_version": 1,
+  "id": "FC-fresh-claim-create-reads-missing-document",
+  "family": "retry-classification",
+  "violated_contract": "Concurrent fresh idempotency claims must settle as one committed claimant and one pending or conflict answer. Reading the absent claim inside the create transaction makes racing transactions hold a read lock on the same missing document, so the emulator aborts every commit with 'Transaction lock timeout' until the Firestore SDK retry budget is exhausted (ValueError: Failed to commit transaction in 5 attempts.) instead of resolving through the create precondition.",
+  "canonical_prevention": "Create a fresh claim with transaction.create() after only the account-deletion fence read, and handle AlreadyExists by reading the now-existing claim in a read-only transaction. Concurrent claimers never read the absent document inside the write transaction, so one create commits and the loser resolves the winner's pending claim without lock timeouts.",
+  "canonical_prevention_artifact": [
+    "backend/llm_gateway/gateway/idempotency_store.py",
+    "backend/tests/unit/test_llm_gateway_idempotency.py",
+    "backend/tests/integration/test_llm_gateway_idempotency_firestore.py"
+  ],
+  "evidence_prs": [],
+  "scope_hints": [
+    "backend/llm_gateway/gateway/idempotency_store.py"
+  ],
+  "status": "open"
+}

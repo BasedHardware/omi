@@ -1,0 +1,4 @@
+{
+  "change": "Your Omi reconnects on its own after the app updates when Background Mode is on, instead of staying disconnected until you open the app.",
+  "platforms": ["android"]
+}

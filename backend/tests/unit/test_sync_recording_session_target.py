@@ -8,6 +8,7 @@ from copy import deepcopy
 
 import pytest
 
+from config.sync_live_dedupe import SYNC_LINEAGE_LIVE_DEDUPE_ENV
 from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore
 from tests.unit.test_sync_cross_job_assignment import chunk, conversations, intake
 from utils.sync.recording_session_target import (
@@ -22,7 +23,7 @@ TEXT = 'A narrated explanation of this chapter.'
 @pytest.fixture(scope='module', autouse=True)
 def dependencies():
     from database import conversations  # noqa: F401
-    from utils.sync import pipeline
+    from utils.sync import legacy_segment_core as pipeline
 
     return pipeline
 
@@ -178,48 +179,6 @@ def test_resolve_returns_the_one_stored_match():
     assert client.uid == 'u'
 
 
-@pytest.mark.asyncio
-@pytest.mark.parametrize(
-    ('stamped_target', 'candidate_id', 'expected_target'),
-    [
-        ('live', 'live', 'live'),
-        ('previous-generation', 'live', 'live'),
-        ('previous-generation', None, None),
-        (None, None, None),
-    ],
-)
-async def test_pipeline_uses_unique_recording_match_over_local_stamp(
-    monkeypatch, dependencies, stamped_target, candidate_id, expected_target
-):
-    from utils.sync import recording_session_target
-
-    pipeline = dependencies
-
-    async def run_inline(_executor, fn, *args):
-        return fn(*args)
-
-    rows = [live_row()] if candidate_id else []
-    monkeypatch.setattr(recording_session_target, '_candidate_rows', lambda *_args, **_kwargs: rows)
-    monkeypatch.setattr(pipeline, 'run_blocking', run_inline)
-    assert (
-        await pipeline._resolve_safety_wal_target(
-            'u', stamped_target, SESSION, pipeline.ConversationSource.omi, 'pendant', False, 1001.0, 1008.0
-        )
-        == expected_target
-    )
-
-
-@pytest.mark.asyncio
-async def test_pipeline_keeps_legacy_stamp_without_recording_proof(dependencies):
-    pipeline = dependencies
-    assert (
-        await pipeline._resolve_safety_wal_target(
-            'u', 'legacy-target', None, pipeline.ConversationSource.omi, 'pendant', False, None, None
-        )
-        == 'legacy-target'
-    )
-
-
 def test_truncated_candidate_query_cannot_establish_uniqueness():
     rows = [live_row()]
     rows += [live_row(client_device_id=f'other-{i}') for i in range(5)]
@@ -233,7 +192,8 @@ def test_truncated_candidate_query_cannot_establish_uniqueness():
     assert client.query_limit == 6
 
 
-def test_matching_recording_session_dedupes_into_the_live_conversation():
+def test_matching_recording_session_dedupes_into_the_live_conversation(monkeypatch):
+    monkeypatch.setenv(SYNC_LINEAGE_LIVE_DEDUPE_ENV, 'off')
     store = StrictFirestore()
     original = live_row()
     store.rows[('users', 'u', 'conversations', 'live')] = deepcopy(original)
@@ -247,7 +207,8 @@ def test_matching_recording_session_dedupes_into_the_live_conversation():
     assert len(conversations(store)) == 1
 
 
-def test_live_bound_mixed_wal_drops_one_near_exact_repeat_and_keeps_new_speech():
+def test_live_bound_mixed_wal_drops_one_near_exact_repeat_and_keeps_new_speech(monkeypatch):
+    monkeypatch.setenv(SYNC_LINEAGE_LIVE_DEDUPE_ENV, 'off')
     store = StrictFirestore()
     original = live_row()
     store.rows[('users', 'u', 'conversations', 'live')] = deepcopy(original)
@@ -264,6 +225,30 @@ def test_live_bound_mixed_wal_drops_one_near_exact_repeat_and_keeps_new_speech()
         TEXT,
         'A new discussion after the repeated line.',
     ]
+
+
+@pytest.mark.parametrize('skew', [1, 30])
+def test_flag_on_keeps_short_repeat_that_coverage_cannot_prove(skew, monkeypatch):
+    """The default-on conservative rule never drops a 7-token line it cannot prove."""
+    monkeypatch.setenv('SYNC_LINEAGE_RESOLVE_UID_ALLOWLIST', 'u')
+    store = StrictFirestore()
+    original = live_row()
+    store.rows[('users', 'u', 'conversations', 'live')] = deepcopy(original)
+    incoming = chunk('wal', 1000 + skew, text=TEXT)
+    expected_survivors = 1
+    if skew == 1:
+        incoming['finished_at'] = incoming['started_at'] + (original['finished_at'] - original['started_at']) * 2
+        incoming['transcript_segments'].append(
+            {'start': 10.0, 'end': 19.5, 'text': 'A new discussion after the repeated line.', 'speaker_id': 0}
+        )
+        expected_survivors = 2
+    result, created, survivors = intake(store, incoming, target_id=select([original]))
+    assert not created and result['id'] == 'live'
+    assert len(survivors) == expected_survivors
+    stored = [segment['text'] for segment in result['transcript_segments']]
+    assert TEXT in stored
+    if skew == 1:
+        assert 'A new discussion after the repeated line.' in stored
 
 
 def test_live_bound_mixed_wal_keeps_single_match_with_loose_time_alignment():

@@ -1,3 +1,21 @@
+"""Chat surface: /v2/messages agentic chat with SSE streaming, voice-message
+transcription, chat files, ratings, shares, and device-tool result intake.
+
+The route's real responsibility is stream discipline -- setup/first-event
+deadlines, heartbeats, the typed failure protocol for opted-in clients, and
+bounded provider retries -- while prompt assembly and tool loops live in
+utils.chat_turn (backend/docs/chat-system.md).
+"""
+
+from utils.stt.allowance_session import operation as allowance_operation, current as current_allowance_operation
+from utils.chat_turn import (
+    run_chat_turn,
+    TurnOptions,
+    MobileReplySink,
+    record_chat_quota_question_best_effort,
+    _required_chat_quota_provider,
+)
+from utils.messaging.contracts import Principal
 import asyncio
 import binascii
 import json
@@ -5,10 +23,21 @@ import tempfile
 import uuid
 import re
 import base64
+from contextlib import aclosing
 from datetime import datetime, timezone
 from typing import List, Optional
 from pathlib import Path
-from utils.executors import critical_executor, db_executor, llm_executor, storage_executor, sync_executor, run_blocking
+
+import anyio
+
+from utils.executors import (
+    critical_executor,
+    db_executor,
+    llm_executor,
+    storage_executor,
+    sync_executor,
+    run_blocking,
+)
 
 from fastapi import (
     APIRouter,
@@ -28,24 +57,25 @@ from multipart.multipart import shutil
 from pydantic import BaseModel
 
 import database.chat as chat_db
+from database.account_deletion_marker import account_deletion_blocks_user_work
 import database.notifications as notification_db
+from utils.chat_screen_text import drop_screen_text
 from utils.chat_session_target import resolve_chat_target
 import database.llm_usage as llm_usage_db
 from database.apps import record_app_usage
 from models.app import App, UsageHistoryType
 from models.chat import (
-    ChatEvidenceEnvelope,
-    ChatSession,
     Message,
     SendMessageRequest,
-    MessageSender,
     ResponseMessage,
-    MessageConversation,
     FileChat,
     RateMessageRequest,
     ShareChatMessagesRequest,
+    DeviceToolResultRequest,
+    DeviceToolResultResponse,
 )
 from utils.apps import get_available_app_by_id
+from utils.device_tools import UnknownDeviceToolCall, store_device_tool_result
 from utils.conversation_helpers import extract_memory_ids
 from utils.chat import (
     acquire_chat_session,
@@ -56,12 +86,18 @@ from utils.chat import (
     transcribe_voice_message_segment,
     transcribe_pcm_bytes,
 )
+from utils.voice_inbox import resolve_lead_agent
+from utils.voice_answer_delivery import VoiceAnswerDelivery, VoiceAnswerStreamingResponse
+from utils.other.owned_paths import cleanup_temp_voice_wavs as _cleanup_temp_voice_wavs, is_sync_path_segment
 from utils.sync.files import retrieve_file_paths, decode_files_to_wav
+from routers import chat_video
 from utils.stt.streaming import STTService, connect_stt_socket_with_fallback, drain_stt_socket
 from utils.stt.streaming import get_stt_service_for_language, process_audio_modulate, process_audio_parakeet
 from utils.stt.provider_resilience import close_rejected_socket, fallback_socket_is_serving
+from utils.stt import server_text
 from utils.stt.pre_recorded import get_prerecorded_service
 from config.prerecorded_stt import TranscriptionOutcome
+from models.transcription_wire import TranscriptionOutcome as WireTranscriptionOutcome
 from config.stt_provider_policy import MODULATE_PROVIDER, STTServingSurface, provider_for_service
 from utils.stt.outcomes import TranscriptionFailure, bounded_provider, failure_from_exception
 from utils.observability.transcription import TranscriptionAttempt
@@ -72,10 +108,16 @@ from utils.chat_rating_triage import extract_rating_triage_fields
 from utils.feedback import record_chat_message_feedback
 from utils.rate_limit_config import get_effective_limit, RATE_LIMIT_SHADOW
 from utils.llm.gateway_client import CHAT_AGENT_ROUTE_DIRECT, get_chat_agent_route
-from utils.subscription import enforce_chat_quota, is_trial_paywalled
+from utils.subscription import enforce_chat_quota
 from utils import share_links
-from utils.other import endpoints as auth, storage
-from utils.other.chat_file import FileChatTool, UnsupportedChatFileError, _safe_file_chats
+from utils.other import chat_file_thumbnails, endpoints as auth, storage
+from utils.other.chat_file import (
+    FileChatTool,
+    UnsupportedChatFileError,
+    delete_session_files,
+    safe_file_chats,
+    stored_file_row,
+)
 from utils.multipart import (
     CHAT_FILE_MAX_PART_SIZE,
     MultipartMaxPartSizeRoute,
@@ -102,12 +144,14 @@ from utils.voice_duration_limiter import (
     settle_reserved_duration,
     record_actual_duration,
 )
+from utils.stt.failure_diagnostics import transcription_failure_categories
 from testing.parity_pack_v0.live_capture import SurfaceParityCapture
 import logging
 
 logger = logging.getLogger(__name__)
 
 router = APIRouter(route_class=MultipartMaxPartSizeRoute)
+
 
 # WS idle timeout: close if no audio bytes received for this long
 _WS_IDLE_TIMEOUT_S = 60
@@ -122,12 +166,14 @@ class VoiceMessageTranscriptionResponse(BaseModel):
     language: Optional[str] = None
     stt_provider: Optional[str] = None
     stt_model: Optional[str] = None
-    outcome: Optional[TranscriptionOutcome] = None
+    # Wire vocabulary frozen by the released app-client contract; internal-only
+    # outcome values map onto their public counterpart (models/transcription_wire).
+    outcome: Optional[WireTranscriptionOutcome] = None
 
 
 class TranscriptionErrorDetail(BaseModel):
     error: str
-    outcome: TranscriptionOutcome
+    outcome: WireTranscriptionOutcome
     provider: str
     retryable: bool
     message: str
@@ -137,23 +183,13 @@ class TranscriptionErrorResponse(BaseModel):
     detail: TranscriptionErrorDetail
 
 
-def _transcription_http_error(failure: TranscriptionFailure) -> HTTPException:
+def _transcription_http_error(failure: TranscriptionFailure, error: BaseException | None = None) -> HTTPException:
+    stage, kind = transcription_failure_categories(error if error is not None else failure)
     logger.warning(
-        'Transcription request failed: outcome=%s provider=%s retryable=%s',
-        failure.outcome.value,
-        failure.provider,
-        failure.retryable,
+        f'Transcription request failed: outcome={failure.outcome.value} provider={failure.provider} '
+        f'retryable={failure.retryable} stage={stage} error_kind={kind}'
     )
     return HTTPException(status_code=failure.status_code, detail=failure.as_detail())
-
-
-def _cleanup_temp_voice_wavs(paths: List[str], uid: str) -> None:
-    for path in paths:
-        if path.startswith(f'/tmp/{uid}_') or Path(path).resolve().parent == Path('syncing', uid).resolve():
-            try:
-                Path(path).unlink()
-            except OSError:
-                pass
 
 
 class MessageReportResponse(BaseModel):
@@ -202,193 +238,6 @@ def _parse_context_keywords(raw: Optional[str]) -> List[str]:
     return keywords
 
 
-def _mobile_chat_stream_succeeded(frame: str) -> bool:
-    """A mobile answer succeeds only at a terminal frame with renderable text."""
-
-    if not frame.startswith('done: '):
-        return False
-    try:
-        payload = json.loads(base64.b64decode(frame.removeprefix('done: ').strip()).decode('utf-8'))
-    except (ValueError, TypeError, UnicodeDecodeError, json.JSONDecodeError):
-        return False
-    answer = payload.get('text') if isinstance(payload, dict) else None
-    return isinstance(answer, str) and bool(answer.strip())
-
-
-def _mobile_chat_stream_failed(frame: str) -> bool:
-    """Typed in-band errors are failures even when a fallback done frame follows."""
-
-    return frame.lstrip().startswith('error: ')
-
-
-def filter_messages(messages, app_id):
-    logger.info(f'filter_messages {len(messages)} {app_id}')
-    collected = []
-    for message in messages:
-        if message.sender == MessageSender.ai and message.plugin_id != app_id:
-            break
-        collected.append(message)
-    logger.info(f'filter_messages output: {len(collected)}')
-    return collected
-
-
-def _build_quota_exceeded_reply(
-    uid: str,
-    data: SendMessageRequest,
-    compat_app_id: Optional[str],
-    detail: dict,
-    chat_session: Optional[ChatSession] = None,
-) -> ResponseMessage:
-    """Persist the user's question + a canned AI reply and return it.
-
-    Both messages join `chat_session` when the request named one. Without it the
-    turn is stored unthreaded: the client shows it optimistically against the
-    session the user is looking at, and then it disappears on the next history
-    load, because that read is scoped to the session and these rows belong to no
-    session at all.
-
-    Mobile clients render the reply as a normal AI message, so users on
-    older builds without structured 402 handling at least see *why* nothing
-    happened instead of a silent failure. Desktop never reaches this path —
-    its client-side quota pre-check in AgentBridge throws BridgeError.quotaExceeded
-    before the request fires.
-    """
-    now = datetime.now(timezone.utc)
-    user_msg = Message(
-        id=str(uuid.uuid4()),
-        text=data.text,
-        created_at=now,
-        sender='human',
-        type='text',
-        app_id=compat_app_id,
-        chat_session_id=chat_session.id if chat_session else None,
-    )
-    chat_db.add_message(uid, user_msg.model_dump())
-    if chat_session:
-        chat_db.add_message_to_chat_session(uid, chat_session.id, user_msg.id)
-
-    plan = detail.get('plan') or 'Free'
-    unit = detail.get('unit')
-    limit = detail.get('limit')
-    reset_at = detail.get('reset_at')
-    if unit == 'cost_usd' and isinstance(limit, (int, float)):
-        limit_phrase = f"your ${int(limit)} monthly AI compute budget"
-    elif isinstance(limit, (int, float)):
-        limit_phrase = f"your {int(limit)} monthly chat question limit"
-    else:
-        limit_phrase = "your monthly chat limit"
-    reset_phrase = ''
-    if reset_at:
-        try:
-            reset_dt = datetime.fromtimestamp(int(reset_at), tz=timezone.utc)
-            reset_phrase = f' Your limit resets on {reset_dt.strftime("%B %-d")}.'
-        except (TypeError, ValueError):
-            pass
-
-    canned = (
-        f"You've reached {limit_phrase} on the {plan} plan.{reset_phrase}\n\n"
-        "Upgrade your plan to keep chatting, or bring your own API keys in Settings "
-        "to use Omi free."
-    )
-    ai_msg = Message(
-        id=str(uuid.uuid4()),
-        text=canned,
-        created_at=datetime.now(timezone.utc),
-        sender='ai',
-        type='text',
-        app_id=compat_app_id,
-        chat_session_id=chat_session.id if chat_session else None,
-    )
-    chat_db.add_message(uid, ai_msg.model_dump())
-    if chat_session:
-        chat_db.add_message_to_chat_session(uid, chat_session.id, ai_msg.id)
-    return ResponseMessage(**ai_msg.model_dump(), ask_for_nps=False)
-
-
-def _build_quota_accounting_unavailable_reply(compat_app_id: Optional[str]) -> ResponseMessage:
-    """SSE-visible retry copy when Free-plan counter persistence fails.
-
-    Returned as an in-memory ``done:`` frame only — do not persist a human or AI
-    message here. Persisting before accounting succeeds would orphan user text on
-    retries (fresh message ids / idempotency keys under the same outage).
-    """
-    ai_msg = Message(
-        id=str(uuid.uuid4()),
-        text=("Usage accounting is temporarily unavailable. Please retry in a moment — " "your message was not saved."),
-        created_at=datetime.now(timezone.utc),
-        sender='ai',
-        type='text',
-        app_id=compat_app_id,
-    )
-    return ResponseMessage(**ai_msg.model_dump(), ask_for_nps=False)
-
-
-def _record_chat_quota_question(
-    uid: str,
-    *,
-    idempotency_key: str,
-    source: str,
-    message_id: Optional[str] = None,
-    chat_session_id: Optional[str] = None,
-    platform: Optional[str] = None,
-) -> None:
-    """Persist the free-plan question counter. Callers that are about to invoke a
-    billable provider must treat failures as request failures (fail-closed)."""
-    llm_usage_db.record_chat_quota_question(
-        uid,
-        idempotency_key=idempotency_key,
-        source=source,
-        message_id=message_id,
-        chat_session_id=chat_session_id,
-        platform=platform,
-    )
-
-
-def _record_chat_quota_question_best_effort(
-    uid: str,
-    *,
-    idempotency_key: str,
-    source: str,
-    message_id: Optional[str] = None,
-    chat_session_id: Optional[str] = None,
-    platform: Optional[str] = None,
-) -> None:
-    """Best-effort counter write for paths where the billable work already happened
-    (e.g. voice stream after a visible ``message:`` frame)."""
-    try:
-        _record_chat_quota_question(
-            uid,
-            idempotency_key=idempotency_key,
-            source=source,
-            message_id=message_id,
-            chat_session_id=chat_session_id,
-            platform=platform,
-        )
-    except Exception:
-        logger.exception('Failed to record chat quota question source=%s uid=%s', source, uid)
-
-
-async def _release_chat_quota_question_best_effort(
-    uid: str,
-    *,
-    idempotency_key: str,
-) -> None:
-    """Best-effort release for a question charged up front when the turn fails
-    terminally (provider error, empty answer) — the user keeps the question.
-    A release failure must never mask the original stream failure, and a retry
-    is idempotent on the same event doc."""
-    try:
-        await run_blocking(db_executor, llm_usage_db.release_chat_quota_question, uid, idempotency_key)
-    except Exception:
-        logger.exception('Failed to release chat quota question uid=%s', uid)
-
-
-def _required_chat_quota_provider() -> str | None:
-    # Direct agent chat consumes managed Anthropic unless an Anthropic BYOK key
-    # is on the request. Other BYOK providers must stay metered on this path.
-    return 'anthropic' if get_chat_agent_route() == CHAT_AGENT_ROUTE_DIRECT else None
-
-
 @router.post('/v2/messages', tags=['chat'], response_model=ResponseMessage)
 def send_message(
     data: SendMessageRequest,
@@ -399,363 +248,53 @@ def send_message(
     uid: str = Depends(auth.with_rate_limit(auth.get_current_user_uid, "chat:send_message")),
     x_app_platform: Optional[str] = Header(None, alias='X-App-Platform'),
 ):
-    # Catalog hard-cap exhaustion is returned as a canned AI reply instead of a
-    # raw 402 (which older mobile clients render as a generic server error).
-    # Catalog overage plans return normally. Desktop pre-checks via
-    # /v1/users/me/usage-quota and never reaches this path when over.
+    data.text = drop_screen_text(data.text)
+    return run_chat_turn(
+        uid,
+        'app',
+        chat_session_id,
+        data,
+        MobileReplySink(),
+        principal=Principal(uid),
+        options=TurnOptions(
+            plugin_id=plugin_id, app_id=app_id, platform=x_app_platform, headers=request.headers, request=request
+        ),
+    )
+
+
+@router.post('/v2/messages/device-tool/{call_id}/result', tags=['chat'], response_model=DeviceToolResultResponse)
+def submit_device_tool_result(
+    call_id: str,
+    data: DeviceToolResultRequest,
+    uid: str = Depends(auth.with_rate_limit(auth.get_current_user_uid, "chat:device_tool_result")),
+):
+    """Deliver a client's result for an in-flight device tool call.
+
+    The awaiting tool coroutine may be on a different worker than this request,
+    so the result is handed over through Redis rather than an in-process future.
+    The key is scoped by uid, so one user cannot answer another user's call.
+
+    A result is only accepted for a call that is actually in flight for this uid.
+    Without that check the endpoint is a write primitive: an authenticated caller
+    could invent call ids and park an oversized value in shared Redis for each
+    one, at the full rate limit, for the length of the TTL.
+    """
+    if not call_id or len(call_id) > 100:
+        raise HTTPException(status_code=400, detail='Invalid call_id')
+
     try:
-        enforce_chat_quota(uid, platform=x_app_platform, required_llm_provider=_required_chat_quota_provider())
-    except HTTPException as exc:
-        if exc.status_code != 402 or not isinstance(exc.detail, dict):
-            raise
-        if exc.detail.get('error') != 'quota_exceeded':
-            raise
-        _compat_id = app_id or plugin_id
-        if _compat_id in ['null', '']:
-            _compat_id = None
-        # Resolved here rather than at the happy path's `_resolve_chat_session`
-        # below: quota enforcement returns before that line is ever reached, and
-        # the canned reply still belongs in the session the request named.
-        _quota_target = resolve_chat_target(uid, _compat_id, chat_session_id)
-        response_msg = _build_quota_exceeded_reply(
-            uid,
-            data,
-            _quota_target.app_id,
-            exc.detail,
-            ChatSession(**_quota_target.session) if _quota_target.session else None,
-        )
-
-        def _quota_exceeded_stream():
-            encoded = base64.b64encode(bytes(response_msg.model_dump_json(), 'utf-8')).decode('utf-8')
-            yield f"done: {encoded}\n\n"
-
-        record_product_event(
-            'chat_message_sent',
-            request=request,
-            uid=uid,
-            outcome='quota_exceeded',
-        )
-        return StreamingResponse(_quota_exceeded_stream(), media_type="text/event-stream")
-
-    compat_app_id = app_id or plugin_id
-    logger.info(f'send_message {sanitize_pii(data.text)} {compat_app_id} {uid}')
-
-    if compat_app_id in ['null', '']:
-        compat_app_id = None
-
-    # get chat session — a named session also decides which app this turn runs as
-    target = resolve_chat_target(uid, compat_app_id, chat_session_id)
-    compat_app_id = target.app_id
-    chat_session = ChatSession(**target.session) if target.session else None
-
-    message = Message(
-        id=str(uuid.uuid4()),
-        text=data.text,
-        created_at=datetime.now(timezone.utc),
-        sender='human',
-        type='text',
-        app_id=compat_app_id,
-    )
-    # Ensure chat session exists when files are attached
-    if data.file_ids and not chat_session:
-        chat_session = acquire_chat_session(uid, compat_app_id)
-        chat_session = ChatSession(**chat_session) if isinstance(chat_session, dict) else chat_session
-
-    if data.file_ids is not None and chat_session:
-        new_file_ids = chat_session.retrieve_new_file(data.file_ids)
-        chat_session.add_file_ids(data.file_ids)
-        chat_db.add_files_to_chat_session(uid, chat_session.id, data.file_ids)
-
-        if len(new_file_ids) > 0:
-            message.files_id = new_file_ids
-            files = chat_db.get_chat_files(uid, new_file_ids)
-            files = _safe_file_chats([f for f in files if f])
-            message.files = files
-
-    if chat_session:
-        message.chat_session_id = chat_session.id
-
-    # Fail-closed before persisting the human turn or starting billable work:
-    # a Firestore outage must not leave Free-plan turns uncounted, orphan
-    # messages on retry, or return a bare HTTP 503 that mobile SSE silently drops.
-    quota_idempotency_key = f'v2_messages:{message.id}'
-    try:
-        _record_chat_quota_question(
-            uid,
-            idempotency_key=quota_idempotency_key,
-            source='v2_messages',
-            message_id=message.id,
-            chat_session_id=message.chat_session_id,
-            platform=x_app_platform,
-        )
-    except Exception:
-        logger.exception('Failed to record chat quota question source=v2_messages uid=%s', uid)
-        response_msg = _build_quota_accounting_unavailable_reply(compat_app_id)
-
-        def _quota_accounting_unavailable_stream():
-            encoded = base64.b64encode(bytes(response_msg.model_dump_json(), 'utf-8')).decode('utf-8')
-            yield f"done: {encoded}\n\n"
-
-        record_product_event('chat_message_sent', request=request, uid=uid, outcome='error')
-        return StreamingResponse(_quota_accounting_unavailable_stream(), media_type="text/event-stream")
-
-    if chat_session:
-        chat_db.add_message_to_chat_session(uid, chat_session.id, message.id)
-
-    chat_db.add_message(uid, message.model_dump())
-
-    # Check for goal progress (background) — rate-limited to one call per user per 5 min
-    if try_acquire_goal_extraction_lock(uid):
-        llm_executor.submit(extract_and_update_goal_progress, uid, data.text)
-
-    app = get_available_app_by_id(compat_app_id, uid)
-    app = App(**app) if app else None
-
-    app_id_from_app = app.id if app else None
-
-    # Skip a malformed/legacy stored message rather than 500 the whole chat send.
-    messages = list(
-        reversed(
-            Message.deserialize_many_safe(
-                chat_db.get_cache_aligned_messages(uid, app_id=compat_app_id, chat_session_id=message.chat_session_id),
-                on_error=lambda record, exc: logger.warning(
-                    'Skipping malformed chat message %s for uid=%s: %s',
-                    record.get('id') if isinstance(record, dict) else None,
-                    uid,
-                    type(exc).__name__,
-                ),
-            )
-        )
-    )
-
-    def process_message(response: str, callback_data: dict):
-        memories = callback_data.get('memories_found', [])
-        ask_for_nps = callback_data.get('ask_for_nps', False)
-        langsmith_run_id = callback_data.get('langsmith_run_id')
-        prompt_name = callback_data.get('prompt_name')
-        prompt_commit = callback_data.get('prompt_commit')
-        chart_data = callback_data.get('chart_data')
-        evidence_payload = callback_data.get('evidence')
-        evidence = None
-        if evidence_payload is not None:
-            try:
-                evidence = ChatEvidenceEnvelope.model_validate(evidence_payload)
-            except ValueError as evidence_exc:
-                # Evidence is optional UI chrome. A malformed tool reference must
-                # never prevent persistence or delivery of the answer text.
-                logger.warning(
-                    'dropping invalid chat evidence uid=%s error_type=%s',
-                    uid,
-                    type(evidence_exc).__name__,
-                )
-
-        # cited extraction
-        cited_conversation_idxs = {int(i) for i in re.findall(r'\[(\d+)\]', response)}
-        if len(cited_conversation_idxs) > 0:
-            response = re.sub(r'\[\d+\]', '', response)
-        memories = [memories[i - 1] for i in cited_conversation_idxs if 0 < i and i <= len(memories)]
-
-        memories_id = extract_memory_ids(memories) if memories else []
-
-        ai_message_id = str(uuid.uuid4())
-        ai_message = Message(
-            id=ai_message_id,
-            text=response,
-            created_at=datetime.now(timezone.utc),
-            sender='ai',
-            app_id=app_id_from_app,
-            type='text',
-            memories_id=memories_id,
-            chart_data=chart_data,
-            langsmith_run_id=langsmith_run_id,  # Store run_id for feedback tracking
-            prompt_name=prompt_name,  # LangSmith prompt name for versioning
-            prompt_commit=prompt_commit,  # LangSmith prompt commit for traceability
-            evidence=evidence,
-            # One grounded next question, as a chip the client can tap. Empty for
-            # any turn that failed or has nothing to go one hop further into.
-            content_blocks=followup_content_blocks(
-                ai_message_id,
-                callback_data.get('followup'),
-                visible_text=response,
-                failed=bool(callback_data.get('error')),
-            ),
-        )
-        if chat_session:
-            ai_message.chat_session_id = chat_session.id
-            chat_db.add_message_to_chat_session(uid, chat_session.id, ai_message.id)
-
-        chat_db.add_message(uid, ai_message.model_dump())
-        ai_message.memories = [MessageConversation(**m) for m in (memories if len(memories) < 5 else memories[:5])]
-        usage_app_id = app_id_from_app or compat_app_id
-        if usage_app_id:
-            try:
-                record_app_usage(
-                    uid,
-                    usage_app_id,
-                    UsageHistoryType.chat_message_sent,
-                    message_id=ai_message.id,
-                )
-            except Exception as analytics_exc:
-                # Message is already durable; analytics must not change the client-visible id.
-                logger.error(
-                    'chat stream app usage recording failed for uid=%s message_id=%s: %s',
-                    uid,
-                    ai_message.id,
-                    type(analytics_exc).__name__,
-                )
-
-        return ai_message, ask_for_nps
-
-    journey_attempt = JourneyAttempt('chat_response')
-    mobile_journey_attempt = ClientJourneyAttempt(
-        'mobile_chat',
-        resolve_client_kind_from_headers(request.headers),
-    )
-
-    async def generate_stream():
-        callback_data = {}
-        answered = False
-        stream_exhausted = False
-        streamed_terminal_error = False
-        chat_tz = None
-        if data.time_zone:
-            chat_tz = await run_blocking(
-                db_executor, notification_db.sync_user_time_zone_from_client, uid, data.time_zone
-            )
-        # Set usage context for streaming (can't use 'with' across yields)
-        usage_token = set_usage_context(uid, Features.CHAT)
-
-        async def emit_done_frame(response: str) -> str:
-            """Persist a terminal answer. Typed stream errors stay failed for journey/fallback SLIs.
-
-            If Firestore persistence fails, still emit an in-memory ``done:`` frame (same
-            fail-open contract as ``emit_stream_error_fallback``) so the text client is
-            not left with only an earlier ``error:`` frame.
-            """
-            persist_outcome = 'degraded'
-            try:
-                ai_message, ask_for_nps = await run_blocking(db_executor, process_message, response, callback_data)
-            except Exception as persist_exc:
-                logger.error(
-                    'chat stream terminal answer persistence failed for uid=%s: %s',
-                    uid,
-                    type(persist_exc).__name__,
-                )
-                persist_outcome = 'exhausted'
-                ai_message = Message(
-                    id=str(uuid.uuid4()),
-                    text=response,
-                    created_at=datetime.now(timezone.utc),
-                    sender='ai',
-                    app_id=app_id_from_app,
-                    type='text',
-                )
-                if chat_session:
-                    ai_message.chat_session_id = chat_session.id
-                ask_for_nps = False
-            response_message = ResponseMessage(**ai_message.model_dump())
-            response_message.ask_for_nps = ask_for_nps
-            encoded_response = base64.b64encode(bytes(response_message.model_dump_json(), 'utf-8')).decode('utf-8')
-            if callback_data.get('error'):
-                journey_attempt.finish('failure')
-                record_fallback(
-                    component='other',
-                    from_mode='llm_answer',
-                    to_mode='canned_reply',
-                    reason='other',
-                    outcome=persist_outcome,
-                )
-            else:
-                if persist_outcome == 'exhausted':
-                    journey_attempt.finish('failure')
-                    record_fallback(
-                        component='other',
-                        from_mode='llm_answer',
-                        to_mode='canned_reply',
-                        reason='other',
-                        outcome='exhausted',
-                    )
-                else:
-                    journey_attempt.finish('success')
-            return f"done: {encoded_response}\n\n"
-
-        try:
-            async for chunk in execute_chat_stream(
-                uid,
-                messages,
-                app,
-                cited=True,
-                callback_data=callback_data,
-                chat_session=chat_session,
-                context=data.context,
-                platform=x_app_platform,
-                client_kind=mobile_journey_attempt.client_kind,
-                client_tz=chat_tz,
-            ):
-                if chunk:
-                    if chunk.startswith('error: '):
-                        streamed_terminal_error = True
-                    msg = chunk.replace("\n", "__CRLF__")
-                    yield f'{msg}\n\n'
-                else:
-                    response = callback_data.get('answer')
-                    if response:
-                        # This is the furthest server-observable client boundary:
-                        # a yielded terminal frame is not a client-render acknowledgement.
-                        yield await emit_done_frame(response)
-                        answered = True
-
-            if not answered:
-                # Prefer a staged typed answer (timeout / gateway) even if the producer
-                # forgot the None sentinel. Only emit the generic canned sorry when no
-                # typed answer was staged — including persona paths that yield ``error:``
-                # without setting ``callback_data['answer']`` (those still need ``done:``).
-                response = callback_data.get('answer')
-                if response:
-                    yield await emit_done_frame(response)
-                else:
-                    if streamed_terminal_error:
-                        logger.error(
-                            'chat stream ended without an answer uid=%s reason=%s route=%s (error=%s)',
-                            uid,
-                            callback_data.get('error') or 'stream_failure',
-                            callback_data.get('route') or 'unknown',
-                            True,
-                        )
-                    # The turn produced no answer: release the question charged
-                    # up front so the user is not billed for a failed turn.
-                    await _release_chat_quota_question_best_effort(uid, idempotency_key=quota_idempotency_key)
-                    yield await emit_stream_error_fallback(
-                        uid,
-                        app_id_from_app,
-                        chat_session,
-                        label='chat',
-                        error_recorded=bool(callback_data.get('error')),
-                        reason=callback_data.get('error'),
-                        route=callback_data.get('route'),
-                    )
-            stream_exhausted = True
-        except asyncio.CancelledError:
-            journey_attempt.finish('cancelled')
-            raise
-        except Exception:
-            journey_attempt.finish('failure')
-            await _release_chat_quota_question_best_effort(uid, idempotency_key=quota_idempotency_key)
-            raise
-        finally:
-            reset_usage_context(usage_token)
-            if not journey_attempt.finished:
-                journey_attempt.finish('failure' if stream_exhausted else 'cancelled')
-
-    observed_stream = mobile_journey_attempt.observe_stream(
-        generate_stream(),
-        success_when=_mobile_chat_stream_succeeded,
-        failure_when=_mobile_chat_stream_failed,
-        failure_class='provider_error',
-        missing_success_class='empty_answer',
-    )
-    record_product_event('chat_message_sent', request=request, uid=uid, outcome='ok')
-    return StreamingResponse(observed_stream, media_type="text/event-stream")
+        store_device_tool_result(uid, call_id, data.result)
+    except ValueError:
+        raise HTTPException(status_code=413, detail='Device tool result too large')
+    except UnknownDeviceToolCall:
+        # 404 rather than 409: to a caller that never made this call, it does not
+        # exist. The same answer covers an expired call and an invented one, so
+        # this cannot be used to probe which calls are in flight.
+        raise HTTPException(status_code=404, detail='No such in-flight device tool call')
+    # Whether a coroutine was still waiting is deliberately not reported: it
+    # would let a caller probe which calls are in flight, and a late result is
+    # harmless because the tool has already returned its timeout.
+    return {'status': 'accepted'}
 
 
 @router.post('/v2/messages/{message_id}/report', tags=['chat'], response_model=MessageReportResponse)
@@ -798,12 +337,7 @@ def clear_chat_messages(
 
     # clean thread chat file
     if chat_session and chat_session.get('id'):
-        try:
-            fc_tool = FileChatTool(uid, chat_session['id'])
-            fc_tool.cleanup()
-        except ValueError:
-            # Session not found, continue with cleanup
-            pass
+        delete_session_files(uid, chat_session['id'])
 
     # clear session
     if chat_session_id is not None and not explicit:
@@ -856,13 +390,11 @@ def get_messages(
             logger.info(f"  - Message {m.get('id')}: rating={m.get('rating')}")
 
     if not messages:
-        # The greeting belongs to the session that was read, not to whatever
-        # session `acquire_chat_session` would pick for the app.
-        return [] if offset > 0 else [initial_message_util(uid, compat_app_id, chat_session_id=chat_session_id)]
+        return []
     # FastAPI validates the response against Message, so one malformed/legacy stored row would
     # 500 the whole page; skip bad rows the same way the send path does.
     return Message.deserialize_many_safe(
-        messages,
+        chat_file_thumbnails.sign_message_chat_thumbnails(uid, messages),
         on_error=lambda record, exc: logger.warning(
             'Skipping malformed chat message %s for uid=%s: %s',
             record.get('id') if isinstance(record, dict) else None,
@@ -886,10 +418,16 @@ def get_messages(
 def create_voice_message_stream(
     files: List[UploadFile] = File(...),
     language: Optional[str] = Form(None),
+    source: Optional[str] = Form(None),
     uid: str = Depends(auth.with_rate_limit(auth.get_current_user_uid, "voice:message")),
     x_app_platform: Optional[str] = Header(None, alias='X-App-Platform'),
 ):
-    enforce_chat_quota(uid, platform=x_app_platform, required_llm_provider=_required_chat_quota_provider())
+    if server_text.refused(uid):
+        raise HTTPException(status_code=503, detail=server_text.OFF_MESSAGE)
+    # A pendant prompt for the user's own Lead Agent calls no Omi model, so it uses no chat quota.
+    lead_agent = resolve_lead_agent(uid) if source == 'pendant' else None
+    if lead_agent is None:
+        enforce_chat_quota(uid, platform=x_app_platform, required_llm_provider=_required_chat_quota_provider())
 
     resolved_language = resolve_voice_message_language(uid, language)
     stt_provider, _, _stt_model = get_prerecorded_service(resolved_language)
@@ -945,12 +483,14 @@ def create_voice_message_stream(
             retryable=False,
         )
         _record_preparation_failure(failure)
-        raise _transcription_http_error(failure) from error
+        raise _transcription_http_error(failure, error=error) from error
     except Exception as error:
         failure = failure_from_exception(error, provider=stt_provider)
         _record_preparation_failure(failure)
         _cleanup_temp_voice_wavs(paths + wav_paths, uid)
-        raise _transcription_http_error(failure) from error
+        raise _transcription_http_error(failure, error=error) from error
+
+    delivery = VoiceAnswerDelivery()
 
     # process
     async def generate_stream():
@@ -964,29 +504,37 @@ def create_voice_message_stream(
         )
         quota_recorded = False
         try:
-            async for chunk in process_voice_message_segment_stream(
-                first_wav, uid, language=resolved_language, platform=x_app_platform
-            ):
-                if chunk.startswith('message: '):
-                    attempt.finish(TranscriptionOutcome.SUCCESS)
-                if not quota_recorded and chunk.startswith('message: '):
-                    payload = chunk.removeprefix('message: ').strip()
-                    try:
-                        message_data = json.loads(base64.b64decode(payload).decode('utf-8'))
-                        await run_blocking(
-                            db_executor,
-                            _record_chat_quota_question_best_effort,
-                            uid,
-                            idempotency_key=f"v2_voice_messages:{message_data.get('id') or first_wav}",
-                            source='v2_voice_messages',
-                            message_id=message_data.get('id'),
-                            chat_session_id=message_data.get('chat_session_id'),
-                            platform=x_app_platform,
-                        )
-                        quota_recorded = True
-                    except (binascii.Error, UnicodeDecodeError, ValueError, TypeError, json.JSONDecodeError) as exc:
-                        logger.warning('Failed to record voice chat quota question: %s', exc)
-                yield chunk
+            async with aclosing(
+                process_voice_message_segment_stream(
+                    first_wav,
+                    uid,
+                    language=resolved_language,
+                    platform=x_app_platform,
+                    register_answer=delivery.register,
+                    lead_agent=lead_agent,
+                )
+            ) as stream:
+                async for chunk in stream:
+                    if chunk.startswith('message: '):
+                        attempt.finish(TranscriptionOutcome.SUCCESS)
+                    if lead_agent is None and not quota_recorded and chunk.startswith('message: '):
+                        payload = chunk.removeprefix('message: ').strip()
+                        try:
+                            message_data = json.loads(base64.b64decode(payload).decode('utf-8'))
+                            await run_blocking(
+                                db_executor,
+                                record_chat_quota_question_best_effort,
+                                uid,
+                                idempotency_key=f"v2_voice_messages:{message_data.get('id') or first_wav}",
+                                source='v2_voice_messages',
+                                message_id=message_data.get('id'),
+                                chat_session_id=message_data.get('chat_session_id'),
+                                platform=x_app_platform,
+                            )
+                            quota_recorded = True
+                        except (binascii.Error, UnicodeDecodeError, ValueError, TypeError, json.JSONDecodeError) as exc:
+                            logger.warning('Failed to record voice chat quota question: %s', exc)
+                    yield chunk
             if not attempt.finished:
                 attempt.finish(TranscriptionOutcome.EXPECTED_SILENCE)
                 no_speech = {
@@ -998,19 +546,22 @@ def create_voice_message_stream(
                 }
                 yield f"error: {json.dumps(no_speech, separators=(',', ':'))}\n\n"
         except Exception as error:
-            if attempt.finished:
-                raise
             failure = failure_from_exception(error, provider=stt_provider)
-            attempt.finish(failure.outcome)
+            # After a successful transcription the answer stage failed: keep that outcome, still end with error.
+            if not attempt.finished:
+                attempt.finish(failure.outcome)
+                # The person got no text: give the time back (used_ms is 0 when nothing could be recorded).
+                await run_blocking(db_executor, settle_reserved_duration, uid, min(used_ms, budget_duration_ms), 0)
             yield f"error: {json.dumps(failure.as_detail(), separators=(',', ':'))}\n\n"
         finally:
             if not attempt.finished:
                 attempt.finish(TranscriptionOutcome.UPSTREAM_ERROR)
-            await run_blocking(storage_executor, _cleanup_temp_voice_wavs, paths + wav_paths, uid)
+            with anyio.CancelScope(shield=True):
+                await run_blocking(storage_executor, _cleanup_temp_voice_wavs, paths + wav_paths, uid)
             paths.clear()
             wav_paths.clear()
 
-    return StreamingResponse(generate_stream(), media_type="text/event-stream")
+    return VoiceAnswerStreamingResponse(generate_stream(), delivery)
 
 
 @router.post(
@@ -1023,6 +574,7 @@ def create_voice_message_stream(
         504: {"model": TranscriptionErrorResponse, "description": "Provider timeout"},
     },
 )
+@allowance_operation('ptt', live=False)
 async def transcribe_voice_message(
     request: Request,
     uid: str = Depends(auth.with_rate_limit(auth.get_current_user_uid, "voice:transcribe")),
@@ -1036,12 +588,8 @@ async def transcribe_voice_message(
 
     Returns {"transcript": "...", "language": "..."}.
     """
-    # Trial paywall: reject paywalled desktop PTT before hitting Deepgram.
-    # Narrow to trial-only on purpose — full enforce_chat_quota here would
-    # change mobile behavior for users past their existing 30/mo chat cap.
-    if await run_blocking(db_executor, is_trial_paywalled, uid, x_app_platform):
-        raise HTTPException(status_code=402, detail={'error': 'quota_exceeded', 'plan_type': 'basic'})
-
+    if await server_text.refused_async(uid):
+        raise HTTPException(status_code=503, detail=server_text.OFF_MESSAGE)
     content_type = request.headers.get("content-type", "")
 
     if "application/octet-stream" in content_type:
@@ -1056,7 +604,7 @@ async def transcribe_voice_message(
                     provider=None,
                     retryable=False,
                 )
-                raise _transcription_http_error(failure) from error
+                raise _transcription_http_error(failure, error=error) from error
             if parsed_content_length > _MAX_PCM_BODY_BYTES:
                 raise HTTPException(status_code=413, detail=f'Body too large (max {_MAX_PCM_BODY_BYTES} bytes)')
 
@@ -1129,6 +677,10 @@ async def transcribe_voice_message(
             del audio_bytes
             raise HTTPException(status_code=429, detail='Daily transcription budget exhausted')
 
+        scope = current_allowance_operation.get()
+        if scope is not None:
+            scope.seconds = duration_ms / 1000
+        billed_seconds = duration_ms / 1000
         attempt = TranscriptionAttempt(
             route='voice_rest_pcm',
             provider=stt_provider,
@@ -1139,7 +691,7 @@ async def transcribe_voice_message(
             audio_seconds=duration_ms / 1000 if encoding == 'linear16' else None,
         )
         try:
-            transcript, detected_language = await run_blocking(
+            transcription_result = await run_blocking(
                 sync_executor,
                 transcribe_pcm_bytes,
                 audio_bytes,
@@ -1149,7 +701,14 @@ async def transcribe_voice_message(
                 sample_rate=sample_rate,
                 channels=channels,
                 keywords=context_keywords,
+                return_provider=True,
             )
+            # Legacy transcription adapters return (text, language). Provider
+            # metadata is optional; retain the selected provider when absent.
+            if len(transcription_result) == 4:
+                transcript, detected_language, stt_provider, stt_model = transcription_result
+            else:
+                transcript, detected_language = transcription_result
             outcome = TranscriptionOutcome.SUCCESS if transcript else TranscriptionOutcome.EXPECTED_SILENCE
             parity_capture.observe(
                 "inbound",
@@ -1164,10 +723,14 @@ async def transcribe_voice_message(
         except Exception as error:
             failure = failure_from_exception(error, provider=stt_provider)
             attempt.finish(failure.outcome)
-            raise _transcription_http_error(failure) from error
+            billed_seconds = 0  # The person got no text: nothing counts against the free allowance either.
+            await run_blocking(db_executor, settle_reserved_duration, uid, min(used_ms, duration_ms), 0)
+            raise _transcription_http_error(failure, error=error) from error
         finally:
             if not attempt.finished:
                 attempt.finish(TranscriptionOutcome.UPSTREAM_ERROR)
+            if scope is not None:
+                await run_blocking(db_executor, scope.billed, billed_seconds, daily_ptt=True)
             parity_capture.persist()
             del audio_bytes
 
@@ -1198,6 +761,7 @@ async def transcribe_voice_message(
     transcripts = []
     detected_languages = []
     attempt: TranscriptionAttempt | None = None
+    daily_budget_seconds = None
 
     def _record_multipart_preparation_failure(failure: TranscriptionFailure) -> None:
         """Emit a typed terminal result for rejected multipart audio."""
@@ -1210,7 +774,9 @@ async def transcribe_voice_message(
 
     # Process all files in a single loop
     def _save_wav(path, file_obj):
-        with open(path, "wb") as buffer:
+        if not is_sync_path_segment(uid):
+            raise HTTPException(status_code=400, detail='Invalid voice directory')
+        with open(path, "xb") as buffer:
             shutil.copyfileobj(file_obj, buffer)
 
     try:
@@ -1259,6 +825,10 @@ async def transcribe_voice_message(
         if not allowed:
             raise HTTPException(status_code=429, detail='Daily transcription budget exhausted')
 
+        daily_budget_seconds = total_duration_ms / 1000
+        scope = current_allowance_operation.get()
+        if scope is not None:
+            scope.seconds = daily_budget_seconds
         is_multi = resolved_language == 'multi'
         attempt = TranscriptionAttempt(
             route='voice_rest_multipart',
@@ -1266,14 +836,31 @@ async def transcribe_voice_message(
             platform=x_app_platform,
             audio_seconds=measured_duration_ms / 1000,
         )
-        for wav_path in wav_paths:
-            transcript, detected_language = await run_blocking(
-                sync_executor, transcribe_voice_message_segment, wav_path, uid, language=resolved_language
-            )
-            if transcript:
-                transcripts.append(transcript)
-            if is_multi and detected_language:
-                detected_languages.append(detected_language)
+        try:
+            for wav_path in wav_paths:
+                transcription_result = await run_blocking(
+                    sync_executor,
+                    transcribe_voice_message_segment,
+                    wav_path,
+                    uid,
+                    language=resolved_language,
+                    return_provider=True,
+                )
+                if len(transcription_result) == 4:
+                    transcript, detected_language, segment_provider, segment_model = transcription_result
+                    # A multipart response must disclose Soniox if any segment used it.
+                    if stt_provider != 'soniox':
+                        stt_provider, stt_model = segment_provider, segment_model
+                else:
+                    transcript, detected_language = transcription_result
+                if transcript:
+                    transcripts.append(transcript)
+                if is_multi and detected_language:
+                    detected_languages.append(detected_language)
+        except Exception:
+            daily_budget_seconds = 0
+            await run_blocking(db_executor, settle_reserved_duration, uid, min(used_ms, total_duration_ms), 0)
+            raise
 
         if is_multi:
             unique_languages = {lang for lang in detected_languages if lang}
@@ -1315,17 +902,20 @@ async def transcribe_voice_message(
             _record_multipart_preparation_failure(failure)
         else:
             attempt.finish(failure.outcome)
-        raise _transcription_http_error(failure) from error
+        raise _transcription_http_error(failure, error=error) from error
     except Exception as error:
         failure = failure_from_exception(error, provider=stt_provider)
         if attempt is None:
             _record_multipart_preparation_failure(failure)
         else:
             attempt.finish(failure.outcome)
-        raise _transcription_http_error(failure) from error
+        raise _transcription_http_error(failure, error=error) from error
     finally:
         if attempt is not None and not attempt.finished:
             attempt.finish(TranscriptionOutcome.UPSTREAM_ERROR)
+        scope = current_allowance_operation.get()
+        if scope is not None and daily_budget_seconds is not None:
+            await run_blocking(db_executor, scope.billed, daily_budget_seconds, daily_ptt=True)
         # retrieve_file_paths and conversion can both allocate uid-scoped
         # inputs. Clean every path even when preprocessing fails before the
         # previous provider-only try/finally boundary.
@@ -1355,6 +945,7 @@ class _PTTStreamSession:
 
 
 @router.websocket("/v2/voice-message/transcribe-stream")
+@allowance_operation('ptt', live=True)
 async def transcribe_voice_message_stream(
     websocket: WebSocket,
     uid: str = Depends(auth.get_current_user_uid_ws_listen),
@@ -1404,10 +995,8 @@ async def transcribe_voice_message_stream(
 
     await websocket.accept()
 
-    # Paywalled desktop users — close before opening a provider connection for
-    # a PTT stream that would not be allowed to chat anyway.
-    if await run_blocking(db_executor, is_trial_paywalled, uid, x_app_platform):
-        await websocket.close(code=1008, reason='trial_expired')
+    if await server_text.refused_async(uid):
+        await websocket.close(code=1008, reason=server_text.OFF_MESSAGE)
         return
 
     if codec != 'linear16':
@@ -1464,6 +1053,9 @@ async def transcribe_voice_message_stream(
     usage_recorded = False
     # 30ms flush threshold for the live-STT transport (16-bit PCM = 2 bytes per sample per channel).
     bytes_per_second = sample_rate * channels * 2
+    allowance_scope = current_allowance_operation.get()
+    if allowance_scope is not None:
+        allowance_scope.clock = lambda: compute_pcm_duration_ms(accepted_audio_bytes, sample_rate, channels) / 1000
     stt_buffer_flush_size = int(bytes_per_second * 0.03)
     # Providers that already died for this session; the failover chain excludes
     # them so a rebuild never lands on the provider that just failed.
@@ -1604,7 +1196,7 @@ async def transcribe_voice_message_stream(
             # The second check also covers a selector that ignores ``exclude``
             # and re-offers a provider this session already marked dead.
             return False
-        hop = PendingLiveFailover(from_mode=dead_provider or 'unknown', to_mode=service.value)
+        hop = PendingLiveFailover.from_socket(dg_socket, dead_provider or 'unknown', service.value)
         try:
             if service == STTService.parakeet:
                 # A provider is never offered its own failure as a fallback, so
@@ -1653,7 +1245,7 @@ async def transcribe_voice_message_stream(
         dg_socket = socket
         stt_service, stt_language, stt_model = actual_service, next_language, next_model
         if actual_service.value != hop.to_mode:
-            hop = PendingLiveFailover(from_mode=hop.from_mode, to_mode=actual_service.value)
+            hop.to_mode = actual_service.value
         pending_live_failover = hop
         logger.info(f'STT failover mid-session: {dead_provider} -> {actual_service.value}')
         if previous_socket is not None:
@@ -1695,7 +1287,7 @@ async def transcribe_voice_message_stream(
         await close_stt_failure('send_failed')
         return False
 
-    def record_stt_usage_once() -> None:
+    async def record_stt_usage_once() -> None:
         """Settle the connect-time reservation after a successful provider drain."""
         nonlocal usage_recorded
         if usage_recorded or bytes_per_second <= 0:
@@ -1709,27 +1301,55 @@ async def transcribe_voice_message_stream(
             # Fail-open path never reserved; keep force-record tracking.
             record_actual_duration(uid, actual_duration_ms)
         usage_recorded = True
+        from utils.stt.allowance_watch import observe_async
+        from utils.stt_cap_dispatch import customer_funded
 
-    def refund_reservation_once() -> None:
+        provider = serving_provider()
+        scope = current_allowance_operation.get()
+        if scope is not None:
+            await run_blocking(db_executor, scope.billed, actual_duration_ms / 1000, daily_ptt=True)
+        else:
+            await observe_async(
+                uid, 'ptt', provider, actual_duration_ms / 1000, customer_funded=customer_funded(provider)
+            )
+
+    async def refund_reservation_once() -> None:
         """Release an unused reservation when the session never drained successfully."""
         nonlocal usage_recorded
-        if usage_recorded or budget_reserved_ms <= 0:
+        if usage_recorded:
             return
-        settle_reserved_duration(uid, budget_reserved_ms, 0)
+        if budget_reserved_ms > 0:
+            settle_reserved_duration(uid, budget_reserved_ms, 0)
         usage_recorded = True
+        scope = current_allowance_operation.get()
+        if scope is not None:
+            scope.closed = True
+            await run_blocking(db_executor, scope.billed, 0)
+
+    drain_cancelled = False
+
+    def cancel_requests() -> int:
+        task = asyncio.current_task()
+        return task.cancelling() if task is not None else 0
 
     async def drain_stt_or_close() -> bool:
         """Finalize and await the selected provider's tail before sender teardown."""
-        nonlocal stt_drained
+        nonlocal stt_drained, drain_cancelled
         if stt_send_failed:
             return False
         if stt_drained:
             return True
+        requests_before = cancel_requests()
         try:
             if dg_socket is None:
                 raise RuntimeError('missing STT socket')
             dg_socket.finalize()
             await drain_stt_socket(dg_socket)
+            if cancel_requests() > requests_before:  # Also when a provider client swallowed the cancellation.
+                raise asyncio.CancelledError()
+        except asyncio.CancelledError:
+            drain_cancelled = True
+            raise
         except Exception:
             await close_stt_failure()
             return False
@@ -1823,7 +1443,7 @@ async def transcribe_voice_message_stream(
                         accepted_audio_bytes += len(stt_audio_buffer)
                         stt_audio_buffer.clear()
                     if await drain_stt_or_close():
-                        record_stt_usage_once()
+                        await record_stt_usage_once()
                     else:
                         break
                 continue
@@ -1834,6 +1454,11 @@ async def transcribe_voice_message_stream(
 
             if stt_drained:
                 await websocket.close(code=1008, reason='Transcription already finalized')
+                break
+
+            if server_text.refused(uid):
+                stt_audio_buffer.clear()
+                await websocket.close(code=1008, reason=server_text.OFF_MESSAGE)
                 break
 
             last_audio_time = asyncio.get_event_loop().time()
@@ -1873,41 +1498,57 @@ async def transcribe_voice_message_stream(
         await close_stt_failure()
     finally:
         websocket_active = False
-
-        # Flush remaining audio buffer
-        if dg_socket and not stt_send_failed and not stt_drained and len(stt_audio_buffer) > 0:
-            if await send_stt_audio_or_close(bytes(stt_audio_buffer)):
-                accepted_audio_bytes += len(stt_audio_buffer)
-                stt_audio_buffer.clear()
-
-        # Await a healthy provider's final tail before stopping the segment sender.
-        # A rejected send still gets a best-effort close but no final transcript or usage charge.
-        if dg_socket and not stt_send_failed and await drain_stt_or_close():
-            record_stt_usage_once()
-        else:
-            # Provider never drained successfully — refund the connect-time reservation.
-            refund_reservation_once()
-
-        if dg_socket and not stt_drained:
+        try:
             try:
-                await drain_stt_socket(dg_socket)
-            except Exception:
-                try:
-                    dg_socket.finish()
-                except Exception:
-                    pass
+                if not drain_cancelled:
+                    # Flush remaining audio buffer
+                    if dg_socket and not stt_send_failed and not stt_drained and len(stt_audio_buffer) > 0:
+                        if await send_stt_audio_or_close(bytes(stt_audio_buffer)):
+                            accepted_audio_bytes += len(stt_audio_buffer)
+                            stt_audio_buffer.clear()
 
-        # Signal sender task to drain and stop, then wait for it
-        loop.call_soon_threadsafe(segment_queue.put_nowait, _SENTINEL)
-        if sender_task is not None:
+                    # Await a healthy provider's final tail before stopping the segment sender.
+                    # A rejected send still gets a best-effort close but no final transcript or usage charge.
+                    if dg_socket and not stt_send_failed and await drain_stt_or_close():
+                        await record_stt_usage_once()
+            except asyncio.CancelledError:
+                drain_cancelled = True
+                raise
+            finally:
+                # Close the failed provider before the optional shadow settlement can
+                # yield. The peer has already received its terminal close and may
+                # cancel the route while that observer is waiting on its executor.
+                if dg_socket and not stt_drained:
+                    if drain_cancelled:
+                        from utils.stt.replay_delivery import abort_replay_socket
+
+                        await abort_replay_socket(dg_socket)
+                    else:
+                        try:
+                            await drain_stt_socket(dg_socket)
+                        except Exception:
+                            try:
+                                dg_socket.finish()
+                            except Exception:
+                                pass
+        finally:
             try:
-                await asyncio.wait_for(sender_task, timeout=2.0)
-            except (asyncio.TimeoutError, asyncio.CancelledError):
-                sender_task.cancel()
-                try:
-                    await sender_task
-                except asyncio.CancelledError:
-                    pass
+                if not stt_drained:
+                    # The synchronous daily refund must also survive cancellation
+                    # during the failed provider's asynchronous close.
+                    await refund_reservation_once()
+            finally:
+                # Signal sender task to drain and stop, then wait for it
+                loop.call_soon_threadsafe(segment_queue.put_nowait, _SENTINEL)
+                if sender_task is not None:
+                    try:
+                        await asyncio.wait_for(sender_task, timeout=2.0)
+                    except (asyncio.TimeoutError, asyncio.CancelledError):
+                        sender_task.cancel()
+                        try:
+                            await sender_task
+                        except asyncio.CancelledError:
+                            pass
 
         if not journey_attempt.finished:
             if client_disconnected:
@@ -1923,22 +1564,35 @@ async def transcribe_voice_message_stream(
         parity_capture.persist()
 
 
+def safe_upload_filename(filename: Optional[str]) -> str:
+    """Strip client directory components for both POSIX and Windows uploads."""
+    return Path(filename.replace("\\", "/")).name if filename else "upload"
+
+
 @router.post('/v2/files', response_model=List[FileChat], tags=['chat'])
 @max_part_size(CHAT_FILE_MAX_PART_SIZE)
 def upload_file_chat(
+    request: Request,
     files: List[UploadFile] = File(...),
     uid: str = Depends(auth.with_rate_limit(auth.get_current_user_uid, "file:upload")),
 ):
     thumbs_name = []
     thumb_source_by_name = {}
     files_chat = []
+    results_by_id = {}
+    stored_videos: dict[int, FileChat] = {}  # by upload position; answered in that order
     for file in files:
-        # Use a UUID-based temp file name to prevent path traversal via user-controlled filename
-        safe_suffix = Path(file.filename).name if file.filename else "upload"
+        safe_suffix = safe_upload_filename(file.filename)
         temp_file = Path(tempfile.gettempdir()) / f"{uuid.uuid4().hex}_{safe_suffix}"
         try:
             with temp_file.open("wb") as buffer:
                 shutil.copyfileobj(file.file, buffer)
+
+            if chat_video.is_video_upload(safe_suffix, file.content_type):
+                stored_videos[len(files_chat) + len(stored_videos)] = chat_video.store_uploaded_clip(
+                    uid, temp_file, safe_suffix
+                )
+                continue
 
             try:
                 result = FileChatTool.upload(temp_file, file_name=safe_suffix)
@@ -1961,6 +1615,11 @@ def upload_file_chat(
                 thumb_name=thumb_name,
             )
             files_chat.append(filechat)
+            if (request.headers.get('x-app-platform') or '').strip().lower() == 'macos':
+                # The Mac answers from its own copy and links no upload to a chat here, so nothing
+                # would ever read this text or remove it with the chat.
+                result.pop('document_text', None)
+            results_by_id[filechat.id] = result
         finally:
             if temp_file.exists():
                 temp_file.unlink()
@@ -1973,18 +1632,18 @@ def upload_file_chat(
             source_path = thumb_source_by_name.get(fc.thumb_name, "")
             thumb_path = thumbs_path.get(source_path, "")
             fc.thumbnail = thumb_path
-            # cleanup file thumb
             if source_path:
                 Path(source_path).unlink(missing_ok=True)
 
-    # save db
-    files_chat_dict = [fc.model_dump() for fc in files_chat]
+    files_chat_dict = [stored_file_row(fc, results_by_id[fc.id], uid) for fc in files_chat]
 
     chat_db.add_multi_files(uid, files_chat_dict)
 
-    response = [fc.model_dump() for fc in files_chat]
-
-    return response
+    ordered = iter(files_chat)
+    return [
+        chat_file_thumbnails.sign_chat_file_dict(uid, (stored_videos.get(i) or next(ordered)).client_dump())
+        for i in range(len(files_chat) + len(stored_videos))
+    ]
 
 
 # CLEANUP: Remove after new app goes to prod ----------------------------------------------------------
@@ -2004,9 +1663,9 @@ def upload_file_chat_v1(
     thumbs_name = []
     thumb_source_by_name = {}
     files_chat = []
+    results_by_id = {}
     for file in files:
-        # Use a UUID-based temp file name to prevent path traversal via user-controlled filename
-        safe_suffix = Path(file.filename).name if file.filename else "upload"
+        safe_suffix = safe_upload_filename(file.filename)
         temp_file = Path(tempfile.gettempdir()) / f"{uuid.uuid4().hex}_{safe_suffix}"
         try:
             with temp_file.open("wb") as buffer:
@@ -2033,6 +1692,7 @@ def upload_file_chat_v1(
                 thumb_name=thumb_name,
             )
             files_chat.append(filechat)
+            results_by_id[filechat.id] = result
         finally:
             if temp_file.exists():
                 temp_file.unlink()
@@ -2045,18 +1705,14 @@ def upload_file_chat_v1(
             source_path = thumb_source_by_name.get(fc.thumb_name, "")
             thumb_path = thumbs_path.get(source_path, "")
             fc.thumbnail = thumb_path
-            # cleanup file thumb
             if source_path:
                 Path(source_path).unlink(missing_ok=True)
 
-    # save db
-    files_chat_dict = [fc.model_dump() for fc in files_chat]
+    files_chat_dict = [stored_file_row(fc, results_by_id[fc.id], uid) for fc in files_chat]
 
     chat_db.add_multi_files(uid, files_chat_dict)
 
-    response = [fc.model_dump() for fc in files_chat]
-
-    return response
+    return [chat_file_thumbnails.sign_chat_file_dict(uid, fc.model_dump()) for fc in files_chat]
 
 
 @router.post(
@@ -2101,12 +1757,7 @@ def clear_chat_messages_v1(
 
     # clean thread chat file (v1 endpoint)
     if chat_session and chat_session.get('id'):
-        try:
-            fc_tool = FileChatTool(uid, chat_session['id'])
-            fc_tool.cleanup()
-        except ValueError:
-            # Session not found, continue with cleanup
-            pass
+        delete_session_files(uid, chat_session['id'])
 
     # clear session
     if chat_session_id is not None:
@@ -2238,9 +1889,21 @@ def get_shared_chat_messages(token: str):
     sender_uid = share_data['uid']
     message_ids = share_data['message_ids']
 
+    try:
+        if account_deletion_blocks_user_work(sender_uid):
+            raise HTTPException(status_code=404, detail='Share link expired or not found')
+        found = [chat_db.get_message(sender_uid, mid, public=True) for mid in message_ids]
+    except HTTPException:
+        raise
+    except chat_db.SourceRemoved as exc:
+        # Hide the whole share: the messages around that answer can repeat what it said.
+        raise HTTPException(status_code=404, detail='Share link expired or not found') from exc
+    except Exception as exc:
+        logger.warning('shared chat unavailable error_type=%s', type(exc).__name__)
+        raise HTTPException(status_code=503, detail='Shared chat unavailable') from exc
+
     messages = []
-    for mid in message_ids:
-        msg_result = chat_db.get_message(sender_uid, mid)
+    for msg_result in found:
         if msg_result:
             message, _ = msg_result
             messages.append(

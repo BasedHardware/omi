@@ -10,23 +10,28 @@ import 'package:omi/backend/schema/structured.dart';
 import 'package:omi/providers/appearance_provider.dart';
 import 'package:omi/l10n/app_localizations.dart';
 import 'package:omi/pages/settings/settings_groups.dart';
-import 'package:omi/ui/omi_theme.dart';
-import 'package:omi/ui/omi_tokens.dart';
+import 'package:omi/services/retention_tuning.dart';
+import 'package:omi/ui/ui.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
-  test('appearance preference defaults to System and round trips', () async {
+  test('the palette starts light before the appearance provider resolves', () {
+    // The app is light until someone picks Dark or System; the first frame must not flash dark.
+    expect(OmiColors.active, OmiPalette.light);
+  });
+
+  test('appearance preference defaults to Light and round trips', () async {
     SharedPreferences.setMockInitialValues({});
     await SharedPreferencesUtil.init();
     final prefs = SharedPreferencesUtil();
-    expect(AppearanceProvider.parse(prefs.appearanceMode), ThemeMode.system);
-
-    await prefs.setAppearanceMode('light');
     expect(AppearanceProvider.parse(prefs.appearanceMode), ThemeMode.light);
-    expect((await SharedPreferences.getInstance()).getString(SharedPreferencesUtil.appearanceModeKey), 'light');
-    await prefs.setAppearanceMode('unexpected');
+
+    await prefs.setAppearanceMode('system');
     expect(AppearanceProvider.parse(prefs.appearanceMode), ThemeMode.system);
+    expect((await SharedPreferences.getInstance()).getString(SharedPreferencesUtil.appearanceModeKey), 'system');
+    await prefs.setAppearanceMode('unexpected');
+    expect(AppearanceProvider.parse(prefs.appearanceMode), ThemeMode.light);
   });
 
   test('provider notifies on a change and persists its value', () async {
@@ -35,13 +40,34 @@ void main() {
     addTearDown(provider.dispose);
     var notifications = 0;
     provider.addListener(() => notifications++);
-    expect(provider.mode, ThemeMode.system);
+    expect(provider.mode, ThemeMode.light);
     await provider.setMode(ThemeMode.dark);
     expect(provider.mode, ThemeMode.dark);
     expect(stored, 'dark');
     expect(notifications, 1);
     await provider.setMode(ThemeMode.dark);
     expect(notifications, 1);
+  });
+
+  test('selecting the displayed default persists it without notifying', () async {
+    var stored = 'invalid';
+    var writes = 0;
+    final provider = AppearanceProvider(
+      read: () => stored,
+      write: (value) async {
+        stored = value;
+        writes++;
+      },
+    );
+    addTearDown(provider.dispose);
+    var notifications = 0;
+    provider.addListener(() => notifications++);
+
+    await provider.setMode(ThemeMode.light);
+
+    expect(stored, 'light');
+    expect(writes, 1);
+    expect(notifications, 0);
   });
 
   test('both themes use the corresponding palette', () {
@@ -63,6 +89,61 @@ void main() {
     expect(resolveAppearanceBrightness(ThemeMode.system, Brightness.dark), Brightness.dark);
     expect(resolveAppearanceBrightness(ThemeMode.light, Brightness.dark), Brightness.light);
     expect(resolveAppearanceBrightness(ThemeMode.dark, Brightness.light), Brightness.dark);
+  });
+
+  test('first run is light whatever the reader chose, and their choice is back after it', () {
+    final provider = AppearanceProvider(read: () => 'dark', write: (_) async => fail('nothing is stored'));
+    addTearDown(provider.dispose);
+    var notifications = 0;
+    provider.addListener(() => notifications++);
+    provider
+      ..setFirstRun(true)
+      ..setFirstRun(true);
+    expect(notifications, 1);
+    expect(provider.shown, ThemeMode.light);
+    expect(provider.fresh, isTrue);
+    expect(provider.mode, ThemeMode.dark, reason: 'Settings still shows their choice');
+    provider.setFirstRun(false);
+    expect(provider.shown, ThemeMode.dark);
+    expect(provider.fresh, isFalse);
+  });
+
+  testWidgets('fresh_look switches the light palette and the wash behind Home while the app runs', (tester) async {
+    SharedPreferences.setMockInitialValues({'uid': 'reader'});
+    await SharedPreferencesUtil.init();
+    RetentionTuning.resetForTesting();
+    addTearDown(() {
+      RetentionTuning.resetForTesting();
+      OmiColors.active = OmiPalette.light;
+    });
+    final provider = AppearanceProvider(read: () => 'light', write: (_) async {});
+    addTearDown(provider.dispose);
+    OmiPalette shown(Brightness brightness) => OmiColors.forBrightness(brightness, fresh: provider.fresh);
+    await tester.pumpWidget(ListenableBuilder(
+      listenable: provider,
+      builder: (context, _) {
+        OmiColors.active = shown(Brightness.light);
+        return MaterialApp(
+          theme: buildOmiTheme(brightness: Brightness.light, fresh: provider.fresh),
+          home: HomeBackdrop(key: ValueKey(OmiColors.active), child: const Text('Home', key: Key('home'))),
+        );
+      },
+    ));
+    expect(OmiColors.active, OmiPalette.light);
+    expect(find.byType(OmiAuraWash), findsNothing);
+
+    RetentionTuning.apply({'fresh_look': 1});
+    await tester.pumpAndSettle();
+    expect(OmiColors.active, OmiPalette.fresh);
+    expect(find.byType(OmiAuraWash), findsOneWidget);
+    expect(find.text('Home'), findsOneWidget);
+    expect(Theme.of(tester.element(find.text('Home'))).scaffoldBackgroundColor, OmiPalette.fresh.surface0);
+    expect(shown(Brightness.dark), OmiPalette.dark, reason: 'dark mode is the same with it');
+
+    RetentionTuning.apply({'fresh_look': 0});
+    await tester.pumpAndSettle();
+    expect(OmiColors.active, OmiPalette.light);
+    expect(find.byType(OmiAuraWash), findsNothing);
   });
 
   testWidgets('Settings picker updates the theme and visible value without a restart', (tester) async {

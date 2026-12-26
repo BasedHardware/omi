@@ -11,6 +11,7 @@ import 'package:omi/services/devices/connectors/fieldy_connection.dart';
 import 'package:omi/services/devices/connectors/friend_pendant_connection.dart';
 import 'package:omi/services/devices/connectors/limitless_connection.dart';
 import 'package:omi/services/devices/models.dart';
+import 'package:omi/services/devices/ring_protocol.dart';
 import 'package:omi/services/devices/connectors/omi_connection.dart';
 import 'package:omi/services/devices/connectors/omiglass_connection.dart';
 import 'package:omi/services/devices/connectors/plaud_connection.dart';
@@ -20,6 +21,8 @@ import 'package:omi/services/devices/transports/native_ble_transport.dart';
 import 'package:omi/services/devices/transports/rayban_meta_transport.dart';
 import 'package:omi/services/devices/transports/watch_transport.dart';
 import 'package:omi/utils/logger.dart';
+
+enum OfflineStorageCapability { unverified, supported, unsupported }
 
 /// Status of the device's offline storage (new multi-file firmware protocol).
 class StorageStatus {
@@ -75,22 +78,71 @@ class RingInfo {
   final int droppedPackets; // u64 BE — incremented when ring overwrites old data
   final int packetSize; // u16 BE — current packet_size (444 in fw 3.0.20)
 
+  final int advertisedCaps;
+
+  final int contractVersion;
+
+  final int? ringId;
+
+  final int infoBytes;
+
   RingInfo({
     required this.readSeq,
     required this.writeSeq,
     required this.capacityPackets,
     required this.droppedPackets,
     required this.packetSize,
+    this.advertisedCaps = 0,
+    this.contractVersion = 0,
+    this.ringId,
+    this.infoBytes = 31,
   });
 
   int get unreadPackets => writeSeq - readSeq;
 
+  int get effectiveCaps => (infoBytes >= 41 && contractVersion == 1 && ringId != null && ringId != 0)
+      ? advertisedCaps & RingProtocol.capMaskV1
+      : 0;
+
+  bool get capAppAckReclaim => effectiveCaps & RingProtocol.capAppAckReclaim != 0;
+  bool get capLivePersist => effectiveCaps & RingProtocol.capLivePersist != 0;
+  bool get capAdvanceIdempotent => effectiveCaps & RingProtocol.capAdvanceIdempotent != 0;
+  bool get capRingId => effectiveCaps & RingProtocol.capRingId != 0;
+
   @override
   String toString() =>
-      'RingInfo(read=$readSeq, write=$writeSeq, cap=$capacityPackets, dropped=$droppedPackets, pktSize=$packetSize)';
+      'RingInfo(read=$readSeq, write=$writeSeq, cap=$capacityPackets, dropped=$droppedPackets, pktSize=$packetSize, '
+      'caps=0x${advertisedCaps.toRadixString(16)}, ver=$contractVersion, ring=${ringId ?? "none"}, eff=0x${effectiveCaps.toRadixString(16)})';
+}
+
+class RingCommandAck {
+  final int status;
+
+  final int? grantedCaps;
+
+  const RingCommandAck({required this.status, this.grantedCaps});
+
+  bool get isOk => status == RingProtocol.ackOk;
+  bool get isInvalidCommand => status == RingProtocol.ackInvalidCommand;
+  bool get isSeqOutOfRange => status == RingProtocol.ackSeqOutOfRange;
+  bool get isRingIdMismatch => status == RingProtocol.ackRingIdMismatch;
+
+  @override
+  String toString() => 'RingCommandAck(status=$status, grantedCaps=$grantedCaps)';
 }
 
 class DeviceConnectionFactory {
+  @visibleForTesting
+  static DeviceTransport? Function(BtDevice)? debugTransportOverride;
+
+  static DeviceType resolveDeviceType(BtDevice device) {
+    // Some OmiGlass devices advertise as Omi.
+    if (device.type == DeviceType.omi && device.name.toLowerCase().contains('glass')) {
+      return DeviceType.openglass;
+    }
+    return device.type;
+  }
+
   static DeviceConnection? create(BtDevice device) {
     DeviceTransport transport;
 
@@ -98,19 +150,13 @@ class DeviceConnectionFactory {
     final locator = device.locator;
     if (locator == null) return null;
 
-    // Use name-based detection as fallback for OmiGlass devices (some advertise as DeviceType.omi).
-    final deviceName = device.name.toLowerCase();
-    final isOmiGlass = device.type == DeviceType.openglass ||
-        deviceName.contains('openglass') ||
-        deviceName.contains('omiglass') ||
-        deviceName.contains('glass');
-
     switch (locator.kind) {
       case TransportKind.bluetooth:
         final deviceId = locator.bluetoothId;
         if (deviceId == null || deviceId.trim().isEmpty) return null;
         final needsBond = device.type == DeviceType.limitless;
-        transport = NativeBleTransport(deviceId, requiresBond: needsBond);
+        transport = (kReleaseMode ? null : debugTransportOverride?.call(device)) ??
+            NativeBleTransport(deviceId, requiresBond: needsBond);
         break;
 
       case TransportKind.watchConnectivity:
@@ -122,13 +168,8 @@ class DeviceConnectionFactory {
         break;
     }
 
-    switch (device.type) {
+    switch (resolveDeviceType(device)) {
       case DeviceType.omi:
-        // Check if this is actually an OmiGlass device by name
-        if (isOmiGlass) {
-          Logger.debug('DeviceConnectionFactory: Device name suggests OmiGlass, creating OmiGlassConnection');
-          return OmiGlassConnection(device, transport);
-        }
         return OmiDeviceConnection(device, transport);
       case DeviceType.openglass:
         return OmiGlassConnection(device, transport);
@@ -151,8 +192,16 @@ class DeviceConnectionFactory {
 }
 
 class DeviceConnectionException implements Exception {
-  String cause;
-  DeviceConnectionException(this.cause);
+  final String cause;
+  final Object? error;
+
+  DeviceConnectionException(this.cause, [this.error]);
+
+  bool get isTimeout => this is DeviceConnectionTimeoutException || error is TimeoutException;
+}
+
+class DeviceConnectionTimeoutException extends DeviceConnectionException {
+  DeviceConnectionTimeoutException(super.cause, [super.error]);
 }
 
 abstract class DeviceConnection {
@@ -178,12 +227,28 @@ abstract class DeviceConnection {
 
   StreamSubscription<DeviceTransportState>? _transportStateSubscription;
 
+  int _connectionEpoch = 0;
+  int get connectionEpoch => _connectionEpoch;
+
+  @protected
+  void onPhysicalConnectionEstablished() {}
+
+  @protected
+  void onPhysicalConnectionLost() {}
+
   DeviceConnection(this.device, this.transport) {
     // Listen to transport state changes
     _transportStateSubscription = transport.connectionStateStream.listen((transportState) {
       final deviceState = _mapTransportStateToDeviceState(transportState);
       if (_connectionState != deviceState) {
         _connectionState = deviceState;
+        _features = null;
+        if (deviceState == DeviceConnectionState.connected) {
+          _connectionEpoch++;
+          onPhysicalConnectionEstablished();
+        } else if (deviceState == DeviceConnectionState.disconnected) {
+          onPhysicalConnectionLost();
+        }
         _connectionStateChangedCallback?.call(device.id, _connectionState);
       }
     });
@@ -219,12 +284,16 @@ abstract class DeviceConnection {
       // Update device info
       device = await device.getDeviceInfo(this);
     } catch (e) {
-      throw DeviceConnectionException("Transport connection failed: ${e.toString()}");
+      if (e is TimeoutException || e is DeviceConnectionTimeoutException) {
+        throw DeviceConnectionTimeoutException("Transport connection failed: ${e.toString()}", e);
+      }
+      throw DeviceConnectionException("Transport connection failed: ${e.toString()}", e);
     }
   }
 
   Future<void> disconnect() async {
     _connectionState = DeviceConnectionState.disconnected;
+    onPhysicalConnectionLost();
     if (_connectionStateChangedCallback != null) {
       _connectionStateChangedCallback!(device.id, _connectionState);
       _connectionStateChangedCallback = null;
@@ -461,8 +530,8 @@ abstract class DeviceConnection {
   }
 
   /// Send CMD_RING_READ. If [packetCount] is null or 0, firmware streams everything from [startSeq].
-  Future<bool> readRingFromSeq(int startSeq, {int? packetCount}) async {
-    if (await isConnected()) {
+  Future<bool> readRingFromSeq(int startSeq, {int? packetCount, bool Function()? canStart}) async {
+    if (await isConnected() && (canStart?.call() ?? true)) {
       return await performReadRingFromSeq(startSeq, packetCount: packetCount);
     }
     return false;
@@ -485,6 +554,55 @@ abstract class DeviceConnection {
     return false;
   }
 
+  int get ringCustodyEpoch => connectionEpoch;
+
+  Future<void> get ringCustodyReady => Future.value();
+
+  Future<RingCommandAck?> advanceRingCustody(
+    int newReadSeq, {
+    required int expectedEpoch,
+    required int? expectedRingId,
+  }) async {
+    if (await isConnected()) {
+      return await performAdvanceRingCustody(newReadSeq, expectedEpoch: expectedEpoch, expectedRingId: expectedRingId);
+    }
+    return null;
+  }
+
+  Future<RingCommandAck?> performAdvanceRingCustody(
+    int newReadSeq, {
+    required int expectedEpoch,
+    required int? expectedRingId,
+  }) async {
+    return null;
+  }
+
+  Future<RingCommandAck?> enableRingCustody(int requestedCaps) async {
+    if (await isConnected()) {
+      return await performEnableRingCustody(requestedCaps);
+    }
+    return null;
+  }
+
+  Future<RingCommandAck?> performEnableRingCustody(int requestedCaps) async {
+    return null;
+  }
+
+  RingInfo? get lastRingInfo => null;
+
+  /// Whether the pendant's RTC was valid when this physical connection was
+  /// established, captured before time sync updates the device clock.
+  /// `null` when unknown, unsupported, or not yet probed.
+  bool? get rtcValidAtConnect => null;
+
+  /// Whether this device was already locally paired on this phone before this
+  /// connection ran `_markDevicePaired`. `null` when unknown.
+  bool? get wasLocallyPairedBeforeConnect => null;
+
+  int get ringEffectiveCaps => lastRingInfo?.effectiveCaps ?? 0;
+
+  bool get ringLivePersistEnabled => false;
+
   Future<bool> clearRing() async {
     if (await isConnected()) {
       return await performClearRing();
@@ -494,6 +612,23 @@ abstract class DeviceConnection {
 
   Future<bool> performClearRing() async {
     return false;
+  }
+
+  /// A readable status confirms support. Only known transport capabilities or
+  /// completed GATT discovery can prove that this connection lacks storage.
+  Future<OfflineStorageCapability> probeOfflineStorageCapability() async {
+    if (!await isConnected()) return OfflineStorageCapability.unverified;
+    final link = transport;
+    if (link is WatchTransport || link is RayBanMetaTransport) {
+      return OfflineStorageCapability.unsupported;
+    }
+    if (link is NativeBleTransport &&
+        link.servicesDiscovered &&
+        !link.hasCharacteristic(storageDataStreamServiceUuid, storageReadControlCharacteristicUuid)) {
+      return OfflineStorageCapability.unsupported;
+    }
+    final storage = await performGetStorageList();
+    return storage.isNotEmpty ? OfflineStorageCapability.supported : OfflineStorageCapability.unverified;
   }
 
   // --- Legacy storage protocol ---
@@ -597,15 +732,20 @@ abstract class DeviceConnection {
   Future<StreamSubscription<List<int>>?> performGetAccelListener({void Function(int)? onAccelChange});
 
   Future<int> getFeatures() async {
-    if (_features != null) return _features!;
-    if (await isConnected()) {
-      _features = await performGetFeatures();
-      return _features!;
-    }
-    return 0;
+    if (_features case final features?) return features;
+    if (!await isConnected()) return 0;
+    final epoch = _connectionEpoch;
+    final features = await performGetFeatures();
+    // 0 is also what a failed or empty read returns, so it is never kept.
+    if (features != 0 && epoch == _connectionEpoch) _features = features;
+    return features;
   }
 
   Future<int> performGetFeatures();
+
+  /// Whether this device implements hardware capture mute (`OmiFeatures.captureMute`).
+  /// Defaults to true so unknown or non-Omi devices never drop ring audio.
+  Future<bool> supportsCaptureMute() async => true;
 
   Future<void> setLedDimRatio(int ratio) async {
     if (await isConnected()) {

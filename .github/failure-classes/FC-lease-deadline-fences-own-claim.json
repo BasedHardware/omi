@@ -1,0 +1,16 @@
+{
+  "schema_version": 1,
+  "id": "FC-lease-deadline-fences-own-claim",
+  "family": "state-single-owner",
+  "violated_contract": "A lease is fenced by the claim's token; the deadline only decides when another replica may take the job over. Refusing a write or a renewal the holder still owns makes a single late heartbeat tick permanent: the renewal reports a lost lease, the handler is cancelled, and the claim is reclaimed although nobody had taken it. On 2026-12-04 two Backend Go Checks runs failed this way after a multi-second stall (drain_test.go 'queue: lease lost', and a completed job with Attempts 2 that a rerun of the same commit passed).",
+  "canonical_prevention": "Compare the token and the leased state on every write, renewal, guard and drain refund, and let the elapsed deadline affect only claimability. A takeover issues a new token through Store.lease, so the superseded holder still gets ErrLease while a lapsed-but-unclaimed lease still belongs to its holder. Prove it with a claim whose deadline passes with no competitor: a save, a guard, a renewal and a drain refund must all succeed, and each must be refused after a real takeover. Do not decide lease ownership in tests from a reclaim that a stalled host may have legitimately caused.",
+  "canonical_prevention_artifact": [
+    "backend-go/internal/queue/migrations/006_guard_token_fence.sql",
+    "backend-go/internal/queue/workers_test.go"
+  ],
+  "evidence_prs": [],
+  "scope_hints": [
+    "backend-go/internal/queue/"
+  ],
+  "status": "open"
+}

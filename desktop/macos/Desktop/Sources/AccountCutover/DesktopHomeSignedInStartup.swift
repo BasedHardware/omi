@@ -17,20 +17,6 @@ enum DesktopHomeSignedInStartup {
       return
     }
 
-    // The JIT trigger snapshot is the receipt authority for the proactive
-    // lane and must not depend on screen capture ever having produced a
-    // context visit: reconcile it once per signed-in admitted startup. The
-    // `.task(id: productShellAdmissionToken)` restart re-runs this cheaply
-    // on owner change. Fire-and-forget so a slow authority route never gates
-    // product startup; the fetch is owner-bound and reconciliation is
-    // idempotent.
-    if let authorizationSnapshot = RuntimeOwnerIdentity.captureAuthorizationSnapshot() {
-      Task {
-        await JITProactivityRuntime.shared.syncTriggerSnapshot(
-          authorizationSnapshot: authorizationSnapshot)
-      }
-    }
-
     if !AppBuild.usesLazyDevPermissions
       && !UserDefaults.standard.bool(forKey: .hasCompletedFileIndexing)
     {
@@ -38,19 +24,18 @@ enum DesktopHomeSignedInStartup {
     }
 
     if !UserDefaults.standard.bool(forKey: .screenAnalysisAutoStartFixedV2) {
-      UserDefaults.standard.set(true, forKey: .screenAnalysisEnabled)
-      AssistantSettings.shared.screenAnalysisEnabled = true
+      let enabled = SettingsSyncManager.shared.restoreScreenAnalysisDefaultForMigration()
       UserDefaults.standard.set(true, forKey: .screenAnalysisAutoStartFixedV2)
-      log("DesktopHomeView: Applied screenAnalysisAutoStart v2 migration — reset to enabled")
+      log("DesktopHomeView: Applied screenAnalysisAutoStart v2 migration preserving local off")
       SettingsSyncManager.shared.pushPartialUpdate(
-        SettingsSyncManager.screenAnalysisEnabledUpdate(true))
+        SettingsSyncManager.screenAnalysisEnabledUpdate(enabled))
     }
 
     if RewindCaptureState.shouldRepairQuietBundleCaptureDefault(
       usesLazyDevPermissions: AppBuild.usesLazyDevPermissions,
       migrationApplied: UserDefaults.standard.bool(forKey: .screenAnalysisAutoStartFixedV3)
     ) {
-      AssistantSettings.shared.screenAnalysisEnabled = true
+      SettingsSyncManager.shared.restoreScreenAnalysisDefaultForMigration()
       UserDefaults.standard.set(true, forKey: .screenAnalysisAutoStartFixedV3)
       log("DesktopHomeView: Restored screen capture default for quiet named bundle")
     }
@@ -74,13 +59,11 @@ enum DesktopHomeSignedInStartup {
 
   static func loadDataIfAdmitted(
     loadAllData: () async -> Void,
-    scheduleConversationWarmup: () -> Void,
-    scheduleAgentVMProvisioning: () -> Void
+    scheduleConversationWarmup: () -> Void
   ) async {
     await AccountCutoverControlManager.shared.prepareSignedInShell()
     guard AccountCutoverControlManager.shared.isProductShellAdmitted else { return }
     await loadAllData()
     scheduleConversationWarmup()
-    scheduleAgentVMProvisioning()
   }
 }

@@ -22,7 +22,9 @@ def _conversation(cid='c1', hours_ago=2, segments=None, **extra):
     }
 
 
-def _select(conversations, *, owner_has_voice=True, named_allowed=True, answered=None, people=None, limit=4):
+def _select(
+    conversations, *, owner_has_voice=True, named_allowed=True, answered=None, people=None, limit=4, owner_evidence=None
+):
     return selection.select_prompts(
         conversations,
         now=NOW,
@@ -31,10 +33,11 @@ def _select(conversations, *, owner_has_voice=True, named_allowed=True, answered
         answered=answered or set(),
         people=people or {},
         limit=limit,
+        owner_evidence=owner_evidence,
     )
 
 
-def test_owner_missed_asks_is_this_you_on_loudest_unnamed_voice():
+def test_evidenced_unnamed_voice_can_ask_owner_question():
     conversation = _conversation(
         segments=[
             _segment('a', 0, 0, 6),
@@ -42,7 +45,7 @@ def test_owner_missed_asks_is_this_you_on_loudest_unnamed_voice():
             _segment('c', 0, 9, 14),
         ]
     )
-    prompts = _select([conversation])
+    prompts = _select([conversation], owner_evidence=lambda c, runs: (runs[0], 0.50) if runs else None)
     assert prompts[0].kind == SpeakerTagPromptKind.owner_check
     assert prompts[0].origin == SpeakerTagPromptOrigin.unnamed
     assert prompts[0].speaker_id == 0
@@ -57,7 +60,12 @@ def test_named_prompts_hidden_without_entitlement_but_owner_check_stays_free():
             _segment('c', 2, 16, 24, person_id='p1'),
         ]
     )
-    prompts = _select([conversation], named_allowed=False, people={'p1': 'Sam'})
+    prompts = _select(
+        [conversation],
+        owner_evidence=lambda c, runs: (runs[0], 0.50) if runs else None,
+        named_allowed=False,
+        people={'p1': 'Sam'},
+    )
     assert {p.kind for p in prompts} == {SpeakerTagPromptKind.owner_check}
     assert prompts[0].origin == SpeakerTagPromptOrigin.auto_user
 
@@ -356,8 +364,228 @@ def test_contended_owner_is_an_unnamed_free_owner_check_even_with_a_stale_projec
             _segment('b', 1, 8, 16, is_user=False, speaker_identity_status='ambiguous'),
         ]
     )
-    prompts = _select([conversation], named_allowed=False)
+    prompts = _select(
+        [conversation], owner_evidence=lambda c, runs: (runs[0], 0.50) if runs else None, named_allowed=False
+    )
     assert len(prompts) == 1
     assert prompts[0].kind == SpeakerTagPromptKind.owner_check
     assert prompts[0].origin == SpeakerTagPromptOrigin.unnamed
     assert prompts[0].suggested_person_id is None
+
+
+def _select_with(conversations, **extra):
+    return selection.select_prompts(
+        conversations,
+        now=NOW,
+        owner_has_voice=True,
+        named_allowed=True,
+        answered=set(),
+        prior_enabled=extra.pop('prior_enabled', True),
+        **extra,
+    )
+
+
+def test_ignored_voice_is_never_asked_again():
+    conversation = _conversation(segments=[_segment('a', 0, 0, 3, is_user=True), _segment('b', 1, 3, 11)])
+    assert _select_with([conversation], people={})
+    assert _select_with([conversation], people={}, ignored={'c1:1'}) == []
+
+
+def test_pinned_near_miss_on_unnamed_voice_asks_about_that_person():
+    candidates = [{'person_id': 'p2', 'level': 2, 'suggest': True}, {'person_id': 'p1', 'level': 1}]
+    conversation = _conversation(
+        segments=[_segment('a', 0, 0, 3, is_user=True), _segment('b', 1, 3, 11, voice_candidates=candidates)]
+    )
+    prompts = _select_with([conversation], people={'p1': 'Sam', 'p2': 'Maya'}, pinned={'p2'})
+    assert prompts[0].kind == SpeakerTagPromptKind.confirm_person
+    assert prompts[0].origin == SpeakerTagPromptOrigin.unnamed
+    assert prompts[0].suggested_person_id == 'p2' and prompts[0].suggested_person_name == 'Maya'
+    # A suggestion for someone no longer pinned falls back to "Who is this?".
+    fallback = _select_with([conversation], people={'p1': 'Sam', 'p2': 'Maya'}, pinned=set())
+    assert fallback[0].kind == SpeakerTagPromptKind.identify
+
+
+def test_identify_candidates_rank_by_voice_match_pinned_first_then_recency():
+    recent = _conversation('c0', hours_ago=5, segments=[_segment('z', 0, 0, 2, person_id='p4')])
+    voice = [{'person_id': 'p1', 'level': 2}, {'person_id': 'p2', 'level': 2}, {'person_id': 'p3', 'level': 3}]
+    conversation = _conversation(
+        segments=[_segment('a', 0, 0, 3, is_user=True), _segment('b', 1, 3, 11, voice_candidates=voice)]
+    )
+    people = {'p1': 'Sam', 'p2': 'Jordan', 'p3': 'Alex', 'p4': 'Priya'}
+    prompts = _select_with([conversation, recent], people=people, pinned={'p2'})
+    identify = next(p for p in prompts if p.kind == SpeakerTagPromptKind.identify)
+    assert [c.person_id for c in identify.candidates] == ['p3', 'p2', 'p1', 'p4']
+    assert [c.match_level for c in identify.candidates] == [3, 2, 2, None]
+    assert [c.pinned for c in identify.candidates] == [False, True, False, False]
+    assert identify.suggested_person_ids == ['p3', 'p2', 'p1', 'p4']
+
+
+def test_malformed_voice_candidates_are_ignored():
+    merged = selection.run_voice_candidates(
+        [
+            {'id': 'a', 'voice_candidates': [{'person_id': 'p1', 'level': 1}, 'junk', {'person_id': 'p2', 'level': 9}]},
+            {'id': 'b', 'voice_candidates': [{'person_id': 'p1', 'level': 2, 'suggest': True}, {'level': 2}]},
+            {'id': 'c', 'voice_candidates': 'nope'},
+            {'id': 'x', 'voice_candidates': [{'person_id': 'p9', 'level': 3}]},
+        ],
+        ['a', 'b', 'c'],
+    )
+    assert merged == {'p1': {'level': 2, 'suggest': True}}
+
+
+def test_flag_off_ignores_persisted_pinned_candidates(monkeypatch):
+    monkeypatch.setenv('PINNED_SPEAKER_PRIOR_ENABLED', 'false')
+    conversation = _conversation(
+        segments=[
+            _segment('a', 0, 0, 3, is_user=True),
+            _segment('b', 1, 3, 11, voice_candidates=[{'person_id': 'p2', 'level': 2, 'suggest': True}]),
+        ]
+    )
+    prompt = _select_with([conversation], people={'p2': 'Maya'}, pinned={'p2'}, prior_enabled=False)[0]
+    assert prompt.kind == SpeakerTagPromptKind.identify
+    assert prompt.suggested_person_id is None
+
+
+def test_recurring_uses_identify_and_only_trusted_mentions_or_voice_near_misses(monkeypatch):
+    from utils.speaker_tag_prompts import recurring
+
+    monkeypatch.setattr(recurring, 'recurring_enabled_for', lambda *_: True)
+    conversation = _conversation(
+        segments=[
+            _segment(
+                'a',
+                0,
+                0,
+                10,
+                text='Alice met Roberta today',
+                recurring_voice_id='v',
+                voice_candidates=[{'person_id': 'near', 'level': 1, 'suggest': True}],
+            )
+        ]
+    )
+    prompts = selection.select_prompts(
+        [conversation],
+        now=NOW,
+        owner_has_voice=False,
+        named_allowed=True,
+        answered=set(),
+        people={'alice': 'Alice', 'bob': 'Bob', 'near': 'Sam', 'inferred': 'Roberta'},
+        recurring_uid='u',
+        stored_people=[
+            {'id': 'alice', 'name': 'Alice', 'is_user_created': True},
+            {'id': 'bob', 'name': 'Bob', 'is_user_created': True},
+            {'id': 'inferred', 'name': 'Roberta'},
+        ],
+        pinned={'near'},
+        prior_enabled=True,
+    )
+    assert len(prompts) == 1 and prompts[0].kind == SpeakerTagPromptKind.identify
+    assert set(prompts[0].suggested_person_ids) == {'near', 'alice'}
+    # The released wire origin stays unchanged; recurring is server metric attribution.
+    assert prompts[0].origin == SpeakerTagPromptOrigin.unnamed
+    assert recurring.metric_origin('u', conversation, ['a'], 'unnamed') == 'recurring'
+    monkeypatch.setattr(recurring, 'recurring_enabled_for', lambda *_: False)
+    assert recurring.metric_origin('u', conversation, ['a'], 'unnamed') == 'unnamed'
+
+
+def test_recurring_mentions_are_bounded_whole_names():
+    from utils.speakers.name_evidence import named_people
+
+    conversation = {'transcript_segments': [{'text': 'Joanne talked about Alice.'}]}
+    people = [
+        {'id': 'ann', 'name': 'Ann', 'is_user_created': True},
+        {'id': 'alice', 'name': 'Alice', 'is_user_created': True},
+        {'id': 'inferred_alice', 'name': 'Alice'},
+    ]
+    assert named_people(conversation, people, extended=False) == ['alice']
+    assert named_people(conversation, people) == ['alice']
+
+
+TRUSTED = [
+    {'id': 'p1', 'name': 'Sam Rivers', 'is_user_created': True},
+    {'id': 'nik', 'name': 'Nik Shevchenko', 'is_user_created': True},
+    {'id': 'aryan', 'name': 'Aryan Gupta', 'label_evidence': {'manual_labels': 1}},
+    {'id': 'leo', 'name': 'Leonard Rafferty', 'is_user_created': True},
+    {'id': 'leo2', 'name': 'Leonard Cho', 'is_user_created': True},
+    {'id': 'p4', 'name': 'Priya', 'is_user_created': True},
+]
+PEOPLE = {person['id']: person['name'] for person in TRUSTED}
+
+
+def _named_conversation(text, **extra):
+    return _conversation(
+        segments=[_segment('a', 0, 0, 3, is_user=True, text=text), _segment('b', 1, 3, 11)],
+        **extra,
+    )
+
+
+def test_spoken_names_and_calendar_attendees_lead_the_offer_but_assign_nothing():
+    recent = _conversation('c0', hours_ago=5, segments=[_segment('z', 0, 0, 2, person_id='p4')])
+    conversation = _named_conversation(
+        'Thanks Nik, and Aryan Gupta will join. Leonard said hi.',
+        calendar_event={'attendees': ['Aryan Gupta'], 'attendee_emails': []},
+    )
+    prompts = _select_with(
+        [conversation, recent], people=PEOPLE, stored_people=TRUSTED, name_evidence=True, prior_enabled=False
+    )
+    identify = next(p for p in prompts if p.kind == SpeakerTagPromptKind.identify)
+    # Invited and spoken first, then a unique spoken first name, then recency. "Leonard" is
+    # ambiguous between two people, so it suggests neither.
+    assert identify.suggested_person_ids == ['aryan', 'nik', 'p4']
+    assert all(c.match_level is None for c in identify.candidates)
+    assert identify.suggested_person_id is None
+    assert all(not s.get('person_id') for s in conversation['transcript_segments'])
+    off = _select_with(
+        [conversation, recent], people=PEOPLE, stored_people=TRUSTED, name_evidence=False, prior_enabled=False
+    )
+    assert next(p for p in off if p.kind == SpeakerTagPromptKind.identify).suggested_person_ids == ['p4']
+
+
+def test_voice_matches_stay_ahead_of_name_evidence_and_labeled_people_are_excluded():
+    voice = [{'person_id': 'p1', 'level': 2}]
+    conversation = _conversation(
+        segments=[
+            _segment('a', 0, 0, 3, is_user=True, text='Nik and Priya, meet Sam Rivers.'),
+            _segment('b', 1, 3, 11, voice_candidates=voice),
+            _segment('c', 2, 11, 12, person_id='p4'),
+        ],
+        calendar_meeting_context={'participants': [{'name': 'Nik Shevchenko', 'email': None}]},
+    )
+    prompts = _select_with([conversation], people=PEOPLE, stored_people=TRUSTED, name_evidence=True)
+    identify = next(p for p in prompts if p.kind == SpeakerTagPromptKind.identify)
+    assert identify.suggested_person_ids == ['p1', 'nik']
+
+
+def test_manually_decided_speakers_are_never_offered_name_suggestions():
+    conversation = _named_conversation('Thanks Nik.', manual_speaker_assignments={'speakers': {'1': 'p4'}})
+    prompts = _select_with([conversation], people=PEOPLE, stored_people=TRUSTED, name_evidence=True)
+    assert not [p for p in prompts if p.kind == SpeakerTagPromptKind.identify and p.speaker_id == 1]
+
+
+def test_named_people_needs_trusted_names_and_whole_words():
+    from utils.speakers.name_evidence import calendar_names, named_people
+
+    people = [*TRUSTED, {'id': 'auto', 'name': 'Tony'}]
+    conversation = {
+        'transcript_segments': [{'text': 'Tony mentioned Nikolai and the priyanka doc.'}],
+        'calendar_event': {'attendees': ['  Sam   Rivers '], 'attendee_emails': ['x@example.invalid']},
+    }
+    assert calendar_names(conversation) == {'sam rivers'}
+    assert named_people(conversation, people) == ['p1']
+
+
+def test_only_calendar_invitees_count_as_attendees():
+    from utils.speakers.name_evidence import calendar_names
+
+    stored = {
+        'participants': [{'name': 'Sam Rivers'}, {'name': 'Screen Person'}],
+        'participant_sources': {
+            'expected_calendar': [{'name': 'Sam Rivers', 'email': None}],
+            'observed_screen_listing': [{'name': 'Screen Person', 'email': None}],
+        },
+    }
+    assert calendar_names({'external_data': {'calendar_meeting_context': stored}}) == {'sam rivers'}
+    screen = {'participants': [{'name': 'Screen Person'}], 'calendar_source': 'screen_activity'}
+    assert calendar_names({'calendar_meeting_context': screen}) == set()
+    legacy = {'participants': [{'name': 'Aryan Gupta'}], 'calendar_source': 'google'}
+    assert calendar_names({'calendar_meeting_context': legacy}) == {'aryan gupta'}

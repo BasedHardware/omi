@@ -137,8 +137,6 @@ class Memory(BaseModel):
     )
     durability: Optional[str] = Field(description="Expected durability horizon for the fact", default=None)
     subject_scope: Optional[MemorySubjectScope] = Field(default=None)
-    belief_class: Optional[str] = Field(default=None)
-    half_life_days: Optional[float] = Field(default=None)
     valid_to: Optional[datetime] = Field(default=None)
     capture_context: Optional[MemoryCaptureContext] = Field(default=None)
 
@@ -184,10 +182,8 @@ class Memory(BaseModel):
         for f in memories:
             content = getattr(f, 'content', '')
             created_at = getattr(f, 'created_at', None)
-            as_of = getattr(f, 'as_of', None)
-            stamp = as_of if isinstance(as_of, datetime) else created_at
-            if isinstance(stamp, datetime):
-                date_str = stamp.strftime('%Y-%m-%d %H:%M:%S UTC')
+            if isinstance(created_at, datetime):
+                date_str = created_at.strftime('%Y-%m-%d %H:%M:%S UTC')
                 result += f"- {content} ({date_str})\n"
             else:
                 result += f"- {content}\n"
@@ -381,6 +377,7 @@ class Evidence(BaseModel):
     capture_confidence: float = 0.5
     independence_group: str
     redaction_status: str = "active"
+    source_usable: bool = Field(default=True, exclude=True)  # Internal canonical projection, never stored or exposed.
     created_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
     client_device_id: Optional[str] = None
     source_version: Optional[str] = None
@@ -641,14 +638,6 @@ class MemoryDB(Memory):
     trigger_condition: Dict[str, Any] = Field(default_factory=dict)
     intent_backed: bool = False
     write_reason: Optional[LedgerWriteReason] = None
-    half_life_days: Optional[float] = None
-    belief_class: Optional[str] = None
-    currency: Optional[float] = None
-    currency_band: Optional[str] = None
-    as_of: Optional[datetime] = None
-    # Assessment time is distinct from as_of (the original evidence clock).
-    # Clients retain it when caching a read-side belief projection.
-    belief_computed_at: Optional[datetime] = None
 
     def __init__(self, **data: Any) -> None:
         super().__init__(**data)
@@ -772,88 +761,7 @@ class MemoryDB(Memory):
             durability=memory.durability,
             memory_tier=decide_initial_memory_tier(manually_added, memory.durability),
             subject_scope=memory.subject_scope,
-            belief_class=memory.belief_class,
-            half_life_days=memory.half_life_days,
             invalid_at=memory.valid_to,
         )
         memory_db.scoring = MemoryDB.calculate_score(memory_db)
         return memory_db
-
-
-class ShortTermMemory(Memory):
-    id: str
-    uid: str
-    created_at: datetime
-    updated_at: datetime
-    evidence: List[Evidence] = Field(default_factory=list)
-    status: str = "pending_consolidation"
-    allowed_uses: List[str] = Field(default_factory=lambda: ["retrieval", "consolidation"])
-    scope: str = "global"
-    source_signal: str = "unknown"
-    consolidated_at: Optional[datetime] = None
-    consolidated_commit_id: Optional[str] = None
-    soft_pruned_at: Optional[datetime] = None
-
-    @staticmethod
-    def from_memory(
-        memory: Memory,
-        uid: str,
-        *,
-        source_id: Optional[str],
-        source_type: str,
-        source_signal: str,
-        artifact_ref: Optional[Dict[str, Any]] = None,
-        extractor_id: str = "short_term_extractor",
-        extractor_version: str = "v1",
-        subject_entity_id: Optional[str] = None,
-        subject_attribution: Optional[SubjectAttribution] = None,
-        scope: str = "global",
-        importance: Optional[float] = None,
-    ) -> 'ShortTermMemory':
-        now = datetime.now(timezone.utc)
-        proposition = _coerce_proposition(memory)
-        resolved_subject = subject_entity_id or proposition.get('subject_entity_id')
-        resolved_attribution = (
-            subject_attribution or proposition.get('subject_attribution') or memory.subject_attribution
-        )
-        evidence = Evidence.from_source(
-            source_id=source_id,
-            source_type=source_type,
-            source_signal=source_signal,
-            extractor_id=extractor_id,
-            extractor_version=extractor_version,
-            artifact_ref=artifact_ref,
-            independence_group=source_id,
-            created_at=now,
-        )
-        confidence_fields = confidence_fields_for_evidence([evidence], resolved_attribution)
-        qualifiers_value: Any = proposition.get('qualifiers') or {}
-        qualifiers = cast(Dict[str, Any], qualifiers_value) if isinstance(qualifiers_value, dict) else {}
-        qualifiers.setdefault('valid_from', now)
-        short_term = ShortTermMemory(
-            id=document_id_from_seed(f"short-term|{uid}|{source_id}|{memory.content}"),
-            uid=uid,
-            content=memory.content,
-            category=memory.category,
-            visibility=memory.visibility,
-            tags=memory.tags,
-            headline=memory.headline,
-            predicate=proposition.get('predicate'),
-            arguments=proposition.get('arguments') or {},
-            subject_entity_id=resolved_subject,
-            subject_attribution=resolved_attribution,
-            object_entity_ids=proposition.get('object_entity_ids') or [],
-            qualifiers=qualifiers,
-            capture_confidence=confidence_fields['capture_confidence'],
-            veracity=confidence_fields['veracity'],
-            uncertainty_reasons=confidence_fields['uncertainty_reasons'],
-            durability=memory.durability,
-            created_at=now,
-            updated_at=now,
-            evidence=[evidence],
-            source_signal=source_signal,
-            scope=scope,
-        )
-        if importance is not None:
-            short_term.qualifiers['importance'] = importance
-        return short_term

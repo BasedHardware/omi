@@ -25,7 +25,7 @@ import utils.mcp_server.transport as mcp_transport
 from database import mcp_oauth as mcp_oauth_db
 from routers import mcp as rest_mcp
 from routers import mcp_sse
-from utils.mcp_scopes import MCP_FULL_ACCESS_SCOPES
+from utils.mcp_scopes import MCP_FULL_ACCESS_SCOPES, MCP_SUPPORTED_SCOPES
 from utils.mcp_server.auth import MCPAuthContext
 from utils.mcp_server.errors import ToolExecutionError, authorization_denied_error
 from utils.mcp_server.metadata import (
@@ -47,7 +47,7 @@ from utils.mcp_server.versions import (
     TOOLS_LIST_TTL_MS,
 )
 
-ALL_SCOPES = list(MCP_FULL_ACCESS_SCOPES)
+ALL_SCOPES = list(MCP_SUPPORTED_SCOPES)
 
 EXPECTED_TOOL_ORDER = [
     "get_user_profile",
@@ -57,10 +57,12 @@ EXPECTED_TOOL_ORDER = [
     "delete_memory",
     "edit_memory",
     "get_conversations",
+    "get_deleted_conversations",
     "get_conversation_by_id",
     "get_conversations_by_ids",
     "search_memories",
     "search_conversations",
+    "search_transcripts",
     "search_x_posts",
     "get_x_posts",
     "get_action_items",
@@ -72,12 +74,16 @@ EXPECTED_TOOL_ORDER = [
     "get_goals",
     "get_chat_messages",
     "get_people",
+    "rename_person",
+    "dismiss_person",
     "get_screen_activity",
     "get_daily_summaries",
+    "process_recent_conversations",
 ]
 
 # Representative handler results exercising every success output schema.
 FAKE_SUCCESS = {
+    "process_recent_conversations": {"status": "processing", "ready": False, "promoted": 1, "has_more": False},
     "get_user_profile": {
         "profile_text": "p",
         "generated_at": "2026-06-11T10:30:00+00:00",
@@ -97,6 +103,8 @@ FAKE_SUCCESS = {
     },
     "search_memories": {"memories": []},
     "search_conversations": {"conversations": []},
+    "search_transcripts": {"matches": [], "complete": True, "examined": 0, "next_cursor": None},
+    "get_deleted_conversations": {"deleted": [], "has_more": False, "next_cursor": None},
     "search_x_posts": {"posts": []},
     "get_x_posts": {"posts": []},
     "get_action_items": {"action_items": []},
@@ -108,6 +116,8 @@ FAKE_SUCCESS = {
     "get_goals": {"goals": []},
     "get_chat_messages": {"messages": []},
     "get_people": {"people": []},
+    "rename_person": {"success": True, "person": {"id": "p1", "name": "Ada"}},
+    "dismiss_person": {"success": True, "person_id": "p1", "dismissed": True},
     "get_screen_activity": {"screen_activity": []},
     "get_daily_summaries": {"daily_summaries": []},
 }
@@ -293,16 +303,25 @@ class TestVersionNegotiation:
 
 
 class TestStateless2026:
-    def test_tools_list_2026_via_header(self):
+    def test_tools_list_2026_via_header(self, monkeypatch):
+        monkeypatch.setenv("DEMAND_PROCESSING_ENABLED", "false")
         auth = _full_auth()
         request = mcp_transport.McpRequestContext(auth_context=auth, header_version=PROTOCOL_VERSION_2026)
         response = mcp_transport.handle_mcp_message(auth, _msg("tools/list"), request)
         result = response["result"]
         assert result["resultType"] == "complete"
         assert result["_meta"][META_SERVER_INFO] == SERVER_INFO
-        assert len(result["tools"]) == len(TOOL_SPECS)
+        assert len(result["tools"]) == len(TOOL_SPECS) - 1
+        assert "process_recent_conversations" not in {tool["name"] for tool in result["tools"]}
         assert result["ttlMs"] == TOOLS_LIST_TTL_MS == 3_600_000
         assert result["cacheScope"] == TOOLS_LIST_CACHE_SCOPE == "private"
+
+    def test_demand_tool_is_advertised_only_with_its_opt_in(self, monkeypatch):
+        monkeypatch.setenv("DEMAND_PROCESSING_ENABLED", "true")
+        monkeypatch.setenv("DEMAND_PROCESSING_TOOL_ENABLED", "true")
+        auth = _full_auth()
+        result = mcp_transport.handle_mcp_message(auth, _msg("tools/list"))["result"]
+        assert [tool["name"] for tool in result["tools"]] == EXPECTED_TOOL_ORDER
 
     def test_stateless_2026_via_meta_wins(self):
         auth = _full_auth()
@@ -789,11 +808,51 @@ class TestUnknownsAndScope:
         names = {tool["name"] for tool in response["result"]["tools"]}
         assert names == {
             "get_conversations",
+            "get_deleted_conversations",
             "get_conversation_by_id",
             "get_conversations_by_ids",
             "search_conversations",
+            "search_transcripts",
             "get_daily_summaries",
         }
+
+
+class TestDailyCapAdmission:
+    def test_redis_outage_is_http_503_with_retry_after(self, client, authed):
+        outage = HTTPException(status_code=503, detail="usage_unavailable", headers={"Retry-After": "30"})
+        with (
+            patch.object(mcp_transport, "enforce_daily_cap", side_effect=outage),
+            patch.object(mcp_transport, "execute_tool") as execute,
+        ):
+            response = _post(client, "/v1/mcp", _tool_call("get_memories"))
+        assert response.status_code == 503
+        assert response.headers["Retry-After"] == "30"
+        assert response.json()["detail"] == "usage_unavailable"
+        execute.assert_not_called()
+
+    def test_reached_daily_cap_stays_a_tool_result(self, client, authed):
+        detail = {
+            "error": "mcp_daily_cap",
+            "trigger": "mcp_daily_cap",
+            "allowed": False,
+            "used": 5,
+            "limit": 5,
+            "reset_at": 4102444800,
+            "state": "cap",
+            "upgrade_plan": "plus",
+        }
+        capped = HTTPException(status_code=429, detail=detail, headers={"Retry-After": "60"})
+        with (
+            patch.object(mcp_transport, "enforce_daily_cap", side_effect=capped),
+            patch.object(mcp_transport, "execute_tool") as execute,
+        ):
+            response = _post(client, "/v1/mcp", _tool_call("get_memories"))
+        assert response.status_code == 200
+        result = response.json()["result"]
+        assert result["isError"] is True
+        assert result["structuredContent"]["error"]["code"] == "mcp_daily_cap"
+        assert result["_meta"]["omi_usage"] == detail
+        execute.assert_not_called()
 
 
 class TestToolResultContract:
@@ -824,6 +883,32 @@ class TestToolResultContract:
         result = response["result"]
         assert result["isError"] is True
         Draft202012Validator(spec.output_schema).validate(result["structuredContent"])
+
+    def test_conversation_search_schema_describes_match_snippets(self):
+        spec = next(item for item in TOOL_SPECS if item.name == "search_conversations")
+        conversation_schema = spec.output_schema["anyOf"][0]["properties"]["conversations"]["items"]
+        assert "match_snippets" in conversation_schema["properties"]
+        Draft202012Validator(spec.output_schema).validate(
+            {
+                "conversations": [
+                    {
+                        "id": "conversation-id",
+                        "match_snippets": [
+                            {
+                                "text": "Speaker 1: search result",
+                                "segment_id": "segment-id",
+                                "start": 1.0,
+                                "end": 2.0,
+                                "start_ms": 1000,
+                                "end_ms": 2000,
+                                "speaker_id": 1,
+                            }
+                        ],
+                    }
+                ],
+                "search_coverage": "summary_vectors_and_keyword",
+            }
+        )
 
     @pytest.mark.parametrize(
         ("raised", "expected_code"),
@@ -898,6 +983,87 @@ class TestSseAcceptAndAudiences:
         assert "text/event-stream" in response.headers["content-type"]
         assert "event: message" in response.text
         assert "data: " in response.text
+
+    def test_sse_sets_content_length_without_connection_header(self, client, authed):
+        response = _post(client, "/v1/mcp", _msg("ping"), accept="text/event-stream")
+        assert response.status_code == 200
+        assert response.headers.get("content-type", "").startswith("text/event-stream")
+        assert int(response.headers["content-length"]) == len(response.content)
+        assert response.headers.get("transfer-encoding", "").lower() != "chunked"
+        assert "connection" not in response.headers
+        assert response.headers.get("cache-control") == "no-cache"
+        assert response.headers.get("x-accel-buffering") == "no"
+        assert response.content.endswith(b"\n\n")
+
+    @pytest.mark.parametrize("accept_encoding", ["identity", "gzip"])
+    def test_large_sse_payload_through_gzip_middleware(self, authed, accept_encoding):
+        from utils.other.response_gzip import GatedGZipMiddleware
+
+        app = FastAPI()
+        app.add_middleware(GatedGZipMiddleware)
+        app.include_router(mcp_sse.router)
+        gzip_client = TestClient(app)
+
+        items = [
+            {
+                "id": f"item-{i}",
+                "description": f"Follow up #{i} " + ("a" * 700),
+                "completed": i % 2 == 0,
+            }
+            for i in range(30)
+        ]
+        with patch.object(mcp_transport, "execute_tool", return_value={"action_items": items}):
+            response = _post(
+                gzip_client,
+                "/v1/mcp",
+                _tool_call("get_action_items", {"limit": 50}),
+                accept="text/event-stream",
+                **{"accept-encoding": accept_encoding},
+            )
+        assert response.status_code == 200
+        assert response.headers.get("transfer-encoding", "").lower() != "chunked"
+        assert "connection" not in response.headers
+        content_length = int(response.headers["content-length"])
+        if response.headers.get("content-encoding") == "gzip":
+            assert accept_encoding == "gzip"
+            assert 0 < content_length < len(response.content)
+        else:
+            assert content_length == len(response.content)
+        assert len(response.content) > 20_000
+        assert response.text.startswith("event: message\ndata: ")
+        assert response.text.endswith("\n\n")
+        frame = next(line for line in response.text.splitlines() if line.startswith("data: "))
+        parsed = json.loads(frame[len("data: ") :])
+        assert parsed["result"]["structuredContent"]["action_items"] == items
+
+    def test_sse_batch_and_error_set_content_length(self, client, authed):
+        batch = _post(
+            client,
+            "/v1/mcp",
+            [_msg("ping", 1), _msg("ping", 2)],
+            accept="text/event-stream",
+            **{"mcp-protocol-version": "2025-03-26"},
+        )
+        assert batch.status_code == 200
+        assert int(batch.headers["content-length"]) == len(batch.content)
+        assert batch.headers.get("transfer-encoding", "").lower() != "chunked"
+        assert "connection" not in batch.headers
+        batch_frames = [line for line in batch.text.splitlines() if line.startswith("data: ")]
+        assert [json.loads(line[len("data: ") :])["id"] for line in batch_frames] == [1, 2]
+
+        error_resp = _post(
+            client,
+            "/v1/mcp",
+            [_msg("ping", 1)],
+            accept="text/event-stream",
+            **{"mcp-protocol-version": "2026-07-28"},
+        )
+        assert error_resp.status_code == 200
+        assert int(error_resp.headers["content-length"]) == len(error_resp.content)
+        assert error_resp.headers.get("transfer-encoding", "").lower() != "chunked"
+        assert "connection" not in error_resp.headers
+        error_frame = next(line for line in error_resp.text.splitlines() if line.startswith("data: "))
+        assert "error" in json.loads(error_frame[len("data: ") :])
 
     def test_json_default_when_no_sse_accept(self, client, authed):
         response = _post(client, "/v1/mcp", _msg("ping"))
@@ -1214,7 +1380,10 @@ class TestOAuthResourceCanonicalization:
         import config.mcp_scopes as config_scopes
         import utils.mcp_scopes as util_scopes
 
-        assert mcp_oauth_db.SUPPORTED_SCOPES is config_scopes.MCP_FULL_ACCESS_SCOPES
+        # The OAuth server advertises everything requestable, which includes the
+        # opt-in cleanup scope; the default grant deliberately does not.
+        assert mcp_oauth_db.SUPPORTED_SCOPES is config_scopes.MCP_SUPPORTED_SCOPES
+        assert util_scopes.MCP_SUPPORTED_SCOPES is config_scopes.MCP_SUPPORTED_SCOPES
         assert util_scopes.MCP_FULL_ACCESS_SCOPES is config_scopes.MCP_FULL_ACCESS_SCOPES
         assert util_scopes.MCP_FULL_ACCESS_SCOPES == [
             "memories.read",
@@ -1226,7 +1395,10 @@ class TestOAuthResourceCanonicalization:
             "chat.read",
             "screen_activity.read",
             "people.read",
+            "people.rename",
         ]
+        assert config_scopes.MCP_OPT_IN_SCOPES == ["people.cleanup"]
+        assert "people.cleanup" not in util_scopes.MCP_FULL_ACCESS_SCOPES
 
     def test_sse_suffixed_env_resource_is_canonicalized(self, monkeypatch):
         """A stale ``/v1/mcp/sse`` MCP_RESOURCE_URL must still advertise the
@@ -1287,6 +1459,19 @@ class TestRestRegistrySharing:
 
 
 class TestProfileAndScreenOutputVariants:
+    def test_profile_provenance_is_optional_for_older_profiles(self):
+        from utils.mcp_server.handlers import profile
+
+        spec = next(s for s in TOOL_SPECS if s.name == "get_user_profile")
+        row = {"profile_text": "p", "source_memory_ids": ["mem_a", "mem_b"], "private": True}
+        with patch.object(profile.users_db, "get_ai_user_profile", return_value=row):
+            result = profile.get_user_profile("u1", {})
+            assert result["source_memory_ids"] == ["mem_a", "mem_b"]
+            assert "private" not in result
+            Draft202012Validator(spec.output_schema).validate(result)
+            del row["source_memory_ids"]
+            assert profile.get_user_profile("u1", {})["source_memory_ids"] == []
+
     def test_profile_success_variants_validate(self):
         spec = next(s for s in TOOL_SPECS if s.name == "get_user_profile")
         validator = Draft202012Validator(spec.output_schema)

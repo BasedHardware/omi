@@ -63,7 +63,8 @@ actor TaskPrioritizationService {
     guard APIKeyService.keysAvailable || !geminiClientInitAttempted else { return nil }
     geminiClientInitAttempted = true
     do {
-      let client = try GeminiClient(model: ModelQoS.Gemini.lightweight, workload: .maintenance)
+      let client = try GeminiClient(
+        model: ModelQoS.Gemini.lightweight, lane: .taskPrioritization, workload: .maintenance)
       geminiClient = client
       return client
     } catch {
@@ -109,26 +110,12 @@ actor TaskPrioritizationService {
       log("TaskPrioritize: Canonical or unresolved mode; staged ranking skipped")
       return
     }
-    // Regenerate AI user profile if >24h old (runs daily)
-    await regenerateProfileIfNeeded()
-
     if runPolicy.shouldStartScheduledRun(
       now: Date(),
       lastSuccessfulRun: lastFullRunTime,
       lastAttempt: lastFullAttemptTime
     ) {
       await runFullRescore()
-    }
-  }
-
-  /// Check if the AI user profile needs regeneration (>24h old) and regenerate if so
-  private func regenerateProfileIfNeeded() async {
-    guard await AIUserProfileService.shared.shouldGenerate() else { return }
-    do {
-      _ = try await AIUserProfileService.shared.generateProfile()
-      log("TaskPrioritize: Regenerated AI user profile (daily)")
-    } catch {
-      log("TaskPrioritize: AI user profile generation failed: \(error.localizedDescription)")
     }
   }
 
@@ -145,6 +132,10 @@ actor TaskPrioritizationService {
   /// the ones that need re-ranking. A persisted attempt time prevents a failed
   /// model response from being retried by every five-minute scheduler check.
   private func runFullRescore() async {
+    await RecordingOwnerScope.forCurrentSession { await rescoreStagedTasks() }
+  }
+
+  private func rescoreStagedTasks() async {
     guard await legacyRankingEnabled() else {
       log("TaskPrioritize: Canonical or unresolved mode; staged ranking skipped")
       return
@@ -340,6 +331,7 @@ actor TaskPrioritizationService {
       do {
         let applied: Bool =
           try await TaskLegacyEffectGate.live.perform(.ranking) {
+            try RecordingOwnerScope.requireAuthorization()
             try await StagedTaskStorage.shared.applySelectiveReranking(reranks)
             return true
           } ?? false

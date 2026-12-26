@@ -8,6 +8,8 @@ import 'package:omi/startup/boot_recovery.dart';
 import 'package:omi/startup/boot_recovery_app.dart';
 import 'package:omi/startup_failure_app.dart';
 
+import '../support/temp_dir_cleanup.dart';
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   late BootRecovery recovery;
@@ -53,7 +55,7 @@ void main() {
       expect(upgrades, hasLength(2));
       expect(upgrades.every((row) => row['state'] == 'needed'), isTrue);
     } finally {
-      await directory.delete(recursive: true);
+      await deleteTempDirQuietly(directory);
     }
   });
 
@@ -83,7 +85,7 @@ void main() {
       await recovery.countInterruptedBoot(journal);
       expect(recovery.count, 1);
     } finally {
-      await directory.delete(recursive: true);
+      await deleteTempDirQuietly(directory);
     }
   });
 
@@ -97,7 +99,25 @@ void main() {
       await recovery.countInterruptedBoot(journal);
       expect(recovery.count, 0);
     } finally {
-      await directory.delete(recursive: true);
+      await deleteTempDirQuietly(directory);
+    }
+  });
+
+  test('a finished boot stays finished after a long session of journal entries', () async {
+    final directory = await Directory.systemTemp.createTemp('boot-recovery-');
+    try {
+      final journal = BootJournal(documents: () async => directory);
+      await journal.record('boot', 'begin');
+      await journal.record('resolve_auth', 'completed');
+      await journal.record('boot', 'completed');
+      for (var i = 0; i < BootJournal.capacity * 2; i++) {
+        await journal.record('flutter_error', 'observed');
+      }
+      expect(await journal.read(), hasLength(BootJournal.capacity));
+      await recovery.countInterruptedBoot(journal);
+      expect(recovery.count, 0);
+    } finally {
+      await deleteTempDirQuietly(directory);
     }
   });
 
@@ -110,7 +130,7 @@ void main() {
       await recovery.countInterruptedBoot(journal);
       expect(recovery.failingStage, 'resolve_auth');
     } finally {
-      await directory.delete(recursive: true);
+      await deleteTempDirQuietly(directory);
     }
   });
 
@@ -127,8 +147,30 @@ void main() {
       expect(recovery.count, 3);
       expect(recovery.shouldRecover, isTrue);
     } finally {
-      await directory.delete(recursive: true);
+      await deleteTempDirQuietly(directory);
     }
+  });
+
+  test('recovery mode is reported once, by the next full start', () async {
+    final reported = <String>[];
+    await recovery.reportRecovery(reported.add);
+    expect(reported, isEmpty);
+
+    await recovery.recoveryEntered('bind_owner');
+    // The app closed in recovery mode: a new process reads the same preferences.
+    final nextStart = BootRecovery(await SharedPreferences.getInstance());
+    await nextStart.fullBootSucceeded();
+    await nextStart.reportRecovery(reported.add);
+    await nextStart.reportRecovery(reported.add);
+    expect(reported, ['bind_owner']);
+  });
+
+  test('a report that throws does not fail the start, and is kept for the next one', () async {
+    await recovery.recoveryEntered('bind_owner');
+    await recovery.reportRecovery((_) => throw StateError('analytics is not ready'));
+    final reported = <String>[];
+    await recovery.reportRecovery(reported.add);
+    expect(reported, ['bind_owner']);
   });
 
   testWidgets('recovery screen shows banner and full-startup retry', (tester) async {
