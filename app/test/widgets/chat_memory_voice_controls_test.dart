@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:provider/provider.dart';
@@ -16,6 +18,8 @@ import 'package:omi/providers/integration_provider.dart';
 import 'package:omi/providers/message_provider.dart';
 import 'package:omi/providers/voice_recorder_provider.dart';
 import 'package:omi/utils/platform/platform_manager.dart';
+
+import '../support/signed_in_accounts.dart';
 
 class _SilentMessages extends MessageProvider {
   @override
@@ -68,7 +72,8 @@ void main() {
     PlatformManager.initializeForLocalHarness();
   });
 
-  Future<void> pumpChat(WidgetTester tester, _VoiceState voice, {List<ServerMessage> messages = const []}) async {
+  Future<void> pumpChat(WidgetTester tester, VoiceRecorderProvider voice,
+      {List<ServerMessage> messages = const []}) async {
     final provider = _SilentMessages()..messages = messages;
     await tester.pumpWidget(MaterialApp(
       localizationsDelegates: AppLocalizations.localizationsDelegates,
@@ -127,6 +132,20 @@ void main() {
       expect(voice.transcriptions, 0);
     });
   }
+
+  testWidgets('opening chat offers the note its account could not send in an earlier run', (tester) async {
+    SignedInAccounts.install('reader');
+    final folder = Directory.systemTemp.createTempSync('chat_saved_note_');
+    addTearDown(() => folder.deleteSync(recursive: true));
+    final note = File('${folder.path}/note.wav')..writeAsBytesSync([1, 2, 3]);
+    await SharedPreferencesUtil().saveString('voice_recorder_pending_wav_path:reader', note.path);
+    final voice = VoiceRecorderProvider();
+    addTearDown(voice.dispose);
+    expect(voice.isActive, isFalse);
+
+    await pumpChat(tester, voice);
+    expect(find.text('Recording found'), findsOneWidget);
+  });
 
   testWidgets('Latest appears on scroll, hides after idle and reappears on activity', (tester) async {
     tester.view.physicalSize = const Size(390, 844);

@@ -42,13 +42,15 @@ class LimitlessBatchAudioWriter(context: Context) : BaseBatchAudioWriter(context
     /**
      * Append the opus frames extracted from one flash page. [pageTimestampMs] is the
      * pendant-clock capture time of that page. Returns true once the frames are
-     * written (durability requires a subsequent [sync] before ACK).
+     * written (durability requires a subsequent [sync] before ACK). [uid] is the account
+     * signed in when the page arrived.
      */
-    fun append(frames: List<ByteArray>, pageTimestampMs: Long): Boolean {
+    fun append(frames: List<ByteArray>, pageTimestampMs: Long, uid: String): Boolean {
         if (frames.isEmpty()) return true
         val now = System.currentTimeMillis()
 
         synchronized(lock) {
+            closeIfAccountChangedLocked(uid)
             // Pendant clock sanity: pages recorded before the first msg6 time-sync carry
             // a bogus epoch. Inside an open session inherit the last valid timestamp so a
             // bogus page can't fake a session gap; otherwise fall back to drain wall-clock.
@@ -67,13 +69,9 @@ class LimitlessBatchAudioWriter(context: Context) : BaseBatchAudioWriter(context
             if (!isOpenLocked) {
                 val dir = stringPref("batchAudioDir")
                 if (dir.isEmpty()) return false
-                var startSec = ts / 1000
-                // A finalize replaces an existing same-name .bin — never reuse a taken name.
-                while (File(dir, "audio_${DEVICE_MARKER}_opus_fs320_16000_1_fs320_${startSec}.bin").exists()) {
-                    startSec++
-                }
+                val startSec = ts / 1000
                 val name = "audio_${DEVICE_MARKER}_opus_fs320_16000_1_fs320_${startSec}.bin$PART_SUFFIX"
-                if (!openLocked(dir, name, startSec, now)) return false // storage full or open failed
+                if (!openLocked(dir, name, startSec, now, uid)) return false // storage full or open failed
             }
 
             if (!writeFramesLocked(frames)) return false

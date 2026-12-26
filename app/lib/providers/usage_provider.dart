@@ -593,18 +593,24 @@ class UsageProvider with ChangeNotifier {
     if (!mayOfferNewOwnerPrice && _newOwnerOffer?.state != NewOwnerOfferState.open) {
       return Future.value(_newOwnerOffer);
     }
+    final generation = _sessionGeneration;
     return _newOwnerOfferRead ??= (read ?? payment_api.getNewOwnerOffer)().then((offer) {
+      if (generation != _sessionGeneration) return null;
       if (offer != null && offer != _newOwnerOffer) {
         _newOwnerOffer = offer;
         notifyListeners();
       }
       return _newOwnerOffer;
-    }).whenComplete(() => _newOwnerOfferRead = null);
+    }).whenComplete(() {
+      if (generation == _sessionGeneration) _newOwnerOfferRead = null;
+    });
   }
 
   /// Opens the window as the offer is about to be shown. Null when it could not be opened: then it is not shown.
   Future<NewOwnerOffer?> startNewOwnerOffer({Future<NewOwnerOffer?> Function()? start}) async {
+    final generation = _sessionGeneration;
     final offer = await (start ?? payment_api.startNewOwnerOffer)();
+    if (generation != _sessionGeneration) return null;
     if (offer != null) {
       _newOwnerOffer = offer;
       notifyListeners();
@@ -698,6 +704,7 @@ class UsageProvider with ChangeNotifier {
     _availablePlans = null;
     _playOffers = null;
     _newOwnerOffer = null;
+    _newOwnerOfferRead = null;
     _playPendingSent = false;
     _error = null;
     _subscriptionReadFailed = false;
@@ -1110,6 +1117,21 @@ class UsageProvider with ChangeNotifier {
   }
 
   // Payment-related methods
+  /// Marks a payment call as running and returns the session it belongs to. Its answer may set the shared
+  /// error, and end the busy state, only in that session: by then the next account can have a call of its own.
+  int _beginPayment() {
+    _isPaymentLoading = true;
+    _error = null;
+    notifyListeners();
+    return _sessionGeneration;
+  }
+
+  void _endPayment(int session) {
+    if (session != _sessionGeneration) return;
+    _isPaymentLoading = false;
+    notifyListeners();
+  }
+
   Future<void> refreshAfterCancelOffer({required bool priceChanged}) async {
     final session = _sessionGeneration;
     await fetchSubscription(fresh: true);
@@ -1152,15 +1174,12 @@ class UsageProvider with ChangeNotifier {
   Future<bool> cancelUserSubscription({String? reason, String? reasonDetails}) async {
     if (_isPaymentLoading) return false;
 
-    final generation = _sessionGeneration;
     final canceledId = _subscription?.subscription.stripeSubscriptionId;
-    _isPaymentLoading = true;
-    _error = null;
-    notifyListeners();
+    final session = _beginPayment();
 
     try {
       final success = await cancelSubscription(reason: reason, reasonDetails: reasonDetails);
-      if (generation != _sessionGeneration) return false;
+      if (session != _sessionGeneration) return false;
       final current = _subscription;
       if (success && current != null && canceledId != null && current.subscription.stripeSubscriptionId == canceledId) {
         _subscriptionMutationGeneration++;
@@ -1173,36 +1192,32 @@ class UsageProvider with ChangeNotifier {
       }
       return success;
     } catch (e) {
-      _error = 'Failed to cancel subscription. Please try again later.';
+      if (session == _sessionGeneration) _error = 'Failed to cancel subscription. Please try again later.';
       Logger.debug('Error canceling subscription: $e');
       return false;
     } finally {
-      _isPaymentLoading = false;
-      notifyListeners();
+      _endPayment(session);
     }
   }
 
   Future<Map<String, dynamic>?> upgradeUserSubscription({required String priceId, String? promotionCode}) async {
     if (_isPaymentLoading) return null;
 
-    _isPaymentLoading = true;
-    _error = null;
-    notifyListeners();
+    final session = _beginPayment();
 
     try {
       final result = await upgradeSubscription(priceId: priceId, promotionCode: promotionCode);
-      if (result != null && result['error'] != true) {
+      if (session == _sessionGeneration && result != null && result['error'] != true) {
         await fetchSubscription(fresh: true);
         await loadAvailablePlans();
       }
       return result;
     } catch (e) {
-      _error = 'Failed to upgrade subscription. Please try again later.';
+      if (session == _sessionGeneration) _error = 'Failed to upgrade subscription. Please try again later.';
       Logger.debug('Error upgrading subscription: $e');
       return null;
     } finally {
-      _isPaymentLoading = false;
-      notifyListeners();
+      _endPayment(session);
     }
   }
 
@@ -1218,9 +1233,7 @@ class UsageProvider with ChangeNotifier {
       return null;
     }
 
-    _isPaymentLoading = true;
-    _error = null;
-    notifyListeners();
+    final session = _beginPayment();
 
     try {
       final sessionData = await createCheckoutSession(
@@ -1231,32 +1244,28 @@ class UsageProvider with ChangeNotifier {
           superwallPaywall: superwallPaywall);
       return sessionData;
     } catch (_) {
-      _error = 'Failed to create checkout session. Please try again later.';
+      if (session == _sessionGeneration) _error = 'Failed to create checkout session. Please try again later.';
       CheckoutFailure(CheckoutFailureCode.unexpected, superwall: superwallPaywall).report();
       return null;
     } finally {
-      _isPaymentLoading = false;
-      notifyListeners();
+      _endPayment(session);
     }
   }
 
   Future<Map<String, String>?> openCustomerPortal() async {
     if (_isPaymentLoading) return null;
 
-    _isPaymentLoading = true;
-    _error = null;
-    notifyListeners();
+    final session = _beginPayment();
 
     try {
       final sessionData = await createCustomerPortalSession();
       return sessionData;
     } catch (e) {
-      _error = 'Failed to open customer portal. Please try again.';
+      if (session == _sessionGeneration) _error = 'Failed to open customer portal. Please try again.';
       Logger.debug('Error opening customer portal: $e');
       return null;
     } finally {
-      _isPaymentLoading = false;
-      notifyListeners();
+      _endPayment(session);
     }
   }
 }

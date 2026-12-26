@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/backend/schema/conversation.dart';
 import 'package:omi/backend/schema/person.dart';
+import 'package:omi/services/auth/auth_token_result.dart';
 import 'package:omi/services/capture/empty_recording_notice.dart';
 
 abstract interface class CaptureExternalActions {
@@ -11,6 +12,8 @@ abstract interface class CaptureExternalActions {
 
   String? get topConversationId;
 
+  /// [onDispatch] hears true as the first byte of the question leaves the phone (if it throws, none does),
+  /// and false once the server has refused that try.
   Future<VoiceQuestionResult> sendVoiceMessageStreamToServer(
     List<List<int>> data, {
     required VoidCallback onFirstChunkRecived,
@@ -18,6 +21,8 @@ abstract interface class CaptureExternalActions {
     required BleAudioCodec codec,
     required bool playResponseAudio,
     String? source,
+    AuthSessionSnapshot? session,
+    void Function(bool leaving)? onDispatch,
   });
 
   void addProcessingConversation(ServerConversation conversation);
@@ -100,8 +105,10 @@ class NoopCaptureExternalActions implements CaptureExternalActions {
     required BleAudioCodec codec,
     required bool playResponseAudio,
     String? source,
+    AuthSessionSnapshot? session,
+    void Function(bool leaving)? onDispatch,
   }) async =>
-      const VoiceQuestionResult.failed(VoiceQuestionFailure.unavailable);
+      const VoiceQuestionResult.failed(VoiceQuestionFailure.unavailable, notSent: true);
 
   @override
   void addProcessingConversation(ServerConversation conversation) {}

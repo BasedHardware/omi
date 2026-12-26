@@ -18,6 +18,7 @@ import java.io.RandomAccessFile
  *    Dart scanner (which only ingests `*.bin`) never sees a half-written file
  *  - periodic fsync for crash durability, plus an explicit fsync barrier
  *  - stale `.bin.part` recovery after a crashed process
+ *  - the owner stamp written beside each file before its first byte ([NativeRecordingOwner])
  *  - free-space guard (pause + `flutter.batchStorageFull` flag instead of failing)
  *  - `onBatchRecordingFinalized` Pigeon notify so the recordings list rescans
  *
@@ -54,6 +55,7 @@ abstract class BaseBatchAudioWriter internal constructor(
     private var raf: RandomAccessFile? = null
     private val frameEncoder = BatchFrameEncoder()
     private var currentFile: File? = null
+    private var currentOwner: String? = null
 
     protected var currentStartSec: Long = 0
         private set
@@ -76,14 +78,26 @@ abstract class BaseBatchAudioWriter internal constructor(
         synchronized(lock) { closeCurrentLocked(reason) }
     }
 
+    /** Publish what an earlier process left unfinished: after offline capture is turned off there may
+     *  be no next file to do it. The Dart intake judges a recording that names no owner. */
+    fun recoverInterrupted(dirPath: String = stringPref("batchAudioDir")) {
+        synchronized(lock) {
+            val dir = File(dirPath)
+            if (recovered || isOpenLocked || dirPath.isEmpty() || !dir.isDirectory) return
+            recoverStalePartFiles(dir)
+        }
+    }
+
     // ── File lifecycle (caller holds [lock]) ──
 
     /**
-     * Open [fileName] (a `.bin.part` name produced by the subclass) inside [dirPath]
-     * for appending. Returns false when the directory can't be created, storage is
-     * low (guard engaged), or the open fails — the caller drops the frames.
+     * Open [fileName] (a `.bin.part` name produced by the subclass) inside [dirPath], or the next
+     * second's name if a recording has it. [owner] is the account its first packet was accepted
+     * under: empty when nobody was signed in, null when the subclass names the owner itself.
+     * Returns false when the directory can't be created, storage is low (guard engaged), or the
+     * open fails — the caller drops the frames.
      */
-    protected fun openLocked(dirPath: String, fileName: String, startSec: Long, nowMs: Long): Boolean {
+    protected fun openLocked(dirPath: String, fileName: String, startSec: Long, nowMs: Long, owner: String?): Boolean {
         if (raf != null) return true
 
         val dir = File(dirPath)
@@ -110,35 +124,48 @@ abstract class BaseBatchAudioWriter internal constructor(
             setStorageFullFlag(false)
         }
 
-        val file = File(dir, fileName)
+        val audio = unusedAudio(File(dir, fileName.removeSuffix(PART_SUFFIX)))
+        val file = File(audio.path + PART_SUFFIX)
         return try {
-            val out = openFile(file)
-            try {
-                if (out.length() > 0) {
-                    BatchFrameEncoder.recover(out)
-                    out.fd.sync()
-                }
-            } catch (error: Exception) {
-                runCatching { out.close() }
-                throw error
-            }
-            raf = out
+            NativeRecordingOwner.write(audio, owner)
+            raf = openFile(file)
             currentFile = file
+            currentOwner = owner
             currentStartSec = startSec
-            currentBytes = out.length()
+            currentBytes = 0
             contentsTrusted = true
             currentFrames = 0
             lastFsyncMs = nowMs
             runCatching { onOpenedLocked(file) }
                 .onFailure { error -> log(Log.WARN, "metadata hook failed: ${error.javaClass.simpleName}") }
-            log(Log.INFO, "opened batch file $fileName")
+            log(Log.INFO, "opened batch file ${file.name}")
             true
         } catch (e: Exception) {
-            log(Log.ERROR, "open failed for $fileName: ${e.message}")
-            raf = null
-            currentFile = null
+            log(Log.ERROR, "open failed for ${file.name}: ${e.message}")
+            deleteRecordingSidecars(file)
             false
         }
+    }
+
+    /** [audio], or the next second nobody used: a finished, unfinished or stamped recording keeps its name. */
+    private tailrec fun unusedAudio(audio: File): File {
+        val taken = audio.exists() || File(audio.path + PART_SUFFIX).exists() || NativeRecordingOwner.stamp(audio).exists()
+        if (!taken) return audio
+        val name = audio.name.removeSuffix(".bin")
+        val next = name.substringAfterLast('_').toLong() + 1
+        return unusedAudio(File(audio.parentFile, "${name.substringBeforeLast('_')}_$next.bin"))
+    }
+
+    /** Give a complete part its final name, never that of a finished recording. Null when the rename fails. */
+    private fun publish(part: File): File? {
+        val audio = File(part.path.removeSuffix(PART_SUFFIX))
+        return (if (audio.exists()) unusedAudio(audio) else audio).takeIf(part::renameTo)
+    }
+
+    /** The next account's audio never joins an open file. A sign-out alone leaves the file to its owner.
+     *  [uid] is the account the next packet was accepted under. */
+    protected fun closeIfAccountChangedLocked(uid: String?) {
+        if (isOpenLocked && !uid.isNullOrEmpty() && uid != currentOwner) closeCurrentLocked("account_changed")
     }
 
     /** Append frames with the length-prefixed layout. On failure the current file is
@@ -185,6 +212,10 @@ abstract class BaseBatchAudioWriter internal constructor(
         val out = raf
         if (out != null) {
             val partFile = currentFile
+            // A stamp that could not be written when the file opened gets a second try.
+            if (partFile != null && currentBytes > 0) {
+                NativeRecordingOwner.write(File(partFile.path.removeSuffix(PART_SUFFIX)), currentOwner)
+            }
             var synced = true
             try {
                 out.fd.sync()
@@ -201,8 +232,8 @@ abstract class BaseBatchAudioWriter internal constructor(
                     log(Log.WARN, "rollback failed — leaving ${partFile.name} pending repair")
                 } else if (currentBytes > 0 && synced) {
                     // Atomically promote .bin.part -> .bin so it becomes ingestable.
-                    val finalFile = File(partFile.parentFile, partFile.name.removeSuffix(PART_SUFFIX))
-                    if (partFile.renameTo(finalFile)) {
+                    val finalFile = publish(partFile)
+                    if (finalFile != null) {
                         log(Log.INFO, "finalized ${finalFile.name} ($currentFrames frames, $currentBytes bytes, reason=$reason)")
                         onFinalizedLocked(finalFile, reason)
                     } else {
@@ -215,11 +246,12 @@ abstract class BaseBatchAudioWriter internal constructor(
                     log(Log.WARN, "close fsync failed — leaving ${partFile.name} unfinalized")
                 } else {
                     partFile.delete() // nothing written — drop the empty placeholder
-                    deleteRecordingGeolocationSidecars(partFile)
+                    deleteRecordingSidecars(partFile)
                 }
             }
             raf = null
             currentFile = null
+            currentOwner = null
             currentStartSec = 0
             currentBytes = 0
             currentFrames = 0
@@ -255,11 +287,10 @@ abstract class BaseBatchAudioWriter internal constructor(
                     continue
                 }
                 if (completeBytes > 0L) {
-                    val finalFile = File(dir, p.name.removeSuffix(PART_SUFFIX))
-                    if (p.renameTo(finalFile)) log(Log.INFO, "recovered stale batch file -> ${finalFile.name}")
+                    publish(p)?.let { log(Log.INFO, "recovered stale batch file -> ${it.name}") }
                 } else {
                     p.delete()
-                    deleteRecordingGeolocationSidecars(p)
+                    deleteRecordingSidecars(p)
                 }
             }
         } catch (e: Exception) {
@@ -267,9 +298,10 @@ abstract class BaseBatchAudioWriter internal constructor(
         }
     }
 
-    private fun deleteRecordingGeolocationSidecars(partFile: File) {
+    private fun deleteRecordingSidecars(partFile: File) {
         val audioPath = partFile.path.removeSuffix(PART_SUFFIX)
         if (File(audioPath).exists()) return
+        NativeRecordingOwner.stamp(File(audioPath)).delete()
         File(audioPath + NATIVE_BATCH_GEOLOCATION_SIDECAR_SUFFIX).delete()
         File(audioPath + NATIVE_BATCH_GEOLOCATION_SIDECAR_SUFFIX + PART_SUFFIX).delete()
     }

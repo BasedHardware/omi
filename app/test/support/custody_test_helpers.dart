@@ -4,6 +4,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/backend/schema/conversation.dart';
+import 'package:omi/services/wals/legacy_recording_owners.dart';
 import 'package:omi/services/wals/local_wal_sync.dart';
 import 'package:omi/services/wals/sync_rate_limiter.dart';
 import 'package:omi/services/wals/sync_upload_gate.dart';
@@ -17,11 +18,14 @@ class CustodyListener implements IWalSyncListener {
   void onWalSynced(Wal wal, {ServerConversation? conversation}) {}
 }
 
+/// Documents of a phone whose records were read and name only 'owner'.
 Future<Directory> custodyDirectory() async {
   TestWidgetsFlutterBinding.ensureInitialized();
   SharedPreferences.setMockInitialValues({});
   await SharedPreferencesUtil.init();
   SharedPreferencesUtil().uid = 'owner';
+  LegacyRecordingOwners.forget();
+  LegacyRecordingOwners.soleAccount = 'owner';
   SyncRateLimiter.instance.clear();
   final dir = await Directory.systemTemp.createTemp('custody_test_');
   await SharedPreferencesUtil().saveString('batchAudioDir', dir.path);

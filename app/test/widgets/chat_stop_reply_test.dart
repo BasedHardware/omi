@@ -19,6 +19,7 @@ import 'package:omi/providers/home_provider.dart';
 import 'package:omi/providers/integration_provider.dart';
 import 'package:omi/providers/message_provider.dart';
 import 'package:omi/providers/voice_recorder_provider.dart';
+import 'package:omi/services/auth_service.dart';
 import 'package:omi/utils/platform/platform_manager.dart';
 
 ServerMessage _textMessage(String id, DateTime createdAt, String text, MessageSender sender) {
@@ -40,6 +41,15 @@ class _OlderSessions extends ChatSessionsApi {
 
 class _QuietMessages extends MessageProvider {
   _QuietMessages(ChatSessionsApi sessions) : super(sessionsApi: sessions);
+
+  /// Holds a stop that was asked for.
+  Future<void>? stopping;
+
+  @override
+  Future<void> stopReply({bool superseded = false}) async {
+    await super.stopReply(superseded: superseded);
+    await stopping;
+  }
 
   @override
   Future<void> fetchChatApps() async {}
@@ -139,6 +149,45 @@ void main() {
     expect(provider.canStopReply, isFalse);
     expect(find.byKey(const ValueKey('omi.chat.stop')), findsNothing);
   });
+
+  for (final during in [false, true]) {
+    testWidgets('a message is not sent once its account has left${during ? ' while the reply before it stops' : ''}',
+        (tester) async {
+      addTearDown(() => AuthService.instance.handleAuthUserChanged(null));
+      AuthService.instance.markAuthenticatedUser('first');
+      final sent = <String>[];
+      final stopped = Completer<void>();
+      final provider = _QuietMessages(_OlderSessions(const []))
+        ..chatSessionId = 'session-1'
+        ..stopping = stopped.future
+        ..replyStreamOverride = (text, {appId, filesId, context, chatSessionId}) async* {
+          sent.add(text);
+          yield ServerMessageChunk('r1', 'Searching', MessageChunkType.think);
+          await Completer<void>().future;
+        };
+      addTearDown(provider.dispose);
+      Future<void> send(String text) async {
+        await tester.enterText(find.byKey(const ValueKey('omi.chat.input')), text);
+        await tester.pump();
+        await tester.tap(find.byKey(const ValueKey('omi.chat.send')));
+        await tester.pump();
+      }
+
+      await tester.pumpWidget(_chat(provider));
+      await tester.pump();
+      if (during) await send('First words');
+      final before = [...sent];
+      if (!during) AuthService.instance.markAuthenticatedUser('second');
+      await send('Private words');
+      AuthService.instance.markAuthenticatedUser('second');
+      stopped.complete();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+
+      expect(sent, before);
+      expect(provider.messages.where((row) => row.text == 'Private words'), isEmpty);
+    });
+  }
 
   testWidgets('Stop with an empty composer ends a reply that is still thinking', (tester) async {
     tester.view.physicalSize = const Size(400, 1600);

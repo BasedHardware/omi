@@ -287,6 +287,10 @@ class AuthService {
   Object? _expirationOwner;
   bool _sessionExpired = false;
   int _sessionGeneration = 0;
+
+  /// How often an account has left this phone: signed out, expired or replaced. Unlike [_sessionGeneration]
+  /// it stands still while a sign-in settles, so the requests a sign-in starts are not lost.
+  int _departures = 0;
   String? _refreshUserUid;
 
   Stream<AuthSessionExpiredEvent> get sessionExpiredEvents => _sessionExpiredController.stream;
@@ -319,6 +323,14 @@ class AuthService {
     if (uid.isEmpty || _refreshUserUid != uid) return null;
     final session = AuthSessionSnapshot(ownerUid: uid, generation: _sessionGeneration);
     return isSessionSnapshotCurrent(session) ? session : null;
+  }
+
+  /// The check for work the account signed in now is starting: false once that account has left, also after
+  /// it has signed in again. Only reads.
+  bool Function() sameSession() {
+    final uid = signingUid;
+    final departures = _departures;
+    return () => departures == _departures && signingUid == uid;
   }
 
   /// Profile data belongs to this exact authenticated session, not a cache left by another account.
@@ -466,6 +478,7 @@ class AuthService {
 
   Future<void> signOut() => runAccountMutation(() async {
         await _prepareSiriBestEffort();
+        _departures++;
         _invalidateRefreshes();
         _clearCachedIdentityAndAuth();
         await _tokenGateway.signOut();
@@ -492,11 +505,13 @@ class AuthService {
   void handleAuthUserChanged(String? uid) {
     if (_refreshUserUid == uid) return;
     final restoringSameAccount = _refreshUserUid == null && uid == SharedPreferencesUtil().uid;
+    if (_refreshUserUid != null) _departures++;
     _refreshUserUid = uid;
     _invalidateRefreshes(clearPhoneFirstAllowance: !restoringSameAccount);
   }
 
   void markAuthenticatedUser(String uid) {
+    if (_refreshUserUid != null && _refreshUserUid != uid) _departures++;
     _refreshUserUid = uid;
     _sessionExpired = false;
     _invalidateRefreshes();
@@ -768,6 +783,7 @@ class AuthService {
     final owner = Object();
     _expirationOwner = owner;
     _sessionExpired = true;
+    _departures++;
     _invalidateRefreshes();
     final generation = _sessionGeneration;
     _clearCachedIdentityAndAuth();

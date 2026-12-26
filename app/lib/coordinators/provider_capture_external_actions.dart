@@ -17,6 +17,7 @@ import 'package:omi/providers/episode_provider.dart';
 import 'package:omi/providers/message_provider.dart';
 import 'package:omi/providers/people_provider.dart';
 import 'package:omi/providers/usage_provider.dart';
+import 'package:omi/services/auth/auth_token_result.dart';
 import 'package:omi/services/capture/capture_external_actions.dart';
 import 'package:omi/services/capture/empty_recording_notice.dart';
 import 'package:omi/services/capture/optimistic_processing.dart';
@@ -78,6 +79,8 @@ class ProviderCaptureExternalActions implements CaptureExternalActions {
     required BleAudioCodec codec,
     required bool playResponseAudio,
     String? source,
+    AuthSessionSnapshot? session,
+    void Function(bool leaving)? onDispatch,
   }) {
     return messageProvider.sendVoiceMessageStreamToServer(
       data,
@@ -86,6 +89,8 @@ class ProviderCaptureExternalActions implements CaptureExternalActions {
       codec: codec,
       playResponseAudio: playResponseAudio,
       source: source,
+      session: session,
+      onDispatch: onDispatch,
     );
   }
 

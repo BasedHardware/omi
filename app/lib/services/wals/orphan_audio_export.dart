@@ -7,11 +7,15 @@
 // the dry-run report or reclaim journal, or touches LocalWalSyncImpl's frame cache. Files stay where
 // they are with their custody unchanged (CUSTODY.md, "Files classified owner_unknown are retained").
 
+import 'dart:io';
+
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:omi/backend/preferences.dart';
+import 'package:omi/services/capture/watch_recording_receipt.dart';
+import 'package:omi/services/wals/legacy_recording_owners.dart';
 import 'package:omi/services/wals/local_wal_sync.dart';
 import 'package:omi/services/wals/recording_inventory.dart';
 import 'package:omi/utils/batch_recording.dart';
@@ -66,6 +70,16 @@ Future<List<OrphanAudioExportFile>> ownerUnknownAudioForExport(
     }
     if (!census.complete || census.summary['memory_snapshot_available'] != true) return const [];
     final files = <OrphanAudioExportFile>[];
+    await LegacyRecordingOwners.judge(census, await getApplicationDocumentsDirectory());
+    // A native recording kept back for another account, or for nobody, is not this account's to save.
+    Future<bool> mine(String path, BatchRecordingInfo info) async {
+      final file = File(path), name = p.basename(path);
+      if (!name.startsWith('audio_omibatch')) return true;
+      if (info.isWatch) return await watchRecordingOwner(file.parent, name) == uid;
+      final owners = await LegacyRecordingOwners.read(file.parent);
+      return await owners.resolve(file, name, uid, timerStart: info.timerStart) == uid;
+    }
+
     for (final file in census.orphans) {
       if ((file.classification == 'owner_unknown' || file.classification == 'expired') && file.info != null) {
         files.add(OrphanAudioExportFile(path: file.filePath, info: file.info!, bytes: file.bytes));
@@ -77,7 +91,9 @@ Future<List<OrphanAudioExportFile>> ownerUnknownAudioForExport(
       // one still being written exports what it holds so far.
       if (file.classification == 'working' && file.filePath.endsWith('.bin')) {
         final info = BatchRecordingInfo.fromFileName(p.basename(file.filePath));
-        if (info != null) files.add(OrphanAudioExportFile(path: file.filePath, info: info, bytes: file.bytes));
+        if (info != null && await mine(file.filePath, info)) {
+          files.add(OrphanAudioExportFile(path: file.filePath, info: info, bytes: file.bytes));
+        }
       }
     }
     // No recording row shows these: the index that listed them was set aside as damaged. Only
@@ -85,7 +101,7 @@ Future<List<OrphanAudioExportFile>> ownerUnknownAudioForExport(
     for (final file in census.quarantinedIndexAudio) {
       if (file.namesAnotherAccount) continue;
       final info = BatchRecordingInfo.fromFileName(p.basename(file.filePath));
-      if (info != null) {
+      if (info != null && (file.namesThisAccount && !info.isWatch || await mine(file.filePath, info))) {
         files.add(OrphanAudioExportFile(
             path: file.filePath, info: info, bytes: file.bytes, matchesAccount: file.namesThisAccount));
       }

@@ -47,6 +47,7 @@ import 'package:omi/providers/memories_provider.dart';
 import 'package:omi/pages/chat/widgets/chat_starters.dart';
 import 'package:omi/providers/usage_provider.dart';
 import 'package:omi/providers/voice_recorder_provider.dart';
+import 'package:omi/services/auth_service.dart';
 import 'package:omi/services/integrations/apple_health_service.dart';
 import 'package:omi/utils/l10n_extensions.dart';
 import 'package:omi/utils/other/temp.dart';
@@ -141,6 +142,9 @@ class ChatPageState extends State<ChatPage> with AutomaticKeepAliveClientMixin, 
   ChatPageContext? _chatScope;
   Timer? _draftSaveTimer;
 
+  /// False once the account this page was opened for has left; closing the page is part of that.
+  final _sameAccount = AuthService.instance.sameSession();
+
   @override
   bool get wantKeepAlive => true;
 
@@ -169,6 +173,7 @@ class ChatPageState extends State<ChatPage> with AutomaticKeepAliveClientMixin, 
     _measureComposer();
     SchedulerBinding.instance.addPostFrameCallback((_) async {
       if (!mounted) return;
+      unawaited(context.read<VoiceRecorderProvider>().checkPendingRecording());
       var provider = context.read<MessageProvider>();
       _messageProvider = provider;
       _reader = this;
@@ -248,7 +253,7 @@ class ChatPageState extends State<ChatPage> with AutomaticKeepAliveClientMixin, 
   }
 
   void _persistDraft() {
-    if (!mounted) return;
+    if (!mounted || !_sameAccount()) return;
     prefs.chatMessageDraft = textController.text;
   }
 
@@ -888,6 +893,7 @@ class ChatPageState extends State<ChatPage> with AutomaticKeepAliveClientMixin, 
   }
 
   _sendMessageUtil(String text) async {
+    if (!_sameAccount()) return;
     var provider = context.read<MessageProvider>();
     // A new message while Omi is still answering stops that reply first. The
     // earlier message stays in the thread, so the next reply sees both.
@@ -895,7 +901,7 @@ class ChatPageState extends State<ChatPage> with AutomaticKeepAliveClientMixin, 
       final draft = textController.text;
       textController.clear();
       await provider.stopReply(superseded: true);
-      if (!mounted) return;
+      if (!mounted || !_sameAccount()) return;
       if (provider.chatMutationInProgress) {
         if (textController.text.isEmpty) textController.text = draft;
         return;
@@ -936,6 +942,8 @@ class ChatPageState extends State<ChatPage> with AutomaticKeepAliveClientMixin, 
     final turn = ++_sendTurn;
     final messageCountBeforeReply = provider.messages.length;
     await provider.sendMessageStreamToServer(text, context: _chatScope);
+    // The composer and the saved draft are the next account's by now.
+    if (!_sameAccount()) return;
 
     // Plans sheet is shown reactively via _onMessageProviderChanged listener
 

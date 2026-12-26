@@ -91,11 +91,32 @@ class ActionItemNotificationHandler {
   }
 
   /// Cancel a scheduled notification for an action item
-  static Future<void> cancelNotification(String actionItemId) async {
+  static Future<void> cancelNotification(String actionItemId) => _cancel(notificationIdFor(actionItemId));
+
+  static Future<void> _cancel(int notificationId) async {
     try {
-      await _awesomeNotifications.cancel(notificationIdFor(actionItemId));
+      await _awesomeNotifications.cancel(notificationId);
     } catch (e) {
       Logger.debug('[ActionItem] Error cancelling notification: $e');
+    }
+  }
+
+  /// Cancels every task reminder the phone still holds, also one set before a restart or by a silent
+  /// push, which nothing in memory knows. Other scheduled notifications stay. Sign-out waits for this:
+  /// it never throws, and a list that takes too long is dropped, so a late one cannot cancel the
+  /// reminders of whoever signs in next. False when some may be left.
+  static Future<bool> cancelPendingReminders() async {
+    try {
+      final pending = await _awesomeNotifications.listScheduledNotifications().timeout(const Duration(seconds: 2));
+      await Future.wait([
+        for (final NotificationModel(:content) in pending)
+          if (content?.id case final id? when content?.payload?['action_item_id'] != null)
+            _awesomeNotifications.cancel(id),
+      ]).timeout(const Duration(seconds: 2));
+      return true;
+    } catch (e) {
+      Logger.debug('[ActionItem] Error cancelling pending reminders: $e');
+      return false;
     }
   }
 
@@ -175,12 +196,16 @@ class TaskReminders {
   TaskReminders({
     Future<bool> Function(ActionItemWithMetadata item)? sync,
     Future<void> Function(String id)? cancel,
+    Future<bool> Function()? cancelPending,
   })  : _sync = sync ?? (PlatformService.isMobile ? ActionItemNotificationHandler.syncReminder : (_) async => true),
         _cancel =
-            cancel ?? (PlatformService.isMobile ? ActionItemNotificationHandler.cancelNotification : (_) async {});
+            cancel ?? (PlatformService.isMobile ? ActionItemNotificationHandler.cancelNotification : (_) async {}),
+        _cancelPending = cancelPending ??
+            (PlatformService.isMobile ? ActionItemNotificationHandler.cancelPendingReminders : () async => true);
 
   final Future<bool> Function(ActionItemWithMetadata item) _sync;
   final Future<void> Function(String id) _cancel;
+  final Future<bool> Function() _cancelPending;
   final Map<String, (bool, DateTime?, String)> _synced = {};
 
   void sync(Iterable<ActionItemWithMetadata> items) {
@@ -189,7 +214,11 @@ class TaskReminders {
       if (_synced[item.id] == state) continue;
       _synced[item.id] = state;
       unawaited(_sync(item).then((ok) {
-        if (!ok && _synced[item.id] == state) _synced.remove(item.id);
+        if (!_synced.containsKey(item.id)) {
+          unawaited(_cancel(item.id)); // cancelled while it was being set
+        } else if (!ok && _synced[item.id] == state) {
+          _synced.remove(item.id);
+        }
       }));
     }
   }
@@ -199,5 +228,10 @@ class TaskReminders {
     unawaited(_cancel(id));
   }
 
-  void cancelAll() => _synced.keys.toList().forEach(cancel);
+  /// The account is leaving: cancels the reminders set here and every other one the phone still holds.
+  /// Its tasks set them again when it signs back in. False when some may be left.
+  Future<bool> cancelAll() {
+    _synced.keys.toList().forEach(cancel);
+    return _cancelPending();
+  }
 }

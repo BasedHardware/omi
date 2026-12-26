@@ -39,6 +39,7 @@ class RecordingOrphanCensus {
     this.owner,
     this.frameCache, {
     this.quarantinedIndexAudio = const [],
+    this.noOtherAccount = false,
   });
   Map<String, Object?>? _dryRun;
   Map<String, Object?>? get dryRun => _dryRun;
@@ -54,6 +55,9 @@ class RecordingOrphanCensus {
   final Map<String, FileStat> _directories;
   final List<_Metadata> _sources;
   final String owner;
+
+  /// Whether the active records were readable and no evidence named another account besides [owner].
+  final bool noOtherAccount;
   final OrphanAudioFrameCache frameCache;
   bool isDocumentsFile(OrphanAudioFile file) =>
       _directories.isNotEmpty && path.dirname(file.filePath) == _directories.keys.first;

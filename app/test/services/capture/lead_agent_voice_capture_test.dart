@@ -6,6 +6,7 @@ import 'package:flutter_test/flutter_test.dart';
 
 import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/models/voice_question_result.dart';
+import 'package:omi/services/auth/auth_token_result.dart';
 import 'package:omi/services/capture/capture_external_actions.dart';
 import 'package:omi/services/capture/lead_agent_voice_capture.dart';
 import 'package:omi/utils/app_channel.dart';
@@ -38,6 +39,8 @@ class _Asked extends NoopCaptureExternalActions {
     required BleAudioCodec codec,
     required bool playResponseAudio,
     String? source,
+    AuthSessionSnapshot? session,
+    void Function(bool leaving)? onDispatch,
   }) async {
     sources.add(source);
     firstChunk = onFirstChunkRecived;

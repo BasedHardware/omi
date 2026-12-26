@@ -69,6 +69,14 @@ Future<void> clearPreferencesForSignOut() async {
   await SharedPreferencesUtil().clear(keep: kPreferencesKeptOnSignOut);
 }
 
+/// "Use a Different Account" resets device settings. Keep evidence of other owners and preserve the
+/// exception for restored accounts until the server answers, just as on ordinary sign-out.
+Future<void> clearPreferencesForDifferentAccount() async {
+  await SharedPreferencesUtil().keepPairedDeviceReceipts();
+  await SharedPreferencesUtil().clear(
+      keep: const {SharedPreferencesUtil.pairedDeviceReceiptsKey, deletedAccountUidsKey, returnedAccountUidsKey});
+}
+
 /// Asks "Sign Out?" (destructive, confirmed every time). The message says what happens: sign in
 /// again; the paired device and app preferences stay on the phone.
 Future<bool> confirmSignOut(BuildContext context) => showOmiConfirm(

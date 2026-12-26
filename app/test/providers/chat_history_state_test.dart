@@ -1,4 +1,6 @@
 import 'dart:async';
+import 'dart:convert';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:omi/backend/preferences.dart';
@@ -67,6 +69,96 @@ void main() {
     addTearDown(provider.dispose);
     provider.setMessagesFromCache();
     expect(provider.messages, isEmpty);
+  });
+
+  group('after a restart', () {
+    /// Saves [values] as an older version did, without an account, and starts the app as [uid].
+    Future<SharedPreferencesUtil> start(String uid, [Map<String, Object> values = const {}]) async {
+      SharedPreferences.setMockInitialValues({'uid': uid, 'cachedMessagesSchema': 1, ...values});
+      await SharedPreferencesUtil.init();
+      return SharedPreferencesUtil();
+    }
+
+    List<String> shown() {
+      final provider = MessageProvider(sessionsApi: FakeSessions());
+      addTearDown(provider.dispose);
+      provider.setMessagesFromCache();
+      return [for (final row in provider.messages) row.id];
+    }
+
+    final unnamed = {
+      'cachedMessages': [jsonEncode(message('old').toJson())],
+      'chatMessageDraft': 'half a question',
+    };
+
+    test('the only account of this phone still has its history and draft', () async {
+      var prefs = await start('first', {
+        ...unnamed,
+        'pairedDeviceIds:first': ['PENDANT'],
+        'cachedMemories:first': <String>[],
+      });
+      expect(shown(), ['old']);
+      expect(prefs.chatMessageDraft, 'half a question');
+      prefs.cachedMessages = [message('new')];
+      prefs.chatMessageDraft = 'another';
+      await SharedPreferencesUtil.reload();
+      expect(shown(), ['new']);
+      expect(prefs.chatMessageDraft, 'another');
+    });
+
+    test('history and draft are shown only to the account that wrote them', () async {
+      final prefs = await start('first');
+      prefs.cachedMessages = [message('private')];
+      prefs.chatMessageDraft = 'my words';
+      prefs.uid = 'second';
+      expect(shown(), isEmpty);
+      expect(prefs.chatMessageDraft, isEmpty);
+      prefs.uid = 'first';
+      expect(shown(), ['private']);
+      expect(prefs.chatMessageDraft, 'my words');
+      prefs.uid = 'second';
+      prefs.clearAccountDisplayData('first');
+      prefs.uid = 'first';
+      expect(shown(), isEmpty, reason: 'the history leaves with its account');
+    });
+
+    test('the order of tasks is kept for the account that made it', () async {
+      const order = {
+        'today': ['b', 'a']
+      };
+      final old = {'taskCategoryOrder': jsonEncode(order)};
+      var prefs = await start('first', old);
+      expect(prefs.taskCategoryOrder, order);
+      prefs.uid = 'second';
+      expect(prefs.taskCategoryOrder, isEmpty);
+      prefs.uid = 'first';
+      expect(prefs.taskCategoryOrder, order);
+
+      prefs = await start('second', {...old, 'taskCategoryOrder:first': '{}'});
+      expect(prefs.taskCategoryOrder, isEmpty, reason: 'it may be the order of the first account');
+    });
+
+    for (final (trace, values) in <(String, Map<String, Object>)>[
+      (
+        'paired a pendant',
+        {
+          'pairedDeviceIds:first': ['PENDANT']
+        }
+      ),
+      (
+        'was deleted',
+        {
+          'deletedAccountUids': ['first']
+        }
+      ),
+      ('read its memories', {'cachedMemories:first': <String>[]}),
+    ]) {
+      test('what names nobody is not shown when another account $trace here', () async {
+        final prefs = await start('second', {...unnamed, ...values});
+        expect(shown(), isEmpty);
+        expect(prefs.chatMessageDraft, isEmpty);
+      });
+    }
   });
 
   test('session history, cache and notification ingestion hide automatic rows only', () async {

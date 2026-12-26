@@ -1,8 +1,69 @@
+import 'dart:async';
+
+import 'package:awesome_notifications/awesome_notifications.dart';
+import 'package:awesome_notifications/awesome_notifications_platform_interface.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:omi/services/notifications/action_item_notification_handler.dart';
 
 void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+
+  group('cancelPendingReminders', () {
+    const channel = MethodChannel('awesome_notifications');
+    final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    late List<int> cancelled;
+
+    void phoneHolds(FutureOr<Object?> Function() list) {
+      cancelled = [];
+      AwesomeNotificationsPlatform.operatingSystem = 'android';
+      AwesomeNotificationsPlatform.resetInstance();
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        if (call.method == 'listAllSchedules') return list();
+        if (call.method == 'cancelNotification') cancelled.add(call.arguments as int);
+        return null;
+      });
+      addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+    }
+
+    Map<String, Object?> pending(int id, Map<String, String> payload) => NotificationModel(
+          content: NotificationContent(id: id, channelKey: 'channel', title: 't', body: 'b', payload: payload),
+          schedule: NotificationCalendar.fromDate(date: DateTime.now().add(const Duration(hours: 1))),
+        ).toMap();
+
+    test('cancels each task reminder the phone holds, known to this run or not, and nothing else', () async {
+      phoneHolds(() => [
+            pending(11, {'action_item_id': 'before-restart', 'navigate_to': '/action-items'}),
+            pending(12, {'navigate_to': '/settings/device'}),
+            pending(13, {'action_item_id': 'silent-push', 'navigate_to': '/action-items'}),
+          ]);
+      await ActionItemNotificationHandler.cancelPendingReminders();
+      await pumpEventQueue();
+      expect(cancelled, [11, 13]);
+    });
+
+    test('a phone that refuses the list does not fail the sign-out', () async {
+      phoneHolds(() => throw PlatformException(code: 'INITIALIZATION_EXCEPTION'));
+      await ActionItemNotificationHandler.cancelPendingReminders();
+      expect(cancelled, isEmpty);
+    });
+
+    testWidgets('a list that never comes holds up nobody, and cancels nothing when it comes late', (tester) async {
+      final list = Completer<Object?>();
+      phoneHolds(() => list.future);
+      var done = false;
+      unawaited(ActionItemNotificationHandler.cancelPendingReminders().then((_) => done = true));
+      await tester.pump(const Duration(seconds: 2));
+      expect(done, isTrue);
+      list.complete([
+        pending(11, {'action_item_id': 'next-account'}),
+      ]);
+      await tester.pump();
+      expect(cancelled, isEmpty);
+    });
+  });
+
   group('reminderTimeFor', () {
     final now = DateTime(2026, 12, 14, 9, 0);
 

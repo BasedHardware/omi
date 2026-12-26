@@ -113,9 +113,17 @@ provider's scan: keeping that dependency would strand overflow once Home becomes
    `WAL Custody Audit` records aggregate per-frame audit agreement, disagreement, unknown
    proof and persisted receipt releases by build.
 3. **Owner before anything.** A WAL's `ownerUid` is set before it is listed, played, uploaded or
-   deleted. Watch copies take the owner from their iPhone receipt. Other native files take the
-   signed-in uid at intake, the same as every other producer. Once registered, the ledger
-   keeps that owner across account changes. During upgrade, an existing legacy owners-file stamp
+   deleted. Watch copies take the owner from their iPhone receipt. Other native files take it from
+   `<file>.owner.json`, which native code syncs to disk beside the `.part` before the first byte, so
+   it survives the rename, a killed app and the next sign-in. Once registered, the ledger
+   keeps that owner across account changes. A file that names no owner (an older version, or nobody
+   signed in) goes to the signed-in account if every record in use, the pairings, the deleted accounts
+   and the stamps on this phone show no trace of another account. Records set aside as damaged stay
+   unreadable for good and are not waited for. The check also runs while orphan recovery is switched
+   off, and once per start beside live audio. Until the answer is known, or if there is
+   a trace, it stays on the phone, unlisted, unexported and undeleted, and is reported once as
+   `legacy_owners_deferred`. Save All exports a Watch copy only to the account its receipt names.
+   During upgrade, an existing legacy owners-file stamp
    is preserved (including parked foreign-account WALs). A malformed owners file stays intact:
    potentially legacy-stamped files are deferred, with telemetry on each deferral. Intake continues
    for receipt-owned Watch files and non-Watch files whose native creation timestamp AND file mtime
@@ -919,7 +927,8 @@ drain. Normal server confirmation and retention govern uploaded copies.
 Recovery starts only after the server allows it: `orphan_audio_recovery_on` must
 read true and the kill switch `orphan_audio_recovery_off` must not. Flags not
 loaded, a failed request, a missing key or an error keep recovery off, and a pass
-that is off reads no recording, writes no row and leaves the budget file alone.
+that is off reads no recording (unless a native file without an owner waits for its
+check), writes no orphan row and leaves the budget file alone.
 Reclaim keeps its own switch. Adoption preserves
 all bytes, a foreign-account trace retains, local-only history/choices preserve a
 hold, and held rows cannot automatically upload. Local caps bound the backlog;

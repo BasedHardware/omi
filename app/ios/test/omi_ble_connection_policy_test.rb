@@ -318,7 +318,7 @@ class OmiBleConnectionPolicyTest < Minitest::Test
     drain = File.read(File.join(IOS_ROOT, 'Runner/Limitless/LimitlessFlashDrainEngine.swift'))
     assembler = drain[/^struct LimitlessFragmentAssembler \{.*?^\}\n/m]
     refute_nil assembler
-    process = drain[/private func processPacket\(_ data: Data\) \{.*?^    \}/m]
+    process = drain[/private func processPacket\(_ data: Data, uid: String\) \{.*?^    \}/m]
     assert_includes process, 'let complete = fragments.add('
     Dir.mktmpdir('omi-limitless-fragments') do |directory|
       source = File.join(directory, 'main.swift')

@@ -13,6 +13,8 @@ import 'package:omi/backend/schema/geolocation.dart';
 import 'package:omi/env/env.dart';
 import 'package:omi/providers/capture_provider.dart';
 import 'package:omi/providers/device_onboarding_provider.dart';
+import 'package:omi/services/auth/auth_token_result.dart';
+import 'package:omi/services/capture/capture_seams.dart';
 import 'package:omi/services/bridges/ble_bridge.dart';
 import 'package:omi/services/capture/capture_external_actions.dart';
 import 'package:omi/services/capture/capture_mute_source.dart';
@@ -49,6 +51,12 @@ class _TestEnvFields implements EnvFields {
   bool? get useAuthCustomToken => false;
 }
 
+final _signedIn = CaptureAuthBoundary(
+  isSignedIn: () => true,
+  refreshIdToken: () async => null,
+  accountSession: () => const AuthSessionSnapshot(ownerUid: 'owner', generation: 0),
+);
+
 class _NoSocketCaptureProvider extends CaptureProvider {
   _NoSocketCaptureProvider({
     super.externalActions,
@@ -57,7 +65,7 @@ class _NoSocketCaptureProvider extends CaptureProvider {
     super.deviceConnectionLoader,
     super.inProgressConversationLoader,
     super.processInProgressConversation,
-  });
+  }) : super(authBoundary: _signedIn);
 
   @override
   Future<TranscriptSegmentSocketService?> openConversationSocket({
@@ -138,6 +146,8 @@ class _RecordingCaptureExternalActions extends NoopCaptureExternalActions {
     required BleAudioCodec codec,
     required bool playResponseAudio,
     String? source,
+    AuthSessionSnapshot? session,
+    void Function(bool leaving)? onDispatch,
   }) async {
     sendCount++;
     firstChunk = onFirstChunkRecived;
@@ -600,6 +610,7 @@ void main() {
     final actions = _RecordingCaptureExternalActions();
     final pulses = <int>[];
     final provider = CaptureProvider(
+      authBoundary: _signedIn,
       externalActions: actions,
       audioCodecLoader: (_) async => BleAudioCodec.opus,
       speakerHaptic: (_, level) async {

@@ -5,6 +5,7 @@ import 'dart:io';
 import 'package:fake_async/fake_async.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
+import 'package:http/io_client.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:omi/backend/http/api/messages.dart';
@@ -17,6 +18,7 @@ import 'package:omi/services/conversation_summary_stream.dart';
 import 'package:omi/env/env.dart';
 import 'package:omi/services/auth/auth_token_result.dart';
 import 'package:omi/services/auth_service.dart';
+import 'package:omi/utils/platform/platform_manager.dart';
 
 void main() {
   const messagesUrl = 'http://127.0.0.1:9/v2/messages';
@@ -439,6 +441,271 @@ void main() {
       ),
     );
   });
+
+  group('a voice question bound to an account', () {
+    late File file;
+    late _Accounts accounts;
+    late AuthService auth;
+    late AuthSessionSnapshot owner;
+    final tokens = <String?>[];
+
+    setUpAll(PlatformManager.initializeForLocalHarness);
+
+    setUp(() async {
+      file = File('${Directory.systemTemp.path}/omi-voice-owner-test.bin')..writeAsStringSync('voice');
+      accounts = _Accounts();
+      auth = AuthService.forTesting(tokenGateway: accounts, refreshDelay: (_) async {});
+      owner = auth.captureSessionSnapshot()!;
+      tokens.clear();
+      SharedPreferencesUtil().authToken = 'stale-token-of-another-account';
+      SharedPreferencesUtil().tokenExpirationTime = DateTime.now().add(const Duration(hours: 1)).millisecondsSinceEpoch;
+    });
+    tearDown(() => file.delete().ignore());
+
+    void switchAccount() {
+      accounts.uid = 'account-b';
+      auth.handleAuthUserChanged('account-b');
+    }
+
+    Future<List<ServerMessageChunk>> send(Future<http.StreamedResponse> Function() answer,
+            {void Function(bool leaving)? onDispatch, bool connects = true}) =>
+        sendVoiceMessageStreamServer(
+          [file],
+          session: owner,
+          onDispatch: onDispatch,
+          seams: ApiStreamingSeams(
+            auth: auth,
+            transport: (request) async {
+              tokens.add(request.headers['Authorization']);
+              if (connects) await request.finalize().drain<void>();
+              return answer();
+            },
+          ),
+        ).toList();
+
+    Matcher failsWith({required bool notSent}) =>
+        throwsA(isA<ChatStreamException>().having((e) => e.notSent, 'notSent', notSent));
+
+    test('says when it leaves the phone, after its sign-in and file are ready, and when it is refused', () async {
+      final steps = <String>[];
+      final statuses = [401, 200];
+      accounts.beforeRefresh = () => steps.add('sign-in');
+      await send(() async {
+        steps.add('sent');
+        return sse(const [], status: statuses.removeAt(0));
+      }, onDispatch: (leaving) => steps.add(leaving ? 'leaves' : 'refused'));
+      expect(steps.where((step) => step != 'sign-in'), ['leaves', 'sent', 'refused', 'leaves', 'sent']);
+      expect(steps.first, 'sign-in');
+    });
+
+    test('is not sent when that cannot be written down', () async {
+      var received = false;
+      await expectLater(
+          send(() async {
+            received = true;
+            return sse(const []);
+          }, onDispatch: (_) => throw const FileSystemException('full')),
+          failsWith(notSent: true));
+      expect(received, isFalse);
+    });
+
+    /// The app's HTTP client. The test binding would answer every request itself.
+    Future<http.StreamedResponse> connect(http.BaseRequest request) =>
+        HttpOverrides.runWithHttpOverrides(() => IOClient(HttpClient()).send(request), _RealConnections());
+
+    test('over a real connection leaves once, whole, and brings its answer', () async {
+      final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      addTearDown(() => server.close(force: true));
+      final bodies = <String>[];
+      server.listen((request) async {
+        bodies.add(await latin1.decodeStream(request));
+        request.response.write('data: Hello\n\n');
+        await request.response.close();
+      });
+      final steps = <bool>[];
+      final chunks = await makeMultipartStreamingApiCall(
+        url: 'http://127.0.0.1:${server.port}/',
+        files: [file],
+        seams: seams(connect),
+        onDispatch: steps.add,
+      ).toList();
+      expect(chunks, ['data: Hello']);
+      expect(steps, [true]);
+      expect(bodies.single, contains('voice'));
+    });
+
+    test('over a real connection does not leave when the server cannot be reached', () async {
+      final server = await ServerSocket.bind(InternetAddress.loopbackIPv4, 0);
+      final port = server.port;
+      await server.close();
+      final steps = <bool>[];
+      await expectLater(
+        makeMultipartStreamingApiCall(
+          url: 'http://127.0.0.1:$port/',
+          files: [file],
+          seams: seams(connect),
+          onDispatch: steps.add,
+        ).toList(),
+        failsWith(notSent: true),
+      );
+      expect(steps, isEmpty);
+    });
+
+    test('over a real connection stops before its body when that cannot be written down', () async {
+      final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      addTearDown(() => server.close(force: true));
+      var received = 0;
+      server.listen((request) => request.listen((bytes) => received += bytes.length, onError: (Object _) {}));
+      await expectLater(
+        makeMultipartStreamingApiCall(
+          url: 'http://127.0.0.1:${server.port}/',
+          files: [file],
+          seams: seams(connect),
+          onDispatch: (_) => throw const FileSystemException('full'),
+        ).toList(),
+        failsWith(notSent: true),
+      );
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+      expect(received, 0);
+    });
+
+    test('does not leave once the time for its set-up is over', () {
+      fakeAsync((time) {
+        Object? failure;
+        final steps = <bool>[];
+        makeMultipartStreamingApiCall(
+          url: 'http://127.0.0.1:9/',
+          files: const [],
+          fields: const {'source': 'pendant'},
+          seams: seams((request) async {
+            await Future<void>.delayed(const Duration(seconds: 2)); // connecting
+            await request.finalize().drain<void>();
+            return sse(const []);
+          }, headers: () async {
+            await Future<void>.delayed(ApiClient.streamSetupTimeout - const Duration(seconds: 1));
+            return const {};
+          }),
+          onDispatch: steps.add,
+        ).listen(null, onError: (Object error) => failure = error);
+        time.elapse(ApiClient.streamSetupTimeout * 2);
+        expect(failure, isA<ChatStreamException>().having((e) => e.notSent, 'notSent', isTrue));
+        expect(steps, isEmpty);
+      });
+    });
+
+    test('goes out with that account token, again after a 401', () async {
+      final statuses = [401, 200];
+      await send(() async => sse(const [], status: statuses.removeAt(0)));
+      expect(tokens, ['Bearer token-of-account-a', 'Bearer token-of-account-a']);
+    });
+
+    String validTokenOf(String account) {
+      String part(Map<String, Object> json) => base64Url.encode(utf8.encode(jsonEncode(json))).replaceAll('=', '');
+      final expiry = DateTime.now().add(const Duration(hours: 1)).millisecondsSinceEpoch ~/ 1000;
+      return '${part({'alg': 'RS256'})}.${part({'sub': account, 'exp': expiry})}.signature';
+    }
+
+    test("never goes out with another account's cached sign-in", () async {
+      SharedPreferencesUtil().authToken = validTokenOf('account-b');
+      accounts.failure = StateError('offline');
+      await expectLater(send(() async => sse(const [])), failsWith(notSent: true));
+      expect(tokens, isEmpty);
+      accounts.failure = null;
+      await send(() async => sse(const []));
+      expect(tokens, ['Bearer token-of-account-a']);
+    });
+
+    test('is not sent again with a cached sign-in when the refresh after a 401 fails', () async {
+      await expectLater(
+        send(() async {
+          SharedPreferencesUtil().authToken = validTokenOf('account-b');
+          accounts.failure = StateError('offline');
+          return sse(const [], status: 401);
+        }),
+        failsWith(notSent: true),
+      );
+      expect(tokens, ['Bearer token-of-account-a']);
+    });
+
+    test('goes out at once with its own cached sign-in, but not after the account changed', () async {
+      final cached = SharedPreferencesUtil().authToken = validTokenOf('account-a');
+      accounts.beforeRefresh = () => fail('nothing to refresh');
+      await send(() async => sse(const []));
+      expect(tokens, ['Bearer $cached']);
+      accounts.beforeRefresh = null;
+      switchAccount();
+      await expectLater(send(() async => sse(const [])), failsWith(notSent: true));
+      expect(tokens, hasLength(1));
+    });
+
+    test('is not sent when the account changes while the sign-in is refreshed', () async {
+      accounts.beforeRefresh = switchAccount;
+      await expectLater(send(() async => sse(const [])), failsWith(notSent: true));
+      expect(tokens, isEmpty);
+    });
+
+    test('is not sent again as the next account when the account changes during the upload', () async {
+      await expectLater(
+        send(() async {
+          switchAccount();
+          return sse(const [], status: 401);
+        }),
+        failsWith(notSent: true),
+      );
+      expect(tokens, ['Bearer token-of-account-a']);
+      expect(accounts.signOuts, 0, reason: 'the next account stays signed in');
+    });
+
+    test('yields no answer when the account changes during the upload', () async {
+      await expectLater(
+        send(() async {
+          switchAccount();
+          return sse(['data: private answer']);
+        }),
+        failsWith(notSent: false),
+      );
+    });
+
+    test('is safe to send again only when the server certainly did not take it', () async {
+      Future<void> check(Future<http.StreamedResponse> Function() answer, bool notSent, {bool connects = true}) =>
+          expectLater(send(answer, connects: connects), failsWith(notSent: notSent));
+      await check(() async => sse(const [], status: 401), true);
+      auth.markAuthenticatedUser('account-a'); // the refused token ended that session
+      owner = auth.captureSessionSnapshot()!;
+      await check(() async => sse(const [], status: 429), true);
+      await check(() async => throw const SocketException('Connection reset by peer'), true, connects: false);
+      await check(() async => throw http.RequestAbortedException(), true, connects: false);
+      await check(() async => sse(const [], status: 500), false);
+      await check(() async => throw const SocketException('Connection reset by peer'), false);
+      await check(() async => throw TimeoutException('no headers'), false);
+      await check(
+        () async => http.StreamedResponse(Stream.error(http.ClientException('Connection closed')), 200),
+        false,
+      );
+    });
+  });
+}
+
+class _RealConnections extends HttpOverrides {}
+
+final class _Accounts implements AuthTokenGateway {
+  String uid = 'account-a';
+  void Function()? beforeRefresh;
+  Object? failure;
+  int signOuts = 0;
+
+  @override
+  AuthUserSnapshot? get currentUser => AuthUserSnapshot(uid: uid);
+
+  @override
+  Future<RefreshedAuthToken?> forceRefresh() async {
+    beforeRefresh?.call();
+    if (failure case final failure?) throw failure;
+    return RefreshedAuthToken(token: 'token-of-$uid', expirationTime: DateTime.now().add(const Duration(hours: 1)));
+  }
+
+  @override
+  Future<void> signOut() async => signOuts++;
 }
 
 final class _Gateway implements AuthTokenGateway {

@@ -42,10 +42,10 @@ final class LimitlessBatchAudioWriter: BaseBatchAudioWriter {
     /// pendant-clock capture time of that page. Runs synchronously on the writer queue
     /// (call from the drain engine's queue, never from `queue` itself). Returns true
     /// once the frames are written (durability requires a subsequent `syncToDisk`
-    /// before ACK).
-    func append(_ frames: [Data], pageTimestampMs: Int64) -> Bool {
+    /// before ACK). `uid` is the account signed in when the page arrived.
+    func append(_ frames: [Data], pageTimestampMs: Int64, uid: String) -> Bool {
         if frames.isEmpty { return true }
-        return queue.sync { self.appendLocked(frames, pageTimestampMs: pageTimestampMs) }
+        return queue.sync { self.appendLocked(frames, pageTimestampMs: pageTimestampMs, uid: uid) }
     }
 
     /// Fsync barrier: returns true when everything appended so far is durable on disk.
@@ -60,8 +60,9 @@ final class LimitlessBatchAudioWriter: BaseBatchAudioWriter {
 
     // MARK: - Writing (on `queue`)
 
-    private func appendLocked(_ frames: [Data], pageTimestampMs: Int64) -> Bool {
+    private func appendLocked(_ frames: [Data], pageTimestampMs: Int64, uid: String) -> Bool {
         let nowMs = CheckedIntegerConversion.epochMs()
+        closeIfAccountChangedLocked(uid)
         // Pendant clock sanity: pages recorded before the first msg6 time-sync carry
         // a bogus epoch. Inside an open session inherit the last valid timestamp so a
         // bogus page can't fake a session gap; otherwise fall back to drain wall-clock.
@@ -85,15 +86,9 @@ final class LimitlessBatchAudioWriter: BaseBatchAudioWriter {
             guard let dir = UserDefaults.standard.string(forKey: "flutter.batchAudioDir"), !dir.isEmpty else {
                 return false
             }
-            var startSec = ts / 1000
-            // A finalize replaces an existing same-name .bin — never reuse a taken name.
-            while FileManager.default.fileExists(
-                atPath: "\(dir)/audio_\(Self.deviceMarker)_opus_fs320_16000_1_fs320_\(startSec).bin"
-            ) {
-                startSec += 1
-            }
+            let startSec = ts / 1000
             let name = "audio_\(Self.deviceMarker)_opus_fs320_16000_1_fs320_\(startSec).bin.\(partSuffix)"
-            guard openLocked(dirPath: dir, fileName: name, startSec: startSec, nowMs: nowMs) else {
+            guard openLocked(dirPath: dir, fileName: name, startSec: startSec, nowMs: nowMs, owner: uid) else {
                 return false // storage full or open failed
             }
         }

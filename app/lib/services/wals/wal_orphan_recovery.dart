@@ -174,11 +174,13 @@ extension LocalOrphanRecovery on LocalWalSyncImpl {
       }
       return;
     }
-    final previousWake = _effectiveOrphanRecoveryWake();
+    final previousWake = _effectiveOrphanRecoveryWake(), judging = _ownerJudgementDue;
+    _ownerJudgementDue = false;
     _recordOrphanRecoveryWake(now);
     unawaited(recoverOrphanAudio().then((census) {
       if (census == null && _lastOrphanRecoveryCancelled && _lastOrphanRecoveryWake == now) {
         _restoreOrphanRecoveryWake(previousWake);
+        if (judging) _ownerJudgementDue = true;
       }
       return reclaimOrphanAudio(reuseCensus: census);
     }));
@@ -222,8 +224,14 @@ extension LocalOrphanRecovery on LocalWalSyncImpl {
       result = fence() ?? 'completed';
       if (result != 'completed') return null;
       final off = await (_orphanRecoveryOffOverride ?? OrphanAudioRecoveryPolicy.isOff)();
-      result = fence() ?? (off ? 'kill_switch' : 'completed');
+      result = fence() ?? 'completed';
       if (result != 'completed') return null;
+      // Native intake needs an owner even when orphan adoption is off. In that case read only
+      // the census, leaving the adoption budget and dry-run report untouched.
+      if (off && (LegacyRecordingOwners.unowned.isEmpty || LegacyRecordingOwners.soleAccount != null)) {
+        result = 'kill_switch';
+        return null;
+      }
       final prefs = await SharedPreferences.getInstance();
       result = fence() ?? 'completed';
       if (result != 'completed') return null;
@@ -232,13 +240,15 @@ extension LocalOrphanRecovery on LocalWalSyncImpl {
       if (result != 'completed') return null;
       // Kept outside account preferences, which logout can clear.
       final budgetFile = File('${documents.path}/orphan_audio_recovery_budget.json');
-      final budgetExists = await budgetFile.exists();
-      result = fence() ?? 'completed';
-      if (result != 'completed') return null;
-      if (!budgetExists) {
-        await _replaceOrphanBudget(budgetFile, const {});
+      if (!off) {
+        final budgetExists = await budgetFile.exists();
         result = fence() ?? 'completed';
         if (result != 'completed') return null;
+        if (!budgetExists) {
+          await _replaceOrphanBudget(budgetFile, const {});
+          result = fence() ?? 'completed';
+          if (result != 'completed') return null;
+        }
       }
       final legacyPreferences = RecordingInventoryPreferences.capture(prefs.getKeys(), prefs.get);
       if (_orphanCensusOverride != null) {
@@ -246,7 +256,8 @@ extension LocalOrphanRecovery on LocalWalSyncImpl {
       } else {
         bool? reclaimOff;
         int? freeBytes;
-        if (const bool.fromEnvironment('OMI_BOUNDED_RECORDING_CENSUS', defaultValue: true) &&
+        if (!off &&
+            const bool.fromEnvironment('OMI_BOUNDED_RECORDING_CENSUS', defaultValue: true) &&
             await OrphanDryRunReporter.shared.begin(documents, prefs, _now())) {
           auditDirectory = documents;
           auditPrefs = prefs;
@@ -278,10 +289,18 @@ extension LocalOrphanRecovery on LocalWalSyncImpl {
       result = fence() ?? 'completed';
       if (result != 'completed') return null;
       _orphanFrameCache = census.frameCache;
+      if (census.owner == uid &&
+          LegacyRecordingOwners.unowned.isNotEmpty &&
+          LegacyRecordingOwners.soleAccount == null) {
+        await LegacyRecordingOwners.judge(census, documents);
+        if (LegacyRecordingOwners.soleAccount != null) _runNativeIntake();
+      }
       if (!census.complete || census.owner != uid) {
         result = 'incomplete_census';
         return null;
       }
+      result = fence() ?? (off ? 'kill_switch' : 'completed');
+      if (result != 'completed') return null;
       reusable = census;
       final snapshot = census;
       final recoverable = snapshot.orphans.where((f) => f.classification == 'recoverable');

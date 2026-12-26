@@ -8,6 +8,8 @@ import 'package:omi/backend/preferences.dart';
 import 'package:omi/providers/voice_recorder_provider.dart';
 import 'package:omi/services/services.dart';
 
+import '../support/signed_in_accounts.dart';
+
 /// Mic double that reproduces [ArbitratedMic]'s contention contract: starting a
 /// chat voice memo while a conversation holds the mic throws a [StateError].
 class _ContendedMic implements IMicRecorderService {
@@ -79,6 +81,7 @@ void main() {
   setUp(() async {
     SharedPreferences.setMockInitialValues({});
     await SharedPreferencesUtil.init();
+    SignedInAccounts.install('reader');
     tempDir = Directory.systemTemp.createTempSync('voice_recorder_contention_');
 
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger.setMockMethodCallHandler(pathProviderChannel, (

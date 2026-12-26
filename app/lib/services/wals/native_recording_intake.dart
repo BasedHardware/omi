@@ -174,6 +174,7 @@ class NativeRecordingIntake {
     final files = <String, File>{};
     final parked = <String, File>{};
     final listed = await _listBatchFileNames(dir.path);
+    await _dropStrayOwnerStamps(dir, listed.toSet());
     // A file whose row is cold history (any owner) keeps that row's ownership:
     // read those rows in before anything below resolves an owner (SCA-6336).
     await ledger.readNativeFilesFromHistory([
@@ -409,6 +410,21 @@ class NativeRecordingIntake {
     if (complete && jobs.isEmpty && owners.corruptModified == null) {
       await prefs.remove('localRecordingJobs');
       if (await ownersFile.exists()) await ownersFile.delete();
+    }
+  }
+
+  /// An owner stamp outlives a deleted recording. A day keeps clear of a file native is only now opening.
+  Future<void> _dropStrayOwnerStamps(Directory dir, Set<String> names) async {
+    for (final name in names) {
+      if (!name.endsWith(nativeRecordingOwnerSuffix)) continue;
+      final audio = name.substring(0, name.length - nativeRecordingOwnerSuffix.length);
+      if (names.contains(audio) || names.contains('$audio.part')) continue;
+      final stamp = File('${dir.path}/$name');
+      try {
+        if (_now().difference(await stamp.lastModified()) > const Duration(days: 1)) await stamp.delete();
+      } on FileSystemException {
+        // Gone already, or the next scan tries again.
+      }
     }
   }
 }

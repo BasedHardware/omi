@@ -39,8 +39,6 @@ class AppleRemindersService {
             getReminders(call: call, result: result)
         case "completeReminder":
             completeReminder(call: call, result: result)
-        case "syncFromFCM":
-            syncFromFCM(call: call, result: result)
         case "getRemindersStatus":
             getRemindersStatus(call: call, result: result)
         case "updateReminder":
@@ -170,16 +168,6 @@ class AppleRemindersService {
                 "calendarItemIdentifier": reminder.calendarItemIdentifier
             ]
         }
-    }
-
-    /// Handle sync triggered from Flutter foreground FCM handler via MethodChannel.
-    private func syncFromFCM(call: FlutterMethodCall, result: @escaping FlutterResult) {
-        guard let args = call.arguments as? [String: Any],
-              let itemsJson = args["items"] as? String else {
-            result(FlutterError(code: "INVALID_ARGUMENTS", message: "Missing or invalid items payload", details: nil))
-            return
-        }
-        result(syncBatchFromJSON(itemsJson))
     }
 
     // MARK: - Bidirectional Sync Methods

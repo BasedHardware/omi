@@ -50,27 +50,6 @@ class AppleRemindersService {
     }
   }
 
-  /// Trigger native sync from foreground when FCM data message is received.
-  Future<void> triggerSyncFromFCM(Map<String, dynamic> data) async {
-    if (!isAvailable) return;
-    try {
-      final result = await _channel.invokeMethod('syncFromFCM', data);
-      final mappings = (result as List?)?.cast<Map>() ?? [];
-      await Future.wait(
-        mappings.map((m) {
-          final actionItemId = m['actionItemId'] as String?;
-          final calendarItemId = m['calendarItemIdentifier'] as String?;
-          if (actionItemId != null) {
-            return _markActionItemExported(actionItemId, calendarItemId);
-          }
-          return Future.value();
-        }),
-      );
-    } catch (e) {
-      Logger.debug('Error triggering sync from FCM: $e');
-    }
-  }
-
   bool get isAvailable => PlatformService.isApple;
 
   /// Add a task to Apple Reminders.

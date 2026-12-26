@@ -85,8 +85,27 @@ class AuthenticationProvider extends BaseProvider {
     } finally {
       _retirement = null;
       _switching = false;
+      _claimSurfaces();
       if (hasListeners) notifyListeners();
     }
+  }
+
+  /// The signed-in account is the one the phone may show things of, unless another one's are still there.
+  void _claimSurfaces() {
+    const key = SharedPreferencesUtil.surfacesOwnerKey;
+    final uid = _user?.uid, prefs = SharedPreferencesUtil();
+    if (uid != null && prefs.getString(key).isEmpty) unawaited(prefs.saveString(key, uid));
+  }
+
+  /// Finishes the clean-up an earlier run owed, and shows nobody until it is done. At a start, the saved uid
+  /// decides while Firebase names nobody: before the first unlock it does not know yet.
+  void _settleSurfaces() {
+    final prefs = SharedPreferencesUtil();
+    final owner = prefs.getString(SharedPreferencesUtil.surfacesOwnerKey);
+    if (owner.isEmpty || owner == (_user?.uid ?? prefs.uid)) return _claimSurfaces();
+    if (_switching) return;
+    if (prefs.uid == owner) prefs.clearAccountDisplayData(owner);
+    unawaited(_finishSwitch(clearAccountSurfaces()));
   }
 
   set user(User? next) {
@@ -96,15 +115,16 @@ class AuthenticationProvider extends BaseProvider {
         var retirement = _retirement;
         if (retirement == null) {
           final root = globalNavigatorKey.currentContext;
-          if (root != null && root.mounted) retirement = retireUserState(root);
+          retirement = root != null && root.mounted ? retireUserState(root) : clearAccountSurfaces();
           SharedPreferencesUtil().clearAccountDisplayData(previous.uid);
         }
-        if (!_switching && retirement != null) unawaited(_finishSwitch(retirement));
+        if (!_switching) unawaited(_finishSwitch(retirement));
         resetAccountNavigator();
       }
       _accountGeneration++;
     }
     _user = next;
+    if (previous == null && next != null) _settleSurfaces();
   }
 
   String? authToken;
@@ -265,6 +285,7 @@ class AuthenticationProvider extends BaseProvider {
     _startupUid = SharedPreferencesUtil().uid;
     // The first stream event for a restored session must not restart Home.
     _user = _auth.currentUser;
+    _settleSurfaces();
     // DEBUG: Log initial state
     Logger.debug(
       'DEBUG AuthProvider: Initial currentUser=${_auth.currentUser?.uid}, isAnonymous=${_auth.currentUser?.isAnonymous}',
@@ -283,6 +304,8 @@ class AuthenticationProvider extends BaseProvider {
           _endDeletionCheck();
           _deletionStatus = null;
           _deletionStatusUid = null;
+          // Every way out of an account ends here, and so does a start with nobody signed in.
+          unawaited(NotificationService.instance.deleteTokenIfSignedOut());
         }
         // Only update SharedPreferences if Firebase has a user
         // Don't clear cached credentials - allows fallback for dev builds

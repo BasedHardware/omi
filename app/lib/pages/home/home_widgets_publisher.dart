@@ -22,7 +22,8 @@ class HomeWidgetsPublisher with WidgetsBindingObserver {
     required this.dates,
     HomeWidgetsService? service,
     this.delay = const Duration(milliseconds: 800),
-  }) : service = service ?? HomeWidgetsService.instance;
+  })  : service = service ?? HomeWidgetsService.instance,
+        _clears = (service ?? HomeWidgetsService.instance).clears;
 
   final DeviceProvider devices;
   final ActionItemsProvider tasks;
@@ -31,6 +32,7 @@ class HomeWidgetsPublisher with WidgetsBindingObserver {
   final OmiDateFormat Function() dates;
   final HomeWidgetsService service;
   final Duration delay;
+  final int _clears;
   Timer? _timer;
 
   void start() {
@@ -64,6 +66,8 @@ class HomeWidgetsPublisher with WidgetsBindingObserver {
   @visibleForTesting
   void publishNow() {
     _timer?.cancel();
+    // Home stays open while its account signs out: nothing of it goes back on the Home Screen.
+    if (service.clears != _clears) return;
     unawaited(
       service.publish(
         HomeWidgetsService.devicesKey,

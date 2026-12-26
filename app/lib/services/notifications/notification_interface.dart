@@ -21,6 +21,11 @@ abstract class NotificationInterface {
 
   Future<bool> requestNotificationPermissions({bool onboarding = false});
   Future<void> register();
+
+  /// Deletes this phone's push token when nobody is signed in, so that whatever still holds it reaches
+  /// nobody and the next person gets a new one. Never throws; a failure is tried again on the next
+  /// return to the app.
+  Future<void> deleteTokenIfSignedOut();
   Future<String> getTimeZone();
   Future<void> saveFcmToken(String? token);
   void saveNotificationToken();

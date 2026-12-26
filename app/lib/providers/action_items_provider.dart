@@ -1470,10 +1470,12 @@ class ActionItemsProvider extends ChangeNotifier {
     notifyListeners();
   }
 
-  void clearUserData() {
+  /// Everything in memory is gone on return; the future ends when the phone's task reminders are too, with
+  /// false when some may be left.
+  Future<bool> clearUserData() {
     _taskWriteRevision++;
     _sessionGeneration++;
-    _reminders.cancelAll(); // the next account must not get this account's reminders
+    final reminders = _reminders.cancelAll(); // the next account must not get this account's reminders
     projects = const {};
     archivedProjects.clear();
     _projectRead++;
@@ -1509,6 +1511,7 @@ class ActionItemsProvider extends ChangeNotifier {
     _indentSaver.clear();
     suggestions?.reset();
     notifyListeners();
+    return reminders;
   }
 
   bool isItemSelected(String itemId) {

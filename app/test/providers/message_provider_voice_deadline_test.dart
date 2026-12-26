@@ -51,7 +51,7 @@ void main() {
     final provider = MessageProvider(
       voiceReplyTimeout: const Duration(milliseconds: 20),
       voiceAudioFileSaver: (_, __, ___) async => audio,
-      voiceReplyStreamer: (files, {language, source, abort}) =>
+      voiceReplyStreamer: (files, {language, source, abort, session, onDispatch}) =>
           sendVoiceMessageStreamServer(files, seams: seams, abort: abort),
     );
     addTearDown(provider.dispose);
@@ -99,7 +99,7 @@ void main() {
     final provider = MessageProvider(
       voiceReplyTimeout: const Duration(milliseconds: 20),
       voiceAudioFileSaver: (_, __, ___) async => audio,
-      voiceReplyStreamer: (files, {language, source, abort}) =>
+      voiceReplyStreamer: (files, {language, source, abort, session, onDispatch}) =>
           calls == 0 ? sendVoiceMessageStreamServer(files, seams: seams, abort: abort) : answered.stream,
     );
     addTearDown(provider.dispose);

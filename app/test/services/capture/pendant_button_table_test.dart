@@ -9,6 +9,7 @@ import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/models/voice_question_result.dart';
 import 'package:omi/providers/device_onboarding_provider.dart';
 import 'package:omi/backend/schema/phone_call.dart';
+import 'package:omi/services/auth/auth_token_result.dart';
 import 'package:omi/services/capture/capture_external_actions.dart';
 import 'package:omi/services/capture/capture_mute_source.dart';
 import 'package:omi/utils/analytics/analytics_manager.dart';
@@ -44,6 +45,8 @@ class _Asked extends NoopCaptureExternalActions {
     required BleAudioCodec codec,
     required bool playResponseAudio,
     String? source,
+    AuthSessionSnapshot? session,
+    void Function(bool leaving)? onDispatch,
   }) async {
     sent++;
     if (pending case final reply?) return reply.future;

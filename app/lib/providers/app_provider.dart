@@ -251,6 +251,7 @@ class AppProvider extends BaseProvider {
     _cachedApps = null;
     _cachedAppsRevision = null;
     _prefsUpdateTimer?.cancel();
+    selectedChatAppId = '';
     apps = [];
     popularApps = [];
     groupedApps = [];

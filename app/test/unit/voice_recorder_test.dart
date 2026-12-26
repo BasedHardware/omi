@@ -13,6 +13,8 @@ import 'package:omi/services/auth/auth_token_result.dart';
 import 'package:omi/services/auth_service.dart';
 import 'package:omi/utils/audio/wav_bytes.dart';
 
+import '../support/signed_in_accounts.dart';
+
 void main() {
   group('WavBytes.asBytes bulk copy', () {
     test('produces valid WAV header for small PCM data', () {
@@ -427,6 +429,7 @@ void main() {
       TestWidgetsFlutterBinding.ensureInitialized();
       SharedPreferences.setMockInitialValues({});
       await SharedPreferencesUtil.init();
+      SignedInAccounts.install('reader');
       tempDir = Directory.systemTemp.createTempSync('voice_pending_test_');
     });
 
@@ -446,7 +449,8 @@ void main() {
       sink.add(Uint8List(32000));
       await sink.flush();
       await sink.close();
-      await SharedPreferencesUtil().saveString('voice_recorder_pending_wav_path', wavFile.path);
+      await SharedPreferencesUtil()
+          .saveString('voice_recorder_pending_wav_path:${SharedPreferencesUtil().uid}', wavFile.path);
       return wavFile;
     }
 
@@ -459,7 +463,7 @@ void main() {
       await sink.flush();
       await sink.close();
 
-      await SharedPreferencesUtil().saveString('voice_recorder_pending_wav_path', wavFile.path);
+      await SharedPreferencesUtil().saveString('voice_recorder_pending_wav_path:reader', wavFile.path);
 
       final provider = VoiceRecorderProvider();
       expect(provider.state, equals(VoiceRecorderState.idle));
@@ -473,7 +477,7 @@ void main() {
 
     test('clears stale pref when WAV file is missing', () async {
       // Persist a path to a file that doesn't exist
-      await SharedPreferencesUtil().saveString('voice_recorder_pending_wav_path', '/nonexistent/path.wav');
+      await SharedPreferencesUtil().saveString('voice_recorder_pending_wav_path:reader', '/nonexistent/path.wav');
 
       final provider = VoiceRecorderProvider();
       await provider.checkPendingRecording();
@@ -483,7 +487,7 @@ void main() {
       expect(provider.hasPendingRecording, isFalse);
 
       // Verify pref was cleared
-      expect(SharedPreferencesUtil().getString('voice_recorder_pending_wav_path'), isEmpty);
+      expect(SharedPreferencesUtil().getString('voice_recorder_pending_wav_path:reader'), isEmpty);
     });
 
     test('does nothing when no pending path is stored', () async {
@@ -508,7 +512,7 @@ void main() {
       expect(provider.isActive, isTrue);
       expect(transcriptCallbackCalled, isFalse);
       expect(wavFile.existsSync(), isTrue);
-      expect(SharedPreferencesUtil().getString('voice_recorder_pending_wav_path'), equals(wavFile.path));
+      expect(SharedPreferencesUtil().getString('voice_recorder_pending_wav_path:reader'), equals(wavFile.path));
     });
 
     test('retry preserves pending WAV when transcription throws', () async {
@@ -522,7 +526,7 @@ void main() {
       expect(provider.state, equals(VoiceRecorderState.transcribeFailed));
       expect(provider.isActive, isTrue);
       expect(wavFile.existsSync(), isTrue);
-      expect(SharedPreferencesUtil().getString('voice_recorder_pending_wav_path'), equals(wavFile.path));
+      expect(SharedPreferencesUtil().getString('voice_recorder_pending_wav_path:reader'), equals(wavFile.path));
     });
 
     test('close discards failed pending WAV only after explicit user removal', () async {
@@ -535,12 +539,12 @@ void main() {
       // close() starts file cleanup asynchronously. Wait for its final
       // preference removal, which happens after the WAV delete completes.
       await Stream<void>.periodic(const Duration(milliseconds: 10))
-          .firstWhere((_) => SharedPreferencesUtil().getString('voice_recorder_pending_wav_path').isEmpty)
+          .firstWhere((_) => SharedPreferencesUtil().getString('voice_recorder_pending_wav_path:reader').isEmpty)
           .timeout(const Duration(seconds: 3));
 
       expect(provider.state, equals(VoiceRecorderState.idle));
       expect(wavFile.existsSync(), isFalse);
-      expect(SharedPreferencesUtil().getString('voice_recorder_pending_wav_path'), isEmpty);
+      expect(SharedPreferencesUtil().getString('voice_recorder_pending_wav_path:reader'), isEmpty);
     });
 
     test('discard removes a pending recording without transcribing', () async {
@@ -556,7 +560,7 @@ void main() {
 
       expect(provider.state, VoiceRecorderState.idle);
       expect(wavFile.existsSync(), isFalse);
-      expect(SharedPreferencesUtil().getString('voice_recorder_pending_wav_path'), isEmpty);
+      expect(SharedPreferencesUtil().getString('voice_recorder_pending_wav_path:reader'), isEmpty);
       expect(calls, 0);
     });
 
@@ -612,7 +616,7 @@ void main() {
 
       expect(wavFile.existsSync(), isTrue, reason: 'the only copy of the note');
       expect(provider.state, VoiceRecorderState.pendingRecovery);
-      expect(SharedPreferencesUtil().getString('voice_recorder_pending_wav_path'), wavFile.path);
+      expect(SharedPreferencesUtil().getString('voice_recorder_pending_wav_path:reader'), wavFile.path);
       String? words;
       provider.setCallbacks(onTranscriptReady: (transcript, _) => words = transcript);
       await provider.retry();
@@ -661,14 +665,14 @@ void main() {
 
       final retry = provider.retry();
       await started.future;
-      await provider.clearUserData();
+      await provider.clearUserData(ownerUid: 'reader');
       pending.complete('previous account words');
       await retry;
 
       expect(provider.state, VoiceRecorderState.idle);
       expect(provider.transcript, isEmpty);
       expect(wavFile.existsSync(), isFalse);
-      expect(SharedPreferencesUtil().getString('voice_recorder_pending_wav_path'), isEmpty);
+      expect(SharedPreferencesUtil().getString('voice_recorder_pending_wav_path:reader'), isEmpty);
       expect(transcriptCallbackCalled, isFalse);
       expect(closeCalled, isFalse, reason: 'the signed-out chat page is not called back');
     });

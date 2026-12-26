@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'package:omi/backend/http/streaming_error.dart';
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/backend/schema/message.dart';
@@ -98,7 +99,7 @@ void main() {
       var sends = 0;
       final provider = MessageProvider(
         voiceAudioFileSaver: (_, __, ___) => saved.future,
-        voiceReplyStreamer: (_, {language, source, abort}) {
+        voiceReplyStreamer: (_, {language, source, abort, session, onDispatch}) {
           sends++;
           return _answeredVoiceQuestion();
         },
@@ -129,7 +130,7 @@ void main() {
     var failureHaptics = 0;
     final provider = MessageProvider(
       voiceAudioFileSaver: (_, __, ___) async => File('/tmp/unused-voice-question.opus'),
-      voiceReplyStreamer: (_, {language, source, abort}) async* {
+      voiceReplyStreamer: (_, {language, source, abort, session, onDispatch}) async* {
         yield ServerMessageChunk(
           'voice-message-id',
           'No speech was detected.',
@@ -154,10 +155,121 @@ void main() {
     provider.dispose();
   });
 
+  group('a question bound to an account', () {
+    late _Firebase firebase;
+    late AuthSessionSnapshot account;
+
+    void signIn(String uid) {
+      firebase.uid = SharedPreferencesUtil().uid = uid;
+      AuthService.instance.markAuthenticatedUser(uid);
+      account = AuthService.instance.cachedAccountSession!;
+    }
+
+    void leave() {
+      firebase.uid = null;
+      AuthService.instance.handleAuthUserChanged(null);
+    }
+
+    setUp(() {
+      firebase = _Firebase('account-a');
+      AuthService.installLocalHarnessTokenGateway(firebase);
+      signIn('account-a');
+    });
+    tearDown(leave);
+
+    MessageProvider provider(VoiceReplyStreamer streamer, {VoiceAudioFileSaver? saver}) {
+      final provider = MessageProvider(
+        voiceAudioFileSaver: saver ?? (_, __, ___) async => File('/tmp/unused-voice-question.opus'),
+        voiceReplyStreamer: streamer,
+      );
+      addTearDown(provider.dispose);
+      return provider;
+    }
+
+    Future<VoiceQuestionResult> send(MessageProvider provider) => provider.sendVoiceMessageStreamToServer([
+          <int>[1]
+        ], codec: BleAudioCodec.opus, session: account);
+
+    test('is uploaded with that account', () async {
+      AuthSessionSnapshot? uploadedAs;
+      final chat = provider((_, {language, source, abort, session, onDispatch}) {
+        uploadedAs = session;
+        return _answeredVoiceQuestion();
+      });
+      expect((await send(chat)).answer, 'Call him on Friday.');
+      expect(uploadedAs, same(account));
+    });
+
+    test('is not uploaded when the account leaves while its file is written', () async {
+      var uploads = 0;
+      final chat = provider((_, {language, source, abort, session, onDispatch}) {
+        uploads++;
+        return _answeredVoiceQuestion();
+      }, saver: (_, __, ___) async {
+        leave();
+        signIn('account-a'); // the same person, back again: another session
+        return File('/tmp/unused-voice-question.opus');
+      });
+      final asked = account;
+      final result = await send(chat);
+      expect(account.generation, isNot(asked.generation));
+      expect(uploads, 0);
+      expect(result.notSent, isTrue);
+      expect(chat.messages, isEmpty);
+      expect(chat.chatMutationInProgress, isFalse);
+    });
+
+    for (final signingOut in [true, false]) {
+      test('shows no answer that arrives ${signingOut ? 'while the account is signing out' : 'after a direct change'}',
+          () async {
+        final reply = StreamController<ServerMessageChunk>();
+        final chat = provider((_, {language, source, abort, session, onDispatch}) => reply.stream);
+        final result = send(chat);
+        await pumpEventQueue();
+        if (!signingOut) signIn('account-b');
+        chat.clearUserData(ownerUid: 'account-a');
+        final next = ServerMessage.empty()..text = 'Next account';
+        chat.messages = [next];
+        await reply.addStream(_answeredVoiceQuestion()).timeout(const Duration(seconds: 1), onTimeout: () {});
+        expect((await result).answer, isNull);
+        expect(chat.messages, [next]);
+
+        // One more: refused for the account that is leaving, sent for the one that arrived.
+        final uploads = provider((_, {language, source, abort, session, onDispatch}) => _answeredVoiceQuestion())
+          ..clearUserData(ownerUid: 'account-a');
+        expect((await send(uploads)).answer, signingOut ? isNull : 'Call him on Friday.');
+      });
+    }
+
+    test('is stopped when its account leaves, and the request still says whether it was sent', () async {
+      for (final notSent in [true, false]) {
+        signIn('account-a');
+        final chat = provider((_, {language, source, abort, session, onDispatch}) async* {
+          await abort;
+          throw ChatStreamException(ChatStreamFailureClass.notSignedIn, notSent: notSent);
+        });
+        final result = send(chat);
+        await pumpEventQueue();
+        leave();
+        expect((await result.timeout(const Duration(seconds: 1))).notSent, notSent);
+        expect(chat.messages, isEmpty);
+      }
+    });
+
+    test('says whether a failed upload may have reached the server', () async {
+      for (final notSent in [true, false]) {
+        final chat = provider((_, {language, source, abort, session, onDispatch}) async* {
+          throw ChatStreamException(ChatStreamFailureClass.offline, notSent: notSent);
+        });
+        expect((await send(chat)).notSent, notSent);
+      }
+    });
+  });
+
   test('pendant reply cannot append to an explicitly selected past thread', () async {
     final provider = MessageProvider(
       voiceAudioFileSaver: (_, __, ___) async => File('/tmp/unused-voice-question.opus'),
-      voiceReplyStreamer: (_, {language, source, abort}) async* {
+      voiceReplyStreamer: (_, {language, source, abort, session, onDispatch}) async* {
         yield ServerMessageChunk('voice', 'Pendant answer', MessageChunkType.data);
       },
     );
@@ -181,7 +293,7 @@ void main() {
     appProvider.setSelectedChatAppId('mentor');
     final provider = MessageProvider(
       voiceAudioFileSaver: (_, __, ___) async => File('/tmp/unused-voice-question.opus'),
-      voiceReplyStreamer: (_, {language, source, abort}) => _answeredVoiceQuestion(),
+      voiceReplyStreamer: (_, {language, source, abort, session, onDispatch}) => _answeredVoiceQuestion(),
     );
     addTearDown(provider.dispose);
     provider.updateAppProvider(appProvider);
@@ -204,7 +316,7 @@ void main() {
     appProvider.setSelectedChatAppId('no_selected');
     final provider = MessageProvider(
       voiceAudioFileSaver: (_, __, ___) async => File('/tmp/unused-voice-question.opus'),
-      voiceReplyStreamer: (_, {language, source, abort}) => _answeredVoiceQuestion(),
+      voiceReplyStreamer: (_, {language, source, abort, session, onDispatch}) => _answeredVoiceQuestion(),
     );
     addTearDown(provider.dispose);
     provider.updateAppProvider(appProvider);
@@ -226,7 +338,7 @@ void main() {
     var firstChunks = 0;
     final provider = MessageProvider(
       voiceAudioFileSaver: (_, __, ___) async => File('/tmp/unused-voice-question.opus'),
-      voiceReplyStreamer: (_, {language, source, abort}) async* {
+      voiceReplyStreamer: (_, {language, source, abort, session, onDispatch}) async* {
         sentSource = source;
         yield ServerMessageChunk('question', '', MessageChunkType.message,
             message: _voiceRow('question', MessageSender.human, 'Book the flight')..routedToAgentName = 'OpenClaw');
@@ -261,7 +373,7 @@ void main() {
     var streamCalls = 0;
     final provider = MessageProvider(
       voiceAudioFileSaver: (_, __, ___) async => File('/tmp/unused-voice-question.opus'),
-      voiceReplyStreamer: (_, {language, source, abort}) {
+      voiceReplyStreamer: (_, {language, source, abort, session, onDispatch}) {
         streamCalls++;
         return Stream.value(ServerMessageChunk('question', 'OpenClaw', MessageChunkType.routedToAgent));
       },
@@ -288,7 +400,7 @@ void main() {
     final provider = MessageProvider(
       voiceReplyTimeout: const Duration(milliseconds: 10),
       voiceAudioFileSaver: (_, __, ___) async => File('/tmp/unused-voice-question.opus'),
-      voiceReplyStreamer: (_, {language, source, abort}) {
+      voiceReplyStreamer: (_, {language, source, abort, session, onDispatch}) {
         streamCalls++;
         if (streamCalls == 1) return stalled.stream;
         return Stream.value(ServerMessageChunk('reply', 'Done.', MessageChunkType.data));

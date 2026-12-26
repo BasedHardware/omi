@@ -17,6 +17,7 @@ import 'package:omi/models/custom_stt_config.dart';
 import 'package:omi/models/stt_response_schema.dart';
 import 'package:omi/services/wals/sync_upload_gate.dart';
 import 'package:omi/services/wals/sync_rate_limiter.dart';
+import 'package:omi/services/wals/legacy_recording_owners.dart';
 import 'package:omi/services/wals/local_wal_sync.dart';
 import 'package:omi/services/wals/live_wal_receipt.dart';
 import 'package:omi/services/wals/deleted_account_uids.dart';
@@ -5000,6 +5001,40 @@ void main() {
     sync3.didChangeAppLifecycleState(AppLifecycleState.resumed);
     await done.future.timeout(const Duration(seconds: 30));
     expect(scans, 1, reason: 'persisted anchor must not reset on restart');
+  });
+
+  test('a recording that names no owner is read once at each start, also beside live audio', () async {
+    addTearDown(LegacyRecordingOwners.forget);
+    await SharedPreferencesUtil().saveString('batchAudioDir', dir.path);
+    await File('${dir.path}/audio_omibatch_opus_fs320_16000_1_fs320_${now - 60}.bin').writeAsBytes([1, 0, 0, 0, 5]);
+    var seconds = now, scans = 0;
+    // Short-lived processes of someone who wears the pendant all day.
+    for (var process = 0; process < 6; process++) {
+      LegacyRecordingOwners.forget();
+      final timers = <_RecoveryTimer>[];
+      final sync = await ledger(
+        clock: () => DateTime.fromMillisecondsSinceEpoch(seconds * 1000),
+        periodic: (_, callback) {
+          final timer = _RecoveryTimer(callback);
+          timers.add(timer);
+          return timer;
+        },
+        scan: () {
+          scans++;
+          return census();
+        },
+      );
+      await sync.intakeNativeRecordings();
+      sync.onFrameCaptured(WalFrame(payload: [process], syncKey: FrameSyncKey([process])));
+      timers[2].fire();
+      await pumpEventQueue(times: 100);
+      expect(scans, process + 1);
+      timers[2].fire();
+      await pumpEventQueue(times: 100);
+      expect(scans, process + 1, reason: 'then the two-hour clock again');
+      await sync.stop();
+      seconds += 30 * 60;
+    }
   });
 
   test('reclaim does not walk again when the recovery census has nothing to delete', () async {

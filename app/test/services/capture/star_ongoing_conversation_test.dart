@@ -9,6 +9,7 @@ import 'package:omi/backend/preferences.dart';
 import 'package:omi/backend/schema/conversation.dart';
 import 'package:omi/backend/schema/message_event.dart';
 import 'package:omi/backend/schema/structured.dart';
+import 'package:omi/services/capture/capture_external_actions.dart';
 
 import '../../support/capture/capture_replay_world.dart';
 
@@ -17,6 +18,13 @@ ServerConversation _conversation(String id) => ServerConversation(
       createdAt: DateTime(2026, 12, 25),
       structured: Structured('Title', 'Overview'),
     );
+
+class _Shown extends NoopCaptureExternalActions {
+  final ids = <String>[];
+
+  @override
+  void upsertConversation(ServerConversation conversation) => ids.add(conversation.id);
+}
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -80,6 +88,23 @@ void main() {
     saves = true;
     expect((await arrives('now')).starred, isTrue);
   });
+
+  for (final next in ['first', 'second']) {
+    test('a conversation starred while signed in as first is shown to $next: ${next == 'first'}', () async {
+      final shown = _Shown();
+      world.controller.externalActions = shown;
+      SharedPreferencesUtil().uid = 'first';
+      world.controller.starRequest = (_, __) async {
+        SharedPreferencesUtil().uid = next;
+        return true;
+      };
+      world.controller.markConversationForStarring();
+
+      await arrives('now');
+
+      expect(shown.ids, next == 'first' ? ['now'] : isEmpty);
+    });
+  }
 
   test('sign-out forgets the mark', () async {
     world.controller.markConversationForStarring();

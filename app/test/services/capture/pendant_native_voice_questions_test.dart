@@ -6,9 +6,13 @@ import 'dart:io';
 
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:omi/backend/http/shared.dart';
+import 'package:omi/backend/http/streaming_error.dart';
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/models/voice_question_result.dart';
+import 'package:omi/services/auth/auth_token_result.dart';
 import 'package:omi/services/capture/capture_external_actions.dart';
 import 'package:omi/utils/analytics/analytics_manager.dart';
 
@@ -27,8 +31,12 @@ class _ButtonPendant extends ScriptedDeviceConnection {
 
 class _Asked extends NoopCaptureExternalActions {
   final sent = <({List<List<int>> frames, BleAudioCodec codec, bool spoken})>[];
+  final sessions = <String?>[];
   VoiceQuestionResult reply = const VoiceQuestionResult.answered('answer');
   Completer<VoiceQuestionResult>? pending;
+
+  Future<VoiceQuestionResult> Function(void Function(bool)? dispatch)? upload;
+  void Function(bool leaving)? dispatch;
 
   @override
   Future<VoiceQuestionResult> sendVoiceMessageStreamToServer(
@@ -38,8 +46,13 @@ class _Asked extends NoopCaptureExternalActions {
     required BleAudioCodec codec,
     required bool playResponseAudio,
     String? source,
+    AuthSessionSnapshot? session,
+    void Function(bool leaving)? onDispatch,
   }) async {
     sent.add((frames: data, codec: codec, spoken: playResponseAudio));
+    sessions.add(session?.ownerUid);
+    dispatch = onDispatch;
+    if (upload != null) return upload!(onDispatch);
     return pending == null ? reply : await pending!.future;
   }
 }
@@ -110,6 +123,8 @@ void main() {
     return [for (final event in analytics.propertiesOf('Pendant Voice Question Dropped')) event['reason']];
   }
 
+  List<String> left() => [for (final file in pending.listSync()) file.uri.pathSegments.last]..sort();
+
   /// Real file work has no fixed length on a busy machine. Waits until [done], at most ten seconds. Without
   /// [done] nothing is expected to change, so the wait is short.
   Future<void> fileWork([bool Function()? done]) async {
@@ -136,7 +151,7 @@ void main() {
     final second = save('2000-b', frames: const [
       [7]
     ]);
-    await connect(() => !first.existsSync() && !second.existsSync());
+    await connect(() => left().isEmpty);
     expect(asked.sent.map((s) => s.frames), [
       [
         [9, 9],
@@ -153,14 +168,14 @@ void main() {
 
   test('a question with no answer path yet stays for the next connection', () async {
     final question = save('1000-a');
-    asked.reply = const VoiceQuestionResult.failed(VoiceQuestionFailure.unavailable);
-    await connect(() => asked.sent.length == 1);
+    asked.reply = const VoiceQuestionResult.failed(VoiceQuestionFailure.unavailable, notSent: true);
+    await connect(() => asked.sent.length == 1 && question.existsSync());
     expect(asked.sent, hasLength(1));
     expect(question.existsSync(), isTrue);
 
     asked.reply = const VoiceQuestionResult.answered('answer');
     await world.controller.streamButton(pendant.id);
-    await fileWork(() => asked.sent.length == 2 && !question.existsSync());
+    await fileWork(() => asked.sent.length == 2 && left().isEmpty);
     expect(asked.sent, hasLength(2));
     expect(question.existsSync(), isFalse);
   });
@@ -219,13 +234,13 @@ void main() {
   test('an old question stays when the account changes while an earlier one is being answered', () async {
     final answer = Completer<VoiceQuestionResult>();
     asked.pending = answer;
-    final first = save('1000-a');
+    save('1000-a');
     final old = save('2000-b', createdAt: world.clock.now().subtract(const Duration(hours: 25)));
     await connect(() => asked.sent.length == 1);
     expect(asked.sent, hasLength(1));
     SharedPreferencesUtil().uid = 'someone-else';
     answer.complete(const VoiceQuestionResult.answered('answer'));
-    await fileWork(() => !first.existsSync());
+    await fileWork(() => !left().contains('1000-a.json'));
     expect(old.existsSync(), isTrue);
     expect(await drops(), isEmpty);
   });
@@ -275,5 +290,150 @@ void main() {
     await fileWork();
     expect(asked.sent, hasLength(1));
     expect(next.existsSync(), isTrue);
+  });
+
+  Future<void> reconnect([bool Function()? done]) async {
+    await world.controller.streamButton(pendant.id);
+    await fileWork(done);
+  }
+
+  test('each account gets its own question sent, once, when it signs in', () async {
+    save('1000-a');
+    save('2000-b', owner: 'someone-else');
+    SharedPreferencesUtil().uid = 'someone-else';
+    await connect(() => left().length == 1 && asked.sessions.isNotEmpty);
+    expect(asked.sessions, ['someone-else']);
+    expect(left(), ['1000-a.json']);
+    SharedPreferencesUtil().uid = 'owner';
+    await reconnect(() => left().isEmpty);
+    await reconnect();
+    expect(asked.sessions, ['someone-else', 'owner']);
+    expect(left(), isEmpty);
+  });
+
+  test('nothing is sent while the saved account is no longer signed in', () async {
+    save('1000-a');
+    world.signedIn = false;
+    await connect();
+    expect(asked.sent, isEmpty);
+    expect(left(), ['1000-a.json']);
+  });
+
+  for (final disconnect in [false, true]) {
+    test('retries on the next connection after a ${disconnect ? 'mid-upload disconnect' : 'server error'}', () async {
+      final question = save('1000-a');
+      final audio = File('${directory.path}/question.wav')..writeAsBytesSync([1, 2, 3]);
+      ChatStreamException? failure;
+      asked.upload = (dispatch) async {
+        try {
+          await makeMultipartStreamingApiCall(
+            url: 'http://127.0.0.1:9/v2/messages',
+            files: [audio],
+            onDispatch: dispatch,
+            seams: ApiStreamingSeams(
+              headers: (_) async => {},
+              transport: (request) async {
+                final body = request.finalize();
+                if (disconnect) {
+                  await body.first;
+                  throw const SocketException('Connection reset by peer');
+                }
+                await body.drain<void>();
+                return http.StreamedResponse(const Stream.empty(), 500);
+              },
+            ),
+          ).drain<void>();
+          fail('the first upload should fail');
+        } on ChatStreamException catch (error) {
+          failure = error;
+          return VoiceQuestionResult.failed(VoiceQuestionFailure.unavailable, notSent: error.notSent);
+        }
+      };
+      await connect(() => failure != null);
+      expect(failure?.kind, disconnect ? ChatStreamFailureClass.offline : ChatStreamFailureClass.server);
+      expect(failure?.notSent, isFalse);
+      expect(left(), hasLength(1));
+      asked.upload = null;
+      await reconnect(() => left().isEmpty);
+      expect(asked.sessions, ['owner', 'owner']);
+      expect(asked.sent.last.frames, asked.sent.first.frames);
+      expect(question.existsSync(), isFalse);
+      expect(left(), isEmpty);
+    });
+  }
+
+  test('the next connection never retries a saved question for a different account', () async {
+    final question = save('1000-a');
+    asked.reply = const VoiceQuestionResult.failed(VoiceQuestionFailure.unavailable);
+    await connect(() => asked.sent.isNotEmpty);
+    SharedPreferencesUtil().uid = 'someone-else';
+    asked.reply = const VoiceQuestionResult.answered('answer');
+    final other = save('2000-b', owner: 'someone-else', frames: const [
+      [7]
+    ]);
+    await reconnect(() => !other.existsSync());
+    expect(asked.sessions, ['owner', 'someone-else']);
+    expect(asked.sent.last.frames, [
+      [7]
+    ]);
+    expect(question.existsSync(), isTrue);
+    SharedPreferencesUtil().uid = 'owner';
+    await reconnect(() => left().isEmpty);
+    expect(asked.sessions, ['owner', 'someone-else', 'owner']);
+    expect(asked.sent.last.frames, asked.sent.first.frames);
+  });
+
+  test('a retry expires 24 hours after the original question', () async {
+    save('1000-a', createdAt: world.clock.now().subtract(const Duration(hours: 23)));
+    asked.reply = const VoiceQuestionResult.failed(VoiceQuestionFailure.unavailable);
+    await connect(() => asked.sent.isNotEmpty);
+    world.clock.advanceTo(world.clock.now().add(const Duration(hours: 2)));
+    await reconnect(() => left().isEmpty);
+    expect(asked.sent, hasLength(1));
+    expect(left(), isEmpty);
+  });
+
+  test('a pending upload stops if the account changes before the body leaves', () async {
+    final reply = asked.pending = Completer<VoiceQuestionResult>();
+    final question = save('1000-a');
+    await connect(() => asked.sent.isNotEmpty);
+    SharedPreferencesUtil().uid = 'someone-else';
+    expect(() => asked.dispatch!(true), throwsStateError);
+    reply.complete(const VoiceQuestionResult.failed(VoiceQuestionFailure.unavailable));
+    await fileWork();
+    expect(question.existsSync(), isTrue);
+  });
+
+  group('a question asked with the app open', () {
+    Future<void> talk() async {
+      (world.deviceConnection! as _ButtonPendant).emitAudio(value: 1);
+      await world.settle();
+    }
+
+    void press() => world.controller.handleButtonEventForTesting(pendant.id, 1);
+
+    test('belongs to the account signed in at the first press', () async {
+      await connect();
+      press();
+      await talk();
+      press();
+      await world.settle();
+      expect(asked.sessions, ['owner']);
+    });
+
+    for (final change in ['switch', 'sign-in']) {
+      test('is not sent after a $change before the second press', () async {
+        await connect();
+        if (change == 'sign-in') world.signedIn = false;
+        press();
+        await talk();
+        if (change == 'switch') SharedPreferencesUtil().uid = 'someone-else';
+        if (change == 'sign-in') world.signedIn = true;
+        press();
+        await world.settle();
+        expect(asked.sent, isEmpty);
+        expect(await drops(), ['cancelled']);
+      });
+    }
   });
 }

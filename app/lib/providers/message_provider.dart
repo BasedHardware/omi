@@ -31,6 +31,7 @@ import 'package:omi/backend/http/streaming_error.dart';
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/services/agent_connect/lead_agent_state.dart';
 import 'package:omi/services/app_review_service.dart';
+import 'package:omi/services/auth/auth_token_result.dart';
 import 'package:omi/services/auth_service.dart';
 import 'package:omi/services/chat_video_sampler.dart';
 import 'package:omi/services/voice_playback/chat_reply_read_aloud.dart';
@@ -60,7 +61,11 @@ typedef ChatReplyStreamer = Stream<ServerMessageChunk> Function(
   String? chatSessionId,
 });
 typedef VoiceReplyStreamer = Stream<ServerMessageChunk> Function(List<File> files,
-    {String? language, String? source, Future<void>? abort});
+    {String? language,
+    String? source,
+    Future<void>? abort,
+    AuthSessionSnapshot? session,
+    void Function(bool leaving)? onDispatch});
 typedef VoiceAudioFileSaver = Future<File> Function(List<List<int>> bytes, int startTime, int frameSize);
 
 class _ChatTelemetryAttempt {
@@ -100,11 +105,13 @@ class MessageProvider extends ChangeNotifier with ChatHistoryState {
     VoiceAudioFileSaver? voiceAudioFileSaver,
     Duration voiceReplyTimeout = const Duration(seconds: 60),
     ChatReplyReadAloud? readAloud,
+    bool Function(AuthSessionSnapshot session)? isSessionCurrent,
   })  : chatSessionsApi = sessionsApi ?? ChatSessionsApi(),
         _filesUploader = filesUploader ?? uploadFilesServer,
         _voiceReplyStreamer = voiceReplyStreamer ?? sendVoiceMessageStreamServer,
         _voiceAudioFileSaver = voiceAudioFileSaver ?? FileUtils.saveAudioBytesToTempFile,
         _voiceReplyTimeout = voiceReplyTimeout,
+        _isSessionCurrent = isSessionCurrent ?? ((session) => AuthService.instance.isSessionSnapshotCurrent(session)),
         _readAloud = readAloud ?? ChatReplyReadAloud.instance;
 
   @override
@@ -123,6 +130,7 @@ class MessageProvider extends ChangeNotifier with ChatHistoryState {
   final VoiceReplyStreamer _voiceReplyStreamer;
   final VoiceAudioFileSaver _voiceAudioFileSaver;
   final Duration _voiceReplyTimeout;
+  final bool Function(AuthSessionSnapshot session) _isSessionCurrent;
   final ChatReplyReadAloud _readAloud;
 
   ChatReplyReadAloud get readAloud => _readAloud;
@@ -406,10 +414,11 @@ class MessageProvider extends ChangeNotifier with ChatHistoryState {
   }
 
   void captureImage() async {
+    final sameSession = AuthService.instance.sameSession();
     final l10n = globalNavigatorKey.currentContext?.l10n;
     try {
       var res = await ImagePicker().pickImage(source: ImageSource.camera);
-      if (res != null) {
+      if (res != null && sameSession()) {
         selectedFiles.add(File(res.path));
         selectedFileTypes.add('image');
         var index = selectedFiles.length - 1;
@@ -432,6 +441,7 @@ class MessageProvider extends ChangeNotifier with ChatHistoryState {
   }
 
   void selectImage() async {
+    final sameSession = AuthService.instance.sameSession();
     final l10n = globalNavigatorKey.currentContext?.l10n;
     if (selectedFiles.length >= 4) {
       AppSnackbar.showSnackbarError(l10n?.msgMaxImagesLimit ?? 'You can only select up to 4 images');
@@ -456,7 +466,7 @@ class MessageProvider extends ChangeNotifier with ChatHistoryState {
         files.add(File(r.path));
       }
 
-      if (files.isNotEmpty) {
+      if (files.isNotEmpty && sameSession()) {
         selectedFiles.addAll(files);
         selectedFileTypes.addAll(files.map((e) => isChatVideo(e.path) ? 'video' : 'image'));
         await uploadFiles(files, appProvider?.selectedChatAppId);
@@ -480,6 +490,7 @@ class MessageProvider extends ChangeNotifier with ChatHistoryState {
   }
 
   void selectFile() async {
+    final sameSession = AuthService.instance.sameSession();
     final l10n = globalNavigatorKey.currentContext?.l10n;
     if (selectedFiles.length >= 4) {
       AppSnackbar.showSnackbarError(l10n?.msgMaxFilesLimit ?? 'You can only select up to 4 files');
@@ -510,7 +521,7 @@ class MessageProvider extends ChangeNotifier with ChatHistoryState {
         withReadStream: false,
       );
 
-      if (res != null && res.files.isNotEmpty) {
+      if (res != null && res.files.isNotEmpty && sameSession()) {
         List<File> files = [];
         for (var r in res.files) {
           if (r.path != null && files.length < (4 - selectedFiles.length)) {
@@ -556,13 +567,31 @@ class MessageProvider extends ChangeNotifier with ChatHistoryState {
     notifyListeners();
   }
 
-  void clearUserData() {
+  /// Silences the last pendant answer, which can still be spoken after its last word arrived.
+  VoidCallback? _stopPendantReply;
+
+  /// The session whose chat was cleared. It can stay signed in for a moment; nothing of it is shown again.
+  int? _clearedGeneration;
+
+  /// [ownerUid]: the account that leaves. After a direct change the next one can be signed in already.
+  void clearUserData({String? ownerUid}) {
+    final session = AuthService.instance.cachedAccountSession;
+    _clearedGeneration = session?.ownerUid == ownerUid ? session?.generation : null;
+    // The replies in progress end with their account, and no longer hold the composer of the next one.
+    unawaited(stopReply());
+    _replyCancel = null;
+    _replyDone = null;
+    sendingMessage = false;
+    showTypingIndicator = false;
+    agentThinkingAfterText = false;
+    aiStreamProgress = 1.0;
+    _stopPendantReply?.call();
+    _stopPendantReply = null;
     _chatAtCap = null;
     _chatQuotaExceeded = false;
     _readAloud.revoke();
-    forgetSelectedSession();
+    retireHistory();
     _failedReplies.clear();
-    messages = [];
     chatApps = [];
     selectedFiles = [];
     selectedFileTypes = [];
@@ -680,13 +709,19 @@ class MessageProvider extends ChangeNotifier with ChatHistoryState {
   // question pending forever. The deadline aborts the HTTP request and settles at
   // once: it never waits for upstream cleanup, which can be stalled on body I/O,
   // and nothing the request produces afterwards is read.
-  Stream<ServerMessageChunk> _voiceReplyWithDeadline(File file, String? source) async* {
+  Stream<ServerMessageChunk> _voiceReplyWithDeadline(
+      File file, String? source, AuthSessionSnapshot? session, void Function(bool leaving)? onDispatch) async* {
     final abort = Completer<void>();
-    final iterator = StreamIterator(_voiceReplyStreamer([file], source: source, abort: abort.future));
+    final iterator = StreamIterator(
+        _voiceReplyStreamer([file], source: source, abort: abort.future, session: session, onDispatch: onDispatch));
     final deadline = Completer<bool>();
     final timer = Timer(_voiceReplyTimeout, () {
       if (!abort.isCompleted) abort.complete();
       deadline.completeError(TimeoutException('Voice reply deadline'));
+    });
+    // Its account left. Only aborts: the request itself knows whether the server may have the question.
+    final leaving = AuthService.instance.sessionGenerationEvents.listen((_) {
+      if (session != null && !_isSessionCurrent(session) && !abort.isCompleted) abort.complete();
     });
     try {
       while (await Future.any([iterator.moveNext(), deadline.future])) {
@@ -694,6 +729,7 @@ class MessageProvider extends ChangeNotifier with ChatHistoryState {
       }
     } finally {
       timer.cancel();
+      unawaited(leaving.cancel());
       if (!abort.isCompleted) abort.complete();
       unawaited(iterator.cancel().catchError((Object _) {}));
     }
@@ -706,7 +742,10 @@ class MessageProvider extends ChangeNotifier with ChatHistoryState {
     BleAudioCodec? codec,
     bool playResponseAudio = false,
     String? source,
+    AuthSessionSnapshot? session,
+    void Function(bool leaving)? onDispatch,
   }) async {
+    bool ownerLeft() => session != null && (session.generation == _clearedGeneration || !_isSessionCurrent(session));
     // A Lead Agent question uses no Omi chat quota; the server still enforces the cap if none is set.
     if (chatAtCap != null && !(source == 'pendant' && LeadAgentState.instance.isActive)) {
       _recordPendantVoiceQuestionDrop(PendantVoiceQuestionDroppedReason.chatQuota);
@@ -716,7 +755,7 @@ class MessageProvider extends ChangeNotifier with ChatHistoryState {
     // button can't kick off two parallel voice replies.
     if (_voiceSendInFlight || sendingMessage || showTypingIndicator) {
       _recordPendantVoiceQuestionDrop(PendantVoiceQuestionDroppedReason.sendInFlight);
-      return const VoiceQuestionResult.failed(VoiceQuestionFailure.busy);
+      return const VoiceQuestionResult.failed(VoiceQuestionFailure.busy, notSent: true);
     }
     if (audioBytes.isEmpty) {
       _recordPendantVoiceQuestionDrop(PendantVoiceQuestionDroppedReason.emptyFrames);
@@ -759,7 +798,7 @@ class MessageProvider extends ChangeNotifier with ChatHistoryState {
       _voiceSendInFlight = false;
       _recordPendantVoiceQuestionDrop(PendantVoiceQuestionDroppedReason.audioSaveFailed);
       chatAttempt.complete(ProductOutcome.failure, failure: ProductFailure.unknown);
-      return const VoiceQuestionResult.failed(VoiceQuestionFailure.unavailable);
+      return const VoiceQuestionResult.failed(VoiceQuestionFailure.unavailable, notSent: true);
     }
 
     String chatTargetId = currentAppId ?? 'omi';
@@ -770,10 +809,10 @@ class MessageProvider extends ChangeNotifier with ChatHistoryState {
     const bool isPersonaChat = false;
 
     // The question is sent only for the account that asked it.
-    if (SharedPreferencesUtil().uid != owner || (AuthService.instance.signingUid ?? owner) != owner) {
+    if (ownerLeft() || SharedPreferencesUtil().uid != owner || (AuthService.instance.signingUid ?? owner) != owner) {
       _voiceSendInFlight = false;
       chatAttempt.complete(ProductOutcome.cancelled);
-      return const VoiceQuestionResult.failed(VoiceQuestionFailure.unavailable);
+      return const VoiceQuestionResult.failed(VoiceQuestionFailure.unavailable, notSent: true);
     }
 
     PlatformManager.instance.analytics.chatVoiceInputUsed(chatTargetId: chatTargetId, isPersonaChat: isPersonaChat);
@@ -803,15 +842,29 @@ class MessageProvider extends ChangeNotifier with ChatHistoryState {
           .catchError((Object error) => Logger.warning('Voice reply cleanup failed: ${error.runtimeType}')));
     }
 
+    if (playResponseAudio) _stopPendantReply = () => stopPlayback(VoiceReplyPlaybackInterruptSource.none);
+
+    // The next person on this phone never sees another account's question or answer.
+    VoiceQuestionResult withdraw({bool notSent = false}) {
+      voiceMessages.remove(message);
+      stopPlayback(VoiceReplyPlaybackInterruptSource.none);
+      completeChat(ProductOutcome.cancelled);
+      notifyListeners();
+      return VoiceQuestionResult.failed(VoiceQuestionFailure.unavailable, notSent: notSent);
+    }
+
     String? question;
+    var notSent = false;
     try {
       if (playResponseAudio) {
         await OmiVoicePlaybackService.instance
             .beginResponse(messageId: playbackMessageId, canBegin: () => playbackAuthorized)
             .timeout(_voiceReplyTimeout);
       }
+      if (ownerLeft()) return withdraw(notSent: true);
       bool firstChunkRecieved = false;
-      await for (var chunk in _voiceReplyWithDeadline(file, source)) {
+      await for (var chunk in _voiceReplyWithDeadline(file, source, session, onDispatch)) {
+        if (ownerLeft()) return withdraw();
         // A question for the Lead Agent gets no Omi reply; its confirmation is the routed result.
         if (!firstChunkRecieved &&
             chunk.message?.routedToAgentName == null &&
@@ -928,6 +981,8 @@ class MessageProvider extends ChangeNotifier with ChatHistoryState {
       }
     } catch (e) {
       final failure = classifyChatStreamFailure(e);
+      notSent = failure.notSent;
+      if (ownerLeft()) return withdraw(notSent: notSent);
       _logChatFailure(failure.kind, stage: 'voice_transport', status: failure.statusCode);
       _markReplyFailed(message, _FailedReply(failure: failure.kind));
       stopPlayback(VoiceReplyPlaybackInterruptSource.streamError);
@@ -942,7 +997,7 @@ class MessageProvider extends ChangeNotifier with ChatHistoryState {
       stopPlayback(VoiceReplyPlaybackInterruptSource.streamError);
       completeChat(ProductOutcome.failure, failure: ProductFailure.incomplete);
     }
-    return const VoiceQuestionResult.failed(VoiceQuestionFailure.unavailable);
+    return VoiceQuestionResult.failed(VoiceQuestionFailure.unavailable, notSent: notSent);
   }
 
   Future sendMessageStreamToServer(String text, {ChatPageContext? context}) => _streamReply(text, context: context);
@@ -951,6 +1006,29 @@ class MessageProvider extends ChangeNotifier with ChatHistoryState {
   /// touching the files currently selected in the composer (see [retryFailedReply]).
   Future<void> _streamReply(String text, {ChatPageContext? context, List<String>? retryFileIds}) async {
     if (chatAtCap != null) return;
+    // The turn belongs to the account that sends it. Every wait below can outlive that account.
+    final sameAccount = AuthService.instance.sameSession();
+    final cancel = Completer<void>();
+    final done = Completer<void>();
+    _replyCancel = cancel;
+    _replyDone = done;
+    bool stopped() {
+      if (!sameAccount() && !cancel.isCompleted) cancel.complete();
+      return cancel.isCompleted;
+    }
+
+    // After the account left, the composer can already hold the next one's turn.
+    void finishTurn() {
+      if (identical(_replyCancel, cancel)) {
+        _replyCancel = null;
+        _replyDone = null;
+        aiStreamProgress = 1.0;
+        setShowTypingIndicator(false);
+        setSendingMessage(false);
+      }
+      if (!done.isCompleted) done.complete();
+    }
+
     _chatQuotaExceeded = false; // Clear stale quota state from previous sends
     aiStreamProgress = 0.0;
     beginChatTurn();
@@ -964,6 +1042,7 @@ class MessageProvider extends ChangeNotifier with ChatHistoryState {
       try {
         await OmiVoicePlaybackService.instance.interrupt(source: VoiceReplyPlaybackInterruptSource.userTyped);
       } catch (_) {} // omi-ux-allow: silent-catch -- best-effort TTS interrupt stop before starting new utterance
+      if (stopped()) return finishTurn();
     }
     setShowTypingIndicator(true);
     var currentAppId = appProvider?.selectedChatAppId;
@@ -993,10 +1072,6 @@ class MessageProvider extends ChangeNotifier with ChatHistoryState {
       _finishChatTelemetryAttempt(responseMessageId, outcome, failure: failure);
     }
 
-    final cancel = Completer<void>();
-    final done = Completer<void>();
-    _replyCancel = cancel;
-    _replyDone = done;
     var message = ServerMessage.empty(appId: currentAppId);
     messages.add(message);
     final aiIndex = messages.length - 1;
@@ -1033,15 +1108,16 @@ class MessageProvider extends ChangeNotifier with ChatHistoryState {
               context: context,
               chatSessionId: chatSessionId,
               cancelSignal: cancel.future,
+              canSend: () => !stopped(),
             );
       final iterator = StreamIterator(replies);
-      final stopped = cancel.future.then((_) => false);
+      final ended = cancel.future.then((_) => false);
       try {
         // Race each chunk against Stop so a reply that is still thinking stops at once.
-        while (await Future.any([iterator.moveNext(), stopped])) {
+        while (await Future.any([iterator.moveNext(), ended])) {
           final chunk = iterator.current;
           // A chunk that arrived alongside Stop (even an error) does not undo the stop.
-          if (cancel.isCompleted) break;
+          if (stopped()) break;
           if (chunk.type == MessageChunkType.think) {
             flushBuffer();
             message.thinkings.add(chunk.text);
@@ -1116,7 +1192,7 @@ class MessageProvider extends ChangeNotifier with ChatHistoryState {
       }
     } catch (e) {
       // After Stop the abort surfaces as a transport error; it is the stop, not a failure.
-      if (!cancel.isCompleted) {
+      if (!stopped()) {
         final failure = classifyChatStreamFailure(e);
         _logChatFailure(failure.kind, stage: 'transport', status: failure.statusCode);
         _markReplyFailed(message, _FailedReply(text: text, context: context, fileIds: fileIds, failure: failure.kind));
@@ -1126,21 +1202,14 @@ class MessageProvider extends ChangeNotifier with ChatHistoryState {
     } finally {
       timer?.cancel();
       flushBuffer();
-      if (cancel.isCompleted && !chatAttemptCompleted) {
+      if (stopped() && !chatAttemptCompleted) {
         // Stopped: keep what was already shown, drop an empty placeholder.
         if (message.text.trim().isEmpty) messages.remove(message);
         message.thinkings.clear();
         agentThinkingAfterText = false;
         completeChat(_replyStopOutcome);
       }
-      if (identical(_replyCancel, cancel)) {
-        _replyCancel = null;
-        _replyDone = null;
-      }
-      aiStreamProgress = 1.0;
-      setShowTypingIndicator(false);
-      setSendingMessage(false);
-      if (!done.isCompleted) done.complete();
+      finishTurn();
     }
     if (!chatAttemptCompleted) {
       _logChatFailure(ChatStreamFailureClass.server, stage: 'eof');
@@ -1227,14 +1296,14 @@ class MessageProvider extends ChangeNotifier with ChatHistoryState {
 
   Future sendInitialAppMessage(App? app) async {
     setSendingMessage(true);
+    final revision = accountRevision;
     try {
       ServerMessage message = await getInitialAppMessage(app?.id);
-      addMessage(message);
+      if (revision == accountRevision) addMessage(message);
     } catch (e) {
       Logger.error('sendInitialAppMessage failed: $e');
     } finally {
-      setSendingMessage(false);
-      notifyListeners();
+      if (revision == accountRevision) setSendingMessage(false);
     }
   }
 

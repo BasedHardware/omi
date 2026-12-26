@@ -57,6 +57,8 @@ final class LimitlessFlashDrainEngine {
 
     private init() {}
 
+    func recoverInterrupted(in dir: URL) { writer.recoverInterrupted(in: dir) }
+
     /// A fresh Limitless link does not enable live streaming by itself. Only
     /// admit the saved Transcribe Later route: audio stays in flash until the
     /// native drain has subscribed, written the pages and fsynced before ACK.
@@ -130,7 +132,8 @@ final class LimitlessFlashDrainEngine {
         guard config.deviceId == peripheralUuid.lowercased() else { return false }
         guard config.serviceUuid == serviceUuid.lowercased(),
             config.characteristicUuid == characteristicUuid.lowercased() else { return false }
-        queue.async { self.processPacket(value) }
+        let uid = UserDefaults.standard.string(forKey: "flutter.uid") ?? ""
+        queue.async { self.processPacket(value, uid: uid) }
         return true
     }
 
@@ -163,7 +166,7 @@ final class LimitlessFlashDrainEngine {
         queue.asyncAfter(deadline: .now() + .milliseconds(statusTimeoutMs), execute: task)
     }
 
-    private func processPacket(_ data: Data) {
+    private func processPacket(_ data: Data, uid: String) {
         if phase == .awaitingStatus, let state = LimitlessProtocol.parseDeviceStatus(data) {
             onStorageState(state)
         }
@@ -175,7 +178,7 @@ final class LimitlessFlashDrainEngine {
 
         if phase == .draining {
             for page in LimitlessProtocol.parsePendantMessage(complete) {
-                processFlashPage(page)
+                processFlashPage(page, uid: uid)
             }
         }
     }
@@ -226,12 +229,12 @@ final class LimitlessFlashDrainEngine {
         stallCheckTimer = timer
     }
 
-    private func processFlashPage(_ page: LimitlessProtocol.FlashPage) {
+    private func processFlashPage(_ page: LimitlessProtocol.FlashPage, uid: String) {
         lastPageAtMs = nowMs()
         guard let index = page.index else { return }
 
         if !page.opusFrames.isEmpty {
-            if !writer.append(page.opusFrames, pageTimestampMs: page.timestampMs) {
+            if !writer.append(page.opusFrames, pageTimestampMs: page.timestampMs, uid: uid) {
                 NSLog("[LimitlessDrain] append failed (storage guard?) — pausing drain without ACKing unwritten pages")
                 finishDrain("append_failed")
                 return

@@ -74,6 +74,9 @@ struct BatchAudioEnergyTests {
         try testRevisionRetiresQueuedBleWrites()
         try testConfigChanges()
         try testSilentDeviceClosesTheFile()
+        try testRecordingKeepsItsOwner()
+        try testTakenNamesAreNeverReused()
+        try testLaunchPublishesAnInterruptedFile()
         try testLocationSnapshot()
         print("PASS: parked uploads and ring stamps, cached preferences, capture policy, revision retirement, single writes, partial failures, config changes, and location lifecycle")
     }
@@ -729,7 +732,7 @@ struct BatchAudioEnergyTests {
         })
         try writer.queue.sync {
             precondition(!writer.writeFramesLocked([Data([1])]))
-            precondition(writer.openLocked(dirPath: dir.path, fileName: "test_normal.bin.part", startSec: 1, nowMs: 0))
+            precondition(writer.openLocked(dirPath: dir.path, fileName: "test_normal.bin.part", startSec: 1, nowMs: 0, owner: nil))
             let frames = [Data([0xaa, 0xbb]), Data(), Data(repeating: 0xcc, count: 320)]
             precondition(writer.writeFramesLocked(frames))
             precondition(writes.count == frames.count) // old code performed two writes per frame
@@ -748,7 +751,7 @@ struct BatchAudioEnergyTests {
             for offset in [0, 2, 4, 5] {
                 tearAt = nil
                 let name = "test_torn_\(offset).bin"
-                precondition(writer.openLocked(dirPath: dir.path, fileName: name + ".part", startSec: 2, nowMs: 0))
+                precondition(writer.openLocked(dirPath: dir.path, fileName: name + ".part", startSec: 2, nowMs: 0, owner: nil))
                 precondition(writer.writeFramesLocked([Data([0x11])]))
                 tearAt = offset
                 precondition(!writer.writeFramesLocked([Data([0x22, 0x33]), Data([0x44])]))
@@ -758,7 +761,7 @@ struct BatchAudioEnergyTests {
             }
             // Failure in the first frame leaves no ingestable placeholder.
             tearAt = 5 // inject the failure explicitly; don't rely on loop leftovers
-            precondition(writer.openLocked(dirPath: dir.path, fileName: "test_empty.bin.part", startSec: 3, nowMs: 0))
+            precondition(writer.openLocked(dirPath: dir.path, fileName: "test_empty.bin.part", startSec: 3, nowMs: 0, owner: nil))
             precondition(!writer.writeFramesLocked([Data([1, 2])]))
             precondition(!FileManager.default.fileExists(atPath: dir.appendingPathComponent("test_empty.bin").path))
         }
@@ -800,6 +803,159 @@ struct BatchAudioEnergyTests {
         precondition(names(".part").count == 1 && names(".bin").count == 1)
         writer.stop("test")
         precondition(names(".bin").count == 2)
+    }
+
+    /// The account that recorded is stored before the first byte, and outlives a kill, a rename and the next sign-in.
+    static func testRecordingKeepsItsOwner() throws {
+        let dir = try directory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let suite = "omi.batch.owner.test.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        defaults.set(true, forKey: "flutter.batchModeEnabled")
+        defaults.set(dir.path, forKey: "flutter.batchAudioDir")
+        defaults.set("{\"deviceId\":\"device\",\"serviceUuid\":\"service\",\"characteristicUuid\":\"char\"}", forKey: "flutter.nativeBleStreamConfig")
+        func names(_ suffix: String) -> [URL] {
+            ((try? FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil)) ?? [])
+                .filter { $0.path.hasSuffix(suffix) }.sorted { $0.path < $1.path }
+        }
+        func packet(_ writer: OmiBatchAudioWriter, _ byte: UInt8) {
+            precondition(writer.handle(peripheralUuid: "device", serviceUuid: "service", characteristicUuid: "char", value: Data([0, 0, 0, byte])))
+            writer.queue.sync {}
+        }
+
+        // A recorded, and the app died with the file open.
+        let cut = dir.appendingPathComponent("audio_omibatch_opus_16000_1_fs160_1700000000.bin")
+        NativeRecordingOwner.write(cut, uid: "A")
+        try Data([1, 0, 0, 0, 0xaa]).write(to: cut.appendingPathExtension("part"))
+
+        // B is signed in when the next file opens: both recordings keep their own account.
+        defaults.set("B", forKey: "flutter.uid")
+        let writer = OmiBatchAudioWriter(defaults: defaults)
+        packet(writer, 0x01)
+        precondition(names(".part").count == 1)
+        precondition(NativeRecordingOwner.read(names(".part")[0].deletingPathExtension()) == "B")
+        precondition(names(".bin").map { $0.lastPathComponent } == [cut.lastPathComponent] && NativeRecordingOwner.read(cut) == "A")
+
+        // Signing out leaves the open file to B; the next account starts its own.
+        defaults.removeObject(forKey: "flutter.uid")
+        packet(writer, 0x02)
+        precondition(names(".part").count == 1 && names(".bin").count == 1)
+        defaults.set("C", forKey: "flutter.uid")
+        packet(writer, 0x03)
+        writer.stop("test")
+        writer.queue.sync {}
+        let files = names(".bin")
+        precondition(files.map { NativeRecordingOwner.read($0) } == ["A", "B", "C"])
+        check(try Data(contentsOf: files[1]) == Data([1, 0, 0, 0, 0x01, 1, 0, 0, 0, 0x02]))
+        check(try Data(contentsOf: files[2]) == Data([1, 0, 0, 0, 0x03]))
+
+        // A packet waits behind slow disk work while the account changes: it stays its account's.
+        let busy = DispatchSemaphore(value: 0)
+        writer.queue.async { busy.wait() }
+        for (uid, byte) in [("C", UInt8(0x04)), ("D", 0x05)] {
+            defaults.set(uid, forKey: "flutter.uid")
+            precondition(writer.handle(peripheralUuid: "device", serviceUuid: "service", characteristicUuid: "char", value: Data([0, 0, 0, byte])))
+        }
+        busy.signal()
+        writer.stop("test")
+        writer.queue.sync {}
+        let later = names(".bin").suffix(2)
+        precondition(later.map { NativeRecordingOwner.read($0) } == ["C", "D"])
+        check(try later.map { try Data(contentsOf: $0).last } == [0x04, 0x05])
+
+        // A stamp that could not be written is retried before the file closes, for the account that opened it.
+        packet(writer, 0x06)
+        let unnamed = names(".part")[0].deletingPathExtension()
+        try FileManager.default.removeItem(at: NativeRecordingOwner.stamp(unnamed))
+        defaults.set("E", forKey: "flutter.uid")
+        writer.stop("test")
+        writer.queue.sync {}
+        precondition(NativeRecordingOwner.read(unnamed) == "D")
+    }
+
+    /// A finished, unfinished or only stamped recording keeps its name; the next one takes the next free name.
+    static func testTakenNamesAreNeverReused() throws {
+        let dir = try directory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let defaults = UserDefaults(suiteName: "omi.batch.names.\(UUID().uuidString)")!
+        func url(_ second: Int) -> URL { dir.appendingPathComponent("audio_omibatch_opus_16000_1_fs160_\(second).bin") }
+        try Data([1, 0, 0, 0, 1]).write(to: url(1))
+        try Data([1, 0, 0, 0, 2]).write(to: url(1).appendingPathExtension("part")) // both, from an older version
+        NativeRecordingOwner.write(url(3), uid: "B")
+        let writer = OmiBatchAudioWriter(defaults: defaults)
+        writer.recoverInterrupted(in: dir)
+        for byte: UInt8 in [4, 5] {
+            writer.queue.sync {
+                precondition(writer.openLocked(dirPath: dir.path, fileName: url(1).lastPathComponent + ".part", startSec: 1, nowMs: 0, owner: "A"))
+                precondition(writer.writeFramesLocked([Data([byte])]))
+                writer.closeCurrentLocked("test")
+            }
+        }
+        for second in [1, 2, 4, 5] { check(try Data(contentsOf: url(second)) == Data([1, 0, 0, 0, UInt8(second)])) }
+        precondition([1, 2, 3, 4, 5].map { NativeRecordingOwner.read(url($0)) } == [nil, nil, "B", "A", "A"])
+    }
+
+    /// The app died while recording and offline capture is off now: no next file will be opened.
+    static func testLaunchPublishesAnInterruptedFile() throws {
+        let dir = try directory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let defaults = UserDefaults(suiteName: "omi.batch.launch.\(UUID().uuidString)")!
+        func url(_ name: String) -> URL { dir.appendingPathComponent(name) }
+        func has(_ name: String) -> Bool { FileManager.default.fileExists(atPath: url(name).path) }
+        func put(_ name: String, _ bytes: [UInt8], owner: String? = "A") throws {
+            NativeRecordingOwner.write(url(name), uid: owner)
+            try Data(bytes).write(to: url(name + ".part"))
+        }
+        let whole: [UInt8] = [1, 0, 0, 0, 42]
+        // One whole frame and a torn one. In the other, a length broken in the middle hides none of the frames after it.
+        let cutBytes = whole + [3, 0, 0, 0, 7], brokenBytes = whole + [0xff, 0xff, 0, 0, 43] + whole + whole
+        let cut = "audio_omibatch_opus_16000_1_fs160_1.bin", old = "audio_omibatch_opus_16000_1_fs160_2.bin"
+        let empty = "audio_omibatch_opus_16000_1_fs160_3.bin", torn = "audio_omibatch_opus_16000_1_fs160_4.bin"
+        let locked = "audio_omibatch_opus_16000_1_fs160_5.bin", broken = "audio_omibatch_opus_16000_1_fs160_7.bin"
+        let other = "audio_omibatchlimitless_opus_fs320_16000_1_fs320_1.bin"
+        try put(cut, cutBytes)
+        try put(broken, brokenBytes)
+        try put(old, whole, owner: nil)
+        try put(empty, [])
+        try put(torn, [9, 0, 0, 0, 1])
+        try put(locked, whole)
+        try put(other, whole)
+        func protect(_ mode: Int) throws {
+            try FileManager.default.setAttributes([.posixPermissions: mode], ofItemAtPath: url(locked + ".part").path)
+        }
+        try protect(0o000)
+
+        let writer = OmiBatchAudioWriter(defaults: defaults)
+        func launch(_ writer: OmiBatchAudioWriter) {
+            writer.recoverInterrupted(in: dir)
+            writer.queue.sync {}
+        }
+        launch(writer)
+        for (name, bytes) in [(cut, cutBytes), (broken, brokenBytes), (torn, [9, 0, 0, 0, 1])] {
+            check(try Data(contentsOf: url(name)) == Data(bytes)) // published with every byte it had
+        }
+        precondition(!has(cut + ".part") && NativeRecordingOwner.read(url(cut)) == "A")
+        // Published too, still naming nobody: the intake judges it without waiting for another recording.
+        precondition(has(old) && !has(old + ".part") && NativeRecordingOwner.read(url(old)) == nil)
+        precondition(!has(empty + ".part") && !has(empty) && !has(empty + ".owner.json"))
+        precondition(has(locked + ".part") && !has(locked), "unreadable now: kept for the next launch")
+        precondition(has(other + ".part") && !has(other), "each writer publishes only its own files")
+
+        try protect(0o600)
+        launch(OmiBatchAudioWriter(defaults: defaults))
+        check(try Data(contentsOf: url(locked)) == Data(whole))
+
+        // Never under an open file.
+        let next = "audio_omibatch_opus_16000_1_fs160_6.bin"
+        writer.queue.sync {
+            precondition(writer.openLocked(dirPath: dir.path, fileName: next + ".part", startSec: 6, nowMs: 0, owner: "A"))
+            precondition(writer.writeFramesLocked([Data([42])]))
+        }
+        launch(writer)
+        precondition(has(next + ".part"))
+        writer.stop("test")
+        writer.queue.sync {}
     }
 
     static func testConfigChanges() throws {
@@ -892,7 +1048,7 @@ struct BatchAudioEnergyTests {
         let audio = missing.appendingPathComponent("omibatch.bin")
         let sidecar = URL(fileURLWithPath: audio.path + ".geolocation.json")
         try writer.queue.sync {
-            precondition(writer.openLocked(dirPath: dir.path, fileName: "omibatch.bin.part", startSec: 1, nowMs: 0))
+            precondition(writer.openLocked(dirPath: dir.path, fileName: "omibatch.bin.part", startSec: 1, nowMs: 0, owner: nil))
             let openedSidecar = dir.appendingPathComponent("omibatch.bin.geolocation.json")
             let snapshot = try JSONSerialization.jsonObject(with: Data(contentsOf: openedSidecar)) as? [String: Int]
             precondition(snapshot == ["latitude": 1, "longitude": 2])

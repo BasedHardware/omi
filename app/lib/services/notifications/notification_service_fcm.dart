@@ -38,7 +38,7 @@ import 'package:omi/utils/notification_channel_strings.dart';
 class _FCMNotificationService with WidgetsBindingObserver implements NotificationInterface {
   _FCMNotificationService._();
 
-  final FirebaseMessaging _firebaseMessaging = FirebaseMessaging.instance;
+  late final FirebaseMessaging _firebaseMessaging = FirebaseMessaging.instance;
   static const _pushRegistrationChannel = MethodChannel('com.omi/push_registration');
 
   // Resolved in initialize() after NotificationChannelStrings.loadAppLocale().
@@ -58,6 +58,8 @@ class _FCMNotificationService with WidgetsBindingObserver implements Notificatio
   bool _registrationReady = false;
   bool _registrationListenersInstalled = false;
   bool _messageListenersInstalled = false;
+  bool _opened = false;
+  Future<void>? _tokenDeletion;
   late final FcmTokenRegistration _registration = FcmTokenRegistration(
     capture: () {
       final owner = AuthService.instance.captureSessionSnapshot();
@@ -67,7 +69,11 @@ class _FCMNotificationService with WidgetsBindingObserver implements Notificatio
     },
     isCurrent: (owner) => AuthService.instance.isSessionSnapshotCurrent(owner),
     readApns: _firebaseMessaging.getAPNSToken,
-    readToken: _firebaseMessaging.getToken,
+    readToken: () async {
+      // A deletion that takes longer does not hold this person back. When it ends, they register again.
+      await _tokenDeletion?.timeout(const Duration(seconds: 5), onTimeout: () {});
+      return _firebaseMessaging.getToken();
+    },
     readTimeZone: getTimeZone,
     requiresApns: Platform.isIOS,
     requestApns:
@@ -275,8 +281,33 @@ class _FCMNotificationService with WidgetsBindingObserver implements Notificatio
   }
 
   @override
+  Future<void> deleteTokenIfSignedOut() =>
+      _tokenDeletion ??= _deleteTokenIfSignedOut().whenComplete(() => _tokenDeletion = null);
+
+  Future<void> _deleteTokenIfSignedOut() async {
+    // iOS can start the app in the background before the phone is first unlocked. Who is signed in is
+    // not known then, so nothing is deleted until the app has been open.
+    if (WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed) _opened = true;
+    if (PhysicalQualification.enabled || !_opened || AuthService.instance.isSignedIn()) return;
+    try {
+      await _firebaseMessaging.deleteToken();
+    } catch (error) {
+      Logger.debug('Push token not deleted yet: ${error.runtimeType}');
+      // Firebase needs the APNs token for this too, and a launch can miss it (see requestApns).
+      if (Platform.isIOS) {
+        unawaited(_pushRegistrationChannel.invokeMethod<void>('registerForRemoteNotifications').catchError((_) {}));
+      }
+      return;
+    }
+    // Somebody may have signed in meanwhile and registered the token that is now dead.
+    _registration.invalidateSession();
+    unawaited(register());
+  }
+
+  @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state != AppLifecycleState.resumed) return;
+    unawaited(deleteTokenIfSignedOut());
     if (!_localReady) unawaited(_ensureLocalNotifications());
     if (_registrationReady) {
       unawaited(register());

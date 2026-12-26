@@ -242,6 +242,7 @@ void main() {
       const f4 = 'audio_omibatchoverflow_opus_16000_1_fs320_1720000400.bin';
       await writeAudio(f4);
       ledger.clearUserData();
+      LegacyRecordingOwners.soleAccount = 'owner';
       await run();
       expect(listCalls, 5);
       expect(ledger.nativeWalForFileName(f4)?.onDeviceOnly, isTrue);
@@ -250,6 +251,7 @@ void main() {
       const f5 = 'audio_omibatchoverflow_opus_16000_1_fs320_1720000500.bin';
       await writeAudio(f5);
       SharedPreferencesUtil().uid = 'other';
+      LegacyRecordingOwners.soleAccount = 'other';
       await run();
       expect(listCalls, 6);
       expect(ledger.nativeWalForFileName(f5)?.ownerUid, 'other');

@@ -752,6 +752,16 @@ void main() {
       await tester.pumpAndSettle();
     });
 
+    testWidgets('a checkout whose account left is not counted and offers nothing', (tester) async {
+      final harness = await _pump(tester, _Checkout()..outcome = PaywallCheckoutOutcome.accountLeft);
+      final result = await _sdk(tester, () => SuperwallPurchases.purchase(SuperwallPurchases.yearlyProduct));
+      expect(result, isA<sw.PurchaseResultCancelled>());
+      expect(harness.declineAsked, 0);
+      expect(harness.popped, 'not popped');
+      await AnalyticsManager.flushPending(force: true);
+      expect(analytics.names, isNot(contains('Superwall Paywall Action')));
+    });
+
     testWidgets('a catalog that never loads hands the reader back as not ready, with Superwall never asked',
         (tester) async {
       final usage = _NoCatalog();

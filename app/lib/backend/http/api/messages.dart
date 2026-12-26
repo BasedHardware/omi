@@ -10,6 +10,8 @@ import 'package:omi/backend/http/shared.dart';
 import 'package:omi/backend/schema/gen/messages_wire.g.dart' as wire;
 import 'package:omi/backend/schema/message.dart';
 import 'package:omi/env/env.dart';
+import 'package:omi/services/auth/auth_token_result.dart';
+import 'package:omi/services/auth_service.dart';
 import 'package:omi/services/chat_video_sampler.dart';
 import 'package:omi/services/device_tools/device_tool_dispatcher.dart';
 import 'package:omi/utils/logger.dart';
@@ -292,6 +294,7 @@ Stream<ServerMessageChunk> sendMessageStreamServer(
   String? chatSessionId,
   ApiStreamingSeams? seams,
   Future<void>? cancelSignal,
+  bool Function()? canSend,
 }) async* {
   var url = '${Env.apiBaseUrl}v2/messages?app_id=$appId';
   if (appId == null || appId.isEmpty || appId == 'null' || appId == 'no_selected') {
@@ -324,6 +327,7 @@ Stream<ServerMessageChunk> sendMessageStreamServer(
     body: jsonEncode(body),
     seams: seams,
     cancelSignal: cancelSignal,
+    canDispatch: canSend,
   )) {
     if (_isIgnorableStreamFrame(line)) continue;
     if (line.startsWith('error:402:')) {
@@ -365,8 +369,14 @@ Future<ServerMessage> getInitialAppMessage(String? appId) {
 }
 
 Stream<ServerMessageChunk> sendVoiceMessageStreamServer(List<File> files,
-    {String? language, String? source, ApiStreamingSeams? seams, Future<void>? abort}) async* {
+    {String? language,
+    String? source,
+    ApiStreamingSeams? seams,
+    Future<void>? abort,
+    AuthSessionSnapshot? session,
+    void Function(bool leaving)? onDispatch}) async* {
   var messageId = "1000"; // Default new message
+  final auth = seams?.auth ?? AuthService.instance;
 
   await for (var line in makeMultipartStreamingApiCall(
     url: '${Env.apiBaseUrl}v2/voice-messages',
@@ -377,6 +387,8 @@ Stream<ServerMessageChunk> sendVoiceMessageStreamServer(List<File> files,
     },
     seams: seams,
     abort: abort,
+    canSend: session == null ? null : () => auth.isSessionSnapshotCurrent(session),
+    onDispatch: onDispatch,
   )) {
     if (_isIgnorableStreamFrame(line)) continue;
     var messageChunk = parseVoiceMessageStreamChunk(line, messageId);
@@ -402,8 +414,11 @@ String _filesUrl(String path, String? appId) {
 /// Videos are sampled on device (frames + audio → `/v2/files/video`) so the clip itself is
 /// not uploaded; when the platform can't sample one, the clip goes to `/v2/files` and the
 /// server samples it.
+///
+/// Every request belongs to the account signed in now: once it leaves, nothing more is sent.
 Future<List<MessageFile>?> uploadFilesServer(List<File> files, {String? appId}) async {
-  if (!files.any((f) => isChatVideo(f.path))) return _uploadFilesBatch(files, appId: appId);
+  final sameSession = AuthService.instance.sameSession();
+  if (!files.any((f) => isChatVideo(f.path))) return _uploadFilesBatch(files, sameSession, appId: appId);
   final results = List<MessageFile?>.filled(files.length, null);
   final others = [
     for (var i = 0; i < files.length; i++)
@@ -411,7 +426,7 @@ Future<List<MessageFile>?> uploadFilesServer(List<File> files, {String? appId}) 
   ];
   // The quick batch first: if it fails, no video has been stored yet.
   if (others.isNotEmpty) {
-    final uploaded = await _uploadFilesBatch([for (final i in others) files[i]], appId: appId);
+    final uploaded = await _uploadFilesBatch([for (final i in others) files[i]], sameSession, appId: appId);
     if (uploaded == null || uploaded.length != others.length) {
       throw Exception('Failed to upload file');
     }
@@ -420,15 +435,15 @@ Future<List<MessageFile>?> uploadFilesServer(List<File> files, {String? appId}) 
     }
   }
   for (var i = 0; i < files.length; i++) {
-    if (results[i] == null) results[i] = await uploadVideoServer(files[i], appId: appId);
+    if (results[i] == null) results[i] = await _uploadVideoServer(files[i], sameSession, appId: appId);
   }
   return results.cast<MessageFile>();
 }
 
-Future<MessageFile> uploadVideoServer(File video, {String? appId}) async {
+Future<MessageFile> _uploadVideoServer(File video, bool Function() canSend, {String? appId}) async {
   final sampled = await ChatVideoSampler.sample(video);
   if (sampled == null) {
-    final whole = await _uploadFilesBatch([video], appId: appId);
+    final whole = await _uploadFilesBatch([video], canSend, appId: appId);
     if (whole == null || whole.isEmpty) throw Exception('Failed to upload video');
     return whole.first;
   }
@@ -443,6 +458,7 @@ Future<MessageFile> uploadVideoServer(File video, {String? appId}) async {
         'name': p.basename(video.path),
       },
       namedFiles: {if (sampled.audio != null) 'audio': sampled.audio!},
+      canSend: canSend,
     );
     if (response.statusCode != 200) {
       Logger.debug('Failed to upload video frames. Status code: ${response.statusCode}');
@@ -474,11 +490,11 @@ Future<String?> _keepPosterFrame(List<File> frames, String fileId) async {
   }
 }
 
-Future<List<MessageFile>?> _uploadFilesBatch(List<File> files, {String? appId}) async {
+Future<List<MessageFile>?> _uploadFilesBatch(List<File> files, bool Function() canSend, {String? appId}) async {
   final url = _filesUrl('v2/files', appId);
 
   try {
-    var response = await makeMultipartApiCall(url: url, files: files);
+    var response = await makeMultipartApiCall(url: url, files: files, canSend: canSend);
 
     if (response.statusCode == 200) {
       return (jsonDecode(response.body) as List<dynamic>)
@@ -534,6 +550,8 @@ class VoiceTranscriptionException implements Exception {
 /// multi-file mode but without a single oversized upload.
 Future<String> transcribeVoiceMessage(List<File> audioFiles, {String? language}) async {
   final transcripts = <String>[];
+  // The parts are one note, of the account that recorded it.
+  final sameSession = AuthService.instance.sameSession();
 
   for (final file in audioFiles) {
     final http.Response response;
@@ -542,6 +560,7 @@ Future<String> transcribeVoiceMessage(List<File> audioFiles, {String? language})
         url: '${Env.apiBaseUrl}v2/voice-message/transcribe',
         files: [file],
         fields: language != null ? {'language': language} : {},
+        canSend: sameSession,
       );
     } catch (e) {
       throw VoiceTranscriptionException(cause: e.runtimeType.toString());

@@ -20,6 +20,7 @@ import 'package:omi/providers/home_provider.dart';
 import 'package:omi/providers/integration_provider.dart';
 import 'package:omi/providers/message_provider.dart';
 import 'package:omi/providers/voice_recorder_provider.dart';
+import 'package:omi/services/auth_service.dart';
 import 'package:omi/utils/platform/platform_manager.dart';
 
 class _Sessions extends ChatSessionsApi {
@@ -281,5 +282,33 @@ void main() {
 
     expect(SharedPreferencesUtil().chatMessageDraft, 'new draft',
         reason: 'the send flushes its own draft synchronously; a failed send restores it, never the stale one');
+  });
+
+  testWidgets('a send that ends after its account has left does not touch the next draft', (tester) async {
+    addTearDown(() => AuthService.instance.handleAuthUserChanged(null));
+    AuthService.instance.markAuthenticatedUser('first');
+    final replyStarted = Completer<void>();
+    final letReplyFinish = Completer<void>();
+    final provider = _QuietMessages()
+      ..replyStreamOverride = (text, {appId, filesId, context, chatSessionId}) async* {
+        replyStarted.complete();
+        await letReplyFinish.future;
+        throw const ChatStreamException(ChatStreamFailureClass.offline);
+      };
+    addTearDown(provider.dispose);
+
+    await mountChat(tester, provider);
+    await tester.enterText(find.byType(TextField), 'words of the first');
+    await tester.pump(const Duration(milliseconds: 400));
+    await tester.tap(find.byKey(const ValueKey('omi.chat.send')));
+    await tester.pump();
+    await replyStarted.future;
+
+    AuthService.instance.markAuthenticatedUser('second');
+    SharedPreferencesUtil().chatMessageDraft = '';
+    letReplyFinish.complete();
+    await tester.pump(const Duration(seconds: 2));
+
+    expect(SharedPreferencesUtil().chatMessageDraft, isEmpty);
   });
 }

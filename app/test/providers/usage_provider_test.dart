@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:omi/models/subscription.dart';
@@ -104,6 +106,44 @@ void main() {
       ..debugSetNewOwnerOffer(NewOwnerOffer(state: NewOwnerOfferState.open, expiresAt: DateTime(2026, 12, 9)))
       ..clearUserData();
     expect(usage.newOwnerOffer, isNull);
+  });
+
+  test('a new-owner price asked for by the account that left is dropped, and the next one asks for its own', () async {
+    final usage = UsageProvider();
+    addTearDown(usage.dispose);
+    final free = _subscriptionOn(PlanType.basic, used: 0, limit: 300).withTrialEligible(true);
+    final first = Completer<NewOwnerOffer?>();
+    final started = Completer<NewOwnerOffer?>();
+    final next = Completer<NewOwnerOffer?>();
+    const firstOffer = NewOwnerOffer(state: NewOwnerOfferState.available, offerAmountMinor: 1);
+    const nextOffer = NewOwnerOffer(state: NewOwnerOfferState.available, offerAmountMinor: 2);
+
+    usage.debugSetSubscription(free);
+    final firstRead = usage.loadNewOwnerOffer(read: () => first.future);
+    final firstStart = usage.startNewOwnerOffer(start: () => started.future);
+    usage.clearUserData();
+    usage.debugSetSubscription(free);
+    var nextReads = 0;
+    Future<NewOwnerOffer?> readNext() {
+      nextReads++;
+      return next.future;
+    }
+
+    final nextRead = usage.loadNewOwnerOffer(read: readNext);
+    expect(nextReads, 1);
+
+    first.complete(firstOffer);
+    started.complete(firstOffer);
+    expect(await firstRead, isNull);
+    expect(await firstStart, isNull);
+    expect(usage.newOwnerOffer, isNull);
+    // The dropped read does not end the one still running.
+    unawaited(usage.loadNewOwnerOffer(read: readNext));
+    expect(nextReads, 1);
+
+    next.complete(nextOffer);
+    expect(await nextRead, nextOffer);
+    expect(usage.newOwnerOffer, nextOffer);
   });
 
   group('UsageProvider credit gating across tiers', () {

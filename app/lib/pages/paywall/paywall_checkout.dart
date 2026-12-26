@@ -22,7 +22,8 @@ import 'package:omi/utils/platform/platform_manager.dart';
 
 /// [pending]: Google Play accepted a purchase whose payment has not cleared; nothing to retry or upsell.
 /// [alreadyPaid]: an existing plan covers the reader. Close without counting a purchase.
-enum PaywallCheckoutOutcome { purchased, cancelled, failed, pending, alreadyPaid }
+/// [accountLeft]: the account that started it has left. Show, offer and count nothing: it may well have paid.
+enum PaywallCheckoutOutcome { purchased, cancelled, failed, pending, alreadyPaid, accountLeft }
 
 /// The purchase path shared by every paywall variant: the same Stripe Checkout session and in-app
 /// webview the `PlansSheet` uses for a free user, with the same analytics. Variants only change
@@ -91,6 +92,8 @@ abstract final class PaywallCheckout {
     }
     PlatformManager.instance.analytics.upgradePlanSelected(plan: plan, billingInterval: interval, source: source);
     final account = provider.accountSession;
+    // An answer for an account that has left is not shown, counted or acted on for the next one.
+    bool left() => provider.accountSession != account;
     try {
       final session = await provider.createUserCheckoutSession(
           priceId: priceId,
@@ -98,14 +101,15 @@ abstract final class PaywallCheckout {
           currency: currency,
           promotionCode: promotionCode,
           superwallPaywall: superwallPaywall);
+      if (left()) return PaywallCheckoutOutcome.accountLeft;
       if (!context.mounted) return PaywallCheckoutOutcome.cancelled;
       if (session != null && session['error'] == true) {
         // Stripe may have completed the previous trial before the app saw its success redirect.
         // A 400 alone proves nothing about access. Never retry checkout or count a second sale.
         if ((trialDays ?? 0) > 0 && shouldRecheckPlan(session)) {
-          if (provider.accountSession != account) return PaywallCheckoutOutcome.failed;
           final paid = await refreshPaidPlan(provider);
-          if (!context.mounted || provider.accountSession != account) return PaywallCheckoutOutcome.failed;
+          if (left()) return PaywallCheckoutOutcome.accountLeft;
+          if (!context.mounted) return PaywallCheckoutOutcome.failed;
           if (paid) return PaywallCheckoutOutcome.alreadyPaid;
         }
         report(refusalText(session, l10n), error: true);
@@ -152,6 +156,7 @@ abstract final class PaywallCheckout {
       final bool? completed = await (superwallPaywall
           ? routeOverSuperwall(context, payment)
           : routeToPage(context, payment, fullWindow: true));
+      if (left()) return PaywallCheckoutOutcome.accountLeft;
       if (completed != true) {
         PlatformManager.instance.analytics.upgradeCancelled();
         return PaywallCheckoutOutcome.cancelled;
@@ -169,6 +174,7 @@ abstract final class PaywallCheckout {
       await provider.loadAvailablePlans();
       return PaywallCheckoutOutcome.purchased;
     } catch (_) {
+      if (left()) return PaywallCheckoutOutcome.accountLeft;
       if (context.mounted) report(l10n.anErrorOccurredTryAgain, error: true);
       return PaywallCheckoutOutcome.failed;
     }
@@ -231,6 +237,7 @@ Future<PaywallCheckoutOutcome> _startPlay(
   analytics.upgradePlanSelected(plan: plan, billingInterval: interval, source: source);
   analytics.playBillingStage(stage: UpgradeBillingProviderStage.selected, billingInterval: interval);
   final withTrial = trialDays != null && trialDays > 0 && provider.subscription?.trialEligible == true;
+  final account = provider.accountSession;
   final result = await provider.playBillingService.purchase(
     offer: offer,
     withTrial: withTrial,
@@ -242,9 +249,11 @@ Future<PaywallCheckoutOutcome> _startPlay(
       provider: CheckoutOpenedProvider.play,
     ),
   );
+  if (provider.accountSession != account) return PaywallCheckoutOutcome.accountLeft;
   switch (result.outcome) {
     case PlayPurchaseOutcome.purchased:
       await provider.fetchSubscription(fresh: true);
+      if (provider.accountSession != account) return PaywallCheckoutOutcome.accountLeft;
       final days = withTrial ? offer.trialDays : null;
       report(days != null && days > 0 ? l10n.paywallTrialStarted(days) : l10n.subscriptionSuccessfulCharged,
           error: false);
