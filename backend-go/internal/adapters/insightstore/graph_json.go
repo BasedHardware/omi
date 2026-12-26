@@ -1,16 +1,16 @@
 package insightstore
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
-	"fmt"
 	"maps"
 	"math"
 	"slices"
 	"strconv"
-	"strings"
-	"unicode/utf16"
+
+	"github.com/BasedHardware/omi/backend-go/internal/platform/pyvalue"
 )
 
 func contractID(namespace string, value map[string]any) string {
@@ -23,14 +23,14 @@ func contractID(namespace string, value map[string]any) string {
 }
 
 func canonicalJSON(value any) ([]byte, error) {
-	var b strings.Builder
+	var b bytes.Buffer
 	if !appendValue(&b, value, 0) {
 		return nil, errors.New("invalid canonical JSON value")
 	}
-	return []byte(b.String()), nil
+	return b.Bytes(), nil
 }
 
-func appendValue(b *strings.Builder, value any, depth int) bool {
+func appendValue(b *bytes.Buffer, value any, depth int) bool {
 	switch v := value.(type) {
 	case nil:
 		b.WriteString("null")
@@ -42,9 +42,9 @@ func appendValue(b *strings.Builder, value any, depth int) bool {
 		if math.IsNaN(v) || math.IsInf(v, 0) {
 			return false
 		}
-		b.WriteString(pythonFloat(v))
+		b.WriteString(pyvalue.Float(v))
 	case string:
-		appendQuoted(b, v)
+		pyvalue.WriteString(b, v)
 	case map[string]any:
 		return appendObject(b, v, depth)
 	case []any:
@@ -55,7 +55,7 @@ func appendValue(b *strings.Builder, value any, depth int) bool {
 	return true
 }
 
-func appendObject(b *strings.Builder, obj map[string]any, depth int) bool {
+func appendObject(b *bytes.Buffer, obj map[string]any, depth int) bool {
 	if depth > 10 {
 		return false
 	}
@@ -64,7 +64,7 @@ func appendObject(b *strings.Builder, obj map[string]any, depth int) bool {
 		if i != 0 {
 			b.WriteByte(',')
 		}
-		appendQuoted(b, key)
+		pyvalue.WriteString(b, key)
 		b.WriteByte(':')
 		if !appendValue(b, obj[key], depth+1) {
 			return false
@@ -74,7 +74,7 @@ func appendObject(b *strings.Builder, obj map[string]any, depth int) bool {
 	return true
 }
 
-func appendList(b *strings.Builder, list []any, depth int) bool {
+func appendList(b *bytes.Buffer, list []any, depth int) bool {
 	if depth > 10 {
 		return false
 	}
@@ -89,48 +89,4 @@ func appendList(b *strings.Builder, list []any, depth int) bool {
 	}
 	b.WriteByte(']')
 	return true
-}
-
-func pythonFloat(v float64) string {
-	format := byte('f')
-	if abs := math.Abs(v); abs != 0 && (abs < 1e-4 || abs >= 1e16) {
-		format = 'e'
-	}
-	s := strconv.FormatFloat(v, format, -1, 64)
-	if format == 'f' && !strings.Contains(s, ".") {
-		return s + ".0"
-	}
-	return s
-}
-
-func appendQuoted(b *strings.Builder, value string) {
-	b.WriteByte('"')
-	for _, r := range value {
-		switch r {
-		case '"', '\\':
-			b.WriteByte('\\')
-			b.WriteRune(r)
-		case '\b':
-			b.WriteString(`\b`)
-		case '\f':
-			b.WriteString(`\f`)
-		case '\n':
-			b.WriteString(`\n`)
-		case '\r':
-			b.WriteString(`\r`)
-		case '\t':
-			b.WriteString(`\t`)
-		default:
-			switch {
-			case r >= 32 && r < 127:
-				b.WriteRune(r)
-			case r <= 0xffff:
-				fmt.Fprintf(b, `\u%04x`, r)
-			default:
-				hi, lo := utf16.EncodeRune(r)
-				fmt.Fprintf(b, `\u%04x\u%04x`, hi, lo)
-			}
-		}
-	}
-	b.WriteByte('"')
 }

@@ -14,6 +14,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
 )
 
 // Doc is one Firestore document or JSON projection.
@@ -42,9 +44,8 @@ type Store struct {
 	Members func(string) ([]string, error)
 }
 
-func valid(id string) bool { return id != "" && id != "." && id != ".." && !strings.Contains(id, "/") }
 func (s Store) run(fn func(Tx) error) error {
-	if !valid(s.UID) {
+	if !docstore.ValidSegment(s.UID) {
 		return errors.New("missing owner")
 	}
 	return s.Fenced(s.UID, fn)
@@ -79,7 +80,7 @@ func uuid() string {
 
 // Integration reads, merges or deletes one owner's integration.
 func (s Store) Integration(key string, patch Doc, remove bool) (Doc, error) {
-	if !valid(key) {
+	if !docstore.ValidSegment(key) {
 		return nil, errors.New("bad integration")
 	}
 	root := "users/" + s.UID
@@ -116,7 +117,7 @@ func (s Store) Integration(key string, patch Doc, remove bool) (Doc, error) {
 
 // State is consumed exactly once even when the callback names the wrong provider.
 func (s Store) State(provider string, pkce bool) (string, string, error) {
-	if !valid(s.UID) {
+	if !docstore.ValidSegment(s.UID) {
 		return "", "", errors.New("missing owner")
 	}
 	state := secret(32)
@@ -145,7 +146,7 @@ func (s Store) Consume(provider, state string, pkce bool) (string, string, error
 	if err = json.Unmarshal([]byte(raw), &d); err != nil {
 		return "", "", err
 	}
-	if d["app_key"] != provider || !valid(d["uid"]) {
+	if d["app_key"] != provider || !docstore.ValidSegment(d["uid"]) {
 		return "", "", nil
 	}
 	verifier := ""
@@ -226,7 +227,7 @@ func (s Store) Keys() ([]Doc, error) {
 
 // DeleteKey fences cached credentials before deleting the document.
 func (s Store) DeleteKey(id string) error {
-	if !valid(id) {
+	if !docstore.ValidSegment(id) {
 		return nil
 	}
 	path := "mcp_api_keys/" + id

@@ -8,6 +8,8 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/BasedHardware/omi/backend-go/internal/platform/pyvalue"
+
 	"golang.org/x/text/cases"
 )
 
@@ -246,12 +248,12 @@ func (a *assertion) materializeV1(args record) bool {
 func argumentTarget(slot string, value any) (string, string) {
 	if object, ok := value.(record); ok {
 		for _, key := range []string{"label", "value", "entity_id"} {
-			if raw := object[key]; truthy(raw) {
+			if raw := object[key]; pyvalue.Truthy(raw) {
 				slot = pythonText(raw)
 				break
 			}
 		}
-		if id := object["entity_id"]; truthy(id) {
+		if id := object["entity_id"]; pyvalue.Truthy(id) {
 			return slot, pythonText(id)
 		}
 		return slot, entityID(slot)
@@ -267,7 +269,7 @@ func pythonText(value any) string {
 	case int64:
 		return strconv.FormatInt(v, 10)
 	case float64:
-		return pythonFloat(v)
+		return pyvalue.Float(v)
 	case bool:
 		if v {
 			return "True"

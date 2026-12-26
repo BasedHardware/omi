@@ -118,8 +118,7 @@ func (t TenantReadTx) StreamChildren(q Stream, fn func(ScanRow) (bool, error)) e
 		return err
 	}
 	doc := t.tx.store.client.Doc(parent.path)
-	if doc == nil || len(q.Fields) == 0 || q.Limit < 0 || q.Collection == "" || strings.Contains(q.Collection, "/") ||
-		q.Collection == "." || q.Collection == ".." {
+	if doc == nil || len(q.Fields) == 0 || q.Limit < 0 || !ValidSegment(q.Collection) {
 		return ErrPath
 	}
 	query := doc.Collection(q.Collection).Select(q.Fields...)
@@ -162,7 +161,7 @@ func (t TenantReadTx) GetPaths(paths ...[]string) ([]Snapshot, error) {
 // meters one read per distinct ID (including misses) in the single batch.
 // Results follow ids, including duplicates. Missing documents are zero Snapshots.
 func (t TenantReadTx) GetMany(collection string, ids []string) ([]Snapshot, error) {
-	if !validSegment(collection) {
+	if !ValidSegment(collection) {
 		return nil, ErrPath
 	}
 	if len(ids) == 0 {
@@ -218,7 +217,7 @@ func (d DeletedSet) All(ids []string) bool {
 // StorableID reports whether Firestore accepts id as a document ID.
 func StorableID(id string) bool {
 	reserved := len(id) >= 4 && strings.HasPrefix(id, "__") && strings.HasSuffix(id, "__")
-	return validSegment(id) && !reserved && len(id) <= 1500 && utf8.ValidString(id)
+	return ValidSegment(id) && !reserved && len(id) <= 1500 && utf8.ValidString(id)
 }
 
 // DeletedConversations reports which of these conversations have a deletion marker in the
@@ -263,7 +262,7 @@ const maxMasked = 30
 // GetMasked is GetMany with a field mask, for rows whose other fields are large. The
 // batch lookup takes no mask in a transaction, so each 30 distinct ids are one query.
 func (t TenantReadTx) GetMasked(collection string, ids, fields []string) ([]Snapshot, error) {
-	if !validSegment(collection) || len(fields) == 0 {
+	if !ValidSegment(collection) || len(fields) == 0 {
 		return nil, ErrPath
 	}
 	client := t.tx.store.client

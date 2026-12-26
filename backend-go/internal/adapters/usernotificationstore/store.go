@@ -129,13 +129,11 @@ func (s *Store) ReadSchedule(ctx context.Context, call apix.Call) (usernotificat
 		depth = stored
 	}
 	return usernotifications.Schedule{
-		Enabled: fields[summaryEnabled] == nil || truthy(fields[summaryEnabled]),
+		Enabled: fields[summaryEnabled] == nil || pyvalue.Truthy(fields[summaryEnabled]),
 		Hour:    integer(fields[summaryHour], 22),
 		Depth:   depth,
 	}, err
 }
-
-func truthy(value any) bool { return pyvalue.Truthy(value) }
 
 func scheduleDefaults(fields map[string]any) map[string]any {
 	patch := make(map[string]any, 3)

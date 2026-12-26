@@ -21,19 +21,25 @@ var errProtocol = errors.New("redisx: malformed reply")
 
 // encode writes one command as a RESP array of bulk strings.
 func encode(w *bufio.Writer, args []string) error {
-	var b strings.Builder
-	b.WriteString("*")
-	b.WriteString(strconv.Itoa(len(args)))
-	b.WriteString("\r\n")
-	for _, arg := range args {
-		b.WriteString("$")
-		b.WriteString(strconv.Itoa(len(arg)))
-		b.WriteString("\r\n")
-		b.WriteString(arg)
-		b.WriteString("\r\n")
-	}
-	if _, err := w.WriteString(b.String()); err != nil {
+	header := func(kind byte, n int) error {
+		b := append(w.AvailableBuffer(), kind)
+		b = strconv.AppendInt(b, int64(n), 10)
+		_, err := w.Write(append(b, '\r', '\n'))
 		return err
+	}
+	if err := header('*', len(args)); err != nil {
+		return err
+	}
+	for _, arg := range args {
+		if err := header('$', len(arg)); err != nil {
+			return err
+		}
+		if _, err := w.WriteString(arg); err != nil {
+			return err
+		}
+		if _, err := w.WriteString("\r\n"); err != nil {
+			return err
+		}
 	}
 	return w.Flush()
 }

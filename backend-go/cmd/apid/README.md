@@ -28,11 +28,12 @@ or routing configuration. Python continues to handle production authentication,
 including BYOK and account routing, and its desktop transport-failure fixture.
 
 ```sh
-env TEST_FIRESTORE_REQUIRED=1 ./scripts/with-firestore.sh go test -race -count=1 -v ./cmd/apid
+./scripts/with-postgres.sh ./scripts/with-firestore.sh ./scripts/with-redis.sh go test -race -count=1 -v ./cmd/apid
 ```
 
-Only exact GET paths are served. Both addresses require literal loopback IPs
-and numeric ports. The one exception: `--mode=read-only` may bind the API
+The standalone candidate proof serves only the three exact GET paths above.
+Combined modes require literal loopback IPs and numeric ports by default.
+The `--mode=read-only` server may bind the API
 listener to `0.0.0.0:<port>` for the dark canary NEG, and the ops listener to
 `0.0.0.0:<port>` for the Managed Prometheus scrape
 ([deploy/apid](../../deploy/apid/README.md)); `--mode=routes` may do the same.
@@ -222,8 +223,8 @@ go run ./cmd/apid --mode=read-only --allowlist=edge,updates,appscatalog,desktop
 
 The API defaults to `127.0.0.1:8080`. Operations probes (`/healthz`, `/readyz`)
 and metrics use `127.0.0.1:9090`. Both `--listen` and `--ops-listen` require
-loopback addresses, except `0.0.0.0:<port>` in `--mode=read-only`. No production traffic
-is routed here.
+loopback addresses, except that `--mode=read-only` and `--mode=routes` also allow
+`0.0.0.0:<port>`.
 
 For the local parity cohort, use `scripts/parity/run.sh` as described in
 [the comparison report](../../docs/ports/parity/parity-2.md). It builds apid
@@ -234,9 +235,10 @@ flag does not connect a Spaces directory or cell database.
 
 ## synchttp-receipts-wait
 
-`POST /v2/sync-local-files/receipts/wait` alone, in pure Go
-([synchttp.ReceiptsWaitUnit](../../internal/api/synchttp/receipts.go)). None of the other
-sync routes are registered. It answers as Python's `wait_for_sync_receipts` (`backend/routers/sync.py`):
+Only apid serves `POST /v2/sync-local-files/receipts/wait` (see
+`backend/tests/unit/test_flutter_rest_inventory.py`).
+[ReceiptsWaitUnit](../../internal/api/synchttp/receipts.go) handles this route.
+The registry lists status, upload and held-manifest routes separately.
 
 | Step | Store | Access |
 | --- | --- | --- |
@@ -275,9 +277,9 @@ login, and checks that a write is refused. It does so twice, the second time for
 like the IAM user (`…@based-hardware.iam`), so the file's identifier quoting is proven. In prod
 the login is the IAM user ([database login](#go-batch-database-login)).
 
-`omi_apid_receipt_wait_fallback_total{reason}` counts the degraded answers Python records
-with `record_fallback`: `transport` (Redis lost, every job sent to the status poll) and
-`limiter` (the poll counter failed, the request let through).
+`omi_apid_receipt_wait_fallback_total{reason}` counts degraded answers.
+`transport` sends every job to the status poll after losing Redis.
+`limiter` lets the request through when the poll counter fails.
 
 Selecting it requires `APID_DATABASE_URL` (the Go Batch session database, opened in either
 mode; see [database login](#go-batch-database-login)), `OMI_FLAGS_FIRESTORE_PROJECT` (and `OMI_FLAGS_FIRESTORE_DATABASE` if not default),

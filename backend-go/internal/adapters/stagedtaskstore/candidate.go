@@ -10,27 +10,8 @@ import (
 	"unicode/utf8"
 
 	"github.com/BasedHardware/omi/backend-go/internal/api/stagedtasks"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/pyvalue"
 )
-
-func storedInt(value any) (int64, bool) {
-	switch v := value.(type) {
-	case int64:
-		return v, true
-	case string:
-		n, err := strconv.ParseInt(strings.TrimSpace(v), 10, 64)
-		return n, err == nil
-	case float64:
-		if v >= -0x1p63 && v < 0x1p63 && math.Trunc(v) == v {
-			return int64(v), true
-		}
-	case bool:
-		if v {
-			return 1, true
-		}
-		return 0, true
-	}
-	return 0, false
-}
 
 func oneOf(value any, allowed ...string) bool {
 	text, ok := value.(string)
@@ -79,7 +60,7 @@ func candidateDocument(raw map[string]any, generation int64) stagedtasks.Documen
 		"status": "pending", "account_generation": nil, "idempotency_key": nil, "resolution_reason": nil,
 		"result_task_id": nil, "result_workstream_id": nil, "created_at": nil, "resolved_at": nil, "expires_at": nil,
 	})
-	current, validGeneration := storedInt(row["account_generation"])
+	current, validGeneration := pyvalue.Int64(row["account_generation"])
 	if !validGeneration || current != generation || !validID(row["candidate_id"]) || !validID(row["idempotency_key"]) ||
 		!sizedString(row["source_surface"], 1, 64) || !oneOf(row["status"], "pending", "accepted", "rejected", "expired") {
 		return nil
@@ -168,7 +149,7 @@ func candidateCompatibility(value any) map[string]any {
 		}
 	}
 	if raw := meta["relevance_score"]; raw != nil {
-		score, ok := storedInt(raw)
+		score, ok := pyvalue.Int64(raw)
 		if !ok || score < 0 || score > 1000 {
 			return nil
 		}
@@ -193,7 +174,7 @@ func nonnegativeNumber(row stagedtasks.Document, key string, upper float64) bool
 		}
 		score = parsed
 	default:
-		parsed, ok := storedInt(value)
+		parsed, ok := pyvalue.Int64(value)
 		if !ok {
 			return false
 		}

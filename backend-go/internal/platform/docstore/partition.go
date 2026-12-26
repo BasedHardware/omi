@@ -2,7 +2,6 @@ package docstore
 
 import (
 	"errors"
-	"strings"
 
 	"google.golang.org/api/iterator"
 )
@@ -13,9 +12,14 @@ type Filter struct {
 	Value           any
 }
 
+// Equal matches the given Firestore field and value.
+func Equal(field string, value any) Filter {
+	return Filter{Field: field, Operator: "==", Value: value}
+}
+
 // HasChildMatching reads at most one matching child in this transaction.
 func (t *Tx) HasChildMatching(parent Ref, collection string, filters ...Filter) (bool, error) {
-	if collection == "" || strings.Contains(collection, "/") || collection == "." || collection == ".." {
+	if !ValidSegment(collection) {
 		return false, ErrPath
 	}
 	query := t.store.client.Doc(parent.path).Collection(collection).Query

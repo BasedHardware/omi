@@ -2,11 +2,12 @@ package chatsessionstore
 
 import (
 	"encoding/json"
-	"math"
 	"regexp"
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/BasedHardware/omi/backend-go/internal/platform/pyvalue"
 )
 
 // pyTime is a datetime as FastAPI writes it: UTC as "Z", another offset kept, naive bare.
@@ -20,18 +21,7 @@ func (p pyTime) MarshalJSON() ([]byte, error) {
 	if p.offset != nil {
 		t = t.In(time.FixedZone("", *p.offset))
 	}
-	text := t.Format("2006-01-02T15:04:05")
-	if us := t.Nanosecond() / 1000; us != 0 {
-		text += "." + strconv.Itoa(1_000_000 + us)[1:]
-	}
-	switch {
-	case p.offset == nil:
-	case *p.offset == 0:
-		text += "Z"
-	default:
-		text += t.Format("-07:00")
-	}
-	return json.Marshal(text)
+	return json.Marshal(pyvalue.DateTime(t, p.offset == nil))
 }
 
 var isoDatetime = regexp.MustCompile(`^(\d{4})-(\d{2})-(\d{2})(?:[Tt ](\d{2}):(\d{2})(?::(\d{2})(?:[.,](\d{1,9}))?)?)?\s*(Z|z|[+-]\d{2}:?\d{2})?$`)
@@ -87,14 +77,10 @@ func pyDatetime(value any) (pyTime, bool) {
 }
 
 func unixTime(seconds float64) (pyTime, bool) {
-	if math.IsNaN(seconds) || math.IsInf(seconds, 0) {
+	stamp, ok := pyvalue.Epoch(seconds)
+	if !ok {
 		return pyTime{}, false
 	}
-	if math.Abs(seconds) > 2e10 {
-		seconds /= 1000
-	}
-	whole, frac := math.Modf(seconds)
-	t := time.Unix(int64(whole), int64(math.Round(frac*1e6))*1000).UTC()
 	utc := 0
-	return pyTime{t: t, offset: &utc}, true
+	return pyTime{t: stamp, offset: &utc}, true
 }

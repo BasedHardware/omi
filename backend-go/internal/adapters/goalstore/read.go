@@ -9,6 +9,7 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/api/goals"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/pyvalue"
 )
 
 func (s *Store) Read(ctx context.Context, call apix.Call, req goals.Read) (any, error) {
@@ -208,7 +209,7 @@ func linkedTasks(tx docstore.TenantReadTx, id string) ([]goals.Document, error) 
 	out := make([]goals.Document, 0, len(rows))
 	for _, row := range rows {
 		f := row.Fields
-		if truth(f["deleted"]) {
+		if pyvalue.Scalar(f["deleted"]) {
 			continue
 		}
 		if _, ok := f["description"].(string); !ok {
@@ -224,7 +225,7 @@ func linkedTasks(tx docstore.TenantReadTx, id string) ([]goals.Document, error) 
 		}
 		if v["status"] == nil {
 			v["status"] = "active"
-			if truth(v["completed"]) {
+			if pyvalue.Scalar(v["completed"]) {
 				v["status"] = "completed"
 			}
 		}

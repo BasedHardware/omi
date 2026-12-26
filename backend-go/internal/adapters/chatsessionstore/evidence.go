@@ -6,6 +6,8 @@ import (
 	"strconv"
 	"strings"
 	"unicode/utf8"
+
+	"github.com/BasedHardware/omi/backend-go/internal/platform/pyvalue"
 )
 
 // evidenceWord is ChatEvidenceReference's kind and state normalisation: stripped, lowered,
@@ -174,7 +176,7 @@ func sortedCompactLength(value any) (int, bool) {
 	case int64:
 		return len(strconv.FormatInt(v, 10)), true
 	case float64:
-		return len(pyFloatRepr(v)), true
+		return len(pyvalue.Float(v)), true
 	case string:
 		return pyStringLength(v), true
 	case []any:
@@ -204,6 +206,6 @@ func sortedCompactLength(value any) (int, bool) {
 
 func pyStringLength(s string) int {
 	var b bytes.Buffer
-	writePyString(&b, s)
+	pyvalue.WriteString(&b, s)
 	return b.Len()
 }

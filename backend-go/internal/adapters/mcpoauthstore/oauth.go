@@ -9,6 +9,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
 )
 
 const (
@@ -84,7 +86,7 @@ func (s Store) Exchange(form map[string]string) (Doc, error) {
 			return e
 		}
 		id := text(d, "grant_id")
-		if !valid(id) {
+		if !docstore.ValidSegment(id) {
 			return nil
 		}
 		g, e := tx.Get(grants + id)
@@ -210,7 +212,7 @@ func recent(d Doc) time.Time {
 
 // Revoke invalidates all active equivalents owned by the caller.
 func (s Store) Revoke(id string) (bool, error) {
-	if !valid(id) {
+	if !docstore.ValidSegment(id) {
 		return false, nil
 	}
 	rows, err := s.List("mcp_oauth_grants", "uid", s.UID)
@@ -237,7 +239,7 @@ func (s Store) Revoke(id string) (bool, error) {
 	return true, nil
 }
 func (s Store) revokeOne(id string) error {
-	if !valid(id) {
+	if !docstore.ValidSegment(id) {
 		return errors.New("invalid grant")
 	}
 	err := s.run(func(tx Tx) error {
@@ -296,7 +298,7 @@ func (s Store) revokeTokens(id string) error {
 		}
 		for _, row := range rows {
 			hash := text(row, "__id")
-			if !valid(hash) || row["uid"] != s.UID {
+			if !docstore.ValidSegment(hash) || row["uid"] != s.UID {
 				continue
 			}
 			path := prefix + hash

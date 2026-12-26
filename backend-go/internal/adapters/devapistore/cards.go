@@ -116,7 +116,8 @@ func (s *Store) Cards(project CardProjection, folders FolderNames, full PrepareR
 		if q.Offset > 500 {
 			return developer.Page{}, &apix.Error{Status: 503, Reason: developer.ReasonUnavailable, Detail: "Conversation request requires the full reader"}
 		}
-		scan, cursor, err := cardQuery(call.Tenant(), q)
+		owner := call.Tenant()
+		scan, cursor, err := cardQuery(owner, q)
 		scan.Offset = q.Offset
 		if err != nil {
 			return developer.Page{}, err
@@ -130,7 +131,7 @@ func (s *Store) Cards(project CardProjection, folders FolderNames, full PrepareR
 				return e
 			}
 			if scan.FullDocument {
-				if e = full(tx, call.Tenant(), page.Rows, at); e != nil {
+				if e = full(tx, owner, page.Rows, at); e != nil {
 					return e
 				}
 				if e = speakers(tx, page.Rows, q.IncludeText); e != nil {

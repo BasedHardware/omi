@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/BasedHardware/omi/backend-go/internal/api/mcpoauth/rules"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
 )
 
 // Identity is a verified MCP credential. Key and App identify the persisted
@@ -45,7 +46,7 @@ func (s Store) Identify(token, audience string) (Identity, error) {
 	}
 	d := docs[0]
 	id, owner, app := text(d, "grant_id"), text(d, "uid"), text(d, "client_id")
-	if !valid(id) || strings.TrimSpace(id) == "" || !valid(owner) || strings.TrimSpace(owner) == "" || strings.TrimSpace(app) == "" || !active(d, s.Now) || resource(text(d, "resource")) != resource(audience) {
+	if !docstore.ValidSegment(id) || strings.TrimSpace(id) == "" || !docstore.ValidSegment(owner) || strings.TrimSpace(owner) == "" || strings.TrimSpace(app) == "" || !active(d, s.Now) || resource(text(d, "resource")) != resource(audience) {
 		return Identity{}, nil
 	}
 	rows, err := s.List("mcp_oauth_grants", "__name__", id)
@@ -113,7 +114,7 @@ func (s Store) IdentifyKeyHash(hash string) (Identity, error) {
 	if _, ok := d["app_id"]; !ok {
 		app = "mcp-api"
 	}
-	if revoked(d) || !valid(uid) || strings.TrimSpace(uid) != uid || rawSecret.MatchString(uid) || !valid(id) || !appIDPattern.MatchString(app) || rawSecret.MatchString(app) || d["hashed_key"] != hash {
+	if revoked(d) || !docstore.ValidSegment(uid) || strings.TrimSpace(uid) != uid || rawSecret.MatchString(uid) || !docstore.ValidSegment(id) || !appIDPattern.MatchString(app) || rawSecret.MatchString(app) || d["hashed_key"] != hash {
 		return Identity{}, nil
 	}
 	_, blocked, err := s.Get("api_key:revoked:mcp:" + hash)
@@ -148,7 +149,7 @@ func grantEntry(state Doc, app, key string) Doc {
 // MemoryAccess resolves the authenticated credential ID under the caller's
 // owner fence. Both the current credential and product grant must permit use.
 func (s Store) MemoryAccess(credentialID string, oauth, write bool) (bool, error) {
-	if !valid(credentialID) {
+	if !docstore.ValidSegment(credentialID) {
 		return false, nil
 	}
 	path, owner, app := "mcp_api_keys/", "user_id", "app_id"

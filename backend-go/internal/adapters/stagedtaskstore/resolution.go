@@ -13,6 +13,7 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/pyvalue"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/redisx"
 )
 
@@ -68,7 +69,7 @@ func parseWorkflowControl(fields map[string]any) (workflowControl, error) {
 			}
 			control.mode = mode
 		case "account_generation":
-			generation, ok := storedInt(value)
+			generation, ok := pyvalue.Int64(value)
 			if !ok || generation < 0 {
 				return workflowControl{}, errMalformedControl
 			}
@@ -144,7 +145,7 @@ func resolveCandidate(tx *docstore.Tx, refs resolutionRefs, request stagedtasks.
 	if !found {
 		return receipt, stagedtasks.ErrResolutionMissing
 	}
-	generation, ok := storedInt(fields["account_generation"])
+	generation, ok := pyvalue.Int64(fields["account_generation"])
 	row := candidateDocument(fields, generation)
 	status, validStatus := row["status"].(string)
 	if !ok || generation < 0 || !validStatus {

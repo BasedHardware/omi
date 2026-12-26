@@ -5,8 +5,6 @@ import (
 	"context"
 	"errors"
 	"net/http"
-	"strconv"
-	"strings"
 	"time"
 
 	integrationapi "github.com/BasedHardware/omi/backend-go/internal/api/integrations"
@@ -157,8 +155,6 @@ func pages(scan docstore.GroupScan, limit int, query func(docstore.GroupScan) ([
 	return rows, nil
 }
 
-func truth(value any) bool { return pyvalue.Truthy(value) }
-
 func text(value any) *string {
 	if v, ok := value.(string); ok {
 		return &v
@@ -167,31 +163,9 @@ func text(value any) *string {
 }
 
 func integer(value any) *int64 {
-	switch v := value.(type) {
-	case int64:
-		return &v
-	case float64:
-		if n := int64(v); float64(n) == v {
-			return &n
-		}
-	case string:
-		if n, err := strconv.ParseInt(strings.TrimSpace(v), 10, 64); err == nil {
-			return &n
-		}
-	case bool:
-		var n int64
-		if v {
-			n = 1
-		}
-		return &n
+	n, ok := pyvalue.Int64(value)
+	if !ok {
+		return nil
 	}
-	return nil
-}
-
-func timestamp(t time.Time) string {
-	t = t.Truncate(time.Microsecond)
-	if t.Nanosecond() == 0 {
-		return t.Format(time.RFC3339)
-	}
-	return t.Format("2006-01-02T15:04:05.000000Z07:00")
+	return &n
 }

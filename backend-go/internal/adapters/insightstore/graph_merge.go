@@ -7,6 +7,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/BasedHardware/omi/backend-go/internal/platform/pyvalue"
+
 	"golang.org/x/text/cases"
 )
 
@@ -142,7 +144,7 @@ func (g graphMerge) addNode(id string, incoming record) {
 		node = maps.Clone(incoming)
 	}
 	for _, field := range []string{"label", "node_type"} {
-		if !truthy(node[field]) && truthy(incoming[field]) {
+		if !pyvalue.Truthy(node[field]) && pyvalue.Truthy(incoming[field]) {
 			node[field] = incoming[field]
 		}
 	}
@@ -206,7 +208,7 @@ func (g graphMerge) records() graphRecords {
 func wireRecord(row record) record {
 	for key, value := range row {
 		if stamp, ok := value.(time.Time); ok {
-			row[key] = adviceTime(stamp.UTC())
+			row[key] = pyvalue.DateTime(stamp.UTC(), false)
 		}
 	}
 	return row

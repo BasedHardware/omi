@@ -3,6 +3,7 @@ package redisx_test
 import (
 	"errors"
 	"os"
+	"strings"
 	"testing"
 	"time"
 
@@ -154,5 +155,17 @@ func TestTTLTellsAbsentFromPersistentFromExpiring(t *testing.T) {
 	}
 	if ttl, exists, expires, err := c.TTL(t.Context(), key); err != nil || !exists || !expires || ttl <= 0 || ttl > 30*time.Second {
 		t.Fatalf("expiring: %v %v %v %v", ttl, exists, expires, err)
+	}
+}
+
+func TestCommandCrossesWriteBuffer(t *testing.T) {
+	t.Parallel()
+	c := redistest.Open(t, os.Getenv)
+	for _, size := range []int{0, 4095, 16384} {
+		payload := strings.Repeat("a", size) + "\r\n\x00"
+		v, err := c.Do(t.Context(), "ECHO", payload)
+		if err != nil || v.Str != payload {
+			t.Fatalf("ECHO of %d bytes returned %d bytes: %v", len(payload), len(v.Str), err)
+		}
 	}
 }

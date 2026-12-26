@@ -117,6 +117,18 @@ func checkReceiptWait(t *testing.T, client *http.Client, base, token, uid string
 	if closeErr := resp.Body.Close(); err != nil || closeErr != nil || resp.StatusCode != status || strings.TrimSpace(string(got)) != want {
 		t.Fatalf("receipts/wait: %d %s (%v, %v), want %d %s", resp.StatusCode, got, err, closeErr, status, want)
 	}
+	if admitted {
+		t.Run("receipts", func(t *testing.T) {
+			t.Run("session", func(t *testing.T) {
+				t.Parallel()
+				checkSessionReceipt(t, client, base, token, uid)
+			})
+			t.Run("full-window", func(t *testing.T) {
+				t.Parallel()
+				checkFullWindow(t, base, token)
+			})
+		})
+	}
 }
 
 // checkSessionReceipt seeds a pending Go Batch session upload, starts a wait on its handle,

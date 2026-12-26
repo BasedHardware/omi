@@ -12,7 +12,7 @@ import (
 // authorize a write or an external effect.
 func (s *Store) ReadTenantRoot(ctx context.Context, live Live, mask []string, dst any) (bool, error) {
 	owner := live.Tenant()
-	if len(mask) == 0 || owner == "" || strings.Contains(owner, "/") || owner == "." || owner == ".." {
+	if len(mask) == 0 || !ValidSegment(owner) {
 		return false, ErrPath
 	}
 	if err := live.Err(); err != nil {
@@ -45,7 +45,7 @@ func (s *Store) ReadTenantRoot(ctx context.Context, live Live, mask []string, ds
 func (s *Store) ScanTenantChildrenUnfenced(ctx context.Context, live Live, scan GroupScan) ([]ScanRow, error) {
 	owner := live.Tenant()
 	parent, err := Doc("users", owner)
-	if err != nil || scan.Limit <= 0 || scan.Limit > 500 || len(scan.Fields) == 0 || !validSegment(scan.Collection) ||
+	if err != nil || scan.Limit <= 0 || scan.Limit > 500 || len(scan.Fields) == 0 || !ValidSegment(scan.Collection) ||
 		len(scan.Filters) != 0 || len(scan.Orders) != 0 || len(scan.After) != 0 || scan.Offset != 0 || scan.DocumentIDDescending || scan.FullDocument || scan.StartPath != "" {
 		return nil, ErrPath
 	}
@@ -84,8 +84,8 @@ func (s *Store) ScanTenantChildrenUnfenced(ctx context.Context, live Live, scan 
 // authorize a write or an external effect.
 func (s *Store) ScanTenantRangeUnfenced(ctx context.Context, live Live, collection, from, until, after string, limit int) ([]ScanRow, error) {
 	parent, err := Doc("users", live.Tenant())
-	if err != nil || limit <= 0 || limit > 500 || !validSegment(collection) || !validSegment(from) || !validSegment(until) ||
-		from >= until || after != "" && (!validSegment(after) || after < from || after >= until) {
+	if err != nil || limit <= 0 || limit > 500 || !ValidSegment(collection) || !ValidSegment(from) || !ValidSegment(until) ||
+		from >= until || after != "" && (!ValidSegment(after) || after < from || after >= until) {
 		return nil, ErrPath
 	}
 	if err = live.Err(); err != nil {

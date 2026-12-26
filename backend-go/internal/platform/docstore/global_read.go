@@ -143,7 +143,7 @@ func (s *Store) CountGlobalChildren(ctx context.Context, parent Ref, collection 
 	if !globalTreeReadable(parent.path) {
 		return 0, &GlobalPathError{}
 	}
-	if collection == "" || strings.Contains(collection, "/") || collection == "." || collection == ".." {
+	if !ValidSegment(collection) {
 		return 0, ErrPath
 	}
 	query := s.client.Doc(parent.path).Collection(collection).Query

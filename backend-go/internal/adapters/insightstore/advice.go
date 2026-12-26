@@ -4,7 +4,8 @@ import (
 	"context"
 	"errors"
 	"maps"
-	"math"
+
+	"github.com/BasedHardware/omi/backend-go/internal/platform/pyvalue"
 
 	"strconv"
 	"strings"
@@ -41,7 +42,7 @@ func (s *Store) CreateAdvice(ctx context.Context, call apix.Call, draft insights
 	return insights.Advice{
 		ID: id, Content: draft.Content, Category: draft.Category, Reasoning: draft.Reasoning,
 		SourceApp: draft.SourceApp, Confidence: draft.Confidence, ContextSummary: draft.ContextSummary,
-		CurrentActivity: draft.CurrentActivity, CreatedAt: adviceTime(now), UpdatedAt: adviceTime(now),
+		CurrentActivity: draft.CurrentActivity, CreatedAt: pyvalue.DateTime(now, false), UpdatedAt: pyvalue.DateTime(now, false),
 	}, nil
 }
 
@@ -52,10 +53,10 @@ func (s *Store) ListAdvice(ctx context.Context, call apix.Call, req insights.Adv
 		Orders: []docstore.ScanOrder{{Field: "created_at", Descending: true}},
 	}
 	if req.Category != "" {
-		scan.Filters = append(scan.Filters, equal("category", req.Category))
+		scan.Filters = append(scan.Filters, docstore.Equal("category", req.Category))
 	}
 	if !req.IncludeDismissed {
-		scan.Filters = append(scan.Filters, equal("is_dismissed", false))
+		scan.Filters = append(scan.Filters, docstore.Equal("is_dismissed", false))
 	}
 	var result []insights.Advice
 	err := s.docs.ReadTenant(ctx, call, func(tx docstore.TenantReadTx) error {
@@ -177,7 +178,7 @@ func (s *Store) MarkAdviceRead(ctx context.Context, call apix.Call, _ struct{}) 
 	}
 	scan := docstore.GroupScan{
 		Collection: "advice", Fields: []string{"is_read"},
-		Filters: []docstore.Filter{equal("is_read", false)}, Limit: batchSize,
+		Filters: []docstore.Filter{docstore.Equal("is_read", false)}, Limit: batchSize,
 	}
 	total := 0
 	for {
@@ -265,22 +266,7 @@ func storedBool(data map[string]any, name string) (bool, bool) {
 	if !exists {
 		return false, true
 	}
-	switch v := value.(type) {
-	case bool:
-		return v, true
-	case int64:
-		return v == 1, v == 0 || v == 1
-	case float64:
-		return v == 1, v == 0 || v == 1
-	case string:
-		switch strings.ToLower(v) {
-		case "1", "true", "t", "on", "yes", "y":
-			return true, true
-		case "0", "false", "f", "off", "no", "n":
-			return false, true
-		}
-	}
-	return false, false
+	return pyvalue.ParseBool(value)
 }
 
 func storedConfidence(raw any) (float64, bool) {
@@ -305,35 +291,18 @@ func storedConfidence(raw any) (float64, bool) {
 func storedTime(raw any) (string, bool) {
 	switch v := raw.(type) {
 	case time.Time:
-		return adviceTime(v.UTC()), true
+		return pyvalue.DateTime(v.UTC(), false), true
 	case string:
-		if stamp, err := time.Parse(time.RFC3339Nano, v); err == nil {
-			return adviceTime(stamp), true
-		}
-		// Pydantic preserves the absence of a zone on legacy dates and datetimes.
-		for _, layout := range []string{"2006-01-02T15:04:05", "2006-01-02 15:04:05", time.DateOnly} {
-			if stamp, err := time.Parse(layout, v); err == nil {
-				return strings.TrimSuffix(adviceTime(stamp), "Z"), true
-			}
+		stamp, naive, ok := pyvalue.ParseStoredTime(v)
+		if ok {
+			return pyvalue.DateTime(stamp, naive), true
 		}
 	case int64:
 		return storedTime(float64(v))
 	case float64:
-		if math.Abs(v) > 2e10 {
-			v /= 1000
-		}
-		if v >= -62135596800 && v < 253402300800 {
-			sec, fraction := math.Modf(v)
-			return adviceTime(time.Unix(int64(sec), int64(math.Round(fraction*1e6))*1000).UTC()), true
+		if stamp, ok := pyvalue.Epoch(v); ok {
+			return pyvalue.DateTime(stamp, false), true
 		}
 	}
 	return "", false
-}
-
-func adviceTime(t time.Time) string {
-	format := "2006-01-02T15:04:05"
-	if t.Nanosecond()/1000 != 0 {
-		format += ".000000"
-	}
-	return t.Format(format + "Z07:00")
 }

@@ -15,7 +15,7 @@ import (
 // owner's child collection. Unlike point reads, a sparse page pays for
 // matches (at least one read per query), not every missing ID.
 func (t *Tx) ExistingChildren(parent Ref, collection string, refs []Ref) (map[Ref]map[string]any, error) {
-	if !validSegment(collection) || len(refs) == 0 || len(refs) > maxPageRows {
+	if !ValidSegment(collection) || len(refs) == 0 || len(refs) > maxPageRows {
 		return nil, ErrPath
 	}
 	prefix := parent.path + "/" + collection + "/"
@@ -23,7 +23,7 @@ func (t *Tx) ExistingChildren(parent Ref, collection string, refs []Ref) (map[Re
 	for batch := range slices.Chunk(refs, 30) { // Firestore's IN disjunction limit.
 		values := make([]*firestore.DocumentRef, 0, len(batch))
 		for _, ref := range batch {
-			if id, ok := strings.CutPrefix(ref.path, prefix); !ok || !validSegment(id) {
+			if id, ok := strings.CutPrefix(ref.path, prefix); !ok || !ValidSegment(id) {
 				return nil, ErrPath
 			}
 			values = append(values, t.store.client.Doc(ref.path))
@@ -119,7 +119,7 @@ func (t *Tx) each(query firestore.Query, fn func(ScanRow) (bool, error)) error {
 func childScanQuery(client *firestore.Client, parent Ref, scan GroupScan) (firestore.Query, error) {
 	doc := client.Doc(parent.path)
 	if doc == nil || !scan.validPage() || scan.FullDocument == (len(scan.Fields) > 0) ||
-		scan.Collection == "" || strings.Contains(scan.Collection, "/") || scan.Collection == "." || scan.Collection == ".." {
+		!ValidSegment(scan.Collection) {
 		return firestore.Query{}, ErrPath
 	}
 	collection := doc.Collection(scan.Collection)

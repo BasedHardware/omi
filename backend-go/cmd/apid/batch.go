@@ -489,18 +489,3 @@ func (b *batch) Take(ctx context.Context, limit apix.RateLimit, key string) (api
 	}
 	return apix.Count{Current: v.Items[0].Int, TTLSeconds: v.Items[1].Int, Max: b.effectiveMax(limit)}, nil
 }
-
-// canonicalCursor reads Python's cursor settings (backend/utils/memory/canonical_graph.py):
-// the shared MEMORY_V3_CURSOR_SECRET, so a cursor either side issued pages on the other, and
-// MEMORY_V3_CURSOR_TTL_SECONDS, unset or invalid meaning 600 and at least 1. With no secret
-// the canonical graph answers 503 canonical_graph_unavailable, as Python's
-// missing_cursor_secret does.
-func canonicalCursor(getenv func(string) string) (string, time.Duration) {
-	ttl := 600
-	if raw := strings.TrimSpace(getenv("MEMORY_V3_CURSOR_TTL_SECONDS")); raw != "" {
-		if n, err := strconv.Atoi(raw); err == nil {
-			ttl = max(1, n)
-		}
-	}
-	return getenv("MEMORY_V3_CURSOR_SECRET"), time.Duration(ttl) * time.Second
-}

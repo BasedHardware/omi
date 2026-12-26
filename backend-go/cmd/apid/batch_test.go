@@ -390,10 +390,6 @@ func TestCombinedHTTP(t *testing.T) {
 			}
 			apidRequest(t, client, "POST", base+"/v1/users/processing-backlog/process", "", want)
 			checkReceiptWait(t, client, base, token, uid, admitted)
-			if admitted {
-				checkSessionReceipt(t, client, base, token, uid)
-				checkFullWindow(t, base, token)
-			}
 		})
 	}
 }

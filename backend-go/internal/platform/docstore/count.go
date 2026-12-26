@@ -2,7 +2,6 @@ package docstore
 
 import (
 	"context"
-	"strings"
 
 	firestorepb "cloud.google.com/go/firestore/apiv1/firestorepb"
 )
@@ -20,7 +19,7 @@ func NewCounter(r *Reader) *Counter { return &Counter{r: r} }
 // 1000 scanned index entries.
 func (c *Counter) Count(ctx context.Context, collection string, filters ...Filter) (int64, error) {
 	c.r.recordRead("count")
-	if collection == "" || strings.Contains(collection, "/") || collection == "." || collection == ".." {
+	if !ValidSegment(collection) {
 		return 0, ErrPath
 	}
 	query := c.r.client.Collection(collection).Query

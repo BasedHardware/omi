@@ -179,14 +179,7 @@ func wireDate(value any, assumeUTC bool) (string, bool) {
 	default:
 		return "", false
 	}
-	layout := base
-	if stamp.Nanosecond()/1000 != 0 {
-		layout += ".000000"
-	}
-	if aware {
-		layout += "Z07:00"
-	}
-	return stamp.Format(layout), true
+	return pyvalue.DateTime(stamp, !aware), true
 }
 
 func projectChange(row map[string]any) (review.Change, error) {

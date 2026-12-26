@@ -51,8 +51,6 @@ func stamp(raw any, fallback time.Time) time.Time {
 
 func ended(status any) bool { return status == "achieved" || status == "abandoned" }
 
-func truth(value any) bool { return pyvalue.Scalar(value) }
-
 func storedMetric(data goals.Document) goals.Document {
 	if m, ok := data["metric"].(goals.Document); ok {
 		value, _ := goals.Metric(m)
@@ -84,7 +82,7 @@ func normalized(id string, data goals.Document) goals.Document {
 	case "background", "focused", "paused", "achieved", "abandoned":
 	default:
 		status = "background"
-		if active, exists := g["is_active"]; exists && !truth(active) {
+		if active, exists := g["is_active"]; exists && !pyvalue.Scalar(active) {
 			status = "abandoned"
 		}
 	}

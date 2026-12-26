@@ -1,17 +1,14 @@
 package workstreamstore
 
 import (
-	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
-	"encoding/json"
-	"fmt"
 	"strconv"
 	"time"
-	"unicode/utf16"
 
 	"github.com/BasedHardware/omi/backend-go/internal/api/workstreams"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/pyvalue"
 )
 
 type mutationReceipt[T any] struct {
@@ -47,28 +44,10 @@ func finishMutation[T any](tx *docstore.Tx, ref docstore.Ref, hash string, resul
 // mutationHash matches Python's compact, sorted, ASCII JSON receipt hash. Marshaling a
 // map sorts its keys. json.Number retains the decimal point of a Python float.
 func mutationHash(fields map[string]any) (string, error) {
-	var raw bytes.Buffer
-	encoder := json.NewEncoder(&raw)
-	encoder.SetEscapeHTML(false)
-	if err := encoder.Encode(fields); err != nil {
+	ascii, err := pyvalue.CompactJSON(fields)
+	if err != nil {
 		return "", err
 	}
-	var ascii bytes.Buffer
-	for _, r := range string(bytes.TrimSuffix(raw.Bytes(), []byte("\n"))) {
-		switch {
-		case r >= 32 && r < 127:
-			ascii.WriteRune(r)
-		case r <= 0xffff:
-			if _, err := fmt.Fprintf(&ascii, "\\u%04x", r); err != nil {
-				return "", err
-			}
-		default:
-			a, b := utf16.EncodeRune(r)
-			if _, err := fmt.Fprintf(&ascii, "\\u%04x\\u%04x", a, b); err != nil {
-				return "", err
-			}
-		}
-	}
-	sum := sha256.Sum256(ascii.Bytes())
+	sum := sha256.Sum256(ascii)
 	return hex.EncodeToString(sum[:]), nil
 }

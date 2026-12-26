@@ -197,7 +197,7 @@ func (s Store) scan(uid, scope, cursor string) (docstore.GroupScan, error) {
 	}
 	stamp, err := time.Parse(time.RFC3339Nano, text(next["ts"]))
 	id := text(next["id"])
-	if err != nil || id == "" || strings.Contains(id, "/") || id == "." || id == ".." {
+	if err != nil || !docstore.ValidSegment(id) {
 		return q, pipelinehttp.ErrCursor
 	}
 	q.After = []any{stamp}

@@ -1,7 +1,7 @@
 # syncreceipts: the receipt long poll on Redis
 
-Implements `synchttp.ReceiptWaiter` for `POST /v2/sync-local-files/receipts/wait`, matching
-Python's `_wait_for_sync_receipts` (`backend/routers/sync.py`). It reads the worker's completion
+Implements `synchttp.ReceiptWaiter` for `POST /v2/sync-local-files/receipts/wait`.
+Only apid serves this route. It reads the worker's completion
 notes (`sync_receipt_done:{uid}:{job}`) and channel (`sync_receipt_ready:{uid}`) from
 `backend/database/sync_jobs.py`, with the stage prefix outside prod. Redis only wakes the wait:
 the unit rereads each named job's status and rechecks deletion before it answers.

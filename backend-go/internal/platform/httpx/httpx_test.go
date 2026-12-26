@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"io"
-	"net"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -196,37 +195,25 @@ func TestDoKeepsCancelOnTheTransportFault(t *testing.T) {
 
 func TestHeaderStallReturnsWithinClientTimeout(t *testing.T) {
 	t.Parallel()
-	ln, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() {
-		if closeErr := ln.Close(); closeErr != nil {
-			t.Errorf("close listener: %v", closeErr)
-		}
-	}()
 	accepted := make(chan struct{})
-	go func() {
-		conn, acceptErr := ln.Accept()
-		if acceptErr != nil {
-			return
-		}
+	server := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
 		close(accepted)
-		defer func() {
-			if closeErr := conn.Close(); closeErr != nil {
-				t.Errorf("close conn: %v", closeErr)
-			}
-		}()
-		time.Sleep(2 * time.Second)
-	}()
-	c, err := httpx.New("http://"+ln.Addr().String(), 1, 300*time.Millisecond, clock.System{})
+		<-r.Context().Done()
+	}))
+	defer server.Close()
+	c, err := httpx.New(server.URL, 1, 300*time.Millisecond, clock.System{})
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer c.Close()
 	start := time.Now()
-	fault := c.Do(context.Background(), httpx.Request{Method: http.MethodGet, Path: "/"})
+	fault := c.Do(t.Context(), httpx.Request{Method: http.MethodGet, Path: "/"})
 	elapsed := time.Since(start)
+	select {
+	case <-accepted:
+	default:
+		t.Fatal("request never reached the stalled server")
+	}
 	if fault == nil || fault.Kind != httpx.FaultTransport || elapsed > 2*time.Second {
 		t.Fatalf("fault=%v elapsed=%s", fault, elapsed)
 	}

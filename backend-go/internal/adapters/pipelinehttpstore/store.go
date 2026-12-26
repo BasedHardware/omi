@@ -181,7 +181,7 @@ func before(collection, id string) string {
 			prefix = prefix[:n]
 		}
 		key := string(prefix)
-		if key != "" && key != "." && key != ".." && !strings.Contains(key, "/") {
+		if docstore.ValidSegment(key) {
 			return collection + "/" + key
 		}
 	}

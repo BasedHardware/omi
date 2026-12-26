@@ -33,7 +33,7 @@ func (t *Tx) countOrdered(ctx context.Context, parent Ref, collection string, or
 		return 0, ErrOwnerMismatch
 	}
 	doc := t.store.client.Doc(parent.path)
-	if doc == nil || collection == "" || strings.Contains(collection, "/") || collection == "." || collection == ".." {
+	if doc == nil || !ValidSegment(collection) {
 		return 0, ErrPath
 	}
 	query := doc.Collection(collection).Query

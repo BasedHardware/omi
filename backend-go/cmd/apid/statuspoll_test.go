@@ -241,10 +241,33 @@ func TestStatusPollHTTP(t *testing.T) {
 	// Python's admit_sync_job_poll and apid charge one counter: rl:[stage:]sync_job_poll:{uid}.
 	counter := strings.Replace(loadGoldens(t).Key, goldenUID, uid, 1)
 	rc := redistest.Open(t, os.Getenv)
-	if _, err := rc.Do(t.Context(), "SET", counter, "40", "EX", "20"); err != nil {
-		t.Fatal(err)
+	for _, tc := range []struct {
+		count   string
+		expires bool
+	}{{"39", false}, {"40", false}, {"40", true}} {
+		args := []string{"SET", counter, tc.count}
+		if tc.expires {
+			args = append(args, "EX", "7")
+		}
+		if _, err := rc.Do(t.Context(), args...); err != nil {
+			t.Fatal(err)
+		}
+		if tc.count == "39" {
+			poll("last slot", handle, 200, string(workerd()), false)
+		} else {
+			poll("shared counter spent", handle, 429, `{"detail":"Sync job polling too frequent; retry later"}`, false)
+		}
+		if got, ok, err := rc.Get(t.Context(), counter); err != nil || !ok || got != "40" {
+			t.Errorf("poll count = %q, want 40: %v", got, err)
+		}
+		want := 20 * time.Second
+		if tc.expires {
+			want = 7 * time.Second
+		}
+		if ttl, _, expires, err := rc.TTL(t.Context(), counter); err != nil || !expires || ttl < want-time.Second || ttl > want {
+			t.Errorf("starting at %s, expiring %t: got TTL %v, want %v: %v", tc.count, tc.expires, ttl, want, err)
+		}
 	}
-	poll("shared counter spent", handle, 429, `{"detail":"Sync job polling too frequent; retry later"}`, false)
 	if _, err := rc.Do(t.Context(), "DEL", counter); err != nil {
 		t.Fatal(err)
 	}
@@ -258,7 +281,7 @@ func TestStatusPollHTTP(t *testing.T) {
 	poll("deletion pending", handle, 403, "", true) // the writer fence voided the entry
 	metrics := apidRequest(t, client, http.MethodGet, "http://"+ops.String()+"/metrics", "", 200)
 	// Misroutes and the deletion refusal never reach the counter.
-	for _, line := range []string{"omi_apid_sync_job_poll_requests_total 5\n", "omi_apid_sync_job_poll_throttled_total 1\n", "omi_apid_sync_job_poll_limiter_fallback_total 0\n"} {
+	for _, line := range []string{"omi_apid_sync_job_poll_requests_total 7\n", "omi_apid_sync_job_poll_throttled_total 2\n", "omi_apid_sync_job_poll_limiter_fallback_total 0\n"} {
 		if !bytes.Contains(metrics, []byte(line)) {
 			t.Errorf("metrics lack %q", line)
 		}

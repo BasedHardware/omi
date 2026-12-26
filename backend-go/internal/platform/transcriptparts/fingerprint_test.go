@@ -1,9 +1,10 @@
 package transcriptparts
 
 import (
+	"bytes"
 	"encoding/json"
-	"math"
 	"os"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -49,9 +50,12 @@ func TestPythonFingerprints(t *testing.T) {
 }
 
 func TestPyFloatIsPythonRepr(t *testing.T) {
-	for f, want := range map[float64]string{3: "3.0", -0.5: "-0.5", 1e-05: "1e-05", 0.0001: "0.0001", 1e16: "1e+16",
-		123456.789: "123456.789", 1e15: "1000000000000000.0", math.Copysign(0, -1): "-0.0", 0: "0.0"} {
-		var b strings.Builder
+	for _, want := range []string{"3.0", "-0.5", "1e-05", "0.0001", "1e+16", "123456.789", "1000000000000000.0", "-0.0", "0.0", "9.999999999999999e-05"} {
+		f, err := strconv.ParseFloat(want, 64)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var b bytes.Buffer
 		if err := pyFloat(&b, f); err != nil || b.String() != want {
 			t.Errorf("%v: %q, want %q", f, b.String(), want)
 		}

@@ -5,13 +5,12 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"strconv"
-	"strings"
 	"time"
 
 	"github.com/BasedHardware/omi/backend-go/internal/api/workstreams"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/pyvalue"
 )
 
 const checkpointCollection = "continuation_checkpoints"
@@ -111,15 +110,7 @@ func pythonFloat(value *float64) any {
 	if value == nil {
 		return nil
 	}
-	f := *value
-	if f != 0 && (f < 0.0001 || f >= 1e16) {
-		return json.Number(strconv.FormatFloat(f, 'e', -1, 64))
-	}
-	text := strconv.FormatFloat(f, 'f', -1, 64)
-	if !strings.Contains(text, ".") {
-		text += ".0"
-	}
-	return json.Number(text)
+	return json.Number(pyvalue.Float(*value))
 }
 
 // ListCheckpoints reads the runtime checkpoints in stored document order.

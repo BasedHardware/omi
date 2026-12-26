@@ -69,9 +69,13 @@ func (r RedisCache) Poll(ctx context.Context, c apix.Call) (bool, error) {
 		policy = r.Stage + ":" + policy
 	}
 	n, err := r.Eval(ctx, c, `local n=tonumber(redis.call('GET',KEYS[1]) or 0)
-if n>=40 then return 0 end
-if redis.call('INCR',KEYS[1])==1 then redis.call('EXPIRE',KEYS[1],20) end
-return 1`, "rl:"+policy+":"+c.Tenant())
+local admitted=0
+if n<40 then
+    n=redis.call('INCR',KEYS[1])
+    admitted=1
+end
+if n==1 or redis.call('TTL',KEYS[1])<0 then redis.call('EXPIRE',KEYS[1],20) end
+return admitted`, "rl:"+policy+":"+c.Tenant())
 	return n == 1, err
 }
 

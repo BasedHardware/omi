@@ -8,10 +8,10 @@ import (
 	"math"
 	"slices"
 	"strconv"
-	"strings"
 	"time"
 
 	"github.com/BasedHardware/omi/backend-go/internal/platform/crypt"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/pyvalue"
 )
 
 const (
@@ -80,11 +80,11 @@ func fingerprint(codec crypt.Codec, owner string, batch []any, now time.Time) (s
 	if err != nil {
 		return "", err
 	}
-	var b strings.Builder
+	var b bytes.Buffer
 	if err = pyJSON(&b, []any{BodyCodec, verified}); err != nil {
 		return "", err
 	}
-	mac, err := codec.OwnerMAC(owner, []byte(b.String()))
+	mac, err := codec.OwnerMAC(owner, b.Bytes())
 	return hex.EncodeToString(mac), err
 }
 
@@ -190,14 +190,14 @@ func number(v any) (float64, bool) {
 
 // pyJSON writes value as Python's json.dumps(value, sort_keys=True, separators=(',', ':'))
 // does: ASCII-only strings, no HTML escaping, numbers as stored, floats as Python's repr.
-func pyJSON(b *strings.Builder, value any) error {
+func pyJSON(b *bytes.Buffer, value any) error {
 	switch v := value.(type) {
 	case nil:
 		b.WriteString("null")
 	case bool:
 		b.WriteString(strconv.FormatBool(v))
 	case string:
-		pyJSONString(b, v)
+		pyvalue.WriteString(b, v)
 	case json.Number:
 		b.WriteString(v.String())
 	case int64:
@@ -223,7 +223,7 @@ func pyJSON(b *strings.Builder, value any) error {
 			if i > 0 {
 				b.WriteByte(',')
 			}
-			pyJSONString(b, key)
+			pyvalue.WriteString(b, key)
 			b.WriteByte(':')
 			if err := pyJSON(b, v[key]); err != nil {
 				return err
@@ -238,22 +238,10 @@ func pyJSON(b *strings.Builder, value any) error {
 
 // pyFloat is float.__repr__: fixed notation for decimal exponents in [-4, 16), with ".0"
 // on whole numbers, and exponent notation otherwise.
-func pyFloat(b *strings.Builder, f float64) error {
+func pyFloat(b *bytes.Buffer, f float64) error {
 	if math.IsNaN(f) || math.IsInf(f, 0) {
 		return ErrInvalid
 	}
-	if f == 0 {
-		b.WriteString(map[bool]string{false: "0.0", true: "-0.0"}[math.Signbit(f)])
-		return nil
-	}
-	if exp := math.Floor(math.Log10(math.Abs(f))); exp < -4 || exp >= 16 {
-		b.WriteString(strconv.FormatFloat(f, 'e', -1, 64))
-		return nil
-	}
-	text := strconv.FormatFloat(f, 'f', -1, 64)
-	if !strings.Contains(text, ".") {
-		text += ".0"
-	}
-	b.WriteString(text)
+	b.WriteString(pyvalue.Float(f))
 	return nil
 }

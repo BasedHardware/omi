@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"strings"
 
+	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/pyvalue"
 )
 
@@ -36,7 +37,7 @@ type Snapshot struct {
 // History returns found=false only for an explicit session that doesn't exist.
 func (s Snapshot) History(app, session string, limit, offset int) ([]Row, bool, error) {
 	if session != "" {
-		if !segment(session) {
+		if !docstore.ValidSegment(session) {
 			return nil, false, nil
 		}
 		var doc Row
@@ -65,10 +66,6 @@ func (s Snapshot) History(app, session string, limit, offset int) ([]Row, bool, 
 		}
 	}
 	return rows, true, nil
-}
-
-func segment(id string) bool {
-	return id != "" && id != "." && id != ".." && !strings.Contains(id, "/")
 }
 
 func plugin(app string) any {
@@ -137,7 +134,7 @@ func (s Snapshot) attach(rows []Row, key, collection string) error {
 		linked := make([]any, 0, len(ids))
 		for _, raw := range ids {
 			id, ok := raw.(string)
-			if !ok || !segment(id) {
+			if !ok || !docstore.ValidSegment(id) {
 				continue
 			}
 			if err := s.load(cache, collection, id); err != nil {
@@ -177,7 +174,7 @@ type Share struct {
 func ParseShare(value string) (Share, bool) {
 	var share Share
 	err := json.Unmarshal([]byte(value), &share)
-	return share, err == nil && segment(share.UID) && share.IDs != nil
+	return share, err == nil && docstore.ValidSegment(share.UID) && share.IDs != nil
 }
 
 func automatic(row Row) bool {

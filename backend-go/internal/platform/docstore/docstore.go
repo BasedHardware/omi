@@ -160,7 +160,9 @@ func (s *Store) Close() error {
 // Ref names one document.
 type Ref struct{ path string }
 
-func validSegment(segment string) bool {
+// ValidSegment checks the path shape required by Doc. Individual collections
+// may impose further restrictions on their IDs.
+func ValidSegment(segment string) bool {
 	return segment != "" && segment != "." && segment != ".." && !strings.Contains(segment, "/")
 }
 
@@ -173,7 +175,7 @@ func Doc(collection, id string, more ...string) (Ref, error) {
 		return Ref{}, fmt.Errorf("%w: a document path has an even number of segments", ErrPath)
 	}
 	for _, segment := range segments {
-		if !validSegment(segment) {
+		if !ValidSegment(segment) {
 			return Ref{}, fmt.Errorf("%w: empty, dotted or slashed segment", ErrPath)
 		}
 	}

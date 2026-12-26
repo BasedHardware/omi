@@ -11,8 +11,8 @@ import (
 
 type fieldDifference struct{ path, kind string }
 
-// The structural walk follows tools/replay/compare.go. It retains missing vs
-// null, ordered arrays, and exact numbers in JSON Pointer paths.
+// The walk reports JSON Pointer paths and distinguishes missing fields,
+// explicit nulls, array order and exact numeric values.
 func compareValue(diffs *[]fieldDifference, path string, python, goValue any) {
 	switch p := python.(type) {
 	case map[string]any:

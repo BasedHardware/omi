@@ -1,19 +1,16 @@
 package devapistore
 
 import (
-	"bytes"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
-	"fmt"
 	"strings"
 	"time"
-	"unicode/utf16"
-	"unicode/utf8"
 
 	"github.com/BasedHardware/omi/backend-go/internal/api/developer"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/pyvalue"
 )
 
 const screenCursorKind = "developer_screen_activity"
@@ -82,26 +79,4 @@ func decodeScreenCursor(token, owner, fingerprint string) (screenPosition, bool)
 	return position, err == nil && strings.TrimSpace(position.ID) != "" && position.Time != ""
 }
 
-// Python's compact JSON escapes non-ASCII code points but leaves HTML characters intact.
-func pythonCursorJSON(value any) ([]byte, error) {
-	var compact bytes.Buffer
-	encoder := json.NewEncoder(&compact)
-	encoder.SetEscapeHTML(false)
-	if err := encoder.Encode(value); err != nil {
-		return nil, err
-	}
-	encoded := strings.TrimSuffix(compact.String(), "\n")
-	ascii := make([]byte, 0, len(encoded))
-	for _, r := range encoded {
-		switch {
-		case r < 0x7f:
-			ascii = utf8.AppendRune(ascii, r)
-		case r <= 0xffff:
-			ascii = fmt.Appendf(ascii, "\\u%04x", r)
-		default:
-			high, low := utf16.EncodeRune(r)
-			ascii = fmt.Appendf(ascii, "\\u%04x\\u%04x", high, low)
-		}
-	}
-	return ascii, nil
-}
+func pythonCursorJSON(value any) ([]byte, error) { return pyvalue.CompactJSON(value) }

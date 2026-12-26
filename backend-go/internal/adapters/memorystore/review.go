@@ -22,7 +22,7 @@ func New(docs *docstore.Store) *Store { return &Store{docs: docs} }
 
 // ReviewDetail returns the caller's review row, or ErrReviewNotFound when absent.
 func (s *Store) ReviewDetail(ctx context.Context, call apix.Call, id string) (map[string]any, error) {
-	if !validDocumentID(id) {
+	if !docstore.ValidSegment(id) {
 		return nil, memories.ErrReviewNotFound
 	}
 	owner := call.Tenant()
@@ -85,7 +85,7 @@ func reviewSourceReason(tx docstore.TenantReadTx, owner, id string, row map[stri
 	if row["status"] != "pending" && row["status"] != "pending_review" {
 		return "closed", nil
 	}
-	if !validDocumentID(id) {
+	if !docstore.ValidSegment(id) {
 		return "identity_missing", nil
 	}
 	ref := []string{"memory_items", id}
@@ -137,8 +137,4 @@ func equalString(value *string, other any) bool {
 	}
 	text, ok := other.(string)
 	return ok && *value == text
-}
-
-func validDocumentID(id string) bool {
-	return id != "" && id != "." && id != ".." && !strings.Contains(id, "/")
 }

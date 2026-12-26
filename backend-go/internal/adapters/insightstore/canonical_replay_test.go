@@ -63,10 +63,10 @@ func TestCanonicalGraphReplay(t *testing.T) {
 	for _, c := range file.Cases {
 		t.Run(c.Name, func(t *testing.T) {
 			h, b, reads := replayFixture(t, file.Now)
-			docs := c.expand(file.Now)
+			docs := c.expand(t, file.Now)
 			w := b.Raw.BulkWriter(t.Context())
 			for path, fields := range docs {
-				if _, err := w.Set(b.Raw.Doc("users/"+file.Owner+"/"+path), typedRecord(t, fields)); err != nil {
+				if _, err := w.Set(b.Raw.Doc("users/"+file.Owner+"/"+path), fields); err != nil {
 					t.Fatal(err)
 				}
 			}
@@ -99,16 +99,22 @@ func TestCanonicalGraphReplay(t *testing.T) {
 	}
 }
 
-func (c replayCase) expand(now time.Time) map[string]map[string]any {
+func (c replayCase) expand(t *testing.T, now time.Time) map[string]map[string]any {
+	t.Helper()
 	docs := make(map[string]map[string]any, len(c.Docs))
-	maps.Copy(docs, c.Docs)
+	for path, fields := range c.Docs {
+		typedValue(t, fields)
+		docs[path] = fields
+	}
 	for _, bulk := range c.Bulk {
+		// Convert the common fields once. Generated rows replace only top-level values.
+		typedValue(t, bulk.Template)
 		for i := range bulk.Count {
 			id := fmt.Sprintf("%s%05d", bulk.Prefix, i)
 			row := maps.Clone(bulk.Template)
 			stamp := now.Add(-time.Duration(bulk.Start+i) * time.Second)
 			row["memory_id"], row["content"] = id, "Synthetic "+id
-			row["updated_at"] = map[string]any{"$ts": stamp.Format(time.RFC3339Nano)}
+			row["updated_at"] = stamp
 			docs["memory_items/"+id] = row
 		}
 	}
@@ -143,22 +149,6 @@ func replayFixture(t *testing.T, now time.Time) (http.Handler, docstoretest.Benc
 		t.Fatal(err)
 	}
 	return kit.Handler(), b, reads
-}
-
-func typedRecord(t *testing.T, v map[string]any) map[string]any {
-	t.Helper()
-	raw, err := json.Marshal(v)
-	if err != nil {
-		t.Fatal(err)
-	}
-	d := json.NewDecoder(bytes.NewReader(raw))
-	d.UseNumber()
-	var out map[string]any
-	if err = d.Decode(&out); err != nil {
-		t.Fatal(err)
-	}
-	typedValue(t, out)
-	return out
 }
 
 func typedValue(t *testing.T, v any) any {

@@ -10,7 +10,8 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"unicode/utf16"
+
+	"github.com/BasedHardware/omi/backend-go/internal/platform/pyvalue"
 )
 
 // pyObject is a JSON object in Python dict order: json.loads keeps a key where it first
@@ -118,7 +119,7 @@ func writePyJSON(b *bytes.Buffer, value any) {
 	case bool:
 		b.WriteString(strconv.FormatBool(v))
 	case string:
-		writePyString(b, v)
+		pyvalue.WriteString(b, v)
 	case json.Number:
 		b.WriteString(pyNumber(v))
 	case []any:
@@ -136,7 +137,7 @@ func writePyJSON(b *bytes.Buffer, value any) {
 			if i > 0 {
 				b.WriteString(", ")
 			}
-			writePyString(b, key)
+			pyvalue.WriteString(b, key)
 			b.WriteString(": ")
 			writePyJSON(b, v.values[key])
 		}
@@ -158,68 +159,5 @@ func pyNumber(n json.Number) string {
 	if err != nil && !math.IsInf(f, 0) {
 		return text
 	}
-	return pyFloatRepr(f)
-}
-
-// pyFloatRepr is repr(float): the shortest round trip, in exponent form outside 1e-4..1e16.
-func pyFloatRepr(f float64) string {
-	switch {
-	case math.IsInf(f, 1):
-		return "Infinity"
-	case math.IsInf(f, -1):
-		return "-Infinity"
-	case math.IsNaN(f):
-		return "NaN"
-	}
-	exp := strconv.FormatFloat(f, 'e', -1, 64)
-	mantissa, power, _ := strings.Cut(exp, "e")
-	p, err := strconv.Atoi(power)
-	if err == nil && f != 0 && (p < -4 || p >= 16) {
-		return mantissa + "e" + power[:1] + fmt.Sprintf("%02d", abs(p))
-	}
-	fixed := strconv.FormatFloat(f, 'f', -1, 64)
-	if !strings.Contains(fixed, ".") {
-		fixed += ".0"
-	}
-	return fixed
-}
-
-func abs(n int) int {
-	if n < 0 {
-		return -n
-	}
-	return n
-}
-
-func writePyString(b *bytes.Buffer, s string) {
-	b.WriteByte('"')
-	for _, r := range s {
-		switch r {
-		case '"':
-			b.WriteString(`\"`)
-		case '\\':
-			b.WriteString(`\\`)
-		case '\n':
-			b.WriteString(`\n`)
-		case '\r':
-			b.WriteString(`\r`)
-		case '\t':
-			b.WriteString(`\t`)
-		case '\b':
-			b.WriteString(`\b`)
-		case '\f':
-			b.WriteString(`\f`)
-		default:
-			switch {
-			case r < 0x20 || r >= 0x7f && r <= 0xffff:
-				fmt.Fprintf(b, `\u%04x`, r)
-			case r > 0xffff:
-				hi, lo := utf16.EncodeRune(r)
-				fmt.Fprintf(b, `\u%04x\u%04x`, hi, lo)
-			default:
-				b.WriteRune(r)
-			}
-		}
-	}
-	b.WriteByte('"')
+	return pyvalue.Float(f)
 }

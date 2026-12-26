@@ -53,3 +53,18 @@ func TestDocRejectsPathsThatCouldAddressAnotherDocument(t *testing.T) {
 		}
 	}
 }
+
+func TestSegmentAndFilterValues(t *testing.T) {
+	t.Parallel()
+	for id, want := range map[string]bool{"": false, ".": false, "..": false, "a/b": false, "/": false, "a": true, "...": true, "a.b": true, " ": true, "é": true, "__key__": true} {
+		_, err := docstore.Doc("users", id)
+		if docstore.ValidSegment(id) != want || (err == nil) != want {
+			t.Errorf("segment %q: valid=%t, Doc error %v", id, docstore.ValidSegment(id), err)
+		}
+	}
+	for _, value := range []any{nil, false, "", int64(0), float64(0)} {
+		if f := docstore.Equal("x", value); f.Field != "x" || f.Operator != "==" || f.Value != value {
+			t.Errorf("equal filter for %T(%v): %+v", value, value, f)
+		}
+	}
+}

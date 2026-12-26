@@ -1,16 +1,13 @@
 package conversations
 
 import (
-	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
-	"fmt"
 	"math"
 	"slices"
 	"strconv"
 	"strings"
-	"unicode/utf16"
 
 	"github.com/BasedHardware/omi/backend-go/internal/platform/pyvalue"
 )
@@ -244,11 +241,11 @@ func appendIdentityRow(dst []byte, row identityObservationRow) []byte {
 		}
 		switch value := value.(type) {
 		case string:
-			dst = appendIdentityString(dst, value)
+			dst = pyvalue.AppendString(dst, value)
 		case int64:
 			dst = strconv.AppendInt(dst, value, 10)
 		case float64:
-			dst = appendIdentityFloat(dst, value)
+			dst = pyvalue.AppendFloat(dst, value)
 		case bool:
 			dst = strconv.AppendBool(dst, value)
 		default:
@@ -256,47 +253,4 @@ func appendIdentityRow(dst []byte, row identityObservationRow) []byte {
 		}
 	}
 	return append(dst, ']')
-}
-
-// Python's JSON encoder preserves a decimal point on whole floats and uses
-// exponential notation at magnitudes below 1e-4 or at least 1e16.
-func appendIdentityFloat(dst []byte, seconds float64) []byte {
-	switch {
-	case math.IsNaN(seconds):
-		return append(dst, "NaN"...)
-	case math.IsInf(seconds, 1):
-		return append(dst, "Infinity"...)
-	case math.IsInf(seconds, -1):
-		return append(dst, "-Infinity"...)
-	case seconds != 0 && (math.Abs(seconds) < 1e-4 || math.Abs(seconds) >= 1e16):
-		return strconv.AppendFloat(dst, seconds, 'e', -1, 64)
-	}
-	start := len(dst)
-	dst = strconv.AppendFloat(dst, seconds, 'f', -1, 64)
-	if !bytes.ContainsRune(dst[start:], '.') {
-		dst = append(dst, '.', '0')
-	}
-	return dst
-}
-
-func appendIdentityString(dst []byte, value string) []byte {
-	dst = append(dst, '"')
-	for _, r := range value {
-		switch {
-		case r == '\\' || r == '"':
-			dst = append(dst, '\\', byte(r))
-		case r >= ' ' && r <= '~':
-			dst = append(dst, byte(r))
-		case r <= 0xffff:
-			if index := strings.IndexRune("\b\f\n\r\t", r); index >= 0 {
-				dst = append(dst, '\\', "bfnrt"[index])
-			} else {
-				dst = fmt.Appendf(dst, `\u%04x`, r)
-			}
-		default:
-			first, second := utf16.EncodeRune(r)
-			dst = fmt.Appendf(dst, `\u%04x\u%04x`, first, second)
-		}
-	}
-	return append(dst, '"')
 }

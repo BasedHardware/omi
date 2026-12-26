@@ -8,6 +8,7 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/integrations"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/pyvalue"
 )
 
 type meetingsQuery struct {
@@ -81,7 +82,7 @@ func (s *Store) meetings(ctx context.Context, call apix.Call, req meetingsQuery)
 		}
 		out = make([]meeting, 0, len(rows))
 		for _, row := range rows {
-			if parsed, ok := meetingView(row.Fields); ok && !truth(row.Fields["removed_at"]) {
+			if parsed, ok := meetingView(row.Fields); ok && !pyvalue.Truthy(row.Fields["removed_at"]) {
 				out = append(out, parsed)
 			}
 		}
@@ -165,24 +166,18 @@ func participantList(raw any) ([]participant, bool) {
 func storedDate(value any) (string, bool) {
 	switch raw := value.(type) {
 	case time.Time:
-		return timestamp(raw), true
+		return pyvalue.DateTime(raw, false), true
 	case string:
 		date, naive, err := parseDate(raw)
-		if err != nil {
-			return "", false
+		if err == nil {
+			return pyvalue.DateTime(date, naive), true
 		}
-		out := timestamp(date)
-		if naive {
-			out = out[:len(out)-1]
-		}
-		return out, true
 	case int64:
-		date, err := parseEpoch(float64(raw))
-		return timestamp(date), err == nil
+		return storedDate(float64(raw))
 	case float64:
-		date, err := parseEpoch(raw)
-		return timestamp(date), err == nil
-	default:
-		return "", false
+		if date, ok := pyvalue.Epoch(raw); ok {
+			return pyvalue.DateTime(date, false), true
+		}
 	}
+	return "", false
 }

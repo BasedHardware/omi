@@ -16,13 +16,13 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"io"
 	"regexp"
 	"slices"
 	"strings"
 
 	"github.com/BasedHardware/omi/backend-go/internal/platform/crypt"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/pyvalue"
 )
 
 // The stored names and limits, as transcript_multipart.py and transcript_part_retirement.py.
@@ -215,47 +215,16 @@ func ID(blob []byte) string {
 // AAD is transcript_multipart._body_aad: json.dumps([format, codec, uid, cid],
 // separators=(',', ':')) with Python's default ASCII escaping.
 func AAD(owner, cid string) []byte {
-	var b strings.Builder
+	var b bytes.Buffer
 	b.WriteByte('[')
 	for i, s := range []string{Format, BodyCodec, owner, cid} {
 		if i > 0 {
 			b.WriteByte(',')
 		}
-		pyJSONString(&b, s)
+		pyvalue.WriteString(&b, s)
 	}
 	b.WriteByte(']')
-	return []byte(b.String())
-}
-
-// pyJSONString writes s as Python's json.dumps(ensure_ascii=True) does: everything outside
-// printable ASCII is escaped, astral characters as a surrogate pair.
-func pyJSONString(b *strings.Builder, s string) {
-	b.WriteByte('"')
-	for _, r := range s {
-		switch {
-		case r == '"' || r == '\\':
-			b.WriteByte('\\')
-			b.WriteRune(r)
-		case r == '\n':
-			b.WriteString(`\n`)
-		case r == '\r':
-			b.WriteString(`\r`)
-		case r == '\t':
-			b.WriteString(`\t`)
-		case r == '\b':
-			b.WriteString(`\b`)
-		case r == '\f':
-			b.WriteString(`\f`)
-		case r >= 0x20 && r < 0x7f:
-			b.WriteRune(r)
-		case r > 0xffff:
-			r -= 0x10000
-			fmt.Fprintf(b, `\u%04x\u%04x`, 0xd800+(r>>10), 0xdc00+(r&0x3ff))
-		default:
-			fmt.Fprintf(b, `\u%04x`, r)
-		}
-	}
-	b.WriteByte('"')
+	return b.Bytes()
 }
 
 // Tracked is live_fingerprint: the codec and a digest of the sorted live IDs.

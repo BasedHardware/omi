@@ -8,6 +8,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/BasedHardware/omi/backend-go/internal/platform/pyvalue"
+
 	"golang.org/x/text/cases"
 
 	"github.com/BasedHardware/omi/backend-go/internal/api/usercontent"
@@ -407,12 +409,8 @@ func RecapTime(value any) (time.Time, bool) {
 	if !ok {
 		return time.Time{}, false
 	}
-	for _, layout := range []string{time.RFC3339Nano, time.DateOnly, "2006-01-02T15:04:05", time.DateTime} {
-		if stamp, err := time.Parse(layout, text); err == nil {
-			return stamp, true
-		}
-	}
-	return time.Time{}, false
+	stamp, _, ok := pyvalue.ParseStoredTime(text)
+	return stamp, ok
 }
 
 // MCPRecap projects a read-masked recap. Memory fields require both the

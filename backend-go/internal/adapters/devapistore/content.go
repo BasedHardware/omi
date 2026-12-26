@@ -181,8 +181,9 @@ func summary(row developer.Document) (developer.Document, bool) {
 		}
 	}
 	for _, key := range []string{"created_at", "window_start", "window_end"} {
-		out[key] = timestamp(row[key])
-		if row[key] != nil && timestamp(row[key]) == nil {
+		stamp := timestamp(row[key])
+		out[key] = stamp
+		if row[key] != nil && stamp == nil {
 			return nil, false
 		}
 	}

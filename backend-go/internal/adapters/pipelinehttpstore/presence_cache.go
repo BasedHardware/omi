@@ -8,7 +8,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
-	"unicode/utf16"
+
+	"github.com/BasedHardware/omi/backend-go/internal/platform/pyvalue"
 )
 
 // The task-presence result cache shares Python's entries byte for byte
@@ -27,44 +28,8 @@ const (
 	presenceTimeout = 100 * time.Millisecond // Python's bounded client: 0.1 s per call
 )
 
-// pyString is json.dumps of one string with ensure_ascii: printable ASCII stays, the
-// short escapes are used, everything else is \uXXXX in lowercase hex (UTF-16 pairs above
-// the BMP).
 func pyString(s string) string {
-	var b strings.Builder
-	b.WriteByte('"')
-	for _, r := range s {
-		switch {
-		case r == '"':
-			b.WriteString(`\"`)
-		case r == '\\':
-			b.WriteString(`\\`)
-		case r == '\n':
-			b.WriteString(`\n`)
-		case r == '\r':
-			b.WriteString(`\r`)
-		case r == '\t':
-			b.WriteString(`\t`)
-		case r == '\b':
-			b.WriteString(`\b`)
-		case r == '\f':
-			b.WriteString(`\f`)
-		case r >= ' ' && r <= '~':
-			b.WriteRune(r)
-		case r > 0xffff:
-			hi, lo := utf16.EncodeRune(r)
-			b.WriteString(`\u` + hex4(hi) + `\u` + hex4(lo))
-		default:
-			b.WriteString(`\u` + hex4(r))
-		}
-	}
-	b.WriteByte('"')
-	return b.String()
-}
-
-func hex4(r rune) string {
-	s := strconv.FormatInt(int64(r), 16)
-	return strings.Repeat("0", 4-len(s)) + s
+	return string(pyvalue.AppendString(nil, s))
 }
 
 // presenceKey is Python's list_cache_key for sorted, distinct ids.
@@ -77,7 +42,7 @@ func presenceKey(uid string, version int64, ids []string) string {
 	return "ail:" + uid + ":" + strconv.FormatInt(version, 10) + ":" + hex.EncodeToString(sum[:])[:16]
 }
 
-// presenceValue is Python's json.dumps({'etag': ”, 'body': result}) for sorted ids.
+// presenceValue is Python's json.dumps({"etag": "", "body": result}) for sorted ids.
 func presenceValue(ids []string, out map[string]bool) string {
 	fields := make([]string, len(ids))
 	for i, id := range ids {

@@ -7,6 +7,8 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+
+	"github.com/BasedHardware/omi/backend-go/internal/platform/pyvalue"
 )
 
 // sum is database/user_usage.py get_monthly_chat_usage's questions and cost_usd.
@@ -153,39 +155,10 @@ func checkTree(tree row) error {
 	return nil
 }
 
-// orZero is Python's `x or 0`: every falsy value becomes 0.
+// orZero implements x or 0 on decoded Firestore values.
 func orZero(v any) any {
-	switch x := v.(type) {
-	case nil:
+	if !pyvalue.WithBytes(v) {
 		return int64(0)
-	case bool:
-		if !x {
-			return int64(0)
-		}
-	case int64:
-		if x == 0 {
-			return int64(0)
-		}
-	case float64:
-		if x == 0 {
-			return int64(0)
-		}
-	case string:
-		if x == "" {
-			return int64(0)
-		}
-	case []byte:
-		if len(x) == 0 {
-			return int64(0)
-		}
-	case []any:
-		if len(x) == 0 {
-			return int64(0)
-		}
-	case row:
-		if len(x) == 0 {
-			return int64(0)
-		}
 	}
 	return v
 }

@@ -3,12 +3,13 @@ package memorystore
 import (
 	"bytes"
 	"encoding/json"
-	"math"
 	"slices"
 	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
+
+	"github.com/BasedHardware/omi/backend-go/internal/platform/pyvalue"
 )
 
 type reviewSource struct {
@@ -181,17 +182,6 @@ func integer(v any) (int64, bool) {
 	switch v := v.(type) {
 	case int:
 		return int64(v), true
-	case int64:
-		return v, true
-	case bool:
-		if v {
-			return 1, true
-		}
-		return 0, true
-	case float64:
-		if v >= math.MinInt64 && v < -float64(math.MinInt64) && math.Trunc(v) == v {
-			return int64(v), true
-		}
 	case string:
 		text := strings.TrimSpace(v)
 		whole, fraction, decimal := strings.Cut(text, ".")
@@ -201,7 +191,7 @@ func integer(v any) (int64, bool) {
 		n, err := strconv.ParseInt(whole, 10, 64)
 		return n, err == nil
 	}
-	return 0, false
+	return pyvalue.Int64(v)
 }
 
 func number(v any) (float64, bool) {
@@ -231,15 +221,10 @@ func date(v any) (time.Time, bool) {
 		return time.Time{}, false
 	}
 	n, ok := number(v)
-	if !ok || math.IsNaN(n) || math.IsInf(n, 0) {
+	if !ok {
 		return time.Time{}, false
 	}
-	if math.Abs(n) > 2e10 {
-		n /= 1000
-	}
-	seconds, fraction := math.Modf(n)
-	t := time.Unix(int64(seconds), int64(fraction*1e9)).UTC()
-	return t, t.Year() >= 1 && t.Year() <= 9999
+	return pyvalue.Epoch(n)
 }
 
 func awareDateString(value string) (time.Time, bool) {

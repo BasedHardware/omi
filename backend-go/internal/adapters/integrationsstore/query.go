@@ -10,6 +10,7 @@ import (
 
 	"github.com/BasedHardware/omi/backend-go/internal/integrations"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/pyvalue"
 )
 
 func queryValue(in apix.Input, name string) *string {
@@ -42,66 +43,37 @@ func issue(location, field, kind, message string, input any) apix.Issue {
 	return apix.Issue{Type: kind, Loc: []any{location, field}, Msg: message, Input: input}
 }
 
-func parseInt(value string) (int, bool) {
-	raw := strings.TrimSpace(value)
-	whole, fraction, hasFraction := strings.Cut(raw, ".")
-	if hasFraction && (fraction == "" || strings.Trim(fraction, "0") != "") {
-		return 0, false
-	}
-	n, err := strconv.Atoi(whole)
-	return n, err == nil
-}
-
 func queryInt(in apix.Input, name string, fallback, lower, upper int) (int, []apix.Issue) {
 	raw := queryValue(in, name)
 	if raw == nil {
 		return fallback, nil
 	}
-	n, valid := parseInt(*raw)
-	switch {
-	case !valid:
-		return 0, []apix.Issue{issue("query", name, "int_parsing", "Input should be a valid integer, unable to parse string as an integer", *raw)}
-	case n < lower:
-		problem := issue("query", name, "greater_than_equal", "Input should be greater than or equal to "+strconv.Itoa(lower), *raw)
-		problem.Context = map[string]any{"ge": lower}
-		return 0, []apix.Issue{problem}
-	case n > upper:
-		problem := issue("query", name, "less_than_equal", "Input should be less than or equal to "+strconv.Itoa(upper), *raw)
-		problem.Context = map[string]any{"le": upper}
-		return 0, []apix.Issue{problem}
-	default:
-		return n, nil
+	n, issues := apix.QueryInt(in, name)
+	if len(issues) != 0 {
+		return 0, issues
 	}
+	if n < lower {
+		e := issue("query", name, "greater_than_equal", "Input should be greater than or equal to "+strconv.Itoa(lower), *raw)
+		e.Context = map[string]any{"ge": lower}
+		return 0, []apix.Issue{e}
+	}
+	if n > upper {
+		e := issue("query", name, "less_than_equal", "Input should be less than or equal to "+strconv.Itoa(upper), *raw)
+		e.Context = map[string]any{"le": upper}
+		return 0, []apix.Issue{e}
+	}
+	return n, nil
 }
 
-func storedBool(raw any) (bool, bool) {
-	if v, ok := raw.(bool); ok {
-		return v, true
-	}
-	switch n := raw.(type) {
-	case int64:
-		return n == 1, n == 0 || n == 1
-	case float64:
-		return n == 1, n == 0 || n == 1
-	case string:
-		switch strings.ToLower(n) {
-		case "1", "true", "t", "yes", "y", "on":
-			return true, true
-		case "0", "false", "f", "no", "n", "off":
-			return false, true
-		}
-	}
-	return false, false
-}
+func storedBool(raw any) (bool, bool) { return pyvalue.ParseBool(raw) }
 
 func queryBool(in apix.Input, key string) (*bool, []apix.Issue) {
-	raw := queryValue(in, key)
-	if raw == nil {
+	if len(in.Query(key)) == 0 {
 		return nil, nil
 	}
-	checked, valid := storedBool(*raw)
-	if !valid {
-		return nil, []apix.Issue{issue("query", key, "bool_parsing", "Input should be a valid boolean, unable to interpret input", *raw)}
+	checked, issues := apix.QueryBool(in, key)
+	if len(issues) != 0 {
+		return nil, issues
 	}
 	return &checked, nil
 }

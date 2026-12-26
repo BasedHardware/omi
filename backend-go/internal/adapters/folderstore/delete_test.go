@@ -115,41 +115,51 @@ func TestDeleteOfMoreThanOnePageLeavesNoMemberBehind(t *testing.T) {
 
 func TestDeleteAndMoveIntoTheFolderLeaveNoMemberBehind(t *testing.T) {
 	t.Parallel()
-	b := open(t)
-	b.folder(t, "keep", 0, nil)
-	const rounds = 8
-	for round := range rounds {
-		doomed, id := fmt.Sprintf("doomed-%02d", round), fmt.Sprintf("c%02d", round)
-		b.folder(t, doomed, int64(round+1), nil)
-		b.conversation(t, id, map[string]any{"folder_id": "keep"})
-		start := make(chan struct{})
-		var wg sync.WaitGroup
-		var moveErr, deleteErr error
-		wg.Go(func() { <-start; moveErr = b.store.Move(t.Context(), b.call, id, &doomed) })
-		wg.Go(func() { <-start; deleteErr = b.store.Delete(t.Context(), b.call, doomed, "") })
-		close(start)
-		wg.Wait()
-		if deleteErr != nil || (moveErr != nil && !errors.Is(moveErr, folders.ErrFolderNotFound)) {
-			t.Fatalf("round %d: move %v, delete %v", round, moveErr, deleteErr)
-		}
-		if b.Exists(t, "users/"+owner+"/folders/"+doomed) || b.members(t, doomed) != 0 {
-			t.Fatalf("round %d: the deleted folder still has a member (move error: %v)", round, moveErr)
-		}
-		row := b.read(t, conversationPath(id))
-		if moveErr != nil && row["folder_id"] != "keep" {
-			t.Fatalf("round %d: a refused move must leave the conversation where it was: %v", round, row)
-		}
-		if moveErr == nil && row["folder_id"] != nil {
-			t.Fatalf("round %d: a move that won is re-homed by the delete: %v", round, row)
-		}
-		// Restore the invariant for the next round's count check.
-		keep := "keep"
-		if err := b.store.Move(t.Context(), b.call, id, &keep); err != nil {
-			t.Fatal(err)
-		}
-		if b.count(t, "keep") != int64(round+1) {
-			t.Fatalf("round %d: the surviving folder's count must match its members: %v", round, b.count(t, "keep"))
-		}
+	const rounds = 2
+	for group := range 4 {
+		first := group * rounds
+		t.Run(fmt.Sprintf("from-%d", first), func(t *testing.T) {
+			t.Parallel()
+			b := open(t)
+			b.folder(t, "keep", 0, map[string]any{"conversation_count": int64(first)})
+			for i := range first {
+				b.conversation(t, fmt.Sprintf("c%02d", i), map[string]any{"folder_id": "keep"})
+			}
+
+			for round := first; round < first+rounds; round++ {
+				doomed, id := fmt.Sprintf("doomed-%02d", round), fmt.Sprintf("c%02d", round)
+				b.folder(t, doomed, int64(round+1), nil)
+				b.conversation(t, id, map[string]any{"folder_id": "keep"})
+				start := make(chan struct{})
+				var wg sync.WaitGroup
+				var moveErr, deleteErr error
+				wg.Go(func() { <-start; moveErr = b.store.Move(t.Context(), b.call, id, &doomed) })
+				wg.Go(func() { <-start; deleteErr = b.store.Delete(t.Context(), b.call, doomed, "") })
+				close(start)
+				wg.Wait()
+				if deleteErr != nil || (moveErr != nil && !errors.Is(moveErr, folders.ErrFolderNotFound)) {
+					t.Fatalf("round %d: move %v, delete %v", round, moveErr, deleteErr)
+				}
+				if b.Exists(t, "users/"+owner+"/folders/"+doomed) || b.members(t, doomed) != 0 {
+					t.Fatalf("round %d: the deleted folder still has a member (move error: %v)", round, moveErr)
+				}
+				row := b.read(t, conversationPath(id))
+				if moveErr != nil && row["folder_id"] != "keep" {
+					t.Fatalf("round %d: a refused move must leave the conversation where it was: %v", round, row)
+				}
+				if moveErr == nil && row["folder_id"] != nil {
+					t.Fatalf("round %d: a move that won is re-homed by the delete: %v", round, row)
+				}
+				// Restore the invariant for the next round's count check.
+				keep := "keep"
+				if err := b.store.Move(t.Context(), b.call, id, &keep); err != nil {
+					t.Fatal(err)
+				}
+				if b.count(t, "keep") != int64(round+1) {
+					t.Fatalf("round %d: the surviving folder's count must match its members: %v", round, b.count(t, "keep"))
+				}
+			}
+		})
 	}
 }
 

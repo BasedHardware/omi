@@ -10,6 +10,7 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/pyvalue"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/redisx"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/writeacct"
 )
@@ -88,10 +89,10 @@ func (a *Activity) writePlatform(ctx context.Context, live docstore.Live, client
 			"last_active_at": now, "last_active_at_" + client.Platform: now,
 			"last_active_platform": client.Platform, "last_active_os": client.OS, "platforms_used": used,
 		}
-		if !truthy(user["signup_platform"]) {
+		if !pyvalue.Truthy(user["signup_platform"]) {
 			fields["signup_platform"], fields["signup_os"] = client.Platform, client.OS
 			fields["signup_platform_at"] = now
-			if created := user["created_at"]; truthy(created) {
+			if created := user["created_at"]; pyvalue.Truthy(created) {
 				fields["signup_platform_at"] = created
 			}
 		}

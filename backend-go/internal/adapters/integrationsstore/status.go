@@ -10,6 +10,7 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/integrations"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/pyvalue"
 )
 
 func (s *Store) status(ctx context.Context, call apix.Call, key string) (integrations.Status, error) {
@@ -29,7 +30,7 @@ func (s *Store) status(ctx context.Context, call apix.Call, key string) (integra
 		if err := grant(tx, grantKey, &flags); err != nil {
 			return err
 		}
-		out.Connected = truth(flags.Connected)
+		out.Connected = pyvalue.Truthy(flags.Connected)
 		switch key {
 		case integrations.GoogleMail:
 			out.Connected = out.Connected && hasScope(flags.GrantedScopes, integrations.GmailReadScope)
@@ -74,9 +75,9 @@ func (s *Store) onboarding(ctx context.Context, call apix.Call, _ struct{}) (int
 		if err := grant(tx, integrations.GoogleCalendar, &row); err != nil {
 			return err
 		}
-		out = integrations.CalendarOnboarding(truth(row.Connected), truth(row.Skipped),
-			truth(row.Reauth), truth(row.Token), text(row.Reason))
-		if truth(row.Reauth) && row.Reason != nil && out.ReauthReason == nil {
+		out = integrations.CalendarOnboarding(pyvalue.Truthy(row.Connected), pyvalue.Truthy(row.Skipped),
+			pyvalue.Truthy(row.Reauth), pyvalue.Truthy(row.Token), text(row.Reason))
+		if pyvalue.Truthy(row.Reauth) && row.Reason != nil && out.ReauthReason == nil {
 			return internalReadError()
 		}
 		return nil
@@ -97,12 +98,12 @@ func (s *Store) xStatus(ctx context.Context, call apix.Call, _ struct{}) (integr
 			Source    any `firestore:"last_sync_source"`
 		}
 		row.Posts, row.Memories = int64(0), int64(0)
-		if err := grant(tx, "x", &row); err != nil || !truth(row.Connected) {
+		if err := grant(tx, "x", &row); err != nil || !pyvalue.Truthy(row.Connected) {
 			return err
 		}
 		out.Connected = true
 		out.Handle, out.LastSyncedAt, out.LastSyncSource = text(row.Handle), text(row.Synced), text(row.Source)
-		out.Syncing = truth(row.Syncing)
+		out.Syncing = pyvalue.Truthy(row.Syncing)
 		postCount, memoryCount := integer(row.Posts), integer(row.Memories)
 		if postCount == nil || memoryCount == nil ||
 			row.Handle != nil && out.Handle == nil || row.Synced != nil && out.LastSyncedAt == nil || row.Source != nil && out.LastSyncSource == nil {
@@ -149,7 +150,7 @@ func (s *Store) posts(ctx context.Context, call apix.Call, req xPostsQuery) (xPo
 		for _, row := range rows[:min(len(rows), req.limit)] {
 			for _, field := range []string{"created_at", "updated_at", "ingested_at", "memory_extracted_at"} {
 				if t, ok := row.Fields[field].(time.Time); ok {
-					row.Fields[field] = strings.Replace(timestamp(t), "Z", "+00:00", 1)
+					row.Fields[field] = strings.Replace(pyvalue.DateTime(t, false), "Z", "+00:00", 1)
 				}
 			}
 			out.Posts = append(out.Posts, row.Fields)
@@ -164,7 +165,7 @@ func postDate(value any) string {
 		return *s
 	}
 	if t, ok := value.(time.Time); ok {
-		return timestamp(t)
+		return pyvalue.DateTime(t, false)
 	}
 	return ""
 }

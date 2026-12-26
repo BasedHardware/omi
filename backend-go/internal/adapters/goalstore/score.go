@@ -8,6 +8,7 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/api/goals"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/pyvalue"
 )
 
 func localTime[P any](get func(P, any) (bool, error), parent P, now time.Time) (time.Time, error) {
@@ -67,11 +68,11 @@ func dailyScore(tx docstore.TenantReadTx, req goals.Read, now time.Time) (goals.
 	}
 	var t tally
 	for _, row := range rows {
-		if truth(row.Fields["deleted"]) {
+		if pyvalue.Scalar(row.Fields["deleted"]) {
 			continue
 		}
 		t.total++
-		if truth(row.Fields["completed"]) {
+		if pyvalue.Scalar(row.Fields["completed"]) {
 			t.completed++
 		}
 	}

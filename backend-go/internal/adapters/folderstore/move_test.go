@@ -161,35 +161,45 @@ func (b bench) finalize(ctx context.Context, id, folder string) error {
 
 func TestMoveAndFinalizationWriteNeitherLosesTheOther(t *testing.T) {
 	t.Parallel()
-	b := open(t)
-	b.folder(t, "chosen", 0, nil)
-	b.folder(t, "assigned", 1, nil)
-	const rounds = 12
-	target := "chosen"
-	for round := range rounds {
-		id := fmt.Sprintf("c%02d", round)
-		b.conversation(t, id, map[string]any{"folder_id": nil, "status": "processing"})
-		start := make(chan struct{})
-		var wg sync.WaitGroup
-		var moveErr, finalizeErr error
-		wg.Go(func() { <-start; moveErr = b.store.Move(t.Context(), b.call, id, &target) })
-		wg.Go(func() { <-start; finalizeErr = b.finalize(t.Context(), id, "assigned") })
-		close(start)
-		wg.Wait()
-		if err := errors.Join(moveErr, finalizeErr); err != nil {
-			t.Fatalf("round %d: %v", round, err)
-		}
-		row := b.read(t, conversationPath(id))
-		if row["folder_id"] != "chosen" || row["folder_user_set"] != true {
-			t.Fatalf("round %d: the user's folder must win: %v", round, row)
-		}
-		structured, isMap := row["structured"].(map[string]any)
-		if row["status"] != "completed" || !isMap || structured["title"] != "Generated" {
-			t.Fatalf("round %d: finalization's fields must survive the move: %v", round, row)
-		}
-		if b.count(t, "chosen") != int64(round+1) || b.count(t, "assigned") != int64(0) {
-			t.Fatalf("round %d: counts must match membership: chosen=%v assigned=%v", round, b.count(t, "chosen"), b.count(t, "assigned"))
-		}
+	const rounds = 3
+	for group := range 4 {
+		first := group * rounds
+		t.Run(fmt.Sprintf("from-%d", first), func(t *testing.T) {
+			t.Parallel()
+			b := open(t)
+			b.folder(t, "chosen", 0, map[string]any{"conversation_count": int64(first)})
+			for i := range first {
+				b.conversation(t, fmt.Sprintf("c%02d", i), map[string]any{"folder_id": "chosen"})
+			}
+			b.folder(t, "assigned", 1, nil)
+
+			target := "chosen"
+			for round := first; round < first+rounds; round++ {
+				id := fmt.Sprintf("c%02d", round)
+				b.conversation(t, id, map[string]any{"folder_id": nil, "status": "processing"})
+				start := make(chan struct{})
+				var wg sync.WaitGroup
+				var moveErr, finalizeErr error
+				wg.Go(func() { <-start; moveErr = b.store.Move(t.Context(), b.call, id, &target) })
+				wg.Go(func() { <-start; finalizeErr = b.finalize(t.Context(), id, "assigned") })
+				close(start)
+				wg.Wait()
+				if err := errors.Join(moveErr, finalizeErr); err != nil {
+					t.Fatalf("round %d: %v", round, err)
+				}
+				row := b.read(t, conversationPath(id))
+				if row["folder_id"] != "chosen" || row["folder_user_set"] != true {
+					t.Fatalf("round %d: the user's folder must win: %v", round, row)
+				}
+				structured, isMap := row["structured"].(map[string]any)
+				if row["status"] != "completed" || !isMap || structured["title"] != "Generated" {
+					t.Fatalf("round %d: finalization's fields must survive the move: %v", round, row)
+				}
+				if b.count(t, "chosen") != int64(round+1) || b.count(t, "assigned") != int64(0) {
+					t.Fatalf("round %d: counts must match membership: chosen=%v assigned=%v", round, b.count(t, "chosen"), b.count(t, "assigned"))
+				}
+			}
+		})
 	}
 }
 

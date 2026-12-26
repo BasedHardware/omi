@@ -1,18 +1,16 @@
 package syncintake
 
 import (
-	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
 	"math"
-	"strconv"
 	"strings"
 	"time"
-	"unicode/utf16"
 
 	api "github.com/BasedHardware/omi/backend-go/internal/api/synchttp"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/pyvalue"
 )
 
 func sha(data string) string { return fmt.Sprintf("%x", sha256.Sum256([]byte(data))) }
@@ -27,10 +25,7 @@ func pythonValue(v any) (any, error) {
 		if math.IsNaN(x) || math.IsInf(x, 0) {
 			return nil, api.ErrUnavailable
 		}
-		if a := math.Abs(x); a >= 1e16 || a > 0 && a < 1e-4 {
-			return json.Number(strconv.FormatFloat(x, 'e', -1, 64)), nil
-		}
-		return apixFloat(x), nil
+		return json.Number(pyvalue.Float(x)), nil
 	case time.Time:
 		return pythonTime(x, " "), nil
 	case row:
@@ -66,39 +61,23 @@ func pythonTime(t time.Time, sep string) string {
 	return t.UTC().Format(layout + "-07:00")
 }
 
-func apixFloat(v float64) json.Number {
-	s := strconv.FormatFloat(v, 'f', -1, 64)
-	if !strings.Contains(s, ".") {
-		s += ".0"
-	}
-	return json.Number(s)
-}
-
 func pythonJSON(v any, spaces bool) (string, error) {
 	normalized, err := pythonValue(v)
 	if err != nil {
 		return "", err
 	}
-	var buf bytes.Buffer
-	enc := json.NewEncoder(&buf)
-	enc.SetEscapeHTML(false)
-	if err = enc.Encode(normalized); err != nil {
-		return "", err
+	raw, err := pyvalue.CompactJSON(normalized)
+	if err != nil || !spaces {
+		return string(raw), err
 	}
 	var out strings.Builder
 	quoted, escape := false, false
-	for _, r := range strings.TrimSuffix(buf.String(), "\n") {
-		if r >= 127 {
-			for _, u := range utf16.Encode([]rune{r}) {
-				fmt.Fprintf(&out, "\\u%04x", u)
-			}
-		} else {
-			out.WriteRune(r)
-		}
+	for _, r := range string(raw) {
+		out.WriteRune(r)
 		if !escape && r == '"' {
 			quoted = !quoted
 		}
-		if spaces && !quoted && (r == ',' || r == ':') {
+		if !quoted && (r == ',' || r == ':') {
 			out.WriteByte(' ')
 		}
 		escape = !escape && r == '\\'

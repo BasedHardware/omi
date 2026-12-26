@@ -11,6 +11,7 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/integrations"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/pyvalue"
 )
 
 // Plans reads a valid subscription in the caller's read-only Firestore transaction.
@@ -148,7 +149,7 @@ func seatState(tx *docstore.Tx, owner, channel string, seatCap int64) integratio
 	if err != nil {
 		return integrations.Availability{Reason: new("unavailable")}
 	}
-	if truth(member["link_ids"]) {
+	if pyvalue.Truthy(member["link_ids"]) {
 		return integrations.Availability{Available: true}
 	}
 	row, err := get(tx, "channel_capacity", channel)

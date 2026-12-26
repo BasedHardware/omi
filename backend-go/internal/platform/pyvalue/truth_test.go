@@ -43,7 +43,7 @@ func TestAdapterTruthiness(t *testing.T) {
 		}{
 			{"goalstore messagingstore telemetrystore", Scalar(tc.value), tc.scalar},
 			{"batchconv chatreadstore insightstore integrationsstore pushdowner pushdrecord usernotificationstore speakerstore", Truthy(tc.value), tc.collection},
-			{"authfences pushdsettings taskintegrationsstore", WithBytes(tc.value), tc.blob},
+			{"pushdsettings taskintegrationsstore usagequotastore", WithBytes(tc.value), tc.blob},
 			{"chatsessionstore reviewstore", WithNumber(tc.value), tc.number},
 			{"conversations", KnownScalar(tc.value), tc.identity},
 			{"pushdfcm", FloatOrBool(tc.value), tc.fcm},

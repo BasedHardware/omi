@@ -13,6 +13,7 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/pyvalue"
 )
 
 // Store reads Developer API metadata and content.
@@ -183,11 +184,8 @@ func timestamp(value any) *time.Time {
 		stamp := value.UTC()
 		return &stamp
 	case string:
-		for _, layout := range []string{time.RFC3339Nano, "2006-01-02T15:04:05", "2006-01-02 15:04:05", time.DateOnly} {
-			if stamp, err := time.Parse(layout, strings.TrimSpace(value)); err == nil {
-				stamp = stamp.UTC()
-				return &stamp
-			}
+		if stamp, _, ok := pyvalue.ParseStoredTime(strings.TrimSpace(value)); ok {
+			return new(stamp.UTC())
 		}
 	}
 	return nil

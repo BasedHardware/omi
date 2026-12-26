@@ -1,5 +1,5 @@
 // Package syncreceipts implements synchttp.ReceiptWaiter on Redis: the long poll behind
-// POST /v2/sync-local-files/receipts/wait (Python routers/sync.py _wait_for_sync_receipts).
+// POST /v2/sync-local-files/receipts/wait.
 package syncreceipts
 
 import (
@@ -14,7 +14,7 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/platform/redisx"
 )
 
-// Window is the Python bound (routers/sync.py) on the wait for a published completion.
+// Window is the long-poll limit in backend/config/reliability_experiments.py.
 const Window = 20 * time.Second
 
 // Waiter reads and waits for the completion notes the worker leaves for each job

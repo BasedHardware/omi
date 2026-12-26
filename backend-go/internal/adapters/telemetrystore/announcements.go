@@ -27,10 +27,6 @@ func announcementFields() []string {
 	}
 }
 
-func equal(field string, value any) docstore.Filter {
-	return docstore.Filter{Field: field, Operator: "==", Value: value}
-}
-
 // scan returns the announcements matching every filter, in document-id order, which is the
 // order Python's unordered equality queries stream in.
 func (s *Store) scan(ctx context.Context, filters ...docstore.Filter) ([]rules.Announcement, error) {
@@ -69,17 +65,17 @@ func (s *Store) rows(ctx context.Context, filters ...docstore.Filter) ([]docstor
 
 // Changelogs are the active changelogs.
 func (s *Store) Changelogs(ctx context.Context, _ apix.Call) ([]rules.Announcement, error) {
-	return s.scan(ctx, equal("type", rules.AnnouncementChangelog), equal("active", true))
+	return s.scan(ctx, docstore.Equal("type", rules.AnnouncementChangelog), docstore.Equal("active", true))
 }
 
 // Features are the active features of one app or firmware version.
 func (s *Store) Features(ctx context.Context, _ apix.Call, versionField, version string) ([]rules.Announcement, error) {
-	return s.scan(ctx, equal("type", rules.AnnouncementFeature), equal("active", true), equal(versionField, version))
+	return s.scan(ctx, docstore.Equal("type", rules.AnnouncementFeature), docstore.Equal("active", true), docstore.Equal(versionField, version))
 }
 
 // General are the active general announcements.
 func (s *Store) General(ctx context.Context, _ apix.Call) ([]rules.Announcement, error) {
-	return s.scan(ctx, equal("type", rules.AnnouncementGeneral), equal("active", true))
+	return s.scan(ctx, docstore.Equal("type", rules.AnnouncementGeneral), docstore.Equal("active", true))
 }
 
 // Pending reads the tenant's dismissed ids in a fenced read-only transaction, then every
@@ -112,7 +108,7 @@ func (s *Store) Pending(ctx context.Context, call apix.Call) ([]rules.Announceme
 	if err != nil {
 		return nil, nil, fault(err)
 	}
-	active, err := s.scan(ctx, equal("active", true))
+	active, err := s.scan(ctx, docstore.Equal("active", true))
 	return active, dismissed, err
 }
 
@@ -155,10 +151,10 @@ func (s *Store) Dismiss(ctx context.Context, call apix.Call, id string, ctaClick
 func (s *Store) List(ctx context.Context, _ apix.Call, kind string, activeOnly bool) ([]rules.Announcement, error) {
 	var filters []docstore.Filter
 	if kind != "" {
-		filters = append(filters, equal("type", kind))
+		filters = append(filters, docstore.Equal("type", kind))
 	}
 	if activeOnly {
-		filters = append(filters, equal("active", true))
+		filters = append(filters, docstore.Equal("active", true))
 	}
 	return s.scan(ctx, filters...)
 }

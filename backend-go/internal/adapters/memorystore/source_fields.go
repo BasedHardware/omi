@@ -3,6 +3,8 @@ package memorystore
 import (
 	"slices"
 	"strings"
+
+	"github.com/BasedHardware/omi/backend-go/internal/platform/pyvalue"
 )
 
 func (f fields) shape(requiredStrings, optionalStrings, lists, ints, optionalInts, flags string) bool {
@@ -87,23 +89,10 @@ func stringList(v any) bool {
 }
 
 func boolean(v any) (bool, bool) {
-	if b, ok := v.(bool); ok {
-		return b, true
+	if i, ok := v.(int); ok {
+		return i == 1, i == 0 || i == 1
 	}
-	switch v := v.(type) {
-	case string:
-		switch strings.ToLower(v) {
-		case "1", "true", "t", "on", "y", "yes":
-			return true, true
-		case "0", "false", "f", "off", "n", "no":
-			return false, true
-		}
-	case int, int64, float64:
-		if n, ok := integer(v); ok && (n == 0 || n == 1) {
-			return n == 1, true
-		}
-	}
-	return false, false
+	return pyvalue.ParseBool(v)
 }
 
 func isBoolean(v any) bool             { _, ok := boolean(v); return ok }

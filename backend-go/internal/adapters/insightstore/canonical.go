@@ -9,6 +9,7 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/api/insights"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/pyvalue"
 )
 
 const (
@@ -92,8 +93,8 @@ func atlasScan(rev revision, limit int) docstore.GroupScan {
 			"graph_plan_hash", "item_revision", "content_hash", "ledger_commit_id", "ledger_sequence",
 			"subject_entity_id", "predicate", "arguments", "evidence",
 		},
-		Filters: []docstore.Filter{equal("account_generation", rev.generation), equal("tier", "long_term"),
-			equal("status", "active"), equal("processing_state", "processed")},
+		Filters: []docstore.Filter{docstore.Equal("account_generation", rev.generation), docstore.Equal("tier", "long_term"),
+			docstore.Equal("status", "active"), docstore.Equal("processing_state", "processed")},
 		Orders: []docstore.ScanOrder{{Field: "updated_at", Descending: true}},
 		// Python's window: limit+1 rows (_read_canonical_graph_page_once).
 		Limit: limit + 1, DocumentIDDescending: true,
@@ -252,7 +253,7 @@ func catalogNode(item record, id, content string, updated time.Time) record {
 	}
 	runes := []rune(label)
 	created := item["captured_at"]
-	if !truthy(created) {
+	if !pyvalue.Truthy(created) {
 		created = updated
 	}
 	return wireRecord(record{

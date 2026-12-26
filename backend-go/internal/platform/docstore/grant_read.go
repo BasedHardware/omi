@@ -89,5 +89,5 @@ func dropDeletedSources(tx TenantReadTx, rows []Snapshot, listed func(map[string
 }
 
 func grantID(id string) bool {
-	return validSegment(id) && strings.TrimSpace(id) != ""
+	return ValidSegment(id) && strings.TrimSpace(id) != ""
 }

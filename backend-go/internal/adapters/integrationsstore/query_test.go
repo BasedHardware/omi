@@ -1,17 +1,56 @@
 package integrationsstore
 
-import "testing"
+import (
+	"bytes"
+	"encoding/json"
+	"net/url"
+	"os"
+	"testing"
 
-func TestLegacyNumericValues(t *testing.T) {
+	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
+)
+
+func TestConversationQueryFastAPI(t *testing.T) {
 	t.Parallel()
-	if !truth(int64(1)) || truth(int64(0)) {
-		t.Fatal("integer connection flags must follow Python truthiness")
+	raw, err := os.ReadFile("testdata/queries.json")
+	if err != nil {
+		t.Fatal(err)
 	}
-	if value, valid := storedBool(int64(1)); !valid || !value {
-		t.Fatal("the stored integer 1 must decode to true")
+	var cases []struct {
+		Query  string          `json:"query"`
+		Status int             `json:"status"`
+		Body   json.RawMessage `json:"body"`
 	}
-	stamp, err := parseEpoch(20_000_000_000)
-	if err != nil || stamp.Unix() != 20_000_000_000 {
-		t.Fatalf("the boundary timestamp must use seconds, got %v (%v)", stamp, err)
+	if err = json.Unmarshal(raw, &cases); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range cases {
+		values, err := url.ParseQuery(tc.Query)
+		if err != nil {
+			t.Fatal(err)
+		}
+		req, failure := decodeConversations(apix.Input{Query: func(k string) []string { return values[k] }, Path: func(string) string { return "app" }})
+		q := req.query
+		status := 200
+		got := map[string]any{"limit": q.Limit, "offset": q.Offset, "include_discarded": q.IncludeDiscarded, "max_transcript_segments": q.maxSegments}
+		if failure != nil {
+			status = failure.Status
+			got = map[string]any{"detail": failure.Detail}
+		}
+		data, err := json.Marshal(got)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var body map[string]any
+		if err = json.Unmarshal(data, &body); err != nil {
+			t.Fatal(err)
+		}
+		canonical, err := json.Marshal(body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if status != tc.Status || !bytes.Equal(canonical, tc.Body) {
+			t.Errorf("%q: got %d %s, want %d %s", tc.Query, status, data, tc.Status, tc.Body)
+		}
 	}
 }

@@ -48,12 +48,17 @@ func runHub(t *testing.T, redis *redisx.Client, stage string) *syncreceipts.Hub 
 	done := make(chan struct{})
 	go func() { hub.Run(ctx); close(done) }()
 	t.Cleanup(func() { cancel(); <-done })
+	awaitSubscription(t, hub)
+	return hub
+}
+
+func awaitSubscription(t *testing.T, hub *syncreceipts.Hub) {
+	t.Helper()
 	for deadline := time.Now().Add(5 * time.Second); !hub.Subscribed(); time.Sleep(10 * time.Millisecond) {
 		if time.Now().After(deadline) {
 			t.Fatal("hub never subscribed")
 		}
 	}
-	return hub
 }
 
 // note is Python's leave_receipt_note.
@@ -80,8 +85,38 @@ func TestANoteLeftBeforeTheWaitAnswersAtOnce(t *testing.T) {
 	}
 }
 
+// Wait arms the timeout only after subscribing and reading the Redis notes.
+type waitClock struct {
+	clock.System
+	armed chan struct{}
+}
+
+func (c waitClock) After(d time.Duration) <-chan time.Time {
+	timeout := c.System.After(d)
+	c.armed <- struct{}{}
+	return timeout
+}
+
+func parked(t *testing.T, w *syncreceipts.Waiter, n int) func() {
+	t.Helper()
+	armed := make(chan struct{}, n)
+	w.Clock = waitClock{armed: armed}
+	return func() {
+		t.Helper()
+		deadline := time.After(5 * time.Second)
+		for i := range n {
+			select {
+			case <-armed:
+			case <-deadline:
+				t.Fatalf("only %d of %d waits parked", i, n)
+			}
+		}
+	}
+}
+
 func TestAPublishedCompletionWakesTheWait(t *testing.T) {
 	f := open(t, "")
+	ready := parked(t, &f.waiter, 1)
 	done := make(chan []string, 1)
 	go func() {
 		got, err := f.waiter.Wait(t.Context(), f.call, []string{"bp_a", "bp_b"})
@@ -90,35 +125,31 @@ func TestAPublishedCompletionWakesTheWait(t *testing.T) {
 		}
 		done <- got
 	}()
-	// Publish until the waiter has subscribed; a foreign job and another owner's job never wake it.
-	deadline := time.After(5 * time.Second)
-	for {
-		for _, msg := range [][2]string{{f.owner, "bp_other"}, {"someone", "bp_b"}, {f.owner, "bp_b"}} {
-			if _, err := f.redis.Do(t.Context(), "PUBLISH", "sync_receipt_ready:"+msg[0], msg[1]); err != nil {
-				t.Fatal(err)
-			}
+	ready()
+	for _, msg := range [][2]string{{f.owner, "bp_other"}, {"someone", "bp_b"}, {f.owner, "bp_b"}} {
+		if _, err := f.redis.Do(t.Context(), "PUBLISH", "sync_receipt_ready:"+msg[0], msg[1]); err != nil {
+			t.Fatal(err)
 		}
-		select {
-		case got := <-done:
-			if !slices.Equal(got, []string{"bp_b"}) {
-				t.Fatal(got)
-			}
-			return
-		case <-time.After(20 * time.Millisecond):
-		case <-deadline:
-			t.Fatal("no wake")
+	}
+	select {
+	case got := <-done:
+		if !slices.Equal(got, []string{"bp_b"}) {
+			t.Fatal(got)
 		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("no wake")
 	}
 }
 
 func TestNothingFinishedAnswersEmptyAtTheWindowDrainOrDisconnect(t *testing.T) {
 	f := open(t, "")
-	f.waiter.Window = 100 * time.Millisecond
+	f.waiter.Clock = clock.Fixed{}
 	got, err := f.waiter.Wait(t.Context(), f.call, []string{"bp_a"})
 	if err != nil || got == nil || len(got) != 0 {
 		t.Fatal("window", got, err)
 	}
 
+	f.waiter.Clock = clock.System{}
 	f.waiter.Window = 0 // The Python bound: only the drain or the request ends it here.
 	drain := make(chan struct{})
 	close(drain)
@@ -175,19 +206,19 @@ func TestALostHubSubscriptionSendsOpenWaitsToThePoll(t *testing.T) {
 	redis := redistest.Open(t, os.Getenv)
 	hub := syncreceipts.NewHub(redis, "", clock.System{})
 	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
 	done := make(chan struct{})
 	go func() { hub.Run(ctx); close(done) }()
-	for !hub.Subscribed() {
-		time.Sleep(10 * time.Millisecond)
-	}
+	awaitSubscription(t, hub)
 	c := apixtest.NewCall(t.Context(), t, apixtest.Spec{Principal: apix.Principal{Tenant: redistest.Unique(t, "owner")}})
 	w := syncreceipts.Waiter{Redis: redis, Hub: hub, Clock: clock.System{}, Window: 10 * time.Second}
+	ready := parked(t, &w, 1)
 	answered := make(chan error, 1)
 	go func() {
 		_, err := w.Wait(t.Context(), c, []string{"bp_a"})
 		answered <- err
 	}()
-	time.Sleep(200 * time.Millisecond)
+	ready()
 	cancel()
 	<-done
 	select {
@@ -221,6 +252,7 @@ func TestOpenWaitsShareOneSubscriptionConnection(t *testing.T) {
 	f := openWith(t, redis, "")
 	f.waiter.Window = 30 * time.Second
 	const waits = 300
+	ready := parked(t, &f.waiter, waits)
 	var before, after runtime.MemStats
 	runtime.GC()
 	runtime.ReadMemStats(&before)
@@ -237,7 +269,7 @@ func TestOpenWaitsShareOneSubscriptionConnection(t *testing.T) {
 			answers <- got
 		}()
 	}
-	time.Sleep(time.Second) // Every wait has read its notes and is parked on the hub.
+	ready()
 	runtime.ReadMemStats(&after)
 	t.Logf("%d open waits: %.1f KiB heap each", waits, float64(after.HeapAlloc-before.HeapAlloc)/waits/1024)
 	numsub, err := redis.Do(t.Context(), "PUBSUB", "NUMSUB", "sync_receipt_ready:"+owners[0], "sync_receipt_ready:"+owners[waits-1])

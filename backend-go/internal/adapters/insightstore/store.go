@@ -38,10 +38,6 @@ func storageFailure(err error, detail string) error {
 	return insights.Refuse(500, insights.Unavailable, detail)
 }
 
-func equal(field string, value any) docstore.Filter {
-	return docstore.Filter{Field: field, Operator: "==", Value: value}
-}
-
 func child(parent, collection, id string) (docstore.Ref, error) {
 	return docstore.Doc("users", parent, collection, id)
 }
