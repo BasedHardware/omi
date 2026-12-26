@@ -23,6 +23,8 @@ class FakeCapture extends ChangeNotifier implements LiveWordsCapture {
   RecordingState recordingState = RecordingState.stop;
   @override
   bool isPaused = false;
+  @override
+  bool liveWordsLeftOutByTour = false;
   int seals = 0;
   final List<bool> shown = [];
 
@@ -179,6 +181,36 @@ void main() {
     expect(vendor.ringFramesForTesting, 0);
     expect(capture.seals, 0);
     expect(capture.shown, [false]);
+    expect(logged, isEmpty);
+  });
+
+  test('off, on the connection the device tour left: only the recogniser runs, and only in front', () async {
+    enabled = false;
+    capture.liveWordsLeftOutByTour = true;
+    build();
+    expect(preview.phase, LivePreviewPhase.inactive); // Nothing is capturing yet.
+    capture.set(state: RecordingState.deviceRecord);
+    speak(50);
+    await pumpEventQueue();
+    expect(engine.startedLanguages, ['en']);
+    expect(preview.phase, LivePreviewPhase.streaming);
+    expect(capture.shown, [false, true]);
+    coordinator.onLifecycle(AppLifecycleState.paused);
+    expect(preview.frontAdmitted, isFalse);
+    coordinator.onLifecycle(AppLifecycleState.resumed);
+    expect(preview.frontAdmitted, isTrue);
+    capture.set(paused: true);
+    expect(preview.frontAdmitted, isFalse);
+    capture.set(paused: false);
+    expect(preview.frontAdmitted, isTrue);
+    // The next connection has its answer.
+    capture.liveWordsLeftOutByTour = false;
+    capture.set();
+    expect(preview.phase, LivePreviewPhase.inactive);
+    expect(capture.shown.last, isFalse);
+    expect(sockets, isEmpty);
+    expect(vendor.ringFramesForTesting, 0);
+    expect(capture.seals, 0);
     expect(logged, isEmpty);
   });
 

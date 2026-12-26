@@ -833,6 +833,54 @@ final class TranscriptionStorageRecoveryTests: XCTestCase {
     XCTAssertEqual(detail.transcriptSegments.map(\.text), ["detail transcript"])
   }
 
+  func testDetailRevisionsReplaceMetadataAndSegmentsIndependently() async throws {
+    let backendId = "backend-boundary-and-deletion"
+    let created = Date(timeIntervalSince1970: 100)
+
+    func sync(_ revision: TimeInterval, title: String, lines: [String]) async throws -> ServerConversation {
+      let detail = makeServerConversation(
+        id: backendId,
+        createdAt: created,
+        updatedAt: Date(timeIntervalSince1970: revision),
+        startedAt: created,
+        finishedAt: created.addingTimeInterval(60),
+        title: title,
+        overview: "",
+        starred: true,
+        folderId: "work",
+        transcriptSegments: lines.enumerated().map { index, line in
+          TranscriptSegment(
+            id: line, backendId: line, text: line, speaker: "SPEAKER_00", isUser: true,
+            personId: nil, start: Double(index), end: Double(index + 1)
+          )
+        },
+        transcriptSegmentsIncluded: true
+      )
+      _ = try await TranscriptionStorage.shared.syncServerConversation(detail, notifySiri: false)
+      let cached = try await TranscriptionStorage.shared.getCachedConversation(id: backendId)
+      return try XCTUnwrap(cached)
+    }
+
+    _ = try await sync(50, title: "", lines: ["b", "c"])
+    let full = try await sync(50, title: "Full", lines: ["a", "b", "c"])
+    XCTAssertEqual(full.structured.title, "Full")
+    XCTAssertEqual(full.transcriptSegments.map(\.text), ["a", "b", "c"])
+
+    // Known Mac bug: a late, older detail can restore deleted lines despite the metadata
+    // check. This records current behavior until the client rejects stale segments too.
+    let stale = try await sync(40, title: "Older", lines: ["new line"])
+    XCTAssertEqual(stale.structured.title, "Full")
+    XCTAssertEqual(stale.transcriptSegments.map(\.text), ["new line"])
+
+    let cut = try await sync(80, title: "", lines: ["a", "c"])
+    XCTAssertEqual(cut.structured.title, "")
+    XCTAssertEqual(cut.transcriptSegments.map(\.text), ["a", "c"])
+    let both = try await sync(90, title: "", lines: ["c"])
+    XCTAssertEqual(both.transcriptSegments.map(\.text), ["c"])
+    XCTAssertTrue(both.starred)
+    XCTAssertEqual(both.folderId, "work")
+  }
+
   private func createCompletedShell(
     backendId: String,
     strategy: TranscriptionFinalizationStrategy,

@@ -34,7 +34,11 @@ class _PhoneCallSettingsPageState extends State<PhoneCallSettingsPage> {
       appBar: AppBar(leading: const OmiBackButton(), title: Text(l10n.phoneCallSettingsTitle)),
       body: Consumer<PhoneCallProvider>(
         builder: (context, provider, _) {
-          if (!provider.numbersLoaded) return const OmiLoadingState();
+          if (!provider.numbersLoaded) {
+            return provider.numbersLoadFailed
+                ? OmiErrorState(message: l10n.couldNotLoadPage, onRetry: provider.loadVerifiedNumbers)
+                : const OmiLoadingState();
+          }
           if (provider.verifiedNumbers.isEmpty) {
             return OmiEmptyState(
               icon: Icons.phone_outlined,

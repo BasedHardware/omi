@@ -4050,6 +4050,34 @@ void main() {
       });
     }
 
+    for (final brightness in Brightness.values) {
+      testWidgets('an End turns the Listening row into Finishing (${brightness.name})', (tester) async {
+        await withClock(Clock.fixed(_now), () async {
+          debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
+          final palette = OmiColors.active;
+          addTearDown(() => OmiColors.active = palette);
+          OmiColors.active = OmiColors.forBrightness(brightness);
+          final home = await _pumpHome(tester,
+              v3: true,
+              boundary: boundary,
+              theme: theme(brightness),
+              size: const Size(393, 852),
+              prepare: (home) => home.liveTitle = '');
+          expect(find.byKey(const Key('home_finishing')), findsNothing);
+          expect(find.textContaining('Listening'), findsWidgets);
+          await shoot(tester, 'home-after-live-activity-end-before-${brightness.name}');
+          home.conversationsV3.startManualFinish(OptimisticProcessingPlaceholder.conversation(), 'live-1',
+              captureId: home.capture.activeRecordingId);
+          await tester.pump();
+          expect(find.byKey(const Key('home_finishing')), findsOneWidget);
+          expect(find.textContaining('Listening'), findsNothing);
+          await shoot(tester, 'home-after-live-activity-end-after-${brightness.name}');
+          await _dispose(tester, home);
+          debugDefaultTargetPlatformOverride = null;
+        });
+      });
+    }
+
     testWidgets('the Activity log holds the failed conversation and recordings on this phone', (tester) async {
       await withClock(Clock.fixed(_now), () async {
         final home = await pumpGallery(tester, Brightness.dark, size: const Size(393, 852));

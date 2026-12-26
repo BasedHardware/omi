@@ -650,8 +650,13 @@ def read_card(
             view = _owner_text(row) if owner and clear else None
         else:
             view = _project(row, [*allowed, *shared], cuts, withheld, reach, elsewhere)
-        if cuts and view is not None and (owner or not page):
-            _stamp(view, row, reads)
+        if view is not None and view is not row:
+            if cuts and (owner or page is None):
+                # A cut must supersede the cached full card, including on the owner's list.
+                _stamp(view, row, reads)
+            elif page is None and owner and not uncertain:
+                # Keep the card's revision for a temporary boundary so the full view can replace it.
+                _stamp(view, row, [])
         if view is row and resolved_merges is not None:
             resolved_merges.update(redirects)
         return CardRead(view, bool(cuts), holds_deleted, releasing)

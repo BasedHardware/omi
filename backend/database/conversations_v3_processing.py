@@ -31,7 +31,6 @@ from database.conversation_effect_fence import (
     require_conversation_not_tombstoned,
 )
 from database.conversation_processing_result import cleared_native_visibility
-from database.owner_edit_fields import ACTION_ITEMS_EDIT_REVISION, EVENTS_EDIT_REVISION
 from models.finalization_owner import ENGINE_FIELD, EPOCH_FIELD, python_owns_finalization
 from utils.conversations.v3 import Conflict, policy
 from utils.conversations import quality_levers, summary_delivery, terminal_settled
@@ -212,18 +211,7 @@ def admit_native_summary(uid, cid, token, revision, *, firestore_client=None):
     return result
 
 
-def _same_summary_input(before: dict, current: dict) -> bool:
-    """A rewrite can change the ciphertext without changing the transcript."""
-    missing = object()
-    return all(
-        before.get(key, missing) == current.get(key, missing)
-        for key in ('transcript_segments', 'sync_content_revision', 'v3_clean_of_deletions')
-    )
-
-
-def store_summary(
-    uid, cid, token, revision, structured, covers, *, summary_input=None, live_input=None, firestore_client=None
-):
+def store_summary(uid, cid, token, revision, structured, covers, *, live_input=None, firestore_client=None):
     client = firestore_client or store.get_firestore_client()
     ref, held = store.user_conversations(client, uid).document(cid), leases.lease_ref(client, uid, 'summary-' + cid)
     live_cache = None
@@ -280,32 +268,12 @@ def store_summary(
             tx.update(ref, {policy.LIVE_SUMMARY_FIELD: live_cache})
             return False
         if snapshot.update_time != revision:
-            if summary_input is None:
-                raise Conflict('summary_source_changed')
-            decoded = store.decode_row(uid, snapshot)
-            if decoded is None or not _same_summary_input(summary_input, decoded):
-                raise Conflict('summary_source_changed')
+            raise Conflict('summary_source_changed')
         end_repair = conversations.end_record_repair(uid, current)
         if end_repair is None:
             raise Conflict('summary_transcript_pending')
         if not permits_native_source(tx, client, uid, current, repairs=repairs):
             return _STALE_NATIVE_SOURCE
-        # The owner can edit these lists while notes are being generated, including clearing the last item.
-        stored = current.get('structured') or {}
-        original = (summary_input or {}).get('structured') or {}
-        # Accepting a task adds its link without advancing the list's edit revision.
-        if (
-            current.get(ACTION_ITEMS_EDIT_REVISION)
-            or (summary_input is not None and stored.get('action_items') != original.get('action_items'))
-            or any(isinstance(item, dict) and item.get('target_task_id') for item in stored.get('action_items') or [])
-        ):
-            patch['structured']['action_items'] = stored.get('action_items', [])
-        if (
-            current.get(EVENTS_EDIT_REVISION)
-            or conversations.has_created_calendar_events(stored)
-            or (summary_input is not None and stored.get('events') != original.get('events'))
-        ):
-            patch['structured']['events'] = stored.get('events', [])
         if current.get('user_overview'):
             # The user's own summary stands alone: shared pages show sections first.
             patch['structured'].update(overview=current['user_overview'], sections=[])
@@ -318,8 +286,6 @@ def store_summary(
                 overview=patch['structured'].get('overview') or '',
             )
             patch['structured']['emoji'] = (current.get('structured') or {}).get('emoji', '')
-        if owner_title := conversations.effective_user_title(current.get('user_title')):
-            patch['structured']['title'] = owner_title
         # The scoped reconcile may time out while its outline is still running.
         # A successful scoped reconcile can also have locked the card before notes are written.
         # Finish either explicit Open path here while retaining any other owed processing.

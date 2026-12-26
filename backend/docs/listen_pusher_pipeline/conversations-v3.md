@@ -90,9 +90,6 @@ The app times "Taking longer than usual" from `finished_at`, the later of the au
 A validated manual Finish shows its card on Home unless the normal delete, discard, failed-summary
 or privacy filters apply.
 
-A [routine refresh](changes/2026-12-26-v3-summary-open-row-touched.md) preserves notes written on open when the
-transcript, content revision and deletion markers still match. A conflict leaves background work intact.
-
 `CONVERSATIONS_V3_BATCH_MANUAL_END` defaults to `on`. A user finish of an audio-only
 v3 recording (server-batch capture, no transcript yet) stores `v3_manual_end_requested` in the
 terminal transaction. Record admission promotes it to `v3_manual_end` for a single-unit
@@ -254,6 +251,8 @@ wake per committed pass and every settlement deadline. An earlier settlement rep
 C3 names continuations `-<minute>-unvisited` or `-backoff-<expiry second>`.
 Write wakes and slot follow-ups carry optional `c1_cohort` (`on` or `passes`) and `c1_wake_ms` (Unix ms at enqueue)
 for [C1 telemetry](changes/2026-12-20-c1-guard-inputs.md). Retries keep both. Budget continuations keep only the cohort.
+For `settle` and `backoff`, [C1 finish delay](changes/2026-12-22-c1-finish-delay.md) measures time
+from the scheduled task second to the first committed lock.
 
 At first lock, device-sync commits check source speech timestamps and content revisions against transaction reads.
 Changed sources stay pending for retry. `CONVERSATIONS_V3_SETTLE_ON_LANDING=off` disables this check.
