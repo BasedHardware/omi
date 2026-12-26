@@ -1259,17 +1259,17 @@ def test_deleted_target_stays_parked_with_an_open_copy(lease, switched_on):
     assert LIST not in held and store.backoff_state('u')[0] is not None
 
 
-def test_a_set_aside_head_that_feeds_a_deleted_id_again_when_pulled_back_in_loses_its_hold(monkeypatch):
+def test_a_set_aside_head_that_feeds_a_deleted_id_again_is_named_with_its_pull(monkeypatch):
     monkeypatch.setenv('CONVERSATIONS_V3_HEAD_SET_ASIDE', 'on')
     error = Conflict(DELETED)
     error.head, error.feeders = 'a', ('a',)
     # Not held: the park counts the head's run.
     assert service._quarantine_park(error, 32, UnlockedPage(pending_ids=('a', 'b'))) == {'head': 'a'}
     assert service._quarantine_park(error, 32, None) == {'head': 'a'}
-    # Held, and a recording of its time pulled it back into this load: the hold ends, the head is not named.
+    # Held, and a recording of its time pulled it back into this load: record_blocked decides about the hold.
     pulled_in = UnlockedPage(pending_ids=('b',), fenced=frozenset({'a', 'h'}))
-    assert service._quarantine_park(error, 32, pulled_in) == {'pulled': ('a',)}
-    # The same when it feeds the deleted id together with the recording that pulled it in (no head to name).
+    assert service._quarantine_park(error, 32, pulled_in) == {'pulled': ('a',), 'head': 'a'}
+    # The hold ends when it feeds the deleted id together with the recording that pulled it in (no head to name).
     error.head, error.feeders = None, ('a', 'b')
     assert service._quarantine_park(error, 32, pulled_in) == {'pulled': ('a',)}
     # A held head pulled into a pass that parks on someone else's deleted id keeps its hold.

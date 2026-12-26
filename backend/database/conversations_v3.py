@@ -755,6 +755,8 @@ def record_blocked(
         # Heads this park's load pulled back in (held then, perhaps lapsed since): released, and kept on the list
         # as not to be set aside again.
         release = {'document_too_large'} if reason == 'document_too_large' else {*HEAD_SET_ASIDE_REASONS, FULL_CARD}
+        # A deleted talk stays held: what brought it back is of its time, and waits with it as one group.
+        release -= {'target_deleted'} if heading and reason == 'target_deleted' else set()
         back = [rid for rid in (*held, *lapsed) if pulling and rid in pulled and reasons.get(rid) in release]
         for rid in back:
             stamps[rid] = now
@@ -784,9 +786,13 @@ def record_blocked(
                     group
                     and revisions
                     and room
-                    and (any(rid in held for rid in added) or not _budget_group_current(client, uid, tx, revisions))
+                    and (
+                        (reason != 'target_deleted' and any(rid in held for rid in added))
+                        or not _budget_group_current(client, uid, tx, revisions)
+                    )
                 ):
-                    # Never renew another live hold, or rely on the pre-transaction scan after a late edit.
+                    # Never renew another live hold, or rely on the pre-transaction scan after a late edit. The
+                    # hold of a deleted talk is renewed with what brought it back.
                     outcome = 'unproven'
                 else:
                     outcome = 'set_aside' if room else 'full'
@@ -2300,11 +2306,20 @@ def _deleted_group(gone, rows, existing, recordings):
     group = _direct_documents(first) - {first['id']}
     while any(group & sources and not sources <= group for sources in feeds):
         group = group.union(*(sources for sources in feeds if sources & group))
-    return _oldest_first(group, recordings)
+    return _held_together(group, recordings)
 
 
-def _oldest_first(ids, recordings):
-    return tuple(sorted(ids, key=lambda rid: ((recordings.get(rid) or {}).get('started_at') or FOREVER, rid)))
+def _held_together(ids, recordings):
+    """The recordings and every waiting one that meets their time, oldest first: _heads_met loads them together."""
+    waiting = {rid: _speech_span(row) for rid, row in recordings.items() if row.get('v3_pending') is True}
+    waiting, group = {rid: span for rid, span in waiting.items() if span}, set(ids)
+    while more := {
+        rid
+        for rid, span in waiting.items()
+        if rid not in group and any(_spans_meet(span, waiting[other]) for other in group & waiting.keys())
+    }:
+        group |= more
+    return tuple(sorted(group, key=lambda rid: ((recordings.get(rid) or {}).get('started_at') or FOREVER, rid)))
 
 
 def _deleted_targets(gone, rows, existing, recordings):
@@ -2900,7 +2915,7 @@ def commit_projection(
                     conflict.group = (
                         _deleted_group(own, rows, existing, recordings)
                         if own
-                        else _oldest_first(moved_words, recordings)
+                        else _held_together(moved_words, recordings)
                     )
                     conflict.head = next(iter(conflict.group), None)
                 conflict.feeders = tuple(sorted({*conflict.feeders, *moved_words}))

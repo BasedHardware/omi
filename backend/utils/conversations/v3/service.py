@@ -713,11 +713,12 @@ def _quarantine_park(error, pending_limit, page, *, uid=None):
         if head:
             return {'size_head': head}
     back = sorted(set(error.feeders) & page.fenced) if filtering and page is not None else ()
+    head = {'head': error.head, **({'group': error.group} if error.group else {})} if filtering and error.head else {}
     if back:
         # Set-aside heads the load pulled back in fed the deleted id again: their hold ends, as below.
-        return {'pulled': tuple(back)}
-    if filtering and error.head:
-        return {'head': error.head, **({'group': error.group} if error.group else {})}
+        return {'pulled': tuple(back), **head}
+    if head:
+        return head
     # ... or one whose load pulled set-aside heads back in: record_blocked ends their hold.
     pulled = error.pulled if filtering else ()
     return {'pulled': pulled} if pulled else {}

@@ -84,7 +84,7 @@ def real(frozen, budget_group, monkeypatch):  # noqa: F811
         'decode_row',
         lambda uid, snap: {**snap.to_dict(), '_v3_revision': snap.update_time} if snap.exists else None,
     )
-    frozen.refusals = []
+    frozen.refusals, frozen.revisions = [], budget_group
 
     def commit(uid, token, recordings, existing, planned, cache, **kw):
         try:
@@ -122,6 +122,11 @@ async def refused_run(real):
     outcomes = await real.run(PASSES - 1)
     if real.rows[LEASE].get(store.BLOCKED_HEAD_FIELD):
         ripen(real.rows[LEASE])
+        wait = store.HEAD_SET_ASIDE_SPAN + timedelta(seconds=1)
+        for key, row in real.rows.items():  # What arrived just before the first of them has waited as long.
+            if key.startswith(C) and row.get('v3_pending_since') and row['v3_pending_since'] > AT + wait:
+                row['v3_pending_since'] -= wait
+                real.revisions[key[len(C) :]] = row['v3_pending_since']
     outcomes += await real.run(1)
     assert outcomes == ['blocked'] * PASSES
     assert {reason for reason, *_ in real.refusals} == {DELETED}
@@ -219,9 +224,20 @@ async def test_a_late_recording_of_the_same_minutes_waits_with_the_talk(real):
     delete_conversation(real.rows)
     await refused_run(real)
     recording(real.rows, 'e', 35, v3_pending_since=datetime.now(timezone.utc))
+    held = await refused_run(real)
+    assert sorted(held[LIST]) == ['a', 'b', 'e'] and set(held[WHY].values()) == {DELETED}
+    assert len(set(held[store.SIZE_QUARANTINE_AT_FIELD].values())) == 1  # They come back together too.
     await real.run(3)
-    assert cards(real.rows) in ([], [('c',)]) and {'a', 'b', 'e'} <= owed(real.rows)
-    assert set(real.rows[LEASE][WHY].values()) == {store.PULLED_BACK}
+    assert cards(real.rows) == [('c',)] and owed(real.rows) == {'a', 'b', 'e'}
+
+
+@pytest.mark.parametrize('said', [(20, WORDS['a']), (30, WORDS['e'])], ids=['the same words', 'other words'])
+async def test_a_recording_that_began_in_silence_before_the_talk_waits_with_it(real, said):
+    recording(real.rows, 'e', -20, [said])
+    delete_conversation(real.rows)
+    assert sorted((await refused_run(real))[LIST]) == ['a', 'e']
+    await real.run(3)
+    assert cards(real.rows) == [('c',)] and owed(real.rows) == {'a', 'e'}
 
 
 @pytest.mark.parametrize('seconds', [-60, 60])
@@ -274,7 +290,7 @@ async def test_a_recording_that_meets_the_deleted_talk_does_not_bring_other_held
     await real.run(3)
     assert held[LIST][-1:] == ['g'] and held[WHY]['g'] == BUDGET and 'g' in owed(real.rows)
     if deleted:
-        assert held[WHY]['a'] == held[WHY]['b'] == store.PULLED_BACK and cards(real.rows) in ([], [('c',)])
+        assert held[WHY]['a'] == held[WHY]['b'] == DELETED and cards(real.rows) in ([], [('c',)])
     else:
         assert cards(real.rows) == [('a', 'b', 'e'), ('c',)] and owed(real.rows) == {'g'}
 
@@ -504,9 +520,9 @@ async def test_a_talk_met_again_does_not_bring_another_deleted_one_back(real):
     await refused_run(real)
     assert (await refused_run(real))[LIST] == ['a', 'b', 'd']
     recording(real.rows, 'e', 35, v3_pending_since=datetime.now(timezone.utc))
-    await real.run(2)
-    why = real.rows[LEASE][WHY]
-    assert why['a'] == why['b'] == store.PULLED_BACK and why['d'] == DELETED
+    before = real.rows[LEASE][store.SIZE_QUARANTINE_AT_FIELD]['d']
+    held = await refused_run(real)
+    assert sorted(held[LIST]) == ['a', 'b', 'd', 'e'] and held[store.SIZE_QUARANTINE_AT_FIELD]['d'] == before
 
 
 async def test_a_recording_that_meets_only_the_later_part_of_the_talk_is_held_with_it(real):
@@ -623,17 +639,19 @@ async def test_the_words_of_a_deleted_talk_do_not_return_through_a_copy_of_the_s
     """The plan drops the line that the copy repeats, so only the copy is on the planned card."""
     await held_talk(today, 'one recording')
     arrives(today, 'z', -5, [(4, WORDS['a'])])
-    await today.run(6)
+    today.rows[LEASE]['v3_backoff_until'] = None
+    await refused_run(today)
+    await today.run(3)
     assert hidden(today, WORDS['a']) and owed(today.rows) == {'a', 'z'} and cards(today.rows) == [('c',)]
 
 
 @pytest.mark.parametrize('seconds', [-5, 5])
 async def test_a_copy_that_is_taken_alone_waits_for_the_refused_recording(today, seconds):
-    """The recording is no longer held when a late one of its minutes has brought it back once."""
+    """Also when a late one of its minutes has brought the recording back before."""
     await held_talk(today, 'one recording')
     arrives(today, 'z', 5, [(0, AGAIN)])
     await today.run(2)
-    assert today.rows[LEASE][WHY]['a'] == store.PULLED_BACK
+    assert today.rows[LEASE][WHY]['a'] == DELETED
     arrives(today, 'y', seconds, [(0, WORDS['a'])])
     today.rows[LEASE]['v3_bounded_pending_limit'] = 1
     await today.run(8)

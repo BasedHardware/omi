@@ -563,14 +563,27 @@ list also takes a pending recording whose own closure keeps tripping a closure b
   It stays `v3_pending`. After the hold it is seeded again and stays listed, unheld; if it overflows the
   same way it is set aside on that attempt. Heads take at most 32 of the 64 slots. The skips and the
   pruning are the size quarantine's.
-- **Deleted target.** A `target_deleted` park is set aside the same way when its commit names the head:
-  every tombstoned id in the plan is a new window and one pending recording alone feeds them. The head
-  and all completed pending recordings meeting its time in the bounded peer read are held together.
-  Each uses one head slot and the same loader fence. An open overlap, truncated read, conflicting hold
-  or insufficient room leaves the group parked. Held recordings stay pending and the deletion tombstone
-  continues to prevent publication under the deleted id. The allowlist does
-  not apply. A held head that feeds a deleted id again after a load pulled it back in is released as
-  `pulled_back`. A set-aside clears the backoff so the next seed runs on the post-park wake.
+- **Deleted target.** A `target_deleted` park is set aside the same way when its commit names the recordings behind
+  the refused conversation: a head that alone feeds every tombstoned id, or the group of the earliest refused
+  conversation (its recordings, those of each planned window that shares one with them, and every waiting one that
+  meets their time). The head and all completed pending recordings meeting its time in the bounded peer read are held
+  together, one head slot each, behind the same loader fence, and a load that meets one of them reads them all. An open
+  overlap, truncated read, a member that is claimed, unreadable or edited in the last 75 minutes, a group of more than
+  12 hours or insufficient room leaves the owner parked. Held recordings stay pending. The allowlist does not apply.
+  A later recording of the same time brings the group back into the load, and after five refusals over 75 minutes it is
+  held with them. A set-aside clears the backoff so the next seed runs on the post-park wake.
+- **Refused conversations.** Each `target_deleted` park writes `v3_refused_talks` on the builder lease: per pending
+  recording the refused conversation ids with their minutes and the first refusal, at most 64 recordings. A deletion
+  marker stops one id, and the same words planned with another first line have another id. So a commit is also refused
+  when a card under any other id would newly take minutes in which such a recording still says something, for as long as
+  the marker stands. Words that `deleted_spans` cover do not count, nor do minutes the card already has. An entry leaves
+  with its recording. Entries exist from the first refusal after this deploy on.
+- **Long waits.** A recording set aside again for a deleted conversation two days or more after its first refusal is
+  counted in `omi_conversations_v3_deleted_talk_waits_total{sound}`, and one warning line
+  `event=v3_deleted_talk_waits` gives the number of recordings, the days and `sound_days_left`. `sound` is `kept` when
+  the recording has its stored audio files, else the time until the uploaded file is 14 days old and the bucket deletes
+  it. `under_3_days` needs somebody the same day: after that date the sound of the other speech in it is gone, and only
+  its words stay. Never release such a recording by hand; a complete deletion mark on it does.
 - **Indirect size failures.** If direct quarantine cannot attribute a named oversized derived
   document, the builder checks whether the only pending seed loaded that document through
   stored claims, sources or time neighbours. All loaded rows must be complete and readable,
@@ -580,7 +593,7 @@ list also takes a pending recording whose own closure keeps tripping a closure b
   `document_too_large`. Count these decisions under `reason="oversize_dependency"` on the
   set-aside counter. See the [change note](../listen_pusher_pipeline/changes/2026-12-22-v3-oversize-dependency.md).
 - **Never set aside:** `account_deletion`, `target_exists`, and a `target_deleted` park that names no head
-  (a stored row, a patched neighbour, or a window fed by more than one recording).
+  (a stored row or a patched neighbour).
 - **Readback.** `omi_conversations_v3_set_aside_total{reason,outcome}` (`set_aside`, `full`, `overlap`,
   `unproven` or `pulled_back`, one count per park; `reason="source_deleted"` is not a park and counts each
   recording its owner deleted while a pass was placing it) and
