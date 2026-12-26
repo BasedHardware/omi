@@ -636,7 +636,6 @@ AREA_TESTS = (
             'tests/unit/test_stripe_*.py',
             'tests/unit/test_subscription_*.py',
             'tests/unit/test_available_plans_resilience.py',
-            'tests/unit/test_trial_metadata.py',
             'tests/unit/test_paywall_reconnect_gate.py',
             'tests/unit/test_chat_quota.py',
         ),

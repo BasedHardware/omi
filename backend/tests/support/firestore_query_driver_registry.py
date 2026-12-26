@@ -56,7 +56,6 @@ from tests.support.firestore_memory_ledger_drivers import registry_extension as 
 from tests.support.firestore_lifecycle_metrics_drivers import entries as lifecycle_metrics_entries
 from tests.support.firestore_task_filter_drivers import entries as task_filter_entries
 from tests.support.firestore_conversations_v3_drivers import entries as conversations_v3_entries
-from models.announcement import AnnouncementType
 from models.candidate import CandidateStatus
 from models.chat_first import ChatFirstSubject
 from models.frame_request import FrameRequestState
@@ -1120,14 +1119,6 @@ _add(
         'database.action_items.get_active_action_item_by_description', base={'uid': UID, 'description': 'shape-task'}
     )
 )
-_add(
-    DriverEntry(
-        'database.action_items.get_daily_score',
-        base={'uid': UID},
-        domains={'date': [None, '2026-01-01']},
-        neutrals={'tz': (timezone.utc, 'presentation tz; does not change filters')},
-    )
-)
 _add(DriverEntry('database.action_items.get_pending_apple_reminders_sync', base={'uid': UID}))
 _add(DriverEntry('database.action_items.has_completed_action_item', base={'uid': UID}))
 _add(
@@ -1156,33 +1147,10 @@ _add(
 )
 _add(DriverEntry('database.action_items.unlock_all_action_items', base={'uid': UID}, domains={'limit': [None, 100]}))
 
-_add(
-    DriverEntry(
-        'database.advice.get_advice',
-        base={'uid': UID},
-        domains={'category': [None, 'cat-1'], 'include_dismissed': [False, True]},
-        neutrals={'limit': _LIMIT, 'offset': _OFFSET},
-    )
-)
 _add(DriverEntry('database.advice.mark_all_advice_read', base={'uid': UID}))
 
-_add(
-    DriverEntry(
-        'database.announcements.get_all_announcements',
-        domains={'announcement_type': [None] + list(AnnouncementType), 'active_only': [False, True]},
-    )
-)
 _add(DriverEntry('database.announcements.get_app_changelogs', base={'from_version': '1.0.0', 'to_version': '2.0.0'}))
-_add(DriverEntry('database.announcements.get_app_features', base={'app_version': '2.0.0'}))
 _add(DriverEntry('database.announcements.get_dismissed_announcement_ids', base={'uid': UID}))
-_add(
-    DriverEntry(
-        'database.announcements.get_firmware_features',
-        base={'firmware_version': '2.0.0'},
-        domains={'device_model': [None, 'devkit']},
-    )
-)
-_add(DriverEntry('database.announcements.get_general_announcements', domains={'last_checked_at': [None, T0]}))
 _add(
     DriverEntry(
         'database.announcements.get_pending_announcements',
@@ -1455,7 +1423,6 @@ _add(
         neutrals={'public': (False, 'refuses the row after the reads; no filter effect')},
     )
 )
-_add(DriverEntry('database.chat.get_message_count', base={'uid': UID}))
 _add(
     DriverEntry(
         'database.chat.get_messages',
@@ -2805,17 +2772,11 @@ _add(DriverEntry('database.llm_usage.get_global_top_features', neutrals={'days':
 _add(DriverEntry('database.llm_usage.get_plan_usage_report', base={'uid': UID}, neutrals={'days': _DAYS}))
 _add(
     DriverEntry(
-        'database.llm_usage.get_top_features', base={'uid': UID}, neutrals={'days': _DAYS, 'limit': (3, 'top-n; fixed')}
-    )
-)
-_add(
-    DriverEntry(
         'database.llm_usage.get_total_llm_cost',
         base={'uid': UID},
         neutrals={'bucket': ('desktop_chat', 'document field key; not a query filter')},
     )
 )
-_add(DriverEntry('database.llm_usage.get_usage_summary', base={'uid': UID}, neutrals={'days': _DAYS}))
 
 _add(
     DriverEntry(
