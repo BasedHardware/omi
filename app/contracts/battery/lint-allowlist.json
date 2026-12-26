@@ -381,6 +381,12 @@
     },
     {
       "rule": "periodic-without-pause",
+      "path": "app/lib/services/wals/audio_resend.dart",
+      "count": 1,
+      "reason": "1 s watch only while one kept recording is being sent again (audio_resend, off by default), so that sign-out, a cancel, a storage clear, the switch, lost Wi-Fi or a low battery ends the upload; it reads Wi-Fi and battery state. At most 4 minutes for each upload and 4 h of sound a day, cancelled when the upload ends. NOT stopped on lock: sending goes on there."
+    },
+    {
+      "rule": "periodic-without-pause",
       "path": "app/lib/services/wals/recording_transfer_coordinator.dart",
       "count": 2,
       "reason": "Pending-work watchdog (10 min) and receipt poll during an active drain with accepted jobs (SyncJobPoller limits). Counted by the budget test."

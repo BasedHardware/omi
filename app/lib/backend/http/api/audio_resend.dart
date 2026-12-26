@@ -16,7 +16,8 @@ typedef AudioResendPage = ({List<AudioResendWindow> windows, int? next});
 /// [done]: stored, or no longer needed. [unproven]: these files do not hold the sound. [later]: ask another day.
 enum AudioResendAnswer { done, unproven, later }
 
-typedef AudioResendUpload = Future<http.Response> Function(String url, List<File> files, bool Function() current);
+typedef AudioResendUpload = Future<http.Response> Function(
+    String url, List<File> files, bool Function() current, Future<void> abort);
 
 class AudioResendApi {
   const AudioResendApi({ApiSend? send, AudioResendUpload upload = _upload})
@@ -48,16 +49,21 @@ class AudioResendApi {
         send: _send,
       );
 
-  Future<ApiResult<AudioResendAnswer>> send(String window, List<File> files, bool Function() current) => executeApi(
+  /// Ends once the files are no longer read, also when [abort] completes on the way.
+  Future<ApiResult<AudioResendAnswer>> send(
+          String window, List<File> files, bool Function() current, Future<void> abort) =>
+      executeApi(
         request: ApiRequest(url: '$_url/$window', method: 'POST'),
         decode: _decodeAnswer,
         canSend: current,
-        send: (request) => _uploadFiles(request.url, files, current),
+        send: (request) => _uploadFiles(request.url, files, current, abort),
       );
 
-  static Future<http.Response> _upload(String url, List<File> files, bool Function() current) => makeMultipartApiCall(
+  static Future<http.Response> _upload(String url, List<File> files, bool Function() current, Future<void> abort) =>
+      makeMultipartApiCall(
         url: url,
         files: files,
+        abortTrigger: abort,
         // The token is read before the body is built. Another account's token must never carry these files.
         headersAtSend: () => current() ? const {} : throw http.ClientException('Account changed'),
       );

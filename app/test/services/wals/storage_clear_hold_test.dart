@@ -4,6 +4,7 @@ import 'dart:async';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/backend/schema/conversation.dart';
+import 'package:omi/services/wals/audio_resend.dart';
 import 'package:omi/services/wals/local_wal_sync.dart';
 import 'package:omi/services/wals/ring_drain_policy.dart';
 import 'package:omi/services/wals/ring_storage_sync.dart';
@@ -18,6 +19,13 @@ class _Listener implements IWalSyncListener {
   void onWalUpdated() {}
   @override
   void onWalSynced(Wal wal, {ServerConversation? conversation}) {}
+}
+
+class _Resending extends AudioResend {
+  bool busy = true;
+
+  @override
+  bool get sending => busy;
 }
 
 class _PhoneSync extends LocalWalSyncImpl {
@@ -211,6 +219,25 @@ void main() {
       );
       upload.complete();
       await sync;
+      expect(await standalone.settleTransfersForClear(timeout: const Duration(seconds: 2)), isTrue);
+      release();
+    });
+
+    test('sound being sent again is waited for before a clear', () async {
+      final before = AudioResend.instance;
+      final resend = AudioResend.instance = _Resending();
+      addTearDown(() => AudioResend.instance = before);
+      final standalone = WalSyncs(_Listener(), phoneSync: _PhoneSync(), ringSync: _Ring());
+      final release = standalone.holdTransfersForClear();
+      expect(
+        await standalone.settleTransfersForClear(
+          timeout: const Duration(milliseconds: 200),
+          poll: const Duration(milliseconds: 20),
+        ),
+        isFalse,
+        reason: 'the files a clear would delete are still being read',
+      );
+      resend.busy = false;
       expect(await standalone.settleTransfersForClear(timeout: const Duration(seconds: 2)), isTrue);
       release();
     });
