@@ -148,11 +148,11 @@ from utils.conversations.v3 import (
     card_trace,
     metrics,
     policy,
-    refused_talks,
     preview_wakes,
     request_log_trace_id,
     sync_repeats,
 )
+from utils.conversations.v3 import refused_talks
 from utils.observability.fallback import record_fallback
 
 logger = logging.getLogger(__name__)
