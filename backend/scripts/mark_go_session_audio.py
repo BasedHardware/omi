@@ -16,14 +16,14 @@ still has an unsettled piece gets one, so a rerun is safe. The statements are in
 PRIVATE FILES: the list, the journal and the --leave-out file name people. They stay on the operator's machine with
 mode 0600; delete them after the run. Output has counts only.
 
-The list leaves out: people in --leave-out, under legal hold, without an account, with a deletion started or with cloud
-storage off; conversations that are deleted, merging or unresolved; recordings with a file that is due for erasure or
-erased, whatever the person's setting is now; and recordings with a file that is gone from staging while another copy
-exists, because a save would settle that file as ``staged_missing`` for good. ``mark`` repeats the checks of people and
-conversations and reads --leave-out again for each step, and the save repeats its own checks for each recording. The
-save knows neither legal holds nor --leave-out. ``names_unmatched`` counts the names there that fit nobody with a
-recording. Replace that file in one move, never in place. A list or --leave-out file older than a day is refused:
-rebuild both and run again with the same journal.
+The list leaves out: people in --leave-out, under legal hold, without an account, with a deletion asked for or started
+or with cloud storage off; conversations that are deleted, merging or unresolved; recordings with a file that is due for
+erasure or erased, whatever the person's setting is now; and recordings with a file that is gone from staging while
+another copy exists, because a save would settle that file as ``staged_missing`` for good. ``mark`` repeats the checks
+of people and conversations and reads --leave-out again for each step, and the save repeats its own checks for each
+recording. The save knows neither legal holds nor --leave-out. ``names_unmatched`` counts the names there that fit
+nobody with a recording. Replace that file in one move, never in place. A list or --leave-out file older than a day is
+refused: rebuild both and run again with the same journal.
 
 ``mark`` needs ``--leave-out-recordings FILE SHA256`` or ``--no-recordings-left-out``. The file names single recordings,
 one {"uid", "session"} a line, and is read once, at the start. ``recordings_left_out`` were taken off the list,
@@ -86,11 +86,13 @@ erased since the mark, because storage was off, even if it is on again.
     files_missing     a save found fewer files in staging than the list did
     stuck             more than 500 marks are stuck
     stalled           no recording finished in an hour although some are open
-    leave_out         the --leave-out file is empty, older than a day or shorter than the last time it was read
+    leave_out         the --leave-out file is empty, older than a day or lacks a name it had when it was last read
+    unmarked          with --first: some recordings of this run have no mark at its end, see below
     blind             a check could not be read 10 times in a row. Nothing is marked meanwhile
 
 ``unmarked`` above 0 are recordings of this run that have no mark although it was sent: the connection was lost before
-the ledger wrote it, or somebody ran ``undo``. The run does not try them again. Make another list and run it with the same journal.
+the ledger wrote it, or somebody ran ``undo``. The run does not try them again. Make another list and run it with the
+same journal. ``mark --first`` looks for them once, when nothing is left to mark. Its same command marks them too.
 
 Every end leaves the open marks as they are: workerd finishes them. ``undo`` takes back those whose save is not running,
 the newest first, and says how many also when it is cut short. ``taken`` are marks whose save may be running: they end
@@ -388,6 +390,11 @@ def owner_key(uid: str) -> str:
     return hashlib.sha256(uid.encode()).hexdigest()
 
 
+def hashed(names) -> set[str]:
+    """The same people whether the file has their ids or the SHA-256 of them."""
+    return {name if re.fullmatch('[0-9a-f]{64}', name) else owner_key(name) for name in names}
+
+
 def batches(items, size):
     items = list(items)
     return [items[i : i + size] for i in range(0, len(items), size)]
@@ -419,12 +426,13 @@ class Records:
             self.client.collection('users'),
             self.client.collection('account_deletions'),
             self.client.collection('legal_holds'),
+            self.client.collection('deletion_requests'),  # Asked for, set by Support, and not started yet.
         )
         refs = [record.document(uid) for uid in set(uids) for record in records]
         found = self._get(refs, ['private_cloud_sync_enabled', 'wipe_status', 'active'])
         out = {}
         for uid in set(uids):
-            user, deletion, hold = (found.get(record.document(uid).path) for record in records)
+            user, deletion, hold, request = (found.get(record.document(uid).path) for record in records)
             status = (deletion.to_dict() or {}).get('wipe_status') if deletion else None
             if uid in self.named or owner_key(uid) in self.named:
                 out[uid] = 'named'
@@ -432,6 +440,8 @@ class Records:
                 out[uid] = 'legal_hold'
             elif account_deletion_marker_blocks_access(marker_exists=deletion is not None, raw_status=status):
                 out[uid] = 'account_deletion'
+            elif request and (request.to_dict() or {}).get('active') is not False:
+                out[uid] = 'deletion_request'
             elif not user:
                 out[uid] = 'no_account'
             elif account_recording_policy_denies(user.to_dict() or {}):
@@ -804,7 +814,7 @@ class Run:
             names = self.names()
         except Unreadable:
             return False
-        if len(names) < len(self.records.named):
+        if hashed(self.records.named) - hashed(names):
             return False  # Cut or built by another rule. Taking somebody off the file needs a new start.
         self.records.named = names
         self.totals['names'] = len(self.records.named)
@@ -879,8 +889,12 @@ class First(Run):
             return 'stop_file'
         end, pause = self.trouble()
         limited = self.limit is not None and self.totals['marked'] >= self.limit
-        if end or not ahead or limited:
-            return end or ('limit' if limited else 'done')
+        if end:
+            return end
+        if not pause and (limited or not ahead):
+            states = poll(self.ledger, self.open.values())
+            self.totals['unmarked'] = sum(state == 'unmarked' for state, _ in states.values())
+            return 'unmarked' if self.totals['unmarked'] else 'limit' if limited else 'done'
         if not pause:
             if self.oldest_listing < time.time() - MAX_AGE:
                 return 'list_old'

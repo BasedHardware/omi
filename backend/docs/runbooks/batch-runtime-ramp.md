@@ -248,8 +248,9 @@ Before it:
 What you need, in a folder that only you can read:
 
 - **The `--leave-out` file**: one account id, or its SHA-256, a line, for everybody whose audio may not be kept. It is
-  the union of three sources: the list of deletion requests that whoever answers privacy requests keeps, the accounts
-  that were erased, and the active `legal_holds` in Firestore. The operator builds it anew before every list. Ask how
+  the union of four sources: the list of deletion requests that whoever answers privacy requests keeps, the marks of
+  Support in `deletion_requests`, the accounts that were erased, and the active `legal_holds` in Firestore. The script
+  reads the marks and the holds itself too. The operator builds it anew before every list. Ask how
   many requests could not be matched to an account: no file can leave those people out.
 - **Its checksum**: `shasum -a 256 FILE` prints it. A rebuilt file has a new one: use that in the next `mark` and
   `undo`. `--leave-out-recordings` works the same way.
@@ -318,21 +319,23 @@ is their queue and their daily budget. `workerd` must already run a version with
 3. The same with `--apply --limit 10`, then `check`: `waiting` is 10. Then with the dry run's `to_mark` as the limit. A
    recording that has no published text yet is not listed; publishing it makes it owe its save by itself. One whose
    newest part is not published yet is saved up to there, and publishing the rest owes the next save.
-4. Right before `pull`, and after every change of the `--leave-out` file: `undo --leave-out FILE
-   --leave-out-sha256 SHA256`, first without `--apply`. Its `names` must not be fewer than the last time. It takes back
+4. The setting goes from `off` to `pull`, never to `on`, while these marks are open. Right before `pull`, and after
+   every change of the `--leave-out` file: `undo --leave-out FILE --leave-out-sha256 SHA256`, first without `--apply`. Its `names` must not be fewer than the last time. It takes back
    the marks of those who must be left out by now, and of recordings with a file that is due for erasure or erased since
    (`erasing`): switching storage on again does not bring those back. The save itself refuses deleted conversations and
-   accounts and storage that is off, and gets no audio of a file that is due for erasure. It knows no legal hold and no
-   such file.
+   accounts and storage that is off, and gets no audio of a file that is due for erasure. It knows no legal hold, no
+   deletion request that has not started and no such file.
 5. If the start moves to a later time, take everything back and mark again with the new time.
 6. To take everything back: `undo --apply`, and again until `undone` and `taken` are 0. `taken` are marks whose save may
    be running. A save that does not finish gives its mark back after 15 minutes, close to its old place: every try costs
-   it under three hours of erase time. `renewed` in `check` are recordings that were published again after their mark.
-   They owe that save like any new one, and `undo` leaves them.
+   it under three hours of erase time. After 8 tries in a row that settle nothing it waits like an unmarked one.
+   `renewed` in `check` are recordings that were published again after their mark. They owe that save like any new one,
+   and `undo` leaves them.
 7. If `workerd` goes back to a version without `024_audio_mark.sql` while marks are open, leave the database as it is.
    That version saves the marked recordings too, but one whose save did not finish waits behind the rest. It does not
    empty marks, so from then on `undo` can also take back a save that a recording owes by itself, because that version
    published it again. After such an `undo` make another list: it has those recordings, and `mark` makes them owe again.
+   Pods of that version do the same while `workerd` rolls, so mark only when every pod is new.
 
 How fast it goes is the saver's budget. Files saved an hour:
 `sum(increase(omi_go_session_audio_chunks_total{outcome="stored"}[1h]))`. Files a dollar, which the trial already shows:
@@ -346,7 +349,8 @@ whether a piece that expired without text may be opened again.
 **Leaving out more people.** Replace the `--leave-out` file in one move. The next step reads it. A recording that is
 already open is still saved, so stop and `undo` first if that matters. `mark` compares the file with
 `--leave-out-sha256` once, at its start. Note the checksum when you build the file, not when you start `mark`.
-A file with fewer names than before ends the run (`leave_out`): it may be cut or built by another rule.
+A file that lacks somebody it named before ends the run (`leave_out`), whatever its length: it may be cut or built by
+another rule. An id and its SHA-256 are the same name.
 
 **Leaving out single recordings.** A save settles a file that is gone from staging as `staged_missing` for good. If
 another way to bring back such files still needs them listed, give `mark` its recordings with `--leave-out-recordings
@@ -366,7 +370,8 @@ The file is read once, at the start. If it changes, create the stop file and sta
 
 **Lost connection.** `unmarked` above 0 in the lines of a run: these recordings were sent to be marked but have no
 mark, because the connection was lost before the ledger wrote it, or somebody ran `undo` meanwhile. The run does not
-try them again. When it has ended, make another list and run it with the same journal.
+try them again. When it has ended, make another list and run it with the same journal. `mark --first` looks for them once,
+when nothing is left to mark, and then ends as `unmarked`: run the same command again.
 
 **Stopping.** Create the stop file: within a minute nothing more is marked, and up to 299 open recordings finish. `undo
 --apply` takes back those whose save is not running. During a run, or right after one was killed, it can miss the

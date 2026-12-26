@@ -219,6 +219,27 @@ def test_marking_the_older_ones_first_ends_and_counts_like_the_other_way(start, 
     assert len(start.ledger.marks) == start.run.totals['marked'] == marked
 
 
+@pytest.mark.parametrize('limit, end', [(None, 'done'), (1200, 'limit')])
+def test_the_older_ones_first_says_when_a_step_never_reached_the_ledger(start, limit, end):
+    run, lost = start.ledger.run, [True]
+
+    def answer(name, *args, write=False):
+        if name == 'mark' and lost:
+            lost.pop()
+            raise marker.Unreadable('kubectl failed')
+        return run(name, *args, write=write)
+
+    start.ledger.run, start.ledger.takes = answer, False
+    ahead = _oldest_first(1200, start.clock)
+    assert start.begin(ahead.copy(), run=marker.First, limit=limit) == 'unmarked'
+    assert (start.said[-1]['state'], start.said[-1]['unmarked'], len(start.ledger.marks)) == ('ended', 500, 700)
+    # The same command again marks what has no mark, which are the ones that staging deletes first.
+    states = marker.poll(start.ledger, ahead)
+    ahead = deque(row for row in ahead if states[marker.identity(row)][0] == 'unmarked')
+    assert start.begin(ahead, run=marker.First, limit=limit and 500) == end
+    assert len(start.ledger.marks) == 1200 and start.said[-1]['unmarked'] == 0
+
+
 def test_what_staging_deletes_before_the_saver_starts_is_not_marked(start):
     ahead = rows(4, start.clock)
     for days, row in enumerate(ahead, 1):  # Until staging deletes its first file.
@@ -326,18 +347,24 @@ def test_the_people_to_leave_out_are_read_again_for_each_step(start):
     def old():
         raise marker.Unreadable('old')
 
-    start.names = lambda: {str(start.minutes)}
+    start.names = lambda: {str(minute) for minute in range(start.minutes + 1)}
     start.at = (6, lambda: setattr(start, 'names', old))
     assert start.begin(rows(900, start.clock), owners=['4']) == 'leave_out'
-    assert [(line['names'], line['names_unmatched']) for line in start.said][:5:4] == [(1, 1), (1, 0)]
-    assert start.named == {'4'} and len(start.ledger.order) == 400
+    assert [(line['names'], line['names_unmatched']) for line in start.said][:5:4] == [(1, 1), (5, 4)]
+    assert start.named == set('01234') and len(start.ledger.order) == 400
 
 
-def test_a_shorter_list_of_people_to_leave_out_ends_the_run(start):
+@pytest.mark.parametrize('later', [{'a'}, {'a', 'c'}, {'a', marker.owner_key('c'), 'd'}])
+def test_a_list_of_people_to_leave_out_that_lacks_somebody_ends_the_run(start, later):
     start.names = lambda: {'a', 'b'}
-    start.at = (6, lambda: setattr(start, 'names', lambda: {'a'}))
+    start.at = (6, lambda: setattr(start, 'names', lambda: later))
     assert start.begin(rows(900, start.clock)) == 'leave_out'
     assert start.named == {'a', 'b'} and len(start.ledger.order) == 400
+
+
+def test_an_id_and_its_sha256_are_the_same_name(start):
+    start.named, start.names = {'a', marker.owner_key('b')}, lambda: {marker.owner_key('a'), 'b'}
+    assert start.begin(rows(10, start.clock)) == 'done' and len(start.ledger.order) == 10
 
 
 def test_marks_have_the_time_of_the_database(start):
@@ -554,11 +581,38 @@ def test_people_whose_audio_may_not_be_saved_are_left_out():
             'account_deletions/d': {'wipe_status': 'pending_deletion'},
             'legal_holds/e': {'active': True},
             'legal_holds/a': {'active': False},
+            'deletion_requests/a': {'active': False},
         },
         named=['f', marker.owner_key('g')],
     )
     want = [None, 'no_account', 'cloud_storage_off', 'account_deletion', 'legal_hold', 'named', 'named']
     assert records.left_out([_row(uid) for uid in 'abcdefg']) == want
+
+
+@pytest.mark.parametrize('kind, why', [('legal_holds', 'legal_hold'), ('deletion_requests', 'deletion_request')])
+def test_a_hold_or_a_request_counts_until_it_says_that_it_is_over(kind, why):
+    records = _records({f'{kind}/a': {'active': True}, f'{kind}/b': {}, f'{kind}/c': {'active': None}})
+    assert records.left_out([_row(uid) for uid in 'abcd']) == [why, why, why, None]
+
+
+READ = 'users', 'account_deletions', 'legal_holds', 'deletion_requests', 'conversations', 'deleted_conversations'
+
+
+@pytest.mark.parametrize('unread', READ)
+@pytest.mark.parametrize('run', [marker.Run, marker.First])
+def test_a_collection_that_cannot_be_read_marks_nothing_and_ends_the_run(start, unread, run):
+    records, asked = _records(), []
+
+    class Broken(Firestore):
+        def get_all(self, refs, field_paths, timeout):
+            asked.extend(ref.path.split('/')[-2] for ref in refs)
+            if any(ref.path.split('/')[-2] == unread for ref in refs):
+                raise TimeoutError('firestore')
+            return super().get_all(refs, field_paths, timeout)
+
+    start.left_out = marker.Records(Broken(records.client.rows), set()).left_out
+    assert start.begin(rows(5, start.clock, uid='a', session='s'), run=run) == 'blind'
+    assert unread in asked and start.ledger.order == [] and marker.journaled(start.path) == []
 
 
 def test_only_live_conversations_are_listed_and_merges_are_followed():
@@ -654,6 +708,7 @@ def test_the_list_keeps_what_can_be_saved_and_leaves_out_files_with_another_copy
         'held': ['k5#7'],
         'unknown name': ['k1#7', None],
         'erasing': ['k1#7'],
+        'on hold': ['k1#7'],  # The rows that the ledger lists are looked up in Firestore too.
     }
     objects = [('a', key, 'audio', 7, hour, False) for key, hour in (('k1', 9), ('k2', 3), ('k3', 1), ('k4', 1))]
     objects += [('a', 'k5', 'audio', 7, 0, True), ('a', 'k1', 'results/x', 9, 0, False)]
@@ -666,7 +721,8 @@ def test_the_list_keeps_what_can_be_saved_and_leaves_out_files_with_another_copy
         return [['a', name, 'c', name == 'erasing', keys] for name, keys in pieces.items()] if uids == ['a'] else []
 
     ledger = SimpleNamespace(run=answer)
-    records = SimpleNamespace(left_out=lambda found: [None] * len(found), named={'b', marker.owner_key('c'), 'typo'})
+    left_out = lambda found: ['legal_hold' if row['session'] == 'on hold' else None for row in found]
+    records = SimpleNamespace(left_out=left_out, named={'b', marker.owner_key('c'), 'typo'})
     staging = Bucket(marker.STAGED, objects)
     copies = Bucket(marker.COPIES, [('a', 'copied', 'audio', 1, 0, False)])
     listed, counts = marker.build(ledger, records, staging, copies, 5.0)
@@ -677,6 +733,7 @@ def test_the_list_keeps_what_can_be_saved_and_leaves_out_files_with_another_copy
     want = {'recordings': 3, 'files': 3, 'files_already_gone': 1, 'people': 1, 'owners_left_out': 2}
     want.update({'left_out_copy_elsewhere': 3, 'files_left_out_copy_elsewhere': 2, 'left_out_nothing_staged': 1})
     want.update({'left_out_erasure': 1, 'names': 3, 'names_unmatched': 1})
+    want.update({'left_out_legal_hold': 1, 'files_left_out_legal_hold': 1})
     assert +counts == Counter(want)
     with pytest.raises(SystemExit):
         marker.build(ledger, records, staging, Bucket('elsewhere/', objects), 5.0)
@@ -1034,7 +1091,8 @@ def test_the_older_ones_first_is_a_choice_of_mark(tmp_path, command):
 
     def answer(name, arguments=(), **_options):
         sent.extend(arguments if name == 'mark' else ())
-        states = [['u', row['session'], 'unmarked', {}] for row in arguments]
+        marked = {row['session'] for row in sent}
+        states = [['u', row['session'], 'waiting' if row['session'] in marked else 'unmarked', {}] for row in arguments]
         return {'poll': states, 'others': [[7, '']], 'mark': [['u', 'a'], ['u', 'b']]}.get(name, [['u']])
 
     ledger = SimpleNamespace(run=answer, saving_on=lambda: pytest.fail('asked'), saving=lambda: 'off')
