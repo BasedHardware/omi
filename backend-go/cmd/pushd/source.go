@@ -137,11 +137,7 @@ func (s *sourceSnapshot) recordingState(id string) (string, error) {
 		return "", errors.New("unexpected source count")
 	}
 	row := cards[0].Fields
-	if owner := row["owner_uid"]; owner != nil && owner != s.uid {
-		return "hidden", nil
-	}
-	switch row["data_protection_level"] {
-	case "private", "e2ee":
+	if !s.owned(row) {
 		return "hidden", nil
 	}
 	destination, valid := row["sync_merged_into"].(string)
@@ -173,6 +169,17 @@ func (s *sourceSnapshot) recordingState(id string) (string, error) {
 	}
 	s.verified[id] = destination
 	return "allowed", nil
+}
+
+func (s *sourceSnapshot) owned(row map[string]any) bool {
+	if owner := row["owner_uid"]; owner != nil && owner != s.uid {
+		return false
+	}
+	switch row["data_protection_level"] {
+	case "private", "e2ee":
+		return false
+	}
+	return true
 }
 
 func (s *sourceSnapshot) visible(row map[string]any) (string, error) {

@@ -73,6 +73,8 @@ func TestServeRequiresLiveAdaptersAndSufficientMemory(t *testing.T) {
 	}
 	// D1 leaves projection refresh to the rebuild job and playback reads.
 	base["FIRESTORE_PROJECT"] = prodFirestoreProject
+	base["OMI_FLAGS_FIRESTORE_PROJECT"] = prodFirestoreProject
+	base["OMI_FLAGS_FIRESTORE_DATABASE"] = "omi-flags"
 	base["FIRESTORE_DATABASE_ID"] = "omi-uc1"
 	base["PUSHD_MAX_SESSIONS"] = "13"
 	cfg, err := readConfig(liveEnv(base))
