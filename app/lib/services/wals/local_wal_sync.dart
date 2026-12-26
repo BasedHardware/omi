@@ -2744,14 +2744,9 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
 
   /// The 7-day / 2 GB policy (new installs; [LocalAudioRetention]). One pass at a time.
   Future<int> _applyRecentAudioRetention() => _recentRetentionInFlight ??= () async {
-        // A refresh replaces the entire policy snapshot, including the
-        // rollback and the days payload. Re-evaluate on the next pass.
-        final flags = AnalyticsManager().featureFlagRefreshes;
-        flags.addListener(RetentionPermit.cancel);
         try {
           return await _runRecentAudioRetention();
         } finally {
-          flags.removeListener(RetentionPermit.cancel);
           _recentRetentionInFlight = null;
         }
       }();
@@ -3088,23 +3083,50 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
     final prefs = SharedPreferencesUtil();
     final generation = _sessionGeneration, uid = prefs.uid;
     var removed = await _prunePlaybackCopies();
-    if (!_isCurrent(generation) || prefs.uid != uid) return removed;
-    // "Always" keeps every recording on the phone under either policy.
-    if (prefs.unlimitedLocalStorageEnabled) return removed;
-    final recent = prefs.localAudioRetention == SharedPreferencesUtil.localAudioRecent;
-    if (recent && !_retentionV2Off) return removed + await _applyRecentAudioRetention();
+    final flags = AnalyticsManager().featureFlagRefreshes;
+    while (_isCurrent(generation) && prefs.uid == uid && !prefs.unlimitedLocalStorageEnabled && _accountPurges == 0) {
+      final recent = prefs.localAudioRetention == SharedPreferencesUtil.localAudioRecent;
+      final policy = _retentionFlagInputs(recent);
+      var changed = false;
+      void onRefresh() {
+        if (changed || _retentionFlagInputs(recent) == policy) return;
+        changed = true;
+        RetentionPermit.cancel();
+      }
+
+      flags.addListener(onRefresh);
+      try {
+        removed += await _applyRetentionPolicy(recent, generation, uid);
+      } finally {
+        flags.removeListener(onRefresh);
+      }
+      // Replan after acknowledging any completed unlinks, in the same joined
+      // sweep. Low disk must not wait for the ten-minute trigger cooldown.
+      if (!changed) break;
+    }
+    return removed;
+  }
+
+  Future<int> _applyRetentionPolicy(bool recent, int generation, String uid) async {
+    if (recent && !_retentionV2Off) return _applyRecentAudioRetention();
+    final prefs = SharedPreferencesUtil();
+    final revision = RetentionPermit.revision;
     final existing = !recent && await ExistingSyncedAudioRetention.enabled(read: _existingRetentionOff);
-    if (!_isCurrent(generation) || prefs.uid != uid || prefs.unlimitedLocalStorageEnabled) return removed;
+    if (!_isCurrent(generation) ||
+        prefs.uid != uid ||
+        revision != RetentionPermit.revision ||
+        prefs.unlimitedLocalStorageEnabled) {
+      return 0;
+    }
     if (existing) {
-      return removed +
-          await (_existingRetentionInFlight ??=
-              _runExistingRetention().whenComplete(() => _existingRetentionInFlight = null));
+      return _existingRetentionInFlight ??=
+          _runExistingRetention().whenComplete(() => _existingRetentionInFlight = null);
     }
     // Legacy Auto-Remove; also what the kill switch restores for new installs (30 days after
     // confirmation, whatever the hidden toggle says).
-    if (!recent && !prefs.autoRemoveSyncedCopies) return removed;
+    if (!recent && !prefs.autoRemoveSyncedCopies) return 0;
     final days = recent ? 30 : prefs.autoRemoveSyncedCopiesDays;
-    return removed + await _applyLegacyAudioRetention(recent: recent, days: days);
+    return _applyLegacyAudioRetention(recent: recent, days: days);
   }
 
   Future<int> _runExistingRetention() async {
@@ -3112,7 +3134,10 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
     final generation = _sessionGeneration, uid = SharedPreferencesUtil().uid;
     final now = currentEpochSeconds;
     final prefs = SharedPreferencesUtil();
+    final policyRevision = RetentionPermit.revision;
     bool allowed() =>
+        policyRevision == RetentionPermit.revision &&
+        (_existingRetentionOff != null || _upgradeRetentionEnabled) &&
         _isCurrent(generation) &&
         prefs.uid == uid &&
         !_headlessIndexLoad &&

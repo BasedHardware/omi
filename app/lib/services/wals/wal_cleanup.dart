@@ -38,6 +38,20 @@ Future<FileStat?> _verifiedCopy(File file, Wal wal) async {
 extension _WalCleanup on LocalWalSyncImpl {
   static const killSwitchFlag = 'wal_worker_mutations_off';
 
+  bool get _upgradeRetentionEnabled =>
+      AnalyticsManager().resolvedCachedBoolean(ExistingSyncedAudioRetention.killSwitchFlag) == false;
+
+  // Compare the effective values for this install. An unrelated refresh or
+  // equivalent JSON must not revoke the SQLite worker's permission to unlink.
+  Object? _retentionFlagInputs(bool recent) {
+    if (!recent) return _upgradeRetentionEnabled;
+    if (_retentionV2Off) return null;
+    final policy = LocalAudioRetention.fromPayload(
+      AnalyticsManager().cachedFeatureFlagPayload(LocalAudioRetention.remoteFlag),
+    );
+    return (policy.days, policy.capBytes, policy.lowDiskEnabled);
+  }
+
   bool get _workerCleanup {
     if (!WalFileManager.sqliteIndexActive) return false;
     try {

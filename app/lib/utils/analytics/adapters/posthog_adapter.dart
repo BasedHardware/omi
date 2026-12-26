@@ -323,7 +323,9 @@ class PostHogAnalyticsAdapter
   }
 
   @override
-  Future<Object?> getFeatureFlagPayload(String key) async {
+  Future<Object?> getFeatureFlagPayload(String key) async => cachedPayload(key);
+
+  Object? cachedPayload(String key) {
     final omi = _omi[key];
     if (omi != null) {
       final raw = omi.payloadJson;
