@@ -14,6 +14,7 @@ import { getInsightAssistant } from './insightAssistant'
 import { migrateInsightPromptIfNeeded } from './promptStore'
 import { transportSmoke } from './gemini'
 import { executeSql } from './sql'
+import { queryExclusions } from '../core/queryExclusions'
 import { getInsightSettings } from '../../insight/state'
 import { getAppSettings, setAppSettings } from '../../appSettings'
 
@@ -76,7 +77,7 @@ export function registerInsightAssistant(): void {
     // count (or the content-free error string) — never a cell. Proves the CTE-shadow
     // filters a denylisted app to zero rows.
     ipcMain.handle('insight:debugSql', async (_e, query: string, denylist: string[] = []) => {
-      const out = executeSql(query, runReadonlySelect, denylist ?? [])
+      const out = executeSql(query, runReadonlySelect, [...queryExclusions(), ...(denylist ?? [])])
       return parseSqlRowCount(out)
     })
 

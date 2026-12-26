@@ -11,6 +11,7 @@
 //
 // Titles, OCR, SQL results and profile text are NEVER logged — only app names,
 // verdict counts, and confidence percentages.
+import { queryExclusions } from '../core/queryExclusions'
 import { getInsightSettings } from '../../insight/state'
 import { notificationsActive, notifyProactive } from '../core/notify'
 import { readFrameImageBase64 } from '../core/frameImage'
@@ -125,7 +126,7 @@ export class InsightAssistant implements ProactiveAssistant {
         systemPrompt,
         phase1Prompt,
         buildPhase2Prompt,
-        execSql: (query) => executeSql(query, runReadonlySelect, denylist),
+        execSql: (query) => executeSql(query, runReadonlySelect, queryExclusions()),
         loadScreenshot: (id) =>
           loadScreenshotBase64(id, {
             getFramesByIds: rewindFramesByIds,

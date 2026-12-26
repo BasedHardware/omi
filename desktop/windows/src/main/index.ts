@@ -863,7 +863,7 @@ app.whenReady().then(async () => {
   registerMemoryImportHandlers()
   registerMemoryExportHandlers()
   registerChatFilesHandlers()
-  registerKgHandlers()
+  registerKgHandlers(() => mainWindow?.webContents)
   // Google sign-in (system browser + loopback). On success, surface the main
   // window OVER the browser: Windows blocks background apps from stealing
   // foreground focus, so a plain show()/focus() only flashes the taskbar —
