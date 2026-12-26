@@ -1083,6 +1083,10 @@
     "policy": "conversations",
     "reason": "Product and derived readers must apply is_visible_conversation or the validated by-id boundary; home_hidden is not a general visibility filter."
   },
+  "backend/utils/support/early_recordings.py:collection": {
+    "policy": "operator",
+    "reason": "Support operator command for early recordings (scripts/support/ops.py and the support API): counts one account's marked rows, or takes the mark off and puts it back. Reads no title, summary or transcript."
+  },
   "backend/utils/support/retention.py:collection": {
     "policy": "operator",
     "reason": "Support operator CLI retention check (scripts/support/ops.py); audited raw inspection of what survives for one account, including deleted rows, never a product read."
