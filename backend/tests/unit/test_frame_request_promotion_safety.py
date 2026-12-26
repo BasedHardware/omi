@@ -215,7 +215,11 @@ class _FakeSnapshot:
         return self._data
 
 
-def test_attach_frame_request_rejects_soft_deleted_conversation_tombstone():
+@pytest.mark.parametrize(
+    'hidden',
+    [{'deleted': True}, {'pre_pairing_quarantined': True}, {'home_hidden_reason': 'pre_account_untrusted_capture'}],
+)
+def test_attach_frame_request_rejects_a_hidden_conversation(hidden):
     uid = "user-1"
     request_id = "frame-1"
     device_id = "desktop-1"
@@ -250,7 +254,7 @@ def test_attach_frame_request_rejects_soft_deleted_conversation_tombstone():
         path=f"users/{uid}/frame_requests/{request_id}",
     )
     conv_snap = _FakeSnapshot(
-        {"id": conversation_id, "deleted": True, "data_protection_level": "standard"},
+        {"id": conversation_id, "data_protection_level": "standard", **hidden},
         exists=True,
         doc_id=conversation_id,
         path=f"users/{uid}/conversations/{conversation_id}",

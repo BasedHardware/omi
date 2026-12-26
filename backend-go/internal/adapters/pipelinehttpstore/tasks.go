@@ -76,7 +76,7 @@ func visibleParents(tx *docstore.Tx, uid string, ids []string, out map[string]bo
 		if err != nil {
 			return nil, err
 		}
-		if ok && data["deleted"] != true && data["is_locked"] != true {
+		if ok && data["deleted"] != true && data["is_locked"] != true && !playback.Quarantined(data) {
 			visible = append(visible, id)
 		}
 	}

@@ -24,3 +24,20 @@ func TestSearchLeavesAnEarlyRecordingOut(t *testing.T) {
 		t.Fatal(rows)
 	}
 }
+
+// Neither an edit nor a deletion through the Developer API finds such a recording.
+func TestAnEarlyRecordingIsNotThere(t *testing.T) {
+	f := openFixture(t)
+	for _, mark := range []doc{{"pre_pairing_quarantined": true}, {"home_hidden_reason": "pre_account_untrusted_capture"}} {
+		mark["created_at"], mark["is_locked"] = f.s.Clock.Now(), true
+		f.seed(t, "conversations/c", mark)
+		f.request(t, http.MethodPatch, conversations+"/c", `{"title":"new"}`, 404)
+		f.request(t, remove, conversations+"/c", "", 404)
+		if row := f.get(t, "users/"+owner+"/conversations/c"); row["is_locked"] != true || row["structured"] != nil {
+			t.Fatal(row)
+		}
+	}
+	if f.b.Exists(t, "users/"+owner+"/deleted_conversations/c") {
+		t.Fatal("deleted")
+	}
+}

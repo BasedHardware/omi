@@ -52,3 +52,24 @@ func TestSpeakerViewLeavesOutAnEarlyRecording(t *testing.T) {
 		t.Fatal("unexpected edit outside the view")
 	}
 }
+
+// None of the voice routes finds a recording with the mark by its id.
+func TestAnEarlyRecordingIsNotThere(t *testing.T) {
+	b := open(t)
+	b.seed(t)
+	path := "users/" + b.uid + "/conversations/c"
+	for _, mark := range []row{{"pre_pairing_quarantined": true}, {"home_hidden_reason": "pre_account_untrusted_capture"}} {
+		before := b.read(t, path)
+		delete(before, "pre_pairing_quarantined")
+		maps.Copy(before, mark)
+		b.put(t, path, before)
+		b.request(t, 0, rejectBody, "", 404, "")
+		b.request(t, 3, answerBody, "", 404, "")
+		b.request(t, 4, "", clipQuery, 404, "")
+		b.request(t, 7, "", "", 404, "")
+		b.request(t, 8, renameBody, "", 404, "")
+		if after := b.read(t, path); len(after) != len(before) || after["manual_speaker_assignments"] != nil {
+			t.Fatal("changed")
+		}
+	}
+}

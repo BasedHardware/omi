@@ -8,6 +8,7 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/api/folders/rules"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
+	"github.com/BasedHardware/omi/backend-go/internal/playback"
 )
 
 // member is one conversation read for a move: where it is and the version the move must
@@ -39,7 +40,7 @@ func readMember(tx *docstore.Tx, owner, id string, bulk bool) (member, error) {
 	if err != nil {
 		return member{}, err
 	}
-	switch rules.DecideConversation(!version.IsZero(), fields) {
+	switch rules.DecideConversation(!version.IsZero() && !playback.Quarantined(fields), fields) {
 	case rules.MoveConversationMissing:
 		return member{}, missing
 	case rules.MoveConversationLocked:

@@ -339,7 +339,7 @@ def claim_in_transaction(
     snapshot = conv_ref.get(transaction=transaction)
     row = snapshot.to_dict() if snapshot.exists else None
     item_snapshot = attention_ref.get(transaction=transaction) if attention_ref is not None else None
-    if not row or row.get('deleted') or row.get('is_deleted'):
+    if not row or row.get('deleted') or row.get('is_deleted') or is_pre_pairing_quarantined(row):
         raise ClaimRejected('not_found')
     revision = generation(row)
     if row.get('recording') and item_snapshot is not None and item_snapshot.exists:

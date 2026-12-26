@@ -2,6 +2,7 @@ package chatextrasstore
 
 import (
 	"net/http/httptest"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -234,6 +235,13 @@ func TestUndoConversationSummary(t *testing.T) {
 	path := "/chat_receipt_payloads/" + a.id
 	receipt := a.read(t, path)
 	receipt["payload"] = a.seal(t, `{"kind":"conversation","object_id":"c","before":{"_snapshot":{"structured":{"title_provenance":"server_minimum"}}},"after":{"_snapshot":{"user_title":"manual"}}}`)
+	a.put(t, path, receipt)
+	early := row{"user_title": "manual", "status": "completed", "pre_pairing_quarantined": true}
+	a.put(t, "/conversations/c", early)
+	a.check(t, undo, "", 409, "no longer")
+	if got := a.read(t, "/conversations/c"); !reflect.DeepEqual(got, early) {
+		t.Fatal(got)
+	}
 	a.put(t, path, receipt)
 	a.put(t, "/conversations/c", row{"user_title": "manual", "status": "completed", "summary_title_provenance": "server_minimum", "summary_first_pending_at": 100.5})
 	a.check(t, undo, "", 200, `"status":"undone"`)

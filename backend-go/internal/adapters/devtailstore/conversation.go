@@ -40,7 +40,7 @@ func (s *Store) conversation(ctx context.Context, c apix.Call, w devtail.Change)
 			cleanupID = text(marker["cleanup_pending"])
 			return nil
 		}
-		if !found || gone || row["deleted"] == true || w.Method != remove && playback.Quarantined(row) {
+		if !found || gone || row["deleted"] == true || playback.Quarantined(row) {
 			return devtail.Refuse(404, "Conversation not found")
 		}
 		if row["is_locked"] == true {

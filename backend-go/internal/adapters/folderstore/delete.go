@@ -7,6 +7,7 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/api/folders/rules"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
+	"github.com/BasedHardware/omi/backend-go/internal/playback"
 )
 
 // deletePages bounds one delete request at 5,000 re-homed conversations. A larger folder
@@ -118,7 +119,7 @@ func readMembers(ctx context.Context, tx *docstore.Tx, owner, id string, facts d
 	}
 	facts.members, err = tx.ScanChildren(parent, docstore.GroupScan{Collection: conversationsCollection,
 		Filters: []docstore.Filter{{Field: "folder_id", Operator: "==", Value: id}},
-		Fields:  []string{"folder_id", "discarded"}, Limit: rules.DeletePage + 1})
+		Fields:  []string{"folder_id", "discarded", "pre_pairing_quarantined", "home_hidden_reason"}, Limit: rules.DeletePage + 1})
 	if err != nil {
 		return facts, false, err
 	}
@@ -155,7 +156,10 @@ func (s *Store) writeDelete(tx *docstore.Tx, facts deleteFacts, last bool) error
 		if err := s.updateMember(tx, facts.owner, id, ref, row.UpdateTime, map[string]any{"folder_id": stored}); err != nil {
 			return err
 		}
-		counted = append(counted, rules.MemberOf(row.Fields))
+		// A marked row follows its folder but is in no count (countMembers).
+		if !playback.Quarantined(row.Fields) {
+			counted = append(counted, rules.MemberOf(row.Fields))
+		}
 	}
 	if len(facts.members) != 0 {
 		if err := s.invalidateHome(tx, facts.owner); err != nil {

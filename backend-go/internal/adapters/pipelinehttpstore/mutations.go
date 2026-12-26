@@ -13,6 +13,7 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/api/pipelinehttp"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
+	"github.com/BasedHardware/omi/backend-go/internal/playback"
 )
 
 func digest(s string) string { return fmt.Sprintf("%x", sha256.Sum256([]byte(s))) }
@@ -90,12 +91,16 @@ func (i intent) response() row {
 
 func (i intent) apply(tx *docstore.Tx) error {
 	var data, prior row
-	exists, err := tx.Get(i.receipt, &prior)
-	if err != nil || exists {
-		return err
-	}
 	rev, err := tx.GetVersion(i.doc, &data)
 	if err != nil {
+		return err
+	}
+	// Before the receipt: an earlier answer holds the title too.
+	if data["deleted"] == true || playback.Quarantined(data) {
+		return pipelinehttp.ErrMissing
+	}
+	exists, err := tx.Get(i.receipt, &prior)
+	if err != nil || exists {
 		return err
 	}
 	if rev.IsZero() {

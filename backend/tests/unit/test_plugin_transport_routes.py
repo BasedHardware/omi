@@ -230,6 +230,11 @@ def test_head_and_get_recheck_current_backup_audio_capability(config, monkeypatc
         assert client.get(path, headers=headers).status_code == 404
         playback.assert_called_once()
         removed.clear()
+        for mark in ({'pre_pairing_quarantined': True}, {'home_hidden_reason': 'pre_account_untrusted_capture'}):
+            monkeypatch.setattr(backup_audio, 'get_conversation', lambda uid, cid: {'id': cid, **mark})
+            assert client.head(path, headers=headers).status_code == 404
+            assert client.get(path, headers=headers).status_code == 404
+        playback.assert_called_once()
         _registry(monkeypatch, [ZAPIER_CONNECTION])
         assert client.head(path, headers=headers).status_code == 401
         assert client.get(path, headers=headers).status_code == 401

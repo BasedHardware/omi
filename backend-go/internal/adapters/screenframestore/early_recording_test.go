@@ -19,7 +19,12 @@ func TestScreenshotsOfAnEarlyRecordingStayClosed(t *testing.T) {
 		})
 		r.seed(t, conv+"/screen_frames/f", map[string]any{"id": "f", "role": "banner", "captured_at": now, "storage_bucket": testBucket})
 	}
-	r.want(t, http.MethodGet, "/v1/conversations/early/screenshots", testOwner, "", http.StatusNotFound)
+	const early = "/v1/conversations/early/"
+	r.want(t, http.MethodGet, early+"screenshots", testOwner, "", http.StatusNotFound)
+	r.want(t, http.MethodDelete, early+"screenshots", testOwner, "", http.StatusNotFound)
+	r.want(t, http.MethodDelete, early+"screenshots/f", testOwner, "", http.StatusNotFound)
+	r.want(t, http.MethodGet, early+"photos/f/image", testOwner, "", http.StatusNotFound)
+	r.want(t, http.MethodPatch, early+"screenshot-sharing", testOwner, `{"enabled":true}`, http.StatusNotFound)
 	for id, shown := range map[string]bool{"early": false, "later": true} {
 		// The public route never says whether a recording exists: it answers with no picture.
 		out := string(r.want(t, http.MethodGet, "/v1/conversations/"+id+"/shared/screenshots", "", "", http.StatusOK))

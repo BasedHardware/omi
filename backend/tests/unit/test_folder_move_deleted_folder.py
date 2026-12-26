@@ -196,6 +196,22 @@ def test_bulk_move_off_a_deleted_folder_does_not_500():
     assert folders_store['work']['conversation_count'] == 2
 
 
+def test_a_folder_count_leaves_early_recordings_out():
+    conversations = {
+        'conv-1': {'folder_id': 'work', 'discarded': False},
+        'flag': {'folder_id': 'work', 'discarded': False, 'pre_pairing_quarantined': True},
+        'reason': {'folder_id': 'work', 'discarded': False, 'home_hidden_reason': 'pre_account_untrusted_capture'},
+        'conv-2': {'folder_id': None, 'discarded': False},
+    }
+    folders_store = {'work': {'conversation_count': 0}}
+
+    fake = _FakeDb(conversations, folders_store)
+    with patch.object(folders, 'get_firestore_client', return_value=fake):
+        assert folders.move_conversation_to_folder('u1', 'conv-2', 'work') is True
+
+    assert folders_store['work']['conversation_count'] == 2
+
+
 def test_delete_folder_without_a_default_target_unfiles_instead_of_orphaning():
     conversations = {'conv-1': {'folder_id': 'doomed', 'discarded': False}}
     # No folder carries is_default — the post-'Other' account shape.
