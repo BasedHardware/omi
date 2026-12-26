@@ -24,11 +24,12 @@ from config.prerecorded_language import (
     self_lid_confidence_floor,
 )
 from config.stt_provider_policy import MODULATE_SUPPORTED_LANGUAGES, normalized_stt_language
+from utils.batch_pipeline import vendor_admission
 from utils.batch_pipeline.vendor_admission import AudioDispatch
 from utils.stt.prerecorded_deadline import probe_timeout
 from utils.stt import language_gate
 from utils.stt.prerecorded_health import CREDIT_AUTH, PROVIDER_ERROR, note_provider_failure
-from utils.stt import long_finish_metrics
+from utils.stt import long_finish_metrics, server_text_send
 from utils.stt.vendor_guard import (
     ENDPOINT_LID,
     breaker_allows,
@@ -155,6 +156,7 @@ def detect(audio: bytes, *, before_probe=None, outcome_sink: list | None = None,
 
 
 def _detect(audio: bytes, *, before_probe=None, **audio_options) -> tuple[LanguageDecision, str]:
+    server_text_send.require('modulate')  # Raised to the caller: no other recognizer gets this audio either.
     outcome, seconds, sent, guard = 'error', 0.0, False, AudioDispatch()
     decision = LanguageDecision('und', 0.0, 'unavailable')
     try:
@@ -174,6 +176,13 @@ def _detect(audio: bytes, *, before_probe=None, **audio_options) -> tuple[Langua
             outcome = 'breaker_open'
             return decision, outcome
         with httpx.Client(timeout=probe_timeout(httpx.Timeout(8, connect=2))) as client:
+            # A probe is a separate paid request, even inside a reserved STT attempt.
+            try:
+                with vendor_admission.attempt(None):
+                    vendor_admission.before_post('modulate', seconds)
+            except vendor_admission.AdmissionRefused:
+                outcome = 'skipped'
+                return decision, outcome
             sent = True
             record_vendor_payload('modulate', 'lid', len(body))
             response = client.post(
