@@ -139,8 +139,10 @@ def repair(client, ref, now):
         return 'recovered', wake
 
     outcome, wake = run_transactional(client, restore)
-    if outcome in ('recovered', 'discarded'):
-        REPAIRS.labels(outcome=outcome).inc()
+    if outcome == 'recovered':
+        REPAIRS.labels(outcome='recovered').inc()
+    elif outcome == 'discarded':
+        REPAIRS.labels(outcome='discarded').inc()
     if wake:
         wake()
     return outcome != 'busy'

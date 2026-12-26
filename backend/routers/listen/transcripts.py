@@ -59,6 +59,7 @@ from utils.audio_timeline import UNPLACED_SEGMENT_OFFSET
 from utils.conversations.factory import deserialize_conversation
 from utils.conversations.recorded_time import is_late, recorded_span
 from utils.sync.late_audio import ingest_late_transcript
+from utils.sync.stage import InvalidSyncStage
 from utils.sync.assignment_errors import SyncAssignmentSuperseded
 from utils.metrics import (
     OMI_AUDIO_TIMELINE_SEGMENTS_TOTAL,
@@ -134,8 +135,21 @@ def _observe_embedding_admission(speaker, raw, enabled):
 def _stage_tail_rewrite(
     uid: str, conversation_id: str, client, transaction, current: dict, updates: dict, deferred: bool
 ):
-    if not enrichment.owns_runtime():
-        return None
+    try:
+        if not enrichment.owns_runtime():
+            return None
+    except InvalidSyncStage:
+        # Without a known stage neither the queue nor a repair marker has a
+        # safe destination. Keep the speech and report only after commit.
+        return functools.partial(
+            record_fallback,
+            component='sync_dispatch',
+            from_mode='end_tail',
+            to_mode='none',
+            reason='unconfigured',
+            outcome='degraded',
+            log=logger,
+        )
     if deferred:
         return tail_repair.remember(client, transaction, uid, conversation_id, current, updates, time.time())
     require_active_account(transaction, client, uid)
