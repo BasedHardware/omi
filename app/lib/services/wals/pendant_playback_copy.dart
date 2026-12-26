@@ -60,14 +60,15 @@ extension _PendantPlaybackCopy on LocalWalSyncImpl {
   }
 
   /// Keeps a copy of [payloads] for the account and pendant that captured them, never for whoever is signed
-  /// in when the write runs. Returns at once; the write happens on the copy queue.
-  void _keepPlaybackCopy(PlaybackCapture capture, List<List<int>> payloads) {
+  /// in when the write runs. Returns at once; the write happens on the copy queue. [position] is the source
+  /// position of the first payload, for audio that is confirmed out of order.
+  void _keepPlaybackCopy(PlaybackCapture capture, List<List<int>> payloads, {int? position}) {
     final device = capture.deviceId;
     if (payloads.isEmpty || device.isEmpty || device == 'phone' || device == 'phone-mic') return;
     if (!_ownsPlayback(capture) || !_playbackCopyEnabled) return;
     _playbackCopyQueue = _playbackCopyQueue.then((_) async {
       try {
-        await _appendPlaybackCopy(capture, payloads);
+        await _appendPlaybackCopy(capture, payloads, position);
       } catch (e) {
         // A copy is an optimisation: losing one changes nothing about custody.
         Logger.debug('Playback copy skipped: $e');
@@ -79,7 +80,7 @@ extension _PendantPlaybackCopy on LocalWalSyncImpl {
   bool _ownsPlayback(PlaybackCapture capture) =>
       _isCurrent(capture.sessionGeneration) && capture.ownerUid == _currentWalOwnerUid();
 
-  Future<void> _appendPlaybackCopy(PlaybackCapture capture, List<List<int>> payloads) async {
+  Future<void> _appendPlaybackCopy(PlaybackCapture capture, List<List<int>> payloads, int? position) async {
     final (ownerUid: owner, deviceId: device, :codec, :startSeconds, sessionGeneration: generation) = capture;
     final fps = codec.getFramesPerSecond();
     if (!_ownsPlayback(capture)) return;
@@ -90,7 +91,9 @@ extension _PendantPlaybackCopy on LocalWalSyncImpl {
         wal.codec == codec &&
         wal.ownerUid == owner &&
         wal.seconds < fileSeconds &&
-        (startSeconds - (wal.timerStart + wal.seconds)).abs() <= 2;
+        (startSeconds - (wal.timerStart + wal.seconds)).abs() <= 2 &&
+        // Whole seconds cannot tell a late-confirmed short gap from the audio after it. A file only grows forward.
+        (position == null || position >= _playbackCopyNextPosition);
     var created = false;
     if (!continues) {
       _playbackCopyWal = null;
@@ -98,7 +101,11 @@ extension _PendantPlaybackCopy on LocalWalSyncImpl {
       if (!_ownsPlayback(capture)) return;
       if (free == null || free < minFreeDiskReserveBytes + headroomBytes) return;
       final safeDevice = device.replaceAll(RegExp(r'[^A-Za-z0-9-]'), '-');
-      final name = 'audio_playback_${safeDevice}_${codec.name}_$startSeconds.bin';
+      var name = 'audio_playback_${safeDevice}_${codec.name}_$startSeconds.bin';
+      // A gap and the audio beside it can start in the same second.
+      for (var i = 1; _wals.any((tracked) => tracked.filePath == '$walPlaybackCopyDirectory/$name'); i++) {
+        name = 'audio_playback_${safeDevice}_${codec.name}_u${i}_$startSeconds.bin';
+      }
       wal = Wal(
         timerStart: startSeconds,
         codec: codec,
@@ -141,6 +148,7 @@ extension _PendantPlaybackCopy on LocalWalSyncImpl {
     }
     wal.totalFrames += payloads.length;
     wal.seconds = wal.totalFrames ~/ fps;
+    _playbackCopyNextPosition = position == null ? 0 : position + payloads.length;
     // Persist new rows at once; growth is picked up by the next index save at the latest every
     // minute of audio, so a crash loses at most a minute of a copy's length, never a file.
     if (created || wal.seconds - _playbackCopySavedSeconds >= 60) {

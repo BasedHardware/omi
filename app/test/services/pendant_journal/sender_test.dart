@@ -1,7 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
-import 'dart:typed_data';
 
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
@@ -12,6 +11,7 @@ import 'package:omi/backend/schema/conversation.dart';
 import 'package:omi/services/pendant_journal/runtime.dart';
 import 'package:omi/services/wals/local_wal_sync.dart';
 import 'package:omi/services/wals/wal.dart';
+import 'package:omi/services/wals/wal_frame_encoder.dart';
 import 'package:omi/services/wals/wal_interfaces.dart';
 import 'package:omi/utils/wal_file_manager.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -62,7 +62,8 @@ void main() {
 
   bool keep(int frame, {String owner = 'owner-a', String recording = 'recording', int fragment = 0}) =>
       journal.admits(controller, recording, () => true) &&
-      journal.keep(journalSource(owner: owner), frame, journalPacket(frame), fragment: fragment, live: true);
+      journal.keep(journalSource(owner: owner, recording: recording), frame, journalPacket(frame),
+          fragment: fragment, live: true);
 
   Future<void> record(int first, int end) async {
     await journal.prepare();
@@ -217,6 +218,7 @@ void main() {
       },
       2
     ),
+    ('route_conflict, when two repairs race', {'detail': 'route_conflict'}, 2),
     ('with a word this version does not know', {'detail': 'unverified_neighbour'}, 2),
     (
       'with a status this version does not know',
@@ -298,23 +300,8 @@ void main() {
     List<Wal> offline() => phone.testWals.where((wal) => !wal.playbackCopy).toList();
     List<Wal> kept() => phone.testWals.where((wal) => wal.playbackCopy).toList();
 
-    /// The frames a WAL file holds, in order.
-    List<List<int>> framesIn(List<int> file) {
-      final data = ByteData.sublistView(Uint8List.fromList(file));
-      final frames = <List<int>>[];
-      for (var at = 0; at < file.length; at += 4 + frames.last.length) {
-        frames.add(file.sublist(at + 4, at + 4 + data.getUint32(at, Endian.little)));
-      }
-      return frames;
-    }
-
     /// Every uploaded frame by position, repeats included. The queue sends its newest file first.
-    List<List<int>> sentFrames() {
-      int position(List<int> frame) => frame[1] << 16 | frame[2] << 8 | frame[3];
-      return uploaded.expand(framesIn).toList()..sort((a, b) => position(a).compareTo(position(b)));
-    }
-
-    List<List<int>> audio(int first, int end) => [for (var frame = first; frame < end; frame++) journalPacket(frame)];
+    List<List<int>> sentFrames() => framesReceived(uploaded);
 
     /// Rounds until every answer and hand-over has settled.
     Future<void> settleRounds() async {
@@ -324,7 +311,7 @@ void main() {
       }
     }
 
-    test('409 closed: two minutes or more go to the ordinary upload once, without a receipted frame', () async {
+    test('409 closed: goes to the ordinary upload once the recording ends, without a receipted frame', () async {
       final offered = <Object?>[];
       await sending(
           (gap, _) {
@@ -334,17 +321,27 @@ void main() {
           6000,
           () async {
             await settleRounds();
+            expect(offline(), isEmpty, reason: 'the recording still runs');
+            journal.disconnect(controller, keepSending: true);
+            await settleRounds();
             expect(offered, [50, 3050], reason: 'a closed piece is not offered again');
             expect(
-                offline().map((wal) => (wal.ownerUid, wal.status, wal.storage, wal.sourceFrameStart, wal.totalFrames)),
+                offline().map((wal) => (
+                      wal.ownerUid,
+                      wal.recordingSessionId,
+                      wal.status,
+                      wal.storage,
+                      wal.sourceFrameStart,
+                      wal.totalFrames,
+                    )),
                 [
-                  ('owner-a', WalStatus.miss, WalStorage.disk, 50, 3000),
-                  ('owner-a', WalStatus.miss, WalStorage.disk, 3050, 3000),
+                  ('owner-a', 'recording', WalStatus.miss, WalStorage.disk, 50, 3000),
+                  ('owner-a', 'recording', WalStatus.miss, WalStorage.disk, 3050, 3000),
                 ]);
 
             // The queue's own uploader, which posts to /v2/sync-local-files in the app.
             await phone.syncAll();
-            expect(sentFrames(), audio(50, 6050));
+            expect(sentFrames(), journalAudio(50, 6050));
 
             // The journal let go of exactly those. The receipted seconds around them never left it.
             expect(await journal.evidence('owner-a', journalRoot, 0, 50, 1), isNull);
@@ -373,58 +370,58 @@ void main() {
             await settleRounds();
             await phone.syncAll();
             expect(attempts, [0, 0]);
-            expect(sentFrames(), audio(50, 6050));
+            expect(sentFrames(), journalAudio(50, 6050));
           });
     });
 
-    test('409 closed: a shorter stretch stays in the journal and is only counted', () async {
-      await sending((_, __) => (409, {'status': 'closed'}), 5999, () async {
-        await settleRounds();
-        await phone.syncAll();
-        expect(offline(), isEmpty);
-        expect(uploaded, isEmpty);
-        expect(await journal.evidence('owner-a', journalRoot, 0, 50, 5999), isNotNull);
-      });
-    });
-
-    for (final (edge, first, end) in [('start', 0, 6000), ('end', 100, 6100)]) {
-      test('a stretch at the $edge of a recording is never offered as a gap and goes to the ordinary upload', () async {
-        var offers = 0;
-        await serve((_, __) {
-          offers++;
-          return (503, null);
-        }, () async {
-          await record(0, 6100);
-          journal.receipt(journalEvent([edge == 'start' ? (6000, 6100) : (0, 100)]), 'owner-a');
-          host.clock += 120000;
-          if (edge == 'end') {
-            await settleRounds();
-            expect(offline(), isEmpty, reason: 'the recording still runs, so a receipt may follow');
-            journal.disconnect(controller, keepSending: true);
-          }
-          await settleRounds();
-          await phone.syncAll();
-          expect(offers, 0);
-          expect(sentFrames(), audio(first, end));
-        });
-      });
-    }
-
-    test('a short stretch at either end of a recording stays in the journal', () async {
+    test('a stretch at either end is never offered as a gap, and even one frame reaches the ordinary upload', () async {
       var offers = 0;
       await serve((_, __) {
         offers++;
         return (503, null);
       }, () async {
         await record(0, 300);
-        journal.receipt(journalEvent([(100, 200)]), 'owner-a');
-        journal.disconnect(controller, keepSending: true);
+        journal.receipt(journalEvent([(100, 299)]), 'owner-a');
         host.clock += 120000;
         await settleRounds();
+        expect(offline(), isEmpty, reason: 'the recording still runs');
+        journal.disconnect(controller, keepSending: true);
+        await settleRounds();
         await phone.syncAll();
-        expect((offers, offline().length, uploaded.length), (0, 0, 0));
-        expect(await journal.evidence('owner-a', journalRoot, 0, 0, 300), isNotNull);
+        expect(offers, 0);
+        expect(sentFrames(), [...journalAudio(0, 100), ...journalAudio(299, 300)]);
+        expect(await journal.hasReplayWork('owner-a'), isFalse);
       });
+    });
+
+    test('an ended recording does not wait for the one after it', () async {
+      await record(0, 100);
+      journal.receipt(journalEvent([(50, 100)]), 'owner-a');
+      for (var frame = 100; frame < 200; frame++) {
+        expect(keep(frame, recording: 'next'), isTrue);
+        host.clock += 20;
+      }
+      journal.receipt(journalEvent([(150, 200)]), 'owner-a');
+      host.clock += 120000;
+      await settleRounds();
+      expect(offline().map((wal) => (wal.recordingSessionId, wal.sourceFrameStart, wal.totalFrames)),
+          [('recording', 0, 50)]);
+      expect(await journal.evidence('owner-a', journalRoot, 0, 50, 150), isNotNull,
+          reason: 'one proof may span both recordings');
+    });
+
+    test('a gap confirmed late gets its own playback file instead of following later speech', () async {
+      await record(0, 1000);
+      for (final range in [(0, 50), (60, 150), (50, 60), (150, 1000)]) {
+        journal.receipt(journalEvent([range]), 'owner-a');
+      }
+      await phone.playbackCopyIdle;
+      final files = [for (final wal in kept()) File('${copies.path}/${wal.fileBasename}').readAsBytesSync()];
+      expect({for (final wal in kept()) wal.fileBasename}, hasLength(files.length));
+      for (final file in files) {
+        expect(file, encodeWalFrames(framesReceived([file])), reason: 'every file is in the order it was spoken');
+      }
+      expect(framesReceived(files), journalAudio(0, 1000));
     });
 
     test('confirmed audio becomes the playback copy of the account that recorded it', () async {

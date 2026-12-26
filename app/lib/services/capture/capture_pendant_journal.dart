@@ -47,6 +47,7 @@ extension _PendantJournalCapture on CaptureController {
           owner: owner,
           captureRoot: positioned.captureRoot!,
           clockEpoch: positioned.sourceClockEpoch!,
+          recording: activeRecordingId ?? '',
           device: deviceId,
           deviceModel: _activeSource?.deviceModel,
         ),

@@ -9,8 +9,16 @@ import 'package:sqlite3/sqlite3.dart';
 
 import 'package:omi/backend/schema/audio_custody_event.dart';
 
-/// One capture clock of one account. It never changes for a stored row.
-typedef JournalSource = ({String owner, String captureRoot, int clockEpoch, String device, String? deviceModel});
+/// One recording on one capture clock of one account. It never changes for a stored row. The clock runs on
+/// through every recording of a session, so a position is unique without naming the recording.
+typedef JournalSource = ({
+  String owner,
+  String captureRoot,
+  int clockEpoch,
+  String recording,
+  String device,
+  String? deviceModel,
+});
 
 /// Consecutive frames without a pause between them.
 typedef JournalRun = ({JournalSource source, int sourceId, int first, int startMs, List<Uint8List> packets});
@@ -48,10 +56,12 @@ class JournalGap {
 
 class PendantJournalStore {
   /// What happens to a frame without a receipt. A receipt can still arrive in every state.
-  static const _undecided = 0, _cut = 1, _refused = 2, _held = 3, _offline = 4, _conflicting = 5;
+  static const _undecided = 0, _cut = 1, _refused = 2, _conflicting = 3;
+
+  /// Whether a recording still runs, has ended, or has ended with nothing left to decide, send or hand over.
+  static const _open = 0, _ended = 1, _settled = 2;
 
   static const pieceFrames = 3000; // 60 s, the server's limit per request.
-  static const offlineFrames = 6000; // A shorter refused stretch is counted, never sent as a recording.
   static const receiptWaitMs = 90000;
   static const maxAttempt = 2;
   static const _pauseMs = 2000;
@@ -61,14 +71,16 @@ class PendantJournalStore {
   PendantJournalStore.open(String path, {this.maxPages = 65536}) : _db = sqlite3.open(path) {
     try {
       _db.execute('PRAGMA page_size=4096');
-      _db.execute('PRAGMA journal_mode=DELETE');
-      _db.execute('PRAGMA synchronous=EXTRA');
+      // A commit survives the app. It survives the phone from the next checkpoint on, so [evidence] and every
+      // deletion force one.
+      _db.execute('PRAGMA journal_mode=WAL');
+      _db.execute('PRAGMA synchronous=NORMAL');
       _db.execute('PRAGMA secure_delete=ON');
       _db.execute('PRAGMA foreign_keys=ON');
       _db.execute('PRAGMA max_page_count=$maxPages');
       if (_db.select('PRAGMA user_version').single['user_version'] != 2) _create();
       // A new process cannot continue a dead producer's clock.
-      _db.execute('UPDATE sources SET closed=1 WHERE closed=0');
+      _db.execute('UPDATE sources SET closed=$_ended WHERE closed=$_open');
     } catch (_) {
       _db.dispose();
       rethrow;
@@ -91,8 +103,9 @@ class PendantJournalStore {
         }
         _db.execute('''CREATE TABLE sources(
           id INTEGER PRIMARY KEY AUTOINCREMENT, owner TEXT NOT NULL, capture_root TEXT NOT NULL,
-          clock_epoch INTEGER NOT NULL, device TEXT NOT NULL, device_model TEXT, closed INTEGER NOT NULL DEFAULT 0,
-          UNIQUE(owner,capture_root,clock_epoch))''');
+          clock_epoch INTEGER NOT NULL, recording TEXT NOT NULL, device TEXT NOT NULL, device_model TEXT,
+          closed INTEGER NOT NULL DEFAULT $_open, UNIQUE(owner,capture_root,clock_epoch,recording))''');
+        _db.execute('CREATE INDEX unsettled ON sources(owner,id) WHERE closed<$_settled');
         _db.execute('''CREATE TABLE frames(
           source INTEGER NOT NULL REFERENCES sources(id) ON DELETE CASCADE, frame INTEGER NOT NULL,
           timestamp_ms INTEGER NOT NULL, packet BLOB NOT NULL, sha256 BLOB NOT NULL, live INTEGER NOT NULL,
@@ -133,6 +146,14 @@ class PendantJournalStore {
     }
   }
 
+  /// Moves every commit into the database file and waits for the disk. [mode] FULL is enough for a proof;
+  /// TRUNCATE also empties the log, where deleted audio would otherwise stay readable.
+  bool _checkpoint(String mode) => _sql('PRAGMA wal_checkpoint($mode)').select().single.columnAt(0) == 0;
+
+  void _forget() {
+    if (!_checkpoint('TRUNCATE')) throw StateError('Deleted audio is still in the log');
+  }
+
   // ---- Recording ------------------------------------------------------------------------------------
 
   int get _freePages {
@@ -149,11 +170,12 @@ class PendantJournalStore {
           (SELECT source,frame FROM frames WHERE stored=1 AND state<>$_cut ORDER BY source,frame LIMIT $_evictFrames)''')
             .execute();
         final count = _db.updatedRows;
-        _sql('DELETE FROM sources WHERE closed=1 AND NOT EXISTS(SELECT 1 FROM frames WHERE source=sources.id)')
+        _sql('DELETE FROM sources WHERE closed<>$_open AND NOT EXISTS(SELECT 1 FROM frames WHERE source=sources.id)')
             .execute();
         return count;
       });
       if (evicted == 0) return false;
+      _forget();
     }
     return true;
   }
@@ -163,15 +185,17 @@ class PendantJournalStore {
     if (_sql('SELECT 1 FROM erased WHERE owner=?').select([source.owner]).isNotEmpty) {
       throw StateError('Erased account');
     }
-    _sql('''INSERT INTO sources(owner,capture_root,clock_epoch,device,device_model) VALUES(?,?,?,?,?)
-        ON CONFLICT(owner,capture_root,clock_epoch) DO UPDATE SET closed=0''')
-        .execute([source.owner, source.captureRoot, source.clockEpoch, source.device, source.deviceModel]);
-    return _sourceId(source.owner, source.captureRoot, source.clockEpoch)!;
+    // A pendant that comes back within one recording continues it.
+    return _sql('''INSERT INTO sources(owner,capture_root,clock_epoch,recording,device,device_model) VALUES(?,?,?,?,?,?)
+        ON CONFLICT(owner,capture_root,clock_epoch,recording) DO UPDATE SET closed=$_open RETURNING id''').select([
+      source.owner,
+      source.captureRoot,
+      source.clockEpoch,
+      source.recording,
+      source.device,
+      source.deviceModel,
+    ]).single['id'] as int;
   }
-
-  int? _sourceId(String owner, String captureRoot, int clockEpoch) =>
-      _sql('SELECT id FROM sources WHERE owner=? AND capture_root=? AND clock_epoch=?')
-          .select([owner, captureRoot, clockEpoch]).firstOrNull?['id'] as int?;
 
   /// Commits one frame. [live] means it goes to a connected socket next, so a receipt may still come.
   bool append(int source, int frame, int timestampMs, List<int> packet, {required bool live}) {
@@ -188,13 +212,21 @@ class PendantJournalStore {
     return true;
   }
 
-  void closeSource(int source) => _sql('UPDATE sources SET closed=1 WHERE id=?').execute([source]);
+  /// Removes [frame] again: it was only the first part of a packet, and all parts belong in one copy.
+  bool takeBack(int source, int frame) {
+    _sql('DELETE FROM frames WHERE source=? AND frame=? AND stored=0').execute([source, frame]);
+    return _db.updatedRows == 1;
+  }
+
+  void closeSource(int source) => _sql('UPDATE sources SET closed=$_ended WHERE id=?').execute([source]);
 
   /// The byte count and digest of [count] frames from [first], or null when this journal does not hold them all.
+  /// The pendant deletes its own copy on this proof, so the frames are on the disk before they are read.
   ({int bytes, String digest})? evidence(String owner, String captureRoot, int clockEpoch, int first, int count) {
-    final source = _sourceId(owner, captureRoot, clockEpoch);
-    if (source == null) return null;
-    final rows = _packets(source, first, first + count);
+    if (!_checkpoint('FULL')) return null;
+    final rows = _sql('''SELECT packet FROM sources s JOIN frames f ON f.source=s.id
+        WHERE s.owner=? AND s.capture_root=? AND s.clock_epoch=? AND f.frame>=? AND f.frame<? ORDER BY f.frame''')
+        .select([owner, captureRoot, clockEpoch, first, first + count]);
     if (rows.length != count) return null;
     final bytes = BytesBuilder(copy: false);
     for (final row in rows) {
@@ -220,9 +252,11 @@ class PendantJournalStore {
       for (final run in _receiptRuns(wire['frames'] as List)) {
         final position = run.first['source'] as Map;
         final root = position['capture_root'] as String, epoch = position['clock_epoch'] as int;
-        final source = _sourceId(owner, root, epoch);
-        if (source == null) continue;
         final first = position['source_frame'] as int, end = first + run.length;
+        final source = _sql('''SELECT id FROM sources s WHERE owner=? AND capture_root=? AND clock_epoch=?
+            AND EXISTS(SELECT 1 FROM frames WHERE source=s.id AND frame>=? AND frame<?)''')
+            .select([owner, root, epoch, first, end]).firstOrNull?['id'] as int?;
+        if (source == null) continue;
         final held =
             _sql('SELECT frame,timestamp_ms,packet,sha256,stored FROM frames WHERE source=? AND frame>=? AND frame<? '
                     'ORDER BY frame')
@@ -287,6 +321,7 @@ class PendantJournalStore {
       owner: row['owner'],
       captureRoot: row['capture_root'],
       clockEpoch: row['clock_epoch'],
+      recording: row['recording'],
       device: row['device'],
       deviceModel: row['device_model'],
     );
@@ -313,44 +348,51 @@ class PendantJournalStore {
   // ---- Gaps -----------------------------------------------------------------------------------------
 
   /// Decides every stretch whose receipts can no longer come: cut it once into gap pieces when a verified
-  /// receipt touches both sides, else keep it for the offline queue (two minutes or more) or only count it.
+  /// receipt touches both sides, else leave it to [nextOffline] once the recording has ended.
   void decide(String owner, int nowMs) => _transaction(() {
-        for (final row in _sql('SELECT id,closed FROM sources WHERE owner=? ORDER BY id').select([owner])) {
-          _decideMissing(row['id'], row['closed'] == 1, nowMs - receiptWaitMs);
-          if (row['closed'] == 1) {
-            _sql('UPDATE frames SET state=$_refused WHERE source=? AND state=$_conflicting AND stored=0')
-                .execute([row['id']]);
-          }
-          _decideRefused(row['id']);
+        for (final (:id, :ended) in unsettled(owner)) {
+          _decideMissing(id, ended, nowMs - receiptWaitMs);
+          if (!ended) continue;
+          _sql('UPDATE frames SET state=$_refused WHERE source=? AND state=$_conflicting AND stored=0').execute([id]);
+          _sql('''UPDATE sources SET closed=$_settled WHERE id=?
+              AND NOT EXISTS(SELECT 1 FROM frames WHERE source=sources.id AND stored=0)''').execute([id]);
         }
       });
 
-  int? _firstIn(int source, int state, int from) =>
-      _sql('SELECT min(frame) AS n FROM frames WHERE source=? AND state=? AND stored=0 AND frame>=?')
-          .select([source, state, from]).single['n'] as int?;
+  /// The recordings a round has to look at. Settled ones never cost anything again.
+  @visibleForTesting
+  List<({int id, bool ended})> unsettled(String owner) => [
+        for (final row
+            in _sql('SELECT id,closed FROM sources WHERE owner=? AND closed<$_settled ORDER BY id').select([owner]))
+          (id: row['id'], ended: row['closed'] == _ended)
+      ];
 
-  /// The end of the unbroken run of [state] from [first].
-  int _runEnd(int source, int state, int first) => (_sql('''SELECT frame FROM frames f
-      WHERE source=?1 AND state=?2 AND stored=0 AND frame>=?3 AND NOT EXISTS(
-        SELECT 1 FROM frames n WHERE n.source=?1 AND n.frame=f.frame+1 AND n.stored=0 AND n.state=?2)
-      ORDER BY frame LIMIT 1''').select([source, state, first]).single['frame'] as int) + 1;
+  int? _firstUndecided(int source, int from) =>
+      _sql('SELECT min(frame) AS n FROM frames WHERE source=? AND state=$_undecided AND stored=0 AND frame>=?')
+          .select([source, from]).single['n'] as int?;
+
+  /// The end of the unbroken undecided run from [first].
+  int _undecidedEnd(int source, int first) => (_sql('''SELECT frame FROM frames f
+      WHERE source=?1 AND state=$_undecided AND stored=0 AND frame>=?2 AND NOT EXISTS(
+        SELECT 1 FROM frames n WHERE n.source=?1 AND n.frame=f.frame+1 AND n.stored=0 AND n.state=$_undecided)
+      ORDER BY frame LIMIT 1''').select([source, first]).single['frame'] as int) + 1;
 
   void _setState(int source, int first, int end, int state) =>
       _sql('UPDATE frames SET state=? WHERE source=? AND frame>=? AND frame<?').execute([state, source, first, end]);
 
-  void _decideMissing(int source, bool closed, int cutoffMs) {
+  void _decideMissing(int source, bool ended, int cutoffMs) {
     var from = 0;
     while (true) {
-      final first = _firstIn(source, _undecided, from);
+      final first = _firstUndecided(source, from);
       if (first == null) return;
       // Constant work while the live tail waits: nothing after it has a receipt yet.
       final confirmedAfter = _sql('SELECT min(frame) AS n FROM frames WHERE source=? AND stored=1 AND frame>?')
           .select([source, first]).single['n'];
-      if (confirmedAfter == null && !closed) return;
+      if (confirmedAfter == null && !ended) return;
       final head =
           _sql('SELECT timestamp_ms,live FROM frames WHERE source=? AND frame=?').select([source, first]).single;
       if (head['live'] == 1 && head['timestamp_ms'] > cutoffMs) return;
-      final end = _runEnd(source, _undecided, first);
+      final end = _undecidedEnd(source, first);
       final sent = _sql('SELECT max(timestamp_ms) AS n FROM frames WHERE source=? AND frame>=? AND frame<? AND live=1')
           .select([source, first, end]).single['n'] as int?;
       if (sent != null && sent > cutoffMs) return;
@@ -394,24 +436,9 @@ class PendantJournalStore {
       _sql('''INSERT INTO gap_pieces(source,first_frame,end_frame,conversation_id,recording_session_id,neighbours,
           attempt) VALUES(?,?,?,?,?,?,?)''').execute([source, first, end, conversation, session, neighbours, attempt]);
 
-  void _decideRefused(int source) {
-    var from = 0;
-    while (true) {
-      final first = _firstIn(source, _refused, from);
-      if (first == null) return;
-      final end = _runEnd(source, _refused, first);
-      from = end;
-      // A neighbouring piece may still be refused, now or when the recording ends, and lengthen this stretch.
-      final open =
-          _sql('SELECT 1 FROM frames WHERE source=? AND frame IN (?,?) AND stored=0 AND state IN ($_cut,$_conflicting)')
-              .select([source, first - 1, end]).isNotEmpty;
-      if (!open) _setState(source, first, end, end - first >= offlineFrames ? _offline : _held);
-    }
-  }
-
   JournalGap? nextGap(String owner, int nowMs) {
     final row = _sql('''SELECT p.* FROM gap_pieces p JOIN sources s ON s.id=p.source
-        WHERE s.owner=? AND p.status='pending' AND p.retry_at<=? ORDER BY p.id LIMIT 1''')
+        WHERE s.owner=? AND s.closed<$_settled AND p.status='pending' AND p.retry_at<=? ORDER BY p.id LIMIT 1''')
         .select([owner, nowMs]).firstOrNull;
     if (row == null) return null;
     final first = row['first_frame'] as int;
@@ -441,7 +468,7 @@ class PendantJournalStore {
       _transaction(() => _endPiece(gap.id, gap._row['source'], gap.first, gap._row['end_frame'], 'closed', _refused));
 
   /// The server holds other bytes at a position of this piece, so it is not offered again. Its frames count as
-  /// refused once the recording has ended; until then a receipt can still prove them.
+  /// refused once the recording has ended.
   void conflicted(JournalGap gap) => _transaction(
       () => _endPiece(gap.id, gap._row['source'], gap.first, gap._row['end_frame'], 'conflict', _conflicting));
 
@@ -470,32 +497,37 @@ class PendantJournalStore {
         .execute([counted ? 1 : 0, nowMs + wait, gap.id]);
   }
 
-  /// Up to one minute of a stretch that must become an offline recording.
+  /// Up to one minute of audio the server will not get any other way, once its recording has ended: until then a
+  /// receipt can still prove it. One frame is enough, as in the ordinary safety copy.
   JournalRun? nextOffline(String owner) {
-    final row = _sql('''SELECT f.source,f.frame FROM frames f JOIN sources s ON s.id=f.source
-        WHERE s.owner=? AND f.stored=0 AND f.state=$_offline ORDER BY f.source,f.frame LIMIT 1''')
-        .select([owner]).firstOrNull;
+    final row = _sql('''SELECT f.source,f.frame FROM sources s JOIN frames f ON f.source=s.id
+        WHERE s.owner=? AND s.closed<$_settled AND s.closed=$_ended AND f.stored=0 AND f.state=$_refused
+        ORDER BY f.source,f.frame LIMIT 1''').select([owner]).firstOrNull;
     if (row == null) return null;
     final source = row['source'] as int, first = row['frame'] as int;
-    final rows = _sql('''SELECT frame,timestamp_ms,packet FROM frames WHERE source=? AND state=$_offline AND stored=0
+    final rows = _sql('''SELECT frame,timestamp_ms,packet FROM frames WHERE source=? AND state=$_refused AND stored=0
         AND frame>=? AND frame<? ORDER BY frame''').select([source, first, first + pieceFrames]);
     return _runs(_source(source), source, rows.toList()).first;
   }
 
   /// The offline queue holds [run] durably now, so this copy goes.
-  void release(JournalRun run) => _sql('DELETE FROM frames WHERE source=? AND frame>=? AND frame<?')
-      .execute([run.sourceId, run.first, run.first + run.packets.length]);
+  void release(JournalRun run) {
+    _sql('DELETE FROM frames WHERE source=? AND frame>=? AND frame<?')
+        .execute([run.sourceId, run.first, run.first + run.packets.length]);
+    _forget();
+  }
 
   // ---- Account --------------------------------------------------------------------------------------
 
-  /// Whether a finished recording of [owner] still waits for a decision or an answer.
-  bool hasWork(String owner) => _sql('''SELECT EXISTS(SELECT 1 FROM sources s WHERE owner=? AND (
+  /// Whether audio of [owner] still waits for a decision, an answer or the offline queue.
+  bool hasWork(String owner) =>
+      _sql('''SELECT EXISTS(SELECT 1 FROM sources s WHERE owner=? AND closed<$_settled AND (
       EXISTS(SELECT 1 FROM gap_pieces WHERE source=s.id AND status='pending') OR
-      EXISTS(SELECT 1 FROM frames WHERE source=s.id AND stored=0 AND state=$_offline) OR
-      EXISTS(SELECT 1 FROM frames WHERE source=s.id AND stored=0 AND state=$_refused) OR
-      (closed=1 AND EXISTS(SELECT 1 FROM frames WHERE source=s.id AND stored=0 AND state IN ($_undecided,$_conflicting)))))
-      AS n''').select([owner]).single['n'] == 1;
+      (closed=$_ended AND EXISTS(SELECT 1 FROM frames WHERE source=s.id AND stored=0)))) AS n''')
+          .select([owner]).single['n'] ==
+      1;
 
+  @visibleForTesting
   int pendingFrames(String owner) =>
       _sql('SELECT count(*) AS n FROM sources s JOIN frames f ON s.id=f.source WHERE s.owner=? AND f.stored=0')
           .select([owner]).single['n'] as int;
@@ -504,10 +536,13 @@ class PendantJournalStore {
       WHERE s.owner=? AND p.status='pending' ''').select([owner]).single['n'] as int;
 
   /// Deletes only [owner]'s rows. A deleted account cannot record here again until it is restored.
-  void erase(String owner, {required bool accountDeleted}) => _transaction(() {
-        if (accountDeleted) _sql('INSERT OR IGNORE INTO erased(owner) VALUES(?)').execute([owner]);
-        _sql('DELETE FROM sources WHERE owner=?').execute([owner]);
-      });
+  void erase(String owner, {required bool accountDeleted}) {
+    _transaction(() {
+      if (accountDeleted) _sql('INSERT OR IGNORE INTO erased(owner) VALUES(?)').execute([owner]);
+      _sql('DELETE FROM sources WHERE owner=?').execute([owner]);
+    });
+    _forget();
+  }
 
   void accountRestored(String owner) => _sql('DELETE FROM erased WHERE owner=?').execute([owner]);
 

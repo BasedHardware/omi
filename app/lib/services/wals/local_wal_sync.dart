@@ -659,6 +659,7 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
     _frames = [];
     _playbackSource = null;
     _journalEvidence = null;
+    _lastJournaled = null;
     _pendingPhoneOnly = false;
     _frameSynced = [];
     _activeRecordingSessionId = null;
@@ -757,12 +758,14 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
   Future<void> _playbackCopyQueue = Future.value();
   Wal? _playbackCopyWal;
   int _playbackCopySavedSeconds = 0;
+  int _playbackCopyNextPosition = 0;
 
   /// Who captured the live buffer, read when its first frame arrived.
   ({String ownerUid, String deviceId})? _playbackSource;
 
   /// Frames the pendant journal holds that ring custody has not been told about yet.
   ({WalFrame first, int count})? _journalEvidence;
+  WalFrame? _lastJournaled;
 
   /// Completes when every queued playback-copy write has landed (tests).
   @visibleForTesting
@@ -4216,6 +4219,7 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
       _noteJournaledFrame(positioned);
       return positioned;
     }
+    final split = journal == null ? null : _takeBackSplitPacket(positioned);
     if (_journalEvidence != null) unawaited(_proveJournaledFrames());
     // Route belongs to the accepted frames, never to the entire historical
     // buffer. Split synchronously even on fallback or a rapid second switch.
@@ -4225,6 +4229,10 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
     }
     _pendingPhoneOnly = phoneOnly;
     if (_frames.isEmpty) _playbackSource = (ownerUid: _bufferOwner, deviceId: _deviceId ?? '');
+    if (split != null) {
+      _frames.add(split);
+      _frameSynced.add(false);
+    }
     _frames.add(positioned);
     if (_protectedSince != null && _pendantTimer == null) _armProtectedTail();
     _frameSynced.add(false);

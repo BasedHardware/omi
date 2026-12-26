@@ -17,6 +17,7 @@ extension PendantJournalFrames on LocalWalSyncImpl {
     _lastFrameAccepted = true;
     _lastLiveFrameAt = _now();
     _durableFlushGeneration[frame.payload] = _sessionGeneration;
+    _lastJournaled = frame;
     // The pendant keeps every live frame on its ring until the phone proves it holds it. Without this
     // proof the next ring read would download and upload the same audio again.
     final run = _journalEvidence;
@@ -33,6 +34,31 @@ extension PendantJournalFrames on LocalWalSyncImpl {
     final count = continues ? run.count + 1 : 1;
     _journalEvidence = (first: continues ? run.first : frame, count: count);
     if (count >= _evidenceFrames) unawaited(_proveJournaledFrames());
+  }
+
+  /// The journaled frame before [part] when both are parts of one packet the pendant had to split. The journal
+  /// only keeps whole packets, but the first part looks like one, so it moves here ahead of the second.
+  WalFrame? _takeBackSplitPacket(WalFrame part) {
+    final first = _lastJournaled;
+    _lastJournaled = null;
+    final counter = first == null ? null : _packetCounterOf(first);
+    if (first == null ||
+        counter == null ||
+        _fragmentIndexOf(part) != 1 ||
+        _packetCounterOf(part) != (counter + 1) & 0xFFFF ||
+        part.captureRoot != first.captureRoot ||
+        part.sourceClockEpoch != first.sourceClockEpoch ||
+        part.sourceFramePosition != first.sourceFramePosition! + 1 ||
+        !PendantJournal.instance
+            .takeBack(_currentWalOwnerUid(), first.captureRoot!, first.sourceClockEpoch!, first.sourceFramePosition!)) {
+      return null;
+    }
+    _durableFlushGeneration[first.payload] = null;
+    final run = _journalEvidence;
+    if (run != null && run.first.sourceFramePosition! + run.count == part.sourceFramePosition) {
+      _journalEvidence = run.count == 1 ? null : (first: run.first, count: run.count - 1);
+    }
+    return first;
   }
 
   Future<void> _proveJournaledFrames() async {
@@ -80,6 +106,7 @@ extension PendantJournalFrames on LocalWalSyncImpl {
           sessionGeneration: sessionGeneration,
         ),
         run.packets,
+        position: run.first,
       );
 
   /// Takes [run] as an offline recording of its own. True once its file and index row are durable.
@@ -111,7 +138,10 @@ extension PendantJournalFrames on LocalWalSyncImpl {
           captureRoot: source.captureRoot,
           sourceFrameStart: run.first,
           sourceClockEpoch: source.clockEpoch,
+          recordingSessionId: source.recording.isEmpty ? null : source.recording,
         );
+        // Named to the fraction of a second, as the ordinary copy is: a short stretch starts where it was heard.
+        wal.filePath = walEvidenceRunFileName(wal, run.startMs / 1000, 0, 50);
         _wals.add(wal);
       }
       await _flush(sessionGeneration);

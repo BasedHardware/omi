@@ -22,7 +22,6 @@ import 'package:omi/services/telemetry/capture_intervals.dart';
 import 'package:omi/services/wals/deleted_account_uids.dart';
 import 'package:omi/services/wals/local_wal_sync.dart';
 import 'package:omi/utils/analytics/analytics_manager.dart';
-import 'package:omi/utils/debug_log_manager.dart';
 import 'package:omi/utils/logger.dart';
 import 'store.dart';
 import 'transport.dart';
@@ -161,6 +160,7 @@ class PendantJournal {
   String? _recording;
   bool _enrolled = false;
   ({JournalSource key, int id})? _source;
+  ({JournalSource key, int id})? _last; // The same after it closed.
 
   // Sending.
   late final _cadence = JournalDrainCadence(() => unawaited(drain()));
@@ -233,7 +233,7 @@ class PendantJournal {
       }
       if (_source?.key != source) {
         _closeSource();
-        _source = (key: source, id: store.start(source));
+        _last = _source = (key: source, id: store.start(source));
       }
       if (fragment == 0 && store.append(_source!.id, frame, host.now(), packet, live: live)) {
         CaptureIntervals.active?.journaledFrame(source.owner);
@@ -245,6 +245,19 @@ class PendantJournal {
     }
     _leaveRecording();
     return false;
+  }
+
+  /// Gives up [frame], the first part of a packet whose next part [keep] refused, so the ordinary copy has both.
+  bool takeBack(String owner, String captureRoot, int clockEpoch, int frame) {
+    final last = _last;
+    if (last == null || last.key.owner != owner || last.key.captureRoot != captureRoot) return false;
+    if (last.key.clockEpoch != clockEpoch) return false;
+    try {
+      return _store?.takeBack(last.id, frame) ?? false;
+    } catch (_) {
+      Logger.debug('Pendant journal storage unavailable');
+      return false;
+    }
   }
 
   void _leaveRecording() {
@@ -347,15 +360,13 @@ class PendantJournal {
       // Nothing left and nobody recording: no timer stays behind.
       if (identical(sender, _sender) && _source == null && !_undecided && !store.hasWork(sender.owner)) {
         _stopSender();
-        final held = store.pendingFrames(sender.owner);
-        if (held > 0) unawaited(DebugLogManager.logEvent('pendant_journal', {'held_frames': held}));
       }
     } catch (error) {
       Logger.debug('Pendant journal round pending: ${error.runtimeType}');
     }
   }
 
-  /// Long stretches the server refused become ordinary offline recordings.
+  /// What an ended recording left without a receipt goes to the ordinary offline queue.
   Future<void> _handOver(PendantJournalStore store, String owner, bool Function() current) async {
     final phone = host.phone();
     if (phone == null) return;

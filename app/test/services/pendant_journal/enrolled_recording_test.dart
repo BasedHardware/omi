@@ -21,9 +21,12 @@ void main() {
   late FakeJournalHost host;
   late PendantJournal real;
 
-  Future<void> boot({BleAudioCodec codec = BleAudioCodec.opusFS320, Map<String, Object> prefs = const {}}) async {
-    world =
-        await CaptureReplayWorld.boot(tempDir: dir, pendantCodec: codec, initialPrefs: {'uid': 'owner-a', ...prefs});
+  Future<void> boot(
+      {BleAudioCodec codec = BleAudioCodec.opusFS320,
+      Map<String, Object> prefs = const {},
+      bool connect = true}) async {
+    world = await CaptureReplayWorld.boot(
+        tempDir: dir, pendantCodec: codec, initialPrefs: {'uid': 'owner-a', ...prefs}, initiallyConnected: connect);
     link = world.deviceConnection = ScriptedDeviceConnection();
     await PendantJournal.instance.prepare();
     await world.controller.streamDeviceRecording(device: pendant);
@@ -127,18 +130,87 @@ void main() {
     });
   }
 
+  test('a recording that starts before its socket and outlives it reaches the server whole and once', () async {
+    const connected = 250, lost = 1250, end = 3250; // 5 s before the socket, 20 s on it, 40 s after it.
+    final uploaded = <List<int>>[];
+    await boot(connect: false);
+    world.uploads.onUploadFiles = (files) async => uploaded.addAll([for (final file in files) file.readAsBytesSync()]);
+    host.wal = world.wal.syncs.phone;
+    void say(int first, int end) {
+      for (var frame = first; frame < end; frame++) {
+        speak(frame, frame + 1);
+        host.clock += 20;
+      }
+    }
+
+    Future<List<Wal>> rounds() async {
+      for (var i = 0; i < 3; i++) {
+        host.clock += 61000;
+        await PendantJournal.instance.drain();
+      }
+      await world.settle();
+      return (await world.wal.syncs.phone.getAllWals()).where((wal) => !wal.playbackCopy).toList();
+    }
+
+    say(0, connected);
+    await world.settle();
+    expect(world.socket?.sentBinary ?? const [], isEmpty);
+
+    world.setConnected(true);
+    await world.elapse(const Duration(seconds: 30)); // The app's own reconnect.
+    say(connected, lost);
+    await world.settle();
+    final live = world.socket!, service = world.socketService!;
+    expect(live.sentBinary, journalAudio(connected, lost));
+    final at = positions().first;
+    final source = journalSource(root: at['capture_root'], epoch: at['clock_epoch']);
+    world.controller.onCustodyReceipt(service, journalEvent([(connected, lost)], source: source),
+        owner: 'owner-a', recordingSessionId: service.clientConversationId);
+    expect(await rounds(), isEmpty, reason: 'the start is held while the recording runs');
+
+    world.setConnected(false);
+    live.emitClose(1006);
+    await world.settle();
+    say(lost, end);
+    await world.settle();
+    expect(await rounds(), isEmpty);
+    final recording = world.controller.activeRecordingId;
+
+    PendantJournal.instance.disconnect(world.controller, keepSending: true); // The pendant leaves: the recording ends.
+    final copies = await rounds();
+    expect({for (final wal in copies) wal.recordingSessionId}, {recording});
+    expect({for (final wal in copies) (wal.sourceFrameStart, wal.totalFrames)}, {(0, connected), (lost, end - lost)});
+    world.setConnected(true);
+    await world.settle();
+    await world.wal.syncs.phone.syncAll();
+
+    expect(framesReceived(uploaded, live.sentBinary), journalAudio(0, end));
+    expect(await saved(), 0, reason: 'nothing stays behind in the budget');
+    expect(await PendantJournal.instance.hasReplayWork('owner-a'), isFalse);
+  });
+
   test('a frame the journal cannot take moves the rest to the ordinary copy without a gap or a repeat', () async {
     await boot();
     speak(0, 100);
-    speak(100, 101, fragment: 1);
+    speak(100, 101, fragment: 1); // The pendant split a packet: 99 was only its first part.
     speak(101, 200);
     await world.settle();
 
     expect(world.socket!.sentBinary, [for (var frame = 0; frame < 200; frame++) journalPacket(frame)]);
     expect([for (final at in positions()) at['source_frame']], List.generate(200, (frame) => frame));
     final copies = await recordings();
-    expect(copies.fold<int>(0, (sum, wal) => sum + wal.totalFrames), 100);
-    expect(copies.first.sourceFrameStart, 100);
+    expect((copies.single.sourceFrameStart, copies.single.totalFrames), (99, 101), reason: 'both parts in one copy');
+    expect(await saved(), 99);
+    final at = positions().first;
+    expect(await PendantJournal.instance.evidence('owner-a', at['capture_root'], at['clock_epoch'], 0, 99), isNotNull);
+  });
+
+  test('a lone second part leaves the whole packet before it in the journal', () async {
+    await boot();
+    speak(0, 100);
+    speak(101, 102, fragment: 1); // The notification with its first part was lost on the way.
+    await world.settle();
+    expect((await recordings()).single.totalFrames, 1);
     expect(await saved(), 100);
   });
 

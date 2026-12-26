@@ -207,66 +207,91 @@ void main() {
       expect((store.nextGap(_owner, later)!.first, store.nextGap(_owner, later)!.toJson()['attempt']), (100, 0));
     });
 
-    test('that conflicts on the server waits for the end of the recording, then counts as refused', () {
-      for (final (epoch, frames, handedOn) in [(0, 6000, 6000), (1, 5999, 0)]) {
-        final source = journalSource(epoch: epoch);
-        final id = record(0, frames + 200, source: source);
-        store.applyReceipt(_owner, journalEvent([(0, 100)], source: source));
-        store.applyReceipt(_owner, journalEvent([(frames + 100, frames + 200)], source: source));
+    for (final (answer, refuse) in [
+      ('closed', (JournalGap gap) => store.closed(gap)),
+      ('has other bytes for', (JournalGap gap) => store.conflicted(gap)),
+    ]) {
+      test('that the server $answer becomes offline recordings once the recording ends', () {
+        final id = record(0, 3301);
+        store.applyReceipt(_owner, journalEvent([(0, 100)]));
+        store.applyReceipt(_owner, journalEvent([(3200, 3300)]));
         store.decide(_owner, later);
         for (var gap = store.nextGap(_owner, later); gap != null; gap = store.nextGap(_owner, later)) {
-          store.conflicted(gap);
+          refuse(gap);
         }
         store.decide(_owner, later * 2);
         expect(store.nextGap(_owner, later * 2), isNull);
         expect(store.nextOffline(_owner), isNull);
-        expect(store.hasWork(_owner), isFalse);
-        expect(store.evidence(_owner, journalRoot, epoch, 0, frames + 200), isNotNull);
+        expect(store.hasWork(_owner), isFalse, reason: 'nothing to do before the recording ends');
+        expect(store.evidence(_owner, journalRoot, 0, 0, 3301), isNotNull);
 
         store.closeSource(id);
         expect(store.hasWork(_owner), isTrue);
         store.decide(_owner, later * 2);
-        var taken = 0;
+        final taken = <(int, int)>[];
         for (var run = store.nextOffline(_owner); run != null; run = store.nextOffline(_owner)) {
-          taken += run.packets.length;
+          taken.add((run.first, run.packets.length));
           store.release(run);
         }
-        expect(taken, handedOn);
-        expect(store.nextGap(_owner, later * 2), isNull);
+        expect(taken, [(100, 3000), (3100, 100), (3300, 1)], reason: 'one frame is enough');
+        expect(store.pendingFrames(_owner), 0);
         expect(store.hasWork(_owner), isFalse);
-      }
-      expect(store.pendingFrames(_owner), 5999, reason: 'the shorter stretch stays');
-    });
-
-    void refuse(int frames) {
-      record(0, frames + 200);
-      store.applyReceipt(_owner, journalEvent([(0, 100)]));
-      store.applyReceipt(_owner, journalEvent([(frames + 100, frames + 200)]));
-      store.decide(_owner, later);
-      for (var gap = store.nextGap(_owner, later); gap != null; gap = store.nextGap(_owner, later)) {
-        store.closed(gap);
-      }
-      store.decide(_owner, later);
+      });
     }
+  });
 
-    test('that the server closed becomes an offline recording from two minutes on', () {
-      refuse(6000);
-      final taken = <int>[];
-      for (var run = store.nextOffline(_owner); run != null; run = store.nextOffline(_owner)) {
-        expect(run.first, 100 + taken.fold<int>(0, (sum, count) => sum + count));
-        taken.add(run.packets.length);
-        store.release(run);
+  test('a recording with nothing left to do is never looked at again', () {
+    for (var i = 0; i < 40; i++) {
+      final source = journalSource(recording: 'recording-$i');
+      final id = record(i * 10, i * 10 + 10, source: source);
+      store.applyReceipt(_owner, journalEvent([(i * 10, i * 10 + (i == 7 ? 9 : 10))]));
+      store.closeSource(id);
+    }
+    final live = record(400, 410, source: journalSource(recording: 'live'));
+    expect(store.unsettled(_owner), hasLength(41));
+    store.decide(_owner, 10000000);
+    expect(store.unsettled(_owner), [(id: live - 33, ended: true), (id: live, ended: false)]);
+    store.release(store.nextOffline(_owner)!);
+    store.decide(_owner, 10000000);
+    expect(store.unsettled(_owner), [(id: live, ended: false)]);
+  });
+
+  group('on the disk', () {
+    final sound = List.generate(200, (i) => i == 0 ? 0xb8 : 0x40 + i % 23);
+    bool readable() => dir
+        .listSync()
+        .whereType<File>()
+        .any((file) => latin1.decode(file.readAsBytesSync()).contains(latin1.decode(sound)));
+
+    test('a proof is given only after every commit reached the database file', () {
+      record(0, 100);
+      int inFile() {
+        final copy = File(path.last).copySync('${dir.path}/copy.sqlite');
+        final store = PendantJournalStore.open(copy.path);
+        final frames = store.pendingFrames(_owner);
+        store.dispose();
+        return frames;
       }
-      expect(taken, [3000, 3000]);
-      expect(store.pendingFrames(_owner), 0);
-      expect(store.hasWork(_owner), isFalse);
+
+      expect(store.evidence(_owner, journalRoot, 0, 0, 100), isNotNull);
+      expect(inFile(), 100);
     });
 
-    test('that the server closed is only counted below two minutes', () {
-      refuse(5999);
-      expect(store.nextOffline(_owner), isNull);
-      expect(store.pendingFrames(_owner), 5999);
-      expect(store.hasWork(_owner), isFalse);
+    test('nothing that was deleted stays readable, in the log or in the database', () {
+      final id = store.start(journalSource());
+      expect(store.append(id, 0, 0, sound, live: true), isTrue);
+      expect(readable(), isTrue);
+      store.erase(_owner, accountDeleted: false);
+      expect(readable(), isFalse);
+
+      store.closeSource(store.start(journalSource()));
+      final again = store.start(journalSource());
+      expect(store.append(again, 0, 0, sound, live: true), isTrue);
+      store.closeSource(again);
+      store.decide(_owner, 10000000);
+      expect(readable(), isTrue);
+      store.release(store.nextOffline(_owner)!);
+      expect(readable(), isFalse);
     });
   });
 
