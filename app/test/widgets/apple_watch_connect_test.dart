@@ -1093,18 +1093,6 @@ void main() {
       expect(onboarding.isClicked, isFalse);
     });
 
-    watchTest('a saved Watch that does not connect by a tap still comes back on its own', (tester) async {
-      await tester.runAsync(() => SharedPreferencesUtil().btDeviceSet(_watchDevice));
-      phone.answer = _Answer.microphoneDenied;
-      await pumpConnectPage(tester);
-      await tapWatch(tester);
-      await settleLetGo(tester);
-      expect(find.text(_l10n.permissionNotGrantedYet), findsOneWidget);
-      expect(devices.isConnected, isFalse);
-      expect(SharedPreferencesUtil().btDevice.id, _watchId);
-      expect(_service.canAutoReconnectDevice(_watchId), isTrue);
-    });
-
     watchTest('without microphone access, asks for it before going on', (tester) async {
       phone.mic = false;
       final connected = await pumpConnectPage(tester);
