@@ -140,9 +140,6 @@ class MessageProvider extends ChangeNotifier with ChatHistoryState {
   /// What was typed for the message whose reply is awaited, and by whom. No chat page offers it as a draft.
   ({String account, String text})? awaitedDraft;
 
-  /// Goes up when the chat of the signed-in account ends.
-  int accountEpoch = 0;
-
   /// Set while a typed reply streams; completing it stops that reply.
   Completer<void>? _replyCancel;
   ProductOutcome _replyStopOutcome = ProductOutcome.cancelled;
@@ -291,6 +288,7 @@ class MessageProvider extends ChangeNotifier with ChatHistoryState {
 
     isLoadingChatApps = true;
     notifyListeners();
+    final account = accountEpoch;
 
     try {
       final loader = chatAppsLoaderOverride ?? retrieveInstalledChatApps;
@@ -299,6 +297,7 @@ class MessageProvider extends ChangeNotifier with ChatHistoryState {
       var offset = 0;
       while (true) {
         final result = await loader(offset: offset, limit: limit);
+        if (account != accountEpoch) return;
         if (result is ApiFailure<wire.GeneratedAppSearchResponse>) {
           chatAppsProblem = result.problem;
           Logger.warning(
@@ -319,14 +318,17 @@ class MessageProvider extends ChangeNotifier with ChatHistoryState {
       chatAppsProblem = null;
     } catch (e) {
       Logger.debug('Error fetching chat apps: $e');
+      if (account != accountEpoch) return;
       chatAppsProblem = ApiProblem(
         e is TimeoutException || e is SocketException || e is http.ClientException
             ? ApiProblemKind.transport
             : ApiProblemKind.server,
       );
     } finally {
-      isLoadingChatApps = false;
-      notifyListeners();
+      if (account == accountEpoch) {
+        isLoadingChatApps = false;
+        notifyListeners();
+      }
     }
   }
 
@@ -409,10 +411,17 @@ class MessageProvider extends ChangeNotifier with ChatHistoryState {
     notifyListeners();
   }
 
+  /// What the person picked, or null when the account changed while the picker was open.
+  Future<T?> _pick<T>(Future<T?> picker) async {
+    final account = accountEpoch;
+    final picked = await picker;
+    return account == accountEpoch ? picked : null;
+  }
+
   void captureImage() async {
     final l10n = globalNavigatorKey.currentContext?.l10n;
     try {
-      var res = await ImagePicker().pickImage(source: ImageSource.camera);
+      var res = await _pick(ImagePicker().pickImage(source: ImageSource.camera));
       if (res != null) {
         selectedFiles.add(File(res.path));
         selectedFileTypes.add('image');
@@ -448,12 +457,12 @@ class MessageProvider extends ChangeNotifier with ChatHistoryState {
       // Photos and videos: a video is sampled on device and read as stills plus its audio.
       List res = [];
       if (4 - selectedFiles.length == 1) {
-        var media = await ImagePicker().pickMedia();
+        var media = await _pick(ImagePicker().pickMedia());
         if (media != null) {
           res = [media];
         }
       } else {
-        res = await ImagePicker().pickMultipleMedia(limit: 4 - selectedFiles.length);
+        res = await _pick(ImagePicker().pickMultipleMedia(limit: 4 - selectedFiles.length)) ?? [];
       }
 
       for (var r in res) {
@@ -491,7 +500,7 @@ class MessageProvider extends ChangeNotifier with ChatHistoryState {
     }
 
     try {
-      var res = await FilePicker.platform.pickFiles(
+      var res = await _pick(FilePicker.platform.pickFiles(
         type: FileType.custom,
         allowMultiple: true,
         allowedExtensions: [
@@ -512,7 +521,7 @@ class MessageProvider extends ChangeNotifier with ChatHistoryState {
         dialogTitle: l10n?.chooseFile ?? 'Select files',
         withData: false,
         withReadStream: false,
-      );
+      ));
 
       if (res != null && res.files.isNotEmpty) {
         List<File> files = [];
@@ -561,13 +570,25 @@ class MessageProvider extends ChangeNotifier with ChatHistoryState {
   }
 
   void clearUserData() {
-    accountEpoch++;
+    clearAccountHistory();
+    // Both replies end here: what they still produce belongs to the account that asked.
+    unawaited(stopReply());
+    _endVoiceReply?.call();
+    unawaited(OmiVoicePlaybackService.instance
+        .interrupt()
+        .catchError((Object error) => Logger.warning('Voice reply not stopped: ${error.runtimeType}')));
+    _voiceSendInFlight = false;
+    sendingMessage = false;
+    showTypingIndicator = false;
+    agentThinkingAfterText = false;
     awaitedDraft = null;
     _chatAtCap = null;
     _chatQuotaExceeded = false;
     _readAloud.revoke();
-    messages = [];
     chatApps = [];
+    chatAppsProblem = null;
+    isLoadingChatApps = false;
+    isUploadingFiles = false;
     selectedFiles = [];
     selectedFileTypes = [];
     uploadedFiles = [];
@@ -580,12 +601,14 @@ class MessageProvider extends ChangeNotifier with ChatHistoryState {
     if (files.isNotEmpty) {
       setMultiUploadingFileStatus(files.map((e) => e.path).toList(), true);
       List<MessageFile>? res;
+      final account = accountEpoch;
       try {
         res = await _filesUploader(files, appId: appId);
       } catch (e) {
         Logger.debug('uploadFiles failed: ${e.runtimeType}');
         res = null;
       }
+      if (account != accountEpoch) return null;
       if (res != null) {
         for (var i = 0; i < res.length && i < files.length; i++) {
           if (!selectedFiles.any((f) => identical(f, files[i]))) continue;
@@ -675,6 +698,9 @@ class MessageProvider extends ChangeNotifier with ChatHistoryState {
 
   bool _voiceSendInFlight = false;
 
+  /// Ends the voice reply in progress as if the server had closed it.
+  void Function()? _endVoiceReply;
+
   void _recordPendantVoiceQuestionDrop(PendantVoiceQuestionDroppedReason reason) {
     Logger.warning('Pendant voice question dropped: ${reason.wireName}');
     const TypedEvents().emit(PendantVoiceQuestionDropped(reason: reason));
@@ -690,14 +716,21 @@ class MessageProvider extends ChangeNotifier with ChatHistoryState {
     final deadline = Completer<bool>();
     final timer = Timer(_voiceReplyTimeout, () {
       if (!abort.isCompleted) abort.complete();
-      deadline.completeError(TimeoutException('Voice reply deadline'));
+      if (!deadline.isCompleted) deadline.completeError(TimeoutException('Voice reply deadline'));
     });
+    void end() {
+      if (!abort.isCompleted) abort.complete();
+      if (!deadline.isCompleted) deadline.complete(false);
+    }
+
+    _endVoiceReply = end;
     try {
       while (await Future.any([iterator.moveNext(), deadline.future])) {
         yield iterator.current;
       }
     } finally {
       timer.cancel();
+      if (identical(_endVoiceReply, end)) _endVoiceReply = null;
       if (!abort.isCompleted) abort.complete();
       unawaited(iterator.cancel().catchError((Object _) {}));
     }
@@ -727,6 +760,7 @@ class MessageProvider extends ChangeNotifier with ChatHistoryState {
       return const VoiceQuestionResult.failed(VoiceQuestionFailure.noSpeech);
     }
     _voiceSendInFlight = true;
+    final account = accountEpoch;
     _readAloud.newQuery();
     final readAloudGeneration = _readAloud.generation;
     var readAloudDelivered = false;
@@ -759,9 +793,13 @@ class MessageProvider extends ChangeNotifier with ChatHistoryState {
         codec?.getFrameSize() ?? 160,
       ).timeout(_voiceReplyTimeout);
     } catch (_) {
-      _voiceSendInFlight = false;
+      if (account == accountEpoch) _voiceSendInFlight = false;
       _recordPendantVoiceQuestionDrop(PendantVoiceQuestionDroppedReason.audioSaveFailed);
       chatAttempt.complete(ProductOutcome.failure, failure: ProductFailure.unknown);
+      return const VoiceQuestionResult.failed(VoiceQuestionFailure.unavailable);
+    }
+    if (account != accountEpoch) {
+      chatAttempt.complete(ProductOutcome.cancelled);
       return const VoiceQuestionResult.failed(VoiceQuestionFailure.unavailable);
     }
 
@@ -800,14 +838,21 @@ class MessageProvider extends ChangeNotifier with ChatHistoryState {
     }
 
     String? question;
+    var reachedServer = false;
     try {
       if (playResponseAudio) {
         await OmiVoicePlaybackService.instance
             .beginResponse(messageId: playbackMessageId, canBegin: () => playbackAuthorized)
             .timeout(_voiceReplyTimeout);
+        if (account != accountEpoch) {
+          stopPlayback(VoiceReplyPlaybackInterruptSource.none);
+          completeChat(ProductOutcome.cancelled);
+          return const VoiceQuestionResult.failed(VoiceQuestionFailure.unavailable);
+        }
       }
       bool firstChunkRecieved = false;
       await for (var chunk in _voiceReplyWithDeadline(file, source)) {
+        reachedServer = true;
         // A question for the Lead Agent gets no Omi reply; its confirmation is the routed result.
         if (!firstChunkRecieved &&
             chunk.message?.routedToAgentName == null &&
@@ -930,10 +975,16 @@ class MessageProvider extends ChangeNotifier with ChatHistoryState {
       completeChat(ProductOutcome.failure, failure: _productFailureFor(failure.kind));
       notifyListeners();
     } finally {
-      _voiceSendInFlight = false;
-      setShowTypingIndicator(false);
+      if (account == accountEpoch) {
+        _voiceSendInFlight = false;
+        setShowTypingIndicator(false);
+      }
     }
 
+    if (account != accountEpoch) {
+      completeChat(ProductOutcome.cancelled);
+      if (reachedServer) return const VoiceQuestionResult.failed(VoiceQuestionFailure.accountChanged);
+    }
     if (!chatAttemptCompleted) {
       stopPlayback(VoiceReplyPlaybackInterruptSource.streamError);
       completeChat(ProductOutcome.failure, failure: ProductFailure.incomplete);
@@ -950,6 +1001,7 @@ class MessageProvider extends ChangeNotifier with ChatHistoryState {
     _chatQuotaExceeded = false; // Clear stale quota state from previous sends
     aiStreamProgress = 0.0;
     beginChatTurn();
+    final account = accountEpoch;
     _readAloud.newQuery();
     final readAloudGeneration = _readAloud.generation;
     var readAloudDelivered = false;
@@ -960,6 +1012,7 @@ class MessageProvider extends ChangeNotifier with ChatHistoryState {
       try {
         await OmiVoicePlaybackService.instance.interrupt(source: VoiceReplyPlaybackInterruptSource.userTyped);
       } catch (_) {} // omi-ux-allow: silent-catch -- best-effort TTS interrupt stop before starting new utterance
+      if (account != accountEpoch) return;
     }
     setShowTypingIndicator(true);
     var currentAppId = appProvider?.selectedChatAppId;
@@ -1133,9 +1186,11 @@ class MessageProvider extends ChangeNotifier with ChatHistoryState {
         _replyCancel = null;
         _replyDone = null;
       }
-      aiStreamProgress = 1.0;
-      setShowTypingIndicator(false);
-      setSendingMessage(false);
+      if (account == accountEpoch) {
+        aiStreamProgress = 1.0;
+        setShowTypingIndicator(false);
+        setSendingMessage(false);
+      }
       if (!done.isCompleted) done.complete();
     }
     if (!chatAttemptCompleted) {
@@ -1215,16 +1270,30 @@ class MessageProvider extends ChangeNotifier with ChatHistoryState {
     return false;
   }
 
-  Future sendInitialAppMessage(App? app) async {
+  /// Loads the chat with an app, which speaks first when the chat is empty. False when the account changed
+  /// meanwhile: there is nothing to open.
+  Future<bool> loadAppChat(Future<App?> Function() app) async {
+    final account = accountEpoch;
+    await refreshMessages();
+    final selected = await app();
+    if (account != accountEpoch) return false;
+    if (messages.isEmpty) unawaited(sendInitialAppMessage(selected));
+    return true;
+  }
+
+  Future<void> sendInitialAppMessage(App? app) async {
     setSendingMessage(true);
+    final account = accountEpoch;
     try {
       ServerMessage message = await getInitialAppMessage(app?.id);
-      addMessage(message);
+      if (account == accountEpoch) addMessage(message);
     } catch (e) {
       Logger.error('sendInitialAppMessage failed: $e');
     } finally {
-      setSendingMessage(false);
-      notifyListeners();
+      if (account == accountEpoch) {
+        setSendingMessage(false);
+        notifyListeners();
+      }
     }
   }
 

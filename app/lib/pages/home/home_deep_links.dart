@@ -14,7 +14,6 @@ import 'package:omi/providers/usage_provider.dart';
 import 'package:omi/ui/format/omi_date_format.dart';
 import 'package:omi/backend/schema/action_item.dart';
 import 'package:omi/backend/schema/memory.dart';
-import 'package:omi/backend/schema/app.dart';
 import 'package:omi/backend/schema/conversation.dart';
 import 'package:omi/env/env.dart';
 import 'package:omi/pages/apps/app_detail/app_detail.dart';
@@ -423,9 +422,6 @@ Future<void> _prepareChat(BuildContext context, String? id) async {
   }
   final appProvider = context.read<AppProvider>();
   final appId = id != 'omi' ? id : ''; // omi ~ no app selected
-  App? selectedApp;
-  if (appId.isNotEmpty) selectedApp = await appProvider.getAppFromId(appId);
   appProvider.setSelectedChatAppId(appId);
-  await messageProvider.refreshMessages();
-  if (messageProvider.messages.isEmpty) messageProvider.sendInitialAppMessage(selectedApp);
+  await messageProvider.loadAppChat(() async => appId.isEmpty ? null : await appProvider.getAppFromId(appId));
 }

@@ -1,5 +1,13 @@
 /// The outcome of one pendant question, independent of the currently open chat.
-enum VoiceQuestionFailure { noSpeech, busy, quota, unavailable }
+enum VoiceQuestionFailure {
+  noSpeech,
+  busy,
+  quota,
+  unavailable,
+
+  /// The account changed while the reply was arriving: the question was asked and is not asked again.
+  accountChanged,
+}
 
 class VoiceQuestionResult {
   const VoiceQuestionResult.answered(this.answer, {this.question})

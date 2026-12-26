@@ -6,6 +6,7 @@ import 'package:flutter_timezone/flutter_timezone.dart';
 import 'package:http/http.dart' as http;
 
 import 'package:omi/backend/http/shared.dart';
+import 'package:omi/backend/preferences.dart';
 import 'package:omi/backend/schema/gen/messages_wire.g.dart' as wire;
 import 'package:omi/backend/schema/message.dart';
 import 'package:omi/env/env.dart';
@@ -386,12 +387,17 @@ String _filesUrl(String path, String? appId) {
   return '${Env.apiBaseUrl}$path?app_id=$appId';
 }
 
+/// Whether the account that started something is no longer the one signed in. An empty [uid] belongs to
+/// nobody yet: a sign-out that failed gives the same person's uid back.
+bool accountLeft(String uid) => uid.isNotEmpty && SharedPreferencesUtil().uid != uid;
+
 /// Uploads chat attachments; one result per file, in the order given.
 ///
 /// Videos are sampled on device (frames + audio → `/v2/files/video`) so the clip itself is
 /// not uploaded; when the platform can't sample one, the clip goes to `/v2/files` and the
 /// server samples it.
 Future<List<MessageFile>?> uploadFilesServer(List<File> files, {String? appId}) async {
+  final account = SharedPreferencesUtil().uid;
   if (!files.any((f) => isChatVideo(f.path))) return _uploadFilesBatch(files, appId: appId);
   final results = List<MessageFile?>.filled(files.length, null);
   final others = [
@@ -409,13 +415,18 @@ Future<List<MessageFile>?> uploadFilesServer(List<File> files, {String? appId}) 
     }
   }
   for (var i = 0; i < files.length; i++) {
-    if (results[i] == null) results[i] = await uploadVideoServer(files[i], appId: appId);
+    if (results[i] == null) results[i] = await _uploadVideo(files[i], appId: appId, account: account);
   }
   return results.cast<MessageFile>();
 }
 
-Future<MessageFile> uploadVideoServer(File video, {String? appId}) async {
+Future<MessageFile> _uploadVideo(File video, {String? appId, required String account}) async {
   final sampled = await ChatVideoSampler.sample(video);
+  // The rest of the files is not sent under an account that signed in meanwhile.
+  if (accountLeft(account)) {
+    await sampled?.dispose();
+    throw Exception('The account changed');
+  }
   if (sampled == null) {
     final whole = await _uploadFilesBatch([video], appId: appId);
     if (whole == null || whole.isEmpty) throw Exception('Failed to upload video');
@@ -523,8 +534,11 @@ class VoiceTranscriptionException implements Exception {
 /// multi-file mode but without a single oversized upload.
 Future<String> transcribeVoiceMessage(List<File> audioFiles, {String? language}) async {
   final transcripts = <String>[];
+  final account = SharedPreferencesUtil().uid;
 
   for (final file in audioFiles) {
+    // The rest of a note is not sent under an account that signed in meanwhile.
+    if (accountLeft(account)) throw const VoiceTranscriptionException(cause: 'account_changed');
     final http.Response response;
     try {
       response = await makeMultipartApiCallUnpooled(

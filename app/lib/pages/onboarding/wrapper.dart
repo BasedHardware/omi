@@ -542,7 +542,9 @@ class _OnboardingWrapperState extends State<OnboardingWrapper> with SingleTicker
 
   /// "Use a Different Account" on the consent and connect steps: sign out and start again from the
   /// beginning.
-  Future<void> _useDifferentAccount() async {
+  Future<void> _useDifferentAccount() => AuthenticationProvider.signOutWith(_signOutAndStartAgain);
+
+  Future<void> _signOutAndStartAgain() async {
     _closeEnrollment();
     final navigator = Navigator.of(context, rootNavigator: true);
     final rootContext = globalNavigatorKey.currentContext;

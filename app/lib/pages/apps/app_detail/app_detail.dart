@@ -1047,11 +1047,7 @@ class _AppDetailPageState extends State<AppDetailPage> with WidgetsBindingObserv
       final appProvider = context.read<AppProvider>();
       final messageProvider = context.read<MessageProvider>();
       appProvider.setSelectedChatAppId(app.id);
-      await messageProvider.refreshMessages();
-      final selectedApp = await appProvider.getAppFromId(app.id);
-      if (messageProvider.messages.isEmpty) {
-        messageProvider.sendInitialAppMessage(selectedApp);
-      }
+      if (!await messageProvider.loadAppChat(() => appProvider.getAppFromId(app.id))) return;
       PlatformManager.instance.analytics.appDetailChatClicked(appId: app.id, appName: app.name);
       if (mounted) await openChatSheet(context, const ChatPage(isPivotBottom: false));
     } finally {

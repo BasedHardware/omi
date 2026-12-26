@@ -849,13 +849,14 @@ class ChatPageState extends State<ChatPage> with AutomaticKeepAliveClientMixin, 
 
   _sendMessageUtil(String text) async {
     var provider = context.read<MessageProvider>();
+    final account = provider.accountEpoch;
     // A new message while Omi is still answering stops that reply first. The
     // earlier message stays in the thread, so the next reply sees both.
     if (provider.canStopReply && !provider.isUploadingFiles) {
       final draft = textController.text;
       textController.clear();
       await provider.stopReply(superseded: true);
-      if (!mounted) return;
+      if (!mounted || account != provider.accountEpoch) return;
       if (textController.text.isEmpty) textController.text = draft;
       if (provider.chatMutationInProgress) return;
     }
@@ -898,9 +899,10 @@ class ChatPageState extends State<ChatPage> with AutomaticKeepAliveClientMixin, 
 
     // Plans sheet is shown reactively via _onMessageProviderChanged listener
 
-    // A newer message may already own the composer if this reply was replaced.
+    // A newer message may already own the composer if this reply was replaced, and another account the chat.
     if (turn != _sendTurn) return;
     if (provider.awaitedDraft == awaited) provider.awaitedDraft = null;
+    if (account != provider.accountEpoch) return;
     provider.clearSelectedFiles();
     provider.setSendingMessage(false);
     // The persisted draft is cleared only once the server accepted the send: a
@@ -1219,6 +1221,7 @@ class ChatPageState extends State<ChatPage> with AutomaticKeepAliveClientMixin, 
     // the send made chatMutationInProgress true, leaving the mixed transcript).
     messageProvider.markPendingAppSwitch();
     messageProvider.notifySwitchingChatApp();
+    final account = messageProvider.accountEpoch;
 
     // Set the selected app
     appProvider.setSelectedChatAppId(appId);
@@ -1228,13 +1231,13 @@ class ChatPageState extends State<ChatPage> with AutomaticKeepAliveClientMixin, 
     await Future.delayed(const Duration(milliseconds: 100));
 
     // Check if widget is still mounted after delay
-    if (!mounted) return;
+    if (!mounted || account != messageProvider.accountEpoch) return;
 
     // Perform async operation
     await messageProvider.refreshMessages(dropdownSelected: true);
 
     // Check if widget is still mounted before proceeding
-    if (!mounted) return;
+    if (!mounted || account != messageProvider.accountEpoch) return;
 
     // Get the selected app and send initial message if needed
     var app = appProvider.getSelectedApp();

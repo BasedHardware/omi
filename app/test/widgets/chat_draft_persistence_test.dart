@@ -11,6 +11,8 @@ import 'package:omi/backend/http/api/chat_sessions.dart';
 import 'package:omi/backend/http/api_result.dart';
 import 'package:omi/backend/http/streaming_error.dart';
 import 'package:omi/backend/preferences.dart';
+import 'package:omi/backend/schema/app.dart';
+import 'package:omi/backend/schema/chat_session.dart';
 import 'package:omi/backend/schema/message.dart';
 import 'package:omi/env/env.dart';
 import 'package:omi/l10n/app_localizations.dart';
@@ -32,8 +34,48 @@ class _Sessions extends ChatSessionsApi {
   Future<ApiResult<String>> title(String id, List<ServerMessage> messages) async => const ApiSuccess('Title');
 }
 
+class _SlowSessions extends _Sessions {
+  _SlowSessions(this.creation);
+  final Completer<ApiResult<ChatSessionSummary>> creation;
+
+  @override
+  Future<ApiResult<ChatSessionSummary>> create() => creation.future;
+}
+
+class _AppChat extends _QuietMessages {
+  final read = Completer<void>();
+  int reads = 0;
+  int greeted = 0;
+
+  @override
+  Future refreshMessages({bool dropdownSelected = false}) {
+    reads++;
+    return read.future;
+  }
+
+  @override
+  Future<void> sendInitialAppMessage(App? app) async => greeted++;
+}
+
+App _chatApp() => App(
+      id: 'coach',
+      name: 'Coach',
+      author: 'author',
+      description: '',
+      image: '',
+      capabilities: {'chat'},
+      status: 'approved',
+      category: 'other',
+      approved: true,
+      ratingCount: 0,
+      enabled: true,
+      deleted: false,
+      isPaid: false,
+      isUserPaid: false,
+    );
+
 class _QuietMessages extends MessageProvider {
-  _QuietMessages() : super(sessionsApi: _Sessions());
+  _QuietMessages([ChatSessionsApi? sessions]) : super(sessionsApi: sessions ?? _Sessions());
 
   @override
   Future<void> fetchChatApps() async {}
@@ -549,4 +591,96 @@ void main() {
     expect(SharedPreferencesUtil().chatMessageDraft, 'new draft',
         reason: 'the send flushes its own draft synchronously; a failed send restores it, never the stale one');
   });
+
+  testWidgets('a send cut off by an account change leaves nothing behind', (tester) async {
+    final preferences = SharedPreferencesUtil();
+    final cut = Completer<void>();
+    final provider = _QuietMessages()
+      ..replyStreamOverride = (text, {appId, filesId, context, chatSessionId}) async* {
+        await cut.future;
+        throw const ChatStreamException(ChatStreamFailureClass.offline);
+      };
+    addTearDown(provider.dispose);
+    await mountChat(tester, provider);
+    await sendText(tester, 'only for the first account');
+
+    provider.clearUserData();
+    preferences.chatMessageDraft = '';
+    provider.setSendingMessage(true); // the next account is sending
+    cut.complete();
+    await tester.pump(const Duration(seconds: 2));
+    expect(preferences.chatMessageDraft, '');
+    expect(provider.sendingMessage, isTrue);
+  });
+
+  testWidgets('a second message that waits for the first to stop is not sent after the account changed',
+      (tester) async {
+    final creation = Completer<ApiResult<ChatSessionSummary>>();
+    final sent = <String>[];
+    final provider = _QuietMessages(_SlowSessions(creation))
+      ..replyStreamOverride = (text, {appId, filesId, context, chatSessionId}) async* {
+        sent.add(text);
+      };
+    addTearDown(provider.dispose);
+    provider.startFreshChat();
+    await mountChat(tester, provider);
+    await sendText(tester, 'one');
+    expect(provider.canStopReply, isTrue);
+    await sendText(tester, 'two');
+    provider.clearUserData();
+    creation.complete(ApiSuccess(ChatSessionSummary(id: 'x', title: 'x', updatedAt: DateTime.utc(2026))));
+    await tester.pump(const Duration(seconds: 2));
+    expect(sent, isEmpty);
+    expect(provider.messages, isEmpty);
+  });
+
+  testWidgets('a message sent once the same person is back is kept when an earlier one ends late', (tester) async {
+    final preferences = SharedPreferencesUtil();
+    final creation = Completer<ApiResult<ChatSessionSummary>>();
+    final finish = Completer<void>();
+    final provider = _QuietMessages(_SlowSessions(creation))
+      ..replyStreamOverride = (text, {appId, filesId, context, chatSessionId}) async* {
+        await finish.future;
+      };
+    addTearDown(provider.dispose);
+    provider.startFreshChat();
+    await mountChat(tester, provider);
+    await sendText(tester, 'one');
+    preferences.clearUserDisplayCache();
+    provider.clearUserData();
+    await tester.pumpWidget(const SizedBox());
+    preferences
+      ..uid = 'first'
+      ..chatMessageDraft = '';
+    await mountChat(tester, provider);
+    await sendText(tester, 'two');
+    creation.complete(ApiSuccess(ChatSessionSummary(id: 'x', title: 'x', updatedAt: DateTime.utc(2026))));
+    await tester.pump(const Duration(seconds: 1));
+    await tester.pumpWidget(const SizedBox());
+    expect(preferences.chatMessageDraft, 'two');
+    finish.complete();
+    await tester.pump(const Duration(seconds: 1));
+  });
+
+  for (final (moment, beforeRead) in [('is about to open', true), ('is opening', false)]) {
+    testWidgets('an app chosen for the chat does not greet the next account while its chat $moment', (tester) async {
+      final provider = _AppChat();
+      addTearDown(provider.dispose);
+      await mountChat(tester, provider);
+      provider.setChatApps([_chatApp()]);
+      tester.state<ScaffoldState>(find.byType(Scaffold).first).openEndDrawer();
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 1));
+      final reads = provider.reads;
+      await tester.tap(find.text('Coach'));
+      await tester.pump();
+      if (beforeRead) provider.clearUserData();
+      await tester.pump(const Duration(milliseconds: 200));
+      expect(provider.reads - reads, beforeRead ? 0 : 1);
+      if (!beforeRead) provider.clearUserData();
+      provider.read.complete();
+      await tester.pump(const Duration(seconds: 1));
+      expect(provider.greeted, 0);
+    });
+  }
 }
