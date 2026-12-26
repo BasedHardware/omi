@@ -306,24 +306,31 @@ def refresh_outcome(monkeypatch):
     return ai_profile_refresh.refresh_if_stale(UID)
 
 
-@pytest.mark.parametrize('failing', [1, 2, 3, 4])
-def test_a_failed_check_never_replaces_a_good_profile(db, generate, monkeypatch, failing):  # noqa: F811
-    """The first check decides whether a new one is due, the later ones what it is made from and whether it is stored."""
-    good = profile(written=datetime.now(timezone.utc) - (timedelta() if failing == 1 else timedelta(days=2)))
-    store(db, good)
-    checks, check = [], ai_profile_current.deleted_since
+@pytest.fixture
+def checks(monkeypatch):
+    """Every look at the deletion records. The one with the number ``failing`` can't read them."""
+    seen, check = SimpleNamespace(calls=[], failing=None), ai_profile_current.deleted_since
 
-    def unsteady(*args, **kwargs):
-        checks.append(args)
-        if len(checks) == failing:
+    def look(*args, **kwargs):
+        seen.calls.append(args)
+        if len(seen.calls) == seen.failing:
             raise TimeoutError
         return check(*args, **kwargs)
 
-    monkeypatch.setattr(ai_profile_current, 'deleted_since', unsteady)
+    monkeypatch.setattr(ai_profile_current, 'deleted_since', look)
+    return seen
+
+
+@pytest.mark.parametrize('failing', [1, 2, 3, 4])
+def test_a_failed_check_never_replaces_a_good_profile(db, generate, monkeypatch, checks, failing):  # noqa: F811
+    """The first check decides whether a new one is due, the later ones what it is made from and whether it is stored."""
+    good = profile(written=datetime.now(timezone.utc) - (timedelta() if failing == 1 else timedelta(days=2)))
+    store(db, good)
+    checks.failing = failing
     new = ProfileSynthesis(profile_text='- Buys tape', data_sources_used=['tasks'], item_count=1)
     monkeypatch.setattr(ai_profile_refresh.profile_llm, 'synthesize_ai_user_profile', lambda *args, **kwargs: new)
     outcome = refresh_outcome(monkeypatch)
-    assert len(checks) >= failing and 'unavailable' in outcome, (outcome, len(checks))
+    assert len(checks.calls) >= failing and 'unavailable' in outcome, (outcome, len(checks.calls))
     assert user(db).get().to_dict()['ai_user_profile'] == good
 
 
@@ -434,17 +441,9 @@ def test_a_deletion_stored_with_an_old_time_counts_within_the_hour(db):  # noqa:
     assert ai_profile_current.current_profile(UID, same, client=db) is None
 
 
-def test_only_the_question_whether_a_new_profile_is_due_takes_an_earlier_check(
-    db, monkeypatch, no_shared_cache
-):  # noqa: F811
+def test_only_asking_for_a_new_profile_takes_an_earlier_check(db, checks, no_shared_cache):  # noqa: F811
     store(db, profile(written=datetime.now(timezone.utc)))
-    reads, check = [], ai_profile_current.deleted_since
-
-    def counted(*args, **kwargs):
-        reads.append(args)
-        return check(*args, **kwargs)
-
-    monkeypatch.setattr(ai_profile_current, 'deleted_since', counted)
+    reads = checks.calls
     assert users_db.ai_user_profile_for_schedule(UID) and len(reads) == 1
     assert users_db.ai_user_profile_for_schedule(UID) and len(reads) == 1
     delete(db, 'gone')
