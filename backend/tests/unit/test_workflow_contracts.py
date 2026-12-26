@@ -640,7 +640,9 @@ def test_backend_unit_suite_is_sharded_with_a_literal_gate_and_budget():
     # The gate keeps the exact check name and fails closed on any shard or
     # guardrail result that is not a plain success.
     assert "name: Backend unit suite" in workflow
-    assert "needs: [ci-tier, backend-unit-shard, backend-unit-shard-pr, backend-unit-guardrails]" in workflow
+    assert (
+        "needs: [ci-tier, backend-unit-shard, backend-unit-shard-pr, backend-unit-guardrails, hermetic-e2e]" in workflow
+    )
     assert 'if [ "$SHARD_RESULT" != "success" ]' in workflow
     # Guardrails are required on merge groups, main and nightly; a pull request
     # must report them skipped, never silently green.
