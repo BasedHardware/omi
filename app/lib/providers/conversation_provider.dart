@@ -998,6 +998,7 @@ class ConversationProvider extends ChangeNotifier with WidgetsBindingObserver {
             !row.id.startsWith('ondevice-') &&
             identical(conversationsAtStart[row.id], row) &&
             !heldRowsAtStart.contains(row) &&
+            !_pendingMergeSource(row.id) &&
             !pageConversationIds.contains(row.id) &&
             (coveredAfter == null || row.createdAt.isAfter(coveredAfter)));
       }
@@ -1247,18 +1248,7 @@ class ConversationProvider extends ChangeNotifier with WidgetsBindingObserver {
               _isSignedIn() &&
               SharedPreferencesUtil().uid == owner;
           if (!current()) return;
-          // A replacement page omits unresolved merge sources. Keep their cached rows for recovery.
-          final missing = {
-            for (final m in _pendingMerges.values)
-              if (m.missing) ...m.ids
-          };
-          if (missing.isNotEmpty) {
-            final cached = await _conversationCacheLoader();
-            if (!current()) return;
-            cacheRows.addAll(cached.where((row) => missing.contains(row.id) || memoriesToDelete.containsKey(row.id)));
-          }
-          await SharedPreferencesUtil()
-              .cacheConversations(cacheRows.where((row) => !_mergedAwayConversationIds.contains(row.id)).toList());
+          await _cacheHomePage(cacheRows, current);
         }).catchError((Object e) {
           Logger.debug('ConversationProvider: caching conversations failed: $e');
         }));
@@ -1600,6 +1590,7 @@ class ConversationProvider extends ChangeNotifier with WidgetsBindingObserver {
       // Date filter if selected
       final (startDate, endDate) = _getDateFilterRange();
 
+      final pending = _hasScopedMerges ? Map.of(_pendingMerges) : null;
       final pageOffset = _conversationServerOffset;
       final pageCursor = _conversationServerCursor;
       final homeMode = _conversationServerMode;
@@ -1661,6 +1652,13 @@ class ConversationProvider extends ChangeNotifier with WidgetsBindingObserver {
       if (homeMode == 'indexed' && pageResult.page.homeMode != homeMode) {
         // A gate rollback or an older backend invalidated the indexed continuation.
         return _fetchConversations(restoreMergeWatches: false);
+      }
+      if (pending != null) {
+        bool current() => operationRevision == _conversationFetchRevision && _isSignedIn() && _hasScopedMerges;
+        if (!current()) return false;
+        // Older pages can supply the target, never proof of absence on their own.
+        await _reconcileMergePage(pageResult, pending, false, current);
+        if (operationRevision != _conversationFetchRevision) return false;
       }
       final newConversations = pageResult.items;
       if (pageResult.truncated && pageResult.storageCount == 0 && newConversations.isEmpty) {
@@ -1911,15 +1909,10 @@ class ConversationProvider extends ChangeNotifier with WidgetsBindingObserver {
   bool _isHiddenByDelete(String id) =>
       memoriesToDelete.containsKey(id) || SharedPreferencesUtil().isConversationDeleteConfirmed(id);
 
-  List<ServerConversation> _filterPendingDeletes(List<ServerConversation> items, {bool releasingSources = false}) {
+  List<ServerConversation> _filterPendingDeletes(List<ServerConversation> items) {
     _mergedAwayConversationIds.addAll(items.where((c) => c.isMergedDonor).map((c) => c.id));
     return items
-        .where((c) =>
-            !c.deleted &&
-            !c.isMergedDonor &&
-            !_isHiddenByDelete(c.id) &&
-            !_mergedAwayConversationIds.contains(c.id) &&
-            (releasingSources || !_awaitingMergeResult(c.id)))
+        .where((c) => !c.deleted && !c.isMergedDonor && !_isHiddenByDelete(c.id) && !_hiddenByMerge(c.id))
         .toList();
   }
 
@@ -2561,7 +2554,7 @@ class ConversationProvider extends ChangeNotifier with WidgetsBindingObserver {
       for (final row in rows) {
         final ids = row.ids;
         final key = (ids.toList()..sort()).join(',');
-        if (!_mergeWatchers.containsKey(key)) watchMerge(ids, targetId: row.target, missing: row.missing);
+        if (!_mergeWatchers.containsKey(key)) watchMerge(ids, targetId: row.target);
       }
     } catch (_) {
       Logger.debug('Ignoring invalid pending merge journal');
@@ -2571,7 +2564,7 @@ class ConversationProvider extends ChangeNotifier with WidgetsBindingObserver {
   /// Observe the actual NEW target allocated by admission. Persist only IDs,
   /// scoped to the current account/backend, so resume/restart needs no push.
   @visibleForTesting
-  void watchMerge(List<String> ids, {String? targetId, bool missing = false}) {
+  void watchMerge(List<String> ids, {String? targetId}) {
     if (ids.length < 2 || ids.toSet().length != ids.length) return;
     final key = (ids.toList()..sort()).join(',');
     _mergeWatchers.remove(key)?.cancel();
@@ -2593,7 +2586,7 @@ class ConversationProvider extends ChangeNotifier with WidgetsBindingObserver {
         _isSignedIn() &&
         SharedPreferencesUtil().uid == owner &&
         Env.apiBaseUrl == origin;
-    _pendingMerges[key] = (ids: List.of(ids), target: targetId, missing: missing);
+    _pendingMerges[key] = (ids: List.of(ids), target: targetId);
     mergingConversationIds.addAll(ids);
     unawaited(_persistMergeWatches());
     late final ConversationMergeWatch watch;
@@ -2614,24 +2607,15 @@ class ConversationProvider extends ChangeNotifier with WidgetsBindingObserver {
       },
       onRefresh: (reason) async {
         if (!current()) return;
-        if (reason == MergeRefreshReason.sourcesReleased) {
+        if (watch.releasedSources.isNotEmpty) {
           await _restoreReleasedMergeSources(key, watch, current);
-          if (!current() || _mergeWatchers[key] != watch) return;
-        }
-        if (reason == MergeRefreshReason.sourcesGone) {
-          if (_mergeWatchers[key] != watch) return;
-          await _holdMissingMergeSources(key, ids, targetId);
           if (!current() || _mergeWatchers[key] != watch) return;
         }
         _mergeWatchers.remove(key);
         mergingConversationIds.removeAll(ids);
         notifyListeners();
-        // A later resume/manual refresh can retry the saved journal.
-        if (reason == MergeRefreshReason.sourcesGone) {
-          await fetchConversations(restoreMergeWatches: false);
-        } else {
-          await _fetchNewConversations(restoreMergeWatches: false);
-        }
+        // Expiry alone changes neither the search query nor the saved rows.
+        await _fetchNewConversations(restoreMergeWatches: false);
       },
     );
   }

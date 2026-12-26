@@ -30,11 +30,13 @@ extension _ConversationHomeFetch on ConversationProvider {
   /// A newest-page refresh proves nothing about cached pages older than its boundary.
   Iterable<ServerConversation> _cachedRowsBeforePage(
       List<ServerConversation> page, Iterable<ServerConversation> cached) sync* {
-    if (page.isEmpty) return;
+    if (page.isEmpty && _pendingMerges.isEmpty) return;
     // GET /v1/conversations orders storage pages by created_at, not recorded start.
-    final boundary = page.map((c) => c.createdAt).reduce((a, b) => a.isBefore(b) ? a : b);
+    final boundary = page.isEmpty ? null : page.map((c) => c.createdAt).reduce((a, b) => a.isBefore(b) ? a : b);
     for (final row in _filterPendingDeletes(cached.toList())) {
-      if (_isHomeListRow(row) && !row.createdAt.isAfter(boundary) && _matchesActiveConversationFilters(row)) {
+      if (_isHomeListRow(row) &&
+          (_pendingMergeSource(row.id) || (boundary != null && !row.createdAt.isAfter(boundary))) &&
+          _matchesActiveConversationFilters(row)) {
         yield row;
       }
     }
@@ -58,7 +60,7 @@ extension _ConversationHomeFetch on ConversationProvider {
         .toSet();
     bool visible(ServerConversation conversation) =>
         !activeProcessingIds.contains(conversation.id) &&
-        !_awaitingMergeResult(conversation.id) &&
+        !_hiddenByMerge(conversation.id) &&
         !_isHiddenByDelete(conversation.id) &&
         _matchesActiveConversationFilters(conversation);
     // The fallback starts with an empty list. Rows delivered during decode
@@ -141,6 +143,36 @@ extension _ConversationHomeFetch on ConversationProvider {
   /// [since] bounds the read to rows created at or after it (the recent-rows refresh); the
   /// default reads the newest page.
   Future<_HomePage> _getConversationsFromServer({DateTime? since}) async {
+    // A page already in flight when the merge began cannot establish absence.
+    if (!_hasScopedMerges) return _readHomePage(since);
+    final pending = Map.of(_pendingMerges);
+    final generation = _sessionGeneration;
+    final revision = _conversationFetchRevision;
+    final owner = SharedPreferencesUtil().uid;
+    final origin = Env.apiBaseUrl;
+    bool current() =>
+        generation == _sessionGeneration &&
+        revision == _conversationFetchRevision &&
+        _isSignedIn() &&
+        owner == SharedPreferencesUtil().uid &&
+        origin == Env.apiBaseUrl;
+    final unfiltered = since == null &&
+        !hasActiveHomeFilter &&
+        !showDiscardedConversations &&
+        selectedEndDate == null &&
+        selectedSpeakerId == null;
+    final page = await _readHomePage(since);
+    if (page.ok && current()) {
+      await _reconcileMergePage(page, pending, unfiltered, current);
+      if (current() && _pendingMerges.isNotEmpty) await _restorePendingRows(page.items, current);
+    }
+    if (owner != SharedPreferencesUtil().uid || origin != Env.apiBaseUrl) {
+      return _packTypedConversationList(const ApiFailure(ApiProblem(ApiProblemKind.transport)));
+    }
+    return page;
+  }
+
+  Future<_HomePage> _readHomePage(DateTime? since) async {
     final typedApi = _conversationApi;
     var page = const ConversationPageHeaders();
     if (typedApi != null) {

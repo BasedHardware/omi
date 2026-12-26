@@ -17,26 +17,142 @@ extension _ConversationVisibility on ConversationProvider {
     return true;
   }
 
-  bool _awaitingMergeResult(String id) =>
-      _pendingMerges.isNotEmpty && _pendingMerges.values.any((m) => m.missing && m.ids.contains(id));
-  bool _hiddenByMerge(String id) => _mergedAwayConversationIds.contains(id) || _awaitingMergeResult(id);
+  bool get _hasScopedMerges =>
+      _pendingMerges.isNotEmpty &&
+      _mergeJournalOwner == SharedPreferencesUtil().uid &&
+      _mergeJournalOrigin == Env.apiBaseUrl;
 
-  // Missing reads alone cannot confirm a merge. The next refresh can still resolve the
-  // target or restore the originals. Keep the journal entry and the cached rows until then.
-  Future<void> _holdMissingMergeSources(String key, List<String> ids, String? targetId) async {
-    _pendingMerges[key] = (ids: List.of(ids), target: targetId, missing: true);
-    _dropListRead();
-    _searchRequestGeneration++;
-    _isLoadingConversationSearch = false;
-    conversations.removeWhere((row) => ids.contains(row.id));
-    searchedConversations.removeWhere((row) => ids.contains(row.id));
-    processingConversations.removeWhere((row) => ids.contains(row.id));
-    if (hasActiveSearch) {
-      _groupSearchConvosByDateWithoutNotify();
-    } else {
-      _groupConversationsByDateWithoutNotify();
+  bool _pendingMergeSource(String id) =>
+      _pendingMerges.isNotEmpty && _pendingMerges.values.any((m) => m.ids.contains(id));
+  bool _hiddenByMerge(String id) => _mergedAwayConversationIds.contains(id);
+
+  Future<void> _cacheHomePage(List<ServerConversation> rows, bool Function() current) async {
+    if (_pendingMerges.isNotEmpty || memoriesToDelete.isNotEmpty) {
+      final saved = {for (final row in rows) row.id: row};
+      final cached = await _conversationCacheLoader();
+      if (!current()) return;
+      for (final row in cached) {
+        if (_pendingMergeSource(row.id) || memoriesToDelete.containsKey(row.id)) {
+          saved[row.id] = saved[row.id]?.keepingTranscriptOf(row) ?? row;
+        }
+      }
+      rows = saved.values.toList();
     }
-    await _persistMergeWatches();
+    rows.removeWhere((row) => _hiddenByMerge(row.id));
+    await SharedPreferencesUtil().cacheConversations(rows);
+  }
+
+  // A cold fetch can beat the cached paint. Omission from a partial page
+  // still leaves each unresolved original available on Home.
+  Future<void> _restorePendingRows(List<ServerConversation> page, bool Function() current) async {
+    final absent = {for (final merge in _pendingMerges.values) ...merge.ids}
+      ..removeAll(page.map((row) => row.id))
+      ..removeAll(conversations.map((row) => row.id))
+      ..removeAll(processingConversations.map((row) => row.id));
+    if (absent.isEmpty) return;
+    final cached = await _conversationCacheLoader();
+    if (!current()) return;
+    for (final row in _filterPendingDeletes(cached)) {
+      if (absent.contains(row.id) &&
+          _pendingMergeSource(row.id) &&
+          _isHomeListRow(row) &&
+          _matchesActiveConversationFilters(row) &&
+          !conversations.any((c) => c.id == row.id)) {
+        conversations.add(row);
+      }
+    }
+  }
+
+  Future<bool> _missingMergeSource(String id, Duration remaining) async {
+    try {
+      final result = await _mergeConversationFetcher(id).timeout(remaining);
+      return result is ApiFailure<ServerConversation> && result.problem.kind == ApiProblemKind.notFound;
+    } catch (_) {
+      // Keep this original and its journal entry for the next refresh.
+      return false;
+    }
+  }
+
+  // Only a complete, current, unfiltered page can corroborate a missing detail.
+  // A known completed target is direct evidence even on a shorter page.
+  Future<void> _reconcileMergePage(
+      _HomePage page, Map<String, PendingConversationMerge> pending, bool unfiltered, bool Function() current) async {
+    final rows = {for (final row in page.items) row.id: row};
+    final typed = page.typed;
+    final complete = unfiltered &&
+        !page.truncated &&
+        page.page.nextCursor == null &&
+        !page.page.more(
+            storageCount: page.storageCount,
+            pageSize: ConversationProvider._conversationPageSize,
+            truncated: page.truncated) &&
+        (typed is! ApiSuccess<List<ServerConversation>> || typed.rejectedRows == 0);
+    final removed = <String>{};
+    final merged = <String>{};
+    final settled = <String>{};
+    final clock = Stopwatch()..start();
+    const budget = Duration(seconds: 4);
+    for (final entry in pending.entries) {
+      final merge = entry.value;
+      if (_pendingMerges[entry.key] != merge) continue;
+      final target = rows[merge.target];
+      if (target != null &&
+          target.status == ConversationStatus.completed &&
+          !target.isLocked &&
+          !target.deleted &&
+          !target.isMergedDonor &&
+          !merge.ids.contains(target.id)) {
+        merged.addAll(merge.ids);
+        removed.addAll(merge.ids);
+        settled.add(entry.key);
+        continue;
+      }
+      if (!complete) continue;
+      for (final id in merge.ids) {
+        if (rows.containsKey(id) || clock.elapsed >= budget) continue;
+        if (!current()) return;
+        if (await _missingMergeSource(id, budget - clock.elapsed)) removed.add(id);
+      }
+      if (merge.ids.any(removed.contains) &&
+          merge.ids.every((id) => removed.contains(id) || rows[id]?.status == ConversationStatus.completed)) {
+        settled.add(entry.key);
+      }
+    }
+    if (!current() || removed.isEmpty) return;
+    await _queueConversationPersistence(() async {
+      bool ownsRead() => current() && pending.entries.every((e) => _pendingMerges[e.key] == e.value);
+      if (!ownsRead()) return;
+      final cached = await _conversationCacheLoader();
+      if (!ownsRead()) return;
+      final saved = {
+        for (final row in cached)
+          if (!removed.contains(row.id) && !_hiddenByMerge(row.id)) row.id: row
+      };
+      // Starting the next page can supersede the first page's queued cache
+      // write. Carry its already displayed server rows into the same commit.
+      for (final row in _filterPendingDeletes([
+        for (final row in conversations)
+          if (_conversationServerLoadedIds.contains(row.id)) row,
+        ...page.items,
+      ])) {
+        if (!removed.contains(row.id) && _isHomeListRow(row)) {
+          saved[row.id] = row.keepingTranscriptOf(saved[row.id]);
+        }
+      }
+      await SharedPreferencesUtil().cacheConversations(saved.values.toList());
+      if (!ownsRead()) return;
+      _searchRequestGeneration++;
+      _isLoadingConversationSearch = false;
+      _mergedAwayConversationIds.addAll(merged);
+      conversations.removeWhere((row) => removed.contains(row.id));
+      searchedConversations.removeWhere((row) => removed.contains(row.id));
+      processingConversations.removeWhere((row) => removed.contains(row.id));
+      for (final key in settled) {
+        _mergeWatchers.remove(key)?.cancel();
+        mergingConversationIds.removeAll(_pendingMerges.remove(key)!.ids);
+      }
+      await _persistMergeWatches();
+    });
   }
 
   /// A list refresh can fail after the detail reads confirmed rollback. Restore
@@ -48,7 +164,7 @@ extension _ConversationVisibility on ConversationProvider {
         if (!ownsWatch()) return;
         final cached = await _conversationCacheLoader();
         if (!ownsWatch()) return;
-        final restored = _filterPendingDeletes(watch.releasedSources.values.toList(), releasingSources: true);
+        final restored = _filterPendingDeletes(watch.releasedSources.values.toList());
         final cacheRows = {
           for (final row in cached)
             if (!_mergedAwayConversationIds.contains(row.id)) row.id: row,
@@ -58,7 +174,10 @@ extension _ConversationVisibility on ConversationProvider {
         }
         await SharedPreferencesUtil().cacheConversations(cacheRows.values.toList());
         if (!ownsWatch()) return;
-        _pendingMerges.remove(key);
+        if (watch.sourceIds.every((id) =>
+            watch.releasedSources.containsKey(id) || SharedPreferencesUtil().isConversationDeleteConfirmed(id))) {
+          _pendingMerges.remove(key);
+        }
         _showReleasedMergeSources(watch.releasedSources);
         await _persistMergeWatches();
       });
@@ -92,7 +211,7 @@ extension _ConversationVisibility on ConversationProvider {
   }
 
   void _updateConversationProjections(ServerConversation conversation) {
-    if (_awaitingMergeResult(conversation.id)) return;
+    if (_hiddenByMerge(conversation.id)) return;
     conversation = _retainingHomeStep(conversation);
     if (conversation.isMergedDonor) _mergedAwayConversationIds.add(conversation.id);
     if (conversation.deleted || conversation.isMergedDonor) {

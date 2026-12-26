@@ -8,9 +8,8 @@ typedef MergeConversationFetcher = Future<ApiResult<ServerConversation>> Functio
 
 enum MergeRefreshReason { inconclusive, sourcesGone, sourcesReleased }
 
-/// Missing source reads can prompt a refresh, but only a completed target
-/// confirms a merge. The provider owns all
-/// list/cache mutations and supplies the account/backend generation fence.
+/// A missing source can prompt a refresh. The provider reconciles it with
+/// the current list and owns the account and backend generation checks.
 class ConversationMergeWatch {
   ConversationMergeWatch({
     required this.sourceIds,
@@ -58,7 +57,7 @@ class ConversationMergeWatch {
   bool _sawMerging = false;
   Map<String, ServerConversation> _releasedSources = const {};
 
-  /// The complete set of point reads that proved the originals were released.
+  /// Each successful point read can restore its own original after rollback.
   Map<String, ServerConversation> get releasedSources => _releasedSources;
 
   Future<void> _refreshRecovery() async {
@@ -115,7 +114,7 @@ class ConversationMergeWatch {
         }
       }
       if (completed.isNotEmpty) {
-        if (completed.length != sourceIds.length) return _recordProbe(MergeRefreshReason.inconclusive, const {});
+        if (completed.length != sourceIds.length) return _recordProbe(MergeRefreshReason.inconclusive, completed);
         // Admission marks every source merging before returning the target ID.
         // Without admission evidence, allow a lost response the full fast window.
         _recordProbe(MergeRefreshReason.sourcesReleased, completed);
