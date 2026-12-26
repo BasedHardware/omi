@@ -5,13 +5,17 @@ from __future__ import annotations
 from functools import partial
 from typing import Any, Optional
 
+from google.api_core.exceptions import Forbidden, Unauthorized
+
 from utils.batch_pipeline.projection_errors import projection_exception_transient
 from utils.sync.merge_audio import StoreRetryable, store_intake_audio
 
 
 def _retry(checkpoint: dict, error: BaseException) -> bool:
     """Retry a passing failure, and mark a lasting one so the hold is kept."""
-    if projection_exception_transient(error):
+    # The batch store waits out a refused access for a day. Recovery has no such limit, so waiting would hold the notes
+    # back for good: the words finish, and the held copy stays.
+    if projection_exception_transient(error) and not isinstance(error, (Forbidden, Unauthorized)):
         return True
     checkpoint['playback_unsaved'] = True
     return False
