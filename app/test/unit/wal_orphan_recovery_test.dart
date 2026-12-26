@@ -4024,8 +4024,13 @@ void main() {
       addTearDown(view.dispose);
       await view.refresh();
       expect(view.recordings, isEmpty);
+      // The open view reads file sizes before it shows the rows, so wait for it, not for a number of turns.
+      final shown = Completer<void>();
+      view.addListener(() {
+        if (view.recordings.length == 2 && !shown.isCompleted) shown.complete();
+      });
       await sync.recoverOrphanAudio();
-      await pumpEventQueue(times: 100);
+      await shown.future.timeout(const Duration(seconds: 10), onTimeout: () {});
       expect(
         view.recordings.length,
         2,

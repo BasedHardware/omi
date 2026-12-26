@@ -85,6 +85,10 @@ class HomeChatBarBackdrop extends StatelessWidget {
   }
 }
 
+/// The footer capsules hold their label up to this scale; past it the label stops growing instead of
+/// clipping, as the system's own tab bars do.
+TextScaler footerLabelScaler(BuildContext context) => MediaQuery.textScalerOf(context).clamp(maxScaleFactor: 1.8);
+
 /// Home's bottom bar: the Listening page's Ask Omi pill at full width, with no Pause or End beside
 /// it (a live recording's controls stay behind its Home row). Opens the chat.
 class HomeAskOmiButton extends StatelessWidget {
@@ -110,7 +114,13 @@ class HomeAskOmiButton extends StatelessWidget {
           height: kHomeChatBarHeight,
           raised: true,
           onTap: onTap,
-          child: Text(label, maxLines: 1, style: OmiType.headline, textAlign: TextAlign.center),
+          child: Text(
+            label,
+            maxLines: 1,
+            style: OmiType.headline,
+            textAlign: TextAlign.center,
+            textScaler: footerLabelScaler(context),
+          ),
         ),
       ),
     );

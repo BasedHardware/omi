@@ -47,3 +47,24 @@ double statusActionPillWidth(BuildContext context, String label) {
   painter.dispose();
   return math.max(width, kOmiMinTapTarget);
 }
+
+/// Whether [title] keeps its words whole next to the action. Otherwise the action goes under it,
+/// as it always does at the accessibility text sizes.
+bool titleFitsBesideAction(BuildContext context, String title, TextStyle titleStyle, String actionLabel, double width) {
+  final textScaler = MediaQuery.textScalerOf(context);
+  if (textScaler.scale(1) > 1.6) return false;
+  final painter = TextPainter(
+    text: TextSpan(
+      text: title,
+      style: DefaultTextStyle.of(context)
+          .style
+          .merge(titleStyle)
+          .copyWith(fontWeight: MediaQuery.boldTextOf(context) ? FontWeight.bold : null),
+    ),
+    textDirection: Directionality.of(context),
+    textScaler: textScaler,
+  )..layout();
+  final longestWord = painter.minIntrinsicWidth;
+  painter.dispose();
+  return longestWord + statusActionPillWidth(context, actionLabel) <= width;
+}

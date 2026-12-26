@@ -249,17 +249,22 @@ def test_graduated_reads_are_absent_from_deployable_roles():
         '/v1/users/me/paywall',
         '/v1/users/private-cloud-sync',
         '/v1/users/stats/chat-messages',
+        '/v2/desktop/appcast.xml',
+        '/v2/desktop/download/beta',
+        '/v2/desktop/download/latest',
+        '/v2/desktop/download/windows',
         '/v2/desktop/previews/{slug}',
         '/v2/desktop/previews/{slug}/{source_sha}',
         '/v2/desktop/releases/{release_id}',
+        '/v2/desktop/update-feed/windows',
+        '/v2/firmware/latest',
+        '/v2/firmware/stable',
+        '/v2/firmware/version',
         '/v3/memories/review-queue/{review_id}',
     }
     operations = _deployed_operations()
     assert not graduated.intersection(path for method, path in operations if method == 'GET')
     assert ('POST', '/v1/users/private-cloud-sync') in operations
-    assert ('GET', '/v2/desktop/appcast.xml') in operations
-    assert ('GET', '/v2/desktop/download/beta') in operations
-    assert ('GET', '/v2/desktop/download/latest') in operations
 
 
 def _deployed_operations():

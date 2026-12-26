@@ -429,12 +429,6 @@
     },
     {
       "rule": "sqlite3-import",
-      "path": "app/lib/services/pendant_journal/store.dart",
-      "count": 1,
-      "reason": "PendantJournalStore: no app/lib caller today (tests only). Delete it, or open it on a worker isolate, before wiring it in."
-    },
-    {
-      "rule": "sqlite3-import",
       "path": "app/lib/services/wals/wal_sqlite_store.dart",
       "count": 1,
       "reason": "Designated worker file: the WAL index store, opened only on the wal_sqlite worker and reader isolates."

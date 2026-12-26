@@ -44,6 +44,12 @@ class AppProvider extends BaseProvider {
   @visibleForTesting
   Future<bool> Function(String appId)? disableAppOverride;
 
+  /// Test seams for the owner's delete and visibility requests.
+  @visibleForTesting
+  Future<dynamic> Function(String appId)? deleteAppOverride;
+  @visibleForTesting
+  Future<bool?> Function(String appId, bool makePublic)? changeVisibilityOverride;
+
   @visibleForTesting
   Future<List<Map<String, dynamic>>> Function()? retrieveAppsGroupedOverride;
 
@@ -87,6 +93,9 @@ class AppProvider extends BaseProvider {
 
   bool isLoading = false;
   bool isSearching = false;
+
+  /// The last search could not reach the server, so an empty result does not mean no such app.
+  bool searchFailed = false;
 
   // Share an in-flight load with callers that arrive while the Apps tab is
   // being initialized. This prevents a rebuild or deep link from starting a
@@ -248,6 +257,7 @@ class AppProvider extends BaseProvider {
     searchResults = [];
     filteredApps = [];
     filters = {};
+    searchFailed = false;
     notifyListeners();
   }
 
@@ -352,6 +362,7 @@ class AppProvider extends BaseProvider {
       if (revisionBeingSearched != _latestSearchRevision) {
         return;
       }
+      searchFailed = false;
 
       searchResults = List.of(result.apps);
       final comparator = _getSortComparator();
@@ -366,6 +377,7 @@ class AppProvider extends BaseProvider {
         );
       }
     } catch (e) {
+      searchFailed = true;
       filterApps();
     }
   }
@@ -682,24 +694,24 @@ class AppProvider extends BaseProvider {
   }
 
   Future deleteApp(String appId) async {
-    var res = await deleteAppServer(appId);
+    var res = await (deleteAppOverride ?? deleteAppServer)(appId);
     if (res) {
+      // The catalog list holds public apps only; a private app is on My Apps, in the search results.
       var appIndex = apps.indexWhere((app) => app.id == appId);
       if (appIndex != -1) {
         apps.removeAt(appIndex);
         if (appIndex < appLoading.length) {
           appLoading.removeAt(appIndex);
         }
-        filteredApps.removeWhere((app) => app.id == appId);
         updatePrefApps();
-        final context = globalNavigatorKey.currentState?.context;
-        AppSnackbar.showSnackbarSuccess(
-          context != null && context.mounted ? context.l10n.appDeletedSuccessfully : 'App deleted successfully',
-        );
-        notifyListeners();
-      } else {
-        Logger.debug("Warning: Tried to delete app $appId but it wasn't found in the 'apps' list.");
       }
+      searchResults = searchResults.where((app) => app.id != appId).toList();
+      filteredApps = filteredApps.where((app) => app.id != appId).toList();
+      final context = globalNavigatorKey.currentState?.context;
+      AppSnackbar.showSnackbarSuccess(
+        context != null && context.mounted ? context.l10n.appDeletedSuccessfully : 'App deleted successfully',
+      );
+      notifyListeners();
     } else {
       final context = globalNavigatorKey.currentState?.context;
       AppSnackbar.showSnackbarError(
@@ -711,7 +723,8 @@ class AppProvider extends BaseProvider {
   }
 
   Future<void> toggleAppPublic(String appId, bool value, {String? privateSources}) async {
-    final updated = await changeAppVisibilityServer(appId, value, privateSources: privateSources);
+    final updated = await (changeVisibilityOverride?.call(appId, value) ??
+        changeAppVisibilityServer(appId, value, privateSources: privateSources));
     if (updated != true) {
       final context = globalNavigatorKey.currentState?.context;
       AppSnackbar.showSnackbarError(
@@ -726,18 +739,17 @@ class AppProvider extends BaseProvider {
     if (appIndex != -1) {
       apps[appIndex].private = !value;
       updatePrefApps();
-      var filteredIdx = filteredApps.indexWhere((app) => app.id == appId);
-      if (filteredIdx != -1) {
-        filteredApps[filteredIdx] = apps[appIndex];
-      }
-      final context = globalNavigatorKey.currentState?.context;
-      AppSnackbar.showSnackbarSuccess(
-        context != null && context.mounted
-            ? context.l10n.appVisibilityChangedSuccessfully
-            : 'App visibility changed successfully. It may take a few minutes to reflect.',
-      );
-      notifyListeners();
     }
+    for (final app in [...filteredApps, ...searchResults]) {
+      if (app.id == appId) app.private = !value;
+    }
+    final context = globalNavigatorKey.currentState?.context;
+    AppSnackbar.showSnackbarSuccess(
+      context != null && context.mounted
+          ? context.l10n.appVisibilityChangedSuccessfully
+          : 'App visibility changed successfully. It may take a few minutes to reflect.',
+    );
+    notifyListeners();
     // Refresh apps after a delay to get server-confirmed state
     _scheduleAppsRefresh();
   }
@@ -786,7 +798,8 @@ class AppProvider extends BaseProvider {
       appLoading = List.filled(apps.length, false, growable: true);
 
       // Refresh popular apps too
-      popularApps = await retrievePopularApps();
+      final popular = await (retrievePopularAppsOverride?.call() ?? retrievePopularApps());
+      if (popular.isNotEmpty) popularApps = popular;
 
       // Update filtered apps and preferences
       filterApps();

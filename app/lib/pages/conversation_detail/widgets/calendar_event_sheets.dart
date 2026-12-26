@@ -63,6 +63,7 @@ class _CalendarEventPickerSheetState extends State<CalendarEventPickerSheet> {
   List<CalendarEventLink> _events = [];
   String? _suggestedEventId;
   bool _isLoading = true;
+  bool _loadFailed = false;
   bool _isLinking = false;
   String? _linkingEventId;
 
@@ -76,6 +77,13 @@ class _CalendarEventPickerSheetState extends State<CalendarEventPickerSheet> {
     final provider = Provider.of<ConversationDetailProvider>(context, listen: false);
     final events = await provider.listCalendarEventsForPicker();
     if (!mounted) return;
+    if (events == null) {
+      setState(() {
+        _isLoading = false;
+        _loadFailed = true;
+      });
+      return;
+    }
 
     final conversation = provider.conversation;
     final conversationStart = conversation.startedAt ?? conversation.createdAt;
@@ -110,6 +118,14 @@ class _CalendarEventPickerSheetState extends State<CalendarEventPickerSheet> {
       _suggestedEventId = bestMatchId;
       _isLoading = false;
     });
+  }
+
+  void _retry() {
+    setState(() {
+      _isLoading = true;
+      _loadFailed = false;
+    });
+    _loadEvents();
   }
 
   Future<void> _linkEvent(CalendarEventLink event) async {
@@ -235,6 +251,11 @@ class _CalendarEventPickerSheetState extends State<CalendarEventPickerSheet> {
     final Widget body;
     if (_isLoading) {
       body = _buildShimmerList();
+    } else if (_loadFailed) {
+      body = Padding(
+        padding: const EdgeInsets.all(OmiSpacing.xxl),
+        child: OmiErrorState(message: context.l10n.checkConnectionTryAgain, onRetry: _retry),
+      );
     } else if (_events.isEmpty) {
       body = Padding(
         padding: const EdgeInsets.all(OmiSpacing.xxl),

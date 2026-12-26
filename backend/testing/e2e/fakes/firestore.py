@@ -23,7 +23,7 @@ from fake_firestore.document import (
 )
 from fake_firestore.query import FakeQuery
 from google.api_core.exceptions import FailedPrecondition
-from google.cloud.firestore_v1 import LastUpdateOption
+from google.cloud.firestore_v1 import DELETE_FIELD, LastUpdateOption
 from fake_firestore.transaction import FakeTransaction
 
 # Module-level singleton — set by conftest.py before backend imports.
@@ -139,7 +139,9 @@ def _patch_document_merge_preserves_subcollections():
             try:
                 document = get_by_path(self._data, self._path)
             except KeyError:
-                return _original_document_set(self, data, merge=False, timeout=timeout)
+                # A new document has nothing to delete.
+                present = {name: value for name, value in data.items() if value is not DELETE_FIELD}
+                return _original_document_set(self, present, merge=False, timeout=timeout)
 
             if not isinstance(document, dict):
                 return _original_document_set(self, data, merge=False, timeout=timeout)

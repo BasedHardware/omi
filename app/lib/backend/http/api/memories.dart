@@ -141,6 +141,7 @@ String buildMemoriesListUrl({
   int offset = 0,
   String? cursor,
   bool thisDeviceOnly = false,
+  bool includeOwnSensitive = false,
 }) {
   final base = baseUrl.endsWith('/') ? baseUrl : '$baseUrl/';
   final query = <String, String>{'limit': '$limit'};
@@ -150,6 +151,7 @@ String buildMemoriesListUrl({
     query['offset'] = '$offset';
   }
   if (thisDeviceOnly) query['device_scope'] = 'current';
+  if (includeOwnSensitive) query['include_own_sensitive'] = 'true';
   return Uri.parse('${base}v3/memories').replace(queryParameters: query).toString();
 }
 
@@ -222,11 +224,14 @@ List<Memory> _decodeMemoriesResponse(String body) {
       .toList();
 }
 
+/// [includeOwnSensitive] is for the Memories page alone: its rows can carry [Memory.ownerOnly], which
+/// only that page marks. Every other reader keeps the default.
 Future<GetMemoriesResult> getMemoriesResult({
   int limit = 100,
   int offset = 0,
   String? cursor,
   bool thisDeviceOnly = false,
+  bool includeOwnSensitive = false,
   Future<http.Response?> Function(String url, Map<String, String> headers)? send,
   ReadRetry? retry,
   Future<void> Function(GetMemoriesResult)? reportFailure,
@@ -240,6 +245,7 @@ Future<GetMemoriesResult> getMemoriesResult({
     offset: offset,
     cursor: cursor,
     thisDeviceOnly: thisDeviceOnly,
+    includeOwnSensitive: includeOwnSensitive,
   );
   final report = reportFailure ?? reportMemoriesFetchFailure;
   http.Response? reportedResponse;
@@ -268,6 +274,7 @@ Future<GetMemoriesResult> getMemoriesResult({
       limit: limit,
       offset: offset,
       cursor: cursor,
+      includeOwnSensitive: includeOwnSensitive,
       send: send,
       retry: policy,
       deadline: end,
