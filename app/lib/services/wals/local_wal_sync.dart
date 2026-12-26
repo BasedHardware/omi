@@ -1,7 +1,6 @@
-// The phone's audio ledger owns every captured byte the server has not confirmed.
-// Producers hand finished files to addExternalWal and never upload, poll or
-// delete audio on their own (CUSTODY.md). Server-held replay stages transcripts
-// separately. Accepted account deletion must purge both stores.
+// The phone ledger owns unconfirmed audio. Producers use addExternalWal and never upload or delete
+// audio themselves (CUSTODY.md). Accepted deletion clears the owner's ledger, server-held replay
+// staging and legacy pendant recordings.
 import 'package:omi/services/telemetry/capture_intervals.dart';
 import 'package:omi/services/telemetry/phone_resource_observations.dart';
 import 'package:omi/services/capture/local_stt_custody.dart';
@@ -82,6 +81,7 @@ import 'package:omi/services/wals/cv1_wal_repair.dart';
 import 'package:omi/services/experiments/cv1_wal_repair_gate.dart';
 import 'dart:typed_data';
 import 'package:omi/services/wals/deleted_account_uids.dart';
+import 'package:omi/services/wals/legacy_pendant_cleanup.dart';
 import 'package:omi/services/wals/wal_interfaces.dart';
 import 'package:omi/services/wals/sync_rate_limiter.dart';
 import 'package:omi/services/wals/sync_job_poller.dart';

@@ -65,6 +65,7 @@ extension _WalAccountPurge on LocalWalSyncImpl {
         if (!_isCurrent(generation)) break;
         await HeldReplayQueue.purge(uid);
         await _purgeCoverageWaits(uid);
+        await eraseLegacyPendantRecordings(uid);
       }
       if (!_isCurrent(generation)) {
         if (!_walReady.isCompleted) _walReady.complete();

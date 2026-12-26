@@ -95,7 +95,13 @@ Future<void> _clearFinishedDeletion(BuildContext context, String uid) async {
   final deleted = await readDeletedAccountUids();
   final owners = withDeletedAccountUid(deleted, uid);
   if (!context.mounted || SharedPreferencesUtil().uid != uid) {
-    if (uid.isNotEmpty) await saveDeletedAccountUids(owners);
+    if (uid.isNotEmpty) {
+      try {
+        await saveDeletedAccountUids(owners);
+      } finally {
+        await eraseLegacyPendantRecordings(uid);
+      }
+    }
     return;
   }
   // Read before anything clears them; the preferences wipe removes the saved devices.

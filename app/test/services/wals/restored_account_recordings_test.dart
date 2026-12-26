@@ -29,6 +29,7 @@ import 'package:omi/utils/auth/settle_deleted_account.dart';
 import 'package:omi/utils/wal_file_manager.dart';
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:sqlite3/sqlite3.dart';
 
 class _Listener implements IWalSyncListener {
   @override
@@ -309,6 +310,28 @@ void main() {
     expect(capture.restored, isEmpty);
     await settleDeletedAccount(_owner, AccountStanding.active, phone: _Phone());
     expect(capture.restored, [_owner]);
+  });
+
+  test('leaving the deletion screen erases only that owner, then launch drains a deferred owner', () async {
+    final file = File('${dir.path}/omi-pendant-v1.sqlite');
+    final db = sqlite3.open(file.path);
+    try {
+      db.execute('CREATE TABLE sources(id INTEGER PRIMARY KEY, owner TEXT NOT NULL)');
+      db.execute('INSERT INTO sources(owner) VALUES (?), (?)', [_owner, 'deferred']);
+    } finally {
+      db.dispose();
+    }
+    await saveDeletedAccountUids(['deferred']);
+    await clearFinishedDeletion(_LeftScreen());
+
+    final remaining = sqlite3.open(file.path, mode: OpenMode.readOnly);
+    try {
+      expect(remaining.select('SELECT owner FROM sources').single['owner'], 'deferred');
+    } finally {
+      remaining.dispose();
+    }
+    await restart();
+    expect(await file.exists(), isFalse);
   });
 
   test('the deletion screen holds back an older answer until it is finished', () async {

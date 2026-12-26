@@ -736,3 +736,40 @@ extension WalSqliteRows on WalSqliteStore {
           Wal.fromJson(row),
       ];
 }
+
+/// One-shot cleanup for the retired, shared pendant database. Runs off the UI isolate.
+Future<void> eraseLegacyPendantInIsolate((String, String) args) async {
+  final (filePath, owner) = args;
+  // Never recreate the retired database if another erasure already removed it.
+  final db = sqlite3.open(filePath, mode: OpenMode.readWrite);
+  try {
+    db.execute('PRAGMA secure_delete=ON');
+    db.execute('BEGIN IMMEDIATE');
+    final tables = db
+        .select("SELECT name FROM sqlite_master WHERE type='table' AND name != 'sqlite_sequence'")
+        .map((row) => row['name'] as String)
+        .toSet();
+    if (tables.contains('sources')) {
+      if (tables.contains('frames')) {
+        db.execute('DELETE FROM frames WHERE source IN (SELECT id FROM sources WHERE owner = ?)', [owner]);
+      }
+      db.execute('DELETE FROM sources WHERE owner = ?', [owner]);
+    }
+    if (tables.contains('erased')) db.execute('DELETE FROM erased WHERE owner = ?', [owner]);
+    db.execute('COMMIT');
+
+    // No writer remains in this build. Preserve unfamiliar schemas and any surviving rows.
+    for (final table in tables) {
+      if (!const {'sources', 'frames', 'erased'}.contains(table) ||
+          db.select('SELECT 1 FROM $table LIMIT 1').isNotEmpty) {
+        return;
+      }
+    }
+  } finally {
+    db.dispose();
+  }
+  for (final suffix in ['-wal', '-shm', '']) {
+    final target = File('$filePath$suffix');
+    if (await target.exists()) await target.delete();
+  }
+}
