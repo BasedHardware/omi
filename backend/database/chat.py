@@ -199,7 +199,12 @@ def add_message(
     user_ref = db.collection('users').document(uid)
     messages = user_ref.collection('messages')
     message_ref = messages.document(document_id) if document_id else messages.document()
-    set_for_account(uid, message_ref, message_data, client=db, create=True, during_grace=True)
+    try:
+        set_for_account(uid, message_ref, message_data, client=db, create=True, during_grace=True)
+    except AlreadyExists:
+        # The client sends an unanswered create again. An id made for this call can only be our own row.
+        if document_id and (message_ref.get().to_dict() or {}).get('id') != message_data.get('id'):
+            raise
     if message_data.get('sender') == 'human' and message_data.get('plugin_id', message_data.get('app_id')) == 'mentor':
         from database.proactivity_producers import record_mentor_reply
 

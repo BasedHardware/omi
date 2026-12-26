@@ -34,6 +34,7 @@ from utils.observability.reasons import (
     reason_label,
 )
 from utils.observability.transcription import bounded_client_platform
+from utils.stt import server_text
 from utils.stt.outcomes import bounded_provider
 from utils.stt.provider_stream_end import begin_stream_close
 from utils.stt.replay_delivery import abort_replay_socket
@@ -76,7 +77,7 @@ def local_preview_reason(host) -> str:
     request = host.request
     if not getattr(request, 'local_preview', False):
         return 'not_requested'
-    if not local_preview_batch_enabled():
+    if not local_preview_batch_enabled() or server_text.refused(request.uid):
         return 'kill_switch'
     if getattr(host, 'use_custom_stt', False):
         return 'custom_stt'
@@ -148,7 +149,9 @@ def preview_status_fields(host, admitted: bool) -> PreviewStatusFields:
 def renew_local_preview(host) -> bool:
     """Lease renewal: the kill switch revokes mid-session; nothing else re-admits."""
 
-    if getattr(host, 'local_preview_batch', False) and not local_preview_batch_enabled():
+    if getattr(host, 'local_preview_batch', False) and (
+        not local_preview_batch_enabled() or server_text.refused(host.request.uid)
+    ):
         revoke_local_preview(host, reason='kill_switch')
     return bool(getattr(host, 'local_preview_batch', False))
 
