@@ -444,6 +444,7 @@ server-owned question index.
 An account that has finished onboarding gets the questions only to re-record a
 profile it has stored. Apps before 1.0.552 do not send `speech_profile_redo`, so
 the stored profile alone admits them once the onboarding gate has refused.
+Reason and limits: [server fixes note](changes/2026-12-26-server-fixes.md).
 
 ### Custom STT without raw audio
 
