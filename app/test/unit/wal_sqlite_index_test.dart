@@ -100,7 +100,9 @@ void main() {
 
   group('existing install confirmed retention', () {
     const now = 1794873600;
-    Wal eligible(int i) => _row(i, status: WalStatus.synced)..syncedAt = now - 8 * 86400;
+    Wal eligible(int i) => _row(i, status: WalStatus.synced)
+      ..syncedAt = now - 8 * 86400
+      ..audioEvidence = WalAudioEvidence.serverAudio;
 
     test('indexed selection includes unloaded rows, excludes shared paths and preserves metadata', () async {
       final ready = eligible(1), shared = eligible(2), held = eligible(3)..holdForUser = true;
