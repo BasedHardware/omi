@@ -24,7 +24,7 @@ import httpx
 
 from database import redis_db
 from models.app import ChatTool
-from utils.http_client import UnsafeWebhookURLError, pinned_request, pinned_stream
+from utils.http_client import PINNED_FALLBACK_ERRORS, UnsafeWebhookURLError, pinned_request, pinned_stream
 from utils.log_sanitizer import sanitize
 import logging
 
