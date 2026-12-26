@@ -1,0 +1,4 @@
+{
+  "kind": "none",
+  "reason": "Only the connect-first onboarding, which no released version has, opened the store inside the app on iPhone."
+}

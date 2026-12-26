@@ -13,6 +13,7 @@ from database import mobile_late_metrics, record_pause_custody as custody
 from database._client import run_transactional
 from database.batch_pipeline_privacy import BatchPrivacyBlocked
 from database.batch_pipeline_store import FirestoreTransaction
+from database import record_repair_hold as repair_hold
 from database.record_producer_marker import pushd_marker_patch
 from database.sync_content_documents import LEDGER_RETENTION_DAYS
 from utils.batch_pipeline.record_producer_proof import producer_tokens_dead, leases_would_release
@@ -136,6 +137,8 @@ def finish_partial(store, path, *, reason, proof, now, register=None, preview=Fa
         if (job.get('policy') or {}).get('provider_reason') == 'byok':
             return 'byok_refused'
         tx.check_privacy(uid, (cid,), expected_generation=job['privacy_generation'])
+        if repair_hold.is_held(uid, cid):
+            return 'repair_hold'
         mark = row.get('record_audio_partial') or {}
         aged_retry = retry_aged and repair_config.jobs_enabled()
         if config.partial_barrier(row) and job.get('partial_coordinator'):
@@ -227,10 +230,12 @@ def update_run(store, pending, barrier, expected_run, run, *, now, applied=False
             or job.get('partial_run') != expected_run
         ):
             return False
-        if row.get('discarded') or (job.get('policy') or {}).get('provider_reason') == 'byok':
+        if row.get('deleted') or row.get('discarded') or (job.get('policy') or {}).get('provider_reason') == 'byok':
             return False
         require_record_audio_barrier(row, expected=barrier)
         tx.check_privacy(uid, (cid,), expected_generation=pending['privacy_generation'])
+        if repair_hold.is_held(uid, cid):
+            return False
         mark = dict(row['record_audio_partial'])
         waited_for = int(mark.get('generation') or 0)
         held = waited_for == 0 or int(mark.get('applied_generation') or 0) < waited_for

@@ -8,10 +8,11 @@ from unittest.mock import AsyncMock, Mock
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
+from firebase_admin.auth import CertificateFetchError, InvalidIdTokenError
 
 from database import apps as apps_db
 from database import apps_catalog_cache, redis_db
-from models.app import App, AppBaseModel, AppCatalogItem, ChatTool
+from models.app import App, AppBaseModel, AppCatalogItem, ChatTool, ExternalIntegration
 from models.persona_sources import short_persona_prompt
 from routers import apps as apps_router
 from routers import conversations as conversations_router
@@ -88,8 +89,6 @@ def marketplace(monkeypatch, app_doc):
         monkeypatch.setattr(module, 'get_apps_installs_count', lambda ids: {})
         monkeypatch.setattr(module, 'get_apps_reviews', lambda ids: {})
     monkeypatch.setattr(apps_utils, 'get_app_reviews', lambda app_id: {})
-    monkeypatch.setattr(apps_utils, 'get_app_money_made_amount', lambda app_id: 0)
-    monkeypatch.setattr(apps_utils, 'get_app_usage_count', lambda app_id: 0)
     monkeypatch.setattr(apps_router, 'get_is_user_paid_app', lambda app_id, uid: False)
     api = FastAPI()
     api.include_router(apps_router.router)
@@ -196,6 +195,27 @@ def test_owner_app_edit_preserves_the_mcp_connection(marketplace, app_doc, monke
     assert app_doc['approved'] is False
     assert app_doc['status'] == 'under-review'
     assert app_doc['external_integration']['mcp_oauth_tokens'] == _CREDENTIALS
+
+
+@pytest.mark.parametrize(
+    ('sent', 'saved'),
+    [
+        ({'triggers_on': 'memory_creation', 'webhook_url': ''}, 'https://hooks.example.test/in'),
+        ({'triggers_on': 'memory_creation', 'webhook_url': 'https://new.example.test'}, 'https://new.example.test'),
+        ({'webhook_url': ''}, ''),  # Without a trigger nothing is delivered, so the author may clear it.
+    ],
+)
+def test_an_edit_from_a_list_without_the_address_keeps_it(marketplace, app_doc, monkeypatch, sent, saved):
+    client, _, _ = marketplace
+    stored = {'triggers_on': 'memory_creation', 'webhook_url': 'https://hooks.example.test/in'}
+    app_doc['external_integration'] = stored
+    monkeypatch.setattr(apps_router, 'update_app_in_db', app_doc.update)
+    monkeypatch.setattr(apps_router, 'upsert_app_payment_link', lambda *args, **kwargs: None)
+    monkeypatch.setattr(apps_router, 'invalidate_approved_apps_cache', lambda: None)
+    monkeypatch.setattr(apps_router, 'delete_app_cache_by_id', lambda app_id: None)
+    response = client.patch('/v1/apps/app-1', data={'app_data': json.dumps({'external_integration': sent})})
+    assert response.status_code == 200
+    assert app_doc['external_integration']['webhook_url'] == saved
 
 
 def test_owner_price_change_updates_payment_fields_and_preserves_integration(marketplace, app_doc, monkeypatch):
@@ -504,6 +524,7 @@ _LISTS = [
     '/v1/apps?include_reviews=true',
     '/v2/apps',
     '/v2/apps?capability=chat',
+    '/v2/apps?category=utilities-and-tools',
     '/v2/apps/capability/chat/grouped',
     '/v2/apps/search',
     '/v1/approved-apps',
@@ -527,8 +548,6 @@ def app_routes(marketplace, app_doc, monkeypatch):
         username='calendar',
         twitter={'username': 'calendar'},
     )
-    monkeypatch.setattr(apps_utils, 'get_app_money_made_amount', lambda app_id: _NOT_FOR_VIEWERS['money_made'])
-    monkeypatch.setattr(apps_utils, 'get_app_usage_count', lambda app_id: _NOT_FOR_VIEWERS['usage_count'])
     monkeypatch.setattr(apps_router, 'get_app_by_id_db', lambda app_id: copy.deepcopy(app_doc))
     monkeypatch.setattr(apps_router, '_resolve_optional_viewer_uid', lambda request: state.viewer)
     for module in (apps_utils, apps_router):
@@ -914,3 +933,142 @@ def test_review_reads_leave_out_an_unused_prompt_without_reporting_credentials(m
 def test_other_prompts_are_kept(app_doc, fields):
     app = {**app_doc, 'persona_prompt': _GENERATED_PROMPT, **fields}
     assert apps_utils.redact_app_credentials(app)['persona_prompt'] == app['persona_prompt']
+
+
+_WEBHOOK, _LAST_ERROR = 'https://hooks.example.test/in', 'HTTP 500 from the fixture server'
+_PUBLIC_LISTS = [url for url in _LISTS if url.startswith(('/v2/apps', '/v1/approved')) and 'search' not in url]
+
+
+def _first_app(body):
+    """The first app anywhere in a response, whatever the list calls its groups."""
+    if isinstance(body, dict) and body.get('id') == 'app-1':
+        return body
+    parts = body.values() if isinstance(body, dict) else body if isinstance(body, list) else []
+    return next((app for app in map(_first_app, parts) if app), None)
+
+
+@pytest.fixture
+def connected_app(app_routes, app_doc, monkeypatch):
+    """Read a route as one person. The app has a server, and its last delivery failed."""
+    app_doc['external_integration']['webhook_url'] = _WEBHOOK
+    app_doc.update(disabled_reason='webhook_failures', disabled_error=_LAST_ERROR)
+
+    def verify_token(token, request=None):
+        assert request is not None  # The audit log of an admin key names its caller.
+        if not token:
+            raise ValueError('no token')
+        if token == 'crafted':
+            raise TypeError('unhashable type')
+        if token == 'no-keys':
+            raise CertificateFetchError('no keys', None)
+        if token not in ('owner', 'other'):
+            raise InvalidIdTokenError('refused')
+        return token
+
+    monkeypatch.setattr(apps_router.auth, 'verify_token', verify_token)
+
+    def read(url, viewer, token=None):
+        response = app_routes.read(url, viewer, Authorization=f'Bearer {viewer if token is None else token}')
+        return _first_app(response.json())
+
+    return read
+
+
+@pytest.mark.parametrize('url', [_DETAIL, _SUGGESTED, *_LISTS])
+def test_only_the_author_reads_the_apps_server_address_and_last_error(connected_app, url):
+    # Another person fills the shared caches first and reads them again after the author.
+    # The author gets the address from the lists too, because the phone fills its edit form from them.
+    for viewer in ('other', 'owner', 'other'):
+        app = connected_app(url, viewer)
+        is_author = viewer == 'owner'
+        assert app['external_integration']['webhook_url'] == (_WEBHOOK if is_author else '')
+        if 'disabled_error' in app:
+            assert app['disabled_error'] == (_LAST_ERROR if is_author else None)
+            assert app['disabled_reason'] == 'webhook_failures'
+        assert app['external_integration']['mcp_server_url'] == _SERVER
+
+
+# Everything another person reads of a public app whose every field has a value. A new field on App or on its
+# integration belongs in one of these sets: here if anyone may read it, in the hidden one if only its author may.
+_ANYONE_READS = set("""
+    id name uid private approved status category author description image capabilities username connected_accounts
+    external_integration rating_avg rating_count enabled trigger_workflow_memories installs score
+    proactive_notification created_at is_paid price payment_plan payment_link is_user_paid thumbnails thumbnail_urls
+    is_influencer is_popular official chat_tools source_code_url disabled disabled_reason disabled_at
+    chat_prompt persona_prompt twitter reviews user_review
+""".split())
+_HIDDEN = {*_NOT_FOR_VIEWERS, 'disabled_error'}
+_ANYONE_READS_OF_INTEGRATION = set("""
+    triggers_on setup_completed_url setup_instructions_file_path is_instructions_url auth_steps app_home_url actions
+    chat_tools_manifest_url chat_messages_enabled chat_messages_target chat_messages_notify
+    mcp_server_url mcp_sign_in_required
+""".split())
+_HIDDEN_IN_INTEGRATION = {'webhook_url'}
+
+
+@pytest.mark.parametrize('url', [_DETAIL, _SUGGESTED])
+def test_another_person_reads_exactly_these_fields(connected_app, app_doc, url):
+    app_doc.update(
+        image='https://app.example.test/icon.png',
+        connected_accounts=['calendar'],
+        score=1.0,
+        proactive_notification={'scopes': ['user_name']},
+        created_at='2026-12-01T00:00:00Z',
+        source_code_url='https://code.example.test',
+        disabled=True,
+        disabled_at='2026-12-01T00:00:00Z',
+    )
+    app_doc['external_integration'].update(
+        triggers_on='memory_creation',
+        setup_completed_url='https://app.example.test/done',
+        setup_instructions_file_path='https://app.example.test/setup',
+        auth_steps=[{'name': 'Sign in', 'url': 'https://app.example.test/sign-in'}],
+        app_home_url='https://app.example.test',
+        actions=[{'action': 'read_tasks'}],
+        chat_tools_manifest_url='https://app.example.test/tools.json',
+    )
+
+    app = connected_app(url, 'other')
+
+    def filled(values):
+        return {field for field, value in values.items() if value not in (None, '', [])}
+
+    assert filled(app) == _ANYONE_READS
+    assert filled(app['external_integration']) == _ANYONE_READS_OF_INTEGRATION
+    assert set(App.model_fields) == _ANYONE_READS | _HIDDEN
+    assert set(ExternalIntegration.model_fields) == _ANYONE_READS_OF_INTEGRATION | _HIDDEN_IN_INTEGRATION
+
+
+@pytest.mark.parametrize('token', ['', 'expired', 'no-keys', 'crafted'])
+@pytest.mark.parametrize('url', _PUBLIC_LISTS)
+def test_a_public_list_answers_whatever_token_comes_with_it(connected_app, url, token):
+    app = connected_app(url, 'owner', token)
+    assert app['external_integration']['webhook_url'] == ''
+
+
+@pytest.mark.parametrize('url', _PUBLIC_LISTS)
+def test_a_public_list_without_a_token_shows_no_server_even_for_an_app_with_no_author(
+    connected_app, app_routes, app_doc, url
+):
+    app_doc['uid'] = None
+    app = _first_app(app_routes.read(url).json())
+    assert app['external_integration']['webhook_url'] == '' and app.get('disabled_error') is None
+
+
+@pytest.mark.parametrize('url', [_DETAIL, '/v1/apps'])
+@pytest.mark.parametrize('integration', [None, {'app_home_url': 'https://home.example.test'}])
+def test_an_app_without_a_server_reads_as_before(connected_app, app_doc, url, integration):
+    app_doc['external_integration'] = integration
+    others, authors = connected_app(url, 'other')['external_integration'], connected_app(url, 'owner')
+    assert others == authors['external_integration']
+    assert (others or {}).get('webhook_url') is None
+
+
+def test_deliveries_still_know_the_server_after_other_people_read_the_app(connected_app, app_doc):
+    stored = copy.deepcopy(app_doc)
+    for url in (_DETAIL, *_LISTS):
+        connected_app(url, 'other')
+    [app] = apps_utils.get_available_apps('other')
+    assert app.external_integration.webhook_url == _WEBHOOK and app.disabled_error == _LAST_ERROR
+    assert apps_utils.get_available_app_by_id('app-1', 'other')['external_integration']['webhook_url'] == _WEBHOOK
+    assert app_doc == stored

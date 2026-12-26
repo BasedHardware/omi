@@ -1,5 +1,6 @@
 """Store one transcribed Go Batch piece as a playback chunk: create-only, and never judged by its name alone."""
 
+import functools
 import hashlib
 import io
 from typing import Any, Callable
@@ -16,6 +17,9 @@ TOLERANCE = 0.001
 # Encoding is the largest part of a save's CPU. Effort 5 takes about half the CPU of libopus's own 9, at the same size
 # and nearly the same sound.
 OPUS_COMPLEXITY = 5
+# Two connections can record different sound from the same millisecond, and a name is that millisecond. The second one
+# goes a millisecond further on, at most this many times.
+BESIDE = 5
 
 
 def retained_segments(row: dict, segments: list[dict], start: float, end: float, unit: str) -> list[dict]:
@@ -95,21 +99,43 @@ def store(
     ``on_created`` gets the object this call wrote, with its generation, and never one that was already there.
     """
     bucket = storage.get_private_cloud_sync_bucket()
-    offset = 0
+    offset = beside = 0
+    encode = functools.lru_cache(maxsize=1)(
+        lambda skipped: storage.encode_pcm_to_opus(pcm[2 * skipped :], complexity=OPUS_COMPLEXITY)
+    )
     while True:
-        at = timestamp + offset / 16000
-        result = _store_at(bucket, uid, conversation_id, at, pcm[2 * offset :], level, on_created)
-        if not isinstance(result, int):
+        at = timestamp + offset / 16000 + beside / 1000
+        result = _store_at(bucket, uid, conversation_id, at, pcm[2 * offset :], encode(offset), level, on_created)
+        if isinstance(result, int):
+            offset += result
+            if f'{timestamp + offset / 16000 + beside / 1000:.3f}' != f'{at:.3f}':
+                continue
+            result = 'conflict'  # Under a millisecond further on is the same name: the object would prove itself twice.
+        if result != 'conflict' or beside == BESIDE:
             return result
-        offset += result
-        if f'{timestamp + offset / 16000:.3f}' == f'{at:.3f}':
-            return 'conflict'  # Under a millisecond further on is the same name: the object would prove itself twice.
+        beside += 1
+
+
+def would_store(bucket, uid: str, conversation_id: str, timestamp: float, samples: int, level: str) -> str:
+    """What ``store`` would answer, estimated from start and length, without reading audio."""
+    for beside in range(BESIDE + 1):
+        at = timestamp + beside / 1000
+        found = [compare(bucket, name, at, samples) for name in names(uid, conversation_id, at, level)]
+        if (result := next((f for f in found if f), 'stored')) != 'conflict':
+            return str(result)
+    return 'conflict'
 
 
 def _store_at(
-    bucket, uid: str, conversation_id: str, timestamp: float, pcm: bytes, level: str, on_created: Callable[[Any], None]
+    bucket,
+    uid: str,
+    conversation_id: str,
+    timestamp: float,
+    pcm: bytes,
+    opus: bytes,
+    level: str,
+    on_created: Callable[[Any], None],
 ) -> str | int:
-    opus = storage.encode_pcm_to_opus(pcm, complexity=OPUS_COMPLEXITY)
     samples = len(pcm) // 2
     name, other = names(uid, conversation_id, timestamp, level)
     if (found := compare(bucket, other, timestamp, samples, pcm)) is not None:
