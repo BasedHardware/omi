@@ -949,7 +949,8 @@ def tests_for_changed_paths(
     max_hops: int | None = None,
 ) -> tuple[list[str], str]:
     full, reason = _select_paths(changed_paths, all_tests, allow_full_suite, None)
-    if max_hops is None or not full:
+    # App-only changes have no backend import edges to bound. Avoid scanning every test twice.
+    if max_hops is None or not full or all(path.startswith('app/') for path in changed_paths):
         return full, reason
 
     # Use the same fallback and guard decisions as the merge group. Even
@@ -960,6 +961,36 @@ def tests_for_changed_paths(
     # Only inspect distant tests. Common mapped or test-only diffs need
     # neither a repository-wide scan nor any extra files on the PR.
     return sorted(nearby | protected_tests(list(reachable - nearby))), reason
+
+
+def app_reader_tests(changed_paths: list[str], all_tests: list[str]) -> set[str]:
+    paths = {path for path in changed_paths if path.startswith('app/')}
+    if not paths:
+        return set()
+    tails = {path.removeprefix('app/lib/') for path in paths if path.startswith('app/lib/')}
+    # Collapse pathlib (`/`) and os.path.join (`,`) literal chains, then match path/call refs.
+    join_sep = re.compile(r"""['"]\s*(?:/|,)\s*['"]""")
+    reference = re.compile(
+        r"""(?:(?:/|\b(?:Path|open)\(|\bjoin\([^\n]*?,\s*|\bjoin\(|\b_?read_app_file\()\s*f?['"]([^'"\n]+)['"])"""
+    )
+    readers: set[str] = set()
+    for test in all_tests:
+        source = (BACKEND_DIR / test).read_text(encoding='utf-8')
+        if not any(marker in source for marker in ("'app'", '"app"', 'app/')):
+            continue
+        collapsed = join_sep.sub('/', source)
+        raw_refs = reference.findall(collapsed)
+        refs = {re.sub(r'^(?:\.\./)+', '', ref).split('{', 1)[0].rstrip('/') for ref in raw_refs}
+        has_app_lib = 'app/lib' in refs
+        if paths & refs or (
+            has_app_lib and any(t == r or t.startswith(r + '/') for t in tails for r in refs if '/' in r)
+        ):
+            readers.add(test)
+            continue
+        # Directory refs like `app/scripts` or `app/test/fixtures/storefront_v2` (exclude broad `app/lib`).
+        if any(r.startswith('app/') and r != 'app/lib' and any(p.startswith(r + '/') for p in paths) for r in refs):
+            readers.add(test)
+    return readers
 
 
 def _select_paths(
@@ -976,7 +1007,7 @@ def _select_paths(
             ):
                 return all_tests, f'{path} requires the full backend unit suite'
 
-    selected: set[str] = set()
+    selected = app_reader_tests(changed_paths, all_tests)
     # Cross-cutting cap guard: a new model endpoint must declare a funded gate.
     # Keep this separate from AREA_TESTS so unknown sources retain full-suite fallback.
     if any(

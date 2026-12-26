@@ -64,6 +64,34 @@ def selector():
     return loaded
 
 
+@pytest.mark.parametrize('max_hops', [2, None])
+@pytest.mark.parametrize(
+    ('paths', 'expected'),
+    [
+        (
+            ['app/lib/pages/home/home_deep_links.dart', 'app/lib/pages/home/page.dart'],
+            ['tests/unit/test_silent_device_push.py', 'tests/unit/test_wear_reactivation.py'],
+        ),
+        (['app/lib/services/wals/local_wal_sync.dart'], ['tests/unit/test_sync_silent_failure.py']),
+        (['app/lib/services/wals/wal_job_reconciliation.dart'], ['tests/unit/test_sync_silent_failure.py']),
+        (['app/test/fixtures/storefront_v2/free_settings.json'], ['tests/unit/test_storefront_presentation.py']),
+        (
+            ['app/scripts/mobile_store_promote.py'],
+            [
+                'tests/unit/test_app_review_config_lifecycle.py',
+                'tests/unit/test_mobile_rollout_brake.py',
+                'tests/unit/test_sync_legacy_import_ratchet.py',
+            ],
+        ),
+        (['app/lib/pages/home/widgets/quiet_payer_row.dart'], ['tests/unit/test_silent_device_push.py']),
+        (['app/lib/pages/settings/about_page.dart', 'app/lib/pages/other/home_deep_links.dart'], []),
+    ],
+)
+def test_app_readers(selector, max_hops, paths, expected):
+    selected, _ = selector['tests_for_changed_paths'](paths, selector['all_tests'], max_hops=max_hops)
+    assert selected == expected
+
+
 @pytest.mark.parametrize(
     ('path', 'expected'),
     [
@@ -355,3 +383,9 @@ def test_a_changed_people_writer_meets_its_audit_before_the_merge_queue(selector
 def test_every_audited_people_writer_is_in_the_scope_of_that_rule(selector):
     audited = json.loads((BACKEND_DIR.parent / selector['INVENTORY']).read_text())
     assert audited and all(selector['is_people_writer_audit_path'](key.split(':')[0]) for key in audited)
+
+
+def test_app_readers_using_os_path_join_are_selected_without_hardcoded_list(selector):
+    selected, _ = selector['tests_for_changed_paths'](['app/lib/backend/http/api/audio.dart'], selector['all_tests'])
+    assert 'tests/unit/test_audio_merge_tasks.py' in selected
+    assert len(selected) < 20
