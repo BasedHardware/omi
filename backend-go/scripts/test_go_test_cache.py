@@ -62,7 +62,7 @@ class RealModule(unittest.TestCase):
         self.assertNotIn("with-", cached)
         self.assertIn("package_sets.py fresh", fresh)
         self.assertIn("with-postgres.sh ./scripts/with-firestore.sh ./scripts/with-redis.sh", fresh)
-        self.assertIn("$(GO) test -race -count=1 $$packages", fresh)
+        self.assertIn("$(GO) test -race -count=1 -timeout=20m $$packages", fresh)
         self.assertRegex(makefile, r"(?m)^GO_TEST_COUNT \?=$")
         self.assertRegex(makefile, r"(?m)^check: lint ")
 

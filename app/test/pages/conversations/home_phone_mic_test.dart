@@ -1350,6 +1350,8 @@ void main() {
       final dot = tester.widget<Icon>(
           find.descendant(of: find.byKey(const Key('phone_mic_recording_pill')), matching: find.byType(Icon)));
       expect(dot.color, OmiColors.textTertiary);
+      expect(find.semantics.byLabel('Paused, Phone'), findsOneWidget);
+      expect(find.semantics.byLabel('Listening, Phone'), findsNothing);
       debugDefaultTargetPlatformOverride = null;
     });
 

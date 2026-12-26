@@ -20,13 +20,16 @@ const _missing = 'UpdateManagerDoesNotExist';
 void main() {
   const channel = 'dev.flutter.pigeon.omi_pigeon.BleHostApi.getBluetoothState';
   for (final scenario in [
-    (offOnRetry: false, resume: 'on'),
-    (offOnRetry: true, resume: 'unauthorized'),
-    (offOnRetry: false, resume: 'unknown'),
+    (offOnRetry: false, off: 'off', resume: 'on', platform: TargetPlatform.iOS),
+    (offOnRetry: true, off: 'off', resume: 'unauthorized', platform: TargetPlatform.iOS),
+    (offOnRetry: false, off: 'off', resume: 'unknown', platform: TargetPlatform.iOS),
+    (offOnRetry: false, off: 'off', resume: 'on', platform: TargetPlatform.android),
+    (offOnRetry: true, off: 'resetting', resume: 'on', platform: TargetPlatform.android),
   ]) {
     final offOnRetry = scenario.offOnRetry;
+    final platform = scenario.platform;
     testWidgets(
-        'iOS stops before acquiring an MCU manager with Bluetooth off (retry: $offOnRetry, resume: ${scenario.resume})',
+        '${platform.name} stops before acquiring an MCU manager with Bluetooth off (retry: $offOnRetry, resume: ${scenario.resume})',
         (tester) async {
       final messenger = tester.binding.defaultBinaryMessenger;
       var reads = 0;
@@ -43,10 +46,10 @@ void main() {
       final state = key.currentState!;
       messenger.setMockMessageHandler(channel, (_) async {
         reads++;
-        final initial = offOnRetry && reads == 1 ? 'on' : 'off';
+        final initial = offOnRetry && reads == 1 ? 'on' : scenario.off;
         return BleHostApi.pigeonChannelCodec.encodeMessage(<Object?>[poweredOff ? initial : scenario.resume]);
       });
-      debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
+      debugDefaultTargetPlatformOverride = platform;
       try {
         await tester.runAsync(() async {
           final directory = await Directory.systemTemp.createTemp('firmware-radio-');
@@ -176,15 +179,21 @@ void main() {
     expect(analytics.events.last.properties['failure_class'], 'upload_error');
   });
 
-  for (final (legacy, wedged, ios) in [
-    (false, true, false),
-    (true, true, false),
-    (false, false, false),
-    (true, false, false),
-    (false, false, true),
-    (true, false, true),
+  for (final (legacy, wedged, ios, radio) in [
+    (false, true, false, 'on'),
+    (true, true, false, 'on'),
+    (false, false, false, 'on'),
+    (true, false, false, 'on'),
+    (false, false, false, 'off'),
+    (true, false, false, 'off'),
+    (false, false, false, 'resetting'),
+    (false, false, true, 'off'),
+    (true, false, true, 'off'),
+    (false, false, true, 'resetting'),
   ]) {
-    testWidgets('${wedged ? 'wedged' : 'failed'} disconnect stops DFU before acquisition (legacy: $legacy, iOS: $ios)',
+    final radioOff = radio == 'off' || (radio == 'resetting' && !ios);
+    testWidgets(
+        '${wedged ? 'wedged' : 'failed'} disconnect stops DFU before acquisition (legacy: $legacy, iOS: $ios, radio: $radio)',
         (tester) async {
       final factory = _Factory(_Manager(errorCode: null), _Manager(errorCode: null));
       final provider = _DeviceProvider()..disconnect = Completer<void>();
@@ -199,7 +208,7 @@ void main() {
       final messenger = tester.binding.defaultBinaryMessenger;
       messenger.setMockMessageHandler(channel, (_) async {
         reads++;
-        return BleHostApi.pigeonChannelCodec.encodeMessage(<Object?>['off']);
+        return BleHostApi.pigeonChannelCodec.encodeMessage(<Object?>[radio]);
       });
       debugDefaultTargetPlatformOverride = ios ? TargetPlatform.iOS : TargetPlatform.android;
       try {
@@ -211,10 +220,10 @@ void main() {
         messenger.setMockMessageHandler(channel, null);
         debugDefaultTargetPlatformOverride = null;
       }
-      expect(reads, ios ? 1 : 0);
+      expect(reads, 1);
       expect(provider.preparedId, 'selected');
       expect(provider.resets, 1);
-      expect(state.updateFailure, ios ? FirmwareUpdateFailure.bluetoothOff : FirmwareUpdateFailure.install);
+      expect(state.updateFailure, radioOff ? FirmwareUpdateFailure.bluetoothOff : FirmwareUpdateFailure.install);
       expect(analytics.events.last.properties['failure_class'], 'disconnected');
       if (wedged) provider.disconnect!.complete();
       await tester.pump(const Duration(seconds: 3));
@@ -223,6 +232,32 @@ void main() {
       expect(state.archiveReads, 0);
     });
   }
+
+  testWidgets('Bluetooth turned off during the transfer is named as the reason', (tester) async {
+    final factory = _Factory(_Manager(errorCode: 'OtherError', sendProgress: true), _Manager(errorCode: null));
+    final analytics = _Analytics();
+    final key = GlobalKey<_FirmwareState>();
+    await tester.pumpWidget(InheritedProvider<DeviceProvider>.value(
+      value: _DeviceProvider(),
+      child: _FirmwareHarness(key: key, factory: factory, analytics: analytics),
+    ));
+    final messenger = tester.binding.defaultBinaryMessenger;
+    messenger.setMockMessageHandler(channel,
+        (_) async => BleHostApi.pigeonChannelCodec.encodeMessage(<Object?>[factory.first.updates == 0 ? 'on' : 'off']));
+    addTearDown(() => messenger.setMockMessageHandler(channel, null));
+    await tester.runAsync(() async {
+      final directory = await Directory.systemTemp.createTemp('firmware-midway-');
+      try {
+        final file = await File('${directory.path}/firmware.zip').writeAsBytes([1]);
+        await key.currentState!.startMCUDfu(BtDevice.empty(), zipFilePath: file.path);
+      } finally {
+        await directory.delete(recursive: true);
+      }
+    });
+    await tester.pump();
+    expect(key.currentState!.updateFailure, FirmwareUpdateFailure.bluetoothOff);
+    expect(analytics.events.last.properties['failure_class'], 'native_dfu_error');
+  });
 
   testWidgets('a transport error keeps reconnect paused until the manager releases BLE', (tester) async {
     final first = _Manager(errorCode: null);
@@ -249,7 +284,10 @@ void main() {
         expect(provider.resets, 0);
         expect(state.isInstalling, isTrue);
         release.complete();
-        await Future<void>.delayed(Duration.zero);
+        // The phone's radio is read before the failure is named.
+        for (var i = 0; i < 100 && provider.resets == 0; i++) {
+          await Future<void>.delayed(const Duration(milliseconds: 10));
+        }
         expect(first.kills, 1);
         expect(provider.resets, 1);
         expect(state.updateFailure, FirmwareUpdateFailure.install);
@@ -415,6 +453,8 @@ class _Manager extends Fake implements mcumgr.FirmwareUpdateManager {
     mcumgr.FirmwareUpgradeConfiguration configuration = const mcumgr.FirmwareUpgradeConfiguration(),
   }) async {
     updates++;
+    // Mute, name and mic gain live in the settings; an update must not reset them.
+    expect(configuration.eraseAppSettings, isFalse);
     if (emitState != null) states.add(emitState!);
     if (sendProgress) progress.add(mcumgr.ProgressUpdate(1, 2, DateTime.now()));
     if (errorCode != null) throw PlatformException(code: errorCode!);

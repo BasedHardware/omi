@@ -245,6 +245,10 @@ class ConversationDetailPageState extends State<ConversationDetailPage>
   /// Held for dispose, when the page can no longer look the provider up.
   late final ConversationDetailProvider _detailProvider;
   late final LiveConversationRefresher _liveRefresher;
+
+  /// The failed summary edit whose Try Again is on screen, and the way to take that message down.
+  UnsavedSummaryEdit? _offeredSummaryEdit;
+  VoidCallback? _dismissSummaryOffer;
   StreamSubscription<SummaryWaitAnswer>? _summaryAnswers;
   bool _isSharing = false;
   bool _reviewInterrupted = false;
@@ -652,7 +656,7 @@ class ConversationDetailPageState extends State<ConversationDetailPage>
     _routeUid = SharedPreferencesUtil().uid;
     _routeIdentityEpoch = AnalyticsManager.identityEpoch;
     AnalyticsManager.identityChanges.addListener(_onRouteIdentityChanged);
-    _detailProvider = context.read<ConversationDetailProvider>();
+    _detailProvider = context.read<ConversationDetailProvider>()..addListener(_dropStaleSummaryOffer);
     // Primed: the provider already answers with this conversation, so the first frame is the page.
     _providerInitialized = widget.primed && _detailProvider.conversationOrNull?.id == widget.conversation.id;
     _liveRefresher = LiveConversationRefresher(
@@ -704,6 +708,7 @@ class ConversationDetailPageState extends State<ConversationDetailPage>
 
       // Find the proper date and index for this conversation in the grouped conversations
       ConversationDetailPage._selectDay(provider, conversationProvider, widget.conversation);
+      provider.announceUnsavedSummaryEdit(widget.conversation.id);
 
       await provider.initConversation();
       _recordResultViewed(provider, identityEpoch);
@@ -902,6 +907,10 @@ class ConversationDetailPageState extends State<ConversationDetailPage>
     _leaving.dispose();
     WidgetsBinding.instance.removeObserver(this);
     AnalyticsManager.identityChanges.removeListener(_onRouteIdentityChanged);
+    _detailProvider.removeListener(_dropStaleSummaryOffer);
+    // The message outlives the page, and cannot be taken down while the tree is being torn down.
+    final dismissSummaryOffer = _dismissSummaryOffer;
+    if (dismissSummaryOffer != null) WidgetsBinding.instance.addPostFrameCallback((_) => dismissSummaryOffer());
     final summaryShownAt = _summaryShownAt;
     if (summaryShownAt != null && DateTime.now().difference(summaryShownAt) >= ValueMomentPaywall.summaryDwell) {
       ValueMomentPaywall.offer(PaywallMoment.ahaFirstSummary,
@@ -928,6 +937,34 @@ class ConversationDetailPageState extends State<ConversationDetailPage>
     _searchFocusNode.dispose();
     _playbackController.dispose();
     super.dispose();
+  }
+
+  /// Tells the reader about the summary edit that failed last. Try Again belongs to that edit alone.
+  void _reportUnsavedSummaryEdit() {
+    final edit = _detailProvider.lastUnsavedSummaryEdit;
+    // The provider is shared: another conversation reports its own failure when it is opened.
+    if (edit == null || edit.conversationId != widget.conversation.id) return;
+    if (!_detailProvider.canRetryUnsavedSummaryEdit(edit)) {
+      OmiFeedback.error(context, context.l10n.summaryEditChanged);
+      return;
+    }
+    _offeredSummaryEdit = edit;
+    _dismissSummaryOffer = OmiFeedback.error(
+      context,
+      context.l10n.failedToSaveCheckConnection,
+      actionLabel: context.l10n.tryAgain,
+      onAction: () => _detailProvider.retryUnsavedSummaryEdit(edit),
+    );
+  }
+
+  /// Takes Try Again down once its edit can no longer be saved as it was offered: another conversation is
+  /// open, a newer edit replaced it, or the summary changed. The last leaves the reader a choice to make.
+  void _dropStaleSummaryOffer() {
+    final edit = _offeredSummaryEdit;
+    if (edit == null || _detailProvider.canRetryUnsavedSummaryEdit(edit)) return;
+    _offeredSummaryEdit = null;
+    _dismissSummaryOffer?.call();
+    if (mounted && _detailProvider.lastUnsavedSummaryEdit == edit) _reportUnsavedSummaryEdit();
   }
 
   /// Test seam for the cancel-completes-waiter contract. Production callers use [_delay].
@@ -1578,18 +1615,16 @@ class ConversationDetailPageState extends State<ConversationDetailPage>
         currentLiveId: live?.id, liveCaptureDeviceId: live?.v3?.captureDeviceId);
   }
 
-  /// Reliability experiment instant_live_text: while this page shows the open conversation this phone
-  /// feeds, the listening connection reports its transcript as on screen, exactly as the Listening page
-  /// does. The server streams a batch-only session's audio for as long as that report stands, so the
-  /// lines start the moment the page opens. Off, this page never reports.
+  // Admission notifies CaptureProvider after enabling fallback. Tab changes also rebuild this page.
   void _syncTranscriptOnScreenReport() {
     final capture = context.read<CaptureProvider?>();
-    final want = ReliabilityExperiments.enabled('instant_live_text') &&
-        capture != null &&
+    final want = capture != null &&
+        ModalRoute.isCurrentOf(context) != false &&
+        (ReliabilityExperiments.enabled('instant_live_text') ||
+            (selectedTab == ConversationTab.transcript && capture.livePreview?.vendorFallbackActive == true)) &&
         _showsOpenConversationThisPhoneFeeds(widget.conversation, capture);
     if (want == _reportedTranscriptOnScreen) return;
     _reportedTranscriptOnScreen = want;
-    // The report notifies listeners; never do that while this widget is building.
     scheduleMicrotask(
         want ? ListenClientState.instance.capturePageOpened : ListenClientState.instance.capturePageClosed);
   }
@@ -1668,7 +1703,8 @@ class ConversationDetailPageState extends State<ConversationDetailPage>
       // latest speech came from this install, which is the same fact.
       // Reliability experiment vendor_recognizer_on_opened_app shows its merged words by the same fact.
       if (!ReliabilityExperiments.enabled('instant_live_text') &&
-          !ReliabilityExperiments.enabled('vendor_recognizer_on_opened_app')) {
+          !ReliabilityExperiments.enabled('vendor_recognizer_on_opened_app') &&
+          !preview.vendorFallbackActive) {
         return false;
       }
       final v3 = context.read<ConversationsV3Provider?>();
@@ -1682,15 +1718,15 @@ class ConversationDetailPageState extends State<ConversationDetailPage>
     if (!isVerified()) return null;
     return LivePreviewTail.continuingTranscript(
       preview: preview,
+      catchUp: preview.vendorFallbackActive && conversation.transcriptSegments.isNotEmpty
+          ? LivePreviewTail.catchUpLine
+          : null,
       coverage: LivePreviewCoverage.forFinals(conversation.transcriptSegments, startedAt),
       whenEmpty: whenEmpty,
       lines: () {
         if (!isVerified()) return const [];
         final lines = LivePreviewController.cascadeEnabled()
-            // Reliability experiment live_words_cascade: the live words of this conversation's own time
-            // range, per word, whether it is open or has ended: from its start (never before the End that
-            // preceded it) to the End that closed it. The tail then drops each word once a stored line
-            // covers its moment, or after five minutes without one.
+            // Cascade clips words to this conversation before excluding stored text.
             ? preview.wordsFor(startedAt: startedAt, until: _liveWordsUntil())
             : [
                 for (final line in preview.lines)
@@ -1902,17 +1938,19 @@ class ConversationDetailPageState extends State<ConversationDetailPage>
     // post-frame); after init, an unresolved conversation pops the route.
     final detailProvider = context.watch<ConversationDetailProvider>();
     final conversation = detailProvider.conversationOrNull;
+    _syncTranscriptOnScreenReport();
     // Another conversation page has the provider: stay as this one left off.
     if (_panes != null && !_holdsProvider) {
       if (_ownPage case final page?) return page;
     } else if (conversation != null) {
       _bound = conversation;
     }
-    context.select<CaptureProvider?, (LivePreviewController?, bool, bool, String?)>((capture) => (
+    context.select<CaptureProvider?, (LivePreviewController?, bool, bool, String?, bool)>((capture) => (
           capture?.livePreview,
           capture?.liveWordsShown ?? false,
           capture?.pendantCaptureVerified ?? false,
           capture?.verifiedLiveServerRecordingId,
+          capture?.livePreview?.vendorFallbackActive ?? false,
         ));
     final capture = context.read<CaptureProvider?>();
     final needsPreviewSetup = context.select<CaptureProvider?, bool>((c) => c?.livePreviewNeedsSetup ?? false);
@@ -1925,7 +1963,6 @@ class ConversationDetailPageState extends State<ConversationDetailPage>
           (provider) => (provider?.live?.id, provider?.live?.v3?.captureDeviceId));
     }
     _syncLiveSummaryTimer();
-    _syncTranscriptOnScreenReport();
     if (!_providerInitialized) {
       final preview = selectedTab == ConversationTab.transcript ? _livePreviewTail(widget.conversation, capture) : null;
       return Scaffold(
@@ -1986,11 +2023,14 @@ class ConversationDetailPageState extends State<ConversationDetailPage>
                 }
               },
             );
+          case 'SEGMENT_EDIT_GONE':
+            OmiFeedback.error(context, context.l10n.transcriptLineChanged);
           case 'SEGMENT_EDIT_LIMIT':
             OmiFeedback.error(context, context.l10n.transcriptEditLimitReached);
           case 'SEGMENT_EDIT_FAILED':
-          case 'SUMMARY_EDIT_FAILED':
             OmiFeedback.error(context, context.l10n.failedToSaveCheckConnection);
+          case 'SUMMARY_EDIT_FAILED':
+            _reportUnsavedSummaryEdit();
         }
       },
       showInfo: (info) {
@@ -2010,7 +2050,10 @@ class ConversationDetailPageState extends State<ConversationDetailPage>
                 detailProvider.getDisplayedSummarySelection().kind == ConversationSummaryKind.empty &&
                 summaryRetrySlotApplies(open);
             if (noticeShown) break;
-            OmiFeedback.info(context, context.l10n.summaryTranscriptionPendingBody);
+            OmiFeedback.info(
+                context,
+                TranscriptionPendingConversations.body(context.l10n, open) ??
+                    TranscriptionPendingConversations.title(context.l10n, open));
         }
       },
       child: Scaffold(
@@ -2056,10 +2099,10 @@ class ConversationDetailPageState extends State<ConversationDetailPage>
                 onTap: _closeSearchIfEmpty,
                 child: Builder(builder: (context) {
                   final experimental = ExperimentalDesign.of(context);
-                  // On a short landscape phone a fixed title and tab row leave the text too little
-                  // room. The height is the window's, not what the keyboard leaves: moving the title
-                  // while it is being edited would drop the edit.
-                  final scrolls = experimental || MediaQuery.sizeOf(context).height < 520;
+                  // On a short landscape phone, and at the accessibility text sizes on a small one, a fixed
+                  // title and tab row leave the text too little room. The height is the window's, not what
+                  // the keyboard leaves: moving the title while it is being edited would drop the edit.
+                  final scrolls = experimental || isLargeText(context) || MediaQuery.sizeOf(context).height < 520;
                   final summaryHidden = experimental && !_endKeepsPage && _hidesSummaryTab(conversation);
                   _followSummaryTab(summaryHidden);
                   final header = <Widget>[

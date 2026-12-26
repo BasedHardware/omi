@@ -85,7 +85,7 @@ def test_clearing_a_named_app_session_deletes_its_messages(monkeypatch, sessions
     monkeypatch.setattr(chat_router.chat_db, 'clear_chat', _clear_chat)
     deleted = []
     monkeypatch.setattr(chat_router.chat_db, 'delete_chat_session', lambda uid, sid: deleted.append((uid, sid)))
-    monkeypatch.setattr(chat_router, 'FileChatTool', lambda uid, sid: type('T', (), {'cleanup': lambda self: None})())
+    monkeypatch.setattr(chat_router, 'delete_session_files', lambda uid, sid: None)
     monkeypatch.setattr(
         chat_router,
         'initial_message_util',

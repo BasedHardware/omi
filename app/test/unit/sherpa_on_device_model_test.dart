@@ -208,6 +208,21 @@ void main() {
     expect(m.status.phase, OnDeviceModelPhase.notDownloaded);
   });
 
+  test('two downloads started together fetch each file once and install', () async {
+    final m = model();
+    await Future.wait([m.download(wifiOnly: true), m.download(wifiOnly: true)]);
+    expect(m.status.phase, OnDeviceModelPhase.installed);
+    expect(requests.map((r) => r.url.pathSegments.last), _bodies.keys);
+  });
+
+  test('a tap that may use mobile data still downloads while a Wi-Fi-only start is being checked', () async {
+    network = [ConnectivityResult.mobile];
+    final m = model();
+    await Future.wait([m.download(wifiOnly: true), m.download(wifiOnly: false)]);
+    expect(m.status.phase, OnDeviceModelPhase.installed);
+    expect(requests.map((r) => r.url.pathSegments.last), _bodies.keys);
+  });
+
   test('resumes a partial file with an HTTP range', () async {
     final dir = Directory('${root.path}/parakeetV3')..createSync(recursive: true);
     File('${dir.path}/encoder.int8.onnx.part').writeAsBytesSync(_bodies['encoder.int8.onnx']!.sublist(0, 7));

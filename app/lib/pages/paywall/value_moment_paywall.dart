@@ -116,12 +116,12 @@ abstract final class ValueMomentPaywall {
     );
   }
 
-  /// Paired an Omi on this phone, or [conversation] was captured by one.
+  /// This account paired an Omi on this phone, or [conversation] was captured by one.
   static bool ownsOmi(ServerConversation conversation) => pairedOmi() || capturedByOmi(conversation);
 
-  /// An Omi is saved on this phone.
+  /// This account's saved device is an Omi.
   static bool pairedOmi() {
-    final device = SharedPreferencesUtil().btDevice;
+    final device = SharedPreferencesUtil().accountSavedDevice;
     return device.id.isNotEmpty && device.type.analyticsVendor == 'omi';
   }
 

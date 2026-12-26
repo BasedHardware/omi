@@ -20,30 +20,62 @@ Future<void> showPersonNameDialog(BuildContext context, PeopleProvider provider,
   final nameController = TextEditingController(text: person?.name ?? '');
   final formKey = GlobalKey<FormState>();
 
+  var saving = false;
+  var failed = false;
+
   await showDialog(
     context: context,
-    builder: (dialogContext) => OmiAlertDialog(
-      title: person == null ? context.l10n.addNewPerson : context.l10n.editPerson,
-      content: _form(dialogContext, formKey, nameController),
-      actions: [
-        OmiDialogAction(label: context.l10n.cancel, onPressed: () => Navigator.pop(dialogContext)),
-        OmiDialogAction(
-          label: person == null ? context.l10n.add : context.l10n.save,
-          isDefault: true,
-          onPressed: () {
-            if (formKey.currentState!.validate()) {
-              final text = nameController.text;
-              final name = text[0].toUpperCase() + text.substring(1);
-              if (person == null) {
-                provider.createPersonProvider(name);
-              } else {
-                provider.updatePersonProvider(person, name);
-              }
-              Navigator.pop(dialogContext);
-            }
-          },
-        ),
-      ],
+    builder: (_) => StatefulBuilder(
+      builder: (dialogContext, setDialogState) {
+        // The dialog stays open on a failure, so the typed name is not lost with it.
+        Future<void> save() async {
+          if (!formKey.currentState!.validate()) return;
+          final text = nameController.text;
+          final name = text[0].toUpperCase() + text.substring(1);
+          setDialogState(() {
+            saving = true;
+            failed = false;
+          });
+          final saved = person == null
+              ? await provider.createPersonProvider(name) != null
+              : await provider.updatePersonProvider(person, name);
+          if (!dialogContext.mounted) return;
+          if (saved) return Navigator.pop(dialogContext);
+          setDialogState(() {
+            saving = false;
+            failed = true;
+          });
+        }
+
+        return OmiAlertDialog(
+          title: person == null ? context.l10n.addNewPerson : context.l10n.editPerson,
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              _form(dialogContext, formKey, nameController),
+              if (failed)
+                Padding(
+                  padding: const EdgeInsets.only(top: OmiSpacing.xs),
+                  child: Semantics(
+                    liveRegion: true,
+                    child: Text(
+                      dialogContext.l10n.failedToSaveCheckConnection,
+                      style: OmiType.footnote.copyWith(color: OmiColors.danger),
+                    ),
+                  ),
+                ),
+            ],
+          ),
+          actions: [
+            OmiDialogAction(label: context.l10n.cancel, onPressed: () => Navigator.pop(dialogContext)),
+            OmiDialogAction(
+              label: person == null ? context.l10n.add : context.l10n.save,
+              isDefault: true,
+              onPressed: saving ? null : save,
+            ),
+          ],
+        );
+      },
     ),
   );
 }
