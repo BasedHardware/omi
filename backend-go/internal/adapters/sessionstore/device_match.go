@@ -52,8 +52,10 @@ func (s *Store) markInitialization(ctx context.Context, a queue.Admitting, row *
 	var marked bool
 	err = pg.InTx(ctx, s.pool, func(tx pgx.Tx) error {
 		if target != nil {
-			// The session before its chunk (see README, "Lock order").
-			if _, lockErr := tx.Exec(ctx, "SELECT FROM sessions WHERE uid=$1 AND session_id=$2 FOR NO KEY UPDATE", row.UID, row.ID); lockErr != nil {
+			// The session before its chunk, but not once it is deleted: its cleanup
+			// removes the chunks first (README, "Lock order").
+			held, lockErr := tx.Exec(ctx, "SELECT FROM sessions WHERE uid=$1 AND session_id=$2 AND deleted_at IS NULL FOR NO KEY UPDATE", row.UID, row.ID)
+			if lockErr != nil || held.RowsAffected() == 0 {
 				return lockErr
 			}
 			var since *time.Time

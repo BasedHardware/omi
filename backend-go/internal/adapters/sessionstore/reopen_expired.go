@@ -104,6 +104,10 @@ func (s *Store) reopenExpired(ctx context.Context, tx pgx.Tx, row, c session.Chu
 	if !s.SecondTranscriber || row.State != session.Failed || c.State != session.Pending {
 		return row, false, nil
 	}
+	// Here and in reopenFailed, the session before its chunk (README, "Lock order").
+	if err := lockSessionsOf(ctx, tx, c.UID, []session.IdempotencyKey{c.Key}); err != nil {
+		return row, false, err
+	}
 	var deleted bool
 	err := tx.QueryRow(ctx, reopenExpiredSQL, c.UID, c.Key, c.Route, c.Object.URI, c.Object.Generation, c.Metadata, c.HeldCopy).Scan(&deleted)
 	if errors.Is(err, pgx.ErrNoRows) {

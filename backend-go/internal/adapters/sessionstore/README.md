@@ -44,8 +44,8 @@ together uses `SKIP LOCKED` on both. The tests are in `lock_order_test.go` and `
 
 Three places go back, each for a stated reason:
 
-- A statement that reopens a failed chunk may touch its session last: every other writer that takes a failed chunk of
-  a live session holds `queue_tenants` or has no session to wait for.
+- The recovery of interrupted work (`recover.go`) reopens a failed chunk and touches its session last. It takes only
+  published sessions, and the one writer that takes a failed chunk while it holds a session is a first publication.
 - A release corrects the month's reservation for finished chunks, then takes waiting ones. A settle holds neither
   kind, and every other writer of both holds `queue_tenants`, except the cleanup below.
 - The cleanup of a deleted session removes its chunks one by one, gives back what each one reserved, and removes the

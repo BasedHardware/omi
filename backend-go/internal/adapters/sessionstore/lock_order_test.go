@@ -243,21 +243,76 @@ func (matchingWriter) MatchDevice(context.Context, queue.Admitting, session.Sess
 	return "live", nil
 }
 
-// The first publication attempt saves its device match on the first chunk and then marks the session.
+// firstPublication saves its device match on the session's first chunk and then marks the session.
+func (b lockBench) firstPublication(id string) func(context.Context) error {
+	return func(ctx context.Context) error {
+		row := session.Session{UID: "owner", ID: id, Kind: session.ExternalUpload}
+		row.Metadata.ClientDeviceID = "ios_12345678"
+		_, err := b.markInitialization(ctx, b.a, &row, matchingWriter{}, false)
+		return err
+	}
+}
+
 func TestAFirstPublicationAndASettleTakeTheirLocksInOneOrder(t *testing.T) {
 	withLockBench(t, func(b lockBench) {
 		held := b.granted(session.ExternalUpload)
 		settled, marked := b.race(held.Chunk.SessionID, func(ctx context.Context) error { return b.settleWords(ctx, held) },
-			func(ctx context.Context) error {
-				row := session.Session{UID: "owner", ID: held.Chunk.SessionID, Kind: session.ExternalUpload}
-				row.Metadata.ClientDeviceID = "ios_12345678"
-				_, err := b.markInitialization(ctx, b.a, &row, matchingWriter{}, false)
-				return err
-			})
+			b.firstPublication(held.Chunk.SessionID))
 		if settled != nil || marked != nil {
 			t.Fatalf("settle: %v; first publication: %v", settled, marked)
 		}
 		b.settled()
+	})
+}
+
+// The phone sends a failed first chunk again while the words of a later one are first published.
+func TestAFirstPublicationAndAReopenedChunkTakeTheirLocksInOneOrder(t *testing.T) {
+	for name, failed := range map[string]string{
+		"the GPU failed": "settled_at=NULL",
+		"the hold ended": "settled_at=now(),allowance_deadline=now()-interval '1 hour'",
+	} {
+		t.Run(name, func(t *testing.T) {
+			withLockBench(t, func(b lockBench) {
+				b.SecondTranscriber = true
+				held := b.granted(session.ExternalUpload)
+				if _, err := b.pool.Exec(t.Context(), `UPDATE session_chunks SET state='failed',authorized_at=NULL,reservation=NULL,reserved_at=NULL,lease_until=NULL,`+failed); err != nil {
+					t.Fatal(err)
+				}
+				marked, sent := b.race(held.Chunk.SessionID, b.firstPublication(held.Chunk.SessionID),
+					func(ctx context.Context) error { return b.upload(ctx, session.ExternalUpload, 100) })
+				var state string
+				if err := b.pool.QueryRow(t.Context(), "SELECT state FROM session_chunks").Scan(&state); err != nil {
+					t.Fatal(err)
+				}
+				if marked != nil || sent != nil || state != "pending" {
+					t.Fatalf("first publication: %v; upload: %v; chunk %s", marked, sent, state)
+				}
+			})
+		})
+	}
+}
+
+// The cleanup of a deleted session holds its chunks and wants the session last.
+func TestAFirstPublicationLeavesADeletedSessionToItsCleanup(t *testing.T) {
+	withLockBench(t, func(b lockBench) {
+		id := b.granted(session.ExternalUpload).Chunk.SessionID
+		if _, err := b.pool.Exec(t.Context(), "UPDATE sessions SET deleted_at=now()"); err != nil {
+			t.Fatal(err)
+		}
+		if err := pg.InTx(t.Context(), b.pool, func(tx pgx.Tx) error {
+			if _, err := tx.Exec(t.Context(), "DELETE FROM session_chunks"); err != nil {
+				return err
+			}
+			limited, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+			defer cancel()
+			if err := b.firstPublication(id)(limited); err != nil {
+				t.Errorf("first publication: %v", err)
+			}
+			_, err := tx.Exec(t.Context(), "DELETE FROM sessions")
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
 	})
 }
 
