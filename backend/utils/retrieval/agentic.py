@@ -81,6 +81,7 @@ from utils.retrieval.safety import (
     AgentSafetyGuard,
     CollectedContextReady,
     SafetyGuardError,
+    ToolLimitReached,
     fit_within_budget,
     provider_fallback_reason,
     should_retry_provider_error,
@@ -481,12 +482,12 @@ async def execute_independent_tool_calls(
     """Validate sequentially, run independent tools concurrently, preserve order.
 
     Returns the provider-shaped tool results, or ``None`` when a hard safety
-    limit ended the stream. ``CollectedContextReady`` stubs remaining calls so
-    the model can answer from already-collected conversations.
+    limit ended the stream. ``CollectedContextReady`` and ``ToolLimitReached`` stub
+    the remaining calls so the model can answer from what it already has.
     """
     collected = _collected_results_from_config(configurable)
     validated: list = []
-    stub_after = False
+    stub: Optional[str] = None
     for call in tool_calls:
         # A cost/context fence may prevent this explicit read from running.
         # Collected summaries alone must not become transcript evidence.
@@ -499,7 +500,11 @@ async def execute_independent_tool_calls(
                 await callback.put_thought(warning)
             validated.append(call)
         except CollectedContextReady:
-            stub_after = True
+            stub = _COLLECTED_CONTEXT_TOOL_STUB
+            break
+        except ToolLimitReached:
+            logger.warning('Safety Guard: tool call limit reached, answering from gathered results')
+            stub = BUDGET_SYNTHESIS_INSTRUCTION
             break
         except SafetyGuardError as error:
             await put_outcome_text(callback, full_response, f'\n\n{str(error)}')
@@ -550,9 +555,9 @@ async def execute_independent_tool_calls(
             return None
         tool_results.append(result_factory(call, result))
 
-    if stub_after:
+    if stub is not None:
         for call in tool_calls[len(validated) :]:
-            tool_results.append(result_factory(call, _COLLECTED_CONTEXT_TOOL_STUB))
+            tool_results.append(result_factory(call, stub))
 
     return tool_results
 
@@ -969,6 +974,7 @@ async def _run_openai_agent_stream(
 
     producer_started_at = asyncio.get_running_loop().time()
     loop_iteration = 0
+    tools_spent = False
 
     while True:
         loop_iteration += 1
@@ -1019,7 +1025,7 @@ async def _run_openai_agent_stream(
                 finally:
                     if usage_token is not None:
                         reset_usage_context(usage_token)
-                tool_calls = openai_tool_calls(chunks)
+                tool_calls = [] if tools_spent else openai_tool_calls(chunks)
                 break
             except Exception as error:
                 elapsed = asyncio.get_running_loop().time() - producer_started_at
@@ -1104,12 +1110,16 @@ async def _run_openai_agent_stream(
         }
         messages.append(assistant_message)
         messages.extend(tool_results)
+        if any(result['content'] == BUDGET_SYNTHESIS_INSTRUCTION for result in tool_results):
+            # One last call that can only answer, in the user's own language.
+            tools_spent = True
+            chat_model = base_model.bind(tools=tool_schemas, tool_choice='none', max_completion_tokens=8192)
 
     logger.info('Safety Guard final stats: %s', safety_guard.get_stats())
     return await end_with_answer_guarantee(callback, full_response, 'openai')
 
 
-from utils.retrieval.shaped_chat import run_shaped_chat_stream as _run_shaped_chat_stream
+from utils.retrieval.shaped_chat import BUDGET_SYNTHESIS_INSTRUCTION, run_shaped_chat_stream as _run_shaped_chat_stream
 
 
 class _ShadowCallback:
