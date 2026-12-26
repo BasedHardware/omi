@@ -1031,6 +1031,11 @@ retries. Previously consumed source receipts are refused rather than merged agai
 restart, cache and
 release verification.
 
+If the owner deletes the merged card before the merge is over, its sources are deleted with it, also when the merge is
+rolled back or resumed. Under a legal hold they are hidden and kept. While the delete mark can't be read, the sources stay
+held and the sweeper tries again. A merged card that is gone without a mark, or that another merge took in, never deletes
+its sources. Details: [a resumed merge](changes/2026-12-25-merge-cleanup-deleted-card.md).
+
 ### P4: grounded task descriptions and valid conversation sources
 
 The notes extraction call asks for self-contained actions and outcomes, using cited context and P2's shared speaker-role projection. No
