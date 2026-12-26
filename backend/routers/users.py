@@ -35,8 +35,6 @@ from database import (
     rpc_deadline,
     users as users_db,
 )
-import database.device_pairing_state as device_pairing_state_db
-import database.first_omi_use as first_omi_use_db
 from database.pendant_journal_erasure import revoke_journal_recordings
 from database.account_deletion_marker import account_deletion_blocks_user_work
 from omi_logging import trace_context
@@ -105,6 +103,7 @@ from database.users import *
 from models.conversation import Conversation
 from models.geolocation import Geolocation, GeolocationInput, validated_geolocation_or_none
 from utils.conversations.factory import deserialize_conversation, deserialize_conversations
+from utils.conversations.pairing_state import read_or_record_pairing
 from models.other import Person, CreatePerson
 from typing import Optional
 from datetime import datetime, time, timedelta
@@ -174,7 +173,7 @@ from database import (
     speaker_evidence_verification as evidence_verification,
 )
 from database.speaker_evidence_verification import observe_sweep
-from utils.executors import db_executor, erasure_executor, llm_executor, run_blocking, submit_with_context
+from utils.executors import db_executor, erasure_executor, llm_executor, run_blocking
 from utils.hidden_paywall_signups import start_hidden_signup_check
 from utils.http_client import UnsafeWebhookURLError, safe_request_target
 from utils.log_sanitizer import sanitize
@@ -3046,14 +3045,6 @@ async def device_pairing_state(
     uid: str = Depends(auth.get_current_user_uid),
 ):
     """Read or idempotently record server-side pairing state for a pendant device."""
-    state = await run_blocking(
-        db_executor,
-        device_pairing_state_db.get_or_update_device_pairing_state,
-        uid,
-        body.device_key,
-        firmware_version=body.firmware_version,
-        mark_paired=body.mark_paired,
+    return await read_or_record_pairing(
+        uid, body.device_key, firmware_version=body.firmware_version, mark_paired=body.mark_paired
     )
-    if state['first_device_paired_at']:
-        submit_with_context(db_executor, first_omi_use_db.remember_first_omi_use, uid)  # The app does not wait.
-    return state

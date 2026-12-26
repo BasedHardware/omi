@@ -12,11 +12,12 @@ from types import SimpleNamespace
 from google.api_core.exceptions import DeadlineExceeded, ServiceUnavailable
 import pytest
 
-from database import first_omi_use
+from database import device_pairing_state, first_omi_use
 from models.pre_pairing_quarantine import FIRST_USE_CHECKED_FIELD, FIRST_USE_FIELD, PairingDates, anchor_for
 from routers import users
 from services.users import data_export
 from tests.unit.test_pre_pairing_untrusted_quarantine import _FakeTx
+from utils.conversations import pairing_state
 from utils.conversations.media_disclosure import PAIRING_FIELDS, pairing_allows
 from utils.conversations.pre_pairing_quarantine import resolve_pairing_anchor, should_quarantine_derived
 
@@ -209,14 +210,14 @@ def test_only_the_accounts_own_recording_with_a_trusted_clock_is_a_first_use(red
 @pytest.mark.parametrize('mark_paired', [False, True])
 def test_the_route_answers_without_waiting_for_the_look(monkeypatch, mark_paired):
     state = {'previously_paired': True, 'first_device_paired_at': NOW.isoformat()}
-    monkeypatch.setattr(users.device_pairing_state_db, 'get_or_update_device_pairing_state', lambda *_, **__: state)
+    monkeypatch.setattr(device_pairing_state, 'get_or_update_device_pairing_state', lambda *_, **__: state)
     started, release = threading.Event(), threading.Event()
 
     def slow(uid):
         started.set()
         release.wait(30)
 
-    monkeypatch.setattr(users.first_omi_use_db, 'remember_first_omi_use', slow)
+    monkeypatch.setattr(first_omi_use, 'remember_first_omi_use', slow)
     body = users.DevicePairingStateRequest(device_key='AA:BB', mark_paired=mark_paired)
     try:
         assert asyncio.run(users.device_pairing_state(body, uid=UID)) == state
@@ -227,8 +228,8 @@ def test_the_route_answers_without_waiting_for_the_look(monkeypatch, mark_paired
 
 def test_the_route_does_not_look_while_no_pairing_is_stored(monkeypatch):
     state = {'previously_paired': False, 'first_device_paired_at': None}
-    monkeypatch.setattr(users.device_pairing_state_db, 'get_or_update_device_pairing_state', lambda *_, **__: state)
-    monkeypatch.setattr(users, 'submit_with_context', lambda *_: pytest.fail('looked'))
+    monkeypatch.setattr(device_pairing_state, 'get_or_update_device_pairing_state', lambda *_, **__: state)
+    monkeypatch.setattr(pairing_state, 'submit_with_context', lambda *_: pytest.fail('looked'))
     asyncio.run(users.device_pairing_state(users.DevicePairingStateRequest(device_key='AA:BB'), uid=UID))
 
 
