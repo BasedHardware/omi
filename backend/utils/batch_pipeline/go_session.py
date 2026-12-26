@@ -498,8 +498,9 @@ def usage(uid):
 def waiting(uid):
     """``{period: seconds}``, the most ``usage`` can still grow by without a new upload, or None from an older workerd."""
     reply = _call('GET', WAITING_PATH, uid, timeout=5, token_timeout=2)
-    known = isinstance(reply, dict) and reply.get('version') == 1 and isinstance(reply.get('waiting'), dict)
-    return reply['waiting'] if known else None
+    if not (isinstance(reply, dict) and reply.get('version') == 1 and isinstance(reply.get('waiting'), dict)):
+        return None
+    return reply['waiting']
 
 
 def native_record_ready(uid: str, *, declared_server_batch=False) -> bool:

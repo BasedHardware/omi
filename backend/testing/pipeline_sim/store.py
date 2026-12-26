@@ -61,7 +61,7 @@ from database.batch_pipeline_store import (
     is_policy_hold,
     is_queue_dispositioned,
 )
-from utils.batch_pipeline.held_terminal import HELD_STATES, may_come_back
+from utils.batch_pipeline.held_terminal import HELD_FIELDS, HELD_STATES, may_come_back
 from utils.batch_pipeline.input_retention import sync_input_age_deleted
 
 # Mirrors the recovery protocol's state names without binding to its enum.
@@ -141,7 +141,8 @@ def unsettled_pieces(rows, owner_key: str, limit: int) -> list[str]:
     published = [k for t, k, r in owned if t == 'results' and r.get('projection_state') in PROJECTION_OBLIGATION_STATES]
     held = [row for table, _, row in owned if table == 'jobs' and row.get('state') in HELD_STATES]
     held.sort(key=lambda row: (row['capture_at'], row['segment_id']))
-    return published[:limit] + may_come_back([(row['segment_id'], row) for row in held])
+    selected = [(row['segment_id'], {key: row[key] for key in HELD_FIELDS if key in row}) for row in held]
+    return published[:limit] + may_come_back(selected)
 
 
 def protected_page(rows, state, now, limit, *, owner_key=None, priority=None, after=None):

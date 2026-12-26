@@ -283,7 +283,7 @@ def place(row: dict) -> tuple[float, str]:
 
 def load(tx, table: str, keys) -> None:
     """Read these together where the store can, instead of one by one when each is asked for."""
-    prefetch = getattr(tx, 'prefetch', None)
+    prefetch = getattr(tx, '_prefetch', None)
     if prefetch:
         prefetch(table, keys)
 

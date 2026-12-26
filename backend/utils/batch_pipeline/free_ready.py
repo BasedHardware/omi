@@ -156,7 +156,7 @@ def _recording(
                     return rows, whole and not more
             rows.append(row)
             if not measured(row):  # The checks refuse it for good. If they do not, how much would go cannot be told.
-                whole = whole and row is not job and early(row) not in (None, *TEMPORARY)
+                whole = whole and early(row) not in (None, *TEMPORARY)
                 end = max(end, row['capture_at'])
                 continue
             whole = whole and len(rows) <= MAX_ROWS and (row is job or early(row) not in TEMPORARY)

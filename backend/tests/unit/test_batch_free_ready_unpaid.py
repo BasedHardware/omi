@@ -329,6 +329,17 @@ def test_a_piece_of_the_same_upload_that_cannot_come_back_does_not_count(asks):
     assert owed(asks) == COMES
     asks.store.rows['jobs', 'f']['recovery'] = {}
     assert owed(asks) == {'u9': {'2026-12': 120 * MINUTE}}
+    for state in NEVER:
+        asks.store.rows['jobs', 'f']['state'] = state
+        assert owed(asks) == COMES, state
+
+
+def test_a_piece_let_through_keeps_its_minutes_when_its_audio_goes(asks):
+    """Sent again by an operator, it goes without a second look."""
+    its_audio_was_deleted(asks)
+    assert owed(asks) == {}
+    let_through_before(asks, None)
+    assert owed(asks) == COMES
 
 
 def queued_after_the_release_began(world, row):
@@ -755,10 +766,19 @@ def test_one_clock_covers_the_whole_read(asks, monkeypatch):
     assert unpaid.read(asks.store, OWNER, asks.now) is False and not unpaid._answers
 
 
+def test_the_rows_are_read_in_what_is_left_of_that_time(asks, monkeypatch):
+    clock, deadlines = iter([100.0, 500.0]), []
+    monkeypatch.setattr(unpaid, 'monotonic', lambda: next(clock))
+    seen = lambda body, deadline: deadlines.append(deadline) or asks.store.run(body)
+    monkeypatch.setattr(asks.store, 'run_read_only', seen, raising=False)
+    owed(asks)
+    assert deadlines == [100 + unpaid.READ_SECONDS]
+
+
 def test_the_rows_of_the_uploads_are_read_together(asks, monkeypatch):
     piece(asks, siblings=['g', 'g2'])
     asked = []
-    monkeypatch.setattr(MemoryTransaction, 'prefetch', lambda _, table, keys: asked.append((table, set(keys))), False)
+    monkeypatch.setattr(MemoryTransaction, '_prefetch', lambda _, table, keys: asked.append((table, set(keys))), False)
     owed(asks)
     assert asked[1:] == [('jobs', {'g', 'g2'}), ('results', {'g', 'g2'}), ('intakes', {'job-u9'})]
 
@@ -772,6 +792,6 @@ def test_rows_read_together_come_in_pages_and_only_once():
 
     table = SimpleNamespace(document=lambda key: key)
     tx = FirestoreTransaction(SimpleNamespace(collection=lambda name: table, get_all=get_all), 'ns', object())
-    tx.prefetch('jobs', [str(n) for n in range(650)])
-    tx.prefetch('jobs', ['1', '2', '650'])
+    tx._prefetch('jobs', [str(n) for n in range(650)])
+    tx._prefetch('jobs', ['1', '2', '650'])
     assert pages == [(300, {}), (300, {}), (50, {}), (1, {})] and tx.get('jobs', '649') == {'state': 'ready'}

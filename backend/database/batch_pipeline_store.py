@@ -215,7 +215,7 @@ class FirestoreTransaction:
             )
         return self.client.collection(f'{self.namespace}_{table}').document(key)
 
-    def prefetch(self, table: str, keys) -> None:
+    def _prefetch(self, table: str, keys) -> None:
         """Populate this transaction's point-read cache. BatchGet returns rows in arbitrary order."""
         refs = [self._ref(table, key) for key in dict.fromkeys(keys) if (table, key) not in self.cache]
         for start in range(0, len(refs), PREFETCH_ROWS):

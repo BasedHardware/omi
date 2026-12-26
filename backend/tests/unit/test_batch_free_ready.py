@@ -296,8 +296,12 @@ def test_a_piece_without_a_length_does_not_stop_the_account(world, broken, field
     world.piece('next', DEC + 5 * 3600, 10, upload='u3')
     row = world.store.rows['jobs', broken]
     row[field] = value
-    rows, whole = free_ready._recording(world.tx(), {}, world.store.rows['jobs', 'a'], lambda row: None, whole=True)
-    assert not whole and [row['segment_id'] for row in rows] == ['a', 'b', 'c'], 'its length is not guessed'
+    for reason in (None, *checks.TEMPORARY):  # Not refused for good.
+        early = {broken: reason}.get
+        rows, whole = free_ready._recording(
+            world.tx(), {}, world.store.rows['jobs', 'a'], lambda row: early(row['segment_id']), whole=True
+        )
+        assert not whole and [row['segment_id'] for row in rows] == ['a', 'b', 'c'], 'its length is not guessed'
     if field == 'projection_binding' and broken != 'a':  # Not refused by the first checks: its recording waits.
         assert world.drain() == ['next'] and world.passed() == ['free_unfinished']
         return
@@ -570,6 +574,19 @@ def test_an_upload_of_too_many_pieces_does_not_stop_the_account(world, monkeypat
         world.piece(name, DEC + index * 3600, 1, siblings=names)
     world.piece('next', DEC + 9 * 3600, 1, upload='u2')
     assert world.drain() == ['next'] and world.passed() == ['free_unfinished'] * 3
+    monkeypatch.setattr(free_ready, 'MAX_SIBLINGS', 3)
+    assert world.drain() == names
+
+
+def test_a_piece_without_a_length_is_not_asked_where_it_ends(world):
+    """A parked piece of the account makes the release look at the ends of the recording."""
+    for index, name in enumerate('abc'):
+        world.piece(name, DEC + index * MINUTE, 1, upload=f'u-{name}')
+    world.store.rows['jobs', 'c']['duration_seconds'] = None
+    world.piece('q', DEC - 5 * 3600, 1, upload='u2')
+    world.store.rows['jobs', 'q'].update(PARKED)
+    world.put('allowance_holds', KEY, {'held_count': 1})
+    assert world.drain() == ['a', 'b'] and world.passed() == ['malformed']
 
 
 @pytest.mark.parametrize('state', ['provider_pending', 'result_ready'])
