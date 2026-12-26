@@ -25,7 +25,7 @@
         "description": "Title for delete confirmation dialog"
     },
     "conversationDeleteCloudWarning": "ಕ್ಲೌಡ್ ಪ್ರತಿಗಳನ್ನು ನಿಮ್ಮ ಖಾತೆ ಮತ್ತು ಸಿಂಕ್ ಮಾಡಿದ ಎಲ್ಲಾ ಸಾಧನಗಳಿಂದ ಅಳಿಸಲಾಗುತ್ತದೆ. ರದ್ದುಮಾಡುವ ಅವಧಿ ಮುಗಿದ ನಂತರ ಅವುಗಳನ್ನು ಮರಳಿ ಪಡೆಯಲು ಸಾಧ್ಯವಿಲ್ಲ.",
-    "deleteConversationMessage": "ನೀವು ಬರೆದ ಅಥವಾ ಸಂಪಾದಿಸಿದ ಸ್ಮೃತಿಗಳನ್ನು ಹೊರತುಪಡಿಸಿ, ಸಂಬಂಧಿತ ಸ್ಮೃತಿಗಳೂ ಅಳಿಸಲ್ಪಡುತ್ತವೆ.",
+    "deleteConversationMessage": "ಸಂಬಂಧಿತ ಕಾರ್ಯಗಳು, ಆಡಿಯೊ ಮತ್ತು ಸ್ಮೃತಿಗಳನ್ನೂ ಅಳಿಸಲಾಗುತ್ತದೆ. ನೀವು ಬರೆದ ಅಥವಾ ಸಂಪಾದಿಸಿದ ಸ್ಮೃತಿಗಳು ಉಳಿಯುತ್ತವೆ.",
     "@deleteConversationMessage": {
         "description": "Message for delete confirmation dialog"
     },
@@ -10554,7 +10554,7 @@
     "discardChangesMessage": "ನಿಮ್ಮ ಉಳಿಸದ ಬದಲಾವಣೆಗಳು ಕಳೆದುಹೋಗುತ್ತವೆ.",
     "pause": "ವಿರಾಮ",
     "deleteConversationsTitle": "{count, plural, =1{1 ಸಂಭಾಷಣೆಯನ್ನು ಅಳಿಸುವುದೇ?} other{{count} ಸಂಭಾಷಣೆಗಳನ್ನು ಅಳಿಸುವುದೇ?}}",
-    "deleteConversationsMessage": "ನೀವು ಬರೆದ ಅಥವಾ ಸಂಪಾದಿಸಿದ ಸ್ಮೃತಿಗಳನ್ನು ಹೊರತುಪಡಿಸಿ, ಸಂಬಂಧಿತ ಸ್ಮೃತಿಗಳೂ ಅಳಿಸಲ್ಪಡುತ್ತವೆ.",
+    "deleteConversationsMessage": "ಸಂಬಂಧಿತ ಕಾರ್ಯಗಳು, ಆಡಿಯೊ ಮತ್ತು ಸ್ಮೃತಿಗಳನ್ನೂ ಅಳಿಸಲಾಗುತ್ತದೆ. ನೀವು ಬರೆದ ಅಥವಾ ಸಂಪಾದಿಸಿದ ಸ್ಮೃತಿಗಳು ಉಳಿಯುತ್ತವೆ.",
     "conversationsDeletedCount": "{count, plural, =1{1 ಸಂಭಾಷಣೆ ಅಳಿಸಲಾಗಿದೆ} other{{count} ಸಂಭಾಷಣೆಗಳನ್ನು ಅಳಿಸಲಾಗಿದೆ}}",
     "conversationsMovedCount": "{count, plural, =1{1 ಸಂಭಾಷಣೆ ಸರಿಸಲಾಗಿದೆ} other{{count} ಸಂಭಾಷಣೆಗಳನ್ನು ಸರಿಸಲಾಗಿದೆ}}",
     "failedToMoveConversations": "ಸಂಭಾಷಣೆಗಳನ್ನು ಸರಿಸಲು ಸಾಧ್ಯವಾಗಲಿಲ್ಲ",

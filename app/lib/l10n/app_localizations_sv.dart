@@ -39,7 +39,7 @@ class AppLocalizationsSv extends AppLocalizations {
 
   @override
   String get deleteConversationMessage =>
-      'Tillhörande minnen raderas också, förutom dem du har skrivit eller redigerat.';
+      'Tillhörande uppgifter, ljudinspelningar och minnen raderas också. Minnen som du har skrivit eller redigerat finns kvar.';
 
   @override
   String get confirm => 'Bekräfta';
@@ -10038,7 +10038,7 @@ class AppLocalizationsSv extends AppLocalizations {
 
   @override
   String get deleteConversationsMessage =>
-      'Tillhörande minnen raderas också, förutom dem du har skrivit eller redigerat.';
+      'Tillhörande uppgifter, ljudinspelningar och minnen raderas också. Minnen som du har skrivit eller redigerat finns kvar.';
 
   @override
   String conversationsDeletedCount(int count) {

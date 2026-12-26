@@ -37,7 +37,7 @@ class AppLocalizationsJa extends AppLocalizations {
   String get conversationDeleteCloudWarning => 'クラウド上のコピーはアカウントと同期済みのすべての端末から削除されます。「元に戻す」の期限を過ぎると復元できません。';
 
   @override
-  String get deleteConversationMessage => '関連する記憶も削除されます。自分で書いたり編集したりした記憶は残ります。';
+  String get deleteConversationMessage => '関連するタスク、音声、記憶も削除されます。自分で書いたり編集したりした記憶は残ります。';
 
   @override
   String get confirm => '確認';
@@ -9872,7 +9872,7 @@ class AppLocalizationsJa extends AppLocalizations {
   }
 
   @override
-  String get deleteConversationsMessage => '関連する記憶も削除されます。自分で書いたり編集したりした記憶は残ります。';
+  String get deleteConversationsMessage => '関連するタスク、音声、記憶も削除されます。自分で書いたり編集したりした記憶は残ります。';
 
   @override
   String conversationsDeletedCount(int count) {

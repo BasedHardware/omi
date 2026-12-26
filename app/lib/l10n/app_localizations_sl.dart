@@ -39,7 +39,7 @@ class AppLocalizationsSl extends AppLocalizations {
 
   @override
   String get deleteConversationMessage =>
-      'Izbrišejo se tudi povezani spomini, razen tistih, ki ste jih napisali ali uredili.';
+      'Izbrišejo se tudi povezane naloge, zvočni posnetki in spomini. Spomini, ki ste jih napisali ali uredili, ostanejo.';
 
   @override
   String get confirm => 'Potrdi';
@@ -10059,7 +10059,7 @@ class AppLocalizationsSl extends AppLocalizations {
 
   @override
   String get deleteConversationsMessage =>
-      'Izbrišejo se tudi povezani spomini, razen tistih, ki ste jih napisali ali uredili.';
+      'Izbrišejo se tudi povezane naloge, zvočni posnetki in spomini. Spomini, ki ste jih napisali ali uredili, ostanejo.';
 
   @override
   String conversationsDeletedCount(int count) {

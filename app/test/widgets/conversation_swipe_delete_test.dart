@@ -123,7 +123,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(deleteItem, findsOneWidget);
     expect(
-        find.text('Its memories are deleted too, except ones you wrote or edited. '
+        find.text('Its tasks, audio and memories are deleted too, except memories you wrote or edited. '
             'Cloud copies are deleted from your account and all synced devices. '
             'Deletion is permanent once Undo expires.'),
         findsOneWidget);
@@ -147,7 +147,8 @@ void main() {
     SharedPreferencesUtil().showConversationDeleteConfirmation = true;
     await pumpRow(tester, id: 'ondevice-a');
     await swipe(tester, -340);
-    expect(find.text('Its memories are deleted too, except ones you wrote or edited.'), findsOneWidget);
+    expect(find.text('Its tasks, audio and memories are deleted too, except memories you wrote or edited.'),
+        findsOneWidget);
     expect(find.textContaining('Cloud copies'), findsNothing);
     await tester.tapAt(const Offset(10, 400));
     await tester.pumpAndSettle();
@@ -162,7 +163,8 @@ void main() {
     final delete = confirmAndDeleteSelectedConversations(tester.element(card));
     await tester.pumpAndSettle();
     expect(find.text('Delete 2 Conversations?'), findsOneWidget);
-    expect(find.textContaining('Their memories are deleted too, except ones you wrote or edited.'), findsOneWidget);
+    expect(find.textContaining('Their tasks, audio and memories are deleted too, except memories you wrote or edited.'),
+        findsOneWidget);
     expect(find.textContaining('Cloud copies are deleted from your account and all synced devices.'), findsOneWidget);
     expect(find.text("Don't ask me again"), findsNothing);
     await tester.tap(find.text('Cancel'));

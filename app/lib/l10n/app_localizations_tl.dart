@@ -39,7 +39,7 @@ class AppLocalizationsTl extends AppLocalizations {
 
   @override
   String get deleteConversationMessage =>
-      'Mabubura rin ang mga kaugnay na alaala, maliban sa mga isinulat o inedit mo.';
+      'Mabubura rin ang mga kaugnay na gawain, audio at alaala. Mananatili ang mga alaalang isinulat o inedit mo.';
 
   @override
   String get confirm => 'Kumpirma';
@@ -10121,7 +10121,7 @@ class AppLocalizationsTl extends AppLocalizations {
 
   @override
   String get deleteConversationsMessage =>
-      'Mabubura rin ang mga kaugnay na alaala, maliban sa mga isinulat o inedit mo.';
+      'Mabubura rin ang mga kaugnay na gawain, audio at alaala. Mananatili ang mga alaalang isinulat o inedit mo.';
 
   @override
   String conversationsDeletedCount(int count) {

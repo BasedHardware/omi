@@ -39,7 +39,7 @@ class AppLocalizationsPl extends AppLocalizations {
 
   @override
   String get deleteConversationMessage =>
-      'Powiązane wspomnienia też zostaną usunięte, z wyjątkiem tych napisanych lub edytowanych przez Ciebie.';
+      'Powiązane zadania, nagrania i wspomnienia też zostaną usunięte. Wspomnienia napisane lub edytowane przez Ciebie pozostaną.';
 
   @override
   String get confirm => 'Potwierdź';
@@ -10065,7 +10065,7 @@ class AppLocalizationsPl extends AppLocalizations {
 
   @override
   String get deleteConversationsMessage =>
-      'Powiązane wspomnienia też zostaną usunięte, z wyjątkiem tych napisanych lub edytowanych przez Ciebie.';
+      'Powiązane zadania, nagrania i wspomnienia też zostaną usunięte. Wspomnienia napisane lub edytowane przez Ciebie pozostaną.';
 
   @override
   String conversationsDeletedCount(int count) {

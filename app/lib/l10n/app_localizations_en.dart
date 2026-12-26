@@ -38,7 +38,8 @@ class AppLocalizationsEn extends AppLocalizations {
       'Cloud copies are deleted from your account and all synced devices. Deletion is permanent once Undo expires.';
 
   @override
-  String get deleteConversationMessage => 'Its memories are deleted too, except ones you wrote or edited.';
+  String get deleteConversationMessage =>
+      'Its tasks, audio and memories are deleted too, except memories you wrote or edited.';
 
   @override
   String get confirm => 'Confirm';
@@ -10018,7 +10019,8 @@ class AppLocalizationsEn extends AppLocalizations {
   }
 
   @override
-  String get deleteConversationsMessage => 'Their memories are deleted too, except ones you wrote or edited.';
+  String get deleteConversationsMessage =>
+      'Their tasks, audio and memories are deleted too, except memories you wrote or edited.';
 
   @override
   String conversationsDeletedCount(int count) {

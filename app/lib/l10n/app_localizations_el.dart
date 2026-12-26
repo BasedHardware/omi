@@ -39,7 +39,7 @@ class AppLocalizationsEl extends AppLocalizations {
 
   @override
   String get deleteConversationMessage =>
-      'Διαγράφονται και οι σχετικές αναμνήσεις, εκτός από όσες έγραψες ή επεξεργάστηκες.';
+      'Διαγράφονται και οι σχετικές εργασίες, ηχογραφήσεις και αναμνήσεις. Οι αναμνήσεις που έγραψες ή επεξεργάστηκες διατηρούνται.';
 
   @override
   String get confirm => 'Επιβεβαίωση';
@@ -10103,7 +10103,7 @@ class AppLocalizationsEl extends AppLocalizations {
 
   @override
   String get deleteConversationsMessage =>
-      'Διαγράφονται και οι σχετικές αναμνήσεις, εκτός από όσες έγραψες ή επεξεργάστηκες.';
+      'Διαγράφονται και οι σχετικές εργασίες, ηχογραφήσεις και αναμνήσεις. Οι αναμνήσεις που έγραψες ή επεξεργάστηκες διατηρούνται.';
 
   @override
   String conversationsDeletedCount(int count) {

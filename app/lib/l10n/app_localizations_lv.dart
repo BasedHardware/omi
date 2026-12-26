@@ -39,7 +39,7 @@ class AppLocalizationsLv extends AppLocalizations {
 
   @override
   String get deleteConversationMessage =>
-      'Tiks dzēstas arī saistītās atmiņas, izņemot tās, kuras rakstījāt vai rediģējāt.';
+      'Tiks dzēsti arī saistītie uzdevumi, audioieraksti un atmiņas. Jūsu rakstītās vai rediģētās atmiņas tiks saglabātas.';
 
   @override
   String get confirm => 'Apstiprināt';
@@ -10059,7 +10059,7 @@ class AppLocalizationsLv extends AppLocalizations {
 
   @override
   String get deleteConversationsMessage =>
-      'Tiks dzēstas arī saistītās atmiņas, izņemot tās, kuras rakstījāt vai rediģējāt.';
+      'Tiks dzēsti arī saistītie uzdevumi, audioieraksti un atmiņas. Jūsu rakstītās vai rediģētās atmiņas tiks saglabātas.';
 
   @override
   String conversationsDeletedCount(int count) {

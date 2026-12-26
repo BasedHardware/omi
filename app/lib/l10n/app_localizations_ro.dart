@@ -39,7 +39,7 @@ class AppLocalizationsRo extends AppLocalizations {
 
   @override
   String get deleteConversationMessage =>
-      'Se șterg și amintirile asociate, cu excepția celor pe care le-ai scris sau editat.';
+      'Se șterg și sarcinile, înregistrările audio și amintirile asociate. Amintirile pe care le-ai scris sau editat se păstrează.';
 
   @override
   String get confirm => 'Confirmă';
@@ -10082,7 +10082,7 @@ class AppLocalizationsRo extends AppLocalizations {
 
   @override
   String get deleteConversationsMessage =>
-      'Se șterg și amintirile asociate, cu excepția celor pe care le-ai scris sau editat.';
+      'Se șterg și sarcinile, înregistrările audio și amintirile asociate. Amintirile pe care le-ai scris sau editat se păstrează.';
 
   @override
   String conversationsDeletedCount(int count) {

@@ -39,7 +39,7 @@ class AppLocalizationsPt extends AppLocalizations {
 
   @override
   String get deleteConversationMessage =>
-      'As memórias associadas também serão excluídas, exceto as que você escreveu ou editou.';
+      'As tarefas, o áudio e as memórias associadas também serão excluídos. As memórias que você escreveu ou editou serão mantidas.';
 
   @override
   String get confirm => 'Confirmar';
@@ -10043,7 +10043,7 @@ class AppLocalizationsPt extends AppLocalizations {
 
   @override
   String get deleteConversationsMessage =>
-      'As memórias associadas também serão excluídas, exceto as que você escreveu ou editou.';
+      'As tarefas, o áudio e as memórias associadas também serão excluídos. As memórias que você escreveu ou editou serão mantidas.';
 
   @override
   String conversationsDeletedCount(int count) {

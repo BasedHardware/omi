@@ -39,7 +39,7 @@ class AppLocalizationsKn extends AppLocalizations {
 
   @override
   String get deleteConversationMessage =>
-      'ನೀವು ಬರೆದ ಅಥವಾ ಸಂಪಾದಿಸಿದ ಸ್ಮೃತಿಗಳನ್ನು ಹೊರತುಪಡಿಸಿ, ಸಂಬಂಧಿತ ಸ್ಮೃತಿಗಳೂ ಅಳಿಸಲ್ಪಡುತ್ತವೆ.';
+      'ಸಂಬಂಧಿತ ಕಾರ್ಯಗಳು, ಆಡಿಯೊ ಮತ್ತು ಸ್ಮೃತಿಗಳನ್ನೂ ಅಳಿಸಲಾಗುತ್ತದೆ. ನೀವು ಬರೆದ ಅಥವಾ ಸಂಪಾದಿಸಿದ ಸ್ಮೃತಿಗಳು ಉಳಿಯುತ್ತವೆ.';
 
   @override
   String get confirm => 'ಖಚಿತಪಡಿಸಿ';
@@ -10062,7 +10062,7 @@ class AppLocalizationsKn extends AppLocalizations {
 
   @override
   String get deleteConversationsMessage =>
-      'ನೀವು ಬರೆದ ಅಥವಾ ಸಂಪಾದಿಸಿದ ಸ್ಮೃತಿಗಳನ್ನು ಹೊರತುಪಡಿಸಿ, ಸಂಬಂಧಿತ ಸ್ಮೃತಿಗಳೂ ಅಳಿಸಲ್ಪಡುತ್ತವೆ.';
+      'ಸಂಬಂಧಿತ ಕಾರ್ಯಗಳು, ಆಡಿಯೊ ಮತ್ತು ಸ್ಮೃತಿಗಳನ್ನೂ ಅಳಿಸಲಾಗುತ್ತದೆ. ನೀವು ಬರೆದ ಅಥವಾ ಸಂಪಾದಿಸಿದ ಸ್ಮೃತಿಗಳು ಉಳಿಯುತ್ತವೆ.';
 
   @override
   String conversationsDeletedCount(int count) {

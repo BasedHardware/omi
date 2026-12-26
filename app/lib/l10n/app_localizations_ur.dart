@@ -39,7 +39,7 @@ class AppLocalizationsUr extends AppLocalizations {
 
   @override
   String get deleteConversationMessage =>
-      'متعلقہ یادیں بھی حذف ہو جائیں گی، سوائے ان کے جو آپ نے لکھی ہیں یا جن میں ترمیم کی ہے۔';
+      'متعلقہ کام، آڈیو اور یادیں بھی حذف ہو جائیں گے۔ جو یادیں آپ نے لکھی ہیں یا جن میں ترمیم کی ہے وہ محفوظ رہیں گی۔';
 
   @override
   String get confirm => 'تصدیق کریں';
@@ -10046,7 +10046,7 @@ class AppLocalizationsUr extends AppLocalizations {
 
   @override
   String get deleteConversationsMessage =>
-      'متعلقہ یادیں بھی حذف ہو جائیں گی، سوائے ان کے جو آپ نے لکھی ہیں یا جن میں ترمیم کی ہے۔';
+      'متعلقہ کام، آڈیو اور یادیں بھی حذف ہو جائیں گے۔ جو یادیں آپ نے لکھی ہیں یا جن میں ترمیم کی ہے وہ محفوظ رہیں گی۔';
 
   @override
   String conversationsDeletedCount(int count) {

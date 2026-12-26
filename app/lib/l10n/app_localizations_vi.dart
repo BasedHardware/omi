@@ -39,7 +39,7 @@ class AppLocalizationsVi extends AppLocalizations {
 
   @override
   String get deleteConversationMessage =>
-      'Các kỷ niệm liên quan cũng sẽ bị xóa, trừ những kỷ niệm bạn đã viết hoặc chỉnh sửa.';
+      'Các nhiệm vụ, bản ghi âm và kỷ niệm liên quan cũng sẽ bị xóa. Những kỷ niệm bạn đã viết hoặc chỉnh sửa sẽ được giữ lại.';
 
   @override
   String get confirm => 'Xác nhận';
@@ -10029,7 +10029,7 @@ class AppLocalizationsVi extends AppLocalizations {
 
   @override
   String get deleteConversationsMessage =>
-      'Các kỷ niệm liên quan cũng sẽ bị xóa, trừ những kỷ niệm bạn đã viết hoặc chỉnh sửa.';
+      'Các nhiệm vụ, bản ghi âm và kỷ niệm liên quan cũng sẽ bị xóa. Những kỷ niệm bạn đã viết hoặc chỉnh sửa sẽ được giữ lại.';
 
   @override
   String conversationsDeletedCount(int count) {

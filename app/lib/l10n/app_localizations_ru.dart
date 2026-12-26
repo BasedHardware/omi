@@ -39,7 +39,7 @@ class AppLocalizationsRu extends AppLocalizations {
 
   @override
   String get deleteConversationMessage =>
-      'Связанные воспоминания тоже удалятся, кроме тех, что вы написали или отредактировали.';
+      'Связанные задачи, аудиозаписи и воспоминания тоже удалятся. Воспоминания, которые вы написали или отредактировали, останутся.';
 
   @override
   String get confirm => 'Подтвердить';
@@ -10069,7 +10069,7 @@ class AppLocalizationsRu extends AppLocalizations {
 
   @override
   String get deleteConversationsMessage =>
-      'Связанные воспоминания тоже удалятся, кроме тех, что вы написали или отредактировали.';
+      'Связанные задачи, аудиозаписи и воспоминания тоже удалятся. Воспоминания, которые вы написали или отредактировали, останутся.';
 
   @override
   String conversationsDeletedCount(int count) {

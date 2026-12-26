@@ -39,7 +39,7 @@ class AppLocalizationsTe extends AppLocalizations {
 
   @override
   String get deleteConversationMessage =>
-      'మీరు రాసిన లేదా సవరించిన జ్ఞాపకాలు మినహా, సంబంధిత జ్ఞాపకాలు కూడా తొలగించబడతాయి.';
+      'సంబంధిత పనులు, ఆడియో, జ్ఞాపకాలు కూడా తొలగించబడతాయి. మీరు రాసిన లేదా సవరించిన జ్ఞాపకాలు అలాగే ఉంటాయి.';
 
   @override
   String get confirm => 'ఖచ్చితం చేయండి';
@@ -10080,7 +10080,7 @@ class AppLocalizationsTe extends AppLocalizations {
 
   @override
   String get deleteConversationsMessage =>
-      'మీరు రాసిన లేదా సవరించిన జ్ఞాపకాలు మినహా, సంబంధిత జ్ఞాపకాలు కూడా తొలగించబడతాయి.';
+      'సంబంధిత పనులు, ఆడియో, జ్ఞాపకాలు కూడా తొలగించబడతాయి. మీరు రాసిన లేదా సవరించిన జ్ఞాపకాలు అలాగే ఉంటాయి.';
 
   @override
   String conversationsDeletedCount(int count) {

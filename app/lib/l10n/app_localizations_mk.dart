@@ -38,7 +38,8 @@ class AppLocalizationsMk extends AppLocalizations {
       'Копиите во облакот се бришат од вашата сметка и од сите синхронизирани уреди. По истекот на времето за враќање, бришењето е трајно.';
 
   @override
-  String get deleteConversationMessage => 'Се бришат и поврзаните спомени, освен оние што ги напишавте или уредивте.';
+  String get deleteConversationMessage =>
+      'Се бришат и поврзаните задачи, аудиоснимки и спомени. Спомените што ги напишавте или уредивте остануваат.';
 
   @override
   String get confirm => 'Потврди';
@@ -10078,7 +10079,8 @@ class AppLocalizationsMk extends AppLocalizations {
   }
 
   @override
-  String get deleteConversationsMessage => 'Се бришат и поврзаните спомени, освен оние што ги напишавте или уредивте.';
+  String get deleteConversationsMessage =>
+      'Се бришат и поврзаните задачи, аудиоснимки и спомени. Спомените што ги напишавте или уредивте остануваат.';
 
   @override
   String conversationsDeletedCount(int count) {

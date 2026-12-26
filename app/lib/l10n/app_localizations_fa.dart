@@ -39,7 +39,7 @@ class AppLocalizationsFa extends AppLocalizations {
 
   @override
   String get deleteConversationMessage =>
-      'یادداشت‌های مرتبط هم حذف می‌شوند، به‌جز آن‌هایی که نوشته یا ویرایش کرده‌اید.';
+      'وظایف، فایل‌های صوتی و یادداشت‌های مرتبط هم حذف می‌شوند. یادداشت‌هایی که نوشته یا ویرایش کرده‌اید باقی می‌مانند.';
 
   @override
   String get confirm => 'تایید';
@@ -10029,7 +10029,7 @@ class AppLocalizationsFa extends AppLocalizations {
 
   @override
   String get deleteConversationsMessage =>
-      'یادداشت‌های مرتبط هم حذف می‌شوند، به‌جز آن‌هایی که نوشته یا ویرایش کرده‌اید.';
+      'وظایف، فایل‌های صوتی و یادداشت‌های مرتبط هم حذف می‌شوند. یادداشت‌هایی که نوشته یا ویرایش کرده‌اید باقی می‌مانند.';
 
   @override
   String conversationsDeletedCount(int count) {

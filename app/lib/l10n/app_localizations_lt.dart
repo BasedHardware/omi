@@ -39,7 +39,7 @@ class AppLocalizationsLt extends AppLocalizations {
 
   @override
   String get deleteConversationMessage =>
-      'Susiję prisiminimai taip pat bus ištrinti, išskyrus tuos, kuriuos parašėte ar redagavote.';
+      'Taip pat bus ištrinti susiję garso įrašai, užduotys ir prisiminimai. Jūsų parašyti ar redaguoti prisiminimai išliks.';
 
   @override
   String get confirm => 'Patvirtinti';
@@ -10050,7 +10050,7 @@ class AppLocalizationsLt extends AppLocalizations {
 
   @override
   String get deleteConversationsMessage =>
-      'Susiję prisiminimai taip pat bus ištrinti, išskyrus tuos, kuriuos parašėte ar redagavote.';
+      'Taip pat bus ištrinti susiję garso įrašai, užduotys ir prisiminimai. Jūsų parašyti ar redaguoti prisiminimai išliks.';
 
   @override
   String conversationsDeletedCount(int count) {

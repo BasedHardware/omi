@@ -39,7 +39,7 @@ class AppLocalizationsBn extends AppLocalizations {
 
   @override
   String get deleteConversationMessage =>
-      'আপনি যেসব স্মৃতি লিখেছেন বা সম্পাদনা করেছেন, সেগুলো ছাড়া সংশ্লিষ্ট স্মৃতিগুলোও মুছে যাবে।';
+      'সংশ্লিষ্ট কাজ, অডিও ও স্মৃতিগুলোও মুছে যাবে। আপনি যেসব স্মৃতি লিখেছেন বা সম্পাদনা করেছেন, সেগুলো থাকবে।';
 
   @override
   String get confirm => 'নিশ্চিত করুন';
@@ -10035,7 +10035,7 @@ class AppLocalizationsBn extends AppLocalizations {
 
   @override
   String get deleteConversationsMessage =>
-      'আপনি যেসব স্মৃতি লিখেছেন বা সম্পাদনা করেছেন, সেগুলো ছাড়া সংশ্লিষ্ট স্মৃতিগুলোও মুছে যাবে।';
+      'সংশ্লিষ্ট কাজ, অডিও ও স্মৃতিগুলোও মুছে যাবে। আপনি যেসব স্মৃতি লিখেছেন বা সম্পাদনা করেছেন, সেগুলো থাকবে।';
 
   @override
   String conversationsDeletedCount(int count) {

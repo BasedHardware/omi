@@ -25,7 +25,7 @@
         "description": "Title for delete confirmation dialog"
     },
     "conversationDeleteCloudWarning": "Kopije u oblaku brišu se s vašeg računa i svih sinhronizovanih uređaja. Brisanje je trajno nakon isteka vremena za poništavanje.",
-    "deleteConversationMessage": "Brišu se i povezane uspomene, osim onih koje ste napisali ili uredili.",
+    "deleteConversationMessage": "Brišu se i povezani zadaci, audiosnimci i uspomene. Uspomene koje ste napisali ili uredili ostaju.",
     "@deleteConversationMessage": {
         "description": "Message for delete confirmation dialog"
     },
@@ -10554,7 +10554,7 @@
     "discardChangesMessage": "Vaše nesačuvane promjene će biti izgubljene.",
     "pause": "Pauza",
     "deleteConversationsTitle": "{count, plural, =1{Izbrisati 1 razgovor?} other{Izbrisati razgovore ({count})?}}",
-    "deleteConversationsMessage": "Brišu se i povezane uspomene, osim onih koje ste napisali ili uredili.",
+    "deleteConversationsMessage": "Brišu se i povezani zadaci, audiosnimci i uspomene. Uspomene koje ste napisali ili uredili ostaju.",
     "conversationsDeletedCount": "{count, plural, =1{1 razgovor izbrisan} other{Izbrisano razgovora: {count}}}",
     "conversationsMovedCount": "{count, plural, =1{Premješten 1 razgovor} other{Premješteno razgovora: {count}}}",
     "failedToMoveConversations": "Premještanje razgovora nije uspjelo",

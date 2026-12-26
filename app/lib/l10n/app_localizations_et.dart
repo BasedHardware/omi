@@ -39,7 +39,7 @@ class AppLocalizationsEt extends AppLocalizations {
 
   @override
   String get deleteConversationMessage =>
-      'Seotud mälestused kustutatakse samuti, välja arvatud need, mille kirjutasid või mida muutsid.';
+      'Kustutatakse ka seotud ülesanded, helisalvestised ja mälestused. Sinu kirjutatud või muudetud mälestused jäävad alles.';
 
   @override
   String get confirm => 'Kinnita';
@@ -10025,7 +10025,7 @@ class AppLocalizationsEt extends AppLocalizations {
 
   @override
   String get deleteConversationsMessage =>
-      'Seotud mälestused kustutatakse samuti, välja arvatud need, mille kirjutasid või mida muutsid.';
+      'Kustutatakse ka seotud ülesanded, helisalvestised ja mälestused. Sinu kirjutatud või muudetud mälestused jäävad alles.';
 
   @override
   String conversationsDeletedCount(int count) {

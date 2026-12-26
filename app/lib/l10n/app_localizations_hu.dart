@@ -39,7 +39,7 @@ class AppLocalizationsHu extends AppLocalizations {
 
   @override
   String get deleteConversationMessage =>
-      'A kapcsolódó emlékek is törlődnek, kivéve azokat, amelyeket te írtál vagy szerkesztettél.';
+      'A kapcsolódó feladatok, hangfelvételek és emlékek is törlődnek. Az általad írt vagy szerkesztett emlékek megmaradnak.';
 
   @override
   String get confirm => 'Megerősítés';
@@ -10074,7 +10074,7 @@ class AppLocalizationsHu extends AppLocalizations {
 
   @override
   String get deleteConversationsMessage =>
-      'A kapcsolódó emlékek is törlődnek, kivéve azokat, amelyeket te írtál vagy szerkesztettél.';
+      'A kapcsolódó feladatok, hangfelvételek és emlékek is törlődnek. Az általad írt vagy szerkesztett emlékek megmaradnak.';
 
   @override
   String conversationsDeletedCount(int count) {

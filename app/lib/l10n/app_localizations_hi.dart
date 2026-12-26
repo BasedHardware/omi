@@ -39,7 +39,7 @@ class AppLocalizationsHi extends AppLocalizations {
 
   @override
   String get deleteConversationMessage =>
-      'आपने जो यादें लिखी या बदली हैं, उन्हें छोड़कर इस बातचीत से जुड़ी यादें भी हट जाएँगी।';
+      'इससे जुड़े कार्य, ऑडियो और यादें भी हट जाएँगे। आपने जो यादें लिखी हैं या बदली हैं, वे बनी रहेंगी।';
 
   @override
   String get confirm => 'पुष्टि करें';
@@ -10012,7 +10012,7 @@ class AppLocalizationsHi extends AppLocalizations {
 
   @override
   String get deleteConversationsMessage =>
-      'आपने जो यादें लिखी या बदली हैं, उन्हें छोड़कर इन बातचीतों से जुड़ी यादें भी हट जाएँगी।';
+      'इनसे जुड़े कार्य, ऑडियो और यादें भी हट जाएँगे। आपने जो यादें लिखी हैं या बदली हैं, वे बनी रहेंगी।';
 
   @override
   String conversationsDeletedCount(int count) {

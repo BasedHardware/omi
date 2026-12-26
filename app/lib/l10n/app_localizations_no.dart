@@ -39,7 +39,7 @@ class AppLocalizationsNo extends AppLocalizations {
 
   @override
   String get deleteConversationMessage =>
-      'Tilknyttede minner slettes også, bortsett fra dem du har skrevet eller redigert.';
+      'Tilknyttede oppgaver, lydopptak og minner slettes også. Minner du har skrevet eller redigert, beholdes.';
 
   @override
   String get confirm => 'Bekreft';
@@ -10030,7 +10030,7 @@ class AppLocalizationsNo extends AppLocalizations {
 
   @override
   String get deleteConversationsMessage =>
-      'Tilknyttede minner slettes også, bortsett fra dem du har skrevet eller redigert.';
+      'Tilknyttede oppgaver, lydopptak og minner slettes også. Minner du har skrevet eller redigert, beholdes.';
 
   @override
   String conversationsDeletedCount(int count) {

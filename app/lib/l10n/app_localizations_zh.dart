@@ -36,7 +36,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get conversationDeleteCloudWarning => '云端副本将从你的账号和所有已同步的设备中删除。撤销期限过后将永久删除。';
 
   @override
-  String get deleteConversationMessage => '相关记忆也会被删除，但你写过或编辑过的记忆会保留。';
+  String get deleteConversationMessage => '相关任务、音频和记忆也会被删除。你写过或编辑过的记忆会保留。';
 
   @override
   String get confirm => '确认';
@@ -9854,7 +9854,7 @@ class AppLocalizationsZh extends AppLocalizations {
   }
 
   @override
-  String get deleteConversationsMessage => '相关记忆也会被删除，但你写过或编辑过的记忆会保留。';
+  String get deleteConversationsMessage => '相关任务、音频和记忆也会被删除。你写过或编辑过的记忆会保留。';
 
   @override
   String conversationsDeletedCount(int count) {

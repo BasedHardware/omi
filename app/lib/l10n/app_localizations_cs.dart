@@ -39,7 +39,7 @@ class AppLocalizationsCs extends AppLocalizations {
 
   @override
   String get deleteConversationMessage =>
-      'Smažou se i související vzpomínky kromě těch, které jste napsali nebo upravili.';
+      'Smažou se i související úkoly, nahrávky a vzpomínky. Vzpomínky, které jste napsali nebo upravili, zůstanou.';
 
   @override
   String get confirm => 'Potvrdit';
@@ -10035,7 +10035,7 @@ class AppLocalizationsCs extends AppLocalizations {
 
   @override
   String get deleteConversationsMessage =>
-      'Smažou se i související vzpomínky kromě těch, které jste napsali nebo upravili.';
+      'Smažou se i související úkoly, nahrávky a vzpomínky. Vzpomínky, které jste napsali nebo upravili, zůstanou.';
 
   @override
   String conversationsDeletedCount(int count) {

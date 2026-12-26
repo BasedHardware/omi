@@ -39,7 +39,7 @@ class AppLocalizationsTa extends AppLocalizations {
 
   @override
   String get deleteConversationMessage =>
-      'நீங்கள் எழுதிய அல்லது திருத்திய நினைவுகளைத் தவிர, தொடர்புடைய நினைவுகளும் நீக்கப்படும்.';
+      'பணிகள், ஒலிப்பதிவுகள், நினைவுகளும் நீக்கப்படும். நீங்கள் எழுதிய அல்லது திருத்திய நினைவுகள் இருக்கும்.';
 
   @override
   String get confirm => 'உறுதிப்படுத்து';
@@ -10108,7 +10108,7 @@ class AppLocalizationsTa extends AppLocalizations {
 
   @override
   String get deleteConversationsMessage =>
-      'நீங்கள் எழுதிய அல்லது திருத்திய நினைவுகளைத் தவிர, தொடர்புடைய நினைவுகளும் நீக்கப்படும்.';
+      'பணிகள், ஒலிப்பதிவுகள், நினைவுகளும் நீக்கப்படும். நீங்கள் எழுதிய அல்லது திருத்திய நினைவுகள் இருக்கும்.';
 
   @override
   String conversationsDeletedCount(int count) {

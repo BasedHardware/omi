@@ -39,7 +39,7 @@ class AppLocalizationsCa extends AppLocalizations {
 
   @override
   String get deleteConversationMessage =>
-      'També se suprimeixen els records associats, excepte els que has escrit o editat.';
+      'També se suprimeixen les tasques, l’àudio i els records associats. Es conserven els records que has escrit o editat.';
 
   @override
   String get confirm => 'Confirmar';
@@ -10087,7 +10087,7 @@ class AppLocalizationsCa extends AppLocalizations {
 
   @override
   String get deleteConversationsMessage =>
-      'També se suprimeixen els records associats, excepte els que has escrit o editat.';
+      'També se suprimeixen les tasques, l’àudio i els records associats. Es conserven els records que has escrit o editat.';
 
   @override
   String conversationsDeletedCount(int count) {

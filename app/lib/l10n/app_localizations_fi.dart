@@ -39,7 +39,7 @@ class AppLocalizationsFi extends AppLocalizations {
 
   @override
   String get deleteConversationMessage =>
-      'Myös keskustelun muistot poistetaan, paitsi itse kirjoittamasi tai muokkaamasi.';
+      'Myös keskustelun tehtävät, äänitteet ja muistot poistetaan. Itse kirjoittamasi tai muokkaamasi muistot säilyvät.';
 
   @override
   String get confirm => 'Vahvista';
@@ -10034,7 +10034,7 @@ class AppLocalizationsFi extends AppLocalizations {
 
   @override
   String get deleteConversationsMessage =>
-      'Myös keskustelujen muistot poistetaan, paitsi itse kirjoittamasi tai muokkaamasi.';
+      'Myös keskustelujen tehtävät, äänitteet ja muistot poistetaan. Itse kirjoittamasi tai muokkaamasi muistot säilyvät.';
 
   @override
   String conversationsDeletedCount(int count) {

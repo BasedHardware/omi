@@ -39,7 +39,7 @@ class AppLocalizationsEs extends AppLocalizations {
 
   @override
   String get deleteConversationMessage =>
-      'También se borran los recuerdos asociados, salvo los que escribiste o editaste.';
+      'También se eliminan las tareas, el audio y los recuerdos asociados. Se conservan los recuerdos que escribiste o editaste.';
 
   @override
   String get confirm => 'Confirmar';
@@ -10061,7 +10061,7 @@ class AppLocalizationsEs extends AppLocalizations {
 
   @override
   String get deleteConversationsMessage =>
-      'También se borran los recuerdos asociados, salvo los que escribiste o editaste.';
+      'También se eliminan las tareas, el audio y los recuerdos asociados. Se conservan los recuerdos que escribiste o editaste.';
 
   @override
   String conversationsDeletedCount(int count) {
