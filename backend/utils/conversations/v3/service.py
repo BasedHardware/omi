@@ -44,6 +44,7 @@ from config.conversations_v3 import (
     bounded_pending_enabled,
     outline_tail_bleed_guard_enabled,
     outline_policy,
+    released_audio_purge_paused,
     DEFAULT_BOUNDARY_SECONDS,
     HISTORICAL_SITDOWN_TIMING,
     SPEECH_LANDED_FIELD,
@@ -3261,6 +3262,9 @@ async def sweep():
         ('transcript_parts', partial(_sweep_transcript_parts, now)),
         ('memory', partial(memory.redrive_pending, client, now)),
     ):
+        if phase == 'audio_purges' and released_audio_purge_paused():
+            recovery_sweep.paused(phase)
+            continue
         failures += await recovery_sweep.run_phase(phase, run)
     if failures:
         raise SweepIncomplete(f'v3 sweep finished with {failures} failures')
@@ -3442,7 +3446,7 @@ def purge_audio(uid, rid):
             # each donor's own prefixes, then their canonical packs with the recording's.
             for donor in claim.donor_ids:
                 storage.delete_conversation_audio_files(uid, donor)
-            packs = {'source_ids': list(claim.donor_ids)} if claim.donor_ids else {}
+            packs: dict[str, Any] = {'source_ids': list(claim.donor_ids)} if claim.donor_ids else {}
             storage.delete_privacy_conversation_audio(uid, rid, **packs)
     except legal_holds.LegalHoldActive:
         metrics.AUDIO_PURGES.labels('held').inc()

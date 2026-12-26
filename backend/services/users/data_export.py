@@ -318,7 +318,9 @@ def _iter_user_data_export_from_spool(
     def observe_export(row: Mapping[str, Any]) -> None:
         sources.observe(row)
         cid = row.get('id')
-        if isinstance(cid, str) and (row.get('deleted') or row.get('v3_audio_erased') or is_withheld(row)):
+        if isinstance(cid, str) and (
+            row.get('deleted') or row.get('v3_audio_erased') or row.get('v3_audio_purge_pending') or is_withheld(row)
+        ):
             quarantined_conv_ids.add(cid)
         if audio is not None:
             audio.links(row)

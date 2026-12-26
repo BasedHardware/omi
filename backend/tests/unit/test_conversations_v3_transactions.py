@@ -489,7 +489,7 @@ def purge_world(strict, monkeypatch):
         _assert_audio_gate_held(uid)
         calls.append(('erase', cid, kw))
 
-    def prefixes(uid, cid):
+    def prefixes(uid, cid, **_kw):
         _assert_audio_gate_held(uid)
         calls.append(('prefixes', cid))
 
