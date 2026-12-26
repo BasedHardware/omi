@@ -9,12 +9,13 @@ counted against the budgets of every seed. It also hid the head of the backlog: 
 loaded nothing beside it, so the rules that set a head aside never ran, and the owner stayed parked for good. On
 2026-12-25, about a third of the parked owners pointed at a closed window, and none of the other owners checked did.
 
-While the owner is parked, `load()` now takes the window behind `open_id` only if it is still open or provisional. A
-closed one is loaded the way every other closed card is: when a recording that is owed claims it or lies next to it in
-time. It is not decoded otherwise, so a transcript that cannot be read any more does not keep a parked owner parked.
+While the owner is parked, `load()` now takes the window behind `open_id` only if it is still open, provisional or being
+finished. A closed one is loaded the way every other closed card is: when a recording that is owed claims it or lies next
+to it in time. It is not decoded otherwise, so a transcript that cannot be read any more does not keep a parked owner parked.
 The next commit of a normal pass drops the pointer. Kept, it would be loaded again as soon as that commit ends the
 park, and would park the owner after every commit. A commit made for a card the owner opens ends the park and keeps the
-pointer, so the owner can park once more; an unreadable closed window parks that owner as a normal refusal does.
+pointer, so the owner can park once more; an unreadable closed window parks that owner as a normal refusal does. A
+transcript stored in parts is read after `load()`; one that cannot be read there still fails the pass without a park.
 
 For an owner who is not parked nothing changes: the next pass loads the closed window once more, settles its Home fields
 as a finished card and drops the pointer. A parked owner's window misses that one step. If it holds only a few words, it

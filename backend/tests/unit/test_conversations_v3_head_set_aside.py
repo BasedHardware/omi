@@ -556,7 +556,10 @@ def test_a_parked_owners_closed_window_is_loaded_only_for_a_recording_that_still
     assert page.independent == (frozenset() if parked else {'do', 'o'})
 
 
-@pytest.mark.parametrize('error', [store.TranscriptBlobAbsent, store.MultipartTranscriptUnreadable])
+@pytest.mark.parametrize(
+    'error',
+    [store.TranscriptBlobAbsent, store.MultipartTranscriptUnreadable, store.TranscriptSegmentsDecodeError],
+)
 @pytest.mark.parametrize(
     'window, parked, refusal',
     [

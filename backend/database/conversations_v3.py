@@ -36,6 +36,7 @@ from database.transcript_pointer import (
     MAX_PRELOAD_DOCUMENTS,
     MultipartTranscriptUnreadable,
     TranscriptBlobAbsent,
+    TranscriptSegmentsDecodeError,
     TranscriptShredded,
     run_preloaded_transaction_with_contention_retry,
 )
@@ -1680,7 +1681,12 @@ def load(
         else:
             try:
                 opened = _decode_builder_candidate(uid, snapshot, defer_multipart=defer_multipart)
-            except (MultipartTranscriptUnreadable, TranscriptBlobAbsent, TranscriptShredded) as error:
+            except (
+                MultipartTranscriptUnreadable,
+                TranscriptBlobAbsent,
+                TranscriptSegmentsDecodeError,
+                TranscriptShredded,
+            ) as error:
                 if not closed:
                     raise
                 raise Conflict('recording_decode_unavailable') from error  # parks once; then it is left out
