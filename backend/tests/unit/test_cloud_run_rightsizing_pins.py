@@ -105,8 +105,9 @@ def test_ops_train_values_match_the_live_right_sizing():
     integration = model['backend-integration'].ops_scale
     assert (integration['service_min'], integration['service_max']) == (3, None)
 
+    # Trial floor through 2027-01-04; the deploy flag keeps its revision floor of 3.
     backend = model['backend'].ops_scale
-    assert (backend['service_min'], backend['service_max']) == (None, None)
+    assert (backend['service_min'], backend['service_max']) == (30, None)
 
 
 def test_staging_shape_keeps_parity_with_prod():

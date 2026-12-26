@@ -51,6 +51,12 @@ cloud_run:
       LANGSMITH_TRACING: 'false'
       MEMORY_MODE: 'false'
       TYPESENSE_HOST_PORT: '443'
+    # 2026-12-25 trial, expires 2027-01-04. Receipt waits moved to apid on 12-16 at 16:55Z and stopped
+    # holding spare instances open: about 8 now carry all traffic at one Python core each, and full first
+    # Home pages over 10 s went from 0.4% to 6.5%. 30 holds mean CPU near 15%, as before the move.
+    # Service-level: rollouts split it by traffic and deploys keep it. Rollback: 0 (dropping the key
+    # leaves the live value), then apply the config train.
+    min_instances: 30
   backend-sync:
     memory: 6Gi
     env:
