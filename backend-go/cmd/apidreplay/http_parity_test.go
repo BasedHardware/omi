@@ -1,7 +1,8 @@
-package updatesstore_test
+package apidreplay
 
 import (
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -13,11 +14,13 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/githubreleases"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/updatesstore"
 	"github.com/BasedHardware/omi/backend-go/internal/api/updates"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix/apitest"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore/docstoretest"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/redisx/redistest"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/safehttp"
@@ -46,7 +49,8 @@ type httpCase struct {
 // TestUpdateHTTPParity compares the bytes on the wire, including the HTTP server's
 // automatic Content-Length and HEAD handling. Only the provider is simulated.
 func TestUpdateHTTPParity(t *testing.T) {
-	data, err := os.ReadFile("../../api/updates/rules/testdata/http.json")
+	// Frozen HTTP vectors recorded from Python at main 1e43cc178ec1.
+	data, err := os.ReadFile("../../internal/api/updates/rules/testdata/http.json")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -64,16 +68,22 @@ func TestUpdateHTTPParity(t *testing.T) {
 	redis := redistest.Open(t, os.Getenv)
 	fs := docstoretest.Open(t)
 	docs := updatesstore.NewDocuments(fs.Store)
+	fixed := clock.Fixed{T: time.Date(2026, 12, 10, 21, 0, 0, 0, time.UTC)}
 	for _, c := range recording.Cases {
 		t.Run(c.Name, func(t *testing.T) {
-			b := newBenchOn(t, redis)
+			namespace := redistest.Unique(t, "updatesreplay-") + ":"
 			for key, index := range c.Cache {
-				b.seed(key, string(recording.Values[index]))
+				cacheKey := "cache:" + base64.StdEncoding.EncodeToString([]byte(namespace+key))
+				if _, err := redis.Do(t.Context(), "SET", cacheKey, string(recording.Values[index]), "EX", "600"); err != nil {
+					t.Fatal(err)
+				}
 				if c.Expired && strings.HasPrefix(key, "desktop_update_pointer:") {
-					if _, err := redis.Do(t.Context(), "EXPIRE", b.key(key), "0"); err != nil {
+					if _, err := redis.Do(t.Context(), "EXPIRE", cacheKey, "0"); err != nil {
 						t.Fatal(err)
 					}
-					b.wantAbsent(key)
+					if _, ok, err := redis.Get(t.Context(), cacheKey); err != nil || ok {
+						t.Fatalf("%s should have expired: present=%t err=%v", key, ok, err)
+					}
 				}
 			}
 			for path, fields := range c.Docs {
@@ -89,10 +99,16 @@ func TestUpdateHTTPParity(t *testing.T) {
 					}
 				}()
 			}
-			if pages := recording.Responses[c.Pages]; len(pages) > 0 {
-				providerPages(t, b, pages)
+			github := providerPages(t, fixed, recording.Responses[c.Pages])
+			lists, err := updatesstore.NewReleaseLists(redis, github, fixed, namespace, nil)
+			if err != nil {
+				t.Fatal(err)
 			}
-			pointers, err := updatesstore.NewPointers(b.pointers, docs)
+			cache, err := updatesstore.NewPointerCache(redis, fixed, namespace, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			pointers, err := updatesstore.NewPointers(cache, docs)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -100,7 +116,7 @@ func TestUpdateHTTPParity(t *testing.T) {
 			if strings.EqualFold(c.Mode, "legacy") {
 				mode = updates.PointersLegacy
 			}
-			unit, err := updates.Unit(updates.Ports{Registry: docs, Releases: b.lists, Pointers: pointers, Previews: docs, Policies: docs, Notices: noNotice{}, Clock: fixed, Mode: mode})
+			unit, err := updates.Unit(updates.Ports{Registry: docs, Releases: lists, Pointers: pointers, Previews: docs, Policies: docs, Notices: noUpdatesNotice{}, Clock: fixed, Mode: mode})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -128,9 +144,6 @@ func TestUpdateHTTPParity(t *testing.T) {
 			if c.Method == "HEAD" {
 				t.Logf("%s Go %d %s length=%s cache=%q body=%d Python %d %v", c.URL, resp.StatusCode, resp.Header.Get("Content-Type"), resp.Header.Get("Content-Length"), resp.Header.Get("Cache-Control"), len(body), c.Want.Status, c.Want.Headers)
 				return
-			}
-			if b.github.asks() != 0 {
-				t.Error("unexpected cache miss")
 			}
 			if resp.StatusCode != c.Want.Status {
 				t.Errorf("%s status %d want %d", c.URL, resp.StatusCode, c.Want.Status)
@@ -163,10 +176,16 @@ func integerFields(fields map[string]any) {
 	}
 }
 
-func providerPages(t *testing.T, b *bench, pages []providerPage) {
+func providerPages(t *testing.T, fixed clock.Fixed, pages []providerPage) *githubreleases.Client {
+	t.Helper()
 	var calls atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		i := int(calls.Add(1)) - 1
+		if len(pages) == 0 {
+			t.Error("unexpected cache miss")
+			w.WriteHeader(http.StatusInternalServerError)
+			return
+		}
 		if i >= len(pages) || r.URL.Query().Get("page") != strconv.Itoa(i+1) || r.Header.Get("Authorization") != "" {
 			t.Errorf("unexpected provider request %s", r.URL)
 			w.WriteHeader(500)
@@ -177,7 +196,9 @@ func providerPages(t *testing.T, b *bench, pages []providerPage) {
 		if page.Status != 0 {
 			w.WriteHeader(page.Status)
 		}
-		_, _ = w.Write(page.JSON)
+		if _, err := w.Write(page.JSON); err != nil {
+			t.Error(err)
+		}
 	}))
 	t.Cleanup(func() {
 		server.Close()
@@ -189,8 +210,6 @@ func providerPages(t *testing.T, b *bench, pages []providerPage) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	b.lists, err = updatesstore.NewReleaseLists(b.redis, gh, fixed, b.namespace, func(_ updates.Feed, e updatesstore.Event) { b.events.add(e) })
-	if err != nil {
-		t.Fatal(err)
-	}
+	t.Cleanup(gh.Close)
+	return gh
 }
