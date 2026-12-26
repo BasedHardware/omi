@@ -23,6 +23,8 @@ import yaml
 SETTINGS = {
     "CONVERSATIONS_V3_MULTIPART_WRITES": "multipartWrites",
     "CONVERSATIONS_V3_MULTIPART_WRITE_COHORT": "multipartWriteCohort",
+    "GO_BATCH_AUDIO_SAVER_PAUSE_LOAD": "audioSaverPauseLoad",
+    "GO_BATCH_AUDIO_SAVER_RESUME_LOAD": "audioSaverResumeLoad",
     "GO_BATCH_CHUNK_RECOVERY": "chunkRecovery",
     "GO_BATCH_GPU_SECOND_TRANSCRIBER": "gpuSecondTranscriber",
     "GO_BATCH_KEEP_STAGED_AUDIO": "keepStagedAudio",

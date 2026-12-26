@@ -108,10 +108,33 @@ func TestAudioSaverConfig(t *testing.T) {
 		env := preflightFullEnv()
 		env["GO_BATCH_AUDIO_SAVER_KEY"] = tc.key
 		env["GO_BATCH_SAVE_SESSION_AUDIO"] = tc.mode
+		env["GO_BATCH_AUDIO_SAVER_PAUSE_LOAD"], env["GO_BATCH_AUDIO_SAVER_RESUME_LOAD"] = "3.4", "3.1"
 		var s sessionConfig
 		err := s.read(envLookup(env))
 		if (err == nil) != tc.valid || s.saveAudio != tc.send || s.pullAudio != tc.pull && tc.valid {
 			t.Fatalf("mode %q: send=%t pull=%t err=%v", tc.mode, s.saveAudio, s.pullAudio, err)
+		}
+	}
+}
+
+func TestAudioPauseConfig(t *testing.T) {
+	for _, tc := range []struct {
+		pause, resume string
+		valid         bool
+	}{
+		{"3.4", "3.1", true}, {"6", "5", true}, {"", "", false}, {"3.4", "", false}, {"", "3.1", false},
+		{"3.1", "3.4", false}, {"3", "3", false}, {"3", "0", false}, {"3", "-1", false}, {"85%", "78%", false},
+		{"NaN", "3", false}, {"3", "NaN", false}, {"Inf", "3", false}, {"1001", "3", false},
+	} {
+		env := preflightFullEnv()
+		env["GO_BATCH_AUDIO_SAVER_KEY"] = strings.Repeat("x", 32)
+		env["GO_BATCH_AUDIO_SAVER_PAUSE_LOAD"], env["GO_BATCH_AUDIO_SAVER_RESUME_LOAD"] = tc.pause, tc.resume
+		for mode, valid := range map[string]bool{"pull": tc.valid, "off": true, "on": true} {
+			env["GO_BATCH_SAVE_SESSION_AUDIO"] = mode
+			var s sessionConfig
+			if err := s.read(envLookup(env)); (err == nil) != valid {
+				t.Fatalf("mode %s, limits %q and %q: %v", mode, tc.pause, tc.resume, err)
+			}
 		}
 	}
 }
@@ -124,7 +147,7 @@ func TestAudioClaimsDisjoint(t *testing.T) {
 	f.exec("UPDATE sessions SET audio_retry_at=$1", f.now)
 	f.exec("UPDATE sessions SET audio_retry_at=$1 WHERE session_id='later'", f.now.Add(time.Minute))
 	f.exec("UPDATE sessions SET deleted_at=$1 WHERE session_id='gone'", f.now)
-	s := sessionHTTP{store: f.s, clock: clock.Fixed{T: f.now}, pullAudio: true, saverKey: []byte(strings.Repeat("s", 32))}
+	s := sessionHTTP{store: f.s, clock: clock.Fixed{T: f.now}, pullAudio: true, pause: quietPause(f.now), saverKey: []byte(strings.Repeat("s", 32))}
 	mux := http.NewServeMux()
 	s.mount(mux)
 	take := func() *httptest.ResponseRecorder {

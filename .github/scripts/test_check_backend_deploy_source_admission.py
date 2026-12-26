@@ -1111,6 +1111,17 @@ class WorkflowContractTests(unittest.TestCase):
                 (root / "target").write_text(json.dumps(changed))
                 result = run(preflight)
                 self.assertEqual(result.returncode == 0, ok, result.stderr)
+            # The load limits of the audio saver may appear and change on a running worker. Any other new name may not.
+            for name, ok in (
+                ("GO_BATCH_AUDIO_SAVER_PAUSE_LOAD", True),
+                ("GO_BATCH_AUDIO_SAVER_RESUME_LOAD", True),
+                ("GO_BATCH_AUDIO_SAVER_OTHER_LOAD", False),
+            ):
+                changed = json.loads(json.dumps(live).replace(digest, target))
+                changed["spec"]["template"]["spec"]["containers"][0]["env"].append({"name": name, "value": "3.4"})
+                (root / "target").write_text(json.dumps(changed))
+                result = run(preflight)
+                self.assertEqual(result.returncode == 0, ok, result.stderr)
             for port in ("ERASE_PORT", "INTAKE_PORT"):
                 changed = json.loads(json.dumps(live).replace(digest, target))
                 changed["spec"]["template"]["spec"]["containers"][0]["env"].append({"name": port, "value": "9443"})

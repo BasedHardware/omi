@@ -162,6 +162,21 @@ The pods share the limit by `audioSaver.replicas`: change the chart value, never
 Three of four claimed sessions are ones owed for less than a day. The rest are the longest owed, so paused days are
 caught up while new recordings go first. At the limit, saves wait and stay owed.
 
+**It takes nothing new while the jobs database is busy.** `workerd` then answers a claim with an empty list. Claimed
+sessions are finished, and the others stay owed at the same place. The measure is
+`max(omi_go_batch_database_running_statements)`: statements running at the same time in every database of the server,
+averaged over a minute. `intake.audioSaverPauseLoad` stops claims at one reading, and they start again after five minutes
+below `intake.audioSaverResumeLoad`. Both are required for `pull`. Each replica measures for itself and starts paused, so
+expect about six minutes without claims after every install.
+
+- Choose the limits for the current number of processors, and again after each resize. The metric is there in every mode:
+  compare a day of it, with its peak, to the CPU use of the instance. If one reading of 2.0 goes with 50% CPU, then 85% is
+  3.4 and 78% is 3.1. It includes waits for disk and locks, and leaves out the database's own background work, so do not
+  calculate it from the processors alone. A statement counts when it ends, so one long statement shows as one peak.
+- `max by (reason) (omi_go_batch_session_audio_claims_paused_since_seconds) > 0` is the Unix time a pause began. `busy`:
+  the load reached the limit. `unread`: no reading for three minutes, a failed one, or a fresh start.
+- To go on sooner, raise the limits with an install. To stop by hand, set `off`.
+
 **Access of its service account, and nothing wider:**
 
 | Access | Scope |
@@ -189,7 +204,7 @@ Never add `storage.objects.update` or a second bucket. It can't create Cloud Tas
    - the new key on any other `workerd` route, and a wrong key on the four allowed ones
 2. Install `workerd` with `intake.audioSaverSecret=go-playback-saver` (the install refuses any other Secret) and leave
    `intake.saveSessionAudio` at `off`. Nothing is claimed.
-3. Trial: `audioSaver.enabled=true`, `replicas=1`, `stopUsd=2`, then `intake.saveSessionAudio=pull`. With `stopUsd` the
+3. Trial: `audioSaver.enabled=true`, `replicas=1`, `stopUsd=2`, then `intake.saveSessionAudio=pull` with both load limits. With `stopUsd` the
    saver is a Job with one pod. It ends once it has spent $2, or when its pod stops for any other reason, and nothing
    starts it again. Then set `pull` back to `off`. Resuming a trial needs the Chief of Staff's go: delete the Job first,
    and lower `stopUsd` by what was spent. Report the measured price per piece next to the list price.

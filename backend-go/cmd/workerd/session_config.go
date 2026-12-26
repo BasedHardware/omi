@@ -25,6 +25,8 @@ type sessionConfig struct {
 	keepStagedAudio                   bool
 	saveAudio, pullAudio              bool
 	saverKey                          string
+	// The saver gets nothing new from pauseLoad statements running at once until they stay below resumeLoad.
+	pauseLoad, resumeLoad float64
 	// vendorConcurrency is every vendor call a pod may hold. sonioxConcurrency of them
 	// are Soniox's own and the rest Modulate's; zero lets both routes share them all.
 	vendorConcurrency, sonioxConcurrency int
@@ -189,8 +191,23 @@ func (s *sessionConfig) readAudio(lookup lookupEnv) error {
 			return errors.New("pull requires GO_BATCH_AUDIO_SAVER_KEY")
 		}
 		s.saveAudio = false
+		return s.readLoads(lookup)
 	} else if s.saveAudio, err = sessionSwitch(lookup, mode); err != nil {
 		return err
+	}
+	return nil
+}
+
+// readLoads reads the limits of audioPause. They depend on the size of the database server, so there is no default.
+func (s *sessionConfig) readLoads(lookup lookupEnv) error {
+	const pause, resume = "GO_BATCH_AUDIO_SAVER_PAUSE_LOAD", "GO_BATCH_AUDIO_SAVER_RESUME_LOAD"
+	high, _ := lookup(pause)
+	low, _ := lookup(resume)
+	var highErr, lowErr error
+	s.pauseLoad, highErr = strconv.ParseFloat(high, 64)
+	s.resumeLoad, lowErr = strconv.ParseFloat(low, 64)
+	if highErr != nil || lowErr != nil || !(0 < s.resumeLoad && s.resumeLoad < s.pauseLoad && s.pauseLoad <= 1000) {
+		return errors.New("pull requires 0 < " + resume + " < " + pause + " <= 1000")
 	}
 	return nil
 }

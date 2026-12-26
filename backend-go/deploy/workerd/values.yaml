@@ -59,6 +59,10 @@ intake:
   # "pull" leases sessions to the saver. A Cloud Task goes out only for a session it hands back.
   saveSessionAudio: ""
   audioSaverSecret: ""
+  # GO_BATCH_AUDIO_SAVER_PAUSE_LOAD and _RESUME_LOAD: required for "pull". Statements running at once on the database server at which the saver gets no new
+  # sessions, and below which it may go on after five minutes. They depend on the server's processors: see the runbook.
+  audioSaverPauseLoad: ""
+  audioSaverResumeLoad: ""
   # GO_BATCH_CHUNK_RECOVERY (SCA-10393): one-time resend of pieces that older workers failed after one try. "count" only logs totals. A number is the most pieces
   # that may ever be sent, over all restarts; raise it for the next batch. Delete it with the code after the rescue.
   chunkRecovery: "off"
