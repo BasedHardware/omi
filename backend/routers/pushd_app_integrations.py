@@ -22,7 +22,6 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from config.backend_sync_callers import APP_INTEGRATIONS_CALLER_ENV, LEARNING_CALLER_ENV, LEGACY_CALLER_ENVS
 from database import pushd_app_integration_claims as claims
 from database.account_deletion_marker import account_deletion_blocks_user_work
-from database.conversation_sources import names_a_document
 from utils.cloud_tasks import verify_configured_cloud_tasks_oidc
 from utils.app_integrations import trigger_realtime_audio_bytes, trigger_realtime_integrations
 from utils.executors import db_executor, run_blocking, start_background_task
@@ -290,10 +289,12 @@ async def _run_audio_bytes(uid: str, sample_rate: int, data: bytearray, conversa
 def _audio_recording(request: Request) -> str:
     encoded = request.headers.get('x-pushd-conversation-id', '')
     try:
-        conversation_id = base64.b64decode(encoded, validate=True).decode('utf-8')
-    except (ValueError, binascii.Error):
-        conversation_id = ''
-    if not names_a_document(conversation_id):
+        raw = base64.b64decode(encoded, validate=True)
+        conversation_id = raw.decode('utf-8')
+    except (ValueError, binascii.Error) as exc:
+        raise HTTPException(status_code=400, detail='invalid pushd audio-bytes request') from exc
+    # Bound the wire field here. The delivery snapshot validates the document and its owner.
+    if not raw or len(raw) > 1500 or '/' in conversation_id:
         raise HTTPException(status_code=400, detail='invalid pushd audio-bytes request')
     return conversation_id
 
