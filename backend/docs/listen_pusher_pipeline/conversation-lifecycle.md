@@ -1087,6 +1087,10 @@ floor excludes older workers whose completion cannot fence a re-arm. For
 emergency handback, roll out the switch off to all purge consumers. See the
 [rollback and canary contract](../runbooks/conversation-purge-coalescing.md).
 
+### Summary progress streams
+
+Wire contract moved to [summary progress streams](changes/2026-12-23-summary-progress-streams.md).
+
 ### Abandoned conversation audio purges
 
 A running `audio_conversation_deletion` gate refuses the account's audio writes and legal holds. Purges of
