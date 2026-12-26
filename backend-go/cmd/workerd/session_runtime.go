@@ -256,20 +256,7 @@ func openSessionStores(ctx, startup context.Context, cfg config, q *queue.Store,
 		return nil, sessionprivacy.Store{}, nil, nil, errors.New("could not open session Postgres pool")
 	}
 	store := sessionstore.New(pool, q)
-	store.DisableRepeatCheck = cfg.session.disableRepeatCheck
-	store.DisableAmbientIdleOnly = cfg.session.disableAmbientIdleOnly
-	store.SecondTranscriber = cfg.session.secondTranscriber
-	store.KeepStagedAudio = cfg.session.keepStagedAudio
-	cfg.session.parts.log(logger)
-	if stall := cfg.postFenceStall; stall > 0 {
-		store.AfterFence = func(ctx context.Context, handle string) {
-			slog.Warn("go_batch_fault_post_fence_stall", "handle", handle, "stall", stall)
-			select {
-			case <-time.After(stall):
-			case <-ctx.Done():
-			}
-		}
-	}
+	cfg.configureSessionStore(store, logger)
 	// Admission holds a per-owner privacy transaction while intake uses the
 	// session pool, so the two cannot exhaust each other's connections.
 	privacyPool, err := pgxpool.New(startup, cfg.databaseURL)
