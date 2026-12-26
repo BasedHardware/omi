@@ -16,7 +16,9 @@ case "$1" in
 
     # Initial install only. An existing release requires an independently
     # reviewed upgrade/rollback contract rather than adoption by this lane.
+    chart_source_commit="$(git -C "$chart" rev-parse --verify HEAD)"
     helm install "$release" "$chart" --namespace "$namespace" \
+      --set-string "chartSourceCommit=$chart_source_commit" \
       --description "SCA-8046 dark install run=$GITHUB_RUN_ID" \
       --set-string "image=$image" --set-string upstream=ws://prod-omi-backend-listen:8080 \
       --set replicaCount=0,edgePercent=0,autoscaling.enabled=false --set-string negName= \
