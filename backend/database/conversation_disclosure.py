@@ -109,7 +109,7 @@ def disclose(uid: str, row: dict[str, Any] | None, *, capture: bool = False, str
             return Disclosure(None, True)
     if row.get('recording') and isinstance(spans, list):
         try:
-            if intervals := deleted_intervals(uid):
+            if intervals := deleted_intervals(uid, scoped=True):
                 spans = [*spans, *_reached(row, intervals)]
         except (GoogleAPICallError, RetryError, TimeoutError, DeletedTimeUnreadable):
             if strict:

@@ -931,6 +931,18 @@ def _prune_citations_from_row(
     except ConversationEffectFenced:
         return False
 
+    from database import legal_holds
+
+    if legal_holds.destructive_gate_active(uid, kind='explicit_memory_deletion'):
+        legal_holds.assert_destructive_operation_transaction(
+            transaction,
+            client,
+            uid=uid,
+            kind='explicit_memory_deletion',
+            token=legal_holds.current_destructive_operation_token(uid, kind='explicit_memory_deletion'),
+        )
+    else:
+        legal_holds.assert_legal_hold_inactive_transaction(transaction, client, uid=uid)
     current = row_ref.get(transaction=transaction)
     if not current.exists:
         return False

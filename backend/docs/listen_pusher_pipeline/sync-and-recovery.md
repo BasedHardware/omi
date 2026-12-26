@@ -836,7 +836,7 @@ because older apps then erase their file.
 
 | Way in | With `on` |
 | --- | --- |
-| `POST /v2/sync-local-files`, before anything is staged | `409 record_capture_conflict`. Unreadable: `503` |
+| `POST /v2/sync-local-files`, before anything is archived or staged and before every answer that counts a file as delivered | `409 record_capture_conflict`. Unreadable: `503` |
 | The same route served by Go | Handed to Python before Go reads the body, if the owner has a deleted time or it cannot be read |
 | Any piece before a vendor call, Python and Go: live, late, held and released, recovered | Waits like a partly deleted piece. Newer sound passes it |
 | GPU admission | Waits an hour, spends nothing. An owner whose time answers slower than 1 s waits for the next round alone |
@@ -855,8 +855,18 @@ values file, and drain draft images, before relying on off. Turn on workerd and 
 route; turn off in the opposite order. While some of them are on and others off, held sound can still get through, so
 set no real time until all of them are on.
 
-Cost while on: one more document in the batched read before a vendor call and in the builder's commit, and one small read
-per upload, per owner in a GPU admission batch, per Finish, per builder pass and per recording shown. Counters:
+Only an answer that names the document counts, as found or as missing. An answer without it, or about another document,
+is a failed read, in Python and in Go.
+
+An account without a deleted time is not affected by a failed read. Every Python process keeps a list of the accounts that
+have the document (`AccountScope`, refreshed each minute, checked against a count, usable for 6 hours while the refresh
+fails). The upload route, GPU admission and the readers look up only accounts on it. A Finish and the builder's commit
+always ask for the document, and go on without it only if a list at most 5 minutes old clears the account. So after `set`,
+wait 5 minutes before erasing anything. A process that never got a list looks everybody up, as the only safe answer.
+
+Cost while on: one more document in the batched read before a vendor call and in the builder's commit, one small read per
+builder pass and per Finish, one per upload that Go serves, and two small queries a minute per process. The other lookups
+happen only for accounts on the list. Counters:
 `omi_deleted_time_verdicts_total{site,verdict}` and `omi_go_deleted_time_verdicts_total{verdict}`.
 
 The builder keeps the deleted time in memory only (`ACCOUNT_DELETED`). Stored on a recording as `deleted_spans` it would

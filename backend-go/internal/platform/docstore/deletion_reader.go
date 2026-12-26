@@ -140,7 +140,7 @@ func (r *DeletionReader) sendBlocked(ctx context.Context, uid string, b *Deletio
 		}
 	}
 	if len(missing) > 0 {
-		if err := r.read(ctx, slices.Collect(maps.Keys(missing)), docs); err != nil {
+		if err := r.read(ctx, slices.Collect(maps.Keys(missing)), docs, r.bindingFields()...); err != nil {
 			return err
 		}
 	}
@@ -188,14 +188,21 @@ func (r *DeletionReader) loadBindings(ctx context.Context, uid string, groups []
 	if len(missing) == 0 {
 		return paths, nil
 	}
-	return paths, r.read(ctx, slices.Collect(maps.Keys(missing)), docs)
+	return paths, r.read(ctx, slices.Collect(maps.Keys(missing)), docs, r.bindingFields()...)
 }
 
-func (r *DeletionReader) read(ctx context.Context, paths []string, docs map[string]*pb.Document) error {
-	fields := []string{"deleted", "sync_merged_into", "v3_audio_purge_pending", "v3_audio_erased", "deleted_spans", "send_blocked_spans", "claims"}
-	if r.Time == DeletedTimeOn {
-		fields = append(fields, "version", "spans")
+// bindingFields are the only fields a deletion check may load.
+func (r *DeletionReader) bindingFields() []string {
+	fields := []string{
+		"deleted", "sync_merged_into", "v3_audio_purge_pending", "v3_audio_erased", "deleted_spans", "send_blocked_spans", "claims",
 	}
+	if r.Time == DeletedTimeOn {
+		fields = append(fields, deletedTimeFields()...)
+	}
+	return fields
+}
+
+func (r *DeletionReader) read(ctx context.Context, paths []string, docs map[string]*pb.Document, fields ...string) error {
 	stream, err := r.client.BatchGetDocuments(ctx, &pb.BatchGetDocumentsRequest{
 		Database: r.database, Documents: paths, Mask: &pb.DocumentMask{FieldPaths: fields},
 	})

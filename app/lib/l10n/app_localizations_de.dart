@@ -39,7 +39,7 @@ class AppLocalizationsDe extends AppLocalizations {
 
   @override
   String get deleteConversationMessage =>
-      'Dadurch werden auch zugehörige Erinnerungen, Aufgaben und Audiodateien gelöscht.';
+      'Auch zugehörige Aufgaben, Audiodateien und Erinnerungen werden gelöscht. Erinnerungen, die du geschrieben oder bearbeitet hast, bleiben.';
 
   @override
   String get confirm => 'Bestätigen';
@@ -10114,7 +10114,8 @@ class AppLocalizationsDe extends AppLocalizations {
   }
 
   @override
-  String get deleteConversationsMessage => 'Dadurch werden auch ihre Erinnerungen, Aufgaben und Audiodateien gelöscht.';
+  String get deleteConversationsMessage =>
+      'Auch zugehörige Aufgaben, Audiodateien und Erinnerungen werden gelöscht. Erinnerungen, die du geschrieben oder bearbeitet hast, bleiben.';
 
   @override
   String conversationsDeletedCount(int count) {

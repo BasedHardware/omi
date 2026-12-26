@@ -38,7 +38,8 @@ class AppLocalizationsIt extends AppLocalizations {
       'Le copie nel cloud vengono eliminate dal tuo account e da tutti i dispositivi sincronizzati. L’eliminazione è definitiva quando scade il tempo per annullarla.';
 
   @override
-  String get deleteConversationMessage => 'Questo eliminerà anche i ricordi, le attività e i file audio associati.';
+  String get deleteConversationMessage =>
+      'Vengono eliminati anche le attività, l’audio e i ricordi associati. I ricordi che hai scritto o modificato vengono conservati.';
 
   @override
   String get confirm => 'Conferma';
@@ -10084,7 +10085,8 @@ class AppLocalizationsIt extends AppLocalizations {
   }
 
   @override
-  String get deleteConversationsMessage => 'Verranno eliminati anche i relativi ricordi, attività e file audio.';
+  String get deleteConversationsMessage =>
+      'Vengono eliminati anche le attività, l’audio e i ricordi associati. I ricordi che hai scritto o modificato vengono conservati.';
 
   @override
   String conversationsDeletedCount(int count) {

@@ -195,7 +195,7 @@ def _read_units(uid: str, now: datetime, *, deadline: Optional[float] = None) ->
 
 def _outside_deleted_time(uid: str, units: Sequence[Mapping[str, Any]]) -> Sequence[Mapping[str, Any]]:
     """Sound from a time its owner deleted waits until Support takes that time back: no card promises it."""
-    if not units or not (deleted := deleted_intervals(uid)):
+    if not units or not (deleted := deleted_intervals(uid, scoped=True)):
         return units
     spans = [(span['start'].timestamp(), span['end'].timestamp()) for span in deleted]
     return [u for u in units if not any(a <= (_number(u.get('capture_at')) or 0.0) < b for a, b in spans)]

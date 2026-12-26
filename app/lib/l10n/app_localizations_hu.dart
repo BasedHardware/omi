@@ -38,7 +38,8 @@ class AppLocalizationsHu extends AppLocalizations {
       'A felhőben tárolt másolatok törlődnek a fiókodból és az összes szinkronizált eszközödről. A visszavonási idő lejárta után a törlés végleges.';
 
   @override
-  String get deleteConversationMessage => 'Ez törli a kapcsolódó emlékeket, feladatokat és hangfájlokat is.';
+  String get deleteConversationMessage =>
+      'A kapcsolódó feladatok, hangfelvételek és emlékek is törlődnek. Az általad írt vagy szerkesztett emlékek megmaradnak.';
 
   @override
   String get confirm => 'Megerősítés';
@@ -10072,7 +10073,8 @@ class AppLocalizationsHu extends AppLocalizations {
   }
 
   @override
-  String get deleteConversationsMessage => 'Ez a hozzájuk tartozó emlékeket, feladatokat és hangfájlokat is törli.';
+  String get deleteConversationsMessage =>
+      'A kapcsolódó feladatok, hangfelvételek és emlékek is törlődnek. Az általad írt vagy szerkesztett emlékek megmaradnak.';
 
   @override
   String conversationsDeletedCount(int count) {

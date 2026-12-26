@@ -73,8 +73,8 @@ def search_saved_transcripts_text(
                 cursor=cursor,
                 start_date=start_date,
                 end_date=end_date,
+                not_before=history_cutoff,
                 budget=read_budget,
-                **({'not_before': history_cutoff} if history_cutoff is not None else {}),
             )
     except InvalidTranscriptCursor:
         return 'Error: invalid or expired transcript cursor. Restart with the same transcript_query and no cursor.'

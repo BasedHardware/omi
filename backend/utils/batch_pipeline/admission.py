@@ -16,9 +16,10 @@ from config.stt_cap_dispatch import offline_admission_enabled as cap_dispatch_en
 from config import deleted_time
 from config.sync_telemetry import bounded_exception_class
 from config.batch_pipeline import allowance_hold_retry_seconds, batched_recheck_enabled
+from utils.stt import server_text
 from utils.stt_cap_dispatch import sync_admission
 from database.batch_pipeline_privacy import BatchPrivacyBlocked
-from database.deleted_time import read_spans
+from database.deleted_time import scoped_spans
 from database.batch_pipeline_recovery_fence import RetainedCapture, check_record_retention
 from database.batch_pipeline_legacy_period import FIELD as LEGACY_PERIOD_FIELD, legacy_period, stamped_period
 from utils.batch_pipeline.scheduler import owns_lease
@@ -62,10 +63,16 @@ def admitted_as_byok(job: object) -> bool:
 
     The dispatch re-check runs without the user's keys or BYOK consent, so for a BYOK owner it
     would hold the unit on every lease. Only the admission-time policy snapshot can say BYOK;
-    a missing or malformed policy keeps today's re-check (fail closed).
+    a missing or malformed policy keeps today's re-check (fail closed). An owner on the
+    no-server-text list is always re-checked, and the re-check holds the unit.
     """
     policy = job.get('policy') if isinstance(job, dict) else None  # pyright: ignore[reportUnknownMemberType]
-    return isinstance(policy, dict) and policy.get('provider_reason') == 'byok'
+    return (
+        isinstance(job, dict)
+        and isinstance(policy, dict)
+        and policy.get('provider_reason') == 'byok'
+        and not server_text.refused(job.get('owner_id'))
+    )
 
 
 class LegacyWaiver:
@@ -80,11 +87,12 @@ class LegacyWaiver:
 
     def __init__(self, job: object, path: DispatchPath):
         self.period = legacy_period(job)
+        self.owner_id = job.get('owner_id') if isinstance(job, dict) else None
         self.path = path
         self.counted = False
 
     def __call__(self) -> bool:
-        if self.period is None:
+        if self.period is None or server_text.refused(self.owner_id):
             return False
         if not self.counted:
             record_decision(self.path, True, DispatchReason.LEGACY_PERIOD)
@@ -107,7 +115,7 @@ def batch_admission(job: dict, seconds: float, provider: str, *, path: DispatchP
     """Spend gate with its bounded DispatchReason surfaced for the durable per-unit record."""
     if admitted_as_byok(job):
         return record_decision(path, True, DispatchReason.BYOK), DispatchReason.BYOK.value
-    if legacy_period(job) is not None:
+    if legacy_period(job) is not None and not server_text.refused(job['owner_id']):
         # Pre-rollover stock is billed to its (already closed) capture month, so the
         # current month's allowance is not the budget it spends (SCA-6157).
         return record_decision(path, True, DispatchReason.LEGACY_PERIOD), DispatchReason.LEGACY_PERIOD.value
@@ -241,6 +249,15 @@ async def authorize(
         segment, token = lease['segment_id'], lease['token']
         unevaluated = 'other'
         try:
+            # First: idle work and a host without the spend gate must stop as well.
+            stopped = server_text.refusal(job['owner_id'])
+            if stopped is not None:
+                record_decision(DispatchPath.BATCH_GPU, False, stopped)
+                retries[segment] = (
+                    allowance_hold_retry_seconds(gpu=True) if stopped is DispatchReason.SERVER_TEXT_OFF else 60
+                )
+                held_reason[segment] = stopped.value
+                return
             # A capture_span upload shares one intake across units of several
             # conversations; a partial erasure or TTL can leave a unit without
             # it. Projection already copes with a missing intake; admission
@@ -456,7 +473,7 @@ async def authorize(
         client = getattr(store, 'customer_client', None) or getattr(store, 'client', None)
         try:
             spans = await asyncio.wait_for(
-                stage('deleted_time', read_spans, owner_id, firestore_client=client), DELETED_TIME_READ_SECONDS
+                stage('deleted_time', scoped_spans, owner_id, firestore_client=client), DELETED_TIME_READ_SECONDS
             )
         except Exception as error:
             observe_deleted_time(Site.GPU, None)

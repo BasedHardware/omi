@@ -10,9 +10,15 @@ import runpy
 import subprocess
 import sys
 import time
+from types import SimpleNamespace
 from typing import Any
-from unittest.mock import Mock
+from unittest.mock import MagicMock, Mock
 
+from google.api_core.exceptions import Aborted, DeadlineExceeded
+from google.auth.credentials import AnonymousCredentials
+from google.cloud import firestore
+from google.cloud.firestore_v1 import _helpers
+from google.cloud.firestore_v1.types import BatchGetDocumentsResponse, Document
 import pytest
 
 from config import deleted_time as rule
@@ -134,7 +140,7 @@ def account(monkeypatch):
     now = time.time()
     spans = [DeletedSpan(None, now - 10 * DAY, now - 10 * DAY)]
     read = Mock(side_effect=lambda uid: tuple(spans))
-    monkeypatch.setattr(door, 'read_spans', read)
+    monkeypatch.setattr(door, 'scoped_spans', read)
     monkeypatch.setenv('DELETED_TIME_ENABLED', 'on')
     return spans, read, now
 
@@ -219,6 +225,147 @@ async def test_an_unread_time_asks_the_phone_to_come_back(account, caplog):
     answer = await door.answer(UID, [name(now - 60)])
     assert answer.status_code == 503 and answer.headers['Retry-After']
     assert counted(Site.UPLOAD, UNREADABLE) == before + 1 and UID not in caplog.text
+
+
+# ------------------------------------------------------------------ which accounts have one
+
+
+class Accounts:
+    """A list that can fail, on a clock the test moves."""
+
+    def __init__(self) -> None:
+        self.now, self.names, self.error, self.loads = 1000.0, frozenset({'with'}), None, 0
+        self.scope = stored.AccountScope(self.load, clock=lambda: self.now)
+
+    def load(self) -> frozenset[str] | None:
+        self.loads += 1
+        if self.error:
+            raise self.error
+        return self.names
+
+    def after(self, seconds: float) -> tuple[bool, bool]:
+        self.now += seconds
+        return self.scope.clears('with'), self.scope.clears('without')
+
+
+def test_only_the_accounts_on_the_list_need_a_lookup():
+    accounts = Accounts()
+    assert accounts.after(0) == (False, True) and accounts.after(30) == (False, True) and accounts.loads == 1
+    accounts.names = frozenset({'with', 'without'})
+    assert accounts.after(301) == (False, False)
+
+
+def test_a_failing_list_still_clears_the_others_for_six_hours():
+    accounts = Accounts()
+    accounts.after(0)
+    accounts.error = TimeoutError()
+    assert accounts.after(3600) == (False, True)
+    loads = accounts.loads
+    assert accounts.after(10) == (False, True) and accounts.loads == loads
+    assert not accounts.scope.clears('without', within=stored.SCOPE_SECONDS)
+    assert accounts.after(6 * 3600) == (False, False)
+
+
+@pytest.mark.parametrize('names,error', [(None, None), (frozenset(), RuntimeError('down'))])
+def test_without_a_whole_list_every_account_is_looked_up(names, error):
+    accounts = Accounts()
+    accounts.names, accounts.error = names, error
+    assert accounts.after(0) == (False, False)
+
+
+@pytest.mark.parametrize('counted', [[[SimpleNamespace(value=2)]], [[SimpleNamespace(value=3)]], []])
+def test_the_list_names_the_owners_and_must_be_whole(counted):
+    """An answer that broke off, or none at all, would clear an account that has a deleted time."""
+    client = MagicMock()
+    group = client.collection_group.return_value
+    owners = [SimpleNamespace(reference=SimpleNamespace(parent=SimpleNamespace(parent=Mock(id=uid)))) for uid in 'ab']
+    group.select.return_value.limit.return_value.stream.return_value = owners
+    group.count.return_value.get.return_value = counted
+    if counted and counted[0][0].value == 2:
+        assert stored.list_accounts(client) == {'a', 'b'}
+        client.collection_group.assert_called_once_with('deletion_times')
+        group.select.assert_called_once_with([])
+    else:
+        with pytest.raises(stored.DeletedTimeUnanswered):
+            stored.list_accounts(client)
+    group.select.return_value.limit.return_value.stream.return_value = owners * (stored.SCOPE_LIMIT // 2)
+    assert stored.list_accounts(client) is None
+
+
+# ------------------------------------------------------------------ what the database answers
+
+AT = f'projects/synthetic/databases/(default)/documents/users/{UID}/deletion_times/current'
+STORED = {'version': 1, 'spans': [{'start': None, 'end': NOW, 'set_at': NOW}]}
+
+
+def found(name: str) -> BatchGetDocumentsResponse:
+    return BatchGetDocumentsResponse({'found': Document(name=name, fields=_helpers.encode_dict(STORED))}, read_time=NOW)
+
+
+def missing(name: str) -> BatchGetDocumentsResponse:
+    return BatchGetDocumentsResponse({'missing': name}, read_time=NOW)
+
+
+BROKEN = {
+    'nothing': [],
+    'only_a_time': [BatchGetDocumentsResponse(read_time=NOW)],
+    'another_found': [found(AT.replace(UID, 'somebody'))],
+    'another_missing': [missing(AT.replace(UID, 'somebody'))],
+    'timeout': DeadlineExceeded('late'),
+}
+
+
+@pytest.fixture
+def database(monkeypatch):
+    """The real client over a transport that answers what the test says, for an account that is or is not listed."""
+
+    def answers(given, *, listed: bool = True):
+        client = firestore.Client(project='synthetic', credentials=AnonymousCredentials())
+        get = Mock(side_effect=given) if isinstance(given, Exception) else Mock(side_effect=lambda **_: iter(given))
+        monkeypatch.setattr(client, '_firestore_api_internal', SimpleNamespace(batch_get_documents=get))
+        accounts = Accounts()
+        accounts.names = frozenset({UID} if listed else ())
+        monkeypatch.setattr(stored, 'scope', accounts.scope)
+        return client, get
+
+    return answers
+
+
+def test_found_and_missing_are_the_only_answers(database):
+    client, _ = database([found(AT)])
+    assert stored.read_spans(UID, firestore_client=client) == rule.parse_spans(STORED)
+    client, _ = database([missing(AT)])
+    assert stored.read_spans(UID, firestore_client=client) == ()
+
+
+@pytest.mark.parametrize('broken', BROKEN)
+@pytest.mark.parametrize('read', [stored.read_spans, stored.scoped_spans])
+def test_no_clear_answer_is_a_failed_read(database, broken, read):
+    client, _ = database(BROKEN[broken])
+    with pytest.raises((stored.DeletedTimeUnanswered, DeadlineExceeded)):
+        read(UID, firestore_client=client)
+
+
+@pytest.mark.parametrize('broken', BROKEN)
+def test_an_account_without_one_never_suffers_from_a_failed_read(database, broken):
+    client, get = database(BROKEN[broken], listed=False)
+    assert stored.scoped_spans(UID, firestore_client=client) == ()
+    get.assert_not_called()
+    assert stored.read_spans(UID, firestore_client=client) == ()
+    get.assert_called_once()
+
+
+def test_a_transaction_that_must_start_again_is_told_so(database):
+    client, _ = database(Aborted('contention'), listed=False)
+    with pytest.raises(Aborted):
+        stored.read_spans(UID, firestore_client=client)
+
+
+def test_a_damaged_time_is_never_cleared_by_the_list(database):
+    damaged = BatchGetDocumentsResponse({'found': Document(name=AT)}, read_time=NOW)
+    client, _ = database([damaged], listed=False)
+    with pytest.raises(DeletedTimeUnreadable):
+        stored.read_spans(UID, firestore_client=client)
 
 
 # ------------------------------------------------------------------ the Support command

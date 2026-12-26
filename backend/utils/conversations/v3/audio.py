@@ -73,7 +73,7 @@ def playback_snapshot(uid, conversation) -> dict[str, Any]:
     owner = conversations_db.get_conversation(uid, conversation['id'])
     if not owner or owner.get('is_locked') or not audio_allowed(uid, conversation['id'], owner):
         raise HTTPException(404, 'Conversation not found')
-    account_deleted = deleted_intervals(uid)
+    account_deleted = deleted_intervals(uid, scoped=True)
     parts = []
     for piece in owner.get('recording_pieces') or []:
         alias = next(

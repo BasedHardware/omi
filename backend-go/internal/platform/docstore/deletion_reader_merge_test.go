@@ -27,6 +27,8 @@ type mergeChains struct {
 	// deletedAt is the end of the time the owner deleted, if any. reads counts how often it was asked for.
 	deletedAt time.Time
 	reads     atomic.Int64
+	// leaves changes how it answers for that time: "out" says nothing about it, "other" names another document.
+	leaves string
 	// other counts reads whose fields are not mask, in this order.
 	mask  []string
 	other atomic.Int64
@@ -58,7 +60,12 @@ func (s *mergeChains) BatchGetDocuments(req *firestorepb.BatchGetDocumentsReques
 		}
 		if kind == "deletion_times" {
 			s.reads.Add(1)
-			if !s.deletedAt.IsZero() {
+			switch {
+			case s.leaves == "out":
+				continue
+			case s.leaves == "other":
+				reply.Result = &firestorepb.BatchGetDocumentsResponse_Missing{Missing: name + "-other"}
+			case !s.deletedAt.IsZero():
 				reply.Result = &firestorepb.BatchGetDocumentsResponse_Found{Found: s.deletionTime(name)}
 			}
 		}
@@ -130,7 +137,15 @@ func TestDeletedTimeKeepsOldChunksWaiting(t *testing.T) {
 	if chains.other.Load() != 0 {
 		t.Fatalf("on: %d reads with other fields", chains.other.Load())
 	}
-	chains.fail = "current"
+	for _, chains.leaves = range []string{"out", "other"} {
+		if !reader.TimeSet(t.Context(), owner) {
+			t.Fatalf("%s: only an explicit answer may keep the upload from Python", chains.leaves)
+		}
+		if gone, err := reader.Deleted(t.Context(), owner, chunk(time.Hour)); gone || err == nil {
+			t.Fatalf("%s: %v %v", chains.leaves, gone, err)
+		}
+	}
+	chains.leaves, chains.fail = "", "current"
 	if !reader.TimeSet(t.Context(), owner) {
 		t.Fatal("a failed read must leave the upload to Python")
 	}

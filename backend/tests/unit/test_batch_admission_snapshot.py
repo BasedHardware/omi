@@ -410,7 +410,7 @@ async def test_sound_from_the_time_its_owner_deleted_is_held_before_any_spend(sn
     snapshot.rows['batch_pipeline_dev_jobs/no-clock']['capture_time_trust'] = 'untrusted'
     spans = {'owner': (DeletedSpan(None, 4000.0, 4000.0),), 'second': ()}
     read = Mock(side_effect=lambda uid, firestore_client: spans[uid])
-    monkeypatch.setattr(admission, 'read_spans', read)
+    monkeypatch.setattr(admission, 'scoped_spans', read)
     for name in ('old', 'new', 'no-clock', 'other'):
         snapshot.rows[f'batch_pipeline_dev_jobs/{name}']['lease_until'] = 9000
     receipt = await admission.authorize(snapshot.store, leases, now=7000)
@@ -424,7 +424,7 @@ async def test_sound_from_the_time_its_owner_deleted_is_held_before_any_spend(sn
 @pytest.mark.parametrize('mode,allowed', [('on', []), ('off', ['a'])])
 async def test_an_unread_deleted_time_keeps_the_unit_for_a_short_retry(snapshot, monkeypatch, mode, allowed):
     monkeypatch.setenv('DELETED_TIME_ENABLED', mode)
-    monkeypatch.setattr(admission, 'read_spans', Mock(side_effect=RuntimeError('unavailable')))
+    monkeypatch.setattr(admission, 'scoped_spans', Mock(side_effect=RuntimeError('unavailable')))
     receipt = await admission.authorize(snapshot.store, [snapshot.lease('a')], now=1)
     assert receipt['allowed'] == allowed and receipt['held_reason'] == {}
     assert receipt['retry_after'] == ({} if allowed else {'a': 30})
@@ -440,7 +440,7 @@ async def test_an_owner_whose_deleted_time_answers_slowly_costs_the_others_nothi
             release.wait(5)
         return ()
 
-    monkeypatch.setattr(admission, 'read_spans', read)
+    monkeypatch.setattr(admission, 'scoped_spans', read)
     try:
         leases = [snapshot.lease('a'), snapshot.lease('other', owner='second')]
         receipt = await admission.authorize(snapshot.store, leases, now=1)

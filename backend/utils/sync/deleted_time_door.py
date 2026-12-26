@@ -13,7 +13,7 @@ from fastapi.responses import JSONResponse
 
 from config import deleted_time
 from config.deleted_time import DeletedSpan, Mode, Verdict
-from database.deleted_time import read_spans
+from database.deleted_time import scoped_spans
 from utils.batch_pipeline import live_upload
 from utils.batch_pipeline.intake_support import sync_unavailable_response
 from utils.executors import db_executor, run_blocking
@@ -46,7 +46,7 @@ async def answer(uid: str, names: Sequence[str]) -> JSONResponse | None:
     if deleted_time.mode() is Mode.OFF or not names:
         return None
     try:
-        spans = await run_blocking(db_executor, read_spans, uid)
+        spans = await run_blocking(db_executor, scoped_spans, uid)
     except Exception as error:
         logger.warning('event=sync_deleted_time_unread exception_type=%s', type(error).__name__)
         observe(Site.UPLOAD, None)
