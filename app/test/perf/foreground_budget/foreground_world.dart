@@ -607,6 +607,7 @@ Future<ForegroundRun> runRetentionSweep({required int recordings, required int d
         seconds: 60,
         status: WalStatus.synced,
         storage: WalStorage.disk,
+        audioEvidence: WalAudioEvidence.serverAudio,
         filePath: 'retention_${end}_$offset.bin',
         syncedAt: now - (daysAgo * _day).round(),
         ownerUid: 'owner',
