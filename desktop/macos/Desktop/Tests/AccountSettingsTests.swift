@@ -53,10 +53,28 @@ final class AccountSettingsTests: XCTestCase {
   private func exists(_ url: URL) -> Bool { FileManager.default.fileExists(atPath: url.path) }
 
   @discardableResult
-  private func signIn(_ next: String?, after previous: String? = nil, accountsHere: [String] = []) -> Bool {
+  private func signIn(
+    _ next: String?, after previous: String? = nil, accountsHere: [String] = [], installedApp: Bool = true
+  ) -> Bool {
     AccountSettings.handOver(
       from: previous, to: next, sharedFolder: sharedFolder, defaults: defaults, domain: suite,
-      accountsHere: accountsHere)
+      accountsHere: accountsHere, claimsSharedFolder: installedApp)
+  }
+
+  /// Preferences of a second Omi app on the same Mac.
+  private func withOtherApp(
+    _ body: (UserDefaults, _ start: (_ previous: String?, _ next: String) -> Void) throws -> Void
+  )
+    throws
+  {
+    let otherSuite = suite + ".other"
+    let other = try XCTUnwrap(UserDefaults(suiteName: otherSuite))
+    defer { other.removePersistentDomain(forName: otherSuite) }
+    try body(other) { previous, next in
+      AccountSettings.handOver(
+        from: previous, to: next, sharedFolder: sharedFolder, defaults: other, domain: otherSuite, accountsHere: [],
+        claimsSharedFolder: true)
+    }
   }
 
   func testEachAccountFindsItsOwnSettings() {
@@ -218,24 +236,60 @@ final class AccountSettingsTests: XCTestCase {
   func testAnotherOmiAppLeavesTheSharedFolderToItsAccount() throws {
     signIn("a")
     let first = try writeOwnFiles()
+    try withOtherApp { other, start in
+      start(nil, "b")
+      let folder = AccountSettings.folder(in: sharedFolder, defaults: other)
+      XCTAssertEqual(folder.path, sharedFolder.path + "/accounts/b")
+      XCTAssertFalse(exists(folder), "an account that is new here starts without files")
+      AccountSettings.erase("b", defaults: other, sharedFolder: sharedFolder)
+      XCTAssertTrue(exists(first.servers))
+      XCTAssertEqual(AccountSettings.folder(in: sharedFolder, defaults: defaults), sharedFolder)
+    }
+  }
 
-    let otherSuite = suite + ".other"
-    let otherApp = try XCTUnwrap(UserDefaults(suiteName: otherSuite))
-    defer { otherApp.removePersistentDomain(forName: otherSuite) }
-    AccountSettings.handOver(
-      from: nil, to: "b", sharedFolder: sharedFolder, defaults: otherApp, domain: otherSuite, accountsHere: [])
-    XCTAssertEqual(
-      AccountSettings.folder(in: sharedFolder, defaults: otherApp).path, sharedFolder.path + "/accounts/b")
-    AccountSettings.erase("b", defaults: otherApp, sharedFolder: sharedFolder)
-    XCTAssertTrue(exists(first.servers))
+  func testAnAccountInAnotherOmiAppKeepsItsServersAndSkills() throws {
+    let shared = try writeOwnFiles()
+    signIn("a", after: "a")
+    try withOtherApp { other, start in
+      start("b", "b")
+      let folder = AccountSettings.folder(in: sharedFolder, defaults: other)
+      XCTAssertEqual(folder.path, sharedFolder.path + "/accounts/b")
+      let servers = folder.appendingPathComponent("mcp.json")
+      XCTAssertEqual(try Data(contentsOf: servers), Data("{}".utf8))
+      XCTAssertTrue(exists(folder.appendingPathComponent("skills/one/SKILL.md")))
+
+      erase("a")
+      XCTAssertFalse(exists(shared.servers))
+      XCTAssertTrue(exists(servers), "a deletion in one app leaves the other app's account alone")
+      try FileManager.default.removeItem(at: servers)
+      start("b", "b")
+      XCTAssertFalse(exists(servers), "the copy is made once")
+    }
+  }
+
+  func testTheFolderIsNamedOnceAndCompletely() throws {
+    let ownerFile = sharedFolder.appendingPathComponent(".account")
+    signIn("a", installedApp: false)
+    XCTAssertFalse(exists(ownerFile), "a development build does not name the account")
     XCTAssertEqual(AccountSettings.folder(in: sharedFolder, defaults: defaults), sharedFolder)
+
+    signIn("a", after: "a")
+    XCTAssertEqual(try String(contentsOf: ownerFile, encoding: .utf8), "a")
+    try withOtherApp { _, start in start("b", "b") }
+    XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: sharedFolder.path), [".account"])
+
+    try Data("a\n".utf8).write(to: ownerFile)
+    XCTAssertEqual(AccountSettings.folder(in: sharedFolder, defaults: defaults), sharedFolder, "edited by hand")
   }
 
   func testADeletedAccountLeavesNoKeysThatNameIt() {
     signIn("a")
+    let history = "home-omi-device-account-history.user.a"
+    defaults.set(true, forKey: history)
     for owner in ["a", "b"] { defaults.set(3, forKey: sourceCount(owner)) }
     erase("a")
     XCTAssertNil(defaults.object(forKey: sourceCount("a")))
+    XCTAssertNil(defaults.object(forKey: history))
     XCTAssertEqual(defaults.integer(forKey: sourceCount("b")), 3)
     XCTAssertEqual(defaults.string(forKey: AccountSettings.holderKey), "")
   }

@@ -851,6 +851,7 @@ private final class TwoSiriAccounts {
     UserDefaults(suiteName: suite)?.removePersistentDomain(forName: suite)
     await RewindDatabase.shared.close()
     await fixture.restore()
+    RuntimeOwnerAuthorityTestFixture.clearAccountSettings()
     RewindDatabase.currentUserId = nil
     for owner in [first, second] {
       try? FileManager.default.removeItem(at: RewindStorageTestIsolation.userDirectory(for: owner))

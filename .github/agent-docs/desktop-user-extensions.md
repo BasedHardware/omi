@@ -5,7 +5,10 @@ User-managed agent extensions for the macOS app. Everything is on disk under
 
 **Accounts.** `~/.omi` itself belongs to the account named in `~/.omi/.account`:
 the first one that used it on this Mac. Every other account has a folder of its
-own with the same layout, `~/.omi/accounts/<uid>`, and `LocalSkillsStore.rootURL`
+own with the same layout, `~/.omi/accounts/<uid>`. An account that was already
+using `~/.omi` in another Omi app starts there with a copy of `mcp.json` and
+`skills`. Only the installed apps write `.account`; a development build goes by it
+and otherwise uses `~/.omi` for its first account. `LocalSkillsStore.rootURL`
 is the one of the signed-in account. `catalogs.json` stays shared. Below, `~/.omi`
 stands for the folder of the signed-in account. Deleting an account removes its
 own folder, or `mcp.json` when it is the one in `.account`; skills stay there.

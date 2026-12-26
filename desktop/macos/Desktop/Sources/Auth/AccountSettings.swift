@@ -71,15 +71,20 @@ enum AccountSettings {
   static func handOver(
     from previousOwner: String?, to nextOwner: String?, sharedFolder: URL,
     defaults: UserDefaults = .standard, domain: String? = Bundle.main.bundleIdentifier,
-    accountsHere: [String] = accountsWithLocalData()
+    accountsHere: [String] = accountsWithLocalData(),
+    claimsSharedFolder: Bool = AppBuild.productionFamilyBundleIdentifiers.contains(Bundle.main.bundleIdentifier ?? "")
   ) -> Bool {
     let holder =
       defaults.string(forKey: holderKey) ?? previousOwner ?? defaults.string(forKey: .byokOwnerUid)
       ?? presumedHolder(accountsHere: accountsHere, nextOwner: nextOwner)
     if holder != nil || nextOwner != nil, defaults.string(forKey: firstHolderKey) == nil {
+      if let holder, holder == previousOwner || accountsHere.contains(holder) {
+        if claimsSharedFolder { claim(sharedFolder, for: holder) }
+        copyFiles(of: sharedFolder, for: holder)
+      }
       defaults.set(holder ?? "", forKey: firstHolderKey)
     }
-    if let first = defaults.string(forKey: firstHolderKey) { claim(sharedFolder, for: first) }
+    if claimsSharedFolder, let first = defaults.string(forKey: firstHolderKey) { claim(sharedFolder, for: first) }
     guard let nextOwner, nextOwner != holder else {
       if let holder { defaults.set(holder, forKey: holderKey) }
       return false
@@ -157,7 +162,7 @@ enum AccountSettings {
     defaults.removeObject(forKey: savedKey(for: ownerID))
     let isInPlace = defaults.string(forKey: holderKey) ?? ownerID == ownerID
     for key in defaults.dictionaryRepresentation().keys {
-      let namesAccount = key.contains("\(ownerMarker)\(ownerID).")
+      let namesAccount = "\(key).".contains("\(ownerMarker)\(ownerID).")
       let isInPlaceValue =
         isInPlace && !carriedOverKeys.contains(key) && (isAccountKey(key) || reloadedKeys.contains(key))
       if namesAccount || isInPlaceValue { defaults.removeObject(forKey: key) }
@@ -176,23 +181,55 @@ enum AccountSettings {
   }
 
   /// The folder names its account itself, because every Omi app on this Mac uses
-  /// the same folder and each has preferences of its own.
+  /// the same folder and each has preferences of its own. Development builds use
+  /// it too, but leave it to the installed app to name the account.
   private static func ownerFile(in shared: URL) -> URL { shared.appendingPathComponent(".account") }
 
   private static func owner(ofSharedFolder shared: URL) -> String? {
-    try? String(contentsOf: ownerFile(in: shared), encoding: .utf8)
+    try? String(contentsOf: ownerFile(in: shared), encoding: .utf8).trimmingCharacters(in: .whitespacesAndNewlines)
   }
 
   private static func claim(_ shared: URL, for ownerID: String) {
     guard !ownerID.isEmpty, owner(ofSharedFolder: shared) == nil else { return }
+    let draft = shared.appendingPathComponent(".account-\(UUID().uuidString)")
+    defer { try? FileManager.default.removeItem(at: draft) }
     do {
-      try FileManager.default.createDirectory(at: shared, withIntermediateDirectories: true)
-      try Data(ownerID.utf8).write(to: ownerFile(in: shared), options: .withoutOverwriting)
+      try createPrivateFolder(shared)
+      try Data(ownerID.utf8).write(to: draft)
+      // The link appears with its content or not at all, and never replaces a file.
+      try FileManager.default.linkItem(at: draft, to: ownerFile(in: shared))
     } catch CocoaError.fileWriteFileExists {
       // Another Omi app was faster, and its account keeps the folder.
     } catch {
       logError("AccountSettings: could not record whose folder this is", error: error)
     }
+  }
+
+  /// When the folder is another account's, because a different Omi app named it
+  /// first, an account that was using it goes on with a copy of its files.
+  private static func copyFiles(of shared: URL, for ownerID: String) {
+    guard let owner = owner(ofSharedFolder: shared), owner != ownerID else { return }
+    let own = ownFolder(of: ownerID, in: shared)
+    for name in ["mcp.json", "skills"] {
+      let source = shared.appendingPathComponent(name)
+      let target = own.appendingPathComponent(name)
+      guard FileManager.default.fileExists(atPath: source.path), !FileManager.default.fileExists(atPath: target.path)
+      else { continue }
+      let draft = own.appendingPathComponent(".\(name)-\(UUID().uuidString)")
+      do {
+        try createPrivateFolder(own)
+        try FileManager.default.copyItem(at: source, to: draft)
+        try FileManager.default.moveItem(at: draft, to: target)
+      } catch {
+        try? FileManager.default.removeItem(at: draft)
+        logError("AccountSettings: could not copy \(name) to the account's own folder", error: error)
+      }
+    }
+  }
+
+  private static func createPrivateFolder(_ folder: URL) throws {
+    try FileManager.default.createDirectory(
+      at: folder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
   }
 
   private static func ownFolder(of ownerID: String, in shared: URL) -> URL {
