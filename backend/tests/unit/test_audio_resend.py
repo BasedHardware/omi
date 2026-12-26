@@ -27,6 +27,7 @@ from utils.batch_pipeline import go_session, go_session_audio, resent_audio
 from utils.batch_pipeline.capture_decode import decode_units
 from utils.other import endpoints as auth
 from utils.other import storage
+from utils.rate_limit_config import RATE_POLICIES
 from utils.sync import audio_resend_endpoint
 
 SECOND = 16000
@@ -93,12 +94,17 @@ class Phone:
             for p in sorted(self.pieces, key=lambda piece: piece['key'])  # workerd's order.
         ]
         self.pages, self.others, self.day, self.listings, self.reads = {}, {}, '2026-12-28', [], []
-        monkeypatch.setattr(audio_resend, 'account_deletion_firestore_client', lambda: world.client)
-        monkeypatch.setattr(audio_resend, 'read', self._read)
-        monkeypatch.setattr(audio_resend, '_change', self._change)
-        monkeypatch.setattr(audio_resend, 'report', lambda _uid, page, counts: self.pages[page].update(phone=counts))
-        monkeypatch.setattr(resent_audio, '_today', lambda: self.day)
-        monkeypatch.setattr(storage, 'list_audio_chunks', self._stored)
+        self.nearby, self.on = {}, True  # ``nearby``: the sound of the account's other conversations, by their id.
+        for module, name, fake in (
+            (audio_resend, 'account_deletion_firestore_client', lambda: world.client),
+            (audio_resend, 'read', self._read),
+            (audio_resend, '_change', self._change),
+            (audio_resend, 'report', lambda _uid, page, counts: self.pages[page].update(phone=counts)),
+            (resent_audio, '_today', lambda: self.day),
+            (resent_audio, 'rows_touching', self._touching),
+            (storage, 'list_audio_chunks', self._stored),
+        ):
+            monkeypatch.setattr(module, name, fake)
         keys = [{'uid': UID, 'session': SESSION, 'keys': [p['key'] for p in self.pieces]}]
         out = io.StringIO()
         loader.record(keys, set(), go_session.unsaved_audio, out)
@@ -135,9 +141,14 @@ class Phone:
         for page in [page for page in self.pages if page >= first]:
             self.pages.pop(page)
 
-    def _stored(self, _uid, _cid, **options):
+    def _stored(self, _uid, cid, **options):
         self.listings.append(options)
-        return list(self.stored_chunks)
+        return list(self.stored_chunks if cid == CID else self.nearby[cid])
+
+    def _touching(self, client, uid, start, end):
+        assert (client, uid) == (self.world.client, UID)
+        self.looked_around = start.timestamp() - START, end.timestamp() - START
+        return None if self.nearby is None else [{'id': cid} for cid in (CID, *self.nearby)]
 
     def _change(self, uid, page, window, fields):
         windows = self.lists()[uid][page]['windows']
@@ -165,7 +176,10 @@ class Phone:
         return len(self.pages[0]['windows'])
 
     def send(self, files=FILES, uid=UID, window=None):
-        return resent_audio.receive(uid, window or self.window, _files(self.folder / 'again', files, self.write_file))
+        return self.receive(_files(self.folder / 'again', files, self.write_file), uid, window)
+
+    def receive(self, paths, uid=UID, window=None):
+        return resent_audio.receive(uid, window or self.window, paths, lambda: self.on)
 
 
 @pytest.fixture
@@ -218,7 +232,7 @@ def _two_pendants(phone, folder, device):
 
 
 def test_two_pendants_in_one_upload_are_told_apart_by_their_names(phone):
-    assert resent_audio.receive(UID, phone.window, _two_pendants(phone, 'mixed', 'other')) == 'stored'
+    assert phone.receive(_two_pendants(phone, 'mixed', 'other')) == 'stored'
     assert set(phone.world.stored) == {'1790000000.000', '1790000015.000'} and phone.asked == 0
 
 
@@ -226,13 +240,13 @@ def test_a_broken_file_of_the_other_pendant_does_not_hide_the_sound(phone):
     paths = _two_pendants(phone, 'mixed', 'other')
     with open(paths[-1], 'ab') as out:
         out.write(b'\xff\xff')
-    assert resent_audio.receive(UID, phone.window, paths) == 'stored'
+    assert phone.receive(paths) == 'stored'
 
 
 def test_two_pendants_that_cannot_be_told_apart_do_not_count_as_a_try(phone):
     window = phone.window
     for number in range(resent_audio.MAX_ATTEMPTS + 1):
-        assert resent_audio.receive(UID, window, _two_pendants(phone, f'mixed{number}', 'omi')) == 'unproven'
+        assert phone.receive(_two_pendants(phone, f'mixed{number}', 'omi'), window=window) == 'unproven'
     assert phone.world.stored == {} and phone.asked == 1
     assert phone.send() == 'stored'
 
@@ -291,6 +305,13 @@ def test_the_length_of_an_upload_is_what_its_frames_can_play(tmp_path):
     assert [resent_audio._seconds(str(path), 100) for path in paths] == [2.0, 1.0, 0.1, 0.2]
 
 
+def test_the_day_is_written_down_before_the_files_are_looked_at(phone, monkeypatch):
+    monkeypatch.setattr(resent_audio, 'prove', Mock(side_effect=MemoryError))
+    with pytest.raises(MemoryError):
+        phone.send()
+    assert _sent(phone) == (0, 1)
+
+
 @pytest.mark.parametrize('status', [403, 503])
 def test_a_failure_that_is_not_the_files_fault_is_no_try(phone, monkeypatch, status):
     monkeypatch.setattr(resent_audio, 'decode_units', Mock(side_effect=HTTPException(status_code=status)))
@@ -304,13 +325,13 @@ def test_a_broken_file_is_unproven(phone):
     path = _files(phone.folder / 'again')[0]
     with open(path, 'ab') as out:
         out.write(b'\xff\xff')
-    assert resent_audio.receive(UID, phone.window, [path]) == 'unproven'
+    assert phone.receive([path]) == 'unproven'
 
 
 def test_files_that_cannot_be_decoded_are_unproven(phone):
     path = phone.folder / f'audio_omi_opus_16000_1_fs320_{int(START)}.bin'
     path.write_bytes((struct.pack('<I', 5) + b'\xff' * 5) * 50)
-    assert resent_audio.receive(UID, phone.window, [str(path)]) == 'unproven'
+    assert phone.receive([str(path)]) == 'unproven'
 
 
 OTHER = 'another-owner'
@@ -360,6 +381,48 @@ def test_sound_beside_a_piece_does_not_keep_it_out(phone):
     span = {'start': START - 5, 'samples': 5 * SECOND, 'sample_rate': SECOND}
     phone.stored_chunks = [{'timestamp': START - 5, 'path': 'chunks/x', 'span': span}]
     assert phone.send() == 'stored' and len(phone.world.stored) == 2
+
+
+def _heard(at, seconds):
+    return {
+        'timestamp': START + at,
+        'span': {'start': START + at, 'samples': int(seconds * SECOND), 'sample_rate': SECOND},
+    }
+
+
+@pytest.mark.parametrize(
+    'nearby, stored',
+    [
+        ({'a': [_heard(0, 26)]}, set()),
+        ({'a': [_heard(3, 5), _heard(8, 5)], 'b': [_heard(18, 6)]}, set()),
+        ({'a': [_heard(-20, 20 + 6)]}, {'1790000015.000'}),
+        ({'a': [_heard(i, 0.5) for i in range(0, 15)]}, {'1790000015.000'}),  # Little by little is the same.
+        ({'a': [{'timestamp': START - 60}]}, set()),  # Without a length it may last as long as any piece.
+        ({'a': [_heard(-20, 21.5), _heard(-20, 21.5)], 'b': [_heard(25.5, 60)]}, {'1790000000.000', '1790000015.000'}),
+        ({'a': []}, {'1790000000.000', '1790000015.000'}),
+    ],
+)
+def test_sound_another_conversation_has_is_never_stored_a_second_time(phone, nearby, stored):
+    phone.nearby = nearby
+    assert phone.send() == ('stored' if stored else 'not_needed')
+    assert set(phone.world.stored) == stored and phone.asked == 0
+    assert phone.listings == [{'require_archive': True, 'include_raw': True}] * (1 + len(nearby))
+
+
+def test_conversations_that_ended_a_whole_piece_earlier_are_looked_at_too(phone):
+    phone.send()
+    assert phone.looked_around == (-310, 26 + 310)  # Sound can go on that long after a conversation's last words.
+
+
+def test_a_single_short_line_another_conversation_has_is_not_stored_again(phone):
+    phone.pages[0]['windows'][phone.window[2:]]['pieces'][0]['segments'] = 2  # One line of a second is left.
+    phone.nearby = {'a': [_heard(1, 1)]}
+    assert phone.send() == 'stored' and set(phone.world.stored) == {'1790000015.000'}
+
+
+def test_too_many_conversations_around_a_stretch_store_nothing_yet(phone):
+    phone.nearby = None
+    assert phone.send() == 'later' and phone.world.stored == {} and phone.asked == 1
 
 
 def test_two_wanted_pieces_over_the_same_time_store_one(phone):
@@ -469,6 +532,24 @@ def test_a_change_right_before_a_write_stores_nothing_more(phone, monkeypatch, w
 
     monkeypatch.setattr(resent_audio._ResentSave, 'fetch', changed)
     assert phone.send() == result and len(phone.world.stored) == left * piece
+
+
+@pytest.mark.parametrize(
+    'why, result, left',
+    [('sync off', 'not_needed', 0), ('sync off and on again', 'not_needed', 0), ('a legal hold', 'later', 1)],
+)
+def test_a_change_between_two_parts_of_one_piece_stores_nothing_more(phone, why, result, left):
+    key = phone.pieces[0]['key']
+    phone.world.row['transcript_segments'] = [_segment(key, 'a', 1.0, 2.0), _segment(key, 'b', 3.0, 4.0)]
+    phone.pages[0]['windows'][phone.window[2:]]['pieces'][0]['segments'] = 3
+
+    def change(*_args):
+        for path, fields in ALONE[why].items():
+            phone.world.client.rows.setdefault(path, {}).update(fields)
+
+    phone.world.bucket.after = change
+    assert phone.send() == result and len(phone.world.stored) == left
+    assert len(phone.world.bucket.metadata) == 1  # The second part was never written.
 
 
 def test_an_ended_hold_keeps_nobody_out(phone):
@@ -599,7 +680,6 @@ def http(phone, monkeypatch):
     app = FastAPI()
     app.include_router(audio_resend_endpoint.router)
     app.dependency_overrides[audio_resend_endpoint._owner] = lambda: UID
-    phone.on = True
     monkeypatch.setattr(
         audio_resend_endpoint, 'enabled', lambda key, uid: phone.on and (key, uid) == ('audio_resend', UID)
     )
@@ -630,7 +710,16 @@ def test_switched_off_nothing_is_listed_taken_or_read(http, phone):
     assert phone.world.stored == {} and phone.reads == []
 
 
-@pytest.mark.parametrize('name', ['..', 'x.wav', 'audio.bin', 'a\\b_1790000000.bin'])
+def test_switched_off_during_an_upload_no_other_recording_is_stored(http, phone):
+    other = {**phone.pieces[1], 'session': 'bss_' + 'c' * 64}
+    phone.pages[0]['windows'][phone.window[2:]]['pieces'][1] = other
+    phone.world.bucket.after = lambda *_args: setattr(phone, 'on', False)
+    answer = http.post(f'{PATH}/{phone.window}', files=_parts(phone))
+    assert (answer.status_code, answer.json()) == (200, {'result': 'later'})
+    assert set(phone.world.stored) == {'1790000000.000'} and phone.asked == 1
+
+
+@pytest.mark.parametrize('name', ['..', 'x.wav', 'audio.bin', 'a\\b_1790000000.bin', f'{"é" * 100}_1790000000.bin'])
 def test_a_name_that_is_no_recording_is_refused(http, phone, name):
     assert http.post(f'{PATH}/{phone.window}', files=[('files', (name, b'x'))]).status_code == 400
 
@@ -648,7 +737,9 @@ def test_a_stretch_kept_in_many_short_files_is_taken_in_one_upload(http, phone):
 
 
 def test_two_long_files_around_a_stretch_fit_the_limits():
-    assert resent_audio.MAX_FRAMES >= 2 * 900 * 100 and audio_resend_endpoint.MAX_BODY >= 2 * 900 * 100 * (320 + 4)
+    assert resent_audio.MAX_FRAMES >= 2 * 900 * 100
+    # One raw file. The app keeps a request below what Cloud Run refuses, 32 MiB with its headers.
+    assert 900 * 100 * (320 + 4) <= audio_resend_endpoint.MAX_BODY <= 31 << 20
 
 
 def test_the_same_name_twice_is_refused(http, phone):
@@ -706,6 +797,23 @@ def test_the_paths_need_an_account_and_come_before_the_job_status_path():
     assert auth.get_current_user_uid not in app.dependency_overrides
     client = TestClient(app)
     assert client.get(PATH).status_code == 401 and client.post(f'{PATH}/0.w{"0" * 15}').status_code == 401
+
+
+def test_one_account_gets_240_requests_an_hour(phone, monkeypatch):
+    asked = []
+
+    def limited(uid, policy, **_options):
+        asked.append((uid, RATE_POLICIES[policy]))
+        raise HTTPException(status_code=429)
+
+    monkeypatch.setattr(auth, '_enforce_rate_limit', limited)
+    app = FastAPI()
+    app.include_router(audio_resend_endpoint.router)
+    app.dependency_overrides[auth.get_current_user_uid] = lambda: UID
+    client = TestClient(app)
+    answers = [client.get(PATH), client.post(f'{PATH}/{phone.window}'), client.post(f'{PATH}/0/held', json={})]
+    assert [answer.status_code for answer in answers] == [429] * 3
+    assert asked == [(UID, (240, 3600))] * 3
 
 
 def test_a_phone_says_how_much_it_still_has_and_nothing_else(http, phone):

@@ -3,8 +3,9 @@
 A piece's key names its owner, its start and the exact decoded sound (``go_session.chunk_key``). A file is therefore
 never trusted for its name: its sound is stored only where it reproduces a key the server asked for. Everything about
 the conversation (deletions, the owner's settings, words that are gone, erasure) is decided by ``go_session_audio``.
-This path is stricter in three ways: accounts ``audio_resend.consent`` leaves alone get and store nothing, a merged
-recording stays as it is, and so does what the owner deleted from a recording (``deleted_spans``).
+This path is stricter in four ways: accounts ``audio_resend.consent`` leaves alone get and store nothing, a merged
+recording stays as it is, so does what the owner deleted from a recording (``deleted_spans``), and nothing is stored
+over the time of sound that another conversation of the account has.
 Nothing here transcribes, creates a conversation or spends an allowance.
 """
 
@@ -16,7 +17,7 @@ import shutil
 import sys
 import time
 from collections import Counter as Tally
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from tempfile import TemporaryDirectory
 from typing import Any, Callable, Literal, get_args
 
@@ -28,6 +29,7 @@ from database.audio_timeline import chunk_span
 from database.batch_pipeline_privacy import BatchPrivacyBlocked
 from database.conversation_disclosure import disclose
 from database.legal_holds import DestructiveOperationInProgress
+from database.missing_target_placement_reads import rows_touching
 from utils.batch_pipeline import go_session, go_session_audio, piece_audio
 from utils.batch_pipeline.audio import RATE, AudioUnit, audio_unit
 from utils.batch_pipeline.capture_decode import decode_units, validated_frame_count
@@ -57,7 +59,8 @@ MAX_DAYS = 10  # Days on which one stretch may be sent, whatever happens to it, 
 MAX_FRAMES = 200_000
 MAX_SECONDS = 3600
 WAV_HEADER = 44
-# One device's files start at whole seconds, so neighbours can overlap by up to a second.
+# One device's files start at whole seconds, so neighbours can overlap by up to a second. The sound of one conversation
+# may reach as far into the next.
 SIDE_BY_SIDE = 2.0
 # A stored chunk without a known length is assumed to last this long, the longest piece there is.
 UNKNOWN_SECONDS = 310.0
@@ -225,8 +228,11 @@ class _ResentSave(go_session_audio.Save):
         self.cut = len(self.segments) < whole
         self.wavs, self.consent = wavs, consent
         self._taken: list[tuple[float, float]] | None = None
+        self._nearby: list[tuple[float, float]] = []
+        self._around: tuple[float, float] = (0.0, 0.0)
 
     def run(self, pieces):
+        self._around = min(p['capture_start'] for p in pieces), max(p['capture_end'] for p in pieces)
         if self.cut:
             # A line split after it was transcribed can hide that a part is gone: store line by line, never whole.
             pieces = [{**piece, 'segments': sys.maxsize} for piece in pieces]
@@ -249,7 +255,8 @@ class _ResentSave(go_session_audio.Save):
 
     def store(self, start: float, pcm: bytes, created: Callable[[Any], None]) -> str:
         if self._taken is None:
-            self._taken = [_bounds(chunk) for chunk in self._stored_chunks()]
+            self._nearby = self._sound_nearby()
+            self._taken = [_bounds(chunk) for chunk in self._stored_chunks(self.target)]
         end = start + len(pcm) / (2 * RATE)
         # The same start is an earlier try or other sound under this name: ``piece_audio.store`` tells them apart. So
         # is what follows it without a gap: that is how it adds what a shorter one lacks.
@@ -259,13 +266,36 @@ class _ResentSave(go_session_audio.Save):
             at = same[1]
         if any(a < end - SAME_START and b > start + SAME_START for a, b in others):
             return 'conflict'
+        doubled = sum(max(0.0, min(b, end) - max(a, start)) for a, b in self._nearby)
+        if doubled > min(SIDE_BY_SIDE, (end - start) / 2):
+            return 'conflict'
+        if audio_resend.consent(self.uid) != self.consent:
+            # One look covers a whole piece, and a piece can be many parts. ``run`` erases what may not stay.
+            raise BatchPrivacyBlocked('left_alone')
         result = super().store(start, pcm, created)
         self._taken.append((start, end))
         return result
 
-    def _stored_chunks(self) -> list[dict]:
+    def _stored_chunks(self, conversation_id: str) -> list[dict]:
         go_session_audio.LISTINGS.inc()
-        return storage.list_audio_chunks(self.uid, self.target, require_archive=True, include_raw=True)
+        return storage.list_audio_chunks(self.uid, conversation_id, require_archive=True, include_raw=True)
+
+    def _sound_nearby(self) -> list[tuple[float, float]]:
+        """Where the account's other conversations have sound around these pieces, no second twice."""
+        # A conversation's time ends with its last words, and its sound can go on a little longer.
+        first, last = (datetime.fromtimestamp(at, timezone.utc) for at in self._around)
+        reach = timedelta(seconds=UNKNOWN_SECONDS)
+        rows = rows_touching(self.client, self.uid, first - reach, last + reach)
+        if rows is None:
+            raise BatchPrivacyBlocked('too_many_neighbours')  # Not known to be complete: look again another day.
+        spans: list[tuple[float, float]] = []
+        others = (row['id'] for row in rows if row['id'] != self.target)
+        for start, end in sorted(_bounds(chunk) for other in others for chunk in self._stored_chunks(other)):
+            if spans and start <= spans[-1][1]:
+                spans[-1] = spans[-1][0], max(end, spans[-1][1])
+            else:
+                spans.append((start, end))
+        return spans
 
 
 def _bounds(chunk: dict) -> tuple[float, float]:
@@ -341,8 +371,11 @@ def turned_away(uid: str, window_id: str) -> None:
         _begin(uid, page, name, window, 0)
 
 
-def receive(uid: str, window_id: str, paths: list[str]) -> Result:
-    """The answer for one stretch: a member of ``RESULTS``. Raises when the phone should try again soon."""
+def receive(uid: str, window_id: str, paths: list[str], switched_on: Callable[[], bool]) -> Result:
+    """The answer for one stretch: a member of ``RESULTS``. Raises when the phone should try again soon.
+
+    Switched off meanwhile, it finishes the recording it is storing and starts no other.
+    """
     page, name, row, window = _window(uid, window_id)
     if row is None or window is None:
         WINDOWS.labels('not_needed').inc()
@@ -361,7 +394,7 @@ def receive(uid: str, window_id: str, paths: list[str]) -> Result:
             sessions.setdefault((piece['session'], piece['conversation_id']), []).append(piece)
     for (session, origin), group in sessions.items():
         # Read again: proving takes seconds, and the owner may have switched or deleted something meanwhile.
-        if _consented(uid, row):
+        if switched_on() and _consented(uid, row):
             counts += _save_session(uid, session, origin, group, wavs, row['consent'])
         else:
             counts['later'] += len(group)

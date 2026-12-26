@@ -210,6 +210,17 @@ def test_a_call_that_fails_is_tried_again_and_one_owner_never_ends_the_run():
     assert loader.run([_recorded(1)], broken)['error_KeyError'] == 1 == broken.published.call_count
 
 
+def test_no_list_is_live_and_uncounted_because_the_pages_of_a_longer_one_stay():
+    order = Mock()
+    order.clear.side_effect = ConnectionError('down')
+    totals = loader.run([_recorded(1)], _calls(write=order.write, clear=order.clear))
+    assert totals['failed_owners'] == 1 and order.write.call_count == 0
+    order.clear.side_effect = None
+    order.reset_mock()
+    assert loader.run([_recorded(1)], _calls(write=order.write, clear=order.clear))['owners'] == 1
+    assert [name for name, _, _ in order.mock_calls] == ['clear', 'write']  # Nothing that can fail comes after.
+
+
 def test_a_run_stops_when_everything_fails():
     calls = _calls(published=Mock(side_effect=ConnectionError('down')))
     totals = loader.run([_recorded(1, uid=f'u{i}') for i in range(500)], calls)
@@ -247,7 +258,8 @@ def test_an_account_that_changes_before_a_page_is_written_gets_no_list(monkeypat
     totals = loader.run([_recorded(1, 2)], calls, finished=lambda *owner: noted.append(owner))
     assert totals[reason] == 1 and totals['owners'] == 0 and noted == [(0, False)]
     assert [call.args[1] for call in calls.write.call_args_list] == [1][:written]  # Never the first page.
-    assert calls.clear.call_count == (now is not None)  # A list that a hold may cover stays as it is.
+    taken_back = [call for call in calls.clear.call_args_list if call.args[1] == 0]
+    assert len(taken_back) == (now is not None)  # A list that a hold may cover stays as it is.
 
 
 def test_an_owner_with_more_pages_than_a_phone_reads_gets_none(monkeypatch):

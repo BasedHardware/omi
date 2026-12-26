@@ -277,8 +277,9 @@ def load(uid: str, rows: list[dict], calls: Calls, totals: Counter, slots: Slots
         for number in reversed(range(len(found))):
             if not allowed():  # Read again for every page: the account may have been deleted since the last look.
                 return False
+            if number == len(found) - 1:
+                clear(number + 1)  # Of a longer list. Not after the last write: phones have the list from then on.
             calls.again(calls.write, uid, number, found[number], last=number == len(found) - 1, consent=0)
-    clear(len(found))
     totals.update(owners=1, pieces=len(pieces), pages=len(found), windows=sum(map(len, found)))
     return True
 

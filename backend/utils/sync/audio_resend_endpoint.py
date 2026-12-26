@@ -28,7 +28,10 @@ router = APIRouter()
 
 # A stretch is at most five minutes, but files are only ever sent whole: many of ten seconds, or two of fifteen minutes.
 MAX_FILES = 80
-MAX_BODY = 64 * MB  # Two files of fifteen minutes, raw 16 kHz.
+# Cloud Run takes 32 MiB in one request, and what it refuses never gets here to be counted. Raw sound at 16 kHz fits for
+# a quarter of an hour, Opus for far longer than ``resent_audio`` decodes at once.
+MAX_BODY = 30 * MB
+MAX_NAME = 200  # Bytes. Longer than any recorder's, with room for the names decoding makes of it.
 LIMITS = MultipartLimits(max_files=MAX_FILES, max_fields=0, max_body_size=MAX_BODY)
 MAX_PAGE = 99
 
@@ -110,10 +113,12 @@ def _receive(uid: str, window_id: str, files: list[UploadFile]) -> Result:
         for path, file in zip(paths, files):
             with open(path, 'wb') as out:
                 shutil.copyfileobj(file.file, out)
-        return _pipeline().receive(uid, window_id, paths)
+        return _pipeline().receive(uid, window_id, paths, lambda: enabled(AUDIO_RESEND_FLAG_KEY, uid))
 
 
 def _valid_name(name: str) -> bool:
+    if len(name.encode()) > MAX_NAME:
+        return False
     try:
         return is_sync_path_segment(name) and name.endswith('.bin') and get_timestamp_from_path(name) > 0
     except (IndexError, ValueError):
