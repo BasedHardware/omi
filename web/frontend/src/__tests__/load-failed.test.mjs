@@ -3,13 +3,15 @@
  * answer again without asking for a new one, so a "Try again" built on it does nothing.
  */
 import assert from 'node:assert/strict';
-import { globSync, readFileSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 import { test } from 'node:test';
 
 const APP = new URL('../app/', import.meta.url).pathname;
 
 test('every error page reads the page again on Try again', () => {
-  const pages = globSync('**/error.tsx', { cwd: APP });
+  const pages = readdirSync(APP, { recursive: true }).filter((path) =>
+    /(^|\/)error\.tsx$/.test(path),
+  );
   assert.ok(pages.includes('apps/error.tsx') && pages.length >= 5);
   for (const page of pages) {
     const source = readFileSync(APP + page, 'utf8');
