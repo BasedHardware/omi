@@ -3517,6 +3517,8 @@
     "captureStarting": "جارٍ البدء…",
     "phoneStorageAlmostFull": "مساحة تخزين الهاتف منخفضة",
     "phoneStorageAlmostFullBody": "حرر مساحة لمتابعة التسجيل.",
+    "phoneOnlyCannotSave": "لا يمكن لـ Omi حفظ الصوت",
+    "phoneOnlyFreeSpace": "حرر مساحة على هاتفك.",
     "phoneStorageCannotSave": "لا يمكن لـ Omi حفظ الصوت",
     "phoneStorageCannotSaveBody": "حرر مساحة على هاتفك.",
     "capturePhoneStorageFull": "مساحة الهاتف ممتلئة",

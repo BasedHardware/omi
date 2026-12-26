@@ -10960,6 +10960,12 @@ class AppLocalizationsZh extends AppLocalizations {
   String get phoneStorageAlmostFullBody => '请释放空间以继续录音。';
 
   @override
+  String get phoneOnlyCannotSave => 'Omi 无法保存音频';
+
+  @override
+  String get phoneOnlyFreeSpace => '请释放手机存储空间。';
+
+  @override
   String get phoneStorageCannotSave => 'Omi 无法保存音频';
 
   @override

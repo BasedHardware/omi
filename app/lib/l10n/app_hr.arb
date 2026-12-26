@@ -10854,6 +10854,8 @@
     "captureStarting": "Pokretanje…",
     "phoneStorageAlmostFull": "Memorija telefona je skoro puna",
     "phoneStorageAlmostFullBody": "Oslobodite prostor za nastavak snimanja.",
+    "phoneOnlyCannotSave": "Omi ne može spremiti zvuk",
+    "phoneOnlyFreeSpace": "Oslobodite prostor na telefonu.",
     "phoneStorageCannotSave": "Omi ne može spremiti zvuk",
     "phoneStorageCannotSaveBody": "Oslobodite prostor na telefonu.",
     "capturePhoneStorageFull": "Pohrana telefona je puna",

@@ -11175,6 +11175,12 @@ class AppLocalizationsUk extends AppLocalizations {
   String get phoneStorageAlmostFullBody => 'Звільніть місце, щоб продовжити запис.';
 
   @override
+  String get phoneOnlyCannotSave => 'Omi не може зберегти аудіо';
+
+  @override
+  String get phoneOnlyFreeSpace => 'Звільніть місце на телефоні.';
+
+  @override
   String get phoneStorageCannotSave => 'Omi не може зберегти аудіо';
 
   @override

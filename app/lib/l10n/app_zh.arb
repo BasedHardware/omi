@@ -3517,6 +3517,8 @@
     "captureStarting": "正在启动…",
     "phoneStorageAlmostFull": "手机存储空间不足",
     "phoneStorageAlmostFullBody": "请释放空间以继续录音。",
+    "phoneOnlyCannotSave": "Omi 无法保存音频",
+    "phoneOnlyFreeSpace": "请释放手机存储空间。",
     "phoneStorageCannotSave": "Omi 无法保存音频",
     "phoneStorageCannotSaveBody": "请释放手机存储空间。",
     "capturePhoneStorageFull": "手机存储空间已满",

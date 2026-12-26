@@ -3552,6 +3552,8 @@
     "captureStarting": "Запуск…",
     "phoneStorageAlmostFull": "Мало места на телефоне",
     "phoneStorageAlmostFullBody": "Освободите место для продолжения записи.",
+    "phoneOnlyCannotSave": "Omi не может сохранить аудио",
+    "phoneOnlyFreeSpace": "Освободите место на телефоне.",
     "phoneStorageCannotSave": "Omi не может сохранить аудио",
     "phoneStorageCannotSaveBody": "Освободите место на телефоне.",
     "capturePhoneStorageFull": "Память телефона заполнена",

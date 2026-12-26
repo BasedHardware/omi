@@ -3517,6 +3517,8 @@
     "captureStarting": "S'està iniciant…",
     "phoneStorageAlmostFull": "Emmagatzematge del telèfon gairebé ple",
     "phoneStorageAlmostFullBody": "Allibera espai per continuar gravant.",
+    "phoneOnlyCannotSave": "Omi no pot desar l'àudio",
+    "phoneOnlyFreeSpace": "Allibera espai al teu telèfon.",
     "phoneStorageCannotSave": "Omi no pot desar l'àudio",
     "phoneStorageCannotSaveBody": "Allibera espai al teu telèfon.",
     "capturePhoneStorageFull": "Emmagatzematge del telèfon ple",

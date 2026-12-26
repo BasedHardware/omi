@@ -10984,6 +10984,12 @@ class AppLocalizationsKo extends AppLocalizations {
   String get phoneStorageAlmostFullBody => '녹음을 계속하려면 공간을 확보하세요.';
 
   @override
+  String get phoneOnlyCannotSave => 'Omi가 오디오를 저장할 수 없습니다.';
+
+  @override
+  String get phoneOnlyFreeSpace => '휴대폰 공간을 확보하세요.';
+
+  @override
   String get phoneStorageCannotSave => 'Omi가 오디오를 저장할 수 없습니다.';
 
   @override

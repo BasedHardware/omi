@@ -11147,6 +11147,12 @@ class AppLocalizationsFa extends AppLocalizations {
   String get phoneStorageAlmostFullBody => 'برای ادامه ضبط، فضا را آزاد کنید.';
 
   @override
+  String get phoneOnlyCannotSave => 'Omi نمی‌تواند فایل صوتی را ذخیره کند';
+
+  @override
+  String get phoneOnlyFreeSpace => 'فضای گوشی خود را آزاد کنید.';
+
+  @override
   String get phoneStorageCannotSave => 'Omi نمی‌تواند فایل صوتی را ذخیره کند';
 
   @override

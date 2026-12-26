@@ -13336,6 +13336,14 @@
     "@phoneStorageAlmostFullBody": {
         "description": "Low phone space notification body"
     },
+    "phoneOnlyCannotSave": "Can't save audio on this phone.",
+    "@phoneOnlyCannotSave": {
+        "description": "Home card title when phone storage refuses an audio write. Live streaming may continue."
+    },
+    "phoneOnlyFreeSpace": "Free up space.",
+    "@phoneOnlyFreeSpace": {
+        "description": "Home card advice after a storage refusal. This card does not delete recordings."
+    },
     "phoneStorageCannotSave": "Omi can’t save audio",
     "@phoneStorageCannotSave": {
         "description": "Current capture cannot save audio because phone space is low"

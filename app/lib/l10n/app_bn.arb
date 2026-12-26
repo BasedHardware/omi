@@ -10854,6 +10854,8 @@
     "captureStarting": "শুরু হচ্ছে…",
     "phoneStorageAlmostFull": "ফোনের স্টোরেজ প্রায় পূর্ণ",
     "phoneStorageAlmostFullBody": "রেকর্ডিং চালিয়ে যেতে স্থান খালি করুন।",
+    "phoneOnlyCannotSave": "Omi অডিও সেভ করতে পারছে না",
+    "phoneOnlyFreeSpace": "আপনার ফোনে স্থান খালি করুন।",
     "phoneStorageCannotSave": "Omi অডিও সেভ করতে পারছে না",
     "phoneStorageCannotSaveBody": "আপনার ফোনে স্থান খালি করুন।",
     "capturePhoneStorageFull": "ফোনের স্টোরেজ পূর্ণ",

@@ -3110,7 +3110,9 @@ const remoteCopyCatalog = RemoteCopyCatalog(
     'phoneNoVerifiedNumbersTitle',
     'phoneNumberCallerIdHint',
     'phoneNumberHint',
+    'phoneOnlyCannotSave',
     'phoneOnlyDownloadAll',
+    'phoneOnlyFreeSpace',
     'phoneOnlyRecordingPaused',
     'phoneOnlyRemindLater',
     'phoneOnlySaveAll',
@@ -18276,8 +18278,16 @@ mixin RemoteCopyOverrides on AppLocalizations {
   String get phoneNumberHint => RemoteCopy.active?.text('phoneNumberHint', localeName) ?? super.phoneNumberHint;
 
   @override
+  String get phoneOnlyCannotSave =>
+      RemoteCopy.active?.text('phoneOnlyCannotSave', localeName) ?? super.phoneOnlyCannotSave;
+
+  @override
   String get phoneOnlyDownloadAll =>
       RemoteCopy.active?.text('phoneOnlyDownloadAll', localeName) ?? super.phoneOnlyDownloadAll;
+
+  @override
+  String get phoneOnlyFreeSpace =>
+      RemoteCopy.active?.text('phoneOnlyFreeSpace', localeName) ?? super.phoneOnlyFreeSpace;
 
   @override
   String get phoneOnlyRecordingPaused =>

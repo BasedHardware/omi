@@ -11181,6 +11181,12 @@ class AppLocalizationsLv extends AppLocalizations {
   String get phoneStorageAlmostFullBody => 'Atbrīvojiet vietu, lai turpinātu ierakstīšanu.';
 
   @override
+  String get phoneOnlyCannotSave => 'Omi nevar saglabāt audio';
+
+  @override
+  String get phoneOnlyFreeSpace => 'Atbrīvojiet vietu tālrunī.';
+
+  @override
   String get phoneStorageCannotSave => 'Omi nevar saglabāt audio';
 
   @override

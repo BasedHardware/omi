@@ -11235,6 +11235,12 @@ class AppLocalizationsTa extends AppLocalizations {
   String get phoneStorageAlmostFullBody => 'பதிவு செய்வதைத் தொடர இடத்தை விடுவிக்கவும்.';
 
   @override
+  String get phoneOnlyCannotSave => 'Omi ஆடியோவைச் சேமிக்க முடியாது';
+
+  @override
+  String get phoneOnlyFreeSpace => 'உங்கள் ஃபோனில் இடத்தை விடுவிக்கவும்.';
+
+  @override
   String get phoneStorageCannotSave => 'Omi ஆடியோவைச் சேமிக்க முடியாது';
 
   @override

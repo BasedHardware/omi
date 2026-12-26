@@ -10854,6 +10854,8 @@
     "captureStarting": "ಪ್ರಾರಂಭವಾಗುತ್ತಿದೆ…",
     "phoneStorageAlmostFull": "ಫೋನ್ ಸಂಗ್ರಹಣೆ ಕಡಿಮೆಯಾಗಿದೆ",
     "phoneStorageAlmostFullBody": "ರೆಕಾರ್ಡಿಂಗ್ ಮುಂದುವರಿಸಲು ಸ್ಥಳಾವಕಾಶವನ್ನು ಮುಕ್ತಗೊಳಿಸಿ.",
+    "phoneOnlyCannotSave": "Omi ಆಡಿಯೊವನ್ನು ಉಳಿಸಲು ಸಾಧ್ಯವಿಲ್ಲ",
+    "phoneOnlyFreeSpace": "ನಿಮ್ಮ ಫೋನ್‌ನಲ್ಲಿ ಸ್ಥಳಾವಕಾಶವನ್ನು ಮುಕ್ತಗೊಳಿಸಿ.",
     "phoneStorageCannotSave": "Omi ಆಡಿಯೊವನ್ನು ಉಳಿಸಲು ಸಾಧ್ಯವಿಲ್ಲ",
     "phoneStorageCannotSaveBody": "ನಿಮ್ಮ ಫೋನ್‌ನಲ್ಲಿ ಸ್ಥಳಾವಕಾಶವನ್ನು ಮುಕ್ತಗೊಳಿಸಿ.",
     "capturePhoneStorageFull": "ಫೋನ್ ಸಂಗ್ರಹಣೆ ತುಂಬಿದೆ",

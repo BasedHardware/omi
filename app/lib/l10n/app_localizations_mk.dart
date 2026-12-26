@@ -11208,6 +11208,12 @@ class AppLocalizationsMk extends AppLocalizations {
   String get phoneStorageAlmostFullBody => 'Ослободете простор за да продолжите со снимање.';
 
   @override
+  String get phoneOnlyCannotSave => 'Omi не може да зачува аудио';
+
+  @override
+  String get phoneOnlyFreeSpace => 'Ослободете простор на вашиот телефон.';
+
+  @override
   String get phoneStorageCannotSave => 'Omi не може да зачува аудио';
 
   @override

@@ -11185,6 +11185,12 @@ class AppLocalizationsKn extends AppLocalizations {
   String get phoneStorageAlmostFullBody => 'ರೆಕಾರ್ಡಿಂಗ್ ಮುಂದುವರಿಸಲು ಸ್ಥಳಾವಕಾಶವನ್ನು ಮುಕ್ತಗೊಳಿಸಿ.';
 
   @override
+  String get phoneOnlyCannotSave => 'Omi ಆಡಿಯೊವನ್ನು ಉಳಿಸಲು ಸಾಧ್ಯವಿಲ್ಲ';
+
+  @override
+  String get phoneOnlyFreeSpace => 'ನಿಮ್ಮ ಫೋನ್‌ನಲ್ಲಿ ಸ್ಥಳಾವಕಾಶವನ್ನು ಮುಕ್ತಗೊಳಿಸಿ.';
+
+  @override
   String get phoneStorageCannotSave => 'Omi ಆಡಿಯೊವನ್ನು ಉಳಿಸಲು ಸಾಧ್ಯವಿಲ್ಲ';
 
   @override

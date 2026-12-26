@@ -11201,6 +11201,12 @@ class AppLocalizationsTe extends AppLocalizations {
   String get phoneStorageAlmostFullBody => 'రికార్డింగ్ కొనసాగించడానికి స్థలాన్ని ఖాళీ చేయండి.';
 
   @override
+  String get phoneOnlyCannotSave => 'Omi ప్రస్తుతం ఆడియోను సేవ్ చేయలేకపోతోంది';
+
+  @override
+  String get phoneOnlyFreeSpace => 'మీ ఫోన్‌లో స్థలాన్ని ఖాళీ చేయండి.';
+
+  @override
   String get phoneStorageCannotSave => 'Omi ప్రస్తుతం ఆడియోను సేవ్ చేయలేకపోతోంది';
 
   @override

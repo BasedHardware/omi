@@ -3517,6 +3517,8 @@
     "captureStarting": "Käivitamine…",
     "phoneStorageAlmostFull": "Telefoni mälu on peaaegu täis",
     "phoneStorageAlmostFullBody": "Salvestamise jätkamiseks vabastage ruumi.",
+    "phoneOnlyCannotSave": "Omi ei saa heli salvestada",
+    "phoneOnlyFreeSpace": "Vabastage ruumi oma telefonis.",
     "phoneStorageCannotSave": "Omi ei saa heli salvestada",
     "phoneStorageCannotSaveBody": "Vabastage ruumi oma telefonis.",
     "capturePhoneStorageFull": "Telefoni mälu on täis",

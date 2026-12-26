@@ -11193,6 +11193,12 @@ class AppLocalizationsBg extends AppLocalizations {
   String get phoneStorageAlmostFullBody => 'Освободете място, за да продължите да записвате.';
 
   @override
+  String get phoneOnlyCannotSave => 'Omi не може да запази аудио';
+
+  @override
+  String get phoneOnlyFreeSpace => 'Освободете място на телефона си.';
+
+  @override
   String get phoneStorageCannotSave => 'Omi не може да запази аудио';
 
   @override

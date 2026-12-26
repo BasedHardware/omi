@@ -3552,6 +3552,8 @@
     "captureStarting": "Iniciando…",
     "phoneStorageAlmostFull": "Armazenamento do telefone baixo",
     "phoneStorageAlmostFullBody": "Libere espaço para continuar gravando.",
+    "phoneOnlyCannotSave": "O Omi não consegue salvar o áudio",
+    "phoneOnlyFreeSpace": "Libere espaço no seu telefone.",
     "phoneStorageCannotSave": "O Omi não consegue salvar o áudio",
     "phoneStorageCannotSaveBody": "Libere espaço no seu telefone.",
     "capturePhoneStorageFull": "Armazenamento do telefone cheio",

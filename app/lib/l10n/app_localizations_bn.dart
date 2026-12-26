@@ -11153,6 +11153,12 @@ class AppLocalizationsBn extends AppLocalizations {
   String get phoneStorageAlmostFullBody => 'রেকর্ডিং চালিয়ে যেতে স্থান খালি করুন।';
 
   @override
+  String get phoneOnlyCannotSave => 'Omi অডিও সেভ করতে পারছে না';
+
+  @override
+  String get phoneOnlyFreeSpace => 'আপনার ফোনে স্থান খালি করুন।';
+
+  @override
   String get phoneStorageCannotSave => 'Omi অডিও সেভ করতে পারছে না';
 
   @override

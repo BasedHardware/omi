@@ -11152,6 +11152,12 @@ class AppLocalizationsNo extends AppLocalizations {
   String get phoneStorageAlmostFullBody => 'Frigjør plass for å fortsette opptak.';
 
   @override
+  String get phoneOnlyCannotSave => 'Omi kan ikke lagre lyd';
+
+  @override
+  String get phoneOnlyFreeSpace => 'Frigjør plass på telefonen din.';
+
+  @override
   String get phoneStorageCannotSave => 'Omi kan ikke lagre lyd';
 
   @override

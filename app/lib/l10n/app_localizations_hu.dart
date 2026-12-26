@@ -11198,6 +11198,12 @@ class AppLocalizationsHu extends AppLocalizations {
   String get phoneStorageAlmostFullBody => 'Szabadítson fel helyet a felvétel folytatásához.';
 
   @override
+  String get phoneOnlyCannotSave => 'Az Omi nem tud hanganyagot menteni';
+
+  @override
+  String get phoneOnlyFreeSpace => 'Szabadítson fel helyet a telefonján.';
+
+  @override
   String get phoneStorageCannotSave => 'Az Omi nem tud hanganyagot menteni';
 
   @override

@@ -3552,6 +3552,8 @@
     "captureStarting": "Memulai…",
     "phoneStorageAlmostFull": "Penyimpanan ponsel hampir penuh",
     "phoneStorageAlmostFullBody": "Kosongkan ruang untuk terus merekam.",
+    "phoneOnlyCannotSave": "Omi tidak dapat menyimpan audio",
+    "phoneOnlyFreeSpace": "Kosongkan ruang di ponsel Anda.",
     "phoneStorageCannotSave": "Omi tidak dapat menyimpan audio",
     "phoneStorageCannotSaveBody": "Kosongkan ruang di ponsel Anda.",
     "capturePhoneStorageFull": "Penyimpanan ponsel penuh",

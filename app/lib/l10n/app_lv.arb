@@ -3517,6 +3517,8 @@
     "captureStarting": "Sāk…",
     "phoneStorageAlmostFull": "Tālruņa atmiņa gandrīz pilna",
     "phoneStorageAlmostFullBody": "Atbrīvojiet vietu, lai turpinātu ierakstīšanu.",
+    "phoneOnlyCannotSave": "Omi nevar saglabāt audio",
+    "phoneOnlyFreeSpace": "Atbrīvojiet vietu tālrunī.",
     "phoneStorageCannotSave": "Omi nevar saglabāt audio",
     "phoneStorageCannotSaveBody": "Atbrīvojiet vietu tālrunī.",
     "capturePhoneStorageFull": "Tālruņa krātuve ir pilna",

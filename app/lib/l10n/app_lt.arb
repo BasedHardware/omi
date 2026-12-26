@@ -3517,6 +3517,8 @@
     "captureStarting": "Paleidžiama…",
     "phoneStorageAlmostFull": "Telefono atmintis beveik pilna",
     "phoneStorageAlmostFullBody": "Atlaisvinkite vietos, kad galėtumėte toliau įrašinėti.",
+    "phoneOnlyCannotSave": "Omi negali išsaugoti garso įrašo",
+    "phoneOnlyFreeSpace": "Atlaisvinkite vietos telefone.",
     "phoneStorageCannotSave": "Omi negali išsaugoti garso įrašo",
     "phoneStorageCannotSaveBody": "Atlaisvinkite vietos telefone.",
     "capturePhoneStorageFull": "Telefono atmintis pilna",

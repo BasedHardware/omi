@@ -11066,6 +11066,12 @@ class AppLocalizationsHe extends AppLocalizations {
   String get phoneStorageAlmostFullBody => 'פנה מקום כדי להמשיך להקליט.';
 
   @override
+  String get phoneOnlyCannotSave => 'אומי לא יכול לשמור שמע';
+
+  @override
+  String get phoneOnlyFreeSpace => 'פנה מקום בטלפון שלך.';
+
+  @override
   String get phoneStorageCannotSave => 'אומי לא יכול לשמור שמע';
 
   @override

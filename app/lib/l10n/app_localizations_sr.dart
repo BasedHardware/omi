@@ -11161,6 +11161,12 @@ class AppLocalizationsSr extends AppLocalizations {
   String get phoneStorageAlmostFullBody => 'Ослободите простор за наставак снимања.';
 
   @override
+  String get phoneOnlyCannotSave => 'Omi не може да сачува звук';
+
+  @override
+  String get phoneOnlyFreeSpace => 'Ослободите простор на телефону.';
+
+  @override
   String get phoneStorageCannotSave => 'Omi не може да сачува звук';
 
   @override

@@ -3517,6 +3517,8 @@
     "captureStarting": "Έναρξη…",
     "phoneStorageAlmostFull": "Ο χώρος αποθήκευσης τηλεφώνου είναι χαμηλός",
     "phoneStorageAlmostFullBody": "Ελευθερώστε χώρο για να συνεχίσετε την εγγραφή.",
+    "phoneOnlyCannotSave": "Το Omi δεν μπορεί να αποθηκεύσει ήχο",
+    "phoneOnlyFreeSpace": "Ελευθερώστε χώρο στο τηλέφωνό σας.",
     "phoneStorageCannotSave": "Το Omi δεν μπορεί να αποθηκεύσει ήχο",
     "phoneStorageCannotSaveBody": "Ελευθερώστε χώρο στο τηλέφωνό σας.",
     "capturePhoneStorageFull": "Ο χώρος του τηλεφώνου γέμισε",

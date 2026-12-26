@@ -11156,6 +11156,12 @@ class AppLocalizationsId extends AppLocalizations {
   String get phoneStorageAlmostFullBody => 'Kosongkan ruang untuk terus merekam.';
 
   @override
+  String get phoneOnlyCannotSave => 'Omi tidak dapat menyimpan audio';
+
+  @override
+  String get phoneOnlyFreeSpace => 'Kosongkan ruang di ponsel Anda.';
+
+  @override
   String get phoneStorageCannotSave => 'Omi tidak dapat menyimpan audio';
 
   @override

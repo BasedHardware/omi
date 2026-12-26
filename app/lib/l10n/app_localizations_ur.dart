@@ -11166,6 +11166,12 @@ class AppLocalizationsUr extends AppLocalizations {
   String get phoneStorageAlmostFullBody => 'ریکارڈنگ جاری رکھنے کے لیے جگہ خالی کریں۔';
 
   @override
+  String get phoneOnlyCannotSave => 'Omi آڈیو محفوظ نہیں کر سکتا';
+
+  @override
+  String get phoneOnlyFreeSpace => 'اپنے فون پر جگہ خالی کریں۔';
+
+  @override
   String get phoneStorageCannotSave => 'Omi آڈیو محفوظ نہیں کر سکتا';
 
   @override

@@ -11228,6 +11228,12 @@ class AppLocalizationsEl extends AppLocalizations {
   String get phoneStorageAlmostFullBody => 'Ελευθερώστε χώρο για να συνεχίσετε την εγγραφή.';
 
   @override
+  String get phoneOnlyCannotSave => 'Το Omi δεν μπορεί να αποθηκεύσει ήχο';
+
+  @override
+  String get phoneOnlyFreeSpace => 'Ελευθερώστε χώρο στο τηλέφωνό σας.';
+
+  @override
   String get phoneStorageCannotSave => 'Το Omi δεν μπορεί να αποθηκεύσει ήχο';
 
   @override

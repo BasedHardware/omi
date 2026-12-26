@@ -3517,6 +3517,8 @@
     "captureStarting": "Se pornește…",
     "phoneStorageAlmostFull": "Spațiu de stocare al telefonului aproape plin",
     "phoneStorageAlmostFullBody": "Eliberați spațiu pentru a continua înregistrarea.",
+    "phoneOnlyCannotSave": "Omi nu poate salva înregistrări audio",
+    "phoneOnlyFreeSpace": "Eliberați spațiu pe telefon.",
     "phoneStorageCannotSave": "Omi nu poate salva înregistrări audio",
     "phoneStorageCannotSaveBody": "Eliberați spațiu pe telefon.",
     "capturePhoneStorageFull": "Spațiul telefonului e plin",

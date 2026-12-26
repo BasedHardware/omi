@@ -10854,6 +10854,8 @@
     "captureStarting": "தொடங்குகிறது…",
     "phoneStorageAlmostFull": "ஃபோன் சேமிப்பகம் குறைவாக உள்ளது",
     "phoneStorageAlmostFullBody": "பதிவு செய்வதைத் தொடர இடத்தை விடுவிக்கவும்.",
+    "phoneOnlyCannotSave": "Omi ஆடியோவைச் சேமிக்க முடியாது",
+    "phoneOnlyFreeSpace": "உங்கள் ஃபோனில் இடத்தை விடுவிக்கவும்.",
     "phoneStorageCannotSave": "Omi ஆடியோவைச் சேமிக்க முடியாது",
     "phoneStorageCannotSaveBody": "உங்கள் ஃபோனில் இடத்தை விடுவிக்கவும்.",
     "capturePhoneStorageFull": "ஃபோன் சேமிப்பகம் நிரம்பியது",

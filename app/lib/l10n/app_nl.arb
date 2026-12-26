@@ -3517,6 +3517,8 @@
     "captureStarting": "Starten…",
     "phoneStorageAlmostFull": "Telefoonopslag bijna vol",
     "phoneStorageAlmostFullBody": "Maak ruimte vrij om door te gaan met opnemen.",
+    "phoneOnlyCannotSave": "Omi kan geen audio opslaan",
+    "phoneOnlyFreeSpace": "Maak ruimte vrij op je telefoon.",
     "phoneStorageCannotSave": "Omi kan geen audio opslaan",
     "phoneStorageCannotSaveBody": "Maak ruimte vrij op je telefoon.",
     "capturePhoneStorageFull": "Telefoonopslag vol",

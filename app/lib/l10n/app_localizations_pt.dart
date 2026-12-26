@@ -11167,6 +11167,12 @@ class AppLocalizationsPt extends AppLocalizations {
   String get phoneStorageAlmostFullBody => 'Libere espaço para continuar gravando.';
 
   @override
+  String get phoneOnlyCannotSave => 'O Omi não consegue salvar o áudio';
+
+  @override
+  String get phoneOnlyFreeSpace => 'Libere espaço no seu telefone.';
+
+  @override
   String get phoneStorageCannotSave => 'O Omi não consegue salvar o áudio';
 
   @override

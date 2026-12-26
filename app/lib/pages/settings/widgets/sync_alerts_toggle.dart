@@ -1,3 +1,5 @@
+// One device-wide recording alert switch for Device and Notifications settings.
+// Both screens restore the saved value and offer retry if the local write fails.
 import 'package:flutter/material.dart';
 
 import 'package:font_awesome_flutter/font_awesome_flutter.dart';

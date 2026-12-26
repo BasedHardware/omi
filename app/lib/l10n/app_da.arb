@@ -3559,6 +3559,8 @@
     "captureStarting": "Starter…",
     "phoneStorageAlmostFull": "Telefonlager næsten fuldt",
     "phoneStorageAlmostFullBody": "Frigør plads for at fortsætte optagelsen.",
+    "phoneOnlyCannotSave": "Omi kan ikke gemme lyd",
+    "phoneOnlyFreeSpace": "Frigør plads på din telefon.",
     "phoneStorageCannotSave": "Omi kan ikke gemme lyd",
     "phoneStorageCannotSaveBody": "Frigør plads på din telefon.",
     "capturePhoneStorageFull": "Telefonens lager er fuldt",

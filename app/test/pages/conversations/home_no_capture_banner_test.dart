@@ -108,7 +108,9 @@ void main() {
     expect(find.byKey(const Key('capture_recovery_status')), findsNothing);
     expect(find.byKey(const ValueKey('phone_only_alert_card')), findsOneWidget,
         reason: 'recording paused for storage is the alert card in the prompt slot');
-    expect(find.text('Phone storage full'), findsOneWidget);
+    expect(find.text("Can't save audio on this phone."), findsOneWidget);
+    expect(find.text('Free up space.'), findsOneWidget);
+    expect(find.text('Recording paused'), findsNothing);
     expect(find.text('Capture banner check'), findsOneWidget, reason: 'the page itself still renders');
     await tester.pumpWidget(const SizedBox.shrink());
   });

@@ -20361,6 +20361,18 @@ abstract class AppLocalizations {
   /// **'Free up space to keep recording.'**
   String get phoneStorageAlmostFullBody;
 
+  /// Home card title when phone storage refuses an audio write. Live streaming may continue.
+  ///
+  /// In en, this message translates to:
+  /// **'Can\'t save audio on this phone.'**
+  String get phoneOnlyCannotSave;
+
+  /// Home card advice after a storage refusal. This card does not delete recordings.
+  ///
+  /// In en, this message translates to:
+  /// **'Free up space.'**
+  String get phoneOnlyFreeSpace;
+
   /// Current capture cannot save audio because phone space is low
   ///
   /// In en, this message translates to:

@@ -11083,6 +11083,12 @@ class AppLocalizationsAr extends AppLocalizations {
   String get phoneStorageAlmostFullBody => 'حرر مساحة لمتابعة التسجيل.';
 
   @override
+  String get phoneOnlyCannotSave => 'لا يمكن لـ Omi حفظ الصوت';
+
+  @override
+  String get phoneOnlyFreeSpace => 'حرر مساحة على هاتفك.';
+
+  @override
   String get phoneStorageCannotSave => 'لا يمكن لـ Omi حفظ الصوت';
 
   @override

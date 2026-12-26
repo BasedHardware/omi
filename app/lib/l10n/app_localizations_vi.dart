@@ -11151,6 +11151,12 @@ class AppLocalizationsVi extends AppLocalizations {
   String get phoneStorageAlmostFullBody => 'Giải phóng dung lượng để tiếp tục ghi âm.';
 
   @override
+  String get phoneOnlyCannotSave => 'Omi không thể lưu âm thanh';
+
+  @override
+  String get phoneOnlyFreeSpace => 'Giải phóng dung lượng trên điện thoại của bạn.';
+
+  @override
   String get phoneStorageCannotSave => 'Omi không thể lưu âm thanh';
 
   @override

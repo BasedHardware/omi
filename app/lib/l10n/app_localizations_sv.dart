@@ -11162,6 +11162,12 @@ class AppLocalizationsSv extends AppLocalizations {
   String get phoneStorageAlmostFullBody => 'Frigör utrymme för att fortsätta spela in.';
 
   @override
+  String get phoneOnlyCannotSave => 'Omi kan inte spara ljud';
+
+  @override
+  String get phoneOnlyFreeSpace => 'Frigör utrymme på din telefon.';
+
+  @override
   String get phoneStorageCannotSave => 'Omi kan inte spara ljud';
 
   @override

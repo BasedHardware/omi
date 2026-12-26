@@ -11249,6 +11249,12 @@ class AppLocalizationsTl extends AppLocalizations {
   String get phoneStorageAlmostFullBody => 'Magbakante ng espasyo para makapag-record pa.';
 
   @override
+  String get phoneOnlyCannotSave => 'Hindi makapag-save ng audio ang Omi';
+
+  @override
+  String get phoneOnlyFreeSpace => 'Magbakante ng espasyo sa iyong telepono.';
+
+  @override
   String get phoneStorageCannotSave => 'Hindi makapag-save ng audio ang Omi';
 
   @override

@@ -11163,6 +11163,12 @@ class AppLocalizationsTr extends AppLocalizations {
   String get phoneStorageAlmostFullBody => 'Kaydetmeye devam etmek için yer açın.';
 
   @override
+  String get phoneOnlyCannotSave => 'Omi sesi kaydedemiyor';
+
+  @override
+  String get phoneOnlyFreeSpace => 'Telefonunuzda yer açın.';
+
+  @override
   String get phoneStorageCannotSave => 'Omi sesi kaydedemiyor';
 
   @override

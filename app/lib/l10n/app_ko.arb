@@ -3517,6 +3517,8 @@
     "captureStarting": "시작하는 중…",
     "phoneStorageAlmostFull": "휴대폰 저장 공간 부족",
     "phoneStorageAlmostFullBody": "녹음을 계속하려면 공간을 확보하세요.",
+    "phoneOnlyCannotSave": "Omi가 오디오를 저장할 수 없습니다.",
+    "phoneOnlyFreeSpace": "휴대폰 공간을 확보하세요.",
     "phoneStorageCannotSave": "Omi가 오디오를 저장할 수 없습니다.",
     "phoneStorageCannotSaveBody": "휴대폰 공간을 확보하세요.",
     "capturePhoneStorageFull": "휴대폰 저장 공간 부족",

@@ -10854,6 +10854,8 @@
     "captureStarting": "شروع ہو رہا ہے…",
     "phoneStorageAlmostFull": "فون کی اسٹوریج کم ہے",
     "phoneStorageAlmostFullBody": "ریکارڈنگ جاری رکھنے کے لیے جگہ خالی کریں۔",
+    "phoneOnlyCannotSave": "Omi آڈیو محفوظ نہیں کر سکتا",
+    "phoneOnlyFreeSpace": "اپنے فون پر جگہ خالی کریں۔",
     "phoneStorageCannotSave": "Omi آڈیو محفوظ نہیں کر سکتا",
     "phoneStorageCannotSaveBody": "اپنے فون پر جگہ خالی کریں۔",
     "capturePhoneStorageFull": "فون اسٹوریج بھر گئی",

@@ -3517,6 +3517,8 @@
     "captureStarting": "開始中…",
     "phoneStorageAlmostFull": "スマートフォンのストレージが不足しています",
     "phoneStorageAlmostFullBody": "録音を続けるには空き容量を増やしてください。",
+    "phoneOnlyCannotSave": "Omiは音声を保存できません",
+    "phoneOnlyFreeSpace": "スマートフォンの空き容量を増やしてください。",
     "phoneStorageCannotSave": "Omiは音声を保存できません",
     "phoneStorageCannotSaveBody": "スマートフォンの空き容量を増やしてください。",
     "capturePhoneStorageFull": "端末の空き容量なし",

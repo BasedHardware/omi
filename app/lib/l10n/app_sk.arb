@@ -3517,6 +3517,8 @@
     "captureStarting": "Spúšťa sa…",
     "phoneStorageAlmostFull": "Málo miesta v telefóne",
     "phoneStorageAlmostFullBody": "Uvoľnite miesto, aby ste mohli nahrávať ďalej.",
+    "phoneOnlyCannotSave": "Omi nemôže uložiť zvuk",
+    "phoneOnlyFreeSpace": "Uvoľnite miesto v telefóne.",
     "phoneStorageCannotSave": "Omi nemôže uložiť zvuk",
     "phoneStorageCannotSaveBody": "Uvoľnite miesto v telefóne.",
     "capturePhoneStorageFull": "Úložisko telefónu je plné",

@@ -11207,6 +11207,12 @@ class AppLocalizationsRo extends AppLocalizations {
   String get phoneStorageAlmostFullBody => 'Eliberați spațiu pentru a continua înregistrarea.';
 
   @override
+  String get phoneOnlyCannotSave => 'Omi nu poate salva înregistrări audio';
+
+  @override
+  String get phoneOnlyFreeSpace => 'Eliberați spațiu pe telefon.';
+
+  @override
   String get phoneStorageCannotSave => 'Omi nu poate salva înregistrări audio';
 
   @override

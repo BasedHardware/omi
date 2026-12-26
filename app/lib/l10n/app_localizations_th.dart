@@ -11095,6 +11095,12 @@ class AppLocalizationsTh extends AppLocalizations {
   String get phoneStorageAlmostFullBody => 'เพิ่มพื้นที่ว่างเพื่อบันทึกต่อไป';
 
   @override
+  String get phoneOnlyCannotSave => 'Omi ไม่สามารถบันทึกเสียงได้';
+
+  @override
+  String get phoneOnlyFreeSpace => 'เพิ่มพื้นที่ว่างในโทรศัพท์ของคุณ';
+
+  @override
   String get phoneStorageCannotSave => 'Omi ไม่สามารถบันทึกเสียงได้';
 
   @override

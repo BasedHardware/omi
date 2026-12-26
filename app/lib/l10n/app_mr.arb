@@ -10854,6 +10854,8 @@
     "captureStarting": "सुरू होत आहे…",
     "phoneStorageAlmostFull": "फोनची स्टोरेज कमी आहे",
     "phoneStorageAlmostFullBody": "रेकॉर्डिंग सुरू ठेवण्यासाठी जागा मोकळी करा.",
+    "phoneOnlyCannotSave": "Omi ऑडिओ सेव्ह करू शकत नाही",
+    "phoneOnlyFreeSpace": "तुमच्या फोनवर जागा मोकळी करा.",
     "phoneStorageCannotSave": "Omi ऑडिओ सेव्ह करू शकत नाही",
     "phoneStorageCannotSaveBody": "तुमच्या फोनवर जागा मोकळी करा.",
     "capturePhoneStorageFull": "फोन स्टोरेज भरले",

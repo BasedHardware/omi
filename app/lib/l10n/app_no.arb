@@ -3517,6 +3517,8 @@
     "captureStarting": "Starter…",
     "phoneStorageAlmostFull": "Telefonlagring nesten full",
     "phoneStorageAlmostFullBody": "Frigjør plass for å fortsette opptak.",
+    "phoneOnlyCannotSave": "Omi kan ikke lagre lyd",
+    "phoneOnlyFreeSpace": "Frigjør plass på telefonen din.",
     "phoneStorageCannotSave": "Omi kan ikke lagre lyd",
     "phoneStorageCannotSaveBody": "Frigjør plass på telefonen din.",
     "capturePhoneStorageFull": "Telefonlagringen er full",

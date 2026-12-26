@@ -3517,6 +3517,8 @@
     "captureStarting": "Iniciando…",
     "phoneStorageAlmostFull": "Almacenamiento del teléfono casi lleno",
     "phoneStorageAlmostFullBody": "Libera espacio para seguir grabando.",
+    "phoneOnlyCannotSave": "Omi no puede guardar audio",
+    "phoneOnlyFreeSpace": "Libera espacio en tu teléfono.",
     "phoneStorageCannotSave": "Omi no puede guardar audio",
     "phoneStorageCannotSaveBody": "Libera espacio en tu teléfono.",
     "capturePhoneStorageFull": "Almacenamiento del teléfono lleno",

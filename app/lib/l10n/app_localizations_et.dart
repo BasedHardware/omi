@@ -11147,6 +11147,12 @@ class AppLocalizationsEt extends AppLocalizations {
   String get phoneStorageAlmostFullBody => 'Salvestamise jätkamiseks vabastage ruumi.';
 
   @override
+  String get phoneOnlyCannotSave => 'Omi ei saa heli salvestada';
+
+  @override
+  String get phoneOnlyFreeSpace => 'Vabastage ruumi oma telefonis.';
+
+  @override
   String get phoneStorageCannotSave => 'Omi ei saa heli salvestada';
 
   @override

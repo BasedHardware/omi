@@ -10854,6 +10854,8 @@
     "captureStarting": "Nagsisimula…",
     "phoneStorageAlmostFull": "Mababa ang storage ng telepono",
     "phoneStorageAlmostFullBody": "Magbakante ng espasyo para makapag-record pa.",
+    "phoneOnlyCannotSave": "Hindi makapag-save ng audio ang Omi",
+    "phoneOnlyFreeSpace": "Magbakante ng espasyo sa iyong telepono.",
     "phoneStorageCannotSave": "Hindi makapag-save ng audio ang Omi",
     "phoneStorageCannotSaveBody": "Magbakante ng espasyo sa iyong telepono.",
     "capturePhoneStorageFull": "Puno na ang storage ng telepono",

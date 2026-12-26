@@ -3610,6 +3610,8 @@
     "captureStarting": "Indítás…",
     "phoneStorageAlmostFull": "Kevés a telefon tárhelye",
     "phoneStorageAlmostFullBody": "Szabadítson fel helyet a felvétel folytatásához.",
+    "phoneOnlyCannotSave": "Az Omi nem tud hanganyagot menteni",
+    "phoneOnlyFreeSpace": "Szabadítson fel helyet a telefonján.",
     "phoneStorageCannotSave": "Az Omi nem tud hanganyagot menteni",
     "phoneStorageCannotSaveBody": "Szabadítson fel helyet a telefonján.",
     "capturePhoneStorageFull": "A telefon tárhelye megtelt",

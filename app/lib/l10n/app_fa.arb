@@ -10854,6 +10854,8 @@
     "captureStarting": "در حال شروع…",
     "phoneStorageAlmostFull": "فضای گوشی کم است",
     "phoneStorageAlmostFullBody": "برای ادامه ضبط، فضا را آزاد کنید.",
+    "phoneOnlyCannotSave": "Omi نمی‌تواند فایل صوتی را ذخیره کند",
+    "phoneOnlyFreeSpace": "فضای گوشی خود را آزاد کنید.",
     "phoneStorageCannotSave": "Omi نمی‌تواند فایل صوتی را ذخیره کند",
     "phoneStorageCannotSaveBody": "فضای گوشی خود را آزاد کنید.",
     "capturePhoneStorageFull": "حافظه تلفن پر است",

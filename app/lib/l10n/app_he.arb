@@ -10854,6 +10854,8 @@
     "captureStarting": "מתחיל…",
     "phoneStorageAlmostFull": "אחסון הטלפון כמעט מלא",
     "phoneStorageAlmostFullBody": "פנה מקום כדי להמשיך להקליט.",
+    "phoneOnlyCannotSave": "אומי לא יכול לשמור שמע",
+    "phoneOnlyFreeSpace": "פנה מקום בטלפון שלך.",
     "phoneStorageCannotSave": "אומי לא יכול לשמור שמע",
     "phoneStorageCannotSaveBody": "פנה מקום בטלפון שלך.",
     "capturePhoneStorageFull": "אחסון הטלפון מלא",

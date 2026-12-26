@@ -11190,6 +11190,12 @@ class AppLocalizationsPl extends AppLocalizations {
   String get phoneStorageAlmostFullBody => 'Zwolnij miejsce, aby kontynuować nagrywanie.';
 
   @override
+  String get phoneOnlyCannotSave => 'Omi nie może zapisać nagrania audio';
+
+  @override
+  String get phoneOnlyFreeSpace => 'Zwolnij miejsce w telefonie.';
+
+  @override
   String get phoneStorageCannotSave => 'Omi nie może zapisać nagrania audio';
 
   @override

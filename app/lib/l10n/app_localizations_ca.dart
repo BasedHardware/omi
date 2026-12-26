@@ -11213,6 +11213,12 @@ class AppLocalizationsCa extends AppLocalizations {
   String get phoneStorageAlmostFullBody => 'Allibera espai per continuar gravant.';
 
   @override
+  String get phoneOnlyCannotSave => 'Omi no pot desar l\'àudio';
+
+  @override
+  String get phoneOnlyFreeSpace => 'Allibera espai al teu telèfon.';
+
+  @override
   String get phoneStorageCannotSave => 'Omi no pot desar l\'àudio';
 
   @override

@@ -11154,6 +11154,12 @@ class AppLocalizationsCs extends AppLocalizations {
   String get phoneStorageAlmostFullBody => 'Uvolněte místo pro pokračování v nahrávání.';
 
   @override
+  String get phoneOnlyCannotSave => 'Omi nemůže uložit zvuk';
+
+  @override
+  String get phoneOnlyFreeSpace => 'Uvolněte místo v telefonu.';
+
+  @override
   String get phoneStorageCannotSave => 'Omi nemůže uložit zvuk';
 
   @override

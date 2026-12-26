@@ -3517,6 +3517,8 @@
     "captureStarting": "Đang bắt đầu…",
     "phoneStorageAlmostFull": "Bộ nhớ điện thoại sắp đầy",
     "phoneStorageAlmostFullBody": "Giải phóng dung lượng để tiếp tục ghi âm.",
+    "phoneOnlyCannotSave": "Omi không thể lưu âm thanh",
+    "phoneOnlyFreeSpace": "Giải phóng dung lượng trên điện thoại của bạn.",
     "phoneStorageCannotSave": "Omi không thể lưu âm thanh",
     "phoneStorageCannotSaveBody": "Giải phóng dung lượng trên điện thoại của bạn.",
     "capturePhoneStorageFull": "Bộ nhớ điện thoại đầy",

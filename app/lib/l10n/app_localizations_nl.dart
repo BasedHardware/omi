@@ -11183,6 +11183,12 @@ class AppLocalizationsNl extends AppLocalizations {
   String get phoneStorageAlmostFullBody => 'Maak ruimte vrij om door te gaan met opnemen.';
 
   @override
+  String get phoneOnlyCannotSave => 'Omi kan geen audio opslaan';
+
+  @override
+  String get phoneOnlyFreeSpace => 'Maak ruimte vrij op je telefoon.';
+
+  @override
   String get phoneStorageCannotSave => 'Omi kan geen audio opslaan';
 
   @override

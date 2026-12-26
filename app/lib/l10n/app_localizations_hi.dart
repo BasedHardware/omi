@@ -11133,6 +11133,12 @@ class AppLocalizationsHi extends AppLocalizations {
   String get phoneStorageAlmostFullBody => 'रिकॉर्डिंग जारी रखने के लिए जगह खाली करें।';
 
   @override
+  String get phoneOnlyCannotSave => 'Omi ऑडियो सेव नहीं कर सकता';
+
+  @override
+  String get phoneOnlyFreeSpace => 'अपने फ़ोन में जगह खाली करें।';
+
+  @override
   String get phoneStorageCannotSave => 'Omi ऑडियो सेव नहीं कर सकता';
 
   @override

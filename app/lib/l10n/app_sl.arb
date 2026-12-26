@@ -10854,6 +10854,8 @@
     "captureStarting": "Zaganjanje…",
     "phoneStorageAlmostFull": "Pomnilnik telefona je skoraj poln",
     "phoneStorageAlmostFullBody": "Sprostite prostor za nadaljevanje snemanja.",
+    "phoneOnlyCannotSave": "Omi ne more shraniti zvoka",
+    "phoneOnlyFreeSpace": "Sprostite prostor na telefonu.",
     "phoneStorageCannotSave": "Omi ne more shraniti zvoka",
     "phoneStorageCannotSaveBody": "Sprostite prostor na telefonu.",
     "capturePhoneStorageFull": "Pomnilnik telefona je poln",

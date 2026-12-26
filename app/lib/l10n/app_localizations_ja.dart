@@ -10981,6 +10981,12 @@ class AppLocalizationsJa extends AppLocalizations {
   String get phoneStorageAlmostFullBody => '録音を続けるには空き容量を増やしてください。';
 
   @override
+  String get phoneOnlyCannotSave => 'Omiは音声を保存できません';
+
+  @override
+  String get phoneOnlyFreeSpace => 'スマートフォンの空き容量を増やしてください。';
+
+  @override
   String get phoneStorageCannotSave => 'Omiは音声を保存できません';
 
   @override

@@ -11154,6 +11154,12 @@ class AppLocalizationsFi extends AppLocalizations {
   String get phoneStorageAlmostFullBody => 'Vapauta tilaa jatkaaksesi tallennusta.';
 
   @override
+  String get phoneOnlyCannotSave => 'Omi ei voi tallentaa ääntä';
+
+  @override
+  String get phoneOnlyFreeSpace => 'Vapauta tilaa puhelimestasi.';
+
+  @override
   String get phoneStorageCannotSave => 'Omi ei voi tallentaa ääntä';
 
   @override

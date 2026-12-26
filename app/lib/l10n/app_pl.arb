@@ -3552,6 +3552,8 @@
     "captureStarting": "Uruchamianie…",
     "phoneStorageAlmostFull": "Mało miejsca w pamięci telefonu",
     "phoneStorageAlmostFullBody": "Zwolnij miejsce, aby kontynuować nagrywanie.",
+    "phoneOnlyCannotSave": "Omi nie może zapisać nagrania audio",
+    "phoneOnlyFreeSpace": "Zwolnij miejsce w telefonie.",
     "phoneStorageCannotSave": "Omi nie może zapisać nagrania audio",
     "phoneStorageCannotSaveBody": "Zwolnij miejsce w telefonie.",
     "capturePhoneStorageFull": "Pamięć telefonu pełna",

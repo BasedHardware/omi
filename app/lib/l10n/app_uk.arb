@@ -3517,6 +3517,8 @@
     "captureStarting": "Запуск…",
     "phoneStorageAlmostFull": "Мало місця на телефоні",
     "phoneStorageAlmostFullBody": "Звільніть місце, щоб продовжити запис.",
+    "phoneOnlyCannotSave": "Omi не може зберегти аудіо",
+    "phoneOnlyFreeSpace": "Звільніть місце на телефоні.",
     "phoneStorageCannotSave": "Omi не може зберегти аудіо",
     "phoneStorageCannotSaveBody": "Звільніть місце на телефоні.",
     "capturePhoneStorageFull": "Пам’ять телефона заповнена",

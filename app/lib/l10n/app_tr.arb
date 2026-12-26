@@ -3552,6 +3552,8 @@
     "captureStarting": "Başlatılıyor…",
     "phoneStorageAlmostFull": "Telefon depolama alanı düşük",
     "phoneStorageAlmostFullBody": "Kaydetmeye devam etmek için yer açın.",
+    "phoneOnlyCannotSave": "Omi sesi kaydedemiyor",
+    "phoneOnlyFreeSpace": "Telefonunuzda yer açın.",
     "phoneStorageCannotSave": "Omi sesi kaydedemiyor",
     "phoneStorageCannotSaveBody": "Telefonunuzda yer açın.",
     "capturePhoneStorageFull": "Telefon depolama alanı dolu",
