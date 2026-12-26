@@ -392,7 +392,9 @@ def _iter_user_data_export_from_spool(
 ) -> Iterator[str]:
     def temporary_failure(error: Exception) -> str:
         if audio is not None:
+            # The private archive worker needs the underlying failure to stop audio preparation.
             audio.complete = False
+            raise error
         if memories_spool is not None or recheck:
             raise ExportReadUnavailable from error
         # Headers have been sent. Stop at a record boundary before writing any derived sections.

@@ -661,7 +661,8 @@ def test_audio_follows_the_apps_rule_when_pairing_or_owner_is_unknown(export_env
             assert audio.reasons['before_pairing'] == audio.omitted == 1
 
 
-def test_a_failed_pairing_read_stops_the_export_instead_of_dropping_audio(export_env, monkeypatch):
+@pytest.mark.parametrize('streaming', [True, False])
+def test_a_failed_pairing_read_stops_the_export_instead_of_dropping_audio(export_env, monkeypatch, streaming):
     from google.api_core.exceptions import ServiceUnavailable
     from services.users.export_audio import ExportAudio
     from utils.conversations import media_disclosure
@@ -674,8 +675,10 @@ def test_a_failed_pairing_read_stops_the_export_instead_of_dropping_audio(export
     row.update(capture_time_trust='untrusted')
     export_env(start - timedelta(days=1), {}, [row])
     monkeypatch.setattr(media_disclosure.pairing, 'resolve_pairing_anchor', broken)
+    audio = ExportAudio()
     with pytest.raises(ServiceUnavailable):
-        list(dsar_export._export_chunks('owner-synth', audio=ExportAudio()))
+        list(dsar_export._export_chunks('owner-synth', audio=audio, streaming=streaming))
+    assert audio.complete is False
 
 
 @pytest.mark.parametrize('path', ['app', 'stream', 'dsar'])
