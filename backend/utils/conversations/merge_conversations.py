@@ -807,6 +807,7 @@ def _copy_audio_chunks_for_merge(
         deletion_attempt: Set, to the attempt number, when the caller deletes the sources next.
             Every source is then listed before anything is copied, and stored audio the listing
             skipped must be covered by another copy or the merge stops with its sources intact.
+            Audio that only its time covers is stored under the new conversation as well.
 
     Returns:
         List of AudioFile objects
@@ -842,11 +843,12 @@ def _copy_audio_chunks_for_merge(
         return list_audio_chunks(uid, conv_id, require_archive=True, **identity, **collect)
 
     checked: List[Tuple[List[Dict], List[Dict]]] = []
+    carried: List[List[Dict]] = []
     if deletion_attempt is not None:
         for conv in conversations:
             skipped: List[Dict] = []
             checked.append((listing(conv["id"], skipped=skipped), skipped))
-        require_skipped_audio_covered(
+        carried = require_skipped_audio_covered(
             checked,
             attempt=deletion_attempt,
             read_chunk=lambda chunk: stored_chunk_pcm(
@@ -880,6 +882,14 @@ def _copy_audio_chunks_for_merge(
             else:
                 identity = _copied_source_identity(chunk)
                 _copy_bridge_chunk(uid, target, source_blob, new_path, identity, existing_in(name).get(new_path))
+
+    # Audio the listing left out. No playback reader finds these copies.
+    if checked:
+        from utils.conversations.merge_carried_audio import carry_audio
+
+        unlisted = [item for items in carried for item in items]
+        private = _get_storage_client().bucket(private_cloud_sync_bucket)
+        carry_audio(uid, new_conversation_id, unlisted, [conv["id"] for conv in conversations], private)
 
     # Create AudioFile records from copied chunks
     files: List[AudioFile] = []
