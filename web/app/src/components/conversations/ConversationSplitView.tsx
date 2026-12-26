@@ -849,7 +849,8 @@ export function ConversationSplitView() {
           </div>
         }
         actions={
-          <>
+          // On phones these get a row below the search field, lined up with its edges.
+          <div className="relative flex flex-wrap items-center max-sm:-mx-3 max-sm:grow max-sm:basis-full max-sm:justify-between sm:gap-2 lg:contents">
             <GenerateRecapAction
               key={user?.uid}
               generate={generateForDate}
@@ -862,6 +863,8 @@ export function ConversationSplitView() {
             <DateFilter
               selectedRange={filterDate}
               onRangeChange={handleDateFilterChange}
+              // The calendar opens from the row's edge there, or it would leave the screen.
+              className="max-sm:static"
             />
 
             {/* Select/Cancel button for merge mode */}
@@ -885,7 +888,7 @@ export function ConversationSplitView() {
               </span>
               <TextSwap text={isSelectionMode ? 'Cancel' : 'Select'} />
             </button>
-          </>
+          </div>
         }
         below={
           (isSearching ||
