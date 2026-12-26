@@ -95,7 +95,14 @@ def _retry_if_unreadable() -> Iterator[None]:
         ) from exc
 
 
-def _visible_cards(uid: str, rows: List[Dict[str, Any]], *, listed: bool = False) -> List[Dict[str, Any]]:
+def _visible_cards(
+    uid: str,
+    rows: List[Dict[str, Any]],
+    *,
+    listed: bool = False,
+    budget: Optional[ListReadBudget] = None,
+    extra_field_paths: Optional[List[str]] = None,
+) -> List[Dict[str, Any]]:
     """Apply the rule of the conversation page in the app, for its owner. ``listed`` rows were read without lines."""
     # Paging state of a read, not content: a cut card keeps it.
     paging = {
@@ -103,10 +110,13 @@ def _visible_cards(uid: str, rows: List[Dict[str, Any]], *, listed: bool = False
     }
 
     def load(ids: List[str]) -> List[Dict[str, Any]]:
-        return conversations_db.get_mcp_conversations_by_id(uid, ids, include_transcript=True)
+        with transcript_multipart.use_document_budget(budget):
+            return conversations_db.get_mcp_conversations_by_id(
+                uid, ids, include_transcript=True, budget=budget, extra_field_paths=extra_field_paths
+            )
 
     with _retry_if_unreadable():
-        cards = media_disclosure.visible_cards(uid, rows, owner=True, load=load if listed else None)
+        cards = media_disclosure.visible_cards(uid, rows, owner=True, load=load if listed else None, budget=budget)
     for card in cards:
         card.update(paging[card['id']])
         if isinstance(card, media_disclosure.IntervalView) and card.get('transcript_segments'):
@@ -175,11 +185,16 @@ def conversation_cards_page_core(
 
     page: List[Dict[str, Any]] = []
     resume = after
+    verification_budget = budget or ListReadBudget(
+        deadline_monotonic=time.monotonic() + LIST_READ_DEFAULT_BUDGET_SECONDS
+    )
     try:
         for _ in range(MAX_PAGE_READS):
             with _retry_if_unreadable():
                 rows, resume = read(limit - len(page), resume)
-            cards = _visible_cards(uid, rows, listed=True)
+            cards = _visible_cards(
+                uid, rows, listed=True, budget=verification_budget, extra_field_paths=extra_field_paths
+            )
             page += cards
             # A caller may take a short page for the last one, so fill the places of hidden cards.
             if len(cards) == len(rows) or resume is None or (budget is not None and budget.truncated):
@@ -265,7 +280,13 @@ def _read_conversations_by_id(uid: str, ids: List[str], **options: Any) -> List[
         raise ToolExecutionError(
             'Transcript revision is temporarily unavailable.', code=-32603, http_status=503
         ) from exc
-    return _visible_cards(uid, rows, listed=not options['include_transcript'])
+    return _visible_cards(
+        uid,
+        rows,
+        listed=not options['include_transcript'],
+        budget=options.get('budget'),
+        extra_field_paths=options.get('extra_field_paths'),
+    )
 
 
 class CardTranscripts:
@@ -283,7 +304,9 @@ class CardTranscripts:
         chunk: int,
         on_batch: Optional[Callable[[List[Dict[str, Any]]], None]] = None,
         budget: Optional[ListReadBudget] = None,
+        extra_field_paths: Optional[List[str]] = None,
     ):
+        self._extra_field_paths = extra_field_paths
         self._uid = uid
         self._on_batch = on_batch
         self._budget = budget
@@ -304,6 +327,8 @@ class CardTranscripts:
                     self._budget.mark_exhausted('documents')
                     raise ListReadBudgetExhausted('documents')
             budget_options: Dict[str, Any] = {'budget': self._budget} if self._budget is not None else {}
+            if self._extra_field_paths:
+                budget_options['extra_field_paths'] = self._extra_field_paths
             with transcript_multipart.use_document_budget(self._budget):
                 rows = _read_conversations_by_id(
                     self._uid,
@@ -563,7 +588,7 @@ def _ingested_conversations(
         )
     except FailedPrecondition as exc:
         raise_conversation_index_error(exc)
-    page = _visible_cards(uid, page, listed=True)
+    page = _visible_cards(uid, page, listed=True, budget=budget)
     cards, stopped_after = _render_conversation_cards(
         uid, [transcribing_hold.project(row) for row in page], arguments, zone, transcript_filters, budget
     )
@@ -1219,14 +1244,20 @@ def search_conversation_hits(
     vector_ids = [str(cid) for cid in vector_ids or []]
     keyword_ids = [str(cid) for cid in keyword_ids or []]
 
+    budget = ListReadBudget(deadline_monotonic=started + LIST_READ_DEFAULT_BUDGET_SECONDS)
+
     # Date filters must be checked against hydrated storage as well as indexes:
     # stale index metadata must never widen the authorized result window.
     def hydrate(ids: List[str]) -> List[Dict[str, Any]]:
         if not ids:
             return []
-        rows = _read_conversations_by_id(
-            uid, ids, include_transcript=include_transcript, extra_field_paths=extra_field_paths
-        )
+        try:
+            with transcript_multipart.use_document_budget(budget):
+                rows = _read_conversations_by_id(
+                    uid, ids, include_transcript=include_transcript, extra_field_paths=extra_field_paths, budget=budget
+                )
+        except ListReadBudgetExhausted as exc:
+            raise ToolExecutionError('Search temporarily unavailable.', code=-32009, http_status=503) from exc
         with _retry_if_unreadable():
             # Both indexes rank titles and overviews, and a cut card has neither.
             rows = media_disclosure.uncut(rows)

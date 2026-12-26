@@ -63,6 +63,8 @@ def pairing_allows(
     try:
         anchors = {} if anchors is None else anchors
         device = tuple(row.get(key) for key in ('client_device_id', 'device_key', 'capture_device_key'))
+        if any(value is not None and not isinstance(value, str) for value in device):
+            return False
         if device not in anchors:
             anchors[device] = pairing.resolve_pairing_anchor(
                 uid,
@@ -169,6 +171,8 @@ class CardRead:
     holds_deleted: bool = False
     # A delete is still releasing its claims. Until then it also seems to reach lines that stay.
     releasing: bool = False
+    # Only a row awaiting its lines may be reconsidered after an empty result.
+    needs_lines: bool = False
 
 
 def _windows(
@@ -631,12 +635,11 @@ def read_card(
                 return CardRead(None)
             if not withheld and _nothing_removed(row, deleted, others):
                 return CardRead(row)
-        if page and owner and row.get('is_locked'):
-            # Its reader withholds the words. Only a deletion takes the title and the overview too.
-            withheld, unavailable = False, []
+        if listed and withheld and not allowed:
+            return CardRead(None, holds_deleted=bool(deleted))
         removed = [*deleted, *unavailable]
         if listed and removed and 'transcript_segments' not in row:
-            return CardRead(None)
+            return CardRead(None, needs_lines=True)
         cuts, _ = _reaching(row, removed)
         _, holds_deleted = _reaching(row, deleted)
         # A deletion elsewhere in the same recording says nothing about this card.
@@ -716,11 +719,10 @@ def visible_cards(
     Rows need ``v3_recording_ids``, ``started_at``, ``finished_at``, the decoded ``transcript_segments`` and, unless
     the reader is the owner, ``external_data`` and ``sync_merged_from``. A query that leaves out ``v3_recording_ids``
     gets nothing cut. Raises ConversationMarkersUnavailable if a source, a deletion marker or the pairing of an
-    account cannot be read, so a failed read never looks like a shorter list. A locked row comes back as stored: the
-    caller must withhold its text. Its owner gets it without its title and overview if a deletion reached it.
+    account cannot be read. A plan lock never overrides a refusal. The caller withholds a locked row's text.
 
-    An owner's list row, read without ``transcript_segments``, comes back as stored unless a deletion touches it. If its
-    recording lost anything only its lines tell, so ``load`` reads those rows again. A row with a cut keeps its lines.
+    When a removed or withheld interval may reach a listed row, ``load`` reads it with its lines and the same
+    visibility check runs once more on that snapshot. Only a partial cut with visible lines keeps a blank title.
     """
     if not rows:
         return []
@@ -730,22 +732,25 @@ def visible_cards(
     sources: dict[str, _Source] = {}
     listed = {row.get('id'): row for row in rows if owner and 'transcript_segments' not in row}
     cut: set[str] = set()
+    needs_lines: set[str] = set()
     anchors: dict[Any, datetime | None] = {}
 
     def project(row: dict[str, Any]) -> dict[str, Any] | None:
         cid, locked = row['id'], bool(row.get('is_locked'))
         if locked and not owner:
             return row
-        view = None
         try:
             card = read_card(uid, cid, row, firestore_client=client, owner=owner, page=page, listed=cid in listed)
             view = card.view
+            if card.needs_lines:
+                needs_lines.add(cid)
             if card.cut and card.holds_deleted:
                 cut.add(cid)
         except CardUnreadable as error:
-            if isinstance(error.__cause__, READ_ERRORS):
+            if isinstance(error.__cause__, (*READ_ERRORS, KeyError)):
                 raise error.__cause__
-        if not locked or view is row or 'transcript_segments' not in row and cid in listed:
+            raise
+        if not locked or view is None or view is row:
             return view
         return blank(row, transcript_segments=[])
 
@@ -760,8 +765,13 @@ def visible_cards(
         return view
 
     try:
-        if budget is None and len(listed) == len(rows) and not has_markers(uid, client=client):
-            # Every deletion leaves a marker, so nothing was cut from these cards.
+        # Only source-free rows can be cleared by a marker probe alone.
+        if (
+            budget is None
+            and len(listed) == len(rows)
+            and all('v3_recording_ids' not in row for row in rows)
+            and not has_markers(uid, client=client)
+        ):
             return [row for row in rows if is_visible(uid, row.get('id'), row, marked=False, anchors=anchors)]
         wanted = set[str]().union(*(_ids(row.get('v3_recording_ids')) for row in rows))
         # What was merged into a card or its recordings. The owner's view does not ask.
@@ -792,14 +802,17 @@ def visible_cards(
             and (owner or _origins_kept(uid, row, page, client, markers))
         ]
         cards = {row['id']: project(row) for row in shown}
-        near = [row for row in shown if cards[row['id']] is None and row['id'] in listed]
-        for row in load([row['id'] for row in near]) if load and near else near:
-            if 'transcript_segments' in row:
-                view = project(row)
-                cards[row['id']] = listed[row['id']] if view is row else view
-            else:
-                # Its lines cannot be read now. The card keeps its place without its notes.
-                cards[row['id']] = UnreadView(blank(row))
+        near = [row for row in shown if row['id'] in needs_lines]
+        if near and load:
+            # A reload can change both the card and its sources. Verify that snapshot in its own batch.
+            full = load([row['id'] for row in near])
+            for view in visible_cards(uid, full, owner=owner, budget=budget):
+                cards[view['id']] = view
+        else:
+            for row in near:
+                # Locked multipart words are intentionally absent. A retry cannot recover them.
+                if not row.get('is_locked'):
+                    cards[row['id']] = UnreadView(blank(row))
     except (*READ_ERRORS, KeyError) as exc:
         raise ConversationMarkersUnavailable('Conversation visibility unavailable') from exc
     return [card for row in shown if (card := cards[row['id']]) is not None]

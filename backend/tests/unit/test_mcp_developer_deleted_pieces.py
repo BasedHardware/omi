@@ -167,7 +167,7 @@ CARDS = {
     'mcp_cards': _http('GET', MCP),
     'mcp_offset': _http('GET', MCP, params=dict(offset=1)),
     'dev_cards': _http('GET', DEV),
-    'dev_search': _http('GET', f'{DEV}/search', params=dict(query='speech')),
+    'dev_search': _http('GET', f'{DEV}/search', params=dict(query='speech', limit=100)),
 }
 READS = {
     'tool_lines': _tool('get_conversations', include_hidden=True, include_transcript=True, format='segments'),
@@ -308,8 +308,12 @@ def test_marker_of_a_neighbor_cuts_before_the_piece_is_written(store, read, name
 @every
 @pytest.mark.parametrize('broken', ['source', 'neighbor', 'deleted_conversations'])
 def test_unread_deletion_state_is_a_retry_in_every_protocol(store, read, name, broken):
-    if broken == 'deleted_conversations' and name not in CARDS:
-        pytest.skip('reads its sources without this query')
+    if broken == 'deleted_conversations':
+        if name not in CARDS:
+            pytest.skip('reads its sources without this query')
+        # Marker probes are batched on pages with ten or more ids.
+        for i in range(10):
+            _add(store, f'other{i}', arrival_at=AT)
     _add(store, 'card', sources=['source'], starred=True, arrival_at=AT)['structured'] = WHOLE
     _source(store, 'source', [_claim('neighbor', 0, 1), _claim('card', 1)])
     store.tombstones.add('other')
@@ -375,14 +379,14 @@ def test_card_with_erased_audio_is_absent(store, read, name, flag):
 
 
 @pytest.mark.parametrize('name', CARDS)
-def test_list_of_an_account_without_deletions_costs_one_query_a_page(store, read, monkeypatch, name):
+def test_list_checks_each_recording_and_its_marker_in_one_batch_per_page(store, read, monkeypatch, name):
     for i in range(12):
         _add(store, f'c{i}', minutes=i, sources=[f's{i}'], arrival_at=AT)
         _source(store, f's{i}', [_claim(f'c{i}')])
     rule, pages = media_disclosure.visible_cards, []
 
     def counted(*args, **kwargs):
-        pages.append(args)
+        pages.append(sum(len(row.get("v3_recording_ids", [])) for row in args[1]))
         return rule(*args, **kwargs)
 
     def cost(applied):
@@ -392,13 +396,14 @@ def test_list_of_an_account_without_deletions_costs_one_query_a_page(store, read
         return store.points[:], store.queries[:]
 
     without, ours = cost(lambda uid, rows, **kwargs: rows), cost(counted)
-    assert ours[0] == without[0] and len(ours[1]) == len(without[1]) + len(pages)
+    assert sum(ours[0]) - sum(without[0]) == 2 * sum(pages)
+    assert len(ours[1]) == len(without[1]) + len(pages)
 
 
-def test_uncut_list_reads_one_marker_query_and_no_recording(store):
+def test_uncut_list_reads_sources_without_loading_lines(store):
     rows = [dict(id=f'c{i}', v3_recording_ids=[f's{i}'], started_at=AT, finished_at=_at(10)) for i in range(40)]
     assert media_disclosure.visible_cards(UID, rows, owner=True, load=lambda ids: pytest.fail('lines')) == rows
-    assert store.queries == [('deleted_conversations', 0)] and not store.points
+    assert store.queries == [('deleted_conversations', 0)] and store.points == [80]
 
 
 def test_list_loads_lines_only_near_a_deletion(store):
@@ -419,7 +424,8 @@ def test_list_loads_lines_only_near_a_deletion(store):
 
     cards = media_disclosure.visible_cards(UID, rows, owner=True, load=load)
     assert asked == [['cut', 'beside']]
-    assert [cards[0], *cards[2:]] == [rows[0], *rows[2:]]
+    assert [cards[0], cards[3]] == [rows[0], rows[3]]
+    assert cards[2]['id'] == 'beside' and _title(cards[2]) == 'beside'
     assert cards[1]['structured'] == dict(title='', overview='')
     assert _lines(cards[1]) == ['retained']
     assert media_disclosure.visible_cards(UID, rows, load=load) == []
@@ -678,8 +684,10 @@ def test_word_search_moves_past_a_hidden_conversation(store):
     assert [match['conversation']['id'] for match in result['matches']] == ['visible']
 
 
-def test_list_uses_the_same_deletion_state_for_the_title_and_lines(store, read, monkeypatch):
-    _add(store, 'card', sources=['source'])['structured'] = WHOLE
+@pytest.mark.parametrize('name', ['tool_lines', 'mcp_lines'])
+def test_list_uses_the_same_deletion_state_for_the_title_and_lines(store, read, monkeypatch, name):
+    apps = [dict(app_id='x', content='withdrawn')]
+    _add(store, 'card', sources=['source'], apps_results=apps)['structured'] = WHOLE
     _source(store, 'source', [_claim('neighbor', 0, 1), _claim('card', 1)])
     get = handlers.CardTranscripts.get
 
@@ -688,7 +696,7 @@ def test_list_uses_the_same_deletion_state_for_the_title_and_lines(store, read, 
         return get(self, index)
 
     monkeypatch.setattr(handlers.CardTranscripts, 'get', after_delete)
-    result = read('tool_lines')
+    result = read(name)
     assert 'withdrawn' not in json.dumps(result.cards['card'], default=str)
     assert _title(result.cards['card']) == '' and _lines(result.cards['card']) == ['retained']
 
@@ -714,3 +722,49 @@ def test_word_search_charges_sources_and_resumes_at_first_unchecked_card(store, 
         cursor = result['next_cursor']
         assert cursor
     assert result['complete'] and seen == [f'card{i:02}' for i in range(25)]
+
+
+@pytest.mark.parametrize('name', ['tool_cards', 'mcp_cards', 'dev_cards', 'dev_search'])
+def test_no_markers_still_checks_both_sources(store, read, name):
+    _add(store, 'card', sources=['early', 'live'])['structured'] = WHOLE
+    _source(store, 'early', [_claim('card', 0, 1)], pre_pairing_quarantined=True)['finished_at'] = _at(1)
+    _source(store, 'live', [_claim('card', 1, 10)])
+    assert not store.tombstones
+    result = read(name)
+    assert result.status == 200 and 'withdrawn' not in result.text
+    if name != 'dev_search':
+        assert _title(result.cards['card']) == ''
+
+
+@pytest.mark.parametrize(
+    'fields',
+    [
+        dict(pre_pairing_quarantined=True),
+        dict(v3_claims_transferred_to='next'),
+        dict(deleted=True),
+        dict(v3_audio_erased=True),
+        dict(v3_audio_purge_pending=True),
+        dict(owner_uid='other'),
+        dict(recording=False),
+    ],
+)
+def test_locked_card_with_withdrawn_source_stays_hidden(store, read, fields):
+    _add(store, 'card', sources=['source'], is_locked=True)['structured'] = WHOLE
+    _source(store, 'source', [_claim('card')]).update(fields)
+    store.tombstones.add('elsewhere')
+    assert read('mcp_one').status == 404
+    assert 'card' not in read('tool_cards').cards
+
+
+def test_locked_card_with_invalid_sources_or_no_remaining_words_is_absent(store, read):
+    _cut(store, is_locked=True, speech=SPEECH[:2])
+    _add(store, 'invalid', sources=[{}], is_locked=True)
+    assert read('mcp_one').status == 404
+    assert read('mcp_one', 'invalid').status == 404
+    assert not {'invalid', 'card'}.intersection(read('tool_cards').cards)
+
+
+def test_rest_transcripts_keep_current_app_results_for_an_uncut_card(store, read):
+    apps = [dict(app_id='example', content='kept')]
+    _add(store, 'card', apps_results=apps)
+    assert read('mcp_lines').cards['card']['apps_results'] == apps

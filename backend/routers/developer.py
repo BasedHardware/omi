@@ -1622,11 +1622,14 @@ def get_conversations(
         )
         if cached is not None:
             rows = json.loads(bytes(cached.body))
-            # The cached body does not name its recordings, so any deletion sends the request to the source.
-            if not has_markers(uid, budget=budget):
+            # A nonempty cached body lacks the source ids needed to verify pairing and recording state.
+            if not rows and not has_markers(uid, budget=budget):
                 status = 200
                 returned_count = len(rows)
                 return cached
+        verification_budget = budget or list_read_budget_for_request(
+            request, route='developer-conversations', owner_uid=uid, context=auth
+        )
         budget_kwargs = {'budget': budget} if budget is not None else {}
 
         next_cursor = None
@@ -1685,7 +1688,9 @@ def get_conversations(
             storage_rows = page.get('storage_rows')
             if isinstance(storage_rows, int) and not isinstance(storage_rows, bool):
                 offset_advance = storage_rows - (1 if over else 0)
-            conversations = media_disclosure.visible_cards(uid, conversations[:limit], owner=True)
+            conversations = media_disclosure.visible_cards(
+                uid, conversations[:limit], owner=True, budget=verification_budget
+            )
         if budget is not None:
             finish_list_budget(response, budget)
             has_more = has_more or budget.truncated
@@ -1734,7 +1739,7 @@ def get_conversations(
         status = 200
         returned_count = len(valid_conversations)
         return valid_conversations
-    except ConversationMarkersUnavailable as exc:
+    except (ConversationMarkersUnavailable, ListReadBudgetExhausted) as exc:
         status = 503
         raise HTTPException(status, detail='Conversations temporarily unavailable') from exc
     except HTTPException as e:
@@ -2965,12 +2970,20 @@ def update_conversation_endpoint(
     - **title**: New title for the conversation (optional)
     - **discarded**: Whether the conversation is discarded (optional)
     """
-    conversation = read_product_conversation(conversations_db.get_conversation, uid, conversation_id)
-    if not conversation or conversation.get('deleted', False):
-        raise HTTPException(status_code=404, detail="Conversation not found")
-    if conversation.get('is_locked', False):
-        raise HTTPException(status_code=402, detail="A paid plan is required to access this conversation.")
 
+    def visible_conversation():
+        conversation = read_product_conversation(conversations_db.get_conversation, uid, conversation_id)
+        try:
+            cards = media_disclosure.visible_cards(uid, [conversation], owner=True) if conversation else []
+        except ConversationMarkersUnavailable as exc:
+            raise HTTPException(status_code=503, detail='Conversation temporarily unavailable') from exc
+        if not cards:
+            raise HTTPException(status_code=404, detail="Conversation not found")
+        if cards[0].get('is_locked'):
+            raise HTTPException(status_code=402, detail="A paid plan is required to access this conversation.")
+        return cards[0]
+
+    visible_conversation()
     if request.title is None and request.discarded is None:
         raise HTTPException(status_code=422, detail="At least one field (title or discarded) must be provided")
 
@@ -2983,15 +2996,9 @@ def update_conversation_endpoint(
         else:
             lifecycle_service.restore_discarded(uid, conversation_id)
 
-    conversation = read_product_conversation(conversations_db.get_conversation, uid, conversation_id)
-    try:
-        cards = media_disclosure.visible_cards(uid, [conversation], owner=True) if conversation else []
-    except ConversationMarkersUnavailable as exc:
-        raise HTTPException(status_code=503, detail='Conversation temporarily unavailable') from exc
-    if not cards:
-        raise HTTPException(status_code=404, detail="Conversation not found")
-    populate_folder_names(uid, cards)
-    return project_structured_defaults(cards[0])
+    conversation = visible_conversation()
+    populate_folder_names(uid, [conversation])
+    return project_structured_defaults(conversation)
 
 
 # ******************************************************

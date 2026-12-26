@@ -123,7 +123,11 @@ class _Client:
 
     def collection(self, name):
         if name == 'deleted_conversations':
-            return SimpleNamespace(document=lambda cid: SimpleNamespace(id=cid, marker=True))
+            return SimpleNamespace(
+                document=lambda cid: SimpleNamespace(
+                    id=cid, marker=True, path=f'users/{UID}/deleted_conversations/{cid}'
+                )
+            )
         assert name in {'users', 'conversations'}
         return self if name == 'users' else self._conversations
 
