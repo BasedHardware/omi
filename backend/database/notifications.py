@@ -449,12 +449,19 @@ def get_all_tokens(uid: str, *, legacy_token: Optional[str] = None, user_documen
 
 def remove_invalid_token(token: str) -> None:
     """Remove invalid token using collection group query (rare operation)"""
-    # Query across ALL users' fcm_tokens subcollections
-    query = db.collection_group('fcm_tokens').where(filter=FieldFilter('token', '==', token)).limit(1)
-
-    for doc in query.stream():
-        doc.reference.delete()
+    if not token or not token.strip():
         return
+
+    try:
+        query = db.collection_group('fcm_tokens').where(filter=FieldFilter('token', '==', token.strip())).limit(1)
+        for doc in query.stream():
+            try:
+                doc.reference.delete()
+            except Exception as e:
+                logger.warning('Failed to delete token reference: %s', type(e).__name__)
+            return
+    except Exception as e:
+        logger.warning('Failed to query invalid token: %s', type(e).__name__)
 
 
 def remove_bulk_tokens(refused: Mapping[str, str]) -> int:
@@ -470,38 +477,46 @@ def remove_bulk_tokens(refused: Mapping[str, str]) -> int:
     removed = 0
     fresh_since = datetime.now(timezone.utc) - FRESH_TOKEN_GRACE
 
+    # Deduplicate and sanitize tokens
+    valid_tokens = list(dict.fromkeys(t.strip() for t in tokens if t and t.strip()))
+    if not valid_tokens:
+        return
+
     # Firestore IN queries support up to 30 items
     chunk_size = 30
-    token_chunks = [tokens[i : i + chunk_size] for i in range(0, len(tokens), chunk_size)]
+    token_chunks = [valid_tokens[i : i + chunk_size] for i in range(0, len(valid_tokens), chunk_size)]
 
     for chunk in token_chunks:
-        # Query for all tokens in this chunk at once
-        query = db.collection_group('fcm_tokens').where(filter=FieldFilter('token', 'in', chunk))
+        try:
+            # Query for all tokens in this chunk at once
+            query = db.collection_group('fcm_tokens').where(filter=FieldFilter('token', 'in', chunk))
 
-        # Batch delete for efficiency
-        batch = db.batch()
-        count = 0
+            # Batch delete for efficiency
+            batch = db.batch()
+            count = 0
 
-        for doc in query.stream():
-            data = _typed_doc(doc)
-            created_at = data.get('created_at')
-            if refused[data['token']] in _NOT_REGISTERED_CODES and created_at and created_at > fresh_since:
-                platform = doc.id.split('_', 1)[0]
-                logger.warning('fresh push token kept platform=%s', platform if platform in _PLATFORMS else 'other')
-                continue
-            batch.delete(doc.reference)
-            count += 1
-            removed += 1
+            for doc in query.stream():
+                data = _typed_doc(doc)
+                created_at = data.get('created_at')
+                if refused[data['token']] in _NOT_REGISTERED_CODES and created_at and created_at > fresh_since:
+                    platform = doc.id.split('_', 1)[0]
+                    logger.warning('fresh push token kept platform=%s', platform if platform in _PLATFORMS else 'other')
+                    continue
+                batch.delete(doc.reference)
+                count += 1
+                removed += 1
 
-            # Firestore batch limit is 500 operations
-            if count >= 500:
+                # Firestore batch limit is 500 operations
+                if count >= 500:
+                    batch.commit()
+                    batch = db.batch()
+                    count = 0
+
+            # Commit remaining deletes
+            if count > 0:
                 batch.commit()
-                batch = db.batch()
-                count = 0
-
-        # Commit remaining deletes
-        if count > 0:
-            batch.commit()
+        except Exception as e:
+            logger.warning('Failed to process bulk token removal chunk: %s', type(e).__name__)
 
     return removed
 
@@ -942,7 +957,7 @@ def _get_users_in_timezones(timezones: list[str], filter: str) -> List[Any]:
                     chunk_users.append((uid, tokens, time_zone))
 
         except Exception as e:
-            logger.error(f"Error querying chunk {chunk}: {e}")
+            logger.error("Error querying chunk %s: %s", chunk, type(e).__name__)
         users.extend(chunk_users)
 
     return users
