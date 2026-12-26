@@ -11,7 +11,7 @@ import {
   type SentMessage,
   type VisibleConversation,
 } from "@/lib/deleted-content";
-import { micros } from "@/lib/deletion-marks";
+import { isRecord, micros } from "@/lib/deletion-marks";
 import zlib from "zlib";
 
 export const dynamic = "force-dynamic";
@@ -59,7 +59,7 @@ function buildConvoContext(visible: VisibleConversation) {
   let transcript = "";
   const lines = extractTranscriptSegments(convo);
   if (!linesAreClear(visible, lines)) return null;
-  const segments = lines ?? [];
+  const segments = (lines ?? []).filter(isRecord);
   if (segments.length > 0) {
     const sampled =
       segments.length > 50
@@ -164,7 +164,7 @@ export async function GET(request: NextRequest) {
       allConversations.push({ id: doc.id, data, createdAt });
     }
 
-    // 3. Fetch user memories (split into generated vs manually_added)
+    // 3. Fetch user memories
     const memoriesSnap = await userRef.collection("memories").limit(1000).get();
 
     // What the owner deleted is never returned. This also loads the explicitly
@@ -175,20 +175,15 @@ export async function GET(request: NextRequest) {
       memories: new Map(memoriesSnap.docs.map((doc) => [doc.id, doc.data()])),
     });
 
-    const generatedMemories: string[] = [];
-    const manualMemories: string[] = [];
+    // Only what the owner typed; what the AI wrote is never returned.
+    const typedMemories: string[] = [];
     for (const doc of memoriesSnap.docs) {
       const data = doc.data();
       if (!visible.memories.has(doc.id)) continue;
       // Enhanced-protection memories are ciphertext; never decrypted here.
       if (data.data_protection_level === "enhanced") continue;
       const text = data.structured?.content || data.content || "";
-      if (!text) continue;
-      if (data.manually_added === true) {
-        manualMemories.push(text);
-      } else {
-        generatedMemories.push(text);
-      }
+      if (text) typedMemories.push(text);
     }
 
     // 4. Get user name and notification frequency
@@ -206,15 +201,12 @@ export async function GET(request: NextRequest) {
       : 3;
 
     // 5. Format user_facts matching backend pattern
-    let userFacts = `you already know the following facts about ${userName}: \n${generatedMemories
-      .map((m, i) => `${i + 1}. ${m}`)
-      .join("\n")}.`;
-    if (manualMemories.length > 0) {
-      userFacts += `\n\n${userName} also shared the following about self: \n${manualMemories
-        .map((m, i) => `${i + 1}. ${m}`)
-        .join("\n")}`;
-    }
-    userFacts += "\n";
+    const userFacts =
+      typedMemories.length > 0
+        ? `${userName} shared the following about self: \n${typedMemories
+            .map((m, i) => `${i + 1}. ${m}`)
+            .join("\n")}\n`
+        : "\n";
 
     const contexts = new Map<string, ConvoContext | null>();
     const contextOf = (

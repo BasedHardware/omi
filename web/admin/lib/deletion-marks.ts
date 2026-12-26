@@ -19,8 +19,8 @@ export const MAX_MARK_DOCUMENTS = 10_000;
 /** The most deletion markers of one owner that are read to date the first. */
 export const MAX_OWNER_MARKERS = 200;
 /**
- * An earlier deletion may have left no marker. The backend starts trusting them
- * at the same moment (`missing_target_placement_guard.py`).
+ * The backend starts trusting the markers at the same moment
+ * (`missing_target_placement_guard.py`). For an older account they prove nothing.
  */
 export const MARKERS_COMPLETE_SINCE = Date.UTC(2026, 9, 10, 3, 3, 9);
 /** The longest merge chain followed, as in the backend. */
@@ -42,6 +42,7 @@ const MARK_FIELDS = [
   "sync_merged_from",
   "claims",
   "deleted_spans",
+  "send_blocked_spans",
   "pre_pairing_quarantined",
   "home_hidden_reason",
   "capture_time_trust",
@@ -52,7 +53,7 @@ const MARK_FIELDS = [
   "started_at",
   "finished_at",
 ];
-/** On the owner: when they last deleted all their imports, which leaves no markers. */
+/** On the owner: when they last deleted all their imports. */
 const IMPORTS_DELETED = "limitless_imports_deleted_at";
 const PAIRING_FIELDS = [
   "paired_pendants",
@@ -114,7 +115,8 @@ export class DeletionMarks {
   /** Whether an id has a deletion marker; absent means it was not read. */
   readonly marked = new Map<string, boolean>();
   private owner: Row | null | undefined;
-  private accountCreated: number | null = null;
+  /** When Auth made the account; undefined until read, null when unreadable. */
+  private accountCreated: number | null | undefined;
   private budget = MAX_MARK_DOCUMENTS;
   private readonly deadline = Date.now() + MARK_READ_TIMEOUT_MS;
   /** How many documents were not read, over the limit, too late or failed. */
@@ -224,8 +226,18 @@ export class DeletionMarks {
    * trace of a deletion, -Infinity when the time cannot be established.
    */
   async firstDeletion(): Promise<number> {
-    const owner = await this.getAll([this.userRef], [IMPORTS_DELETED]);
-    if (!owner?.length || owner[0].data()?.[IMPORTS_DELETED] != null) {
+    const owner = await this.getAll(
+      [this.userRef],
+      [IMPORTS_DELETED, "created_at"]
+    );
+    const row = owner?.[0]?.data();
+    if (!row || row[IMPORTS_DELETED] != null) return -Infinity;
+    const created = await this.loadAccountCreated();
+    if (
+      created === null ||
+      Math.min(created, micros(row.created_at) ?? created) <
+        MARKERS_COMPLETE_SINCE * 1_000
+    ) {
       return -Infinity;
     }
     if (this.spend(MAX_OWNER_MARKERS) < MAX_OWNER_MARKERS) return -Infinity;
@@ -244,6 +256,18 @@ export class DeletionMarks {
     }
   }
 
+  private async loadAccountCreated(): Promise<number | null> {
+    if (this.accountCreated !== undefined) return this.accountCreated;
+    this.accountCreated = null;
+    try {
+      const account = await this.within(() => getAdminAuth().getUser(this.uid));
+      this.accountCreated = micros(new Date(account.metadata.creationTime));
+    } catch {
+      this.unread += 1;
+    }
+    return this.accountCreated;
+  }
+
   /** What dates the owner's first device, read only when a row needs it. */
   async loadPairing() {
     if (this.owner !== undefined) return;
@@ -254,13 +278,7 @@ export class DeletionMarks {
     const snapshots = await this.getAll([this.userRef], PAIRING_FIELDS);
     if (!snapshots?.length) return;
     this.owner = snapshots[0].data() ?? null;
-    if (this.pairedAt({}) !== null) return;
-    try {
-      const account = await this.within(() => getAdminAuth().getUser(this.uid));
-      this.accountCreated = micros(new Date(account.metadata.creationTime));
-    } catch {
-      this.unread += 1;
-    }
+    if (this.pairedAt({}) === null) await this.loadAccountCreated();
   }
 
   /** The backend's `resolve_pairing_anchor`. */
@@ -295,7 +313,8 @@ export class DeletionMarks {
       earliest(Object.values(pendants), owner?.first_device_paired_at) ??
       micros(owner?.first_pairing_seen_at) ??
       micros(owner?.created_at) ??
-      this.accountCreated
+      this.accountCreated ??
+      null
     );
   }
 

@@ -115,7 +115,8 @@ function seed() {
   });
   db.table(`users/${TARGET}/memories`).set("mem-std", {
     content: "likes green tea",
-    memory_id: "c-std",
+    manually_added: true,
+    evidence: [{ source_type: "manual" }],
     created_at: iso(T0),
   });
   db.table(`users/${TARGET}/fair_use_state`).set("current", {
@@ -146,7 +147,10 @@ beforeEach(() => {
     return collection(name);
   };
   state.db = db;
-  state.getUser = vi.fn(async () => ({ displayName: "Test User" }));
+  state.getUser = vi.fn(async () => ({
+    displayName: "Test User",
+    metadata: { creationTime: "2026-10-11T00:00:00Z" },
+  }));
   seed();
   vi.spyOn(console, "error").mockImplementation(() => {});
 });

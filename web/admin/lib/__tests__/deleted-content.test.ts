@@ -25,7 +25,6 @@ vi.mock("@/lib/firebase/admin", () => ({
 vi.mock("@/lib/dev-auth", () => ({ DEV_BYPASS_ENABLED: false }));
 
 import { GET as userNotificationsGET } from "@/app/api/omi/notifications/user-notifications/route";
-import { MEMORIES_TOOK_IN_OTHERS } from "@/lib/deleted-content";
 import {
   MARK_READ_TIMEOUT_MS,
   MARKERS_COMPLETE_SINCE,
@@ -52,9 +51,13 @@ const table = (name: string) =>
 const mark = (id: string) =>
   table("deleted_conversations").set(id, { conversation_id: id });
 
-/** A memory of November, when every memory named all its sources. */
 const memory = (id: string, fields: Record<string, unknown>) =>
   table("memories").set(id, { created_at: iso(T0), ...fields });
+/** How the backend stores a memory that the owner typed in the app. */
+const TYPED = {
+  manually_added: true,
+  evidence: [{ source_type: "manual", source_id: "external:x" }],
+};
 
 let inflate: ReturnType<typeof vi.spyOn>;
 
@@ -62,7 +65,8 @@ beforeEach(() => {
   state.db = new FakeFirestore();
   state.db.table("adminData").set("owner", { owner: true });
   state.db.table("users").set(UID, { email: "user@example.com" });
-  state.accountCreated = undefined;
+  // An account from after the markers became complete.
+  state.accountCreated = iso(MARKERS_COMPLETE_SINCE);
   inflate = vi.spyOn(zlib, "inflateSync");
   vi.spyOn(console, "error").mockImplementation(() => {});
   vi.spyOn(console, "warn").mockImplementation(() => {});
@@ -187,6 +191,10 @@ const HIDDEN_ROWS: [string, Record<string, unknown>][] = [
       deleted_spans: [claim("gone")],
     },
   ],
+  [
+    "partly deleted, with the cut still to come",
+    { claims: [claim("card")], send_blocked_spans: [claim("gone")] },
+  ],
   ["partly deleted by a copy", { v3_backfill_deleted_copies: ["gone"] }],
   ["malformed deleted flag", { deleted: "no" }],
   ["malformed erased flag", { v3_audio_erased: 0 }],
@@ -267,14 +275,14 @@ describe("user-notifications conversation context", () => {
 
   it("reads the marks of all rows and memories in a few batches", async () => {
     for (const id of ["c1", "c2", "c3"]) conversation(id);
-    memory("m", { content: "a fact", memory_id: "c4" });
+    memory("m", { content: "a fact", ...TYPED });
     memory("n", { content: "a fact", memory_id: "c5" });
     notification();
     const getAll = vi.spyOn(state.db, "getAll");
     await readNotifications();
-    // Three markers; the owner; two statuses per memory; two source rows with
-    // markers. A field mask counts as one more.
-    expect(getAll.mock.calls.map((refs) => refs.length)).toEqual([3, 2, 5, 5]);
+    // Three markers; the owner; two statuses of the typed memory; the row and
+    // the marker behind the other one. A field mask counts as one more.
+    expect(getAll.mock.calls.map((refs) => refs.length)).toEqual([3, 2, 3, 3]);
   });
 });
 
@@ -288,6 +296,12 @@ const HIDDEN_CARDS: [string, () => void][] = [
         claims: [part("c1", 0, 4), part("c1", 6, 10)],
         deleted_spans: [part("gone", 4, 6)],
       })
+    ),
+  ],
+  [
+    "a deleted part inside it that is still to be cut",
+    () => (
+      card("c1"), recording("rec", { send_blocked_spans: [part("gone", 4, 6)] })
     ),
   ],
   [
@@ -382,6 +396,13 @@ const LIVING_CARDS: [string, () => void][] = [
         claims: [part("c1", 0, 10), part("c2", 12, 60)],
         deleted_spans: [part("gone", 10, 12)],
       })
+    ),
+  ],
+  [
+    "a part elsewhere in its recording that is still to be cut",
+    () => (
+      card("c1"),
+      recording("rec", { send_blocked_spans: [part("gone", 10, 12)] })
     ),
   ],
   [
@@ -493,6 +514,16 @@ describe("user-notifications lines of a conversation from a recording", () => {
   });
 });
 
+it("leaves out a transcript line that is not one", async () => {
+  conversation("c1", {
+    transcript_segments_compressed: false,
+    transcript_segments: [null, { text: "hello there", is_user: true }],
+  });
+  notification();
+  const { context } = await readNotifications();
+  expect(context[0].transcript).toBe("[User]: hello there");
+});
+
 describe("user-notifications match by time", () => {
   const near = { created_at: iso(T0 + 50_000) };
   beforeEach(() => notification());
@@ -588,6 +619,13 @@ describe("user-notifications raw recordings", () => {
   it.each<[string, () => void]>([
     ["is deleted", () => conversation("c1", { deleted: true })],
     ["is gone", () => {}],
+    [
+      "is one of two, and gone",
+      () => (
+        conversation("c2"),
+        recording("rec", { claims: [part("c1", 0, 10), part("c2", -9, 0)] })
+      ),
+    ],
     [
       "ended long before the message",
       () => (
@@ -686,9 +724,63 @@ describe("user-notifications text that may be about a deletion", () => {
     it.each<[string, Record<string, unknown>]>([
       ["was deleted", { deleted: true }],
       ["lost a part", { deleted_spans: [part("gone", -9, -5)] }],
+      ["is to lose a part", { send_blocked_spans: [part("gone", -9, -5)] }],
     ])("is hidden when a row says it %s, without marker", async (_c, marks) => {
       conversation("c0", { started_at: iso(T0 - DAY * MINUTE), ...marks });
       expect((await readNotifications()).text).toBe("[not available]");
+    });
+
+    it.each<[string, () => void]>([
+      [
+        "a conversation was merged into",
+        () =>
+          conversation("c0", { deleted: true, sync_merged_into: "vanished" }),
+      ],
+      ["a memory names", () => memory("m", { memory_id: "vanished" })],
+      ["a newer memory names", () => memory("m", { conversation_id: "gone" })],
+      [
+        "another conversation was made from",
+        () => card("c0", ["vanished"], { created_at: iso(T0 - DAY * MINUTE) }),
+      ],
+    ])("is hidden when one that %s left no trace", async (_case, setUp) => {
+      setUp();
+      const { text, context, body } = await readNotifications();
+      expect(text).toBe("[not available]");
+      expect(context.map((c: { id: string }) => c.id)).toEqual(["c1"]);
+      expect(body.partial).toBe(false);
+    });
+
+    it("is shown when a memory names a living one", async () => {
+      memory("m", { memory_id: "c1", conversation_id: "c1" });
+      memory("n", { memory_id: "n", conversation_id: null });
+      expect((await readNotifications()).text).toBe("A notification");
+    });
+
+    it.each<[string, () => void]>([
+      [
+        "by Auth",
+        () => (state.accountCreated = iso(MARKERS_COMPLETE_SINCE - 1_000)),
+      ],
+      [
+        "by its row",
+        () =>
+          state.db
+            .table("users")
+            .set(UID, { created_at: iso(MARKERS_COMPLETE_SINCE - 1) }),
+      ],
+      ["at an unknown time", () => (state.accountCreated = undefined)],
+    ])("is hidden for an account made earlier, %s", async (_case, setUp) => {
+      setUp();
+      const { text, context } = await readNotifications();
+      expect(text).toBe("[not available]");
+      expect(context.map((c: { id: string }) => c.id)).toEqual(["c1"]);
+    });
+
+    it("is hidden when the owner has no row", async () => {
+      state.db.table("users").delete(UID);
+      const { text, context } = await readNotifications();
+      expect(text).toBe("[not available]");
+      expect(context.map((c: { id: string }) => c.id)).toEqual(["c1"]);
     });
 
     it("is hidden when there are too many markers to read", async () => {
@@ -821,7 +913,7 @@ describe("user-notifications audio from before the pairing", () => {
     ["the device", () => owner({ first_device_paired_at: iso(PAIRED) })],
     ["the account", () => owner({ created_at: iso(PAIRED) })],
     ["the sign-up", () => (state.accountCreated = iso(PAIRED))],
-    ["an unknown date", () => {}],
+    ["an unknown date", () => (state.accountCreated = undefined)],
   ])("hides an untrusted one older than %s", async (_case, setUp) => {
     conversation("c1", untrusted(T0));
     setUp();
@@ -885,13 +977,14 @@ describe("bounded mark reads", () => {
     async (collection) => {
       conversation("c1");
       notification(["c1"]);
-      memory("m", { content: "SECRET fact", memory_id: "c1" });
-      const { body, context } = await withHungReads(
+      memory("m", { content: "SECRET fact", ...TYPED });
+      const { body, context, text } = await withHungReads(
         collection,
         readNotifications
       );
       expect(body.user_context.user_facts).not.toContain("SECRET");
       expect(context).toHaveLength(collection.startsWith("memory") ? 1 : 0);
+      expect(text).toBe("[not available]");
       expect(body.partial).toBe(true);
     }
   );
@@ -904,40 +997,33 @@ describe("bounded mark reads", () => {
     expect(body.partial).toBe(true);
   });
 
-  it("stops at the document limit, after the conversations", async () => {
+  it("stops at the document limit, after the newer conversations", async () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     card("c1");
     recording("rec");
     notification();
-    // 1,000 memories of conversations with two recordings, each of them also
-    // claimed by three others: more than one request may read.
-    for (let i = 0; i < 1_000; i++) {
-      memory(`m${i}`, {
-        content: "SECRET fact",
-        memory_id: `s${i}`,
-      });
-      card(`s${i}`, [`r${i}`, `q${i}`], { created_at: iso(T0 - 1e9) });
-      for (const rid of [`r${i}`, `q${i}`]) {
-        recording(rid, {
-          created_at: iso(T0 - 1e9),
-          claims: [
-            part(`s${i}`, 0, 10),
-            ...[1, 2, 3].map((n) => part(`${rid}-${n}`, 10, 12)),
-          ],
-        });
-        mark(`${rid}-1`);
-      }
-    }
-    // The most recent rows are loaded; these are not among them.
+    // An older one shares its recording with more than a request may read.
+    card("busy", ["shared"], { created_at: iso(T0 - 1e9) });
+    recording("shared", {
+      created_at: iso(T0 - 1e9),
+      claims: [
+        part("busy", 0, 10),
+        ...Array.from({ length: MAX_MARK_DOCUMENTS }, (_, i) =>
+          part(`s${i}`, 10, 12)
+        ),
+      ],
+    });
+    memory("m", { content: "SECRET fact", ...TYPED });
     const getAll = vi.spyOn(state.db, "getAll");
-    const { body, context } = await readNotifications();
+    const { body, context, text } = await readNotifications();
     expect(context.map((c: { id: string }) => c.id)).toEqual(["c1"]);
+    expect(text).toBe("[not available]");
+    expect(body.user_context.user_facts).not.toContain("SECRET");
     expect(body.partial).toBe(true);
     const documents = getAll.mock.calls
       .flat()
       .filter((ref) => ref instanceof FakeDocRef);
-    // The rest is set aside for the query that dates the first deletion.
-    expect(documents).toHaveLength(MAX_MARK_DOCUMENTS - MAX_OWNER_MARKERS);
+    expect(documents).toHaveLength(MAX_MARK_DOCUMENTS);
     expect(warn.mock.calls).toEqual([
       [
         expect.stringMatching(
@@ -945,54 +1031,43 @@ describe("bounded mark reads", () => {
         ),
       ],
     ]);
-  }, 60_000);
+  });
 
-  it("keeps the conversation when a memory's sources cannot be read", async () => {
+  it("keeps the conversation when one behind a memory cannot be read", async () => {
     card("c1");
     recording("rec");
     notification();
-    card("s1", ["broken"], { created_at: iso(T0 - 1e9) });
-    memory("m", { content: "SECRET fact", memory_id: "s1" });
+    memory("m", { content: "a fact", memory_id: "broken" });
     const getAll = state.db.getAll.bind(state.db);
     state.db.getAll = async (...args: any[]) => {
       if (args.some((ref) => ref.id === "broken"))
         throw new Error("synthetic read failure");
       return getAll(...args);
     };
-    // Only the 50 newest conversations are loaded with the page.
-    for (let i = 0; i < 50; i++)
-      conversation(`new${i}`, { created_at: iso(T0 - 2 * 60 * MINUTE) });
-    const { body, context } = await readNotifications();
+    const { body, context, text } = await readNotifications();
     expect(context.map((c: { id: string }) => c.id)).toEqual(["c1"]);
-    expect(body.user_context.user_facts).not.toContain("SECRET");
+    expect(text).toBe("[not available]");
     expect(body.partial).toBe(true);
   });
 });
 
-/** How the backend stores a memory that the owner typed in the app. */
-const TYPED = {
-  manually_added: true,
-  evidence: [{ source_type: "manual", source_id: "external:x" }],
-};
-
 describe("user-notifications memories", () => {
-  beforeEach(() => notification());
+  beforeEach(() => {
+    notification();
+    conversation("ok");
+  });
 
   const facts = async () =>
     (await readNotifications()).body.user_context.user_facts as string;
 
   it.each<[string, Record<string, unknown>]>([
-    ["linked by memory_id", { memory_id: "gone" }],
-    ["linked by conversation_id", { conversation_id: "gone" }],
-    ["whose source left no trace", { conversation_id: "vanished" }],
-    ["whose old source left no trace", { memory_id: "vanished" }],
+    // The AI may have put another conversation's text into any of these.
+    ["the AI made from a living conversation", { memory_id: "ok" }],
     [
-      "with one source of two that left no trace",
-      { memory_id: "ok", evidence: [{ source_id: "vanished" }] },
+      "the AI made, with evidence from a living one",
+      { evidence: [{ source_type: "conversation", source_id: "ok" }] },
     ],
-    ["typed, but linked to it", { ...TYPED, conversation_id: "gone" }],
     ["that names no source", {}],
-    ["that names only itself", { memory_id: "m" }],
     ["from another tool", { evidence: [{ source_id: "external:m" }] }],
     [
       "that another tool calls typed",
@@ -1000,94 +1075,53 @@ describe("user-notifications memories", () => {
     ],
     ["called typed without evidence", { manually_added: true }],
     [
-      "with evidence that names nothing",
-      { memory_id: "ok", evidence: [{ source_type: "api" }] },
-    ],
-    ["with evidence from it", { evidence: [{ source_id: "gone" }] }],
-    ["with a malformed link", { conversation_id: 7 }],
-    ["with malformed evidence", { evidence: "gone" }],
-    ["with a malformed deleted flag", { deleted: "yes" }],
-    ["marked hidden", { hidden: true }],
-    ["marked suppressed", { suppressed: true }],
-    ["from before the pairing", { pre_pairing_quarantined: true }],
-    ["from a row flagged deleted", { conversation_id: "flagged" }],
-    ["from a partly deleted recording", { conversation_id: "cut" }],
-    ["from a raw recording", { conversation_id: "rec2" }],
-    ["flagged is_deleted", { memory_id: "ok", is_deleted: true }],
-    ["with a time of deletion", { memory_id: "ok", deleted_at: iso(T0) }],
-    [
-      "that names it only in source_refs",
-      { memory_id: "ok", source_refs: [{ source_id: "gone" }] },
-    ],
-    [
       "called typed with an empty evidence list",
       { manually_added: true, evidence: [] },
     ],
     [
-      "typed in part, with other evidence from it",
-      {
-        ...TYPED,
-        evidence: [...TYPED.evidence, { source_id: "gone" }],
-      },
-    ],
-    ["without a time", { memory_id: "ok", created_at: null }],
-    [
-      "from when a memory could take in another",
-      { memory_id: "ok", created_at: iso(MEMORIES_TOOK_IN_OTHERS[0]) },
+      "called typed with malformed evidence",
+      { manually_added: true, evidence: "manual" },
     ],
     [
-      "from the last moment of that time",
-      { memory_id: "ok", created_at: iso(MEMORIES_TOOK_IN_OTHERS[1] - 1) },
+      "typed in part",
+      { ...TYPED, evidence: [...TYPED.evidence, { source_id: "ok" }] },
     ],
-    ["from a conversation a cut runs into", { conversation_id: "c1" }],
     [
-      "with one deleted source of two",
-      { memory_id: "ok", evidence: [{ conversation_id: "flagged" }] },
+      "typed, with evidence from a conversation",
+      { ...TYPED, evidence: [{ ...TYPED.evidence[0], conversation_id: "ok" }] },
     ],
+    ["typed, but linked to a conversation", { ...TYPED, memory_id: "ok" }],
+    ["typed, with a newer link", { ...TYPED, conversation_id: "ok" }],
+    ["typed, with a malformed link", { ...TYPED, conversation_id: 7 }],
+    [
+      "typed, that names one in source_refs",
+      { ...TYPED, source_refs: [{ source_id: "ok" }] },
+    ],
+    ["flagged deleted", { ...TYPED, deleted: true }],
+    ["with a malformed deleted flag", { ...TYPED, deleted: "yes" }],
+    ["flagged is_deleted", { ...TYPED, is_deleted: true }],
+    ["with a time of deletion", { ...TYPED, deleted_at: iso(T0) }],
+    ["marked hidden", { ...TYPED, hidden: true }],
+    ["marked suppressed", { ...TYPED, suppressed: true }],
+    ["from before the pairing", { ...TYPED, pre_pairing_quarantined: true }],
   ])("hides a memory %s", async (_case, fields) => {
-    mark("gone");
-    conversation("ok");
-    conversation("flagged", { deleted: true });
-    recording("cut", { deleted_spans: [part("gone", 20, 21)] });
-    recording("rec2");
-    card("c1");
-    recording("rec", { deleted_spans: [part("gone", 9, 12)] });
     memory("m", { content: "SECRET fact", ...fields });
-    memory("kept", { content: "a kept fact", memory_id: "ok" });
+    memory("kept", { content: "a kept fact", ...TYPED });
     const text = await facts();
     expect(text).not.toContain("SECRET");
     expect(text).toContain("a kept fact");
   });
 
   it.each<[string, Record<string, unknown>]>([
-    ["with a merged source", { memory_id: "old" }],
-    ["whose recording was cut elsewhere", { conversation_id: "c1" }],
-    ["with two living sources", { memory_id: "ok", conversation_id: "c1" }],
-    ["with clear flags", { memory_id: "ok", hidden: false, suppressed: null }],
-    ["that also names itself", { memory_id: "m", conversation_id: "ok" }],
+    ["the owner typed", {}],
+    ["that repeats its own id", { memory_id: "m", conversation_id: "" }],
     [
-      "with evidence from a living one",
-      { evidence: [{ source_type: "conversation", source_id: "ok" }] },
+      "with clear flags and lists",
+      { deleted: false, hidden: false, suppressed: null, source_refs: [] },
     ],
-    ["the owner typed", { ...TYPED, memory_id: "m" }],
-    [
-      "from before one could take in another",
-      { memory_id: "ok", created_at: iso(MEMORIES_TOOK_IN_OTHERS[0] - 1) },
-    ],
-    [
-      "from after that time",
-      { memory_id: "ok", created_at: iso(MEMORIES_TOOK_IN_OTHERS[1]) },
-    ],
-    [
-      "the owner typed in that time",
-      { ...TYPED, created_at: iso(MEMORIES_TOOK_IN_OTHERS[0]) },
-    ],
-  ])("still shows a memory %s", async (_case, fields) => {
-    conversation("ok");
-    conversation("old", { deleted: true, sync_merged_into: "ok" });
-    card("c1");
-    recording("rec", { deleted_spans: [part("gone", 20, 21)] });
-    memory("m", { content: "a kept fact", ...fields });
+    ["without a time", { created_at: null }],
+  ])("still shows a typed memory %s", async (_case, fields) => {
+    memory("m", { content: "a kept fact", ...TYPED, ...fields });
     expect(await facts()).toContain("a kept fact");
   });
 
@@ -1105,21 +1139,8 @@ describe("user-notifications memories", () => {
     ["active", "memory_items", { status: "active" }, true],
   ])("follows the status %s in %s", async (_case, store, row, shown) => {
     table(store).set("m", row);
-    conversation("ok");
-    memory("m", { content: "SECRET fact", memory_id: "ok" });
+    memory("m", { content: "SECRET fact", ...TYPED });
     expect((await facts()).includes("SECRET")).toBe(shown);
-  });
-
-  it("hides linked memories, and keeps typed ones, when markers fail", async () => {
-    failReads("deleted_conversations");
-    memory("m", { content: "SECRET fact", memory_id: "c1" });
-    memory("typed", {
-      content: "a typed fact",
-      ...TYPED,
-    });
-    const text = await facts();
-    expect(text).not.toContain("SECRET");
-    expect(text).toContain("a typed fact");
   });
 });
 
