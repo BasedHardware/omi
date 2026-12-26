@@ -227,6 +227,7 @@ Future<void> openPaymentIssuePortal(
       const TypedEvents().emit(SubscriptionPaymentIssuePortalOpened(trialChargeDeclined: trialChargeDeclined));
   await navigator.push(
     omiPageRoute(
+      fullWindow: true,
       builder: (_) =>
           portalPage?.call(url, onLoaded) ??
           PaymentWebViewPage(checkoutUrl: url, title: l10n.managePaymentMethod, onLoaded: onLoaded),

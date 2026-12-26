@@ -42,10 +42,13 @@ There are exactly two ways out, and they mean different things.
 - Push with `routeToPage(context, page)`, or `omiPageRoute(builder)` when you need a `Route`
   (`pushReplacement`). Never `PageRouteBuilder` for a push: it has no iOS back swipe
   (`page-route-builder`).
-- **Chat is one sheet everywhere** (D1, revised 2026-09-29): `openChatSheet(context, ChatPage(...))`
-  (`lib/pages/chat/chat_route.dart`) rises over a blurred, dimmed page, carries an
-  `OmiCloseButton`, and closes on the X, a swipe down on its header, or system back — from every
-  entry point (home chat bar, mic, deep link, app detail, quick action, "Ask Omi").
+- **Chat is one surface with one entry point and one close button** (D1, revised 2026-12-24). It
+  floats as a blurred sheet when there is no room beside the page, and docks cleanly beside the
+  active pane (without full-screen `BackdropFilter` blur/dim) when two panes fit. Every entry point
+  (home chat bar, mic, deep link, app detail, quick action, "Ask Omi") calls
+  `openChatSheet(context, ChatPage(...))` (`lib/pages/chat/chat_route.dart`). It carries an
+  `OmiCloseButton`; the sheet also closes on a swipe down on its header, the docked chat on a swipe
+  from its edge, and both on system back.
 - **Custom non-opaque routes** (chat sheet, global search) get the iOS back gesture through
   `OmiEdgeSwipeRoute` (`lib/ui/navigation/omi_edge_swipe.dart`): a 32 pt strip on the left edge
   tracks the finger horizontally and pops on platform-style distance/velocity thresholds; it never reacts to centre or
@@ -59,6 +62,45 @@ There are exactly two ways out, and they mean different things.
   (`lib/pages/home/home_navigation.dart`); a flow's final Done returns with
   `HomeNavigation.returnHome(context)`. Never push or `pushReplacement` a second `HomePageWrapper`.
   A missing target says so (`OmiFeedback.info`).
+
+### Two panes
+
+An unfolded phone (iPhone Duo, Android foldables) has room for two pages. The app keeps one
+navigator and one path; a phone shows the last step of it and two panes show the last two
+(`lib/ui/navigation/omi_panes.dart`).
+
+- `OmiPaneGeometry` decides: two panes when each half is at least 340 pt wide (more at larger text)
+  and the window at least 480 pt high, split at an upright fold or hinge, else in the middle. A large
+  window too narrow for two centres one page in a 600 pt column. Folding and unfolding change
+  rectangles only: nothing is pushed, popped or rebuilt.
+- **Nothing opens on its own.** Beside Home rests Ask Omi (`ChatPage(resting: true)`), never a
+  conversation, and Home hides its own Ask Omi bar while the other pane shows it.
+- Pushing moves the last page to the leading side and puts the new one beside it; back reverses that.
+  A page opened from the **leading** pane takes the place of the one beside it, asking first when
+  that one has unsaved edits. `routeToPage`, `openChatSheet` and `showGlobalSearch` do this; a raw
+  push of a `Route` uses `OmiPanes.push(context, route)`.
+- **Close your own page with `omiPop(context)`**, never `Navigator.pop(context)`: that closes the
+  top page, which may be the one beside yours. Replace it with `omiReplace(context, route)`. Inside a
+  dialog or sheet `Navigator.pop` is still right.
+- **"Can the reader see me" is `OmiPanes.isVisible(context)`**, not `ModalRoute.isCurrent`, which is
+  false for the leading page.
+- Calls, paywalls, checkout, device tutorials, firmware updates and viewers cover both panes: pass
+  `fullWindow: true`. A `fullscreenDialog` route does already.
+- Pages that share state (two conversations, two chats) name the same `OmiPanePage.paneGroup` and
+  never stand side by side; the later one covers both panes.
+- A page sizes itself from `MediaQuery.sizeOf`, which is its pane, never from `View.of`.
+- iPhone Duo keeps its island, clock and Control Center in a column down one side, reported as a side
+  safe area. The panes take side safe areas out of every page and sheet and run the background under
+  them, so a page never pads for `MediaQuery.padding.left` or `right`: both are 0. A pane counts only
+  its width beside the column towards the 340 pt. `ios/Runner/OmiFlutterViewController.m` makes sure
+  the safe area covers the column. Open every page through `omiPageRoute`; a bare route runs under it.
+- The space beside a page is `OmiColors.surface0`. A page over the whole window on anything else (a
+  paywall's paper, artwork) puts that in `OmiEdgeToEdge(background:, child:)`, so it reaches the edge.
+- A sheet stays in the pane it was opened from, and is at most 600 pt wide over a single pane. That
+  comes with `showOmiSheet`, `showOmiSurfaceSheet` and `showOmiEditSheet`; do not size one by hand.
+- A page that covers the window keeps its text and buttons in `OmiReadableWidth`, inside the
+  background, not around it. `OmiButton(expand: true)` already stops at 440 pt.
+- The `mobile-adaptive-panes-disabled` kill switch returns every phone to one pane.
 
 ## 2. Sheets
 

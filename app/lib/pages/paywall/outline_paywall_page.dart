@@ -135,7 +135,10 @@ class _OutlinePaywallPageState extends State<OutlinePaywallPage> with TickerProv
   }
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) =>
+      OmiEdgeToEdge(background: const ColoredBox(color: Graphite.background), child: _page(context));
+
+  Widget _page(BuildContext context) {
     final l10n = context.l10n;
     // Paid outside Play on a Play build (the plan or Play setup arrived while open): close, nothing bought.
     // Only while this page is the top route: a code-success sheet above it stays until Done (ModalRoute.of
@@ -176,6 +179,8 @@ class _OutlinePaywallPageState extends State<OutlinePaywallPage> with TickerProv
             final monthly = offer?.monthly;
             final saving = offer?.yearlySavingPercent;
             return CustomScrollView(
+              // The glow at the top runs on under iPhone Duo's clock.
+              clipBehavior: Clip.none,
               slivers: [
                 SliverToBoxAdapter(
                   child: GraphiteHero(
@@ -191,104 +196,106 @@ class _OutlinePaywallPageState extends State<OutlinePaywallPage> with TickerProv
                 ),
                 SliverFillRemaining(
                   hasScrollBody: false,
-                  child: Padding(
-                    padding: const EdgeInsets.fromLTRB(24, 16, 24, 16),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        Text(l10n.paywallOutlineHeadline, style: Graphite.headline(30)),
-                        const SizedBox(height: 10),
-                        Text(
-                          phoneOnlyFree
-                              ? l10n.freePlanPhoneOnlyDesc
-                              : (freeMinutes > 0 ? l10n.basicPlanDesc(freeMinutes) : l10n.unlimitedConversations),
-                          style: Graphite.body(),
-                        ),
-                        const SizedBox(height: 18),
-                        if (loading) ...[
-                          const _Skeleton(height: 74),
+                  child: OmiReadableWidth(
+                    child: Padding(
+                      padding: const EdgeInsets.fromLTRB(24, 16, 24, 16),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          Text(l10n.paywallOutlineHeadline, style: Graphite.headline(30)),
                           const SizedBox(height: 10),
-                          const _Skeleton(height: 74),
-                        ] else if (offer == null && !blocked) ...[
-                          if (usage.playBilledPurchaser || usage.billingProviderFailed)
-                            const PlayPlansError()
+                          Text(
+                            phoneOnlyFree
+                                ? l10n.freePlanPhoneOnlyDesc
+                                : (freeMinutes > 0 ? l10n.basicPlanDesc(freeMinutes) : l10n.unlimitedConversations),
+                            style: Graphite.body(),
+                          ),
+                          const SizedBox(height: 18),
+                          if (loading) ...[
+                            const _Skeleton(height: 74),
+                            const SizedBox(height: 10),
+                            const _Skeleton(height: 74),
+                          ] else if (offer == null && !blocked) ...[
+                            if (usage.playBilledPurchaser || usage.billingProviderFailed)
+                              const PlayPlansError()
+                            else
+                              Text(l10n.unableToLoadPlans, style: Graphite.body()),
+                          ] else if (offer != null) ...[
+                            if (yearly != null)
+                              _PlanOption(
+                                key: const Key('outline_paywall_yearly'),
+                                title: l10n.billingYearly,
+                                badge: saving == null ? null : l10n.savePercent(saving),
+                                // Google Play shows only its own price strings, never a computed per-month.
+                                subtitle: usage.playBilledPurchaser
+                                    ? l10n.paywallTrialBilledYearly
+                                    : yearly.formattedPerMonth + l10n.perMonthLabel,
+                                price: yearly.formatted,
+                                per: l10n.billingYearly,
+                                selected: _yearly || monthly == null,
+                                onTap: () => setState(() => _yearly = true),
+                              ),
+                            if (yearly != null && monthly != null) const SizedBox(height: 10),
+                            if (monthly != null)
+                              _PlanOption(
+                                key: const Key('outline_paywall_monthly'),
+                                title: l10n.billingMonthly,
+                                subtitle: monthly.formatted,
+                                price: monthly.formatted,
+                                per: l10n.perMonthLabel,
+                                selected: !_yearly || yearly == null,
+                                onTap: () => setState(() => _yearly = false),
+                              ),
+                          ],
+                          const Spacer(),
+                          const SizedBox(height: 16),
+                          if (_notice != null) ...[
+                            Text(
+                              _notice!,
+                              key: const Key('outline_paywall_notice'),
+                              textAlign: TextAlign.center,
+                              style: Graphite.body(size: 13, color: Graphite.text),
+                            ),
+                            const SizedBox(height: 12),
+                          ],
+                          if (blocked) ...[
+                            Text(
+                              l10n.resubscribeFirstToChangePlans,
+                              key: const Key('outline_paywall_blocked'),
+                              textAlign: TextAlign.center,
+                              style: Graphite.body(size: 14, color: Graphite.text),
+                            ),
+                            const SizedBox(height: 12),
+                            GraphiteButton(
+                              key: const Key('outline_paywall_open_plans'),
+                              label: l10n.resubscribe,
+                              onPressed: _openPlans,
+                            ),
+                          ] else
+                            GraphiteButton(
+                              key: const Key('outline_paywall_cta'),
+                              label: offer?.resubscribe == true ? l10n.resubscribe : l10n.upgradeToUnlimited,
+                              busy: _busy,
+                              onPressed: offer == null || _busy ? null : () => _purchase(offer),
+                            ),
+                          const SizedBox(height: 8),
+                          if (usage.playBilledPurchaser)
+                            const PlayBillingDisclosure(color: Graphite.textTertiary)
                           else
-                            Text(l10n.unableToLoadPlans, style: Graphite.body()),
-                        ] else if (offer != null) ...[
-                          if (yearly != null)
-                            _PlanOption(
-                              key: const Key('outline_paywall_yearly'),
-                              title: l10n.billingYearly,
-                              badge: saving == null ? null : l10n.savePercent(saving),
-                              // Google Play shows only its own price strings, never a computed per-month.
-                              subtitle: usage.playBilledPurchaser
-                                  ? l10n.paywallTrialBilledYearly
-                                  : yearly.formattedPerMonth + l10n.perMonthLabel,
-                              price: yearly.formatted,
-                              per: l10n.billingYearly,
-                              selected: _yearly || monthly == null,
-                              onTap: () => setState(() => _yearly = true),
+                            Text(
+                              l10n.paywallCancelAnytime,
+                              textAlign: TextAlign.center,
+                              style: Graphite.body(size: 12, color: Graphite.textTertiary),
                             ),
-                          if (yearly != null && monthly != null) const SizedBox(height: 10),
-                          if (monthly != null)
-                            _PlanOption(
-                              key: const Key('outline_paywall_monthly'),
-                              title: l10n.billingMonthly,
-                              subtitle: monthly.formatted,
-                              price: monthly.formatted,
-                              per: l10n.perMonthLabel,
-                              selected: !_yearly || yearly == null,
-                              onTap: () => setState(() => _yearly = false),
-                            ),
-                        ],
-                        const Spacer(),
-                        const SizedBox(height: 16),
-                        if (_notice != null) ...[
-                          Text(
-                            _notice!,
-                            key: const Key('outline_paywall_notice'),
-                            textAlign: TextAlign.center,
-                            style: Graphite.body(size: 13, color: Graphite.text),
-                          ),
-                          const SizedBox(height: 12),
-                        ],
-                        if (blocked) ...[
-                          Text(
-                            l10n.resubscribeFirstToChangePlans,
-                            key: const Key('outline_paywall_blocked'),
-                            textAlign: TextAlign.center,
-                            style: Graphite.body(size: 14, color: Graphite.text),
-                          ),
-                          const SizedBox(height: 12),
+                          const SizedBox(height: 4),
                           GraphiteButton(
-                            key: const Key('outline_paywall_open_plans'),
-                            label: l10n.resubscribe,
-                            onPressed: _openPlans,
+                            key: const Key('outline_paywall_free'),
+                            label: l10n.useFreePlan,
+                            kind: GraphiteButtonKind.text,
+                            onPressed: _dismiss,
                           ),
-                        ] else
-                          GraphiteButton(
-                            key: const Key('outline_paywall_cta'),
-                            label: offer?.resubscribe == true ? l10n.resubscribe : l10n.upgradeToUnlimited,
-                            busy: _busy,
-                            onPressed: offer == null || _busy ? null : () => _purchase(offer),
-                          ),
-                        const SizedBox(height: 8),
-                        if (usage.playBilledPurchaser)
-                          const PlayBillingDisclosure(color: Graphite.textTertiary)
-                        else
-                          Text(
-                            l10n.paywallCancelAnytime,
-                            textAlign: TextAlign.center,
-                            style: Graphite.body(size: 12, color: Graphite.textTertiary),
-                          ),
-                        const SizedBox(height: 4),
-                        GraphiteButton(
-                          key: const Key('outline_paywall_free'),
-                          label: l10n.useFreePlan,
-                          kind: GraphiteButtonKind.text,
-                          onPressed: _dismiss,
-                        ),
-                      ],
+                        ],
+                      ),
                     ),
                   ),
                 ),

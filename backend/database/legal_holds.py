@@ -454,7 +454,7 @@ def place_legal_hold(
 
 
 def read_legal_hold(
-    uid: str, *, firestore_client: Any | None = None, timeout: float | None = None
+    uid: str, *, firestore_client: Any | None = None, timeout: float | None = None, transaction: Any | None = None
 ) -> dict[str, Any] | None:
     """The validated hold document for ``uid``, or None when no hold was ever written.
 
@@ -465,6 +465,8 @@ def read_legal_hold(
         raise LegalHoldAuthorityUnavailable("legal-hold lookup requires a uid")
     client = account_deletion_firestore_client(firestore_client=firestore_client)
     limits: dict[str, Any] = {} if timeout is None else {"timeout": timeout, "retry": None}
+    if transaction is not None:
+        limits["transaction"] = transaction
     return validate_legal_hold_snapshot(_document(client, f"{LEGAL_HOLDS_COLLECTION}/{uid}").get(**limits))
 
 
