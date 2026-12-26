@@ -87,9 +87,9 @@ def _ref(client: Any, job: str) -> Any:
     return client.collection(jobs.COLLECTION).document(job)
 
 
-def _arm(row: dict[str, Any]) -> tuple[Any, Any]:
+def _arm(row: dict[str, Any]) -> dict[str, Any]:
     # armed_at also detects re-arms by older producers that know no revision field.
-    return row.get('armed_at'), row.get('arm_revision')
+    return {'armed_at': row.get('armed_at'), 'arm_revision': row.get('arm_revision')}
 
 
 def _same_arm(row: dict[str, Any], member: dict[str, Any]) -> bool:
@@ -144,7 +144,7 @@ def handback(client: Any, leader: str, epoch: str, token: str, *, oversized: boo
                 if oversized and _same_arm(current, member) and not current.get('progress'):
                     # Both current and rollback workers exclude nonempty legacy cursors
                     # from enrollment. Restart discovery with each member's own journal.
-                    changes.update(progress={'ns': 0}, progress_arm=jobs._arm(current))
+                    changes.update(progress={'ns': 0}, progress_arm=_arm(current))
                 # Switching off invalidates the scan proof but must not admit
                 # an early delivery through the legacy worker during cooldown.
                 cooling = current.get('last_outcome') == 'throttled' and current.get('lease_generation') is None
