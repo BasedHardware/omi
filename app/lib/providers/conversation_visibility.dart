@@ -144,7 +144,7 @@ extension _ConversationVisibility on ConversationProvider {
           final index = cached.indexWhere((other) => (other.startedAt ?? other.createdAt).isBefore(date));
           cached.insert(index < 0 ? cached.length : index, row);
         }
-        if (cached.length == count) return;
+        if (cached.length == count && !prefs.hasStagedConversationRestores) return;
         if (refusedRows.isNotEmpty) await prefs.stageRefusedConversationDeletes(refusedRows);
         if (!current()) return;
         await prefs.cacheConversations(cached);

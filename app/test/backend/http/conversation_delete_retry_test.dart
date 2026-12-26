@@ -3,7 +3,15 @@ import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:omi/backend/http/api/conversations.dart';
+import 'package:omi/backend/http/api_result.dart';
 import 'package:omi/backend/preferences.dart';
+import 'package:omi/env/env.dart';
+import 'package:omi/services/auth_service.dart';
+
+class _AuthStub implements AuthService {
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
 
 /// A busy account gate answers DELETE with 409 `account_gate_busy` + Retry-After; the delete waits
 /// and retries within its budget instead of failing (a bulk delete used to lose most of its rows).
@@ -67,6 +75,30 @@ void main() {
       expect(result, isFalse);
     });
   }
+
+  test('the HTTP transport blocks a delete if the account changes during header resolution', () async {
+    SharedPreferences.setMockInitialValues({'uid': 'A'});
+    await SharedPreferencesUtil.init(mirrorNativeAuthToken: false);
+    Env.overrideApiBaseUrl('https://example.test/');
+    addTearDown(Env.clearApiBaseUrlOverride);
+    var headersBuilt = false;
+    final result = await deleteConversationServer('c1',
+        execution: ApiExecutionSeams(
+          auth: _AuthStub(),
+          headers: (_) async {
+            headersBuilt = true;
+            await SharedPreferencesUtil().saveString('uid', 'B');
+            return {};
+          },
+          transport: (_) async {
+            attempts++;
+            return http.Response('', 204);
+          },
+        ));
+    expect(headersBuilt, isTrue);
+    expect(attempts, 0);
+    expect(result, isFalse);
+  });
 
   test('a gate that stays busy gives up at the budget with bounded attempts', () async {
     expect(await delete((_) => busy('2')), isFalse);

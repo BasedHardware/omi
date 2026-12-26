@@ -345,6 +345,17 @@ class ConversationProvider extends ChangeNotifier with WidgetsBindingObserver {
     _foregroundProbe = foreground;
     _setupMergeListener();
     _loadSettings();
+    _pageSubscription = _acceptedPages.stream.listen((rows) {
+      if (memoriesToDelete.isEmpty) return;
+      final session = SharedPreferencesUtil().conversationCacheSession;
+      for (final row in rows) {
+        final hidden = memoriesToDelete[row.id];
+        if (hidden == null || !_isHomeListRow(row) || row.deleted || row.isMergedDonor) continue;
+        if (_pendingDeletes[row.id]?.cacheSession == session || _sendingDeletes[row.id] == session) {
+          memoriesToDelete[row.id] = row.keepingTranscriptOf(hidden);
+        }
+      }
+    });
     _confirmedDeleteSubscription = _confirmedDeletes.stream.listen((id) {
       if (!SharedPreferencesUtil().isConversationDeleteConfirmed(id)) return;
       if (_conversationServerLoadedIds.remove(id) && _conversationServerOffset > 0) _conversationServerOffset--;
@@ -1882,6 +1893,10 @@ class ConversationProvider extends ChangeNotifier with WidgetsBindingObserver {
   /// request so a concurrent refresh cannot reinsert them.
   Map<String, ServerConversation> memoriesToDelete = {};
   final Map<String, ({Timer timer, VoidCallback? onFailure, int cacheSession})> _pendingDeletes = {};
+  // A page accepted by Home or Day may contain an edit to a row hidden by the other view.
+  static final _acceptedPages = StreamController<List<ServerConversation>>.broadcast(sync: true);
+  late final StreamSubscription<List<ServerConversation>> _pageSubscription;
+  final _sendingDeletes = <String, int>{};
   static final _confirmedDeletes = StreamController<String>.broadcast();
   late final StreamSubscription<String> _confirmedDeleteSubscription;
 
@@ -1964,6 +1979,7 @@ class ConversationProvider extends ChangeNotifier with WidgetsBindingObserver {
 
     final wasLoadedFromServer = _conversationServerLoadedIds.contains(conversationId);
     var sent = false;
+    _sendingDeletes[conversationId] = cacheSession;
     bool succeeded;
     try {
       succeeded = await (conversationId.startsWith('ondevice-')
@@ -1980,6 +1996,7 @@ class ConversationProvider extends ChangeNotifier with WidgetsBindingObserver {
     } catch (_) {
       succeeded = false;
     }
+    if (_sendingDeletes[conversationId] == cacheSession) _sendingDeletes.remove(conversationId);
     // A confirmed delete outlives its route, but never its account session.
     if (!ownsCache()) return;
 
@@ -1988,7 +2005,7 @@ class ConversationProvider extends ChangeNotifier with WidgetsBindingObserver {
       try {
         if (deleted != null) await _restoreDeletedConversation(deleted, updateLists: current(), refused: sent);
       } finally {
-        if (sent && ownsCache()) await prefs.finishConversationDelete(owner, conversationId);
+        if (sent && ownsCache()) await prefs.finishConversationDelete(owner, conversationId, refused: true);
       }
       if (!ownsCache()) return;
       if (current()) notifyListeners();
@@ -2082,7 +2099,7 @@ class ConversationProvider extends ChangeNotifier with WidgetsBindingObserver {
     if (pending == null) return;
     pending.timer.cancel();
     if (pending.cacheSession != SharedPreferencesUtil().conversationCacheSession) return;
-    await _restoreDeletedConversation(conversation, updateLists: true);
+    await _restoreDeletedConversation(memoriesToDelete[conversation.id] ?? conversation, updateLists: true);
   }
 
   /// Foreground-only list maintenance. Null and `resumed` fetch; `inactive` is already
@@ -2152,6 +2169,7 @@ class ConversationProvider extends ChangeNotifier with WidgetsBindingObserver {
       WidgetsBinding.instance.removeObserver(this);
       _pollLifecycleObserved = false;
     }
+    _pageSubscription.cancel();
     _confirmedDeleteSubscription.cancel();
     _cancelProcessingPlaceholderTimers();
     _processingReconcileTimer?.cancel();

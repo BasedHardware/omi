@@ -15,7 +15,9 @@ import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:flutter/services.dart' show MethodChannel, PlatformException;
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:uuid/uuid.dart';
 
+import 'package:omi/backend/conversation_delete_receipt.dart';
 import 'package:omi/backend/preferences_quarantine.dart';
 import 'package:omi/backend/recording_choices.dart';
 import 'package:omi/backend/recording_park_preferences.dart';
@@ -154,6 +156,7 @@ class SharedPreferencesUtil {
     _unverifiedConversationOwner = false;
     _preferences = await SharedPreferences.getInstance();
     if (!PhysicalQualification.enabled) await PreferenceQuarantine.restoreThenPrune(_preferences!);
+    await _instance._recoverRefusedDeletes();
     _appsListRevision++;
     if (!PhysicalQualification.enabled) await _quarantineBootSettings();
     await AnalyticsChoice.load(_preferences!);
@@ -1617,7 +1620,10 @@ class SharedPreferencesUtil {
         if (_cachedConversationsGeneration != migrationGeneration) return [];
       }
       if (!current()) return [];
-      return _excludeConversationDeletes(decoded.conversations, reading: !forRepair);
+      // Repairs must keep temporary copies, including across a restart. They
+      // can see pending rows so they don't overwrite a newer saved edit.
+      final rows = forRepair ? _withRestores(ownerUid, decoded.conversations) : decoded.conversations;
+      return _excludeConversationDeletes(rows, reading: !forRepair);
     }
     // Concurrent live rows are reconciled by the provider. Never publish a
     // superseded cache snapshot merely to complete a best-effort fallback.

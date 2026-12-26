@@ -547,6 +547,7 @@ Duration conversationDeleteRetryDelay(http.Response response, DateTime Function(
 Future<bool> deleteConversationServer(
   String conversationId, {
   bool Function()? canSend,
+  ApiExecutionSeams? execution,
   Future<http.Response?> Function()? send,
   Future<void> Function(Duration)? wait,
   DateTime Function()? now,
@@ -564,6 +565,7 @@ Future<bool> deleteConversationServer(
           headers: {},
           method: 'DELETE',
           canSend: current,
+          execution: execution,
           body: '',
         ));
     if (response == null) return false;

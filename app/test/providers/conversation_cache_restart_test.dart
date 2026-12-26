@@ -7,6 +7,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:shared_preferences_platform_interface/shared_preferences_platform_interface.dart';
 
+import 'package:omi/backend/conversation_delete_receipt.dart';
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/backend/schema/conversation.dart';
 import 'package:omi/backend/schema/structured.dart';
@@ -95,6 +96,85 @@ void main() {
       dailySummariesChecker: () async => false)
     ..conversations = [old, keep]
     ..groupConversationsByDate();
+
+  for (final undo in [true, false]) {
+    for (final overlap in [false, true]) {
+      test('a server edit while hidden survives restore, Undo=$undo, Day also hidden=$overlap', () async {
+        final fresh = _row('old')..structured.title = 'Edited';
+        final home = ConversationProvider(
+          isSignedIn: () => true,
+          conversationListFetcher: () async => (items: [fresh, keep, _row('new')], ok: true),
+          dailySummariesChecker: () async => false,
+        )..conversationDeleteFetcherOverride = (_) async => false;
+        final day = provider();
+        if (overlap) {
+          await day.deleteConversationLocally(old);
+          await home.fetchConversations();
+          await Future<void>.delayed(Duration.zero);
+        }
+        final swipe = overlap ? fresh : old;
+        await home.deleteConversationLocally(swipe);
+        await home.fetchConversations();
+        await Future<void>.delayed(Duration.zero);
+        await disk.tail;
+        expect(home.conversations.map((r) => r.id), unorderedEquals(['keep', 'new']));
+        if (overlap) await day.undoDeletedConversation(old);
+        day.dispose();
+        if (undo) {
+          await home.undoDeletedConversation(swipe);
+        } else {
+          await home.deleteConversationOnServer(old.id);
+        }
+        expect(home.displayedConversations.singleWhere((r) => r.id == 'old').structured.title, 'Edited');
+        home.dispose();
+        expect(await _restart(await disk.getAll()), unorderedEquals(['old', 'keep', 'new']));
+        expect(prefs.cachedConversations.singleWhere((r) => r.id == 'old').structured.title, 'Edited');
+      });
+    }
+  }
+
+  for (final restart in [true, false]) {
+    test('stale Day Undo keeps the edited temporary copy, restart=$restart', () async {
+      final edited = _row('old')..structured.title = 'Edited';
+      await prefs.cacheConversations([edited, keep]);
+      final home = ConversationProvider(
+        isSignedIn: () => true,
+        conversationListFetcher: () async => (items: [edited, keep], ok: true),
+        dailySummariesChecker: () async => false,
+      )..conversationDeleteFetcherOverride = (_) async => false;
+      await home.deleteConversationLocally(edited);
+      await home.fetchConversations();
+      await Future<void>.delayed(Duration.zero);
+      await disk.tail;
+      disk.reject.add(_rows);
+      await home.deleteConversationOnServer(edited.id);
+      home.dispose();
+      disk.reject.clear();
+      if (restart) await _restart(await disk.getAll());
+      final day = provider();
+      await day.deleteConversationLocally(old);
+      await day.undoDeletedConversation(old);
+      day.dispose();
+      final state = await SharedPreferencesStorePlatform.instance.getAll();
+      expect(state[_pending], isEmpty);
+      final saved = (state[_rows] as List).map((value) => ServerConversation.fromJson(jsonDecode(value)));
+      expect(saved.singleWhere((row) => row.id == old.id).structured.title, 'Edited');
+      expect(await _restart(state), unorderedEquals(['old', 'keep']));
+      expect(prefs.cachedConversations.singleWhere((r) => r.id == 'old').structured.title, 'Edited');
+    });
+  }
+
+  test('a newer saved row and a temporary copy yield exactly one row', () async {
+    final state = await disk.getAll();
+    state[_pending] = [
+      'restore:${encodeConversationCacheSnapshot([old]).single}'
+    ];
+    state[_rows] = encodeConversationCacheSnapshot([_row('old')..structured.title = 'Newest', keep]);
+    await _restart(state);
+    final rows = await prefs.loadCachedConversations(expectedOwnerUid: 'A');
+    expect(rows.map((r) => r.id), unorderedEquals(['old', 'keep']));
+    expect(rows.singleWhere((r) => r.id == 'old').structured.title, 'Newest');
+  });
 
   for (final delayed in [true, false]) {
     test('Day Undo preserves edits and additions from Home, delayed save=$delayed', () async {
@@ -187,6 +267,54 @@ void main() {
       expect(await _restart(await disk.getAll()), unorderedEquals(['old', 'keep']));
     });
   }
+
+  test('a successful cleanup retry removes the refusal receipt before restart', () async {
+    expect(await prefs.beginConversationDelete(old.id), isTrue);
+    final entries = (await disk.getAll())[_pending] as List;
+    final receipt = ConversationDeleteReceipt('A', old.id, entries.singleWhere((entry) => entry != old.id));
+    disk.reject.add(_pending);
+    await prefs.finishConversationDelete('A', old.id, refused: true);
+    expect(await receipt.exists(), isTrue);
+    disk.reject.clear();
+    await prefs.finishConversationDelete('A', old.id);
+    expect(await receipt.exists(), isFalse);
+    expect((await disk.getAll())[_pending], isEmpty);
+  });
+
+  test('an offline restart distinguishes refusal from success when all later preference writes fail', () async {
+    final home = provider();
+    var calls = 0;
+    home.conversationDeleteFetcherOverride = (_) async {
+      calls++;
+      disk.reject.addAll([_pending, _confirmed, _rows]);
+      return false;
+    };
+    await home.deleteConversationLocally(old);
+    await home.deleteConversationOnServer(old.id);
+    home.dispose();
+    final state = await disk.getAll();
+    expect(state[_pending], contains('old'));
+    expect(calls, 1);
+    final attempt = (state[_pending] as List).singleWhere((entry) => entry != old.id);
+    final receipt = ConversationDeleteReceipt('A', old.id, attempt);
+    expect(await receipt.exists(), isTrue);
+    disk.reject.clear();
+    final retry = provider()
+      ..conversationDeleteFetcherOverride = (_) async {
+        disk.reject.addAll([_pending, _confirmed, _rows]);
+        return true;
+      };
+    await retry.deleteConversationLocally(old);
+    await retry.deleteConversationOnServer(old.id);
+    retry.dispose();
+    final confirmed = await disk.getAll();
+    expect(confirmed[_pending], contains('old'));
+    // Simulate a leftover receipt if deleting the old file failed.
+    await receipt.record();
+    expect(await _restart(confirmed), ['keep']);
+    expect(await _restart(state), unorderedEquals(['old', 'keep']));
+    expect(await _restart(await SharedPreferencesStorePlatform.instance.getAll()), unorderedEquals(['old', 'keep']));
+  });
 
   test('matching pages retry a cleanup rejected after a restart', () async {
     await disk.setValue('StringList', _pending, ['old']);
@@ -320,11 +448,11 @@ void main() {
     await prefs.saveString('uid', 'B');
     prefs.reconcileConversationDeletes([old, keep]);
     await disk.tail;
-    expect((await disk.getAll())[_pending], unorderedEquals(['old', 'keep']));
+    expect((await disk.getAll())[_pending], containsAll(['old', 'keep']));
     await prefs.saveString('uid', 'A');
     prefs.reconcileConversationDeletes([old]);
     await disk.tail;
-    expect((await disk.getAll())[_pending], ['keep']);
+    expect((await disk.getAll())[_pending], allOf(contains('keep'), isNot(contains('old'))));
   });
 
   test('Undo restores five rows with one replacement of a large saved list', () async {

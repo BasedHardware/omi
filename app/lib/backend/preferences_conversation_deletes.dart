@@ -6,7 +6,7 @@ extension ConversationDeletePreferences on SharedPreferencesUtil {
   static final _active = <(String, String)>{};
   // The plugin optimistically removes IDs even when the disk write fails.
   // Remember which owners still need their current pending set flushed.
-  static final _cleanupNeeded = <String>{};
+  static final _cleanupNeeded = <String, List<ConversationDeleteReceipt>>{};
 
   String _pendingDeleteKey(String owner) => _userScopedKey('pendingConversationDeletes', owner);
 
@@ -23,6 +23,9 @@ extension ConversationDeletePreferences on SharedPreferencesUtil {
 
   Iterable<String> _restores(String owner) =>
       getStringList(_pendingDeleteKey(owner)).where((entry) => entry.startsWith(_restorePrefix));
+
+  bool get hasStagedConversationRestores =>
+      uid.isNotEmpty && uid == cachedConversationsOwner && _restores(uid).isNotEmpty;
 
   List<ServerConversation> _withRestores(String owner, List<ServerConversation> rows) {
     if (owner.isEmpty || owner != cachedConversationsOwner) return rows;
@@ -61,12 +64,41 @@ extension ConversationDeletePreferences on SharedPreferencesUtil {
     if (remaining.length != pending.length) await _saveRemainingDeletes(key, remaining);
   }
 
+  // The same account can delete the same ID again. A receipt only applies
+  // to the exact attempt recorded alongside the pending ID.
+  static const _attemptPrefix = 'attempt:';
+  String? _attemptId(String entry) {
+    if (!entry.startsWith(_attemptPrefix)) return null;
+    final split = entry.indexOf(':', _attemptPrefix.length);
+    return split == -1 ? null : entry.substring(split + 1);
+  }
+
+  Future<void> _recoverRefusedDeletes() async {
+    final owner = uid;
+    if (owner.isEmpty) return;
+    final key = _pendingDeleteKey(owner);
+    final session = accountSession;
+    for (final entry in getStringList(key)) {
+      final id = _attemptId(entry);
+      if (id == null) continue;
+      final receipt = ConversationDeleteReceipt(owner, id, entry);
+      if (!await receipt.exists()) continue;
+      if (uid != owner || accountSession != session) return;
+      final pending = getStringList(key);
+      if (!pending.contains(entry)) continue;
+      (_cleanupNeeded[key] ??= []).add(receipt);
+      await _saveRemainingDeletes(key, pending.where((value) => value != id).toList());
+    }
+  }
+
   Future<bool> beginConversationDelete(String id) async {
     final owner = uid;
     if (owner.isEmpty || !_active.add((owner, id))) return false;
     final key = _pendingDeleteKey(owner);
     try {
-      if (await saveStringList(key, {...getStringList(key), id}.toList())) return true;
+      final pending = getStringList(key).where((entry) => _attemptId(entry) != id);
+      final attempt = '$_attemptPrefix${const Uuid().v4()}:$id';
+      if (await _writePendingDeletes(key, {...pending, id, attempt}.toList())) return true;
     } catch (error) {
       Logger.debug('Pending conversation delete write failed: ${error.runtimeType}');
     }
@@ -75,7 +107,7 @@ extension ConversationDeletePreferences on SharedPreferencesUtil {
     return false;
   }
 
-  Future<void> finishConversationDelete(String owner, String id) async {
+  Future<void> finishConversationDelete(String owner, String id, {bool refused = false}) async {
     _active.remove((owner, id));
     final key = _pendingDeleteKey(owner);
     final pending = getStringList(key);
@@ -91,8 +123,20 @@ extension ConversationDeletePreferences on SharedPreferencesUtil {
                 !SharedPreferencesUtil._hasId(entry.substring(_restorePrefix.length), id);
           }).toList());
     }
-    if (session == accountSession && uid == owner && _cleanupNeeded.contains(key)) {
+    if (session == accountSession && uid == owner && _cleanupNeeded.containsKey(key)) {
       await _saveRemainingDeletes(key, getStringList(key));
+      if (refused && _cleanupNeeded.containsKey(key)) {
+        final attempt = pending.firstWhereOrNull((entry) => _attemptId(entry) == id);
+        if (attempt == null) return;
+        final receipt = ConversationDeleteReceipt(owner, id, attempt);
+        await receipt.record();
+        final cleanup = _cleanupNeeded[key];
+        if (cleanup == null) {
+          await receipt.clear();
+        } else {
+          cleanup.add(receipt);
+        }
+      }
     }
   }
 
@@ -102,7 +146,7 @@ extension ConversationDeletePreferences on SharedPreferencesUtil {
     final owner = uid;
     final key = _pendingDeleteKey(owner);
     final pending = getStringList(key);
-    if (pending.isEmpty && !_cleanupNeeded.contains(key)) return;
+    if (pending.isEmpty && !_cleanupNeeded.containsKey(key)) return;
     final present = {
       for (final row in page)
         if (!row.deleted &&
@@ -111,20 +155,35 @@ extension ConversationDeletePreferences on SharedPreferencesUtil {
             !isConversationDeleteConfirmed(row.id))
           row.id,
     };
-    if (_cleanupNeeded.contains(key) || pending.any(present.contains)) {
+    if (_cleanupNeeded.containsKey(key) || pending.any(present.contains)) {
       unawaited(_saveRemainingDeletes(key, pending.where((id) => !present.contains(id)).toList()));
     }
   }
 
+  Future<bool> _writePendingDeletes(String key, List<String> entries) async {
+    final write = saveStringList(key, entries);
+    final attempted = SharedPreferencesUtil._preferences?.get(key);
+    if (!await write) return false;
+    if (identical(attempted, SharedPreferencesUtil._preferences?.get(key))) {
+      final receipts = _cleanupNeeded.remove(key);
+      if (receipts != null) {
+        for (final receipt in receipts) {
+          await receipt.clear();
+        }
+      }
+    }
+    return true;
+  }
+
   Future<void> _saveRemainingDeletes(String key, List<String> ids) async {
     try {
-      _cleanupNeeded.add(key);
-      final write = saveStringList(key, ids);
-      final attempted = SharedPreferencesUtil._preferences?.get(key);
-      if (await write) {
-        if (identical(attempted, SharedPreferencesUtil._preferences?.get(key))) _cleanupNeeded.remove(key);
-        return;
-      }
+      _cleanupNeeded[key] ??= [];
+      // Retire attempt metadata atomically with its pending ID.
+      final remaining = ids.where((entry) {
+        final id = _attemptId(entry);
+        return id == null || ids.contains(id);
+      }).toList();
+      if (await _writePendingDeletes(key, remaining)) return;
     } catch (error) {
       Logger.debug('Pending conversation delete cleanup failed: ${error.runtimeType}');
       return;
