@@ -122,6 +122,7 @@ class ConversationItemGeolocation(BaseModel):
 class ConversationItemTranscriptSegment(BaseModel):
     text: str
     speaker: Optional[str] = None
+    speaker_name: Optional[str] = None
     is_user: bool = False
     person_id: Optional[str] = None
     start: float = 0.0
