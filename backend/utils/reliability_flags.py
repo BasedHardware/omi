@@ -20,7 +20,7 @@ import time
 from collections import OrderedDict
 from concurrent.futures import Future
 from threading import Lock
-from typing import Any
+from typing import Any, NamedTuple
 
 from config import reliability_experiments
 from utils import executors, omi_flags
@@ -33,9 +33,21 @@ MAX_ANSWERS = 8192
 _lock = Lock()
 # (key, uid) -> (admitted, monotonic time learned). Oldest answers leave first.
 _answers: OrderedDict[tuple[str, str], tuple[bool, float]] = OrderedDict()
-# uid -> (every rule that admits the account, monotonic time learned), read in one pass from one snapshot. For a
-# decision that needs two rules to agree; ``_answers`` can hold them from different reads.
-_passes: OrderedDict[str, tuple[frozenset[str], float]] = OrderedDict()
+
+
+class _Pass(NamedTuple):
+    """Every rule of one account, read in one pass from one snapshot. For a decision that needs two rules to agree;
+    ``_answers`` can hold them from different reads."""
+
+    admitted: frozenset[str]
+    malformed: frozenset[str]
+    learned_at: float
+    confirmed_at: float  # The store read behind the snapshot: older than learned_at while the store is unreadable.
+
+
+# An off that the store cannot tell us about ends a paid decision after this long: three of its 60 s polls.
+MAX_UNCONFIRMED_SECONDS = 180.0
+_passes: OrderedDict[str, _Pass] = OrderedDict()
 # Accounts whose rules a worker thread is learning now: one task per account, whatever the key asked for. The
 # value is that task (None until it is submitted), which ``warm`` waits for instead of sending a second one.
 _refreshing: dict[str, Future[Any] | None] = {}
@@ -71,22 +83,27 @@ def _keep(key: str, uid: str, admitted: bool) -> None:
         _answers.popitem(last=False)
 
 
-def _learn_pass(uid: str) -> frozenset[str]:
+def _learn_pass(uid: str) -> _Pass:
     """Learn every rule of the account from one snapshot and publish the answers together."""
     try:
         resolved = omi_flags.resolve_all(reliability_experiments.EXPERIMENTS, uid)
         admitted = frozenset(key for key, answer in resolved.items() if answer is not None and answer.enabled)
+        malformed = frozenset(key for key, answer in resolved.items() if answer is not None and answer.malformed)
+        unconfirmed = omi_flags.confirmed_seconds_ago()
     except Exception as error:
         logger.warning('event=reliability_flag outcome=read_failed exception_type=%s', type(error).__name__)
-        admitted = frozenset()
+        admitted = malformed = frozenset()
+        unconfirmed = float('inf')
+    now = _now()
+    learned = _Pass(admitted, malformed, now, now - unconfirmed)
     with _lock:
         for key in reliability_experiments.EXPERIMENTS:
             _keep(key, uid, key in admitted)
-        _passes[uid] = (admitted, _now())
+        _passes[uid] = learned
         _passes.move_to_end(uid)
         while len(_passes) > MAX_ANSWERS:
             _passes.popitem(last=False)
-    return admitted
+    return learned
 
 
 def _on_event_loop() -> bool:
@@ -136,17 +153,20 @@ def _refresh(uid: str) -> None:
             _refreshing.pop(uid, None)
 
 
-def admitted_rules(uid: str) -> frozenset[str] | None:
-    """Every rule that admits the account, all from one read of the store. On an event loop None until this
-    process has made such a read for the account, so a caller can tell "not known yet" from "off"."""
+def admitted_rules(uid: str, keys: tuple[str, ...]) -> frozenset[str] | None:
+    """Which of ``keys`` admit the account, all from one read of the store. None when that is not known: this process
+    has not made such a read for the account yet (on an event loop), the store has not been readable for
+    ``MAX_UNCONFIRMED_SECONDS``, or one of the rules is malformed."""
     if not _on_event_loop():
-        return _learn_pass(uid)
-    with _lock:
-        known = _passes.get(uid)
-        stale = known is None or _now() - known[1] >= REFRESH_SECONDS
-    if stale:
-        _refresh(uid)
-    return known[0] if known is not None else None
+        known = _learn_pass(uid)
+    else:
+        with _lock:
+            known = _passes.get(uid)
+        if known is None or _now() - known.learned_at >= REFRESH_SECONDS:
+            _refresh(uid)
+    if known is None or _now() - known.confirmed_at > MAX_UNCONFIRMED_SECONDS or known.malformed.intersection(keys):
+        return None
+    return known.admitted.intersection(keys)
 
 
 async def warm(uid: str, key: str | None = None) -> None:
@@ -154,7 +174,7 @@ async def warm(uid: str, key: str | None = None) -> None:
     now = _now()
     with _lock:
         read = _passes.get(uid)
-        fresh = (key is not None or (read is not None and now - read[1] < REFRESH_SECONDS)) and all(
+        fresh = (key is not None or (read is not None and now - read.learned_at < REFRESH_SECONDS)) and all(
             (known := _answers.get((name, uid))) is not None and now - known[1] < REFRESH_SECONDS
             for name in ((key,) if key is not None else reliability_experiments.EXPERIMENTS)
         )

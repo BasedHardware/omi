@@ -442,7 +442,7 @@ _rule_warmer: Callable[[str, str], Awaitable[Any]] | None = None
 _everyone: Callable[[str], bool] | None = None
 _rule_active: Callable[[str], bool] | None = None
 _everyone_payload: Callable[[str], str | None] | None = None
-_admitted_rules: Callable[[str], frozenset[str] | None] | None = None
+_admitted_rules: Callable[[str, tuple[str, ...]], frozenset[str] | None] | None = None
 _everyone_warmer: Callable[[str], Awaitable[Any]] | None = None
 
 
@@ -453,13 +453,13 @@ def configure_resolver(
     everyone: Callable[[str], bool] | None = None,
     rule_active: Callable[[str], bool] | None = None,
     everyone_payload: Callable[[str], str | None] | None = None,
-    admitted_rules: Callable[[str], frozenset[str] | None] | None = None,
+    admitted_rules: Callable[[str, tuple[str, ...]], frozenset[str] | None] | None = None,
     everyone_warmer: Callable[[str], Awaitable[Any]] | None = None,
 ) -> None:
     """Bind the flag store read: ``resolver(key, uid)`` answers whether the rule admits the account,
     ``everyone(key)`` whether it admits every account, ``rule_active(key)`` whether it is active at all,
-    ``everyone_payload(key)`` the rule's payload while it admits every account, ``admitted_rules(uid)`` the
-    account's rules from one read (None: not read yet)."""
+    ``everyone_payload(key)`` the rule's payload while it admits every account, ``admitted_rules(uid,
+    keys)`` which of the rules admit the account, from one read (None: not known)."""
     global _resolver, _warmer, _rule_warmer, _everyone, _rule_active, _everyone_payload
     global _admitted_rules, _everyone_warmer
     _resolver, _warmer, _rule_warmer, _everyone, _rule_active = resolver, warmer, rule_warmer, everyone, rule_active
@@ -491,19 +491,22 @@ def enabled(name: str, uid: str | None = None) -> bool:
 
 
 def enabled_together(names: tuple[str, ...], uid: str | None) -> tuple[bool, ...] | None:
-    """``enabled`` for several names that decide one thing together, all from one read of the store. None while
-    this process has not made that read for the account: two single answers can come from different reads."""
+    """``enabled`` for several names that decide one thing together, all from one read of the store: two single
+    answers can come from different reads. None while that is not known, so a caller that spends money can wait: not
+    read yet, not readable for minutes, or a malformed rule."""
     for name in names:
         _check(name)
     overrides = selected()
     if 'all' in overrides or not uid or _admitted_rules is None:
         return tuple(enabled(name, uid) for name in names)
     try:
-        admitted = _admitted_rules(uid)
+        admitted = _admitted_rules(uid, names)
     except Exception:
-        admitted = frozenset()  # A switch never fails the path it guards.
+        admitted = None  # A switch never fails the path it guards.
     if admitted is None:
-        return None
+        if overrides.isdisjoint(names):
+            return None
+        admitted = frozenset()  # A local stack with the override has no flag store.
     return tuple(name in overrides or name in admitted for name in names)
 
 

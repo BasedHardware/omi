@@ -45,6 +45,7 @@ def rules(monkeypatch, admitted):
 
     monkeypatch.setattr(omi_flags, 'resolve', resolve)
     monkeypatch.setattr(omi_flags, 'resolve_all', lambda keys, uid: {key: resolve(key, uid) for key in keys})
+    monkeypatch.setattr(omi_flags, 'confirmed_seconds_ago', lambda: 0.0)
     return reads
 
 
@@ -274,16 +275,16 @@ async def test_a_stale_pair_is_served_while_it_is_learned_again(monkeypatch):
     assert experiments.enabled_together(PAIR, 'in') == (False, False)
 
 
-def test_a_thread_reads_a_pair_directly_and_a_fault_reads_as_off(monkeypatch):
+def test_a_thread_reads_a_pair_directly_and_a_fault_reads_as_unknown(monkeypatch):
     rules(monkeypatch, {PAIR[1]: {'in'}})
     reliability_flags.configure()
     assert experiments.enabled_together(PAIR, 'in') == (False, True)
     assert experiments.enabled_together(PAIR, None) == (False, False)
     monkeypatch.setattr(omi_flags, 'resolve_all', lambda keys, uid: 1 / 0)
-    assert experiments.enabled_together(PAIR, 'in') == (False, False)
+    assert experiments.enabled_together(PAIR, 'in') is None
     monkeypatch.setenv(experiments.ENV, PAIR[0])
     assert experiments.enabled_together(PAIR, 'in') == (True, False)
-    monkeypatch.setattr(experiments, '_admitted_rules', lambda uid: 1 / 0)
+    monkeypatch.setattr(experiments, '_admitted_rules', lambda uid, keys: 1 / 0)
     assert experiments.enabled_together(PAIR, 'in') == (True, False)
 
 
@@ -291,7 +292,7 @@ def test_held_passes_are_bounded(monkeypatch):
     rules(monkeypatch, {})
     monkeypatch.setattr(reliability_flags, 'MAX_ANSWERS', 4)
     for index in range(10):
-        reliability_flags.admitted_rules(f'u{index}')
+        reliability_flags.admitted_rules(f'u{index}', PAIR)
     assert len(reliability_flags._passes) == 4
 
 

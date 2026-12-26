@@ -16,7 +16,16 @@ then kept those annotated lines and dropped the rest of its own text (local stac
 Custody is untouched and no failure here can end capture. Phone-file sessions (an admitted local
 preview) never qualify: their audio is not on the socket.
 
-Off, nothing is attached and every hook in the receiver is a no-op.
+The stream is paid for, so it opens only on what this process knows for certain:
+
+- both switches, from one read of well-formed rules no older than three minutes;
+- the account uses Omi's own recogniser (``live_words_uses_omi_recognizer``); a mark that is missing or unreadable is a no;
+- the plan has seconds left, counting what was already sent here and is not billed yet;
+- no other paid stream of this phone is open (``watched_slot``).
+
+What it holds belongs to one recording (``follow_recording``).
+
+Off, nothing is attached: a session start costs one lookup of the account's rules, and the last page report is kept.
 """
 
 import asyncio
@@ -31,9 +40,12 @@ from prometheus_client import Counter
 
 from config import reliability_experiments
 from config.server_batch import owned
+from database.live_words import live_words_uses_omi_recognizer
 from models.transcript_segment import TranscriptSegment, transcript_segment_for_client
 from routers.listen.demand_routing import DemandPolicy
 from routers.listen.local_preview import batch_only_live_path
+from routers.listen.watched_slot import WatchedSlot
+from utils.executors import db_executor, run_blocking
 from utils.stt.live_failure import live_stt_socket_is_dead
 from utils.stt.provider_stream_end import begin_stream_close
 from utils.stt.replay_delivery import abort_replay_socket
@@ -61,6 +73,12 @@ RETRY_SECONDS = 1.0
 # Consecutive opens that died before any line arrived. After this many the stream stays closed until
 # the page is closed and opened again.
 MAX_FAILURES = 3
+# How soon to ask again while another connection of this phone has the words, and while the account is not known to
+# use Omi's recogniser.
+PLACE_RETRY_SECONDS = 3.0
+RECOGNISER_RETRY_SECONDS = 15.0
+# An open stream asks for that mark again this often, so a stream that went idle never reopens on older knowledge.
+RECOGNISER_CHECK_SECONDS = 60.0
 # The provider reports words. They are joined into one line per speaker turn, as the stored transcript is.
 LINE_GAP_SECONDS = 3.0
 LINE_MAX_CHARS = 600
@@ -135,12 +153,33 @@ async def _read_plan(receiver: Any) -> None:
     admission = getattr(receiver, 'cap_admission', None)
     if admission is None or getattr(admission, 'reason', None) != 'allowance_unavailable':
         return
-    if getattr(receiver, '_watched_plan_read', False):
-        return
+    # The stream and the count both ask. They share one read, and neither being cancelled ends it for the other.
+    reading = getattr(receiver, '_watched_plan_reading', None)
+    if reading is None:
+        reading = receiver._watched_plan_reading = receiver.host.spawn(
+            _refresh_plan(receiver, admission), name='watched_stream_plan'
+        )
+    await asyncio.wait({reading})
+
+
+async def _refresh_plan(receiver: Any, admission: Any) -> None:
     try:
         await admission.refresh(force=False)
+    except Exception as error:
+        logger.warning('Watched stream plan read failed type=%s', type(error).__name__)
     finally:
         receiver._watched_plan_read = True
+
+
+async def _omi_recognises(uid: str | None) -> bool | None:
+    """True only when the account is known to use Omi's own recogniser. None when that could not be read."""
+    if uid is None:
+        return False
+    try:
+        return await run_blocking(db_executor, live_words_uses_omi_recognizer, uid) is True
+    except Exception as error:
+        logger.warning('Watched stream recogniser unknown type=%s', type(error).__name__)
+        return None
 
 
 def _only_source(receiver: Any) -> bool:
@@ -153,6 +192,8 @@ def _only_source(receiver: Any) -> bool:
         # Granted, not merely asked for: a phone whose preview request was refused sends its audio here.
         and not getattr(host, 'local_preview_batch', False)
         and not getattr(host, 'use_custom_stt', False)
+        and not getattr(host, 'server_batch_byok', False)
+        and getattr(host, 'private_cloud_sync_enabled', False)
         and not getattr(host, 'is_multi_channel', False)
         and host.request.uid
         and not _owner_blocked(host)
@@ -178,8 +219,11 @@ class WatchedStream:
         self.pending_bytes = 0
         # Wall-clock time of the first sample sent on the open stream: the provider's zero.
         self.stream_wall: float | None = None
-        # The conversation the lines are timed against, and its start on the wall clock.
-        self.conversation_id: str | None = None
+        # The recording that everything held here belongs to: sound, provider stream and lines. And one known to be over
+        # while the session is still bound to it.
+        self.conversation_id: str | None = getattr(receiver.host.state, 'current_conversation_id', None)
+        self.ended_id: str | None = None
+        # Its start on the wall clock, which the lines are timed against.
         self.origin: float | None = None
         self.lines: list[dict[str, Any]] = []
         self.first_line_sent = False
@@ -187,10 +231,17 @@ class WatchedStream:
         self.dirty: dict[str, dict[str, Any]] = {}
         self.sender: asyncio.Task[Any] | None = None
         self._drain_lock = asyncio.Lock()
+        self.recogniser_check_at = 0.0
+        self.slot = WatchedSlot(receiver.host.request.uid, receiver.host.request.websocket)
+        # Seconds sent that the plan's balance does not show yet, and the balance they are counted against.
+        self.unbilled = 0.0
+        self.plan_answer: int | None = None
+        self.plan_remaining: float | None = None
 
     # --- what the phone says -------------------------------------------------------------------
 
     def observe(self, payload: Any, reported_at: float | None = None) -> None:
+        self.follow_recording()
         self.policy.observe(payload)
         self.reported_at = time.monotonic() if reported_at is None else reported_at
         if self.policy.state != 'visible':
@@ -206,8 +257,58 @@ class WatchedStream:
             and self.reported_at is not None
             and time.monotonic() - self.reported_at <= STALE_REPORT_SECONDS
             and self.receiver.host.state.active
+            and not self._recording_over()
             and admitted(self.receiver)
+            and self._plan_seconds_left() > 0
         )
+
+    # --- which recording, and how much of the plan ----------------------------------------------
+
+    def _recording_over(self) -> bool:
+        return self.conversation_id is not None and self.conversation_id == self.ended_id
+
+    def follow_recording(self, ended: str | None = None) -> None:
+        """Nothing of one recording reaches the provider or the phone under the next one, or after its own end.
+
+        Called when the session moves to another recording or learns that ``ended`` is deleted or closed, and before
+        sound or words are used. The archive is not touched."""
+        if ended is not None:
+            self.ended_id = ended
+        current = getattr(self.receiver.host.state, 'current_conversation_id', None)
+        if current == self.conversation_id and ended != current:
+            return
+        # Sound held before the session had its first recording belongs to that recording.
+        if self.conversation_id is not None or self.socket is not None:
+            self.close()
+            self.dirty.clear()
+            self.lines = []
+            self.next_open_at = 0.0
+        self.conversation_id = current
+
+    def _plan_seconds_left(self) -> float:
+        """What the plan's last answer still allows here. These seconds are not billed: batch bills the same sound when
+        it transcribes it, later. So they count against the balance until a newer answer has gone down by as much."""
+        admission = getattr(self.receiver, 'cap_admission', None)
+        remaining = getattr(admission, 'remaining', None)
+        if getattr(admission, 'reason', None) in ('dispatch_scope_disabled', 'allowance_unavailable'):
+            remaining = None  # Not this plan's balance; ``_denied`` answers for an unreadable one.
+        if remaining is None:
+            self.plan_remaining = None
+            return float('inf')
+        answer = getattr(admission, 'answer', None)
+        if answer != self.plan_answer or self.plan_remaining is None:
+            billed = max(0.0, self.plan_remaining - remaining) if self.plan_remaining is not None else self.unbilled
+            self.unbilled = max(0.0, self.unbilled - billed)
+            self.plan_answer, self.plan_remaining = answer, remaining
+        return remaining - self.unbilled
+
+    def _affords(self, pcm: bytes) -> bool:
+        left = self._plan_seconds_left()
+        if len(pcm) / (2 * self.receiver.host.request.sample_rate) <= left:
+            return True
+        self.unbilled += max(0.0, left)  # Less than one frame is left: the balance is used up.
+        self.close()
+        return False
 
     # --- provider stream -----------------------------------------------------------------------
 
@@ -248,12 +349,28 @@ class WatchedStream:
         if self.socket is not None:
             return not live_stt_socket_is_dead(self.socket)
         host = self.receiver.host
-        # A plan with no cloud recognition left gets no stream. The seconds are not metered against
-        # the allowance: batch transcribes the same audio and already accounts for it.
-        await _read_plan(self.receiver)  # visible() below asks for the plan's answer.
-        conversation_id = getattr(host.state, 'current_conversation_id', None)
-        origin = await self._conversation_origin(conversation_id)
-        if generation != self.generation or not self.visible():
+        # A plan with no cloud recognition left gets no stream.
+        await _read_plan(self.receiver)  # wanted() below asks for the plan's answer.
+
+        def wanted() -> bool:
+            self.follow_recording()
+            return generation == self.generation and self.visible()
+
+        if not wanted():
+            return False
+        if not await _omi_recognises(_uid(self.receiver)):
+            self.next_open_at = time.monotonic() + RECOGNISER_RETRY_SECONDS
+            return False
+        self.recogniser_check_at = time.monotonic() + RECOGNISER_CHECK_SECONDS
+        was_busy = self.slot.busy
+        claimed = await self.slot.claim(wanted)
+        if was_busy or self.slot.busy:
+            self._drop_held()  # The other connection of this phone was given that sound.
+        if not claimed:
+            self.next_open_at = time.monotonic() + PLACE_RETRY_SECONDS
+            return False
+        origin = await self._conversation_origin(self.conversation_id)
+        if not wanted():
             return False
 
         def words(segments: list[dict[str, Any]]) -> None:
@@ -273,11 +390,11 @@ class WatchedStream:
                     host.stt_language,
                     profile=getattr(host, 'language_profile', None),
                 )
-            if generation != self.generation or not self.visible():
+            if not wanted() or not self.slot.held():
                 return False
             self.socket = track_live_stt_socket(raw, PROVIDER)
             self.stream_wall = None  # Pinned to the first frame actually forwarded.
-            self.conversation_id, self.origin = conversation_id, origin
+            self.origin = origin
             self.lines = []
             self.first_line_sent = False
             adopted = self.ever_opened = True
@@ -299,8 +416,7 @@ class WatchedStream:
         socket, self.socket = self.socket, None
         self.generation += 1
         self.stream_wall = None
-        self.pending.clear()
-        self.pending_bytes = 0
+        self._drop_held()
         self._meter()
         self.metered_at = None
         if self.opened_at is not None:
@@ -345,6 +461,7 @@ class WatchedStream:
                 await asyncio.gather(task, return_exceptions=True)
         self.opening = self.sender = None
         await self.drain()
+        await self.slot.release()  # Last: whoever waits for the place opens theirs at once.
 
     # --- lines to the phone --------------------------------------------------------------------
 
@@ -379,6 +496,7 @@ class WatchedStream:
     async def _send_lines(self) -> None:
         """One sender at a time, so a line's later text can never overtake its earlier text."""
         websocket = self.receiver.host.request.websocket
+        self.follow_recording()
         while self.dirty and self.receiver.host.state.active and not _owner_blocked(self.receiver.host):
             changed, self.dirty = list(self.dirty.values()), {}
             payload = []
@@ -405,8 +523,13 @@ class WatchedStream:
             if not self.first_line_sent:
                 self.first_line_sent = True
                 OMI_LISTEN_WATCHED_STREAM_TOTAL.labels(outcome='first_line').inc()
+            self.follow_recording()
 
     # --- audio ---------------------------------------------------------------------------------
+
+    def _drop_held(self) -> None:
+        self.pending.clear()
+        self.pending_bytes = 0
 
     def _hold(self, pcm: bytes, captured_at: float, seconds: float) -> None:
         self.pending.append((pcm, captured_at))
@@ -422,6 +545,7 @@ class WatchedStream:
             self.stream_wall = captured_at
         if socket.send(pcm) is False:
             return False
+        self.unbilled += len(pcm) / (2 * self.receiver.host.request.sample_rate)
         if getattr(socket, 'idle_close_enabled', False) is True:
             try:
                 completed = await socket.complete_send()
@@ -456,22 +580,19 @@ class WatchedStream:
         receiver = self.receiver
         try:
             captured_at = time.time() - len(buffer) / (2 * receiver.host.request.sample_rate)
+            self.follow_recording()
+            if self.socket is not None and not self.slot.held():
+                self._leave_place()
             if not self.visible():
                 if self.socket is not None:
                     self.close()
-                if buffer and not self.failed and admitted(receiver):
+                if buffer and not self.failed and not self._recording_over() and admitted(receiver):
                     self._hold(bytes(buffer), captured_at, PRE_ROLL_SECONDS)
                 elif self.pending:
-                    self.pending.clear()
-                    self.pending_bytes = 0
+                    self._drop_held()
                 return
             if not buffer or self.failed:
                 return
-            if self.socket is not None and self.conversation_id != getattr(
-                receiver.host.state, 'current_conversation_id', None
-            ):
-                self.close()  # A new conversation has its own clock; reopen against it.
-                self.next_open_at = 0.0
             if self.socket is None:
                 self._hold(bytes(buffer), captured_at, PRE_ROLL_SECONDS + DIAL_BUFFER_SECONDS)
                 self._dial()
@@ -483,10 +604,12 @@ class WatchedStream:
             while self.pending:
                 held, held_at = self.pending.popleft()
                 self.pending_bytes -= len(held)
+                if not self._affords(held):
+                    return
                 if not await self._send(held, held_at):
                     self._lose_keeping(held_at, [(bytes(buffer), captured_at)])
                     return
-            if not await self._send(bytes(buffer), captured_at):
+            if self._affords(bytes(buffer)) and not await self._send(bytes(buffer), captured_at):
                 self._lose_keeping(captured_at, [])
         except asyncio.CancelledError:
             raise
@@ -497,9 +620,22 @@ class WatchedStream:
             buffer.clear()
             receiver._stt_buffer_start_sample = None
 
+    def _leave_place(self) -> None:
+        """The phone's own connection or a later session of this phone has the words now."""
+        self.close()
+        self.next_open_at = time.monotonic() + PLACE_RETRY_SECONDS
+
     async def run(self) -> None:
         try:
             while self.receiver.host.state.active:
+                self.follow_recording()
+                if self.slot.key is not None and not await self.slot.renew():
+                    self._leave_place()
+                if self.socket is not None and time.monotonic() >= self.recogniser_check_at:
+                    self.recogniser_check_at = time.monotonic() + RECOGNISER_CHECK_SECONDS
+                    if not await _omi_recognises(_uid(self.receiver)):
+                        self.close()
+                        self.next_open_at = time.monotonic() + RECOGNISER_RETRY_SECONDS
                 if self.socket is not None:
                     if live_stt_socket_is_dead(self.socket):
                         self._lost()
@@ -508,6 +644,8 @@ class WatchedStream:
                     else:
                         self._meter()
                 await self.drain()
+                if self.socket is None and (self.opening is None or self.opening.done()):
+                    await self.slot.release()
                 if await self.receiver.host.wait(1):
                     return
         finally:
@@ -518,7 +656,8 @@ def attach_watched_stream(receiver: Any) -> None:
     """Idempotent. Attached only to a session that is batch-only now, with the experiment on.
 
     An "off" can mean only that this process has not learned the account's rules yet. It is asked again after
-    the lookup, beside the session start and never in its way. A failed lookup reads off and attaches nothing."""
+    the lookup, beside the session start and never in its way. A lookup that brings no usable answer attaches nothing.
+    """
     if getattr(receiver, 'watched_stream', None) is not None or not batch_only_live_path(receiver.host):
         return
     uid = _uid(receiver)
@@ -614,6 +753,11 @@ async def _count_wanted(receiver: Any) -> None:
     await _read_plan(receiver)  # A session without a stream has not read its plan yet.
     if _denied(receiver):
         return  # No cloud recognition left on the plan: no stream by rule.
+    if not attached:
+        if watched is not None and watched.slot.busy:
+            return  # Another connection of this phone has the words.
+        if await _omi_recognises(_uid(receiver)) is False:
+            return  # The account is not known to use Omi's recogniser: no stream by rule.
     OMI_LISTEN_WATCHED_STREAM_TOTAL.labels(outcome='wanted').inc()
     if not attached:
         OMI_LISTEN_WATCHED_STREAM_TOTAL.labels(outcome='not_attached').inc()

@@ -722,11 +722,10 @@ class ListenSessionRuntime:
         self.language = context.language
         self.vocabulary = context.vocabulary
         self.translation_language = context.translation_language
-        if self.use_custom_stt != context.transcription_prefs.get('uses_custom_stt', False):
-            try:
-                await self.persistence.call(user_db.set_user_custom_stt_usage, request.uid, self.use_custom_stt)
-            except Exception as error:
-                logger.warning('Custom STT usage stamp failed type=%s', type(error).__name__)
+        try:
+            await self.persistence.call(user_db.set_user_custom_stt_usage, request.uid, self.use_custom_stt)
+        except Exception as error:
+            logger.warning('Custom STT usage stamp failed type=%s', type(error).__name__)
         self.private_cloud_sync_enabled = await self.persistence.call(
             user_db.get_user_private_cloud_sync_enabled, request.uid
         )

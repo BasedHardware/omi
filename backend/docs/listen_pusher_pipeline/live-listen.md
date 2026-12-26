@@ -119,8 +119,11 @@ See the [Stage 1 rollout](changes/2026-12-08-background-vendor-stt.md) and
 ## Display-only stream for an open live page
 
 A batch-only phone session opens a display-only stream while its live page is on screen (`instant_live_text`). An
-"off" at session start is asked again after the account's switches are looked up, and a failed lookup attaches nothing.
-See [the note](changes/2026-12-26-live-words-unseen-account.md) for the counters.
+"off" at session start is asked again after the account's switches are looked up. The stream is paid for, so it opens
+only while all of this is known: well-formed switches read from the store in the last three minutes, an account marked
+as using Omi's own recogniser, seconds left on the plan, and no other paid stream of the same phone. Its sound and
+lines belong to one recording and are dropped when that recording is deleted, ends or is followed by another.
+See [the note](changes/2026-12-26-live-words-unseen-account.md) for the details and the counters.
 
 Closing that stream while the receive loop waits for it to reopen does not end the recording. For an account whose
 deletion is being enforced, or with no transcription allowance left, no such stream opens and its recording goes on; an

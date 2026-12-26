@@ -18,7 +18,8 @@ that sends nothing while it is quiet would otherwise make the phone reconnect af
 production counts new connections per signed-in user on the listen service (20 in 5 minutes, shared
 with the capture connection).
 
-Limits: up to three app installs per account. Reconnecting replaces that install after cleanup. A connection
+Limits: up to three app installs per account, a watched listening session (watched_slot.py) counting as its install.
+Reconnecting replaces that install after cleanup. A connection
 closes when no audio arrives for ``IDLE_SECONDS``, and audio held while Soniox is dialled is bounded.
 
 Outside the experiment, only eligible mobile batch accounts can open a display-only fallback.
@@ -94,8 +95,17 @@ SLOT_RENEW_SECONDS = 2
 SLOT_CLOSE_MARGIN_SECONDS = 3  # Allow the two-second provider abort to finish before expiry.
 # Each active slot has a companion reservation. A reconnect reserves its own
 # install's slot and waits for provider cleanup before claiming it.
-_SLOT_ADMIT = """
+# A watched listening session (watched_slot.py) marks its token with LISTENING_MARK and its start time. It never takes
+# the place of this connection or of a later listening session, and this connection takes its place.
+LISTENING_MARK = '!'
+SLOT_ADMIT = """
 local slots = #KEYS / 2
+local mark = #ARGV[1] + 1
+local function listening_since(token)
+    if string.sub(token, mark, mark) ~= '!' then return nil end
+    return tonumber(string.sub(token, mark + 1, mark + 13))
+end
+local mine = listening_since(ARGV[2])
 local function claim(i)
     redis.call('SET', KEYS[i], ARGV[2], 'EX', ARGV[3])
     return i
@@ -104,6 +114,10 @@ local free = 0
 for i = 1, slots do
     local owner = redis.call('GET', KEYS[i])
     local pending = redis.call('GET', KEYS[i + slots])
+    if pending and not mine and string.sub(pending, 1, #ARGV[1]) == ARGV[1] and listening_since(pending) then
+        redis.call('DEL', KEYS[i + slots])
+        pending = false
+    end
     if pending and string.sub(pending, 1, #ARGV[1]) == ARGV[1] then
         if pending ~= ARGV[2] then return 0 end
         if owner then return -i end
@@ -111,7 +125,9 @@ for i = 1, slots do
         return claim(i)
     end
     if owner and string.sub(owner, 1, #ARGV[1]) == ARGV[1] then
+        if owner == ARGV[2] then return claim(i) end
         if pending then return 0 end
+        if mine and (listening_since(owner) or mine) >= mine then return 0 end
         redis.call('SET', KEYS[i + slots], ARGV[2], 'EX', ARGV[4])
         return -i
     end
@@ -120,7 +136,7 @@ end
 if free == 0 then return 0 end
 return claim(free)
 """
-_SLOT_UPDATE = """
+SLOT_UPDATE = """
 if redis.call('GET', KEYS[1]) ~= ARGV[1] then return 0 end
 if ARGV[2] == '0' then return redis.call('DEL', KEYS[1]) end
 if redis.call('EXISTS', KEYS[2]) == 1 then return -1 end
@@ -597,7 +613,7 @@ async def _watch_account_slot(
         started = loop.time()
         try:
             async with asyncio.timeout(3):
-                result = await redis.eval(_SLOT_UPDATE, 2, key, pending, token, SLOT_TTL_SECONDS)
+                result = await redis.eval(SLOT_UPDATE, 2, key, pending, token, SLOT_TTL_SECONDS)
         except Exception as error:
             logger.warning('live words slot check failed type=%s', type(error).__name__)
             return  # The existing deadline closes the stream before the slot expires.
@@ -610,10 +626,10 @@ async def _watch_account_slot(
         deadline.reschedule(started + SLOT_TTL_SECONDS - SLOT_CLOSE_MARGIN_SECONDS)
 
 
-async def _release_account_slot(redis: Any, key: str, token: str) -> None:
+async def release_account_slot(redis: Any, key: str, token: str) -> None:
     try:
         async with asyncio.timeout(3):
-            await redis.eval(_SLOT_UPDATE, 1, key, token, 0)
+            await redis.eval(SLOT_UPDATE, 1, key, token, 0)
     except Exception as error:
         logger.warning('live words slot release failed type=%s', type(error).__name__)
 
@@ -667,7 +683,7 @@ async def run_live_words(websocket: WebSocket, uid: str, *, language: str, sampl
                 started = loop.time()
                 async with asyncio.timeout(3):
                     slot = await redis.eval(
-                        _SLOT_ADMIT,
+                        SLOT_ADMIT,
                         len(keys) + len(pending_keys),
                         *keys,
                         *pending_keys,
@@ -694,7 +710,7 @@ async def run_live_words(websocket: WebSocket, uid: str, *, language: str, sampl
         raise WebSocketException(code=1013, reason='Live words unavailable') from error
     finally:
         if reservation is not None:
-            await _release_account_slot(redis, reservation, token)
+            await release_account_slot(redis, reservation, token)
 
     try:
         async with asyncio.timeout_at(started + SLOT_TTL_SECONDS - SLOT_CLOSE_MARGIN_SECONDS) as deadline:
@@ -716,4 +732,4 @@ async def run_live_words(websocket: WebSocket, uid: str, *, language: str, sampl
     except TimeoutError:
         logger.info('event=live_words action=slot_expired uid=%s', uid)
     finally:
-        await _release_account_slot(redis, key, token)
+        await release_account_slot(redis, key, token)

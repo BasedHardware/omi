@@ -17,11 +17,13 @@ from unittest.mock import AsyncMock, Mock
 
 import prometheus_client
 import pytest
+from fakeredis import FakeAsyncRedis
 
 from config import reliability_experiments
+from routers.listen import live_words
 from routers.listen import watched_stream as module
 from routers.listen.receiver import ListenReceiver
-from utils import reliability_flags, stt_cap_dispatch
+from utils import omi_flags, reliability_flags, stt_cap_dispatch
 from utils.stt.streaming import STTService
 
 EXPERIMENT = 'instant_live_text'
@@ -36,7 +38,11 @@ def build(monkeypatch, *, experiment=True):
     else:
         monkeypatch.delenv(reliability_experiments.ENV, raising=False)
     lifetime = []
-    websocket = SimpleNamespace(send_json=AsyncMock())
+    websocket = SimpleNamespace(
+        send_json=AsyncMock(), headers={'x-app-platform': 'android', 'x-device-id-hash': 'phone'}
+    )
+    monkeypatch.setattr(live_words, 'get_async_redis_client', AsyncMock(return_value=FakeAsyncRedis()))
+    monkeypatch.setattr(module, 'live_words_uses_omi_recognizer', lambda uid: True)
     stored = Mock()
     host = SimpleNamespace(
         request=SimpleNamespace(uid='owner', local_preview=False, sample_rate=16000, websocket=websocket),
@@ -44,6 +50,7 @@ def build(monkeypatch, *, experiment=True):
         server_batch_only=True,
         batch_record_capture={'record_lane_owner': 'batch_live_v1', 'server_batch_only': True},
         use_custom_stt=False,
+        private_cloud_sync_enabled=True,
         is_multi_channel=False,
         state=SimpleNamespace(active=True, current_conversation_id='conversation', first_audio_byte_timestamp=None),
         stt_service=STTService.parakeet,
@@ -408,8 +415,9 @@ class Store:
         monkeypatch.setattr(
             reliability_flags.omi_flags,
             'resolve_all',
-            lambda keys, uid: {key: SimpleNamespace(enabled=self._is_on(key)) for key in keys},
+            lambda keys, uid: {key: omi_flags.Resolved(self._is_on(key)) for key in keys},
         )
+        monkeypatch.setattr(omi_flags, 'confirmed_seconds_ago', lambda: 0.0)
         # The rule names no account, so "on for everyone" is the same answer.
         monkeypatch.setattr(reliability_flags, '_everyone_answer', lambda key: (self._is_on(key), None))
         reliability_flags.reset()
@@ -505,6 +513,7 @@ async def test_a_session_that_ended_during_the_lookup_attaches_nothing(unseen):
 async def test_two_sessions_of_one_account_each_get_their_own_stream(unseen, monkeypatch):
     first = unseen()
     second = build(monkeypatch, experiment=False)
+    second.websocket.headers['x-device-id-hash'] = 'other phone'
     for h in (first, second):
         monkeypatch.setattr(module, 'process_audio_soniox', h.dial)
         module.attach_watched_stream(h.receiver)
@@ -623,10 +632,13 @@ def counted(before):
     return {name: value - before[name] for name, value in outcomes().items() if value != before[name]}
 
 
-def time_passes(h):
-    """Every wait of the session returns at once, with the page open for that much longer."""
+def time_passes(h, *, opened=False):
+    """Every wait of the session returns at once, with the page open for that much longer (``opened``: and its
+    stream dialled by then)."""
 
     async def wait(seconds):
+        if opened:
+            await settle(h)
         if getattr(h.receiver, '_watched_open_since', None) is not None:
             h.receiver._watched_open_since -= seconds
         await asyncio.sleep(0)
@@ -637,7 +649,7 @@ def time_passes(h):
 
 async def test_a_page_with_words_counts_one_stream_and_one_first_line(h):
     before = outcomes()
-    time_passes(h)
+    time_passes(h, opened=True)
     module.observe_client_state(h.receiver, VISIBLE)
     await settle(h)
     await h.receiver._watched_counting
