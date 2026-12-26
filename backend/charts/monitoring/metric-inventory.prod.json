@@ -2272,6 +2272,7 @@
     "omi:batch_gpu_auto_floor_peak",
     "omi_listen_audio_hold_after_close_oldest_seconds",
     "omi_listen_session_audio_seconds_total",
+    "omi_listen_watched_stream_total",
     "omi_listen_background_stt_custody_faults_total",
     "omi_listen_background_stt_exposed_captures_total",
     "omi_listen_background_stt_finalized_captures_total",

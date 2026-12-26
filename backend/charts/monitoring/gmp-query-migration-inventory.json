@@ -3404,6 +3404,32 @@
       "scope": "normalized-omi-consumer-source-review"
     },
     {
+      "expression": "sum(increase(omi_listen_watched_stream_total{job=\"backend-listen-metrics\",outcome=\"wanted\"}[24h]))",
+      "file": "alerts/transcription-services.json",
+      "issues": [],
+      "metrics": [
+        "omi_listen_watched_stream_total"
+      ],
+      "owner_title": "Live page - over 20% of open pages get no live words",
+      "owner_uid": "omi-live-words-not-attached",
+      "panel": null,
+      "pointer": "/data/0/model/expr",
+      "scope": "normalized-omi-consumer-source-review"
+    },
+    {
+      "expression": "sum(increase(omi_listen_watched_stream_total{job=\"backend-listen-metrics\",outcome=\"not_attached\"}[24h])) / clamp_min(sum(increase(omi_listen_watched_stream_total{job=\"backend-listen-metrics\",outcome=\"wanted\"}[24h])), 1)",
+      "file": "alerts/transcription-services.json",
+      "issues": [],
+      "metrics": [
+        "omi_listen_watched_stream_total"
+      ],
+      "owner_title": "Live page - over 20% of open pages get no live words",
+      "owner_uid": "omi-live-words-not-attached",
+      "panel": null,
+      "pointer": "/data/1/model/expr",
+      "scope": "normalized-omi-consumer-source-review"
+    },
+    {
       "expression": "histogram_quantile(0.5, sum by (le) (sum_over_time((sum by (le) (increase(omi_sync_seal_to_accept_seconds_bucket[1h])))[24h:1h])))",
       "file": "dashboards/general/batch-stuck-census.json",
       "issues": [],
@@ -7735,7 +7761,7 @@
   ],
   "counts": {
     "explicit_bridge": 10,
-    "query_consumers": 501
+    "query_consumers": 504
   },
   "schema_version": 1,
   "source": "repository, not live Grafana export"
