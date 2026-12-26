@@ -89,7 +89,9 @@ unit that a live URL-map rule routes to apid. update-policy needs `updates`, and
 100 needs its route units. It also refuses an apid rule that matches no reviewed stage, since
 the units that rule needs are unknown. To drop a routed unit, first plan its routes to 0.
 
-Install and rollback hold `prod-train`; the image publish does not.
+Install and rollback share the lock `deploy-gke-apid-workerd-prod` with the workerd releases; the image
+publish does not. Before an urgent rollback, cancel every apid or workerd run that is queued or waits for
+approval: it goes first.
 
 Firestore access is read-only. The canary route reads
 `desktop_update_policy/current` in `based-hardware` / `omi-uc1` and the

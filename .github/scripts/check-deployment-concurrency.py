@@ -900,7 +900,7 @@ BUILD_ONLY_OTHER_MODES = {
 
 
 # A Helm release of its own writes no Cloud Run service, config or queue (David, per-surface prod locks,
-# 2026-12-02). The label in the run title is the same. apid and workerd share one lock because both hold
+# 2026-12-02). The run title still names the service's former lock. apid and workerd share one because both hold
 # connections to the same Postgres. It must queue every waiting run (queue: max): with the default, a newer
 # dispatch cancels the waiting one, which can be a rollback.
 GO_RELEASE_LOCK = "deploy-gke-apid-workerd-prod"

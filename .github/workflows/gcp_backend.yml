@@ -27,6 +27,8 @@
 #                       execute has a listed content hash (workerd_ledger.py), then needs every ledger row
 #                       to match. A retry replays the privacy SQL, so a half-finished migration is completed.
 #                       Enabling Batch intake also requires enable-intake:<rendered_sha256>.
+#                       Before an urgent apid or workerd rollback, cancel every apid or workerd run that is
+#                       queued or waits for approval: they share one lock and go first.
 #   workerd-rollback    Restore prod workerd to workerd_helm_revision, keeping settings changed outside Helm.
 #   workerd-install-batchshadow / workerd-rollback-batchshadow
 #                       The same job for release prod-omi-batchshadow (chart backend-go/deploy/batchshadowd,
@@ -42,6 +44,7 @@
 #   apid-install        helm upgrade --install prod-omi-apid at apid_digest with the
 #                       update-policy canary enabled at weight 0: NEG endpoints only, no traffic.
 #   apid-rollback       helm rollback prod-omi-apid to apid_helm_revision (a weight-0 revision).
+#                       Urgent: see workerd-rollback about runs that go first.
 #   repair-traffic-only  Restore Cloud Run traffic to the serving revisions.
 #   recover-split       Restore the admitted inverse of a failed bound promotion.
 #   probe-app-icon      Check app-icon containment on the admitted Backend revision.
@@ -57,9 +60,10 @@ name: Deploy Backend to Cloud RUN
 
 # The immutable Select title records the dispatch input before jobs run. Deploy
 # and rollback use only the validated boundary outputs.
+# lock= in an apid or workerd title names the service, not the group: both share deploy-gke-apid-workerd-prod.
 run-name: >-
   ${{ inputs.mode == 'workerd-install' && startsWith(inputs.release_version, 'ledger-') && format('Read workerd ledgers only ({0} source={1}) by {2}', inputs.release_version, inputs.release_sha, inputs.requested_by) ||
-      inputs.mode == 'workerd-install' && startsWith(inputs.release_version, 'migrate-only:') && format('Migrate workerd schema only (source={0} lock=deploy-gke-apid-workerd-prod) by {1}', inputs.release_sha, inputs.requested_by) ||
+      inputs.mode == 'workerd-install' && startsWith(inputs.release_version, 'migrate-only:') && format('Migrate workerd schema only (source={0} lock=deploy-gke-workerd-prod) by {1}', inputs.release_sha, inputs.requested_by) ||
     inputs.mode == 'recover-split' && format('Recover split from run {0}/1 by {1}', inputs.split_recovery_run_id, inputs.requested_by) ||
     inputs.mode == 'probe-app-icon' && format('Probe Backend app icon revision={0} sha={1} by {2}',
     inputs.app_icon_candidate_revision, inputs.release_sha, inputs.requested_by) ||
@@ -77,7 +81,8 @@ run-name: >-
       inputs.cloud_run_service || 'all',
       inputs.release_sha || '',
       inputs.environment == 'prod' && (inputs.mode == 'build-only' || inputs.mode == 'listend-image-only' || inputs.mode == 'workerd-image-only' || inputs.mode == 'apid-image-only') && 'build' ||
-        inputs.environment == 'prod' && (inputs.mode == 'apid-install' || inputs.mode == 'apid-rollback' || inputs.mode == 'workerd-install' || inputs.mode == 'workerd-rollback' || inputs.mode == 'workerd-install-batchshadow' || inputs.mode == 'workerd-rollback-batchshadow') && 'deploy-gke-apid-workerd-prod' ||
+        inputs.environment == 'prod' && (inputs.mode == 'apid-install' || inputs.mode == 'apid-rollback') && 'deploy-gke-apid-prod' ||
+        inputs.environment == 'prod' && (inputs.mode == 'workerd-install-batchshadow' || inputs.mode == 'workerd-rollback-batchshadow' || inputs.mode == 'workerd-install' || inputs.mode == 'workerd-rollback') && 'deploy-gke-workerd-prod' ||
         github.event.inputs.break_glass_lock == 'true' && 'break-glass' || 'deploy-backend-cloud-run-prod',
       inputs.service_images == '' && 'default' || 'override',
       github.event.inputs.skip_eligibility_proof == 'true' && 'bypass' || 'proof',
