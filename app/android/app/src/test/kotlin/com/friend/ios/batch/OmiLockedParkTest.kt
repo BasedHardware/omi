@@ -72,14 +72,14 @@ class OmiLockedParkTest {
         val audio = folder.root.listFiles()!!.single { it.name.endsWith(".bin") }
         assertEquals("owner", NativeRecordingOwner.read(audio))
 
-        // A drained Limitless page likewise.
+        // The phone switched before it drained this previously recorded flash page.
         val limitless = LimitlessBatchAudioWriter(context)
-        assertTrue(limitless.append(listOf(byteArrayOf(1)), 1_700_000_000_000, "owner"))
-        assertTrue(limitless.append(listOf(byteArrayOf(2)), 1_700_000_000_000, "next"))
+        assertTrue(limitless.append(listOf(byteArrayOf(1)), 1_700_000_000_000))
+        assertTrue(limitless.sync())
         limitless.stop("test")
-        assertEquals(listOf("owner", "next"), listOf(1_700_000_000, 1_700_000_001).map {
-            NativeRecordingOwner.read(File(folder.root, "audio_omibatchlimitless_opus_fs320_16000_1_fs320_$it.bin"))
-        })
+        val drained = File(folder.root, "audio_omibatchlimitless_opus_fs320_16000_1_fs320_1700000000.bin")
+        assertTrue(drained.isFile)
+        assertNull(NativeRecordingOwner.read(drained))
     }
 
     @Test fun offlineCaptureNamesTheSignedInAccountAndEndsWithSilence() {

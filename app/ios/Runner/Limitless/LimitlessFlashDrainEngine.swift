@@ -132,8 +132,7 @@ final class LimitlessFlashDrainEngine {
         guard config.deviceId == peripheralUuid.lowercased() else { return false }
         guard config.serviceUuid == serviceUuid.lowercased(),
             config.characteristicUuid == characteristicUuid.lowercased() else { return false }
-        let uid = UserDefaults.standard.string(forKey: "flutter.uid") ?? ""
-        queue.async { self.processPacket(value, uid: uid) }
+        queue.async { self.processPacket(value) }
         return true
     }
 
@@ -166,7 +165,7 @@ final class LimitlessFlashDrainEngine {
         queue.asyncAfter(deadline: .now() + .milliseconds(statusTimeoutMs), execute: task)
     }
 
-    private func processPacket(_ data: Data, uid: String) {
+    private func processPacket(_ data: Data) {
         if phase == .awaitingStatus, let state = LimitlessProtocol.parseDeviceStatus(data) {
             onStorageState(state)
         }
@@ -178,7 +177,7 @@ final class LimitlessFlashDrainEngine {
 
         if phase == .draining {
             for page in LimitlessProtocol.parsePendantMessage(complete) {
-                processFlashPage(page, uid: uid)
+                processFlashPage(page)
             }
         }
     }
@@ -229,12 +228,12 @@ final class LimitlessFlashDrainEngine {
         stallCheckTimer = timer
     }
 
-    private func processFlashPage(_ page: LimitlessProtocol.FlashPage, uid: String) {
+    private func processFlashPage(_ page: LimitlessProtocol.FlashPage) {
         lastPageAtMs = nowMs()
         guard let index = page.index else { return }
 
         if !page.opusFrames.isEmpty {
-            if !writer.append(page.opusFrames, pageTimestampMs: page.timestampMs, uid: uid) {
+            if !writer.append(page.opusFrames, pageTimestampMs: page.timestampMs) {
                 NSLog("[LimitlessDrain] append failed (storage guard?) — pausing drain without ACKing unwritten pages")
                 finishDrain("append_failed")
                 return

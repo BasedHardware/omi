@@ -103,8 +103,7 @@ class LimitlessFlashDrainEngine(
         if (!config.deviceId.equals(address, ignoreCase = true)) return
         if (!config.serviceUuid.equals(serviceUuid, ignoreCase = true)) return
         if (!config.characteristicUuid.equals(characteristicUuid, ignoreCase = true)) return
-        val uid = flutterString(prefs(), "flutter.uid").orEmpty()
-        executor.execute { processPacket(value, uid) }
+        executor.execute { processPacket(value) }
     }
 
     // ── Cycle (executor) ──
@@ -131,7 +130,7 @@ class LimitlessFlashDrainEngine(
         }, STATUS_TIMEOUT_MS, TimeUnit.MILLISECONDS)
     }
 
-    private fun processPacket(data: ByteArray, uid: String) {
+    private fun processPacket(data: ByteArray) {
         if (phase == Phase.AWAITING_STATUS) {
             LimitlessProtocol.parseDeviceStatus(data)?.let { onStorageState(it) }
         }
@@ -141,7 +140,7 @@ class LimitlessFlashDrainEngine(
 
         if (phase == Phase.DRAINING) {
             for (page in LimitlessProtocol.parsePendantMessage(complete)) {
-                processFlashPage(page, uid)
+                processFlashPage(page)
             }
         }
     }
@@ -178,12 +177,12 @@ class LimitlessFlashDrainEngine(
         }, STALL_CHECK_MS, STALL_CHECK_MS, TimeUnit.MILLISECONDS)
     }
 
-    private fun processFlashPage(page: LimitlessProtocol.FlashPage, uid: String) {
+    private fun processFlashPage(page: LimitlessProtocol.FlashPage) {
         lastPageAtMs = System.currentTimeMillis()
         val index = page.index ?: return
 
         if (page.opusFrames.isNotEmpty()) {
-            if (!writer.append(page.opusFrames, page.timestampMs, uid)) {
+            if (!writer.append(page.opusFrames, page.timestampMs)) {
                 Log.w(TAG, "append failed (storage guard?) — pausing drain without ACKing unwritten pages")
                 finishDrain("append_failed")
                 return

@@ -31,6 +31,14 @@ class _Usage extends UsageProvider {
   bool play = false;
   int reads = 0;
   void Function()? onRead;
+  void Function()? onPlans;
+  int plans = 0;
+
+  @override
+  Future<void> loadAvailablePlans() async {
+    plans++;
+    onPlans?.call();
+  }
 
   @override
   Future<void> fetchSubscription({bool fresh = false}) async {
@@ -257,6 +265,41 @@ void main() {
         expect(opened, isEmpty);
         expect(usage.reads, 0);
         expect(find.byType(PaymentWebViewPage), findsNothing);
+      });
+    }
+
+    for (final status in ['reactivated', 'use_google_play']) {
+      testWidgets('leaving during the $status plan refresh discards the result', (tester) async {
+        final checkout = await tap(tester);
+        usage.onRead = usage.clearUserData;
+        usage.answer.complete(status == 'reactivated' ? {'status': status} : {'error': true, 'code': status});
+        expect(await checkout, PaywallCheckoutOutcome.accountLeft);
+        expect(usage.reads, 1);
+      });
+    }
+
+    for (final stage in ['subscription', 'plans']) {
+      testWidgets('leaving during the Stripe $stage refresh discards the purchase', (tester) async {
+        final web = WebViewPlatform.instance;
+        WebViewPlatform.instance = _WebView();
+        Env.overrideApiBaseUrl('http://127.0.0.1:1/');
+        addTearDown(() {
+          Env.clearApiBaseUrlOverrideForTesting();
+          if (web != null) WebViewPlatform.instance = web;
+        });
+        final checkout = await tap(tester);
+        if (stage == 'subscription') {
+          usage.onRead = usage.clearUserData;
+        } else {
+          usage.onPlans = usage.clearUserData;
+        }
+        usage.answer.complete({'url': 'https://pay.test/old', 'session_id': 'old'});
+        await tester.pump();
+        await tester.pump(const Duration(seconds: 1));
+        Navigator.of(tester.element(find.byType(PaymentWebViewPage))).pop(true);
+        expect(await checkout, PaywallCheckoutOutcome.accountLeft);
+        expect(usage.plans, stage == 'plans' ? 1 : 0);
+        await tester.pump(const Duration(seconds: 1));
       });
     }
 

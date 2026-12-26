@@ -114,7 +114,10 @@ abstract final class PaywallCheckout {
         }
         report(refusalText(session, l10n), error: true);
         // The server now sells this client through Google Play: read the plan again so the paywall shows Play.
-        if (session['code'] == useGooglePlayCode) await provider.fetchSubscription(fresh: true);
+        if (session['code'] == useGooglePlayCode) {
+          await provider.fetchSubscription(fresh: true);
+          if (left()) return PaywallCheckoutOutcome.accountLeft;
+        }
         return PaywallCheckoutOutcome.failed;
       }
       if (session == null) {
@@ -130,6 +133,7 @@ abstract final class PaywallCheckout {
         PlatformManager.instance.analytics
             .upgradeSucceeded(previousPlan: previousPlan, newPlan: plan, billingInterval: interval);
         await provider.fetchSubscription(fresh: true);
+        if (left()) return PaywallCheckoutOutcome.accountLeft;
         return PaywallCheckoutOutcome.purchased;
       }
       // Never open Stripe Checkout on a build that sells through Google Play, even when that became known while
@@ -171,7 +175,9 @@ abstract final class PaywallCheckout {
       PlatformManager.instance.analytics
           .upgradeSucceeded(previousPlan: previousPlan, newPlan: plan, billingInterval: interval);
       await provider.fetchSubscription(fresh: true);
+      if (left()) return PaywallCheckoutOutcome.accountLeft;
       await provider.loadAvailablePlans();
+      if (left()) return PaywallCheckoutOutcome.accountLeft;
       return PaywallCheckoutOutcome.purchased;
     } catch (_) {
       if (left()) return PaywallCheckoutOutcome.accountLeft;

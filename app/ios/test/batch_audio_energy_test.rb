@@ -12,6 +12,7 @@ class BatchAudioEnergyTest < Minitest::Test
       Runner/Ble/OmiCaptureHealth.swift
       Runner/Ble/OmiBleCaptureSession.swift
       Runner/Batch/BaseBatchAudioWriter.swift
+      Runner/Batch/LimitlessBatchAudioWriter.swift
       Runner/Batch/OmiLockedParkUploader.swift
       Runner/Batch/BatchAudioWriter.swift
       test/batch_audio_energy_test.swift

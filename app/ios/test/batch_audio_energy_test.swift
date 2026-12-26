@@ -59,6 +59,27 @@ struct BatchAudioEnergyTests {
         return url
     }
 
+    static func testFlashDrainDoesNotClaimCapture() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let defaults = UserDefaults.standard
+        let oldDir = defaults.object(forKey: "flutter.batchAudioDir")
+        let oldUid = defaults.object(forKey: "flutter.uid")
+        defer {
+            defaults.set(oldDir, forKey: "flutter.batchAudioDir")
+            defaults.set(oldUid, forKey: "flutter.uid")
+            try? FileManager.default.removeItem(at: dir)
+        }
+        defaults.set(dir.path, forKey: "flutter.batchAudioDir")
+        defaults.set("later", forKey: "flutter.uid")
+        let writer = LimitlessBatchAudioWriter()
+        precondition(writer.append([Data([1, 2, 3])], pageTimestampMs: 1_700_000_000_000))
+        precondition(writer.syncToDisk())
+        let files = try FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil)
+        precondition(files.contains { $0.pathExtension == "part" })
+        precondition(!files.contains { $0.lastPathComponent.hasSuffix(".owner.json") })
+    }
+
     static func main() throws {
         try testLockedPark()
         try testParkStampAndTermination()
@@ -74,6 +95,7 @@ struct BatchAudioEnergyTests {
         try testRevisionRetiresQueuedBleWrites()
         try testConfigChanges()
         try testSilentDeviceClosesTheFile()
+        try testFlashDrainDoesNotClaimCapture()
         try testRecordingKeepsItsOwner()
         try testTakenNamesAreNeverReused()
         try testLaunchPublishesAnInterruptedFile()
