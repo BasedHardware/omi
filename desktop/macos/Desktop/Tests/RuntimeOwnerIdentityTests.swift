@@ -1,9 +1,23 @@
 import XCTest
+import os
 
 @testable import Omi_Computer
 
 private struct RuntimeOwnerTestDefaultsReference: @unchecked Sendable {
   let value: UserDefaults
+}
+
+/// Notes, for every owner read, whether an owner change was still running.
+private final class RuntimeOwnerObservedDefaults: UserDefaults {
+  let reads = OSAllocatedUnfairLock<[Bool]>(initialState: [])
+
+  override func string(forKey key: String) -> String? {
+    if key == "auth_userId" {
+      let changing = RuntimeOwnerIdentity.effectiveOwnerTransitionInProgress
+      reads.withLock { $0.append(changing) }
+    }
+    return super.string(forKey: key)
+  }
 }
 
 private final class RuntimeOwnerChangeRecorder: @unchecked Sendable {
@@ -148,6 +162,46 @@ final class RuntimeOwnerIdentityTests: XCTestCase {
       authority.capture(ownerID: "owner-a", expectedOwnerID: "owner-a"),
       "A -> nil -> A outside the transition boundary must not revive authority")
     XCTAssertFalse(authority.isCurrent(original, ownerID: "owner-a"))
+  }
+
+  func testAnOwnerReadBeforeATransitionEndedDoesNotRevokeTheNextSession() throws {
+    let authority = RuntimeOwnerAuthorizationAuthority()
+    let ownerA = try XCTUnwrap(authority.capture(ownerID: "owner-a", expectedOwnerID: nil))
+    /// The owner this caller read is already replaced when it is compared.
+    func read(_ stale: String?, whileChangingTo next: String) -> String? {
+      authority.beginTransition()
+      authority.endTransition(ownerID: next)
+      return stale
+    }
+
+    XCTAssertNil(authority.capture(ownerID: read("owner-a", whileChangingTo: "owner-b"), expectedOwnerID: nil))
+    let ownerB = try XCTUnwrap(authority.capture(ownerID: "owner-b", expectedOwnerID: "owner-b"))
+
+    XCTAssertFalse(authority.isCurrent(ownerB, ownerID: read(nil, whileChangingTo: "owner-c")))
+    XCTAssertNotNil(authority.capture(ownerID: "owner-c", expectedOwnerID: "owner-c"))
+    XCTAssertFalse(authority.isCurrent(ownerA, ownerID: "owner-c"))
+  }
+
+  /// The next owner is readable before its authorization opens, so no read made
+  /// while a change is ending can close the new session.
+  func testTheNextOwnerIsReadableBeforeItsAuthorizationOpens() async throws {
+    let observed = try XCTUnwrap(RuntimeOwnerObservedDefaults(suiteName: suiteName))
+    let reference = RuntimeOwnerTestDefaultsReference(value: observed)
+    let reads = observed.reads
+    try await RuntimeOwnerIdentity.performEffectiveOwnerTransition(
+      defaults: reference.value,
+      allowAutomationOverride: false,
+      plannedNextOwner: { _, _ in "owner-b" },
+      quiesceCapture: {},
+      quiesceVoice: { _, _ in },
+      revokeKernelOwner: { _, _ in },
+      retargetLocalStorage: { _, _ in },
+      ownerDidChange: { reads.withLock { $0.removeAll() } }
+    ) { defaults in
+      defaults.set("owner-b", forKey: .authUserId)
+    }
+
+    XCTAssertEqual(reads.withLock { $0 }, [false], "opening the authorization is the only read left")
   }
 
   func testAuthorizationAuthorityAcceptsLegitimateTransitionAndRejectsOldGeneration() throws {
@@ -326,6 +380,7 @@ final class RuntimeOwnerIdentityTests: XCTestCase {
         defaults: defaultsReference.value,
         allowAutomationOverride: true,
         plannedNextOwner: { _, _ in "owner-b" },
+        quiesceCapture: { recorder.append("capture_quiesced") },
         quiesceVoice: { _, _ in recorder.append("voice_quiesced") },
         revokeKernelOwner: { previousOwner, capability in
           await gate.revoke(previousOwner: previousOwner, capability: capability)
@@ -349,7 +404,7 @@ final class RuntimeOwnerIdentityTests: XCTestCase {
     let observation = await gate.observation()
     XCTAssertEqual(observation.previousOwner, "owner-a")
     XCTAssertTrue(observation.wasAuthorized)
-    XCTAssertEqual(recorder.snapshot(), ["voice_quiesced", "kernel_revoke_enter"])
+    XCTAssertEqual(recorder.snapshot(), ["capture_quiesced", "voice_quiesced", "kernel_revoke_enter"])
 
     await gate.release()
     do {
@@ -366,7 +421,7 @@ final class RuntimeOwnerIdentityTests: XCTestCase {
     XCTAssertEqual(
       recorder.snapshot(),
       [
-        "voice_quiesced", "kernel_revoke_enter", "kernel_revoke_exit",
+        "capture_quiesced", "voice_quiesced", "kernel_revoke_enter", "kernel_revoke_exit",
         "defaults_mutated", "storage_retargeted", "owner_notified",
       ])
     if let capability = observation.capability {

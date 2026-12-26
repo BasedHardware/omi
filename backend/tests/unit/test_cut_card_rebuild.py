@@ -274,21 +274,6 @@ def test_reprocess_gives_the_slot_back_when_the_card_itself_is_unreadable(card, 
     released.assert_called_once()
 
 
-def test_an_account_date_lost_while_the_model_works_does_not_throw_the_summary_away(run, http, account_date):
-    run.during = lambda: setattr(account_date, 'side_effect', FirebaseUnavailable('synthetic'))
-    answer = http.post('/v1/conversations/visible/reprocess')
-    assert answer.status_code == 200 and answer.json()['structured']['overview'] == 'new summary'
-    assert run.saved == [[line['text'] for line in LINES]]
-
-
-def test_a_retry_still_makes_a_summary_when_only_the_account_date_is_unreadable(card, run, account_date):
-    card['structured'] = dict(title='', overview='')
-    account_date.side_effect = FirebaseUnavailable('synthetic')
-    operation = dict(conversation_id='visible', generation='g')
-    pending_work.run_claimed_retry(UID, 'item', operation, Mock())
-    assert run.saved == [[line['text'] for line in LINES]] and operation['state'] == 'succeeded'
-
-
 def test_an_unread_account_date_never_makes_a_merged_recording_look_deleted(store, card, account_date):
     merged = _row('merged', recording=True, sync_merged_from=['late'], claims=[_claim('visible', 6, 10)])
     merged.update(started_at=_seconds(6), capture_time_trust='untrusted', deleted_spans=[])
@@ -299,16 +284,6 @@ def test_an_unread_account_date_never_makes_a_merged_recording_look_deleted(stor
     account_date.side_effect = FirebaseUnavailable('synthetic')
     with pytest.raises(media_disclosure.CardUnreadable):
         media_disclosure.read_card(UID, 'visible', row, owner=True)
-
-
-def test_without_the_account_date_an_export_keeps_the_lines_that_do_not_need_it(card, account_date):
-    row = dict(card, transcript_segments=LINES)
-    assert media_disclosure.project_card(UID, 'visible', row) is row
-    account_date.side_effect = FirebaseUnavailable('synthetic')
-    view = media_disclosure.project_card(UID, 'visible', row)
-    assert [line['text'] for line in view['transcript_segments']] == ['kept before', 'withdrawn words']
-    with pytest.raises(media_disclosure.CardUnreadable):
-        media_disclosure.read_card(UID, 'visible', row, strict_date=True)
 
 
 @pytest.mark.parametrize(
@@ -442,6 +417,9 @@ def test_a_cut_card_has_the_latest_revision_behind_it(store, card):
     store.tombstones.add('next')
     store.written['next'] = _seconds(80)
     assert read(updated_at=_seconds(50))['updated_at'] == _seconds(80)
+    # The read of a page does not learn when a marker was written, so it says nothing about the revision.
+    page = media_disclosure.visible_cards(UID, [{**row, 'updated_at': _seconds(50)}], owner=True)
+    assert page[0]['transcript_segments'] == read()['transcript_segments'] and 'updated_at' not in page[0]
 
 
 def test_a_cut_card_keeps_what_its_owner_set(card):
@@ -471,6 +449,8 @@ def test_a_merged_recording_gives_the_revision_of_the_one_that_absorbed_it(store
     store.written.update(source=_seconds(90), target=_seconds(60))
     row = dict(card, transcript_segments=LINES, updated_at=_seconds(50))
     assert media_disclosure.project_card(UID, 'visible', row, owner=True)['updated_at'] == _seconds(60)
+    store.tombstones.add('source')  # deleted by itself: nothing says any more what the target took from it
+    assert media_disclosure.project_card(UID, 'visible', row, owner=True) is None
 
 
 def test_an_untouched_card_keeps_its_own_revision(store, card):

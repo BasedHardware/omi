@@ -6,8 +6,6 @@ from collections.abc import Iterable, Mapping, Sequence
 from datetime import datetime, timedelta
 from typing import Any
 
-from firebase_admin import auth
-
 from database._client import get_firestore_client
 from models.pre_pairing_quarantine import (
     DEVICE_KEY_HASH_LENGTH,
@@ -45,8 +43,8 @@ __all__ = [
 ]
 
 
-class AccountDateUnavailable(RuntimeError):
-    """Firebase Auth did not answer when the account was created. That says nothing about the account."""
+class AccountDateUnavailable(TimeoutError):
+    """The account service did not say when the account was created. That says nothing about the account."""
 
 
 def _iter_recordings(
@@ -131,8 +129,8 @@ def resolve_pairing_anchor(
     """Resolve the owner's earliest safe capture anchor when untrusted recordings exist.
 
     Returns ``None`` with zero Firestore reads when ``recordings`` is provided and
-    contains no ``capture_time_trust == 'untrusted'`` rows. ``strict`` raises
-    ``AccountDateUnavailable`` when Firebase Auth fails, instead of ``None``.
+    contains no ``capture_time_trust == 'untrusted'`` rows. ``strict`` raises a failed
+    account lookup, but not one that found no account or no creation time.
     """
     if not uid:
         return None
@@ -162,11 +160,9 @@ def resolve_pairing_anchor(
 
     try:
         auth_ts = sync_capture_clock.account_created_at(uid)
-    except (auth.UserNotFoundError, ValueError):
-        return None  # an answer: this account has no date
-    except Exception as error:
-        if strict:
-            raise AccountDateUnavailable from error
+    except Exception as exc:
+        if strict and not isinstance(exc, (ValueError, sync_capture_clock.auth.UserNotFoundError)):
+            raise AccountDateUnavailable from exc
         return None
     return utc_datetime(auth_ts)
 

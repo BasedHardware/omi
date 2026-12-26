@@ -379,7 +379,7 @@ def _get_valid_conversation_by_id(
 def read_card(uid: str, cid: str, conversation: dict, *, owner: bool = True) -> media_disclosure.CardRead:
     """What its owner may see of a card. When that cannot be read now: the retryable 503, never the text."""
     with retry_if_unreadable('card_sources'):
-        return media_disclosure.read_card(uid, cid, conversation, owner=owner, strict_date=True)
+        return media_disclosure.read_card(uid, cid, conversation, owner=owner)
 
 
 def cut_view(uid: str, conversation_id: str, conversation: dict) -> dict | None:

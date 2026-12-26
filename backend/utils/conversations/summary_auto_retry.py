@@ -104,7 +104,7 @@ def _claim_one(uid: str, conversation_id: str) -> tuple[str, dict[str, Any] | No
     reason = product_skip_reason(product)
     if product and not reason:
         # Before the daily budget is spent. A state that cannot be read raises, so the row stays due.
-        card = media_disclosure.read_card(uid, conversation_id, product, owner=True, strict_date=True)
+        card = media_disclosure.read_card(uid, conversation_id, product, owner=True)
         if card.releasing:
             raise media_disclosure.CardUnreadable
         if card.view is None or card.holds_deleted:

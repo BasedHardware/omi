@@ -56,6 +56,7 @@ class _ReaderStore(_Client):
         super().__init__(rows)
         self._conversations.document = self._document
         self.tombstones = set()
+        self.moved = {}  # the markers a merge wrote, with the conversation it moved the words to
 
     def get(self, **kwargs):
         return _Snapshot({'id': UID, 'time_zone': 'UTC'}, kwargs.get('field_paths'))
@@ -83,7 +84,8 @@ class _ReaderStore(_Client):
                     snapshot = SimpleNamespace(exists=False, to_dict=lambda: None)
             else:
                 exists = collection == 'deleted_conversations' and cid in self.tombstones
-                snapshot = SimpleNamespace(id=cid, exists=exists, to_dict=lambda: None)
+                marker = {'sync_merged_into': self.moved[cid]} if cid in self.moved else None
+                snapshot = SimpleNamespace(id=cid, exists=exists, to_dict=lambda: marker)
             snapshot.reference = ref
             return snapshot
 

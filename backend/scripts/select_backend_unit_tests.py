@@ -26,6 +26,7 @@ from tests.support.firestore_serving_query_inventory import is_serving_query_inv
 from tests.support.background_task_ratchet_scope import is_background_task_ratchet_path  # noqa: E402
 from tests.support.sync_legacy_ratchet_scope import is_sync_legacy_ratchet_path  # noqa: E402
 from scripts.backend_import_graph import ImportGraph, cached_import_graph  # noqa: E402
+from scripts.people_generation_inventory import INVENTORY, SCANNED  # noqa: E402
 
 # Kill switch for import-graph selection: on unless set to 0/false/off. Off
 # restores the pre-graph behaviour exactly (every graph-eligible path forces
@@ -264,6 +265,15 @@ FLAG_BUDGET_PREFIXES = (
     'backend/config/flag_budget.json',
     'backend/parakeet/language_gate.py',
 )
+
+
+# The audit of what writes People reads the bodies of functions in every module of these directories, and no test
+# imports them for it. A PR that changes one must refresh the list in the same PR, not after it is queued.
+PEOPLE_WRITER_AUDIT_TESTS = ('tests/unit/test_people_generation_inventory.py',)
+
+
+def is_people_writer_audit_path(path: str) -> bool:
+    return path == INVENTORY or path.endswith('.py') and path.startswith(tuple(f'backend/{name}/' for name in SCANNED))
 
 
 def is_reason_label_scope_path(path: str) -> bool:
@@ -626,7 +636,6 @@ AREA_TESTS = (
             'tests/unit/test_stripe_*.py',
             'tests/unit/test_subscription_*.py',
             'tests/unit/test_available_plans_resilience.py',
-            'tests/unit/test_trial_metadata.py',
             'tests/unit/test_paywall_reconnect_gate.py',
             'tests/unit/test_chat_quota.py',
         ),
@@ -1005,6 +1014,8 @@ def _select_paths(
         selected.update(test for test in BACKGROUND_TASK_RATCHET_TESTS if test in all_tests)
     if any(is_reason_label_scope_path(path) for path in changed_paths):
         selected.update(test for test in REASON_LABEL_ENUM_TESTS if test in all_tests)
+    if any(is_people_writer_audit_path(path) for path in changed_paths):
+        selected.update(test for test in PEOPLE_WRITER_AUDIT_TESTS if test in all_tests)
     # The AST inventory also discovers a new writer in a previously unrelated
     # module. Keep the source fallback unchanged while always running its guard.
     if any(path.startswith(('backend/database/', 'backend/utils/')) and path.endswith('.py') for path in changed_paths):

@@ -599,6 +599,22 @@ final class SiriIntentServiceTests: XCTestCase {
     }
   }
 
+  @MainActor
+  func testAnAccountChangeWaitsForTheSystemOnlyBriefly() async {
+    let system = AsyncStream.makeStream(of: Void.self)
+    let ended = expectation(description: "the work goes on to its end")
+    let finished = await SiriIndexLifecycle.wait(atMost: .milliseconds(20)) {
+      for await _ in system.stream {}
+      ended.fulfill()
+    }
+    XCTAssertFalse(finished)
+    system.continuation.finish()
+    await fulfillment(of: [ended], timeout: 10)
+
+    let quick = await SiriIndexLifecycle.wait(atMost: .seconds(60)) {}
+    XCTAssertTrue(quick)
+  }
+
   func testFailedSpotlightWipePersistsPendingOwnerAndBlocksReindexUntilRetry() async throws {
     actor DeletedOwners {
       var values: [String] = []
@@ -775,5 +791,360 @@ final class SiriIntentServiceTests: XCTestCase {
       }
       XCTFail("Failed Spotlight deletion must remain eligible for retry")
     } catch { XCTAssertTrue(error is URLError) }
+  }
+}
+
+// MARK: - The index follows the signed-in account, also when the system answers late
+
+/// Stands in for the system: every deletion waits until the test answers it.
+private actor IndexDeletions {
+  private(set) var requested: [String] = []
+  private var isOpen = false
+  private var waiters: [CheckedContinuation<Void, Never>] = []
+  private var requestWaiters: [CheckedContinuation<Void, Never>] = []
+
+  func delete(_ owner: String) async {
+    requested.append(owner)
+    for waiter in requestWaiters { waiter.resume() }
+    requestWaiters = []
+    if !isOpen { await withCheckedContinuation { waiters.append($0) } }
+  }
+
+  func waitForRequest() async {
+    if requested.isEmpty { await withCheckedContinuation { requestWaiters.append($0) } }
+  }
+
+  func confirm() {
+    isOpen = true
+    for waiter in waiters { waiter.resume() }
+    waiters = []
+  }
+}
+
+/// Two made-up accounts with settings of their own. Both are gone when the test ends.
+@MainActor
+private final class TwoSiriAccounts {
+  let first = "siri-owner-a-\(UUID().uuidString)"
+  let second = "siri-owner-b-\(UUID().uuidString)"
+  let ownerKey = "siriIndexedOwnerID"
+  private let fixture = RuntimeOwnerAuthorityTestFixture()
+  private let suite = "com.omi.siri.owner-test.\(UUID().uuidString)"
+
+  init(_ test: XCTestCase) {
+    test.addTeardownBlock { @MainActor in await self.remove() }
+  }
+
+  var indexedOwner: String? {
+    get { UserDefaults(suiteName: suite)?.string(forKey: ownerKey) }
+    set { UserDefaults(suiteName: suite)?.set(newValue, forKey: ownerKey) }
+  }
+
+  func signIn(_ owner: String?) async { await fixture.establish(authOwnerID: owner) }
+
+  @available(macOS 15.4, *)
+  func makeIndexer(_ deletion: @escaping @Sendable (String) async throws -> Void) -> SiriIndexer {
+    guard let defaults = UserDefaults(suiteName: suite) else { preconditionFailure("a suite of its own always opens") }
+    return SiriIndexer(defaults: defaults, deleteIndex: deletion)
+  }
+
+  private func remove() async {
+    UserDefaults(suiteName: suite)?.removePersistentDomain(forName: suite)
+    await RewindDatabase.shared.close()
+    await fixture.restore()
+    RewindDatabase.currentUserId = nil
+    for owner in [first, second] {
+      try? FileManager.default.removeItem(at: RewindStorageTestIsolation.userDirectory(for: owner))
+    }
+  }
+}
+
+@MainActor
+extension SiriIntentServiceTests {
+  func testAnUnfinishedDeletionIsRepeatedAtEachLaunchUntilTheSystemConfirmsIt() async throws {
+    guard #available(macOS 15.4, *) else { throw XCTSkip("needs the system index") }
+    let accounts = TwoSiriAccounts(self)
+    accounts.indexedOwner = accounts.first
+    await accounts.signIn(nil)
+
+    let unanswered = IndexDeletions()
+    let signedOut = accounts.makeIndexer { await unanswered.delete($0) }
+    let running = Task { try await signedOut.wipe() }
+    await unanswered.waitForRequest()
+
+    let refused = IndexDeletions()
+    await refused.confirm()
+    let secondLaunch = accounts.makeIndexer {
+      await refused.delete($0)
+      throw CocoaError(.fileWriteUnknown)
+    }
+    do {
+      try await secondLaunch.preferenceOrOwnerChanged()
+      XCTFail("a refused deletion must stay due")
+    } catch { XCTAssertTrue(error is CocoaError) }
+
+    let confirmed = IndexDeletions()
+    await confirmed.confirm()
+    try await accounts.makeIndexer { await confirmed.delete($0) }.preferenceOrOwnerChanged()
+
+    let idle = IndexDeletions()
+    await idle.confirm()
+    try await accounts.makeIndexer { await idle.delete($0) }.preferenceOrOwnerChanged()
+
+    let requests = await [unanswered.requested, refused.requested, confirmed.requested, idle.requested]
+    XCTAssertEqual(requests, [[accounts.first], [accounts.first], [accounts.first], []])
+    await unanswered.confirm()
+    try await running.value
+  }
+
+  func testTheNextAccountWaitsForTheDeletionAndKeepsItsOwnIndex() async throws {
+    guard #available(macOS 27, *) else { throw XCTSkip("needs the system index") }
+    let accounts = TwoSiriAccounts(self)
+    accounts.indexedOwner = accounts.first
+    await accounts.signIn(accounts.first)
+    let system = IndexDeletions()
+    let indexer = accounts.makeIndexer { await system.delete($0) }
+    let wipe = Task { try await indexer.wipe() }
+    await system.waitForRequest()
+
+    await accounts.signIn(accounts.second)
+    // An operation for nobody passes the same entrance and touches nothing.
+    let next = Task { try await indexer.reindexTasks(ids: ["none"], expectedOwner: "nobody") }
+    await waitForQueue(of: indexer, count: 1)
+    XCTAssertNotEqual(accounts.indexedOwner, accounts.second)
+
+    // Asked for by the first account, but only gets its turn after the next one took over.
+    let late = Task { try await indexer.wipe() }
+    await waitForQueue(of: indexer, count: 2)
+
+    await system.confirm()
+    try await wipe.value
+    try await next.value
+    try await late.value
+    let deleted = await system.requested
+    XCTAssertEqual(deleted, [accounts.first])
+    XCTAssertEqual(accounts.indexedOwner, accounts.second)
+  }
+
+  func testADeleteDoesNotWaitForTheIndexOfAnotherAccount() async throws {
+    guard #available(macOS 27, *) else { throw XCTSkip("needs the system index") }
+    let accounts = TwoSiriAccounts(self)
+    accounts.indexedOwner = accounts.first
+    await accounts.signIn(accounts.first)
+    let system = IndexDeletions()
+    let indexer = accounts.makeIndexer { await system.delete($0) }
+    let wipe = Task { try await indexer.wipe() }
+    await system.waitForRequest()
+
+    await accounts.signIn(accounts.second)
+    let owner = accounts.second
+    let deleted = expectation(description: "the deletes returned")
+    let deletes = Task {
+      try await indexer.deleteTask(id: "task", expectedOwner: owner)
+      try await indexer.deleteTasks(ids: ["task"], expectedOwner: owner)
+      try await indexer.deleteMemory(id: "memory", expectedOwner: owner)
+      try await indexer.deleteMemories(ids: ["memory"], expectedOwner: owner)
+      try await indexer.deleteConversation(id: "conversation", expectedOwner: owner)
+      try await indexer.deleteConversations(ids: ["conversation"], expectedOwner: owner)
+      deleted.fulfill()
+    }
+    await fulfillment(of: [deleted], timeout: 10)
+    XCTAssertEqual(accounts.indexedOwner, accounts.first, "the first account's index is still being deleted")
+
+    await system.confirm()
+    try await wipe.value
+    try await deletes.value
+  }
+
+  func testADeleteGivesARefusedDeletionItsNextTry() async throws {
+    guard #available(macOS 27, *) else { throw XCTSkip("needs the system index") }
+    let accounts = TwoSiriAccounts(self)
+    accounts.indexedOwner = accounts.first
+    await accounts.signIn(accounts.second)
+    let repeated = expectation(description: "the deletion was asked for again")
+    let refusals = IndexDeletions()
+    await refusals.confirm()
+    let indexer = accounts.makeIndexer {
+      await refusals.delete($0)
+      if await refusals.requested.count == 1 { throw CocoaError(.fileWriteUnknown) }
+      repeated.fulfill()
+    }
+    do {
+      try await indexer.reindexTasks(ids: ["none"], expectedOwner: "nobody")
+      XCTFail("the first deletion is refused")
+    } catch { XCTAssertTrue(error is CocoaError) }
+
+    try await indexer.deleteTask(id: "task", expectedOwner: accounts.second)
+    await fulfillment(of: [repeated], timeout: 10)
+    // Waits for the repeated try to end.
+    try await indexer.reindexTasks(ids: ["none"], expectedOwner: "nobody")
+    let requested = await refusals.requested
+    XCTAssertEqual(requested, [accounts.first, accounts.first])
+  }
+
+  func testNothingIsDonatedUntilTheEarlierDonationsAreGone() async throws {
+    guard #available(macOS 27, *) else { throw XCTSkip("needs the system donations") }
+    let defaults = UserDefaults.standard
+    let original = [SiriDonations.wipeDueKey, SiriIntegrationSettings.key].map { ($0, defaults.object(forKey: $0)) }
+    // omi-test-quality: shared-defaults -- integration: donations keep their mark in standard defaults
+    addTeardownBlock { @MainActor in for (key, value) in original { UserDefaults.standard.set(value, forKey: key) } }
+    defaults.removeObject(forKey: SiriDonations.wipeDueKey)
+    defaults.set(true, forKey: SiriIntegrationSettings.key)
+    let accounts = TwoSiriAccounts(self)
+    await accounts.signIn(accounts.second)
+    XCTAssertTrue(SiriDonations.eligible("task"))
+
+    // One donation is on its way and one is waiting behind it when the wipe starts.
+    let donations = IndexDeletions()
+    SiriDonations.donate { await donations.delete("sent") }
+    SiriDonations.donate { await donations.delete("held back") }
+    await donations.waitForRequest()
+    let system = IndexDeletions()
+    let first = Task { await SiriDonations.wipe { await system.delete("\($0)") } }
+    let end = ContinuousClock.now + .seconds(60)
+    while SiriDonations.eligible("task"), ContinuousClock.now < end { await Task.yield() }
+    let early = await system.requested
+    XCTAssertEqual(early, [], "the wipe waits for the donation that was asked for before it")
+    await donations.confirm()
+    await system.waitForRequest()
+    let sent = await donations.requested
+    XCTAssertEqual(sent, ["sent"])
+
+    // The first wipe ends while the next one is waiting for its turn: still nothing.
+    let refused = Task { await SiriDonations.wipe { _ in throw CocoaError(.fileWriteUnknown) } }
+    await system.confirm()
+    await first.value
+    await refused.value
+    let requested = await system.requested
+    XCTAssertEqual(requested.count, 3)
+    XCTAssertFalse(SiriDonations.eligible("task"), "a refused wipe stays due")
+
+    await SiriDonations.finishWipe { _ in }
+    XCTAssertTrue(SiriDonations.eligible("task"))
+    await SiriDonations.finishWipe { _ in XCTFail("nothing is due any more") }
+  }
+
+  func testADonationWithoutAnAnswerDoesNotHoldUpTheWipe() async throws {
+    guard #available(macOS 27, *) else { throw XCTSkip("needs the system donations") }
+    let defaults = UserDefaults.standard
+    let original = [SiriDonations.wipeDueKey, SiriIntegrationSettings.key].map { ($0, defaults.object(forKey: $0)) }
+    // omi-test-quality: shared-defaults -- integration: donations keep their mark in standard defaults
+    addTeardownBlock { @MainActor in for (key, value) in original { UserDefaults.standard.set(value, forKey: key) } }
+    defaults.removeObject(forKey: SiriDonations.wipeDueKey)
+    defaults.set(true, forKey: SiriIntegrationSettings.key)
+    let accounts = TwoSiriAccounts(self)
+    await accounts.signIn(accounts.second)
+
+    let donations = IndexDeletions()
+    SiriDonations.donate { await donations.delete("sent") }
+    await donations.waitForRequest()
+    var deleted = 0
+    await SiriDonations.wipe(waitingForDonation: .milliseconds(20)) { _ in deleted += 1 }
+    XCTAssertEqual(deleted, 3)
+    XCTAssertFalse(SiriDonations.eligible("task"), "the donation may still arrive")
+
+    await donations.confirm()
+    await SiriDonations.finishWipe { _ in deleted += 1 }
+    XCTAssertEqual(deleted, 6)
+    XCTAssertTrue(SiriDonations.eligible("task"))
+  }
+
+  func testAnOperationAddsNothingAfterItsSessionEnded() async throws {
+    guard #available(macOS 15.4, *) else { throw XCTSkip("needs the system index") }
+    let accounts = TwoSiriAccounts(self)
+    await accounts.signIn(accounts.first)
+    let session = try XCTUnwrap(RuntimeOwnerIdentity.captureAuthorizationSnapshot())
+    let written = AsyncStream.makeStream(of: Int.self)
+    do {
+      try await SiriIndexer.add(Array(0..<450), for: session) { chunk in
+        written.continuation.yield(chunk.count)
+        RuntimeOwnerAuthorizationAuthority.shared.beginTransition()
+      }
+      XCTFail("the operation must end with its session")
+    } catch { XCTAssertTrue(error is CancellationError) }
+    written.continuation.finish()
+    var chunks: [Int] = []
+    for await count in written.stream { chunks.append(count) }
+    XCTAssertEqual(chunks, [200])
+  }
+
+  func testAResultOpensOnlyInItsOwnAccount() async throws {
+    guard #available(macOS 27, *) else { throw XCTSkip("needs the system index") }
+    let accounts = TwoSiriAccounts(self)
+    try await changeOwner(to: accounts.first)
+    let queue = await RewindDatabase.shared.getDatabaseQueue()
+    try await XCTUnwrap(queue).write { database in
+      try TranscriptionSessionRecord(
+        startedAt: Date(), source: "desktop", backendId: "conversation-a", backendSynced: true,
+        title: "Synthetic conversation", overview: "A synthetic overview", conversationStatus: .completed
+      ).insert(database)
+      try MemoryRecord(
+        backendId: "memory-a", backendSynced: true, content: "A synthetic memory", createdAt: Date()
+      ).insert(database)
+      try ActionItemRecord(backendId: "task-a", backendSynced: true, description: "Synthetic task").insert(database)
+    }
+    let own = try await found()
+    XCTAssertEqual(own, ["conversation-a", "memory-a", "memory-a", "task-a"])
+
+    for owner in [nil, accounts.second] {
+      try await changeOwner(to: owner)
+      let other = try await found()
+      XCTAssertEqual(other, [], "signed in: \(owner != nil)")
+      let conversation = OmiOpenIntent()
+      conversation.target = ConversationEntity(donationID: "conversation-a")
+      await assertRefused { _ = try await conversation.perform() }
+      let memory = OmiOpenMemoryIntent()
+      memory.target = MemoryEntity(donationID: "memory-a")
+      await assertRefused { _ = try await memory.perform() }
+      let task = OmiOpenTaskIntent()
+      task.target = TaskEntity(donationID: "task-a")
+      await assertRefused { _ = try await task.perform() }
+    }
+
+    try await changeOwner(to: accounts.first)
+    let again = try await found()
+    XCTAssertEqual(again, own)
+  }
+
+  /// Until this many operations wait for a running deletion.
+  @available(macOS 15.4, *)
+  private func waitForQueue(of indexer: SiriIndexer, count: Int) async {
+    let end = ContinuousClock.now + .seconds(60)
+    while await indexer.transitionWaiters.count < count {
+      guard ContinuousClock.now < end else { return XCTFail("an operation never joined the queue") }
+      await Task.yield()
+    }
+  }
+
+  @available(macOS 27, *)
+  private func found() async throws -> [String] {
+    let ids = ["conversation-a", "memory-a", "task-a"]
+    // A memory is listed twice: as itself and as a note.
+    let notes = try await ConversationEntityQuery().entities(for: ids).map(\.id)
+    let memories = try await MemoryEntityQuery().entities(for: ids).map(\.id)
+    let tasks = try await TaskEntityQuery().entities(for: ids).map(\.id)
+    return (notes + memories + tasks).sorted()
+  }
+
+  private func assertRefused(_ open: () async throws -> Void, line: UInt = #line) async {
+    do {
+      try await open()
+      XCTFail("a result of another account must not open", line: line)
+    } catch {
+      XCTAssertEqual((error as? SiriActionFailure)?.failure, .unsupported, line: line)
+    }
+  }
+
+  private func changeOwner(to ownerID: String?) async throws {
+    try await RuntimeOwnerIdentity.performEffectiveOwnerTransition(
+      plannedNextOwner: { _, _ in ownerID },
+      quiesceVoice: { _, _ in }, revokeKernelOwner: { _, _ in }
+    ) { defaults in
+      if let ownerID {
+        defaults.set(ownerID, forKey: .authUserId)
+      } else {
+        defaults.removeObject(forKey: .authUserId)
+      }
+    }
+    if ownerID != nil { try await RewindDatabase.shared.initialize() }
   }
 }
