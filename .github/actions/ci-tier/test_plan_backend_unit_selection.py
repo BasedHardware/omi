@@ -259,6 +259,37 @@ class PlanTests(unittest.TestCase):
             )
             return values
 
+    def test_app_only_reader_shard_plan(self):
+        repo = SCRIPT.resolve().parents[3]
+        paths = ["app/lib/pages/home/home_deep_links.dart", "app/lib/pages/home/page.dart"]
+        pr, _ = self.plan(EVENT_NAME="pull_request")
+        for mode, plan in (("pr", pr), ("merge_group", self.fast_lane_plan(paths))):
+            with self.subTest(mode=mode), tempfile.TemporaryDirectory() as temp:
+                self.assertEqual(plan["mode"], mode)
+                root = Path(temp)
+                # Substitute only Git history. Run the real changed-files, selector and shard planner.
+                git = root / "git"
+                git.write_text(
+                    "#!/bin/sh\ncase $1 in\n"
+                    f"rev-parse) echo {GROUP_HEAD} ;;\nmerge-base) echo {DIFF_BASE} ;;\n"
+                    "cat-file) exit 0 ;;\ndiff) printf '%s\\n' " + " ".join(paths) + " ;;\n*) exit 1 ;;\nesac\n"
+                )
+                git.chmod(0o755)
+                output = root / "output"
+                env = dict(
+                    os.environ, PATH=f"{root}:{os.environ['PATH']}", RUNNER_TEMP=temp,
+                    GITHUB_OUTPUT=str(output), GITHUB_STEP_SUMMARY="", BASE_REF="main", APPLIES="true",
+                    UNIT_MODE=plan["mode"], UNIT_GROUP_BASE=plan["group_base"], UNIT_GROUP_HEAD=GROUP_HEAD,
+                )
+                subprocess.run(["bash", "backend/scripts/prepare_backend_unit_shards.sh"], cwd=repo, env=env, check=True)
+                self.assertIn("shard_count=1", output.read_text().splitlines())
+                selection = root / "backend-unit-selection"
+                self.assertEqual((selection / "changed-files.txt").read_text().splitlines(), paths)
+                self.assertEqual(
+                    (selection / "selected-tests.txt").read_text().splitlines(),
+                    ["tests/unit/test_silent_device_push.py", "tests/unit/test_wear_reactivation.py"],
+                )
+
     def test_merge_group_without_shell_lock_or_ci_selects_from_the_diff_against_main(self):
         values = self.fast_lane_plan(
             [

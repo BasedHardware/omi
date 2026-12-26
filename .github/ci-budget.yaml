@@ -4406,6 +4406,24 @@
       },
       "runs_on": "ubuntu-latest"
     },
+    "repo-hygiene.yml/pipeline-change-notes-retirement": {
+      "budget_p50_minutes": 5,
+      "display_name": "Pipeline change notes retirement",
+      "expected_runs_class": "non-pr-or-unsampled",
+      "expected_runs_per_day": 0,
+      "if": null,
+      "matrix": {},
+      "matrix_size": 1,
+      "needs": [],
+      "owner": "CI maintainers",
+      "rationale": "Weekly change note scan and retirement PR, outside PR checks",
+      "reusable": null,
+      "runner": "linux",
+      "runner_counts": {
+        "linux": 1
+      },
+      "runs_on": "ubuntu-latest"
+    },
     "role_images.yml/edge": {
       "budget_p50_minutes": 12,
       "display_name": "listen-edge image",

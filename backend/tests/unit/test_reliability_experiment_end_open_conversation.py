@@ -207,14 +207,24 @@ def test_on_request_end_records_the_phones_end_time(on, monkeypatch):
     enqueue.assert_called_once_with('u', source='manual_end', manual_end_id='cut-1')
 
 
-def test_ending_cut_is_the_first_cut_after_the_last_speech_while_the_stretch_is_open():
+def test_ending_cut_is_the_first_cut_after_the_last_line_starts_while_the_stretch_is_open():
     gap = timedelta(minutes=5)
-    last = NOW
-    assert planner.ending_cut(last, [], gap) is None
-    assert planner.ending_cut(last, [NOW - timedelta(minutes=1)], gap) is None, 'a cut before the last speech'
-    assert planner.ending_cut(last, [NOW + timedelta(minutes=6)], gap) is None, 'silence had already ended it'
+    begun, last = NOW - timedelta(seconds=20), NOW
+    lines = [{'start': begun - timedelta(minutes=1)}, {'start': begun}]
+
+    def ending(*cuts):
+        return planner.ending_cut(lines, last, cuts, gap)
+
+    assert ending() is None
+    assert ending(NOW - timedelta(minutes=1)) is None, 'a cut before the last line'
+    assert ending(begun) is None, 'a line that starts at the cut is on its later side'
+    assert ending(NOW + timedelta(minutes=5)) is None, 'silence had already ended it'
+    almost = NOW + timedelta(minutes=4, seconds=50)
+    assert ending(almost) == almost, 'silence counts from the end of the line, not from its start'
     first, second = NOW + timedelta(seconds=40), NOW + timedelta(minutes=2)
-    assert planner.ending_cut(last, [second, first], gap) == first
+    assert ending(second, first) == first
+    crossed = NOW - timedelta(seconds=5)
+    assert ending(second, crossed) == crossed, 'the End the last line ran past, not the next one'
 
 
 def ended_row(cid='ended', *, start=NOW, seconds=60, cut=None, **extra):

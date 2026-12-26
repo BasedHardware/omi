@@ -17,6 +17,20 @@
     "recovery_version": 0,
     "words": [
      {
+      "word": "um",
+      "timestamp": [
+       0.1,
+       0.1
+      ]
+     },
+     {
+      "word": "um",
+      "timestamp": [
+       0.1,
+       0.1
+      ]
+     },
+     {
       "word": "i",
       "timestamp": [
        0.2,
@@ -194,12 +208,46 @@
  ],
  "segments": [
   {
-   "end": 5.8,
+   "end": 0.1,
+   "id": "19cdc545-0a7f-56e4-8575-44dbb1ebab8b",
+   "is_user": false,
+   "person_id": null,
+   "speaker": "BATCH_UNASSIGNED_1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a_point_1",
+   "speaker_id": 1,
+   "speaker_id_scope": "final:batch:1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a",
+   "speaker_identity_status": "ambiguous",
+   "speaker_label_source": null,
+   "speaker_match_source": "batch_abstention",
+   "speech_profile_processed": true,
+   "start": 0.1,
+   "stt_provider": "parakeet",
+   "text": "Um",
+   "translations": []
+  },
+  {
+   "end": 0.1,
    "id": "bbebd548-f72f-5753-a1f0-581e2c6d5482",
    "is_user": false,
    "person_id": null,
-   "speaker": "SPEAKER_00",
+   "speaker": "BATCH_UNASSIGNED_1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a_point_0",
    "speaker_id": 0,
+   "speaker_id_scope": "final:batch:1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a",
+   "speaker_identity_status": "ambiguous",
+   "speaker_label_source": null,
+   "speaker_match_source": "batch_abstention",
+   "speech_profile_processed": true,
+   "start": 0.1,
+   "stt_provider": "parakeet",
+   "text": "Um",
+   "translations": []
+  },
+  {
+   "end": 5.8,
+   "id": "4d3c8234-88cf-5548-971e-c97b756213b8",
+   "is_user": false,
+   "person_id": null,
+   "speaker": "SPEAKER_00",
+   "speaker_id": 2,
    "speaker_id_scope": "final:batch:1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a",
    "speaker_identity_status": "no_match",
    "speaker_label_source": null,
@@ -212,11 +260,11 @@
   },
   {
    "end": 6.4,
-   "id": "19cdc545-0a7f-56e4-8575-44dbb1ebab8b",
+   "id": "6501f59d-85eb-5f4d-bc43-6b125b81f241",
    "is_user": false,
    "person_id": null,
    "speaker": "BATCH_UNASSIGNED_1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a_1",
-   "speaker_id": 1,
+   "speaker_id": 3,
    "speaker_id_scope": "final:batch:1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a",
    "speaker_identity_status": "ambiguous",
    "speaker_label_source": null,
@@ -229,11 +277,11 @@
   },
   {
    "end": 9.6,
-   "id": "4d3c8234-88cf-5548-971e-c97b756213b8",
+   "id": "0f306662-7473-5621-9d9a-293bcb4a348a",
    "is_user": false,
    "person_id": null,
    "speaker": "SPEAKER_01",
-   "speaker_id": 2,
+   "speaker_id": 4,
    "speaker_id_scope": "final:batch:1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a",
    "speaker_identity_status": "no_match",
    "speaker_label_source": null,
@@ -250,7 +298,7 @@
    "is_user": false,
    "person_id": null,
    "speaker": "SPEAKER_00",
-   "speaker_id": 3,
+   "speaker_id": 5,
    "speaker_id_scope": "final:batch:2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b",
    "speaker_identity_status": "no_match",
    "speaker_label_source": null,
@@ -273,9 +321,23 @@
     "audio_uri": "gs://staging/1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a#7",
     "privacy_generation": 4,
     "language": "en",
-    "result_sha256": "6e643fdd19f5835d3faaec722369034f20ae18f4502bbf92e02af82ba384e979",
+    "result_sha256": "2d50dff71355848f169b98235f0674fa8258fcf58f1aa64487d1cd9baa4bbcda",
     "result": {
      "words": [
+      {
+       "word": "um",
+       "timestamp": [
+        0.1,
+        0.1
+       ]
+      },
+      {
+       "word": "um",
+       "timestamp": [
+        0.1,
+        0.1
+       ]
+      },
       {
        "word": "i",
        "timestamp": [

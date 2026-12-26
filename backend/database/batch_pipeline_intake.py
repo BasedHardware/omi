@@ -165,7 +165,11 @@ def admit(
                 raise ValueError('registered record target unavailable')
             key = f'{binding.owner_id}/{target}'
             row = tx.get('conversations', key)
-            if not row or row.get('deleted') or row.get('uses_custom_stt') or (partial_parent and row.get('discarded')):
+            # The audio of a partial page was staged since its last check: the recording may be going away by now.
+            going = partial_parent and any(
+                row.get(key) for key in ('discarded', 'v3_audio_purge_pending', 'v3_audio_erased')
+            )
+            if not row or row.get('deleted') or row.get('uses_custom_stt') or going:
                 raise ValueError('registered record target unavailable')
             if row.get('discarded'):
                 # Full archives, partial children and ledger replays can name
