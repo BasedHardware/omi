@@ -23,6 +23,18 @@ extension MemoriesViewModel {
       authorizationSnapshot: authorizationSnapshot)
   }
 
+  /// Send screen memories the server never got, while the assistant is still on.
+  func resendUnsentMemories() async {
+    guard !isResendingMemories, AuthState.shared.isSignedIn, MemoryAssistantSettings.shared.isEnabled,
+      let ownerID = RuntimeOwnerIdentity.currentOwnerId(),
+      let unsent = try? await MemoryStorage.shared.getUnsyncedMemories(), !unsent.isEmpty, !isResendingMemories
+    else { return }
+    isResendingMemories = true
+    defer { isResendingMemories = false }
+    await MemoryAssistantProductionDurability(operations: MemoryAssistantLiveDurabilityOperations())
+      .resendUnsent(unsent, ownerID: ownerID)
+  }
+
   /// Give stranded local-only rows a bounded fate: purge them once per launch
   /// per user, next to the reconcile. See
   /// `MemoryStorage.purgeStaleLocalOnlyMemories(olderThan:now:)` for why rows

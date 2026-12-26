@@ -53,6 +53,7 @@ from database.conversation_effect_fence import (
     ProfileConversationInput,
     require_active_account,
 )
+from database.live_account_writes import merge_user_row, set_for_account, write_projected_user_row
 from database.account_deletion_policy import (
     ACCOUNT_DELETION_GRACE_STATUS,
     ACCOUNT_DELETION_HOLD_BLOCKED_STATUS,
@@ -76,7 +77,6 @@ from database.batch_privacy_masked_writes import masked_writes_enabled
 from database.batch_go_privacy import (
     legacy_projection_enabled,
     push_owner_privacy,
-    write_user_with_projection,
 )
 from google.api_core.exceptions import NotFound
 from database.firestore_tier_context import invalidate_subscription, observe_subscription
@@ -223,11 +223,8 @@ def record_client_device(
         if label:
             updates['label'] = label
 
-        snapshot = doc_ref.get(**_request_deadline_firestore_kwargs())
-        if not snapshot.exists:
-            updates['first_seen_at'] = now
-
-        doc_ref.set(updates, merge=True, **_request_deadline_firestore_kwargs())
+        _request_deadline_firestore_kwargs()  # Skips the write once the request's budget is spent.
+        set_for_account(uid, doc_ref, updates, client=db, merge=True, first_write={'first_seen_at': now}, attempts=1)
     except Exception as e:  # noqa: BLE001
         logger.warning("record_client_device failed for uid=%s: %s", uid, e)
 
@@ -289,7 +286,8 @@ def record_user_platform(uid: str, raw_platform: Optional[str]) -> None:
                 return
             except NotFound:
                 pass  # Deleted since the read: fall through to the upsert.
-        user_ref.set(updates, merge=True, **_request_deadline_firestore_kwargs())
+        _request_deadline_firestore_kwargs()  # Skips the write once the request's budget is spent.
+        merge_user_row(uid, updates, client=db, attempts=1)
     except Exception as e:  # noqa: BLE001
         logger.warning("record_user_platform failed for uid=%s: %s", uid, e)
 
@@ -317,7 +315,7 @@ def get_user_store_recording_permission(uid: str):
 
 def set_user_store_recording_permission(uid: str, value: bool):
     if legacy_projection_enabled():
-        write_user_with_projection(get_data_plane_firestore_client(), uid, {'store_recording_permission': value})
+        write_projected_user_row(get_data_plane_firestore_client(), uid, {'store_recording_permission': value})
         return
     user_ref = db.collection('users').document(uid)
     user_ref.update({'store_recording_permission': value})
@@ -401,8 +399,8 @@ def set_paywall_test_arm(uid: str, test: str, record: dict, *, firestore_client=
 
 
 def set_user_cancellation_feedback(uid: str, reason: str, reason_details: Optional[str] = None):
-    user_ref = db.collection('users').document(uid)
-    user_ref.set(
+    merge_user_row(
+        uid,
         {
             'cancellation_feedback': {
                 'reason': reason,
@@ -410,7 +408,7 @@ def set_user_cancellation_feedback(uid: str, reason: str, reason_details: Option
                 'timestamp': datetime.now(timezone.utc),
             }
         },
-        merge=True,
+        client=db,
     )
 
 
@@ -458,7 +456,8 @@ def is_byok_active(uid: str, *, firestore_client: Any | None = None, user_data: 
 
 
 @transactional
-def _set_byok_active_transaction(transaction, user_ref, fingerprints: dict):
+def _set_byok_active_transaction(transaction, client, user_ref, fingerprints: dict):
+    require_active_account(transaction, client, user_ref.id)
     snapshot = user_ref.get(transaction=transaction)
     data = snapshot.to_dict() or {}
     byok = data.get('byok') or {}
@@ -486,13 +485,13 @@ def _set_byok_active_transaction(transaction, user_ref, fingerprints: dict):
 def set_byok_active(uid: str, fingerprints: dict):
     client = get_data_plane_firestore_client()
     user_ref = client.collection('users').document(uid)
-    _set_byok_active_transaction(client.transaction(), user_ref, fingerprints)
+    _set_byok_active_transaction(client.transaction(), client, user_ref, fingerprints)
 
 
 @cache_writer('subscription_cache')
 def clear_byok_active(uid: str):
-    user_ref = get_data_plane_firestore_client().collection('users').document(uid)
-    user_ref.set(
+    merge_user_row(
+        uid,
         {
             'byok': {
                 'active': False,
@@ -500,7 +499,7 @@ def clear_byok_active(uid: str):
                 'last_seen_at': datetime.now(timezone.utc),
             }
         },
-        merge=True,
+        client=get_data_plane_firestore_client(),
     )
 
 
@@ -810,6 +809,24 @@ def clear_late_agent_vm_cleanup(uid: str, vm_name: str) -> None:
     pending = (snapshot.to_dict() or {}).get('late_agent_vm_cleanup') if snapshot.exists else None
     if isinstance(pending, dict) and pending.get('vmName') == vm_name:
         doc_ref.update({'late_agent_vm_cleanup': firestore.DELETE_FIELD})
+
+
+def get_pending_chat_provider_files(uid: str) -> list[str]:
+    """Ids of chat files an earlier wipe attempt could not delete at the provider."""
+    snapshot = account_deletion_document(uid).get()
+    data = (snapshot.to_dict() or {}) if snapshot.exists else {}
+    return [str(file_id) for file_id in data.get('pending_chat_provider_files') or []]
+
+
+@cache_writer('deletion_marker_cache')
+def set_pending_chat_provider_files(uid: str, file_ids: list[str]) -> None:
+    """Keep those ids on the deletion record; an empty list lets the wipe complete."""
+    client = account_deletion_firestore_client()
+    merge_account_authority(
+        client,
+        account_deletion_document(uid, firestore_client=client),
+        {'pending_chat_provider_files': file_ids or firestore.DELETE_FIELD},
+    )
 
 
 @transactional
@@ -1804,20 +1821,6 @@ def delete_user_data(uid: str, *, preserved_plugin_app_ids: Collection[str] | No
 # **************************************
 
 
-def set_conversation_summary_rating_score(uid: str, conversation_id: str, value: int):
-    doc_id = document_id_from_seed('memory_summary' + conversation_id)
-    db.collection('analytics').document(doc_id).set(
-        {
-            'id': doc_id,
-            'memory_id': conversation_id,
-            'uid': uid,
-            'value': value,
-            'created_at': datetime.now(timezone.utc),
-            'type': 'memory_summary',
-        }
-    )
-
-
 def get_conversation_summary_rating_score(conversation_id: str):
     doc_id = document_id_from_seed('memory_summary' + conversation_id)
     doc_ref = db.collection('analytics').document(doc_id)
@@ -2379,9 +2382,9 @@ def _set_protection_and_purge(uid: str, patch: dict, operation_id: str | None) -
 
     if not account_authority_writer_enabled():
         if legacy_projection_enabled():
-            write_user_with_projection(get_data_plane_firestore_client(), uid, patch, merge=True)
+            write_projected_user_row(get_data_plane_firestore_client(), uid, patch, merge=True)
         else:
-            db.collection('users').document(uid).set(patch, merge=True)
+            merge_user_row(uid, patch, client=db)
         purge_batch_owner(uid, reason='data_protection')
         return
 
@@ -2426,7 +2429,7 @@ def finalize_migration(uid: str, target_level: str, *, operation_id: str | None 
     patch = {'data_protection_level': target_level, 'migration_status': firestore.DELETE_FIELD}
     if not account_authority_writer_enabled():
         if legacy_projection_enabled():
-            write_user_with_projection(get_data_plane_firestore_client(), uid, patch)
+            write_projected_user_row(get_data_plane_firestore_client(), uid, patch)
         else:
             db.collection('users').document(uid).update(patch)
         return
@@ -2505,8 +2508,7 @@ def set_user_language_preference(uid: str, language: str) -> None:
         uid: User ID
         language: Language code (e.g., 'en', 'vi')
     """
-    user_ref = db.collection('users').document(uid)
-    user_ref.set({'language': language}, merge=True)
+    merge_user_row(uid, {'language': language}, client=db)
     invalidate(_USER_LANGUAGE_CACHE, uid)
     invalidate(_USER_TRANSCRIPTION_PREFS_CACHE, uid)
 
@@ -2614,44 +2616,14 @@ def get_backend_onboarding_admission(uid: str, *, firestore_client: Any = None) 
         return None
 
 
-def is_backend_onboarding_admitted(uid: str, *, firestore_client: Any = None) -> bool:
-    """Read the server-owned admission without trusting any listen query flag."""
-
-    return get_backend_onboarding_admission(uid, firestore_client=firestore_client) is not None
-
-
 def set_user_onboarding_state(uid: str, onboarding_data: dict, *, firestore_client: Any = None) -> None:
     """Merge only submitted fields; concurrent updates must not replay stale state."""
     if not onboarding_data:
         return
     client = firestore_client if firestore_client is not None else get_firestore_client()
-    user_ref = client.collection('users').document(uid)
-    user_ref.set({'onboarding': onboarding_data}, merge=[f'onboarding.{field}' for field in onboarding_data])
-
-
-def _s4_subscription_read(uid: str, variant: str, fetch) -> Subscription:
-    # Preserve the original object/observation semantics with both levers off.
-    if not lever_enabled('subscription_cache', uid) and not lever_enabled('request_read_dedupe', uid):
-        return fetch()
-
-    def payload():
-        return fetch().model_dump()
-
-    data = memo(
-        uid,
-        ('subscription', variant),
-        lambda: cached_read(
-            'subscription_cache',
-            uid,
-            variant,
-            payload,
-            seconds=ttl('FSR_SUBSCRIPTION_TTL_SECONDS', 60),
-            validate=lambda value: parse_payload_strict(Subscription, value, document_path=f'users/{uid}'),
-        ),
+    merge_user_row(
+        uid, {'onboarding': onboarding_data}, client=client, merge=[f'onboarding.{field}' for field in onboarding_data]
     )
-    subscription = parse_payload_strict(Subscription, data, document_path=f'users/{uid}')
-    observe_subscription(uid, subscription)
-    return subscription
 
 
 def get_user_subscription(uid: str, *, firestore_client: Any | None = None, read_only: bool = False) -> Subscription:
@@ -2928,7 +2900,7 @@ def set_user_location_context_consent(
         )
 
     client = firestore_client or get_firestore_client()
-    client.collection('users').document(uid).set({'location_context_consent': consent.model_dump()}, merge=True)
+    merge_user_row(uid, {'location_context_consent': consent.model_dump()}, client=client)
     if not enabled:
         try:
             delete_cached_user_geolocation(uid)
@@ -3103,12 +3075,8 @@ def set_task_integration(uid: str, app_key: str, data: dict) -> None:
     user_ref = db.collection('users').document(uid)
     integration_ref = user_ref.collection('task_integrations').document(app_key)
 
-    # Add timestamp
     data['updated_at'] = datetime.now(timezone.utc)
-    if not integration_ref.get().exists:
-        data['created_at'] = datetime.now(timezone.utc)
-
-    integration_ref.set(data, merge=True)
+    set_for_account(uid, integration_ref, data, client=db, merge=True, first_write={'created_at': data['updated_at']})
 
 
 def delete_task_integration(uid: str, app_key: str) -> bool:
@@ -3174,8 +3142,7 @@ def set_default_task_integration(uid: str, app_key: str) -> None:
         uid: User ID
         app_key: Task integration app key to set as default
     """
-    user_ref = db.collection('users').document(uid)
-    user_ref.set({'default_task_integration': app_key}, merge=True)
+    merge_user_row(uid, {'default_task_integration': app_key}, client=db)
 
 
 # **************************************
@@ -3203,7 +3170,7 @@ def get_integration(uid: str, app_key: str) -> Optional[dict]:
     return None
 
 
-def set_integration(uid: str, app_key: str, data: dict) -> None:
+def set_integration(uid: str, app_key: str, data: dict, *, during_grace: bool = False) -> None:
     """
     Save or update an integration connection.
 
@@ -3211,16 +3178,21 @@ def set_integration(uid: str, app_key: str, data: dict) -> None:
         uid: User ID
         app_key: Integration app key (e.g., 'google_calendar', 'whoop')
         data: Connection details to save
+        during_grace: Keep a refreshed token of an existing connection while the owner can still cancel a deletion
     """
     user_ref = db.collection('users').document(uid)
     integration_ref = user_ref.collection('integrations').document(app_key)
 
-    # Add timestamp
     data['updated_at'] = datetime.now(timezone.utc)
-    if not integration_ref.get().exists:
-        data['created_at'] = datetime.now(timezone.utc)
-
-    integration_ref.set(data, merge=True)
+    set_for_account(
+        uid,
+        integration_ref,
+        data,
+        client=db,
+        merge=True,
+        during_grace=during_grace,
+        first_write={'created_at': data['updated_at']},
+    )
 
 
 def delete_integration(uid: str, app_key: str) -> bool:

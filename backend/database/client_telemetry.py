@@ -370,39 +370,6 @@ def seal_day(
     return run_telemetry_transaction(client, callback)
 
 
-def query_aggregates(
-    *,
-    days: int,
-    channel: str,
-    firestore_client: Any = None,
-    now: datetime | None = None,
-    channel_by_actor: dict[str, str] | None = None,
-) -> dict[str, Any]:
-    """Read durable daily aggregates. Store errors become telemetry_unavailable."""
-    moment = now or datetime.now(timezone.utc)
-    client = firestore_client if firestore_client is not None else get_firestore_client()
-    try:
-        selected = window_days(moment, days)
-        loaded: dict[str, dict[str, Any] | None] = {}
-        for day in selected:
-            if not aggregate_visible(day, moment):
-                loaded[day] = None
-                continue
-            summary, shards = load_day_merged(client, day)
-            if summary is None:
-                loaded[day] = None
-                continue
-            loaded[day] = merge_day_for_query(summary, shards)
-        projected = project_query(loaded, moment, days, channel, channel_by_actor)
-    except TelemetryContractError:
-        raise
-    except Exception as exc:
-        logger.warning("client telemetry query failed")
-        raise TelemetryContractError(503, "telemetry_unavailable", "aggregate store is unavailable") from exc
-    projected.pop("stale", None)
-    return projected
-
-
 def query_is_stale(
     *,
     days: int,
@@ -459,17 +426,3 @@ def purge_expired_aggregates(*, firestore_client: Any = None, now: datetime | No
                 if collection == DAYS:
                     removed.append(day)
     return removed
-
-
-def observation_visible(document: dict[str, Any], now: datetime) -> bool:
-    expires_at = document.get("expires_at")
-    if not isinstance(expires_at, str):
-        return False
-    text = expires_at[:-1] + "+00:00" if expires_at.endswith("Z") else expires_at
-    try:
-        expiry = datetime.fromisoformat(text)
-    except ValueError:
-        return False
-    if expiry.tzinfo is None:
-        return False
-    return expiry.astimezone(timezone.utc) > now

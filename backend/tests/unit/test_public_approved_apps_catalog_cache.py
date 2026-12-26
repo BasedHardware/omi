@@ -67,6 +67,7 @@ def catalog(monkeypatch, redis):
     monkeypatch.setattr(apps_db, 'get_memory_cache', lambda: memory)
     monkeypatch.setattr(apps_utils, 'get_memory_cache', lambda: memory)
     monkeypatch.setattr(apps_db, 'get_public_approved_apps_db', firestore)
+    monkeypatch.setattr(apps_utils, 'current_app_records', lambda ids: [_app(key) for key in ids])
     return memory, firestore_reads
 
 
@@ -98,7 +99,7 @@ def test_every_catalog_reader_shares_the_one_process_copy(catalog, monkeypatch):
     _, firestore_reads = catalog
     monkeypatch.setattr(apps_utils, 'get_apps_installs_count', lambda ids: {})
     monkeypatch.setattr(apps_utils, 'get_apps_reviews', lambda ids: {})
-    monkeypatch.setattr(apps_utils, 'account_deletion_blocks_user_work', lambda uid: False)
+    monkeypatch.setattr(apps_utils, 'account_deletion_blocks_user_work', lambda uid, *, fresh: False)
     monkeypatch.setattr(apps_utils, 'is_tester', lambda uid: False)
     monkeypatch.setattr(apps_utils, 'get_private_apps', lambda uid: [])
     monkeypatch.setattr(apps_utils, 'get_public_unapproved_apps', lambda uid: [])
@@ -116,7 +117,7 @@ def test_every_catalog_reader_shares_the_one_process_copy(catalog, monkeypatch):
 def test_list_builders_never_annotate_the_shared_records(catalog, monkeypatch):
     monkeypatch.setattr(apps_utils, 'get_apps_installs_count', lambda ids: {i: 7 for i in ids})
     monkeypatch.setattr(apps_utils, 'get_apps_reviews', lambda ids: {})
-    monkeypatch.setattr(apps_utils, 'account_deletion_blocks_user_work', lambda uid: False)
+    monkeypatch.setattr(apps_utils, 'account_deletion_blocks_user_work', lambda uid, *, fresh: False)
     monkeypatch.setattr(apps_utils, 'is_tester', lambda uid: False)
     monkeypatch.setattr(apps_utils, 'get_private_apps', lambda uid: [])
     monkeypatch.setattr(apps_utils, 'get_public_unapproved_apps', lambda uid: [])
@@ -242,3 +243,28 @@ def test_review_view_only_invalidation_keeps_the_compressed_copy(catalog, redis,
     cache_module._invalidate_catalog_keys([f'{KEY}:reviews=1'])
 
     assert redis.get(catalog_cache.PUBLIC_APPROVED_APPS_COMPRESSED_CACHE_KEY)
+
+
+def test_installed_and_public_reads_recheck_warm_catalog(catalog, redis, monkeypatch):
+    parents = {'a1': _app('a1')}
+    testers = {'tester'}
+    redis.sadd('users:tester:enabled_plugins', 'a1')
+    monkeypatch.setattr(apps_utils, 'account_deletion_blocks_user_work', lambda uid, *, fresh: not fresh)
+    monkeypatch.setattr(apps_utils, 'is_tester', testers.__contains__)
+    monkeypatch.setattr(apps_utils, 'get_private_apps', lambda uid: [])
+    monkeypatch.setattr(apps_utils, 'get_public_unapproved_apps', lambda uid: [])
+    monkeypatch.setattr(apps_utils, 'get_apps_for_tester_db', lambda uid: [])
+    monkeypatch.setattr(apps_utils, 'current_app_records', lambda ids: [dict(parents[k]) for k in ids if k in parents])
+
+    assert [a.id for a in apps_utils.get_available_apps('tester', enabled_only=True)] == ['a1']
+    assert [a.id for a in apps_utils.get_approved_available_apps()] == ['a1']
+    parents['a1']['private'] = True
+    assert apps_utils.get_approved_available_apps() == []
+    assert apps_utils.get_available_apps('other') == []
+    assert apps_utils.get_available_apps('tester', enabled_only=True)
+    testers.clear()
+    assert apps_utils.get_available_apps('tester', enabled_only=True) == []
+    parents.clear()
+    assert apps_utils.get_available_apps('creator') == []
+    assert redis.sismember('users:tester:enabled_plugins', 'a1')
+    assert len(catalog[1]) == 1

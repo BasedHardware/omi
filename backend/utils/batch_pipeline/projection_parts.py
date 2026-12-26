@@ -34,11 +34,23 @@ def bounded_projection_words(words, duration):
     return [{**word, 'timestamp': [min(value, duration) for value in word['timestamp']]} for word in words]
 
 
-def align_projection_words(words, payload, segment_id):
-    """Preserve provider grouping while keeping point words out of voice evidence."""
+def align_projection_words(words, payload, segment_id, *, go=False):
+    """Preserve provider grouping while keeping point words out of voice evidence.
+
+    ``go``: Go Batch wrote the lines (``assign_segments.go``), and every point word is a line of its own there.
+    """
     from utils.conversations.final_pass_assignment import assign_words
 
     aligned = words if payload.get('recovery_version') == 1 else assign_words(words, payload['diarization']['turns'])
+    if go:
+        return [
+            (
+                {**word, 'speaker': f'BATCH_UNASSIGNED_{segment_id}_point_{index}'}
+                if word['timestamp'][0] == word['timestamp'][1]
+                else word
+            )
+            for index, word in enumerate(aligned)
+        ]
     # Point words have text but no captured voice evidence. The legacy grouper
     # must not merge them with positive-duration neighbours in either producer.
     grouped = []

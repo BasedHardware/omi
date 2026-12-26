@@ -66,8 +66,6 @@ jobs:
       nightly_main_sha: ${{ needs.source.outputs.main_sha }}
     permissions:
       contents: read
-      # Permission ceiling for the merge-group-only cancel jobs in the callee.
-      actions: write
       issues: write
 
   backend-slow-timing-tests:

@@ -65,13 +65,9 @@ import database.llm_usage as llm_usage_db
 from database.apps import record_app_usage
 from models.app import App, UsageHistoryType
 from models.chat import (
-    ChatEvidenceEnvelope,
-    ChatSession,
     Message,
     SendMessageRequest,
-    MessageSender,
     ResponseMessage,
-    MessageConversation,
     FileChat,
     RateMessageRequest,
     ShareChatMessagesRequest,
@@ -114,7 +110,13 @@ from utils.llm.gateway_client import CHAT_AGENT_ROUTE_DIRECT, get_chat_agent_rou
 from utils.subscription import enforce_chat_quota
 from utils import share_links
 from utils.other import chat_file_thumbnails, endpoints as auth, storage
-from utils.other.chat_file import FileChatTool, UnsupportedChatFileError, safe_file_chats, stored_file_row
+from utils.other.chat_file import (
+    FileChatTool,
+    UnsupportedChatFileError,
+    delete_session_files,
+    safe_file_chats,
+    stored_file_row,
+)
 from utils.multipart import (
     CHAT_FILE_MAX_PART_SIZE,
     MultipartMaxPartSizeRoute,
@@ -235,17 +237,6 @@ def _parse_context_keywords(raw: Optional[str]) -> List[str]:
     return keywords
 
 
-def filter_messages(messages, app_id):
-    logger.info(f'filter_messages {len(messages)} {app_id}')
-    collected = []
-    for message in messages:
-        if message.sender == MessageSender.ai and message.plugin_id != app_id:
-            break
-        collected.append(message)
-    logger.info(f'filter_messages output: {len(collected)}')
-    return collected
-
-
 @router.post('/v2/messages', tags=['chat'], response_model=ResponseMessage)
 def send_message(
     data: SendMessageRequest,
@@ -345,12 +336,7 @@ def clear_chat_messages(
 
     # clean thread chat file
     if chat_session and chat_session.get('id'):
-        try:
-            fc_tool = FileChatTool(uid, chat_session['id'])
-            fc_tool.cleanup()
-        except ValueError:
-            # Session not found, continue with cleanup
-            pass
+        delete_session_files(uid, chat_session['id'])
 
     # clear session
     if chat_session_id is not None and not explicit:
@@ -1725,12 +1711,7 @@ def clear_chat_messages_v1(
 
     # clean thread chat file (v1 endpoint)
     if chat_session and chat_session.get('id'):
-        try:
-            fc_tool = FileChatTool(uid, chat_session['id'])
-            fc_tool.cleanup()
-        except ValueError:
-            # Session not found, continue with cleanup
-            pass
+        delete_session_files(uid, chat_session['id'])
 
     # clear session
     if chat_session_id is not None:

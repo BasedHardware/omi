@@ -3,10 +3,12 @@ import { useNavigate } from 'react-router-dom'
 import { Loader2, Check } from 'lucide-react'
 import { PageHeader } from '../components/layout/PageHeader'
 import { liveConversation, requestFinalize, type LiveStatus } from '../lib/liveConversation'
+import { isQuotaExhaustedMessage } from '../lib/transcriptionClient'
 import { LiveNotesPanel } from '../components/recording/LiveNotesPanel'
 import type { TranscriptLine } from '../../../shared/types'
 
-function statusLabel(status: LiveStatus): string {
+function statusLabel(status: LiveStatus, limitReached: boolean): string {
+  if (limitReached) return 'Monthly limit reached'
   if (status === 'connecting') return 'Connecting…'
   if (status === 'live') return 'Listening'
   if (status === 'error') return 'Microphone unavailable'
@@ -56,6 +58,8 @@ export function LiveConversation(): React.JSX.Element {
     }
   }, [])
 
+  const limitReached = status === 'error' && !!errorMsg && isQuotaExhaustedMessage(errorMsg)
+
   return (
     <div className="flex h-full flex-col">
       <PageHeader
@@ -68,7 +72,7 @@ export function LiveConversation(): React.JSX.Element {
             </h1>
           ) : undefined
         }
-        subtitle={statusLabel(status)}
+        subtitle={statusLabel(status, limitReached)}
         onBack={() => navigate('/conversations')}
         actions={
           <div className="flex items-center gap-2">
@@ -83,7 +87,7 @@ export function LiveConversation(): React.JSX.Element {
             </button>
             <span className="badge flex items-center gap-1.5">
               <Loader2 className={`h-3 w-3 ${status === 'live' ? 'animate-spin' : ''}`} />
-              {statusLabel(status)}
+              {statusLabel(status, limitReached)}
             </span>
           </div>
         }
@@ -112,9 +116,11 @@ export function LiveConversation(): React.JSX.Element {
                 </ul>
               ) : (
                 <p className="text-sm text-white/45">
-                  {status === 'error'
-                    ? `Couldn't start listening: ${errorMsg || 'unknown error'}. If this is a permission issue, allow the mic in Windows Settings → Privacy → Microphone; otherwise it'll retry automatically.`
-                    : 'Listening… start speaking and your words will appear here. The finished conversation will show up in your list automatically.'}
+                  {limitReached
+                    ? "You've hit your monthly limit, so Omi stopped listening. Upgrade to make sure your new recordings aren't lost."
+                    : status === 'error'
+                      ? `Couldn't start listening: ${errorMsg || 'unknown error'}. If this is a permission issue, allow the mic in Windows Settings → Privacy → Microphone; otherwise it'll retry automatically.`
+                      : 'Listening… start speaking and your words will appear here. The finished conversation will show up in your list automatically.'}
                 </p>
               )}
             </div>

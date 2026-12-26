@@ -870,6 +870,20 @@
       "scope": "normalized-omi-consumer-source-review"
     },
     {
+      "expression": "max(omi_batch_pipeline_privacy_post_window_overdue_seconds{project_id=\"based-hardware\"} and topk by (project_id) (1, (omi_batch_pipeline_privacy_post_window_overdue_observed_at_seconds{project_id=\"based-hardware\"} > 0) and (time() - omi_batch_pipeline_privacy_post_window_overdue_observed_at_seconds{project_id=\"based-hardware\"} < 900) and omi_batch_pipeline_privacy_post_window_overdue_seconds{project_id=\"based-hardware\"})) or (time() - max(max_over_time(omi_batch_pipeline_privacy_post_window_overdue_observed_at_seconds{project_id=\"based-hardware\"}[2d]) > 0)) or vector(0)",
+      "file": "alerts/batch-privacy-late-sweep.json",
+      "issues": [],
+      "metrics": [
+        "omi_batch_pipeline_privacy_post_window_overdue_observed_at_seconds",
+        "omi_batch_pipeline_privacy_post_window_overdue_seconds"
+      ],
+      "owner_title": "Delayed erasure of a deleted conversation is over 24 hours late",
+      "owner_uid": "omi-bpp-delayed-erasure-overdue",
+      "panel": null,
+      "pointer": "/data/0/model/expr",
+      "scope": "normalized-omi-consumer-source-review"
+    },
+    {
       "expression": "((max(time() - omi_batch_pipeline_metrics_refreshed_at_seconds{namespace=\"prod-omi-backend\"}) >= bool 900) or vector(1)) + (count(count by (priority) (omi_batch_pipeline_oldest_age_seconds{namespace=\"prod-omi-backend\"} != omi_batch_pipeline_oldest_age_seconds{namespace=\"prod-omi-backend\"})) or vector(0)) + (count(count by (priority) (omi_batch_pipeline_retry_age_seconds{namespace=\"prod-omi-backend\"} != omi_batch_pipeline_retry_age_seconds{namespace=\"prod-omi-backend\"})) or vector(0))",
       "file": "alerts/batch-queue-safety.json",
       "issues": [],
@@ -1231,6 +1245,19 @@
       ],
       "owner_title": "omi-device-wedge-other-prom",
       "owner_uid": "omi-device-wedge-other-prom",
+      "panel": null,
+      "pointer": "/data/0/model/expr",
+      "scope": "normalized-omi-consumer-source-review"
+    },
+    {
+      "expression": "sum(increase(omi_soniox_connected_seconds_total{fallback_reason=\"display_only\"}[1h]))",
+      "file": "alerts/display-only-live-words.json",
+      "issues": [],
+      "metrics": [
+        "omi_soniox_connected_seconds_total"
+      ],
+      "owner_title": "Display-only live words exceeded hourly provider budget",
+      "owner_uid": "omi-display-only-live-words",
       "panel": null,
       "pointer": "/data/0/model/expr",
       "scope": "normalized-omi-consumer-source-review"
@@ -4549,24 +4576,6 @@
       "scope": "normalized-omi-consumer-source-review"
     },
     {
-      "expression": "sum by (outcome) (increase(omi_playback_index_derive_total[$__interval]))",
-      "file": "dashboards/general/batch-stuck-census.json",
-      "issues": [
-        "dashboard variables/macros require explicit expansion before shadow"
-      ],
-      "metrics": [
-        "omi_playback_index_derive_total"
-      ],
-      "owner_title": "Pipeline queues",
-      "owner_uid": "omi-batch-stuck-census",
-      "panel": {
-        "id": 123,
-        "title": "Playback index derives per hour, by outcome"
-      },
-      "pointer": "/panels/22/panels/3/targets/0/expr",
-      "scope": "normalized-omi-consumer-source-review"
-    },
-    {
       "expression": "max(omi_batch_pipeline_census_state_units{job=\"omi-cloud-run-application-metrics\",machine=\"memory_outbox\",state=\"pending\"})",
       "file": "dashboards/general/batch-stuck-census.json",
       "issues": [],
@@ -7713,7 +7722,7 @@
   ],
   "counts": {
     "explicit_bridge": 10,
-    "query_consumers": 500
+    "query_consumers": 501
   },
   "schema_version": 1,
   "source": "repository, not live Grafana export"

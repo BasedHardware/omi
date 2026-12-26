@@ -21,8 +21,9 @@ from functools import lru_cache
 from typing import Any
 
 from google.cloud import firestore
-from google.cloud.firestore_v1.base_query import FieldFilter
+from google.cloud.firestore_v1 import FieldFilter
 
+from config.refused_flag_rules import refuse_rule
 from database.redis_connection import create_bounded_redis_client
 from utils.staging_fence import PROD_FIRESTORE_PROJECT
 
@@ -211,9 +212,10 @@ def write_rule(
 
     ``expected`` is the rule the caller read (None when absent). When given, the write is refused with
     StaleRuleError if the stored rule has since changed, so a decision made on that snapshot cannot
-    overwrite a concurrent write.
+    overwrite a concurrent write. A rule for a key in ``config.refused_flag_rules`` is refused; deleting one is not.
     """
     if rule is not None:
+        refuse_rule(key)
         parse_platforms(rule.get('platforms', ()))
 
     @firestore.transactional

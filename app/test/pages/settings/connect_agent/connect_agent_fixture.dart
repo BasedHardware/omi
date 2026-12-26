@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import 'package:omi/backend/http/api/mcp_api.dart';
 import 'package:omi/backend/schema/mcp_api_key.dart';
 import 'package:omi/backend/schema/connector_access.dart';
 import 'package:omi/l10n/app_localizations.dart';
@@ -50,6 +51,10 @@ class FakeAgentBackend {
   int leadAgentReads = 0;
   final leadAgentWrites = <String?>[];
 
+  /// Answers Send Test; each call is counted in [leadAgentTests].
+  Future<LeadAgentTestResult> Function() leadAgentTest = () async => const LeadAgentTestResult(ok: true);
+  int leadAgentTests = 0;
+
   /// A Claude custom connector, granted through Claude's metadata-document client id.
   bool claudeConnected;
 
@@ -94,6 +99,10 @@ class FakeAgentBackend {
           if (failLeadAgent) throw Exception('offline');
           leadAgentWrites.add(keyId);
           return leadKeyId = keyId;
+        },
+        testLeadAgent: () {
+          leadAgentTests++;
+          return leadAgentTest();
         },
         loadGrants: () async {
           if (failLoad) throw Exception('offline');

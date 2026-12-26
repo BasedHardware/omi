@@ -6,7 +6,7 @@ record. The audio goes to Soniox and the words come back as lines the phone show
 recogniser returned nothing.
 
 Nothing is stored and no text is logged: this module never touches a conversation, a recording row,
-the transcript processor or the plan allowance. The record stays what batch makes of the audio the
+the transcript processor or usage accounting. Fallback admission reads the plan allowance. The record stays what batch makes of the audio the
 phone uploads. A failure here closes this connection only; capture is on other connections.
 
 Clock: the phone owns it. A line's ``start`` and ``end`` are seconds of audio counted from the first
@@ -21,7 +21,7 @@ with the capture connection).
 Limits: up to three app installs per account. Reconnecting replaces that install after cleanup. A connection
 closes when no audio arrives for ``IDLE_SECONDS``, and audio held while Soniox is dialled is bounded.
 
-Off, the endpoint refuses every connection.
+Outside the experiment, only eligible mobile batch accounts can open a display-only fallback.
 
 Deployment: production's load balancer has sent display traffic to the listen service since the
 2026-12-04 URL-map patch, in the same path rule as ``/v3/listen``, ``/v4/listen`` and ``/v4/web/listen``,
@@ -46,7 +46,14 @@ from fastapi.websockets import WebSocket, WebSocketDisconnect
 from prometheus_client import Counter
 
 from config import reliability_experiments
-from database.redis_db import get_async_redis_client
+from config.batch_live_preview import local_preview_batch_owned
+from database.redis_db import check_rate_limit, get_async_redis_client
+from database.users import get_user_private_cloud_sync_enabled, is_byok_active
+from routers.listen.local_preview import display_only_live_words_fallback_enabled
+from utils.byok import BYOK_HEADERS, get_byok_keys
+from utils.executors import db_executor, run_blocking
+from utils.observability.demand_cohort import DISPLAY_ONLY_CONNECTED
+from utils.subscription import has_transcription_credits
 from utils.async_tasks import create_named_task
 from utils.stt.live_failure import live_stt_socket_is_dead
 from utils.stt.provider_stream_end import begin_stream_close
@@ -237,6 +244,7 @@ class LiveWordsSession:
         self.codec = codec
         self.language = language
         self.decoder: Any = None
+        self.fallback_mode = False
         self.socket: Any = None
         self.opening: asyncio.Task[Any] | None = None
         self.sender: asyncio.Task[Any] | None = None
@@ -282,6 +290,12 @@ class LiveWordsSession:
     async def _receive(self) -> None:
         while self.stop_reason is None:
             now = time.monotonic()
+            if self.fallback_mode:
+                if not display_only_live_words_fallback_enabled():
+                    self.stop('disabled')
+                    break
+                if self.provider_opened_at is not None and now - self.provider_opened_at >= 10:
+                    self._meter(now)
             if now - self.last_audio_at >= IDLE_SECONDS:
                 self.stop('idle')
                 break
@@ -347,7 +361,13 @@ class LiveWordsSession:
             self.joiner.words,
         )
         await self._cut_retired(None)
-        code = {'replaced': CLOSE_REPLACED, 'idle': CLOSE_IDLE, 'client': 1000, 'bad_frame': 1008}.get(reason, 1011)
+        code = {
+            'replaced': CLOSE_REPLACED,
+            'idle': CLOSE_IDLE,
+            'client': 1000,
+            'bad_frame': 1008,
+            'disabled': 1008,
+        }.get(reason, 1011)
         try:
             await self.websocket.close(code=code, reason=reason)
         except Exception:
@@ -401,14 +421,22 @@ class LiveWordsSession:
             if raw is not None and not adopted:
                 await abort_replay_socket(raw, timeout=2)
 
+    def _meter(self, now: float) -> None:
+        if self.provider_opened_at is None:
+            return
+        seconds = max(0.0, now - self.provider_opened_at)
+        self.provider_opened_at = now
+        self.provider_seconds += seconds
+        OMI_LISTEN_LIVE_WORDS_SECONDS_TOTAL.inc(seconds)
+        if self.fallback_mode:
+            DISPLAY_ONLY_CONNECTED.inc(seconds)
+
     def _retire_provider(self, outcome: str | None) -> None:
         """Ask the open stream to finish and let go of it. The phone's connection is not touched."""
         socket, self.socket = self.socket, None
         if self.provider_opened_at is not None:
-            seconds = max(0.0, time.monotonic() - self.provider_opened_at)
-            self.provider_seconds += seconds
+            self._meter(time.monotonic())
             self.provider_opened_at = None
-            OMI_LISTEN_LIVE_WORDS_SECONDS_TOTAL.inc(seconds)
         if socket is None:
             return
         if outcome is not None:
@@ -590,11 +618,38 @@ async def _release_account_slot(redis: Any, key: str, token: str) -> None:
         logger.warning('live words slot release failed type=%s', type(error).__name__)
 
 
+def _admit_fallback(uid: str, websocket: WebSocket) -> None:
+    if not display_only_live_words_fallback_enabled():
+        raise WebSocketException(code=1008, reason='Live words are off')
+    try:
+        allowed, _, _ = check_rate_limit(uid, 'live_words:v4', 20, 300)
+    except Exception as error:
+        raise WebSocketException(code=1008, reason='Rate limited') from error
+    if not allowed:
+        raise WebSocketException(code=1008, reason='Rate limited')
+    try:
+        eligible = (
+            local_preview_batch_owned(uid)
+            and get_user_private_cloud_sync_enabled(uid)
+            and not get_byok_keys()
+            and not any(header in websocket.headers for header in BYOK_HEADERS.values())
+            and websocket.query_params.get('custom_stt') in (None, 'disabled')
+            and not is_byok_active(uid)
+            and has_transcription_credits(uid)
+        )
+    except Exception as error:
+        raise WebSocketException(code=1008, reason='Live words unavailable') from error
+    if not eligible:
+        raise WebSocketException(code=1008, reason='Live words unavailable')
+
+
 async def run_live_words(websocket: WebSocket, uid: str, *, language: str, sample_rate: int, codec: str) -> None:
     """The accepted-socket body of ``/v4/live-words``. Refuses before accepting when it cannot serve."""
     await reliability_experiments.warm(uid)
+    fallback_mode = False
     if not reliability_experiments.enabled(EXPERIMENT, uid):
-        raise WebSocketException(code=1008, reason='Live words are off')
+        await run_blocking(db_executor, _admit_fallback, uid, websocket)
+        fallback_mode = True
     if codec not in CODECS or sample_rate != SAMPLE_RATE or (codec == 'opus' and opuslib is None):
         raise WebSocketException(code=1008, reason='Unsupported audio format')
     device = device_key(websocket)
@@ -649,6 +704,7 @@ async def run_live_words(websocket: WebSocket, uid: str, *, language: str, sampl
                 logger.error('live words accept failed uid=%s error_type=%s', uid, type(error).__name__)
                 return
             session = LiveWordsSession(websocket, uid, device, codec, language)
+            session.fallback_mode = fallback_mode
             watcher = create_named_task(
                 _watch_account_slot(redis, key, pending, token, deadline, session), name='live_words_slot_watch'
             )

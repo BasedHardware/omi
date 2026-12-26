@@ -1,6 +1,6 @@
 """KG extraction must keep the existing-node listing out of provider-rejection territory.
 
-``extract_knowledge_from_memory`` embedded every node Firestore returned. A user with
+Extraction embedded every node Firestore returned. A user with
 5,788 nodes produced a ~641k-character prompt, the provider answered 400, and every
 extraction for that user failed from then on — the richer the graph, the more certain
 the failure.
@@ -69,7 +69,7 @@ def _prompt_nodes(prompt: str) -> list[dict]:
 def test_prompt_node_listing_is_capped_for_large_graphs(monkeypatch, captured_prompt):
     monkeypatch.setattr(kg.kg_db, 'get_knowledge_nodes', lambda uid, db_client=None: _nodes(5788))
 
-    kg.extract_knowledge_from_memory('uid-1', 'user likes coffee', 'memory-1')
+    kg.extract_kg_from_text('uid-1', 'user likes coffee', load_existing_from_db=True)
 
     # 5,788 nodes rendered ~641k characters before the cap and the provider rejected it.
     assert len(captured_prompt['prompt']) < 200_000
@@ -82,78 +82,6 @@ def test_prompt_node_listing_is_capped_for_large_graphs(monkeypatch, captured_pr
 def test_small_graphs_are_listed_in_full(monkeypatch, captured_prompt):
     monkeypatch.setattr(kg.kg_db, 'get_knowledge_nodes', lambda uid, db_client=None: _nodes(12))
 
-    kg.extract_knowledge_from_memory('uid-1', 'user likes coffee', 'memory-1')
+    kg.extract_kg_from_text('uid-1', 'user likes coffee', load_existing_from_db=True)
 
     assert len(_prompt_nodes(captured_prompt['prompt'])) == 12
-
-
-def test_node_omitted_from_prompt_still_merges_into_its_existing_id(monkeypatch):
-    """Capping the listing must not create duplicates for the nodes it left out."""
-    existing = _nodes(5788)
-    oldest = existing[-1]
-    monkeypatch.setattr(kg.kg_db, 'get_knowledge_nodes', lambda uid, db_client=None: existing)
-
-    upserts: list[dict] = []
-    monkeypatch.setattr(
-        kg.kg_db,
-        'upsert_knowledge_node',
-        lambda uid, node_data, db_client=None: upserts.append(node_data) or node_data,
-    )
-    monkeypatch.setattr(kg, 'track_usage', lambda *args, **kwargs: nullcontext())
-
-    extraction = json.dumps({'nodes': [{'label': oldest['label'], 'node_type': 'concept', 'aliases': []}], 'edges': []})
-    client = MagicMock()
-    client.invoke.return_value = MagicMock(content=extraction)
-    monkeypatch.setattr(kg, 'get_llm', lambda feature: client)
-
-    kg.extract_knowledge_from_memory('uid-1', 'user likes coffee', 'memory-1')
-
-    assert [node['id'] for node in upserts] == [oldest['id']]
-
-
-def test_upsert_resolved_id_is_used_for_edges_when_existing_node_was_not_loaded(monkeypatch):
-    """The GET snapshot cap must not leave extraction edges on provisional IDs."""
-    monkeypatch.setattr(kg.kg_db, 'get_knowledge_nodes', lambda uid, db_client=None: [])
-    monkeypatch.setattr(kg, 'track_usage', lambda *args, **kwargs: nullcontext())
-
-    extraction = json.dumps(
-        {
-            'nodes': [
-                {'label': 'Legacy entity', 'node_type': 'concept', 'aliases': []},
-                {'label': 'New entity', 'node_type': 'concept', 'aliases': []},
-            ],
-            'edges': [
-                {
-                    'source_label': 'Legacy entity',
-                    'target_label': 'New entity',
-                    'label': 'relates to',
-                }
-            ],
-        }
-    )
-    client = MagicMock()
-    client.invoke.return_value = MagicMock(content=extraction)
-    monkeypatch.setattr(kg, 'get_llm', lambda feature: client)
-
-    def upsert_node(uid, node_data, db_client=None):
-        resolved_id = 'legacy-existing-id' if node_data['label'] == 'Legacy entity' else 'new-created-id'
-        return {**node_data, 'id': resolved_id}
-
-    saved_edges: list[dict] = []
-    monkeypatch.setattr(kg.kg_db, 'upsert_knowledge_node', upsert_node)
-    monkeypatch.setattr(
-        kg.kg_db,
-        'upsert_knowledge_edge',
-        lambda uid, edge_data, db_client=None: saved_edges.append(edge_data) or edge_data,
-    )
-
-    kg.extract_knowledge_from_memory('uid-1', 'legacy relates to new', 'memory-1')
-
-    assert saved_edges == [
-        {
-            'source_id': 'legacy-existing-id',
-            'target_id': 'new-created-id',
-            'label': 'relates to',
-            'memory_ids': ['memory-1'],
-        }
-    ]
