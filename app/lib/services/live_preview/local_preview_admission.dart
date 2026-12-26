@@ -156,6 +156,7 @@ class LocalPreviewAdmission {
 
   void _latchTimeout(void Function(HeldPendantFrame frame)? send) {
     _cancelDeadline();
+    leftOutByTour = false;
     _report(LocalPreviewVerdictOutcome.timeout);
     _verdictPendingSince = null;
     _refusedForSocket = true;
@@ -261,6 +262,11 @@ class LocalPreviewAdmission {
   bool get refusedForSocketForTesting => _refusedForSocket;
   DateTime? _verdictPendingSince;
 
+  /// This socket has no grant only because the device tour was running when it opened, or started
+  /// on it. It stays the capture's socket after the tour, and the server sends it no live words.
+  /// Kept while a replacement socket waits for its verdict, so the words on screen don't blink.
+  bool leftOutByTour = false;
+
   // Per-socket verdict measurement (telemetry only; never changes routing).
   DateTime? _socketDeclaredAt;
   DateTime? _firstHeldAt;
@@ -320,7 +326,12 @@ class LocalPreviewAdmission {
   /// Frames still held from an unresolved earlier socket carry over and are
   /// resolved against this socket's verdict; a socket that did not ask is a
   /// refusal, so they are [send] to it now, before any newer frame.
-  void socketPublished({required bool declared, required void Function(HeldPendantFrame frame) send}) {
+  void socketPublished({
+    required bool declared,
+    required void Function(HeldPendantFrame frame) send,
+    bool duringTour = false,
+  }) {
+    if (!declared) leftOutByTour = duringTour;
     if (admitted) _set(false);
     _report(LocalPreviewVerdictOutcome.socketClosed); // An unsettled predecessor.
     _cancelDeadline();
@@ -370,6 +381,11 @@ class LocalPreviewAdmission {
       _flush(send);
     }
     if (effective != admitted) _set(effective);
+    // An undeclared socket's `ready` is no answer to a request.
+    if (socketDeclared && leftOutByTour) {
+      leftOutByTour = false;
+      onChanged();
+    }
     return effective;
   }
 
@@ -377,7 +393,8 @@ class LocalPreviewAdmission {
   /// Transcribe Later, kept on the phone…): this socket now streams like any
   /// other, so the preview hides and no later grant on it re-admits. Returns
   /// whether an admission was dropped.
-  bool refuseForSocket({required void Function(HeldPendantFrame frame) send}) {
+  bool refuseForSocket({required void Function(HeldPendantFrame frame) send, bool duringTour = false}) {
+    leftOutByTour = duringTour;
     _cancelDeadline();
     _refusedForSocket = true;
     _verdictPendingSince = null;
