@@ -309,7 +309,11 @@ def _create_or_update_persona(
     return persona
 
 
-async def add_twitter_to_persona(handle: str, persona_id: str, uid: str) -> bool:
+async def add_twitter_to_persona(handle: str, persona_id: str, uid: str, *, expected_uid: str | None = None) -> bool:
+    if not uid or not uid.strip():
+        return False
+    if expected_uid is not None and expected_uid != uid:
+        return False
     profile = await get_twitter_profile(handle)
     twitter = {
         "username": profile.profile,
