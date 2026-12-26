@@ -215,6 +215,8 @@ _ALLOWED_SCOPES: FrozenSet[tuple[str, str]] = frozenset(
         ('routers/developer.py', '_process_from_segments_inline'),
         # Admission clears the display projection when the underlying transcript is filtered.
         ('routers/developer_segments.py', 'admit_segments'),
+        # Only clears it: these notes were made from the whole text, before the deleted part was cut.
+        ('routers/developer_segments.py', 'outside_deleted_time'),
         ('utils/conversations/process_conversation.py', '<module>'),
         ('utils/conversations/process_conversation.py', '_process_conversation_steps'),
         ('utils/conversations/process_conversation.py', '_attach_client_projection'),
@@ -289,6 +291,7 @@ PINNED_REFERENCES: FrozenSet[Reference] = frozenset(
         Reference('routers/developer.py', '_FromSegmentsUpload', 'client_projection'),
         Reference('routers/developer.py', '_process_from_segments_inline', 'client_projection'),
         Reference('routers/developer_segments.py', 'admit_segments', 'client_processing'),
+        Reference('routers/developer_segments.py', 'outside_deleted_time', 'client_processing'),
         Reference('routers/conversations.py', '<module>', 'ClientProcessing'),
         Reference('models/conversation.py', 'ProcessConversationRequest', 'client_processing'),
         Reference('routers/conversations.py', '_accepted_client_projection', 'ClientProcessing'),
