@@ -6,6 +6,8 @@ cd "$(dirname "$0")/.."
 DERIVED="${1:-$PWD/build/start-measure}"
 mkdir -p "$(dirname "$DERIVED")"
 bash scripts/install_release_firebase_config.sh
+# Xcode wants this file before the build phase that writes it.
+cp ios/Config/Prod/GoogleService-Info.plist ios/Runner/GoogleService-Info.plist
 umask 077
 # Only support chat and the server address; analytics and every other service stay off.
 printf 'API_BASE_URL=https://api.omiapi.com/\nINTERCOM_APP_ID=%s\nINTERCOM_IOS_API_KEY=%s\n' \
