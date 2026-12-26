@@ -1603,6 +1603,65 @@ def opened(strict, monkeypatch):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize('when', ['new', 'before', 'during', 'missing_before', 'missing_during', 'unchanged'])
+@pytest.mark.parametrize('inline', [True, False])
+async def test_open_requires_current_corrections_before_generation_and_at_save(
+    opened, strict, monkeypatch, when, inline
+):
+    from database import conversations_v3_row_codec, review_store
+
+    path = ('users', 'synthetic', 'conversations', 'c')
+    edits = ('users', 'synthetic', 'transcript_corrections', 'c')
+    monkeypatch.setattr(review_store, 'client', lambda: strict)
+    monkeypatch.setattr(StrictFirestoreSnapshot, 'id', property(lambda s: 'c'), raising=False)
+    monkeypatch.setattr(store, 'decode_row', conversations_v3_row_codec.decode_row)
+
+    def apply(row, before):
+        row['has_transcript_corrections'] = True
+        if before is None:
+            row.pop('transcript_correction_overlay', None)
+            strict.rows.pop(edits, None)
+            return
+        entry = dict(
+            kind='transcript', segment_id='s', segment_index=0, start=0, before=before, after='new words', undone=False
+        )
+        if inline:
+            row['transcript_correction_overlay'] = {'source': [entry]}
+        else:
+            strict.rows[edits] = {'source': [entry]}
+
+    strict.rows[path]['structured']['overview'] = 'Earlier notes.'
+    if when != 'new':
+        apply(strict.rows[path], {'before': 'stale anchor', 'missing_before': None}.get(when, 'private words'))
+    initial = deepcopy(strict.rows[path])
+
+    def change(row):
+        if when in ('new', 'during', 'missing_during'):
+            apply(row, None if when == 'missing_during' else 'stale anchor')
+        if not inline and when in ('during', 'missing_during'):
+            assert row == initial  # The edit document alone changed.
+
+    generate = Mock(side_effect=change)
+    frame, row = await opened(generate)
+    if when == 'unchanged':
+        assert frame.startswith('done: ')
+        assert row['structured']['overview'] == 'Full notes.'
+        generate.assert_called_once()
+    else:
+        assert frame.startswith('error: ')
+        assert row['structured'] == initial['structured']
+        assert 'summary_covers_through' not in row
+        assert row['v3_process_pending'] is True
+        assert generate.call_count == int(when not in ('before', 'missing_before'))
+
+        # The failed attempt released its lease. Once the edit is readable, opening again works.
+        apply(row, 'private words')
+        retried, saved = await opened(lambda row: None)
+        assert retried.startswith('done: ')
+        assert saved['structured']['overview'] == 'Full notes.'
+
+
+@pytest.mark.asyncio
 async def test_notes_written_on_open_stand_when_a_pass_only_refreshed_the_row(opened):
     def refresh(row):
         row.update(

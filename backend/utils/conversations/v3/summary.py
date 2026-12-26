@@ -296,6 +296,8 @@ async def stream(
             token = None
             yield done(row)
             return
+        if not live:
+            writers.require_summary_projection(row)
         if row.get(policy.NATIVE_MANUAL_BINDING) is not None and not await run_blocking(
             db_executor, writers.admit_native_summary, uid, cid, token, snapshot.update_time
         ):

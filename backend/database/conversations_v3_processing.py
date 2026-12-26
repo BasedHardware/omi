@@ -212,6 +212,33 @@ def admit_native_summary(uid, cid, token, revision, *, firestore_client=None):
     return result
 
 
+def require_summary_projection(row):
+    # The display reader removes original_text on fallback. Never summarize that fallback.
+    if row.get('has_transcript_corrections'):
+        segments = row.get('transcript_segments')
+        if not segments or any('original_text' not in segment for segment in segments):
+            raise Conflict('summary_source_changed')
+
+
+def _check_summary_edits(uid, cid, current, before, tx, client):
+    if not current.get('has_transcript_corrections'):
+        return
+    if not before or not before.get('has_transcript_corrections'):
+        raise Conflict('summary_source_changed')
+    require_summary_projection(before)
+    if current.get('transcript_correction_overlay') is None:
+        # A legacy edit can change without touching the conversation's update time.
+        from utils.agent_capabilities.transcripts import apply_entries, load_entries, originals
+
+        segments = before['transcript_segments']
+        try:
+            edits = load_entries(uid, cid, firestore_client=client, transaction=tx)
+            if apply_entries(originals(segments), edits) != segments:
+                raise Conflict('summary_source_changed')
+        except (KeyError, TypeError, ValueError) as error:
+            raise Conflict('summary_source_changed') from error
+
+
 def _same_summary_input(before: dict, current: dict) -> bool:
     """A rewrite can change the ciphertext without changing the transcript."""
     missing = object()
@@ -279,6 +306,7 @@ def store_summary(
                 raise Conflict('summary_source_changed')
             tx.update(ref, {policy.LIVE_SUMMARY_FIELD: live_cache})
             return False
+        _check_summary_edits(uid, cid, current, summary_input, tx, client)
         if snapshot.update_time != revision:
             if summary_input is None:
                 raise Conflict('summary_source_changed')
