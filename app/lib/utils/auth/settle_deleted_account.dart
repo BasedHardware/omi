@@ -10,6 +10,7 @@ import 'package:omi/backend/http/api/account_deletion.dart';
 import 'package:omi/providers/capture_provider.dart';
 import 'package:omi/services/services.dart';
 import 'package:omi/services/wals/deleted_account_uids.dart';
+import 'package:omi/services/wals/legacy_pendant_cleanup.dart';
 import 'package:omi/services/wals/wal_interfaces.dart';
 import 'package:omi/utils/logger.dart';
 
@@ -48,6 +49,7 @@ Future<void> settleDeletedAccount(String uid, AccountStanding standing,
       }
     } else if (listed) {
       await audio().purgeAccountWals(uid);
+      await eraseLegacyPendantRecordings(uid);
       await endUnfinishedDeletion(uid);
     }
   } catch (error) {

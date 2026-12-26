@@ -23,6 +23,7 @@ import 'package:omi/models/user_usage.dart';
 import 'package:omi/services/auth/auth_token_result.dart';
 import 'package:omi/services/auth_service.dart';
 import 'package:omi/services/phone_first/phone_first.dart';
+import 'package:omi/services/wals/legacy_pendant_cleanup.dart';
 import 'package:omi/utils/logger.dart';
 import 'package:omi/utils/analytics/registry/events.g.dart' show PendantStopQuestionAnsweredReason;
 import 'package:omi/utils/platform/platform_manager.dart';
@@ -368,6 +369,7 @@ Future<bool> deletePermissionAndRecordings() async {
   if (response.statusCode != 200) return false;
   final data = wire.GeneratedUserStatusResponse.fromJson(jsonDecode(response.body) as Map<String, dynamic>);
   if (data.status != 'ok' || !current()) return false;
+  await eraseLegacyPendantRecordings(session.ownerUid);
   return true;
 }
 
