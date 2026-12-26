@@ -31,7 +31,7 @@
     "@conversationDeleteCloudWarning": {
         "description": "Warn before deleting a conversation from the cloud, after the list of related items. Undo is temporary."
     },
-    "deleteConversationMessage": "This also deletes its memories, tasks, and audio files.",
+    "deleteConversationMessage": "Its tasks, audio and memories are deleted too, except memories you wrote or edited.",
     "@deleteConversationMessage": {
         "description": "Message for delete confirmation dialog"
     },
@@ -11922,7 +11922,7 @@
             }
         }
     },
-    "deleteConversationsMessage": "This also deletes their memories, tasks, and audio files.",
+    "deleteConversationsMessage": "Their tasks, audio and memories are deleted too, except memories you wrote or edited.",
     "@deleteConversationsMessage": {
         "description": "Message of the confirm dialog for deleting several selected conversations"
     },
