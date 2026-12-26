@@ -507,9 +507,13 @@ route and cause of its first. A resumed Soniox job is not counted there.
 
 Before a chunk goes to a vendor, and before its reply is stored, workerd checks
 that nobody deleted its card. The check has one second.
-`omi_session_vendor_deletion_checks_total{stage,outcome="unavailable"}` counts
-checks without an answer: the chunk is tried again, and a reply that is already
-there is kept until shortly before the lease ends.
+`omi_session_vendor_deletion_checks_total{stage,outcome}` counts the checks that did not
+pass. `unavailable` is a check without an answer: the chunk is tried again, and a reply
+that is already there is kept until shortly before the lease ends. `send_blocked` is
+speech of a deleted card that is not cut from its recording yet, `span_overlap` a chunk
+that a cut covers in part, `span_unknown` a cut that cannot be compared with the chunk
+because its bounds or the capture clock are not usable, and `invalid_binding` a broken
+merge chain. These chunks wait and are asked about again.
 `omi_session_vendor_deletion_step_seconds{step,outcome}` shows where the time
 goes: `connection` (waiting for one of the two Postgres connections that this
 replica keeps for these checks),

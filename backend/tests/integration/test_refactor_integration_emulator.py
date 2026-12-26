@@ -5,6 +5,7 @@ from unittest.mock import Mock
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 import os
+from types import SimpleNamespace
 from urllib.parse import urlparse
 from uuid import uuid4
 
@@ -12,14 +13,25 @@ from google.auth.credentials import AnonymousCredentials
 from google.cloud import firestore
 import pytest
 
+from database import action_item_refresh
+from database import action_items
+from database import candidates
 from database import conversation_merge_jobs as merges
+from database import conversation_tombstones
 from database import conversations
+from models.candidate import CandidateCreate, SummaryTaskReference
+from models.conversation import Conversation
+from models.structured import ActionItem, Structured
 from utils.conversations import merge_conversations as worker
 from utils.conversations import merge_conversations_job as coordinator
+from utils.conversations import process_conversation
+from utils.conversations.processing_trigger import ProcessingTrigger
+from utils.llm import conversation_processing
 from utils import notification_dispatch
 from database import conversation_quiet_checks as checks
 from database import recording_sessions
 from database import review_overlay_merge
+from database import summary_task_links
 
 pytestmark = pytest.mark.integration
 
@@ -169,6 +181,192 @@ def test_stale_worker_cannot_move_corrections_after_lease_recovery(world, monkey
         not user.collection('conversations').document(cid).get().to_dict().get('transcript_corrections_moved_to')
         for cid in ('a', 'b')
     )
+
+
+@pytest.mark.parametrize('deleted', ['a', 'b'])
+def test_a_source_deleted_after_the_last_check_keeps_its_text_out_of_the_merge(world, monkeypatch, deleted):
+    client, owner, user = world
+    job, claimed, target = seed_merge(world)
+    marker = user.collection('deleted_conversations').document(deleted)
+    marker.set({'client_session_id': None})
+    with pytest.raises(Exception, match='Merge source deleted'):
+        review_overlay_merge.transfer(
+            owner,
+            ['a', 'b'],
+            target.id,
+            placements=[[0], [1]],
+            firestore_client=client,
+            merge_job_id=job['job_id'],
+            merge_lease_epoch=claimed['lease_epoch'],
+        )
+    assert client.collection(merges.COLLECTION).document(job['job_id']).get().to_dict()['phase'] == 'source_retraction'
+    assert all(
+        not user.collection('conversations').document(cid).get().to_dict().get('transcript_corrections_moved_to')
+        for cid in ('a', 'b')
+    )
+    monkeypatch.setattr(merges, '_now', lambda: datetime.now(timezone.utc) + merges.LEASE + timedelta(seconds=1))
+    # The merged conversation got its notes before the transfer, so it has tasks of its own.
+    living = 'b' if deleted == 'a' else 'a'
+    tasks = user.collection('action_items')
+    wrote, later = datetime.now(timezone.utc), datetime.now(timezone.utc) + timedelta(minutes=1)
+
+    def task(name, cid, *words, fields=None, **edit):
+        row = {
+            'description': 'synthetic',
+            'conversation_id': cid,
+            'source': 'conversation',
+            'completed': False,
+            'created_at': wrote - timedelta(seconds=1),  # The notes stamp it, before the writer.
+            'updated_at': wrote,
+            'provenance': [{'kind': 'conversation', 'id': cid, 'transcript_segment_ids': list(words)}],
+            **(fields or {}),
+        }
+        tasks.document(name).set(row)
+        if edit:
+            tasks.document(name).update({**edit, 'updated_at': later})
+        return tasks.document(name).get().to_dict()
+
+    done = {'completed': True, 'completed_at': later}
+    own = {
+        'own-a': task('own-a', 'a', 'a'),
+        'own-b': task('own-b', 'b', 'b'),
+        'own-done': task('own-done', living, living, **done),
+    }
+    for name, words in (('living', [living]), ('deleted', [deleted]), ('both', ['a', 'b']), ('unnamed', [])):
+        task(f'untouched-{name}', target.id, *words)
+        task(f'done-{name}', target.id, *words, **done)
+        task(f'edited-{name}', target.id, *words, description='synthetic edit')
+    task('added-by-hand', target.id, fields={'source': 'manual', 'provenance': None})
+    task('accepted', target.id, living, fields={'candidate_id': 'synthetic'})
+    task('removed-by-owner', target.id, living, deleted=True)
+    for module in (action_items, conversations, conversation_tombstones):
+        monkeypatch.setattr(module, 'db', client)
+    monkeypatch.setattr(worker, 'firestore_db', client)
+    for name in (
+        'MemoryService',
+        'delete_conversation_audio_files',
+        'delete_vector',
+        'delete_action_item_vectors_batch',
+    ):
+        monkeypatch.setattr(worker, name, Mock())
+    monkeypatch.setattr(worker, '_erase_later', dict)
+    count = lambda outcome: action_item_refresh.UNDONE.labels(outcome)._value.get()
+    before = {outcome: count(outcome) for outcome in ('deleted', 'kept', 'kept_unknown')}
+    reminders = Mock()
+    monkeypatch.setattr(worker, '_cancel_open_dated_task_reminders', reminders)
+    delete = action_items.delete_action_items_for_conversation
+    monkeypatch.setattr(action_items, 'delete_action_items_for_conversation', Mock(side_effect=RuntimeError('stopped')))
+    assert coordinator.reconcile(job['job_id'], firestore_client=client) == 'cleanup_pending'
+    assert target.get().exists and tasks.document('untouched-living').get().to_dict()['deleted']
+    monkeypatch.setattr(action_items, 'delete_action_items_for_conversation', delete)
+    monkeypatch.setattr(merges, '_now', lambda: datetime.now(timezone.utc) + merges.LEASE * 2 + timedelta(seconds=2))
+    assert coordinator.reconcile(job['job_id'], firestore_client=client) == 'rolled_back'
+    first, again = ({row['id'] for row in call.args[1]} for call in reminders.call_args_list)
+    assert first == again and len(first) == 9
+    assert not target.get().exists and marker.get().exists
+    assert {outcome: count(outcome) - before[outcome] for outcome in before} == {
+        'deleted': 8,
+        'kept': 4,
+        'kept_unknown': 2,
+    }
+    left = {row.id: row.to_dict() for row in tasks.stream()}
+    assert {name: left.pop(name) for name in own} == own
+    # What the owner did not touch goes. What they did stays, unless it repeats the deleted words.
+    stays = {'done-living', 'edited-living', 'done-unnamed', 'edited-unnamed', 'added-by-hand', 'accepted'}
+    assert set(left) == stays
+    assert all(row['conversation_id'] is None for row in left.values())
+    assert left['done-living']['completed'] and left['edited-living']['description'] == 'synthetic edit'
+    assert user.collection('conversations').document(living).get().to_dict()['status'] == 'completed'
+
+
+def test_a_rollback_knows_an_untouched_task_as_the_notes_store_it(world, monkeypatch):
+    """The notes stamp ``created_at`` before the writer stamps ``updated_at``: that is not an edit."""
+    client, owner, user = world
+    _job, _claimed, target = seed_merge(world)
+    for module in (action_items, conversation_tombstones):
+        monkeypatch.setattr(module, 'db', client)
+    for name in (
+        'delete_action_item_vectors_batch',
+        'emit_product_event',
+        'send_action_item_data_message',
+        'submit_with_context',
+        'sync_action_item_reminder',
+        'upsert_action_item_vectors_batch',
+    ):
+        monkeypatch.setattr(process_conversation, name, Mock())
+    monkeypatch.setattr(conversation_processing, 'finish_notes_contract', lambda structured, **_: structured)
+    prefix = SimpleNamespace(transcript_body='synthetic', context='synthetic')
+    found = [ActionItem(description=f'synthetic {cid}', source_segment_ids=[cid]) for cid in ('a', 'b')]
+    notes = conversation_processing._finish_shaped_notes(
+        Structured(title='synthetic', overview='synthetic', action_items=found),
+        prefix,
+        False,
+        'UTC',
+        uid=owner,
+        words=1,
+    )
+    now = datetime.now(timezone.utc)
+    process_conversation._write_action_items(
+        owner,
+        Conversation(
+            id=target.id,
+            created_at=now,
+            started_at=now,
+            finished_at=now,
+            structured=notes,
+            transcript_segments=target.get().to_dict()['transcript_segments'],
+        ),
+        ProcessingTrigger.MERGE,
+    )
+    rows = {row.to_dict()['description']: row for row in user.collection('action_items').stream()}
+    assert rows['synthetic a'].get('created_at') < rows['synthetic a'].get('updated_at')
+    action_items.update_action_item(owner, rows['synthetic b'].id, {'description': 'synthetic edit'})
+    going = action_item_refresh.undo_merge(owner, target.id, from_deleted=lambda _task: False, firestore_client=client)
+    assert [row['id'] for row in going] == [rows['synthetic a'].id]
+    kept = action_items.get_action_item(owner, rows['synthetic b'].id)
+    assert kept['description'] == 'synthetic edit' and kept['conversation_id'] is None
+
+
+def test_a_rollback_keeps_a_task_its_owner_already_had_from_another_conversation(world, monkeypatch):
+    """The owner adds a task from the merged summary, and already has the same one from an unrelated conversation."""
+    client, owner, user = world
+    job, _claimed, target = seed_merge(world)
+    user.collection('task_intelligence_control').document('state').set({'account_generation': 1})
+    row = {'description': 'synthetic task', 'completed': False}
+    target.update({'structured': {'title': 'synthetic', 'action_items': [row]}})
+    for module in (action_items, candidates, conversations, conversation_tombstones):
+        monkeypatch.setattr(module, 'db', client)
+    monkeypatch.setattr(summary_task_links, 'get_firestore_client', lambda: client)
+
+    def add(cid, words, summary_item=None):
+        proposal = CandidateCreate.model_validate(
+            {
+                'subject_kind': 'task',
+                'proposed_action': 'create',
+                'capture_confidence': 1,
+                'ownership_confidence': 1,
+                'source_surface': 'conversation',
+                'evidence_refs': [
+                    {'kind': 'conversation', 'id': cid, 'scope': 'canonical', 'transcript_segment_ids': words}
+                ],
+                'task_change': {'description': 'synthetic task'},
+            }
+        )
+        suggested = candidates.create_candidate(owner, proposal, idempotency_key=cid, account_generation=1)
+        candidates.resolve_task_candidate(
+            owner, suggested.candidate_id, account_generation=1, summary_item=summary_item
+        )
+
+    add('unrelated', ['u1'])
+    chosen = SummaryTaskReference(conversation_id=target.id, action_item_index=0, expected_description='synthetic task')
+    add(target.id, ['b'], chosen)
+    (had,) = [item.to_dict() for item in user.collection('action_items').stream()]
+    assert had['conversation_id'] == target.id and {ref['id'] for ref in had['provenance']} == {'unrelated', target.id}
+    user.collection('deleted_conversations').document('a').set({'client_session_id': None})
+    says = worker._says_deleted_words(owner, target.id, ['a', 'b'])
+    assert action_item_refresh.undo_merge(owner, target.id, from_deleted=says, firestore_client=client) == []
+    (left,) = [item.to_dict() for item in user.collection('action_items').stream()]
+    assert left['conversation_id'] is None and left['description'] == 'synthetic task'
 
 
 def test_preexisting_partial_merge_receipt_fences_new_admission(world):

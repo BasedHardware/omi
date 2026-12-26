@@ -76,7 +76,7 @@ import database.summary_ready_push as summary_db
 from database.account_deletion_marker import account_deletion_blocks_user_work
 import utils.other.retention_push_config as push_config
 import utils.other.retention_push_rule as push_rule
-from utils import omi_flags
+from utils import mass_sends, omi_flags
 from utils.executors import db_executor, run_blocking
 from utils.notification_dispatch import NotificationIntent, NotificationKind, dispatch_notification
 from utils.product_telemetry import emit_product_event, get_server_posthog_client
@@ -675,6 +675,11 @@ async def run_first_week_silence_push(now: Optional[datetime] = None) -> Optiona
                 in_hour.append((uid, user))
             else:
                 outcomes[refusal] += 1
+        if in_hour:
+            skip = await run_blocking(db_executor, mass_sends.skips)
+            if left_out := sum(skip(uid) for uid, _user in in_hour):
+                outcomes['mass_send_skipped'] = left_out
+            in_hour = [(uid, user) for uid, user in in_hour if not skip(uid)]
         in_hour.sort(key=lambda item: _tick_order(item[0], now))
     start = 0
     while start < len(in_hour):

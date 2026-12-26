@@ -17,6 +17,7 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:omi/backend/preferences_quarantine.dart';
+import 'package:omi/backend/recording_choices.dart';
 import 'package:omi/backend/recording_park_preferences.dart';
 import 'package:omi/backend/schema/app.dart';
 import 'package:omi/backend/schema/bt_device/bt_device.dart';
@@ -32,6 +33,7 @@ import 'package:omi/services/devices/discovery/device_locator.dart' show Transpo
 import 'package:omi/services/experiments/pendant_absence.dart';
 import 'package:omi/services/wals/legacy_pause_filter.dart';
 import 'package:omi/services/wals/wal_coverage_waits.dart' show WalCoverageFileStore;
+import 'package:omi/utils/analytics/analytics_choice.dart';
 import 'package:omi/utils/logger.dart';
 import 'package:omi/utils/off_ui_isolate.dart';
 import 'package:omi/utils/conversation_cache_decode.dart';
@@ -149,6 +151,7 @@ class SharedPreferencesUtil {
     if (!PhysicalQualification.enabled) await PreferenceQuarantine.restoreThenPrune(_preferences!);
     _appsListRevision++;
     if (!PhysicalQualification.enabled) await _quarantineBootSettings();
+    await AnalyticsChoice.load(_preferences!);
     await _migrateAppearanceDefault();
     await _migratePendantReconnectNudgeCap(_preferences!);
     _mirrorNativeAuthToken = mirrorNativeAuthToken ?? Platform.isAndroid;
@@ -895,10 +898,13 @@ class SharedPreferencesUtil {
     return wasOn;
   }
 
-  // Double tap behavior: 0 = end conversation (default), 1 = pause/mute, 2 = star ongoing conversation
+  // Double tap behavior: 0 = end conversation (default), 1 = pause/mute, 2 = star ongoing conversation,
+  // 3 = ask Omi / Lead Agent (disables single tap).
   int get doubleTapAction => getInt('doubleTapAction');
   set doubleTapAction(int value) => unawaited(saveDoubleTapAction(value));
   Future<bool> saveDoubleTapAction(int value) => saveInt('doubleTapAction', value);
+
+  bool get doubleTapAsks => doubleTapAction == 3;
 
   // Keep backward compatibility
   bool get doubleTapPausesMuting => doubleTapAction == 1;
@@ -1188,10 +1194,6 @@ class SharedPreferencesUtil {
   String gptCompletionCache(String key) => getString('gptCompletionCache:$key');
 
   setGptCompletionCache(String key, String value) => saveString('gptCompletionCache:$key', value);
-
-  bool get optInAnalytics => getBool('optInAnalytics');
-
-  set optInAnalytics(bool value) => saveBool('optInAnalytics', value);
 
   bool get optInEmotionalFeedback => getBool('optInEmotionalFeedback');
 
@@ -2124,15 +2126,17 @@ class SharedPreferencesUtil {
     // "Use a Different Account" resets even device settings. The pending owner belongs to the
     // recording index and must survive until its stamp commits. The upload identity is the phone's,
     // not the account's: recordings still waiting here are refused under any other.
-    // The reconnect display cap also belongs to this installation across accounts.
+    // The reconnect display cap also belongs to this installation across accounts, and so does the
+    // analytics choice: "off" stays off, also for the next account, until someone turns it on.
     final kept = {
       ...keep,
       ownerStampPendingKey,
       deviceIdHashKey,
       deviceIdHashPinnedKey,
-      _pendantReconnectNudgeLastShownKey
+      _pendantReconnectNudgeLastShownKey,
+      AnalyticsChoice.key,
     };
-    for (final key in prefs.getKeys().difference(kept)) {
+    for (final key in prefs.getKeys().difference(kept).difference(await recordingChoicesToKeep())) {
       if (isRecordingWaitsKey(key)) continue;
       final removal = prefs.remove(key);
       _noteAccountBtDevice(key);
