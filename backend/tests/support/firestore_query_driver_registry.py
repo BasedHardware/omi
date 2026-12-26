@@ -219,7 +219,7 @@ BODY_DIGEST = {
     'database.conversations_v3._oldest_pending': 'e2da208a3dcbae7d7c7c59335883b422e27dc71c9cfae51568883aa452bcfc57',
     'database.conversations_v3._pending_started_between': 'af14329acd9cc36912cc6202c2e3a3db8d90acd3cf1aa4633a03df6c5c292a77',
     'database.conversations_v3.record_blocked': '6b2b866396550223961f9d200e4a6381dc35816bc95115c43887ba431a2f0c26',
-    'database.conversations_v3.commit_projection': '939a2d53c9afe8b90fc4b2dc76291650504d8b376d1e58ac056d840b66a8fc99',
+    'database.conversations_v3.commit_projection': '4eadd72ecf6ff40ac6f00e864f1178e20659025a2ad5b66a67e0e236993a6f27',
     'services.first_week_summary_closeout.durable_outcome_counts': '2d897eaed1ab4b371b208b10e3297bf4f02d7090f0c4f82aa97b25bf8c2d20a2',
     'database.batch_pipeline_conversation_purge_scans._claim': 'fa8b615ce3c7e54c72b26017c4f9bf4b2e83b7a227a554dc03f8ad3b70d4ca7d',
     'database.batch_privacy_dead_letter_stock.publish_dead_letter_stock': '95836f087ba8b4a8087b7b15f85c14f4f370844024fa786fff25a0d761d90617',
@@ -4437,7 +4437,9 @@ for entry in (
         'Re-reviewed 2026-12-16: source receipt recordings whose untrusted claims all target quarantined rows '
         'mirror pre_pairing_quarantined, home_hidden_reason, and pre_pairing_quarantine_expires_at from the already-loaded plan; no new query. '
         'Re-reviewed 2026-12-26: a commit reads the tombstones of the recordings that join a conversation, by ID in one '
-        'more BatchGet of its transaction; at most one per loaded recording, none if nothing joins, no new query.',
+        'more BatchGet of its transaction; at most one per loaded recording, none if nothing joins, no new query. '
+        'Re-reviewed 2026-12-26: with DELETED_TIME_MODE=on the commit reads one more document by ID, the deleted time of '
+        'the account, and compares it; off and count read nothing, no new query.',
         expect_observed=False,
         body_digest=BODY_DIGEST['database.conversations_v3.commit_projection'],
     ),
