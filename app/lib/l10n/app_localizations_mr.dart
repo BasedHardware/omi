@@ -4697,7 +4697,7 @@ class AppLocalizationsMr extends AppLocalizations {
   String get localStorageEnabled => 'स्थानिक संग्रहण सक्षम केला';
 
   @override
-  String get localStorageDisabled => 'स्थानिक संग्रहण अक्षम केला';
+  String get localStorageDisabled => 'मागील 7 दिवस निवडले आहे.';
 
   @override
   String failedToUpdateSettings(String error) {
@@ -4722,7 +4722,7 @@ class AppLocalizationsMr extends AppLocalizations {
 
   @override
   String get storeAudioDescription =>
-      'अलीकडील संभाषणे फोनवरून लगेच प्ले होतात. Omi मागील 7 दिवसांच्या रेकॉर्डिंग्ज, कमाल 2 GB पर्यंत, ठेवते आणि अपलोड न झालेला ऑडिओ नेहमी ठेवते. सर्व काही ठेवण्यासाठी “नेहमी” निवडा.';
+      'मागील 7 दिवस साधारणपणे 2 GB पर्यंतचे अलीकडील ऑडिओ ठेवते. पुष्टी न झालेल्या क्लाउड कॉपीशिवाय ऑडिओ जास्त काळ राहू शकतो. नेहमी निवडल्यास सेव्ह केलेल्या रेकॉर्डिंगची स्वयंचलित काढणी बंद होते.';
 
   @override
   String get cloudStorageEnabled => 'क्लाउड संग्रहण सक्षम केला';
@@ -12051,7 +12051,16 @@ class AppLocalizationsMr extends AppLocalizations {
 
   @override
   String autoRemoveSyncedCopiesDays(int days) {
-    return 'सिंक केलेल्या प्रती $days दिवसांनंतर हटवल्या जातात';
+    String _temp0 = intl.Intl.pluralLogic(
+      days,
+      locale: localeName,
+      other: 'सिंक केलेल्या प्रती $days दिवसांनंतर काढल्या जाऊ शकतात.',
+      many: 'सिंक केलेल्या प्रती $days दिवसांनंतर काढल्या जाऊ शकतात.',
+      few: 'सिंक केलेल्या प्रती $days दिवसांनंतर काढल्या जाऊ शकतात.',
+      two: 'सिंक केलेल्या प्रती $days दिवसांनंतर काढल्या जाऊ शकतात.',
+      one: 'सिंक केलेल्या प्रती $days दिवसानंतर काढल्या जाऊ शकतात.',
+    );
+    return '$_temp0';
   }
 
   @override
@@ -16055,10 +16064,10 @@ class AppLocalizationsMr extends AppLocalizations {
   String get localAudioKeepAlways => 'नेहमी';
 
   @override
-  String get localAudioKeepRecentSubtitle => 'अलीकडील संभाषणे लगेच प्ले होतात. कमाल 2 GB.';
+  String get localAudioKeepRecentSubtitle => 'जागा कमी असल्यास Omi ऑडिओ लवकर काढू शकते.';
 
   @override
-  String get localAudioKeepAlwaysSubtitle => 'प्रत्येक रेकॉर्डिंग या फोनवर राहते.';
+  String get localAudioKeepAlwaysSubtitle => 'सेव्ह केलेली रेकॉर्डिंग आपोआप काढली जाणार नाहीत.';
 
   @override
   String get syncCardNoNewRecordings => 'सिंक करण्यासाठी नवीन रेकॉर्डिंग नाहीत';
@@ -16068,7 +16077,16 @@ class AppLocalizationsMr extends AppLocalizations {
 
   @override
   String localAudioKeepDays(int days) {
-    return '$days दिवस';
+    String _temp0 = intl.Intl.pluralLogic(
+      days,
+      locale: localeName,
+      other: '$days दिवस',
+      many: '$days दिवस',
+      few: '$days दिवस',
+      two: '$days दिवस',
+      one: '$days दिवस',
+    );
+    return '$_temp0';
   }
 
   @override
@@ -16078,14 +16096,14 @@ class AppLocalizationsMr extends AppLocalizations {
   String get localAudioKeepCurrentSubtitle => 'तुमची सध्याची सेटिंग. बदलण्यासाठी खालीलपैकी एक निवडा.';
 
   @override
-  String get localAudioKeepRecentConfirmTitle => 'फक्त मागील 7 दिवस ठेवायचे?';
+  String get localAudioKeepRecentConfirmTitle => 'मागील 7 दिवसांवर स्विच करायचे?';
 
   @override
   String get localAudioKeepRecentConfirmMessage =>
-      '7 दिवसांपेक्षा जुना ऑडिओ या फोनवरून काढला जाईल. तुमची संभाषणे राहतील आणि Omi क्लाउडमध्ये ठेवलेला ऑडिओही तिथेच राहील.';
+      'Omi आता काही ऑडिओ काढू शकते. पुष्टी न झालेल्या क्लाउड कॉपीशिवाय रेकॉर्डिंग 7 दिवसांपेक्षा जास्त काळ राहू शकतात. तुमची संभाषणे आणि क्लाउड कॉपी बदलणार नाहीत.';
 
   @override
-  String get localAudioKeepRecentConfirmAction => 'जुना ऑडिओ काढा';
+  String get localAudioKeepRecentConfirmAction => 'मागील 7 दिवसांवर स्विच करा';
 
   @override
   String homeLockedTitle(int count) {

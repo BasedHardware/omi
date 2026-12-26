@@ -14,6 +14,7 @@ import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/services/wals.dart';
 import 'package:omi/services/wals/live_wal_receipt.dart';
 import 'package:omi/services/wals/mobile_batch_buffer.dart';
+import 'package:omi/services/wals/retention_permit.dart';
 import 'package:omi/services/wals/wal_cold_history.dart';
 import 'package:omi/services/wals/wal_history_summary.dart';
 import 'package:omi/services/wals/wal_sqlite_index.dart';
@@ -835,8 +836,13 @@ class WalFileManager {
   }
 
   static Future<WalCleanupResult?> cleanupBatch(int generation, List<List<Object?>> rows, Map<String, int> counts,
-          {bool reclaim = false}) =>
-      _sqliteIsolate(WalSqliteOp.cleanupBatch, _sqlitePath!, [generation, rows, counts, reclaim]);
+      {bool reclaim = false, bool automatic = false}) async {
+    Future<WalCleanupResult?> submit(SendPort? permit) =>
+        _sqliteIsolate(WalSqliteOp.cleanupBatch, _sqlitePath!, [generation, rows, counts, reclaim, permit]);
+    if (!automatic && !reclaim) return submit(null);
+    if (SharedPreferencesUtil().unlimitedLocalStorageEnabled) return null;
+    return RetentionPermit.run(submit);
+  }
 
   static Future<List<int?>> cleanupLengths(List<String?> paths, {required bool existenceOnly}) =>
       _sqliteIsolate(WalSqliteOp.cleanupLengths, _sqlitePath!, [paths, existenceOnly]);

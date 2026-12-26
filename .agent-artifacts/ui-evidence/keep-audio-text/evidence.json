@@ -1,0 +1,19 @@
+{
+  "version": 1,
+  "images": [
+    {
+      "file": "001-mobile-ios-keep-audio-settings.png",
+      "platform": "mobile-ios",
+      "description": "Keep audio on phone page with the new sentence, rendered by a widget test",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "002-mobile-ios-keep-audio-dialog.png",
+      "platform": "mobile-ios",
+      "description": "Dialog before switching to Last 7 days with the new sentence, rendered by a widget test",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    }
+  ]
+}

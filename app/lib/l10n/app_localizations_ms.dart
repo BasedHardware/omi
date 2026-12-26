@@ -4702,7 +4702,7 @@ class AppLocalizationsMs extends AppLocalizations {
   String get localStorageEnabled => 'Storan tempatan diaktifkan';
 
   @override
-  String get localStorageDisabled => 'Storan tempatan dinyahaktifkan';
+  String get localStorageDisabled => '7 hari terakhir dipilih.';
 
   @override
   String failedToUpdateSettings(String error) {
@@ -4727,7 +4727,7 @@ class AppLocalizationsMs extends AppLocalizations {
 
   @override
   String get storeAudioDescription =>
-      'Perbualan terkini boleh dimainkan serta-merta daripada telefon anda. Omi menyimpan rakaman 7 hari terakhir, sehingga 2 GB, dan sentiasa menyimpan audio yang belum dimuat naik. Pilih “Sentiasa” untuk menyimpan semuanya.';
+      '7 hari terakhir biasanya menyimpan sehingga 2 GB audio terkini. Audio tanpa salinan awan yang disahkan mungkin kekal lebih lama. Sentiasa mematikan pengalihan keluar automatik rakaman yang disimpan.';
 
   @override
   String get cloudStorageEnabled => 'Storan awan diaktifkan';
@@ -12068,7 +12068,16 @@ class AppLocalizationsMs extends AppLocalizations {
 
   @override
   String autoRemoveSyncedCopiesDays(int days) {
-    return 'Salinan tersegerak dipadam selepas $days hari';
+    String _temp0 = intl.Intl.pluralLogic(
+      days,
+      locale: localeName,
+      other: 'Salinan yang disegerakkan mungkin dialih keluar selepas $days hari.',
+      many: 'Salinan yang disegerakkan mungkin dialih keluar selepas $days hari.',
+      few: 'Salinan yang disegerakkan mungkin dialih keluar selepas $days hari.',
+      two: 'Salinan yang disegerakkan mungkin dialih keluar selepas $days hari.',
+      one: 'Salinan yang disegerakkan mungkin dialih keluar selepas $days hari.',
+    );
+    return '$_temp0';
   }
 
   @override
@@ -16091,10 +16100,10 @@ class AppLocalizationsMs extends AppLocalizations {
   String get localAudioKeepAlways => 'Sentiasa';
 
   @override
-  String get localAudioKeepRecentSubtitle => 'Perbualan terkini boleh dimainkan serta-merta. Sehingga 2 GB.';
+  String get localAudioKeepRecentSubtitle => 'Omi mungkin mengalih keluar audio lebih awal jika ruang tidak mencukupi.';
 
   @override
-  String get localAudioKeepAlwaysSubtitle => 'Setiap rakaman kekal pada telefon ini.';
+  String get localAudioKeepAlwaysSubtitle => 'Rakaman yang disimpan tidak akan dialih keluar secara automatik.';
 
   @override
   String get syncCardNoNewRecordings => 'Tiada rakaman baharu untuk disegerakkan';
@@ -16104,7 +16113,16 @@ class AppLocalizationsMs extends AppLocalizations {
 
   @override
   String localAudioKeepDays(int days) {
-    return '$days hari';
+    String _temp0 = intl.Intl.pluralLogic(
+      days,
+      locale: localeName,
+      other: '$days hari',
+      many: '$days hari',
+      few: '$days hari',
+      two: '$days hari',
+      one: '$days hari',
+    );
+    return '$_temp0';
   }
 
   @override
@@ -16114,14 +16132,14 @@ class AppLocalizationsMs extends AppLocalizations {
   String get localAudioKeepCurrentSubtitle => 'Tetapan semasa anda. Pilih salah satu di bawah untuk mengubahnya.';
 
   @override
-  String get localAudioKeepRecentConfirmTitle => 'Simpan 7 hari terakhir sahaja?';
+  String get localAudioKeepRecentConfirmTitle => 'Tukar kepada 7 hari terakhir?';
 
   @override
   String get localAudioKeepRecentConfirmMessage =>
-      'Audio yang lebih lama daripada 7 hari akan dialih keluar daripada telefon ini. Perbualan anda akan kekal, begitu juga audio yang disimpan Omi dalam awan.';
+      'Omi mungkin mengalih keluar beberapa audio sekarang. Rakaman tanpa salinan awan yang disahkan mungkin kekal lebih lama daripada 7 hari. Perbualan dan salinan awan anda tidak akan berubah.';
 
   @override
-  String get localAudioKeepRecentConfirmAction => 'Alih keluar audio lama';
+  String get localAudioKeepRecentConfirmAction => 'Tukar kepada 7 hari terakhir';
 
   @override
   String homeLockedTitle(int count) {

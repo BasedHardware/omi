@@ -5428,7 +5428,7 @@
     "@localStorageEnabled": {
         "description": "localStorageEnabled label"
     },
-    "localStorageDisabled": "Локална складишта је онемогућена",
+    "localStorageDisabled": "Изабрано Последњих 7 дана.",
     "@localStorageDisabled": {
         "description": "localStorageDisabled label"
     },
@@ -5462,7 +5462,7 @@
     "@on": {
         "description": "Toggle state label when enabled"
     },
-    "storeAudioDescription": "Недавни разговори се одмах пуштају са телефона. Оми чува последњих 7 дана, до 2 GB, и увек чува звук који још није отпремљен. Изаберите „Увек“ да бисте чували све.",
+    "storeAudioDescription": "Последњих 7 дана обично чува до 2 GB недавног звука. Звук без потврђене копије у облаку може остати дуже. Увек искључује аутоматско уклањање сачуваних снимака.",
     "@storeAudioDescription": {
         "description": "storeAudioDescription label"
     },
@@ -11074,7 +11074,7 @@
     "exportingAllData": "Извоз ваших података… Држите Omi отвореним; велики налози могу потрајати неколико минута.",
     "transcriptSpeakerCount": "{count, plural, =1{1 govornik} other{Govornika: {count}}}",
     "autoRemoveSyncedCopiesTitle": "Аутоматски уклони синхронизоване копије",
-    "autoRemoveSyncedCopiesDays": "Синхронизоване копије се бришу после {days} дана",
+    "autoRemoveSyncedCopiesDays": "{days, plural, one{Синхронизоване копије могу бити уклоњене након {days} дана.} two{Синхронизоване копије могу бити уклоњене након {days} дана.} few{Синхронизоване копије могу бити уклоњене након {days} дана.} many{Синхронизоване копије могу бити уклоњене након {days} дана.} other{Синхронизоване копије могу бити уклоњене након {days} дана.}}",
     "autoRemoveSyncedCopiesDescription": "Брише локалне копије {days} дана после синхронизације. Облачне копије се задржавају.",
     "speakerLabelLinesLabeled": "{count, plural, =1{Означен 1 ред} other{Означено редова: {count}}}",
     "speakerLabelVoiceStatus": "{state, select, learned{Глас је научен} pending{Учење гласа…} disabled{Чување гласа је искључено} other{Глас још није научен}}",
@@ -12292,12 +12292,12 @@
     "pairingClosedCheckNear": "Приближите уређај телефону и покушајте поново.",
     "pairingPickerClosed": "Прозор за упаривање је затворен.",
     "syncCardNoNewRecordings": "Нема нових снимака за синхронизацију",
-    "localAudioKeepRecentConfirmTitle": "Задржати само последњих 7 дана?",
+    "localAudioKeepRecentConfirmTitle": "Пребацити на Последњих 7 дана?",
     "pairingSetupFailed": "Подешавање није завршено. Држите уређај близу телефона и покушајте поново.",
     "consentPromiseOpenSource": "Оми је отвореног кода, па свако може да провери шта ради.",
     "deviceCatchUpFromOmi": "са вашег Омија",
     "paywallTrialSavePercent": "Уштедите {percent}%",
-    "localAudioKeepDays": "{days} дана",
+    "localAudioKeepDays": "{days, plural, one{{days} дан} two{{days} дана} few{{days} дана} many{{days} дана} other{{days} дана}}",
     "permissionPrimingNotificationsSample": "Ваш разговор са Семом: 3 подсетника за слање",
     "firstMemoryListeningDevice": "Слушање преко уређаја Оми",
     "permissionPrimingBackgroundTitle": "Нека Оми ради у позадини",
@@ -12313,7 +12313,7 @@
     "uploadsNotGoingThrough": "Отпремање не успева",
     "pairingAddDeviceHint": "Укључите уређај и приближите га телефону, па додирните „Додај уређај“.",
     "pairingAddDevice": "Додај уређај",
-    "localAudioKeepRecentConfirmMessage": "Звук старији од 7 дана биће уклоњен са овог телефона. Разговори остају, као и звук који Оми чува у облаку.",
+    "localAudioKeepRecentConfirmMessage": "Omi може сада уклонити неки звук. Снимци без потврђене копије у облаку могу остати дуже од 7 дана. Ваши разговори и копије у облаку се неће променити.",
     "speakerClipPlay": "Пусти исечак на {time}",
     "syncDetailsCouldNotUpload": "Није отпремљено",
     "firstMemoryFreeTalkPhone": "Само причајте. За сада Оми слуша преко телефона.",
@@ -12321,11 +12321,11 @@
     "deviceUploadingQueue": "отпрема се {duration}",
     "voiceProfileRecordingInProgress": "Оми тренутно снима разговор. Отворите га на врху екрана Почетна и додирните „Заврши разговор“, па се вратите да научите Оми свом гласу.",
     "speakerClipStop": "Заустави исечак",
-    "localAudioKeepAlwaysSubtitle": "Сви снимци остају на овом телефону.",
+    "localAudioKeepAlwaysSubtitle": "Сачувани снимци неће бити аутоматски уклоњени.",
     "firstMemoryTranscriptPlaceholder": "Ваше речи ће се појављивати овде док говорите.",
     "pairingPickerUnavailable": "Прозор за упаривање није могао да се отвори. Покушајте поново за тренутак.",
     "pairingLookingForDevice": "Тражимо ваш уређај…",
-    "localAudioKeepRecentConfirmAction": "Уклони старији звук",
+    "localAudioKeepRecentConfirmAction": "Пребаци на Последњих 7 дана",
     "firstMemoryMicrophoneNeeded": "Омију је потребан микрофон да би вас чуо.",
     "firstMemoryAllowMicrophone": "Дозволи микрофон",
     "permissionPrimingLocationSample": "Кафа са Семом · Центар града",
@@ -12342,7 +12342,7 @@
     "consentPromiseDeleteAnytime": "У било ком тренутку можете да обришете било који разговор или све своје податке.",
     "permissionPrimingNotificationsTitle": "Примите подсетнике чим буду спремни",
     "pairingConnected": "Повезано",
-    "localAudioKeepRecentSubtitle": "Недавни разговори се одмах пуштају. До 2 GB.",
+    "localAudioKeepRecentSubtitle": "Omi може уклонити звук раније ако је простор при крају.",
     "playbackSkipForward": "Напред {seconds} секунди",
     "voiceProfileNotesOnTheWay": "Ваше белешке стижу на почетни екран",
     "permissionPrimingNotificationsBody": "Оми шаље сажетке разговора, подсетнике за задатке и одговоре из ваших апликација. Ово можете да промените у подешавањима у било ком тренутку.",

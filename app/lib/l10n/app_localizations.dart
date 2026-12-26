@@ -8919,10 +8919,10 @@ abstract class AppLocalizations {
   /// **'Local storage enabled'**
   String get localStorageEnabled;
 
-  /// localStorageDisabled label
+  /// Success after selecting Last 7 days.
   ///
   /// In en, this message translates to:
-  /// **'Local storage disabled'**
+  /// **'Last 7 days selected.'**
   String get localStorageDisabled;
 
   /// failedToUpdateSettings message
@@ -8961,10 +8961,10 @@ abstract class AppLocalizations {
   /// **'On'**
   String get on;
 
-  /// Footer under the two 'Keep audio on phone' choices, explaining what each keeps.
+  /// Explain the two retention choices for saved originals.
   ///
   /// In en, this message translates to:
-  /// **'Recent conversations play instantly from your phone. Omi keeps the last 7 days, up to 2 GB, and always keeps audio that hasn\'t uploaded yet. Choose Always to keep everything.'**
+  /// **'Last 7 days usually keeps up to 2 GB of recent audio. Audio without a confirmed cloud copy may stay longer. Always turns off automatic removal of saved recordings.'**
   String get storeAudioDescription;
 
   /// cloudStorageEnabled label
@@ -21684,7 +21684,7 @@ abstract class AppLocalizations {
   /// Subtitle for the auto-remove toggle showing the retention window
   ///
   /// In en, this message translates to:
-  /// **'Synced copies deleted after {days} days'**
+  /// **'{days, plural, one{Synced copies may be removed after {days} day.} two{Synced copies may be removed after {days} days.} few{Synced copies may be removed after {days} days.} many{Synced copies may be removed after {days} days.} other{Synced copies may be removed after {days} days.}}'**
   String autoRemoveSyncedCopiesDays(int days);
 
   /// Footer description for the auto-remove synced copies setting
@@ -28272,13 +28272,13 @@ abstract class AppLocalizations {
   /// Subtitle under the 'Last 7 days' choice for keeping audio on the phone.
   ///
   /// In en, this message translates to:
-  /// **'Recent conversations play instantly. Up to 2 GB.'**
+  /// **'Omi may remove audio sooner if space runs low.'**
   String get localAudioKeepRecentSubtitle;
 
   /// Subtitle under the 'Always' choice for keeping audio on the phone.
   ///
   /// In en, this message translates to:
-  /// **'Every recording stays on this phone.'**
+  /// **'Saved recordings won’t be removed automatically.'**
   String get localAudioKeepAlwaysSubtitle;
 
   /// Offline Sync status card title when the only recordings left on the phone are backup copies of conversations that are already saved: calm, with no claim that everything has uploaded.
@@ -28296,7 +28296,7 @@ abstract class AppLocalizations {
   /// 'Keep audio on phone' row value and current-setting label for an older install that removes synced audio after a number of days. {days} is a whole number like 30.
   ///
   /// In en, this message translates to:
-  /// **'{days} days'**
+  /// **'{days, plural, one{{days} day} two{{days} days} few{{days} days} many{{days} days} other{{days} days}}'**
   String localAudioKeepDays(int days);
 
   /// 'Keep audio on phone' row value and current-setting label for an older install that keeps synced audio on the phone until the user deletes it.
@@ -28311,22 +28311,22 @@ abstract class AppLocalizations {
   /// **'Your current setting. Choose one below to change it.'**
   String get localAudioKeepCurrentSubtitle;
 
-  /// Confirmation dialog title before switching 'Keep audio on phone' to 'Last 7 days', which removes older audio from the phone.
+  /// Ask to change the retention policy.
   ///
   /// In en, this message translates to:
-  /// **'Keep only the last 7 days?'**
+  /// **'Switch to Last 7 days?'**
   String get localAudioKeepRecentConfirmTitle;
 
-  /// Confirmation dialog message before switching to 'Last 7 days': older audio leaves the phone; conversations and cloud copies are kept.
+  /// Possible immediate removal on this phone only.
   ///
   /// In en, this message translates to:
-  /// **'Audio older than 7 days will be removed from this phone. Your conversations stay, and any audio Omi keeps in the cloud stays there.'**
+  /// **'Omi may remove some audio now. Recordings without a confirmed cloud copy may stay longer than 7 days. Your conversations and cloud copies won’t change.'**
   String get localAudioKeepRecentConfirmMessage;
 
-  /// Destructive confirm button in the 'Keep only the last 7 days?' dialog.
+  /// Confirm switching to Last 7 days.
   ///
   /// In en, this message translates to:
-  /// **'Remove older audio'**
+  /// **'Switch to Last 7 days'**
   String get localAudioKeepRecentConfirmAction;
 
   /// Title of the one Home row that stands for everything over the plan's limit on a day: locked conversations and held recordings together, so the noun is 'recording' for both. {count} is how many.

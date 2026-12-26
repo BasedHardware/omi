@@ -5428,7 +5428,7 @@
     "@localStorageEnabled": {
         "description": "localStorageEnabled label"
     },
-    "localStorageDisabled": "Мясцовае сховіще выключана",
+    "localStorageDisabled": "Выбрана «Апошнія 7 дзён».",
     "@localStorageDisabled": {
         "description": "localStorageDisabled label"
     },
@@ -5462,7 +5462,7 @@
     "@on": {
         "description": "Toggle state label when enabled"
     },
-    "storeAudioDescription": "Апошнія размовы імгненна прайграваюцца з тэлефона. Omi захоўвае запісы за апошнія 7 дзён (да 2 ГБ) і заўсёды захоўвае аўдыя, якое яшчэ не загружана. Выберыце «Заўсёды», каб захоўваць усё.",
+    "storeAudioDescription": "«Апошнія 7 дзён» звычайна захоўвае да 2 ГБ нядаўняга аўдыя. Аўдыя без пацверджанай копіі ў воблаку можа захоўвацца даўжэй. «Заўсёды» адключае аўтаматычнае выдаленне захаваных запісаў.",
     "@storeAudioDescription": {
         "description": "storeAudioDescription label"
     },
@@ -11074,7 +11074,7 @@
     "exportingAllData": "Экспарт вашых даных… Не закрывайце Omi; вялікія ўліковыя запісы могуць патрабаваць некалькі хвілін.",
     "transcriptSpeakerCount": "{count, plural, =1{1 удзельнік} other{Удзельнікаў: {count}}}",
     "autoRemoveSyncedCopiesTitle": "Аўтаматычна выдаляць сінхранізаваныя копіі",
-    "autoRemoveSyncedCopiesDays": "Сінхранізаваныя копіі выдаляюцца праз {days} дзён",
+    "autoRemoveSyncedCopiesDays": "{days, plural, one{Сінхранізаваныя копіі могуць быць выдалены праз {days} дзень.} two{Сінхранізаваныя копіі могуць быць выдалены праз {days} дні.} few{Сінхранізаваныя копіі могуць быць выдалены праз {days} дні.} many{Сінхранізаваныя копіі могуць быць выдалены праз {days} дзён.} other{Сінхранізаваныя копіі могуць быць выдалены праз {days} дзён.}}",
     "autoRemoveSyncedCopiesDescription": "Выдаляе лакальныя копіі праз {days} дзён пасля сінхранізацыі. Воблачныя копіі захоўваюцца.",
     "speakerLabelLinesLabeled": "{count, plural, =1{Пазначаны 1 радок} other{Пазначана радкоў: {count}}}",
     "speakerLabelVoiceStatus": "{state, select, learned{Голас запомнены} pending{Вывучэнне голасу…} disabled{Захаванне голасу выключана} other{Голас яшчэ не вывучаны}}",
@@ -12292,12 +12292,12 @@
     "pairingClosedCheckNear": "Паднясіце прыладу да тэлефона і паспрабуйце яшчэ раз.",
     "pairingPickerClosed": "Акно спалучэння закрыта.",
     "syncCardNoNewRecordings": "Няма новых запісаў для сінхранізацыі",
-    "localAudioKeepRecentConfirmTitle": "Захоўваць толькі апошнія 7 дзён?",
+    "localAudioKeepRecentConfirmTitle": "Перайсці на «Апошнія 7 дзён»?",
     "pairingSetupFailed": "Не ўдалося завяршыць наладжванне. Трымайце прыладу побач з тэлефонам і паспрабуйце яшчэ раз.",
     "consentPromiseOpenSource": "Omi мае адкрыты зыходны код, таму кожны можа праверыць, як ён працуе.",
     "deviceCatchUpFromOmi": "з вашага Omi",
     "paywallTrialSavePercent": "Зэканомце {percent}%",
-    "localAudioKeepDays": "{days} дзён",
+    "localAudioKeepDays": "{days, plural, one{{days} дзень} two{{days} дні} few{{days} дні} many{{days} дзён} other{{days} дзён}}",
     "permissionPrimingNotificationsSample": "Ваша размова з Sam: 3 напаміны, якія трэба адправіць",
     "firstMemoryListeningDevice": "Слухае праз ваш Omi",
     "permissionPrimingBackgroundTitle": "Пакіньце Omi працаваць у фонавым рэжыме",
@@ -12313,7 +12313,7 @@
     "uploadsNotGoingThrough": "Не ўдаецца загрузіць",
     "pairingAddDeviceHint": "Уключыце прыладу і трымайце яе побач з тэлефонам, затым націсніце «Дадаць прыладу».",
     "pairingAddDevice": "Дадаць прыладу",
-    "localAudioKeepRecentConfirmMessage": "Аўдыя, старэйшае за 7 дзён, будзе выдалена з гэтага тэлефона. Вашы размовы застануцца, як і ўсе копіі ў воблаку, якія захоўвае Omi.",
+    "localAudioKeepRecentConfirmMessage": "Omi можа выдаліць частку аўдыя зараз. Запісы без пацверджанай копіі ў воблаку могуць захоўвацца даўжэй за 7 дзён. Вашы размовы і воблачныя копіі не зменяцца.",
     "speakerClipPlay": "Прайграць фрагмент з {time}",
     "syncDetailsCouldNotUpload": "Не ўдалося загрузіць",
     "firstMemoryFreeTalkPhone": "Проста гаварыце. Пакуль Omi слухае праз ваш тэлефон.",
@@ -12321,11 +12321,11 @@
     "deviceUploadingQueue": "Загружаецца {duration}",
     "voiceProfileRecordingInProgress": "Omi зараз запісвае размову. Адкрыйце яе ўверсе на старонцы «Галоўная» і націсніце «Завяршыць размову», а потым вярніцеся, каб навучыць Omi вашаму голасу.",
     "speakerClipStop": "Спыніць фрагмент",
-    "localAudioKeepAlwaysSubtitle": "Усе запісы застаюцца на гэтым тэлефоне.",
+    "localAudioKeepAlwaysSubtitle": "Захаваныя запісы не будуць выдаляцца аўтаматычна.",
     "firstMemoryTranscriptPlaceholder": "Вашы словы будуць з'яўляцца тут, пакуль вы гаворыце.",
     "pairingPickerUnavailable": "Не ўдалося адкрыць акно спалучэння. Паспрабуйце яшчэ раз праз хвіліну.",
     "pairingLookingForDevice": "Пошук вашай прылады…",
-    "localAudioKeepRecentConfirmAction": "Выдаліць старэйшае аўдыя",
+    "localAudioKeepRecentConfirmAction": "Перайсці на «Апошнія 7 дзён»",
     "firstMemoryMicrophoneNeeded": "Omi патрэбны мікрафон, каб вас чуць.",
     "firstMemoryAllowMicrophone": "Дазволіць доступ да мікрафона",
     "permissionPrimingLocationSample": "Кава з Sam · Цэнтр горада",
@@ -12342,7 +12342,7 @@
     "consentPromiseDeleteAnytime": "Выдаляйце любую размову або ўсе свае даныя ў любы час.",
     "permissionPrimingNotificationsTitle": "Атрымлівайце напаміны адразу, як яны будуць гатовыя",
     "pairingConnected": "Падключана",
-    "localAudioKeepRecentSubtitle": "Апошнія размовы прайграваюцца імгненна. Да 2 ГБ.",
+    "localAudioKeepRecentSubtitle": "Omi можа выдаліць аўдыя раней, калі месца будзе мала.",
     "playbackSkipForward": "Наперад на {seconds} секунд",
     "voiceProfileNotesOnTheWay": "Вашы нататкі ўжо адпраўляюцца на галоўную",
     "permissionPrimingNotificationsBody": "Omi дасылае зводкі размоў, напаміны пра задачы і адказы з вашых праграм. Гэта можна змяніць у наладах у любы час.",

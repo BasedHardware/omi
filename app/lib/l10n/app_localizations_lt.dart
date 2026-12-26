@@ -4688,7 +4688,7 @@ class AppLocalizationsLt extends AppLocalizations {
   String get localStorageEnabled => 'Vietinė saugykla įjungta';
 
   @override
-  String get localStorageDisabled => 'Vietinė saugykla išjungta';
+  String get localStorageDisabled => 'Pasirinkta Paskutinės 7 dienos.';
 
   @override
   String failedToUpdateSettings(String error) {
@@ -4713,7 +4713,7 @@ class AppLocalizationsLt extends AppLocalizations {
 
   @override
   String get storeAudioDescription =>
-      'Naujausių pokalbių galite klausytis iškart telefone. Omi išsaugo paskutinių 7 dienų įrašus (iki 2 GB) ir visada saugo dar neįkeltą garsą. Pasirinkite „Visada“, kad išsaugotumėte viską.';
+      'Paskutinės 7 dienos paprastai išsaugo iki 2 GB naujausių garso įrašų. Garso įrašai be patvirtintos kopijos debesyje gali išlikti ilgiau. Visada išjungia automatinį išsaugotų įrašų pašalinimą.';
 
   @override
   String get cloudStorageEnabled => 'Debesų saugykla įjungta';
@@ -12064,7 +12064,16 @@ class AppLocalizationsLt extends AppLocalizations {
 
   @override
   String autoRemoveSyncedCopiesDays(int days) {
-    return 'Sinchronizuotos kopijos ištrinamos po $days dienų';
+    String _temp0 = intl.Intl.pluralLogic(
+      days,
+      locale: localeName,
+      other: 'Sinchronizuotos kopijos gali būti pašalintos po $days dienų.',
+      many: 'Sinchronizuotos kopijos gali būti pašalintos po $days dienų.',
+      few: 'Sinchronizuotos kopijos gali būti pašalintos po $days dienų.',
+      two: 'Sinchronizuotos kopijos gali būti pašalintos po $days dienų.',
+      one: 'Sinchronizuotos kopijos gali būti pašalintos po $days dienos.',
+    );
+    return '$_temp0';
   }
 
   @override
@@ -16074,10 +16083,10 @@ class AppLocalizationsLt extends AppLocalizations {
   String get localAudioKeepAlways => 'Visada';
 
   @override
-  String get localAudioKeepRecentSubtitle => 'Naujausių pokalbių galite klausytis iškart. Iki 2 GB.';
+  String get localAudioKeepRecentSubtitle => 'Omi gali pašalinti garso įrašus anksčiau, jei trūksta vietos.';
 
   @override
-  String get localAudioKeepAlwaysSubtitle => 'Visi įrašai lieka šiame telefone.';
+  String get localAudioKeepAlwaysSubtitle => 'Išsaugoti įrašai nebus automatiškai pašalinti.';
 
   @override
   String get syncCardNoNewRecordings => 'Nėra naujų įrašų, kuriuos reikėtų sinchronizuoti';
@@ -16087,7 +16096,16 @@ class AppLocalizationsLt extends AppLocalizations {
 
   @override
   String localAudioKeepDays(int days) {
-    return '$days dienų';
+    String _temp0 = intl.Intl.pluralLogic(
+      days,
+      locale: localeName,
+      other: '$days dienų',
+      many: '$days dienų',
+      few: '$days dienos',
+      two: '$days dienos',
+      one: '$days diena',
+    );
+    return '$_temp0';
   }
 
   @override
@@ -16098,14 +16116,14 @@ class AppLocalizationsLt extends AppLocalizations {
       'Dabartinis nustatymas. Pasirinkite vieną iš parinkčių, kad jį pakeistumėte.';
 
   @override
-  String get localAudioKeepRecentConfirmTitle => 'Palikti tik paskutinių 7 dienų įrašus?';
+  String get localAudioKeepRecentConfirmTitle => 'Perjungti į Paskutinės 7 dienos?';
 
   @override
   String get localAudioKeepRecentConfirmMessage =>
-      'Senesni nei 7 dienų garso įrašai bus pašalinti iš šio telefono. Pokalbiai liks, o Omi debesyje saugomi garso įrašai taip pat liks ten.';
+      'Omi gali pašalinti kai kuriuos garso įrašus dabar. Įrašai be patvirtintos kopijos debesyje gali išlikti ilgiau nei 7 dienas. Jūsų pokalbiai ir kopijos debesyje nepasikeis.';
 
   @override
-  String get localAudioKeepRecentConfirmAction => 'Pašalinti senesnius garso įrašus';
+  String get localAudioKeepRecentConfirmAction => 'Perjungti į Paskutinės 7 dienos';
 
   @override
   String homeLockedTitle(int count) {

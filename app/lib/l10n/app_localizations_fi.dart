@@ -4691,7 +4691,7 @@ class AppLocalizationsFi extends AppLocalizations {
   String get localStorageEnabled => 'Paikallinen tallennustila käytössä';
 
   @override
-  String get localStorageDisabled => 'Paikallinen tallennustila pois käytöstä';
+  String get localStorageDisabled => 'Viimeiset 7 päivää valittu.';
 
   @override
   String failedToUpdateSettings(String error) {
@@ -4716,7 +4716,7 @@ class AppLocalizationsFi extends AppLocalizations {
 
   @override
   String get storeAudioDescription =>
-      'Viimeisimmät keskustelut toistuvat heti puhelimestasi. Omi säilyttää viimeisten 7 päivän tallenteet, enintään 2 Gt, ja keskeneräiset lataukset aina. Valitse Aina, jos haluat säilyttää kaiken.';
+      'Viimeiset 7 päivää säilyttää yleensä enintään 2 Gt viimeisintä ääntä. Ääni, jolla ei ole vahvistettua pilvikopiota, voi säilyä pidempään. Aina poistaa tallennettujen äänitteiden automaattisen poiston käytöstä.';
 
   @override
   String get cloudStorageEnabled => 'Pilvitallennustila käytössä';
@@ -12046,7 +12046,16 @@ class AppLocalizationsFi extends AppLocalizations {
 
   @override
   String autoRemoveSyncedCopiesDays(int days) {
-    return 'Synkronoidut kopiot poistetaan $days päivän jälkeen';
+    String _temp0 = intl.Intl.pluralLogic(
+      days,
+      locale: localeName,
+      other: 'Synkronoidut kopiot voidaan poistaa $days päivän kuluttua.',
+      many: 'Synkronoidut kopiot voidaan poistaa $days päivän kuluttua.',
+      few: 'Synkronoidut kopiot voidaan poistaa $days päivän kuluttua.',
+      two: 'Synkronoidut kopiot voidaan poistaa $days päivän kuluttua.',
+      one: 'Synkronoidut kopiot voidaan poistaa $days päivän kuluttua.',
+    );
+    return '$_temp0';
   }
 
   @override
@@ -16055,10 +16064,10 @@ class AppLocalizationsFi extends AppLocalizations {
   String get localAudioKeepAlways => 'Aina';
 
   @override
-  String get localAudioKeepRecentSubtitle => 'Viimeisimmät keskustelut toistuvat heti. Enintään 2 Gt.';
+  String get localAudioKeepRecentSubtitle => 'Omi voi poistaa ääntä aikaisemmin, jos tilaa on vähän.';
 
   @override
-  String get localAudioKeepAlwaysSubtitle => 'Kaikki tallenteet säilyvät tässä puhelimessa.';
+  String get localAudioKeepAlwaysSubtitle => 'Tallennettuja äänitteitä ei poisteta automaattisesti.';
 
   @override
   String get syncCardNoNewRecordings => 'Ei uusia tallenteita synkronoitavaksi';
@@ -16068,7 +16077,16 @@ class AppLocalizationsFi extends AppLocalizations {
 
   @override
   String localAudioKeepDays(int days) {
-    return '$days päivää';
+    String _temp0 = intl.Intl.pluralLogic(
+      days,
+      locale: localeName,
+      other: '$days päivää',
+      many: '$days päivää',
+      few: '$days päivää',
+      two: '$days päivää',
+      one: '$days päivä',
+    );
+    return '$_temp0';
   }
 
   @override
@@ -16078,14 +16096,14 @@ class AppLocalizationsFi extends AppLocalizations {
   String get localAudioKeepCurrentSubtitle => 'Nykyinen asetuksesi. Muuta sitä valitsemalla jokin vaihtoehto alta.';
 
   @override
-  String get localAudioKeepRecentConfirmTitle => 'Säilytetäänkö vain viimeiset 7 päivää?';
+  String get localAudioKeepRecentConfirmTitle => 'Vaihda asetukseen Viimeiset 7 päivää?';
 
   @override
   String get localAudioKeepRecentConfirmMessage =>
-      'Yli 7 päivää vanha ääni poistetaan tästä puhelimesta. Keskustelusi säilyvät, samoin kaikki ääni, jonka Omi säilyttää pilvessä.';
+      'Omi voi poistaa osan äänestä nyt. Äänitteet, joilla ei ole vahvistettua pilvikopiota, voivat säilyä yli 7 päivää. Keskustelusi ja pilvikopiosi eivät muutu.';
 
   @override
-  String get localAudioKeepRecentConfirmAction => 'Poista vanhemmat äänitallenteet';
+  String get localAudioKeepRecentConfirmAction => 'Vaihda asetukseen Viimeiset 7 päivää';
 
   @override
   String homeLockedTitle(int count) {

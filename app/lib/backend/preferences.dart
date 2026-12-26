@@ -33,6 +33,7 @@ import 'package:omi/services/devices/connectors/device_connection.dart' show Dev
 import 'package:omi/services/devices/discovery/device_locator.dart' show TransportKind;
 import 'package:omi/services/experiments/pendant_absence.dart';
 import 'package:omi/services/wals/legacy_pause_filter.dart';
+import 'package:omi/services/wals/retention_permit.dart';
 import 'package:omi/services/wals/wal_coverage_waits.dart' show WalCoverageFileStore;
 import 'package:omi/utils/analytics/analytics_choice.dart';
 import 'package:omi/utils/logger.dart';
@@ -146,6 +147,7 @@ class SharedPreferencesUtil {
   }
 
   static Future<void> init({FlutterSecureStorage? secureStorage, bool? mirrorNativeAuthToken}) async {
+    final previousStore = _preferences;
     _conversationCacheReadSession++;
     _cachedConversationsGeneration++;
     _confirmedConversationDeletes.clear();
@@ -154,6 +156,7 @@ class SharedPreferencesUtil {
     _appsListRevision++;
     if (!PhysicalQualification.enabled) await _quarantineBootSettings();
     await AnalyticsChoice.load(_preferences!);
+    if (!identical(_preferences, previousStore)) _instance._rejectedAutoRemove = null;
     await _migrateAppearanceDefault();
     await _migratePendantReconnectNudgeCap(_preferences!);
     _mirrorNativeAuthToken = mirrorNativeAuthToken ?? Platform.isAndroid;
@@ -609,6 +612,7 @@ class SharedPreferencesUtil {
   /// Picks up values written natively (the Dart cache doesn't see those otherwise).
   static Future<void> reload() async {
     await _preferences?.reload();
+    _instance._rejectedAutoRemove = null;
   }
 
   int get pendantPagesStored => getInt('pendantPagesStored');
@@ -1244,16 +1248,77 @@ class SharedPreferencesUtil {
 
   set permissionStoreRecordingsEnabled(bool value) => saveBool('permissionStoreRecordingsEnabled', value);
 
-  bool get unlimitedLocalStorageEnabled => getBool('unlimitedLocalStorageEnabled');
+  // SharedPreferences changes its cache before the platform confirms the write.
+  ({bool always, String policy})? _savingRetention;
+  bool get savingAudioRetention => _savingRetention != null || _savingAutoRemove != null;
+  bool get retentionWriteRejected => _rejectedAutoRemove != null;
+  bool get unlimitedLocalStorageEnabled => _savingRetention?.always ?? getBool('unlimitedLocalStorageEnabled');
+
+  Future<void> chooseAudioRetention({required bool always}) async {
+    final prefs = _preferences;
+    if (prefs == null || savingAudioRetention) throw StateError('Storage settings unavailable');
+    final oldAlways = prefs.getBool('unlimitedLocalStorageEnabled');
+    final oldPolicy = prefs.getString('localAudioRetention');
+    _savingRetention = (always: oldAlways ?? false, policy: oldPolicy ?? '');
+    RetentionPermit.cancel();
+    try {
+      // Write the shorter policy under the protection of Always before releasing it.
+      if (!always && oldPolicy != localAudioRecent) {
+        if (!await prefs.setString('localAudioRetention', localAudioRecent)) throw StateError('Storage write failed');
+      }
+      if (always || oldAlways == true) {
+        if (!await prefs.setBool('unlimitedLocalStorageEnabled', always)) throw StateError('Storage write failed');
+      }
+    } catch (_) {
+      // Restore just the affected keys, including absence, without reloading
+      // unrelated in-flight preferences.
+      await Future.wait([
+        if (prefs.getBool('unlimitedLocalStorageEnabled') != oldAlways)
+          oldAlways == null
+              ? prefs.remove('unlimitedLocalStorageEnabled')
+              : prefs.setBool('unlimitedLocalStorageEnabled', oldAlways),
+        if (prefs.getString('localAudioRetention') != oldPolicy)
+          oldPolicy == null ? prefs.remove('localAudioRetention') : prefs.setString('localAudioRetention', oldPolicy),
+      ]);
+      rethrow;
+    } finally {
+      _savingRetention = null;
+    }
+  }
 
   /// Auto-remove synced phone-local recording copies after [autoRemoveSyncedCopiesDays].
   /// Default ON for new users (no stored value): cloud storage keeps the data, the
   /// local file is only a safety copy. Existing installs are pinned OFF once by
   /// [migrateAutoRemoveSyncedCopiesDefault] so upgrading users keep today's
   /// keep-everything behaviour until they opt in.
-  bool get autoRemoveSyncedCopies => getBool('autoRemoveSyncedCopies', defaultValue: true);
+  bool? _savingAutoRemove;
+  bool? _rejectedAutoRemove;
 
-  set autoRemoveSyncedCopies(bool value) => saveBool('autoRemoveSyncedCopies', value);
+  bool get autoRemoveSyncedCopies =>
+      _savingAutoRemove ?? _rejectedAutoRemove ?? getBool('autoRemoveSyncedCopies', defaultValue: true);
+
+  set autoRemoveSyncedCopies(bool value) => setAutoRemoveSyncedCopies(value);
+
+  Future<bool> setAutoRemoveSyncedCopies(bool value) async {
+    if (savingAudioRetention) return false;
+    final saved = autoRemoveSyncedCopies;
+    _savingAutoRemove = saved;
+    RetentionPermit.cancel();
+    try {
+      if (await saveBool('autoRemoveSyncedCopies', value)) {
+        _rejectedAutoRemove = null;
+        return true;
+      }
+    } catch (_) {
+      // A platform failure can leave only the Dart cache changed.
+    } finally {
+      _savingAutoRemove = null;
+    }
+    // Keep showing the last confirmed value. Do not reload unrelated keys or
+    // enable a sweep until a retry succeeds or we read the store again.
+    _rejectedAutoRemove = saved;
+    return false;
+  }
 
   /// One-time split of the auto-remove default, decided on the FIRST launch
   /// that runs this build. `onboardingCompleted == true` can only mean "an
@@ -1292,8 +1357,11 @@ class SharedPreferencesUtil {
   /// legacy behaviour (Auto-Remove Synced Copies) that upgraded installs keep. "Always" is
   /// [unlimitedLocalStorageEnabled], under either policy.
   static const localAudioRecent = 'recent';
-  String get localAudioRetention => getString('localAudioRetention');
-  set localAudioRetention(String value) => saveString('localAudioRetention', value);
+  String get localAudioRetention => _savingRetention?.policy ?? getString('localAudioRetention');
+  set localAudioRetention(String value) {
+    if (value != localAudioRetention) RetentionPermit.cancel();
+    saveString('localAudioRetention', value);
+  }
 
   /// The 7-day / 2 GB policy governs this install's confirmed audio ("Always" is off).
   bool get localAudioRecentPolicy => localAudioRetention == localAudioRecent && !unlimitedLocalStorageEnabled;
@@ -1316,9 +1384,15 @@ class SharedPreferencesUtil {
   /// Retention window, in days, for synced phone-local copies.
   int get autoRemoveSyncedCopiesDays => getInt('autoRemoveSyncedCopiesDays', defaultValue: 30);
 
-  set autoRemoveSyncedCopiesDays(int value) => saveInt('autoRemoveSyncedCopiesDays', value);
+  set autoRemoveSyncedCopiesDays(int value) {
+    if (value != autoRemoveSyncedCopiesDays) RetentionPermit.cancel();
+    saveInt('autoRemoveSyncedCopiesDays', value);
+  }
 
-  set unlimitedLocalStorageEnabled(bool value) => saveBool('unlimitedLocalStorageEnabled', value);
+  set unlimitedLocalStorageEnabled(bool value) {
+    if (value) RetentionPermit.cancel();
+    saveBool('unlimitedLocalStorageEnabled', value);
+  }
 
   // Whether connected device supports new multi-file storage sync (persisted so it works when disconnected)
   bool get deviceSupportsMultiFileSync => getBool('deviceSupportsMultiFileSync');
@@ -2095,6 +2169,7 @@ class SharedPreferencesUtil {
     if (key == 'uid') {
       _appsListRevision++;
       if (value != uid) {
+        RetentionPermit.cancel();
         _conversationCacheReadSession++;
         _confirmedConversationDeletes.clear();
       }

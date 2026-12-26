@@ -4702,7 +4702,7 @@ class AppLocalizationsNl extends AppLocalizations {
   String get localStorageEnabled => 'Lokale opslag ingeschakeld';
 
   @override
-  String get localStorageDisabled => 'Lokale opslag uitgeschakeld';
+  String get localStorageDisabled => 'Afgelopen 7 dagen geselecteerd.';
 
   @override
   String failedToUpdateSettings(String error) {
@@ -4727,7 +4727,7 @@ class AppLocalizationsNl extends AppLocalizations {
 
   @override
   String get storeAudioDescription =>
-      'Recente gesprekken worden meteen vanaf je telefoon afgespeeld. Omi bewaart de opnamen van de afgelopen 7 dagen, tot 2 GB, en bewaart audio die nog niet is geüpload altijd. Kies ‘Altijd’ om alles te bewaren.';
+      'Afgelopen 7 dagen bewaart meestal tot 2 GB aan recente audio. Audio zonder een bevestigde cloudkopie kan langer blijven. Altijd schakelt het automatisch verwijderen van opgeslagen opnamen uit.';
 
   @override
   String get cloudStorageEnabled => 'Cloudopslag ingeschakeld';
@@ -12078,7 +12078,16 @@ class AppLocalizationsNl extends AppLocalizations {
 
   @override
   String autoRemoveSyncedCopiesDays(int days) {
-    return 'Gesynchroniseerde kopieën worden na $days dagen verwijderd';
+    String _temp0 = intl.Intl.pluralLogic(
+      days,
+      locale: localeName,
+      other: 'Gesynchroniseerde kopieën kunnen na $days dagen worden verwijderd.',
+      many: 'Gesynchroniseerde kopieën kunnen na $days dagen worden verwijderd.',
+      few: 'Gesynchroniseerde kopieën kunnen na $days dagen worden verwijderd.',
+      two: 'Gesynchroniseerde kopieën kunnen na $days dagen worden verwijderd.',
+      one: 'Gesynchroniseerde kopieën kunnen na $days dag worden verwijderd.',
+    );
+    return '$_temp0';
   }
 
   @override
@@ -16096,10 +16105,10 @@ class AppLocalizationsNl extends AppLocalizations {
   String get localAudioKeepAlways => 'Altijd';
 
   @override
-  String get localAudioKeepRecentSubtitle => 'Recente gesprekken worden meteen afgespeeld. Tot 2 GB.';
+  String get localAudioKeepRecentSubtitle => 'Omi kan audio eerder verwijderen als de opslagruimte bijna vol is.';
 
   @override
-  String get localAudioKeepAlwaysSubtitle => 'Elke opname blijft op deze telefoon staan.';
+  String get localAudioKeepAlwaysSubtitle => 'Opgeslagen opnamen worden niet automatisch verwijderd.';
 
   @override
   String get syncCardNoNewRecordings => 'Geen nieuwe opnamen om te synchroniseren';
@@ -16109,7 +16118,16 @@ class AppLocalizationsNl extends AppLocalizations {
 
   @override
   String localAudioKeepDays(int days) {
-    return '$days dagen';
+    String _temp0 = intl.Intl.pluralLogic(
+      days,
+      locale: localeName,
+      other: '$days dagen',
+      many: '$days dagen',
+      few: '$days dagen',
+      two: '$days dagen',
+      one: '$days dag',
+    );
+    return '$_temp0';
   }
 
   @override
@@ -16119,14 +16137,14 @@ class AppLocalizationsNl extends AppLocalizations {
   String get localAudioKeepCurrentSubtitle => 'Je huidige instelling. Kies hieronder een optie om deze te wijzigen.';
 
   @override
-  String get localAudioKeepRecentConfirmTitle => 'Alleen de afgelopen 7 dagen bewaren?';
+  String get localAudioKeepRecentConfirmTitle => 'Overschakelen naar Afgelopen 7 dagen?';
 
   @override
   String get localAudioKeepRecentConfirmMessage =>
-      'Audio ouder dan 7 dagen wordt van deze telefoon verwijderd. Je gesprekken blijven bewaard en audio die Omi in de cloud bewaart, blijft daar staan.';
+      'Omi kan nu wat audio verwijderen. Opnamen zonder een bevestigde cloudkopie kunnen langer dan 7 dagen blijven. Je gesprekken en cloudkopieën blijven ongewijzigd.';
 
   @override
-  String get localAudioKeepRecentConfirmAction => 'Oudere audio verwijderen';
+  String get localAudioKeepRecentConfirmAction => 'Overschakelen naar Afgelopen 7 dagen';
 
   @override
   String homeLockedTitle(int count) {

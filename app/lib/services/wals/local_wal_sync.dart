@@ -113,6 +113,7 @@ import 'package:omi/services/experiments/client_refactor_flags.dart';
 import 'package:omi/services/wals/upload_trace.dart';
 import 'package:omi/services/wals/upload_health.dart';
 import 'package:omi/services/wals/local_audio_retention.dart';
+import 'package:omi/services/wals/retention_permit.dart';
 import 'package:omi/services/phone_first/phone_first.dart';
 
 part 'capture_committed_custody.dart';
@@ -605,6 +606,7 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
     _heldWalSignal.clearUserData();
     _orphanFrameCache = const OrphanAudioFrameCache.empty();
     stopReceiptWait();
+    RetentionPermit.cancel();
     _sessionGeneration++;
     _onDeviceClaims.clear();
     DrainedAudioCustody.clearApproval();
@@ -2731,6 +2733,8 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
 
   Future<int> _runRecentAudioRetention() async {
     final generation = _sessionGeneration;
+    final revision = RetentionPermit.revision;
+    bool currentPolicy() => revision == RetentionPermit.revision && !_retentionV2Off;
     Object? payload;
     try {
       payload = await (_retentionPayloadOverride?.call() ??
@@ -2738,8 +2742,8 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
     } catch (_) {
       payload = null; // Unknown tuning keeps the compiled defaults.
     }
+    if (!_isCurrent(generation) || !currentPolicy()) return 0;
     final policy = LocalAudioRetention.fromPayload(payload);
-    if (!_isCurrent(generation)) return 0;
     // Cold history is retained audio too: read every row the policy could delete.
     if (_coldBefore != null) {
       await _hydrateRetentionCandidates();
@@ -2801,6 +2805,7 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
     final result = await _deleteRetainedBatch(
       doomed,
       generation,
+      currentPolicy: currentPolicy,
       stillDeletable: (wal) =>
           LocalAudioRetention.deletable(wal) &&
           !_playbackLeases.containsKey(wal.id) &&
@@ -2832,6 +2837,7 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
     List<Wal> doomed,
     int generation, {
     required bool Function(Wal wal) stillDeletable,
+    bool Function()? currentPolicy,
     int Function(Wal wal)? sizeOf,
     void Function(Wal wal)? onRemoved,
   }) async {
@@ -2841,14 +2847,12 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
     await _refreshWatchCoverageFor(doomed);
     if (!_isCurrent(generation)) return (removed: 0, bytes: 0);
     if (_useSqliteWorker) {
-      final removed = await _cleanupRows(doomed, generation, eligible: stillDeletable);
+      final removed = await _cleanupRows(doomed, generation, eligible: stillDeletable, currentPolicy: currentPolicy);
       if (removed.isEmpty) return (removed: 0, bytes: 0);
       if (onRemoved != null) removed.forEach(onRemoved);
       final bytes = removed.fold<int>(0, (total, wal) => total + (sizeOf?.call(wal) ?? 0));
-      if (_isCurrent(generation)) {
-        await _saveWalsToFile(generation);
-        _notifyUpdated(generation);
-      }
+      await _saveWalsToFile(_sessionGeneration);
+      _notifyUpdated(generation);
       return (removed: removed.length, bytes: bytes);
     }
     final names = doomed.map(nameOf).toSet();
@@ -2888,7 +2892,8 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
       final stamp = wal.playbackCopy ? null : await _verifiedCopy(file, wal);
       if (!wal.playbackCopy && stamp == null) return false;
       // After the last await: the counts hold only at their revision, and a lease may be new.
-      if (_referenceRevision != countedAt || !stillDeletable(wal)) return false;
+      if (_referenceRevision != countedAt || !stillDeletable(wal) || currentPolicy?.call() == false) return false;
+      if (!wal.playbackCopy && SharedPreferencesUtil().unlimitedLocalStorageEnabled) return false;
       // Absence permits forgetting the old row, never unlinking a file that has since taken its name.
       if (stamp?.type == FileSystemEntityType.notFound) return true;
       try {
@@ -2948,7 +2953,7 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
       for (var start = 0; start < pending.length && !changed; start += batchSize) {
         if (start > 0) await Future<void>.delayed(Duration.zero);
         // An account purge waits for this sweep: stop at the next row and let it run.
-        if (!_isCurrent(generation) || _accountPurges > 0) break;
+        if (!_isCurrent(generation) || _accountPurges > 0 || currentPolicy?.call() == false) break;
         final batch = <(Wal, String)>[];
         for (final wal in pending.skip(start).take(batchSize)) {
           if (slice.elapsedMilliseconds >= 4) {
@@ -2956,8 +2961,9 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
             slice.reset();
           }
           changed = _referenceRevision != countedAt;
-          if (changed || _accountPurges > 0) break;
+          if (changed || _accountPurges > 0 || currentPolicy?.call() == false) break;
           if (!stillDeletable(wal) || !tracked(wal)) continue;
+          if (!wal.playbackCopy && SharedPreferencesUtil().unlimitedLocalStorageEnabled) continue;
           walReferenceCheckVisitsForTesting++;
           final name = nameOf(wal);
           final shared = (references[name] ?? 0) > 1;
@@ -2973,10 +2979,11 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
         final results = await Future.wait([
           for (final (wal, _) in batch) release(wal, shared: false),
         ]);
-        if (!_isCurrent(generation)) break;
         for (var i = 0; i < batch.length; i++) {
-          if (results[i]) claim(batch[i].$1, batch[i].$2);
+          final (wal, name) = batch[i];
+          if (results[i] && tracked(wal) && nameOf(wal) == name) claim(wal, name);
         }
+        if (!_isCurrent(generation)) break;
         changed = changed || _referenceRevision != countedAt;
       }
       if (!changed) break;
@@ -2986,10 +2993,8 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
     _wals.removeWhere(gone.contains);
     _retiredWals.removeWhere(gone.contains);
     _foreignWals.removeWhere(gone.contains);
-    if (_isCurrent(generation)) {
-      await _saveWalsToFile(generation);
-      _notifyUpdated(generation);
-    }
+    await _saveWalsToFile(_sessionGeneration);
+    _notifyUpdated(generation);
     return (removed: gone.length, bytes: bytes);
   }
 
@@ -3054,24 +3059,60 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
   Future<int> _sweepRetainedCopies() async {
     final prefs = SharedPreferencesUtil();
     final generation = _sessionGeneration, uid = prefs.uid;
+    final identity = AnalyticsManager.identityChanges.value;
     var removed = await _prunePlaybackCopies();
-    if (!_isCurrent(generation) || prefs.uid != uid) return removed;
-    // "Always" keeps every recording on the phone under either policy.
-    if (prefs.unlimitedLocalStorageEnabled) return removed;
-    final recent = prefs.localAudioRetention == SharedPreferencesUtil.localAudioRecent;
-    if (recent && !_retentionV2Off) return removed + await _applyRecentAudioRetention();
+    final flags = AnalyticsManager().featureFlagRefreshes;
+    while (_isCurrent(generation) &&
+        AnalyticsManager.identityChanges.value == identity &&
+        prefs.uid == uid &&
+        !prefs.savingAudioRetention &&
+        !prefs.retentionWriteRejected &&
+        !prefs.unlimitedLocalStorageEnabled &&
+        _accountPurges == 0) {
+      final recent = prefs.localAudioRetention == SharedPreferencesUtil.localAudioRecent;
+      final policy = _retentionFlagInputs(recent);
+      var changed = false;
+      void onRefresh() {
+        if (changed || _retentionFlagInputs(recent) == policy) return;
+        changed = true;
+        RetentionPermit.cancel();
+      }
+
+      AnalyticsManager.identityChanges.addListener(RetentionPermit.cancel);
+      flags.addListener(onRefresh);
+      try {
+        removed += await _applyRetentionPolicy(recent, generation, uid);
+      } finally {
+        flags.removeListener(onRefresh);
+        AnalyticsManager.identityChanges.removeListener(RetentionPermit.cancel);
+      }
+      // Replan after acknowledging any completed unlinks, in the same joined
+      // sweep. Low disk must not wait for the ten-minute trigger cooldown.
+      if (!changed) break;
+    }
+    return removed;
+  }
+
+  Future<int> _applyRetentionPolicy(bool recent, int generation, String uid) async {
+    if (recent && !_retentionV2Off) return _applyRecentAudioRetention();
+    final prefs = SharedPreferencesUtil();
+    final revision = RetentionPermit.revision;
     final existing = !recent && await ExistingSyncedAudioRetention.enabled(read: _existingRetentionOff);
-    if (!_isCurrent(generation) || prefs.uid != uid || prefs.unlimitedLocalStorageEnabled) return removed;
+    if (!_isCurrent(generation) ||
+        prefs.uid != uid ||
+        revision != RetentionPermit.revision ||
+        prefs.unlimitedLocalStorageEnabled) {
+      return 0;
+    }
     if (existing) {
-      return removed +
-          await (_existingRetentionInFlight ??=
-              _runExistingRetention().whenComplete(() => _existingRetentionInFlight = null));
+      return _existingRetentionInFlight ??=
+          _runExistingRetention().whenComplete(() => _existingRetentionInFlight = null);
     }
     // Legacy Auto-Remove; also what the kill switch restores for new installs (30 days after
     // confirmation, whatever the hidden toggle says).
-    if (!recent && !prefs.autoRemoveSyncedCopies) return removed;
+    if (!recent && !prefs.autoRemoveSyncedCopies) return 0;
     final days = recent ? 30 : prefs.autoRemoveSyncedCopiesDays;
-    return removed + await _applyLegacyAudioRetention(recent: recent, days: days);
+    return _applyLegacyAudioRetention(recent: recent, days: days);
   }
 
   Future<int> _runExistingRetention() async {
@@ -3079,7 +3120,10 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
     final generation = _sessionGeneration, uid = SharedPreferencesUtil().uid;
     final now = currentEpochSeconds;
     final prefs = SharedPreferencesUtil();
+    final policyRevision = RetentionPermit.revision;
     bool allowed() =>
+        policyRevision == RetentionPermit.revision &&
+        (_existingRetentionOff != null || _upgradeRetentionEnabled) &&
         _isCurrent(generation) &&
         prefs.uid == uid &&
         !_headlessIndexLoad &&
@@ -3088,6 +3132,7 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
         !_appBackground &&
         _audioExportHolds == 0 &&
         !prefs.unlimitedLocalStorageEnabled &&
+        prefs.autoRemoveSyncedCopies &&
         prefs.localAudioRetention.isEmpty;
     if (!allowed()) return 0;
     final documents = (await getApplicationDocumentsDirectory()).path;
@@ -3192,8 +3237,8 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
               [fullPath(batch[i].$1), batch[i].$1.filePath, batch[i].$1.liveFileWriteId, batch[i].$1.custodyDigest],
           ];
           final result = await WalFileManager.cleanupBatch(selection.generation, requests, {}, reclaim: true);
-          if (result == null || !_isCurrent(generation)) break;
-          final changed = revision != _retentionRevision;
+          if (result == null) break;
+          final changed = !_isCurrent(generation) || revision != _retentionRevision;
           for (final i in result.removed) {
             final wal = batch[indexes[i]].$1;
             if (wal.filePath == requests[i][1] && wal.liveFileWriteId == requests[i][2]) acknowledge(indexes[i]);
@@ -3205,11 +3250,13 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
         if (revision != _retentionRevision) break;
       }
     } finally {
-      if (removed > cold.length && _isCurrent(generation)) {
-        await _saveWalsToFile(generation);
+      // Sign-out moves the same rows to the retired list. Persist the worker's
+      // acknowledgements even if permission ended midway through the batch.
+      if (removed > cold.length) {
+        await _saveWalsToFile(_sessionGeneration);
         _notifyUpdated(generation);
       }
-      if (cold.isNotEmpty && _isCurrent(generation)) {
+      if (cold.isNotEmpty) {
         // Unloaded rows have no inventory token. Rebase their exact originals
         // via the ordinary durable writer, preserving every other field.
         await WalFileManager.commitSqliteDelta(
@@ -3232,6 +3279,7 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
   Future<int> _runLegacyAudioRetention({required bool recent, required int days}) async {
     final generation = _sessionGeneration;
     final nowSeconds = _now().millisecondsSinceEpoch ~/ 1000;
+    final revision = RetentionPermit.revision;
     final cutoff = nowSeconds - days * Duration.secondsPerDay;
     int? free;
     bool pastAge(Wal wal) =>
@@ -3269,6 +3317,7 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
     final result = await _deleteRetainedBatch(
       expired,
       generation,
+      currentPolicy: () => revision == RetentionPermit.revision,
       stillDeletable: pastAge,
       onRemoved: (wal) {
         if (LocalAudioRetention.speechAgeProtected(wal, nowSeconds)) flaggedEarlyAgeRemovals++;

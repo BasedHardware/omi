@@ -4655,7 +4655,7 @@ class AppLocalizationsHe extends AppLocalizations {
   String get localStorageEnabled => 'אחסון מקומי מופעל';
 
   @override
-  String get localStorageDisabled => 'אחסון מקומי מבוטל';
+  String get localStorageDisabled => '7 הימים האחרונים נבחרו.';
 
   @override
   String failedToUpdateSettings(String error) {
@@ -4680,7 +4680,7 @@ class AppLocalizationsHe extends AppLocalizations {
 
   @override
   String get storeAudioDescription =>
-      'אפשר להפעיל שיחות אחרונות מיד מהטלפון. Omi שומר את ההקלטות מ-7 הימים האחרונים, עד 2 GB, ותמיד שומר שמע שעדיין לא הועלה. בחרו תמיד כדי לשמור הכול.';
+      '7 הימים האחרונים שומר בדרך כלל עד 2 ג״ב של שמע עדכני. שמע ללא עותק ענן מאושר עשוי להישאר זמן רב יותר. תמיד מכבה הסרה אוטומטית של הקלטות שמורות.';
 
   @override
   String get cloudStorageEnabled => 'אחסון ענן מופעל';
@@ -11953,7 +11953,16 @@ class AppLocalizationsHe extends AppLocalizations {
 
   @override
   String autoRemoveSyncedCopiesDays(int days) {
-    return 'עותקים מסונכרנים נמחקים לאחר $days ימים';
+    String _temp0 = intl.Intl.pluralLogic(
+      days,
+      locale: localeName,
+      other: 'עותקים מסונכרנים עשויים להימחק לאחר $days ימים.',
+      many: 'עותקים מסונכרנים עשויים להימחק לאחר $days ימים.',
+      few: 'עותקים מסונכרנים עשויים להימחק לאחר $days ימים.',
+      two: 'עותקים מסונכרנים עשויים להימחק לאחר $days ימים.',
+      one: 'עותקים מסונכרנים עשויים להימחק לאחר $days יום.',
+    );
+    return '$_temp0';
   }
 
   @override
@@ -15929,10 +15938,10 @@ class AppLocalizationsHe extends AppLocalizations {
   String get localAudioKeepAlways => 'תמיד';
 
   @override
-  String get localAudioKeepRecentSubtitle => 'שיחות אחרונות מופעלות מיד. עד 2 GB.';
+  String get localAudioKeepRecentSubtitle => 'אומי עשוי להסיר שמע מוקדם יותר אם נגמר המקום.';
 
   @override
-  String get localAudioKeepAlwaysSubtitle => 'כל ההקלטות נשארות בטלפון הזה.';
+  String get localAudioKeepAlwaysSubtitle => 'הקלטות שמורות לא יוסרו אוטומטית.';
 
   @override
   String get syncCardNoNewRecordings => 'אין הקלטות חדשות לסנכרון';
@@ -15942,7 +15951,16 @@ class AppLocalizationsHe extends AppLocalizations {
 
   @override
   String localAudioKeepDays(int days) {
-    return '$days ימים';
+    String _temp0 = intl.Intl.pluralLogic(
+      days,
+      locale: localeName,
+      other: '$days ימים',
+      many: '$days ימים',
+      few: '$days ימים',
+      two: '$days ימים',
+      one: '$days יום',
+    );
+    return '$_temp0';
   }
 
   @override
@@ -15952,14 +15970,14 @@ class AppLocalizationsHe extends AppLocalizations {
   String get localAudioKeepCurrentSubtitle => 'זו ההגדרה הנוכחית שלכם. בחרו אפשרות למטה כדי לשנות אותה.';
 
   @override
-  String get localAudioKeepRecentConfirmTitle => 'לשמור רק את 7 הימים האחרונים?';
+  String get localAudioKeepRecentConfirmTitle => 'לעבור ל-7 הימים האחרונים?';
 
   @override
   String get localAudioKeepRecentConfirmMessage =>
-      'שמע שגילו יותר מ-7 ימים יוסר מהטלפון הזה. השיחות שלכם יישארו, וגם כל שמע ש-Omi שומר בענן יישאר שם.';
+      'אומי עשוי להסיר כעת חלק מהשמע. הקלטות ללא עותק ענן מאושר עשויות להישאר יותר מ-7 ימים. השיחות ועותקי הענן שלך לא ישתנו.';
 
   @override
-  String get localAudioKeepRecentConfirmAction => 'הסרת שמע ישן';
+  String get localAudioKeepRecentConfirmAction => 'עבור ל-7 הימים האחרונים';
 
   @override
   String homeLockedTitle(int count) {

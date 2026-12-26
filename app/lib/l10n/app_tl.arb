@@ -5428,7 +5428,7 @@
     "@localStorageEnabled": {
         "description": "localStorageEnabled label"
     },
-    "localStorageDisabled": "Local storage disabled",
+    "localStorageDisabled": "Napili ang Huling 7 araw.",
     "@localStorageDisabled": {
         "description": "localStorageDisabled label"
     },
@@ -5462,7 +5462,7 @@
     "@on": {
         "description": "Toggle state label when enabled"
     },
-    "storeAudioDescription": "Agad na mapapatugtog sa phone mo ang mga kamakailang pag-uusap. Itinatago ng Omi ang huling 7 araw, hanggang 2 GB, at palaging itinatago ang audio na hindi pa naa-upload. Piliin ang Palagi para itago ang lahat.",
+    "storeAudioDescription": "Ang \"Huling 7 araw\" ay karaniwang nagtatago ng hanggang 2 GB ng kamakailang audio. Maaaring manatili nang mas matagal ang audio na walang kumpirmadong kopya sa cloud. Pinapatay ng \"Palagi\" ang awtomatikong pagtanggal ng mga naka-save na recording.",
     "@storeAudioDescription": {
         "description": "storeAudioDescription label"
     },
@@ -11074,7 +11074,7 @@
     "exportingAllData": "Ini-export ang iyong data… Panatilihing bukas ang Omi; ang malalaking account ay maaaring tumagal ng ilang minuto.",
     "transcriptSpeakerCount": "{count, plural, =1{1 nagsasalita} other{{count} nagsasalita}}",
     "autoRemoveSyncedCopiesTitle": "Awtomatikong Tanggalin ang mga Naka-sync na Kopya",
-    "autoRemoveSyncedCopiesDays": "Binubura ang mga naka-sync na kopya pagkatapos ng {days} araw",
+    "autoRemoveSyncedCopiesDays": "{days, plural, one{Maaaring tanggalin ang mga naka-sync na kopya pagkatapos ng {days} araw.} two{Maaaring tanggalin ang mga naka-sync na kopya pagkatapos ng {days} araw.} few{Maaaring tanggalin ang mga naka-sync na kopya pagkatapos ng {days} araw.} many{Maaaring tanggalin ang mga naka-sync na kopya pagkatapos ng {days} araw.} other{Maaaring tanggalin ang mga naka-sync na kopya pagkatapos ng {days} araw.}}",
     "autoRemoveSyncedCopiesDescription": "Binubura ang mga lokal na kopya {days} araw pagkatapos mag-sync. Pinapanatili ang mga kopya sa cloud.",
     "speakerLabelLinesLabeled": "{count, plural, =1{Nilagyan ng label ang 1 linya} other{Nilagyan ng label ang {count} linya}}",
     "speakerLabelVoiceStatus": "{state, select, learned{Natutunan na ang boses} pending{Tinututunan ang boses…} disabled{Naka-off ang pag-save ng boses} other{Hindi pa natutunan ang boses}}",
@@ -12292,12 +12292,12 @@
     "pairingClosedCheckNear": "Ilapit ang iyong device sa telepono, pagkatapos ay subukan muli.",
     "pairingPickerClosed": "Isinara ang window ng pagpapares.",
     "syncCardNoNewRecordings": "Walang bagong recording na isi-sync",
-    "localAudioKeepRecentConfirmTitle": "Huling 7 araw lang ang itago?",
+    "localAudioKeepRecentConfirmTitle": "Lumipat sa Huling 7 araw?",
     "pairingSetupFailed": "Hindi natapos ang setup. Ilapit ang device mo sa phone at subukan ulit.",
     "consentPromiseOpenSource": "Open source ang Omi, kaya puwedeng tingnan ng kahit sino kung ano ang ginagawa nito.",
     "deviceCatchUpFromOmi": "mula sa Omi mo",
     "paywallTrialSavePercent": "Makatipid ng {percent}%",
-    "localAudioKeepDays": "{days} araw",
+    "localAudioKeepDays": "{days, plural, one{{days} araw} two{{days} araw} few{{days} araw} many{{days} araw} other{{days} araw}}",
     "permissionPrimingNotificationsSample": "Chat mo kay Sam: 3 follow-up na ipapadala",
     "firstMemoryListeningDevice": "Nakikinig gamit ang Omi mo",
     "permissionPrimingBackgroundTitle": "Panatilihing gumagana ang Omi sa background",
@@ -12313,7 +12313,7 @@
     "uploadsNotGoingThrough": "Hindi natutuloy ang mga upload",
     "pairingAddDeviceHint": "I-on ang device at ilapit ito sa phone mo, pagkatapos ay i-tap ang Magdagdag ng Device.",
     "pairingAddDevice": "Magdagdag ng Device",
-    "localAudioKeepRecentConfirmMessage": "Aalisin sa phone na ito ang audio na mas luma sa 7 araw. Mananatili ang mga pag-uusap mo pati ang audio na itinatago ng Omi sa cloud.",
+    "localAudioKeepRecentConfirmMessage": "Maaaring tanggalin ng Omi ang ilang audio ngayon. Ang mga recording na walang kumpirmadong kopya sa cloud ay maaaring manatili nang mas matagal sa 7 araw. Hindi magbabago ang iyong mga pag-uusap at mga kopya sa cloud.",
     "speakerClipPlay": "I-play ang clip sa {time}",
     "syncDetailsCouldNotUpload": "Hindi na-upload",
     "firstMemoryFreeTalkPhone": "Magsalita ka lang. Sa ngayon, nakikinig ang Omi gamit ang phone mo.",
@@ -12321,11 +12321,11 @@
     "deviceUploadingQueue": "Nag-a-upload ng {duration}",
     "voiceProfileRecordingInProgress": "Nagre-record ng pag-uusap ang Omi ngayon. Buksan ito sa itaas ng Home at i-tap ang “Tapusin ang Pag-uusap”, saka bumalik para ituro sa Omi ang boses mo.",
     "speakerClipStop": "Ihinto ang clip",
-    "localAudioKeepAlwaysSubtitle": "Nananatili sa phone na ito ang bawat recording.",
+    "localAudioKeepAlwaysSubtitle": "Hindi awtomatikong tatanggalin ang mga naka-save na recording.",
     "firstMemoryTranscriptPlaceholder": "Lalabas dito ang mga sinasabi mo habang nagsasalita ka.",
     "pairingPickerUnavailable": "Hindi mabuksan ang window ng pagpapares. Subukan ulit pagkalipas ng ilang sandali.",
     "pairingLookingForDevice": "Hinahanap ang device mo…",
-    "localAudioKeepRecentConfirmAction": "Alisin ang lumang audio",
+    "localAudioKeepRecentConfirmAction": "Lumipat sa Huling 7 araw",
     "firstMemoryMicrophoneNeeded": "Kailangan ng Omi ang mikropono mo para marinig ka.",
     "firstMemoryAllowMicrophone": "Payagan ang mikropono",
     "permissionPrimingLocationSample": "Kape kasama si Sam · Downtown",
@@ -12342,7 +12342,7 @@
     "consentPromiseDeleteAnytime": "Burahin ang anumang pag-uusap o lahat ng data mo anumang oras.",
     "permissionPrimingNotificationsTitle": "Matanggap agad ang mga follow-up kapag handa na",
     "pairingConnected": "Nakakonekta",
-    "localAudioKeepRecentSubtitle": "Agad na mapapatugtog ang mga kamakailang pag-uusap. Hanggang 2 GB.",
+    "localAudioKeepRecentSubtitle": "Maaaring mas maagang tanggalin ng Omi ang audio kung nauubusan ng espasyo.",
     "playbackSkipForward": "Sumulong ng {seconds} segundo",
     "voiceProfileNotesOnTheWay": "Papunta na sa Home ang mga tala mo",
     "permissionPrimingNotificationsBody": "Nagpapadala ang Omi ng mga buod ng pag-uusap, paalala sa gawain, at mga tugon mula sa mga app mo. Puwede mo itong baguhin anumang oras sa Mga Setting.",

@@ -4698,7 +4698,7 @@ class AppLocalizationsLv extends AppLocalizations {
   String get localStorageEnabled => 'Lokālā krātuve iespējota';
 
   @override
-  String get localStorageDisabled => 'Lokālā krātuve atspējota';
+  String get localStorageDisabled => 'Atlasīts: Pēdējās 7 dienas.';
 
   @override
   String failedToUpdateSettings(String error) {
@@ -4723,7 +4723,7 @@ class AppLocalizationsLv extends AppLocalizations {
 
   @override
   String get storeAudioDescription =>
-      'Nesenās sarunas tālrunī var atskaņot uzreiz. Omi saglabā pēdējo 7 dienu ierakstus (līdz 2 GB) un vienmēr patur vēl neaugšupielādēto audio. Izvēlieties “Vienmēr”, lai saglabātu visu.';
+      'Pēdējās 7 dienas parasti saglabā līdz 2 GB nesena audio. Audio bez apstiprinātas mākoņa kopijas var saglabāties ilgāk. Vienmēr izslēdz automātisku saglabāto ierakstu dzēšanu.';
 
   @override
   String get cloudStorageEnabled => 'Mākoņkrātuve iespējota';
@@ -12072,7 +12072,16 @@ class AppLocalizationsLv extends AppLocalizations {
 
   @override
   String autoRemoveSyncedCopiesDays(int days) {
-    return 'Sinhronizētās kopijas tiek dzēstas pēc $days dienām';
+    String _temp0 = intl.Intl.pluralLogic(
+      days,
+      locale: localeName,
+      other: 'Sinhronizētās kopijas var tikt dzēstas pēc $days dienām.',
+      many: 'Sinhronizētās kopijas var tikt dzēstas pēc $days dienām.',
+      few: 'Sinhronizētās kopijas var tikt dzēstas pēc $days dienām.',
+      two: 'Sinhronizētās kopijas var tikt dzēstas pēc $days dienām.',
+      one: 'Sinhronizētās kopijas var tikt dzēstas pēc $days dienas.',
+    );
+    return '$_temp0';
   }
 
   @override
@@ -16082,10 +16091,10 @@ class AppLocalizationsLv extends AppLocalizations {
   String get localAudioKeepAlways => 'Vienmēr';
 
   @override
-  String get localAudioKeepRecentSubtitle => 'Nesenās sarunas var atskaņot uzreiz. Līdz 2 GB.';
+  String get localAudioKeepRecentSubtitle => 'Omi var dzēst audio ātrāk, ja vietas ir maz.';
 
   @override
-  String get localAudioKeepAlwaysSubtitle => 'Visi ieraksti paliek šajā tālrunī.';
+  String get localAudioKeepAlwaysSubtitle => 'Saglabātie ieraksti netiks automātiski dzēsti.';
 
   @override
   String get syncCardNoNewRecordings => 'Nav jaunu ierakstu, ko sinhronizēt';
@@ -16095,7 +16104,16 @@ class AppLocalizationsLv extends AppLocalizations {
 
   @override
   String localAudioKeepDays(int days) {
-    return '$days dienas';
+    String _temp0 = intl.Intl.pluralLogic(
+      days,
+      locale: localeName,
+      other: '$days dienas',
+      many: '$days dienas',
+      few: '$days dienas',
+      two: '$days dienas',
+      one: '$days diena',
+    );
+    return '$_temp0';
   }
 
   @override
@@ -16106,14 +16124,14 @@ class AppLocalizationsLv extends AppLocalizations {
       'Pašreizējais iestatījums. Izvēlieties kādu no tālāk norādītajām opcijām, lai to mainītu.';
 
   @override
-  String get localAudioKeepRecentConfirmTitle => 'Saglabāt tikai pēdējās 7 dienas?';
+  String get localAudioKeepRecentConfirmTitle => 'Pārslēgties uz Pēdējās 7 dienas?';
 
   @override
   String get localAudioKeepRecentConfirmMessage =>
-      'Audio, kas ir vecāks par 7 dienām, tiks noņemts no šī tālruņa. Sarunas paliks, un arī Omi mākonī saglabātais audio paliks tur.';
+      'Omi var dzēst daļu audio tagad. Ieraksti bez apstiprinātas mākoņa kopijas var saglabāties ilgāk par 7 dienām. Jūsu sarunas un mākoņa kopijas nemainīsies.';
 
   @override
-  String get localAudioKeepRecentConfirmAction => 'Noņemt vecāko audio';
+  String get localAudioKeepRecentConfirmAction => 'Pārslēgties uz Pēdējās 7 dienas';
 
   @override
   String homeLockedTitle(int count) {

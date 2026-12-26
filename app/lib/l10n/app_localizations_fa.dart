@@ -4690,7 +4690,7 @@ class AppLocalizationsFa extends AppLocalizations {
   String get localStorageEnabled => 'ذخیره‌سازی محلی فعال شد';
 
   @override
-  String get localStorageDisabled => 'ذخیره‌سازی محلی غیرفعال شد';
+  String get localStorageDisabled => '۷ روز اخیر انتخاب شد.';
 
   @override
   String failedToUpdateSettings(String error) {
@@ -4715,7 +4715,7 @@ class AppLocalizationsFa extends AppLocalizations {
 
   @override
   String get storeAudioDescription =>
-      'گفتگوهای اخیر فوراً از گوشی شما پخش می‌شوند. Omi صدای ۷ روز اخیر را تا سقف ۲ گیگابایت نگه می‌دارد و همیشه صدایی را که هنوز بارگذاری نشده حفظ می‌کند. برای نگه‌داشتن همه‌چیز، «همیشه» را انتخاب کنید.';
+      '۷ روز اخیر معمولاً تا ۲ گیگابایت از فایل‌های صوتی اخیر را نگه می‌دارد. فایل‌های صوتی بدون نسخه ابری تأیید شده ممکن است بیشتر بمانند. همیشه حذف خودکار ضبط‌های ذخیره شده را خاموش می‌کند.';
 
   @override
   String get cloudStorageEnabled => 'ذخیره‌سازی ابری فعال شد';
@@ -12040,7 +12040,16 @@ class AppLocalizationsFa extends AppLocalizations {
 
   @override
   String autoRemoveSyncedCopiesDays(int days) {
-    return 'نسخه‌های همگام‌شده پس از $days روز حذف می‌شوند';
+    String _temp0 = intl.Intl.pluralLogic(
+      days,
+      locale: localeName,
+      other: 'نسخه‌های همگام‌سازی شده ممکن است پس از $days روز حذف شوند.',
+      many: 'نسخه‌های همگام‌سازی شده ممکن است پس از $days روز حذف شوند.',
+      few: 'نسخه‌های همگام‌سازی شده ممکن است پس از $days روز حذف شوند.',
+      two: 'نسخه‌های همگام‌سازی شده ممکن است پس از $days روز حذف شوند.',
+      one: 'نسخه‌های همگام‌سازی شده ممکن است پس از $days روز حذف شوند.',
+    );
+    return '$_temp0';
   }
 
   @override
@@ -16044,10 +16053,11 @@ class AppLocalizationsFa extends AppLocalizations {
   String get localAudioKeepAlways => 'همیشه';
 
   @override
-  String get localAudioKeepRecentSubtitle => 'گفتگوهای اخیر فوراً پخش می‌شوند. تا سقف ۲ گیگابایت.';
+  String get localAudioKeepRecentSubtitle =>
+      'اگر فضای ذخیره‌سازی کم باشد، Omi ممکن است فایل‌های صوتی را زودتر حذف کند.';
 
   @override
-  String get localAudioKeepAlwaysSubtitle => 'همه ضبط‌ها در این گوشی می‌مانند.';
+  String get localAudioKeepAlwaysSubtitle => 'ضبط‌های ذخیره شده به‌طور خودکار حذف نخواهند شد.';
 
   @override
   String get syncCardNoNewRecordings => 'ضبط جدیدی برای همگام‌سازی نیست';
@@ -16057,7 +16067,16 @@ class AppLocalizationsFa extends AppLocalizations {
 
   @override
   String localAudioKeepDays(int days) {
-    return '‏$days روز';
+    String _temp0 = intl.Intl.pluralLogic(
+      days,
+      locale: localeName,
+      other: '‏$days روز',
+      many: '‏$days روز',
+      few: '‏$days روز',
+      two: '‏$days روز',
+      one: '$days روز',
+    );
+    return '$_temp0';
   }
 
   @override
@@ -16067,14 +16086,14 @@ class AppLocalizationsFa extends AppLocalizations {
   String get localAudioKeepCurrentSubtitle => 'تنظیم فعلی شماست. برای تغییر، یکی از گزینه‌های زیر را انتخاب کنید.';
 
   @override
-  String get localAudioKeepRecentConfirmTitle => 'فقط ۷ روز اخیر نگه داشته شود؟';
+  String get localAudioKeepRecentConfirmTitle => 'تغییر به ۷ روز اخیر؟';
 
   @override
   String get localAudioKeepRecentConfirmMessage =>
-      'صدای قدیمی‌تر از ۷ روز از این گوشی حذف می‌شود. گفتگوهایتان باقی می‌مانند و هر صدایی که Omi در فضای ابری نگه داشته نیز همان‌جا می‌ماند.';
+      'Omi ممکن است اکنون برخی از فایل‌های صوتی را حذف کند. ضبط‌های بدون نسخه ابری تأیید شده ممکن است بیش از ۷ روز بمانند. مکالمات و نسخه‌های ابری شما تغییر نخواهند کرد.';
 
   @override
-  String get localAudioKeepRecentConfirmAction => 'حذف صداهای قدیمی‌تر';
+  String get localAudioKeepRecentConfirmAction => 'تغییر به ۷ روز اخیر';
 
   @override
   String homeLockedTitle(int count) {

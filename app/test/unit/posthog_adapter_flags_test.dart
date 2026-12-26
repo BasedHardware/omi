@@ -136,6 +136,21 @@ void main() {
     expect(await adapter.resolvedFeatureEnabled('k'), isNull);
   });
 
+  test('a superseded same-account reply cannot overwrite the newer snapshot', () async {
+    final delayed = Completer<Map<String, OmiFlag>?>();
+    var calls = 0;
+    final adapter = PostHogAnalyticsAdapter(
+      apiKey: 'test',
+      omiFlags: () =>
+          ++calls == 1 ? delayed.future : Future.value({'off': (enabled: true, variant: null, payloadJson: null)}),
+    );
+    final old = adapter.reloadFeatureFlags();
+    expect(await adapter.reloadFeatureFlags(), isTrue);
+    delayed.complete({'off': (enabled: false, variant: null, payloadJson: null)});
+    expect(await old, isFalse);
+    expect(adapter.cachedBoolean('off'), isTrue);
+  });
+
   test('late account A answer cannot replace account B', () async {
     final pendingA = Completer<Map<String, OmiFlag>?>();
     var calls = 0;

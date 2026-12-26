@@ -4694,7 +4694,7 @@ class AppLocalizationsUk extends AppLocalizations {
   String get localStorageEnabled => 'Локальне сховище увімкнено';
 
   @override
-  String get localStorageDisabled => 'Локальне сховище вимкнено';
+  String get localStorageDisabled => 'Вибрано Останні 7 днів.';
 
   @override
   String failedToUpdateSettings(String error) {
@@ -4719,7 +4719,7 @@ class AppLocalizationsUk extends AppLocalizations {
 
   @override
   String get storeAudioDescription =>
-      'Нещодавні розмови відтворюються миттєво з телефона. Omi зберігає записи за останні 7 днів обсягом до 2 ГБ і завжди зберігає аудіо, яке ще не завантажено. Виберіть «Завжди», щоб зберігати все.';
+      'Останні 7 днів зазвичай зберігає до 2 ГБ нещодавнього аудіо. Аудіо без підтвердженої хмарної копії може зберігатися довше. Завжди вимикає автоматичне видалення збережених записів.';
 
   @override
   String get cloudStorageEnabled => 'Хмарне сховище увімкнено';
@@ -12069,7 +12069,16 @@ class AppLocalizationsUk extends AppLocalizations {
 
   @override
   String autoRemoveSyncedCopiesDays(int days) {
-    return 'Синхронізовані копії видаляються через $days днів';
+    String _temp0 = intl.Intl.pluralLogic(
+      days,
+      locale: localeName,
+      other: 'Синхронізовані копії можуть бути видалені через $days днів.',
+      many: 'Синхронізовані копії можуть бути видалені через $days днів.',
+      few: 'Синхронізовані копії можуть бути видалені через $days дні.',
+      two: 'Синхронізовані копії можуть бути видалені через $days дні.',
+      one: 'Синхронізовані копії можуть бути видалені через $days день.',
+    );
+    return '$_temp0';
   }
 
   @override
@@ -16081,10 +16090,10 @@ class AppLocalizationsUk extends AppLocalizations {
   String get localAudioKeepAlways => 'Завжди';
 
   @override
-  String get localAudioKeepRecentSubtitle => 'Нещодавні розмови відтворюються миттєво. До 2 ГБ.';
+  String get localAudioKeepRecentSubtitle => 'Omi може видалити аудіо раніше, якщо місце закінчується.';
 
   @override
-  String get localAudioKeepAlwaysSubtitle => 'Усі записи залишаються на цьому телефоні.';
+  String get localAudioKeepAlwaysSubtitle => 'Збережені записи не видалятимуться автоматично.';
 
   @override
   String get syncCardNoNewRecordings => 'Немає нових записів для синхронізації';
@@ -16094,7 +16103,16 @@ class AppLocalizationsUk extends AppLocalizations {
 
   @override
   String localAudioKeepDays(int days) {
-    return '$days днів';
+    String _temp0 = intl.Intl.pluralLogic(
+      days,
+      locale: localeName,
+      other: '$days днів',
+      many: '$days днів',
+      few: '$days дні',
+      two: '$days дні',
+      one: '$days день',
+    );
+    return '$_temp0';
   }
 
   @override
@@ -16104,14 +16122,14 @@ class AppLocalizationsUk extends AppLocalizations {
   String get localAudioKeepCurrentSubtitle => 'Ваше поточне налаштування. Виберіть варіант нижче, щоб змінити його.';
 
   @override
-  String get localAudioKeepRecentConfirmTitle => 'Зберігати лише записи за останні 7 днів?';
+  String get localAudioKeepRecentConfirmTitle => 'Перейти на Останні 7 днів?';
 
   @override
   String get localAudioKeepRecentConfirmMessage =>
-      'Аудіо старше за 7 днів буде видалено з цього телефона. Ваші розмови залишаться, як і аудіо, яке Omi зберігає у хмарі.';
+      'Omi може видалити частину аудіо зараз. Записи без підтвердженої хмарної копії можуть зберігатися довше 7 днів. Ваші розмови та хмарні копії не зміняться.';
 
   @override
-  String get localAudioKeepRecentConfirmAction => 'Видалити старі аудіозаписи';
+  String get localAudioKeepRecentConfirmAction => 'Перейти на Останні 7 днів';
 
   @override
   String homeLockedTitle(int count) {

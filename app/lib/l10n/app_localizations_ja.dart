@@ -4617,7 +4617,7 @@ class AppLocalizationsJa extends AppLocalizations {
   String get localStorageEnabled => 'ローカルストレージが有効';
 
   @override
-  String get localStorageDisabled => 'ローカルストレージが無効';
+  String get localStorageDisabled => '過去7日間が選択されています。';
 
   @override
   String failedToUpdateSettings(String error) {
@@ -4641,7 +4641,7 @@ class AppLocalizationsJa extends AppLocalizations {
 
   @override
   String get storeAudioDescription =>
-      '最近の会話はスマートフォンからすぐに再生できます。Omiは過去7日分、最大2 GBの録音を保存し、未アップロードの音声も常に保存します。すべて保存するには「常に」を選択してください。';
+      '過去7日間では、通常、最大2GBの最近の音声が保持されます。クラウドコピーが確認されていない音声は、より長く保持される場合があります。常にを選択すると、保存された録音の自動削除が無効になります。';
 
   @override
   String get cloudStorageEnabled => 'クラウドストレージが有効';
@@ -11862,7 +11862,16 @@ class AppLocalizationsJa extends AppLocalizations {
 
   @override
   String autoRemoveSyncedCopiesDays(int days) {
-    return '同期済みコピーは$days日後に削除されます';
+    String _temp0 = intl.Intl.pluralLogic(
+      days,
+      locale: localeName,
+      other: '同期されたコピーは$days日後に削除される場合があります。',
+      many: '同期されたコピーは$days日後に削除される場合があります。',
+      few: '同期されたコピーは$days日後に削除される場合があります。',
+      two: '同期されたコピーは$days日後に削除される場合があります。',
+      one: '同期されたコピーは$days日後に削除される場合があります。',
+    );
+    return '$_temp0';
   }
 
   @override
@@ -15800,10 +15809,10 @@ class AppLocalizationsJa extends AppLocalizations {
   String get localAudioKeepAlways => '常に';
 
   @override
-  String get localAudioKeepRecentSubtitle => '最近の会話をすぐに再生できます。最大2 GB。';
+  String get localAudioKeepRecentSubtitle => '空き容量が少なくなると、Omiは音声をより早く削除する場合があります。';
 
   @override
-  String get localAudioKeepAlwaysSubtitle => 'すべての録音がこのスマートフォンに保存されます。';
+  String get localAudioKeepAlwaysSubtitle => '保存された録音は自動的に削除されません。';
 
   @override
   String get syncCardNoNewRecordings => '同期する新しい録音はありません';
@@ -15813,7 +15822,16 @@ class AppLocalizationsJa extends AppLocalizations {
 
   @override
   String localAudioKeepDays(int days) {
-    return '$days日間';
+    String _temp0 = intl.Intl.pluralLogic(
+      days,
+      locale: localeName,
+      other: '$days日間',
+      many: '$days日間',
+      few: '$days日間',
+      two: '$days日間',
+      one: '$days日',
+    );
+    return '$_temp0';
   }
 
   @override
@@ -15823,13 +15841,14 @@ class AppLocalizationsJa extends AppLocalizations {
   String get localAudioKeepCurrentSubtitle => '現在の設定です。変更するには、下から選択してください。';
 
   @override
-  String get localAudioKeepRecentConfirmTitle => '過去7日分だけを保存しますか？';
+  String get localAudioKeepRecentConfirmTitle => '過去7日間に切り替えますか？';
 
   @override
-  String get localAudioKeepRecentConfirmMessage => '7日より古い音声はこのスマートフォンから削除されます。会話は残り、Omiがクラウドに保存している音声もそのまま残ります。';
+  String get localAudioKeepRecentConfirmMessage =>
+      'Omiは一部の音声を今すぐ削除する場合があります。クラウドコピーが確認されていない録音は、7日以上保持される場合があります。会話やクラウドコピーは変更されません。';
 
   @override
-  String get localAudioKeepRecentConfirmAction => '古い音声を削除';
+  String get localAudioKeepRecentConfirmAction => '過去7日間に切り替える';
 
   @override
   String homeLockedTitle(int count) {

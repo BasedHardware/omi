@@ -34,6 +34,20 @@ Future<FileStat?> _verifiedCopy(File file, Wal wal) async {
 }
 
 extension _WalCleanup on LocalWalSyncImpl {
+  bool get _upgradeRetentionEnabled =>
+      AnalyticsManager().resolvedCachedBoolean(ExistingSyncedAudioRetention.killSwitchFlag) == false;
+
+  // Compare the effective values for this install. An unrelated refresh or
+  // equivalent JSON must not revoke the SQLite worker's permission to unlink.
+  Object? _retentionFlagInputs(bool recent) {
+    if (!recent) return _upgradeRetentionEnabled;
+    if (_retentionV2Off) return null;
+    final policy = LocalAudioRetention.fromPayload(
+      AnalyticsManager().cachedFeatureFlagPayload(LocalAudioRetention.remoteFlag),
+    );
+    return (policy.days, policy.capBytes, policy.lowDiskEnabled);
+  }
+
   /// Playback copies are never custody, so they age out (and rows whose file is gone are dropped)
   /// under every policy, including "Always" and the legacy sweep: a policy change never strands one.
   Future<int> _prunePlaybackCopies() async {
@@ -112,6 +126,7 @@ extension _WalCleanup on LocalWalSyncImpl {
     List<Wal> doomed,
     int generation, {
     required bool Function(Wal) eligible,
+    bool Function()? currentPolicy,
     bool purge = false,
     bool checkPending = false,
     LiveWalPurgeSnapshot? snapshot,
@@ -119,7 +134,7 @@ extension _WalCleanup on LocalWalSyncImpl {
     final gone = HashSet<Wal>.identity();
     if (doomed.isEmpty || (!purge && _coldBefore != null && !_coldScansAllowed)) return gone;
     final documents = (await getApplicationDocumentsDirectory()).path;
-    bool current() => _isCurrent(generation) && (purge || _accountPurges == 0);
+    bool current() => _isCurrent(generation) && (purge || _accountPurges == 0) && currentPolicy?.call() != false;
     String? pending(Wal wal) => checkPending ? _receiptlessDirectorySyncPending[wal.id] : null;
     String name(Wal wal) => pending(wal) ?? wal.fileBasename;
     String key(Wal wal) => walStoredFileKey(name(wal));
@@ -201,12 +216,16 @@ extension _WalCleanup on LocalWalSyncImpl {
           if (batch.isEmpty) continue;
           if (!batch.every(allowed)) break;
           walReferenceCheckVisitsForTesting += batch.length;
-          final result = await WalFileManager.cleanupBatch(plan.generation, rows, counts);
-          if (result == null || !_isCurrent(generation)) break;
+          final result = await WalFileManager.cleanupBatch(plan.generation, rows, counts,
+              automatic: !purge && batch.any((wal) => !wal.playbackCopy));
+          if (result == null || (purge && !_isCurrent(generation))) break;
           plan.counts.addAll(result.remaining);
           for (final i in result.removed) {
             final wal = batch[i];
-            if (!_isTrackedWal(wal) || walRowKey(wal) != keys[i] || key(wal) != rows[i][1] || !eligible(wal)) continue;
+            // Retirement can stamp a previously ownerless row. Match the same
+            // object and file binding before recording an unlink already done.
+            if (!_isTrackedWal(wal) || key(wal) != rows[i][1] || wal.liveFileWriteId != rows[i][2]) continue;
+            if (_isCurrent(generation) && (walRowKey(wal) != keys[i] || !eligible(wal))) continue;
             gone.add(wal);
             if (pending(wal) != null) _receiptlessDirectorySyncPending.remove(wal.id);
           }
@@ -222,7 +241,7 @@ extension _WalCleanup on LocalWalSyncImpl {
       if (gone.isEmpty) rethrow;
       Logger.debug('WAL cleanup interrupted: $error');
     }
-    if (gone.isNotEmpty && _isCurrent(generation)) {
+    if (gone.isNotEmpty && (!purge || _isCurrent(generation))) {
       _wals.removeWhere(gone.contains);
       _retiredWals.removeWhere(gone.contains);
       _foreignWals.removeWhere(gone.contains);
