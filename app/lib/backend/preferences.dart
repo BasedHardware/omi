@@ -54,11 +54,61 @@ typedef SavedDeviceOwnership = ({String uid, String id, bool? paired, BtDevice? 
 class SharedPreferencesUtil {
   // The policy belongs to this phone's recordings, including while signed out.
   static const recordingBoundaryKey = 'recordingsAtSignOut';
+  static const pendingRecordingBoundaryKey = 'pendingRecordingBoundary';
   int _retiringThrough = 0;
+  int _latestRecordingTime = 0;
+  bool _boundaryWriteFailed = false;
+  bool _clockReversedAtSignOut = false;
+  bool get recordingBoundaryPending => _boundaryWriteFailed || getInt(pendingRecordingBoundaryKey) != 0;
+
+  // Observe even when cleanup is disabled. A clock adjustment before sign-out
+  // must not turn a recording already here into a post-sign-out recording.
+  bool observeRecordingTime(int now) {
+    _latestRecordingTime = max(_latestRecordingTime, now);
+    return now >= _latestRecordingTime && now >= recordingsAtSignOut;
+  }
+
   int get recordingsAtSignOut => max(_retiringThrough, getInt(recordingBoundaryKey));
 
   // Use the ledger's clock when retiring rows, even if the phone clock moves back during logout.
-  void retireRecordingsThrough(int seconds) => _retiringThrough = max(recordingsAtSignOut, seconds);
+  void retireRecordingsThrough(int seconds) {
+    _clockReversedAtSignOut = !observeRecordingTime(seconds);
+    _extendRecordingBoundary(seconds);
+  }
+
+  void _extendRecordingBoundary(int seconds) {
+    _retiringThrough =
+        max(max(recordingsAtSignOut, getInt(pendingRecordingBoundaryKey)), max(_latestRecordingTime, seconds));
+  }
+
+  Future<void> _saveRecordingBoundary(SharedPreferences prefs) async {
+    final boundary = recordingsAtSignOut;
+    _boundaryWriteFailed = true;
+    // Write the intent first. A failed replacement must still be visible
+    // after a restart, even with an older receipt on disk.
+    Future<bool> write(String key) async {
+      try {
+        return await prefs.setInt(key, boundary);
+      } catch (_) {
+        return false; // Account data must be cleared even on storage errors.
+      }
+    }
+
+    final pending = await write(pendingRecordingBoundaryKey);
+    final saved = await write(recordingBoundaryKey) || await write(recordingBoundaryKey);
+    if (!saved || _clockReversedAtSignOut) {
+      // Only a subsequent sign-out with a reliable clock can resolve this.
+      if (!pending && !await write(pendingRecordingBoundaryKey)) {
+        debugPrint('Could not persist the pending recording boundary');
+      }
+      return;
+    }
+    try {
+      _boundaryWriteFailed = !await prefs.remove(pendingRecordingBoundaryKey);
+    } catch (_) {
+      // The durable intent remains in force.
+    }
+  }
 
   static const phoneAudioRetentionKeys = {
     'unlimitedLocalStorageEnabled',
@@ -168,6 +218,9 @@ class SharedPreferencesUtil {
     _confirmedConversationDeletes.clear();
     _preferences = await SharedPreferences.getInstance();
     _instance._retiringThrough = 0;
+    _instance._latestRecordingTime = 0;
+    _instance._boundaryWriteFailed = false;
+    _instance._clockReversedAtSignOut = false;
     if (!PhysicalQualification.enabled) await PreferenceQuarantine.restoreThenPrune(_preferences!);
     _appsListRevision++;
     if (!PhysicalQualification.enabled) await _quarantineBootSettings();
@@ -1287,7 +1340,7 @@ class SharedPreferencesUtil {
     const markerKey = 'autoRemoveSyncedCopiesDefaultMigrated';
     final prefs = _preferences;
     // Cleared onboarding on this phone is not a new install. Preserve even an absent choice.
-    if (prefs == null || prefs.containsKey(recordingBoundaryKey)) return;
+    if (prefs == null || recordingBoundaryPending || prefs.containsKey(recordingBoundaryKey)) return;
     if (prefs.getBool(markerKey) ?? false) return;
     if (!(prefs.getBool('onboardingCompleted') ?? false)) {
       await prefs.setBool(markerKey, true);
@@ -1324,7 +1377,7 @@ class SharedPreferencesUtil {
     const markerKey = 'localAudioRetentionDefaultMigrated';
     final prefs = _preferences;
     // Cleared onboarding on this phone is not a new install. Preserve even an absent choice.
-    if (prefs == null || prefs.containsKey(recordingBoundaryKey)) return;
+    if (prefs == null || recordingBoundaryPending || prefs.containsKey(recordingBoundaryKey)) return;
     if (prefs.getBool(markerKey) ?? false) return;
     if (!(prefs.getBool('onboardingCompleted') ?? false)) {
       // Policy first, marker second, so a crash re-runs instead of half-applying.
@@ -2165,16 +2218,8 @@ class SharedPreferencesUtil {
     _appsListRevision++;
     final prefs = _preferences;
     if (prefs == null) return false;
-    retireRecordingsThrough(DateTime.now().millisecondsSinceEpoch ~/ 1000);
-    // A failed receipt must not strand account data. Retry a transient failure
-    // and retain the in-memory boundary if the store is still unavailable.
-    for (var attempt = 0; attempt < 2; attempt++) {
-      try {
-        if (await prefs.setInt(recordingBoundaryKey, recordingsAtSignOut)) break;
-      } catch (_) {
-        if (attempt == 1) debugPrint('Could not persist recording sign-out boundary');
-      }
-    }
+    _extendRecordingBoundary(DateTime.now().millisecondsSinceEpoch ~/ 1000);
+    await _saveRecordingBoundary(prefs);
     // "Use a Different Account" resets even device settings. The pending owner belongs to the
     // recording index and must survive until its stamp commits. The upload identity is the phone's,
     // not the account's: recordings still waiting here are refused under any other.
@@ -2185,6 +2230,7 @@ class SharedPreferencesUtil {
       ...keep,
       ...phoneAudioRetentionKeys,
       recordingBoundaryKey,
+      pendingRecordingBoundaryKey,
       ownerStampPendingKey,
       deviceIdHashKey,
       deviceIdHashPinnedKey,

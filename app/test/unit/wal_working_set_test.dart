@@ -33,6 +33,7 @@ import 'package:omi/services/wals/wal_sqlite_store.dart';
 import 'package:omi/utils/off_ui_isolate.dart';
 import 'package:omi/utils/wal_file_manager.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:shared_preferences_platform_interface/shared_preferences_platform_interface.dart';
 import 'package:sqlite3/sqlite3.dart';
 
 /// Include asynchronous audio deletes, which the sync-I/O budget omits.
@@ -47,6 +48,18 @@ final class _CleanupIO extends IOOverrides {
   @override
   Future<FileSystemEntityType> fseGetType(String path, bool followLinks) =>
       Zone.root.run(() => FileSystemEntity.type(path, followLinks: followLinks));
+}
+
+class _BoundaryStore extends InMemorySharedPreferencesStore {
+  _BoundaryStore(super.data) : super.withData();
+
+  int refused = 0;
+
+  @override
+  Future<bool> setValue(String type, String key, Object value) async {
+    if (key == 'flutter.recordingsAtSignOut' && refused++ < 2) return false;
+    return super.setValue(type, key, value);
+  }
 }
 
 class _Listener implements IWalSyncListener {
@@ -172,6 +185,129 @@ void main() {
         .setMockMethodCallHandler(const MethodChannel('plugins.flutter.io/path_provider'), null);
     await dir.delete(recursive: true);
   });
+
+  for (final rollback in [false, true]) {
+    for (final next in [_owner, 'second']) {
+      test('fresh ledger after sign-out, rollback=$rollback returning=${next == _owner}', () async {
+        var now = _sweepDay;
+        final epoch = now.millisecondsSinceEpoch ~/ 1000;
+        final copy = _row(1)
+          ..timerStart = epoch - 600
+          ..syncedAt = epoch - 300;
+        await seed([copy], files: true);
+        SharedPreferences.setMockInitialValues({});
+        final disk = _BoundaryStore({
+          'flutter.uid': _owner,
+          'flutter.unlimitedLocalStorageEnabled': true,
+          'flutter.localAudioRetention': 'recent',
+          'flutter.onboardingCompleted': true,
+          if (!rollback) 'flutter.recordingsAtSignOut': epoch - 86400,
+        });
+        if (rollback) disk.refused = 2;
+        SharedPreferencesStorePlatform.instance = disk;
+        await SharedPreferencesUtil.init();
+        final first = await startLedger(now: () => now);
+        await first.applySyncedCopyRetention();
+        final raw = await SharedPreferences.getInstance();
+        await raw.remove('unlimitedLocalStorageEnabled');
+        if (rollback) now = now.subtract(const Duration(hours: 1));
+        first.clearUserData();
+        await clearPreferencesForSignOut();
+        if (!rollback) expect(disk.refused, 2);
+        await raw.setString('uid', next);
+        await raw.setBool('onboardingCompleted', true);
+        await first.rehydrateForCurrentUser();
+        await first.stop();
+        ledgers.remove(first);
+        await WalFileManager.resetIndexStoreForTesting();
+        await WalFileManager.init();
+        // Discard optimistic preference values and the entire in-memory ledger.
+        await raw.reload();
+        SharedPreferences.setMockInitialValues({for (final key in raw.getKeys()) key: raw.get(key)!});
+        await SharedPreferencesUtil.init();
+        await SharedPreferencesUtil().migrateLocalAudioRetentionDefault();
+        expect(SharedPreferencesUtil().localAudioRetention, 'recent');
+        final fresh = await startLedger(now: () => now, freeBytes: 511 << 20);
+        for (final day in [0, 2, 29, 31]) {
+          if (day != 0) now = _sweepDay.add(Duration(days: day));
+          await fresh.applySyncedCopyRetention();
+          expect(onDisk(copy), isTrue, reason: 'day $day');
+          expect(stored(copy), isTrue, reason: 'day $day');
+        }
+        // A later, successful sign-out is a reliable upper bound again.
+        fresh.clearUserData();
+        await clearPreferencesForSignOut();
+        await (await SharedPreferences.getInstance()).reload();
+        SharedPreferencesUtil().uid = next;
+        await fresh.rehydrateForCurrentUser();
+        await fresh.applySyncedCopyRetention();
+        expect(onDisk(copy), isFalse);
+      });
+    }
+  }
+
+  for (final mode in ['older', 'held older', 'young only', 'future', 'recovered', 'rolled back']) {
+    test('early cleanup needs a blocked recording and a current clock: $mode', () async {
+      var now = _sweepDay;
+      final epoch = now.millisecondsSinceEpoch ~/ 1000;
+      // The oldest recording was confirmed only five minutes ago.
+      final recent = _row(1)
+        ..timerStart = epoch - 5 * 86400
+        ..syncedAt = epoch - 300;
+      if (mode == 'future') recent.syncedAt = epoch + 60;
+      final older = _row(2)
+        ..timerStart = epoch - 3 * 86400
+        ..syncedAt = epoch - 2 * 86400;
+      final second = _row(3)
+        ..timerStart = epoch - 2 * 86400
+        ..syncedAt = epoch - 86400;
+      final data = Uint8List(2048);
+      final rows = [
+        recent,
+        if (mode == 'held older') older..holdForUser = true,
+        if (mode == 'older') ...[older, second]
+      ];
+      for (final row in rows) {
+        row.custodyDigest = confirmedDigest(data);
+      }
+      await seed(rows);
+      for (final row in rows) {
+        File('${dir.path}/${row.filePath}').writeAsBytesSync(data);
+      }
+      var arm = false, reads = 0;
+      final sync = LocalWalSyncImpl(_Listener(),
+          now: () => now,
+          periodic: (_, __) => _NoTimer(),
+          freeDiskBytes: () async {
+            if (arm && ++reads >= 3 && mode == 'recovered') return 4 << 30;
+            return minFreeDiskReserveBytes - 1;
+          });
+      ledgers.add(sync);
+      sync.start();
+      await sync.walReady;
+      await sync.applySyncedCopyRetention();
+      SharedPreferencesUtil()
+        ..localAudioRetention = 'recent'
+        ..unlimitedLocalStorageEnabled = false;
+      await sync.applySyncedCopyRetention();
+      expect(await sync.ensureStorageAdmission(bytes: 1, admittedGeneration: sync.sessionGeneration), isFalse);
+      await sync.retentionSweepInFlightForTesting;
+      expect(rows.every(onDisk), isTrue, reason: 'no live recording');
+      await sync.onAudioCodecChanged(BleAudioCodec.opus);
+      sync.setDeviceInfo('omi-1', 'Omi');
+      sync.onFrameCaptured(WalFrame(payload: [1, 2], syncKey: FrameSyncKey.fromIndex(1)));
+      if (mode == 'rolled back') now = now.subtract(const Duration(seconds: 10));
+      arm = true;
+      await expectLater(sync.sealForRouteChange(), throwsStateError);
+      await sync.retentionSweepInFlightForTesting;
+      expect(onDisk(recent), mode != 'young only');
+      if (mode == 'held older') expect(onDisk(older), isTrue);
+      if (mode == 'older') {
+        expect(onDisk(older), isFalse);
+        expect(onDisk(second), isTrue, reason: 'stop once the shortfall is covered');
+      }
+    });
+  }
 
   for (final (choice, age, upgrade, low) in [
     ('recent', 8, false, false),

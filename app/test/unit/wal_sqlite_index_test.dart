@@ -100,6 +100,33 @@ void main() {
     });
   });
 
+  for (final reclaim in [false, true]) {
+    test('SQLite rejects retention queued before the clock went back, reclaim=$reclaim', () async {
+      writeIndex('wals.json', []);
+      await boot();
+      const name = 'audio_queued.bin';
+      final audio = file(name)..writeAsBytesSync([1]);
+      final submitted = DateTime.now().add(const Duration(hours: 1)).microsecondsSinceEpoch;
+      final result = runWalCleanup(
+          sqlite(),
+          store((s) => s.generation),
+          [
+            [
+              audio.path,
+              name,
+              null,
+              if (!reclaim) true,
+              confirmedDigest([1]),
+              submitted
+            ]
+          ],
+          {name: 1},
+          reclaim);
+      expect(result?.removed, isEmpty);
+      expect(audio.existsSync(), isTrue);
+    });
+  }
+
   test('SQLite cleanup forgets a missing row without unlinking its replacement', () async {
     writeIndex('wals.json', []);
     await boot();
