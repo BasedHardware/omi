@@ -831,6 +831,11 @@ def _run_gateway_deploy(
         shutil.copy(BACKEND_ROOT / 'scripts' / name, scripts / name)
     for chart in ('llm-gateway', 'backend-listen'):
         shutil.copytree(BACKEND_ROOT / 'charts' / chart, layout / 'backend' / 'charts' / chart)
+    # The deploy stamps the chart checkout, independently of the image tag or digest.
+    git = ['git', '-C', str(layout), '-c', 'user.name=Test', '-c', 'user.email=test@example.invalid']
+    subprocess.run([*git, 'init', '-q'], check=True)
+    subprocess.run([*git, 'add', 'backend/charts'], check=True)
+    subprocess.run([*git, 'commit', '-qm', 'Gateway chart fixture'], check=True)
     secrets_reapply = scripts / 'deploy-backend-secrets.sh'
     secrets_reapply.write_text(
         '#!/usr/bin/env bash\nprintf \'secret-reapply\\n\' >> "$FAKE_CALLS"\n',
@@ -988,6 +993,8 @@ def test_gateway_deploy_dry_runs_the_deployment_that_the_rollout_applies(tmp_pat
     templates = [call for call in calls if call.startswith('helm template')]
     upgrades = [call for call in calls if 'upgrade --install' in call]
     assert len(templates) == 3 and len(upgrades) == 1
+    source = subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=tmp_path / 'repo', text=True).strip()
+    assert all(f'--set-string chartSourceCommit={source}' in call for call in templates + upgrades)
     rollout_args = _image_args(upgrades[0])
     assert all(_image_args(call) == rollout_args for call in templates), 'same image for render and rollout'
     assert 'image.tag=abc1234' in rollout_args

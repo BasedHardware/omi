@@ -61,7 +61,7 @@ SESSIONS = Counter(
 LISTINGS = Counter(
     'omi_go_session_audio_listings_total', 'Bucket listings made by Go Batch playable audio saves (class A operations)'
 )
-# What workerd records for a piece. ``conflict``: its name holds other or unidentified audio, which is left alone.
+# What workerd records for a piece. ``conflict``: no free name within 5 ms; stored audio is left alone.
 # ``no_retained_text``: the conversation holds none of its words now. Both stay owed and are looked at again
 # whenever their session is saved. ``staged_missing`` is final: there is nothing left to save from.
 STATE = {'stored': 'saved', 'present': 'saved'}
@@ -187,7 +187,7 @@ def _merged(row) -> bool:
 def _kept_off(uid, session, conversation_id, row, keys) -> str | None:
     """Why the row's own off stays, or None when only an earlier summary's default can have written it.
 
-    Go refuses to create a row while its owner's sync is off, and a session's piece keys name nobody else's speech.
+    Go takes audio only while its owner's sync is on, and a session's piece keys name nobody else's speech.
     """
     if conversation_id != session:
         return 'joined'
@@ -334,14 +334,10 @@ def _save_piece(save: '_Save', piece: dict) -> str:
 def _would_store(save, item, parts, duration) -> str:
     """The dry run of one piece: the staged object must exist, and a stored one match in start and length."""
     bucket = storage.get_private_cloud_sync_bucket()
-    results = set()
-    for a, b in parts or [(0.0, duration)]:
-        at = item.capture_at + a
-        found = [
-            piece_audio.compare(bucket, name, at, round((b - a) * 16000))
-            for name in piece_audio.names(save.uid, save.target, at, save.level)
-        ]
-        results.add(next((f for f in found if f), 'stored'))
+    results = {
+        piece_audio.would_store(bucket, save.uid, save.target, item.capture_at + a, round((b - a) * 16000), save.level)
+        for a, b in parts or [(0.0, duration)]
+    }
     if 'stored' in results:
         name, _, generation = item.audio_uri.partition('#')
         if not save.artifacts.bucket.blob(name.split('/', 3)[3], generation=int(generation)).exists():
@@ -434,7 +430,8 @@ class _Save:
         back in the next save, so ending on those alone could repeat the same save for ever.
         """
         advanced = False
-        for piece in pieces:
+        # The shorter of two pieces with one start goes first: the longer then adds only the rest, if it is the same sound.
+        for piece in sorted(pieces, key=lambda p: (p['capture_start'], p['capture_end'])):
             result = _save_piece(self, piece)
             if result in REFUSED:
                 return self._moved() or result

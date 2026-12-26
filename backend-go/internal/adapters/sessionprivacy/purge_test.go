@@ -106,6 +106,56 @@ func TestDeletingNoticeQueuesOwnerWithoutSessionRows(t *testing.T) {
 	}
 }
 
+// Python sends a notice for every conversation an owner deletes. Only one with audio here may take the
+// account's erase gate, and audio held for a live recording names it only as the target.
+func TestPurgeTakesTheEraseGateOnlyForAudioItHas(t *testing.T) {
+	s := openTestStore(t)
+	ctx := t.Context()
+	if _, err := s.pool.Exec(ctx, `
+		INSERT INTO queue_tenants(uid) VALUES ('owner');
+		INSERT INTO sessions(uid,session_id,target_conversation_id,capture_start_s,capture_end_s) VALUES ('owner','s','live',1,2);
+		INSERT INTO session_chunks(uid,chunk_key,session_id,capture_start_s,capture_end_s,state,ready_at)
+			VALUES ('owner','held','s',1,2,'pending','infinity')`); err != nil {
+		t.Fatal(err)
+	}
+	gates, removed := 0, []string{}
+	erase := noHold(func(_ context.Context, _, key string) error { removed = append(removed, key); return nil })
+	begin := erase.Begin
+	erase.Begin = func(ctx context.Context, uid string) (bool, func(context.Context) error, error) {
+		gates++
+		return begin(ctx, uid)
+	}
+	purge := func(uid, conversation string) {
+		t.Helper()
+		if err := s.EnqueueConversation(ctx, uid, conversation); err != nil {
+			t.Fatal(err)
+		}
+		for {
+			worked, err := s.Purge(ctx, erase)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !worked {
+				break
+			}
+		}
+		if age, err := s.OldestPendingAge(ctx); age != 0 || err != nil {
+			t.Fatalf("%s is still owed: %v %v", conversation, age, err)
+		}
+	}
+	purge("owner", "unknown")
+	purge("stranger", "unknown")
+	if gates != 0 || len(removed) != 0 {
+		t.Fatalf("nothing to erase took %d gates and removed %v", gates, removed)
+	}
+	assertPurgeRows(t, s, 1)
+	purge("owner", "live")
+	if gates != 1 || !slices.Equal(removed, []string{"held"}) {
+		t.Fatalf("held audio of a live recording: %d gates, removed %v", gates, removed)
+	}
+	assertPurgeRows(t, s, 0)
+}
+
 func assertPurgeRows(t *testing.T, s Store, want int) {
 	t.Helper()
 	var sessions, chunks int

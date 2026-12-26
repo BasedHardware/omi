@@ -203,7 +203,7 @@ def property_errors(label, key, spec):
     kind = spec.get('type')
     if not isinstance(wire, str) or not wire or wire in PROVENANCE_WIRES:
         return [f'{prefix}: only boolean, int, and closed enum admitted; provenance keys stay SDK-owned']
-    if kind == 'int' and spec == {'type': 'int', 'wire_name': wire, 'optional': True}:
+    if kind in ('bool', 'int') and spec == {'type': kind, 'wire_name': wire, 'optional': True}:
         return []
     if kind in ('bool', 'int'):
         return [] if set(spec) == {'type', 'wire_name'} else [f'{prefix}: {kind} admits only type and wire_name']
