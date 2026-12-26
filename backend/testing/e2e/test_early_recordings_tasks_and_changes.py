@@ -157,20 +157,28 @@ def test_a_correction_in_it_is_neither_listed_nor_undone(client, auth_headers, l
     assert client.post(f"/v1/review/changes/{change['later']}/undo", headers=auth_headers).status_code == 200
 
 
-def test_a_change_to_its_task_is_not_listed(live_user):
+def test_a_change_to_what_was_made_from_it_is_not_listed(live_user):
     from database import review_changes, review_store
 
-    def journal(name, ref_type, ref_id):
-        change = {'change_id': name, 'kind': 'close_task', 'title': name, 'created_at': datetime.now(timezone.utc)}
-        change['refs'] = [{'type': ref_type, 'id': ref_id, 'label': name}]
-        row = {'change': change, 'created_at': change['created_at'], 'edit_key': name, 'edits': []}
-        live_user.collection('review_changes').document(name).set(review_store.encode_doc(UID, row))
+    def journal(name, *refs, **shown):
+        now = datetime.now(timezone.utc)
+        change = {'change_id': name, 'kind': 'other', 'title': name, 'created_at': now}
+        change['refs'] = [{'type': kind, 'id': name, 'label': kind} for kind, name in refs]
+        stored = {'change': change, 'created_at': now, 'edit_key': name, 'edits': [], **shown}
+        live_user.collection('review_changes').document(name).set(review_store.encode_doc(UID, stored))
 
+    def memory(*sources):
+        return {'content': 'x', 'evidence': [{'conversation_id': cid} for cid in sources]}
+
+    live_user.collection('action_items').document('own-mark').set({'conversation_id': 'later', **ONE_MARK[1]})
     for cid in ('early', 'later'):
-        journal(f'task-{cid}', 'task', cid)
-        journal(f'recording-{cid}', 'conversation', cid)
-    shown = {row.change_id for row in review_changes.list_changes(UID).changes}
-    assert shown == {'task-later', 'recording-later'}
+        journal(f'recording-{cid}', ('conversation', cid))
+        journal(f'task-{cid}', ('task', cid))
+        journal(f'memory-{cid}', before=memory(cid))
+    journal('task-own-mark', ('task', 'own-mark'))
+    journal('memory-both', before=memory('early', 'later'))
+    shown = {change.change_id for change in review_changes.list_changes(UID).changes}
+    assert shown == {'recording-later', 'task-later', 'memory-later', 'memory-both'}
 
 
 @pytest.mark.parametrize('mark', [*ONE_MARK, MARK], ids=['flag', 'reason', 'both'])
