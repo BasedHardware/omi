@@ -705,43 +705,6 @@ def test_unit_revoked_after_its_grant_backed_launch_is_held_before_downstream_wo
     assert sorted(grant_counts['window']) == ['skipped', 'too_old']
 
 
-def test_left_context_from_another_custody_identity_is_never_grant_covered(grant_counts):
-    from tests.unit.fixtures.grant_flow import Flow, ProviderConfig, unit
-    from diarizer.batch_pipeline_context import custody_identity
-
-    flow = Flow()
-    first = replace(unit('a', 2.0, conversation_id='one'), owner_id='owner')
-    second = replace(unit('b', 2.0, conversation_id='two'), owner_id='owner', capture_at=102.0)
-    worker = flow.worker(
-        config=ProviderConfig(asr_left_context_seconds=1.0), stream_of=lambda work_item: 'capture:shared'
-    )
-    assert custody_identity(first) != custody_identity(second)
-    worker.process_batch(
-        [first, second], authorize_dispatch=flow.authorize, dispatch_receipts=flow.grants({'a': 0.0, 'b': 0.0})
-    )
-    # a launches on its grant; b's prefix is a's audio from another conversation.
-    assert [event[1] for event in flow.events('sync')] == [('b',)]
-    assert sorted(grant_counts['window']) == ['left_context_sync', 'skipped']
-    assert worker.counts['left_context'] == 1
-
-
-def test_left_context_from_the_same_custody_identity_keeps_its_grant(grant_counts):
-    from tests.unit.fixtures.grant_flow import Flow, ProviderConfig, unit
-
-    flow = Flow()
-    first = replace(unit('a', 2.0, conversation_id='one'), owner_id='owner')
-    second = replace(unit('b', 2.0, conversation_id='one'), owner_id='owner', capture_at=102.0)
-    worker = flow.worker(
-        config=ProviderConfig(asr_left_context_seconds=1.0), stream_of=lambda work_item: 'conversation:one'
-    )
-    worker.process_batch(
-        [first, second], authorize_dispatch=flow.authorize, dispatch_receipts=flow.grants({'a': 0.0, 'b': 0.0})
-    )
-    assert worker.counts['left_context'] == 1
-    assert not flow.events('sync')
-    assert grant_counts['window'] == ['skipped', 'skipped']
-
-
 def test_the_production_wrapper_receives_and_forwards_grants(monkeypatch):
     # PR B panel F2: production wraps PipelineWorker in SynchronizedWorker.
     from diarizer.batch_pipeline_runtime import SynchronizedWorker

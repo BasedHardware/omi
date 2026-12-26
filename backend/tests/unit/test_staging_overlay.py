@@ -319,7 +319,7 @@ def test_worker_post_render_env_sources_and_probe(tmp_path):
     env_file.write_text(
         "JOBSTORE_MODE: shadow\nJOBSTORE_PW:\n  secretKeyRef: {name: staging-jobstore, key: password}\n"
     )
-    entries = render._env_entries(env_file, ['BATCH_PIPELINE_ASR_LEFT_CONTEXT_SECONDS=8'])
+    entries = render._env_entries(env_file, ['BATCH_PIPELINE_ASR_LEFT_CONTEXT_UNITS=8'])
     (doc,) = render.patch([_worker_doc()], entries, 'staging-asrctx-probe')
     container = doc['spec']['template']['spec']['containers'][0]
     env = {e['name']: e for e in container['env']}
@@ -328,7 +328,7 @@ def test_worker_post_render_env_sources_and_probe(tmp_path):
         'name': 'JOBSTORE_PW',
         'valueFrom': {'secretKeyRef': {'name': 'staging-jobstore', 'key': 'password'}},
     }
-    assert env['BATCH_PIPELINE_ASR_LEFT_CONTEXT_SECONDS']['value'] == '8'
+    assert env['BATCH_PIPELINE_ASR_LEFT_CONTEXT_UNITS']['value'] == '8'
     assert container['command'] == ['python', '/asrctx-probe/asrctx_probe.py']
 
 

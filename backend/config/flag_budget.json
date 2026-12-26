@@ -24,7 +24,7 @@
     "config/batch_language_recovery.py": "planscost"
   },
   "seed_review_by": "2026-11-15",
-  "budget": 144,
+  "budget": 143,
   "names": {
     "GOOGLE_CLOUD_PROJECT": {
       "owner": "Mobile",
@@ -162,9 +162,6 @@
     "BATCH_PIPELINE_ASR_CUDA_GRAPHS_ENABLED": {
       "owner": "planscost / gpu efficiency sprint",
       "review_by": "2026-12-02"
-    },
-    "BATCH_PIPELINE_ASR_LEFT_CONTEXT_SECONDS": {
-      "seeded": "2026-10-25"
     },
     "BATCH_PIPELINE_ASR_LEFT_CONTEXT_UNITS": {
       "seeded": "2026-10-25"

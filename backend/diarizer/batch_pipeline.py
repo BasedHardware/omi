@@ -23,9 +23,7 @@ from utils.batch_pipeline.recovery_disposition import silence_payload
 from diarizer.batch_pipeline_context import (
     LeftContextIndex,
     capture_stream,
-    custody_identity,
     empty_retry_audio,
-    starts_in_speech,
 )
 from config.batch_pipeline_empty_asr import safety_net_enabled
 from config.batch_pipeline import (
@@ -127,9 +125,6 @@ class Window:
     start: float
     core_start: float
     core_end: float
-    # SCA-5987 PR B: custody identity of a left-context prefix's predecessor; None without one.
-    context_identity: Any = None
-    has_context: bool = False
 
     @property
     def duration(self):
@@ -383,7 +378,7 @@ class PipelineWorker:
         self._lock = gpu_lock if gpu_lock is not None else _GPU_CHAIN_LOCK
         self._unavailable = False
         self.timings = timings or StageTimings()
-        self.counts = {'items': 0, 'silence': 0, 'failed': 0, 'left_context': 0}
+        self.counts = {'items': 0, 'silence': 0, 'failed': 0}
         # Same-owner predecessor tails for units whose speech starts at sample 0.
         # Capture stream of a decoded unit (see batch_pipeline_context.capture_stream).
         # Without it only conversation units have a stream.
@@ -391,7 +386,7 @@ class PipelineWorker:
         # Intake's resolved STT language of a decoded unit; None when unrecorded.
         self.language_of = language_of or (lambda item: None)
         self.left_context = LeftContextIndex(
-            max_seconds=max(self.config.asr_left_context_seconds, 8 if safety_net_enabled() else 0),
+            max_seconds=8 if safety_net_enabled() else 0,
             max_units=self.config.asr_left_context_units,
         )
         # Artifact IO only (fetch/decrypt/decode, encrypt/upload). Model calls,
@@ -620,42 +615,6 @@ class PipelineWorker:
             pass  # Observability cannot change the diarization result.
         return (diarize or self.diarize)(samples)
 
-    def _with_left_context(self, state, clips):
-        """Prefix the first window with the predecessor's speech-run audio.
-
-        Only a unit whose VAD speech starts at sample 0 qualifies. Window core
-        ownership still starts at 0, so prefix words are never emitted.
-        """
-        item, samples = state['item'], state['samples']
-        first = clips[0]
-        if (
-            self.config.asr_left_context_seconds <= 0
-            or first.start != 0
-            or not isinstance(samples, np.ndarray)
-            or not starts_in_speech(state.get('vad_raw') or [])
-        ):
-            return clips
-        context, identity = self.left_context.lookup_with_identity(
-            item, len(samples) / SAMPLE_RATE, state.get('stream')
-        )
-        if context is None:
-            return clips
-        room = int((self.config.max_padded_seconds - first.duration) * SAMPLE_RATE)
-        if room <= 0:
-            return clips
-        context = context[-room:]
-        self.counts['left_context'] += 1
-        prefixed = Window(
-            first.segment_id,
-            np.concatenate([context.astype(samples.dtype, copy=False), first.samples]),
-            -len(context) / SAMPLE_RATE,
-            first.core_start,
-            first.core_end,
-            identity,
-            True,
-        )
-        return [prefixed, *clips[1:]]
-
     def process_batch(
         self, items: Sequence[WorkItem], *, authorize_dispatch=None, dispatch_receipts=None
     ) -> Sequence[WorkResult | HeldWork | FailedWork | RecoveryWork | ValidationFailureWork]:
@@ -759,7 +718,7 @@ class PipelineWorker:
 
         receipts = dispatch_receipts
 
-        def receipt_rows(batch, required):
+        def receipt_rows(required):
             """SCA-5987 PR C: split required segments into grant-backed rows and synchronous ones.
 
             Each segment-check counts once. After a refusal the flight is synchronous: an
@@ -773,14 +732,8 @@ class PipelineWorker:
                 if not receipts.enabled and outcome in {'allowed', 'missing'}:
                     outcome = 'fallback'
                 elif outcome == 'allowed':
-                    identity = custody_identity(states[segment_id]['item'])
                     age = None if sent_at is None else receipts.age(sent_at)
-                    if any(
-                        w.segment_id == segment_id and w.has_context and w.context_identity != identity for w in batch
-                    ):
-                        # A prefix whose provenance differs or is unknown is never grant-covered.
-                        outcome = 'left_context_sync'
-                    elif age is not None and 0 <= age <= receipts.max_age:
+                    if age is not None and 0 <= age <= receipts.max_age:
                         backed[segment_id] = sent_at
                         receipts.assembly('used', age)
                         continue
@@ -1089,19 +1042,11 @@ class PipelineWorker:
                     self.left_context.remember(
                         state['item'], state['samples'], state.get('vad_raw') or [], state.get('stream')
                     )
-            attached = self.counts['left_context']
             for state in states.values():
                 clips = state.pop('asr_clips', None)
                 if not clips or state['item'].segment_id in failed:
                     continue
-                windows.extend(self._with_left_context(state, clips))
-            if self.counts['left_context'] > attached:
-                logger.info(
-                    'event=batch_asr_left_context units=%d attached=%d',
-                    len(items),
-                    self.counts['left_context'] - attached,
-                )
-
+                windows.extend(clips)
             batches = list(pack_windows(windows, self.config))
 
             def required_of(batch):
@@ -1121,7 +1066,7 @@ class PipelineWorker:
                     # slow decode/VAD and between successive microbatches. Missing
                     # policy authority is a hold, never provider permission. A row may
                     # instead launch on a fresh lease-time grant (SCA-5987 PR C).
-                    sync, backed = receipt_rows(batch, required)
+                    sync, backed = receipt_rows(required)
                     if sync:
                         hold(admission(sync))
                     batch = [w for w in batch if w.segment_id not in held]

@@ -7,10 +7,8 @@ Capture units are cut at fixed upload boundaries, so a unit whose speech starts
 at sample 0 usually starts mid-utterance and comes back empty.
 
 When the same owner's immediately preceding capture span is known to this
-worker (same flight, or a bounded recent-tail cache), the unit's first ASR
-window is prefixed with that predecessor's audio from the onset of the speech
-run crossing the seam. Words whose midpoint falls in the prefix are never
-owned by the unit (window core ownership), so nothing is double-counted.
+worker (a bounded recent-tail cache), the empty-result retry prefixes the unit
+with that predecessor's audio from the onset of the speech run crossing the seam.
 """
 
 from collections import OrderedDict
@@ -56,24 +54,11 @@ def capture_stream(item, intake_context: dict | None = None) -> str | None:
     return 'capture:' + hashlib.sha256(json.dumps(identity).encode()).hexdigest()
 
 
-def custody_identity(item) -> tuple:
-    """Every field the publication fence checks for a unit's audio (SCA-5987 PR B)."""
-    return (
-        item.owner_id,
-        item.conversation_id,
-        getattr(item, 'capture_source_conversation_id', None),
-        item.privacy_generation,
-        getattr(item, 'journal_generation', None),
-    )
-
-
 @dataclass(frozen=True)
 class _Tail:
     end_at: float
     pcm: np.ndarray  # int16, the selected context
     stored_at: float
-    # The predecessor's custody identity; None when unknown (never receipt-covered).
-    identity: tuple | None = None
 
 
 def select_context(samples, spans, max_seconds: float) -> tuple[int, int] | None:
@@ -137,19 +122,15 @@ class LeftContextIndex:
         pcm = np.clip(np.round(np.asarray(samples[first:last], dtype=np.float32) * 32768), -32768, 32767)
         end_at = item.capture_at + len(samples) / SAMPLE_RATE
         key = self._key(item, stream, end_at)
-        self._tails[key] = _Tail(end_at, pcm.astype(np.int16), self.clock(), custody_identity(item))
+        self._tails[key] = _Tail(end_at, pcm.astype(np.int16), self.clock())
         self._tails.move_to_end(key)
         while len(self._tails) > self.max_units:
             self._tails.popitem(last=False)
 
     def lookup(self, item, duration: float, stream: str | None) -> np.ndarray | None:
         """float32 context for ``item`` from a contiguous same-owner predecessor."""
-        return self.lookup_with_identity(item, duration, stream)[0]
-
-    def lookup_with_identity(self, item, duration: float, stream: str | None) -> tuple[np.ndarray | None, tuple | None]:
-        """Context and its predecessor's custody identity (None when unknown)."""
         if not stream:
-            return None, None
+            return None
         self._drop_other_generations(item)
         now = self.clock()
         own_end = item.capture_at + duration
@@ -166,7 +147,7 @@ class LeftContextIndex:
             ):
                 best = tail
         if best is None:
-            return None, None
+            return None
         pcm = best.pcm
         overlap = item.capture_at - best.end_at
         if overlap < 0:
@@ -174,17 +155,8 @@ class LeftContextIndex:
             # the unit starts.
             pcm = pcm[: max(0, len(pcm) - int(round(-overlap * SAMPLE_RATE)))]
             if not len(pcm):
-                return None, None
-        return pcm.astype(np.float32) / 32768, best.identity
-
-
-# VAD speech starting this close to sample 0 is treated as mid-utterance.
-START_IN_SPEECH_SECONDS = 0.5
-
-
-def starts_in_speech(spans) -> bool:
-    """VAD speech begins at the capture's first samples (likely mid-utterance)."""
-    return bool(spans) and min(start for start, _ in spans) <= START_IN_SPEECH_SECONDS
+                return None
+        return pcm.astype(np.float32) / 32768
 
 
 def empty_retry_audio(state, index, max_padded_seconds):
