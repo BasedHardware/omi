@@ -264,7 +264,7 @@ type Metadata struct {
 	VendorJob string `json:"vendor_job,omitempty"`
 	// VendorResend is why the chunk got its second vendor send. Only the store sets it.
 	VendorResend string `json:"vendor_resend,omitempty"`
-	// VendorSent marks a chunk whose vendor send began and was refused. Only the store sets it.
+	// VendorSent marks a chunk that an earlier send may have reached a transcriber with. Only the store sets it.
 	VendorSent bool `json:"vendor_sent,omitempty"`
 	// V3 is Python's verdict that the owner's new speech feeds the v3 builder.
 	V3 bool `json:"v3,omitempty"`

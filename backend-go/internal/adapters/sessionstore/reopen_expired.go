@@ -137,8 +137,8 @@ func (s *Store) CloseCopyGone(ctx context.Context, a queue.Admitting, held Lease
 }
 
 // reopenExpiredSQL starts such a chunk again as its new upload describes it:
-// that upload's audio, route and metadata, and no trace of the earlier hold. Only that it
-// had been sent stays known, for a later erase.
+// that upload's audio, route and metadata, and no trace of the earlier hold. That it had
+// been sent stays known, for a later erase.
 // received_at stays, because deletions are compared with when the audio first came.
 // $7 says the stored copy is under a hold: it does not end with its age, so the new
 // attempt gets its full time.

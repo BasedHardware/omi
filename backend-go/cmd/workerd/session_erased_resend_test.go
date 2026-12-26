@@ -234,6 +234,24 @@ func TestErasedAudioThatHadBeenSentStaysClosed(t *testing.T) {
 	toVendor := func(f *resendFixture) {
 		f.exec(`UPDATE session_chunks SET route='modulate',metadata=metadata||'{"vendor_spans":[{"start":0,"end":6}]}'`)
 	}
+	// The next worker finds the stored copy gone, and the phone sends the audio again.
+	copyGone := func(f *resendFixture, route session.Route) {
+		leases, err := f.gpu.claimVendor(f.t.Context(), route)
+		if err != nil || len(leases) != 1 {
+			f.t.Fatalf("claim: %v %v", leases, err)
+		}
+		clear(f.objects.staged)
+		f.tenant(func(a queue.Admitting) error {
+			closed, err := f.gpu.store.CloseCopyGone(f.t.Context(), a, leases[0])
+			if !closed {
+				f.t.Error("not closed")
+			}
+			return err
+		})
+		if !f.mustSend(600, clipAt(handoverKeyStart)).Inserted {
+			f.t.Fatal("not taken again")
+		}
+	}
 	for name, sent := range map[string]func(*resendFixture){
 		"the GPU failed": func(f *resendFixture) { f.failGPU(new(6.0)) },
 		"a vendor failed": func(f *resendFixture) {
@@ -267,21 +285,22 @@ func TestErasedAudioThatHadBeenSentStaysClosed(t *testing.T) {
 		},
 		"it was sent again since, because its copy was gone": func(f *resendFixture) {
 			f.failGPU(new(6.0))
-			leases, err := f.gpu.claimVendor(f.t.Context(), session.Modulate)
-			if err != nil || len(leases) != 1 {
-				f.t.Fatalf("claim: %v %v", leases, err)
+			copyGone(f, session.Modulate)
+		},
+		"its saved job was dropped before the next grant, and then its copy was gone": func(f *resendFixture) {
+			f.exec(`UPDATE session_chunks SET route='soniox',attempts=1,
+ metadata=metadata||'{"vendor_spans":[{"start":0,"end":6}],"vendor_job":"/transcriptions/x"}'`)
+			read := f.gpu.store.ReadDeletion
+			f.gpu.store.ReadDeletion = func(context.Context, docstore.Live, []docstore.DeletionBinding) (bool, error) {
+				return false, context.DeadlineExceeded
 			}
-			clear(f.objects.staged)
-			f.tenant(func(a queue.Admitting) error {
-				closed, err := f.gpu.store.CloseCopyGone(f.t.Context(), a, leases[0])
-				if !closed {
-					f.t.Error("not closed")
-				}
-				return err
-			})
-			if !f.mustSend(600, clipAt(handoverKeyStart)).Inserted {
-				f.t.Fatal("not taken again")
+			f.refuse(session.Soniox, &countingVendor{})
+			f.gpu.store.ReadDeletion = read
+			if f.one("SELECT count(*) FROM session_chunks WHERE metadata ? 'vendor_job'") != 0 {
+				f.t.Fatal("the job is still there")
 			}
+			f.exec("UPDATE session_chunks SET ready_at=now()")
+			copyGone(f, session.Soniox)
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
