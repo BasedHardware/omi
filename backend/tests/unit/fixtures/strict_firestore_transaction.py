@@ -329,6 +329,7 @@ class StrictFirestoreDocument:
                     'deleted',
                     'sync_merged_from',
                     'sync_merged_into',
+                    'transcript_corrections_moved_to',
                     'status',
                     'merge_target_job_id',
                     'sync_batch_session_id',
@@ -438,6 +439,8 @@ class StrictFirestoreDocument:
                     'home_hidden_reason',
                     'finished_at',
                 ],
+                # speech_profile_deletion: whether a merge has taken its source over.
+                ['deleted', 'transcript_corrections_moved_to'],
                 *_EARLY_RECORDING_FIELDS,
             ):
                 raise UnsupportedFirestoreOperationError(
