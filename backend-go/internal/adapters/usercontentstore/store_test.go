@@ -7,6 +7,8 @@ import (
 	"testing"
 	"time"
 
+	"google.golang.org/grpc/codes"
+
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/usercontentstore"
 	"github.com/BasedHardware/omi/backend-go/internal/api/usercontent"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
@@ -250,6 +252,33 @@ func TestProfileEndsWithALaterDeletion(t *testing.T) {
 	write("users/owner/deleted_conversations/c", map[string]any{"deleted_at": time.Date(2026, 12, 11, 0, 0, 0, 0, time.UTC)})
 	if got, err := store.Profile(t.Context(), call); err != nil || got != nil {
 		t.Fatalf("profile after a deletion: %v %v", got, err)
+	}
+	for _, patch := range []usercontent.Record{
+		{"data_sources_used": int64(3)}, {"profile_text": "from an app"}, {"profile_text": "from an app", "source": "exploration"},
+	} {
+		if got, err := store.PatchProfile(t.Context(), call, patch); err != nil || got == nil || got["profile_text"] != nil {
+			t.Fatalf("%v answered with text a read would not return: %v %v", patch, got, err)
+		}
+	}
+	got, err := store.PatchProfile(t.Context(), call, usercontent.Record{"profile_text": "mine", "source": "user_edit"})
+	if err != nil || got["profile_text"] != "mine" {
+		t.Fatalf("the person's own edit: %v %v", got, err)
+	}
+}
+
+func TestProfileWithoutItsDeletionCheck(t *testing.T) {
+	docs := docstoretest.Open(t)
+	call := apixtest.NewCall(t.Context(), t, apixtest.Spec{Principal: apix.Principal{Class: apix.AuthFirebaseUser, Tenant: "owner"}})
+	if _, err := docs.Raw.Doc("users/owner").Set(t.Context(), map[string]any{"ai_user_profile": map[string]any{"profile_text": "text", "refreshed_at": "2026-12-10T00:00:00+00:00"}}); err != nil {
+		t.Fatal(err)
+	}
+	store := usercontentstore.New(docs.Refusing(t, codes.PermissionDenied, "deleted_conversations"), nil, clock.System{}, nil)
+	if got, err := store.Profile(t.Context(), call); err == nil || got != nil {
+		t.Fatalf("an unchecked profile was returned: %v %v", got, err)
+	}
+	// The write itself worked, so it is not reported as failed.
+	if got, err := store.PatchProfile(t.Context(), call, usercontent.Record{"data_sources_used": int64(3)}); err != nil || got == nil || got["profile_text"] != nil {
+		t.Fatalf("patch: %v %v", got, err)
 	}
 }
 

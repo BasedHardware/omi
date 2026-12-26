@@ -286,7 +286,8 @@ func (s *Store) Profile(ctx context.Context, c apix.Call) (usercontent.Record, e
 	return profile, err
 }
 
-// PatchProfile applies non-null fields to the latest stored profile.
+// PatchProfile applies non-null fields to the latest stored profile and returns what a read returns
+// now: empty while text from before a deletion waits to be written again.
 func (s *Store) PatchProfile(ctx context.Context, c apix.Call, patch record) (usercontent.Record, error) {
 	owner := c.Tenant()
 	ref, err := docstore.Doc("users", owner)
@@ -308,6 +309,7 @@ func (s *Store) PatchProfile(ctx context.Context, c apix.Call, patch record) (us
 		}
 		if value, ok := patch["profile_text"]; ok {
 			delete(profile, "source_memory_ids")
+			delete(profile, "sources_read_at")
 			profile["profile_text"] = value
 			source, explicit := patch["source"]
 			if !explicit {
@@ -324,10 +326,20 @@ func (s *Store) PatchProfile(ctx context.Context, c apix.Call, patch record) (us
 		}
 		return tx.Update(ref, record{"ai_user_profile": profile})
 	})
-	if err == nil {
-		s.invalidateProfile(ctx, owner, s.profileCache)
+	if err != nil {
+		return profile, err
 	}
-	return profile, err
+	s.invalidateProfile(ctx, owner, s.profileCache)
+	var current record
+	err = s.docs.ReadTenant(ctx, c, func(tx docstore.TenantReadTx) error {
+		var checkErr error
+		current, checkErr = tx.CurrentProfile(profile)
+		return checkErr
+	})
+	if err == nil && current != nil {
+		return current, nil
+	}
+	return record{}, nil // The write is stored, so an unreadable check is not its failure.
 }
 
 func documentID(path string) string {

@@ -21,15 +21,39 @@ def _message(key, *sources, reported=False):
     return SimpleNamespace(to_dict=lambda: row)
 
 
+class _Ref:
+    def __init__(self, path):
+        self.path, self.id = path, path.rsplit('/', 1)[-1]
+
+
 @pytest.fixture
 def reads(monkeypatch):
-    client = MagicMock()
-    query = client.collection.return_value.document.return_value.collection.return_value
+    """The message query, and the read of each source: its row (never stored here) and its deletion marker."""
+    client, query, markers = MagicMock(), MagicMock(), MagicMock()
+
+    def collection(name):
+        found = MagicMock()
+        found.document.side_effect = lambda key: _Ref(f'{name}/{key}')
+        found.select.return_value.limit.return_value.stream.return_value = [object()]  # The owner has markers.
+        return query if name == 'messages' else found
+
+    def get_all(refs, **options):
+        exists = {snapshot.id: snapshot.exists for snapshot in markers(refs, **options)}
+        return [
+            SimpleNamespace(
+                id=ref.id, reference=ref, exists=exists[ref.id] and ref.path.startswith('deleted_'), to_dict=dict
+            )
+            for ref in refs
+            if ref.id in exists
+        ]
+
+    client.collection.return_value.document.return_value.collection.side_effect = collection
+    client.get_all.side_effect = get_all
     for method in ('where', 'order_by', 'limit', 'start_after'):
         getattr(query, method).return_value = query
     query.stream.return_value = [_message('answer'), _message('older', 'source')]
     monkeypatch.setattr(chat, 'db', client)
-    return query.stream, client.get_all
+    return query.stream, markers
 
 
 def _assert_unavailable(monkeypatch):
@@ -56,11 +80,11 @@ def _assert_unavailable(monkeypatch):
 
 def test_retry_leaves_out_an_answer_from_a_deleted_source_and_preserves_cursor(reads):
     stream, markers = reads
-    answer = _message('answer', 'deleted', 'live')
+    answer = _message('answer', 'deleted')
     stream.return_value = [answer, _message('older')]
     markers.side_effect = [
         DeadlineExceeded('first attempt'),
-        [SimpleNamespace(id='deleted', exists=True), SimpleNamespace(id='live', exists=False)],
+        [SimpleNamespace(id='deleted', exists=True)],
     ]
     page = other.get_chat_messages('u', {'limit': 1})
     assert page['messages'] == []
@@ -112,8 +136,8 @@ def test_expired_marker_budget_neither_retries_nor_publishes_a_late_result(monke
 
 def test_marker_retry_must_fit_remaining_document_allowance(monkeypatch, reads):
     _, markers = reads
-    # Two messages and one marker attempt exhaust this call's allowance.
-    monkeypatch.setattr(other, 'LIST_READ_DEFAULT_MAX_DOCUMENTS', 3)
+    # Two messages, the probe, one row and its marker exhaust this call's allowance.
+    monkeypatch.setattr(other, 'LIST_READ_DEFAULT_MAX_DOCUMENTS', 5)
     markers.side_effect = DeadlineExceeded('first attempt')
     _assert_unavailable(monkeypatch)
     markers.assert_called_once()
@@ -121,7 +145,7 @@ def test_marker_retry_must_fit_remaining_document_allowance(monkeypatch, reads):
 
 def test_visible_offset_does_not_consume_the_page_allowance(monkeypatch, reads):
     stream, markers = reads
-    monkeypatch.setattr(other, 'LIST_READ_DEFAULT_MAX_DOCUMENTS', 2)
+    monkeypatch.setattr(other, 'LIST_READ_DEFAULT_MAX_DOCUMENTS', 4)
     stream.return_value = [_message('first'), _message('second'), _message('third', 'live')]
     markers.return_value = [SimpleNamespace(id='live', exists=False)]
     page = other.get_chat_messages('u', {'limit': 1, 'offset': 2})

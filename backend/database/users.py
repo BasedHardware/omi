@@ -3431,14 +3431,16 @@ def update_ai_user_profile(
     """Update AI user profile.  Only writes non-None fields (partial update).
 
     ``source`` records who wrote the text (``user_edit``/``exploration`` from clients);
-    a legacy PATCH without one is recorded as ``client``.
+    a legacy PATCH without one is recorded as ``client``. Returns what a read returns now:
+    empty while text from before a deletion waits to be written again.
     """
     # Read existing profile directly from Firestore — never from cache — because
     # this is a read-modify-write path. Using a stale cached projection here
     # could overwrite newer profile fields.
     existing = _get_ai_user_profile_from_firestore(uid) or {}
     if profile_text is not None:
-        existing.pop('source_memory_ids', None)
+        for field in ('source_memory_ids', 'sources_read_at'):
+            existing.pop(field, None)
         existing['profile_text'] = profile_text
         existing['source'] = source or 'client'
     if generated_at is not None:
@@ -3450,7 +3452,7 @@ def update_ai_user_profile(
     user_ref = db.collection('users').document(uid)
     user_ref.update({'ai_user_profile': existing})
     invalidate(_USER_AI_PROFILE_CACHE, uid)
-    return existing
+    return usable_profile(uid, existing, client=db) or {}
 
 
 @transactional

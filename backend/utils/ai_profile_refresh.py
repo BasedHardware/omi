@@ -37,14 +37,14 @@ import database.goals as goals_db
 import database.redis_db as redis_db
 import database.users as users_db
 from database._client import get_firestore_client
-from database.ai_profile_current import deleted_since, usable_profile
+from database.ai_profile_current import SOURCE_USER_EDIT, deleted_since, sources_read_from, usable_profile
 from database.conversation_effect_fence import (
     ConversationEffectFenced,
     ConversationEffectSource,
     ConversationEffectSourceChanged,
     ProfileConversationInput,
 )
-from database.conversation_sources import visible_records
+from database.conversation_sources import undeleted_records
 from models.knowledge_ledger_policy import is_prompt_memory_eligible, is_prompt_memory_visible
 from models.memories import MemoryDB
 from utils.executors import postprocess_executor, submit_with_context
@@ -64,7 +64,6 @@ TASK_LIMIT = 50
 CONVERSATION_LIMIT = 20
 MESSAGE_LIMIT = 30
 SOURCE_BACKEND = 'backend'
-SOURCE_USER_EDIT = 'user_edit'
 IN_PROGRESS_TTL_SECONDS = 10 * 60
 AUTOMATIC_COOLDOWN_SECONDS = 60 * 60
 MAX_CONCURRENT_AUTOMATIC = 2
@@ -146,10 +145,11 @@ def _profile_memory_eligible(memory: MemoryDB) -> bool:
 
 
 def _memories(uid: str) -> list[tuple[str, str]]:
-    rows = MemoryService(db_client=get_firestore_client()).read(uid, limit=MEMORY_LINES)
+    rows = MemoryService(db_client=get_firestore_client()).read(uid, limit=MEMORY_LINES) or []
+    rows = undeleted_records(uid, rows, client=get_firestore_client())
     admit = _profile_memory_eligible if _strict_memory_gate_enabled() else is_prompt_memory_visible
     lines = []
-    for memory in rows or []:
+    for memory in rows:
         if not memory.content.strip() or not admit(memory):
             continue
         category = getattr(memory.category, 'value', memory.category)
@@ -159,7 +159,7 @@ def _memories(uid: str) -> list[tuple[str, str]]:
 
 def _tasks(uid: str) -> list[str]:
     items = action_items_db.get_action_items(uid, limit=TASK_LIMIT) or []
-    items = visible_records(uid, items, client=get_firestore_client())
+    items = undeleted_records(uid, items, client=get_firestore_client())
     return [
         f"[{'done' if item.get('completed') else 'todo'}/{item.get('priority') or 'medium'}] {item.get('description')}"
         for item in items
@@ -242,6 +242,7 @@ def collect_sources(
 def _generate(uid: str, *, effect_source: ConversationEffectSource | None = None) -> tuple[dict, bool]:
     """Synthesize and write; returns (stored profile, written). Raises ``RefreshError`` without writing."""
     now = datetime.now(timezone.utc)
+    sources_read_at = sources_read_from(uid)
     previous = users_db.get_ai_user_profile_fresh(uid) or {}
     previous_text = str(previous.get('profile_text') or '').strip()
     sources, conversation_inputs = collect_sources(uid, now)
@@ -265,6 +266,7 @@ def _generate(uid: str, *, effect_source: ConversationEffectSource | None = None
         'profile_text': synthesis.profile_text,
         'generated_at': stamp,
         'refreshed_at': stamp,
+        'sources_read_at': sources_read_at,
         'data_sources_used': synthesis.item_count,
         'source_memory_ids': sources.source_memory_ids[: synthesis.memory_count],
         'source': SOURCE_BACKEND,
@@ -276,6 +278,9 @@ def _generate(uid: str, *, effect_source: ConversationEffectSource | None = None
     ):
         logger.info('event=ai_profile_refresh outcome=superseded uid=%s', uid)
         return usable_profile(uid, users_db.get_ai_user_profile_fresh(uid)) or {}, False
+    # A task or a chat answer it used can lose its conversation while the model runs.
+    if not usable_profile(uid, profile):
+        raise RefreshError('ai_profile_refresh_superseded')
     logger.info(
         'event=ai_profile_refresh outcome=written uid=%s items=%d chars=%d sources=%s',
         uid,

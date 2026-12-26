@@ -2,12 +2,19 @@ package main
 
 import (
 	"crypto/sha256"
+	"errors"
 	"fmt"
 	"strings"
 	"testing"
 	"time"
 
+	"google.golang.org/grpc/codes"
+
+	"github.com/BasedHardware/omi/backend-go/internal/api/mcpoauth"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/apix/apixtest"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/crypt"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore/docstoretest"
 )
 
 func checkMCPView(t *testing.T, out string, want, reject []string) {
@@ -170,7 +177,7 @@ func TestMCPRPCChatLeavesOutAnswersFromDeletedConversations(t *testing.T) {
 	f := newRPC(t)
 	root := "users/" + f.uid + "/"
 	now := time.Now().UTC().Truncate(time.Second)
-	for i, m := range []struct{ id, sender, source string }{{"a", "ai", "gone"}, {"b", "human", "gone"}, {"c", "ai", "kept"}, {"d", "ai", ""}} {
+	for i, m := range []struct{ id, sender, source string }{{"a", "ai", "gone"}, {"b", "human", "gone"}, {"c", "ai", "kept"}, {"d", "ai", ""}, {"e", "ai", "moved"}} {
 		row := rpcDoc{"id": m.id, "plugin_id": nil, "sender": m.sender, "created_at": now.Add(-time.Duration(i) * time.Minute), "text": "text " + m.id, "memories_id": []string{}}
 		if m.source != "" {
 			row["memories_id"] = []string{m.source}
@@ -178,12 +185,37 @@ func TestMCPRPCChatLeavesOutAnswersFromDeletedConversations(t *testing.T) {
 		f.write(root+"messages/"+m.id, row)
 	}
 	f.write(root+"deleted_conversations/gone", rpcDoc{"deleted_at": now})
-	checkMCPView(t, f.call(f.key, "get_chat_messages", "{}"), []string{"text b", "text c", "text d"}, []string{"text a", "null,", "isError"})
+	checkMCPView(t, f.call(f.key, "get_chat_messages", "{}"), []string{"text b", "text c", "text d", "text e"}, []string{"text a", "null,", "isError"})
+	// A merge only moved the words, until the conversation that holds them is deleted.
+	f.write(root+"deleted_conversations/moved", rpcDoc{"deleted_at": now, "sync_merged_into": "target"})
+	checkMCPView(t, f.call(f.key, "get_chat_messages", "{}"), []string{"text c", "text e"}, []string{"text a", "isError"})
+	f.write(root+"deleted_conversations/target", rpcDoc{"deleted_at": now})
+	checkMCPView(t, f.call(f.key, "get_chat_messages", "{}"), []string{"text c"}, []string{"text a", "text e", "isError"})
 	// The answer left out still counts, so the next page starts right after it.
 	first := f.call(f.key, "get_chat_messages", `{"limit":1}`)
 	checkMCPView(t, first, []string{`"messages":[]`, "next_cursor"}, []string{"text a", "text b", "isError"})
 	next := f.call(f.key, "get_chat_messages", fmt.Sprintf(`{"limit":1,"cursor":%q}`, rpcCursor(t, first)))
 	checkMCPView(t, next, []string{"text b"}, []string{"text a", "text c", "isError"})
+}
+
+func TestMCPChatPageWithoutItsDeletionCheck(t *testing.T) {
+	docs := docstoretest.Open(t)
+	call := apixtest.NewCall(t.Context(), t, apixtest.Spec{Principal: apix.Principal{Class: apix.AuthFirebaseUser, Tenant: "owner"}})
+	if _, err := docs.Raw.Doc("users/owner/messages/a").Set(t.Context(), rpcDoc{"id": "a", "plugin_id": nil, "sender": "ai", "created_at": time.Now(), "text": "text a", "memories_id": []string{"c"}}); err != nil {
+		t.Fatal(err)
+	}
+	query := mcpoauth.ReadQuery{Limit: 5}
+	reads := &mcpReads{batch: &batch{docs: docs.Store}}
+	page, err := reads.chatPage(t.Context(), call, query)
+	if rows, ok := page["messages"].([]mcpRow); err != nil || !ok || len(rows) != 1 {
+		t.Fatalf("page: %v %v", page, err)
+	}
+	reads.docs = docs.Refusing(t, codes.PermissionDenied, "deleted_conversations")
+	page, err = reads.chatPage(t.Context(), call, query)
+	var refused *apix.Error
+	if page != nil || !errors.As(err, &refused) || refused.Status != 503 {
+		t.Fatalf("a page without its check: %v %v", page, err)
+	}
 }
 
 func TestMCPRPCAdditionalScopes(t *testing.T) {

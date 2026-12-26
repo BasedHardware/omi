@@ -75,6 +75,5 @@ def profile(uid, budget, *, firestore_client=None):
     )
     budget.charge(1)
     row = doc.to_dict() or {}
-    stored = usable_profile(uid, row.get('ai_user_profile'), client=client, timeout=budget.rpc_timeout())
-    budget.charge(1)
+    stored = usable_profile(uid, row.get('ai_user_profile'), client=client, timeout=budget.rpc_timeout(), budget=budget)
     return {**(stored or {}), '_timezone': row.get('time_zone') or 'UTC'}

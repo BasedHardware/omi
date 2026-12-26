@@ -72,42 +72,29 @@ func (p *mcpReads) chatPage(ctx context.Context, c apix.Call, q mcpoauth.ReadQue
 }
 
 // citesDeleted marks the answers that cite a conversation its owner deleted, as chat does before it
-// reuses an answer. When the deletion records can't be read, every answer that cites one is marked.
+// reuses an answer. A page that can't be checked is an error, so the client asks for it again.
 func (p *mcpReads) citesDeleted(ctx context.Context, c apix.Call, rows []mcpRow) ([]bool, error) {
 	sources := make([][]string, len(rows))
-	gone := map[string]bool{}
 	var ids []string
 	for i, r := range rows {
 		sources[i] = chatreadstore.AnswerSources(r)
-		for _, id := range sources[i] {
-			if _, seen := gone[id]; !seen {
-				gone[id], ids = true, append(ids, id)
-			}
-		}
+		ids = append(ids, sources[i]...)
 	}
 	withheld := make([]bool, len(rows))
 	if len(ids) == 0 {
 		return withheld, nil
 	}
-	deleted := map[string]bool{}
+	var gone map[string]bool
 	err := p.docs.ReadTenant(ctx, c, func(tx docstore.TenantReadTx) error {
-		clear(deleted)
-		for chunk := range slices.Chunk(ids, 100) {
-			markers, readErr := tx.GetMany("deleted_conversations", chunk)
-			if readErr != nil {
-				return readErr
-			}
-			for i, marker := range markers {
-				deleted[chunk[i]] = marker.Exists
-			}
-		}
-		return nil
+		var readErr error
+		gone, readErr = tx.GoneConversations(ids)
+		return readErr
 	})
 	if c.Err() != nil {
 		return nil, c.Err()
 	}
-	if err == nil {
-		gone = deleted
+	if err != nil {
+		return nil, mcpoauth.ReadError(503, "Chat messages temporarily unavailable. Retry shortly.")
 	}
 	for i := range rows {
 		withheld[i] = slices.ContainsFunc(sources[i], func(id string) bool { return gone[id] })

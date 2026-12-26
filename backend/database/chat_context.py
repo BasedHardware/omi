@@ -8,7 +8,7 @@ from google.cloud.firestore_v1 import FieldFilter
 from database.messaging import MessagingStore
 from database.firestore_transaction_retry import run_with_transaction_contention_retry
 from database import chat as chat_db
-from database.conversation_sources import answer_sources, reusable_messages
+from database.conversation_sources import answer_sources, kept_records
 from utils import encryption
 from database import chat_context_prefetch
 
@@ -95,7 +95,9 @@ class ChatContextStore:
         messages = []
         rows = [doc.to_dict() or {} for doc in documents]
         rows = [r for r in rows if r.get('reported') is not True and not chat_db.is_automatic_chat_message(r)]
-        for row in reusable_messages(uid, rows, client=self.messaging.db):
+        # A failed check raises: a page counted as read is never read again, so it must be complete.
+        cited = [answer_sources(row) for row in rows]
+        for row, sources in kept_records(uid, rows, cited, client=self.messaging.db):
             row = chat_db.decrypt_message_payload(row, uid)
             text = row.get('text', '')
             if row.get('files_id'):
@@ -104,7 +106,7 @@ class ChatContextStore:
                 {
                     'role': 'assistant' if row.get('sender') == 'ai' else 'user',
                     'content': text,
-                    'sources': answer_sources(row),
+                    'sources': sources,
                 }
             )
         next_cursor = (

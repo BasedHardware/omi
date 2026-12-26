@@ -1,4 +1,4 @@
-"""Chat context and the AI profile follow the shared conversation check when they reuse stored text.
+"""Chat context follows the shared conversation check when it reuses stored text.
 
 Loopback Firestore only. Every name and number is invented.
 """
@@ -13,11 +13,14 @@ import pytest
 from google.auth.credentials import AnonymousCredentials
 from google.cloud import firestore
 
-from database import chat as chat_db, chat_context_reads, conversation_markers, users as users_db
+from database import _client, chat as chat_db, chat_context_reads, conversation_sources
+from database import users as users_db
 from database.chat_context import ChatContextStore
+from database.conversation_markers import ConversationMarkersUnavailable
 from database.conversation_tombstones import deletion_metadata
 from database.messaging import MessagingStore
-from utils import ai_profile_refresh
+from utils import ai_profile_refresh, app_integrations, chat as chat_utils
+from utils.llm import goals
 from utils.messaging import history
 from utils.messaging.context import digest_text, refresh
 
@@ -34,7 +37,8 @@ def db(monkeypatch):
     client = firestore.Client(project='demo-reuse-' + uuid4().hex[:10], credentials=AnonymousCredentials())
     for module in (chat_db, users_db):
         monkeypatch.setattr(module, 'db', client)
-    monkeypatch.setattr(ai_profile_refresh, 'get_firestore_client', lambda: client)
+    for name in ('_firestore_client', '_data_plane_firestore_client'):
+        monkeypatch.setattr(_client, name, client)
     client.collection('users').document(UID).set({'name': 'x'})
     yield client
     client.close()
@@ -52,6 +56,22 @@ def delete(db, conversation_id, *, at=None, created_at=None, **row):
     user(db).collection('deleted_conversations').document(conversation_id).set(marker)
 
 
+def merge(db, source, target, how):
+    """``source`` becomes part of ``target``, in each way a server records that."""
+    row = user(db).collection('conversations').document(source)
+    marker = user(db).collection('deleted_conversations').document(source)
+    if how == 'by_hand':  # The row is removed and its marker names the target.
+        row.delete()
+        marker.set({'conversation_id': source, 'deleted_at': datetime.now(timezone.utc), 'sync_merged_into': target})
+        return
+    row.set({'deleted': True, 'discarded': True, 'sync_merged_into': target})
+    if how == 'refined':  # The marker of an automatic merge names no target and has no time.
+        marker.set({'conversation_id': source, 'absorbed_by_refinement': True})
+
+
+MERGES = pytest.mark.parametrize('how', ['sync', 'refined', 'by_hand'])
+
+
 def say(db, key, sender, text, *cited, session='s', minute=0, **fields):
     row = {
         'id': key,
@@ -59,6 +79,7 @@ def say(db, key, sender, text, *cited, session='s', minute=0, **fields):
         'plugin_id': None,
         'text': text,
         'sender': sender,
+        'type': 'text',
         'memories_id': list(cited),
         'created_at': NOW - timedelta(hours=2) + timedelta(minutes=minute),
         **fields,
@@ -87,28 +108,119 @@ def texts(rows):
 
 
 def unreadable(monkeypatch):
-    from database import conversation_sources
-
     def fail(*args, **kwargs):
-        raise conversation_markers.ConversationMarkersUnavailable('unreadable')
+        raise ConversationMarkersUnavailable('unreadable')
 
-    monkeypatch.setattr(conversation_sources, 'deleted_ids', fail)
+    monkeypatch.setattr(conversation_sources, 'has_markers', fail)
 
 
-def reused(db):
+def greeting(monkeypatch, **session):
+    """The old messages that go into the greeting of a chat."""
+    prompts = []
+    monkeypatch.setattr(chat_utils, 'initial_chat_message', lambda uid, app, old: prompts.append(old) or 'Hello')
+    monkeypatch.setattr(chat_utils, 'get_available_app_by_id', lambda *args: None)
+    monkeypatch.setattr(chat_utils, 'acquire_chat_session', lambda uid, app_id=None: {'id': 'other'})
+    monkeypatch.setattr(chat_db, 'add_message', lambda *args, **kwargs: None)
+    monkeypatch.setattr(chat_db, 'get_chat_session_by_id', lambda uid, key: {'id': key})
+    chat_utils.initial_message_util(UID, **session)
+    return prompts[0]
+
+
+def goal_advice(monkeypatch):
+    monkeypatch.setattr(goals, 'vector_search', lambda *args, **kwargs: [])
+    monkeypatch.setattr(goals.conversations_db, 'get_conversations', lambda *args, **kwargs: [])
+    monkeypatch.setattr(goals.MemoryService, 'read', lambda *args, **kwargs: [])
+    return goals._get_goal_context(UID, 'paint')['chat_context']
+
+
+def reused(db, monkeypatch=None):
     """Everything a new answer or the profile can read from old chats."""
-    return {
+    found = {
         'this chat': texts(chat_context_reads.get_cache_aligned_messages(UID, chat_session_id='s')),
         'other chats': digest_text(chat_context_reads.get_recent_activity(UID, exclude_session='another')),
         'search': texts(history.search_history(UID, 'paint')),
         'profile': ' '.join(ai_profile_refresh._messages(UID)),
     }
+    if monkeypatch is not None:
+        with monkeypatch.context() as patch:
+            found['goal advice'] = goal_advice(patch)
+            for session in ({}, {'chat_session_id': 's'}):
+                found[f'greeting {session}'] = greeting(patch, **session)
+    return found
 
 
-def test_reuse_follows_the_shared_conversation_check(chats):
-    for reader, text in reused(chats).items():
+def test_reuse_follows_the_shared_conversation_check(chats, monkeypatch):
+    readers = reused(chats, monkeypatch)
+    assert len(readers) == 7
+    for reader, text in readers.items():
+        assert SECRET not in text and 'I can help' in text, reader
+        if 'greeting' not in reader:  # A greeting reads the last five messages only.
+            assert 'opens at nine' in text and 'Who sells' in text, reader
+
+
+@MERGES
+def test_an_answer_lives_as_long_as_the_conversation_that_took_its_source_over(db, monkeypatch, how):
+    say(db, 'a', 'ai', f'{SECRET} sells the paint.', 'first', minute=1)
+    delete(db, 'unrelated')
+    merge(db, 'first', 'second', how)
+    merge(db, 'second', 'kept', how)
+    for reader, text in reused(db, monkeypatch).items():
+        assert SECRET in text, reader
+    delete(db, 'kept')
+    for reader, text in reused(db, monkeypatch).items():
         assert SECRET not in text, reader
-        assert 'opens at nine' in text and 'I can help' in text and 'Who sells' in text, reader
+
+
+OUTPUTS = {
+    'an id': ('{"conversation_id": "gone", "title": "x"}', False),
+    'escaped': ('[{\\"conversation_id\\":\\"gone\\"}', False),
+    'a list': ('{"source_ids": ["kept", "gone"]}', False),
+    'cut off': ('... "conversationId": "gone', False),
+    'only a mention': ('{"task": "gone"}', True),
+    'no source': ('{"source_id": null}', True),
+}
+
+
+@pytest.mark.parametrize('field', ['output', 'inputDetails'])
+@pytest.mark.parametrize(('output', 'used'), OUTPUTS.values(), ids=OUTPUTS)
+def test_the_source_a_mac_tool_call_names_counts(db, monkeypatch, output, used, field):
+    call = {'type': 'toolCall', 'name': 'get_conversation', field: output}
+    say(db, 'a', 'ai', f'{SECRET} sells the paint.', content_blocks=[call])
+    delete(db, 'gone')
+    for reader, text in reused(db, monkeypatch).items():
+        assert (SECRET in text) is used, reader
+
+
+def test_an_odd_reference_does_not_stop_the_others(db):
+    say(db, 'a', 'ai', f'{SECRET} sells the paint.', 'a/b', '', '..', '__x__', 'x' * 1501, 'gone', minute=1)
+    say(db, 'b', 'ai', 'The paint shed opens at nine.', 'a/b', '', '..', '__x__', 'x' * 1501, 'kept', minute=2)
+    delete(db, 'gone')
+    for reader, text in reused(db).items():
+        assert SECRET not in text and 'opens at nine' in text, reader
+
+
+def test_an_app_message_follows_the_check_too(chats, monkeypatch):
+    say(chats, 'x', 'ai', f'{SECRET} again', 'gone', minute=8, plugin_id='app')
+    say(chats, 'y', 'ai', 'Bring a brush', 'kept', minute=9, plugin_id='app')
+    prompts = []
+    model = SimpleNamespace(invoke=lambda prompt: prompts.append(prompt) or SimpleNamespace(content='A long nudge'))
+    app = SimpleNamespace(id='app', name='App', filter_proactive_notification_scopes=lambda params: ['user_chat'])
+    app.has_capability = lambda name: True
+    for name, value in {
+        '_hit_proactive_notification_rate_limits': False,
+        'account_deletion_blocks_user_work': False,
+        '_proactive_daily_cap_reached': False,
+        '_set_proactive_noti_sent_at': None,
+        'get_prompt_memories': ('Sam', ''),
+        'send_app_notification': None,
+        'incr_daily_notification_count': None,
+        '_user_day_zone': timezone.utc,
+        'get_llm': model,
+    }.items():
+        monkeypatch.setattr(app_integrations, name, lambda *args, value=value, **kwargs: value)
+    data = {'prompt': '{{user_chat}}', 'params': ['user_chat']}
+    assert app_integrations._process_proactive_notification(UID, app, data) == 'A long nudge'
+    assert 'Bring a brush' in prompts[0] and SECRET not in prompts[0]
 
 
 def test_the_chat_screen_does_not_change(chats):
@@ -118,9 +230,28 @@ def test_the_chat_screen_does_not_change(chats):
 
 def test_a_failed_check_leaves_answers_with_a_source_out(chats, monkeypatch):
     unreadable(monkeypatch)
+    for reader, text in reused(chats, monkeypatch).items():
+        assert SECRET not in text and 'opens at nine' not in text and 'I can help' in text, reader
+
+
+def test_a_failed_check_keeps_an_answer_that_names_no_conversation(db, monkeypatch):
+    call = {'type': 'toolCall', 'name': 'search', 'output': '{"source_id": null, "conversation_id": "None"}'}
+    say(db, 'a', 'ai', 'The paint is dry.', content_blocks=[call], minute=1)
+    say(db, 'b', 'ai', 'The paint is blue.', '', 'a/b', '__x__', minute=2)
+    unreadable(monkeypatch)
+    for reader, text in reused(db).items():
+        assert 'is dry' in text and 'is blue' in text, reader
+
+
+def test_one_unread_source_counts_as_a_failed_check(chats, monkeypatch):
+    from database import live_sources
+
+    def read(uid, ids, **options):
+        return {key: live_sources.Source(live_sources.State.unread, key) for key in ids}
+
+    monkeypatch.setattr(live_sources, 'read', read)
     for reader, text in reused(chats).items():
-        assert SECRET not in text and 'opens at nine' not in text, reader
-        assert 'I can help' in text and 'Who sells' in text, reader
+        assert SECRET not in text and 'opens at nine' not in text and 'I can help' in text, reader
 
 
 def test_search_looks_further_when_answers_drop_out(db):
@@ -132,80 +263,177 @@ def test_search_looks_further_when_answers_drop_out(db):
     assert len(rows) == 20 and SECRET not in texts(rows)
 
 
-def test_a_summary_is_written_again_when_a_source_changes(db):
+def test_search_stops_looking_after_a_fixed_number_of_matches(db, monkeypatch):
+    monkeypatch.setattr(history, 'MAX_CHECKED', 40)
+    for i in range(45):
+        say(db, f'new{i}', 'ai', f'paint {SECRET}', 'gone', minute=60 + i)
+    say(db, 'old', 'ai', 'paint is dry', 'kept', minute=1)
+    delete(db, 'gone')
+    assert history.search_history(UID, 'paint') == []  # The older one is past the limit.
+
+
+@pytest.fixture
+def summaries(db):
+    """The rolling summary of chat ``s``; its text is what it was made from."""
     user(db).collection('chat_sessions').document('s').set({'id': 's'})
+    store = ChatContextStore(messaging=MessagingStore(firestore_client=db))
+
+    async def text(uid, text):
+        return text[-4000:]
+
+    def write(up_to, summary=text):
+        asyncio.run(refresh(UID, 's', [up_to], store=store, summary=summary))
+
+    def used():
+        """Both readers of the summary must agree."""
+        loaded = [read(UID, 's').get('summary') for read in (store.load, store.load_for_turn)]
+        assert loaded[0] == loaded[1]
+        return loaded[0]
+
+    return SimpleNamespace(store=store, write=write, used=used)
+
+
+def test_a_summary_is_written_again_when_a_source_changes(db, summaries):
     say(db, '0', 'ai', f'{SECRET} sells the paint.', 'gone', minute=1)
     say(db, '1', 'ai', 'The shed opens at nine.', 'kept', minute=2)
     say(db, '2', 'human', 'Thanks', minute=3)
-    store = ChatContextStore(messaging=MessagingStore(firestore_client=db))
-
-    async def summary(uid, text):
-        return text[-2000:]
-
-    asyncio.run(refresh(UID, 's', ['2'], store=store, summary=summary))
-    assert SECRET in store.load(UID, 's')['summary'] and SECRET in store.load_for_turn(UID, 's')['summary']
+    summaries.write('2')
+    assert SECRET in summaries.used()
 
     delete(db, 'unrelated')
-    assert SECRET in store.load_for_turn(UID, 's')['summary']
+    assert SECRET in summaries.used()
 
     delete(db, 'gone')
-    assert 'summary' not in store.load(UID, 's') and 'summary' not in store.load_for_turn(UID, 's')
+    assert summaries.used() is None
 
-    asyncio.run(refresh(UID, 's', ['2'], store=store, summary=summary))
-    written = store.load_for_turn(UID, 's')['summary']
-    assert SECRET not in written and 'opens at nine' in written
+    summaries.write('2')
+    assert SECRET not in summaries.used() and 'opens at nine' in summaries.used()
 
     # One stored before sources were kept can't be checked, so it isn't used.
+    store = summaries.store
     state = store.load(UID, 's')
     revision = state['revision']
     store.save(UID, 's', {'generation': state['generation'], 'summary': SECRET}, revision)
     assert 'summary' not in store.load_for_turn(UID, 's')
 
 
-def profile(source='backend', written=NOW - timedelta(hours=1)):
-    return {'profile_text': f'- Buys paint from {SECRET}', 'source': source, 'refreshed_at': written.isoformat()}
+@pytest.mark.parametrize('merged_first', [True, False])
+@MERGES
+def test_a_summary_follows_its_sources_through_merges(db, summaries, how, merged_first):
+    say(db, '0', 'ai', f'{SECRET} sells the paint.', 'first', minute=1)
+    say(db, '1', 'human', 'Thanks', minute=2)
+    if merged_first:
+        merge(db, 'first', 'kept', how)
+    summaries.write('1')
+    if not merged_first:
+        merge(db, 'first', 'kept', how)
+    delete(db, 'unrelated')
+    assert SECRET in summaries.used()
+    delete(db, 'kept')
+    assert summaries.used() is None
 
 
-@pytest.mark.parametrize(
-    ('stored', 'deleted', 'used'),
-    [
-        pytest.param(profile(), {}, False, id='written while the conversation was there'),
-        pytest.param(profile('client'), {}, False, id='written by an old app'),
-        pytest.param({'profile_text': SECRET}, {}, False, id='unknown age'),
-        pytest.param(profile(), {'at': NOW - timedelta(hours=2)}, True, id='written after the deletion'),
-        pytest.param(profile('user_edit'), {}, True, id="the person's own text"),
-    ],
-)
-def test_which_profile_is_used_after_a_deletion(db, stored, deleted, used):
-    user(db).update({'ai_user_profile': stored})
-    assert users_db.get_ai_user_profile(UID) == stored
-    delete(db, 'gone', **deleted)
-    assert users_db.get_ai_user_profile(UID) == (stored if used else None)
-    assert user(db).get().to_dict() == {'name': 'x', 'ai_user_profile': stored}  # Reading changes nothing.
+def test_a_summary_remembers_where_its_sources_went(db, summaries):
+    say(db, '0', 'ai', f'{SECRET} sells the paint.', 'first', minute=1)
+    say(db, '1', 'human', 'Thanks', minute=2)
+    merge(db, 'first', 'kept', 'by_hand')
+    summaries.write('1')
+    user(db).collection('deleted_conversations').document('first').delete()  # Nothing names the merge any more.
+    delete(db, 'kept')
+    assert summaries.used() is None
 
 
-def test_records_the_server_writes_on_its_own_keep_the_profile(db):
-    user(db).update({'ai_user_profile': profile()})
-    for key, row in {'merged': {'sync_merged_into': 'kept'}, 'empty': {'empty_recording': True}}.items():
-        user(db).collection('deleted_conversations').document(key).set(
-            {'deleted_at': datetime.now(timezone.utc), **row}
-        )
-    assert users_db.get_ai_user_profile(UID) == profile()
-    delete(db, 'gone')
-    assert users_db.get_ai_user_profile(UID) is None
+def test_a_longer_summary_keeps_the_sources_of_the_shorter_one(db, summaries):
+    for i in range(4):
+        say(db, str(i), 'ai', f'Answer {i}', f'c{i}', minute=i)
+    summaries.write('1')
+    summaries.write('3')
+    assert summaries.store.load(UID, 's')['sources']['ids'] == ['c0', 'c1', 'c2']
+    delete(db, 'c0')
+    assert summaries.used() is None
 
 
-def test_a_refresh_an_older_server_began_before_the_deletion_is_not_used(db):
-    began = datetime.now(timezone.utc)
-    delete(db, 'gone')
-    # That server stores its result after the deletion and knows nothing about it.
-    assert users_db.write_ai_user_profile_if_unchanged(UID, '', profile(written=began), firestore_client=db)
-    assert users_db.get_ai_user_profile(UID) is None
-    assert ai_profile_refresh.is_stale(users_db.get_ai_user_profile(UID))
+@pytest.mark.parametrize('answers', [3, 4])
+def test_a_summary_of_too_many_conversations_ends_with_any_deletion(db, summaries, monkeypatch, answers):
+    from utils.messaging import context
+
+    monkeypatch.setattr(context, 'MAX_SUMMARY_SOURCES', 3)
+    for i in range(answers):
+        say(db, str(i), 'ai', f'Answer {i}', f'c{i}', minute=i)
+    say(db, 'q', 'human', 'Thanks', minute=10)
+    say(db, 'z', 'human', 'Bye', minute=11)
+    summaries.write('q')
+    summaries.write('z')  # The next one has no list to start from, so it keeps none.
+    listed = summaries.store.load(UID, 's')['sources']['ids']
+    assert listed == (['c0', 'c1', 'c2'] if answers == 3 else None)
+    assert summaries.used()
+    delete(db, 'unrelated')
+    assert bool(summaries.used()) is (answers == 3)
 
 
-def test_profile_tasks_follow_the_shared_conversation_check(db, monkeypatch):
-    delete(db, 'gone')
-    rows = [{'description': SECRET, 'conversation_id': 'gone'}, {'description': 'Buy tape', 'conversation_id': 'kept'}]
-    monkeypatch.setattr(ai_profile_refresh, 'action_items_db', SimpleNamespace(get_action_items=lambda *a, **k: rows))
-    assert ai_profile_refresh._tasks(UID) == ['[todo/medium] Buy tape']
+def test_a_summary_that_was_cut_short_knows_the_sources_it_has(db, summaries):
+    for i in range(45):
+        say(db, f'm{i:02}', 'ai', f'Answer {i}', f'c{i}', minute=i)
+    pages = []
+
+    async def interrupted(uid, text):
+        pages.append(text)
+        if len(pages) == 2:
+            raise TimeoutError
+        return text[-4000:]
+
+    with pytest.raises(TimeoutError):
+        summaries.write('m44', interrupted)
+    assert len(summaries.store.load(UID, 's')['sources']['ids']) == 40 and summaries.used()
+    delete(db, 'c39')
+    assert summaries.used() is None
+
+
+def test_a_deletion_while_the_summary_is_written_ends_it(db, summaries):
+    say(db, '0', 'ai', f'{SECRET} sells the paint.', 'gone', minute=1)
+    say(db, '1', 'human', 'Thanks', minute=2)
+
+    async def during(uid, text):
+        delete(db, 'gone')
+        return text
+
+    summaries.write('1', during)
+    assert summaries.used() is None
+    summaries.write('1')
+    assert SECRET not in summaries.used() and 'Thanks' not in summaries.used()
+
+
+def test_a_server_whose_clock_is_behind_still_ends_a_summary(db, summaries):
+    say(db, '0', 'ai', f'{SECRET} sells the paint.', 'gone', minute=1)
+    say(db, '1', 'human', 'Thanks', minute=2)
+    summaries.write('1')
+    delete(db, 'gone', at=datetime.now(timezone.utc) - timedelta(seconds=30))
+    assert summaries.used() is None
+
+
+def test_a_failed_check_leaves_no_gap_in_the_summary(db, summaries, monkeypatch):
+    say(db, '0', 'ai', 'The shed opens at nine.', 'kept', minute=1)
+    say(db, '1', 'human', 'Thanks', minute=2)
+    say(db, '2', 'ai', 'The brush is blue.', 'kept', minute=3)
+    say(db, '3', 'human', 'Bye', minute=4)
+    delete(db, 'unrelated')
+    summaries.write('1')
+    before = summaries.store.load(UID, 's')
+    with monkeypatch.context() as patch:
+        unreadable(patch)
+        with pytest.raises(ConversationMarkersUnavailable):
+            summaries.write('3')
+    assert summaries.store.load(UID, 's') == before
+    summaries.write('3')
+    assert 'opens at nine' in summaries.used() and 'brush is blue' in summaries.used()
+
+
+def test_an_unreadable_check_of_a_stored_summary_raises(db, summaries, monkeypatch):
+    say(db, '0', 'ai', f'{SECRET} sells the paint.', 'gone', minute=1)
+    say(db, '1', 'human', 'Thanks', minute=2)
+    summaries.write('1')
+    delete(db, 'unrelated')
+    unreadable(monkeypatch)
+    for read in (summaries.store.load, summaries.store.load_for_turn):
+        with pytest.raises(ConversationMarkersUnavailable):
+            read(UID, 's')

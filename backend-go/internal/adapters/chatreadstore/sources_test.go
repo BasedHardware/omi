@@ -24,6 +24,9 @@ func TestAnswerSourcesNamesEveryCitedConversation(t *testing.T) {
 		"source_type":           {"evidence": []any{Row{"source_type": "conversation", "source_id": "c"}}},
 		"one id that can't be":  {"memories_id": []any{"a/b", "..", "__x__", 7, "c"}},
 		"named more than once":  {"memories_id": []any{"c", "c"}, "source_conversation_id": "c"},
+		"Mac tool output":       card(Row{"type": "toolCall", "output": `{\"conversation_id\": \"c\", \"id\": \"t\"}`}),
+		"Mac tool input":        card(Row{"type": "toolCall", "inputDetails": `{"conversationIds":["c", null]`}),
+		"Mac citation guide":    card(Row{"type": "toolCall", "output": `[{"kind":"conversation","source_id":"c"}] task 0b1c2d3e-0000-4000-8000-000000000000`}),
 		"with a task card also": card(Row{"type": "itemLink", "kind": "task", "id": "t", "conversation_id": "c"}),
 	} {
 		row["sender"] = "ai"

@@ -773,3 +773,31 @@ def test_build_stream_error_reply_failed_persist_leaves_no_dangling_session_id(c
         chat_utils.build_stream_error_reply('test-uid', chat_session=SimpleNamespace(id='sess-1'))
 
     chat_db.add_message_to_chat_session.assert_not_called()
+
+
+@pytest.mark.parametrize('surface', ['typed', 'voice'])
+def test_an_answer_is_stored_with_every_conversation_it_cites(chat_environment, monkeypatch, surface):
+    """The cards stop at five, and a deletion must also find the answer by the sixth."""
+    client, router_module, chat_utils, chat_db, saved = chat_environment
+    try:
+        # The harness replaces the helper that lists ids.
+        citations = sys.modules['utils.chat_citations']
+        monkeypatch.setattr(citations, 'extract_memory_ids', lambda rows, limit=5: [row['id'] for row in rows[:limit]])
+
+        async def stream(*args, **kwargs):
+            kwargs['callback_data']['memories_found'] = [{'id': f'c{i}'} for i in range(1, 8)]
+            kwargs['callback_data']['answer'] = 'Paint ' + ''.join(f'[{i}]' for i in range(1, 8))
+            yield None
+
+        if surface == 'typed':
+            sys.modules['utils.chat_turn'].execute_chat_stream = stream
+            client.post('/v2/messages', json={'text': 'hi', 'file_ids': []}, headers={'X-App-Platform': 'ios'})
+        else:
+            chat_utils.execute_graph_chat_stream = stream
+            _collect_voice_frames(chat_utils)
+        stored = [call.args[1] for call in chat_db.add_message.call_args_list if call.args[1]['sender'] == 'ai']
+        assert [row['cited_conversation_ids'] for row in stored] == [[f'c{i}' for i in range(1, 8)]]
+        if surface == 'voice':  # The typed path reads through a function that always asks for this.
+            assert [call.kwargs['for_answer'] for call in chat_db.get_messages.call_args_list] == [True]
+    finally:
+        _cleanup(saved)

@@ -7,10 +7,12 @@ from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 
 import pytest
+from fastapi import HTTPException, Response
 from fastapi.testclient import TestClient
 
-from database import ai_profile_current as current
+from database import ai_profile_current as current, conversation_sources, live_sources
 from database import users as users_db
+from routers import mcp as mcp_router
 from tests.unit.test_ai_profile_refresh import wired  # noqa: F401 - fixture
 from tests.unit.test_conversation_delete_accept import (  # noqa: F401 - fixtures
     GATE_PATH,
@@ -61,7 +63,12 @@ class Records:
         rows = self.rows() if callable(self.rows) else self.rows
         if self.since is not None:
             rows = [r for r in rows if isinstance(r.get('deleted_at'), datetime) and r['deleted_at'] >= self.since]
-        return [SimpleNamespace(to_dict=lambda row=row: dict(row)) for row in rows[: self.count]]
+        return [
+            SimpleNamespace(
+                to_dict=lambda row=row: dict(row), create_time=row.get('deleted_at') or datetime.now(timezone.utc)
+            )
+            for row in rows[: self.count]
+        ]
 
 
 def profile(source='backend', written=WRITTEN):
@@ -73,6 +80,7 @@ def profile(source='backend', written=WRITTEN):
     [
         pytest.param(profile(), [], True, id='nothing deleted'),
         pytest.param(profile(), [{'deleted_at': LATER}], False, id='deleted later'),
+        pytest.param(profile('client'), [{}], False, id='an app text and any deletion'),
         pytest.param(profile('client'), [{'deleted_at': LATER}], False, id='written by an old app'),
         pytest.param(profile(), [{'deleted_at': WRITTEN - timedelta(minutes=1)}], True, id='deleted before'),
         pytest.param(profile(), [{'deleted_at': WRITTEN - timedelta(seconds=1)}], False, id="another server's clock"),
@@ -186,6 +194,7 @@ def test_many_deletions_make_one_new_profile(wired, monkeypatch):  # noqa: F811
 
     monkeypatch.setattr(refresh, 'datetime', Clock)
     monkeypatch.setattr(refresh, 'deleted_since', lambda uid, since: current.deleted_since(uid, since, client=records))
+    monkeypatch.setattr(refresh, 'sources_read_from', lambda uid: clock[0].isoformat())
     monkeypatch.setattr(refresh, 'usable_profile', lambda uid, p: current.usable_profile(uid, p, client=records))
     monkeypatch.setattr(refresh.users_db, 'get_ai_user_profile', lambda uid: refresh.usable_profile(uid, store.profile))
     monkeypatch.setattr(refresh.redis_db, 'try_acquire_ai_profile_auto_cooldown', cooldown)
@@ -209,42 +218,107 @@ def test_many_deletions_make_one_new_profile(wired, monkeypatch):  # noqa: F811
     assert refresh.users_db.get_ai_user_profile(UID) is None
 
 
-def test_the_mcp_chat_tool_leaves_out_answers_from_deleted_conversations(monkeypatch):
-    rows = [
-        {'id': 'a', 'sender': 'ai', 'text': 'answer a', 'memories_id': ['gone']},
-        {'id': 'b', 'sender': 'human', 'text': 'question b', 'memories_id': ['gone']},
-        {'id': 'c', 'sender': 'ai', 'text': 'answer c', 'memories_id': ['kept']},
-        {'id': 'd', 'sender': 'ai', 'text': 'answer d', 'memories_id': []},
-    ]
+ROWS = [
+    {'id': 'a', 'sender': 'ai', 'text': 'answer a', 'memories_id': ['gone']},
+    {'id': 'b', 'sender': 'human', 'text': 'question b', 'memories_id': ['gone']},
+    {'id': 'c', 'sender': 'ai', 'text': 'answer c', 'memories_id': ['kept']},
+    {'id': 'd', 'sender': 'ai', 'text': 'answer d', 'memories_id': ['gone', 'kept']},
+    {'id': 'e', 'sender': 'ai', 'text': 'answer e', 'memories_id': []},
+    {'id': 'f', 'sender': 'human', 'text': 'question f', 'memories_id': []},
+]
+
+
+@pytest.fixture
+def mcp_chat(monkeypatch):
+    """A stored chat of six, two of them answers from a deleted conversation."""
 
     def page(uid, *, limit, offset, caller_checks_sources, budget):
         assert caller_checks_sources
-        return [dict(row) for row in rows[offset : offset + limit]]
+        return [dict(row) for row in ROWS[offset : offset + limit]]
 
-    from database import conversation_sources
+    def read(uid, ids, **options):
+        return {
+            key: live_sources.Source(live_sources.State.gone if key == 'gone' else live_sources.State.live, key)
+            for key in ids
+        }
 
     monkeypatch.setattr(mcp_other.chat_db, 'get_messages', page)
-    monkeypatch.setattr(conversation_sources, 'deleted_ids', lambda uid, ids, client, budget: set(ids) & {'gone'})
+    for module in (conversation_sources, mcp_other):
+        monkeypatch.setattr(module, 'has_markers', lambda uid, **options: True)
+    monkeypatch.setattr(live_sources, 'read', read)
+    return monkeypatch
 
+
+def unreadable_sources(monkeypatch):
+    def fail(uid, ids, **options):
+        return {key: live_sources.Source(live_sources.State.unread, key) for key in ids}
+
+    monkeypatch.setattr(live_sources, 'read', fail)
+
+
+def test_the_mcp_chat_tool_leaves_out_answers_from_deleted_conversations(mcp_chat):
     def read(**arguments):
         result = mcp_other.get_chat_messages(UID, arguments)
         return [message['id'] for message in result['messages']], result.get('next_cursor')
 
-    assert read() == (['b', 'c', 'd'], None)
+    assert read() == (['b', 'c', 'e', 'f'], None)
     seen, cursor = read(limit=1)
     assert seen == []
     while cursor:  # The answer left out keeps its place, so no message is skipped or repeated.
         ids, cursor = read(limit=1, cursor=cursor)
         seen += ids
-    assert seen == ['b', 'c', 'd']
+    assert seen == ['b', 'c', 'e', 'f']
 
-    def unreadable(uid, ids, client, budget):
-        raise conversation_sources.ConversationMarkersUnavailable
-
-    monkeypatch.setattr(conversation_sources, 'deleted_ids', unreadable)
+    unreadable_sources(mcp_chat)
     with pytest.raises(mcp_other.ToolExecutionError) as error:  # The client can ask for the same page again.
         read()
     assert error.value.http_status == 503
+
+
+@pytest.fixture
+def rest_chat(mcp_chat):
+    """``GET /v1/mcp/chat``, which a released client pages by how many messages it has received."""
+
+    def read(**arguments):
+        response = Response()
+        try:
+            rows = mcp_router.get_chat_messages(
+                response, **{'limit': 2, 'offset': 0, 'cursor': None, **arguments}, uid=UID
+            )
+        except HTTPException as error:
+            return error.status_code
+        return [row['id'] for row in rows], response.headers.get('X-Next-Cursor')
+
+    return read
+
+
+@pytest.mark.parametrize('limit', [1, 2, 3, 10])
+def test_an_older_mcp_client_reads_every_message_once(rest_chat, limit):
+    seen = []
+    while True:  # It stops at the first short page.
+        rows, _ = rest_chat(limit=limit, offset=len(seen))
+        seen += rows
+        if len(rows) < limit:
+            break
+    assert seen == ['b', 'c', 'e', 'f']
+
+
+def test_an_older_mcp_client_can_go_on_with_the_cursor(rest_chat):
+    rows, cursor = rest_chat(limit=2)
+    assert rows == ['b', 'c'] and cursor
+    rows, cursor = rest_chat(limit=2, cursor=cursor)
+    assert rows == ['e', 'f'] and not cursor
+
+
+def test_an_older_mcp_client_gets_a_retryable_error_for_a_failed_check(rest_chat, mcp_chat):
+    unreadable_sources(mcp_chat)
+    assert rest_chat() == 503
+
+
+def test_an_owner_without_deletions_pages_as_before(rest_chat, mcp_chat):
+    for module in (conversation_sources, mcp_other):
+        mcp_chat.setattr(module, 'has_markers', lambda uid, **options: False)
+    assert rest_chat(limit=2, offset=1)[0] == ['b', 'c']
 
 
 def test_an_answer_keeps_every_conversation_it_cites():

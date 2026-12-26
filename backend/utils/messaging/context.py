@@ -12,6 +12,7 @@ from datetime import datetime, timedelta, timezone
 
 from config.messaging import MESSAGING_CHANNELS
 from database.chat_context import ChatContextStore
+from database.chat_context_prefetch import MAX_SUMMARY_SOURCES
 from database.chat_history_window import cache_aligned_history_limit
 from utils.executors import (
     db_executor,
@@ -95,10 +96,12 @@ async def refresh(uid, session_id, message_ids, *, store=None, summary=None, gua
     if state.get('anchor') != anchor:
         cursor = state.get('cursor')
         rolling = state.get('summary', '')
-        sources: set[str] = set(state.get('sources', {}).get('ids', ()))
+        earlier = state.get('sources', {}).get('ids', [])
+        sources: set[str] = set(earlier or ())
 
         def recorded():
-            return {'ids': sorted(sources), 'read_at': read_at, 'cursor': cursor}
+            listed = earlier is not None and len(sources) <= MAX_SUMMARY_SOURCES
+            return {'ids': sorted(sources) if listed else None, 'read_at': read_at, 'cursor': cursor}
 
         more = True
         while more:

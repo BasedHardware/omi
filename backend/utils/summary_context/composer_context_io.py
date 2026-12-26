@@ -16,8 +16,7 @@ def profile(uid: str, budget: Any) -> dict:
     )
     budget.charge(1)
     stored = (doc.to_dict() or {}).get('ai_user_profile')
-    stored = usable_profile(uid, stored, client=db, timeout=budget.rpc_timeout())
-    budget.charge(1)
+    stored = usable_profile(uid, stored, client=db, timeout=budget.rpc_timeout(), budget=budget)
     return stored or {}
 
 
