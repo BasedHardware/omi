@@ -23,6 +23,7 @@ import asyncio  # noqa: E402
 import numpy as np  # noqa: E402
 
 import utils.speaker_identification as speaker_identification_mod  # noqa: E402
+from utils import speaker_audio  # noqa: E402
 
 SAMPLE_RATE = 16000
 
@@ -48,7 +49,7 @@ def _wire_common_stubs(monkeypatch, conversation, captured):
     monkeypatch.setattr(speaker_identification_mod.users_db, "get_person_speech_samples_count", lambda uid, pid: 0)
     monkeypatch.setattr(speaker_identification_mod.conversations_db, "get_conversation", lambda uid, cid: conversation)
     monkeypatch.setattr(
-        speaker_identification_mod,
+        speaker_audio,
         "legacy_speaker_clip_pcm",
         lambda uid, cid, start, end, rate, **kwargs: b"\x00" * round((end - start) * rate * 2),
     )

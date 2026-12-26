@@ -149,10 +149,14 @@ Legacy person teaching, owner confirmations and speaker-tag preview clips use `u
   semaphore and bounded byte ranges; a partial object is never decoded. Listing is capped at 10,000 objects, 1,000 per page, with a 1 s
   request and retry timeout per page. The 30 s value bounds admission, not a running SDK request or native decode. Person teaching retains
   30 s / 12 windows and one embedding.
+- **Where a clip is read.** A conversation cut from a longer recording stores no chunks under its own id. Voice clips
+  resolve the recording file through the playback resolver (`utils/conversations/v3/audio.py`): same owner, claim,
+  lock, storage and deletion checks, and only the stretch the conversation owns. A window outside it, across deleted
+  sound, or held by two recordings gives no clip (`source_unavailable`). Other conversations read their own chunks.
 
 `omi_speaker_clip_coverage_total` uses bounded `outcome`, `reason` and `caller`
 labels: `complete`, `gap`, `uncertain_timing`, `download_limit`, `decode_failed`,
-`download_failed`, `missing_blob`, `invalid_window`; callers are `teaching`,
+`download_failed`, `missing_blob`, `source_unavailable`, `invalid_window`; callers are `teaching`,
 `owner_confirmation`, `preview`, `unknown`. No user content enters labels.
 
 Owner display names share `database.auth.get_user_name`: Firebase display name,

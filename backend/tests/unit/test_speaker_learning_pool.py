@@ -670,7 +670,9 @@ def test_missing_conversation_records_outcome(world):
 
 def test_error_outcome_is_safe(world, monkeypatch, caplog):
     set_conversation(world, conversation([seg('a', 0.0, 20.0)]))
-    monkeypatch.setattr(teaching, 'legacy_speaker_clip_pcm', lambda *a, **k: (_ for _ in ()).throw(ValueError('boom')))
+    monkeypatch.setattr(
+        speaker_audio, 'legacy_speaker_clip_pcm', lambda *a, **k: (_ for _ in ()).throw(ValueError('boom'))
+    )
     with caplog.at_level(logging.INFO, logger='utils.speaker_identification'):
         outcome = teach(('a',))
     assert outcome == 'error'

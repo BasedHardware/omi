@@ -1,7 +1,8 @@
 """Cut a short clip of a conversation's stored audio.
 
 Audio exists only for conversations recorded with private cloud sync on; the
-chunks live beside the conversation and are listed by ``audio_files``. Times
+chunks live beside the conversation, or beside the recording it was cut from
+(``utils.speaker_audio.speaker_clip_source``), and are listed by ``audio_files``. Times
 are seconds from ``conversation.started_at`` (``created_at`` when absent), the
 same frame as transcript segments.
 
@@ -22,17 +23,10 @@ from utils.conversations.audio_placement import capture_window, locate, provisio
 from utils.speaker_tag_prompts.coverage import prompt_window_covered
 from utils.metrics import OMI_AUDIO_TIMELINE_COVERAGE_TOTAL
 from utils.other.storage import download_audio_chunks_and_merge
-from utils.speaker_audio import legacy_speaker_clip_pcm
+from utils.speaker_audio import speaker_clip_pcm
 
 CLIP_SAMPLE_RATE = 16000
 MAX_CLIP_REQUEST_SECONDS = 12.0
-
-
-def _chunk_timestamps(conversation: Mapping[str, Any]) -> List[float]:
-    timestamps: List[float] = []
-    for audio_file in conversation.get('audio_files') or []:
-        timestamps.extend(audio_file.get('chunk_timestamps') or [])
-    return sorted(set(timestamps))
 
 
 def v2_relevant_timestamps(conversation: Mapping[str, Any], abs_start: float, abs_end: float) -> List[float]:
@@ -113,14 +107,9 @@ def conversation_clip_pcm(
         buffer_start = min(start for start, _ in spans)
         pcm = trim_pcm16(merged, sample_rate, abs_start - buffer_start, abs_end - buffer_start)
         return pcm or None
-    timestamps = _chunk_timestamps(conversation)
-    if not timestamps:
-        return None
     abs_start, abs_end = placement.window if placement.window is not None else window
 
-    return legacy_speaker_clip_pcm(
-        uid, conversation['id'], abs_start, abs_end, sample_rate, timestamps=timestamps, caller=caller
-    )
+    return speaker_clip_pcm(uid, conversation, abs_start, abs_end, sample_rate, caller=caller)
 
 
 def trim_pcm16(pcm: bytes, sample_rate: int, start: float, end: float) -> bytes:

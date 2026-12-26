@@ -37,10 +37,10 @@ from utils.conversations.audio_placement import (
     locate_in_verified_words,
     provisional_window,
 )
-from utils.executors import run_blocking, sync_executor
+from utils.executors import db_executor, run_blocking, sync_executor
 from utils.observability.fallback import record_fallback
 from utils.other.audio_chunks import AudioChunkReadSession
-from utils.speaker_audio import legacy_speaker_clip_pcm
+from utils.speaker_audio import read_speaker_clip, speaker_clip_source
 from utils.speaker_tag_prompts.clips import pcm_to_wav, trim_pcm16
 
 logger = logging.getLogger(__name__)
@@ -66,17 +66,6 @@ _MAX_PIECE_SECONDS = 12.0
 
 def _feature_enabled() -> bool:
     return os.getenv(_FEATURE_FLAG, '').strip().lower() in {'1', 'true', 'yes', 'on'}
-
-
-def _chunk_timestamps(conversation: Mapping[str, Any]) -> list:
-    timestamps = set()
-    for audio_file in conversation.get('audio_files') or []:
-        if not isinstance(audio_file, Mapping):
-            continue
-        for ts in audio_file.get('chunk_timestamps') or []:
-            if isinstance(ts, (int, float)) and not isinstance(ts, bool) and math.isfinite(ts):
-                timestamps.add(float(ts))
-    return sorted(timestamps)
 
 
 def _has_unplaced_overlap(conversation: Mapping[str, Any], start: float, end: float) -> bool:
@@ -138,22 +127,23 @@ async def recover_teaching_clip(
             return None
         if _has_unplaced_overlap(conversation, start, end):
             return None
-        timestamps = _chunk_timestamps(conversation)
-        if not timestamps:
-            outcome = 'no_audio'
+        conversation_id = conversation.get('id')
+        if not isinstance(conversation_id, str) or not conversation_id:
             return None
         abs_start, abs_end = window
-        search_start = max(abs_start - TEXT_SEARCH_PAD_SECONDS, timestamps[0])
-        search_end = min(abs_end + TEXT_SEARCH_PAD_SECONDS, search_start + TEXT_SEARCH_MAX_SECONDS)
+        source = await run_blocking(db_executor, speaker_clip_source, uid, conversation, abs_start, abs_end)
+        if source is None:
+            outcome = 'no_audio'
+            return None
+        # Never search past the conversation's own stretch: a recording can hold a neighbour's speech.
+        search_start = max(abs_start - TEXT_SEARCH_PAD_SECONDS, source.timestamps[0] - source.shift, source.start)
+        search_end = min(abs_end + TEXT_SEARCH_PAD_SECONDS, search_start + TEXT_SEARCH_MAX_SECONDS, source.end)
         if search_end <= search_start:
             outcome = 'no_audio'
             return None
 
-        conversation_id = conversation.get('id')
-        if not isinstance(conversation_id, str) or not conversation_id:
-            return None
         attempted = True
-        session = session or AudioChunkReadSession(uid, conversation_id, sample_rate)
+        session = session or AudioChunkReadSession(uid, source.conversation_id, sample_rate)
         pcm = bytearray()
         cursor = search_start
         while cursor < search_end:
@@ -161,14 +151,13 @@ async def recover_teaching_clip(
             try:
                 piece = await run_blocking(
                     sync_executor,
-                    legacy_speaker_clip_pcm,
+                    read_speaker_clip,
                     uid,
-                    conversation_id,
+                    source,
                     cursor,
                     piece_end,
                     sample_rate,
                     session=session,
-                    timestamps=timestamps,
                     caller='teaching',
                 )
             except FileNotFoundError:
