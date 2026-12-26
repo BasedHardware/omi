@@ -11185,6 +11185,10 @@ class AppLocalizationsRu extends AppLocalizations {
   String get captureStarting => 'Запуск…';
 
   @override
+  String get audioCleanupTomorrow =>
+      'Синхронизированные копии могут быть удалены с телефона через 24 часа или раньше, если нужно место для записи.';
+
+  @override
   String get phoneStorageAlmostFull => 'Мало места на телефоне';
 
   @override

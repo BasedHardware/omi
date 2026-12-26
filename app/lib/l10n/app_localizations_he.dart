@@ -11060,6 +11060,10 @@ class AppLocalizationsHe extends AppLocalizations {
   String get captureStarting => 'מתחיל…';
 
   @override
+  String get audioCleanupTomorrow =>
+      'עותקים מסונכרנים עשויים להימחק מהטלפון בעוד 24 שעות או קודם אם יידרש מקום להקלטה.';
+
+  @override
   String get phoneStorageAlmostFull => 'אחסון הטלפון כמעט מלא';
 
   @override

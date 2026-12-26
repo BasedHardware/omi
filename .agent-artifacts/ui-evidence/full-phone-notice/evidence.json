@@ -21,6 +21,13 @@
       "description": "Home storage warning during a recording upload, rendered by a Flutter widget test",
       "captured_by": "agent",
       "source": "visual-audit"
+    },
+    {
+      "file": "004-mobile-ios-cleanup-notice.png",
+      "platform": "mobile-ios",
+      "description": "Advance notice on Home when system notifications are off, rendered by a widget test",
+      "captured_by": "agent",
+      "source": "visual-audit"
     }
   ]
 }

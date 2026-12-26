@@ -1,3 +1,5 @@
+import 'package:omi/services/notifications/audio_cleanup_notice.dart';
+import '../support/cleanup_warning_fixture.dart';
 import 'dart:io';
 
 import 'package:crypto/crypto.dart';
@@ -55,6 +57,9 @@ Wal _proven(Wal wal) => Wal.fromJson({
     });
 
 void main() {
+  setUp(() {
+    AudioCleanupNotice.instance = PreviouslyWarned();
+  });
   TestWidgetsFlutterBinding.ensureInitialized();
   final recorded = DateTime.utc(2026, 12, 17, 12);
   final uploaded = DateTime.utc(2026, 12, 17, 13);

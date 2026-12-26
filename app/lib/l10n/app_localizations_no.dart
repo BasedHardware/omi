@@ -11146,6 +11146,10 @@ class AppLocalizationsNo extends AppLocalizations {
   String get captureStarting => 'Starter…';
 
   @override
+  String get audioCleanupTomorrow =>
+      'Synkroniserte kopier kan fjernes fra telefonen om 24 timer, eller før hvis opptak trenger plass.';
+
+  @override
   String get phoneStorageAlmostFull => 'Telefonlagring nesten full';
 
   @override

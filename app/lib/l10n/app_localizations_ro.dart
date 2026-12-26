@@ -11201,6 +11201,10 @@ class AppLocalizationsRo extends AppLocalizations {
   String get captureStarting => 'Se pornește…';
 
   @override
+  String get audioCleanupTomorrow =>
+      'Copiile sincronizate pot fi șterse de pe telefon peste 24 de ore sau mai devreme dacă e nevoie de spațiu pentru înregistrare.';
+
+  @override
   String get phoneStorageAlmostFull => 'Spațiu de stocare al telefonului aproape plin';
 
   @override

@@ -3515,6 +3515,7 @@
     "captureMicInterruptedDetail": "Hovor nebo jiná aplikace převzala mikrofon, takže Omi teď neslyší. Omi bude pokračovat sám, jakmile se mikrofon uvolní. Vše nahrané předtím je v bezpečí.",
     "captureCustomSttUnreachableDetail": "Vaše vlastní služba převodu řeči na text není dostupná. Omi uchovává zvuk v tomto telefonu a odešle ho, až bude služba opět k dispozici. Nic se neztratí.",
     "captureStarting": "Spouštění…",
+    "audioCleanupTomorrow": "Synchronizované kopie se mohou z telefonu odstranit za 24 hodin nebo dříve, pokud bude potřeba místo pro nahrávání.",
     "phoneStorageAlmostFull": "Málo místa v úložišti telefonu",
     "phoneStorageAlmostFullBody": "Uvolněte místo pro pokračování v nahrávání.",
     "phoneOnlyCannotSave": "Omi nemůže uložit zvuk",

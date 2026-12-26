@@ -76,6 +76,42 @@ extension _FreeDiskBytes on LocalWalSyncImpl {
 
 /// Alert decisions use measured volume space after cleanup, never transfer reservations.
 extension CaptureStorageNotice on LocalWalSyncImpl {
+  // Only automatic removal of confirmed recordings waits. Playback cache
+  // eviction and an explicit request to clear storage are separate operations.
+  Future<Set<Wal>> _warnBeforeCleanup(List<Wal> copies, int generation, {int? free}) async {
+    final allowed = HashSet<Wal>.identity();
+    final waiting = copies.where((wal) => !wal.playbackCopy).toList();
+    allowed.addAll(copies.where((wal) => wal.playbackCopy));
+    if (waiting.isEmpty) return allowed;
+    final cutoff = AudioCleanupNotice.instance.warnedThrough();
+    if (cutoff != null) {
+      allowed.addAll(waiting.where((wal) => wal.syncedAt <= cutoff));
+      waiting.removeWhere(allowed.contains);
+    }
+    if (waiting.isEmpty) return allowed;
+    free ??= await _freeDiskBytes();
+    if (free == null || !_isCurrent(generation)) return allowed;
+    // Without notice reclaim only the shortfall for recording, in the
+    // existing policy's order. An unrelated transfer cannot create a deficit.
+    final required = requiredFrameSpace(0);
+    if (free >= required) return allowed;
+    final sizes = await _probeCopies(copies, generation);
+    final measured = await _freeDiskBytes();
+    if (!_isCurrent(generation) || measured == null) return allowed;
+    var needed = requiredFrameSpace(0) - measured;
+    for (final wal in allowed) {
+      needed -= sizes[wal] ?? 0;
+    }
+    for (final wal in waiting) {
+      if (needed <= 0) break;
+      final bytes = sizes[wal] ?? 0;
+      if (bytes <= 0) continue;
+      allowed.add(wal);
+      needed -= bytes;
+    }
+    return allowed;
+  }
+
   Future<bool> _belowAfterWrites(int threshold) async {
     final generation = _sessionGeneration;
     await _bufferQueue;

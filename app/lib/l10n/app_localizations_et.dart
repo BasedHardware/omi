@@ -11141,6 +11141,10 @@ class AppLocalizationsEt extends AppLocalizations {
   String get captureStarting => 'Käivitamine…';
 
   @override
+  String get audioCleanupTomorrow =>
+      'Sünkroonitud koopiad võidakse telefonist eemaldada 24 tunni pärast või varem, kui salvestamiseks on vaja ruumi.';
+
+  @override
   String get phoneStorageAlmostFull => 'Telefoni mälu on peaaegu täis';
 
   @override

@@ -11177,6 +11177,10 @@ class AppLocalizationsNl extends AppLocalizations {
   String get captureStarting => 'Starten…';
 
   @override
+  String get audioCleanupTomorrow =>
+      'Gesynchroniseerde kopieën kunnen over 24 uur van deze telefoon verdwijnen, of eerder als er ruimte nodig is om op te nemen.';
+
+  @override
   String get phoneStorageAlmostFull => 'Telefoonopslag bijna vol';
 
   @override

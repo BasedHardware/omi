@@ -11160,6 +11160,10 @@ class AppLocalizationsUr extends AppLocalizations {
   String get captureStarting => 'شروع ہو رہا ہے…';
 
   @override
+  String get audioCleanupTomorrow =>
+      'مطابقت پذیر نقول اس فون سے 24 گھنٹے بعد یا ریکارڈنگ کے لیے جگہ چاہیے تو اس سے پہلے بھی ہٹ سکتی ہیں۔';
+
+  @override
   String get phoneStorageAlmostFull => 'فون کی اسٹوریج کم ہے';
 
   @override

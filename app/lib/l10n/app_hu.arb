@@ -3608,6 +3608,7 @@
     "captureMicInterruptedDetail": "Egy hívás vagy egy másik app lefoglalta a mikrofont, ezért az Omi most nem hall. Az Omi magától folytatja, amint a mikrofon felszabadul. Minden, amit eddig rögzített, biztonságban van.",
     "captureCustomSttUnreachableDetail": "Az egyéni beszédfelismerő szolgáltatásod nem érhető el. Az Omi ezen a telefonon tárolja a hangot, és elküldi, amint a szolgáltatás újra elérhető. Semmi nem vész el.",
     "captureStarting": "Indítás…",
+    "audioCleanupTomorrow": "A szinkronizált másolatok 24 óra múlva törlődhetnek a telefonról, vagy korábban, ha hely kell a felvételhez.",
     "phoneStorageAlmostFull": "Kevés a telefon tárhelye",
     "phoneStorageAlmostFullBody": "Szabadítson fel helyet a felvétel folytatásához.",
     "phoneOnlyCannotSave": "Az Omi nem tud hanganyagot menteni",

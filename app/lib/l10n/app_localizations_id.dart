@@ -11150,6 +11150,10 @@ class AppLocalizationsId extends AppLocalizations {
   String get captureStarting => 'Memulai…';
 
   @override
+  String get audioCleanupTomorrow =>
+      'Salinan yang disinkronkan dapat dihapus dari ponsel ini dalam 24 jam, atau lebih awal jika perlu ruang untuk merekam.';
+
+  @override
   String get phoneStorageAlmostFull => 'Penyimpanan ponsel hampir penuh';
 
   @override

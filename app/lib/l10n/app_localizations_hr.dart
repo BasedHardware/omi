@@ -11182,6 +11182,10 @@ class AppLocalizationsHr extends AppLocalizations {
   String get captureStarting => 'Pokretanje…';
 
   @override
+  String get audioCleanupTomorrow =>
+      'Sinkronizirane kopije mogu se ukloniti s telefona za 24 sata ili ranije ako zatreba prostora za snimanje.';
+
+  @override
   String get phoneStorageAlmostFull => 'Memorija telefona je skoro puna';
 
   @override

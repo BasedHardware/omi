@@ -1,3 +1,5 @@
+import 'package:omi/services/notifications/audio_cleanup_notice.dart';
+import '../support/cleanup_warning_fixture.dart';
 import '../support/wal_audio_proof.dart';
 import 'dart:async';
 import 'dart:io';
@@ -61,6 +63,9 @@ Wal _wal(
 }
 
 void main() {
+  setUp(() {
+    AudioCleanupNotice.instance = PreviouslyWarned();
+  });
   test('upgrades require seven days after confirmation, even under pressure', () {
     bool eligible(Wal wal) => LocalAudioRetention.existingInstallEligible(wal, _now);
     for (final status in WalStatus.values.where((s) => s != WalStatus.synced)) {

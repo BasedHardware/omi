@@ -11222,6 +11222,10 @@ class AppLocalizationsEl extends AppLocalizations {
   String get captureStarting => 'Έναρξη…';
 
   @override
+  String get audioCleanupTomorrow =>
+      'Τα συγχρονισμένα αντίγραφα μπορεί να διαγραφούν από το κινητό σε 24 ώρες ή νωρίτερα αν χρειαστεί χώρος για εγγραφή.';
+
+  @override
   String get phoneStorageAlmostFull => 'Ο χώρος αποθήκευσης τηλεφώνου είναι χαμηλός';
 
   @override

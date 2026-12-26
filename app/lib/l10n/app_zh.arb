@@ -3515,6 +3515,7 @@
     "captureMicInterruptedDetail": "通话或其他应用占用了麦克风，因此 Omi 现在无法收音。麦克风空闲后 Omi 会自动继续。此前录下的内容都已保存。",
     "captureCustomSttUnreachableDetail": "无法连接到你的自定义语音转文字服务。Omi 会把音频保存在这部手机上，服务恢复后再发送。不会丢失任何内容。",
     "captureStarting": "正在启动…",
+    "audioCleanupTomorrow": "已同步的副本可能会在 24 小时后从这部手机上移除。如果录音需要空间，可能会提前移除。",
     "phoneStorageAlmostFull": "手机存储空间不足",
     "phoneStorageAlmostFullBody": "请释放空间以继续录音。",
     "phoneOnlyCannotSave": "Omi 无法保存音频",

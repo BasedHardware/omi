@@ -11229,6 +11229,10 @@ class AppLocalizationsTa extends AppLocalizations {
   String get captureStarting => 'தொடங்குகிறது…';
 
   @override
+  String get audioCleanupTomorrow =>
+      'ஒத்திசைத்த நகல்கள் 24 மணிநேரத்தில் இந்த மொபைலில் இருந்து அகற்றப்படலாம். பதிவுக்கு இடம் தேவைப்பட்டால் முன்னதாகவே அகற்றப்படலாம்.';
+
+  @override
   String get phoneStorageAlmostFull => 'ஃபோன் சேமிப்பகம் குறைவாக உள்ளது';
 
   @override

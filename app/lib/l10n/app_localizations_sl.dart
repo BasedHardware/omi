@@ -11173,6 +11173,10 @@ class AppLocalizationsSl extends AppLocalizations {
   String get captureStarting => 'Zaganjanje…';
 
   @override
+  String get audioCleanupTomorrow =>
+      'Sinhronizirane kopije se lahko iz telefona izbrišejo čez 24 ur ali prej, če bo potreben prostor za snemanje.';
+
+  @override
   String get phoneStorageAlmostFull => 'Pomnilnik telefona je skoraj poln';
 
   @override

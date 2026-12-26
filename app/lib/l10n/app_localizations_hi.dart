@@ -11127,6 +11127,10 @@ class AppLocalizationsHi extends AppLocalizations {
   String get captureStarting => 'शुरू हो रहा है…';
 
   @override
+  String get audioCleanupTomorrow =>
+      'सिंक की गई कॉपियाँ इस फ़ोन से 24 घंटे बाद या रिकॉर्डिंग के लिए जगह चाहिए तो पहले भी हट सकती हैं।';
+
+  @override
   String get phoneStorageAlmostFull => 'फ़ोन का स्टोरेज कम है';
 
   @override

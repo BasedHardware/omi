@@ -218,6 +218,8 @@ class _FCMNotificationService with WidgetsBindingObserver implements Notificatio
         ),
       );
     } catch (e) {
+      // A lost platform reply is not a refusal. Preserve the recording alert's daily slot.
+      if (id == FullPhoneNotice.notificationId) rethrow;
       Logger.debug('Failed to create notification (channel may be disabled): $e');
       return false;
     }

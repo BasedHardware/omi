@@ -3550,6 +3550,7 @@
     "captureMicInterruptedDetail": "Połączenie lub inna aplikacja zajęła mikrofon, więc Omi teraz nie słyszy. Omi wznowi nagrywanie samo, gdy mikrofon się zwolni. Wszystko nagrane wcześniej jest bezpieczne.",
     "captureCustomSttUnreachableDetail": "Twoja własna usługa zamiany mowy na tekst jest niedostępna. Omi przechowuje dźwięk na tym telefonie i wyśle go, gdy usługa wróci. Nic nie zostanie utracone.",
     "captureStarting": "Uruchamianie…",
+    "audioCleanupTomorrow": "Zsynchronizowane kopie mogą zniknąć z telefonu za 24 godziny lub wcześniej, jeśli zabraknie miejsca na nagrania.",
     "phoneStorageAlmostFull": "Mało miejsca w pamięci telefonu",
     "phoneStorageAlmostFullBody": "Zwolnij miejsce, aby kontynuować nagrywanie.",
     "phoneOnlyCannotSave": "Omi nie może zapisać nagrania audio",

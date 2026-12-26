@@ -11202,6 +11202,10 @@ class AppLocalizationsMk extends AppLocalizations {
   String get captureStarting => 'Се стартува…';
 
   @override
+  String get audioCleanupTomorrow =>
+      'Синхронизираните копии може да се избришат од телефонот за 24 часа или порано ако треба простор за снимање.';
+
+  @override
   String get phoneStorageAlmostFull => 'Меморијата на телефонот е речиси полна';
 
   @override

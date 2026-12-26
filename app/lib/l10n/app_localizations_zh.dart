@@ -10954,6 +10954,9 @@ class AppLocalizationsZh extends AppLocalizations {
   String get captureStarting => '正在启动…';
 
   @override
+  String get audioCleanupTomorrow => '已同步的副本可能会在 24 小时后从这部手机上移除。如果录音需要空间，可能会提前移除。';
+
+  @override
   String get phoneStorageAlmostFull => '手机存储空间不足';
 
   @override

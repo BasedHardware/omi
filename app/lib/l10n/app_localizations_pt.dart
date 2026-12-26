@@ -11161,6 +11161,10 @@ class AppLocalizationsPt extends AppLocalizations {
   String get captureStarting => 'Iniciando…';
 
   @override
+  String get audioCleanupTomorrow =>
+      'As cópias sincronizadas podem ser removidas do celular em 24 horas ou antes se faltar espaço para gravar.';
+
+  @override
   String get phoneStorageAlmostFull => 'Armazenamento do telefone baixo';
 
   @override

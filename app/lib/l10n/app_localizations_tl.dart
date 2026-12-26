@@ -11243,6 +11243,10 @@ class AppLocalizationsTl extends AppLocalizations {
   String get captureStarting => 'Nagsisimula…';
 
   @override
+  String get audioCleanupTomorrow =>
+      'Maaaring alisin sa teleponong ito ang mga naka-sync na kopya pagkalipas ng 24 oras o mas maaga kung kailangan ng espasyo sa pag-record.';
+
+  @override
   String get phoneStorageAlmostFull => 'Mababa ang storage ng telepono';
 
   @override

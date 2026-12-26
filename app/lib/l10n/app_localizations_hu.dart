@@ -11192,6 +11192,10 @@ class AppLocalizationsHu extends AppLocalizations {
   String get captureStarting => 'Indítás…';
 
   @override
+  String get audioCleanupTomorrow =>
+      'A szinkronizált másolatok 24 óra múlva törlődhetnek a telefonról, vagy korábban, ha hely kell a felvételhez.';
+
+  @override
   String get phoneStorageAlmostFull => 'Kevés a telefon tárhelye';
 
   @override

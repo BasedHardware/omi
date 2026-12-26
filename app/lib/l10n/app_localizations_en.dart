@@ -11134,6 +11134,10 @@ class AppLocalizationsEn extends AppLocalizations {
   String get captureStarting => 'Starting…';
 
   @override
+  String get audioCleanupTomorrow =>
+      'Synced copies may be removed from this phone in 24 hours, or sooner if recording needs space.';
+
+  @override
   String get phoneStorageAlmostFull => 'Phone storage low';
 
   @override

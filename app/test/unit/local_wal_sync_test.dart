@@ -1,3 +1,5 @@
+import 'package:omi/services/notifications/audio_cleanup_notice.dart';
+import '../support/cleanup_warning_fixture.dart';
 import 'package:omi/utils/reliability_experiments.dart';
 import '../support/wal_audio_proof.dart';
 import 'package:omi/models/custom_stt_config.dart';
@@ -51,6 +53,9 @@ class _MockListener implements IWalSyncListener {
 final _sweepDay = DateTime.utc(2027, 3);
 
 void main() {
+  setUp(() {
+    AudioCleanupNotice.instance = PreviouslyWarned();
+  });
   late LocalWalSyncImpl sync;
   late _MockListener listener;
 

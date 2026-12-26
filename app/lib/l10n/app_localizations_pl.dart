@@ -11184,6 +11184,10 @@ class AppLocalizationsPl extends AppLocalizations {
   String get captureStarting => 'Uruchamianie…';
 
   @override
+  String get audioCleanupTomorrow =>
+      'Zsynchronizowane kopie mogą zniknąć z telefonu za 24 godziny lub wcześniej, jeśli zabraknie miejsca na nagrania.';
+
+  @override
   String get phoneStorageAlmostFull => 'Mało miejsca w pamięci telefonu';
 
   @override

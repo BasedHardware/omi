@@ -11138,6 +11138,10 @@ class AppLocalizationsSk extends AppLocalizations {
   String get captureStarting => 'Spúšťa sa…';
 
   @override
+  String get audioCleanupTomorrow =>
+      'Synchronizované kópie sa môžu z telefónu odstrániť o 24 hodín alebo skôr, ak bude treba miesto na nahrávanie.';
+
+  @override
   String get phoneStorageAlmostFull => 'Málo miesta v telefóne';
 
   @override

@@ -11168,6 +11168,10 @@ class AppLocalizationsMs extends AppLocalizations {
   String get captureStarting => 'Memulakan…';
 
   @override
+  String get audioCleanupTomorrow =>
+      'Salinan disegerakkan boleh dipadam daripada telefon ini dalam 24 jam atau lebih awal jika rakaman memerlukan ruang.';
+
+  @override
   String get phoneStorageAlmostFull => 'Storan telefon rendah';
 
   @override

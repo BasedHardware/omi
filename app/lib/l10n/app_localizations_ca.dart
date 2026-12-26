@@ -11207,6 +11207,10 @@ class AppLocalizationsCa extends AppLocalizations {
   String get captureStarting => 'S\'està iniciant…';
 
   @override
+  String get audioCleanupTomorrow =>
+      'Les còpies sincronitzades es poden eliminar del telèfon d’aquí a 24 hores o abans si cal espai per gravar.';
+
+  @override
   String get phoneStorageAlmostFull => 'Emmagatzematge del telèfon gairebé ple';
 
   @override

@@ -3515,6 +3515,7 @@
     "captureMicInterruptedDetail": "Una llamada u otra app está usando el micrófono, así que Omi no puede escuchar ahora. Omi se reanudará solo cuando el micrófono quede libre. Todo lo grabado antes está a salvo.",
     "captureCustomSttUnreachableDetail": "No se puede acceder a tu servicio personalizado de voz a texto. Omi guarda el audio en este teléfono y lo enviará cuando el servicio vuelva. No se pierde nada.",
     "captureStarting": "Iniciando…",
+    "audioCleanupTomorrow": "Las copias sincronizadas pueden borrarse del teléfono en 24 horas o antes si hace falta espacio para grabar.",
     "phoneStorageAlmostFull": "Almacenamiento del teléfono casi lleno",
     "phoneStorageAlmostFullBody": "Libera espacio para seguir grabando.",
     "phoneOnlyCannotSave": "Omi no puede guardar audio",

@@ -11148,6 +11148,10 @@ class AppLocalizationsFi extends AppLocalizations {
   String get captureStarting => 'Käynnistetään…';
 
   @override
+  String get audioCleanupTomorrow =>
+      'Synkronoidut kopiot voidaan poistaa puhelimesta 24 tunnin kuluttua tai aiemmin, jos tallennus vaatii tilaa.';
+
+  @override
   String get phoneStorageAlmostFull => 'Puhelimen tallennustila vähissä';
 
   @override

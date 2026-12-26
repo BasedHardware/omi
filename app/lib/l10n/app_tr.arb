@@ -3550,6 +3550,7 @@
     "captureMicInterruptedDetail": "Bir arama veya başka bir uygulama mikrofonu aldı, bu yüzden Omi şu an duyamıyor. Mikrofon boşalınca Omi kendiliğinden devam eder. Bundan önce kaydedilen her şey güvende.",
     "captureCustomSttUnreachableDetail": "Özel konuşmadan metne hizmetine ulaşılamıyor. Omi sesi bu telefonda tutar ve hizmet geri geldiğinde gönderir. Hiçbir şey kaybolmaz.",
     "captureStarting": "Başlatılıyor…",
+    "audioCleanupTomorrow": "Eşitlenen kopyalar 24 saat sonra veya kayıt için yer gerekirse daha erken telefondan kaldırılabilir.",
     "phoneStorageAlmostFull": "Telefon depolama alanı düşük",
     "phoneStorageAlmostFullBody": "Kaydetmeye devam etmek için yer açın.",
     "phoneOnlyCannotSave": "Omi sesi kaydedemiyor",

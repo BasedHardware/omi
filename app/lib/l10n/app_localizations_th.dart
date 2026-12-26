@@ -11089,6 +11089,10 @@ class AppLocalizationsTh extends AppLocalizations {
   String get captureStarting => 'กำลังเริ่ม…';
 
   @override
+  String get audioCleanupTomorrow =>
+      'สำเนาที่ซิงค์แล้วอาจถูกลบจากโทรศัพท์ในอีก 24 ชั่วโมง หรือเร็วกว่านั้นหากต้องใช้พื้นที่บันทึกเสียง';
+
+  @override
   String get phoneStorageAlmostFull => 'พื้นที่เก็บข้อมูลในโทรศัพท์เหลือน้อย';
 
   @override

@@ -10975,6 +10975,9 @@ class AppLocalizationsJa extends AppLocalizations {
   String get captureStarting => '開始中…';
 
   @override
+  String get audioCleanupTomorrow => '同期済みのコピーは24時間後にこの端末から削除される場合があります。録音に空き容量が必要な場合は早まります。';
+
+  @override
   String get phoneStorageAlmostFull => 'スマートフォンのストレージが不足しています';
 
   @override

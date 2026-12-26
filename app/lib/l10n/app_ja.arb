@@ -3515,6 +3515,7 @@
     "captureMicInterruptedDetail": "通話または別のアプリがマイクを使用しているため、Omiは今は聞き取れません。マイクが空くとOmiは自動で再開します。それまでに録音した内容は保存されています。",
     "captureCustomSttUnreachableDetail": "カスタムの音声認識サービスに接続できません。Omiは音声をこのスマートフォンに保持し、サービスが復旧したら送信します。何も失われません。",
     "captureStarting": "開始中…",
+    "audioCleanupTomorrow": "同期済みのコピーは24時間後にこの端末から削除される場合があります。録音に空き容量が必要な場合は早まります。",
     "phoneStorageAlmostFull": "スマートフォンのストレージが不足しています",
     "phoneStorageAlmostFullBody": "録音を続けるには空き容量を増やしてください。",
     "phoneOnlyCannotSave": "Omiは音声を保存できません",

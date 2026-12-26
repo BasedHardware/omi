@@ -11133,6 +11133,10 @@ class AppLocalizationsDa extends AppLocalizations {
   String get captureStarting => 'Starter…';
 
   @override
+  String get audioCleanupTomorrow =>
+      'Synkroniserede kopier kan fjernes fra telefonen om 24 timer eller før, hvis optagelse kræver plads.';
+
+  @override
   String get phoneStorageAlmostFull => 'Telefonlager næsten fuldt';
 
   @override

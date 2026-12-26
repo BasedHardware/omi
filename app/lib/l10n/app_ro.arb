@@ -3515,6 +3515,7 @@
     "captureMicInterruptedDetail": "Un apel sau altă aplicație a preluat microfonul, așa că Omi nu poate asculta acum. Omi va relua singur când microfonul devine liber. Tot ce s-a înregistrat înainte este în siguranță.",
     "captureCustomSttUnreachableDetail": "Serviciul tău personalizat de transformare a vorbirii în text nu poate fi accesat. Omi păstrează sunetul pe acest telefon și îl trimite când serviciul revine. Nu se pierde nimic.",
     "captureStarting": "Se pornește…",
+    "audioCleanupTomorrow": "Copiile sincronizate pot fi șterse de pe telefon peste 24 de ore sau mai devreme dacă e nevoie de spațiu pentru înregistrare.",
     "phoneStorageAlmostFull": "Spațiu de stocare al telefonului aproape plin",
     "phoneStorageAlmostFullBody": "Eliberați spațiu pentru a continua înregistrarea.",
     "phoneOnlyCannotSave": "Omi nu poate salva înregistrări audio",

@@ -11244,6 +11244,10 @@ class AppLocalizationsFr extends AppLocalizations {
   String get captureStarting => 'Démarrage…';
 
   @override
+  String get audioCleanupTomorrow =>
+      'Les copies synchronisées peuvent être supprimées du téléphone dans 24 h ou avant si un enregistrement nécessite de la place.';
+
+  @override
   String get phoneStorageAlmostFull => 'Stockage du téléphone faible';
 
   @override

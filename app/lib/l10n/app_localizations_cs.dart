@@ -11148,6 +11148,10 @@ class AppLocalizationsCs extends AppLocalizations {
   String get captureStarting => 'Spouštění…';
 
   @override
+  String get audioCleanupTomorrow =>
+      'Synchronizované kopie se mohou z telefonu odstranit za 24 hodin nebo dříve, pokud bude potřeba místo pro nahrávání.';
+
+  @override
   String get phoneStorageAlmostFull => 'Málo místa v úložišti telefonu';
 
   @override

@@ -11169,6 +11169,10 @@ class AppLocalizationsUk extends AppLocalizations {
   String get captureStarting => 'Запуск…';
 
   @override
+  String get audioCleanupTomorrow =>
+      'Синхронізовані копії можуть зникнути з телефона за 24 години або раніше, якщо потрібне місце для запису.';
+
+  @override
   String get phoneStorageAlmostFull => 'Мало місця на телефоні';
 
   @override

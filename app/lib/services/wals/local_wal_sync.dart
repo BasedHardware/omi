@@ -1,6 +1,7 @@
 // The phone ledger owns unconfirmed audio. Producers use addExternalWal and never upload or delete
 // audio themselves (CUSTODY.md). Accepted deletion clears the owner's ledger, server-held replay
 // staging and legacy pendant recordings.
+import 'package:omi/services/notifications/audio_cleanup_notice.dart';
 import 'package:omi/services/notifications/full_phone_notice.dart';
 import 'package:omi/services/telemetry/capture_intervals.dart';
 import 'package:omi/services/telemetry/phone_resource_observations.dart';
@@ -2804,6 +2805,11 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
       freeBytes: free,
       protectedIds: _playbackLeases.keys.toSet(),
     );
+    if (doomed.isNotEmpty) {
+      final allowed = await _warnBeforeCleanup(doomed, generation, free: free);
+      if (!_isCurrent(generation)) return 0;
+      doomed.removeWhere((wal) => !allowed.contains(wal));
+    }
     if (doomed.isEmpty) {
       _reportSpeechRetention(rows, 'recent_audio', 0, sizeOf);
       return 0;
@@ -3157,6 +3163,10 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
       }
     }
     if (candidates.isEmpty) return 0;
+    final warned = await _warnBeforeCleanup(candidates.map((c) => c.$1).toList(), generation);
+    if (!allowed()) return 0;
+    candidates.removeWhere((c) => !warned.contains(c.$1));
+    if (candidates.isEmpty) return 0;
     var revision = _retentionRevision;
     await _refreshWatchCoverageFor(candidates.map((c) => c.$1));
     final cold = <int, Map<String, dynamic>>{}, originals = <int, Map<String, dynamic>>{};
@@ -3275,6 +3285,11 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
     }
     final rows = [..._retiredWals, ..._foreignWals, ..._wals];
     final expired = rows.where(pastAge).toList();
+    if (expired.isNotEmpty) {
+      final allowed = await _warnBeforeCleanup(expired, generation, free: free);
+      if (!_isCurrent(generation)) return 0;
+      expired.removeWhere((wal) => !allowed.contains(wal));
+    }
     if (expired.isEmpty) {
       _reportSpeechRetention(rows, 'synced_age_days', 0, LocalAudioRetention.estimatedBytes);
       return 0;

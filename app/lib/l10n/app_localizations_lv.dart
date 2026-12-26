@@ -11175,6 +11175,10 @@ class AppLocalizationsLv extends AppLocalizations {
   String get captureStarting => 'Sāk…';
 
   @override
+  String get audioCleanupTomorrow =>
+      'Sinhronizētās kopijas var tikt dzēstas no tālruņa pēc 24 stundām vai agrāk, ja ierakstīšanai vajadzīga vieta.';
+
+  @override
   String get phoneStorageAlmostFull => 'Tālruņa atmiņa gandrīz pilna';
 
   @override

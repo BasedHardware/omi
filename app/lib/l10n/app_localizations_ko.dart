@@ -10978,6 +10978,9 @@ class AppLocalizationsKo extends AppLocalizations {
   String get captureStarting => '시작하는 중…';
 
   @override
+  String get audioCleanupTomorrow => '동기화된 사본은 24시간 후 이 휴대폰에서 삭제될 수 있습니다. 녹음 공간이 필요하면 더 일찍 삭제될 수 있습니다.';
+
+  @override
   String get phoneStorageAlmostFull => '휴대폰 저장 공간 부족';
 
   @override

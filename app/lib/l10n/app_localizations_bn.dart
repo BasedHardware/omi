@@ -11147,6 +11147,10 @@ class AppLocalizationsBn extends AppLocalizations {
   String get captureStarting => 'শুরু হচ্ছে…';
 
   @override
+  String get audioCleanupTomorrow =>
+      'সিঙ্ক করা কপি ২৪ ঘণ্টা পর এই ফোন থেকে সরানো হতে পারে। রেকর্ডিংয়ের জন্য জায়গা লাগলে আরও আগেও হতে পারে।';
+
+  @override
   String get phoneStorageAlmostFull => 'ফোনের স্টোরেজ প্রায় পূর্ণ';
 
   @override

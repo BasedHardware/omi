@@ -3515,6 +3515,7 @@
     "captureMicInterruptedDetail": "Een gesprek of andere app gebruikt de microfoon, dus Omi kan nu niet luisteren. Omi gaat vanzelf verder zodra de microfoon vrij is. Alles wat eerder is opgenomen, is veilig.",
     "captureCustomSttUnreachableDetail": "Je eigen spraak-naar-tekstdienst is niet bereikbaar. Omi bewaart de audio op deze telefoon en verstuurt die zodra de dienst terug is. Er gaat niets verloren.",
     "captureStarting": "Starten…",
+    "audioCleanupTomorrow": "Gesynchroniseerde kopieën kunnen over 24 uur van deze telefoon verdwijnen, of eerder als er ruimte nodig is om op te nemen.",
     "phoneStorageAlmostFull": "Telefoonopslag bijna vol",
     "phoneStorageAlmostFullBody": "Maak ruimte vrij om door te gaan met opnemen.",
     "phoneOnlyCannotSave": "Omi kan geen audio opslaan",

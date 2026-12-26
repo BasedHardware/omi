@@ -11179,6 +11179,10 @@ class AppLocalizationsKn extends AppLocalizations {
   String get captureStarting => 'ಪ್ರಾರಂಭವಾಗುತ್ತಿದೆ…';
 
   @override
+  String get audioCleanupTomorrow =>
+      'ಸಿಂಕ್ ಆದ ಪ್ರತಿಗಳು 24 ಗಂಟೆಗಳ ನಂತರ ಈ ಫೋನ್‌ನಿಂದ ಅಳಿಯಬಹುದು. ರೆಕಾರ್ಡಿಂಗ್‌ಗೆ ಸ್ಥಳ ಬೇಕಾದರೆ ಮೊದಲೇ ಅಳಿಯಬಹುದು.';
+
+  @override
   String get phoneStorageAlmostFull => 'ಫೋನ್ ಸಂಗ್ರಹಣೆ ಕಡಿಮೆಯಾಗಿದೆ';
 
   @override

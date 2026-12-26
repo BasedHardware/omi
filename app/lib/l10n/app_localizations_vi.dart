@@ -11145,6 +11145,10 @@ class AppLocalizationsVi extends AppLocalizations {
   String get captureStarting => 'Đang bắt đầu…';
 
   @override
+  String get audioCleanupTomorrow =>
+      'Các bản sao đã đồng bộ có thể bị xóa khỏi điện thoại sau 24 giờ hoặc sớm hơn nếu cần chỗ để ghi âm.';
+
+  @override
   String get phoneStorageAlmostFull => 'Bộ nhớ điện thoại sắp đầy';
 
   @override

@@ -3515,6 +3515,7 @@
     "captureMicInterruptedDetail": "Puhelu tai toinen sovellus otti mikrofonin, joten Omi ei kuule juuri nyt. Omi jatkaa itsestään, kun mikrofoni vapautuu. Kaikki tätä ennen tallennettu on tallessa.",
     "captureCustomSttUnreachableDetail": "Omaa puheentunnistuspalveluasi ei tavoiteta. Omi säilyttää äänen tässä puhelimessa ja lähettää sen, kun palvelu palaa. Mitään ei menetetä.",
     "captureStarting": "Käynnistetään…",
+    "audioCleanupTomorrow": "Synkronoidut kopiot voidaan poistaa puhelimesta 24 tunnin kuluttua tai aiemmin, jos tallennus vaatii tilaa.",
     "phoneStorageAlmostFull": "Puhelimen tallennustila vähissä",
     "phoneStorageAlmostFullBody": "Vapauta tilaa jatkaaksesi tallennusta.",
     "phoneOnlyCannotSave": "Omi ei voi tallentaa ääntä",

@@ -11141,6 +11141,10 @@ class AppLocalizationsFa extends AppLocalizations {
   String get captureStarting => 'در حال شروع…';
 
   @override
+  String get audioCleanupTomorrow =>
+      'نسخه‌های همگام‌شده ممکن است ۲۴ ساعت دیگر از گوشی پاک شوند یا اگر برای ضبط جا لازم باشد، زودتر.';
+
+  @override
   String get phoneStorageAlmostFull => 'فضای گوشی کم است';
 
   @override

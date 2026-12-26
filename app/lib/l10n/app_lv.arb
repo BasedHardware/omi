@@ -3515,6 +3515,7 @@
     "captureMicInterruptedDetail": "Zvans vai cita lietotne aizņēma mikrofonu, tāpēc Omi pašlaik nedzird. Omi turpinās pats, kad mikrofons būs brīvs. Viss, kas ierakstīts līdz šim, ir drošībā.",
     "captureCustomSttUnreachableDetail": "Jūsu pielāgotais runas pārveides tekstā pakalpojums nav sasniedzams. Omi glabā audio šajā tālrunī un nosūtīs to, kad pakalpojums atjaunosies. Nekas netiek zaudēts.",
     "captureStarting": "Sāk…",
+    "audioCleanupTomorrow": "Sinhronizētās kopijas var tikt dzēstas no tālruņa pēc 24 stundām vai agrāk, ja ierakstīšanai vajadzīga vieta.",
     "phoneStorageAlmostFull": "Tālruņa atmiņa gandrīz pilna",
     "phoneStorageAlmostFullBody": "Atbrīvojiet vietu, lai turpinātu ierakstīšanu.",
     "phoneOnlyCannotSave": "Omi nevar saglabāt audio",

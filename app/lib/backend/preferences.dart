@@ -978,13 +978,17 @@ class SharedPreferencesUtil {
   // Defaults to true (kill switch): silent multi-day loss is the failure it exists for.
   bool get syncAlertsEnabled => getBool('syncAlertsEnabled', defaultValue: true);
 
+  int _alertWrite = 0;
   Future<bool> setSyncAlertsEnabled(bool value) async {
+    final revision = ++_alertWrite;
     final previous = _preferences?.getBool('syncAlertsEnabled');
     try {
       if (await saveBool('syncAlertsEnabled', value)) return true;
     } catch (_) {
       // SharedPreferences updates its memory cache even when the platform rejects the write.
     }
+    // An earlier refusal cannot roll back a newer choice on either settings page.
+    if (revision != _alertWrite) return false;
     try {
       if (previous == null) {
         await remove('syncAlertsEnabled');
@@ -2176,6 +2180,7 @@ class SharedPreferencesUtil {
       _pendantReconnectNudgeLastShownKey,
       // Alert consent and delivery limits belong to the phone, including during onboarding.
       'syncAlertsEnabled',
+      'audioCleanupNoticeAttempt',
       'fullPhoneNoticeAlmostFullAt',
       'fullPhoneNoticePausedAt',
       AnalyticsChoice.key,

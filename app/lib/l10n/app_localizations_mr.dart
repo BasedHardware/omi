@@ -11155,6 +11155,10 @@ class AppLocalizationsMr extends AppLocalizations {
   String get captureStarting => 'सुरू होत आहे…';
 
   @override
+  String get audioCleanupTomorrow =>
+      'सिंक केलेल्या प्रती या फोनवरून 24 तासांनी किंवा रेकॉर्डिंगसाठी जागा हवी असल्यास आधीही हटवल्या जाऊ शकतात.';
+
+  @override
   String get phoneStorageAlmostFull => 'फोनची स्टोरेज कमी आहे';
 
   @override

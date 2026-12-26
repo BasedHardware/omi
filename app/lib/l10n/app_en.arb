@@ -13328,6 +13328,10 @@
     "@captureStarting": {
         "description": "Home live capture card, line 1: the phone microphone recording is starting and audio is not flowing yet."
     },
+    "audioCleanupTomorrow": "Synced copies may be removed from this phone in 24 hours, or sooner if recording needs space.",
+    "@audioCleanupTomorrow": {
+        "description": "Warning shown at least one day before routine cleanup of synced recording copies."
+    },
     "phoneStorageAlmostFull": "Phone storage low",
     "@phoneStorageAlmostFull": {
         "description": "Low phone space notification title"

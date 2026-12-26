@@ -11157,6 +11157,10 @@ class AppLocalizationsTr extends AppLocalizations {
   String get captureStarting => 'Başlatılıyor…';
 
   @override
+  String get audioCleanupTomorrow =>
+      'Eşitlenen kopyalar 24 saat sonra veya kayıt için yer gerekirse daha erken telefondan kaldırılabilir.';
+
+  @override
   String get phoneStorageAlmostFull => 'Telefon depolama alanı düşük';
 
   @override

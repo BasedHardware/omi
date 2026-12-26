@@ -11180,6 +11180,10 @@ class AppLocalizationsEs extends AppLocalizations {
   String get captureStarting => 'Iniciando…';
 
   @override
+  String get audioCleanupTomorrow =>
+      'Las copias sincronizadas pueden borrarse del teléfono en 24 horas o antes si hace falta espacio para grabar.';
+
+  @override
   String get phoneStorageAlmostFull => 'Almacenamiento del teléfono casi lleno';
 
   @override

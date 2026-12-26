@@ -11176,6 +11176,10 @@ class AppLocalizationsBe extends AppLocalizations {
   String get captureStarting => 'Запуск…';
 
   @override
+  String get audioCleanupTomorrow =>
+      'Сінхранізаваныя копіі могуць знікнуць з тэлефона праз 24 гадзіны або раней, калі спатрэбіцца месца для запісу.';
+
+  @override
   String get phoneStorageAlmostFull => 'Мала месца на тэлефоне';
 
   @override

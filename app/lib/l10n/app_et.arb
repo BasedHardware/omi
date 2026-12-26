@@ -3515,6 +3515,7 @@
     "captureMicInterruptedDetail": "Kõne või mõni teine rakendus võttis mikrofoni, seega Omi praegu ei kuule. Omi jätkab ise, kui mikrofon vabaneb. Kõik varem salvestatu on alles.",
     "captureCustomSttUnreachableDetail": "Sinu kohandatud kõnetuvastusteenus pole kättesaadav. Omi hoiab heli selles telefonis ja saadab selle, kui teenus taastub. Midagi ei lähe kaduma.",
     "captureStarting": "Käivitamine…",
+    "audioCleanupTomorrow": "Sünkroonitud koopiad võidakse telefonist eemaldada 24 tunni pärast või varem, kui salvestamiseks on vaja ruumi.",
     "phoneStorageAlmostFull": "Telefoni mälu on peaaegu täis",
     "phoneStorageAlmostFullBody": "Salvestamise jätkamiseks vabastage ruumi.",
     "phoneOnlyCannotSave": "Omi ei saa heli salvestada",

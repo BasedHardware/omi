@@ -20349,6 +20349,12 @@ abstract class AppLocalizations {
   /// **'Starting…'**
   String get captureStarting;
 
+  /// Warning shown at least one day before routine cleanup of synced recording copies.
+  ///
+  /// In en, this message translates to:
+  /// **'Synced copies may be removed from this phone in 24 hours, or sooner if recording needs space.'**
+  String get audioCleanupTomorrow;
+
   /// Low phone space notification title
   ///
   /// In en, this message translates to:

@@ -11195,6 +11195,10 @@ class AppLocalizationsTe extends AppLocalizations {
   String get captureStarting => 'ప్రారంభమవుతోంది…';
 
   @override
+  String get audioCleanupTomorrow =>
+      'సింక్ చేసిన కాపీలు 24 గంటల తర్వాత ఈ ఫోన్ నుంచి తొలగవచ్చు. రికార్డింగ్‌కు స్థలం అవసరమైతే ముందే తొలగవచ్చు.';
+
+  @override
   String get phoneStorageAlmostFull => 'ఫోన్ నిల్వ తక్కువగా ఉంది';
 
   @override

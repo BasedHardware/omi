@@ -65,6 +65,55 @@ void main() {
     }
   }
 
+  test('live recovery cannot clear an unsaved microphone recording', () {
+    refused(microphone: true);
+    notice.onLiveRecovery();
+    expect(shown, [_paused]);
+    expect(cleared, 0);
+    run(notice.onFrameAccepted);
+    expect(cleared, 1);
+  });
+
+  test('a queued warning rechecks the daily limit when its turn arrives', () async {
+    final release = Completer<void>();
+    notice = FullPhoneNotice(
+      now: () => now,
+      lifecycle: () => lifecycle,
+      show: (title, body, valid) async {
+        if (!await valid()) return false;
+        shown.add(title);
+        await release.future;
+        return true;
+      },
+      clear: (_) async {},
+    );
+    notice.onRecordingSaved(low: true, stillLow: () async => true);
+    await pumpEventQueue();
+    notice.onSoundRefused(capture: 'mic', microphone: true, stillBlocked: () async => true);
+    await SharedPreferencesUtil().saveInt(FullPhoneNoticeKind.recordingPaused.shownAtKey, now.millisecondsSinceEpoch);
+    release.complete();
+    await pumpEventQueue();
+    expect(shown, ['Phone storage low']);
+  });
+
+  test('losing the response to a dispatched post retains the daily slot', () async {
+    notice = FullPhoneNotice(
+      now: () => now,
+      lifecycle: () => lifecycle,
+      show: (title, body, valid) async {
+        if (!await valid()) return false;
+        shown.add(title);
+        throw StateError('lost reply');
+      },
+    );
+    notice.onSoundRefused(capture: 'mic', microphone: true, stillBlocked: () async => true);
+    await pumpEventQueue();
+    now = now.add(const Duration(minutes: 11));
+    notice = make();
+    refused(microphone: true);
+    expect(shown, ['Omi can’t save audio']);
+  });
+
   test('one notice of each kind a day, also after a restart of the app', () {
     accepted(low: true);
     accepted(low: true);

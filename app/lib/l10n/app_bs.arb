@@ -10852,6 +10852,7 @@
     "captureMicInterruptedDetail": "Poziv ili druga aplikacija preuzela je mikrofon, pa Omi trenutno ne čuje. Omi će sam nastaviti kad mikrofon bude slobodan. Sve snimljeno do sada je sačuvano.",
     "captureCustomSttUnreachableDetail": "Vaša prilagođena usluga pretvaranja govora u tekst nije dostupna. Omi čuva zvuk na ovom telefonu i poslat će ga kad se usluga vrati. Ništa se ne gubi.",
     "captureStarting": "Pokretanje…",
+    "audioCleanupTomorrow": "Sinhronizovane kopije mogu se ukloniti s telefona za 24 sata ili ranije ako zatreba prostora za snimanje.",
     "phoneStorageAlmostFull": "Memorija telefona je skoro puna",
     "phoneStorageAlmostFullBody": "Oslobodite prostor za nastavak snimanja.",
     "phoneOnlyCannotSave": "Omi ne može sačuvati zvuk",

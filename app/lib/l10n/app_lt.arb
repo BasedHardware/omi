@@ -3515,6 +3515,7 @@
     "captureMicInterruptedDetail": "Skambutis ar kita programa užėmė mikrofoną, todėl Omi dabar negirdi. Omi tęs pats, kai mikrofonas atsilaisvins. Viskas, kas įrašyta iki šiol, išsaugota.",
     "captureCustomSttUnreachableDetail": "Jūsų pasirinkta kalbos atpažinimo paslauga nepasiekiama. Omi laiko garsą šiame telefone ir išsiųs jį, kai paslauga vėl veiks. Niekas neprarandama.",
     "captureStarting": "Paleidžiama…",
+    "audioCleanupTomorrow": "Sinchronizuotos kopijos gali būti pašalintos iš telefono po 24 val. arba anksčiau, jei reikės vietos įrašymui.",
     "phoneStorageAlmostFull": "Telefono atmintis beveik pilna",
     "phoneStorageAlmostFullBody": "Atlaisvinkite vietos, kad galėtumėte toliau įrašinėti.",
     "phoneOnlyCannotSave": "Omi negali išsaugoti garso įrašo",

@@ -11187,6 +11187,10 @@ class AppLocalizationsBg extends AppLocalizations {
   String get captureStarting => 'Стартиране…';
 
   @override
+  String get audioCleanupTomorrow =>
+      'Синхронизираните копия може да се изтрият от телефона след 24 часа или по-рано при нужда от място за запис.';
+
+  @override
   String get phoneStorageAlmostFull => 'Паметта на телефона е почти пълна';
 
   @override

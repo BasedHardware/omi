@@ -11156,6 +11156,10 @@ class AppLocalizationsSv extends AppLocalizations {
   String get captureStarting => 'Startar…';
 
   @override
+  String get audioCleanupTomorrow =>
+      'Synkroniserade kopior kan tas bort från telefonen om 24 timmar eller tidigare om inspelning kräver plats.';
+
+  @override
   String get phoneStorageAlmostFull => 'Telefonlagring nästan full';
 
   @override

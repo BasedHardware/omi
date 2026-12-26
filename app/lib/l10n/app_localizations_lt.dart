@@ -11166,6 +11166,10 @@ class AppLocalizationsLt extends AppLocalizations {
   String get captureStarting => 'Paleidžiama…';
 
   @override
+  String get audioCleanupTomorrow =>
+      'Sinchronizuotos kopijos gali būti pašalintos iš telefono po 24 val. arba anksčiau, jei reikės vietos įrašymui.';
+
+  @override
   String get phoneStorageAlmostFull => 'Telefono atmintis beveik pilna';
 
   @override

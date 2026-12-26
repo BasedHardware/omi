@@ -3515,6 +3515,7 @@
     "captureMicInterruptedDetail": "Una trucada o una altra app ha agafat el micròfon, així que ara Omi no pot escoltar. Omi es reprendrà sol quan el micròfon estigui lliure. Tot el que s'ha gravat abans és segur.",
     "captureCustomSttUnreachableDetail": "No es pot accedir al teu servei personalitzat de veu a text. Omi guarda l'àudio en aquest telèfon i l'enviarà quan el servei torni. No es perd res.",
     "captureStarting": "S'està iniciant…",
+    "audioCleanupTomorrow": "Les còpies sincronitzades es poden eliminar del telèfon d’aquí a 24 hores o abans si cal espai per gravar.",
     "phoneStorageAlmostFull": "Emmagatzematge del telèfon gairebé ple",
     "phoneStorageAlmostFullBody": "Allibera espai per continuar gravant.",
     "phoneOnlyCannotSave": "Omi no pot desar l'àudio",

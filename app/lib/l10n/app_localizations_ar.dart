@@ -11077,6 +11077,10 @@ class AppLocalizationsAr extends AppLocalizations {
   String get captureStarting => 'جارٍ البدء…';
 
   @override
+  String get audioCleanupTomorrow =>
+      'قد تُحذف النسخ المتزامنة من هذا الهاتف بعد 24 ساعة، أو قبل ذلك لإتاحة مساحة للتسجيل.';
+
+  @override
   String get phoneStorageAlmostFull => 'مساحة تخزين الهاتف منخفضة';
 
   @override

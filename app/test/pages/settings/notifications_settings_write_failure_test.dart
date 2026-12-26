@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -69,6 +70,21 @@ void main() {
     SharedPreferencesStorePlatform.instance = _RejectStorageSettings({'flutter.uid': 'owner'});
     await SharedPreferencesUtil.init();
   }
+
+  test('a late failure cannot overwrite a newer opt-out on disk', () async {
+    SharedPreferences.setMockInitialValues({});
+    final store = _DelayedFailure();
+    SharedPreferencesStorePlatform.instance = store;
+    await SharedPreferencesUtil.init();
+    final prefs = SharedPreferencesUtil();
+    final first = prefs.setSyncAlertsEnabled(false);
+    expect(await prefs.setSyncAlertsEnabled(true), isTrue);
+    expect(await prefs.setSyncAlertsEnabled(false), isTrue);
+    store.first.complete(false);
+    expect(await first, isFalse);
+    await SharedPreferencesUtil.reload();
+    expect(prefs.syncAlertsEnabled, isFalse);
+  });
 
   testWidgets('a failed local write restores the switch and reports the error while offline', (tester) async {
     await refuseLocalWrites();
@@ -163,6 +179,18 @@ class _RejectStorageSettings extends InMemorySharedPreferencesStore {
     if (key == 'flutter.syncAlertsEnabled' ||
         key == 'flutter.fullPhoneNoticePausedAt' ||
         key == 'flutter.unlimitedLocalStorageEnabled') return false;
+    return super.setValue(type, key, value);
+  }
+}
+
+class _DelayedFailure extends InMemorySharedPreferencesStore {
+  _DelayedFailure() : super.withData({});
+  final first = Completer<bool>();
+  int writes = 0;
+
+  @override
+  Future<bool> setValue(String type, String key, Object value) {
+    if (key == 'flutter.syncAlertsEnabled' && ++writes == 1) return first.future;
     return super.setValue(type, key, value);
   }
 }
