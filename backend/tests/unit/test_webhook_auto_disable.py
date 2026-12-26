@@ -456,7 +456,7 @@ class TestDevWebhookAutoDisable:
             error="HTTP 502",
             idempotency_key="event-123",
             uid="uid-1",
-            payload={"conversation_id": "conversation-1"},
+            payload={"id": "conversation-1", "transcript_segments": [{"text": "synthetic words"}]},
         )
 
         key, raw_entry = mock_redis.lpush.call_args.args
@@ -465,7 +465,8 @@ class TestDevWebhookAutoDisable:
         assert entry["webhook_name"] == "memory_created_webhook"
         assert entry["idempotency_key"] == "event-123"
         assert entry["status_code"] == 502
-        assert entry["payload"] == {"conversation_id": "conversation-1"}
+        assert entry["source_id"] == "conversation-1"
+        assert "synthetic words" not in raw_entry
         mock_redis.ltrim.assert_called_once_with(key, 0, webhook_health._DLQ_MAX - 1)
         mock_redis.expire.assert_called_once_with(key, webhook_health._DLQ_TTL)
 

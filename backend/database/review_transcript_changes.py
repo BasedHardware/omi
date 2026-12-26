@@ -35,6 +35,10 @@ _EDIT_SIZES_KEPT = 500
 _SMALL_EDIT_CHARACTERS = 20
 
 
+# Every hand edit of any line writes these, so they say nothing about the line being undone.
+SHARED_EDIT_FIELDS = ('updated_at', 'has_user_transcript_corrections')
+
+
 class _AlreadySettled(Exception):
     pass
 
@@ -224,7 +228,7 @@ def set_undone(uid, change_id, undone):
         if any(
             read_field_state(current, field) != value
             for field, value in receipt[expected].items()
-            if field not in PROJECTION_FAMILY_FIELDS
+            if field not in PROJECTION_FAMILY_FIELDS and field not in SHARED_EDIT_FIELDS
         ):
             raise store.ReviewConflict('Conversation has a newer edit')
         selected = [row for row in rows if row['change_id'] == change_id]
@@ -268,6 +272,11 @@ def set_undone(uid, change_id, undone):
         result['change'] = {**data['change'], 'undone': undone}
 
         restored_fields = {field: write_field_state(value) for field, value in receipt[destination].items()}
+        if 'updated_at' in restored_fields:
+            restored_fields['updated_at'] = datetime.now(timezone.utc)
+        if 'has_user_transcript_corrections' in restored_fields:
+            by_hand = any(row.get('source') != 'dream' and not row['undone'] for row in updated)
+            restored_fields['has_user_transcript_corrections'] = True if by_hand else firestore.DELETE_FIELD
         # Client output is a derived cache. A fresh result for corrected speech
         # must not block Undo, and an older cache may only return when its digest
         # matches the projection after this reversal.

@@ -468,6 +468,7 @@ extension TranscriptionSessionRecord {
     case .merging: localStatus = .merging
     case .completed: localStatus = .completed
     case .failed: localStatus = .failed
+    case .unknown: localStatus = .processing
     }
 
     return TranscriptionSessionRecord(
@@ -548,6 +549,7 @@ extension TranscriptionSessionRecord {
     case .merging: self.conversationStatus = .merging
     case .completed: self.conversationStatus = .completed
     case .failed: self.conversationStatus = .failed
+    case .unknown: self.conversationStatus = .processing
     }
     self.discarded = conversation.discarded
     self.deleted = conversation.deleted
@@ -779,6 +781,7 @@ extension TranscriptionSessionRecord {
       updatedAt: serverUpdatedAt,
       startedAt: startedAt,
       finishedAt: finishedAt,
+      isFromCache: true,
       structured: Structured(
         title: title ?? "",
         overview: overview ?? "",

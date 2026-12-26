@@ -38,7 +38,8 @@ class AppLocalizationsHu extends AppLocalizations {
       'A felhőben tárolt másolatok törlődnek a fiókodból és az összes szinkronizált eszközödről. A visszavonási idő lejárta után a törlés végleges.';
 
   @override
-  String get deleteConversationMessage => 'Ez törli a kapcsolódó emlékeket, feladatokat és hangfájlokat is.';
+  String get deleteConversationMessage =>
+      'A kapcsolódó feladatok, hangfelvételek és emlékek is törlődnek. Az általad írt vagy szerkesztett emlékek megmaradnak.';
 
   @override
   String get confirm => 'Megerősítés';
@@ -10072,7 +10073,8 @@ class AppLocalizationsHu extends AppLocalizations {
   }
 
   @override
-  String get deleteConversationsMessage => 'Ez a hozzájuk tartozó emlékeket, feladatokat és hangfájlokat is törli.';
+  String get deleteConversationsMessage =>
+      'A kapcsolódó feladatok, hangfelvételek és emlékek is törlődnek. Az általad írt vagy szerkesztett emlékek megmaradnak.';
 
   @override
   String conversationsDeletedCount(int count) {
@@ -14257,25 +14259,16 @@ class AppLocalizationsHu extends AppLocalizations {
   String get processingPaused => 'A feldolgozás szünetel. Elérted az e havi keretet.';
 
   @override
-  String get processingStored =>
-      'A felvételeid és átirataid el vannak mentve. A várakozó felvételek addig várnak, amíg a feldolgozásukat nem választod.';
+  String get processingStored => 'A felvételeid későbbre el vannak mentve.';
 
   @override
-  String processingWaiting(String duration, String percent) {
-    return '$duration várakozik · A feldolgozás most az e havi keret kb. $percent%-át használja';
-  }
-
-  @override
-  String processingEstimate(String hours, String percent) {
-    return 'Kb. $hours óra feldolgozás · Az e havi keret $percent%-a.';
+  String processingEstimate(String duration, String percent) {
+    return '$duration, $percent% ennek a hónapnak az idejéből.';
   }
 
   @override
   String get processingNewestFirst =>
       'Először a legújabb felvételeket dolgozzuk fel a rendelkezésre álló keretig. A többi tovább várakozik.';
-
-  @override
-  String get processingAction => 'Várakozó felvételek feldolgozása';
 
   @override
   String get processingProgress => 'A várakozó felvételeid feldolgozása…';
@@ -18314,6 +18307,103 @@ class AppLocalizationsHu extends AppLocalizations {
 
   @override
   String get doubleTapAskOmi => 'Kérdezd meg Omit (egyszeri koppintás kikapcsolva)';
+
+  @override
+  String get memoryOnlyYouCanSee => 'Only you can see this';
+
+  @override
+  String get summaryEditChanged =>
+      'Az összefoglaló megváltozott, ezért a módosításod nem lett mentve. Koppints duplán az összefoglalóra a szöveged megtekintéséhez.';
+
+  @override
+  String taskAppNotDefault(String appName) {
+    return 'A választásod mentve, de a(z) $appName még nem kapja meg a feladataidat.';
+  }
+
+  @override
+  String get chooseAList => 'Choose a list';
+
+  @override
+  String otaUnconfirmed(Object deviceName) {
+    return 'A(z) $deviceName nem erősítette meg, hogy a frissítés befejeződött. Várj egy kicsit, majd próbáld újra a verzió ellenőrzéséhez.';
+  }
+
+  @override
+  String get omiStillPaused => 'Az Omi még mindig szünetel';
+
+  @override
+  String get phoneCallNumberInvalid =>
+      'Ez a telefonszám nem tűnik helyesnek. Ellenőrizd, vagy add hozzá az országkódot.';
+
+  @override
+  String get planChangedNowMessage => 'Az új csomagod már aktív.';
+
+  @override
+  String get planChangedAfterTrialMessage =>
+      'Az ingyenes próbaidőszaked folytatódik. Az új csomagod akkor indul, amikor az véget ér.';
+
+  @override
+  String get planChangeScheduledMonthlyMessage =>
+      'Váltás ütemezve! Az éves csomagod a számlázási időszakod végéig folytatódik, utána automatikusan havira vált.';
+
+  @override
+  String get transcriptLineChanged =>
+      'Ez a sor megváltozott, miközben szerkesztetted. Nyisd meg újra, hogy kijavíthasd.';
+
+  @override
+  String get aiGenIconFailedSendAgain =>
+      'Az alkalmazásod kész, de az ikonja nem sikerült. Küldd el újra a promptot, hogy csak az ikont próbálja újra.';
+
+  @override
+  String get summaryTranscriptionFailedTitle => 'Átirat készítése nem sikerült';
+
+  @override
+  String get tasksLoadFailed => 'Nem sikerült betölteni a feladataidat.';
+
+  @override
+  String get couldNotLoadTask => 'Nem sikerült betölteni ezt a feladatot';
+
+  @override
+  String get homeLockedProcess => 'Koppints a feldolgozáshoz';
+
+  @override
+  String get processingLimitReached => 'A havi korlát elérve';
+
+  @override
+  String processingConfirmTitle(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Feldolgozol $count felvételt?',
+      one: 'Feldolgozol $count felvételt?',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String processingAboutMinutes(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Kb. $count perc',
+      one: 'Kb. $count perc',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String processingAboutHours(num count, String hours) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Kb. $hours óra',
+      one: 'Kb. $hours óra',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get waitingForSound => 'Várakozás a hangra';
 
   @override
   String get pendantButtonTitle => 'Medálgomb';

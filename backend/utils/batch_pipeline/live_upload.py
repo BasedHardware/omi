@@ -163,6 +163,7 @@ class _WaitResponse(JSONResponse):
     handoff_held: bool = False
     awaiting_recovery: bool = False
     waiting_for_jobs: bool = False
+    archive_record_open: bool = False
 
 
 # A failed read or write is not an intentional wait, even though it shares the same
@@ -1313,6 +1314,8 @@ async def _registered_record_response(
             wait_for_jobs=job_route == 'open' or bool(job_route and replay_pin is None),
             replay_receipt=replay_receipt if expired else None,
         )
+        if isinstance(response, _WaitResponse) and row.get('status') == 'in_progress':
+            response.archive_record_open = True
         if (
             isinstance(response, _WaitResponse)
             and response.waiting_for_jobs

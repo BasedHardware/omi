@@ -246,7 +246,7 @@ abstract class AppLocalizations {
   /// Message for delete confirmation dialog
   ///
   /// In en, this message translates to:
-  /// **'This also deletes its memories, tasks, and audio files.'**
+  /// **'Its tasks, audio and memories are deleted too, except memories you wrote or edited.'**
   String get deleteConversationMessage;
 
   /// Confirm button label
@@ -18564,7 +18564,7 @@ abstract class AppLocalizations {
   /// Message of the confirm dialog for deleting several selected conversations
   ///
   /// In en, this message translates to:
-  /// **'This also deletes their memories, tasks, and audio files.'**
+  /// **'Their tasks, audio and memories are deleted too, except memories you wrote or edited.'**
   String get deleteConversationsMessage;
 
   /// Undo toast after deleting several conversations
@@ -25341,35 +25341,23 @@ abstract class AppLocalizations {
   /// **'Processing paused. You\'ve reached this month\'s limit.'**
   String get processingPaused;
 
-  /// No description provided for @processingStored.
+  /// Message of the dialog titled 'Monthly limit reached': the waiting recordings are kept and can be processed later. Keep it short enough for one line.
   ///
   /// In en, this message translates to:
-  /// **'Your recordings and transcripts are saved. Waiting recordings stay waiting until you choose to process them.'**
+  /// **'Your recordings are saved for later.'**
   String get processingStored;
 
-  /// No description provided for @processingWaiting.
+  /// Message of the dialog that asks whether to process the waiting recordings. {duration} is 'About 20 minutes', 'About 1.5 hours' or 'Less than a minute'; {percent} is the share of the plan's transcription time for this month that it uses.
   ///
   /// In en, this message translates to:
-  /// **'{duration} waiting · Process now uses about {percent}% of this month'**
-  String processingWaiting(String duration, String percent);
-
-  /// No description provided for @processingEstimate.
-  ///
-  /// In en, this message translates to:
-  /// **'About {hours} hours of processing · {percent}% of this month\'s allowance.'**
-  String processingEstimate(String hours, String percent);
+  /// **'{duration}, {percent}% of this month\'s time.'**
+  String processingEstimate(String duration, String percent);
 
   /// No description provided for @processingNewestFirst.
   ///
   /// In en, this message translates to:
   /// **'We\'ll process the newest recordings first, up to what fits. The rest will stay waiting.'**
   String get processingNewestFirst;
-
-  /// No description provided for @processingAction.
-  ///
-  /// In en, this message translates to:
-  /// **'Process waiting recordings'**
-  String get processingAction;
 
   /// No description provided for @processingProgress.
   ///
@@ -31862,6 +31850,132 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Ask Omi (single tap off)'**
   String get doubleTapAskOmi;
+
+  /// Shown with a small lock under a memory that is returned to its owner and to nobody else.
+  ///
+  /// In en, this message translates to:
+  /// **'Only you can see this'**
+  String get memoryOnlyYouCanSee;
+
+  /// Snackbar on a conversation: the user's rewritten summary was not saved because the summary was changed by something else meanwhile. Their text is kept and comes back in the editor, which opens with a double tap on the summary.
+  ///
+  /// In en, this message translates to:
+  /// **'The summary changed, so your edit wasn\'t saved. Double-tap the summary to see your text.'**
+  String get summaryEditChanged;
+
+  /// Error after choosing the list or workspace for a task app (ClickUp, Asana): the choice was saved, but making the app the one that receives tasks failed. Shown with a Try Again button.
+  ///
+  /// In en, this message translates to:
+  /// **'Your choice is saved, but {appName} isn\'t getting your tasks yet.'**
+  String taskAppNotDefault(String appName);
+
+  /// Button on a connected task app that cannot receive tasks until the person picks where they go
+  ///
+  /// In en, this message translates to:
+  /// **'Choose a list'**
+  String get chooseAList;
+
+  /// OmiGlass OTA went silent near the end; Try Again reads its state and firmware version
+  ///
+  /// In en, this message translates to:
+  /// **'{deviceName} didn\'t confirm that the update finished. Wait a moment, then try again to check its version.'**
+  String otaUnconfirmed(Object deviceName);
+
+  /// Title of the one phone notification sent when a connected pendant has been paused for 12 hours.
+  ///
+  /// In en, this message translates to:
+  /// **'Omi is still paused'**
+  String get omiStillPaused;
+
+  /// Error on the phone calls page when the number the person picked or typed cannot be a real phone number, so no call is placed.
+  ///
+  /// In en, this message translates to:
+  /// **'This phone number doesn’t look right. Check it, or add the country code.'**
+  String get phoneCallNumberInvalid;
+
+  /// Success message after a plan change that took effect and was charged immediately.
+  ///
+  /// In en, this message translates to:
+  /// **'Your new plan is active now.'**
+  String get planChangedNowMessage;
+
+  /// Success message after changing the plan during a free trial: the trial keeps its end date.
+  ///
+  /// In en, this message translates to:
+  /// **'Your free trial continues. Your new plan starts when it ends.'**
+  String get planChangedAfterTrialMessage;
+
+  /// Success message when a change from the annual to the monthly price is scheduled for the end of the billing period. Sibling of planUpgradeScheduledMessage.
+  ///
+  /// In en, this message translates to:
+  /// **'Change scheduled! Your annual plan continues until the end of your billing period, then automatically switches to monthly.'**
+  String get planChangeScheduledMonthlyMessage;
+
+  /// Error when saving a corrected transcript line that no longer exists because the transcript was updated while the edit sheet was open.
+  ///
+  /// In en, this message translates to:
+  /// **'This line changed while you were editing. Open it again to correct it.'**
+  String get transcriptLineChanged;
+
+  /// Error on the AI app generator's prompt page when the app text was generated but its icon was not. Sending the unchanged prompt again retries only the icon.
+  ///
+  /// In en, this message translates to:
+  /// **'Your app is ready, but its icon failed. Send your prompt again to retry only the icon.'**
+  String get aiGenIconFailedSendAgain;
+
+  /// Status in place of a title or summary when Omi gave up on turning a recording into text. There is no transcript or summary to wait for. Sibling of summaryTranscriptionPendingTitle, which is for a recording that is only late.
+  ///
+  /// In en, this message translates to:
+  /// **'Couldn\'t transcribe'**
+  String get summaryTranscriptionFailedTitle;
+
+  /// The one line in the middle of the Tasks page when the task list could not be loaded and there is nothing to show. A Try Again button is under it.
+  ///
+  /// In en, this message translates to:
+  /// **'Couldn\'t load your tasks.'**
+  String get tasksLoadFailed;
+
+  /// One quiet line on a task card inside a chat, shown when the task could not be read from the server. The whole card is a button that tries again. No trailing period.
+  ///
+  /// In en, this message translates to:
+  /// **'Couldn\'t load this task'**
+  String get couldNotLoadTask;
+
+  /// Second line of the Home row '2 recordings waiting' for a reader on a paid plan: tapping the row asks whether to process (transcribe and summarize) the waiting recordings now.
+  ///
+  /// In en, this message translates to:
+  /// **'Tap to process'**
+  String get homeLockedProcess;
+
+  /// Second line of the Home row '2 recordings waiting', and title of the dialog it opens, when the plan's transcription time for this month is used up. Keep it short enough for one line.
+  ///
+  /// In en, this message translates to:
+  /// **'Monthly limit reached'**
+  String get processingLimitReached;
+
+  /// Title of the dialog that asks whether to process (transcribe and summarize) the waiting recordings now. {count} is how many wait.
+  ///
+  /// In en, this message translates to:
+  /// **'{count, plural, =1{Process {count} recording?} other{Process {count} recordings?}}'**
+  String processingConfirmTitle(int count);
+
+  /// Estimated amount of recorded time to process, under an hour. Shown on its own, or as {duration} in 'About 20 minutes, 5% of this month's time.'
+  ///
+  /// In en, this message translates to:
+  /// **'{count, plural, =1{About {count} minute} other{About {count} minutes}}'**
+  String processingAboutMinutes(int count);
+
+  /// Estimated amount of recorded time to process, an hour or more. {count} is the number and only picks singular or plural; {hours} is the same number formatted for the language, such as '1.5' or '2'.
+  ///
+  /// In en, this message translates to:
+  /// **'{count, plural, =1{About {hours} hour} other{About {hours} hours}}'**
+  String processingAboutHours(num count, String hours);
+
+  /// Title of the live row on Home when the pendant is connected again but has not sent any sound yet, as in a quiet room. The line under it says Connected. It must not say that Omi is listening. No full stop.
+  ///
+  /// In en, this message translates to:
+  /// **'Waiting for sound'**
+  String get waitingForSound;
 
   /// Title of a settings card and of the sheet it opens, where the person chooses which AI agent answers when they press the button on their Omi pendant. Title Case.
   ///

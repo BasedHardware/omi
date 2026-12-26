@@ -38,7 +38,8 @@ class AppLocalizationsFi extends AppLocalizations {
       'Pilvikopiot poistetaan tililtäsi ja kaikilta synkronoiduilta laitteilta. Poisto on pysyvä, kun kumoamisaika päättyy.';
 
   @override
-  String get deleteConversationMessage => 'Tämä poistaa myös liittyvät muistot, tehtävät ja äänitiedostot.';
+  String get deleteConversationMessage =>
+      'Myös keskustelun tehtävät, äänitteet ja muistot poistetaan. Itse kirjoittamasi tai muokkaamasi muistot säilyvät.';
 
   @override
   String get confirm => 'Vahvista';
@@ -10032,7 +10033,8 @@ class AppLocalizationsFi extends AppLocalizations {
   }
 
   @override
-  String get deleteConversationsMessage => 'Tämä poistaa myös niiden muistot, tehtävät ja äänitiedostot.';
+  String get deleteConversationsMessage =>
+      'Myös keskustelujen tehtävät, äänitteet ja muistot poistetaan. Itse kirjoittamasi tai muokkaamasi muistot säilyvät.';
 
   @override
   String conversationsDeletedCount(int count) {
@@ -14204,25 +14206,16 @@ class AppLocalizationsFi extends AppLocalizations {
   String get processingPaused => 'Käsittely keskeytetty. Olet saavuttanut tämän kuun rajan.';
 
   @override
-  String get processingStored =>
-      'Tallenteesi ja litterointisi on tallennettu. Odottavat tallenteet pysyvät odottamassa, kunnes valitset niiden käsittelyn.';
+  String get processingStored => 'Tallenteesi säilytetään myöhempää varten.';
 
   @override
-  String processingWaiting(String duration, String percent) {
-    return '$duration odottaa · Käsittely nyt käyttää noin $percent% tämän kuun kiintiöstä';
-  }
-
-  @override
-  String processingEstimate(String hours, String percent) {
-    return 'Noin $hours tuntia käsittelyä · $percent% tämän kuun kiintiöstä.';
+  String processingEstimate(String duration, String percent) {
+    return '$duration, $percent % tämän kuun ajasta.';
   }
 
   @override
   String get processingNewestFirst =>
       'Käsittelemme uusimmat tallenteet ensin käytettävissä olevan kiintiön rajoissa. Loput jäävät odottamaan.';
-
-  @override
-  String get processingAction => 'Käsittele odottavat tallenteet';
 
   @override
   String get processingProgress => 'Käsitellään odottavia tallenteitasi…';
@@ -18262,6 +18255,100 @@ class AppLocalizationsFi extends AppLocalizations {
 
   @override
   String get doubleTapAskOmi => 'Kysy Omilta (yksittäisnapautus pois käytöstä)';
+
+  @override
+  String get memoryOnlyYouCanSee => 'Only you can see this';
+
+  @override
+  String get summaryEditChanged =>
+      'Yhteenveto muuttui, joten muokkaustasi ei tallennettu. Näet tekstisi kaksoisnapauttamalla yhteenvetoa.';
+
+  @override
+  String taskAppNotDefault(String appName) {
+    return 'Valintasi on tallennettu, mutta $appName ei vielä saa tehtäviäsi.';
+  }
+
+  @override
+  String get chooseAList => 'Choose a list';
+
+  @override
+  String otaUnconfirmed(Object deviceName) {
+    return '$deviceName ei vahvistanut päivityksen valmistumista. Odota hetki ja tarkista versio yrittämällä uudelleen.';
+  }
+
+  @override
+  String get omiStillPaused => 'Omi on edelleen keskeytetty';
+
+  @override
+  String get phoneCallNumberInvalid => 'Tämä puhelinnumero ei vaikuta oikealta. Tarkista se tai lisää maakoodi.';
+
+  @override
+  String get planChangedNowMessage => 'Uusi tilauksesi on nyt aktiivinen.';
+
+  @override
+  String get planChangedAfterTrialMessage => 'Ilmaiskokeesi jatkuu. Uusi tilauksesi alkaa, kun se päättyy.';
+
+  @override
+  String get planChangeScheduledMonthlyMessage =>
+      'Vaihto ajastettu! Vuositilauksesi jatkuu laskutuskautesi loppuun asti ja vaihtuu sen jälkeen automaattisesti kuukausitilaukseksi.';
+
+  @override
+  String get transcriptLineChanged => 'Tämä rivi muuttui, kun muokkasit sitä. Avaa se uudelleen korjataksesi sen.';
+
+  @override
+  String get aiGenIconFailedSendAgain =>
+      'Sovelluksesi on valmis, mutta sen kuvakkeen luonti ei onnistunut. Lähetä kehote uudelleen yrittääksesi vain kuvaketta.';
+
+  @override
+  String get summaryTranscriptionFailedTitle => 'Transkribointi epäonnistui';
+
+  @override
+  String get tasksLoadFailed => 'Tehtävien lataaminen epäonnistui.';
+
+  @override
+  String get couldNotLoadTask => 'Tämän tehtävän lataaminen epäonnistui';
+
+  @override
+  String get homeLockedProcess => 'Käsittele napauttamalla';
+
+  @override
+  String get processingLimitReached => 'Kuukausiraja täynnä';
+
+  @override
+  String processingConfirmTitle(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Käsitelläänkö $count tallennetta?',
+      one: 'Käsitelläänkö $count tallenne?',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String processingAboutMinutes(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Noin $count minuuttia',
+      one: 'Noin $count minuutti',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String processingAboutHours(num count, String hours) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Noin $hours tuntia',
+      one: 'Noin $hours tunti',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get waitingForSound => 'Odotetaan ääntä';
 
   @override
   String get pendantButtonTitle => 'Riipuksen painike';

@@ -224,10 +224,10 @@ class AccountCutoverRuntime extends ChangeNotifier {
   }
 
   /// Refresh for the current owner without clearing state first.
-  Future<void> refresh({AccountCutoverControlClient? client}) async {
+  Future<void> refresh({AccountCutoverControlClient? client, Duration? waitAtMost}) async {
     final owner = _ownerUid;
     if (owner == null) return;
-    await bindAuthenticatedOwner(owner, client: client);
+    await bindAuthenticatedOwner(owner, client: client, waitAtMost: waitAtMost);
   }
 
   @visibleForTesting

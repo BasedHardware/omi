@@ -20,7 +20,7 @@ Routes 9–22 below are design targets only. Treat OAuth URL creation, callbacks
 
 | # | Route | Python | Behaviour Go must equal |
 | --- | --- | --- | --- |
-| 1 | `GET /v1/task-integrations` | `ti:233-244` | Streams `users/{uid}/task_integrations/*` (`udb:2846-2863`) and reads the root doc for `default_task_integration` (`udb:2941-2958`). Projects each dict-valued doc to `{app_key, connected: bool(connected)}` (`ti:175-181`, `extra: forbid`). Go queries Firestore with a projection of exactly `connected` across all pages, so the provider token fields never reach the process. |
+| 1 | `GET /v1/task-integrations` | `ti:233-244` | Streams `users/{uid}/task_integrations/*` (`udb:2846-2863`) and reads the root doc for `default_task_integration` (`udb:2941-2958`). Projects each dict-valued doc to `{app_key, connected: bool(connected)}` plus the non-secret ids of the chosen destination, null when none is chosen (`TaskIntegrationStatus`, `extra: forbid`). Go queries Firestore with a projection of exactly those fields across all pages, so the provider token fields never reach the process. |
 | 2 | `GET /v1/task-integrations/default` | `ti:247-251` | Root doc `default_task_integration`, `null` when the root doc or field is absent. |
 | 3 | `GET /v1/task-intelligence/debug/evaluations/{evaluation_id}` | `tr:264-289` | Product gate, then `X-Omi-Debug` false gives 404, then device binding, embedded projection and decisions under one generation (`rec:973-1000`, `rdb:373-460`), a post-read re-check of the generation (`tr:76-79`), and 404 when absent. |
 | 4 | `POST /v1/task-intelligence/interventions` | `tr:174-187` | `Idempotency-Key` (1–512) and `X-Account-Generation` are required. Generation mismatch gives 409 (`tr:82-87`); `expires_at` in the past gives 422 (`rec:1013-1014`). A transaction reads control and the doc, then creates or replays on a matching `_request_hash`, else 409 (`rdb:165-211`). |
@@ -133,7 +133,7 @@ Firestore counts exclude the shell's fence and marker reads (1 marker read per `
 
 | # | Firestore reads | Firestore writes | Redis | Provider calls | Notes |
 | --- | --- | --- | --- | --- | --- |
-| 1 | All integration docs, including disconnected ones, + 1 root | 0 | 0 | 0 | The query masks every provider document to `connected`. The root read supplies the default. |
+| 1 | All integration docs, including disconnected ones, + 1 root | 0 | 0 | 0 | The query masks every provider document to `connected` and the destination ids. The root read supplies the default. |
 | 2 | 1 | 0 | 0 | 0 | |
 | 3 | 2 control reads + 1 decision document | 0 | 0 | 0 | |
 | 4 | 2 (control, doc) | 0–1 | 0 | 0 | |

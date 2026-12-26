@@ -68,7 +68,7 @@ def install(monkeypatch):
         monkeypatch.setattr(merge, 'time', SimpleNamespace(sleep=sleeps.append))
 
         def list_chunks(uid, cid, **kwargs):
-            assert kwargs == {'require_archive': True, 'source_identity': True}
+            assert kwargs == {'require_archive': True, 'source_identity': True, 'source_metadata': True}
             return [
                 {'path': path, 'crc32c': crc32c, 'size': size}
                 for path, (crc32c, size) in DONOR_CHUNKS.items()

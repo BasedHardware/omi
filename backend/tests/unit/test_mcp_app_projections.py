@@ -323,12 +323,21 @@ def test_owner_tool_definition_changes_require_review(marketplace, app_doc, monk
 
 
 @pytest.mark.parametrize('requires_oauth', [False, True])
-def test_mcp_creation_leaves_marketplace_approval_pending(marketplace, monkeypatch, requires_oauth):
+@pytest.mark.parametrize(
+    'user,author',
+    [
+        ({'display_name': 'Owner', 'email': None}, 'Owner'),
+        ({'display_name': None, 'email': 'ada@example.test'}, 'ada'),
+        ({'display_name': None, 'email': None}, 'Anonymous'),
+        (None, 'Anonymous'),
+    ],
+)
+def test_mcp_creation_leaves_marketplace_approval_pending(marketplace, monkeypatch, requires_oauth, user, author):
     client, _, _ = marketplace
     saved = []
     monkeypatch.setenv('BASE_API_URL', 'https://backend.example.test')
     monkeypatch.setattr(apps_router, 'fetch_brandfetch_logo', AsyncMock(return_value=None))
-    monkeypatch.setattr(apps_router, 'get_user_from_uid', lambda uid: {'display_name': 'Owner'})
+    monkeypatch.setattr(apps_router, 'get_user_from_uid', lambda uid: user)
     metadata = {
         'authorization_endpoint': 'https://mcp.example.test/authorize',
         'registration_endpoint': 'https://mcp.example.test/register',
@@ -354,6 +363,8 @@ def test_mcp_creation_leaves_marketplace_approval_pending(marketplace, monkeypat
     assert registered['private'] is True
     assert registered['approved'] is False
     assert registered['status'] == ('pending_mcp_auth' if requires_oauth else 'approved')
+    assert registered['author'] == author
+    assert App(**registered).id == response.json()['app_id']  # an app that fails to load answers 404
 
 
 @pytest.mark.asyncio

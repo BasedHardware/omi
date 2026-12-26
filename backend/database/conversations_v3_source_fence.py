@@ -12,6 +12,7 @@ from utils.conversations.v3.outline import device_sync_landing
 SOURCE_FENCE_FIELDS = (
     'recording',
     'deleted',
+    policy.OWNER_DELETED,
     'discarded',
     'deleted_spans',
     # A pass that read the lines before a deletion marked them must not store them.

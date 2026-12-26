@@ -304,9 +304,9 @@ extension SettingsContentView {
                 Text(event.summary).scaledFont(size: OmiType.body, weight: .medium).foregroundColor(
                   Ink.primary
                 ).lineLimit(1).help(event.summary)
-                Text(event.startTime).scaledFont(size: OmiType.caption).foregroundColor(Ink.secondary)
+                Text(event.startLabel()).scaledFont(size: OmiType.caption).foregroundColor(Ink.secondary)
                   .lineLimit(1)
-                  .help(event.startTime)
+                  .help(event.startLabel())
                 if !event.attendees.isEmpty {
                   Text("With: \(event.attendees.prefix(3).joined(separator: ", "))").scaledFont(
                     size: 12

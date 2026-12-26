@@ -16,6 +16,7 @@ from utils.other.playback_identity import PlaybackSourceChanged
 from utils.capture.coverage_endpoint import router as coverage_router
 from utils.capture import shared_receipt_http
 from utils.sync.owner_cancel_endpoint import router as owner_cancel_router
+from utils.sync.audio_resend_endpoint import router as audio_resend_router
 from utils.observability.sync_upload import compare_recovery_label, observe_hold_age
 import asyncio
 import json
@@ -76,14 +77,14 @@ from models.sync_job_status import (
 )
 from routers.enrichment import enrichment_response
 from database import conversations as conversations_db
-from utils.conversations import end_checkpoint
+from utils.conversations import end_checkpoint, history_gate
 from utils.conversations import speaker_label_rerun as label_rerun
 from database import record_audio as record_audio_db
 from config import record_seal_rules as record_lease
 from utils.sync import record_token_lease as custody_lease
 from utils.sync import capture_end, pre_connection_gate, upload_retry_mark as retry_mark
 from database import capture_end as capture_end_db
-from database import mobile_batch_guard, pipeline_ledger, record_wal_handoff
+from database import archive_links, mobile_batch_guard, pipeline_ledger, record_wal_handoff
 from database import fair_use as fair_use_db
 from database import users as users_db
 from database.firestore_transaction_retry import is_transaction_retry_failure
@@ -295,6 +296,7 @@ from utils.sync.capture_manifest import (
 )
 from utils.sync.lanes import CaptureTimeTrust, SyncLane, classify_sync_lane
 from utils.sync import legacy_dark, stage as sync_stage
+from utils.sync.capture_receipt_telemetry import MARKER_ATTR
 from utils.sync.provenance import capture_matches_server_conversation as _capture_matches_server_conversation
 
 from utils.sync import batch_census, cap_hold_redrive, stuck_people, waiting_uploads
@@ -353,6 +355,7 @@ router = APIRouter(route_class=MultipartMaxPartSizeRoute, dependencies=[Depends(
 router.include_router(coverage_router)
 router.include_router(shared_receipt_http.router)
 router.include_router(owner_cancel_router)
+router.include_router(audio_resend_router)  # Before ``/v2/sync-local-files/{job_id}``, which would match it.
 
 
 async def _renew_custody_lease(uid, conversation_id):
@@ -645,6 +648,7 @@ def precache_conversation_audio_endpoint(
         raise HTTPException(status_code=404, detail="Conversation not found")
     if conversation.get('is_locked', False):
         raise HTTPException(status_code=402, detail="A paid plan is required to access this conversation.")
+    history_gate.require_readable(uid, conversation)
 
     return sync_playback.precache_audio_files(
         uid,
@@ -676,6 +680,7 @@ def get_audio_signed_urls_endpoint(
         raise HTTPException(status_code=404, detail="Conversation not found")
     if conversation.get('is_locked', False):
         raise HTTPException(status_code=402, detail="A paid plan is required to access this conversation.")
+    history_gate.require_readable(uid, conversation)
 
     result = sync_playback.get_audio_signed_urls(
         uid, conversation_id, conversation.get('audio_files', []), conversation=conversation
@@ -749,6 +754,7 @@ def download_audio_file_endpoint(
         raise HTTPException(status_code=404, detail="Conversation not found")
     if conversation.get('is_locked', False):
         raise HTTPException(status_code=402, detail="A paid plan is required to access this conversation.")
+    history_gate.require_readable(uid, conversation)
 
     # An archived phone file is separate from the live playback timeline.
     if audio_file_id.startswith(record_wal_handoff.JOB_PREFIX):
@@ -1482,13 +1488,14 @@ async def sync_local_files_v2(
             return owner_cancelled_response(ledger.get('job_id'), total_files=len(files), lane=lane_decision.lane.value)
 
         archive_paths = None
+        archived_at = 0.0
 
         async def erase_rejected_archives():
             if archive_paths:
                 await run_blocking(sync_executor, delete_rejected_upload_archives, uid, job_id, archive_paths)
 
         async def archive_originals(*, verified_cid: str | None = None, hint_cid: str | None = None):
-            nonlocal archive_paths
+            nonlocal archive_paths, archived_at
             if archive_paths is not None:
                 return
             # Keep original bytes before any 202, content-cache hit, decode or VAD.
@@ -1508,12 +1515,28 @@ async def sync_local_files_v2(
                 },
             )
 
+            archived_at = time.time()
             custody_lease.stored(paths, archive_paths)
             if archive_paths and recording_session_id and not (future_capture or estimated_capture or retained_capture):
 
                 await run_blocking(
                     db_executor, mobile_batch_guard.mark_archived, uid, recording_session_id, supplied_conversation_id
                 )
+
+        def track_archive_answer(response):
+            if archive_paths and isinstance(response, Response):
+                reason = getattr(response, MARKER_ATTR, (None,))[0]
+                if 200 <= response.status_code < 300:
+                    reason = 'answered_success'
+                elif getattr(response, 'archive_record_open', False):
+                    reason = 'deferred_open_record'
+                elif reason not in ('audio_coverage_unproven', 'record_jobs_missing', 'record_capture_conflict'):
+                    reason = 'other'
+                start_background_task(
+                    run_blocking(db_executor, archive_links.note_wait, uid, content_id, str(reason), archived_at),
+                    name='archive_wait_reason',
+                )
+            return response
 
         async def annotate_coverage_wait(response: JSONResponse) -> None:
             if recording_session_id:
@@ -1793,7 +1816,7 @@ async def sync_local_files_v2(
                     conversation_id,
                     audio_end_seconds if isinstance(audio_end_seconds, (float, int)) else None,
                 )
-            return record_response
+            return track_archive_answer(record_response)
 
         if session_pin is None:
             await archive_originals(hint_cid=supplied_conversation_id)
@@ -1952,7 +1975,7 @@ async def sync_local_files_v2(
                         conversation_id,
                         audio_end_seconds if isinstance(audio_end_seconds, (float, int)) else None,
                     )
-                return batch_response
+                return track_archive_answer(batch_response)
             if session_pin is not None:
                 raise sync_finalization_retrying()
             sequencer_registration_started = False
@@ -1988,7 +2011,7 @@ async def sync_local_files_v2(
         await run_blocking(sync_executor, shutil.rmtree, job_dir, True)
         if decision.ownership is legacy_dark.LegacyOwnership.OWNER_CANCELLED:
             await erase_rejected_archives()
-        return (
+        return track_archive_answer(
             legacy_dark.fence_response(decision, total_files=len(files), lane=lane_decision.lane.value)
             or legacy_dark.admission_refused_response()
         )
@@ -2947,7 +2970,7 @@ async def _run_conversation_merge_job(payload: dict, task_retry_count: int):
 @router.post('/v2/cap-hold-recovery/sweep', include_in_schema=False)
 @read_origin('job:cap_hold_recovery')
 async def sweep_cap_hold_recovery(_retry_count: int = Depends(verify_cloud_tasks_oidc)):
-    return await cap_hold_redrive.sweep_with_journal()
+    return await cap_hold_redrive.sweep()
 
 
 @router.post('/v2/batch-census/run', include_in_schema=False)

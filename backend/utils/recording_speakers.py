@@ -5,6 +5,7 @@ queries. Completeness requires creation-time index provenance;
 later index repairs cannot certify a legacy lineage. No migration is needed.
 """
 
+from utils.conversations import history_gate
 from utils.conversations.layer import read_product as read_product_conversation
 from datetime import datetime, timezone
 from typing import Any
@@ -29,6 +30,7 @@ from utils.manual_speaker_assignments import assignment_segments, manual_assignm
 from utils.speaker_assignment_teaching import commit_manual_assignment
 from utils.observability.fallback import record_fallback
 from utils.conversations.fragment_visibility import is_relevance_discarded
+from utils.conversations.v3 import sync_repeats
 
 
 def _current_conversation(uid, conversation_id):
@@ -141,8 +143,10 @@ def _recorded_start(row):
 
 
 def transcript(uid, conversation_id):
-    rows, coverage = members(uid, conversation_id)
-    if any(row.get('is_locked') for row in rows):
+    members_, coverage = members(uid, conversation_id)
+    history = history_gate.HistoryGate(uid)
+    rows = [row for row in members_ if not history.hides(row)]
+    if (members_ and not rows) or any(row.get('is_locked') for row in rows):
         raise PermissionError('Conversation is locked')
     rows.sort(key=lambda row: (_recorded_start(row) or 0, row['id']))
     starts = [value for row in rows if (value := _recorded_start(row)) is not None]
@@ -165,7 +169,7 @@ def transcript(uid, conversation_id):
                     for s in row.get('transcript_segments') or []
                 ],
             }
-            for row in rows
+            for row in map(sync_repeats.as_served, rows)
         ],
     }
 

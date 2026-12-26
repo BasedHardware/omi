@@ -103,8 +103,8 @@ def test_trial_profile_stays_within_the_sync_sample_budget():
     trial = _trial_config()
     sync = yaml.safe_load(SYNC_PROFILE.read_text(encoding='utf-8'))
     assert trial['spec']['limits'] == sync['spec']['limits']
-    # Only backend-sync consumes C1 telemetry. Its two counters, two wake histograms
-    # and four finish histograms add 2 + 2*23 + 4*24 = 144 samples under the same cap.
+    # Only backend-sync consumes C1 telemetry. Conversation counts, wake and age histograms,
+    # and three finish events plus seconds per arm/class add 2 + 2*23 + 4*24 + 4*4 = 160 samples.
     # The shared Sync profile also keeps long Finish telemetry as a fallback.
     trial_regex = trial['spec']['endpoints'][0]['metricRelabeling'][0]['regex']
     sync_regex = sync['spec']['endpoints'][0]['metricRelabeling'][0]['regex']
@@ -114,12 +114,19 @@ def test_trial_profile_stays_within_the_sync_sample_budget():
         + sync_regex.replace('|pending_age_seconds|', '|pending_age_seconds|live_pending_age_seconds|', 1)
         .replace(
             '|late_follow_up_presence)_total|',
-            '|late_follow_up_presence|c1_conversations)_total|c1_(wake|finish)_seconds_(bucket|sum|count)|',
+            '|late_follow_up_presence|c1_conversations|c1_finish_events|c1_finish_delay_seconds)_total|'
+            'c1_(wake|finish)_seconds_(bucket|sum|count)|',
             1,
         )
         .replace('|batch_pipeline_.*|', '|batch_pipeline_.*|batch_realtime_webhook_dispatch_total|', 1)
         .replace(
             'conversations_v3_fast_finish_(scrape_ready|provider_audio_seconds_total|provider_requests_total)|', '', 1
+        )
+        # The audio resend paths run only on backend-sync.
+        .replace(
+            'omi_(batch_orphaned_receipts_total|',
+            'omi_(batch_orphaned_receipts_total|audio_resend_(pieces|windows)_total|',
+            1,
         )
         + ')'
     )

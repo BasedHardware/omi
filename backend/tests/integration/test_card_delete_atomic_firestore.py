@@ -902,6 +902,26 @@ def test_a_neighbour_gets_new_notes_only_after_the_erasure(monkeypatch, talk_at_
     assert woken == ['beside_deletion'] and 'v3_notes_beside' not in _mark(plane).to_dict()
 
 
+@pytest.mark.parametrize('deleted', [True, False])
+def test_a_summary_that_was_being_written_during_the_deletion_is_not_stored(monkeypatch, talk_at_once, deleted):
+    """The page of the neighbour began its summary with the deleted words and ends after the deletion."""
+    from database import conversations_v3_leases as leases
+    from database.conversations_v3_processing import store_summary
+
+    plane, kept = talk_at_once, _rows(talk_at_once).document('kept')
+    monkeypatch.setattr('utils.conversations.v3.triggers.enqueue', lambda *_, **__: None)
+    token = leases.acquire(plane.uid, 'summary-kept', firestore_client=plane.client)
+    read, late = kept.get().update_time, {'title': 'A late zebra', 'overview': 'A zebra was mentioned.'}
+    if not deleted:
+        store_summary(plane.uid, 'kept', token, read, late, _at(50), firestore_client=plane.client)
+        assert kept.get().get('structured.title') == 'A late zebra'
+        return
+    tombstones.record_deletion(plane.uid, 'gone')
+    with pytest.raises(v3.Conflict, match='summary_source_changed'):
+        store_summary(plane.uid, 'kept', token, read, late, _at(50), firestore_client=plane.client)
+    assert 'zebra' not in str(kept.get().to_dict())
+
+
 def test_a_conversation_of_another_device_is_found_by_its_time(monkeypatch, talk_at_once):
     """No recording in common: only the query of ``overlapping`` leads to it. One hours later is not touched."""
     from google.cloud.firestore_v1 import DocumentReference

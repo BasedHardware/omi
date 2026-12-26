@@ -39,7 +39,7 @@ class AppLocalizationsNl extends AppLocalizations {
 
   @override
   String get deleteConversationMessage =>
-      'Dit zal ook de bijbehorende herinneringen, taken en audiobestanden verwijderen.';
+      'Ook bijbehorende taken, audio en herinneringen worden gewist. Zelf geschreven of bewerkte herinneringen blijven.';
 
   @override
   String get confirm => 'Bevestigen';
@@ -10054,7 +10054,8 @@ class AppLocalizationsNl extends AppLocalizations {
   }
 
   @override
-  String get deleteConversationsMessage => 'Hiermee worden ook hun herinneringen, taken en audiobestanden verwijderd.';
+  String get deleteConversationsMessage =>
+      'Ook bijbehorende taken, audio en herinneringen worden gewist. Zelf geschreven of bewerkte herinneringen blijven.';
 
   @override
   String conversationsDeletedCount(int count) {
@@ -14243,25 +14244,16 @@ class AppLocalizationsNl extends AppLocalizations {
   String get processingPaused => 'Verwerking gepauzeerd. Je hebt de limiet van deze maand bereikt.';
 
   @override
-  String get processingStored =>
-      'Je opnamen en transcripties zijn opgeslagen. Wachtende opnamen blijven wachten totdat je kiest om ze te verwerken.';
+  String get processingStored => 'Je opnames worden bewaard voor later.';
 
   @override
-  String processingWaiting(String duration, String percent) {
-    return '$duration in de wacht · Nu verwerken gebruikt ongeveer $percent% van deze maand';
-  }
-
-  @override
-  String processingEstimate(String hours, String percent) {
-    return 'Ongeveer $hours uur verwerking · $percent% van het tegoed van deze maand.';
+  String processingEstimate(String duration, String percent) {
+    return '$duration, $percent% van de tijd van deze maand.';
   }
 
   @override
   String get processingNewestFirst =>
       'We verwerken eerst de nieuwste opnamen, tot het beschikbare tegoed op is. De rest blijft wachten.';
-
-  @override
-  String get processingAction => 'Wachtende opnamen verwerken';
 
   @override
   String get processingProgress => 'Je wachtende opnamen worden verwerkt…';
@@ -18303,6 +18295,103 @@ class AppLocalizationsNl extends AppLocalizations {
 
   @override
   String get doubleTapAskOmi => 'Vraag Omi (enkele tik uitgeschakeld)';
+
+  @override
+  String get memoryOnlyYouCanSee => 'Only you can see this';
+
+  @override
+  String get summaryEditChanged =>
+      'De samenvatting is gewijzigd, dus je bewerking is niet opgeslagen. Dubbeltik op de samenvatting om je tekst te zien.';
+
+  @override
+  String taskAppNotDefault(String appName) {
+    return 'Je keuze is opgeslagen, maar $appName ontvangt je taken nog niet.';
+  }
+
+  @override
+  String get chooseAList => 'Choose a list';
+
+  @override
+  String otaUnconfirmed(Object deviceName) {
+    return '$deviceName heeft niet bevestigd dat de update klaar is. Wacht even en probeer het opnieuw om de versie te controleren.';
+  }
+
+  @override
+  String get omiStillPaused => 'Omi staat nog op pauze';
+
+  @override
+  String get phoneCallNumberInvalid =>
+      'Dit telefoonnummer lijkt niet te kloppen. Controleer het of voeg de landcode toe.';
+
+  @override
+  String get planChangedNowMessage => 'Je nieuwe abonnement is nu actief.';
+
+  @override
+  String get planChangedAfterTrialMessage =>
+      'Je gratis proefperiode loopt gewoon door. Je nieuwe abonnement start wanneer deze eindigt.';
+
+  @override
+  String get planChangeScheduledMonthlyMessage =>
+      'Wijziging gepland! Je jaarabonnement loopt door tot het einde van je factuurperiode en schakelt daarna automatisch over op maandelijks.';
+
+  @override
+  String get transcriptLineChanged =>
+      'Deze regel is gewijzigd terwijl je hem aan het bewerken was. Open hem opnieuw om hem te corrigeren.';
+
+  @override
+  String get aiGenIconFailedSendAgain =>
+      'Je app is klaar, maar het pictogram is niet gelukt. Stuur je prompt opnieuw om alleen het pictogram opnieuw te proberen.';
+
+  @override
+  String get summaryTranscriptionFailedTitle => 'Transcriberen mislukt';
+
+  @override
+  String get tasksLoadFailed => 'Kan je taken niet laden.';
+
+  @override
+  String get couldNotLoadTask => 'Kan deze taak niet laden';
+
+  @override
+  String get homeLockedProcess => 'Tik om te verwerken';
+
+  @override
+  String get processingLimitReached => 'Maandlimiet bereikt';
+
+  @override
+  String processingConfirmTitle(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count opnames verwerken?',
+      one: '$count opname verwerken?',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String processingAboutMinutes(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Ongeveer $count minuten',
+      one: 'Ongeveer $count minuut',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String processingAboutHours(num count, String hours) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Ongeveer $hours uur',
+      one: 'Ongeveer $hours uur',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get waitingForSound => 'Wachten op geluid';
 
   @override
   String get pendantButtonTitle => 'Hangerknop';

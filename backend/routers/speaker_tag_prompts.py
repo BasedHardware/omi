@@ -1,5 +1,6 @@
 """Speaker tag prompts ("Was this you?" / "Who is this?") and voice-profile preferences."""
 
+from utils.conversations import history_gate
 from utils.conversations.layer import read_product as read_product_conversation
 import base64
 import hashlib
@@ -112,6 +113,7 @@ def get_speaker_tag_prompt_clip(
     markers = marker_ids(conversation_id, conversation.get('id'))
     if deleted_ids(uid, markers):
         raise HTTPException(status_code=404, detail='Conversation not found')
+    history_gate.require_readable(uid, conversation)
     binding = None
     if prompt_id is not None or evidence_id is not None:
         try:

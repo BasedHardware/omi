@@ -45,6 +45,7 @@ PROVENANCE_FIELDS = [
     'record_lane_owner',
     'closed_batch_lease_review_at',
     'source',
+    'status',
     'uses_custom_stt',
     'deleted',
 ]

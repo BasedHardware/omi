@@ -16,14 +16,12 @@ type sessionAudioWire struct {
 }
 
 type sessionAdmissionWire struct {
-	JournalClaim  string                   `json:"journal_claim,omitempty"`
-	JournalBucket string                   `json:"journal_bucket,omitempty"`
-	Version       int                      `json:"version"`
-	Files         int                      `json:"total_files"`
-	Lane          string                   `json:"lane"`
-	ContentID     string                   `json:"content_id,omitempty"`
-	Keys          []session.IdempotencyKey `json:"chunk_keys"`
-	Chunks        []sessionAudioWire       `json:"chunks"`
+	Version   int                      `json:"version"`
+	Files     int                      `json:"total_files"`
+	Lane      string                   `json:"lane"`
+	ContentID string                   `json:"content_id,omitempty"`
+	Keys      []session.IdempotencyKey `json:"chunk_keys"`
+	Chunks    []sessionAudioWire       `json:"chunks"`
 	// Covered names keys of Keys whose audio Go already holds (SCA-10803). An
 	// upload of only such audio sends no chunk, so it states its epoch here.
 	Covered []session.IdempotencyKey `json:"covered_keys,omitempty"`
@@ -37,7 +35,7 @@ func (wire sessionAdmissionWire) validRepeat() bool {
 	if len(wire.Covered) == 0 {
 		return len(wire.Chunks) > 0 && wire.Epoch == 0
 	}
-	if wire.ContentID == "" || wire.Epoch <= 0 || wire.JournalBucket != "" || wire.JournalClaim != "" ||
+	if wire.ContentID == "" || wire.Epoch <= 0 ||
 		len(wire.RecordRanges) != 0 || wire.Finish != nil {
 		return false
 	}

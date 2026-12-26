@@ -38,7 +38,8 @@ class AppLocalizationsLv extends AppLocalizations {
       'Mākoņa kopijas tiks dzēstas no jūsu konta un visām sinhronizētajām ierīcēm. Kad beigsies darbības atsaukšanas laiks, dzēšana būs neatgriezeniska.';
 
   @override
-  String get deleteConversationMessage => 'Tas arī izdzēsīs saistītās atmiņas, uzdevumus un audio failus.';
+  String get deleteConversationMessage =>
+      'Tiks dzēsti arī saistītie uzdevumi, audioieraksti un atmiņas. Jūsu rakstītās vai rediģētās atmiņas tiks saglabātas.';
 
   @override
   String get confirm => 'Apstiprināt';
@@ -10057,7 +10058,8 @@ class AppLocalizationsLv extends AppLocalizations {
   }
 
   @override
-  String get deleteConversationsMessage => 'Tiks izdzēstas arī to atmiņas, uzdevumi un audio faili.';
+  String get deleteConversationsMessage =>
+      'Tiks dzēsti arī saistītie uzdevumi, audioieraksti un atmiņas. Jūsu rakstītās vai rediģētās atmiņas tiks saglabātas.';
 
   @override
   String conversationsDeletedCount(int count) {
@@ -14234,25 +14236,16 @@ class AppLocalizationsLv extends AppLocalizations {
   String get processingPaused => 'Apstrāde apturēta. Sasniegts šī mēneša limits.';
 
   @override
-  String get processingStored =>
-      'Jūsu ieraksti un atšifrējumi ir saglabāti. Gaidošie ieraksti gaidīs, līdz izvēlēsieties tos apstrādāt.';
+  String get processingStored => 'Jūsu ieraksti saglabāti vēlākai apstrādei.';
 
   @override
-  String processingWaiting(String duration, String percent) {
-    return '$duration gaida · Apstrāde tagad izmantos aptuveni $percent% no mēneša limita';
-  }
-
-  @override
-  String processingEstimate(String hours, String percent) {
-    return 'Aptuveni $hours stundas apstrādes · $percent% no šī mēneša limita.';
+  String processingEstimate(String duration, String percent) {
+    return '$duration, $percent% no šī mēneša laika.';
   }
 
   @override
   String get processingNewestFirst =>
       'Vispirms apstrādāsim jaunākos ierakstus līdz pieejamajam limitam. Pārējie turpinās gaidīt.';
-
-  @override
-  String get processingAction => 'Apstrādāt gaidošos ierakstus';
 
   @override
   String get processingProgress => 'Notiek gaidošo ierakstu apstrāde…';
@@ -18281,6 +18274,102 @@ class AppLocalizationsLv extends AppLocalizations {
 
   @override
   String get doubleTapAskOmi => 'Jautāt Omi (viens pieskāriens izslēgts)';
+
+  @override
+  String get memoryOnlyYouCanSee => 'Only you can see this';
+
+  @override
+  String get summaryEditChanged =>
+      'Kopsavilkums ir mainījies, tāpēc jūsu labojums netika saglabāts. Divreiz pieskarieties kopsavilkumam, lai redzētu savu tekstu.';
+
+  @override
+  String taskAppNotDefault(String appName) {
+    return 'Jūsu izvēle ir saglabāta, bet $appName vēl nesaņem jūsu uzdevumus.';
+  }
+
+  @override
+  String get chooseAList => 'Choose a list';
+
+  @override
+  String otaUnconfirmed(Object deviceName) {
+    return '$deviceName neapstiprināja, ka atjaunināšana ir pabeigta. Brīdi uzgaidiet un mēģiniet vēlreiz, lai pārbaudītu versiju.';
+  }
+
+  @override
+  String get omiStillPaused => 'Omi joprojām ir pauzēts';
+
+  @override
+  String get phoneCallNumberInvalid =>
+      'Šis tālruņa numurs izskatās nepareizs. Pārbaudiet to vai pievienojiet valsts kodu.';
+
+  @override
+  String get planChangedNowMessage => 'Jūsu jaunais plāns ir aktīvs.';
+
+  @override
+  String get planChangedAfterTrialMessage =>
+      'Jūsu bezmaksas izmēģinājums turpinās. Jaunais plāns sāksies, kad tas beigsies.';
+
+  @override
+  String get planChangeScheduledMonthlyMessage =>
+      'Izmaiņa ieplānota! Jūsu gada plāns turpinās līdz norēķinu perioda beigām, pēc tam automātiski pāries uz mēneša plānu.';
+
+  @override
+  String get transcriptLineChanged => 'Šī rinda mainījās, kamēr jūs to rediģējāt. Atveriet to vēlreiz, lai izlabotu.';
+
+  @override
+  String get aiGenIconFailedSendAgain =>
+      'Jūsu lietotne ir gatava, bet tās ikona neizdevās. Nosūtiet savu uzvedni vēlreiz, lai atkārtotu tikai ikonas izveidi.';
+
+  @override
+  String get summaryTranscriptionFailedTitle => 'Neizdevās transkribēt';
+
+  @override
+  String get tasksLoadFailed => 'Neizdevās ielādēt jūsu uzdevumus.';
+
+  @override
+  String get couldNotLoadTask => 'Neizdevās ielādēt šo uzdevumu';
+
+  @override
+  String get homeLockedProcess => 'Pieskarieties, lai apstrādātu';
+
+  @override
+  String get processingLimitReached => 'Sasniegts mēneša limits';
+
+  @override
+  String processingConfirmTitle(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Apstrādāt $count ierakstus?',
+      one: 'Apstrādāt $count ierakstu?',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String processingAboutMinutes(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Apmēram $count minūtes',
+      one: 'Apmēram $count minūti',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String processingAboutHours(num count, String hours) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Apmēram $hours stundas',
+      one: 'Apmēram $hours stundu',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get waitingForSound => 'Gaida skaņu';
 
   @override
   String get pendantButtonTitle => 'Piekariņa poga';

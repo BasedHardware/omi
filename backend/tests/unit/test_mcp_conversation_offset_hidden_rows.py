@@ -13,6 +13,10 @@ from datetime import datetime, timedelta, timezone
 from database import mcp_conversation_pages
 from utils.mcp_server.handlers import conversations as conversations_handler
 
+import pytest
+
+pytestmark = pytest.mark.usefixtures('nothing_deleted')
+
 UID = 'uid-offset-hidden'
 T0 = datetime(2026, 6, 1, tzinfo=timezone.utc)
 RULE_DISCARD = {'verdict': 'discard', 'decided_by': 'rule', 'reason': 'filler_only'}

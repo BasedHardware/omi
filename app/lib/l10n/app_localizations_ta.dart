@@ -38,7 +38,8 @@ class AppLocalizationsTa extends AppLocalizations {
       'உங்கள் கணக்கிலிருந்தும் ஒத்திசைக்கப்பட்ட எல்லாச் சாதனங்களிலிருந்தும் கிளவுட் நகல்கள் நீக்கப்படும். நீக்கத்தை ரத்துசெய்யும் நேரம் முடிந்ததும் அவற்றை மீட்டெடுக்க முடியாது.';
 
   @override
-  String get deleteConversationMessage => 'இது தொடர்புடைய நினைவுகள், பணிகள் மற்றும் ஆடியோ கோப்புகளையும் நீக்கும்.';
+  String get deleteConversationMessage =>
+      'தொடர்புடைய பணிகள், ஒலிப்பதிவுகள், நினைவுகளும் நீக்கப்படும். நீங்கள் எழுதிய அல்லது திருத்திய நினைவுகள் இருக்கும்.';
 
   @override
   String get confirm => 'உறுதிப்படுத்து';
@@ -10106,7 +10107,8 @@ class AppLocalizationsTa extends AppLocalizations {
   }
 
   @override
-  String get deleteConversationsMessage => 'இது அவற்றின் நினைவுகள், பணிகள் மற்றும் ஆடியோ கோப்புகளையும் நீக்கும்.';
+  String get deleteConversationsMessage =>
+      'தொடர்புடைய பணிகள், ஒலிப்பதிவுகள், நினைவுகளும் நீக்கப்படும். நீங்கள் எழுதிய அல்லது திருத்திய நினைவுகள் இருக்கும்.';
 
   @override
   String conversationsDeletedCount(int count) {
@@ -14300,25 +14302,16 @@ class AppLocalizationsTa extends AppLocalizations {
   String get processingPaused => 'செயலாக்கம் இடைநிறுத்தப்பட்டது. இந்த மாத வரம்பை அடைந்துவிட்டீர்கள்.';
 
   @override
-  String get processingStored =>
-      'உங்கள் பதிவுகளும் உரைகளும் சேமிக்கப்பட்டுள்ளன. நீங்கள் செயலாக்கத் தேர்ந்தெடுக்கும் வரை காத்திருக்கும் பதிவுகள் காத்திருக்கும்.';
+  String get processingStored => 'உங்கள் ஒலிப்பதிவுகள் பின்னருக்காகச் சேமிக்கப்பட்டுள்ளன.';
 
   @override
-  String processingWaiting(String duration, String percent) {
-    return '$duration காத்திருக்கிறது · இப்போது செயலாக்கினால் இந்த மாதத்தின் சுமார் $percent% பயன்படுத்தப்படும்';
-  }
-
-  @override
-  String processingEstimate(String hours, String percent) {
-    return 'சுமார் $hours மணிநேர செயலாக்கம் · இந்த மாத ஒதுக்கீட்டில் $percent%.';
+  String processingEstimate(String duration, String percent) {
+    return '$duration, இந்த மாதத்தின் நேரத்தில் $percent%.';
   }
 
   @override
   String get processingNewestFirst =>
       'கிடைக்கும் ஒதுக்கீட்டிற்குள் புதிய பதிவுகளை முதலில் செயலாக்குவோம். மீதமுள்ளவை காத்திருக்கும்.';
-
-  @override
-  String get processingAction => 'காத்திருக்கும் பதிவுகளைச் செயலாக்கு';
 
   @override
   String get processingProgress => 'உங்கள் காத்திருக்கும் பதிவுகள் செயலாக்கப்படுகின்றன…';
@@ -18398,6 +18391,103 @@ class AppLocalizationsTa extends AppLocalizations {
 
   @override
   String get doubleTapAskOmi => 'Omi-யிடம் கேள் (ஒற்றைத் தட்டல் முடக்கம்)';
+
+  @override
+  String get memoryOnlyYouCanSee => 'Only you can see this';
+
+  @override
+  String get summaryEditChanged =>
+      'சுருக்கம் மாறிவிட்டதால் உங்கள் திருத்தம் சேமிக்கப்படவில்லை. உங்கள் உரையைப் பார்க்க சுருக்கத்தை இருமுறை தட்டவும்.';
+
+  @override
+  String taskAppNotDefault(String appName) {
+    return 'உங்கள் தேர்வு சேமிக்கப்பட்டது, ஆனால் $appName இன்னும் உங்கள் பணிகளைப் பெறவில்லை.';
+  }
+
+  @override
+  String get chooseAList => 'Choose a list';
+
+  @override
+  String otaUnconfirmed(Object deviceName) {
+    return 'புதுப்பிப்பு முடிந்ததை $deviceName உறுதிப்படுத்தவில்லை. சற்று காத்திருந்து, அதன் பதிப்பைச் சரிபார்க்க மீண்டும் முயலுங்கள்.';
+  }
+
+  @override
+  String get omiStillPaused => 'Omi இன்னும் இடைநிறுத்தப்பட்டுள்ளது';
+
+  @override
+  String get phoneCallNumberInvalid =>
+      'இந்தத் தொலைபேசி எண் சரியாகத் தெரியவில்லை. அதைச் சரிபார்க்கவும் அல்லது நாட்டின் குறியீட்டைச் சேர்க்கவும்.';
+
+  @override
+  String get planChangedNowMessage => 'உங்கள் புதிய திட்டம் இப்போது செயலில் உள்ளது.';
+
+  @override
+  String get planChangedAfterTrialMessage =>
+      'உங்கள் இலவச சோதனைக் காலம் தொடர்கிறது. அது முடிந்ததும் உங்கள் புதிய திட்டம் தொடங்கும்.';
+
+  @override
+  String get planChangeScheduledMonthlyMessage =>
+      'மாற்றம் திட்டமிடப்பட்டது! உங்கள் ஆண்டுத் திட்டம் கட்டணக் காலம் முடியும் வரை தொடரும், பின்னர் தானாகவே மாதத் திட்டமாக மாறும்.';
+
+  @override
+  String get transcriptLineChanged =>
+      'நீங்கள் திருத்திக்கொண்டிருந்தபோது இந்த வரி மாறிவிட்டது. அதைத் திருத்த மீண்டும் திறக்கவும்.';
+
+  @override
+  String get aiGenIconFailedSendAgain =>
+      'உங்கள் ஆப் தயாராக உள்ளது, ஆனால் அதன் சின்னம் உருவாக்கப்படவில்லை. சின்னத்தை மட்டும் மீண்டும் முயற்சிக்க உங்கள் கேட்டுகோளை மீண்டும் அனுப்பவும்.';
+
+  @override
+  String get summaryTranscriptionFailedTitle => 'உரையாக்க முடியவில்லை';
+
+  @override
+  String get tasksLoadFailed => 'உங்கள் பணிகளை ஏற்ற முடியவில்லை.';
+
+  @override
+  String get couldNotLoadTask => 'இந்தப் பணியை ஏற்ற முடியவில்லை';
+
+  @override
+  String get homeLockedProcess => 'செயலாக்கத் தட்டவும்';
+
+  @override
+  String get processingLimitReached => 'மாத வரம்பு எட்டப்பட்டது';
+
+  @override
+  String processingConfirmTitle(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count ஒலிப்பதிவுகளைச் செயலாக்கவா?',
+      one: '$count ஒலிப்பதிவைச் செயலாக்கவா?',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String processingAboutMinutes(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'ஏறத்தாழ $count நிமிடங்கள்',
+      one: 'ஏறத்தாழ $count நிமிடம்',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String processingAboutHours(num count, String hours) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'ஏறத்தாழ $hours மணிநேரம்',
+      one: 'ஏறத்தாழ $hours மணிநேரம்',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get waitingForSound => 'ஒலிக்காகக் காத்திருக்கிறது';
 
   @override
   String get pendantButtonTitle => 'பெண்டண்ட் பொத்தான்';

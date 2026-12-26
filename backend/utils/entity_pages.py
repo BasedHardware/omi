@@ -5,6 +5,7 @@ Organization already fits knowledge_nodes.node_type (an unrestricted string),
 so no migration is needed. Summaries are a derived dream cache only.
 """
 
+from utils.conversations import history_gate
 from utils.conversations.layer import read_product as read_product_conversation
 import logging
 from collections.abc import Set as AbstractSet
@@ -167,6 +168,7 @@ def _facts(
     entity_ids: list[str],
     conversation_cache: dict[str, dict],
     withheld: AbstractSet[str] = frozenset(),
+    history: history_gate.HistoryGate | None = None,
 ) -> tuple[list[Fact], list[Fact], set[str]]:
     ids = set()
     remaining = MAX_FACT_LOOKUP_IDS
@@ -251,7 +253,7 @@ def _facts(
             visible_conversation_ids.add(source_id)
             source = FactSource(
                 kind='conversation',
-                label=_title(conversation),
+                label=_title(history.row(conversation) if history else conversation),
                 conversation_id=source_id,
                 at=conversation.get('started_at') or row.created_at,
             )
@@ -373,6 +375,7 @@ def conversation_entities(uid: str, conversation_id: str, *, budget: ListReadBud
             or conversation_markers.deleted_ids(uid, ids, client=store.client())
         ):
             raise store.ReviewNotFound('Conversation not found')
+    history_gate.require_readable(uid, conversation)
     reads = _Projection(budget)
     refs = {}
     seen = set()
@@ -457,7 +460,8 @@ def get_entity_page(uid: str, entity_id: str, *, budget: ListReadBudget | None =
                 or {}
             )
             conversation_cache, withheld = _entity_page_conversation_page(uid)
-            facts, decisions, conversation_ids = _facts(uid, identities, conversation_cache, withheld)
+            history = history_gate.HistoryGate(uid)
+            facts, decisions, conversation_ids = _facts(uid, identities, conversation_cache, withheld, history)
             conversation_ids.update(
                 key for key in node.get('conversation_ids', [])[:MAX_RELATED] if _checkable('link', [key])
             )
@@ -521,6 +525,8 @@ def get_entity_page(uid: str, entity_id: str, *, budget: ListReadBudget | None =
             for cid in sorted(conversation_ids)[:100]:
                 conversation = conversation_cache.get(cid)
                 if not conversation or not conversations.is_visible_conversation(conversation):
+                    continue
+                if history.hides(conversation):
                     continue
                 start = conversation.get('started_at') or conversation.get('created_at')
                 end = conversation.get('finished_at') or start

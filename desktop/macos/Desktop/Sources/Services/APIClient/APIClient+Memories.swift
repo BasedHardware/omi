@@ -1,4 +1,5 @@
 import Foundation
+import OmiSupport
 import OmiWAL
 
 // MARK: - Memory Models
@@ -358,13 +359,10 @@ struct ServerMemory: Decodable, Identifiable {
       ?? (try? container.decode(MemoryCategory.self, forKey: .category))
       ?? .system
     capturedAt = try container.decodeIfPresent(Date.self, forKey: .capturedAt)
-    let f = ISO8601DateFormatter()
-    f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-    let std = ISO8601DateFormatter()
     let createdAtString = wire?.createdAt ?? (try? container.decode(String.self, forKey: .createdAt))
-    createdAt = (createdAtString.flatMap { f.date(from: $0) ?? std.date(from: $0) }) ?? capturedAt ?? Date()
+    createdAt = createdAtString.flatMap(OmiISO8601.date(from:)) ?? capturedAt ?? Date()
     let updatedAtString = wire?.updatedAt ?? (try? container.decode(String.self, forKey: .updatedAt))
-    updatedAt = (updatedAtString.flatMap { f.date(from: $0) ?? std.date(from: $0) }) ?? createdAt
+    updatedAt = updatedAtString.flatMap(OmiISO8601.date(from:)) ?? createdAt
     expiresAt = try container.decodeIfPresent(Date.self, forKey: .expiresAt)
     // layer / tier / memory_tier alias resolution. Prefer wire DTO fields
     // (schema-validated); fall back to container decoding when the wire DTO
@@ -769,7 +767,7 @@ extension APIClient {
   private static let deviceScopeSupportedHeader = "X-Omi-Memory-Device-Scope-Supported"
   private static let defaultDeleteSupportedHeader = "X-Omi-Memory-Default-Delete-Supported"
   private static let nextCursorHeader = "X-Omi-Memory-Next-Cursor"
-  private static let listTruncatedHeader = "X-Omi-List-Truncated"
+  static let listTruncatedHeader = "X-Omi-List-Truncated"
   struct MemoryListPage {
     let memories: [ServerMemory]
     let nextCursor: String?

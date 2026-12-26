@@ -20,21 +20,8 @@ import (
 )
 
 type services struct {
-	clips, deleted, played, packs int
-	onPack                        func()
-	fail                          bool
-}
-
-func (f *services) Eligible(context.Context, apix.Call) (bool, error) { return true, nil }
-
-func (f *services) Qualify(context.Context, apix.Call) error { return nil }
-
-func (f *services) StorePack(context.Context, apix.Call, Pack) (int64, error) {
-	f.packs++
-	if f.onPack != nil {
-		f.onPack()
-	}
-	return 42, nil
+	clips, deleted, played int
+	fail                   bool
 }
 
 func (f *services) Matches(context.Context, apix.Call, string) ([]api.Match, error) {
@@ -88,7 +75,7 @@ func open(t *testing.T) bench {
 	r := redistest.Open(t, os.Getenv)
 	db := docstoretest.Open(t)
 	f := &services{}
-	s := &Store{Docs: db.Store, Redis: r, Clock: clock.Fixed{T: time.Unix(1800000000, 0).UTC()}, Evidence: f, Audio: f, Effects: f, Archive: f, Stage: "dev", Bucket: "local"}
+	s := &Store{Docs: db.Store, Redis: r, Clock: clock.Fixed{T: time.Unix(1800000000, 0).UTC()}, Evidence: f, Audio: f, Effects: f}
 	return bench{db, s, f, redistest.Unique(t, "voice")}
 }
 
@@ -118,7 +105,7 @@ func (b bench) seed(t *testing.T) {
 
 func (b bench) request(t *testing.T, index int, body, query string, want int, contains string) apix.Output {
 	t.Helper()
-	r := api.Unit(api.Ports{Speakers: b.store, Journal: b.store}).Routes[index]
+	r := api.Unit(api.Ports{Speakers: b.store}).Routes[index]
 	q, err := url.ParseQuery(query)
 	if err != nil {
 		t.Fatal(err)

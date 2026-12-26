@@ -1405,7 +1405,6 @@ async def test_open_notes_are_refused_when_only_a_repeated_copy_was_removed(worl
             'earlier',
             {'title': SECRET, 'overview': SECRET},
             card['finished_at'],
-            summary_input=before,
             firestore_client=client,
         )
     assert client.rows[path('conversations', 'kept')]['structured']['title'] == 'About kept'

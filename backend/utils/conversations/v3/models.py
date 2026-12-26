@@ -257,11 +257,13 @@ def _summary_window(closed_at):
     )
 
 
-def notes_client():
+def notes_client(*, stream=True):
+    """``stream=False``: a call whose sections are not sent to the reader as they are written."""
     mode = _notes_mode.get()
     if mode is None:
         return None
     uid, foreground, events, backfilled, _ = mode
+    events = events if stream else None
     feature = 'conversation_v3_summary_open' if foreground else 'conversation_v3_summary'
     require_current_generated_compute(feature, uid=uid, provider='openai', allow_byok=False)
     if backfilled:

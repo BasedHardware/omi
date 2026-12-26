@@ -105,7 +105,7 @@ class Ref:
         assert filter.op_string == '=='
         return EqualityQuery(self, filter.field_path, filter.value)
 
-    def list_documents(self):
+    def list_documents(self, *, page_size=None):
         # Firestore lists child references even when only their subcollections survive.
         prefix = self.path + '/'
         document_ids = {path[len(prefix) :].split('/', 1)[0] for path in self.store.rows if path.startswith(prefix)}
@@ -195,6 +195,21 @@ def test_tombstone_contains_only_identity_and_point_lookup_is_owner_scoped(store
     assert row['client_session_id'] == 'session'
     assert tombstones.is_deleted('u', 'c')
     assert not tombstones.is_deleted('other-user', 'c')
+
+
+@pytest.mark.parametrize('expected_exists', [True, False])
+@pytest.mark.parametrize('donors', ['not-a-list', [None], [''], ['parts/wrong'], ['..']])
+def test_invalid_joined_sources_refused_before_writing_a_marker(store, expected_exists, donors):
+    store.rows['users/u/conversations/c']['sync_merged_from'] = donors
+    with pytest.raises(tombstones.ConversationDeleteTargetChanged):
+        tombstones.record_deletion('u', 'c', expected_exists=expected_exists)
+    assert 'users/u/deleted_conversations/c' not in store.rows
+
+
+def test_merge_donor_is_distinguishable_from_an_owner_deletion_on_retry(store):
+    tombstones.record_deletion('u', 'c', kept_by_merge=True)
+    tombstones.record_deletion('u', 'c')
+    assert store.rows['users/u/deleted_conversations/c']['kept_by_merge'] is True
 
 
 def test_non_cascade_delete_purges_prompt_evidence_and_primary_audio_after_intent(store):
@@ -291,7 +306,10 @@ def test_user_delete_records_intent_before_retraction_and_cleanup(store, failure
     class Conflict(Exception):
         pass
 
-    def retract(*args):
+    store.rows['users/u/conversations/c']['sync_merged_from'] = ['donor']
+
+    def retract(*args, cascade_sources):
+        assert cascade_sources == {'c', 'donor'}
         assert tombstones.is_deleted('u', 'c')
         if failure == 'retraction':
             raise Conflict()
@@ -435,8 +453,22 @@ def test_background_audio_purge_defers_busy_gate(error, revision):
     logger.info.assert_called_once_with('event=conversation_audio_purge outcome=gate_busy')
 
 
-def test_account_wipe_enumerates_tombstones_even_without_root(store, monkeypatch):
+@pytest.mark.parametrize('root_exists', [True, False])
+def test_account_wipe_erases_kept_person_memories_and_tombstones_even_without_root(store, monkeypatch, root_exists):
+    from database._client import delete_collection_recursive
+
     tombstones.record_deletion('u', 'c')
+    monkeypatch.setattr(user_data_deletion, 'account_authority_writer_enabled', lambda: False)
+    if root_exists:
+        store.rows['users/u'] = {'id': 'u'}
+    # A conversation delete already detached these memories. A full wipe has no such exception.
+    store.rows['users/u/memories/typed'] = {'manually_added': True, 'content': 'my note'}
+    store.rows['users/u/memories/changed'] = {'edited': True, 'content': 'my correction'}
+    store.rows['users/u/memory_items/edited'] = {'status': 'active', 'promotion': {'person_edited': True}}
+    store.rows['users/u/memory_items/typed'] = {'status': 'active', 'user_asserted': True}
+    store.rows['users/u/memory_evidence/own'] = {'source_type': 'explicit_user_correction'}
+    other_memory = 'users/other/memory_items/edited'
+    store.rows[other_memory] = {'user_asserted': True}
     data_plane = Store()
     store.rows['users/u/conversations/c/pipeline_ledger/live_archive_repair'] = {'payload': b'private'}
     store.rows['users/u/fcm_tokens/ios_device'] = {'token': 't', 'created_at': datetime.now(timezone.utc)}
@@ -455,11 +487,6 @@ def test_account_wipe_enumerates_tombstones_even_without_root(store, monkeypatch
     other_job = f'{job_path}/other'
     store.rows[other_job] = {'uid': 'other', 'conversation_id': 'c'}
 
-    def purge(ref, **kwargs):
-        for path in list(store.rows):
-            if path.startswith(ref.path + '/'):
-                store.rows.pop(path)
-
     wipe = function(
         'database/users.py',
         'delete_user_data',
@@ -468,12 +495,12 @@ def test_account_wipe_enumerates_tombstones_even_without_root(store, monkeypatch
             'account_authority_writer_enabled': lambda: True,
             'get_data_plane_firestore_client': lambda: store,
             'logger': MagicMock(),
-            'delete_collection_recursive': purge,
+            'delete_collection_recursive': delete_collection_recursive,
         },
     )
     assert wipe('u')['status'] == 'ok'
     assert data_plane.rows == {'llm_gateway_attempts/other': {'keyed_notes_owner': 'other'}}
-    assert store.rows == {other_job: {'uid': 'other', 'conversation_id': 'c'}}
+    assert store.rows == {other_job: {'uid': 'other', 'conversation_id': 'c'}, other_memory: {'user_asserted': True}}
     assert not tombstones.is_deleted('u', 'c')
 
 

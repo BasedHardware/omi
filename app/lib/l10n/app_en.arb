@@ -31,7 +31,7 @@
     "@conversationDeleteCloudWarning": {
         "description": "Warn before deleting a conversation from the cloud, after the list of related items. Undo is temporary."
     },
-    "deleteConversationMessage": "This also deletes its memories, tasks, and audio files.",
+    "deleteConversationMessage": "Its tasks, audio and memories are deleted too, except memories you wrote or edited.",
     "@deleteConversationMessage": {
         "description": "Message for delete confirmation dialog"
     },
@@ -11922,7 +11922,7 @@
             }
         }
     },
-    "deleteConversationsMessage": "This also deletes their memories, tasks, and audio files.",
+    "deleteConversationsMessage": "Their tasks, audio and memories are deleted too, except memories you wrote or edited.",
     "@deleteConversationsMessage": {
         "description": "Message of the confirm dialog for deleting several selected conversations"
     },
@@ -17334,9 +17334,9 @@
     },
     "heldAudioRecovering": "Transcribing your waiting recordings",
     "processingPaused": "Processing paused. You've reached this month's limit.",
-    "processingStored": "Your recordings and transcripts are saved. Waiting recordings stay waiting until you choose to process them.",
-    "processingWaiting": "{duration} waiting · Process now uses about {percent}% of this month",
-    "@processingWaiting": {
+    "processingStored": "Your recordings are saved for later.",
+    "processingEstimate": "{duration}, {percent}% of this month's time.",
+    "@processingEstimate": {
         "placeholders": {
             "duration": {
                 "type": "String"
@@ -17344,21 +17344,10 @@
             "percent": {
                 "type": "String"
             }
-        }
-    },
-    "processingEstimate": "About {hours} hours of processing · {percent}% of this month's allowance.",
-    "@processingEstimate": {
-        "placeholders": {
-            "hours": {
-                "type": "String"
-            },
-            "percent": {
-                "type": "String"
-            }
-        }
+        },
+        "description": "Message of the dialog that asks whether to process the waiting recordings. {duration} is 'About 20 minutes', 'About 1.5 hours' or 'Less than a minute'; {percent} is the share of the plan's transcription time for this month that it uses."
     },
     "processingNewestFirst": "We'll process the newest recordings first, up to what fits. The rest will stay waiting.",
-    "processingAction": "Process waiting recordings",
     "processingProgress": "Processing your waiting recordings…",
     "waitingForTranscriptionAllowance": "Waiting for transcription allowance",
     "@waitingForTranscriptionAllowance": {
@@ -22771,6 +22760,117 @@
     "doubleTapAskOmi": "Ask Omi (single tap off)",
     "@doubleTapAskOmi": {
         "description": "Double tap action in device settings and setup summary. Double tapping starts or stops a voice question and single taps are disabled."
+    },
+    "memoryOnlyYouCanSee": "Only you can see this",
+    "@memoryOnlyYouCanSee": {
+        "description": "Shown with a small lock under a memory that is returned to its owner and to nobody else.",
+        "allowEnglishFallback": true
+    },
+    "summaryEditChanged": "The summary changed, so your edit wasn't saved. Double-tap the summary to see your text.",
+    "@summaryEditChanged": {
+        "description": "Snackbar on a conversation: the user's rewritten summary was not saved because the summary was changed by something else meanwhile. Their text is kept and comes back in the editor, which opens with a double tap on the summary."
+    },
+    "taskAppNotDefault": "Your choice is saved, but {appName} isn't getting your tasks yet.",
+    "@taskAppNotDefault": {
+        "description": "Error after choosing the list or workspace for a task app (ClickUp, Asana): the choice was saved, but making the app the one that receives tasks failed. Shown with a Try Again button.",
+        "placeholders": {
+            "appName": {
+                "type": "String"
+            }
+        }
+    },
+    "chooseAList": "Choose a list",
+    "@chooseAList": {
+        "description": "Button on a connected task app that cannot receive tasks until the person picks where they go"
+    },
+    "otaUnconfirmed": "{deviceName} didn't confirm that the update finished. Wait a moment, then try again to check its version.",
+    "@otaUnconfirmed": {
+        "description": "OmiGlass OTA went silent near the end; Try Again reads its state and firmware version"
+    },
+    "omiStillPaused": "Omi is still paused",
+    "@omiStillPaused": {
+        "description": "Title of the one phone notification sent when a connected pendant has been paused for 12 hours."
+    },
+    "phoneCallNumberInvalid": "This phone number doesn’t look right. Check it, or add the country code.",
+    "@phoneCallNumberInvalid": {
+        "description": "Error on the phone calls page when the number the person picked or typed cannot be a real phone number, so no call is placed."
+    },
+    "planChangedNowMessage": "Your new plan is active now.",
+    "@planChangedNowMessage": {
+        "description": "Success message after a plan change that took effect and was charged immediately."
+    },
+    "planChangedAfterTrialMessage": "Your free trial continues. Your new plan starts when it ends.",
+    "@planChangedAfterTrialMessage": {
+        "description": "Success message after changing the plan during a free trial: the trial keeps its end date."
+    },
+    "planChangeScheduledMonthlyMessage": "Change scheduled! Your annual plan continues until the end of your billing period, then automatically switches to monthly.",
+    "@planChangeScheduledMonthlyMessage": {
+        "description": "Success message when a change from the annual to the monthly price is scheduled for the end of the billing period. Sibling of planUpgradeScheduledMessage."
+    },
+    "transcriptLineChanged": "This line changed while you were editing. Open it again to correct it.",
+    "@transcriptLineChanged": {
+        "description": "Error when saving a corrected transcript line that no longer exists because the transcript was updated while the edit sheet was open."
+    },
+    "aiGenIconFailedSendAgain": "Your app is ready, but its icon failed. Send your prompt again to retry only the icon.",
+    "@aiGenIconFailedSendAgain": {
+        "description": "Error on the AI app generator's prompt page when the app text was generated but its icon was not. Sending the unchanged prompt again retries only the icon."
+    },
+    "summaryTranscriptionFailedTitle": "Couldn't transcribe",
+    "@summaryTranscriptionFailedTitle": {
+        "description": "Status in place of a title or summary when Omi gave up on turning a recording into text. There is no transcript or summary to wait for. Sibling of summaryTranscriptionPendingTitle, which is for a recording that is only late."
+    },
+    "tasksLoadFailed": "Couldn't load your tasks.",
+    "@tasksLoadFailed": {
+        "description": "The one line in the middle of the Tasks page when the task list could not be loaded and there is nothing to show. A Try Again button is under it."
+    },
+    "couldNotLoadTask": "Couldn't load this task",
+    "@couldNotLoadTask": {
+        "description": "One quiet line on a task card inside a chat, shown when the task could not be read from the server. The whole card is a button that tries again. No trailing period."
+    },
+    "homeLockedProcess": "Tap to process",
+    "@homeLockedProcess": {
+        "description": "Second line of the Home row '2 recordings waiting' for a reader on a paid plan: tapping the row asks whether to process (transcribe and summarize) the waiting recordings now."
+    },
+    "processingLimitReached": "Monthly limit reached",
+    "@processingLimitReached": {
+        "description": "Second line of the Home row '2 recordings waiting', and title of the dialog it opens, when the plan's transcription time for this month is used up. Keep it short enough for one line."
+    },
+    "processingConfirmTitle": "{count, plural, =1{Process {count} recording?} other{Process {count} recordings?}}",
+    "@processingConfirmTitle": {
+        "description": "Title of the dialog that asks whether to process (transcribe and summarize) the waiting recordings now. {count} is how many wait.",
+        "placeholders": {
+            "count": {
+                "type": "int"
+            }
+        }
+    },
+    "processingAboutMinutes": "{count, plural, =1{About {count} minute} other{About {count} minutes}}",
+    "@processingAboutMinutes": {
+        "description": "Estimated amount of recorded time to process, under an hour. Shown on its own, or as {duration} in 'About 20 minutes, 5% of this month's time.'",
+        "placeholders": {
+            "count": {
+                "type": "int"
+            }
+        }
+    },
+    "processingAboutHours": "{count, plural, =1{About {hours} hour} other{About {hours} hours}}",
+    "@processingAboutHours": {
+        "description": "Estimated amount of recorded time to process, an hour or more. {count} is the number and only picks singular or plural; {hours} is the same number formatted for the language, such as '1.5' or '2'.",
+        "placeholders": {
+            "count": {
+                "type": "num"
+            },
+            "hours": {
+                "type": "String"
+            }
+        }
+    },
+    "@processingStored": {
+        "description": "Message of the dialog titled 'Monthly limit reached': the waiting recordings are kept and can be processed later. Keep it short enough for one line."
+    },
+    "waitingForSound": "Waiting for sound",
+    "@waitingForSound": {
+        "description": "Title of the live row on Home when the pendant is connected again but has not sent any sound yet, as in a quiet room. The line under it says Connected. It must not say that Omi is listening. No full stop."
     },
     "pendantButtonTitle": "Pendant Button",
     "@pendantButtonTitle": {

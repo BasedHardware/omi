@@ -544,6 +544,21 @@ void main() {
     expect(host.memories.containsKey('outside-page'), isTrue);
   });
 
+  for (final shortened in ['none', 'tasks', 'tasks in the body', 'conversations', 'memories']) {
+    test('an owner-wide refresh counts for the day only when nothing was shortened: $shortened', () async {
+      final siri = SiriIntegration.forTest(_SnapshotHost(), 'siri-fetch-owner',
+          taskPageFetcher: ({required limit, required offset, required completed}) async => ApiSuccess(
+              ActionItemsResponse(actionItems: const [], hasMore: false, truncated: shortened == 'tasks in the body'),
+              truncated: shortened == 'tasks'),
+          conversationPageFetcher: ({required limit, required offset, required startDate}) async =>
+              ApiSuccess<List<ServerConversation>>(const [], truncated: shortened == 'conversations'),
+          memoryPageFetcher: ({required limit, required offset, cursor}) async =>
+              GetMemoriesResult(const [], true, truncated: shortened == 'memories'));
+
+      expect(await siri.refreshOwnerWideIndex(), shortened == 'none');
+    });
+  }
+
   test('stale owner-wide refresh cannot reindex a deleted memory before undo', () async {
     final host = _SnapshotHost();
     final row = Memory(
