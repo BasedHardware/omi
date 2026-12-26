@@ -419,6 +419,13 @@ def get_profile_audio_if_exists(uid: str, download: bool = True) -> Optional[str
     return None
 
 
+def get_profile_audio_bytes(uid: str) -> Optional[bytes]:
+    try:
+        return download_speech_profile_bytes(f'{uid}/speech_profile.wav')
+    except BlobNotFound:
+        return None
+
+
 def delete_additional_profile_audio(uid: str, file_name: str) -> None:
     bucket = _get_speech_profiles_bucket()
     if bucket is None:

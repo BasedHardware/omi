@@ -196,6 +196,8 @@ func TestMCPRPCProtectedChat(t *testing.T) {
 			checkMCPView(t, out, []string{"unavailable"}, []string{encrypted, "decrypted message"})
 		}
 	}
+	f.write(root, rpcDoc{"id": "e", "plugin_id": nil, "created_at": time.Now().UTC(), "text": "edited later", "data_protection_level": "enhanced", "sender": "human"})
+	checkMCPView(t, f.call(f.key, "get_chat_messages", "{}"), []string{"edited later"}, []string{"unavailable", "isError"})
 }
 
 func TestMCPRPCTaskVisibilityAndLegacySync(t *testing.T) {
