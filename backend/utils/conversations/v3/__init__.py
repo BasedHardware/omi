@@ -33,16 +33,16 @@ class Conflict(RuntimeError):
     # (recordings, existing, planned rows) of a projection commit Firestore rejected for size (SCA-2918).
     size_commit: tuple[Mapping, Mapping, list] | None = None
     # The one pending recording the park is pinned on: its closure, loaded with nothing else, overflowed a closure
-    # budget, or it alone feeds the new window whose planned id holds a deletion tombstone.
+    # budget, or it is the first that waits and speaks in the minutes of a deleted conversation (refused).
     head: str | None = None
     # The set-aside heads the overflowing load pulled back in (UnlockedPage.fenced).
     pulled: tuple[str, ...] = ()
-    # The recordings that feed the new windows a target_deleted commit planned under deleted ids.
+    # All of those that wait and speak in such minutes.
     feeders: tuple[str, ...] = ()
-    # The recordings the earliest refused talk was planned from, when no single one feeds every deleted id.
-    group: tuple[str, ...] = ()
-    # The deleted conversations a target_deleted commit planned, with their minutes, for each recording behind them.
+    # The deleted conversations a target_deleted commit would show, with their minutes and the recordings that wait and
+    # speak in them (refused_talks.refusal), and every recording that commit knew.
     refused: Mapping = MappingProxyType({})
+    loaded: frozenset[str] = frozenset()
     # The recordings behind a source_changed commit that their owner deleted. The commit has set them aside.
     deleted_sources: tuple[str, ...] = ()
     # What the park log may say about the conflict (#27655): kinds and counts, never ids or content.

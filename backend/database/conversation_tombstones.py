@@ -116,12 +116,13 @@ def defer_batch_purges(uid: str) -> Iterator[List[str]]:
 
 
 def deletion_metadata(conversation_id: str, row: dict, now: datetime) -> dict:
-    """Keep the start bound for lost device matches, without copying donor IDs or content."""
+    """Keep when it began and ended for copies that arrive later, without copying donor IDs or content."""
     marker = {
         'conversation_id': conversation_id,
         'deleted_at': now,
         'created_at': row.get('created_at'),
         'started_at': row.get('started_at'),
+        'finished_at': row.get('finished_at'),
     }
     # A manual merge names its sources in merge_metadata. Its own times come
     # from one source and cannot exclude the others.
@@ -333,8 +334,11 @@ def deletion_of(client: Any, uid: str, conversation_id: str, *, transaction: Any
     ref = client.collection('users').document(uid).collection(COLLECTION).document(conversation_id)
     snapshot = ref.get(transaction=transaction)
     mark = snapshot.to_dict() or {}
-    by_merge = mark.get('sync_merged_into') or mark.get('kept_by_merge')
-    return mark if snapshot.exists and not by_merge else None
+    return mark if snapshot.exists and not removed_by_merge(mark) else None
+
+
+def removed_by_merge(mark: dict) -> bool:
+    return bool(mark.get('sync_merged_into') or mark.get('kept_by_merge'))
 
 
 def defer_audio_erasure(uid: str, conversation_id: str, *, source_ids: List[str]) -> None:

@@ -721,7 +721,7 @@ def _quarantine_park(error, pending_limit, page, *, uid=None):
         if head:
             return {'size_head': head}
     back = sorted(set(error.feeders) & page.fenced) if filtering and page is not None else ()
-    head = {'head': error.head, **({'group': error.group} if error.group else {})} if filtering and error.head else {}
+    head = {'head': error.head} if filtering and error.head else {}
     if back:
         # Set-aside heads the load pulled back in fed the deleted id again: their hold ends, as below.
         return {'pulled': tuple(back), **head}
@@ -746,7 +746,8 @@ async def _record_park(uid, token, error, reason, pending_limit, page, recording
                     )
                 )
             )
-        evidence['refused'] = getattr(error, 'refused', None)
+        if refused := getattr(error, 'refused', None):
+            evidence.update(refused=refused, loaded=error.loaded)
         since = await run_blocking(db_executor, store.record_blocked, uid, token, reason, on_open=on_open, **evidence)
     _count_blocked(reason, since, on_open, recordings)
 

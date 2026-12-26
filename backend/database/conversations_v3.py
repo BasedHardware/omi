@@ -16,7 +16,7 @@ from itertools import islice
 from typing import Any
 
 from google.api_core.exceptions import DeadlineExceeded, InvalidArgument
-from database.conversation_tombstones import deletion_metadata
+from database.conversation_tombstones import deletion_metadata, removed_by_merge
 from database.conversation_queue_flow import stage_conversation_flow
 from utils.observability.queue_flow_transaction import stage_queue_rows, track_queue_transaction
 from google.cloud import firestore
@@ -543,9 +543,9 @@ SIZE_QUARANTINE_MAX = 64
 # 10, 20 and 40) after its first. Commits of other work restart that ladder, so the run keeps its own clock.
 # target_exists and account_deletion are never set aside.
 HEAD_BUDGET_REASONS = frozenset({'v3_derived_budget', 'v3_source_closure_budget'})
-# ... and a planned id that holds a deletion tombstone (#27655), when the commit can name the one pending recording
-# that alone feeds that new window (_deleted_head). The same run, time check and loader fence apply: a recording
-# of the head's time is never planned without it, so a copy of the deleted speech cannot take another id.
+# ... and a planned id that holds a deletion tombstone (#27655). The recordings that speak in the minutes of that
+# conversation are held together (_talk_check) after the same run. No commit shows what is said in those minutes under
+# another id either, by whichever recording (v3/refused_talks).
 HEAD_SET_ASIDE_REASONS = HEAD_BUDGET_REASONS | {'target_deleted', 'document_too_large'}
 HEAD_SET_ASIDE_PASSES = 5
 HEAD_SET_ASIDE_SPAN = timedelta(minutes=75)
@@ -557,6 +557,8 @@ HEAD_SET_ASIDE_MAX = 32
 # index), so an old backlog that synced late does not use the read up. One that started earlier and still runs
 # into the head is not seen here; the loader's fence (_heads_met) loads the head with it.
 HEAD_PEERS_LIMIT = 32
+# How many reads of that size look for the rest of a refused talk (_whole_talks).
+WHOLE_TALK_PAGES = 4
 HEAD_PEERS_REACH = timedelta(hours=12)
 # How far apart in time two recordings can be and still hold lines the outline matches: its duplicate rule pairs
 # lines DUPLICATE_OVERLAP_SLACK apart, and a sync copy's phrase is hidden by a live one (a deleted one too) up to
@@ -578,8 +580,9 @@ PULLED_BACK = 'pulled_back'
 # held head does, so another copy of the same talk never gets a card without it. It takes none of HEAD_SET_ASIDE_MAX.
 FULL_CARD = 'full_card'
 FOREVER = datetime.max.replace(tzinfo=timezone.utc)
-# A recording held for a deleted conversation again after this long is reported: speech in it that nobody deleted
-# waits too, and a file the phone sent may have only the copy that its bucket deletes two weeks after it came.
+# A recording that still waits for a deleted conversation after this long is reported, once a day: speech in it that
+# nobody deleted waits too, and a file the phone sent may have only the copy that its bucket deletes two weeks after it
+# came.
 DELETED_TALK_LONG = 2 * SIZE_QUARANTINE_HOLD
 UPLOADED_FILE_KEPT = timedelta(days=14)
 
@@ -659,10 +662,10 @@ def record_blocked(
     full_card=False,
     head=None,
     size_head=None,
-    group=(),
     rejected_kind=None,
     pulled=(),
     refused=None,
+    loaded=frozenset(),
     firestore_client=None,
 ):
     """Deterministic conflicts back off per owner instead of retrying through the shared queue.
@@ -673,11 +676,12 @@ def record_blocked(
 
     A closure-budget head is eligible after five parks over 75 minutes, outside the locked-closure allowance.
     Only a derived budget can also hold a stable group contained within the head's time.
-    A deleted target can hold a group of completed overlapping peers, and all recordings of a refused talk (``group``).
+    A deleted target can hold a group of completed overlapping peers, or the recordings of a refused talk.
     Only a proven oversize dependency (``size_head``) can start a size run, never a bare size error.
     Holds pulled back into another failing closure end here (PULLED_BACK).
     ``full_card``: the quarantine feeds a full closed card (v3/full_card), so it is held as that rule holds it.
-    ``refused``: the deleted conversations this commit was refused for (v3/refused_talks), remembered at once.
+    ``refused``: the deleted conversations this commit was refused for (v3/refused_talks), remembered at once, and
+    ``loaded``: the recordings it knew.
     Returns when the first park since the last commit was, or None when a stale pass parked nothing.
     """
     client = firestore_client or get_firestore_client()
@@ -695,14 +699,22 @@ def record_blocked(
     stopped_since = None
     long_waits = {}
     observation: dict[str, str] = {}
+    talk = ()
+    if refused:
+        known = before.get(refused_talks.FIELD) or {}
+        refused = _whole_talks(client, uid, refused, loaded, known)
+        talks = refused_talks.merged(known, refused, settled, datetime.now(timezone.utc), loaded)
+        talk = refused_talks.together(talks, refused) if heading else ()
+        head = talk[0] if talk else head
     # The head's own time is read only on a park that could set it aside (the lease as just read says so).
-    due = heading and _head_due(before, head, reason, datetime.now(timezone.utc))
-    talk = frozenset(group) if due else frozenset()
-    extend = bool(talk) or (due and reason in HEAD_BUDGET_REASONS and extend_budget_group(uid))
-    revisions = {} if reason == 'v3_derived_budget' or extend else None
-    if due:
+    due = heading and _head_due(before, head, reason, datetime.now(timezone.utc), talk=bool(talk))
+    extend = due and reason in HEAD_BUDGET_REASONS and extend_budget_group(uid)
+    revisions = {} if reason == 'v3_derived_budget' or extend or talk else None
+    if due and talk:
+        verdict, pended, peers = _talk_check(client, uid, talk, revisions)
+    elif due:
         verdict, pended, peers = _head_check(
-            client, uid, head, strict=reason == 'document_too_large', revisions=revisions, extend=extend, talk=talk
+            client, uid, head, strict=reason == 'document_too_large', revisions=revisions, extend=extend
         )
     else:
         verdict, pended, peers = None, None, ()
@@ -734,9 +746,10 @@ def record_blocked(
                 bool(row.get('v3_bounded_pending_attempted')) if on_open else bounded_pending_enabled()
             ),
         }
-        talks = row.get(refused_talks.FIELD) or {}
         if refused:
-            update[refused_talks.FIELD] = refused_talks.merged(talks, refused, settled, now)
+            talks = refused_talks.merged(row.get(refused_talks.FIELD), refused, settled, now, loaded)
+            long_waits = refused_talks.long_waits(talks, refused, now, DELETED_TALK_LONG)
+            update[refused_talks.FIELD] = talks
         stored = list(row.get(SIZE_QUARANTINE_FIELD) or [])
         stamps = dict(row.get(SIZE_QUARANTINE_AT_FIELD) or {})
         reasons = dict(row.get(SET_ASIDE_REASON_FIELD) or {})
@@ -778,15 +791,17 @@ def record_blocked(
                 relisted, passes, since = False, 1, now
                 lapsed = [rid for rid in lapsed if rid != head]
             ripe = relisted or (passes >= HEAD_SET_ASIDE_PASSES and now - since >= HEAD_SET_ASIDE_SPAN)
-            ripe = ripe and reasons.get(head) != PULLED_BACK
+            ripe = ripe and (bool(talk) or reasons.get(head) != PULLED_BACK)
             # Skipping just the head would immediately pull it back through _heads_met.
             group = verdict == 'overlap' and bool(peers) and (reason == 'target_deleted' or bool(revisions))
             added = [head, *peers] if group else [head]
+            if talk:  # What is held for another reason already waits, and keeps that reason.
+                added = [rid for rid in added if rid not in held or reasons.get(rid) == reason]
             others = [rid for rid in (*held, *lapsed) if rid not in added]
             heads = sum(reasons.get(rid) in HEAD_SET_ASIDE_REASONS for rid in others)
             if ripe and (verdict == 'alone' or group):
                 room = len(others) + len(added) <= SIZE_QUARANTINE_MAX and heads + len(added) <= HEAD_SET_ASIDE_MAX
-                if group and any(rid in stored and reasons.get(rid) != reason for rid in added):
+                if group and not talk and any(rid in stored and reasons.get(rid) != reason for rid in added):
                     outcome = 'overlap'
                 elif (
                     group
@@ -855,11 +870,6 @@ def record_blocked(
             if reasons or heading or why:
                 kept = {rid: reasons[rid] for rid in listed if rid in reasons and rid not in added}
                 update[SET_ASIDE_REASON_FIELD] = {**kept, **why}
-        long_waits = {}
-        for rid in added if reason == 'target_deleted' else ():
-            first = min((refusal['since'] for refusal in (talks.get(rid) or {}).values()), default=now)
-            if now - first >= DELETED_TALK_LONG:
-                long_waits[rid] = first
         if added and quarantine and reason == 'document_too_large':
             from database.processing_attention import record_size_quarantine
 
@@ -874,7 +884,7 @@ def record_blocked(
         # Count indirect holds separately. Only direct size quarantine proves the recording itself is full.
         kind = 'oversize_dependency' if reason == 'document_too_large' and (heading or pulling) else reason
         metrics.safe_metric(lambda: metrics.SET_ASIDE.labels(kind, result).inc())
-    if result == 'set_aside' and long_waits:
+    if result and long_waits:
         _report_long_waits(client, uid, long_waits)
     if result in ('set_aside', 'full'):
         # The builder stops retrying these obligations and carries on with the rest: a degraded mode, and it
@@ -898,7 +908,7 @@ def record_blocked(
 
 
 def _report_long_waits(client, uid, waits):
-    """Count recordings held again for a deleted conversation (DELETED_TALK_LONG) by how long their sound stays."""
+    """Count recordings that wait for a deleted conversation (DELETED_TALK_LONG) by how long their sound stays."""
     now = datetime.now(timezone.utc)
     try:
         coll = user_conversations(client, uid)
@@ -953,12 +963,13 @@ def _head_run(row, head, reason, now):
     return min((int(seen.get('passes') or 0) if same else 0) + 1, HEAD_SET_ASIDE_PASSES), seen['since'] if same else now
 
 
-def _head_due(row, head, reason, now):
+def _head_due(row, head, reason, now, *, talk=False):
     """Whether this park could set ``head`` aside: its run is long enough, or it was set aside before for the same
-    reason. The parks before that never read the head's time, and neither does a head a load pulled back in."""
+    reason. The parks before that never read the head's time, and neither does a head a load pulled back in, unless
+    it is the first of a refused talk (``talk``): nothing pulls that back."""
     passes, since = _head_run(row, head, reason, now)
     listed = (row.get(SET_ASIDE_REASON_FIELD) or {}).get(head)
-    if listed == PULLED_BACK:
+    if listed == PULLED_BACK and not talk:
         return False
     return listed == reason or (passes >= HEAD_SET_ASIDE_PASSES and now - since >= HEAD_SET_ASIDE_SPAN)
 
@@ -973,12 +984,11 @@ def _budget_group_current(client, uid, tx, revisions):
     } == revisions
 
 
-def _head_check(client, uid, head, *, strict=False, revisions=None, extend=False, talk=frozenset()):
+def _head_check(client, uid, head, *, strict=False, revisions=None, extend=False):
     """Return the verdict, pending timestamp and ids of completed overlapping peers.
 
     Deleted targets take completed overlaps. Budget groups require a complete, stable set of pending
-    peers. By default each fits inside the head. The loader still fences every held id. ``talk``: recordings that
-    belong together whatever their times; without proof of every one of them there is no group.
+    peers. By default each fits inside the head. The loader still fences every held id.
     """
     pended = None
     try:
@@ -1000,10 +1010,6 @@ def _head_check(client, uid, head, *, strict=False, revisions=None, extend=False
         complete = revisions is not None and stable_budget_member(
             source, getattr(snapshot, 'update_time', None), cutoff
         )
-        for doc in peers if talk else ():  # The talk's own time first: what meets any part of it is held with it.
-            member = _speech_span(recording_input(uid, doc, skip_terminal=True)) if doc.id in talk else None
-            if member is not None and member[1] != FOREVER and member[1] + SET_ASIDE_SLACK <= right:
-                span = span[0], max(span[1], member[1])
         for index, doc in enumerate(peers):
             if extend:
                 # Ascending starts let us close the union at the first gap. Even a full page
@@ -1042,8 +1048,6 @@ def _head_check(client, uid, head, *, strict=False, revisions=None, extend=False
                     and stable_budget_member(peer, doc.update_time, cutoff)
                 ):
                     revisions[doc.id] = doc.update_time
-        if not talk <= {head, *overlaps}:
-            return 'unproven', pended, ()
         if overlaps:
             if revisions is not None and not (complete and set(revisions) == {head, *overlaps}):
                 return 'overlap', pended, ()
@@ -1056,11 +1060,71 @@ def _head_check(client, uid, head, *, strict=False, revisions=None, extend=False
         return 'unproven', pended, ()
 
 
+def _talk_check(client, uid, talk, revisions):
+    """``_head_check`` for the recordings of a refused talk (v3/refused_talks): the verdict, when the first of them became
+    pending and the others. All of them or none: one that is still going on, or has changed since the first park, may
+    be planned another way. No other recording can bring them back, so nothing else of their time is read."""
+    pended = None
+    try:
+        coll = user_conversations(client, uid)
+        found = {doc.id: doc for doc in client.get_all([coll.document(rid) for rid in talk]) if doc.exists}
+        pended = (found[talk[0]].to_dict() or {}).get('v3_pending_since') if talk[0] in found else None
+        cutoff = datetime.now(timezone.utc) - HEAD_SET_ASIDE_SPAN
+        for rid in talk:
+            row = recording_input(uid, found[rid], skip_terminal=len(talk) > 1) if rid in found else None
+            span = _speech_span(row)
+            if span is None or span[1] == FOREVER:
+                return 'unproven', pended, ()
+            revised = found[rid].update_time
+            # One that is on a card already comes back with that card.
+            if len(talk) > 1 and (row.get('claims') or not stable_budget_member(row, revised, cutoff)):
+                return 'unproven', pended, ()
+            revisions[rid] = revised
+        return 'overlap' if len(talk) > 1 else 'alone', pended, talk[1:]
+    except Exception as error:
+        logger.warning('event=v3_talk_set_aside outcome=error exception_type=%s', type(error).__name__)
+        return 'unproven', pended, ()
+
+
+def _silence_gap():
+    return timedelta(seconds=boundary_seconds(cohesion=stretch_cohesion_enabled())[0])
+
+
+def _whole_talks(client, uid, refused, loaded, known):
+    """``refused`` with the waiting recordings that the refused pass did not load, so that a pass of a few recordings
+    remembers a deleted talk whole. Read once for each talk: those ``known`` keep their minutes. Empty when they cannot
+    be read: nothing is remembered then, rather than a part, and the next refusal asks again."""
+    whole, tick, gap = {}, timedelta(microseconds=1), _silence_gap()
+    try:
+        coll = user_conversations(client, uid)
+        for cid, talk in refused.items():
+            whole[cid] = talk
+            said, left, right = {}, talk['start'] - NEIGHBOUR_REACH, talk['end'] + gap
+            for _ in range(0 if cid in known else WHOLE_TALK_PAGES):
+                page = list(_pending_started_between(coll, left, right, HEAD_PEERS_LIMIT).stream())
+                for doc in page:
+                    if doc.id not in loaded:
+                        said[doc.id] = refused_talks.waiting_lines(recording_input(uid, doc, skip_terminal=True) or {})
+                whole[cid] = refused_talks.with_unloaded(talk, said, gap)
+                full = len(page) == HEAD_PEERS_LIMIT
+                left = (page[-1].to_dict()['started_at'] if full else right) + tick
+                right = whole[cid]['end'] + gap
+                if left > right:
+                    break
+        return whole
+    except Exception as error:
+        logger.warning('event=v3_refused_talk_read outcome=error exception_type=%s', type(error).__name__)
+        return {}
+
+
 def _held_head_spans(client, uid, coll, state, held, page):
     """The time of each held set-aside head that is still pending (id -> span, None when unknown): one batched
     read of the heads, once per load ladder (kept on its page), and none when no head is held."""
-    known = (state.get(SET_ASIDE_REASON_FIELD) or {}).keys() | (state.get(refused_talks.FIELD) or {}).keys()
-    heads = sorted(held & known)
+    reasons = state.get(SET_ASIDE_REASON_FIELD) or {}
+    # What a refused talk says is checked by its minutes in every commit (v3/refused_talks), so its recordings are not
+    # loaded with others of their time.
+    talk = refused_talks.names(state.get(refused_talks.FIELD))
+    heads = sorted(rid for rid in held & reasons.keys() if not (rid in talk and reasons[rid] == 'target_deleted'))
     if not heads:
         return {}
     if page.head_spans is None:
@@ -1075,17 +1139,15 @@ def _held_head_spans(client, uid, coll, state, held, page):
 def _heads_met(client, uid, coll, state, held, rows, page):
     """The held set-aside heads whose time one of the loaded recordings ``rows`` meets (_spans_meet), or whose
     time is unknown. The loader loads such a head with them, as it did before the head was set aside: whatever
-    the pass plans, it never plans a recording of the head's time without the head. A deleted talk is loaded whole:
-    a part of it would be planned under another id, which no deletion marker stops."""
+    the pass plans, it never plans a recording of the head's time without the head."""
     spans = [span for span in map(_speech_span, rows) if span is not None] if held else []
     if not spans:
         return set()
-    met = {
+    return {
         rid
         for rid, span in _held_head_spans(client, uid, coll, state, held, page).items()
         if rid in held and (span is None or any(_spans_meet(span, other) for other in spans))
     }
-    return met | refused_talks.same_talk(state, met, held)
 
 
 def _settled_quarantine(client, uid, ref):
@@ -1096,7 +1158,7 @@ def _settled_quarantine(client, uid, ref):
     """
     try:
         row = ref.get().to_dict() or {}
-        held = frozenset(row.get(SIZE_QUARANTINE_FIELD) or ()) | (row.get(refused_talks.FIELD) or {}).keys()
+        held = frozenset(row.get(SIZE_QUARANTINE_FIELD) or ()) | refused_talks.names(row.get(refused_talks.FIELD))
         owed = _pending_since(client, uid, held)
         return held - owed.keys(), row, owed
     except Exception as error:
@@ -1691,9 +1753,6 @@ def load(
     held = _held_ids(state, datetime.now(timezone.utc)) if size_quarantine_filters() else frozenset()
     size_held = held.difference(state.get(SET_ASIDE_REASON_FIELD) or ())
     quarantined = held if unlocked_page is not None and not conversation_id else frozenset()
-    refused = state.get(refused_talks.FIELD) or {}
-    # A recording refused for a deleted talk is loaded with whatever meets its time also when it is no longer held.
-    fencing = quarantined | refused.keys() if unlocked_page is not None and not conversation_id else frozenset()
     # The terminal scan already loaded these full snapshots under this pass's lease.
     # Never extend the pending query just to speculate about a linked source.
     scanned_sources = {}
@@ -1924,12 +1983,12 @@ def load(
                 unreadable[rid] = row
             else:
                 recordings[rid] = row
-        if unlocked_page is not None and fencing - fence:
+        if unlocked_page is not None and quarantined - fence:
             # Seeds and every source the closure read, owed or not: none is planned without a set-aside head
             # of its time. The head loads next round like any source, and its own closure follows.
             new = [recordings[rid] for rid in recordings.keys() - fenced]
             fenced.update(recordings)
-            met = _heads_met(client, uid, coll, state, fencing - fence, new, unlocked_page)
+            met = _heads_met(client, uid, coll, state, quarantined - fence, new, unlocked_page)
             if met:
                 fence |= met
                 unlocked_page.fenced = frozenset(fence)
@@ -2033,8 +2092,7 @@ def load(
     # Last, so every read above (time neighbours, successors, sibling holds) is main's.
     for rid in recordings.keys() & (held - size_held):
         recordings[rid][HELD_WHOLE] = True
-    for rid in recordings.keys() & refused.keys():
-        recordings[rid][refused_talks.MARK] = refused[rid]
+    refused_talks.mark(recordings, state.get(refused_talks.FIELD))
     frozen = sorted(recordings.keys() & size_held)
     if frozen:
         owed = sum(freeze_size_held(recordings[rid]) for rid in frozen)
@@ -2302,69 +2360,18 @@ BATCH_WRITE_BYTES = 8 * 1024 * 1024
 BATCH_MAX_WRITES = 450
 
 
-def _deleted_feeders(gone, rows, existing):
-    """The recordings whose speech plans the ids in ``gone`` (planned ids that hold a deletion tombstone).
-
-    Empty unless every one of them is a new window (no stored row, no patched neighbour): only then is the
-    deleted id the plan's own, made from these recordings and nothing else.
-    """
-    planned = [row for row in rows if row['id'] in gone]
-    if len(planned) != len(gone) or any(row['id'] in existing for row in planned):
-        return ()
-    return tuple(sorted({rid for row in planned for rid in _direct_documents(row) - {row['id']}}))
-
-
-def _deleted_head(gone, rows, existing, recordings):
-    """The one pending recording a ``target_deleted`` park is pinned on (Conflict.head), or None: the recording
-    that alone feeds every new window planned under a deleted id. The recordings behind it are held up by
-    nothing else."""
-    feeders = _deleted_feeders(gone, rows, existing)
-    if len(feeders) != 1:
-        return None
-    return feeders[0] if (recordings.get(feeders[0]) or {}).get('v3_pending') is True else None
-
-
-def _deleted_group(gone, rows, existing, recordings):
-    """The recordings behind the earliest refused talk, oldest first, when no single one feeds every deleted id.
-    A planned window that shares a recording with them brings its own in: the rest of the plan is independent."""
-    if not _deleted_feeders(gone, rows, existing):
-        return ()
-    feeds = [_direct_documents(row) - {row['id']} for row in rows]
-    first = min((row for row in rows if row['id'] in gone), key=lambda row: (row['started_at'], row['id']))
-    group = _direct_documents(first) - {first['id']}
-    while any(group & sources and not sources <= group for sources in feeds):
-        group = group.union(*(sources for sources in feeds if sources & group))
-    return _held_together(group, recordings)
-
-
-def _held_together(ids, recordings):
-    """The recordings and every waiting one that meets their time, oldest first: _heads_met loads them together."""
-    waiting = {rid: _speech_span(row) for rid, row in recordings.items() if row.get('v3_pending') is True}
-    waiting, group = {rid: span for rid, span in waiting.items() if span}, set(ids)
-    while more := {
-        rid
-        for rid, span in waiting.items()
-        if rid not in group and any(_spans_meet(span, waiting[other]) for other in group & waiting.keys())
-    }:
-        group |= more
-    return tuple(sorted(group, key=lambda rid: ((recordings.get(rid) or {}).get('started_at') or FOREVER, rid)))
-
-
-def _deleted_conflict(gone, returning, rows, batch_rows, existing, recordings):
-    """The refusal of a commit that would show the deleted conversations ``gone``: with the recordings behind the ones
-    it plans under their own id, else with those whose words a card under another id would take (``returning``)."""
+def _deleted_conflict(markers, begins, rows, batch_rows, existing, recordings):
+    """The refusal of a commit that would show the deleted conversations of ``markers``: pinned on the waiting
+    recordings that speak in their minutes, when every one of them is a card that this plan would make."""
     conflict = Conflict('target_deleted')
-    planned = {row['id'] for row in rows}
-    own = {cid for cid in gone if cid in planned or cid not in returning}
-    moved = {rid for cid in gone for rid in returning.get(cid, ())}
-    conflict.refused = refused_talks.planned(gone, rows, existing, recordings, _direct_documents)
-    feeders = _deleted_feeders(own, batch_rows, existing) if own else ()
-    conflict.feeders = tuple(sorted({*feeders, *moved}))
-    conflict.head = _deleted_head(own, batch_rows, existing, recordings) if own else None
-    if conflict.head is None:
-        conflict.group = _deleted_group(own, rows, existing, recordings) if own else _held_together(moved, recordings)
-        conflict.head = next(iter(conflict.group), None)
-    conflict.detail = _deleted_targets(gone, batch_rows, existing, recordings)
+    refused = refused_talks.refusal(
+        markers, rows, existing, recordings, begins=begins, sources=_direct_documents, gap=_silence_gap()
+    )
+    conflict.refused, conflict.loaded = refused, frozenset(recordings)
+    if refused.keys() == markers.keys():
+        conflict.feeders = tuple(sorted(refused_talks.names(refused)))
+        conflict.head = next(iter(refused_talks.together(refused, refused)), None)
+    conflict.detail = _deleted_targets(markers.keys(), batch_rows, existing, recordings)
     return conflict
 
 
@@ -2717,6 +2724,7 @@ def commit_projection(
     moved = set()
     coll = user_conversations(client, uid)
     returning = refused_talks.returning(rows, recordings)
+    begins = refused_talks.begun(uid, rows, recordings, _silence_gap()) if key == 'builder' else {}
     held = leases.lease_ref(client, uid, key)
     open_ids = [r['id'] for r in rows if r['status'] == 'in_progress' and not r.get('deleted')]
     if len(open_ids) > 1:
@@ -2944,13 +2952,18 @@ def commit_projection(
 
         def refuse_deleted(ids):
             ids = list(dict.fromkeys([*ids, *returning]))
-            gone = {
-                cid
-                for cid, snapshot in _projection_snapshots(client, tombstones, tx, ids, batch_reads=batch_reads)
+            beside = [cid for cid in begins if cid not in ids and cid not in existing]
+            markers = {
+                cid: snapshot.to_dict() or {}
+                for cid, snapshot in _projection_snapshots(
+                    client, tombstones, tx, [*ids, *beside], batch_reads=batch_reads
+                )
                 if snapshot.exists
             }
+            # A card that a merge removed was not deleted by its owner.
+            gone = {cid: mark for cid, mark in markers.items() if cid in ids or not removed_by_merge(mark)}
             if gone:
-                raise _deleted_conflict(gone, returning, rows, batch_rows, existing, recordings)
+                raise _deleted_conflict(gone, begins, rows, batch_rows, existing, recordings)
 
         new_ids = sorted({r['id'] for r in batch_rows} - existing.keys())
         taken = {
@@ -3302,9 +3315,9 @@ def commit_projection(
             ),
         }
         talks = lease.get(refused_talks.FIELD) or {}
-        owed = {rid for rid in talks if staged['recordings'].get(rid, ({}, {}))[1].get('v3_pending', True)}
-        if owed != talks.keys():  # The others have landed.
-            lease_update[refused_talks.FIELD] = {rid: talks[rid] for rid in talks if rid in owed}
+        waits = lambda rid: staged['recordings'].get(rid, ({}, {}))[1].get('v3_pending', True)
+        if landed := {rid for rid in refused_talks.names(talks) if not waits(rid)}:
+            lease_update[refused_talks.FIELD] = refused_talks.merged(talks, {}, landed, None)
         if final and bounded_pending_limit is not None:
             remembered_limit = bounded_pending_limit if bounded_pending_limit < 32 else None
             if lease.get('v3_bounded_pending_limit') != remembered_limit:
