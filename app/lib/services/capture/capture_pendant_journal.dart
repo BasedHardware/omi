@@ -22,27 +22,26 @@ extension _PendantJournalCapture on CaptureController {
         deviceOnboardingProvider?.isOnboardingActive == true) {
       return false;
     }
-    // A parked uplink has no socket to confirm anything. Its upload bursts own that audio until it returns.
-    return _lockedPark.parked ? null : PendantJournal.instance.host.cloudStorageOn();
+    // A parked uplink has no socket to confirm anything. Its upload bursts own that audio until it returns. A
+    // socket that asked for local preview gets no audio before a refusal, so no receipt either.
+    return _lockedPark.parked || _localPreview.withholdsAudio ? null : PendantJournal.instance.host.cloudStorageOn();
   }
 
   /// Saves [frame] once, in the journal or in the safety copy, and returns it at its source position.
-  (WalFrame, {bool inJournal}) _saveCaptureFrame(
-      LocalWalSync phone, WalFrame frame, String deviceId, BleAudioCodec codec, int? fragment) {
+  WalFrame _saveCaptureFrame(LocalWalSync phone, WalFrame frame, String deviceId, BleAudioCodec codec, int? fragment) {
     final root = _captureEvidenceRoot;
     final journal = PendantJournal.instance;
     if (fragment == null ||
         phone is! LocalWalSyncImpl ||
         !journal.admits(this, activeRecordingId ?? root, () => _journalEligible(deviceId, codec))) {
-      return (phone.onFrameCaptured(frame, captureRoot: root), inJournal: false);
+      return phone.onFrameCaptured(frame, captureRoot: root);
     }
     final owner = _preferences.uid;
     final live = _socketRouteCurrent && _socket?.state == SocketServiceState.connected;
-    var inJournal = false;
-    final positioned = phone.onJournalFrame(
+    return phone.onJournalFrame(
       frame,
       captureRoot: root,
-      commit: (positioned) => inJournal = journal.keep(
+      commit: (positioned) => journal.keep(
         (
           owner: owner,
           captureRoot: positioned.captureRoot!,
@@ -57,6 +56,5 @@ extension _PendantJournalCapture on CaptureController {
         live: live,
       ),
     );
-    return (positioned, inJournal: inJournal);
   }
 }

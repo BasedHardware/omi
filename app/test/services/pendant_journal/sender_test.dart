@@ -374,6 +374,92 @@ void main() {
           });
     });
 
+    test('without gap repair nothing is offered, and the audio goes to the ordinary queue', () async {
+      var offers = 0;
+      host.repairs = false;
+      await sending(
+          (_, __) {
+            offers++;
+            return (503, null);
+          },
+          6000,
+          () async {
+            await settleRounds();
+            expect(offline(), isEmpty, reason: 'the recording still runs');
+            expect(await journal.evidence('owner-a', journalRoot, 0, 0, 6100), isNotNull);
+            journal.disconnect(controller, keepSending: true);
+            await settleRounds();
+            expect(offline().map((wal) => (wal.status, wal.storage, wal.sourceFrameStart, wal.totalFrames)),
+                [(WalStatus.miss, WalStorage.disk, 50, 3000), (WalStatus.miss, WalStorage.disk, 3050, 3000)]);
+            expect(uploaded, isEmpty, reason: 'the queue itself decides when, or waits for a manual sync');
+            await phone.syncAll();
+            expect(sentFrames(), journalAudio(50, 6050));
+            expect(offers, 0);
+            expect(await journal.hasReplayWork('owner-a'), isFalse);
+          });
+    });
+
+    test('a gap that was already cut stops being offered when repair is turned off, and is not lost', () async {
+      final attempts = <Object?>[];
+      await sending(
+          (gap, _) {
+            attempts.add(gap['attempt']);
+            host.repairs = false; // Turned off while the request is on its way.
+            return (503, null);
+          },
+          200,
+          () async {
+            expect(attempts, [0]);
+            journal.disconnect(controller, keepSending: true);
+            await settleRounds();
+            expect(attempts, [0]);
+            expect(journal.pendingRanges('owner-a'), 0);
+            expect(offline().map((wal) => (wal.sourceFrameStart, wal.totalFrames)), [(50, 200)]);
+          });
+    });
+
+    test('while the flag is not known a cut gap waits, then goes out once it is on', () async {
+      final offered = <Object?>[];
+      await sending(
+          (gap, request) {
+            offered.add((gap['first_frame'], gap['attempt']));
+            if (offered.length > 1) return stored(gap, request);
+            host.repairs = null; // As after a cold start.
+            return (503, null);
+          },
+          200,
+          () async {
+            journal.disconnect(controller, keepSending: true);
+            await settleRounds();
+            expect(offered, [(50, 0)]);
+            expect(offline(), isEmpty);
+            expect(await journal.hasReplayWork('owner-a'), isTrue);
+            host.repairs = true;
+            await journal.drain();
+            expect(offered, [(50, 0), (50, 0)]);
+            expect(offline(), isEmpty);
+            expect(await journal.hasReplayWork('owner-a'), isFalse);
+          });
+    });
+
+    test('a flag that stays unknown does not hold the audio for good', () async {
+      var offers = 0;
+      host.repairs = null;
+      await sending(
+          (_, __) {
+            offers++;
+            return (503, null);
+          },
+          200,
+          () async {
+            journal.disconnect(controller, keepSending: true);
+            host.clock += 600000;
+            await settleRounds();
+            expect(offline().map((wal) => (wal.sourceFrameStart, wal.totalFrames)), [(50, 200)]);
+            expect(offers, 0);
+          });
+    });
+
     test('a stretch at either end is never offered as a gap, and even one frame reaches the ordinary upload', () async {
       var offers = 0;
       await serve((_, __) {
@@ -438,6 +524,12 @@ void main() {
       await phone.playbackCopyIdle;
       expect(kept().single.totalFrames, 150, reason: 'another account is signed in now');
     });
+  });
+
+  test('Auto Sync off means no gap repair, and an unread flag is not an answer', () {
+    expect(const PendantJournalHost().repairsGaps(), isNull);
+    SharedPreferencesUtil().autoSyncOfflineRecordings = false;
+    expect(const PendantJournalHost().repairsGaps(), isFalse);
   });
 
   test('another account neither reads nor sends what waits here', () async {
