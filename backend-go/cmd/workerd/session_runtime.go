@@ -40,6 +40,8 @@ type sessionRuntime struct {
 	ages    *ageCollector
 	writer  batchconv.SessionWriter
 	records *recordPublisher
+
+	chunkRecovery chunkRecovery
 	// nativeRecord runs the promotion pass; record kinds are admitted only when on.
 	nativeRecord  bool
 	nativeSummary *batchEnrichment
@@ -114,7 +116,7 @@ func openSessionRuntime(ctx, startup context.Context, cfg config, q *queue.Store
 	writer := batchconv.SessionWriter{Docs: docs, CheckJournal: sessionstore.CheckJournal, Codec: codec, Clock: clock.System{},
 		ObserveAmbientText: ambientText.Observe,
 		Count:              func(path, op string, n int) { ops.WithLabelValues(path, op).Add(float64(n)) },
-		PartsEnabled:       s.parts,
+		PartsEnabled:       s.parts.admits,
 	}
 	privacy.DiscardProvisional = writer.ProvisionalCleanup(q)
 	vendors := sessionVendors(s, registry, &gpu, sampler, logger, store)
@@ -122,7 +124,8 @@ func openSessionRuntime(ctx, startup context.Context, cfg config, q *queue.Store
 		ownerPending: func(ctx context.Context, uid string) (bool, error) {
 			return sessionprivacy.OwnerPending(ctx, docs, uid)
 		},
-		nativeRecord:   s.nativeRecord,
+		nativeRecord: s.nativeRecord,
+		saverKey:     []byte(s.saverKey), pullAudio: s.pullAudio,
 		intake:         session.Intake{Queue: q, Store: store, Objects: objects},
 		observeInvalid: func(detail string) { invalid.WithLabelValues(detail).Inc() },
 		observeIntake:  func(outcome string) { intakes.WithLabelValues(outcome).Inc() },
@@ -156,8 +159,8 @@ func openSessionRuntime(ctx, startup context.Context, cfg config, q *queue.Store
 		return nil, err
 	}
 	records := &recordPublisher{writer: batchconv.RecordWriter{SessionWriter: writer}, logger: logger, publicationSchedule: newPublicationSchedule(registry)}
-	return &sessionRuntime{handler: mux, store: store, steps: steps, privacy: privacy, purger: purger, custody: custody, ages: ages, writer: writer, records: records,
-		nativeRecord: s.nativeRecord, gpu: gpu, vendors: vendors, vendorConcurrency: s.vendorConcurrency, sonioxConcurrency: s.sonioxConcurrency, outbox: outbox, audio: openAudioTasks(s.saveAudio, registry, outbox, store), close: func() { closeWakes(); sampler.Close(ctx); closeRuntime() }}, nil
+	return &sessionRuntime{chunkRecovery: s.chunkRecovery, handler: mux, store: store, steps: steps, privacy: privacy, purger: purger, custody: custody, ages: ages, writer: writer, records: records,
+		nativeRecord: s.nativeRecord, gpu: gpu, vendors: vendors, vendorConcurrency: s.vendorConcurrency, sonioxConcurrency: s.sonioxConcurrency, outbox: outbox, audio: openAudioTasks(s.saveAudio, s.pullAudio, registry, outbox, store), close: func() { closeWakes(); sampler.Close(ctx); closeRuntime() }}, nil
 }
 
 func newAmbientText(registry *prometheus.Registry) prometheus.Histogram {
@@ -250,6 +253,7 @@ func openSessionStores(ctx, startup context.Context, cfg config, q *queue.Store,
 	store.DisableAmbientIdleOnly = cfg.session.disableAmbientIdleOnly
 	store.SecondTranscriber = cfg.session.secondTranscriber
 	store.KeepStagedAudio = cfg.session.keepStagedAudio
+	cfg.session.parts.log(logger)
 	if stall := cfg.postFenceStall; stall > 0 {
 		store.AfterFence = func(ctx context.Context, handle string) {
 			slog.Warn("go_batch_fault_post_fence_stall", "handle", handle, "stall", stall)
@@ -357,6 +361,9 @@ func (s *sessionRuntime) run(ctx context.Context, logger *slog.Logger) {
 	}
 	var group sync.WaitGroup
 	s.startVendors(ctx, &group)
+	if s.chunkRecovery.on() {
+		group.Go(func() { s.recoverChunks(ctx, logger) })
+	}
 	group.Go(func() { s.tick(ctx, logger, "summary", 10*time.Second, s.summarize) })
 	group.Go(func() { s.tick(ctx, logger, "retention_seed", 10*time.Second, s.retentionPass) })
 	if s.audio != nil {

@@ -2,6 +2,12 @@
 
 Part of the [Listen + Pusher pipeline](../listen_pusher_pipeline.mdx).
 
+## Manual merge and live audio
+
+Listen registers writers before intake. Manual merges keep their existing behavior until
+[Release verifies writer exits and settled uploads](changes/2026-12-23-listen-merge-writers.md).
+Privacy deletion remains independent.
+
 ## Empty recording retention log
 
 After the empty conversation transaction commits, photo cleanup still runs.
@@ -269,6 +275,12 @@ planning or writing inside the transaction, including when a correction races a
 previously computed merge verdict. Both captures and their original speech stay
 intact. Dream's duplicate-capture correction uses a reversible hide-with-link
 instead of this ingest absorb path.
+
+A correction names its line by segment id. The stored index and start serve only a line whose id is missing or shared:
+a finished conversation can gain speech from before the corrected line, which moves the line down and, when the
+conversation starts earlier, shifts its start. Undo compares the line with its times put back by that shift. Three
+readers keep this rule: Python `utils/agent_capabilities/transcripts.py`, Go `rowprep/corrections.go` (reads) and Go
+`convwritestore/codec.go` (edits).
 
 One more deterministic gate never reaches Jev: a discarded capture of the same source and `client_device_id` whose
 `started_at`/`finished_at` interval intersects the open gap (survivor `finished_at` to the donor's `max(started_at, created_at)`) refuses

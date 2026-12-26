@@ -7,11 +7,15 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 // Hoisted so the vi.mock factories below can close over them.
 const h = vi.hoisted(() => ({
   onIdTokenChanged: vi.fn(),
-  auth: { currentUser: null as FakeUser | null }
+  auth: { currentUser: null as FakeUser | null },
+  ready: true
 }))
 
 vi.mock('firebase/auth', () => ({ onIdTokenChanged: h.onIdTokenChanged }))
 vi.mock('./firebase', () => ({ auth: h.auth }))
+vi.mock('./authTeardown', () => ({
+  whenAccountReady: () => (h.ready ? Promise.resolve() : new Promise<void>(() => {}))
+}))
 
 type FakeUser = { getIdToken: () => Promise<string> }
 type AuthCallback = (user: FakeUser | null) => void
@@ -46,11 +50,22 @@ async function freshHost(): Promise<typeof import('./piMonoAuthHost')> {
 beforeEach(() => {
   h.onIdTokenChanged.mockClear()
   h.auth.currentUser = null
+  h.ready = true
   vi.spyOn(console, 'log').mockImplementation(() => {})
   vi.spyOn(console, 'warn').mockImplementation(() => {})
 })
 
 describe('startPiMonoAuthHost (session relay)', () => {
+  it('hands out no session until local data is set up for the account', async () => {
+    const { pimonoSetSession } = installWindowOmi()
+    const { startPiMonoAuthHost } = await freshHost()
+    h.ready = false
+    startPiMonoAuthHost()
+    signIn('tok-abc')
+    await flush()
+    expect(pimonoSetSession).not.toHaveBeenCalled()
+  })
+
   it('pushes a fresh session (token + desktop base) to main on sign-in', async () => {
     const { pimonoSetSession } = installWindowOmi()
     const { startPiMonoAuthHost } = await freshHost()

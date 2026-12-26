@@ -550,6 +550,7 @@ class SelectionTests(unittest.TestCase):
                 "product-invariants",
                 "failure-class-protocol",
                 "failure-class-guard-artifact-ratchet",
+                "company-metrics-guard",
                 "prose-hold-guard",
             },
         )
@@ -872,6 +873,7 @@ class SelectionTests(unittest.TestCase):
                 "product-invariants",
                 "failure-class-protocol",
                 "failure-class-guard-artifact-ratchet",
+                "company-metrics-guard",
                 "prose-hold-guard",
                 "pr-head-repo",
                 "pr-file-overlap-guard",

@@ -23,16 +23,20 @@ const CoverReleaseSeconds = 8 * 3600.0
 // bounds a release to a few rounds of small reads, inside the route's five seconds.
 const copyChecks = 512
 
+// copyKept holds while the bucket's age rule isn't about to delete the chunk's stored copy.
+const copyKept = `CASE WHEN c.object_generation>1000000000000000
+  THEN to_timestamp(c.object_generation/1000000.0) ELSE c.received_at END>statement_timestamp()-
+  CASE WHEN statement_timestamp()<'2027-01-11 14:00:00+00'::timestamptz THEN interval '13 days 20 hours' ELSE interval '6 days 20 hours' END`
+
 // expiredFence keeps an expired chunk closed when its stored copy is about to be
 // deleted by age, when an owner privacy purge began after its upload, or once a
 // handback to Python could have finished. A sealed epoch is still Go's while one
 // of its chunks is unsettled. The bucket deletes a copy by its own age, and a GCS
 // generation is the time the copy was written: earlier than admission when a copy
 // is reused, later when a new upload replaced it. The bucket's 14-day rule returns
-// to 7 days by January 5, 14:00 UTC (deploy/workerd/README.md), and so does this.
-const expiredFence = `(c.kind='external_upload' AND CASE WHEN c.object_generation>1000000000000000
-  THEN to_timestamp(c.object_generation/1000000.0) ELSE c.received_at END>statement_timestamp()-
-  CASE WHEN statement_timestamp()<'2027-01-05 14:00:00+00'::timestamptz THEN interval '13 days 20 hours' ELSE interval '6 days 20 hours' END
+// to 7 days on January 11 at 18:00 UTC (deploy/workerd/README.md). copyKept returns four
+// hours earlier, so nothing reopened is still waiting when the copies go.
+const expiredFence = `(c.kind='external_upload' AND ` + copyKept + `
  AND NOT EXISTS (SELECT FROM session_owner_privacy p WHERE p.uid=c.uid
   AND p.generation<>COALESCE((c.metadata->>'privacy_generation')::bigint,0))
  AND NOT EXISTS (SELECT FROM session_engine_seals e WHERE e.uid=c.uid
@@ -54,8 +58,11 @@ const oldestFirst = ` ORDER BY c.capture_start_s,c.chunk_key`
 
 const expiredSQL = `SELECT c.chunk_key,c.object_uri,c.object_generation` + ownerCoverable + ` AND c.state='failed'` + oldestFirst
 
-const coveredSQL = `SELECT c.chunk_key,c.state='failed',c.capture_end_s-c.capture_start_s,COALESCE(c.object_generation,0)` +
-	ownerCoverable + oldestFirst + ` FOR UPDATE OF c`
+const coveredSQL = `SELECT c.chunk_key,c.state='failed',c.capture_start_s,c.capture_end_s,COALESCE(c.object_generation,0),
+ COALESCE(NULLIF(c.metadata->>'source',''),'omi'),COALESCE(c.metadata->>'client_device_id',''),
+ c.kind='external_upload' AND ` + oneIPhone + ` AND NOT COALESCE(c.metadata->'untrusted_capture'='true'::jsonb,false)
+ AND NOT COALESCE(c.metadata ?| ARRAY['already_recorded','journal_generation','journal_content','hold_content'],false)` +
+	ownerCoverable + oldestFirst
 
 // releaseCoveredSQL returns the picked chunks to work at their paced start. A
 // reopened chunk's session may have closed as empty when the hold ran out. A
@@ -117,46 +124,52 @@ func (s *Store) expiredCopies(ctx context.Context, a queue.Admitting) (map[stage
 type coverPick struct {
 	keys  []string
 	after []float64
+	// aside are chunks to set aside, each with how many of its seconds are already recorded.
+	aside    []string
+	recorded []float64
 }
 
 // pickCovered locks what the owner's cover may release and picks up to limit
 // seconds of it. The rest is only counted. An expired chunk is picked only while
-// its row names a copy that copies found; one not looked up waits for the next call.
-func pickCovered(ctx context.Context, tx pgx.Tx, uid string, limit float64, copies map[stagedCopy]bool) (coverPick, PaidRelease, error) {
+// its row names a copy that copies found. One not looked up, there or in recorded,
+// waits for the next call.
+func pickCovered(ctx context.Context, tx pgx.Tx, uid string, limit float64, copies map[stagedCopy]bool, recorded map[session.IdempotencyKey]float64) (coverPick, PaidRelease, error) {
 	var pick coverPick
 	var out PaidRelease
-	rows, err := tx.Query(ctx, coveredSQL, uid)
+	rows, err := tx.Query(ctx, coveredSQL+` FOR UPDATE OF c`, uid)
 	if err != nil {
 		return pick, out, err
 	}
-	var key string
-	var expired bool
-	var duration float64
-	var generation int64
-	_, err = pgx.ForEachRow(rows, []any{&key, &expired, &duration, &generation}, func() error {
-		stored, checked := copies[stagedCopy{session.IdempotencyKey(key), generation}]
-		if expired && checked && !stored {
+	chunks, err := pgx.CollectRows(rows, scanCovered)
+	for _, c := range chunks {
+		stored, checked := copies[stagedCopy{c.key, c.generation}]
+		seconds, read := recorded[c.key]
+		switch {
+		case c.expired && checked && !stored:
 			out.Gone++
-			return nil
-		}
-		if out.OverLimit > 0 || expired && !checked || out.Seconds+duration > limit {
+		case seconds > 0:
+			pick.aside, pick.recorded = append(pick.aside, string(c.key)), append(pick.recorded, seconds)
+			out.Recorded++
+			out.RecordedSeconds += seconds
+			out.LeftSeconds += c.seconds() - seconds
+		case out.OverLimit > 0 || c.expired && !checked || !read || out.Seconds+c.seconds() > limit:
 			out.OverLimit++
-			return nil
+		default:
+			pick.keys, pick.after = append(pick.keys, string(c.key)), append(pick.after, out.Seconds/PaidReleaseRate)
+			out.Seconds += c.seconds()
+			out.Chunks++
+			if c.expired {
+				out.Reopened++
+			}
 		}
-		pick.keys, pick.after = append(pick.keys, key), append(pick.after, out.Seconds/PaidReleaseRate)
-		out.Seconds += duration
-		out.Chunks++
-		if expired {
-			out.Reopened++
-		}
-		return nil
-	})
+	}
 	return pick, out, err
 }
 
 // releaseCovered releases what the edge's signed allowance decision covers:
-// chunks still held, and chunks that expired while held whose audio exists. A
-// finite decision is charged to its month's receipt, once.
+// chunks still held, and chunks that expired while held whose audio exists, unless
+// the owner's conversations already have that audio. A finite decision is charged to
+// its month's receipt, once.
 func (s *Store) releaseCovered(ctx context.Context, a queue.Admitting, key string, plan AudioPlan, dryRun bool) (PaidRelease, error) {
 	var out PaidRelease
 	if err := a.Err(); err != nil {
@@ -170,8 +183,12 @@ func (s *Store) releaseCovered(ctx context.Context, a queue.Admitting, key strin
 	if err != nil {
 		return out, err
 	}
+	recorded, err := s.recordedSeconds(ctx, a, copies)
+	if err != nil {
+		return out, err
+	}
 	err = pg.InTx(ctx, s.pool, func(tx pgx.Tx) error {
-		if out, err = s.releaseCoveredOnce(ctx, tx, uid, key, plan, copies); err != nil || !dryRun {
+		if out, err = s.releaseCoveredOnce(ctx, tx, uid, key, plan, copies, recorded); err != nil || !dryRun {
 			return err
 		}
 		return errDryRun
@@ -183,7 +200,7 @@ func (s *Store) releaseCovered(ctx context.Context, a queue.Admitting, key strin
 }
 
 // releaseCoveredOnce answers a key that released something with its first state.
-func (s *Store) releaseCoveredOnce(ctx context.Context, tx pgx.Tx, uid, key string, plan AudioPlan, copies map[stagedCopy]bool) (PaidRelease, error) {
+func (s *Store) releaseCoveredOnce(ctx context.Context, tx pgx.Tx, uid, key string, plan AudioPlan, copies map[stagedCopy]bool, recorded map[session.IdempotencyKey]float64) (PaidRelease, error) {
 	var out PaidRelease
 	// Privacy before admission, as SeedRecording does. A refusal fences pending chunks, then
 	// schedules the cleanup of failed ones: a chunk reopened in between would miss both.
@@ -206,9 +223,14 @@ func (s *Store) releaseCoveredOnce(ctx context.Context, tx pgx.Tx, uid, key stri
 		}
 		limit, period = min(limit, left), plan.claimPeriod()
 	}
-	pick, out, err := pickCovered(ctx, tx, uid, limit, copies)
+	pick, out, err := pickCovered(ctx, tx, uid, limit, copies, recorded)
 	if err != nil {
 		return out, err
+	}
+	if out.Recorded > 0 {
+		if _, err = tx.Exec(ctx, setAsideSQL, uid, pick.aside, pick.recorded); err != nil {
+			return out, err
+		}
 	}
 	if out.Chunks == 0 {
 		out.State = "none"

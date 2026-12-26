@@ -11,6 +11,10 @@ import {
 } from 'react';
 import { User } from 'firebase/auth';
 import { setChatDraftOwner } from '@/components/chat/chatDraft';
+import { setCacheOwner } from '@/lib/cache';
+import { dropOtherNotifications } from '@/lib/notificationStorage';
+import { releaseOtherPushToken } from '@/lib/pushToken';
+import { resetOmiFlags } from '@/lib/omiFlags';
 import {
   onAuthStateChange,
   signInWithGoogle,
@@ -24,6 +28,8 @@ import { PostHogManager } from '@/lib/analytics/posthog';
 interface AuthContextType {
   user: User | null;
   loading: boolean;
+  /** Changes whenever a sign-in ends, not when one starts. */
+  endedSignIns: number;
   signInWithGoogle: () => Promise<void>;
   signInWithApple: () => Promise<void>;
   signOut: () => Promise<void>;
@@ -45,6 +51,7 @@ const AuthContext = createContext<AuthContextType | undefined>(undefined);
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<User | null>(null);
   const [loading, setLoading] = useState(true);
+  const [endedSignIns, setEndedSignIns] = useState(0);
   const [isLoginPanelOpen, setIsLoginPanelOpen] = useState(false);
   const [redirectSignInError, setRedirectSignInError] = useState<unknown>(null);
   const previousUserRef = useRef<User | null>(null);
@@ -59,11 +66,24 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
     // Subscribe to auth state changes
     const unsubscribe = onAuthStateChange((user) => {
+      const uid = user?.uid ?? null;
+      const previousUid = previousUserRef.current?.uid;
+      // Cached data belongs to one sign-in: end the previous one before anything
+      // renders for the next.
+      setCacheOwner(uid);
+      dropOtherNotifications(uid);
+      releaseOtherPushToken(uid).catch((error) =>
+        console.warn('Push token is still registered, retrying on the next load:', error),
+      );
+      if (previousUid && previousUid !== uid) {
+        resetOmiFlags();
+        setEndedSignIns((count) => count + 1);
+      }
       setUser(user);
       setLoading(false);
       // Composer drafts are account-scoped: a switch or sign-out clears the
       // previous account's unsent prompts.
-      setChatDraftOwner(user?.uid ?? null);
+      setChatDraftOwner(uid);
 
       // Identify user with Mixpanel when authenticated
       if (user && !previousUserRef.current) {
@@ -132,6 +152,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const value: AuthContextType = {
     user,
     loading,
+    endedSignIns,
     signInWithGoogle: handleSignInWithGoogle,
     signInWithApple: handleSignInWithApple,
     signOut: handleSignOut,

@@ -3248,6 +3248,10 @@ class AppLocalizationsMk extends AppLocalizations {
   String get public => 'Јавно';
 
   @override
+  String get transcriptEditLimitReached =>
+      'Овој препис го достигна ограничувањето за измени. Вашата промена не е зачувана.';
+
+  @override
   String get failedToSaveCheckConnection => 'Неуспешно зачување. Молиме провери твоја врска.';
 
   @override
@@ -13176,7 +13180,7 @@ class AppLocalizationsMk extends AppLocalizations {
   String get firstCaptureDescription => 'Choose how you want to capture your first conversation.';
 
   @override
-  String get firstCaptureOmi => 'I Have an Omi';
+  String get firstCaptureOmi => 'Имам Omi';
 
   @override
   String get firstCapturePhone => 'This Phone';
@@ -13333,10 +13337,13 @@ class AppLocalizationsMk extends AppLocalizations {
   String get paywallTrialBrand => 'Omi Pro';
 
   @override
+  String get paywallPhoneCallsHeadline => 'Снимајте ги вашите телефонски повици со Omi';
+
+  @override
   String get paywallTrialHeadline => 'Еве како функционира вашиот бесплатен пробен период.';
 
   @override
-  String get paywallTrialSlideSummariesTitle => 'Неограничени резимеа, зачувани засекогаш';
+  String get paywallTrialSlideSummariesTitle => 'Неограничени резимеа, секогаш отворени со Pro';
 
   @override
   String get paywallTrialSlideSummariesBody =>
@@ -13609,10 +13616,34 @@ class AppLocalizationsMk extends AppLocalizations {
   String get onboardingConnectTapToConnect => 'Допрете го вашиот Omi за да се поврзете.';
 
   @override
+  String get waitingRoomTitle => 'За почеток ви треба Omi';
+
+  @override
+  String get waitingRoomBody => 'Тоа е мал приврзок што го носите. Ги претвора вашите разговори во резимеа и задачи.';
+
+  @override
+  String get waitingRoomOrderedTitle => 'Вашиот Omi е на пат';
+
+  @override
+  String get waitingRoomOrderedBody => 'Кога ќе пристигне, вратете се тука и поврзете го. Трае околу една минута.';
+
+  @override
+  String get waitingRoomArrived => 'Мојот Omi пристигна';
+
+  @override
+  String get waitingRoomStepOrdered => 'Нарачан';
+
+  @override
+  String get waitingRoomTrackOrder => 'Следи ја нарачката';
+
+  @override
+  String get waitingRoomTrackOrderDetail => 'Најавете се со е-поштата со која нарачавте';
+
+  @override
   String get onboardingNoOmiYet => 'Сè уште немате Omi?';
 
   @override
-  String get onboardingOmiNotOrdered => 'Сè уште не сум нарачал';
+  String get onboardingOmiNotOrdered => 'Сè уште не е нарачан';
 
   @override
   String get onboardingOmiOrdered => 'Го нарачав';
@@ -16146,6 +16177,40 @@ class AppLocalizationsMk extends AppLocalizations {
   String get homeLockedSubtitleNoPlans => 'На сигурно · обработката е паузирана';
 
   @override
+  String homeOlderNotesTitle(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count постари белешки',
+      one: '1 постара белешка',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get homeOlderNotesSubtitle => 'Постара од 30 дена · не е избришана';
+
+  @override
+  String get olderNotesTitle => 'Постари од 30 дена';
+
+  @override
+  String get olderNotesPlan =>
+      'Бесплатниот план ги прикажува белешките од последните 30 дена. Pro повторно ги прикажува постарите.';
+
+  @override
+  String get freeHistoryNoticeTitle => 'За постарите белешки ќе треба Pro';
+
+  @override
+  String freeHistoryNoticeBody(String date, int days, String page) {
+    return 'Од $date, бесплатниот план ги прикажува белешките од последните $days дена. Постарите белешки се скриени, а не избришани. Pro повторно ги прикажува сите. Може да извезете сè во секое време во Поставки, во „$page“.';
+  }
+
+  @override
+  String olderNotesSafe(String page) {
+    return 'Ништо не е избришано. Може да извезете сè во Поставки, во „$page“.';
+  }
+
+  @override
   String get homeTakingLonger => 'Потребно е повеќе време од вообичаено';
 
   @override
@@ -18043,4 +18108,210 @@ class AppLocalizationsMk extends AppLocalizations {
 
   @override
   String get personaSourcesStateUnanswered => 'Not chosen yet. Can use recent conversations';
+
+  @override
+  String get freshNoOmiGetOne => 'Немате Omi? Набавете го';
+
+  @override
+  String get freshKickerPrivacy => 'Приватност';
+
+  @override
+  String get freshDataEncrypted => 'Шифрирано';
+
+  @override
+  String get freshDataEncryptedDetail => 'При пренос и складирање';
+
+  @override
+  String get freshDataOpenSource => 'Отворен код';
+
+  @override
+  String get freshDataOpenSourceDetail => 'Секој може да провери што прави';
+
+  @override
+  String get freshDataDelete => 'Избришете кога сакате';
+
+  @override
+  String get freshDataDeleteDetail => 'Кој било разговор или сите податоци';
+
+  @override
+  String get freshKickerImportant => 'Важно';
+
+  @override
+  String get freshPermissionsTitle => 'Вклучете известувања и локација';
+
+  @override
+  String get freshPermissionsNoteIphone => 'Вашиот iPhone ќе праша за секое посебно.';
+
+  @override
+  String get freshPermissionsNotePhone => 'Телефонот ќе праша за секое посебно.';
+
+  @override
+  String get freshSampleNotification => 'Разговор со Sam: 3 следни задачи';
+
+  @override
+  String get freshSamplePlace => 'Кафе со Sam';
+
+  @override
+  String get freshSamplePlaceDetail => 'Центар · 10:30';
+
+  @override
+  String get freshNotificationsOffTitle => 'Известувањата се исклучени';
+
+  @override
+  String get freshNotificationsOffBody => 'Нема да знаете кога е готово резиме или задача.';
+
+  @override
+  String get freshLocationOffTitle => 'Локацијата е исклучена';
+
+  @override
+  String get freshLocationOffBody => 'Кај разговорите нема да се гледа каде се одвивале.';
+
+  @override
+  String get freshTurnOnInSettings => 'Вклучи во Поставки';
+
+  @override
+  String get freshContinueWithout => 'Продолжи без дозвола';
+
+  @override
+  String get freshMoreLanguages => 'Повеќе јазици';
+
+  @override
+  String get freshRedLightReady => 'Црвено светло значи дека е подготвен за поврзување.';
+
+  @override
+  String get freshKickerTour => 'Обиколка';
+
+  @override
+  String get freshTourBody => 'Кратка практична обиколка. Околу 2 минути.';
+
+  @override
+  String get freshKickerAsk => 'Прашања';
+
+  @override
+  String get freshAskTitle => 'Omi може да одговори на вашите прашања';
+
+  @override
+  String get freshOneShortPress => 'Едно кратко притискање';
+
+  @override
+  String get freshAskOutLoud => 'Прашајте што било на глас';
+
+  @override
+  String get freshPressAgain => 'Притиснете го копчето повторно кога ќе завршите';
+
+  @override
+  String get freshVoiceOffDetail => 'Одговорите остануваат на екранот';
+
+  @override
+  String get freshVoiceHeadphonesDetail => 'Приватно, само во вашите уши';
+
+  @override
+  String get freshVoiceAlwaysDetail => 'Преку звучникот на телефонот кога нема слушалки';
+
+  @override
+  String get freshKickerPower => 'Напојување';
+
+  @override
+  String get freshTurnOffTitle => 'Да научиме како се исклучува Omi';
+
+  @override
+  String get freshTurnOffDetail => 'Светлото се гаси и Omi се исклучува';
+
+  @override
+  String get freshTurnOnTitle => 'Да научиме како се вклучува Omi';
+
+  @override
+  String get freshTurnOnPress => 'Притиснете го копчето еднаш';
+
+  @override
+  String get freshTurnOnDetail => 'Omi вибрира и повторно почнува да снима';
+
+  @override
+  String get freshLightBlue => 'Сино';
+
+  @override
+  String get freshLightRed => 'Црвено';
+
+  @override
+  String get freshLightNone => 'Нема светло';
+
+  @override
+  String get freshLightReady => 'Подготвен за поврзување';
+
+  @override
+  String get freshDoubleTapTitle => 'Изберете што прави двојниот допир';
+
+  @override
+  String get freshMuteDetail => 'Паузирајте го снимањето кога сакате приватност';
+
+  @override
+  String get freshEndDetail => 'Зачувај го и започни нов';
+
+  @override
+  String get freshStarDetail => 'Означи го како важен';
+
+  @override
+  String get freshAskSummary => 'Притиснете, зборувајте, притиснете повторно';
+
+  @override
+  String get freshVoiceAnswers => 'Гласовни одговори';
+
+  @override
+  String get freshHoldButton => 'Држете го копчето';
+
+  @override
+  String get freshReplay => 'Повторете ја обиколката кога сакате во Поставки.';
+
+  @override
+  String get freshKickerFirstRecording => 'Прва снимка';
+
+  @override
+  String get freshWorkTitle => 'Со што се занимавате?';
+
+  @override
+  String get freshWorkFounder => 'Основач';
+
+  @override
+  String get freshWorkManager => 'Менаџер';
+
+  @override
+  String get freshWorkEngineer => 'Инженер';
+
+  @override
+  String get freshWhyTitle => 'Зошто Omi?';
+
+  @override
+  String get freshChooseAny => 'Изберете повеќе';
+
+  @override
+  String get freshWhyMeetings => 'Состаноци';
+
+  @override
+  String get freshWhyStudying => 'Учење';
+
+  @override
+  String get freshKickerOneQuestion => 'Едно прашање';
+
+  @override
+  String get freshKickerAiTools => 'AI алатки';
+
+  @override
+  String get freshAiToolsTitle => 'Дајте му слух на вашиот AI';
+
+  @override
+  String freshAiToolsConnect(String app) {
+    return 'Поврзи $app';
+  }
+
+  @override
+  String get freshKickerAlmostThere => 'Уште малку';
+
+  @override
+  String get freshUseOnMac => 'Користете Omi на вашиот Mac';
+
+  @override
+  String get freshWhileYouWait => 'Додека чекате';
+
+  @override
+  String get freshTrialReminder => 'Ќе ве потсетиме пред да заврши пробниот период.';
 }

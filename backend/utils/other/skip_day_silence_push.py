@@ -91,7 +91,7 @@ from config.plan_catalog import PAID_PLAN_IDS
 from database.account_deletion_marker import account_deletion_blocks_user_work
 import utils.other.retention_push_config as push_config
 import utils.other.retention_push_rule as push_rule
-from utils import omi_flags
+from utils import mass_sends, omi_flags
 from utils.executors import db_executor, run_blocking
 from utils.notification_dispatch import NotificationIntent, NotificationKind, dispatch_notification
 from utils.product_telemetry import emit_product_event, get_server_posthog_client
@@ -250,11 +250,12 @@ def arm_for(uid: str) -> str:
 
 
 def arm(uid: str) -> Optional[str]:
-    """This uid's arm, or None when the experiment does not enroll it (no rule, or no flag store bound)."""
+    """This uid's arm, or None when the experiment does not enroll it (no rule, or no flag store bound).
+    A closed test's rule names the winner in ``variant``, which every enrolled account then gets."""
     rule = omi_flags.resolve(FLAG_KEY, uid)
     if rule is None or not rule.enabled:
         return None
-    return arm_for(uid)
+    return rule.variant if rule.variant in ARMS else arm_for(uid)
 
 
 def _zone(time_zone: Any) -> Optional[pytz.BaseTzInfo]:
@@ -561,7 +562,7 @@ def _report_account_outcomes(uid: str, now: datetime) -> str:
                 'notifications_enabled': user.get('notifications_enabled') is not False,
                 'mobile_app_active_after_first_silence': app_active is not None and app_active >= guard_from,
             }
-            if not _emit(uid, RECORDING_DAYS_EVENT, arm_for(uid), properties):
+            if not _emit(uid, RECORDING_DAYS_EVENT, arm(uid) or arm_for(uid), properties):
                 claims.unsettle_account(uid)
                 settled, retry = False, True
     pending = claims.pending_dues(uid)
@@ -816,6 +817,12 @@ async def run_skip_day_silence_push(now: Optional[datetime] = None) -> Optional[
                 in_hour.append(uid)
             else:
                 outcomes[refusal] += 1
+        if in_hour:
+            skip = await run_blocking(db_executor, mass_sends.skips)
+            complete = complete and skip is not mass_sends.everyone
+            if left_out := sum(map(skip, in_hour)):
+                outcomes['mass_send_skipped'] = left_out
+            in_hour = [uid for uid in in_hour if not skip(uid)]
         in_hour.sort(key=lambda uid: _tick_order(uid, now))
     start = 0
     while start < len(in_hour):

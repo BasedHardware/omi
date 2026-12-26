@@ -36,7 +36,7 @@ from pydantic import ValidationError
 
 import database.memories as memories_db
 from database import memory_source_index, rpc_deadline
-from database.conversation_markers import has_markers
+from database.conversation_markers import ConversationMarkersUnavailable, has_markers
 from database.conversation_sources import memory_conversation_ids, visible_records
 from database.pinecone_query_metrics import HISTORICAL_KEYWORD_SEARCHES
 import database.vector_db as vector_db
@@ -156,6 +156,7 @@ from utils.memory.read_resilience import (
     resilient_memory_read,
 )
 from utils.memory.rejected_memory_feedback import clear_rejected_memory_feedback_cache
+from utils.memory_search_coverage import mark_search_incomplete
 from utils.memory.required_promotion import required_processing_payload
 from utils.memory.required_intake import capture_budget as required_intake_capture_budget
 from config.memory_rollout import MemoryRolloutMode, rollout_mode_env_value
@@ -2979,16 +2980,43 @@ class MemoryService:
         if target > maximum:
             raise HTTPException(status_code=413, detail="Memory pagination window exceeded")
 
+        developer_budget = budget if budget is not None and budget.route == 'developer-memories' else None
         visible: List[MemoryDB] = []
         scanned = 0
         end = target
         while True:
             take = end - scanned
-            rows = self._read_merged_window(
-                uid, limit=take, offset=scanned, skip_content=max(0, offset - len(visible)), budget=budget, **options
-            )
-            prefix = _checkable_memory_prefix(rows, budget)
-            visible.extend(visible_records(uid, prefix, client=self.db_client, budget=budget))
+            prefix = []
+            try:
+                rows = self._read_merged_window(
+                    uid,
+                    limit=take,
+                    offset=scanned,
+                    skip_content=max(0, offset - len(visible)),
+                    budget=budget,
+                    **options,
+                )
+                # The merge can finish after its last budget check. With no RPC
+                # headroom the checkable prefix ends at the first linked row.
+                if developer_budget is not None and developer_budget.remaining_seconds <= LIST_READ_MIN_RPC_SECONDS:
+                    developer_budget.mark_exhausted('deadline')
+                prefix = _checkable_memory_prefix(rows, budget)
+                visible.extend(visible_records(uid, prefix, client=self.db_client, budget=budget))
+            except ConversationMarkersUnavailable:
+                if developer_budget is None:
+                    raise
+                # The verifier already owns retries. Never replay the scan or
+                # advance past the first row with unknown visibility.
+                developer_budget.mark_partial()
+                for memory in prefix:
+                    if any(memory_conversation_ids(memory)):
+                        break
+                    visible.append(memory)
+                if len(visible) <= offset:
+                    raise
+                break
+            if developer_budget is not None and len(prefix) < len(rows) and len(visible) <= offset:
+                raise ConversationMarkersUnavailable()
             if len(visible) >= target or len(rows) < take or (budget is not None and budget.truncated):
                 break
             if end == maximum:
@@ -3806,19 +3834,26 @@ class MemoryService:
         )
         matcher = _memory_word_matcher(query) if history_eligible and not vector_history else None
         budget = budget or mcp_keyword_budget.get()
-        if matcher is None or (budget is not None and budget.remaining_seconds <= 4 * LIST_READ_MIN_RPC_SECONDS):
+        if matcher is None:
+            return results
+        if budget is not None and budget.remaining_seconds <= 4 * LIST_READ_MIN_RPC_SECONDS:
+            mark_search_incomplete()
             return results
         budget = budget or ListReadBudget.for_request(None, route='historical-search')
         outcome, window = HistoricalKeywordSearchOutcome.ERROR, 'unknown'
         source_allowance = (
             budget.remaining_documents if budget.strict_documents else memories_db.HISTORICAL_SEARCH_WINDOW
         )
+        read_before = budget.docs_scanned
         try:
             rows = memory_store_read(
                 memories_db.recent_search_memories, uid, budget=budget, firestore_client=self.db_client
             )
             if len(rows) < source_allowance or source_allowance >= memories_db.HISTORICAL_SEARCH_WINDOW:
                 window = str(len(rows) == memories_db.HISTORICAL_SEARCH_WINDOW).lower()
+            # Count documents, not rows: hidden ones fill the window without being returned.
+            if budget.docs_scanned - read_before >= min(source_allowance, memories_db.HISTORICAL_SEARCH_WINDOW):
+                mark_search_incomplete()
             candidates = []
             phrase = query.strip().lower()
             for raw in rows:
@@ -3853,6 +3888,7 @@ class MemoryService:
             return results[:canonical_count] + returned
         except Exception:
             # Keep the canonical page. A failed scan cannot authorize historical hits.
+            mark_search_incomplete()
             record_fallback(
                 component='firestore_read',
                 from_mode='historical_keyword_search',

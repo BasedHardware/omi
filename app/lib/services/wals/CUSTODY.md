@@ -748,6 +748,25 @@ batch and releases the index-writer lock between batches. Pages refresh the
 snapshot under the lock only after an index revision change, retaining earlier
 references across refreshes; incomplete reference checks retain the audio and
 are reported. Empty receipt directories do not trigger an index-reference scan.
+
+A listed deleted account can be restored: on this phone, on another one or by support. So a listed
+account that is signed in again keeps its recordings at launch (`readErasableAccountUids`), and the
+server's deletion status settles it (`settleDeletedAccount`, whenever `AuthenticationProvider` reads
+the status: at launch, at sign-in and after a restore):
+
+| Server's answer | What the phone does |
+|---|---|
+| Active: no deletion, or a cancelled one | Takes the account off the list, and ends the in-memory fences and the pendant journal's tombstone |
+| The deletion stands | Erases the account's audio, as at launch for an account that is not signed in |
+| `billing_failed`: the account works, and its deletion may still finish | Nothing. The list stays, and the recordings too while the account is signed in |
+| No answer, an older server, or a value the app does not know | Nothing. The recordings and the list stay |
+
+A deletion this phone began and did not finish is still finished at the next launch
+(`unfinishedAccountDeletionUid`), whatever the server answers until it says active. An answer the app only
+assumed offline is kept until the status is read again. A listed account that signs out, or whose session ends,
+before an active answer is erased at the next launch. Guard:
+`test/services/wals/restored_account_recordings_test.dart`.
+
 Unreadable, invalid, changed or unresolved index, journal, preference or consent
 sources prevent adoption. Wrong-typed or quarantined
 legacy preference inputs also make the census incomplete; recovery and support
@@ -826,9 +845,13 @@ processing backlog must not stop adoption while orphans age out. Terminal rows
 (`corrupted`, `outsideRecoveryWindow`, `unsupportedAudio`) never upload again and
 do not count either, nor do `onDeviceOnly` or `holdForUser` rows: they move only
 on an explicit user action, and thousands of phone backups starved adoption.
-Timestamped reservations fsync to a device-local budget file before row admission; a crash/failure may spend budget
-without adoption, conservatively delaying the next pass. A torn budget blocks
-adoption; logout cannot clear this budget with account preferences. Each nonempty pass
+Timestamped reservations fsync to a device-local budget file before row admission. Each pass then
+settles its reservation to the rows it returned, so a pass stopped by a new file, a background
+transition or a skipped file costs nothing for audio that did not return. Only a crash or an
+unsuccessful save may spend budget without adoption, because rows may already be on disk. A missing budget is
+created by rename. An empty, torn or invalid one is replaced the same way and counts as fully spent for every
+account on the phone, so adoption resumes a day later. An entry dated ahead of the clock blocks adoption and is
+never rewritten; logout cannot clear this budget with account preferences. Each nonempty pass
 makes one index save. Generation, foreground, admission, kill switch, references,
 source metadata, file size and mtime/ctime are rechecked before committing rows.
 An unsuccessful save rolls back unpublished rows by object identity within the

@@ -4,6 +4,8 @@ Phone, web and Windows chats send the persona's id and the server loads the stor
 real chat routes as another person and read what the model was given, next to what the app route returned.
 """
 
+# test-fidelity: allow the real chat routes run end to end; the patches replace only the database, the model and quota
+
 import copy
 from types import SimpleNamespace
 from unittest.mock import AsyncMock

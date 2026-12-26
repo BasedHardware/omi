@@ -108,6 +108,8 @@ type Chunk struct {
 	SpeechSeconds float64
 	Paid          bool
 	Kind          Kind
+	// HeldCopy says that an upload reuses a stored copy under a hold.
+	HeldCopy bool
 	// ResultRevision is the session revision that added the result, zero when unknown.
 	ResultRevision int64
 }
@@ -128,6 +130,8 @@ type Session struct {
 	Flushed             int64
 	DeletedAt           time.Time
 	SummaryAt           time.Time
+	// SummaryReopened means words joined after the session's notes were first requested.
+	SummaryReopened     bool
 	Metadata            Metadata
 	Protection          string
 	FirstFlush          bool
@@ -211,6 +215,8 @@ var (
 	ErrLease = errors.New("session: reservation absent or superseded")
 	// ErrDeleted indicates that the target conversation was deleted.
 	ErrDeleted = errors.New("session: conversation deleted")
+	// ErrCopyGone means that the bucket no longer has the staged copy a chunk names.
+	ErrCopyGone = errors.New("session: staged copy gone")
 	// ErrMissingBinding leaves an ambiguous initialization pending for recovery.
 	ErrMissingBinding = errors.New("session: missing initialization binding")
 	// ErrInitializeAbsent is a missing binding with no trace of a write. Once the
@@ -230,6 +236,7 @@ type Metadata struct {
 	HoldContent       string       `json:"hold_content,omitempty"`
 	HoldPeriod        string       `json:"hold_period,omitempty"`
 	HoldRelease       string       `json:"hold_release,omitempty"`
+	HoldAcceptedAt    *time.Time   `json:"hold_accepted_at,omitempty"` // When the server took the held audio in.
 	EngineEpoch       int64        `json:"engine_epoch"`
 	PrivacyGeneration int64        `json:"privacy_generation"`
 	Language          string       `json:"language"`
@@ -255,12 +262,19 @@ type Metadata struct {
 	GPUHandover []SpeechSpan `json:"gpu_handover,omitempty"`
 	// VendorJob is the Soniox job already paid for this chunk. Only the store sets it.
 	VendorJob string `json:"vendor_job,omitempty"`
+	// VendorResend is why the chunk got its second vendor send. Only the store sets it.
+	VendorResend string `json:"vendor_resend,omitempty"`
 	// V3 is Python's verdict that the owner's new speech feeds the v3 builder.
 	V3 bool `json:"v3,omitempty"`
 }
 
+// ResendRecovered marks a chunk an old worker failed and the one-time rescue sent again.
+const ResendRecovered = "recovered"
+
 // StoreOnly reports a value that only the store may set, so no request carries it.
-func (m Metadata) StoreOnly() bool { return m.PhoneRetry || m.GPUHandover != nil || m.VendorJob != "" }
+func (m Metadata) StoreOnly() bool {
+	return m.PhoneRetry || m.GPUHandover != nil || m.VendorJob != "" || m.VendorResend != ""
+}
 
 // Geolocation mirrors backend/models/geolocation.py after Python validated and resolved it.
 type Geolocation struct {

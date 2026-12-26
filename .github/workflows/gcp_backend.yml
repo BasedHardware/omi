@@ -26,7 +26,7 @@
 #                       execute has a listed content hash (workerd_ledger.py), then needs every ledger row
 #                       to match. A retry replays the privacy SQL, so a half-finished migration is completed.
 #                       Enabling Batch intake also requires enable-intake:<rendered_sha256>.
-#   workerd-rollback    helm rollback prod workerd to workerd_helm_revision.
+#   workerd-rollback    Restore prod workerd to workerd_helm_revision, keeping settings changed outside Helm.
 #   workerd-install-batchshadow / workerd-rollback-batchshadow
 #                       The same job for release prod-omi-batchshadow (chart backend-go/deploy/batchshadowd,
 #                       same workerd image, same CI identity). Install renders an activation values
@@ -1562,6 +1562,12 @@ jobs:
       CHART: ${{ endsWith(inputs.mode, '-batchshadow') && 'backend-go/deploy/batchshadowd' || 'backend-go/deploy/workerd' }}
       ACTION: ${{ startsWith(inputs.release_version, 'ledger-') && 'ledger' || inputs.mode == 'workerd-install' && startsWith(inputs.release_version, 'migrate-only:') && 'migrate' || startsWith(inputs.mode, 'workerd-install') && 'install' || 'rollback' }}
       REPOSITORY: gcr.io/based-hardware/workerd
+      # The newest deployed Helm revision. A failed install, and a failed restore after it, leave only failed or
+      # superseded revisions behind it; any other later state refuses. After a failed one, live is compared to it.
+      SERVING_REVISION: >-
+        (map(select(.status == "deployed")) | max_by(.revision)) as $serving |
+        select($serving != null and all(.[]; .revision <= $serving.revision or .status == "failed" or .status == "superseded")) |
+        $serving
     steps:
       - name: Checkout admitted workerd source
         uses: actions/checkout@v7
@@ -1674,7 +1680,11 @@ jobs:
             echo "::error::Cannot read the $RELEASE Helm release: $status_err" >&2
             exit 1
           fi
-          revision="$(helm -n "$NAMESPACE" history "$RELEASE" --max 1 -o json | jq -r '.[-1].revision')"
+          if [[ "$ACTION" == install && "$RELEASE" == prod-omi-workerd ]]; then
+            revision="$(helm -n "$NAMESPACE" history "$RELEASE" --max 20 -o json | jq -r "$SERVING_REVISION | .revision")"
+          else
+            revision="$(helm -n "$NAMESPACE" history "$RELEASE" --max 1 -o json | jq -r '.[-1].revision')"
+          fi
           [[ "$revision" =~ ^[1-9][0-9]*$ ]] || { echo "::error::Cannot read the current $RELEASE revision." >&2; exit 1; }
           # A first batchshadow install can leave a Helm release without its Deployment; the revision-0
           # uninstall must still reach that release, so only that path tolerates a missing Deployment.
@@ -1754,9 +1764,10 @@ jobs:
             exit 1
           fi
 
-      # The admitted release predates this reader. Only workflow control supplies the code.
+      # The admitted release may predate the ledger reader and the restore planner. Only workflow control supplies the
+      # code, and before any change, so a failed install never depends on this checkout.
       - name: Checkout ledger reader
-        if: env.ACTION == 'ledger' || inputs.mode == 'workerd-install' && startsWith(inputs.release_version, 'apply-approved:')
+        if: env.ACTION == 'ledger' || inputs.mode == 'workerd-install' || inputs.mode == 'workerd-rollback'
         uses: actions/checkout@v7
         with:
           ref: ${{ github.workflow_sha }}
@@ -1831,7 +1842,8 @@ jobs:
                    "GO_BATCH_SESSION_SUMMARY_QUEUE", "GO_BATCH_SESSION_SUMMARY_HANDLER", "GO_BATCH_SESSION_SUMMARY_INVOKER",
                    "MODULATE_API_KEY", "SONIOX_API_KEY", "GO_BATCH_SESSION_NATIVE_RECORD",
                    "GO_BATCH_ROUTE_METRICS_ENABLED", "GO_BATCH_VENDOR_CONCURRENCY", "GO_BATCH_GPU_SECOND_TRANSCRIBER",
-                   "GO_BATCH_KEEP_STAGED_AUDIO", "GO_BATCH_SAVE_SESSION_AUDIO"] | length) != 0
+                   "GO_BATCH_KEEP_STAGED_AUDIO", "GO_BATCH_SAVE_SESSION_AUDIO", "GO_BATCH_CHUNK_RECOVERY",
+                   "GO_BATCH_AUDIO_SAVER_KEY"] | length) != 0
               then error("unexpected queue consumer configuration") else
                 {replicas: .spec.replicas, account: $pod.serviceAccountName,
                  # Admission, metrics and vendor slot settings, not claim inputs (SCA-9678, SCA-10220): they may change on a running worker.
@@ -1840,7 +1852,9 @@ jobs:
                    (.name == "CONVERSATIONS_V3_MULTIPART_WRITES" or .name == "CONVERSATIONS_V3_MULTIPART_WRITE_COHORT") or
                    (.name == "GO_BATCH_SESSION_NATIVE_RECORD" or .name == "GO_BATCH_ROUTE_METRICS_ENABLED" or
                     .name == "GO_BATCH_VENDOR_CONCURRENCY" or .name == "GO_BATCH_GPU_SECOND_TRANSCRIBER" or
-                    .name == "GO_BATCH_KEEP_STAGED_AUDIO" or .name == "GO_BATCH_SAVE_SESSION_AUDIO") or
+                    .name == "GO_BATCH_KEEP_STAGED_AUDIO" or .name == "GO_BATCH_SAVE_SESSION_AUDIO" or .name == "GO_BATCH_CHUNK_RECOVERY") or
+                   # SCA-10741: opens the four audio saver routes, and only from the go-playback-saver Secret.
+                   . == {name:"GO_BATCH_AUDIO_SAVER_KEY",valueFrom:{secretKeyRef:{name:"go-playback-saver",key:"GO_BATCH_AUDIO_SAVER_KEY"}}} or
                    ($enable_erase and (.name | startswith("ERASE_"))) or
                    ($enable_intake and (.name | test("^(INTAKE_|GO_BATCH_|MODULATE_API_KEY$|SONIOX_API_KEY$)")))
                    | not)]}
@@ -1850,11 +1864,17 @@ jobs:
             ($target[0].spec.template.spec.containers[0].image == $image) and
             (claims == ($target[0] | claims))
           ' "$RUNNER_TEMP/live.json" >/dev/null || { echo "::error::Queue claim configuration changed." >&2; exit 1; }
-          history="$(helm -n "$NAMESPACE" history "$RELEASE" --max 1 -o json)"
-          chart="$(jq -er --arg rev "$REVISION" '.[-1] | select((.revision|tostring) == $rev and .status == "deployed") |
+          history="$(helm -n "$NAMESPACE" history "$RELEASE" --max 20 -o json)"
+          chart="$(jq -er --arg rev "$REVISION" "$SERVING_REVISION"' | select((.revision|tostring) == $rev) |
             .chart | select(startswith("workerd-"))' <<< "$history")"
           helm -n "$NAMESPACE" get manifest "$RELEASE" --revision "$REVISION" > "$RUNNER_TEMP/prior.yaml"
           [[ -s "$RUNNER_TEMP/prior.yaml" ]]
+          if [[ "$(jq -r 'max_by(.revision).revision' <<< "$history")" != "$REVISION" ]]; then
+            # The last attempt failed. Go on only if everything it could have touched is still as this revision set it.
+            kubectl -n "$NAMESPACE" get -f "$RUNNER_TEMP/prior.yaml" -o json > "$RUNNER_TEMP/prior-live.json"
+            python3 -c 'import yaml' 2>/dev/null || python3 -m pip install -q PyYAML==6.0.3
+            python3 .github/scripts/helm_unchanged_since.py "$RUNNER_TEMP/prior.yaml" "$RUNNER_TEMP/prior-live.json"
+          fi
           manifest_sha="$(shasum -a 256 "$RUNNER_TEMP/prior.yaml" | cut -d' ' -f1)"
           digest="$(helm -n "$NAMESPACE" get values "$RELEASE" --revision "$REVISION" --all -o json |
             jq -er '.image.digest | select(test("^sha256:[0-9a-f]{64}$"))')"
@@ -1962,8 +1982,8 @@ jobs:
           RECEIPT: ${{ steps.preflight.outputs.rollback }}
         run: |
           set -euo pipefail
-          helm -n "$NAMESPACE" history "$RELEASE" --max 1 -o json |
-            jq -e --argjson r "$RECEIPT" '.[-1] | .status == "deployed" and .revision == $r.revision and .chart == $r.chart' >/dev/null
+          helm -n "$NAMESPACE" history "$RELEASE" --max 20 -o json |
+            jq -e --argjson r "$RECEIPT" "$SERVING_REVISION"' | .revision == $r.revision and .chart == $r.chart' >/dev/null
           kubectl -n "$NAMESPACE" get "deployment/$RELEASE" -o json |
             jq -e --argjson r "$RECEIPT" '.metadata.uid == $r.uid and .metadata.generation == $r.generation and
               .spec.template.spec.containers[0].image == $r.image' >/dev/null
@@ -1983,6 +2003,8 @@ jobs:
         run: |
           set -euo pipefail
           values=(-f "$CHART/values-prod.yaml")
+          # SERVING_REVISION picks what a later install restores, so a worker revision is deployed only once it is ready.
+          [[ "$RELEASE" != prod-omi-workerd ]] || values+=(--wait --timeout 5m)
           [[ -z "$RELEASE_VALUES" ]] || values+=(-f "$RELEASE_VALUES")
           helm upgrade --install "$RELEASE" "$CHART" --namespace "$NAMESPACE" \
             "${values[@]}" --set-string "image.digest=$WORKERD_DIGEST" --set migration.enabled=false --no-hooks
@@ -2011,7 +2033,16 @@ jobs:
             exit 0
           fi
           [[ "$REVISION" =~ ^[1-9][0-9]*$ ]] || { echo '::error::workerd_helm_revision must be a Helm revision number.' >&2; exit 1; }
-          helm -n "$NAMESPACE" rollback "$RELEASE" "$REVISION" --wait --timeout 5m
+          if [[ "$RELEASE" == prod-omi-workerd ]]; then
+            # The same decision as the automatic restore below.
+            python3 ledger-control/.github/scripts/workerd_restore.py "$RUNNER_TEMP/restore" | tee -a "$GITHUB_STEP_SUMMARY"
+          fi
+          if [[ -d "$RUNNER_TEMP/restore" ]]; then
+            helm -n "$NAMESPACE" upgrade "$RELEASE" "$RUNNER_TEMP/restore/chart" -f "$RUNNER_TEMP/restore/values.json" \
+              -f "$RUNNER_TEMP/restore/kept.json" --no-hooks --wait --timeout 5m
+          else
+            helm -n "$NAMESPACE" rollback "$RELEASE" "$REVISION" --wait --timeout 5m
+          fi
 
       - name: Verify rollout and readiness
         id: verify
@@ -2056,8 +2087,15 @@ jobs:
             prior_values="$(helm -n "$NAMESPACE" get values "$RELEASE" --revision "$REVISION" --all -o json)"
             install_values="$(cat "$RELEASE_VALUES")"
             bash backend-go/deploy/workerd/check-intake-transition.sh restore "" "$install_values" "$prior_values"
+            # Writes the directory only if a setting changed outside Helm, which an ordinary rollback cannot apply over.
+            python3 ledger-control/.github/scripts/workerd_restore.py "$RUNNER_TEMP/restore" | tee -a "$GITHUB_STEP_SUMMARY"
           fi
-          helm -n "$NAMESPACE" rollback "$RELEASE" "$REVISION" --wait --timeout 5m
+          if [[ -d "$RUNNER_TEMP/restore" ]]; then
+            helm -n "$NAMESPACE" upgrade "$RELEASE" "$RUNNER_TEMP/restore/chart" -f "$RUNNER_TEMP/restore/values.json" \
+              -f "$RUNNER_TEMP/restore/kept.json" --no-hooks --wait --timeout 5m
+          else
+            helm -n "$NAMESPACE" rollback "$RELEASE" "$REVISION" --wait --timeout 5m
+          fi
           kubectl -n "$NAMESPACE" rollout status "deployment/$RELEASE" --timeout=5m
           {
             echo "- **Install failed; restored Helm revision \`$REVISION\`.**"
@@ -2881,10 +2919,11 @@ jobs:
           project_id: ${{ vars.GCP_PROJECT_ID }}
           runtime_gcp_project_id: ${{ vars.RUNTIME_GCP_PROJECT_ID }}
           # The known-audio gate runs only for development, where the Firebase
-          # auth project (based-hardware) is not this lane's deploy project. The
-          # probe token is signed through IAM signJwt as the no-role signer named
-          # by this development variable; no signer key is passed.
-          firebase_probe_signer_service_account: ${{ vars.FIREBASE_PROBE_SIGNER_SERVICE_ACCOUNT }}
+          # auth project (based-hardware) is not this lane's deploy project.
+          # Sign in directly as the one fixed synthetic omi-release-probe user
+          # using password credentials in based-hardware-dev Secret Manager;
+          # production runs stay empty and keep signing with their prod identity.
+          firebase_probe_password_secret: ${{ github.event.inputs.environment != 'prod' && 'FIREBASE_RELEASE_PROBE_PASSWORD_CREDENTIALS' || '' }}
           runtime_env: ${{ vars.ENV }}
           region: ${{ env.REGION }}
           service: ${{ env.SERVICE }}
