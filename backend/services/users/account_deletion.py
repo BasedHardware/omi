@@ -268,6 +268,7 @@ def purge_derived_user_data(uid: str, *, before_storage_page: Callable[[], None]
         # rows that name them; whatever is still there is kept on the deletion record, which
         # holds back completion but nothing else. Only failing to keep that list stops the wipe.
         files_left = delete_all_chat_files(uid, keep_claim=before_page)
+        before_page()  # a slow last delete can outlive the claim, and the steps below delete too
         if files_left:
             record_failure('best_effort_failures', 'chat_provider_files', RuntimeError(f'{files_left} files left'))
             logger.error(f'delete_account left {files_left} chat files at the provider for {uid}')

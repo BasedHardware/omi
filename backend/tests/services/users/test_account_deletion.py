@@ -2806,7 +2806,7 @@ def test_a_storage_page_that_may_continue_lets_the_wipe_finish(monkeypatch):
     outcome, erased = _wipe_with_one_storage_page(monkeypatch, renew=step('renew'))
 
     assert outcome is True and erased == ['storage', 'redis', 'canonical']
-    permitted.assert_called_once_with('uid1')
+    assert permitted.mock_calls == [call('uid1')] * 2  # the storage page, and after the chat files
     page = steps.index('gate')
     assert steps[page - 2 : page] == ['renew', 'heartbeat']
 
@@ -2840,9 +2840,10 @@ def test_chat_files_left_at_the_provider_do_not_stop_the_wipe_once_listed(monkey
         assert listed is (name == kind)
 
 
-def test_a_claim_lost_while_chat_files_are_deleted_ends_the_wipe(monkeypatch):
+@pytest.mark.parametrize('step', [lambda uid, *, keep_claim: keep_claim(), lambda uid, *, keep_claim: 0])
+def test_a_claim_lost_by_the_end_of_the_chat_files_ends_the_wipe(monkeypatch, step):
     monkeypatch.setattr(account_deletion, 'delete_all_user_storage_objects', MagicMock())
-    monkeypatch.setattr(account_deletion, 'delete_all_chat_files', lambda uid, *, keep_claim: keep_claim())
+    monkeypatch.setattr(account_deletion, 'delete_all_chat_files', step)
 
     with pytest.raises(RuntimeError, match='claim lost'):
         account_deletion.purge_derived_user_data(
