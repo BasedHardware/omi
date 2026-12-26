@@ -1,6 +1,9 @@
 import Foundation
 import GRDB
 
+// What deleting a conversation does to the memories that name it as a source:
+// those with no other source are hidden, all others stay.
+
 extension ServerMemory {
   /// Whether every source this memory still names is one of `conversations`.
   /// A memory that names no source at all, or any other one, is not. Neither is
