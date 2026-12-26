@@ -1286,7 +1286,8 @@ class SharedPreferencesUtil {
   Future<void> migrateAutoRemoveSyncedCopiesDefault() async {
     const markerKey = 'autoRemoveSyncedCopiesDefaultMigrated';
     final prefs = _preferences;
-    if (prefs == null) return;
+    // Cleared onboarding on this phone is not a new install. Preserve even an absent choice.
+    if (prefs == null || prefs.containsKey(recordingBoundaryKey)) return;
     if (prefs.getBool(markerKey) ?? false) return;
     if (!(prefs.getBool('onboardingCompleted') ?? false)) {
       await prefs.setBool(markerKey, true);
@@ -1322,12 +1323,10 @@ class SharedPreferencesUtil {
   Future<void> migrateLocalAudioRetentionDefault() async {
     const markerKey = 'localAudioRetentionDefaultMigrated';
     final prefs = _preferences;
-    if (prefs == null) return;
+    // Cleared onboarding on this phone is not a new install. Preserve even an absent choice.
+    if (prefs == null || prefs.containsKey(recordingBoundaryKey)) return;
     if (prefs.getBool(markerKey) ?? false) return;
-    final legacyChoice = prefs.containsKey('autoRemoveSyncedCopies') ||
-        prefs.containsKey('autoRemoveSyncedCopiesDays') ||
-        prefs.containsKey('unlimitedLocalStorageEnabled');
-    if (!(prefs.getBool('onboardingCompleted') ?? false) && !legacyChoice) {
+    if (!(prefs.getBool('onboardingCompleted') ?? false)) {
       // Policy first, marker second, so a crash re-runs instead of half-applying.
       if (!await prefs.setString('localAudioRetention', localAudioRecent)) return;
     }
@@ -2166,15 +2165,14 @@ class SharedPreferencesUtil {
     _appsListRevision++;
     final prefs = _preferences;
     if (prefs == null) return false;
-    if (phoneAudioRetentionKeys.any(prefs.containsKey)) {
-      retireRecordingsThrough(DateTime.now().millisecondsSinceEpoch ~/ 1000);
-      // Keep the boundary in memory on failure. A failed receipt must never strand account data.
+    retireRecordingsThrough(DateTime.now().millisecondsSinceEpoch ~/ 1000);
+    // A failed receipt must not strand account data. Retry a transient failure
+    // and retain the in-memory boundary if the store is still unavailable.
+    for (var attempt = 0; attempt < 2; attempt++) {
       try {
-        if (!await prefs.setInt(recordingBoundaryKey, recordingsAtSignOut)) {
-          await prefs.setInt(recordingBoundaryKey, recordingsAtSignOut);
-        }
+        if (await prefs.setInt(recordingBoundaryKey, recordingsAtSignOut)) break;
       } catch (_) {
-        debugPrint('Could not persist recording sign-out boundary');
+        if (attempt == 1) debugPrint('Could not persist recording sign-out boundary');
       }
     }
     // "Use a Different Account" resets even device settings. The pending owner belongs to the

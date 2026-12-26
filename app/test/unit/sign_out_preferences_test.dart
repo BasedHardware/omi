@@ -90,7 +90,6 @@ void main() {
         await store.setString('uid', 'returning');
         await SharedPreferencesUtil.init();
         verify();
-        if (label == 'unset') return;
         await SharedPreferencesUtil().migrateAutoRemoveSyncedCopiesDefault();
         await SharedPreferencesUtil().migrateLocalAudioRetentionDefault();
         await store.reload();
@@ -351,13 +350,14 @@ void main() {
   });
 
   for (final pending in [false, true]) {
-    test('onboarding resets device and account settings, keeping only a pending WAL owner (pending=$pending)',
+    test(
+        'onboarding resets device and account settings, keeping the recording boundary and any pending WAL owner (pending=$pending)',
         () async {
       final prefs = await SharedPreferences.getInstance();
       if (pending) await prefs.setString(WalFileManager.ownerStampPendingKey, 'user-123');
       await SharedPreferencesUtil().clear();
       await prefs.reload();
-      expect(prefs.getKeys(), pending ? {WalFileManager.ownerStampPendingKey} : isEmpty);
+      expect(prefs.getKeys(), {'recordingsAtSignOut', if (pending) WalFileManager.ownerStampPendingKey});
       expect(WalFileManager.pendingOwnerStamp, pending ? 'user-123' : '');
     });
   }
