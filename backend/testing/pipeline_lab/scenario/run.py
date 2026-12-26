@@ -32,7 +32,7 @@ from pathlib import Path
 import sys
 import time
 import traceback
-from typing import Any, Mapping, Optional, Sequence
+from typing import Any, Callable, Mapping, Optional, Sequence
 from unittest.mock import patch
 
 from testing.pipeline_lab.scenario import budget as budgets
@@ -205,6 +205,19 @@ def run_profile_refresh_at_trigger(stack: ExitStack) -> None:
     stack.enter_context(patch.object(ai_profile_refresh, 'submit_with_context', refresh_at_trigger))
 
 
+def install_memory_read_clock(stack: ExitStack, now: Callable[[], float]) -> None:
+    """Refill the shared memory read allowance between scripted events.
+
+    The product singleton captures time.monotonic at import. On a fast host two summaries
+    minutes apart can then share one second's allowance and lose the second memory lookup.
+    Keep the real burst and in-flight limits, and leave RPC deadlines on the host clock.
+    """
+    from utils.memory import read_resilience
+
+    allowance = read_resilience.RetryAllowance(clock=now)
+    stack.enter_context(patch.object(read_resilience, '_retry_allowance', allowance))
+
+
 async def run_scenario(
     scenario: Scenario,
     out_dir: Path,
@@ -271,6 +284,8 @@ async def run_scenario(
         barrier = ExecutorBarrier()
         barrier.instrument_product(stack)
         run_profile_refresh_at_trigger(stack)
+        if not tick:
+            install_memory_read_clock(stack, clock.timestamp)
         _record_processing_failures(stack, out_dir / 'processing_errors.log')
         tasks = LoopbackTasks(
             clock.now, log=lambda row: append_jsonl(out_dir / 'v3_tasks.jsonl', row), **queue_models(scenario)

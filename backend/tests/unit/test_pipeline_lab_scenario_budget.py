@@ -14,9 +14,10 @@ from google.protobuf import timestamp_pb2
 
 from testing.pipeline_lab.scenario import budget, home
 from testing.pipeline_lab.scenario.checks import evaluate, finish_tap_row, outcome
-from testing.pipeline_lab.scenario.run import run_profile_refresh_at_trigger
+from testing.pipeline_lab.scenario.run import install_memory_read_clock, run_profile_refresh_at_trigger
 from testing.pipeline_lab.scenario.spec import ScenarioError, parse_scenario, plan_events, seed_plan
 from testing.pipeline_lab.scenario.verdict import scenario_verdict
+from testing.pipeline_lab.stack.clock import LabClock
 from utils import ai_profile_refresh
 
 ROOT = 'projects/demo-lab/databases/(default)/documents'
@@ -448,6 +449,33 @@ def test_account_document_ops_of_a_racy_caller_are_kept_apart():
     assert summary['writes'] == 1
     assert summary['racy_ops'] == {'utils/ai_profile_refresh.py': {'writes': 1}}
     assert 'racy_ops' in WALL_CLOCK_FIELDS
+
+
+def test_memory_read_allowance_refills_on_scenario_time(monkeypatch):
+    from utils.memory import read_resilience
+
+    monkeypatch.setenv('OMI_MEMORY_READ_RETRY_BURST', '8')
+    host = read_resilience.RetryAllowance(clock=lambda: 0.0)
+    monkeypatch.setattr(read_resilience, '_retry_allowance', host)
+    clock = LabClock(tick=False)
+    search = read_resilience.MemoryReadResilience()
+    listing = read_resilience.MemoryReadResilience()
+    with ExitStack() as stack:
+        install_memory_read_clock(stack, clock.timestamp)
+        # Two summaries and a profile refresh share one bucket, even across different operations.
+        for _ in range(3):
+            search.call('search', lambda: [])
+        listing.call('read', lambda: [])
+        listing.call('read', lambda: [])
+        for _ in range(3):
+            search.call('search', lambda: [])
+        with pytest.raises(read_resilience.MemoryReadAdmissionDenied):
+            listing.call('read', lambda: [])
+        clock.advance(1)
+        assert listing.call('read', lambda: ['loaded']) == ['loaded']
+        with pytest.raises(read_resilience.MemoryReadAdmissionDenied):
+            search.call('search', lambda: [])
+    assert read_resilience._retry_allowance is host
 
 
 def test_scenario_runs_profile_refresh_at_its_trigger_not_detached(monkeypatch):

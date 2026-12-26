@@ -346,6 +346,11 @@ lab where production's would move.
 The two tie rules (a tap at a seal's instant runs first; two recordings starting together are refused) are
 explained there too. Events run at their scripted instants (`--clock tick` adds real elapsed time).
 
+Frozen scenarios refill the shared memory read allowance on the scenario clock. Otherwise two summaries
+minutes apart can consume the same burst on a fast host, skipping a memory lookup and changing the notes.
+Search, list and profile reads still compete for the same tokens within an event. RPC deadlines and
+`--clock tick` use real time.
+
 **Audio.** A recording or sync fragment may give `audio_file` (a PCM WAV, relative to the scenario file)
 instead of `speech`. Its words come from an STT cassette for that exact audio, then pass through the lane
 code a day replay runs: production's decode, the real `PipelineWorker` (windows, packing, validation) and
