@@ -3260,6 +3260,10 @@ class AppLocalizationsFr extends AppLocalizations {
   String get public => 'Public';
 
   @override
+  String get transcriptEditLimitReached =>
+      'Cette transcription a atteint sa limite de modifications. Votre modification n\'a pas été enregistrée.';
+
+  @override
   String get failedToSaveCheckConnection => 'Échec de l\'enregistrement. Vérifiez votre connexion.';
 
   @override
@@ -13381,10 +13385,13 @@ class AppLocalizationsFr extends AppLocalizations {
   String get paywallTrialBrand => 'Omi Pro';
 
   @override
+  String get paywallPhoneCallsHeadline => 'Enregistrez vos appels téléphoniques avec Omi';
+
+  @override
   String get paywallTrialHeadline => 'Voici comment fonctionne votre essai gratuit.';
 
   @override
-  String get paywallTrialSlideSummariesTitle => 'Résumés Unlimited, conservés pour toujours';
+  String get paywallTrialSlideSummariesTitle => 'Résumés Unlimited, toujours accessibles avec Pro';
 
   @override
   String get paywallTrialSlideSummariesBody =>
@@ -16239,6 +16246,40 @@ class AppLocalizationsFr extends AppLocalizations {
 
   @override
   String get homeLockedSubtitleNoPlans => 'En sécurité · traitement en pause';
+
+  @override
+  String homeOlderNotesTitle(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count notes plus anciennes',
+      one: '1 note plus ancienne',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get homeOlderNotesSubtitle => 'Plus de 30 jours · non supprimée';
+
+  @override
+  String get olderNotesTitle => 'Datant de plus de 30 jours';
+
+  @override
+  String get olderNotesPlan =>
+      'L\'offre gratuite affiche les notes des 30 derniers jours. Pro affiche de nouveau les plus anciennes.';
+
+  @override
+  String get freeHistoryNoticeTitle => 'Les notes plus anciennes nécessiteront Pro';
+
+  @override
+  String freeHistoryNoticeBody(String date, int days, String page) {
+    return 'À partir du $date, l\'offre gratuite affiche les notes des $days derniers jours. Les notes plus anciennes sont masquées, pas supprimées. Pro les affiche toutes de nouveau. Vous pouvez tout exporter à tout moment dans Réglages, sous $page.';
+  }
+
+  @override
+  String olderNotesSafe(String page) {
+    return 'Rien n\'est supprimé. Vous pouvez tout exporter dans Réglages, sous $page.';
+  }
 
   @override
   String get homeTakingLonger => 'Prend plus de temps que d\'habitude';

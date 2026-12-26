@@ -14,7 +14,9 @@ Future<ApiResult<AccountDeletionStatus>> readAccountDeletionForSignIn({
 }) async {
   final result = await api.status();
   if (result case ApiFailure<AccountDeletionStatus>(:final problem)) {
-    if (problem.kind == ApiProblemKind.transport && allowCachedOfflineAccount) {
+    // Without a network an expired sign-in cannot be renewed, so the request is never even sent.
+    final unanswered = problem.kind == ApiProblemKind.transport || problem.kind == ApiProblemKind.authTransient;
+    if (unanswered && allowCachedOfflineAccount) {
       (fallback ?? recordFallback)(
           const ApiFallbackEvent(reason: ApiFallbackReason.offline, outcome: ApiFallbackOutcome.degraded));
       return const ApiSuccess(AccountDeletionStatus());

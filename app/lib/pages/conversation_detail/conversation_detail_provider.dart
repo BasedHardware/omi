@@ -911,10 +911,10 @@ class ConversationDetailProvider extends ChangeNotifier
     segment.text = newText.trim();
     notifyListeners();
 
-    final success = await updateConversationSegmentText(conversation.id, segment.id, newText.trim());
-    if (!success && !_isDisposed) {
+    final result = await updateConversationSegmentText(conversation.id, segment.id, newText.trim());
+    if (result != SegmentTextEditResult.saved && !_isDisposed) {
       conversation.transcriptSegments[segmentIndex].text = oldText;
-      notifyError('SEGMENT_EDIT_FAILED');
+      notifyError(result == SegmentTextEditResult.historyFull ? 'SEGMENT_EDIT_LIMIT' : 'SEGMENT_EDIT_FAILED');
       notifyListeners();
     }
   }
@@ -1577,6 +1577,7 @@ class ConversationDetailProvider extends ChangeNotifier
         status: _cachedConversation!.status,
         homeStep: _cachedConversation!.homeStep,
         isLocked: _cachedConversation!.isLocked,
+        lockReason: _cachedConversation!.lockReason,
         starred: _cachedConversation!.starred,
         folderId: _cachedConversation!.folderId,
         visibility: _cachedConversation!.visibility,

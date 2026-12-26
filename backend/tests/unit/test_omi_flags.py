@@ -1414,3 +1414,44 @@ def test_cloud_admission_goes_off_with_an_unreadable_store_and_stays_off_on_redi
     store.fail = False
     store.now[0] += omi_flags.STORE_POLL_SECONDS
     assert scopes() == (True, 'percent')
+
+
+@pytest.mark.parametrize(
+    'payload',
+    [
+        None,
+        '{"full_rollout_percentage": 10}',
+        '{"full_rollout_percentage": 0.5}',
+        '{"full_rollout_percent":10}',
+        '{"full_rollout_percentage":1,"extra":0}',
+        '[]',
+        '{',
+        '{"full_rollout_percentage":true}',
+        '{"full_rollout_percentage":-1}',
+        '{"full_rollout_percentage":101}',
+        '{"full_rollout_percentage":NaN}',
+    ],
+)
+def test_cloud_admission_set_validates_before_write(monkeypatch, payload):
+    key = 'cloud_admission_gate'
+    current = {'rollout_percentage': 50, 'payload': '{"full_rollout_percentage":1}'}
+    monkeypatch.setattr(cli, '_client', lambda args: object())
+    monkeypatch.setattr(cli.store, 'read_all', lambda client: (1, {key: current}))
+    write, check = Mock(), Mock()
+    monkeypatch.setattr(cli, '_write', write)
+    monkeypatch.setattr(cli.live_preflight, 'require', check)
+    args = ['--no-payload'] if payload is None else ['--payload', payload]
+    result = cli.main(['set', key, '--reason', 'ramp', '--yes', *args])
+    if payload in (None, '{"full_rollout_percentage": 10}', '{"full_rollout_percentage": 0.5}'):
+        assert result == 0
+        rule = write.call_args.args[2]
+        assert rule['payload'] == payload and rule['rollout_percentage'] == 50
+        assert 'percents' not in rule
+        if payload and json.loads(payload)['full_rollout_percentage'] > 1:
+            check.assert_called_once_with(key, 10, None)
+        else:
+            check.assert_not_called()
+    else:
+        assert result == 2
+        check.assert_not_called()
+        write.assert_not_called()

@@ -102,6 +102,7 @@ def test_encrypted_entity_summaries_and_video_transcripts_are_readable():
         ('entity_pages', review_store.encode_doc('uid', {'summary': 'about Ada'}), {'summary': 'about Ada'}),
         ('files', {'video': video}, {'video': {'duration_seconds': 3, 'transcript': 'spoken words'}}),
         ('files', {'name': 'a.pdf', 'video': None}, {'name': 'a.pdf', 'video': None}),
+        ('files', {'document_text': encryption.encrypt('typed words', 'uid')}, {'document_text': 'typed words'}),
     ):
         entry = registry.WITHHELD.get(path) or registry.USER_COLLECTIONS[path]
         assert isinstance(entry, registry.Export)
@@ -150,3 +151,7 @@ def test_a_damaged_video_transcript_leaves_no_ciphertext():
     with portability_read_scope(PortabilityReadContext()):
         row = registry.decode_row('uid', entry, {'id': 'f', 'video': {'transcript': 'not-decryptable'}})
     assert row == {'id': 'f', '$undecodable': True}
+
+
+def test_repair_ledger_is_excluded_from_nested_records():
+    assert isinstance(registry.USER_COLLECTIONS['conversations/pipeline_ledger'], str)
