@@ -229,6 +229,32 @@ def test_list_budget_regressions_run_under_pre_push_cap(selector, other_paths):
         assert len(focused) <= 40
 
 
+def test_runtime_overlay_selects_direct_and_composed_readers(selector, monkeypatch):
+    monkeypatch.setenv('BACKEND_UNIT_GRAPH_SELECTION', '1')
+    selected, _ = selector['tests_for_changed_paths'](
+        ['backend/deploy/runtime_env/prod.overlay.yaml'], selector['all_tests']
+    )
+    assert 'tests/unit/test_messaging_modalities.py' in selected
+    assert 'tests/unit/test_gpu_fleet_retirement.py' in selected
+    assert 'tests/unit/test_backend_import_graph.py' not in selected
+
+
+@pytest.mark.parametrize('max_hops', [2, None], ids=['pr', 'merge-group'])
+def test_runtime_env_changes_select_composed_env_readers(selector, max_hops, monkeypatch):
+    monkeypatch.setenv('BACKEND_UNIT_GRAPH_SELECTION', '1')
+    # #30572 passed the merge group without running the GPU retirement guard.
+    paths = [
+        'backend/deploy/runtime_env.yaml',
+        'backend/deploy/runtime_env/_base.yaml',
+        'backend/deploy/runtime_env/dev.overlay.yaml',
+        'backend/tests/unit/test_cloud_run_forbidden_env_deploy.py',
+    ]
+    selected, _ = selector['tests_for_changed_paths'](paths, selector['all_tests'], max_hops=max_hops)
+
+    assert 'tests/unit/test_gpu_fleet_retirement.py' in selected
+    assert len(selected) < len(selector['all_tests'])
+
+
 @pytest.mark.parametrize(
     'source',
     [
@@ -238,7 +264,9 @@ def test_list_budget_regressions_run_under_pre_push_cap(selector, other_paths):
         'backend/scripts/render_gke_backend_config.py',
     ],
 )
-def test_runtime_composition_selects_render_and_binding_contracts(selector, source):
+def test_runtime_composition_selects_render_and_binding_contracts(selector, source, monkeypatch):
+    # The narrow size bound applies to static contracts alone.
+    monkeypatch.setenv('BACKEND_UNIT_GRAPH_SELECTION', '0')
     selected, _ = selector['tests_for_changed_paths']([source], selector['all_tests'])
     assert len(selected) < 40
     assert 'tests/unit/test_cross_service_deploy_contract.py' in selected
