@@ -1617,6 +1617,11 @@ for _list_route in ('action-items', 'conversations', 'memories'):
     for _list_outcome in ('complete', 'truncated'):
         LIST_READ_REQUEST_TOTAL.labels(route=_list_route, outcome=_list_outcome)
 
+MEMORY_KEPT_ON_CONVERSATION_DELETION_TOTAL = Counter(
+    'omi_memory_kept_on_conversation_deletion_total',
+    'Committed detachments preserving a person-written or edited memory across both stores',
+)
+
 MEMORY_HISTORICAL_MATERIALIZATION_TOTAL = Counter(
     'memory_historical_materialization_total',
     'Lazy historical-memory materialization outcomes',

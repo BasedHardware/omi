@@ -302,8 +302,16 @@ def review(now: float) -> None:
         state = {'started': int(now), 'after': '', 'found': [], 'failed': [], 'tries': 0, 'totals': {}}
     if 'owners' not in state:
         for _ in range(REVIEW_LIST_CALLS):
-            found, state['after'] = go_session.cover_due(state['after'], REVIEW_LIST_OWNERS)
+            asked = state.get('ask', REVIEW_LIST_OWNERS)
+            try:
+                found, state['after'] = go_session.cover_due(state['after'], asked)
+            except Exception:
+                # One owner with a lot of audio can outlast the call. Ask for fewer next tick.
+                state['ask'] = max(1, asked // 2)
+                _save_review(state)
+                raise
             state['found'] += found
+            state['ask'] = min(REVIEW_LIST_OWNERS, asked * 2)
             if not state['after']:
                 state['owners'] = [uid for _oldest, uid in sorted(state.pop('found'))]
                 # Pin the review key before releasing even on a single-page walk.

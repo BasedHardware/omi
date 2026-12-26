@@ -3744,7 +3744,10 @@ enum SuperwallPaywallActionAction {
   buyYearly("buy_yearly"),
   buyMonthly("buy_monthly"),
   restore("restore"),
-  close("close");
+  close("close"),
+  accountOpened("account_opened"),
+  accountSignOut("account_sign_out"),
+  accountDelete("account_delete");
   const SuperwallPaywallActionAction(this.wireName);
   final String wireName;
 }
