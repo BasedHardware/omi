@@ -5742,6 +5742,66 @@
       "correlation": null
     },
     {
+      "id": "walRefusalRecoveryDaily",
+      "wire_name": "WAL Refusal Recovery Daily",
+      "status": "active",
+      "replaced_by": null,
+      "phase": "point",
+      "intent": null,
+      "properties": {
+        "recoveredCount": {
+          "type": "int",
+          "wire_name": "recovered_count"
+        },
+        "recordingWaitCount": {
+          "type": "int",
+          "wire_name": "recording_wait_count"
+        },
+        "waitUnder10mCount": {
+          "type": "int",
+          "wire_name": "wait_under_10m_count"
+        },
+        "wait10To60mCount": {
+          "type": "int",
+          "wire_name": "wait_10_60m_count"
+        },
+        "wait1To6hCount": {
+          "type": "int",
+          "wire_name": "wait_1_6h_count"
+        },
+        "wait6To24hCount": {
+          "type": "int",
+          "wire_name": "wait_6_24h_count"
+        },
+        "wait1To3dCount": {
+          "type": "int",
+          "wire_name": "wait_1_3d_count"
+        },
+        "waitOver3dCount": {
+          "type": "int",
+          "wire_name": "wait_over_3d_count"
+        },
+        "longestWaitMinutes": {
+          "type": "int",
+          "wire_name": "longest_wait_minutes",
+          "optional": true
+        },
+        "stillWaitingCount": {
+          "type": "int",
+          "wire_name": "still_waiting_count"
+        },
+        "oldestWaitingHours": {
+          "type": "int",
+          "wire_name": "oldest_waiting_hours",
+          "optional": true
+        }
+      },
+      "consumers": [
+        "wal-refusal-recovery"
+      ],
+      "correlation": null
+    },
+    {
       "id": "walReconcilePollSummary",
       "wire_name": "WAL Reconcile Poll Summary",
       "status": "active",
