@@ -8,6 +8,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io' show Platform;
+import 'dart:math' show max;
 
 import 'package:collection/collection.dart';
 import 'package:crypto/crypto.dart' show sha256;
@@ -400,8 +401,12 @@ class SharedPreferencesUtil {
   /// no time for its own pause, so one it reports counts from that report: never too early.
   DateTime? get pausedSince {
     final open = LegacyPauseWindowStore.loadWindows(_preferences).where((window) => window.end == null).lastOrNull;
-    return open == null ? null : DateTime.fromMillisecondsSinceEpoch(open.start * 1000);
+    if (open == null) return null;
+    return DateTime.fromMillisecondsSinceEpoch(max(open.start, _preferences?.getInt(_pauseLeftBehindKey) ?? 0) * 1000);
   }
+
+  /// When [clear] last left a pause in force: the next account counts that pause from then.
+  static const _pauseLeftBehindKey = 'pauseLeftBehindAt';
 
   /// Persists a new capture authorization in revision order.
   ///
@@ -2159,6 +2164,9 @@ class SharedPreferencesUtil {
       final removal = prefs.remove(key);
       _noteAccountBtDevice(key);
       await removal;
+    }
+    if (pausedSince != null) {
+      await prefs.setInt(_pauseLeftBehindKey, LegacyPauseWindowStore.clock().millisecondsSinceEpoch ~/ 1000);
     }
     await retainRecordingParks(prefs);
     return true;
