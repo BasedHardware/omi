@@ -1,4 +1,7 @@
-import 'package:flutter/widgets.dart';
+import 'package:flutter/material.dart';
+import 'package:omi/pages/episodes/live_preview_transcript.dart';
+import 'package:omi/services/live_preview/live_preview_engine.dart';
+import 'package:omi/services/sockets/listen_client_state.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:omi/backend/schema/bt_device/bt_device.dart';
@@ -58,9 +61,11 @@ void main() {
     }
   }
 
-  void build() {
+  void build({ValueNotifier<ListenClientStateSnapshot>? visibility}) {
     coordinator = LiveWordsCoordinator(
       capture: capture,
+      visibility: visibility,
+      fallbackActive: () => preview.vendorFallbackActive,
       preview: preview,
       vendor: vendor,
       enabled: () => enabled,
@@ -101,6 +106,61 @@ void main() {
   tearDown(() {
     coordinator.dispose();
     preview.dispose();
+  });
+
+  testWidgets('fallback renders vendor words and dwells only when hidden in front', (tester) async {
+    enabled = false;
+    const hidden = ListenClientStateSnapshot(foreground: true, transcriptVisible: false);
+    const shown = ListenClientStateSnapshot(foreground: true, transcriptVisible: true);
+    final visibility = ValueNotifier(hidden);
+    engine.nextStart = const LivePreviewStart.none(LivePreviewReason.localeAssetMissing);
+    build(visibility: visibility);
+    capture.set(state: RecordingState.deviceRecord);
+    await tester.runAsync(() async {
+      preview.admit(language: 'en');
+      await pumpEventQueue();
+    });
+    expect(preview.phase, LivePreviewPhase.unavailable);
+    preview.enableVendorFallback();
+    preview.setVisible(false);
+    preview.setVisible(true);
+    expect(preview.phase, LivePreviewPhase.streaming);
+    coordinator.sync();
+    speak(2);
+    expect(sockets, isEmpty);
+    visibility.value = shown;
+    speak(2);
+    await tester.pump();
+    expect(sockets.single.sent, hasLength(2));
+    expect(preview.frontAdmitted, false);
+    expect(preview.engineUnavailable, true);
+    preview.onVendorLines([
+      LivePreviewLine(
+          id: 'vendor',
+          text: 'Hello here',
+          isFinal: true,
+          startedAt: clock,
+          endedAt: clock.add(const Duration(seconds: 1)))
+    ]);
+    await tester.pumpWidget(MaterialApp(home: Scaffold(body: LivePreviewTranscript(preview: preview))));
+    expect(find.text('Hello here'), findsOneWidget);
+    visibility.value = hidden;
+    await tester.pump(const Duration(seconds: 14));
+    visibility.value = shown;
+    await tester.pump(const Duration(seconds: 2));
+    expect(sockets.single.stops, 0);
+    visibility.value = hidden;
+    await tester.pump(const Duration(seconds: 15));
+    expect(sockets.single.stops, 1);
+    visibility.value = shown;
+    speak(1);
+    await tester.pump();
+    visibility.value = const ListenClientStateSnapshot(foreground: false, transcriptVisible: false);
+    expect(sockets.last.stops, 1);
+    expect(sockets, hasLength(2));
+    coordinator.dispose();
+    preview.endCapture();
+    visibility.dispose();
   });
 
   test('off: capture in front starts nothing, connects nothing, seals nothing', () async {

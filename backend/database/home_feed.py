@@ -55,6 +55,7 @@ FEED_FIELDS = [
     'home_has_tasks',
     'home_finished_at',
     'home_started_at',
+    'created_at',
 ]
 CONVERSATION_FIELDS = [
     'v3_derived',
@@ -453,6 +454,7 @@ def feed(
             'kind': kind,
             'detail_id': row['id'],
             'sort_at': row['home_sort_at'],
+            'created_at': row.get('created_at'),
             'started_at': row.get('home_started_at'),
             'finished_at': row.get('home_finished_at'),
             'title': '' if locked else title,

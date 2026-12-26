@@ -269,9 +269,6 @@ environments:
             value: '1'
           PARAKEET_WINDOW_MAX_SESSIONS: {category: rollout, value: '1'}
           PARAKEET_WINDOW_POST_TIMEOUT_SECONDS: {value: '8', category: rollout}
-          PARAKEET_WINDOW_DEADLINE_CUT_POST_LATENCY_SECONDS:
-            value: '1.2'
-            category: reliability
           PARAKEET_WINDOW_PACE_SECONDS: {value: '6', category: rollout}
           PARAKEET_WINDOW_MAX_CONTEXT_SECONDS: {value: '24', category: rollout}
           PARAKEET_BATCH_PRESSURE_POOL_HOST:
@@ -377,9 +374,6 @@ environments:
             config_map:
               name: dev-omi-backend-config
               key: MCP_RESOURCE_URL
-          REFERRAL_PUBLIC_BASE_URL:
-            category: service_discovery
-            value: https://api.omiapi.com
           DREAM_AGENT_ELIGIBILITY: {value: allowlist, category: rollout}
           DREAM_AGENT_UID_ALLOWLIST: {category: rollout, value: ''}
           DREAM_ON_DEMAND_ENABLED: {value: 'true', category: rollout}
@@ -706,10 +700,6 @@ environments:
             secret:
               name: dev-omi-backend-secrets
               key: OPENAI_API_KEY
-          FAL_KEY:
-            secret:
-              name: dev-omi-backend-secrets
-              key: FAL_KEY
           PINECONE_API_KEY:
             secret:
               name: dev-omi-backend-secrets
@@ -769,10 +759,6 @@ environments:
             secret:
               name: dev-omi-backend-secrets
               key: ENCRYPTION_SECRET
-          DD_API_KEY:
-            secret:
-              name: dev-omi-backend-secrets
-              key: DD_API_KEY
           LANGCHAIN_API_KEY:
             secret:
               name: dev-omi-backend-secrets
@@ -1334,9 +1320,6 @@ environments:
               value: 'on'
             MEMORY_TYPESENSE_COLLECTION:
               value: canonical_memory_atoms
-              category: memory_rollout
-            MEMORY_V3_CURSOR_SECRET_VERSION:
-              value: dev-v1
               category: memory_rollout
             DREAM_AGENT_ELIGIBILITY: {value: allowlist, category: rollout}
             DREAM_ON_DEMAND_ENABLED: {value: 'true', category: rollout}
@@ -2584,9 +2567,6 @@ environments:
             MEMORY_TYPESENSE_COLLECTION:
               value: canonical_memory_atoms
               category: memory_rollout
-            MEMORY_V3_CURSOR_SECRET_VERSION:
-              value: dev-v1
-              category: memory_rollout
             POSTHOG_HOST:
               category: telemetry
               value: https://app.posthog.com
@@ -3342,9 +3322,6 @@ environments:
             value: '100'
           PARAKEET_WINDOW_MAX_SESSIONS: {category: rollout, value: '16'}
           PARAKEET_WINDOW_POST_TIMEOUT_SECONDS: {value: '8', category: rollout}
-          PARAKEET_WINDOW_DEADLINE_CUT_POST_LATENCY_SECONDS:
-            value: '1.2'
-            category: reliability
           PARAKEET_WINDOW_PACE_SECONDS: {value: '6', category: rollout}
           PARAKEET_WINDOW_MAX_CONTEXT_SECONDS: {value: '24', category: rollout}
           PARAKEET_BATCH_PRESSURE_POOL_HOST:
@@ -3450,9 +3427,6 @@ environments:
             config_map:
               name: prod-omi-backend-config
               key: MCP_RESOURCE_URL
-          REFERRAL_PUBLIC_BASE_URL:
-            category: service_discovery
-            value: https://omi.me
           DREAM_AGENT_ELIGIBILITY: {value: allowlist, category: rollout}
           DREAM_AGENT_UID_ALLOWLIST: {category: rollout, value: vi7SA9ckQCe4ccobWNxlbdcNdC23}
           DREAM_ON_DEMAND_ENABLED: {value: 'false', category: rollout}
@@ -4690,9 +4664,6 @@ environments:
               value: 'on'
             MEMORY_TYPESENSE_COLLECTION:
               value: canonical_memory_atoms
-              category: memory_rollout
-            MEMORY_V3_CURSOR_SECRET_VERSION:
-              value: prod-v1
               category: memory_rollout
             DREAM_AGENT_ELIGIBILITY: {value: paid, category: rollout}
             DREAM_ON_DEMAND_ENABLED: {value: 'false', category: rollout}
@@ -6919,9 +6890,6 @@ environments:
             MEMORY_TYPESENSE_COLLECTION:
               value: canonical_memory_atoms
               category: memory_rollout
-            MEMORY_V3_CURSOR_SECRET_VERSION:
-              value: prod-v1
-              category: memory_rollout
             POSTHOG_HOST:
               category: telemetry
               value: https://us.posthog.com
@@ -7139,10 +7107,10 @@ environments:
               value: enabled
               category: config
             BATCH_PIPELINE_BACKLOG_RELEASE_STATE:
-              value: open
+              value: closed
               category: config
             BATCH_PIPELINE_BACKLOG_RELEASE_RATE_PER_HOUR:
-              value: '1000'
+              value: '100'
               category: config
             BATCH_PIPELINE_BACKLOG_RELEASE_REACH_SECONDS:
               value: '0'

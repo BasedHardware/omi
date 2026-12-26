@@ -13,7 +13,8 @@ import 'package:omi/providers/transcription_pending_conversations.dart';
 
 import '../helpers/transcription_hold_wire.dart';
 
-Future<AppLocalizations> _pump(WidgetTester tester, Future<ReprocessResult> Function(String) reprocess) async {
+Future<AppLocalizations> _pump(WidgetTester tester, Future<ReprocessResult> Function(String) reprocess,
+    {ServerConversation? conversation}) async {
   final provider = ConversationProvider(
     conversationListFetcher: () async => (items: <ServerConversation>[], ok: true),
     isSignedIn: () => true,
@@ -27,7 +28,7 @@ Future<AppLocalizations> _pump(WidgetTester tester, Future<ReprocessResult> Func
         supportedLocales: AppLocalizations.supportedLocales,
         home: Scaffold(
           body: SyncedConversationListItem(
-            conversation: heldListRow(),
+            conversation: conversation ?? heldListRow(),
             date: DateTime.utc(2026, 11, 17),
             conversationIdx: 0,
             showReprocess: true,
@@ -59,6 +60,24 @@ void main() {
     expect(find.text(l10n.somethingWentWrong), findsNothing);
     await tester.pumpAndSettle(const Duration(seconds: 5));
     // The expiry timer must not outlive the test body.
+    TranscriptionPendingConversations.reset();
+  });
+
+  testWidgets('a reprocess of a recording the server gave up on promises no summary', (tester) async {
+    final l10n = await _pump(
+      tester,
+      (id) => reProcessConversationServer(id, send: (_) async => heldJsonResponse(409, heldReprocess409Body)),
+      conversation: ServerConversation.fromJson({
+        ...heldListRowJson(),
+        'transcription_wait': 'failed',
+        'structured': {...heldListRowJson()['structured'] as Map<String, dynamic>, 'title': 'Venue planning'},
+      }),
+    );
+    await tester.tap(find.byIcon(Icons.refresh_outlined));
+    await tester.pump();
+    expect(find.text(l10n.summaryTranscriptionFailedTitle), findsOneWidget);
+    expect(find.text(l10n.summaryTranscriptionPendingBody), findsNothing);
+    await tester.pumpAndSettle(const Duration(seconds: 5));
     TranscriptionPendingConversations.reset();
   });
 

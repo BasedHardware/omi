@@ -52,6 +52,7 @@ from routers.listen.local_preview import (
     batch_only_live_path,
     note_deferred_stream_closed,
     record_cloud_live_saved_seconds,
+    preview_status_fields,
     rescind_local_preview,
     restore_non_preview_path,
 )
@@ -292,6 +293,11 @@ def _get_lc3() -> Any:
 def _strip_capture_word_ranges(segments: List[Dict[str, Any]]) -> None:
     for segment in segments:
         segment.pop(CAPTURE_WORD_RANGES_KEY, None)
+
+
+def _owner_refused(request: Any) -> bool:
+    refused = getattr(request, 'owner_access_refused', None)
+    return refused is not None and refused.is_set() is True
 
 
 class ListenReceiver(ReplayFilterMixin):
@@ -1945,7 +1951,7 @@ class ListenReceiver(ReplayFilterMixin):
                 self._replay_tail_bytes = 0
                 self._window_replay_cutoff_sample = window_ring.finalized_sample
             elif isinstance(previous, ReplayTailSocket):
-                self._replay_live_tail.extendleft(reversed(previous.take_tail()))
+                self._replay_live_tail.extendleft(reversed(previous.take_tail(epoch)))
                 self._replay_tail_bytes = sum(len(packet.data) for packet in self._replay_live_tail)
             retire = getattr(previous, 'retire_for_replay', None)
             if (window_ring is not None or planned_idle) and callable(retire):
@@ -2043,6 +2049,8 @@ class ListenReceiver(ReplayFilterMixin):
     async def _process_photo(self, image_b64: str, temporary_id: str) -> None:
         photo_id = str(uuid.uuid4())
         await self.host.asend_event(PhotoProcessingEvent(temp_id=temporary_id, photo_id=photo_id))
+        if _owner_refused(self.host.request):
+            return
         try:
             description = await describe_image(self.host.request.uid, image_b64)
             discarded = not description or not description.strip()
@@ -2057,6 +2065,8 @@ class ListenReceiver(ReplayFilterMixin):
         )
 
     async def _handle_image_chunk(self, payload: Dict[str, Any]) -> None:
+        if _owner_refused(self.host.request):
+            return
         chunk = ImageChunkEnvelope.model_validate(payload)
         self._cleanup_expired_image_chunks()
         if chunk.id not in self.image_chunks:
@@ -2428,7 +2438,7 @@ class ListenReceiver(ReplayFilterMixin):
         # without a consumer nothing ever drains these per-channel buffers. Appending regardless (the
         # old behavior) left them growing for the whole session (~64 KB/s for stereo) until the
         # worker ran out of memory, taking every co-located live session down with it.
-        if self.host.audio_bytes_send is not None:
+        if self.host.audio_bytes_send is not None and not _owner_refused(request):
             self.channel_mix_buffers[channel_index].extend(pcm)
             decision = decide_multi_channel_mix(
                 self.channel_mix_buffers, audio_bytes_enabled=self.host.audio_bytes_send is not None
@@ -2481,7 +2491,7 @@ class ListenReceiver(ReplayFilterMixin):
                 state.first_audio_byte_timestamp = custom_stt_clock_origin(segments, time.time())
             self._enqueue_stt_segments(segments, provider=provider or 'custom')
         elif kind == 'local_preview_engine_unavailable':
-            if rescind_local_preview(self.host, payload):
+            if rescind_local_preview(self.host, payload) and not self.host.local_preview_batch:
                 restore_non_preview_path(self)
                 attach_watched_stream(self)
         elif kind == 'speaker_assigned':
@@ -2514,8 +2524,7 @@ class ListenReceiver(ReplayFilterMixin):
                 await self.host.asend_event(
                     MessageServiceStatusEvent(
                         status='mobile_batch_admission',
-                        mobile_standard_batch=local_preview,
-                        local_preview=True if local_preview else None,
+                        **preview_status_fields(self.host, local_preview),
                         end_silence_seconds=capture_end_silence_seconds(),
                     )
                 )
@@ -2807,6 +2816,8 @@ class ListenReceiver(ReplayFilterMixin):
                             if self.host.state.current_conversation_id == previous:
                                 raise RuntimeError('End checkpoint successor unavailable')
                             self._end_checkpoint_owner = None
+                        if _owner_refused(request):
+                            break  # The close is on its way to the phone; sound that still arrives goes nowhere.
                         operation = ReceiveOperation.RESERVE
                         session = getattr(self.host, 'pusher_audio_session', None)
                         reservation = (
@@ -2992,6 +3003,8 @@ class ListenReceiver(ReplayFilterMixin):
                                         raise asyncio.CancelledError
                                     operation = ReceiveOperation.STT
                                     await self._flush_stt_buffer(buffer)
+                                if _owner_refused(request):
+                                    break  # Refused while this frame waited: it is not passed on either.
                                 operation = ReceiveOperation.PUSHER
                                 if self.host.audio_bytes_send is not None:
                                     if self.capture_timeline_v2 or self.capture_timeline_spans:
@@ -3037,6 +3050,8 @@ class ListenReceiver(ReplayFilterMixin):
                                 buffer.extend(decoded)
                                 operation = ReceiveOperation.STT
                                 await self._flush_stt_buffer(buffer)
+                            if _owner_refused(request):
+                                break
                             operation = ReceiveOperation.PUSHER
                             if self.host.audio_bytes_send is not None:
                                 self.host.audio_bytes_send(

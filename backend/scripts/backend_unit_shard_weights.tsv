@@ -351,7 +351,6 @@ tests/unit/test_modulate_empty_frame_send_loop.py	6.3
 tests/unit/test_messaging_adapters.py	6.2
 tests/unit/test_firestore_runtime_witnesses.py	6.2
 tests/unit/test_dev_ask_endpoint.py	6.2
-tests/unit/test_legacy_retirement_env.py	6.2
 tests/unit/test_conversations_status_filter_cap.py	6.1
 tests/unit/test_batch_pipeline_shadow.py	6.0
 tests/unit/test_live_embedding_l4_charts.py	6.0
@@ -1072,7 +1071,6 @@ tests/unit/test_batch_provider_failover.py	2.5
 tests/unit/test_urlmap_route_rules_planners.py	2.5
 tests/unit/test_messaging_launch_hardening.py	2.5
 tests/unit/test_batch_pipeline_cohort_config.py	2.5
-tests/unit/test_edge_storm_preparation.py	2.5
 tests/unit/test_summary_auto_retry.py	2.5
 tests/unit/test_first_week_summary.py	2.5
 tests/unit/test_x_connector_hardening.py	2.5
@@ -1296,7 +1294,6 @@ tests/unit/test_legacy_memory_surface_inventory.py	2.1
 tests/unit/test_fair_use_async.py	2.1
 tests/unit/test_batch_pipeline_followup_push.py	2.1
 tests/unit/test_batch_pipeline_validation_disposition.py	2.1
-tests/unit/test_soak_check.py	2.1
 tests/unit/test_memory_outbox_worker.py	2.1
 tests/unit/test_direct_transcript_search.py	2.1
 tests/unit/test_atomic_apply.py	2.1

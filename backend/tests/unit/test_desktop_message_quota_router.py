@@ -87,6 +87,9 @@ def _make_client():
     auth.get_current_user_uid = lambda: 'test-uid'
     auth.with_rate_limit = lambda func, _policy: func
 
+    chat_file = _install_module('utils.other.chat_file', ModuleType('utils.other.chat_file'))
+    chat_file.delete_session_files = MagicMock()
+
     sys.modules.pop('routers.chat_sessions', None)
     spec = importlib.util.spec_from_file_location('routers.chat_sessions', BACKEND_DIR / 'routers' / 'chat_sessions.py')
     module = importlib.util.module_from_spec(spec)

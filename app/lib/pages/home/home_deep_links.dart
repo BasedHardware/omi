@@ -434,5 +434,5 @@ Future<void> _prepareChat(BuildContext context, String? id) async {
   if (appId.isNotEmpty) selectedApp = await appProvider.getAppFromId(appId);
   appProvider.setSelectedChatAppId(appId);
   await messageProvider.refreshMessages();
-  if (messageProvider.messages.isEmpty) messageProvider.sendInitialAppMessage(selectedApp);
+  messageProvider.greetIfEmpty(selectedApp);
 }

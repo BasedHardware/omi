@@ -1386,6 +1386,31 @@ def test_user_reprocess_preserves_results_and_returns_generic_app_failure(monkey
     assert exc_info.value.status_code == 500
 
 
+@pytest.mark.parametrize(
+    'preferred,answer,expected',
+    [
+        # No default template: an automatic refresh asked for nothing, so nothing is cleared.
+        (False, 'unused', [('other-app', 'OTHER TEMPLATE'), ('selected-app', 'OLD SELECTED')]),
+        (True, RuntimeError('synthetic outage'), [('other-app', 'OTHER TEMPLATE'), ('selected-app', 'OLD SELECTED')]),
+        (True, '  ', [('other-app', 'OTHER TEMPLATE'), ('selected-app', 'OLD SELECTED')]),
+        (True, 'NEW SELECTED', [('selected-app', 'NEW SELECTED'), ('other-app', 'OTHER TEMPLATE')]),
+    ],
+)
+def test_automatic_refresh_keeps_template_summaries_until_new_text_replaces_them(preferred, answer, expected):
+    selected = _make_mock_app('selected-app', 'SelectedApp')
+    _setup_trigger_apps_mocks(preferred_app_id=selected.id if preferred else None, available_apps=[selected])
+    conv = _make_trigger_conversation()
+    conv.apps_results = _prior_results()
+
+    app_result_mock, p2, p4, p5, p6 = _trigger_apps_context()
+    app_result_mock.side_effect = answer if isinstance(answer, Exception) else [answer]
+    p2 = patch.object(process_conversation, 'get_available_apps', return_value=[selected])
+    with p2, p4, p5, p6:
+        process_conversation.trigger_conversation_apps('user-automatic', conv, is_reprocess=True)
+
+    assert [(r.app_id, r.content) for r in conv.apps_results] == expected
+
+
 def test_first_party_only_never_runs_or_reads_the_preferred_app():
     """summary-v2 F3: "Summarize with Omi" must not run the Redis preferred template."""
     import sys
@@ -2069,9 +2094,9 @@ def test_lazy_worker_uses_settled_notes_without_regenerating_them(monkeypatch):
     )
     lazy_enrichment.enrich_settled('uid', 'c', 'en')
     lazy_enrichment.enrich_settled('uid', 'c', 'en')
-    memory.assert_called_once_with(
-        'uid', completed, effect_source=process_conversation.UndeletedConversation(completed.id)
-    )
+    memory.assert_called_once()
+    assert memory.call_args.args == ('uid', completed)
+    assert memory.call_args.kwargs['effect_source'] == process_conversation.UndeletedConversation(completed.id)
     tasks.assert_called_once()
     vectors.assert_called_once()
     notes.assert_not_called()

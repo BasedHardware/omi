@@ -11,6 +11,8 @@ from database import memories
 from database import memory_source_index as msi
 from utils.memory import memory_service as service_mod
 from database import owner_data_registry
+from database.legal_holds import LegalHoldActive, LegalHoldAuthorityUnavailable
+from tests.unit.fixtures.canonical_memory_fakes import _FakeTransaction
 
 UID = 'index-owner'
 INDEX_PATH = ('users', UID, 'memory_state', msi.DOC)
@@ -86,6 +88,19 @@ class _Collection:
         return _Ref(self.db, self.path + (name,))
 
 
+class _Transaction(_FakeTransaction):
+    def _begin(self, retry_id=None):
+        super()._begin(retry_id)
+        self.updates = []
+
+    def update(self, ref, data):
+        self.updates.append((ref, data))
+
+    def _commit(self):
+        for ref, data in self.updates:
+            ref.update(data)
+
+
 class _Db:
     def __init__(self):
         self.docs = {}
@@ -98,6 +113,9 @@ class _Db:
     def collection(self, name):
         return _Collection(self, (name,))
 
+    def transaction(self):
+        return _Transaction(self)
+
     @staticmethod
     def write_option(*, last_update_time):
         return SimpleNamespace(last_update_time=last_update_time)
@@ -109,6 +127,8 @@ def _record(memory_id, conversation_id=None, evidence=()):
             id=memory_id,
             conversation_id=conversation_id,
             evidence=[SimpleNamespace(source_type=kind, source_id=source) for kind, source in evidence],
+            edited=False,
+            manually_added=False,
         )
     )
 
@@ -196,6 +216,7 @@ def test_retraction_still_cleans_up_rows_of_an_indexed_donor(world, monkeypatch)
     monkeypatch.setattr(service_mod, 'retract_conversation_sourced_memories', lambda *a, **k: None)
     monkeypatch.setattr(service_mod, '_purge_required_canonical_projections', lambda *a, **k: None)
     monkeypatch.setattr(service_mod, 'purge_stale_review_conflicts_for_memories', lambda *a, **k: None)
+    monkeypatch.setattr(service_mod, 'read_canonical_memory_item', lambda *a, **k: None)
     monkeypatch.setattr(service_mod, '_delete_historical_privacy_overrides', lambda *a, **k: None)
     monkeypatch.setattr(
         service_mod.HistoricalMemoryAdapter, 'cleanup', staticmethod(lambda uid, mid, **k: cleaned.append(mid))
@@ -210,6 +231,86 @@ def test_retraction_still_cleans_up_rows_of_an_indexed_donor(world, monkeypatch)
     assert world.history.scans == 2  # the fresh donor built the index; the named donor still scanned
     assert cleaned == ['legacy-1']
     assert overrides == [['legacy-1']]
+
+
+def test_detaching_a_kept_row_removes_the_conversation_and_what_was_extracted_from_it(world):
+    path = ('users', UID, 'memories', 'legacy-1')
+    world.db.docs[path] = {
+        'id': 'legacy-1',
+        'content': 'I live in Brooklyn',
+        'edited': True,
+        'conversation_id': 'conv-old',
+        'memory_id': 'conv-old',
+        'headline': 'Lives in Boston',
+        'arguments': {'city': 'Boston'},
+        'capture_device_ids': ['pendant-1'],
+        'evidence': [
+            {'evidence_id': 'ev-1', 'source_type': 'conversation', 'source_id': 'conv-old'},
+            {'evidence_id': 'ev-2', 'source_type': 'conversation', 'source_id': 'conv-other'},
+        ],
+    }
+
+    memories.detach_conversation(UID, 'legacy-1', 'conv-old', gate_token=None, firestore_client=world.db)
+
+    row = world.db.docs[path]
+    assert row['content'] == 'I live in Brooklyn'
+    assert row['capture_device_ids'] == ['pendant-1']  # the other conversation still backs the row
+    assert [entry['evidence_id'] for entry in row['evidence']] == ['ev-2']
+    assert 'conv-old' not in str(row) and 'Boston' not in str(row)
+
+
+def test_detaching_a_kept_row_leaves_its_link_to_another_conversation(world):
+    path = ('users', UID, 'memories', 'legacy-1')
+    world.db.docs[path] = {
+        'id': 'legacy-1',
+        'conversation_id': 'conv-other',
+        'capture_device_ids': ['pendant-1'],
+        'evidence': [{'evidence_id': 'ev-1', 'source_type': 'conversation', 'source_id': 'conv-old'}],
+    }
+
+    memories.detach_conversation(UID, 'legacy-1', 'conv-old', gate_token=None, firestore_client=world.db)
+
+    assert world.db.docs[path]['conversation_id'] == 'conv-other'
+    assert world.db.docs[path]['evidence'] == []
+    assert world.db.docs[path]['capture_device_ids'] == []
+
+
+@pytest.mark.parametrize(
+    'gate_token, hold, refusal', [('lost', False, LegalHoldAuthorityUnavailable), (None, True, LegalHoldActive)]
+)
+def test_detaching_without_authority_writes_nothing(world, gate_token, hold, refusal):
+    path = ('users', UID, 'memories', 'legacy-1')
+    world.db.docs[path] = {'id': 'legacy-1', 'conversation_id': 'conv-old'}
+    if hold:
+        world.db.docs[('legal_holds', UID)] = {'schema_version': 'legal_hold.v1', 'issuer': 'admin', 'active': True}
+
+    with pytest.raises(refusal):
+        memories.detach_conversation(UID, 'legacy-1', 'conv-old', gate_token=gate_token, firestore_client=world.db)
+
+    assert world.db.docs[path]['conversation_id'] == 'conv-old'
+
+
+def test_detaching_a_kept_encrypted_row_keeps_it_encrypted(world):
+    path = ('users', UID, 'memories', 'legacy-1')
+    plain = {
+        'id': 'legacy-1',
+        'content': 'I live in Brooklyn',
+        'conversation_id': 'conv-old',
+        'data_protection_level': 'enhanced',
+        'evidence': [
+            {'evidence_id': 'ev-1', 'source_type': 'conversation', 'source_id': 'conv-old'},
+            {'evidence_id': 'ev-2', 'source_type': 'conversation', 'source_id': 'conv-other'},
+        ],
+    }
+    world.db.docs[path] = memories._encrypt_memory_data(plain, UID)
+
+    memories.detach_conversation(UID, 'legacy-1', 'conv-old', gate_token=None, firestore_client=world.db)
+
+    row = world.db.docs[path]
+    assert 'Brooklyn' not in str(row) and 'conv-other' not in str(row)
+    read = memories._prepare_memory_for_read(dict(row), UID)
+    assert read['content'] == 'I live in Brooklyn'
+    assert [entry['source_id'] for entry in read['evidence']] == ['conv-other']
 
 
 def test_a_write_that_can_add_a_source_invalidates_the_index(world):

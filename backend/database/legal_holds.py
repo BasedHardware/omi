@@ -681,6 +681,12 @@ def assert_destructive_operation_transaction(
         raise LegalHoldAuthorityUnavailable("destructive operation transaction lacks gate authority")
 
 
+def assert_legal_hold_inactive_transaction(transaction: Any, client: Any, *, uid: str) -> None:
+    """Refuse an erase that runs without the exclusive gate once a hold has landed."""
+    hold_ref = _document(client, f"{LEGAL_HOLDS_COLLECTION}/{uid}")
+    _assert_hold_inactive(hold_ref.get(transaction=transaction))
+
+
 def assert_no_destructive_operation_transaction(
     transaction: Any,
     client: Any,

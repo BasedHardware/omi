@@ -22,6 +22,7 @@ from prometheus_client import Counter, Gauge, Histogram
 
 from utils.observability.reasons import (
     BacklogChoiceOutcome,
+    HeldLiveGapOutcome,
     HeldRecoverySkipOutcome,
     ReasonFamily,
     StagingRetryOutcome,
@@ -109,6 +110,16 @@ RECOVERY_SKIPPED = Counter(
     'out_of_scope owner or lane, unknown_origin hold metadata, text_out_of_scope, '
     'or not_paid (a Free owner, by design)',
     ['outcome'],
+)
+LIVE_GAP_FILES = Counter(
+    'omi_held_content_live_gap_files',
+    'Held files refused because the live lane owns their conversation, by whether that lane stored the same minutes',
+    ['outcome'],
+)
+LIVE_GAP_SECONDS = Counter(
+    'omi_held_content_live_gap_seconds',
+    'Seconds of those files; part=lost is what the live lane lacks, and stays 0 for a file that was not compared',
+    ['outcome', 'part'],
 )
 BACKLOG_CHOICE_SOURCES = ('manual', 'trial', 'conversion')
 RELEASE_DECISIONS = (
@@ -238,6 +249,12 @@ for _source in BACKLOG_CHOICE_SOURCES:
         )
 for _outcome in HeldRecoverySkipOutcome:
     RECOVERY_SKIPPED.labels(outcome=reason_label(ReasonFamily.HELD_CONTENT, _outcome, HeldRecoverySkipOutcome))
+for _outcome in HeldLiveGapOutcome:
+    LIVE_GAP_FILES.labels(outcome=reason_label(ReasonFamily.HELD_CONTENT, _outcome, HeldLiveGapOutcome))
+    for _part in ('all', 'lost'):
+        LIVE_GAP_SECONDS.labels(
+            outcome=reason_label(ReasonFamily.HELD_CONTENT, _outcome, HeldLiveGapOutcome), part=_part
+        )
 for _outcome in TemporaryFileReason:
     TEMPORARY_FILES.labels(reason=reason_label(ReasonFamily.HELD_CONTENT, _outcome, TemporaryFileReason))
 for _outcome in PACING_OUTCOMES:
@@ -254,9 +271,9 @@ for _reason in ('read', 'schedule'):
     COHORT_REFRESH_FAILURES.labels(reason=_reason)
 
 
-def _inc(counter, **labels) -> None:
+def _inc(counter, amount: float = 1, **labels) -> None:
     try:
-        counter.labels(**labels).inc() if labels else counter.inc()
+        counter.labels(**labels).inc(amount) if labels else counter.inc(amount)
     except Exception:
         logger.warning('event=held_content_metric outcome=dropped')
 
@@ -316,6 +333,13 @@ def record_recovery(result: str) -> None:
 
 def record_recovery_skipped(outcome: str) -> None:
     _inc(RECOVERY_SKIPPED, outcome=reason_label(ReasonFamily.HELD_CONTENT, outcome, HeldRecoverySkipOutcome))
+
+
+def record_live_gap(outcome: str, seconds: float, lost: float) -> None:
+    label = reason_label(ReasonFamily.HELD_CONTENT, outcome, HeldLiveGapOutcome)
+    _inc(LIVE_GAP_FILES, outcome=label)
+    _inc(LIVE_GAP_SECONDS, seconds, outcome=label, part='all')
+    _inc(LIVE_GAP_SECONDS, lost, outcome=label, part='lost')
 
 
 def record_release(decision: str) -> None:

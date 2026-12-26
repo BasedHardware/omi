@@ -21,6 +21,7 @@ from tests.unit.test_merge_keeps_skipped_audio import (
     run_merge,
     set_metadata,
     store_damaged_projection,
+    store_framed_projection,
     tone,
     world,  # noqa: F401 (fixture)
 )
@@ -556,6 +557,95 @@ def everything(archives):
         for bucket in (archives.private, archives.regional)
         for blob in bucket.list_blobs('')
     }
+
+
+def forbid_merge_route_writes(monkeypatch):
+    def unexpected_write(*args, **kwargs):
+        pytest.fail('a framed merge must not reserve or publish a raw-live route')
+
+    monkeypatch.setattr(raw_live_route_writes, 'reserve', unexpected_write)
+    monkeypatch.setattr(raw_live_route_writes, 'publish', unexpected_write)
+
+
+@pytest.mark.parametrize('level', ['standard', 'enhanced'])
+@pytest.mark.parametrize('percent', ['0', '100'])
+def test_framed_merge_uses_private_storage_and_preserves_other_regional_sound(
+    two_archives, monkeypatch, level, percent
+):
+    private, regional = two_archives.private, two_archives.regional
+    really_delete(private, monkeypatch)
+    monkeypatch.setattr(raw_live_route_writes, 'delete_conversation_routes', MagicMock())
+    original = store_framed_projection(private, 'a', START, level, noise[0], noise[1])
+    assert original.bucket == regional.name
+    # Same source, folder and time, but a different capture and manifest.
+    other = raw(regional, START, noise[2], root='root', level=level)
+    manifest = regional.blob(other.metadata['custody_manifest_path'])
+    hidden = {
+        f'raw-live/{other.name.split("/", 2)[2]}': other.data,
+        f'audio-outbox/{manifest.name.split("/", 2)[2]}': manifest.data,
+    }
+    before = heard('a')
+    monkeypatch.setenv('AUDIO_CUSTODY_FRAMED_PERCENT', percent)
+    forbid_merge_route_writes(monkeypatch)
+    routes_before = set(two_archives.db.rows)
+    for source, cid, target in [('a', 'b', 'merged'), ('merged', 'c', 'again')]:
+        assert merge.perform_merge_async(
+            UID, [source, cid], reprocess=False, merge_job_id=target, merge_lease_epoch=1, merge_target_id=target
+        )
+        assert heard(target) == before
+        assert not any(name.split('/')[2] == source for _, name in everything(two_archives))
+        (projection,) = private.list_blobs(f'chunks/{UID}/{target}/')
+        receipt = json.loads(projection.metadata['framed_receipt'])
+        assert receipt['bucket'] == private.name
+        assert set(two_archives.db.rows) == routes_before
+        assert not regional.list_blobs('')
+        assert [blob.name for blob in private.list_blobs(f'raw-live/{UID}/{target}/')] == [receipt['path']]
+        assert audio_outbox.read_pcm(UID, audio_outbox.AudioReceipt(**receipt)) == noise[0] + noise[1]
+        aside = f'audio-outbox/{UID}/{target}/set-aside/{regional.name}/'
+        copies = private.list_blobs(f'audio-outbox/{UID}/{target}/')
+        copies.remove(private.blob(receipt['manifest_path']))
+        assert {blob.name.removeprefix(aside): blob.data for blob in copies} == hidden
+
+
+def test_framed_merge_retry_reuses_published_regional_destination_read_only(two_archives, monkeypatch, caplog):
+    private = two_archives.private
+    store_framed_projection(private, 'a', START, 'enhanced', noise[0], noise[1])
+    # A merge worker from before the update published the target, then stopped before source deletion.
+    prior = store_framed_projection(private, 'merged', START, 'enhanced', noise[0], noise[1])
+    assert prior.bucket == two_archives.regional.name
+    before = everything(two_archives)
+    forbid_merge_route_writes(monkeypatch)
+    assert run_merge(private, caplog)[0] is True
+    assert everything(two_archives) == before
+    assert heard('merged') == heard('a')
+
+
+def test_framed_merge_retry_keeps_sources_if_regional_destination_is_pending(two_archives, monkeypatch, caplog):
+    private = two_archives.private
+    source = store_framed_projection(private, 'a', START, 'standard', noise[0], noise[1])
+    path = source.path.replace('/a/', '/merged/')
+    raw_live_route_writes.reserve(UID, 'merged', path, lambda: two_archives.regional.name)
+    before = everything(two_archives)
+    forbid_merge_route_writes(monkeypatch)
+    assert run_merge(private, caplog)[0] is False
+    private.delete_source.assert_not_called()
+    assert everything(two_archives) == before
+
+
+def test_framed_merge_preserves_a_different_manifest_generation(world, monkeypatch, caplog):
+    source = store_framed_projection(world, 'a', START, 'standard', noise[0], noise[1])
+    manifest = world.blob(source.manifest_path)
+    publish = merge.upload_projection
+
+    def replace_after_publish(*args, **kwargs):
+        publish(*args, **kwargs)
+        manifest.generation += 1
+        manifest.data = b'another generation'
+
+    monkeypatch.setattr(merge, 'upload_projection', replace_after_publish)
+    assert run_merge(world, caplog)[0] is True
+    (held,) = world.list_blobs(f'audio-outbox/{UID}/merged/set-aside/')
+    assert held.data == b'another generation'
 
 
 @pytest.mark.parametrize('regional', [True, False])

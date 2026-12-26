@@ -11,7 +11,7 @@ from utils.conversations.layer import read_product as read_product_conversation
 from fastapi import HTTPException
 from typing import Any, Callable
 from utils import external_polling_cache as polling_cache
-from utils.conversations import transcribing_hold
+from utils.conversations import history_gate, transcribing_hold
 from utils.conversations.structured_defaults import project_structured_defaults
 from utils.daily_summary_read_contract import redact_daily_summary_memories_dict
 
@@ -77,7 +77,7 @@ def read_conversation_item(
             raise HTTPException(status_code=404, detail="Conversation ID not found or unknown conversation sub-route")
 
         # Filter out locked conversations
-        if conversation.get('is_locked', False):
+        if conversation.get('is_locked', False) or history_gate.hides(uid, conversation):
             status = 404
             returned_count = 0
             raise HTTPException(status_code=404, detail="Conversation ID not found or unknown conversation sub-route")

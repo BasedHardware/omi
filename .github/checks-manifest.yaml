@@ -411,6 +411,11 @@ checks:
     triggers: ["plugins/omi-plugin-sdk/**", "plugins/main.py", "plugins/scripts/check_plugin_boundaries.py", "plugins/test_plugin_boundaries.py"]
     lanes: ["local", "ci"]
     reason: "omi-plugin-sdk stays models-only (its FastAPI helpers were removed July 2026) and the legacy plugins/main.py route surface stays frozen"
+  - id: plugin-log-content
+    command: ["python3", "plugins/test_log_line_contents.py"]
+    triggers: ["plugins/**/*.py", "web/personas-open-source/src/app/api/store-facts/route.ts"]
+    lanes: ["local", "ci"]
+    reason: "plugin log lines carry ids, counts and lengths"
   - id: whoop-measurements-tests
     command: ["python3", "plugins/omi-whoop-app/test_main.py"]
     triggers: ["plugins/omi-whoop-app/**"]
