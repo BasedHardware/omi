@@ -354,8 +354,8 @@ class PipelineActivationCapture
   /// Capture changed: a capture start asks for the recogniser again (a capture end drops it), and a
   /// capture stop lets it go. Only an edge counts. A capture end can reach the recogniser before
   /// capture's own state moves (a session roll ends the preview first), so a state still reading
-  /// "recording" never re-admits it; a capture that rolls with no stop in between keeps the
-  /// server's words only until its next start.
+  /// "recording" never re-admits it. An update of the Omi that is already recording is no end: the
+  /// recogniser goes on. A roll to another Omi keeps the server's words only until its next start.
   void _onCaptureChange() {
     if (!_listening) return;
     final capturing = _capture.capturingForLiveWords;
