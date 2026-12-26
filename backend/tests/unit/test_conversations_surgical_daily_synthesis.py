@@ -130,19 +130,21 @@ def test_gate_admits_a_visible_conversation():
     assert not relevance_content.exclude_from_derived('synthetic-uid', row, consumer='memories')
 
 
-def test_gate_reaches_l1_admission_and_summary_eligibility(monkeypatch):
+@pytest.mark.parametrize('hidden', [False, True])
+def test_gate_reaches_l1_admission_and_summary_eligibility(monkeypatch, hidden):
     long_text = ' '.join(['word'] * 200)
     row = {
         'v3_derived': True,
-        'home_hidden': True,
-        'kind': 'conversation',
+        'home_hidden': hidden,
+        'kind': 'conversation' if hidden else 'bystander',
         'transcript_segments': [segment(long_text, is_user=True)],
     }
     assert l1_admission.skip_reason(row) == l1_admission.NOISE
     assert summary_eligible(row) is False
     off(monkeypatch, v3_config.R20261026_02_GATE_ENV)
     assert l1_admission.skip_reason(row) is None
-    assert summary_eligible(row) is True
+    # A hidden card cannot start a summary even with the life graph gate disabled.
+    assert summary_eligible(row) is (not hidden)
 
 
 @pytest.mark.parametrize('fields', [{'home_hidden': True}, {'kind': 'media'}, {'kind': 'background'}])

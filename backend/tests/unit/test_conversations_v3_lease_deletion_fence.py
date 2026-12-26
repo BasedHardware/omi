@@ -267,7 +267,6 @@ async def test_summary_prepare_returns_403_when_lease_refuses_for_deletion(stric
             'llm_preemptible': True,
         }
     monkeypatch.setattr(summary, 'fresh', lambda _row: False)
-    monkeypatch.setattr(summary, 'summary_eligible', lambda _row: True)
     monkeypatch.setattr(summary, 'paid_notes_refused', lambda _uid, _row: False)
     monkeypatch.setattr(summary, 'background_flex_retry_enabled', lambda: promote_llm)
 
