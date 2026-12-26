@@ -76,6 +76,19 @@ void main() {
     ]);
   });
 
+  testWidgets('Arabic punctuation, semicolons and pasted lines separate new terms', (tester) async {
+    final provider = _RefusingUserProvider();
+    addTearDown(provider.dispose);
+    const input = ' الرياض، جدة؛؛ دبي；New York;Paris\nTokyo\r\nBerlin\rOslo ';
+
+    await _addTypedWords(tester, provider, input);
+
+    expect(provider.added, [
+      ['الرياض', 'جدة', 'دبي', 'New York', 'Paris', 'Tokyo', 'Berlin', 'Oslo'],
+    ]);
+    expect(_fieldText(tester), input);
+  });
+
   testWidgets('words already in the list clear the field without an error', (tester) async {
     final provider = _RefusingUserProvider(vocabulary: ['Omi', 'Callie']);
     addTearDown(provider.dispose);

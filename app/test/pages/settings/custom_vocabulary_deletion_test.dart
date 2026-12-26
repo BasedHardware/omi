@@ -90,6 +90,40 @@ void main() {
     await SharedPreferencesUtil.init();
   });
 
+  for (final language in ['en', 'ar']) {
+    testWidgets('a long saved term stays removable on a narrow screen with large text ($language)', (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(320, 568);
+      tester.platformDispatcher.textScaleFactorTestValue = 3.2;
+      tester.platformDispatcher.localesTestValue = [Locale(language)];
+      addTearDown(tester.view.resetDevicePixelRatio);
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+      addTearDown(tester.platformDispatcher.clearLocalesTestValue);
+
+      final word = language == 'ar' ? 'الرياض،جدة،دبي،' * 20 : 'x' * 500;
+      final userProvider = _VocabularyUserProvider(['Orchid', word, 'Cedar']);
+      final captureProvider = _CaptureSpy();
+      addTearDown(userProvider.dispose);
+      addTearDown(captureProvider.dispose);
+      await _openPage(tester, userProvider, captureProvider);
+
+      final context = tester.element(find.text(word));
+      expect(Directionality.of(context), language == 'ar' ? TextDirection.rtl : TextDirection.ltr);
+      final remove = find.byTooltip(AppLocalizations.of(context).removeVocabularyWord(word));
+      await tester.ensureVisible(remove);
+      await tester.pumpAndSettle();
+      expect(remove.hitTestable(), findsOneWidget);
+      await tester.tap(remove);
+      await tester.pump(const Duration(seconds: 1));
+      await tester.pumpAndSettle();
+
+      expect(userProvider.removeRequests, [word]);
+      expect(userProvider.transcriptionVocabulary, ['Orchid', 'Cedar']);
+      expect(find.text(word), findsNothing);
+    });
+  }
+
   testWidgets('a word removed right before going back is still removed', (tester) async {
     final userProvider = _VocabularyUserProvider(['Omi', 'Callie']);
     final captureProvider = _CaptureSpy();

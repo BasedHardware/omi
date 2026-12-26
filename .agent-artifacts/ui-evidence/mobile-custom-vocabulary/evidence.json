@@ -1,0 +1,26 @@
+{
+  "version": 1,
+  "images": [
+    {
+      "file": "001-mobile-ios-before.png",
+      "platform": "mobile-ios",
+      "description": "The long entry pushes its remove button offscreen on an iPhone 16e simulator. Debug stripes mark the overflow.",
+      "captured_by": "agent",
+      "source": "screencapture"
+    },
+    {
+      "file": "002-mobile-ios-after.png",
+      "platform": "mobile-ios",
+      "description": "The same saved entry with its remove button visible.",
+      "captured_by": "agent",
+      "source": "screencapture"
+    },
+    {
+      "file": "003-mobile-ios-arabic-large-text.png",
+      "platform": "mobile-ios",
+      "description": "The remove button stays on the left in Arabic at the largest iOS text size.",
+      "captured_by": "agent",
+      "source": "screencapture"
+    }
+  ]
+}
