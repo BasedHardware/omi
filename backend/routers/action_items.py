@@ -797,9 +797,6 @@ def get_action_item(action_item_id: str, uid: str = Depends(auth.get_current_use
     """Get a specific action item by ID."""
     action_item = _get_valid_action_item(uid, action_item_id)
 
-    if not action_item:
-        raise HTTPException(status_code=404, detail="Action item not found")
-
     return ActionItemResponse(**action_item)
 
 
@@ -813,8 +810,6 @@ def update_action_item(
     """Update an action item."""
     # Check if action item exists
     existing_item = _get_valid_action_item(uid, action_item_id)
-    if not existing_item:
-        raise HTTPException(status_code=404, detail="Action item not found")
 
     proposed_goal_id = request.goal_id if 'goal_id' in request.model_fields_set else existing_item.get('goal_id')
     proposed_workstream_id = (
@@ -894,8 +889,6 @@ def toggle_action_item_completion(
     """Mark an action item as completed or uncompleted."""
     # Check if action item exists
     existing_item = _get_valid_action_item(uid, action_item_id)
-    if not existing_item:
-        raise HTTPException(status_code=404, detail="Action item not found")
 
     # Update completion status
     success = action_items_db.mark_action_item_completed(uid, action_item_id, completed)

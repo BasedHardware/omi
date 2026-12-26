@@ -11,6 +11,7 @@ from utils.conversations.v3.outline import device_sync_landing
 SOURCE_FENCE_FIELDS = (
     'recording',
     'deleted',
+    policy.OWNER_DELETED,
     'discarded',
     'deleted_spans',
     'sync_merged_into',

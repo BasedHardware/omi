@@ -40,6 +40,10 @@ def purge_plugin_user_state(uid: str, data_plane: Any) -> None:
     """Erase both copies. Errors propagate so the account wipe retries."""
     # Redis first: in dual mode the plugins service adopts Redis-only values
     # into a missing Firestore doc, which would resurrect it.
+    # Each disable atomically settles a counted install and removes its retry key
+    # from enabled_plugins. Never bulk-delete that index ahead of settlement.
+    for app_id in redis_db.get_enabled_apps(uid):
+        redis_db.disable_app(uid, app_id)
     redis_db.r.delete(*legacy_redis_keys(uid), *(f'{record}:{uid}' for record in DELIVERY_RECORDS))
     data_plane.collection(COLLECTION).document(uid).delete()
 

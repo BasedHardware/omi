@@ -70,6 +70,9 @@ def write(transaction, prepared, result, now):
         raise ValueError('original receipts require full authoritative completion')
     stamp = datetime.fromtimestamp(now, timezone.utc)
     expires = stamp + timedelta(days=LEDGER_RETENTION_DAYS)
+    # Silence counters cover the entire job even on a member's receipt.
+    if prepared and result.get('no_recoverable_speech_segments'):
+        result = {**result, 'archive_total_segments': result['total_segments']}
     for intake_ref, content_ref, member, target in prepared:
         transaction.update(intake_ref, {'coalesce_target': target, 'expires_at': expires})
         transaction.update(

@@ -305,7 +305,11 @@ class InertAddAppProvider extends AddAppProvider {
   }
 
   @override
-  Future<void> getAppCapabilities() async {}
+  Future<void> getAppCapabilities() async {
+    // Without any, the form is held back as "not loaded".
+    capabilities = [AppCapability(title: 'Chat', id: 'chat')];
+  }
+
   @override
   Future<void> getPaymentPlans() async {}
 }

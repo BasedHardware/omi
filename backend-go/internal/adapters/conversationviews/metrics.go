@@ -21,7 +21,7 @@ type ReadMetrics struct {
 	forwardedTotal *prometheus.CounterVec
 }
 
-// forwardedReasons are the refusals of a plain detail read that Python answers instead.
+// forwardedReasons are the refusals of a detail read or status poll that Python answers instead.
 func forwardedReasons() []string { return []string{reasonEnrichmentOwed, reasonPairingUnknown} }
 
 // deferredReason reports the refusals a URL-map rule can keep off Go, by route: offset > 0
@@ -80,7 +80,7 @@ func NewReadMetrics(reg prometheus.Registerer) (*ReadMetrics, error) {
 		}, []string{"fault"}),
 		forwardedTotal: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Name: "omi_apid_conversation_detail_fallback_total",
-			Help: "Admitted plain detail reads handed to Python, by reason.",
+			Help: "Admitted detail reads and status polls handed to Python, by reason.",
 		}, []string{"reason"}),
 	}
 	for _, c := range []prometheus.Collector{m.refusedTotal, m.deferredTotal, m.truncatedTotal, m.homeFaultTotal, m.forwardedTotal} {

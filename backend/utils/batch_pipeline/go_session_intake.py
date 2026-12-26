@@ -450,8 +450,6 @@ def _submit_admitted(uid, upload, total_files, lane, journal, byok=False, allowa
     backfill = journal.pop('backfill', None)
     if backfill and not backfill.enabled(uid):
         return None
-    if 'claim_deadline' in journal:
-        admit_by = min(admit_by, journal.pop('claim_deadline'))
     grant = allowance_claim() if callable(allowance_claim) else allowance_claim
     external = bool(journal)  # Step 0 owners send no content journal
     if external:
@@ -550,6 +548,7 @@ async def admit_session_upload(
     content_id=None,
     backfill=None,
     wal_target=None,
+    v3_required=False,
     byok=False,
     client_platform=None,
     allowance_claim=None,
@@ -740,6 +739,10 @@ async def admit_session_upload(
         # Same v3 admission as Python's projection, or admitted owners get legacy duplicates.
         if await run_blocking(db_executor, v3_triggers.admits_new, uid, {'source': source or 'omi'}):
             facts['v3'] = True
+        elif v3_required:
+            return sync_unavailable_response('go_v3_closed')
+        if backfill:
+            facts |= backfill.capture_facts()
         if facts:
             upload.bind_capture(facts)
         if not session_cohort_contains(uid, established=True):
@@ -749,11 +752,6 @@ async def admit_session_upload(
             if not journal or not backfill.enabled(uid):
                 return sync_unavailable_response('go_cohort_closed')
             journal['backfill'] = backfill
-            if backfill.generation is not None:
-                bucket, journal['claim_deadline'] = await run_blocking(
-                    db_executor, store.prepare_go, uid, upload.keys()
-                )
-                upload.bind_journal(bucket, store.claim_token)
         if journal and not content_id:
             return sync_unavailable_response('go_content_missing')
         try:

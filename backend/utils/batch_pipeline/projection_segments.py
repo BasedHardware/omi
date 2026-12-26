@@ -16,7 +16,7 @@ class ProjectionSegmentOverCap(ValueError):
     """A grouped transcript segment spans more than the two-hour capture limit."""
 
 
-def projection_segments(item, binding, payload, *, batch_segment_id=None, policy=None, owners=None):
+def projection_segments(item, binding, payload, *, batch_segment_id=None, policy=None, owners=None, go=False):
     duration = float(payload['audio_seconds'])
     if (
         not 0 < duration <= MAX_CAPTURE_DURATION_SECONDS
@@ -29,7 +29,7 @@ def projection_segments(item, binding, payload, *, batch_segment_id=None, policy
     words = bounded_projection_words(payload['words'], duration)
     # The existing final-pass aligner abstains in diarization gaps; the existing
     # prerecorded grouper supplies the same sentence/segment shapes as sync.
-    aligned = align_projection_words(words, payload, item.segment_id)
+    aligned = align_projection_words(words, payload, item.segment_id, go=go)
     # Vendor words already carry the vendor's labels; with its turns they join
     # the same unit scope, centroids and conversation resolver as GPU units.
     vendor_turns = vendor_speaker_authority(payload)

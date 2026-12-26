@@ -179,38 +179,63 @@ void main() {
     });
   });
 
-  test('without the server the phone keeps no live Watch sound, and the copy the Watch sends later is uploaded',
-      () async {
+  group('what a Watch records reaches the server', () {
     final watch = BtDevice(id: 'apple-watch', name: 'Apple Watch', type: DeviceType.appleWatch, rssi: 0);
-    final link = world.deviceConnection = _WatchLink();
-    world.connected = false;
-    await world.controller.streamDeviceRecording(device: watch);
-    expect(world.controller.isStreamingDevice, isTrue);
-    for (var i = 0; i < 50; i++) {
-      link.emitAudio();
+    Future<void> listen() async {
+      final link = world.deviceConnection = _WatchLink();
+      await world.controller.streamDeviceRecording(device: watch);
+      expect(world.controller.isStreamingDevice, isTrue);
+      for (var i = 0; i < 50; i++) {
+        link.emitAudio();
+      }
+      await world.settle();
     }
-    await world.settle();
-    final phone = world.wal.syncs.phone;
-    expect(await phone.getAllWals(), isEmpty);
 
-    // As WatchRecordingInbox stores a file of the Watch: the sound, then the receipt.
-    final start = world.clock.now().millisecondsSinceEpoch ~/ 1000;
-    const session = '0123456789abcdef0123456789abcdef';
-    final name = 'audio_omibatchwatch${session}s0_pcm16_16000_1_fs160_$start.bin';
-    await File('${directory.path}/$name').writeAsBytes(encodeWalFrames(List.filled(100, List.filled(320, 0))));
-    await File('${directory.path}/.watch-receipts/$name')
-        .create(recursive: true)
-        .then((receipt) => receipt.writeAsString(jsonEncode({
-              'metadata': {'version': 1, 'sessionID': session, 'segment': 0, 'startedAt': start, 'ownerUID': 'owner'},
-              'digest': 'a' * 64,
-            })));
-    await NativeRecordingIntake(phone, directory: () async => directory).scan();
-    final copy = phone.nativeWalForFileName(name)!;
-    expect(copy.status, WalStatus.miss, reason: 'waits for its upload');
-    expect(copy.holdForUser, isFalse);
+    /// As WatchRecordingInbox stores a file of the Watch: the sound, then the receipt.
+    Future<String> watchFile(int start) async {
+      const session = '0123456789abcdef0123456789abcdef';
+      final name = 'audio_omibatchwatch${session}s0_pcm16_16000_1_fs160_$start.bin';
+      await File('${directory.path}/$name').writeAsBytes(encodeWalFrames(List.filled(100, List.filled(320, 0))));
+      await File('${directory.path}/.watch-receipts/$name')
+          .create(recursive: true)
+          .then((receipt) => receipt.writeAsString(jsonEncode({
+                'metadata': {'version': 1, 'sessionID': session, 'segment': 0, 'startedAt': start, 'ownerUID': 'owner'},
+                'digest': 'a' * 64,
+              })));
+      return name;
+    }
 
-    world.connected = true;
-    await phone.syncAll();
-    expect(world.uploads.attempts.expand((upload) => upload.fileNames), contains(name));
+    Future<void> expectUploaded(String name) async {
+      final phone = world.wal.syncs.phone;
+      await NativeRecordingIntake(phone, directory: () async => directory).scan();
+      final copy = phone.nativeWalForFileName(name)!;
+      expect(copy.status, WalStatus.miss, reason: 'waits for its upload');
+      expect(copy.holdForUser, isFalse);
+      world.connected = true;
+      await phone.syncAll();
+      expect(world.uploads.attempts.expand((upload) => upload.fileNames), contains(name));
+    }
+
+    int now() => world.clock.now().millisecondsSinceEpoch ~/ 1000;
+
+    test('without the server the phone keeps no live sound, and the copy the Watch sends later is uploaded', () async {
+      world.connected = false;
+      await listen();
+      expect(await world.wal.syncs.phone.getAllWals(), isEmpty);
+      await expectUploaded(await watchFile(now()));
+    });
+
+    test('the app is killed and opened again during a recording: the whole copy is uploaded', () async {
+      final start = now();
+      await listen();
+      world.killProcess();
+      await world.elapse(const Duration(seconds: 20));
+      await world.reconstructProcess();
+      // Linked again, but the iPhone hands on no live sound of a recording that began before.
+      world.deviceConnection = _WatchLink();
+      await world.controller.streamDeviceRecording(device: watch);
+      await world.settle();
+      await expectUploaded(await watchFile(start));
+    });
   });
 }

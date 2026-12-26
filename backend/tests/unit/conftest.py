@@ -43,7 +43,7 @@ snapshot_guarded_protobuf_modules(origin="tests/unit/conftest.py")
 def _use_libyaml_for_safe_loads():
     """Parse ``yaml.safe_load``/``safe_load_all`` with libyaml when PyYAML was built with it.
 
-    Pure-Python tokenization of ``deploy/runtime_env.yaml`` alone costs about a third of the
+    Pure-Python tokenization of the runtime manifest alone costs about a third of the
     1.0 s per-test CPU limit. ``CSafeLoader`` shares SafeLoader's resolver and constructor and
     raises the same ``yaml.YAMLError`` subclasses; only message wording and end-of-file marks differ.
     """
@@ -442,3 +442,13 @@ def public_dns(monkeypatch):
         'utils.http_client.socket.getaddrinfo',
         lambda host, port, *args, **kwargs: [(socket.AF_INET, socket.SOCK_STREAM, 6, '', ('93.184.216.34', 0))],
     )
+
+
+@pytest.fixture
+def nothing_deleted(monkeypatch):
+    """The account never deleted a conversation: for suites whose rows do not come from a store."""
+    from utils.conversations import media_disclosure
+
+    monkeypatch.setattr(media_disclosure, 'get_firestore_client', MagicMock)
+    monkeypatch.setattr(media_disclosure, 'deleted_ids', lambda uid, ids, **kwargs: set())
+    monkeypatch.setattr(media_disclosure, 'has_markers', lambda uid, **kwargs: False)

@@ -613,7 +613,7 @@ actor MemoryStorage {
       {
         // Another record owns this backendId — delete our local duplicate
         if existing.id != record.id {
-          try record.delete(database)
+          try Self.dropDuplicate(record, of: existing, in: database)
           return
         }
       }
@@ -645,7 +645,7 @@ actor MemoryStorage {
         .fetchOne(database),
         existing.id != record.id
       {
-        try record.delete(database)
+        try Self.dropDuplicate(record, of: existing, in: database)
         return
       }
 
@@ -732,6 +732,7 @@ actor MemoryStorage {
         throw MemoryStorageError.recordNotFound
       }
       record.deleted = true
+      record.deletePending = true
       record.updatedAt = Date()
       try record.update(database)
     }
@@ -777,7 +778,7 @@ actor MemoryStorage {
       let db = try await ensureInitialized()
       try await db.write { database in
         try database.execute(
-          sql: "UPDATE memories SET deleted = 1, updatedAt = ? WHERE backendId = ?",
+          sql: "UPDATE memories SET deleted = 1, deletePending = 1, updatedAt = ? WHERE backendId = ?",
           arguments: [Date(), backendId]
         )
       }
@@ -786,6 +787,37 @@ actor MemoryStorage {
       HomeKnowledgeCountInvalidation.post()
     }
   }
+  /// Server ids of memories the user deleted here that the server has not confirmed.
+  func getPendingDeleteBackendIds() async throws -> [String] {
+    let db = try await ensureInitialized()
+    return try await db.read { database in
+      try String.fetchAll(
+        database, sql: "SELECT backendId FROM memories WHERE deletePending = 1 AND backendId IS NOT NULL ORDER BY id")
+    }
+  }
+
+  /// The server no longer has this memory, so nothing is left to send.
+  func settlePendingDelete(backendId: String) async throws {
+    let db = try await ensureInitialized()
+    try await db.write { database in
+      try database.execute(
+        sql: "UPDATE memories SET deletePending = 0 WHERE backendId = ?", arguments: [backendId])
+    }
+  }
+
+  /// A sync can insert the server's copy before the create receipt arrives. Keep
+  /// that copy, but not visible if the user deleted this one in the meantime.
+  private static func dropDuplicate(_ record: MemoryRecord, of existing: MemoryRecord, in database: Database) throws {
+    if record.deletePending {
+      var survivor = existing
+      survivor.deleted = true
+      survivor.deletePending = true
+      survivor.updatedAt = Date()
+      try survivor.update(database)
+    }
+    try record.delete(database)
+  }
+
   /// Restore a soft-deleted memory addressed by either a backend ID or a
   /// surfaced `local_<rowid>` placeholder. Used by undo/delete-failure paths;
   /// callers must requery the active tier scope instead of appending directly
@@ -799,6 +831,7 @@ actor MemoryStorage {
           throw MemoryStorageError.recordNotFound
         }
         record.deleted = false
+        record.deletePending = false
         record.updatedAt = Date()
         try record.update(database)
       }
@@ -808,7 +841,7 @@ actor MemoryStorage {
       let db = try await ensureInitialized()
       try await db.write { database in
         try database.execute(
-          sql: "UPDATE memories SET deleted = 0, updatedAt = ? WHERE backendId = ?",
+          sql: "UPDATE memories SET deleted = 0, deletePending = 0, updatedAt = ? WHERE backendId = ?",
           arguments: [Date(), backendId]
         )
       }
@@ -843,8 +876,8 @@ actor MemoryStorage {
       var removedIds: [String] = []
       for var record in candidates {
         guard let backendId = record.backendId, !keep.contains(backendId) else { continue }
+        // `updatedAt` stays put so a memory the server returns again can come back.
         record.deleted = true
-        record.updatedAt = Date()
         try record.update(database)
         removedIds.append(backendId)
       }

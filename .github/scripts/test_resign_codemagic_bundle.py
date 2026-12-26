@@ -322,6 +322,37 @@ class WorkflowTests(unittest.TestCase):
         self.assertEqual(erase["if"], "always()")
         self.assertIn('rm -rf "$RUNNER_TEMP"/upload-key.*', erase["run"])
 
+    def test_probe_is_pinned_and_only_measures_a_copy_after_key_cleanup(self):
+        probe = self.steps["Measure ARM64 compatibility on a copy"]
+        self.assertEqual(probe["if"], "${{ success() && !inputs.upload }}")
+        self.assertIs(probe["continue-on-error"], True)
+        self.assertNotIn("env", probe)
+        steps = self.job["steps"]
+        self.assertLess(steps.index(self.steps["Erase the key file"]), steps.index(probe))
+        run = probe["run"]
+        self.assertRegex(run, r"(?m)^pin=[0-9a-f]{40}$")
+        self.assertEqual(len(re.findall(r"[0-9a-f]{64}  \$work/", run)), 2)
+        self.assertLess(run.rindex("sha256sum -c"), run.index("python3 -I"))
+        self.assertIn('cp "$bundle" "$work/copy.aab"', run)
+        self.assertIn('python3 -I "$work/check_arm64_bundle.py" "$work/copy.aab"', run)
+
+    def test_probe_fetch_failure_warns_and_reports_unchanged_hash(self):
+        probe = self.steps["Measure ARM64 compatibility on a copy"]
+        with tempfile.TemporaryDirectory() as tmp:
+            bundle = Path(tmp) / "bundle/app-prod-release.aab"
+            bundle.parent.mkdir()
+            bundle.write_bytes(b"original signed file")
+            digest = hashlib.sha256(bundle.read_bytes()).hexdigest()
+            summary = Path(tmp) / "summary"
+            env = dict(os.environ, RUNNER_TEMP=tmp, GITHUB_STEP_SUMMARY=str(summary), TMPDIR=tmp)
+            script = "curl() { return 22; }\n" + probe["run"]
+            result = subprocess.run(["bash", "-c", script], env=env, text=True, capture_output=True)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("::warning::ARM64 probe inconclusive", result.stdout)
+            self.assertIn(f"before={digest} after={digest}", summary.read_text())
+            self.assertEqual(bundle.read_bytes(), b"original signed file")
+            self.assertEqual(set(Path(tmp).iterdir()), {bundle.parent, summary})
+
     def test_inputs_reach_the_shell_only_as_variables(self):
         for step in self.job["steps"]:
             self.assertNotIn("${{", step.get("run", ""))

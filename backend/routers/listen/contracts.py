@@ -102,6 +102,9 @@ class ListenRequest:
     # handshake only: the server never verifies the engine from here.
     local_preview: bool = False
     listen_edge: bool = False
+    # The account check refused this owner, so no more sound may be taken from the phone. Narrower than
+    # owner_persistence_blocked, which is also set while the check itself is unavailable: that recording goes on.
+    owner_access_refused: asyncio.Event = field(default_factory=asyncio.Event)
 
 
 @dataclass

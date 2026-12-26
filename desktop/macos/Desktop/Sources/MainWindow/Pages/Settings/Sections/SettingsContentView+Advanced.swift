@@ -269,9 +269,8 @@ extension SettingsContentView {
                 aiChatWorkingDirectory = url.path
                 chatProvider?.aiChatWorkingDirectory = url.path
                 Task { await chatProvider?.discoverClaudeConfig() }
-                if chatProvider?.workingDirectory == nil {
-                  chatProvider?.workingDirectory = url.path
-                }
+                // Unconditional, as in the AI Chat pane: a second choice must replace the first.
+                chatProvider?.workingDirectory = url.path
               }
             }
             .buttonStyle(OmiButtonStyle(.primary, size: .compact))

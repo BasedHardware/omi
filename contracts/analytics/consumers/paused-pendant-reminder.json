@@ -1,0 +1,19 @@
+{
+  "id": "paused-pendant-reminder",
+  "kind": "question",
+  "owner": "Goal: Churn",
+  "question": "Do the paused-pendant experiment's events arrive for the selected mobile namespace and build?",
+  "query": "contracts/analytics/consumers/paused-pendant-reminder-presence.sql",
+  "events": [
+    "pausedOmiReminderEnrolled",
+    "pausedOmiReminderNotified",
+    "pausedOmiReminderTapped",
+    "pausedOmiReminderResumed",
+    "pausedOmiReminderRecorded"
+  ],
+  "namespace_property": "$app_namespace",
+  "dimensions": [
+    "arm"
+  ],
+  "zero_policy": "No events are expected before the server rule starts. Enrolled, Resumed and Recorded cover both arms; Notified and Tapped are the test arm only."
+}

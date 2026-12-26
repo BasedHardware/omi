@@ -54,6 +54,14 @@ def test_source_preconditions_positions_and_fields_are_preserved():
     assert control.update.fields['ready'].boolean_value is False
 
 
+def test_parking_a_recording_does_not_stamp_it_but_mixed_content_still_does():
+    fields = dict(v3_pending=Value(boolean_value=False), v3_owner_deleted=Value(boolean_value=True))
+    source = update(**fields)
+    assert writer.augment_home_writes([source]) == [source]
+    mixed = update(**fields, deleted=Value(boolean_value=True))
+    assert 'home_source_version' in writer.augment_home_writes([mixed])[0].update.fields
+
+
 def test_prepare_home_only_writes_do_not_dirty_themselves():
     source = update(home_display=Value(string_value='sealed'), home_prepared=Value(boolean_value=True))
     assert writer.augment_home_writes([source]) == [source]

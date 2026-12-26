@@ -17,6 +17,9 @@ final class ConversationDisplayStateTests: XCTestCase {
     title: String = "",
     status: ConversationStatus = .completed,
     homeStep: String? = nil,
+    tileState: String? = nil,
+    wait: String? = nil,
+    admission: String? = nil,
     isLocked: Bool = false,
     segments: [TranscriptSegment] = [],
     deferred: Bool = false,
@@ -45,6 +48,9 @@ final class ConversationDisplayStateTests: XCTestCase {
       language: nil,
       status: status,
       homeStep: homeStep,
+      tileState: tileState,
+      transcriptionWaitState: wait,
+      transcriptionAdmission: admission,
       discarded: false,
       deleted: false,
       isLocked: isLocked,
@@ -98,13 +104,136 @@ final class ConversationDisplayStateTests: XCTestCase {
 
   // MARK: - Processing
 
-  func test_serverTranscriptionHold_preservesTitleWithoutSummaryStallReprocess() {
-    let conv = makeConversation(title: "Transcribing…", status: .processing)
-    XCTAssertEqual(conv.status, .processing)
-    XCTAssertEqual(conv.displayState, .titled("Transcribing…"))
-    XCTAssertEqual(conv.displayTitle, "Transcribing…")
+  private func today(_ hour: Int, _ minute: Int) throws -> Date {
+    try XCTUnwrap(Calendar.current.date(bySettingHour: hour, minute: minute, second: 0, of: Date()))
+  }
+
+  func test_twoRecordingsStillTranscribing_areNamedByTheirOwnTimes() throws {
+    let rows = [
+      makeConversation(title: "Transcribing…", status: .processing, startedAt: try today(9, 5)),
+      makeConversation(title: "Transcribing…", status: .processing, startedAt: try today(14, 30)),
+    ]
+    XCTAssertEqual(rows.map(\.displayTitle), ["Recording at 9:05 AM", "Recording at 2:30 PM"])
+    XCTAssertTrue(rows.allSatisfy { $0.displayState == .awaitingTranscription(.transcribing) })
+  }
+
+  func test_twoFailedRecordingsWithoutAName_areNamedByTheirOwnTimes() throws {
+    let rows = [
+      makeConversation(homeStep: "failed", startedAt: try today(9, 5)),
+      makeConversation(title: "Couldn't transcribe", homeStep: "failed", startedAt: try today(14, 30)),
+    ]
+    XCTAssertEqual(rows.map(\.displayTitle), ["Recording at 9:05 AM", "Recording at 2:30 PM"])
+    XCTAssertEqual(makeConversation(title: "Kickoff", homeStep: "failed").displayTitle, "Kickoff")
+  }
+
+  /// A row leaves out a time its title gives and a length nobody knows.
+  func test_titleThatSaysTheStartTime_andLengthThatIsNotKnown() throws {
+    let start = try today(9, 5)
+    XCTAssertTrue(makeConversation(status: .processing, startedAt: start).titleSaysStartTime)
+    XCTAssertTrue(makeConversation(title: "Recording · 9:05 AM", startedAt: start).titleSaysStartTime)
+    XCTAssertFalse(makeConversation(title: "Recording · 2:05 PM", startedAt: start).titleSaysStartTime)
+    XCTAssertFalse(makeConversation(title: "Kickoff", startedAt: start).titleSaysStartTime)
+    XCTAssertNil(makeConversation(startedAt: start).knownDuration)
+  }
+
+  /// The server projects a late or held transcript as `home_step: failed` under a completed status,
+  /// and answers 409 to a reprocess of any of these.
+  func test_recordingWithoutATranscript_saysWhyAndNeverOffersReprocess() {
+    let cases: [(wait: String?, admission: String?, step: String?, expected: ConversationTranscriptionWait)] = [
+      ("overdue", nil, "failed", .delayed),
+      ("failed", nil, "failed", .failed),
+      ("failed", nil, nil, .failed),
+      (nil, nil, nil, .failed),
+      ("failed", "processing", "transcribing", .transcribing),
+      ("failed", "allowance_held", "failed", .held),
+      ("overdue", nil, nil, .delayed),
+      ("overdue", "allowance_held", "failed", .held),
+      (nil, "allowance_held", nil, .held),
+      ("overdue", "processing", "transcribing", .transcribing),
+      (nil, nil, "transcribing", .transcribing),
+    ]
+    for row in cases {
+      let conv = makeConversation(
+        title: "Couldn't transcribe", homeStep: row.step, wait: row.wait, admission: row.admission)
+      XCTAssertEqual(conv.displayState, .awaitingTranscription(row.expected), "\(row)")
+      XCTAssertFalse(conv.canReprocess, "\(row)")
+      XCTAssertFalse(conv.canSummarizeWithApps, "\(row)")
+      XCTAssertFalse(conv.showsSummaryProcessing, "\(row)")
+      XCTAssertNotEqual(conv.displayTitle, "Couldn't transcribe", "\(row)")
+    }
+  }
+
+  func test_untitledRecordingStillTranscribing_isNotTimedAsAStuckSummary() {
+    // The list says so in `home_step`; the detail, which carries none, in `tile_state`.
+    for conv in [
+      makeConversation(status: .processing, homeStep: "transcribing"),
+      makeConversation(status: .processing, tileState: "transcribing"),
+    ] {
+      XCTAssertEqual(conv.displayState, .awaitingTranscription(.transcribing))
+      XCTAssertFalse(ConversationProcessingBanner.offersReprocess(conversation: conv, phase: .stalled))
+    }
+    XCTAssertEqual(
+      makeConversation(status: .processing, homeStep: "writing_notes", tileState: "transcribing").displayState,
+      .processing)
+  }
+
+  /// Opening a recording replaces its row with the detail, which carries no Home step.
+  func test_unresolvedRecordingStillNeedsAttentionWithoutItsHomeStep() {
+    XCTAssertTrue(makeConversation(wait: "failed").needsAttention)
+    XCTAssertTrue(makeConversation(wait: "overdue").needsAttention)
+    XCTAssertFalse(makeConversation(homeStep: "ready", wait: "failed").needsAttention)
+    XCTAssertFalse(makeConversation(status: .processing, homeStep: "transcribing").needsAttention)
+  }
+
+  func test_unknownStatusClaimsNothingAndOffersNothing() throws {
+    let conv = makeConversation(status: .unknown, startedAt: try today(9, 5))
+    XCTAssertEqual(conv.displayState, .unknown)
+    XCTAssertEqual(conv.displayTitle, "Recording at 9:05 AM")
     XCTAssertFalse(conv.canReprocess)
-    XCTAssertTrue(conv.isAwaitingTranscription)
+    XCTAssertFalse(conv.canSummarizeWithApps)
+    XCTAssertFalse(conv.showsSummaryProcessing)
+    XCTAssertFalse(conv.needsAttention)
+    XCTAssertFalse(ConversationProcessingBanner.offersReprocess(conversation: conv, phase: .stalled))
+  }
+
+  /// A list row omits its transcript; only a detail can come back without one.
+  func test_completedWithoutATranscript_isNamedByItsTimeAndOffersNoApps() throws {
+    let row = makeConversation(startedAt: try today(9, 5))
+    XCTAssertEqual(row.displayTitle, "Recording at 9:05 AM")
+    XCTAssertTrue(row.canSummarizeWithApps)
+    var detail = row
+    detail.transcriptSegmentsIncluded = true
+    XCTAssertEqual(detail.displayTitle, "Recording at 9:05 AM")
+    XCTAssertFalse(detail.canSummarizeWithApps)
+    XCTAssertTrue(makeConversation(segments: [segment("hi there")]).canSummarizeWithApps)
+    XCTAssertTrue(makeConversation(title: "Kickoff").canSummarizeWithApps)
+  }
+
+  func test_unknownTranscriptionValuesFallThroughToTheStatus() {
+    let conv = makeConversation(status: .processing, homeStep: "polishing", wait: "soon", admission: "queued")
+    XCTAssertEqual(conv.displayState, .processing)
+    XCTAssertFalse(conv.needsAttention)
+  }
+
+  func test_readyOutlineShowsItsTitle_andProcessingKeepsAnExistingName() {
+    let ready = makeConversation(title: "Kickoff", status: .processing, homeStep: "ready")
+    XCTAssertEqual(ready.displayState, .titled("Kickoff"))
+    let rerun = makeConversation(title: "Kickoff", status: .processing, homeStep: "writing_notes")
+    XCTAssertEqual(rerun.displayState, .processing)
+    XCTAssertEqual(rerun.displayTitle, "Kickoff")
+  }
+
+  func test_transcriptTimingCopyKeepsTheTranscriptionWait() {
+    let late = makeConversation(tileState: "transcribing", wait: "overdue", admission: "allowance_held")
+    let retimed = late.onAudioClock(segments: [], startedAt: Date(timeIntervalSince1970: 100))
+    XCTAssertEqual(retimed.transcriptionWait, .held)
+    XCTAssertEqual(retimed.transcriptionWaitState, "overdue")
+    XCTAssertEqual(retimed.tileState, "transcribing")
+  }
+
+  func test_serverTranscriptionHold_offersNoSummaryStallReprocess() {
+    let conv = makeConversation(title: "Transcribing…", status: .processing)
+    XCTAssertFalse(conv.canReprocess)
     XCTAssertFalse(conv.showsSummaryProcessing)
     XCTAssertFalse(ConversationProcessingBanner.offersReprocess(conversation: conv, phase: .stalled))
     XCTAssertTrue(
@@ -200,7 +329,6 @@ final class ConversationDisplayStateTests: XCTestCase {
     for status in [ConversationStatus.processing, .merging, .inProgress] {
       let conversation = makeConversation(status: status, homeStep: "failed")
       XCTAssertEqual(conversation.displayState, .failed)
-      XCTAssertEqual(conversation.displayTitle, "Failed to process")
       XCTAssertFalse(conversation.showsSummaryProcessing)
       XCTAssertFalse(conversation.needsProcessingDetailRefresh)
       XCTAssertTrue(conversation.canReprocess)
@@ -209,7 +337,7 @@ final class ConversationDisplayStateTests: XCTestCase {
 
   func test_failedHomeProjectionOverridesTranscriptionAndDeferredWaits() {
     let transcription = makeConversation(title: "Transcribing…", status: .processing, homeStep: "failed")
-    XCTAssertFalse(transcription.isAwaitingTranscription)
+    XCTAssertNil(transcription.transcriptionWait)
     XCTAssertEqual(transcription.displayState, .failed)
     let deferred = makeConversation(status: .processing, homeStep: "failed", deferred: true)
     XCTAssertEqual(deferred.displayState, .failed)
@@ -235,7 +363,6 @@ final class ConversationDisplayStateTests: XCTestCase {
   func test_failedStatus_returnsFailed_andCanReprocess() {
     let conv = makeConversation(status: .failed)
     XCTAssertEqual(conv.displayState, .failed)
-    XCTAssertEqual(conv.displayTitle, "Failed to process")
     XCTAssertTrue(conv.canReprocess, "User should be able to retry a failed conversation")
   }
 

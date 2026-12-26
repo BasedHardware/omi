@@ -100,7 +100,7 @@ const omi: OmiBridgeApi = {
     ipcRenderer.invoke('db:claimConversationForPosting', id, resetAttempts),
   beginUpload: () => ipcRenderer.invoke('uploads:begin'),
   mayUpload: (ticket: number | null) => ipcRenderer.invoke('uploads:may', ticket),
-  endUpload: () => ipcRenderer.invoke('uploads:end'),
+  endUpload: (id: string) => ipcRenderer.invoke('uploads:end', id),
   pauseUploads: () => ipcRenderer.invoke('uploads:pause'),
   resumeUploads: () => ipcRenderer.invoke('uploads:resume'),
   // --- PR8: LiveNotes (local-only AI + manual notes during a live recording) ---

@@ -70,7 +70,15 @@ class _Phone {
   Completer<void>? infoHeld;
   final calls = <String>[];
 
-  bool get records => calls.lastIndexOf('startRecording') > calls.lastIndexOf('stopRecording');
+  /// The Watch's microphone is on.
+  bool records = false;
+
+  /// The Watch recorded when the app was opened again: the iPhone hands on none of its sound, and it does not
+  /// answer a start.
+  bool recordedBeforeLaunch = false;
+
+  /// The app was closed or killed: what its old parts still send reaches nobody.
+  bool appGone = false;
 
   /// A message of the Watch, as the iPhone hands it to the app.
   void watchSays(WidgetTester tester, String method, [List<Object?>? args]) {
@@ -90,8 +98,10 @@ class _Phone {
       ]);
 
   void _answerStart(WidgetTester tester) {
+    if (recordedBeforeLaunch) return;
     switch (answer) {
       case _Answer.started:
+        records = true;
         watchSays(tester, 'onRecordingStarted');
       case _Answer.soundOnly:
         watchSays(tester, 'onAudioChunk', [Uint8List(8), 0, false, 16000.0]);
@@ -117,6 +127,7 @@ class _Phone {
     void answer(String api, MessageCodec<Object?> codec, String method, Object? Function(List<Object?> args) reply) {
       final channel = 'dev.flutter.pigeon.omi_pigeon.$api.$method';
       messenger.setMockMessageHandler(channel, (message) async {
+        if (appGone) return codec.encodeMessage(<Object?>[null]);
         calls.add(method);
         final args = codec.decodeMessage(message) as List<Object?>? ?? const [];
         if (latency > Duration.zero) await Future<void>.delayed(latency);
@@ -134,7 +145,10 @@ class _Phone {
       'checkMainAppMicrophonePermission': () => mic,
       'requestMainAppMicrophonePermission': () => null,
       'startRecording': () => scheduleMicrotask(() => _answerStart(tester)),
-      'stopRecording': () => null,
+      'stopRecording': () {
+        records = false;
+        return null;
+      },
       'requestWatchBatteryUpdate': () => null,
       'getWatchBatteryLevel': () => 80.0,
       'getWatchInfo': () => <String, String>{'name': 'Apple Watch', 'model': 'Watch', 'systemVersion': '27.2'},
@@ -326,6 +340,7 @@ void main() {
   /// The app closes and is opened again: only what it wrote to storage is left.
   Future<void> restart(WidgetTester tester) async {
     await tester.pumpWidget(const SizedBox.shrink());
+    phone.appGone = true;
     devices.dispose();
     onboarding.dispose();
     await tester.runAsync(() async {
@@ -336,6 +351,7 @@ void main() {
       await (await SharedPreferences.getInstance()).reload();
       await SharedPreferencesUtil.init();
     });
+    phone.appGone = false;
     capture = _Capture();
     devices = _Devices()..bindProviders(capture, _Recordings());
     onboarding = OnboardingProvider()..setDeviceProvider(devices);
@@ -564,7 +580,9 @@ void main() {
       await settleRenderFrames(tester, frames: 25);
       expect(devices.connectedDevice?.id, _watchId);
       expect(SharedPreferencesUtil().btDevice.id, _omiId, reason: 'the Watch does not record yet');
-      phone.watchSays(tester, 'onRecordingStarted');
+      phone
+        ..records = true
+        ..watchSays(tester, 'onRecordingStarted');
       await settleRenderFrames(tester, frames: 5);
       phone.watchSays(tester, 'onAudioChunk', [Uint8List(8), 0, false, 16000.0]);
       await settleRenderFrames(tester, frames: 5);
@@ -646,19 +664,72 @@ void main() {
       }
     }
 
-    watchTest('after a restart the saved Watch is asked to record, unless it was stopped on the Watch', (tester) async {
-      for (final byHand in [false, true]) {
-        final connected = await pumpConnectPage(tester);
-        await tapWatch(tester);
-        await settleRenderFrames(tester, frames: 45);
-        expectWatchStreamed(connected);
-        if (byHand) phone.watchSays(tester, 'onRecordingStopped');
-        await tester.pump();
-        phone.calls.clear();
-        await restart(tester);
-        expect(devices.connectedDevice?.id, _watchId);
-        expect(phone.records, !byHand);
+    for (final records in [true, false]) {
+      for (final reachable in [true, false]) {
+        watchTest(
+            'the app opens with a saved Watch that ${records ? 'records' : 'was stopped last week'}, '
+            '${reachable ? 'in' : 'out of'} reach: it is asked nothing', (tester) async {
+          // As an earlier version saved it: nothing says how the last recording ended.
+          await tester.runAsync(() => SharedPreferencesUtil().btDeviceSet(_watchDevice));
+          phone
+            ..records = records
+            ..recordedBeforeLaunch = records
+            ..reachable = reachable
+            ..install(tester);
+          await restart(tester);
+          expect(devices.connectedDevice?.id, reachable ? _watchId : null);
+
+          // Back in the foreground, and a second try by the app itself.
+          tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+          tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+          unawaited(devices.initiateConnection('HomePageWrapper'));
+          await settleRenderFrames(tester, frames: 25);
+          expect(phone.calls, isNot(contains('startRecording')));
+          expect(phone.calls, isNot(contains('stopRecording')));
+          expect(phone.records, records);
+          expect(SharedPreferencesUtil().btDevice.id, _watchId);
+        });
       }
+    }
+
+    watchTest('the app is killed while the Watch it connected records: the recording goes on', (tester) async {
+      final connected = await pumpConnectPage(tester);
+      await tapWatch(tester);
+      await settleRenderFrames(tester, frames: 25);
+      expectWatchStreamed(connected);
+
+      phone
+        ..recordedBeforeLaunch = true
+        ..calls.clear();
+      await restart(tester);
+      expect(devices.connectedDevice?.id, _watchId);
+      expect(phone.calls, isNot(contains('startRecording')));
+      expect(phone.calls, isNot(contains('stopRecording')));
+      expect(phone.records, isTrue);
+    });
+
+    watchTest('the app links a recording Watch again by itself: the recording goes on; Disconnect ends it',
+        (tester) async {
+      final connected = await pumpConnectPage(tester);
+      await tapWatch(tester);
+      await settleRenderFrames(tester, frames: 25);
+      expectWatchStreamed(connected);
+      phone.calls.clear();
+
+      await tester.runAsync(() => _service.recoverConnection(_watchId, shouldRetry: () => true));
+      await settleRenderFrames(tester, frames: 25);
+      phone.reachable = false;
+      await tester.runAsync(() => _service.ensureConnection(_watchId, force: true));
+      phone.reachable = true;
+      await tester.runAsync(() => _service.ensureConnection(_watchId, force: true));
+      await settleRenderFrames(tester, frames: 25);
+      expect(devices.connectedDevice?.id, _watchId);
+      expect(phone.calls, isNot(contains('startRecording')));
+      expect(phone.calls, isNot(contains('stopRecording')));
+      expect(phone.records, isTrue);
+
+      await tester.runAsync(() => _service.disconnectDevice(_watchId, userInitiated: true));
+      expect(phone.records, isFalse);
     });
 
     watchTest('the microphone already refused: Grant and Continue lead to Settings', (tester) async {
@@ -681,13 +752,43 @@ void main() {
       await settleRenderFrames(tester, frames: 10);
     });
 
-    watchTest('a Watch that recorded before says nothing: its sound is the answer', (tester) async {
-      phone.answer = _Answer.soundOnly;
+    watchTest('a Watch that already records is connected by its sound, and its recording is not cut', (tester) async {
+      phone
+        ..answer = _Answer.soundOnly
+        ..records = true;
       final connected = await pumpConnectPage(tester);
       await tapWatch(tester);
       await settleRenderFrames(tester, frames: 25);
       expectWatchStreamed(connected);
+      expect(phone.calls, isNot(contains('stopRecording')));
     });
+
+    for (final heard in [true, false]) {
+      watchTest(
+          'a Watch that already records and is not connected${heard ? '' : ', its sound not handed on,'} goes on '
+          'recording', (tester) async {
+        phone
+          ..answer = _Answer.soundOnly
+          ..recordedBeforeLaunch = !heard
+          ..records = true;
+        capture.stuck = heard;
+        await haveOmi(tester, near: false);
+        final connected = await pumpConnectPage(tester);
+        await tapWatch(tester);
+        await settleRenderFrames(tester, frames: 25);
+        expect(phone.calls, contains('startRecording'));
+        phone.calls.clear();
+        await waitUntilLetGo(tester);
+        expect(find.text(_l10n.appleWatchNotReachable), findsOneWidget);
+        expect(connected, isEmpty);
+        expect(devices.isConnected, isFalse);
+        expect(SharedPreferencesUtil().btDevice.id, _omiId);
+        expect(phone.calls, isNot(contains('stopRecording')));
+        expect(phone.records, isTrue);
+        expect(phone.calls, contains('getWatchInfo'), reason: 'it replaces a start the iPhone still holds');
+        expect(phone.calls, isNot(contains('startRecording')));
+      });
+    }
 
     for (final call in [false, true]) {
       final what = call ? 'an Omi call' : 'a phone recording';

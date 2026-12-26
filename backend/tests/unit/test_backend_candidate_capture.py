@@ -723,6 +723,23 @@ def test_non_desktop_conversation_writes_tasks_and_never_proposes(monkeypatch, s
     assert {item['source'] for item in written} == {'conversation'}
 
 
+def test_non_desktop_reprocess_replaces_the_conversations_previous_tasks(monkeypatch):
+    deleted = []
+    monkeypatch.setattr(process_conversation, 'delete_action_item_vectors_batch', lambda uid, ids: deleted.extend(ids))
+    monkeypatch.setattr(process_conversation, 'upsert_action_item_vectors_batch', lambda *a: None)
+    monkeypatch.setattr(process_conversation, 'submit_with_context', lambda *a, **kw: None)
+    monkeypatch.setattr(process_conversation, 'emit_product_event', lambda **event: None)
+    monkeypatch.setattr(process_conversation.action_items_db, 'get_action_items_by_ids', lambda *a: [])
+    stub_rewrite(monkeypatch, process_conversation, lambda uid, rows: ['new'], removed=[{'id': 'stale-1'}])
+
+    process_conversation._save_action_items(
+        'user-1',
+        _conversation(_action('Send the budget'), source=ConversationSource.phone),
+    )
+
+    assert deleted == ['stale-1']
+
+
 def test_off_mode_still_only_proposes_and_never_reaches_a_writer(monkeypatch):
     # Workflow mode is diagnostic; every authenticated UID uses Candidate. `off`
     # is what the control endpoint reports on its own read failure, and it must

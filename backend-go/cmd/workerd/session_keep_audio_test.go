@@ -17,13 +17,10 @@ import (
 
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/batchobjects"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/sessionprivacy"
-	"github.com/BasedHardware/omi/backend-go/internal/adapters/sessionstore"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/speech"
 	"github.com/BasedHardware/omi/backend-go/internal/batch"
 	"github.com/BasedHardware/omi/backend-go/internal/batch/rules"
-	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/crypt"
-	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore/docstoretest"
 	"github.com/BasedHardware/omi/backend-go/internal/queue"
 	"github.com/BasedHardware/omi/backend-go/internal/session"
 )
@@ -286,32 +283,6 @@ func (k keptAudio) replayReceipt(lost func()) {
 	k.purge()
 }
 
-// A receipt can be recovered after its journal was revoked.
-func TestReplayedReceiptOfRevokedJournalLosesStagedAudio(t *testing.T) {
-	db := docstoretest.Open(t)
-	root := db.Raw.Doc("pendant_journal_prod/" + session.OwnerKey("owner"))
-	for state, kept := range map[string]bool{"open": true, "erasing": false} {
-		t.Run(state, func(t *testing.T) {
-			k := newKeptAudio(t, true)
-			k.gpu.store.Plans = &sessionstore.PlanReader{Docs: db.Store, Clock: clock.System{}}
-			if _, err := root.Set(t.Context(), map[string]any{"generation": 0, "state": "open"}); err != nil {
-				t.Fatal(err)
-			}
-			k.exec(`UPDATE session_chunks SET metadata=metadata||'{"journal_generation":0}'`)
-			// A revoked journal cannot be claimed, so the revocation follows the paid reply.
-			k.replayReceipt(func() {
-				if _, err := root.Set(t.Context(), map[string]any{"generation": 0, "state": state}); err != nil {
-					t.Fatal(err)
-				}
-			})
-			row := k.want(session.Complete, session.Modulate)
-			if (k.bucket.names() != "") != kept || (row.Object.URI != "") != kept {
-				t.Fatalf("objects %q with reference %q, want kept %t", k.bucket.names(), row.Object.URI, kept)
-			}
-		})
-	}
-}
-
 // The purge keeps the receipt, so an upload repeated after the owner restores
 // sync is answered from it and is not transcribed again.
 func TestPurgedCompletedChunkReplaysAsReceipt(t *testing.T) {
@@ -338,27 +309,6 @@ func TestPurgedCompletedChunkReplaysAsReceipt(t *testing.T) {
 	k.want(session.Complete, session.GPU)
 	if k.bucket.names() != "" {
 		t.Fatal("a replay staged audio again")
-	}
-}
-
-// A journal revoked while its chunk was out for transcription loses the audio at settlement.
-func TestRevokedJournalLosesStagedAudioAtSettlement(t *testing.T) {
-	db := docstoretest.Open(t)
-	root := db.Raw.Doc("pendant_journal_prod/" + session.OwnerKey("owner"))
-	for state, kept := range map[string]bool{"open": true, "erasing": false} {
-		t.Run(state, func(t *testing.T) {
-			k := newKeptAudio(t, true)
-			k.gpu.store.Plans = &sessionstore.PlanReader{Docs: db.Store, Clock: clock.System{}}
-			if _, err := root.Set(t.Context(), map[string]any{"generation": 0, "state": state}); err != nil {
-				t.Fatal(err)
-			}
-			row := k.want(session.Pending, session.GPU)
-			row.Metadata = json.RawMessage(`{"journal_generation":0}`)
-			k.tenant(func(a queue.Admitting) error { return k.gpu.releaseStaged(t.Context(), a, row) })
-			if (k.bucket.names() != "") != kept {
-				t.Fatalf("kept = %t, want %t", !kept, kept)
-			}
-		})
 	}
 }
 

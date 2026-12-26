@@ -403,6 +403,7 @@ extension _CaptureUplinkPolicy on CaptureController {
       if (!custody.canHandLiveToNativePark(device.id, provedThrough: cut)) return refusedForNow('proof');
       final codec = _localPreview.pendantCodec;
       final config = buildNativeBleStreamConfig(
+        uid: uid,
         deviceId: device.id,
         codec: codec.toString(),
         sampleRate: mapCodecToSampleRate(codec),

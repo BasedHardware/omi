@@ -1,5 +1,5 @@
 import threading
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, List, Optional, Tuple
 
 from cachetools import TTLCache
 
@@ -98,35 +98,6 @@ def _render_ledger_prompt_context(user_name: Optional[str], rows: List[MemoryDB]
     facts = [row for row in rows if is_prompt_memory_eligible(row)]
     profile = render_bounded_profile(facts, character_budget=PROFILE_CHARACTER_BUDGET)
     return f"Current profile for {user_name or 'the user'}:\n{profile or '(no current slotted facts)'}\n"
-
-
-def safe_create_memory(memory_data: Dict[str, Any]) -> MemoryDB:
-    """Safely create a MemoryDB instance handling legacy categories"""
-    try:
-        return MemoryDB(**memory_data)
-    except Exception as e:
-        # Handle legacy category conversion if needed
-        if 'category' in memory_data and isinstance(memory_data['category'], str):
-            # Make a copy to avoid modifying the original data
-            fixed_data: Dict[str, Any] = dict(memory_data)
-            # Set a default/fallback category if the category is causing issues
-            if 'category' in str(e):
-                # Use a safe default category
-                if memory_data['category'] in [
-                    'core',
-                    'hobbies',
-                    'lifestyle',
-                    'interests',
-                    'work',
-                    'skills',
-                    'learnings',
-                ]:
-                    fixed_data['category'] = 'interesting'
-                else:
-                    fixed_data['category'] = 'system'
-                return MemoryDB(**fixed_data)
-        # If we couldn't fix it, re-raise the exception
-        raise
 
 
 def get_prompt_data(

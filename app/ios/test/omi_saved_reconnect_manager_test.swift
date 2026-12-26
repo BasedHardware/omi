@@ -15,6 +15,8 @@ final class TestCentral {
     var connects = 0
     var disconnects = 0
     var scanning = false
+    /// The services of the running or last scan; nil asked for every advertisement.
+    var scanServices: [CBUUID]? = []
     var startDelays: [Double] = []
     func connect(_ peripheral: TestPeripheral, options: [String: Any]?) {
         connects += 1
@@ -27,7 +29,11 @@ final class TestCentral {
     }
     func retrievePeripherals(withIdentifiers: [UUID]) -> [TestPeripheral] { [] }
     func stopScan() { scanning = false }
-    func scanForPeripherals(withServices: [CBUUID], options: [String: Any]) { scanning = true }
+    func scanForPeripherals(withServices: [CBUUID]?, options: [String: Any]) {
+        scanning = true
+        scanServices = withServices
+    }
+    func retrieveConnectedPeripherals(withServices: [CBUUID]) -> [TestPeripheral] { [] }
 }
 final class TestWorkItem {
     let body: () -> Void
@@ -74,7 +80,11 @@ final class TestFlutterApi {
     var deliveries: [String] = []
     func onBluetoothStateChanged(state: String, completion: (Bool) -> Void) { completion(true) }
     func onStateRestored(peripheralUuids: [String], completion: (Bool) -> Void) { completion(true) }
-    func onPeripheralDiscovered(peripheral: BlePeripheral, completion: (Bool) -> Void) { completion(true) }
+    var discovered: [String] = []
+    func onPeripheralDiscovered(peripheral: BlePeripheral, completion: (Bool) -> Void) {
+        discovered.append(peripheral.uuid)
+        completion(true)
+    }
     func onPeripheralDisconnected(peripheralUuid: String, error: String?, completion: (Result<Void, TestDeliveryError>) -> Void) {
         disconnectReasons.append(error)
         deliveries.append("disconnect")
@@ -110,6 +120,12 @@ final class LimitlessFlashDrainEngine {
     static let shared = LimitlessFlashDrainEngine()
     func onDeviceDisconnected(_ uuid: String) {}
     // Production flash admission is inserted here by the Ruby runner.
+}
+/// What the accessory picker stored about each pendant.
+enum OmiAccessoryMigrationStore {
+    struct Entry { let deviceType: String }
+    static var types: [String: String] = [:]
+    static func classification(for id: String) -> Entry? { types[id].map { Entry(deviceType: $0) } }
 }
 enum OmiBluetoothLaunchDiagnostics { static func record(_ event: String) {} }
 struct TestApplication {
@@ -183,6 +199,7 @@ final class ManagerHarness {
     var diagnosticScanTasks: [String: TestWorkItem] = [:]
     var diagnosticScanStarted: Set<String> = []
     static let reconnectServices = ["19B10000-E8F2-537E-4F6C-D104768A1214"]
+    var knownPendantScanIsUnfiltered = false
     var savedRetryAttempts: [String: Int] = [:]
     var savedRetryTasks: [String: TestWorkItem] = [:]
     var savedSetupRetryAfter: [String: TimeInterval] = [:]
@@ -196,6 +213,7 @@ final class ManagerHarness {
     var isScanning = false
     // A Connect-page presence probe (OmiBleManager.probePresence) holds the scan; none runs here.
     var presenceProbe: (ids: Set<String>, seen: [String: Int])?
+    var presenceProbeWaiters: [([String: Int]) -> Void] = []
     let defaultsSuite = "manager-reconnect-" + UUID().uuidString
     init() {
         reconnectIntent = OmiSavedReconnectIntent(defaults: UserDefaults(suiteName: defaultsSuite)!)
@@ -293,6 +311,87 @@ final class ManagerHarness {
                 precondition(manager.testCentral.startDelays.last == OmiBleConnectionPolicy.savedRetryDelay(attempt: failure),
                              "non-Bee backoff changed")
             }
+        }
+    }
+    /// Some Limitless Pendants advertise the name "Pendant" and company 0xFFFF without a service, so a
+    /// service filter never returns them.
+    static func testLimitlessWithoutServiceIsFound() {
+        let filter = ManagerHarness.reconnectServices.map { CBUUID(string: $0) }
+        defer {
+            TestApplication.state = .background
+            OmiAccessoryMigrationStore.types = [:]
+        }
+        func cacheMiss(type: String, state: TestApplication.State) -> (ManagerHarness, TestPeripheral, String) {
+            let (manager, pendant, uuid) = fixture()
+            manager.peripherals = [:]
+            OmiAccessoryMigrationStore.types = [uuid: type]
+            TestApplication.state = state
+            manager.reconcileSavedReconnect(uuid, source: "cache_miss")
+            precondition(manager.testCentral.scanning && manager.testCentral.connects == 0)
+            return (manager, pendant, uuid)
+        }
+        do {
+            let (manager, pendant, uuid) = cacheMiss(type: "limitless", state: .active)
+            precondition(manager.testCentral.scanServices == nil, "the scan still asked for a service")
+            // A stranger's device is not kept, connected or shown.
+            let stranger = TestPeripheral()
+            for advertisement in [[:], [CBAdvertisementDataServiceUUIDsKey: filter]] as [[String: Any]] {
+                manager.centralManager(manager.testCentral, didDiscover: stranger, advertisementData: advertisement, rssi: -40)
+            }
+            precondition(manager.peripherals.isEmpty && stranger.delegate == nil)
+            precondition(manager.flutterApi?.discovered == [])
+            manager.centralManager(manager.testCentral, didDiscover: pendant, advertisementData: [:], rssi: -60)
+            precondition(manager.testCentral.connects == 1 && manager.peripherals[uuid] === pendant)
+            precondition(manager.testCentral.scanServices == filter, "the wide scan outlived its target")
+        }
+        do {
+            // Five seconds a minute, as before.
+            let (manager, _, _) = cacheMiss(type: "limitless", state: .active)
+            manager.queue.advance(OmiBleConnectionPolicy.savedScanWindow)
+            precondition(!manager.testCentral.scanning)
+            // The next window starts in the background, where iOS answers only a filtered scan.
+            TestApplication.state = .background
+            manager.queue.advance(OmiBleConnectionPolicy.savedScanRest)
+            precondition(manager.testCentral.scanning && manager.testCentral.scanServices == filter)
+        }
+        for (type, state) in [("limitless", TestApplication.State.background), ("omi", .active)] {
+            let (manager, _, _) = cacheMiss(type: type, state: state)
+            precondition(manager.testCentral.scanServices == filter, "\(type) lost its service filter")
+        }
+        do {
+            // The Connect page asks which pendants are near.
+            let manager = ManagerHarness()
+            let pendant = TestPeripheral(), omi = TestPeripheral()
+            OmiAccessoryMigrationStore.types = [pendant.identifier.uuidString: "limitless", omi.identifier.uuidString: "omi"]
+            TestApplication.state = .active
+            var omiNear: [String: Int]?, limitlessNear: [String: Int]?
+            manager.probePresence(ids: [omi.identifier.uuidString], duration: 4) { omiNear = $0 }
+            precondition(manager.testCentral.scanServices == filter)
+            manager.probePresence(ids: [pendant.identifier.uuidString], duration: 4) { limitlessNear = $0 }
+            precondition(manager.testCentral.scanServices == nil)
+            manager.centralManager(manager.testCentral, didDiscover: pendant, advertisementData: [:], rssi: -55)
+            manager.queue.advance(4)
+            precondition(limitlessNear == [pendant.identifier.uuidString: -55] && omiNear == [:])
+            precondition(!manager.testCentral.scanning)
+        }
+        do {
+            // A saved Limitless is lost while a probe for another pendant is already scanning.
+            let (manager, pendant, uuid) = fixture()
+            let omi = TestPeripheral(), stranger = TestPeripheral()
+            manager.peripherals = [:]
+            OmiAccessoryMigrationStore.types = [uuid: "limitless", omi.identifier.uuidString: "omi"]
+            TestApplication.state = .active
+            manager.probePresence(ids: [omi.identifier.uuidString], duration: 4) { _ in }
+            precondition(manager.testCentral.scanServices == filter)
+            manager.reconcileSavedReconnect(uuid, source: "cache_miss")
+            precondition(manager.testCentral.scanServices == nil, "the probe's filter hid the saved pendant")
+            manager.centralManager(manager.testCentral, didDiscover: stranger, advertisementData: [CBAdvertisementDataServiceUUIDsKey: filter], rssi: -40)
+            precondition(manager.peripherals.isEmpty)
+            manager.centralManager(manager.testCentral, didDiscover: pendant, advertisementData: [:], rssi: -60)
+            precondition(manager.testCentral.connects == 1)
+            precondition(manager.testCentral.scanning && manager.testCentral.scanServices == filter, "the probe goes on, filtered")
+            manager.queue.advance(5) // the probe, then the five-second look every connect request starts
+            precondition(!manager.testCentral.scanning)
         }
     }
     /// Apple's accessory picker refuses to open over a live central while the app-wide Bluetooth
@@ -1042,6 +1141,7 @@ final class ManagerHarness {
             precondition(!manager.testCentral.scanning, "retired scan resurrected")
         }
         testBeeLinks()
+        testLimitlessWithoutServiceIsFound()
         testAccessoryPickerCentral()
         print("saved reconnect manager paths passed")
     }

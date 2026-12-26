@@ -18,6 +18,8 @@ from fastapi.testclient import TestClient
 
 from testing.import_isolation import AutoMockModule, stub_modules
 
+pytestmark = pytest.mark.usefixtures('nothing_deleted')
+
 PATH = "/v1/dev/user/conversations"
 NOW = datetime(2026, 1, 1, tzinfo=timezone.utc)
 # database.conversations._UNBUDGETED_HIDDEN_ROW_SKIP_CAP / _HIDDEN_ROW_PAGE_SKIP_CAP.

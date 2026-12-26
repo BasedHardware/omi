@@ -22,7 +22,7 @@ from google.cloud.firestore_v1.batch import WriteBatch
 from google.cloud.firestore_v1.transaction import Transaction
 
 from config.action_item_similarity import sketch
-from database import _client, action_items, conversations, go_conversation_purge, space_store
+from database import _client, action_item_refresh, action_items, conversations, go_conversation_purge, space_store
 from database import conversations_v3, conversations_v3_leases as leases
 from database.home_feed_writer import augment_home_writes
 from routers import action_items as routes
@@ -192,6 +192,15 @@ def test_an_accepted_suggestion_is_the_persons_own(person, trigger):
     before = person.rows()['accepted']
     person.notes('Send the quote', trigger=trigger)
     assert person.rows()['accepted'] == before
+
+
+def test_a_task_with_an_unknown_history_survives_a_rewrite(person):
+    person.notes('Buy paint')
+    task = person.task('Buy paint')
+    person.tasks.document(task).update({'updated_at': None})
+    person.notes('Call the plumber')
+    assert person.task('Buy paint') == task
+    assert person.said() == ['Buy paint', 'Call the plumber']
 
 
 def test_untouched_tasks_follow_the_new_notes_and_the_same_ones_keep_their_row(person):
@@ -399,6 +408,38 @@ def test_notes_without_tasks_leave_the_tasks_and_no_receipt(person):
     person.notes('Buy paint')
     person.notes()
     assert person.said() == ['Buy paint']
+
+
+def _merge_source(person, name, task_id, text, **fields):
+    person.user.collection('conversations').document(name).set({'id': name, **fields})
+    row = {'description': text, 'completed': False, 'conversation_id': name, 'source': 'conversation'}
+    person.tasks.document(task_id).set({**row, 'account_generation': 0, 'created_at': NOW, 'updated_at': NOW})
+
+
+@pytest.mark.parametrize('task_id', ['0000-hidden', 'zzzz-hidden'])
+def test_the_hidden_copy_of_an_automatic_merge_never_replaces_the_live_task(person, task_id):
+    person.notes('Buy paint', 'Call the plumber')
+    _merge_source(person, 'source', task_id, 'Buy paint', deleted=True, smart_merge={'survivor_id': 'c'})
+    action_item_refresh.reconcile(person.uid, 'c', [], expected_revision=None, donor_id='source')
+    assert person.rows()[task_id]['deleted']
+
+    person.notes('Buy paint', 'Call the plumber')
+    assert person.said() == ['Buy paint', 'Call the plumber']
+
+
+@pytest.mark.parametrize('due', [None, NOW + timedelta(days=2)])
+def test_the_hidden_copy_of_a_manual_merge_does_not_come_back_as_an_open_task(person, due):
+    person.notes('Buy the new paint')
+    _merge_source(person, 'source', 'finished', 'Buy new paint')
+    assert action_items.update_action_item(person.uid, 'finished', {'completed': True})
+    action_item_refresh.carry_touched(person.uid, 'source', 'c', removing=True)
+    before = person.said()
+    assert before == ['Buy new paint']
+
+    writer.upsert_action_item_vectors_batch.reset_mock()
+    person.notes(('Buy the new paint', due))
+    assert person.said() == before
+    writer.upsert_action_item_vectors_batch.assert_not_called()
 
 
 def test_requests_for_one_rewrite(person, monkeypatch):
@@ -639,3 +680,20 @@ def test_readers_of_changes_see_what_a_reprocess_changed_and_nothing_else(person
     person.edit(original, due_at=due)
     person.notes(cited('Book a table'))
     assert person.rows()[task]['due_at'] == due
+
+
+def test_a_manual_merge_keeps_only_the_newest_removals_and_uses_them_in_its_notes(person):
+    person.notes(cited('Call the plumber'))
+    task = person.task('Call the plumber')
+    person.delete('Call the plumber')
+    old = {str(i): {'at': i, 'lines': []} for i in range(100)}
+    target = person.user.collection('conversations').document('merged')
+    target.set({'id': 'merged', 'action_item_refresh': {'generation': 0, 'removed': old}})
+    for removing in (False, True):
+        action_item_refresh.carry_touched(person.uid, 'c', target.id, removing=removing)
+        assert set(target.get().to_dict()['action_item_refresh']['removed']) == (old.keys() - {'0'}) | {task}
+    items = [{'description': 'Call-the-plumber', 'provenance': [{'transcript_segment_ids': ['s1']}]}]
+    assert action_item_refresh.are_new(person.uid, target.id, items) == [False]
+    action_item_refresh.reconcile(person.uid, target.id, items, expected_revision=None, merged=True)
+    assert not person.said()
+    assert task in target.get().to_dict()['action_item_refresh']['removed']
