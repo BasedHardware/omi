@@ -90,7 +90,6 @@ class QuietPayerRow extends StatefulWidget {
     super.key,
     this.fallback = const SizedBox.shrink(),
     this.loadMonthlyPayer,
-    this.rememberedDevice,
     this.lastPendantConnection,
     this.devicePage,
     this.readOwnerFlag,
@@ -101,9 +100,6 @@ class QuietPayerRow extends StatefulWidget {
 
   /// Tests swap in a fake; defaults to the yearly-switch read.
   final MonthlyPayerLoader? loadMonthlyPayer;
-
-  /// The pairing the app remembers before the device provider has read it; tests swap in a fake.
-  final BtDevice Function()? rememberedDevice;
 
   /// When the app last saw this account's pendant connect, or null; tests swap in a fake.
   /// Defaults to [PendantAbsence.lastConnectedAt].
@@ -154,10 +150,7 @@ class _QuietPayerRowState extends State<QuietPayerRow> {
     });
     final omiOffline = context.select<DeviceProvider?, bool>((device) {
       if (device == null || device.connectedDevice != null || device.isConnecting) return false;
-      final paired = device.pairedDevice;
-      final omi = paired != null && paired.id.isNotEmpty
-          ? paired
-          : (widget.rememberedDevice ?? () => SharedPreferencesUtil().btDevice)();
+      final omi = SharedPreferencesUtil().accountSavedDevice;
       return omi.id.isNotEmpty && omi.type == DeviceType.omi;
     });
     final list = context.select<ConversationProvider?, ({bool refreshing, DateTime? newest})>((list) {

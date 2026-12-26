@@ -374,6 +374,7 @@ SCHEMA_GROUPS = {
         'schemas': (
             'ImportJobResponse',
             'IntegrationResponse',
+            'CalendarOnboardingStatusResponse',
             'OAuthUrlResponse',
             'ReadableCalendar',
             'CalendarSelection',

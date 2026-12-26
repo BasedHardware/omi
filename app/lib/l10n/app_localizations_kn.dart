@@ -14245,25 +14245,16 @@ class AppLocalizationsKn extends AppLocalizations {
   String get processingPaused => 'ಪ್ರಕ್ರಿಯೆ ವಿರಾಮಗೊಂಡಿದೆ. ಈ ತಿಂಗಳ ಮಿತಿಯನ್ನು ತಲುಪಿದ್ದೀರಿ.';
 
   @override
-  String get processingStored =>
-      'ನಿಮ್ಮ ರೆಕಾರ್ಡಿಂಗ್‌ಗಳು ಮತ್ತು ಪ್ರತಿಲಿಪಿಗಳನ್ನು ಉಳಿಸಲಾಗಿದೆ. ನೀವು ಪ್ರಕ್ರಿಯೆಗೊಳಿಸಲು ಆಯ್ಕೆ ಮಾಡುವವರೆಗೆ ಕಾಯುತ್ತಿರುವ ರೆಕಾರ್ಡಿಂಗ್‌ಗಳು ಕಾಯುತ್ತವೆ.';
+  String get processingStored => 'ನಿಮ್ಮ ರೆಕಾರ್ಡಿಂಗ್‌ಗಳನ್ನು ನಂತರಕ್ಕಾಗಿ ಉಳಿಸಲಾಗಿದೆ.';
 
   @override
-  String processingWaiting(String duration, String percent) {
-    return '$duration ಕಾಯುತ್ತಿದೆ · ಈಗ ಪ್ರಕ್ರಿಯೆಗೊಳಿಸಿದರೆ ಈ ತಿಂಗಳ ಸುಮಾರು $percent% ಬಳಸುತ್ತದೆ';
-  }
-
-  @override
-  String processingEstimate(String hours, String percent) {
-    return 'ಸುಮಾರು $hours ಗಂಟೆಗಳ ಪ್ರಕ್ರಿಯೆ · ಈ ತಿಂಗಳ ಕೋಟಾದ $percent%.';
+  String processingEstimate(String duration, String percent) {
+    return '$duration, ಈ ತಿಂಗಳ ಸಮಯದ $percent%.';
   }
 
   @override
   String get processingNewestFirst =>
       'ಲಭ್ಯವಿರುವ ಕೋಟಾದೊಳಗೆ ಹೊಸ ರೆಕಾರ್ಡಿಂಗ್‌ಗಳನ್ನು ಮೊದಲು ಪ್ರಕ್ರಿಯೆಗೊಳಿಸುತ್ತೇವೆ. ಉಳಿದವು ಕಾಯುತ್ತವೆ.';
-
-  @override
-  String get processingAction => 'ಕಾಯುತ್ತಿರುವ ರೆಕಾರ್ಡಿಂಗ್‌ಗಳನ್ನು ಪ್ರಕ್ರಿಯೆಗೊಳಿಸಿ';
 
   @override
   String get processingProgress => 'ನಿಮ್ಮ ಕಾಯುತ್ತಿರುವ ರೆಕಾರ್ಡಿಂಗ್‌ಗಳನ್ನು ಪ್ರಕ್ರಿಯೆಗೊಳಿಸಲಾಗುತ್ತಿದೆ…';
@@ -18288,6 +18279,101 @@ class AppLocalizationsKn extends AppLocalizations {
 
   @override
   String get doubleTapAskOmi => 'Omiಗೆ ಕೇಳಿ (ಒಂದೇ ಟ್ಯಾಪ್ ಆಫ್)';
+
+  @override
+  String get memoryOnlyYouCanSee => 'Only you can see this';
+
+  @override
+  String get summaryEditChanged =>
+      'ಸಾರಾಂಶ ಬದಲಾಗಿದೆ, ಆದ್ದರಿಂದ ನಿಮ್ಮ ತಿದ್ದುಪಡಿ ಉಳಿದಿಲ್ಲ. ನಿಮ್ಮ ಪಠ್ಯವನ್ನು ನೋಡಲು ಸಾರಾಂಶದ ಮೇಲೆ ಎರಡು ಬಾರಿ ಟ್ಯಾಪ್ ಮಾಡಿ.';
+
+  @override
+  String taskAppNotDefault(String appName) {
+    return 'ನಿಮ್ಮ ಆಯ್ಕೆಯನ್ನು ಉಳಿಸಲಾಗಿದೆ, ಆದರೆ $appName ಇನ್ನೂ ನಿಮ್ಮ ಕಾರ್ಯಗಳನ್ನು ಪಡೆಯುತ್ತಿಲ್ಲ.';
+  }
+
+  @override
+  String get chooseAList => 'Choose a list';
+
+  @override
+  String otaUnconfirmed(Object deviceName) {
+    return 'ಅಪ್‌ಡೇಟ್ ಮುಗಿದಿದೆ ಎಂದು $deviceName ದೃಢೀಕರಿಸಿಲ್ಲ. ಸ್ವಲ್ಪ ಕಾಯಿರಿ, ನಂತರ ಅದರ ಆವೃತ್ತಿಯನ್ನು ಪರಿಶೀಲಿಸಲು ಮತ್ತೆ ಪ್ರಯತ್ನಿಸಿ.';
+  }
+
+  @override
+  String get omiStillPaused => 'Omi ಇನ್ನೂ ವಿರಾಮದಲ್ಲಿದೆ';
+
+  @override
+  String get phoneCallNumberInvalid =>
+      'ಈ ಫೋನ್ ಸಂಖ್ಯೆ ಸರಿಯಾಗಿ ಕಾಣುತ್ತಿಲ್ಲ. ಅದನ್ನು ಪರಿಶೀಲಿಸಿ ಅಥವಾ ದೇಶದ ಕೋಡ್ ಅನ್ನು ಸೇರಿಸಿ.';
+
+  @override
+  String get planChangedNowMessage => 'ನಿಮ್ಮ ಹೊಸ ಪ್ಲಾನ್ ಈಗ ಸಕ್ರಿಯವಾಗಿದೆ.';
+
+  @override
+  String get planChangedAfterTrialMessage => 'ನಿಮ್ಮ ಉಚಿತ ಟ್ರಯಲ್ ಮುಂದುವರಿಯುತ್ತದೆ. ಅದು ಮುಗಿದಾಗ ಹೊಸ ಪ್ಲಾನ್ ಶುರುವಾಗುತ್ತದೆ.';
+
+  @override
+  String get planChangeScheduledMonthlyMessage =>
+      'ಬದಲಾವಣೆ ನಿಗದಿಯಾಗಿದೆ! ನಿಮ್ಮ ವಾರ್ಷಿಕ ಪ್ಲಾನ್ ಬಿಲ್ಲಿಂಗ್ ಅವಧಿಯ ಅಂತ್ಯದವರೆಗೆ ಮುಂದುವರಿಯುತ್ತದೆ, ನಂತರ ಸ್ವಯಂಚಾಲಿತವಾಗಿ ಮಾಸಿಕ ಪ್ಲಾನ್‌ಗೆ ಬದಲಾಗುತ್ತದೆ.';
+
+  @override
+  String get transcriptLineChanged => 'ನೀವು ಸಂಪಾದಿಸುತ್ತಿರುವಾಗ ಈ ಸಾಲು ಬದಲಾಗಿದೆ. ಸರಿಪಡಿಸಲು ಅದನ್ನು ಮತ್ತೆ ತೆರೆಯಿರಿ.';
+
+  @override
+  String get aiGenIconFailedSendAgain =>
+      'ನಿಮ್ಮ ಆ್ಯಪ್ ಸಿದ್ಧವಾಗಿದೆ, ಆದರೆ ಐಕಾನ್ ರಚನೆ ವಿಫಲವಾಗಿದೆ. ಕೇವಲ ಐಕಾನ್ ಅನ್ನು ಮತ್ತೆ ರಚಿಸಲು ನಿಮ್ಮ ಪ್ರಾಂಪ್ಟ್ ಅನ್ನು ಮತ್ತೆ ಕಳುಹಿಸಿ.';
+
+  @override
+  String get summaryTranscriptionFailedTitle => 'ಟ್ರಾನ್ಸ್‌ಕ್ರೈಬ್ ಮಾಡಲಾಗಲಿಲ್ಲ';
+
+  @override
+  String get tasksLoadFailed => 'ನಿಮ್ಮ ಕಾರ್ಯಗಳನ್ನು ಲೋಡ್ ಮಾಡಲಾಗಲಿಲ್ಲ.';
+
+  @override
+  String get couldNotLoadTask => 'ಈ ಕಾರ್ಯವನ್ನು ಲೋಡ್ ಮಾಡಲಾಗಲಿಲ್ಲ';
+
+  @override
+  String get homeLockedProcess => 'ಪ್ರಕ್ರಿಯೆಗೊಳಿಸಲು ಟ್ಯಾಪ್ ಮಾಡಿ';
+
+  @override
+  String get processingLimitReached => 'ಮಾಸಿಕ ಮಿತಿ ತಲುಪಿದೆ';
+
+  @override
+  String processingConfirmTitle(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count ರೆಕಾರ್ಡಿಂಗ್‌ಗಳನ್ನು ಪ್ರಕ್ರಿಯೆಗೊಳಿಸಬೇಕಾ?',
+      one: '$count ರೆಕಾರ್ಡಿಂಗ್ ಅನ್ನು ಪ್ರಕ್ರಿಯೆಗೊಳಿಸಬೇಕಾ?',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String processingAboutMinutes(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'ಸುಮಾರು $count ನಿಮಿಷಗಳು',
+      one: 'ಸುಮಾರು $count ನಿಮಿಷ',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String processingAboutHours(num count, String hours) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'ಸುಮಾರು $hours ಗಂಟೆಗಳು',
+      one: 'ಸುಮಾರು $hours ಗಂಟೆ',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get waitingForSound => 'ಧ್ವನಿಗಾಗಿ ಕಾಯುತ್ತಿದೆ';
 
   @override
   String get pendantButtonTitle => 'ಪೆಂಡೆಂಟ್ ಬಟನ್';

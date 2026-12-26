@@ -26,13 +26,14 @@ abstract class NotificationInterface {
   void saveNotificationToken();
   Future<bool> hasNotificationPermissions();
 
-  /// Returns whether the permission check passed and the notification was handed
-  /// to the presenter. False means it was not presented.
+  /// Completes when the phone has taken the notification; false means it was not presented.
+  /// [canPost] is asked last, after the permission check.
   Future<bool> createNotification({
     String title = '',
     String body = '',
     int notificationId = 1,
     Map<String, String?>? payload,
+    bool Function()? canPost,
   });
 
   void clearNotification(int id);

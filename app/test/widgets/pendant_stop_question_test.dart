@@ -8,6 +8,7 @@ import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/models/subscription.dart';
 import 'package:omi/l10n/app_localizations.dart';
 import 'package:omi/pages/home/widgets/pendant_stop_question.dart';
+import 'package:omi/pages/settings/sign_out.dart';
 import 'package:omi/services/experiments/pendant_absence.dart';
 import 'package:omi/ui/prompts/prompt_queue.dart';
 import 'package:omi/utils/analytics/registry/events.g.dart';
@@ -27,10 +28,12 @@ void main() {
   late PlanType? plan;
   late bool blocked;
   late PromptQueue queue;
+  late String account;
 
   setUp(() async {
-    SharedPreferences.setMockInitialValues({});
+    SharedPreferences.setMockInitialValues({'uid': uid});
     await SharedPreferencesUtil.init();
+    await SharedPreferencesUtil().btDeviceSet(pendant);
     events = [];
     notes = [];
     now = DateTime(2026, 11, 1);
@@ -43,6 +46,7 @@ void main() {
     currentUser = true;
     plan = PlanType.plus;
     blocked = false;
+    account = uid;
   });
 
   Future<void> mount(WidgetTester tester) async {
@@ -60,11 +64,10 @@ void main() {
     PendantStopQuestion.enqueue(
       queue: queue,
       absence: absence,
-      uid: uid,
+      uid: account,
       isCurrentUser: () => currentUser,
       isOnboarded: () => onboarded,
       isForeground: () => foreground,
-      paired: () => pendant,
       connected: () => connected,
       readPlan: () => plan,
       disabled: () async => killed,
@@ -75,6 +78,35 @@ void main() {
       },
     );
   }
+
+  testWidgets('the next account is not asked about a pendant only the last one connected', (tester) async {
+    final prefs = SharedPreferencesUtil();
+    await prefs.saveStringList('pairedDeviceIds:$uid', [pendant.id]);
+    await clearPreferencesForSignOut();
+    account = prefs.uid = 'next';
+    await mount(tester);
+    enqueue();
+    now = now.add(const Duration(days: 4));
+    enqueue();
+    await tester.pumpAndSettle();
+    expect(prefs.btDevice.id, pendant.id, reason: 'the phone keeps the pendant');
+    expect(find.text(title), findsNothing);
+    expect(events, isEmpty);
+
+    // Once they connect it themselves, the same wait asks them, and the note is theirs.
+    await prefs.saveStringList('pairedDeviceIds:next', [pendant.id]);
+    enqueue();
+    now = now.add(const Duration(days: 4));
+    enqueue();
+    await tester.pumpAndSettle();
+    expect(find.text(title), findsOneWidget);
+    await tester.enterText(find.byType(TextField), 'Mine');
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text('Send note'));
+    await tester.tap(find.text('Send note'));
+    await tester.pumpAndSettle();
+    expect(notes.single.$1, 'next');
+  });
 
   testWidgets('one tap answers immediately without a note request', (tester) async {
     await mount(tester);
