@@ -21,6 +21,10 @@ missing from a sync-family service) and three with no ``omi_`` prefix that every
 drops. Classify an entry by adding it to the emitting service's keep regex, deleting the
 metric, or moving a backend-only metric out of these packages, then remove it here. The
 list may only shrink: an entry that is now kept, or no longer defined, fails as stale.
+
+A keep branch that another branch of the same profile already covers also fails: it changes
+nothing in production and conflicts with every other PR that edits the same regex line.
+``--check METRIC`` says whether a sample name is already kept before anyone edits a profile.
 """
 
 from __future__ import annotations
@@ -495,8 +499,120 @@ def findings(defined: list[Metric], profiles: dict[str, Rules], baseline=BASELIN
     return problems
 
 
+MAX_EXPANSIONS = 64
+
+
+def _split_alternatives(pattern: str) -> list[str]:
+    """Split on ``|`` outside every group."""
+    parts, depth, start = [], 0, 0
+    for index, char in enumerate(pattern):
+        if char == '(':
+            depth += 1
+        elif char == ')':
+            depth -= 1
+        elif char == '|' and depth == 0:
+            parts.append(pattern[start:index])
+            start = index + 1
+    return parts + [pattern[start:]]
+
+
+def _group_end(pattern: str, start: int) -> int:
+    """Index of the ``)`` closing the ``(`` at ``start``."""
+    depth = 0
+    for index in range(start, len(pattern)):
+        depth += {'(': 1, ')': -1}.get(pattern[index], 0)
+        if depth == 0:
+            return index
+    raise ValueError(f'unbalanced group in {pattern!r}')
+
+
+def keep_branches(regex: str) -> list[str]:
+    """Full metric-name patterns a keep regex alternates over, with ``(...)`` and ``omi_(...)`` unwrapped."""
+    branches = []
+    for part in _split_alternatives(regex):
+        prefix = next((p for p in ('', 'omi_') if part.startswith(f'{p}(')), None)
+        if prefix is None or _group_end(part, len(prefix)) != len(part) - 1:
+            branches.append(part)
+        elif prefix:
+            branches.extend(prefix + inner for inner in _split_alternatives(part[len(prefix) + 1 : -1]))
+        else:
+            branches.extend(keep_branches(part[1:-1]))
+    return branches
+
+
+def _expand(pattern: str) -> set[str] | None:
+    """Every name ``pattern`` matches; None if unbounded, unsupported syntax or over MAX_EXPANSIONS."""
+    names: set[str] = set()
+    for part in _split_alternatives(pattern):
+        built, index = {''}, 0
+        while index < len(part):
+            if part[index] == '(':
+                end = _group_end(part, index)
+                atom = _expand(part[index + 1 : end])
+            else:
+                end = index
+                atom = {part[index]} if re.fullmatch(r'[A-Za-z0-9_:]', part[index]) else None
+            if atom is None:
+                return None
+            index = end + 1
+            if part[index : index + 1] == '?':
+                atom = atom | {''}
+                index += 1
+            if len(built) * len(atom) > MAX_EXPANSIONS:
+                return None
+            built = {head + tail for head in built for tail in atom}
+        names |= built
+    return names if len(names) <= MAX_EXPANSIONS else None
+
+
+def redundant_keep_branches(profiles: dict[str, Rules]) -> list[str]:
+    """Keep branches whose every name another branch of the same profile already keeps."""
+    problems = []
+    for path, rules in profiles.items():
+        for action, regex in rules:
+            if action != 'keep':
+                continue
+            branches = keep_branches(regex.pattern)
+            live = dict(enumerate(branches))
+            for index in reversed(range(len(branches))):  # of two equal branches, report the later one
+                branch = branches[index]
+                names = _expand(branch)
+                covering = [
+                    other
+                    for position, other in live.items()
+                    if position != index
+                    and (other == branch or (names and all(re.fullmatch(other, name) for name in names)))
+                ]
+                if covering:
+                    del live[index]
+                    problems.append(
+                        f'{path}: keep branch {branch!r} is already covered by {covering[0]!r} — '
+                        "already covered, don't edit cloud_run_gmp_*.yaml"
+                    )
+    return problems
+
+
+def coverage(profiles: dict[str, Rules], sample: str) -> list[str]:
+    """One line per profile: is ``sample`` kept, and by which branch?"""
+    lines = []
+    for path, rules in profiles.items():
+        if kept(rules, sample):
+            branches = [b for action, regex in rules if action == 'keep' for b in keep_branches(regex.pattern)]
+            covering = next((b for b in branches if re.fullmatch(b, sample)), None)
+            lines.append(f"{path}: {sample} already covered by {covering!r} — don't edit")
+        else:
+            blocker = next((r for a, r in rules if a == 'drop' and r.fullmatch(sample)), None)
+            reason = f'by drop rule {blocker.pattern!r}' if blocker else '(no keep branch matches)'
+            lines.append(f'{path}: {sample} dropped {reason}')
+    return lines
+
+
+def load_profiles(root: Path) -> dict[str, Rules]:
+    return {path: profile_rules((root / path).read_text(encoding='utf-8')) for path in SYNC_FAMILY_PROFILES}
+
+
 def run(root: Path) -> list[str]:
-    profiles = {path: profile_rules((root / path).read_text(encoding='utf-8')) for path in SYNC_FAMILY_PROFILES}
+    profiles = load_profiles(root)
     defined: list[Metric] = []
     problems: list[str] = []
     for package in METRIC_PACKAGES:
@@ -505,13 +621,24 @@ def run(root: Path) -> list[str]:
             found, unresolved = metrics(source, file.relative_to(root).as_posix(), root)
             defined.extend(found)
             problems.extend(unresolved)
-    return problems + findings(defined, profiles)
+    return problems + findings(defined, profiles) + redundant_keep_branches(profiles)
 
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument('--root', type=Path, default=REPO_ROOT, help='repository root to scan')
+    parser.add_argument(
+        '--check',
+        nargs='+',
+        metavar='METRIC',
+        help='say per profile whether these sample names (with _total, _bucket, _count or _sum) are already kept',
+    )
     args = parser.parse_args(argv)
+    if args.check:
+        profiles = load_profiles(args.root)
+        for sample in args.check:
+            print('\n'.join(coverage(profiles, sample)))
+        return 0
     problems = run(args.root)
     for problem in problems:
         print(problem, file=sys.stderr)

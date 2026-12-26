@@ -1,0 +1,33 @@
+{
+  "version": 1,
+  "images": [
+    {
+      "file": "001-desktop-windows-conversation-before.png",
+      "platform": "desktop-windows",
+      "description": "Before: two lines that matched no voice carry the made-up labels Speaker 0 and Speaker 1. The app has one dark theme; light mode gives the identical image. Synthetic data.",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "002-desktop-windows-conversation-after.png",
+      "platform": "desktop-windows",
+      "description": "After: the same two lines read Speaker with a question mark. The app has one dark theme; light mode gives the identical image. Synthetic data.",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "003-desktop-windows-name-speaker-before.png",
+      "platform": "desktop-windows",
+      "description": "Before: Name Speaker opened on such a line, offering to tag two unrelated lines. The app has one dark theme; light mode gives the identical image. Synthetic data.",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "004-desktop-windows-name-speaker-after.png",
+      "platform": "desktop-windows",
+      "description": "After: Name Speaker opened on the same line. The app has one dark theme; light mode gives the identical image. Synthetic data.",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    }
+  ]
+}

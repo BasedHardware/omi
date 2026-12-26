@@ -4,6 +4,7 @@ from copy import deepcopy
 from dataclasses import replace
 from threading import Event, RLock, Thread, current_thread
 from unittest.mock import Mock
+from uuid import uuid4
 
 import pytest
 
@@ -102,6 +103,13 @@ class MemoryTransaction:
             and v.get('next') == segment_id
         ]
         return deepcopy(jobs[0]) if len(jobs) == 1 else None
+
+
+def with_read_only(store):
+    """The production store's read-only read, for tests that count transactions. Some callers choose by its presence."""
+    store.namespace = f'memory-{uuid4()}'  # Its own: some reads are cached per namespace for the process.
+    store.run_read_only = lambda body, *, deadline=None: body(MemoryTransaction(deepcopy(store.rows)))
+    return store
 
 
 class MemoryStore:

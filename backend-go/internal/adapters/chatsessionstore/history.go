@@ -10,6 +10,7 @@ import (
 
 	"github.com/BasedHardware/omi/backend-go/internal/api/chatsessions"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/crypt"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
 )
 
@@ -303,6 +304,10 @@ func (s *Store) messageText(owner, text string, protection any) (string, error) 
 	case nil, "", "standard":
 		return text, nil
 	case "enhanced":
+		// A server version that stores this text plain keeps the row's level when it edits the text.
+		if !crypt.IsEnvelope(text) {
+			return text, nil
+		}
 		if s.codec == nil {
 			return "", gatedHistory()
 		}

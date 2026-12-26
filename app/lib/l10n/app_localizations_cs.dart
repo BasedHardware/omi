@@ -17834,6 +17834,21 @@ class AppLocalizationsCs extends AppLocalizations {
   String get playRestoreUnavailableTitle => 'Obnovení nebylo dokončeno';
 
   @override
+  String get summaryReadingTranscript => 'Čtení přepisu…';
+
+  @override
+  String get summaryGeneratingTitle => 'Generování názvu…';
+
+  @override
+  String get summarySafeToLeave => 'Běží na pozadí · můžete klidně odejít';
+
+  @override
+  String get summaryStageTranscriptReady => 'Přepis je připraven';
+
+  @override
+  String get summaryStageTitleAndActionItems => 'Název a úkoly';
+
+  @override
   String get freePlanPhoneOnlyDesc => 'Váš bezplatný plán přepisuje na vašem telefonu. Upgradujte pro přepis v cloudu.';
 
   @override

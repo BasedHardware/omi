@@ -88,6 +88,9 @@ The app times "Taking longer than usual" from `finished_at`, the later of the au
 A validated manual Finish shows its card on Home unless the normal delete, discard, failed-summary
 or privacy filters apply.
 
+A [routine refresh](changes/2026-12-26-v3-summary-open-row-touched.md) preserves notes written on open when the
+transcript, content revision and deletion markers still match. A conflict leaves background work intact.
+
 `CONVERSATIONS_V3_BATCH_MANUAL_END` defaults to `on`. A user finish of an audio-only
 v3 recording (server-batch capture, no transcript yet) stores `v3_manual_end_requested` in the
 terminal transaction. Record admission promotes it to `v3_manual_end` for a single-unit
@@ -329,3 +332,5 @@ answers 409 `locked`; ordinary background reconcile acknowledges `busy` with HTT
 `CONVERSATION_PROCESSING_RETRYABLE_PROVIDER_FAILURE_ENABLED` defaults to on; off restores the generic 500 path. Synchronous mobile
 processing uses typed 503 + `Retry-After` while the switch is on. See the [provider retry change
 note](./changes/2026-11-23-v3-outline-retryable-503.md).
+
+Change notes: [longest unit first and two shadows](changes/2026-12-23-longest-unit-first-and-two-shadows.md), [tail bleed, capture hold, notes language](changes/2026-12-23-v3-tail-bleed-capture-hold-notes-language.md).

@@ -114,13 +114,19 @@ extension SettingsContentView {
 
           Spacer()
 
-          Toggle("", isOn: $meetingNoteScreenshotsEnabled)
-            .toggleStyle(OmiToggleStyle())
-            .labelsHidden()
-            .onChange(of: meetingNoteScreenshotsEnabled) { _, newValue in
-              guard !isSyncingMeetingNoteScreenshotsFromServer else { return }
-              updateMeetingNoteScreenshotsSetting(enabled: newValue)
-            }
+          // Saves from the control's own write: a load or a rollback must never PATCH.
+          Toggle(
+            "",
+            isOn: Binding(
+              get: { meetingNoteScreenshotsEnabled },
+              set: { newValue in
+                meetingNoteScreenshotsEnabled = newValue
+                updateMeetingNoteScreenshotsSetting(enabled: newValue)
+              }
+            )
+          )
+          .toggleStyle(OmiToggleStyle())
+          .labelsHidden()
         }
         .task { await loadMeetingNoteScreenshotsSetting() }
       }
@@ -281,14 +287,11 @@ extension SettingsContentView {
   /// failure the cache is simply left as it was.
   func loadMeetingNoteScreenshotsSetting() async {
     do {
-      let settings = try await APIClient.shared.getScreenFrameSettings()
-      guard settings.meetingNoteScreenshotsEnabled != meetingNoteScreenshotsEnabled else { return }
-      // Setting this directly would itself fire the toggle's `onChange` and PATCH the value we
-      // just GET-ed straight back to the server. The flag tells that handler to stand down for
-      // this one assignment.
-      isSyncingMeetingNoteScreenshotsFromServer = true
-      meetingNoteScreenshotsEnabled = settings.meetingNoteScreenshotsEnabled
-      isSyncingMeetingNoteScreenshotsFromServer = false
+      try await AccountSwitchSync.meetingScreenshots.load {
+        try await APIClient.shared.getScreenFrameSettings().meetingNoteScreenshotsEnabled
+      } apply: { enabled in
+        meetingNoteScreenshotsEnabled = enabled
+      }
     } catch {
       logError("Failed to load meeting note screenshots setting", error: error)
     }
@@ -307,14 +310,13 @@ extension SettingsContentView {
   /// settings write against that, so this one reverts the toggle to its last-known-good value
   /// instead of leaving that lie on screen.
   func updateMeetingNoteScreenshotsSetting(enabled: Bool) {
-    Task {
+    AccountSwitchSync.meetingScreenshots.save { isLatest in
       do {
         let _ = try await APIClient.shared.updateScreenFrameSettings(enabled: enabled)
       } catch {
         logError("Failed to update meeting note screenshots setting", error: error)
-        isSyncingMeetingNoteScreenshotsFromServer = true
+        guard isLatest() else { return }
         meetingNoteScreenshotsEnabled = !enabled
-        isSyncingMeetingNoteScreenshotsFromServer = false
       }
     }
   }

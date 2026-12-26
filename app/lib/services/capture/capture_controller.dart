@@ -316,12 +316,12 @@ class CaptureController extends ChangeNotifier
           microphone: _capture.readModel.phoneOwnsCapture);
   LivePreviewController? get livePreview => _localPreview.preview;
   bool get localPreviewAdmitted => _localPreview.admitted;
+  bool get liveWordsFallbackActive => _localPreview.fallbackActive;
 
   // Refusal revokes the socket grant, but setup remains available for this capture.
   bool get livePreviewNeedsSetup =>
       liveCaptureSource != null &&
-      (_localPreview.engineUnavailableForCapture ||
-          (localPreviewAdmitted && livePreview?.phase == LivePreviewPhase.unavailable));
+      (_localPreview.engineUnavailableForCapture || (localPreviewAdmitted && livePreview?.engineUnavailable == true));
 
   // Reliability experiment vendor_recognizer_on_opened_app (lib/services/live_preview/live_words_coordinator.dart).
   // Routing keeps reading [localPreviewAdmitted]; only what the screens show reads [liveWordsShown].
@@ -1697,7 +1697,7 @@ class CaptureController extends ChangeNotifier
 
   bool _deviceIdentityStale(int? revision) => revision != null && _deviceIdentityRevision != revision;
 
-  void _rollCaptureSession(String identity) {
+  void _rollCaptureSession(String identity, {bool sameCapture = false}) {
     if (!_captureControllerDisposed) _lockedPark.unpark('session_changed');
     _releaseEndBarrier();
     _unansweredEndAt = null;
@@ -1710,7 +1710,7 @@ class CaptureController extends ChangeNotifier
     _captureSttRevision = null;
     _mobileStandardBatch?.authorize(false);
     if (activeRecordingId case final id?) onMobileBatchCaptureEnded?.call(id);
-    _localPreview.end(send: _openSocketSender);
+    _localPreview.end(send: _openSocketSender, sameCapture: sameCapture);
     _captureEvidenceIdentity.reset();
     // A pending retry carries the session token it was scheduled for. Retire
     // it with that session, but keep attempt history and the shared cooldown so
@@ -1756,7 +1756,10 @@ class CaptureController extends ChangeNotifier
     final next = _recordingDevicePreservingNormalizedType(device);
     Logger.debug('connected device changed from ${_recordingDevice?.id} to ${next?.id}');
     // A BLE identity update does not change an active phone microphone session.
-    if (!_capture.readModel.phoneOwnsCapture) _rollCaptureSession(next?.id ?? 'none');
+    // Every connect updates the Omi once more after recording started, when its details are read.
+    final sameCapture =
+        next != null && next.id == _sessionRecordingDevice?.id && recordingState == RecordingState.deviceRecord;
+    if (!_capture.readModel.phoneOwnsCapture) _rollCaptureSession(next?.id ?? 'none', sameCapture: sameCapture);
     _deviceIdentityRevision++;
     _recordingDevice = next;
     _syncContinuityWatch();
@@ -2783,9 +2786,8 @@ class CaptureController extends ChangeNotifier
     _mobileStandardBatch?.authorize(false);
   }
 
-  void _checkLocalPreviewEngine() => _localPreview.refuseUnavailableEngine(
-      sendControl: (reason) =>
-          _socket?.sendText(jsonEncode({'type': 'local_preview_engine_unavailable', 'reason': reason.wireName})),
+  void _checkLocalPreviewEngine() => _localPreview.handleUnavailableEngine(
+      sendControl: (payload) => _socket?.sendText(jsonEncode(payload)),
       send: _sendPendantToSocket,
       revokeJournal: () => _mobileStandardBatch?.authorize(false));
 
@@ -3174,6 +3176,7 @@ class CaptureController extends ChangeNotifier
       'nativeBleStreamConfig',
       jsonEncode(
         buildNativeBleStreamConfig(
+          uid: _preferences.uid,
           deviceId: device.id,
           codec: codec.toString(),
           sampleRate: mapCodecToSampleRate(codec),
@@ -4301,10 +4304,10 @@ class CaptureController extends ChangeNotifier
 
     if (event is MessageServiceStatusEvent) {
       if (event.status == 'ready' || event.status == 'mobile_batch_admission') {
-        // Local preview counts only on a socket that asked for it and with a
-        // preview model installed; absent/false is today's cloud transcript.
         final localPreview = _localPreview.verdict(
           granted: event.localPreview,
+          ready: event.status == 'ready',
+          liveWordsFallback: event.liveWordsFallback && !_capture.readModel.phoneOwnsCapture,
           socketDeclared: _socket?.localPreview == true,
           // A refusal streams the held frames, in order, before any new one.
           send: _sendPendantToSocket,

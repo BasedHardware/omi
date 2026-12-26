@@ -5,6 +5,7 @@ The entitlement stays Basic (past_due→Basic is unchanged): only payment_issue 
 """
 
 import threading
+from contextlib import contextmanager
 from datetime import datetime, timezone
 from unittest.mock import MagicMock
 
@@ -29,7 +30,8 @@ class _Obj:
         return dict(self._data)
 
 
-def _client(
+@contextmanager
+def _subscription_response(
     monkeypatch,
     stripe_status='past_due',
     hide_subscription_ui=False,
@@ -127,8 +129,13 @@ def _client(
         headers['X-App-Platform'] = platform
     with TestClient(app) as client:
         response = client.get('/v1/users/me/subscription', headers=headers)
-    assert response.status_code == 200
-    return response.json(), stripe_calls
+        assert response.status_code == 200
+        yield response.json(), stripe_calls
+
+
+def _client(*args, **kwargs):
+    with _subscription_response(*args, **kwargs) as result:
+        return result
 
 
 def test_past_due_payer_gets_payment_issue_and_stays_basic(monkeypatch):
@@ -197,14 +204,15 @@ def test_a_stalled_signup_check_neither_delays_nor_shares_the_response_budget(mo
             finished.set()
 
     monkeypatch.setattr(hidden_paywall_signups, 'record_hidden_signup', stalled)
-    try:
-        body, _ = _client(monkeypatch, hide_subscription_ui=True)
-        assert body['show_subscription_ui'] is False
-        assert not finished.is_set()
-    finally:
-        release.set()
-    assert finished.wait(10)
-    assert budgets == [None]
+    # Closing TestClient cancels pending tasks. Keep its loop alive until the detached check runs.
+    with _subscription_response(monkeypatch, hide_subscription_ui=True) as (body, _):
+        try:
+            assert body['show_subscription_ui'] is False
+            assert not finished.is_set()
+        finally:
+            release.set()
+        assert finished.wait(10)
+        assert budgets == [None]
 
 
 def test_hidden_subscription_ui_never_reports_or_reads_an_invoice(monkeypatch):

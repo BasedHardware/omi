@@ -24,7 +24,7 @@ export function Footer() {
               href="https://x.com/based_hardware"
               target="_blank"
               rel="noopener noreferrer"
-              className="text-gray-400 hover:text-white transition-colors"
+              className="text-gray-400 transition-colors hover:text-white"
             >
               <Twitter className="h-5 w-5" />
             </a>
@@ -32,7 +32,7 @@ export function Footer() {
               href="https://www.linkedin.com/company/omi-ai/"
               target="_blank"
               rel="noopener noreferrer"
-              className="text-gray-400 hover:text-white transition-colors"
+              className="text-gray-400 transition-colors hover:text-white"
             >
               <Linkedin className="h-5 w-5" />
             </a>
@@ -40,7 +40,7 @@ export function Footer() {
               href="https://github.com/BasedHardware"
               target="_blank"
               rel="noopener noreferrer"
-              className="text-gray-400 hover:text-white transition-colors"
+              className="text-gray-400 transition-colors hover:text-white"
             >
               <Github className="h-5 w-5" />
             </a>
@@ -85,16 +85,6 @@ export function Footer() {
             <li className="font-bold">Other</li>
             <li>
               <a
-                href="https://airtable.com/appyGfrqMxoUaD1mg/shrswR2uD1LRoFkFX"
-                target="_blank"
-                rel="noreferrer"
-                className="text-zinc-400 hover:text-white hover:underline md:text-base"
-              >
-                Residency
-              </a>
-            </li>
-            <li>
-              <a
                 href="https://affiliate.basedhardware.com/"
                 target="_blank"
                 rel="noreferrer"
@@ -136,7 +126,7 @@ export function Footer() {
             </li>
             <li>
               <a
-                href="https://airtable.com/appyGfrqMxoUaD1mg/shrkALjXdq7mJMM1W"
+                href="https://www.omi.me/pages/invest"
                 className="text-zinc-400 hover:text-white hover:underline md:text-base"
               >
                 Invest
