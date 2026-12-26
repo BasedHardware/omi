@@ -4339,9 +4339,9 @@
     "heldAudioAndMore": "{count, plural, =1{ja 1 muu} other{ja {count} muuta}}",
     "heldAudioRecovering": "Odotuksella olevia tallenteitasi litteroidaan",
     "processingPaused": "Käsittely keskeytetty. Olet saavuttanut tämän kuun rajan.",
-    "processingStored": "Tallenteesi ja litterointisi on tallennettu. Odottavat tallenteet pysyvät odottamassa, kunnes valitset niiden käsittelyn.",
+    "processingStored": "Your recordings are saved for later.",
     "processingWaiting": "{duration} odottaa · Käsittely nyt käyttää noin {percent}% tämän kuun kiintiöstä",
-    "processingEstimate": "Noin {hours} tuntia käsittelyä · {percent}% tämän kuun kiintiöstä.",
+    "processingEstimate": "{duration}, {percent}% of this month's time.",
     "processingNewestFirst": "Käsittelemme uusimmat tallenteet ensin käytettävissä olevan kiintiön rajoissa. Loput jäävät odottamaan.",
     "processingAction": "Käsittele odottavat tallenteet",
     "processingProgress": "Käsitellään odottavia tallenteitasi…",
@@ -5356,5 +5356,10 @@
     "personaSourcesSettingDetail": "What people can learn from your persona",
     "personaSourcesStatePublicOnly": "Uses public memories and X posts only",
     "personaSourcesStateAllowed": "Can use private memories and conversations",
-    "personaSourcesStateUnanswered": "Not chosen yet. Can use recent conversations"
+    "personaSourcesStateUnanswered": "Not chosen yet. Can use recent conversations",
+    "homeLockedProcess": "Tap to process",
+    "processingLimitReached": "Monthly limit reached",
+    "processingConfirmTitle": "{count, plural, =1{Process {count} recording?} other{Process {count} recordings?}}",
+    "processingAboutMinutes": "{count, plural, =1{About {count} minute} other{About {count} minutes}}",
+    "processingAboutHours": "{count, plural, =1{About {hours} hour} other{About {hours} hours}}"
 }

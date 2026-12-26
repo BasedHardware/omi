@@ -32,6 +32,8 @@ UserSubscriptionResponse _subscription(
   double? remainingUnits = 40,
   double percent = 5,
   bool sellsPlans = true,
+  int count = 2,
+  double hours = 0.25,
 }) {
   final now = DateTime.now();
   final started = DateTime(now.year, now.month, now.day, 0, 5).millisecondsSinceEpoch ~/ 1000;
@@ -49,9 +51,9 @@ UserSubscriptionResponse _subscription(
     processingBacklog: ProcessingBacklog(
       state: state,
       budgetExhausted: budgetExhausted,
-      heldAudioCount: 2,
+      heldAudioCount: count,
       heldAudioSeconds: 900,
-      estimatedHours: 0.25,
+      estimatedHours: hours,
       estimatedPercent: percent,
       remainingUnits: remainingUnits,
     ),
@@ -110,17 +112,18 @@ void main() {
       })
         ..debugSetSubscription(_subscription('waiting_choice', sellsPlans: sellsPlans));
       await _pump(tester, usage);
-      expect(find.descendant(of: _row, matching: find.text('Process waiting recordings')), findsOneWidget);
+      expect(find.descendant(of: _row, matching: find.text('Tap to process')), findsOneWidget);
       expect(find.text('Unlock'), findsNothing);
 
       await _tap(tester, _row);
-      expect(find.textContaining("About 0.3 hours of processing · 5% of this month's allowance."), findsOneWidget);
+      expect(find.text('Process 2 recordings?'), findsOneWidget);
+      expect(find.text("About 15 minutes, 5% of this month's time."), findsOneWidget);
       expect(find.byType(PlansSheet), findsNothing);
       await _tap(tester, _button('Not now'));
       expect(requests, 0, reason: 'nothing starts without the confirmation');
 
       await _tap(tester, _row);
-      await _tap(tester, _button('Process waiting recordings'));
+      await _tap(tester, _button('Process'));
       expect(requests, 1);
       await _tap(tester, _row);
       expect(_dialog, findsNothing, reason: 'a running request cannot be confirmed twice');
@@ -128,6 +131,25 @@ void main() {
       await settleRenderFrames(tester);
       expect(_row, findsNothing, reason: 'recordings being processed are not locked');
       expect(find.text('Processing your waiting recordings…'), findsOneWidget);
+      await _close(tester, usage);
+    });
+  }
+
+  for (final (count, hours, percent, title, message) in [
+    (1, 0.01, 0.0, 'Process 1 recording?', 'Less than a minute'),
+    (1, 1 / 60, 1.0, 'Process 1 recording?', "About 1 minute, 1% of this month's time."),
+    (2, 0.999, 5.0, 'Process 2 recordings?', "About 1 hour, 5% of this month's time."),
+    (2, 1.46, 0.0, 'Process 2 recordings?', 'About 1.5 hours'),
+    (3, 2.04, 12.0, 'Process 3 recordings?', "About 2 hours, 12% of this month's time."),
+  ]) {
+    testWidgets('$hours hours read as "$message"', (tester) async {
+      final usage = _Usage()
+        ..debugSetSubscription(_subscription('waiting_choice', count: count, hours: hours, percent: percent));
+      await _pump(tester, usage);
+      await _tap(tester, _row);
+      expect(find.descendant(of: _dialog, matching: find.text(title)), findsOneWidget);
+      expect(find.descendant(of: _dialog, matching: find.text(message)), findsOneWidget);
+      await _tap(tester, _button('Not now'));
       await _close(tester, usage);
     });
   }
@@ -144,9 +166,9 @@ void main() {
       })
         ..debugSetSubscription(subscription);
       await _pump(tester, usage);
-      expect(find.descendant(of: _row, matching: find.text("You've reached this month's limit")), findsOneWidget);
+      expect(find.descendant(of: _row, matching: find.text('Monthly limit reached')), findsOneWidget);
       await _tap(tester, _row);
-      expect(find.descendant(of: _dialog, matching: find.text("You've reached this month's limit")), findsOneWidget);
+      expect(find.descendant(of: _dialog, matching: find.text('Monthly limit reached')), findsOneWidget);
       expect(_button('See plans'), findsOneWidget);
       await _tap(tester, _button('Not now'));
       expect(find.byType(PlansSheet), findsNothing);
@@ -163,8 +185,8 @@ void main() {
     )..debugSetSubscription(_subscription('waiting_choice'));
     await _pump(tester, usage);
     await _tap(tester, _row);
-    await _tap(tester, _button('Process waiting recordings'));
-    expect(find.descendant(of: _dialog, matching: find.text("You've reached this month's limit")), findsOneWidget);
+    await _tap(tester, _button('Process'));
+    expect(find.descendant(of: _dialog, matching: find.text('Monthly limit reached')), findsOneWidget);
     expect(find.text('Something went wrong'), findsNothing);
     await _tap(tester, _button('Not now'));
     await _close(tester, usage);

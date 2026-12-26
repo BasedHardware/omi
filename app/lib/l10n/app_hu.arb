@@ -4432,9 +4432,9 @@
     "heldAudioAndMore": "{count, plural, =1{és még 1} other{és még {count}}}",
     "heldAudioRecovering": "A várakozó felvételeid átírása folyamatban",
     "processingPaused": "A feldolgozás szünetel. Elérted az e havi keretet.",
-    "processingStored": "A felvételeid és átirataid el vannak mentve. A várakozó felvételek addig várnak, amíg a feldolgozásukat nem választod.",
+    "processingStored": "Your recordings are saved for later.",
     "processingWaiting": "{duration} várakozik · A feldolgozás most az e havi keret kb. {percent}%-át használja",
-    "processingEstimate": "Kb. {hours} óra feldolgozás · Az e havi keret {percent}%-a.",
+    "processingEstimate": "{duration}, {percent}% of this month's time.",
     "processingNewestFirst": "Először a legújabb felvételeket dolgozzuk fel a rendelkezésre álló keretig. A többi tovább várakozik.",
     "processingAction": "Várakozó felvételek feldolgozása",
     "processingProgress": "A várakozó felvételeid feldolgozása…",
@@ -5449,5 +5449,10 @@
     "personaSourcesSettingDetail": "What people can learn from your persona",
     "personaSourcesStatePublicOnly": "Uses public memories and X posts only",
     "personaSourcesStateAllowed": "Can use private memories and conversations",
-    "personaSourcesStateUnanswered": "Not chosen yet. Can use recent conversations"
+    "personaSourcesStateUnanswered": "Not chosen yet. Can use recent conversations",
+    "homeLockedProcess": "Tap to process",
+    "processingLimitReached": "Monthly limit reached",
+    "processingConfirmTitle": "{count, plural, =1{Process {count} recording?} other{Process {count} recordings?}}",
+    "processingAboutMinutes": "{count, plural, =1{About {count} minute} other{About {count} minutes}}",
+    "processingAboutHours": "{count, plural, =1{About {hours} hour} other{About {hours} hours}}"
 }

@@ -4339,9 +4339,9 @@
     "heldAudioAndMore": "{count, plural, =1{και 1 ακόμη} other{και {count} ακόμη}}",
     "heldAudioRecovering": "Γίνεται απομαγνητοφώνηση των εγγραφών σας σε αναμονή",
     "processingPaused": "Η επεξεργασία διακόπηκε. Φτάσατε το όριο αυτού του μήνα.",
-    "processingStored": "Οι εγγραφές και οι απομαγνητοφωνήσεις σας αποθηκεύτηκαν. Οι εγγραφές σε αναμονή θα περιμένουν μέχρι να επιλέξετε την επεξεργασία τους.",
+    "processingStored": "Your recordings are saved for later.",
     "processingWaiting": "{duration} σε αναμονή · Η επεξεργασία τώρα χρησιμοποιεί περίπου {percent}% του μήνα",
-    "processingEstimate": "Περίπου {hours} ώρες επεξεργασίας · {percent}% του μηνιαίου ορίου.",
+    "processingEstimate": "{duration}, {percent}% of this month's time.",
     "processingNewestFirst": "Θα επεξεργαστούμε πρώτα τις νεότερες εγγραφές μέχρι το διαθέσιμο όριο. Οι υπόλοιπες θα παραμείνουν σε αναμονή.",
     "processingAction": "Επεξεργασία εγγραφών σε αναμονή",
     "processingProgress": "Γίνεται επεξεργασία των εγγραφών σε αναμονή…",
@@ -5356,5 +5356,10 @@
     "personaSourcesSettingDetail": "What people can learn from your persona",
     "personaSourcesStatePublicOnly": "Uses public memories and X posts only",
     "personaSourcesStateAllowed": "Can use private memories and conversations",
-    "personaSourcesStateUnanswered": "Not chosen yet. Can use recent conversations"
+    "personaSourcesStateUnanswered": "Not chosen yet. Can use recent conversations",
+    "homeLockedProcess": "Tap to process",
+    "processingLimitReached": "Monthly limit reached",
+    "processingConfirmTitle": "{count, plural, =1{Process {count} recording?} other{Process {count} recordings?}}",
+    "processingAboutMinutes": "{count, plural, =1{About {count} minute} other{About {count} minutes}}",
+    "processingAboutHours": "{count, plural, =1{About {hours} hour} other{About {hours} hours}}"
 }

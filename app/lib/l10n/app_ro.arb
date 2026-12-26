@@ -4339,9 +4339,9 @@
     "heldAudioAndMore": "{count, plural, =1{și încă 1} other{și încă {count}}}",
     "heldAudioRecovering": "Se transcriu înregistrările tale în așteptare",
     "processingPaused": "Procesarea este în pauză. Ai atins limita pentru această lună.",
-    "processingStored": "Înregistrările și transcrierile tale sunt salvate. Înregistrările în așteptare vor rămâne așa până alegi să le procesezi.",
+    "processingStored": "Your recordings are saved for later.",
     "processingWaiting": "{duration} în așteptare · Procesarea acum folosește aproximativ {percent}% din această lună",
-    "processingEstimate": "Aproximativ {hours} ore de procesare · {percent}% din cota acestei luni.",
+    "processingEstimate": "{duration}, {percent}% of this month's time.",
     "processingNewestFirst": "Vom procesa mai întâi cele mai noi înregistrări, în limita cotei disponibile. Restul vor rămâne în așteptare.",
     "processingAction": "Procesează înregistrările în așteptare",
     "processingProgress": "Se procesează înregistrările în așteptare…",
@@ -5356,5 +5356,10 @@
     "personaSourcesSettingDetail": "What people can learn from your persona",
     "personaSourcesStatePublicOnly": "Uses public memories and X posts only",
     "personaSourcesStateAllowed": "Can use private memories and conversations",
-    "personaSourcesStateUnanswered": "Not chosen yet. Can use recent conversations"
+    "personaSourcesStateUnanswered": "Not chosen yet. Can use recent conversations",
+    "homeLockedProcess": "Tap to process",
+    "processingLimitReached": "Monthly limit reached",
+    "processingConfirmTitle": "{count, plural, =1{Process {count} recording?} other{Process {count} recordings?}}",
+    "processingAboutMinutes": "{count, plural, =1{About {count} minute} other{About {count} minutes}}",
+    "processingAboutHours": "{count, plural, =1{About {hours} hour} other{About {hours} hours}}"
 }

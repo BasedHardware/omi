@@ -4339,9 +4339,9 @@
     "heldAudioAndMore": "{count, plural, =1{och 1 till} other{och {count} till}}",
     "heldAudioRecovering": "Transkriberar dina väntande inspelningar",
     "processingPaused": "Bearbetningen är pausad. Du har nått månadens gräns.",
-    "processingStored": "Dina inspelningar och transkriptioner är sparade. Väntande inspelningar väntar tills du väljer att bearbeta dem.",
+    "processingStored": "Your recordings are saved for later.",
     "processingWaiting": "{duration} väntar · Bearbetning nu använder cirka {percent}% av denna månad",
-    "processingEstimate": "Cirka {hours} timmars bearbetning · {percent}% av månadens kvot.",
+    "processingEstimate": "{duration}, {percent}% of this month's time.",
     "processingNewestFirst": "Vi bearbetar de senaste inspelningarna först, så långt kvoten räcker. Resten fortsätter att vänta.",
     "processingAction": "Bearbeta väntande inspelningar",
     "processingProgress": "Bearbetar dina väntande inspelningar…",
@@ -5356,5 +5356,10 @@
     "personaSourcesSettingDetail": "What people can learn from your persona",
     "personaSourcesStatePublicOnly": "Uses public memories and X posts only",
     "personaSourcesStateAllowed": "Can use private memories and conversations",
-    "personaSourcesStateUnanswered": "Not chosen yet. Can use recent conversations"
+    "personaSourcesStateUnanswered": "Not chosen yet. Can use recent conversations",
+    "homeLockedProcess": "Tap to process",
+    "processingLimitReached": "Monthly limit reached",
+    "processingConfirmTitle": "{count, plural, =1{Process {count} recording?} other{Process {count} recordings?}}",
+    "processingAboutMinutes": "{count, plural, =1{About {count} minute} other{About {count} minutes}}",
+    "processingAboutHours": "{count, plural, =1{About {hours} hour} other{About {hours} hours}}"
 }

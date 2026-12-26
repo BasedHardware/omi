@@ -11679,9 +11679,9 @@
     "heldAudioAndMore": "{count, plural, =1{आणि आणखी 1} other{आणि आणखी {count}}}",
     "heldAudioRecovering": "तुमच्या प्रतीक्षेत असलेल्या रेकॉर्डिंगचे लिप्यंतरण होत आहे",
     "processingPaused": "प्रक्रिया थांबवली आहे. तुम्ही या महिन्याची मर्यादा गाठली आहे.",
-    "processingStored": "तुमची रेकॉर्डिंग आणि प्रतिलेख जतन केले आहेत. तुम्ही प्रक्रिया करण्याची निवड करेपर्यंत प्रतीक्षेतील रेकॉर्डिंग प्रतीक्षेतच राहतील.",
+    "processingStored": "Your recordings are saved for later.",
     "processingWaiting": "{duration} प्रतीक्षेत · आता प्रक्रिया केल्यास या महिन्याचा सुमारे {percent}% वापर होईल",
-    "processingEstimate": "सुमारे {hours} तासांची प्रक्रिया · या महिन्याच्या कोट्याचा {percent}%.",
+    "processingEstimate": "{duration}, {percent}% of this month's time.",
     "processingNewestFirst": "आम्ही उपलब्ध कोट्यात नवीन रेकॉर्डिंग आधी प्रक्रिया करू. उरलेली प्रतीक्षेत राहतील.",
     "processingAction": "प्रतीक्षेतील रेकॉर्डिंगवर प्रक्रिया करा",
     "processingProgress": "तुमच्या प्रतीक्षेतील रेकॉर्डिंगवर प्रक्रिया होत आहे…",
@@ -12830,5 +12830,10 @@
     "personaSourcesSettingDetail": "What people can learn from your persona",
     "personaSourcesStatePublicOnly": "Uses public memories and X posts only",
     "personaSourcesStateAllowed": "Can use private memories and conversations",
-    "personaSourcesStateUnanswered": "Not chosen yet. Can use recent conversations"
+    "personaSourcesStateUnanswered": "Not chosen yet. Can use recent conversations",
+    "homeLockedProcess": "Tap to process",
+    "processingLimitReached": "Monthly limit reached",
+    "processingConfirmTitle": "{count, plural, =1{Process {count} recording?} other{Process {count} recordings?}}",
+    "processingAboutMinutes": "{count, plural, =1{About {count} minute} other{About {count} minutes}}",
+    "processingAboutHours": "{count, plural, =1{About {hours} hour} other{About {hours} hours}}"
 }

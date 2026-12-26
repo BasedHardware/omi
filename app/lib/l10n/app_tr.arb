@@ -4374,9 +4374,9 @@
     "heldAudioAndMore": "{count, plural, =1{ve 1 tane daha} other{ve {count} tane daha}}",
     "heldAudioRecovering": "Bekleyen kayıtlarınız yazıya dökülüyor",
     "processingPaused": "İşleme duraklatıldı. Bu ayın sınırına ulaştınız.",
-    "processingStored": "Kayıtlarınız ve dökümleriniz kaydedildi. Bekleyen kayıtlar, işlemeyi seçene kadar beklemeye devam eder.",
+    "processingStored": "Your recordings are saved for later.",
     "processingWaiting": "{duration} bekliyor · Şimdi işleme bu ayın yaklaşık %{percent} kadarını kullanır",
-    "processingEstimate": "Yaklaşık {hours} saatlik işleme · Bu ayın kotasının %{percent} kadarı.",
+    "processingEstimate": "{duration}, {percent}% of this month's time.",
     "processingNewestFirst": "Önce en yeni kayıtları kullanılabilir kotaya sığdığı kadar işleriz. Kalanlar beklemeye devam eder.",
     "processingAction": "Bekleyen kayıtları işle",
     "processingProgress": "Bekleyen kayıtlarınız işleniyor…",
@@ -5391,5 +5391,10 @@
     "personaSourcesSettingDetail": "What people can learn from your persona",
     "personaSourcesStatePublicOnly": "Uses public memories and X posts only",
     "personaSourcesStateAllowed": "Can use private memories and conversations",
-    "personaSourcesStateUnanswered": "Not chosen yet. Can use recent conversations"
+    "personaSourcesStateUnanswered": "Not chosen yet. Can use recent conversations",
+    "homeLockedProcess": "Tap to process",
+    "processingLimitReached": "Monthly limit reached",
+    "processingConfirmTitle": "{count, plural, =1{Process {count} recording?} other{Process {count} recordings?}}",
+    "processingAboutMinutes": "{count, plural, =1{About {count} minute} other{About {count} minutes}}",
+    "processingAboutHours": "{count, plural, =1{About {hours} hour} other{About {hours} hours}}"
 }

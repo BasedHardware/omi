@@ -11679,9 +11679,9 @@
     "heldAudioAndMore": "{count, plural, =1{i još 1} other{i još {count}}}",
     "heldAudioRecovering": "Transkribiramo vaše snimke na čekanju",
     "processingPaused": "Obrada je pauzirana. Dosegnuli ste ograničenje za ovaj mjesec.",
-    "processingStored": "Vaše snimke i transkripti su spremljeni. Snimke na čekanju čekat će dok ne odaberete obradu.",
+    "processingStored": "Your recordings are saved for later.",
     "processingWaiting": "{duration} na čekanju · Obrada sada koristi oko {percent}% ovog mjeseca",
-    "processingEstimate": "Oko {hours} sati obrade · {percent}% mjesečne kvote.",
+    "processingEstimate": "{duration}, {percent}% of this month's time.",
     "processingNewestFirst": "Prvo ćemo obraditi najnovije snimke do dostupne kvote. Ostale ostaju na čekanju.",
     "processingAction": "Obradi snimke na čekanju",
     "processingProgress": "Obrada vaših snimki na čekanju…",
@@ -12830,5 +12830,10 @@
     "personaSourcesSettingDetail": "What people can learn from your persona",
     "personaSourcesStatePublicOnly": "Uses public memories and X posts only",
     "personaSourcesStateAllowed": "Can use private memories and conversations",
-    "personaSourcesStateUnanswered": "Not chosen yet. Can use recent conversations"
+    "personaSourcesStateUnanswered": "Not chosen yet. Can use recent conversations",
+    "homeLockedProcess": "Tap to process",
+    "processingLimitReached": "Monthly limit reached",
+    "processingConfirmTitle": "{count, plural, =1{Process {count} recording?} other{Process {count} recordings?}}",
+    "processingAboutMinutes": "{count, plural, =1{About {count} minute} other{About {count} minutes}}",
+    "processingAboutHours": "{count, plural, =1{About {hours} hour} other{About {hours} hours}}"
 }

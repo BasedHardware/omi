@@ -1911,6 +1911,7 @@ const remoteCopyCatalog = RemoteCopyCatalog(
     'homeAgentCardTitle',
     'homeFinishingOpensWhenReady',
     'homeListeningHintMessage',
+    'homeLockedProcess',
     'homeLockedSubtitle',
     'homeLockedSubtitleNoPlans',
     'homeNoiseFoldShow',
@@ -3188,6 +3189,7 @@ const remoteCopyCatalog = RemoteCopyCatalog(
     'processingDeferred',
     'processingDeleteScopeChanged',
     'processingFailed',
+    'processingLimitReached',
     'processingNewestFirst',
     'processingOnServer',
     'processingPaused',
@@ -4986,7 +4988,7 @@ const remoteCopyCatalog = RemoteCopyCatalog(
     'preparingModel': ['model'],
     'previewImageLabel': ['index', 'total'],
     'privateAppsCount': ['count'],
-    'processingEstimate': ['hours', 'percent'],
+    'processingEstimate': ['duration', 'percent'],
     'processingOnServerProgress': ['current', 'total'],
     'processingWaiting': ['duration', 'percent'],
     'publicAppsCount': ['count'],
@@ -5232,6 +5234,9 @@ const remoteCopyCatalog = RemoteCopyCatalog(
     'phoneRecordingsSelected',
     'phoneRecordingsSendTitle',
     'prepaidCodeResult',
+    'processingAboutHours',
+    'processingAboutMinutes',
+    'processingConfirmTitle',
     'processingCount',
     'reviewChangeConversationCount',
     'reviewChangePlaceCount',
@@ -13227,6 +13232,9 @@ mixin RemoteCopyOverrides on AppLocalizations {
       RemoteCopy.active?.text('homeListeningHintMessage', localeName) ?? super.homeListeningHintMessage;
 
   @override
+  String get homeLockedProcess => RemoteCopy.active?.text('homeLockedProcess', localeName) ?? super.homeLockedProcess;
+
+  @override
   String get homeLockedSubtitle =>
       RemoteCopy.active?.text('homeLockedSubtitle', localeName) ?? super.homeLockedSubtitle;
 
@@ -18538,12 +18546,16 @@ mixin RemoteCopyOverrides on AppLocalizations {
       RemoteCopy.active?.text('processingDeleteScopeChanged', localeName) ?? super.processingDeleteScopeChanged;
 
   @override
-  String processingEstimate(String hours, String percent) =>
-      RemoteCopy.active?.format('processingEstimate', localeName, [hours, percent]) ??
-      super.processingEstimate(hours, percent);
+  String processingEstimate(String duration, String percent) =>
+      RemoteCopy.active?.format('processingEstimate', localeName, [duration, percent]) ??
+      super.processingEstimate(duration, percent);
 
   @override
   String get processingFailed => RemoteCopy.active?.text('processingFailed', localeName) ?? super.processingFailed;
+
+  @override
+  String get processingLimitReached =>
+      RemoteCopy.active?.text('processingLimitReached', localeName) ?? super.processingLimitReached;
 
   @override
   String get processingNewestFirst =>

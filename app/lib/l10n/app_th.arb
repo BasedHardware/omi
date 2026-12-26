@@ -4339,9 +4339,9 @@
     "heldAudioAndMore": "{count, plural, =1{และอีก 1 รายการ} other{และอีก {count} รายการ}}",
     "heldAudioRecovering": "กำลังถอดเสียงการบันทึกที่รออยู่ของคุณ",
     "processingPaused": "หยุดประมวลผลชั่วคราว คุณใช้ถึงขีดจำกัดของเดือนนี้แล้ว",
-    "processingStored": "บันทึกเสียงและข้อความถอดเสียงของคุณถูกบันทึกไว้ บันทึกที่รออยู่จะยังรอจนกว่าคุณจะเลือกประมวลผล",
+    "processingStored": "Your recordings are saved for later.",
     "processingWaiting": "รออยู่ {duration} · ประมวลผลตอนนี้ใช้ประมาณ {percent}% ของเดือนนี้",
-    "processingEstimate": "ประมวลผลประมาณ {hours} ชั่วโมง · {percent}% ของโควตาเดือนนี้",
+    "processingEstimate": "{duration}, {percent}% of this month's time.",
     "processingNewestFirst": "เราจะประมวลผลบันทึกใหม่ล่าสุดก่อนตามโควตาที่เหลือ ส่วนที่เหลือจะยังรออยู่",
     "processingAction": "ประมวลผลบันทึกที่รออยู่",
     "processingProgress": "กำลังประมวลผลบันทึกที่รออยู่…",
@@ -5356,5 +5356,10 @@
     "personaSourcesSettingDetail": "What people can learn from your persona",
     "personaSourcesStatePublicOnly": "Uses public memories and X posts only",
     "personaSourcesStateAllowed": "Can use private memories and conversations",
-    "personaSourcesStateUnanswered": "Not chosen yet. Can use recent conversations"
+    "personaSourcesStateUnanswered": "Not chosen yet. Can use recent conversations",
+    "homeLockedProcess": "Tap to process",
+    "processingLimitReached": "Monthly limit reached",
+    "processingConfirmTitle": "{count, plural, =1{Process {count} recording?} other{Process {count} recordings?}}",
+    "processingAboutMinutes": "{count, plural, =1{About {count} minute} other{About {count} minutes}}",
+    "processingAboutHours": "{count, plural, =1{About {hours} hour} other{About {hours} hours}}"
 }

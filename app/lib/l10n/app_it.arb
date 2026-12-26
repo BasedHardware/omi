@@ -4339,9 +4339,9 @@
     "heldAudioAndMore": "{count, plural, =1{e 1 altra} other{e altre {count}}}",
     "heldAudioRecovering": "Trascrizione delle tue registrazioni in attesa",
     "processingPaused": "Elaborazione in pausa. Hai raggiunto il limite di questo mese.",
-    "processingStored": "Le registrazioni e le trascrizioni sono salvate. Le registrazioni in attesa rimarranno tali finché non sceglierai di elaborarle.",
+    "processingStored": "Your recordings are saved for later.",
     "processingWaiting": "{duration} in attesa · Elaborare ora usa circa il {percent}% di questo mese",
-    "processingEstimate": "Circa {hours} ore di elaborazione · {percent}% della quota di questo mese.",
+    "processingEstimate": "{duration}, {percent}% of this month's time.",
     "processingNewestFirst": "Elaboreremo prima le registrazioni più recenti, entro la quota disponibile. Le altre rimarranno in attesa.",
     "processingAction": "Elabora registrazioni in attesa",
     "processingProgress": "Elaborazione delle registrazioni in attesa…",
@@ -5356,5 +5356,10 @@
     "personaSourcesSettingDetail": "What people can learn from your persona",
     "personaSourcesStatePublicOnly": "Uses public memories and X posts only",
     "personaSourcesStateAllowed": "Can use private memories and conversations",
-    "personaSourcesStateUnanswered": "Not chosen yet. Can use recent conversations"
+    "personaSourcesStateUnanswered": "Not chosen yet. Can use recent conversations",
+    "homeLockedProcess": "Tap to process",
+    "processingLimitReached": "Monthly limit reached",
+    "processingConfirmTitle": "{count, plural, =1{Process {count} recording?} other{Process {count} recordings?}}",
+    "processingAboutMinutes": "{count, plural, =1{About {count} minute} other{About {count} minutes}}",
+    "processingAboutHours": "{count, plural, =1{About {hours} hour} other{About {hours} hours}}"
 }

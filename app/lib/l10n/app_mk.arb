@@ -11679,9 +11679,9 @@
     "heldAudioAndMore": "{count, plural, =1{и уште 1} other{и уште {count}}}",
     "heldAudioRecovering": "Се транскрибираат вашите снимки на чекање",
     "processingPaused": "Обработката е паузирана. Го достигнавте лимитот за овој месец.",
-    "processingStored": "Вашите снимки и транскрипти се зачувани. Снимките на чекање ќе чекаат додека не изберете да ги обработите.",
+    "processingStored": "Your recordings are saved for later.",
     "processingWaiting": "{duration} на чекање · Обработката сега користи околу {percent}% од месечниот лимит",
-    "processingEstimate": "Околу {hours} часа обработка · {percent}% од лимитот за овој месец.",
+    "processingEstimate": "{duration}, {percent}% of this month's time.",
     "processingNewestFirst": "Прво ќе ги обработиме најновите снимки до достапниот лимит. Останатите ќе останат на чекање.",
     "processingAction": "Обработи снимки на чекање",
     "processingProgress": "Обработка на вашите снимки на чекање…",
@@ -12830,5 +12830,10 @@
     "personaSourcesSettingDetail": "What people can learn from your persona",
     "personaSourcesStatePublicOnly": "Uses public memories and X posts only",
     "personaSourcesStateAllowed": "Can use private memories and conversations",
-    "personaSourcesStateUnanswered": "Not chosen yet. Can use recent conversations"
+    "personaSourcesStateUnanswered": "Not chosen yet. Can use recent conversations",
+    "homeLockedProcess": "Tap to process",
+    "processingLimitReached": "Monthly limit reached",
+    "processingConfirmTitle": "{count, plural, =1{Process {count} recording?} other{Process {count} recordings?}}",
+    "processingAboutMinutes": "{count, plural, =1{About {count} minute} other{About {count} minutes}}",
+    "processingAboutHours": "{count, plural, =1{About {hours} hour} other{About {hours} hours}}"
 }

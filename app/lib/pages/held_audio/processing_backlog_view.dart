@@ -15,6 +15,21 @@ NumberFormat _percentFormat(BuildContext context) => NumberFormat.decimalPattern
       Localizations.localeOf(context).toLanguageTag(),
     )..maximumFractionDigits = 0;
 
+/// "About 20 minutes, 5% of this month's time.", or only the time when the share is unknown (0).
+String _estimate(BuildContext context, ProcessingBacklog backlog) {
+  final l10n = context.l10n;
+  final minutes = backlog.estimatedHours * 60;
+  final tenths = (backlog.estimatedHours * 10).round() / 10;
+  final duration = minutes < 1
+      ? l10n.lessThanAMinute
+      : minutes.round() < 60
+          ? l10n.processingAboutMinutes(minutes.round())
+          : l10n.processingAboutHours(
+              tenths, NumberFormat.decimalPattern(Localizations.localeOf(context).toLanguageTag()).format(tenths));
+  final percent = backlog.estimatedPercent.round();
+  return percent > 0 ? l10n.processingEstimate(duration, _percentFormat(context).format(percent)) : duration;
+}
+
 /// A paying reader with no allowance left this month. A free reader at the cap needs a plan instead.
 bool paidLimitUsed(UserSubscriptionResponse? subscription) =>
     subscription != null &&
@@ -27,11 +42,11 @@ Future<void> showProcessingLimitUsed(BuildContext context) async {
   // The surface that asked may leave the screen with its choice, so the answer lives on the navigator.
   final host = Navigator.of(context, rootNavigator: true).context;
   if (context.read<UsageProvider?>()?.showSubscriptionUI != true) {
-    return showOmiAlert(host, title: l10n.onDeviceAtCapTitle, message: l10n.processingStored);
+    return showOmiAlert(host, title: l10n.processingLimitReached, message: l10n.processingStored);
   }
   final seePlans = await showOmiConfirm(
     host,
-    title: l10n.onDeviceAtCapTitle,
+    title: l10n.processingLimitReached,
     message: l10n.processingStored,
     confirmLabel: l10n.paywallComparePlans,
     cancelLabel: l10n.paywallNotNow,
@@ -56,32 +71,22 @@ Future<void> _confirm(BuildContext context) async {
   bool isCurrent() =>
       context.mounted && identical(context.read<UsageProvider?>(), usage) && usage.accountSession == session;
   final l10n = context.l10n;
-  final hours = NumberFormat.decimalPattern(
-    Localizations.localeOf(context).toLanguageTag(),
-  )..maximumFractionDigits = 1;
-  final percent = _percentFormat(context);
-  ({String hours, String percent, bool exceedsRemaining}) displayEstimate(
-    ProcessingBacklog backlog,
-  ) =>
-      (
-        hours: hours.format(backlog.estimatedHours),
-        percent: percent.format(backlog.estimatedPercent.round()),
-        exceedsRemaining: backlog.exceedsRemaining,
+  // Compared before processing starts: a changed estimate asks again.
+  (String title, String message) question(ProcessingBacklog backlog) => (
+        l10n.processingConfirmTitle(backlog.heldAudioCount + backlog.deferredConversations),
+        [_estimate(context, backlog), if (backlog.exceedsRemaining) l10n.processingNewestFirst].join('\n\n'),
       );
 
   while (!usage.isProcessingBacklog) {
     if (paidLimitUsed(usage.subscription)) return showProcessingLimitUsed(context);
     final backlog = usage.subscription?.processingBacklog;
     if (backlog == null || !backlog.isWaitingChoice) return;
-    final estimate = displayEstimate(backlog);
+    final asked = question(backlog);
     final confirmed = await showOmiConfirm(
       context,
-      title: l10n.processingAction,
-      message: [
-        l10n.processingEstimate(estimate.hours, estimate.percent),
-        if (estimate.exceedsRemaining) l10n.processingNewestFirst,
-      ].join('\n\n'),
-      confirmLabel: l10n.processingAction,
+      title: asked.$1,
+      message: asked.$2,
+      confirmLabel: l10n.process,
       cancelLabel: l10n.paywallNotNow,
     );
     if (!context.mounted || !isCurrent()) return;
@@ -90,7 +95,7 @@ Future<void> _confirm(BuildContext context) async {
       return;
     }
     final latest = usage.subscription?.processingBacklog;
-    if (latest != null && latest.isWaitingChoice && !latest.isLimitUsed && displayEstimate(latest) == estimate) break;
+    if (latest != null && latest.isWaitingChoice && !latest.isLimitUsed && question(latest) == asked) break;
   }
   if (usage.isProcessingBacklog) return;
   final success = await usage.processBacklog();

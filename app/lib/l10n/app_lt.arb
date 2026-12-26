@@ -4339,9 +4339,9 @@
     "heldAudioAndMore": "{count, plural, =1{ir dar 1} other{ir dar {count}}}",
     "heldAudioRecovering": "Transkribuojami jūsų laukiantys įrašai",
     "processingPaused": "Apdorojimas pristabdytas. Pasiekėte šio mėnesio limitą.",
-    "processingStored": "Jūsų įrašai ir išklotinės išsaugoti. Laukiantys įrašai lauks, kol pasirinksite juos apdoroti.",
+    "processingStored": "Your recordings are saved for later.",
     "processingWaiting": "{duration} laukia · Apdoroti dabar naudoja apie {percent}% šio mėnesio limito",
-    "processingEstimate": "Apie {hours} val. apdorojimo · {percent}% šio mėnesio limito.",
+    "processingEstimate": "{duration}, {percent}% of this month's time.",
     "processingNewestFirst": "Pirmiausia apdorosime naujausius įrašus pagal likusį limitą. Kiti liks laukti.",
     "processingAction": "Apdoroti laukiančius įrašus",
     "processingProgress": "Apdorojami laukiantys įrašai…",
@@ -5356,5 +5356,10 @@
     "personaSourcesSettingDetail": "What people can learn from your persona",
     "personaSourcesStatePublicOnly": "Uses public memories and X posts only",
     "personaSourcesStateAllowed": "Can use private memories and conversations",
-    "personaSourcesStateUnanswered": "Not chosen yet. Can use recent conversations"
+    "personaSourcesStateUnanswered": "Not chosen yet. Can use recent conversations",
+    "homeLockedProcess": "Tap to process",
+    "processingLimitReached": "Monthly limit reached",
+    "processingConfirmTitle": "{count, plural, =1{Process {count} recording?} other{Process {count} recordings?}}",
+    "processingAboutMinutes": "{count, plural, =1{About {count} minute} other{About {count} minutes}}",
+    "processingAboutHours": "{count, plural, =1{About {hours} hour} other{About {hours} hours}}"
 }

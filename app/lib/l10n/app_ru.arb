@@ -4374,9 +4374,9 @@
     "heldAudioAndMore": "{count, plural, =1{и ещё 1} other{и ещё {count}}}",
     "heldAudioRecovering": "Расшифровываем ваши ожидающие записи",
     "processingPaused": "Обработка приостановлена. Вы достигли лимита на этот месяц.",
-    "processingStored": "Ваши записи и расшифровки сохранены. Ожидающие записи останутся в ожидании, пока вы не выберете обработку.",
+    "processingStored": "Your recordings are saved for later.",
     "processingWaiting": "{duration} в ожидании · Обработка сейчас использует около {percent}% месячного лимита",
-    "processingEstimate": "Около {hours} часов обработки · {percent}% лимита на этот месяц.",
+    "processingEstimate": "{duration}, {percent}% of this month's time.",
     "processingNewestFirst": "Сначала обработаем самые новые записи в пределах доступного лимита. Остальные останутся в ожидании.",
     "processingAction": "Обработать ожидающие записи",
     "processingProgress": "Обработка ожидающих записей…",
@@ -5391,5 +5391,10 @@
     "personaSourcesSettingDetail": "What people can learn from your persona",
     "personaSourcesStatePublicOnly": "Uses public memories and X posts only",
     "personaSourcesStateAllowed": "Can use private memories and conversations",
-    "personaSourcesStateUnanswered": "Not chosen yet. Can use recent conversations"
+    "personaSourcesStateUnanswered": "Not chosen yet. Can use recent conversations",
+    "homeLockedProcess": "Tap to process",
+    "processingLimitReached": "Monthly limit reached",
+    "processingConfirmTitle": "{count, plural, =1{Process {count} recording?} other{Process {count} recordings?}}",
+    "processingAboutMinutes": "{count, plural, =1{About {count} minute} other{About {count} minutes}}",
+    "processingAboutHours": "{count, plural, =1{About {hours} hour} other{About {hours} hours}}"
 }

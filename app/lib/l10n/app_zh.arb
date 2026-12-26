@@ -4339,9 +4339,9 @@
     "heldAudioAndMore": "{count, plural, =1{另有 1 条} other{另有 {count} 条}}",
     "heldAudioRecovering": "正在转写等待中的录音",
     "processingPaused": "处理已暂停。你已达到本月上限。",
-    "processingStored": "你的录音和转录文本已保存。等待中的录音会继续等待，直到你选择处理。",
+    "processingStored": "Your recordings are saved for later.",
     "processingWaiting": "{duration}等待中 · 立即处理将使用本月约{percent}%的额度",
-    "processingEstimate": "约{hours}小时的处理 · 本月额度的{percent}%。",
+    "processingEstimate": "{duration}, {percent}% of this month's time.",
     "processingNewestFirst": "我们会在剩余额度内优先处理最新的录音，其余录音将继续等待。",
     "processingAction": "处理等待中的录音",
     "processingProgress": "正在处理等待中的录音…",
@@ -5356,5 +5356,10 @@
     "personaSourcesSettingDetail": "What people can learn from your persona",
     "personaSourcesStatePublicOnly": "Uses public memories and X posts only",
     "personaSourcesStateAllowed": "Can use private memories and conversations",
-    "personaSourcesStateUnanswered": "Not chosen yet. Can use recent conversations"
+    "personaSourcesStateUnanswered": "Not chosen yet. Can use recent conversations",
+    "homeLockedProcess": "Tap to process",
+    "processingLimitReached": "Monthly limit reached",
+    "processingConfirmTitle": "{count, plural, =1{Process {count} recording?} other{Process {count} recordings?}}",
+    "processingAboutMinutes": "{count, plural, =1{About {count} minute} other{About {count} minutes}}",
+    "processingAboutHours": "{count, plural, =1{About {hours} hour} other{About {hours} hours}}"
 }
