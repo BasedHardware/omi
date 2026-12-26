@@ -94,9 +94,9 @@ def test_the_job_is_kept_past_its_usual_expiry_while_copies_are_owed(cleanup):
     assert cleanup.copies == {} and 'expires_at' in cleanup.job
 
 
-@pytest.mark.parametrize('collection', ['conversations', 'recording_sessions', 'deleted_conversations'])
+@pytest.mark.parametrize('collection', ['conversations', 'recording_sessions'])
 def test_whatever_names_the_merged_id_keeps_every_copy(cleanup, collection):
-    """A session without a row, a row without a session (its save can fail), or a deletion marker alone."""
+    """A session without a row, or a row without a session (its save can fail)."""
     cleanup.rows[cleanup.row(collection)] = {'status': 'in_progress'}
     assert cleanup.run() == 'referenced'
     assert cleanup.copies == cleanup.stopped.copies and cleanup.new('kept_referenced') == len(cleanup.copies)

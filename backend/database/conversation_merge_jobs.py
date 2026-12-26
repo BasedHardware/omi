@@ -584,13 +584,20 @@ def unowed(row: dict) -> bool:
 
 
 def leftovers_named_by(job: dict, *, firestore_client: Any = None) -> str | None:
-    """What names the merged ID now: ``row`` for a recording, ``other`` for anything else. A failed read raises."""
+    """What names the merged ID now: ``row`` for a recording, ``other`` for anything else. A failed read raises.
+
+    The owner's own delete of that ID protects nothing: it can't be undone, and it has erased this sound already.
+    Its mark stays for good, so a copy that landed after the erasure would otherwise be kept for good too.
+    """
+    from database import conversation_tombstones
+
     client = client_for(firestore_client)
     uid, target = job['uid'], job['merge_target_id']
     if _source(client, uid, target).get().exists:
         return 'row'
+    claimed = listen_session if conversation_tombstones.deletion_of(client, uid, target) else claimed_elsewhere
     if (
-        claimed_elsewhere(client, uid, target)
+        claimed(client, uid, target)
         or any(
             (_source(client, uid, cid).get().to_dict() or {}).get('transcript_corrections_moved_to') == target
             for cid in job['conversation_ids']
