@@ -27,12 +27,18 @@ from .cache import get_memory_cache
 from .firestore_index_registry import DAILY_SUMMARY_RECIPIENTS_QUERY
 from .firestore_transaction_retry import run_with_transaction_contention_retry
 import logging
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, Iterator, List, Mapping, NamedTuple, Optional, Tuple, Union, cast
 from utils.other.daily_summary_budget import DeferredTokens
 from utils.other.list_budget import ListReadBudget, budgeted_document_get
 
 logger = logging.getLogger(__name__)
+
+# FCM can answer "not registered" for a valid token during its first seconds.
+# The Admin SDK reports that answer as NOT_FOUND.
+_NOT_REGISTERED_CODES = frozenset({'UNREGISTERED', 'NOT_FOUND'})
+FRESH_TOKEN_GRACE = timedelta(minutes=10)
+_PLATFORMS = frozenset({'ios', 'android', 'web', 'macos', 'windows'})
 
 
 def _typed_doc(doc: Any) -> Dict[str, Any]:
@@ -433,10 +439,18 @@ def remove_invalid_token(token: str) -> None:
         return
 
 
-def remove_bulk_tokens(tokens: list[str]) -> None:
-    """Remove multiple invalid tokens efficiently using IN queries and batch deletes"""
-    if not tokens:
-        return
+def remove_bulk_tokens(refused: Mapping[str, str]) -> int:
+    """Remove tokens FCM refused, given with its error code. Returns how many were removed.
+
+    A token its account registered within FRESH_TOKEN_GRACE survives "not registered":
+    FCM may not know it yet, and a dead one is removed by a later send.
+    """
+    if not refused:
+        return 0
+
+    tokens = list(refused)
+    removed = 0
+    fresh_since = datetime.now(timezone.utc) - FRESH_TOKEN_GRACE
 
     # Firestore IN queries support up to 30 items
     chunk_size = 30
@@ -451,8 +465,15 @@ def remove_bulk_tokens(tokens: list[str]) -> None:
         count = 0
 
         for doc in query.stream():
+            data = _typed_doc(doc)
+            created_at = data.get('created_at')
+            if refused[data['token']] in _NOT_REGISTERED_CODES and created_at and created_at > fresh_since:
+                platform = doc.id.split('_', 1)[0]
+                logger.warning('fresh push token kept platform=%s', platform if platform in _PLATFORMS else 'other')
+                continue
             batch.delete(doc.reference)
             count += 1
+            removed += 1
 
             # Firestore batch limit is 500 operations
             if count >= 500:
@@ -463,6 +484,8 @@ def remove_bulk_tokens(tokens: list[str]) -> None:
         # Commit remaining deletes
         if count > 0:
             batch.commit()
+
+    return removed
 
 
 def get_users_token_in_timezones(timezones: list[str]) -> List[str]:
