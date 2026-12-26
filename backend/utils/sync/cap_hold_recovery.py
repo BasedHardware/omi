@@ -567,7 +567,8 @@ async def finish_handoff(uid: str, snapshot: Any, row: dict[str, Any] | None = N
                 return False  # Terminal retained audio, reservation already released.
             # Usage settles once on projection. Keep the handoff discoverable until the
             # same manifest confirms all remaining pieces, including across worker upgrades.
-            saved = receipt.get('remaining_audio_saved')
+            # Older workers omit the field. Only an explicit opt-out can release that case.
+            saved = receipt.get('remaining_audio_saved', False)
             if type(saved) is not bool:
                 return False
             if not saved and not await run_blocking(

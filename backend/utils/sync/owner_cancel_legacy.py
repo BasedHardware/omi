@@ -19,7 +19,8 @@ Same two phases as the batch path:
 2. **Erase**: idempotent and retryable. Each fenced hold's audio and metadata
    objects and its row, then the upload's unlinked private-cloud originals.
 
-A recovery that already transcribed the content answers ``already_processed``.
+A projected Go handoff answers ``already_processed``. Mixed uploads fence
+only the detached subset and leave the shared archive with the projection.
 """
 
 from datetime import datetime, timedelta, timezone
@@ -42,7 +43,7 @@ logger = logging.getLogger(__name__)
 LEDGER_STATUS = 'owner_cancelled'
 FENCED_HOLD_STATE = cap_hold.OWNER_CANCELLED_STATE
 # Detached from recovery once no lease is live: waiting on credits, or terminal-retained audio.
-DETACHED_HOLD_STATES = frozenset({'held', 'retained', 'awaiting_audio'})
+DETACHED_HOLD_STATES = frozenset({'held', 'retained'})
 # Audio already gone: a v4 tombstone. A missing row is gone too.
 ERASED_HOLD_STATES = frozenset({'purged'})
 
@@ -93,14 +94,24 @@ def _fence(tx: Any, uid: str, job_id: str, content_id: str, now: float) -> tuple
         return CancelResult(Outcome.NOT_CANCELLABLE), ()
     # Every read precedes every write (Firestore transaction rule).
     holds = {hold_id: tx.get('hold', uid, hold_id) for hold_id in hold_ids}
+    # A projected Go handoff has no trusted conversation IDs in this ledger.
+    # Never report it cancelled or erase an archive shared with it.
+    projected = any(row.get('state') == 'awaiting_audio' for row in holds.values() if row)
+    if ledger.get('partially_cancelled_hold_ids'):
+        pending = tuple(key for key, row in holds.items() if row and is_owner_cancelled_hold(row))
+        return CancelResult(Outcome.ALREADY_PROCESSED), pending
     summary = tx.get('summary', uid, 'current')
     fenced: dict[str, dict] = {}
     for hold_id, row in holds.items():
         if not row or row.get('state') in ERASED_HOLD_STATES or is_owner_cancelled_hold(row):
             continue
+        if row.get('state') == 'awaiting_audio':
+            continue
         if not _detached(row, now):
             return CancelResult(Outcome.IN_PROGRESS), ()
         fenced[hold_id] = row
+    if projected and not fenced:
+        return CancelResult(Outcome.ALREADY_PROCESSED), ()
     if not fenced:
         processed_ids = set()
         processed = False
@@ -136,6 +147,20 @@ def _fence(tx: Any, uid: str, job_id: str, content_id: str, now: float) -> tuple
     if (delta_seconds or delta_count) and summary.get('version') == 2:
         tx.put('summary', uid, 'current', cap_hold.summary_after(summary, delta_seconds, delta_count))
     updated = datetime.fromtimestamp(now, timezone.utc)
+    if projected:
+        pending = [key for key in ledger.get('pending_cap_hold_ids', hold_ids) if key not in fenced]
+        tx.put(
+            'ledger',
+            uid,
+            content_id,
+            {
+                **ledger,
+                'partially_cancelled_hold_ids': sorted(fenced),
+                'pending_cap_hold_ids': pending,
+                'updated_at': updated,
+            },
+        )
+        return CancelResult(Outcome.ALREADY_PROCESSED), tuple(fenced)
     ledger.pop('expires_at', None)
     tx.put(
         'ledger',
@@ -171,6 +196,13 @@ def cancel_legacy_upload(
     if content_id is None:
         return CancelResult(Outcome.NOT_FOUND)
     result, hold_ids = store.run(lambda tx: _fence(tx, uid, job_id, content_id, now))
+    if result.outcome is Outcome.ALREADY_PROCESSED and hold_ids:
+        try:
+            for hold_id in hold_ids:
+                eraser.erase_hold(uid, hold_id)
+        except Exception:
+            return CancelResult(Outcome.IN_PROGRESS)
+        return result
     if result.outcome is not Outcome.CANCELLED or result.erasure == 'complete':
         logger.info('event=sync_owner_cancel lane=legacy outcome=%s erasure=%s', result.outcome.value, result.erasure)
         return result

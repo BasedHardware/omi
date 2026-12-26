@@ -563,7 +563,8 @@ async def test_stale_cleanup_discovery_cannot_erase_retained_audio(artifacts, ch
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize('policy', [False, True, None, 0, 'false', 'absent', 'unreadable'])
-async def test_go_handoff_owner_policy_and_late_hold(monkeypatch, artifacts, authority, policy):
+@pytest.mark.parametrize('legacy', [False, True])
+async def test_go_handoff_owner_policy_and_late_hold(monkeypatch, artifacts, authority, policy, legacy):
     from utils.batch_pipeline import go_session
 
     row, paths, objects, _, snapshot = artifacts
@@ -586,6 +587,13 @@ async def test_go_handoff_owner_policy_and_late_hold(monkeypatch, artifacts, aut
         monkeypatch.setattr(recovery.cap_hold_reservations, 'get_firestore_client', lambda: authority)
         if policy != 'absent':
             authority.rows[('users', 'synthetic')] = {'private_cloud_sync_enabled': policy}
+    receipt['remaining_audio_saved'] = None
+    assert not await recovery.finish_handoff('synthetic', snapshot, row)
+    assert objects == paths
+    if legacy:
+        del receipt['remaining_audio_saved']
+    else:
+        receipt['remaining_audio_saved'] = False
     if policy is not False:
         assert not await recovery.finish_handoff('synthetic', snapshot, row)
         assert objects == paths
@@ -654,3 +662,30 @@ async def test_owner_purge_wins_while_go_save_receipt_is_in_flight(monkeypatch, 
     assert authority.rows[ref.path] == {'state': 'purged'}
     steps.assert_called_once()
     erase.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_projected_conversation_purge_releases_waiting_original(monkeypatch, artifacts):
+    from utils.batch_pipeline import go_session
+
+    row, paths, objects, _, snapshot = artifacts
+    snapshot.id = 'source'
+    handle = 'bp_go_' + 'e' * 64
+    row.update(state='awaiting_audio', batch_job_id=handle, go_usage_job=handle)
+    receipt = dict(
+        content_id=recovery.cap_hold_admission.held_content_id('synthetic', snapshot.id),
+        job_id=handle,
+        found=True,
+        projected=True,
+        seconds=3.25,
+        cancelled=True,
+        purge_terminal=False,
+        remaining_audio_saved=False,
+    )
+    monkeypatch.setattr(go_session, '_call', lambda *args: receipt)
+    assert not await recovery.finish_handoff('synthetic', snapshot, row)
+    assert objects == paths
+    # TestBackfillPurgedReceiptWaitsForSurvivors exercises this receipt with purged_count == len(keys).
+    receipt.update(purge_terminal=True, remaining_audio_saved=True)
+    assert await recovery.finish_handoff('synthetic', snapshot, row)
+    assert not objects

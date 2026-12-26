@@ -362,12 +362,24 @@ def test_production_eraser_erases_a_fenced_hold_and_skips_gone_ones(monkeypatch)
     assert archives == [(OWNER, JOB)]  # a legacy handle is the archived upload id itself
 
 
-def test_waiting_for_audio_is_not_claimable_and_owner_can_cancel():
+@pytest.mark.parametrize('mixed', [False, True])
+def test_projected_audio_is_never_reported_cancelled(mixed):
     store = MemoryLegacyStore()
-    held_upload(store, {'h1': hold(30, state='awaiting_audio', batch_job_id='bp_go_job', go_usage_job='bp_go_job')})
+    waiting = hold(30, state='awaiting_audio', batch_job_id='bp_go_job', go_usage_job='bp_go_job')
+    held_upload(store, {'h1': waiting, **({'h2': hold(10)} if mixed else {})})
     assert not recovery_claim(store, 'h1', NOW)
-    before = deepcopy(store.rows[('summary', OWNER, 'current')])
-    eraser = FakeLegacyEraser(store)
-    assert cancel(store, eraser).outcome is Outcome.CANCELLED
-    assert len(eraser.erased) == 1
-    assert store.rows[('summary', OWNER, 'current')] == before
+    before = deepcopy(store.rows)
+    eraser = FakeLegacyEraser(store, fail_holds=int(mixed))
+    if mixed:
+        assert cancel(store, eraser).outcome is Outcome.IN_PROGRESS
+        assert not recovery_claim(store, 'h2', NOW)
+    for _ in range(2):
+        result = cancel(store, eraser)
+        assert result.outcome is Outcome.ALREADY_PROCESSED and result.conversation_ids == ()
+        assert not eraser.archives and store.rows[('hold', OWNER, 'h1')] == waiting
+        if mixed:
+            assert len(eraser.erased) == 1 and ('hold', OWNER, 'h2') not in store.rows
+            assert store.rows[('ledger', OWNER, CONTENT)]['pending_cap_hold_ids'] == ['h1']
+            assert store.rows[('summary', OWNER, 'current')]['seconds'] == 90
+        else:
+            assert store.rows == before

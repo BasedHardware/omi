@@ -646,7 +646,7 @@ async def test_go_handoff_waits_for_remaining_audio_before_cleanup(held, monkeyp
     monkeypatch.setattr(cap_hold_recovery, '_erase', erase)
     assert not await cap_hold_recovery.finish_handoff(UID, held.snapshot, row)
     settle.assert_called_once()
-    assert opted_out.call_count == int(mark is False)
+    assert opted_out.call_count == int(mark is False or mark == "missing")
     erase.assert_not_called()
     receipt['remaining_audio_saved'] = True
     assert await cap_hold_recovery.finish_handoff(UID, held.snapshot, row)
