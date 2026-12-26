@@ -395,6 +395,8 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver, Ticker
       if (state == AppLifecycleState.paused) setup.recordActivity(clock.now());
       if (state == AppLifecycleState.resumed) setup.beginVisit(clock.now());
     }
+    // The person can swipe the app away from here: send the delete an Undo toast still holds.
+    if (state == AppLifecycleState.hidden || state == AppLifecycleState.detached) OmiFeedback.commitUndo();
     String event = '';
     if (state == AppLifecycleState.paused) {
       event = 'App is paused';
@@ -421,6 +423,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver, Ticker
         captureProvider.refreshInProgressConversations();
         captureProvider.onAppResumed();
         _scheduleHomeWidgetFreshness(context.read<ActionItemsProvider>());
+        context.read<DeviceProvider>().checkPausedReminder();
         _checkPendantStopQuestion(context.read<DeviceProvider>());
         // Pick up any batch recordings the native layer wrote while backgrounded/closed.
         Provider.of<LocalRecordingsProvider>(context, listen: false).refresh();
@@ -771,7 +774,6 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver, Ticker
       isCurrentUser: () => mounted && prefs.uid == uid,
       isOnboarded: () => prefs.onboardingCompleted,
       isForeground: () => WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed,
-      paired: () => prefs.btDevice,
       connected: () => deviceProvider.isConnected || deviceProvider.connectedDevice != null,
       readPlan: () => context.read<UsageProvider>().subscription?.subscription.plan,
     );

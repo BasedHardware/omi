@@ -87,21 +87,9 @@ armed watchdog, normal sentence anchoring applies; POST pacing is unchanged. Emp
 the deadline and exact fallback replay. Rollback: set first-post seconds to `15`
 and first-text cut to `false`; neither setting changes the cost gate.
 
-`PARAKEET_WINDOW_DEADLINE_CUT_ENABLED` defaults to `false` in code and
-both listen manifests. Qualification must explicitly enable it in the target
-listen cohort. While enabled, a successful nonempty POST can release its held
-tail through the existing timestamp-preserving cut only when the remaining
-first-text/progress deadline is at most
-`PARAKEET_WINDOW_DEADLINE_CUT_POST_LATENCY_SECONDS` (default `1.2`, approximately
-the observed POST p95; invalid/nonpositive values use the default). A normal
-progress POST after six seconds of capture retains sentence anchoring. Neither a
-full audio pace nor the next pacing wait increases the allowance.
-
 Emitted text advances the existing capture anchor and cancels the applicable
 deadline. Empty answers and stalled in-flight POSTs retain the original deadline
-and replay/failover behavior. This opt-in mitigation only rescues a nonempty
-answer returning near expiry; it does not extend the deadline or guarantee
-survival for a held answer returned earlier. Forced releases remain included in
+and replay/failover behavior. Forced releases remain included in
 `omi_stt_window_forced_cuts_total`.
 
 ## Pressure sampler recovery
@@ -127,6 +115,13 @@ published audio. The raw archive and PCM relay continue through the pause.
 Foreground demand starts a fresh live provider connection and capture epoch.
 See the [Stage 1 rollout](changes/2026-12-08-background-vendor-stt.md) and
 [exposure and custody checks](changes/2026-12-17-listen-stt-idle-and-custody.md).
+
+## Display-only stream for an open live page
+
+A batch-only phone session opens a display-only stream while its live page is on screen (`instant_live_text`). Closing
+it while the receive loop waits for it to reopen does not end the recording. For an account whose deletion is being
+enforced no such stream opens, and an open one closes within about a second; what was already queued can still go out
+until then. See [the note](changes/2026-12-26-display-stream-close.md).
 
 ## Demand-driven live provider lane
 
@@ -441,6 +436,11 @@ no-ops, so the first prompt cannot be emitted before the client is able to
 consume it. Subsequent answers or `{"type":"skip_question"}` advance the same
 server-owned question index.
 
+An account that has finished onboarding gets the questions only to re-record a
+profile it has stored. Apps before 1.0.552 do not send `speech_profile_redo`, so
+the stored profile alone admits them once the onboarding gate has refused.
+Reason and limits: [server fixes note](changes/2026-12-26-server-fixes.md).
+
 ### Custom STT without raw audio
 
 With `custom_stt=enabled` the app's composite socket forwards the custom
@@ -490,6 +490,10 @@ dropped. Capture initialization, observation, and persistence errors are
 isolated from the listen path.
 
 ### Terminal STT provider failure
+
+A burst after an outage that is longer than the live tail does not end the session: the tail drops its oldest waiting audio and
+the archive keeps all of it ([change note](changes/2026-12-25-outage-burst-tail.md)). An unread balance at connect does not count
+as used-up minutes ([change note](changes/2026-12-26-server-fixes.md)).
 
 Provider initialization failure, a latched dead provider socket, or an audio
 send failure is terminal for the current client WebSocket. The backend first

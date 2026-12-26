@@ -316,5 +316,89 @@
         "omi-tier-silent"
       ]
     }
+  },
+  {
+    "uid": "omi-bpp-delayed-erasure-overdue",
+    "orgID": 1,
+    "folderUID": "betdycdziadc0e",
+    "ruleGroup": "Batch privacy erasure",
+    "title": "Delayed erasure of a deleted conversation is over 24 hours late",
+    "condition": "B",
+    "data": [
+      {
+        "refId": "A",
+        "relativeTimeRange": {
+          "from": 172800,
+          "to": 0
+        },
+        "datasourceUid": "gmp-cloud-run",
+        "model": {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "gmp-cloud-run"
+          },
+          "expr": "max(omi_batch_pipeline_privacy_post_window_overdue_seconds{project_id=\"based-hardware\"} and topk by (project_id) (1, (omi_batch_pipeline_privacy_post_window_overdue_observed_at_seconds{project_id=\"based-hardware\"} > 0) and (time() - omi_batch_pipeline_privacy_post_window_overdue_observed_at_seconds{project_id=\"based-hardware\"} < 900) and omi_batch_pipeline_privacy_post_window_overdue_seconds{project_id=\"based-hardware\"})) or (time() - max(max_over_time(omi_batch_pipeline_privacy_post_window_overdue_observed_at_seconds{project_id=\"based-hardware\"}[2d]) > 0)) or vector(0)",
+          "instant": true,
+          "refId": "A"
+        }
+      },
+      {
+        "refId": "B",
+        "relativeTimeRange": {
+          "from": 0,
+          "to": 0
+        },
+        "datasourceUid": "__expr__",
+        "model": {
+          "refId": "B",
+          "type": "threshold",
+          "expression": "A",
+          "conditions": [
+            {
+              "evaluator": {
+                "type": "gt",
+                "params": [
+                  86400
+                ]
+              }
+            }
+          ]
+        }
+      }
+    ],
+    "noDataState": "OK",
+    "execErrState": "KeepLast",
+    "for": "15m",
+    "keep_firing_for": "0s",
+    "annotations": {
+      "dashboard_url": "https://monitor.omi.me/d/omi-batch-stuck-census",
+      "summary": "The oldest delayed (second) erasure pass of a deleted conversation is more than 24 hours past its planned time, or its age has not been measured for 24 hours.",
+      "user_impact": "Data that landed late under a conversation its owner deleted may still be stored. It has to be gone within 30 days of the delete.",
+      "scope": "Production conversation_batch_purge_jobs with post_window true, oldest delete first. People under a legal hold are left out: their jobs wait on purpose.",
+      "verification": "In Grafana Explore on gmp-cloud-run, read omi_batch_pipeline_privacy_post_window_overdue_seconds with its observation time. The reconciler log line carries delayed_running, delayed_braked and delayed_dispatched.",
+      "safe_next_action": "If delayed_braked stays 1, user deletes are waiting, Firestore is slow (delayed_read_ms of 500 or more) or a run is stuck: fix that first. If the queue drains too slowly, raise CONVERSATION_DELAYED_ERASURE_MAX_RUNNING and CONVERSATION_DELAYED_ERASURE_STARTS_PER_PASS. If one job keeps failing, find its error in the backend-sync log. Never delete rows by hand and never bypass a hold.",
+      "runbook": "backend/docs/runbooks/conversation-purge-coalescing.md"
+    },
+    "labels": {
+      "alert_identity": "omi-bpp-delayed-erasure-overdue",
+      "component": "batch-pipeline",
+      "impact": "product",
+      "severity": "critical",
+      "instatus_component": "speech-processing",
+      "tier": "page",
+      "audience": "human",
+      "owner": "omi-pipeline"
+    },
+    "isPaused": false,
+    "notification_settings": {
+      "receiver": "Omi - Services Alerting (Telegram)",
+      "group_by": [
+        "alertname"
+      ],
+      "group_wait": "30s",
+      "group_interval": "5m",
+      "repeat_interval": "4h",
+      "mute_time_intervals": []
+    }
   }
 ]

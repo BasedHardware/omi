@@ -38,7 +38,7 @@ def _run_create_persona(user_value):
             return user_value
         if func is apps_mod.increment_username:
             return args[0]
-        # save_username / _write_file / add_app_to_db / generate_persona_desc, etc.
+        # save_username / _write_file / add_persona_to_db / generate_persona_desc, etc.
         return MagicMock()
 
     async def fake_generate_persona_prompt(uid, data):
@@ -62,7 +62,7 @@ def _run_create_persona(user_value):
     ), patch.object(
         apps_mod, 'upload_app_logo', MagicMock(return_value='http://img')
     ), patch.object(
-        apps_mod, 'add_app_to_db', MagicMock()
+        apps_mod, 'add_persona_to_db', MagicMock()
     ), patch.object(
         apps_mod.AppCreate, 'model_validate', return_value=fake_app_create
     ), patch.object(
@@ -85,3 +85,39 @@ def test_create_persona_with_user_populates_author_email():
     result = _run_create_persona({'display_name': 'Ada Lovelace', 'email': 'ada@example.com'})
     assert isinstance(result, dict)
     assert result['status'] == 'ok'
+
+
+def _create_with_real_model(monkeypatch, create):
+    """Create a persona for an account with neither a display name nor an email, through the real AppCreate."""
+    saved = []
+
+    async def prompt(uid, data):
+        return 'prompt'
+
+    monkeypatch.setattr(apps_mod, 'generated_compute_configured', lambda: False)
+    monkeypatch.setattr(apps_mod, 'get_user_from_uid', lambda uid: {'display_name': None, 'email': None})
+    monkeypatch.setattr(apps_mod, 'get_user_persona_by_uid', lambda uid: None)
+    monkeypatch.setattr(apps_mod, 'increment_username', lambda name: name)
+    monkeypatch.setattr(apps_mod, 'claim_username', lambda name, uid: None)
+    monkeypatch.setattr(apps_mod, '_new_persona_sources', lambda data, requested: {})
+    monkeypatch.setattr(apps_mod, 'generate_persona_prompt', prompt)
+    monkeypatch.setattr(apps_mod, 'generate_persona_desc', lambda *args: 'about')
+    monkeypatch.setattr(apps_mod, '_upload_logo', lambda app_id, content: 'http://img')
+    monkeypatch.setattr(apps_mod, 'add_persona_to_db', saved.append)
+    asyncio.run(create())
+    [row] = saved
+    return row
+
+
+def test_an_account_without_a_name_can_create_a_persona(monkeypatch):
+    row = _create_with_real_model(
+        monkeypatch,
+        lambda: apps_mod.create_persona(persona_data=json.dumps({'name': 'Ada'}), file=_FakeUpload(), uid='uid1'),
+    )
+    assert (row['name'], row['author']) == ('Ada', 'Anonymous')
+
+
+def test_an_account_without_a_name_gets_its_own_persona(monkeypatch):
+    row = _create_with_real_model(monkeypatch, lambda: apps_mod.get_or_create_user_persona(uid='uid1'))
+    assert (row['name'], row['author']) == ('My Persona', 'Anonymous')
+    assert row['description'] == 'This is my personal AI clone.'

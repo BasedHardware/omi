@@ -164,6 +164,7 @@ class LiveAdmission:
         self.remaining = 0
         self.reason = 'allowance_unavailable'
         self.managed = False
+        self.ran_out = False  # The balance reached 0 since the last refresh.
         self.held = []
         self.omi_selected = False
         self.capture_observer: Callable[[bytes, int, int, bool], None] | None = None
@@ -176,6 +177,7 @@ class LiveAdmission:
     async def refresh(self, *, force=True, subscription=_UNRESOLVED):
         allowance = await run_blocking(db_executor, funded_allowance, self.uid, self.source, lane='live')
         self.remaining, self.reason, self.managed = allowance.remaining_seconds, allowance.reason, allowance.managed
+        self.ran_out = False
         if self.managed:
             for socket in list(self.held):
                 try:
@@ -242,6 +244,7 @@ class LiveAdmission:
                 self.remaining = max(0, self.remaining - seconds)
                 if self.remaining == 0:
                     self.reason = 'plan_allowance_exhausted'
+                    self.ran_out = True
         return accepted
 
     def observe_capture(self, admitted):

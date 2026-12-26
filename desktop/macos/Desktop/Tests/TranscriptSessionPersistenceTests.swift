@@ -44,6 +44,7 @@ private struct TransientDBError: Error {}
 /// rows a stop left in `recording`.
 @MainActor
 final class TranscriptSessionPersistenceTests: XCTestCase {
+  private var ownerFixture: RuntimeOwnerAuthorityTestFixture?
   private var testUserId = ""
   private var userDir: URL?
 
@@ -54,6 +55,9 @@ final class TranscriptSessionPersistenceTests: XCTestCase {
     RewindDatabase.currentUserId = testUserId
     await RewindDatabase.shared.configure(userId: testUserId)
     try await RewindDatabase.shared.initialize()
+    // Finalization runs only for the signed-in account whose database is open.
+    ownerFixture = RuntimeOwnerAuthorityTestFixture()
+    await ownerFixture?.establish(authOwnerID: testUserId)
     // Any reload or finalization these tests trigger resolves to a local,
     // unroutable host; finalization uses a stubbed client.
     setenv("OMI_PYTHON_API_URL", "https://transcript-session.test/", 1)
@@ -75,6 +79,7 @@ final class TranscriptSessionPersistenceTests: XCTestCase {
   }
 
   override func tearDown() async throws {
+    await ownerFixture?.restore()
     LiveNotesMonitor.shared.endSession()
     await ConversationFinalizationService.shared.setLocalProjectionHooksForTesting(nil)
     await ConversationFinalizationService.shared.setAPIClientForTesting(nil)

@@ -27,6 +27,7 @@ from utils.notifications import (
 from utils.model_text import count_header, format_date, format_instant, truncation_note
 from utils.user_clock import clock_for_config
 from utils.retrieval.chat_scope import apply_chat_scope_dates, chat_scope_from_config
+from utils.retrieval.transcript_recall import register_sources
 from utils.retrieval.turn_refs import register_record_ref, resolve_edit_ref
 from utils.retrieval.tool_services.action_items import create_action_item
 from utils.task_intelligence.task_source_validation import TaskSourceValidationError
@@ -374,6 +375,7 @@ def get_action_items_tool(
             results_truncated = True
             break
         register_record_ref(configurable, 'tasks', item.get('id'))
+        register_sources(configurable, item)
         shown += 1
         channel_items = configurable.get('channel_items')
         if item.get('id') and isinstance(channel_items, list):
@@ -622,7 +624,7 @@ def update_action_item_tool(
     """
     logger.info(
         f"🔧 update_action_item_tool called - action_item_id: {action_item_id}, "
-        f"completed: {completed}, description: {description}, due_at: {due_at}"
+        f"completed: {completed}, has_description: {description is not None}, due_at: {due_at}"
     )
 
     # Get config from parameter or context variable (like other tools do)

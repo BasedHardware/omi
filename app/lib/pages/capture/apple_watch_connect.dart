@@ -21,6 +21,7 @@ import 'package:omi/providers/phone_call_provider.dart';
 import 'package:omi/services/bridges/apple_watch_bridge.dart';
 import 'package:omi/services/devices/connectors/apple_watch_connection.dart';
 import 'package:omi/services/devices/discovery/apple_watch_discoverer.dart';
+import 'package:omi/services/devices/transports/watch_transport.dart';
 import 'package:omi/services/services.dart';
 import 'package:omi/ui/ui.dart';
 import 'package:omi/utils/error_message.dart';
@@ -89,6 +90,7 @@ Future<bool> _connectWatch(BuildContext context, BtDevice device, OnboardingProv
     if (allowed != true) return false;
   }
 
+  AppleWatchFlutterBridge.recording.value = WatchRecording.unknown;
   devices.tryDevice(device.id);
   try {
     await _linkAndRecord(device, devices);
@@ -127,7 +129,7 @@ Future<void> _linkAndRecord(BtDevice watch, DeviceProvider devices) async {
     _requireFreeCapture(devices);
     return switch (AppleWatchFlutterBridge.recording.value) {
       WatchRecording.unknown => false,
-      WatchRecording.started => devices.isConnected && devices.capturedDeviceId == watch.id,
+      WatchRecording.started || WatchRecording.running => devices.isConnected && devices.capturedDeviceId == watch.id,
       WatchRecording.microphoneDenied => throw _NotConnected((l10n) => l10n.permissionNotGrantedYet),
       WatchRecording.failed => throw _NotConnected((l10n) => l10n.couldNotStartRecording),
     };
@@ -149,7 +151,15 @@ void _requireFreeCapture(DeviceProvider devices) {
 
 /// Ends the link to [watch]. Returns once the app no longer counts the Watch as connected, as onboarding goes on
 /// by itself with a connected device.
+///
+/// It stops only a recording that began with this connect. One that ran before goes on; its file comes later.
 Future<void> _letGo(BtDevice watch, DeviceProvider devices) async {
+  final link = ServiceManager.instance().device.connectionFor(watch.id)?.transport;
+  if (link is WatchTransport && AppleWatchFlutterBridge.recording.value != WatchRecording.started) {
+    link.leaveRecording = true;
+    // Replaces a start the iPhone still holds for a Watch it did not reach, which would begin when Omi opens there.
+    unawaited(link.getWatchInfo());
+  }
   // The Watch itself saved before may still come back on its own.
   final saved = SharedPreferencesUtil().btDevice.id == watch.id;
   await ServiceManager.instance().device.disconnectDevice(watch.id, userInitiated: !saved);

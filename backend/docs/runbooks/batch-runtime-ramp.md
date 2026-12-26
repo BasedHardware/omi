@@ -123,7 +123,8 @@ Deploy in this order:
    and `backend-sync-backfill` to 100%. `backend-sync` runs the save and erasure
    tasks; any of the first three can hold the purge lease and dispatch erasures.
    v3 purges of Go recordings wait from here until step 3.
-3. Install `workerd`. Saving is on by default.
+3. Install `workerd`. Production keeps saving off (`intake.saveSessionAudio`), so finished recordings stay owed until the
+   playback saver runs; steps 4 and 5 apply once saving is on.
 4. In the first hour read `omi_go_session_audio_sessions_total` (saves),
    `omi_go_session_audio_listings_total` (bucket listings) and
    `omi_go_session_audio_chunks_total{outcome="stored"}` (objects written).
@@ -189,7 +190,7 @@ expect about six minutes without claims after every install. A peak of about a m
   Go-batch group on https://monitor.omi.me/alerting/list. A merge does not create a rule. Someone has to run
   `gh workflow run grafana_dashboard_provisioning.yml --ref main -f environment=prod`, which needs approval and applies
   every rule and dashboard on `main`.
-- To go on sooner, raise the limits with an install. To stop by hand, set `off`.
+- To go on sooner, set higher limits the way the trial below sets them. To stop by hand, set `off`.
 
 **Access of its service account, and nothing wider:**
 
@@ -219,9 +220,44 @@ Never add `storage.objects.update` or a second bucket. It can't create Cloud Tas
 2. Install `workerd` with `intake.audioSaverSecret=go-playback-saver` (the install refuses any other Secret) and leave
    `intake.saveSessionAudio` at `off`. Nothing is claimed. Two minutes later every `workerd` pod must show
    `omi_go_batch_database_running_statements` above 0: without readings `pull` would stay paused.
-3. Trial: `audioSaver.enabled=true`, `replicas=1`, `stopUsd=2`, then `intake.saveSessionAudio=pull` with both load limits. With `stopUsd` the
-   saver is a Job with one pod. It ends once it has spent $2, or when its pod stops for any other reason, and nothing
-   starts it again. Then set `pull` back to `off`. Resuming a trial needs the Chief of Staff's go: delete the Job first,
+3. Trial: let the saver claim work by changing the running Deployment, not by an install. Without a saver nothing is
+   claimed, as with `off`. `PAUSE` and `RESUME` are the two load limits chosen above; `workerd` does not start with `pull`
+   without them. This rolls the pods: go on only when they are healthy.
+
+   ```bash
+   kubectl -n prod-omi-backend set env deployment/prod-omi-workerd GO_BATCH_SAVE_SESSION_AUDIO=pull \
+     GO_BATCH_AUDIO_SAVER_PAUSE_LOAD="$PAUSE" GO_BATCH_AUDIO_SAVER_RESUME_LOAD="$RESUME"
+   kubectl -n prod-omi-backend rollout status deployment/prod-omi-workerd --timeout=10m
+   ```
+
+   Install no `workerd` while it is `pull`: the chart says `off`, and Helm refuses a release that differs from a value
+   `kubectl set` owns. Then, from the merged commit in `backend/charts/batch-pipeline-worker`, with `DIGEST` the digest the
+   live `prod-omi-batch-pipeline-worker` runs, apply only the saver. Don't run a Helm install here either: the live workers
+   carry image and depth changes made outside Helm.
+
+   ```bash
+   helm template prod-omi-batch-pipeline-worker . -n prod-omi-backend -s templates/audio-saver.yaml \
+     -f prod_omi_batch-pipeline-worker_values.yaml -f prod_audio_saver_trial_values.yaml \
+     --set-string image.digest="$DIGEST" > saver.yaml
+   kubectl -n prod-omi-backend diff -f saver.yaml; kubectl -n prod-omi-backend create -f saver.yaml
+   ```
+
+   The saver is a Job with one pod. It ends once it has spent $2, after four hours, or when its pod stops for any other
+   reason, and nothing starts it again. `create` refuses a second Job of that name. To end it, or once it has ended, delete
+   it, set `off` again and read `off` back from the running pods:
+
+   ```bash
+   kubectl -n prod-omi-backend delete -f saver.yaml
+   kubectl -n prod-omi-backend set env deployment/prod-omi-workerd GO_BATCH_SAVE_SESSION_AUDIO=off \
+     GO_BATCH_AUDIO_SAVER_PAUSE_LOAD- GO_BATCH_AUDIO_SAVER_RESUME_LOAD-
+   kubectl -n prod-omi-backend rollout status deployment/prod-omi-workerd --timeout=10m
+   kubectl -n prod-omi-backend get pods -l app.kubernetes.io/instance=prod-omi-workerd \
+     -o jsonpath='{range .items[*]}{.metadata.name}{" "}{.spec.containers[*].env[?(@.name=="GO_BATCH_SAVE_SESSION_AUDIO")].value}{"\n"}{end}'
+   ```
+
+   The live worker must not have changed:
+   `kubectl -n prod-omi-backend get deploy prod-omi-batch-pipeline-worker -o jsonpath='{.spec.template}' | shasum -a 256`
+   gives the same hash before and after. Resuming a trial needs the Chief of Staff's go: delete the Job first,
    and lower `stopUsd` by what was spent. Report the measured price per piece next to the list price.
 4. Full run: clear `stopUsd`, which replaces the Job with the Deployment. Add replicas only if
    `omi_go_audio_saver_spent_usd_total` stays below the limit while sessions are owed.
@@ -243,7 +279,8 @@ Never add `storage.objects.update` or a second bucket. It can't create Cloud Tas
 - `omi-go-session-audio-overdue` uses `max(omi_go_batch_session_audio_oldest_owed_seconds)` above 86400 for 15 minutes in
   every mode. It measures the oldest outstanding session by its latest result (fallback last chunk). It fires while paused
   days are caught up.
-- If `omi-batch-gpu-fresh-wait-rising` fires, **scale the saver to 0 and set `intake.saveSessionAudio=off`**. That alert
+- If `omi-batch-gpu-fresh-wait-rising` fires, **scale the saver to 0 and set `intake.saveSessionAudio=off`**. In the trial, use the
+  commands that end step 3. That alert
   measures fresh first-lease p95 over 30 minutes above 102 seconds for 15 minutes. Check
   `omi_batch_pipeline_ready_age_seconds` separately for the oldest GPU-ready wait.
 

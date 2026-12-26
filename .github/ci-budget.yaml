@@ -280,60 +280,6 @@
       },
       "runs_on": "${{ github.event_name == 'pull_request' && vars.OMI_CI_SLIM_DISABLED != 'true' && 'ubuntu-slim' || 'ubuntu-latest' }}"
     },
-    "backend-hermetic-e2e.yml/cancel-failed-hermetic-e2e-merge-group": {
-      "budget_p50_minutes": 1,
-      "display_name": "Cancel merge-group run (Hermetic Backend E2E failure)",
-      "expected_runs_class": "merge-group-failures",
-      "expected_runs_per_day": 0,
-      "if": "${{ github.event_name == 'merge_group' && failure() }}",
-      "matrix": {},
-      "matrix_size": 1,
-      "needs": "hermetic-e2e-merge-group",
-      "owner": "CI maintainers",
-      "rationale": "Failure-only coordinator on a standard Linux runner; provisionally budget two invocations per day at the one-minute cap. 2026-12-16 merge-queue runner relief (David-approved .github change): the merge_group trigger is removed because no ruleset or branch protection requires a check from this workflow; queue runs held runners the required Backend unit shards waited on (shard runner wait p50 11.8 min, p90 30.5 min). Merge-group-only jobs stay inert and return with the trigger.",
-      "reusable": null,
-      "runner": "linux",
-      "runner_counts": {
-        "linux": 1
-      },
-      "runs_on": "ubuntu-latest"
-    },
-    "backend-hermetic-e2e.yml/cancel-failed-listen-pusher-stack-gauntlet-merge-group": {
-      "budget_p50_minutes": 1,
-      "display_name": "Cancel merge-group run (Listen Pusher Stack Gauntlet failure)",
-      "expected_runs_class": "merge-group-failures",
-      "expected_runs_per_day": 0,
-      "if": "${{ github.event_name == 'merge_group' && failure() }}",
-      "matrix": {},
-      "matrix_size": 1,
-      "needs": "listen-pusher-stack-gauntlet-merge-group",
-      "owner": "CI maintainers",
-      "rationale": "Failure-only coordinator on a standard Linux runner; provisionally budget two invocations per day at the one-minute cap. 2026-12-16 merge-queue runner relief (David-approved .github change): the merge_group trigger is removed because no ruleset or branch protection requires a check from this workflow; queue runs held runners the required Backend unit shards waited on (shard runner wait p50 11.8 min, p90 30.5 min). Merge-group-only jobs stay inert and return with the trigger.",
-      "reusable": null,
-      "runner": "linux",
-      "runner_counts": {
-        "linux": 1
-      },
-      "runs_on": "ubuntu-latest"
-    },
-    "backend-hermetic-e2e.yml/cancel-failed-sync-cloud-tasks-stack-gauntlet-merge-group": {
-      "budget_p50_minutes": 1,
-      "display_name": "Cancel merge-group run (Sync Cloud Tasks Stack Gauntlet failure)",
-      "expected_runs_class": "merge-group-failures",
-      "expected_runs_per_day": 0,
-      "if": "${{ github.event_name == 'merge_group' && failure() }}",
-      "matrix": {},
-      "matrix_size": 1,
-      "needs": "sync-cloud-tasks-stack-gauntlet-merge-group",
-      "owner": "CI maintainers",
-      "rationale": "Failure-only coordinator on a standard Linux runner; provisionally budget two invocations per day at the one-minute cap. 2026-12-16 merge-queue runner relief (David-approved .github change): the merge_group trigger is removed because no ruleset or branch protection requires a check from this workflow; queue runs held runners the required Backend unit shards waited on (shard runner wait p50 11.8 min, p90 30.5 min). Merge-group-only jobs stay inert and return with the trigger.",
-      "reusable": null,
-      "runner": "linux",
-      "runner_counts": {
-        "linux": 1
-      },
-      "runs_on": "ubuntu-latest"
-    },
     "backend-hermetic-e2e.yml/hermetic-e2e": {
       "budget_p50_minutes": 3,
       "display_name": "Hermetic Backend E2E",
@@ -345,25 +291,7 @@
       "matrix_size": 1,
       "needs": "scope",
       "owner": "CI maintainers",
-      "rationale": "2026-12-25 SCA-9202: skipped on same-repository train/* pull requests, whose members each passed it. 73 of 493 pull-request runs on 2026-12-24 were trains (15%), so 61 daily PR runs become 52, plus the nightly. Post-#19593 PR estimate: fork tier + narrowed PR paths applied to the 2026-09-26 internal share; re-seed from the weekly audit after 2026-10-05 P18 budgets one extra daily invocation at the same p50 and runner; notification/private smoke jobs are excluded (counted conservatively). Queue forecast (2026-12-02): 17.55 merge-group runs/day, estimated from this job\u2019s existing PR-day selection rate (62.00/212.00) across 60 main merges/day. 2026-12-04: merge-group work is accounted in the separate local-scope variant; this shared-scope row excludes merge_group. 2026-12-16 merge-queue runner relief (David-approved .github change): the merge_group trigger is removed because no ruleset or branch protection requires a check from this workflow; queue runs held runners the required Backend unit shards waited on (shard runner wait p50 11.8 min, p90 30.5 min). Merge-group-only jobs stay inert and return with the trigger.",
-      "reusable": null,
-      "runner": "linux",
-      "runner_counts": {
-        "linux": 1
-      },
-      "runs_on": "ubuntu-latest"
-    },
-    "backend-hermetic-e2e.yml/hermetic-e2e-merge-group": {
-      "budget_p50_minutes": 3.5,
-      "display_name": "Hermetic Backend E2E (merge group)",
-      "expected_runs_class": "merge-group-only",
-      "expected_runs_per_day": 0,
-      "if": "github.event_name == 'merge_group'",
-      "matrix": {},
-      "matrix_size": 1,
-      "needs": [],
-      "owner": "CI maintainers",
-      "rationale": "2026-12-03 merge-group flattening: 17.55 selected runs/day use the existing 3-minute p50 plus 0.5 minute for local scope resolution; 42.45 inapplicable groups exit after a shallow base fetch and direct diff at 0.5 minute. The 60/day forecast uses observed main merge volume. 2026-12-16 merge-queue runner relief (David-approved .github change): the merge_group trigger is removed because no ruleset or branch protection requires a check from this workflow; queue runs held runners the required Backend unit shards waited on (shard runner wait p50 11.8 min, p90 30.5 min). Merge-group-only jobs stay inert and return with the trigger.",
+      "rationale": "2026-12-25 SCA-9202: skipped on same-repository train/* pull requests, whose members each passed it. 73 of 493 pull-request runs on 2026-12-24 were trains (15%), so 61 daily PR runs become 52, plus the nightly. Post-#19593 PR estimate: fork tier + narrowed PR paths applied to the 2026-09-26 internal share; re-seed from the weekly audit after 2026-10-05 P18 budgets one extra daily invocation at the same p50 and runner; notification/private smoke jobs are excluded (counted conservatively). Queue forecast (2026-12-02): 17.55 merge-group runs/day, estimated from this job\u2019s existing PR-day selection rate (62.00/212.00) across 60 main merges/day. 2026-12-04: merge-group work is accounted in the separate local-scope variant; this shared-scope row excludes merge_group. 2026-12-16 merge-queue runner relief (David-approved .github change): the merge_group trigger is removed because no ruleset or branch protection requires a check from this workflow; queue runs held runners the required Backend unit shards waited on (shard runner wait p50 11.8 min, p90 30.5 min). Merge-group-only jobs stay inert and return with the trigger. 2026-12-26 SCA-9202: the inert merge-group copies are deleted; merge groups run Hermetic Backend E2E in backend-unit-tests.yml instead.",
       "reusable": null,
       "runner": "linux",
       "runner_counts": {
@@ -390,24 +318,6 @@
       },
       "runs_on": "ubuntu-latest"
     },
-    "backend-hermetic-e2e.yml/listen-pusher-stack-gauntlet-merge-group": {
-      "budget_p50_minutes": 11.5,
-      "display_name": "Listen Pusher Stack Gauntlet (merge group)",
-      "expected_runs_class": "merge-group-only",
-      "expected_runs_per_day": 0,
-      "if": "github.event_name == 'merge_group'",
-      "matrix": {},
-      "matrix_size": 1,
-      "needs": [],
-      "owner": "CI maintainers",
-      "rationale": "2026-12-03 merge-group flattening: 17.55 selected runs/day use the existing 11-minute p50 plus 0.5 minute for local scope resolution; 42.45 inapplicable groups exit after a shallow base fetch and direct diff at 0.5 minute. The 60/day forecast uses observed main merge volume. 2026-12-16 merge-queue runner relief (David-approved .github change): the merge_group trigger is removed because no ruleset or branch protection requires a check from this workflow; queue runs held runners the required Backend unit shards waited on (shard runner wait p50 11.8 min, p90 30.5 min). Merge-group-only jobs stay inert and return with the trigger.",
-      "reusable": null,
-      "runner": "linux",
-      "runner_counts": {
-        "linux": 1
-      },
-      "runs_on": "ubuntu-latest"
-    },
     "backend-hermetic-e2e.yml/merge-gate": {
       "budget_p50_minutes": 1,
       "display_name": "Backend Hermetic Merge Gate",
@@ -421,13 +331,10 @@
         "scope",
         "hermetic-e2e",
         "listen-pusher-stack-gauntlet",
-        "sync-cloud-tasks-stack-gauntlet",
-        "hermetic-e2e-merge-group",
-        "listen-pusher-stack-gauntlet-merge-group",
-        "sync-cloud-tasks-stack-gauntlet-merge-group"
+        "sync-cloud-tasks-stack-gauntlet"
       ],
       "owner": "CI maintainers",
-      "rationale": "Defers draft PR runs until ready_for_review and fails closed on cancelled merge_group siblings. Keep the required gate active after merge-group cancellation. 2026-12-10 CI queue: moved to ubuntu-slim (kill switch OMI_CI_SLIM_DISABLED) because ubuntu-latest jobs queued a median 21 minutes while ubuntu-slim jobs started in 0.9; same Linux forecast. 2026-12-16 merge-queue runner relief (David-approved .github change): the merge_group trigger is removed because no ruleset or branch protection requires a check from this workflow; queue runs held runners the required Backend unit shards waited on (shard runner wait p50 11.8 min, p90 30.5 min). Merge-group-only jobs stay inert and return with the trigger. SCA-9202 (2026-12-22, David-approved runner cut, ANX event:ev-5b264e7bbecd9e4afce6): runs only where the path-filtered workflow starts: 65% of PRs (replay of 732 main merges since 2026-12-15).",
+      "rationale": "Defers draft PR runs until ready_for_review and fails closed on cancelled merge_group siblings. Keep the required gate active after merge-group cancellation. 2026-12-10 CI queue: moved to ubuntu-slim (kill switch OMI_CI_SLIM_DISABLED) because ubuntu-latest jobs queued a median 21 minutes while ubuntu-slim jobs started in 0.9; same Linux forecast. 2026-12-16 merge-queue runner relief (David-approved .github change): the merge_group trigger is removed because no ruleset or branch protection requires a check from this workflow; queue runs held runners the required Backend unit shards waited on (shard runner wait p50 11.8 min, p90 30.5 min). Merge-group-only jobs stay inert and return with the trigger. SCA-9202 (2026-12-22, David-approved runner cut, ANX event:ev-5b264e7bbecd9e4afce6): runs only where the path-filtered workflow starts: 65% of PRs (replay of 732 main merges since 2026-12-15). 2026-12-26 SCA-9202: the inert merge-group copies are deleted; merge groups run Hermetic Backend E2E in backend-unit-tests.yml instead.",
       "reusable": null,
       "runner": "linux",
       "runner_counts": {
@@ -436,7 +343,7 @@
       "runs_on": "${{ vars.OMI_CI_SLIM_DISABLED == 'true' && 'ubuntu-latest' || 'ubuntu-slim' }}"
     },
     "backend-hermetic-e2e.yml/pipeline-lab-scenarios": {
-      "budget_p50_minutes": 5,
+      "budget_p50_minutes": 18,
       "display_name": "Pipeline Lab Scenarios",
       "expected_nightly_runs_per_day": 1,
       "expected_runs_class": "non-pr-or-unsampled",
@@ -449,7 +356,7 @@
         "hermetic-e2e"
       ],
       "owner": "Backend pipeline lab (PR #26303)",
-      "rationale": "2026-12-25 SCA-9202: starts after hermetic-e2e, whatever its result, so one run holds two standard runners. Same runs. 2026-11-25 pipeline lab scenarios (advisory; .github change authorized by David for #26303): the five committed capture-Finish-Home scenarios twice each (--jobs 4 --repeat 2, --stt replay) on a local Firestore emulator and Redis. Runs whenever the hermetic scope applies, i.e. the 62 sampled backend-PR runs/day hermetic-e2e uses, plus one nightly call; other PR and merge-queue runs finish in seconds with a skipped summary (counted in the 7-minute p50). Forecast: install (uv sync, npm ci, Java, Redis) about 3 min plus the run measured locally; re-seed from the first week of runs. +434 PR Linux minutes/day (13664.5 to 14098.5), inside the 14440 cap. 2026-11-26 pipeline lab follow-up (operation budgets; eight more Finish, privacy and Home paging scenarios, 13 in all): the run step measured locally with the job's own arguments grows from 34.7 s (the five scenarios) to 127.9 s (13), +93 s; from the job's measured 1m57s-2m39s that forecasts about 4-4.5 min on a 4-vCPU runner, so p50 3 -> 5 minutes over the same 63 runs/day (+126). Re-seed from its first week of runs. Queue forecast (2026-12-02): 60 merge-group runs/day from ~60 main merges/day; this job is scheduled for every group. 2026-12-06: skip pull_request and push. Budget the direct schedule plus the nightly reusable call (2 non-PR runs/day) and keep the separate merge-group forecast. Advisory; not a merge gate. 2026-12-16 merge-queue runner relief (David-approved .github change): the merge_group trigger is removed because no ruleset or branch protection requires a check from this workflow; queue runs held runners the required Backend unit shards waited on (shard runner wait p50 11.8 min, p90 30.5 min). Merge-group-only jobs stay inert and return with the trigger.",
+      "rationale": "2026-12-25 SCA-9202: starts after hermetic-e2e, whatever its result, so one run holds two standard runners. Same runs. 2026-11-25 pipeline lab scenarios (advisory; .github change authorized by David for #26303): the five committed capture-Finish-Home scenarios twice each (--jobs 4 --repeat 2, --stt replay) on a local Firestore emulator and Redis. Runs whenever the hermetic scope applies, i.e. the 62 sampled backend-PR runs/day hermetic-e2e uses, plus one nightly call; other PR and merge-queue runs finish in seconds with a skipped summary (counted in the 7-minute p50). Forecast: install (uv sync, npm ci, Java, Redis) about 3 min plus the run measured locally; re-seed from the first week of runs. +434 PR Linux minutes/day (13664.5 to 14098.5), inside the 14440 cap. 2026-11-26 pipeline lab follow-up (operation budgets; eight more Finish, privacy and Home paging scenarios, 13 in all): the run step measured locally with the job's own arguments grows from 34.7 s (the five scenarios) to 127.9 s (13), +93 s; from the job's measured 1m57s-2m39s that forecasts about 4-4.5 min on a 4-vCPU runner, so p50 3 -> 5 minutes over the same 63 runs/day (+126). Re-seed from its first week of runs. Queue forecast (2026-12-02): 60 merge-group runs/day from ~60 main merges/day; this job is scheduled for every group. 2026-12-06: skip pull_request and push. Budget the direct schedule plus the nightly reusable call (2 non-PR runs/day) and keep the separate merge-group forecast. Advisory; not a merge gate. 2026-12-16 merge-queue runner relief (David-approved .github change): the merge_group trigger is removed because no ruleset or branch protection requires a check from this workflow; queue runs held runners the required Backend unit shards waited on (shard runner wait p50 11.8 min, p90 30.5 min). Merge-group-only jobs stay inert and return with the trigger. 2026-12-26 SCA-9202: re-seeded from 5 to 18 minutes: the median of 18 schedule and nightly jobs from 2026-12-18 to 2026-12-26 was 17.4.",
       "reusable": null,
       "runner": "linux",
       "runner_counts": {
@@ -492,7 +399,7 @@
       "matrix_size": 1,
       "needs": [],
       "owner": "CI maintainers",
-      "rationale": "2026-09-26 PR sample p50 x 1.25, rounded up P18 budgets one extra daily invocation at the same p50 and runner; notification/private smoke jobs are excluded (counted conservatively). Queue forecast (2026-12-02): 60 merge-group runs/day from ~60 main merges/day; this job is scheduled for every group. 2026-12-04: merge-group work is accounted in the separate local-scope variant; this shared-scope row excludes merge_group. 2026-12-12: Route to ubuntu-slim to avoid the ubuntu-latest queue (p90 48s on 7 executions). Linux forecast unchanged. 2026-12-16 merge-queue runner relief (David-approved .github change): the merge_group trigger is removed because no ruleset or branch protection requires a check from this workflow; queue runs held runners the required Backend unit shards waited on (shard runner wait p50 11.8 min, p90 30.5 min). Merge-group-only jobs stay inert and return with the trigger. SCA-9202 (2026-12-22, David-approved runner cut, ANX event:ev-5b264e7bbecd9e4afce6): native pull_request paths and a draft skip; 65% of PRs match (replay of 732 main merges since 2026-12-15), so 138 PR runs/day plus the nightly call.",
+      "rationale": "2026-09-26 PR sample p50 x 1.25, rounded up P18 budgets one extra daily invocation at the same p50 and runner; notification/private smoke jobs are excluded (counted conservatively). Queue forecast (2026-12-02): 60 merge-group runs/day from ~60 main merges/day; this job is scheduled for every group. 2026-12-04: merge-group work is accounted in the separate local-scope variant; this shared-scope row excludes merge_group. 2026-12-12: Route to ubuntu-slim to avoid the ubuntu-latest queue (p90 48s on 7 executions). Linux forecast unchanged. 2026-12-16 merge-queue runner relief (David-approved .github change): the merge_group trigger is removed because no ruleset or branch protection requires a check from this workflow; queue runs held runners the required Backend unit shards waited on (shard runner wait p50 11.8 min, p90 30.5 min). Merge-group-only jobs stay inert and return with the trigger. SCA-9202 (2026-12-22, David-approved runner cut, ANX event:ev-5b264e7bbecd9e4afce6): native pull_request paths and a draft skip; 65% of PRs match (replay of 732 main merges since 2026-12-15), so 138 PR runs/day plus the nightly call. 2026-12-26 SCA-9202: the inert merge-group copies are deleted; merge groups run Hermetic Backend E2E in backend-unit-tests.yml instead.",
       "reusable": null,
       "runner": "linux",
       "runner_counts": {
@@ -515,24 +422,6 @@
       ],
       "owner": "CI maintainers",
       "rationale": "2026-12-25 SCA-9202: starts after listen-pusher-stack-gauntlet, whatever its result, so one run holds two standard runners. The forecast rises from 1 to 2 to count the daily schedule beside the nightly call, as pipeline-lab-scenarios already does; the change itself adds no run. 2026-10-29 ghguards: run_sync now follows the full hermetic scope \u2014 the per-suite path filter missed backend/utils/sync/** and backend/database/, so #23919 shipped a sync-processing change with this gauntlet skipped and main went red unseen; expected runs match hermetic-e2e's 62 sampled backend-PR runs/day at the retained p50 (2026-10-29 measured median 7.1 min on PRs). Queue forecast (2026-12-02): 17.55 merge-group runs/day, estimated from this job\u2019s existing PR-day selection rate (62.00/212.00) across 60 main merges/day. 2026-12-04: merge-group work is accounted in the separate local-scope variant; this shared-scope row excludes merge_group. 2026-12-16 merge-queue runner relief (David-approved .github change): the merge_group trigger is removed because no ruleset or branch protection requires a check from this workflow; queue runs held runners the required Backend unit shards waited on (shard runner wait p50 11.8 min, p90 30.5 min). Merge-group-only jobs stay inert and return with the trigger. SCA-9202 (2026-12-22, David-approved runner cut, ANX event:ev-5b264e7bbecd9e4afce6): skipped on pull requests (0 failures in 135 PR runs); the daily schedule and nightly keep it.",
-      "reusable": null,
-      "runner": "linux",
-      "runner_counts": {
-        "linux": 1
-      },
-      "runs_on": "ubuntu-latest"
-    },
-    "backend-hermetic-e2e.yml/sync-cloud-tasks-stack-gauntlet-merge-group": {
-      "budget_p50_minutes": 5.5,
-      "display_name": "Sync Cloud Tasks Stack Gauntlet (merge group)",
-      "expected_runs_class": "merge-group-only",
-      "expected_runs_per_day": 0,
-      "if": "github.event_name == 'merge_group'",
-      "matrix": {},
-      "matrix_size": 1,
-      "needs": [],
-      "owner": "CI maintainers",
-      "rationale": "2026-12-03 merge-group flattening: 17.55 selected runs/day use the existing 5-minute p50 plus 0.5 minute for local scope resolution; 42.45 inapplicable groups exit after a shallow base fetch and direct diff at 0.5 minute. The 60/day forecast uses observed main merge volume. 2026-12-16 merge-queue runner relief (David-approved .github change): the merge_group trigger is removed because no ruleset or branch protection requires a check from this workflow; queue runs held runners the required Backend unit shards waited on (shard runner wait p50 11.8 min, p90 30.5 min). Merge-group-only jobs stay inert and return with the trigger.",
       "reusable": null,
       "runner": "linux",
       "runner_counts": {
@@ -642,10 +531,11 @@
         "ci-tier",
         "backend-unit-shard",
         "backend-unit-shard-pr",
-        "backend-unit-guardrails"
+        "backend-unit-guardrails",
+        "hermetic-e2e"
       ],
       "owner": "CI maintainers",
-      "rationale": "2026-12-25 SCA-9202: also reads backend-unit-shard-pr and fails closed when both shard jobs were skipped or both reported. #11183 adds the X connector deploy workflow to this backend-contract trigger; one daily run over the PR M forecast of 116 until the next weekly audit P18 budgets one extra daily invocation at the same p50 and runner; notification/private smoke jobs are excluded (counted conservatively). 2026-10-26 memory-maintenance-job retirement removes the deleted gcp_memory_maintenance_job*.yml paths from this trigger. SCA-3120 adds the deploy-projection-pump composite to this backend-contract trigger; it changes only with that composite, so one extra daily run is budgeted conservatively. 2026-11-29 (David: auto-merge on required green): the pull_request trigger drops its paths so `Backend unit suite` reports on every PR and can be required; the tier job applies the same push paths as a scope step. The one-minute gate now reports on every PR: 119 to 211 runs/day, matching the hermetic merge gate's all-PR volume; out of scope it only checks that the shards were skipped. 2026-12-02 (release delay audit): the four Listen evidence scripts the Listen workflow pins join this trigger so a change to them runs the pin test before it lands; they change about weekly, so one extra daily run is budgeted conservatively. SCA-7043. All 60 expected groups report the gate at the existing 1-minute p50, including successful no-ops. 2026-12-12: Route to ubuntu-slim to avoid the ubuntu-latest queue (p90 9s on 12 executions). Linux forecast unchanged. SCA-2225 reserves one run per day for standalone changes to the new Listen Helm argument builder, replacing three retired helper paths.",
+      "rationale": "2026-12-25 SCA-9202: also reads backend-unit-shard-pr and fails closed when both shard jobs were skipped or both reported. #11183 adds the X connector deploy workflow to this backend-contract trigger; one daily run over the PR M forecast of 116 until the next weekly audit P18 budgets one extra daily invocation at the same p50 and runner; notification/private smoke jobs are excluded (counted conservatively). 2026-10-26 memory-maintenance-job retirement removes the deleted gcp_memory_maintenance_job*.yml paths from this trigger. SCA-3120 adds the deploy-projection-pump composite to this backend-contract trigger; it changes only with that composite, so one extra daily run is budgeted conservatively. 2026-11-29 (David: auto-merge on required green): the pull_request trigger drops its paths so `Backend unit suite` reports on every PR and can be required; the tier job applies the same push paths as a scope step. The one-minute gate now reports on every PR: 119 to 211 runs/day, matching the hermetic merge gate's all-PR volume; out of scope it only checks that the shards were skipped. 2026-12-02 (release delay audit): the four Listen evidence scripts the Listen workflow pins join this trigger so a change to them runs the pin test before it lands; they change about weekly, so one extra daily run is budgeted conservatively. SCA-7043. All 60 expected groups report the gate at the existing 1-minute p50, including successful no-ops. 2026-12-12: Route to ubuntu-slim to avoid the ubuntu-latest queue (p90 9s on 12 executions). Linux forecast unchanged. SCA-2225 reserves one run per day for standalone changes to the new Listen Helm argument builder, replacing three retired helper paths. 2026-12-26 SCA-9202: also requires Hermetic Backend E2E on in-scope merge groups; no added runs.",
       "reusable": null,
       "runner": "linux",
       "runner_counts": {
@@ -673,6 +563,25 @@
         "linux": 1
       },
       "runs_on": "${{ (vars.OMI_CI_SLIM_DISABLED == 'true' || (github.event_name == 'merge_group' && vars.BACKEND_UNIT_MERGE_GROUP_INLINE != 'off')) && 'ubuntu-latest' || 'ubuntu-slim' }}"
+    },
+    "backend-unit-tests.yml/hermetic-e2e": {
+      "budget_p50_minutes": 3,
+      "display_name": "Hermetic Backend E2E",
+      "expected_merge_group_runs_per_day": 862,
+      "expected_runs_class": "merge-group-only",
+      "expected_runs_per_day": 0,
+      "if": "${{ github.event_name == 'merge_group' && needs.ci-tier.outputs.applies == 'true' }}",
+      "matrix": {},
+      "matrix_size": 1,
+      "needs": "ci-tier",
+      "owner": "CI maintainers",
+      "rationale": "2026-12-26 SCA-9202: Hermetic Backend E2E on the merge-group head, inside the required Backend unit suite, because #30680 broke main after its own pull-request run went stale. Forecast at the measured rate, not the 60-group/day basis of older rows: 862 of the 897 groups that got a runner on 2026-12-25/26 were backend-scoped. p50 3 minutes on ubuntu-latest (72 pull-request runs on 2026-12-26: p50 161 s, max 178 s).",
+      "reusable": null,
+      "runner": "linux",
+      "runner_counts": {
+        "linux": 1
+      },
+      "runs_on": "ubuntu-latest"
     },
     "ci-budget-audit.yml/audit": {
       "budget_p50_minutes": 15,
@@ -2347,16 +2256,16 @@
       "runs_on": "ubuntu-latest"
     },
     "gcp_diarizer.yml/batch-worker-provenance": {
-      "budget_p50_minutes": 8,
+      "budget_p50_minutes": 9,
       "display_name": "batch-worker-provenance",
       "expected_runs_class": "non-pr",
       "expected_runs_per_day": 0,
-      "if": "inputs.mode != 'record-seal-image-only' && github.event.inputs.environment == 'prod' && github.event.inputs.service == 'batch-pipeline-worker' && inputs.mode != 'worker-depth-only' && inputs.mode != 'worker-env-primary' && inputs.mode != 'worker-env-only' && inputs.mode != 'worker-env-fixture-inverse' && inputs.mode != 'worker-t4-repin' && github.event.inputs.image_digest == '' && inputs.worker_rollback_receipt == '' && inputs.worker_dry_run != true",
+      "if": "inputs.mode != 'record-seal-image-only' && inputs.mode != 'record-seal-cronjob-plan' && github.event.inputs.environment == 'prod' && github.event.inputs.service == 'batch-pipeline-worker' && inputs.mode != 'worker-depth-only' && inputs.mode != 'worker-env-primary' && inputs.mode != 'worker-env-only' && inputs.mode != 'worker-env-fixture-inverse' && inputs.mode != 'worker-t4-repin' && github.event.inputs.image_digest == '' && inputs.worker_rollback_receipt == '' && inputs.worker_dry_run != true",
       "matrix": {},
       "matrix_size": 1,
       "needs": [],
       "owner": "CI maintainers",
-      "rationale": "SCA-8610 (pushd custody C0, SCA-8598 rev 5): manual prod batch-pipeline-worker rebuilds move their image build and push here so only this job holds attestations: write for Sigstore build provenance; the deploy job keeps attestations: read. No new trigger: it runs only on a manual prod batch-worker dispatch that rebuilds (no image_digest, no dry-run, no depth or env mode), at most the existing ~1 dispatch/day. The 5-minute p50 is a planning placeholder; the build minutes were already in the deploy job's budget, which is unchanged. The T4 mode is explicitly excluded and its operation input is checked by the shared validator before registry writes; reserve one minute of admission headroom, with no additional provenance dispatches. SCA-9793 reserves one minute for the manual dispatch schema change. The record-seal-image-only job runs separately. Receipt-bound rollbacks skip this job even without an explicit digest. Reserve one minute of planning headroom for the revised admission condition. Expected runs and daily PR minutes remain unchanged.",
+      "rationale": "SCA-8610 (pushd custody C0, SCA-8598 rev 5): manual prod batch-pipeline-worker rebuilds move their image build and push here so only this job holds attestations: write for Sigstore build provenance; the deploy job keeps attestations: read. No new trigger: it runs only on a manual prod batch-worker dispatch that rebuilds (no image_digest, no dry-run, no depth or env mode), at most the existing ~1 dispatch/day. The 5-minute p50 is a planning placeholder; the build minutes were already in the deploy job's budget, which is unchanged. The T4 mode is explicitly excluded and its operation input is checked by the shared validator before registry writes; reserve one minute of admission headroom, with no additional provenance dispatches. SCA-9793 reserves one minute for the manual dispatch schema change. The record-seal-image-only job runs separately. Receipt-bound rollbacks skip this job even without an explicit digest. Reserve one minute of planning headroom for the revised admission condition. Expected runs and daily PR minutes remain unchanged. SCA-11128 reserves one minute for the dispatch schema change. The separate plan job skips this job.",
       "reusable": null,
       "runner": "linux",
       "runner_counts": {
@@ -2365,18 +2274,36 @@
       "runs_on": "ubuntu-latest"
     },
     "gcp_diarizer.yml/deploy": {
-      "budget_p50_minutes": 29,
+      "budget_p50_minutes": 30,
       "display_name": "deploy",
       "expected_runs_class": "non-pr-or-unsampled",
       "expected_runs_per_day": 4,
-      "if": "inputs.mode != 'record-seal-image-only' && !cancelled() && inputs.mode != 'worker-env-only' && inputs.mode != 'worker-env-fixture-inverse' && (needs.batch-worker-provenance.result == 'success' || needs.batch-worker-provenance.result == 'skipped')",
+      "if": "inputs.mode != 'record-seal-image-only' && inputs.mode != 'record-seal-cronjob-plan' && !cancelled() && inputs.mode != 'worker-env-only' && inputs.mode != 'worker-env-fixture-inverse' && (needs.batch-worker-provenance.result == 'success' || needs.batch-worker-provenance.result == 'skipped')",
       "matrix": {},
       "matrix_size": 1,
       "needs": [
         "batch-worker-provenance"
       ],
       "owner": "CI maintainers",
-      "rationale": "Manual prod/dev deploy, about one dispatch a day; B5 (2026-10-19) adds only the break_glass_lock dispatch input, no new trigger. 2026-10-24 adds the diarizer-batch service option (W1: a CI path for the prod-omi-diarizer-batch Helm release, still manual-only dispatch); the one-minute bump records the trigger change; SCA-2149: opt-in preserve-live dispatch inputs add bounded inventory/dry-run/CAS/spec verification calls; reserve one minute p50 headroom, no new automatic runs or jobs; SCA-2160 review repair: isolate the helper in a single-file immutable checkout and route rollback through the same writer; reserve one further minute for the additional checkout, with no new job or automatic trigger; SCA-2944 (David 2026-11-19): the worker_dry_run input adds a no-write dry-run step (server dry-runs only, no build or push) on manual dispatch; one minute p50 headroom records the trigger change, with no new job or automatic trigger; SCA-3276 forecasts up to two additional manual dispatches on a rollout day (one API-server plan and one apply) alongside the existing daily dispatch budget. The p50 estimate and PR minute caps are unchanged. SCA-2225 reserves one minute of p50 planning headroom for the dispatch inventory change at the existing manual run forecast. SCA-6559 assigns one of the three manual dispatches on a rehearsal day to the mutually exclusive env rehearsal job. SCA-6559 reserves one minute of p50 planning headroom for the dispatch contract change. Fixture inverse dispatch skips this job. SCA-5990 reserves one minute of p50 planning headroom for the worker-env-primary dispatch contract change at the existing manual run forecast. SCA-8610 (pushd custody C0) adds the producer-proof admission step before every image write and waits on the batch-worker-provenance job (which skips outside prod batch-worker rebuilds); one minute of p50 headroom covers admission, which pulls and probes each distinct digest only once the floor file exists. No new trigger or automatic run. The T4 repin reserves two additional manual dispatches on a rollout day for its server rehearsal and apply. SCA-9793 reserves one minute for the manual dispatch schema change. The record-seal-image-only job runs separately.",
+      "rationale": "Manual prod/dev deploy, about one dispatch a day; B5 (2026-10-19) adds only the break_glass_lock dispatch input, no new trigger. 2026-10-24 adds the diarizer-batch service option (W1: a CI path for the prod-omi-diarizer-batch Helm release, still manual-only dispatch); the one-minute bump records the trigger change; SCA-2149: opt-in preserve-live dispatch inputs add bounded inventory/dry-run/CAS/spec verification calls; reserve one minute p50 headroom, no new automatic runs or jobs; SCA-2160 review repair: isolate the helper in a single-file immutable checkout and route rollback through the same writer; reserve one further minute for the additional checkout, with no new job or automatic trigger; SCA-2944 (David 2026-11-19): the worker_dry_run input adds a no-write dry-run step (server dry-runs only, no build or push) on manual dispatch; one minute p50 headroom records the trigger change, with no new job or automatic trigger; SCA-3276 forecasts up to two additional manual dispatches on a rollout day (one API-server plan and one apply) alongside the existing daily dispatch budget. The p50 estimate and PR minute caps are unchanged. SCA-2225 reserves one minute of p50 planning headroom for the dispatch inventory change at the existing manual run forecast. SCA-6559 assigns one of the three manual dispatches on a rehearsal day to the mutually exclusive env rehearsal job. SCA-6559 reserves one minute of p50 planning headroom for the dispatch contract change. Fixture inverse dispatch skips this job. SCA-5990 reserves one minute of p50 planning headroom for the worker-env-primary dispatch contract change at the existing manual run forecast. SCA-8610 (pushd custody C0) adds the producer-proof admission step before every image write and waits on the batch-worker-provenance job (which skips outside prod batch-worker rebuilds); one minute of p50 headroom covers admission, which pulls and probes each distinct digest only once the floor file exists. No new trigger or automatic run. The T4 repin reserves two additional manual dispatches on a rollout day for its server rehearsal and apply. SCA-9793 reserves one minute for the manual dispatch schema change. The record-seal-image-only job runs separately. SCA-11128 reserves one minute for the dispatch schema change. The separate plan job skips this job.",
+      "reusable": null,
+      "runner": "linux",
+      "runner_counts": {
+        "linux": 1
+      },
+      "runs_on": "ubuntu-latest"
+    },
+    "gcp_diarizer.yml/record-seal-cronjob-plan": {
+      "budget_p50_minutes": 5,
+      "display_name": "record-seal-cronjob-plan",
+      "expected_runs_class": "non-pr",
+      "expected_runs_per_day": 1,
+      "if": "inputs.mode == 'record-seal-cronjob-plan' && github.ref == 'refs/heads/main'",
+      "matrix": {},
+      "matrix_size": 1,
+      "needs": [],
+      "owner": "Release",
+      "rationale": "SCA-11128 allows one manual rehearsal on a planning day. Five minutes cover checkout, attestation, inventory and six server previews.",
       "reusable": null,
       "runner": "linux",
       "runner_counts": {
@@ -2385,7 +2312,7 @@
       "runs_on": "ubuntu-latest"
     },
     "gcp_diarizer.yml/record-seal-image-only": {
-      "budget_p50_minutes": 10,
+      "budget_p50_minutes": 11,
       "display_name": "record-seal-image-only",
       "expected_runs_class": "non-pr",
       "expected_runs_per_day": 0,
@@ -2394,7 +2321,7 @@
       "matrix_size": 1,
       "needs": [],
       "owner": "Release",
-      "rationale": "SCA-9793 uses an explicit production dispatch on a standard Linux runner. The lane starts disabled. Allow 10 minutes for qualification, validation and image readback per run.",
+      "rationale": "SCA-9793 uses an explicit production dispatch on a standard Linux runner. The lane starts disabled. Allow 10 minutes for qualification, validation and image readback per run. SCA-11128 reserves one minute for the new dispatch choice with no additional runs here.",
       "reusable": null,
       "runner": "linux",
       "runner_counts": {
@@ -4388,6 +4315,24 @@
       },
       "runs_on": "ubuntu-latest"
     },
+    "repo-hygiene.yml/pipeline-change-notes-retirement": {
+      "budget_p50_minutes": 5,
+      "display_name": "Pipeline change notes retirement",
+      "expected_runs_class": "non-pr-or-unsampled",
+      "expected_runs_per_day": 0,
+      "if": null,
+      "matrix": {},
+      "matrix_size": 1,
+      "needs": [],
+      "owner": "CI maintainers",
+      "rationale": "Weekly change note scan and retirement PR, outside PR checks",
+      "reusable": null,
+      "runner": "linux",
+      "runner_counts": {
+        "linux": 1
+      },
+      "runs_on": "ubuntu-latest"
+    },
     "role_images.yml/edge": {
       "budget_p50_minutes": 12,
       "display_name": "listen-edge image",
@@ -4877,7 +4822,7 @@
     "backend-hermetic-e2e.yml": {
       "name": "Backend Hermetic E2E",
       "owner": "CI maintainers",
-      "rationale": "Initial workflow inventory P18 adds one daily reusable nightly call; PR triggers and test commands stay unchanged. 2026-12-06 CI trim: draft pull requests defer heavy jobs until ready_for_review, and redundant main-push triggers were removed where pull-request, nightly, or merge-group coverage remains. 2026-12-16 merge-queue runner relief (David-approved .github change): the merge_group trigger is removed because no ruleset or branch protection requires a check from this workflow; queue runs held runners the required Backend unit shards waited on (shard runner wait p50 11.8 min, p90 30.5 min). Merge-group-only jobs stay inert and return with the trigger. SCA-9202 (2026-12-22, David-approved runner cut, ANX event:ev-5b264e7bbecd9e4afce6): native pull_request path filter, so out-of-scope PRs start no runner.",
+      "rationale": "Initial workflow inventory P18 adds one daily reusable nightly call; PR triggers and test commands stay unchanged. 2026-12-06 CI trim: draft pull requests defer heavy jobs until ready_for_review, and redundant main-push triggers were removed where pull-request, nightly, or merge-group coverage remains. 2026-12-16 merge-queue runner relief (David-approved .github change): the merge_group trigger is removed because no ruleset or branch protection requires a check from this workflow; queue runs held runners the required Backend unit shards waited on (shard runner wait p50 11.8 min, p90 30.5 min). Merge-group-only jobs stay inert and return with the trigger. SCA-9202 (2026-12-22, David-approved runner cut, ANX event:ev-5b264e7bbecd9e4afce6): native pull_request path filter, so out-of-scope PRs start no runner. 2026-12-26 SCA-9202: the six inert merge-group jobs are deleted; merge groups run Hermetic Backend E2E in backend-unit-tests.yml.",
       "triggers": {
         "pull_request": {
           "branches": "main",
@@ -4934,7 +4879,7 @@
       "name": "Backend Unit Tests",
       "owner": "CI maintainers",
       "pr_scope_uses_push_paths": true,
-      "rationale": "#11183 includes the manual X connector job deployment workflow in backend contract CI; one additional daily run over the PR M forecast is budgeted conservatively. The 2026-10-18 JIT retirement removes the deleted local QA harness from this workflow's path filter. P18 adds one daily reusable nightly call; PR triggers and test commands stay unchanged. The 2026-10-26 memory-maintenance-job retirement drops the deleted gcp_memory_maintenance_job*.yml paths from this trigger. SCA-3120 adds the deploy-projection-pump composite to this backend-contract trigger; it changes only with that composite, so one extra daily run is budgeted conservatively. 2026-11-29 (David: auto-merge on required green): the pull_request trigger drops its paths so `Backend unit suite` reports on every PR and can be required; the tier job applies the same push paths as a scope step. Out-of-scope PRs run the tier job and the gate only (about 2 Linux minutes); the shard set is unchanged. 2026-12-02 (release delay audit): the four Listen evidence scripts the Listen workflow pins join this trigger so a change to them runs the pin test before it lands; they change about weekly, so one extra daily run is budgeted conservatively. 2026-12-03: pr_scope_uses_push_paths records that the PR resolver reads the push-path list; path-only trigger widening must budget scoped jobs. 2026-12-04: merge-group workflow scope is resolved locally by the flattened merge-group path; backend unit checks remain on their existing selection. SCA-7043. All groups report. Each adds 3 Linux runner-minutes for tier and gate. A backend/ diff adds 48 Linux runner-minutes for eight full shards, plus 3 if guardrails apply. 2026-12-06 CI trim: draft pull requests defer heavy jobs until ready_for_review, and redundant main-push triggers were removed where pull-request, nightly, or merge-group coverage remains. 2026-12-09 drops the deleted .github/actions/deploy-projection-pump/** path from the backend contract trigger (backend-projection-pump retired); narrows only. 2026-12-11 (#27946 merge-queue eviction): first-party client REST trees (app/lib/backend/http/**, desktop/macos/Desktop/Sources/**, desktop/windows/src/**) and the app-client OpenAPI spec join this trigger so a client-only diff runs its *_rest_inventory test in PR CI instead of first in the merge queue. Measured on origin/main 132d7d9fc64c: 12 first-parent commits in 14 days touched these paths without backend/ (about 0.9 PRs/day); at about 3 pushes per PR that is 3 extra scoped runs/day, each selecting 1-3 inventory files (one shard). SCA-9066 extends PR and merge-group scope to app/lib/backend/**. In 14 days of first-parent main history through 8b01a82bab, nine commits would newly enter PR scope and 21 Flutter backend client commits did not touch backend/. At three pushes per PR, round the PR forecast up to two extra runs/day and provisionally budget 1.5 extra covered groups/day. SCA-2225 reserves one run per day for standalone changes to the new Listen Helm argument builder, replacing three retired helper paths. SCA-9202 (2026-12-19) adds .github/checks-manifest.yaml to the push paths so a manifest-only diff runs the four unit tests that read it (workflow contract ci_checks_manifest_readers) in PR CI instead of first in the merge queue. Measured on origin/main cb5197cadf60: 70 first-parent commits in 14 days touched it, 68 of them also touching backend/ (already in scope), so about 0.14 PRs/day newly enter scope; at about 3 pushes per PR, one extra scoped run/day is budgeted conservatively. SCA-9202 follow-up (2026-12-19): ten .github/ deploy helpers (check-deployment-concurrency.py, pusher_image_only.py, pusher_image_rehearsal.py, deploy_diarizer_batch.py, check_duplicate_routes.py, verify_backend_deploy_levers.py, verify_backend_release_floor.py, test_detect_changes_scope_fetch.py and the deployment-notifier and deployment-summary actions) join the push paths as sources of the ci_file_readers_* workflow contracts, so an edit to one runs the unit tests that read it. Measured on origin/main 26e0ab9c079b: 4 of 1440 first-parent commits in 14 days would newly enter scope (about 0.29 PRs/day); at about 3 pushes per PR, one extra scoped run/day and 0.29 extra merge groups/day are budgeted. The same contracts move merge groups whose only full-suite trigger was an unselected .github/ reader to selection: 77 of 996 in-scope first-parent commits in those 14 days, about 5.5 groups/day leaving the eight-shard full suite; no merge-group p50 change is claimed until measured.",
+      "rationale": "#11183 includes the manual X connector job deployment workflow in backend contract CI; one additional daily run over the PR M forecast is budgeted conservatively. The 2026-10-18 JIT retirement removes the deleted local QA harness from this workflow's path filter. P18 adds one daily reusable nightly call; PR triggers and test commands stay unchanged. The 2026-10-26 memory-maintenance-job retirement drops the deleted gcp_memory_maintenance_job*.yml paths from this trigger. SCA-3120 adds the deploy-projection-pump composite to this backend-contract trigger; it changes only with that composite, so one extra daily run is budgeted conservatively. 2026-11-29 (David: auto-merge on required green): the pull_request trigger drops its paths so `Backend unit suite` reports on every PR and can be required; the tier job applies the same push paths as a scope step. Out-of-scope PRs run the tier job and the gate only (about 2 Linux minutes); the shard set is unchanged. 2026-12-02 (release delay audit): the four Listen evidence scripts the Listen workflow pins join this trigger so a change to them runs the pin test before it lands; they change about weekly, so one extra daily run is budgeted conservatively. 2026-12-03: pr_scope_uses_push_paths records that the PR resolver reads the push-path list; path-only trigger widening must budget scoped jobs. 2026-12-04: merge-group workflow scope is resolved locally by the flattened merge-group path; backend unit checks remain on their existing selection. SCA-7043. All groups report. Each adds 3 Linux runner-minutes for tier and gate. A backend/ diff adds 48 Linux runner-minutes for eight full shards, plus 3 if guardrails apply. 2026-12-06 CI trim: draft pull requests defer heavy jobs until ready_for_review, and redundant main-push triggers were removed where pull-request, nightly, or merge-group coverage remains. 2026-12-09 drops the deleted .github/actions/deploy-projection-pump/** path from the backend contract trigger (backend-projection-pump retired); narrows only. 2026-12-11 (#27946 merge-queue eviction): first-party client REST trees (app/lib/backend/http/**, desktop/macos/Desktop/Sources/**, desktop/windows/src/**) and the app-client OpenAPI spec join this trigger so a client-only diff runs its *_rest_inventory test in PR CI instead of first in the merge queue. Measured on origin/main 132d7d9fc64c: 12 first-parent commits in 14 days touched these paths without backend/ (about 0.9 PRs/day); at about 3 pushes per PR that is 3 extra scoped runs/day, each selecting 1-3 inventory files (one shard). SCA-9066 extends PR and merge-group scope to app/lib/backend/**. In 14 days of first-parent main history through 8b01a82bab, nine commits would newly enter PR scope and 21 Flutter backend client commits did not touch backend/. At three pushes per PR, round the PR forecast up to two extra runs/day and provisionally budget 1.5 extra covered groups/day. SCA-2225 reserves one run per day for standalone changes to the new Listen Helm argument builder, replacing three retired helper paths. SCA-9202 (2026-12-19) adds .github/checks-manifest.yaml to the push paths so a manifest-only diff runs the four unit tests that read it (workflow contract ci_checks_manifest_readers) in PR CI instead of first in the merge queue. Measured on origin/main cb5197cadf60: 70 first-parent commits in 14 days touched it, 68 of them also touching backend/ (already in scope), so about 0.14 PRs/day newly enter scope; at about 3 pushes per PR, one extra scoped run/day is budgeted conservatively. SCA-9202 follow-up (2026-12-19): ten .github/ deploy helpers (check-deployment-concurrency.py, pusher_image_only.py, pusher_image_rehearsal.py, deploy_diarizer_batch.py, check_duplicate_routes.py, verify_backend_deploy_levers.py, verify_backend_release_floor.py, test_detect_changes_scope_fetch.py and the deployment-notifier and deployment-summary actions) join the push paths as sources of the ci_file_readers_* workflow contracts, so an edit to one runs the unit tests that read it. Measured on origin/main 26e0ab9c079b: 4 of 1440 first-parent commits in 14 days would newly enter scope (about 0.29 PRs/day); at about 3 pushes per PR, one extra scoped run/day and 0.29 extra merge groups/day are budgeted. The same contracts move merge groups whose only full-suite trigger was an unselected .github/ reader to selection: 77 of 996 in-scope first-parent commits in those 14 days, about 5.5 groups/day leaving the eight-shard full suite; no merge-group p50 change is claimed until measured. 2026-12-26 SCA-9202: adds Hermetic Backend E2E for merge groups only.",
       "triggers": {
         "merge_group": {
           "types": [
@@ -6617,7 +6562,7 @@
     "gcp_diarizer.yml": {
       "name": "Deploy Diarizer to GKE",
       "owner": "CI maintainers",
-      "rationale": "B5 prod-train lock and worker digest promotion (2026-10-19): break_glass_lock and image_digest dispatch inputs added. 2026-10-24: diarizer-batch service option added so the prod-omi-diarizer-batch Helm release has a CI deploy path (W1); triggers otherwise unchanged; SCA-2149 adds opt-in preserve_live_worker and admitted worker_live_baseline dispatch inputs; manual-only trigger and runner unchanged; SCA-2160 adds the guarded worker_rollback_receipt dispatch input; rollback reuses the existing prod environment and shared writer; SCA-2944 (David 2026-11-19) adds the worker_dry_run input: a server-dry-run-only preserve-live run under the same prod-train lock that never writes, builds or pushes; SCA-3276 adds a production-only depth mode with separate manual plan and apply dispatches under the existing prod-train lock. Both use the same deploy job and runner. There are no new automatic triggers. SCA-2225 adds the publish-only choice to the existing manual worker dispatch. SCA-6559 adds a manual rehearsal choice under the existing production batch lock. SCA-6559 adds a standalone inverse choice to the same manual rehearsal job, with the existing prod gate, runner and batch lock. SCA-5990 adds the worker-env-primary choice and the worker_env_change input: a primary-only env CAS with manual plan and apply dispatches in the existing deploy job, runner and batch lock. There are no new automatic triggers. The dormant T4 repin adds a default-plan, explicit-apply mode to the existing manual dispatch under the shared batch lock. SCA-9793 adds record-seal-image-only under the existing production lock for manual dispatch only.",
+      "rationale": "B5 prod-train lock and worker digest promotion (2026-10-19): break_glass_lock and image_digest dispatch inputs added. 2026-10-24: diarizer-batch service option added so the prod-omi-diarizer-batch Helm release has a CI deploy path (W1); triggers otherwise unchanged; SCA-2149 adds opt-in preserve_live_worker and admitted worker_live_baseline dispatch inputs; manual-only trigger and runner unchanged; SCA-2160 adds the guarded worker_rollback_receipt dispatch input; rollback reuses the existing prod environment and shared writer; SCA-2944 (David 2026-11-19) adds the worker_dry_run input: a server-dry-run-only preserve-live run under the same prod-train lock that never writes, builds or pushes; SCA-3276 adds a production-only depth mode with separate manual plan and apply dispatches under the existing prod-train lock. Both use the same deploy job and runner. There are no new automatic triggers. SCA-2225 adds the publish-only choice to the existing manual worker dispatch. SCA-6559 adds a manual rehearsal choice under the existing production batch lock. SCA-6559 adds a standalone inverse choice to the same manual rehearsal job, with the existing prod gate, runner and batch lock. SCA-5990 adds the worker-env-primary choice and the worker_env_change input: a primary-only env CAS with manual plan and apply dispatches in the existing deploy job, runner and batch lock. There are no new automatic triggers. The dormant T4 repin adds a default-plan, explicit-apply mode to the existing manual dispatch under the shared batch lock. SCA-9793 adds record-seal-image-only under the existing production lock for manual dispatch only. SCA-11128 adds an isolated manual image plan under the same batch lock.",
       "triggers": {
         "workflow_dispatch": {
           "inputs": {
@@ -6681,6 +6626,7 @@
                 "worker-env-primary",
                 "worker-t4-repin",
                 "record-seal-image-only",
+                "record-seal-cronjob-plan",
                 "worker-env-only",
                 "worker-env-fixture-inverse",
                 "publish-only"

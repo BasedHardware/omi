@@ -223,6 +223,8 @@ if [[ "$FIRESTORE_EMULATOR_HOST" == 127.0.0.1:* || "$FIRESTORE_EMULATOR_HOST" ==
     "$PYTHON" -m pytest -q -p no:cacheprovider tests/integration/test_pipeline_ledger_firestore.py
   run_proof "conversations v3 lease account-deletion fence (acquire and acquire_observed)" \
     "$PYTHON" -m pytest -q -p no:cacheprovider tests/integration/test_conversations_v3_lease_deletion_fence_firestore.py
+  run_proof "writes against the erasure of their account (requests, chat, recap and conversations)" \
+    "$PYTHON" -m pytest -q -p no:cacheprovider tests/integration/test_no_writes_after_erasure_emulator.py
   run_proof "card delete (one commit with its recordings, legal hold, live writer)" \
     "$PYTHON" -m pytest -q -p no:cacheprovider tests/integration/test_card_delete_atomic_firestore.py \
       tests/integration/test_conversations_v3_sync_custody_firestore.py::test_a_recording_that_shows_a_deletion_keeps_its_claims \
@@ -239,6 +241,7 @@ if [[ "$FIRESTORE_EMULATOR_HOST" == 127.0.0.1:* || "$FIRESTORE_EMULATOR_HOST" ==
     "$PYTHON" -m pytest -q -p no:cacheprovider \
     tests/integration/test_owner_data_registry_emulator.py \
     tests/integration/test_conversation_batch_purge_emulator.py \
+    tests/integration/test_delayed_purge_emulator.py \
     tests/integration/test_conversation_purge_coalescing_emulator.py \
     tests/integration/test_conversation_purge_mixed_version_emulator.py \
     tests/integration/test_go_transcript_parts_app_delete_firestore.py \
@@ -260,6 +263,8 @@ run_proof "summary task recovery, concurrency and expiry" \
   tests/integration/test_summary_debt_repair_firestore.py \
   tests/integration/test_summary_task_promotion_emulator.py \
   tests/integration/test_candidate_accept_expiry_emulator.py -q
+run_proof "task rewrite (a person's changes, two workers, a stop at each commit)" \
+  "$PYTHON" -m pytest -q -p no:cacheprovider tests/integration/test_task_rewrite_emulator.py
 run_proof "unreadable transcript (terminal park, ciphertext custody, operation budget)" \
   "$PYTHON" -m pytest -q -p no:cacheprovider \
   tests/integration/test_enrichment_unreadable_transcript_firestore.py
@@ -280,6 +285,8 @@ run_proof "v3 locked-closure save stopped between batches (dead process, lost le
 # compared after every builder pass. The suite's own docstring lists what is real and what is faked.
 run_proof "v3 outline_keep_stored against the baseline (late pieces, speaker writes, app open, failed outline, bounds, live capture)" \
   "$PYTHON" -m pytest -q -p no:cacheprovider tests/integration/test_conversations_v3_outline_keep_stored_firestore.py
+run_proof "app reads during a conversation deletion (each step seen by the next read, page same as single cards)" \
+  "$PYTHON" -m pytest -q -p no:cacheprovider tests/integration/test_integration_deleted_pieces_emulator.py
 run_proof "desktop screen sync frame request delivery, expiry and quota" \
   "$PYTHON" -m pytest -q tests/integration/test_screen_sync_frame_queue_emulator.py
 

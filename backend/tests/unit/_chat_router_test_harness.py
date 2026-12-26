@@ -389,6 +389,7 @@ def wire_common_stubs(install) -> SimpleNamespace:
     chat_file_thumbnails.sign_message_chat_thumbnails = MagicMock(side_effect=lambda _uid, messages: messages)
     chat_file = install('utils.other.chat_file', ModuleType('utils.other.chat_file'))
     chat_file.FileChatTool = MagicMock()
+    chat_file.delete_session_files = MagicMock()
     # routers.chat imports this name; these suites never exercise the file branch (their
     # file_ids are empty), so a stub that returns nothing keeps the module importable.
     chat_file.safe_file_chats = MagicMock(return_value=[])

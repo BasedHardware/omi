@@ -140,8 +140,8 @@ page-bounded lookup cannot provision or write a default subscription.
 candidates per turn. Each of the eight slots runs on its own: its owner keeps
 taking turns, and when that owner has no work left the slot goes to the next paid
 owner in the rotation, until the 300-second budget ends or the rotation has gone
-once around. The budget is short because sealing, cleanup, hand-off erasure, the
-pendant journal and the fleet gauge each run once per sweep, and the gauge alerts
+once around. The budget is short because sealing, cleanup, hand-off erasure
+and the fleet gauge each run once per sweep, and the gauge alerts
 at 900 seconds. A slow owner holds one slot and never the other seven. The cursor
 moves one owner at a time, so owners the sweep did not reach start the next one.
 With the parallel drain off, all five owners wait for each other after every item

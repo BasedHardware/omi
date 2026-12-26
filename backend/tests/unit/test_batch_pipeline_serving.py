@@ -132,6 +132,7 @@ def _record_loops(monkeypatch, serving):
         '_supervise_allowance_holds',
         '_supervise_held_dead_letters',
         '_supervise_artifact_cleanup',
+        '_supervise_archive_followup',
         '_supervise_fresh_guard',
         '_supervise_followup_recent',
         '_supervise_backlog_heartbeat',
@@ -141,7 +142,7 @@ def _record_loops(monkeypatch, serving):
 
 
 @pytest.mark.asyncio
-async def test_serving_off_starts_only_record_drain_and_artifact_cleanup(monkeypatch):
+async def test_serving_off_starts_record_drain_artifact_cleanup_and_archive_followup(monkeypatch):
     from utils.batch_pipeline import serving
 
     monkeypatch.setenv('BATCH_PIPELINE_SERVING_ENABLED', 'false')
@@ -168,7 +169,7 @@ async def test_serving_off_starts_only_record_drain_and_artifact_cleanup(monkeyp
         await asyncio.wait_for(drained.wait(), timeout=5)
     finally:
         await serving.stop_serving(runtime)
-    assert started == ['_supervise_artifact_cleanup']
+    assert started == ['_supervise_artifact_cleanup', '_supervise_archive_followup']
 
 
 @pytest.mark.asyncio
@@ -205,6 +206,7 @@ async def test_serving_on_starts_every_loop_regardless_of_residual_switch(monkey
             '_supervise_allowance_holds',
             '_supervise_held_dead_letters',
             '_supervise_artifact_cleanup',
+            '_supervise_archive_followup',
             '_supervise_fresh_guard',
             '_supervise_followup_recent',
             '_supervise_backlog_heartbeat',

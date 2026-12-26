@@ -30,7 +30,6 @@ const _block = MemoryLinkContentBlock(
   summary: 'A newly saved memory',
 );
 const _open = Key('chat-block-memoryLink-saved-memory-open');
-const _retry = Key('chat-block-memoryLink-saved-memory-retry');
 
 Future<void> _pump(WidgetTester tester, MemoriesProvider provider) async {
   await tester.pumpWidget(ChangeNotifierProvider.value(
@@ -91,7 +90,7 @@ void main() {
     expect(find.byKey(_open), findsOneWidget);
   });
 
-  testWidgets('a failed memory read offers an explicit retry without claiming deletion', (tester) async {
+  testWidgets('a failed memory read keeps the card, and a tap reads again and opens it', (tester) async {
     var fetches = 0;
     final provider = MemoriesProvider(
       fetchMemoriesRequest: ({int limit = 100, int offset = 0, bool thisDeviceOnly = false}) async {
@@ -105,12 +104,11 @@ void main() {
     await _pump(tester, provider);
 
     expect(find.text('No longer available'), findsNothing);
-    expect(find.byKey(_retry), findsOneWidget);
-    await tester.tap(find.byKey(_retry));
+    await tester.tap(find.byKey(_open));
     await tester.pump();
-    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 350));
     expect(fetches, 2);
-    expect(find.byKey(_open), findsOneWidget);
+    expect(find.byType(MemoryEditSheet), findsOneWidget);
   });
 
   testWidgets('a bounded list miss stays unresolved and does not automatically poll', (tester) async {
@@ -125,10 +123,16 @@ void main() {
     await _pump(tester, provider);
 
     expect(find.text('No longer available'), findsNothing);
-    expect(find.byKey(_retry), findsOneWidget);
     final settledFetches = fetches;
     await tester.pump(const Duration(seconds: 10));
     expect(fetches, settledFetches);
+
+    await tester.tap(find.byKey(_open));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(fetches, settledFetches + 1);
+    expect(find.text("Couldn't load memories"), findsOneWidget);
+    expect(find.text('Try Again'), findsOneWidget);
   });
 
   testWidgets('clearing the account during hydration cannot publish the old memory', (tester) async {
@@ -145,6 +149,6 @@ void main() {
 
     expect(provider.memories, isEmpty);
     expect(find.text('No longer available'), findsNothing);
-    expect(find.byKey(_retry), findsOneWidget);
+    expect(find.byKey(_open), findsOneWidget);
   });
 }

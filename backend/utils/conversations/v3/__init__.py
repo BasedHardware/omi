@@ -38,6 +38,8 @@ class Conflict(RuntimeError):
     pulled: tuple[str, ...] = ()
     # The recordings that feed the new windows a target_deleted commit planned under deleted ids.
     feeders: tuple[str, ...] = ()
+    # The recordings behind a source_changed commit that their owner deleted. The commit has set them aside.
+    deleted_sources: tuple[str, ...] = ()
     # What the park log may say about the conflict (#27655): kinds and counts, never ids or content.
     detail: str = ''
 
@@ -52,6 +54,7 @@ class UnlockedPage:
     # Documents this load pulled in on their own, not through a pending seed: the lease's open window and
     # its direct sources. A size rejection of one of them is not the seed's to answer for.
     independent: frozenset[str] = frozenset()
+    closed_window: str | None = None  # the lease's window, closed since and left out: the commit drops the pointer
     # The derived rows each recording's time-neighbour query loaded: an independent document's neighbours
     # load on every pass too, so the attribution veto follows these edges as well as claims and sources.
     neighbours: dict[str, frozenset[str]] = field(default_factory=dict)
@@ -100,20 +103,24 @@ class SiblingReads:
         return self.window
 
 
+# Its owner deleted this recording, but the row is still stored. No new conversation takes its words in.
+OWNER_DELETED = 'v3_owner_deleted'
+
+
+def _deleted(recording) -> bool:
+    return bool(recording.get('deleted') or recording.get(OWNER_DELETED))
+
+
 def preview_wakes(rows, recordings, now: datetime | None = None) -> dict[str, datetime]:
     """Keep one recording pending per preview, each source a held Finish waits on, and each source of a
-    settling older stretch, until its deadline."""
+    settling older stretch, and each unplaced capture still owing its transcript, until its deadline."""
     wakes: dict[str, datetime] = {}
     for row in rows:
         due = row.get('_v3_preview_due_at')
         if not isinstance(due, datetime):
             continue
         rid = next(
-            (
-                rid
-                for rid in row.get('v3_recording_ids', ())
-                if rid in recordings and not recordings[rid].get('deleted')
-            ),
+            (rid for rid in row.get('v3_recording_ids', ()) if rid in recordings and not _deleted(recordings[rid])),
             None,
         )
         if rid is not None:
@@ -122,7 +129,7 @@ def preview_wakes(rows, recordings, now: datetime | None = None) -> dict[str, da
     # until the hold ends (outline.HOLD_UNTIL): the next load still finds the cut and that speech.
     for rid, recording in recordings.items():
         due = recording.get('_v3_hold_until')
-        if isinstance(due, datetime) and not recording.get('deleted'):
+        if isinstance(due, datetime) and not _deleted(recording):
             wakes[rid] = min(due, wakes.get(rid, due))
     # An older stretch left out while its speech settles (outline.SETTLE_UNTIL) keeps its sources pending until then.
     # One held past its deadline (an unloaded pending sibling) is looked at again SETTLE_RETRY after ``now`` instead of
@@ -130,8 +137,15 @@ def preview_wakes(rows, recordings, now: datetime | None = None) -> dict[str, da
     # Finish or preview wake.
     for rid, recording in recordings.items():
         due = recording.get('_v3_settle_until')
-        if isinstance(due, datetime) and not recording.get('deleted'):
+        if isinstance(due, datetime) and not _deleted(recording):
             if now is not None and due <= now:
                 due = now + SETTLE_RETRY
+            wakes[rid] = min(due, wakes.get(rid, due))
+    # A capture still owing its transcript stays loadable until its hold ends (pending_hold.VISIBLE_UNTIL), unless this
+    # pass placed it on a row.
+    placed = {rid for row in rows for rid in row.get('v3_recording_ids') or ()}
+    for rid, recording in recordings.items():
+        due = recording.get('_v3_capture_visible_until')
+        if isinstance(due, datetime) and rid not in placed and not recording.get('deleted'):
             wakes[rid] = min(due, wakes.get(rid, due))
     return wakes

@@ -1,5 +1,6 @@
 import base64
 import os
+import re
 import struct
 import threading
 
@@ -96,6 +97,11 @@ def decrypt(encrypted_data: str, uid: str) -> str:
         # to log this error.
         logger.error(f"Decryption failed for user {uid}: {e}")
         return encrypted_data
+
+
+def is_envelope(text: str) -> bool:
+    """Whether ``text`` looks like what ``encrypt`` returns, whole or cut short: base64 of 28 bytes or more."""
+    return re.fullmatch(r'[A-Za-z0-9+/=]{40,}', text) is not None
 
 
 def encrypt_audio_chunk(data: bytes, uid: str) -> bytes:

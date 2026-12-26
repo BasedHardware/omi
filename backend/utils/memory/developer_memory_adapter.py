@@ -5,7 +5,7 @@ Neutral ``developer_memory_adapter`` is the source of truth. Canonical developer
 
 from dataclasses import dataclass
 from datetime import datetime
-from typing import Any, Callable, Optional
+from typing import Any, Optional
 
 from config.memory_rollout import MemoryRolloutCapabilities
 from models.product_memory import MemoryAccessPolicy, MemoryConsumer
@@ -16,7 +16,6 @@ from utils.memory.default_read_rollout import (
 from utils.memory.default_read_surface import (
     DefaultReadSearchResult,
     fetch_default_read_list,
-    fetch_default_read_vector,
     parse_default_read_datetime,
     rollout_decision_from_legacy_args,
 )
@@ -29,10 +28,6 @@ class DeveloperMemorySearchResult:
     memories: list[MemoryPayload]
     read_decision: MemoryReadDecision
     fallback_reason: Optional[str] = None
-
-    @property
-    def should_use_legacy_fallback(self) -> bool:
-        return False
 
 
 def _developer_result(result: DefaultReadSearchResult) -> DeveloperMemorySearchResult:
@@ -90,16 +85,6 @@ def _format_developer_memory(item: MemoryPayload, policy: MemoryAccessPolicy) ->
     }
 
 
-def _attach_developer_vector_score(
-    memory: MemoryPayload, item: MemoryPayload, scores_by_memory_id: dict[str, float]
-) -> MemoryPayload:
-    memory_id = item.get('memory_id')
-    score = scores_by_memory_id.get(memory_id, 0.0) if isinstance(memory_id, str) else 0.0
-    memory['relevance_score'] = round(float(score), 4)
-    memory['vector_search'] = True
-    return memory
-
-
 def search_memory_default_developer_memories(
     *,
     uid: str,
@@ -145,49 +130,5 @@ def search_memory_default_developer_memories(
             now=now,
             item_filter=_category_filter if categories else None,
             item_formatter=_format_developer_memory,
-        )
-    )
-
-
-def search_memory_default_developer_memories_vector(
-    *,
-    uid: str,
-    query: str,
-    limit: int,
-    db_client: Any,
-    rollout_capabilities: Optional[MemoryRolloutCapabilities] = None,
-    app_has_default_memory_grant: bool = True,
-    rollout_decision: Optional[DefaultReadRolloutDecision] = None,
-    vector_query: Optional[Callable[..., Any]] = None,
-    required_projection_commit_id: Optional[str] = None,
-    now: Optional[datetime] = None,
-) -> DeveloperMemorySearchResult:
-    """Return explicit read-decision semantics for the developer vector caller.
-
-    Missing, malformed, or explicitly denied consumer grants fail closed before
-    vector lookup or `users/{uid}/memory_items` reads. Archive is deliberately
-    default-disabled here; explicit Archive routes remain separately gated.
-    """
-
-    decision = rollout_decision_from_legacy_args(
-        uid=uid,
-        consumer='developer_api',
-        rollout_decision=rollout_decision,
-        rollout_capabilities=rollout_capabilities,
-        app_has_default_memory_grant=app_has_default_memory_grant,
-    )
-    return _developer_result(
-        fetch_default_read_vector(
-            uid=uid,
-            query=query,
-            limit=limit,
-            db_client=db_client,
-            decision=decision,
-            consumer=MemoryConsumer.developer_api,
-            vector_query=vector_query,
-            required_projection_commit_id=required_projection_commit_id,
-            now=now,
-            item_formatter=_format_developer_memory,
-            score_attacher=_attach_developer_vector_score,
         )
     )

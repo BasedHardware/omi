@@ -5,7 +5,7 @@ Tools for accessing Google Calendar events.
 import asyncio
 import traceback
 from datetime import datetime, timedelta, timezone
-from typing import Any, Callable, Dict, List, Optional, Tuple, cast
+from typing import Any, Callable, Dict, List, Optional, cast
 from urllib.parse import quote
 
 import httpx
@@ -54,6 +54,7 @@ from utils.retrieval.tools.calendar_render import render_calendar_event
 from utils.retrieval.tools import device_calendar_events
 from utils.retrieval.google_calendar_selection import event_path, event_reference, read_ids
 from utils.retrieval import google_calendar_catalog_cache
+from utils.retrieval.turn_refs import register_record_ref
 
 logger = logging.getLogger(__name__)
 
@@ -271,7 +272,7 @@ async def create_google_calendar_event(
     if attendees:
         event_body['attendees'] = [{'email': email} for email in attendees]
 
-    logger.info(f"📅 Creating Google Calendar event: {summary} from {start_time_str} to {end_time_str}")
+    logger.info(f"📅 Creating Google Calendar event from {start_time_str} to {end_time_str}")
 
     event = await google_api_request(
         "POST",
@@ -312,7 +313,7 @@ async def update_google_calendar_event(
     end_time: Optional[datetime] = None,
     description: Optional[str] = None,
     location: Optional[str] = None,
-    attendees: Optional[List[str]] = None,
+    attendees: Optional[List[Dict[str, Any]]] = None,
 ) -> Dict[str, Any]:
     """
     Update an existing calendar event.
@@ -325,7 +326,8 @@ async def update_google_calendar_event(
         end_time: Optional new end time (datetime with timezone)
         description: Optional new description
         location: Optional new location
-        attendees: Optional new list of attendee email addresses (replaces existing attendees)
+        attendees: Optional new guest entries. Google replaces the whole list, so pass existing guests'
+            entries unchanged to keep their replies.
 
     Returns:
         Updated event data
@@ -369,7 +371,7 @@ async def update_google_calendar_event(
         event_body['location'] = location
 
     if attendees is not None:
-        event_body['attendees'] = [{'email': email} for email in attendees]
+        event_body['attendees'] = attendees
 
     if not event_body:
         raise Exception("No fields provided to update")
@@ -539,6 +541,63 @@ async def _get_selected_calendar_events(
     return collected[:max_results]
 
 
+async def _newest_past_events(
+    uid: str, access_token: str, time_min: datetime, time_max: datetime, max_results: int
+) -> List[Dict[str, Any]]:
+    """The newest events of a range that has ended, newest first."""
+    # Start with last 30 days, then expand backwards month by month
+    all_events: List[Dict[str, Any]] = []
+    seen_ids: set[str] = set()
+    search_end = time_max
+    months_back = 0
+    max_months = 6  # Don't search more than 6 months back
+
+    while months_back < max_months and len(all_events) < max_results:
+        # Go back 30 days from the current end, but not before the original time_min
+        search_start = max(search_end - timedelta(days=30), time_min)
+
+        logger.info("📅 Searching calendar window %s", months_back + 1)
+
+        # Google lists a window oldest first, so read it whole: cutting here would drop the newest events
+        window = await get_google_calendar_events(
+            uid=uid,
+            access_token=access_token,
+            time_min=search_start,
+            time_max=search_end,
+            max_results=2500,
+        )
+        for event in window:
+            event_id = event.get('id')
+            if event_id in seen_ids:
+                continue  # an event running across the border is in both windows
+            if event_id:
+                seen_ids.add(event_id)
+            all_events.append(event)
+
+        # If we've reached the original time_min or got enough events, stop
+        if search_start <= time_min or len(all_events) >= max_results:
+            break
+
+        # Move search window backwards
+        search_end = search_start
+        months_back += 1
+
+    # Timestamps come back as naive (floating-time/ICS-imported) or aware strings;
+    # coerce_utc_datetime normalizes both so the sort below never compares
+    # offset-naive against offset-aware datetimes.
+    def starts_at(event: Dict[str, Any]) -> datetime:
+        start = event.get('start') or {}
+        return coerce_utc_datetime(start.get('dateTime') or start.get('date')) or datetime.min.replace(
+            tzinfo=timezone.utc
+        )
+
+    events = sorted(all_events, key=starts_at, reverse=True)[:max_results]
+    logger.info(
+        f"📅 Found {len(events)} most recent events from {len(all_events)} total across {months_back + 1} search windows"
+    )
+    return events
+
+
 DEVICE_CALENDAR_SOURCE_NOTE = "Source: calendars synced from the user's phone."
 DEVICE_CALENDAR_PARTIAL_NOTE = "Device calendar search is partial. Some matching device events may have been omitted."
 
@@ -628,6 +687,7 @@ async def _device_calendar_events_response(
     )
     for i, event in enumerate(shown, 1):
         result += render_calendar_event(event, i, clock)
+        register_record_ref((config or {}).get('configurable'), 'calendar_events', event.get('id'))
     result += "\n" + UNTRUSTED_LEGEND
     return result.strip()
 
@@ -770,7 +830,12 @@ async def get_calendar_events_tool(
 
         # Fetch events with smart date range handling
         days_range = (time_max - time_min).days if time_min and time_max else 0
-        order = "newest first" if not search_query and days_range > 30 else "soonest first"
+        # Most-recent-first only suits a range that has already ended. A range reaching into the
+        # future ("next two months") takes the plain read below, so its soonest events come first.
+        newest_first = bool(
+            not search_query and days_range > 30 and time_max and time_max <= datetime.now(timezone.utc)
+        )
+        order = "newest first" if newest_first else "soonest first"
         try:
             # If search_query is provided, use single API call (server-side filtering is efficient)
             # Otherwise, for large date ranges (>30 days), use iterative search
@@ -785,9 +850,7 @@ async def get_calendar_events_tool(
                     max_results=max_results,
                     search_query=search_query,
                 )
-            elif days_range > 30 and time_max is not None and time_max <= datetime.now(timezone.utc):
-                # Most-recent-first only suits a range that has already ended. A range reaching into the
-                # future ("next two months") takes the plain read below, so its soonest events come first.
+            elif newest_first:
                 logger.info(
                     f"📅 Large date range ({days_range} days), using iterative search starting from most recent"
                 )
@@ -795,59 +858,7 @@ async def get_calendar_events_tool(
                 assert time_min is not None
                 assert time_max is not None
 
-                # Start with last 30 days, then expand backwards month by month
-                all_events: List[Dict[str, Any]] = []
-                search_end = time_max
-                months_back = 0
-                max_months = 6  # Don't search more than 6 months back
-
-                while months_back < max_months and len(all_events) < max_results:
-                    # Calculate search window: go back 30 days from current end
-                    search_start = search_end - timedelta(days=30)
-
-                    # Don't go before the original time_min
-                    if time_min and search_start < time_min:
-                        search_start = time_min
-
-                    logger.info("📅 Searching calendar window %s", months_back + 1)
-
-                    # Fetch events for this window
-                    window_events = await get_google_calendar_events(
-                        uid=uid,
-                        access_token=access_token,
-                        time_min=search_start,
-                        time_max=search_end,
-                        max_results=max_results,  # Fetch enough for this window
-                        search_query=search_query,
-                    )
-
-                    # Add events to our collection (they're already sorted chronologically)
-                    all_events.extend(window_events)
-
-                    # If we've reached the original time_min or got enough events, stop
-                    if (time_min and search_start <= time_min) or len(all_events) >= max_results:
-                        break
-
-                    # Move search window backwards
-                    search_end = search_start
-                    months_back += 1
-
-                # Sort all events by start time (most recent first) and take max_results.
-                # Timestamps come back as naive (floating-time/ICS-imported) or aware strings;
-                # coerce_utc_datetime normalizes both so the sort below never compares
-                # offset-naive against offset-aware datetimes.
-                events_with_time: List[Tuple[datetime, Dict[str, Any]]] = []
-                for event in all_events:
-                    start = event.get('start') or {}
-                    start_dt = coerce_utc_datetime(start.get('dateTime') or start.get('date'))
-                    events_with_time.append((start_dt or datetime.min.replace(tzinfo=timezone.utc), event))
-
-                # Sort by start time descending (most recent first) and take max_results
-                events_with_time.sort(key=lambda x: x[0], reverse=True)
-                events = [event for _, event in events_with_time[:max_results]]
-                logger.info(
-                    f"📅 Found {len(events)} most recent events from {len(all_events)} total across {months_back + 1} search windows"
-                )
+                events = await _newest_past_events(uid, access_token, time_min, time_max, max_results)
             else:
                 # For smaller ranges (<=30 days), fetch normally
                 logger.info(f"📅 Fetching calendar events with time_min={time_min}, time_max={time_max}")
@@ -867,15 +878,19 @@ async def get_calendar_events_tool(
                 new_token = await refresh_google_token(uid, integration)
                 if new_token:
                     try:
-                        events = await get_google_calendar_events(
-                            uid=uid,
-                            access_token=new_token,
-                            time_min=time_min,
-                            time_max=time_max,
-                            max_results=max_results,
-                            search_query=search_query,
-                        )
-                        order = "soonest first"  # the retry reads the whole range in start-time order
+                        if newest_first:
+                            assert time_min is not None
+                            assert time_max is not None
+                            events = await _newest_past_events(uid, new_token, time_min, time_max, max_results)
+                        else:
+                            events = await get_google_calendar_events(
+                                uid=uid,
+                                access_token=new_token,
+                                time_min=time_min,
+                                time_max=time_max,
+                                max_results=max_results,
+                                search_query=search_query,
+                            )
                     except Exception as retry_error:
                         _log_failure("Error after token refresh", retry_error)
                         emit_sync_failed(telemetry_context, retry_error)
@@ -949,6 +964,7 @@ async def get_calendar_events_tool(
         result += "\n"
         for i, event in enumerate(events, 1):
             result += render_calendar_event(event, i, clock)
+            register_record_ref((config or {}).get('configurable'), 'calendar_events', event.get('id'))
 
         if len(events) >= max_results:
             result += "\n" + truncation_note(
@@ -1011,8 +1027,8 @@ async def create_calendar_event_tool(
         Confirmation message with event details if successful, or error message if failed.
     """
     logger.info(
-        f"🔧 create_calendar_event_tool called - title: {title}, "
-        f"start_time: {start_time}, end_time: {end_time}, location: {location}"
+        f"🔧 create_calendar_event_tool called - start_time: {start_time}, end_time: {end_time}, "
+        f"has_location: {bool(location)}, has_attendees: {bool(attendees)}"
     )
 
     try:
@@ -1196,7 +1212,7 @@ async def delete_calendar_event_tool(
         Confirmation message with details of deleted events, or error message if failed.
     """
     logger.info(
-        f"🔧 delete_calendar_event_tool called - event_title: {event_title}, "
+        f"🔧 delete_calendar_event_tool called - has_event_title: {bool(event_title)}, "
         f"start_date: {start_date}, end_date: {end_date}, event_id: {event_id}"
     )
 
@@ -1321,7 +1337,7 @@ async def delete_calendar_event_tool(
                 event_title_found = event.get('summary', 'Untitled')
 
                 if not event_id_val:
-                    logger.warning(f"⚠️ Event missing ID, skipping: {event_title_found}")
+                    logger.warning("⚠️ Event missing ID, skipping")
                     continue
 
                 try:
@@ -1475,8 +1491,9 @@ async def update_calendar_event_tool(
         Confirmation message with updated event details if successful, or error message if failed.
     """
     logger.info(
-        f"🔧 update_calendar_event_tool called - event_id: {event_id}, event_title: {event_title}, "
-        f"add_attendees: {add_attendees}, remove_attendees: {remove_attendees}, set_attendees: {set_attendees}"
+        f"🔧 update_calendar_event_tool called - event_id: {event_id}, has_event_title: {bool(event_title)}, "
+        f"add_attendees: {bool(add_attendees)}, remove_attendees: {bool(remove_attendees)}, "
+        f"set_attendees: {bool(set_attendees)}"
     )
 
     try:
@@ -1592,7 +1609,8 @@ async def update_calendar_event_tool(
         update_location = location if location is not None else None
 
         # Handle attendees
-        update_attendees: Optional[List[str]] = None
+        update_attendees: Optional[List[Dict[str, Any]]] = None
+        current_attendees: List[Dict[str, Any]] = current_event.get('attendees') or []
         if set_attendees is not None:
             # Replace all attendees
             attendee_strings = [a.strip() for a in set_attendees.split(',') if a.strip()]
@@ -1609,19 +1627,23 @@ async def update_calendar_event_tool(
             if unresolved_attendees:
                 return f"Error: Could not find email addresses for the following attendees: {', '.join(unresolved_attendees)}. Please provide email addresses directly or ensure these contacts exist in your Google Contacts."
 
-            update_attendees = resolved_emails
+            entries = {a['email'].lower(): a for a in current_attendees if a.get('email')}
+            update_attendees = list(
+                {email.lower(): entries.get(email.lower(), {'email': email}) for email in resolved_emails}.values()
+            )
         elif add_attendees is not None or remove_attendees is not None:
             # Modify existing attendees
-            current_attendees = current_event.get('attendees', [])
-            current_emails: List[str] = [a.get('email') for a in current_attendees if a.get('email')]
+            update_attendees = list(current_attendees)
+            current_emails: List[str] = [a['email'] for a in current_attendees if a.get('email')]
 
             # Add attendees
             if add_attendees:
                 attendee_strings = [a.strip() for a in add_attendees.split(',') if a.strip()]
                 for attendee in attendee_strings:
                     email = await resolve_attendee_to_email(access_token, attendee)
-                    if email and email not in current_emails:
+                    if email and email.lower() not in {current.lower() for current in current_emails}:
                         current_emails.append(email)
+                        update_attendees.append({'email': email})
                     elif not email:
                         return f"Error: Could not find email address for attendee: {attendee}. Please provide email address directly or ensure this contact exists in your Google Contacts."
 
@@ -1640,9 +1662,8 @@ async def update_calendar_event_tool(
                                 emails_to_remove.append(current_email)
                                 break
 
-                current_emails = [e for e in current_emails if e not in emails_to_remove]
-
-            update_attendees = current_emails
+                removed = {email.lower() for email in emails_to_remove}
+                update_attendees = [a for a in update_attendees if (a.get('email') or '').lower() not in removed]
 
         if new_start_dt and not new_end_dt:
             new_end_dt = _shifted_end(current_event, new_start_dt)
@@ -1671,7 +1692,7 @@ async def update_calendar_event_tool(
             if update_location:
                 result += f"   Location: {update_location}\n"
             if update_attendees is not None:
-                result += f"   Attendees: {', '.join(update_attendees)}\n"
+                result += f"   Attendees: {', '.join(str(a.get('email', '')) for a in update_attendees)}\n"
             event_link = updated_event.get('htmlLink', '')
             if event_link:
                 result += f"   View event: {event_link}"

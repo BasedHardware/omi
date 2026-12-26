@@ -21,7 +21,7 @@ class AppleWatchDeviceConnection extends DeviceConnection {
   AppleWatchDeviceConnection(super.device, super.transport);
 
   /// Returns true if the Watch was asked to record, false if permission is needed. Its answer comes later, in
-  /// [AppleWatchFlutterBridge.recording].
+  /// [AppleWatchFlutterBridge.recording]. Only for a tap by the person: nothing else may start its microphone.
   Future<bool> checkPermissionAndStartRecording() async {
     try {
       if (transport is WatchTransport) {
@@ -30,8 +30,6 @@ class AppleWatchDeviceConnection extends DeviceConnection {
         Logger.debug('Apple Watch: Microphone permission status: $hasPermission');
 
         if (hasPermission) {
-          // One that already records would not answer. It keeps what it recorded and sends it as a file.
-          await watchTransport.stopRecording();
           AppleWatchFlutterBridge.recording.value = WatchRecording.unknown;
           await watchTransport.startRecording();
           return true;

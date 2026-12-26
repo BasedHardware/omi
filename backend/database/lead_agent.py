@@ -7,12 +7,13 @@ secret is encrypted with the owner's key and never leaves this module through a 
 
 import logging
 from datetime import datetime, timedelta, timezone
-from typing import Any, Dict, Optional
+from typing import Any, Dict, Optional, Tuple
 
 from google.api_core.exceptions import NotFound
 
 from config.mcp_agents import key_supports_voice_inbox
 from database._client import get_firestore_client
+from database.live_account_writes import merge_user_row
 from utils import encryption
 
 logger = logging.getLogger(__name__)
@@ -59,15 +60,20 @@ def get_owned_key(uid: str, key_id: str, *, firestore_client: Any = None) -> Opt
     return data if data.get('user_id') == uid else None
 
 
+def _stored_lead_agent_key_id(uid: str, firestore_client: Any) -> Optional[str]:
+    snapshot = _user_ref(uid, firestore_client).get(['lead_agent_key_id'])
+    key_id = (snapshot.to_dict() or {}).get('lead_agent_key_id') if snapshot.exists else None
+    return key_id if isinstance(key_id, str) and key_id else None
+
+
 def get_lead_agent_key(uid: str, *, firestore_client: Any = None) -> Optional[Dict[str, Any]]:
     """The Lead Agent's key document with its ``id``.
 
     None when unset, since deleted, or held by an agent that cannot receive prompts (chosen before
     that was refused), so Omi answers instead of queuing prompts nobody reads.
     """
-    snapshot = _user_ref(uid, firestore_client).get(['lead_agent_key_id'])
-    key_id = (snapshot.to_dict() or {}).get('lead_agent_key_id') if snapshot.exists else None
-    if not isinstance(key_id, str) or not key_id:
+    key_id = _stored_lead_agent_key_id(uid, firestore_client)
+    if key_id is None:
         return None
     key_data = get_owned_key(uid, key_id, firestore_client=firestore_client)
     if key_data is None or not key_supports_voice_inbox(key_data.get('name')):
@@ -76,18 +82,40 @@ def get_lead_agent_key(uid: str, *, firestore_client: Any = None) -> Optional[Di
 
 
 def set_lead_agent_key_id(uid: str, key_id: Optional[str], *, firestore_client: Any = None) -> None:
-    _user_ref(uid, firestore_client).set({'lead_agent_key_id': key_id}, merge=True)
+    client = firestore_client if firestore_client is not None else get_firestore_client()
+    merge_user_row(uid, {'lead_agent_key_id': key_id}, client=client)
 
 
-def clear_lead_agent_for_deleted_key(uid: str, key_id: str, *, firestore_client: Any = None) -> None:
-    """Best effort: readers already treat a pointer to a deleted key as unset."""
-    try:
-        user_ref = _user_ref(uid, firestore_client)
-        snapshot = user_ref.get()
-        if snapshot.exists and (snapshot.to_dict() or {}).get('lead_agent_key_id') == key_id:
-            user_ref.update({'lead_agent_key_id': None})
-    except Exception as e:
-        logger.warning('Failed to clear lead agent uid=%s key_id=%s: %s', uid, key_id, type(e).__name__)
+def read_stored_lead_agent(uid: str, *, firestore_client: Any = None) -> Tuple[Optional[str], bool]:
+    """The stored Lead Agent key id, and whether that key is set up to receive prompts.
+
+    The id is returned even when its key was deleted: deleting a key leaves the pointer, so the
+    next Lead Agent can take over the prompts still pending for it.
+    """
+    key_id = _stored_lead_agent_key_id(uid, firestore_client)
+    if key_id is None:
+        return None, False
+    key_data = get_owned_key(uid, key_id, firestore_client=firestore_client)
+    configured = (
+        key_data is not None
+        and key_supports_voice_inbox(key_data.get('name'))
+        and voice_inbox_config(key_data).get('mode') in ('webhook', 'long_poll')
+    )
+    return key_id, configured
+
+
+def switch_lead_agent(
+    uid: str, key_id: str, *, keep_configured: bool = False, firestore_client: Any = None
+) -> Optional[str]:
+    """Make ``key_id`` the Lead Agent; ``keep_configured`` leaves a different working one in place.
+
+    Returns the replaced key when it could not receive prompts, because its pending ones must move.
+    """
+    old_key_id, configured = read_stored_lead_agent(uid, firestore_client=firestore_client)
+    if old_key_id == key_id or (configured and keep_configured):
+        return None
+    set_lead_agent_key_id(uid, key_id, firestore_client=firestore_client)
+    return None if configured else old_key_id
 
 
 def save_voice_inbox_config(

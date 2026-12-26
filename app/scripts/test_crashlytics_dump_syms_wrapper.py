@@ -48,7 +48,7 @@ def test_unread_pipe(build):
     assert generate(WRAPPER, build) == (0, b"")
     assert (build / "symbols").read_bytes() == SYMBOLS
     assert re.fullmatch(
-        r"\[dump_syms\] lib=libtest.so rc=0 elapsed=\d+s stderr_bytes=262144\n",
+        r"\[dump_syms\] lib=libtest.so rc=0 elapsed=\d+s stderr_bytes=262144 mode=full\n",
         (build / "summary").read_text(),
     )
     assert {p.name for p in build.iterdir()} == {"fake", "symbols", "summary"}
@@ -76,3 +76,28 @@ def test_extract_pinned_jar(build, monkeypatch):
     assert generate(WRAPPER, build) == (0, b"")
     assert (build / "crashlytics-real-dump_syms.bin").read_text() == FAKE
     assert (build / "symbols").read_bytes() == SYMBOLS
+
+
+@pytest.mark.parametrize(
+    "lib, flags, mode",
+    [
+        ("libapp.so", ["-i"], "header-only"),
+        ("libonnxruntime.so", [], "full"),
+        ("libwhisper.so", [], "full"),
+        ("libflutter.so", [], "full"),
+    ],
+)
+def test_header_only_for_libapp(build, lib, flags, mode):
+    header = f"MODULE Linux arm64 ABCD0 {lib}\nINFO CODE_ID ABCD\n"
+    path = f"/native/{lib}"
+    (build / "fake").write_text(f"""#!/usr/bin/env python3
+import sys
+assert sys.argv[1:] == {[*flags, path]!r}, sys.argv
+sys.stdout.write({header!r})
+""")
+    result = subprocess.run([WRAPPER, path], capture_output=True, timeout=10)
+    assert (result.returncode, result.stdout, result.stderr) == (0, header.encode(), b"")
+    assert re.fullmatch(
+        rf"\[dump_syms\] lib={re.escape(lib)} rc=0 elapsed=\d+s stderr_bytes=0 mode={mode}\n",
+        (build / "summary").read_text(),
+    )

@@ -727,6 +727,11 @@ void main() {
       // The first-summary paywall keeps its own audience: the selected wearable.
       expect(ValueMomentPaywall.pairedOmi(), isFalse);
 
+      await prefs.saveStringList('pairedDeviceIds:last-reader', ['AA:BB']);
+      expect(FreeMinutesWarning.ownsOmi(null), isFalse, reason: 'only another account connected it');
+      await prefs.saveStringList('pairedDeviceIds:free-owner', ['AA:BB']);
+      expect(FreeMinutesWarning.ownsOmi(null), isTrue);
+
       await prefs.btDeviceForget('AA:BB');
       expect(FreeMinutesWarning.ownsOmi(null), isFalse, reason: 'the Omi was forgotten');
     });

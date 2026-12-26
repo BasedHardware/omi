@@ -2,6 +2,7 @@ package userstailstore
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"slices"
 	"strings"
@@ -170,8 +171,27 @@ func (s Store) migrateText(ctx context.Context, c apix.Call, r docstore.Ref, key
 				return err
 			}
 		}
+		if key == "content" && !enhanced {
+			if err = s.sealEvidence(uid, d, patch); err != nil {
+				return err
+			}
+		}
 		return tx.Update(r, patch)
 	})
+}
+
+// sealEvidence seals a memory's quotes with its text, as Python's _encrypt_memory_data does.
+func (s Store) sealEvidence(uid string, d, patch doc) error {
+	quotes, ok := d["evidence"].([]any)
+	if !ok {
+		return nil
+	}
+	raw, err := json.Marshal(quotes)
+	if err != nil {
+		return err
+	}
+	patch["evidence"], err = s.Codec.Seal(uid, raw)
+	return err
 }
 
 func inventoryKind(tx *docstore.Tx, r docstore.Ref, kind string, out *[]doc) error {

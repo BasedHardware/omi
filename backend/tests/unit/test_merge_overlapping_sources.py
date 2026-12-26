@@ -123,6 +123,8 @@ def test_overlapping_merge_keeps_corrections_from_both_sources_on_their_lines(
     ]
     for key in ('long', 'short'):
         assert store.rows[('users', UID, 'conversations', key)]['transcript_corrections_moved_to'] == merged_id
+    marks = store.rows[('users', UID, 'transcript_corrections', merged_id)]['edit_sizes']
+    assert [mark['size'] for mark in marks] == ['large', 'large']
     # Each Undo receipt moved with its own correction: undoing the short one restores only its line.
     short_change_id = next(
         review_store.decode_doc(UID, row)['change']['change_id']

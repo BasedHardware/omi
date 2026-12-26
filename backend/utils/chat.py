@@ -26,13 +26,15 @@ from utils.other.storage import (
     get_syncing_file_temporal_signed_url_with_receipt,
     schedule_syncing_temporal_file_deletion,
 )
-from utils.retrieval.graph import execute_graph_chat, execute_graph_chat_stream
+from utils.retrieval.graph import execute_graph_chat_stream
 from utils.stt.pre_recorded import (
     postprocess_words,
     prerecorded,
     prerecorded_from_bytes,
     get_prerecorded_service,
 )
+from utils.stt.allowance_session import current as current_allowance_operation
+from utils.stt.credit_lines import is_credit_line
 from utils.stt.parakeet_request_metrics import parakeet_caller
 from utils.stt.outcomes import (
     TranscriptionFailure,
@@ -40,12 +42,22 @@ from utils.stt.outcomes import (
     empty_unexpected_failure,
     failure_from_exception,
 )
-from utils.stt.vad import VADAudioDecodeError, VADProcessingError, linear16_pcm_is_silent, vad_is_empty_strict
+from utils.stt.vad import (
+    VADAudioDecodeError,
+    VADProcessingError,
+    linear16_pcm_is_silent,
+    linear16_speech_seconds,
+    strict_speech_seconds,
+    vad_is_empty_strict,
+)
 from utils.voice_inbox import LeadAgent, hand_off_voice_prompt
-from utils.llm.usage_tracker import track_usage, set_usage_context, reset_usage_context, Features
+from utils.llm.usage_tracker import set_usage_context, reset_usage_context, Features
 import logging
 
 logger = logging.getLogger(__name__)
+
+# Three windows of the speech check. Nobody can say a subtitle credit or a video sign-off in this.
+CREDIT_LINE_MIN_SPEECH_SECONDS = 0.1
 
 
 def _log_skipped_memory(member, exc) -> None:
@@ -235,6 +247,27 @@ def _transcribe_voice_message_url(
     return text, detected_language
 
 
+def _allowance_open() -> bool:
+    """An earlier call of this request already holds allowance, so this clip must not settle it."""
+    allowance = current_allowance_operation.get()
+    return allowance is not None and allowance.reference is not None
+
+
+def _invented_credit(text: str, speech_seconds: Callable[[], float], *, allowance_was_open: bool) -> bool:
+    """A credit line heard in almost no speech is the recognizer's invention: answer as silence, charge nothing.
+
+    Only text that could not have been said is dropped. The speech check alone never decides this: a real "no"
+    in a loud room can be one window long, exactly like a clatter.
+    """
+    if not is_credit_line(text) or speech_seconds() >= CREDIT_LINE_MIN_SPEECH_SECONDS:
+        return False
+    logger.info('event=voice_message_invented_credit dropped=true')
+    allowance = current_allowance_operation.get()
+    if allowance is not None and not allowance_was_open:
+        allowance.billed(0, daily_ptt=True)
+    return True
+
+
 def transcribe_voice_message_segment(
     path: str,
     uid: str,
@@ -254,9 +287,13 @@ def transcribe_voice_message_segment(
                 return None, detected_language, provider, provider_model
             return None, detected_language
 
-        return _transcribe_voice_message_url(
+        allowance_was_open = _allowance_open()
+        result = _transcribe_voice_message_url(
             url, path, language, detect_language, **({"return_provider": True} if return_provider else {})
         )
+        if _invented_credit(result[0], lambda: strict_speech_seconds(path), allowance_was_open=allowance_was_open):
+            return (None, None, *result[2:])
+        return result
     finally:
         # This worker owns the actual VAD/download/provider lifecycle. If an
         # async caller is cancelled, its executor thread still runs to this
@@ -303,6 +340,7 @@ def transcribe_pcm_bytes(
 
     served_provider = provider
     served_model = stt_model
+    allowance_was_open = _allowance_open()
     try:
         with parakeet_caller('voice_message'):
             result = prerecorded_from_bytes(
@@ -346,62 +384,16 @@ def transcribe_pcm_bytes(
     if len(text) == 0:
         raise empty_unexpected_failure(provider)
 
+    if encoding == 'linear16' and _invented_credit(
+        text,
+        lambda: linear16_speech_seconds(audio_bytes, sample_rate=sample_rate, channels=channels),
+        allowance_was_open=allowance_was_open,
+    ):
+        text, detected_language = None, None
+
     if return_provider:
         return text, detected_language, served_provider, served_model
     return text, detected_language
-
-
-def process_voice_message_segment(
-    path: str,
-    uid: str,
-    language: str = 'multi',
-):
-    if not language:
-        language = resolve_voice_message_language(uid, None)
-    text, _detected_language = transcribe_voice_message_segment(path, uid, language)
-    if text is None:
-        return []
-
-    # create message
-    message = Message(
-        id=str(uuid.uuid4()), text=text, created_at=datetime.now(timezone.utc), sender='human', type='text'
-    )
-    chat_db.add_message(uid, message.model_dump(), voice_upload=True)
-
-    # not support plugin
-    app = None
-    app_id = None
-
-    messages = list(
-        reversed(Message.deserialize_many_safe(chat_db.get_messages(uid, limit=10), on_error=_log_skipped_message))
-    )
-    with track_usage(uid, Features.CHAT):
-        response, ask_for_nps, memories = execute_graph_chat(uid, messages, app)  # app
-    memories_id = extract_memory_ids(memories) if memories else []
-    ai_message = Message(
-        id=str(uuid.uuid4()),
-        text=response,
-        created_at=datetime.now(timezone.utc),
-        sender='ai',
-        app_id=app_id,
-        type='text',
-        memories_id=memories_id,
-    )
-    chat_db.add_message(uid, ai_message.model_dump())
-    # Same defensive conversion as process_message — raw members can be dicts
-    # or live objects; assigning them untyped breaks model_dump() serialization.
-    ai_message.memories = MessageConversation.safe_build_many(memories[:5], on_error=_log_skipped_memory)
-    if app_id:
-        record_app_usage(uid, app_id, UsageHistoryType.chat_message_sent, message_id=ai_message.id)
-
-    ai_message_resp = ai_message.model_dump()
-
-    ai_message_resp['ask_for_nps'] = ask_for_nps
-
-    # send notification
-    send_chat_message_notification(uid, "omi", "omi", ai_message.text, ai_message.id)
-
-    return [message.model_dump(), ai_message_resp]
 
 
 CHAT_STREAM_ERROR_TEXT = "Sorry, something went wrong while generating a response. Please try again."
