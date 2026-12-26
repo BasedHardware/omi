@@ -2,11 +2,13 @@
 
 import hashlib
 import struct
+import zlib
+from datetime import timedelta
 from unittest.mock import MagicMock
 
 import pytest
 
-from tests.unit.test_audio_durable_outbox import remote  # noqa: F401 (fixture)
+from tests.unit.test_audio_durable_outbox import Blob, remote  # noqa: F401 (fixture)
 from tests.unit.test_merge_keeps_skipped_audio import (
     PCM,
     RATE,
@@ -20,10 +22,17 @@ from tests.unit.test_merge_keeps_skipped_audio import (
     world,  # noqa: F401 (fixture)
 )
 from tests.unit.test_audio_custody_frames import frame
+from utils.batch_pipeline import record_orphan_repair
 from utils.conversations import merge_carried_audio, merge_conversations as merge, merge_skipped_audio as skipped_audio
 from utils.other import audio_outbox, storage
 
 noise = [struct.pack(f'<{RATE}h', *((i * 7919 * (n + 3)) % 20011 - 10005 for i in range(RATE))) for n in range(6)]
+
+
+@pytest.fixture(autouse=True)
+def checksums(monkeypatch):
+    """A repeated merge tells its own copies by the checksum that storage lists."""
+    monkeypatch.setattr(Blob, 'crc32c', property(lambda blob: str(zlib.crc32(blob.data or b''))), raising=False)
 
 
 def raw(bucket, start, pcm, cid='a', *, root='phone', level='standard', framed=True):
@@ -60,6 +69,12 @@ def kept(bucket, cid='merged'):
         storage.read_pack(bucket, blob.name, UID, sample_rate=RATE)
         for blob in bucket.list_blobs(f'raw-live/{UID}/{cid}/')
     ]
+
+
+def set_aside(bucket, cid='merged'):
+    """Audio nothing could read before the merge. No listing may meet it."""
+    prefix = f'audio-outbox/{UID}/{cid}/{merge_carried_audio.SET_ASIDE}/'
+    return [blob.data for blob in bucket.list_blobs(prefix)]
 
 
 def really_delete(world, monkeypatch):
@@ -192,7 +207,7 @@ def test_damaged_raw_audio_moves_along_as_it_is(world, monkeypatch, caplog, leve
     played(START, noise[1], level=level)
     before = heard('a')
     assert run_merge(world, caplog) == (True, [])
-    assert [blob.data for blob in world.list_blobs(f'raw-live/{UID}/merged/')] == [b'other bytes']
+    assert set_aside(world) == [b'other bytes'] and not kept(world)
     assert heard('merged') == before
 
 
@@ -220,8 +235,14 @@ def test_audio_the_listing_skips_moves_along_when_only_its_time_is_covered(
     played(START, b''.join(noise))
     done, (line,) = run_merge(world, caplog)
     assert done is True and line.endswith(f'reasons={reason}')
-    assert [blob.data for blob in world.list_blobs(f'raw-live/{UID}/merged/')] == [stored]
-    assert len(heard('merged')) == 1
+    assert set_aside(world) == [stored]
+    skipped = []
+    assert len(storage.list_audio_chunks(UID, 'merged', require_archive=True, strict_raw=True, skipped=skipped)) == 1
+    assert not skipped, 'the merged recording has nothing a strict reader would refuse'
+    assert merge.perform_merge_async(
+        UID, ['merged', 'c'], reprocess=False, merge_job_id='job2', merge_lease_epoch=1, merge_target_id='again'
+    )
+    assert set_aside(world, 'again') == [stored] and not set_aside(world)
 
 
 def test_a_damaged_projection_moves_along_too(world, monkeypatch, caplog):
@@ -230,7 +251,8 @@ def test_a_damaged_projection_moves_along_too(world, monkeypatch, caplog):
     played(START, noise[1])
     done, (line,) = run_merge(world, caplog)
     assert done is True and line.endswith('reasons=projection')
-    assert {blob.data for blob in world.list_blobs(f'chunks/{UID}/merged/')} == {PCM, noise[1]}
+    assert [blob.data for blob in world.list_blobs(f'chunks/{UID}/merged/')] == [noise[1]]
+    assert set_aside(world) == [PCM]
     assert len(heard('merged')) == 1
 
 
@@ -259,6 +281,27 @@ def test_a_merge_that_stops_halfway_starts_again_without_a_second_copy(world, mo
     assert run_merge(world, caplog)[0] is True
     assert {blob.name: blob.data for blob in world.list_blobs('') if '/merged/' in blob.name} == halfway
     assert len(kept(world)) == 3 and heard('merged') == before
+
+
+def test_no_repair_job_takes_up_a_merged_recording(world, monkeypatch, caplog):
+    """The jobs that read hidden raw audio, to transcribe it again, only take a recording that is still being made
+    by the batch lane. A merged one never is, even when a source was."""
+    source = merge.conversations_db.get_conversation
+    monkeypatch.setattr(
+        merge.conversations_db,
+        'get_conversation',
+        lambda uid, cid: {**source(uid, cid), 'record_lane_owner': 'batch_live_v1', 'record_revision': 3},
+    )
+    created = MagicMock()
+    monkeypatch.setattr(merge.lifecycle_service, 'create_processing_conversation', created)
+    raw(world, START, noise[0])
+    played(START, noise[1])
+    assert run_merge(world, caplog)[0] is True
+    row = created.call_args.args[1]
+    assert not [key for key in row if key.startswith('record_') and row[key]]
+    later = row['created_at'] + timedelta(days=1)
+    assert record_orphan_repair.candidate_refusal(row, later) == 'not_candidate'
+    assert record_orphan_repair.candidate_refusal({**row, 'status': 'in_progress'}, later) == 'not_candidate'
 
 
 def counted():

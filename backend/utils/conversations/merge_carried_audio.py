@@ -22,10 +22,14 @@ from utils.other.raw_live_source import receipt_bucket
 
 # The pool is shared, so one merge takes only a few of its workers. A pack holds about a minute of sound.
 PARALLEL_COPIES = 8
+# Audio no listing could read before the merge. One such pack makes a strict reader refuse the whole recording, so
+# the merged recording keeps it apart, where only deletion, an export and the next merge find it.
+SET_ASIDE = 'set-aside'
 
 
-def carry_audio(uid: str, target_id: str, items: list[dict[str, Any]]) -> None:
+def carry_audio(uid: str, target_id: str, items: list[dict[str, Any]], source_ids: list[str]) -> None:
     """Store every item under the merged recording, or raise with all sources intact. A repeat writes nothing new."""
+    items = items + _set_aside_before(uid, source_ids)
     for at in range(0, len(items), PARALLEL_COPIES):
         batch = items[at : at + PARALLEL_COPIES]
         copies = [storage_executor.submit(_carry, uid, target_id, item.get('run', item)) for item in batch]
@@ -37,30 +41,47 @@ def carry_audio(uid: str, target_id: str, items: list[dict[str, Any]]) -> None:
             count_audio(MergeAudioOutcome.CARRIED, 1, stored_seconds(item))
 
 
+def _set_aside_before(uid: str, source_ids: list[str]) -> list[dict[str, Any]]:
+    """A source that is itself a merged recording can hold audio no listing shows."""
+    bucket = storage.get_private_cloud_sync_bucket()
+    return [
+        {'path': blob.name, 'generation': blob.generation}
+        for source_id in source_ids
+        for blob in bucket.list_blobs(prefix=f'audio-outbox/{uid}/{source_id}/{SET_ASIDE}/', timeout=30, retry=None)
+    ]
+
+
 def _carry(uid: str, target_id: str, stored: dict[str, Any]) -> None:
     private = storage.get_private_cloud_sync_bucket()
     path, generation = stored['path'], int(stored['generation'])
-    prefix, owner, _source, rest = path.split('/', 3)
-    if owner != uid or prefix not in ('raw-live', 'chunks'):
+    prefix, owner, source_id, rest = path.split('/', 3)
+    if owner != uid or prefix not in ('raw-live', 'chunks', 'audio-outbox'):
         raise ValueError('merge source audio is outside its owner')
+    if prefix == 'audio-outbox':
+        _copy(uid, private, private.blob(path), generation, private, f'{prefix}/{uid}/{target_id}/{rest}')
+        return
+    aside = f'audio-outbox/{uid}/{target_id}/{SET_ASIDE}/{prefix}/{source_id}/{rest}'
     if prefix == 'chunks':
         bucket = storage.chunk_source_bucket(stored.get('bucket'))
-        _copy(uid, bucket, bucket.blob(path), generation, bucket, f'{prefix}/{uid}/{target_id}/{rest}')
+        _copy(uid, bucket, bucket.blob(path), generation, private, aside)
         return
     bucket = receipt_bucket(private, stored.get('bucket') or private.name)
     blob = bucket.blob(path, generation=generation)
     blob.reload(if_generation_match=generation, timeout=10, retry=None)
-    if not _commit_with_frames(uid, target_id, rest, bucket, blob, generation):
+    metadata = blob.metadata or {}
+    if stored.get('reason') not in (None, 'disabled'):
+        _copy(uid, bucket, blob, generation, private, aside)
+    elif metadata.get('frame_schema') != FRAME_SCHEMA and metadata.get('gap_count') == '0':
         # The private bucket is always listed. A regional pack without a committed route is not.
         _copy(uid, bucket, blob, generation, private, f'{prefix}/{uid}/{target_id}/{rest}')
+    elif not _commit_with_frames(uid, target_id, rest, bucket, blob, generation):
+        _copy(uid, bucket, blob, generation, private, aside)
 
 
 def _commit_with_frames(uid, target_id, rest, bucket, blob, generation) -> bool:
     """Only a pack's manifest knows its gaps, and it names the pack's own recording. So the copy gets a new one."""
     metadata = blob.metadata or {}
     framed = metadata.get('frame_schema') == FRAME_SCHEMA
-    if not framed and metadata.get('gap_count') in (None, '0'):
-        return False
     try:
         frames, _ = (committed_frames if framed else gapped_frames)(bucket, blob, uid)
         raw = blob.download_as_bytes(if_generation_match=generation, timeout=30, retry=None)
@@ -69,7 +90,7 @@ def _commit_with_frames(uid, target_id, rest, bucket, blob, generation) -> bool:
         if hashlib.sha256(raw).hexdigest() != metadata['sha256']:
             return False
     except (NotFound, ValueError, KeyError, TypeError):
-        return False  # Damaged before the merge. Its bytes still move along as they are.
+        return False  # Damaged before the merge.
     commit_capture(
         uid,
         raw,

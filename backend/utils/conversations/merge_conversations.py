@@ -885,7 +885,9 @@ def _copy_audio_chunks_for_merge(
                 _copy_bridge_chunk(uid, target, source_blob, new_path, identity, existing_in(name).get(new_path))
 
     # After the files: writing one compares it with raw audio already stored for its time.
-    carry_audio(uid, new_conversation_id, [item for items in carried for item in items])
+    if checked:
+        unlisted = [item for items in carried for item in items]
+        carry_audio(uid, new_conversation_id, unlisted, [conv["id"] for conv in conversations])
 
     # Create AudioFile records from copied chunks
     files: List[AudioFile] = []
