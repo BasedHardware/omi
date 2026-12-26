@@ -88,7 +88,7 @@ func closeConn(ctx context.Context, conn *pgx.Conn) {
 func (l *leader) collector() prometheus.Collector {
 	return prometheus.NewGaugeFunc(prometheus.GaugeOpts{
 		Name: "omi_go_batch_sampler_leader",
-		Help: "1 while this replica holds the lock that lets it take fleet-wide Go Batch samples (custody, ages, held audio); exactly one replica should report 1.",
+		Help: "1 while this replica holds the lock that lets it take fleet-wide Go Batch samples (unpublished sessions, ages, held audio); exactly one replica should report 1.",
 	}, func() float64 {
 		if l.Leading() {
 			return 1

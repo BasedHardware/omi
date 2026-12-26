@@ -6,8 +6,6 @@ import (
 	"time"
 
 	"github.com/prometheus/client_golang/prometheus"
-
-	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
 )
 
 func TestLeaderIsExclusiveAndFailsOver(t *testing.T) {
@@ -25,45 +23,6 @@ func TestLeaderIsExclusiveAndFailsOver(t *testing.T) {
 		t.Fatal("leadership must pass on when the leader's connection ends")
 	}
 	b.Close(t.Context())
-}
-
-func TestCustodyPassReportsItsOwnSuccessAndFailure(t *testing.T) {
-	store, _, pool, _ := openSessionHTTPTestStores(t)
-	l := &leader{dsn: pool.Config().ConnString()}
-	t.Cleanup(func() { l.Close(t.Context()) })
-	now := time.Date(2026, 12, 22, 22, 0, 0, 0, time.UTC)
-	c := newCustodyCollector(store, clock.Fixed{T: now}, l)
-	reg := prometheus.NewRegistry()
-	reg.MustRegister(c)
-	if err := c.refresh(t.Context()); err != nil {
-		t.Fatal(err)
-	}
-	body := scrape(t, metricsHandler(reg))
-	for _, want := range []string{
-		`omi_go_batch_custody_passes_total{outcome="ok"} 1`,
-		"omi_go_batch_custody_last_success_timestamp_seconds 1.7979768e+09",
-		"omi_go_batch_paid_unprocessed_owners_over_24h 0",
-		"omi_go_batch_retained_without_conversation_owners_over_2h 0",
-	} {
-		if !strings.Contains(body, want) {
-			t.Fatalf("missing %q in\n%s", want, body)
-		}
-	}
-	// A database that can no longer be read counts an error; the counts then age out and the
-	// last-success time stays at the old value, which is what an alert reads.
-	pool.Close()
-	if err := c.refresh(t.Context()); err == nil {
-		t.Fatal("a closed database must fail the pass")
-	}
-	if body = scrape(t, metricsHandler(reg)); !strings.Contains(body, `omi_go_batch_custody_passes_total{outcome="error"} 1`) {
-		t.Fatalf("a failed pass must be counted:\n%s", body)
-	}
-	c.clock = clock.Fixed{T: now.Add(custodyFresh + time.Minute)}
-	body = scrape(t, metricsHandler(reg))
-	if strings.Contains(body, "omi_go_batch_paid_unprocessed_owners_over_24h ") ||
-		!strings.Contains(body, "omi_go_batch_custody_last_success_timestamp_seconds ") {
-		t.Fatalf("stale counts must be withdrawn, last success kept:\n%s", body)
-	}
 }
 
 func TestAgeSamplesComeFromTheLeaderOnly(t *testing.T) {
@@ -98,31 +57,5 @@ func TestAgeSamplesComeFromTheLeaderOnly(t *testing.T) {
 	lead.now = func() time.Time { return now.Add(ageFresh + time.Second) }
 	if body = scrape(t, metricsHandler(reg)); strings.Contains(body, "omi_go_batch_oldest_age_seconds") {
 		t.Fatalf("a stale sample must be withdrawn:\n%s", body)
-	}
-}
-
-// A replica that lost leadership must stop serving its last custody reading, or two replicas
-// would report different owner counts and a stale one could outlive the leader's real value.
-func TestFormerLeaderServesNoCustodyReading(t *testing.T) {
-	store, _, pool, _ := openSessionHTTPTestStores(t)
-	l := &leader{dsn: pool.Config().ConnString()}
-	c := newCustodyCollector(store, clock.Fixed{T: time.Date(2026, 12, 22, 22, 0, 0, 0, time.UTC)}, l)
-	reg := prometheus.NewRegistry()
-	reg.MustRegister(c)
-	if err := c.refresh(t.Context()); err != nil {
-		t.Fatal(err)
-	}
-	if body := scrape(t, metricsHandler(reg)); !strings.Contains(body, "omi_go_batch_paid_unprocessed_owners_over_24h ") {
-		t.Fatalf("the leader must serve its reading:\n%s", body)
-	}
-	l.Close(t.Context())
-	body := scrape(t, metricsHandler(reg))
-	for _, gone := range []string{"omi_go_batch_paid_unprocessed_owners_over_24h ", "omi_go_batch_retained_without_conversation_owners_over_2h ", "omi_go_batch_custody_last_success_timestamp_seconds "} {
-		if strings.Contains(body, gone) {
-			t.Fatalf("a former leader still serves %q:\n%s", gone, body)
-		}
-	}
-	if !strings.Contains(body, `omi_go_batch_custody_passes_total{outcome="ok"} 1`) {
-		t.Fatalf("the pass counter must stay:\n%s", body)
 	}
 }
