@@ -30,6 +30,22 @@
 | Tombstoning a deleted session settles its unclaimable pending chunks and expired unauthorized reservations, `Release` settles chunks of already-deleted sessions directly to `failed`, and `SealEpoch` settles any pre-existing orphaned deleted-session chunks while still waiting on active/authorized leases and unfinished privacy purges. | `TestSealEpochSettlesOrphanedDeletedSessionChunks` |
 | `SealEpochEarly` reports the receipts final without waiting for chunks, sessions or summaries, which finish in the sealed epoch. An unfinished purge still holds them back. A recording-policy refusal may seal; a deletion may not. | `TestEarlySealHandsOverReceiptsWhileTheEpochFinishes`, `TestEarlySealKeepsPrivacyRefusals`, `TestEarlySealReportsAFinishedDeletion` in workerd |
 
+## Lock order
+
+A transaction that needs several of these rows takes them in this order, and never goes back:
+
+1. `queue_tenants`: admissions and releases of one owner take turns.
+2. `sessions`: a publication holds this one while it writes to Firestore.
+3. `session_chunks`
+4. `owner_usage`, then `session_audio_reservations`
+
+Two writers that disagree deadlock, and Postgres kills one of them. A poll that takes a chunk and its session
+together uses `SKIP LOCKED` on both. A statement that reopens a failed chunk may touch its session last: every other
+writer that takes a failed chunk of a live session holds `queue_tenants` or has no session to wait for. The cleanup
+of a deleted session removes its chunks first, so nothing else waits for a deleted session's chunk. Tests:
+`TestWritersOfOneSessionTakeTheirLocksInOneOrder`, `TestSavedAudioAndARepeatedUploadTakeTheirLocksInOneOrder`,
+`TestAVendorReplayPassesOverABusySession`, `TestAReleaseAndADeletedSessionTakeTheirLocksInOneOrder`.
+
 ## Playable audio
 
 A session owes a save of its playable audio while `sessions.audio_retry_at` is set. Publishing a piece without saved

@@ -56,3 +56,34 @@ func TestAReleaseWaitsForARefusalInProgress(t *testing.T) {
 		t.Fatal("reopened audio of a refused owner")
 	}
 }
+
+// A deletion found while publishing holds the session and then fails its waiting chunks.
+func TestAReleaseAndADeletedSessionTakeTheirLocksInOneOrder(t *testing.T) {
+	f := newCoverFixture(t)
+	admitRecording(t, f.Store, "owner", 1000, 40)
+	admitRecording(t, f.Store, "owner", 1060, 40)
+	f.exec(`UPDATE session_chunks SET ready_at='infinity',allowance_deadline=COALESCE(allowance_deadline,statement_timestamp()+interval '1 day')`)
+	f.expire("owner")
+	var id string
+	if err := f.pool.QueryRow(t.Context(), "SELECT session_id FROM sessions").Scan(&id); err != nil {
+		t.Fatal(err)
+	}
+	released := make(chan error, 1)
+	err := pg.InTx(t.Context(), f.pool, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(t.Context(), "SELECT FROM sessions FOR NO KEY UPDATE"); err != nil {
+			return err
+		}
+		go func() {
+			_, releaseErr := f.ReleasePaid(t.Context(), "owner", "payment", &session.AllowanceClaim{Funded: true}, false)
+			released <- releaseErr
+		}()
+		waitForRowLock(t.Context(), t, f.Store)
+		return markSessionDeleted(t.Context(), tx, "owner", id)
+	})
+	if releaseErr := <-released; err != nil || releaseErr != nil {
+		t.Fatalf("deletion: %v; release: %v", err, releaseErr)
+	}
+	if open := f.one("SELECT count(*) FROM session_chunks WHERE state<>'failed'"); open != 0 {
+		t.Fatalf("%v chunks of a deleted session are waiting for work", open)
+	}
+}

@@ -251,11 +251,12 @@ func (s *Store) recordUpload(ctx context.Context, tx pgx.Tx, uid, handle string,
 
 func (s *Store) insertUpload(ctx context.Context, tx pgx.Tx, uid, handle string, chunks []session.Chunk, details session.UploadDetails, plan *AudioPlan) (admittedUpload, error) {
 	var out admittedUpload
-	var pending []string
+	var pending, repeated []string
 	out.chunks = make([]session.Chunk, 0, len(chunks))
 	for _, c := range chunks {
 		row, fresh, err := admitChunk(ctx, tx, handle, c, details)
 		if err == nil && !fresh {
+			repeated = append(repeated, string(row.Key))
 			row, fresh, err = s.reopenExpired(ctx, tx, row, c)
 		}
 		if err != nil {
@@ -277,16 +278,35 @@ func (s *Store) insertUpload(ctx context.Context, tx pgx.Tx, uid, handle string,
 			return out, err
 		}
 	}
-	if err := stampAdmission(ctx, tx, uid, pending, plan); err != nil {
+	// Every session is locked by here. The chunks and then the owner's accounting follow,
+	// in the order a settling chunk takes them (see README, "Lock order").
+	if details.Kind != session.ExternalUpload {
+		if err := applyRecordChunks(ctx, tx, uid, out.chunks, details); err != nil {
+			return out, err
+		}
+	}
+	if err := attachUpload(ctx, tx, uid, handle, repeated, details); err != nil {
 		return out, err
 	}
-	if details.Kind == session.ExternalUpload {
-		return out, nil
+	return out, stampAdmission(ctx, tx, uid, pending, plan)
+}
+
+// lockSessionsOf locks the sessions of chunks that the transaction will lock and then reopen.
+func lockSessionsOf(ctx context.Context, tx pgx.Tx, uid string, keys []session.IdempotencyKey) error {
+	_, err := tx.Exec(ctx, `SELECT FROM sessions WHERE uid=$1 AND session_id IN (
+ SELECT session_id FROM session_chunks WHERE uid=$1 AND chunk_key=ANY($2)) ORDER BY session_id FOR NO KEY UPDATE`, uid, keys)
+	return err
+}
+
+// attachUpload adds the upload to the chunks an earlier one admitted.
+func attachUpload(ctx context.Context, tx pgx.Tx, uid, handle string, keys []string, details session.UploadDetails) error {
+	if len(keys) == 0 {
+		return nil
 	}
-	if err := applyRecordChunks(ctx, tx, uid, out.chunks, details); err != nil {
-		return out, err
-	}
-	return out, nil
+	_, err := tx.Exec(ctx, `UPDATE session_chunks SET upload_ids=array_append(upload_ids,$3),
+ upload_details=upload_details||jsonb_build_object($3::text,jsonb_build_array($4::int,$5::text))
+ WHERE uid=$1 AND chunk_key=ANY($2) AND NOT upload_ids @> ARRAY[$3::text]`, uid, keys, handle, details.Files, details.Lane)
+	return err
 }
 
 // applyRecordChunks applies record evidence once per session across every bound chunk.
@@ -387,16 +407,14 @@ func (s *Store) commitUpload(ctx context.Context, a queue.Admitting, handle stri
 	return out, err
 }
 
+// admitChunk inserts a new chunk. One that is already stored comes back unchanged.
 func admitChunk(ctx context.Context, tx pgx.Tx, handle string, c session.Chunk, details session.UploadDetails) (session.Chunk, bool, error) {
 	out, err := lookup(ctx, tx, c.UID, c.Key)
 	switch {
 	case err == nil && out.Kind != details.Kind:
 		return session.Chunk{}, false, session.ErrChunkKind
 	case err == nil:
-		_, writeErr := tx.Exec(ctx, `UPDATE session_chunks SET upload_ids=array_append(upload_ids,$3),
- upload_details=upload_details||jsonb_build_object($3::text,jsonb_build_array($4::int,$5::text))
-			WHERE uid=$1 AND chunk_key=$2 AND NOT upload_ids @> ARRAY[$3::text]`, c.UID, c.Key, handle, details.Files, details.Lane)
-		return out, false, writeErr
+		return out, false, nil
 	case !errors.Is(err, session.ErrAbsent):
 		return session.Chunk{}, false, err
 	}

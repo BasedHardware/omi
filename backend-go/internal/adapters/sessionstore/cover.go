@@ -223,6 +223,13 @@ func (s *Store) releaseCoveredOnce(ctx context.Context, tx pgx.Tx, uid, key stri
 		}
 		limit, period = min(limit, left), plan.claimPeriod()
 	}
+	expired := make([]session.IdempotencyKey, 0, len(copies))
+	for c := range copies {
+		expired = append(expired, c.key)
+	}
+	if err := lockSessionsOf(ctx, tx, uid, expired); err != nil {
+		return out, err
+	}
 	pick, out, err := pickCovered(ctx, tx, uid, limit, copies, recorded)
 	if err != nil {
 		return out, err

@@ -32,10 +32,13 @@ func (s *Store) RecordVendorReceipt(ctx context.Context, a queue.Admitting, key 
 	return err
 }
 
-const replayReceiptSQL = `SELECT uid,chunk_key,reservation,result,speech_seconds,paid FROM session_chunks
-			WHERE state='reserved' AND authorized_at IS NOT NULL AND result IS NOT NULL
-			  AND (route=$1 OR ($1='' AND lease_until<=statement_timestamp()))
-			ORDER BY lease_until LIMIT 1 FOR UPDATE SKIP LOCKED`
+// A receipt whose session is busy waits for the next pass, so a chunk is never
+// held here while its session is waited for.
+const replayReceiptSQL = `SELECT c.uid,c.chunk_key,c.reservation,c.result,c.speech_seconds,c.paid
+			FROM session_chunks c JOIN sessions s USING(uid,session_id)
+			WHERE c.state='reserved' AND c.authorized_at IS NOT NULL AND c.result IS NOT NULL
+			  AND (c.route=$1 OR ($1='' AND c.lease_until<=statement_timestamp()))
+			ORDER BY c.lease_until LIMIT 1 FOR NO KEY UPDATE OF s SKIP LOCKED FOR UPDATE OF c SKIP LOCKED`
 
 // ReplayVendorReceipt settles one saved reply without another grant or upload.
 // An empty route limits the expiry sweep to abandoned reservations.
@@ -153,6 +156,12 @@ const matchingSettlement = `state=$4 AND
     (CASE WHEN $5 THEN result IS NOT NULL AND result_revision >= 1
           ELSE result IS NULL AND result_revision IS NULL AND speech_seconds=0 END)`
 
+// lockSettlingSQL takes the session of a chunk whose words are about to advance it.
+// A deleted session is not advanced, and its cleanup removes chunks first.
+const lockSettlingSQL = `SELECT FROM sessions s JOIN session_chunks c USING(uid,session_id)
+	WHERE c.uid=$1 AND c.chunk_key=$2 AND c.reservation=$3 AND c.state='reserved' AND s.deleted_at IS NULL
+	FOR NO KEY UPDATE OF s`
+
 const settleSQL = `UPDATE session_chunks c SET state=$4,result=$5,speech_seconds=$6,paid=$7,
 		metadata=CASE WHEN $8 THEN COALESCE(metadata,'{}'::jsonb) || '{"speech_detected_no_text":true}'::jsonb
 			WHEN $9<>'' THEN COALESCE(metadata,'{}'::jsonb) || jsonb_build_object('failure_reason',$9::text) ELSE metadata END,
@@ -173,6 +182,11 @@ func settle(ctx context.Context, tx pgx.Tx, uid string, key session.IdempotencyK
 	var sid string
 	var byok, ordinary, fresh, counted bool
 	var period string
+	if result.Payload != nil && !result.Failed {
+		if _, err := tx.Exec(ctx, lockSettlingSQL, uid, key, token); err != nil {
+			return false, err
+		}
+	}
 	err := tx.QueryRow(ctx, settleSQL, uid, key, token, state, result.Payload, result.SpeechSeconds, result.Paid, result.SpeechDetectedNoText, result.FailureReason).Scan(route, &sid, handles, &byok, &ordinary, &fresh, &period, metered, &audio.route, &audio.seconds, &counted)
 	if errors.Is(err, pgx.ErrNoRows) {
 		var same bool
