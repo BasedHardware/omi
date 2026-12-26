@@ -250,7 +250,7 @@ actor ConversationFinalizationService {
     let awaitsWords =
       copy.status == .processing
       || (copy.status == .inProgress && session.source != ConversationSource.desktop.rawValue)
-    guard !copy.transcriptSegments.isEmpty || awaitsWords else { return false }
+    guard !copy.transcriptSegmentsIncluded || !copy.transcriptSegments.isEmpty || awaitsWords else { return false }
     do {
       guard
         try await completeCloudConversation(
@@ -996,7 +996,12 @@ actor ConversationFinalizationService {
     // A blank persisted id must never reach the wire: the chunked upload requires
     // a real session id, and a blank one is a 422 that strands the only copy of
     // the transcript on every retry (BasedHardware/omi#15500).
-    let stored = session.clientConversationId?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+    var stored = session.clientConversationId?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+    if stored.isEmpty, session.effectiveFinalizationStrategy == .cloudReconcile {
+      // An older recording is known on the server only by the id it got there. Under a new one
+      // the server would not see that the person deleted it.
+      stored = session.backendId?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+    }
     return stored.isEmpty ? "macos-local-\(sessionId)-\(startedAtMs)" : stored
   }
 
