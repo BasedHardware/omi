@@ -1445,11 +1445,11 @@ def test_persona_lookups_skip_the_app_cache(world, kind):
     assert redis_db.get_app_cache_by_id('p') is None
 
 
-def test_an_ordinary_app_is_still_cached(world):
+def test_an_ordinary_app_also_reads_the_current_parent(world):
     row = _seed(world, **_kind(ORDINARY))
-    utils_apps.get_available_app_by_id('p', 'viewer')
-    row['description'] = 'Newer.'
     assert utils_apps.get_available_app_by_id('p', 'viewer')['description'] == OLD_DESCRIPTION
+    row['description'] = 'Newer.'
+    assert utils_apps.get_available_app_by_id('p', 'viewer')['description'] == 'Newer.'
 
 
 # ---------- The settings list ----------

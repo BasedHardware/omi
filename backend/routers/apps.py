@@ -81,7 +81,9 @@ from database.apps import (
     commit_mcp_oauth_token_refresh,
     get_unapproved_public_apps_db,
     get_app_by_id_db,
+    resolve_marketplace_app,
     add_app_to_db,
+    add_persona_to_db,
     update_app_in_db,
     set_mcp_code_verifier,
     complete_mcp_oauth_authorization,
@@ -119,8 +121,6 @@ from database.redis_db import (
     request_deadline_redis_client,
     get_generic_cache,
     set_generic_cache,
-    increase_app_installs_count,
-    decrease_app_installs_count,
     enable_app,
     disable_app,
     delete_app_cache_by_id,
@@ -134,6 +134,7 @@ from utils.apps import (
     get_apps_reviews,
     get_specific_user_review,
     active_app_creator_records,
+    current_public_apps,
     app_for_viewer,
     get_persona_for_viewer,
     is_app_creator_deletion_blocked,
@@ -310,7 +311,7 @@ def _prepare_catalog_tool_review(app: dict, updates: dict) -> None:
 
 
 def _invalidate_catalog_update(app: dict, updates: dict) -> None:
-    if app.get('approved') and not app.get('private'):
+    if (app.get('approved') and not app.get('private')) or app.get('has_draft'):
         invalidate_approved_apps_cache()
     if app.get('is_popular') and ('approved' in updates or 'is_popular' in updates or 'private' in updates):
         invalidate_popular_apps_cache()
@@ -958,8 +959,8 @@ def search_apps(
         installed_apps=installed_apps or False,
         enabled_app_ids=enabled_app_ids,
     )
-    apps_data = active_app_creator_records(apps_data)
-
+    if installed_apps or my_apps:
+        apps_data = active_app_creator_records(apps_data)
     user_enabled = set(get_enabled_apps(uid))
 
     # Drop any malformed record missing an id before enrichment: id drives the installs/reviews/
@@ -1004,6 +1005,16 @@ def search_apps(
                 app_dict.get('id'),
                 [err['loc'][0] for err in e.errors() if err.get('loc')],
             )
+
+    if not installed_apps and not my_apps:
+        # Recheck before counting or paginating so stale matches cannot affect totals.
+        apps = current_public_apps(apps, uid)
+        if search_query:
+            apps = [app for app in apps if _raw_app_matches_search_text(app.to_reduced_dict(), search_query)]
+        if category:
+            apps = [app for app in apps if app.category == category]
+        if capability:
+            apps = [app for app in apps if capability in (app.capabilities or [])]
 
     # Persona apps are hidden from browse/search — they are private chat identities, not catalog
     # listings. The one exception is the installed-apps read: the mobile chat picker loads the
@@ -1143,6 +1154,7 @@ def create_app(app_data: str = Form(...), file: UploadFile = File(...), uid=Depe
 
     # Build app dict
     app_dict = app.model_dump(exclude_unset=True)
+    app_dict['private'] = app.private
 
     # Fetch chat tools from manifest URL (only way to add chat tools)
     if external_integration := data.get('external_integration'):
@@ -1151,7 +1163,10 @@ def create_app(app_data: str = Form(...), file: UploadFile = File(...), uid=Depe
     if is_persona(app_dict):
         app_dict.update(_new_persona_sources(app_dict, requested_sources))
         app_dict['safe_description'] = text_key(app_dict['description'])
-    add_app_to_db(app_dict)
+    if app.capabilities == {'persona'} and not app_dict.get('external_integration'):
+        add_persona_to_db(app_dict)
+    else:
+        add_app_to_db(app_dict)
 
     # payment link
     upsert_app_payment_link(app.id, app.is_paid, app.price, app.payment_plan, app.uid)
@@ -1210,7 +1225,7 @@ async def create_persona(
     except ValidationError as e:
         raise HTTPException(status_code=422, detail=e.errors(include_input=False))
 
-    await run_blocking(db_executor, add_app_to_db, {**app_create.model_dump(exclude_unset=True), **sources})
+    await run_blocking(db_executor, add_persona_to_db, {**app_create.model_dump(exclude_unset=True), **sources})
 
     return {'status': 'ok', 'app_id': data['id'], 'username': data['username']}
 
@@ -1444,7 +1459,7 @@ async def get_or_create_user_persona(uid: str = Depends(auth.get_current_user_ui
     await _claim_username(persona_data['username'], uid)
 
     # Add persona to database
-    await run_blocking(db_executor, add_app_to_db, persona_create.model_dump(exclude_unset=True))
+    await run_blocking(db_executor, add_persona_to_db, persona_create.model_dump(exclude_unset=True))
 
     return persona_data
 
@@ -1484,9 +1499,9 @@ def update_app(
         raise HTTPException(status_code=422, detail=e.errors(include_input=False))
 
     # Build update dict
-    update_dict = update_app.model_dump(exclude_unset=True)
+    update_dict = update_app.firestore_patch()
     _keep_app_kind(app, update_dict)
-    new_logo = _upload_logo(app_id, file.file.read()) if file else None
+    new_logo = _upload_logo(f'{app_id}-{uuid.uuid4().hex}', file.file.read()) if file else None
     if new_logo:
         update_dict['image'] = new_logo
     _prepare_owner_app_update(app, update_dict)
@@ -1514,7 +1529,7 @@ def update_app(
             invalidate_popular_apps_cache()
     else:
         update_app_in_db(update_dict)
-    if new_logo:
+    if new_logo and is_persona(app):
         _delete_replaced_logo(app.get('image'), new_logo)
     try:
         upsert_app_payment_link(
@@ -1699,7 +1714,7 @@ def get_app_categories():
 
 @router.post('/v1/apps/review', tags=['v1'], response_model=AppMutationResponse)
 def review_app(app_id: str, data: ReviewAppRequest, uid: str = Depends(auth.get_current_user_uid)):
-    app = get_available_app_by_id(app_id, uid)
+    app = get_available_app_by_id(app_id, uid, fresh=True)
     app = _safe_app_from_dict(app)
     if not app:
         raise HTTPException(status_code=404, detail='App not found')
@@ -1738,7 +1753,7 @@ def review_app(app_id: str, data: ReviewAppRequest, uid: str = Depends(auth.get_
 
 @router.patch('/v1/apps/{app_id}/review', tags=['v1'], response_model=AppMutationResponse)
 def update_app_review(app_id: str, data: ReviewAppRequest, uid: str = Depends(auth.get_current_user_uid)):
-    app = get_available_app_by_id(app_id, uid)
+    app = get_available_app_by_id(app_id, uid, fresh=True)
     app = _safe_app_from_dict(app)
     if not app:
         raise HTTPException(status_code=404, detail='App not found')
@@ -1876,7 +1891,7 @@ def change_app_visibility(
     # list, so invalidate that cache too (mirrors approve/reject/delete). Otherwise a newly public
     # app does not show, and a newly private one keeps showing, until the list cache TTL expires
     # (issue #3783).
-    if app.approved:
+    if app.approved or (app_data and app_data.get('has_draft')):
         invalidate_approved_apps_cache()
     if app.is_popular is True:
         invalidate_popular_apps_cache()
@@ -2581,7 +2596,7 @@ async def mcp_oauth_callback(code: str, state: str):
 
     ext = app_data.get('external_integration', {})
     oauth_tokens = ext.get('mcp_oauth_tokens', {})
-    server_url = ext.get('mcp_server_url', '')
+    server_url = ext.get('mcp_server_url') or oauth_tokens.get('registered_server_url', '')
 
     if not oauth_tokens or not oauth_tokens.get('token_endpoint'):
         return HTMLResponse('<html><body><h1>OAuth configuration missing</h1></body></html>', status_code=400)
@@ -2684,7 +2699,11 @@ async def authorize_mcp_server(app_id: str, uid: str = Depends(auth.get_current_
         raise HTTPException(status_code=403, detail='Not authorized')
     ext = app_data.get('external_integration') or {}
     tokens = ext.get('mcp_oauth_tokens') or {}
-    server_url = ext.get('mcp_server_url')
+    server_url = ext.get('mcp_server_url') or tokens.get('registered_server_url')
+    if app_data.get('has_draft'):
+        candidate = await run_blocking(db_executor, resolve_marketplace_app, app_data, True)
+        if not candidate or (candidate.get('external_integration') or {}).get('mcp_server_url') != server_url:
+            raise HTTPException(status_code=409, detail='Approve the server change before signing in')
     if not server_url or not tokens.get('client_id') or not tokens.get('redirect_uri'):
         raise HTTPException(status_code=422, detail='App is not an OAuth MCP server app')
 
@@ -2724,7 +2743,10 @@ async def refresh_mcp_tools(app_id: str, uid: str = Depends(auth.get_current_use
         raise HTTPException(status_code=403, detail='Not authorized')
 
     ext = app_data.get('external_integration') or {}
-    server_url = ext.get('mcp_server_url')
+    server_url = ext.get('mcp_server_url') or (ext.get('mcp_oauth_tokens') or {}).get('registered_server_url')
+    if not server_url and app_data.get('has_draft') and not app_data.get('approved'):
+        view = await run_blocking(db_executor, resolve_marketplace_app, app_data, True)
+        server_url = ((view or {}).get('external_integration') or {}).get('mcp_server_url')
     if not server_url:
         raise HTTPException(status_code=422, detail='App is not an MCP server app')
 
@@ -2874,7 +2896,7 @@ def _disabled_app_install_detail(app: App, uid: str) -> str:
 
 @router.post('/v1/apps/enable', response_model=AppMutationResponse)
 async def enable_app_endpoint(app_id: str, request: Request, uid: str = Depends(auth.get_current_user_uid)):
-    app = await run_blocking(db_executor, get_available_app_by_id, app_id, uid)
+    app = await run_blocking(db_executor, get_available_app_by_id, app_id, uid, fresh=True)
     app = _safe_app_from_dict(app)
     if not app:
         logger.warning('app_install_failure class=missing_app')
@@ -2988,14 +3010,10 @@ async def enable_app_endpoint(app_id: str, request: Request, uid: str = Depends(
                     ),
                 )
 
-    newly_enabled = await run_blocking(db_executor, enable_app, uid, app_id)
-    if (
-        newly_enabled
-        and (app.private is None or not app.private)
-        and (app.uid is None or app.uid != uid)
-        and not await run_blocking(db_executor, is_tester, uid)
-    ):
-        await run_blocking(db_executor, increase_app_installs_count, app_id)
+    counted = bool(
+        app.approved and not app.private and app.uid != uid and not await run_blocking(db_executor, is_tester, uid)
+    )
+    await run_blocking(db_executor, enable_app, uid, app_id, counted)
     record_product_event('app_enabled', request=request, op='enable')
     return {'status': 'ok'}
 
@@ -3005,12 +3023,6 @@ def disable_app_endpoint(app_id: str, request: Request, uid: str = Depends(auth.
     # Allow users to always disable apps they have installed, even if the app
     # was made private after installation (see issue #4886).
     if disable_app(uid, app_id):
-        app = get_available_app_by_id(app_id, uid)
-        if app:
-            app = _safe_app_from_dict(app)
-            is_public = (app.private is None or not app.private) if app else False
-            if app and is_public and (app.uid is None or app.uid != uid) and not is_tester(uid):
-                decrease_app_installs_count(app_id)
         record_product_event('app_enabled', request=request, op='disable')
         return {'status': 'ok'}
 
@@ -3080,7 +3092,9 @@ def get_unapproved_public_apps(
     results = []
     for app in rows:
         redacted = redact_app_credentials(app)
-        redacted['review_has_credentials'] = redacted != without_unused_persona_prompt(app)
+        redacted['review_has_credentials'] = app.get(
+            'review_has_credentials', False
+        ) or redacted != without_unused_persona_prompt(app)
         results.append(redacted)
     return results
 

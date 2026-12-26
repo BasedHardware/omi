@@ -8,7 +8,7 @@ from urllib.parse import urljoin
 import pycountry
 import stripe
 
-from config import prepaid_year
+from config import prepaid_year, subscription_end
 from database import redis_db
 from database.checkout_intents import AccountChanged
 from utils.checkout_guard import AlreadySubscribed, create as guarded_checkout
@@ -364,14 +364,6 @@ def cancellation_confirmed(subscription) -> bool:
     )
 
 
-def _ends_within_paid_time(subscription) -> bool:
-    """A fixed end (a refund, a Support correction) inside the paid period, or inside a prepaid year that runs past it."""
-    cancel_at, period_end = subscription.get('cancel_at'), subscription.get('current_period_end')
-    if not isinstance(cancel_at, int) or not isinstance(period_end, int):
-        return False
-    return cancel_at <= max(period_end, prepaid_year.year_end(subscription) or 0)
-
-
 def cancel_subscription(subscription_id: str, keep_until: Optional[int] = None) -> stripe.Subscription:
     """Schedule cancellation or reread Stripe when the subscription ends during the update.
 
@@ -381,7 +373,7 @@ def cancel_subscription(subscription_id: str, keep_until: Optional[int] = None) 
     """
     if keep_until is None:
         live = stripe.Subscription.retrieve(subscription_id)
-        if _ends_within_paid_time(live):
+        if subscription_end.within_paid_time(live):
             return live
     params: Dict[str, Any] = {'cancel_at': keep_until} if keep_until else {'cancel_at_period_end': True}
     params['proration_behavior'] = 'none'
