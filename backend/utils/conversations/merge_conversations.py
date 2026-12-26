@@ -887,7 +887,8 @@ def _copy_audio_chunks_for_merge(
     # After the files: writing one compares it with raw audio already stored for its time.
     if checked:
         unlisted = [item for items in carried for item in items]
-        carry_audio(uid, new_conversation_id, unlisted, [conv["id"] for conv in conversations])
+        private = _get_storage_client().bucket(private_cloud_sync_bucket)
+        carry_audio(uid, new_conversation_id, unlisted, [conv["id"] for conv in conversations], private)
 
     # Create AudioFile records from copied chunks
     files: List[AudioFile] = []

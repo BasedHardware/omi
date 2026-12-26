@@ -27,9 +27,9 @@ PARALLEL_COPIES = 8
 SET_ASIDE = 'set-aside'
 
 
-def carry_audio(uid: str, target_id: str, items: list[dict[str, Any]], source_ids: list[str]) -> None:
+def carry_audio(uid: str, target_id: str, items: list[dict[str, Any]], source_ids: list[str], private: Any) -> None:
     """Store every item under the merged recording, or raise with all sources intact. A repeat writes nothing new."""
-    items = items + _set_aside_before(uid, source_ids)
+    items = items + _set_aside_before(uid, source_ids, private)
     for at in range(0, len(items), PARALLEL_COPIES):
         batch = items[at : at + PARALLEL_COPIES]
         copies = [storage_executor.submit(_carry, uid, target_id, item.get('run', item)) for item in batch]
@@ -41,13 +41,12 @@ def carry_audio(uid: str, target_id: str, items: list[dict[str, Any]], source_id
             count_audio(MergeAudioOutcome.CARRIED, 1, stored_seconds(item))
 
 
-def _set_aside_before(uid: str, source_ids: list[str]) -> list[dict[str, Any]]:
+def _set_aside_before(uid: str, source_ids: list[str], private: Any) -> list[dict[str, Any]]:
     """A source that is itself a merged recording can hold audio no listing shows."""
-    bucket = storage.get_private_cloud_sync_bucket()
     return [
         {'path': blob.name, 'generation': blob.generation}
         for source_id in source_ids
-        for blob in bucket.list_blobs(prefix=f'audio-outbox/{uid}/{source_id}/{SET_ASIDE}/', timeout=30, retry=None)
+        for blob in private.list_blobs(prefix=f'audio-outbox/{uid}/{source_id}/{SET_ASIDE}/', timeout=30, retry=None)
     ]
 
 
