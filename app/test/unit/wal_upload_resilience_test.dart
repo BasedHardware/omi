@@ -1807,6 +1807,7 @@ void main() {
   group('syncAll: server-unavailable pacing', () {
     Future<LocalWalSyncImpl> buildDrain({
       required Object Function() failure,
+      int first = 0,
       required List<Duration> pauses,
       required List<List<String>> attempts,
     }) async {
@@ -1833,7 +1834,7 @@ void main() {
       // Distinct conversations/sessions so each WAL forms its own batch.
       const base = 2000000000 - 7 * 24 * 60 * 60;
       sync.testWals = [
-        for (var i = 0; i < 4; i++)
+        for (var i = first; i < first + 4; i++)
           () {
             final name = 'paced_$i.bin';
             File('${tempDir.path}/$name').writeAsBytesSync([1]);
@@ -1873,7 +1874,12 @@ void main() {
 
       Future<Map<String, dynamic>> failureLine(SyncUploadHttpException failure) async {
         await DebugLogManager.clear();
-        final sync = await buildDrain(failure: () => failure, pauses: <Duration>[], attempts: <List<String>>[]);
+        // Each ledger inserts fresh rows. The first 503 now leaves durable evidence in the same index.
+        final sync = await buildDrain(
+            failure: () => failure,
+            first: failure.reasonCode == null ? 0 : 4,
+            pauses: <Duration>[],
+            attempts: <List<String>>[]);
         await sync.syncAll();
         Map<String, dynamic>? extra;
         for (var attempt = 0; attempt < 100 && extra == null; attempt++) {
@@ -1890,9 +1896,7 @@ void main() {
         return extra!;
       }
 
-      // A platform 5xx carries no Omi reason; its line must say so by omission. It runs first: the
-      // record wait below is saved with each recording, and this helper builds a second ledger
-      // from new rows over the same index.
+      // A platform 5xx carries no Omi reason; its line must say so by omission.
       final platform = await failureLine(const SyncUploadHttpException(503, 'Server is temporarily unavailable'));
       expect(platform['statusCode'], 503);
       expect(platform.keys, isNot(contains('reasonCode')));

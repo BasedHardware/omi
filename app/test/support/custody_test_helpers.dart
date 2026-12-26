@@ -34,12 +34,14 @@ Future<LocalWalSyncImpl> custodyLedger(
     {SyncUploadGate? gate,
     DateTime Function()? now,
     Future<void> Function(List<Wal>)? persist,
+    Future<void> Function(Duration)? sleep,
     Future<SyncJobFetch> Function(String)? fetch}) async {
   final ledger = LocalWalSyncImpl(CustodyListener(),
       uploadGate: gate,
       now: now,
       freeDiskBytes: () async => 4 * 1024 * 1024 * 1024,
       persistWals: persist,
+      sleep: sleep,
       jobStatusFetcher: fetch);
   await ledger.loadForOnDeviceWorker();
   return ledger;

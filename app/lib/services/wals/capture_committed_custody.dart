@@ -124,7 +124,7 @@ extension CaptureCommittedCustody on LocalWalSyncImpl {
     final decisions = await captureCommits.evaluateBatch(
       owner,
       candidates,
-      shadow: !release,
+      shadow: !release && !pending.any((wal) => wal.transcriptMatchedAfter503 == true),
       shouldContinue: current,
       releaseIdentities: identities,
       auditedDigests: auditedDigests,
@@ -149,7 +149,11 @@ extension CaptureCommittedCustody on LocalWalSyncImpl {
         wal.audioEvidence = WalAudioEvidence.serverAudio;
         evidenceChanged = true;
       }
-      if (release && i < pending.length) {
+      // A late proof completes a saved transcript match. Proof alone still needs the release flag.
+      final matched = wal.transcriptMatchedAfter503 == true &&
+          !wal.needsAudioProofForCleanup &&
+          wal.custodyDigest == auditedDigests[wal];
+      if ((release || matched) && i < pending.length) {
         verified[wal] = identity;
       }
     }
@@ -165,7 +169,9 @@ extension CaptureCommittedCustody on LocalWalSyncImpl {
       if (wal.isSyncing) _retryCaptureCommit(wal);
     }
     final now = _now().millisecondsSinceEpoch ~/ 1000;
+    final retries = <Wal, WalRetryState>{};
     for (final wal in verified.keys) {
+      if (wal.retryState case final state?) retries[wal] = state;
       wal.status = WalStatus.synced;
       wal.syncedAt = now;
       wal.keptForTranscriptRecovery = false;
@@ -177,6 +183,7 @@ extension CaptureCommittedCustody on LocalWalSyncImpl {
         for (final wal in verified.keys) {
           if (_isTrackedWal(wal)) {
             _keepForTranscriptRepair(wal);
+            wal.restoreRetryState(retries[wal]);
             _retryCaptureCommit(wal);
           }
         }
@@ -277,7 +284,8 @@ extension CaptureCommittedCustody on LocalWalSyncImpl {
   /// into synced retention and is not uploaded. Synced retention deletes files later, and coverage
   /// tolerates gaps of [walTranscriptPauseToleranceSeconds], so a copy the server has not proved it
   /// holds is marked [WalAudioEvidence.transcriptOnly]: `LocalAudioRetention` keeps it until audio
-  /// proof arrives. An uncovered WAL stays `miss`, marked `keptForTranscriptRecovery`, and
+  /// proof arrives. A refused POST (503) also needs proof before a match can stop retries.
+  /// An uncovered WAL stays `miss`, marked `keptForTranscriptRecovery`, and
   /// uploads for repair. Without [transcriptSpans], or with an explicit [failClosedReason], every
   /// eligible stamped WAL fails closed into repair.
   ///
@@ -329,8 +337,27 @@ extension CaptureCommittedCustody on LocalWalSyncImpl {
       if (canReleaseOnDeviceLive && stamped.any((wal) => _isLiveOnDeviceConfirmEligible(wal, owner))) {
         _recordLiveOnDevicePhoneAnchor(owner, conversationId, validatedAnchor);
       }
-      final covered = <Wal>[], kept = <Wal>[];
+      // A receipt can precede a 503. Verify the same file before letting a transcript stop retries.
+      final proven = <Wal, Object>{};
       for (final wal in stamped) {
+        if (spans == null ||
+            wal.transcriptMatchedAfter503 == null ||
+            wal.needsAudioProofForCleanup ||
+            !_captureCommitEligible(wal)) {
+          continue;
+        }
+        final identity = CaptureCommittedJournal.releaseIdentity(owner, wal);
+        if (identity == null) continue;
+        final path = await Wal.getFilePath(wal.filePath);
+        if (path != null && (await _verifiedCopy(File(path), wal))?.type == FileSystemEntityType.file) {
+          proven[wal] = identity;
+        }
+        if (!_isCurrent(generation) || owner != _currentWalOwnerUid()) return (released: 0, kept: 0);
+      }
+      final covered = <Wal>[], kept = <Wal>[];
+      final retries = <Wal, WalRetryState>{};
+      for (final wal in stamped) {
+        if (wal.conversationId != conversationId || !_activeWals.containsIdentity(wal)) continue;
         if (_captureCommitEligible(wal)) {
           // Live Custom STT owns a separate, explicit transcript-confirmation contract.
           // Only the capture mode frozen at socket creation grants this fallback.
@@ -338,13 +365,18 @@ extension CaptureCommittedCustody on LocalWalSyncImpl {
           final isCovered = allowTranscript &&
               spans != null &&
               walCoveredByTranscript(wal, spans, conversationStartSeconds ?? sessionStartSeconds);
-          if (isCovered) {
+          final refused = wal.transcriptMatchedAfter503 != null;
+          if (isCovered &&
+              (!refused ||
+                  proven.containsKey(wal) && proven[wal] == CaptureCommittedJournal.releaseIdentity(owner, wal))) {
+            if (wal.retryState case final state?) retries[wal] = state;
             wal.status = WalStatus.synced;
             wal.syncedAt = nowSeconds;
             wal.audioEvidence ??= WalAudioEvidence.transcriptOnly;
             wal.keptForTranscriptRecovery = false;
             covered.add(wal);
           } else {
+            if (refused) wal.transcriptMatchedAfter503 = isCovered;
             // An uncovered transport-only synced copy reclassifies to miss so
             // fail-closed recovery uploads it instead of status-skipping it.
             _keepForTranscriptRepair(wal);
@@ -380,6 +412,7 @@ extension CaptureCommittedCustody on LocalWalSyncImpl {
                 wal.keptForTranscriptRecovery = false;
               } else {
                 _keepForTranscriptRepair(wal);
+                wal.restoreRetryState(retries[wal]);
               }
             }
           }

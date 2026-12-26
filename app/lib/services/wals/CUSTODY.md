@@ -348,7 +348,11 @@ suppresses the repair upload, but it is no proof that the server holds the sound
   a conversation with no accepted upload (`uploaded_at == 0`) then counts as transcript-only. It stays
   `synced`, so it is never uploaded again.
 
-A transcript match can stop uploads but cannot prove the server has the audio.
+After a POST returns 503, a saved transcript match alone cannot stop retries for that file.
+The index stores the match in `transcript_after_503` so a later audited audio receipt can settle
+the same file. A receipt already on hand must match the bytes still on disk. The normal upload gate
+keeps the original binding, waits and privacy checks. A 200 or 202 still stops the retry.
+Previously synced rows stay out of the queue.
 Automatic cleanup, "Free up space" and Watch deduplication preserve originals without
 byte-bound proof, including old, unknown and live Custom STT rows, even after
 the 60-day upload window closes. These copies can exceed the normal space target.
