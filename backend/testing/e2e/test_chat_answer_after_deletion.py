@@ -251,14 +251,19 @@ def test_daily_recap_written_before_the_deletion(ask, client, auth_headers):
     _assert_kept_without_secret(ask(READ_RECAPS))
 
 
-@pytest.mark.parametrize('recap_first', [True, False])
-def test_recap_without_a_source_list_blocks_the_answer_next_to_a_surviving_record(
-    ask, client, auth_headers, recap_first
-):
+def test_recap_without_a_source_list_is_left_out_after_a_recorded_deletion(ask, client, auth_headers):
     _conversation('gone', f'The jam was {SECRET}.')
     _conversation('stays', f'The bread was {KEPT}.')
     _recap(SECRET)
     assert client.delete('/v1/conversations/gone', headers=auth_headers).status_code == 204
+    _assert_kept_without_secret(ask(READ_RECAPS, READ_CONVERSATIONS))
+
+
+@pytest.mark.parametrize('recap_first', [True, False])
+def test_recap_without_a_source_list_blocks_the_answer_next_to_a_surviving_record(ask, client, recap_first):
+    """Its conversation may have been deleted before deletions left a record, so nothing says so."""
+    _conversation('stays', f'The bread was {KEPT}.')
+    _recap(SECRET)
     reads = [READ_RECAPS, READ_CONVERSATIONS] if recap_first else [READ_CONVERSATIONS, READ_RECAPS]
     answer, last_request = ask(*reads, outcome='unknown_source')
     assert answer == NOT_FOUND

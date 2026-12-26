@@ -325,7 +325,7 @@ async def test_replay_from_real_close_to_one_job(closed, bucket, tmp_path, monke
         paths.append(fixture.wal(tmp_path, second=f'{(START+shift).timestamp()+3.01:.6f}'))
     content = compute_sync_content_id(UID, paths)
 
-    async def archive(*, verified_cid=None):
+    async def archive(*, verified_cid=None, hint_cid=None):
         storage.archive_mobile_batch_raw_files(UID, paths, {'conversation_id': verified_cid})
 
     async def post():
