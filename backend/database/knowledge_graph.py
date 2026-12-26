@@ -13,6 +13,10 @@ from models.product_memory import RESTRICTED_SENSITIVITY_LABELS
 from ._client import db, run_transactional
 from .conversation_effect_fence import ConversationEffectFenced
 from .conversation_effect_fence import require_active_account  # type: ignore[reportUnknownVariableType]
+from .conversation_markers import ConversationMarkersUnavailable
+from .conversation_sources import HISTORICAL_SOURCE_FIELDS, historical_memory_sources
+from .graph_sources import GraphSources, keep_named_and_bridges
+from . import memories as memories_db
 from .read_boundary import parse_snapshot_or_none
 from config.firestore_quick_reads import kg_citation_index_enabled, indexed_string_value_safe
 from config.on_demand_gates import kg_prune_enabled
@@ -488,6 +492,7 @@ def _load_active_memory_graph_assertions(
     *,
     db_client: Any = None,
     scan_limit: int,
+    checks: Optional[GraphSources] = None,
 ) -> Tuple[List[MemoryGraphAssertion], bool]:
     """Load fenced assertions with a required bounded Firestore scan."""
     client = _firestore_client(db_client)
@@ -521,6 +526,9 @@ def _load_active_memory_graph_assertions(
         return [], truncated
 
     items_by_id = _load_memory_items_by_ids(uid, sorted(candidates), db_client=client)
+    if checks is not None:
+        visible = checks.visible(list(items_by_id.values()))
+        items_by_id = {item['memory_id']: item for item in visible}
 
     return (
         [
@@ -546,19 +554,20 @@ def get_active_memory_graph_assertions(
     return assertions
 
 
-def _authoritative_legacy_citation_ids(
+def _legacy_citation_fences(
     uid: str,
     *,
     legacy_nodes: Iterable[Dict[str, Any]],
     legacy_edges: Iterable[Dict[str, Any]],
     db_client: Any,
-) -> Tuple[set[str], bool]:
-    """Fence legacy citations that already belong to canonical item state.
+    checks: Optional[GraphSources],
+) -> Tuple[set[str], set[str], bool]:
+    """Return canonical citations to replace, records to hide by citation, and truncation.
 
     Projection cleanup is asynchronous. A tombstoned canonical item therefore
     has to suppress its old shared-graph citation at read time, before the
-    retryable prune succeeds. Legacy-only users avoid the citation probes
-    entirely because they have no canonical apply-control document.
+    retryable prune succeeds. Display reads also check historical citations
+    on accounts without a canonical apply-control document.
     """
 
     cited_ids = sorted(
@@ -569,27 +578,55 @@ def _authoritative_legacy_citation_ids(
         }
     )
     if not cited_ids:
-        return set(), False
+        return set(), set(), False
 
     user_ref = db_client.collection(users_collection).document(uid)
     control_snapshot = user_ref.collection('memory_state').document('apply_control').get()
-    if not getattr(control_snapshot, 'exists', False):
-        return set(), False
+    controlled = getattr(control_snapshot, 'exists', False)
+    if not controlled and checks is None:
+        return set(), set(), False
 
     bounded_ids = cited_ids[:MAX_KNOWLEDGE_GRAPH_CITATION_FENCES]
     # If a legacy record carries more citations than can be authoritatively
     # checked in one request, suppress the unchecked tail and mark the graph
     # truncated. This is the privacy-safe failure mode.
-    authoritative_ids = set(cited_ids[MAX_KNOWLEDGE_GRAPH_CITATION_FENCES:])
-    if not bounded_ids:
-        return authoritative_ids, bool(authoritative_ids)
+    unchecked = set(cited_ids[MAX_KNOWLEDGE_GRAPH_CITATION_FENCES:])
     item_refs = [user_ref.collection(memory_items_collection).document(memory_id) for memory_id in bounded_ids]
-    for snapshot in db_client.get_all(item_refs):
-        if getattr(snapshot, 'exists', False):
-            snapshot_id = getattr(snapshot, 'id', None)
-            if isinstance(snapshot_id, str) and snapshot_id:
-                authoritative_ids.add(snapshot_id)
-    return authoritative_ids, len(cited_ids) > len(bounded_ids)
+
+    def read_all(refs: List[Any], **kwargs: Any) -> Dict[str, Any]:
+        docs = {doc.id: doc for doc in db_client.get_all(refs, **kwargs)}
+        if checks is not None and set(docs) != {ref.id for ref in refs}:
+            raise ConversationMarkersUnavailable('Incomplete graph source read')
+        return {mid: doc for mid, doc in docs.items() if doc.exists}
+
+    canonical = read_all(item_refs)
+    authoritative = unchecked.union(canonical) if controlled else set()
+    if checks is None:
+        return authoritative, set(), bool(unchecked)
+
+    sources = {}
+    for mid, doc in canonical.items():
+        item = _typed_doc(doc)
+        if (
+            item.get('status') == 'active'
+            and item.get('valid_to') is None
+            and (item.get('promotion') or {}).get('user_review') is not False
+        ):
+            sources[mid] = item
+    refs = [
+        user_ref.collection(memories_db.memories_collection).document(mid)
+        for mid in bounded_ids
+        if mid not in canonical
+    ]
+    if refs:
+        fields = (*HISTORICAL_SOURCE_FIELDS, 'user_review', 'invalid_at')
+        for mid, doc in read_all(refs, field_paths=fields).items():
+            row = memories_db.prepare_memory_for_read(_typed_doc(doc), uid)
+            if row and row.get('user_review') is not False and row.get('invalid_at') is None:
+                sources[mid] = historical_memory_sources(mid, row)
+    rows = [{**row, 'id': mid} for mid, row in sources.items()]
+    visible = {row['id'] for row in checks.visible(rows)}
+    return authoritative, set(cited_ids) - visible, bool(unchecked)
 
 
 def has_stored_memory_graph_assertions(uid: str, *, db_client: Any = None) -> bool:
@@ -794,7 +831,47 @@ def merge_knowledge_graph_records(
     return {'nodes': nodes, 'edges': edges}
 
 
-def get_knowledge_graph(uid: str, *, db_client: Any = None) -> Dict[str, Any]:
+def _display_records(
+    checks: GraphSources,
+    nodes: List[Dict[str, Any]],
+    edges: List[Dict[str, Any]],
+    hidden: set[str],
+    authoritative: set[str],
+) -> Tuple[List[Dict[str, Any]], List[Dict[str, Any]], List[Dict[str, Any]]]:
+    """Keep shared identities without trusting display text from a removed citation."""
+    kept_nodes: List[Dict[str, Any]] = []
+    kept_edges: List[Dict[str, Any]] = []
+    unnamed: List[Dict[str, Any]] = []
+    direct = {id(row) for row in checks.visible(nodes + edges)}
+    for page, kept in ((nodes, kept_nodes), (edges, kept_edges)):
+        for row in page:
+            citations = _string_values(row.get('memory_ids'))
+            if id(row) in direct and hidden.isdisjoint(citations):
+                kept.append(row)
+                continue
+            # Canonical citations are rebuilt from current assertions by the merge below.
+            live = [mid for mid in citations if mid not in hidden and mid not in authoritative]
+            if not live:
+                continue
+            if page is nodes:
+                # Only an active assertion with this exact node id can fill the blank label.
+                kept.append({'id': row['id'], 'label': '', 'aliases': [], 'memory_ids': live})
+            elif key := _edge_key(row):
+                # Old edge ids can contain the relationship name. Keep distinct edges distinct.
+                source, target, _ = key
+                unnamed.append(
+                    {
+                        'id': _deterministic_edge_id(source, target, str(row.get('id') or key)),
+                        'source_id': source,
+                        'target_id': target,
+                        'label': '',
+                        'memory_ids': live,
+                    }
+                )
+    return kept_nodes, kept_edges, unnamed
+
+
+def get_knowledge_graph(uid: str, *, db_client: Any = None, check_sources: bool = False) -> Dict[str, Any]:
     """Return a bounded graph snapshot for GET /v1/knowledge-graph.
 
     Full-collection streams of nodes+edges previously unbounded-read large accounts
@@ -805,19 +882,30 @@ def get_knowledge_graph(uid: str, *, db_client: Any = None) -> Dict[str, Any]:
     # Fetch one extra row past the cap to detect truncation without a count() round-trip.
     legacy_nodes = get_knowledge_nodes(uid, db_client=client, limit=MAX_KNOWLEDGE_GRAPH_NODES + 1)
     legacy_edges = get_knowledge_edges(uid, db_client=client, limit=MAX_KNOWLEDGE_GRAPH_EDGES + 1)
+    checks = GraphSources(uid, client) if check_sources else None
+    if checks is not None and not checks.present():
+        # An empty marker collection needs no additional legacy citation lookups.
+        checks = None
     assertions, assertions_truncated = _load_active_memory_graph_assertions(
         uid,
         db_client=client,
         scan_limit=MAX_KNOWLEDGE_GRAPH_ASSERTIONS,
+        checks=checks,
     )
     legacy_node_page = legacy_nodes[:MAX_KNOWLEDGE_GRAPH_NODES]
     legacy_edge_page = legacy_edges[:MAX_KNOWLEDGE_GRAPH_EDGES]
-    authoritative_citation_ids, citation_fences_truncated = _authoritative_legacy_citation_ids(
+    authoritative_citation_ids, hidden, citation_fences_truncated = _legacy_citation_fences(
         uid,
         legacy_nodes=legacy_node_page,
         legacy_edges=legacy_edge_page,
         db_client=client,
+        checks=checks,
     )
+    unnamed_edges: List[Dict[str, Any]] = []
+    if checks is not None:
+        legacy_node_page, legacy_edge_page, unnamed_edges = _display_records(
+            checks, legacy_node_page, legacy_edge_page, hidden, authoritative_citation_ids
+        )
     merged = merge_knowledge_graph_records(
         {
             'nodes': legacy_node_page,
@@ -827,7 +915,7 @@ def get_knowledge_graph(uid: str, *, db_client: Any = None) -> Dict[str, Any]:
         authoritative_memory_ids=authoritative_citation_ids,
     )
     merged_nodes = merged['nodes']
-    merged_edges = merged['edges']
+    merged_edges = merged['edges'] + unnamed_edges
     node_page = merged_nodes[:MAX_KNOWLEDGE_GRAPH_NODES]
     node_page_ids: set[str] = {
         cast(str, node.get('id')) for node in node_page if isinstance(node.get('id'), str) and node.get('id')
@@ -852,6 +940,8 @@ def get_knowledge_graph(uid: str, *, db_client: Any = None) -> Dict[str, Any]:
         or citation_fences_truncated
     )
     edge_page = referentially_closed_edges[:MAX_KNOWLEDGE_GRAPH_EDGES]
+    if check_sources:
+        node_page, edge_page = keep_named_and_bridges(node_page, edge_page)
     return {
         'nodes': node_page,
         'edges': edge_page,

@@ -13,6 +13,7 @@ from google.cloud.firestore_v1 import FieldFilter
 
 from database import knowledge_graph as kg_db
 from database._client import get_firestore_client
+from database.graph_sources import GraphSources
 from database.firestore_index_registry import CANONICAL_MEMORY_ATLAS_READ_QUERY
 from database.memory_collections import MemoryCollections
 from models.memory_promotion import MemoryGraphAssertion
@@ -408,6 +409,7 @@ def _read_canonical_graph_page_once(
             secret=secret,
         )
 
+    checks = GraphSources(uid, client)
     accepted_assertions: List[MemoryGraphAssertion] = []
     catalog_nodes: List[Dict[str, Any]] = []
     visible_memory_ids: set[str] = set()
@@ -449,6 +451,7 @@ def _read_canonical_graph_page_once(
                 snapshot = pending_snapshots.pop(0)
                 last_consumed_snapshot = snapshot
 
+            eligible_batch = checks.visible(eligible_batch)
             if eligible_batch:
                 memory_ids = [cast(str, item['memory_id']) for item in eligible_batch]
                 loaded_assertions = kg_db.load_fenced_assertions_for_memory_items(
