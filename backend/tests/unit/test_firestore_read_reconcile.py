@@ -5,6 +5,8 @@ import json
 import sys
 from pathlib import Path
 
+import pytest
+
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scripts"))
 
@@ -42,16 +44,16 @@ def test_ledger_service_prefers_explicit_name_then_cloud_run_identity(monkeypatc
     monkeypatch.setenv("FIRESTORE_READ_LEDGER_SERVICE", "backend")
     monkeypatch.setenv("K_SERVICE", "ignored")
     monkeypatch.setenv("CLOUD_RUN_JOB", "also-ignored")
-    assert probe._ledger_service_name() == "backend"
+    assert probe.firestore_metrics_service_name() == "backend"
     monkeypatch.delenv("FIRESTORE_READ_LEDGER_SERVICE")
-    assert probe._ledger_service_name() == "ignored"
+    assert probe.firestore_metrics_service_name() == "ignored"
     monkeypatch.delenv("K_SERVICE")
-    assert probe._ledger_service_name() == "also-ignored"
+    assert probe.firestore_metrics_service_name() == "also-ignored"
     monkeypatch.delenv("CLOUD_RUN_JOB")
     monkeypatch.setenv("DD_SERVICE", "backend-listen")
-    assert probe._ledger_service_name() == "backend-listen"
+    assert probe.firestore_metrics_service_name() == "backend-listen"
     monkeypatch.setenv("DD_SERVICE", "Memory Job")
-    assert probe._ledger_service_name() == "other"
+    assert probe.firestore_metrics_service_name() == "other"
 
 
 def test_ledger_off_by_default(monkeypatch):
@@ -258,3 +260,29 @@ def test_reconcile_reduces_to_tier_shares_for_the_cut_list():
     result = reconcile_module.reconcile(DAY, 100, records)
     assert result["reads_by_tier"] == {"basic": 5, "unattributed": 90, "unlimited": 2}
     assert sum(result["reads_by_tier"].values()) == result["instrumented"]
+
+
+def test_retired_projection_pump_is_out_of_the_ledger_service_sets():
+    """SCA-8585: Cloud Run backend-projection-pump was deleted 2026-12-11; a deliberate return re-adds it here."""
+    assert "backend-projection-pump" not in reconcile_module.SHIPPED_SERVICES
+    assert "backend-projection-pump" not in reconcile_module.REQUIRED_SERVICES
+    assert "backend-projection-pump" not in reconcile_module.HOT_SERVICES
+    assert "backend-projection-pump" not in reconcile_module.COMPLETENESS_EXCLUDED
+    assert "backend-projection-pump" not in reconcile_module.REQUIRED_FROM
+
+
+def test_billing_table_prefers_env_and_refuses_predecessor(monkeypatch):
+    monkeypatch.delenv("FINOPS_CONFIG_DIR", raising=False)
+    monkeypatch.delenv("FINOPS_GCP_PREDECESSOR_BILLING_TABLE", raising=False)
+    monkeypatch.setenv("FINOPS_GCP_BILLING_TABLE", "example.ds.current")
+    assert reconcile_module.billing_table() == "example.ds.current"
+    monkeypatch.setenv("FINOPS_GCP_PREDECESSOR_BILLING_TABLE", "example.ds.current")
+    with pytest.raises(reconcile_module.finops_config.ConfigError, match="predecessor"):
+        reconcile_module.billing_table()
+
+
+def test_billing_table_without_env_or_config_raises(monkeypatch):
+    for var in ("FINOPS_GCP_BILLING_TABLE", "FINOPS_GCP_PREDECESSOR_BILLING_TABLE", "FINOPS_CONFIG_DIR"):
+        monkeypatch.delenv(var, raising=False)
+    with pytest.raises(reconcile_module.finops_config.ConfigError):
+        reconcile_module.billing_table()

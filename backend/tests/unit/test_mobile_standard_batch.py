@@ -2,115 +2,18 @@ import hashlib
 import json
 import sys
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import AsyncMock, MagicMock, Mock
 from starlette.datastructures import UploadFile
 from tests.unit.test_sync_cloud_tasks import _load_sync_router_for_fast_path
 
 import pytest
 
 from utils.audio_timeline import CaptureTimeline
-from utils.sync.mobile_standard_batch import mobile_standard_batch_enabled
 from utils.other import storage
-from routers.listen import runtime as runtime_module
-from routers.listen.runtime import ListenSessionRuntime
-
-
-@pytest.mark.parametrize(
-    'enabled,percent,uids,expected',
-    [
-        ('', '100', 'owner', False),
-        ('false', '100', 'owner', False),
-        ('true', '0', '', False),
-        ('true', '0', 'owner', True),
-        ('true', 'bad', '', False),
-        ('true', '101', '', False),
-        ('true', '100', '', True),
-    ],
-)
-def test_rollout_defaults_and_allowlist(monkeypatch, enabled, percent, uids, expected):
-    monkeypatch.setenv('MOBILE_STANDARD_BATCH_ENABLED', enabled)
-    monkeypatch.setenv('MOBILE_STANDARD_BATCH_PERCENT', percent)
-    monkeypatch.setenv('MOBILE_STANDARD_BATCH_UIDS', uids)
-    assert mobile_standard_batch_enabled('owner') is expected
-    assert not mobile_standard_batch_enabled('')
-
-
-def test_cohort_is_stable_and_bounded(monkeypatch):
-    monkeypatch.setenv('MOBILE_STANDARD_BATCH_ENABLED', 'true')
-    monkeypatch.setenv('MOBILE_STANDARD_BATCH_PERCENT', '5')
-    monkeypatch.setenv('MOBILE_STANDARD_BATCH_UIDS', '')
-    first = [mobile_standard_batch_enabled(f'u{i}') for i in range(10000)]
-    assert first == [mobile_standard_batch_enabled(f'u{i}') for i in range(10000)]
-    assert 400 < sum(first) < 600
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize(
-    'apps,webhook,custom,private,allowed',
-    [
-        ([], 0, False, True, True),
-        (['transcript-app'], 0, False, True, False),
-        ([], 5, False, True, False),
-        ([], 0, True, True, False),
-        ([], 0, False, False, False),
-    ],
-)
-async def test_consumer_admission(monkeypatch, apps, webhook, custom, private, allowed):
-    monkeypatch.setenv('MOBILE_STANDARD_BATCH_ENABLED', 'true')
-    monkeypatch.setenv('MOBILE_STANDARD_BATCH_UIDS', 'owner')
-    monkeypatch.setattr(runtime_module.user_db, 'get_user_private_cloud_sync_enabled', lambda uid: private)
-    monkeypatch.setattr(runtime_module, 'get_enabled_apps', lambda uid: apps)
-    monkeypatch.setattr(runtime_module, 'get_audio_bytes_webhook_seconds', lambda uid: webhook)
-    monkeypatch.setattr(runtime_module, 'user_webhook_status_db', lambda uid, kind: False)
-    runtime = object.__new__(ListenSessionRuntime)
-    runtime.request = SimpleNamespace(uid='owner')
-    runtime.private_cloud_sync_enabled = private
-    runtime.use_custom_stt = custom
-
-    async def call(fn, *args):
-        return fn(*args)
-
-    runtime.persistence = SimpleNamespace(call=call)
-    await runtime.refresh_mobile_batch_admission()
-    assert runtime.mobile_standard_batch is allowed
-
-
-@pytest.mark.asyncio
-async def test_developer_transcript_webhook_keeps_live_stream(monkeypatch):
-    monkeypatch.setenv('MOBILE_STANDARD_BATCH_ENABLED', 'true')
-    monkeypatch.setenv('MOBILE_STANDARD_BATCH_UIDS', 'owner')
-    monkeypatch.setattr(runtime_module.user_db, 'get_user_private_cloud_sync_enabled', lambda uid: True)
-    monkeypatch.setattr(runtime_module, 'get_enabled_apps', lambda uid: [])
-    monkeypatch.setattr(runtime_module, 'get_audio_bytes_webhook_seconds', lambda uid: None)
-    monkeypatch.setattr(runtime_module, 'user_webhook_status_db', lambda uid, kind: True)
-    runtime = object.__new__(ListenSessionRuntime)
-    runtime.request = SimpleNamespace(uid='owner')
-    runtime.private_cloud_sync_enabled = True
-    runtime.use_custom_stt = False
-
-    async def call(fn, *args):
-        return fn(*args)
-
-    runtime.persistence = SimpleNamespace(call=call)
-    await runtime.refresh_mobile_batch_admission()
-    assert not runtime.mobile_standard_batch
-
-
-@pytest.mark.asyncio
-async def test_inventory_failure_is_live_only_and_kill_switch_is_immediate(monkeypatch):
-    monkeypatch.setenv('MOBILE_STANDARD_BATCH_ENABLED', 'true')
-    monkeypatch.setenv('MOBILE_STANDARD_BATCH_UIDS', 'owner')
-    runtime = object.__new__(ListenSessionRuntime)
-    runtime.request = SimpleNamespace(uid='owner')
-    runtime.private_cloud_sync_enabled = True
-    runtime.use_custom_stt = False
-    runtime.persistence = SimpleNamespace(call=AsyncMock(side_effect=RuntimeError('offline')))
-    await runtime.refresh_mobile_batch_admission()
-    assert not runtime.mobile_standard_batch
-    runtime.mobile_standard_batch = True
-    monkeypatch.setenv('MOBILE_STANDARD_BATCH_ENABLED', 'false')
-    await runtime.refresh_mobile_batch_admission()
-    assert not runtime.mobile_standard_batch
+from routers.listen import receiver as receiver_module
+from routers.listen.contracts import ListenSessionState
+from routers.listen.demand_routing import LiveDemandRouting
+from routers.listen.receiver import ListenReceiver
 
 
 class Blob:
@@ -173,45 +76,53 @@ def test_archive_failure_propagates_for_retry(monkeypatch, tmp_path):
         storage.archive_mobile_batch_raw_files('owner', [str(audio)])
 
 
-@pytest.mark.asyncio
-@pytest.mark.parametrize('archive_fails', [False, True])
-async def test_upload_acceptance_requires_archive_before_receipt_or_dispatch(archive_fails):
+@pytest.fixture
+def mobile_sync_router():
+    # Router/module loading and dependency stubs are fixture setup, not upload
+    # behavior. Keep their cleanup paired here, including on assertion failure.
     module, saved, jobs, bytes_io, _, _ = _load_sync_router_for_fast_path()
     try:
-        calls = []
-
-        def archive(uid, paths, metadata=None):
-            calls.append(('archive', uid, list(paths)))
-            if archive_fails:
-                raise OSError('archive unavailable')
-
-        module.archive_mobile_batch_raw_files = archive
-        module.start_background_task = MagicMock()
-        uploads = [
-            UploadFile(filename='audio_omimobilebatch001_opus_16000_1_fs160_1000.bin', file=bytes_io(b'original'))
-        ]
-        if archive_fails:
-            with pytest.raises(module.HTTPException) as rejected:
-                await module.sync_local_files_v2(files=uploads, uid='test-uid')
-            assert rejected.value.status_code == 500
-            response = None
-        else:
-            response = await module.sync_local_files_v2(files=uploads, uid='test-uid')
-        assert calls and calls[0][0] == 'archive'
-        if archive_fails:
-            module.enqueue_sync_job.assert_not_called()
-            module.start_background_task.assert_not_called()
-            jobs.mark_job_completed.assert_not_called()
-        else:
-            assert response.status_code == 202
+        yield module, jobs, bytes_io
     finally:
         sys.modules.pop('routers.sync', None)
-        sys.modules.pop('utils.sync.pipeline', None)
+        sys.modules.pop('utils.sync.legacy_segment_core', None)
+        sys.modules.pop('utils.sync.ledger_completion', None)
         for name, original in saved.items():
             if original is None:
                 sys.modules.pop(name, None)
             else:
                 sys.modules[name] = original
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('archive_fails', [False, True])
+async def test_upload_acceptance_requires_archive_before_receipt_or_dispatch(mobile_sync_router, archive_fails):
+    module, jobs, bytes_io = mobile_sync_router
+    calls = []
+
+    def archive(uid, paths, metadata=None):
+        calls.append(('archive', uid, list(paths)))
+        if archive_fails:
+            raise OSError('archive unavailable')
+
+    module.archive_mobile_batch_raw_files = archive
+    module.start_background_task = MagicMock()
+    uploads = [UploadFile(filename='audio_omimobilebatch001_opus_16000_1_fs160_1000.bin', file=bytes_io(b'original'))]
+    if archive_fails:
+        with pytest.raises(module.HTTPException) as rejected:
+            await module.sync_local_files_v2(files=uploads, uid='test-uid')
+        assert rejected.value.status_code == 500
+        response = None
+    else:
+        response = await module.sync_local_files_v2(files=uploads, uid='test-uid')
+    assert calls and calls[0][0] == 'archive'
+    if archive_fails:
+        module.enqueue_sync_job.assert_not_called()
+        module.start_background_task.assert_not_called()
+        jobs.mark_job_completed.assert_not_called()
+    else:
+        # Batch is off in this harness and legacy is retired: archive still runs before the refusal.
+        assert response.status_code == 409
 
 
 def test_visibility_resume_keeps_the_existing_live_capture_wall_clock_gap():
@@ -225,15 +136,10 @@ def test_visibility_resume_keeps_the_existing_live_capture_wall_clock_gap():
 
 @pytest.mark.asyncio
 async def test_mobile_lease_preserves_shared_live_demand_and_visibility_tracking(monkeypatch):
-    from routers.listen import receiver as receiver_module
-    from routers.listen.contracts import ListenSessionState
-    from routers.listen.demand_routing import LiveDemandRouting
-    from routers.listen.receiver import ListenReceiver
-
     monkeypatch.setattr(
         receiver_module,
         'resolve_ondemand_config',
-        lambda: SimpleNamespace(shadow_enabled=False, gate_enabled=False),
+        lambda: SimpleNamespace(gate_enabled=False),
     )
     receiver = object.__new__(ListenReceiver)
 
@@ -247,9 +153,8 @@ async def test_mobile_lease_preserves_shared_live_demand_and_visibility_tracking
         onboarding_handler=None,
         use_custom_stt=False,
         state=ListenSessionState(),
-        refresh_mobile_batch_admission=AsyncMock(),
+        refresh_mobile_batch_admission=Mock(return_value=True),
         asend_event=AsyncMock(),
-        mobile_standard_batch=True,
         spawn=close_unstarted_publish,
     )
     receiver.live_demand = LiveDemandRouting(receiver, eligible=True)
@@ -269,4 +174,4 @@ async def test_mobile_lease_preserves_shared_live_demand_and_visibility_tracking
         assert event.status == 'mobile_batch_admission'
         assert event.mobile_standard_batch is True
     assert receiver.host.state.realtime_demand.reports == 2
-    assert receiver.host.refresh_mobile_batch_admission.await_count == 2
+    assert receiver.host.refresh_mobile_batch_admission.call_count == 2

@@ -1,4 +1,5 @@
 import Foundation
+import OmiSupport
 import OmiWAL
 
 // MARK: - Goal Models
@@ -72,13 +73,10 @@ struct Goal: Codable, Identifiable {
     maxValue = try wire?.maxValue ?? container.decodeIfPresent(Double.self, forKey: .maxValue) ?? 0
     unit = try wire?.unit ?? container.decodeIfPresent(String.self, forKey: .unit)
     isActive = try wire?.isActive ?? container.decodeIfPresent(Bool.self, forKey: .isActive) ?? true
-    let f = ISO8601DateFormatter()
-    f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-    let std = ISO8601DateFormatter()
     let createdAtString = wire?.createdAt
-    createdAt = (createdAtString.flatMap { f.date(from: $0) ?? std.date(from: $0) }) ?? Date()
+    createdAt = createdAtString.flatMap(OmiISO8601.date(from:)) ?? Date()
     let updatedAtString = wire?.updatedAt
-    updatedAt = (updatedAtString.flatMap { f.date(from: $0) ?? std.date(from: $0) }) ?? createdAt
+    updatedAt = updatedAtString.flatMap(OmiISO8601.date(from:)) ?? createdAt
     completedAt = try container.decodeIfPresent(Date.self, forKey: .completedAt)
     source = try container.decodeIfPresent(String.self, forKey: .source)
   }
@@ -124,30 +122,6 @@ struct Goal: Codable, Identifiable {
       }
       return "\(Int(currentValue))/\(Int(targetValue))"
     }
-  }
-}
-
-/// Daily score calculation result
-struct DailyScore: Codable {
-  let score: Double
-  let completedTasks: Int
-  let totalTasks: Int
-  let date: String
-
-  enum CodingKeys: String, CodingKey {
-    case score, date
-    case completedTasks = "completed_tasks"
-    case totalTasks = "total_tasks"
-  }
-
-  /// Score formatted as percentage
-  var scorePercentage: String {
-    return "\(Int(score))%"
-  }
-
-  /// Whether this is a perfect score
-  var isPerfect: Bool {
-    return score >= 100
   }
 }
 

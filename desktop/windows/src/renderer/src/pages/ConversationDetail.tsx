@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { useNavigate } from 'react-router-dom'
+import { useLocation, useNavigate, useNavigationType } from 'react-router-dom'
 import {
   ArrowLeft,
   Check,
@@ -17,7 +17,7 @@ import {
 import { omiApi } from '../lib/apiClient'
 import { deleteCloudConversation } from '../lib/conversations/mutations'
 import { isLocalConversationId, isPendingConversationId } from '../lib/conversationId'
-import { invalidateConversationsCache } from '../lib/pageCache'
+import { notifyConversationRowChange } from '../lib/pageCache'
 import { toast } from '../lib/toast'
 import type {
   App as AppEntry,
@@ -27,6 +27,11 @@ import type {
 } from '../lib/omiApi.generated'
 import type { ChatMessage, ConversationFolder } from '../../../shared/types'
 import { Markdown } from '../components/Markdown'
+import {
+  noteTranscriptIDs,
+  presentableNoteText,
+  presentableNoteTitle
+} from '@omi/note-shared/note-sources.mjs'
 import { Spinner } from '../components/ui/Spinner'
 import { ModalShell } from '../components/conversations/ModalShell'
 import { MoveToFolderMenu } from '../components/conversations/MoveToFolderMenu'
@@ -211,14 +216,15 @@ export function ConversationDetail({
 
 function ConversationDetailView({ conversationId }: { conversationId: string }): React.JSX.Element {
   const id = conversationId
+  const location = useLocation()
+  // History entries retain state across reload and back/forward navigation.
+  const userOpen = useNavigationType() !== 'POP' && location.state?.userOpen === id
   const navigate = useNavigate()
   const isLocal = isLocalConversationId(id)
   const isPending = isPendingConversationId(id)
 
   const [conv, setConv] = useState<ServerConversation | null>(null)
-  useEffect(() => {
-    if (conv?.id === id) window.omi?.proactivityTargetRendered?.({ kind: 'conversation', id })
-  }, [conv, id])
+  useEffect(() => {}, [conv, id])
   const [local, setLocal] = useState<LocalDisplay | null>(null)
   const [error, setError] = useState<string | null>(null)
   // Bumping this re-runs the initial-load effect (Try again after a failed load).
@@ -237,10 +243,20 @@ function ConversationDetailView({ conversationId }: { conversationId: string }):
 
   const pollRef = useRef<ReturnType<typeof setTimeout> | null>(null)
 
-  const fetchConversation = useCallback(async (): Promise<ServerConversation> => {
-    const r = await omiApi.get<ServerConversation>(`/v1/conversations/${id}`)
-    return r.data
-  }, [id])
+  const fetchConversation = useCallback(
+    async (mode: 'open' | 'poll' | 'refresh'): Promise<ServerConversation> => {
+      const r = await omiApi.get<ServerConversation>(
+        `/v1/conversations/${id}`,
+        mode === 'open'
+          ? { headers: { 'X-Omi-Recording-Detail': '1' } }
+          : mode === 'poll'
+            ? { params: { status_poll: 1 } }
+            : {}
+      )
+      return r.data
+    },
+    [id]
+  )
 
   // Initial load (runs once per conversation — the component is keyed by id).
   // Folder/people lookups are best-effort: a failure there must never blank out
@@ -276,7 +292,10 @@ function ConversationDetailView({ conversationId }: { conversationId: string }):
           return
         }
 
-        const c = await fetchConversation()
+        // Let StrictMode clean up a discarded mount before issuing a marked request.
+        await Promise.resolve()
+        if (cancelled) return
+        const c = await fetchConversation(userOpen ? 'open' : 'refresh')
         if (cancelled) return
         setConv(c)
 
@@ -295,11 +314,10 @@ function ConversationDetailView({ conversationId }: { conversationId: string }):
     return () => {
       cancelled = true
     }
-  }, [id, isLocal, isPending, fetchConversation, reloadNonce])
+  }, [id, isLocal, isPending, fetchConversation, reloadNonce, userOpen, location.key])
 
-  // Poll while Omi enriches: 15 attempts, 2s apart, stopping the moment the
-  // status leaves `processing`. A self-scheduling timeout (not setInterval) so a
-  // slow response can't stack requests.
+  // Completed V3 outlines can still be writing. Back off while visible for slow summary jobs.
+  // Legacy processing retains the bounded polling ladder.
   useEffect(() => {
     if (!conv || isLocal || !isEnriching(conv)) return
 
@@ -309,15 +327,18 @@ function ConversationDetailView({ conversationId }: { conversationId: string }):
     const tick = async (): Promise<void> => {
       attempt++
       try {
-        const next = await fetchConversation()
+        const next = await fetchConversation('poll')
         if (cancelled) return
         setConv(next)
-        if (shouldStopPolling(next.status, attempt)) return
+        if (next.tile_state !== 'writing' && shouldStopPolling(next.status, attempt)) return
       } catch {
         if (cancelled) return
         if (shouldStopPolling('processing', attempt)) return // still counts against the ceiling
       }
-      pollRef.current = setTimeout(tick, POLL_INTERVAL_MS)
+      pollRef.current = setTimeout(
+        tick,
+        Math.min(15000, POLL_INTERVAL_MS * (1 + Math.floor(attempt / 15)))
+      )
     }
 
     pollRef.current = setTimeout(tick, POLL_INTERVAL_MS)
@@ -367,7 +388,7 @@ function ConversationDetailView({ conversationId }: { conversationId: string }):
     try {
       if (isLocal) await window.omi.updateLocalConversationTitle(id, title)
       else await setConversationTitle(id, title)
-      invalidateConversationsCache()
+      notifyConversationRowChange(id, { title })
     } catch (e) {
       if (conv) setConv((c) => (c ? { ...c, structured: { ...c.structured, title: prev } } : c))
       else setLocal((l) => (l ? { ...l, title: prev } : l))
@@ -380,10 +401,7 @@ function ConversationDetailView({ conversationId }: { conversationId: string }):
     try {
       if (isLocal) await window.omi.deleteLocalConversation(id)
       else await deleteCloudConversation(id)
-      // Cloud deletion has no local DB callback; remove any permanent JIT
-      // evidence pin only after the server confirms the conversation is gone.
-      await window.omi.deleteJitConversationKeyframe(id)
-      invalidateConversationsCache()
+      notifyConversationRowChange(id, null)
       toast('Conversation deleted', { tone: 'info' })
       navigate('/conversations')
     } catch (e) {
@@ -397,7 +415,7 @@ function ConversationDetailView({ conversationId }: { conversationId: string }):
     setConv({ ...conv, folder_id: folderId })
     try {
       await moveConversationToFolder(id, folderId)
-      invalidateConversationsCache()
+      notifyConversationRowChange(id, { folderId })
     } catch (e) {
       setConv((c) => (c ? { ...c, folder_id: prev } : c))
       toast('Could not move conversation', { tone: 'error', body: (e as Error).message })
@@ -432,7 +450,7 @@ function ConversationDetailView({ conversationId }: { conversationId: string }):
 
   const refetch = useCallback(async (): Promise<void> => {
     try {
-      setConv(await fetchConversation())
+      setConv(await fetchConversation('refresh'))
     } catch {
       /* keep what we have */
     }
@@ -585,7 +603,11 @@ function ConversationDetailView({ conversationId }: { conversationId: string }):
 
   const structured = conv.structured ?? {}
   const title = structured.title || 'Conversation'
-  const overview = structured.overview?.trim() ?? ''
+  // Read-time citation repair (contracts/note_citation_contract.json), as on macOS and web:
+  // legacy notes can carry `[s01234]` / `Speaker_00` debris. Display only; rename edits `title`.
+  const transcriptIDs = noteTranscriptIDs(segments)
+  const displayTitle = presentableNoteTitle(structured.title, transcriptIDs) || 'Conversation'
+  const overview = presentableNoteText(structured.overview?.trim(), transcriptIDs)
   const actionItems = structured.action_items ?? []
   const insights = (conv.apps_results ?? []).filter((r) => r.content?.trim())
   const enriching = isEnriching(conv)
@@ -621,7 +643,7 @@ function ConversationDetailView({ conversationId }: { conversationId: string }):
                   </span>
                 )}
                 <h1 className="truncate font-display text-xl font-bold tracking-tight text-white">
-                  {title}
+                  {displayTitle}
                 </h1>
                 <button
                   onClick={() => setRenaming(true)}
@@ -783,7 +805,7 @@ function ConversationDetailView({ conversationId }: { conversationId: string }):
                           a.completed ? 'text-text-quaternary line-through' : 'text-text-secondary'
                         }`}
                       >
-                        {a.description}
+                        {presentableNoteText(a.description, transcriptIDs)}
                       </span>
                     </li>
                   ))}
@@ -849,7 +871,7 @@ function ConversationDetailView({ conversationId }: { conversationId: string }):
             Delete conversation?
           </h2>
           <p className="mt-2 text-sm text-text-tertiary">
-            “{title}” will be permanently deleted. This cannot be undone.
+            “{displayTitle}” will be permanently deleted. This cannot be undone.
           </p>
           <div className="mt-5 flex justify-end gap-2">
             <button

@@ -1,3 +1,9 @@
+// Proactive notification delivery: scheduling and posting through
+// UNUserNotificationCenter, with snooze/frequency state.
+//
+// Every send must pass the shared gate primitive (master toggle, frequency
+// throttle, snooze, presence) -- two proactive lanes once reached the poster
+// directly and skipped those gates, shipping silent.
 import AppKit
 import Foundation
 @preconcurrency import UserNotifications
@@ -302,10 +308,6 @@ class NotificationService: NSObject, UNUserNotificationCenterDelegate {
         )
 
         metadata.onInteraction?(.opened)
-        if case .openProactivityItem(let target) = metadata.action {
-          ProactivityNotificationAdapter.open(target)
-          break
-        }
         switch Self.openAction(
           assistantId: assistantId,
           title: title,
@@ -375,8 +377,6 @@ class NotificationService: NSObject, UNUserNotificationCenterDelegate {
     /// The main-window chat surface, where the meeting-notes card (with its
     /// conversation link) was materialized.
     case openMainChat
-    /// A muted-preview JIT banner opens the persistent in-app card so all
-    /// explicit feedback actions remain available after the user taps.
   }
 
   /// Resolve the tap destination from the notification's provenance.
@@ -405,15 +405,28 @@ class NotificationService: NSObject, UNUserNotificationCenterDelegate {
   /// one user-initiated capture attempt — which either just works (the user allowed
   /// the OS dialog) or surfaces the consent dialog exactly once, at a moment the user
   /// chose. Deliberately not the reset flow: the TCC grant is intact.
+  @MainActor
   private func handleScreenCaptureResumeAction(source: String) {
     log("Screen capture resume triggered from \(source)")
-    Task { @MainActor in
-      ProactiveAssistantsPlugin.shared.startMonitoring { success, error in
-        if !success, let error {
-          log("Screen capture resume from \(source) failed to start monitoring: \(error)")
-        }
+    Self.resumeScreenCapture(
+      setUserIntent: { SettingsSyncManager.shared.setUserScreenAnalysisEnabled($0) },
+      startMonitoring: { done in ProactiveAssistantsPlugin.shared.startMonitoring(completion: done) }
+    ) { success, error in
+      if !success, let error {
+        log("Screen capture resume from \(source) failed to start monitoring: \(error)")
       }
     }
+  }
+
+  /// The click is an explicit user request for capture, so record that intent (clearing
+  /// any off-hold) before starting; otherwise capture runs while Settings shows it off.
+  static func resumeScreenCapture(
+    setUserIntent: (Bool) -> Void,
+    startMonitoring: (@escaping (Bool, String?) -> Void) -> Void,
+    completion: @escaping (Bool, String?) -> Void
+  ) {
+    setUserIntent(true)
+    startMonitoring(completion)
   }
 
   /// When proactive notifications are silenced until, or `nil` when they are not.
@@ -1191,7 +1204,7 @@ class NotificationService: NSObject, UNUserNotificationCenterDelegate {
     notificationMetadata[notificationId]?.action = action
     notificationMetadata[notificationId]?.onInteraction = onInteraction
 
-    print("[\(assistantId)] Sending notification: \(title) - \(message)")
+    print("[\(assistantId)] Sending notification")
     UserNotificationCallbackBridge.add(request) { [weak self] result in
       if let errorDescription = result.errorDescription {
         print("Notification error: \(errorDescription)")
@@ -1279,26 +1292,6 @@ class NotificationService: NSObject, UNUserNotificationCenterDelegate {
     }
     let raw = defaults.integer(forKey: Self.frequencyDefaultsKey)
     return max(0, min(5, raw))
-  }
-
-  @discardableResult
-  static func beginNotificationSettingsSync(defaults: UserDefaults = .standard) -> Int {
-    let revision = defaults.integer(forKey: settingsSyncRevisionDefaultsKey) &+ 1
-    defaults.set(revision, forKey: settingsSyncRevisionDefaultsKey)
-    defaults.set(true, forKey: settingsPendingSyncDefaultsKey)
-    return revision
-  }
-
-  static func completeNotificationSettingsSync(
-    revision: Int,
-    defaults: UserDefaults = .standard
-  ) {
-    guard defaults.integer(forKey: settingsSyncRevisionDefaultsKey) == revision else { return }
-    defaults.set(false, forKey: settingsPendingSyncDefaultsKey)
-  }
-
-  static func hasPendingNotificationSettingsSync(defaults: UserDefaults = .standard) -> Bool {
-    defaults.bool(forKey: settingsPendingSyncDefaultsKey)
   }
 
   static func shouldPreserveLocalNotificationSettings(

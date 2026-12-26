@@ -62,6 +62,7 @@ def test_new_short_evidence_cache_is_invisible_to_old_pusher_on_reprocess(env, m
 
     bucket = types.SimpleNamespace(blob=Blob)
     monkeypatch.setattr(storage, '_get_storage_client', lambda: types.SimpleNamespace(bucket=lambda name: bucket))
+    monkeypatch.setattr(storage.conversation_tombstones, 'is_deleted', lambda *a: False)
     monkeypatch.setattr(storage, 'owner_storage_write_gate', lambda *a: contextlib.nullcontext())
     monkeypatch.setattr(storage.encryption, 'encrypt_audio_chunk', lambda data, uid: data)
     monkeypatch.setattr(storage.encryption, 'decrypt_audio_file', lambda data, uid: data)

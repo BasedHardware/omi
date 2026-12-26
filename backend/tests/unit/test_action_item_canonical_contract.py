@@ -2,6 +2,7 @@ from datetime import datetime, timezone
 from unittest.mock import MagicMock
 
 import pytest
+from tests.unit._account_gate import answered
 from fastapi import HTTPException
 from pydantic import ValidationError
 
@@ -357,12 +358,12 @@ def test_action_item_router_maps_exhausted_contention_to_retryable_503(monkeypat
         'create_action_item',
         MagicMock(side_effect=FirestoreContentionExhausted('contention')),
     )
+    request = ActionItemCreateRequest(description='Retry me')
 
-    with pytest.raises(HTTPException) as error:
-        action_items_router.create_action_item(ActionItemCreateRequest(description='Retry me'), uid='user-1')
+    error = answered('POST', '/v1/action-items', lambda: action_items_router.create_action_item(request, uid='user-1'))
 
-    assert error.value.status_code == 503
-    assert error.value.detail == 'Service temporarily unavailable'
+    assert error.status_code == 503
+    assert error.detail == 'Service temporarily unavailable'
 
 
 def test_action_item_batch_router_maps_exhausted_contention_to_retryable_503(monkeypatch):
@@ -371,12 +372,11 @@ def test_action_item_batch_router_maps_exhausted_contention_to_retryable_503(mon
         'create_action_items_batch',
         MagicMock(side_effect=FirestoreContentionExhausted('contention')),
     )
+    requests = [ActionItemCreateRequest(description='Retry me')]
 
-    with pytest.raises(HTTPException) as error:
-        action_items_router.create_action_items_batch(
-            [ActionItemCreateRequest(description='Retry me')],
-            uid='user-1',
-        )
+    error = answered(
+        'POST', '/v1/action-items/batch', lambda: action_items_router.create_action_items_batch(requests, uid='user-1')
+    )
 
-    assert error.value.status_code == 503
-    assert error.value.detail == 'Service temporarily unavailable'
+    assert error.status_code == 503
+    assert error.detail == 'Service temporarily unavailable'

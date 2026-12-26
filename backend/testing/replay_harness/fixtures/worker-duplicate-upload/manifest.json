@@ -1,0 +1,21 @@
+{
+  "schema_version": 1,
+  "id": "worker-duplicate-upload",
+  "tier": "S",
+  "scrub": "synthetic-structure-only",
+  "seed_blob_sha256": [
+    "e72f035711129ffc5927e18059a2b87e02ec86a832572b312509e4e6cff5b34b",
+    "f2640cd43bfeb5383e6290c85b4bf288d44d95504f3f28cf8a6aa9b6efb3e0cd"
+  ],
+  "created": "2026-12-22T00:00:00Z",
+  "prod_evidence": {},
+  "notes": "The same upload arrives before, during and after the work. It must stay one unit and one log row.",
+  "stages": {
+    "worker": {
+      "expect": "pass"
+    },
+    "projection": {
+      "expect": "pass"
+    }
+  }
+}

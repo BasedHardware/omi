@@ -1,0 +1,4 @@
+{
+  "change": "Deleting your account now also releases the devices paired on this phone, so the next account can find and pair them, and the pairing screen explains that devices already set up appear in Your devices.",
+  "platforms": ["ios"]
+}

@@ -45,6 +45,12 @@ class OmiBleDiscoveryNamingTest < Minitest::Test
                 ), "other manufacturer is rejected")
                 check(!OmiBleDiscoveryNaming.isNotePinAdvertisement([:]), "missing manufacturer data is rejected")
 
+                check(OmiBleDiscoveryNaming.discoveredName(
+                    advertisedLocalName: "Omi BEEF",
+                    cachedName: "Omi",
+                    advertisementData: [:]
+                ) == "Omi BEEF", "the short ID wins over the legacy cached name")
+
                 // Precedence: advertised > cached > NotePin fallback > empty.
                 check(OmiBleDiscoveryNaming.discoveredName(
                     advertisedLocalName: "NotePin S",

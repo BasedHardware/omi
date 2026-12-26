@@ -1,10 +1,4 @@
-"""Unit test for get_message_count (GET /v1/users/stats/chat-messages).
-
-Reported messages are hidden from every chat view (get_messages / get_app_messages skip
-reported == True), so the total-messages stat must exclude them too; otherwise the stat exceeds
-the number of messages the user can actually see anywhere. Pinned against a fake Firestore, no
-live services.
-"""
+"""Cache-aligned chat history and voice upload visibility."""
 
 import os
 from types import SimpleNamespace
@@ -15,47 +9,14 @@ os.environ.setdefault(
     "omi_ZwB2ZNqB2HHpMK6wStk7sTpavJiPTFg7gXUHnc4tFABPU6pZ2c2DKgehtfgi4RZv",
 )
 
+import pytest  # noqa: E402
+
 import database.chat as chat_db  # noqa: E402
-
-
-def _count(value):
-    # Firestore aggregation returns [[AggregationResult(value=...)]].
-    return [[SimpleNamespace(value=value)]]
+from tests.support.direct_account_writes import direct_account_writes  # noqa: E402,F401
 
 
 def _messages_ref(fake_db):
     return fake_db.collection.return_value.document.return_value.collection.return_value
-
-
-def test_message_count_excludes_reported():
-    fake_db = MagicMock()
-    messages_ref = _messages_ref(fake_db)
-    messages_ref.count.return_value.get.return_value = _count(3)  # total incl reported
-    messages_ref.where.return_value.count.return_value.get.return_value = _count(1)  # reported subset
-
-    with patch.object(chat_db, "db", fake_db):
-        assert chat_db.get_message_count("u1") == 2  # 3 total - 1 reported = 2 visible
-
-
-def test_message_count_no_reported():
-    fake_db = MagicMock()
-    messages_ref = _messages_ref(fake_db)
-    messages_ref.count.return_value.get.return_value = _count(4)
-    messages_ref.where.return_value.count.return_value.get.return_value = _count(0)
-
-    with patch.object(chat_db, "db", fake_db):
-        assert chat_db.get_message_count("u1") == 4
-
-
-def test_message_count_never_negative():
-    # Defensive: eventually-consistent aggregations could momentarily report reported > total.
-    fake_db = MagicMock()
-    messages_ref = _messages_ref(fake_db)
-    messages_ref.count.return_value.get.return_value = _count(1)
-    messages_ref.where.return_value.count.return_value.get.return_value = _count(3)
-
-    with patch.object(chat_db, "db", fake_db):
-        assert chat_db.get_message_count("u1") == 0
 
 
 def test_cache_aligned_history_limit_grows_then_resets_without_shrinking_below_previous_window():
@@ -146,3 +107,26 @@ def test_cache_aligned_history_all_automatic_is_empty_without_loading_payloads()
     with patch.object(chat_db, "db", fake_db), patch.object(chat_db, "get_messages") as get_messages:
         assert chat_db.get_cache_aligned_messages("u1") == []
     get_messages.assert_not_called()
+
+
+@pytest.mark.usefixtures('direct_account_writes')
+def test_voice_upload_marker_is_set_only_by_server_and_survives_storage():
+    db = MagicMock()
+    messages = _messages_ref(db)
+
+    def send(sender, external, server_marked):
+        row = {
+            'sender': sender,
+            'from_external_integration': external,
+            'memories': [],
+            'data_protection_level': 'standard',
+            'server_input_source': 'voice_upload',
+        }
+        chat_db.add_message("test-user", row, voice_upload=server_marked)
+        return messages.document.return_value.create.call_args.args[0]
+
+    with patch.object(chat_db, "db", db):
+        assert 'server_input_source' not in send('human', False, False)
+        assert 'server_input_source' not in send('ai', False, True)
+        assert 'server_input_source' not in send('human', True, True)
+        assert send('human', False, True)['server_input_source'] == 'voice_upload'

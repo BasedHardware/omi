@@ -16,6 +16,7 @@ import time
 from dataclasses import dataclass
 from http import HTTPStatus
 from typing import Any, Callable, Optional
+from urllib.parse import parse_qs, urlsplit
 
 import websockets
 
@@ -26,6 +27,13 @@ import websockets
 PUSHER_TRANSCRIPT = 102
 PUSHER_PROCESS_CONVERSATION = 104
 PUSHER_PROCESS_RESULT = 201
+PUSHER_AUDIO_TIMELINE_ACK = 202
+
+# Production drains buffered relay audio and transcripts on a 1 s background
+# tick (ListenPusherSession.audio_bytes_consume / transcript_consume). Leave a
+# wide margin over that cadence so CI scheduler and GC pauses cannot turn a
+# healthy next tick into a timeout; a genuinely missing frame still fails.
+WIRE_WAIT_TIMEOUT_SECONDS = 10.0
 
 
 @dataclass(frozen=True)
@@ -139,7 +147,7 @@ class ScriptedParakeetPeer(_LoopbackWebSocketServer):
     def api_url(self) -> str:
         return f'http://127.0.0.1:{self.port}'
 
-    def wait_for_audio(self, count: int, *, timeout: float = 3.0) -> list[bytes]:
+    def wait_for_audio(self, count: int, *, timeout: float = WIRE_WAIT_TIMEOUT_SECONDS) -> list[bytes]:
         deadline = time.monotonic() + timeout
         with self._condition:
             while len(self.audio_chunks) < count:
@@ -149,7 +157,7 @@ class ScriptedParakeetPeer(_LoopbackWebSocketServer):
                 self._condition.wait(remaining)
             return list(self.audio_chunks)
 
-    def wait_for_forced_close(self, *, timeout: float = 3.0) -> None:
+    def wait_for_forced_close(self, *, timeout: float = WIRE_WAIT_TIMEOUT_SECONDS) -> None:
         deadline = time.monotonic() + timeout
         with self._condition:
             while self.forced_close_count < 1:
@@ -261,7 +269,7 @@ class ScriptedModulatePeer(_LoopbackWebSocketServer):
     def api_url(self) -> str:
         return f'ws://127.0.0.1:{self.port}'
 
-    def wait_for_audio(self, count: int, *, timeout: float = 3.0) -> list[bytes]:
+    def wait_for_audio(self, count: int, *, timeout: float = WIRE_WAIT_TIMEOUT_SECONDS) -> list[bytes]:
         deadline = time.monotonic() + timeout
         with self._condition:
             while len(self.audio_chunks) < count:
@@ -319,7 +327,9 @@ class ScriptedPusherPeer(_LoopbackWebSocketServer):
         with self._condition:
             return [frame for frame in self.frames if frame.header_type == header_type]
 
-    def wait_for_frames(self, header_type: int, count: int, *, timeout: float = 3.0) -> list[PusherFrame]:
+    def wait_for_frames(
+        self, header_type: int, count: int, *, timeout: float = WIRE_WAIT_TIMEOUT_SECONDS
+    ) -> list[PusherFrame]:
         deadline = time.monotonic() + timeout
         with self._condition:
             while len([frame for frame in self.frames if frame.header_type == header_type]) < count:
@@ -330,7 +340,7 @@ class ScriptedPusherPeer(_LoopbackWebSocketServer):
                 self._condition.wait(remaining)
             return [frame for frame in self.frames if frame.header_type == header_type]
 
-    def wait_for_connections(self, count: int, *, timeout: float = 3.0) -> None:
+    def wait_for_connections(self, count: int, *, timeout: float = WIRE_WAIT_TIMEOUT_SECONDS) -> None:
         deadline = time.monotonic() + timeout
         with self._condition:
             while self.connection_count < count:
@@ -339,7 +349,7 @@ class ScriptedPusherPeer(_LoopbackWebSocketServer):
                     raise TimeoutError(f'expected {count} pusher connection(s), saw {self.connection_count}')
                 self._condition.wait(remaining)
 
-    def wait_for_finalization_actions(self, count: int, *, timeout: float = 3.0) -> None:
+    def wait_for_finalization_actions(self, count: int, *, timeout: float = WIRE_WAIT_TIMEOUT_SECONDS) -> None:
         deadline = time.monotonic() + timeout
         with self._condition:
             while self.completed_finalization_actions < count:
@@ -354,11 +364,19 @@ class ScriptedPusherPeer(_LoopbackWebSocketServer):
         await websocket.send(_encode_pusher_result(payload))
 
     async def _handle(self, websocket: Any, path: Optional[str] = None) -> None:
+        request_path = _peer_path(websocket, path)
         with self._condition:
             self.connection_count += 1
             connection = self.connection_count
-            self.paths.append(_peer_path(websocket, path))
+            self.paths.append(request_path)
             self._condition.notify_all()
+        if parse_qs(urlsplit(request_path).query).get('audio_timeline') == ['2']:
+            # Eligible sessions now always negotiate span storage. Act like the
+            # capable production pusher before listen announces readiness.
+            await websocket.send(
+                struct.pack('<I', PUSHER_AUDIO_TIMELINE_ACK)
+                + json.dumps({'type': 'audio_timeline_ack', 'version': 2}).encode('utf-8')
+            )
         async for raw in websocket:
             if not isinstance(raw, bytes) or len(raw) < 4:
                 continue
@@ -504,7 +522,7 @@ class _TransactionalFirestore:
         self._store = store
         self._lock = threading.RLock()
 
-    def transaction(self) -> _StrictTransaction:
+    def transaction(self, **_options: Any) -> _StrictTransaction:
         return _StrictTransaction(self)
 
     def collection(self, name: str) -> Any:
@@ -606,18 +624,28 @@ def install_fake_firestore_transactions(monkeypatch: Any, store: Any) -> _Transa
     cross-worker storage proof.
     """
 
-    from database import conversation_finalization_jobs, recording_sessions
+    from database import (
+        _client,
+        conversation_finalization_jobs,
+        conversation_quiet_checks,
+        quiet_check_retirement,
+        recording_sessions,
+    )
 
     transactional_store = _TransactionalFirestore(store)
 
-    monkeypatch.setattr(conversation_finalization_jobs, 'get_firestore_client', lambda: transactional_store)
-    monkeypatch.setattr(recording_sessions, 'get_firestore_client', lambda: transactional_store)
-    monkeypatch.setattr(
+    # Quiet custody and its post-admission retirement share the same staged
+    # transaction protocol as the durable finalization/recording reducers.
+    for module in (
         conversation_finalization_jobs,
-        'firestore',
-        _FirestoreTransactionFacade(conversation_finalization_jobs.firestore),
-    )
-    monkeypatch.setattr(recording_sessions, 'firestore', _FirestoreTransactionFacade(recording_sessions.firestore))
+        conversation_quiet_checks,
+        quiet_check_retirement,
+        recording_sessions,
+    ):
+        monkeypatch.setattr(module, 'get_firestore_client', lambda: transactional_store)
+        monkeypatch.setattr(module, 'firestore', _FirestoreTransactionFacade(module.firestore))
+    # ``run_in_transaction`` decorates reducers at the shared client boundary.
+    monkeypatch.setattr(_client, 'firestore', _FirestoreTransactionFacade(_client.firestore))
     return transactional_store
 
 

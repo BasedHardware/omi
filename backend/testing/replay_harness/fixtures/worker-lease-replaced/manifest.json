@@ -1,0 +1,17 @@
+{
+  "schema_version": 1,
+  "id": "worker-lease-replaced",
+  "tier": "S",
+  "scrub": "synthetic-structure-only",
+  "seed_blob_sha256": [
+    "c1825814a0b1d130b86a1e41809c32d641394245c67ffa19c1150cf92ce9185a"
+  ],
+  "created": "2026-12-22T00:00:00Z",
+  "prod_evidence": {},
+  "notes": "A second worker takes the unit. The first answers late and must be fenced; the second commits.",
+  "stages": {
+    "worker": {
+      "expect": "pass"
+    }
+  }
+}

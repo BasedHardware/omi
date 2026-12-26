@@ -8,6 +8,7 @@ import 'package:url_launcher/url_launcher.dart';
 
 import 'package:omi/backend/schema/capture_group.dart';
 import 'package:omi/backend/schema/conversation_speakers.dart';
+import 'package:omi/backend/schema/conversation_v3.dart';
 import 'package:omi/backend/schema/gen/conversation_wire.g.dart' as wire;
 import 'package:omi/backend/schema/geolocation.dart';
 import 'package:omi/utils/audio/audio_timeline_mapper.dart';
@@ -364,14 +365,48 @@ class ConversationAudioInfo {
   }
 }
 
+/// Transcript-derived Home presentation. Detail still hydrates the real transcript.
+class HomeListTranscriptEvidence {
+  const HomeListTranscriptEvidence(this.hasOwnerSpeech, this.durationSeconds, this.previewPrefix);
+
+  final bool hasOwnerSpeech;
+  final int durationSeconds;
+  final String? previewPrefix;
+
+  static HomeListTranscriptEvidence? fromJson(Object? json) {
+    if (json is! Map<String, dynamic>) return null;
+    final owner = json['has_owner_speech'];
+    final duration = json['duration_seconds'];
+    final preview = json['preview_prefix'];
+    if (owner is! bool || duration is! int || duration < 0 || (preview != null && preview is! String)) {
+      return null;
+    }
+    return HomeListTranscriptEvidence(owner, duration, preview as String?);
+  }
+
+  Map<String, dynamic> toJson() => {
+        'has_owner_speech': hasOwnerSpeech,
+        'duration_seconds': durationSeconds,
+        if (previewPrefix != null) 'preview_prefix': previewPrefix,
+      };
+}
+
 class ServerConversation {
   final String id;
+  final Map<String, dynamic>? onDeviceProvenance;
+  final Map<String, dynamic>? clientProcessing;
   final DateTime createdAt;
   final DateTime? startedAt;
   final DateTime? finishedAt;
 
   final Structured structured;
   final List<TranscriptSegment> transcriptSegments;
+  final bool transcriptSegmentsLoaded;
+  final HomeListTranscriptEvidence? homeListTranscriptEvidence;
+
+  bool? get hasOwnerSpeech => transcriptSegmentsLoaded
+      ? transcriptSegments.any((segment) => segment.isUser)
+      : homeListTranscriptEvidence?.hasOwnerSpeech;
   final Geolocation? geolocation;
   final List<ConversationPhoto> photos;
   final List<AudioFile> audioFiles;
@@ -390,7 +425,21 @@ class ServerConversation {
   ConversationStatus status;
   bool discarded;
   final bool deleted;
+  final String? syncMergedInto;
+
+  /// The server's content classification ('conversation', 'media', 'noise'); noise and media
+  /// rows the server discarded are the clips Home folds into one line per day.
+  final String? contentKind;
+  bool get isFoldedNoise => discarded && (contentKind == 'media' || contentKind == 'noise');
+  bool get isMergedDonor => syncMergedInto != null && syncMergedInto!.isNotEmpty;
+  bool get isHiddenFromDefaultList => discarded || deleted || isMergedDonor;
   final bool isLocked;
+
+  /// Why the server answered this row as locked; null for the plan's recording limit.
+  final String? lockReason;
+
+  /// Hidden only because the free plan shows recent notes. Nothing waits to be processed.
+  bool get isOlderThanPlan => isLocked && lockReason == 'history';
   bool starred;
   String? folderId;
   ConversationVisibility visibility;
@@ -413,20 +462,55 @@ class ServerConversation {
   /// reprocess can still succeed. Absent (false) on every other row, including rows where the
   /// model ran and found nothing to summarize.
   final bool summaryRetryable;
+  final bool processingDeferred;
+
+  /// Server-authored Home step for a row still being processed: 'transcribing',
+  /// 'writing_notes' or 'failed'. Null on finished rows and from older servers.
+  final String? homeStep;
+
+  /// Server-authored read projection: 'overdue' for an expired wait without a failure receipt,
+  /// or 'failed' for a failure receipt that blocks summary retry.
+  final String? transcriptionWait;
+
+  /// Server-authored admission for this recording. Older servers omit it.
+  final String? transcriptionAdmission;
+
+  bool get isTranscriptionAllowanceHeld => transcriptionAdmission == 'allowance_held';
+  bool get isAdmittedForTranscription => transcriptionAdmission == 'processing';
+
+  /// Authoritative episode membership, including before the episode list arrives.
+  final String? episodeId;
+
+  /// Recordings-and-conversations (v3) fields; null from older servers and one-to-one conversations.
+  final ConversationV3Fields? v3;
 
   /// Coverage projected from the server capture receipt; absent on legacy rows.
   final String? captureCoverage;
 
+  /// Voices whose whole-voice `not_a_person` decision still wins the server's
+  /// manual speaker receipt. Server-authored receipt authority; null when the
+  /// conversation carries no manual speaker decision.
+  final List<int>? excludedSpeakers;
+
   // local label
   bool isNew = false;
+
+  /// Local, never serialized: the transcript was kept from an earlier detail read because a list
+  /// refresh carried none (see [keepingTranscriptOf]). It may be out of date, so the detail page
+  /// re-reads the conversation instead of trusting it.
+  bool transcriptCarried = false;
 
   ServerConversation({
     required this.id,
     required this.createdAt,
+    this.onDeviceProvenance,
+    this.clientProcessing,
     required this.structured,
     this.startedAt,
     this.finishedAt,
     this.transcriptSegments = const [],
+    this.transcriptSegmentsLoaded = true,
+    this.homeListTranscriptEvidence,
     this.appResults = const [],
     this.suggestedSummarizationApps = const [],
     this.geolocation,
@@ -435,12 +519,15 @@ class ServerConversation {
     this.conversationAudio,
     this.discarded = false,
     this.deleted = false,
+    this.syncMergedInto,
+    this.contentKind,
     this.source,
     this.language,
     this.externalIntegration,
     this.calendarEvent,
     this.status = ConversationStatus.completed,
     this.isLocked = false,
+    this.lockReason,
     this.starred = false,
     this.folderId,
     this.visibility = ConversationVisibility.private_,
@@ -449,8 +536,82 @@ class ServerConversation {
     this.captureGroup,
     this.speakerResolution,
     this.summaryRetryable = false,
+    this.processingDeferred = false,
     this.captureCoverage,
+    this.excludedSpeakers,
+    this.homeStep,
+    this.transcriptionWait,
+    this.transcriptionAdmission,
+    this.episodeId,
+    this.v3,
   });
+
+  /// List rows omit transcript_segments ("unknown/not loaded, not an empty transcript"), while the
+  /// detail page loads the transcript once and reads it back from the provider's list. A refreshed
+  /// row with no transcript therefore keeps the one [loaded] already has. A locked row is redacted
+  /// on purpose and keeps nothing.
+  ServerConversation keepingTranscriptOf(ServerConversation? loaded) {
+    if (transcriptSegments.isNotEmpty || isLocked) return this;
+    if (loaded == null || loaded.transcriptSegments.isEmpty) return this;
+    return withTranscriptSegments(loaded.transcriptSegments)..transcriptCarried = true;
+  }
+
+  /// This conversation with [segments] as its transcript; every other field is carried over.
+  ServerConversation withTranscriptSegments(List<TranscriptSegment> segments) =>
+      _copy(transcriptSegments: segments, transcriptSegmentsLoaded: true);
+
+  /// Carry Home's list-only presentation through a detail refresh without losing its content.
+  ServerConversation withHomeStep(String step) => _copy(homeStep: step)..transcriptCarried = transcriptCarried;
+
+  ServerConversation _copy({
+    List<TranscriptSegment>? transcriptSegments,
+    bool? transcriptSegmentsLoaded,
+    String? homeStep,
+  }) =>
+      ServerConversation(
+        id: id,
+        createdAt: createdAt,
+        onDeviceProvenance: onDeviceProvenance,
+        clientProcessing: clientProcessing,
+        structured: structured,
+        startedAt: startedAt,
+        finishedAt: finishedAt,
+        transcriptSegments: transcriptSegments ?? this.transcriptSegments,
+        transcriptSegmentsLoaded: transcriptSegmentsLoaded ?? this.transcriptSegmentsLoaded,
+        homeListTranscriptEvidence: homeListTranscriptEvidence,
+        appResults: appResults,
+        suggestedSummarizationApps: suggestedSummarizationApps,
+        geolocation: geolocation,
+        photos: photos,
+        audioFiles: audioFiles,
+        conversationAudio: conversationAudio,
+        discarded: discarded,
+        deleted: deleted,
+        syncMergedInto: syncMergedInto,
+        contentKind: contentKind,
+        source: source,
+        language: language,
+        externalIntegration: externalIntegration,
+        calendarEvent: calendarEvent,
+        status: status,
+        isLocked: isLocked,
+        lockReason: lockReason,
+        starred: starred,
+        folderId: folderId,
+        visibility: visibility,
+        siriVisibilityValid: siriVisibilityValid,
+        matchSnippets: matchSnippets,
+        captureGroup: captureGroup,
+        speakerResolution: speakerResolution,
+        summaryRetryable: summaryRetryable,
+        processingDeferred: processingDeferred,
+        captureCoverage: captureCoverage,
+        homeStep: homeStep ?? this.homeStep,
+        transcriptionWait: transcriptionWait,
+        transcriptionAdmission: transcriptionAdmission,
+        episodeId: episodeId,
+        v3: v3,
+      )..isNew = isNew;
 
   factory ServerConversation.fromJson(Map<String, dynamic> json) {
     final normalized = Map<String, dynamic>.from(json);
@@ -486,9 +647,22 @@ class ServerConversation {
       structured: structured,
       geolocation: json['geolocation'] is Map<String, dynamic> ? Geolocation.fromJson(json['geolocation']) : null,
       deleted: json['deleted'] ?? false,
+      syncMergedInto: json['sync_merged_into'] as String?,
       siriVisibilityValid: json['siri_visibility_valid'] != false &&
           (json['visibility'] == null || const ['private', 'shared', 'public'].contains(json['visibility'])),
       matchSnippets: snippets,
+      processingDeferred: json['processing_deferred'] == true,
+      transcriptSegmentsLoaded: json['transcript_segments'] is List,
+      homeListTranscriptEvidence: HomeListTranscriptEvidence.fromJson(json['home_list_transcript_evidence']),
+      homeStep: json['home_step'] is String ? json['home_step'] as String : null,
+      lockReason: json['lock_reason'] is String ? json['lock_reason'] as String : null,
+      transcriptionWait: json['transcription_wait'] is String ? json['transcription_wait'] as String : null,
+      transcriptionAdmission:
+          json['transcription_admission'] is String ? json['transcription_admission'] as String : null,
+      onDeviceProvenance:
+          json['on_device_provenance'] is Map ? Map<String, dynamic>.from(json['on_device_provenance']) : null,
+      clientProcessing: json['client_processing'] is Map ? Map<String, dynamic>.from(json['client_processing']) : null,
+      v3: ConversationV3Fields.fromJson(json),
     );
   }
 
@@ -497,17 +671,32 @@ class ServerConversation {
     Structured? structured,
     Geolocation? geolocation,
     bool deleted = false,
+    String? syncMergedInto,
     bool siriVisibilityValid = true,
+    bool? processingDeferred,
+    bool transcriptSegmentsLoaded = true,
+    HomeListTranscriptEvidence? homeListTranscriptEvidence,
     List<TranscriptMatchSnippet>? matchSnippets,
+    Map<String, dynamic>? onDeviceProvenance,
+    Map<String, dynamic>? clientProcessing,
+    String? homeStep,
+    String? lockReason,
+    String? transcriptionWait,
+    String? transcriptionAdmission,
+    ConversationV3Fields? v3,
   }) {
     final snippets = matchSnippets ?? const <TranscriptMatchSnippet>[];
     return ServerConversation(
       id: generated.id,
+      onDeviceProvenance: onDeviceProvenance,
+      clientProcessing: clientProcessing ?? generated.clientProcessing?.toJson(),
       createdAt: generated.createdAt,
       structured: structured ?? Structured.fromGenerated(generated.structured),
       startedAt: generated.startedAt,
       finishedAt: generated.finishedAt,
       transcriptSegments: generated.transcriptSegments.map(_transcriptSegmentFromGenerated).toList(),
+      transcriptSegmentsLoaded: transcriptSegmentsLoaded,
+      homeListTranscriptEvidence: homeListTranscriptEvidence,
       appResults: generated.appsResults.isNotEmpty
           ? generated.appsResults.map(AppResponse.fromGenerated).toList()
           : generated.pluginsResults.map((result) => AppResponse(result.content, appId: result.pluginId)).toList(),
@@ -520,10 +709,12 @@ class ServerConversation {
           ? null
           : ConversationAudioInfo.fromGenerated(generated.conversationAudio!),
       discarded: generated.discarded,
+      contentKind: generated.contentKind,
       source:
           generated.source != null ? ConversationSource.values.asNameMap()[generated.source] : ConversationSource.omi,
       language: generated.language,
       deleted: deleted,
+      syncMergedInto: syncMergedInto,
       externalIntegration:
           generated.externalData != null ? ConversationExternalData.fromJson(generated.externalData!) : null,
       calendarEvent: generated.calendarEvent == null ? null : CalendarEventLink.fromGenerated(generated.calendarEvent!),
@@ -531,6 +722,7 @@ class ServerConversation {
           ? ConversationStatus.values.asNameMap()[generated.status] ?? ConversationStatus.completed
           : ConversationStatus.completed,
       isLocked: generated.isLocked,
+      lockReason: lockReason,
       starred: generated.starred,
       folderId: generated.folderId,
       visibility: ConversationVisibility.fromString(generated.visibility),
@@ -540,18 +732,29 @@ class ServerConversation {
       speakerResolution:
           generated.speakerResolution == null ? null : ConversationSpeakers.fromGenerated(generated.speakerResolution!),
       summaryRetryable: generated.summaryRetryable == true,
+      processingDeferred: processingDeferred ?? generated.toJson()['processing_deferred'] == true,
       captureCoverage: generated.captureCoverage,
+      excludedSpeakers: generated.excludedSpeakers,
+      homeStep: homeStep,
+      transcriptionWait: transcriptionWait,
+      transcriptionAdmission: transcriptionAdmission,
+      episodeId: generated.episodeId,
+      v3: v3,
     );
   }
 
   Map<String, dynamic> toJson() {
     return {
       'id': id,
+      if (onDeviceProvenance != null) 'on_device_provenance': onDeviceProvenance,
+      if (clientProcessing != null) 'client_processing': clientProcessing,
       'created_at': createdAt.toUtc().toIso8601String(),
       'structured': structured.toJson(),
       'started_at': startedAt?.toUtc().toIso8601String(),
       'finished_at': finishedAt?.toUtc().toIso8601String(),
-      'transcript_segments': transcriptSegments.map((segment) => segment.toJson()).toList(),
+      if (transcriptSegmentsLoaded)
+        'transcript_segments': transcriptSegments.map((segment) => segment.toJson()).toList(),
+      if (homeListTranscriptEvidence != null) 'home_list_transcript_evidence': homeListTranscriptEvidence!.toJson(),
       'apps_results': appResults.map((result) => result.toGenerated().toJson()).toList(),
       'plugins_results': appResults.map((result) {
         return wire.GeneratedPluginResult(pluginId: result.appId, content: result.content).toJson();
@@ -560,6 +763,7 @@ class ServerConversation {
       'geolocation': geolocation?.toJson(),
       'photos': photos.map((photo) => photo.toJson()).toList(),
       'discarded': discarded,
+      'sync_merged_into': syncMergedInto,
       'deleted': deleted,
       // Cache/webhook payloads use the wire value (for example `sdcard`),
       // not Dart's enum rendering (`ConversationSource.sdcard`).
@@ -569,6 +773,7 @@ class ServerConversation {
       'calendar_event': calendarEvent?.toJson(),
       'status': status.toString().split('.').last,
       'is_locked': isLocked,
+      if (lockReason != null) 'lock_reason': lockReason,
       'starred': starred,
       'folder_id': folderId,
       'visibility': visibility.value,
@@ -576,12 +781,18 @@ class ServerConversation {
       'capture_group': captureGroup?.toJson(),
       'speaker_resolution': speakerResolution?.toJson(),
       if (summaryRetryable) 'summary_retryable': true,
+      if (processingDeferred) 'processing_deferred': true,
+      // home_step belongs to the fetch that produced it; never persist a stale projection.
+      if (episodeId != null) 'episode_id': episodeId,
       if (captureCoverage != null) 'capture_coverage': captureCoverage,
+      if (excludedSpeakers != null) 'excluded_speakers': excludedSpeakers,
+      ...?v3?.toJson(),
     };
   }
 
   wire.GeneratedConversation toGenerated() {
     return wire.GeneratedConversation(
+      episodeId: episodeId,
       id: id,
       createdAt: createdAt,
       startedAt: startedAt,
@@ -597,6 +808,7 @@ class ServerConversation {
       photos: photos.map((photo) => photo.toGenerated()).toList(),
       audioFiles: audioFiles.map((audioFile) => audioFile.toGenerated()).toList(),
       discarded: discarded,
+      contentKind: contentKind,
       source: source?.name,
       language: language,
       externalData: externalIntegration?.toJson(),
@@ -610,6 +822,7 @@ class ServerConversation {
       speakerResolution: speakerResolution?.toGenerated(),
       summaryRetryable: summaryRetryable ? true : null,
       captureCoverage: captureCoverage,
+      excludedSpeakers: excludedSpeakers,
     );
   }
 
@@ -676,6 +889,8 @@ class ServerConversation {
   }
 
   int getDurationInSeconds() {
+    final compactDuration = homeListTranscriptEvidence?.durationSeconds;
+    if (!transcriptSegmentsLoaded && compactDuration != null) return compactDuration;
     // started_at is the streaming-session origin, not this conversation's start,
     // so finishedAt - startedAt over-counts; prefer the transcript span (#4056).
     if (transcriptSegments.isEmpty && finishedAt != null && startedAt != null) {
@@ -725,25 +940,31 @@ class ServerConversation {
 }
 
 class SyncLocalFilesResponse {
+  final bool heldAudio;
+  final List<wire.GeneratedFrameProcessingRange>? frameOutcomes;
+  final bool speechDetectedNoText;
   List<String> newConversationIds = [];
   List<String> updatedConversationIds = [];
   int failedSegments;
   int totalSegments;
   List<String> errors;
 
-  /// Client-side batches that could not be uploaded. Unlike [failedSegments],
-  /// these failures leave WALs retryable locally and must re-arm foreground
-  /// recovery rather than presenting a completed sync.
+  /// Failed local batches require foreground recovery.
   int localUploadFailures;
 
-  /// Subset of [localUploadFailures] that are permanent server refusals
-  /// (HTTP 400/413, etc.). Soft-retry only applies when this stays zero.
+  /// Permanent [localUploadFailures] (HTTP 400/413, etc.) prevent soft retry.
   int localUploadPermanentFailures;
 
   /// Last permanent upload error message for SyncStatus.error surfacing.
   String? localUploadPermanentError;
 
+  /// Every eligible local WAL was waiting for its mobile batch hold to release.
+  bool localUploadHeldOnly;
+
   SyncLocalFilesResponse({
+    this.heldAudio = false,
+    this.frameOutcomes,
+    this.speechDetectedNoText = false,
     required this.newConversationIds,
     required this.updatedConversationIds,
     this.failedSegments = 0,
@@ -752,6 +973,7 @@ class SyncLocalFilesResponse {
     this.localUploadFailures = 0,
     this.localUploadPermanentFailures = 0,
     this.localUploadPermanentError,
+    this.localUploadHeldOnly = false,
   });
 
   bool get hasPartialFailure => failedSegments > 0;
@@ -762,6 +984,9 @@ class SyncLocalFilesResponse {
 
   factory SyncLocalFilesResponse.fromGenerated(wire.GeneratedSyncLocalFilesResultResponse generated) {
     return SyncLocalFilesResponse(
+      heldAudio: generated.heldAudio == true,
+      frameOutcomes: generated.frameOutcomesV1,
+      speechDetectedNoText: generated.speechDetectedNoText == true,
       newConversationIds: generated.newMemories ?? [],
       updatedConversationIds: generated.updatedMemories ?? [],
       failedSegments: generated.failedSegments,
@@ -804,6 +1029,7 @@ class SyncJobStartResponse {
 class SyncJobStatusResponse {
   final String jobId;
   final String status;
+  final int totalFiles;
   final int totalSegments;
   final int processedSegments;
   final int successfulSegments;
@@ -818,6 +1044,7 @@ class SyncJobStatusResponse {
   SyncJobStatusResponse({
     required this.jobId,
     required this.status,
+    this.totalFiles = 0,
     this.totalSegments = 0,
     this.processedSegments = 0,
     this.successfulSegments = 0,
@@ -831,6 +1058,16 @@ class SyncJobStatusResponse {
   });
 
   bool get isTerminal => status == 'completed' || status == 'partial_failure' || status == 'failed';
+
+  /// Phone-first (SCA-6157 C): the server kept nothing for this upload; the phone keeps the
+  /// recording and transcribes it on device.
+  bool get keptOnDevice => status == 'kept_on_device' || reasonCode == 'keep_on_device';
+
+  /// A held partial upload stays processing so the phone keeps its copy until settlement.
+  bool get serverHeld => status == 'processing' && reasonCode == 'batch_unit_held';
+
+  /// A receipt wait returns terminal statuses and keep-on-device decisions.
+  bool get isSettled => isTerminal || keptOnDevice;
   bool get isSuccess => status == 'completed';
   bool get isPartialFailure => status == 'partial_failure';
 
@@ -841,6 +1078,7 @@ class SyncJobStatusResponse {
     return SyncJobStatusResponse(
       jobId: generated.jobId,
       status: generated.status,
+      totalFiles: generated.totalFiles,
       totalSegments: generated.totalSegments,
       processedSegments: generated.processedSegments,
       successfulSegments: generated.successfulSegments,

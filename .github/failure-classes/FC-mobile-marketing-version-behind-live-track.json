@@ -1,0 +1,18 @@
+{
+  "schema_version": 1,
+  "id": "FC-mobile-marketing-version-behind-live-track",
+  "family": "cross-boundary-contract",
+  "violated_contract": "A mobile internal build intended for automatic promotion must have a marketing version newer than its own production track, even when another store lags after a platform-specific hotfix.",
+  "canonical_prevention": "Read the target production track, parse live marketing versions using the train's release name rules and enforce a strictly newer version at allocation. Exercise equal, newer and older cross-store versions and failed reads.",
+  "canonical_prevention_artifact": [
+    "app/scripts/mobile_store_version_test.py"
+  ],
+  "evidence_prs": [],
+  "scope_hints": [
+    "app/scripts/mobile_store_version.py",
+    "app/scripts/mobile_daily_train.py",
+    ".github/workflows/android_internal_build.yml",
+    "codemagic.yaml"
+  ],
+  "status": "open"
+}

@@ -6,6 +6,7 @@ import 'package:omi/widgets/shimmer_with_timeout.dart';
 import 'package:omi/backend/http/api/users.dart';
 import 'package:omi/backend/schema/daily_summary.dart';
 import 'package:omi/pages/settings/daily_summary_detail_page.dart';
+import 'package:omi/services/recap_events.dart';
 import 'package:omi/ui/ui.dart';
 import 'package:omi/utils/l10n_extensions.dart';
 import 'package:omi/utils/other/temp.dart';
@@ -171,6 +172,7 @@ class DailySummariesListState extends State<DailySummariesList> {
     setState(() => _summaries.removeAt(removedIndex));
 
     final ok = await deleteDailySummary(summary.id);
+    if (ok) announceRecapDeleted(summary.id);
     if (!mounted) return ok;
     if (ok) {
       PlatformManager.instance.analytics.dailySummaryDeleted(
@@ -296,7 +298,7 @@ class DailySummariesListState extends State<DailySummariesList> {
   String _statsLabel(DailySummary summary) {
     final l10n = context.l10n;
     return [
-      if (summary.stats.totalConversations > 0) l10n.conversationCount(summary.stats.totalConversations),
+      if (summary.conversationCount > 0) l10n.conversationCount(summary.conversationCount),
       if (summary.stats.actionItemsCount > 0) l10n.taskCount(summary.stats.actionItemsCount),
     ].join(' · ');
   }
@@ -350,7 +352,11 @@ class DailySummariesListState extends State<DailySummariesList> {
                     decoration: BoxDecoration(color: OmiColors.surface2, borderRadius: OmiRadius.mdAll),
                     alignment: Alignment.center,
                     child: ExcludeSemantics(
-                      child: Text(summary.dayEmoji, style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w500)),
+                      child: Text(
+                        summary.dayEmoji,
+                        style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w500),
+                        textScaler: TextScaler.noScaling,
+                      ),
                     ),
                   ),
                   const SizedBox(width: 12),

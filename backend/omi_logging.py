@@ -11,6 +11,8 @@ import logging
 import os
 import re
 import sys
+import threading
+import time
 from typing import Any, Awaitable, Callable, Mapping, TextIO, cast
 
 _TRACE: contextvars.ContextVar[tuple[str, str, bool] | None] = contextvars.ContextVar('omi_log_trace', default=None)
@@ -25,7 +27,7 @@ LOGGER_LEVELS = {
     'nemo_logger': logging.INFO,
 }
 LB_LOGGED_SERVICES = frozenset({'diarizer', 'nllb', 'parakeet', 'pusher', 'vad'})
-PROBE_PATHS = frozenset({'/health', '/v1/health', '/ready', '/metrics', '/batch/metrics'})
+PROBE_PATHS = frozenset({'/health', '/v1/health', '/live', '/ready', '/metrics', '/batch/metrics'})
 NEMO_REPEATS = (
     'Timestamps requested, setting decoding timestamps to True',
     'are ignored by Lhotse dataloader',
@@ -119,11 +121,47 @@ class JsonFormatter(logging.Formatter):
         trace = _TRACE.get()
         if trace is None and record.exc_info:
             trace = _exception_trace(record.exc_info[1])
-        if trace and self.project:
+        if trace and self.project and not getattr(record, 'omit_trace', False):
             payload['logging.googleapis.com/trace'] = f'projects/{self.project}/traces/{trace[0]}'
             payload['logging.googleapis.com/spanId'] = trace[1]
             payload['logging.googleapis.com/trace_sampled'] = trace[2]
         return json.dumps(payload, ensure_ascii=True, separators=(',', ':'))
+
+
+class InfoBurstFilter(logging.Filter):
+    """One token bucket across all loggers on a pod's application stream."""
+
+    def __init__(self, rate: int = 100, burst: int = 500):
+        super().__init__()
+        self.rate = rate
+        self.burst = burst
+        self.tokens = float(burst)
+        self.updated = time.monotonic()
+        self.lock = threading.Lock()
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        if record.levelno != logging.INFO or _is_memory_search_outcome(record):
+            return True
+        with self.lock:
+            now = time.monotonic()
+            self.tokens = min(self.burst, self.tokens + self.rate * (now - self.updated))
+            self.updated = now
+            if self.tokens < 1:
+                return False
+            self.tokens -= 1
+            return True
+
+
+def _is_memory_search_outcome(record: logging.LogRecord) -> bool:
+    """Keep the fixed default-search outcome event visible even when INFO is capped."""
+    return (
+        record.name == 'routers.memory_product'
+        and record.msg == 'memory search outcome route=/memory/search outcome=%s'
+        and isinstance(record.args, tuple)
+        and len(record.args) == 1
+        and type(record.args[0]) is str
+        and record.args[0] in ('complete', 'truncated')
+    )
 
 
 class BelowWarningFilter(logging.Filter):
@@ -148,6 +186,15 @@ class AccessFilter(logging.Filter):
         return not (method in ('GET', 'HEAD') and path in PROBE_PATHS and status == 200)
 
 
+class WebSocketConnectionFilter(logging.Filter):
+    """Suppress only the known successful Uvicorn handshake and lifecycle messages."""
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        if record.name != 'uvicorn.error' or record.levelno != logging.INFO or record.exc_info:
+            return True
+        return record.msg not in ('connection open', 'connection closed', '%s - "WebSocket %s" [accepted]')
+
+
 class NeMoFilter(logging.Filter):
     def filter(self, record: logging.LogRecord) -> bool:
         if record.levelno >= logging.ERROR or record.exc_info:
@@ -166,6 +213,7 @@ def configure_logging(
     project: str | None = None,
     level: int = logging.INFO,
     access_policy: str | None = None,
+    default_format: str | None = None,
     stdout: TextIO | None = None,
     stderr: TextIO | None = None,
 ) -> None:
@@ -174,12 +222,18 @@ def configure_logging(
     access_policy is ``keep`` or ``platform``; omitted selects known LB coverage.
     Configure again after vendor imports if they replace their own handlers.
     OMI_LOG_FORMAT=text is an explicit rollback/debug override, including on GCP.
+    default_format (``json`` or ``text``) applies only when OMI_LOG_FORMAT is unset:
+    a service whose log consumers are not yet admitted passes ``text`` so adopting
+    the shared setup keeps its textPayload filters, and OMI_LOG_FORMAT=json opts in.
     """
     if not service or access_policy not in (None, 'keep', 'platform'):
         raise ValueError('service and a valid access policy are required')
+    if default_format not in (None, 'json', 'text'):
+        raise ValueError('default_format must be json or text')
     mode = os.getenv('OMI_LOG_FORMAT', '').strip().lower()
     if mode not in ('', 'json', 'text'):
         raise ValueError('OMI_LOG_FORMAT must be json or text')
+    mode = mode or default_format or ''
     cloud_run = bool(os.getenv('K_SERVICE') or os.getenv('CLOUD_RUN_JOB'))
     on_kubernetes = bool(os.getenv('KUBERNETES_SERVICE_HOST'))
     on_gcp = cloud_run or on_kubernetes or bool(os.getenv('GOOGLE_CLOUD_PROJECT'))
@@ -193,6 +247,10 @@ def configure_logging(
         else logging.Formatter('%(levelname)s %(name)s: %(message)s')
     )
     handler.setLevel(level)
+    if on_kubernetes and service in ('backend', 'pusher'):
+        handler.addFilter(WebSocketConnectionFilter())
+    if (on_kubernetes or cloud_run) and os.getenv('OMI_LOG_INFO_CAP_ENABLED', 'true').strip().lower() != 'false':
+        handler.addFilter(InfoBurstFilter())
     handlers = [handler]
     if on_gcp and not structured:
         handler.addFilter(BelowWarningFilter())

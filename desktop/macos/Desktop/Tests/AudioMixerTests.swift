@@ -65,6 +65,26 @@ final class AudioMixerTests: XCTestCase {
     XCTAssertEqual(output.count, 0, "Should still wait for system before timeout")
   }
 
+  func testMicAudioHeldWhileWaitingForSystemStallIsForwardedWhole() {
+    var output = [Data]()
+    let mixer = AudioMixer(outputMode: .mono, clock: fakeClock)
+    mixer.start { output.append($0) }
+
+    // The system tap never delivers. The mic sends 100 ms chunks until the
+    // mixer declares the system source stalled, 2 s after start.
+    var sent = 0
+    for index in 0...21 {
+      mixer.setMicAudio(audioChunk(value: Int16(index + 1)))
+      sent += 3200
+      now += 0.1
+    }
+
+    let forwarded = output.reduce(0) { $0 + $1.count }
+    XCTAssertEqual(forwarded, sent, "no mic audio is trimmed while the stall timeout runs")
+    let first = output[0].withUnsafeBytes { $0.bindMemory(to: Int16.self) }
+    XCTAssertEqual(first[0], 1, "the first mic chunk is forwarded, not trimmed")
+  }
+
   func testSystemNeverStartsMicEmitsAfterTimeout() {
     var output = [Data]()
     let mixer = AudioMixer(outputMode: .mono, clock: fakeClock)

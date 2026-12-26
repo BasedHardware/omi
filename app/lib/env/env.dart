@@ -15,7 +15,8 @@ abstract class Env {
     'OMI_FIREBASE_AUTH_EMULATOR_PORT',
     defaultValue: '9099',
   );
-  static late final EnvFields _instance;
+  // Not final: Try Again runs start-up, and so [init], a second time in the same process.
+  static late EnvFields _instance;
   static String? _apiBaseUrlOverride;
   static bool isTestFlight = false;
 
@@ -45,6 +46,18 @@ abstract class Env {
     // A replacement override is a new trust boundary. The hermetic journey
     // boot re-arms only after it has installed the fixture URL.
     _disarmDebugJourneyCredentialTrust();
+  }
+
+  /// The custody journal can send bearer credentials only to this build's
+  /// fixed authority. A local development phone must use its own Auth emulator.
+  static bool journalAuthority(String? base) {
+    if (base == null || hasApiBaseUrlOverride) return false;
+    final uri = Uri.tryParse(base);
+    if (uri == null || uri.userInfo.isNotEmpty || uri.hasQuery || uri.hasFragment || uri.path != '/') return false;
+    if (kLocalDevProfileBuild && F.env != Environment.prod) {
+      return base == _apiBaseUrlFromDefine && uri.host == firebaseAuthEmulatorHost && _isLocalDevelopmentApi(base);
+    }
+    return base == profile.defaultApiBaseUrl && uri.scheme == 'https';
   }
 
   static bool get hasApiBaseUrlOverride => _apiBaseUrlOverride != null;
@@ -222,6 +235,15 @@ abstract class Env {
     if (host == 'localhost' || host == 'host.docker.internal' || host == '::1') {
       return true;
     }
+    // A Tailscale MagicDNS name. It resolves into 100.64.0.0/10 — the same
+    // shared address space accepted below — so it is exactly as private as the
+    // literal address, and it is the better thing to configure: a tailnet
+    // address changes when a machine re-joins, the name does not. Matched on
+    // the full suffix so a host merely containing it ('ts.net.example.com')
+    // stays rejected.
+    if (host == 'ts.net' || host.endsWith('.ts.net')) {
+      return true;
+    }
     final octets = host.split('.').map(int.tryParse).toList();
     if (octets.length != 4 || octets.any((octet) => octet == null || octet < 0 || octet > 255)) {
       return false;
@@ -245,6 +267,20 @@ abstract class Env {
   static String? get intercomIOSApiKey => _instance.intercomIOSApiKey;
 
   static String? get intercomAndroidApiKey => _instance.intercomAndroidApiKey;
+
+  /// Klaviyo public API key (Site ID) for production mobile push.
+  /// Ships on by default for the prod flavor; override or pass an empty value
+  /// via `--dart-define=OMI_KLAVIYO_PUBLIC_API_KEY=` as a kill switch.
+  static const _klaviyoPublicApiKeyFromDefine = String.fromEnvironment(
+    'OMI_KLAVIYO_PUBLIC_API_KEY',
+    defaultValue: 'UF3yF8',
+  );
+
+  static String? get klaviyoPublicApiKey {
+    if (F.env != Environment.prod) return null;
+    final key = _klaviyoPublicApiKeyFromDefine.trim();
+    return key.isEmpty ? null : key;
+  }
 
   static String? get googleClientId => _instance.googleClientId;
 

@@ -36,10 +36,10 @@ int whisper_lang_id(const char *) { return 0; }
 struct whisper_full_params whisper_full_default_params(enum whisper_sampling_strategy) { return {}; }
 int whisper_full(struct whisper_context *, struct whisper_full_params, const float *, int) {
     if (fault == 2) throw std::runtime_error("injected inference exception");
-    return fault;
+    return fault == 1 ? 1 : 0;
 }
-int whisper_full_n_segments(struct whisper_context *) { return 0; }
-const char *whisper_full_get_segment_text(struct whisper_context *, int) { return ""; }
+int whisper_full_n_segments(struct whisper_context *) { return fault == 3 ? 1 : 0; }
+const char *whisper_full_get_segment_text(struct whisper_context *, int) { return "hi\xff"; }
 int64_t whisper_full_get_segment_t0(struct whisper_context *, int) { return 0; }
 int64_t whisper_full_get_segment_t1(struct whisper_context *, int) { return 0; }
 }
@@ -62,6 +62,19 @@ int main() {
         whisper_params p; p.audio = file; p.model = model; p.no_timestamps = true;
         return transcribe(json{{"model",model},{"audio",file},{"language","en"},{"threads",1},{"is_verbose",false},{"is_translate",false},{"is_special_tokens",false},{"is_no_timestamps",true},{"split_on_word",false}});
     };
+    const json ordinary = {{"text", "quoted \"speech\"\n"}, {"segments", json::array()}};
+    char *escaped = jsonToChar(ordinary);
+    assert(json::parse(escaped) == ordinary);
+    delete[] escaped;
+    fault = 3;
+    auto body = json{{"@type","getTextFromWavFile"},{"model","model"},{"audio","valid.wav"},
+                     {"language","en"},{"threads",1},{"is_verbose",false},{"is_translate",false},
+                     {"is_special_tokens",false},{"is_no_timestamps",false},{"split_on_word",true}}.dump();
+    char *encoded = ::request(body.data());
+    assert(json::parse(encoded)["text"] == "hi\xef\xbf\xbd");
+    assert(json::parse(encoded)["segments"][0]["text"] == "hi\xef\xbf\xbd");
+    delete[] encoded;
+    fault = 0;
     const int before = descriptors();
     for (int i=0; i<100; ++i) {
         for (const char *file : {"pcm8.wav","channels.wav","bits.wav","missing.wav"}) {

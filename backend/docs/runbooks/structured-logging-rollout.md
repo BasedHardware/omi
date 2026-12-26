@@ -1,8 +1,12 @@
 # Structured logging rollout
 
 `omi_logging.configure_logging(service, ...)` is the dependency-free foundation.
-No entrypoint has switched in the foundation change. Keep the current split-stream
-setup until the consumer and per-service deployment gates below pass.
+Entrypoints migrate one deployment at a time after consumer admission. The fleet
+guard in `scripts/check_logging_entrypoints.py` discovers Docker launchers and
+Helm overrides; `logging_rollout_pending.json` records the remaining legacy
+violations. Remove each entry on adoption. The local/CI ratchet rejects increases
+and requires unconditional module-level shared setup, no print/basicConfig, and
+`log_config=None` for direct Uvicorn calls. Infrastructure probes are excluded.
 
 Images must copy `backend/omi_logging.py` into their Python application import root;
 use `from omi_logging import configure_logging, TraceContextMiddleware`. Do not
@@ -33,8 +37,13 @@ Unhandled exceptions retain their validated trace IDs for the outer Uvicorn log
 after request context resets. The requested level also constrains named loggers.
 Cloud Run uses platform request logs. GKE suppresses successful health/metrics
 probes and uses LB logs for diarizer, nllb, parakeet, pusher and vad. Keep general
-access records for listen, llm-gateway and diarizer-batch until actual route
-coverage is proven. A local project ID alone does not suppress general access
+access records for llm-gateway and diarizer-batch until actual route
+coverage is proven. listen moved to `access_policy='platform'` on 2026-10-26:
+its uvicorn access records had grown to ~21M INFO lines/day (~23 GiB/day billed,
+the fleet's largest single stdout source) behind the fronting LB, while per-route
+debugging rides the LB request records and omi_* metrics; revert the
+`main.py` call if a route needs in-pod access lines again. A local project ID
+alone does not suppress general access
 records. Exceptions and ERROR records are never suppressed by noise filters.
 
 ## Consumer admission
@@ -57,13 +66,26 @@ textPayload. Widening filters alone does not preserve these label series: their
 producer/extractor transition needs a separate verified compatibility gate before
 notifications-job migration. Do not silently accept empty label values.
 
-`sync_backfill_uid_sequencer_scheduler_failure` selects Cloud Scheduler platform
+(Retired with the sequencer job, SCA-2965; kept for history.) `sync_backfill_uid_sequencer_scheduler_failure` selected Cloud Scheduler platform
 AttemptFinished records, not application messages. Preserve `severity>=ERROR`,
 `jsonPayload."@type"`, job ID and resource predicates unchanged.
 
+## Adopted in text mode
+
+`main.py` (backend Cloud Run services and listen), `llm_gateway/main.py`,
+`pusher/main.py` and `utils/messaging/maintenance.py` call
+`configure_logging(..., default_format='text')` (plan B B2: the role images
+must pass this guard). Text mode keeps the INFO-stdout / WARNING-stderr split
+and `textPayload`, so the filters above keep matching; the visible change is
+the line prefix (`INFO logger: message` instead of `INFO:logger:message`) and
+Uvicorn's own records routing through the root handler. Pusher passes
+`access_policy='keep'`. The JSON switch for each of these services is
+`OMI_LOG_FORMAT=json` in its runtime env, after the consumer admission above;
+install `TraceContextMiddleware` in the same change so JSON lines carry traces.
+
 ## Per-service acceptance
 
-Migrate separately in this order: diarizer, nllb, llm-gateway, diarizer-batch,
+Migrate separately in this order: diarizer, llm-gateway, diarizer-batch,
 pusher, parakeet, vad, backend-listen, desktop-backend, shared Cloud Run backends,
 Modal HTTP/jobs and messaging maintenance. Use existing deployment workflows,
 record immutable rollback images/revisions first, and wait for any concurrent
@@ -75,3 +97,12 @@ request coverage, and log bytes/day by container. Watch at least 15 minutes;
 compare 5xx and restarts with the preceding 24–48 hours. Capped log samples are
 not complete rates or billed-byte measurements. Roll back the affected image if
 signal is lost; retain widened filters through the rollback window.
+
+Diarizer adoption explicitly keeps general access logs: the live Gateway backend
+has logging disabled while its separate Ingress backend enables it. Request metrics use the service network-endpoint-group name, which differs
+from the Compute backend-service name. Recheck the active route and matching backend before suppressing it.
+
+For diarizer, dispatch `gcp_diarizer.yml` from protected `main` with
+`environment=prod` and `branch=<full merged source SHA>`. The existing branch
+input controls checkout and the image tag comes from that checkout. Roll back
+through the same workflow using the recorded previous source SHA.

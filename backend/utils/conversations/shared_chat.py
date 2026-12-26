@@ -8,6 +8,8 @@ from typing import Any
 
 import database.conversations as conversations_db
 import database.redis_db as redis_db
+from database import conversation_tombstones
+from utils.speakers.display import DisplayParticipants, display_participants
 
 _TRANSCRIPT_TRUNCATION_MARKER = '[... transcript truncated at segment boundaries ...]'
 SUBJECT_MINUTE_LIMIT = 8
@@ -155,9 +157,11 @@ def resolve_shared_public_conversation(
     *,
     owner_lookup: Callable[[str], str] | None = None,
     conversation_lookup: Callable[[str, str], dict[str, Any] | None] | None = None,
+    tombstone_lookup: Callable[[str, str], bool] | None = None,
 ) -> ResolvedSharedConversation:
     lookup_owner = owner_lookup or redis_db.get_conversation_uid
     lookup_conversation = conversation_lookup or conversations_db.get_public_shared_conversation_bounded
+    lookup_tombstone = tombstone_lookup or conversation_tombstones.is_deleted
 
     uid = lookup_owner(conversation_id)
     if not uid:
@@ -172,7 +176,10 @@ def resolve_shared_public_conversation(
         not isinstance(visibility, str)
         or visibility not in {'shared', 'public'}
         or conversation.get('is_locked', False)
+        or conversations_db.is_soft_deleted(conversation)
     ):
+        raise SharedConversationUnavailable()
+    if lookup_tombstone(uid, conversation_id):
         raise SharedConversationUnavailable()
 
     return ResolvedSharedConversation(uid=uid, conversation=conversation)
@@ -187,6 +194,7 @@ def build_bounded_transcript(segments: Sequence[object], *, max_chars: int) -> s
     available = max(0, max_chars - len(marker) - separator_budget)
     head_budget = int(available * 0.6)
     tail_budget = available - head_budget
+    display = display_participants(segments)
 
     full_blocks: list[str] = []
     full_used = 0
@@ -199,7 +207,7 @@ def build_bounded_transcript(segments: Sequence[object], *, max_chars: int) -> s
     truncated = False
 
     for ordinal, segment in enumerate(segments):
-        block, oversized = _render_segment_bounded(segment, max_chars=max_chars)
+        block, oversized = _render_segment_bounded(segment, max_chars=max_chars, display=display)
         if oversized:
             truncated = True
             full_fits = False
@@ -252,7 +260,7 @@ def build_bounded_transcript(segments: Sequence[object], *, max_chars: int) -> s
     return '\n'.join(selected)[:max_chars]
 
 
-def _render_segment_bounded(segment: object, *, max_chars: int) -> tuple[str, bool]:
+def _render_segment_bounded(segment: object, *, max_chars: int, display: DisplayParticipants) -> tuple[str, bool]:
     if isinstance(segment, Mapping):
         data: Mapping[str, Any] = segment
     else:
@@ -265,11 +273,7 @@ def _render_segment_bounded(segment: object, *, max_chars: int) -> tuple[str, bo
     text = data.get('text')
     if not isinstance(text, str):
         return '', False
-    if data.get('is_user') is True:
-        speaker = 'Owner'
-    else:
-        speaker_id = data.get('speaker_id')
-        speaker = f'Speaker {speaker_id}' if isinstance(speaker_id, int) else 'Speaker'
+    speaker = display.label(segment)
     start = 0
     end = len(text)
     while start < end and text[start].isspace():

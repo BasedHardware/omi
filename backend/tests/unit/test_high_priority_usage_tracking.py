@@ -3,8 +3,8 @@ Tests for HIGH priority LLM usage tracking (issue #4619).
 
 Verifies that track_usage context managers are properly placed around LLM calls in:
 - goals.py (suggest_goal, get_goal_advice, extract_and_update_goal_progress)
-- knowledge_graph.py (extract_knowledge_from_memory, rebuild_knowledge_graph.process_memory)
-- external_integrations.py (get_conversation_summary, generate_comprehensive_daily_summary)
+- knowledge_graph.py (extract_kg_from_text, rebuild_knowledge_graph.process_memory)
+- external_integrations.py (generate_comprehensive_daily_summary)
 - notifications.py (generate_notification_message, generate_credit_limit_notification)
 """
 
@@ -156,7 +156,7 @@ if pytz_stubbed:
 # Use _stub_module which only creates if not already loaded
 database_mod = _stub_module("database")
 if not hasattr(database_mod, '__path__'):
-    database_mod.__path__ = []
+    database_mod.__path__ = [str(BACKEND_DIR / "database")]
 for submodule in [
     "auth",
     "redis_db",
@@ -176,6 +176,7 @@ for submodule in [
     "goals",
     "knowledge_graph",
     "daily_summaries",
+    "screen_activity",
     "mem_db",
     "notifications",
 ]:
@@ -440,7 +441,7 @@ class TestKnowledgeGraphTracking:
         assert count == 2, f"Expected 2 track_usage(KNOWLEDGE_GRAPH) wrappers, found {count}"
 
     def test_extract_knowledge_sets_context(self):
-        """Verify extract_knowledge_from_memory sets context during LLM call."""
+        """Verify extract_kg_from_text sets context during LLM call."""
         captured_ctx = {}
         original_invoke = mock_llm_mini.invoke
 
@@ -453,9 +454,9 @@ class TestKnowledgeGraphTracking:
 
         mock_llm_mini.invoke = capturing_invoke
         try:
-            from utils.llm.knowledge_graph import extract_knowledge_from_memory
+            from utils.llm.knowledge_graph import extract_kg_from_text
 
-            extract_knowledge_from_memory("test-uid-kg", "User likes pizza", "mem-1", "TestUser")
+            extract_kg_from_text("test-uid-kg", "User likes pizza", user_name="TestUser")
             assert captured_ctx.get('feature') == Features.KNOWLEDGE_GRAPH
             assert captured_ctx.get('uid') == "test-uid-kg"
         finally:
@@ -465,36 +466,9 @@ class TestKnowledgeGraphTracking:
 class TestExternalIntegrationsTracking:
     """Verify track_usage wraps LLM calls in external_integrations.py."""
 
-    def test_get_conversation_summary_has_tracking(self):
+    def test_daily_summary_has_tracking(self):
         source = _read_source("utils/llm/external_integrations.py")
         assert "with track_usage(uid, Features.DAILY_SUMMARY):" in source
-
-    def test_both_daily_summary_calls_tracked(self):
-        source = _read_source("utils/llm/external_integrations.py")
-        count = source.count("with track_usage(uid, Features.DAILY_SUMMARY):")
-        assert count == 2, f"Expected 2 track_usage(DAILY_SUMMARY) wrappers, found {count}"
-
-    def test_get_conversation_summary_sets_context(self):
-        """Verify get_conversation_summary sets context during LLM call."""
-        captured_ctx = {}
-        original_invoke = mock_llm_mini.invoke
-
-        def capturing_invoke(prompt):
-            ctx = _usage_context.get()
-            if ctx:
-                captured_ctx['uid'] = ctx.uid
-                captured_ctx['feature'] = ctx.feature
-            return MagicMock(content="Summary: Do X, Y, Z")
-
-        mock_llm_mini.invoke = capturing_invoke
-        try:
-            from utils.llm.external_integrations import get_conversation_summary
-
-            get_conversation_summary("test-uid-summary", [])
-            assert captured_ctx.get('feature') == Features.DAILY_SUMMARY
-            assert captured_ctx.get('uid') == "test-uid-summary"
-        finally:
-            mock_llm_mini.invoke = original_invoke
 
 
 class TestNotificationsTracking:

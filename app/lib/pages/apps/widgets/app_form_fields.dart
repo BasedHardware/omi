@@ -255,7 +255,7 @@ class AppScreenshotsSection extends StatelessWidget {
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              Padding(padding: const EdgeInsets.only(left: 8), child: AppFormSectionTitle(title)),
+              Flexible(child: Padding(padding: const EdgeInsets.only(left: 8), child: AppFormSectionTitle(title))),
               if (collapsed)
                 isUploading
                     ? const SizedBox(

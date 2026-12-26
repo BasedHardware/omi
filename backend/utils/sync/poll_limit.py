@@ -26,3 +26,14 @@ def admit_sync_job_poll(uid: str) -> bool:
             outcome='degraded',
         )
         return True
+
+
+def with_custody_hold_poll_hint(status: dict) -> dict:
+    """Keep the five-minute cadence for custody holds and held-partial reconciliation."""
+    if status.get('status') == 'processing' and status.get('reason_code') in {
+        'batch_unit_held',
+        'batch_artifact_missing',
+        'source_alignment_pending',
+    }:
+        return {**status, 'poll_after_ms': 300000}
+    return status

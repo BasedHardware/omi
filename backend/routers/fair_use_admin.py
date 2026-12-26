@@ -1,10 +1,8 @@
 """Admin endpoints for fair-use management."""
 
 import hashlib
-import hmac
 import logging
-import os
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, Optional
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request
@@ -13,6 +11,7 @@ from models.shared import StatusResponse
 
 import database.fair_use as fair_use_db
 from database.serving_query_reads import find_fair_use_case_snapshots
+from utils.admin_key import has_valid_admin_key
 from utils.other.endpoints import get_current_user_uid, rate_limit_dependency
 from utils.fair_use import (
     get_rolling_speech_ms,
@@ -20,16 +19,17 @@ from utils.fair_use import (
     invalidate_enforcement_cache,
     normalize_expired_restriction_state,
     FAIR_USE_ENABLED,
+    FAIR_USE_THROTTLE_DECAY_ENABLED,
+    FAIR_USE_STAGE_QUIET_PERIOD,
     FAIR_USE_DAILY_SPEECH_MS,
     FAIR_USE_3DAY_SPEECH_MS,
     FAIR_USE_WEEKLY_SPEECH_MS,
 )
+from utils.fair_use_disclosure import disclosed_event
 
 logger = logging.getLogger(__name__)
 
 router = APIRouter()
-
-ADMIN_KEY = os.getenv('ADMIN_KEY', '')
 
 
 class FairUseLimitsResponse(BaseModel):
@@ -110,12 +110,15 @@ class FairUseCaseLookupResponse(BaseModel):
     event_id: str = Field(description='Event identifier.')
 
 
-def _verify_admin_key(x_admin_key: str = Header(..., alias='X-Admin-Key')) -> str:
+def _verify_admin_key(
+    x_admin_key: str = Header(..., alias='X-Admin-Key'),
+    request: Request = None,  # pyright: ignore[reportArgumentType]  # FastAPI injects Request; direct callers omit it
+) -> str:
     """Validate admin key from request header using constant-time comparison.
 
     Returns a short hash of the key for audit logging (not the key itself).
     """
-    if not ADMIN_KEY or not hmac.compare_digest(x_admin_key, ADMIN_KEY):
+    if not has_valid_admin_key(x_admin_key, request):
         raise HTTPException(status_code=403, detail='Invalid admin key')
     return f'admin:{hashlib.sha256(x_admin_key.encode()).hexdigest()[:8]}'
 
@@ -143,7 +146,7 @@ def get_flagged_users(
 def get_user_fair_use_detail(uid: str, admin_id: str = Depends(_verify_admin_key)):
     """Get detailed fair-use state and events for a specific user."""
     state = fair_use_db.get_fair_use_state(uid)
-    events = fair_use_db.get_fair_use_events(uid, limit=50)
+    events = [disclosed_event(event) for event in fair_use_db.get_fair_use_events(uid, limit=50)]
     speech = get_rolling_speech_ms(uid)
 
     return {
@@ -181,10 +184,21 @@ def set_user_stage(uid: str, stage: str = Query(...), admin_id: str = Depends(_v
     if stage not in valid_stages:
         raise HTTPException(status_code=400, detail=f'Invalid stage. Must be one of: {valid_stages}')
 
-    updates = {'stage': stage}
+    updates: Dict[str, Any] = {'stage': stage}
     if stage == 'none':
         updates['throttle_until'] = None
         updates['restrict_until'] = None
+    elif stage == 'restrict':
+        # Stage reads expire a restriction with no future restrict_until, so give a manual
+        # restrict the same 30-day window escalate_enforcement applies.
+        updates['restrict_until'] = datetime.now(timezone.utc) + timedelta(days=30)
+
+    if FAIR_USE_THROTTLE_DECAY_ENABLED:
+        now = datetime.now(timezone.utc)
+        updates['stage_entered_at'] = now
+        updates['warning_until'] = now + FAIR_USE_STAGE_QUIET_PERIOD if stage == 'warning' else None
+        if stage == 'throttle':
+            updates['throttle_until'] = now + FAIR_USE_STAGE_QUIET_PERIOD
 
     fair_use_db.update_fair_use_state(uid, updates)
     invalidate_enforcement_cache(uid)
@@ -196,7 +210,7 @@ def lookup_case(case_ref: str, admin_id: str = Depends(_verify_admin_key)):
     """Look up a fair-use event by case reference (for support team)."""
     # Search across all users' events for this case_ref
     for doc in find_fair_use_case_snapshots(case_ref):
-        data = doc.to_dict()
+        data = disclosed_event(doc.to_dict())
         path_parts = doc.reference.path.split('/')
         if len(path_parts) >= 2:
             data['uid'] = path_parts[1]
@@ -233,7 +247,7 @@ def get_public_case_status(case_ref: str):
 
         stage = 'none'
         if uid:
-            state = fair_use_db.get_fair_use_state(uid)
+            state = normalize_expired_restriction_state(uid, fair_use_db.get_fair_use_state(uid))
             stage = state.get('stage', 'none')
 
         created_at = data.get('created_at')
@@ -301,8 +315,9 @@ def _user_facing_message(stage: str, case_ref: str = '') -> str:
             f'If non-personal content transcription continues, your service may be adjusted.{ref_note}'
         ),
         'throttle': (
-            'Your transcription quality has been temporarily reduced due to high non-personal usage. '
-            'This will reset automatically. Contact support at team@basedhardware.com if you believe this is an error. '
+            'Your account is flagged for high non-personal usage. Your transcription is not limited right now. '
+            'If this continues, cloud transcription may be limited. '
+            'Contact support at team@basedhardware.com if you believe this is an error. '
             f'Please quote your case reference when contacting support.{ref_note}'
         ),
         'restrict': (

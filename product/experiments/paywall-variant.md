@@ -1,13 +1,15 @@
 # Pre-registration: mobile paywall A/B (`paywall-variant`)
 
-**Question.** Does a redesigned paywall raise free→paid conversion on mobile? Today about 20% of
-free mobile readers who see a paywall ever upgrade; Pocket and Plaud report around 50%.
+**Question.** Does a redesigned paywall raise free→paid conversion on mobile?
 
 **Arms** (PostHog multivariate flag `paywall-variant`, id 957521, experience continuity on):
 - `control` — the shipped `PlansSheet`, unchanged.
 - `outline` — native port of the soft paywall from PR #21412 (Graphite direction), plus one
   placement at the end of first-run onboarding (`onboarding_paywall: true`).
 - `web` — a webview paywall whose page is the variant (payload `url`), same onboarding placement.
+- `trial` — native free-trial paywall (feature carousel, dated timeline, month/year, "Start for
+  $0.00"); its placement is once right after sign-up and consent (`onboarding_paywall: true`), and
+  checkout passes `trial_days: 7`, which the backend honors only for a first-time subscriber.
 New designs join as new arms; the split is set in PostHog, never in code.
 
 **Unit.** A free reader who is shown a paywall. Exposure = `$feature_flag_called` with
@@ -30,3 +32,5 @@ than 20% relative is switched to 0% regardless of conversion. Run until each arm
 falls back to the shipped sheet without a release.
 
 **Owner.** nik. Created 2026-10-13. Review by 2026-11-12.
+
+**Outcome (2026-11-17).** Retired as stale, by David's ruling. The `trial` arm served 100% in PostHog and has been fixed in code since commit 8999d3730d9 (#24485, merged 2026-11-04), so it is the shipped flow and is recorded as graduated. The other arms and the exposure tracking are deleted in a follow-up.

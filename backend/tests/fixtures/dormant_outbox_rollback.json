@@ -1,0 +1,238 @@
+{
+  "commit_sha": "409ff3195f08931750732551d0b8a1239636f618",
+  "corpus_sha256": "283a521f0dda1c16dc250bf57650ae222773f5f5453d7d4d941ff461907b1318",
+  "cases": [
+    {
+      "name": "unreadable-ciphertext-dead-letters",
+      "python": {
+        "conversation_id": "unreadable-ciphertext-dead-letters",
+        "conversation": {
+          "language": "en",
+          "created_at": {
+            "$timestamp": "2026-01-02T12:00:00+00:00"
+          },
+          "sync_content_revision": 1,
+          "id": "unreadable-ciphertext-dead-letters",
+          "source": "omi",
+          "finished_at": {
+            "$timestamp": "2026-01-02T12:00:25+00:00"
+          },
+          "data_protection_level": "enhanced",
+          "home_source_version": "7a3e6c7d45a44f3f962e58203455da2e",
+          "status": "completed",
+          "episode_id": "1a182da4-2855-5fc6-8d4a-a2b955960c32",
+          "transcript_segments": "bm90LWF1dGhlbnRpY2F0ZWQtY2lwaGVydGV4dA==",
+          "structured": {
+            "overview": "",
+            "title": ""
+          },
+          "started_at": {
+            "$timestamp": "2026-01-02T12:00:00+00:00"
+          }
+        },
+        "derived_documents": {
+          "sync_reprocess_outbox/34db61004700fa41a6186bed4a13fc2a299fba810d85267229ec762267754f77": {
+            "summary_lane": "live",
+            "uid": "replay-unreadable-ciphertext-dead-letters",
+            "task_token": "42c0a85608ae4dca995765f95ca4f743",
+            "deferred_since": 1767614556.0,
+            "summary_repair": false,
+            "document_id": "34db61004700fa41a6186bed4a13fc2a299fba810d85267229ec762267754f77",
+            "claim_attempts": 868,
+            "summary_deadline_at": 1767355346.0,
+            "conversation_id": "unreadable-ciphertext-dead-letters",
+            "effects_only": false,
+            "first_summary_policy": {
+              "first_summary_deadline_seconds": 120,
+              "first_summary_enabled": true,
+              "policy_id": "2e8e97884b132c0e41ab37bad731f14c3f07b445cccd4ad76fd4a3c20ee2415b",
+              "source_role": "first_summary",
+              "schema_version": 1
+            },
+            "lease_until": 0,
+            "due_at": null,
+            "dispatch": {
+              "handler": "https://replay.invalid/v2/enrichment/run",
+              "audience": "https://replay.invalid/v2/enrichment/run",
+              "invoker_sa": "replay@example.invalid",
+              "queue": "enrichment"
+            },
+            "first_pending_at": 1767355226.0,
+            "deferred_reason": "age_gate_72h",
+            "version": 1,
+            "language": "en",
+            "task_due_at": null,
+            "age_gate_parked": true,
+            "dormant": true,
+            "owner": null,
+            "latest_pending_at": 1767355226.0,
+            "first_summary_policy_source": "creation"
+          }
+        }
+      },
+      "go": {
+        "conversation_id": "unreadable-ciphertext-dead-letters",
+        "conversation": {
+          "recording_speaker_scopes": [],
+          "created_at": {
+            "$timestamp": "2026-01-02T12:00:00+00:00"
+          },
+          "finalization_status": "dead_letter",
+          "finalization_owner_epoch": 2,
+          "summary_first_pending_at": 1796325364.8489318,
+          "has_content": true,
+          "summary_title_provenance": "server_minimum",
+          "sync_live_target": false,
+          "discarded": false,
+          "private_cloud_sync_enabled": false,
+          "relevance_decision": {
+            "decided_by": "policy",
+            "trigger": "sync_intake",
+            "verdict": "keep",
+            "rules_version": 5,
+            "reason": "sync_intake_default"
+          },
+          "summary_output_present": false,
+          "structured": {
+            "events": [],
+            "sections": [],
+            "action_items": [],
+            "category": "other",
+            "overview": "",
+            "title_provenance": "server_minimum",
+            "emoji": "\ud83d\udcac",
+            "title": "Synthetic contract replay for"
+          },
+          "transcript_segments": "bm90LWF1dGhlbnRpY2F0ZWQtY2lwaGVydGV4dA==",
+          "home_projection_schema": 1,
+          "home_content_invalidated": true,
+          "status": "completed",
+          "sync_content_revision": 1,
+          "summary_due_at": 1796325484.8374903,
+          "sync_recorded_end_at": {
+            "$timestamp": "2026-01-02T12:00:25+00:00"
+          },
+          "home_started_at": {
+            "$timestamp": "2026-01-02T12:00:00+00:00"
+          },
+          "data_protection_level": "enhanced",
+          "transcript_segments_compressed": false,
+          "sync_merged_from": [],
+          "sync_processing_hold": {
+            "pending_since": null,
+            "held": false,
+            "unprocessed_donor": false,
+            "last_content_at": 1796325364.8365684,
+            "go_pending_full_snapshot": {
+              "digest": "e18459c44eb720a3bbeeefe373bd181d81a40828904766fb1b8baa7c16637ed6",
+              "revision": 1,
+              "words": 15,
+              "speech_seconds": 2.0
+            }
+          },
+          "arrival_at": {
+            "$timestamp": "2026-01-02T12:00:00+00:00"
+          },
+          "summary_lane": "live",
+          "home_sort_at": {
+            "$timestamp": "2026-01-02T12:00:00+00:00"
+          },
+          "home_has_tasks": false,
+          "id": "unreadable-ciphertext-dead-letters",
+          "go_finalization_custody": {
+            "created_at": {
+              "$timestamp": "2026-12-03T19:16:04.959575+00:00"
+            },
+            "uid": "replay-unreadable-ciphertext-dead-letters",
+            "task_retry_count": 0,
+            "terminal_outcome": "failure",
+            "finalization_owner_epoch": 2,
+            "conversation_id": "unreadable-ciphertext-dead-letters",
+            "leased_at": {
+              "$timestamp": "2026-12-03T19:16:05.027666+00:00"
+            },
+            "status": "dead_letter",
+            "updated_at": {
+              "$timestamp": "2026-12-03T19:16:05.055114+00:00"
+            },
+            "budget_requeue_count": 0,
+            "dispatch_generation": 1,
+            "processing_trigger": "sync_update",
+            "last_failure_code": "conversation_unreadable",
+            "lease_epoch": 1,
+            "sync_revision_waiting": false,
+            "lease_counts_worker_attempt": true,
+            "generation": "conversation_v1",
+            "lease_expires_at": {
+              "$timestamp": "2026-12-03T19:16:05.055114+00:00"
+            },
+            "go_queue_epoch": 1,
+            "finalization_revision": 1,
+            "source_revision": 1,
+            "schema_version": 1,
+            "terminal_at": {
+              "$timestamp": "2026-12-03T19:16:05.055114+00:00"
+            },
+            "job_id": "310c2154-35a7-45b4-a60a-814aa4e3d90e",
+            "attempt_count": 0,
+            "go_lease_epoch": 1,
+            "worker_claim_count": 1,
+            "finalization_engine": "go"
+          },
+          "is_locked": false,
+          "home_display_version": "e1e55a5599024736bf2b406859d3b04d",
+          "home_source_version": "8bd3af2f5efa4625a76b9cbe14175d7e",
+          "recorded_end": {
+            "$timestamp": "2026-01-02T12:00:25+00:00"
+          },
+          "finished_at": {
+            "$timestamp": "2026-01-02T12:00:25+00:00"
+          },
+          "finalization_revision": 1,
+          "language": "en",
+          "clock": "device",
+          "source": "omi",
+          "home_display": "fsbszCMCyEsOimWrSnP7V5MJonNlUrh5PRVIHjMJepMrNnIeW6GzEndtuwy+j6G44ijYdkp3v2c+1zJH/dNTGSCuT2j1NzSnLEpNETCFVClTGkii6+7m16xXdVIP5Y08RyKI1TXAe7ISlb/xAItG+lI8xujXgm6ANr+J7NmaFLO8BspQ+su/LnMeIIN+zhz/YG+6+SEIldM2QNmx",
+          "content_word_units": 18,
+          "sync_relevance": "keep",
+          "home_list_visible": true,
+          "finalization_job_id": "310c2154-35a7-45b4-a60a-814aa4e3d90e",
+          "recorded_start": {
+            "$timestamp": "2026-01-02T12:00:00+00:00"
+          },
+          "started_at": {
+            "$timestamp": "2026-01-02T12:00:00+00:00"
+          },
+          "finalization_engine": "go"
+        },
+        "derived_documents": {
+          "sync_reprocess_outbox/34db61004700fa41a6186bed4a13fc2a299fba810d85267229ec762267754f77": {
+            "summary_lane": "live",
+            "uid": "replay-unreadable-ciphertext-dead-letters",
+            "task_token": "ba0768beca8d40b2a64de72a9bcf1267",
+            "summary_repair": false,
+            "summary_seen_by": null,
+            "document_id": "34db61004700fa41a6186bed4a13fc2a299fba810d85267229ec762267754f77",
+            "effects_only": false,
+            "summary_deadline_at": 1796325484.8489318,
+            "conversation_id": "unreadable-ciphertext-dead-letters",
+            "due_at": 1796329565.8489318,
+            "finalization_owner_parked": true,
+            "lease_until": 0,
+            "dispatch": null,
+            "first_pending_at": 1796325364.8489318,
+            "deferred_reason": "finalization_owned_elsewhere",
+            "version": 1,
+            "language": "en",
+            "sync_hold_requested": true,
+            "task_due_at": null,
+            "dormant": true,
+            "owner": null,
+            "sync_hold": true,
+            "latest_pending_at": 1796325364.8489318
+          }
+        }
+      }
+    }
+  ]
+}

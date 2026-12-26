@@ -86,7 +86,7 @@ def harness(monkeypatch):
     monkeypatch.setattr(
         finalizer.lifecycle_service,
         'claim_finalization_fanout',
-        lambda *a: {'status': 'claimed', 'fanout_key': 'fixture'},
+        lambda *a, **kw: {'status': 'claimed', 'fanout_key': 'fixture'},
     )
     monkeypatch.setattr(finalizer.lifecycle_service, 'complete_finalization_fanout', lambda *a: True)
     monkeypatch.delenv('CROSS_DEVICE_DEDUP_MIN_OVERLAP_SECONDS', raising=False)
@@ -98,6 +98,18 @@ async def finalize(id):
     return await finalizer.finalize_persisted_conversation(
         UID, id, finalization_job_id='synthetic-job', dispatch_generation=1, lease_epoch=1
     )
+
+
+def test_deferred_between_discovery_and_link_fences_duplicate_write(harness):
+    harness.rows.update({path('pendant'): row('pendant', 'omi'), path('desktop'): row('desktop', 'desktop', 100, 590)})
+    primary = policy.capture_record(harness.rows[path('pendant')], UID)
+    secondary = policy.capture_record(harness.rows[path('desktop')], UID)
+    assert primary is not None and secondary is not None
+
+    harness.rows[path('desktop')]['deferred'] = True
+    assert policy.capture_record(harness.rows[path('desktop')], UID) is None
+    assert not conversations_db.link_duplicate_capture(UID, primary, secondary, {}, firestore_client=harness)
+    assert harness.rows[path('desktop')]['external_data'] == {'preserved': 'fixture'}
 
 
 @pytest.mark.asyncio
@@ -184,6 +196,41 @@ async def test_equal_durations_have_one_stable_primary(harness):
     assert harness.rows[path('b')]['external_data']['duplicate_capture_of'] == 'a'
 
 
+@pytest.mark.parametrize('skew', [-600, 600])
+@pytest.mark.parametrize('arrival_delay', [0, 6 * 60 * 60])
+def test_discovery_links_recorded_overlap_despite_skew_and_delayed_ingest(harness, monkeypatch, skew, arrival_delay):
+    primary = row(
+        'pendant',
+        'omi',
+        recorded_start=T0,
+        recorded_end=T0 + timedelta(seconds=600),
+        clock='live_capture',
+        arrival_at=T0,
+    )
+    primary['finished_at'] = T0 + timedelta(seconds=600 + skew)
+    secondary = row(
+        'desktop',
+        'desktop',
+        100,
+        590 + arrival_delay,
+        recorded_start=T0 + timedelta(seconds=100),
+        recorded_end=T0 + timedelta(seconds=590),
+        clock='device',
+        arrival_at=T0 + timedelta(seconds=590 + arrival_delay),
+    )
+    decoy = dict(primary, id='far', recorded_start=T0 - timedelta(hours=3), recorded_end=T0 - timedelta(hours=2))
+    harness.rows.update({path('pendant'): primary, path('desktop'): secondary, path('far'): decoy})
+    monkeypatch.setattr(policy, 'reconcile_cross_device', lambda *a: False)
+    monkeypatch.setattr(policy, '_group_confirmed_captures', lambda *a: None)
+
+    policy.link_duplicate_captures(UID, SimpleNamespace(**secondary))
+
+    linked = harness.rows[path('desktop')]['external_data']
+    assert linked['duplicate_capture_of'] == 'pendant'
+    assert linked['cross_device_duplicate']['overlap_seconds'] == 490
+    assert 'duplicate_capture_of' not in harness.rows[path('far')]['external_data']
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize('side', ['pendant', 'desktop'])
 @pytest.mark.parametrize('change', ['discard', 'delete', 'window', 'status'])
@@ -257,7 +304,6 @@ def test_sync_processor_links_only_after_successful_completion(harness, monkeypa
     monkeypatch.setattr(processor, '_enrich_meeting_context', MagicMock())
     monkeypatch.setattr(processor, '_get_structured', lambda *a, **kw: (conversation.structured, False))
     monkeypatch.setattr(processor, '_get_conversation_obj', lambda *a, **kw: conversation)
-    monkeypatch.setattr(processor, 'conversation_apps_opt_in_only', lambda: False)
     monkeypatch.setattr(processor, 'trigger_conversation_apps', MagicMock())
     monkeypatch.setattr(processor, 'submit_with_context', MagicMock())
 
@@ -276,3 +322,109 @@ def test_sync_processor_links_only_after_successful_completion(harness, monkeypa
         UID, 'en', conversation, trigger=processor.ProcessingTrigger.USER_REPROCESS, defer_memory_extraction=True
     )
     assert ('duplicate_capture_of' in harness.rows[path('desktop')]['external_data']) is persisted
+
+
+@pytest.mark.asyncio
+async def test_finalization_evaluates_capture_group_primary_notes_refresh(harness, monkeypatch):
+    """The durable finalizer offers the finalized row to the notes refresh step.
+
+    The refresh itself is fenced, once-per-revision and never raises (its own
+    test file); the finalizer contract is that the evaluation runs after the
+    duplicate-capture step and the finalization outcome is unchanged.
+    """
+    harness.rows.update({path('pendant'): row('pendant', 'omi'), path('desktop'): row('desktop', 'desktop', 100, 590)})
+    calls: list[tuple[str, str]] = []
+    monkeypatch.setattr(finalizer, 'refresh_primary_notes', lambda uid, cid: calls.append((uid, cid)) or False)
+    assert await finalize('desktop') == finalizer.ConversationFinalizationDisposition.completed
+    assert calls == [(UID, 'desktop')]
+
+
+def test_group_notes_refresh_persists_notes_without_derived_fanout(harness, monkeypatch):
+    original = row('pendant', 'omi')
+    original['transcript_segments'] = [
+        {'text': 'We reviewed the launch plan.', 'start': 0, 'end': 60, 'speaker_id': 0, 'is_user': False}
+    ]
+    harness.rows[path('pendant')] = deepcopy(original)
+    conversation = finalizer.deserialize_conversation(original)
+    original_segments = deepcopy(conversation.transcript_segments)
+    conversation.external_data['capture_group_notes_revision'] = {'group_id': 'g', 'revision': 3}
+    monkeypatch.setattr(processor, '_enrich_meeting_context', MagicMock())
+    summarize = MagicMock(return_value=(conversation.structured, False))
+    monkeypatch.setattr(processor, '_get_structured', summarize)
+    monkeypatch.setattr(processor, '_get_conversation_obj', lambda *a, **kw: conversation)
+    apps = MagicMock(side_effect=AssertionError('app fanout must not run'))
+    memories = MagicMock(side_effect=AssertionError('memory extraction must not run'))
+    tasks = MagicMock(side_effect=AssertionError('task writes must not run'))
+    monkeypatch.setattr(processor, 'trigger_conversation_apps', apps)
+    monkeypatch.setattr(processor, '_extract_memories', memories)
+    monkeypatch.setattr(processor, '_save_action_items', tasks)
+
+    def persist(uid, payload):
+        harness.rows[path(payload['id'], uid)].update(payload)
+        return True
+
+    monkeypatch.setattr(processor.lifecycle_service, 'persist_processed_conversation', persist)
+    processor.process_conversation(
+        UID, 'en', conversation, trigger=processor.ProcessingTrigger.CAPTURE_GROUP, defer_derived_effects=True
+    )
+    stored = harness.rows[path('pendant')]
+    assert stored['external_data']['capture_group_notes_revision'] == {'group_id': 'g', 'revision': 3}
+    assert finalizer.deserialize_conversation(stored).transcript_segments == original_segments
+    summarize.assert_called_once()
+    apps.assert_not_called()
+    memories.assert_not_called()
+    tasks.assert_not_called()
+
+
+def _confirmed_pair(harness, monkeypatch, *, other_extra=None):
+    from database import capture_groups as groups_db
+
+    own = row('pendant', 'omi', recorded_start=T0, recorded_end=T0 + timedelta(seconds=600), clock='device')
+    # A desktop/imported row: its recorded span is sub-second precise, its stored lifecycle window is not.
+    other = row(
+        'desktop',
+        'desktop',
+        100,
+        610,
+        recorded_start=T0 + timedelta(seconds=100.9),
+        recorded_end=T0 + timedelta(seconds=600.5),
+        clock='imported',
+    )
+    harness.rows.update({path('pendant'): own, path('desktop'): deepcopy(other)})
+    monkeypatch.setattr(groups_db, 'get_firestore_client', lambda: harness)
+    monkeypatch.setattr(
+        conversations_db,
+        'get_conversation_for_capture_check',
+        lambda uid, cid: (deepcopy(harness.rows[path(cid)]), groups_db.transcript_fingerprint(harness.rows[path(cid)])),
+    )
+    monkeypatch.setattr(
+        policy,
+        'measure_shared_speech',
+        lambda *a: SimpleNamespace(confirms=lambda: True, evidence=lambda: {}, containment=1.0, shared_trigrams=20),
+    )
+    candidate, match = policy.capture_record(own, UID), policy.capture_record(other, UID)
+    if other_extra:
+        harness.rows[path('desktop')].update(other_extra)
+    return own, candidate, match
+
+
+def test_group_join_fences_on_stored_window_when_recorded_span_differs(harness, monkeypatch):
+    own, candidate, match = _confirmed_pair(harness, monkeypatch)
+    assert (match.started_at, match.finished_at) != (
+        harness.rows[path('desktop')]['started_at'],
+        harness.rows[path('desktop')]['finished_at'],
+    )
+    policy._group_confirmed_captures(UID, own, candidate, [match])
+    groups = [harness.rows[path(cid)].get('capture_group') or {} for cid in ('pendant', 'desktop')]
+    assert groups[0].get('id') and groups[0]['id'] == groups[1].get('id')
+
+
+def test_group_join_abstains_when_recorded_span_moved_after_discovery(harness, monkeypatch):
+    moved = {'recorded_end': T0 + timedelta(seconds=605)}
+    own, candidate, match = _confirmed_pair(harness, monkeypatch, other_extra=moved)
+    events = []
+    monkeypatch.setattr(policy, 'record_product_event', lambda event, **kw: events.append((event, kw.get('outcome'))))
+    policy._group_confirmed_captures(UID, own, candidate, [match])
+    assert events == [('capture_group_joined', 'abstained')]
+    assert not harness.rows[path('pendant')].get('capture_group')
+    assert not harness.rows[path('desktop')].get('capture_group')

@@ -11,7 +11,7 @@ from utils.sync.audio_coverage import (
     plan_unreceived_frames,
     validated_live_ranges,
 )
-from utils.sync.wal_audio_coverage import apply_wal_audio_coverage, build_sync_source_frame_maps
+from utils.capture.frame_maps import apply_wal_audio_coverage, build_sync_source_frame_maps
 
 ROOT = '123e4567-e89b-12d3-a456-426614174000'
 EPOCH = 7
@@ -523,7 +523,7 @@ def test_flag_parse_default_on_tokens_and_typo_off(monkeypatch):
     )
 
     monkeypatch.delenv(SYNC_WAL_AUDIO_COVERAGE_ENV, raising=False)
-    monkeypatch.delenv('SYNC_LINEAGE_RESOLVE_UID_ALLOWLIST', raising=False)
+    monkeypatch.setenv('SYNC_LINEAGE_RESOLVE_UID_ALLOWLIST', '')  # Explicit legacy global policy.
     monkeypatch.delenv('SYNC_LINEAGE_RESOLVE_ENABLED', raising=False)
     assert sync_wal_audio_coverage_enabled() is True
     monkeypatch.setenv(SYNC_WAL_AUDIO_COVERAGE_ENV, '  ')
@@ -547,7 +547,12 @@ def runtime_env_manifest():
     import yaml
     from pathlib import Path
 
-    return yaml.safe_load((Path(__file__).resolve().parents[2] / 'deploy' / 'runtime_env.yaml').read_text())
+    # CSafeLoader: the manifest is ~4.8k lines and the pure-Python SafeLoader
+    # spends ~0.23s CPU on it; same safe schema, ~1/7 the cost.
+    return yaml.load(
+        (Path(__file__).resolve().parents[2] / 'deploy' / 'runtime_env.yaml').read_text(),
+        Loader=getattr(yaml, 'CSafeLoader', yaml.SafeLoader),
+    )
 
 
 def test_registered_runtime_env_on_four_services_both_envs(runtime_env_manifest):
@@ -583,7 +588,7 @@ def test_registered_runtime_env_on_four_services_both_envs(runtime_env_manifest)
 
 def test_opus_fs320_claim_maps_320_sample_frames(monkeypatch, tmp_path):
     """An `opus` claim on an `_opus_fs320_` basename maps decoded frames to ordinals."""
-    monkeypatch.setenv('CAPTURE_EVIDENCE_V1_DARK_WRITE', 'true')
+
     stem = 'audio_pendant1_opus_fs320_16000_1_fs320_1700000000'
     wav_path = tmp_path / f'{stem}.wav'
     with wave.open(str(wav_path), 'wb') as wav:
@@ -599,3 +604,22 @@ def test_opus_fs320_claim_maps_320_sample_frames(monkeypatch, tmp_path):
     )
     assert maps[str(wav_path)]['offsets'] == [0, 320, 640, 960]
     assert maps[str(wav_path)]['incomplete'] is False
+
+
+def test_abstention_labels_are_bounded(monkeypatch):
+    from utils.sync import wal_audio_coverage_metrics as coverage_metrics
+
+    observed = []
+
+    class Counter:
+        def labels(self, **labels):
+            observed.append(labels)
+            return self
+
+        def inc(self):
+            pass
+
+    monkeypatch.setattr(coverage_metrics, 'COVERAGE', Counter())
+    coverage_metrics.record_coverage_outcome('abstained', 'evidence')
+    coverage_metrics.record_coverage_outcome('abstained', 'uid-sensitive-random')
+    assert observed == [{'outcome': 'abstained', 'reason': 'evidence'}, {'outcome': 'abstained', 'reason': 'other'}]

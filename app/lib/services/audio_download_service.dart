@@ -14,6 +14,10 @@ enum AudioDownloadStage { preparing, downloading, processing }
 class AudioDownloadService {
   final http.Client _client = http.Client();
   final List<File> _tempFiles = [];
+  final Future<ApiResult<AudioUrlsResponse>> Function(String) _fetchAudioUrls;
+
+  AudioDownloadService({Future<ApiResult<AudioUrlsResponse>> Function(String)? fetchAudioUrls})
+      : _fetchAudioUrls = fetchAudioUrls ?? getConversationAudioSignedUrls;
 
   Future<File?> downloadAndCombineAudio(
     ServerConversation conversation, {
@@ -33,14 +37,14 @@ class AudioDownloadService {
       // the caller's download-failure handling reports it instead of silently
       // polling an empty answer for a minute.
       final deadline = DateTime.now().add(const Duration(seconds: 60));
-      var urlsResponse = switch (await getConversationAudioSignedUrls(conversation.id)) {
+      var urlsResponse = switch (await _fetchAudioUrls(conversation.id)) {
         ApiSuccess<AudioUrlsResponse>(:final data) => data,
         ApiFailure<AudioUrlsResponse>(:final problem) => throw problem,
       };
-      while (!urlsResponse.playbackReady && urlsResponse.files.isNotEmpty) {
+      while (!urlsResponse.playbackReady) {
         if (DateTime.now().isAfter(deadline)) break;
         await Future.delayed(Duration(milliseconds: urlsResponse.pollAfterMs ?? 3000));
-        urlsResponse = switch (await getConversationAudioSignedUrls(conversation.id)) {
+        urlsResponse = switch (await _fetchAudioUrls(conversation.id)) {
           ApiSuccess<AudioUrlsResponse>(:final data) => data,
           ApiFailure<AudioUrlsResponse>(:final problem) => throw problem,
         };

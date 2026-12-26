@@ -13,6 +13,7 @@ from models.time_zone_admission import is_schedulable_time_zone
 class SaveFcmTokenRequest(BaseModel):
     fcm_token: str
     time_zone: str
+    registration_order: int | None = Field(default=None, strict=True, ge=1, le=9007199254740991)
 
     @field_validator("time_zone")
     @classmethod
@@ -39,26 +40,12 @@ class SyncUserTimeZoneRequest(BaseModel):
         return stripped
 
 
+class RemoveFcmTokenRequest(BaseModel):
+    fcm_token: str = Field(min_length=1, max_length=4096)
+
+
 class FcmTokenResponse(BaseModel):
     status: str
-
-
-class SendNotificationRequest(BaseModel):
-    uid: str
-    title: str
-    body: str
-    data: dict = Field(default_factory=dict)
-
-
-class SendAppNotificationRequest(BaseModel):
-    aid: str
-    message: str
-    uid: str
-
-
-class UploadProfile(BaseModel):
-    bytes: List[List[int]]
-    duration: int
 
 
 class CreatePerson(BaseModel):
