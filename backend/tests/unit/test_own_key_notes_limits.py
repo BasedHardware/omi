@@ -91,3 +91,25 @@ def test_model_permit_is_shared_with_executor_and_expires_with_the_upload():
         assert take_unused_upload_attempt()
         with pytest.raises(RequestDeadlineExceeded):
             worker.run(claim_upload_model_call)
+
+
+def test_personal_upload_keeps_task_proposals_without_a_second_wake_word_model(monkeypatch):
+    from importlib import import_module
+    from unittest.mock import MagicMock
+
+    coordinator = import_module('utils.conversations.process_conversation')
+    conversation = MagicMock()
+    conversation.structured.action_items = [object()]
+    monkeypatch.setattr(coordinator, 'known_deleted', lambda *_: False)
+    monkeypatch.setattr(coordinator, 'filter_extracted_items', lambda _, items: items)
+    monkeypatch.setattr(coordinator, 'emit_product_event', MagicMock())
+    classify, propose = MagicMock(), MagicMock()
+    monkeypatch.setattr(coordinator.conversation_capture, 'prepare_wake_word_capture_gate', classify)
+    monkeypatch.setattr(coordinator.conversation_capture, 'process_conversation_before_legacy', propose)
+
+    with own_key_upload_budget(20):
+        coordinator._propose_action_items('uid', conversation, [], retryable=True)
+    classify.assert_not_called()
+    propose.assert_called_once_with('uid', conversation, None)
+    coordinator._propose_action_items('uid', conversation, [], retryable=True)
+    classify.assert_called_once()

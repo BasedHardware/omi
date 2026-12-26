@@ -182,3 +182,17 @@ def test_completed_normalized_to_bool(raw, expected_completed, expected_status):
     out = action_items.prepare_action_item_for_read(dict(raw))
     assert out['completed'] is expected_completed
     assert out['status'] == expected_status
+
+
+@pytest.mark.parametrize('filters', [{}, {'completed': False}, {'start_date': BASE - timedelta(days=1)}])
+def test_pages_of_many_open_tasks_cover_every_task_most_urgent_first(monkeypatch, filters):
+    """Document order runs against the due dates, so a page-sized prefix holds the least urgent tasks."""
+    count = 150
+    docs = [_Doc(f't{i:03d}', BASE, BASE + timedelta(days=count - i), completed=False) for i in range(count)]
+    db = MagicMock(name='db')
+    db.collection.return_value.document.return_value.collection.return_value = _Query(docs)
+    monkeypatch.setattr(action_items, 'db', db)
+
+    pages = [action_items.get_action_items('uid1', limit=50, offset=offset, **filters) for offset in (0, 50, 100)]
+
+    assert [item['id'] for page in pages for item in page] == [f't{i:03d}' for i in reversed(range(count))]
