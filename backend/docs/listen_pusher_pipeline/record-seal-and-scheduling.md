@@ -92,6 +92,49 @@ Closed metrics: `omi_record_audio_partial_reruns_total{phase,outcome}` on the CP
 `omi_record_audio_partial_finishes` by reason. Repair row/pass logs count partial separately from complete seals. The durable marker is the
 census.
 
+### Exact-membership repair hold
+
+The guard is disabled when both the expected revision and manifest are absent.
+When enabled, repair writers
+require an exact path list from the dedicated Secret named by
+`recordRepairHold.secretName`; `recordRepairHold.revision` must match the
+manifest's revision. Missing, malformed or mismatched input refuses the
+affected write. The hold checks exact `users/{uid}/conversations/{cid}` paths
+at the seal, no-job backfill, partial-finish, partial continuation and atomic
+continuation-admission boundaries. It adds no recording marker and emits no
+membership paths. Deleted and privacy-blocked rows retain their existing
+handling. Phone late-upload acceptance remains on its separate path.
+
+There is no time-based expiry. Release only individually cleared recordings
+with a new reviewed revision. For the Dec 23 incident, first fix the refusal
+and verify decoding and interior coverage, including raw-live files and
+confirmed pauses. Keep unexplained gaps pending and gaps of at least 30 seconds
+open for phone uploads. Release five clean recordings first. Check for one
+transcript per recording, no additional conversation or notification, and
+the remaining budget before expanding. The guard also covers producer seals, lease recovery, WAL wakes,
+orphan registration and native admission. Session custody, upload revisions
+and receipts continue. Recheck newly arrived bytes before each release.
+
+Only after independent approval, use a private Secret Manager version N of
+`record-repair-hold` with manifest revision string N. Mirror identical bytes
+to immutable Kubernetes Secret `record-repair-hold-N` under key
+`RECORD_REPAIR_HOLD_MANIFEST_JSON`. Set all four production Cloud Run
+`RECORD_REPAIR_HOLD_REVISION` values to N in the overlay. Compose binds
+the pinned secret, including on backend-integration. Set
+`recordRepairHold` enabled with revision N and that Kubernetes secret name
+in production values for batch-pipeline-worker, backend-listen, pusher
+and pushd serve. Run `python3 backend/deploy/compose_runtime_env.py` and
+repeat with `--check`. Overrides outside versioned values evade this check.
+Verify actual rendered bindings for the repair CronJob, sweeper, seal
+worker and all producers. Supply the same pair to any manual apply process.
+Never mount the manifest on the general batch worker.
+
+Validate the manifest privately before rollout. A broken pin can block
+unrelated transitions or prevent pushd startup. Verify matching revisions
+and no old replicas, in-flight jobs or unguarded manual writers before
+relying on any change. A matching stale pair passes local validation.
+Restore prior membership and repeat these checks to undo a release.
+
 Release order: keep `recordSealRules.partialEnabled=false` until every old pusher has drained. Roll pusher first; require rollout completion
 **and** an authoritative PodList with zero old-image pusher instances, including terminating ones. Roll all CPU admission/projection hosts
 and API, then the batch worker and repair image. Existing Jobs retain startup env, so wait for or stop every old/previously enabled repair
@@ -385,6 +428,10 @@ removes the staged upload files.
 - **Match rule.** A packet matches only by identity: equal (SHA-256, duration, size) to the live packet at a unique position placed by an
   anchor of four distinct consecutive digests or by one diagonal step from a placed neighbour, with placements strictly increasing and
   time-contiguous, and no live packet claimed twice.
+- **Near packs first.** The manifests of packs captured within 10 s of the uploaded files are read first. If every packet of every file is
+  there, no more than 10 s from its own time, the answer is `matched` (`near=True` in the log) and the rest of the record is not read. A gap,
+  a phone clock further off, the same bytes twice in the packs read, or a pack without capture times leads to the full read below, with the same
+  limits: if it does not finish, the phone keeps its file.
 - **Admitted audio only.** A live packet counts only inside the record jobs' admitted source slices, so audio dropped by overlap trimming
   never matches. `enforce` strictly requires the intake's `wal_duplicate_source_v1` attestation for the current record revision and units.
   `shadow` alone may derive slices from committed jobs' authenticated `OMIRECORD1` manifests.
@@ -424,7 +471,11 @@ switch (2026-11-17-drop-hold-regate.md).
 
 `listen_batch_producer` is server-owned metadata: version, producer token, origin, session binding, phase, lease expiry, hard boundary,
 drain proof, and optional fixed deadline. It contains no audio/transcript. Claim, renewal, drain release, quiet expiry and normal
-finalization conflict on the same parent document. Only the current token may publish audio bounds, close the archive, or release its lease.
+finalization conflict on the same parent document. Only the current token may close the archive or release its lease. A window that
+another socket of the same recording has already stored (a replaced connection, or a phone's native background socket) is accepted and
+receipted while the recording is open and not deleted. It moves the audio bounds only over a pause of at most 120 s with no other
+recording of the device and nothing deleted in between
+([2026-12-25-late-window-from-another-socket.md](changes/2026-12-25-late-window-from-another-socket.md)).
 A new socket never clears `server_batch_audio_closed`, a batch job ID, revision, generation or terminal status. Archive capture-session IDs
 keep each socket's packs immutable; custody ACKs still require their committed receipts.
 
@@ -432,5 +483,16 @@ Keep the rollout flag off until readers and every listen pod run the new revisio
 producer tokens, so mixed active revisions are unsafe. Rollback: switch off on new binaries, drain their active sockets, wait >120 seconds
 plus one observed reconciler period, verify zero marked in-progress rows, then roll back listen. Keep upgraded workers until outstanding
 finalization work drains.
+
+A phone that returns while its old connection still holds the recording waits instead of being refused at once:
+up to 10 s, or 15 s while that connection says it is closing, then 1013 as before. `LISTEN_PRODUCER_WAIT_ENABLED`
+(ops_kill, default on). It never shortens the holder's lease or takes over its token, and nothing is stored or
+acknowledged before the claim succeeds. Only sockets with a `Dart/` user agent may wait, because the app gives each
+packet to one socket; Android's background socket runs beside it and is refused at once. So is an app build before 1789,
+which may count sound as delivered once it is sent. A holder that received
+nothing for 5 s, asked through `listen_batch_producer.handover`, closes, stores its sound and releases, leaving
+`last_packet_at`. The claim refuses held packets (`overlap`) unless the exact holder it waited for released, drained,
+with its last packet and the stored end both before the new connection opened. At most 256 connections wait per
+process, holding at most 512 KiB each and 16 MiB together. See [the change note](changes/2026-12-25-reconnect-wait.md).
 Details, aggregate readback query and ramp:
 [change note](changes/2026-11-16-batch-reconnect-grace.md).

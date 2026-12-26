@@ -1822,6 +1822,11 @@ checks:
     triggers: [".github/scripts/resign_codemagic_bundle.py", ".github/scripts/test_resign_codemagic_bundle.py", ".github/workflows/android_resign_upload.yml", ".github/checks-manifest.yaml"]
     lanes: ["local", "ci"]
     reason: "the re-sign run holds the Play upload key in a public repository, so its main-only start, off-by-default upload, content comparison, full fingerprint check and key cleanup must stay pinned"
+  - id: android-upload-key-copy-contract
+    command: ["python3", ".github/scripts/test_copy_upload_key.py"]
+    triggers: [".github/scripts/copy_upload_key.py", ".github/scripts/test_copy_upload_key.py", ".github/scripts/resign_codemagic_bundle.py", ".github/scripts/test_resign_codemagic_bundle.py", ".github/workflows/android_upload_key_copy.yml", ".github/checks-manifest.yaml"]
+    lanes: ["local", "ci"]
+    reason: "the one-time copy handles the Play upload key in a public repository, so its production approval, main-only start, certificate check before any write, cleanup and silent logs must stay pinned until it is removed"
   - id: mobile-distribution-contract
     command: ["python3", ".github/scripts/test_mobile_distribution.py"]
     triggers: [".github/scripts/mobile_distribution.py", ".github/scripts/test_mobile_distribution.py", ".github/scripts/dispatch_mobile_internal_builds.py", ".github/scripts/test_dispatch_mobile_internal_builds.py", "codemagic.yaml", ".github/checks-manifest.yaml"]
@@ -2392,6 +2397,11 @@ checks:
     triggers: ["plugins/oauth/**", ".github/checks-manifest.yaml"]
     lanes: ["local", "ci"]
     reason: "oauth notion-crm callback used the raw uid as OAuth state, letting an attacker bind their own Notion grant under a victim uid (login CSRF); state must be HMAC-signed at issuance and verified before the token exchange"
+  - id: plugin-notion-crm-delivery-auth-tests
+    command: ["bash", "scripts/run-plugin-notion-crm-tests.sh"]
+    triggers: ["plugins/oauth/**", "plugins/plugin_transport_wire.py", "backend/utils/plugin_transport.py", "scripts/run-plugin-notion-crm-tests.sh", ".github/checks-manifest.yaml"]
+    lanes: ["local", "ci"]
+    reason: "the Notion CRM conversation webhook must bind its write to a verified Plugin Transport v2 delivery credential in enforce mode and only accept a counted legacy unsigned call in transition mode"
   - id: hive-update-task-status-tests
     command: ["python3", "plugins/omi-hive-app/test_update_task_status.py"]
     triggers: ["plugins/omi-hive-app/**", ".github/checks-manifest.yaml"]

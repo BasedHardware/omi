@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
+import 'package:permission_handler/permission_handler.dart';
 import 'package:provider/provider.dart';
 
 import 'package:omi/pages/apps/add_app.dart';
@@ -239,7 +240,11 @@ class _IntegrationsPageState extends State<IntegrationsPage> with WidgetsBinding
     if (_startingAuth) return;
     _startingAuth = true;
     try {
-      if (app == IntegrationApp.googleCalendar || app == IntegrationApp.deviceCalendar) {
+      if (app == IntegrationApp.googleCalendar ||
+          app == IntegrationApp.deviceCalendar &&
+              ValueMomentPaywall.mayReachPro(context, ProMoment.calendar) &&
+              !await ValueMomentPaywall.refused(Permission.calendarFullAccess)) {
+        if (!mounted) return;
         await ValueMomentPaywall.proMoment(context, ProMoment.calendar);
         if (!mounted) return;
       }

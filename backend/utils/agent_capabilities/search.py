@@ -13,6 +13,7 @@ from utils.agent_capabilities.session import serialized_bytes
 from utils.executors import db_executor, llm_executor, run_blocking
 from utils.memory.memory_service import MemoryService
 from utils.observability.fallback import record_fallback
+from utils.memory_search_coverage import track_search_coverage
 from utils.retrieval.action_item_lexical_search import lexical_search_action_item_ids
 from utils.retrieval.lexical_recall import MAX_POOL, plan_query
 
@@ -150,7 +151,6 @@ class OwnerSearch:
         query = request.vocabulary or request.query
         found = []
         skipped_refs = []
-        unavailable_refs = []
         counts = Counter(hydrated=0, failed_paths=0, unavailable=0, budget_exhausted=0, embedding_token_upper_bound=0)
         cursors = {}
         for collection in dict.fromkeys(canonical_collection(name) for name in request.collections):
@@ -202,14 +202,18 @@ class OwnerSearch:
                     refs = ['conversations/' + key for key in ids]
                 elif collection == 'memory_items' and query and request.mode == 'semantic':
                     counts['embedding_token_upper_bound'] += len(query.encode()) * 6
-                    hits = await run_blocking(
-                        llm_executor, MemoryService().search, self.uid, query, limit=request.limit
-                    )
+                    with track_search_coverage() as coverage:
+                        hits = await run_blocking(
+                            llm_executor, MemoryService().search, self.uid, query, limit=request.limit
+                        )
+                    counts['cut_short'] += not coverage.complete
                     refs = ['memory_items/' + hit.memory.id for hit in hits]
                 elif collection == 'action_items' and query and request.mode == 'semantic' and not pinecone_enabled():
-                    ids = await run_blocking(
-                        db_executor, lexical_search_action_item_ids, self.uid, query, limit=request.limit
-                    )
+                    with track_search_coverage() as coverage:
+                        ids = await run_blocking(
+                            db_executor, lexical_search_action_item_ids, self.uid, query, limit=request.limit
+                        )
+                    counts['cut_short'] += not coverage.complete
                     refs = ['action_items/' + key for key in ids if key]
                 elif collection == 'action_items' and query and request.mode == 'semantic':
                     counts['embedding_token_upper_bound'] += len(query.encode()) * 3
@@ -242,7 +246,6 @@ class OwnerSearch:
                             row = await self._projected(ref, request)
                             if row is None:
                                 counts['unavailable'] += 1
-                                unavailable_refs.append(ref)
                                 continue
                             loaded.append((ref, row))
                             if len(loaded) >= 40 or examined >= _HISTORY_SCAN_CAP:
@@ -265,7 +268,6 @@ class OwnerSearch:
                         row = await self._projected(ref, request)
                         if row is None:
                             counts['unavailable'] += 1
-                            unavailable_refs.append(ref)
                             continue
                     else:
                         row = rows[ref]
@@ -312,9 +314,8 @@ class OwnerSearch:
         return {
             'results': found[: request.limit],
             'skipped_refs': list(dict.fromkeys(skipped_refs)),
-            'unavailable_refs': list(dict.fromkeys(unavailable_refs)),
             'cursors': cursors,
             'counts': dict(counts),
-            'complete': counts['failed_paths'] == 0 and not skipped_refs,
+            'complete': counts['failed_paths'] == 0 and not counts['cut_short'] and not skipped_refs,
             'truncated': bool(skipped_refs),
         }

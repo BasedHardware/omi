@@ -337,7 +337,7 @@ class WalSyncs implements IWalSync {
 
   bool get hasLegacySdReadRejection => _usesLegacySdcard && _sdcardSync.hasReadRejection;
 
-  /// A user retry: the next [syncAll] reads the ring as a manual sync.
+  /// A user retry: the next [syncAll] reads the pendant as a manual sync.
   void prepareManualRetry() {
     _manualRetry = true;
     if (_usesLegacySdcard) _sdcardSync.prepareManualRetry();
@@ -733,7 +733,7 @@ class WalSyncs implements IWalSync {
         Logger.debug("WalSyncs: Phase 0 - Downloading ${storageMissing.length} multi-file storage files to phone");
         DebugLogManager.logInfo('Sync Phase 0: Multi-file storage sync', {'fw': fwVersion ?? ''});
         progress?.onWalSyncedProgress(0.0, phase: SyncPhase.downloadingFromDevice);
-        await _storageSync.syncAll(progress: progress);
+        await _storageSync.syncAll(progress: progress, manual: manual);
       }
     }
 

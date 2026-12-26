@@ -1226,8 +1226,9 @@ async def accept_upload(
             record_target=bool(target.get('record_lane_owner')),
             prior_content=bool(previous),
         )
-        if _refuses_python_intake(previous, decode, admission_store):
-            return _python_intake_refusal()
+        refused = _python_intake_refused_code(previous, decode, admission_store, conversation_id, target, routed)
+        if refused:
+            return _python_intake_refusal(refused)
         route_inputs = _upload_route_inputs(store, user, target, mode, seed, evidence)
         if route_inputs is None:
             return None
@@ -2209,7 +2210,7 @@ async def _repair_prior_upload(
     if previous.get('dispatch_protocol') == 'batch_v1' and previous.get('artifact_missing_units'):
         if python_intake_refused():
             # Go cannot repair a Python job; the client keeps its audio and retries.
-            return _python_intake_refusal()
+            return _python_intake_refusal('python_intake_refused' if decode is None else 'python_prior_content')
         # A fresh owner would lose batch checkpoint identities. Repair
         # only missing spans under the original content/job binding.
         from utils.batch_pipeline.artifact_reupload import restore_upload
@@ -2224,17 +2225,27 @@ def _expired_go_receipt(previous, repair_job_id) -> bool:
     return repair_job_id is None and previous.get('engine') == 'go' and previous.get('status') == 'go_session_receipt'
 
 
-def _refuses_python_intake(previous, decode, admission_store) -> bool:
+def _python_intake_refused_code(previous, decode, admission_store, conversation_id, target, routed) -> str | None:
     # Go never adopts content a prior owner holds; held and journal audio stays server-side
     # (cap hold defers, journal stays claimed) and the client keeps its audio and retries.
     # A helper keeps accept_upload under Pyright's code-flow complexity limit.
-    return bool(previous or decode is not None or admission_store is not None) and python_intake_refused()
+    if not (previous or decode is not None or admission_store is not None) or not python_intake_refused():
+        return None
+    if decode is not None and admission_store is None:
+        # A held file that intake would refuse even when the owner's other held files are taken.
+        if conversation_id and (not target or target.get('deleted')):
+            return 'go_missing_target'
+        if previous:
+            return 'python_prior_content'
+        if routed and not go_backfill.supports_target(conversation_id, target):
+            return 'go_unsupported_target'
+    return 'python_intake_refused'
 
 
-def _python_intake_refusal() -> JSONResponse:
+def _python_intake_refusal(code: str = 'python_intake_refused') -> JSONResponse:
     # Intentional (BATCH_PIPELINE_PYTHON_INTAKE_REFUSE): the rollout guard must not count it as an error.
-    designed_refusal.mark_designed_refusal('python_intake_refused')
-    return sync_unavailable_response('python_intake_refused')
+    designed_refusal.mark_designed_refusal(code)
+    return sync_unavailable_response(code)
 
 
 def _repair_owner_matches(ledger: dict, job_id: object) -> bool:

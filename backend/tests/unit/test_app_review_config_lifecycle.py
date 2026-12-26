@@ -40,7 +40,6 @@ def active_entry(
         'submitted_at': (NOW - timedelta(hours=1)).isoformat(),
         'expires_at': (expiry or NOW + timedelta(days=14)).isoformat(),
         'state': 'active',
-        'owns_hidden_version': True,
         'source': 'submission',
     }
     if code is not None:
@@ -56,10 +55,10 @@ def test_apple_review_states_keep_active_hide(state):
         'review_submission_entries': [active_entry('ios', '2.1.0')],
     }
 
-    updated, repairs, clears = lifecycle.reconcile_ios_config(config, version_states={'2.1.0': state}, now=NOW)
+    updated, clears = lifecycle.reconcile_ios_config(config, version_states={'2.1.0': state}, now=NOW)
 
     assert updated == config
-    assert (repairs, clears) == (0, 0)
+    assert clears == 0
 
 
 @pytest.mark.parametrize('state', ['PENDING_DEVELOPER_RELEASE', 'READY_FOR_SALE', 'REJECTED'])
@@ -70,32 +69,43 @@ def test_apple_terminal_states_clear_owned_hide_and_metadata(state):
         'review_submission_entries': [active_entry('ios', '2.1.0')],
     }
 
-    updated, repairs, clears = lifecycle.reconcile_ios_config(config, version_states={'2.1.0': state}, now=NOW)
+    updated, clears = lifecycle.reconcile_ios_config(config, version_states={'2.1.0': state}, now=NOW)
 
     assert updated['hidden_versions'] == ['legacy-version']
     assert updated['reviewer_uids'] == ['legacy-reviewer']
     assert updated['review_submission_entries'] == []
-    assert (repairs, clears) == (0, 1)
+    assert clears == 1
 
 
-def test_apple_reconciliation_repairs_missing_hide_and_does_not_extend_active_ttl():
-    existing = active_entry('ios', '2.1.0', expiry=NOW + timedelta(days=3))
-    config = {'hidden_versions': [], 'review_submission_entries': [existing]}
+@pytest.mark.parametrize('platform,code', [('ios', None), ('android', '412')])
+@pytest.mark.parametrize('entry_state', [None, 'active', 'expired'])
+def test_receipt_and_sweep_never_hide_a_version_in_review(monkeypatch, platform, code, entry_state):
+    legacy = ['1.0.547+20', '1.0.613']
+    entry = active_entry(platform, '2.1.0', code=code)
+    entry['state'] = entry_state
+    configs = {name: {'hidden_versions': list(legacy)} for name in lifecycle.PLATFORMS}
+    if entry_state is not None:
+        configs[platform]['review_submission_entries'] = [entry]
 
-    updated, repairs, clears = lifecycle.reconcile_ios_config(
-        config,
-        version_states={'2.1.0': 'IN_REVIEW', '2.2.0': 'WAITING_FOR_REVIEW'},
-        now=NOW,
-    )
+    def update(name, transform):
+        configs[name] = transform(configs[name])
+        return configs[name]
 
-    assert updated['hidden_versions'] == ['2.1.0', '2.2.0']
-    entries = updated['review_submission_entries']
-    assert entries[0]['expires_at'] == existing['expires_at']
-    assert entries[1]['source'] == 'reconciliation'
-    assert (repairs, clears) == (2, 0)
+    monkeypatch.setattr(lifecycle, '_firestore_config', lambda name: configs[name])
+    monkeypatch.setattr(lifecycle, '_update_config', update)
+    monkeypatch.setattr(lifecycle, '_now_utc', lambda: NOW)
+    monkeypatch.setattr(lifecycle, '_apple_versions', lambda: {'2.1.0': 'IN_REVIEW', '2.2.0': 'WAITING_FOR_REVIEW'})
+    monkeypatch.setattr(lifecycle, '_play_production_state', lambda: (set(), {'412': '2.1.0', '413': '2.2.0'}))
+
+    lifecycle.run_app_review_config_sweep(now=NOW)
+    accepted = lifecycle.submit_review_version(platform, '2.1.0', code)
+    lifecycle.run_app_review_config_sweep(now=NOW)
+
+    assert accepted['accepted'] is True
+    assert {name: config['hidden_versions'] for name, config in configs.items()} == {'ios': legacy, 'android': legacy}
 
 
-def test_expired_tombstone_prevents_l4_from_rehiding_long_review():
+def test_expired_record_is_not_hidden_again_during_a_long_review():
     expired = active_entry('ios', '2.1.0', expiry=NOW - timedelta(seconds=1))
     config = {
         'hidden_versions': ['2.1.0', 'manual'],
@@ -106,16 +116,13 @@ def test_expired_tombstone_prevents_l4_from_rehiding_long_review():
     assert count == 1
     assert expired_config['hidden_versions'] == ['manual']
     assert expired_config['review_submission_entries'][0]['state'] == 'expired'
-    reconciled, repairs, clears = lifecycle.reconcile_ios_config(
-        expired_config, version_states={'2.1.0': 'IN_REVIEW'}, now=NOW
-    )
+    reconciled, clears = lifecycle.reconcile_ios_config(expired_config, version_states={'2.1.0': 'IN_REVIEW'}, now=NOW)
     assert reconciled == expired_config
-    assert (repairs, clears) == (0, 0)
+    assert clears == 0
 
 
 def test_ttl_expires_an_adopted_preexisting_hide_but_preserves_unmatched_legacy_hides():
     entry = active_entry('ios', '2.1.0', expiry=NOW - timedelta(seconds=1))
-    entry['owns_hidden_version'] = False  # persisted by the earlier implementation
     config = {
         'hidden_versions': ["2.1.0+22", 'old-ios-version'],
         'review_submission_entries': [entry],
@@ -146,95 +153,110 @@ def test_play_production_version_code_clears_hide_and_preserves_manual_entry():
         'review_submission_entries': [active_entry('android', '3.0.0', code='412')],
     }
 
-    updated, repairs, clears = lifecycle.reconcile_android_config(config, production_codes={'412'})
+    updated, clears = lifecycle.reconcile_android_config(config, production_codes={'412'})
 
     assert updated['hidden_versions'] == ['legacy-android']
     assert updated['review_submission_entries'] == []
-    assert (repairs, clears) == (0, 1)
+    assert clears == 1
 
 
 def test_existing_hide_is_removed_when_ios_version_becomes_live_without_a_lifecycle_entry():
     config = {"hidden_versions": ["2.1.0+22", "unmatched-legacy"]}
 
-    updated, repairs, clears = lifecycle.reconcile_ios_config(
-        config, version_states={"2.1.0": "READY_FOR_SALE"}, now=NOW
-    )
+    updated, clears = lifecycle.reconcile_ios_config(config, version_states={"2.1.0": "READY_FOR_SALE"}, now=NOW)
 
     assert updated["hidden_versions"] == ["unmatched-legacy"]
-    assert (repairs, clears) == (0, 1)
+    assert clears == 1
 
 
-def test_android_missing_hide_is_repaired_while_code_is_not_on_production():
-    config = {
-        'hidden_versions': [],
-        'review_submission_entries': [active_entry('android', '3.0.0', code='412')],
-    }
+@pytest.mark.parametrize('replacement_recorded', [False, True])
+def test_android_completed_old_build_does_not_clear_a_pending_replacement_hide(replacement_recorded):
+    entries = [active_entry('android', '3.0.0', code='412')]
+    if replacement_recorded:
+        entries.append(active_entry('android', '3.0.0', code='413'))
+    config = {'hidden_versions': ['3.0.0'], 'review_submission_entries': entries}
 
-    updated, repairs, clears = lifecycle.reconcile_android_config(config, production_codes={'999'})
-
-    assert updated['hidden_versions'] == ['3.0.0']
-    assert updated['review_submission_entries'] == config['review_submission_entries']
-    assert (repairs, clears) == (1, 0)
-
-
-def test_android_first_sight_pending_production_code_creates_bounded_hide():
-    updated, repairs, clears = lifecycle.reconcile_android_config(
-        {},
-        production_codes=set(),
-        pending_versions_by_code={'412': '3.0.0'},
-        now=NOW,
-    )
-
-    assert updated['hidden_versions'] == ['3.0.0']
-    assert updated['review_submission_entries'] == [
-        {
-            'platform': 'android',
-            'version': '3.0.0',
-            'version_code': '412',
-            'submitted_at': NOW.isoformat().replace('+00:00', 'Z'),
-            'expires_at': (NOW + timedelta(days=14)).isoformat().replace('+00:00', 'Z'),
-            'state': 'active',
-            'owns_hidden_version': True,
-            'source': 'reconciliation',
-        }
-    ]
-    assert (repairs, clears) == (1, 0)
-
-
-def test_android_completed_old_build_does_not_clear_a_pending_replacement_hide():
-    config = {
-        'hidden_versions': ['3.0.0'],
-        'review_submission_entries': [active_entry('android', '3.0.0', code='412')],
-    }
-
-    updated, repairs, clears = lifecycle.reconcile_android_config(
-        config,
-        production_codes={'412'},
-        pending_versions_by_code={'413': '3.0.0'},
-        now=NOW,
+    updated, clears = lifecycle.reconcile_android_config(
+        config, production_codes={'412'}, pending_versions_by_code={'413': '3.0.0'}, now=NOW
     )
 
     assert updated['hidden_versions'] == ['3.0.0']
     assert [(entry['version_code'], entry['state']) for entry in updated['review_submission_entries']] == [
         ('413', 'active')
     ]
-    assert (repairs, clears) == (1, 0)
+    assert clears == 0
 
 
-def test_android_first_sight_does_not_recreate_an_expired_tombstone():
-    tombstone = active_entry('android', '3.0.0', code='412')
-    tombstone['state'] = 'expired'
-    config = {'hidden_versions': [], 'review_submission_entries': [tombstone]}
+def test_listed_hide_without_a_receipt_still_clears_when_its_android_build_completes():
+    config = {'hidden_versions': ['3.0.0+413', 'legacy']}
 
-    updated, repairs, clears = lifecycle.reconcile_android_config(
-        config,
-        production_codes=set(),
-        pending_versions_by_code={'412': '3.0.0'},
-        now=NOW,
+    pending, _ = lifecycle.reconcile_android_config(
+        config, production_codes=set(), pending_versions_by_code={'413': '3.0.0'}, now=NOW
+    )
+    completed, clears = lifecycle.reconcile_android_config(pending, production_codes={'413'}, now=NOW)
+
+    assert pending['hidden_versions'] == ['3.0.0+413', 'legacy']
+    assert completed['hidden_versions'] == ['legacy']
+    assert completed['review_submission_entries'] == []
+    assert clears == 1
+
+
+def test_hide_listed_by_hand_after_the_sweep_clears_when_its_android_build_completes():
+    swept, _ = lifecycle.reconcile_android_config(
+        {'hidden_versions': ['legacy']}, production_codes=set(), pending_versions_by_code={'413': '3.0.0'}, now=NOW
+    )
+    by_hand = {**swept, 'hidden_versions': ['legacy', '3.0.0']}
+    completed, clears = lifecycle.reconcile_android_config(by_hand, production_codes={'413'}, now=NOW)
+
+    assert swept['hidden_versions'] == ['legacy']
+    assert completed['hidden_versions'] == ['legacy']
+    assert completed['review_submission_entries'] == []
+    assert clears == 1
+
+
+@pytest.mark.parametrize('state', ['expired', 'unknown'])
+def test_other_records_do_not_stop_a_listed_ios_hide_from_expiring(state):
+    version = '2.1.0+22' if state == 'expired' else '2.1.0'
+    other = {**active_entry('ios', version), 'state': state}
+    config = {'hidden_versions': ['2.1.0'], 'review_submission_entries': [other]}
+
+    tracked, _ = lifecycle.reconcile_ios_config(config, version_states={'2.1.0': 'IN_REVIEW'}, now=NOW)
+    expired, count = lifecycle.expire_config_entries(tracked, now=NOW + timedelta(days=14))
+
+    assert tracked['hidden_versions'] == ['2.1.0']
+    assert expired['hidden_versions'] == []
+    assert count == 1
+
+
+@pytest.mark.parametrize('replacement_recorded', [False, True])
+def test_expired_android_record_clears_its_hide_and_a_pending_replacement_does_not_restore_it(replacement_recorded):
+    entries = [active_entry('android', '3.0.0', code='412', expiry=NOW)]
+    if replacement_recorded:
+        entries.append(active_entry('android', '3.0.0', code='413', expiry=NOW + timedelta(days=5)))
+    config = {'hidden_versions': ['3.0.0', 'legacy'], 'review_submission_entries': entries}
+
+    expired, count = lifecycle.expire_config_entries(config, now=NOW)
+    swept, _ = lifecycle.reconcile_android_config(
+        expired, production_codes=set(), pending_versions_by_code={'413': '3.0.0'}, now=NOW
     )
 
-    assert updated == config
-    assert (repairs, clears) == (0, 0)
+    assert count == 1
+    assert expired['hidden_versions'] == ['legacy']
+    assert swept['hidden_versions'] == ['legacy']
+
+
+def test_listed_hide_without_a_receipt_still_expires_during_ios_review():
+    config = {'hidden_versions': ['2.1.0', 'legacy']}
+
+    tracked, _ = lifecycle.reconcile_ios_config(config, version_states={'2.1.0': 'IN_REVIEW'}, now=NOW)
+    later = NOW + timedelta(days=13)
+    again, _ = lifecycle.reconcile_ios_config(tracked, version_states={'2.1.0': 'IN_REVIEW'}, now=later)
+    expired, count = lifecycle.expire_config_entries(again, now=NOW + timedelta(days=14))
+
+    assert tracked['hidden_versions'] == ['2.1.0', 'legacy']
+    assert again == tracked
+    assert expired['hidden_versions'] == ['legacy']
+    assert count == 1
 
 
 def test_submission_ttl_is_fourteen_days_and_existing_fields_survive():
@@ -251,7 +273,7 @@ def test_submission_ttl_is_fourteen_days_and_existing_fields_survive():
     entry = updated['review_submission_entries'][0]
     assert entry['expires_at'] == (NOW + timedelta(days=14)).isoformat().replace('+00:00', 'Z')
     assert entry['version_code'] == '412'
-    assert updated['hidden_versions'] == ['legacy', '3.0.0']
+    assert updated['hidden_versions'] == ['legacy']
     assert updated['reviewer_uids'] == ['reviewer']
     assert updated['other'] == 'kept'
 
@@ -266,7 +288,7 @@ def test_submission_adopts_a_preexisting_build_qualified_hide_for_its_semantic_v
     )
 
     assert updated["hidden_versions"] == ["2.1.0+22", "unmatched-legacy"]
-    assert updated["review_submission_entries"][0]["owns_hidden_version"] is True
+    assert updated["review_submission_entries"][0]["state"] == "active"
 
 
 def test_replayed_receipt_does_not_extend_an_active_submission_lease():
@@ -277,7 +299,6 @@ def test_replayed_receipt_does_not_extend_an_active_submission_lease():
 
     row = updated["review_submission_entries"][0]
     assert row["expires_at"] == existing["expires_at"]
-    assert row["owns_hidden_version"] is True
 
 
 def test_new_android_build_receipt_gets_a_full_lease():
@@ -371,7 +392,7 @@ def test_store_api_failures_still_run_ttl_and_keep_unexpired_hides(monkeypatch):
 
     summary = lifecycle.run_app_review_config_sweep(now=NOW)
 
-    assert summary == {'expired': 1, 'repaired': 0, 'cleared': 0, 'store_errors': 2}
+    assert summary == {'expired': 1, 'cleared': 0, 'store_errors': 2}
     assert configs['ios']['hidden_versions'] == ['2.1.0']
     assert configs['android']['hidden_versions'] == []
     assert configs['android']['review_submission_entries'][0]['state'] == 'expired'
@@ -485,13 +506,11 @@ def test_clearing_one_build_qualified_hide_preserves_other_builds():
         "review_submission_entries": [active_entry("ios", "2.1.0+22")],
     }
 
-    updated, repairs, clears = lifecycle.reconcile_ios_config(
-        config, version_states={"2.1.0+22": "READY_FOR_SALE"}, now=NOW
-    )
+    updated, clears = lifecycle.reconcile_ios_config(config, version_states={"2.1.0+22": "READY_FOR_SALE"}, now=NOW)
 
     assert updated["hidden_versions"] == ["2.1.0+23"]
     assert updated["review_submission_entries"] == []
-    assert (repairs, clears) == (0, 1)
+    assert clears == 1
 
 
 def test_play_reader_uses_only_production_track_and_deletes_temporary_edit(monkeypatch):
@@ -553,24 +572,21 @@ def test_play_reader_uses_only_production_track_and_deletes_temporary_edit(monke
             "hidden_versions": [version],
             "review_submission_entries": [active_entry("android", version, code=code)],
         }
-        held_after_sweep, repairs, clears = lifecycle.reconcile_android_config(
-            held_config,
-            production_codes=codes,
-            pending_versions_by_code={code: version},
-            now=NOW,
+        held_after_sweep, clears = lifecycle.reconcile_android_config(
+            held_config, production_codes=codes, pending_versions_by_code={code: version}
         )
         assert held_after_sweep["hidden_versions"] == [version]
-        assert (repairs, clears) == (0, 0)
+        assert clears == 0
     completed_config = {
         "hidden_versions": ["3.0.2"],
         "review_submission_entries": [active_entry("android", "3.0.2", code="411")],
     }
-    completed_after_sweep, repairs, clears = lifecycle.reconcile_android_config(
-        completed_config, production_codes=codes, pending_versions_by_code={}, now=NOW
+    completed_after_sweep, clears = lifecycle.reconcile_android_config(
+        completed_config, production_codes=codes, pending_versions_by_code={}
     )
     assert completed_after_sweep["hidden_versions"] == []
     assert completed_after_sweep["review_submission_entries"] == []
-    assert (repairs, clears) == (0, 1)
+    assert clears == 1
     assert len(session.calls) == 3
     assert '/tracks/production' in session.calls[1][1]
     assert '/tracks/internal' not in str(session.calls)
@@ -704,7 +720,7 @@ def test_alert_rules_cover_lifecycle_events_and_dead_sweeper():
     assert f'reason=~"{expected_reasons}"' in page['annotations']['threshold']
     assert "[3h])) >= bool 3" in expression
     assert ">= 3" in page['annotations']['threshold']
-    assert "reconciliation_repair" not in expression and "live_hide_cleared" not in expression
+    assert "live_hide_cleared" not in expression
     deadman = rules['omi-app-review-config-sweep-silent']
     assert deadman['isPaused']
     assert deadman['noDataState'] == 'Alerting'

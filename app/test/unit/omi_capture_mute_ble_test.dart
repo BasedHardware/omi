@@ -14,6 +14,7 @@ import 'package:omi/gen/pigeon_communicator.g.dart';
 import 'package:omi/services/bridges/ble_bridge.dart';
 import 'package:omi/services/devices.dart';
 import 'package:omi/services/devices/connectors/omi_connection.dart';
+import 'package:omi/services/devices/models.dart';
 import 'package:omi/services/devices/transports/device_transport.dart';
 import 'package:omi/services/devices/transports/native_ble_transport.dart';
 import 'package:omi/services/wals/ring_custody_diagnostics.dart';
@@ -80,7 +81,9 @@ class _MuteTransport extends DeviceTransport {
   Future<void> writeCharacteristic(String serviceUuid, String characteristicUuid, List<int> data) async {
     if (writeError != null) throw writeError!;
     writes.add((serviceUuid, characteristicUuid, List<int>.from(data)));
-    if (acceptWrite) muteValue = List<int>.from(data);
+    if (acceptWrite && characteristicUuid == OmiDeviceConnection.settingsMuteCharacteristicUuid) {
+      muteValue = List<int>.from(data);
+    }
   }
 
   @override
@@ -365,6 +368,59 @@ void main() {
         ..onPhysicalConnectionEstablished();
       reply.complete([0]);
       expect(await pending, isNull);
+    });
+
+    test('a mute reading is a pendant answer, proven old firmware, or unknown', () async {
+      final transport = _InfoTransport();
+      final connection = _connection(transport)..onPhysicalConnectionEstablished();
+      expect(await connection.readCaptureMute(), CaptureMuteReading.muted);
+      transport.muteValue = [0];
+      expect(await connection.readCaptureMute(), CaptureMuteReading.recording);
+      for (final malformed in [
+        <int>[],
+        <int>[2],
+        <int>[1, 0]
+      ]) {
+        transport.muteValue = malformed;
+        expect(await connection.readCaptureMute(), CaptureMuteReading.unknown);
+      }
+      final old = _connection(_InfoTransport(features: OmiFeatures.micGain))..onPhysicalConnectionEstablished();
+      expect(await old.readCaptureMute(), CaptureMuteReading.unsupported);
+    });
+
+    test('a pendant known as old firmware from an earlier link is unknown until this link says so', () async {
+      final transport = _InfoTransport()
+        ..featureReadFailures = 2
+        ..infoBytes = 41;
+      await LegacyPauseWindowStore.recordKnownLegacyDevice(SharedPreferencesUtil.rawPreferences, transport.deviceId,
+          isLegacy: true);
+      final connection = _connection(transport)..onPhysicalConnectionEstablished();
+      expect(await connection.readCaptureMute(), CaptureMuteReading.unknown);
+    });
+
+    test('a reading belongs to one physical link', () async {
+      final connection = _connection(_InfoTransport())..onPhysicalConnectionEstablished();
+      final link = connection.physicalLink;
+      expect(connection.physicalLink, link);
+      connection.onPhysicalConnectionLost();
+      final away = connection.physicalLink;
+      expect(away, isNot(link));
+      connection.onPhysicalConnectionEstablished();
+      expect(connection.physicalLink, isNot(link));
+      expect(connection.physicalLink, isNot(away));
+    });
+
+    test('a request withdrawn while the features were read is not written', () async {
+      final reply = Completer<List<int>>();
+      final transport = _InfoTransport()..pendingFeatures = reply;
+      final connection = _connection(transport)..onPhysicalConnectionEstablished();
+      var wanted = true;
+      final pending = connection.setCaptureMuted(true, stillWanted: () => wanted);
+      await Future<void>.delayed(Duration.zero);
+      wanted = false;
+      reply.complete([0, 4, 0, 0]);
+      await expectLater(pending, throwsStateError);
+      expect(transport.muteWrites, 0);
     });
 
     test('an established link that drops cannot resume even if the transport still answers', () async {
