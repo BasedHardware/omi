@@ -121,6 +121,9 @@ LIVE_GAP_SECONDS = Counter(
     'Seconds of those files; part=lost is what the live lane lacks, and stays 0 for a file that was not compared',
     ['outcome', 'part'],
 )
+LIVE_GAP_ADMITTED = Counter(
+    'omi_held_content_live_gap_admitted', 'Files with outcome=missing taken in as their own recording'
+)
 BACKLOG_CHOICE_SOURCES = ('manual', 'trial', 'conversion')
 RELEASE_DECISIONS = (
     'granted',
@@ -340,6 +343,10 @@ def record_live_gap(outcome: str, seconds: float, lost: float) -> None:
     _inc(LIVE_GAP_FILES, outcome=label)
     _inc(LIVE_GAP_SECONDS, seconds, outcome=label, part='all')
     _inc(LIVE_GAP_SECONDS, lost, outcome=label, part='lost')
+
+
+def record_live_gap_admitted() -> None:
+    _inc(LIVE_GAP_ADMITTED)
 
 
 def record_release(decision: str) -> None:

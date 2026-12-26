@@ -161,7 +161,7 @@ async def admit_held(uid: str, snapshot: Any, row: Mapping[str, Any]) -> HeldAdm
         capture_at = float(meta['timestamp'])
         decoder = HeldDecoder(uid, path, capture_at, meta, legacy=wav_units)
         period = funded_processing.period_id()
-        response = await intake.accept_upload(
+        upload = dict(
             backfill=Backfill(content_id, period, backlog_release.source.get() or ''),
             uid=uid,
             job_id=content_id[:32],
@@ -176,16 +176,36 @@ async def admit_held(uid: str, snapshot: Any, row: Mapping[str, Any]) -> HeldAdm
             source=meta['source'],
             # The owner's processing choice funded this audio; it is not re-locked.
             should_lock=False,
-            conversation_id=meta.get('target_conversation_id'),
-            client_device_id=meta.get('client_device_id'),
             client_platform=meta.get('client_platform'),
-            intake_context={'origin': 'cap_hold', 'recording_session_id': meta.get('recording_session_id')},
-            decode=decoder,
             usage_period=period,
+        )
+        context = {'origin': 'cap_hold', 'recording_session_id': meta.get('recording_session_id')}
+        target = meta.get('target_conversation_id')
+        response = await intake.accept_upload(
+            **upload,
+            conversation_id=target,
+            client_device_id=meta.get('client_device_id'),
+            intake_context=context,
+            decode=decoder,
         )
         if _live_lane_owns(response):
             start = capture_at - (meta.get('early_capture_offset') or 0.0)
-            await held_live_gap.look(uid, meta.get('target_conversation_id'), path, start)
+            on_go = _branch(response) == 'go_record_target'
+
+            async def admit(decode):
+                # Without a device Go starts a new conversation. With one it would look for the recording that
+                # covers these minutes and add the words to the live lane's own. Intake still refuses the file
+                # when the person deleted that recording.
+                return await intake.accept_upload(
+                    **upload,
+                    conversation_id=None,
+                    client_device_id=None,
+                    intake_context={**context, 'capture_source_conversation_id': target},
+                    decode=decode,
+                )
+
+            taken = await held_live_gap.stand_alone(uid, target, content_id, path, start, decoder, on_go, admit)
+            response = taken or response
     finally:
         await run_blocking(storage_executor, directory.cleanup)
     if decoder.all_covered and response is not None and response.status_code == 200:

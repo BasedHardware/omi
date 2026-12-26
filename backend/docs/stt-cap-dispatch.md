@@ -545,17 +545,21 @@ Nobody transcribes such a hold later, so its words exist only if the live lane s
 `utils/batch_pipeline/held_live_gap.py` compares the file with the lane's `chunk_spans` and counts the answer in
 `omi_held_content_live_gap_files_total{outcome}` and `omi_held_content_live_gap_seconds_total{outcome,part}`:
 
-| `outcome` | Meaning |
-|---|---|
-| `missing` | closed for an hour, and the lane has under 20% of the file |
-| `partly` | the lane has 20% to under 80% |
-| `covered` | the lane has 80% or more |
-| `not_closed` | still recording, uploading or just finished |
-| `gone` | deleted or merged into another conversation |
-| `on_hold` | locked, deferred, retained, or the account is on legal hold |
-| `unproven` | partial or discarded recording, no stored spans, or a failed read |
+| `outcome` | Meaning | What happens |
+|---|---|---|
+| `missing` | closed for an hour, and the lane has under 20% of the file | admitted as its own recording, on Go only |
+| `partly` | the lane has 20% to under 80% | passed over |
+| `covered` | the lane has 80% or more | passed over |
+| `not_closed` | still recording, uploading or just finished | passed over |
+| `gone` | deleted or merged into another conversation | passed over |
+| `on_hold` | locked, deferred, retained, or the account is on legal hold | passed over |
+| `unproven` | partial or discarded recording, no stored spans, or a failed read | passed over |
 
-The count changes nothing for the file: it is passed over either way. `part="lost"` is the seconds the lane lacks.
+`HELD_LIVE_GAP_ADMIT=off` passes every file over again. `part="lost"` is the seconds the lane lacks.
+
+An admitted file keeps its content id and its reservation, so a repeat finds the first receipt. Minutes the lane has,
+plus one second on each side, are cut out before the upload, so they are neither written nor charged twice. The file
+goes in without a device: with one, Go would add its words to the live lane's own recording.
 
 Nothing erases a passed-over hold by age. It is judged again when the owner's next choice starts: a tap, an upgrade,
 or the month's roll of a release that is still running. A release that ended does not start again by itself.

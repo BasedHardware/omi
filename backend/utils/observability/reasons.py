@@ -498,7 +498,7 @@ class HeldLiveGapOutcome(StrEnum):
     UNKNOWN = 'unknown'
     COVERED = 'covered'
     PARTLY = 'partly'
-    # Under 20% of the file: nobody has these words.
+    # The only answer that may be admitted as its own recording.
     MISSING = 'missing'
     NOT_CLOSED = 'not_closed'
     GONE = 'gone'

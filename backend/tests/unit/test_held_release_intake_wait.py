@@ -268,7 +268,8 @@ async def test_an_accepted_upgrade_is_taken_while_the_release_waits(release):
     assert release.choice['intake_wait']['count'] == len(release.checked) == 1
 
 
-async def test_a_file_whose_conversation_the_live_lane_owns_does_not_block_the_next_one(release):
+async def test_a_file_whose_conversation_the_live_lane_owns_does_not_block_the_next_one(release, monkeypatch):
+    monkeypatch.setattr('utils.batch_pipeline.go_backfill.receipt', lambda uid, content_id: {'found': False})
     release.live_owned.add('newest')
     release.pins['engine'] = 'go'
     await release.sweep(10 * MINUTE)
