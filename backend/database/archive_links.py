@@ -9,7 +9,8 @@ from google.api_core.exceptions import AlreadyExists, NotFound
 from google.api_core.retry import Retry
 
 from config.policy import kill_switch
-from database._client import get_firestore_client
+from database._client import get_firestore_client, run_in_transaction
+from database.legal_holds import external_write_fence
 from database.sync_content_documents import LEDGER_RETENTION_DAYS
 from utils.sync.stage import collection_name, current_stage
 
@@ -36,6 +37,49 @@ def pending(client, uid, content):
     return collection(client).document(key('upload', uid, content))
 
 
+LINK_LIMIT = 500
+
+
+def open_paths(uid, *, firestore_client=None):
+    work = collection(firestore_client if firestore_client is not None else get_firestore_client())
+    paths = set()
+    query = work.where(filter=firestore.FieldFilter('owner', '==', uid)).limit(LINK_LIMIT)
+    for index, snapshot in enumerate(query.stream(timeout=2, retry=None), 1):
+        row = snapshot.to_dict()
+        if index == LINK_LIMIT or row['owner'] != uid:
+            return None
+        if row['state'] in ('missed', 'covered') and row.get('path') and 'paths' not in row:
+            continue
+        if row['state'] not in ('waiting', 'ready', 'unresolved'):
+            return None
+        names = row['paths']
+        if (
+            not isinstance(names, list)
+            or not names
+            or not all(
+                isinstance(n, str) and n.startswith((f'raw-mobile-batch/{uid}/', f'raw-sync/{uid}/')) for n in names
+            )
+        ):
+            return None
+        # Registration and productive transitions count. Polls that only move due do not.
+        activity = max(row.get(k, 0) for k in ('registered', 'since', 'ready_at', 'published_at'))
+        declined = row['state'] == 'waiting' and row.get('wait_reason') in (
+            'deferred_open_record',
+            'audio_coverage_unproven',
+            'record_jobs_missing',
+            'record_capture_conflict',
+        )
+        if 'generation' in row and (type(row['generation']) is not int or row['generation'] <= 0):
+            return None
+        if not 0 < activity <= time.time() - (7 if declined else 14) * 86400:
+            paths.update(names)
+    return paths
+
+
+def cleanup_enabled():
+    return kill_switch('AUDIO_LINK_CLEANUP_ENABLED', log=False)
+
+
 def register(uid, content, path, hint, *, firestore_client=None):
     if not enabled():
         return
@@ -56,13 +100,23 @@ def register(uid, content, path, hint, *, firestore_client=None):
     now = time.time()
     expiry = now + LEDGER_RETENTION_DAYS * 86400
     initial = {**fields, 'since': now, 'waiting_since': now, 'expiry': expiry, 'waiting_expiry': expiry}
+    patch = {k: v for k, v in fields.items() if k != 'state'}
+    patch['due'] = firestore.Minimum(fields['due'])
+    if cleanup_enabled():
+
+        def write(tx):
+            with external_write_fence(uid, firestore_client=client, transaction=tx):
+                if ref.get(transaction=tx).exists:
+                    tx.update(ref, {**patch, 'wait_reason': firestore.DELETE_FIELD})
+                else:
+                    tx.create(ref, initial)
+
+        return run_in_transaction(client, write)
     try:
         ref.create(initial, timeout=5, retry=_REGISTER_RETRY)
     except AlreadyExists:
         # Replays cannot discard a terminal result or reset the oldest age.
         try:
-            patch = {k: v for k, v in fields.items() if k != 'state'}
-            patch['due'] = firestore.Minimum(fields['due'])
             ref.update(patch, timeout=5, retry=_REGISTER_RETRY)
         except NotFound:
             # Delivery retired it between create and update. A concurrent
@@ -225,6 +279,7 @@ def publish(transaction, rows, result, previous=None, *, partial=False, complete
         fields: dict = {
             'due': time.time(),
             'state': 'ready',
+            'published_at': time.time(),
             'partial': partial,
             'offset': 0,
             'empty': proof == 'empty',

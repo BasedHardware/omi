@@ -154,6 +154,11 @@ POST_WINDOW_CENSUS_OBSERVED_AT = Gauge(
 )
 
 
+ORIGINAL_DECISIONS = Counter('omi_sync_original_cleanup_total', 'Archive cleanup decisions', ['outcome'])
+ORIGINAL_STOCK = Gauge('omi_sync_original_cleanup_records', 'Archive cleanup records', ['state'])
+ORIGINAL_AGE = Gauge('omi_sync_original_cleanup_oldest_seconds', 'Oldest open archive cleanup age')
+
+
 SESSION_AUDIO_PURGE_PASSES = Counter(
     'omi_go_session_audio_purge_passes_total',
     'Dispatcher passes over the audio erasures owed by deletes and Go playable-audio saves, by whether one was overdue',
@@ -171,6 +176,15 @@ def observe_session_audio_overdue(collection, now) -> None:
     try:
         late = collection.where(filter=FieldFilter('overdue_at', '<=', now)).limit(1)
         result = 'overdue' if list(late.stream(timeout=5, retry=None)) else 'clear'
+        active = collection.order_by('original_open')
+        oldest = next(iter(active.limit(1).stream(timeout=5, retry=None)), None)
+        age = (now - oldest.get('original_open')).total_seconds() if oldest else 0
+        ORIGINAL_AGE.set(max(0, age))
+        if age >= 86400:
+            result = 'overdue'
+        shared = collection.where(filter=FieldFilter('last_outcome', '==', 'shared'))
+        for label, query in [('open', active), ('shared', shared)]:
+            ORIGINAL_STOCK.labels(label).set(query.count().get(timeout=5, retry=None)[0][0].value)
     except Exception as error:  # noqa: BLE001 - a failed count is counted and must not stop the dispatch
         logger.warning('session audio purge check unavailable error_type=%s', type(error).__name__)
     SESSION_AUDIO_PURGE_PASSES.labels(result).inc()

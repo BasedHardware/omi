@@ -248,7 +248,7 @@ def _dispatch(snapshot: Any, collection: str, counts: dict[str, int]) -> bool:
     if purge_jobs.lease_held(row):
         counts['skipped'] += 1  # a run owns it; claim_dispatch would refuse too
         return False
-    previous = int(row.get('generation') or 0)
+    previous = purge_jobs.dispatch_generation(row)
     if previous and _task_pending(job, previous, kind, counts):
         # That task will run this generation; a new one would only queue behind it.
         purge_jobs.defer(

@@ -2853,6 +2853,7 @@ def erase_accepted_conversation(uid: str, conversation_id: str, audio_source_ids
             kwargs = {
                 **kwargs,
                 'source_ids': known + [source for source in audio_source_ids if source not in known],
+                'owner_delete': True,
                 'keep_shared_originals': released_audio_purge_paused(),
             }
         func(*args, **kwargs)
@@ -2868,7 +2869,11 @@ def _delete_privacy_audio_after_response(
 
     try:
         delete_privacy_conversation_audio(
-            uid, conversation_id, source_ids=source_ids, keep_shared_originals=released_audio_purge_paused()
+            uid,
+            conversation_id,
+            source_ids=source_ids,
+            owner_delete=True,
+            keep_shared_originals=released_audio_purge_paused(),
         )
     except LegalHoldActive:
         # Keep the merge donors after the primary row is gone. The runner can
@@ -3040,7 +3045,11 @@ def _delete_conversation_under_gate(
 
             try:
                 delete_privacy_conversation_audio(
-                    uid, conversation_id, source_ids=source_ids, keep_shared_originals=released_audio_purge_paused()
+                    uid,
+                    conversation_id,
+                    source_ids=source_ids,
+                    owner_delete=True,
+                    keep_shared_originals=released_audio_purge_paused(),
                 )
             except StoragePrefixPurgeError as error:
                 logger.error(

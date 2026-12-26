@@ -1082,3 +1082,15 @@ source revisions, prompt, [language](changes/2026-12-09-v3-outline-output-langua
 Keep up to 16 displaced results (32 KiB) inside the encrypted 128-row lease cache, first to evict.
 `off` skips replay and drops reserve rows on the next successful pass. Count hits separately from
 [model dispatches](changes/2026-12-10-v3-outline-call-attribution.md). A miss can still stop at admission.
+
+### Archive link cleanup
+
+`AUDIO_LINK_CLEANUP_ENABLED` defaults on. Registration joins the account fence in its transaction.
+Owner deletes revisit matching originals after pending archive delivery. Re-registration and result
+publication refresh the activity clock. Explicitly deferred uploads use the phone retry window.
+Other uploads use the longer custody window. Shared work stays outside dispatch and overdue scans.
+Turning the switch off restores inline cleanup and registration while existing queue records continue.
+
+Use daily increases of `omi_sync_original_cleanup_total` by outcome and the latest
+`omi_sync_original_cleanup_records` by state and `omi_sync_original_cleanup_oldest_seconds` from the
+dispatcher. The existing session audio alert includes overdue open work.

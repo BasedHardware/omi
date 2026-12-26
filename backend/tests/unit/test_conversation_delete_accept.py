@@ -701,7 +701,7 @@ def test_free_gate_keeps_the_synchronous_cascade(plane, cascade):
 def test_response_audio_purge_is_owed_before_the_204_and_settled_once_it_succeeds(plane, cascade, monkeypatch):
     owed_when_purged = []
 
-    def purge(uid, conversation_id, *, source_ids, keep_shared_originals):
+    def purge(uid, conversation_id, *, source_ids, owner_delete, keep_shared_originals):
         owed_when_purged.append(_erasure(plane, conversation_id))
 
     monkeypatch.setattr(conversations, 'delete_privacy_conversation_audio', purge)
@@ -720,7 +720,7 @@ def test_unfinished_response_audio_purge_stays_owed_and_the_runner_erases_it(pla
 
     attempts = []
 
-    def purge_fails_once(uid, conversation_id, *, source_ids, keep_shared_originals):
+    def purge_fails_once(uid, conversation_id, *, source_ids, owner_delete, keep_shared_originals):
         attempts.append(conversation_id)
         if len(attempts) == 1:
             raise StoragePrefixPurgeError('owner storage list failed in sync: backendError')
@@ -812,6 +812,7 @@ def test_delete_holds_one_audio_gate_through_every_blob_delete(
     monkeypatch.setattr(storage, 'private_cloud_sync_bucket', 'private')
     monkeypatch.setattr(storage, '_get_storage_client', lambda: _Client({'private': private}))
     monkeypatch.setattr(storage, 'get_canonical_audio_bucket', lambda: 'canonical')
+    monkeypatch.setattr(storage.audio_purge, '_open_paths', lambda _: set())
     monkeypatch.setattr(_Blob, 'metadata', {'conversation_id': 'c1'}, raising=False)
     monkeypatch.setattr(conversations, 'delete_privacy_conversation_audio', storage.delete_privacy_conversation_audio)
     place_transaction = legal_holds._place_legal_hold_transaction.to_wrap
@@ -873,7 +874,7 @@ def test_hold_between_request_and_response_audio_gates_leaves_release_follow_up(
     monkeypatch.setattr(storage, 'delete_conversation_audio_files', delete_prefixes)
     monkeypatch.setattr(legal_holds, '_place_legal_hold_transaction', legal_holds._place_legal_hold_transaction.to_wrap)
 
-    def place_hold_before_first_audio_attempt(uid, conversation_id, *, source_ids, keep_shared_originals):
+    def place_hold_before_first_audio_attempt(uid, conversation_id, *, source_ids, owner_delete, keep_shared_originals):
         assert plane.docs[GATE_PATH]['kind'] == 'explicit_memory_deletion'
         assert plane.docs[GATE_PATH]['state'] == 'completed'
         assert _conversation_path('c1') not in plane.docs
@@ -907,7 +908,7 @@ def test_hold_between_request_and_response_audio_gates_leaves_release_follow_up(
         ('canonical', UID, 'c1'),
         ('canonical', UID, 'donor-a'),
     }
-    delete_prefixes.assert_called_once_with(UID, 'c1', keep_shared_originals=True)
+    delete_prefixes.assert_called_once_with(UID, 'c1', owner_delete=True, keep_shared_originals=True)
 
 
 def test_eraser_owes_merge_donor_audio_recorded_at_acceptance(plane, cascade):
@@ -1070,7 +1071,7 @@ def test_non_cascade_audio_purge_error_returns_503_retains_parent_and_retries(pl
     )
     calls = []
 
-    def flaky_purge(uid, conversation_id, *, source_ids=None, keep_shared_originals=False):
+    def flaky_purge(uid, conversation_id, *, source_ids=None, owner_delete=False, keep_shared_originals=False):
         calls.append((uid, conversation_id, list(source_ids or [])))
         if len(calls) == 1:
             raise err
