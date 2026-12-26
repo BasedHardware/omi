@@ -2,7 +2,7 @@ import base64
 import json
 import uuid
 from datetime import datetime, timezone
-from typing import Any, AsyncGenerator, Awaitable, Callable, List, Optional, Tuple
+from typing import Any, AsyncGenerator, Awaitable, Callable, FrozenSet, List, Optional, Tuple
 
 from fastapi import HTTPException
 
@@ -10,6 +10,7 @@ import database.chat as chat_db
 import database.notifications as notification_db
 import database.users as user_db
 from database.apps import record_app_usage
+from database.live_language_profile import get_live_language_sessions
 from models.app import App, UsageHistoryType
 from models.chat import ChatSession, Message, ResponseMessage, MessageConversation
 from models.notification_message import NotificationMessage
@@ -40,12 +41,16 @@ from utils.stt.outcomes import (
     empty_unexpected_failure,
     failure_from_exception,
 )
+from utils.stt.stray_language import is_fragment, speaks_any, stray_fragment_languages, written_languages
 from utils.stt.vad import VADAudioDecodeError, VADProcessingError, linear16_pcm_is_silent, vad_is_empty_strict
+from utils.user_language import normalize_user_language
 from utils.voice_inbox import LeadAgent, hand_off_voice_prompt
 from utils.llm.usage_tracker import track_usage, set_usage_context, reset_usage_context, Features
 import logging
 
 logger = logging.getLogger(__name__)
+
+SPOKEN_LANGUAGE_CHAT_MESSAGES = 30
 
 
 def _log_skipped_memory(member, exc) -> None:
@@ -351,6 +356,33 @@ def transcribe_pcm_bytes(
     return text, detected_language
 
 
+def _user_never_speaks(uid: str, languages: FrozenSet[str], request_language: str) -> bool:
+    """Whether nothing we know about the user fits ``languages``. Unknown or unavailable keeps the question."""
+    try:
+        primary = normalize_user_language(user_db.get_user_language_preference(uid))
+        if primary in (None, 'multi') or speaks_any(languages, frozenset({primary, request_language})):
+            return False
+        learned = frozenset(code for session in get_live_language_sessions(uid) for code in session)
+        if speaks_any(languages, learned):
+            return False
+        # Earlier fragments may be the same noise, so only a longer message shows the user's own language.
+        return not any(
+            speaks_any(languages, written_languages(message['text']))
+            for message in chat_db.get_messages(uid, limit=SPOKEN_LANGUAGE_CHAT_MESSAGES)
+            if message.get('sender') == 'human' and message.get('text') and not is_fragment(message['text'])
+        )
+    except Exception as error:
+        logger.warning('Voice question language check failed uid=%s exception_type=%s', uid, type(error).__name__)
+        record_fallback(
+            component='other',
+            from_mode='voice_language_check',
+            to_mode='unchecked',
+            reason='other',
+            outcome='degraded',
+        )
+        return False
+
+
 def process_voice_message_segment(
     path: str,
     uid: str,
@@ -523,6 +555,11 @@ async def process_voice_message_segment_stream(
         detect_language=False,
     )
     if text is None:
+        return
+    # Room noise that passes VAD can come back as a stock word in an unrelated language.
+    fragment_languages = stray_fragment_languages(text)
+    if fragment_languages and await run_blocking(db_executor, _user_never_speaks, uid, fragment_languages, language):
+        logger.info('Voice question treated as no speech: stray fragment uid=%s', uid)
         return
 
     # create message
