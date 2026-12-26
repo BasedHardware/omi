@@ -9724,7 +9724,7 @@ class AppLocalizationsHe extends AppLocalizations {
 
   @override
   String get sendRawAudioToOmiDescription =>
-      'כבו כדי למנוע שליחת שמע גולמי ל-Omi. תמלילים ונתונים הדרושים לתכונות הענן עדיין עשויים להישלח ל-Omi.';
+      'כיבוי האפשרות מפסיק את שליחת עותק השמע בזמן אמת לצד התמלול מהספק שלך. שאלות קוליות ותכונות אחרות עדיין יכולות לשלוח שמע אל Omi.';
 
   @override
   String get findDevice => 'איתור';

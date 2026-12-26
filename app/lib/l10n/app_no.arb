@@ -3140,7 +3140,7 @@
     "chatScopeAbout": "Om: {title}",
     "askAboutThisConversation": "Spør om dette",
     "sendRawAudioToOmi": "Send rå lyd til Omi",
-    "sendRawAudioToOmiDescription": "Slå av for å hindre at rå lyd sendes til Omi. Transkripsjoner og data som skyfunksjoner trenger, kan fortsatt bli sendt til Omi.",
+    "sendRawAudioToOmiDescription": "Hvis du slår av dette, sendes det ikke lenger en kopi av lyden i sanntid sammen med transkripsjonen fra leverandøren din. Talespørsmål og andre funksjoner kan fortsatt sende lyd til Omi.",
     "findDevice": "Finn",
     "diagnosticsShareFailed": "Kunne ikke dele diagnostikken. Prøv igjen.",
     "appDisabledTitle": "Denne appen er deaktivert og kan ikke installeres.",

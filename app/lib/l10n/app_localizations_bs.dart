@@ -9826,7 +9826,7 @@ class AppLocalizationsBs extends AppLocalizations {
 
   @override
   String get sendRawAudioToOmiDescription =>
-      'Isključite da spriječite slanje sirovog zvuka u Omi. Transkripti i podaci potrebni za funkcije u oblaku i dalje se mogu slati u Omi.';
+      'Ako ovo isključite, kopija zvuka uživo više se neće slati uz transkript vašeg pružaoca usluge. Glasovna pitanja i druge funkcije i dalje mogu slati zvuk servisu Omi.';
 
   @override
   String get findDevice => 'Pronađi';

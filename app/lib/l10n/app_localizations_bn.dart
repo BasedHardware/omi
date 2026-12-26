@@ -9805,7 +9805,7 @@ class AppLocalizationsBn extends AppLocalizations {
 
   @override
   String get sendRawAudioToOmiDescription =>
-      'Omi-তে কাঁচা অডিও পাঠানো বন্ধ করতে এটি বন্ধ করুন। ট্রান্সক্রিপ্ট ও ক্লাউড ফিচারের প্রয়োজনীয় ডেটা এখনও Omi-তে পাঠানো হতে পারে।';
+      'এটি বন্ধ করলে আপনার পরিষেবা প্রদানকারীর প্রতিলিপির সঙ্গে সরাসরি অডিওর কপি পাঠানো বন্ধ হবে। ভয়েসে করা প্রশ্ন ও অন্যান্য ফিচার তখনও Omi-তে অডিও পাঠাতে পারে।';
 
   @override
   String get findDevice => 'খুঁজুন';

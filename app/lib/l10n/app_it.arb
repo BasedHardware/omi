@@ -3140,7 +3140,7 @@
     "chatScopeAbout": "Informazioni su: {title}",
     "askAboutThisConversation": "Chiedi informazioni",
     "sendRawAudioToOmi": "Invia l'audio grezzo a Omi",
-    "sendRawAudioToOmiDescription": "Disattiva per impedire l'invio dell'audio grezzo a Omi. Le trascrizioni e i dati necessari alle funzioni cloud possono ancora essere inviati a Omi.",
+    "sendRawAudioToOmiDescription": "Se disattivi questa opzione, non verrà più inviata una copia dell’audio in diretta insieme alla trascrizione del tuo fornitore. Le domande vocali e altre funzioni possono ancora inviare audio a Omi.",
     "findDevice": "Trova",
     "diagnosticsShareFailed": "Impossibile condividere la diagnostica. Riprova.",
     "appDisabledTitle": "Questa app è disattivata e non può essere installata.",

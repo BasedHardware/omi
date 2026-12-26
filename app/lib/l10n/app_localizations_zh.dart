@@ -9631,7 +9631,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get sendRawAudioToOmi => '向 Omi 发送原始音频';
 
   @override
-  String get sendRawAudioToOmiDescription => '关闭后不会向 Omi 发送原始音频；转写文本及云端功能所需数据仍可能发送至 Omi。';
+  String get sendRawAudioToOmiDescription => '关闭后，系统将不再随服务商的转写文本一起实时发送音频副本。语音提问和其他功能仍可能向 Omi 发送音频。';
 
   @override
   String get findDevice => '查找';

@@ -9810,7 +9810,7 @@ class AppLocalizationsMr extends AppLocalizations {
 
   @override
   String get sendRawAudioToOmiDescription =>
-      'Omi ला कच्चा ऑडिओ पाठवणे थांबवण्यासाठी हे बंद करा. प्रतिलेख आणि क्लाउड वैशिष्ट्यांसाठी आवश्यक डेटा अजूनही Omi ला पाठवला जाऊ शकतो.';
+      'हे बंद केल्यावर तुमच्या सेवा प्रदात्याच्या लिप्यंतरणासोबत थेट ऑडिओची प्रत पाठवणे थांबते. आवाजाने विचारलेले प्रश्न आणि इतर वैशिष्ट्ये अजूनही Omi ला ऑडिओ पाठवू शकतात.';
 
   @override
   String get findDevice => 'शोधा';

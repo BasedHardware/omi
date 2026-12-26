@@ -9890,7 +9890,7 @@ class AppLocalizationsTl extends AppLocalizations {
 
   @override
   String get sendRawAudioToOmiDescription =>
-      'I-off para hindi maipadala ang raw na audio sa Omi. Maaari pa ring ipadala sa Omi ang mga transcript at data na kailangan ng mga cloud feature.';
+      'Kapag in-off mo ito, hindi na ipapadala ang kopya ng live na audio kasama ng transcript ng provider mo. Maaari pa ring magpadala ng audio sa Omi ang mga tanong na binibigkas at iba pang feature.';
 
   @override
   String get findDevice => 'Hanapin';

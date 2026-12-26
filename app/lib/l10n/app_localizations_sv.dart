@@ -9808,7 +9808,7 @@ class AppLocalizationsSv extends AppLocalizations {
 
   @override
   String get sendRawAudioToOmiDescription =>
-      'Stäng av för att förhindra att rått ljud skickas till Omi. Transkriptioner och data som molnfunktioner behöver kan fortfarande skickas till Omi.';
+      'Om du stänger av detta skickas inte längre en kopia av ljudet i realtid tillsammans med transkriberingen från din leverantör. Röstfrågor och andra funktioner kan fortfarande skicka ljud till Omi.';
 
   @override
   String get findDevice => 'Hitta';

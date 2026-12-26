@@ -3175,7 +3175,7 @@
     "chatScopeAbout": "À propos de : {title}",
     "askAboutThisConversation": "Demander à ce sujet",
     "sendRawAudioToOmi": "Envoyer l'audio brut à Omi",
-    "sendRawAudioToOmiDescription": "Désactivez cette option pour empêcher l'envoi de l'audio brut à Omi. Les transcriptions et les données nécessaires aux fonctions cloud peuvent toujours être envoyées à Omi.",
+    "sendRawAudioToOmiDescription": "Si vous désactivez cette option, aucune copie de l’audio en direct ne sera envoyée avec la transcription de votre prestataire. Les questions vocales et d’autres fonctions peuvent toujours envoyer de l’audio à Omi.",
     "findDevice": "Localiser",
     "diagnosticsShareFailed": "Impossible de partager le diagnostic. Veuillez réessayer.",
     "appDisabledTitle": "Cette app est désactivée et ne peut pas être installée.",

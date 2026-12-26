@@ -3140,7 +3140,7 @@
     "chatScopeAbout": "{title}에 대해",
     "askAboutThisConversation": "이에 대해 질문",
     "sendRawAudioToOmi": "원본 오디오를 Omi로 보내기",
-    "sendRawAudioToOmiDescription": "끄면 원본 오디오가 Omi로 전송되지 않습니다. 텍스트 변환 결과와 클라우드 기능에 필요한 데이터는 계속 Omi로 전송될 수 있습니다.",
+    "sendRawAudioToOmiDescription": "이 옵션을 끄면 사용 중인 제공업체의 전사문과 함께 실시간 오디오 사본을 보내지 않습니다. 음성 질문과 기타 기능은 여전히 Omi에 오디오를 보낼 수 있습니다.",
     "findDevice": "찾기",
     "diagnosticsShareFailed": "진단 정보를 공유하지 못했습니다. 다시 시도해 주세요.",
     "appDisabledTitle": "이 앱은 비활성화되어 설치할 수 없습니다.",

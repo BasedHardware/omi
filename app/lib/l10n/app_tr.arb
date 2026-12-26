@@ -3175,7 +3175,7 @@
     "chatScopeAbout": "Hakkında: {title}",
     "askAboutThisConversation": "Bunu sor",
     "sendRawAudioToOmi": "Ham sesi Omi'ye gönder",
-    "sendRawAudioToOmiDescription": "Ham sesin Omi'ye gönderilmesini önlemek için kapatın. Transkriptler ve bulut özelliklerinin gerektirdiği veriler yine de Omi'ye gönderilebilir.",
+    "sendRawAudioToOmiDescription": "Bunu kapattığınızda sağlayıcınızın dökümüyle birlikte canlı sesin bir kopyası artık gönderilmez. Sesli sorular ve diğer özellikler Omi'ye hâlâ ses gönderebilir.",
     "findDevice": "Bul",
     "diagnosticsShareFailed": "Tanılama paylaşılamadı. Lütfen tekrar deneyin.",
     "appDisabledTitle": "Bu uygulama devre dışı bırakıldı ve yüklenemiyor.",
