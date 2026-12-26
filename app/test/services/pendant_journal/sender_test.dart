@@ -385,7 +385,7 @@ void main() {
           () async {
             await settleRounds();
             expect(offline(), isEmpty, reason: 'the recording still runs');
-            expect(await journal.evidence('owner-a', journalRoot, 0, 0, 6100), isNotNull);
+            expect(journal.evidence('owner-a', journalRoot, 0, 0, 6100), isNotNull);
             journal.disconnect(controller, keepSending: true);
             await settleRounds();
             expect(offline().map((wal) => (wal.status, wal.storage, wal.sourceFrameStart, wal.totalFrames)),

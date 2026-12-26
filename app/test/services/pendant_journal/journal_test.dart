@@ -102,6 +102,22 @@ void main() {
       expect(journal.evidence(_owner, journalRoot, 0, 0, 100), isNotNull);
       expect(journal.evidence(_owner, journalRoot, 0, 400, count - 400), isNotNull);
     });
+
+    test('still knows which offline recording took frames over while older audio is here', () {
+      final journal = small();
+      record(0, 10, into: journal);
+      journal.applyReceipt(_owner, journalEvent([(0, 9)]));
+      journal.closeSource(record(10, 20, into: journal, source: journalSource(recording: 'tail')));
+      journal.decide(_owner, 10000000);
+      journal.release(journal.nextOffline(_owner)!, 'offline.bin');
+      List<JournalAdoption> adopted() => journal.held(_owner, journalRoot, 0, 0, 20)!.adopted;
+
+      fill(journal, journal.start(journalSource(recording: 'next', epoch: 1)), 0);
+      expect(journal.held(_owner, journalRoot, 0, 0, 20)!.packets.keys, [9], reason: 'receipted frames made room');
+      expect(adopted(), [(first: 10, end: 20, file: 'offline.bin')]);
+      journal.erase(_owner, accountDeleted: false);
+      expect(adopted(), isEmpty);
+    });
   });
 
   group('a gap between two receipts', () {
