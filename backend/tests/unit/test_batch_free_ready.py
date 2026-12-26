@@ -7,6 +7,7 @@ from unittest.mock import Mock
 import pytest
 
 from config import rollout_cohorts
+from database import batch_pipeline_legacy_period as legacy_period
 from tests.unit.test_batch_pipeline_scheduler import MemoryStore
 from utils.batch_pipeline import backlog_release as gate
 from utils.batch_pipeline import free_ready
@@ -43,7 +44,7 @@ class World:
             free_ready,
             'sync_content_ledger_ref',
             lambda _, uid, content: Mock(
-                get=lambda: Mock(to_dict=lambda: self.ledgers.get(content)),
+                get=lambda: Mock(to_dict=lambda: self.ledgers.get(content, {'status': 'partial'})),
             ),
         )
         self.refused = Mock()
@@ -183,7 +184,7 @@ def test_a_later_partial_charge_also_ends_the_wait(world):
     world.piece('a', DEC, 10)
     world.piece('b', DEC + 5 * 3600, 10, upload='u2')
     assert world.drain() == ['a']
-    world.ledgers['u1'] = {'status': 'partial', 'usage_committed_at': datetime.fromtimestamp(NOW + 5, timezone.utc)}
+    world.ledgers['u1'] = {'status': 'partial', 'usage_committed_at': datetime.fromtimestamp(NOW + 3600, timezone.utc)}
     assert world.drain() == ['b']
 
 
@@ -305,6 +306,98 @@ def test_a_refused_recording_is_not_read_at_every_attempt(world):
     world.piece('a', DEC, 301)
     assert world.drain() == [] and world.drain() == [] and world.refusal() == 'free_minutes'
     world.reads.assert_called_once_with('2026-12')
+
+
+@pytest.mark.parametrize('state', ['provider_pending', 'result_ready'])
+def test_a_piece_that_comes_in_front_later_does_not_stop_a_begun_recording(world, state):
+    world.piece('a', DEC, 10, siblings=['a', 'b'])
+    world.piece('b', DEC + 11 * MINUTE, 10, siblings=['a', 'b'])
+    world.open()
+    assert OrderedMerge(world.store, catch_up_depth=0).commit_next(OWNER, world.now)['segment_id'] == 'a'
+    # Both before and inside the recording. A ready one is held too: it has no grant and the last is not charged.
+    world.piece('early', DEC - 3600, 10, upload='u0', state=state)
+    world.piece('inside', DEC + 5 * MINUTE, 1, upload='u3', state=state)
+    assert world.drain() == ['b']
+    assert world.drain() == []
+    world.ledgers['u1'] = {'status': 'completed'}
+    assert world.drain() == (['early'] if state == 'result_ready' else [])
+
+
+def test_a_begun_recording_is_finished_after_the_cohort_or_the_minutes_end(world, monkeypatch):
+    world.piece('a', DEC, 10, siblings=['a', 'b'])
+    world.piece('b', DEC + 11 * MINUTE, 10, siblings=['a', 'b'])
+    world.piece('next', DEC + 5 * 3600, 1, upload='u2')
+    world.open()
+    assert OrderedMerge(world.store, catch_up_depth=0).commit_next(OWNER, world.now)['segment_id'] == 'a'
+    monkeypatch.setattr(rollout_cohorts, '_membership_resolver', lambda *_, **__: False)
+    world.used['2026-12'] = 300
+    assert world.drain() == ['b']
+    world.ledgers['u1'] = {'status': 'completed'}
+    assert world.drain() == [] and world.refusal() == 'unpaid'
+
+
+@pytest.mark.parametrize(
+    'ledger',
+    [
+        {},  # The record of an upload expires after 45 days.
+        {'status': 'partial', 'result': {'reason_code': 'source_deleted'}},
+    ],
+)
+def test_an_upload_that_is_never_charged_does_not_hold_the_next_recording(world, ledger):
+    world.piece('a', DEC, 10)
+    world.piece('b', DEC + 5 * 3600, 10, upload='u2')
+    world.ledgers['u1'] = ledger
+    assert world.drain() == ['a', 'b']
+
+
+def test_the_wait_for_a_charge_ends_a_day_after_the_last_piece(world, monkeypatch):
+    world.piece('a', DEC, 10, siblings=['a', 'b'])
+    world.piece('b', DEC + 11 * MINUTE, 10, siblings=['a', 'b'])
+    world.piece('c', DEC + 5 * 3600, 10, upload='u2')
+    world.open()
+    assert OrderedMerge(world.store, catch_up_depth=0).commit_next(OWNER, world.now)['segment_id'] == 'a'
+    world.later(monkeypatch, free_ready.SETTLED_SECONDS - 60)
+    assert world.drain() == ['b'] and world.refusal() == 'free_uncharged'
+    world.later(monkeypatch, free_ready.SETTLED_SECONDS - 60)
+    assert world.drain() == []
+    world.later(monkeypatch, 61)
+    assert world.drain() == ['c']
+
+
+@pytest.mark.parametrize(('used', 'released'), [(200, ['a']), (201, [])])
+def test_what_an_upload_was_charged_before_is_not_counted_again(world, used, released):
+    world.piece('a', DEC, 100, siblings=['a', 'done'])
+    world.piece('done', DEC - 5 * 3600, 50, siblings=['a', 'done'])
+    world.store.rows['jobs', 'done']['merge_pending'] = False
+    world.put('results', 'done', {'projection_state': 'ready'})
+    # More than the published piece is long: only its own length is taken off.
+    world.ledgers['u1'] = {'status': 'partial', 'usage_committed_seconds': 90 * MINUTE}
+    world.used['2026-12'] = used
+    assert world.drain() == released
+
+
+@pytest.mark.parametrize('full', ['2026-12', '2027-01'])
+def test_a_piece_released_at_the_end_of_a_month_must_fit_the_next_too(world, full):
+    world.now = at('2026-12-30T12:00')
+    world.piece('a', DEC, 100)
+    world.store.rows['jobs', 'a']['enqueued_at'] = world.now - 3600
+    world.used[full] = 201
+    assert world.drain() == [] and world.refusal() == 'free_minutes'
+
+
+def test_the_month_stamped_on_the_piece_goes_before_the_one_of_its_upload(world):
+    world.piece('a', at('2026-11-10T12:00'), 100)
+    world.store.rows['jobs', 'a'].update({'idle_backlog': {'period': '2026-11'}, legacy_period.FIELD: '2026-10'})
+    world.used['2026-10'] = 201
+    assert world.drain() == [] and world.refusal() == 'free_minutes'
+
+
+def test_an_unreadable_record_refuses_and_the_next_attempt_works(world, monkeypatch):
+    world.piece('a', DEC, 1)
+    with monkeypatch.context() as patch:
+        patch.setattr(free_ready, 'read_month', Mock(side_effect=RuntimeError))
+        assert world.drain() == [] and world.refusal() == 'error'
+    assert world.drain() == ['a']
 
 
 def test_the_release_list_and_pace_still_decide(world):

@@ -9,8 +9,11 @@ passes too, but never past the plan's monthly minutes and never as a recording c
   whole length counts here, the charge itself is the speech in it, so the charge is never larger.
 - One recording at a time: the owner row keeps the grant, and the next one is judged only when every upload of the
   last is charged. Two uploads cannot both take the same minutes.
+- A recording that began to appear is finished: its pieces go before a held or unfinished one that came in front of
+  them later, also when other uploads used the minutes meanwhile or the owner left the cohort.
 
-Everything runs in merge's commit transaction, which also writes the grant. Any doubt refuses.
+What waits behind a recording that does not fit, or is not finished, waits too. Everything runs in merge's commit
+transaction, which also writes the grant. Any doubt refuses.
 """
 
 import logging
@@ -28,7 +31,7 @@ from database._client import get_data_plane_firestore_client
 from database.batch_pipeline_legacy_period import capture_period, legacy_period, stamped_period
 from database.batch_pipeline_projection_usage import usage_stamp
 from database.funded_usage_session import read_month
-from database.sync_ledger import sync_content_ledger_ref
+from database.sync_ledger import BATCH_PARTIAL_STATUS, sync_content_ledger_ref
 from models.users import Subscription
 
 logger = logging.getLogger(__name__)
@@ -36,25 +39,55 @@ FIELD = 'free_ready'  # On the owner row: the recording being released.
 FREE_PLAN = 'basic'
 MAX_ROWS = 300
 PAGE_ROWS = 100
+BEGUN_ROWS = 20
 REFUSED_SECONDS = 600  # A refused recording is not read again before this.
+RECENT_SECONDS = 72 * 3600  # Later, a piece is charged to the month of its recording (``late_period``).
+SETTLED_SECONDS = 86400  # Some uploads end without a charge: they hold the next recording no longer than this.
 _refused: TTLCache = TTLCache(maxsize=10_000, ttl=REFUSED_SECONDS)
 _refused_lock = Lock()
 
 
+def first_pending(tx, owner: dict, key: str, held) -> dict | None:
+    """The owner's earliest pending piece, or the next one of a recording that began to appear.
+
+    A piece that came in front of it later goes first only while nothing holds it back.
+    """
+    head = tx.first_pending(key)
+    grant = owner.get(FIELD)
+    if not grant or not head or _covers(grant, head) or (head['state'] == 'result_ready' and not held(head)):
+        return head
+    done = (key, grant['at'])
+    with _refused_lock:
+        if done in _refused:
+            return head
+    cursor = tuple(grant['from'])  # Committed with the grant, so never pending itself.
+    while page := tx.pending_page(key, BEGUN_ROWS, after=cursor):
+        for row in page:
+            if _position(row) <= grant['through'] and _covers(grant, row) and row['state'] == 'result_ready':
+                return row
+        cursor = (page[-1]['capture_at'], page[-1]['segment_id'])
+        if len(page) < BEGUN_ROWS or list(cursor) > grant['through']:
+            break
+    with _refused_lock:
+        _refused[done] = 'free_done'
+    return head
+
+
 def refusal(tx, owner: dict, job: dict, now: float) -> str | None:
-    """Why this free owner's piece stays held, or None. A new grant is left on ``owner`` for the caller to write."""
+    """Why this free owner's piece stays held, or None. The grant is left on ``owner`` for the caller to write."""
     owner_id, segment = job.get('owner_id', ''), job['segment_id']
-    if not in_rollout_cohort(owner_id, FREE_READY_TEXT_COHORT):
-        return 'unpaid'
     grant = owner.get(FIELD)
     if grant and _covers(grant, job):
+        owner[FIELD] = {**grant, 'passed': now}
         return None
+    if not in_rollout_cohort(owner_id, FREE_READY_TEXT_COHORT):
+        return 'unpaid'
     with _refused_lock:
         known = _refused.get((owner_id, segment))
     if known:
         return known
     client = get_data_plane_firestore_client()
-    if grant and not _charged(client, owner_id, grant):
+    if grant and not _charged(client, owner_id, grant, now):
         return 'free_uncharged'  # Not remembered: this ends within minutes.
     reason, granted = _judge(tx, client, job, now)
     if granted is None:
@@ -78,10 +111,19 @@ def _judge(tx, client, job: dict, now: float) -> tuple[str, dict | None]:
         intake = tx.get('intakes', row['projection_binding']['job_id'])
         for month in _months(row, intake, now):
             needed[month] = needed.get(month, 0.0) + row['duration_seconds']
+    if len(needed) == 1:  # An upload is charged for all its speech less what it was charged before.
+        paid = _paid(client, owner_id, siblings)
+        needed = {month: seconds - paid for month, seconds in needed.items()}
     limit = allocation_limit(FREE_PLAN, 'transcription')
     if limit is None or any(_used(client, owner_id, month) + seconds > limit for month, seconds in needed.items()):
         return 'free_minutes', None
-    return '', {'at': now, 'from': _position(rows[0]), 'through': _position(rows[-1]), 'uploads': sorted(uploads)}
+    return '', {
+        'at': now,
+        'passed': now,
+        'from': _position(rows[0]),
+        'through': _position(rows[-1]),
+        'uploads': sorted(uploads),
+    }
 
 
 def _position(row: dict) -> list:
@@ -94,7 +136,7 @@ def _covers(grant: dict, job: dict) -> bool:
 
 
 def _free(client, owner_id: str, now: float) -> bool:
-    """A stored free plan without a trial, cloud storage not turned off, no other recogniser chosen. Unknown is no."""
+    """No paid plan or trial stored, cloud storage not turned off, no other recogniser chosen. Unreadable is no."""
     try:
         user = client.collection('users').document(owner_id)
         own = 'transcription_preferences.uses_custom_stt'
@@ -118,7 +160,7 @@ def _free(client, owner_id: str, now: float) -> bool:
 
 
 def _recording(tx, job: dict) -> tuple[list[dict], list[dict]]:
-    """The pending pieces of the recording, and pieces of its uploads that are published but not charged yet.
+    """The pending pieces of the recording, and the pieces of its uploads that are published already.
 
     No pieces when one is unfinished or there are more than ``MAX_ROWS``. The candidate is the owner's earliest
     pending piece: merge asks the release for nothing behind an unfinished one.
@@ -172,18 +214,20 @@ def _waiting(tx, wanted: set[str], siblings: list[dict]) -> bool:
 def _months(job: dict, intake: dict, now: float) -> set[str]:
     """Every month ``prepare_accounting`` may charge this piece to, now or if projection runs later."""
     chosen = (
-        (job.get('idle_backlog') or {}).get('period')
-        or stamped_period(job)
+        stamped_period(job)
+        or (job.get('idle_backlog') or {}).get('period')
         or legacy_period(job)
         or intake.get('usage_period')
     )
     current = datetime.fromtimestamp(now, timezone.utc)
     if chosen:
         return {usage_stamp(current, chosen).strftime('%Y-%m')}
-    late = capture_period(job, enqueued_before=now - 72 * 3600)
+    late = capture_period(job, enqueued_before=now - RECENT_SECONDS)
     if late:
         return {late}
-    return {current.strftime('%Y-%m'), capture_period(job, enqueued_before=math.inf) or current.strftime('%Y-%m')}
+    soon = datetime.fromtimestamp(now + RECENT_SECONDS, timezone.utc)
+    months = {current.strftime('%Y-%m'), soon.strftime('%Y-%m')}
+    return months | {capture_period(job, enqueued_before=math.inf) or current.strftime('%Y-%m')}
 
 
 def _used(client, owner_id: str, month: str) -> float:
@@ -192,14 +236,41 @@ def _used(client, owner_id: str, month: str) -> float:
     return max(sum(row.get(name, 0) for row in hours) for name in ('transcription_seconds', 'speech_seconds'))
 
 
-def _charged(client, owner_id: str, grant: dict) -> bool:
-    """Whether every upload of the last recording was charged after it was granted.
+def _ledger(client, owner_id: str, content: str) -> dict:
+    return sync_content_ledger_ref(client, owner_id, content).get().to_dict() or {}
 
-    A partial cannot close while one of its pieces is ready but not published, so a later charge includes them.
+
+def _paid(client, owner_id: str, siblings: list[dict]) -> float:
+    """Seconds that uploads were charged for already, never more than their published pieces are long."""
+    published: dict[str, float] = {}
+    for row in siblings:
+        content = row['projection_binding']['content_id']
+        published[content] = published.get(content, 0.0) + row['duration_seconds']
+    paid = 0.0
+    for content, seconds in published.items():
+        ledger = _ledger(client, owner_id, content)
+        if ledger.get('status') == BATCH_PARTIAL_STATUS:
+            paid += min(seconds, ledger.get('usage_committed_seconds') or 0)
+    return paid
+
+
+def _charged(client, owner_id: str, grant: dict, now: float) -> bool:
+    """Whether every upload of the last recording was charged after it was granted, or will not be charged.
+
+    A partial cannot close while one of its pieces is ready but not published, so a later charge includes them. An
+    upload whose conversation was deleted, or whose record has expired, is not charged. One that ends without a
+    charge and without a trace of it is waited for ``SETTLED_SECONDS``.
     """
+    if now - grant['passed'] > SETTLED_SECONDS:
+        return True
     for content in grant['uploads']:
-        ledger = sync_content_ledger_ref(client, owner_id, content).get().to_dict() or {}
+        ledger = _ledger(client, owner_id, content)
         at = ledger.get('usage_committed_at')
-        if ledger.get('status') != 'completed' and not (isinstance(at, datetime) and at.timestamp() >= grant['at']):
+        if (
+            ledger
+            and ledger.get('status') != 'completed'
+            and (ledger.get('result') or {}).get('reason_code') != 'source_deleted'
+            and not (isinstance(at, datetime) and at.timestamp() >= grant['at'])
+        ):
             return False
     return True

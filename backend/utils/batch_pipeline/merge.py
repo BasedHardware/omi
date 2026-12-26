@@ -31,7 +31,7 @@ from database.batch_pipeline_projection_outbox import arm as arm_projection
 from database.batch_pipeline_store import Store
 from database.batch_pipeline_queue_flow import result_queue
 from utils.observability.queue_flow import record_queue_rows
-from utils.batch_pipeline import backlog_release, merge_wait
+from utils.batch_pipeline import backlog_release, free_ready, merge_wait
 from utils.batch_pipeline.deleted_merge_head import foreground_after, next_live_result
 from utils.batch_pipeline.result_protocol import merge_markers
 from utils.batch_pipeline.held_terminal import held_without_recovery
@@ -771,7 +771,11 @@ class OrderedMerge:
                 return None
             # Terminal quarantine atomically removes merge_pending; it never
             # enters this success log or the projection predecessor chain.
-            candidate = next_live_result(tx, owner_id, key, deleted_head) if deleted_head else tx.first_pending(key)
+            candidate = (
+                next_live_result(tx, owner_id, key, deleted_head)
+                if deleted_head
+                else free_ready.first_pending(tx, owner, key, _backlog_held)
+            )
             if candidate and candidate.get('shadow'):
                 return None
             if require_queued_gpu_head and (not candidate or not _queued_gpu_head(candidate, now)):

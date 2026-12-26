@@ -226,7 +226,13 @@ def read(
     if not _transcript_only(job, observed_at):
         return None, 'recent'  # A release does no model work, so this waits until the age rule covers it.
     if not paid_owner(job.get('owner_id', '')):
-        reason = 'unpaid' if owner is None else free_ready.refusal(tx, owner, job, observed_at)
+        try:
+            reason = 'unpaid' if owner is None else free_ready.refusal(tx, owner, job, observed_at)
+        except Aborted:
+            raise
+        except Exception as error:
+            logger.warning('event=free_ready outcome=unavailable exception_type=%s', type(error).__name__)
+            return None, 'error'
         return (None, reason) if reason else (replace(gate, free=True), None)
     return gate, None
 

@@ -12,23 +12,29 @@ list, its rate, the age rule and the privacy fence still decide.
 - Each piece counts in the month `prepare_accounting` charges: the month chosen at upload, else the month of the
   recording. A recording over midnight of the month must fit both. A piece received less than 72 hours ago must fit
   this month and its own, since the charge can move while it waits.
-- Whole lengths are compared, the charge is only the speech in them, so a release never charges more than was checked.
+- Whole lengths are compared, less what the same upload was charged before; the charge is only the speech in them.
 - One recording at a time. `owners.free_ready` keeps the grant (time, first and last piece, uploads); the next recording is
-  judged when every upload of the last is charged (`usage_committed_at` after the grant, or completed).
-- Only a stored free plan without a trial, with cloud storage on and our own recognition in use. An unreadable plan
-  holds.
+  judged when every upload of the last is charged (`usage_committed_at` after the grant, or completed). An upload whose
+  conversation was deleted or whose record expired is never charged and is not waited for; for the rest the wait ends
+  a day after the last piece was published.
+- A recording that began to appear is finished. Its pieces go before a held or unfinished one that comes in front of
+  them later, also when other uploads used the minutes meanwhile or the account left the cohort.
+- No paid plan or trial stored, cloud storage not switched off, our own recognition in use. An unreadable record holds.
+- Recordings go in order: what waits behind one that does not fit, or is unfinished, waits too.
 
 Nothing is recognised again and nothing is sent out. A released piece is marked as backlog like a paid one: no push,
 no live fair use.
 
 **Known limit.** A new upload that is already in recognition is admitted from the counter alone, as before
-([allowance checks](../entitlement-and-caps.md)), so it can still end a few minutes past the limit next to a release.
+([allowance checks](../entitlement-and-caps.md)). Next to a release it can still end past the limit, at most by the
+length of what is in recognition at that moment.
 
 **Refusals** in `omi_batch_pipeline_backlog_refused_total{reason}`: `free_minutes` (does not fit),
 `free_unfinished` (a piece is missing or the recording is too long), `free_uncharged` (waits for the last charge).
 Released pieces: `omi_batch_pipeline_free_ready_committed_total`.
 
 **Rollout.** One account, then five, then the rest, each added by name here and on the release list. Rollback: take
-the account out of either; published text and its charge stay.
+the account off the release list, which stops it at once, also inside a recording. Out of the cohort alone, a begun
+recording is still finished. Published text and its charge stay.
 
 **Evidence.** `backend/tests/unit/test_batch_free_ready.py`.
