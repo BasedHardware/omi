@@ -53,7 +53,8 @@ class _RestoreAccountState extends State<RestoreAccount> {
         if (restoring) {
           if (mounted) widget.onRestored();
         } else {
-          // An accepted deletion is finished on the phone, also when the page is gone.
+          // An accepted deletion is finished on the phone, also when the page is gone. It checks the context itself.
+          // ignore: use_build_context_synchronously
           await clearFinishedDeletion(page, uid);
           if (stillHere()) widget.onFinished();
         }

@@ -360,7 +360,8 @@ class _DeleteConfirmStepState extends State<_DeleteConfirmStep> {
         PlatformManager.instance.analytics.deleteUser();
       }
       _flow.exit.finished = true;
-      // An accepted deletion is finished on the phone, also when the page is gone.
+      // An accepted deletion is finished on the phone, also when the page is gone. It checks the context itself.
+      // ignore: use_build_context_synchronously
       await clearFinishedDeletion(page, uid);
       if (!mounted || !stillHere()) return;
       routeToPage(context, const AppShell(), replace: true);

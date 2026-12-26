@@ -68,7 +68,9 @@ void main() {
     await tester.tap(find.byKey(const Key('finish_deleting_confirm')));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Erase my account now').last);
-    await tester.pumpAndSettle();
+    // Erasing the audio waits for real files, which the clock of the test does not move.
+    await tester.pump(const Duration(seconds: 1));
+    await tester.pump(const Duration(seconds: 1));
     expect(await readDeletedAccountUids(), ['owner']);
     expect(SharedPreferencesUtil().uid, 'next');
   });
