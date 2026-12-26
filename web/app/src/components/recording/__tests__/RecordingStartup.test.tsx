@@ -27,6 +27,7 @@ const fakes = vi.hoisted(() => ({
   track: vi.fn(),
   finalize: vi.fn(),
   fallbackFinalize: vi.fn(),
+  auth: { currentUser: null as unknown },
   processors: [] as Array<{
     onaudioprocess:
       | null
@@ -39,6 +40,7 @@ vi.mock('@/lib/api', () => ({
   finalizeConversationById: fakes.finalize,
   processInProgressConversation: fakes.fallbackFinalize,
 }));
+vi.mock('@/lib/firebase', () => ({ auth: fakes.auth, getIdToken: vi.fn() }));
 vi.mock('@/lib/analytics/posthog', () => ({
   PostHogManager: {
     isFeatureEnabled: async (key: string) =>
@@ -115,6 +117,7 @@ function deferred() {
 
 describe('recording startup ownership', () => {
   beforeEach(() => {
+    fakes.auth.currentUser = { uid: 'recorder' };
     fakes.realCapture = false;
     fakes.reconnectDisabled = false;
     fakes.processors.length = 0;
@@ -355,10 +358,27 @@ describe('recording startup ownership', () => {
       await act(async () => {
         await context.stopRecording();
       });
-      expect(fakes.finalize).toHaveBeenCalledWith(newId);
+      expect(fakes.finalize).toHaveBeenCalledWith(newId, { uid: 'recorder' });
       expect(fakes.fallbackFinalize).not.toHaveBeenCalled();
     },
   );
+
+  it('provider teardown ends a running recording for the account that recorded', async () => {
+    const recorder = fakes.auth.currentUser;
+    mount();
+    await act(async () => {
+      await context.startRecording();
+    });
+    fakes.auth.currentUser = { uid: 'next' };
+    cleanup();
+    expect(fakes.captures[0].stop).toHaveBeenCalledOnce();
+    expect(fakes.sockets[0].disconnect).toHaveBeenCalledOnce();
+    expect(fakes.finalize).toHaveBeenCalledOnce();
+    expect(fakes.finalize.mock.calls[0]).toEqual([
+      fakes.socketOptions[0].clientConversationId,
+      recorder,
+    ]);
+  });
 
   it('provider teardown retires pending startup', async () => {
     const gate = deferred();
@@ -376,6 +396,7 @@ describe('recording startup ownership', () => {
     });
     expect(fakes.captures).toHaveLength(0);
     expect(fakes.sockets[0].disconnect).toHaveBeenCalled();
+    expect(fakes.finalize).not.toHaveBeenCalled();
   });
 });
 
