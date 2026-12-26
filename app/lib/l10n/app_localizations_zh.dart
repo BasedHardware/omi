@@ -15485,6 +15485,15 @@ class AppLocalizationsZh extends AppLocalizations {
   String get firmwareSyncRecordingsFirstMessage => '部分录音仍存储在您的设备上。请等待它们同步到手机完成后，再开始更新。';
 
   @override
+  String get firmwareUpdateWithoutSyncing => '不同步直接更新';
+
+  @override
+  String get firmwareUpdateWithoutSyncingTitle => '不同步直接更新吗？';
+
+  @override
+  String get firmwareUpdateWithoutSyncingMessage => '录音会保留在您的 Omi 上，但如果更新失败，可能会丢失。';
+
+  @override
   String get deleteFromServerTitle => '要在所有位置删除吗？';
 
   @override

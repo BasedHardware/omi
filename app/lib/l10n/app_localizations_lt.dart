@@ -15765,6 +15765,16 @@ class AppLocalizationsLt extends AppLocalizations {
       'Kai kurie įrašai dar yra jūsų įrenginyje. Leiskite jiems užbaigti sinchronizavimą į telefoną, tada pradėkite atnaujinimą.';
 
   @override
+  String get firmwareUpdateWithoutSyncing => 'Atnaujinti nesinchronizavus';
+
+  @override
+  String get firmwareUpdateWithoutSyncingTitle => 'Atnaujinti nesinchronizavus?';
+
+  @override
+  String get firmwareUpdateWithoutSyncingMessage =>
+      'Jūsų įrašai lieka jūsų „Omi“, tačiau gali būti prarasti, jei atnaujinti nepavyks.';
+
+  @override
   String get deleteFromServerTitle => 'Ištrinti visur?';
 
   @override

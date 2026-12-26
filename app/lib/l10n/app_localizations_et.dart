@@ -15738,6 +15738,16 @@ class AppLocalizationsEt extends AppLocalizations {
       'Mõned salvestised on veel teie seadmes. Oodake, kuni need on telefonisse sünkroonitud, ja seejärel alustage uuendust.';
 
   @override
+  String get firmwareUpdateWithoutSyncing => 'Uuenda sünkroonimata';
+
+  @override
+  String get firmwareUpdateWithoutSyncingTitle => 'Kas uuendada sünkroonimata?';
+
+  @override
+  String get firmwareUpdateWithoutSyncingMessage =>
+      'Teie salvestised jäävad teie Omisse, kuid võivad uuenduse ebaõnnestumisel kaduma minna.';
+
+  @override
   String get deleteFromServerTitle => 'Kas kustutada kõikjalt?';
 
   @override

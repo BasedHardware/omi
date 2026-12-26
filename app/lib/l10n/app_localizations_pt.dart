@@ -15769,6 +15769,16 @@ class AppLocalizationsPt extends AppLocalizations {
       'Algumas gravações ainda estão no seu dispositivo. Deixe-as concluir a sincronização com seu telefone e, em seguida, inicie a atualização.';
 
   @override
+  String get firmwareUpdateWithoutSyncing => 'Atualizar sem sincronizar';
+
+  @override
+  String get firmwareUpdateWithoutSyncingTitle => 'Atualizar sem sincronizar?';
+
+  @override
+  String get firmwareUpdateWithoutSyncingMessage =>
+      'Suas gravações ficam no seu Omi, mas podem ser perdidas se a atualização falhar.';
+
+  @override
   String get deleteFromServerTitle => 'Excluir em todos os lugares?';
 
   @override

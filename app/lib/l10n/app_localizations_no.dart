@@ -15744,6 +15744,16 @@ class AppLocalizationsNo extends AppLocalizations {
       'Noen opptak ligger fortsatt på enheten din. La dem fullføre synkroniseringen til telefonen din, og start deretter oppdateringen.';
 
   @override
+  String get firmwareUpdateWithoutSyncing => 'Oppdater uten å synkronisere';
+
+  @override
+  String get firmwareUpdateWithoutSyncingTitle => 'Oppdatere uten å synkronisere?';
+
+  @override
+  String get firmwareUpdateWithoutSyncingMessage =>
+      'Opptakene dine blir værende på Omi-en din, men de kan gå tapt hvis oppdateringen mislykkes.';
+
+  @override
   String get deleteFromServerTitle => 'Slette overalt?';
 
   @override

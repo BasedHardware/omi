@@ -15853,6 +15853,16 @@ class AppLocalizationsTa extends AppLocalizations {
       'சில பதிவுகள் இன்னும் உங்கள் சாதனத்தில் உள்ளன. அவை உங்கள் தொலைபேசிக்கு ஒத்திசைவை முடிக்க அனுமதித்து, பிறகு புதுப்பிப்பைத் தொடங்கவும்.';
 
   @override
+  String get firmwareUpdateWithoutSyncing => 'ஒத்திசைக்காமல் புதுப்பிக்கவும்';
+
+  @override
+  String get firmwareUpdateWithoutSyncingTitle => 'ஒத்திசைக்காமல் புதுப்பிக்கவா?';
+
+  @override
+  String get firmwareUpdateWithoutSyncingMessage =>
+      'உங்கள் பதிவுகள் உங்கள் Omi-இல் இருக்கும், ஆனால் புதுப்பிப்பு தோல்வியடைந்தால் அவை இழக்கப்படலாம்.';
+
+  @override
   String get deleteFromServerTitle => 'எல்லா இடங்களிலிருந்தும் நீக்கவா?';
 
   @override

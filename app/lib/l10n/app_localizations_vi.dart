@@ -15741,6 +15741,16 @@ class AppLocalizationsVi extends AppLocalizations {
       'Một số bản ghi âm vẫn còn trên thiết bị của bạn. Hãy đợi chúng đồng bộ xong lên điện thoại, sau đó bắt đầu cập nhật.';
 
   @override
+  String get firmwareUpdateWithoutSyncing => 'Cập nhật mà không đồng bộ';
+
+  @override
+  String get firmwareUpdateWithoutSyncingTitle => 'Cập nhật mà không đồng bộ?';
+
+  @override
+  String get firmwareUpdateWithoutSyncingMessage =>
+      'Bản ghi âm của bạn vẫn ở trên Omi, nhưng có thể bị mất nếu cập nhật thất bại.';
+
+  @override
   String get deleteFromServerTitle => 'Xóa ở mọi nơi?';
 
   @override

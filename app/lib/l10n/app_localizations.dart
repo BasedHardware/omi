@@ -27741,6 +27741,24 @@ abstract class AppLocalizations {
   /// **'Some recordings are still on your device. Let them finish syncing to your phone, then start the update.'**
   String get firmwareSyncRecordingsFirstMessage;
 
+  /// Red button in the 'Sync your recordings first' dialog: starts the firmware update although recordings are still stored on the pendant.
+  ///
+  /// In en, this message translates to:
+  /// **'Update Without Syncing'**
+  String get firmwareUpdateWithoutSyncing;
+
+  /// Title of the confirmation shown after choosing to update without syncing first.
+  ///
+  /// In en, this message translates to:
+  /// **'Update without syncing?'**
+  String get firmwareUpdateWithoutSyncingTitle;
+
+  /// Body of that confirmation: the recordings stay on the pendant, but can be lost if the firmware update fails.
+  ///
+  /// In en, this message translates to:
+  /// **'Your recordings stay on your Omi, but they can be lost if the update fails.'**
+  String get firmwareUpdateWithoutSyncingMessage;
+
   /// Confirmation title when deleting an uploaded recording that the server has not transcribed yet; the server copy is erased too
   ///
   /// In en, this message translates to:

@@ -15758,6 +15758,16 @@ class AppLocalizationsId extends AppLocalizations {
       'Beberapa rekaman masih berada di perangkat Anda. Biarkan rekaman tersebut selesai disinkronkan ke ponsel Anda, lalu mulai pembaruan.';
 
   @override
+  String get firmwareUpdateWithoutSyncing => 'Perbarui Tanpa Sinkronisasi';
+
+  @override
+  String get firmwareUpdateWithoutSyncingTitle => 'Perbarui tanpa sinkronisasi?';
+
+  @override
+  String get firmwareUpdateWithoutSyncingMessage =>
+      'Rekaman Anda tetap ada di Omi Anda, tetapi bisa hilang jika pembaruan gagal.';
+
+  @override
   String get deleteFromServerTitle => 'Hapus di semua tempat?';
 
   @override

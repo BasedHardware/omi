@@ -23,4 +23,13 @@ void main() {
   test('recordings left from a previous pendant do not block the current one', () {
     expect(unsyncedRecordingsOnPendant([_wal('previous-pendant')], 'current-pendant'), 0);
   });
+
+  test('only a newer release on ring storage keeps the recordings on the pendant', () {
+    expect(updateKeepsPendantRecordings('3.0.20', isRollback: false), isTrue);
+    expect(updateKeepsPendantRecordings('3.0.24', isRollback: false), isTrue);
+    expect(updateKeepsPendantRecordings('3.0.24', isRollback: true), isFalse);
+    for (final firmware in ['3.0.19', '3.0.17', '2.0.10', 'Unknown', '']) {
+      expect(updateKeepsPendantRecordings(firmware, isRollback: false), isFalse, reason: firmware);
+    }
+  });
 }

@@ -15848,6 +15848,16 @@ class AppLocalizationsEl extends AppLocalizations {
       'Μερικές ηχογραφήσεις βρίσκονται ακόμη στη συσκευή σας. Περιμένετε να ολοκληρωθεί ο συγχρονισμός τους στο τηλέφωνό σας και, στη συνέχεια, ξεκινήστε την ενημέρωση.';
 
   @override
+  String get firmwareUpdateWithoutSyncing => 'Ενημέρωση χωρίς συγχρονισμό';
+
+  @override
+  String get firmwareUpdateWithoutSyncingTitle => 'Ενημέρωση χωρίς συγχρονισμό;';
+
+  @override
+  String get firmwareUpdateWithoutSyncingMessage =>
+      'Οι ηχογραφήσεις σας παραμένουν στο Omi σας, αλλά μπορεί να χαθούν αν αποτύχει η ενημέρωση.';
+
+  @override
   String get deleteFromServerTitle => 'Διαγραφή παντού;';
 
   @override

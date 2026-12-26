@@ -15805,6 +15805,16 @@ class AppLocalizationsTe extends AppLocalizations {
       'కొన్ని రికార్డింగ్‌లు ఇంకా మీ డివైస్‌లో ఉన్నాయి. అవి మీ ఫోన్‌కు పూర్తిగా సమకాలీకరించనివ్వండి, తర్వాత నవీకరణను ప్రారంభించండి.';
 
   @override
+  String get firmwareUpdateWithoutSyncing => 'సమకాలీకరించకుండా అప్‌డేట్ చేయండి';
+
+  @override
+  String get firmwareUpdateWithoutSyncingTitle => 'సమకాలీకరించకుండా అప్‌డేట్ చేయాలా?';
+
+  @override
+  String get firmwareUpdateWithoutSyncingMessage =>
+      'మీ రికార్డింగ్‌లు మీ Omiలోనే ఉంటాయి, కానీ అప్‌డేట్ విఫలమైతే అవి పోవచ్చు.';
+
+  @override
   String get deleteFromServerTitle => 'అన్ని చోట్ల నుండి తొలగించాలా?';
 
   @override

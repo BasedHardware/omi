@@ -15671,6 +15671,16 @@ class AppLocalizationsTh extends AppLocalizations {
       'ไฟล์บันทึกเสียงบางส่วนยังอยู่ในอุปกรณ์ของคุณ รอให้ซิงค์ไปยังโทรศัพท์เสร็จก่อน แล้วจึงเริ่มการอัปเดต';
 
   @override
+  String get firmwareUpdateWithoutSyncing => 'อัปเดตโดยไม่ซิงค์';
+
+  @override
+  String get firmwareUpdateWithoutSyncingTitle => 'อัปเดตโดยไม่ซิงค์ไหม';
+
+  @override
+  String get firmwareUpdateWithoutSyncingMessage =>
+      'ไฟล์บันทึกเสียงของคุณจะยังอยู่ใน Omi แต่อาจสูญหายได้หากอัปเดตไม่สำเร็จ';
+
+  @override
   String get deleteFromServerTitle => 'ลบทุกที่ใช่ไหม';
 
   @override

@@ -15793,6 +15793,16 @@ class AppLocalizationsKn extends AppLocalizations {
       'ಕೆಲವು ರೆಕಾರ್ಡಿಂಗ್‌ಗಳು ಇನ್ನೂ ನಿಮ್ಮ ಸಾಧನದಲ್ಲಿವೆ. ಅವುಗಳು ನಿಮ್ಮ ಫೋನ್‌ಗೆ ಸಿಂಕ್ ಆಗಲು ಬಿಡಿ, ನಂತರ ನವೀಕರಣ ಪ್ರಾರಂಭಿಸಿ.';
 
   @override
+  String get firmwareUpdateWithoutSyncing => 'ಸಿಂಕ್ ಮಾಡದೆ ನವೀಕರಿಸಿ';
+
+  @override
+  String get firmwareUpdateWithoutSyncingTitle => 'ಸಿಂಕ್ ಮಾಡದೆ ನವೀಕರಿಸಬೇಕೇ?';
+
+  @override
+  String get firmwareUpdateWithoutSyncingMessage =>
+      'ನಿಮ್ಮ ರೆಕಾರ್ಡಿಂಗ್‌ಗಳು ನಿಮ್ಮ Omi ನಲ್ಲಿಯೇ ಇರುತ್ತವೆ, ಆದರೆ ನವೀಕರಣ ವಿಫಲವಾದರೆ ಅವು ಕಳೆದುಹೋಗಬಹುದು.';
+
+  @override
   String get deleteFromServerTitle => 'ಎಲ್ಲೆಡೆಯಿಂದ ಅಳಿಸುವುದೇ?';
 
   @override

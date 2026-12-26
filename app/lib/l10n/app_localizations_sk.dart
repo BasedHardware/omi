@@ -15736,6 +15736,16 @@ class AppLocalizationsSk extends AppLocalizations {
       'Niektoré nahrávky sa stále nachádzajú na zariadení. Počkajte, kým sa dokončí ich synchronizácia s telefónom, a potom spustite aktualizáciu.';
 
   @override
+  String get firmwareUpdateWithoutSyncing => 'Aktualizovať bez synchronizácie';
+
+  @override
+  String get firmwareUpdateWithoutSyncingTitle => 'Aktualizovať bez synchronizácie?';
+
+  @override
+  String get firmwareUpdateWithoutSyncingMessage =>
+      'Vaše nahrávky zostanú v zariadení Omi, ale ak aktualizácia zlyhá, môžete o ne prísť.';
+
+  @override
   String get deleteFromServerTitle => 'Odstrániť všade?';
 
   @override

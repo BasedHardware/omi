@@ -15776,6 +15776,16 @@ class AppLocalizationsHr extends AppLocalizations {
       'Neke snimke još su na tvojem uređaju. Pričekaj da se sinkroniziraju na tvoj telefon, a zatim pokreni ažuriranje.';
 
   @override
+  String get firmwareUpdateWithoutSyncing => 'Ažuriraj bez sinkronizacije';
+
+  @override
+  String get firmwareUpdateWithoutSyncingTitle => 'Ažurirati bez sinkronizacije?';
+
+  @override
+  String get firmwareUpdateWithoutSyncingMessage =>
+      'Tvoje snimke ostaju na tvojem Omi uređaju, ali mogu se izgubiti ako ažuriranje ne uspije.';
+
+  @override
   String get deleteFromServerTitle => 'Izbrisati posvuda?';
 
   @override

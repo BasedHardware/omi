@@ -15755,6 +15755,16 @@ class AppLocalizationsSv extends AppLocalizations {
       'Vissa inspelningar finns fortfarande på din enhet. Låt dem slutföra synkroniseringen till telefonen och starta sedan uppdateringen.';
 
   @override
+  String get firmwareUpdateWithoutSyncing => 'Uppdatera utan att synkronisera';
+
+  @override
+  String get firmwareUpdateWithoutSyncingTitle => 'Uppdatera utan att synkronisera?';
+
+  @override
+  String get firmwareUpdateWithoutSyncingMessage =>
+      'Dina inspelningar finns kvar på din Omi, men de kan gå förlorade om uppdateringen misslyckas.';
+
+  @override
   String get deleteFromServerTitle => 'Radera överallt?';
 
   @override
