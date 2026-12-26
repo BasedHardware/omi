@@ -160,6 +160,7 @@ OUTCOMES = (
     'not_v3',
     'other_conversation',
     'process_busy',
+    'receipt_near_deletion',
     'restricted',
     'slow',
     'stopped',
@@ -622,11 +623,18 @@ def _still_stored(upload: Upload) -> bool:
     links = linked_conversations(upload.uid, list(upload.paths))
     if links is None:
         return False
-    markers = _deletions(upload, min(get_timestamp_from_path(path) for path in upload.paths))
+    # A lost response does not exempt the retry from the nearby-deletion rule.
+    files = []
+    for path in upload.paths:
+        start = get_timestamp_from_path(path)
+        files.append((start, start + staged_seconds(path)))
+    markers = _deletions(upload, min(start for start, _ in files))
     if markers is None:
         raise Refused('many_conversations')
     if any(marker['id'] in links for marker in markers):
         raise Refused('deleted')
+    if any(_may_hold(marker, files) for marker in markers):
+        raise Refused('receipt_near_deletion')
     return True
 
 

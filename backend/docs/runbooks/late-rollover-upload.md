@@ -70,13 +70,25 @@ in the meantime still has its audio, and a repeated upload would erase the origi
 6. Activate `late_rollover_upload` for the test account first and send one file twice. The second answer must be
    `repeated`, and the stored original must still be there.
 
+## A conflict after acceptance
+
+Check `omi_record_wal_handoff_late_rollover_uploads_total{outcome="receipt_near_deletion"}` separately.
+It counts attempts. Some phone versions can retry at every sync. Stop expanding access on the first such refusal.
+
+On the next retry, match the same owner's committed Go receipt by engine epoch and the digest of
+`late-rollover-v1:{content_id}`. Check the stored originals and their conversation links again. Never log those keys.
+A direct deletion still takes precedence. For an unrelated marker the phone can get the original 202 only if
+the same checks now exclude overlap for every file. Waiting a day does not move the window. Keep the refusal if
+the evidence is incomplete. Never clear a deletion marker or resubmit the job to clear a conflict.
+
 ## Numbers
 
 | Outcome | Meaning |
 |---|---|
 | `stopped` | Stopped until a person clears it, see above. Anything over 0 needs someone to look |
 | `go_deletions` | See above. Near 0: a question to Go that fails counts too. If it stays up, a setting is on or an old workerd runs |
-| `deleted` | Something was deleted within 12 h of the files, or the recording itself was |
+| `deleted` | A deletion may cover a new upload, or a stored original links to a deleted conversation |
+| `receipt_near_deletion` | Go already accepted the files and the originals remain stored. An unlinked deletion may overlap. The phone sees 409 and keeps its copy |
 | `clock` | A clock 1 s to 2 min off keeps the upload away, and nothing else was found up to there. Its speech is `late_rollover_seconds_total{kind="clock"}` |
 | `clock_far` | 2 to 10 min off |
 | `clock_unknown` | Over 10 min off, or no usable send time |
@@ -87,6 +99,6 @@ in the meantime still has its audio, and a repeated upload would erase the origi
 - The last checks (stored, compared again, admitted by Go) come later and can still refuse.
 - The times are compared as the phone gave them. With a clock 60 s off, up to 60 s look missing though the server has
   them, and a higher limit would send them **twice**.
-- A file counts again each time the phone sends it, about once a day.
+- A file counts again each time the phone sends it. The retry interval depends on the client.
 
 To stop everything: deactivate `late_rollover_upload`. The 409 comes back, and nothing accepted before is touched.

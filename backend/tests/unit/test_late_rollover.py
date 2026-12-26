@@ -1550,6 +1550,11 @@ def lose_the_answer(case, how):
 def test_a_deletion_after_go_took_the_speech_leaves_the_original(late):
     lose_the_answer(late, lambda case: deleted(case, 'elsewhere', -5 * 3600))
     stored(late)
+    refused(late, 'receipt_near_deletion')
+    assert len(late.go.sent) == 1
+    stored(late)
+    # Simulate corrected timing evidence. The marker stays, but is outside the window.
+    deleted(late, 'elsewhere', -2 * HALF_DAY - 1)
     assert late.send() == 'repeated' and late.response.status_code == 202
     assert len(late.go.sent) == 1
     stored(late)
@@ -1798,3 +1803,39 @@ def test_the_metrics_are_collected():
             for rule in config['spec']['endpoints'][0]['metricRelabeling']:
                 if rule['sourceLabels'] == ['__name__']:
                     assert bool(re.fullmatch(rule['regex'], name)) == (rule['action'] == 'keep')
+
+
+@pytest.mark.parametrize(
+    'start,when,stop',
+    [
+        (-2 * HALF_DAY, 7000, True),
+        (-2 * HALF_DAY - 1, 7000, False),
+        (30 + HALF_DAY, 7000, True),
+        (31 + HALF_DAY, 7000, False),
+        (-HALF_DAY, -HALF_DAY, True),
+        (-HALF_DAY - 1, -HALF_DAY - 1, False),
+    ],
+)
+def test_mux_boundary_exact(late, start, when, stop):
+    late.place(5 * DAY)
+    deleted(late, 'gone', start, when)
+    if stop:
+        refused(late, 'deleted')
+        assert not late.originals()
+    else:
+        assert late.send() == 'sent'
+        assert len(late.go.sent) == 1
+
+
+@pytest.mark.parametrize(
+    'offset,stop',
+    [(-2 * HALF_DAY, True), (-2 * HALF_DAY - 1, False), (30 + HALF_DAY, True), (31 + HALF_DAY, False)],
+)
+def test_mux_boundary_old_receipt(late, offset, stop):
+    lose_the_answer(late, lambda case: deleted(case, 'elsewhere', offset))
+    if stop:
+        refused(late, 'receipt_near_deletion')
+    else:
+        assert late.send() == 'repeated' and late.response.status_code == 202
+    assert len(late.go.sent) == 1
+    stored(late)
