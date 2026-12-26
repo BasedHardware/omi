@@ -264,11 +264,18 @@ async def test_a_recording_that_meets_another_held_one_does_not_bring_the_delete
     assert held[WHY]['a'] == held[WHY]['b'] == DELETED
 
 
-async def test_a_recording_that_meets_the_deleted_talk_does_not_bring_other_held_ones_back(real):
+@pytest.mark.parametrize('deleted', [True, False])
+async def test_a_recording_that_meets_the_deleted_talk_does_not_bring_other_held_ones_back(real, deleted):
     held = await also_held(real)
+    if not deleted:  # The talk may be shown again, so this pass is saved.
+        del real.rows[next(key for key in real.rows if key.startswith(MARKERS))]
     recording(real.rows, 'e', 35, v3_pending_since=datetime.now(timezone.utc))
     await real.run(3)
-    assert held[WHY] == {'a': store.PULLED_BACK, 'b': store.PULLED_BACK, 'g': BUDGET} and 'g' in owed(real.rows)
+    assert held[LIST][-1:] == ['g'] and held[WHY]['g'] == BUDGET and 'g' in owed(real.rows)
+    if deleted:
+        assert held[WHY]['a'] == held[WHY]['b'] == store.PULLED_BACK and cards(real.rows) in ([], [('c',)])
+    else:
+        assert cards(real.rows) == [('a', 'b', 'e'), ('c',)] and owed(real.rows) == {'g'}
 
 
 @pytest.mark.parametrize('case', ['a card the owner has', 'a neighbour'])
