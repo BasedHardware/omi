@@ -1919,5 +1919,155 @@
       ]
     },
     "record": null
+  },
+  {
+    "uid": "omi-live-words-not-attached",
+    "orgID": 1,
+    "folderUID": "betdycdziadc0e",
+    "ruleGroup": "Transcription Services",
+    "title": "Live page - over 20% of open pages get no live words",
+    "condition": "D",
+    "data": [
+      {
+        "refId": "A",
+        "queryType": "",
+        "relativeTimeRange": {
+          "from": 86400,
+          "to": 0
+        },
+        "datasourceUid": "prometheus",
+        "model": {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "sum(increase(omi_listen_watched_stream_total{job=\"backend-listen-metrics\",outcome=\"wanted\"}[24h]))",
+          "instant": true,
+          "intervalMs": 1000,
+          "maxDataPoints": 43200,
+          "refId": "A"
+        }
+      },
+      {
+        "refId": "B",
+        "queryType": "",
+        "relativeTimeRange": {
+          "from": 86400,
+          "to": 0
+        },
+        "datasourceUid": "prometheus",
+        "model": {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "sum(increase(omi_listen_watched_stream_total{job=\"backend-listen-metrics\",outcome=\"not_attached\"}[24h])) / clamp_min(sum(increase(omi_listen_watched_stream_total{job=\"backend-listen-metrics\",outcome=\"wanted\"}[24h])), 1)",
+          "instant": true,
+          "intervalMs": 1000,
+          "maxDataPoints": 43200,
+          "refId": "B"
+        }
+      },
+      {
+        "refId": "C",
+        "queryType": "",
+        "relativeTimeRange": {
+          "from": 0,
+          "to": 0
+        },
+        "datasourceUid": "__expr__",
+        "model": {
+          "datasource": {
+            "type": "__expr__",
+            "uid": "__expr__"
+          },
+          "expression": "$A >= 30 && $B > 0.20",
+          "intervalMs": 1000,
+          "maxDataPoints": 43200,
+          "refId": "C",
+          "type": "math"
+        }
+      },
+      {
+        "refId": "D",
+        "queryType": "",
+        "relativeTimeRange": {
+          "from": 0,
+          "to": 0
+        },
+        "datasourceUid": "__expr__",
+        "model": {
+          "conditions": [
+            {
+              "evaluator": {
+                "params": [],
+                "type": "gt"
+              },
+              "operator": {
+                "type": "and"
+              },
+              "query": {
+                "params": [
+                  "D"
+                ]
+              },
+              "reducer": {
+                "params": [],
+                "type": "last"
+              },
+              "type": "query"
+            }
+          ],
+          "datasource": {
+            "type": "__expr__",
+            "uid": "__expr__"
+          },
+          "expression": "C",
+          "intervalMs": 1000,
+          "maxDataPoints": 43200,
+          "reducer": "last",
+          "refId": "D",
+          "type": "reduce"
+        }
+      }
+    ],
+    "updated": "2026-12-26T00:00:00Z",
+    "noDataState": "OK",
+    "execErrState": "KeepLast",
+    "for": "30m",
+    "keep_firing_for": "0s",
+    "annotations": {
+      "dashboard_url": "https://monitor.omi.me/d/855b2e16-c098-407a-85dc-dc9ce87698a9",
+      "summary": "More than 20% of the live pages that wait for the server's words had no stream over the last 24 hours",
+      "threshold": "not_attached / wanted > 0.20 with at least 30 wanted sessions in 24h, for 30m. Below 30 sessions the rule stays quiet. Provisional: no production level exists before the counters are live.",
+      "user_impact": "People with the live page open see no words while they speak. The recording is saved and its transcript comes later.",
+      "scope": "backend-listen omi_listen_watched_stream_total. wanted counts a phone session once, when a page of it first stays open 5 s without a break and no other source gives it words; not_attached counts those without a stream at that moment. Pages where the phone shows its own words are not counted.",
+      "verification": "Compare wanted, not_attached, opened and failed over 24h. failed rising with not_attached points at the provider; not_attached rising alone points at the attach path or the switch lookup.",
+      "evaluated_bad": "Synthetic contract: 30 wanted, 7 not attached (0.23).",
+      "evaluated_good": "Synthetic contract: 30 wanted, 6 not attached (0.20); 29 wanted, 29 not attached (too few sessions).",
+      "safe_next_action": "Check the provider first (omi-stt-provider-budget, omi-soniox-rate-limited), then the last backend-listen deploy and the instant_live_text switch. Nothing needs a restart: the recordings are safe.",
+      "runbook": "backend/docs/listen_pusher_pipeline/live-listen.md"
+    },
+    "labels": {
+      "alert_identity": "omi-live-words-not-attached",
+      "component": "live-transcription",
+      "impact": "user-experience",
+      "severity": "warning",
+      "instatus_component": "live-transcription",
+      "tier": "page",
+      "audience": "human",
+      "owner": "two-lane-lead"
+    },
+    "isPaused": false,
+    "notification_settings": {
+      "receiver": "Omi - Services Alerting (Telegram)",
+      "group_by": [
+        "alertname"
+      ],
+      "group_wait": "5m",
+      "group_interval": "1h",
+      "repeat_interval": "24h"
+    },
+    "record": null
   }
 ]
