@@ -20,7 +20,7 @@ from fastapi import HTTPException
 
 from config.conversations_v3 import live_recap_enabled
 from config.llm_spend import background_flex_retry_enabled
-from database import conversations, conversations_v3 as store
+from database import conversations_v3 as store
 from database.conversations_v3_fence import ProcessingPersistenceFenced
 from database.firestore_transaction_retry import FirestoreContentionExhausted
 from models.conversation import Conversation
@@ -67,7 +67,7 @@ def done(row):
     # Released apps hide the writing section on an empty success, leaving no retry while detail is processing.
     if row.get('status') == 'processing' and not present(structured):
         return _UNAVAILABLE
-    if title := conversations.effective_user_title(row.get('user_title')):
+    if title := row.get('user_title'):
         structured = {**structured, 'title': title}
     content = {'structured': structured, 'summary_covers_through': row.get('summary_covers_through')}
     return 'done: ' + base64.b64encode(json.dumps(content, default=str).encode()).decode() + '\n\n'

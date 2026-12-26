@@ -609,7 +609,7 @@ def read_card(
         user = client.collection('users').document(uid)
         markers = user.collection('deleted_conversations')
         if current:
-            from database.conversations import is_visible_conversation
+            from database.conversations import effective_user_title, is_visible_conversation
 
             sources = _load(client, user, [cid, *ids], field_paths=_SUMMARY_FIELDS)
             card, marker = sources.pop(cid)
@@ -634,7 +634,7 @@ def read_card(
             locked_title = (card.get('structured') or {}).get('title') if card.get('title_locked') else None
             row = {
                 **row,
-                'user_title': card.get('user_title') or locked_title,
+                'user_title': effective_user_title(card.get('user_title')) or effective_user_title(locked_title),
                 'status': card.get('status'),
                 'tile_state': card.get('tile_state'),
             }
