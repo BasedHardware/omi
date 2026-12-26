@@ -422,6 +422,7 @@ def apply_vocabulary(uid, terms, *, expected_records=None, user_accepted=False, 
                 )
                 viewed = dream_change_view.edit_change(uid, evidence_edit, records, key)
                 change.context = viewed.context
+                change.set_evidence_conversations(viewed.cited_conversation_ids)
                 change.refs = (
                     [
                         ChangeRef(

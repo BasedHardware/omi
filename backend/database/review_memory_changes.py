@@ -13,6 +13,7 @@ from pydantic import BaseModel, Field
 
 from database import review_store as store
 from database.read_boundary import parse_payload_strict
+from database.review_journal_erasure import stored_ids
 from models.review import ReviewChange
 
 
@@ -54,6 +55,7 @@ def record_memory_change(
             'memory_edit': edit.model_dump(exclude_none=True),
             'before': current.model_dump(mode='python'),
             'phase': 'applying',
+            **stored_ids(change),
         }
         tx.set(ref, store.encode_doc(uid, data))
         return data
@@ -145,7 +147,6 @@ def set_memory_undone(uid: str, change_id: str, undone: bool, data: dict) -> Rev
     # Revert appends a fresh direct-user tail; never resurrects an old row in place.
     if read_canonical_memory_item(uid, memory_id, db_client=store.client()) is None:
         raise store.ReviewConflict('Reverted memory readback unavailable')
-    change = dict(current['change'], undone=undone)
 
     @firestore.transactional
     def finish(tx):
@@ -154,6 +155,7 @@ def set_memory_undone(uid: str, change_id: str, undone: bool, data: dict) -> Rev
             raise store.ReviewConflict('Memory change is in progress')
         if latest['phase'] == 'applied':
             return latest['change']
+        change = dict(latest['change'], undone=undone)
         tx.update(ref, store.encode_doc(uid, {'phase': 'applied', 'active_memory_id': memory_id, 'change': change}))
         return change
 

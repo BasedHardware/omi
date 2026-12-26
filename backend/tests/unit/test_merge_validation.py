@@ -142,6 +142,7 @@ def merge():
         "database.conversations": conversations_stub,
         "database.conversation_tombstones": tombstones_stub,
         "database.conversations_v3_backfill_runs": ModuleType("database.conversations_v3_backfill_runs"),
+        "database.review_journal_erasure": ModuleType("database.review_journal_erasure"),
         "database.record_audio": record_audio_stub,
         "database.vector_db": vector_db_stub,
         "database.redis_db": redis_db_stub,

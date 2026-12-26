@@ -219,7 +219,7 @@ def resume_source_cleanup(job: dict) -> bool:
 
     If the owner deleted the merged card meanwhile, its sources go with it.
     """
-    from database import conversations, conversations_v3
+    from database import conversations, conversations_v3, review_journal_erasure
     from utils.conversations import merge_conversations
     from utils.notification_dispatch import dispatch_merge_completed
 
@@ -243,6 +243,8 @@ def resume_source_cleanup(job: dict) -> bool:
         checkpoint(job['job_id'], job['lease_epoch'])
         source = conversations.get_conversation_raw_snapshot(owner, cid)
         if source is None:
+            # The lost worker may have stopped right after the row went.
+            review_journal_erasure.release_conversation(owner, cid, merged_into=target, client=conversations.db)
             continue
         if source.get('merge_job_id') != job['job_id'] or source.get('transcript_corrections_moved_to') != target:
             raise MergeLeaseLost('merge source binding changed; retain it')

@@ -193,6 +193,7 @@ RECEIPT_PAYLOAD_BODY_DIGESTS = {
 }
 
 BODY_DIGEST = {
+    'database.review_journal_erasure._delete_named': '2449368b5c80c09133685a27922b8460c45998565e1773d2a23c0d7b9f3e0e8d',
     'database.action_item_refresh._membership': 'dec819c81c4d33403d2e63a699665a52d2f56d6df793b8b7ad05984279820fc0',
     'database.sync_capture_clock._anchor_probe': '7c792e031505a86736b52aabb9e918326e269fd11d48d0a77e4981f5f3415108',
     'database.conversation_batch_purge_jobs.owner_batch': 'd1d14405daa7062aac632a2369ff147c9c6928e75e5f752524044a226eea15a9',

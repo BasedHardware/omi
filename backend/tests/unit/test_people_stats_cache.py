@@ -503,7 +503,11 @@ class _DirectQuery:
         return _DirectQuery(self._database, self._path, self._filters + (filter,), self._limit)
 
     def select(self, fields):
-        assert fields == []
+        # No test here has an edit journal; its query has its own emulator proof.
+        journal = self._path[-1] == 'review_changes' and not any(
+            path[:-1] == self._path for path in self._database.rows
+        )
+        assert fields == [] or journal
         return self
 
     def limit(self, count):

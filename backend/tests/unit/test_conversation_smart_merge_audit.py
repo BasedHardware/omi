@@ -548,6 +548,7 @@ def test_survivor_purge_counts_once_after_the_delete(recorded, monkeypatch):
     }
     purged = []
     monkeypatch.setattr(merge_conversations, '_purge_rederive_priors', lambda *a: None)
+    monkeypatch.setattr(merge_conversations.review_journal_erasure, 'release_conversation', lambda *a, **kw: None)
     monkeypatch.setattr(merge_conversations.conversations_db, 'get_conversation', lambda uid, cid: row)
     # Donor tombstone writes bind to their own module-level client; keep the
     # purge hermetic and assert the intent was recorded before the donor purge.

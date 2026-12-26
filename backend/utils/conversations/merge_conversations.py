@@ -29,7 +29,7 @@ from google.api_core import exceptions as google_exceptions
 
 import database.conversations as conversations_db
 from database.record_audio import fence_record_audio_removal
-from database import conversation_tombstones, conversations_v3_backfill_runs
+from database import conversation_tombstones, conversations_v3_backfill_runs, review_journal_erasure
 from database.conversation_merge_policy import UploadPending, source_has_merge_receipt
 from database._client import db as firestore_db
 from database.go_conversation_purge import GO_SESSION_BINDING, merged_cloud_sync
@@ -1283,6 +1283,10 @@ def delete_conversation_with_sync_sources(
     # A stopped attempt can have a prior before the row is stamped. Use the requested ID even
     # on a retry without row metadata, and purge the known lineage before deleting its rows.
     _purge_rederive_priors(uid, [conversation_id, *(row.get('sync_merged_from') or [])])
+    if not merged_into:
+        # Below, a failure at one source is only logged. Here it stops the delete while this row still lists them.
+        for source_id in row.get('sync_merged_from') or []:
+            review_journal_erasure.release_conversation(uid, source_id, merged_into=None, client=conversations_db.db)
     for source_id in row.get('sync_merged_from', []):
         if source_id != conversation_id:
             # Erasure must invalidate the donor's custody fence before any
