@@ -5798,6 +5798,11 @@ for _entry in (
         'database.conversation_merge_jobs.merged_away',
         base={'uid': UID, 'conversation_id': 'conv-1'},  # No source row: only then does it query the jobs.
     ),
+    CoveredByEntry(
+        'database.merged_sources.claim',
+        ('database.merged_sources.listed_by_a_living',),
+        'Point reads and writes; the lists and the merge jobs are read by the covered function.',
+    ),
     DriverEntry(
         'database.merged_sources._open_merge',
         base={'uid': UID, 'source': 'conv-1', 'tx': ref_transaction()},

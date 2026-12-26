@@ -352,7 +352,7 @@ def test_cascade_donor_inventory_read_failure_is_retryable_503(monkeypatch):
     assert response.status_code == 503
     assert response.json()['detail'] == 'Conversation storage deletion is busy, please retry'
     assert read.call_count == 2
-    assert read.call_args.kwargs == {'field_paths': ['sync_merged_from']}
+    assert read.call_args.kwargs == {'field_paths': ['sync_merged_from', 'unresolved_source_ids']}
     conversations.delete_privacy_conversation_audio.assert_not_called()
     conversations.delete_conversation_and_frame_evidence.assert_not_called()
 
