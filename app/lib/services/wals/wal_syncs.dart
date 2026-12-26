@@ -4,8 +4,10 @@ import 'package:flutter/foundation.dart';
 import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/backend/schema/conversation.dart';
 import 'package:omi/models/sync_state.dart';
+import 'package:omi/services/account_cutover/account_cutover_runtime.dart';
 import 'package:omi/services/devices/ring_protocol.dart';
 import 'package:omi/services/experiments/locked_park_v2.dart';
+import 'package:omi/services/wals/audio_resend.dart';
 import 'package:omi/services/wals/flash_page_wal_sync.dart';
 import 'package:omi/services/wals/local_wal_sync.dart';
 import 'package:omi/services/wals/ring_storage_sync.dart';
@@ -105,6 +107,7 @@ class WalSyncs implements IWalSync {
         _ringPass != null ||
         _singleTransfers.isNotEmpty ||
         _phoneSync.hasUploadInFlight ||
+        AudioResend.instance.sending ||
         ring.isSyncing ||
         _storageSync.isSyncing ||
         _sdcardSync.isSyncing;
@@ -679,6 +682,13 @@ class WalSyncs implements IWalSync {
     DebugLogManager.logInfo('Sync Phase 2: Uploading phone files to cloud');
     progress?.onWalSyncedProgress(0.0, phase: SyncPhase.uploadingToCloud);
     var partialRes = await _phoneSync.syncAll(progress: progress);
+    // Not part of this pass: it waits for nothing here and reports nothing. A cancel, a storage
+    // clear and a park each raise the cancellation, and an account that is being moved keeps its files here.
+    unawaited(AudioResend.instance.run(
+      PhoneResendLedger(_phoneSync),
+      allowed: () =>
+          phoneUploadCancellation == _uploadCancellation && AccountCutoverRuntime.instance.allowsOfflineQueueUpload,
+    ));
     if (partialRes != null) {
       resp.newConversationIds.addAll(
         partialRes.newConversationIds.where((id) => !resp.newConversationIds.contains(id)),

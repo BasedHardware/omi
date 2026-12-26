@@ -185,9 +185,12 @@ void main() {
       // The owner-cancel client (DELETE only) and the owner-authenticated held-audio local-replay
       // client (GET/POST held-audio only) may name the resource; neither can upload audio nor poll jobs.
       // Exempt only the metadata check. A second URL or a job path in this file must still fail.
+      // The resend client sends released copies to their own path, which never takes a new recording.
       final paths = file.path.endsWith('backend/http/api/sync_privacy_check.dart')
           ? source.replaceFirst("v2/sync-local-files/privacy-check'", '')
-          : source;
+          : file.path.endsWith('backend/http/api/audio_resend.dart')
+              ? source.replaceFirst("v2/sync-local-files/audio-resend'", '')
+              : source;
       final rawPath = !httpClient &&
           !file.path.endsWith('backend/http/api_edge_throttle_telemetry.dart') &&
           !file.path.endsWith('backend/http/api/sync_job_cancel.dart') &&

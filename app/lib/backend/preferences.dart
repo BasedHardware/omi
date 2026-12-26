@@ -980,6 +980,9 @@ class SharedPreferencesUtil {
 
   static const _pendantReconnectNudgeLastShownKey = 'pendant_reconnect_nudge_last_shown_at';
 
+  /// Today's count of each account of this phone (`AudioResend`), under digests. Survives sign-out.
+  static const audioResendDaysKey = 'audioResendDays';
+
   int get pendantReconnectNudgeLastShownAt => getInt(_pendantReconnectNudgeLastShownKey);
 
   set pendantReconnectNudgeLastShownAt(int value) => unawaited(saveInt(_pendantReconnectNudgeLastShownKey, value));
@@ -2124,7 +2127,8 @@ class SharedPreferencesUtil {
     // recording index and must survive until its stamp commits. The upload identity is the phone's,
     // not the account's: recordings still waiting here are refused under any other.
     // The reconnect display cap also belongs to this installation across accounts, and so does the
-    // analytics choice: "off" stays off, also for the next account, until someone turns it on.
+    // analytics choice: "off" stays off, also for the next account, until someone turns it on. What
+    // each account sent again today stays too: signing out and in must not start its daily limit anew.
     final kept = {
       ...keep,
       ownerStampPendingKey,
@@ -2132,6 +2136,7 @@ class SharedPreferencesUtil {
       deviceIdHashPinnedKey,
       _pendantReconnectNudgeLastShownKey,
       AnalyticsChoice.key,
+      audioResendDaysKey,
     };
     for (final key in prefs.getKeys().difference(kept).difference(await recordingChoicesToKeep())) {
       if (isRecordingWaitsKey(key)) continue;
