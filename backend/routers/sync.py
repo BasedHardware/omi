@@ -84,7 +84,7 @@ from config import record_seal_rules as record_lease
 from utils.sync import record_token_lease as custody_lease
 from utils.sync import capture_end, pre_connection_gate, upload_retry_mark as retry_mark
 from database import capture_end as capture_end_db
-from database import mobile_batch_guard, pipeline_ledger, record_wal_handoff
+from database import archive_links, mobile_batch_guard, pipeline_ledger, record_wal_handoff
 from database import fair_use as fair_use_db
 from database import users as users_db
 from database.firestore_transaction_retry import is_transaction_retry_failure
@@ -1487,13 +1487,14 @@ async def sync_local_files_v2(
             return owner_cancelled_response(ledger.get('job_id'), total_files=len(files), lane=lane_decision.lane.value)
 
         archive_paths = None
+        archived_at = 0.0
 
         async def erase_rejected_archives():
             if archive_paths:
                 await run_blocking(sync_executor, delete_rejected_upload_archives, uid, job_id, archive_paths)
 
         async def archive_originals(*, verified_cid: str | None = None, hint_cid: str | None = None):
-            nonlocal archive_paths
+            nonlocal archive_paths, archived_at
             if archive_paths is not None:
                 return
             # Keep original bytes before any 202, content-cache hit, decode or VAD.
@@ -1513,6 +1514,7 @@ async def sync_local_files_v2(
                 },
             )
 
+            archived_at = time.time()
             custody_lease.stored(paths, archive_paths)
             if archive_paths and recording_session_id and not (future_capture or estimated_capture or retained_capture):
 
@@ -1521,6 +1523,19 @@ async def sync_local_files_v2(
                 )
 
         async def annotate_coverage_wait(response: JSONResponse) -> None:
+            if archive_paths:
+                from starlette.background import BackgroundTasks
+
+                reason = getattr(response, 'wait_reason', None)
+                if response.status_code == 409:
+                    reason = 'record_capture_conflict'
+                elif getattr(response, 'archive_record_open', False):
+                    reason = 'deferred_open_record'
+                elif reason not in ('audio_coverage_unproven', 'record_jobs_missing'):
+                    reason = 'other'
+                tasks = BackgroundTasks([response.background] if response.background else [])
+                tasks.add_task(archive_links.note_wait, uid, content_id, str(reason), archived_at)
+                response.background = tasks
             if recording_session_id:
                 await late_rollover.erase_left_behind(uid, paths, response)
             # Batch intake can discover a registered owner after the direct lookup
