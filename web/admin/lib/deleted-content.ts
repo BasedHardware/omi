@@ -24,8 +24,16 @@ export interface VisibleConversation {
   /** The conversation that holds the text now, after any merges. */
   id: string;
   row: Row;
-  /** Deleted parts of its recordings, all outside the conversation. */
-  deletedParts: Interval[];
+  /** Null for a conversation that was not made from recordings. */
+  parts: Parts | null;
+}
+
+/** What the recordings behind a conversation say about each minute. */
+interface Parts {
+  /** What living conversations claim of its time, joined where they touch. */
+  living: Interval[];
+  /** Whether a part was deleted, always outside the conversation. */
+  cut: boolean;
 }
 
 const listClear = (value: unknown) =>
@@ -126,19 +134,17 @@ function resolve(
 }
 
 /**
- * The deleted parts of the recordings behind a conversation, when none of them
+ * The parts of the recordings behind a conversation, when no deleted one
  * touches it. Null when one does, or when that cannot be established: every
  * recording must be readable, and claims of living conversations must cover the
  * whole conversation, because a hole may be an unrecorded deletion.
  */
-function partsDeletedElsewhere(
+function partsOf(
   marks: DeletionMarks,
   id: string,
+  ids: string[],
   row: Row
-): Interval[] | null {
-  const ids = recordingIds(id, row);
-  if (!ids) return null;
-  if (ids.length === 0) return [];
+): Parts | null {
   const card = interval({ start: row.started_at, end: row.finished_at });
   if (!card) return null;
 
@@ -195,15 +201,21 @@ function partsDeletedElsewhere(
     reach.some(([, end]) => end <= gap[0]) &&
     reach.some(([start]) => start >= gap[1]) &&
     !reach.some((window) => overlaps(window, gap));
-  let covered: number | null = null;
-  for (const [start, end] of living.sort((a, b) => a[0] - b[0])) {
-    if (end <= card[0] || start >= card[1]) continue;
-    if (covered === null ? start > card[0] : start > covered) {
-      if (covered === null || !isPause([covered, start])) return null;
+  const joined: [start: number, end: number][] = [];
+  for (const claimed of living.sort((a, b) => a[0] - b[0])) {
+    if (claimed[1] <= card[0] || claimed[0] >= card[1]) continue;
+    const start = Math.max(claimed[0], card[0]);
+    const end = Math.min(claimed[1], card[1]);
+    const last = joined[joined.length - 1];
+    if (last && start <= last[1]) {
+      last[1] = Math.max(last[1], end);
+      continue;
     }
-    covered = Math.max(covered ?? end, end);
+    if (last ? !isPause([last[1], start]) : start > card[0]) return null;
+    joined.push([start, end]);
   }
-  return covered !== null && covered >= card[1] ? deleted : null;
+  const covered = joined[joined.length - 1]?.[1] === card[1];
+  return covered ? { living: joined, cut: deleted.length > 0 } : null;
 }
 
 /** The living row behind an id; null when deleted, missing or unclear. */
@@ -227,8 +239,11 @@ function clearRow(
       marks.marked.get(claim.conversation_id as string) === false
   );
   if (!clear) return null;
-  const deletedParts = partsDeletedElsewhere(marks, found.id, row);
-  return deletedParts && { id: found.id, row, deletedParts };
+  const ids = recordingIds(found.id, row);
+  if (!ids) return null;
+  if (ids.length === 0) return { id: found.id, row, parts: null };
+  const parts = partsOf(marks, found.id, ids, row);
+  return parts && { id: found.id, row, parts };
 }
 
 const isRecording = (row: Row) => !flagClear(row.recording);
@@ -305,6 +320,13 @@ export async function readVisibleContent(
   }
 ) {
   const marks = new DeletionMarks(userRef, loaded.conversations);
+  if (!(await marks.accountOpen())) {
+    return {
+      conversation: () => null,
+      linked: () => null,
+      partial: marks.unread > 0,
+    };
+  }
   const links = loaded.messages.flatMap((message) => message.links ?? []);
   /** The raw recording an id leads to, if it does. */
   const recordingOf = (id: string) => {
@@ -358,28 +380,36 @@ function recordedNoSpeech(row: Row): boolean {
   return title === "No speech detected" && Object.values(notes).every(isEmpty);
 }
 
+/** Offsets of lines are rounded, as in the backend. */
+const LINE_ROUNDING = 10_000;
+
 /**
  * The last check, on the decoded lines, for a conversation made from
- * recordings. A line that reaches into a deleted part cannot be cut. One with
- * no lines left may have lost them to a deletion while its title still retells
- * them. Null means the lines could not be read, for example when encrypted:
- * then the conversation is shown only if nothing in its recordings was deleted.
+ * recordings. A line outside its claimed time may reach into a deleted part and
+ * cannot be cut. One with no lines left may have lost them to a deletion while
+ * its title still retells them. Null means the lines could not be read, for
+ * example when encrypted: then the conversation is shown only if nothing in its
+ * recordings was deleted.
  */
 export function linesAreClear(
-  { id, row, deletedParts }: VisibleConversation,
+  { row, parts }: VisibleConversation,
   lines: unknown[] | null
 ): boolean {
-  if (recordingIds(id, row)?.length === 0) return true;
-  if (lines === null) return deletedParts.length === 0;
+  if (!parts) return true;
+  if (lines === null) return !parts.cut;
   if (lines.length === 0) return recordedNoSpeech(row);
-  if (deletedParts.length === 0) return true;
   const origin = micros(row.started_at) ?? NaN;
   return lines.every((line) => {
-    const start = isRecord(line) ? Number(line.start ?? NaN) : NaN;
-    const end = isRecord(line) ? Number(line.end ?? NaN) : NaN;
-    if (!(start <= end)) return false;
-    const spoken: Interval = [origin + start * 1e6, origin + end * 1e6];
-    return !deletedParts.some((part) => overlaps(part, spoken));
+    if (!isRecord(line)) return false;
+    const start = origin + Number(line.start ?? NaN) * 1e6;
+    const end = origin + Number(line.end ?? NaN) * 1e6;
+    return (
+      start <= end &&
+      parts.living.some(
+        ([from, to]) =>
+          from - LINE_ROUNDING <= start && end <= to + LINE_ROUNDING
+      )
+    );
   });
 }
 

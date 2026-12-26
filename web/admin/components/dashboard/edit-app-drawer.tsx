@@ -172,6 +172,9 @@ export function EditAppDrawer({
                 id="description"
                 rows={4}
                 value={description}
+                placeholder={
+                  hasPersona ? "Written by Omi, not shown" : undefined
+                }
                 onChange={(e) => setDescription(e.target.value)}
               />
             </div>
@@ -207,6 +210,7 @@ export function EditAppDrawer({
                   id="persona_prompt"
                   rows={3}
                   value={personaPrompt}
+                  placeholder="Written by Omi, not shown. Text entered here replaces it."
                   onChange={(e) => setPersonaPrompt(e.target.value)}
                 />
               </div>

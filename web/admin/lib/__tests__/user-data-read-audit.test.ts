@@ -252,6 +252,19 @@ describe("fail-closed user_data.read audit", () => {
     ]);
   });
 
+  it.each([
+    ["is being deleted", { wipe_status: "pending_deletion" }, false],
+    ["kept its account", { wipe_status: "cancelled" }, true],
+  ])(
+    "samples the messages of an owner who %s only if the account is kept",
+    async (_case, deletion, sampled) => {
+      state.db.table("account_deletions").set(TARGET, deletion);
+      const body = JSON.stringify(await (await questions("deputy")).json());
+      expect(body.includes(SAMPLED_QUESTION)).toBe(sampled);
+      expect(body).toContain(CURATED_QUESTION);
+    }
+  );
+
   it("keeps reads out of the team audit log that team:read and the agent can list", async () => {
     for (const run of [
       () => notifications("owner"),

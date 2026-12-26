@@ -180,6 +180,7 @@ function failReads(collection: string) {
 
 const HIDDEN_ROWS: [string, Record<string, unknown>][] = [
   ["deleted", { deleted: true }],
+  ["deleted in the older field", { is_deleted: true }],
   ["erased", { v3_audio_erased: true }],
   ["waiting for its audio purge", { v3_audio_purge_pending: true }],
   ["absorbed", { sync_merged_into: "c2" }],
@@ -272,13 +273,40 @@ describe("user-notifications conversation context", () => {
     });
   });
 
+  it.each<[string, unknown, boolean]>([
+    ["waiting in its grace period", "pending_deletion", false],
+    ["being erased", "running", false],
+    ["held", "blocked_operational_hold", false],
+    ["erased", "completed", false],
+    ["in a state nobody knows", undefined, false],
+    ["cancelled", "cancelled", true],
+    ["stopped by billing", " billing_failed ", true],
+  ])(
+    "follows an account deletion that is %s",
+    async (_case, wipe_status, shown) => {
+      state.db.table("account_deletions").set(UID, { uid: UID, wipe_status });
+      conversation("c1");
+      notification(["c1"]);
+      if (!shown) return expectHidden();
+      expect(await shownIds()).toEqual(["c1"]);
+    }
+  );
+
+  it("shows nothing when the account deletion cannot be read", async () => {
+    conversation("c1");
+    notification();
+    failReads("account_deletions");
+    await expectHidden();
+    expect((await readNotifications()).body.partial).toBe(true);
+  });
+
   it("reads the marks of all rows in one batch", async () => {
     for (const id of ["c1", "c2", "c3"]) conversation(id);
     notification();
     const getAll = vi.spyOn(state.db, "getAll");
     await readNotifications();
-    // Three markers, with no field mask.
-    expect(getAll.mock.calls.map((refs) => refs.length)).toEqual([3]);
+    // The account's own deletion with its field mask, then three markers.
+    expect(getAll.mock.calls.map((refs) => refs.length)).toEqual([2, 3]);
   });
 
   it("never opens the AI text whose source nothing proves", async () => {
@@ -409,6 +437,18 @@ const HIDDEN_CARDS: [string, () => void][] = [
       recording("rec", { claims: [part("c1", 0, 4), part("c1", 6, 10)] })
     ),
   ],
+  [
+    "claims that end before it does",
+    () => (card("c1"), recording("rec", { claims: [part("c1", 0, 9)] })),
+  ],
+  [
+    "a pause between two recordings and a hole in one of them",
+    () => (
+      card("c1", ["rec", "rec2"]),
+      recording("rec", { claims: [part("c1", 0, 4)] }),
+      recording("rec2", { claims: [part("c1", 6, 8), part("c1", 9, 10)] })
+    ),
+  ],
   ["no claim of its own", () => (card("c1"), recording("rec", { claims: [] }))],
   [
     "a malformed deleted part",
@@ -524,6 +564,30 @@ describe("user-notifications conversations made from recordings", () => {
   });
 });
 
+it("reads the same from recordings that only the field mask loads", async () => {
+  // Fifty newer conversations push the recordings out of the first query.
+  const verdicts = async (cases: [string, () => void][]) => {
+    const shown: [string, string[]][] = [];
+    for (const [name, setUp] of cases) {
+      table("conversations").clear();
+      table("deleted_conversations").clear();
+      setUp();
+      for (let i = 0; i < 49; i++) {
+        conversation(`later${i}`, { created_at: iso(T0 + (60 + i) * MINUTE) });
+      }
+      shown.push([name, await shownIds()]);
+    }
+    return shown;
+  };
+  notification();
+  expect(await verdicts(HIDDEN_CARDS)).toEqual(
+    HIDDEN_CARDS.map(([name]) => [name, []])
+  );
+  expect(await verdicts(LIVING_CARDS)).toEqual(
+    LIVING_CARDS.map(([name]) => [name, ["c1"]])
+  );
+});
+
 describe("user-notifications lines of a conversation from a recording", () => {
   const lines = (transcript_segments: unknown, title = "SECRET title") => ({
     transcript_segments_compressed: false,
@@ -537,7 +601,23 @@ describe("user-notifications lines of a conversation from a recording", () => {
   it.each<[string, Record<string, unknown>, Record<string, unknown>]>([
     ["has lost all its lines", lines([]), {}],
     ["has unreadable lines beside a deleted part", enhanced, cut],
-    ["has lines without times beside a deleted part", lines([{}]), cut],
+    ["has lines without times", lines([{}]), {}],
+    [
+      "has lost all its lines but keeps notes",
+      {
+        ...lines([]),
+        structured: {
+          title: "No speech detected",
+          overview: "SECRET overview",
+        },
+      },
+      {},
+    ],
+    [
+      "has a line that runs past its end",
+      lines([{ text: "SECRET words", start: 540, end: 700 }]),
+      { claims: [part("c1", 0, 10), part("c2", 12, 20)] },
+    ],
   ])("hides one that %s", async (_case, fields, source) => {
     card("c1", ["rec"], fields);
     recording("rec", source);
@@ -547,6 +627,11 @@ describe("user-notifications lines of a conversation from a recording", () => {
   });
 
   it.each<[string, Record<string, unknown>, Record<string, unknown>]>([
+    [
+      "whose last line is rounded up",
+      lines([{ text: "SECRET words", start: 540, end: 600.009 }]),
+      {},
+    ],
     ["of silence", lines([], "No speech detected"), cut],
     ["whose lines are encrypted", enhanced, {}],
     ["whose lines are stored elsewhere", lines(undefined), {}],
@@ -555,6 +640,18 @@ describe("user-notifications lines of a conversation from a recording", () => {
     recording("rec", source);
     expect(await shownIds()).toEqual(["c1"]);
   });
+});
+
+it("logs no text of a transcript that cannot be parsed", async () => {
+  conversation("c1", {
+    transcript_segments: zlib.deflateSync(Buffer.from("SECRET words")),
+  });
+  notification();
+  await readNotifications();
+  const logged = vi.mocked(console.error).mock.calls;
+  expect(logged).toEqual([
+    ["Failed to extract transcript_segments:", "SyntaxError"],
+  ]);
 });
 
 it("leaves out a transcript line that is not one", async () => {

@@ -86,7 +86,40 @@ const isUntrusted = (row: Row) =>
   row.capture_time_trust === "untrusted" && !row.manual_end;
 
 /** How far a device clock may be off, as in the backend. */
-export const SKEW_MARGIN = 15 * 60 * 1_000_000;
+const SKEW_MARGIN = 15 * 60 * 1_000_000;
+
+/** Audio captured before the owner paired the device; held back everywhere. */
+const isPrePairing = (row: Row) =>
+  !flagClear(row.pre_pairing_quarantined) ||
+  row.home_hidden_reason === "pre_account_untrusted_capture";
+
+/** The states of an account deletion that leave the owner their data. */
+const KEPT_ACCOUNT = new Set<unknown>(["cancelled", "billing_failed"]);
+
+/** The backend's `account_deletion_marker_blocks_access`, the other way round. */
+const accountOpen = (deletion: FirebaseFirestore.DocumentSnapshot) => {
+  if (deletion.exists === false) return true;
+  const status = deletion.data()?.wipe_status;
+  return KEPT_ACCOUNT.has(typeof status === "string" ? status.trim() : status);
+};
+const accountDeletion = (db: FirebaseFirestore.Firestore, uid: string) =>
+  db.collection("account_deletions").doc(uid);
+
+/** The accounts among these that no deletion closed; none when unreadable. */
+export async function openAccounts(
+  db: FirebaseFirestore.Firestore,
+  uids: string[]
+): Promise<Set<string>> {
+  try {
+    const deletions = await db.getAll(
+      ...uids.map((uid) => accountDeletion(db, uid)),
+      { fieldMask: ["wipe_status"] }
+    );
+    return new Set(deletions.filter(accountOpen).map((row) => row.id));
+  } catch {
+    return new Set();
+  }
+}
 
 export class DeletionMarks {
   /** Loaded conversation rows; null means the row does not exist. */
@@ -94,8 +127,8 @@ export class DeletionMarks {
   /** Whether an id has a deletion marker; absent means it was not read. */
   readonly marked = new Map<string, boolean>();
   private owner: Row | null | undefined;
-  /** When Auth made the account; undefined until read, null when unreadable. */
-  private accountCreated: number | null | undefined;
+  /** When Auth made the account, read only when nothing else dates a device. */
+  private accountCreated: number | null = null;
   private budget = MAX_MARK_DOCUMENTS;
   private readonly deadline = Date.now() + MARK_READ_TIMEOUT_MS;
   /** How many documents were not read, over the limit, too late or failed. */
@@ -131,7 +164,7 @@ export class DeletionMarks {
   }
 
   /** One batched read, in the order of `refs`; null when it proves nothing. */
-  async getAll(refs: DocRef[], fieldMask?: string[]) {
+  private async getAll(refs: DocRef[], fieldMask?: string[]) {
     const batch = refs.slice(0, this.spend(refs.length));
     if (batch.length === 0) return [];
     try {
@@ -149,6 +182,15 @@ export class DeletionMarks {
       this.unread += batch.length;
       return null;
     }
+  }
+
+  /** Whether no deletion closed the account; false when that was not read. */
+  async accountOpen(): Promise<boolean> {
+    const deletion = await this.getAll(
+      [accountDeletion(this.userRef.firestore, this.uid)],
+      ["wipe_status"]
+    );
+    return !!deletion?.length && accountOpen(deletion[0]);
   }
 
   /** Load rows and markers together, then the rows they were merged into. */
@@ -200,16 +242,13 @@ export class DeletionMarks {
     return this.userRef.collection("deleted_conversations").doc(id);
   }
 
-  private async loadAccountCreated(): Promise<number | null> {
-    if (this.accountCreated !== undefined) return this.accountCreated;
-    this.accountCreated = null;
+  private async loadAccountCreated() {
     try {
       const account = await this.within(() => getAdminAuth().getUser(this.uid));
       this.accountCreated = micros(new Date(account.metadata.creationTime));
     } catch {
       this.unread += 1;
     }
-    return this.accountCreated;
   }
 
   /** What dates the owner's first device, read only when a row needs it. */
@@ -257,8 +296,7 @@ export class DeletionMarks {
       earliest(Object.values(pendants), owner?.first_device_paired_at) ??
       micros(owner?.first_pairing_seen_at) ??
       micros(owner?.created_at) ??
-      this.accountCreated ??
-      null
+      this.accountCreated
     );
   }
 
@@ -277,8 +315,3 @@ export class DeletionMarks {
     );
   }
 }
-
-/** Audio captured before the owner paired the device; held back everywhere. */
-export const isPrePairing = (row: Row) =>
-  !flagClear(row.pre_pairing_quarantined) ||
-  row.home_hidden_reason === "pre_account_untrusted_capture";
