@@ -89,6 +89,14 @@ INVENTORY: dict[str, Writer] = {
         'The operator commits words and visibility under the same epoch fence as claim and undo.',
         'backend/scripts/repair_live_archive.py::Recording.commit',
     ),
+    'backend/database/action_item_refresh.py::carry_touched': _writer(
+        NOT_LIVE,
+        "Moves tasks between two conversations. 'deleted' is written on task rows only. On a conversation row it touches the task receipt and nothing a socket reads.",
+    ),
+    'backend/database/action_item_refresh_policy.py::carry': _writer(
+        NOT_LIVE,
+        "A pure planner with no I/O. 'deleted' is a field of the task rows that it compares, never of a conversation row.",
+    ),
     'backend/database/action_item_refresh_policy.py::plan': _writer(
         NOT_LIVE,
         "A pure planner with no I/O. It returns receipt, create and patch dicts for action-item task rows, never conversation rows. 'status' is a task field (action_item_refresh_policy.py:103)",
