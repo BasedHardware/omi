@@ -223,3 +223,30 @@ def test_mixed_overdue_jobs_count_each_reason_and_use_a_general_summary(plane):
     assert 'reason!="held_merge"' in rule['data'][1]['model']['expr']
     assert 'eq $values.B.Value 0.0' in rule['annotations']['summary']
     assert 'hop_limit' in rule['annotations']['summary']
+
+
+def test_a_failed_batch_read_still_checks_overdue_interrupted_deletes(plane, monkeypatch):
+    from database.privacy_check_metrics import ERASURE_PASSES
+    from utils.conversations import deletion_batch_purge as dispatcher
+
+    partial = purge_jobs.PARTIAL_ERASURE_COLLECTION
+    job = purge_jobs.accept_fields(UID, 'c1')
+    job['accepted_at'] -= timedelta(days=1)
+    plane.docs[f'{partial}/{JOB}'] = job
+    scan = purge_jobs.due_jobs
+
+    def read(*, limit, collection=purge_jobs.COLLECTION):
+        if collection == purge_jobs.COLLECTION:
+            raise ConnectionError('batch unavailable')
+        if collection == partial:
+            client = SimpleNamespace(collection=lambda name: _Queue(plane, name))
+            return scan(limit=limit, collection=collection, firestore_client=client)
+        return []
+
+    monkeypatch.setattr(dispatcher, 'is_conversation_batch_purge_dispatch_configured', lambda: True)
+    monkeypatch.setattr(purge_jobs, 'due_jobs', read)
+    overdue = ERASURE_PASSES.labels('overdue', 'other')._value
+    before = overdue.get()
+    with pytest.raises(ConnectionError, match='batch unavailable'):
+        dispatcher.reconcile_conversation_batch_purges()
+    assert overdue.get() == before + 1

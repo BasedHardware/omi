@@ -331,9 +331,7 @@ def test_the_delete_request_owes_the_later_erasures_of_a_conversation_and_its_so
     assert '"erased"' in _pass(sent)[0][1] and not any(blob.exists() for blob in late)
 
 
-def test_a_delete_of_a_full_row_hides_it_and_writes_down_the_source_it_cannot_place(plane, bucket, sent, monkeypatch):
-    # The emulator words this refusal differently from Firestore.
-    monkeypatch.setattr('database._client._DOCUMENT_SIZE_LIMIT_MARKER', 'maximum entity size')
+def test_a_delete_of_a_full_row_hides_it_and_writes_down_the_source_it_cannot_place(plane, bucket, sent):
     _row(plane, 'source').set({'id': 'source', 'deleted': True, 'sync_merged_into': CID})
     row = {'id': CID, 'structured': {'title': 'synthetic'}, 'transcript_segments': [{'text': 'synthetic'}]}
     row.update({'sync_merged_from': ['source', 'lost'], 'right': 'x' * (500 << 10)})
