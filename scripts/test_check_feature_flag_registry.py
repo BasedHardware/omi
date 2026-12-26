@@ -24,6 +24,7 @@ from check_feature_flag_registry import (
     check_expiry,
     check_settlements,
     check_record_route,
+    check_refused_rules,
     check_go_batch_cap,
     normalize_owner,
     owner_backlog,
@@ -2160,6 +2161,35 @@ class AdmissionGate(unittest.TestCase):
             self.assertIn("unregistered_reads growth is forbidden (GO_SEEDED_DARK_ENABLED)", errors)
             # The read the merge-base tree already carried is still grandfathered by the seed.
             self.assertNotIn("GO_LEGACY_ENABLED", errors)
+
+    def test_refused_rule_keys_cannot_be_planned_anywhere(self) -> None:
+        # Dec 26 2026: both rows said "expected", so one --apply-missing-kills run would have created rules
+        # that read as false, the value that lets the app remove recordings, on every phone.
+        for key in ("orphan_audio_reclaim_off", "synced_audio_retention_existing_off"):
+            row = flag(key, kind="posthog", surfaces=["mobile"], lifecycle="config_switch", decision="keep",
+                       owner="mobile-custody", posthog={"row": "expected", "role": "kill"})
+            row.pop("review_by")
+            for errors in (self.refused_errors(row), self.refused_errors({**row, "aliases": [key], "key": "RENAMED_OFF"})):
+                self.assertIn(f"{key}: posthog row must be absent", errors)
+            absent = {**row, "posthog": {"row": "absent", "role": "kill"}}
+            self.assertEqual("", self.refused_errors(absent))
+            self.assertIn(f"{key}: ramp plans a rule", self.refused_errors({**absent, "ramp": {}}))
+            for path in ("backend/scripts/seed_flags.py", "backend/charts/api/values.yaml", ".github/workflows/seed.yml"):
+                self.write(path, f"# line one\nkey: {key}\n")
+                self.assertIn(f"{path}:2: names {key}", self.refused_errors(absent))
+                (self.root / path).unlink()
+            self.write("scripts/test_flags.py", f"KEY = '{key}'\n")
+            self.assertEqual("", self.refused_errors(absent))
+
+    def test_refused_rule_check_runs_in_both_tiers(self) -> None:
+        self.write("scripts/seed_flags.py", "KEY = 'orphan_audio_reclaim_off'\n")
+        for errors in (self.errors(), self.fast_errors("scripts/seed_flags.py")):
+            self.assertIn("scripts/seed_flags.py:1: names orphan_audio_reclaim_off", errors)
+
+    def refused_errors(self, row: dict[str, object]) -> str:
+        errors: list[str] = []
+        check_refused_rules(self.root, {"flags": [row]}, errors)
+        return "\n".join(errors)
 
     def test_unregistered_go_flag_read_through_a_local_helper_fails(self) -> None:
         gateway = "backend-go/cmd/gatewayd/config.go"
