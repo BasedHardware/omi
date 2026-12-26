@@ -30,20 +30,6 @@
       "source": "visual-audit"
     },
     {
-      "file": "005-web-move-to-folder-before.png",
-      "platform": "web",
-      "description": "Before: Move dialog when folders cannot be read.",
-      "captured_by": "agent",
-      "source": "visual-audit"
-    },
-    {
-      "file": "006-web-move-to-folder-after.png",
-      "platform": "web",
-      "description": "After: Move dialog when folders cannot be read.",
-      "captured_by": "agent",
-      "source": "visual-audit"
-    },
-    {
       "file": "007-web-conversation-transcript-before.png",
       "platform": "web",
       "description": "Before: Conversation transcript: recording cannot be read; speech placed with no voice is called Speaker.",
@@ -54,20 +40,6 @@
       "file": "008-web-conversation-transcript-after.png",
       "platform": "web",
       "description": "After: Conversation transcript: recording cannot be read; speech placed with no voice is called Speaker.",
-      "captured_by": "agent",
-      "source": "visual-audit"
-    },
-    {
-      "file": "009-web-recap-before.png",
-      "platform": "web",
-      "description": "Before: Daily recap when it cannot be read.",
-      "captured_by": "agent",
-      "source": "visual-audit"
-    },
-    {
-      "file": "010-web-recap-after.png",
-      "platform": "web",
-      "description": "After: Daily recap when it cannot be read.",
       "captured_by": "agent",
       "source": "visual-audit"
     },
@@ -100,20 +72,6 @@
       "source": "visual-audit"
     },
     {
-      "file": "015-web-developer-webhooks-before.png",
-      "platform": "web",
-      "description": "Before: Developers page when webhook state cannot be read.",
-      "captured_by": "agent",
-      "source": "visual-audit"
-    },
-    {
-      "file": "016-web-developer-webhooks-after.png",
-      "platform": "web",
-      "description": "After: Developers page when webhook state cannot be read.",
-      "captured_by": "agent",
-      "source": "visual-audit"
-    },
-    {
       "file": "017-web-privacy-before.png",
       "platform": "web",
       "description": "Before: Privacy settings when neither switch can be read.",
@@ -138,34 +96,6 @@
       "file": "020-web-connectors-after.png",
       "platform": "web",
       "description": "After: Connectors when the app catalog cannot be read.",
-      "captured_by": "agent",
-      "source": "visual-audit"
-    },
-    {
-      "file": "021-web-app-form-before.png",
-      "platform": "web",
-      "description": "Before: Create App when its options cannot be read.",
-      "captured_by": "agent",
-      "source": "visual-audit"
-    },
-    {
-      "file": "022-web-app-form-after.png",
-      "platform": "web",
-      "description": "After: Create App when its options cannot be read.",
-      "captured_by": "agent",
-      "source": "visual-audit"
-    },
-    {
-      "file": "023-web-fair-use-case-before.png",
-      "platform": "web",
-      "description": "Before: Fair-use case when it cannot be read.",
-      "captured_by": "agent",
-      "source": "visual-audit"
-    },
-    {
-      "file": "024-web-fair-use-case-after.png",
-      "platform": "web",
-      "description": "After: Fair-use case when it cannot be read.",
       "captured_by": "agent",
       "source": "visual-audit"
     },
@@ -226,23 +156,9 @@
       "source": "visual-audit"
     },
     {
-      "file": "033-web-home-new-goal-before-after.png",
-      "platform": "web",
-      "description": "Before (left) and after (right). Home: a goal set after the list could not be read.",
-      "captured_by": "agent",
-      "source": "visual-audit"
-    },
-    {
       "file": "034-web-privacy-saving-before-after.png",
       "platform": "web",
       "description": "Before (left) and after (right). Privacy: a switch while its choice is being saved.",
-      "captured_by": "agent",
-      "source": "visual-audit"
-    },
-    {
-      "file": "035-web-recap-conversations-before-after.png",
-      "platform": "web",
-      "description": "Before (left) and after (right). Conversations behind a recap while the failed one is read again.",
       "captured_by": "agent",
       "source": "visual-audit"
     },
@@ -343,6 +259,27 @@
       "description": "Memories page after: health, money and family memories carry a lock and the words Only you can see this. Invented memories.",
       "captured_by": "agent",
       "source": "manual"
+    },
+    {
+      "file": "050-web-phone-toolbar-before-after.png",
+      "platform": "web",
+      "description": "Before and after: the bar above the conversations on a phone.",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "051-web-recording-not-transcribed-yet-before-after.png",
+      "platform": "web",
+      "description": "Before and after: a recording whose transcript is late.",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "052-web-recording-couldnt-transcribe-before-after.png",
+      "platform": "web",
+      "description": "Before and after: a recording the server could not transcribe.",
+      "captured_by": "agent",
+      "source": "visual-audit"
     }
   ]
 }
