@@ -5591,7 +5591,7 @@ def assign_conversation_speaker(
             current_id = raw['sync_merged_into']
             if not (raw := collection.document(current_id).get(transaction=transaction).to_dict()):
                 raise LookupError('Conversation not found')
-        if raw.get('deleted') or conversation_markers.deleted_in(transaction, user_ref, current_id, raw.get('id')):
+        if raw.get('deleted'):
             raise LookupError('Conversation not found')
         access.require_assignable(transaction, user_ref, current_id, raw, live_capture=live_capture)
         ref = collection.document(current_id)

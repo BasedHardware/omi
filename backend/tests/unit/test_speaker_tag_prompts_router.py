@@ -76,6 +76,34 @@ def test_clip_is_served_only_while_the_conversation_exists(monkeypatch, existing
     assert reads == [1]
 
 
+@pytest.mark.parametrize(
+    'change', [{'id': 'older'}, {'discarded': True}, {'relevance_decision': {'verdict': 'discard'}}]
+)
+def test_clip_of_a_deleted_or_discarded_conversation_is_never_cut(monkeypatch, existing, change):
+    row = {'id': 'c1', 'transcript_segments': [], **change}
+    existing.add('older')
+    monkeypatch.setattr(router_module.conversations_db, 'get_conversation', lambda uid, cid: row)
+    monkeypatch.setattr(router_module, 'prompt_window_covered', lambda *a: pytest.fail('went on'))
+    response = _client(monkeypatch).get(
+        '/v1/speaker-tag-prompts/clip', params={'conversation_id': 'c1', 'start': 0, 'end': 5}
+    )
+    assert (response.status_code, response.json()) == (404, {'detail': 'Conversation not found'})
+
+
+def test_clip_is_dropped_when_the_conversation_goes_away_while_it_is_cut(monkeypatch, existing):
+    binding = {'clip_start': 0, 'clip_end': 5}
+    monkeypatch.setattr(router_module.conversations_db, 'get_conversation', lambda uid, cid: {'id': 'c1'})
+    monkeypatch.setattr(router_module, 'validate_binding', lambda *a: binding)
+    monkeypatch.setattr(router_module, 'prompt_window_covered', lambda *a: True)
+    monkeypatch.setattr(router_module, 'conversation_clip_pcm', lambda *a: b'\x00\x00' * 16000)
+    monkeypatch.setattr(router_module.service, 'clip_expected_text', lambda *a: '')
+    monkeypatch.setattr(router_module.service, 'verified_clip_pcm', lambda *a: existing.add('c1') or a[-1])
+    monkeypatch.setattr(router_module.owner_confirmation_db, 'record', lambda *a, **k: pytest.fail('recorded'))
+    params = {'conversation_id': 'c1', 'start': 0, 'end': 5, 'prompt_id': 'p', 'evidence_id': 'e'}
+    response = _client(monkeypatch).get('/v1/speaker-tag-prompts/clip', params=params)
+    assert (response.status_code, response.json()) == (404, {'detail': 'Conversation not found'})
+
+
 def test_list_returns_service_payload(monkeypatch):
     monkeypatch.setattr(
         router_module.service, 'get_prompts', lambda uid, **kwargs: SpeakerTagPromptsResponse(status='cooldown')
