@@ -35,7 +35,7 @@ func TestEmptyCloseNeverHidesAJoiningChunk(t *testing.T) {
 				waiter := make(chan error, 1)
 				err := pg.InTx(ctx, s.pool, func(tx pgx.Tx) error {
 					if joinFirst {
-						_, _, err := admitChunk(ctx, tx, "joining", joining, session.UploadDetails{Files: 1, Lane: "fresh", Kind: session.ExternalUpload})
+						_, _, err := s.admitChunk(ctx, tx, "joining", joining, session.UploadDetails{Files: 1, Lane: "fresh", Kind: session.ExternalUpload})
 						go func() { waiter <- s.discardEmpty(ctx, a, id, deletedInitWriter{}) }()
 						waitForRowLock(ctx, t, s)
 						return err

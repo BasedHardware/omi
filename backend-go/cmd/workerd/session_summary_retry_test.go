@@ -23,6 +23,7 @@ import (
 
 func TestSummaryRetryAfterFailedCommit(t *testing.T) {
 	s, _, pool, q := openSessionHTTPTestStores(t)
+	s.SummaryRevision = "before"
 	db := docstoretest.Open(t)
 	ctx := t.Context()
 	if _, err := pool.Exec(ctx, `INSERT INTO queue_tenants(uid) VALUES ('owner');
@@ -72,6 +73,13 @@ func TestSummaryRetryAfterFailedCommit(t *testing.T) {
 	if err := run(); err == nil || !strings.Contains(err.Error(), "summary commit failed") {
 		t.Fatalf("first commit: %v", err)
 	}
+	var stamped bool
+	if err := pool.QueryRow(ctx, `SELECT summary_obligated_at=last_chunk_at+interval '10 minutes'
+		AND summary_obligated_rev='before' AND summary_committed_retries IS NULL AND summary_delivered_at IS NULL
+		FROM sessions WHERE uid='owner'`).Scan(&stamped); err != nil || !stamped {
+		t.Fatalf("obligation after failed commit: %t %v", stamped, err)
+	}
+	s.SummaryRevision = "after"
 	if _, err := pool.Exec(ctx, "DROP TRIGGER fail_summary ON sessions"); err != nil {
 		t.Fatal(err)
 	}
@@ -79,7 +87,9 @@ func TestSummaryRetryAfterFailedCommit(t *testing.T) {
 		t.Fatal(err)
 	}
 	var marked bool
-	if err := pool.QueryRow(ctx, "SELECT summary_at IS NOT NULL FROM sessions WHERE uid='owner'").Scan(&marked); err != nil || !marked || calls.Load() != 1 {
+	if err := pool.QueryRow(ctx, `SELECT summary_at IS NOT NULL AND summary_obligated_rev='before'
+		AND summary_attempts IS NULL AND summary_committed_retries=0 AND summary_disposition='accepted' AND summary_delivered_at IS NULL
+		FROM sessions WHERE uid='owner'`).Scan(&marked); err != nil || !marked || calls.Load() != 1 {
 		t.Fatalf("marked=%t calls=%d err=%v", marked, calls.Load(), err)
 	}
 }

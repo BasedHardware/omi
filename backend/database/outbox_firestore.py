@@ -71,6 +71,8 @@ _PAYLOAD_FIELDS = (
     'summary_expected_revision',
     'batch_rollout_engine',
     'batch_rollout_accepted_at',
+    'go_summary_cohort',
+    'go_session_summary',
     'v3_custody_defers',
     'first_summary_policy',  # E1 snapshot; the consumer decides first summary from it
     'first_week_summary',  # SCA-4790 stored paid-start window; deadline/lane/age-gate readers

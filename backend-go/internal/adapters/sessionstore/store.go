@@ -41,6 +41,8 @@ type Store struct {
 	Plans           *PlanReader
 	// Copies answers ReleasePaid whether expired chunks still have their audio.
 	Copies CopyLookup
+	// SummaryRevision is the serving image revision. Empty disables cohort measurement.
+	SummaryRevision string
 	// DisableAmbientIdleOnly restores the legacy lane-only claim order.
 	DisableAmbientIdleOnly bool
 	// SecondTranscriber sends audio the GPU cannot transcribe to a vendor and

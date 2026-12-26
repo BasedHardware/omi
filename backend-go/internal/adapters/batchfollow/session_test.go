@@ -29,7 +29,7 @@ func TestSessionSummaryEnqueuesOnce(t *testing.T) {
 	if _, err := db.Raw.Collection("users").Doc(owner).Collection("conversations").Doc(row.ConversationID).Set(ctx, map[string]any{"language": "en"}); err != nil {
 		t.Fatal(err)
 	}
-	outbox := SessionOutbox{Docs: db.Store}
+	outbox := SessionOutbox{Docs: db.Store, MeasureSummary: true}
 	a := queuetest.Admitting(t, owner)
 	now := time.Unix(900, 0).UTC()
 	for i := range 2 {
@@ -42,7 +42,7 @@ func TestSessionSummaryEnqueuesOnce(t *testing.T) {
 		t.Fatal(err)
 	}
 	data := got.Data()
-	if data["go_session_summary"] != row.ID || data["language"] != "en" || number(data["due_at"]) != 900 || number(data["version"]) != 1 {
+	if data["go_summary_cohort"] != true || data["go_session_summary"] != row.ID || data["language"] != "en" || number(data["due_at"]) != 900 || number(data["version"]) != 1 {
 		t.Fatalf("outbox entry: %v", data)
 	}
 }

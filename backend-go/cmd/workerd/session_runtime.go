@@ -5,6 +5,7 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"os"
 
 	"sync"
 	"time"
@@ -148,7 +149,7 @@ func openSessionRuntime(ctx, startup context.Context, cfg config, q *queue.Store
 		closeRuntime()
 		return nil, err
 	}
-	outbox.Observe = registerBatchCandidates(registry)
+	configureSummaryMeasurement(store, &outbox, registry, logger)
 	writer.WakeV3 = v3Waker(outbox, steps)
 	closeWakes, err := openReceiptWakes(ctx, cfg, store, registry, logger)
 	if err != nil {
@@ -158,6 +159,12 @@ func openSessionRuntime(ctx, startup context.Context, cfg config, q *queue.Store
 	records := &recordPublisher{writer: batchconv.RecordWriter{SessionWriter: writer}, logger: logger, publicationSchedule: newPublicationSchedule(registry)}
 	return &sessionRuntime{chunkRecovery: s.chunkRecovery, handler: mux, store: store, steps: steps, privacy: privacy, purger: purger, custody: custody, ages: ages, writer: writer, records: records,
 		nativeRecord: s.nativeRecord, gpu: gpu, vendors: vendors, vendorConcurrency: s.vendorConcurrency, sonioxConcurrency: s.sonioxConcurrency, outbox: outbox, audio: openAudioTasks(s.saveAudio, s.pullAudio, registry, outbox, store), close: func() { closeWakes(); sampler.Close(ctx); closeRuntime() }}, nil
+}
+
+func configureSummaryMeasurement(store *sessionstore.Store, outbox *batchfollow.SessionOutbox, registry *prometheus.Registry, logger *slog.Logger) {
+	store.SummaryRevision = readSummaryRevision(os.DirFS("/var/run/workerd-summary"), logger)
+	outbox.MeasureSummary = store.SummaryRevision != ""
+	outbox.Observe = registerBatchCandidates(registry)
 }
 
 func newAmbientText(registry *prometheus.Registry) prometheus.Histogram {

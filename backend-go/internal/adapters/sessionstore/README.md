@@ -59,3 +59,39 @@ workerd).
 ```sql
 SELECT audio_state, count(*) FROM session_chunks WHERE audio_state NOT IN ('saved', 'no_words') GROUP BY 1;
 ```
+
+## Summary readback
+
+1. Release verifies manual migrations 015 and 020 and the serving Python receiver
+   before installing enabled workerd. Intake enables [measurement](../../../../backend/docs/listen_pusher_pipeline/observability.md#go-batch-first-summary-cohorts)
+   by default. Set `intake.summaryCohort=false` to disable it.
+2. Follow the [Release-only readback](../../../cmd/workerd/README.md#release-only--one-go-batch-summary-cohort-sca-7612).
+   Pin the ramp, workerd, sync and integration revisions from UTC start S
+   through cutoff. Release runs the job once at or after S + 18 minutes.
+   The job checks deletions in the same snapshot. A standalone query cannot
+   establish coverage. Save the aggregates at cutoff.
+3. For external_upload, check the original revision against the monitored image.
+   Each row for [S, S + 15 minutes) must satisfy
+   `on_time + late + pending + terminal + unobserved = eligible`. Exactly 180s is
+   on time. A live SQL obligation awaiting dispatch or a committed retry is pending.
+   Parked or deleted without delivery is terminal. Accepted without a delivery
+   receipt stays unobserved. A null revision reports unstamped candidates separately.
+   Hold on any missing coverage, empty result, unmatched observation, mixed revision,
+   erasure gap, cohort leakage or failed reconciliation. Retain all groups.
+4. Compare committed attempts, committed retry markers and delivery p50/p90 separately.
+   Each first dispatch commits either a retry or a final disposition. The report
+   adds one to the retry count for a finalized request. A late rebuild never
+   changes this total. The separate `summary_attempts` column limits late rebuilds.
+   Also report GMP increases over matched windows for `omi_go_batch_session_steps_total`
+   (summarize), `omi_batch_rollout_session_settlements_total` (Go) and
+   `omi_go_summary_callback_total`. A rolled-back dispatch may still appear in GMP.
+   None of these event-time totals supplies the cohort denominator.
+
+Only measured workerd admissions preserve a close when a chunk beats the poll.
+The apid upload login cannot write cohort columns. Hold any window where an
+unmeasured writer could have moved an eligible close before its first stamp.
+
+Keep Python's outbox consumer until replacement execution is durable and idempotent,
+custody and cost checks pass, pending retries drain and matched settlements and
+latency qualify. See `TestSummaryCohortReadback`, `TestSummaryCohortFinishReplacement`
+and `TestSummaryCohortSurvivesReopenAndRestart`.

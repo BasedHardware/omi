@@ -246,9 +246,11 @@ class EnrichmentConsumer:
 
     def process(self, claim: Claim, heartbeat: Callable[[], bool]) -> Result:
         token = batch_rollout.SUMMARY_SOURCE.set(batch_rollout.summary_source(claim.payload))
+        cohort = batch_rollout.SUMMARY_COHORT.set(batch_rollout.summary_cohort(claim.payload))
         try:
             return self._process_claim(claim, heartbeat)
         finally:
+            batch_rollout.SUMMARY_COHORT.reset(cohort)
             batch_rollout.SUMMARY_SOURCE.reset(token)
 
     def _process_claim(self, claim: Claim, heartbeat: Callable[[], bool]) -> Result:

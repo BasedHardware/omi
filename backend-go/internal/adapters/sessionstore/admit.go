@@ -7,6 +7,7 @@ import (
 	"errors"
 	"math"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -257,7 +258,7 @@ func (s *Store) insertUpload(ctx context.Context, tx pgx.Tx, uid, handle string,
 	var pending []string
 	out.chunks = make([]session.Chunk, 0, len(chunks))
 	for _, c := range chunks {
-		row, fresh, err := admitChunk(ctx, tx, handle, c, details)
+		row, fresh, err := s.admitChunk(ctx, tx, handle, c, details)
 		if err == nil && !fresh {
 			row, fresh, err = s.reopenExpired(ctx, tx, row, c)
 		}
@@ -286,21 +287,21 @@ func (s *Store) insertUpload(ctx context.Context, tx pgx.Tx, uid, handle string,
 	if details.Kind == session.ExternalUpload {
 		return out, nil
 	}
-	if err := applyRecordChunks(ctx, tx, uid, out.chunks, details); err != nil {
+	if err := s.applyRecordChunks(ctx, tx, uid, out.chunks, details); err != nil {
 		return out, err
 	}
 	return out, nil
 }
 
 // applyRecordChunks applies record evidence once per session across every bound chunk.
-func applyRecordChunks(ctx context.Context, tx pgx.Tx, uid string, chunks []session.Chunk, details session.UploadDetails) error {
+func (s *Store) applyRecordChunks(ctx context.Context, tx pgx.Tx, uid string, chunks []session.Chunk, details session.UploadDetails) error {
 	var applied []string
 	for _, c := range chunks {
 		if c.SessionID == "" || slices.Contains(applied, c.SessionID) {
 			continue
 		}
 		applied = append(applied, c.SessionID)
-		if err := applyRecord(ctx, tx, uid, c.SessionID, details); err != nil {
+		if err := s.applyRecord(ctx, tx, uid, c.SessionID, details); err != nil {
 			return err
 		}
 	}
@@ -312,7 +313,7 @@ func applyRecordChunks(ctx context.Context, tx pgx.Tx, uid string, chunks []sess
 
 // applyRecord merges sealed ranges into the session and orders its Finish.
 // A replacement Finish clears the published promotion of the one it replaces.
-func applyRecord(ctx context.Context, tx pgx.Tx, uid, id string, details session.UploadDetails) error {
+func (s *Store) applyRecord(ctx context.Context, tx pgx.Tx, uid, id string, details session.UploadDetails) error {
 	var rawRanges, rawFinish []byte
 	var deleted bool
 	err := tx.QueryRow(ctx, `SELECT record_ranges,finish,deleted_at IS NOT NULL FROM sessions
@@ -357,9 +358,9 @@ func applyRecord(ctx context.Context, tx pgx.Tx, uid, id string, details session
 			return err
 		}
 	}
-	_, err = tx.Exec(ctx, `UPDATE sessions SET record_ranges=$3::jsonb,finish=$4::jsonb,
+	_, err = tx.Exec(ctx, `UPDATE sessions AS s SET `+keepOriginalClose+` record_ranges=$3::jsonb,finish=$4::jsonb,
 		finished_at=CASE WHEN $5 THEN NULL ELSE finished_at END WHERE uid=$1 AND session_id=$2`,
-		uid, id, string(encodedRanges), nullable(encodedFinish), replace)
+		uid, id, string(encodedRanges), nullable(encodedFinish), replace, s.SummaryRevision)
 	return err
 }
 
@@ -390,7 +391,7 @@ func (s *Store) commitUpload(ctx context.Context, a queue.Admitting, handle stri
 	return out, err
 }
 
-func admitChunk(ctx context.Context, tx pgx.Tx, handle string, c session.Chunk, details session.UploadDetails) (session.Chunk, bool, error) {
+func (s *Store) admitChunk(ctx context.Context, tx pgx.Tx, handle string, c session.Chunk, details session.UploadDetails) (session.Chunk, bool, error) {
 	out, err := lookup(ctx, tx, c.UID, c.Key)
 	switch {
 	case err == nil && out.Kind != details.Kind:
@@ -408,7 +409,7 @@ func admitChunk(ctx context.Context, tx pgx.Tx, handle string, c session.Chunk, 
 	}
 	c.SessionID = ""
 	if c.State == session.Pending {
-		if bindErr := bindSession(ctx, tx, &c, details.Kind); bindErr != nil {
+		if bindErr := s.bindSession(ctx, tx, &c, details.Kind); bindErr != nil {
 			return session.Chunk{}, false, bindErr
 		}
 	}
@@ -430,7 +431,7 @@ type sessionCandidate struct {
 // bindSession picks the chunk's session. Capture-gap binding joins only
 // sessions of the chunk's kind. A native recording must name its recording
 // conversation, and a conversation is owned by sessions of one kind.
-func bindSession(ctx context.Context, tx pgx.Tx, c *session.Chunk, kind session.Kind) error {
+func (s *Store) bindSession(ctx context.Context, tx pgx.Tx, c *session.Chunk, kind session.Kind) error {
 	var meta session.Metadata
 	if len(c.Metadata) > 0 && json.Unmarshal(c.Metadata, &meta) != nil {
 		return session.ErrBindMetadata
@@ -474,16 +475,24 @@ func bindSession(ctx context.Context, tx pgx.Tx, c *session.Chunk, kind session.
 	// Keep matching deleted intervals as tombstones. A late upload cannot create
 	// another conversation for this session.
 	var deleted bool
-	err = tx.QueryRow(ctx, `INSERT INTO sessions(uid,session_id,capture_start_s,capture_end_s,target_conversation_id,kind,journal_generation)
+	// Postgres checks every UPDATE column even on a fresh insert. The apid
+	// upload login can widen a capture range but cannot write cohort evidence.
+	args := []any{c.UID, id, c.CaptureStart, c.CaptureEnd, target, kind, meta.JournalGeneration, c.Key.SessionID(), c.Key.ReplayFence()}
+	var stamp string
+	if s.SummaryRevision != "" {
+		stamp = strings.ReplaceAll(keepOriginalClose, "$6", "$10")
+		args = append(args, s.SummaryRevision)
+	}
+	reopenBoundSessionSQL := strings.ReplaceAll(reopenEmptySQL, "sessions.", "s.")
+	err = tx.QueryRow(ctx, `INSERT INTO sessions AS s(uid,session_id,capture_start_s,capture_end_s,target_conversation_id,kind,journal_generation)
 		VALUES ($1,$2,$3,$4,$5,$6,$7)
-		ON CONFLICT (uid,session_id) DO UPDATE SET
-		  capture_start_s=LEAST(sessions.capture_start_s,excluded.capture_start_s),
-		  capture_end_s=GREATEST(sessions.capture_end_s,excluded.capture_end_s),
+		ON CONFLICT (uid,session_id) DO UPDATE SET `+stamp+`
+		  capture_start_s=LEAST(s.capture_start_s,excluded.capture_start_s),
+		  capture_end_s=GREATEST(s.capture_end_s,excluded.capture_end_s),
 		  last_chunk_at=clock_timestamp(),
-		  `+reopenEmptySQL+`
+		  `+reopenBoundSessionSQL+`
 		RETURNING deleted_at IS NOT NULL OR ($6='external_upload' AND EXISTS (
-            SELECT FROM session_privacy_purges WHERE uid=$1 AND conversation_id IN ($8,$9)))`,
-		c.UID, id, c.CaptureStart, c.CaptureEnd, target, kind, meta.JournalGeneration, c.Key.SessionID(), c.Key.ReplayFence()).Scan(&deleted)
+            SELECT FROM session_privacy_purges WHERE uid=$1 AND conversation_id IN ($8,$9)))`, args...).Scan(&deleted)
 	if err == nil && deleted {
 		return session.ErrDeleted
 	}

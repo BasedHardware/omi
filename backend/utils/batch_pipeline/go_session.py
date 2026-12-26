@@ -306,7 +306,7 @@ def _call(
     *,
     byok=None,
     send_by=None,
-    timeout=HTTP_TIMEOUT_SECONDS,
+    timeout: float = HTTP_TIMEOUT_SECONDS,
     token_timeout=None,
     grant=None,
     capture=None,
@@ -411,6 +411,15 @@ def _call(
         if status in {401, 403, 422}:
             raise GoAdmissionRefused('session workerd refused the request', reason=failure) from None
         raise GoAdmissionUnavailable('session workerd request unavailable', reason=failure) from None
+
+
+def record_summary_delivery(uid, session_id, conversation_id, committed_at):
+    """One bounded telemetry call on the existing authenticated session transport."""
+    body = {'session_id': session_id, 'conversation_id': conversation_id, 'committed_at': committed_at.isoformat()}
+    reply = _call(
+        'POST', '/internal/batch/session-summary-delivery', uid, _json_bytes(body), timeout=1.5, token_timeout=1
+    )
+    return bool(reply and reply.get('recorded') is True)
 
 
 def cover_due(after, limit):
