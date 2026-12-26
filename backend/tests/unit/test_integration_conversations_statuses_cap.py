@@ -52,7 +52,7 @@ class _SpyGetConversations:
 def _setup_gates(monkeypatch):
     monkeypatch.setattr(integ, 'verify_api_key', lambda app_id, api_key: True)
     monkeypatch.setattr(
-        integ.apps_utils, 'get_available_app_by_id', lambda app_id, uid, **kw: {'id': app_id, 'name': 'test-app'}
+        integ.apps_utils, 'get_app_for_execution', lambda app_id, uid, **kw: {'id': app_id, 'name': 'test-app'}
     )
     monkeypatch.setattr(integ.redis_db, 'get_enabled_apps', lambda uid: ['app-1'])
     monkeypatch.setattr(integ.apps_utils, 'app_can_read_conversations', lambda app: True)

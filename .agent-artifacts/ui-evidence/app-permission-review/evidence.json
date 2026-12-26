@@ -1,0 +1,12 @@
+{
+  "version": 1,
+  "images": [
+    {
+      "file": "001-mobile-ios-review-permissions.png",
+      "platform": "mobile-ios",
+      "description": "Reviewing an installed app's permissions from its detail page",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    }
+  ]
+}

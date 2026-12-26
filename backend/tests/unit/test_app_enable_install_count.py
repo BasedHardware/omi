@@ -56,3 +56,74 @@ def test_rank_tracks_the_original_install(monkeypatch, tester):
     for uid in ('user-1', 'user-2'):
         apps.disable_app_endpoint('app-1', _fake_request(), uid=uid)
     assert int(fake.get('plugins:app-1:installs') or 0) == 0
+
+
+@pytest.mark.parametrize(
+    'change',
+    [
+        {'capabilities': ['memories', 'chat']},
+        {'external_integration': {'actions': [{'action': 'read_tasks'}]}},
+        {'external_integration': {'triggers_on': 'audio_bytes'}},
+        {'proactive_notification': {'scopes': ['user_chat']}},
+    ],
+)
+def test_access_additions_require_review(change):
+    apps._prepare_catalog_tool_review(_public_app(), change)
+    assert change['approved'] is False
+    assert change['status'] == 'under-review'
+
+
+def test_access_reordering_and_removal_do_not_request_review():
+    patch = {'capabilities': ['memories']}
+    apps._prepare_catalog_tool_review({**_public_app(), 'capabilities': ['chat', 'memories']}, patch)
+    assert 'approved' not in patch
+
+
+@pytest.mark.parametrize('legacy', [False, True])
+def test_renewal_is_explicit_and_bound_to_current_access(monkeypatch, legacy):
+    from utils import apps as service
+
+    fake = fakeredis.FakeRedis()
+    monkeypatch.setattr(redis_db, 'r', fake)
+    app = _public_app()
+
+    def lookup(*args, **kw):
+        return app.copy()
+
+    monkeypatch.setattr(apps, 'get_available_app_by_id', lookup)
+    monkeypatch.setattr(service, 'get_available_app_by_id', lookup)
+    monkeypatch.setattr(apps, 'get_available_app_by_id_with_reviews', lambda *a: dict(app, enabled=True))
+    monkeypatch.setattr(apps, 'get_is_user_paid_app', lambda *a: False)
+    monkeypatch.setattr(apps, 'is_tester', lambda uid: False)
+    monkeypatch.setattr(apps, 'record_product_event', lambda *a, **kw: None)
+
+    def install(headers=()):
+        request = Request({'type': 'http', 'headers': headers})
+        asyncio.run(apps.enable_app_endpoint('app-1', request, uid='user'))
+
+    def pending():
+        response = apps.Response()
+        apps.get_app_details('app-1', uid='user', response=response)
+        return response.headers.get('X-App-Access-Review')
+
+    if legacy:
+        fake.sadd('users:user:enabled_plugins', 'app-1')
+    else:
+        install()
+        assert pending() is None
+    app['capabilities'].add('chat')
+    install()  # ordinary retries cannot widen a grant
+    assert set(service.get_app_for_execution('app-1', 'user')['capabilities']) == (set() if legacy else {'memories'})
+    headers = [(b'x-app-access-review', pending().encode())]
+    app['capabilities'].add('other')
+    with pytest.raises(apps.HTTPException) as error:
+        install(headers)
+    assert error.value.status_code == 409
+    current = [(b'x-app-access-review', pending().encode())]
+    install(current)
+    assert pending() is None
+    assert set(service.get_app_for_execution('app-1', 'user')['capabilities']) == app['capabilities']
+    redis_db.disable_app('user', 'app-1')
+    assert not redis_db.get_app_grants('user', ['app-1'])
+    with pytest.raises(apps.HTTPException):
+        install(current)

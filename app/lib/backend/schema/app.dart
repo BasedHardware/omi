@@ -272,6 +272,8 @@ class App {
   int ratingCount;
   int installs;
   bool enabled;
+  // Only a fresh detail response may initiate consent. Never persist this in the catalog cache.
+  String? accessReview;
   bool deleted;
   int? usageCount;
   double? moneyMade;
@@ -409,7 +411,7 @@ class App {
       wire.GeneratedApp.fromJson(json),
       approvedFallback: json.containsKey('approved') ? null : true,
       privateFallback: json['private'] as bool? ?? json['id'].toString().contains('private'),
-    );
+    )..accessReview = json['access_review'] as String?;
   }
 
   factory App.fromGeneratedDetail(wire.GeneratedApp generated, {bool? approvedFallback, bool? privateFallback}) {
