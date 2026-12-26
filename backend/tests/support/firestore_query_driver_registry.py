@@ -1017,7 +1017,6 @@ _add(
             'database.action_items.create_action_item',
             'database.action_items.get_action_item_ids',
             'database.action_items.get_active_action_item_by_description',
-            'database.action_items.get_scores',
             'database.action_items.get_visible_action_item_ids',
             'database.action_items.iter_all_action_items',
         ),
@@ -1130,14 +1129,6 @@ _add(
 )
 _add(DriverEntry('database.action_items.get_pending_apple_reminders_sync', base={'uid': UID}))
 _add(DriverEntry('database.action_items.has_completed_action_item', base={'uid': UID}))
-_add(
-    DriverEntry(
-        'database.action_items.get_scores',
-        base={'uid': UID},
-        domains={'date': [None, '2026-01-01']},
-        neutrals={'tz': (timezone.utc, 'presentation tz; does not change filters')},
-    )
-)
 _add(
     DriverEntry(
         'database.action_items.get_visible_action_item_ids',
@@ -2011,6 +2002,14 @@ _add(
 )
 _add(
     DriverEntry(
+        'database.backlog_release_reads.recordings_started_between',
+        base={'uid': UID, 'start': T0, 'end': T1, 'limit': 200},
+    )
+)
+_add(DriverEntry('database.backlog_release_reads.first_recordings', base={'uid': UID, 'limit': 20}))
+_add(DriverEntry('database.backlog_release_reads.deletion_markers', base={'uid': UID, 'limit': 2000}))
+_add(
+    DriverEntry(
         'database.late_rollover_reads.deletions_since',
         base={'uid': UID, 'since': T0},
     )
@@ -2212,6 +2211,13 @@ _add(
             f'users/{UID}/conversations/conv-1',
             {'visibility': 'private', 'data_protection_level': 'standard', 'created_at': T0},
         ),
+    )
+)
+_add(
+    CoveredByEntry(
+        'database.conversations._migrate_photos_level',
+        ('database.conversations.migrate_conversations_level_batch',),
+        "One conversation's photos, read once before and once after its row changes level.",
     )
 )
 _add(DriverEntry('database.conversations.unlock_all_conversations', base={'uid': UID}, domains={'limit': [None, 100]}))
@@ -3484,6 +3490,7 @@ _add(
     )
 )
 _add(DriverEntry('database.notifications.remove_invalid_token', base={'token': 'token-1'}))
+_add(DriverEntry('database.notifications.remove_token', base={'uid': UID, 'token': 'token-1'}))
 _add(
     DriverEntry(
         'database.notifications.save_token',

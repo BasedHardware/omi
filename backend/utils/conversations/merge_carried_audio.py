@@ -8,6 +8,7 @@ It is kept apart from the raw audio that playback looks at. The copied files alr
 it there, and one pack that a strict reader can't open makes it refuse the whole recording.
 """
 
+from collections.abc import Iterable
 from concurrent.futures import wait
 from typing import Any
 
@@ -17,6 +18,7 @@ from google.cloud.storage.retry import DEFAULT_RETRY
 from utils.conversations.merge_skipped_audio import MergeAudioOutcome, count_audio, stored_seconds
 from utils.executors import storage_executor
 from utils.other import storage
+from utils.other.audio_outbox import AudioReceipt
 from utils.other.raw_live_source import receipt_bucket
 
 # The pool is shared, so one merge takes only a few of its workers.
@@ -27,18 +29,30 @@ RETRY = DEFAULT_RETRY.with_timeout(30)
 SET_ASIDE = 'set-aside'
 
 
-def carry_audio(uid: str, target_id: str, items: list[dict[str, Any]], source_ids: list[str], private: Any) -> None:
+def carry_audio(
+    uid: str,
+    target_id: str,
+    items: list[dict[str, Any]],
+    source_ids: list[str],
+    private: Any,
+    recommitted: Iterable[AudioReceipt],
+) -> None:
     """Store every item under the merged recording, or raise with all sources intact. A repeat writes nothing new."""
+    pins = set()
+    for receipt in recommitted:
+        pins.add((receipt.bucket, receipt.path, int(receipt.generation)))
+        pins.add((receipt.bucket, receipt.manifest_path, int(receipt.manifest_generation)))
     items = items + _set_aside_before(uid, source_ids, private)
     for at in range(0, len(items), PARALLEL_COPIES):
         batch = items[at : at + PARALLEL_COPIES]
-        copies = [storage_executor.submit(_carry, uid, target_id, item.get('run', item), private) for item in batch]
+        copies = [
+            storage_executor.submit(_carry, uid, target_id, item.get('run', item), private, pins) for item in batch
+        ]
         wait(copies)  # None may still be writing once a failed merge is rolled back.
         for item, copy in zip(batch, copies):
             if copy.exception() is not None:
                 count_audio(MergeAudioOutcome.STOPPED, 1, stored_seconds(item))
-            copy.result()
-            count_audio(MergeAudioOutcome.CARRIED, 1, stored_seconds(item))
+            count_audio(copy.result(), 1, stored_seconds(item))
 
 
 def _set_aside_before(uid: str, source_ids: list[str], private: Any) -> list[dict[str, Any]]:
@@ -50,7 +64,9 @@ def _set_aside_before(uid: str, source_ids: list[str], private: Any) -> list[dic
     ]
 
 
-def _carry(uid: str, target_id: str, stored: dict[str, Any], private: Any) -> None:
+def _carry(
+    uid: str, target_id: str, stored: dict[str, Any], private: Any, pins: set[tuple[str, str, int]]
+) -> MergeAudioOutcome:
     path, generation = stored['path'], int(stored['generation'])
     prefix, owner, name = path.split('/', 2)
     if owner != uid or prefix not in ('raw-live', 'chunks', 'audio-outbox'):
@@ -58,7 +74,7 @@ def _carry(uid: str, target_id: str, stored: dict[str, Any], private: Any) -> No
     into = f'audio-outbox/{uid}/{target_id}'
     if prefix == 'audio-outbox':  # Set aside by an earlier merge.
         _copy(uid, private, path, generation, private, f"{into}/{name.split('/', 1)[1]}")
-        return
+        return MergeAudioOutcome.CARRIED
     if prefix == 'chunks':
         bucket = storage.chunk_source_bucket(stored.get('bucket'))
     else:
@@ -66,13 +82,18 @@ def _carry(uid: str, target_id: str, stored: dict[str, Any], private: Any) -> No
     # The bucket and the source recording stay in the name, so no two objects meet.
     aside = f'{into}/{SET_ASIDE}/{bucket.name}'
     if prefix == 'raw-live':
-        # The pack's manifest has its gaps and frame times. Its folder has the same name as the pack's.
+        # Several packs can share a folder. Check each manifest independently, even for a recommitted pack.
         folder = f"audio-outbox/{uid}/{name.rsplit('/', 1)[0]}/"
         for manifest in bucket.list_blobs(prefix=folder, timeout=30, retry=RETRY):
-            held = manifest.name.split('/', 2)[2]
             if '/' not in manifest.name.removeprefix(folder):
-                _copy(uid, bucket, manifest.name, int(manifest.generation), private, f'{aside}/audio-outbox/{held}')
+                version = int(manifest.generation)
+                if (bucket.name, manifest.name, version) not in pins:
+                    held = manifest.name.split('/', 2)[2]
+                    _copy(uid, bucket, manifest.name, version, private, f'{aside}/audio-outbox/{held}')
+        if (bucket.name, path, generation) in pins:
+            return MergeAudioOutcome.PROVEN
     _copy(uid, bucket, path, generation, private, f'{aside}/{prefix}/{name}')
+    return MergeAudioOutcome.CARRIED
 
 
 def _copy(uid: str, bucket: Any, path: str, generation: int, target: Any, name: str) -> None:

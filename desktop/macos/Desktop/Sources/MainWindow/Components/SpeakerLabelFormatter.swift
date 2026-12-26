@@ -25,7 +25,7 @@ struct SpeakerLabelFormatter {
     self.names = names
   }
 
-  /// "You", the person's name, or "Speaker N" (1-based).
+  /// "You", the person's name, or "Speaker N" (1-based). Speech placed with no voice is "Speaker".
   func label(isUser: Bool, personId: String?, speakerId: Int) -> String {
     if isUser { return "You" }
     if let personId, let name = names[personId], !name.isEmpty { return name }
@@ -33,7 +33,24 @@ struct SpeakerLabelFormatter {
   }
 
   func label(for segment: TranscriptSegment) -> String {
-    label(isUser: segment.isUser, personId: segment.personId, speakerId: segment.speakerId)
+    if segment.isUnplacedSpeech, !hasName(segment) { return Self.anonymousLabel(for: segment) }
+    return label(isUser: segment.isUser, personId: segment.personId, speakerId: segment.speakerId)
+  }
+
+  private func hasName(_ segment: TranscriptSegment) -> Bool {
+    if segment.isUser { return true }
+    guard let personId = segment.personId, let name = names[personId] else { return false }
+    return !name.isEmpty
+  }
+
+  /// What the segment's speaker is called before anyone names them.
+  static func anonymousLabel(for segment: TranscriptSegment) -> String {
+    segment.isUnplacedSpeech ? "Speaker" : anonymousLabel(speakerId: segment.speakerId)
+  }
+
+  /// The avatar's character before anyone names the speaker: their number, or "?" when no voice was placed.
+  static func anonymousInitial(for segment: TranscriptSegment) -> String {
+    segment.isUnplacedSpeech ? "?" : String(displayNumber(speakerId: segment.speakerId))
   }
 
   /// "Speaker N" for a raw diarization index. 1-based, matching mobile.
@@ -46,11 +63,12 @@ struct SpeakerLabelFormatter {
     max(0, speakerId) + 1
   }
 
-  /// Distinct participants in order of first appearance.
+  /// Distinct participants in order of first appearance. Unnamed speech placed with no voice is nobody
+  /// in particular, so it is not one of them.
   func participants(in segments: [TranscriptSegment]) -> [String] {
     var seen = Set<String>()
     var ordered: [String] = []
-    for segment in segments {
+    for segment in segments where !segment.isUnplacedSpeech || hasName(segment) {
       let name = label(for: segment)
       if seen.insert(name).inserted { ordered.append(name) }
     }
@@ -64,4 +82,10 @@ struct SpeakerLabelFormatter {
       .map { "\(label(for: $0)): \($0.text)" }
       .joined(separator: "\n\n")
   }
+}
+
+extension TranscriptSegment {
+  /// Speech the server could not place with any voice. Each stretch gets a label of its own, so the
+  /// label says nothing about who spoke (`TranscriptSegment.isUnplacedSpeech` on mobile).
+  var isUnplacedSpeech: Bool { speaker?.hasPrefix("BATCH_UNASSIGNED_") ?? false }
 }

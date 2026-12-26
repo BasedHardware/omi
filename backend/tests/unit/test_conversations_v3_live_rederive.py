@@ -1047,7 +1047,9 @@ async def test_a_deleted_or_reprotected_conversation_keeps_no_undo_copy(
 @pytest.fixture
 def migration_client(strict, monkeypatch):
     monkeypatch.setattr(
-        strict, 'get_all', lambda refs, **kw: [SimpleNamespace(exists=True, id=r.id, reference=r) for r in refs]
+        strict,
+        'get_all',
+        lambda refs, **kw: [SimpleNamespace(exists=True, id=r.id, reference=r, to_dict=r.get().to_dict) for r in refs],
     )
     monkeypatch.setattr(strict, 'batch', MagicMock, raising=False)
     monkeypatch.setattr(
