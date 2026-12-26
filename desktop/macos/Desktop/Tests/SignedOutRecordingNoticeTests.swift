@@ -113,9 +113,12 @@ final class SignedOutRecordingNoticeTests: XCTestCase {
       manager.resetOwnerProjection()
       manager.window = previousWindow
       window.close()
+      // omi-test-quality: shared-defaults -- integration: the bar manager reads the owner from standard defaults
       for (key, value) in saved { UserDefaults.standard.set(value, forKey: key) }
     }
+    // omi-test-quality: shared-defaults -- integration: the bar manager reads the owner from standard defaults
     UserDefaults.standard.removeObject(forKey: .automationOwnerOverride)
+    // omi-test-quality: shared-defaults -- integration: the bar manager reads the owner from standard defaults
     UserDefaults.standard.set("owner-a", forKey: .authUserId)
     manager.window = window
     manager.resetOwnerProjection()

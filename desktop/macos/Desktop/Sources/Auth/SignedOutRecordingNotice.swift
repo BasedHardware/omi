@@ -81,6 +81,14 @@ final class SignedOutRecordingNotice {
   private static func deliverNotification(shown: @escaping () -> Void) {
     guard let ownerID = RuntimeOwnerIdentity.currentOwnerId() else { return }
     UserNotificationCallbackBridge.authorizationStatus { status in
+      let isAllowed = NotificationPermissionPolicy.isGranted(status)
+      // Neither macOS nor the bar may show it: don't report a dropped notification every minute.
+      guard
+        isAllowed
+          || FloatingBarNotificationPreviewPolicy.shouldShowInBarPreview(
+            previewsEnabled: ShortcutSettings.shared.floatingBarNotificationPreviewsEnabled,
+            floatingBarEnabled: FloatingControlBarManager.shared.isEnabled, deliverSystemBanner: false)
+      else { return }
       NotificationService.shared.sendNotification(
         ownerID: ownerID,
         title: title,
@@ -88,7 +96,7 @@ final class SignedOutRecordingNotice {
         assistantId: assistantID,
         sound: .none,
         action: .openSignIn,
-        deliveryMode: NotificationPermissionPolicy.isGranted(status) ? .systemBannerOnly : .standard,
+        deliveryMode: isAllowed ? .systemBannerOnly : .standard,
         respectFrequency: false,
         onPresented: shown,
         notificationID: notificationID)
