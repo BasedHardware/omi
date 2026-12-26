@@ -22,7 +22,7 @@ from utils.conversations import pre_pairing_quarantine as policy
 from utils import encryption
 from utils import support_api_auth
 from utils.batch_pipeline.owner_cancel import CancelResult, Outcome
-from utils.support import account, dsar_export, held_uploads, holds, transcription_credit
+from utils.support import account, dsar_export, early_recordings, held_uploads, holds, transcription_credit
 
 AUDIENCE = 'https://omi-support-api.example.run.app'
 CALLER = 'support-operator@based-hardware.iam.gserviceaccount.com'
@@ -403,6 +403,8 @@ def _capture(calls):
         (f'/v1/support/holds/{UID}/place', holds, 'place', {}),
         (f'/v1/support/credits/{UID}/grant', transcription_credit, 'grant', {'hours': 2}),
         (f'/v1/support/credits/{UID}/revoke', transcription_credit, 'revoke', {'grant_id': 'g-1'}),
+        (f'/v1/support/early-recordings/{UID}/confirm', early_recordings, 'confirm', {}),
+        (f'/v1/support/early-recordings/{UID}/undo', early_recordings, 'undo', {}),
         (f'/v1/support/dsar/{UID}/export', dsar_export, 'export', {'approval_note_id': 'note-1'}),
     ],
 )
@@ -422,6 +424,7 @@ def test_writes_are_dry_runs_by_default(api, monkeypatch, path, module, name, bo
         (f'/v1/support/holds/{UID}/release', holds, 'release', {'apply': True}),
         (f'/v1/support/credits/{UID}/grant', transcription_credit, 'grant', {'apply': True, 'hours': 2}),
         (f'/v1/support/credits/{UID}/revoke', transcription_credit, 'revoke', {'apply': True, 'grant_id': 'g-1'}),
+        (f'/v1/support/early-recordings/{UID}/confirm', early_recordings, 'confirm', {'apply': True}),
         (f'/v1/support/dsar/{UID}/export', dsar_export, 'export', {'apply': True, 'approval_note_id': 'note-1'}),
     ],
 )
