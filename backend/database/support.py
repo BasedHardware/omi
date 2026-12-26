@@ -17,12 +17,8 @@ def get_support_access(caller_uid: str, *, firestore_client: Any = None) -> dict
     if not clean_uid:
         return None
     client = firestore_client if firestore_client is not None else get_firestore_client()
-    try:
-        snapshot = client.collection('supportData').document(clean_uid).get()
-        return snapshot.to_dict() if snapshot.exists else None
-    except Exception as e:
-        logger.warning("Failed to fetch support access for %s: %s", clean_uid, type(e).__name__)
-        return None
+    snapshot = client.collection('supportData').document(clean_uid).get()
+    return snapshot.to_dict() if snapshot.exists else None
 
 
 def get_support_activity(target_uid: str, *, firestore_client: Any = None) -> dict[str, Any]:
@@ -55,6 +51,8 @@ def write_support_audit(
     clean_actor = (actor_uid or '').strip()
     clean_target = (target_uid or '').strip()
     clean_email = (email or '').strip()
+    if not clean_actor or not clean_email:
+        raise ValueError("actor_uid and email are required for support audit entries")
     row: dict[str, Any] = {
         'actor_uid': clean_actor,
         'action': action,

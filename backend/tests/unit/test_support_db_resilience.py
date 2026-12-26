@@ -40,15 +40,45 @@ def test_get_support_access_success_and_missing():
     assert support_db.get_support_access("user-non-support", firestore_client=mock_client) is None
 
 
-def test_get_support_access_firestore_exception_fails_safe(caplog):
+def test_get_support_access_strips_uid_and_handles_none():
+    mock_doc = MagicMock()
+    mock_doc.exists = True
+    mock_doc.to_dict.return_value = {"role": "support_admin"}
     mock_client = MagicMock()
-    mock_client.collection.side_effect = Exception("Sensitive Internal DB Connection URL")
+    mock_client.collection.return_value.document.return_value.get.return_value = mock_doc
 
-    with caplog.at_level(logging.WARNING):
-        res = support_db.get_support_access("admin-1", firestore_client=mock_client)
-    assert res is None
-    assert "Sensitive Internal DB Connection URL" not in caplog.text
-    assert "Failed to fetch support access for admin-1: Exception" in caplog.text
+    res = support_db.get_support_access("  admin-1  ", firestore_client=mock_client)
+    assert res == {"role": "support_admin"}
+    mock_client.collection.assert_called_with("supportData")
+    mock_client.collection.return_value.document.assert_called_with("admin-1")
+
+    assert support_db.get_support_access(None, firestore_client=mock_client) is None
+    assert support_db.get_support_activity(None, firestore_client=mock_client) == {}
+
+
+def test_get_support_access_firestore_exception_propagates():
+    mock_client = MagicMock()
+    mock_client.collection.side_effect = RuntimeError("Firestore unavailable")
+
+    with pytest.raises(RuntimeError, match="Firestore unavailable"):
+        support_db.get_support_access("admin-1", firestore_client=mock_client)
+
+
+@pytest.mark.parametrize(
+    "actor_uid,email",
+    [("", "test@example.com"), ("   ", "test@example.com"), (None, "test@example.com"), ("admin-1", ""), ("admin-1", None)],
+)
+def test_write_support_audit_rejects_empty_actor_or_email(actor_uid, email):
+    mock_client = MagicMock()
+    with pytest.raises(ValueError, match="actor_uid and email are required"):
+        support_db.write_support_audit(
+            actor_uid=actor_uid,
+            action="lookup",
+            target_uid="user-2",
+            email=email,
+            firestore_client=mock_client,
+        )
+    mock_client.collection.assert_not_called()
 
 
 def test_get_support_activity(caplog):
