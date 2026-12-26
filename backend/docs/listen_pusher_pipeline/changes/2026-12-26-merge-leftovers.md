@@ -8,7 +8,8 @@ Now the rolled-back job stays owed (`leftovers_owed`, no `expires_at`), and the 
 (`utils/conversations/merge_leftovers.py`):
 
 1. It starts 30 minutes after the rollback. A stopped worker's task ends after 25.
-2. It lists the exact versions under the merged ID in `chunks/`, `raw-live/` and `audio-outbox/`.
+2. It lists the exact versions under the merged ID in `chunks/`, `raw-live/` and `audio-outbox/`, and in the playback
+   folders `audio/`, `merged/` and `playback/`.
 3. Then it checks what names that ID: a recording, a listen session, a deletion marker, an original's forward link or a
    regional route. Any of them keeps every copy. Listen saves its session or its row before it stores sound, so sound
    that was in the list always has one of them. Only a recording ends the job, because export and deletion find sound
@@ -18,11 +19,14 @@ Now the rolled-back job stays owed (`leftovers_owed`, no `expires_at`), and the 
 A legal hold or a busy account is a wait. A failure repeats after 10 minutes, and daily after the fifth.
 `omi_conversation_merge_leftover_objects_total` counts `removed`, `kept_older`, `kept_referenced`, `kept_changed` and
 `failed`. `MERGE_LEFTOVER_CLEANUP_ENABLED=false` stops all deletes and keeps the jobs owed. Merges
-stopped before this shipped are owed only by `scripts/merge_leftovers_owe.py --since`, from the time #30781 began to
-serve. It counts older ones and never owes them.
+stopped before this shipped are owed only by `scripts/merge_leftovers_owe.py --since --until --apply`, which needs an
+approved window. It counts the others and never owes them.
 
 **A merged row belongs to its job.** Listen accepts an ID the client names, and the merge endpoint returns the merged ID
 before its row exists. So the row now carries `merge_target_job_id`, and a merge never writes over a row without its own
 job's ID. A rollback removes only such a row, and only if no listen session names it. Otherwise it gives the originals
 back, leaves the row and its sound alone, and closes the job as `merge_target_unproven`. If the owner deleted the merged
 card, the row is removed and the originals are deleted with it, as in #30689.
+
+That rollback no longer deletes the sound itself: a recording could take the ID between its check and the delete. It
+removes the row in a transaction that checks the job's ID, and the job then owes the sound to the steps above.

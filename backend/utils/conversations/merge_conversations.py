@@ -1390,8 +1390,10 @@ def cleanup_failed_merge_target(
 
     Returns True when cleanup completed. Canonical retraction failure aborts
     artifact deletion so live memories cannot be left dangling. Nor does it
-    complete while a task or the row is left: the caller tries again. ``claim`` is checked again in the
-    transaction that deletes the row.
+    complete while a task or the row is left: the caller tries again.
+
+    With a ``claim``, the transaction that deletes the row checks it again, and the sound stays. The rolled-back
+    job then owes its removal (``merge_leftovers``), which deletes exact versions and only if nothing took this ID.
     """
     try:
         MemoryService(db_client=firestore_db).retract_conversation_memories(uid, merged_conversation_id)
@@ -1426,17 +1428,18 @@ def cleanup_failed_merge_target(
         conversations_db.delete_conversation_photos(uid, merged_conversation_id)
     except Exception as e:
         logger.error(f"Error deleting merged conversation photos for {merged_conversation_id}: {e}")
-    try:
-        delete_conversation_audio_files(uid, merged_conversation_id)
-    except Exception as e:
-        logger.error(f"Error deleting merged conversation audio for {merged_conversation_id}: {e}")
+    if claim is None:
+        try:
+            delete_conversation_audio_files(uid, merged_conversation_id)
+        except Exception as e:
+            logger.error(f"Error deleting merged conversation audio for {merged_conversation_id}: {e}")
     try:
         delete_vector(uid, merged_conversation_id)
     except Exception as e:
         logger.error(f"Error deleting merged conversation vector for {merged_conversation_id}: {e}")
     try:
         conversations_db.delete_conversation(
-            uid, merged_conversation_id, **_erase_later(), **({'merge_claim': claim} if claim else {})
+            uid, merged_conversation_id, **({'merge_claim': claim} if claim else _erase_later())
         )
     except Exception as e:
         logger.error(f"Error deleting merged conversation {merged_conversation_id}: {e}")

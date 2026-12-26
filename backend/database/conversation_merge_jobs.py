@@ -498,15 +498,15 @@ def claim_leftovers(job_id: str, *, firestore_client: Any = None) -> dict | None
     return commit(client.transaction())
 
 
-def owe_leftovers(job_id: str, since: datetime, *, firestore_client: Any = None) -> bool:
-    """Owe the cleanup of a merge that was rolled back at or after ``since``, before rollbacks owed it themselves."""
+def owe_leftovers(job_id: str, since: datetime, until: datetime, *, firestore_client: Any = None) -> bool:
+    """Owe the cleanup of a merge that was rolled back from ``since`` and before ``until``, when rollbacks didn't owe it yet."""
     client = client_for(firestore_client)
     ref = client.collection(COLLECTION).document(job_id)
 
     @firestore.transactional
     def commit(transaction: Any) -> bool:
         row = ref.get(transaction=transaction).to_dict() or {}
-        if not unowed(row) or row['updated_at'] < since:
+        if not unowed(row) or not since <= row['updated_at'] < until:
             return False
         due = row['updated_at'] + LEFTOVERS_AFTER
         transaction.update(ref, {LEFTOVERS: True, 'reconcile_after_at': due, 'expires_at': firestore.DELETE_FIELD})

@@ -82,8 +82,9 @@ def test_the_copies_go_and_the_originals_stay(cleanup):
 def test_a_late_copy_goes_too_because_nothing_is_listed_for_30_minutes(cleanup):
     assert cleanup.run(timedelta(minutes=29)) == 'not_due'
     assert cleanup.copies == cleanup.stopped.copies
-    late = cleanup.bucket.blob(f'chunks/{UID}/{cleanup.stopped.target}/99.000000.bin')
-    late.upload_from_string(b'late', if_generation_match=0)
+    for folder in ('chunks', 'playback', 'merged', 'audio'):  # Playback can have built its files from a saved row.
+        late = cleanup.bucket.blob(f'{folder}/{UID}/{cleanup.stopped.target}/99.000000.bin')
+        late.upload_from_string(b'late', if_generation_match=0)
     assert cleanup.run(timedelta(minutes=2)) == 'done' and cleanup.copies == {}
 
 
@@ -196,57 +197,6 @@ def test_a_second_merge_of_the_same_recordings_is_untouched(cleanup):
     assert cleanup.stopped.stored() == {**cleanup.stopped.originals, **second}
 
 
-@pytest.fixture
-def saved(stopped, monkeypatch):  # noqa: F811
-    """The worker stopped after it saved the merged row."""
-    stopped.removed = MagicMock(return_value=True)
-    monkeypatch.setattr('utils.conversations.merge_conversations.cleanup_failed_merge_target', stopped.removed)
-    stopped.path = ('users', UID, 'conversations', stopped.target)
-    stopped.rows.rows[stopped.path] = {'status': 'processing', TARGET_JOB: stopped.job['job_id']}
-    return stopped
-
-
-def test_recovery_removes_the_row_its_own_job_made(saved):
-    assert saved.recover() == 'rolled_back'
-    assert saved.removed.call_args.kwargs['claim'] == jobs.TargetClaim(saved.job['job_id'])
-
-
-@pytest.mark.parametrize(
-    'ours, named',
-    [(True, 'recording_sessions'), (False, 'deleted_conversations'), (False, 'recording_sessions'), (False, None)],
-)
-def test_recovery_leaves_a_row_that_may_be_someone_elses(saved, ours, named):
-    """Listen goes on when it can't save its session, so a missing session proves nothing."""
-    if not ours:
-        saved.rows.rows[saved.path] = {'status': 'in_progress'}
-    if named:
-        saved.rows.rows[('users', UID, named, saved.target)] = {'x': 1}
-    before, stored = dict(saved.rows.rows[saved.path]), saved.stored()
-    assert saved.recover() == 'target_kept'
-    assert not saved.removed.called
-    assert saved.rows.rows[saved.path] == before and saved.stored() == stored
-    assert saved.statuses() == {'completed'}, 'the originals are back'
-    job = saved.rows.rows[(jobs.COLLECTION, saved.job['job_id'])]
-    assert job['failure_code'] == 'merge_target_unproven' and jobs.LEFTOVERS not in job and job['expires_at']
-
-
-def test_recovery_waits_when_it_cannot_check(saved, monkeypatch):
-    with monkeypatch.context() as patch:
-        patch.setattr(jobs, 'claimed_elsewhere', MagicMock(side_effect=ServiceUnavailable('down')))
-        with pytest.raises(ServiceUnavailable):
-            saved.recover()
-    assert not saved.removed.called and saved.statuses() == {'merging'}
-    assert saved.recover() == 'rolled_back'
-
-
-def test_a_row_that_was_replaced_is_refused_in_the_delete_itself(saved):
-    claim = jobs.TargetClaim(saved.job['job_id'])
-    claim.check(None, None, UID, saved.target, saved.rows.rows[saved.path])
-    for replaced in ({}, {'status': 'in_progress'}, {TARGET_JOB: 'merge-other'}):
-        with pytest.raises(RuntimeError):
-            claim.check(None, None, UID, saved.target, replaced)
-
-
 def test_the_sweep_sends_an_owed_job_to_its_cleanup(monkeypatch):
     from services import conversation_finalization as service
 
@@ -299,18 +249,33 @@ def before_the_release(cleanup):
     return SimpleNamespace(collection=lambda name: found, transaction=rows.transaction)
 
 
-def test_a_merge_stopped_since_the_first_release_is_owed_once(cleanup):
+def test_a_merge_stopped_in_the_window_is_owed_once(cleanup):
     client, closed = before_the_release(cleanup), cleanup.job['updated_at']
-    dry = merge_leftovers_owe.run(closed, False, firestore_client=client)
+    window = closed, closed + timedelta(seconds=1)
+    dry = merge_leftovers_owe.run(*window, False, firestore_client=client)
     assert dry['owed'] == 0 and jobs.LEFTOVERS not in cleanup.job
-    assert dry['since']['objects'] == len(cleanup.copies) and dry['since']['jobs_with_copies'] == 1
-    assert merge_leftovers_owe.run(closed, True, firestore_client=client)['owed'] == 1
+    assert dry['inside']['objects'] == len(cleanup.copies) and dry['inside']['jobs_with_copies'] == 1
+    assert merge_leftovers_owe.run(*window, True, firestore_client=client)['owed'] == 1
     assert cleanup.run() == 'done' and cleanup.copies == {}
-    assert merge_leftovers_owe.run(closed, True, firestore_client=client)['owed'] == 0
+    # A finished cleanup stays finished, also for a window that covers its last change.
+    before = dict(cleanup.job)
+    late = closed, cleanup.stopped.clock + timedelta(days=1)
+    assert merge_leftovers_owe.run(*late, True, firestore_client=client)['owed'] == 0
+    assert not jobs.owe_leftovers(cleanup.stopped.job['job_id'], *late, firestore_client=client)
+    assert cleanup.job == before
 
 
-def test_older_leftovers_are_counted_and_never_owed(cleanup):
+@pytest.mark.parametrize('case', ['before', 'after', 'unproven'])
+def test_a_merge_outside_the_window_or_with_a_kept_row_is_never_owed(cleanup, case):
     client, closed = before_the_release(cleanup), cleanup.job['updated_at']
-    totals = merge_leftovers_owe.run(closed + timedelta(seconds=1), True, firestore_client=client)
-    assert totals['owed'] == 0 and totals['before']['objects'] == len(cleanup.copies)
+    second = timedelta(seconds=1)
+    window = {'before': (closed + second, closed + 2 * second), 'after': (closed - second, closed)}.get(
+        case, (closed, closed + second)
+    )
+    if case == 'unproven':
+        cleanup.job['failure_code'] = 'merge_target_unproven'
+    totals = merge_leftovers_owe.run(*window, True, firestore_client=client)
+    assert totals['owed'] == 0
+    assert case == 'unproven' or totals[case]['objects'] == len(cleanup.copies)
+    assert not jobs.owe_leftovers(cleanup.stopped.job['job_id'], *window, firestore_client=client)
     assert cleanup.run() == 'not_due' and cleanup.copies == cleanup.stopped.copies

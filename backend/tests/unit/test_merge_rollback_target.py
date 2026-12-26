@@ -1,0 +1,100 @@
+"""A rollback removes the merged row only while it is the one its own job made, and never sound that came later."""
+
+from unittest.mock import MagicMock
+
+import pytest
+from google.api_core.exceptions import ServiceUnavailable
+
+from database import action_item_refresh, action_items, conversation_merge_jobs as jobs
+from database.conversation_merge_policy import TARGET_JOB
+from tests.unit.test_audio_durable_outbox import remote  # noqa: F401 (fixture)
+from tests.unit.test_merge_carries_raw_audio import checksums  # noqa: F401 (fixture)
+from tests.unit.test_merge_keeps_skipped_audio import UID, world  # noqa: F401 (fixture)
+from tests.unit.test_merge_stopped_copies import stopped  # noqa: F401 (fixture)
+from utils.conversations import merge_conversations as merge
+from utils.memory.memory_service import MemoryService
+
+
+@pytest.fixture
+def saved(stopped, monkeypatch):  # noqa: F811
+    """The worker stopped after it saved the merged row."""
+    stopped.removed = MagicMock(return_value=True)
+    monkeypatch.setattr('utils.conversations.merge_conversations.cleanup_failed_merge_target', stopped.removed)
+    stopped.path = ('users', UID, 'conversations', stopped.target)
+    stopped.rows.rows[stopped.path] = {'status': 'processing', TARGET_JOB: stopped.job['job_id']}
+    return stopped
+
+
+def test_recovery_removes_the_row_its_own_job_made(saved):
+    saved.removed.side_effect = lambda *args, **kwargs: bool(saved.rows.rows.pop(saved.path))
+    stored = saved.stored()
+    assert saved.recover() == 'rolled_back'
+    assert saved.removed.call_args.kwargs['claim'] == jobs.TargetClaim(saved.job['job_id'])
+    # The sound stays for the cleanup, which checks again and deletes exact versions.
+    assert saved.stored() == stored and saved.rows.rows[(jobs.COLLECTION, saved.job['job_id'])][jobs.LEFTOVERS] is True
+
+
+def test_a_row_replaced_after_the_first_check_keeps_its_new_sound(stopped, monkeypatch):  # noqa: F811
+    """The owner deletes the merged row and listen records under the same ID, all during the rollback."""
+    path = ('users', UID, 'conversations', stopped.target)
+    rows = stopped.rows.rows
+    rows[path] = {'status': 'processing', TARGET_JOB: stopped.job['job_id']}
+    new = stopped.bucket.blob(f'raw-live/{UID}/{stopped.target}/new.bin')
+
+    def replaced(*args, **kwargs):
+        rows[path] = {'status': 'in_progress'}
+        new.upload_from_string(b'new sound', if_generation_match=0)
+
+    def delete(uid, cid, merge_claim):  # The transaction's own check, on the row it finds.
+        merge_claim.check(None, None, uid, cid, rows[path])
+        raise AssertionError('another recording was deleted')
+
+    for name in ('retract_conversation_memories', 'delete_conversation_photos', 'delete_vector'):
+        owner = {'delete_conversation_photos': merge.conversations_db, 'delete_vector': merge}.get(name, MemoryService)
+        monkeypatch.setattr(owner, name, replaced if owner is MemoryService else MagicMock())
+    for name in ('undo_merge', 'delete_action_items_for_conversation'):
+        monkeypatch.setattr(action_item_refresh if name == 'undo_merge' else action_items, name, lambda *a, **kw: [])
+    monkeypatch.setattr(merge, '_says_deleted_words', lambda *a: False)
+    monkeypatch.setattr(merge.conversations_db, 'delete_conversation', delete)
+    before = stopped.stored()
+    assert stopped.recover() == 'cleanup_pending'
+    assert rows[path] == {'status': 'in_progress'} and stopped.stored() == {**before, new.name: b'new sound'}
+    # The next sweep sees that the row isn't this job's, and leaves both alone.
+    assert stopped.recover() == 'target_kept'
+    assert stopped.stored() == {**before, new.name: b'new sound'} and stopped.statuses() == {'completed'}
+
+
+@pytest.mark.parametrize(
+    'ours, named',
+    [(True, 'recording_sessions'), (False, 'deleted_conversations'), (False, 'recording_sessions'), (False, None)],
+)
+def test_recovery_leaves_a_row_that_may_be_someone_elses(saved, ours, named):
+    """Listen goes on when it can't save its session, so a missing session proves nothing."""
+    if not ours:
+        saved.rows.rows[saved.path] = {'status': 'in_progress'}
+    if named:
+        saved.rows.rows[('users', UID, named, saved.target)] = {'x': 1}
+    before, stored = dict(saved.rows.rows[saved.path]), saved.stored()
+    assert saved.recover() == 'target_kept'
+    assert not saved.removed.called
+    assert saved.rows.rows[saved.path] == before and saved.stored() == stored
+    assert saved.statuses() == {'completed'}, 'the originals are back'
+    job = saved.rows.rows[(jobs.COLLECTION, saved.job['job_id'])]
+    assert job['failure_code'] == 'merge_target_unproven' and jobs.LEFTOVERS not in job and job['expires_at']
+
+
+def test_recovery_waits_when_it_cannot_check(saved, monkeypatch):
+    with monkeypatch.context() as patch:
+        patch.setattr(jobs, 'claimed_elsewhere', MagicMock(side_effect=ServiceUnavailable('down')))
+        with pytest.raises(ServiceUnavailable):
+            saved.recover()
+    assert not saved.removed.called and saved.statuses() == {'merging'}
+    assert saved.recover() == 'rolled_back'
+
+
+def test_a_row_that_was_replaced_is_refused_in_the_delete_itself(saved):
+    claim = jobs.TargetClaim(saved.job['job_id'])
+    claim.check(None, None, UID, saved.target, saved.rows.rows[saved.path])
+    for replaced in ({}, {'status': 'in_progress'}, {TARGET_JOB: 'merge-other'}):
+        with pytest.raises(RuntimeError):
+            claim.check(None, None, UID, saved.target, replaced)

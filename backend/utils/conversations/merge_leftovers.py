@@ -24,7 +24,8 @@ from utils.other import storage
 
 logger = logging.getLogger(__name__)
 
-PREFIXES = ('chunks', 'raw-live', 'audio-outbox')
+# What a merge copies, and what playback builds from it once the merged row is saved.
+PREFIXES = ('chunks', 'raw-live', 'audio-outbox', 'audio', 'merged', 'playback')
 # One sweep handles many jobs. A larger recording takes several of them.
 MAX_DELETES = 200
 SOON, DAILY = timedelta(minutes=10), timedelta(days=1)
