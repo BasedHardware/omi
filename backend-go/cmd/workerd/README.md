@@ -452,7 +452,7 @@ is `{"version":1,"pieces":[{"key","state","conversation_id","capture_start","cap
 plus `result` when `results` is true. It only reads. An erased owner answers `{"version":1,"gone":true}`.
 
 `ready`: its words are in the conversation and its staged audio is still there. `refused`: the owner, the session
-or the conversation was deleted or is being purged, or cloud sync was off. `expired`: the audio was deleted, or its
+or the conversation was deleted or is being purged, or cloud sync is or was off. `expired`: the audio was deleted, or its
 deletion is scheduled. The last two answer with nothing but the key and the state. A piece that is unknown, belongs
 to someone else, was withheld or is not written yet is left out. Results stop at 4 MiB but always include the first
 one, so the caller asks again for the rest. Python checks privacy, deletion and cloud sync in Firestore as well.

@@ -12,6 +12,7 @@ from utils.batch_pipeline import live_receipt_overlap
 from utils.batch_pipeline.record_provider import admit_record_units
 from database.batch_pipeline_policy import load_job_policy
 from database.record_partial import continuation_refusal, renew_page_receipt, update_run
+from database import record_repair_hold as repair_hold
 from utils.batch_pipeline.contracts import Priority, ProjectionBinding, WorkItem
 from utils.batch_pipeline.record_partial_audio import digest, inventory_digest, missing_units, union
 from utils.batch_pipeline.scheduler import owner_key
@@ -203,6 +204,9 @@ async def drain_partial(store, pending, current, client, artifacts, units_reader
     if current.get('discarded'):
         event('discarded_refused', late=late)
         return {'outcome': 'partial'}
+    if await run_blocking(db_executor, repair_hold.is_held, pending['owner_id'], pending['conversation_id']):
+        event('state_changed', late=late)
+        return {'outcome': 'held'}
     _, policy = await run_blocking(db_executor, load_job_policy, store, pending['segment_id'])
     if policy is None or policy.provider_reason == 'byok':
         event('byok_refused' if policy is not None else 'state_changed', late=late)
