@@ -4716,7 +4716,7 @@ class AppLocalizationsFi extends AppLocalizations {
 
   @override
   String get storeAudioDescription =>
-      'Viimeisimmät keskustelut toistuvat heti puhelimestasi. Omi säilyttää viimeisten 7 päivän tallenteet, enintään 2 Gt, ja keskeneräiset lataukset aina. Valitse Aina, jos haluat säilyttää kaiken.';
+      'Viimeisimmät keskustelut toistuvat heti puhelimestasi. Omi säilyttää viimeisten 7 päivän tallenteet, enintään 2 Gt, ja keskeneräiset lataukset aina. Ääni, josta ei ole vahvistettua kopiota pilvessä, voi säilyä pidempään. Valitse Aina, jos haluat säilyttää kaiken.';
 
   @override
   String get cloudStorageEnabled => 'Pilvitallennustila käytössä';
@@ -16091,7 +16091,7 @@ class AppLocalizationsFi extends AppLocalizations {
 
   @override
   String get localAudioKeepRecentConfirmMessage =>
-      'Yli 7 päivää vanha ääni poistetaan tästä puhelimesta. Keskustelusi säilyvät, samoin kaikki ääni, jonka Omi säilyttää pilvessä.';
+      'Yli 7 päivää vanha ääni poistetaan tästä puhelimesta. Ääni, josta ei ole vahvistettua kopiota pilvessä, voi säilyä pidempään. Keskustelusi säilyvät, samoin kaikki ääni, jonka Omi säilyttää pilvessä.';
 
   @override
   String get localAudioKeepRecentConfirmAction => 'Poista vanhemmat äänitallenteet';

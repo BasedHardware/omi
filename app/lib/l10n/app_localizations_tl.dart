@@ -4753,7 +4753,7 @@ class AppLocalizationsTl extends AppLocalizations {
 
   @override
   String get storeAudioDescription =>
-      'Agad na mapapatugtog sa phone mo ang mga kamakailang pag-uusap. Itinatago ng Omi ang huling 7 araw, hanggang 2 GB, at palaging itinatago ang audio na hindi pa naa-upload. Piliin ang Palagi para itago ang lahat.';
+      'Agad na mapapatugtog sa phone mo ang mga kamakailang pag-uusap. Itinatago ng Omi ang huling 7 araw, hanggang 2 GB, at palaging itinatago ang audio na hindi pa naa-upload. Maaaring manatili nang mas matagal ang audio na walang kumpirmadong kopya sa cloud. Piliin ang Palagi para itago ang lahat.';
 
   @override
   String get cloudStorageEnabled => 'Cloud storage enabled';
@@ -16219,7 +16219,7 @@ class AppLocalizationsTl extends AppLocalizations {
 
   @override
   String get localAudioKeepRecentConfirmMessage =>
-      'Aalisin sa phone na ito ang audio na mas luma sa 7 araw. Mananatili ang mga pag-uusap mo pati ang audio na itinatago ng Omi sa cloud.';
+      'Aalisin sa phone na ito ang audio na mas luma sa 7 araw. Maaaring manatili nang mas matagal ang audio na walang kumpirmadong kopya sa cloud. Mananatili ang mga pag-uusap mo pati ang audio na itinatago ng Omi sa cloud.';
 
   @override
   String get localAudioKeepRecentConfirmAction => 'Alisin ang lumang audio';

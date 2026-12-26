@@ -4743,7 +4743,7 @@ class AppLocalizationsIt extends AppLocalizations {
 
   @override
   String get storeAudioDescription =>
-      'Le conversazioni recenti vengono riprodotte subito dal telefono. Omi conserva le registrazioni degli ultimi 7 giorni, fino a 2 GB, e mantiene sempre l\'audio non ancora caricato. Scegli Sempre per conservare tutto.';
+      'Le conversazioni recenti vengono riprodotte subito dal telefono. Omi conserva le registrazioni degli ultimi 7 giorni, fino a 2 GB, e mantiene sempre l\'audio non ancora caricato. L\'audio senza una copia confermata nel cloud può restare più a lungo. Scegli Sempre per conservare tutto.';
 
   @override
   String get cloudStorageEnabled => 'Archiviazione cloud abilitata';
@@ -16167,7 +16167,7 @@ class AppLocalizationsIt extends AppLocalizations {
 
   @override
   String get localAudioKeepRecentConfirmMessage =>
-      'L\'audio più vecchio di 7 giorni verrà rimosso da questo telefono. Le tue conversazioni resteranno e anche l\'audio che Omi conserva nel cloud rimarrà lì.';
+      'L\'audio più vecchio di 7 giorni verrà rimosso da questo telefono. L\'audio senza una copia confermata nel cloud può restare più a lungo. Le tue conversazioni resteranno e anche l\'audio che Omi conserva nel cloud rimarrà lì.';
 
   @override
   String get localAudioKeepRecentConfirmAction => 'Rimuovi l\'audio più vecchio';

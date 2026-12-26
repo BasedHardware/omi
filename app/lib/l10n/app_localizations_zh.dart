@@ -4635,7 +4635,8 @@ class AppLocalizationsZh extends AppLocalizations {
   String get on => '开启';
 
   @override
-  String get storeAudioDescription => '近期对话可直接从手机即时播放。Omi 会保留最近 7 天的音频，最多 2 GB，并始终保留尚未上传的音频。选择“始终”即可保留所有音频。';
+  String get storeAudioDescription =>
+      '近期对话可直接从手机即时播放。Omi 会保留最近 7 天的音频，最多 2 GB，并始终保留尚未上传的音频。未确认云端已有副本的音频可能会保留更久。选择“始终”即可保留所有音频。';
 
   @override
   String get cloudStorageEnabled => '云存储已启用';
@@ -15815,7 +15816,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get localAudioKeepRecentConfirmTitle => '只保留最近 7 天的音频？';
 
   @override
-  String get localAudioKeepRecentConfirmMessage => '这部手机上超过 7 天的音频将被移除。您的对话仍会保留，Omi 保存在云端的音频也会保留。';
+  String get localAudioKeepRecentConfirmMessage => '这部手机上超过 7 天的音频将被移除。未确认云端已有副本的音频可能会保留更久。您的对话仍会保留，Omi 保存在云端的音频也会保留。';
 
   @override
   String get localAudioKeepRecentConfirmAction => '移除较早的音频';

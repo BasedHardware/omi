@@ -4641,7 +4641,7 @@ class AppLocalizationsJa extends AppLocalizations {
 
   @override
   String get storeAudioDescription =>
-      '最近の会話はスマートフォンからすぐに再生できます。Omiは過去7日分、最大2 GBの録音を保存し、未アップロードの音声も常に保存します。すべて保存するには「常に」を選択してください。';
+      '最近の会話はスマートフォンからすぐに再生できます。Omiは過去7日分、最大2 GBの録音を保存し、未アップロードの音声も常に保存します。クラウド上のコピーが確認できていない音声は、さらに長く残ることがあります。すべて保存するには「常に」を選択してください。';
 
   @override
   String get cloudStorageEnabled => 'クラウドストレージが有効';
@@ -15834,7 +15834,8 @@ class AppLocalizationsJa extends AppLocalizations {
   String get localAudioKeepRecentConfirmTitle => '過去7日分だけを保存しますか？';
 
   @override
-  String get localAudioKeepRecentConfirmMessage => '7日より古い音声はこのスマートフォンから削除されます。会話は残り、Omiがクラウドに保存している音声もそのまま残ります。';
+  String get localAudioKeepRecentConfirmMessage =>
+      '7日より古い音声はこのスマートフォンから削除されます。クラウド上のコピーが確認できていない音声は、さらに長く残ることがあります。会話は残り、Omiがクラウドに保存している音声もそのまま残ります。';
 
   @override
   String get localAudioKeepRecentConfirmAction => '古い音声を削除';

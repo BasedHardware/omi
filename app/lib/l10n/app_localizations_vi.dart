@@ -4724,7 +4724,7 @@ class AppLocalizationsVi extends AppLocalizations {
 
   @override
   String get storeAudioDescription =>
-      'Các cuộc trò chuyện gần đây phát ngay từ điện thoại. Omi giữ âm thanh trong 7 ngày gần nhất, tối đa 2 GB, và luôn giữ âm thanh chưa tải lên. Chọn Luôn luôn để giữ mọi thứ.';
+      'Các cuộc trò chuyện gần đây phát ngay từ điện thoại. Omi giữ âm thanh trong 7 ngày gần nhất, tối đa 2 GB, và luôn giữ âm thanh chưa tải lên. Âm thanh chưa có bản sao được xác nhận trên đám mây có thể được giữ lâu hơn. Chọn Luôn luôn để giữ mọi thứ.';
 
   @override
   String get cloudStorageEnabled => 'Đã bật bộ nhớ đám mây';
@@ -16086,7 +16086,7 @@ class AppLocalizationsVi extends AppLocalizations {
 
   @override
   String get localAudioKeepRecentConfirmMessage =>
-      'Âm thanh cũ hơn 7 ngày sẽ bị xóa khỏi điện thoại này. Các cuộc trò chuyện vẫn còn, cùng với âm thanh Omi lưu trên đám mây.';
+      'Âm thanh cũ hơn 7 ngày sẽ bị xóa khỏi điện thoại này. Âm thanh chưa có bản sao được xác nhận trên đám mây có thể được giữ lâu hơn. Các cuộc trò chuyện vẫn còn, cùng với âm thanh Omi lưu trên đám mây.';
 
   @override
   String get localAudioKeepRecentConfirmAction => 'Xóa âm thanh cũ';

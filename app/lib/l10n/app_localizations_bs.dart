@@ -4721,7 +4721,7 @@ class AppLocalizationsBs extends AppLocalizations {
 
   @override
   String get storeAudioDescription =>
-      'Nedavni razgovori odmah se puštaju s telefona. Omi čuva posljednjih 7 dana, do 2 GB, i uvijek čuva zvuk koji još nije otpremljen. Izaberite „Uvijek“ da biste čuvali sve.';
+      'Nedavni razgovori odmah se puštaju s telefona. Omi čuva posljednjih 7 dana, do 2 GB, i uvijek čuva zvuk koji još nije otpremljen. Zvuk bez potvrđene kopije u oblaku može ostati duže. Izaberite „Uvijek“ da biste čuvali sve.';
 
   @override
   String get cloudStorageEnabled => 'Pohrana u oblaku je omogućena';
@@ -16110,7 +16110,7 @@ class AppLocalizationsBs extends AppLocalizations {
 
   @override
   String get localAudioKeepRecentConfirmMessage =>
-      'Zvuk stariji od 7 dana bit će uklonjen s ovog telefona. Vaši razgovori ostaju, kao i sav zvuk koji Omi čuva u oblaku.';
+      'Zvuk stariji od 7 dana bit će uklonjen s ovog telefona. Zvuk bez potvrđene kopije u oblaku može ostati duže. Vaši razgovori ostaju, kao i sav zvuk koji Omi čuva u oblaku.';
 
   @override
   String get localAudioKeepRecentConfirmAction => 'Ukloni stariji zvuk';

@@ -4738,7 +4738,7 @@ class AppLocalizationsRo extends AppLocalizations {
 
   @override
   String get storeAudioDescription =>
-      'Conversațiile recente se redau imediat de pe telefon. Omi păstrează înregistrările din ultimele 7 zile, până la 2 GB, și păstrează întotdeauna audio-ul care nu a fost încărcat. Alege „Întotdeauna” pentru a păstra totul.';
+      'Conversațiile recente se redau imediat de pe telefon. Omi păstrează înregistrările din ultimele 7 zile, până la 2 GB, și păstrează întotdeauna audio-ul care nu a fost încărcat. Audio-ul fără o copie confirmată în cloud poate rămâne mai mult timp. Alege „Întotdeauna” pentru a păstra totul.';
 
   @override
   String get cloudStorageEnabled => 'Stocare în cloud activată';
@@ -16157,7 +16157,7 @@ class AppLocalizationsRo extends AppLocalizations {
 
   @override
   String get localAudioKeepRecentConfirmMessage =>
-      'Audio-ul mai vechi de 7 zile va fi eliminat de pe acest telefon. Conversațiile tale rămân, iar audio-ul păstrat de Omi în cloud rămâne acolo.';
+      'Audio-ul mai vechi de 7 zile va fi eliminat de pe acest telefon. Audio-ul fără o copie confirmată în cloud poate rămâne mai mult timp. Conversațiile tale rămân, iar audio-ul păstrat de Omi în cloud rămâne acolo.';
 
   @override
   String get localAudioKeepRecentConfirmAction => 'Elimină audio-ul mai vechi';

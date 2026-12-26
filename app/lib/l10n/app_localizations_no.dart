@@ -4716,7 +4716,7 @@ class AppLocalizationsNo extends AppLocalizations {
 
   @override
   String get storeAudioDescription =>
-      'Nylige samtaler spilles av umiddelbart fra telefonen. Omi beholder opptak fra de siste 7 dagene, opptil 2 GB, og beholder alltid lyd som ikke er lastet opp ennå. Velg «Alltid» for å beholde alt.';
+      'Nylige samtaler spilles av umiddelbart fra telefonen. Omi beholder opptak fra de siste 7 dagene, opptil 2 GB, og beholder alltid lyd som ikke er lastet opp ennå. Lyd uten en bekreftet kopi i skyen kan bli liggende lenger. Velg «Alltid» for å beholde alt.';
 
   @override
   String get cloudStorageEnabled => 'Skylagring aktivert';
@@ -16087,7 +16087,7 @@ class AppLocalizationsNo extends AppLocalizations {
 
   @override
   String get localAudioKeepRecentConfirmMessage =>
-      'Lyd som er eldre enn 7 dager, fjernes fra denne telefonen. Samtalene dine blir værende, og lyd Omi oppbevarer i skyen, blir også der.';
+      'Lyd som er eldre enn 7 dager, fjernes fra denne telefonen. Lyd uten en bekreftet kopi i skyen kan bli liggende lenger. Samtalene dine blir værende, og lyd Omi oppbevarer i skyen, blir også der.';
 
   @override
   String get localAudioKeepRecentConfirmAction => 'Fjern eldre lyd';

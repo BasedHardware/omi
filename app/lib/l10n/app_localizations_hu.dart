@@ -4740,7 +4740,7 @@ class AppLocalizationsHu extends AppLocalizations {
 
   @override
   String get storeAudioDescription =>
-      'A legutóbbi beszélgetéseket azonnal lejátszhatod a telefonodról. Az Omi az elmúlt 7 nap felvételeit tartja meg, legfeljebb 2 GB-ig, a még fel nem töltött hangot pedig mindig megőrzi. Válaszd a Mindig lehetőséget, ha mindent meg szeretnél tartani.';
+      'A legutóbbi beszélgetéseket azonnal lejátszhatod a telefonodról. Az Omi az elmúlt 7 nap felvételeit tartja meg, legfeljebb 2 GB-ig, a még fel nem töltött hangot pedig mindig megőrzi. Az a hang, amelynek nincs megerősített másolata a felhőben, tovább is megmaradhat. Válaszd a Mindig lehetőséget, ha mindent meg szeretnél tartani.';
 
   @override
   String get cloudStorageEnabled => 'Felhőtárhely engedélyezve';
@@ -16144,7 +16144,7 @@ class AppLocalizationsHu extends AppLocalizations {
 
   @override
   String get localAudioKeepRecentConfirmMessage =>
-      'A 7 napnál régebbi hangfelvételek törlődnek erről a telefonról. A beszélgetéseid megmaradnak, és az Omi felhőben tárolt hangjai is ott maradnak.';
+      'A 7 napnál régebbi hangfelvételek törlődnek erről a telefonról. Az a hang, amelynek nincs megerősített másolata a felhőben, tovább is megmaradhat. A beszélgetéseid megmaradnak, és az Omi felhőben tárolt hangjai is ott maradnak.';
 
   @override
   String get localAudioKeepRecentConfirmAction => 'Régebbi hangfelvételek törlése';

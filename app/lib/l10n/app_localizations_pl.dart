@@ -4723,7 +4723,7 @@ class AppLocalizationsPl extends AppLocalizations {
 
   @override
   String get storeAudioDescription =>
-      'Najnowszych rozmów możesz słuchać od razu na telefonie. Omi przechowuje nagrania z ostatnich 7 dni, do 2 GB, i zawsze zachowuje dźwięk, który nie został jeszcze przesłany. Wybierz „Zawsze”, aby zachować wszystko.';
+      'Najnowszych rozmów możesz słuchać od razu na telefonie. Omi przechowuje nagrania z ostatnich 7 dni, do 2 GB, i zawsze zachowuje dźwięk, który nie został jeszcze przesłany. Dźwięk bez potwierdzonej kopii w chmurze może pozostać dłużej. Wybierz „Zawsze”, aby zachować wszystko.';
 
   @override
   String get cloudStorageEnabled => 'Pamięć w chmurze włączona';
@@ -16133,7 +16133,7 @@ class AppLocalizationsPl extends AppLocalizations {
 
   @override
   String get localAudioKeepRecentConfirmMessage =>
-      'Nagrania starsze niż 7 dni zostaną usunięte z tego telefonu. Rozmowy pozostaną, a dźwięk przechowywany przez Omi w chmurze nadal tam będzie.';
+      'Nagrania starsze niż 7 dni zostaną usunięte z tego telefonu. Dźwięk bez potwierdzonej kopii w chmurze może pozostać dłużej. Rozmowy pozostaną, a dźwięk przechowywany przez Omi w chmurze nadal tam będzie.';
 
   @override
   String get localAudioKeepRecentConfirmAction => 'Usuń starsze nagrania';

@@ -4642,7 +4642,7 @@ class AppLocalizationsKo extends AppLocalizations {
 
   @override
   String get storeAudioDescription =>
-      '최근 대화는 휴대폰에서 바로 재생됩니다. Omi는 최근 7일간의 녹음을 최대 2GB까지 보관하며, 업로드되지 않은 오디오는 항상 보관합니다. 모두 보관하려면 항상 보관을 선택하세요.';
+      '최근 대화는 휴대폰에서 바로 재생됩니다. Omi는 최근 7일간의 녹음을 최대 2GB까지 보관하며, 업로드되지 않은 오디오는 항상 보관합니다. 클라우드 사본이 확인되지 않은 오디오는 더 오래 남아 있을 수 있습니다. 모두 보관하려면 항상 보관을 선택하세요.';
 
   @override
   String get cloudStorageEnabled => '클라우드 저장소 활성화됨';
@@ -15849,7 +15849,7 @@ class AppLocalizationsKo extends AppLocalizations {
 
   @override
   String get localAudioKeepRecentConfirmMessage =>
-      '7일이 지난 오디오는 이 휴대폰에서 삭제됩니다. 대화는 그대로 남고, Omi가 클라우드에 보관하는 오디오도 계속 유지됩니다.';
+      '7일이 지난 오디오는 이 휴대폰에서 삭제됩니다. 클라우드 사본이 확인되지 않은 오디오는 더 오래 남아 있을 수 있습니다. 대화는 그대로 남고, Omi가 클라우드에 보관하는 오디오도 계속 유지됩니다.';
 
   @override
   String get localAudioKeepRecentConfirmAction => '오래된 오디오 삭제';

@@ -4711,7 +4711,7 @@ class AppLocalizationsSk extends AppLocalizations {
 
   @override
   String get storeAudioDescription =>
-      'Nedávne konverzácie sa prehrávajú okamžite z telefónu. Omi uchováva nahrávky za posledných 7 dní, až do 2 GB, a vždy uchováva zvuk, ktorý sa ešte nenahral. Ak chcete uchovať všetko, vyberte možnosť „Vždy“.';
+      'Nedávne konverzácie sa prehrávajú okamžite z telefónu. Omi uchováva nahrávky za posledných 7 dní, až do 2 GB, a vždy uchováva zvuk, ktorý sa ešte nenahral. Zvuk bez potvrdenej kópie v cloude môže zostať dlhšie. Ak chcete uchovať všetko, vyberte možnosť „Vždy“.';
 
   @override
   String get cloudStorageEnabled => 'Cloudové úložisko povolené';
@@ -16082,7 +16082,7 @@ class AppLocalizationsSk extends AppLocalizations {
 
   @override
   String get localAudioKeepRecentConfirmMessage =>
-      'Zvuk starší ako 7 dní sa z tohto telefónu odstráni. Vaše konverzácie zostanú a zvuk, ktorý Omi uchováva v cloude, tam zostane tiež.';
+      'Zvuk starší ako 7 dní sa z tohto telefónu odstráni. Zvuk bez potvrdenej kópie v cloude môže zostať dlhšie. Vaše konverzácie zostanú a zvuk, ktorý Omi uchováva v cloude, tam zostane tiež.';
 
   @override
   String get localAudioKeepRecentConfirmAction => 'Odstrániť starší zvuk';

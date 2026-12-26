@@ -4741,7 +4741,7 @@ class AppLocalizationsCa extends AppLocalizations {
 
   @override
   String get storeAudioDescription =>
-      'Les converses recents es reprodueixen a l\'instant des del telèfon. Omi conserva els últims 7 dies, fins a 2 GB, i sempre conserva l\'àudio que encara no s\'ha pujat. Tria «Sempre» per conservar-ho tot.';
+      'Les converses recents es reprodueixen a l\'instant des del telèfon. Omi conserva els últims 7 dies, fins a 2 GB, i sempre conserva l\'àudio que encara no s\'ha pujat. L\'àudio sense una còpia confirmada al núvol es pot conservar més temps. Tria «Sempre» per conservar-ho tot.';
 
   @override
   String get cloudStorageEnabled => 'Emmagatzematge al núvol activat';
@@ -16167,7 +16167,7 @@ class AppLocalizationsCa extends AppLocalizations {
 
   @override
   String get localAudioKeepRecentConfirmMessage =>
-      'S\'eliminarà d\'aquest telèfon l\'àudio de fa més de 7 dies. Les converses es conservaran, igual que qualsevol àudio que Omi guardi al núvol.';
+      'S\'eliminarà d\'aquest telèfon l\'àudio de fa més de 7 dies. L\'àudio sense una còpia confirmada al núvol es pot conservar més temps. Les converses es conservaran, igual que qualsevol àudio que Omi guardi al núvol.';
 
   @override
   String get localAudioKeepRecentConfirmAction => 'Elimina l\'àudio antic';

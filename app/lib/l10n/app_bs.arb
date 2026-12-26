@@ -5462,7 +5462,7 @@
     "@on": {
         "description": "Toggle state label when enabled"
     },
-    "storeAudioDescription": "Nedavni razgovori odmah se puštaju s telefona. Omi čuva posljednjih 7 dana, do 2 GB, i uvijek čuva zvuk koji još nije otpremljen. Izaberite „Uvijek“ da biste čuvali sve.",
+    "storeAudioDescription": "Nedavni razgovori odmah se puštaju s telefona. Omi čuva posljednjih 7 dana, do 2 GB, i uvijek čuva zvuk koji još nije otpremljen. Zvuk bez potvrđene kopije u oblaku može ostati duže. Izaberite „Uvijek“ da biste čuvali sve.",
     "@storeAudioDescription": {
         "description": "storeAudioDescription label"
     },
@@ -12315,7 +12315,7 @@
     "uploadsNotGoingThrough": "Otpremanje ne prolazi",
     "pairingAddDeviceHint": "Uključite uređaj i držite ga blizu telefona, pa dodirnite „Dodaj uređaj“.",
     "pairingAddDevice": "Dodaj uređaj",
-    "localAudioKeepRecentConfirmMessage": "Zvuk stariji od 7 dana bit će uklonjen s ovog telefona. Vaši razgovori ostaju, kao i sav zvuk koji Omi čuva u oblaku.",
+    "localAudioKeepRecentConfirmMessage": "Zvuk stariji od 7 dana bit će uklonjen s ovog telefona. Zvuk bez potvrđene kopije u oblaku može ostati duže. Vaši razgovori ostaju, kao i sav zvuk koji Omi čuva u oblaku.",
     "speakerClipPlay": "Pusti isječak od {time}",
     "syncDetailsCouldNotUpload": "Otpremanje nije uspjelo",
     "firstMemoryFreeTalkPhone": "Samo pričajte. Za sada Omi sluša preko vašeg telefona.",

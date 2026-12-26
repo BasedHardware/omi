@@ -4679,7 +4679,7 @@ class AppLocalizationsAr extends AppLocalizations {
 
   @override
   String get storeAudioDescription =>
-      'تُشغَّل المحادثات الأخيرة فورًا من هاتفك. يحتفظ Omi بآخر 7 أيام، بحد أقصى 2 غيغابايت، ويحتفظ دائمًا بالصوت الذي لم يُرفع بعد. اختر «دائمًا» للاحتفاظ بكل شيء.';
+      'تُشغَّل المحادثات الأخيرة فورًا من هاتفك. يحتفظ Omi بآخر 7 أيام، بحد أقصى 2 غيغابايت، ويحتفظ دائمًا بالصوت الذي لم يُرفع بعد. قد يبقى الصوت الذي لا توجد له نسخة مؤكدة في السحابة مدة أطول. اختر «دائمًا» للاحتفاظ بكل شيء.';
 
   @override
   String get cloudStorageEnabled => 'تم تفعيل التخزين السحابي';
@@ -15990,7 +15990,7 @@ class AppLocalizationsAr extends AppLocalizations {
 
   @override
   String get localAudioKeepRecentConfirmMessage =>
-      'ستُحذف من هذا الهاتف التسجيلات الصوتية الأقدم من 7 أيام. ستبقى محادثاتك، وكذلك أي صوت يحتفظ به Omi في السحابة.';
+      'ستُحذف من هذا الهاتف التسجيلات الصوتية الأقدم من 7 أيام. قد يبقى الصوت الذي لا توجد له نسخة مؤكدة في السحابة مدة أطول. ستبقى محادثاتك، وكذلك أي صوت يحتفظ به Omi في السحابة.';
 
   @override
   String get localAudioKeepRecentConfirmAction => 'إزالة التسجيلات الأقدم';

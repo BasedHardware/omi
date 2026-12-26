@@ -4727,7 +4727,7 @@ class AppLocalizationsNl extends AppLocalizations {
 
   @override
   String get storeAudioDescription =>
-      'Recente gesprekken worden meteen vanaf je telefoon afgespeeld. Omi bewaart de opnamen van de afgelopen 7 dagen, tot 2 GB, en bewaart audio die nog niet is geüpload altijd. Kies ‘Altijd’ om alles te bewaren.';
+      'Recente gesprekken worden meteen vanaf je telefoon afgespeeld. Omi bewaart de opnamen van de afgelopen 7 dagen, tot 2 GB, en bewaart audio die nog niet is geüpload altijd. Audio zonder bevestigde kopie in de cloud kan langer blijven staan. Kies ‘Altijd’ om alles te bewaren.';
 
   @override
   String get cloudStorageEnabled => 'Cloudopslag ingeschakeld';
@@ -16132,7 +16132,7 @@ class AppLocalizationsNl extends AppLocalizations {
 
   @override
   String get localAudioKeepRecentConfirmMessage =>
-      'Audio ouder dan 7 dagen wordt van deze telefoon verwijderd. Je gesprekken blijven bewaard en audio die Omi in de cloud bewaart, blijft daar staan.';
+      'Audio ouder dan 7 dagen wordt van deze telefoon verwijderd. Audio zonder bevestigde kopie in de cloud kan langer blijven staan. Je gesprekken blijven bewaard en audio die Omi in de cloud bewaart, blijft daar staan.';
 
   @override
   String get localAudioKeepRecentConfirmAction => 'Oudere audio verwijderen';

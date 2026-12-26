@@ -4680,7 +4680,7 @@ class AppLocalizationsHe extends AppLocalizations {
 
   @override
   String get storeAudioDescription =>
-      'אפשר להפעיל שיחות אחרונות מיד מהטלפון. Omi שומר את ההקלטות מ-7 הימים האחרונים, עד 2 GB, ותמיד שומר שמע שעדיין לא הועלה. בחרו תמיד כדי לשמור הכול.';
+      'אפשר להפעיל שיחות אחרונות מיד מהטלפון. Omi שומר את ההקלטות מ-7 הימים האחרונים, עד 2 GB, ותמיד שומר שמע שעדיין לא הועלה. שמע שאין לו עותק מאומת בענן עשוי להישאר זמן רב יותר. בחרו תמיד כדי לשמור הכול.';
 
   @override
   String get cloudStorageEnabled => 'אחסון ענן מופעל';
@@ -15964,7 +15964,7 @@ class AppLocalizationsHe extends AppLocalizations {
 
   @override
   String get localAudioKeepRecentConfirmMessage =>
-      'שמע שגילו יותר מ-7 ימים יוסר מהטלפון הזה. השיחות שלכם יישארו, וגם כל שמע ש-Omi שומר בענן יישאר שם.';
+      'שמע שגילו יותר מ-7 ימים יוסר מהטלפון הזה. שמע שאין לו עותק מאומת בענן עשוי להישאר זמן רב יותר. השיחות שלכם יישארו, וגם כל שמע ש-Omi שומר בענן יישאר שם.';
 
   @override
   String get localAudioKeepRecentConfirmAction => 'הסרת שמע ישן';

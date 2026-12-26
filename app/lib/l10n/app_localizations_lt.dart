@@ -4713,7 +4713,7 @@ class AppLocalizationsLt extends AppLocalizations {
 
   @override
   String get storeAudioDescription =>
-      'Naujausių pokalbių galite klausytis iškart telefone. Omi išsaugo paskutinių 7 dienų įrašus (iki 2 GB) ir visada saugo dar neįkeltą garsą. Pasirinkite „Visada“, kad išsaugotumėte viską.';
+      'Naujausių pokalbių galite klausytis iškart telefone. Omi išsaugo paskutinių 7 dienų įrašus (iki 2 GB) ir visada saugo dar neįkeltą garsą. Garso įrašai be patvirtintos kopijos debesyje gali likti ilgiau. Pasirinkite „Visada“, kad išsaugotumėte viską.';
 
   @override
   String get cloudStorageEnabled => 'Debesų saugykla įjungta';
@@ -16111,7 +16111,7 @@ class AppLocalizationsLt extends AppLocalizations {
 
   @override
   String get localAudioKeepRecentConfirmMessage =>
-      'Senesni nei 7 dienų garso įrašai bus pašalinti iš šio telefono. Pokalbiai liks, o Omi debesyje saugomi garso įrašai taip pat liks ten.';
+      'Senesni nei 7 dienų garso įrašai bus pašalinti iš šio telefono. Garso įrašai be patvirtintos kopijos debesyje gali likti ilgiau. Pokalbiai liks, o Omi debesyje saugomi garso įrašai taip pat liks ten.';
 
   @override
   String get localAudioKeepRecentConfirmAction => 'Pašalinti senesnius garso įrašus';

@@ -4724,7 +4724,7 @@ class AppLocalizationsTr extends AppLocalizations {
 
   @override
   String get storeAudioDescription =>
-      'Son konuşmalar telefonunuzdan anında oynatılır. Omi son 7 günü, en fazla 2 GB\'ı tutar ve henüz yüklenmemiş sesleri her zaman saklar. Her şeyi saklamak için Her Zaman\'ı seçin.';
+      'Son konuşmalar telefonunuzdan anında oynatılır. Omi son 7 günü, en fazla 2 GB\'ı tutar ve henüz yüklenmemiş sesleri her zaman saklar. Bulutta onaylanmış kopyası olmayan sesler daha uzun kalabilir. Her şeyi saklamak için Her Zaman\'ı seçin.';
 
   @override
   String get cloudStorageEnabled => 'Bulut depolama etkinleştirildi';
@@ -16098,7 +16098,7 @@ class AppLocalizationsTr extends AppLocalizations {
 
   @override
   String get localAudioKeepRecentConfirmMessage =>
-      '7 günden eski sesler bu telefondan kaldırılacak. Konuşmalarınız ve Omi\'nin bulutta tuttuğu sesler kalacak.';
+      '7 günden eski sesler bu telefondan kaldırılacak. Bulutta onaylanmış kopyası olmayan sesler daha uzun kalabilir. Konuşmalarınız ve Omi\'nin bulutta tuttuğu sesler kalacak.';
 
   @override
   String get localAudioKeepRecentConfirmAction => 'Eski sesleri kaldır';

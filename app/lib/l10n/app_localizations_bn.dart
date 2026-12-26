@@ -4720,7 +4720,7 @@ class AppLocalizationsBn extends AppLocalizations {
 
   @override
   String get storeAudioDescription =>
-      'সাম্প্রতিক কথোপকথন ফোন থেকে সঙ্গে সঙ্গে চালানো যায়। Omi গত ৭ দিন পর্যন্ত, সর্বোচ্চ ২ জিবি, রাখে এবং আপলোড না হওয়া অডিও সবসময় সংরক্ষণ করে। সবকিছু রাখতে সবসময় বেছে নিন।';
+      'সাম্প্রতিক কথোপকথন ফোন থেকে সঙ্গে সঙ্গে চালানো যায়। Omi গত ৭ দিন পর্যন্ত, সর্বোচ্চ ২ জিবি, রাখে এবং আপলোড না হওয়া অডিও সবসময় সংরক্ষণ করে। ক্লাউডে নিশ্চিত কপি না থাকলে অডিও আরও বেশি দিন থাকতে পারে। সবকিছু রাখতে সবসময় বেছে নিন।';
 
   @override
   String get cloudStorageEnabled => 'ক্লাউড স্টোরেজ সক্ষম';
@@ -16077,7 +16077,7 @@ class AppLocalizationsBn extends AppLocalizations {
 
   @override
   String get localAudioKeepRecentConfirmMessage =>
-      '৭ দিনের চেয়ে পুরোনো অডিও এই ফোন থেকে সরানো হবে। আপনার কথোপকথন থাকবে, আর Omi ক্লাউডে রাখা অডিওও থাকবে।';
+      '৭ দিনের চেয়ে পুরোনো অডিও এই ফোন থেকে সরানো হবে। ক্লাউডে নিশ্চিত কপি না থাকলে অডিও আরও বেশি দিন থাকতে পারে। আপনার কথোপকথন থাকবে, আর Omi ক্লাউডে রাখা অডিওও থাকবে।';
 
   @override
   String get localAudioKeepRecentConfirmAction => 'পুরোনো অডিও সরান';

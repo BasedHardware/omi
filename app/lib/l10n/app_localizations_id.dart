@@ -4721,7 +4721,7 @@ class AppLocalizationsId extends AppLocalizations {
 
   @override
   String get storeAudioDescription =>
-      'Percakapan terbaru langsung diputar dari ponsel Anda. Omi menyimpan rekaman 7 hari terakhir, hingga 2 GB, dan selalu menyimpan audio yang belum diunggah. Pilih Selalu untuk menyimpan semuanya.';
+      'Percakapan terbaru langsung diputar dari ponsel Anda. Omi menyimpan rekaman 7 hari terakhir, hingga 2 GB, dan selalu menyimpan audio yang belum diunggah. Audio tanpa salinan yang terkonfirmasi di cloud dapat disimpan lebih lama. Pilih Selalu untuk menyimpan semuanya.';
 
   @override
   String get cloudStorageEnabled => 'Penyimpanan cloud diaktifkan';
@@ -16103,7 +16103,7 @@ class AppLocalizationsId extends AppLocalizations {
 
   @override
   String get localAudioKeepRecentConfirmMessage =>
-      'Audio yang berusia lebih dari 7 hari akan dihapus dari ponsel ini. Percakapan Anda tetap ada, begitu juga audio yang disimpan Omi di cloud.';
+      'Audio yang berusia lebih dari 7 hari akan dihapus dari ponsel ini. Audio tanpa salinan yang terkonfirmasi di cloud dapat disimpan lebih lama. Percakapan Anda tetap ada, begitu juga audio yang disimpan Omi di cloud.';
 
   @override
   String get localAudioKeepRecentConfirmAction => 'Hapus audio lama';

@@ -4712,7 +4712,7 @@ class AppLocalizationsEt extends AppLocalizations {
 
   @override
   String get storeAudioDescription =>
-      'Hiljutised vestlused esitatakse kohe telefonist. Omi säilitab viimase 7 päeva heli kuni 2 GB ulatuses ja hoiab alati alles heli, mida pole veel üles laaditud. Kõige säilitamiseks vali „Alati“.';
+      'Hiljutised vestlused esitatakse kohe telefonist. Omi säilitab viimase 7 päeva heli kuni 2 GB ulatuses ja hoiab alati alles heli, mida pole veel üles laaditud. Heli, millel pole pilves kinnitatud koopiat, võib jääda alles kauemaks. Kõige säilitamiseks vali „Alati“.';
 
   @override
   String get cloudStorageEnabled => 'Pilvesalvestus lubatud';
@@ -16082,7 +16082,7 @@ class AppLocalizationsEt extends AppLocalizations {
 
   @override
   String get localAudioKeepRecentConfirmMessage =>
-      'Üle 7 päeva vanad helifailid eemaldatakse sellest telefonist. Vestlused jäävad alles, nagu ka heli, mida Omi pilves säilitab.';
+      'Üle 7 päeva vanad helifailid eemaldatakse sellest telefonist. Heli, millel pole pilves kinnitatud koopiat, võib jääda alles kauemaks. Vestlused jäävad alles, nagu ka heli, mida Omi pilves säilitab.';
 
   @override
   String get localAudioKeepRecentConfirmAction => 'Eemalda vanem heli';

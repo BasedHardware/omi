@@ -5462,7 +5462,7 @@
     "@on": {
         "description": "Toggle state label when enabled"
     },
-    "storeAudioDescription": "אפשר להפעיל שיחות אחרונות מיד מהטלפון. Omi שומר את ההקלטות מ-7 הימים האחרונים, עד 2 GB, ותמיד שומר שמע שעדיין לא הועלה. בחרו תמיד כדי לשמור הכול.",
+    "storeAudioDescription": "אפשר להפעיל שיחות אחרונות מיד מהטלפון. Omi שומר את ההקלטות מ-7 הימים האחרונים, עד 2 GB, ותמיד שומר שמע שעדיין לא הועלה. שמע שאין לו עותק מאומת בענן עשוי להישאר זמן רב יותר. בחרו תמיד כדי לשמור הכול.",
     "@storeAudioDescription": {
         "description": "storeAudioDescription label"
     },
@@ -12315,7 +12315,7 @@
     "uploadsNotGoingThrough": "ההעלאות לא מצליחות",
     "pairingAddDeviceHint": "הפעילו את המכשיר והחזיקו אותו קרוב לטלפון, ואז הקישו על הוספת מכשיר.",
     "pairingAddDevice": "הוספת מכשיר",
-    "localAudioKeepRecentConfirmMessage": "שמע שגילו יותר מ-7 ימים יוסר מהטלפון הזה. השיחות שלכם יישארו, וגם כל שמע ש-Omi שומר בענן יישאר שם.",
+    "localAudioKeepRecentConfirmMessage": "שמע שגילו יותר מ-7 ימים יוסר מהטלפון הזה. שמע שאין לו עותק מאומת בענן עשוי להישאר זמן רב יותר. השיחות שלכם יישארו, וגם כל שמע ש-Omi שומר בענן יישאר שם.",
     "speakerClipPlay": "הפעלת הקטע ב־{time}",
     "syncDetailsCouldNotUpload": "לא ניתן להעלות",
     "firstMemoryFreeTalkPhone": "פשוט דברו. כרגע Omi מקשיב דרך הטלפון.",

@@ -5462,7 +5462,7 @@
     "@on": {
         "description": "Toggle state label when enabled"
     },
-    "storeAudioDescription": "Nedavni pogovori se takoj predvajajo iz telefona. Omi hrani zadnjih 7 dni, do 2 GB, in vedno hrani zvok, ki še ni bil naložen. Izberite »Vedno«, da hranite vse.",
+    "storeAudioDescription": "Nedavni pogovori se takoj predvajajo iz telefona. Omi hrani zadnjih 7 dni, do 2 GB, in vedno hrani zvok, ki še ni bil naložen. Zvok brez potrjene kopije v oblaku lahko ostane dlje. Izberite »Vedno«, da hranite vse.",
     "@storeAudioDescription": {
         "description": "storeAudioDescription label"
     },
@@ -12315,7 +12315,7 @@
     "uploadsNotGoingThrough": "Nalaganje ne deluje",
     "pairingAddDeviceHint": "Vklopite napravo in jo približajte telefonu, nato tapnite »Dodaj napravo«.",
     "pairingAddDevice": "Dodaj napravo",
-    "localAudioKeepRecentConfirmMessage": "Zvok, starejši od 7 dni, bo odstranjen iz tega telefona. Pogovori bodo ostali, prav tako zvok, ki ga Omi hrani v oblaku.",
+    "localAudioKeepRecentConfirmMessage": "Zvok, starejši od 7 dni, bo odstranjen iz tega telefona. Zvok brez potrjene kopije v oblaku lahko ostane dlje. Pogovori bodo ostali, prav tako zvok, ki ga Omi hrani v oblaku.",
     "speakerClipPlay": "Predvajaj izsek pri {time}",
     "syncDetailsCouldNotUpload": "Nalaganje ni uspelo",
     "firstMemoryFreeTalkPhone": "Samo govorite. Za zdaj Omi posluša prek telefona.",

@@ -4723,7 +4723,7 @@ class AppLocalizationsLv extends AppLocalizations {
 
   @override
   String get storeAudioDescription =>
-      'Nesenās sarunas tālrunī var atskaņot uzreiz. Omi saglabā pēdējo 7 dienu ierakstus (līdz 2 GB) un vienmēr patur vēl neaugšupielādēto audio. Izvēlieties “Vienmēr”, lai saglabātu visu.';
+      'Nesenās sarunas tālrunī var atskaņot uzreiz. Omi saglabā pēdējo 7 dienu ierakstus (līdz 2 GB) un vienmēr patur vēl neaugšupielādēto audio. Audio bez apstiprinātas kopijas mākonī var palikt ilgāk. Izvēlieties “Vienmēr”, lai saglabātu visu.';
 
   @override
   String get cloudStorageEnabled => 'Mākoņkrātuve iespējota';
@@ -16119,7 +16119,7 @@ class AppLocalizationsLv extends AppLocalizations {
 
   @override
   String get localAudioKeepRecentConfirmMessage =>
-      'Audio, kas ir vecāks par 7 dienām, tiks noņemts no šī tālruņa. Sarunas paliks, un arī Omi mākonī saglabātais audio paliks tur.';
+      'Audio, kas ir vecāks par 7 dienām, tiks noņemts no šī tālruņa. Audio bez apstiprinātas kopijas mākonī var palikt ilgāk. Sarunas paliks, un arī Omi mākonī saglabātais audio paliks tur.';
 
   @override
   String get localAudioKeepRecentConfirmAction => 'Noņemt vecāko audio';

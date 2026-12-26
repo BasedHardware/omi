@@ -4718,7 +4718,7 @@ class AppLocalizationsSv extends AppLocalizations {
 
   @override
   String get storeAudioDescription =>
-      'Nyligen hållna konversationer spelas upp direkt från telefonen. Omi sparar de senaste 7 dagarna, upp till 2 GB, och behåller alltid ljud som inte har laddats upp än. Välj Alltid för att spara allt.';
+      'Nyligen hållna konversationer spelas upp direkt från telefonen. Omi sparar de senaste 7 dagarna, upp till 2 GB, och behåller alltid ljud som inte har laddats upp än. Ljud utan en bekräftad kopia i molnet kan finnas kvar längre. Välj Alltid för att spara allt.';
 
   @override
   String get cloudStorageEnabled => 'Molnlagring aktiverad';
@@ -16098,7 +16098,7 @@ class AppLocalizationsSv extends AppLocalizations {
 
   @override
   String get localAudioKeepRecentConfirmMessage =>
-      'Ljud som är äldre än 7 dagar tas bort från den här telefonen. Dina konversationer finns kvar, liksom ljud som Omi sparar i molnet.';
+      'Ljud som är äldre än 7 dagar tas bort från den här telefonen. Ljud utan en bekräftad kopia i molnet kan finnas kvar längre. Dina konversationer finns kvar, liksom ljud som Omi sparar i molnet.';
 
   @override
   String get localAudioKeepRecentConfirmAction => 'Ta bort äldre ljud';
