@@ -1,10 +1,10 @@
 # A deletion no longer takes the title and summary of the conversation beside it
 
-`release_claims` leaves a permanent deleted span on the recording. `media_disclosure` hid the title and summary of
+A deletion leaves a permanent deleted span on the recording. `media_disclosure` hid the title and summary of
 every living conversation whose time touches such a span, on every read, and nothing owed that conversation new notes.
 
 `backend/database/conversations_v3_beside_deletion.py` now looks once at each living conversation on the same
-recordings, right after the claims are released:
+recordings, right after `record_deletion` has committed the cut:
 
 - **The deletion cuts into its time.** Lines that touch deleted time leave its stored transcript. Title, summary, app
   results and other text made from them are removed, and title and summary are written again from the lines that
@@ -34,10 +34,12 @@ New fields, none of which holds readable text:
 | `v3_beside_deleted_spans` | recording | Deleted time on another recording of a neighbour. The outline skips it like `deleted_spans`. Sound and readers ignore it. |
 | `v3_deleted_lines` | recording | Deleted lines inside time a neighbour owns: id, time and a keyed hash. The outline skips them. |
 
-The line marks are written in the same commit as the claims, and both recording fields belong to `SOURCE_FENCE_FIELDS`.
+The line marks are written in the commit that holds the deletion mark and the cut, and both recording fields belong to
+`SOURCE_FENCE_FIELDS`. The rule for the deleted interval (`recording_cuts.py`) is unchanged.
 
 Conversations this step may not edit are skipped and stay hidden as before. Skips are silent; a failure, or deleted
-words that cannot be read, count as `omi_fallback_total{from="rewrite",to="hidden"}`. A deletion under a legal hold
-releases no claim, so nothing here runs.
+words that cannot be read, count as `omi_fallback_total{from="rewrite",to="hidden"}`. Under a legal hold
+nothing is cut and nothing here runs, and each neighbour's own transaction reads the hold again. While a cut is still
+owed (an accepted deletion, or a recording without room), the neighbours stay as they are until the cut lands.
 
 There is no flag and no backfill. Tests: `backend/tests/unit/test_conversations_v3_beside_deletion.py`.
