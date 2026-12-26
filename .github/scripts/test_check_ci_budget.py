@@ -7,7 +7,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from check_ci_budget import inventory, refresh, totals, trigger_widened, validate
+from check_ci_budget import PR_SLIM_RUNNER, SLIM_RUNNER, inventory, refresh, totals, trigger_widened, validate
 
 WORKFLOW = """name: Fixture
 on:
@@ -342,14 +342,16 @@ jobs:
         self.assertEqual(job["runner_counts"], {"linux": 8})
 
     def test_move_to_slim_runner_needs_rationale_but_no_budget_change(self):
-        slim = "${{ vars.OMI_CI_SLIM_DISABLED == 'true' && 'ubuntu-latest' || 'ubuntu-slim' }}"
-        self.path.write_text(WORKFLOW.replace("ubuntu-latest", slim))
-        refresh(self.root)
-        self.assertEqual(validate(self.root, self.base), ["fixture.yml/test: structural or budget change needs rationale change"])
-        data = json.loads((self.root / ".github/ci-budget.yaml").read_text())
-        data["jobs"]["fixture.yml/test"]["rationale"] = "Moved to ubuntu-slim."
-        self.save(data)
-        self.assertEqual(validate(self.root, self.base), [])
+        for slim in (SLIM_RUNNER, PR_SLIM_RUNNER):
+            with self.subTest(slim=slim):
+                self.path.write_text(WORKFLOW.replace("ubuntu-latest", slim))
+                self.save(copy.deepcopy(self.base))
+                refresh(self.root)
+                self.assertEqual(validate(self.root, self.base), ["fixture.yml/test: structural or budget change needs rationale change"])
+                data = json.loads((self.root / ".github/ci-budget.yaml").read_text())
+                data["jobs"]["fixture.yml/test"]["rationale"] = "Moved to ubuntu-slim."
+                self.save(data)
+                self.assertEqual(validate(self.root, self.base), [])
 
     def test_runner_upgrade_needs_budget_and_rationale(self):
         self.path.write_text(WORKFLOW.replace("ubuntu-latest", "macos-latest"))

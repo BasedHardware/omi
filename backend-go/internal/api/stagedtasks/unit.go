@@ -16,7 +16,7 @@ func Unit(reader Reader, clk clock.Clock) (apix.Unit, error) {
 	}
 	// The retired POSTs return fixed receipts and migrate-staged only inventories IDs.
 	u := unit{reader: reader, clock: clk}
-	return apix.Unit{Name: "staged-tasks", Reasons: []apix.Reason{"candidate_missing", "task_scan_limit"}, Routes: []apix.Route{
+	return apix.Unit{Name: "staged-tasks", Reasons: []apix.Reason{"candidate_missing", "task_scan_limit", "deletion_check_failed"}, Routes: []apix.Route{
 		route(apix.EffectReadWithCache, "GET", "/v1/staged-tasks", apix.BodyNone, u.staged),
 		route(apix.EffectPureRead, "POST", "/v1/staged-tasks/migrate", apix.BodyNone, retiredMigration),
 		route(apix.EffectPureRead, "POST", "/v1/staged-tasks/migrate-conversation-items", apix.BodyNone, retiredConversationMigration),

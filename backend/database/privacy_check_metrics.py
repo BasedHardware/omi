@@ -47,6 +47,16 @@ STATUS_SKIP = Counter(
     'Content-free job-status polls that skip the batch privacy check',
     ['path'],
 )
+DELETE_COMMITS = Counter(
+    'omi_conversation_delete_commits_total',
+    'Conversation deletes by commit path and outcome; refused lost every retry, recording_full left the cut owed',
+    ['path', 'outcome'],
+)
+DELETE_CONFLICTS = Counter(
+    'omi_conversation_delete_conflicts_total',
+    'Repeated conversation delete transactions after contention',
+    ['path'],
+)
 PURGE_COMPLETED = Counter(
     'omi_batch_pipeline_privacy_purge_completed_total',
     'Existing batch privacy sweeps that reached durable completion',
