@@ -9,6 +9,7 @@ from collections import deque
 from contextlib import nullcontext
 from datetime import datetime, timezone
 import hashlib
+import io
 import json
 import logging
 from pathlib import Path
@@ -76,6 +77,20 @@ class Blob:
         self.stored_metadata = dict(self.metadata)
         self.generation = 17
 
+    def exists(self, **kwargs):
+        return self.data is not None
+
+    def open(self, mode, *, if_generation_match=None, **kwargs):
+        blob = self
+
+        class Writer(io.BytesIO):
+            def close(self):
+                if not self.closed:
+                    blob.upload_from_string(self.getvalue(), if_generation_match=if_generation_match or 0)
+                super().close()
+
+        return Writer()
+
     def reload(self, **kwargs):
         if self.data is None:
             raise NotFound('missing')
@@ -102,6 +117,19 @@ class Bucket:
         if generation is not None and blob.generation != generation:
             raise NotFound('pinned generation missing')
         return blob
+
+    def get_blob(self, name, **kwargs):
+        blob = self.blobs.get(name)
+        return blob if blob is not None and blob.data is not None else None
+
+    def copy_blob(
+        self, source, bucket, name, *, if_generation_match, retry, if_source_generation_match=None, timeout=60
+    ):
+        if if_source_generation_match not in (None, source.generation):
+            raise PreconditionFailed('source generation changed')
+        copy = bucket.blob(name)
+        copy.metadata = dict(source.stored_metadata)
+        copy.upload_from_string(source.data, if_generation_match=if_generation_match)
 
     def list_blobs(self, prefix, **kwargs):
         return [blob for name, blob in self.blobs.items() if name.startswith(prefix) and blob.data is not None]
@@ -852,6 +880,23 @@ async def test_real_pusher_more_than_20_chunks_and_projection_failure_still_has_
     assert len(receipts) == 25
     assert [read_pcm('owner', receipt) for receipt in receipts] == payloads
     assert pusher.upload_audio_chunks_batch.call_count >= 1
+
+
+@pytest.mark.asyncio
+async def test_apps_and_webhooks_receive_the_end_of_a_recording(monkeypatch):
+    monkeypatch.setattr(pusher, 'get_audio_bytes_webhook_seconds', lambda uid: 1)
+    monkeypatch.setattr(pusher, 'is_audio_bytes_app_enabled', lambda uid: True)
+    monkeypatch.setattr(pusher.users_db, 'get_user_private_cloud_sync_enabled', lambda uid: False)
+    app, webhook = AsyncMock(), AsyncMock()
+    monkeypatch.setattr(pusher, 'trigger_realtime_audio_bytes', app)
+    monkeypatch.setattr(pusher, 'send_audio_bytes_developer_webhook', webhook)
+    seconds = [struct.pack('<h', n) * 16000 for n in (1, 2)] + [struct.pack('<h', 3) * 8000]
+    sock = Socket([struct.pack('<Id', 101, 1000 + n) + pcm for n, pcm in enumerate(seconds)])
+
+    await pusher._websocket_util_trigger(sock, 'owner', 16000)
+
+    assert [call.args for call in webhook.await_args_list] == [('owner', 16000, pcm) for pcm in seconds]
+    assert [call.args for call in app.await_args_list] == [('owner', 16000, b''.join(seconds))]
 
 
 @pytest.mark.asyncio

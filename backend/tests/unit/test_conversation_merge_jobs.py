@@ -6,6 +6,7 @@ from uuid import uuid4
 import pytest
 
 from database import conversation_merge_jobs as jobs
+from tests.unit.fixtures.canonical_memory_fakes import _CollectionRef, _FakeDb
 from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore
 
 NOW = datetime(2026, 10, 22, tzinfo=timezone.utc)
@@ -95,6 +96,18 @@ def test_expiry_fences_old_worker_and_restores_only_exact_source_bindings(store,
     assert row(store, 'b')['status'] == 'merging'
     assert row(store, 'b')['merge_job_id'] == 'new-generation'
     assert jobrow(store, job)['phase'] == 'rolled_back'
+
+
+def test_the_owning_worker_can_hand_its_sources_back_before_the_lease_ends(store):
+    job = admit(store)
+    jobs.claim(job['job_id'], firestore_client=store[0])
+    assert jobs.begin_recovery(job['job_id'], owner_epoch=2, firestore_client=store[0]) is None  # Another worker.
+    recovery = jobs.begin_recovery(job['job_id'], owner_epoch=1, firestore_client=store[0])
+    assert recovery['recovery'] == 'rollback'
+    assert not jobs.renew(job['job_id'], 1, firestore_client=store[0])
+    assert jobs.finish_recovery(job['job_id'], recovery['lease_epoch'], firestore_client=store[0])
+    assert all(row(store, cid)['status'] == 'completed' for cid in ('a', 'b'))
+    assert jobs.begin_recovery(job['job_id'], owner_epoch=1, firestore_client=store[0]) is None
 
 
 def test_crash_before_worker_claim_also_rolls_back_durable_admission(store, monkeypatch):
@@ -239,3 +252,37 @@ def test_rollback_stamps_the_settle_time_only_when_missing(store, monkeypatch, s
     expected = earlier if stamped else NOW + jobs.LEASE + timedelta(seconds=1)
     assert row(store, 'a')['terminal_family_at'] == expected
     assert 'terminal_family' not in row(store, 'a')
+
+
+@pytest.mark.parametrize(
+    'source, job, gone',
+    [
+        ({'status': 'completed'}, {}, False),
+        ({'status': 'merging', 'merge_job_id': 'merge-1'}, {}, False),  # Still there, and may be rolled back.
+        ({'deleted': True, 'sync_merged_into': 'c'}, {}, False),  # A sync bridge keeps its audio.
+        ({'deleted': True, 'sync_merged_into': 'c', 'merge_job_id': 'merge-1'}, {}, True),
+        (None, {}, True),
+        (None, {'status': 'leased', 'phase': 'source_cleanup'}, True),
+        (None, {'status': 'leased', 'phase': 'source_retraction'}, False),
+        (None, {'status': 'dead_letter', 'phase': 'recovering'}, False),  # Rolled back, then the user deleted it.
+        (None, None, False),  # Gone for another reason: not proof of a merge.
+        (None, {'uid': 'other'}, False),
+        (None, {'kind': 'conversation'}, False),
+        (None, {'conversation_ids': ['b', 'c']}, False),
+    ],
+)
+def test_only_a_merge_that_deleted_the_source_counts_as_merged_away(monkeypatch, source, job, gone):
+    stream = _CollectionRef.stream
+    monkeypatch.setattr(_CollectionRef, 'stream', lambda self, timeout=None: stream(self))
+    docs = {'users/owner/conversations/a': source} if source else {}
+    if job is not None:
+        docs[f'{jobs.COLLECTION}/merge-1'] = {
+            'kind': jobs.KIND,
+            'uid': 'owner',
+            'conversation_ids': ['a', 'b'],
+            'status': 'completed',
+            **job,
+        }
+    assert jobs.merged_away('owner', 'a', firestore_client=_FakeDb(docs)) is gone
+    docs['users/owner/deleted_conversations/a'] = {'conversation_id': 'a'}  # The owner's deletion explains it.
+    assert jobs.merged_away('owner', 'a', firestore_client=_FakeDb(docs)) is False

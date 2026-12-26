@@ -19,7 +19,7 @@ from config.on_demand_gates import kg_prune_enabled
 from database.firestore_read_origin import read_origin
 from google.api_core.exceptions import FailedPrecondition
 from utils.observability.fallback import record_fallback
-from utils.other.list_budget import ListReadBudget, budgeted_document_get
+from utils.other.list_budget import ListReadBudget, budgeted_document_get, budgeted_stream_list
 
 logger = logging.getLogger(__name__)
 
@@ -167,6 +167,8 @@ def get_knowledge_nodes(
     uid: str,
     *,
     db_client: Any = None,
+    budget: Optional[ListReadBudget] = None,
+    node_cache: Optional[dict[str, dict]] = None,
     limit: int = MAX_KNOWLEDGE_GRAPH_NODES,
 ) -> List[Dict[str, Any]]:
     client = _firestore_client(db_client)
@@ -177,7 +179,13 @@ def get_knowledge_nodes(
     if capped == 0:
         return []
     query = nodes_ref.order_by(KNOWLEDGE_GRAPH_DOCUMENT_ORDER).limit(capped)
-    return [_typed_doc(doc) for doc in query.stream()]
+    nodes = []
+    for doc in budgeted_stream_list(query, budget):
+        node = _typed_doc(doc)
+        if node_cache is not None:
+            node_cache.setdefault(doc.id, node)
+        nodes.append(node)
+    return nodes
 
 
 def get_knowledge_node(
@@ -269,6 +277,7 @@ def get_knowledge_edges(
     uid: str,
     *,
     db_client: Any = None,
+    budget: Optional[ListReadBudget] = None,
     limit: int = MAX_KNOWLEDGE_GRAPH_EDGES,
 ) -> List[Dict[str, Any]]:
     client = _firestore_client(db_client)
@@ -278,7 +287,7 @@ def get_knowledge_edges(
     if capped == 0:
         return []
     query = edges_ref.order_by(KNOWLEDGE_GRAPH_DOCUMENT_ORDER).limit(capped)
-    return [_typed_doc(doc) for doc in query.stream()]
+    return [_typed_doc(doc) for doc in budgeted_stream_list(query, budget)]
 
 
 def upsert_knowledge_edge(uid: str, edge_data: Dict[str, Any], *, db_client: Any = None) -> Dict[str, Any]:

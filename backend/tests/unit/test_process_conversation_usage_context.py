@@ -62,6 +62,9 @@ def _build_fakes() -> dict[str, ModuleType]:
     # --- database package + submodules -------------------------------------
     refresh = ModuleType('utils.conversations.action_item_refresh')
     refresh.preserve = lambda *a, **k: False
+    refresh.count_left_alone = lambda *a, **k: None
+    refresh.drop_known = lambda *a, **k: None
+    refresh.found_no_record = lambda *a, **k: False
     add('utils.conversations.action_item_refresh', refresh)
 
     vector_db = add("database.vector_db", AutoMockModule("database.vector_db"))
@@ -557,21 +560,27 @@ def test_created_webhook_is_sent_during_processing_without_an_observer(monkeypat
     assert delivered == [("uid", result)]
 
 
-def test_created_webhook_observer_holds_the_webhook_until_the_caller_sends_it(monkeypatch):
-    """A merge can still delete its target after processing: a transfer conflict rolls
-    it back. Its created webhook must wait for the caller instead of going out here."""
+def test_a_merge_holds_its_tasks_goals_and_webhook_until_the_record_is_permanent(monkeypatch):
+    """A merge can still delete its target after processing: a failed step or a transfer conflict
+    rolls it back. Nothing that outlives the record may start before the caller says it stays."""
     held: list = []
 
-    result, delivered = _run_merge_created_webhook_flow(monkeypatch, created_webhook_observer=held.append)
+    result, delivered = _run_merge_created_webhook_flow(monkeypatch, when_permanent=held.append)
 
+    save_tasks, count_goals = process_conversation._save_action_items, process_conversation.update_goal_progress
     assert delivered == []
-    assert len(held) == 1, "exactly one created-webhook send must be handed to the caller"
-    held[0]()
+    save_tasks.assert_not_called()
+    count_goals.assert_not_called()
+    for start in held:
+        start()
     assert delivered == [("uid", result)]
+    save_tasks.assert_called_once()
+    count_goals.assert_called_once()
 
 
 def _explicit_selection_flow_conversation():
     completed = MagicMock()
+    completed._pending_task_capture = None
     completed.id = "conversation-explicit-selection"
     completed.dict.return_value = {"id": "conversation-explicit-selection", "status": "completed"}
     completed.structured = None  # skip analytics counting
@@ -1377,6 +1386,31 @@ def test_user_reprocess_preserves_results_and_returns_generic_app_failure(monkey
     assert exc_info.value.status_code == 500
 
 
+@pytest.mark.parametrize(
+    'preferred,answer,expected',
+    [
+        # No default template: an automatic refresh asked for nothing, so nothing is cleared.
+        (False, 'unused', [('other-app', 'OTHER TEMPLATE'), ('selected-app', 'OLD SELECTED')]),
+        (True, RuntimeError('synthetic outage'), [('other-app', 'OTHER TEMPLATE'), ('selected-app', 'OLD SELECTED')]),
+        (True, '  ', [('other-app', 'OTHER TEMPLATE'), ('selected-app', 'OLD SELECTED')]),
+        (True, 'NEW SELECTED', [('selected-app', 'NEW SELECTED'), ('other-app', 'OTHER TEMPLATE')]),
+    ],
+)
+def test_automatic_refresh_keeps_template_summaries_until_new_text_replaces_them(preferred, answer, expected):
+    selected = _make_mock_app('selected-app', 'SelectedApp')
+    _setup_trigger_apps_mocks(preferred_app_id=selected.id if preferred else None, available_apps=[selected])
+    conv = _make_trigger_conversation()
+    conv.apps_results = _prior_results()
+
+    app_result_mock, p2, p4, p5, p6 = _trigger_apps_context()
+    app_result_mock.side_effect = answer if isinstance(answer, Exception) else [answer]
+    p2 = patch.object(process_conversation, 'get_available_apps', return_value=[selected])
+    with p2, p4, p5, p6:
+        process_conversation.trigger_conversation_apps('user-automatic', conv, is_reprocess=True)
+
+    assert [(r.app_id, r.content) for r in conv.apps_results] == expected
+
+
 def test_first_party_only_never_runs_or_reads_the_preferred_app():
     """summary-v2 F3: "Summarize with Omi" must not run the Redis preferred template."""
     import sys
@@ -2047,6 +2081,7 @@ def test_lazy_worker_uses_settled_notes_without_regenerating_them(monkeypatch):
     row = {'id': 'c', 'status': 'completed'}
     monkeypatch.setattr(lazy_enrichment, 'deserialize_conversation', lambda _: completed)
     monkeypatch.setattr(lazy_enrichment.conversations_db, 'get_conversation', lambda *a: row)
+    monkeypatch.setattr(lazy_enrichment, 'deleted_ids', lambda uid, ids: set())
     memory, tasks, vectors, notes = MagicMock(), MagicMock(), MagicMock(return_value=True), MagicMock()
     monkeypatch.setattr(process_conversation, 'extract_memories', memory)
     monkeypatch.setattr(process_conversation, '_save_action_items', tasks)
@@ -2059,7 +2094,9 @@ def test_lazy_worker_uses_settled_notes_without_regenerating_them(monkeypatch):
     )
     lazy_enrichment.enrich_settled('uid', 'c', 'en')
     lazy_enrichment.enrich_settled('uid', 'c', 'en')
-    memory.assert_called_once_with('uid', completed)
+    memory.assert_called_once()
+    assert memory.call_args.args == ('uid', completed)
+    assert memory.call_args.kwargs['effect_source'] == process_conversation.UndeletedConversation(completed.id)
     tasks.assert_called_once()
     vectors.assert_called_once()
     notes.assert_not_called()

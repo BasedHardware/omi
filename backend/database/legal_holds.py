@@ -9,22 +9,28 @@ outcome is known. User-facing routes never write either authority document.
 
 from __future__ import annotations
 
+import hashlib
 import logging
 import random
 import time
 from collections.abc import Set as AbstractSet
 from contextlib import contextmanager, suppress
 from contextvars import ContextVar
+from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from typing import Any, Callable, Iterator
 from uuid import uuid4
 
-from google.api_core.exceptions import Aborted
+from google.api_core.exceptions import Aborted, GoogleAPICallError
 from google.cloud.firestore_v1 import transactional
 
 from database import rpc_deadline
 from database.account_deletion_marker import account_deletion_firestore_client
-from database.account_deletion_policy import account_deletion_blocks_access, normalize_account_deletion_status
+from database.account_deletion_policy import (
+    account_deletion_blocks_access,
+    account_deletion_marker_blocks_access,
+    normalize_account_deletion_status,
+)
 from database.fsr_read_cache import cache_writer
 from database import privacy_check_metrics as metrics
 from database import live_privacy_lease
@@ -34,10 +40,16 @@ logger = logging.getLogger(__name__)
 
 LEGAL_HOLDS_COLLECTION = "legal_holds"
 LEGAL_HOLD_DELETION_GATES_COLLECTION = "legal_hold_deletion_gates"
-# Go workers hold this gate for a few seconds while they erase session data. Only hold placement
-# reads it, so it never blocks a user's writes (backend-go docstore/erase_gate.go).
+# Go workers and Python background cleanup hold this gate for a few seconds while they erase data.
+# Only hold placement reads it, so it never blocks a user's writes (backend-go docstore/erase_gate.go).
 GO_SESSION_ERASE_GATES_COLLECTION = "go_session_erase_gates"
 _ERASE_GATE_MAX_SECONDS = 60
+# Same life as Go's EraseGateLife. Every erase renews it.
+_ERASE_GATE_SECONDS = 20.0
+# Connect and read each get this long, so one erase call fits twice inside the gate.
+ERASE_RPC_SECONDS = 5.0
+# The server refused the request, so it cannot land later. A timeout or cancellation proves nothing.
+_REFUSED_ERASE_CODES = frozenset({400, 401, 403, 404, 409, 412, 429})
 LEGAL_HOLD_SCHEMA_VERSION = "legal_hold.v1"
 LEGAL_HOLD_DELETION_GATE_SCHEMA_VERSION = "legal_hold_deletion_gate.v1"
 _AUTHORIZED_ISSUERS = frozenset({"admin", "legal_hold_service"})
@@ -182,8 +194,8 @@ def _gate_blocks(gate: dict[str, Any] | None, now: datetime, *, kind: str | None
         # stale bound ever transfers authority; only settlement clears it.
         if age_seconds >= GATE_STALE_AFTER_SECONDS:
             logger.error(
-                "event=destructive_gate_remote_unresolved uid=%s kind=%s age_seconds=%d",
-                gate["uid"],
+                "event=destructive_gate_remote_unresolved owner_hash=%s kind=%s age_seconds=%d",
+                hashlib.sha256(gate["uid"].encode()).hexdigest()[:12],
                 gate["kind"],
                 int(age_seconds),
             )
@@ -218,6 +230,111 @@ def _assert_hold_inactive(snapshot: Any) -> None:
     hold = validate_legal_hold_snapshot(snapshot)
     if hold is not None and hold["active"] is True:
         raise LegalHoldActive("destructive deletion is blocked by an active legal hold")
+
+
+@dataclass
+class _BackgroundErase:
+    uid: str
+    token: str
+    client: Any
+    unanswered: bool = False
+
+
+_BACKGROUND_ERASE: ContextVar[_BackgroundErase | None] = ContextVar("background_erase_gate", default=None)
+
+
+@transactional
+def _background_erase_transaction(tx: Any, client: Any, uid: str, token: str, now: datetime, renew: bool) -> None:
+    gate_ref = _document(client, f"{GO_SESSION_ERASE_GATES_COLLECTION}/{uid}")
+    _assert_hold_inactive(_document(client, f"{LEGAL_HOLDS_COLLECTION}/{uid}").get(transaction=tx))
+    account = _validated_gate(_document(client, f"{LEGAL_HOLD_DELETION_GATES_COLLECTION}/{uid}").get(transaction=tx))
+    current = gate_ref.get(transaction=tx)
+    if _gate_blocks(account, now):
+        raise DestructiveOperationInProgress("another destructive operation owns the account gate")
+    live = _erase_gate_live(current, now)
+    ours = live and (current.to_dict() or {}).get("token") == token
+    if renew and not ours:
+        raise DestructiveGateTakeover("background erase gate expired or changed owner")
+    if live and not ours:
+        raise DestructiveOperationInProgress("another session or background erase is running")
+    tx.set(
+        gate_ref,
+        {
+            "schema_version": LEGAL_HOLD_DELETION_GATE_SCHEMA_VERSION,
+            "uid": uid,
+            "kind": "background_erase",
+            "token": token,
+            "state": "running",
+            "started_at": now,
+            "finished_at": None,
+            "expires_at": now + timedelta(seconds=_ERASE_GATE_SECONDS),
+        },
+    )
+
+
+@transactional
+def _release_background_erase_transaction(tx: Any, client: Any, uid: str, token: str) -> None:
+    gate_ref = _document(client, f"{GO_SESSION_ERASE_GATES_COLLECTION}/{uid}")
+    if (_snapshot_payload(gate_ref.get(transaction=tx), label="erase gate") or {}).get("token") == token:
+        tx.delete(gate_ref)
+
+
+def _hold_background_erase_gate(uid: str, token: str, client: Any, *, renew: bool) -> None:
+    started = time.monotonic()
+    _background_erase_transaction(client.transaction(), client, uid, token, datetime.now(timezone.utc), renew)
+    if time.monotonic() - started > _ERASE_GATE_SECONDS - 2 * ERASE_RPC_SECONDS:
+        raise DestructiveOperationInProgress("background erase gate has too little time left")
+
+
+@contextmanager
+def background_erase_gate(uid: str, *, firestore_client: Any | None = None) -> Iterator[None]:
+    """Keep a new hold out during background cleanup without refusing the owner's writes.
+
+    ``destructive_operation_gate`` also refuses live audio, so only an erase the
+    owner asked for may take it. Call ``assert_background_erase_permitted``
+    before each erase and send it inside ``background_erase_request``.
+    """
+    client = account_deletion_firestore_client(firestore_client=firestore_client)
+    erase = _BackgroundErase(uid, uuid4().hex, client)
+    _hold_background_erase_gate(uid, erase.token, client, renew=False)
+    reset = _BACKGROUND_ERASE.set(erase)
+    try:
+        yield
+    finally:
+        _BACKGROUND_ERASE.reset(reset)
+        # A refusal must not keep the owner's other cleanup waiting for the gate to expire.
+        if not erase.unanswered:
+            with suppress(Exception):
+                _release_background_erase_transaction(client.transaction(), client, uid, erase.token)
+
+
+@contextmanager
+def background_erase_request(uid: str) -> Iterator[None]:
+    """Send one erase. Without an answer it may still land, so its gate is left to expire."""
+    erase = _BACKGROUND_ERASE.get()
+    if erase is None or erase.uid != uid:
+        yield
+        return
+    erase.unanswered = True
+    try:
+        yield
+    except GoogleAPICallError as error:
+        erase.unanswered = error.code not in _REFUSED_ERASE_CODES
+        raise
+    erase.unanswered = False
+
+
+def background_erase_active(uid: str) -> bool:
+    erase = _BACKGROUND_ERASE.get()
+    return erase is not None and erase.uid == uid
+
+
+def assert_background_erase_permitted(uid: str) -> None:
+    """Recheck the hold and this gate, and renew the gate, right before one erase."""
+    erase = _BACKGROUND_ERASE.get()
+    if erase is None or erase.uid != uid:
+        raise LegalHoldAuthorityUnavailable("background erase gate is not active in this context")
+    _hold_background_erase_gate(uid, erase.token, erase.client, renew=True)
 
 
 def assert_account_deletion_permitted(uid: str, *, firestore_client: Any | None = None) -> None:
@@ -336,13 +453,21 @@ def place_legal_hold(
     )
 
 
-def read_legal_hold(uid: str, *, firestore_client: Any | None = None) -> dict[str, Any] | None:
-    """The validated hold document for ``uid``, or None when no hold was ever written."""
+def read_legal_hold(
+    uid: str, *, firestore_client: Any | None = None, timeout: float | None = None, transaction: Any | None = None
+) -> dict[str, Any] | None:
+    """The validated hold document for ``uid``, or None when no hold was ever written.
+
+    ``timeout`` makes it one attempt, for a caller that a person waits on.
+    """
 
     if not uid:
         raise LegalHoldAuthorityUnavailable("legal-hold lookup requires a uid")
     client = account_deletion_firestore_client(firestore_client=firestore_client)
-    return validate_legal_hold_snapshot(_document(client, f"{LEGAL_HOLDS_COLLECTION}/{uid}").get())
+    limits: dict[str, Any] = {} if timeout is None else {"timeout": timeout, "retry": None}
+    if transaction is not None:
+        limits["transaction"] = transaction
+    return validate_legal_hold_snapshot(_document(client, f"{LEGAL_HOLDS_COLLECTION}/{uid}").get(**limits))
 
 
 def list_legal_holds(
@@ -556,6 +681,12 @@ def assert_destructive_operation_transaction(
         raise LegalHoldAuthorityUnavailable("destructive operation transaction lacks gate authority")
 
 
+def assert_legal_hold_inactive_transaction(transaction: Any, client: Any, *, uid: str) -> None:
+    """Refuse an erase that runs without the exclusive gate once a hold has landed."""
+    hold_ref = _document(client, f"{LEGAL_HOLDS_COLLECTION}/{uid}")
+    _assert_hold_inactive(hold_ref.get(transaction=transaction))
+
+
 def assert_no_destructive_operation_transaction(
     transaction: Any,
     client: Any,
@@ -646,6 +777,36 @@ def same_kind_gate_running(
         kind,
         *peer_kinds,
     }
+
+
+def wait_out_running_erase(uid: str, *, until: float, firestore_client: Any | None = None) -> bool:
+    """Wait until the erase that refused a person's own write lets go; False when the refusal stands.
+
+    ``until`` is on the ``rpc_deadline`` clock. Reads take no lock, so waiting never delays the
+    erase's own release. An account wipe or an unreadable gate is never waited for.
+    """
+
+    client = account_deletion_firestore_client(firestore_client=firestore_client)
+    waits = 0
+    while (remaining := until - rpc_deadline.now()) > 0:
+        try:
+            marker = _document(client, f"account_deletions/{uid}").get()
+        except Exception:  # noqa: BLE001 - the caller answers with its own refusal
+            return False
+        if account_deletion_marker_blocks_access(
+            marker_exists=marker.exists, raw_status=(marker.to_dict() or {}).get("wipe_status")
+        ):
+            return False
+        kind = _blocking_gate_kind(client, uid)
+        if kind in {"", "account_deletion"}:
+            return False
+        if kind is None:
+            logger.info("account write waited for a running erase waits=%d", waits)
+            _gate_wait_sleep(min(_gate_wait_jitter(), remaining))
+            return True
+        _gate_wait_sleep(min(_GATE_WAIT_BACKOFF_SECONDS[min(waits, len(_GATE_WAIT_BACKOFF_SECONDS) - 1)], remaining))
+        waits += 1
+    return False
 
 
 def gate_busy_with_peer(
@@ -1472,6 +1633,11 @@ def external_write_fence(
     finally:
         if reset is not None:
             _EXTERNAL_TRANSACTION.reset(reset)
+
+
+def destructive_gate_active(uid: str, *, kind: str) -> bool:
+    active = _ACTIVE_GATE.get()
+    return active is not None and active[:2] == (uid, kind)
 
 
 def current_destructive_operation_token(uid: str, *, kind: str) -> str:

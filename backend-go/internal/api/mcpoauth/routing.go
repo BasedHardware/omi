@@ -9,7 +9,9 @@ type Routing struct {
 
 // HostedRouter uses the same bounded decoder as handleRPC. An unsupported
 // message selects the incumbent for the entire batch before any tool runs.
-func HostedRouter(vector bool) (func([]byte) Routing, error) {
+// vector sends every search with a vector path to Python. searchForward sends
+// the two searches whose relevance ranking exists only in Python.
+func HostedRouter(vector, searchForward bool) (func([]byte) Routing, error) {
 	reg, err := loadRegistry(registryGen)
 	if err != nil {
 		return nil, err
@@ -20,11 +22,11 @@ func HostedRouter(vector bool) (func([]byte) Routing, error) {
 			return Routing{Tool: "unknown", Reason: "invalid"}
 		}
 		if !batch {
-			return reg.routeMessage(ms[0], vector)
+			return reg.routeMessage(ms[0], vector, searchForward)
 		}
 		route := Routing{Tool: "batch", Reason: "native_batch"}
 		for _, m := range ms {
-			d := reg.routeMessage(m, vector)
+			d := reg.routeMessage(m, vector, searchForward)
 			if d.Forward {
 				return Routing{Forward: true, Tool: d.Tool, Reason: "batch_" + d.Reason}
 			}
@@ -33,7 +35,7 @@ func HostedRouter(vector bool) (func([]byte) Routing, error) {
 	}, nil
 }
 
-func (r registry) routeMessage(m object, vector bool) Routing {
+func (r registry) routeMessage(m object, vector, searchForward bool) Routing {
 	switch method := str(m, "method"); method {
 	case "initialize", "server/discover", "tools/list", "ping", "notifications/initialized":
 		return Routing{Tool: method, Reason: "protocol"}
@@ -50,6 +52,10 @@ func (r registry) routeMessage(m object, vector bool) Routing {
 			if vector {
 				return Routing{Forward: true, Tool: name, Reason: "vector"}
 			}
+		}
+		// Go's index query sorts newest first. Python ranks by query coverage.
+		if searchForward && (name == "search_memories" || name == "search_conversations") {
+			return Routing{Forward: true, Tool: name, Reason: "search_forward"}
 		}
 		return Routing{Tool: name, Reason: "read"}
 	default:

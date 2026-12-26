@@ -121,8 +121,6 @@ cloud_run:
     # Limitless import chunk tasks: staging's own backend-integration twin (queue name maps through queue_map).
     IMPORT_JOBS_HANDLER_URL: '{run_url:backend-integration}/v2/internal/imports/limitless/run'
     FIREBASE_SIGNER_SERVICE_ACCOUNT: staging-runtime@based-hardware-dev.iam.gserviceaccount.com
-    # Vendor spend caps (staging uses dev's test keys).
-    SONIOX_MONTHLY_CEILING_USD: '50'
     # Messaging channels stay off in staging: their webhooks and bot tokens are prod-only.
     OMI_TELEGRAM_ENABLED: 'off'
     OMI_IMESSAGE_ENABLED: 'off'

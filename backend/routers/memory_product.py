@@ -9,6 +9,7 @@ import logging
 from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
+from google.api_core.exceptions import DeadlineExceeded
 
 from database._client import db
 from database.memory_vector_repair_outbox import write_vector_repair_purge_outbox_records
@@ -140,6 +141,7 @@ def search_product_memory(
         owner_uid=uid,
         seconds=min(LIST_READ_DEFAULT_BUDGET_SECONDS, resolve_list_read_budget_seconds()),
     )
+    phase = 'authorization'
     try:
         authz = _require_product_authorization(
             ProductAuthorizationContext(uid=uid, consumer='omi_chat', surface='product_default_search'),
@@ -150,6 +152,7 @@ def search_product_memory(
         policy = authz.policy or _default_omi_chat_policy()
         if as_of is not None and (as_of.tzinfo is None or as_of.utcoffset() is None):
             raise HTTPException(status_code=400, detail='as_of must be timezone-aware')
+        phase = 'search'
         response = fetch_default_product_memory_search(
             uid=uid,
             query=query,
@@ -164,6 +167,20 @@ def search_product_memory(
     except ListReadBudgetExhausted as exc:
         if exc.reason != 'scan_cap':
             budget.observe('exhausted')
+            remaining = budget.remaining_scan_rows
+            logger.warning(
+                'memory search failure route=/memory/search reason=%s phase=%s cap_enabled=%s cap_reached=%s '
+                'remaining_scan_rows=%s docs_scanned=%d elapsed_seconds=%.3f firestore_deadline=%s',
+                exc.reason if exc.reason in ('deadline', 'documents') else 'other',
+                phase,
+                budget.scan_cap_enabled,
+                budget.scan_cap_reached,
+                remaining if remaining is not None else 'unset',
+                budget.docs_scanned,
+                budget.elapsed_seconds,
+                isinstance(exc.__cause__, DeadlineExceeded),
+                extra={'omit_trace': True},
+            )
             raise HTTPException(status_code=503, detail='memory_search_busy', headers={'Retry-After': '1'}) from exc
         response = {
             'uid': uid,

@@ -26,7 +26,7 @@ type privacyConversationWire struct {
 	ConversationID string `json:"conversation_id"`
 }
 
-func registerSessionPrivacy(mux *http.ServeMux, auth batchComputeEndpoint, store sessionprivacy.Store) {
+func registerSessionPrivacy(mux intakeRoutes, auth batchComputeEndpoint, store sessionprivacy.Store) {
 	mux.HandleFunc("POST "+sessionPrivacyPath, auth.authenticate(batchRequest(func(w http.ResponseWriter, r *http.Request, body *privacyWire) {
 		if body.Generation == nil || body.Deleting == nil || (body.State != "refused" && body.State != "allowed") {
 			batchComputeError(w, http.StatusBadRequest)
@@ -59,5 +59,21 @@ func registerSessionPrivacy(mux *http.ServeMux, auth batchComputeEndpoint, store
 		}
 		w.Header().Set("Cache-Control", "no-store")
 		w.WriteHeader(http.StatusNoContent)
+	})))
+	mux.HandleFunc("POST "+sessionPrivacyPath+"/conversation-close", auth.authenticate(batchRequest(func(w http.ResponseWriter, r *http.Request, body *privacyConversationWire) {
+		if !sessionprivacy.ValidID(body.UID) || !sessionprivacy.ValidID(body.ConversationID) {
+			batchComputeError(w, http.StatusBadRequest)
+			return
+		}
+		closed, err := store.CloseConversation(r.Context(), body.UID, body.ConversationID)
+		switch {
+		case err != nil:
+			batchComputeError(w, http.StatusServiceUnavailable)
+		case !closed:
+			batchComputeError(w, http.StatusConflict)
+		default:
+			w.Header().Set("Cache-Control", "no-store")
+			w.WriteHeader(http.StatusNoContent)
+		}
 	})))
 }

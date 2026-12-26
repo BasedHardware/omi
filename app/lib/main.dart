@@ -32,6 +32,7 @@ import 'package:omi/gen/pigeon_communicator.g.dart';
 import 'package:omi/services/bridges/ble_bridge.dart';
 import 'package:omi/services/remote_copy/remote_copy_store.dart';
 import 'package:omi/services/sync_health_watchdog.dart';
+import 'package:omi/ui/ui.dart';
 import 'package:omi/utils/first_run_launch.dart';
 import 'package:omi/utils/reliability_experiments.dart';
 import 'package:omi/services/app_review_service.dart';
@@ -70,6 +71,7 @@ import 'package:omi/startup/boot_journal.dart';
 import 'package:omi/startup/boot_recovery.dart';
 import 'package:omi/startup/boot_recovery_app.dart';
 import 'package:omi/startup/local_dev_reachability.dart';
+import 'package:omi/startup/single_start.dart';
 import 'package:omi/startup/startup_error_router.dart';
 import 'package:omi/l10n/app_localizations.dart';
 import 'package:omi/pages/apps/providers/add_app_provider.dart';
@@ -112,8 +114,6 @@ import 'package:omi/providers/user_provider.dart';
 import 'package:omi/providers/voice_recorder_provider.dart';
 import 'package:omi/providers/phone_call_provider.dart';
 import 'package:omi/services/auth_service.dart';
-import 'package:omi/ui/omi_theme.dart';
-import 'package:omi/ui/omi_tokens.dart';
 import 'package:omi/services/notifications.dart';
 import 'package:omi/services/notifications/action_item_notification_handler.dart';
 import 'package:omi/services/notifications/chat_answer_notification_handler.dart';
@@ -129,6 +129,7 @@ import 'package:omi/utils/analytics/mobile_performance_telemetry.dart';
 import 'package:omi/utils/analytics/analytics_manager.dart';
 import 'package:omi/utils/debug_log_manager.dart';
 import 'package:omi/utils/debugging/crashlytics_manager.dart';
+import 'package:omi/utils/debugging/non_fatal_reporter.dart';
 import 'package:omi/utils/environment_detector.dart';
 import 'package:omi/utils/analytics/rage_click_context_tracker.dart';
 import 'package:omi/utils/analytics/session_replay.dart';
@@ -138,6 +139,7 @@ import 'package:omi/utils/platform/platform_service.dart';
 import 'package:omi/utils/platform/platform_manager.dart';
 import 'package:omi/utils/notification_channel_strings.dart';
 import 'package:omi/services/billing/superwall_session.dart';
+import 'package:omi/services/experiments/adaptive_panes_gate.dart';
 import 'package:omi/services/experiments/experimental_design.dart';
 
 /// Firebase parameters for the current flavor, resolved identically in every engine.
@@ -215,9 +217,11 @@ Future<void> _firebaseMessagingBackgroundHandler(RemoteMessage message) async {
   }
 }
 
-/// Set once [ServiceManager.init] has run: it refuses a second call, and Try Again on the startup
-/// failure screen re-runs [_init].
+/// Set once each has run: Try Again re-runs [_init], and [initOpus] throws on a second call.
 bool _serviceManagerInitialized = false;
+bool _opusInitialized = false;
+
+final _singleStart = SingleStart();
 
 final StartupErrorRouter _startupErrorRouter = StartupErrorRouter(
   report: (error, stack, {required fatal, required origin}) {
@@ -229,7 +233,6 @@ Future<void> _reportBootCrash(
   String kind,
   Object error,
   StackTrace? stack, {
-  FlutterErrorDetails? details,
   bool fatal = true,
   String errorOrigin = 'boot',
 }) async {
@@ -248,14 +251,11 @@ Future<void> _reportBootCrash(
     } catch (_) {
       // A breadcrumb transport failure must not suppress the crash report.
     }
-    if (details != null) {
-      await crashlytics.recordFlutterError(details);
-    } else {
-      try {
-        await crashlytics.setCustomKey('error_origin', errorOrigin);
-      } catch (_) {}
-      await crashlytics.recordError(error, stack, fatal: fatal);
-    }
+    try {
+      await crashlytics.setCustomKey('error_origin', errorOrigin);
+    } catch (_) {}
+    // FlutterErrorDetails can include widget diagnostics and user input.
+    await crashlytics.recordError(crashDiagnostic(error), stack, fatal: fatal);
   } catch (_) {
     // Reporting must not recursively fail startup or the global error handler.
   }
@@ -287,17 +287,21 @@ Future _init() async {
     await BootCrashHandlers.install(
       initialize: CrashlyticsManager.init,
       flutterError: (details) {
+        if (kDebugMode) FlutterError.presentError(details);
         if (PhysicalQualification.enabled) {
           unawaited(
             PhysicalQualification.runtimeEvent('flutter_error', error: details.exception, stack: details.stack),
           );
           return;
         }
-        unawaited(_reportBootCrash('flutter_error', details.exception, details.stack, details: details));
+        unawaited(
+            _reportBootCrash('flutter_error', details.exception, details.stack, fatal: false, errorOrigin: 'flutter'));
         try {
           AnalyticsManager().recordProductError(ProductErrorKind.flutterFramework);
-          Logger.instance.talker.handle(details.exception, details.stack);
-          DebugLogManager.logError(details.exception, details.stack, 'FlutterError');
+          final errorType = details.exception.runtimeType.toString();
+          // Already reported above, so keep this one on the device.
+          Logger.instance.talker.error(errorType, null, details.stack);
+          DebugLogManager.logError(errorType, details.stack, 'FlutterError');
         } catch (_) {}
       },
       platformError: (error, stack) {
@@ -337,6 +341,7 @@ Future _init() async {
   SharedPreferencesUtil().retireTranscribeLater();
   // The saved Developer Settings choice now; the account's flag once analytics knows who this is.
   ExperimentalDesign.start();
+  AdaptivePanesGate.start();
   // The saved copy overrides now; the account's payload once the flag snapshot answers.
   if (!PhysicalQualification.enabled) RemoteCopyStore.start();
   // Persisted override must be live before auth resolution and product traffic.
@@ -404,6 +409,7 @@ Future _init() async {
     SharedPreferencesUtil().onboardingCompleted = true;
   }
 
+  final waiting = Stopwatch()..start();
   bool isAuth = await PhysicalQualification.startupStage(
     'resolve_auth',
     () => resolveStartupAuth(() => AuthService.instance.getIdToken()),
@@ -427,11 +433,16 @@ Future _init() async {
     if (bootstrapUser != null && !bootstrapUser.isAnonymous) {
       await PhysicalQualification.startupStage(
         'bind_owner',
-        () => AccountCutoverRuntime.instance.bindAuthenticatedOwner(bootstrapUser.uid),
+        // Nothing is on screen yet, so a slow answer must not hold the start.
+        () => AccountCutoverRuntime.instance
+            .bindAuthenticatedOwner(bootstrapUser.uid, waitAtMost: startupTimeLeft(waiting)),
       );
     }
   }
-  initOpus(await PhysicalQualification.startupStage<dynamic>('opus_load', opus_flutter.load));
+  if (!_opusInitialized) {
+    initOpus(await PhysicalQualification.startupStage<dynamic>('opus_load', opus_flutter.load));
+    _opusInitialized = true;
+  }
 
   // Register native BLE bridge
   if (PhysicalQualification.enabled) {
@@ -452,11 +463,7 @@ Future _init() async {
   }
   ServerExperiments.instance.refreshIfDue();
   if (isAuth) {
-    PlatformManager.instance.crashReporter.identifyUser(
-      FirebaseAuth.instance.currentUser?.email ?? '',
-      SharedPreferencesUtil().fullName,
-      SharedPreferencesUtil().uid,
-    );
+    PlatformManager.instance.crashReporter.identifyUser(SharedPreferencesUtil().uid);
   }
   if (!PhysicalQualification.enabled) {
     AnalyticsManager().bindIdentity(FirebaseAuth.instance.currentUser?.uid);
@@ -474,7 +481,9 @@ Future _init() async {
 }
 
 /// Runs start-up and shows the app, or the failure screen (whose Try Again calls this again).
-Future<void> _start({bool forceFull = false}) async {
+Future<void> _start({bool forceFull = false}) => _singleStart.run(() => _startOnce(forceFull: forceFull));
+
+Future<void> _startOnce({required bool forceFull}) async {
   BootRecovery? recovery;
   try {
     if (!PhysicalQualification.enabled) _startupErrorRouter.beginStartup();
@@ -495,9 +504,7 @@ Future<void> _start({bool forceFull = false}) async {
       if (BootRecovery.safeModeActive) {
         await BootJournal.instance.record('safe_boot', 'begin');
         await BootJournal.instance.record('full_startup', 'paused');
-        try {
-          AnalyticsManager().track('Mobile Recovery Mode Entered', properties: {'stage': recovery.failingStage});
-        } catch (_) {}
+        await recovery.recoveryEntered(recovery.failingStage);
         await BootJournal.instance.record('safe_boot', 'completed');
         await BootJournal.instance.record('boot', 'completed');
         runApp(BootRecoveryApp(onRetry: () => _start(forceFull: true)));
@@ -508,6 +515,9 @@ Future<void> _start({bool forceFull = false}) async {
     if (!PhysicalQualification.enabled) {
       await recovery!.fullBootSucceeded();
       await BootJournal.instance.record('boot', 'completed');
+      await recovery.reportRecovery(
+        (stage) => AnalyticsManager().track('Mobile Recovery Mode Entered', properties: {'stage': stage}),
+      );
     }
   } catch (error, stack) {
     if (!PhysicalQualification.enabled) await BootJournal.instance.record('boot', 'interrupted');
@@ -535,9 +545,7 @@ Future<void> _start({bool forceFull = false}) async {
           BootRecovery.safeModeActive = true;
           await BootJournal.instance.record('safe_boot', 'begin');
           await BootJournal.instance.record('full_startup', 'paused');
-          try {
-            AnalyticsManager().track('Mobile Recovery Mode Entered', properties: {'stage': stage});
-          } catch (_) {}
+          await recovery.recoveryEntered(stage);
           await BootJournal.instance.record('safe_boot', 'completed');
           await BootJournal.instance.record('boot', 'completed');
           runApp(BootRecoveryApp(onRetry: () => _start(forceFull: true)));
@@ -587,7 +595,7 @@ void main() {
       } else {
         _startupErrorRouter.handleZoneError(error, stack);
         try {
-          debugPrint('Uncaught error: $error\n$stack');
+          debugPrint('Uncaught error: ${error.runtimeType}\n$stack');
           AnalyticsManager().recordProductError(ProductErrorKind.uncaughtDart);
         } catch (_) {}
       }
@@ -605,6 +613,12 @@ final _preparedUpdates = PatchUpdates.prepare(
   },
   onError: (error) => Logger.warning('Patch check failed: ${error.runtimeType}'),
 );
+
+/// The account check when the app comes back on screen. It replaces one that is still running, so it needs the same
+/// limit: without it, coming back during a slow start keeps Home closed until the request gives up.
+@visibleForTesting
+Future<void> checkAccountOnReturn(String? uid) =>
+    AccountCutoverRuntime.instance.bindAuthenticatedOwner(uid, waitAtMost: startupAuthTimeout);
 
 class MyApp extends StatefulWidget {
   const MyApp({super.key});
@@ -646,6 +660,7 @@ class _MyAppState extends State<MyApp> with WidgetsBindingObserver {
     diagnosticsEnabled: () => SharedPreferencesUtil().devLogsToFileEnabled,
   );
   final ScreenContextObserver _screenContext = ScreenContextObserver();
+  final OmiPanesController _panes = OmiPanesController();
 
   @override
   void initState() {
@@ -656,7 +671,11 @@ class _MyAppState extends State<MyApp> with WidgetsBindingObserver {
     // From launch on, before any listen socket opens: Home may never mount on a background launch.
     ListenClientState.instance.onLifecycle(WidgetsBinding.instance.lifecycleState);
     if (!PhysicalQualification.enabled) {
-      _appSessionTelemetry.recordColdStart();
+      _appSessionTelemetry.recordColdStart(
+        firstFrameMs: !kIsWeb && defaultTargetPlatform == TargetPlatform.iOS && AnalyticsManager.trackingEnabled
+            ? AppSessionTelemetry.iosFirstFrameMs()
+            : null,
+      );
       if (_patchesEnabled) {
         WidgetsBinding.instance.addPostFrameCallback((_) async {
           final updates = await _preparedUpdates;
@@ -713,7 +732,7 @@ class _MyAppState extends State<MyApp> with WidgetsBindingObserver {
     // legacy/allow projection cannot admit one offline upload.
     final resumeUser = FirebaseAuth.instance.currentUser;
     final resumeOwner = (resumeUser != null && !resumeUser.isAnonymous) ? resumeUser.uid : null;
-    await AccountCutoverRuntime.instance.bindAuthenticatedOwner(resumeOwner);
+    await checkAccountOnReturn(resumeOwner);
     SyncReconciler.instance.onForeground();
     unawaited(SyncUploadGate.instance.reconcileFairUseStatus());
   }
@@ -787,16 +806,17 @@ class _MyAppState extends State<MyApp> with WidgetsBindingObserver {
     return MultiProvider(
       providers: appProviders(),
       builder: (context, child) {
-        final mode = context.watch<AppearanceProvider>().mode;
+        final appearance = context.watch<AppearanceProvider>();
+        final mode = appearance.shown;
         final platformBrightness = WidgetsBinding.instance.platformDispatcher.platformBrightness;
         final brightness = resolveAppearanceBrightness(mode, platformBrightness);
-        OmiColors.active = OmiColors.forBrightness(brightness);
+        OmiColors.active = OmiColors.forBrightness(brightness, fresh: appearance.fresh);
         return WithForegroundTask(
           child: MaterialApp(
             debugShowCheckedModeBanner: F.env == Environment.dev,
             title: F.title,
             navigatorKey: MyApp.navigatorKey,
-            navigatorObservers: [if (!PhysicalQualification.enabled) _performanceTelemetry, _screenContext],
+            navigatorObservers: [if (!PhysicalQualification.enabled) _performanceTelemetry, _screenContext, _panes],
             locale: context.watch<LocaleProvider>().locale,
             localizationsDelegates: const [
               RemoteCopyLocalizationsDelegate(),
@@ -805,7 +825,7 @@ class _MyAppState extends State<MyApp> with WidgetsBindingObserver {
               GlobalCupertinoLocalizations.delegate,
             ],
             supportedLocales: AppLocalizations.supportedLocales,
-            theme: buildOmiTheme(brightness: Brightness.light),
+            theme: buildOmiTheme(brightness: Brightness.light, fresh: appearance.fresh),
             darkTheme: buildOmiTheme(brightness: Brightness.dark),
             themeMode: mode,
             builder: (context, child) {
@@ -814,8 +834,16 @@ class _MyAppState extends State<MyApp> with WidgetsBindingObserver {
                 return CustomErrorWidget(errorMessage: errorDetails.exceptionAsString());
               };
               final content = AnnotatedRegion<SystemUiOverlayStyle>(
-                value: brightness == Brightness.dark ? SystemUiOverlayStyle.light : SystemUiOverlayStyle.dark,
-                child: KeyedSubtree(key: ValueKey(brightness), child: child!),
+                value: brightness == Brightness.dark
+                    ? SystemUiOverlayStyle.light
+                    : appearance.fresh
+                        ? OmiFresh.systemBars
+                        : SystemUiOverlayStyle.dark,
+                child: OmiPanes(
+                  controller: _panes,
+                  enabled: AdaptivePanesGate.enabled,
+                  child: KeyedSubtree(key: ValueKey(OmiColors.active), child: child!),
+                ),
               );
               final guidedContent = BluetoothGuidanceListener(child: content);
               return PrimaryLanguageSync(
@@ -828,11 +856,17 @@ class _MyAppState extends State<MyApp> with WidgetsBindingObserver {
                 ),
               );
             },
-            home: TalkerWrapper(
-              talker: Logger.instance.talker,
-              options: const TalkerWrapperOptions(enableErrorAlerts: false, enableExceptionAlerts: false),
-              child: const AppShell(),
-            ),
+            // The first route is one of ours, not `home:`, so Home can stand beside another page.
+            onGenerateRoute: (settings) => settings.name == Navigator.defaultRouteName
+                ? omiPageRoute<void>(
+                    settings: settings,
+                    builder: (_) => TalkerWrapper(
+                      talker: Logger.instance.talker,
+                      options: const TalkerWrapperOptions(enableErrorAlerts: false, enableExceptionAlerts: false),
+                      child: const AppShell(),
+                    ),
+                  )
+                : null,
           ),
         );
       },
@@ -907,7 +941,11 @@ List<SingleChildWidget> appProviders() => [
             (previous?..setDeviceProvider(value)) ?? OnboardingProvider(),
       ),
       ChangeNotifierProvider(lazy: true, create: (context) => createProductionActionItemsProvider()),
-      ChangeNotifierProvider(create: (context) => SyncProvider()),
+      ChangeNotifierProvider(create: (context) {
+        final sync = SyncProvider();
+        context.read<UsageProvider>().onUpgradeMinutes = sync.uploadLinkedAudioAfterUpgrade;
+        return sync;
+      }),
       ChangeNotifierProvider(lazy: true, create: (context) => TaskIntegrationProvider()),
       ChangeNotifierProvider(lazy: true, create: (context) => IntegrationProvider()),
       ChangeNotifierProvider(create: (context) => VoiceRecorderProvider()..checkPendingRecording()),

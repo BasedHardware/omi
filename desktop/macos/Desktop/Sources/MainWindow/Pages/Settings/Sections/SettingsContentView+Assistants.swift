@@ -247,7 +247,7 @@ extension SettingsContentView {
                     Spacer()
 
                     Button {
-                      TaskAssistantSettings.shared.disallowApp(appName)
+                      SettingsSyncManager.shared.setTaskExtractionAllowed(false, app: appName)
                       taskAllowedApps = TaskAssistantSettings.shared.allowedApps
                     } label: {
                       Image(systemName: "xmark.circle.fill")
@@ -268,7 +268,7 @@ extension SettingsContentView {
                 existingApps: taskAllowedApps,
                 builtInApps: TaskAssistantSettings.defaultAllowedApps,
                 onAdd: { appName in
-                  TaskAssistantSettings.shared.allowApp(appName)
+                  SettingsSyncManager.shared.setTaskExtractionAllowed(true, app: appName)
                   taskAllowedApps = TaskAssistantSettings.shared.allowedApps
                 }
               )
@@ -293,11 +293,11 @@ extension SettingsContentView {
               BrowserKeywordListView(
                 keywords: $taskBrowserKeywords,
                 onAdd: { keyword in
-                  TaskAssistantSettings.shared.addBrowserKeyword(keyword)
+                  SettingsSyncManager.shared.setBrowserKeyword(keyword, listed: true)
                   taskBrowserKeywords = TaskAssistantSettings.shared.browserKeywords
                 },
                 onRemove: { keyword in
-                  TaskAssistantSettings.shared.removeBrowserKeyword(keyword)
+                  SettingsSyncManager.shared.setBrowserKeyword(keyword, listed: false)
                   taskBrowserKeywords = TaskAssistantSettings.shared.browserKeywords
                 }
               )
@@ -509,7 +509,7 @@ extension SettingsContentView {
                     ExcludedAppRow(
                       appName: appName,
                       onRemove: {
-                        MemoryAssistantSettings.shared.includeApp(appName)
+                        SettingsSyncManager.shared.setMemoryExtractionExcluded(false, app: appName)
                         memoryExcludedApps = MemoryAssistantSettings.shared.excludedApps
                       }
                     )
@@ -524,7 +524,7 @@ extension SettingsContentView {
                 existingApps: memoryExcludedApps,
                 builtInApps: TaskAssistantSettings.builtInExcludedApps,
                 onAdd: { appName in
-                  MemoryAssistantSettings.shared.excludeApp(appName)
+                  SettingsSyncManager.shared.setMemoryExtractionExcluded(true, app: appName)
                   memoryExcludedApps = MemoryAssistantSettings.shared.excludedApps
                 }
               )
@@ -956,7 +956,10 @@ struct RescanFilesRow: View {
   private func rescan() {
     state = .scanning
     Task {
-      await FileIndexerService.shared.backgroundRescan()
+      guard await FileIndexerService.shared.backgroundRescan() else {
+        state = .idle
+        return
+      }
       let indexed = await FileIndexerService.shared.getIndexedFileCount()
       state = .finished(indexedFiles: indexed)
     }

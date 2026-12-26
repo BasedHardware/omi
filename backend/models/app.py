@@ -2,7 +2,7 @@ import json
 import logging
 from datetime import datetime
 from enum import Enum
-from typing import Any, List, Literal, Mapping, Optional, Set
+from typing import Any, Dict, List, Literal, Mapping, Optional, Set
 
 from pydantic import BaseModel, Field, ValidationError, field_validator
 
@@ -41,9 +41,44 @@ _APP_CREDENTIAL_FIELDS = {
 }
 
 
+# A heading in every prompt utils.apps generates from its owner's memories and conversations.
+GENERATED_PROMPT_MARK = 'Personal Facts and Context:'
+
+
+def sent_app_fields(app_data: Mapping[str, Any]) -> Dict[str, Any]:
+    """An app update without the nulls that mean "not sent".
+
+    Some clients send null for omitted fields. Keep the stored values for required fields,
+    including visibility, so the result still validates as an App.
+    """
+    required = ('name', 'category', 'author', 'description', 'image', 'capabilities', 'private')
+    return {field: value for field, value in app_data.items() if value is not None or field not in required}
+
+
+def is_persona(app: Mapping[str, Any]) -> bool:
+    return runs_as_persona(app) or app.get('category') == 'personality-emulation'
+
+
+def runs_as_persona(app: Mapping[str, Any]) -> bool:
+    """Whether chat uses the persona prompt. Chat, the catalog and search go by the capability alone, and an app
+    keeps or lacks it from its creation. Ordinary apps use the category too."""
+    capabilities = app.get('capabilities')
+    return isinstance(capabilities, (list, tuple, set, frozenset)) and 'persona' in capabilities
+
+
+def without_unused_persona_prompt(app: Mapping[str, Any]) -> dict[str, Any]:
+    """Copy an app, leaving out a generated persona prompt that its capabilities do not use."""
+    projection = dict(app)
+    if GENERATED_PROMPT_MARK in str(projection.get('persona_prompt')) and not runs_as_persona(projection):
+        del projection['persona_prompt']
+    return projection
+
+
 def redact_app_credentials(app: Mapping[str, Any]) -> dict[str, Any]:
-    """Copy an app projection without server-side OAuth credentials."""
-    projection = {key: value for key, value in app.items() if key not in _APP_CREDENTIAL_FIELDS}
+    """Copy an app projection without server-side OAuth credentials or an unused persona prompt."""
+    projection = {
+        key: value for key, value in without_unused_persona_prompt(app).items() if key not in _APP_CREDENTIAL_FIELDS
+    }
     if 'external_integration' in projection:
         projection['external_integration'] = _redact_integration_credentials(projection['external_integration'])
     return projection
@@ -74,19 +109,6 @@ class AppReview(BaseModel):
     username: Optional[str] = None
     response: Optional[str] = None
     responded_at: Optional[datetime] = None
-
-    @classmethod
-    def from_json(cls, json_data: Mapping[str, Any]) -> "AppReview":
-        responded_at = json_data.get('responded_at')
-        return cls(
-            uid=json_data['uid'],
-            rated_at=datetime.fromisoformat(json_data['rated_at']),
-            score=json_data['score'],
-            review=json_data['review'],
-            username=json_data.get('username'),
-            response=json_data.get('response'),
-            responded_at=datetime.fromisoformat(responded_at) if isinstance(responded_at, str) else None,
-        )
 
 
 class AuthStep(BaseModel):
@@ -121,7 +143,7 @@ class ExternalIntegration(BaseModel):
     chat_messages_enabled: bool = False
     chat_messages_target: Literal['main', 'app'] = 'app'
     chat_messages_notify: bool = False
-    # The MCP endpoint is display data. Its OAuth credentials stay on the stored document.
+    # Only the author and app review read it. The OAuth credentials stay on the stored document.
     mcp_server_url: Optional[str] = None
     # The stored sign-in was refused; the owner has to authorize the connection again.
     mcp_sign_in_required: bool = False
@@ -159,11 +181,8 @@ class ChatTool(BaseModel):
         return v
 
 
-class ApiKey(BaseModel):
-    id: str
-    hashed: str
-    label: str
-    created_at: Optional[datetime] = None
+# What the owner lets a persona be built from: private memories and recent conversations, or neither.
+PrivateSources = Literal['allowed', 'public_only']
 
 
 class AppBaseModel(BaseModel):
@@ -250,17 +269,11 @@ class App(AppBaseModel):
     payment_price_id: Optional[str] = None
     payment_link_id: Optional[str] = None
 
-    def get_rating_avg(self) -> Optional[str]:
-        return f'{self.rating_avg:.1f}' if self.rating_avg is not None else None
-
     def has_capability(self, capability: str) -> bool:
         return capability in self.capabilities
 
     def works_with_memories(self) -> bool:
         return self.has_capability('memories')
-
-    def works_with_chat(self) -> bool:
-        return self.has_capability('chat') or self.has_capability('persona')
 
     def is_a_persona(self) -> bool:
         return self.has_capability('persona')
@@ -293,13 +306,6 @@ class App(AppBaseModel):
         if not self.proactive_notification:
             return []
         return [param for param in params if param in self.proactive_notification.scopes]
-
-    def get_image_url(self) -> str:
-        return f'https://raw.githubusercontent.com/BasedHardware/Omi/main{self.image}'
-
-    def has_chat_tools(self) -> bool:
-        """Check if app provides chat tools"""
-        return bool(self.chat_tools and len(self.chat_tools) > 0)
 
     def to_reduced_dict(self) -> dict[str, Any]:
         """Serialize for list views with reduced fields.
@@ -389,6 +395,15 @@ class AppUpdate(BaseModel):
     source_code_url: Optional[str] = None
     disabled: Optional[bool] = None
     disabled_reason: Optional[str] = None
+
+    def firestore_patch(self) -> dict[str, Any]:
+        # Firestore arrays need stable ordering for comparison with the approved version.
+        patch = self.model_dump(exclude_unset=True)
+        if self.capabilities is not None:
+            patch['capabilities'] = sorted(self.capabilities)
+        if self.proactive_notification is not None:
+            patch['proactive_notification']['scopes'] = sorted(self.proactive_notification.scopes)
+        return patch
 
 
 class UsageHistoryType(str, Enum):

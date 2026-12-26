@@ -77,17 +77,22 @@ function trackReconnectBuffer(
  * pipeline → VAD gate → listenFeed(sessionId). A source (mic/loopback) failure
  * comes back as a routed `audio-source-error` for this sessionId, surfaced here
  * as a fatal error (same shape as the old in-window capture failure).
+ *
+ * `mayOpen` is asked again after each wait for a token, so a socket opens only while
+ * its session still runs.
  */
 export async function startOmiListen(
   source: ListenSource,
   cb: OmiListenCallbacks,
   mode: Extract<ListenMode, 'conversation' | 'transcribe'> = 'conversation',
-  clientConversationId?: string
+  clientConversationId?: string,
+  mayOpen: () => boolean = () => true
 ): Promise<OmiListenHandle> {
   const user = auth.currentUser
   if (!user) throw new Error('Omi v4/listen requires sign-in.')
   const token = await user.getIdToken()
   const deviceIdHash = await getWindowsDeviceIdHash()
+  if (!mayOpen()) throw new Error('Omi v4/listen requires sign-in.')
   const sessionId = `omi-listen-${Date.now()}-${nextSessionId++}`
 
   let stopped = false
@@ -210,7 +215,9 @@ export async function startOmiListen(
       if (stopped) return
       try {
         // getIdToken refreshes an expired token; the session may be hours old.
-        await open(await user.getIdToken())
+        const refreshedToken = await user.getIdToken()
+        if (stopped || !mayOpen()) return
+        await open(refreshedToken)
       } catch (e) {
         if (!stopped) cb.onError(transportError(e instanceof Error ? e.message : String(e)), true)
       }

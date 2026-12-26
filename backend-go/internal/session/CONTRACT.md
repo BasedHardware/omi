@@ -34,6 +34,16 @@ upload handle. Workerd verifies that the request's chunks belong to that set.
 The handle uses the sorted, unique keys and the edge returns it after every
 request has a receipt. Replaying a part reuses the committed chunks.
 Only external uploads may supply `content_id` or nonempty `chunk_keys`.
+An external upload may list `covered_keys`, a subset of `chunk_keys` naming
+chunks workerd already holds whose samples the edge proved it repeats, with
+`engine_epoch`; it then may carry no chunk of its own. Only transcribed chunks
+can be covered, and each must still be held at commit. Workerd must not
+already have any of the upload's own chunks. Otherwise the admission is
+refused with `covered_changed`.
+`POST /internal/batch/session-repeats` lists the held chunks a unit may repeat.
+A retry whose receipt exists gets that receipt's pieces instead (key, capture
+and whether each is finished), so the edge can cut it the same way without any
+stored audio. Its manifest cannot change.
 Native and WAL uploads must send their chunks and sealed evidence together
 in one request. Manifest fields on record uploads return HTTP 422.
 
@@ -49,9 +59,16 @@ sync enrichment handler and its full Cloud Tasks queue name, handler and
 invoker at `GO_BATCH_SESSION_SUMMARY_QUEUE`, `GO_BATCH_SESSION_SUMMARY_HANDLER`
 and `GO_BATCH_SESSION_SUMMARY_INVOKER`.
 
-Sessions bind by a two-minute capture gap. A chunk bridging existing sessions
-joins the nearer interval, with the session ID resolving ties. Previously
-acknowledged chunks retain their session. The first publication with the
+Without a usable conversation ID, a chunk may join an open session of the same
+owner, kind and journal generation within a two-minute capture gap. Every chunk
+in that session must match its source, client device ID, lock state and clock
+trust. A guessed time (`untrusted_capture`) ignores any conversation ID and
+requires the same nonempty `recovery_id` on every piece of the recovered file.
+Old edges may omit it. Their guessed chunks are accepted separately.
+
+Among compatible sessions the nearest interval wins, with the session ID
+resolving ties. Previously acknowledged chunks retain their session, including
+in older mixed recordings. Deleted intervals still fence replays. The first publication with the
 Platform session transaction uses the placeholder version as a precondition.
 A version conflict or an ambiguous commit reads the current conversation so
 a retry preserves intervening edits.

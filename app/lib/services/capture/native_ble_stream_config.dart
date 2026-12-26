@@ -4,6 +4,7 @@ import 'package:omi/backend/schema/geolocation.dart';
 /// Android and iOS native writers also consume this recording-owned snapshot;
 /// native code validates it before forwarding or persisting it.
 Map<String, dynamic> buildNativeBleStreamConfig({
+  required String uid,
   required String deviceId,
   required String codec,
   required int sampleRate,
@@ -15,6 +16,7 @@ Map<String, dynamic> buildNativeBleStreamConfig({
   Geolocation? geolocation,
 }) {
   return {
+    'uid': uid,
     'deviceId': deviceId,
     'codec': codec,
     'sampleRate': sampleRate,

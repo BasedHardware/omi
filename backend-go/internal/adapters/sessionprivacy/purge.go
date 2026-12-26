@@ -3,13 +3,11 @@ package sessionprivacy
 import (
 	"context"
 	"errors"
-	"time"
 
 	"github.com/jackc/pgx/v5"
 
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/pg"
-	"github.com/BasedHardware/omi/backend-go/internal/queue"
 	"github.com/BasedHardware/omi/backend-go/internal/session"
 )
 
@@ -46,16 +44,37 @@ type Capture = pg.SessionCapture
 
 // Admit checks the owner and capture fences while serializing upload admission.
 func (s Store) Admit(ctx context.Context, uid string, spans []Capture, gap float64, upload func() error) error {
+	return s.AdmitPrepared(ctx, uid, func() ([]Capture, error) { return spans, nil }, gap, upload)
+}
+
+// PrepareCaptures selects the current page while the shared erasure lock is held.
+type PrepareCaptures func() ([]Capture, error)
+
+// AdmitPrepared keeps selection of surviving chunks, checking their capture
+// fences and staging them on the same side of an owner purge.
+func (s Store) AdmitPrepared(ctx context.Context, uid string, prepare PrepareCaptures, gap float64, upload func() error) error {
 	return pg.InTx(ctx, s.pool, func(tx pgx.Tx) error {
 		if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock_shared("+ownerLockKey+")", uid); err != nil {
 			return err
 		}
-		blocked, err := pg.SessionCaptureBlocked(ctx, tx, uid, spans, gap)
+		var spans []Capture
+		if prepare != nil {
+			var e error
+			spans, e = prepare()
+			if e != nil {
+				return e
+			}
+		}
+		blocked, err := pg.SessionUploadBlocked(ctx, tx, uid, spans, gap)
 		if err != nil {
 			return err
 		}
 		if blocked {
-			return queue.ErrErased
+			owner, final, err := pg.SessionCaptureRefusal(ctx, tx, uid, spans, gap)
+			if err != nil {
+				return err
+			}
+			return session.PrivacyRefusal(owner, final)
 		}
 		return upload()
 	})
@@ -172,7 +191,9 @@ func (s Store) purgeRefusedStaging(ctx context.Context, e Eraser) (bool, error) 
 		if err = work.remove(ctx, uid, key); err != nil {
 			return err
 		}
-		_, err = tx.Exec(ctx, `UPDATE session_chunks SET staging_purge_at=NULL,staging_wait_reason=NULL,staging_wait_since=NULL,object_uri=NULL,object_generation=NULL
+		// Without its due time only audio_state still says that the owner had cloud sync off.
+		_, err = tx.Exec(ctx, `UPDATE session_chunks SET staging_purge_at=NULL,staging_wait_reason=NULL,staging_wait_since=NULL,object_uri=NULL,object_generation=NULL,
+			audio_state=CASE WHEN state='complete' AND audio_state IS DISTINCT FROM 'saved' THEN 'sync_off' ELSE audio_state END
 			WHERE uid=$1 AND chunk_key=$2`, uid, key)
 		return err
 	})
@@ -208,6 +229,17 @@ func (s Store) runPurge(ctx context.Context, tx pgx.Tx, uid, conversation string
 	}
 	if !fenced {
 		return nil, fencePurge(ctx, tx, uid, conversation)
+	}
+	if conversation != "" {
+		// Python sends a notice for every conversation its owner deletes. Without audio here there is
+		// nothing to erase, so do not take the account's erase gate.
+		var known bool
+		if err = tx.QueryRow(ctx, knownPurgeSQL, uid, conversation).Scan(&known); err != nil {
+			return nil, err
+		}
+		if !known {
+			return nil, finishPurge(ctx, tx, uid, conversation)
+		}
 	}
 	if err = work.permit(ctx, uid); err != nil {
 		return err, nil
@@ -275,6 +307,10 @@ const waitRangeSQL = `UPDATE session_privacy_purges p SET capture_start_s=s.capt
 
 const matchesPurge = "uid=$1 AND ($2='' OR conversation_id=$2 OR (conversation_id IS NULL AND (session_id=$2 OR target_conversation_id=$2)))"
 
+// closedEdge takes back the join gap that captures are compared with. Audio beside a closed session
+// belongs to another one, so only its own range stays refused. Half a second covers clock rounding.
+const closedEdge = "CASE WHEN closed_at IS NULL THEN 0 ELSE 120.5 END"
+
 func fencePurge(ctx context.Context, tx pgx.Tx, uid, conversation string) error {
 	if _, err := tx.Exec(ctx, "UPDATE sessions SET deleted_at=clock_timestamp() WHERE deleted_at IS NULL AND "+matchesPurge, uid, conversation); err != nil {
 		return err
@@ -286,8 +322,8 @@ func fencePurge(ctx context.Context, tx pgx.Tx, uid, conversation string) error 
 			SELECT LEAST(COALESCE(max(c.lease_until),clock_timestamp()),clock_timestamp()+interval '15 minutes')
 			FROM session_chunks c JOIN sessions s USING (uid,session_id)
 			WHERE s.`+matchesPurge+`),clock_timestamp())),
-		capture_start_s=CASE WHEN $2<>'' THEN (SELECT min(capture_start_s) FROM sessions WHERE `+matchesPurge+`) END,
-		capture_end_s=CASE WHEN $2<>'' THEN (SELECT max(capture_end_s) FROM sessions WHERE `+matchesPurge+`) END
+		capture_start_s=CASE WHEN $2<>'' THEN (SELECT min(capture_start_s+`+closedEdge+`) FROM sessions WHERE `+matchesPurge+`) END,
+		capture_end_s=CASE WHEN $2<>'' THEN (SELECT max(capture_end_s-`+closedEdge+`) FROM sessions WHERE `+matchesPurge+`) END
 		WHERE uid=$1 AND conversation_id=$2`, uid, conversation)
 	if err != nil || conversation == "" {
 		return err
@@ -313,6 +349,10 @@ const purgeChunksSQL = `SELECT chunk_key FROM (
 		AND c.metadata->>'conversation_id'=$2
 ) page ORDER BY chunk_key LIMIT $3`
 
+const knownPurgeSQL = `SELECT EXISTS(SELECT FROM sessions WHERE ` + matchesPurge + `)
+	OR EXISTS(SELECT FROM session_chunks WHERE uid=$1 AND session_id IS NULL AND state='silent' AND metadata->>'conversation_id'=$2)
+	OR EXISTS(SELECT FROM session_record_retention WHERE uid=$1 AND conversation_id=$2)`
+
 // Save the debit in the same transaction that removes its only evidence.
 // The session is already fenced, so use its last flushed revision here.
 const savePurgeReceiptSQL = `WITH part AS (
@@ -321,7 +361,7 @@ const savePurgeReceiptSQL = `WITH part AS (
  (s.conversation_id IS NOT NULL AND c.backfill_revision IS DISTINCT FROM 0 AND s.flushed >= COALESCE(c.backfill_revision,s.revision)))) AS projected
  FROM session_chunks c LEFT JOIN sessions s USING(uid,session_id)
  WHERE c.uid=$1 AND c.chunk_key=$2)
- UPDATE session_external_receipts r SET cancelled=true,
+ UPDATE session_external_receipts r SET cancelled=r.cancelled OR NOT (` + onlyCovers + `),
  purged_count=COALESCE(purged_count,0)+1,
  purged_unprojected=COALESCE(purged_unprojected,false) OR NOT part.projected,
  purged_journal_seconds=COALESCE(purged_journal_seconds,0)+CASE WHEN part.projected AND r.handle=ANY(part.upload_ids)
@@ -339,6 +379,15 @@ const returnReservedSQL = `UPDATE session_audio_reservations r
 				-CASE WHEN removed.state='complete' THEN COALESCE(removed.speech_seconds,0) ELSE 0 END))
 			FROM removed WHERE r.uid=$1 AND r.request_key='monthly:'||(removed.metadata->>'free_period')
 			AND NOT removed.metadata ? 'free_settled'`
+
+// A conversation purge owns the last chance to count a pending file. DELETE
+// and the publisher's conditional UPDATE serialize on the same chunk.
+const countRemovedSQL = `INSERT INTO session_audio_reservations(uid,request_key,period,state,seconds)
+ SELECT $1,k||(metadata->>'free_period'),metadata->>'free_period','none',speech_seconds
+ FROM removed CROSS JOIN unnest(ARRAY['speech:','metered:','fresh:']) AS k
+ WHERE state='complete' AND metadata ? 'speech_due' AND metadata ? 'free_period'
+ AND (k<>'fresh:' OR metadata->'fresh'='true'::jsonb)
+ ON CONFLICT(uid,request_key) DO UPDATE SET seconds=session_audio_reservations.seconds+excluded.seconds`
 
 func purgeObjects(ctx context.Context, tx pgx.Tx, uid, conversation string, remove func(context.Context, string, string) error) (bool, error) {
 	if conversation == "" {
@@ -373,7 +422,7 @@ func purgeObjects(ctx context.Context, tx pgx.Tx, uid, conversation string, remo
 		k := session.IdempotencyKey(key)
 		if _, err := tx.Exec(ctx, `WITH removed AS (
 			DELETE FROM session_chunks WHERE uid=$1 AND chunk_key=$2 RETURNING session_id,kind,state,speech_seconds,metadata
-			), returned AS (`+returnReservedSQL+`)
+			), returned AS (`+returnReservedSQL+`), counted AS (`+countRemovedSQL+`)
 			INSERT INTO session_privacy_purges(uid,conversation_id,fenced_at,finished_at)
 			SELECT $1,$3,clock_timestamp(),clock_timestamp() FROM removed
 			WHERE kind='external_upload' AND session_id=$4 AND session_id<>$5
@@ -408,87 +457,4 @@ func finishPurge(ctx context.Context, tx pgx.Tx, uid, conversation string) error
 	_, err := tx.Exec(ctx, `UPDATE session_privacy_purges SET finished_at=clock_timestamp(),wait_reason=NULL
 		WHERE uid=$1 AND conversation_id=$2`, uid, conversation)
 	return err
-}
-
-// PendingAges separates deletion requests from what a refusal leaves to clean up.
-type PendingAges struct {
-	Account, Conversation, Staging, Text time.Duration
-}
-
-// Oldest is the age behind the existing alert gauge.
-func (a PendingAges) Oldest() time.Duration {
-	return max(a.Account, a.Conversation, a.Staging, a.Text)
-}
-
-// OldestPendingAge reports the age of the oldest unfinished purge of any kind.
-func (s Store) OldestPendingAge(ctx context.Context) (time.Duration, error) {
-	ages, err := s.OldestPendingAges(ctx)
-	return ages.Oldest(), err
-}
-
-// OldestPendingAges keeps the original age clocks and reads all kinds at one snapshot. A legal hold
-// or an account deletion that is not final is a correct wait, so it has no pending age.
-func (s Store) OldestPendingAges(ctx context.Context) (PendingAges, error) {
-	backlog, err := s.Backlog(ctx)
-	return AgesOf(backlog), err
-}
-
-// AgesOf keeps the oldest age of each kind that is late for a reason other than a correct wait.
-func AgesOf(backlog []Waiting) PendingAges {
-	var ages PendingAges
-	for _, group := range backlog {
-		if group.Reason.Expected() {
-			continue
-		}
-		switch group.Kind {
-		case "account":
-			ages.Account = max(ages.Account, group.Oldest)
-		case "conversation":
-			ages.Conversation = max(ages.Conversation, group.Oldest)
-		case "staging":
-			ages.Staging = max(ages.Staging, group.Oldest)
-		case "text":
-			ages.Text = max(ages.Text, group.Oldest)
-		}
-	}
-	return ages
-}
-
-// Waiting counts one kind of unfinished cleanup that waits for one reason.
-type Waiting struct {
-	Kind   string
-	Reason WaitReason
-	Rows   int64
-	Oldest time.Duration
-}
-
-const backlogSQL = `SELECT CASE WHEN conversation_id='' THEN 'account' ELSE 'conversation' END,COALESCE(wait_reason,'pending'),count(*),
-		GREATEST(0,extract(epoch FROM statement_timestamp()-min(enqueued_at)))::float8
-		FROM session_privacy_purges WHERE finished_at IS NULL GROUP BY 1,2
-	UNION ALL
-	SELECT 'staging',COALESCE(staging_wait_reason,'pending'),count(*),
-		GREATEST(0,extract(epoch FROM statement_timestamp()-min(COALESCE(staging_wait_since,staging_purge_at))))::float8
-		FROM session_chunks WHERE staging_purge_at IS NOT NULL GROUP BY 2
-	UNION ALL
-	SELECT 'upload_part',wait_reason,count(*),GREATEST(0,extract(epoch FROM statement_timestamp()-min(created_at)))::float8
-		FROM session_external_parts WHERE wait_reason IS NOT NULL GROUP BY 2
-	UNION ALL
-	SELECT 'text',COALESCE(withheld_wait_reason,'pending'),count(*),
-		GREATEST(0,extract(epoch FROM statement_timestamp()-min(withheld_since)))::float8
-		FROM session_owner_privacy WHERE withheld_text IS NOT NULL GROUP BY 2`
-
-// Backlog groups unfinished cleanup by kind and reason, without any identity. Upload parts count
-// only once a cleanup has had to wait.
-func (s Store) Backlog(ctx context.Context) ([]Waiting, error) {
-	rows, err := s.pool.Query(ctx, backlogSQL)
-	if err != nil {
-		return nil, err
-	}
-	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (Waiting, error) {
-		var group Waiting
-		var seconds float64
-		scanErr := row.Scan(&group.Kind, &group.Reason, &group.Rows, &seconds)
-		group.Oldest = time.Duration(seconds * float64(time.Second))
-		return group, scanErr
-	})
 }

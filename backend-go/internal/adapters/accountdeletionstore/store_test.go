@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"os"
+	"strings"
 	"testing"
 	"time"
 
@@ -64,12 +65,16 @@ func check(t *testing.T, err error) {
 func TestLifecycle(t *testing.T) {
 	b, s, c, now, f := setup(t)
 	ctx := t.Context()
-	paths := []string{"users/owner", "users/owner/new/a", "users/owner/conversations/missing/speaker_evidence/a", "rollout_cohorts/owner/children/a", "plugin_user_state/owner", "plugins_data/app", "plugins_data/app/reviews/a", "conversation_finalization_jobs/job", "sync_reprocess_outbox/a", "llm_gateway_attempts/a"}
+	// Transcript parts as the Go session writer leaves them: live, retired and the marker.
+	paths := []string{"users/owner", "users/owner/new/a", "users/owner/conversations/missing/speaker_evidence/a",
+		"users/owner/conversations/long", "users/owner/conversations/long/transcript_parts/" + strings.Repeat("a", 64),
+		"users/owner/conversations/long/transcript_parts/" + strings.Repeat("b", 64), "users/owner/conversations/long/transcript_parts/_retirement", "rollout_cohorts/owner/children/a", "plugin_user_state/owner", "plugins_data/app", "plugins_data/app/reviews/a", "conversation_finalization_jobs/job", "sync_reprocess_outbox/a", "llm_gateway_attempts/a"}
 	for _, p := range paths {
 		put(t, b, p, api.Record{"uid": "owner", "keyed_notes_owner": "owner"})
 	}
 	put(t, b, "users/other", api.Record{"uid": "other"})
 	put(t, b, "plugins_data/other", api.Record{"uid": "other"})
+	put(t, b, "session_audio_purge_jobs/a", api.Record{"uid": "owner"})
 	if !errors.Is(s.Wipe(ctx, c, "unknown"), api.ErrInactive) {
 		t.Fatal("missing request")
 	}
@@ -115,6 +120,9 @@ func TestLifecycle(t *testing.T) {
 	}
 	if !b.Exists(t, "users/other") || !b.Exists(t, "plugins_data/other") {
 		t.Fatal("cross-owner deletion")
+	}
+	if !b.Exists(t, "session_audio_purge_jobs/a") {
+		t.Fatal("the wipe removed a row that must outlive it")
 	}
 	n := len(f.calls)
 	if n == 0 || !errors.Is(s.Wipe(ctx, c, next.Job), api.ErrCompleted) || len(f.calls) != n || !errors.Is(write(), docstore.ErrOwnerDeleting) {
@@ -178,9 +186,19 @@ func TestRedis(t *testing.T) {
 	check(t, r.Client.SetEX(ctx, "notion_database_id:"+uid, "db", time.Minute))
 	_, err := r.Client.Do(ctx, "SADD", "zapier_subscribes:"+uid, "hook")
 	check(t, err)
+	_, err = r.Client.Do(ctx, "SADD", "notion_crm_refused:"+uid, "conversation")
+	check(t, err)
+	_, err = r.Client.Do(ctx, "SADD", "notion_crm_skipped:"+uid, "conversation")
+	check(t, err)
+	_, err = r.Client.Do(ctx, "ZADD", "notion_crm_deliveries:"+uid, "1", "saved:delivery")
+	check(t, err)
+	_, err = r.Client.Do(ctx, "ZADD", "zapier_delivered:"+uid, "1", "delivery:digest")
+	check(t, err)
 	check(t, r.Clear(ctx, uid, "a"))
 	check(t, r.Release(ctx, uid, "a"))
-	remaining, err := r.Client.Do(ctx, "EXISTS", "notion_database_id:"+uid, "zapier_subscribes:"+uid)
+	remaining, err := r.Client.Do(ctx, "EXISTS", "notion_database_id:"+uid, "zapier_subscribes:"+uid,
+		"notion_crm_refused:"+uid, "notion_crm_skipped:"+uid,
+		"notion_crm_deliveries:"+uid, "zapier_delivered:"+uid)
 	check(t, err)
 	if remaining.Int != 0 {
 		t.Fatal("mirror survived")

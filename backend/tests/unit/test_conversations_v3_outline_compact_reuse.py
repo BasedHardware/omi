@@ -307,8 +307,9 @@ async def test_repeated_settled_passes_keep_only_the_paid_baseline(monkeypatch, 
 
     outlines, cache, report = await by_lines(monkeypatch, cache, group(12), derived, owners)
     assert outlines[0][0]['title'] == 'a'
-    assert len(derived) == (0 if has_paid else 1)
-    assert cache[0]['c_lines'] == (8 if has_paid else 12)
+    # The new speech starts a card after the finished one, so the paid baseline is not stretched over it.
+    assert len(derived) == 1
+    assert cache[0]['c_lines'] == 12
 
 
 @pytest.mark.asyncio

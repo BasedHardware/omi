@@ -1,11 +1,12 @@
 'use client';
 
-import { useEffect, useState } from 'react';
-import { useToast } from '@/components/ui/Toast';
+import { useEffect, useRef, useState } from 'react';
+import { useSessionToast } from '@/components/ui/useSessionToast';
 import {
   getDeveloperWebhook,
   getDeveloperWebhooksStatus,
   setDeveloperWebhook,
+  setDeveloperWebhookUrlOnly,
   enableDeveloperWebhook,
   disableDeveloperWebhook,
   getDeveloperApiKeys,
@@ -18,6 +19,7 @@ import {
   exportAllData,
   deleteKnowledgeGraph,
 } from '@/lib/api';
+import { cacheSession } from '@/lib/cache';
 import type { DeveloperWebhooks, DeveloperApiKey, McpApiKey } from '@/types/user';
 
 /**
@@ -26,7 +28,7 @@ import type { DeveloperWebhooks, DeveloperApiKey, McpApiKey } from '@/types/user
  * own destination; the behavior is unchanged.
  */
 export function useDeveloperSettings() {
-  const { showToast } = useToast();
+  const { showToast } = useSessionToast();
   const [isLoading, setIsLoading] = useState(true);
   const [isExporting, setIsExporting] = useState(false);
   const [apiKeys, setApiKeys] = useState<DeveloperApiKey[]>([]);
@@ -34,6 +36,11 @@ export function useDeveloperSettings() {
   const [apiKeysError, setApiKeysError] = useState(false);
   const [mcpKeysError, setMcpKeysError] = useState(false);
   const [webhooks, setWebhooks] = useState<DeveloperWebhooks>({});
+  const [webhooksError, setWebhooksError] = useState(false);
+  // The last save of each webhook, which the next one waits for
+  const webhookSaves = useRef<Record<string, Promise<void>>>({});
+  // The last "off" asked for each webhook, unless it failed or was turned on since
+  const offAsked = useRef<Record<string, symbol | undefined>>({});
 
   const loadApiKeys = async () => {
     try {
@@ -52,52 +59,52 @@ export function useDeveloperSettings() {
     }
   };
 
+  // The switches and addresses are one answer: an "off" switch or an empty address that
+  // stands for a failed read would hide a webhook that is still receiving data.
+  const loadWebhooks = async () => {
+    try {
+      // Note: Status API returns boolean fields, URL API returns {url: string}
+      const [webhookStatus, memoryUrl, transcriptUrl, audioBytesUrl, daySummaryUrl] =
+        await Promise.all([
+          getDeveloperWebhooksStatus(),
+          getDeveloperWebhook('memory_created'),
+          getDeveloperWebhook('realtime_transcript'),
+          getDeveloperWebhook('audio_bytes'),
+          getDeveloperWebhook('day_summary'),
+        ]);
+      const statusMap = webhookStatus as Record<string, boolean>;
+      setWebhooks({
+        memory_created: {
+          url: memoryUrl?.url || '',
+          enabled: statusMap['memory_created'] ?? false,
+        },
+        transcript_received: {
+          url: transcriptUrl?.url || '',
+          enabled: statusMap['realtime_transcript'] ?? false,
+        },
+        audio_bytes: {
+          url: audioBytesUrl?.url || '',
+          enabled: statusMap['audio_bytes'] ?? false,
+        },
+        day_summary: {
+          url: daySummaryUrl?.url || '',
+          enabled: statusMap['day_summary'] ?? false,
+        },
+      });
+      setWebhooksError(false);
+    } catch {
+      setWebhooksError(true);
+    }
+  };
+
   useEffect(() => {
     const load = async () => {
       try {
-        // Fetch API keys, MCP keys, webhook status, and individual webhook URLs in parallel
-        // Note: Status API returns boolean fields, URL API returns {url: string}
-        const [
-          ,
-          ,
-          webhookStatus,
-          memoryUrl,
-          transcriptUrl,
-          audioBytesUrl,
-          daySummaryUrl,
-        ] = await Promise.all([
-          loadApiKeys(),
-          loadMcpKeys(),
-          getDeveloperWebhooksStatus().catch(() => ({})),
-          getDeveloperWebhook('memory_created').catch(() => ({ url: '' })),
-          getDeveloperWebhook('realtime_transcript').catch(() => ({ url: '' })),
-          getDeveloperWebhook('audio_bytes').catch(() => ({ url: '' })),
-          getDeveloperWebhook('day_summary').catch(() => ({ url: '' })),
-        ]);
+        await Promise.all([loadApiKeys(), loadMcpKeys(), loadWebhooks()]);
         // Full MCP key is only returned at creation time; keep secrets in memory for this session only.
         if (typeof window !== 'undefined') {
           localStorage.removeItem('omi_mcp_api_key_secrets');
         }
-        // Combine status (booleans) with URLs
-        const statusMap = webhookStatus as Record<string, boolean>;
-        setWebhooks({
-          memory_created: {
-            url: memoryUrl?.url || '',
-            enabled: statusMap['memory_created'] ?? false,
-          },
-          transcript_received: {
-            url: transcriptUrl?.url || '',
-            enabled: statusMap['realtime_transcript'] ?? false,
-          },
-          audio_bytes: {
-            url: audioBytesUrl?.url || '',
-            enabled: statusMap['audio_bytes'] ?? false,
-          },
-          day_summary: {
-            url: daySummaryUrl?.url || '',
-            enabled: statusMap['day_summary'] ?? false,
-          },
-        });
       } catch (error) {
         console.error('Failed to load developer settings:', error);
       } finally {
@@ -172,8 +179,10 @@ export function useDeveloperSettings() {
   const handleExportData = async () => {
     if (isExporting) return;
     setIsExporting(true);
+    const isCurrentSession = cacheSession();
     try {
       const blob = await exportAllData();
+      if (!isCurrentSession()) return;
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url;
@@ -203,12 +212,16 @@ export function useDeveloperSettings() {
     }
   };
 
-  const handleWebhookChange = async (
+  const saveWebhook = async (
     type: string,
     enabled: boolean,
-    url?: string,
-    delay?: string,
+    url: string | undefined,
+    delay: string | undefined,
+    off: symbol | undefined,
   ) => {
+    // Only a save of the fields sends an address. Once "off" is asked for, before or
+    // during that save, it must not turn the webhook on again.
+    const keepOff = () => url !== undefined && !!(off ?? offAsked.current[type]);
     // Convert internal type names to API type names
     // UI uses 'transcript_received' but API expects 'realtime_transcript'
     const apiType = type === 'transcript_received' ? 'realtime_transcript' : type;
@@ -221,25 +234,53 @@ export function useDeveloperSettings() {
       // For audio_bytes, combine URL and delay if both are provided
       const webhookUrl = type === 'audio_bytes' && url && delay ? `${url},${delay}` : url;
       if (webhookUrl) {
-        await setDeveloperWebhook(webhookType, webhookUrl);
+        const saveUrl = keepOff() ? setDeveloperWebhookUrlOnly : setDeveloperWebhook;
+        await saveUrl(webhookType, webhookUrl);
       }
-      if (enabled) {
+      if (keepOff()) {
+        // The switch is left to "off"
+      } else if (enabled) {
         await enableDeveloperWebhook(webhookType);
       } else {
         await disableDeveloperWebhook(webhookType);
       }
-      setWebhooks({
-        ...webhooks,
+      // From the latest state: another webhook may have changed during the awaits.
+      const leaveSwitch = keepOff();
+      setWebhooks((current) => ({
+        ...current,
         [type]: {
-          enabled,
+          enabled: leaveSwitch
+            ? current[type as keyof DeveloperWebhooks]?.enabled ?? false
+            : enabled,
           // Mirror what was sent: audio_bytes keeps its interval in the URL, and
           // storing the bare URL here made the interval field fall back to 5.
-          url: webhookUrl || webhooks[type as keyof DeveloperWebhooks]?.url || '',
+          url: webhookUrl || current[type as keyof DeveloperWebhooks]?.url || '',
         },
-      });
+      }));
     } catch (error) {
       console.error('Failed to update webhook:', error);
+      showToast('Failed to update webhook. Please try again.', 'error');
+      // It is still on, so its fields work as before
+      if (!enabled && offAsked.current[type] === off) offAsked.current[type] = undefined;
     }
+  };
+
+  // In the order they were made: saving an address also turns the webhook on, so
+  // one that reached the server after "off" would undo it.
+  const handleWebhookChange = (
+    type: string,
+    enabled: boolean,
+    url?: string,
+    delay?: string,
+  ) => {
+    if (url === undefined) offAsked.current[type] = enabled ? undefined : Symbol('off');
+    const off = offAsked.current[type];
+    const isCurrentSession = cacheSession();
+    const save = (webhookSaves.current[type] ?? Promise.resolve()).then(() =>
+      isCurrentSession() ? saveWebhook(type, enabled, url, delay, off) : undefined,
+    );
+    webhookSaves.current[type] = save;
+    return save;
   };
 
   return {
@@ -250,8 +291,10 @@ export function useDeveloperSettings() {
     mcpKeys,
     mcpKeysError,
     webhooks,
+    webhooksError,
     loadApiKeys,
     loadMcpKeys,
+    loadWebhooks,
     handleCreateApiKey,
     handleDeleteApiKey,
     handleCreateMcpKey,

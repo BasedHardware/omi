@@ -12,7 +12,9 @@ positive listed_at, oldest age is the sentinel -1. Age 0 is an empty
 population, or a dated hold listed at the snapshot clock.
 """
 
+from collections import deque
 import logging
+from threading import Lock
 import time
 from typing import TypeGuard
 
@@ -20,9 +22,11 @@ from prometheus_client import Counter, Gauge, Histogram
 
 from utils.observability.reasons import (
     BacklogChoiceOutcome,
+    HeldLiveGapOutcome,
     HeldRecoverySkipOutcome,
     ReasonFamily,
     StagingRetryOutcome,
+    TemporaryFileReason,
     TransitionTailOutcome,
     reason_label,
 )
@@ -32,7 +36,11 @@ logger = logging.getLogger(__name__)
 CAPTURE_KINDS = ('lost', 'byte_mismatch', 'frame_mismatch', 'ack_without_authority')
 CHOICE_OUTCOMES = ('ok', 'stale_period_409', 'no_capability', 'intent_only')
 RECOVERY_RESULTS = ('attempt', 'completed')
-ERASURE_OUTCOMES = ('failure', 'post_delete_publication')
+ERASURE_OUTCOMES = ('failure', 'post_delete_publication', 'deferred')
+_DEFERRED_WINDOW = 15 * 60
+_DEFERRED_LIMIT = 10
+_deferred_times: deque[float] = deque(maxlen=_DEFERRED_LIMIT)
+_deferred_lock = Lock()
 PUBLICATION_RETRY_OUTCOMES = ('retried_ok', 'exhausted', 'staged_unverified', 'source_orphaned')
 PUBLICATION_RETRY_CAUSES = ('throttle', 'timeout', 'connection', 'other')
 STAGING_RETRY_OUTCOMES = (
@@ -49,6 +57,16 @@ STAGING_RETRY = Counter(
 )
 DEFERRED_SECONDS = Counter('omi_held_content_deferred_seconds', 'Held seconds handed to encrypted staging journals')
 PCM_CUSTODY_SECONDS = Gauge('omi_held_content_pcm_custody_seconds', 'Process-local pending held PCM seconds')
+IDLE_HEARTBEATS = Counter('omi_listen_idle_heartbeats', 'Negotiated text keepalives received by Listen')
+LIVE_SLOT_SECONDS = Histogram(
+    'omi_held_content_live_slot_seconds',
+    'Audio duration per consumed slot at live writer group retirement or standalone receipt',
+    ['heartbeat'],
+    buckets=(0.005, 0.01, 0.02, 0.1, 0.25, 0.5, 1, 2, 5, 10, 15, 30, 45, 60),
+)
+HEARTBEAT_MODES = ('other', 'legacy', 'control', 'text')
+for _mode in HEARTBEAT_MODES:
+    LIVE_SLOT_SECONDS.labels(_mode)
 LIVE_STORAGE_QUOTA_REFUSALS = Counter(
     'omi_held_content_live_storage_quota_refusals',
     'Live sessions that hit the monthly held-audio storage quota at least once',
@@ -93,6 +111,16 @@ RECOVERY_SKIPPED = Counter(
     'or not_paid (a Free owner, by design)',
     ['outcome'],
 )
+LIVE_GAP_FILES = Counter(
+    'omi_held_content_live_gap_files',
+    'Held files refused because the live lane owns their conversation, by whether that lane stored the same minutes',
+    ['outcome'],
+)
+LIVE_GAP_SECONDS = Counter(
+    'omi_held_content_live_gap_seconds',
+    'Seconds of those files; part=lost is what the live lane lacks, and stays 0 for a file that was not compared',
+    ['outcome', 'part'],
+)
 BACKLOG_CHOICE_SOURCES = ('manual', 'trial', 'conversion')
 RELEASE_DECISIONS = (
     'granted',
@@ -102,10 +130,12 @@ RELEASE_DECISIONS = (
     'legacy_started',
     'not_idle',
     'fleet_budget',
+    'intake_waiting',
 )
 RELEASE = Counter(
     'omi_held_content_backlog_release',
-    'Automatic release decisions per recording; granted is the only one that spends budget',
+    'Automatic release decisions per recording; granted is the only one that spends budget. '
+    'intake_waiting: a manual or automatic release paused because intake took no held audio',
     ['decision'],
 )
 for _decision in RELEASE_DECISIONS:
@@ -151,6 +181,11 @@ PAID_OBSERVED_AT = Gauge(
     'Unix time the paid oldest-age sample was taken. Gate the age on this clock so a stale replica '
     'cannot page for an old hold it has since drained',
 )
+INTAKE_WAITING_OLDEST_AGE = Gauge(
+    'omi_held_content_intake_waiting_oldest_age_seconds',
+    'Oldest held item examined in the latest redrive sweep for a release that waits for intake; 0 when the '
+    'sweep examined none. These items are left out of omi_held_content_paid_oldest_age_seconds',
+)
 OWNER_RESULTS = ('eligible', 'not_paid', 'out_of_scope', 'invalid', 'visited')
 OWNERS = Counter(
     'omi_cap_hold_redrive_owners',
@@ -161,12 +196,16 @@ OWNERS = Counter(
 )
 # A replica without a successful sweep has no measurement. PromQL consumers
 # select values using the successful-snapshot timestamp.
-for _fleet_gauge in (OLDEST_AGE, BACKLOG, PAID_OLDEST_AGE, PAID_OBSERVED_AT):
+for _fleet_gauge in (OLDEST_AGE, BACKLOG, PAID_OLDEST_AGE, PAID_OBSERVED_AT, INTAKE_WAITING_OLDEST_AGE):
     _fleet_gauge.set(float('nan'))
 for _result in OWNER_RESULTS:
     OWNERS.labels(result=_result)
 
-ERASURE = Counter('omi_held_content_erasure', 'Held erasure failures and post-delete publication', ['outcome'])
+ERASURE = Counter(
+    'omi_held_content_erasure',
+    'Held erasure failures, deferred cleanup attempts and post-delete publication',
+    ['outcome'],
+)
 PUBLICATION_RETRY = Counter(
     'omi_held_content_publication_retry',
     'Live cap publication attempts that retried a transient failure, as a Firestore '
@@ -178,6 +217,12 @@ PUBLICATION_RETRY = Counter(
     'cause separates Firestore throttling (throttle) from transport timeouts (timeout) '
     'and dropped connections (connection). Labels are a closed set and never identify a person',
     ['outcome', 'cause'],
+)
+TEMPORARY_FILES = Counter(
+    'omi_temporary_files',
+    'Attempts that a legal hold stopped, or that left a chat voice message or import archive behind. '
+    'busy and other are retried, so one file can count more than once',
+    ['reason'],
 )
 COHORT_SOURCE = Gauge('omi_held_content_cohort_source', 'Active held-content cohort source', ['source'])
 COHORT_PERCENT = Gauge('omi_held_content_cohort_percent', 'Active held-content cohort percent; 0 denies by percent')
@@ -204,6 +249,14 @@ for _source in BACKLOG_CHOICE_SOURCES:
         )
 for _outcome in HeldRecoverySkipOutcome:
     RECOVERY_SKIPPED.labels(outcome=reason_label(ReasonFamily.HELD_CONTENT, _outcome, HeldRecoverySkipOutcome))
+for _outcome in HeldLiveGapOutcome:
+    LIVE_GAP_FILES.labels(outcome=reason_label(ReasonFamily.HELD_CONTENT, _outcome, HeldLiveGapOutcome))
+    for _part in ('all', 'lost'):
+        LIVE_GAP_SECONDS.labels(
+            outcome=reason_label(ReasonFamily.HELD_CONTENT, _outcome, HeldLiveGapOutcome), part=_part
+        )
+for _outcome in TemporaryFileReason:
+    TEMPORARY_FILES.labels(reason=reason_label(ReasonFamily.HELD_CONTENT, _outcome, TemporaryFileReason))
 for _outcome in PACING_OUTCOMES:
     PACING.labels(outcome=_outcome)
     PACING_AUDIO.labels(outcome=_outcome)
@@ -218,11 +271,15 @@ for _reason in ('read', 'schedule'):
     COHORT_REFRESH_FAILURES.labels(reason=_reason)
 
 
-def _inc(counter, **labels) -> None:
+def _inc(counter, amount: float = 1, **labels) -> None:
     try:
-        counter.labels(**labels).inc() if labels else counter.inc()
+        counter.labels(**labels).inc(amount) if labels else counter.inc(amount)
     except Exception:
         logger.warning('event=held_content_metric outcome=dropped')
+
+
+def record_temporary_file(reason: TemporaryFileReason) -> None:
+    _inc(TEMPORARY_FILES, reason=reason_label(ReasonFamily.HELD_CONTENT, reason, TemporaryFileReason))
 
 
 def record_transition_tail(outcome: str) -> None:
@@ -233,6 +290,17 @@ def record_transition_tail(outcome: str) -> None:
 def record_capture(kind: str) -> None:
     if kind in CAPTURE_KINDS:
         _inc(CAPTURE, kind=kind)
+
+
+def record_idle_heartbeat() -> None:
+    _inc(IDLE_HEARTBEATS)
+
+
+def record_live_slot(seconds: float, mode: str) -> None:
+    try:
+        LIVE_SLOT_SECONDS.labels(mode if mode in HEARTBEAT_MODES else 'other').observe(seconds)
+    except Exception:
+        logger.warning('event=held_content_metric outcome=dropped')
 
 
 def record_live_storage_quota_refusal() -> None:
@@ -267,6 +335,13 @@ def record_recovery_skipped(outcome: str) -> None:
     _inc(RECOVERY_SKIPPED, outcome=reason_label(ReasonFamily.HELD_CONTENT, outcome, HeldRecoverySkipOutcome))
 
 
+def record_live_gap(outcome: str, seconds: float, lost: float) -> None:
+    label = reason_label(ReasonFamily.HELD_CONTENT, outcome, HeldLiveGapOutcome)
+    _inc(LIVE_GAP_FILES, outcome=label)
+    _inc(LIVE_GAP_SECONDS, seconds, outcome=label, part='all')
+    _inc(LIVE_GAP_SECONDS, lost, outcome=label, part='lost')
+
+
 def record_release(decision: str) -> None:
     if decision in RELEASE_DECISIONS:
         _inc(RELEASE, decision=decision)
@@ -298,6 +373,18 @@ def record_erasure(outcome: str) -> None:
         _inc(ERASURE, outcome=outcome)
 
 
+def record_deferred_erasure() -> None:
+    """Log once per group of ten deferrals in fifteen minutes on a worker."""
+    record_erasure('deferred')
+    with _deferred_lock:
+        now = time.monotonic()
+        _deferred_times.append(now)
+        if len(_deferred_times) < _DEFERRED_LIMIT or now - _deferred_times[0] > _DEFERRED_WINDOW:
+            return
+        _deferred_times.clear()
+    logger.error('event=cap_hold_erasure outcome=deferred_threshold attempts=10 window_seconds=900')
+
+
 def record_publication_retry(outcome: str, cause: str = 'other') -> None:
     if outcome in PUBLICATION_RETRY_OUTCOMES and cause in PUBLICATION_RETRY_CAUSES:
         _inc(PUBLICATION_RETRY, outcome=outcome, cause=cause)
@@ -327,22 +414,25 @@ def record_owner_result(result: str, count: int = 1) -> None:
             logger.warning('event=held_content_metric outcome=dropped')
 
 
-def publish_paid_oldest(listed_at: float | None, *, now: float | None = None) -> None:
+def _oldest_age(listed_at: float | None, moment: float) -> float:
+    if listed_at is None:
+        return 0.0
+    return UNDATED_OLDEST_AGE_SENTINEL if listed_at <= 0 else max(0.0, moment - float(listed_at))
+
+
+def publish_paid_oldest(listed_at: float | None, *, waiting_at: float | None = None, now: float | None = None) -> None:
     """Publish the oldest held item the latest sweep examined for a paid owner.
 
     ``None`` means the sweep examined no held audio for an eligible paid owner,
     which is a real zero for this sample, not a missing one: the rotation covers
     every paid choice well inside an hour, so a stale batch does not hide a hold.
+    ``waiting_at`` is the oldest item of a release that waits for intake. The redrive
+    cannot move it, so it has its own number and never raises the paid one.
     """
     moment = time.time() if now is None else now
-    if listed_at is None:
-        age = 0.0
-    elif listed_at <= 0:
-        age = UNDATED_OLDEST_AGE_SENTINEL
-    else:
-        age = max(0.0, moment - float(listed_at))
     try:
-        PAID_OLDEST_AGE.set(age)
+        INTAKE_WAITING_OLDEST_AGE.set(_oldest_age(waiting_at, moment))
+        PAID_OLDEST_AGE.set(_oldest_age(listed_at, moment))
         PAID_OBSERVED_AT.set(moment)
     except Exception:
         logger.warning('event=held_content_metric outcome=dropped')

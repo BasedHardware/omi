@@ -15,7 +15,10 @@ Verifies:
 Executes under pure standard library Python (python3 -S) with zero external dependencies.
 """
 
+import contextlib
 from datetime import datetime, timedelta
+import enum
+import io
 import os
 import sys
 import types
@@ -146,6 +149,18 @@ def _stub_pydantic():
     sys.modules["pydantic"] = pyd
 
 
+def _stub_redis():
+    """The callback names Redis's error class; this suite must also run where the package is missing."""
+    try:
+        import redis.exceptions
+    except ImportError:
+        redis_mod = types.ModuleType("redis")
+        redis_mod.exceptions = types.ModuleType("redis.exceptions")
+        redis_mod.exceptions.RedisError = type("RedisError", (Exception,), {})
+        sys.modules["redis"] = redis_mod
+        sys.modules["redis.exceptions"] = redis_mod.exceptions
+
+
 def _stub_db_and_models():
     if "db" not in sys.modules:
         db_mod = types.ModuleType("db")
@@ -200,6 +215,7 @@ def _install_hermetic_stubs():
     _stub_requests()
     _stub_fastapi()
     _stub_pydantic()
+    _stub_redis()
     _stub_db_and_models()
 
 
@@ -433,8 +449,7 @@ class ConversationPayloadHardeningTests(unittest.TestCase):
         mock_validate.return_value = True
         mock_post.return_value = FakeResponse(200)
         conv = Conversation(id="conv_1", structured=Structured(title="Doc Review"))
-        success = create_notion_row("tok_1", "db_1", conv)
-        self.assertTrue(success)
+        self.assertEqual(create_notion_row("tok_1", "db_1", conv), "saved")
         mock_post.assert_called_once()
         _, kwargs = mock_post.call_args
         self.assertEqual(kwargs.get("timeout"), DEFAULT_TIMEOUT)
@@ -445,8 +460,7 @@ class ConversationPayloadHardeningTests(unittest.TestCase):
         mock_validate.return_value = True
         mock_post.side_effect = sys.modules["requests.exceptions"].Timeout("Timed out")
         conv = Conversation(id="conv_1", structured=Structured())
-        success = create_notion_row("tok_1", "db_1", conv)
-        self.assertFalse(success)
+        self.assertEqual(create_notion_row("tok_1", "db_1", conv), "try_again")
 
     @patch("oauth.conversation_created.get_notion")
     def test_validate_database_missing_fields(self, mock_get_notion):
@@ -475,6 +489,128 @@ class ConversationPayloadHardeningTests(unittest.TestCase):
             validate_database("db_1", "tok_1")
         self.assertEqual(cm.exception.status_code, 400)
         self.assertIn("Invalid database schema", cm.exception.detail)
+
+
+DATABASE = {
+    "id": "db_1",
+    "properties": {
+        name: {"name": name, "type": kind}
+        for name, kind in {
+            "Title": "title",
+            "Speakers": "number",
+            "Category": "select",
+            "Duration (seconds)": "number",
+            "Overview": "rich_text",
+        }.items()
+    },
+}
+
+
+def utf16_units(text):
+    return len(text.encode("utf-16-le")) // 2
+
+
+def saved_page(overview, title="Sample"):
+    """Save a conversation and return what was sent to Notion."""
+    structured = Structured(title=title, overview=overview)
+    with patch("requests.get", return_value=FakeResponse(200, DATABASE)), patch(
+        "requests.post", return_value=FakeResponse(200, {"id": "page_1"})
+    ) as post:
+        assert create_notion_row("key", "db_1", Conversation(structured=structured)) == "saved"
+    return post.call_args.kwargs["json"]
+
+
+def contents(text_objects):
+    return [item["text"]["content"] for item in text_objects]
+
+
+class LongTextTests(unittest.TestCase):
+    """https://developers.notion.com/reference/request-limits: 2,000 characters per text object, 100 per property."""
+
+    def check(self, overview, expected_objects=None):
+        chunks = contents(saved_page(overview)["properties"]["Overview"]["rich_text"])
+        self.assertEqual("".join(chunks), overview)
+        self.assertLessEqual(len(chunks), 100)
+        for chunk in chunks:
+            self.assertLessEqual(utf16_units(chunk), 2000)
+        if expected_objects:
+            self.assertEqual(len(chunks), expected_objects)
+        return chunks
+
+    def test_lengths_around_the_limit(self):
+        for length, objects in ((1999, 1), (2000, 1), (2001, 2), (25_000, 13)):
+            with self.subTest(length=length):
+                self.check("x" * length, objects)
+
+    def test_a_long_summary_with_words(self):
+        chunks = self.check(("word " * 5000)[:25_000])
+        self.assertTrue(all(chunk.endswith(" ") for chunk in chunks[:-1]))
+
+    def test_characters_that_count_double(self):
+        self.check("🧠" * 1000, 1)
+        self.check("🧠" * 1001, 2)
+        self.check("a" + "🧠" * 1000, 2)
+        self.check("漢" * 2001, 2)
+        self.check(" " + "x" * 1999 + "🧠")
+        self.check("👩‍👩‍👧 é ⚖️ " * 3000)
+
+    def test_text_beyond_one_property_continues_in_the_page(self):
+        overview = "x" * 450_000
+        page = saved_page(overview)
+        sent = contents(page["properties"]["Overview"]["rich_text"])
+        self.assertEqual(len(sent), 100)
+        for block in page["children"]:
+            self.assertLessEqual(len(block["paragraph"]["rich_text"]), 100)
+            sent += contents(block["paragraph"]["rich_text"])
+        self.assertEqual("".join(sent), overview)
+
+    def test_a_short_summary_adds_nothing_to_the_page(self):
+        self.assertNotIn("children", saved_page("short"))
+
+    def test_a_long_title(self):
+        title = "t" * 2001
+        self.assertEqual(contents(saved_page("x", title)["properties"]["Title"]["title"]), ["t" * 2000, "t"])
+
+
+class RefusedFieldTests(unittest.TestCase):
+    def save(self, *answers, **structured):
+        out = io.StringIO()
+        with patch("requests.get", return_value=FakeResponse(200, DATABASE)), patch(
+            "requests.post", side_effect=answers
+        ) as post, contextlib.redirect_stdout(out):
+            saved = create_notion_row("key", "db_1", Conversation(structured=Structured(**structured)))
+        return saved, [call.kwargs["json"] for call in post.call_args_list], out.getvalue()
+
+    def test_a_refused_icon_is_left_out(self):
+        refusal = {
+            "code": "validation_error",
+            "message": "body failed validation: body.icon.emoji should be a valid emoji, instead was `brain`.",
+        }
+        saved, pages, log = self.save(FakeResponse(400, refusal), FakeResponse(200, {}), emoji="brain")
+        self.assertEqual(saved, "saved")
+        self.assertEqual(len(pages), 2)
+        self.assertNotIn("icon", pages[1])
+        self.assertIn("validation_error body.icon.emoji", log)
+
+    def test_another_refusal_is_not_sent_again_and_its_content_is_not_logged(self):
+        refusal = {
+            "code": "validation_error",
+            "message": "body failed validation: body.properties.Overview.rich_text[0].text.content.length "
+            "should be shorter, instead was `private words`.",
+        }
+        saved, pages, log = self.save(FakeResponse(400, refusal))
+        self.assertEqual(saved, "refused")
+        self.assertEqual(len(pages), 1)
+        self.assertIn("400 validation_error body.properties.Overview.rich_text[0].text.content.length", log)
+        self.assertNotIn("private words", log)
+
+    def test_category_name(self):
+        class Category(str, enum.Enum):
+            work = "work"
+
+        for category, name in ((Category.work, "work"), ("food, drink", "food  drink"), (" ", "Other"), ("", "Other")):
+            _, pages, _ = self.save(FakeResponse(200, {}), category=category)
+            self.assertEqual(pages[0]["properties"]["Category"]["select"]["name"], name)
 
 
 if __name__ == "__main__":

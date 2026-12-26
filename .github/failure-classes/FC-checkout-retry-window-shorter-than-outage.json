@@ -7,6 +7,8 @@
   "canonical_prevention_artifact": [
     ".github/workflows/mobile-app-checks.yml",
     ".github/workflows/openapi-contract.yml",
+    ".github/workflows/backend-go-checks.yml",
+    ".github/scripts/test_backend_go_gate.py",
     "backend/tests/unit/test_workflow_contracts.py",
     "backend/tests/unit/test_listen_pusher_stack_ci_wiring.py",
     "backend/tests/unit/test_app_client_openapi_compatibility.py",

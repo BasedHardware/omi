@@ -368,9 +368,7 @@ actor RewindDatabase {
     try FileManager.default.createDirectory(at: omiDir, withIntermediateDirectories: true)
 
     // Migrate data from legacy path if this is first launch with per-user paths.
-    // Remember an anonymous-directory source so context-bucket migration can
-    // fall back to the signed-out legacy defaults key after an early init.
-    let migratedLegacyOwnerID = migrateFromLegacyPathIfNeeded(to: omiDir)
+    migrateFromLegacyPathIfNeeded(to: omiDir)
 
     let dbPath = omiDir.appendingPathComponent("omi.db").path
     let flagPath = omiDir.appendingPathComponent(".omi_running").path
@@ -505,10 +503,7 @@ actor RewindDatabase {
     // tables do not match the code. Leaving both unset means the next
     // initialize() retries the migration from the top.
     do {
-      try migrate(
-        activeQueue,
-        ownerID: expectedUserId,
-        legacyOwnerFallback: migratedLegacyOwnerID)
+      try migrate(activeQueue, ownerID: expectedUserId)
     } catch {
       try? activeQueue.close()
       guard recoveredDatabaseAwaitingMigration == dbPath else { throw error }
@@ -521,10 +516,7 @@ actor RewindDatabase {
       recoveredRecordCount = 0
       activeQueue = try DatabasePool(path: dbPath, configuration: config)
       do {
-        try migrate(
-          activeQueue,
-          ownerID: expectedUserId,
-          legacyOwnerFallback: migratedLegacyOwnerID)
+        try migrate(activeQueue, ownerID: expectedUserId)
       } catch {
         try? activeQueue.close()
         throw error
@@ -567,9 +559,6 @@ actor RewindDatabase {
 
   // MARK: - Legacy Migration
 
-  /// Migrate data from the legacy shared path (Omi/) or from the anonymous fallback
-  /// (Omi/users/anonymous/) to the per-user path (Omi/users/{userId}/).
-  /// Handles both first-time migration (DB move) and partial re-runs (directory merges).
   /// Fold a directory's `omi.db-wal` into its `omi.db` so committed-but-
   /// uncheckpointed writes survive the migration cleanup that deletes WAL/SHM.
   /// Returns `true` when there is nothing to checkpoint or the checkpoint
@@ -600,48 +589,32 @@ actor RewindDatabase {
     }
   }
 
-  private func migrateFromLegacyPathIfNeeded(to userDir: URL) -> String? {
+  /// The pre-account storage root (`Omi/`), when it still holds a database and a
+  /// signed-in account is there to receive it. `users/anonymous` is never a
+  /// source: what it holds has no known owner, so it stays where it is.
+  static func legacyMigrationSource(omiDir: URL, targetUserId: String, fileManager: FileManager = .default) -> URL? {
+    guard targetUserId != "anonymous",
+      fileManager.fileExists(atPath: omiDir.appendingPathComponent("omi.db").path)
+    else { return nil }
+    return omiDir
+  }
+
+  /// Migrate data from the legacy shared path (Omi/) to the per-user path
+  /// (Omi/users/{userId}/). Handles both first-time migration (DB move) and
+  /// partial re-runs (directory merges).
+  private func migrateFromLegacyPathIfNeeded(to userDir: URL) {
     // The legacy `Omi` root is shared historical state. A named bundle that
     // now has an identity-derived profile must never claim it: the first
     // bundle to launch would otherwise move data belonging to Omi/Omi Dev
     // or another old named bundle into its isolated root.
     guard Self.shouldMigrateLegacyStorage(isolatedStorage: DesktopLocalProfile.usesIsolatedStorage) else {
-      return nil
+      return
     }
     let fileManager = FileManager.default
     let appSupport = fileManager.urls(for: .applicationSupportDirectory, in: .userDomainMask).first!
     let omiDir = appSupport.appendingPathComponent("Omi", isDirectory: true)
 
-    // Determine migration source: prefer legacy root (Omi/omi.db), fall back to anonymous dir.
-    // The anonymous fallback covers the case where TierManager or another early caller
-    // triggered initialize() before configure(userId:) was called, causing data to land
-    // in users/anonymous/ instead of the real user's directory.
-    let legacyDB = omiDir.appendingPathComponent("omi.db")
-    let anonymousDir =
-      omiDir
-      .appendingPathComponent("users", isDirectory: true)
-      .appendingPathComponent("anonymous", isDirectory: true)
-
-    let effectiveUserId = targetUserId()
-    let sourceDir: URL
-    if fileManager.fileExists(atPath: legacyDB.path) {
-      sourceDir = omiDir
-    } else if effectiveUserId != "anonymous",
-      fileManager.fileExists(atPath: anonymousDir.path)
-    {
-      // Check if anonymous dir has anything worth migrating (DB, Videos, Screenshots, backups)
-      let hasContent = ["omi.db", "Screenshots", "Videos", "backups"].contains {
-        fileManager.fileExists(atPath: anonymousDir.appendingPathComponent($0).path)
-      }
-      guard hasContent else { return nil }
-      sourceDir = anonymousDir
-    } else {
-      return nil  // Nothing to migrate
-    }
-
-    // Don't migrate to ourselves
-    guard sourceDir.path != userDir.path else { return nil }
-    let migratedLegacyOwnerID = sourceDir.path == anonymousDir.path ? "signed-out" : nil
+    guard let sourceDir = Self.legacyMigrationSource(omiDir: omiDir, targetUserId: targetUserId()) else { return }
 
     log("RewindDatabase: Migrating data from \(sourceDir.path) to \(userDir.path)")
 
@@ -670,10 +643,10 @@ actor RewindDatabase {
     // dest intact. initialize() retries migration on the next launch, once the
     // transient cause (locked DB, momentary IO error) has likely cleared.
     guard checkpointWALBeforeMigration(in: userDir, label: "dest", fileManager: fileManager) else {
-      return nil
+      return
     }
     guard checkpointWALBeforeMigration(in: sourceDir, label: "source", fileManager: fileManager) else {
-      return nil
+      return
     }
 
     // Delete WAL/SHM and running flag at source AND destination — do NOT migrate them.
@@ -729,17 +702,7 @@ actor RewindDatabase {
       }
     }
 
-    // Clean up source dir if it's now empty (don't leave empty anonymous/ dirs around)
-    if sourceDir != omiDir {
-      let remaining = try? fileManager.contentsOfDirectory(atPath: sourceDir.path)
-      if remaining?.isEmpty == true {
-        try? fileManager.removeItem(at: sourceDir)
-        log("RewindDatabase: Removed empty source dir \(sourceDir.lastPathComponent)")
-      }
-    }
-
     log("RewindDatabase: Legacy migration complete")
-    return migratedLegacyOwnerID
   }
 
   static func shouldMigrateLegacyStorage(isolatedStorage: Bool) -> Bool {
@@ -893,7 +856,7 @@ actor RewindDatabase {
 
   /// Rebuild a usable database at `recoveredPath` from the corrupted file moved aside to
   /// `corruptedPath`: first with a bounded `sqlite3 .recover`, then, if that fails, by
-  /// copying the screenshots table directly.
+  /// copying screenshots, recordings, tasks and memories directly.
   private func attemptDataRecovery(from corruptedPath: String?, to recoveredPath: String) async -> DataRecoveryResult {
     Self.removeDatabaseFiles(at: recoveredPath)
     guard let corruptedPath else {
@@ -925,10 +888,11 @@ actor RewindDatabase {
     Self.removeDatabaseFiles(at: recoveredPath)
     let salvaged = await Self.rebuildScreenshotsFromCorruptedDatabase(
       at: corruptedPath, into: recoveredPath, ownerID: ownerID)
-    guard salvaged > 0 else {
+    let records = Self.salvageUserRecords(from: corruptedPath, into: recoveredPath, ownerID: ownerID)
+    guard salvaged > 0 || records > 0 else {
       return DataRecoveryResult(screenshotCount: nil, method: "fresh_db", failureReason: failureReason)
     }
-    log("RewindDatabase: Salvaged \(salvaged) screenshot records from corrupted database")
+    log("RewindDatabase: Salvaged \(salvaged) screenshots and \(records) other records from corrupted database")
     return DataRecoveryResult(screenshotCount: salvaged, method: "salvaged_screenshots", failureReason: failureReason)
   }
 
@@ -990,13 +954,12 @@ actor RewindDatabase {
   /// published, so the owner-scoped migrations cannot read it back off the actor.
   private func migrate(
     _ queue: DatabasePool,
-    ownerID: String? = nil,
-    legacyOwnerFallback: String? = nil
+    ownerID: String? = nil
   ) throws {
     let contextBucketOwnerID = ownerID ?? openedForUserId ?? targetUserId()
     let migrator = Self.makeMigrator(
       contextBucketOwnerID: contextBucketOwnerID,
-      legacyOwnerFallback: legacyOwnerFallback)
+      legacyOwnerFallback: nil)
     try migrator.migrate(queue)
     try ContextBucketSchema.removeMigratedLegacyDefaults(
       afterMigrating: queue,
@@ -2463,10 +2426,29 @@ actor RewindDatabase {
     Self.registerConversationSummarySectionsMigration(on: &migrator)
     Self.registerConversationLocalSummaryMigration(on: &migrator)
     Self.registerConversationCaptureGroupMigration(on: &migrator)
+    migrator.registerMigration("addActionItemPendingEditFields") { db in
+      try db.alter(table: "action_items") { t in t.add(column: "pendingEditFields", .text) }
+    }
+    migrator.registerMigration("addMemoryDeletePending") { db in
+      try db.alter(table: "memories") { t in
+        t.add(column: "deletePending", .boolean).notNull().defaults(to: false)
+      }
+    }
+    migrator.registerMigration("addActionItemRepeatKey") { db in
+      try db.alter(table: "action_items") { t in
+        t.add(column: "completionChangedAt", .datetime)
+        t.add(column: "repeatKey", .text)
+      }
+      try db.create(
+        index: "idx_action_items_repeat_key", on: "action_items", columns: ["repeatKey"], options: .unique,
+        condition: Column("repeatKey") != nil)
+    }
     SiriMemoryExpirySchema.registerMigration(on: &migrator)
     LocalEmbeddingStore.registerMigration(on: &migrator)
     ProactivityRetirementMigration.registerMigration(on: &migrator)
-    return addingSpeakerLabelSourceMigration(migrator)
+    migrator = addingSpeakerLabelSourceMigration(migrator)
+    RewindHotPathSchema.registerMigrations(on: &migrator)
+    return migrator
   }
 
   /// Kept as one callable migration boundary so a populated legacy table can be exercised in a
@@ -2794,6 +2776,23 @@ actor RewindDatabase {
     }
   }
 
+  /// Whether a chunk has rows with more than a rebuild from its video could restore.
+  func hasDescribedScreenshots(videoChunkPath: String) throws -> Bool {
+    guard let dbQueue = dbQueue else {
+      throw RewindError.databaseNotInitialized
+    }
+    return try dbQueue.read { db in
+      try Bool.fetchOne(
+        db,
+        sql: """
+          SELECT EXISTS(
+            SELECT 1 FROM screenshots
+            WHERE videoChunkPath = ? AND (appName <> 'Unknown' OR ocrText IS NOT NULL))
+          """,
+        arguments: [videoChunkPath]) ?? false
+    }
+  }
+
   /// Update OCR text for a screenshot (legacy - without bounding boxes)
   func updateOCRText(id: Int64, ocrText: String) throws {
     guard let dbQueue = dbQueue else {
@@ -2878,13 +2877,7 @@ actor RewindDatabase {
       throw RewindError.databaseNotInitialized
     }
 
-    return try dbQueue.read { db in
-      try Screenshot
-        .filter(Column("skippedForBattery") == true)
-        .order(Column("timestamp").asc)
-        .limit(limit)
-        .fetchAll(db)
-    }
+    return try dbQueue.read { db in try Self.batterySkippedRequest(limit: limit).fetchAll(db) }
   }
 
   /// Clear skippedForBattery flag for a screenshot that can't be processed (e.g. missing file)
@@ -3147,7 +3140,10 @@ actor RewindDatabase {
     // (the suggestion grounding path) never saw this; the Rewind search UI passes raw titles
     // and did. Splitting here makes the expansion safe for both rather than relying on every
     // caller to clean up first.
-    let words = trimmed.split(whereSeparator: { !$0.isLetter && !$0.isNumber }).map(String.init)
+    // AND, OR, NOT and NEAR are FTS5 operators only in capitals, and matching ignores case.
+    let words = trimmed.split(whereSeparator: { !$0.isLetter && !$0.isNumber }).map {
+      ["AND", "OR", "NOT", "NEAR"].contains($0) ? $0.lowercased() : String($0)
+    }
 
     let expandedWords = words.compactMap { word -> String? in
       var parts: [String] = [word]

@@ -11,6 +11,7 @@ from typing import Any, cast
 from google.cloud.firestore import transactional
 
 from database._client import get_firestore_client
+from database.desktop_update_cache import fence_beta_pointer
 from database.desktop_update_channels import (
     BETA_ADMISSION_COLLECTION,
     BETA_ADMISSION_DOCUMENT,
@@ -160,6 +161,8 @@ def _commit(
         "control_generation": control["control_generation"] + 1,
         "admission_updated_at": now,
     }
+    if operation == "rollback":
+        fence_beta_pointer(pointer["generation"])
     transaction.create(audit_ref, audit)
     if operation == "rollout" and not target_exists:
         transaction.create(target_ref, target)

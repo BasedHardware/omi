@@ -101,7 +101,7 @@ func requiresPlan(chunks []session.Chunk) bool {
 
 func validateUpload(a queue.Admitting, handle string, chunks []session.Chunk, details session.UploadDetails) (session.Kind, error) {
 	kind, known := details.Kind.Normalize()
-	if handle == "" || len(chunks) == 0 || len(chunks) > 128 || details.Files < 1 ||
+	if handle == "" || len(chunks) == 0 && len(details.Covered) == 0 || len(chunks) > 128 || details.Files < 1 ||
 		(details.Lane != "fresh" && details.Lane != "backfill") || !known {
 		return "", session.ErrStoreEnvelope
 	}
@@ -159,7 +159,10 @@ func (s *Store) AdmitUpload(ctx context.Context, a queue.Admitting, handle strin
 	if err == nil && out.silent > 0 && s.ObserveCompleted != nil {
 		s.ObserveCompleted("silent", out.silent)
 	}
-	s.observeAdmissions(out.routes, err)
+	s.observeAdmissions(out, err)
+	if err == nil && out.inserted && plan != nil && plan.metered() {
+		s.releaseSettled(ctx, a, plan.claimPeriod())
+	}
 	return out.chunks, out.inserted && err == nil, err
 }
 
@@ -220,11 +223,12 @@ type admittedUpload struct {
 	inserted bool
 	silent   int
 	routes   []session.Route
+	audioSeconds
 }
 
 func (s *Store) recordUpload(ctx context.Context, tx pgx.Tx, uid, handle string, chunks []session.Chunk, details session.UploadDetails, plan *AudioPlan) (admittedUpload, error) {
 	var out admittedUpload
-	if err := s.lockAdmission(ctx, tx, uid); err != nil {
+	if err := s.lockUpload(ctx, tx, uid); err != nil {
 		return out, err
 	}
 	var sealed bool
@@ -245,24 +249,23 @@ func (s *Store) recordUpload(ctx context.Context, tx pgx.Tx, uid, handle string,
 	if unfundedBackfill(plan, details.Lane, chunks) {
 		return out, queue.ErrState
 	}
-	out, err := insertUpload(ctx, tx, uid, handle, chunks, details, plan)
-	if err == nil && s.SecondTranscriber && details.Kind == session.ExternalUpload {
-		err = s.reopenFailed(ctx, tx, chunks, &out)
-	}
-	return out, err
+	return s.insertUpload(ctx, tx, uid, handle, chunks, details, plan)
 }
 
-func insertUpload(ctx context.Context, tx pgx.Tx, uid, handle string, chunks []session.Chunk, details session.UploadDetails, plan *AudioPlan) (admittedUpload, error) {
+func (s *Store) insertUpload(ctx context.Context, tx pgx.Tx, uid, handle string, chunks []session.Chunk, details session.UploadDetails, plan *AudioPlan) (admittedUpload, error) {
 	var out admittedUpload
 	var pending []string
 	out.chunks = make([]session.Chunk, 0, len(chunks))
 	for _, c := range chunks {
 		row, fresh, err := admitChunk(ctx, tx, handle, c, details)
+		if err == nil && !fresh {
+			row, fresh, err = s.reopenExpired(ctx, tx, row, c)
+		}
 		if err != nil {
 			return out, err
 		}
 		out.chunks = append(out.chunks, row)
-		out.inserted = out.inserted || fresh
+		out.inserted = out.add(row, fresh) || out.inserted
 		if fresh && row.State == session.Pending {
 			pending = append(pending, string(row.Key))
 			out.routes = append(out.routes, row.Route)
@@ -271,7 +274,13 @@ func insertUpload(ctx context.Context, tx pgx.Tx, uid, handle string, chunks []s
 			out.silent++
 		}
 	}
-	if err := stampAdmission(ctx, tx, uid, pending, plan); err != nil {
+	// Before the allowance decision, which gives back what failed chunks reserved.
+	if s.SecondTranscriber && details.Kind == session.ExternalUpload {
+		if err := s.reopenFailed(ctx, tx, chunks, &out); err != nil {
+			return out, err
+		}
+	}
+	if err := stampAdmission(ctx, tx, uid, details.Kind, pending, plan); err != nil {
 		return out, err
 	}
 	if details.Kind == session.ExternalUpload {
@@ -434,12 +443,9 @@ func bindSession(ctx context.Context, tx pgx.Tx, c *session.Chunk, kind session.
 		return session.ErrBindTarget
 	}
 	gap := session.CaptureGap.Seconds()
-	rows, err := tx.Query(ctx, `SELECT session_id,capture_start_s,capture_end_s,kind FROM sessions
-		WHERE uid=$1 AND empty_at IS NULL AND closed_at IS NULL AND journal_generation IS NOT DISTINCT FROM $6::bigint AND
-        (($4<>'' AND (target_conversation_id=$4 OR conversation_id=$4))
-         OR ($4='' AND kind=$5 AND target_conversation_id='' AND capture_start_s<=$2 AND capture_end_s>=$3))
-        ORDER BY (conversation_id=$4) DESC NULLS LAST, session_id`,
-		c.UID, c.CaptureEnd+gap, c.CaptureStart-gap, target, kind, meta.JournalGeneration)
+	rows, err := tx.Query(ctx, sessionCandidatesSQL,
+		c.UID, c.CaptureEnd+gap, c.CaptureStart-gap, target, kind, meta.JournalGeneration,
+		meta.Source, meta.ClientDeviceID, meta.Locked, meta.UntrustedCapture, meta.RecoveryID)
 	if err != nil {
 		return err
 	}

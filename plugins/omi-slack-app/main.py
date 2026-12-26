@@ -928,7 +928,7 @@ async def process_segments(
                 SimpleSessionStorage.reset_session(session_id)
                 return "❌ No message content found"
             
-            print(f"📤 Sending to #{channel_name}: '{message}'", flush=True)
+            print(f"📤 Sending to #{channel_name} ({len(message)} chars)", flush=True)
             
             result = await slack_client.send_message(
                 access_token=user["access_token"],
@@ -1029,7 +1029,7 @@ async def process_segments(
                 print(f"⚠️  No valid message content", flush=True)
                 return "❌ No valid message content"
             
-            print(f"📤 Sending to #{channel_name}: '{message}'", flush=True)
+            print(f"📤 Sending to #{channel_name} ({len(message)} chars)", flush=True)
             
             result = await slack_client.send_message(
                 access_token=user["access_token"],
@@ -1452,7 +1452,7 @@ async def chat_tool_search_messages(request: Request):
             channel_id, channel_name = resolve_channel_id(channel, channels)
         
         # Search messages
-        print(f"🔍 Searching messages - query: '{query}', channel: '{channel_name or channel}'", flush=True)
+        print(f"🔍 Searching messages - channel: '{channel_name or channel}'", flush=True)
         result = await slack_client.search_messages(
             access_token=access_token,
             query=query,
@@ -1562,7 +1562,7 @@ async def chat_tool_search_channels(request: Request):
         access_token = user["access_token"]
         
         # Log the request
-        print(f"🔍 Search channels request - uid: {uid[:10]}..., query: '{query}'", flush=True)
+        print(f"🔍 Search channels request - uid: {uid[:10]}...", flush=True)
         
         # Search channels (empty query or "all" returns all channels)
         matching_channels = slack_client.search_channels(

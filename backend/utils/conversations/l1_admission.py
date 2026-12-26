@@ -1,10 +1,12 @@
 """Why a conversation cannot yield a durable memory, or None to extract.
 
 ``skip_reason`` is pure: no IO, no environment read beyond the kill switch, no
-mutation. ``skip`` reads the account's sign-up time, and only when the row would
-be dropped for short owner speech. It then reads the owner's MCP/Chat activity
-markers (``OMI_MEMORY_L1_ACTIVE_ONLY_ENABLED``): an owner who uses neither reads
-no new memories, so a non-curated row is skipped as ``inactive_owner``.
+mutation. ``skip`` reads the owner's MCP/Chat activity markers
+(``OMI_MEMORY_L1_ACTIVE_ONLY_ENABLED``): an owner who uses neither reads no new
+memories, so a non-curated row is skipped as ``inactive_owner``. A recording from the
+owner's first day is exempt, because a new owner has had no time to use either.
+The account's sign-up time is read only when the row would otherwise be dropped for
+short owner speech or an inactive owner.
 
 The verdicts mirror the deterministic noise decision the Home row contract
 already makes (``utils.conversations.home_step``):
@@ -18,8 +20,10 @@ from __future__ import annotations
 import logging
 from collections.abc import Mapping, Sequence
 from datetime import datetime
+from functools import lru_cache
 from typing import Any
 
+from firebase_admin import auth
 from prometheus_client import Counter
 from utils.observability.reasons import MemoryL1Reason, ReasonFamily, reason_label
 
@@ -35,7 +39,7 @@ from database.sync_capture_clock import account_created_at
 from utils.conversations.admission import excluded_by_r20261026_02
 from utils.conversations.minimum_derived import is_server_minimum
 from utils.conversations.owner_attribution import speaker_role_projection
-from utils.conversations.relevance_rules import transcript_word_count
+from utils.conversations.v3.word_floor import text_word_count
 from utils.feature_activity import recently_active
 from utils.observability.fallback import record_fallback
 
@@ -73,7 +77,7 @@ def _text(row: Any) -> str:
 
 
 def total_word_count(segments: Sequence[Any] | None) -> int:
-    return sum(transcript_word_count(_text(row)) for row in segments or ())
+    return sum(text_word_count(_text(row)) for row in segments or ())
 
 
 def owner_word_count(segments: Sequence[Any] | None) -> int | None:
@@ -94,7 +98,7 @@ def owner_word_count(segments: Sequence[Any] | None) -> int | None:
         if roles.for_segment(row).role != 'primary_user':
             continue
         identified = True
-        total += transcript_word_count(_text(row))
+        total += text_word_count(_text(row))
     return total if identified else None
 
 
@@ -130,25 +134,42 @@ def skip_reason(conversation: Any, *, min_owner_words: int = L1_MIN_OWNER_WORDS)
     return None
 
 
-def _first_day(uid: str, conversation: Any) -> bool:
-    """Whether the conversation was recorded within a day of the account's sign-up."""
+@lru_cache(maxsize=4096)
+def _signed_up_at(uid: str) -> float:
+    """The sign-up time never changes. A failed read is not cached."""
+    return account_created_at(uid)
+
+
+def _first_day(uid: str, conversation: Any, *, unreadable: bool = False) -> bool:
+    """Whether the conversation was recorded within a day of the account's sign-up.
+
+    ``unreadable`` is the answer when the read fails. An account that is gone or has no
+    sign-up time stays that way, so it is never first-day.
+    """
     recorded_at = _field(conversation, 'started_at') or _field(conversation, 'created_at')
     if not isinstance(recorded_at, datetime):
         return False
     try:
-        age = recorded_at.timestamp() - account_created_at(uid)
-    except Exception:
-        # The age only widens admission, so an unreadable account keeps the normal floor.
+        age = recorded_at.timestamp() - _signed_up_at(uid)
+    except Exception as error:
+        admit = unreadable and not isinstance(error, (auth.UserNotFoundError, ValueError))
         record_fallback(
             component='conversation_finalization',
             from_mode='first_day_floor',
-            to_mode='normal_floor',
+            to_mode='admit' if admit else 'normal_floor',
             reason='other',
             outcome='degraded',
             log=logger,
         )
-        return False
+        return admit
     return 0 <= age < L1_FIRST_DAY_SECONDS
+
+
+def _first_day_recording(uid: str, conversation: Any) -> bool:
+    """A first-day recording, not imported text. A skip is never retried, so a failed account read admits."""
+    if _field(conversation, 'imported') or _value(_field(conversation, 'source')) == 'external_integration':
+        return False
+    return _first_day(uid, conversation, unreadable=True)
 
 
 def _inactive_owner(uid: str, conversation: Any) -> bool:
@@ -161,7 +182,7 @@ def skip(uid: str, conversation: Any) -> bool:
     reason = skip_reason(conversation)
     if reason == SHORT_OWNER_SPEECH and _first_day(uid, conversation):
         reason = skip_reason(conversation, min_owner_words=L1_FIRST_DAY_MIN_OWNER_WORDS)
-    if reason is None and _inactive_owner(uid, conversation):
+    if reason is None and _inactive_owner(uid, conversation) and not _first_day_recording(uid, conversation):
         reason = INACTIVE_OWNER
     if reason is None:
         return False

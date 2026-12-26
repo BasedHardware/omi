@@ -20,6 +20,25 @@ reader, signing and merge scheduling. Neither surface is selected in apid.
 * TestRouteAuth exercises route construction and the shell. TestLivePollAndFence exercises the real Redis script and Firestore fence. TestReceiptWaitOutcomes covers the receipts/wait answer for each waiter outcome. TestReceiptsWaitUnitGatesPerAccount covers the focused unit, its flag check before the poll counter and its policy. TestStatusPollGuardReadsNothing and TestStatusPollAnswers cover the status poll unit: the guard, each answer and its reads.
 * TestCustody (through the real Redis receipt waiter), TestConcurrentAdmission, TestCaptureAndPlayback and TestCaptureEnd in the wiring fixture exercise both packages together against the emulators.
 
+## Upload 503s on released phones
+
+Every 503 on the two upload POSTs passes through `settle` (`Route.Refused`), whether a
+handler, the shell or a failed backend-sync hop produced it. It applies the rule of
+`backend/utils/sync/upload_retry_mark.py` (SCA-10562): a recording wait gets
+`X-Omi-Record-Retry`, and an affected build's file of 71 hours or older gets the
+daily-retry form. A backend-sync 503 passes through, because Python has already settled it.
+
+* Python has always parsed the form before it refuses. Go refuses some uploads unread, so for an affected build it reads the part headers first and stops at the first old file. After a failed streamed hop, a stalled body or the end of the shutdown grace the names are unknown, which counts as old.
+* A recording wait here has no `Retry-After`; none is added.
+* The PUT probe answers 204 for an old file instead of a 503. A receipt lookup keeps its answer.
+* `omi_sync_upload_retry_mark_total{method,outcome,client,reason}` has Python's labels. `reason` is the original code, or the shell's reason.
+* There is no Go switch. Rollback is the `sync-upload` route share.
+
+TestUploadRefusalMatchesPython replays Python's recorded answers. TestShellUploadRefusals,
+TestBusyUploadRefusal, TestUnreadableUploadCountsAsOld and TestStalledUploadIsStillAnswered cover the unread bodies. When the
+Python rule changes, rerun, from a backend/ that has it,
+`OMI_ENV_STAGE=local PROVIDER_MODE=offline PYTHONPATH=. ENCRYPTION_SECRET=omi_test_secret_0123456789abcdef0123 SYNC_CONTENT_ID_SECRET=synthetic-test-key .venv/bin/python ../backend-go/internal/api/synchttp/testdata/record_retry_mark.py "<source>"`.
+
 Run from backend-go. Include the composition fixture explicitly because Go wildcards omit testdata.
 
     TEST_FIRESTORE_REQUIRED=1 TEST_REDIS_REQUIRED=1 ./scripts/with-postgres.sh ./scripts/with-firestore.sh ./scripts/with-redis.sh go test -race -count=1 ./internal/api/synchttp ./internal/adapters/syncstore ./internal/adapters/syncreceipts ./internal/api/synchttp/testdata/wiring

@@ -18,6 +18,7 @@ on:
 
 permissions:
   contents: read
+  actions: read
 
 env:
   # Abort a git HTTP transfer that stays under 1 KB/s for 60 s, so actions/checkout
@@ -33,7 +34,36 @@ jobs:
     # Admits the 10-minute checkout, its 10-minute recovery and the deterministic checks.
     timeout-minutes: 30
     steps:
+      - name: Find successful merge-group proof for this tree
+        id: reuse
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          # Queue commits can be rewritten on main. Compare immutable trees,
+          # even for identical head SHAs. Missing evidence runs the full action.
+          repo="repos/$GITHUB_REPOSITORY"
+          tree() {
+            timeout 10 gh api "$repo/git/commits/$1" |
+              jq -er --arg sha "$1" 'select(.sha == $sha) | .tree.sha | select(test("^[0-9a-f]{40}$"))'
+          }
+          if push_tree=$(tree "$GITHUB_SHA") &&
+             heads=$(timeout 10 gh api "$repo/actions/workflows/release-eligibility.yml/runs?event=merge_group&status=success&per_page=5" |
+               jq -r '.workflow_runs[] | select(.event == "merge_group" and .status == "completed" and .conclusion == "success") | .head_sha'); then
+            while read -r head; do
+              [[ "$head" =~ ^[0-9a-f]{40}$ ]] || continue
+              if group_tree=$(tree "$head") && [[ "$group_tree" == "$push_tree" ]]; then
+                echo "Reusing Release Eligibility from $head for tree $push_tree"
+                echo "matched=true" >> "$GITHUB_OUTPUT"
+                exit 0
+              fi
+            done <<< "$heads"
+          fi
+          echo "No verified group tree match. Running release eligibility."
+
       - name: Checkout exact SHA
+        if: github.event_name != 'push' || steps.reuse.outputs.matched != 'true'
         id: checkout
         uses: actions/checkout@v7
         # Retried by the recovery step below: actions/checkout's own retries
@@ -102,6 +132,7 @@ jobs:
           exit 1
 
       - name: Resolve deterministic-check range
+        if: github.event_name != 'push' || steps.reuse.outputs.matched != 'true'
         id: range
         env:
           MERGE_GROUP_BASE_REF: ${{ github.event.merge_group.base_ref }}
@@ -153,6 +184,7 @@ jobs:
           echo "proof_ref=$proof_ref" >> "$GITHUB_OUTPUT"
 
       - name: Verify release eligibility
+        if: github.event_name != 'push' || steps.reuse.outputs.matched != 'true'
         uses: ./.github/actions/release-eligibility
         with:
           ref: ${{ steps.range.outputs.proof_ref }}

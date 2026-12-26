@@ -143,20 +143,41 @@ def test_demand_enrichment_extracts_memories_inside_a_memory_flex_scope(monkeypa
     seen = []
     monkeypatch.setattr(lazy_enrichment, 'read_product_conversation', lambda *a: row)
     monkeypatch.setattr(lazy_enrichment, 'python_owns_finalization', lambda row: True)
+    monkeypatch.setattr(lazy_enrichment, 'deleted_ids', lambda uid, ids: set())
     monkeypatch.setattr(lazy_enrichment, 'is_silent_redrive', lambda row: False)
     monkeypatch.setattr(lazy_enrichment.historical_tier, 'is_historical', lambda row: False)
-    monkeypatch.setattr(lazy_enrichment, 'deserialize_conversation', lambda row: SimpleNamespace(finished_at=finished))
+    monkeypatch.setattr(
+        lazy_enrichment,
+        'deserialize_conversation',
+        lambda row: SimpleNamespace(finished_at=finished, model_dump=lambda **_: {}),
+    )
     monkeypatch.setattr(lazy_enrichment, 'fingerprint', lambda conversation: 'digest')
     monkeypatch.setattr(lazy_enrichment.conversations_db, 'record_demand_enrichment_checkpoint', lambda *a: None)
     monkeypatch.setattr(
         processor,
         'apply_settled_enrichment',
-        lambda uid, conversation: seen.append({f: background_flex.budget_ms(f) for f in ('memory_l1', 'memories')}),
+        lambda uid, conversation, **_: seen.append(
+            {f: background_flex.budget_ms(f) for f in ('memory_l1', 'memories')}
+        ),
     )
     lazy_enrichment.enrich_settled('u', 'c', 'en')
     ((budget,),) = [tuple(seen)]
     assert budget['memory_l1'] > 54_000 and budget['memories'] > 54_000
     assert background_flex.budget_ms('memory_l1') == 0
+
+
+def test_demand_enrichment_of_a_conversation_marked_deleted_is_over(monkeypatch):
+    """A delete can stop after its marker, so the row still looks live. The work item must end, not retry."""
+    from utils.conversations import lazy_enrichment
+    from utils.conversations import process_conversation as processor
+
+    monkeypatch.setattr(
+        lazy_enrichment, 'read_product_conversation', lambda *a: {'status': 'completed', 'structured': {}}
+    )
+    monkeypatch.setattr(lazy_enrichment, 'deleted_ids', lambda uid, ids: set(ids))
+    monkeypatch.setattr(lazy_enrichment, 'deserialize_conversation', lambda row: pytest.fail('went on'))
+    monkeypatch.setattr(processor, 'apply_settled_enrichment', lambda *a: pytest.fail('enriched'))
+    assert lazy_enrichment.enrich_settled('u', 'c', 'en') is None
 
 
 def test_ai_profile_refresh_queued_from_a_memory_scope_gets_no_flex_budget(monkeypatch):

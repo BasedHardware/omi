@@ -22,7 +22,7 @@ import (
 type Config struct {
 	// UploadProxy keeps excluded multipart requests on their incumbent service.
 	UploadProxy *UploadProxy
-	// DetailFallback sends a deferred plain detail read to its Python write owner.
+	// DetailFallback sends a plain detail read that only Python can answer to Python.
 	DetailFallback http.Handler
 	// MCPFallback selects the incumbent before native admission on the
 	// mounted hosted MCP POST routes. A nil handler keeps the request local.

@@ -12,6 +12,7 @@ from typing import Any, Dict, Iterable, Iterator, List, Optional, cast
 from google.cloud import firestore
 from google.cloud.firestore_v1 import FieldFilter
 
+from database.conversation_sources import visible_records
 from database.firestore_index_registry import (
     CONVERSATION_SOURCE_MEMORY_QUERY,
     SUPERSEDED_MEMORY_BY_CANONICAL_TARGET_QUERY,
@@ -112,6 +113,7 @@ def fetch_archive_product_memory_search(
     bounded_offset = _validate_offset(offset)
     items = fetch_authoritative_product_memory_items(uid=uid, db_client=db_client)
     results = query_archive_product_memory_items(query, items, policy=policy, now=as_of or now)
+    results = visible_records(uid, results, client=db_client)
     total_count = len(results)
     paged_items = results[bounded_offset : bounded_offset + bounded_limit]
     return {

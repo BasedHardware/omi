@@ -152,17 +152,18 @@ class ImportGraph:
     def module_for_path(self, relative_path: str) -> Optional[str]:
         return self.path_modules.get(relative_path)
 
-    def dependent_modules(self, module: str) -> Set[str]:
-        """Modules that load ``module`` when imported, plus one lazy hop."""
-        start = {module} | self.lazy_importers.get(module, set())
-        seen = set(start)
-        stack = list(start)
-        while stack:
-            current = stack.pop()
-            for importer in self.importers.get(current, ()):
-                if importer not in seen:
-                    seen.add(importer)
-                    stack.append(importer)
+    def dependent_modules(self, module: str, max_hops: Optional[int] = None) -> Set[str]:
+        """Breadth first, counting an initial lazy import as one edge."""
+        seen = {module}
+        frontier = {module}
+        depth = 0
+        while frontier and (max_hops is None or depth < max_hops):
+            following = set(self.lazy_importers.get(module, ())) if depth == 0 else set()
+            for current in frontier:
+                following.update(self.importers.get(current, ()))
+            frontier = following - seen
+            seen.update(frontier)
+            depth += 1
         return seen
 
     def referencing_modules(self, relative_path: str) -> Set[str]:
@@ -220,7 +221,7 @@ class ImportGraph:
         self.tree_scan_modules()
         return self
 
-    def dependent_tests(self, relative_path: str, tests: Iterable[str]) -> Set[str]:
+    def dependent_tests(self, relative_path: str, tests: Iterable[str], max_hops: Optional[int] = None) -> Set[str]:
         """Backend-relative test files that can load ``relative_path``.
 
         Tests whose import closure reaches the module, plus tests that reach
@@ -229,7 +230,7 @@ class ImportGraph:
         the full suite rather than run nothing.
         """
         module = self.module_for_path(relative_path)
-        dependents = self.dependent_modules(module) if module is not None else set()
+        dependents = self.dependent_modules(module, max_hops) if module is not None else set()
         # Name references: test code that names the file (load_module_fresh,
         # spec_from_file_location, runpy, subprocess, fixtures) always counts.
         # Production code that names it counts only for data files and for
@@ -238,7 +239,7 @@ class ImportGraph:
         unimported = module is None or not (self.importers.get(module) or self.lazy_importers.get(module))
         for referencing in self.referencing_modules(relative_path):
             if referencing != module and (unimported or self.is_test_tree_module(referencing)):
-                dependents |= self.dependent_modules(referencing)
+                dependents |= self.dependent_modules(referencing, None if max_hops is None else max_hops - 1)
         if not dependents:
             return set()
         return self._tests_reaching(dependents, tests)

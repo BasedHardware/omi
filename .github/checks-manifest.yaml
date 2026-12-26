@@ -19,31 +19,59 @@ checks:
     triggers: ["scripts/check_backend_test_imports_prod.py", "scripts/test_check_backend_test_imports_prod.py", "scripts/backend_test_imports_prod_baseline.txt", ".github/checks-manifest.yaml"]
     lanes: ["local", "ci"]
     reason: "Verify the import check against a copied endpoint and real backend tests"
+  - id: real-clock-budget
+    command: ["python3", "backend/scripts/check_real_clock_budget.py", "--changed-files", "{changed_files}"]
+    triggers: ["backend/tests/**/*.py", "backend/scripts/check_real_clock_budget.py", ".github/checks-manifest.yaml"]
+    lanes: ["local", "ci"]
+    local: fast
+    ci_p90_s: 0.11
+    reason: "SCA-9202: #30441 gave production code a sub-0.5 s real-clock budget and learned it only when the merge queue ejected it; scans the changed test files only (measured in CI: 0.10s Hygiene job 160524147855, 0.11s Stage 1 job 160524155078)"
+  - id: real-clock-budget-tree
+    command: ["python3", "backend/scripts/check_real_clock_budget.py"]
+    triggers: ["backend/tests/unit/real_clock_budget_allowlist.txt", "backend/scripts/check_real_clock_budget.py", ".github/checks-manifest.yaml"]
+    lanes: ["local", "ci"]
+    reason: "SCA-9202: an allowlist or scanner edit can change the verdict of any backend test file, so scan them all"
   - id: pr-branch-owner-guard-tests
     command: ["python3", "scripts/test_check_pr_branch_owner.py"]
     triggers: ["scripts/check_pr_branch_owner.py", "scripts/test_check_pr_branch_owner.py", "scripts/pre-push-singleflight", "scripts/install-git-hooks.sh", ".githooks/pre-push", ".github/checks-manifest.yaml"]
     lanes: ["local", "ci"]
     reason: "event:ev-23cc5cb9c1750350fd06: the pre-push one-owner-per-PR guard refuses queued, frozen and foreign-owned PR branches, takes only a reasoned override and fails open without GitHub"
   - id: openai-gateway-boundary
-    command: ["python3", ".github/scripts/check_openai_gateway_boundary.py"]
-    triggers: ["backend/**/*.py", "backend-go/**/*.go", ".github/scripts/check_openai_gateway_boundary.py", ".github/checks-manifest.yaml"]
+    command: ["python3", ".github/scripts/check_openai_gateway_boundary.py", "--base", "{base}"]
+    triggers: ["backend/**/*.py", "backend-go/**/*.go", ".github/actions/deploy-backend-stack/action.yml", "backend/deploy/**", "backend/charts/**", "backend-go/deploy/**", ".github/scripts/economic_diff.py", ".github/scripts/check_openai_gateway_boundary.py", ".github/checks-manifest.yaml"]
     lanes: ["local", "ci"]
-    reason: "SCA-7488: reject new backend OpenAI SDK access and direct API URLs outside the gateway"
+    reason: "SCA-7488: reject new direct vendor SDK access, API URLs and credential bindings outside the gateway"
   - id: openai-gateway-boundary-tests
     command: ["python3", ".github/scripts/test_check_openai_gateway_boundary.py"]
     triggers: ["backend/scripts/rag/_shared.py", "backend/scripts/stt/h_brainstorming.py", "backend/scripts/smoke-llm-gateway-openai-schemas.py", "backend/tests/eval/test_proactive_tools_eval.py", ".github/scripts/check_openai_gateway_boundary.py", ".github/scripts/test_check_openai_gateway_boundary.py", ".github/checks-manifest.yaml"]
     lanes: ["local", "ci"]
     reason: "SCA-7488: verify dedicated workload credentials and direct LangChain submodule detection"
+  - id: prod-resource-raises
+    command: ["python3", ".github/scripts/check_prod_resource_raises.py", "--base", "{base}", "--head", "{head}", "--pr-body-file", "{pr_body_file}"]
+    triggers: ["backend/deploy/**", "backend/charts/**", "backend-go/deploy/**", ".github/actions/deploy-backend-stack/action.yml", ".github/workflows/*.yml", ".github/workflows/*.yaml", ".github/scripts/check_prod_resource_raises.py", ".github/scripts/economic_diff.py", ".github/checks-manifest.yaml"]
+    lanes: ["local", "ci"]
+    requires_pr_body: true
+    reason: "Require a dated cost declaration for production capacity or retention raises, including controller ceilings and rendered HPAs"
+  - id: prod-resource-raises-tests
+    command: ["python3", ".github/scripts/test_check_prod_resource_raises.py"]
+    triggers: [".github/scripts/check_prod_resource_raises.py", ".github/scripts/test_check_prod_resource_raises.py", ".github/scripts/economic_diff.py", ".github/checks-manifest.yaml"]
+    lanes: ["local", "ci"]
+    reason: "Exercise production overlays, quantity normalization, removed retention bounds and the 14-day lease"
+  - id: flag-budget-deadlines
+    command: ["python3", ".github/scripts/check_flag_budget_deadlines.py", "--base", "{base}"]
+    triggers: ["backend/config/flag_budget.json", "backend/tests/unit/test_flag_budget.py", ".github/scripts/check_flag_budget_deadlines.py", ".github/scripts/economic_diff.py", ".github/checks-manifest.yaml"]
+    lanes: ["local", "ci"]
+    reason: "ADR 0009: block added or edited overdue rows without making existing debt break unrelated PRs"
+  - id: hot-path-cost-budget
+    command: ["python3", "backend/tests/unit/test_hot_path_cost_budget.py"]
+    triggers: ["backend/database/**/*.py", "backend/tests/unit/test_hot_path_cost_budget.py", ".github/checks-manifest.yaml"]
+    lanes: ["local", "ci"]
+    reason: "Bound Firestore RPCs, payload bytes and retries on full pages and contention. Backend pytest adds the #26512 expiry scan"
   - id: notifications-job-image-only-tests
     command: ["python3", ".github/scripts/test_notifications_job_image_only.py"]
     triggers: ["backend/scripts/notifications_job_image_only*.py", "backend/scripts/render_backend_runtime_env.py", "backend/scripts/verify-llm-gateway-serving.py", "backend/deploy/runtime_env.yaml", "backend/deploy/runtime_env/**", ".github/scripts/test_notifications_job_image_only.py", ".github/workflows/gcp_notifications_job.yml", ".github/checks-manifest.yaml"]
     lanes: ["local", "ci"]
     reason: "SCA-4008: prove the prod notifications image-only path rejects stale writes and preserves the rest of the job"
-  - id: notifications-job-env-only-tests
-    command: ["python3", ".github/scripts/test_notifications_job_env_only.py"]
-    triggers: ["backend/scripts/notifications_job_env_only.py", "backend/scripts/notifications_job_image_only.py", ".github/scripts/test_notifications_job_env_only.py", ".github/scripts/test_notifications_job_image_only.py", ".github/workflows/gcp_notifications_job.yml", ".github/checks-manifest.yaml"]
-    lanes: ["local", "ci"]
-    reason: "SCA-5350: prove the prod notifications env-only path changes exactly the two mode keys, fails closed on a stale etag or moved generation, and emits a terminal receipt"
   - id: side-service-image-tests
     command: ["python3", ".github/scripts/test_side_service_image.py"]
     triggers: [".github/scripts/side_service_*.py", ".github/scripts/test_side_service_image.py", ".github/actions/side-service-image/action.yml", ".github/workflows/gcp_backend.yml", ".github/workflows/gcp_diarizer.yml", ".github/scripts/worker_image_only.py", "backend/scripts/messaging_operations.py", "backend/scripts/notifications_job_image_only.py", "backend/deploy/messaging/maintenance-job.json", ".github/checks-manifest.yaml"]
@@ -54,6 +82,11 @@ checks:
     triggers: [".github/scripts/worker_image_only.py", ".github/scripts/test_worker_image_only.py", ".github/workflows/gcp_diarizer.yml", ".github/checks-manifest.yaml", "backend/charts/batch-pipeline-worker/**"]
     lanes: ["local", "ci"]
     reason: "SCA-2149: image.digest-only Helm overrides would activate 28 levers over the approved live empty map; execute the guarded image-only primitive against private-runtime and drift fixtures"
+  - id: record-seal-plan-tests
+    command: ["python3", ".github/scripts/test_record_seal_plan.py"]
+    triggers: [".github/scripts/record_seal_plan.py", ".github/scripts/test_record_seal_plan.py", ".github/scripts/worker_image_only.py", ".github/scripts/test_worker_image_only.py", ".github/scripts/admit_producer_proof.py", ".github/workflows/gcp_diarizer.yml", ".github/checks-manifest.yaml"]
+    lanes: ["local", "ci"]
+    reason: "SCA-11128: enforce dry-run-only admission and reviewed worker template bindings"
   - id: worker-env-only-tests
     command: ["python3", ".github/scripts/test_worker_env_only.py"]
     triggers: [".github/scripts/worker_env_only.py", ".github/scripts/worker_env_fixture_inverse.py", ".github/scripts/test_worker_env_only.py", ".github/scripts/worker_image_only.py", ".github/scripts/test_worker_image_only.py", ".github/workflows/gcp_diarizer.yml", ".github/checks-manifest.yaml"]
@@ -273,7 +306,7 @@ checks:
     reason: "K-087 (#29406) routed zero sync uploads. Run declared predicates against the measured 24h shape and verify the excluded route fails."
   - id: feature-flag-registry
     command: ["python3", "scripts/check_feature_flag_registry.py"]
-    triggers: ["config/feature-flags.yaml", "config/feature-flag-registry-baseline.json", "config/feature-flag-admission-baseline.json", "config/feature-flag-registry-rulings.json", "scripts/feature_flag_registry.py", "scripts/check_feature_flag_registry.py", "scripts/test_check_feature_flag_registry.py", "scripts/render_feature_flag_registry.py", "scripts/posthog_flag_sync.py", "scripts/test_posthog_flag_sync.py", "backend/docs/feature-flag-registry.md", "backend/**/*.py", "llm_gateway/**/*.py", "backend-go/**/*.go", "backend/deploy/runtime_env/**", "backend/charts/**", ".github/actions/**/action.yml", ".github/workflows/*prod*.y*ml", "desktop/macos/Desktop/Sources/**/*.swift", "app/lib/**/*.dart", "web/**/*.ts", "web/**/*.tsx", "desktop/windows/src/**/*.ts", "desktop/windows/src/**/*.tsx", ".github/checks-manifest.yaml", ".github/scripts/run_checks.py"]
+    triggers: ["config/feature-flags.yaml", "config/feature-flag-registry-baseline.json", "config/feature-flag-admission-baseline.json", "config/feature-flag-registry-rulings.json", "config/feature-flag-settlements.json", "scripts/render_shadow_expiry.py", "scripts/feature_flag_registry.py", "scripts/check_feature_flag_registry.py", "scripts/test_check_feature_flag_registry.py", "scripts/render_feature_flag_registry.py", "scripts/posthog_flag_sync.py", "scripts/test_posthog_flag_sync.py", "backend/docs/feature-flag-registry.md", "backend/**/*.py", "llm_gateway/**/*.py", "backend-go/**/*.go", "backend/deploy/runtime_env/**", "backend/charts/**", ".github/actions/**/action.yml", ".github/workflows/*prod*.y*ml", "desktop/macos/Desktop/Sources/**/*.swift", "app/lib/**/*.dart", "web/**/*.ts", "web/**/*.tsx", "desktop/windows/src/**/*.ts", "desktop/windows/src/**/*.tsx", ".github/checks-manifest.yaml", ".github/scripts/run_checks.py"]
     lanes: ["local", "ci"]
     reason: "The 2026-09-24 inventory found an incorrect notes-v2 default and missing calendar, memory and JIT gates in the handwritten catalog; code reads and deploy declarations now require reviewed registry entries and a deterministic rendered doc"
   - id: feature-flag-registry-admission
@@ -285,12 +318,12 @@ checks:
     reason: "Dark-code ruling (David 2026-12-18): the Dec 17 OMI_AUTO_FOLDER_ENABLED config_switch merged default-off and an unregistered backend-go flag went unseen; the pre-push tier refuses new fail-closed rows without typed human intent or an executable rollout, non-canonical owners, and unregistered flag reads in the changed files. ci_p90_s is the local wall time (0.5 s) until Hygiene logs record a CI p90"
   - id: feature-flag-registry-fixtures
     command: ["python3", "scripts/test_check_feature_flag_registry.py"]
-    triggers: ["config/feature-flags.yaml", "config/feature-flag-registry-baseline.json", "config/feature-flag-admission-baseline.json", "config/feature-flag-registry-rulings.json", "scripts/feature_flag_registry.py", "scripts/check_feature_flag_registry.py", "scripts/test_check_feature_flag_registry.py", "scripts/report_feature_flag_deadlines.py", "scripts/git_test_env.py", "scripts/render_feature_flag_registry.py", ".github/workflows/feature-flag-deadlines.yml", ".github/scripts/run_checks.py", ".github/checks-manifest.yaml"]
+    triggers: ["config/feature-flags.yaml", "config/feature-flag-registry-baseline.json", "config/feature-flag-admission-baseline.json", "config/feature-flag-registry-rulings.json", "config/feature-flag-settlements.json", "scripts/render_shadow_expiry.py", "scripts/feature_flag_registry.py", "scripts/check_feature_flag_registry.py", "scripts/test_check_feature_flag_registry.py", "scripts/report_feature_flag_deadlines.py", "scripts/git_test_env.py", "scripts/render_feature_flag_registry.py", ".github/workflows/feature-flag-deadlines.yml", ".github/scripts/run_checks.py", ".github/checks-manifest.yaml"]
     lanes: ["local", "ci"]
     reason: "Registry extraction, uniqueness, date warnings, retirement and rendered-doc drift must remain covered by hermetic fixtures"
   - id: posthog-flag-sync-fixtures
     command: ["python3", "scripts/test_posthog_flag_sync.py"]
-    triggers: ["config/feature-flags.yaml", "scripts/posthog_flag_sync.py", "scripts/test_posthog_flag_sync.py", ".github/checks-manifest.yaml"]
+    triggers: ["config/feature-flags.yaml", "backend/config/refused_flag_rules.py", "scripts/posthog_flag_sync.py", "scripts/test_posthog_flag_sync.py", ".github/checks-manifest.yaml"]
     lanes: ["local", "ci"]
     reason: "PostHog sync remains read-only by default and creation may only arm a missing kill switch at zero percent"
   - id: openfoodfacts-robustness-and-coercion-tests
@@ -378,6 +411,11 @@ checks:
     triggers: ["plugins/omi-plugin-sdk/**", "plugins/main.py", "plugins/scripts/check_plugin_boundaries.py", "plugins/test_plugin_boundaries.py"]
     lanes: ["local", "ci"]
     reason: "omi-plugin-sdk stays models-only (its FastAPI helpers were removed July 2026) and the legacy plugins/main.py route surface stays frozen"
+  - id: plugin-log-content
+    command: ["python3", "plugins/test_log_line_contents.py"]
+    triggers: ["plugins/**/*.py", "web/personas-open-source/src/app/api/store-facts/route.ts"]
+    lanes: ["local", "ci"]
+    reason: "plugin log lines carry ids, counts and lengths"
   - id: whoop-measurements-tests
     command: ["python3", "plugins/omi-whoop-app/test_main.py"]
     triggers: ["plugins/omi-whoop-app/**"]
@@ -894,6 +932,21 @@ checks:
     triggers: [".github/scripts/install_gradle_wrapper_distribution.py", ".github/scripts/test_install_gradle_wrapper_distribution.py", "app/android/gradle/wrapper/gradle-wrapper.properties", ".github/checks-manifest.yaml"]
     lanes: ["local", "ci"]
     reason: "Mobile PR Checks run 49860479088 attempt 1 (job 153651667084) failed Android JVM Unit Tests on HTTP 504 fetching gradle-8.14.2-all.zip from the gradle-distributions GitHub release before any test ran, and attempt 2 of the same commit fetched it in 5.5 s and passed; the wrapper's download retries nothing, so the fetch is retried and verified ahead of the build while the build itself is never retried"
+  - id: mobile-log-privacy
+    command: ["python3", "app/scripts/log_privacy_test.py"]
+    triggers: ["app/lib/backend/http/api/conversations.dart", "app/lib/backend/http/api/memories.dart", "app/lib/backend/http/api/phone_calls.dart", "app/lib/backend/http/api/messages.dart", "app/lib/providers/message_provider.dart", "app/lib/pages/onboarding/primary_language/primary_language_widget.dart", "app/lib/main.dart", "app/lib/utils/logger.dart", "app/lib/utils/debugging/non_fatal_reporter.dart", "app/scripts/log_privacy_test.py", ".github/checks-manifest.yaml"]
+    lanes: ["local", "ci"]
+    reason: "PR #29636 fixed diagnostic output containing response data. Check the arguments at the logging sites as well as the formatters."
+  - id: macos-log-privacy
+    command: ["python3", "desktop/macos/scripts/tests/test_log_privacy.py"]
+    triggers: ["desktop/macos/Desktop/Sources/AuthService.swift", "desktop/macos/Desktop/Sources/Auth/AuthService+ErrorLogging.swift", "desktop/macos/Desktop/Sources/AppState/AppState+ListenEvents.swift", "desktop/macos/Desktop/Sources/Chat/AgentRuntimeProcess.swift", "desktop/macos/Desktop/Sources/MainWindow/Pages/ConversationsPage.swift", "desktop/macos/Desktop/Sources/MainWindow/Pages/MemoriesPage.swift", "desktop/macos/Desktop/Sources/MainWindow/Pages/TasksPage.swift", "desktop/macos/Desktop/Sources/ProactiveAssistants/Assistants/Goals/GoalsAIService.swift", "desktop/macos/Desktop/Sources/ProactiveAssistants/Assistants/MemoryExtraction/MemoryAssistant.swift", "desktop/macos/Desktop/Sources/ProactiveAssistants/Services/NotificationService.swift", "desktop/macos/agent/src/adapters/acp.ts", "desktop/macos/scripts/tests/test_log_privacy.py", ".github/checks-manifest.yaml"]
+    lanes: ["local", "ci"]
+    reason: "PR #29636 fixed diagnostic output containing response data. Check the arguments at the logging sites as well as the formatters."
+  - id: ios-exported-system-imports
+    command: ["python3", "app/scripts/verify_ios_system_imports_test.py"]
+    triggers: ["app/scripts/verify_ios_system_imports.py", "app/scripts/verify_ios_system_imports_test.py", "codemagic.yaml", ".github/checks-manifest.yaml"]
+    lanes: ["local", "ci"]
+    reason: "iOS 1898 required AccessorySetupKit on iOS 15.1. Verify both TestFlight publishers check every exported binary for strong imports."
   - id: android-emulator-acceptance-contract
     command: ["python3", "app/scripts/android_startup_smoke_test.py"]
     triggers: ["app/scripts/android_emulator.py", "app/scripts/android_startup_smoke.py", "app/scripts/android_startup_smoke_test.py", ".github/workflows/mobile-app-checks.yml", ".github/checks-manifest.yaml"]
@@ -1391,6 +1444,16 @@ checks:
     triggers: [".github/scripts/check_public_build_contract.py", ".github/scripts/preflight_public_build_config.py", ".github/scripts/preflight_public_build_runtime.py", ".github/scripts/smoke_public_build_browser.py", ".github/scripts/public_build_acceptance_route.py", ".github/scripts/test_check_public_build_contract.py", ".github/scripts/test_public_build_runtime_env_input.py", "web/personas-open-source/src/app/api/social-profile/route.ts"]
     lanes: ["local", "ci"]
     reason: "public-build contract and GitHub variable scope fixtures must remain executable"
+  - id: web-contracts
+    command: ["python3", "scripts/check_web_contracts.py"]
+    triggers: ["web/app/**", "web/admin/**", "web/frontend/src/**", "scripts/check_web_contracts.py", "scripts/test_check_web_contracts.py", ".github/checks-manifest.yaml"]
+    lanes: ["local", "ci"]
+    reason: "retired routes, kernel imports, admin auth boundaries, rollback guesses and DST arithmetic are mechanical contracts"
+  - id: web-contracts-fixtures
+    command: ["python3", "scripts/test_check_web_contracts.py"]
+    triggers: ["web/app/**", "web/admin/**", "web/frontend/src/**", "scripts/check_web_contracts.py", "scripts/test_check_web_contracts.py", ".github/checks-manifest.yaml"]
+    lanes: ["local", "ci"]
+    reason: "verbatim regressions from #22380, #22968 and #22490 plus positive and negative boundary fixtures"
   - id: web-app-checks
     command: ["bash", "web/app/test.sh"]
     triggers: ["web/app/src/**", "web/packages/note-shared/**", "web/app/package.json", "web/app/bun.lock", "web/app/tsconfig.json", "web/app/vitest.config.mts", "web/app/vitest.setup.ts", "web/app/scripts/moonshine-smoke.test.ts", "web/app/test.sh", ".github/checks-manifest.yaml"]
@@ -1534,12 +1597,12 @@ checks:
     lanes: ["local", "ci"]
     local: fast
     ci_p90_s: 2.8
-    reason: "the pipeline doc grew from 40 KB to 773 KB in three months with no budget; index and topic docs carry byte budgets that ratchet down, and every anchor into them must resolve. Fast tier since #29304 hit a 253-byte overage only in CI; ci_p90_s is the slower of two Hygiene runs (2.16 s, 2.76 s; 1.1 s local)"
+    reason: "the pipeline doc grew from 40 KB to 773 KB in three months with no budget; index and topic docs carry byte budgets that ratchet down, and every anchor into them must resolve. PRs and pre-push stop at 95 % of a budget to leave room for queued PRs on the same doc; every other event uses 100 %. Fast tier since #29304 hit a 253-byte overage only in CI; ci_p90_s is the slower of two Hygiene runs (2.16 s, 2.76 s; 1.1 s local)"
   - id: pipeline-docs-tests
     command: ["python3", ".github/scripts/test_check_pipeline_docs.py"]
     triggers: [".github/scripts/check_pipeline_docs.py", ".github/scripts/test_check_pipeline_docs.py", ".github/checks-manifest.yaml"]
     lanes: ["local", "ci"]
-    reason: "budget, index-completeness and anchor rules must keep failing on a fixture that violates each"
+    reason: "budget (95 % PR ceiling, 100 % merge-group cap), index-completeness and anchor rules must keep failing on a fixture that violates each"
   - id: version-prefixed-filename-tests
     command: ["python3", ".github/scripts/test_check_version_prefixed_filenames.py"]
     triggers: [".github/scripts/check_version_prefixed_filenames.py", ".github/scripts/test_check_version_prefixed_filenames.py", ".github/checks-manifest.yaml"]
@@ -1576,6 +1639,8 @@ checks:
     command: ["python3", "backend/scripts/check_test_fidelity_diff.py", "--base", "{base}"]
     triggers: ["backend/tests/**/*.py", "backend/scripts/check_test_fidelity_diff.py"]
     lanes: ["local", "ci"]
+    local: fast
+    ci_p90_s: 0.5
     reason: "#26824 checked a metric by reading Python source. Exercise behavior in new tests and limit patching."
   - id: backend-module-isolation
     command: ["python3", "backend/scripts/check_module_stub_pollution.py", "--files", "{changed_files}", "--check-allowlist-monotonic", "{base}"]
@@ -1681,9 +1746,9 @@ checks:
     reason: "#9843 Rung-0: desktop Swift CI must pin its toolchain and cache on Package.resolved; the pin (version+build+app path) lives only in desktop/macos/ci/xcode-pin.json and the workflow, runner script, and the two Codemagic desktop Swift workflows must agree with it (#12867/#13548 ship-vs-CI divergence class)"
   - id: desktop-windows-ci-contract
     command: ["python3", ".github/scripts/test_desktop_windows_ci_contract.py"]
-    triggers: [".github/workflows/desktop-windows-ci.yml", ".github/scripts/test_desktop_windows_ci_contract.py", ".github/checks-manifest.yaml"]
+    triggers: [".github/workflows/desktop-windows-ci.yml", ".github/scripts/test_desktop_windows_ci_contract.py", "desktop/windows/scripts/check-packaged-login.ps1", "desktop/windows/scripts/check-upgrade-profile.py", ".github/checks-manifest.yaml"]
     lanes: ["local", "ci"]
-    reason: "PR #11447: Linux Electron package smoke retries transient postinstall downloads without masking persistent failures"
+    reason: "PR #11447: retry transient Linux downloads. #10738 and #10849: verify installed Windows startup and upgrade before artifact upload."
   - id: firestore-schema-queue-tests
     command: ["python3", ".github/scripts/test_firestore_schema_queue.py"]
     triggers: [".github/workflows/gcp_firestore_indexes.yml", ".github/scripts/check-deployment-concurrency.py", ".github/scripts/test_firestore_schema_queue.py", "backend/scripts/firestore_workflow_policy.py", ".github/checks-manifest.yaml"]
@@ -1696,9 +1761,14 @@ checks:
     reason: "SCA-9202 (2026-12-18): Mobile App Checks no longer runs in the merge queue (no ruleset requires it) and supplies exact-SHA release evidence from a SHA-keyed, never-cancelled main push run, keeping workflow_dispatch for manual re-minting; desktop-swift-ci still keeps unfiltered per-SHA push evidence"
   - id: mobile-ci-infra-guards
     command: ["python3", ".github/scripts/test_mobile_ci_infra_guards.py"]
-    triggers: [".github/workflows/*.yml", ".github/workflows/*.yaml", ".github/actions/detect-changes/action.yml", ".github/scripts/install_android_ndk.py", ".github/scripts/test_mobile_ci_infra_guards.py", ".github/scripts/test_install_android_ndk.py", ".github/scripts/install_gradle_wrapper_distribution.py", ".github/scripts/test_install_gradle_wrapper_distribution.py", "app/android/app/build.gradle", ".github/checks-manifest.yaml"]
+    triggers: [".github/workflows/*.yml", ".github/workflows/*.yaml", ".github/actions/*/action.yml", ".github/scripts/install_android_ndk.py", ".github/scripts/test_mobile_ci_infra_guards.py", ".github/scripts/verify_mobile_release_admission.py", ".github/scripts/test_verify_mobile_release_admission.py", ".github/scripts/prepare_mobile_patch.py", ".github/scripts/test_install_android_ndk.py", ".github/scripts/install_gradle_wrapper_distribution.py", ".github/scripts/test_install_gradle_wrapper_distribution.py", "app/android/app/build.gradle", ".github/checks-manifest.yaml"]
     lanes: ["local", "ci"]
     reason: "2026-10-21 infra flakes: every Gradle-configuring mobile job auto-downloaded the pinned NDK inside Gradle configure with no retry (corrupt dl.google.com archive, runs 39506049904/39469917718/39626150998), and iOS Compile Check's 40-min ceiling sat below the measured cold path (39:25 real steps + ~1 min post-job cache save, run 39634604539 attempt 1); the NDK pin must stay equal to build.gradle's fallback, be preinstalled through install_android_ndk.py under one cache writer, and the iOS ceiling must stay above the cold path. 2026-12-13: the moving subosito/flutter-action v2 tag is briefly unresolved on each release (Repo Checks/Formatting and Mobile PR Checks failed in action setup, 49169047347/49169047549 attempt 1), so every use must name a full commit SHA"
+  - id: select-dart-tests
+    command: ["python3", ".github/scripts/test_select_dart_tests.py"]
+    triggers: [".github/scripts/select_dart_tests.py", ".github/scripts/test_select_dart_tests.py", ".github/checks-manifest.yaml"]
+    lanes: ["local", "ci"]
+    reason: "SCA-9202: pull requests run only the Dart tests their diff can reach, so the selector must widen to the whole suite on packages, generated code, shared helpers, unknown paths, its kill switch or its own failure"
   - id: mobile-ci-ndk-installer
     command: ["python3", ".github/scripts/test_install_android_ndk.py"]
     triggers: [".github/scripts/install_android_ndk.py", ".github/scripts/test_install_android_ndk.py", ".github/workflows/mobile-app-checks.yml", ".github/checks-manifest.yaml"]
@@ -1761,7 +1831,7 @@ checks:
     reason: "the local desktop release rehearsal must remain manual, exact-failed-build-bound, credential-safe, and incapable of publishing or changing a release channel"
   - id: mobile-internal-build-cadence
     command: ["python3", ".github/scripts/test_dispatch_mobile_internal_builds.py"]
-    triggers: [".github/scripts/dispatch_mobile_internal_builds.py", ".github/scripts/test_dispatch_mobile_internal_builds.py", ".github/workflows/mobile_internal_build.yml", "codemagic.yaml", "app/scripts/checkout_release_source_pin.sh", ".github/checks-manifest.yaml"]
+    triggers: [".github/scripts/dispatch_mobile_internal_builds.py", ".github/scripts/test_dispatch_mobile_internal_builds.py", ".github/workflows/mobile_internal_build.yml", ".github/workflows/android_internal_build.yml", "codemagic.yaml", "app/scripts/checkout_release_source_pin.sh", ".github/checks-manifest.yaml"]
     lanes: ["local", "ci"]
     reason: "internal mobile builds are dispatched on a cadence, so who gets an instant build and when the batch fires must stay pinned rather than drift back to build-per-merge"
   - id: play-internal-publish-contract
@@ -1769,6 +1839,16 @@ checks:
     triggers: ["app/scripts/play_internal_publish.py", "app/scripts/play_internal_publish_test.py", "codemagic.yaml", ".github/checks-manifest.yaml"]
     lanes: ["local", "ci"]
     reason: "Play flipped changesNotSentForReview five times by 2026-11-21; android-internal-auto publishes without it and retries held only on Play's held instruction, recording the mode for the dispatcher"
+  - id: android-resign-contract
+    command: ["python3", ".github/scripts/test_resign_codemagic_bundle.py"]
+    triggers: [".github/scripts/resign_codemagic_bundle.py", ".github/scripts/test_resign_codemagic_bundle.py", ".github/scripts/codemagic_cli_requirements.txt", ".github/workflows/android_resign_upload.yml", ".github/checks-manifest.yaml"]
+    lanes: ["local", "ci"]
+    reason: "the re-sign run holds the Play upload key in a public repository, so its main-only start, off-by-default upload, content comparison, full fingerprint check and key cleanup must stay pinned"
+  - id: android-upload-key-copy-contract
+    command: ["python3", ".github/scripts/test_copy_upload_key.py"]
+    triggers: [".github/scripts/copy_upload_key.py", ".github/scripts/test_copy_upload_key.py", ".github/scripts/resign_codemagic_bundle.py", ".github/scripts/test_resign_codemagic_bundle.py", ".github/workflows/android_upload_key_copy.yml", ".github/checks-manifest.yaml"]
+    lanes: ["local", "ci"]
+    reason: "the one-time copy handles the Play upload key in a public repository, so its production approval, main-only start, certificate check before any write, cleanup and silent logs must stay pinned until it is removed"
   - id: mobile-distribution-contract
     command: ["python3", ".github/scripts/test_mobile_distribution.py"]
     triggers: [".github/scripts/mobile_distribution.py", ".github/scripts/test_mobile_distribution.py", ".github/scripts/dispatch_mobile_internal_builds.py", ".github/scripts/test_dispatch_mobile_internal_builds.py", "codemagic.yaml", ".github/checks-manifest.yaml"]
@@ -2034,7 +2114,7 @@ checks:
     reason: "#9991 keeps backend deploy source selection bound to one successful main Release Eligibility proof"
   - id: backend-deploy-source-admission-fixtures
     command: ["python3", ".github/scripts/test_check_backend_deploy_source_admission.py"]
-    triggers: [".github/workflows/gcp_backend.yml", ".github/workflows/gcp_backend_auto_dev.yml", ".github/actions/deploy-backend-stack/**", ".github/actions/firestore-readiness/**", ".github/scripts/verify_backend_release_admission.py", ".github/scripts/verify_auto_backend_release_admission.py", ".github/scripts/check_backend_deploy_source_admission.py", ".github/scripts/test_check_backend_deploy_source_admission.py", ".github/scripts/test_verify_auto_backend_release_admission.py", ".github/scripts/workflow_composite_contract.py", ".github/checks-manifest.yaml"]
+    triggers: [".github/workflows/gcp_backend.yml", ".github/workflows/gcp_backend_auto_dev.yml", ".github/actions/deploy-backend-stack/**", ".github/actions/firestore-readiness/**", ".github/scripts/verify_backend_release_admission.py", ".github/scripts/verify_auto_backend_release_admission.py", ".github/scripts/workerd_*.py", ".github/scripts/check_backend_deploy_source_admission.py", ".github/scripts/test_check_backend_deploy_source_admission.py", ".github/scripts/test_verify_auto_backend_release_admission.py", ".github/scripts/workflow_composite_contract.py", ".github/checks-manifest.yaml"]
     lanes: ["local", "ci"]
     reason: "#9991 mutation-tests workflow-run event, result, branch, SHA, repository, and manual proof drift"
   - id: pushd-release-fixtures
@@ -2072,6 +2152,11 @@ checks:
     triggers: [".github/workflows/backend-go-checks.yml", ".github/scripts/test_backend_go_gate.py", ".github/checks-manifest.yaml"]
     lanes: ["local", "ci"]
     reason: "SCA-8664: 47 merge groups in a row failed make check on 2026-12-12 and merged anyway because Backend Go Checks was path-filtered and so could not be required; the Backend Go gate job must report on every pull request and merge group and pass only on a real make check pass or a decided out-of-scope change"
+  - id: backend-go-test-cache
+    command: ["python3", "backend-go/scripts/test_go_test_cache.py"]
+    triggers: ["backend-go/scripts/package_sets.py", "backend-go/scripts/content_mtimes.py", "backend-go/scripts/test_go_test_cache.py", "backend-go/Makefile", "backend-go/**/*.go", ".github/checks-manifest.yaml"]
+    lanes: ["local", "ci"]
+    reason: "SCA-9202: go replays a cached test pass without seeing service state, child processes or files outside the module, so every package that uses one must stay in the set that always runs"
   - id: backend-go-dockerignore-sources
     command: ["python3", "backend-go/scripts/check-dockerignore.py"]
     triggers: ["backend-go/**", ".dockerignore", "backend/utils/stt/assets/**", ".github/checks-manifest.yaml"]
@@ -2334,6 +2419,11 @@ checks:
     triggers: ["plugins/oauth/**", ".github/checks-manifest.yaml"]
     lanes: ["local", "ci"]
     reason: "oauth notion-crm callback used the raw uid as OAuth state, letting an attacker bind their own Notion grant under a victim uid (login CSRF); state must be HMAC-signed at issuance and verified before the token exchange"
+  - id: plugin-notion-crm-delivery-auth-tests
+    command: ["bash", "scripts/run-plugin-notion-crm-tests.sh"]
+    triggers: ["plugins/oauth/**", "plugins/plugin_transport_wire.py", "backend/utils/plugin_transport.py", "scripts/run-plugin-notion-crm-tests.sh", ".github/checks-manifest.yaml"]
+    lanes: ["local", "ci"]
+    reason: "the Notion CRM conversation webhook must bind its write to a verified Plugin Transport v2 delivery credential in enforce mode and only accept a counted legacy unsigned call in transition mode"
   - id: hive-update-task-status-tests
     command: ["python3", "plugins/omi-hive-app/test_update_task_status.py"]
     triggers: ["plugins/omi-hive-app/**", ".github/checks-manifest.yaml"]
@@ -2544,6 +2634,19 @@ checks:
     triggers: ["backend/**/*.py", "backend/scripts/fixtures_python_ci_guards.json", ".github/checks-manifest.yaml"]
     lanes: ["local", "ci"]
     reason: "PR 28423/SCA-5050: normalize datetime operands at UTC age and day boundaries"
+  - id: company-metrics-guard
+    command: ["python3", ".github/scripts/check_company_metrics.py", "--base", "{base}", "--head", "{head}", "--pr-body-file", "{pr_body_file}"]
+    triggers: ["all"]
+    lanes: ["local", "ci"]
+    local: fast
+    ci_p90_s: 0.5
+    requires_pr_body: true
+    reason: "Dec 24 2026 audit: company figures had reached public PR text; reject them in the title, body, commit messages and added lines"
+  - id: company-metrics-guard-tests
+    command: ["python3", ".github/scripts/test_check_company_metrics.py"]
+    triggers: [".github/scripts/check_company_metrics.py", ".github/scripts/test_check_company_metrics.py", ".github/scripts/check_prose_hold.py", ".github/checks-manifest.yaml"]
+    lanes: ["local", "ci"]
+    reason: "Verify the company-metrics patterns, exempt paths, waiver and figure-free output"
   - id: prose-hold-guard
     command: ["python3", ".github/scripts/check_prose_hold.py", "--pr-body-file", "{pr_body_file}"]
     triggers: ["all"]

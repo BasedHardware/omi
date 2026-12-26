@@ -242,6 +242,7 @@ class World:
 
         pc = process_conversation
         monkeypatch.setattr(pc.conversation_capture, 'canonical_conversation_fields', lambda *a, **k: {})
+        monkeypatch.setattr(pc, 'replaceable', lambda *a: None)
         monkeypatch.setattr(pc, 'emit_product_event', lambda **k: self.events.append(('event', k['event'])))
         monkeypatch.setattr(pc, 'delete_action_item_vectors_batch', lambda uid, ids: self.events.append(('unvec', ids)))
         monkeypatch.setattr(pc, 'upsert_action_item_vectors_batch', self._upsert_vectors)
@@ -340,6 +341,20 @@ def test_n_reprocesses_with_llm_casing_and_punctuation_noise_still_deliver_once(
 
     assert sorted(world.external) == sorted([BUDGET, NOTES])
     assert sorted(world.ids().values()) == first_ids
+
+
+@pytest.mark.parametrize('app', ['todoist', 'google_tasks', 'asana', 'clickup'])
+def test_a_reprocess_keeps_the_link_to_the_task_in_the_app(world, app):
+    """The export marker alone keeps the task from being sent again, so a lost link would never come back."""
+    world.default_app = app
+    world.process('conv-1', [_item(BUDGET)])
+    [task_id] = world.store.tasks()
+    # What a newer server keeps with the link, this one has to leave as it is.
+    world.store.docs[f'users/{UID}/action_items/{task_id}']['external_seen'] = {'title': BUDGET, 'done': False}
+    world.process('conv-1', [_item(BUDGET), _item(NOTES)])
+    row = world.store.tasks()[task_id]
+    assert (row['exported'], row['export_platform'], row['external_task_id']) == (True, app, 'ext-1')
+    assert row['external_seen'] == {'title': BUDGET, 'done': False}
 
 
 def test_already_exported_tasks_are_left_out_of_delivery_on_reprocess(world, monkeypatch):
@@ -935,3 +950,22 @@ def test_telemetry_is_bounded_and_carries_no_ids_or_text(monkeypatch, caplog):
     text = caplog.text
     assert 'event=action_item_identity' in text
     assert not any(secret in text for secret in ('secret-id', 'Call mom', 'Pay rent', 'Buy milk'))
+
+
+@pytest.mark.parametrize(
+    'trigger', [ProcessingTrigger.CAPTURE_END, ProcessingTrigger.SYNC_UPDATE, ProcessingTrigger.FIRST_OPEN]
+)
+def test_a_quiet_repair_makes_no_tasks_and_leaves_the_existing_ones(world, trigger):
+    due = datetime.now(timezone.utc) + timedelta(days=1)
+    world.process('conv-1', [_item(BUDGET, due)])
+    before = deepcopy(world.store.docs)
+    world.reminders.clear()
+    world.external.clear()
+    card = _conversation('conv-1', [_item(BUDGET, due + timedelta(days=1)), _item(VENUE, due)])
+    card.v3_quiet_repair = True
+    process_conversation._save_action_items(UID, card, [], trigger)
+    world.drain()
+    assert world.store.docs == before
+    assert not world.external and not world.reminders and not world.apple_pushes
+    # The notes still list what was said, dates included. The phone sets reminders from saved tasks only.
+    assert [item.due_at for item in card.structured.action_items] == [due + timedelta(days=1), due]

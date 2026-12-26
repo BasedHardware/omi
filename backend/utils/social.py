@@ -3,12 +3,14 @@
 import asyncio
 import os
 from datetime import datetime, timezone
+from functools import partial
 from typing import Dict, Any, Callable, List, Awaitable, cast
 from urllib.parse import quote
 
 from pydantic import BaseModel
 from ulid import ULID
 
+from database.account_deletion_marker import account_deletion_blocks_user_work
 from database.apps import (
     claim_username,
     username_owner_db,
@@ -16,6 +18,8 @@ from database.apps import (
     get_persona_by_username_twitter_handle_db,
     invalidate_public_approved_apps_cache,
 )
+from database.persona_sources import save_persona_edit
+from models.persona_sources import text_key
 import httpx
 
 from utils.llm.persona import generate_twitter_persona_prompt
@@ -201,8 +205,18 @@ async def upsert_persona_from_twitter_profile(username: str, handle: str, uid: s
     existing = await run_blocking(db_executor, get_persona_by_username_twitter_handle_db, username, canonical_handle)
     if existing is None and canonical_handle != handle:
         existing = await run_blocking(db_executor, get_persona_by_username_twitter_handle_db, username, handle)
+    if existing is not None:
+        existing_uid = existing.get('uid')
+        if isinstance(existing_uid, str) and existing_uid.strip():
+            try:
+                if await run_blocking(db_executor, account_deletion_blocks_user_work, existing_uid):
+                    existing = None
+            except Exception:
+                return None
     if existing is not None and existing.get('uid') != uid:
         return None
+    # This publishes an existing private persona. The write decides whether its description is replaced too.
+    publishes = existing is not None and bool(existing.get('private'))
     persona = _create_or_update_persona(profile, username, uid, existing)
 
     # Generate persona prompt from tweets
@@ -212,12 +226,6 @@ async def upsert_persona_from_twitter_profile(username: str, handle: str, uid: s
     )
     persona['persona_prompt'] = persona_prompt
 
-    # Save persona to database
-    fields = (
-        persona
-        if existing is None
-        else {key: persona[key] for key in ('twitter', 'status', 'approved', 'private', 'persona_prompt')}
-    )
     # A name another account's persona holds writes nothing: checked before the persona write.
     owner = await run_blocking(db_executor, username_owner_db, username)
     if owner is not None and owner != uid:
@@ -225,9 +233,31 @@ async def upsert_persona_from_twitter_profile(username: str, handle: str, uid: s
     # Takes the latch before the persona write; raises ValueError('username_taken') if another
     # account's claim got there first, so a concurrent loser writes no persona.
     await run_blocking(db_executor, claim_username, username, uid)
-    if not await run_blocking(
-        db_executor, save_verified_twitter_persona, uid, persona['id'], fields, create=existing is None
-    ):
+    # Save persona to database
+    if existing is None:
+        fields = {
+            **persona,
+            'private_sources': 'public_only',
+            'safe_description': text_key(persona['description']),
+        }
+        saved = await run_blocking(db_executor, save_verified_twitter_persona, uid, persona['id'], fields, create=True)
+    else:
+        saved = await run_blocking(
+            db_executor,
+            partial(
+                save_persona_edit,
+                persona['id'],
+                uid,
+                {key: persona[key] for key in ('twitter', 'status', 'approved', 'private')},
+                generated={
+                    'persona_prompt': persona_prompt,
+                    **({'description': profile.desc} if publishes else {}),
+                },
+                built_with='posts',
+                connect='twitter',
+            ),
+        )
+    if not saved:
         return None
     await run_blocking(db_executor, invalidate_public_approved_apps_cache)
 
