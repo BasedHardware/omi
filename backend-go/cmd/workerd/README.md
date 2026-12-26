@@ -14,7 +14,7 @@ Postgres migration checksums. The separate metrics listener serves `GET /metrics
 private scraper. Its stranded gauges count due jobs this replica cannot claim and give the
 age of the oldest. Compare across replicas before concluding that a job has no capable worker.
 A gauge whose database read fails or times out is left out of that scrape while every other
-metric is still served, and the session custody owner counts and customer-wait gauges come
+metric is still served, and the unpublished-session counts and customer-wait gauges come
 from a once-a-minute pass, never from the scrape itself.
 
 SIGTERM or SIGINT stops the listeners and calls `Workers.Stop` within the process shutdown
@@ -607,7 +607,7 @@ the listener's acceptance and acknowledgement conditions.
 The endpoint depends on Lane B's queue-only operation and read-only marker reader. See
 [the deletion rollout](../../docs/account-deletion-erase.md) for activation and rollback.
 
-## Audio, custody and age metrics (SCA-10339)
+## Audio, publication and age metrics (SCA-10339)
 
 Counters count once per committed row change, after commit: a repeated upload, a duplicate
 settle, a replayed receipt and a repeated expiry sweep add nothing. A process that dies between
@@ -628,10 +628,7 @@ a Go term.
 | `omi_go_batch_held_audio_seconds`, `omi_go_batch_held_audio_truncated` | none | Leader only. Seconds parked for allowance or funding; a lower bound while truncated is 1 (500,000 rows read). |
 | `omi_go_batch_oldest_age_seconds` | `stage` (unpublished_session, ready_chunk, held_chunk) | Leader only. Age of the oldest session the publisher owes, oldest claimable pending chunk, and oldest held chunk. 0 when none waits. |
 | `omi_go_batch_age_observed_at_seconds`, `omi_go_batch_age_samples_total{outcome}` | | Leader only. Time of the last good age sample, and attempts. The age series disappear after three minutes without a sample. |
-| `omi_go_batch_sampler_leader` | none | 1 on the one replica holding the Postgres advisory lock (keys 1651733353, 1) that runs the custody and age passes. |
-| `omi_go_batch_custody_passes_total` | `outcome` (ok, error) | Custody passes. Leader only. |
-| `omi_go_batch_custody_last_success_timestamp_seconds`, `omi_go_batch_custody_pass_duration_seconds` | none | Last good pass. The two owner gauges above are withdrawn 15 minutes after it. |
+| `omi_go_batch_sampler_leader` | none | 1 on the one replica holding the Postgres advisory lock (keys 1651733353, 1) that runs the publication and age samples. |
+| `omi_go_batch_unpublished_sessions_over_1h` | `step` (create, update) | Sessions waiting over an hour for publication. |
 
-`CustodyCounts` walks outstanding chunks and unlinked sessions in pages of 5,000 rows by index,
-merging owner sets, and fails with an error beyond 1,200 pages (six million rows) instead of
-undercounting. The age queries are index range reads that stop at their first match.
+The age queries are index range reads that stop at their first match.

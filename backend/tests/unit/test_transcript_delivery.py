@@ -53,7 +53,13 @@ def rows(monkeypatch):
         }
     )
     monkeypatch.setattr(source, 'get_data_plane_firestore_client', lambda: Reference(rows))
-    monkeypatch.setattr(source, 'run_in_transaction', lambda client, fn, *args: fn(rows, *args))
+
+    def transaction(client, *, max_attempts, read_only):
+        assert read_only and max_attempts == 1
+        return rows
+
+    monkeypatch.setattr(Reference, 'transaction', transaction, raising=False)
+    monkeypatch.setattr(source.firestore, 'transactional', lambda fn: fn)
     monkeypatch.setattr(source.history_gate, 'hides', lambda uid, row: False)
     return rows
 
@@ -146,7 +152,7 @@ def realtime_checks():
 @pytest.mark.parametrize('second', ['ready', 'missing', 'blocked'])
 def test_first_live_check_uses_one_fresh_snapshot(rows, monkeypatch, first, second):
     calls = []
-    real = source.run_in_transaction
+    real = source._read_snapshot
     before = realtime_checks()
     original = rows.pop(CARD)
     if first == 'no_status':
@@ -164,7 +170,7 @@ def test_first_live_check_uses_one_fresh_snapshot(rows, monkeypatch, first, seco
                 rows[OWNER + '/deleted_conversations/card'] = {}
         return real(*args)
 
-    monkeypatch.setattr(source, 'run_in_transaction', run)
+    monkeypatch.setattr(source, '_read_snapshot', run)
     pause = MagicMock()
     monkeypatch.setattr(source.time, 'sleep', pause)
     assert source.allowed('owner', 'card', SESSION, realtime=True) is (second == 'ready')
@@ -231,3 +237,112 @@ def test_missing_identifier_and_inactive_owner(rows):
     assert not source.allowed('owner', None, realtime=True)
     rows[OWNER]['deleted'] = True
     assert not source.allowed('owner', 'card', realtime=True)
+
+
+@pytest.mark.parametrize('lineage', ['v3', 'merge', 'earlier', 'sync', 'nested'])
+@pytest.mark.parametrize(
+    'block',
+    ['marker', 'cut', 'pending', 'private', 'e2ee', 'transfer', 'missing', 'untrusted', 'lock', 'cycle', 'none'],
+)
+def test_backing_sources_for_created_and_summary(rows, monkeypatch, lineage, block):
+    card = rows[CARD]
+    path = OWNER + '/conversations/sound'
+    rows[path] = {'status': 'completed', 'recording': lineage in ('v3', 'nested')}
+    if lineage in ('v3', 'nested'):
+        card.update(v3_derived=True, v3_recording_ids=['sound' if lineage == 'v3' else 'other'])
+    elif lineage == 'sync':
+        card['sync_merged_from'] = ['sound']
+    else:
+        card['external_data']['merge_metadata'] = {
+            'source_conversation_ids': ['other' if lineage == 'earlier' else 'sound'],
+            'earlier_source_ids': ['sound'] if lineage == 'earlier' else [],
+        }
+    rows[OWNER + '/conversations/other'] = {
+        'status': 'completed',
+        'sync_merged_from': ['sound'] if lineage == 'nested' else [],
+    }
+    if block == 'missing':
+        del rows[path]
+    elif block == 'marker':
+        rows[OWNER + '/deleted_conversations/sound'] = {}
+    elif block == 'untrusted':
+        monkeypatch.setattr(source.media_disclosure.pairing, 'resolve_pairing_anchor', lambda *a, **k: None)
+        rows[path]['capture_time_trust'] = 'untrusted'
+    else:
+        rows[path].update(
+            {
+                'cut': {'deleted_spans': [{}]},
+                'pending': {'send_blocked_spans': [{}]},
+                'private': {'data_protection_level': 'private'},
+                'e2ee': {'data_protection_level': 'e2ee'},
+                'transfer': {'v3_claims_transferred_to': 'other'},
+                'lock': {'is_locked': True},
+                'cycle': {'sync_merged_from': ['card']},
+                'none': {},
+            }[block]
+        )
+    assert source.allowed('owner', 'card') is (block == 'none')
+    assert source.summary_allowed('owner', {'conversation_refs': [{'id': 'card'}]}) is (block == 'none')
+
+
+@pytest.mark.parametrize(
+    'fields',
+    [
+        {'data_protection_level': 'e2ee'},
+        {'data_protection_level': 'private'},
+        {'v3_claims_transferred_to': 'another'},
+        {'capture_time_trust': 'untrusted'},
+        {'v3_derived': True},
+        {'sync_merged_from': ['bad/id']},
+        {'sync_bridge_pending': {'curated': True}},
+    ],
+)
+def test_direct_source_policy_on_every_attempt(rows, monkeypatch, fields):
+    monkeypatch.setattr(source.media_disclosure.pairing, 'resolve_pairing_anchor', lambda *a, **k: None)
+    rows[CARD].update(fields)
+    assert not source.allowed('owner', 'card', realtime=True)
+    assert not source.allowed('owner', 'card')
+
+
+def test_completed_minimum_and_unknown_recap_origin(rows):
+    rows[CARD]['home_hidden_reason'] = 'below_word_minimum'
+    assert not source.allowed('owner', 'card')
+    assert source.allowed('owner', 'card', realtime=True)
+    for summary in ({}, None, {'conversation_refs': [{}]}, {'conversation_refs': [{'id': 'card'}, {'id': []}]}):
+        assert not source.summary_allowed('owner', summary)
+
+
+def test_history_read_after_snapshot(rows, monkeypatch):
+    from database._client import in_transaction_body
+
+    calls = []
+    monkeypatch.setattr(source.history_gate, 'hides', lambda *_: calls.append(in_transaction_body()) or False)
+    assert source.allowed('owner', 'card')
+    assert calls == [False]
+
+
+def test_pairing_evaluated_with_owner_snapshot(rows, monkeypatch):
+    from datetime import datetime, timedelta, timezone
+
+    started = datetime(2026, 1, 2, tzinfo=timezone.utc)
+    rows[CARD].update(capture_time_trust='untrusted', started_at=started, finished_at=started + timedelta(seconds=60))
+    external_read = MagicMock(side_effect=AssertionError)
+    monkeypatch.setattr(source.pre_pairing_quarantine, 'resolve_pairing_anchor', external_read)
+    rows[OWNER]['first_device_paired_at'] = started - timedelta(days=1)
+    assert source.allowed('owner', 'card', realtime=True)
+    rows[OWNER]['first_device_paired_at'] = started + timedelta(days=1)
+    assert not source.allowed('owner', 'card', realtime=True)
+    external_read.assert_not_called()
+
+
+def test_folded_source_only_valid_for_its_own_survivor(rows):
+    rows[CARD]['sync_merged_from'] = ['donor']
+    donor = OWNER + '/conversations/donor'
+    rows[donor] = {'status': 'completed', 'deleted': True, 'discarded': True, 'sync_merged_into': 'card'}
+    assert source.allowed('owner', 'card')
+    assert not source.allowed('owner', 'donor')
+    rows[donor]['sync_merged_into'] = 'different'
+    assert not source.allowed('owner', 'card')
+    rows[donor]['sync_merged_into'] = 'card'
+    rows[OWNER + '/deleted_conversations/donor'] = {}
+    assert not source.allowed('owner', 'card')

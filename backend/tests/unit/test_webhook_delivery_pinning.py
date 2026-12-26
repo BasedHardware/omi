@@ -29,6 +29,7 @@ def delivery(monkeypatch):
     monkeypatch.setattr(webhooks.asyncio, 'sleep', AsyncMock())
     monkeypatch.setattr("utils.conversations.transcript_delivery.allowed", lambda *_: True)
     monkeypatch.setattr("utils.conversations.transcript_delivery.account_allowed", lambda *_: True)
+    monkeypatch.setattr("utils.conversations.transcript_delivery.summary_allowed", lambda *_: True)
     monkeypatch.setattr(webhooks, 'deleted_ids', lambda uid, ids: set())
     monkeypatch.setattr(webhooks, 'enqueue_dev_webhook_dlq', MagicMock())
     monkeypatch.setattr(webhooks, 'user_webhook_status_db', MagicMock(return_value=True))

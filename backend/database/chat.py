@@ -26,6 +26,7 @@ from database.firestore_index_registry import (
 CURRENT_CHAT_SESSION_SCAN_LIMIT = 200
 
 from models.chat import Message
+from models.pre_pairing_quarantine import is_pre_pairing_quarantined
 from utils import encryption
 from utils.other.list_budget import ListReadBudget, ListReadBudgetExhausted, budgeted_stream_list
 from utils.other.portability_read import (
@@ -199,7 +200,12 @@ def add_message(
     user_ref = db.collection('users').document(uid)
     messages = user_ref.collection('messages')
     message_ref = messages.document(document_id) if document_id else messages.document()
-    set_for_account(uid, message_ref, message_data, client=db, create=True, during_grace=True)
+    try:
+        set_for_account(uid, message_ref, message_data, client=db, create=True, during_grace=True)
+    except AlreadyExists:
+        # The client sends an unanswered create again. An id made for this call can only be our own row.
+        if document_id and (message_ref.get().to_dict() or {}).get('id') != message_data.get('id'):
+            raise
     if message_data.get('sender') == 'human' and message_data.get('plugin_id', message_data.get('app_id')) == 'mentor':
         from database.proactivity_producers import record_mentor_reply
 
@@ -454,8 +460,7 @@ def get_app_messages(
     doc_refs = [conversations_ref.document(str(conversation_id)) for conversation_id in conversations_id]
     docs = db.get_all(doc_refs)
     for doc in docs:
-        if doc.exists:
-            conversation: Dict[str, Any] = typed_message_document(doc)
+        if doc.exists and not is_pre_pairing_quarantined(conversation := typed_message_document(doc)):
             conversations[doc.id] = conversation
 
     # Attach conversations to messages
@@ -566,8 +571,7 @@ def get_messages(
     doc_refs = [conversations_ref.document(str(conversation_id)) for conversation_id in conversations_id]
     docs = db.get_all(doc_refs)
     for doc in docs:
-        if doc.exists:
-            conversation: Dict[str, Any] = typed_message_document(doc)
+        if doc.exists and not is_pre_pairing_quarantined(conversation := typed_message_document(doc)):
             conversations[doc.id] = conversation
 
     # Attach conversations to messages

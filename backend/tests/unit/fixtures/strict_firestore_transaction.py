@@ -40,6 +40,8 @@ from google.cloud.firestore_v1.base_query import FieldFilter, Or
 from google.cloud.firestore_v1.transforms import SERVER_TIMESTAMP, Increment
 from google.cloud.firestore_v1.field_path import FieldPath
 
+from models.pre_pairing_quarantine import PAIRING_READ_FIELDS, WITHHELD_FIELDS
+
 
 class ReadAfterWriteError(RuntimeError):
     """Raised when a transaction performs a read after staging a write."""
@@ -108,6 +110,14 @@ _CUT_FIELDS = [
     'v3_audio_purge_pending',
     'v3_audio_erased',
 ]
+
+# An undo reads the marks of what its change names (review_change_sources.without_marked);
+# test_early_recording_undo_emulator.py proves these reads.
+_EARLY_RECORDING_FIELDS = (
+    [*PAIRING_READ_FIELDS],
+    [*PAIRING_READ_FIELDS, 'conversation_id'],
+    [*WITHHELD_FIELDS],
+)
 
 _SUPPORTED_OPERATIONS = (
     'document get/create, transaction-bound document get, transaction create/set/update/delete, bounded equality id queries, '
@@ -319,6 +329,7 @@ class StrictFirestoreDocument:
                     'sync_merged_from',
                     'sync_merged_into',
                     'status',
+                    'merge_target_job_id',
                     'sync_batch_session_id',
                     'finished_at',
                     'v3_derived',
@@ -426,6 +437,7 @@ class StrictFirestoreDocument:
                     'home_hidden_reason',
                     'finished_at',
                 ],
+                *_EARLY_RECORDING_FIELDS,
             ):
                 raise UnsupportedFirestoreOperationError(
                     "only privacy, folder membership, language, episode visibility and speaker-evidence projections "
@@ -725,7 +737,12 @@ class StrictFirestoreTransaction:
             elif ref.path[0] == 'batch_pipeline_privacy' and len(ref.path) == 2 and data == {'go_batch_custody': True}:
                 # The Go enrollment marker merges one scalar into existing revocation state.
                 self._database.rows.setdefault(ref.path, {}).update(payload)
-            elif ref.path[0] in ('conversation_erasure_jobs', 'session_audio_purge_jobs') and len(ref.path) == 2:
+            elif len(ref.path) == 2 and ref.path[0] in (
+                'conversation_batch_purge_jobs',
+                'conversation_erasure_jobs',
+                'conversation_partial_erasure_jobs',
+                'session_audio_purge_jobs',
+            ):
                 # A delete's obligation merges flat fields into any earlier arm.
                 self._database.rows.setdefault(ref.path, {}).update(deepcopy(payload))
             elif ref.path[0] == 'users' and len(ref.path) == 2:
@@ -865,6 +882,7 @@ class StrictFirestore:
             ['v3_pending', 'v3_pending_since'],
             ['id'],
             _CUT_FIELDS,
+            *_EARLY_RECORDING_FIELDS,
         ):
             raise UnsupportedFirestoreOperationError('unsupported BatchGet field mask')
         snapshots = []

@@ -59,15 +59,12 @@ func (s store) acquire(ctx context.Context, j job) (string, error) {
 	var raw [16]byte
 	rand.Read(raw[:])
 	token := hex.EncodeToString(raw[:])
-	reply, err := s.Redis.Do(ctx, "SET", s.key(j), token, "NX", "EX", "1800")
+	claimed, err := s.Redis.Claim(ctx, s.key(j), token, 30*time.Minute)
 	if err != nil {
 		return "", err
 	}
-	if reply.Nil {
+	if !claimed {
 		return "", errLocked
-	}
-	if reply.Str != "OK" {
-		return "", errRetry
 	}
 	return token, nil
 }

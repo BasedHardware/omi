@@ -7,6 +7,7 @@ from typing import TypeVar
 
 from database.conversation_markers import BATCH_READ_SECONDS, ConversationMarkersUnavailable, deleted_ids
 from database.firestore_retry import FIRESTORE_NO_RETRY
+from models.pre_pairing_quarantine import QUARANTINE_FIELD, is_pre_pairing_quarantined
 
 T = TypeVar('T')
 
@@ -254,13 +255,16 @@ def _source_removed(uid: str, named: set[str], mentioned: set[str], *, client) -
         merged_into = set()
         refs = [conversations.document(key) for key in ids]
         rows = client.get_all(
-            refs, field_paths=['deleted', 'sync_merged_into'], timeout=BATCH_READ_SECONDS, retry=FIRESTORE_NO_RETRY
+            refs,
+            field_paths=['deleted', 'sync_merged_into', QUARANTINE_FIELD, 'home_hidden_reason'],
+            timeout=BATCH_READ_SECONDS,
+            retry=FIRESTORE_NO_RETRY,
         )
         for doc in rows:
             row = (doc.to_dict() if doc.exists else None) or {}
             if row.get('sync_merged_into'):
                 merged_into.add(row['sync_merged_into'])
-            elif row.get('deleted') or (not doc.exists and doc.id in required):
+            elif row.get('deleted') or is_pre_pairing_quarantined(row) or (not doc.exists and doc.id in required):
                 return True
         required |= merged_into
         ids = merged_into - seen

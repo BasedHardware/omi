@@ -29,6 +29,7 @@ def _stub_webhook_db_helpers(monkeypatch):
     monkeypatch.setattr(socket, "getaddrinfo", lambda *_: [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("8.8.8.8", 0))])
     monkeypatch.setattr("utils.conversations.transcript_delivery.allowed", lambda *_: True)
     monkeypatch.setattr("utils.conversations.transcript_delivery.account_allowed", lambda *_: True)
+    monkeypatch.setattr("utils.conversations.transcript_delivery.summary_allowed", lambda *_: True)
     monkeypatch.setattr(webhooks_module, "deleted_ids", lambda uid, ids: set())
     monkeypatch.setattr(webhooks_module, "enqueue_dev_webhook_dlq", MagicMock())
     monkeypatch.setattr(webhooks_module, "user_webhook_status_db", MagicMock(return_value=True))

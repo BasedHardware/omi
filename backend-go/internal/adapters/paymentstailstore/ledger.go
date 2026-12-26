@@ -39,7 +39,8 @@ func (s *Store) Begin(ctx context.Context, c apix.Call, key string, monthly bool
 			return errors.New("paymentstail: missing lock service")
 		}
 		now := s.Clock.Now()
-		if found && field[time.Time](old, "until").After(now) {
+		// Our own token means that the commit landed and its reply was lost.
+		if found && field[string](old, "token") != r.Token && field[time.Time](old, "until").After(now) {
 			return busy()
 		}
 		return tx.Set(ref, row{"token": r.Token, "until": now.Add(lease)})
@@ -48,7 +49,7 @@ func (s *Store) Begin(ctx context.Context, c apix.Call, key string, monthly bool
 		return r, err
 	}
 	r.Monthly = true
-	locked, e := s.Redis.SetNX(ctx, lockKey(c), r.Token, lease)
+	locked, e := s.Redis.Claim(ctx, lockKey(c), r.Token, lease)
 	if e != nil || !locked {
 		r.Monthly = false
 		if releaseErr := s.Finish(ctx, c, r, nil); releaseErr != nil {

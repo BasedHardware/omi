@@ -6,6 +6,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 from urllib.parse import parse_qs, urlsplit
 
+import fakeredis
 import pytest
 from redis.exceptions import ConnectionError
 from fastapi import FastAPI
@@ -18,6 +19,7 @@ import utils.app_integrations as integrations
 import utils.plugin_backup_audio as backup_audio
 from database import conversation_tombstones
 from testing.plugin_transport_test_keys import config_for
+from tests.support.lost_reply import lose_reply
 from utils.plugin_transport import BACKUP_AUDIO, ZAPIER_CONNECTION, PluginTransport
 from utils.plugin_transport_wire import b64encode, decode_base64url, nonce_key, query_digest
 
@@ -106,6 +108,13 @@ def test_zapier_connect_issues_a_backend_credential_once_and_requires_current_ca
         assert nonce_key(config.decode(pending, 'setup')) not in used
         _registry(monkeypatch, [BACKUP_AUDIO, ZAPIER_CONNECTION])
         assert exchange(pending).status_code == 200
+
+        store = fakeredis.FakeRedis()
+        monkeypatch.setattr(apps, 'request_deadline_redis_client', lambda: store)
+        answered = launch()
+        with lose_reply(store, 'execute_command', error=ConnectionError('reset')):
+            assert exchange(answered).status_code == 200
+        assert exchange(answered).status_code == 401
 
         down = MagicMock()
         down.set.side_effect = ConnectionError('offline')
@@ -231,6 +240,11 @@ def test_head_and_get_recheck_current_backup_audio_capability(config, monkeypatc
         assert client.get(path, headers=headers).status_code == 404
         playback.assert_called_once()
         removed.clear()
+        for mark in ({'pre_pairing_quarantined': True}, {'home_hidden_reason': 'pre_account_untrusted_capture'}):
+            monkeypatch.setattr(backup_audio, 'get_conversation', lambda uid, cid: {'id': cid, **mark})
+            assert client.head(path, headers=headers).status_code == 404
+            assert client.get(path, headers=headers).status_code == 404
+        playback.assert_called_once()
         _registry(monkeypatch, [ZAPIER_CONNECTION])
         assert client.head(path, headers=headers).status_code == 401
         assert client.get(path, headers=headers).status_code == 401

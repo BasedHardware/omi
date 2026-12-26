@@ -274,6 +274,7 @@ class TestDevWebhookAutoDisable:
     def _stub_webhook_db_lookups(self, monkeypatch):
         monkeypatch.setattr(webhooks_module.transcript_delivery, "allowed", lambda *_: True)
         monkeypatch.setattr(webhooks_module.transcript_delivery, "account_allowed", lambda *_: True)
+        monkeypatch.setattr(webhooks_module.transcript_delivery, "summary_allowed", lambda *_: True)
         monkeypatch.setattr("utils.webhooks.user_webhook_status_db", MagicMock(return_value=True))
         monkeypatch.setattr("utils.webhooks.get_user_webhook_db", MagicMock(return_value="https://example.com/webhook"))
         monkeypatch.setattr(socket, "getaddrinfo", lambda *_: [(2, 1, 6, "", ("8.8.8.8", 0))])
@@ -1864,6 +1865,7 @@ class TestDevWebhookIntegrationPaths:
     def _stub_webhook_db_lookups(self, monkeypatch):
         monkeypatch.setattr(webhooks_module.transcript_delivery, "allowed", lambda *_: True)
         monkeypatch.setattr(webhooks_module.transcript_delivery, "account_allowed", lambda *_: True)
+        monkeypatch.setattr(webhooks_module.transcript_delivery, "summary_allowed", lambda *_: True)
         monkeypatch.setattr("utils.webhooks.deleted_ids", lambda uid, ids: set())
         monkeypatch.setattr("utils.webhooks.user_webhook_status_db", MagicMock(return_value=True))
         monkeypatch.setattr("utils.webhooks.get_user_webhook_db", MagicMock(return_value="https://example.com/webhook"))

@@ -78,6 +78,7 @@ def make_database_client_stub() -> ModuleType:
     client_mod.get_customer_firestore_client = lambda: client_mod.db
     client_mod.firestore_failure_reason = lambda error: type(error).__name__
     client_mod.is_retryable_firestore_transaction_error = lambda error: False
+    client_mod.is_document_size_limit_error = lambda error: False
     in_body = ContextVar("memory_test_transaction_body", default=False)
 
     @contextmanager

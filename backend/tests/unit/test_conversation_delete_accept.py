@@ -266,6 +266,17 @@ def test_busy_peer_gate_accepts_without_waiting_and_erases_nothing(plane, cascad
     conversations.record_product_event.assert_called_once()
 
 
+def test_the_mark_keeps_the_job_that_made_a_merged_card_after_its_row_is_gone(plane, cascade):
+    plane.docs[_conversation_path('c1')]['merge_target_job_id'] = 'merge-job'
+    plane.docs[GATE_PATH] = _gate_doc()
+    for conversation_id in ('c1', 'c2'):
+        assert _accept_behind_peer(cascade, conversation_id).status_code == 204
+    del plane.docs[_conversation_path('c1')]
+    conversation_tombstones.accept_deletion(UID, 'c1', firestore_client=plane)
+    assert _tombstone(plane, 'c1')['merge_target_job_id'] == 'merge-job'
+    assert 'merge_target_job_id' not in _tombstone(plane, 'c2')
+
+
 def test_hold_placed_after_acceptance_stops_erasure_and_keeps_it_hidden_and_retained(plane, cascade):
     plane.docs[GATE_PATH] = _gate_doc()
     assert _accept_behind_peer(cascade).status_code == 204
@@ -723,7 +734,7 @@ def test_unfinished_response_audio_purge_stays_owed_and_the_runner_erases_it(pla
     assert _erasure(plane, 'c1') is not None  # the row is gone; its audio is owed, not only logged
 
     assert _drain_erasures(plane, cascade, passes=1)[0] == []  # not due before the redrive delay
-    _advance(plane, conversations.AUDIO_PURGE_REDRIVE_SECONDS)
+    _advance(plane, purge_jobs.INTERRUPTED_DELETE_SECONDS)
     outcomes, _ = _drain_erasures(plane, cascade, passes=1)
     assert outcomes == ['erased'] and _erasure(plane, 'c1') is None
     assert len(attempts) == 2 and attempts[-1] == 'c1'
@@ -776,6 +787,8 @@ def test_failed_response_audio_purge_without_dispatch_only_logs(plane, cascade, 
         conversations, 'delete_privacy_conversation_audio', MagicMock(side_effect=StoragePrefixPurgeError('x'))
     )
     monkeypatch.setattr(conversations, 'accepts_conversation_deletes', lambda: False)
+    monkeypatch.setattr(deletion_batch_purge, 'is_conversation_batch_purge_dispatch_configured', lambda: False)
+    monkeypatch.setattr('database.batch_pipeline_purge.purge_batch_owner', MagicMock())
     assert _accept_behind_peer(cascade).status_code == 204
     assert _erasure(plane, 'c1') is None  # dev/local: nothing would ever dispatch it
 

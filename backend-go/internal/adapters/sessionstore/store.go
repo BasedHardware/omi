@@ -45,6 +45,8 @@ type Store struct {
 	Plans             *PlanReader
 	// Copies answers ReleasePaid whether expired chunks still have their audio.
 	Copies CopyLookup
+	// SummaryRevision is the serving image revision. Empty disables cohort measurement.
+	SummaryRevision string
 	// DisableAmbientIdleOnly restores the legacy lane-only claim order.
 	DisableAmbientIdleOnly bool
 	// SecondTranscriber sends audio the GPU cannot transcribe to a vendor and
@@ -62,7 +64,6 @@ type Store struct {
 	observeInterrupted func(route session.Route, cause VendorFailure, outcome string, count int)
 	// observeAudioEvent counts audio seconds per committed transition (RegisterAudioEvents).
 	observeAudioEvent func(AudioEvent)
-	custody           custodyBounds
 	// observeReleaseFailed counts a releaseSettled transaction that failed.
 	observeReleaseFailed func()
 	// DisableRepeatCheck counts new files immediately. Pending files still resolve.

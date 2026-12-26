@@ -73,7 +73,8 @@ def test_socket_revalidates_queued_reply(client, fake_firestore):
 
 
 @pytest.mark.parametrize('still_current', [True, False])
-def test_fcm_rechecks_after_retryable_response(client, fake_firestore, monkeypatch, still_current):
+@pytest.mark.parametrize('kind', ['app', 'recap'])
+def test_fcm_rechecks_after_retryable_response(client, fake_firestore, monkeypatch, still_current, kind):
     from utils import app_integrations, notifications
     from utils.conversations import transcript_delivery
 
@@ -99,15 +100,30 @@ def test_fcm_rechecks_after_retryable_response(client, fake_firestore, monkeypat
         return reply
 
     monkeypatch.setattr(requests.adapters.HTTPAdapter, 'send', post)
-    asyncio.run(
-        app_integrations.send_app_notification_async(
-            '123',
-            'test',
-            'app',
-            'synthetic reply',
-            before_send=lambda: transcript_delivery.allowed('123', 'live', realtime=True),
+    if kind == 'recap':
+        from utils.other.notifications import _deliver_current_day_summary
+        from contextlib import nullcontext
+
+        fake_firestore.collection('users').document('123').collection('conversations').document('other').set(
+            {'status': 'completed'}
         )
-    )
+        summary = {
+            'id': 'summary',
+            'conversation_refs': [{'id': 'other'}],
+            'highlights': [{'conversation_ids': ['live']}],
+        }
+        with nullcontext() if still_current else pytest.raises(RuntimeError, match='no devices'):
+            _deliver_current_day_summary('123', '2026-12-26', summary, ['synthetic'])
+    else:
+        asyncio.run(
+            app_integrations.send_app_notification_async(
+                '123',
+                'test',
+                'app',
+                'synthetic reply',
+                before_send=lambda: transcript_delivery.allowed('123', 'live', realtime=True),
+            )
+        )
     assert requests_sent == ['POST'] * (1 + int(still_current))
 
 
@@ -162,7 +178,16 @@ def test_claimed_delivery_requires_an_acknowledgement(client, fake_firestore, mo
     from utils.conversations.v3 import created
 
     card = _source(fake_firestore)
-    row = {'id': 'live', 'status': 'completed', 'v3_derived': True, 'v3_notes_written': True}
+    fake_firestore.collection('users').document('123').collection('conversations').document('backing').set(
+        {'status': 'completed', 'recording': True}
+    )
+    row = {
+        'id': 'live',
+        'status': 'completed',
+        'v3_derived': True,
+        'v3_notes_written': True,
+        'v3_recording_ids': ['backing'],
+    }
     card.set(row)
     app = MagicMock(id='app', uid='123', enabled=True)
     app.external_integration.webhook_url = 'https://app.test/hook'

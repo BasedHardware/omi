@@ -36,6 +36,7 @@ PAIRING_FIELDS = (
     'capture_device_key',
     'started_at',
     'finished_at',
+    pairing.OPENED_FIELD,
 )
 
 
@@ -58,7 +59,7 @@ def pairing_allows(
     """
     if pairing.is_pre_pairing_quarantined(row):
         return False
-    if row.get('capture_time_trust') != 'untrusted' or row.get('manual_end'):
+    if row.get('capture_time_trust') != 'untrusted' or row.get('manual_end') or pairing.is_opened(row):
         return True
     try:
         anchors = {} if anchors is None else anchors
@@ -283,7 +284,7 @@ def _nothing_removed(row: dict[str, Any], removed: list[_Window], others: dict[s
     return not any(a < high and b > low for a, b in removed)
 
 
-def _merged_from(row: dict[str, Any]) -> list[str] | None:
+def merged_from(row: dict[str, Any]) -> list[str] | None:
     """The conversations the owner merged into this one, now or in an earlier merge. None if it does not say from what."""
     external = row.get('external_data')
     merge = external.get('merge_metadata') if isinstance(external, dict) else None
@@ -316,7 +317,7 @@ def _origins_kept(uid: str, row: dict[str, Any], page: _Page, client: Any, marke
     recordings themselves.
     """
     sources, deleted, anchors = page
-    merged = _merged_from(row)
+    merged = merged_from(row)
     used = [source for rid in _ids(row.get('v3_recording_ids')) for source in _followed(sources, rid)]
     donors = [item.get('sync_merged_from') or [] for item in (row, *used)]
     if merged is None or any(not isinstance(group, list) or not all(map(_valid_id, group)) for group in donors):
@@ -780,7 +781,7 @@ def visible_cards(
             return [row for row in rows if is_visible(uid, row.get('id'), row, marked=False, anchors=anchors)]
         wanted = set[str]().union(*(_ids(row.get('v3_recording_ids')) for row in rows))
         # What was merged into a card or its recordings. The owner's view does not ask.
-        wanted.update(*(_ids(_merged_from(row)) for row in rows if not owner))
+        wanted.update(*(_ids(merged_from(row)) for row in rows if not owner))
         while wanted := wanted - sources.keys():
             loaded = _load_page(client, user, [*wanted], budget)
             if owner:

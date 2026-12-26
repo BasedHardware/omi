@@ -13,7 +13,6 @@ from weakref import WeakValueDictionary
 import httpx
 
 from database.conversation_markers import ConversationMarkersUnavailable, deleted_ids
-from database.conversation_sources import summary_sources
 from database.redis_db import (
     get_user_webhook_db,
     user_webhook_status_db,
@@ -68,10 +67,8 @@ def _check_webhook_source(uid, conversation_id, summary):
         deleted_ids(uid, [conversation_id]) or not transcript_delivery.allowed(uid, conversation_id)
     ):
         raise _SourceRemoved()
-    if summary:
-        for cid in set(summary_sources(summary)):
-            if cid is not None and (not isinstance(cid, str) or not transcript_delivery.allowed(uid, cid)):
-                raise _SourceRemoved()
+    if summary is not None and not transcript_delivery.summary_allowed(uid, summary):
+        raise _SourceRemoved()
 
 
 def _is_privacy_blocked(exc: BaseException) -> bool:
@@ -212,10 +209,12 @@ async def _post_dev_webhook(
     headers.setdefault('Idempotency-Key', idempotency_key or str(uuid.uuid4()))
     request_kwargs['headers'] = headers
 
-    summary = (request_kwargs.get('json') or {}).get('summary_json') if webhook_name == 'day_summary_webhook' else None
+    summary = None
+    if webhook_name == 'day_summary_webhook':
+        summary = (request_kwargs.get('json') or {}).get('summary_json') or {}
 
     async def check_source():
-        if conversation_id is not None or summary:
+        if conversation_id is not None or summary is not None:
             await run_blocking(db_executor, _check_webhook_source, dlq_uid, conversation_id, summary)
 
     client = get_pinned_delivery_client()
@@ -231,7 +230,7 @@ async def _post_dev_webhook(
             ):
                 raise _SourceRemoved()
             return
-        if conversation_id is None and dlq_uid is not None:
+        if conversation_id is None and summary is None and dlq_uid is not None:
             if not await run_blocking(db_executor, transcript_delivery.account_allowed, dlq_uid):
                 raise _SourceRemoved()
         await check_source()
