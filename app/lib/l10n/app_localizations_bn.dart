@@ -38,7 +38,8 @@ class AppLocalizationsBn extends AppLocalizations {
       'আপনার অ্যাকাউন্ট ও সিঙ্ক করা সব ডিভাইস থেকে ক্লাউড কপি মুছে যাবে। পূর্বাবস্থায় ফেরার সময় শেষ হলে আর ফিরিয়ে আনা যাবে না।';
 
   @override
-  String get deleteConversationMessage => 'এটি সম্পর্কিত স্মৃতি, কাজ এবং অডিও ফাইলগুলিও মুছে ফেলবে।';
+  String get deleteConversationMessage =>
+      'সংশ্লিষ্ট কাজ, অডিও ও স্মৃতিগুলোও মুছে যাবে। আপনি যেসব স্মৃতি লিখেছেন বা সম্পাদনা করেছেন, সেগুলো থাকবে।';
 
   @override
   String get confirm => 'নিশ্চিত করুন';
@@ -9805,7 +9806,7 @@ class AppLocalizationsBn extends AppLocalizations {
 
   @override
   String get sendRawAudioToOmiDescription =>
-      'Omi-তে কাঁচা অডিও পাঠানো বন্ধ করতে এটি বন্ধ করুন। ট্রান্সক্রিপ্ট ও ক্লাউড ফিচারের প্রয়োজনীয় ডেটা এখনও Omi-তে পাঠানো হতে পারে।';
+      'এটি বন্ধ করলে আপনার পরিষেবা প্রদানকারীর প্রতিলিপির সঙ্গে সরাসরি অডিওর কপি পাঠানো বন্ধ হবে। ভয়েসে করা প্রশ্ন ও অন্যান্য ফিচার তখনও Omi-তে অডিও পাঠাতে পারে।';
 
   @override
   String get findDevice => 'খুঁজুন';
@@ -10033,7 +10034,8 @@ class AppLocalizationsBn extends AppLocalizations {
   }
 
   @override
-  String get deleteConversationsMessage => 'এটি সেগুলোর স্মৃতি, কাজ এবং অডিও ফাইলও মুছে ফেলবে।';
+  String get deleteConversationsMessage =>
+      'সংশ্লিষ্ট কাজ, অডিও ও স্মৃতিগুলোও মুছে যাবে। আপনি যেসব স্মৃতি লিখেছেন বা সম্পাদনা করেছেন, সেগুলো থাকবে।';
 
   @override
   String conversationsDeletedCount(int count) {

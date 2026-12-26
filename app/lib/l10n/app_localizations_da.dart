@@ -38,7 +38,8 @@ class AppLocalizationsDa extends AppLocalizations {
       'Kopier i skyen slettes fra din konto og alle synkroniserede enheder. Sletningen er permanent, når tiden til at fortryde er udløbet.';
 
   @override
-  String get deleteConversationMessage => 'Dette vil også slette tilknyttede minder, opgaver og lydfiler.';
+  String get deleteConversationMessage =>
+      'Tilknyttede opgaver, lydoptagelser og minder slettes også. Minder, du har skrevet eller redigeret, bevares.';
 
   @override
   String get confirm => 'Bekræft';
@@ -9790,7 +9791,7 @@ class AppLocalizationsDa extends AppLocalizations {
 
   @override
   String get sendRawAudioToOmiDescription =>
-      'Slå fra for at forhindre, at rå lyd sendes til Omi. Transskriptioner og data, som cloudfunktioner kræver, kan stadig blive sendt til Omi.';
+      'Slår du dette fra, sendes der ikke længere en kopi af lyden i realtid sammen med din udbyders transskription. Stemmespørgsmål og andre funktioner kan stadig sende lyd til Omi.';
 
   @override
   String get findDevice => 'Find';
@@ -10017,7 +10018,8 @@ class AppLocalizationsDa extends AppLocalizations {
   }
 
   @override
-  String get deleteConversationsMessage => 'Dette sletter også deres minder, opgaver og lydfiler.';
+  String get deleteConversationsMessage =>
+      'Tilknyttede opgaver, lydoptagelser og minder slettes også. Minder, du har skrevet eller redigeret, bevares.';
 
   @override
   String conversationsDeletedCount(int count) {

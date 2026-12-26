@@ -38,7 +38,8 @@ class AppLocalizationsUr extends AppLocalizations {
       'کلاؤڈ کی نقول آپ کے اکاؤنٹ اور تمام مطابقت پذیر آلات سے حذف ہو جائیں گی۔ کارروائی واپس لینے کا وقت ختم ہونے پر یہ حذف مستقل ہو جائے گا۔';
 
   @override
-  String get deleteConversationMessage => 'یہ منسلکہ یادیں، ٹاسک، اور آڈیو فائلیں بھی حذف کر دے گا۔';
+  String get deleteConversationMessage =>
+      'متعلقہ کام، آڈیو اور یادیں بھی حذف ہو جائیں گے۔ جو یادیں آپ نے لکھی ہیں یا جن میں ترمیم کی ہے وہ محفوظ رہیں گی۔';
 
   @override
   String get confirm => 'تصدیق کریں';
@@ -9816,7 +9817,7 @@ class AppLocalizationsUr extends AppLocalizations {
 
   @override
   String get sendRawAudioToOmiDescription =>
-      'خام آڈیو کو Omi بھیجے جانے سے روکنے کے لیے اسے بند کریں۔ ٹرانسکرپٹس اور کلاؤڈ فیچرز کے لیے درکار ڈیٹا اب بھی Omi کو بھیجا جا سکتا ہے۔';
+      'اسے بند کرنے سے آپ کے فراہم کنندہ کی نقلِ تحریر کے ساتھ براہِ راست آڈیو کی کاپی بھیجنا بند ہو جاتا ہے۔ صوتی سوالات اور دیگر خصوصیات اب بھی Omi کو آڈیو بھیج سکتی ہیں۔';
 
   @override
   String get findDevice => 'تلاش کریں';
@@ -10044,7 +10045,8 @@ class AppLocalizationsUr extends AppLocalizations {
   }
 
   @override
-  String get deleteConversationsMessage => 'اس سے ان کی یادیں، ٹاسک اور آڈیو فائلیں بھی حذف ہو جائیں گی۔';
+  String get deleteConversationsMessage =>
+      'متعلقہ کام، آڈیو اور یادیں بھی حذف ہو جائیں گے۔ جو یادیں آپ نے لکھی ہیں یا جن میں ترمیم کی ہے وہ محفوظ رہیں گی۔';
 
   @override
   String conversationsDeletedCount(int count) {

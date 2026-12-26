@@ -38,7 +38,8 @@ class AppLocalizationsPt extends AppLocalizations {
       'As cópias na nuvem são excluídas da sua conta e de todos os dispositivos sincronizados. A exclusão é permanente quando acaba o prazo para desfazer a ação.';
 
   @override
-  String get deleteConversationMessage => 'Isso também excluirá as memórias, tarefas e arquivos de áudio associados.';
+  String get deleteConversationMessage =>
+      'As tarefas, o áudio e as memórias associadas também serão excluídos. As memórias que você escreveu ou editou serão mantidas.';
 
   @override
   String get confirm => 'Confirmar';
@@ -9812,7 +9813,7 @@ class AppLocalizationsPt extends AppLocalizations {
 
   @override
   String get sendRawAudioToOmiDescription =>
-      'Desative para impedir o envio de áudio em bruto para o Omi. As transcrições e os dados necessários às funcionalidades na nuvem ainda podem ser enviados para o Omi.';
+      'Ao desativar esta opção, uma cópia do áudio ao vivo deixa de ser enviada junto com a transcrição do seu provedor. Perguntas por voz e outros recursos ainda podem enviar áudio para o Omi.';
 
   @override
   String get findDevice => 'Encontrar';
@@ -10041,7 +10042,8 @@ class AppLocalizationsPt extends AppLocalizations {
   }
 
   @override
-  String get deleteConversationsMessage => 'Isso também exclui as memórias, tarefas e arquivos de áudio delas.';
+  String get deleteConversationsMessage =>
+      'As tarefas, o áudio e as memórias associadas também serão excluídos. As memórias que você escreveu ou editou serão mantidas.';
 
   @override
   String conversationsDeletedCount(int count) {

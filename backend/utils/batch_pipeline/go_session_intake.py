@@ -608,15 +608,7 @@ async def admit_session_upload(
             content_id=content_id,
             artifacts=partial(artifacts_for, store),
             conversations=go_session_repeats.conversation_row,
-            compare=go_session_repeats.eligible(
-                intake_context,
-                device=device,
-                platform=client_platform,
-                conversation=seed.conversation_id,
-                record=False,
-                decode=decoder,
-                content_id=content_id,
-            ),
+            compare=go_session_repeats.eligible(uid, intake_context, device=device, platform=client_platform),
         )
 
     async def resend_whole(trimmed):

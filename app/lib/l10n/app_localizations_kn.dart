@@ -38,7 +38,8 @@ class AppLocalizationsKn extends AppLocalizations {
       'ಕ್ಲೌಡ್ ಪ್ರತಿಗಳನ್ನು ನಿಮ್ಮ ಖಾತೆ ಮತ್ತು ಸಿಂಕ್ ಮಾಡಿದ ಎಲ್ಲಾ ಸಾಧನಗಳಿಂದ ಅಳಿಸಲಾಗುತ್ತದೆ. ರದ್ದುಮಾಡುವ ಅವಧಿ ಮುಗಿದ ನಂತರ ಅವುಗಳನ್ನು ಮರಳಿ ಪಡೆಯಲು ಸಾಧ್ಯವಿಲ್ಲ.';
 
   @override
-  String get deleteConversationMessage => 'ಇದು ಸಂಬಂಧಿತ ಸ್ಮೃತಿಗಳು, ಕಾರ್ಯಗಳು ಮತ್ತು ಆಡಿಯೋ ಫೈಲ್‌ಗಳನ್ನೂ ಅಳಿಸುತ್ತದೆ.';
+  String get deleteConversationMessage =>
+      'ಸಂಬಂಧಿತ ಕಾರ್ಯಗಳು, ಆಡಿಯೊ ಮತ್ತು ಸ್ಮೃತಿಗಳನ್ನೂ ಅಳಿಸಲಾಗುತ್ತದೆ. ನೀವು ಬರೆದ ಅಥವಾ ಸಂಪಾದಿಸಿದ ಸ್ಮೃತಿಗಳು ಉಳಿಯುತ್ತವೆ.';
 
   @override
   String get confirm => 'ಖಚಿತಪಡಿಸಿ';
@@ -9831,7 +9832,7 @@ class AppLocalizationsKn extends AppLocalizations {
 
   @override
   String get sendRawAudioToOmiDescription =>
-      'Omi ಗೆ ಕಚ್ಚಾ ಆಡಿಯೊ ಕಳುಹಿಸುವುದನ್ನು ತಡೆಯಲು ಇದನ್ನು ಆಫ್ ಮಾಡಿ. ಪ್ರತಿಲಿಪಿಗಳು ಮತ್ತು ಕ್ಲೌಡ್ ವೈಶಿಷ್ಟ್ಯಗಳಿಗೆ ಅಗತ್ಯವಾದ ಡೇಟಾವನ್ನು ಇನ್ನೂ Omi ಗೆ ಕಳುಹಿಸಬಹುದು.';
+      'ಇದನ್ನು ಆಫ್ ಮಾಡಿದರೆ ನಿಮ್ಮ ಸೇವಾ ಪೂರೈಕೆದಾರರ ಲಿಪ್ಯಂತರದ ಜೊತೆಗೆ ನೇರ ಆಡಿಯೊದ ಪ್ರತಿಯನ್ನು ಕಳುಹಿಸುವುದು ನಿಲ್ಲುತ್ತದೆ. ಧ್ವನಿ ಪ್ರಶ್ನೆಗಳು ಮತ್ತು ಇತರ ವೈಶಿಷ್ಟ್ಯಗಳು ಇನ್ನೂ Omi ಗೆ ಆಡಿಯೊ ಕಳುಹಿಸಬಹುದು.';
 
   @override
   String get findDevice => 'ಹುಡುಕಿ';
@@ -10060,7 +10061,8 @@ class AppLocalizationsKn extends AppLocalizations {
   }
 
   @override
-  String get deleteConversationsMessage => 'ಇದು ಅವುಗಳ ಸ್ಮೃತಿಗಳು, ಕಾರ್ಯಗಳು ಮತ್ತು ಆಡಿಯೋ ಫೈಲ್‌ಗಳನ್ನೂ ಅಳಿಸುತ್ತದೆ.';
+  String get deleteConversationsMessage =>
+      'ಸಂಬಂಧಿತ ಕಾರ್ಯಗಳು, ಆಡಿಯೊ ಮತ್ತು ಸ್ಮೃತಿಗಳನ್ನೂ ಅಳಿಸಲಾಗುತ್ತದೆ. ನೀವು ಬರೆದ ಅಥವಾ ಸಂಪಾದಿಸಿದ ಸ್ಮೃತಿಗಳು ಉಳಿಯುತ್ತವೆ.';
 
   @override
   String conversationsDeletedCount(int count) {

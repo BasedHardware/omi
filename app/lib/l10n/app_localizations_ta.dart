@@ -38,7 +38,8 @@ class AppLocalizationsTa extends AppLocalizations {
       'உங்கள் கணக்கிலிருந்தும் ஒத்திசைக்கப்பட்ட எல்லாச் சாதனங்களிலிருந்தும் கிளவுட் நகல்கள் நீக்கப்படும். நீக்கத்தை ரத்துசெய்யும் நேரம் முடிந்ததும் அவற்றை மீட்டெடுக்க முடியாது.';
 
   @override
-  String get deleteConversationMessage => 'இது தொடர்புடைய நினைவுகள், பணிகள் மற்றும் ஆடியோ கோப்புகளையும் நீக்கும்.';
+  String get deleteConversationMessage =>
+      'தொடர்புடைய பணிகள், ஒலிப்பதிவுகள், நினைவுகளும் நீக்கப்படும். நீங்கள் எழுதிய அல்லது திருத்திய நினைவுகள் இருக்கும்.';
 
   @override
   String get confirm => 'உறுதிப்படுத்து';
@@ -9877,7 +9878,7 @@ class AppLocalizationsTa extends AppLocalizations {
 
   @override
   String get sendRawAudioToOmiDescription =>
-      'மூல ஆடியோ Omi-க்கு அனுப்பப்படுவதைத் தடுக்க இதை அணைக்கவும். உரைமாற்றங்களும் கிளவுட் அம்சங்களுக்குத் தேவையான தரவும் இன்னும் Omi-க்கு அனுப்பப்படலாம்.';
+      'இதை முடக்கினால், உங்கள் சேவை வழங்குநரின் உரைமாற்றத்துடன் நேரலை ஒலியின் நகலை அனுப்புவது நிறுத்தப்படும். குரல் வழிக் கேள்விகளும் பிற அம்சங்களும் தொடர்ந்து Omi-க்கு ஒலியை அனுப்பக்கூடும்.';
 
   @override
   String get findDevice => 'கண்டறி';
@@ -10106,7 +10107,8 @@ class AppLocalizationsTa extends AppLocalizations {
   }
 
   @override
-  String get deleteConversationsMessage => 'இது அவற்றின் நினைவுகள், பணிகள் மற்றும் ஆடியோ கோப்புகளையும் நீக்கும்.';
+  String get deleteConversationsMessage =>
+      'தொடர்புடைய பணிகள், ஒலிப்பதிவுகள், நினைவுகளும் நீக்கப்படும். நீங்கள் எழுதிய அல்லது திருத்திய நினைவுகள் இருக்கும்.';
 
   @override
   String conversationsDeletedCount(int count) {

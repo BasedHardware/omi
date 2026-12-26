@@ -14,6 +14,7 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/platform/crypt"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/redisx"
+	"github.com/BasedHardware/omi/backend-go/internal/playback"
 )
 
 type row = map[string]any
@@ -147,7 +148,7 @@ func read(tx *docstore.Tx, uid, id string) (record, error) {
 }
 
 func valid(d row) error {
-	if d["deleted"] == true || d["recording"] == true {
+	if d["deleted"] == true || d["recording"] == true || playback.Quarantined(d) {
 		return missing()
 	}
 	if d["is_locked"] == true {

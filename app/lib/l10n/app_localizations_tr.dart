@@ -38,7 +38,8 @@ class AppLocalizationsTr extends AppLocalizations {
       'Bulut kopyaları hesabınızdan ve senkronize edilen tüm cihazlardan silinir. Geri alma süresi dolduğunda silme işlemi kalıcı olur.';
 
   @override
-  String get deleteConversationMessage => 'Bu işlem ilişkili anıları, görevleri ve ses dosyalarını da silecektir.';
+  String get deleteConversationMessage =>
+      'İlgili görevler, ses kayıtları ve anılar da silinir. Yazdığınız veya düzenlediğiniz anılar korunur.';
 
   @override
   String get confirm => 'Onayla';
@@ -9812,7 +9813,7 @@ class AppLocalizationsTr extends AppLocalizations {
 
   @override
   String get sendRawAudioToOmiDescription =>
-      'Ham sesin Omi\'ye gönderilmesini önlemek için kapatın. Transkriptler ve bulut özelliklerinin gerektirdiği veriler yine de Omi\'ye gönderilebilir.';
+      'Bunu kapattığınızda sağlayıcınızın dökümüyle birlikte canlı sesin bir kopyası artık gönderilmez. Sesli sorular ve diğer özellikler Omi\'ye hâlâ ses gönderebilir.';
 
   @override
   String get findDevice => 'Bul';
@@ -10041,7 +10042,8 @@ class AppLocalizationsTr extends AppLocalizations {
   }
 
   @override
-  String get deleteConversationsMessage => 'Bu işlem onların anılarını, görevlerini ve ses dosyalarını da siler.';
+  String get deleteConversationsMessage =>
+      'İlgili görevler, ses kayıtları ve anılar da silinir. Yazdığınız veya düzenlediğiniz anılar korunur.';
 
   @override
   String conversationsDeletedCount(int count) {

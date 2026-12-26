@@ -37,7 +37,7 @@ class AppLocalizationsKo extends AppLocalizations {
   String get conversationDeleteCloudWarning => '클라우드 사본이 계정과 동기화된 모든 기기에서 삭제됩니다. 실행 취소 시간이 지나면 영구 삭제됩니다.';
 
   @override
-  String get deleteConversationMessage => '관련된 기억, 작업 및 오디오 파일도 삭제됩니다.';
+  String get deleteConversationMessage => '관련 작업, 오디오, 기억도 삭제됩니다. 직접 작성하거나 수정한 기억은 남습니다.';
 
   @override
   String get confirm => '확인';
@@ -9649,7 +9649,7 @@ class AppLocalizationsKo extends AppLocalizations {
 
   @override
   String get sendRawAudioToOmiDescription =>
-      '끄면 원본 오디오가 Omi로 전송되지 않습니다. 텍스트 변환 결과와 클라우드 기능에 필요한 데이터는 계속 Omi로 전송될 수 있습니다.';
+      '이 옵션을 끄면 사용 중인 제공업체의 전사문과 함께 실시간 오디오 사본을 보내지 않습니다. 음성 질문과 기타 기능은 여전히 Omi에 오디오를 보낼 수 있습니다.';
 
   @override
   String get findDevice => '찾기';
@@ -9874,7 +9874,7 @@ class AppLocalizationsKo extends AppLocalizations {
   }
 
   @override
-  String get deleteConversationsMessage => '해당 기억, 작업 및 오디오 파일도 삭제됩니다.';
+  String get deleteConversationsMessage => '관련 작업, 오디오, 기억도 삭제됩니다. 직접 작성하거나 수정한 기억은 남습니다.';
 
   @override
   String conversationsDeletedCount(int count) {

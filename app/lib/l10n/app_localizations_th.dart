@@ -38,7 +38,8 @@ class AppLocalizationsTh extends AppLocalizations {
       'สำเนาบนคลาวด์จะถูกลบออกจากบัญชีและอุปกรณ์ทุกเครื่องที่ซิงค์ไว้ เมื่อหมดเวลาเลิกทำแล้วจะเป็นการลบถาวร';
 
   @override
-  String get deleteConversationMessage => 'การดำเนินการนี้จะลบความทรงจำ งาน และไฟล์เสียงที่เกี่ยวข้องด้วย';
+  String get deleteConversationMessage =>
+      'งาน เสียง และความทรงจำที่เกี่ยวข้องจะถูกลบด้วย ความทรงจำที่คุณเขียนหรือแก้ไขจะยังอยู่';
 
   @override
   String get confirm => 'ยืนยัน';
@@ -9748,7 +9749,7 @@ class AppLocalizationsTh extends AppLocalizations {
 
   @override
   String get sendRawAudioToOmiDescription =>
-      'ปิดเพื่อไม่ให้ส่งเสียงดิบไปยัง Omi ข้อความถอดเสียงและข้อมูลที่ฟีเจอร์คลาวด์ต้องใช้อาจยังถูกส่งไปยัง Omi';
+      'เมื่อปิดตัวเลือกนี้ ระบบจะหยุดส่งสำเนาเสียงแบบเรียลไทม์ไปพร้อมกับข้อความถอดเสียงจากผู้ให้บริการของคุณ คำถามด้วยเสียงและฟีเจอร์อื่นๆ ยังส่งเสียงไปยัง Omi ได้';
 
   @override
   String get findDevice => 'ค้นหา';
@@ -9975,7 +9976,8 @@ class AppLocalizationsTh extends AppLocalizations {
   }
 
   @override
-  String get deleteConversationsMessage => 'การดำเนินการนี้จะลบความทรงจำ งาน และไฟล์เสียงของรายการเหล่านั้นด้วย';
+  String get deleteConversationsMessage =>
+      'งาน เสียง และความทรงจำที่เกี่ยวข้องจะถูกลบด้วย ความทรงจำที่คุณเขียนหรือแก้ไขจะยังอยู่';
 
   @override
   String conversationsDeletedCount(int count) {

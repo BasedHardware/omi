@@ -9,25 +9,33 @@ log for the 03:14:49Z and 04:36:08Z 504s, while `get_conversations` ran 30 s
 in-handler for the 01:15:26Z one).
 
 The route is now async and runs its page read on the conversation-list
-bulkhead inside the request's list budget. These tests pin the three outcomes:
+bulkhead inside the request's list budget. These tests pin the outcomes:
 
 * a budget already spent at entry returns the contract's empty truncated page
   without touching Firestore or the pool,
 * a page that cannot finish inside the budget returns the truncated page
   instead of dying at the middleware wall,
+* failed deletion checks return a retryable 503 without publishing cards,
 * a normal page still returns the released body and `X-Next-Cursor`.
 """
 
 import asyncio
 import concurrent.futures
 import time
+from datetime import datetime, timezone
+from types import SimpleNamespace
+from unittest.mock import MagicMock
 
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
+from google.api_core.exceptions import DeadlineExceeded
 
 import dependencies
 import routers.mcp as rest
+from database import mcp_conversation_pages
+
+_CREATED_AT = datetime(2026, 6, 1, tzinfo=timezone.utc)
 
 
 class _StampRequestStart:
@@ -86,6 +94,93 @@ def client_factory(monkeypatch):
     yield build
     for client in clients:
         client.__exit__(None, None, None)
+
+
+@pytest.fixture
+def marker_stream(monkeypatch):
+    """Exercise the real grouped deletion check, including its probe and retry."""
+    client = MagicMock()
+    cards = MagicMock()
+    for method in ('where', 'order_by', 'select', 'limit', 'offset'):
+        getattr(cards, method).return_value = cards
+    cards.stream.return_value = [
+        SimpleNamespace(id=str(i), update_time=None, to_dict=lambda: {'created_at': _CREATED_AT, 'status': 'completed'})
+        for i in range(10)
+    ]
+    markers = MagicMock()
+    markers.select.return_value.limit.return_value.stream.return_value = [SimpleNamespace(id='0')]
+    client.collection.return_value.document.return_value.collection.side_effect = {
+        'conversations': cards,
+        'deleted_conversations': markers,
+    }.__getitem__
+    monkeypatch.setattr(mcp_conversation_pages, 'get_firestore_client', lambda: client)
+    return markers.where.return_value.select.return_value.stream
+
+
+def _assert_list_unavailable(response):
+    assert response.status_code == 503, response.text
+    assert response.json() == {'detail': 'Conversation list temporarily unavailable. Retry shortly.'}
+    assert response.headers['Retry-After'] == '60'
+    assert 'X-Next-Cursor' not in response.headers
+    assert 'X-Omi-List-Truncated' not in response.headers
+
+
+@pytest.mark.parametrize(('offset', 'max_documents', 'attempts'), [(0, 100, 2), (20, 100, 2), (0, 25, 1)])
+def test_marker_timeout_fails_closed_even_when_retry_exceeds_budget(
+    client_factory, monkeypatch, marker_stream, offset, max_documents, attempts
+):
+    # 10 cards + 1 probe + 10 marker reads leave only 4 of 25 for a retry.
+    monkeypatch.setenv('OMI_LIST_READ_MAX_DOCUMENTS', str(max_documents))
+    marker_stream.side_effect = DeadlineExceeded('private marker error')
+    client = client_factory(seconds_ago=0, executor=_ImmediateExecutor())
+
+    response = client.get('/v1/mcp/conversations', params={'offset': offset, 'limit': 10})
+
+    _assert_list_unavailable(response)
+    assert marker_stream.call_count == attempts
+    assert all(0 < call.kwargs['timeout'] <= 2 for call in marker_stream.call_args_list)
+
+
+# Only the downstream media disclosure lookup is stubbed. The page still checks marker_stream.
+@pytest.mark.usefixtures('nothing_deleted')
+def test_marker_retry_filters_tombstone_before_returning_cards(client_factory, marker_stream):
+    marker_stream.side_effect = [DeadlineExceeded('first attempt'), [SimpleNamespace(id='0')]]
+    client = client_factory(seconds_ago=0, executor=_ImmediateExecutor())
+
+    response = client.get('/v1/mcp/conversations', params={'limit': 10})
+
+    assert response.status_code == 200, response.text
+    assert [card['id'] for card in response.json()] == [str(i) for i in range(1, 10)]
+    assert marker_stream.call_count == 2
+    assert 'X-Omi-List-Truncated' not in response.headers
+    assert 'X-Next-Cursor' not in response.headers
+
+
+@pytest.mark.usefixtures('nothing_deleted')
+def test_budget_limited_verified_prefix_resumes_after_last_checked_tombstone(
+    client_factory, monkeypatch, marker_stream
+):
+    monkeypatch.setenv('OMI_LIST_READ_MAX_DOCUMENTS', '21')
+    marker_stream.return_value = [SimpleNamespace(id='9')]
+    client = client_factory(seconds_ago=0, executor=_ImmediateExecutor())
+
+    response = client.get('/v1/mcp/conversations', params={'limit': 10})
+
+    assert response.status_code == 200, response.text
+    assert [card['id'] for card in response.json()] == [str(i) for i in range(9)]
+    assert response.headers['X-Omi-List-Truncated'] == 'true'
+    assert response.headers['X-Next-Cursor'] == rest.mcp_conversation_handlers.conversation_list_cursor_after(
+        'synthetic-owner', {'created_at': _CREATED_AT, 'id': '9'}, cursor_kind='rest_get_conversations'
+    )
+
+
+def test_escaped_firestore_deadline_is_retryable(client_factory, monkeypatch):
+    read = MagicMock(side_effect=DeadlineExceeded('private read error'))
+    monkeypatch.setattr(rest.mcp_conversation_handlers, 'conversation_cards_page_core', read)
+    client = client_factory(seconds_ago=0, executor=_ImmediateExecutor())
+
+    _assert_list_unavailable(client.get('/v1/mcp/conversations'))
+    read.assert_called_once()
 
 
 @pytest.mark.parametrize('offset', [0, 20])

@@ -38,7 +38,8 @@ class AppLocalizationsRu extends AppLocalizations {
       'Облачные копии удаляются из вашего аккаунта и со всех синхронизированных устройств. Когда истечёт время на отмену, восстановить их будет нельзя.';
 
   @override
-  String get deleteConversationMessage => 'Это также удалит связанные воспоминания, задачи и аудиофайлы.';
+  String get deleteConversationMessage =>
+      'Связанные задачи, аудиозаписи и воспоминания тоже удалятся. Воспоминания, которые вы написали или отредактировали, останутся.';
 
   @override
   String get confirm => 'Подтвердить';
@@ -9839,7 +9840,7 @@ class AppLocalizationsRu extends AppLocalizations {
 
   @override
   String get sendRawAudioToOmiDescription =>
-      'Отключите, чтобы необработанный звук не отправлялся в Omi. Расшифровки и данные, необходимые облачным функциям, всё ещё могут отправляться в Omi.';
+      'Если отключить эту функцию, копия звука больше не будет отправляться в реальном времени вместе с расшифровкой от вашего провайдера. Голосовые вопросы и другие функции по-прежнему могут отправлять звук в Omi.';
 
   @override
   String get findDevice => 'Найти';
@@ -10067,7 +10068,8 @@ class AppLocalizationsRu extends AppLocalizations {
   }
 
   @override
-  String get deleteConversationsMessage => 'Также будут удалены их воспоминания, задачи и аудиофайлы.';
+  String get deleteConversationsMessage =>
+      'Связанные задачи, аудиозаписи и воспоминания тоже удалятся. Воспоминания, которые вы написали или отредактировали, останутся.';
 
   @override
   String conversationsDeletedCount(int count) {

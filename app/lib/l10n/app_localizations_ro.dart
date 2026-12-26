@@ -38,7 +38,8 @@ class AppLocalizationsRo extends AppLocalizations {
       'Copiile din cloud se șterg din contul tău și de pe toate dispozitivele sincronizate. Ștergerea este definitivă după expirarea perioadei de anulare.';
 
   @override
-  String get deleteConversationMessage => 'Aceasta va șterge și amintirile, sarcinile și fișierele audio asociate.';
+  String get deleteConversationMessage =>
+      'Se șterg și sarcinile, înregistrările audio și amintirile asociate. Amintirile pe care le-ai scris sau editat se păstrează.';
 
   @override
   String get confirm => 'Confirmă';
@@ -9852,7 +9853,7 @@ class AppLocalizationsRo extends AppLocalizations {
 
   @override
   String get sendRawAudioToOmiDescription =>
-      'Dezactivează pentru a împiedica trimiterea sunetului brut către Omi. Transcrierile și datele necesare funcțiilor cloud pot fi trimise în continuare către Omi.';
+      'Dacă dezactivezi această opțiune, nu se mai trimite o copie audio în timp real împreună cu transcrierea de la furnizorul tău. Întrebările vocale și alte funcții pot trimite în continuare audio către Omi.';
 
   @override
   String get findDevice => 'Găsește';
@@ -10080,7 +10081,8 @@ class AppLocalizationsRo extends AppLocalizations {
   }
 
   @override
-  String get deleteConversationsMessage => 'Se vor șterge și amintirile, sarcinile și fișierele audio ale acestora.';
+  String get deleteConversationsMessage =>
+      'Se șterg și sarcinile, înregistrările audio și amintirile asociate. Amintirile pe care le-ai scris sau editat se păstrează.';
 
   @override
   String conversationsDeletedCount(int count) {

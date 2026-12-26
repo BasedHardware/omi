@@ -38,7 +38,8 @@ class AppLocalizationsBe extends AppLocalizations {
       'Воблачныя копіі выдаляюцца з вашага ўліковага запісу і ўсіх сінхранізаваных прылад. Пасля заканчэння часу на адмену выдаленне незваротнае.';
 
   @override
-  String get deleteConversationMessage => 'Гэта таксама выдаліць звязаныя ўспаміны, задачы і аўдыёфайлы.';
+  String get deleteConversationMessage =>
+      'Звязаныя задачы, аўдыязапісы і ўспаміны таксама выдаляюцца. Успаміны, якія вы напісалі ці змянілі, застануцца.';
 
   @override
   String get confirm => 'Пацвердзіць';
@@ -9833,7 +9834,7 @@ class AppLocalizationsBe extends AppLocalizations {
 
   @override
   String get sendRawAudioToOmiDescription =>
-      'Выключыце, каб не адпраўляць у Omi неапрацаванае аўдыя. Расшыфроўкі і даныя, патрэбныя воблачным функцыям, усё яшчэ могуць адпраўляцца ў Omi.';
+      'Калі выключыць гэту опцыю, копія аўдыя больш не будзе адпраўляцца ў рэальным часе разам з тэкстам ад вашага правайдара. Галасавыя пытанні і іншыя функцыі па-ранейшаму могуць адпраўляць аўдыя ў Omi.';
 
   @override
   String get findDevice => 'Знайсці';
@@ -10060,7 +10061,8 @@ class AppLocalizationsBe extends AppLocalizations {
   }
 
   @override
-  String get deleteConversationsMessage => 'Гэта таксама выдаліць іх успаміны, задачы і аўдыёфайлы.';
+  String get deleteConversationsMessage =>
+      'Звязаныя задачы, аўдыязапісы і ўспаміны таксама выдаляюцца. Успаміны, якія вы напісалі ці змянілі, застануцца.';
 
   @override
   String conversationsDeletedCount(int count) {

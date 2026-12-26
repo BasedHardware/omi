@@ -25,7 +25,7 @@
         "description": "Title for delete confirmation dialog"
     },
     "conversationDeleteCloudWarning": "نسخه‌های ابری از حساب شما و همه دستگاه‌های همگام‌سازی‌شده حذف می‌شوند. پس از پایان مهلت بازگشت، حذف دائمی است.",
-    "deleteConversationMessage": "این عمل باعث حذف یادداشت‌های، وظایف و فایل‌های صوتی مرتبط نیز می‌شود.",
+    "deleteConversationMessage": "وظایف، فایل‌های صوتی و یادداشت‌های مرتبط هم حذف می‌شوند. یادداشت‌هایی که نوشته یا ویرایش کرده‌اید باقی می‌مانند.",
     "@deleteConversationMessage": {
         "description": "Message for delete confirmation dialog"
     },
@@ -10477,7 +10477,7 @@
     "chatScopeAbout": "درباره: {title}",
     "askAboutThisConversation": "درباره این بپرسید",
     "sendRawAudioToOmi": "ارسال صدای خام به Omi",
-    "sendRawAudioToOmiDescription": "برای جلوگیری از ارسال صدای خام به Omi این گزینه را خاموش کنید. متن پیاده‌شده و داده‌های مورد نیاز قابلیت‌های ابری ممکن است همچنان به Omi ارسال شوند.",
+    "sendRawAudioToOmiDescription": "با خاموش کردن این گزینه، دیگر نسخه‌ای از صدای زنده همراه با متن پیاده‌شدهٔ ارائه‌دهندهٔ شما ارسال نمی‌شود. پرسش‌های صوتی و قابلیت‌های دیگر همچنان می‌توانند صدا را به Omi بفرستند.",
     "findDevice": "پیدا کردن",
     "diagnosticsShareFailed": "اشتراک‌گذاری اطلاعات تشخیصی ممکن نشد. لطفاً دوباره تلاش کنید.",
     "appDisabledTitle": "این برنامه غیرفعال است و نمی‌توان آن را نصب کرد.",
@@ -10554,7 +10554,7 @@
     "discardChangesMessage": "تغییرات ذخیره‌نشده شما از بین خواهد رفت.",
     "pause": "توقف",
     "deleteConversationsTitle": "{count, plural, =1{۱ گفتگو حذف شود؟} other{{count} گفتگو حذف شود؟}}",
-    "deleteConversationsMessage": "این کار یادها، وظایف و فایل‌های صوتی آن‌ها را هم حذف می‌کند.",
+    "deleteConversationsMessage": "وظایف، فایل‌های صوتی و یادداشت‌های مرتبط هم حذف می‌شوند. یادداشت‌هایی که نوشته یا ویرایش کرده‌اید باقی می‌مانند.",
     "conversationsDeletedCount": "{count, plural, =1{۱ گفتگو حذف شد} other{{count} گفتگو حذف شد}}",
     "conversationsMovedCount": "{count, plural, =1{۱ گفتگو منتقل شد} other{{count} گفتگو منتقل شد}}",
     "failedToMoveConversations": "انتقال گفتگوها ممکن نشد",

@@ -38,7 +38,8 @@ class AppLocalizationsHr extends AppLocalizations {
       'Kopije u oblaku brišu se s vašeg računa i svih sinkroniziranih uređaja. Brisanje je trajno nakon isteka vremena za poništavanje.';
 
   @override
-  String get deleteConversationMessage => 'Ovo će obrisati i povezane uspomene, zadatke i audio datoteke.';
+  String get deleteConversationMessage =>
+      'Brišu se i povezani zadaci, audiosnimke i uspomene. Uspomene koje ste napisali ili uredili ostaju.';
 
   @override
   String get confirm => 'Potvrdi';
@@ -9836,7 +9837,7 @@ class AppLocalizationsHr extends AppLocalizations {
 
   @override
   String get sendRawAudioToOmiDescription =>
-      'Isključite kako biste spriječili slanje neobrađenog zvuka u Omi. Transkripti i podaci potrebni za funkcije u oblaku i dalje se mogu slati u Omi.';
+      'Ako ovo isključite, kopija zvuka uživo više se neće slati uz prijepis vašeg davatelja usluge. Glasovna pitanja i druge značajke i dalje mogu slati zvuk servisu Omi.';
 
   @override
   String get findDevice => 'Pronađi';
@@ -10064,7 +10065,8 @@ class AppLocalizationsHr extends AppLocalizations {
   }
 
   @override
-  String get deleteConversationsMessage => 'Ovo će obrisati i njihove uspomene, zadatke i audio datoteke.';
+  String get deleteConversationsMessage =>
+      'Brišu se i povezani zadaci, audiosnimke i uspomene. Uspomene koje ste napisali ili uredili ostaju.';
 
   @override
   String conversationsDeletedCount(int count) {

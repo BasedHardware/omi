@@ -39,7 +39,7 @@ class AppLocalizationsNl extends AppLocalizations {
 
   @override
   String get deleteConversationMessage =>
-      'Dit zal ook de bijbehorende herinneringen, taken en audiobestanden verwijderen.';
+      'Ook bijbehorende taken, audio en herinneringen worden gewist. Zelf geschreven of bewerkte herinneringen blijven.';
 
   @override
   String get confirm => 'Bevestigen';
@@ -9826,7 +9826,7 @@ class AppLocalizationsNl extends AppLocalizations {
 
   @override
   String get sendRawAudioToOmiDescription =>
-      'Schakel uit om te voorkomen dat onbewerkte audio naar Omi wordt gestuurd. Transcripties en gegevens die cloudfuncties nodig hebben, kunnen nog steeds naar Omi worden gestuurd.';
+      'Als je dit uitschakelt, wordt er geen kopie van de live audio meer meegestuurd met het transcript van je provider. Gesproken vragen en andere functies kunnen nog steeds audio naar Omi sturen.';
 
   @override
   String get findDevice => 'Zoeken';
@@ -10054,7 +10054,8 @@ class AppLocalizationsNl extends AppLocalizations {
   }
 
   @override
-  String get deleteConversationsMessage => 'Hiermee worden ook hun herinneringen, taken en audiobestanden verwijderd.';
+  String get deleteConversationsMessage =>
+      'Ook bijbehorende taken, audio en herinneringen worden gewist. Zelf geschreven of bewerkte herinneringen blijven.';
 
   @override
   String conversationsDeletedCount(int count) {

@@ -236,7 +236,12 @@ CONVERSATION_SEARCH_503_RAISE_SITE = 'conversation_search_typesense_unavailable'
 CONVERSATION_SEARCH_BUDGET_RAISE_SITE = 'conversation_search_request_budget_exhausted'
 
 from config.llm_spend import background_outline_flex_enabled, pinecone_enabled, v3_summary_first_open_gating_enabled
-from config.conversations_v3 import conversations_v3_enabled, live_recap_enabled, v3_intake_held_out
+from config.conversations_v3 import (
+    conversations_v3_enabled,
+    live_recap_enabled,
+    released_audio_purge_paused,
+    v3_intake_held_out,
+)
 from config.app_channel import APP_CHANNEL_HEADER, app_channel
 from utils.conversations import beta_client_marker
 from models.conversation import ConversationsLiveResponse
@@ -2841,7 +2846,11 @@ def erase_accepted_conversation(uid: str, conversation_id: str, audio_source_ids
     for func, args, kwargs in cleanup.calls:
         if func is delete_privacy_conversation_audio:
             known = list(kwargs.get('source_ids') or [])
-            kwargs = {**kwargs, 'source_ids': known + [source for source in audio_source_ids if source not in known]}
+            kwargs = {
+                **kwargs,
+                'source_ids': known + [source for source in audio_source_ids if source not in known],
+                'keep_shared_originals': released_audio_purge_paused(),
+            }
         func(*args, **kwargs)
 
 
@@ -2854,7 +2863,9 @@ def _delete_privacy_audio_after_response(
     from utils.other.firestore_contention import is_contention
 
     try:
-        delete_privacy_conversation_audio(uid, conversation_id, source_ids=source_ids)
+        delete_privacy_conversation_audio(
+            uid, conversation_id, source_ids=source_ids, keep_shared_originals=released_audio_purge_paused()
+        )
     except LegalHoldActive:
         # Keep the merge donors after the primary row is gone. The runner can
         # resume even if the hold releases before this write reaches support's scan.
@@ -2907,7 +2918,7 @@ def _delete_conversation_under_gate(
 
     if cascade:
         # Commit intent before retraction or cleanup; failures must never undo this guard.
-        conversation_tombstones.record_deletion(uid, conversation_id, expected_exists=expected_exists)
+        cascade_sources = conversation_tombstones.record_deletion(uid, conversation_id, expected_exists=expected_exists)
         # Prompt vectors are derived evidence; purge immediately after intent.
         delete_owner_prompt_embedding_cache(uid, conversation_id)
 
@@ -2916,9 +2927,11 @@ def _delete_conversation_under_gate(
         # Any real memory still raises instead of being orphaned by conversation deletion.
         # Preserve the post-intent retraction check: an earlier emptiness hint
         # could miss a canonical commit that won immediately before the gate.
-        if not retraction_can_be_skipped(uid, conversation_id, memory_service=memory_service, db_client=db_client):
+        if not retraction_can_be_skipped(
+            uid, conversation_id, memory_service=memory_service, db_client=db_client, cascade_sources=cascade_sources
+        ):
             try:
-                memory_service.retract_conversation_memories(uid, conversation_id)
+                memory_service.retract_conversation_memories(uid, conversation_id, cascade_sources=cascade_sources)
             except ConversationReplacementConflictError as error:
                 logger.exception('event=conversation_delete outcome=retraction_conflict')
                 # Concurrent same-account memory writes kept winning the
@@ -3013,7 +3026,9 @@ def _delete_conversation_under_gate(
             )
 
             try:
-                delete_privacy_conversation_audio(uid, conversation_id, source_ids=source_ids)
+                delete_privacy_conversation_audio(
+                    uid, conversation_id, source_ids=source_ids, keep_shared_originals=released_audio_purge_paused()
+                )
             except StoragePrefixPurgeError as error:
                 logger.error(
                     'event=conversation_audio_purge uid=%s conversation_id=%s outcome=%s reason=%s',
@@ -4434,9 +4449,13 @@ async def conversation_summary_stream(
     token = await v3_summary.prepare(uid, conversation, promote_llm=promote_llm) if allow_generation else None
     if gated and promote_llm:
         # Claim the foreground writer first. The queued task reuses its notes and handles memories.
-        if not await run_blocking(db_executor, v3_unopened.promote, uid, conversation):
-            if token:
+        promoted = False
+        try:
+            promoted = await run_blocking(db_executor, v3_unopened.promote, uid, conversation)
+        finally:
+            if token and not promoted:
                 await run_blocking(db_executor, v3_summary.leases.release, uid, 'summary-' + conversation['id'], token)
+        if not promoted:
             raise HTTPException(409, 'summary_promotion_failed')
     return StreamingResponse(
         v3_summary.stream(uid, conversation, token=token, allow_generation=allow_generation),

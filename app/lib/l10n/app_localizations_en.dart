@@ -38,7 +38,8 @@ class AppLocalizationsEn extends AppLocalizations {
       'Cloud copies are deleted from your account and all synced devices. Deletion is permanent once Undo expires.';
 
   @override
-  String get deleteConversationMessage => 'This also deletes its memories, tasks, and audio files.';
+  String get deleteConversationMessage =>
+      'Its tasks, audio and memories are deleted too, except memories you wrote or edited.';
 
   @override
   String get confirm => 'Confirm';
@@ -9791,7 +9792,7 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get sendRawAudioToOmiDescription =>
-      'Turn off to prevent raw audio from being sent to Omi. Transcripts and data needed by cloud features may still be sent to Omi.';
+      'Turning this off stops the live audio copy sent alongside your provider\'s transcript. Voice questions and other features can still send audio to Omi.';
 
   @override
   String get findDevice => 'Find';
@@ -10018,7 +10019,8 @@ class AppLocalizationsEn extends AppLocalizations {
   }
 
   @override
-  String get deleteConversationsMessage => 'This also deletes their memories, tasks, and audio files.';
+  String get deleteConversationsMessage =>
+      'Their tasks, audio and memories are deleted too, except memories you wrote or edited.';
 
   @override
   String conversationsDeletedCount(int count) {

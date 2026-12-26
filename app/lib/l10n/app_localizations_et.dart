@@ -38,7 +38,8 @@ class AppLocalizationsEt extends AppLocalizations {
       'Pilvekoopiad kustutatakse sinu kontolt ja kõigist sünkroonitud seadmetest. Kui tagasivõtmise aeg lõpeb, on kustutamine lõplik.';
 
   @override
-  String get deleteConversationMessage => 'See kustutab ka seotud mälestused, ülesanded ja helifailid.';
+  String get deleteConversationMessage =>
+      'Kustutatakse ka seotud ülesanded, helisalvestised ja mälestused. Sinu kirjutatud või muudetud mälestused jäävad alles.';
 
   @override
   String get confirm => 'Kinnita';
@@ -9795,7 +9796,7 @@ class AppLocalizationsEt extends AppLocalizations {
 
   @override
   String get sendRawAudioToOmiDescription =>
-      'Lülita välja, et töötlemata heli Omisse ei saadetaks. Transkriptsioone ja pilvefunktsioonide jaoks vajalikke andmeid võidakse endiselt Omisse saata.';
+      'Kui lülitad selle välja, ei saadeta enam koos sinu teenusepakkuja transkriptsiooniga reaalajas helikoopiat. Häälküsimused ja muud funktsioonid võivad endiselt Omile heli saata.';
 
   @override
   String get findDevice => 'Leia';
@@ -10023,7 +10024,8 @@ class AppLocalizationsEt extends AppLocalizations {
   }
 
   @override
-  String get deleteConversationsMessage => 'See kustutab ka nende mälestused, ülesanded ja helifailid.';
+  String get deleteConversationsMessage =>
+      'Kustutatakse ka seotud ülesanded, helisalvestised ja mälestused. Sinu kirjutatud või muudetud mälestused jäävad alles.';
 
   @override
   String conversationsDeletedCount(int count) {

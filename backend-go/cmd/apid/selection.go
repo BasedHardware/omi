@@ -84,7 +84,6 @@ func registeredUnits() registry {
 		readUnit(mcpoauth.MetadataDeclaration(), (*batch).mcpMetadata),
 		reads((*batch).memories),
 		full((*batch).phone),
-		full((*batch).pilot),
 		reads((*batch).review),
 		mixed((*batch).frames, "/v1/conversations/{conversation_id}/shared/screenshots"),
 		readUnit(transcribehttp.AvailabilityDeclaration(), (*batch).sttAvailability),
@@ -243,15 +242,14 @@ func (d UnitDescriptor) selectFor(mode SelectionMode, writes map[RouteKey]bool) 
 
 // narrow selects a unit for ModeRoutes. A unit owning no listed route is the read-only
 // selection. A unit owning one is built with full wiring and binds only its listed
-// routes and its read-only-eligible routes. pilot (a parity fixture that persists
-// nothing) and DELETE routes are never listed.
+// routes and its read-only-eligible routes. DELETE routes are never listed.
 func (d UnitDescriptor) narrow(writes map[RouteKey]bool) (UnitDescriptor, int, error) {
 	var keep []apix.Route
 	listed := 0
 	for _, r := range d.Declaration.Routes {
 		switch {
 		case writes[RouteKey{r.Method, r.Pattern}]:
-			if d.Declaration.Name == "pilot" || r.Method == http.MethodDelete {
+			if r.Method == http.MethodDelete {
 				return UnitDescriptor{}, 0, fmt.Errorf("%s: %s %s cannot be served writable", d.Declaration.Name, r.Method, r.Pattern)
 			}
 			listed++

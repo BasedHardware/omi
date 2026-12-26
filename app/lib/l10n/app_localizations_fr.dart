@@ -38,7 +38,8 @@ class AppLocalizationsFr extends AppLocalizations {
       'Les copies dans le cloud sont supprimées de votre compte et de tous les appareils synchronisés. La suppression est définitive une fois le délai d’annulation écoulé.';
 
   @override
-  String get deleteConversationMessage => 'Cela supprimera également les souvenirs, tâches et fichiers audio associés.';
+  String get deleteConversationMessage =>
+      'Les tâches, l’audio et les souvenirs associés sont aussi supprimés. Les souvenirs que vous avez écrits ou modifiés sont conservés.';
 
   @override
   String get confirm => 'Confirmer';
@@ -9892,7 +9893,7 @@ class AppLocalizationsFr extends AppLocalizations {
 
   @override
   String get sendRawAudioToOmiDescription =>
-      'Désactivez cette option pour empêcher l\'envoi de l\'audio brut à Omi. Les transcriptions et les données nécessaires aux fonctions cloud peuvent toujours être envoyées à Omi.';
+      'Si vous désactivez cette option, aucune copie de l’audio en direct ne sera envoyée avec la transcription de votre prestataire. Les questions vocales et d’autres fonctions peuvent toujours envoyer de l’audio à Omi.';
 
   @override
   String get findDevice => 'Localiser';
@@ -10120,7 +10121,8 @@ class AppLocalizationsFr extends AppLocalizations {
   }
 
   @override
-  String get deleteConversationsMessage => 'Cela supprime aussi leurs souvenirs, tâches et fichiers audio.';
+  String get deleteConversationsMessage =>
+      'Les tâches, l’audio et les souvenirs associés sont aussi supprimés. Les souvenirs que vous avez écrits ou modifiés sont conservés.';
 
   @override
   String conversationsDeletedCount(int count) {

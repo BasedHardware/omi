@@ -6,6 +6,7 @@ served by a MagicMock client injected into the database helpers.
 
 import time
 from threading import Event
+from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
 from fastapi import FastAPI, Request
@@ -279,6 +280,10 @@ def test_count_people_uses_server_side_aggregation():
     people_ref.stream.assert_not_called()
 
 
+def _row(doc_id, data):
+    return SimpleNamespace(id=doc_id, to_dict=lambda: data)
+
+
 def test_count_conversations_with_geolocation_filters_on_latitude():
     client = MagicMock()
     conversations_ref = client.collection.return_value.document.return_value.collection.return_value
@@ -286,15 +291,25 @@ def test_count_conversations_with_geolocation_filters_on_latitude():
     located.count.return_value.get.return_value = _aggregation(9)
     # Hidden recordings carry the same geolocation as the conversations over them: never counted twice.
     located.where.return_value.count.return_value.get.return_value = _aggregation(2)
+    # Both pre-pairing marks: one row carries both, one has no place, one is a recording counted above.
+    place = {'geolocation': {'latitude': 1.25}}
+    located.select.return_value.stream.side_effect = [
+        [_row('a', place), _row('b', {}), _row('c', {**place, 'recording': True})],
+        [_row('a', place), _row('d', place)],
+    ]
 
-    assert conversations_db.count_conversations_with_geolocation('uid1', firestore_client=client) == 7
+    assert conversations_db.count_conversations_with_geolocation('uid1', firestore_client=client) == 5
     recording_filter = located.where.call_args.kwargs['filter']
     assert (recording_filter.field_path, recording_filter.op_string, recording_filter.value) == (
         'recording',
         '==',
         True,
     )
-    field_filter = conversations_ref.where.call_args.kwargs['filter']
+    field_filter, *marks = [call.kwargs['filter'] for call in conversations_ref.where.call_args_list]
+    assert [(mark.field_path, mark.value) for mark in marks] == [
+        ('pre_pairing_quarantined', True),
+        ('home_hidden_reason', 'pre_account_untrusted_capture'),
+    ]
     assert field_filter.field_path == 'geolocation.latitude'
     # The client rewrites `!= None` into Firestore's unary IS_NOT_NULL filter.
     assert getattr(field_filter.op_string, 'name', field_filter.op_string) == 'IS_NOT_NULL'
