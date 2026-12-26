@@ -192,6 +192,15 @@ void main() {
     );
   });
 
+  test('only a 503 without the account record code counts as a busy server', () {
+    AccountCutoverFetchResult read(String body, int status) =>
+        AccountCutoverControlClient.interpretControlResponse(http.Response(body, status));
+    expect(read('{"detail":{"code":"directory_routing_unavailable","retryable":true}}', 503).busy, isTrue);
+    expect(read('<html>Service Unavailable</html>', 503).busy, isTrue);
+    expect(read('{"detail":{"code":"account_cutover_state_unavailable","retryable":true}}', 503).busy, isFalse);
+    expect(read('{"state":"legacy"}', 200).busy, isFalse);
+  });
+
   test('runtime retains generation across failed refresh and blocks product traffic', () async {
     final runtime = AccountCutoverRuntime.instance;
     final migrating = AccountCutoverControl.fromJson(

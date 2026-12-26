@@ -207,9 +207,10 @@ BODY_DIGEST = {
     'database.conversation_list_bookmarks.count_through': '9667645dbf5a01419eed9784db7d0a22e69667a6b039510d7ea8368d2de66f0b',
     'database.conversation_list_bookmarks.ids_through': 'f23e99920370f1283dce079c0f50cc04e2f1dea3913e3cc0eac9efc40d4c9d08',
     'database.recurring_voice_privacy._resume': 'ca26bc4bf706eb8e09c990ab240aadecf4d8af451da252d491bcfad3fff8066c',
-    'database.conversations.get_home_hybrid_conversations': '0c557298ee2c4a0764e61694c2ee1254af46942db7bf68934f81321702558247',
+    'database.conversations.get_home_hybrid_conversations': '6a068ec56496143a7dd756f9ac30f5708590ac16cbf30fbe90496c604d3cc9e3',
     'database.home_visibility_index._certify': '7f785d2bdb22f2cf0ab4f7cc8b01da1ede8c0506c65205f1d83fed33648ddc0d',
     'llm_gateway.gateway.idempotency._request_body': '821d003b89db821c83bd02ba648b9f4a0fba5081d9e450a7cac38192b6382abd',
+    'database.deletion_requests.marked_uids': 'a036016114963cd1826bbc79fe06c2b8b053e9f0c1f568d5a6102c6fded4b581',
     'database.legal_holds.list_legal_holds': 'adb83d85cbbabaa98a4d435147d92e2139b4e483c19a9c09e695c5f7fa4c517b',
     'utils.support.held_uploads._held_ledger_rows': '1288c3ab0c5cb26aebe0c23476e79e2dc7051817fbf3689a356ce6b09adb3a51',
     'utils.support.holds._events': '360ff57663deaf3c17c934276f219cce74f4a468dc28c8a1145623524625927e',
@@ -530,10 +531,17 @@ _add(
         neutrals={'now': (1_800_000_000.0, 'fixed epoch; only the due_at bound value changes'), 'limit': _LIMIT},
     )
 )
+# Conversation search-index retries: one single-field ``due_at`` range, oldest first.
+_add(
+    DriverEntry(
+        'database.conversation_search_index_jobs.due',
+        neutrals={'now': (1_800_000_000.0, 'fixed epoch; only the due_at bound value changes'), 'limit': _LIMIT},
+    )
+)
 _add(
     DriverEntry(
         'database.go_conversation_purge.reconcile',
-        neutrals={'limit': _LIMIT},
+        neutrals={'limit': _LIMIT, 'budget_seconds': (20, 'stops the pass between rows; the query is the same')},
         patchers=(
             _stub('database.go_conversation_purge.workerd_url', 'https://fixture.invalid'),
             lambda client: unittest.mock.patch('database._client.get_firestore_client', return_value=client),
@@ -2004,6 +2012,7 @@ _add(
             'cursor': _CURSOR,
             'page_envelope': _PAGE_ENVELOPE,
             'cursor_page': _CURSOR_PAGE,
+            'complete': (False, 'decode policy for unreadable rows only'),
         },
     )
 )
@@ -4041,6 +4050,17 @@ _add(
 )
 _add(
     DriverEntry(
+        'database.account_deletion_analytics.list_due_analytics_erases',
+        neutrals={
+            'limit': _LIMIT,
+            'after': (None, 'cursor inside the same ordered query; does not alter its shape'),
+            'firestore_client': (None, 'injected Firestore client; uses default data-plane client'),
+            'now': _NOW,
+        },
+    )
+)
+_add(
+    DriverEntry(
         'database.account_deletion_recheck.scan_overdue_deletions',
         neutrals={
             'firestore_client': (None, 'injected Firestore client; uses default data-plane client'),
@@ -4425,6 +4445,13 @@ _add(
     DriverEntry(
         'database.action_item_refresh.keeps_tasks',
         base={'uid': UID, 'conversation_id': 'conv-1', 'earlier_notes_made_any': False, 'effects_only': False},
+    )
+)
+_add(
+    DriverEntry(
+        'database.action_item_refresh.undo_merge',
+        base={'uid': UID, 'conversation_id': 'conv-1', 'from_deleted': lambda row: False},
+        patchers=(_redis_noop('database.action_item_refresh.bump_action_items_list_version'),),
     )
 )
 _add(
@@ -5355,6 +5382,12 @@ for _key, _reason in (
         'Support operator CLI `hold list`, and batch artifact cleanup at most once a minute (SCA-8001): bounded '
         'limit() scan of the small legal_holds collection by document id (no filter, no order); active/review '
         'state filtered in Python.',
+    ),
+    (
+        'database.deletion_requests.marked_uids',
+        'Mass and marketing sends (utils/mass_sends.py), once per run: plain scan of the small deletion_requests '
+        'collection, whose documents Support sets by hand (no filter, no order); the cleared ones are dropped in '
+        'Python.',
     ),
     (
         'utils.support.holds._events',

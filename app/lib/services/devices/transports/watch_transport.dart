@@ -275,6 +275,7 @@ class WatchTransport extends DeviceTransport {
   }
 
   Future<void> stopRecording() async {
+    AppleWatchFlutterBridge.stopAsked = true;
     try {
       await _hostAPI.stopRecording();
     } catch (e) {
@@ -300,15 +301,6 @@ class WatchTransport extends DeviceTransport {
     } catch (e) {
       Logger.debug('Watch Transport: Error checking mic permission: $e');
       return false;
-    }
-  }
-
-  Future<void> requestMainAppMicrophonePermission() async {
-    try {
-      await _hostAPI.requestMainAppMicrophonePermission();
-    } catch (e) {
-      Logger.debug('Watch Transport: Error requesting mic permission: $e');
-      rethrow;
     }
   }
 

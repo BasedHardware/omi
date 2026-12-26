@@ -182,13 +182,29 @@ class _Evidence:
         return True
 
 
+def _as_heard(segment):
+    """The line with the words it was heard with. A loaded card shows its corrected lines corrected."""
+    heard = segment.get('original_text')
+    return segment if heard is None else {**segment, 'text': heard}
+
+
+def _place(segment):
+    """Id and span. Moving a card's start leaves rounding noise in the times of its stored lines."""
+    times = (segment.get('start'), segment.get('end'))
+    return (segment.get('id'), *(None if at is None else round(at, 6) for at in times))
+
+
 def present_in(old_segments, *, recordings=None):
     """The append dedupe of a retained row: whether a segment (timed from the row's start) is already in it."""
-    keys = {(s.get('id'), s.get('start'), s.get('end')) for s in old_segments}
+    corrected = [s for s in old_segments if s.get('original_text') not in (None, s.get('text'))]
+    # The same speech recognised again can say what was heard before or what the owner corrected it to.
+    as_corrected = [*corrected, *unsplit_lines(old_segments)] if corrected else []
+    old_segments = [_as_heard(s) for s in old_segments]
+    keys = {_place(s) for s in old_segments}
     # A line the batch final pass split is still present: by its id and span, or by its pieces' joined text.
     whole_lines = unsplit_lines(old_segments)
-    keys.update((line['id'], line['start'], line['end']) for line in whole_lines)
-    comparable = old_segments + whole_lines
+    keys.update(_place(line) for line in whole_lines)
+    comparable = old_segments + whole_lines + as_corrected
     # A device-sync line never changes once transcribed, but sync_repeats may show it whole or trimmed (its
     # stored id with other text and span), and the kill switch can flip between the two. A finished copy keeps
     # the variant it stored (sync_repeats.stored_segments may only shrink it); appending another shows it twice.
@@ -203,7 +219,8 @@ def present_in(old_segments, *, recordings=None):
     }
 
     def already_present(segment, *, compare_text=True, fuzzy=True):
-        if (segment.get('id'), segment.get('start'), segment.get('end')) in keys:
+        segment = _as_heard(segment)
+        if _place(segment) in keys:
             return True
         if segment.get('id') in stored_sync_ids and (sync_repeats.is_sync(segment) or segment.get('id') in sync_ids):
             return True
@@ -1112,7 +1129,8 @@ def build(
             'title': title or '',
             # A manual Finish publishes its name before notes. The outline's one-line
             # topic is not the summary the user is waiting for.
-            'overview': (
+            'overview': prior.get('user_overview')
+            or (
                 ''
                 if manual_end
                 and not (
@@ -1148,10 +1166,9 @@ def build(
     # Stored sections have no line anchors. Keep the original metadata only on its own card.
     reused_outline = window.get('_deferred_outline_owner') == cid
     if not prior.get('summary_covers_through') and not reused_outline:
-        row['structured']['sections'] = [
-            {'heading': str(s.get('title') or '')[:120], 'body_markdown': ''}
-            for s in section_clip.own(window.get('sections'), lines)
-        ]
+        # The user's own summary stands alone: shared pages show sections first.
+        own = [] if prior.get('user_overview') else section_clip.own(window.get('sections'), lines)
+        row['structured']['sections'] = [{'heading': str(s.get('title') or '')[:120], 'body_markdown': ''} for s in own]
         row['structured']['participants'] = [
             {'name': name, 'source': 'transcript'} for name in window.get('people') or []
         ]
