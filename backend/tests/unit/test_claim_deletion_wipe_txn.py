@@ -371,7 +371,7 @@ def test_claim_txn_claims_stale_pending_marker():
 
 
 def test_claim_txn_claims_failed_marker():
-    """A failed marker is always claimable regardless of age."""
+    """An ordinary failed marker is claimable regardless of age."""
     now = datetime.now(timezone.utc)
     data = {
         'uid': 'uid1',
@@ -675,6 +675,37 @@ class _FakeCollection:
         docs = [data for data in docs if self._after is None or data['uid'] > self._after]
         for data in docs[: self._limit]:
             yield _FakeDocSnapshot(data)
+
+
+@pytest.mark.parametrize('legacy', [False, True])
+def test_legal_hold_recheck_isolated_from_other_failed_jobs(monkeypatch, legacy):
+    monkeypatch.setenv(users_db.guarded_scan.LEGACY_ENV, users_db.DELETION_RECONCILE_LOOP if legacy else '')
+    now = datetime.now(timezone.utc) - timedelta(minutes=1)
+    blocked = {
+        'wipe_status': 'failed',
+        'wipe_blocked_at': now,
+        'wipe_failed_at': now,
+        'wipe_blocked_class': 'LegalHoldActive',
+        'wipe_attempts': 10,
+    }
+    # A rolled-back worker writes a newer failure time, leaving the old block fields in place.
+    newer = {**blocked, 'uid': 'newer', 'wipe_failed_at': now + timedelta(seconds=1), 'wipe_attempts': 1}
+    released = {**blocked, 'uid': 'released'}
+    rows = [{**blocked, 'uid': 'held'}, {**blocked, 'uid': 'unreadable'}, newer, released]
+    monkeypatch.setattr(users_db, 'account_deletion_collection', lambda: _FakeCollection({'failed': rows}))
+    reads = []
+
+    def read_hold(uid, **kwargs):
+        reads.append(uid)
+        if uid == 'unreadable':
+            raise users_db.legal_holds.LegalHoldAuthorityUnavailable()
+        return {'active': uid == 'held'}
+
+    monkeypatch.setattr(users_db.legal_holds, 'read_legal_hold', read_hold)
+    assert [row['uid'] for row in users_db.get_pending_deletion_wipes()] == ['newer', 'released']
+    assert sorted(reads) == ['held', 'released', 'unreadable']
+    assert _run_task_claim(released)[0] == 'claimed'
+    assert _run_task_claim(rows[0]) == ('not_actionable', [])
 
 
 def test_get_pending_deletion_wipes_finds_stale_after_fresh_window():

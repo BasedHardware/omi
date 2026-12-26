@@ -73,7 +73,7 @@ def routes(monkeypatch, persona):
     monkeypatch.setattr(apps_utils, 'get_app_by_id_db', lambda app_id: copy.deepcopy(persona))
     monkeypatch.setattr(apps_utils, 'get_persona_by_username_db', lambda username: copy.deepcopy(persona))
     monkeypatch.setattr(apps_utils, 'get_app_cache_by_id', lambda app_id: None)
-    monkeypatch.setattr(apps_utils, 'account_deletion_blocks_user_work', lambda uid: uid == 'deleted')
+    monkeypatch.setattr(apps_utils, 'account_deletion_blocks_user_work', lambda uid, **kwargs: uid == 'deleted')
     monkeypatch.setattr(apps_utils, 'is_tester', lambda uid: True)
     monkeypatch.setattr(apps_utils, 'get_app_reviews', lambda app_id: {})
     monkeypatch.setattr(apps_utils, 'get_enabled_apps', lambda uid: set())
