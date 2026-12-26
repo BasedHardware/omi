@@ -52,7 +52,7 @@ Stream<SummaryStreamEvent> streamConversationSummary(
       final event = parseSummaryFrame(frame);
       if (event == null) continue;
       yield event;
-      if (event is! SummarySection) return;
+      if (event.isTerminal) return;
     }
     yield const SummaryFailed('stream_ended');
   } on ChatStreamException catch (e) {

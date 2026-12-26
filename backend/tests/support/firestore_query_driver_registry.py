@@ -218,7 +218,7 @@ BODY_DIGEST = {
     'database.conversations_v3_live._recent_window_query': '6f2c323bfa8df890362c6bdc4796182a70e4c704376bcb4944358560b12edc75',
     'database.conversations_v3._oldest_pending': 'e2da208a3dcbae7d7c7c59335883b422e27dc71c9cfae51568883aa452bcfc57',
     'database.conversations_v3._pending_started_between': 'af14329acd9cc36912cc6202c2e3a3db8d90acd3cf1aa4633a03df6c5c292a77',
-    'database.conversations_v3.record_blocked': '22143c723bebf6616f12470c92cadc02ab585d4a06c7db168f7b88f7a0235be0',
+    'database.conversations_v3.record_blocked': '6b2b866396550223961f9d200e4a6381dc35816bc95115c43887ba431a2f0c26',
     'database.conversations_v3.commit_projection': 'f0b6383865e9f08c2b1e6c1bf5ee272a2fdf352f43ed5de75c41a9efa041d957',
     'services.first_week_summary_closeout.durable_outcome_counts': '2d897eaed1ab4b371b208b10e3297bf4f02d7090f0c4f82aa97b25bf8c2d20a2',
     'database.batch_pipeline_conversation_purge_scans._claim': 'fa8b615ce3c7e54c72b26017c4f9bf4b2e83b7a227a554dc03f8ad3b70d4ca7d',
@@ -329,7 +329,7 @@ BODY_DIGEST = {
     'database.apps.claim_username': '23b91144245bac9e517825f4bc52b0b9ab94978b6fdd803d3ee5c9fc91deb81e',
     # Re-reviewed 2026-12-20: also sweeps self-heal pilot rows before finalization jobs and deletes app reviews/usernames on wipe.
     # Re-reviewed 2026-12-24: reads account_deletions/{uid} + global holdback point docs and delegates creator-owned app enumeration to account_deletion_creator_apps.creator_owned_apps.
-    'database.user_data_deletion.purge_user_subtree': '851aea6b87c51d360112ba216e92cf6c200ce6274a1e2b0846571ca8611e06df',
+    'database.user_data_deletion.purge_user_subtree': 'abf5b1e8935f50c2e929bf34e5189813a20f4548a3e84c60890d9b2515418c3e',
     'database.account_deletion_creator_apps.creator_owned_app_ids': 'e250be3610f95fafe7be6bcabc4c650ab65d51cf786a9d8732bbadcb6dfebefa',
     # Closed batch recovery checks the existing recording lease and stamps the close marker.
     'database.conversation_finalization_jobs._create_or_get_finalization_intent_txn': '70d8781c61173f0d0302e63b5db15cff051edffb61efcfca1bfe00a9dc35c3a3',
@@ -890,10 +890,18 @@ _add(
 )
 
 _add(
+    DriverEntry(
+        'database.user_data_deletion._creator_drafts',
+        base={'uid': UID},
+    )
+)
+
+_add(
     CoveredByEntry(
         'database.user_data_deletion.purge_user_subtree',
         covered_by=(
             'database.account_deletion_creator_apps.creator_owned_apps',
+            'database.user_data_deletion._creator_drafts',
             'database.user_data_deletion.purge_selfheal_pilot_rows',
             'database.user_data_deletion.purge_finalization_jobs',
             'database.user_data_deletion._purge_outbox_matches',
@@ -1009,7 +1017,6 @@ _add(
             'database.action_items.create_action_item',
             'database.action_items.get_action_item_ids',
             'database.action_items.get_active_action_item_by_description',
-            'database.action_items.get_scores',
             'database.action_items.get_visible_action_item_ids',
             'database.action_items.iter_all_action_items',
         ),
@@ -1124,14 +1131,6 @@ _add(DriverEntry('database.action_items.get_pending_apple_reminders_sync', base=
 _add(DriverEntry('database.action_items.has_completed_action_item', base={'uid': UID}))
 _add(
     DriverEntry(
-        'database.action_items.get_scores',
-        base={'uid': UID},
-        domains={'date': [None, '2026-01-01']},
-        neutrals={'tz': (timezone.utc, 'presentation tz; does not change filters')},
-    )
-)
-_add(
-    DriverEntry(
         'database.action_items.get_visible_action_item_ids',
         base={'uid': UID},
         domains={'completed': [False, True]},
@@ -1221,6 +1220,14 @@ _add(
     DriverEntry(
         'database.apps.get_unapproved_public_apps_db',
         neutrals={'review_versions': (False, 'adds revision metadata to returned snapshots after the same query')},
+    )
+)
+_add(
+    CoveredByEntry(
+        'database.marketplace_drafts.queue',
+        covered_by=('database.apps.get_unapproved_public_apps_db',),
+        reason='The public moderation queue streams submissions alongside legacy records.',
+        expect_observed=True,
     )
 )
 _add(DriverEntry('database.apps.get_user_persona_by_uid', base={'uid': UID}))
@@ -1991,6 +1998,20 @@ _add(
     DriverEntry(
         'database.missing_target_placement_reads.rows_touching',
         base={'uid': UID, 'start': T0, 'end': T1},
+    )
+)
+_add(
+    DriverEntry(
+        'database.backlog_release_reads.recordings_started_between',
+        base={'uid': UID, 'start': T0, 'end': T1, 'limit': 200},
+    )
+)
+_add(DriverEntry('database.backlog_release_reads.first_recordings', base={'uid': UID, 'limit': 20}))
+_add(DriverEntry('database.backlog_release_reads.deletion_markers', base={'uid': UID, 'limit': 2000}))
+_add(
+    DriverEntry(
+        'database.late_rollover_reads.deletions_since',
+        base={'uid': UID, 'since': T0},
     )
 )
 _add(

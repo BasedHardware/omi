@@ -955,6 +955,7 @@ async def accept_upload(
     client_platform: str | None,
     byok_enabled: bool = False,
     allowance_claim: object = None,
+    v3_required: bool = False,
     intake_context: dict | None = None,
     routing_pin: EnginePin | None = None,
     record_router=None,
@@ -1207,6 +1208,7 @@ async def accept_upload(
                 byok=byok_enabled,
                 client_platform=client_platform,
                 allowance_claim=allowance_claim,
+                v3_required=v3_required,
             )
         # Privacy authorization already loaded this row. Rollback may drain a
         # native owner here without adding an ownership-discovery read to dark
@@ -1715,6 +1717,8 @@ async def accept_upload(
                     # An automatic release (trial or conversion) is backfill the owner did not tap for;
                     # its rows carry the source so hard-3 and the 2h alarm can count it apart.
                     **({'release': release} if release else {}),
+                    # When the server accepted this held file: its card is quiet if the words land over a day later.
+                    **({'held_accepted_at': backfill.accepted_at} if backfill and backfill.accepted_at else {}),
                     # Experiment batch_frame_outcomes: that mapping otherwise exists only inside the
                     # encrypted staged audio, which the status route cannot read. Off, nothing is added.
                     **frame_outcomes.intake_fields(uid, frame_runs),

@@ -311,13 +311,9 @@ struct TranscriptionSessionRecord: Codable, FetchableRecord, PersistableRecord, 
 
   /// Check if enough time has passed since last update for retry
   func isReadyForRetry(now: Date = Date()) -> Bool {
-    canRetry && isBackoffOver(now: now)
-  }
-
-  /// A last attempt in the future means the clock was ahead then, so it cannot be waited for.
-  func isBackoffOver(now: Date) -> Bool {
+    guard canRetry else { return false }
     let timeSinceUpdate = now.timeIntervalSince(updatedAt)
-    return timeSinceUpdate < 0 || timeSinceUpdate >= retryBackoffSeconds
+    return timeSinceUpdate >= retryBackoffSeconds
   }
 }
 
@@ -472,6 +468,7 @@ extension TranscriptionSessionRecord {
     case .merging: localStatus = .merging
     case .completed: localStatus = .completed
     case .failed: localStatus = .failed
+    case .unknown: localStatus = .processing
     }
 
     return TranscriptionSessionRecord(
@@ -552,6 +549,7 @@ extension TranscriptionSessionRecord {
     case .merging: self.conversationStatus = .merging
     case .completed: self.conversationStatus = .completed
     case .failed: self.conversationStatus = .failed
+    case .unknown: self.conversationStatus = .processing
     }
     self.discarded = conversation.discarded
     self.deleted = conversation.deleted
@@ -783,6 +781,7 @@ extension TranscriptionSessionRecord {
       updatedAt: serverUpdatedAt,
       startedAt: startedAt,
       finishedAt: finishedAt,
+      isFromCache: true,
       structured: Structured(
         title: title ?? "",
         overview: overview ?? "",

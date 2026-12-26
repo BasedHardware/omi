@@ -568,24 +568,24 @@ final class TranscriptionFinalizationStateMachineTests: XCTestCase {
       try await TranscriptionStorage.shared.incrementRetryCount(id: emptyExhaustedId)
     }
 
-    let longExhaustedId = try await TranscriptionStorage.shared.startSession(
+    let tooManyFallbackFailuresId = try await TranscriptionStorage.shared.startSession(
       source: "desktop",
       finalizationStrategy: .cloudReconcile
     )
-    try await TranscriptionStorage.shared.finishSession(id: longExhaustedId, reason: .userStop)
+    try await TranscriptionStorage.shared.finishSession(id: tooManyFallbackFailuresId, reason: .userStop)
     try await TranscriptionStorage.shared.appendSegment(
-      sessionId: longExhaustedId,
+      sessionId: tooManyFallbackFailuresId,
       speaker: 0,
       text: "already retried fallback",
       startTime: 0,
       endTime: 1
     )
     try await TranscriptionStorage.shared.markSessionFailed(
-      id: longExhaustedId,
+      id: tooManyFallbackFailuresId,
       error: "local fallback upload failed"
     )
     for _ in 0..<8 {
-      try await TranscriptionStorage.shared.incrementRetryCount(id: longExhaustedId)
+      try await TranscriptionStorage.shared.incrementRetryCount(id: tooManyFallbackFailuresId)
     }
 
     let recoverable = try await TranscriptionStorage.shared.getExhaustedCloudSessionsWithLocalSegments()
@@ -594,7 +594,7 @@ final class TranscriptionFinalizationStateMachineTests: XCTestCase {
     XCTAssertTrue(ids.contains(recoverableId))
     XCTAssertTrue(ids.contains(legacyBackendBoundId))
     XCTAssertFalse(ids.contains(emptyExhaustedId))
-    XCTAssertTrue(ids.contains(longExhaustedId))
+    XCTAssertTrue(ids.contains(tooManyFallbackFailuresId), "saved text may be the only copy, so it is never given up")
   }
 
   func testRecoverPendingFinalizationsProcessesExhaustedBackendBoundLocalFallback() async throws {
@@ -670,7 +670,7 @@ final class TranscriptionFinalizationStateMachineTests: XCTestCase {
     XCTAssertEqual(
       getRequests.filter { !$0.url.path.hasSuffix("/finalization") }.map(\.url.path),
       ["/v1/conversations/client-fallback-id", "/v1/conversations/local-fallback-conversation"],
-      "the backend is asked for its own copy before the saved text is uploaded"
+      "the server is asked for its own copy before the saved text goes up"
     )
     XCTAssertEqual(
       getRequests.filter { $0.url.path.hasSuffix("/finalization") }.map(\.url.path),
