@@ -1,0 +1,5 @@
+{
+  "changes": [
+    "When you reach your monthly limit, Omi now says so and offers an upgrade even if you added a Deepgram key, instead of saying the microphone is unavailable."
+  ]
+}
