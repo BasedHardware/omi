@@ -88,7 +88,7 @@ func (l ledger) reconcile(ctx context.Context, tx pgx.Tx, apply bool) (bool, err
 		checksum := fmt.Sprintf("%x", sha256.Sum256(raw))
 		var got string
 		err = tx.QueryRow(ctx, l.lookup, name).Scan(&got)
-		if err == nil && got == checksum {
+		if err == nil && got == checksum || errors.Is(err, pgx.ErrNoRows) && sessionstore.ByHand(name) {
 			continue
 		}
 		if !errors.Is(err, pgx.ErrNoRows) || manualOnly(name) || !additiveSQL(string(raw)) {
@@ -171,7 +171,8 @@ func manualOnly(name string) bool {
 		"015_summary_cohort.sql",
 		"018_record_retention.sql",
 		"020_summary_cohort_deletions.sql",
-		"023_speech_due.sql":
+		"023_speech_due.sql",
+		sessionstore.HiddenSpeechFile:
 		return true
 	}
 	return false

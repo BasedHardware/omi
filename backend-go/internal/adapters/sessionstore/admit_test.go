@@ -29,7 +29,7 @@ func testStore(t *testing.T) (*Store, *queue.Store) {
 	if err := s.Migrate(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.Migrate(t.Context()); err != nil {
+	if err := s.Migrate(t.Context(), HiddenSpeechFile); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.Ready(t.Context()); err == nil || !strings.Contains(err.Error(), "sessionprivacy.Migrate") {

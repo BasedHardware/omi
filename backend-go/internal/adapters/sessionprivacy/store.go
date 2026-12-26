@@ -73,7 +73,10 @@ func (s Store) PurgeReady(ctx context.Context) error {
 	_, err := s.pool.Exec(ctx, `SELECT p.wait_reason,c.staging_wait_reason,c.staging_wait_since,e.wait_reason,e.retry_at,
 		o.withheld_text,o.withheld_since,o.withheld_retry_at,o.withheld_wait_reason
 		FROM session_privacy_purges p,session_chunks c,session_external_parts e,session_owner_privacy o LIMIT 0`)
-	return err
+	if err != nil {
+		return err
+	}
+	return whereHidden(ctx, s.pool, "SELECT sound_wait_reason,erase_wait_reason FROM hidden_speech LIMIT 0")
 }
 
 // Notice carries a revision of an owner's privacy projection.
@@ -132,6 +135,9 @@ func (s Store) Apply(ctx context.Context, notice Notice) error {
 			return err
 		}
 		if _, err = tx.Exec(ctx, purgeTranscribedSQL, notice.UID); err != nil || result.RowsAffected() == 0 {
+			return err
+		}
+		if err = scheduleHiddenSound(ctx, tx, notice); err != nil {
 			return err
 		}
 		if notice.Deleting {

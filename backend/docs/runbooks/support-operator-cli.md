@@ -247,6 +247,43 @@ python scripts/support/ops.py --ticket T --actor A --reason R transcription-cred
 admission ignore every stored credit without erasing it. Work already admitted
 still completes.
 
+## Late sound that a deletion hid
+
+Sound recorded during a conversation that the person deleted is not shown when it becomes text later
+([the rule](../listen_pusher_pipeline/sync-and-recovery.md#late-sound-of-a-deleted-conversation)). When a person
+asks for it back, one command shows it for one account and time:
+
+```bash
+python scripts/support/ops.py --ticket T --actor A --reason R late-sound show UID \
+  --from 2026-12-25T10:00:00+00:00 --until 2026-12-25T11:00:00+00:00 --apply
+```
+
+- Without `--apply` it prints how many deletions of that time would be opened, and writes nothing.
+- The deleted conversation itself does not come back. Its late sound makes a conversation of its own.
+- Run it only when the person asks for it. A separate policy sets how long hidden words are stored. After their term
+  (`hidden_until`) the command does not bring them back, and reports 0 sessions.
+- Words are hidden from the conversation that their sound was uploaded to. When the person deletes that one too, they are
+  erased and cannot be brought back. While workerd has not heard of such a deletion yet, the command refuses. Run it
+  again a few minutes later.
+- The sound can end before the words, for example when the person turned cloud sync off. Then the words come back without
+  playable sound.
+- The command refuses for an account that is being deleted, uses end-to-end encryption, or is changing its protection
+  level, and opens no deletion. After such a change run it again. Cloud sync off does not stop it.
+- It brings back only what was hidden. A piece that kept some of its words is not shown twice: the new conversation has
+  the others.
+- The builder of conversations still leaves out a line that repeats, word for word, what the person deleted from a
+  recording that is still there.
+- The person is not charged for these words again.
+- A repeat is safe. After an error run it again: the deletions are open by then, but words that were already hidden are
+  not shown until the command succeeds.
+- Choose a time that covers every deletion near the sound. Words that a deletion outside the chosen time covers as well
+  are hidden again. The command for the longer time brings them back.
+- The time may be at most 24 hours.
+
+`--apply` also calls workerd, which answers only the backend's own service account, so operator credentials are not
+enough. Run it as a Cloud Run job with the image, the service account and the environment of the serving
+`backend-sync` revision, as [the fleet runbook](audio-fleet.md) does for its own jobs, and delete the job afterwards.
+
 ### Apple and Google sign-ins on separate accounts
 
 When Apple and Google sign-ins point to two established Omi account IDs,

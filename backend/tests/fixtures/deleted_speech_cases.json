@@ -1,0 +1,969 @@
+{
+  "about": "What a person deleted, and which words of late sound may still be shown. Times are seconds after start. Run by backend-go/internal/adapters/batchconv/deleted_speech_test.go.",
+  "start": "2026-12-20T12:00:00Z",
+  "cases": [
+    {
+      "name": "inside a deleted conversation",
+      "device": "ios_abcd1234",
+      "deleted": {
+        "gone": {
+          "created_at": 0,
+          "started_at": 0,
+          "finished_at": 60,
+          "deleted_at": 600,
+          "client_device_id": "ios_abcd1234",
+          "client_session_id": null
+        }
+      },
+      "conversations": {},
+      "day_list": [],
+      "words": [
+        [1, 2],
+        [30, 31],
+        [58, 60]
+      ],
+      "expect": ["drop", "drop", "drop"]
+    },
+    {
+      "name": "an operator let its late sound be shown",
+      "device": "ios_abcd1234",
+      "deleted": {
+        "gone": {
+          "created_at": 0,
+          "started_at": 0,
+          "finished_at": 60,
+          "deleted_at": 600,
+          "client_device_id": "ios_abcd1234",
+          "client_session_id": null,
+          "late_sound_shown_at": 700
+        },
+        "unsure": {
+          "created_at": 100,
+          "started_at": 100,
+          "finished_at": null,
+          "deleted_at": 600,
+          "client_device_id": null,
+          "client_session_id": null,
+          "late_sound_shown_at": 700
+        }
+      },
+      "conversations": {},
+      "day_list": [],
+      "words": [
+        [30, 31],
+        [130, 131]
+      ],
+      "expect": ["keep", "keep"]
+    },
+    {
+      "name": "past its end, more than the clocks differ",
+      "device": "ios_abcd1234",
+      "deleted": {
+        "gone": {
+          "created_at": 0,
+          "started_at": 0,
+          "finished_at": 60,
+          "deleted_at": 600,
+          "client_device_id": "ios_abcd1234",
+          "client_session_id": null
+        }
+      },
+      "conversations": {},
+      "day_list": [],
+      "words": [
+        [50, 52],
+        [63, 64],
+        [66, 68]
+      ],
+      "expect": ["drop", "drop", "keep"]
+    },
+    {
+      "name": "on both sides of it",
+      "device": "ios_abcd1234",
+      "deleted": {
+        "gone": {
+          "created_at": 100,
+          "started_at": 100,
+          "finished_at": 200,
+          "deleted_at": 600,
+          "client_device_id": "ios_abcd1234",
+          "client_session_id": null
+        }
+      },
+      "conversations": {},
+      "day_list": [],
+      "words": [
+        [90, 92],
+        [150, 152],
+        [206, 208]
+      ],
+      "expect": ["keep", "drop", "keep"]
+    },
+    {
+      "name": "two deleted conversations and the time between them",
+      "device": "ios_abcd1234",
+      "deleted": {
+        "gone": {
+          "created_at": 0,
+          "started_at": 0,
+          "finished_at": 60,
+          "deleted_at": 600,
+          "client_device_id": "ios_abcd1234",
+          "client_session_id": null
+        },
+        "gone2": {
+          "created_at": 120,
+          "started_at": 120,
+          "finished_at": 180,
+          "deleted_at": 600,
+          "client_device_id": "ios_abcd1234",
+          "client_session_id": null
+        }
+      },
+      "conversations": {},
+      "day_list": [],
+      "words": [
+        [10, 11],
+        [80, 81],
+        [130, 131]
+      ],
+      "expect": ["drop", "keep", "drop"]
+    },
+    {
+      "name": "no end on the mark, one on the hidden conversation",
+      "device": "ios_abcd1234",
+      "deleted": {
+        "gone": {
+          "created_at": 0,
+          "started_at": 0,
+          "finished_at": null,
+          "deleted_at": 600,
+          "client_device_id": null,
+          "client_session_id": null
+        }
+      },
+      "conversations": {
+        "gone": {
+          "created_at": 0,
+          "started_at": 0,
+          "finished_at": 60,
+          "client_device_id": "ios_abcd1234",
+          "deleted": true
+        }
+      },
+      "day_list": [],
+      "words": [
+        [10, 11],
+        [90, 91]
+      ],
+      "expect": ["drop", "keep"]
+    },
+    {
+      "name": "no end on the mark, one on the recording it was cut from",
+      "device": "ios_abcd1234",
+      "deleted": {
+        "gone": {
+          "created_at": 0,
+          "started_at": 0,
+          "finished_at": null,
+          "deleted_at": 600,
+          "client_device_id": null,
+          "client_session_id": null
+        }
+      },
+      "conversations": {
+        "whole": {
+          "created_at": -300,
+          "started_at": -300,
+          "finished_at": 900,
+          "client_device_id": "ios_abcd1234",
+          "recording": true,
+          "deleted_spans": [
+            {
+              "conversation_id": "gone",
+              "start": 0,
+              "end": 60
+            }
+          ]
+        }
+      },
+      "day_list": [],
+      "words": [
+        [10, 11],
+        [90, 91]
+      ],
+      "expect": ["drop", "keep"]
+    },
+    {
+      "name": "no end on the mark, and its cut waits for the erasure",
+      "device": "ios_abcd1234",
+      "deleted": {
+        "gone": {
+          "created_at": 0,
+          "started_at": 0,
+          "finished_at": null,
+          "deleted_at": 600,
+          "client_device_id": null,
+          "client_session_id": null
+        }
+      },
+      "conversations": {
+        "whole": {
+          "created_at": -300,
+          "started_at": -300,
+          "finished_at": 900,
+          "client_device_id": "ios_abcd1234",
+          "recording": true,
+          "send_blocked_spans": [
+            {
+              "conversation_id": "gone",
+              "start": 0,
+              "end": 60
+            }
+          ]
+        }
+      },
+      "day_list": [],
+      "words": [
+        [10, 11],
+        [90, 91]
+      ],
+      "expect": ["drop", "keep"]
+    },
+    {
+      "name": "no end on the mark, one on the day list",
+      "device": "ios_abcd1234",
+      "deleted": {
+        "gone": {
+          "created_at": 0,
+          "started_at": 0,
+          "finished_at": null,
+          "deleted_at": 600,
+          "client_device_id": null,
+          "client_session_id": null
+        }
+      },
+      "conversations": {},
+      "day_list": [
+        {
+          "id": "gone",
+          "created_at": 0,
+          "started_at": 0,
+          "finished_at": 60,
+          "client_device_id": "ios_abcd1234"
+        },
+        {
+          "id": "other",
+          "created_at": 300,
+          "started_at": 300,
+          "finished_at": 400,
+          "client_device_id": "ios_abcd1234"
+        }
+      ],
+      "words": [
+        [10, 11],
+        [90, 91]
+      ],
+      "expect": ["drop", "keep"]
+    },
+    {
+      "name": "the device is known from the recording",
+      "device": "ios_abcd1234",
+      "deleted": {
+        "gone": {
+          "created_at": 100,
+          "started_at": 100,
+          "finished_at": 160,
+          "deleted_at": 600,
+          "client_device_id": null,
+          "client_session_id": null
+        }
+      },
+      "conversations": {
+        "whole": {
+          "created_at": 0,
+          "started_at": 0,
+          "finished_at": 900,
+          "client_device_id": "ios_abcd1234",
+          "recording": true,
+          "deleted_spans": [
+            {
+              "conversation_id": "gone",
+              "start": 100,
+              "end": 160
+            }
+          ]
+        }
+      },
+      "day_list": [],
+      "words": [
+        [110, 111],
+        [170, 171]
+      ],
+      "expect": ["drop", "keep"]
+    },
+    {
+      "name": "the device is known from the cleared recording",
+      "device": "ios_abcd1234",
+      "deleted": {
+        "gone": {
+          "created_at": 100,
+          "started_at": 100,
+          "finished_at": 160,
+          "deleted_at": 600,
+          "client_device_id": null,
+          "client_session_id": null
+        },
+        "whole": {
+          "created_at": 0,
+          "started_at": 0,
+          "finished_at": 900,
+          "deleted_at": 600,
+          "client_device_id": "ios_abcd1234"
+        }
+      },
+      "conversations": {},
+      "day_list": [],
+      "words": [
+        [110, 111]
+      ],
+      "expect": ["drop"]
+    },
+    {
+      "name": "the recording was made by another phone",
+      "device": "ios_ffff0000",
+      "deleted": {
+        "gone": {
+          "created_at": 100,
+          "started_at": 100,
+          "finished_at": 160,
+          "deleted_at": 600,
+          "client_device_id": null,
+          "client_session_id": null
+        }
+      },
+      "conversations": {
+        "whole": {
+          "created_at": 0,
+          "started_at": 0,
+          "finished_at": 900,
+          "client_device_id": "ios_abcd1234",
+          "recording": true,
+          "deleted_spans": [
+            {
+              "conversation_id": "gone",
+              "start": 100,
+              "end": 160
+            }
+          ]
+        }
+      },
+      "day_list": [],
+      "words": [
+        [110, 111]
+      ],
+      "expect": ["keep"]
+    },
+    {
+      "name": "no end anywhere",
+      "device": "ios_abcd1234",
+      "deleted": {
+        "gone": {
+          "created_at": 0,
+          "started_at": 0,
+          "finished_at": null,
+          "deleted_at": 600,
+          "client_device_id": "ios_abcd1234",
+          "client_session_id": null
+        }
+      },
+      "conversations": {},
+      "day_list": [],
+      "words": [
+        [90, 91]
+      ],
+      "expect": ["hold"]
+    },
+    {
+      "name": "no end and no device anywhere",
+      "device": "ios_abcd1234",
+      "deleted": {
+        "gone": {
+          "created_at": 0,
+          "started_at": 0,
+          "finished_at": null,
+          "deleted_at": 600,
+          "client_device_id": null,
+          "client_session_id": null
+        }
+      },
+      "conversations": {},
+      "day_list": [],
+      "words": [
+        [90, 91]
+      ],
+      "expect": ["hold"]
+    },
+    {
+      "name": "no end anywhere, and a later conversation limits it",
+      "device": "ios_abcd1234",
+      "deleted": {
+        "gone": {
+          "created_at": 0,
+          "started_at": 0,
+          "finished_at": null,
+          "deleted_at": 600,
+          "client_device_id": "ios_abcd1234",
+          "client_session_id": null
+        }
+      },
+      "conversations": {
+        "alive": {
+          "created_at": 80,
+          "started_at": 80,
+          "finished_at": 85,
+          "client_device_id": "ios_abcd1234"
+        }
+      },
+      "day_list": [],
+      "words": [
+        [70, 71],
+        [90, 91]
+      ],
+      "expect": ["hold", "keep"]
+    },
+    {
+      "name": "no end anywhere, and it was recorded after the deletion",
+      "device": "ios_abcd1234",
+      "deleted": {
+        "gone": {
+          "created_at": 0,
+          "started_at": 0,
+          "finished_at": null,
+          "deleted_at": 600,
+          "client_device_id": "ios_abcd1234",
+          "client_session_id": null
+        }
+      },
+      "conversations": {},
+      "day_list": [],
+      "words": [
+        [590, 591],
+        [610, 611]
+      ],
+      "expect": ["hold", "keep"]
+    },
+    {
+      "name": "the deleted conversation names no device, so it may be another recording",
+      "device": "ios_abcd1234",
+      "deleted": {
+        "gone": {
+          "created_at": 0,
+          "started_at": 0,
+          "finished_at": 60,
+          "deleted_at": 600,
+          "client_device_id": null,
+          "client_session_id": null
+        }
+      },
+      "conversations": {},
+      "day_list": [],
+      "words": [
+        [10, 11],
+        [90, 91]
+      ],
+      "expect": ["keep", "keep"]
+    },
+    {
+      "name": "the sound names no device",
+      "device": "",
+      "deleted": {
+        "gone": {
+          "created_at": 0,
+          "started_at": 0,
+          "finished_at": 60,
+          "deleted_at": 600,
+          "client_device_id": "ios_abcd1234",
+          "client_session_id": null
+        }
+      },
+      "conversations": {},
+      "day_list": [],
+      "words": [
+        [10, 11]
+      ],
+      "expect": ["keep"]
+    },
+    {
+      "name": "a merge can span a gap that was not deleted",
+      "device": "ios_abcd1234",
+      "deleted": {
+        "gone": {
+          "created_at": 0,
+          "started_at": 0,
+          "finished_at": 60,
+          "deleted_at": 600,
+          "client_device_id": "ios_abcd1234",
+          "client_session_id": null,
+          "has_merged_sources": true
+        }
+      },
+      "conversations": {},
+      "day_list": [],
+      "words": [
+        [10, 11]
+      ],
+      "expect": ["hold"]
+    },
+    {
+      "name": "an account under a legal hold",
+      "device": "ios_abcd1234",
+      "deleted": {
+        "gone": {
+          "created_at": 0,
+          "started_at": 0,
+          "finished_at": 60,
+          "deleted_at": 600,
+          "client_device_id": "ios_abcd1234",
+          "client_session_id": null,
+          "legal_hold_deferred": true
+        }
+      },
+      "conversations": {},
+      "day_list": [],
+      "words": [
+        [10, 11]
+      ],
+      "expect": ["hold"]
+    },
+    {
+      "name": "another phone",
+      "device": "ios_ffff0000",
+      "deleted": {
+        "gone": {
+          "created_at": 0,
+          "started_at": 0,
+          "finished_at": 60,
+          "deleted_at": 600,
+          "client_device_id": "ios_abcd1234",
+          "client_session_id": null
+        }
+      },
+      "conversations": {},
+      "day_list": [],
+      "words": [
+        [10, 11]
+      ],
+      "expect": ["keep"]
+    },
+    {
+      "name": "recorded after the deletion",
+      "device": "ios_abcd1234",
+      "deleted": {
+        "gone": {
+          "created_at": 0,
+          "started_at": 0,
+          "finished_at": 60,
+          "deleted_at": 5,
+          "client_device_id": "ios_abcd1234",
+          "client_session_id": null
+        }
+      },
+      "conversations": {},
+      "day_list": [],
+      "words": [
+        [2, 3],
+        [10, 11]
+      ],
+      "expect": ["drop", "keep"]
+    },
+    {
+      "name": "deleted, and recorded again at once",
+      "device": "ios_abcd1234",
+      "deleted": {
+        "gone": {
+          "created_at": 0,
+          "started_at": 0,
+          "finished_at": 60,
+          "deleted_at": 62,
+          "client_device_id": "ios_abcd1234",
+          "client_session_id": null
+        }
+      },
+      "conversations": {},
+      "day_list": [],
+      "words": [
+        [58, 59],
+        [63, 64],
+        [70, 71]
+      ],
+      "expect": ["drop", "keep", "keep"]
+    },
+    {
+      "name": "the pieces of the same recording before and after it",
+      "device": "ios_abcd1234",
+      "deleted": {
+        "gone": {
+          "created_at": 0,
+          "started_at": 0,
+          "finished_at": 60,
+          "deleted_at": 600,
+          "client_device_id": "ios_abcd1234",
+          "client_session_id": null
+        }
+      },
+      "conversations": {},
+      "day_list": [],
+      "words": [
+        [-30, -29],
+        [-7, -6],
+        [66, 67],
+        [90, 91]
+      ],
+      "expect": ["keep", "keep", "keep", "keep"]
+    },
+    {
+      "name": "merged by hand, not deleted",
+      "device": "ios_abcd1234",
+      "deleted": {
+        "source": {
+          "created_at": 0,
+          "started_at": 0,
+          "finished_at": 60,
+          "deleted_at": 600,
+          "client_device_id": "ios_abcd1234",
+          "client_session_id": null
+        }
+      },
+      "conversations": {
+        "merged": {
+          "created_at": 600,
+          "started_at": -300,
+          "finished_at": 300,
+          "client_device_id": "ios_abcd1234",
+          "transcript_segments": [
+            {
+              "text": "words",
+              "start": 302.5,
+              "end": 340.5
+            },
+            {
+              "text": "words",
+              "start": 400.5,
+              "end": 420.5
+            }
+          ]
+        }
+      },
+      "day_list": [],
+      "words": [
+        [10, 11],
+        [50, 51]
+      ],
+      "expect": ["keep", "keep"]
+    },
+    {
+      "name": "an empty session the server cleared",
+      "device": "ios_abcd1234",
+      "deleted": {
+        "gone": {
+          "created_at": 0,
+          "started_at": 0,
+          "finished_at": 60,
+          "deleted_at": 600,
+          "client_device_id": "ios_abcd1234"
+        }
+      },
+      "conversations": {},
+      "day_list": [],
+      "words": [
+        [10, 11]
+      ],
+      "expect": ["keep"]
+    },
+    {
+      "name": "a conversation that still exists covers part of it",
+      "device": "ios_abcd1234",
+      "deleted": {
+        "gone": {
+          "created_at": 0,
+          "started_at": 0,
+          "finished_at": 60,
+          "deleted_at": 600,
+          "client_device_id": "ios_abcd1234",
+          "client_session_id": null
+        }
+      },
+      "conversations": {
+        "alive": {
+          "created_at": 40,
+          "started_at": 40,
+          "finished_at": 100,
+          "client_device_id": "ios_abcd1234",
+          "transcript_segments": [
+            {
+              "text": "words",
+              "start": 2.5,
+              "end": 8.5
+            },
+            {
+              "text": "words",
+              "start": 30.5,
+              "end": 40.5
+            }
+          ]
+        }
+      },
+      "day_list": [],
+      "words": [
+        [10, 11],
+        [45, 46]
+      ],
+      "expect": ["drop", "keep"]
+    },
+    {
+      "name": "a conversation that still exists only reaches over it",
+      "device": "ios_abcd1234",
+      "deleted": {
+        "gone": {
+          "created_at": 0,
+          "started_at": 0,
+          "finished_at": 60,
+          "deleted_at": 600,
+          "client_device_id": "ios_abcd1234",
+          "client_session_id": null
+        }
+      },
+      "conversations": {
+        "alive": {
+          "created_at": -100,
+          "started_at": -100,
+          "finished_at": 200,
+          "client_device_id": "ios_abcd1234",
+          "transcript_segments": [
+            {
+              "text": "words",
+              "start": 10.5,
+              "end": 20.5
+            },
+            {
+              "text": "words",
+              "start": 96.5,
+              "end": 101.5
+            },
+            {
+              "text": "words",
+              "start": 162.5,
+              "end": 164.5
+            },
+            {
+              "text": "words",
+              "start": 200.5,
+              "end": 210.5
+            }
+          ]
+        }
+      },
+      "day_list": [],
+      "words": [
+        [-4, -3],
+        [10, 11],
+        [40, 41],
+        [62, 63]
+      ],
+      "expect": ["keep", "drop", "drop", "keep"]
+    },
+    {
+      "name": "a line that still exists goes on after a short one",
+      "device": "ios_abcd1234",
+      "deleted": {
+        "gone": {
+          "created_at": 0,
+          "started_at": 0,
+          "finished_at": 20,
+          "deleted_at": 600,
+          "client_device_id": "ios_abcd1234",
+          "client_session_id": null
+        }
+      },
+      "conversations": {
+        "alive": {
+          "created_at": -100,
+          "started_at": -100,
+          "finished_at": 200,
+          "client_device_id": "ios_abcd1234",
+          "transcript_segments": [
+            {
+              "text": "words",
+              "start": 97.5,
+              "end": 122.5
+            }
+          ]
+        }
+      },
+      "day_list": [],
+      "words": [
+        [10, 11]
+      ],
+      "expect": ["drop"]
+    },
+    {
+      "name": "no end anywhere, and the later conversation begins with hidden sound",
+      "device": "ios_abcd1234",
+      "deleted": {
+        "gone": {
+          "created_at": 0,
+          "started_at": 0,
+          "finished_at": null,
+          "deleted_at": 600,
+          "client_device_id": "ios_abcd1234",
+          "client_session_id": null
+        }
+      },
+      "conversations": {
+        "alive": {
+          "created_at": 20,
+          "started_at": 20,
+          "finished_at": 200,
+          "client_device_id": "ios_abcd1234",
+          "transcript_segments": [
+            {
+              "text": "words",
+              "start": 60.5,
+              "end": 70.5
+            }
+          ]
+        },
+        "next": {
+          "created_at": 300,
+          "started_at": 300,
+          "finished_at": 400,
+          "client_device_id": "ios_abcd1234",
+          "transcript_segments": [
+            {
+              "text": "words",
+              "start": 0.5,
+              "end": 10.5
+            }
+          ]
+        }
+      },
+      "day_list": [],
+      "words": [
+        [30, 31],
+        [90, 91]
+      ],
+      "expect": ["hold", "keep"]
+    },
+    {
+      "name": "a hidden conversation protects nothing",
+      "device": "ios_abcd1234",
+      "deleted": {
+        "gone": {
+          "created_at": 0,
+          "started_at": 0,
+          "finished_at": 60,
+          "deleted_at": 600,
+          "client_device_id": "ios_abcd1234",
+          "client_session_id": null
+        }
+      },
+      "conversations": {
+        "hidden": {
+          "created_at": 40,
+          "started_at": 40,
+          "finished_at": 100,
+          "client_device_id": "ios_abcd1234",
+          "discarded": true
+        }
+      },
+      "day_list": [],
+      "words": [
+        [45, 46]
+      ],
+      "expect": ["drop"]
+    },
+    {
+      "name": "a conversation without words yet protects nothing",
+      "device": "ios_abcd1234",
+      "deleted": {
+        "gone": {
+          "created_at": 0,
+          "started_at": 0,
+          "finished_at": 60,
+          "deleted_at": 600,
+          "client_device_id": "ios_abcd1234",
+          "client_session_id": null
+        },
+        "unsure": {
+          "created_at": 100,
+          "started_at": 100,
+          "finished_at": null,
+          "deleted_at": 600,
+          "client_device_id": "ios_abcd1234",
+          "client_session_id": null
+        }
+      },
+      "conversations": {
+        "being_made": {
+          "created_at": 30,
+          "started_at": 30,
+          "finished_at": 140,
+          "has_content": false,
+          "client_device_id": "ios_abcd1234"
+        }
+      },
+      "day_list": [],
+      "words": [
+        [30, 31],
+        [130, 131]
+      ],
+      "expect": ["drop", "hold"]
+    },
+    {
+      "name": "another phone still has a conversation then",
+      "device": "ios_abcd1234",
+      "deleted": {
+        "gone": {
+          "created_at": 0,
+          "started_at": 0,
+          "finished_at": 60,
+          "deleted_at": 600,
+          "client_device_id": "ios_abcd1234",
+          "client_session_id": null
+        }
+      },
+      "conversations": {
+        "alive": {
+          "created_at": 40,
+          "started_at": 40,
+          "finished_at": 100,
+          "client_device_id": "ios_ffff0000"
+        }
+      },
+      "day_list": [],
+      "words": [
+        [45, 46]
+      ],
+      "expect": ["drop"]
+    },
+    {
+      "name": "nothing deleted",
+      "device": "ios_abcd1234",
+      "deleted": {},
+      "conversations": {
+        "alive": {
+          "created_at": 0,
+          "started_at": 0,
+          "finished_at": 60,
+          "client_device_id": "ios_abcd1234"
+        }
+      },
+      "day_list": [],
+      "words": [
+        [10, 11]
+      ],
+      "expect": ["keep"]
+    }
+  ]
+}

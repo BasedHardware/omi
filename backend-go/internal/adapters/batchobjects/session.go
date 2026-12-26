@@ -88,6 +88,99 @@ func (s SessionObjects) audioName(a queue.Admitting, key session.IdempotencyKey)
 	return s.prefix(a.Tenant(), key) + "audio"
 }
 
+// duplicateCalls bounds the copies that one Duplicate call makes at once: a publication has four seconds.
+const duplicateCalls = 8
+
+// Duplicate copies the audio of chunks under other keys, and answers in their order. A copy that is there already is
+// kept: its name says whose it is. Audio that is gone, or that nobody can read any more, has an empty reference.
+func (s SessionObjects) Duplicate(ctx context.Context, a queue.Admitting, chunks []session.Chunk, key func(session.Chunk) session.IdempotencyKey) ([]session.ObjectRef, error) {
+	if s.Objects == nil {
+		return nil, ErrObjectRef
+	}
+	copies, uid := make([]session.ObjectRef, len(chunks)), a.Tenant()
+	group, work := errgroup.WithContext(ctx)
+	group.SetLimit(duplicateCalls)
+	for i, c := range chunks {
+		if c.Object == (session.ObjectRef{}) {
+			continue
+		}
+		loc, err := s.reference(a, c.Key, c.Object, false)
+		if a.Err() == nil && errors.Is(err, ErrObjectRef) {
+			continue
+		}
+		if err != nil {
+			return nil, errors.Join(err, group.Wait())
+		}
+		group.Go(func() (err error) {
+			copies[i], err = s.duplicate(work, uid, loc, c, key(c))
+			return err
+		})
+	}
+	return copies, errors.Join(group.Wait(), a.Err())
+}
+
+func (s SessionObjects) duplicate(ctx context.Context, uid string, from address, c session.Chunk, to session.IdempotencyKey) (session.ObjectRef, error) {
+	if !validSessionKey(to) {
+		return session.ObjectRef{}, ErrObjectRef
+	}
+	made, err := s.current(ctx, address{bucket: s.Bucket, name: s.prefix(uid, to) + "audio"}, false)
+	if err != nil || made.Generation > 0 {
+		return made, err
+	}
+	sound, err := s.read(ctx, uid, c.Key, from, c.Object.Generation, false)
+	if errors.Is(err, session.ErrCopyGone) || errors.Is(err, ErrObjectRef) {
+		return session.ObjectRef{}, nil
+	}
+	if err != nil {
+		return session.ObjectRef{}, err
+	}
+	object, _, err := s.write(ctx, uid, to, sound, 0)
+	return s.stagedRef(object), err
+}
+
+// Renew copies a chunk's audio onto its own name, which gives it a new age. The bucket has no versions, so
+// nothing is left of the old copy. A copy that is not at that generation was renewed or replaced before, and the
+// one that is there now is returned. No copy is an empty reference. A copy under a hold cannot be replaced and does
+// not end with its age: it is returned as it is.
+func (s SessionObjects) Renew(ctx context.Context, a queue.Admitting, key session.IdempotencyKey, old session.ObjectRef) (session.ObjectRef, error) {
+	loc, err := s.reference(a, key, old, false)
+	if err != nil {
+		return session.ObjectRef{}, err
+	}
+	call := s.Objects.Rewrite(loc.bucket, loc.name, loc.bucket, loc.name, &gcs.Object{}).
+		SourceGeneration(old.Generation).IfGenerationMatch(old.Generation).Context(ctx)
+	for {
+		moved, moveErr := call.Do()
+		if failure, ok := errors.AsType[*googleapi.Error](moveErr); ok &&
+			(failure.Code == http.StatusNotFound || failure.Code == http.StatusPreconditionFailed || failure.Code == http.StatusForbidden) {
+			return s.current(ctx, loc, failure.Code == http.StatusForbidden)
+		}
+		if moveErr != nil {
+			return session.ObjectRef{}, ErrStorageCall
+		}
+		if moved.Done {
+			if moved.Resource == nil || moved.Resource.Generation <= 0 {
+				return session.ObjectRef{}, ErrStorageCall
+			}
+			return session.ObjectRef{URI: old.URI, Generation: moved.Resource.Generation}, nil
+		}
+		call.RewriteToken(moved.RewriteToken)
+	}
+}
+
+// current is the copy under a chunk's name, or an empty reference. After a refusal only a hold explains why the copy
+// could not be replaced.
+func (s SessionObjects) current(ctx context.Context, loc address, refused bool) (session.ObjectRef, error) {
+	found, err := s.Objects.Get(loc.bucket, loc.name).Fields("generation", "temporaryHold", "eventBasedHold").Context(ctx).Do()
+	if failure, ok := errors.AsType[*googleapi.Error](err); ok && failure.Code == http.StatusNotFound && !refused {
+		return session.ObjectRef{}, nil
+	}
+	if err != nil || found.Generation <= 0 || refused && !underHold(found) {
+		return session.ObjectRef{}, ErrStorageCall
+	}
+	return session.ObjectRef{URI: "gs://" + loc.bucket + "/" + loc.name, Generation: found.Generation}, nil
+}
+
 // stage writes the audio only while the name still holds generation replace, zero
 // for no copy, and otherwise returns the copy that is there. The bucket may also
 // refuse the write because that copy is under a hold. A refusal for any other
@@ -96,12 +189,16 @@ func (s SessionObjects) stage(ctx context.Context, a queue.Admitting, key sessio
 	if err := a.Err(); err != nil {
 		return nil, false, err
 	}
+	return s.write(ctx, a.Tenant(), key, audio, replace)
+}
+
+func (s SessionObjects) write(ctx context.Context, uid string, key session.IdempotencyKey, audio []byte, replace int64) (*gcs.Object, bool, error) {
 	if !validSessionKey(key) || s.Objects == nil || len(audio) == 0 || len(audio) > maxSessionObject/2 {
 		return nil, false, ErrObjectRef
 	}
-	name := s.audioName(a, key)
+	name := s.prefix(uid, key) + "audio"
 	plain := append([]byte("audio:"+string(key)+":"), audio...)
-	sealed, err := s.Codec.Seal(a.Tenant(), plain)
+	sealed, err := s.Codec.Seal(uid, plain)
 	if err != nil {
 		return nil, false, err
 	}
@@ -196,7 +293,11 @@ func (s SessionObjects) readSessionObject(ctx context.Context, a queue.Admitting
 	if err != nil {
 		return nil, err
 	}
-	resp, err := s.Objects.Get(loc.bucket, loc.name).Generation(ref.Generation).Context(ctx).Download()
+	return s.read(ctx, a.Tenant(), key, loc, ref.Generation, result)
+}
+
+func (s SessionObjects) read(ctx context.Context, uid string, key session.IdempotencyKey, loc address, generation int64, result bool) ([]byte, error) {
+	resp, err := s.Objects.Get(loc.bucket, loc.name).Generation(generation).Context(ctx).Download()
 	if failure, ok := errors.AsType[*googleapi.Error](err); ok && failure.Code == http.StatusNotFound && !result {
 		return nil, session.ErrCopyGone
 	}
@@ -207,7 +308,7 @@ func (s SessionObjects) readSessionObject(ctx context.Context, a queue.Admitting
 	if closeErr := resp.Body.Close(); err != nil || closeErr != nil || len(raw) > maxSessionObject {
 		return nil, ErrStorageCall
 	}
-	plain, err := s.Codec.Open(a.Tenant(), string(raw))
+	plain, err := s.Codec.Open(uid, string(raw))
 	kind := "audio:"
 	if result {
 		kind = "result:"

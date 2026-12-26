@@ -159,7 +159,7 @@ func openUploadOn(t *testing.T, db docstoretest.Bench) uploads {
 		t.Fatal(err)
 	}
 	t.Cleanup(pool.Close)
-	if err = sessionstore.New(pool, h.Store).Migrate(t.Context()); err != nil {
+	if err = sessionstore.New(pool, h.Store).Migrate(t.Context(), sessionstore.HiddenSpeechFile); err != nil {
 		t.Fatal(err)
 	}
 	if err = sessionprivacy.New(pool).Migrate(t.Context()); err != nil {

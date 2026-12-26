@@ -216,7 +216,7 @@ func (s *sessionRuntime) publish(ctx context.Context) error {
 	for i, result := range results {
 		switch {
 		case errors.Is(result, queue.ErrDeferred):
-			// Another replica is publishing it. That says nothing about the session.
+			// Another replica is publishing it, or its owner's account waits. That says nothing about the session.
 			continue
 		case errors.Is(result, batchconv.ErrRecordRollover):
 			s.records.park(targets[i], time.Now())

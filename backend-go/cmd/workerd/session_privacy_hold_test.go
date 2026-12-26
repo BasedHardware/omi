@@ -49,7 +49,7 @@ func openHoldFixture(t *testing.T) *holdFixture {
 	}
 	t.Cleanup(pool.Close)
 	sessions := sessionstore.New(pool, h.Store)
-	if err = sessions.Migrate(ctx); err != nil {
+	if err = sessions.Migrate(ctx, sessionstore.HiddenSpeechFile); err != nil {
 		t.Fatal(err)
 	}
 	privacy := sessionprivacy.New(pool)

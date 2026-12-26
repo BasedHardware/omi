@@ -789,6 +789,102 @@ pacing, receipts and approvals: [stuck backfill runbook](../runbooks/stuck-backf
 Nothing scans or redrives by itself; applying a private plan needs separate
 authorization.
 
+### Late sound of a deleted conversation
+
+Sound can become text long after it was recorded: it waits in a queue, or a phone sends a lost file days later.
+Such an upload names no conversation, so the checks by id do not see that a person deleted it. Go compares its time
+with what the owner deleted when it publishes a session (`backend-go/internal/adapters/batchconv/deleted_speech.go`;
+cases in `tests/fixtures/deleted_speech_cases.json`). The Python engine does not compare it. The reasons are in the
+[change note](changes/2026-12-25-late-sound-of-a-deleted-conversation.md).
+
+A deletion mark (`users/{uid}/deleted_conversations/{id}`) keeps `started_at`, `finished_at` and
+`client_device_id`. `client_session_id` is present, empty or not, only when a person deleted or merged the
+conversation, and only such marks count. Older marks have no end. It is then taken from the hidden conversation, from
+the cut in its recording, or from the day list of phone recordings.
+
+| Word | Result |
+|---|---|
+| Inside a deleted conversation of the same device (5 s of clock margin) | Hidden. An upload with no other words is answered `completed` and starts no summary |
+| May be inside: no end is known, the conversation was merged, or the account is under a legal hold | Hidden in the same way, and counted apart |
+| Recorded after the deletion, on another device, or inside a conversation that still exists and shows some of the deleted time. Also when the end is known and a device is not: it may be another recording | Unchanged |
+
+A conversation that has no line in the deleted time only reaches over it: it can begin with hidden sound, or go on after
+it. It protects only the time from its first line to its last one, without the deleted time, so just the clock margin.
+For that the rule reads the transcripts of the conversations near the deletion. One that it cannot read counts as
+showing the time. The saved playable audio leaves the same time out, from the last word that is shown to the next one. A
+session that has only hidden words closes as empty. A chunk that surely lies in deleted time as a whole is transcribed,
+so that its words can be brought back, and is not charged. Other hidden words are charged, and so is a chunk whose
+vendor reply is settled again after a crash.
+
+**Hidden words leave the session log.** The transaction that would have shown them moves them to a table of their own,
+`hidden_speech`, with a copy of their sound under a name of its own. If the copy or the write fails, the words are
+neither hidden nor shown, and the attempt is repeated. A chunk keeps only what is shown, and it is taken apart once, when
+its words are first shown (`taken_apart`). So a conversation that is already shown loses no words when its owner deletes
+another one of that time, and words left out once stay out.
+
+A row remembers the conversations that its session wrote to: the words were hidden from these. When a closed conversation
+refuses the rest of the same piece, the hidden words go with it to the next conversation, and the closed one is not
+remembered. Words that are brought back and hidden once more keep the conversations they came from. A row stays when its
+session, such a conversation or its recording is merged, cleared or lost. A separate policy sets how long it is stored.
+Apart from that it leaves the table in three ways:
+
+| What | Where |
+|---|---|
+| The person deletes a conversation that the words were hidden from | `sessionprivacy`: `DeleteHidden` marks the row at once, `purgeHiddenWords` erases it |
+| The owner's data is erased | `sessionprivacy` (`finishPurge`) for the account, and the foreign key on `queue_tenants` for `EraseQueue` |
+| An operator brings the words back | `Store.ShowHidden` |
+
+At `hidden_until` the renewal of the sound ends (below), and the words can no longer be brought back. When the owner
+turns cloud sync off or changes the protection level, the copy of the sound is removed, as with published words, unless
+a legal hold keeps it. None is made or renewed while that lasts, nor renewed while an account waits for its deletion.
+With only cloud sync off the words can still be brought back, without sound. A copy that a crash left without its row
+goes by the bucket's age rule.
+
+**Before the tables are there** nothing is hidden. Release applies `023_hidden_speech.sql` by hand once it is off
+`held_migrations.txt`, and apid and workerd start and are installed without it (`sessionstore.ByHand`). Until then late
+words are shown and charged as before, `late-sound show` finds none, and a person's deletion command (below) is
+repeated. workerd warns of it at start. Hiding begins without a restart. The tables come last, when every backend that
+deletes conversations has this code: an earlier one does not give that command.
+
+**The person's own deletion is a command.** Only the routes where a person deletes a conversation give it (`by_owner` in
+`conversation_tombstones`). They owe it in the commit of the deletion mark (`database/hidden_speech_deletions.py`), and it
+is repeated until workerd has it. It names the conversation, the conversations that were merged into it, also those that
+its sources had taken in before (`absorbed_source_ids` of a manual merge), and a v3 recording of which no conversation is
+left. While a manual merge still holds a source, the command waits: the source goes with the merged conversation, or comes
+back. A recording that a backfill converted can come back by the backfill's undo until a person deletes one of its cards.
+From then on none of the words hidden from these is brought back, also when they are hidden only later
+(`hidden_speech_deletions`), and workerd erases them. A legal hold puts the erasure off. Nothing else counts as the
+person's deletion: not a purge notice, not the mark that a merge or a clean-up writes, and not a row that is gone. Until
+workerd has the command, `late-sound show` refuses for this person.
+`omi_batch_pipeline_privacy_hidden_deletions_pending` counts the commands that wait.
+
+The staging bucket deletes a copy by its age. So workerd copies the sound of hidden words onto its own name every three
+days until `hidden_until`, which gives it a new age (`Store.KeepHiddenSound`; `sound_due_at` says when to look). A copy
+under a hold cannot be replaced and does not end with its age, so it stays as it is. The bucket's rule does not change,
+and applies again when the wait is over or this step stops. If the worker stops between the bucket and the database, the
+next look finds the new copy.
+
+`omi-support-ops late-sound show` ([runbook](../runbooks/support-operator-cli.md#late-sound-that-a-deletion-hid)) writes
+`late_sound_shown_at` on the deletion marks of that time, which the rule then skips. Then Go moves the hidden words of
+that time to new sessions, one for each session that they came from. Each becomes a conversation of its own: it joins no
+recording and no other conversation, and later uploads do not join it. Its sound gets a new age first, so that there is
+time to save it as playable audio. The words are not charged again. If another deletion covers them and was not opened,
+they are hidden once more.
+
+Hiding every word of an upload leaves its conversation empty, so Go removes that conversation. If the answer to this is
+lost, the upload is not taken for a deleted one: recovery first looks for the mark or the notice of a deletion
+(`endLost`). A phone's recording that such an upload had joined is only let go. By then it can serve the next upload, or
+be merged away.
+Once an upload has published, a missing row is enough, as before.
+
+Uploads with an untrusted clock and native recordings are not compared. A phone's microphone and its pendant share
+one device id, so sound of one is compared with deletions of the other.
+
+The `deleted_speech` path of the session writer's counter counts `deleted`, `partly_deleted` and `held` (may be
+deleted). A failed check fails the attempt, which is repeated. `omi_go_batch_session_steps_total{phase="hidden_sound"}`
+counts copies that were renewed or stay as they are under a hold (`ok`), that were already gone (`lost`), and passes
+that failed (`error`).
+
 ### Sync admission: no-audio clips and bounded refusals
 
 `POST /v2/sync-local-files` answers a framed clip with no audio payload (at most

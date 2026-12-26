@@ -38,6 +38,7 @@ from models.pre_pairing_quarantine import is_pre_pairing_quarantined
 from utils.batch_pipeline import go_session, piece_audio
 from utils.batch_pipeline.artifact_policy import artifacts_for
 from utils.batch_pipeline.contracts import Priority, WorkItem
+from utils.batch_pipeline.deleted_speech import without
 from utils.batch_pipeline.go_transport import GoAdmissionUnavailable
 from utils.batch_pipeline.projection_errors import projection_exception_transient
 from utils.batch_pipeline.record_projection_rebuild import persist_sync_playback
@@ -307,6 +308,11 @@ def _save_piece(save: 'Save', piece: dict) -> str:
     if not piece['audio_uri']:
         return 'staged_missing'
     parts = _parts(retained, piece['segments'])
+    if piece.get('deleted'):  # Words of a deleted conversation were left out: neither is their sound saved.
+        whole = [(0.0, end - start)]
+        parts = without(whole if parts is None else parts, [(low, high) for low, high in piece['deleted']])
+        if not parts:
+            return 'no_retained_text'
     item = _Piece(
         segment_id=key,
         owner_id=save.uid,

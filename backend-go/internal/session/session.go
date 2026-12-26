@@ -156,7 +156,7 @@ type Session struct {
 // MatchesDevice reports whether a session finds its recording by capture device.
 func (s Session) MatchesDevice() bool {
 	kind, _ := s.Kind.Normalize()
-	return kind == ExternalUpload && !s.Metadata.UntrustedCapture &&
+	return kind == ExternalUpload && !s.Metadata.UntrustedCapture && !s.Metadata.Returned &&
 		s.Metadata.ConversationID == "" && s.Metadata.ClientDeviceID != ""
 }
 
@@ -202,6 +202,17 @@ type ClosedError struct {
 }
 
 func (ClosedError) Error() string { return "session: conversation takes no more speech" }
+
+// DeletedWords is a chunk with words that its owner had deleted when they were about to be shown.
+type DeletedWords struct {
+	Shown        json.RawMessage // The result without them. Nil when no word is left.
+	ShownWithout [][2]float64    // Metadata.DeletedTime of what is shown.
+	Hidden       json.RawMessage // The result with only them.
+	Metadata     json.RawMessage // Of the chunk that brings them back.
+	At           time.Time       // The last of these deletions. Zero when no mark says.
+	By           []string        // These deletions, by conversation.
+	Sure         bool            // All of the hidden words lie in time that was surely deleted, without a clock margin.
+}
 
 var (
 	// ErrInvalid indicates invalid session input.
@@ -267,6 +278,18 @@ type Metadata struct {
 	VendorJob string `json:"vendor_job,omitempty"`
 	// VendorResend is why the chunk got its second vendor send. Only the store sets it.
 	VendorResend string `json:"vendor_resend,omitempty"`
+	// DeletedTime is the time of a chunk, in seconds from its start, whose words were taken out of it because of a
+	// deletion. Its sound is not saved. Only the store sets it.
+	DeletedTime [][2]float64 `json:"deleted_time,omitempty"`
+	// TakenApart marks a chunk whose hidden words were taken out of it. That is done once, when its words are first
+	// shown. Only the store sets it.
+	TakenApart bool `json:"taken_apart,omitempty"`
+	// Returned marks words that a deletion hid and an operator brought back. They are a conversation of their own
+	// and join no other. Only the store sets it.
+	Returned bool `json:"returned,omitempty"`
+	// HiddenFrom are the conversations that returned words were hidden from. If another deletion hides them once more,
+	// deleting one of these still erases them. Only the store sets it.
+	HiddenFrom []string `json:"hidden_from,omitempty"`
 	// V3 is Python's verdict that the owner's new speech feeds the v3 builder.
 	V3 bool `json:"v3,omitempty"`
 }
@@ -276,7 +299,7 @@ const ResendRecovered = "recovered"
 
 // StoreOnly reports a value that only the store may set, so no request carries it.
 func (m Metadata) StoreOnly() bool {
-	return m.PhoneRetry || m.GPUHandover != nil || m.VendorJob != "" || m.VendorResend != ""
+	return m.PhoneRetry || m.GPUHandover != nil || m.VendorJob != "" || m.VendorResend != "" || m.DeletedTime != nil || m.TakenApart || m.Returned || m.HiddenFrom != nil
 }
 
 // Geolocation mirrors backend/models/geolocation.py after Python validated and resolved it.

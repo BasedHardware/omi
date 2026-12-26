@@ -5,16 +5,18 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+
+	"github.com/BasedHardware/omi/backend-go/internal/platform/pg"
 )
 
 // PendingAges separates deletion requests from what a refusal leaves to clean up.
 type PendingAges struct {
-	Account, Conversation, Staging, Text time.Duration
+	Account, Conversation, Staging, Text, Hidden time.Duration
 }
 
 // Oldest is the age behind the existing alert gauge.
 func (a PendingAges) Oldest() time.Duration {
-	return max(a.Account, a.Conversation, a.Staging, a.Text)
+	return max(a.Account, a.Conversation, a.Staging, a.Text, a.Hidden)
 }
 
 // OldestPendingAge reports the age of the oldest unfinished purge of any kind.
@@ -46,6 +48,8 @@ func AgesOf(backlog []Waiting) PendingAges {
 			ages.Staging = max(ages.Staging, group.Oldest)
 		case "text":
 			ages.Text = max(ages.Text, group.Oldest)
+		case "hidden":
+			ages.Hidden = max(ages.Hidden, group.Oldest)
 		}
 	}
 	return ages
@@ -59,25 +63,47 @@ type Waiting struct {
 	Oldest time.Duration
 }
 
-const backlogSQL = `SELECT CASE WHEN conversation_id='' THEN 'account' ELSE 'conversation' END,COALESCE(wait_reason,'pending'),count(*),
+// backlogSQL reads all kinds in one statement. The two parts of hidden words are empty before their tables are there.
+func backlogSQL(hiddenSound, hiddenWords string) string {
+	return `SELECT CASE WHEN conversation_id='' THEN 'account' ELSE 'conversation' END,COALESCE(wait_reason,'pending'),count(*),
 		GREATEST(0,extract(epoch FROM statement_timestamp()-min(enqueued_at)))::float8
 		FROM session_privacy_purges WHERE finished_at IS NULL GROUP BY 1,2
 	UNION ALL
-	SELECT 'staging',COALESCE(staging_wait_reason,'pending'),count(*),
-		GREATEST(0,extract(epoch FROM statement_timestamp()-min(COALESCE(staging_wait_since,staging_purge_at))))::float8
-		FROM session_chunks WHERE staging_purge_at IS NOT NULL GROUP BY 2
+	SELECT 'staging',COALESCE(reason,'pending'),count(*),GREATEST(0,extract(epoch FROM statement_timestamp()-min(since)))::float8 FROM (
+		SELECT staging_wait_reason AS reason,COALESCE(staging_wait_since,staging_purge_at) AS since FROM session_chunks WHERE staging_purge_at IS NOT NULL
+		` + hiddenSound + `
+	) staging GROUP BY 2
 	UNION ALL
 	SELECT 'upload_part',wait_reason,count(*),GREATEST(0,extract(epoch FROM statement_timestamp()-min(created_at)))::float8
 		FROM session_external_parts WHERE wait_reason IS NOT NULL GROUP BY 2
 	UNION ALL
 	SELECT 'text',COALESCE(withheld_wait_reason,'pending'),count(*),
 		GREATEST(0,extract(epoch FROM statement_timestamp()-min(withheld_since)))::float8
-		FROM session_owner_privacy WHERE withheld_text IS NOT NULL GROUP BY 2`
+		FROM session_owner_privacy WHERE withheld_text IS NOT NULL GROUP BY 2
+	` + hiddenWords
+}
+
+const (
+	hiddenSoundBacklog = `UNION ALL
+		SELECT h.sound_wait_reason,p.revision FROM hidden_speech h JOIN session_owner_privacy p USING (uid) WHERE ` + refusedSound
+	hiddenWordsBacklog = `UNION ALL
+	SELECT 'hidden',COALESCE(erase_wait_reason,'pending'),count(*),
+		GREATEST(0,extract(epoch FROM statement_timestamp()-min(erase_asked_at)))::float8
+		FROM hidden_speech WHERE erase_asked_at IS NOT NULL GROUP BY 2`
+)
 
 // Backlog groups unfinished cleanup by kind and reason, without any identity. Upload parts count
 // only once a cleanup has had to wait.
 func (s Store) Backlog(ctx context.Context) ([]Waiting, error) {
-	rows, err := s.pool.Query(ctx, backlogSQL)
+	there, err := pg.HiddenSpeech(ctx, s.pool)
+	if err != nil {
+		return nil, err
+	}
+	sql := backlogSQL("", "")
+	if there {
+		sql = backlogSQL(hiddenSoundBacklog, hiddenWordsBacklog)
+	}
+	rows, err := s.pool.Query(ctx, sql)
 	if err != nil {
 		return nil, err
 	}

@@ -2,21 +2,41 @@ package sessionstore
 
 import (
 	"context"
+	"errors"
+	"slices"
 
 	"github.com/jackc/pgx/v5"
 
 	"github.com/BasedHardware/omi/backend-go/internal/session"
+	"github.com/BasedHardware/omi/backend-go/internal/session/rules"
 )
 
 // Each closed conversation in a row adds one hop. The cap only stops corrupt data.
 const maxSuccessors = 64
+
+// settleRefusal commits what a refused flush means for its session. Any other error is returned for the next try.
+func settleRefusal(ctx context.Context, tx pgx.Tx, row session.Session, chunks []rules.Captured[session.Chunk], refused error) (err error) {
+	closed, isClosed := errors.AsType[session.ClosedError](refused)
+	switch {
+	case isClosed:
+		err = closeSession(ctx, tx, row, chunks, closed)
+	case errors.Is(refused, session.ErrDeleted):
+		err = endLost(ctx, tx, row, refused)
+	default:
+		return refused
+	}
+	if err != nil {
+		return err
+	}
+	return tx.Commit(ctx)
+}
 
 // closeSession stops binding audio to a session whose conversation takes no more speech, and moves
 // the refused chunks to the session that follows it. The caller holds the session row lock.
 //
 // The successor's ID depends only on the closed session, so a chunk that settles after the close
 // joins the chunks moved before it. Locks go from a session to its successor, never back.
-func closeSession(ctx context.Context, tx pgx.Tx, row session.Session, closed session.ClosedError) error {
+func closeSession(ctx context.Context, tx pgx.Tx, row session.Session, chunks []rules.Captured[session.Chunk], closed session.ClosedError) error {
 	// A late edit or share can close a card during vendor work. Never
 	// move the retry to a successor or acknowledge it as published.
 	if len(closed.BlockedRetries) > 0 {
@@ -35,6 +55,15 @@ func closeSession(ctx context.Context, tx pgx.Tx, row session.Session, closed se
 			return err
 		}
 		if err = moveChunks(ctx, tx, row.UID, row.ID, next, closed.Keys); err != nil {
+			return err
+		}
+		var moved []session.Chunk
+		for _, c := range chunks {
+			if slices.Contains(closed.Keys, c.Value.Key) {
+				moved = append(moved, c.Value)
+			}
+		}
+		if err = moveHidden(ctx, tx, row, next, moved, !closed.Rest); err != nil {
 			return err
 		}
 	}

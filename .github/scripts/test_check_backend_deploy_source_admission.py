@@ -4,9 +4,11 @@
 from __future__ import annotations
 
 import base64
+import contextlib
 import gzip
 import hashlib
 import importlib.util
+import io
 import itertools
 import json
 import os
@@ -826,6 +828,51 @@ class WorkflowContractTests(unittest.TestCase):
                     else:
                         with self.assertRaisesRegex(SystemExit, "Hold migration"):
                             reader.main("apply-approved", approved)
+        # The full migration passes over a held file, so it blocks nobody else's, and approving it is refused.
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            internal = root / "backend-go/internal"
+            for path in ("queue", "adapters/sessionstore", "adapters/sessionprivacy"):
+                (internal / path / "migrations").mkdir(parents=True)
+                (internal / path / "migrations/001.sql").write_text(f"-- {path}\n")
+            for name in ("002.sql", "003.sql"):
+                (internal / "adapters/sessionstore/migrations" / name).write_text(f"-- {name}\n")
+            sha = {name: hashlib.sha256(f"-- {name}\n".encode()).hexdigest() for name in
+                   ("adapters/sessionprivacy", "002.sql", "003.sql")}
+            other = ",".join([sha["adapters/sessionprivacy"], sha["002.sql"]])
+            full = [(ledger, name, digest) for (ledger, name), digest in reader.inventory(internal).items()]
+
+            def without(*names: str) -> list:
+                return [row for row in full if row[1] not in names]
+
+            held = internal / "adapters/sessionstore/held_migrations.txt"
+            for names, phase, rows, approved, ok, evidence in (
+                (None, "apply-approved", without("002.sql", "003.sql"), other, False, "unapproved SQL: session/003.sql"),
+                ("003.sql\n", "apply-approved", without("002.sql", "003.sql"), other, True, '"003.sql" held'),
+                ("003.sql\n", "apply-approved", without("002.sql", "003.sql"), f"{other},{sha['003.sql']}", False,
+                 "unapproved SQL: session/003.sql (held)"),
+                ("003.sql\n", "ledger-after", without("003.sql"), None, True, "missing files: none"),
+                ("003.sql\n", "ledger-before", without("003.sql"), None, False, "missing files: none"),
+                ("003.sql\n", "ledger-after", full, None, True, "session=3/3"),
+                ("003.sql\n", "ledger-after", without("002.sql", "003.sql"), None, False, "missing files: session/002.sql"),
+                ("", "ledger-after", without("003.sql"), None, False, "missing files: session/003.sql"),
+                ("004.sql\n", "ledger-after", full, None, False, None),
+            ):
+                held.unlink(missing_ok=True)
+                if names is not None:
+                    held.write_text(names)
+                out = io.StringIO()
+                with self.subTest(names=names, phase=phase), patch.object(reader, "Path", lambda path: root / path), patch.dict(
+                    os.environ, {"GITHUB_STEP_SUMMARY": os.devnull}
+                ), patch.object(reader, "observe", return_value=[utc, rows]), contextlib.redirect_stdout(out):
+                    try:
+                        reader.main(phase, *([approved] if approved else []))
+                        passed = True
+                    except SystemExit as stop:
+                        passed = False
+                        self.assertEqual("unreadable" in str(stop), evidence is None)
+                    self.assertEqual(passed, ok)
+                    self.assertIn(evidence or "", out.getvalue())
         for arguments in (("apply-approved",), ("apply-approved", "short"), ("ledger-after", "e" * 64)):
             with self.assertRaisesRegex(SystemExit, "Invalid"):
                 reader.main(*arguments)

@@ -255,11 +255,14 @@ func TestOldestPendingAges(t *testing.T) {
  ('owner','conv',now()-interval '2 hours',NULL),
  ('owner','done',now()-interval '1 day',now());
  INSERT INTO session_chunks(uid,chunk_key,capture_start_s,capture_end_s,state,settled_at,staging_purge_at)
- VALUES ('owner','chunk',1,2,'silent',now()-interval '9 hours',now()-interval '3 hours');`); err != nil {
+ VALUES ('owner','chunk',1,2,'silent',now()-interval '9 hours',now()-interval '3 hours');
+ INSERT INTO hidden_speech(uid,chunk_key,session_id,conversations,capture_start_s,capture_end_s,received_at,route,metadata,result,hidden_until,hidden_by,sure,erase_asked_at)
+ SELECT 'owner',key,'s','{}',1,2,now(),'gpu','{}','{}',now(),'{}',false,asked FROM (VALUES ('waits',NULL),('asked',now()-interval '4 hours')) v(key,asked);`); err != nil {
 		t.Fatal(err)
 	}
 	a, err := s.OldestPendingAges(ctx)
-	if err != nil || a.Account.Truncate(time.Hour) != time.Hour || a.Conversation.Truncate(time.Hour) != 2*time.Hour || a.Staging.Truncate(time.Hour) != 3*time.Hour || a.Oldest() != a.Staging {
+	if err != nil || a.Account.Truncate(time.Hour) != time.Hour || a.Conversation.Truncate(time.Hour) != 2*time.Hour || a.Staging.Truncate(time.Hour) != 3*time.Hour ||
+		a.Hidden.Truncate(time.Hour) != 4*time.Hour || a.Oldest() != a.Hidden {
 		t.Fatalf("ages: %+v %v", a, err)
 	}
 }

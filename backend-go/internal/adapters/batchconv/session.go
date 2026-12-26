@@ -192,7 +192,7 @@ func (s SessionWriter) createSessionPlaceholder(tx *docstore.Tx, path string, us
 }
 
 func (s SessionWriter) findSessionLive(tx *docstore.Tx, user docstore.Ref, row session.Session) (string, map[string]any, error) {
-	if row.Metadata.UntrustedCapture {
+	if row.Metadata.UntrustedCapture || row.Metadata.Returned {
 		return "", nil, nil
 	}
 	if id := row.Metadata.ConversationID; id != "" {

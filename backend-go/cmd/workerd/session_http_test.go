@@ -213,7 +213,7 @@ func openSessionHTTPTestStores(t *testing.T) (*sessionstore.Store, sessionprivac
 	}
 	t.Cleanup(pool.Close)
 	store := sessionstore.New(pool, h.Store)
-	if err := store.Migrate(ctx); err != nil {
+	if err := store.Migrate(ctx, sessionstore.HiddenSpeechFile); err != nil {
 		t.Fatal(err)
 	}
 	privacy := sessionprivacy.New(pool)

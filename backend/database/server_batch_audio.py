@@ -86,7 +86,7 @@ def _rows_ending_after(client, uid, moment) -> list[tuple[str, dict[str, Any]]]:
 
 
 def _deletion_starts_between(client, uid, start, end) -> bool:
-    """An erased conversation leaves only its marker, and the marker only its start."""
+    """An erased conversation leaves only its marker. An older marker has only the start."""
     query = (
         client.collection('users')
         .document(uid)

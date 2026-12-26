@@ -9,6 +9,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/pg"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/pgtest"
 	"github.com/BasedHardware/omi/backend-go/internal/queue"
 	"github.com/BasedHardware/omi/backend-go/internal/queue/queuetest"
@@ -122,6 +123,10 @@ func TestInstallSchema(t *testing.T) {
 		t.Fatalf("manual installation of 018 after 020: %v", err)
 	}
 	runCommand("migration-plan", "current")
+	// A migration for another file leaves the held 023 out.
+	if there, thereErr := pg.HiddenSpeech(ctx, pool); thereErr != nil || there {
+		t.Fatalf("the tables of hidden words are there: %t %v", there, thereErr)
+	}
 	// A later checksum failure must roll back the earlier pending column.
 	exec("DELETE FROM schema_sessionstore WHERE name='016_journal_generation.sql'; ALTER TABLE sessions DROP COLUMN journal_generation")
 	exec("UPDATE schema_sessionstore SET checksum=reverse(checksum) WHERE name='017_backfill_purge.sql'")

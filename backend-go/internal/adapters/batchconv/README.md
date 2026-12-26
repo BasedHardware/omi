@@ -58,6 +58,14 @@ Keep external Go intake off. Closure during recognition and later growth
 bypass initial selection. Named uploads can still block native admission
 with HTTP 422 (`bind_kind`). Existing rows remain unchanged.
 
+## Sound of a deleted conversation
+
+`DeletedWords` takes apart a chunk that has words recorded during a conversation the person deleted, or words that may
+belong to one. The store asks once, when the chunk's words are first shown, and moves the deleted ones out of the
+session log (`hidden_speech`). A later deletion takes no words from a conversation that shows them. Words that an
+operator brings back (`returned`) join no recording. The rule and its limits are in
+`backend/docs/listen_pusher_pipeline/sync-and-recovery.md`.
+
 ## Repeated empty cleanup
 
 Go removes an empty session's card from Firestore and then records that in SQL. After a

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"slices"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -273,7 +274,10 @@ func initializeTarget(ctx context.Context, tx pgx.Tx, a queue.Admitting, row ses
 	}
 	_, err = tx.Exec(ctx, `UPDATE sessions SET conversation_id=$3,live=$4,protection_level=NULLIF($5,''),conversation_version=$6
         WHERE uid=$1 AND session_id=$2 AND deleted_at IS NULL`, a.Tenant(), row.ID, target.ID, target.Live, target.Protection, nonzero(target.Version))
-	return err
+	if err != nil {
+		return err
+	}
+	return nameHidden(ctx, tx, a.Tenant(), row.ID, target.ID)
 }
 
 // A device match can outlive the native purge. A witnessed target plus
@@ -393,21 +397,18 @@ func (s *Store) flush(ctx context.Context, a queue.Admitting, prior session.Sess
 		stats.ResultBytes += len(c.Value.Result)
 	}
 	row.FirstFlush = prior.FirstFlush && row.Flushed == 0
-	err = writer.Flush(ctx, a, row, rules.Rebuild(chunks))
-	if closed, ok := errors.AsType[session.ClosedError](err); ok {
-		if err = closeSession(ctx, tx, row, closed); err != nil {
-			return err
-		}
-		return tx.Commit(ctx)
-	}
-	if errors.Is(err, session.ErrDeleted) {
-		if err = endLost(ctx, tx, row, err); err != nil {
-			return err
-		}
-		return tx.Commit(ctx)
-	}
+	chunks, hid, err := s.hideWords(ctx, tx, a, row, chunks, writer)
 	if err != nil {
 		return err
+	}
+	if hid && !slices.ContainsFunc(chunks, func(c rules.Captured[session.Chunk]) bool { return firstShown(row, c.Value) }) {
+		if err = errors.Join(nothingNew(ctx, tx, row), tx.Commit(ctx)); err == nil {
+			s.afterFlush(ctx, a, row, handles, false, now)
+		}
+		return err
+	}
+	if err = writer.Flush(ctx, a, row, rules.Rebuild(chunks)); err != nil {
+		return settleRefusal(ctx, tx, row, chunks, err)
 	}
 	_, err = tx.Exec(ctx, `UPDATE sessions SET flushed=revision,dirty_since=NULL
 		WHERE uid=$1 AND session_id=$2`, a.Tenant(), id)

@@ -37,6 +37,8 @@ type sessionAudioChunk struct {
 	End      float64                `json:"capture_end"`
 	Audio    string                 `json:"audio_uri"`
 	Segments int                    `json:"segments"`
+	// Deleted is the time, on the piece's own clock, whose words a deletion left out.
+	Deleted [][2]float64 `json:"deleted,omitempty"`
 }
 
 // decodeSessionRequest accepts one JSON object. Python settles or asks about at
@@ -90,7 +92,7 @@ func (s sessionHTTP) audio(w http.ResponseWriter, r *http.Request, uid string) {
 	}
 	items := make([]sessionAudioChunk, len(chunks))
 	for i, c := range chunks {
-		items[i] = sessionAudioChunk{Key: c.Key, Start: c.CaptureStart, End: c.CaptureEnd, Audio: audioReference(c), Segments: batchconv.SegmentCount(c)}
+		items[i] = sessionAudioChunk{Key: c.Key, Start: c.CaptureStart, End: c.CaptureEnd, Audio: audioReference(c), Segments: batchconv.SegmentCount(c), Deleted: batchconv.DeletedSound(c)}
 	}
 	writeBatchCompute(w, http.StatusOK, map[string]any{
 		"version": 1, "conversation_id": row.ConversationID, "chunks": items, "more": more,

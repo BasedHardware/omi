@@ -65,7 +65,8 @@ func (m purgeMetrics) observe(backlog []sessionprivacy.Waiting) {
 	m.byKind.WithLabelValues("conversation").Set(ages.Conversation.Seconds())
 	m.byKind.WithLabelValues("staging").Set(ages.Staging.Seconds())
 	m.byKind.WithLabelValues("text").Set(ages.Text.Seconds())
-	for _, kind := range []string{"account", "conversation", "staging", "text", "upload_part"} {
+	m.byKind.WithLabelValues("hidden").Set(ages.Hidden.Seconds())
+	for _, kind := range []string{"account", "conversation", "staging", "text", "upload_part", "hidden"} {
 		for _, reason := range sessionprivacy.WaitReasons() {
 			m.rows.WithLabelValues(kind, string(reason)).Set(0)
 			m.waiting.WithLabelValues(kind, string(reason)).Set(0)

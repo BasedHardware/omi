@@ -2,11 +2,12 @@ package docstore
 
 import "time"
 
-// ConversationTombstone retains only the timing and merge evidence needed
+// ConversationTombstone retains only the timing, device and merge evidence needed
 // to rule out a deleted recording when an upload lost its original binding.
 func ConversationTombstone(id string, row map[string]any, now time.Time) map[string]any {
 	marker := map[string]any{"conversation_id": id, "deleted_at": now,
-		"created_at": row["created_at"], "started_at": row["started_at"]}
+		"created_at": row["created_at"], "started_at": row["started_at"],
+		"finished_at": row["finished_at"], "client_device_id": row["client_device_id"]}
 	if sources, ok := row["sync_merged_from"].([]any); len(sources) > 0 || (!ok && row["sync_merged_from"] != nil) {
 		marker["has_merged_sources"] = true
 	}

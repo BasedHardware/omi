@@ -41,7 +41,7 @@ func TestSessionPrivacyUsesComputeAudienceAndSubject(t *testing.T) {
 		token string
 		want  int
 	}{{"", 401}, {"other", 403}, {"trusted", 400}} {
-		for _, path := range []string{"", "/conversation-delete", "/conversation-close"} {
+		for _, path := range []string{"", "/conversation-delete", "/conversation-close", "/hidden-delete"} {
 			r := httptest.NewRequestWithContext(t.Context(), http.MethodPost, sessionPrivacyPath+path, strings.NewReader(`{"version":1}`))
 			if tc.token != "" {
 				r.Header.Set("Authorization", "Bearer "+tc.token)

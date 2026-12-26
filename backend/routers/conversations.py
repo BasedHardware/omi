@@ -2779,6 +2779,7 @@ def _accept_held_conversation_delete(
         legal_hold_deferred=True,
         arm_erasure=cascade,
         expected_exists=expected_exists,
+        by_owner=True,
     )
     if not cascade and not _legal_hold_defers_delete(uid):
         logger.info('event=conversation_delete outcome=held_released_during_delete')
@@ -2793,7 +2794,7 @@ def _accept_conversation_delete(
     uid: str, conversation_id: str, http_request: Request, *, expected_exists: bool = False
 ) -> Response:
     # Hide + tombstone + owe the cascade in one commit; the obligation runner erases it.
-    conversation_tombstones.accept_deletion(uid, conversation_id, expected_exists=expected_exists)
+    conversation_tombstones.accept_deletion(uid, conversation_id, expected_exists=expected_exists, by_owner=True)
     # Mode change, not a failure: the user's delete is done; derived-data erasure is deferred.
     record_fallback(
         component='other',
@@ -2907,7 +2908,9 @@ def _delete_conversation_under_gate(
 
     if cascade:
         # Commit intent before retraction or cleanup; failures must never undo this guard.
-        cascade_sources = conversation_tombstones.record_deletion(uid, conversation_id, expected_exists=expected_exists)
+        cascade_sources = conversation_tombstones.record_deletion(
+            uid, conversation_id, expected_exists=expected_exists, by_owner=True
+        )
         # Prompt vectors are derived evidence; purge immediately after intent.
         delete_owner_prompt_embedding_cache(uid, conversation_id)
 
@@ -2998,7 +3001,9 @@ def _delete_conversation_under_gate(
             wait_seconds=CONVERSATION_DELETE_GATE_WAIT_SECONDS,
             peer_kinds=frozenset({'explicit_memory_deletion'}),
         ):
-            conversation_tombstones.record_deletion(uid, conversation_id, expected_exists=expected_exists)
+            conversation_tombstones.record_deletion(
+                uid, conversation_id, expected_exists=expected_exists, by_owner=True
+            )
             delete_owner_prompt_embedding_cache(uid, conversation_id)
             source_ids = []
             if os.getenv('BUCKET_CANONICAL_AUDIO'):

@@ -2,6 +2,7 @@ package main
 
 import (
 	"net/http"
+	"slices"
 	"time"
 
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/sessionprivacy"
@@ -24,6 +25,12 @@ type privacyConversationWire struct {
 	batchWireVersion
 	UID            string `json:"uid"`
 	ConversationID string `json:"conversation_id"`
+}
+
+type privacyHiddenWire struct {
+	batchWireVersion
+	UID             string   `json:"uid"`
+	ConversationIDs []string `json:"conversation_ids"`
 }
 
 func registerSessionPrivacy(mux intakeRoutes, auth batchComputeEndpoint, store sessionprivacy.Store) {
@@ -60,6 +67,8 @@ func registerSessionPrivacy(mux intakeRoutes, auth batchComputeEndpoint, store s
 		w.Header().Set("Cache-Control", "no-store")
 		w.WriteHeader(http.StatusNoContent)
 	})))
+	// The owner deleted these conversations. Merges and clean-ups send only the notice above.
+	mux.HandleFunc("POST "+sessionPrivacyPath+"/hidden-delete", auth.authenticate(batchRequest(deleteHidden(store))))
 	mux.HandleFunc("POST "+sessionPrivacyPath+"/conversation-close", auth.authenticate(batchRequest(func(w http.ResponseWriter, r *http.Request, body *privacyConversationWire) {
 		if !sessionprivacy.ValidID(body.UID) || !sessionprivacy.ValidID(body.ConversationID) {
 			batchComputeError(w, http.StatusBadRequest)
@@ -76,4 +85,20 @@ func registerSessionPrivacy(mux intakeRoutes, auth batchComputeEndpoint, store s
 			w.WriteHeader(http.StatusNoContent)
 		}
 	})))
+}
+
+func deleteHidden(store sessionprivacy.Store) func(http.ResponseWriter, *http.Request, *privacyHiddenWire) {
+	return func(w http.ResponseWriter, r *http.Request, body *privacyHiddenWire) {
+		if !sessionprivacy.ValidID(body.UID) || len(body.ConversationIDs) == 0 || len(body.ConversationIDs) > sessionprivacy.MaxHiddenDeletions ||
+			slices.ContainsFunc(body.ConversationIDs, func(id string) bool { return !sessionprivacy.ValidID(id) }) {
+			batchComputeError(w, http.StatusBadRequest)
+			return
+		}
+		if err := store.DeleteHidden(r.Context(), body.UID, body.ConversationIDs); err != nil {
+			batchComputeError(w, http.StatusServiceUnavailable)
+			return
+		}
+		w.Header().Set("Cache-Control", "no-store")
+		w.WriteHeader(http.StatusNoContent)
+	}
 }

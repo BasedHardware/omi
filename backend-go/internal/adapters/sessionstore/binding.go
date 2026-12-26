@@ -21,6 +21,7 @@ const sessionCandidatesSQL = `SELECT session_id,capture_start_s,capture_end_s,ki
 	                AND COALESCE((c.metadata->>'is_locked')::boolean,false)=$9
 	                AND COALESCE((c.metadata->>'untrusted_capture')::boolean,false)=$10
 	                AND (NOT $10 OR ($11<>'' AND COALESCE(c.metadata->>'recovery_id','')=$11))
+	                AND NOT COALESCE(c.metadata ? 'returned',false)
 	            ) FROM session_chunks c WHERE c.uid=s.uid AND c.session_id=s.session_id
 	        ))
 	    )

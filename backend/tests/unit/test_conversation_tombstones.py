@@ -178,6 +178,8 @@ def store(monkeypatch):
     store.rows['users/u/conversations/c'] = {
         'created_at': 'original-time',
         'started_at': 'original-start',
+        'finished_at': 'original-end',
+        'client_device_id': 'ios',
         'external_data': {'from_segments_client_session_id': 'session', 'calendar_event': 'private'},
         'transcript_segments': [{'text': 'private'}],
         'structured': {'title': 'private'},
@@ -190,8 +192,16 @@ def store(monkeypatch):
 def test_tombstone_contains_only_identity_and_point_lookup_is_owner_scoped(store):
     tombstones.record_deletion('u', 'c')
     row = store.rows['users/u/deleted_conversations/c']
-    assert set(row) == {'conversation_id', 'deleted_at', 'client_session_id', 'created_at', 'started_at'}
-    assert row['started_at'] == 'original-start'
+    assert set(row) == {
+        'conversation_id',
+        'deleted_at',
+        'client_session_id',
+        'created_at',
+        'started_at',
+        'finished_at',
+        'client_device_id',
+    }
+    assert (row['started_at'], row['finished_at'], row['client_device_id']) == ('original-start', 'original-end', 'ios')
     assert row['client_session_id'] == 'session'
     assert tombstones.is_deleted('u', 'c')
     assert not tombstones.is_deleted('other-user', 'c')
