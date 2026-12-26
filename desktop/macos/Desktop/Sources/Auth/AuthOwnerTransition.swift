@@ -92,12 +92,15 @@ extension AuthService {
       @escaping @Sendable (_ previousOwner: String?, _ plannedNextOwner: String?) async throws -> Void = { _, _ in
         RewindIndexer.shared.suspendForOwnerTransition()
         try await RewindStorage.shared.resetForOwnerTransition()
-      }
+      },
+    sessionStays: @MainActor () -> Void = { SiriIndexLifecycle.shared.ownerTransitionFailed() }
   ) async throws -> Bool {
     let attemptFence = sessionAttemptFence
+    var committed = false
+    defer { if !committed { sessionStays() } }
     endingSessionAttempt = attempt
     defer { if endingSessionAttempt == attempt { endingSessionAttempt = nil } }
-    let committed = try await RuntimeOwnerIdentity.performEffectiveOwnerTransition(
+    committed = try await RuntimeOwnerIdentity.performEffectiveOwnerTransition(
       plannedNextOwner: { _, previousOwner in
         attemptFence.isCurrent(attempt) ? nil : previousOwner
       },

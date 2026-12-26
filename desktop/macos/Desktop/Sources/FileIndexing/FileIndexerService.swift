@@ -134,10 +134,15 @@ actor FileIndexerService {
   ///   answer; without it the TCC-protected roots (Documents/Desktop/Downloads) are
   ///   skipped so a background scan never raises a per-folder consent sheet. Pass
   ///   `true` for explicit user-initiated rescans, which may scan everything.
-  func backgroundRescan(fullDiskAccessGranted: Bool = true) async {
+  /// - Returns: `false` when the scan ended early with its session, or did not
+  ///   start because another one was running.
+  func backgroundRescan(
+    fullDiskAccessGranted: Bool = true,
+    home: URL = FileManager.default.homeDirectoryForCurrentUser
+  ) async -> Bool {
     guard !isScanning else {
       log("FileIndexer: Scan already in progress, skipping background rescan")
-      return
+      return false
     }
 
     isScanning = true
@@ -145,7 +150,7 @@ actor FileIndexerService {
 
     log("FileIndexer: Starting background rescan")
 
-    let home = FileManager.default.homeDirectoryForCurrentUser
+    let session = RuntimeOwnerIdentity.captureAuthorizationSnapshot()
     let scanPlan = scanPolicy.automaticScanPlan(
       homeURL: home,
       fullDiskAccessGranted: fullDiskAccessGranted)
@@ -154,7 +159,14 @@ actor FileIndexerService {
       scanPlan.roots,
       incremental: true,
       retentionProtectedPrefixes: scanPlan.retainedPrefixes)
+    guard !RuntimeOwnerIdentity.effectiveOwnerTransitionInProgress,
+      session == RuntimeOwnerIdentity.captureAuthorizationSnapshot()
+    else {
+      log("FileIndexer: Background rescan ended with its session")
+      return false
+    }
     log("FileIndexer: Background rescan complete, \(count) files indexed")
+    return true
   }
 
   // MARK: - File Scanning

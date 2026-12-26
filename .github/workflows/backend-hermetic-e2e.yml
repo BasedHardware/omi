@@ -37,10 +37,13 @@ permissions:
   issues: read
 
 concurrency:
-  # PRs cancel their own older runs. Scheduled, manual, merge-queue and
-  # nightly runs keep per-run groups.
-  group: backend-hermetic-e2e-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || format('run-{0}', github.run_id) }}-${{ inputs.nightly_main_sha != '' && format('nightly-{0}', github.run_id) || 'normal' }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  # PRs cancel their own older runs. Manual runs on non-main branches use
+  # their own `dispatch-<ref_name>` group so a newer dispatch cancels the
+  # older one while PR runs share a concurrency group only with PR runs
+  # (SCA-9202). Scheduled, merge-queue, nightly and manual main runs keep
+  # per-run groups.
+  group: backend-hermetic-e2e-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || (github.event_name == 'workflow_dispatch' && github.ref != 'refs/heads/main' && format('dispatch-{0}', github.ref_name)) || format('run-{0}', github.run_id) }}-${{ inputs.nightly_main_sha != '' && format('nightly-{0}', github.run_id) || 'normal' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && github.ref != 'refs/heads/main' && inputs.nightly_main_sha == '') }}
 
 env:
   # Abort a stalled git HTTP transfer instead of hanging. Hosted-runner fetches
@@ -190,8 +193,11 @@ jobs:
     # timeout reports as cancelled, which the PR gate reads as superseded work).
     timeout-minutes: 25
     needs: scope
+    # Not on a train PR (same-repo train/*): each member passed this job on its
+    # own PR (SCA-9202). merge-gate then requires the skip.
     if: >-
       ${{ (github.event_name != 'pull_request' || !github.event.pull_request.draft) &&
+          !(github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'train/')) &&
           (github.event_name != 'merge_group' && (needs.scope.outputs.applies == 'true' && needs.scope.outputs.full_ci == 'true'))
       }}
 
@@ -456,9 +462,11 @@ jobs:
     name: Sync Cloud Tasks Stack Gauntlet
     runs-on: ubuntu-latest
     timeout-minutes: 30
-    needs: scope
+    # Starts after the listen gauntlet, whatever its result, so one run holds two
+    # ubuntu-latest runners instead of four (SCA-9202).
+    needs: [scope, listen-pusher-stack-gauntlet]
     if: >-
-      ${{ github.event_name != 'pull_request' &&
+      ${{ github.event_name != 'pull_request' && !cancelled() && needs.scope.result == 'success' &&
           (github.event_name != 'merge_group' && (needs.scope.outputs.applies == 'true' && needs.scope.outputs.full_ci == 'true' && needs.scope.outputs.run_sync == 'true'))
       }}
 
@@ -636,7 +644,9 @@ jobs:
     name: Pipeline Lab Scenarios
     runs-on: ubuntu-latest
     timeout-minutes: 30
-    needs: scope
+    # Starts after hermetic-e2e, whatever its result: !cancelled() replaces the
+    # implicit success(). A failed scope still runs the full suite (see above).
+    needs: [scope, hermetic-e2e]
     if: ${{ !cancelled() && github.event_name != 'pull_request' && github.event_name != 'push' }}
     # The lab starts its own Firestore emulator (multi-project, one project per run) and uses this Redis
     # (one leased database per run; scenario/stack.py), so no apt install is needed.
@@ -926,6 +936,7 @@ jobs:
           FULL_CI: ${{ needs.scope.outputs.full_ci }}
           RUN_LISTEN: ${{ needs.scope.outputs.run_listen }}
           RUN_SYNC: ${{ needs.scope.outputs.run_sync }}
+          TRAIN_PR: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'train/') }}
           HERMETIC_E2E_RESULT: ${{ needs.hermetic-e2e.result }}
           LISTEN_PUSHER_RESULT: ${{ needs.listen-pusher-stack-gauntlet.result }}
           SYNC_CLOUD_TASKS_RESULT: ${{ needs.sync-cloud-tasks-stack-gauntlet.result }}
@@ -997,6 +1008,11 @@ jobs:
             notice='fork PR — a maintainer adds label ci:full, then Re-run all jobs'
             echo "::notice title=Heavy CI deferred::$notice"
             echo "Heavy CI deferred: $notice" >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+          if [[ "$TRAIN_PR" == 'true' && "$required_result" == 'success' ]]; then
+            required_result=skipped
+            echo "Train pull request: each member passed Hermetic Backend E2E on its own pull request." >> "$GITHUB_STEP_SUMMARY"
           fi
 
           failed=0

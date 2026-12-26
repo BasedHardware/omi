@@ -36,6 +36,13 @@ rollout watch can run directly on GitHub Actions or dispatch to Codemagic.
    with the usual source pin and `OMI_ANDROID_BUILD_ONLY=true`. It retains
    the AAB without uploading or issuing a distribution receipt. Verify its
    public certificate fingerprint before restoring the previous variable state.
+   For the key stored in GitHub, set `ANDROID_INTERNAL_BUILD_DIRECT_GHA=true` and
+   dispatch `android_internal_build.yml` with `build_only=true`. It keeps no AAB,
+   the fingerprint is in the run summary. While paused it refuses any other run.
+   Every run stops before Play unless the AAB carries the certificate in
+   `PLAY_UPLOAD_CERT_SHA1`; update that value with the upload key. This route
+   makes no Shorebird release, so do not ship its builds to production while
+   `OMI_SHOREBIRD_ANDROID=true`.
 2. **iOS review and release** (`mobile_daily_train.yml`, mode `ios-cycle`).
    At :17 and :47 UTC the train checks for the newest processed build and
    submits it for `MANUAL` release on the first eligible run. It promotes the
@@ -364,6 +371,21 @@ internal track and matching mode before advancing the baseline. When the
 newest distributed build is `held`, the dispatcher prints the reminder below.
 A normal-mode build reaches internal testers at once. A held one is committed
 but not installable until Send for review is pressed.
+
+When Codemagic signs with a key that Play does not accept, dispatch
+`android_resign_upload.yml` from `main` with the Codemagic build id and the
+sha256 of its AAB. It replaces only the signature with the upload key from the
+`release` environment, compares every other file, and stops unless the
+certificate equals `PLAY_UPLOAD_CERT_SHA1`. The fingerprint is in the run
+summary and the AAB is not kept. The bundle stays the same Shorebird release.
+By default nothing is uploaded. `upload=true` publishes to the internal track
+only and is refused while `ANDROID_INTERNAL_BUILD_PAUSED=true`. The Codemagic
+build must be `finished`, so start it with `OMI_ANDROID_BUILD_ONLY=true`.
+Update `PLAY_UPLOAD_CERT_SHA1` together with the upload key.
+An upload here leaves no distribution receipt, so the dispatcher still sees the
+source as unbuilt: while Codemagic holds the old key, set the pause again right
+after the upload. The daily train can promote the uploaded build like any other
+internal build.
 
 Manual promotion retains the held setting introduced on 2026-11-21. The brake always
 commits immediately and fails without committing when Play requires manual review.

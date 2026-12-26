@@ -990,6 +990,7 @@
     "whatWouldYouLikeToRemember": "Co si chcete zapamatovat?",
     "category": "Kategorie",
     "public": "Veřejné",
+    "transcriptEditLimitReached": "Tento přepis dosáhl limitu úprav. Vaše změna nebyla uložena.",
     "failedToSaveCheckConnection": "Uložení se nezdařilo. Zkontrolujte připojení.",
     "createMemory": "Vytvořit vzpomínku",
     "deleteMemoryConfirmation": "Smazat tuto vzpomínku? Tuto akci nelze vrátit zpět.",

@@ -976,6 +976,7 @@
     "whatWouldYouLikeToRemember": "Apa yang anda ingin ingat?",
     "category": "Kategori",
     "public": "Awam",
+    "transcriptEditLimitReached": "Transkrip ini telah mencapai had suntingan. Perubahan anda tidak disimpan.",
     "failedToSaveCheckConnection": "Gagal menyimpan. Sila periksa sambungan anda.",
     "createMemory": "Cipta Memori",
     "deleteMemoryConfirmation": "Padam kenangan ini? Tindakan ini tidak boleh dibatalkan.",

@@ -976,6 +976,7 @@
     "whatWouldYouLikeToRemember": "Что вы хотите запомнить?",
     "category": "Категория",
     "public": "Публичная",
+    "transcriptEditLimitReached": "Для этой расшифровки достигнут лимит правок. Ваше изменение не сохранено.",
     "failedToSaveCheckConnection": "Не удалось сохранить. Проверьте подключение.",
     "createMemory": "Создать память",
     "deleteMemoryConfirmation": "Удалить это воспоминание? Это действие нельзя отменить.",

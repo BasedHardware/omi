@@ -3236,6 +3236,10 @@ class AppLocalizationsId extends AppLocalizations {
   String get public => 'Publik';
 
   @override
+  String get transcriptEditLimitReached =>
+      'Transkrip ini telah mencapai batas pengeditan. Perubahan Anda tidak disimpan.';
+
+  @override
   String get failedToSaveCheckConnection => 'Gagal menyimpan. Silakan periksa koneksi Anda.';
 
   @override
