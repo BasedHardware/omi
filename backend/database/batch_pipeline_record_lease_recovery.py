@@ -5,6 +5,7 @@ import hashlib
 
 from config.capture_retention import RETAINED_AT
 from config.record_audio import record_identity
+from database.record_repair_hold import suppress_transition
 from database.record_recovery_gate import publication_ready, WAITING_STATE
 from database.batch_pipeline_privacy import assert_batch_write_allowed
 from database.batch_pipeline_policy import policy_in_transaction
@@ -47,7 +48,7 @@ def prepare_recovery(client, tx, uid, cid, row, revision, now):
         ):
             # Input has not been admitted. Admission reads the current barrier
             # and CAS-validates it after staging, so an older plan must retry.
-            return {'record_audio_closed': False}, None
+            return ({} if suppress_transition(uid, cid) else {'record_audio_closed': False}), None
         # A closed legacy row without the native reservation may have already
         # published through another intake. Preserve a conservative obligation.
     # Existing partial captures retain their coordinator and sample coverage.
@@ -59,6 +60,8 @@ def prepare_recovery(client, tx, uid, cid, row, revision, now):
     job = original_job if ref == original_ref else ref.get(transaction=tx).to_dict() or {}
     ready = ref == original_ref or publication_ready(client, tx, namespace, uid, cid, original_job)
     generation = assert_batch_write_allowed(client, tx, uid, conversation_ids=(cid,))
+    if suppress_transition(uid, cid):
+        return {}, None
     snapshot = {
         key: row.get(key)
         for key in (

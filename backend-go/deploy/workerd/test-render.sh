@@ -295,7 +295,8 @@ first="$("$identity" --digest "$digest")"
 [[ "$first" == *"\"backend_go_tree\":\"$(git -C "$chart" rev-parse HEAD:backend-go)\""* ]] ||
   { echo 'release identity does not report the backend-go tree' >&2; exit 1; }
 rendered_of() { sed -E 's/.*"rendered_sha256":"([a-f0-9]{64})".*/\1/' <<<"$1"; }
-default_render="$(render)"
+head_commit="$(git -C "$chart" rev-parse HEAD)"
+default_render="$(render --set-string "chartSourceCommit=$head_commit")"
 render_hash() { printf '%s' "$1" | shasum -a 256 | cut -d' ' -f1; }
 [[ "$(rendered_of "$first")" == "$(render_hash "$default_render")" ]] ||
   { echo 'default release identity no longer matches the prod workerd render' >&2; exit 1; }
@@ -322,7 +323,6 @@ done
 # A synthetic commit changes the default chart values and puts a copy of the original chart at
 # another path. The identity must report that tree and render the selected chart from it.
 repo_root="$(git -C "$chart" rev-parse --show-toplevel)"
-head_commit="$(git -C "$repo_root" rev-parse HEAD)"
 index="$(mktemp)"
 trap 'rm -f "$release_values" "$index"' EXIT
 GIT_INDEX_FILE="$index" git -C "$repo_root" read-tree "$head_commit"
@@ -337,14 +337,16 @@ fixture_commit="$(GIT_AUTHOR_NAME=fixture GIT_AUTHOR_EMAIL=fixture@invalid GIT_C
 fixture="$("$identity" --digest "$digest" --ref "$fixture_commit")"
 [[ "$fixture" == *"\"backend_go_tree\":\"$(git -C "$repo_root" rev-parse "$fixture_commit:backend-go")\""* ]] ||
   { echo 'release identity does not follow --ref' >&2; exit 1; }
-[[ "$(rendered_of "$fixture")" != "$(rendered_of "$first")" ]] ||
+# Hold the stamp constant so a different commit alone cannot satisfy the values check.
+original_at_fixture="$(render --set-string "chartSourceCommit=$fixture_commit")"
+[[ "$(rendered_of "$fixture")" != "$(render_hash "$original_at_fixture")" ]] ||
   { echo 'release identity renders the working copy instead of the --ref tree' >&2; exit 1; }
 alt="$("$identity" --digest "$digest" --ref "$fixture_commit" --chart "$alt_chart")"
-[[ "$(rendered_of "$alt")" == "$(rendered_of "$first")" ]] ||
+[[ "$(rendered_of "$alt")" == "$(render_hash "$original_at_fixture")" ]] ||
   { echo 'release identity ignores the selected chart from --ref' >&2; exit 1; }
 renamed="$("$identity" --digest "$digest" --ref "$fixture_commit" --chart "$alt_chart" --release prod-omi-identity-fixture)"
 renamed_render="$(helm template prod-omi-identity-fixture "$chart" --namespace prod-omi-backend \
-  -f "$chart/values-prod.yaml" --set-string "image.digest=$digest")"
+  -f "$chart/values-prod.yaml" --set-string "image.digest=$digest" --set-string "chartSourceCommit=$fixture_commit")"
 [[ "$(rendered_of "$renamed")" == "$(render_hash "$renamed_render")" ]] ||
   { echo 'release identity ignores the selected release name' >&2; exit 1; }
 # At install time the checkout must equal --ref: HEAD's worktree is not the fixture commit.

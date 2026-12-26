@@ -2,6 +2,7 @@
 
 from unittest.mock import MagicMock
 
+import httpx
 import pytest
 
 from utils.stt import pre_recorded as stt
@@ -174,3 +175,18 @@ def test_well_formed_silence_is_still_no_speech(http, reply, body):
 def test_non_empty_utterances_need_no_sibling_field(reply):
     reply.json.return_value = {'utterances': [utterance('one two three', 'en')]}
     assert [word['text'] for word in stt.modulate_prerecorded_from_bytes(b'wave')] == ['one two three']
+
+
+def test_only_the_connection_is_cut_short(monkeypatch):
+    """A long recording may take minutes to answer, but a vendor that does not pick up is left after 10 s."""
+    monkeypatch.setenv('MODULATE_API_KEY', 'synthetic-test-key')
+    seen = []
+
+    def answer(request):
+        seen.append(request.extensions['timeout'])
+        return httpx.Response(200, json=silence())
+
+    real = httpx.Client
+    monkeypatch.setattr(stt.httpx, 'Client', lambda **kwargs: real(transport=httpx.MockTransport(answer), **kwargs))
+    stt.modulate_prerecorded_from_bytes(b'wave')
+    assert seen == [{'connect': 10, 'read': 300, 'write': 300, 'pool': 300}]

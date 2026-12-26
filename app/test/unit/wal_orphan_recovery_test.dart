@@ -4947,6 +4947,8 @@ void main() {
     sync1.didChangeAppLifecycleState(AppLifecycleState.resumed);
     timers1[2].fire();
     await pumpEventQueue(times: 50);
+    // A pending timer can finish its drain after the clock jumps and see an idle session.
+    await sync1.stop();
     expect(scans, 0);
     // The clock is shared: a tick of process 1 still writing its tail would wake at the later time and scan.
     await sync1.stop();
@@ -4970,6 +4972,7 @@ void main() {
     sync2.didChangeAppLifecycleState(AppLifecycleState.resumed);
     timers2[2].fire();
     await pumpEventQueue(times: 50);
+    await sync2.stop();
     expect(scans, 0, reason: 'still inside two-hour window from persisted anchor');
 
     await sync2.stop();

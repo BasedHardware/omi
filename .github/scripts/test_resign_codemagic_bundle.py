@@ -24,7 +24,9 @@ import yaml
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import resign_codemagic_bundle as resign  # noqa: E402
 
-WORKFLOW = Path(__file__).resolve().parents[2] / ".github/workflows/android_resign_upload.yml"
+ROOT = Path(__file__).resolve().parents[2]
+WORKFLOW = ROOT / ".github/workflows/android_resign_upload.yml"
+CLI = ROOT / ".github/scripts/codemagic_cli_requirements.txt"
 BUILD_ID = "6b2e5467c3cf29a88302e2ce"
 UUIDS = "10cb709c-d9ff-4c7d-9b25-78c5933fcb57/954c69d2-1f55-443c-ba42-7bcacc4cd53c"
 JAVA = all(
@@ -282,7 +284,25 @@ class WorkflowTests(unittest.TestCase):
         )
         self.assertEqual(self.job["environment"], "release")
         self.assertEqual(self.workflow["permissions"], {"contents": "read"})
-        self.assertEqual(list(self.workflow["jobs"]), ["resign"])
+        self.assertEqual(list(self.workflow["jobs"]), ["approve", "resign"])
+
+    def test_every_run_waits_for_a_production_reviewer_first(self):
+        approve = self.workflow["jobs"]["approve"]
+        self.assertEqual((approve["environment"], approve["if"]), ("prod", self.job["if"]))
+        self.assertNotIn("secrets.", str(approve))
+        self.assertEqual(self.job["needs"], "approve")
+
+    def test_foreign_code_is_pinned(self):
+        for line in re.findall(r"uses: (.+)", self.text):
+            self.assertRegex(line, r"^actions/[a-z-]+@[0-9a-f]{40} # v\d+\.\d+\.\d+$")
+        install = self.steps["Publish to Google Play internal"]["run"]
+        self.assertEqual(install.count("/pip"), 1)
+        for option in ("--require-hashes", "--only-binary=:all:", "--no-deps", f"-r {CLI.relative_to(ROOT)}"):
+            self.assertIn(option, install)
+        packages = re.split(r"\n(?=\S)", re.sub(r"(?m)^#.*\n", "", CLI.read_text(encoding="utf-8")).strip())
+        self.assertIn("codemagic-cli-tools==0.57.0", [package.split()[0] for package in packages])
+        for package in packages:
+            self.assertRegex(package, r"^[a-z0-9-]+==\S+(?: \\\n    --hash=sha256:[0-9a-f]{64})+$")
 
     def test_upload_is_off_by_default_and_obeys_the_pause(self):
         upload = self.workflow[True]["workflow_dispatch"]["inputs"]["upload"]

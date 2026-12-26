@@ -390,7 +390,6 @@ struct SettingsContentView: View {
   // Language auto-detect state (from local settings)
   @State var transcriptionAutoDetect: Bool = true
   @State var transcriptionLanguage: String = "en"
-  @State var vadGateEnabled: Bool = false
 
   @AppStorage("conversationsCompactView") var conversationsCompactView = true
   @AppStorage("speakNotificationsAloud") var speakNotificationsAloud = false
@@ -623,7 +622,6 @@ struct SettingsContentView: View {
     _meetingSummaryNotificationsEnabled = State(
       initialValue: MeetingSummaryNotificationSettings.isEnabled)
     _memoryExcludedApps = State(initialValue: MemoryAssistantSettings.shared.excludedApps)
-    _vadGateEnabled = State(initialValue: settings.vadGateEnabled)
     _transcriptionLanguage = State(initialValue: settings.transcriptionLanguage)
     _transcriptionAutoDetect = State(initialValue: settings.transcriptionAutoDetect)
   }

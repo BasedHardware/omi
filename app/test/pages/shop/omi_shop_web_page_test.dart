@@ -3,6 +3,7 @@
 // navigation shows "This page isn't available in the app." instead of the page.
 import 'dart:async';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 // The pinned webview_flutter plugin provides its public testing interface.
@@ -177,6 +178,57 @@ void main() {
       await tester.pump(const Duration(seconds: 1));
     }
     expect(find.byType(OmiWebPage), findsOneWidget);
+  });
+
+  group('Get Omi in the waiting room', () {
+    Future<(List<Uri>, List<bool>)> getOmi(WidgetTester tester, TargetPlatform platform, {bool opens = true}) async {
+      final launched = <Uri>[];
+      final orders = <bool>[];
+      debugDefaultTargetPlatformOverride = platform;
+      try {
+        await tester.pumpWidget(MaterialApp(
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          supportedLocales: const [Locale('en')],
+          home: Scaffold(
+            body: Builder(
+              builder: (context) => TextButton(
+                onPressed: () async => orders.add(await openWaitingRoomShop(context, launcher: (url) async {
+                  launched.add(url);
+                  return opens;
+                })),
+                child: const Text('open'),
+              ),
+            ),
+          ),
+        ));
+        await tester.tap(find.text('open'));
+        await tester.pump();
+        await tester.pump(const Duration(seconds: 1));
+      } finally {
+        debugDefaultTargetPlatformOverride = null;
+      }
+      return (launched, orders);
+    }
+
+    testWidgets('iPhone opens the browser, never a page inside the app', (tester) async {
+      final (launched, orders) = await getOmi(tester, TargetPlatform.iOS);
+      expect(launched, [Uri.parse('https://www.omi.me/?_ref=onboarding_waiting_room')]);
+      expect(find.byType(OmiWebPage), findsNothing);
+      expect(orders, [false], reason: 'the reader marks the order in the waiting room');
+    });
+
+    testWidgets('iPhone without a browser says so', (tester) async {
+      await getOmi(tester, TargetPlatform.iOS, opens: false);
+      final l10n = AppLocalizations.of(tester.element(find.text('open')));
+      expect(find.text(l10n.couldNotLoadPage), findsOneWidget);
+      await tester.pump(const Duration(seconds: 10));
+    });
+
+    testWidgets('Android keeps the store inside the app', (tester) async {
+      final (launched, _) = await getOmi(tester, TargetPlatform.android);
+      expect(launched, isEmpty);
+      expect(find.byType(OmiWebPage), findsOneWidget);
+    });
   });
 
   group('the store tells the waiting room about an order', () {
