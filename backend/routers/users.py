@@ -84,6 +84,7 @@ from utils import auto_monthly
 from utils.observability.fallback import record_fallback
 from utils.observability.reasons import RetryReason
 from utils.workers.retry import retry_response
+from utils.other.account_gate_http import account_gate_busy_http_exception
 from config import play_billing as play_billing_config
 from config import prepaid_code_redeem as prepaid_code_config
 from config import shopify_prepaid_grant as shopify_grant_config
@@ -486,6 +487,8 @@ async def run_conversation_batch_purge(
         )
         return JSONResponse(status_code=500, content={'status': 'retry'})
     logger.info('conversation_batch_purge handler: job=%s generation=%d outcome=%s', job_id, generation, outcome)
+    if kind == 'erasure' and outcome == 'expired_transaction':
+        raise account_gate_busy_http_exception()
     return JSONResponse(status_code=200, content={'status': 'done', 'outcome': outcome})
 
 
