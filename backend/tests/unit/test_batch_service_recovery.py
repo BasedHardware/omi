@@ -208,6 +208,29 @@ def test_damaged_partial_never_reissues_debit(batch, basis):
     assert store.prepare_accounting(replace(binding, segment_ids=('seg', 'new')), NOW)['billing_delta'] == 5
 
 
+def test_unchanged_invalid_number_does_not_block_partial_commit(batch):
+    store, binding = batch
+    piece(store, 'seg', 30)
+    ledger = store.client.rows.setdefault(('users', UID, collection_name('sync_content_ledger'), 'content'), {})
+    ledger.update(
+        status=BATCH_PARTIAL_STATUS,
+        usage_committed_seconds=30,
+        allowance_billed_seconds=30,
+        usage_committed_nonidle_periods={'intake': 30},
+        usage_allowance_basis={'periods': {'intake': float('nan')}},
+    )
+    prepared = store.prepare_accounting(binding, NOW)
+    assert prepared['billing_delta'] == 0
+    ledger['usage_allowance_basis'] = {'periods': {'intake': float('nan')}}
+    tx = Mock()
+    commit_usage(store.client, tx, Mock(), ledger, binding, prepared, 30, NOW, Mock())
+    assert tx.update.call_args.args[1]['allowance_billed_seconds'] == 30
+    assert tx.update.call_args.args[1]['usage_allowance_basis'] is None
+    ledger['usage_allowance_basis'] = {'periods': {'intake': 0}}
+    with pytest.raises(ProjectionBlocked, match='basis changed'):
+        commit_usage(store.client, tx, Mock(), ledger, binding, prepared, 30, NOW, Mock())
+
+
 @pytest.mark.parametrize('enabled', [True, False])
 def test_legacy_writer_advanced_gross_after_waiver(batch, monkeypatch, enabled):
     store, binding = batch

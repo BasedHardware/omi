@@ -241,6 +241,17 @@ def hourly_charges(client, owner_id, ledger, deltas, billable):
     return by_hour, billing_delta, idle_billed
 
 
+def _same_basis(left, right):
+    """Firestore can decode an unchanged NaN into a different float on each read."""
+    if type(left) is not type(right):
+        return False
+    if isinstance(left, dict):
+        return left.keys() == right.keys() and all(_same_basis(v, right[k]) for k, v in left.items())
+    if isinstance(left, list):
+        return len(left) == len(right) and all(_same_basis(a, b) for a, b in zip(left, right))
+    return left == right or (isinstance(left, float) and math.isnan(left) and math.isnan(right))
+
+
 def commit_usage(client, transaction, ledger_ref, ledger, binding, accounting, seconds, now, queue_increment) -> None:
     """Charge projected speech once; a partial's later completion charges only the rest."""
     from database.sync_ledger import BATCH_PARTIAL_STATUS
@@ -254,7 +265,7 @@ def commit_usage(client, transaction, ledger_ref, ledger, binding, accounting, s
         return
     if (ledger.get('usage_committed_seconds_idle') or {}) != (accounting.get('previous_idle') or {}):
         raise ProjectionBlocked('usage period accounting changed during completion')
-    if ledger.get('usage_allowance_basis') != accounting.get('previous_basis'):
+    if not _same_basis(ledger.get('usage_allowance_basis'), accounting.get('previous_basis')):
         raise ProjectionBlocked('allowance basis changed during completion')
     hours = accounting.get('billing_hours')
     if hours is None:
