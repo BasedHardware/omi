@@ -17,7 +17,7 @@ type Settings struct {
 	WebhookSeconds *int
 	// AudioApps is true when an enabled app consumes realtime audio bytes.
 	AudioApps bool
-	// PrivateCloudSync selects durable audio custody, which pushd does not yet own.
+	// PrivateCloudSync selects durable audio custody.
 	PrivateCloudSync bool
 	// Encrypted is data_protection_level == 'enhanced': custody objects are sealed with the
 	// owner's key.
@@ -46,11 +46,12 @@ const (
 
 // Action is the result of one frame.
 type Action struct {
-	Kind   ActionKind
-	Reply  []byte
-	Close  Process
-	Run    CustodyRun
-	Switch ConversationSwitch
+	OverlapBytes int
+	Kind         ActionKind
+	Reply        []byte
+	Close        Process
+	Run          CustodyRun
+	Switch       ConversationSwitch
 }
 
 // ConversationSwitch is one 103 on a private-cloud session.
@@ -155,13 +156,12 @@ func (s *Session) process(p Process) Action {
 		return Action{}
 	}
 	if p.CloseOnly {
-		// pushd never advertises record-close v2 (no opcode 204), so Python's
-		// close_protocol is None and every control answers unsupported at watermark 0.
+		// Negotiated controls are handled by the private custody receiver.
 		return Action{Kind: ActReply, Reply: RecordCloseResultFrame(p.ConversationID, p.RequestID, p.Phase, "unsupported", 0)}
 	}
 	action := Action{Kind: ActProcessClose, Close: p}
 	if !p.External {
-		action.Reply = legacyFinalizationReply(p)
+		action.Reply = FinalizationReply(p, "queued")
 	}
 	return action
 }
@@ -190,10 +190,11 @@ func (s *Session) audio(a Audio) Action {
 		s.Audio.enqueue(AudioItem{Kind: AudioWebhook, SampleRate: s.sampleRate, Data: s.webhookBuffer})
 		s.webhookBuffer = nil
 	}
+	action := Action{OverlapBytes: len(a.PCM) - len(pcm)}
 	if s.settings.PrivateCloudSync {
-		return Action{Kind: ActCustody, Run: run}
+		action.Kind, action.Run = ActCustody, run
 	}
-	return Action{}
+	return action
 }
 
 // continue2 is the v2 continuity rule: an exact replay of accepted audio is ignored, an

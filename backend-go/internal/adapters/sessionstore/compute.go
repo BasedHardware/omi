@@ -297,32 +297,57 @@ func (s *Store) release(ctx context.Context, a queue.Admitting, key session.Idem
 // DeferAuthorizedGPU parks a held dispatch without charging the attempt.
 // Only GPU work has no external vendor call to reconcile after a grant.
 func (s *Store) DeferAuthorizedGPU(ctx context.Context, a queue.Admitting, key session.IdempotencyKey, token string, after time.Duration) (bool, error) {
+	return s.DeferMeasuredGPU(ctx, a, key, token, after, false)
+}
+
+// DeferMeasuredGPU returns the attempt. The defer endpoint supplies no
+// measurement, so the next answer cannot be treated as a first observation.
+func (s *Store) DeferMeasuredGPU(ctx context.Context, a queue.Admitting, key session.IdempotencyKey, token string, after time.Duration, heard bool) (bool, error) {
 	if err := a.Err(); err != nil {
 		return false, err
 	}
-	tag, err := s.pool.Exec(ctx, `UPDATE session_chunks c SET state='pending',reservation=NULL,reserved_at=NULL,
+	tag, err := s.pool.Exec(ctx, `UPDATE session_chunks c SET
+        metadata=CASE WHEN c.kind='native_record' AND c.object_generation>0
+          THEN COALESCE(c.metadata,'{}'::jsonb)||jsonb_build_object(
+            CASE WHEN $5 THEN 'gpu_heard_generation' ELSE 'gpu_deferred_generation' END,c.object_generation)
+          ELSE c.metadata END, state='pending',reservation=NULL,reserved_at=NULL,
 		lease_until=NULL,authorized_at=NULL,attempts=c.attempts-1,
 		ready_at=statement_timestamp()+$4::bigint*interval '1 microsecond'
 		FROM sessions s WHERE c.route='gpu' AND c.authorized_at IS NOT NULL AND `+liveComputeReservation,
-		a.Tenant(), key, token, after.Microseconds())
+		a.Tenant(), key, token, after.Microseconds(), heard)
 	return tag.RowsAffected() == 1, err
 }
+
+// Keep threshold evidence separate from the terminal outcome. Neither is
+// a transcription, and both are valid only on the same object generation.
+const rememberSpeech = `CASE WHEN $5::float8>0 AND c.kind='native_record' AND c.object_generation>0
+          THEN COALESCE(c.metadata,'{}'::jsonb)||jsonb_build_object('gpu_heard_generation',c.object_generation)
+            ||CASE WHEN $5::float8>=2 AND $5::float8<=c.capture_end_s-c.capture_start_s+0.0000625
+                THEN jsonb_build_object('gpu_two_seconds_generation',c.object_generation) ELSE '{}'::jsonb END
+          ELSE c.metadata END`
 
 // FailGPU records a definitive failed GPU report. ExpireAuthorized retries a
 // grant whose worker never reported.
 func (s *Store) FailGPU(ctx context.Context, a queue.Admitting, key session.IdempotencyKey, token string, maxAttempts int, terminal bool) (session.State, error) {
+	return s.FailMeasuredGPU(ctx, a, key, token, maxAttempts, terminal, nil)
+}
+
+// FailMeasuredGPU retains a positive observation on the failed attempt's
+// own copy. A missing observation is never evidence of silence.
+func (s *Store) FailMeasuredGPU(ctx context.Context, a queue.Admitting, key session.IdempotencyKey, token string, maxAttempts int, terminal bool, heard *float64) (session.State, error) {
 	if err := a.Err(); err != nil {
 		return "", err
 	}
 	var state session.State
 	var seconds float64
 	err := s.pool.QueryRow(ctx, `UPDATE session_chunks c SET
-        state=CASE WHEN $5 OR attempts >= $4 THEN 'failed' ELSE 'pending' END,
+        metadata=`+rememberSpeech+`,
+        state=CASE WHEN $6 OR attempts >= $4 THEN 'failed' ELSE 'pending' END,
         reservation=NULL,reserved_at=NULL,lease_until=NULL,authorized_at=NULL,
         ready_at=statement_timestamp()+`+gpuBackoff+`
         FROM sessions s
         WHERE c.route='gpu' AND `+liveComputeReservation+`
-        RETURNING c.state,c.capture_end_s-c.capture_start_s`, a.Tenant(), key, token, maxAttempts, terminal).Scan(&state, &seconds)
+        RETURNING c.state,c.capture_end_s-c.capture_start_s`, a.Tenant(), key, token, maxAttempts, heard, terminal).Scan(&state, &seconds)
 	if errors.Is(err, pgx.ErrNoRows) {
 		err = session.ErrLease
 	}

@@ -108,7 +108,7 @@ const piecesSQL = `WITH near AS MATERIALIZED (
 		WHEN state='silent' THEN 'silence'
 		WHEN state='failed' THEN 'failed'
 		WHEN state<>'complete' THEN 'working'
-		WHEN result IS NULL THEN CASE WHEN result_revision IS NOT NULL OR retried THEN 'unknown'
+		WHEN result IS NULL THEN CASE WHEN kind='native_record' OR result_revision IS NOT NULL OR retried THEN 'unknown'
 			WHEN heard THEN 'speech_no_text' ELSE 'no_words' END
 		WHEN bound=$2 AND flushed>0 AND COALESCE(result_revision<=flushed,revision=flushed)
 			THEN CASE WHEN kind='native_record' OR closed AND result_revision IS NULL THEN 'unknown' ELSE 'text' END

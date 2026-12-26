@@ -68,7 +68,7 @@ type Config struct {
 	Project string
 	// Endpoint is the FCM origin, https://fcm.googleapis.com by default.
 	Endpoint string
-	// RequestTimeout bounds each HTTP attempt; 30 s by default.
+	// RequestTimeout bounds each HTTP attempt; 120 s by default.
 	RequestTimeout time.Duration
 }
 
@@ -99,7 +99,7 @@ func New(client *http.Client, tokens Tokens, clk clock.Clock, obs Observer, cfg 
 		cfg.Endpoint = "https://fcm.googleapis.com"
 	}
 	if cfg.RequestTimeout <= 0 {
-		cfg.RequestTimeout = 30 * time.Second
+		cfg.RequestTimeout = 120 * time.Second
 	}
 	return &Sender{
 		client: client, tokens: tokens, clock: clk, obs: obs, timeout: cfg.RequestTimeout,
@@ -187,19 +187,12 @@ func (s *Sender) sendEach(ctx context.Context, uid, title, body string, tokens [
 	return results, ctx.Err()
 }
 
-// result is one device send: firebase_admin's exception code, or "OK". abort marks a
-// response firebase_admin's error parser raises on, which fails the whole send_each; its
-// code is "ABORTED_PARSE" for the device metric.
-type result struct {
-	code  string
-	abort bool
-}
-
 // sendOne is one firebase_admin HTTP call under its urllib3 Retry: four retries of a 500 or
-// 503 (or a 413, 429 or 503 carrying Retry-After), one retry of a transport failure, and a
+// 503 (or a 413, 429 or 503 carrying Retry-After), one dial retry, one header read retry and a
 // backoff of 0, 1, 2 then 4 s unless Retry-After names a positive delay.
 func (s *Sender) sendOne(ctx context.Context, payload []byte) result {
-	statusRetries, transportRetried, consecutive := 0, false, 0
+	statusRetries, consecutive := 0, 0
+	var dialRetried, readRetried bool
 	for {
 		status, header, body, err := s.post(ctx, payload)
 		if ctx.Err() != nil {
@@ -207,13 +200,22 @@ func (s *Sender) sendOne(ctx context.Context, payload []byte) result {
 		}
 		var delay time.Duration
 		switch {
-		case err != nil && !transportRetried:
-			transportRetried = true
+		case err != nil && status != 0:
+			// requests consumes the body after urllib3 has returned the response.
+			return result{code: "UNKNOWN"}
+		case err != nil && !dialRetried && dialFailure(err):
+			dialRetried = true
+		case err != nil && !readRetried && !dialFailure(err):
+			readRetried = true
 		case err != nil:
 			return result{code: transportCode(err)}
 		case statusRetries < 4 && retryable(status, header):
 			statusRetries++
-			delay = retryAfter(header.Get("Retry-After"), s.clock.Now())
+			var valid bool
+			delay, valid = retryAfter(header.Get("Retry-After"), s.clock.Now())
+			if !valid {
+				return result{code: "UNKNOWN"}
+			}
 		default:
 			return classify(status, body)
 		}
@@ -240,67 +242,20 @@ func (s *Sender) post(ctx context.Context, payload []byte) (int, http.Header, []
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("X-GOOG-API-FORMAT-VERSION", "2")
-	req.Header.Set("X-FIREBASE-CLIENT", "omi-pushd")
+	req.Header.Set("X-FIREBASE-CLIENT", "fire-admin-python/6.5.0")
 	resp, err := s.client.Do(req)
 	if err != nil {
 		return 0, nil, nil, err
 	}
-	// requests reads the whole body before returning; a failed read is a transport failure.
 	body, readErr := io.ReadAll(io.LimitReader(resp.Body, responseLimit+1))
 	closeErr := resp.Body.Close()
 	if readErr != nil {
-		return 0, nil, nil, readErr
+		return resp.StatusCode, nil, nil, readErr
 	}
 	if closeErr != nil && len(body) <= responseLimit {
-		return 0, nil, nil, closeErr
+		return resp.StatusCode, nil, nil, closeErr
 	}
 	return resp.StatusCode, resp.Header, body, nil
-}
-
-// retryable is urllib3's Retry.is_retry for firebase_admin's status_forcelist [500, 503].
-func retryable(status int, header http.Header) bool {
-	if status == http.StatusInternalServerError || status == http.StatusServiceUnavailable {
-		return true
-	}
-	_, has := header["Retry-After"]
-	return has && (status == http.StatusRequestEntityTooLarge || status == http.StatusTooManyRequests)
-}
-
-// backoff is urllib3's get_backoff_time with backoff_factor 0.5: nothing after the first
-// error, then 0.5·2^(n−1) s, at most 120 s.
-func backoff(consecutive int) time.Duration {
-	if consecutive <= 1 {
-		return 0
-	}
-	return min(time.Duration(500<<(consecutive-1))*time.Millisecond, 120*time.Second)
-}
-
-// retryAfter is urllib3's parse_retry_after: whole seconds or an HTTP date, never negative,
-// at most six hours. An unparseable value falls back to the backoff.
-func retryAfter(value string, now time.Time) time.Duration {
-	value = strings.TrimSpace(value)
-	if value == "" {
-		return 0
-	}
-	var delay time.Duration
-	if strings.Trim(value, "0123456789") == "" {
-		seconds := 0
-		for _, r := range value {
-			seconds = min(seconds*10+int(r-'0'), 21600)
-		}
-		delay = time.Duration(seconds) * time.Second
-	} else if at, err := http.ParseTime(value); err == nil {
-		delay = at.Sub(now)
-	}
-	return min(max(delay, 0), 6*time.Hour)
-}
-
-// transportCode is firebase_admin's handle_requests_error for a request with no response.
-func transportCode(err error) string {
-	if errors.Is(err, context.DeadlineExceeded) {
-		return "DEADLINE_EXCEEDED"
-	}
-	return "UNAVAILABLE"
 }
 
 const (
@@ -372,18 +327,15 @@ func fcmBase(errorCode string) string {
 
 const fcmErrorType = "type.googleapis.com/google.firebase.fcm.v1.FcmError"
 
-// classify is what firebase_admin makes of a final response: success when requests does
-// not raise and the body is JSON, else the exception handle_platform_error_from_requests
+// classify is what firebase_admin makes of a final response: success when the response
+// carries a message ID, else the exception handle_platform_error_from_requests
 // builds. A body over the read limit is treated as unparseable.
 func classify(status int, body []byte) result {
 	if len(body) > responseLimit {
 		return result{code: "UNKNOWN"}
 	}
 	if status < http.StatusBadRequest {
-		if json.Valid(body) {
-			return result{code: codeOK}
-		}
-		return result{code: "UNKNOWN"}
+		return sendResponse(body)
 	}
 	if !utf8.Valid(body) {
 		return result{code: codeAbortedParse, abort: true}

@@ -41,6 +41,8 @@ type adapterConfig struct {
 	appIntegrationsAudience string
 	fcm                     string
 	custody                 string
+	pcmLimit                int64
+	closeNotify             func(string) bool
 	speakerLearning         string
 	speakerTasks            pushdlearn.Config
 	redis                   redisx.Config
@@ -49,6 +51,8 @@ type adapterConfig struct {
 	privateBucket    string
 	regionalBucket   string
 	regionalPercent  float64
+	framedPercent    float64
+	compressPCM      bool
 	encryptionSecret string
 	// record is the C2 producer-token configuration, read only when PUSHD_CUSTODY=live.
 	record recordSettings
@@ -277,6 +281,8 @@ func (a *adapterConfig) readStores(lookup lookupEnv) error {
 // readCustody reads the private-cloud-sync bucket and the key Python's encrypt_audio_chunk
 // derives owners' keys from; names match the Python pusher's environment.
 func (a *adapterConfig) readCustody(lookup lookupEnv) error {
+	compression, set := lookup("AUDIO_CUSTODY_PCM_COMPRESSION_ENABLED")
+	a.compressPCM = !set || strings.EqualFold(strings.TrimSpace(compression), "true")
 	bucket, _ := lookup("BUCKET_PRIVATE_CLOUD_SYNC")
 	secret, _ := lookup("ENCRYPTION_SECRET")
 	a.privateBucket, a.encryptionSecret = strings.TrimSpace(bucket), strings.TrimSpace(secret)
@@ -293,6 +299,9 @@ func (a *adapterConfig) readCustody(lookup lookupEnv) error {
 	if err != nil {
 		return err
 	}
+	budget, _ := lookup("PUSHER_STORAGE_PCM_BUDGET_MB")
+	a.pcmLimit = pcmLimit(budget)
+	a.closeNotify = readCloseNotify(lookup)
 	a.record = record
 	return nil
 }

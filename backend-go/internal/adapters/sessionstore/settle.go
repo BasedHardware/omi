@@ -58,7 +58,7 @@ func (s *Store) ReplayVendorReceipt(ctx context.Context, route session.Route) (b
 			return err
 		}
 		var handles []string
-		changed, err = s.settle(ctx, tx, uid, key, token, result, &handles, &actual, &charged, &audio)
+		changed, err = s.settle(ctx, tx, uid, key, token, result, &handles, &actual, &charged, &audio, new(string))
 		if err != nil || !changed || s.KeepStagedAudio {
 			return err
 		}
@@ -85,38 +85,51 @@ func (s *Store) ReplayVendorReceipt(ctx context.Context, route session.Route) (b
 
 // Settle applies the result, dirty revision and accounting as one transaction.
 func (s *Store) Settle(ctx context.Context, a queue.Admitting, key session.IdempotencyKey, token string, result session.Result) (bool, error) {
+	changed, _, err := s.SettleWithRetry(ctx, a, key, token, result)
+	return changed, err
+}
+
+// SettleWithRetry also returns the evidence for a withheld empty GPU answer.
+// Only a changed, committed settlement may be counted. The same SQL guard
+// protects the reply from a publisher still running the previous binary.
+func (s *Store) SettleWithRetry(ctx context.Context, a queue.Admitting, key session.IdempotencyKey, token string, result session.Result) (bool, string, error) {
 	if err := a.Err(); err != nil {
-		return false, err
+		return false, "", err
 	}
 	if token == "" || !(result.SpeechSeconds >= 0 && result.SpeechSeconds <= 7200) ||
 		(result.SpeechSeconds > 0 && result.Payload == nil) || (result.Payload != nil && !json.Valid(result.Payload)) {
-		return false, session.ErrInvalid
+		return false, "", session.ErrInvalid
 	}
 	var changed bool
+	var retry string
 	var charged string
 	var route session.Route
 	var audio settledAudio
 	uid := a.Tenant()
 	var handles []string
 	err := pg.InTx(ctx, s.pool, func(tx pgx.Tx) error {
-		updated, err := s.settle(ctx, tx, uid, key, token, result, &handles, &route, &charged, &audio)
+		if err := shareNativeAdmission(ctx, tx, uid, key); err != nil {
+			return err
+		}
+		updated, err := s.settle(ctx, tx, uid, key, token, result, &handles, &route, &charged, &audio, &retry)
 		changed = updated
 		return err
 	})
-	if changed && err == nil && charged != "" {
+	if err != nil || !changed {
+		return false, "", err
+	}
+	if charged != "" {
 		s.releaseSettled(ctx, a, charged)
 	}
-	if changed && err == nil {
-		s.afterSettle(route, result, audio)
-	}
+	s.afterSettle(route, result, audio)
 	// A transcript is not terminal until its revision has been published.
-	if changed && err == nil && len(handles) > 0 && (result.Failed || result.Payload == nil) && s.ReceiptCandidates != nil {
+	if len(handles) > 0 && (result.Failed || result.Payload == nil) && s.ReceiptCandidates != nil {
 		s.ReceiptCandidates(ctx, uid, handles)
 	}
-	if changed && err == nil && !result.Failed && s.ObserveCompleted != nil {
+	if !result.Failed && s.ObserveCompleted != nil {
 		s.ObserveCompleted("complete", 1)
 	}
-	return changed && err == nil, err
+	return true, retry, nil
 }
 
 // A closed grant can also be an expired attempt. A transcript is durable
@@ -127,6 +140,8 @@ const matchingSettlement = `state=$4 AND
 
 // keepNoAudio is true for a chunk whose audio must go once it is transcribed: its owner has cloud sync off.
 const keepNoAudio = `(c.object_uri IS NOT NULL AND EXISTS (SELECT FROM session_owner_privacy o WHERE o.uid=c.uid AND o.purge_staging))`
+
+const withheldGPU = `(` + retriedEmptyGPU + ` OR ($11 AND c.kind='native_record' AND COALESCE(c.route,'')='gpu' AND c.result IS NULL))`
 
 const settleSQL = `UPDATE session_chunks c SET state=$4,result=$5,speech_seconds=$6,paid=$7,
 		ready_at=CASE WHEN $10 AND ` + secondError + ` THEN statement_timestamp()+interval '24 hours' ELSE c.ready_at END,
@@ -142,7 +157,11 @@ const settleSQL = `UPDATE session_chunks c SET state=$4,result=$5,speech_seconds
 		COALESCE(c.metadata->'fresh'='true'::jsonb,false),
 		COALESCE(c.metadata->>'free_period',to_char(c.received_at AT TIME ZONE 'UTC','YYYY-MM')),COALESCE(c.metadata->>'free_period',''),
 		COALESCE(c.route,''),c.capture_end_s-c.capture_start_s,COALESCE(c.metadata ? 'recovery_metered',false),
-        ` + oneIPhone + ` AND NOT COALESCE(c.metadata->'untrusted_capture'='true'::jsonb,false),(c.kind='native_record' OR c.result IS NOT NULL),` + finalTry
+        ` + oneIPhone + ` AND NOT COALESCE(c.metadata->'untrusted_capture'='true'::jsonb,false),((c.kind='native_record' OR c.result IS NOT NULL) AND NOT ` + withheldGPU + `),
+        CASE WHEN c.state='complete' AND ` + withheldGPU + ` THEN
+          CASE WHEN ` + heardOnCopy + ` THEN 'positive'
+               WHEN c.attempts>1 OR ` + deferredOnCopy + ` THEN 'unknown' ELSE 'first' END
+        ELSE '' END,` + finalTry
 
 // retriesVendor is true for a vendor failure that may get one more try a day later.
 func (s *Store) retriesVendor(result session.Result) bool {
@@ -150,7 +169,7 @@ func (s *Store) retriesVendor(result session.Result) bool {
 }
 
 // settle also returns the month whose claim reserved the chunk's seconds, empty when none did.
-func (s *Store) settle(ctx context.Context, tx pgx.Tx, uid string, key session.IdempotencyKey, token string, result session.Result, handles *[]string, route *session.Route, charged *string, audio *settledAudio) (bool, error) {
+func (s *Store) settle(ctx context.Context, tx pgx.Tx, uid string, key session.IdempotencyKey, token string, result session.Result, handles *[]string, route *session.Route, charged *string, audio *settledAudio, retry *string) (bool, error) {
 	state := session.Complete
 	if result.Failed {
 		state = session.Failed
@@ -159,16 +178,9 @@ func (s *Store) settle(ctx context.Context, tx pgx.Tx, uid string, key session.I
 	var byok, ordinary, fresh, counted, dated, publish bool
 	var due bool
 	var period string
-	err := tx.QueryRow(ctx, settleSQL, uid, key, token, state, result.Payload, result.SpeechSeconds, result.Paid, result.SpeechDetectedNoText, result.FailureReason, s.retriesVendor(result)).Scan(route, &sid, handles, &byok, &ordinary, &fresh, &period, charged, &audio.route, &audio.seconds, &counted, &dated, &publish, &audio.extra)
+	err := tx.QueryRow(ctx, settleSQL, uid, key, token, state, result.Payload, result.SpeechSeconds, result.Paid, result.SpeechDetectedNoText, result.FailureReason, s.retriesVendor(result), result.GPUHeard).Scan(route, &sid, handles, &byok, &ordinary, &fresh, &period, charged, &audio.route, &audio.seconds, &counted, &dated, &publish, retry, &audio.extra)
 	if errors.Is(err, pgx.ErrNoRows) {
-		var same bool
-		readErr := tx.QueryRow(ctx, `SELECT EXISTS (SELECT FROM session_chunks
-			WHERE uid=$1 AND chunk_key=$2 AND reservation=$3 AND settled_at IS NOT NULL
-			  AND `+matchingSettlement+`)`, uid, key, token, state, result.Payload != nil).Scan(&same)
-		if readErr == nil && !same {
-			return false, session.ErrLease
-		}
-		return false, readErr
+		return false, verifySettlement(ctx, tx, uid, key, token, state, result.Payload != nil)
 	}
 	if err != nil {
 		return false, err
@@ -187,6 +199,12 @@ func (s *Store) settle(ctx context.Context, tx pgx.Tx, uid string, key session.I
 				return false, writeErr
 			}
 		}
+	}
+	// Follow the same order for both siblings: part, owner usage, session.
+	// Before commit the publisher still sees a reserved part.
+	if *retry != "" {
+		_, err = keepRecording(ctx, tx, uid, sid)
+		return true, err
 	}
 	// Native silence replaces provisional text and can complete a sealed Finish.
 	if publish && !result.Failed {
@@ -333,4 +351,15 @@ func meterOwner(ctx context.Context, tx pgx.Tx, uid string, result session.Resul
 		ON CONFLICT(uid) DO UPDATE SET speech_seconds=owner_usage.speech_seconds+excluded.speech_seconds,
 		paid_calls=owner_usage.paid_calls+excluded.paid_calls`, uid, result.SpeechSeconds, calls)
 	return err
+}
+
+func verifySettlement(ctx context.Context, tx pgx.Tx, uid string, key session.IdempotencyKey, token string, state session.State, hasText bool) error {
+	var same bool
+	readErr := tx.QueryRow(ctx, `SELECT EXISTS (SELECT FROM session_chunks
+			WHERE uid=$1 AND chunk_key=$2 AND reservation=$3 AND settled_at IS NOT NULL
+			  AND `+matchingSettlement+`)`, uid, key, token, state, hasText).Scan(&same)
+	if readErr == nil && !same {
+		return session.ErrLease
+	}
+	return readErr
 }
