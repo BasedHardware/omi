@@ -58,7 +58,8 @@ def is_web_url(url: Any) -> bool:
     """Whether a stored link is a full http(s) address."""
     try:
         parts = urlsplit(url or '')
-        return parts.scheme in ('http', 'https') and bool(parts.hostname)
+        # Reading a port that is not a number raises ValueError.
+        return parts.scheme in ('http', 'https') and bool(parts.hostname) and parts.port != 0
     except (ValueError, TypeError, AttributeError):
         return False
 

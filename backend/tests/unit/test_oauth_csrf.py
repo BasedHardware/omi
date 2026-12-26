@@ -159,6 +159,8 @@ def test_token_rejects_pair_from_a_different_authorize_call():
         ('//app.test', False),
         ('https:', False),
         ('https://[', False),
+        ('https://app.test:bad/', False),
+        ('https://app.test:8443/', True),
         (None, False),
     ],
 )
