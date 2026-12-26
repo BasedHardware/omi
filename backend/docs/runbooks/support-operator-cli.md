@@ -149,8 +149,8 @@ held, and it can belong to the deleted time. If you cannot tell, do not erase, a
 sound from a recorder with a slow clock can wait although it was recorded just after the border.
 
 If the switch was off for a while after a time was set, old sound could come back in that while, as before this feature.
-Back on, its lines are hidden again, but they are still stored, and a summary, tasks or memories made from them are not
-hidden. Look for them before you say that everything is erased.
+Back on, its lines are hidden again, but they are still stored, and tasks, memories or a daily summary made from them are
+not hidden. Look for them before you say that everything is erased.
 
 The command erases nothing that is stored. Without `DELETED_TIME_ENABLED=on` where it runs, `ops.py` knows only `show`.
 Set it only when every server has it on too: `switch` is the setting of the command, not of the servers, and

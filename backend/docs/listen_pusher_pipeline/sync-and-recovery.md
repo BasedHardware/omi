@@ -860,7 +860,7 @@ the draft's images obey it and the chart refuses or carries over the old value. 
 values file, and drain draft images, before relying on off. Turn on workerd and the batch workers first, then the upload
 route; turn off in the opposite order. While some of them are on and others off, held sound can still get through, so
 set no real time until all of them are on. Lines that were built while it was off are hidden again once it is on, but stay
-stored, and what was made from them (summary, tasks, memories) is not hidden.
+stored, and what was made from them (tasks, memories, daily summaries) is not hidden.
 
 Only an answer that names the document counts, as found or as missing. An answer without it, or about another document,
 is a failed read, in Python and in Go.
