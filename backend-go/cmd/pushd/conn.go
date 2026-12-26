@@ -308,7 +308,11 @@ func (c *connection) act(ctx context.Context, a pushd.Action) {
 	case pushd.ActNone, pushd.ActCustody:
 	case pushd.ActConversation:
 		if c.custody != nil {
-			c.custodyFailed(c.custody.switchConversation(ctx, a.Switch))
+			if !c.custodyFailed(c.custody.switchConversation(ctx, a.Switch)) && c.protocol == nil && a.Switch.From != a.Switch.To {
+				// A legacy 103 back to this recording supersedes its rollover.
+				// A negotiated terminal boundary, in contrast, rejects further audio.
+				c.custody.removeClose(a.Switch.To)
+			}
 		}
 	case pushd.ActProcessClose:
 		s.m.recordFinalizationRequest(a.Close)

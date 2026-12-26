@@ -75,6 +75,10 @@ func (c *connection) control(ctx context.Context, p pushd.Process) {
 	c.act(ctx, pushd.Action{Kind: pushd.ActReply, Reply: pushd.RecordCloseResultFrame(cid, p.RequestID, p.Phase, status, base)})
 }
 
+func (c *custodySession) removeClose(cid string) {
+	c.closeRequests = slices.DeleteFunc(c.closeRequests, func(id string) bool { return id == cid })
+}
+
 // The projection worker in Python also scans while the socket is quiet.
 // Keep the timer installed through I/O so dispatch cannot start a second scan.
 func (c *connection) scheduleScan(ctx context.Context) {
@@ -97,16 +101,16 @@ func (c *connection) scanCloses(ctx context.Context) {
 	c.scanDone = make(chan struct{})
 	d := c.custody
 	attempt := closeAttempt{d, c}
-	// Dispatch may append requests while a store call is in flight.
+	// Dispatch may add or supersede requests while a store call is in flight.
 	for _, cid := range slices.Clone(d.closeRequests) {
 		if d.latched() || len(d.retained) > 0 || c.ended.Load() || ctx.Err() != nil {
 			break
 		}
-		if (c.protocol != nil && !c.protocol.Terminal(cid)) || (cid == d.conversation && d.buffer.Bytes() > 0) {
+		if (c.protocol != nil && !c.protocol.Terminal(cid)) || !d.closeReady(cid) {
 			continue
 		}
 		if attempt.finish(ctx, cid) {
-			d.closeRequests = slices.DeleteFunc(d.closeRequests, func(id string) bool { return id == cid })
+			d.removeClose(cid)
 			if c.protocol != nil {
 				c.protocol.Retire(cid)
 			}

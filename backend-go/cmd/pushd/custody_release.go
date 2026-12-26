@@ -75,6 +75,12 @@ func (c closeAttempt) outsideLock(call func()) {
 	call()
 }
 
+// Recheck after unlocked I/O. A 103 can supersede a request even when
+// the resumed recording has no open PCM (before audio or after a cut).
+func (c *custodySession) closeReady(cid string) bool {
+	return slices.Contains(c.closeRequests, cid) && (cid != c.conversation || c.buffer.Bytes() == 0)
+}
+
 func (c closeAttempt) finish(ctx context.Context, cid string) bool {
 	if c.fenced || c.uploadFailed || c.failed[cid] || c.blocked[cid] {
 		c.retire(cid)
@@ -97,7 +103,7 @@ func (c closeAttempt) finish(ctx context.Context, cid string) bool {
 		c.retire(cid)
 		return true // The Mark was refused for a deleting owner: its executor owns the tokens.
 	}
-	if c.live != nil && (c.latched() || len(c.retained) > 0 || (cid == c.conversation && c.buffer.Bytes() > 0) || c.failed[cid] || c.blocked[cid] || c.uploadFailed) {
+	if c.live != nil && (c.latched() || len(c.retained) > 0 || !c.closeReady(cid) || c.failed[cid] || c.blocked[cid] || c.uploadFailed) {
 		return false
 	}
 	return c.releaseProducer(ctx, cid)
@@ -134,7 +140,7 @@ func (c closeAttempt) releaseProducer(ctx context.Context, cid string) bool {
 		if c.minted[cid] == ref.token {
 			delete(c.minted, cid)
 		}
-		if c.checked[cid] || c.fenced || (c.live != nil && c.unresolved) {
+		if c.checked[cid] || c.fenced || (c.live != nil && (c.unresolved || !c.closeReady(cid))) {
 			return false
 		}
 	}
