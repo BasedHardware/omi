@@ -168,7 +168,7 @@ void main() {
         AuthService.instance.markAuthenticatedUser('second');
         SharedPreferencesUtil().tokenExpirationTime =
             DateTime.now().add(const Duration(hours: 1)).millisecondsSinceEpoch;
-        final uid = accountToDelete();
+        final uid = accountToDelete().uid;
         expect(uid, 'second');
         expect(await ask(), !offline);
         expect(signers, offline ? isEmpty : ['DELETE $uid/fresh']);

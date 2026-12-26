@@ -10,6 +10,7 @@ import 'package:omi/backend/http/api/account_deletion.dart';
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/providers/capture_provider.dart';
 import 'package:omi/services/pendant_journal/runtime.dart';
+import 'package:omi/services/auth_service.dart';
 import 'package:omi/services/services.dart';
 import 'package:omi/services/wals/deleted_account_uids.dart';
 import 'package:omi/services/wals/wal_interfaces.dart';
@@ -18,10 +19,13 @@ import 'package:omi/utils/logger.dart';
 /// The account whose accepted deletion runs on this phone right now. A status asked for before it is out of date.
 @visibleForTesting
 String? finishingDeletionUid;
+int _finishingSignIn = 0;
 
-/// Runs [finish] while no older answer can end [uid]'s deletion.
+/// Runs [finish] while no older answer can end [uid]'s deletion. Once the account has signed in again, its status is
+/// about the new sign-in and counts at once.
 Future<void> whileFinishingDeletion(String uid, Future<void> Function() finish) async {
   finishingDeletionUid = uid;
+  _finishingSignIn = AuthService.instance.signInsOf(uid);
   try {
     await finish();
   } finally {
@@ -34,7 +38,8 @@ Future<void> whileFinishingDeletion(String uid, Future<void> Function() finish) 
 /// changes nothing.
 Future<void> settleDeletedAccount(String uid, AccountStanding standing,
     {@visibleForTesting LocalWalSync? phone, @visibleForTesting PendantJournal? journal}) async {
-  if (standing == AccountStanding.unknown || uid == finishingDeletionUid) return;
+  if (standing == AccountStanding.unknown) return;
+  if (uid == finishingDeletionUid && AuthService.instance.signInsOf(uid) == _finishingSignIn) return;
   LocalWalSync audio() => phone ?? ServiceManager.instance().wal.getSyncs().phone as LocalWalSync;
   final frames = journal ?? PendantJournal.instance;
   try {

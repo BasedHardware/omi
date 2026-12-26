@@ -326,12 +326,12 @@ class _DeleteConfirmStepState extends State<_DeleteConfirmStep> {
     setState(() => _isDeleting = true);
     final details = _flow.detailsText;
     final page = context;
-    var uid = '';
+    AccountToDelete asked = (uid: '', signIn: 0);
     // The page speaks only to the account that asked, and that one can be gone when the answer comes.
-    bool stillHere() => mounted && !accountToDeleteReplaced(uid);
+    bool stillHere() => mounted && !accountToDeleteReplaced(asked);
 
     try {
-      uid = accountToDelete();
+      asked = accountToDelete();
       final ok = await deleteAccount(reason: _flow.reason, reasonDetails: details);
       if (!ok) {
         if (!mounted || !stillHere()) return;
@@ -350,7 +350,7 @@ class _DeleteConfirmStepState extends State<_DeleteConfirmStep> {
       _flow.exit.finished = true;
       // An accepted deletion is finished on the phone, also when the page is gone. It checks the context itself.
       // ignore: use_build_context_synchronously
-      await clearFinishedDeletion(page, uid);
+      await clearFinishedDeletion(page, asked);
       if (!mounted || !stillHere()) return;
       routeToPage(context, const AppShell(), replace: true);
     } catch (_) {

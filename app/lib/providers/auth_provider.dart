@@ -163,6 +163,10 @@ class AuthenticationProvider extends BaseProvider {
       final pending = prefs.getStringList(_pendingDeletionUidsKey).toSet();
       final changed = data.pendingDeletion ? pending.add(uid) : pending.remove(uid);
       if (changed) await prefs.saveStringList(_pendingDeletionUidsKey, pending.toList());
+      // No longer being deleted, so it was restored: an answer to an earlier request to delete it is out of date.
+      if (changed && !data.pendingDeletion && data.standing != AccountStanding.deleting) {
+        AuthService.instance.accountReturned(uid);
+      }
       await settleDeletedAccount(uid, data.standing);
     }
     return result;
