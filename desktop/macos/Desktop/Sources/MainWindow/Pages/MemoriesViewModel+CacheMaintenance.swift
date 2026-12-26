@@ -1,5 +1,31 @@
 import Foundation
 
+/// A first-page offset fallback from older servers may fill the limit
+/// without returning a cursor. Never infer absence from that response.
+struct MemorySyncPagination {
+  let limit = 500
+  private(set) var cursor: String?
+  private var seenCursors = Set<String>()
+  private(set) var backendIds = Set<String>()
+  // A stale cursor can restart the scan with a fresh token, even on empty windows.
+  private var pagesRemaining = 1_000
+  private(set) var hasUnconfirmedEnd = false
+
+  mutating func accept(_ page: APIClient.MemoryListPage) -> Bool {
+    guard !Task.isCancelled, pagesRemaining > 0, !page.truncated, page.memories.count <= limit else { return false }
+    pagesRemaining -= 1
+    for memory in page.memories {
+      guard !memory.id.isEmpty, backendIds.insert(memory.id).inserted else { return false }
+    }
+    if let next = page.nextCursor {
+      guard !next.isEmpty, seenCursors.insert(next).inserted else { return false }
+    }
+    hasUnconfirmedEnd = cursor == nil && page.nextCursor == nil && page.memories.count == limit
+    cursor = page.nextCursor
+    return true
+  }
+}
+
 // MARK: - Cache Maintenance
 
 extension MemoriesViewModel {

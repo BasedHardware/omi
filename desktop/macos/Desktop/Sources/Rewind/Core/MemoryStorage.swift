@@ -456,11 +456,15 @@ actor MemoryStorage {
   /// Sync multiple ServerMemory objects to local storage (batch upsert)
   /// Used for efficient background sync after API fetch
   @discardableResult
-  func syncServerMemories(_ memories: [ServerMemory]) async throws -> [String] {
+  func syncServerMemories(
+    _ memories: [ServerMemory], owner: RuntimeOwnerAuthorizationSnapshot? = nil
+  ) async throws -> [String] {
     let db = try await ensureInitialized()
     let (skipped, adopted, inserted, index, changed) = try await db.write { database in
-      try Self.reconcileServerMemories(memories, in: database)
+      if let owner, !RuntimeOwnerIdentity.isAuthorizationCurrent(owner) { throw CancellationError() }
+      return try Self.reconcileServerMemories(memories, in: database)
     }
+    if let owner, !RuntimeOwnerIdentity.isAuthorizationCurrent(owner) { throw CancellationError() }
 
     if skipped > 0 || adopted > 0 {
       log(
@@ -481,18 +485,15 @@ actor MemoryStorage {
   @discardableResult
   func syncServerMemoriesAndPruneAbsent(
     _ memories: [ServerMemory],
-    within scope: MemoryLayerScope
+    within scope: MemoryLayerScope,
+    owner: RuntimeOwnerAuthorizationSnapshot? = nil
   ) async throws -> Int {
-    try await syncServerMemories(memories)
-    // An empty snapshot is authoritative, not a no-op: the sole caller
-    // (refreshMemoriesAfterConversationCascade) exhaustively fetches the
-    // whole backend. If the cascade delete removed every default-scope
-    // memory, `memories` is empty and synced local rows must be tombstoned.
-    // softDeleteSyncedOrphans only touches rows with a non-nil backendId,
-    // so local-only (unsynced) rows are preserved even with an empty keep-set.
+    guard !memories.isEmpty else { return 0 }
+    try await syncServerMemories(memories, owner: owner)
     return try await softDeleteSyncedOrphans(
       keepingBackendIds: Set(memories.map(\.id)),
-      within: scope
+      within: scope,
+      owner: owner
     )
   }
 
@@ -830,10 +831,11 @@ actor MemoryStorage {
   @discardableResult
   func softDeleteSyncedOrphans(
     keepingBackendIds keep: Set<String>,
-    within scope: MemoryLayerScope
+    within scope: MemoryLayerScope, owner: RuntimeOwnerAuthorizationSnapshot? = nil
   ) async throws -> Int {
     let db = try await ensureInitialized()
     let removedIds = try await db.write { database -> [String] in
+      if let owner, !RuntimeOwnerIdentity.isAuthorizationCurrent(owner) { throw CancellationError() }
       var query =
         MemoryRecord
         .filter(Column("backendId") != nil)
@@ -850,6 +852,7 @@ actor MemoryStorage {
       }
       return removedIds
     }
+    if let owner, !RuntimeOwnerIdentity.isAuthorizationCurrent(owner) { throw CancellationError() }
     if !removedIds.isEmpty {
       await SiriIndexHooks.memoriesDeleted(removedIds)
       HomeKnowledgeCountInvalidation.post()

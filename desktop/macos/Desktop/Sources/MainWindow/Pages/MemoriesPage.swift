@@ -571,46 +571,43 @@ class MemoriesViewModel: ObservableObject {
 
     // Re-fetch from backend (source of truth after cascade retract).
     if hasLoadedInitially {
-      await refreshMemoriesAfterConversationCascade()
+      await refreshMemoriesAfterConversationCascade { limit, cursor, owner in
+        try await APIClient.shared.getMemoriesPage(limit: limit, cursor: cursor, authorizationSnapshot: owner)
+      }
     }
   }
 
   /// Paginated server pull + orphan prune after conversation cascade delete.
   /// Catches promoted memories whose projection dropped `conversation_id`.
-  private func refreshMemoriesAfterConversationCascade() async {
+  func refreshMemoriesAfterConversationCascade(
+    fetch: @MainActor (Int, String?, RuntimeOwnerAuthorizationSnapshot) async throws -> APIClient.MemoryListPage
+  ) async {
     let token = currentScopeToken
-    let authorizationSnapshot = RuntimeOwnerIdentity.captureAuthorizationSnapshot()
-    var offset = 0
-    let batchSize = 500
+    guard let owner = RuntimeOwnerIdentity.captureAuthorizationSnapshot() else { return }
+    var pagination = MemorySyncPagination()
     var allFetched: [ServerMemory] = []
     var fetchedLifecycleExposure: Bool?
 
     do {
-      while true {
-        let page = try await APIClient.shared.getMemoriesPage(
-          limit: batchSize,
-          offset: offset,
-          authorizationSnapshot: authorizationSnapshot)
+      repeat {
+        let page = try await fetch(pagination.limit, pagination.cursor, owner)
+        guard !Task.isCancelled, isCurrentScope(token), RuntimeOwnerIdentity.isAuthorizationCurrent(owner),
+          pagination.accept(page), !pagination.hasUnconfirmedEnd, !page.memories.isEmpty
+        else { return }
         fetchedLifecycleExposure = page.canonicalLifecycleExposed
-        let batch = page.memories
-        if batch.isEmpty { break }
-        allFetched.append(contentsOf: batch)
-        offset += batch.count
-        if batch.count < batchSize { break }
-      }
+        allFetched.append(contentsOf: page.memories)
+      } while pagination.cursor != nil
 
-      // A successful fetch (even if empty) is an authoritative keep-set for
-      // pruning. Without this, stale SQLite rows remain visible after a
-      // conversation cascade delete retracts all backend memories.
       let pruned = try await MemoryStorage.shared.syncServerMemoriesAndPruneAbsent(
         allFetched,
-        within: .defaultAccess
+        within: .defaultAccess,
+        owner: owner
       )
       if pruned > 0 {
         log("MemoriesViewModel: Pruned \(pruned) server-backed orphans after conversation delete")
       }
 
-      guard isCurrentScope(token) else { return }
+      guard isCurrentScope(token), RuntimeOwnerIdentity.isAuthorizationCurrent(owner) else { return }
       if let fetchedLifecycleExposure {
         canonicalLifecycleExposed = fetchedLifecycleExposure
         canonicalLifecycleCapabilityEstablished = true
@@ -630,7 +627,7 @@ class MemoriesViewModel: ObservableObject {
       await loadTagCountsFromDatabase()
     } catch {
       logError("MemoriesViewModel: Failed to refresh after conversation delete", error: error)
-      await loadMemories()
+      // Keep the existing cache and display until a complete refresh succeeds.
     }
   }
 
@@ -1309,9 +1306,7 @@ class MemoriesViewModel: ObservableObject {
 
     log("MemoriesViewModel: Starting cache reconcile for user \(userId)")
 
-    var cursor: String? = nil
-    let batchSize = 500
-    var backendIds = Set<String>()
+    var pagination = MemorySyncPagination()
     let authorizationSnapshot = RuntimeOwnerIdentity.captureAuthorizationSnapshot()
     // A nil snapshot means the owner was mid-transition when the reconcile
     // started; no owner can then authorize the prune.
@@ -1324,13 +1319,13 @@ class MemoriesViewModel: ObservableObject {
       var truncated = false
       while true {
         let page = try await fetchReconcilePage(
-          limit: batchSize,
-          cursor: cursor,
+          limit: pagination.limit,
+          cursor: pagination.cursor,
           authorizationSnapshot: authorizationSnapshot)
         let batch = page.memories
-        if page.truncated {
+        if !pagination.accept(page) {
           truncated = true
-          log("MemoriesViewModel: Cache reconcile stopped because the server returned a truncated list")
+          log("MemoriesViewModel: Cache reconcile stopped because the server list was incomplete")
           break
         }
         if batch.isEmpty && page.nextCursor == nil { break }
@@ -1343,11 +1338,12 @@ class MemoriesViewModel: ObservableObject {
           reconcileRunAbortedByOwnerChange(run: run)
           return
         }
-        try await MemoryStorage.shared.syncServerMemories(batch)
-        for memory in batch { backendIds.insert(memory.id) }
+        try await MemoryStorage.shared.syncServerMemories(batch, owner: authorizationSnapshot)
 
-        guard let nextCursor = page.nextCursor, !nextCursor.isEmpty else { break }
-        cursor = nextCursor
+        if pagination.cursor == nil {
+          truncated = pagination.hasUnconfirmedEnd
+          break
+        }
       }
 
       // A truncated pull saw only part of the backend, so absence proves nothing.
@@ -1369,11 +1365,12 @@ class MemoriesViewModel: ObservableObject {
         return
       }
       let pruned = try await MemoryStorage.shared.softDeleteSyncedOrphans(
-        keepingBackendIds: backendIds,
-        within: .allIncludingArchive
+        keepingBackendIds: pagination.backendIds,
+        within: .allIncludingArchive,
+        owner: authorizationSnapshot
       )
       Self.reconciledUserIDsThisLaunch.insert(userId)
-      if backendIds.isEmpty {
+      if pagination.backendIds.isEmpty {
         log("MemoriesViewModel: Cache reconcile pruned all \(pruned) synced orphans (account empty)")
       } else if pruned > 0 {
         log("MemoriesViewModel: Cache reconcile pruned \(pruned) memories deleted on another device")
@@ -1409,32 +1406,33 @@ class MemoriesViewModel: ObservableObject {
 
     log("MemoriesViewModel: Starting one-time default-scope sync for user \(userId)")
 
-    var cursor: String? = nil
+    var pagination = MemorySyncPagination()
     var totalSynced = 0
-    let batchSize = 500
-    let authorizationSnapshot = RuntimeOwnerIdentity.captureAuthorizationSnapshot()
+    guard let authorizationSnapshot = RuntimeOwnerIdentity.captureAuthorizationSnapshot() else { return }
 
     do {
       var truncated = false
       while true {
         let page = try await APIClient.shared.getMemoriesPage(
-          limit: batchSize,
-          cursor: cursor,
+          limit: pagination.limit,
+          cursor: pagination.cursor,
           authorizationSnapshot: authorizationSnapshot)
         let batch = page.memories
-        if page.truncated {
+        if !pagination.accept(page) {
           truncated = true
-          log("MemoriesViewModel: Full sync stopped because the server returned a truncated list")
+          log("MemoriesViewModel: Full sync stopped because the server list was incomplete")
           break
         }
         if batch.isEmpty && page.nextCursor == nil { break }
 
-        try await MemoryStorage.shared.syncServerMemories(batch)
+        try await MemoryStorage.shared.syncServerMemories(batch, owner: authorizationSnapshot)
         totalSynced += batch.count
         log("MemoriesViewModel: Full sync progress - \(totalSynced) additional memories synced")
 
-        guard let nextCursor = page.nextCursor, !nextCursor.isEmpty else { break }
-        cursor = nextCursor
+        if pagination.cursor == nil {
+          truncated = pagination.hasUnconfirmedEnd
+          break
+        }
       }
 
       // A truncated sync is incomplete; do not mark it completed so the next
@@ -1443,6 +1441,7 @@ class MemoriesViewModel: ObservableObject {
         log("MemoriesViewModel: Full sync did not mark completion because the list was truncated")
         return
       }
+      guard RuntimeOwnerIdentity.isAuthorizationCurrent(authorizationSnapshot) else { return }
       UserDefaults.standard.set(true, forKey: syncKey)
       log("MemoriesViewModel: Default-scope sync completed - \(totalSynced) additional memories synced")
 
