@@ -22,16 +22,17 @@ import (
 )
 
 type sessionGPU struct {
-	logger      *slog.Logger
-	queue       *queue.Store
-	store       *sessionstore.Store
-	objects     batchobjects.SessionObjects
-	lease       time.Duration
-	maxAttempts int
-	language    languageGate
-	vendorSlots *prometheus.GaugeVec
-	slotSeconds *prometheus.CounterVec
-	routes      *routeCollector
+	logger       *slog.Logger
+	queue        *queue.Store
+	store        *sessionstore.Store
+	objects      batchobjects.SessionObjects
+	lease        time.Duration
+	maxAttempts  int
+	language     languageGate
+	emptyRetries *prometheus.CounterVec
+	vendorSlots  *prometheus.GaugeVec
+	slotSeconds  *prometheus.CounterVec
+	routes       *routeCollector
 	// shutdownCall replaces defaultShutdownCall in tests.
 	shutdownCall time.Duration
 }
@@ -187,7 +188,7 @@ func (s sessionGPU) fail(ctx context.Context, a queue.Admitting, key session.Ide
 	if done, err := s.handover(ctx, a, key, token, quarantine, speech, receipt); done || err != nil {
 		return err
 	}
-	state, err := s.store.FailGPU(ctx, a, key, token, s.attemptCap(), quarantine)
+	state, err := s.store.FailMeasuredGPU(ctx, a, key, token, s.attemptCap(), quarantine, speech)
 	if err != nil {
 		return err
 	}
@@ -202,7 +203,8 @@ func (s sessionGPU) fail(ctx context.Context, a queue.Admitting, key session.Ide
 func (s sessionGPU) release(ctx context.Context, a queue.Admitting, key session.IdempotencyKey, token string, report batch.Settlement, receipt *batch.SettlementReceipt) error {
 	changed, err := s.store.Release(ctx, a, key, token, report.RetryAfter)
 	if err == nil && !changed && report.Action == rules.ComputeDefer {
-		changed, err = s.store.DeferAuthorizedGPU(ctx, a, key, token, report.RetryAfter)
+		speech := measuredSpeech(report.Evidence)
+		changed, err = s.store.DeferMeasuredGPU(ctx, a, key, token, report.RetryAfter, speech != nil && *speech > 0)
 	}
 	if err != nil {
 		return err
@@ -293,7 +295,10 @@ func (s sessionGPU) handover(ctx context.Context, a queue.Admitting, key session
 	if silent {
 		// The GPU worker rejects result_ready as the answer to a failure report.
 		receipt.Disposition = rules.ComputeDeadLetter
-		s.reportCleanup(s.releaseStaged(ctx, a, chunk))
+		// A final failure leaves a native Finish unresolved, even at zero seconds.
+		if chunk.Kind != session.NativeRecord {
+			s.reportCleanup(s.releaseStaged(ctx, a, chunk))
+		}
 	}
 	return true, nil
 }
@@ -376,13 +381,31 @@ func (s sessionGPU) complete(ctx context.Context, a queue.Admitting, key session
 	if err != nil {
 		return err
 	}
+	return s.commitGPU(ctx, a, chunk, token, wire, result, receipt)
+}
+
+func (s sessionGPU) commitGPU(ctx context.Context, a queue.Admitting, chunk session.Chunk, token string, wire *batch.ResultReceipt, result session.Result, receipt *batch.SettlementReceipt) error {
+	key, ref := chunk.Key, session.ObjectRef(wire.Object)
+	var err error
 	result.Paid = true
-	receipt.Changed, err = s.store.Settle(ctx, a, key, token, result)
+	result.GPUHeard = result.SpeechDetectedNoText || (wire.SpeechSeconds != nil && *wire.SpeechSeconds >= firstEmptySeconds) || (wire.VAD != nil && wire.VAD.SpeechSamples >= firstEmptySeconds*16000)
+	var retry string
+	receipt.Changed, retry, err = s.store.SettleWithRetry(ctx, a, key, token, result)
 	if err != nil {
 		return err
 	}
-	if receipt.Changed {
-		receipt.Disposition = rules.ComputeReady
+	if !receipt.Changed {
+		return nil
+	}
+	receipt.Disposition = rules.ComputeReady
+	if retry != "" {
+		if retry != "first" && s.emptyRetries != nil {
+			s.emptyRetries.WithLabelValues(string(chunk.Route), retry).Inc()
+		}
+		// Only the empty result is disposable. Privacy purges and the source
+		// object's existing retention policy still apply.
+		s.reportCleanup(s.objects.DeleteResult(ctx, a, key, ref))
+		return nil
 	}
 	s.reportCleanup(errors.Join(s.releaseStaged(ctx, a, chunk), s.objects.DeleteResult(ctx, a, key, ref)))
 	return nil
@@ -401,6 +424,8 @@ func publishable(c session.Chunk, result session.Result) error {
 }
 
 func absDifference(a, b float64) float64 { return max(a-b, b-a) }
+
+const firstEmptySeconds = 2
 
 func speechResult(raw []byte, duration float64, receipt *batch.ResultReceipt) (session.Result, error) {
 	var payload struct {
@@ -431,7 +456,7 @@ func speechResult(raw []byte, duration float64, receipt *batch.ResultReceipt) (s
 		// contributes neither transcript nor speech usage.
 		if len(payload.Words) == 0 {
 			// Match the phone retention threshold in batch_pipeline_projection.
-			return session.Result{SpeechDetectedNoText: speech >= 2}, nil
+			return session.Result{SpeechDetectedNoText: speech >= firstEmptySeconds}, nil
 		}
 	}
 	return session.Result{}, session.ErrInvalid

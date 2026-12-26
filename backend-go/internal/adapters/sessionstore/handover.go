@@ -7,6 +7,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/BasedHardware/omi/backend-go/internal/platform/pg"
 	"github.com/BasedHardware/omi/backend-go/internal/queue"
 	"github.com/BasedHardware/omi/backend-go/internal/session"
 )
@@ -35,7 +36,10 @@ func (s *Store) HandoverGPU(ctx context.Context, a queue.Admitting, key session.
 	var handles []string
 	var charged string
 	var seconds float64
-	err := s.pool.QueryRow(ctx, `UPDATE session_chunks c SET
+	var sid string
+	uid := a.Tenant()
+	err := pg.InTx(ctx, s.pool, func(tx pgx.Tx) error {
+		err := tx.QueryRow(ctx, `UPDATE session_chunks c SET
 		state=CASE WHEN $6::jsonb IS NULL THEN 'complete' ELSE 'pending' END,
 		route=CASE WHEN $6::jsonb IS NULL THEN c.route ELSE 'modulate' END,
 		settled_at=CASE WHEN $6::jsonb IS NULL THEN statement_timestamp() END,
@@ -45,12 +49,20 @@ func (s *Store) HandoverGPU(ctx context.Context, a queue.Admitting, key session.
 		attempts=CASE WHEN $6::jsonb IS NULL THEN c.attempts ELSE 0 END,
 		lease_until=NULL,ready_at=statement_timestamp(),
 		staging_purge_at=CASE WHEN $6::jsonb IS NULL AND `+keepNoAudio+` THEN statement_timestamp() ELSE c.staging_purge_at END,
-		metadata=CASE WHEN $6::jsonb IS NULL THEN c.metadata
+		metadata=CASE WHEN $6::jsonb IS NULL AND c.kind='native_record' AND c.object_generation>0
+                THEN COALESCE(c.metadata,'{}'::jsonb)||jsonb_build_object('gpu_terminal_empty_generation',c.object_generation)
+            WHEN $6::jsonb IS NULL THEN c.metadata
 			ELSE (COALESCE(c.metadata,'{}'::jsonb)-'vendor_spans')||jsonb_build_object('gpu_handover',$6::jsonb) END
 		FROM sessions s
 		WHERE c.route='gpu' AND ($5 OR c.attempts >= $4) AND `+liveComputeReservation+` AND `+visibleSession+`
-		RETURNING CASE WHEN c.kind='external_upload' THEN c.upload_ids END,c.capture_end_s-c.capture_start_s,COALESCE(c.metadata->>'free_period','')`,
-		a.Tenant(), key, token, maxAttempts, terminal, moved).Scan(&handles, &seconds, &charged)
+		RETURNING CASE WHEN c.kind='external_upload' THEN c.upload_ids END,c.capture_end_s-c.capture_start_s,COALESCE(c.metadata->>'free_period',''),CASE WHEN c.kind='native_record' THEN c.session_id ELSE '' END`,
+			uid, key, token, maxAttempts, terminal, moved).Scan(&handles, &seconds, &charged, &sid)
+		if err != nil || moved != nil || sid == "" {
+			return err
+		}
+		_, err = keepRecording(ctx, tx, uid, sid)
+		return err
+	})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return false, nil
 	}
