@@ -66,6 +66,7 @@ TARGET_SCHEMAS = (
     'AppResult',
     'PluginResult',
     'AudioFile',
+    'JournalGapResponse',
     'MemoryDB',
     'MemoryEditResponse',
     'MemoryRevertRequest',

@@ -3604,6 +3604,51 @@ export interface InterventionRecord {
 
 export type InterventionSurface = "suggested" | "what_matters_now";
 
+export interface JournalGapFrame {
+  byte_offset: number;
+  bytes: number;
+  gap_before: boolean;
+  samples: number;
+  sequence: number;
+  sha256: string;
+  source?: JournalGapSource | null;
+  start: number;
+  [key: string]: unknown;
+}
+
+export interface JournalGapReceipt {
+  bucket: string;
+  conversation_id: string;
+  generation: string;
+  manifest_generation: string;
+  manifest_path: string;
+  manifest_sha256: string;
+  path: string;
+  pcm_sha256?: string | null;
+  sample_rate: number;
+  samples: number;
+  sha256: string;
+  start: number;
+  [key: string]: unknown;
+}
+
+export interface JournalGapResponse {
+  capture_root: string;
+  channel: "0";
+  frames: Array<JournalGapFrame>;
+  receipt: JournalGapReceipt;
+  recording_session_id: string;
+  type: "audio_custody";
+  [key: string]: unknown;
+}
+
+export interface JournalGapSource {
+  capture_root: string;
+  clock_epoch: number;
+  source_frame: number;
+  [key: string]: unknown;
+}
+
 export interface KnowledgeGraphResponse {
   edge_count?: number;
   edge_limit?: number | null;
@@ -7738,6 +7783,10 @@ export interface OmiApiSchemas {
   "InterventionCreate": InterventionCreate;
   "InterventionRecord": InterventionRecord;
   "InterventionSurface": InterventionSurface;
+  "JournalGapFrame": JournalGapFrame;
+  "JournalGapReceipt": JournalGapReceipt;
+  "JournalGapResponse": JournalGapResponse;
+  "JournalGapSource": JournalGapSource;
   "KnowledgeGraphResponse": KnowledgeGraphResponse;
   "LeadAgentResponse": LeadAgentResponse;
   "LeadAgentUpdate": LeadAgentUpdate;
@@ -12224,7 +12273,7 @@ export interface OmiApiPaths {
     post: {
       operationId: "journal_gaps_v1_sync_audio_journal_gaps_post";
       responses: {
-        "200": unknown;
+        "200": JournalGapResponse;
         "401": void;
         "422": HTTPValidationError;
       };
@@ -21870,7 +21919,7 @@ export async function stripe_webhook_v1_stripe_webhook_post(header: { stripe_sig
   return _res.status === 204 ? (undefined as any) : await _res.json();
 }
 
-export async function journal_gaps_v1_sync_audio_journal_gaps_post(header: { authorization?: string, X_App_Platform?: string, X_Device_Id_Hash?: string, X_App_Version?: string }, body: Gap, init?: OmiApiClientInit): Promise<unknown> {
+export async function journal_gaps_v1_sync_audio_journal_gaps_post(header: { authorization?: string, X_App_Platform?: string, X_Device_Id_Hash?: string, X_App_Version?: string }, body: Gap, init?: OmiApiClientInit): Promise<JournalGapResponse> {
   const _base = init?.baseURL ?? "";
   const _path = `/v1/sync/audio/journal-gaps`;
   const _search = "";
