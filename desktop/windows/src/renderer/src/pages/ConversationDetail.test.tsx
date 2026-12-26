@@ -21,7 +21,7 @@ vi.mock('../lib/apiClient', () => ({
   }
 }))
 
-vi.mock('../lib/pageCache', () => ({ invalidateConversationsCache: vi.fn() }))
+vi.mock('../lib/pageCache', () => ({ notifyConversationRowChange: vi.fn() }))
 vi.mock('../lib/toast', () => ({ toast: vi.fn() }))
 
 import { ConversationDetail } from './ConversationDetail'

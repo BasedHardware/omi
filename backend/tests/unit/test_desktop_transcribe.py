@@ -186,6 +186,7 @@ def _desktop_transcribe_isolation():
             'helpers',
             'import_jobs',
             'knowledge_graph',
+            'live_account_writes',
             'llm_usage',
             'mcp_api_key',
             'mem_db',

@@ -957,7 +957,7 @@ def test_cli(tmp_path):
     audit = run("audit", tmp_path / "apid.json", tmp_path / "py.json")
     assert sorted(audit.pop("path_rule_unsafe")) == sorted(MCP_PATH_WARNINGS)
     assert audit == {"clean": True, "problems": []}
-    python.remove({"method": "GET", "path": "/v1/daily-score"})
+    python.remove({"method": "GET", "path": "/v1/static-map"})
     (tmp_path / "py.json").write_text(json.dumps(python))
     assert subprocess.run([*cli, "audit", tmp_path / "apid.json", tmp_path / "py.json"], capture_output=True).returncode == 1
     assert subprocess.run([*cli, "plan", tmp_path / "map.json", "--wave", "2A", "--from-weight", "0", "--to-weight", "100"],
