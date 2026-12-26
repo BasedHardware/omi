@@ -97,8 +97,8 @@ def mark_old_card(result, incoming, stored, written, accepted_at, now):
     late = accepted_at or incoming.get(QUIET_FIELD)
     if late and not any(map(_owes_notes, joined)) and _day_old(times, now):
         result[QUIET_FIELD] = True
-    elif result.get(QUIET_FIELD):
-        result[QUIET_FIELD] = False
+    else:
+        announce_new_words(result)
 
 
 def merge_old_cards(update, survivor, donor, written, now):
@@ -151,6 +151,15 @@ def words_landed_at(source):
     landed = next((at for at in (_clock(source.get(k)) for k in fields) if at), None)
     repaired = _clock((source.get('record_audio_partial') or {}).get('applied_at'))
     return max(landed, repaired) if landed and repaired else landed
+
+
+def announce_new_words(result):
+    """Words that join a conversation without a recording take its quiet mark off: the person has not heard of them.
+
+    ``result`` is the row about to be saved with the words. The v3 builder decides for its own rows.
+    """
+    if result.get(QUIET_FIELD) and not result.get('recording') and not result.get('v3_derived'):
+        result[QUIET_FIELD] = False
 
 
 def mark(row, recordings, now):
