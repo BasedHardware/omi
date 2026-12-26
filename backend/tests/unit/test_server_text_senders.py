@@ -187,8 +187,13 @@ SOUND = {
     'sound': _gemini({'inlineData': {'mimeType': 'audio/wav', 'data': 'AAAA'}}),
     'video': _gemini({'inline_data': {'mime_type': ' Video/MP4', 'data': 'AAAA'}}),
     'link': _gemini({'fileData': {'mimeType': 'audio/mpeg', 'fileUri': 'https://synthetic.invalid/a'}}),
-    'link of no type': _gemini({'fileData': {'fileUri': 'https://synthetic.invalid/a'}}),
+    # What a link leads to is not here to look at, whatever it says.
+    'link to a picture': _gemini({'file_data': {'mime_type': 'image/png', 'file_uri': 'https://synthetic.invalid/a'}}),
     'file of no type': _gemini({'inlineData': {'data': 'AAAA'}}),
+    'file of no type, other spelling': _gemini({'inline_data': {'data': 'AAAA'}}),
+    'not a file': _gemini({'inlineData': 'AAAA'}),
+    'nothing for a file': _gemini({'inlineData': None}),
+    'two types': _gemini({'inlineData': {'mimeType': 'image/png', 'mime_type': 'audio/wav', 'data': 'AAAA'}}),
     'empty type': _gemini({'inlineData': {'mimeType': '', 'data': 'AAAA'}}),
     'unknown type': _gemini({'inlineData': {'mimeType': 'application/octet-stream', 'data': 'AAAA'}}),
     'after a picture': _gemini(
@@ -204,6 +209,9 @@ SILENT = {
     'picture': _gemini({'inlineData': {'mimeType': 'image/jpeg', 'data': 'AAAA'}}),
     'picture in capitals': _gemini({'inlineData': {'mimeType': 'Image/PNG', 'data': 'AAAA'}}),
     'document': _gemini({'inline_data': {'mime_type': 'application/pdf', 'data': 'AAAA'}}),
+    'text file': _gemini({'inlineData': {'mimeType': ' text/plain', 'data': 'AAAA'}}),
+    'json file': _gemini({'inlineData': {'mimeType': 'application/json', 'data': 'AAAA'}}),
+    'a tool answer about a file': _gemini({'functionResponse': {'response': {'mimeType': 'application/zip'}}}),
 }
 
 
@@ -211,7 +219,7 @@ SILENT = {
 @pytest.mark.parametrize('body', [*SOUND, *SILENT])
 @pytest.mark.parametrize('owner', [LISTED, 'other'])
 async def test_a_gemini_request_with_sound_is_refused_for_a_listed_owner(listing, monkeypatch, stream, body, owner):
-    """The desktop app sends these with our key, and the model would write down what is said."""
+    """The desktop app sends these through our server, and the model would write down what is said."""
     listing(LISTED)
     monkeypatch.setattr(desktop_proxy, '_path_parts', Mock(side_effect=HTTPException(418)))  # The next step.
     refused = server_text_send.REFUSED.labels('request')
@@ -224,14 +232,18 @@ async def test_a_gemini_request_with_sound_is_refused_for_a_listed_owner(listing
     assert refused._value.get() == before + stopped
 
 
-async def test_live_words_refuse_a_listed_owner_before_they_answer(listing, monkeypatch):
+@pytest.mark.parametrize('experiment', [True, False])
+async def test_live_words_refuse_a_listed_owner_before_they_answer(listing, monkeypatch, experiment):
     listing(LISTED)
     monkeypatch.setattr(live_words.reliability_experiments, 'warm', AsyncMock())
-    monkeypatch.setattr(live_words.reliability_experiments, 'enabled', lambda *_: True)
+    monkeypatch.setattr(live_words.reliability_experiments, 'enabled', lambda *_: experiment)
+    fallback = Mock()
+    monkeypatch.setattr(live_words, '_admit_fallback', fallback)
     phone = Mock(accept=AsyncMock())
     with pytest.raises(WebSocketException) as refusal:
         await live_words.run_live_words(phone, LISTED, language='en', sample_rate=16000, codec='pcm16')
     assert refusal.value.code == 1008 and refusal.value.reason == server_text.OFF_MESSAGE
     phone.accept.assert_not_called()
+    fallback.assert_not_called()
     with pytest.raises(WebSocketException, match='Unsupported audio format'):
         await live_words.run_live_words(phone, 'other', language='en', sample_rate=16000, codec='none')

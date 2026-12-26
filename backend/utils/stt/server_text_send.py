@@ -17,7 +17,7 @@ from utils.stt import server_text
 REFUSED = Counter('omi_server_text_refused', 'Requests with sound stopped right before they left', ['provider'])
 UNNAMED = Counter('omi_server_text_unnamed', 'Requests with sound that name no owner', ['provider'])
 _PROVIDERS = ('deepgram', 'modulate', 'soniox', 'parakeet', 'request')  # request: refused at the API, no provider yet
-_FILES = ('inlineData', 'inline_data', 'fileData', 'file_data')
+_FILES, _LINKS, _TYPES = ('inlineData', 'inline_data'), ('fileData', 'file_data'), ('mimeType', 'mime_type')
 _SILENT_FILES = ('image/', 'text/', 'application/pdf', 'application/json')
 for _provider in _PROVIDERS:
     REFUSED.labels(_provider)
@@ -66,16 +66,17 @@ def require(provider: str, uid: str | None = None) -> None:
 
 
 def _may_hold_sound(payload: Any) -> bool:
-    """Whether a Gemini request carries a file that is not plainly silent, or does not say what it is, anywhere in it."""
+    """Whether a Gemini request holds a link to a file, or a file that does not say it is silent, anywhere in it."""
     waiting = [payload]
     while waiting:
         value = waiting.pop()
         if isinstance(value, dict):
-            kinds = [value[key] for key in ('mimeType', 'mime_type') if key in value]
-            files = [value[key] for key in _FILES if key in value]
-            kinds += ['' for file in files if not isinstance(file, dict) or not {'mimeType', 'mime_type'} & file.keys()]
-            if any(not str(kind).strip().lower().startswith(_SILENT_FILES) for kind in kinds):
+            if any(key in value for key in _LINKS):
                 return True
+            for file in (value[key] for key in _FILES if key in value):
+                kinds = [file[key] for key in _TYPES if key in file] if isinstance(file, dict) else []
+                if not kinds or any(not str(kind).strip().lower().startswith(_SILENT_FILES) for kind in kinds):
+                    return True
             waiting.extend(value.values())
         elif isinstance(value, list):
             waiting.extend(value)

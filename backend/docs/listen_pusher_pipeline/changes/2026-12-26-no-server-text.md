@@ -11,8 +11,8 @@ defaults to empty, so nothing changes until an owner is listed. The rules per pa
 
 - The list is checked where permission to spend is given, and again right before each request with sound.
 - An open session or socket stops as well, within a minute or so of the listing.
-- The desktop app's Gemini requests are refused when they carry sound or video, or a file that does not say it is a
-  picture, a text, a PDF or JSON. Live words are refused before the connection is answered.
+- The desktop app's Gemini requests are refused when they carry sound or video, a link to a file, or a file that does not
+  say it is a picture, a text, a PDF or JSON. Live words are refused before the connection is answered.
 - Uploads get the existing capacity pause. A 503 would start a per-file wait that some released builds end for good
   after three days.
 - Files can wait longer than the 60 days after which the server refuses an upload for good. The `no-upload-age-limit`

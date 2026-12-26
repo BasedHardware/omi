@@ -109,8 +109,8 @@ sound itself is kept:
 | Live session | Nothing is sent to a recogniser. The sound goes to the held store, as past a spent allowance, and no release sends it on while the owner is listed. An open session that is not checked at each packet (its sound goes to the queue, or no spending check applied when it started) is closed with 1013 within ten seconds and reconnects into the held store. |
 | Piece already in the Python queue | Waits with `server_text_off`; its attempt is given back. |
 | Piece already in the Go queue | Goes back to `pending` for an hour with its attempt. Its copy in `session-staging/` is still deleted 14 days after the upload, so decide before then. |
-| Voice message, dictation, live words, realtime voice | The request is refused (503, or WebSocket close 1008), and an open socket is closed at the next sound. A realtime voice session that a computer has already opened with its token goes straight to the provider and ends by itself. |
-| Sound or video in a Gemini request of the desktop app | The request is refused (503). So is a file of a type that is not a picture, a text, a PDF or JSON. Other requests pass. |
+| Voice message, dictation, live words, realtime voice | The request is refused (503, WebSocket close 1008, or 403 for live words that ask to connect), and an open socket is closed at the next sound. A realtime voice session that a computer has already opened with its token goes straight to the provider and ends by itself. |
+| Sound or video in a Gemini request of the desktop app | The request is refused (503), also with the owner's own key. So are a link to a file and a file that does not say it is a picture, a text, a PDF or JSON. Other requests pass. The type is what the app says; the bytes are not checked. |
 | Video attached to a chat | The upload succeeds without the words of the clip, now and later, and the app does not say so. The clip's sound is not kept here. |
 
 A process in production that has not read the list yet holds every owner's sound until its first good read.
