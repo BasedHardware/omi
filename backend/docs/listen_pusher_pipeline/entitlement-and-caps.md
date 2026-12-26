@@ -325,3 +325,24 @@ retried.
 never holds up someone who has just paid. If Redis cannot be read, nothing is released and every
 request is kept. With `BATCH_GO_COVER_RELEASE_ENABLED=false` the review only logs its
 `event=go_cover_review` totals, and a saved plan releases only what workerd's own plan read allows.
+
+## Paywall lock of an upload saved after the owner pays
+
+An upload carries the paywall lock it got when it arrived, and its audio can wait for weeks. Both writers therefore read
+the owner's plan again when they save the words of a locked upload, by the rule of
+`utils/conversations/paid_lock_recovery.py`: `utils/batch_pipeline/paid_upload_lock.py` for the Python projection, and
+`backend-go/internal/adapters/batchconv/session_paid_lock.go` inside the transaction that saves a Go session.
+
+- **Opens:** a paid plan that is running, also in a trial, cancelled with paid time left, in payment grace, or with
+  billing paused while Stripe keeps the subscription active. Plus only with hours left this month. A running promotion
+  counts as its plan, which is also how a plan prepaid in the shop is stored.
+- **Stays locked:** Free, inactive or ended plans, Plus without hours, and rows with `processing_deferred`.
+- **Plan or usage unreadable:** the words are saved locked at once, except that a failed read in Go fails the flush and
+  its outbox repeats it. Python never waits, because every later recording of the owner would wait too; it counts
+  `omi_fallback_total{from_mode="paid_upload_lock"}`. Later locked words of the recording and every read of the
+  conversation ask again.
+
+Python joins speech only with the same lock state, so speech that opens also joins and opens a neighbouring part of the
+same recording that was saved locked, and a locked live recording the upload belongs to. Go leaves a live recording's
+lock alone. A piece that is saved again follows the lock of its own row. `chunk_identity` still uses the lock the upload
+arrived with. No minutes are booked and no held audio is released.

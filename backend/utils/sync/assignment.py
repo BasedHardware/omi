@@ -302,10 +302,18 @@ def assign_in_transaction(
     require_live_target = incoming.pop('_batch_require_live_target', False)
     redrive_target = incoming.pop('_batch_redrive_target', False)
     record_span = incoming.pop('_batch_replace_live', None)
+    # Set only for a batch upload that arrived locked: whether its owner pays now.
+    opens_paid_lock: bool | None = incoming.pop('_batch_opens_paid_lock', None)
     # Reliability experiment end_open_conversation: the Ends around this unit's first speech (None when off).
     end_cuts = incoming.pop(END_CUTS_KEY, None)
     collection = user_ref.collection('conversations')
     read: dict[str, dict | None] = {}
+
+    def without_paid_lock(row: dict) -> dict:
+        # The owner pays now, so a row still locked by an older upload is one recording with this speech.
+        if opens_paid_lock and row.get('is_locked') and not row.get('processing_deferred'):
+            return {**row, 'is_locked': False}
+        return row
 
     def load(cid: str) -> dict | None:
         if cid not in read:
@@ -319,7 +327,7 @@ def assign_in_transaction(
                     decode(row)
                 except (transcript_pointer.TranscriptBlobAbsent, transcript_pointer.TranscriptShredded):
                     row = {**row, 'deleted': True, 'transcript_segments': [], 'transcript_segments_compressed': False}
-            read[cid] = row
+            read[cid] = without_paid_lock(row) if row else row
         return read[cid]
 
     tombstones: dict[str, bool] = {}
@@ -389,6 +397,10 @@ def assign_in_transaction(
     # Check retry lineage independently of client hints: changing a target must
     # never allow an absorbed chunk to resurrect its user-deleted survivor.
     own_id, own_anchor = resolve(incoming['id'], one_hop=flatten)
+    if opens_paid_lock is not None and own_anchor:
+        # This piece was saved before. The plan may have changed since; its row's lock is the one that counts.
+        incoming['is_locked'] = bool(own_anchor.get('is_locked'))
+        opens_paid_lock = opens_paid_lock and not incoming['is_locked']
     target = load(target_id) if target_id else None
     if target_id and tombstoned(target_id):
         raise SyncAssignmentSuperseded('sync target was deleted')
@@ -698,7 +710,7 @@ def assign_in_transaction(
                 # ancestry. The stable key makes a lost reply replayable.
                 ids = {isolated_id}
             else:
-                ids = {row['id'] for row in index.read(extent) if interval_matches(row, extent)}
+                ids = {row['id'] for row in index.read(extent) if interval_matches(without_paid_lock(row), extent)}
                 ids.update(cid for cid in (candidate_id, incoming['id'], own_id, target_hint) if cid)
             ids -= excluded
             before = len(matched)

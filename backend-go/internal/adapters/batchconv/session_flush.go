@@ -70,6 +70,10 @@ func (s SessionWriter) flushIn(tx *docstore.Tx, ref docstore.Ref, row session.Se
 	if spans, err = s.withoutHomeless(tx, row, logical, spans); err != nil {
 		return false, err
 	}
+	opens, err := s.paidLockOpens(tx, row, stored)
+	if err != nil {
+		return false, err
+	}
 	if err = s.retireDeviceBinding(tx, "flush", row); err != nil {
 		return false, err
 	}
@@ -79,6 +83,9 @@ func (s SessionWriter) flushIn(tx *docstore.Tx, ref docstore.Ref, row session.Se
 	fields, err := s.sessionFields(row, spans, logical, added, parts != nil)
 	if err != nil {
 		return false, err
+	}
+	if opens {
+		fields["is_locked"] = false
 	}
 	stampReleasedWords(fields, stored, chunks)
 	stage, err := s.partition(row.UID, row.ConversationID, stored, parts, fields)
@@ -138,7 +145,8 @@ func (s SessionWriter) joinsCard(tx *docstore.Tx, uid string, recording map[stri
 
 func (s SessionWriter) flushPlaceholder(ctx context.Context, a queue.Admitting, row session.Session, spans []rules.SessionSpan, added map[string]bool) (bool, error) {
 	update, ok := any(s.Docs).(sessionUpdater)
-	if row.Metadata.JournalGeneration != nil || !ok || !row.FirstFlush || row.Live || row.Protection == "" || row.ConversationVersion.IsZero() || row.Metadata.UntrustedCapture {
+	if row.Metadata.JournalGeneration != nil || !ok || !row.FirstFlush || row.Live || row.Protection == "" || row.ConversationVersion.IsZero() || row.Metadata.UntrustedCapture ||
+		row.Metadata.Locked { // The owner's plan decides the lock, in the transaction below.
 		return false, nil
 	}
 	// The processing placeholder has an empty transcript. Publish the first

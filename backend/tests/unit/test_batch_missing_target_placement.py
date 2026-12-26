@@ -1034,6 +1034,7 @@ def test_a_run_of_neighbours_counts_only_within_its_reach(monkeypatch):
     [
         ('untrusted', 'placement_unclear'),
         ('locked', 'placement_unclear'),
+        ('locked_owner_pays', 'placement_unclear'),
         ('other_source', 'placement_unclear'),
         ('other_device', 'placement_unclear'),
         ('twice', 'placement_unclear'),
@@ -1054,8 +1055,9 @@ def test_an_unclear_neighbour_is_never_counted(monkeypatch, order, why, subtype)
     job = lane.client.rows[(NAMESPACE + '_jobs', 'b')]
     if why == 'untrusted':
         job['capture_time_trust'] = 'untrusted'
-    elif why == 'locked':
+    elif why.startswith('locked'):
         job['projection_binding']['is_locked'] = True
+        monkeypatch.setattr(projection.paid_upload_lock, 'eligible', lambda uid: why == 'locked_owner_pays')
     elif why == 'other_source':
         job['projection_binding']['source'] = 'phone'
     elif why == 'other_device':
@@ -1089,6 +1091,30 @@ def test_an_unclear_neighbour_is_never_counted(monkeypatch, order, why, subtype)
         assert lane.why('b') == subtype.removeprefix('placement_')
     elif why == 'operator_redrive':
         assert lane.why('b') == 'other_hold'
+
+
+@pytest.mark.parametrize('words', [WORDS, 80])
+@pytest.mark.parametrize('pays_from', [0, 1, None], ids=['pays', 'pays_after_the_first', 'free'])
+def test_locked_pieces_of_one_recording_all_land_in_one_conversation(monkeypatch, pays_from, words):
+    """The first piece's row may be open, or be opened by the second: neither is another conversation nearby."""
+    pieces, landed = ('a', 'b', 'c'), []
+    lane = build_lane(monkeypatch, [(unit, CAPTURE_AT + 20 * n, 10.0, words) for n, unit in enumerate(pieces)])
+    for unit in pieces:
+        lane.client.rows[(NAMESPACE + '_jobs', unit)]['projection_binding']['is_locked'] = True
+    monkeypatch.setattr(
+        projection.paid_upload_lock, 'eligible', lambda uid: pays_from is not None and len(landed) >= pays_from
+    )
+    lane.held(*pieces)
+    admit(monkeypatch)
+    for unit in pieces:
+        assert lane.release(unit=unit), lane.why(unit)
+        lane.assign(unit)
+        landed.append(unit)
+        assert lane.row(unit)['projection_state'] == 'persisted'
+        (row,) = lane.conversations_of_owner().values()
+        assert row['is_locked'] is (pays_from is None or len(landed) <= pays_from)
+        assert '_batch_opens_paid_lock' not in row
+    assert words_of(row) == 3 * words
 
 
 def test_speech_not_audio_links_a_neighbour(monkeypatch):

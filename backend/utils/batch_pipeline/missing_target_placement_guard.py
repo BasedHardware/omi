@@ -155,10 +155,17 @@ class Survey:
     run: str
 
     def joinable(self, row: dict, unit: dict) -> bool:
-        """A row this run is building from the unit's capture, which assignment would join the unit to."""
+        """A row this run is building from the unit's capture, which assignment would join the unit to.
+
+        An open row also counts for a locked unit: an earlier locked piece opened it because the owner pays
+        (``paid_upload_lock``). If the plan ended since, the unit gets its own locked row beside it.
+        """
         owner = self.unit['projection_binding']['owner_id']
+        source, device, _ = key = _key(unit)
         return (
-            row.get(PLACEMENT_RUN_FIELD) == self.run and capture_key(row) == _key(unit) and not user_edited(row, owner)
+            row.get(PLACEMENT_RUN_FIELD) == self.run
+            and capture_key(row) in (key, (source, device, False))
+            and not user_edited(row, owner)
         )
 
     def refusal(self, unit: dict) -> str | None:
