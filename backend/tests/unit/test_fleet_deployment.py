@@ -2,6 +2,7 @@
 
 import asyncio
 import importlib.util
+import re
 import json
 import os
 import subprocess
@@ -18,6 +19,8 @@ from utils.other import endpoints
 import utils.byok as byok
 from utils.observability.fleet import UPLOADS
 from utils.observability.sync_upload import SyncUploadMetricsMiddleware
+
+from scripts.attach_cloud_run_gmp_sidecar import load_cloud_run_gmp
 
 ROOT = Path(__file__).resolve().parents[3]
 
@@ -138,21 +141,21 @@ def test_sidecars_attach_before_readiness_and_promotion_for_all_three_services(c
 
 def test_integration_gmp_profile_adds_revision_attribution_and_batch_dispatch_counter():
     deploy = ROOT / 'backend' / 'deploy'
-    shared = yaml.safe_load((deploy / 'cloud_run_gmp_sync.yaml').read_text())
-    integration = yaml.safe_load((deploy / 'cloud_run_gmp_backend_integration.yaml').read_text())
+    shared = load_cloud_run_gmp(deploy / 'cloud_run_gmp_sync.yaml')
+    integration = load_cloud_run_gmp(deploy / 'cloud_run_gmp_backend_integration.yaml')
     assert shared['spec']['targetLabels']['metadata'] == ['service']
     shared['spec']['targetLabels']['metadata'].append('revision')
-    keep = shared['spec']['endpoints'][0]['metricRelabeling'][0]
-    keep['regex'] = (
-        'list_read_(requests_total|documents_total|seconds_(bucket|sum|count))|'
-        'omi_external_list_(http_requests|conversation_503)_total|' + keep['regex']
-    )
-    keep['regex'] = keep['regex'].replace(
-        '|batch_pipeline_.*|',
-        # SCA-5987: GPU authorize-compute runs only on integration, so only it keeps the stage split.
-        '|batch_pipeline_.*|batch_realtime_webhook_dispatch_total|batch_compute_admission_stage_seconds_(bucket|count|sum)|',
-        1,
-    )
+    shared_keep = shared['spec']['endpoints'][0]['metricRelabeling'][0].pop('regex')
+    integration_keep = integration['spec']['endpoints'][0]['metricRelabeling'][0].pop('regex')
+    for name in (
+        'list_read_requests_total',
+        'omi_external_list_http_requests_total',
+        'omi_external_list_conversation_503_total',
+        'omi_batch_realtime_webhook_dispatch_total',
+        'omi_batch_compute_admission_stage_seconds_bucket',
+    ):
+        assert re.fullmatch(integration_keep, name)
+        assert not re.fullmatch(shared_keep, name)
     assert integration == shared
 
 

@@ -204,6 +204,9 @@ def validate_deploy_workflow(text: str, *, production: bool) -> list[str]:
         "wait_cloud_run_candidate_readiness.py",
         "attach_cloud_run_gmp_sidecar.py",
         "cloud_run_gmp_sidecar.yaml",
+        'cp -R .workflow-source/backend/deploy/cloud_run_gmp_sidecar.d "$controls/backend/deploy/"'
+        if production
+        else "backend/deploy/cloud_run_gmp_sidecar.d/**",
         "PROMETHEUS_SIDECAR_PORT=9090",
         "METRICS_SECRET=METRICS_SECRET:latest",
         "POSTHOG_PROJECT_API_KEY=POSTHOG_PROJECT_API_KEY:latest",

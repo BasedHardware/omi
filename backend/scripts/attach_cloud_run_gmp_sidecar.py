@@ -75,9 +75,12 @@ DESKTOP_COLLECTOR_CPU = '0.25'
 ConfigDict = dict[str, Any]
 
 
-def _run(args: Sequence[str], *, capture_output: bool = False) -> subprocess.CompletedProcess[str]:
+def _run(
+    args: Sequence[str], *, capture_output: bool = False, stdin: str | None = None
+) -> subprocess.CompletedProcess[str]:
     return subprocess.run(
         list(args),
+        input=stdin,
         check=False,
         text=True,
         capture_output=capture_output,
@@ -135,6 +138,7 @@ def ensure_config_secret(*, project: str, secret: str, config_path: Path) -> str
     A hash label followed by a latest lookup can pin another writer's payload.
     Use the AddSecretVersion response itself; no mutable labels or aliases.
     """
+    content = read_run_monitoring_config(config_path)
     require_config_secret(project=project, secret=secret)
     resource = _check(
         _run(
@@ -146,10 +150,11 @@ def ensure_config_secret(*, project: str, secret: str, config_path: Path) -> str
                 secret,
                 '--project',
                 project,
-                f'--data-file={config_path}',
+                '--data-file=-',
                 '--format=value(name)',
             ],
             capture_output=True,
+            stdin=content,
         ),
         action=f'adding an immutable config version to {secret}',
     ).strip()
@@ -159,12 +164,31 @@ def ensure_config_secret(*, project: str, secret: str, config_path: Path) -> str
     return match.group(1)
 
 
-def read_run_monitoring_config(config_path: Path) -> str:
-    """Validate the non-sensitive revision-local config before remote mutations."""
-    content = config_path.read_text(encoding='utf-8')
-    if len(content.encode('utf-8')) > 32768:
-        raise ValueError('RunMonitoring config exceeds the Cloud Run environment variable limit')
-    config = yaml.safe_load(content)
+def _keep_branches(config_path: Path, name: str) -> list[str]:
+    if not isinstance(name, str) or not re.fullmatch(r'cloud_run_gmp_[a-z_]+\.d', name):
+        raise ValueError(f'{config_path}: invalid keep directory {name!r}')
+    directory = config_path.with_name(name)
+    if directory.is_symlink() or not directory.is_dir():
+        raise ValueError(f'{directory}: expected a keep directory')
+    branches = []
+    for source in sorted(directory.iterdir()):
+        if source.is_symlink() or not source.is_file() or not re.fullmatch(r'[a-z0-9][a-z0-9._-]*\.keep', source.name):
+            raise ValueError(f'{source}: unexpected entry in keep directory')
+        lines = source.read_text(encoding='utf-8').splitlines()
+        if not lines:
+            raise ValueError(f'{source}: empty keep file')
+        for number, branch in enumerate(lines, 1):
+            if not branch or branch.strip() != branch or re.compile(branch).fullmatch(''):
+                raise ValueError(f'{source}:{number}: expected a nonempty metric pattern')
+            branches.append(branch)
+    if not branches:
+        raise ValueError(f'{directory}: empty keep directory')
+    return branches
+
+
+def load_cloud_run_gmp(config_path: Path) -> ConfigDict:
+    """Expand each keepDirs list relative to its template before validation or deployment."""
+    config = yaml.safe_load(config_path.read_text(encoding='utf-8'))
     if (
         not isinstance(config, dict)
         or config.get('apiVersion') != 'monitoring.googleapis.com/v1beta'
@@ -173,6 +197,25 @@ def read_run_monitoring_config(config_path: Path) -> str:
         or not config['spec'].get('endpoints')
     ):
         raise ValueError('expected a RunMonitoring config with scrape endpoints')
+    for endpoint in config['spec']['endpoints']:
+        for rule in endpoint.get('metricRelabeling', []):
+            if 'keepDirs' not in rule:
+                continue
+            sources = rule.pop('keepDirs')
+            if rule.get('action') != 'keep' or 'regex' in rule or not isinstance(sources, list) or not sources:
+                raise ValueError(f'{config_path}: expected keepDirs on a keep rule without an inline regex')
+            # Preserve duplicates so the GMP checker can report overlapping drop-ins.
+            branches = [branch for name in sources for branch in _keep_branches(config_path, name)]
+            rule['regex'] = '|'.join(sorted(branches))
+            re.compile(rule['regex'])
+    return config
+
+
+def read_run_monitoring_config(config_path: Path) -> str:
+    """Validate the final payload, including the assembled regex, before remote mutations."""
+    content = yaml.safe_dump(load_cloud_run_gmp(config_path), sort_keys=False)
+    if len(content.encode('utf-8')) > 32768:
+        raise ValueError('RunMonitoring config exceeds the Cloud Run environment variable limit')
     return content
 
 

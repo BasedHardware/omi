@@ -1162,6 +1162,15 @@ def _select_paths(
         mapped_backend_sources.update(path for path in backend_paths if is_memory_policy_core_path(path))
         selected.update(test for test in MEMORY_POLICY_CORE_TESTS if test in all_tests)
 
+    # Profile-specific and common keep files are loaded dynamically. Select every
+    # consumer of the renderer, including tests that build profile names at runtime.
+    gmp_inputs = {path for path in backend_paths if fnmatch.fnmatch(path, 'backend/deploy/cloud_run_gmp_*.d/**')}
+    if gmp_inputs and graph_selection_enabled():
+        readers = import_graph().dependent_tests('scripts/attach_cloud_run_gmp_sidecar.py', all_tests)
+        if readers:
+            mapped_backend_sources.update(gmp_inputs)
+            selected.update(readers)
+
     # Static deploy contracts miss readers of the composed file. An overlay
     # with no direct readers must not trigger the graph's full-suite fallback.
     runtime_inputs = {

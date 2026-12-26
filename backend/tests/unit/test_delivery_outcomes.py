@@ -5,8 +5,9 @@ import re
 from pathlib import Path
 
 import pytest
-import yaml
 from utils.observability import delivery
+
+from scripts.attach_cloud_run_gmp_sidecar import load_cloud_run_gmp
 
 
 @pytest.fixture(scope='module', autouse=True)
@@ -202,7 +203,7 @@ def test_both_gmp_keep_lists_retain_delivery_and_cost_grade_metrics():
         'omi_fsr_leader_lease_total',
     )
     for name in ('cloud_run_gmp_sidecar.yaml', 'cloud_run_gmp_sync.yaml'):
-        config = yaml.safe_load((root / 'deploy' / name).read_text())
+        config = load_cloud_run_gmp(root / 'deploy' / name)
         rules = config['spec']['endpoints'][0]['metricRelabeling']
         keep = [row['regex'] for row in rules if row['action'] == 'keep' and row['sourceLabels'] == ['__name__']]
         assert keep
