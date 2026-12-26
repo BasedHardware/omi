@@ -991,6 +991,19 @@ async def test_finalization_job_stops_for_a_deleted_upload(store, tombstoned, re
     assert (store.rows == {}) is removes_row
 
 
+def test_a_text_stored_in_part_is_answered_deleted_once_its_owner_deletes_it(store, client, byok):
+    store.rows['session-1'] = CUT
+
+    def delete(_uid, _language, conversation, **_kwargs):
+        store.tombstones[conversation.id] = {}
+        return conversation
+
+    developer.process_conversation.side_effect = delete
+
+    assert client.post(PATH, json=_both()).json()['status'] == 'deleted'
+    assert list(store.rows) == ['session-1']
+
+
 def test_delete_during_notes_answers_deleted_instead_of_asking_for_a_retry(store, client):
     store.after_admit = lambda _conversation_id: store.tombstones.update({'session-1': {}})
 
