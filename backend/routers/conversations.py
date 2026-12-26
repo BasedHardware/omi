@@ -1344,6 +1344,14 @@ async def reprocess_conversation_stream(
     return StreamingResponse(frames(), media_type='text/event-stream', headers={'Cache-Control': 'no-cache'})
 
 
+def capture_reprocess_input(uid: str, row: dict, rate_limit_expiry: int | None = None) -> ReprocessInput:
+    try:
+        return ReprocessInput.capture(uid, row)
+    except Exception as error:
+        _release_reprocess_slot(uid, rate_limit_expiry)
+        raise retryable_processing_response('transcript_edits_unavailable') from error
+
+
 def _prepare_reprocess(
     conversation_id, language_code, app_id, source, uid, response, background_tasks, rate_limit_expiry
 ):
@@ -1401,11 +1409,7 @@ def _prepare_reprocess(
 
     explicit_app = _validate_reprocess_app_selection(uid, app_id) if app_id else None
 
-    try:
-        reprocess_input = ReprocessInput.capture(uid, conversation)
-    except Exception as error:
-        _release_reprocess_slot(uid, rate_limit_expiry)
-        raise retryable_processing_response('transcript_edits_unavailable') from error
+    reprocess_input = capture_reprocess_input(uid, conversation, rate_limit_expiry)
     historical_slots = historical_projection.admit_reprocess(uid, conversation_id, conversation)
     input_generation = attention_db.generation(conversation)
     preserve_title = bool(

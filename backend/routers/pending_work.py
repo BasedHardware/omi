@@ -91,8 +91,7 @@ def run_claimed_retry(
 
     Existing reprocess is synchronous. Share its implementation, preserving speaker learning.
     """
-    from database.reprocess_input import ReprocessInput
-    from routers.conversations import execute_reprocess, read_card
+    from routers.conversations import capture_reprocess_input, execute_reprocess, read_card
     from database import conversations as conversations_db
     from utils.conversations.factory import deserialize_conversation
 
@@ -130,7 +129,7 @@ def run_claimed_retry(
                 first_party_only=first_party_only,
                 automatic_retry=automatic,
                 before_persist=refuse_deleted_text(uid, conversation.id, raw),
-                reprocess_input=ReprocessInput.capture(uid, raw),
+                reprocess_input=capture_reprocess_input(uid, raw),
             )
         finally:
             if deadline is not None:

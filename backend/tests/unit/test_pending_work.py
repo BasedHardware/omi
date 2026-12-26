@@ -1203,3 +1203,25 @@ def test_existing_overview_resolves_attention_but_not_explicit_reprocess(databas
     model.side_effect = lambda uid, language, conversation, **kwargs: conversation
     conversation_routes.reprocess_conversation('c1', uid=UID, rate_limit_expiry=None)
     model.assert_called_once()
+
+
+def test_attention_retry_without_projected_edits_is_retryable_before_generation(database, http_client, monkeypatch):
+    from routers import conversations as conversation_routes
+
+    item = create_item(database)
+    raw = dict(
+        ROW,
+        id='c1',
+        created_at=NOW,
+        has_transcript_corrections=True,
+        transcript_segments=[dict(id='one', text='Friday', start=0, end=6, is_user=False)],
+    )
+    monkeypatch.setattr(routes, 'read_product_conversation', lambda *args: raw)
+    model = Mock()
+    monkeypatch.setattr(conversation_routes, 'process_conversation', model)
+    response = http_client.post(f'/v1/attention-items/{item}/retry')
+    assert response.status_code == 503
+    assert response.json()['detail']['code'] == 'conversation_processing_retryable'
+    assert response.headers['Retry-After'] == '2'
+    assert database.rows[('users', UID, 'processing_attention_items', item)]['retry']['state'] == 'failed'
+    model.assert_not_called()
