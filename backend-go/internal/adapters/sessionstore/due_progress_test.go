@@ -101,12 +101,14 @@ func endedWithGap(card map[string]any, failed bool) map[string]any {
 
 // A publication, then a settlement-driven release, every minute.
 func TestDueScanLeavesTurnsForHeldAudio(t *testing.T) {
-	for _, stuck := range []string{"none", "open", "failed", "partial"} {
+	for _, stuck := range []string{"none", "upload", "open", "failed", "partial"} {
 		f := newCoverFixture(t)
 		f.Plans.Clock = clock.System{}
 		card := with(with(recording(900, span{900, 1100}), "finished_at", moment(1100)), "recording", true)
 		heldStart := 5000.0
 		switch stuck {
+		case "upload":
+			f.conversation("saved", with(savedUploadCard(1000, 1040), "recording", true))
 		case "open":
 			heldStart = 7e6 // An open recording has no reliable end.
 			f.conversation("live", with(card, "record_audio_closed", false))
@@ -130,7 +132,11 @@ func TestDueScanLeavesTurnsForHeldAudio(t *testing.T) {
 			}
 			f.exec(nextMinute)
 		}
-		if (stuck != "none" && f.one(dueCount) != 1) || held != 1 || f.one("SELECT count(*) FROM session_chunks WHERE ready_at='infinity'") != 0 {
+		wantDue := 1.0
+		if stuck == "upload" || stuck == "none" {
+			wantDue = 0
+		}
+		if f.one(dueCount) != wantDue || held != 1 || f.one("SELECT count(*) FROM session_chunks WHERE ready_at='infinity'") != 0 {
 			t.Fatalf("held audio did not advance, overdue stuck %v", stuck)
 		}
 	}
@@ -138,14 +144,20 @@ func TestDueScanLeavesTurnsForHeldAudio(t *testing.T) {
 
 func savedUploadCard(start, end float64) map[string]any {
 	return map[string]any{"started_at": moment(start), "finished_at": moment(end), "source": "omi", "client_device_id": iPhone,
-		"has_content": true, "status": "completed", "recording": false, "session_binding": "x",
+		"has_content": true, "status": "completed", "recording": false, "sync_batch_session_id": "saved",
 		"audio_files": []any{map[string]any{"id": "a", "chunk_timestamps": []any{start}, "duration": end - start}}}
 }
 
 func TestDueScanIgnoresSavedUploadsAndEndedFailures(t *testing.T) {
 	earlier := with(recording(1000, span{1000, 2000}), "finished_at", moment(2000))
 	v3 := with(with(earlier, "status", "completed"), "recording", true)
+	legacy := with(savedUploadCard(1000, 2000), "recording", true)
+	delete(legacy, "sync_batch_session_id")
 	for name, card := range map[string]map[string]any{
+		"legacy":               legacy,
+		"no lane":              with(legacy, "record_audio_closed", false),
+		"merged donor":         with(legacy, "sync_merged_into", "other"),
+		"merged uploads":       with(savedUploadCard(1000, 2000), "sync_merged_from", []any{"other"}),
 		"own":                  savedUploadCard(52000, 52040),
 		"v3 complete":          v3,
 		"v3 failed":            endedWithGap(v3, true),
@@ -177,13 +189,15 @@ func TestDueScanIgnoresSavedUploadsAndEndedFailures(t *testing.T) {
 func TestDueScanDefersOpenOrOverlappingFailures(t *testing.T) {
 	earlier := endedWithGap(with(recording(100, span{100, 200}), "finished_at", moment(200)), true)
 	for name, card := range map[string]map[string]any{
-		"active upload":   with(earlier, "record_upload_sessions", map[string]any{"s": 1}),
-		"active v3":       with(with(earlier, "recording", true), "status", "in_progress"),
-		"open status":     with(earlier, "status", "in_progress"),
-		"unknown status":  with(earlier, "status", nil),
-		"no reliable end": with(earlier, "finished_at", nil),
-		"overlap":         with(earlier, "finished_at", moment(1040)),
-		"merged":          with(savedUploadCard(1000, 1040), "sync_merged_from", []any{"donor"}),
+		"live lane awaiting seal": with(with(with(savedUploadCard(100, 200), "record_lane_owner", session.RecordLaneOwner), "recording", true), "record_audio_closed", false),
+		"legacy overlap":          with(with(savedUploadCard(1000, 1040), "sync_batch_session_id", nil), "recording", true),
+		"active upload":           with(earlier, "record_upload_sessions", map[string]any{"s": 1}),
+		"active v3":               with(with(earlier, "recording", true), "status", "in_progress"),
+		"open status":             with(earlier, "status", "in_progress"),
+		"unknown status":          with(earlier, "status", nil),
+		"no reliable end":         with(earlier, "finished_at", nil),
+		"overlap":                 with(earlier, "finished_at", moment(1040)),
+		"merged":                  with(savedUploadCard(1000, 1040), "sync_merged_from", []any{"donor"}),
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := newCoverFixture(t)
@@ -209,6 +223,7 @@ func TestDueScanWaitsThroughLastAudio(t *testing.T) {
 		"unlanded":   with(card, "record_units_landed_seal_at", nil),
 		"silent":     with(card, "record_transcription_empty", map[string]any{"version": 1}),
 		"v3 partial": with(endedWithGap(card, false), "recording", true),
+		"legacy":     with(with(card, "record_units_landed_seal_at", nil), "audio_files", []any{map[string]any{"chunk_timestamps": []any{990, 900}, "duration": 60}}),
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := newCoverFixture(t)

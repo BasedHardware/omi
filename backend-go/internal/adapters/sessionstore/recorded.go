@@ -6,6 +6,7 @@ import (
 	"maps"
 	"math"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -143,7 +144,7 @@ func recordingStream(w span) docstore.Stream {
 		Fields: []string{"started_at", "finished_at", "source", "client_device_id", "has_content", "record_sealed_at", "record_units_landed_seal_at",
 			"sync_merged_from", "smart_merge", "external_data.merge_metadata", "audio_files", "record_audio_closed",
 			"record_upload_sessions", "record_upload_failed", "record_audio_partial", "record_transcription_empty",
-			"retained_without_transcription_at", "record_lane_owner", "recording", "status", "sync_merged_into"},
+			"retained_without_transcription_at", "record_lane_owner", "recording", "status", "sync_merged_into", "sync_batch_session_id"},
 		Filters: []docstore.Filter{{Field: "started_at", Operator: ">=", Value: moment(w.start)}, {Field: "started_at", Operator: "<=", Value: moment(w.end)}},
 		Orders:  []docstore.ScanOrder{{Field: "started_at"}},
 	}
@@ -379,28 +380,55 @@ func unsettledRecording(f map[string]any) bool {
 // or merge evidence makes a missing proof relevant to a pending file.
 func noteIncomplete(uncertain map[capture][]span, row docstore.ScanRow) {
 	f := row.Fields
-	if f["record_sealed_at"] == nil && f["record_audio_closed"] == nil && f["record_upload_sessions"] == nil &&
-		f["record_lane_owner"] != session.RecordLaneOwner && f["recording"] != true && f["status"] != "in_progress" &&
-		f["smart_merge"] == nil && !session.Truthy(f["sync_merged_from"]) && f["sync_merged_into"] == nil &&
-		as[map[string]any](f["external_data"])["merge_metadata"] == nil {
+	status := as[string](f["status"])
+	merged := f["smart_merge"] != nil || session.Truthy(f["sync_merged_from"]) || f["sync_merged_into"] != nil ||
+		as[map[string]any](f["external_data"])["merge_metadata"] != nil
+	// SessionWriter marks even an upload's own v3 card as recording.
+	// Unlike a live recording it will never acquire a recording seal.
+	binding := as[string](f["sync_batch_session_id"])
+	own := binding != "" && strings.HasSuffix(row.Path, "/conversations/"+binding)
+	if !merged && f["record_lane_owner"] == nil && f["record_sealed_at"] == nil && f["record_audio_closed"] == nil &&
+		!session.Truthy(f["record_upload_sessions"]) && !session.Truthy(f["record_upload_failed"]) && !session.Truthy(f["record_audio_partial"]) &&
+		status != "in_progress" && (own || f["recording"] != true) {
 		return
 	}
 	by := capture{cmp.Or(as[string](f["source"]), "omi"), as[string](f["client_device_id"])}
 	start, _ := epoch(f["started_at"])
 	end, ok := epoch(f["finished_at"])
-	// recording identifies a v3 source even after completion. Failed and
-	// partial uploads can leave audio open after the card has ended.
-	status := as[string](f["status"])
-	endedWithGap := status == "completed" && (f["record_upload_failed"] == true || session.Truthy(f["record_audio_partial"]))
-	if !ok || !(end > start) || (f["record_audio_closed"] != true && !endedWithGap) ||
+	// A legacy recording without a lane has no seal coming. A live lane
+	// may still upload past finished_at until it closes or reports a gap.
+	ended := status == "completed" && (f["record_lane_owner"] == nil || f["record_upload_failed"] == true || session.Truthy(f["record_audio_partial"]))
+	if !ok || !(end > start) || (f["record_audio_closed"] != true && !ended) ||
 		(status != "" && status != "completed") || session.Truthy(f["record_upload_sessions"]) {
 		end = math.Inf(1)
 	} else {
-		// finished_at can stop at the last words. Later audio extends
-		// uncertainty, but cannot itself prove a repeat.
-		for _, audio := range audioSpans(f) {
-			end = max(end, audio.end)
-		}
+		end = lastPossibleAudioEnd(f, end)
 	}
 	uncertain[by] = append(uncertain[by], span{start, end})
+}
+
+func lastPossibleAudioEnd(f map[string]any, end float64) float64 {
+	// finished_at can stop at the last words. Later audio extends
+	// uncertainty, but cannot itself prove a repeat.
+	for _, audio := range audioSpans(f) {
+		end = max(end, audio.end)
+	}
+	// Legacy files lack validated spans. Bound the last chunk by the
+	// whole file duration, only to defer a possible overlap.
+	for _, raw := range as[[]any](f["audio_files"]) {
+		file := as[map[string]any](raw)
+		if len(as[[]any](file["chunk_spans"])) != 0 {
+			continue
+		}
+		duration, _ := epoch(file["duration"])
+		if at, known := epoch(file["started_at"]); known {
+			end = max(end, at+duration)
+		}
+		for _, timestamp := range as[[]any](file["chunk_timestamps"]) {
+			if at, known := epoch(timestamp); known {
+				end = max(end, at+duration)
+			}
+		}
+	}
+	return end
 }

@@ -13,8 +13,11 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/prometheus/client_golang/prometheus"
 
+	"github.com/BasedHardware/omi/backend-go/internal/adapters/batchconv"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/sessionprivacy"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/sessionstore"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/crypt"
 	"github.com/BasedHardware/omi/backend-go/internal/queue"
 	"github.com/BasedHardware/omi/backend-go/internal/session"
 )
@@ -153,5 +156,42 @@ func TestDuePoolBusyDoesNotDelayDeletion(t *testing.T) {
 	all, _, metered, err = store.OwnerSpeech(ctx, "owner")
 	if err != nil || all["2026-12"] != 6 || metered["2026-12"] != 6 {
 		t.Fatalf("replay %v %v %v", all, metered, err)
+	}
+}
+
+// Exercise the actual session binding and v3 fields projected into the scan.
+func TestDueScanV3UploadIsNotLive(t *testing.T) {
+	for _, start := range []float64{handoverKeyStart, handoverKeyStart + 14*3600} {
+		f := newHandoverFixture(t)
+		f.admitVendor(session.Modulate)
+		ctx := t.Context()
+		writer := batchconv.SessionWriter{Docs: f.db.Store, Clock: clock.System{}, Codec: crypt.New(strings.Repeat("a", 32))}
+		row := session.Session{UID: "owner", ID: "saved", CaptureStart: handoverKeyStart, CaptureEnd: handoverKeyStart + 10, Revision: 1}
+		row.Metadata.Source, row.Metadata.ClientDeviceID, row.Metadata.V3 = "omi", "ios_0123abcd", true
+		f.tenant(func(a queue.Admitting) error {
+			target, err := writer.Initialize(ctx, a, row)
+			if err == nil && (target.Live || target.ID != row.ID) {
+				t.Fatalf("unexpected upload target: %+v", target)
+			}
+			return err
+		})
+		snap, err := f.db.Raw.Doc("users/owner/conversations/saved").Get(ctx)
+		if err != nil || snap.Data()["recording"] != true || snap.Data()["status"] != "completed" || snap.Data()["sync_batch_session_id"] != row.ID {
+			t.Fatalf("expected a completed v3 upload: %v", err)
+		}
+		store := f.gpu.store
+		store.Plans = &sessionstore.PlanReader{Docs: f.db.Store, Clock: clock.System{}}
+		f.exec(`INSERT INTO owner_usage(uid) VALUES ('owner') ON CONFLICT DO NOTHING;
+ INSERT INTO session_audio_reservations(uid,request_key,period,state,seconds) VALUES
+ ('owner','monthly:2026-12','2026-12','processing',6);
+ UPDATE session_chunks SET state='complete',speech_seconds=6,settled_at=now()-interval '25 hours',
+ metadata=metadata||'{"speech_due":true,"free_settled":true,"free_period":"2026-12","free_reserved":10,"client_device_id":"ios_0123abcd"}'`)
+		if _, err = f.pool.Exec(ctx, "UPDATE session_chunks SET capture_start_s=$1,capture_end_s=$2", start, start+10); err != nil {
+			t.Fatal(err)
+		}
+		all, _, metered, err := store.OwnerSpeech(ctx, "owner")
+		if err != nil || all["2026-12"] != 6 || metered["2026-12"] != 6 {
+			t.Fatalf("start %v: published %v metered %v err %v", start, all, metered, err)
+		}
 	}
 }
