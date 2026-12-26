@@ -25,7 +25,11 @@ from database.enrichment_outbox_schema import (
     receipt_owner_key,
 )
 from database._client import get_data_plane_firestore_client, run_transactional
+from database.account_deletion_creator_apps import creator_owned_app_ids as creator_owned_app_ids, creator_owned_apps
 from database.account_deletion_plugin_holdback import (
+    PluginHoldbackReadError,
+    log_plugin_holdback_unavailable,
+    read_global_preserved_plugin_app_ids,
     read_preserved_plugin_app_ids,
     validate_preserved_plugin_app_ids,
 )
@@ -138,15 +142,44 @@ def purge_keyed_notes_attempts(uid: str, firestore_client: Any) -> None:
         batch.commit()
 
 
+def _creator_drafts(uid: str, client: Any):
+    return client.collection('marketplace_drafts').where(filter=FieldFilter('uid', '==', uid)).stream()
+
+
 def _creator_owned_apps(uid: str, client: Any) -> list[tuple[str, dict[str, Any]]]:
     """Enumerate creator-owned marketplace apps on ``client`` with authoritative document IDs."""
-    query = client.collection(apps_collection).where(filter=FieldFilter('uid', '==', uid))
-    rows: list[tuple[str, dict[str, Any]]] = []
-    for snapshot in query.stream():
-        raw: object = snapshot.to_dict()
-        data: dict[str, Any] = dict(raw) if isinstance(raw, dict) else {}
-        rows.append((snapshot.id, data))
-    return rows
+    return creator_owned_apps(uid, client)
+
+
+def _resolve_subtree_preserved_ids(
+    uid: str,
+    *,
+    creator_apps: list[tuple[str, dict[str, Any]]],
+    data_plane: Any,
+    require_marker: bool,
+) -> frozenset[str]:
+    """Union per-marker and global holdback IDs, emitting the outage alert log on fail-closed errors."""
+    try:
+        marker_ids = read_preserved_plugin_app_ids(
+            uid,
+            firestore_client=data_plane,
+            require_marker=require_marker,
+        )
+        candidate_ids = [doc_id for doc_id, _ in creator_apps]
+        global_ids = (
+            read_global_preserved_plugin_app_ids(candidate_ids, firestore_client=data_plane)
+            if candidate_ids
+            else frozenset()
+        )
+        return marker_ids | global_ids
+    except PluginHoldbackReadError as exc:
+        log_plugin_holdback_unavailable(
+            reason=exc.reason,
+            source='wipe',
+            uid=uid,
+            error_type=type(exc).__name__,
+        )
+        raise
 
 
 @invalidate_around_write
@@ -168,9 +201,23 @@ def purge_user_subtree(
         else frozenset()
     )
     require_marker = require_holdback_marker or preserved_plugin_app_ids is not None
-    fresh_preserved = read_preserved_plugin_app_ids(
+    try:
+        entry_creator_apps = _creator_owned_apps(uid, client)
+    except Exception as exc:
+        log_plugin_holdback_unavailable(
+            reason='creator_apps_read_failed',
+            source='wipe',
+            uid=uid,
+            error_type=type(exc).__name__,
+        )
+        raise PluginHoldbackReadError(
+            f'failed to list creator-owned apps: {type(exc).__name__}',
+            reason='creator_apps_read_failed',
+        ) from exc
+    fresh_preserved = _resolve_subtree_preserved_ids(
         uid,
-        firestore_client=data_plane,
+        creator_apps=entry_creator_apps,
+        data_plane=data_plane,
         require_marker=require_marker,
     )
     preserved_ids = initial_preserved | fresh_preserved
@@ -197,34 +244,57 @@ def purge_user_subtree(
     cohort_ref.delete()
     # Plugins-service credentials (Notion CRM, Zapier, Multion) live outside users/{uid}.
     purge_plugin_user_state(uid, data_plane)
-    # Re-read the holdback list right before deleting creator-owned apps so a
+    # Re-read creator-owned apps and both holdback sources right before deleting so a
     # holdback written while batch/outbox erasure ran is still honored.
-    preserved_ids |= read_preserved_plugin_app_ids(
+    try:
+        creator_apps = _creator_owned_apps(uid, client)
+    except Exception as exc:
+        log_plugin_holdback_unavailable(
+            reason='creator_apps_read_failed',
+            source='wipe',
+            uid=uid,
+            error_type=type(exc).__name__,
+        )
+        raise PluginHoldbackReadError(
+            f'failed to list creator-owned apps: {type(exc).__name__}',
+            reason='creator_apps_read_failed',
+        ) from exc
+    preserved_ids |= _resolve_subtree_preserved_ids(
         uid,
-        firestore_client=data_plane,
+        creator_apps=creator_apps,
+        data_plane=data_plane,
         require_marker=require_marker,
     )
     # Creator-owned marketplace apps live outside users/{uid}; remove their
     # nested API keys/reviews too so final and immediate erasure share parity.
     preserved_creator_app_ids: set[str] = set()
     deleted_popular = False
-    for doc_id, app in _creator_owned_apps(uid, client):
+    for doc_id, app in creator_apps:
         if not doc_id:
             raise ValueError('creator-owned app missing id during account deletion')
+        if app.get('is_popular'):
+            deleted_popular = True
         if doc_id in preserved_ids:
             preserved_creator_app_ids.add(doc_id)
+            # Drop the volatile Redis serving projection so no cached copy lingers after
+            # account deletion, while keeping Firestore plugins_data/{doc_id} and all of its
+            # subcollections untouched as immutable evidence.
+            delete_app_cache_by_id(doc_id)
             logger.info(
                 'Skipping preserved creator-owned app during account deletion owner_hash=%s',
                 privacy_owner_key(uid)[:12],
             )
             continue
-        if app.get('is_popular'):
-            deleted_popular = True
         app_ref = client.collection(apps_collection).document(doc_id)
         for subcollection in app_ref.collections():
             delete_collection(subcollection, client=client)
+        client.collection('marketplace_drafts').document(doc_id).delete()
         app_ref.delete()
         delete_app_cache_by_id(doc_id)
+    # Retry orphan cleanup independently of parent existence. Only a held creator app keeps its draft.
+    for draft in _creator_drafts(uid, client):
+        if draft.id not in preserved_creator_app_ids:
+            draft.reference.delete()
     # This user's reviews of other creators' apps (plugins_data/{app_id}/reviews/{uid}) and their
     # entry in each app's cached review set. Redis goes first so a failure (which fails the wipe)
     # retries while Firestore still lists the apps; it goes again after, for a reader that

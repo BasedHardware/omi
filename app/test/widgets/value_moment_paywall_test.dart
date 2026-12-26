@@ -350,6 +350,8 @@ void main() {
 
     await SharedPreferencesUtil().btDeviceSet(BtDevice(id: 'AA:BB', name: 'Omi', type: DeviceType.omi, rssi: 0));
     expect(ValueMomentPaywall.ownsOmi(_conversation(source: ConversationSource.phone)), isTrue);
+    await SharedPreferencesUtil().saveStringList('pairedDeviceIds:last-reader', ['AA:BB']);
+    expect(ValueMomentPaywall.pairedOmi(), isFalse, reason: 'only another account connected it');
     await SharedPreferencesUtil().btDeviceSet(BtDevice(id: 'CC:DD', name: 'Bee', type: DeviceType.bee, rssi: 0));
     expect(ValueMomentPaywall.ownsOmi(_conversation(source: ConversationSource.phone)), isFalse);
   });

@@ -43,7 +43,7 @@ Future<void> assignProMoments(String? arm, {String? payload}) async {
     keys: ServerExperiments.shown,
     session: () => const AuthSessionSnapshot(ownerUid: 'reader', generation: 1),
     fetch: (keys) async => ApiSuccess([
-      if (arm != null) GeneratedExperimentAssignment(arm: arm, key: keys.single, payloadJson: payload),
+      if (arm != null) GeneratedExperimentAssignment(arm: arm, key: 'pro-moments', payloadJson: payload),
     ]),
     sessionChanges: () => const Stream.empty(),
     now: DateTime.now,

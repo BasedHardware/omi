@@ -13371,7 +13371,7 @@ class AppLocalizationsHu extends AppLocalizations {
   String get paywallTrialSlideSpeakersTitle => 'Beszélők nevei, automatikusan felismerve';
 
   @override
-  String get paywallTrialSlideAskTitle => 'Unlimited kérdések, minden beszélgetésben';
+  String get paywallTrialSlideAskTitle => 'Havi 1000 kérdés, minden beszélgetésről';
 
   @override
   String get paywallTrialBubbleFollowUp => 'Készíts egy követő e-mailt ebből a megbeszélésből.';
@@ -13416,7 +13416,7 @@ class AppLocalizationsHu extends AppLocalizations {
   String get paywallTrialProofLabel => 'Mit mondanak mások';
 
   @override
-  String get paywallTrialFeatureAsk => 'Unlimited Ask Omi';
+  String get paywallTrialFeatureAsk => 'Havi 1000 kérdés az Ominak';
 
   @override
   String get paywallTrialBilledMonthly => 'Havi számlázás';
@@ -14266,25 +14266,16 @@ class AppLocalizationsHu extends AppLocalizations {
   String get processingPaused => 'A feldolgozás szünetel. Elérted az e havi keretet.';
 
   @override
-  String get processingStored =>
-      'A felvételeid és átirataid el vannak mentve. A várakozó felvételek addig várnak, amíg a feldolgozásukat nem választod.';
+  String get processingStored => 'A felvételeid későbbre el vannak mentve.';
 
   @override
-  String processingWaiting(String duration, String percent) {
-    return '$duration várakozik · A feldolgozás most az e havi keret kb. $percent%-át használja';
-  }
-
-  @override
-  String processingEstimate(String hours, String percent) {
-    return 'Kb. $hours óra feldolgozás · Az e havi keret $percent%-a.';
+  String processingEstimate(String duration, String percent) {
+    return '$duration, $percent% ennek a hónapnak az idejéből.';
   }
 
   @override
   String get processingNewestFirst =>
       'Először a legújabb felvételeket dolgozzuk fel a rendelkezésre álló keretig. A többi tovább várakozik.';
-
-  @override
-  String get processingAction => 'Várakozó felvételek feldolgozása';
 
   @override
   String get processingProgress => 'A várakozó felvételeid feldolgozása…';
@@ -17927,6 +17918,21 @@ class AppLocalizationsHu extends AppLocalizations {
   String get playRestoreUnavailableTitle => 'A visszaállítás nem fejeződött be';
 
   @override
+  String get summaryReadingTranscript => 'Átirat olvasása…';
+
+  @override
+  String get summaryGeneratingTitle => 'Cím generálása…';
+
+  @override
+  String get summarySafeToLeave => 'A háttérben fut · nyugodtan elhagyhatod';
+
+  @override
+  String get summaryStageTranscriptReady => 'Átirat kész';
+
+  @override
+  String get summaryStageTitleAndActionItems => 'Cím és teendők';
+
+  @override
   String get freePlanPhoneOnlyDesc =>
       'Az ingyenes csomagod a telefonodon készíti az átiratot. Frissíts a felhőben történő átirathoz.';
 
@@ -18013,16 +18019,8 @@ class AppLocalizationsHu extends AppLocalizations {
       'Frissíts valós idejű felhőbeli átiratokért és beszélőcímkékért, töltőre várakozás nélkül.';
 
   @override
-  String get leadAgentTitle => 'Elsődleges ügynök';
-
-  @override
-  String leadAgentDescription(String name) {
-    return 'Érintsd meg a medált és beszélj. $name megkapja, amit mondasz, és a saját chatjében válaszol.';
-  }
-
-  @override
   String leadAgentNeedsSetup(String name) {
-    return '$name még nem állította be a hangot. Másold ezt a promptot, és illeszd be $name chatjébe. Amit addig mondasz, az mind rá vár.';
+    return '$name még nem állította be a hangot. Másold le ezt a promptot, és illeszd be $name számára, hogy válaszolhasson a medálgombra.';
   }
 
   @override
@@ -18056,65 +18054,66 @@ class AppLocalizationsHu extends AppLocalizations {
   }
 
   @override
-  String get personaSourcesTitle => 'Let Your Persona Use Private Data?';
+  String get personaSourcesTitle => 'Hagyd, hogy a personád privát adatokat használjon?';
 
   @override
-  String get personaSourcesPublishTitle => 'Make Your Persona Public?';
+  String get personaSourcesPublishTitle => 'Nyilvánossá teszed a personádat?';
 
   @override
   String personaSourcesPublicBody(String name) {
-    return '“$name” is public. People who chat with it can learn from anything it uses.';
+    return '„$name” nyilvános. Akik vele csevegnek, mindent megtudhatnak abból, amit használ.';
   }
 
   @override
-  String get personaSourcesNow => 'Right now that can include your private memories and recent conversations.';
+  String get personaSourcesNow => 'Jelenleg ez a privát emlékeidet és a közelmúltbeli beszélgetéseidet is jelentheti.';
 
   @override
   String personaSourcesPublishBody(String name) {
-    return 'Once “$name” is public, people who chat with it can learn from anything it uses. Choose what that is.';
+    return 'Ha „$name” nyilvános lesz, azok, akik vele csevegnek, mindent megtudhatnak abból, amit használ. Válaszd ki, hogy ez mi lesz.';
   }
 
   @override
-  String get personaSourcesPublicOnly => 'Use Public Data Only';
+  String get personaSourcesPublicOnly => 'Csak nyilvános adatok használata';
 
   @override
   String get personaSourcesPublicOnlyDetail =>
-      'Only memories set to public and your connected X posts. Omi rewrites your persona and its description to match.';
+      'Csak a nyilvánosnak jelölt emlékek és a csatlakoztatott X-bejegyzéseid. Az Omi ennek megfelelően újraírja a personádat és a leírását.';
 
   @override
-  String get personaSourcesAllow => 'Allow Private Data';
+  String get personaSourcesAllow => 'Privát adatok engedélyezése';
 
   @override
   String get personaSourcesAllowDetail =>
-      'Also your private memories and recent conversations. Other people may find out what\'s in them.';
+      'Emellett a privát emlékeid és a közelmúltbeli beszélgetéseid is. Mások megtudhatják, mi van bennük.';
 
   @override
   String get personaSourcesLater =>
-      'Nothing changes until you choose. You can answer or change this in Settings, under Data & Privacy.';
+      'Amíg nem döntesz, semmi nem változik. Ezt megválaszolhatod vagy megváltoztathatod a Beállításokban, az Adatok és adatvédelem résznél.';
 
   @override
-  String get personaSourcesChangeLater => 'You can change this later in Settings, under Data & Privacy.';
+  String get personaSourcesChangeLater =>
+      'Ezt később megváltoztathatod a Beállításokban, az Adatok és adatvédelem résznél.';
 
   @override
-  String get personaSourcesSavedPublicOnly => 'Saved. Omi is rewriting your persona.';
+  String get personaSourcesSavedPublicOnly => 'Mentve. Az Omi újraírja a personádat.';
 
   @override
-  String get personaSourcesSavedAllowed => 'Saved. Your persona can use private data.';
+  String get personaSourcesSavedAllowed => 'Mentve. A personád használhat privát adatokat.';
 
   @override
-  String get personaSourcesSetting => 'Public Persona';
+  String get personaSourcesSetting => 'Nyilvános persona';
 
   @override
-  String get personaSourcesSettingDetail => 'What people can learn from your persona';
+  String get personaSourcesSettingDetail => 'Mit tanulhatnak mások a personádból';
 
   @override
-  String get personaSourcesStatePublicOnly => 'Uses public memories and X posts only';
+  String get personaSourcesStatePublicOnly => 'Csak nyilvános emlékeket és X-bejegyzéseket használ';
 
   @override
-  String get personaSourcesStateAllowed => 'Can use private memories and conversations';
+  String get personaSourcesStateAllowed => 'Privát emlékeket és beszélgetéseket használhat';
 
   @override
-  String get personaSourcesStateUnanswered => 'Not chosen yet. Can use recent conversations';
+  String get personaSourcesStateUnanswered => 'Még nincs kiválasztva. Közelmúltbeli beszélgetéseket használhat';
 
   @override
   String get freshNoOmiGetOne => 'Nincs még Omid? Szerezz be egyet';
@@ -18324,4 +18323,166 @@ class AppLocalizationsHu extends AppLocalizations {
 
   @override
   String get doubleTapAskOmi => 'Kérdezd meg Omit (egyszeri koppintás kikapcsolva)';
+
+  @override
+  String get memoryOnlyYouCanSee => 'Only you can see this';
+
+  @override
+  String get summaryEditChanged =>
+      'Az összefoglaló megváltozott, ezért a módosításod nem lett mentve. Koppints duplán az összefoglalóra a szöveged megtekintéséhez.';
+
+  @override
+  String taskAppNotDefault(String appName) {
+    return 'A választásod mentve, de a(z) $appName még nem kapja meg a feladataidat.';
+  }
+
+  @override
+  String get chooseAList => 'Choose a list';
+
+  @override
+  String otaUnconfirmed(Object deviceName) {
+    return 'A(z) $deviceName nem erősítette meg, hogy a frissítés befejeződött. Várj egy kicsit, majd próbáld újra a verzió ellenőrzéséhez.';
+  }
+
+  @override
+  String get omiStillPaused => 'Az Omi még mindig szünetel';
+
+  @override
+  String get phoneCallNumberInvalid =>
+      'Ez a telefonszám nem tűnik helyesnek. Ellenőrizd, vagy add hozzá az országkódot.';
+
+  @override
+  String get planChangedNowMessage => 'Az új csomagod már aktív.';
+
+  @override
+  String get planChangedAfterTrialMessage =>
+      'Az ingyenes próbaidőszaked folytatódik. Az új csomagod akkor indul, amikor az véget ér.';
+
+  @override
+  String get planChangeScheduledMonthlyMessage =>
+      'Váltás ütemezve! Az éves csomagod a számlázási időszakod végéig folytatódik, utána automatikusan havira vált.';
+
+  @override
+  String get transcriptLineChanged =>
+      'Ez a sor megváltozott, miközben szerkesztetted. Nyisd meg újra, hogy kijavíthasd.';
+
+  @override
+  String get aiGenIconFailedSendAgain =>
+      'Az alkalmazásod kész, de az ikonja nem sikerült. Küldd el újra a promptot, hogy csak az ikont próbálja újra.';
+
+  @override
+  String get summaryTranscriptionFailedTitle => 'Átirat készítése nem sikerült';
+
+  @override
+  String get tasksLoadFailed => 'Nem sikerült betölteni a feladataidat.';
+
+  @override
+  String get couldNotLoadTask => 'Nem sikerült betölteni ezt a feladatot';
+
+  @override
+  String get homeLockedProcess => 'Koppints a feldolgozáshoz';
+
+  @override
+  String get processingLimitReached => 'A havi korlát elérve';
+
+  @override
+  String processingConfirmTitle(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Feldolgozol $count felvételt?',
+      one: 'Feldolgozol $count felvételt?',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String processingAboutMinutes(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Kb. $count perc',
+      one: 'Kb. $count perc',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String processingAboutHours(num count, String hours) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Kb. $hours óra',
+      one: 'Kb. $hours óra',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get waitingForSound => 'Várakozás a hangra';
+
+  @override
+  String get pendantButtonTitle => 'Medálgomb';
+
+  @override
+  String get pendantButtonOmi => 'Omi (alapértelmezett)';
+
+  @override
+  String get pendantButtonOmiDetail => 'Válaszol a medálgombra';
+
+  @override
+  String get pendantButtonLiveWebhook => 'Élő · Webhook';
+
+  @override
+  String get pendantButtonLiveListening => 'Élő · Hallgat';
+
+  @override
+  String get pendantButtonQueuing => 'Kész · Offline sorban áll';
+
+  @override
+  String get pendantButtonNeedsSetup => 'Hangbeállítás szükséges';
+
+  @override
+  String get pendantButtonSetUpAgent => 'Ügynök beállítása hanghoz…';
+
+  @override
+  String get pendantButtonSetUpHint =>
+      'Koppints a listában egy ügynökre, hogy csatlakoztasd, vagy másold le a hangbeállítási promptját.';
+
+  @override
+  String get pendantButtonSendTest => 'Teszt küldése';
+
+  @override
+  String get pendantButtonTestDelivered => 'Kézbesítve';
+
+  @override
+  String pendantButtonTestDeliveredIn(int latencyMs) {
+    return 'Kézbesítve $latencyMs ms alatt';
+  }
+
+  @override
+  String get pendantButtonTestNotConfigured => 'A hang beérkező fiókja még nincs beállítva';
+
+  @override
+  String get pendantButtonTestNotListening => 'Az ügynök most nem hallgat';
+
+  @override
+  String get pendantButtonTestWakeUnavailable => 'Az ébresztőszolgáltatás nem érhető el — próbáld újra';
+
+  @override
+  String get pendantButtonTestTimeout => 'Időtúllépés a webhookra várakozva';
+
+  @override
+  String get pendantButtonTestUrlRejected => 'A webhook URL elutasítva';
+
+  @override
+  String pendantButtonTestStatus(String code) {
+    return 'A webhook ezt adta vissza: $code';
+  }
+
+  @override
+  String get pendantButtonTestRateLimited => 'Túl sok teszt. Várj egy percet, és próbáld újra.';
+
+  @override
+  String get pendantButtonTestFailed => 'A tesztet nem sikerült elküldeni. Próbáld újra.';
 }

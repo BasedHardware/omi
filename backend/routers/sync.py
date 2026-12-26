@@ -16,6 +16,7 @@ from utils.other.playback_identity import PlaybackSourceChanged
 from utils.capture.coverage_endpoint import router as coverage_router
 from utils.capture import shared_receipt_http
 from utils.sync.owner_cancel_endpoint import router as owner_cancel_router
+from utils.sync.audio_resend_endpoint import router as audio_resend_router
 from utils.observability.sync_upload import compare_recovery_label, observe_hold_age
 import asyncio
 import json
@@ -55,7 +56,7 @@ from utils.sync.resume_policy import ResumeCheck, may_resume
 from utils.sync.recovery_source import recovery_source_conversation
 from utils.sync.deleted_conversation import deleted_conversation_result, is_conversation_deleted
 from utils.sync import designed_refusal
-from utils.batch_pipeline import go_session_intake
+from utils.batch_pipeline import go_session_intake, late_rollover, record_wal_metrics
 from utils.batch_pipeline.go_engine import GO_STATUS_PREFIX as GO_BATCH_STATUS_PREFIX
 from utils.sync.go_batch_status import read_go_sync_job_status
 from database.account_deletion_marker import account_deletion_blocks_user_work
@@ -76,7 +77,7 @@ from models.sync_job_status import (
 )
 from routers.enrichment import enrichment_response
 from database import conversations as conversations_db
-from utils.conversations import end_checkpoint
+from utils.conversations import end_checkpoint, history_gate
 from utils.conversations import speaker_label_rerun as label_rerun
 from database import record_audio as record_audio_db
 from config import record_seal_rules as record_lease
@@ -353,6 +354,7 @@ router = APIRouter(route_class=MultipartMaxPartSizeRoute, dependencies=[Depends(
 router.include_router(coverage_router)
 router.include_router(shared_receipt_http.router)
 router.include_router(owner_cancel_router)
+router.include_router(audio_resend_router)  # Before ``/v2/sync-local-files/{job_id}``, which would match it.
 
 
 async def _renew_custody_lease(uid, conversation_id):
@@ -645,6 +647,7 @@ def precache_conversation_audio_endpoint(
         raise HTTPException(status_code=404, detail="Conversation not found")
     if conversation.get('is_locked', False):
         raise HTTPException(status_code=402, detail="A paid plan is required to access this conversation.")
+    history_gate.require_readable(uid, conversation)
 
     return sync_playback.precache_audio_files(
         uid,
@@ -676,6 +679,7 @@ def get_audio_signed_urls_endpoint(
         raise HTTPException(status_code=404, detail="Conversation not found")
     if conversation.get('is_locked', False):
         raise HTTPException(status_code=402, detail="A paid plan is required to access this conversation.")
+    history_gate.require_readable(uid, conversation)
 
     result = sync_playback.get_audio_signed_urls(
         uid, conversation_id, conversation.get('audio_files', []), conversation=conversation
@@ -749,6 +753,7 @@ def download_audio_file_endpoint(
         raise HTTPException(status_code=404, detail="Conversation not found")
     if conversation.get('is_locked', False):
         raise HTTPException(status_code=402, detail="A paid plan is required to access this conversation.")
+    history_gate.require_readable(uid, conversation)
 
     # An archived phone file is separate from the live playback timeline.
     if audio_file_id.startswith(record_wal_handoff.JOB_PREFIX):
@@ -1238,6 +1243,7 @@ async def sync_local_files_v2(
 
     byok_enabled = has_byok_keys()
 
+    measurement_clock = (request.headers.get('x-request-start-time'), upload_arrived_at) if request else None
     # Every gate above has answered. Most late uploads end in one certain 409: give it before staging and hashing.
     refusal = await early_session_conflict.refusal(
         qualifies=repair_identity is None
@@ -1256,6 +1262,7 @@ async def sync_local_files_v2(
         trailing_slack=SESSION_CLAIM_TRAILING_SLACK_SECONDS,
     )
     if refusal is not None:
+        record_wal_metrics.observe_phone_clock(measurement_clock)
         return refusal
 
     # Create job_id early so we have it for the directory
@@ -1485,7 +1492,7 @@ async def sync_local_files_v2(
             if archive_paths:
                 await run_blocking(sync_executor, delete_rejected_upload_archives, uid, job_id, archive_paths)
 
-        async def archive_originals(*, verified_cid: str | None = None):
+        async def archive_originals(*, verified_cid: str | None = None, hint_cid: str | None = None):
             nonlocal archive_paths
             if archive_paths is not None:
                 return
@@ -1501,6 +1508,8 @@ async def sync_local_files_v2(
                     'device_model': x_omi_device_model if isinstance(x_omi_device_model, str) else None,
                     'conversation_id': verified_cid or (conversation_id if isinstance(conversation_id, str) else None),
                     'sync_job_id': job_id,
+                    '_archive_content': content_id,
+                    '_archive_hint': hint_cid or verified_cid,
                 },
             )
 
@@ -1512,6 +1521,8 @@ async def sync_local_files_v2(
                 )
 
         async def annotate_coverage_wait(response: JSONResponse) -> None:
+            if recording_session_id:
+                await late_rollover.erase_left_behind(uid, paths, response)
             # Batch intake can discover a registered owner after the direct lookup
             # declined. Only an actual coverage wait from that owner carries proof.
             if response.status_code != 503 or not getattr(response, 'coverage_wait', False):
@@ -1593,10 +1604,30 @@ async def sync_local_files_v2(
                 None if future_capture or estimated_capture or retained_capture else recording_session_id
             ),
             before_coverage=archive_originals,
-            measurement_clock=(request.headers.get('x-request-start-time'), upload_arrived_at) if request else None,
+            measurement_clock=measurement_clock,
             audio_end_seconds=record_end,
             capture_claims=capture_claims,
             legacy_mode=legacy_mode,
+            late_admit=(
+                partial(
+                    accept_batch_upload,
+                    uid=uid,
+                    job_id=job_id,
+                    paths=paths,
+                    lane=lane_decision.lane.value,
+                    recording_age_seconds=lane_decision.maximum_age_seconds,
+                    source=source.value,
+                    should_lock=should_lock,
+                    conversation_id=None,
+                    client_device_id=client_device_context.client_device_id,
+                    client_platform=client_device_context.platform,
+                    byok_enabled=byok_enabled,
+                    allowance_claim=partial(go_session_intake.allowance_claim, claim_allowance, claim_period),
+                    policy=batch_policy,
+                )
+                if early_capture_received_at is None and capture_clock_policy is None
+                else None
+            ),
             **({'coverage_recovery_handle': coverage_recovery_handle} if coverage_recovery_handle else {}),
             # Only an exact, addressable upload can later prepare a grant. Never
             # treat a rejected recovery header as a fresh wait.
@@ -1770,7 +1801,7 @@ async def sync_local_files_v2(
             return record_response
 
         if session_pin is None:
-            await archive_originals()
+            await archive_originals(hint_cid=supplied_conversation_id)
 
         batch_attempted = False
         if record_response is RecordUploadRoute.BATCH:
@@ -2921,7 +2952,7 @@ async def _run_conversation_merge_job(payload: dict, task_retry_count: int):
 @router.post('/v2/cap-hold-recovery/sweep', include_in_schema=False)
 @read_origin('job:cap_hold_recovery')
 async def sweep_cap_hold_recovery(_retry_count: int = Depends(verify_cloud_tasks_oidc)):
-    return await cap_hold_redrive.sweep_with_journal()
+    return await cap_hold_redrive.sweep()
 
 
 @router.post('/v2/batch-census/run', include_in_schema=False)

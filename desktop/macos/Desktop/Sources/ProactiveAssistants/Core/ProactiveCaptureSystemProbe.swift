@@ -90,13 +90,14 @@ enum ProactiveCaptureSystemProbeReader {
     return nil
   }
 
-  /// Both window-server round trips, taken together and off the main actor.
+  /// One window-server round trip answers both questions, off the main actor. The list includes
+  /// desktop elements, which no share indicator is, so the extra rows cannot match.
   static func read(dockIsFrontmost: Bool) -> ProactiveCaptureSystemProbe {
     let windowList =
       CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]] ?? []
     return ProactiveCaptureSystemProbe(
       specialSystemMode: specialSystemMode(windowList: windowList, dockIsFrontmost: dockIsFrontmost),
-      isScreenShareActive: ConferencingApps.activeScreenSharePresent()
+      isScreenShareActive: ConferencingApps.hasShareIndicator(in: windowList)
     )
   }
 }

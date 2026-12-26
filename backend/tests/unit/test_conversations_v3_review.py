@@ -655,8 +655,9 @@ def test_projected_product_surfaces_exclude_recordings(monkeypatch, surface):
             'u', ['recording', 'hidden-talk'], include_transcript=False, firestore_client=client
         )
     elif surface == 'entity_page':
+        monkeypatch.setattr(entity_pages.store, 'client', lambda: client)
         monkeypatch.setattr(entity_pages.store, 'user', lambda uid: client.collection('users').document(uid))
-        result = list(entity_pages._entity_page_conversation_page('u').values())
+        result = list(entity_pages._entity_page_conversation_page('u')[0].values())
     else:
         result, _ = mcp_handlers.conversation_cards_page_core('u', limit=10, cursor_kind=surface)
     assert [r['id'] for r in result] == ['hidden-talk']
@@ -1118,6 +1119,7 @@ def _rotation_rows(successor, rotated=True):
     ('successor', 'now_after', 'continues'),
     [
         ({'status': 'in_progress'}, 200, True),  # still capturing, before the rotation cap
+        ({'status': 'in_progress', 'v3_owner_deleted': True}, 200, False),  # its owner deleted it meanwhile
         ({'status': 'in_progress'}, 150 + 255 + 1, False),  # live past the cap: it has heard no speech
         ({'status': 'processing', 'finished_at': AT + timedelta(seconds=300)}, 600, True),  # sealed, untranscribed
         ({'status': 'processing', 'finished_at': AT + timedelta(seconds=300)}, 300 + 901, False),  # bounded wait

@@ -4,6 +4,7 @@ import com.friend.ios.BleBatteryPoint
 import com.friend.ios.BleDeviceDiagnostics
 import com.friend.ios.BleDisconnectEvent
 import com.friend.ios.BleHostApi
+import com.friend.ios.FlutterError
 
 
 import android.app.Activity
@@ -252,6 +253,11 @@ class BleHostApiImpl(private val getActivity: () -> Activity?) : BleHostApi {
 
     override fun requestCompanionDeviceAssociation(deviceAddress: String, callback: (Result<String>) -> Unit) {
         Log.i(TAG, "requestCompanionDeviceAssociation: $deviceAddress")
+        // One question at a time: the first one's chooser could still open and answer for this one.
+        if (companionAssociationCallback != null) {
+            callback(Result.failure(FlutterError("busy", "Another association request is open", null)))
+            return
+        }
 
         val cm = companionManager ?: run {
             val activity = getActivity()
@@ -265,7 +271,19 @@ class BleHostApiImpl(private val getActivity: () -> Activity?) : BleHostApi {
         }
 
         companionAssociationCallback = callback
-        cm.associate(deviceAddress = deviceAddress)
+        cm.associate(deviceAddress = deviceAddress) { finishAssociation("") }
+    }
+
+    /** No chooser can open or answer once the activity is gone. */
+    fun onActivityDestroyed() {
+        companionManager?.cancelSearch()
+        finishAssociation("")
+    }
+
+    private fun finishAssociation(address: String) {
+        val callback = companionAssociationCallback
+        companionAssociationCallback = null
+        callback?.invoke(Result.success(address))
     }
 
     /**
@@ -279,15 +297,11 @@ class BleHostApiImpl(private val getActivity: () -> Activity?) : BleHostApi {
             return null
         }
 
-        val address = companionManager?.onActivityResult(requestCode, resultCode, data)
-        val cb = companionAssociationCallback
-        companionAssociationCallback = null
+        // Another screen's result must not answer for a chooser that is still open.
+        if (requestCode != OmiCompanionManager.COMPANION_REQUEST_CODE) return null
 
-        if (address != null) {
-            cb?.invoke(Result.success(address))
-        } else {
-            cb?.invoke(Result.success(""))
-        }
+        val address = companionManager?.onActivityResult(requestCode, resultCode, data)
+        finishAssociation(address ?: "")
         return address
     }
 }

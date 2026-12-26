@@ -58,6 +58,7 @@ export const USER_DATA_TABLES = [
   // these DELETEs, so they are deliberately absent (like rewind_frames_fts). DDL
   // lives in taskStore.ts, which dbWipe.test.ts's drift guard also scans.
   'action_items',
+  'task_pending_edits',
   'staged_tasks',
   'jit_trigger_mirror',
   'jit_fact_mirror',
@@ -98,6 +99,14 @@ function tableExists(d: WipeableDb, table: (typeof USER_DATA_TABLES)[number]): b
   )
 }
 
+let wipedAt = -Infinity
+
+/** Whether this recording started before the last wipe: it then belongs to the account that
+ *  left, and saving it now would show it to the next one. A chat has no recording to end. */
+export function startedBeforeWipe(c: { startedAt: number; kind?: string }): boolean {
+  return c.kind !== 'chat' && c.startedAt < wipedAt
+}
+
 /** Clear every user-data table in one transaction. Rolls back on any failure so a
  *  partial wipe can't leave one account's data behind while dropping another's. */
 export function wipeUserDataOn(d: WipeableDb): void {
@@ -115,4 +124,5 @@ export function wipeUserDataOn(d: WipeableDb): void {
     d.exec('ROLLBACK')
     throw e
   }
+  wipedAt = Date.now()
 }

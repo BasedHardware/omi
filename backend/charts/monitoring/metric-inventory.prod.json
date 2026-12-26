@@ -2270,6 +2270,7 @@
   ],
   "declared_metrics": [
     "omi:batch_gpu_auto_floor_peak",
+    "omi_listen_audio_hold_after_close_oldest_seconds",
     "omi_listen_session_audio_seconds_total",
     "omi_listen_background_stt_custody_faults_total",
     "omi_listen_background_stt_exposed_captures_total",
@@ -2542,6 +2543,8 @@
         "omi_go_batch_session_audio_oldest_owed_seconds",
         "omi_go_session_audio_purge_passes_total",
         "omi_go_session_audio_chunks_total",
+        "omi_batch_pipeline_privacy_post_window_overdue_seconds",
+        "omi_batch_pipeline_privacy_post_window_overdue_observed_at_seconds",
         "omi_stuck_people",
         "omi_stuck_people_observed_at_seconds",
         "omi_sync_second_audio_disagreements_total",

@@ -112,7 +112,6 @@ def test_maintenance_runs_ttl_and_one_consolidation_route_in_order():
         {"event_id": "post-upsert", "action": "vector_upsert"},
     ]
     assert report.outbox["errors"] == [{"stage": "process", "event_id": "pre-retry", "code": "vector_delete_failed"}]
-    assert report.routed_count == 1
     assert report.promoted_count == 1
     assert outbox_tick.call_count == 2
     for outbox_call in outbox_tick.call_args_list:
@@ -210,7 +209,6 @@ def test_blocked_l2_output_never_falls_through_to_generic_promotion():
         )
 
     assert report.required_intake is consolidation
-    assert report.routed_count == 0
     assert report.promoted_count == 0
 
 

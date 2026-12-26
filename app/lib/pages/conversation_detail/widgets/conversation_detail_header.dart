@@ -18,6 +18,7 @@ import 'package:omi/pages/conversation_detail/widgets/capture_recordings.dart';
 import 'package:omi/pages/conversation_detail/widgets/conversation_detail_chip.dart';
 import 'package:omi/pages/conversation_detail/widgets/conversation_entity_chips.dart';
 import 'package:omi/pages/conversations/conversation_action_analytics.dart';
+import 'package:omi/pages/conversations/home/home_model.dart' show isUnnamedUnfinishedRecording;
 import 'package:omi/pages/conversations/widgets/move_to_folder_sheet.dart';
 import 'package:omi/providers/conversations_v3_provider.dart';
 import 'package:omi/providers/folder_provider.dart';
@@ -129,28 +130,59 @@ class ConversationDetailHeader extends StatelessWidget {
     return ValueListenableBuilder<Map<String, DateTime>>(
       valueListenable: TranscriptionPendingConversations.ids,
       builder: (context, _, __) {
+        final transcriptTitle = transcriptFallbackTitle(conversation);
+        // An empty display shows the hint: "Listening" while the conversation awaits its name
+        // (always, with the reliability experiment title_at_end, until it ends).
+        String display(String stored) {
+          final canonical = TranscriptionPendingConversations.replacesTitle(conversation, title: stored) ||
+                  awaitsLiveTitle(conversation, title: stored) ||
+                  isUnnamedUnfinishedRecording(conversation, title: stored)
+              ? ''
+              : presentableConversationTitle(conversation, title: stored);
+          return v3?.endTitleFor(conversation.id, canonicalTitle: canonical) ?? canonical;
+        }
+
+        // While the summary is written, the first transcript words are no name, whether the server
+        // stored them as one or this page would fall back to them.
+        final naming = _isNaming(provider, conversation, v3: v3?.v3 ?? false);
+        bool unnamed(String stored) {
+          if (!naming || conversation.v3?.titleLocked == true) return false;
+          final shown = display(stored);
+          return shown.isEmpty || shown == transcriptTitle;
+        }
+
+        final early = provider.generatingTitle;
         return ConversationTitleField(
           focusNode: provider.titleFocusNode,
           controller: provider.titleController,
           style: titleStyle,
-          // An empty display shows the hint: "Listening" while the conversation awaits its name
-          // (always, with the reliability experiment title_at_end, until it ends).
-          displayText: (stored) {
-            final canonical = TranscriptionPendingConversations.replacesTitle(conversation, title: stored) ||
-                    awaitsLiveTitle(conversation, title: stored)
-                ? ''
-                : presentableConversationTitle(conversation, title: stored);
-            return v3?.endTitleFor(conversation.id, canonicalTitle: canonical) ?? canonical;
-          },
+          displayText: (stored) => early != null && unnamed(stored) ? early : display(stored),
+          generatingLabel: (stored) => early == null && unnamed(stored) ? context.l10n.summaryGeneratingTitle : null,
           // A hint shows only while the field is empty, so a live conversation's empty field reads
           // Listening even if the server named it during an edit that skipped the server title.
           hintText: conversation.v3?.tileState == ConversationTileState.live && !ended
               ? (paused ? context.l10n.conversationTab : context.l10n.listening)
-              : transcriptFallbackTitle(conversation) ??
-                  recordingFallbackTitle(conversation, context.l10n, dates: OmiDateFormat.of(context)),
+              : naming
+                  ? early ?? context.l10n.summaryGeneratingTitle
+                  : conversation.structured.title.isNotEmpty && isUnnamedUnfinishedRecording(conversation)
+                      ? unfinishedRecordingTitle(conversation, context.l10n, OmiDateFormat.of(context))
+                      : transcriptTitle ??
+                          recordingFallbackTitle(conversation, context.l10n, dates: OmiDateFormat.of(context)),
         );
       },
     );
+  }
+
+  /// Whether a summary being written may still name the conversation: the reader's own request, or
+  /// the server's after a v3 conversation ended.
+  bool _isNaming(ConversationDetailProvider provider, ServerConversation conversation, {required bool v3}) {
+    if (provider.isReprocessingOpenConversation) return true;
+    // A name that arrived stays up until the stored one replaces it, even once the stream is over.
+    if (!v3 || (provider.generatingTitle == null && (provider.liveSummarySettled || provider.processingReadsPaused))) {
+      return false;
+    }
+    final state = conversation.v3?.tileState;
+    return state == ConversationTileState.writing || (ended && state == ConversationTileState.live);
   }
 
   /// "Today 12:40 PM · 14m": when it started and how long it ran, the list row's length rule. A
@@ -275,8 +307,8 @@ class _PeopleAvatars extends StatelessWidget {
     if (glyphs.isEmpty) return const Icon(Icons.people_outline);
     Widget circle(int index) {
       final first = index == 0;
-      return Positioned(
-        left: index * _step,
+      return PositionedDirectional(
+        start: index * _step,
         child: Container(
           width: _diameter,
           height: _diameter,
@@ -290,6 +322,8 @@ class _PeopleAvatars extends StatelessWidget {
           ),
           child: Text(
             glyphs[index],
+            // The circle is a fixed 22pt.
+            textScaler: TextScaler.noScaling,
             style: OmiType.caption.copyWith(
               color: first ? OmiColors.onAccent : OmiColors.textPrimary,
               fontWeight: FontWeight.w700,
@@ -356,12 +390,7 @@ Future<void> showConversationFolderSheet(
     await folderProvider.loadFolders();
   }
   if (!context.mounted) return;
-  final newFolderId = await showMoveToFolderSheet(
-    context,
-    conversationId: conversation.id,
-    currentFolderId: currentFolderId,
-    move: false,
-  );
+  final newFolderId = await showMoveToFolderSheet(context, currentFolderId: currentFolderId);
   if (newFolderId == null || !context.mounted) return;
   // Update locally at once for instant feedback; a failed move puts the old folder back and says so.
   final detailProvider = context.read<ConversationDetailProvider>();

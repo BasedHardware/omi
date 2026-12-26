@@ -36,7 +36,7 @@ from utils.conversations.size_limit import (
     projected_size_bucket,
 )
 from utils.conversations.summary_delivery import rearm_on_revision_change
-from utils.conversations.v3 import sync_custody
+from utils.conversations.v3 import quiet_server, sync_custody
 from utils.conversations.v3.end_sides import ATTACH_KEY as END_CUTS_KEY, separated_by_end
 from utils.observability.fallback import record_fallback
 from utils.sync.size_telemetry import (
@@ -302,6 +302,8 @@ def assign_in_transaction(
     require_live_target = incoming.pop('_batch_require_live_target', False)
     redrive_target = incoming.pop('_batch_redrive_target', False)
     record_span = incoming.pop('_batch_replace_live', None)
+    record_target = redrive_target or record_span is not None
+    held_accepted_at = incoming.pop('_batch_held_accepted_at', None)
     # Reliability experiment end_open_conversation: the Ends around this unit's first speech (None when off).
     end_cuts = incoming.pop(END_CUTS_KEY, None)
     collection = user_ref.collection('conversations')
@@ -319,6 +321,11 @@ def assign_in_transaction(
                     decode(row)
                 except (transcript_pointer.TranscriptBlobAbsent, transcript_pointer.TranscriptShredded):
                     row = {**row, 'deleted': True, 'transcript_segments': [], 'transcript_segments_compressed': False}
+            survivor = (row or {}).get('transcript_corrections_moved_to')
+            if row and survivor and not row.get('deleted') and not (cid == initial_target_id and record_target):
+                # A merge has copied this row's words and will replace it. Words written now would go with it.
+                # A record target stays as it is: its `merging` status already makes the unit wait.
+                row = {**row, 'deleted': True, 'sync_merged_into': survivor}
             read[cid] = row
         return read[cid]
 
@@ -423,6 +430,7 @@ def assign_in_transaction(
         apply_idle_contribution(result, incoming, [current], survivors)
         if result.get('transcript_segments') != current.get('transcript_segments'):
             rearm_on_revision_change(current, result)
+            quiet_server.announce_new_words(result)
             if current.get('recording'):
                 # v3: the landing time commits with the appended speech.
                 result[SPEECH_LANDED_FIELD] = datetime.now(timezone.utc)
@@ -1212,9 +1220,11 @@ def assign_in_transaction(
         result.update(write_span(result, arrival_at=incoming.get('arrival_at')))
         if survivors or transfers:
             rearm_on_revision_change(current or {}, result)
+            quiet_server.announce_new_words(result)
             if result.get('recording'):
                 # v3: the landing time commits with the speech it describes.
                 result[SPEECH_LANDED_FIELD] = datetime.now(timezone.utc)
+                quiet_server.stamp_released_words(result, records, held_accepted_at)
         donor_updates = {cid: _donor_redirect_patch(raw, canonical) for cid, raw in matched.items() if cid != canonical}
         custody_donors = {
             row['id']: row

@@ -61,9 +61,16 @@ type Mutation struct {
 }
 
 // Connection contains the entire permitted provider projection for the status API.
+// The ids say where tasks go; null means nothing is chosen.
 type Connection struct {
-	AppKey    AppKey `json:"app_key"`
-	Connected bool   `json:"connected"`
+	AppKey        AppKey  `json:"app_key"`
+	Connected     bool    `json:"connected"`
+	WorkspaceGID  *string `json:"workspace_gid"`
+	ProjectGID    *string `json:"project_gid"`
+	TeamID        *string `json:"team_id"`
+	SpaceID       *string `json:"space_id"`
+	ListID        *string `json:"list_id"`
+	DefaultListID *string `json:"default_list_id"`
 }
 
 // Default is the selected app, even when it has no provider document.

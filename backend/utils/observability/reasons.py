@@ -499,6 +499,21 @@ class HeldRecoverySkipOutcome(StrEnum):
     NOT_PAID = 'not_paid'
 
 
+class HeldLiveGapOutcome(StrEnum):
+    """Whether the live lane that owns a refused held file already stored the same minutes."""
+
+    UNKNOWN = 'unknown'
+    COVERED = 'covered'
+    PARTLY = 'partly'
+    # Under 20% of the file: nobody has these words.
+    MISSING = 'missing'
+    NOT_CLOSED = 'not_closed'
+    GONE = 'gone'
+    ON_HOLD = 'on_hold'
+    # A partial or discarded recording, no stored-audio spans, or a failed read.
+    UNPROVEN = 'unproven'
+
+
 class TemporaryFileReason(StrEnum):
     """One attempt to protect or erase a chat voice message or an import archive that did not go the normal way."""
 
@@ -1545,6 +1560,17 @@ class ChatBudgetSynthesisReason(StrEnum):
     UNKNOWN = 'unknown'
     TURN_BUDGET = 'turn_budget'
     TOOL_BUDGET = 'tool_budget'
+
+
+class TranscriptRecallMissOutcome(StrEnum):
+    """``omi_chat_transcript_recall_miss_total{outcome}``: what was sent after a literal search missed."""
+
+    UNKNOWN = 'unknown'
+    ANSWERED_OTHER_EVIDENCE = 'answered_other_evidence'
+    HONEST_NOT_FOUND = 'honest_not_found'
+    UNKNOWN_SOURCE = 'unknown_source'
+    BLANKED_LINE = 'blanked_line'
+    FIXED_SENTENCE = 'fixed_sentence'
 
 
 def exception_class_name(value: object) -> str | None:

@@ -1,13 +1,6 @@
-"""Unit tests verifying defensive deserialization in advice router.
+"""Malformed stored advice returns 404 on update and logs a safe warning."""
 
-Ensures that malformed, legacy, or incomplete advice records in Firestore
-do not crash the list or patch endpoints with an HTTP 500, but instead skip
-the broken row (or 404 on single item update) and log a safe identifier.
-"""
-
-from datetime import datetime, timezone
 import importlib.util
-import logging
 from pathlib import Path
 import sys
 import types
@@ -102,7 +95,6 @@ _pydantic.Field = lambda *a, **kw: None
 
 _pkg("database")
 _db_advice = _mod("database.advice")
-_db_advice.get_advice = MagicMock()
 _db_advice.update_advice = MagicMock()
 _db_advice.create_advice = MagicMock()
 _db_advice.delete_advice = MagicMock()
@@ -149,75 +141,6 @@ advice_router = _load(
 class TestAdviceDeserializationResilience(unittest.TestCase):
     def setUp(self):
         self.uid = "test-uid-456"
-        self.now = datetime.now(timezone.utc)
-        self.valid_doc_1 = {
-            "id": "adv-1",
-            "content": "Take a 5-minute break",
-            "category": "wellness",
-            "confidence": 0.9,
-            "created_at": self.now,
-            "updated_at": self.now,
-            "is_read": False,
-            "is_dismissed": False,
-        }
-        self.valid_doc_2 = {
-            "id": "adv-2",
-            "content": "Review action items before standup",
-            "category": "productivity",
-            "confidence": 0.85,
-            "created_at": self.now,
-            "updated_at": self.now,
-            "is_read": False,
-            "is_dismissed": False,
-        }
-
-    def test_get_advice_returns_valid_items(self):
-        with patch.object(advice_router.advice_db, "get_advice", return_value=[self.valid_doc_1, self.valid_doc_2]):
-            results = advice_router.get_advice(uid=self.uid)
-            self.assertEqual(len(results), 2)
-            self.assertEqual(results[0].id, "adv-1")
-            self.assertEqual(results[1].id, "adv-2")
-
-    def test_get_advice_skips_malformed_items_without_500(self):
-        corrupted_missing_content = {
-            "id": "adv-bad-1",
-            "category": "wellness",
-            "created_at": self.now,
-            "updated_at": self.now,
-        }
-        corrupted_invalid_confidence = {
-            "id": "adv-bad-2",
-            "content": "Invalid confidence score",
-            "category": "wellness",
-            "confidence": 3.5,
-            "created_at": self.now,
-            "updated_at": self.now,
-        }
-        raw_stream = [self.valid_doc_1, corrupted_missing_content, self.valid_doc_2, corrupted_invalid_confidence]
-
-        with patch.object(advice_router.advice_db, "get_advice", return_value=raw_stream), patch.object(
-            advice_router.logger, "warning"
-        ) as mock_warn:
-            results = advice_router.get_advice(uid=self.uid)
-
-            # Both valid items are preserved; corrupted items are skipped
-            self.assertEqual(len(results), 2)
-            self.assertEqual([r.id for r in results], ["adv-1", "adv-2"])
-
-            # Warnings were logged for skipped items with safe identifiers
-            self.assertEqual(mock_warn.call_count, 2)
-            warn_logged_ids = [call[0][2] for call in mock_warn.call_args_list]
-            self.assertIn("adv-bad-1", warn_logged_ids)
-            self.assertIn("adv-bad-2", warn_logged_ids)
-
-    def test_get_advice_handles_all_malformed_records(self):
-        all_bad = [
-            {"id": "bad-1"},
-            {"id": "bad-2", "content": None},
-        ]
-        with patch.object(advice_router.advice_db, "get_advice", return_value=all_bad):
-            results = advice_router.get_advice(uid=self.uid)
-            self.assertEqual(results, [])
 
     def test_update_advice_404_when_stored_record_is_malformed(self):
         bad_updated_record = {

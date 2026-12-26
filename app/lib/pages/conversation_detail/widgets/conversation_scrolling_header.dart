@@ -4,6 +4,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/scheduler.dart';
 
+import 'package:omi/ui/ui.dart';
+
 /// The conversation page's title, facts and tabs scrolling away with the open tab's content
 /// (experimental design), instead of staying fixed above it.
 ///
@@ -105,9 +107,18 @@ class ConversationScrollingHeader extends StatelessWidget {
 /// no scrolling. Unpinned, its list leaves that space ([ConversationScrollingHeader.insetOf]). The
 /// widget keeps one shape either way, so the list under it keeps its place when a bar comes or goes.
 class ConversationScrollingHeaderPinned extends StatefulWidget {
-  const ConversationScrollingHeaderPinned({super.key, this.pinned = true, required this.child});
+  const ConversationScrollingHeaderPinned({
+    super.key,
+    this.pinned = true,
+    this.yieldsToLargeText = false,
+    required this.child,
+  });
 
   final bool pinned;
+
+  /// At the accessibility text sizes a held header leaves the lines no room, so it is held out of
+  /// sight instead until [pinned] ends.
+  final bool yieldsToLargeText;
   final Widget child;
 
   @override
@@ -118,26 +129,28 @@ class _ConversationScrollingHeaderPinnedState extends State<ConversationScrollin
   @override
   void initState() {
     super.initState();
-    if (widget.pinned) _resetOffset();
+    if (widget.pinned) _holdHeader();
   }
 
   @override
   void didUpdateWidget(ConversationScrollingHeaderPinned oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (widget.pinned && !oldWidget.pinned) _resetOffset();
+    if (widget.pinned && !oldWidget.pinned) _holdHeader();
   }
 
+  bool get _hidden => widget.yieldsToLargeText && isLargeText(context);
+
   // The page may have been scrolled before it became pinned.
-  void _resetOffset() {
+  void _holdHeader() {
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) context.findAncestorStateOfType<_TabOffsetReporterState>()?.reset();
+      if (mounted) context.findAncestorStateOfType<_TabOffsetReporterState>()?.hold(shown: !_hidden);
     });
   }
 
   @override
   Widget build(BuildContext context) {
     final pinned = widget.pinned;
-    final inset = pinned ? ConversationScrollingHeader.insetOf(context) : 0.0;
+    final inset = pinned && !_hidden ? ConversationScrollingHeader.insetOf(context) : 0.0;
     return NotificationListener<ScrollMetricsNotification>(
       onNotification: (_) => pinned,
       child: NotificationListener<ScrollNotification>(
@@ -163,7 +176,8 @@ class _TabOffsetReporter extends StatefulWidget {
 }
 
 class _TabOffsetReporterState extends State<_TabOffsetReporter> {
-  void reset() => widget.offset.value = 0;
+  /// The shift stops at the header's height, so any larger offset hides all of it.
+  void hold({required bool shown}) => widget.offset.value = shown ? 0 : double.maxFinite;
 
   void _report(ScrollMetrics metrics, int depth) {
     // The page's own list only: not a strip scrolling sideways, nor a list inside the list.

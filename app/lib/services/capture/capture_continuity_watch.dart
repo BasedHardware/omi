@@ -9,7 +9,6 @@ extension _CaptureContinuityWatch on CaptureController {
     if (_recordingDevice == null) {
       _continuityTimer?.cancel();
       _continuityTimer = null;
-      PendantJournal.instance.disconnect(this);
       // Resolves an open episode: no pendant, nothing to capture.
       _observeContinuity();
       return;

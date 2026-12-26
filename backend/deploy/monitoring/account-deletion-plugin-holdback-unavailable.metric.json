@@ -1,0 +1,24 @@
+{
+  "name": "account_deletion_plugin_holdback_unavailable",
+  "description": "Account deletion stopped because the plugin holdback list or deletion marker was missing, unreadable, or failed count/checksum integrity verification, or the periodic store health check failed.",
+  "filter": "resource.type=(\"cloud_run_revision\" OR \"k8s_container\") AND (textPayload =~ \"event=account_deletion_plugin_holdback_unavailable \" OR jsonPayload.message =~ \"event=account_deletion_plugin_holdback_unavailable \")",
+  "metricDescriptor": {
+    "metricKind": "DELTA",
+    "valueType": "INT64",
+    "unit": "1",
+    "labels": [
+      {
+        "key": "reason",
+        "valueType": "STRING"
+      },
+      {
+        "key": "source",
+        "valueType": "STRING"
+      }
+    ]
+  },
+  "labelExtractors": {
+    "reason": "REGEXP_EXTRACT(textPayload, \"reason=([a-z0-9_]+)\")",
+    "source": "REGEXP_EXTRACT(textPayload, \"source=([a-z0-9_]+)\")"
+  }
+}

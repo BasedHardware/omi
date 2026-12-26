@@ -20,6 +20,7 @@ from utils.speakers.person_pool import (
     voiceprint_fields,
 )
 from config.firestore_read_levers import lever_enabled
+import hashlib
 import uuid
 from database.fsr_read_cache import cache_writer, cached_read, memo, plane_id, ttl, user_snapshot, writing
 from collections.abc import Collection
@@ -48,11 +49,13 @@ from database.batch_account_authority import (
     write_account_authority,
 )
 from database.conversation_effect_fence import (
+    AccountUnavailable,
     ConversationEffectFenced,
     ConversationEffectSource,
     ProfileConversationInput,
     require_active_account,
 )
+from database.live_account_writes import merge_user_row, set_for_account, write_projected_user_row
 from database.account_deletion_policy import (
     ACCOUNT_DELETION_GRACE_STATUS,
     ACCOUNT_DELETION_HOLD_BLOCKED_STATUS,
@@ -76,7 +79,6 @@ from database.batch_privacy_masked_writes import masked_writes_enabled
 from database.batch_go_privacy import (
     legacy_projection_enabled,
     push_owner_privacy,
-    write_user_with_projection,
 )
 from google.api_core.exceptions import NotFound
 from database.firestore_tier_context import invalidate_subscription, observe_subscription
@@ -223,11 +225,8 @@ def record_client_device(
         if label:
             updates['label'] = label
 
-        snapshot = doc_ref.get(**_request_deadline_firestore_kwargs())
-        if not snapshot.exists:
-            updates['first_seen_at'] = now
-
-        doc_ref.set(updates, merge=True, **_request_deadline_firestore_kwargs())
+        _request_deadline_firestore_kwargs()  # Skips the write once the request's budget is spent.
+        set_for_account(uid, doc_ref, updates, client=db, merge=True, first_write={'first_seen_at': now}, attempts=1)
     except Exception as e:  # noqa: BLE001
         logger.warning("record_client_device failed for uid=%s: %s", uid, e)
 
@@ -289,7 +288,8 @@ def record_user_platform(uid: str, raw_platform: Optional[str]) -> None:
                 return
             except NotFound:
                 pass  # Deleted since the read: fall through to the upsert.
-        user_ref.set(updates, merge=True, **_request_deadline_firestore_kwargs())
+        _request_deadline_firestore_kwargs()  # Skips the write once the request's budget is spent.
+        merge_user_row(uid, updates, client=db, attempts=1)
     except Exception as e:  # noqa: BLE001
         logger.warning("record_user_platform failed for uid=%s: %s", uid, e)
 
@@ -317,7 +317,7 @@ def get_user_store_recording_permission(uid: str):
 
 def set_user_store_recording_permission(uid: str, value: bool):
     if legacy_projection_enabled():
-        write_user_with_projection(get_data_plane_firestore_client(), uid, {'store_recording_permission': value})
+        write_projected_user_row(get_data_plane_firestore_client(), uid, {'store_recording_permission': value})
         return
     user_ref = db.collection('users').document(uid)
     user_ref.update({'store_recording_permission': value})
@@ -401,8 +401,8 @@ def set_paywall_test_arm(uid: str, test: str, record: dict, *, firestore_client=
 
 
 def set_user_cancellation_feedback(uid: str, reason: str, reason_details: Optional[str] = None):
-    user_ref = db.collection('users').document(uid)
-    user_ref.set(
+    merge_user_row(
+        uid,
         {
             'cancellation_feedback': {
                 'reason': reason,
@@ -410,7 +410,7 @@ def set_user_cancellation_feedback(uid: str, reason: str, reason_details: Option
                 'timestamp': datetime.now(timezone.utc),
             }
         },
-        merge=True,
+        client=db,
     )
 
 
@@ -458,7 +458,8 @@ def is_byok_active(uid: str, *, firestore_client: Any | None = None, user_data: 
 
 
 @transactional
-def _set_byok_active_transaction(transaction, user_ref, fingerprints: dict):
+def _set_byok_active_transaction(transaction, client, user_ref, fingerprints: dict):
+    require_active_account(transaction, client, user_ref.id)
     snapshot = user_ref.get(transaction=transaction)
     data = snapshot.to_dict() or {}
     byok = data.get('byok') or {}
@@ -486,13 +487,13 @@ def _set_byok_active_transaction(transaction, user_ref, fingerprints: dict):
 def set_byok_active(uid: str, fingerprints: dict):
     client = get_data_plane_firestore_client()
     user_ref = client.collection('users').document(uid)
-    _set_byok_active_transaction(client.transaction(), user_ref, fingerprints)
+    _set_byok_active_transaction(client.transaction(), client, user_ref, fingerprints)
 
 
 @cache_writer('subscription_cache')
 def clear_byok_active(uid: str):
-    user_ref = get_data_plane_firestore_client().collection('users').document(uid)
-    user_ref.set(
+    merge_user_row(
+        uid,
         {
             'byok': {
                 'active': False,
@@ -500,7 +501,7 @@ def clear_byok_active(uid: str):
                 'last_seen_at': datetime.now(timezone.utc),
             }
         },
-        merge=True,
+        client=get_data_plane_firestore_client(),
     )
 
 
@@ -810,6 +811,24 @@ def clear_late_agent_vm_cleanup(uid: str, vm_name: str) -> None:
     pending = (snapshot.to_dict() or {}).get('late_agent_vm_cleanup') if snapshot.exists else None
     if isinstance(pending, dict) and pending.get('vmName') == vm_name:
         doc_ref.update({'late_agent_vm_cleanup': firestore.DELETE_FIELD})
+
+
+def get_pending_chat_provider_files(uid: str) -> list[str]:
+    """Ids of chat files an earlier wipe attempt could not delete at the provider."""
+    snapshot = account_deletion_document(uid).get()
+    data = (snapshot.to_dict() or {}) if snapshot.exists else {}
+    return [str(file_id) for file_id in data.get('pending_chat_provider_files') or []]
+
+
+@cache_writer('deletion_marker_cache')
+def set_pending_chat_provider_files(uid: str, file_ids: list[str]) -> None:
+    """Keep those ids on the deletion record; an empty list lets the wipe complete."""
+    client = account_deletion_firestore_client()
+    merge_account_authority(
+        client,
+        account_deletion_document(uid, firestore_client=client),
+        {'pending_chat_provider_files': file_ids or firestore.DELETE_FIELD},
+    )
 
 
 @transactional
@@ -1804,20 +1823,6 @@ def delete_user_data(uid: str, *, preserved_plugin_app_ids: Collection[str] | No
 # **************************************
 
 
-def set_conversation_summary_rating_score(uid: str, conversation_id: str, value: int):
-    doc_id = document_id_from_seed('memory_summary' + conversation_id)
-    db.collection('analytics').document(doc_id).set(
-        {
-            'id': doc_id,
-            'memory_id': conversation_id,
-            'uid': uid,
-            'value': value,
-            'created_at': datetime.now(timezone.utc),
-            'type': 'memory_summary',
-        }
-    )
-
-
 def get_conversation_summary_rating_score(conversation_id: str):
     doc_id = document_id_from_seed('memory_summary' + conversation_id)
     doc_ref = db.collection('analytics').document(doc_id)
@@ -2379,9 +2384,9 @@ def _set_protection_and_purge(uid: str, patch: dict, operation_id: str | None) -
 
     if not account_authority_writer_enabled():
         if legacy_projection_enabled():
-            write_user_with_projection(get_data_plane_firestore_client(), uid, patch, merge=True)
+            write_projected_user_row(get_data_plane_firestore_client(), uid, patch, merge=True)
         else:
-            db.collection('users').document(uid).set(patch, merge=True)
+            merge_user_row(uid, patch, client=db)
         purge_batch_owner(uid, reason='data_protection')
         return
 
@@ -2426,7 +2431,7 @@ def finalize_migration(uid: str, target_level: str, *, operation_id: str | None 
     patch = {'data_protection_level': target_level, 'migration_status': firestore.DELETE_FIELD}
     if not account_authority_writer_enabled():
         if legacy_projection_enabled():
-            write_user_with_projection(get_data_plane_firestore_client(), uid, patch)
+            write_projected_user_row(get_data_plane_firestore_client(), uid, patch)
         else:
             db.collection('users').document(uid).update(patch)
         return
@@ -2505,8 +2510,7 @@ def set_user_language_preference(uid: str, language: str) -> None:
         uid: User ID
         language: Language code (e.g., 'en', 'vi')
     """
-    user_ref = db.collection('users').document(uid)
-    user_ref.set({'language': language}, merge=True)
+    merge_user_row(uid, {'language': language}, client=db)
     invalidate(_USER_LANGUAGE_CACHE, uid)
     invalidate(_USER_TRANSCRIPTION_PREFS_CACHE, uid)
 
@@ -2614,44 +2618,14 @@ def get_backend_onboarding_admission(uid: str, *, firestore_client: Any = None) 
         return None
 
 
-def is_backend_onboarding_admitted(uid: str, *, firestore_client: Any = None) -> bool:
-    """Read the server-owned admission without trusting any listen query flag."""
-
-    return get_backend_onboarding_admission(uid, firestore_client=firestore_client) is not None
-
-
 def set_user_onboarding_state(uid: str, onboarding_data: dict, *, firestore_client: Any = None) -> None:
     """Merge only submitted fields; concurrent updates must not replay stale state."""
     if not onboarding_data:
         return
     client = firestore_client if firestore_client is not None else get_firestore_client()
-    user_ref = client.collection('users').document(uid)
-    user_ref.set({'onboarding': onboarding_data}, merge=[f'onboarding.{field}' for field in onboarding_data])
-
-
-def _s4_subscription_read(uid: str, variant: str, fetch) -> Subscription:
-    # Preserve the original object/observation semantics with both levers off.
-    if not lever_enabled('subscription_cache', uid) and not lever_enabled('request_read_dedupe', uid):
-        return fetch()
-
-    def payload():
-        return fetch().model_dump()
-
-    data = memo(
-        uid,
-        ('subscription', variant),
-        lambda: cached_read(
-            'subscription_cache',
-            uid,
-            variant,
-            payload,
-            seconds=ttl('FSR_SUBSCRIPTION_TTL_SECONDS', 60),
-            validate=lambda value: parse_payload_strict(Subscription, value, document_path=f'users/{uid}'),
-        ),
+    merge_user_row(
+        uid, {'onboarding': onboarding_data}, client=client, merge=[f'onboarding.{field}' for field in onboarding_data]
     )
-    subscription = parse_payload_strict(Subscription, data, document_path=f'users/{uid}')
-    observe_subscription(uid, subscription)
-    return subscription
 
 
 def get_user_subscription(uid: str, *, firestore_client: Any | None = None, read_only: bool = False) -> Subscription:
@@ -2928,7 +2902,7 @@ def set_user_location_context_consent(
         )
 
     client = firestore_client or get_firestore_client()
-    client.collection('users').document(uid).set({'location_context_consent': consent.model_dump()}, merge=True)
+    merge_user_row(uid, {'location_context_consent': consent.model_dump()}, client=client)
     if not enabled:
         try:
             delete_cached_user_geolocation(uid)
@@ -3066,7 +3040,7 @@ def get_task_integrations(uid: str) -> dict:
 
     integrations = {}
     for doc in integrations_ref.stream():
-        integrations[doc.id] = doc.to_dict()
+        integrations[doc.id] = _own_connection(uid, doc.id, doc.to_dict())
 
     return integrations
 
@@ -3087,28 +3061,140 @@ def get_task_integration(uid: str, app_key: str) -> Optional[dict]:
     doc = integration_ref.get()
 
     if doc.exists:
-        return doc.to_dict()
+        return _own_connection(uid, app_key, doc.to_dict())
     return None
 
 
-def set_task_integration(uid: str, app_key: str, data: dict) -> None:
+# Everything that lets Omi act as one sign-in. A new sign-in replaces all of it.
+TASK_INTEGRATION_CREDENTIALS = ('access_token', 'refresh_token', 'expires_at')
+
+
+def _credential_marks(data: dict) -> list[str]:
+    tokens = (data.get('access_token'), data.get('refresh_token'))
+    return [hashlib.sha256(token.encode()).hexdigest() if isinstance(token, str) else '' for token in tokens]
+
+
+def own_credentials(stored: dict) -> dict:
+    """
+    The connection, or one that needs a new sign-in when its tokens were not stored for this one.
+
+    A server from before sign-ins had an id stores a late refresh, or somebody's next sign-in, over whatever
+    is there. It leaves ``credential_marks`` as they were. Whose tokens those are cannot be told any more, so
+    none of them is used and nothing started with the old sign-in may write here.
+    """
+    marks = stored.get('credential_marks')
+    if marks is None or marks == _credential_marks(stored):
+        return stored
+    unclear = (*TASK_INTEGRATION_CREDENTIALS, 'connection_id')
+    return {**{name: value for name, value in stored.items() if name not in unclear}, 'connected': False}
+
+
+def _own_connection(uid: str, app_key: str, stored: dict) -> dict:
+    """The connection as ``own_credentials`` leaves it; one it withdraws is stored as not connected.
+
+    The Go status reads the stored ``connected`` and no token, so it cannot tell by itself.
+    """
+    own = own_credentials(stored)
+    if stored.get('connected') and not own.get('connected'):
+        try:
+            update_task_integration_sign_in(uid, app_key, own, {'connected': False})
+        except AccountUnavailable:
+            pass  # The account is being deleted: nothing more is stored, and the read still answers.
+    return own
+
+
+def set_task_integration(uid: str, app_key: str, data: dict) -> bool:
     """
     Save or update a task integration connection.
+
+    A save that brings an access token is a new sign-in: it gets its own ``connection_id``, and the same
+    write drops every credential of the sign-in it replaces. What a refresh or a refused call says goes
+    through ``update_task_integration_sign_in`` instead.
+
+    Any other save only changes a connection that is there. The phone sends ``connected: true`` along with a
+    list choice, and that may arrive after the app was removed or refused. Apple Reminders has no sign-in.
 
     Args:
         uid: User ID
         app_key: Task integration app key (e.g., 'asana', 'todoist')
         data: Connection details to save
+
+    Returns:
+        False when there is no connection to change
+
+    Raises:
+        ValueError: the data replaces only a part of the credentials
     """
+    if data.get('access_token'):
+        data['connection_id'] = uuid.uuid4().hex
+        data.update({name: firestore.DELETE_FIELD for name in TASK_INTEGRATION_CREDENTIALS if not data.get(name)})
+        data['credential_marks'] = _credential_marks(data)
+    elif any(name in data for name in TASK_INTEGRATION_CREDENTIALS):
+        raise ValueError('a sign-in needs its access token')
+    connects = bool(data.get('access_token')) or app_key == 'apple_reminders'
+    if not connects and data.get('connected'):
+        del data['connected']
+    if 'connected' in data:
+        # What the person chose. No refresh that is still on its way may change it.
+        data['sign_in_refused'] = False
     user_ref = db.collection('users').document(uid)
     integration_ref = user_ref.collection('task_integrations').document(app_key)
 
-    # Add timestamp
     data['updated_at'] = datetime.now(timezone.utc)
-    if not integration_ref.get().exists:
-        data['created_at'] = datetime.now(timezone.utc)
+    if connects:
+        set_for_account(
+            uid, integration_ref, data, client=db, merge=True, first_write={'created_at': data['updated_at']}
+        )
+        return True
 
-    integration_ref.set(data, merge=True)
+    @transactional
+    def change(transaction) -> bool:
+        require_active_account(transaction, db, uid)
+        if not integration_ref.get(transaction=transaction).exists:
+            return False
+        transaction.update(integration_ref, data)
+        return True
+
+    return run_transactional(db, change, transient=True)
+
+
+def update_task_integration_sign_in(uid: str, app_key: str, started: dict, update: dict) -> Optional[dict]:
+    """
+    Save what a token refresh or a refused call says about the sign-in it started with.
+
+    Args:
+        uid: User ID
+        app_key: Task integration app key
+        started: The connection as it was read before the call
+        update: New credentials, or ``{'connected': False}`` when the app refused the old ones
+
+    Returns:
+        The connection to go on with: with ``update``, or as another refresh of the same sign-in left it
+        first. None when the person signed in again, disconnected or was signed out since; nothing is saved.
+    """
+    integration_ref = db.collection('users').document(uid).collection('task_integrations').document(app_key)
+
+    @transactional
+    def save(transaction) -> Optional[dict]:
+        require_active_account(transaction, db, uid)
+        snapshot = integration_ref.get(transaction=transaction)
+        stored = own_credentials(snapshot.to_dict()) if snapshot.exists else None
+        if not stored or stored.get('connection_id') != started.get('connection_id'):
+            return None
+        refused = update.get('connected') is False
+        if stored.get('connected') is False and started.get('connected') is not False:
+            # Another refresh was refused because this one had used the token up. Only a disconnect stands.
+            if refused or not stored.get('sign_in_refused'):
+                return None
+        if any(stored.get(name) != started.get(name) for name in TASK_INTEGRATION_CREDENTIALS):
+            return stored
+        fields = {**update, 'sign_in_refused': refused, 'updated_at': datetime.now(timezone.utc)}
+        if stored.get('connection_id'):
+            fields['credential_marks'] = _credential_marks({**stored, **fields})
+        transaction.update(integration_ref, fields)
+        return {**stored, **fields}
+
+    return save(db.transaction())
 
 
 def delete_task_integration(uid: str, app_key: str) -> bool:
@@ -3174,8 +3260,7 @@ def set_default_task_integration(uid: str, app_key: str) -> None:
         uid: User ID
         app_key: Task integration app key to set as default
     """
-    user_ref = db.collection('users').document(uid)
-    user_ref.set({'default_task_integration': app_key}, merge=True)
+    merge_user_row(uid, {'default_task_integration': app_key}, client=db)
 
 
 # **************************************
@@ -3203,7 +3288,7 @@ def get_integration(uid: str, app_key: str) -> Optional[dict]:
     return None
 
 
-def set_integration(uid: str, app_key: str, data: dict) -> None:
+def set_integration(uid: str, app_key: str, data: dict, *, during_grace: bool = False) -> None:
     """
     Save or update an integration connection.
 
@@ -3211,16 +3296,21 @@ def set_integration(uid: str, app_key: str, data: dict) -> None:
         uid: User ID
         app_key: Integration app key (e.g., 'google_calendar', 'whoop')
         data: Connection details to save
+        during_grace: Keep a refreshed token of an existing connection while the owner can still cancel a deletion
     """
     user_ref = db.collection('users').document(uid)
     integration_ref = user_ref.collection('integrations').document(app_key)
 
-    # Add timestamp
     data['updated_at'] = datetime.now(timezone.utc)
-    if not integration_ref.get().exists:
-        data['created_at'] = datetime.now(timezone.utc)
-
-    integration_ref.set(data, merge=True)
+    set_for_account(
+        uid,
+        integration_ref,
+        data,
+        client=db,
+        merge=True,
+        during_grace=during_grace,
+        first_write={'created_at': data['updated_at']},
+    )
 
 
 def delete_integration(uid: str, app_key: str) -> bool:

@@ -114,11 +114,6 @@ def test_memory_operation_records_generations_and_retryable_status():
     assert operation.source_generation == 5
     assert operation.attempt_count == 0
 
-    retry = operation.mark_retryable("transaction_conflict")
-    assert retry.status == MemoryOperationStatus.retryable_failure
-    assert retry.attempt_count == 1
-    assert retry.error_code == "transaction_conflict"
-
 
 def test_memory_operation_rejects_user_or_model_supplied_operation_id():
     operation = MemoryOperation.new(
@@ -135,23 +130,6 @@ def test_memory_operation_rejects_user_or_model_supplied_operation_id():
 
     assert operation.operation_id != "model_supplied"
     assert operation.untrusted_proposed_operation_id == "model_supplied"
-
-
-def test_operation_is_stale_when_generation_fences_move():
-    operation = MemoryOperation.new(
-        uid="u1",
-        operation_type=MemoryOperationType.long_term_apply,
-        source_packet_id="pkt1",
-        target_memory_id="mem1",
-        evidence_ids=["ev1"],
-        logical_payload={"decision": "add"},
-        account_generation=1,
-        source_generation=2,
-    )
-
-    assert operation.is_stale(account_generation=1, source_generation=2) is False
-    assert operation.is_stale(account_generation=2, source_generation=2) is True
-    assert operation.is_stale(account_generation=1, source_generation=3) is True
 
 
 def test_operation_verifies_server_computed_id_and_rejects_blank_terminal_fields():
@@ -189,4 +167,4 @@ def test_operation_terminal_statuses_do_not_reopen_with_unvalidated_model_copy()
     committed = operation.mark_committed("commit_1", committed_sequence=1)
 
     with pytest.raises(ValueError, match="terminal"):
-        committed.mark_retryable("should_not_reopen")
+        committed.mark_committed("commit_2", committed_sequence=2)

@@ -164,7 +164,7 @@ the budget silently stopped blocking the moment the suite ran in one parallel se
 failure fails no individual test, it also prints a `BACKEND-UNIT-FAILED-FILE <path>` line that `test.sh` reads so
 the rerun list still names the file.
 
-Genuinely non-unit tests (real `asyncio` sleeps, network/Redis, stress, codebase-wide greps, full-app
+Genuinely non-unit tests (real `asyncio` sleeps, network/Redis, stress, codebase-wide greps over the CPU budget, full-app
 wiring, per-test fresh module reload) must be marked `@pytest.mark.slow` / `@pytest.mark.integration` so they
 leave the PR lane (`not integration and not slow`) rather than being allowlisted.
 
@@ -175,8 +175,9 @@ hour, because nothing ran the pin. If you mark a **guardrail** `slow` — a code
 an exact-set pin — add its file to `tests/slow_guardrail_manifest.txt` so
 `scripts/run-slow-guardrails-ci.sh` runs it. That lane is unselected and unconditional by design: a check
 whose job is to notice a change nobody anticipated cannot be gated on the change set that triggered the run.
-It runs on in-scope merge groups, main pushes and nightly, not on pull requests, so run that script yourself
-when a change could trip a guardrail; otherwise the merge queue reports it.
+It runs on in-scope merge groups and nightly, not on pull requests, so a failure there ejects the pull request from
+the queue. A guardrail whose tests each fit the fast-unit budget does not belong in it: leave the marker off and add
+the source it reads to `SOURCE_GUARD_TESTS` in `scripts/select_backend_unit_tests.py`, so its pull request fails.
 Stress and network tests still belong in `slow` with no manifest entry.
 
 ## Asana project chooser regression

@@ -13316,7 +13316,7 @@ class AppLocalizationsVi extends AppLocalizations {
   String get paywallTrialSlideSpeakersTitle => 'Tên người nói, tự động nhận diện';
 
   @override
-  String get paywallTrialSlideAskTitle => 'Hỏi Unlimited, trong mọi cuộc trò chuyện';
+  String get paywallTrialSlideAskTitle => '1.000 câu hỏi mỗi tháng, trong mọi cuộc trò chuyện';
 
   @override
   String get paywallTrialBubbleFollowUp => 'Soạn email theo dõi từ cuộc họp này.';
@@ -13361,7 +13361,7 @@ class AppLocalizationsVi extends AppLocalizations {
   String get paywallTrialProofLabel => 'Mọi người nói gì';
 
   @override
-  String get paywallTrialFeatureAsk => 'Unlimited Ask Omi';
+  String get paywallTrialFeatureAsk => '1.000 câu hỏi cho Omi mỗi tháng';
 
   @override
   String get paywallTrialBilledMonthly => 'Thanh toán hàng tháng';
@@ -14207,25 +14207,16 @@ class AppLocalizationsVi extends AppLocalizations {
   String get processingPaused => 'Đã tạm dừng xử lý. Bạn đã đạt giới hạn tháng này.';
 
   @override
-  String get processingStored =>
-      'Bản ghi âm và bản chép lời của bạn đã được lưu. Các bản ghi đang chờ sẽ tiếp tục chờ cho đến khi bạn chọn xử lý.';
+  String get processingStored => 'Bản ghi âm của bạn đã được lưu để xử lý sau.';
 
   @override
-  String processingWaiting(String duration, String percent) {
-    return '$duration đang chờ · Xử lý ngay dùng khoảng $percent% hạn mức tháng này';
-  }
-
-  @override
-  String processingEstimate(String hours, String percent) {
-    return 'Khoảng $hours giờ xử lý · $percent% hạn mức tháng này.';
+  String processingEstimate(String duration, String percent) {
+    return '$duration, $percent% thời gian của tháng này.';
   }
 
   @override
   String get processingNewestFirst =>
       'Chúng tôi sẽ xử lý các bản ghi mới nhất trước, trong hạn mức còn lại. Phần còn lại sẽ tiếp tục chờ.';
-
-  @override
-  String get processingAction => 'Xử lý bản ghi đang chờ';
 
   @override
   String get processingProgress => 'Đang xử lý các bản ghi đang chờ của bạn…';
@@ -17856,6 +17847,21 @@ class AppLocalizationsVi extends AppLocalizations {
   String get playRestoreUnavailableTitle => 'Khôi phục chưa hoàn tất';
 
   @override
+  String get summaryReadingTranscript => 'Đang đọc bản chép lời…';
+
+  @override
+  String get summaryGeneratingTitle => 'Đang tạo tiêu đề…';
+
+  @override
+  String get summarySafeToLeave => 'Chạy trong nền · có thể rời trang an toàn';
+
+  @override
+  String get summaryStageTranscriptReady => 'Bản chép lời đã sẵn sàng';
+
+  @override
+  String get summaryStageTitleAndActionItems => 'Tiêu đề & việc cần làm';
+
+  @override
   String get freePlanPhoneOnlyDesc =>
       'Gói miễn phí của bạn chép lời trên điện thoại. Nâng cấp để chép lời trên đám mây.';
 
@@ -17942,16 +17948,8 @@ class AppLocalizationsVi extends AppLocalizations {
       'Nâng cấp để có bản chép lời trên đám mây theo thời gian thực và nhãn người nói, không cần chờ sạc.';
 
   @override
-  String get leadAgentTitle => 'Agent chính';
-
-  @override
-  String leadAgentDescription(String name) {
-    return 'Chạm vào Pendant và nói. $name sẽ nhận được những gì bạn nói và trả lời trong cuộc trò chuyện riêng của nó.';
-  }
-
-  @override
   String leadAgentNeedsSetup(String name) {
-    return '$name chưa thiết lập giọng nói. Hãy sao chép prompt này và dán cho $name. Mọi thứ bạn nói trước đó sẽ đợi nó.';
+    return '$name chưa thiết lập giọng nói. Hãy sao chép lời nhắc này và dán cho $name để nó có thể trả lời nút trên mặt dây của bạn.';
   }
 
   @override
@@ -17985,65 +17983,66 @@ class AppLocalizationsVi extends AppLocalizations {
   }
 
   @override
-  String get personaSourcesTitle => 'Let Your Persona Use Private Data?';
+  String get personaSourcesTitle => 'Để persona của bạn dùng dữ liệu riêng tư?';
 
   @override
-  String get personaSourcesPublishTitle => 'Make Your Persona Public?';
+  String get personaSourcesPublishTitle => 'Đặt persona của bạn ở chế độ công khai?';
 
   @override
   String personaSourcesPublicBody(String name) {
-    return '“$name” is public. People who chat with it can learn from anything it uses.';
+    return '“$name” đang ở chế độ công khai. Những người trò chuyện với nó có thể học từ mọi thứ nó sử dụng.';
   }
 
   @override
-  String get personaSourcesNow => 'Right now that can include your private memories and recent conversations.';
+  String get personaSourcesNow =>
+      'Hiện tại điều đó có thể bao gồm kỷ niệm riêng tư và các cuộc trò chuyện gần đây của bạn.';
 
   @override
   String personaSourcesPublishBody(String name) {
-    return 'Once “$name” is public, people who chat with it can learn from anything it uses. Choose what that is.';
+    return 'Khi “$name” ở chế độ công khai, những người trò chuyện với nó có thể học từ mọi thứ nó sử dụng. Hãy chọn xem đó là những gì.';
   }
 
   @override
-  String get personaSourcesPublicOnly => 'Use Public Data Only';
+  String get personaSourcesPublicOnly => 'Chỉ dùng dữ liệu công khai';
 
   @override
   String get personaSourcesPublicOnlyDetail =>
-      'Only memories set to public and your connected X posts. Omi rewrites your persona and its description to match.';
+      'Chỉ gồm những kỷ niệm được đặt thành công khai và các bài đăng X đã kết nối của bạn. Omi sẽ viết lại persona và mô tả của nó cho khớp.';
 
   @override
-  String get personaSourcesAllow => 'Allow Private Data';
+  String get personaSourcesAllow => 'Cho phép dữ liệu riêng tư';
 
   @override
   String get personaSourcesAllowDetail =>
-      'Also your private memories and recent conversations. Other people may find out what\'s in them.';
+      'Cả kỷ niệm riêng tư và các cuộc trò chuyện gần đây của bạn. Người khác có thể biết bên trong có những gì.';
 
   @override
   String get personaSourcesLater =>
-      'Nothing changes until you choose. You can answer or change this in Settings, under Data & Privacy.';
+      'Mọi thứ sẽ không đổi cho đến khi bạn chọn. Bạn có thể trả lời hoặc thay đổi trong Cài đặt, dưới mục Dữ liệu & Quyền riêng tư.';
 
   @override
-  String get personaSourcesChangeLater => 'You can change this later in Settings, under Data & Privacy.';
+  String get personaSourcesChangeLater => 'Bạn có thể thay đổi sau trong Cài đặt, dưới mục Dữ liệu & Quyền riêng tư.';
 
   @override
-  String get personaSourcesSavedPublicOnly => 'Saved. Omi is rewriting your persona.';
+  String get personaSourcesSavedPublicOnly => 'Đã lưu. Omi đang viết lại persona của bạn.';
 
   @override
-  String get personaSourcesSavedAllowed => 'Saved. Your persona can use private data.';
+  String get personaSourcesSavedAllowed => 'Đã lưu. Persona của bạn có thể dùng dữ liệu riêng tư.';
 
   @override
-  String get personaSourcesSetting => 'Public Persona';
+  String get personaSourcesSetting => 'Persona công khai';
 
   @override
-  String get personaSourcesSettingDetail => 'What people can learn from your persona';
+  String get personaSourcesSettingDetail => 'Những gì mọi người có thể học từ persona của bạn';
 
   @override
-  String get personaSourcesStatePublicOnly => 'Uses public memories and X posts only';
+  String get personaSourcesStatePublicOnly => 'Chỉ dùng kỷ niệm công khai và bài đăng X';
 
   @override
-  String get personaSourcesStateAllowed => 'Can use private memories and conversations';
+  String get personaSourcesStateAllowed => 'Có thể dùng kỷ niệm riêng tư và các cuộc trò chuyện';
 
   @override
-  String get personaSourcesStateUnanswered => 'Not chosen yet. Can use recent conversations';
+  String get personaSourcesStateUnanswered => 'Chưa chọn. Có thể dùng các cuộc trò chuyện gần đây';
 
   @override
   String get freshNoOmiGetOne => 'Chưa có Omi? Mua ngay';
@@ -18253,4 +18252,165 @@ class AppLocalizationsVi extends AppLocalizations {
 
   @override
   String get doubleTapAskOmi => 'Hỏi Omi (đã tắt thao tác chạm một lần)';
+
+  @override
+  String get memoryOnlyYouCanSee => 'Only you can see this';
+
+  @override
+  String get summaryEditChanged =>
+      'Bản tóm tắt đã thay đổi nên chỉnh sửa của bạn chưa được lưu. Nhấn đúp vào bản tóm tắt để xem văn bản của bạn.';
+
+  @override
+  String taskAppNotDefault(String appName) {
+    return 'Lựa chọn của bạn đã được lưu, nhưng $appName chưa nhận được công việc của bạn.';
+  }
+
+  @override
+  String get chooseAList => 'Choose a list';
+
+  @override
+  String otaUnconfirmed(Object deviceName) {
+    return '$deviceName chưa xác nhận rằng bản cập nhật đã hoàn tất. Hãy đợi một lát, rồi thử lại để kiểm tra phiên bản.';
+  }
+
+  @override
+  String get omiStillPaused => 'Omi vẫn đang tạm dừng';
+
+  @override
+  String get phoneCallNumberInvalid => 'Số điện thoại này có vẻ không đúng. Hãy kiểm tra lại hoặc thêm mã quốc gia.';
+
+  @override
+  String get planChangedNowMessage => 'Gói mới của bạn hiện đã hoạt động.';
+
+  @override
+  String get planChangedAfterTrialMessage =>
+      'Bản dùng thử miễn phí của bạn vẫn tiếp tục. Gói mới sẽ bắt đầu khi bản dùng thử kết thúc.';
+
+  @override
+  String get planChangeScheduledMonthlyMessage =>
+      'Đã lên lịch thay đổi! Gói theo năm của bạn sẽ tiếp tục cho đến hết kỳ thanh toán, sau đó tự động chuyển sang gói theo tháng.';
+
+  @override
+  String get transcriptLineChanged =>
+      'Dòng này đã thay đổi trong khi bạn đang chỉnh sửa. Hãy mở lại để sửa lại nội dung.';
+
+  @override
+  String get aiGenIconFailedSendAgain =>
+      'Ứng dụng của bạn đã sẵn sàng, nhưng biểu tượng bị lỗi. Hãy gửi lại lời nhắc của bạn để chỉ thử lại biểu tượng.';
+
+  @override
+  String get summaryTranscriptionFailedTitle => 'Không thể chuyển thành văn bản';
+
+  @override
+  String get tasksLoadFailed => 'Không thể tải nhiệm vụ của bạn.';
+
+  @override
+  String get couldNotLoadTask => 'Không thể tải nhiệm vụ này';
+
+  @override
+  String get homeLockedProcess => 'Chạm để xử lý';
+
+  @override
+  String get processingLimitReached => 'Đã đạt giới hạn hàng tháng';
+
+  @override
+  String processingConfirmTitle(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Xử lý $count bản ghi âm?',
+      one: 'Xử lý $count bản ghi âm?',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String processingAboutMinutes(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Khoảng $count phút',
+      one: 'Khoảng $count phút',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String processingAboutHours(num count, String hours) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Khoảng $hours giờ',
+      one: 'Khoảng $hours giờ',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get waitingForSound => 'Đang chờ âm thanh';
+
+  @override
+  String get pendantButtonTitle => 'Nút trên mặt dây';
+
+  @override
+  String get pendantButtonOmi => 'Omi (Mặc định)';
+
+  @override
+  String get pendantButtonOmiDetail => 'Trả lời khi bạn nhấn nút trên mặt dây';
+
+  @override
+  String get pendantButtonLiveWebhook => 'Trực tiếp · Webhook';
+
+  @override
+  String get pendantButtonLiveListening => 'Trực tiếp · Đang lắng nghe';
+
+  @override
+  String get pendantButtonQueuing => 'Sẵn sàng · Đang xếp hàng ngoại tuyến';
+
+  @override
+  String get pendantButtonNeedsSetup => 'Cần thiết lập giọng nói';
+
+  @override
+  String get pendantButtonSetUpAgent => 'Thiết lập agent cho giọng nói…';
+
+  @override
+  String get pendantButtonSetUpHint =>
+      'Chạm vào một agent trong danh sách này để kết nối hoặc sao chép lời nhắc thiết lập giọng nói của nó.';
+
+  @override
+  String get pendantButtonSendTest => 'Gửi thử';
+
+  @override
+  String get pendantButtonTestDelivered => 'Đã gửi đến';
+
+  @override
+  String pendantButtonTestDeliveredIn(int latencyMs) {
+    return 'Đã gửi đến sau $latencyMs ms';
+  }
+
+  @override
+  String get pendantButtonTestNotConfigured => 'Hộp thư thoại chưa được thiết lập';
+
+  @override
+  String get pendantButtonTestNotListening => 'Agent hiện không lắng nghe';
+
+  @override
+  String get pendantButtonTestWakeUnavailable => 'Dịch vụ đánh thức không khả dụng — hãy thử lại';
+
+  @override
+  String get pendantButtonTestTimeout => 'Đã hết thời gian chờ webhook';
+
+  @override
+  String get pendantButtonTestUrlRejected => 'URL Webhook bị từ chối';
+
+  @override
+  String pendantButtonTestStatus(String code) {
+    return 'Webhook trả về $code';
+  }
+
+  @override
+  String get pendantButtonTestRateLimited => 'Quá nhiều lần thử. Hãy đợi một phút rồi thử lại.';
+
+  @override
+  String get pendantButtonTestFailed => 'Không gửi được tin nhắn thử. Hãy thử lại.';
 }

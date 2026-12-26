@@ -54,6 +54,12 @@ def test_cited_hold_constants_still_match_the_code(name):
     assert re.search(code['pattern'], text, re.M), f'{name}: {code["path"]} changed; update the contract'
 
 
+@pytest.mark.parametrize('prefix', ['raw-live/', 'chunks/', 'record-wal/'])
+def test_no_age_delete_may_reach_a_users_stored_audio(prefix):
+    rule = {'rule': [delete(3650, matchesPrefix=[prefix])]}
+    assert rc.floor_violations(CONTRACT, SYNC, rule)
+
+
 def test_batch_staging_age_covers_the_holds_once_verified():
     verified = copy.deepcopy(CONTRACT)
     verified['holds']['batch_finalization_alarm']['control_verified'] = True

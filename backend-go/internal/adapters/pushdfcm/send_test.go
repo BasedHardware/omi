@@ -29,10 +29,10 @@ type memTokens struct {
 
 func (m *memTokens) Tokens(context.Context, string) ([]string, error) { return m.tokens, m.err }
 
-func (m *memTokens) Remove(_ context.Context, _ string, tokens []string) error {
+func (m *memTokens) Remove(_ context.Context, _ string, refused map[string]string, _ time.Time) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	m.removed = append(m.removed, tokens...)
+	m.removed = slices.AppendSeq(m.removed, maps.Keys(refused))
 	return m.rmErr
 }
 

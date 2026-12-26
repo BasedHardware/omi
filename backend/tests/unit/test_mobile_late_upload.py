@@ -167,7 +167,7 @@ async def test_late_upload_pipeline(closed, bucket, tmp_path, monkeypatch, mode,
     original = Path(paths[0]).read_bytes()
     content = compute_sync_content_id(UID, paths)
 
-    async def archive(*, verified_cid=None):
+    async def archive(*, verified_cid=None, hint_cid=None):
         if mode != 'no_original':
             if mode == 'unlinked':
                 # An earlier attempt archived the same generation without a link.

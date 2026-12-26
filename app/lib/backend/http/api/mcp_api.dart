@@ -6,6 +6,41 @@ import 'package:omi/backend/schema/connector_access.dart';
 import 'package:omi/utils/logger.dart';
 import 'package:omi/env/env.dart';
 
+/// What a test sent to the Lead Agent came to. [error] is a code (`not_listening`, `HTTP 500`, an
+/// exception name), never text to show as it is.
+class LeadAgentTestResult {
+  const LeadAgentTestResult({required this.ok, this.mode, this.error, this.latencyMs, this.agentName = ''});
+
+  factory LeadAgentTestResult.fromJson(Map<String, dynamic> json) => LeadAgentTestResult(
+        ok: json['ok'] == true,
+        mode: json['mode'] as String?,
+        error: json['error'] as String?,
+        latencyMs: (json['latency_ms'] as num?)?.toInt(),
+        agentName: json['agent_name'] as String? ?? '',
+      );
+
+  final bool ok;
+
+  /// `McpVoiceInbox.webhook` or `McpVoiceInbox.longPoll`; null when voice is not set up.
+  final String? mode;
+  final String? error;
+
+  /// For a webhook, how long the agent took to answer. For long poll only how long Omi took to
+  /// queue the test, so it is not a round trip.
+  final int? latencyMs;
+  final String agentName;
+}
+
+/// Omi itself did not run the test. [statusCode] is its answer, null when there was none.
+class LeadAgentTestException implements Exception {
+  const LeadAgentTestException(this.statusCode);
+
+  final int? statusCode;
+
+  @override
+  String toString() => 'LeadAgentTestException($statusCode)';
+}
+
 class McpApi {
   static String get _baseUrl => '${Env.apiBaseUrl}v1/mcp';
 
@@ -110,11 +145,25 @@ class McpApi {
     return (jsonDecode(body) as Map<String, dynamic>)['lead_agent_key_id'] as String?;
   }
 
+  /// Sends one test prompt to the Lead Agent. Never retried: each request is a real test.
+  static Future<LeadAgentTestResult> testLeadAgent() async {
+    final response = await makeApiCall(
+      url: '$_leadAgentUrl/test',
+      headers: {},
+      body: '',
+      method: 'POST',
+      timeout: const Duration(seconds: 20),
+      retries: 0,
+    );
+    if (response == null || response.statusCode != 200) throw LeadAgentTestException(response?.statusCode);
+    return LeadAgentTestResult.fromJson(jsonDecode(response.body) as Map<String, dynamic>);
+  }
+
   static Future<void> deleteMcpApiKey(String keyId) async {
     final response = await makeApiCall(url: '$_baseUrl/keys/$keyId', headers: {}, body: '{}', method: 'DELETE');
 
     if (response == null || response.statusCode != 204) {
-      throw Exception('Failed to delete API key: ${response?.body}');
+      throw Exception('Failed to delete API key: ${response?.statusCode}');
     }
   }
 }

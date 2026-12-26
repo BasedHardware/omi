@@ -70,6 +70,11 @@ def chunk_key(owner, audio, capture_at):
     ).hexdigest()
 
 
+def successor_id(session):
+    """The session that takes the later speech of a closed one (session.SuccessorID)."""
+    return 'bss_' + hashlib.sha256(b'session-successor\0' + session.encode()).hexdigest()
+
+
 def upload_handle(keys):
     digest = keys[0] if len(keys) == 1 else hashlib.sha256(''.join(keys).encode()).hexdigest()
     return 'bp_go_' + digest
@@ -83,7 +88,6 @@ class Upload:
         self._capture = None
         self._owner = uid.encode()
         self._file = TemporaryFile()
-        self._journal = {}
         self._chunks: list[tuple[str, int]] = []
         # Held chunks this upload repeats (SCA-10803) and their epoch; no audio is sent for them.
         self.covered: set[str] = set()
@@ -127,12 +131,10 @@ class Upload:
     def bind_capture(self, facts):
         """Upload-wide facts for the new conversation. Facts workerd would refuse never cost the audio."""
         encoded = _json_bytes(facts)
-        if len(encoded) > MAX_CAPTURE_BYTES:  # An oversized place must not cost the v3 verdict.
-            encoded = _json_bytes({'v3': True}) if facts.get('v3') else None
+        if len(encoded) > MAX_CAPTURE_BYTES:  # An oversized place must not cost the v3 verdict or a held file's time.
+            kept = {name: facts[name] for name in ('v3', 'hold_accepted_at') if facts.get(name)}
+            encoded = _json_bytes(kept) if kept else None
         self._capture = encoded
-
-    def bind_journal(self, bucket, claim):
-        self._journal = {'journal_bucket': bucket, 'journal_claim': claim}
 
     def submit(self, total_files, lane, *, content_id=None, record=None, send_by=None, byok=False, grant=None):
         """``record`` carries native_record evidence: ``ranges`` and an optional ``finish``.
@@ -162,7 +164,6 @@ class Upload:
         if self.covered:
             wire['covered_keys'] = sorted(self.covered)
             wire['engine_epoch'] = self._epoch
-        wire.update(self._journal)
         if record is not None:
             # Native Record funding comes from the validated claim, not sync request keys.
             byok = record.get('byok') is True
@@ -288,6 +289,7 @@ AUDIO_PATH = '/internal/batch/session-audio'
 AUDIO_SAVED_PATH = '/internal/batch/session-audio-saved'
 AUDIO_OWNED_PATH = '/internal/batch/session-audio-owned'
 AUDIO_PIECES_PER_CALL = 5000
+PIECES_PATH = '/internal/batch/session-pieces'
 EVIDENCE_PATH = '/internal/batch/session-evidence'
 MAX_EVIDENCE_BYTES = 64 << 20  # workerd stops adding results at 4 MiB, but always sends the first one.
 PAID_RELEASE_PATH = '/internal/batch/session-paid-release'
@@ -418,8 +420,12 @@ def cover_due(after, limit):
     second value is the end. The list spans owners, so workerd checks this service's identity and there is no owner proof.
     """
     origin, audience = workerd_endpoint()
+    status = 0
+    phase = 'identity'
+    started = time.monotonic()
     try:
         token = fetch_id_token(partial(GoogleRequest(), timeout=2), audience)
+        phase = 'transport'
         response = httpx.post(
             origin + COVER_DUE_PATH,
             json={'version': 1, 'after': after, 'limit': limit},
@@ -427,13 +433,22 @@ def cover_due(after, limit):
             timeout=30,
             follow_redirects=False,
         )
+        status = response.status_code
         response.raise_for_status()
         reply = response.json()
         if reply['version'] != 1:
             raise ValueError
         return [[float(owner['oldest']), str(owner['uid'])] for owner in reply['owners'] or []], str(reply['next'])
     except Exception as error:
-        raise GoAdmissionUnavailable(f'cover listing unavailable: {type(error).__name__}') from None
+        reason = _submit_failure(status, phase, error)
+        logger.warning(
+            'event=go_cover_list reason=%s status=%d elapsed_ms=%d resumed=%d',
+            reason.value,
+            status,
+            int((time.monotonic() - started) * 1000),
+            bool(after),
+        )
+        raise GoAdmissionUnavailable('cover listing unavailable', reason=reason) from None
 
 
 def release_paid_held(uid, key, *, timeout, dry_run=False, grant=None):
@@ -582,6 +597,17 @@ def owns_pieces(uid, session, keys):
         if not reply['owned']:
             return False
     return True
+
+
+def pieces(uid, conversation_id, source, device, start, end):
+    """``[{key, start, end, state}]`` that Go holds of one conversation's time (cmd/workerd/session_pieces.go).
+
+    None when Go cannot tell: the route is missing, the account is being erased, or the stretch holds too many.
+    """
+    body = {'conversation_id': conversation_id, 'source': source, 'client_device_id': device}
+    reply = _call('POST', PIECES_PATH, uid, _json_bytes({**body, 'start': start, 'end': end}), timeout=15)
+    found = reply.get('pieces') if reply is not None and reply.get('version') == 1 else None
+    return found if isinstance(found, list) else None
 
 
 def unit_evidence(uid, keys, *, results=False, timeout):
