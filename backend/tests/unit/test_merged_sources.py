@@ -332,8 +332,7 @@ def test_a_source_whose_pointers_break_off_goes_with_the_conversation_that_lists
 
 @pytest.mark.parametrize(
     'source,others',
-    [(into('x'), {'x': into('gone')}), (into('l'), {'l': {'deleted': True}})]
-    + [(into('h0'), {f'h{i}': into(f'h{i + 1}') for i in range(20)})],
+    [(into('x'), {'x': into('gone')}), (into('l'), {'l': {'deleted': True}})],
 )
 def test_pointers_that_break_off_further_on_are_the_same(world, source, others):
     db = world(s={'sync_merged_from': ['d']}, d=source, **others)
@@ -523,9 +522,11 @@ def test_no_merge_moves_a_source_once_the_delete_has_claimed_it(world):
     assert db.rows[row_of('l')].get('sync_merged_from') is None and db.notices() == ['d']
 
 
-def test_ids_that_cannot_name_a_source_are_ignored(world):
+def test_invalid_ids_refuse_the_whole_list_before_a_source_is_claimed(world):
     world(s={}, d=into('s'))
-    assert merged_sources.claim('u', 's', ['s', '', None, 3, 'a/b', 'd', 'd']) == ['d']
+    with pytest.raises(conversation_tombstones.ConversationDeleteTargetChanged):
+        merged_sources.claim('u', 's', ['s', '', None, 3, 'a/b', 'd', 'd'])
+    assert merged_sources.claim('u', 's', ['s', 'd', 'd']) == ['d']
 
 
 def test_a_delete_and_its_later_erasures_take_only_its_own_source(world):

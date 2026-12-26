@@ -999,6 +999,8 @@ def full_source(monkeypatch, cards):
     words = {'structured': {'title': 'synthetic'}, 'transcript_segments': [{'text': 'synthetic'}]}
     _rows(cards).document('source').set({'id': 'source', 'sync_merged_into': 'gone', **words})
     _rows(cards).document('gone').update({'sync_merged_from': ['source']})
+    monkeypatch.setattr(merge_conversations, 'delete_vector', MagicMock())
+    monkeypatch.setattr(merge_conversations, 'delete_conversation_audio_files', MagicMock())
     _fill(monkeypatch, cards, 'source')
     return cards
 

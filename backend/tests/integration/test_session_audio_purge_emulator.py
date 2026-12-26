@@ -725,6 +725,9 @@ def test_a_delete_waits_for_a_held_merge_without_showing_the_conversation_again(
     from database.privacy_check_metrics import ERASURE_PASSES
     from tests.integration.test_conversation_batch_purge_emulator import _drain_erasures
 
+    monkeypatch.setattr(merge_conversations, 'delete_vector', MagicMock())
+    monkeypatch.setattr(merge_conversations, 'delete_conversation_audio_files', MagicMock())
+
     monkeypatch.setattr('database._client.db', plane.client)
     row = _row(plane, CID)
     row.set({'id': CID, 'status': 'completed', 'sync_merged_from': ['lost']})
