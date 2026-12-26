@@ -1006,11 +1006,10 @@ class ActionItemsProvider extends ChangeNotifier {
     if (generation != _sessionGeneration) return false;
     if (!success) {
       _pendingDeletionIds.remove(id);
-      _restoreDeletedItem(staged.item, staged.index);
       if (staged.homeIndex != -1 && !_homeDayItems.any((i) => i.id == id)) {
         _homeDayItems.insert(staged.homeIndex.clamp(0, _homeDayItems.length), staged.item);
-        notifyListeners();
       }
+      _restoreDeletedItem(staged.item, staged.index);
     } else {
       _deleteAppleReminderIfLinked(staged.item);
       _reminders.cancel(id);
@@ -1030,10 +1029,11 @@ class ActionItemsProvider extends ChangeNotifier {
   bool isDeleteStaged(String id) => _stagedDeletes.containsKey(id);
 
   void _restoreDeletedItem(ActionItemWithMetadata item, int index) {
-    if (index == -1 || _actionItems.any((actionItem) => actionItem.id == item.id)) return;
-    _actionItems.insert(index.clamp(0, _actionItems.length), item);
-    _revealNewIncompleteTasks();
-    notifyListeners();
+    if (index != -1 && !_actionItems.any((actionItem) => actionItem.id == item.id)) {
+      _actionItems.insert(index.clamp(0, _actionItems.length), item);
+      _revealNewIncompleteTasks();
+    }
+    notifyListeners(); // Also for a task the list never held: a card in chat may show it.
   }
 
   final TaskProjectsApi? _projectsApi;

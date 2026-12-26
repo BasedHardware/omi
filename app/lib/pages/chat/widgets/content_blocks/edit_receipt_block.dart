@@ -237,6 +237,7 @@ Future<ChatBlockLookup> openEditReceiptTarget(
   BuildContext context,
   EditReceiptContentBlock block, {
   Future<ServerConversation?> Function(String id)? fetchConversation,
+  Future<ApiResult<ActionItemWithMetadata>> Function(String id)? fetchTask,
 }) async {
   final id = block.targetId;
   if (id == null) return ChatBlockLookup.gone;
@@ -277,8 +278,11 @@ Future<ChatBlockLookup> openEditReceiptTarget(
         if (item.id == id || item.taskId == id) task = item;
       }
       if (task == null) {
-        final result = await action_items_api.ActionItemsApi(baseUrl: Env.apiBaseUrl ?? '').getById(id);
+        if (provider.isDeletePending(id)) return ChatBlockLookup.gone;
+        final fetch = fetchTask ?? action_items_api.ActionItemsApi(baseUrl: Env.apiBaseUrl ?? '').getById;
+        final result = await fetch(id);
         if (result is! ApiSuccess<ActionItemWithMetadata>) return ChatBlockLookup.of(result);
+        if (provider.isDeletePending(id)) return ChatBlockLookup.gone; // Deleted while it was read.
         task = result.data;
       }
       if (!context.mounted) return ChatBlockLookup.failed;

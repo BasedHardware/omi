@@ -2,6 +2,8 @@
 /// deleted the item. Anything else that went wrong offers another try or names the plan.
 library;
 
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:provider/provider.dart';
@@ -15,7 +17,9 @@ import 'package:omi/backend/schema/chat_content_block.dart';
 import 'package:omi/backend/schema/schema.dart';
 import 'package:omi/env/env.dart';
 import 'package:omi/l10n/app_localizations.dart';
+import 'package:omi/pages/chat/widgets/content_blocks/chat_block_chrome.dart';
 import 'package:omi/pages/chat/widgets/content_blocks/conversation_link_blocks.dart';
+import 'package:omi/pages/chat/widgets/content_blocks/edit_receipt_block.dart';
 import 'package:omi/pages/chat/widgets/content_blocks/goal_link_block.dart';
 import 'package:omi/pages/chat/widgets/content_blocks/task_card_block.dart';
 import 'package:omi/providers/action_items_provider.dart';
@@ -73,6 +77,8 @@ void main() {
     const block = TaskCardContentBlock(id: 'b', taskId: 'task-1');
     late List<ActionItemWithMetadata> listed;
     late List<(String, bool?)> writes;
+    late bool deleteSucceeds;
+    Completer<void>? holdWrite;
 
     ActionItemsProvider provider() => ActionItemsProvider(
           getActionItems: ({
@@ -88,13 +94,148 @@ void main() {
               ActionItemsResponse(actionItems: listed),
           updateActionItemRequest: (id, {description, completed, dueAt}) async {
             writes.add((id, completed));
+            await holdWrite?.future;
             return _task(completed: completed ?? false);
           },
+          deleteActionItemRequest: (_) async => deleteSucceeds,
         );
 
     setUp(() {
       listed = [];
       writes = [];
+      deleteSucceeds = true;
+      holdWrite = null;
+    });
+
+    /// Deletes for good, then reads the full list, which ends the phone's own note of the deletion.
+    Future<void> deleteAndReadList(WidgetTester tester, ActionItemsProvider tasks) async {
+      tasks.stageDeleteActionItem(_task());
+      await tester.pumpAndSettle();
+      await tasks.commitStagedDelete('task-1');
+      listed = [];
+      await tasks.fetchActionItems();
+      expect(tasks.isDeletePending('task-1'), isFalse);
+    }
+
+    for (final wasListed in [true, false]) {
+      testWidgets('a deleted task (${wasListed ? 'listed' : 'read by id'}) stays gone after the list agreed',
+          (tester) async {
+        listed = [if (wasListed) _task()];
+        final tasks = provider();
+        final late = Completer<ApiResult<ActionItemWithMetadata>>();
+        var deleted = false;
+        await pump(tester, tasks,
+            TaskCardBlock(block: block, fetchTask: (_) => deleted ? late.future : Future.value(ApiSuccess(_task()))));
+        expect(find.byKey(toggle), findsOneWidget);
+
+        deleted = true;
+        await deleteAndReadList(tester, tasks);
+        await tester.pump();
+        await tester.pump();
+        expect(find.text(_gone), findsOneWidget);
+        expect(find.byKey(toggle), findsNothing);
+
+        late.complete(_failure(ApiProblemKind.notFound));
+        await tester.pumpAndSettle();
+        expect(find.text(_gone), findsOneWidget);
+      });
+    }
+
+    testWidgets('an answer from before the deletion does not bring the task back', (tester) async {
+      final tasks = provider();
+      final answers = [Completer<ApiResult<ActionItemWithMetadata>>(), Completer<ApiResult<ActionItemWithMetadata>>()];
+      var asked = 0;
+      addTearDown(tasks.dispose);
+      await tester.pumpWidget(ChangeNotifierProvider<ActionItemsProvider>.value(
+        value: tasks,
+        child: MaterialApp(
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          supportedLocales: const [Locale('en')],
+          home: Scaffold(body: TaskCardBlock(block: block, fetchTask: (_) => answers[asked++].future)),
+        ),
+      ));
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(asked, 1);
+
+      tasks.stageDeleteActionItem(_task());
+      await tester.pump();
+      answers[0].complete(ApiSuccess(_task()));
+      await tester.pump();
+      await tasks.commitStagedDelete('task-1');
+      await tasks.fetchActionItems();
+      await tester.pump();
+      expect(find.byKey(toggle), findsNothing);
+      expect(find.text(_gone), findsOneWidget);
+    });
+
+    for (final during in [false, true]) {
+      testWidgets('an edit receipt does not open a task deleted ${during ? 'while it is read' : 'before'}',
+          (tester) async {
+        final tasks = provider();
+        var asked = 0;
+        late BuildContext context;
+        await pump(tester, tasks, Builder(builder: (c) {
+          context = c;
+          return const SizedBox();
+        }));
+        final receipt = ChatContentBlock.tryDecode({
+          'type': 'editReceipt',
+          'id': 'b',
+          'receiptId': 'r',
+          'targetKind': 'task',
+          'action': 'renamed',
+          'targetId': 'task-1',
+          'summary': 'Renamed the task',
+          'undoable': true,
+        }) as EditReceiptContentBlock;
+        if (!during) tasks.stageDeleteActionItem(_task());
+
+        final lookup = await openEditReceiptTarget(context, receipt, fetchTask: (_) async {
+          asked++;
+          tasks.stageDeleteActionItem(_task());
+          return ApiSuccess(_task());
+        });
+
+        expect(lookup, ChatBlockLookup.gone);
+        expect(asked, during ? 1 : 0);
+        await tester.pumpAndSettle();
+        expect(find.byType(BottomSheet), findsNothing);
+      });
+    }
+
+    testWidgets('a task read by id comes back when its deletion failed', (tester) async {
+      deleteSucceeds = false;
+      final tasks = provider();
+      await pump(tester, tasks, TaskCardBlock(block: block, fetchTask: (_) async => ApiSuccess(_task())));
+      tasks.stageDeleteActionItem(_task());
+      await tester.pumpAndSettle();
+      expect(find.text(_gone), findsOneWidget);
+
+      await tasks.commitStagedDelete('task-1');
+      await tester.pumpAndSettle();
+      expect(find.byKey(toggle), findsOneWidget);
+    });
+
+    testWidgets('an answered tick does not reach the other task the card now shows', (tester) async {
+      holdWrite = Completer<void>();
+      final tasks = provider();
+      Widget card(String id) => TaskCardBlock(
+            block: TaskCardContentBlock(id: 'b', taskId: id),
+            fetchTask: (id) async => ApiSuccess(ActionItemWithMetadata(id: id, description: id, completed: false)),
+          );
+      final shown = ValueNotifier('task-1');
+      addTearDown(shown.dispose);
+      await pump(
+          tester, tasks, ValueListenableBuilder<String>(valueListenable: shown, builder: (_, id, __) => card(id)));
+      await tester.tap(find.byKey(toggle));
+      await tester.pump();
+
+      shown.value = 'task-2';
+      await tester.pumpAndSettle();
+      holdWrite!.complete();
+      await tester.pumpAndSettle();
+      expect(find.text('task-2'), findsOneWidget);
+      expect(find.byIcon(Icons.check_circle), findsNothing);
     });
 
     testWidgets('a task saved after the list loaded is read once by id and can be ticked off', (tester) async {

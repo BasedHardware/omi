@@ -33,7 +33,9 @@ class _TaskCardBlockState extends State<TaskCardBlock> {
   /// Null until the by-id read has answered.
   ChatBlockLookup? _lookup;
   ActionItemWithMetadata? _fetched;
-  bool _wasListed = false;
+
+  /// The row came from the list, or was deleted here: once neither holds, only the server knows.
+  bool _askAgain = false;
   int _requestGeneration = 0;
 
   @override
@@ -48,6 +50,8 @@ class _TaskCardBlockState extends State<TaskCardBlock> {
     if (oldWidget.block.taskId == widget.block.taskId) return;
     _lookup = null;
     _fetched = null;
+    _askAgain = false;
+    _isToggling = false;
     _scheduleLookup();
   }
 
@@ -69,7 +73,8 @@ class _TaskCardBlockState extends State<TaskCardBlock> {
       });
       return;
     }
-    if (_lookup != null) setState(() => _lookup = null);
+    // A deleted task stays gone while the server is asked.
+    if (_lookup == ChatBlockLookup.failed) setState(() => _lookup = null);
     final fetch = widget.fetchTask ?? ActionItemsApi(baseUrl: Env.apiBaseUrl ?? '').getById;
     final result = await fetch(widget.block.taskId);
     if (!mounted || generation != _requestGeneration) return;
@@ -89,17 +94,19 @@ class _TaskCardBlockState extends State<TaskCardBlock> {
 
   Future<void> _toggle(ActionItemsProvider provider, ActionItemWithMetadata item) async {
     if (_isToggling) return;
+    final taskId = widget.block.taskId;
     setState(() => _isToggling = true);
     try {
       final saved = await provider.updateActionItemState(item, !item.completed);
       if (!mounted) return;
       if (saved) {
-        _fetched = item.copyWith(completed: !item.completed);
+        // Deleted, or another task on this card, by now.
+        if (_fetched?.id == item.id) _fetched = item.copyWith(completed: !item.completed);
       } else {
         OmiFeedback.error(context, context.l10n.failedToUpdateActionItem);
       }
     } finally {
-      if (mounted) setState(() => _isToggling = false);
+      if (mounted && taskId == widget.block.taskId) setState(() => _isToggling = false);
     }
   }
 
@@ -112,12 +119,18 @@ class _TaskCardBlockState extends State<TaskCardBlock> {
         final listed = _listed(provider);
         // A list refresh can leave out a task that still exists, or one deleted elsewhere: ask again,
         // showing the last known row meanwhile.
-        if (listed == null && _wasListed && !deleted) _scheduleLookup();
-        _wasListed = listed != null;
+        if (listed == null && !deleted && _askAgain) _scheduleLookup();
+        _askAgain = listed != null || deleted;
         if (listed != null) _fetched = listed;
-        final item = deleted ? null : listed ?? _fetched;
+        if (deleted) {
+          // Nothing read up to now may bring it back; see [_find] for what may.
+          _requestGeneration++;
+          _fetched = null;
+          _lookup = ChatBlockLookup.gone;
+        }
+        final item = _fetched;
         if (item == null) {
-          final lookup = deleted ? ChatBlockLookup.gone : _lookup;
+          final lookup = _lookup;
           if (lookup == null) {
             return ChatBlockLoading(
               key: Key('chat-block-taskCard-${widget.block.id}-loading'),
