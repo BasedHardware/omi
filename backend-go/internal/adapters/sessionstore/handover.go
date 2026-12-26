@@ -35,6 +35,7 @@ func (s *Store) HandoverGPU(ctx context.Context, a queue.Admitting, key session.
 	}
 	var handles []string
 	var charged string
+	var intro bool
 	var seconds float64
 	advance := func(db database) error {
 		return db.QueryRow(ctx, `UPDATE session_chunks c SET
@@ -51,18 +52,18 @@ func (s *Store) HandoverGPU(ctx context.Context, a queue.Admitting, key session.
 			ELSE (COALESCE(c.metadata,'{}'::jsonb)-'vendor_spans')||jsonb_build_object('gpu_handover',$6::jsonb) END
 		FROM sessions s
 		WHERE c.route='gpu' AND ($5 OR c.attempts >= $4) AND `+liveComputeReservation+` AND `+visibleSession+`
-		RETURNING CASE WHEN c.kind='external_upload' THEN c.upload_ids END,c.capture_end_s-c.capture_start_s,COALESCE(c.metadata->>'free_period','')`,
-			a.Tenant(), key, token, maxAttempts, terminal, moved).Scan(&handles, &seconds, &charged)
+		RETURNING CASE WHEN c.kind='external_upload' THEN c.upload_ids END,c.capture_end_s-c.capture_start_s,COALESCE(c.metadata->>'free_period',''),c.intro_receipt IS NOT NULL`,
+			a.Tenant(), key, token, maxAttempts, terminal, moved).Scan(&handles, &seconds, &charged, &intro)
 	}
 	var err error
-	if moved == nil && s.WaiveServiceRecovery {
+	if moved == nil {
 		// Silence completes here without Settle. Return the introductory grant
 		// under the same reservation fence, or leave both changes uncommitted.
 		err = pg.InTx(ctx, s.pool, func(tx pgx.Tx) error {
 			if err := advance(tx); err != nil {
 				return err
 			}
-			if charged != "" {
+			if !intro {
 				return nil
 			}
 			return settleIntro(ctx, tx, a.Tenant(), key, 0)

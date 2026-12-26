@@ -281,3 +281,33 @@ def test_switch_off_preserves_paid_and_waived_partial_decisions(batch, monkeypat
         ledger.update(tx.update.call_args.args[1], status=BATCH_PARTIAL_STATUS if i < 2 else 'completed')
     assert ledger['allowance_billed_seconds'] == 5
     assert ledger['usage_committed_seconds'] == 18
+
+
+@pytest.mark.parametrize('mode', [None, 'off'])
+@pytest.mark.parametrize('partial', [False, True])
+@pytest.mark.parametrize('source', ['ordinary', 'retry', 'release', 'receipt', 'import', 'exhausted'])
+def test_disabled_never_starts_an_allowance_receipt(batch, monkeypatch, mode, partial, source):
+    if mode is None:
+        monkeypatch.delenv('BATCH_SERVICE_RECOVERY_WAIVER')
+    else:
+        monkeypatch.setenv('BATCH_SERVICE_RECOVERY_WAIVER', mode)
+    store, binding = batch
+    ledger = store.client.rows.setdefault(('users', UID, collection_name('sync_content_ledger'), 'content'), {})
+    ledger.update(status='processing', job_id=binding.job_id)
+    job = {
+        'ordinary': {},
+        'retry': {'attempt': 2},
+        'release': {'language_unparked_at': NOW - 10},
+        'receipt': {},
+        'import': {'release': 'manual', 'attempt': 2},
+        'exhausted': {'allowance_waited': True, 'attempt': 2},
+    }[source]
+    piece(store, 'seg', 30, **job)
+    if source == 'receipt':
+        store.client.rows['batch_pipeline_dev_results', 'seg']['service_recovery'] = True
+    accounting = store.prepare_accounting(binding, NOW, held=partial)
+    assert accounting['billing_delta'] == 30 and 'basis' not in accounting
+    tx = Mock()
+    commit_usage(store.client, tx, Mock(), ledger, binding, accounting, 30, NOW, Mock())
+    for call in tx.update.call_args_list:
+        assert {'intro_receipt', 'usage_allowance_basis'}.isdisjoint(call.args[1])

@@ -80,6 +80,7 @@ func TestServiceRecoverySilentHandoverReturnsIntro(t *testing.T) {
 	s.WaiveServiceRecovery = true
 	f := coverFixture{Store: s, t: t}
 	admitWithMetadata(t, s, "new", 1000, 40, "{}", nil)
+	s.WaiveServiceRecovery = false // Silence must consume an already issued receipt.
 	interruptWorker(t, f)
 	lease := recoveryClaim(t, s, session.GPU)
 	ctx := t.Context()
@@ -104,14 +105,26 @@ func TestServiceRecoverySilentHandoverReturnsIntro(t *testing.T) {
 	}
 }
 
-// A missing input before authorization spent no compute. Replacing it must
-// not charge its duration twice, including across activation of the waiver.
-func TestServiceRecoveryIntroLostWhileOff(t *testing.T) {
-	for _, enabled := range []bool{false, true} {
+// Only a receipt issued at admission can return an original reservation.
+// Replacement is a new admission and follows its own switch value.
+func TestServiceRecoveryIntroCopyAcrossSwitch(t *testing.T) {
+	for _, tc := range []struct {
+		first, replacement bool
+		want               int
+	}{{false, false, 80}, {false, true, 40}, {true, false, 40}, {true, true, 0}} {
 		s, h := audioStore(t, time.Now().UTC())
 		s.SecondTranscriber = true
+		f := coverFixture{Store: s, t: t}
+		admit := func(enabled bool) {
+			s.WaiveServiceRecovery = enabled
+			admitWithMetadata(t, s, "new", 1000, 40, "{}", nil)
+			if got := f.one("SELECT count(*) FROM session_chunks WHERE intro_receipt IS NOT NULL"); (got == 1) != enabled {
+				t.Fatalf("switch %t, receipts %v", enabled, got)
+			}
+		}
 		ctx := t.Context()
-		admitWithMetadata(t, s, "new", 1000, 40, "{}", nil)
+		admit(tc.first)
+		s.WaiveServiceRecovery = false
 		lease := recoveryClaim(t, s, session.GPU)
 		if err := s.queue.Tenant(ctx, "new", func(sc *queue.Scope) error {
 			if ok, err := s.CloseCopyGone(ctx, sc.Admitting(), lease); !ok || err != nil {
@@ -121,12 +134,12 @@ func TestServiceRecoveryIntroLostWhileOff(t *testing.T) {
 		}); err != nil {
 			t.Fatal(err)
 		}
-		s.WaiveServiceRecovery = enabled
-		admitWithMetadata(t, s, "new", 1000, 40, "{}", nil)
+		admit(tc.replacement)
+		s.WaiveServiceRecovery = false
 		settleNext(t, s, "new", session.Result{SpeechSeconds: 30, Paid: true, Payload: []byte(`{"speech_seconds":30}`)})
 		v := audioRequest(t, h, "new", "", 200)
-		if enabled && v.SecondsUsed != 0 || !enabled && v.SecondsUsed != 40 {
-			t.Errorf("enabled %t used %d", enabled, v.SecondsUsed)
+		if int(v.SecondsUsed) != tc.want {
+			t.Errorf("first %t replacement %t used %d, want %d", tc.first, tc.replacement, v.SecondsUsed, tc.want)
 		}
 	}
 }

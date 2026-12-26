@@ -238,9 +238,15 @@ func TestIntroFailureAndReopen(t *testing.T) {
 				t.Fatalf("got %v introductory seconds, want %v", got, want)
 			}
 		}
-		send := func() { admitWithMetadata(t, s, "new", 1000, 40, "{}", nil) }
+		send := func() {
+			admitWithMetadata(t, s, "new", 1000, 40, `{"intro_receipt":"intro:2026-12"}`, nil)
+			if got := f.one("SELECT count(*) FROM session_chunks WHERE intro_receipt IS NOT NULL"); (got == 1) != enabled {
+				t.Fatalf("admitted with switch %t, receipts %v", enabled, got)
+			}
+		}
 		send()
 		check(40)
+		s.WaiveServiceRecovery = false // Existing grants keep their terms through failure and reopen.
 		l := recoveryClaim(t, s, session.GPU)
 		withGrant(t, s, l, true, func(a queue.Admitting) error {
 			state, err := s.FailGPU(t.Context(), a, l.Chunk.Key, l.Reservation(), 1, true)
@@ -249,7 +255,11 @@ func TestIntroFailureAndReopen(t *testing.T) {
 			}
 			return nil
 		})
-		check(0)
+		if enabled {
+			check(0)
+		} else {
+			check(40)
+		}
 		send()
 		send()
 		check(40)
@@ -263,5 +273,35 @@ func TestIntroFailureAndReopen(t *testing.T) {
 		} else {
 			check(40)
 		}
+	}
+}
+
+// An expired hold is re-admitted through the same gate as a fresh upload.
+// Bulk expiry must leave an unenrolled reservation alone.
+func TestIntroOffAfterExpiredHold(t *testing.T) {
+	s, h := audioStore(t, time.Now().UTC())
+	s.SecondTranscriber = true
+	s.Plans.Clock = clock.System{}
+	f := coverFixture{Store: s, t: t}
+	admitWithMetadata(t, s, "new", 1000, 40, "{}", &session.AllowanceClaim{Period: thisMonth(), Seconds: 0})
+	f.exec("UPDATE session_chunks SET allowance_deadline=now()-interval '1 second' WHERE allowance_deadline IS NOT NULL")
+	expire := func() {
+		t.Helper()
+		if ls, e := s.Claim(t.Context(), session.GPU, 1, 7200, time.Minute); e != nil || len(ls) != 0 {
+			t.Fatal(e, len(ls))
+		}
+	}
+	expire()
+	admitWithMetadata(t, s, "new", 1000, 40, "{}", nil)
+	if f.one("SELECT count(*) FROM session_chunks WHERE intro_receipt IS NOT NULL") != 0 {
+		t.Fatal("receipt created on re-admission with switch off")
+	}
+	for range DefaultMaxAttempts {
+		recoveryClaim(t, s, session.GPU)
+		f.exec("UPDATE session_chunks SET lease_until=now()-interval '1 minute' WHERE state='reserved'")
+	}
+	expire()
+	if f.one("SELECT count(*) FROM session_chunks WHERE state='failed'") != 1 || audioRequest(t, h, "new", "", 200).SecondsUsed != 40 {
+		t.Fatal("switch off changed the failed reservation")
 	}
 }

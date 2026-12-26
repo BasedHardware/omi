@@ -332,7 +332,7 @@ func termsFor(ctx context.Context, tx pgx.Tx, uid string, kind session.Kind, pla
 }
 
 // stampAdmission only sees new rows and reopened holds. A replay cannot re-arm a grant.
-func stampAdmission(ctx context.Context, tx pgx.Tx, uid string, kind session.Kind, keys []string, plan *AudioPlan) error {
+func (s *Store) stampAdmission(ctx context.Context, tx pgx.Tx, uid string, kind session.Kind, keys []string, plan *AudioPlan) error {
 	if len(keys) == 0 {
 		return nil
 	}
@@ -344,7 +344,13 @@ func stampAdmission(ctx context.Context, tx pgx.Tx, uid string, kind session.Kin
 		}
 	}
 	var seconds float64
-	err := tx.QueryRow(ctx, parkSQL, uid, keys, terms.capped, terms.paidUntil, terms.remaining, terms.period, terms.receipt).Scan(&seconds)
+	// Always reserve the ordinary grant. Only an enrolled admission gets
+	// a per-clip receipt that can later adjust the aggregate reservation.
+	var introReceipt string
+	if s.WaiveServiceRecovery && terms.period == "" {
+		introReceipt = terms.receipt
+	}
+	err := tx.QueryRow(ctx, parkSQL, uid, keys, terms.capped, terms.paidUntil, terms.remaining, terms.period, introReceipt).Scan(&seconds)
 	if err != nil {
 		return err
 	}

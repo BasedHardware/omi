@@ -210,8 +210,10 @@ func (s *Store) settle(ctx context.Context, tx pgx.Tx, uid string, key session.I
 		if writeErr := meterOwner(ctx, tx, uid, result); writeErr != nil {
 			return false, writeErr
 		}
-		waived := waiveRepeat(s.WaiveServiceRecovery, ordinary, recovered, exhausted)
-		if intro && ordinary && s.WaiveServiceRecovery {
+		// An issued introductory receipt carries the admission decision
+		// through switch-off, including a retry or a server reopen.
+		waived := waiveRepeat(s.WaiveServiceRecovery || intro, ordinary, recovered, exhausted)
+		if intro && ordinary {
 			kept := result.SpeechSeconds
 			if waived {
 				kept = 0
