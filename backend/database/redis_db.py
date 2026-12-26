@@ -7,6 +7,7 @@ from typing import Any, Callable, Dict, Iterator, List, Optional, TypeVar, Union
 from datetime import datetime, timedelta, timezone
 
 import redis
+from database import marketplace_installs as installs
 import logging
 
 from database import api_key_cache
@@ -513,12 +514,12 @@ def get_user_app_subscription_customer_id(app_id: str, uid: str) -> Optional[str
     return val.decode()
 
 
-def enable_app(uid: str, app_id: str) -> bool:
-    return bool(r.sadd(f'users:{uid}:enabled_plugins', app_id))
+def enable_app(uid: str, app_id: str, counted: bool = False) -> bool:
+    return bool(r.eval(installs.ENABLE, 3, *installs.keys(uid, app_id), app_id, uid, int(counted)))
 
 
 def disable_app(uid: str, app_id: str) -> bool:
-    return bool(r.srem(f'users:{uid}:enabled_plugins', app_id))
+    return bool(r.eval(installs.DISABLE, 3, *installs.keys(uid, app_id), app_id, uid))
 
 
 def is_app_enabled(uid: str, app_id: str) -> bool:
@@ -560,14 +561,6 @@ def get_apps_reviews(app_ids: List[str]) -> Dict[str, Any]:
 
 def set_app_installs_count(app_id: str, count: int) -> None:
     r.set(f'plugins:{app_id}:installs', count)
-
-
-def increase_app_installs_count(app_id: str) -> None:
-    r.incr(f'plugins:{app_id}:installs')
-
-
-def decrease_app_installs_count(app_id: str) -> None:
-    r.decr(f'plugins:{app_id}:installs')
 
 
 def get_apps_installs_count(app_ids: List[str]) -> Dict[str, int]:

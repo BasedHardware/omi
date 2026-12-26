@@ -429,6 +429,15 @@ class AppUpdate(BaseModel):
     disabled: Optional[bool] = None
     disabled_reason: Optional[str] = None
 
+    def firestore_patch(self) -> dict[str, Any]:
+        # Firestore arrays need stable ordering for comparison with the approved version.
+        patch = self.model_dump(exclude_unset=True)
+        if self.capabilities is not None:
+            patch['capabilities'] = sorted(self.capabilities)
+        if self.proactive_notification is not None:
+            patch['proactive_notification']['scopes'] = sorted(self.proactive_notification.scopes)
+        return patch
+
 
 class UsageHistoryType(str, Enum):
     memory_created_external_integration = 'memory_created_external_integration'

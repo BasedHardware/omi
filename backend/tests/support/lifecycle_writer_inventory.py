@@ -900,18 +900,31 @@ FIELD_SITES = {
         )
     ],
     'database/apps.py': [
-        ('_oauth_completion_status', 'status', "'under-review'", ('approved', 'status')),
-        (
-            '_oauth_completion_status',
-            'status',
-            "'under-review' if is_public and (not current.get('approved')) else 'approved'",
-            ('status',),
-        ),
-        ('apply_versioned_app_review', 'status', "'approved' if approved else 'rejected'", ('approved', 'status')),
         (
             'change_app_approval_status.change',
             'status',
             "'approved' if approved else 'rejected'",
+            ('approved', 'status'),
+        )
+    ],
+    'database/marketplace_drafts.py': [
+        ('moderate.commit', 'status', "'approved'", ('approved', 'baseline_revision', 'has_draft', 'status')),
+        ('moderate.commit', 'status', "'rejected'", ('app_id', 'fields', 'revision', 'status', 'uid')),
+        ('moderate.commit', 'status', "'rejected'", ('status',)),
+        ('resolve', 'status', "app['status']", ('status',)),
+        ('resolve', 'status', "draft['status']", ('approved', 'status')),
+        ('stage', 'status', "'approved'", ('status',)),
+        ('stage', 'status', "current['status']", ('status',)),
+        (
+            'stage',
+            'status',
+            "status; literal aliases=[('status', ('private', 'rejected', 'under-review'))]",
+            ('app_id', 'fields', 'revision', 'status', 'uid'),
+        ),
+        (
+            'stage',
+            'status',
+            "status; literal aliases=[('status', ('private', 'rejected', 'under-review'))]",
             ('approved', 'status'),
         ),
     ],
@@ -1109,6 +1122,7 @@ FIELD_SITES = {
                 'merge_pending',
                 'record_dead_letter_at',
                 'record_dead_letter_deadline_at',
+                'record_refusal_code',
                 'state',
             ),
         ),
@@ -2871,6 +2885,8 @@ FIELD_SITES = {
         ('set_record_upload_pending.commit', 'record_upload_sessions', 'sessions', ('record_upload_sessions',)),
     ],
     'database/record_partial.py': [
+        ('admit_with_gaps.commit', 'record_audio_closed', 'False', ('record_audio_closed', 'record_audio_partial')),
+        ('admit_with_gaps.commit', 'record_audio_partial', 'mark', ('record_audio_closed', 'record_audio_partial')),
         (
             'finish_partial.commit',
             'record_audio_closed',
@@ -3498,7 +3514,7 @@ FIELD_SITES = {
             'drain_recordings.admit_and_defer.defer',
             'state',
             "'dead'",
-            ('dead_letter_reason', 'merge_pending', 'record_dead_letter_at', 'state'),
+            ('dead_letter_reason', 'merge_pending', 'record_dead_letter_at', 'record_refusal_code', 'state'),
         ),
         (
             'drain_recordings.admit_and_defer.defer',
