@@ -3430,6 +3430,17 @@ class SendShareEmailResponse(BaseModel):
     sent_to: List[str]
 
 
+def _get_conversation_to_share(uid: str, conversation_id: str, *, allow_hidden_history: bool = False) -> dict:
+    """The conversation as other people may read it: every share path loads it here.
+
+    Stored note text can still hold transcript ids in parentheses. They are taken out for a shared
+    page, its Markdown and JSON copies and the summary email.
+    """
+    return present_shared_note(
+        _get_valid_conversation_by_id(uid, conversation_id, allow_hidden_history=allow_hidden_history)
+    )
+
+
 def _require_shareable_conversation(uid: str, conversation_id: str) -> None:
     with retry_if_unreadable('conversation_visibility'):
         if deleted_ids(uid, [conversation_id]):
@@ -3469,7 +3480,7 @@ def send_conversation_share_email(
     makes the conversation link-visible first (same contract as copying the
     share link) so the emailed link resolves.
     """
-    conversation = present_shared_note(_get_valid_conversation_by_id(uid, conversation_id))
+    conversation = _get_conversation_to_share(uid, conversation_id)
     _require_shareable_conversation(uid, conversation_id)
     requested = share_email.normalized_recipient_emails(request.recipient_emails)
     if not requested:
@@ -3638,9 +3649,7 @@ def get_shared_conversation_by_id(conversation_id: str, response: Response):
     try:
         with retry_if_unreadable('conversation', (Exception,)):
             # The free-history rule is for the owner's own reads; a link they gave out keeps working.
-            conversation = present_shared_note(
-                _get_valid_conversation_by_id(uid, conversation_id, allow_hidden_history=True)
-            )
+            conversation = _get_conversation_to_share(uid, conversation_id, allow_hidden_history=True)
             conversation = read_card(uid, conversation_id, conversation, owner=False).view
         if not conversation:
             raise HTTPException(status_code=404, detail="Conversation is private")
