@@ -143,8 +143,12 @@ const keepNoAudio = `(c.object_uri IS NOT NULL AND EXISTS (SELECT FROM session_o
 
 const withheldGPU = `(` + retriedEmptyGPU + ` OR ($10 AND c.kind='native_record' AND COALESCE(c.route,'')='gpu' AND c.result IS NULL))`
 
+// A positive VAD receipt can withhold a first answer even when the payload
+// has no measured speech. Keep that decision off the phone receipt.
 const settleSQL = `UPDATE session_chunks c SET state=$4,result=$5,speech_seconds=$6,paid=$7,
 		metadata=CASE WHEN $8 THEN COALESCE(metadata,'{}'::jsonb) || '{"speech_detected_no_text":true}'::jsonb
+			WHEN $10 AND c.kind='native_record' AND c.route='gpu' AND $4='complete' AND $5::jsonb IS NULL
+				THEN COALESCE(metadata,'{}'::jsonb) || jsonb_build_object('gpu_held_generation',c.object_generation)
 			WHEN $9<>'' THEN COALESCE(metadata,'{}'::jsonb) || jsonb_build_object('failure_reason',$9::text) ELSE metadata END,
         lease_until=NULL,settled_at=clock_timestamp(),
 		staging_purge_at=CASE WHEN $4='complete' AND ` + keepNoAudio + ` THEN statement_timestamp() ELSE c.staging_purge_at END

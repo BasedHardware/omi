@@ -102,6 +102,7 @@ func (s *Store) RepairFinish(ctx context.Context, a queue.Admitting, id string, 
 func finishParts(ctx context.Context, tx pgx.Tx, row session.Session) ([]session.FinishPart, error) {
 	rows, err := tx.Query(ctx, `SELECT c.capture_start_s,c.capture_end_s,c.result IS NOT NULL,
  c.kind='native_record' AND c.state='complete' AND (c.result IS NOT NULL OR c.speech_seconds=0)
+ AND NOT `+retriedEmptyGPU+`
  AND NOT COALESCE(c.metadata ? 'phone_retry_blocked',false)
  FROM session_chunks c JOIN sessions s USING(uid,session_id)
  WHERE c.uid=$1 AND c.session_id=$2 AND s.closed_at IS NULL ORDER BY c.capture_start_s`, row.UID, row.ID)
