@@ -69,6 +69,7 @@ type parityCase struct {
 }
 
 type outcome struct {
+	Cost           firestoreCost     `json:"cost"`
 	Effects        []modelEffect     `json:"effects"`
 	Status         int               `json:"status"`
 	Headers        map[string]string `json:"headers"`
@@ -178,7 +179,8 @@ func replayOne(t *testing.T, host string, rdb *redisx.Client, raw []byte, mount 
 		want = c.ExpectGo
 	}
 	project := "demo-w1-" + strings.ToLower(rand.Text()[:10])
-	docs, err := docstore.Open(ctx, docstore.Config{Project: project, Emulator: host}, chatAccounting(t, raw)...)
+	var cost firestoreCost
+	docs, err := docstore.Open(ctx, docstore.Config{Project: project, Emulator: host}, append(chatAccounting(t, raw), cost.developerProbe(t, c.ID)...)...)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -231,6 +233,9 @@ func replayOne(t *testing.T, host string, rdb *redisx.Client, raw []byte, mount 
 	after := emulator.dump(t)
 	in := window{started.Add(-2 * time.Second), finished.Add(2 * time.Second)}
 
+	if strings.HasPrefix(c.ID, "developer-") {
+		cost.compare(t, want.Cost)
+	}
 	if got.Code != want.Status {
 		t.Errorf("status %d, Python %d", got.Code, want.Status)
 	}
@@ -239,12 +244,27 @@ func replayOne(t *testing.T, host string, rdb *redisx.Client, raw []byte, mount 
 			t.Errorf("header %s: %q, Python %q", name, g, value)
 		}
 	}
+	if strings.HasPrefix(c.ID, "developer-") && strings.Contains(got.Header().Get("Content-Type"), "json") {
+		if want.Status == 204 {
+			if got.Body.Len() != 0 {
+				t.Error("unexpected body on no-content response")
+			}
+		} else {
+			compareDeveloperJSON(t, in, renameOwner(raw, uid), got.Body.Bytes())
+		}
+	}
 	if body := normal(t, in.mask(responseBody(got))); !same(t, body, normal(t, want.Body)) {
 		t.Errorf("body\n  go:     %s\n  python: %s", compact(t, body), compact(t, want.Body))
 	}
 	diffKeyed(t, "document", opaqueTokens(in.mask(changed(t, before, after))), opaqueTokens(normal(t, want.FirestoreAfter)), nil)
 	written := strings.ReplaceAll(compact(t, redisChanges(t, redisBefore, redisAfter)), project, projectMark)
-	diffKeyed(t, "redis key", in.mask(normal(t, json.RawMessage(written))), normal(t, want.RedisChanged), sameRedisEntry)
+	redisGot := in.mask(normal(t, json.RawMessage(written)))
+	redisWant := normal(t, want.RedisChanged)
+	if strings.HasPrefix(c.ID, "developer-goals-") {
+		maskGoalVersion(t, redisGot, uid)
+		maskGoalVersion(t, redisWant, uid)
+	}
+	diffKeyed(t, "redis key", redisGot, redisWant, sameRedisEntry)
 	if t.Failed() {
 		t.Logf("shell log:\n%s", kit.Logs())
 	}

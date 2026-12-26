@@ -145,6 +145,9 @@ func KeyID(p apix.Principal) string {
 	const app = ":developer_api:"
 	prefix := "dev:" + p.Tenant + app
 	id, found := strings.CutPrefix(p.RateKey, prefix)
+	if !found {
+		id, found = strings.CutPrefix(p.RateKey, "app:developer_api:key:")
+	}
 	if p.Class != apix.AuthDevAPIKey || !found {
 		return ""
 	}

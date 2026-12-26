@@ -1,6 +1,7 @@
 package developer
 
 import (
+	"slices"
 	"strconv"
 
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
@@ -166,6 +167,9 @@ func structured(raw any) Document {
 		row = stored
 	}
 	out := fields(row, "title", "overview", "emoji", "category")
+	if category, ok := out["category"].(string); !ok || !slices.Contains(conversationCategories(), category) {
+		out["category"] = "other"
+	}
 	for key, fallback := range (Document{"title": "", "overview": "", "emoji": "🧠", "category": "other"}) {
 		if _, ok := out[key].(string); !ok {
 			out[key] = fallback
@@ -216,9 +220,20 @@ func goal(row Document) Document {
 		"source", "metric", "goal_type", "target_value", "current_value", "min_value", "max_value", "unit", "is_active", "created_at",
 		"updated_at", "horizon_at")
 	if metric, ok := row["metric"].(map[string]any); ok {
-		out["metric"] = fields(metric, "type", "target", "current", "min", "max", "unit")
+		out["metric"] = goalNumbers(fields(metric, "type", "target", "current", "min", "max", "unit"), "target", "current", "min", "max")
 	}
-	return out
+	return goalNumbers(out, "target_value", "current_value", "min_value", "max_value")
 }
 
-func history(row Document) Document { return fields(row, "date", "recorded_at", "value") }
+func goalNumbers(row Document, names ...string) Document {
+	for _, k := range names {
+		if v, ok := row[k].(float64); ok {
+			row[k] = apix.Float(v)
+		}
+	}
+	return row
+}
+
+func history(row Document) Document {
+	return goalNumbers(fields(row, "date", "recorded_at", "value"), "value")
+}

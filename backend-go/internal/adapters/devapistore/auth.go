@@ -61,9 +61,13 @@ func (a *Authenticator) Authenticate(ctx context.Context, _ apix.AuthClass, in a
 	if refusal != nil {
 		return apix.Principal{}, refusal
 	}
+	subject := "dev:" + key.UserID + ":" + appID + ":" + key.KeyID
+	if in.URLPath == "/v1/dev/key" {
+		subject = "app:developer_api:key:" + key.KeyID
+	}
 	return apix.Principal{
 		Class: apix.AuthDevAPIKey, Tenant: key.UserID, Scopes: key.Scopes,
-		RateKey: "dev:" + key.UserID + ":" + appID + ":" + key.KeyID,
+		RateKey: subject,
 	}, nil
 }
 

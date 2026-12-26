@@ -1,6 +1,8 @@
 package devapistore
 
 import (
+	"context"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -42,6 +44,26 @@ func Parts(tx docstore.TenantReadTx, id string) func(map[string]any) ([]any, err
 	}
 }
 
+const profileWord = `[A-Z㐀-鿿぀-ヿ가-힣][\pL\pN_'-]+`
+
+var profileIdentity = regexp.MustCompile(`^- (` + profileWord + `)(?: ` + profileWord + `){0,2}(?: [（(][\pL\pN_ '-]+[）)])?(?: is .+)?$`)
+
+func ownerFirstName(user developer.Document) string {
+	name := textField(user, "name")
+	if name == "" {
+		profile := textField(objectField(user, "ai_user_profile"), "profile_text")
+		line, _, _ := strings.Cut(profile, "\n")
+		if m := profileIdentity.FindStringSubmatch(strings.TrimSpace(line)); m != nil {
+			return m[1]
+		}
+	}
+	first, _, _ := strings.Cut(name, " ")
+	if first == "" {
+		return "User"
+	}
+	return first
+}
+
 func speakers(tx docstore.TenantReadTx, rows []developer.Document, include bool) error {
 	var ids []string
 	owner := false
@@ -63,11 +85,7 @@ func speakers(tx docstore.TenantReadTx, rows []developer.Document, include bool)
 		if _, err := tx.Get(nil, &user); err != nil {
 			return err
 		}
-		first, _, _ := strings.Cut(textField(user, "name"), " ")
-		if first == "" {
-			first = "User"
-		}
-		names[""] = first
+		names[""] = ownerFirstName(user)
 	}
 	ids = slices.Compact(slices.Sorted(slices.Values(ids)))
 	contacts, err := tx.GetMasked("people", ids, []string{"name"})
@@ -165,3 +183,46 @@ func speakerLabel(seg developer.Document, labels map[participant]string) string 
 	labels[key] = "Speaker " + suffix
 	return labels[key]
 }
+
+func hiddenDetail(row developer.Document) bool {
+	return row["deleted"] == true || row["recording"] == true || row["pre_pairing_quarantined"] == true || row["home_hidden_reason"] == "pre_account_untrusted_capture"
+}
+
+// Detail checks the source marker before hydration and speaker resolution.
+func (s *Store) Detail(folders FolderNames, full PrepareRows) developer.DetailRead {
+	return func(ctx context.Context, call apix.Call, id string, include bool) (developer.Document, error) {
+		var result developer.Document
+		owner := call.Tenant()
+		err := s.docs.ReadTenant(ctx, call, func(tx docstore.TenantReadTx) error {
+			var row developer.Document
+			ok, err := tx.Get([]string{"conversations", id}, &row)
+			if err != nil || !ok || hiddenDetail(row) {
+				return err
+			}
+			markers, err := deletedMarkers(tx, []string{id})
+			if err != nil {
+				return &apix.Error{Status: 503, Reason: developer.ReasonUnavailable, Detail: "Conversation temporarily unavailable"}
+			}
+			if row["is_locked"] == true || markedDetail(markers) {
+				return nil
+			}
+			rows := []developer.Document{row}
+			if err = full(tx, owner, rows, s.now.Now()); err != nil {
+				return err
+			}
+			if err = speakers(tx, rows, include); err != nil {
+				return err
+			}
+			result = rows[0]
+			if result["participants"] == nil {
+				result["participants"] = []any{}
+				result["person_ids"] = []string{}
+				result["participants_included"] = false
+			}
+			return attachFolderNames(tx, rows, folders)
+		})
+		return result, err
+	}
+}
+
+func markedDetail(markers []docstore.Snapshot) bool { return len(markers) > 0 && markers[0].Exists }

@@ -1,0 +1,200 @@
+{
+  "expect_go": null,
+  "given": {
+    "clock": "2026-01-02T03:04:05Z",
+    "firestore": {
+      "users/uid-test-w1/goals/a": {
+        "fields": {
+          "created_at": {
+            "timestampValue": "2026-01-01T00:00:00Z"
+          },
+          "id": {
+            "stringValue": "a"
+          },
+          "is_active": {
+            "booleanValue": true
+          },
+          "title": {
+            "stringValue": "Read"
+          },
+          "updated_at": {
+            "timestampValue": "2026-01-01T00:00:00Z"
+          }
+        }
+      },
+      "users/uid-test-w1/goals/b": {
+        "fields": {
+          "created_at": {
+            "timestampValue": "2025-01-01T00:00:00Z"
+          },
+          "goal_type": {
+            "stringValue": "scale"
+          },
+          "id": {
+            "stringValue": "b"
+          },
+          "is_active": {
+            "booleanValue": true
+          },
+          "target_value": {
+            "integerValue": "10"
+          },
+          "title": {
+            "stringValue": "Sleep"
+          },
+          "updated_at": {
+            "timestampValue": "2026-01-01T00:00:00Z"
+          }
+        }
+      },
+      "users/uid-test-w1/goals/c": {
+        "fields": {
+          "created_at": {
+            "timestampValue": "2026-01-01T00:00:00Z"
+          },
+          "id": {
+            "stringValue": "c"
+          },
+          "is_active": {
+            "booleanValue": false
+          },
+          "status": {
+            "stringValue": "achieved"
+          },
+          "title": {
+            "stringValue": "Read"
+          },
+          "updated_at": {
+            "timestampValue": "2026-01-01T00:00:00Z"
+          }
+        }
+      },
+      "users/uid-test-w1/goals/d": {
+        "fields": {
+          "created_at": {
+            "timestampValue": "2026-01-01T00:00:00Z"
+          },
+          "id": {
+            "stringValue": "d"
+          },
+          "is_active": {
+            "booleanValue": true
+          },
+          "success_criteria": {
+            "stringValue": "bad"
+          },
+          "title": {
+            "stringValue": "Read"
+          },
+          "updated_at": {
+            "timestampValue": "2026-01-01T00:00:00Z"
+          }
+        }
+      }
+    },
+    "id_seed": 7,
+    "providers": [],
+    "redis": {
+      "dev_api_key:fbbbb6de2aa74c3c9570d2d8db1de31eadb66113c96034a7adb21243754d7683": "{\"user_id\": \"uid-test-w1\", \"app_id\": \"developer_api\", \"scopes\": [\"goals:read\"], \"key_id\": \"key-uid-test-w1\", \"auth_context_version\": 1}"
+    }
+  },
+  "id": "developer-goals-goals-many",
+  "normalize": [
+    "server-timestamp-in-window"
+  ],
+  "python": {
+    "commit": "d3fcfa1607c6cc220549380388b04a6d53d8a51a",
+    "recorder": "port-goldens/1"
+  },
+  "rules": [
+    "developer.goals-many"
+  ],
+  "schema": "parity-case/v1",
+  "then": {
+    "body": [
+      {
+        "created_at": "2025-01-01T00:00:00Z",
+        "current_value": 0.0,
+        "desired_outcome": "Sleep",
+        "focus_rank": null,
+        "goal_id": "b",
+        "goal_type": "GoalType.scale",
+        "horizon_at": null,
+        "id": "b",
+        "is_active": true,
+        "max_value": 10.0,
+        "metric": {
+          "current": 0.0,
+          "max": null,
+          "min": null,
+          "target": 10.0,
+          "type": "scale",
+          "unit": null
+        },
+        "min_value": 0.0,
+        "source": "imported",
+        "status": "background",
+        "success_criteria": [],
+        "target_value": 10.0,
+        "title": "Sleep",
+        "unit": null,
+        "updated_at": "2026-01-01T00:00:00Z",
+        "why_it_matters": null
+      },
+      {
+        "created_at": "2026-01-01T00:00:00Z",
+        "current_value": 0.0,
+        "desired_outcome": "Read",
+        "focus_rank": null,
+        "goal_id": "a",
+        "goal_type": "scale",
+        "horizon_at": null,
+        "id": "a",
+        "is_active": true,
+        "max_value": 10.0,
+        "metric": null,
+        "min_value": 0.0,
+        "source": "imported",
+        "status": "background",
+        "success_criteria": [],
+        "target_value": 0.0,
+        "title": "Read",
+        "unit": null,
+        "updated_at": "2026-01-01T00:00:00Z",
+        "why_it_matters": null
+      }
+    ],
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 4,
+      "firestore_writes": 0,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {},
+    "headers": {
+      "content-type": "application/json"
+    },
+    "redis_changed": {
+      "rl:dev:goals_read:dev:uid-test-w1:developer_api:key-uid-test-w1": {
+        "ttl": 3600,
+        "type": "string",
+        "value": "1"
+      }
+    },
+    "status": 200
+  },
+  "unit": "developer-goals",
+  "when": {
+    "headers": [
+      [
+        "Authorization",
+        "Bearer omi_dev_dddddddddddddddddddddddddddddddd"
+      ]
+    ],
+    "method": "GET",
+    "path": "/v1/dev/user/goals",
+    "query": []
+  }
+}

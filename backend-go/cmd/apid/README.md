@@ -123,9 +123,11 @@ allowlist before any client opens.
 | convwrite | 4 | 0 | 0 | 0 | 0 |
 | desktop | 7 | 7 | 5 | 7 | 5 |
 | desktop-prompts | 1 | 1 | 1 | 1 | 1 |
-| developer-cards | 1 | 0 | 0 | 0 | 0 |
+| developer-cards | 2 | 0 | 0 | 0 | 0 |
+| developer-goals | 7 | 0 | 0 | 0 | 0 |
 | developer-keys | 3 | 3 | 3 | 3 | 3 |
-| developer-write | 2 | 0 | 0 | 0 | 0 |
+| developer-read | 8 | 0 | 0 | 0 | 0 |
+| developer-write | 4 | 0 | 0 | 0 | 0 |
 | dream-cohort | 1 | 0 | 0 | 0 | 0 |
 | edge | 16 | 16 | 11 | 16 | 11 |
 | entitlements | 6 | 6 | 6 | 6 | 6 |

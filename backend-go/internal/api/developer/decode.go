@@ -3,6 +3,7 @@ package developer
 import (
 	"fmt"
 	"math"
+	"strconv"
 	"strings"
 	"time"
 
@@ -88,14 +89,54 @@ func (q *query) timestamp(name string) *time.Time {
 	if value == nil {
 		return nil
 	}
-	for _, layout := range []string{time.RFC3339Nano, "2006-01-02T15:04:05", "2006-01-02 15:04:05", time.DateOnly} {
-		if stamp, err := time.Parse(layout, *value); err == nil {
-			utc := stamp.UTC()
-			return &utc
+	if stamp, ok := parseInstant(*value); ok {
+		utc := stamp.UTC()
+		return &utc
+	}
+	reason := dateReason(*value)
+	q.invalid(name, "datetime_from_date_parsing", *value, "Input should be a valid datetime or date, "+reason, Document{"error": reason})
+	return nil
+}
+
+func parseInstant(s string) (time.Time, bool) {
+	if n, err := strconv.ParseFloat(s, 64); err == nil && strings.Trim(s, "0123456789+-.") == "" {
+		if math.Abs(n) > 2e10 {
+			n /= 1000
+		}
+		sec, frac := math.Modf(n)
+		at := time.Unix(int64(sec), int64(math.Round(frac*1e6))*1000).UTC()
+		return at, at.Year() > 0 && at.Year() <= 9999
+	}
+	if len(s) > 10 && strings.ContainsAny(s[10:11], " t_") {
+		s = s[:10] + "T" + s[11:]
+	}
+	for _, layout := range []string{time.RFC3339Nano, "2006-01-02T15:04Z07:00", "2006-01-02T15:04:05", "2006-01-02T15:04", time.DateOnly} {
+		if at, err := time.Parse(layout, s); err == nil && at.Year() > 0 {
+			return at.Truncate(time.Microsecond), true
 		}
 	}
-	q.invalid(name, "datetime_from_date_parsing", *value, "Input should be a valid datetime or date", nil)
-	return nil
+	return time.Time{}, false
+}
+
+func dateReason(s string) string {
+	switch {
+	case len(s) < 10:
+		return "input is too short"
+	case strings.Trim(s[:4], "0123456789") != "":
+		return "invalid character in year"
+	case s[4] != '-' || s[7] != '-':
+		return "invalid date separator, expected `-`"
+	case strings.Trim(s[5:7], "0123456789") != "":
+		return "invalid character in month"
+	case strings.Trim(s[8:10], "0123456789") != "":
+		return "invalid character in day"
+	case s[5:7] < "01" || s[5:7] > "12":
+		return "month value is outside expected range of 1-12"
+	}
+	if _, err := time.Parse(time.DateOnly, s[:10]); err != nil {
+		return "day value is outside expected range"
+	}
+	return "unexpected extra characters at the end of the input"
 }
 
 func (q *query) day(name string) string {

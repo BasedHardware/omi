@@ -1,0 +1,118 @@
+{
+  "expect_go": null,
+  "given": {
+    "clock": "2026-01-02T03:04:05Z",
+    "firestore": {
+      "users/uid-test-w1/goals/a": {
+        "fields": {
+          "created_at": {
+            "timestampValue": "2026-01-01T00:00:00Z"
+          },
+          "id": {
+            "stringValue": "a"
+          },
+          "is_active": {
+            "booleanValue": true
+          },
+          "title": {
+            "stringValue": "Read"
+          },
+          "updated_at": {
+            "timestampValue": "2026-01-01T00:00:00Z"
+          }
+        }
+      }
+    },
+    "id_seed": 7,
+    "providers": [],
+    "redis": {
+      "dev_api_key:fbbbb6de2aa74c3c9570d2d8db1de31eadb66113c96034a7adb21243754d7683": "{\"user_id\": \"uid-test-w1\", \"app_id\": \"developer_api\", \"scopes\": [\"goals:write\"], \"key_id\": \"key-uid-test-w1\", \"auth_context_version\": 1}"
+    }
+  },
+  "id": "developer-goals-goals-delete",
+  "normalize": [
+    "server-timestamp-in-window"
+  ],
+  "python": {
+    "commit": "d3fcfa1607c6cc220549380388b04a6d53d8a51a",
+    "recorder": "port-goldens/1"
+  },
+  "rules": [
+    "developer.goals-delete"
+  ],
+  "schema": "parity-case/v1",
+  "then": {
+    "body": {
+      "success": true
+    },
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 2,
+      "firestore_writes": 1,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {
+      "users/uid-test-w1/goals/a": {
+        "fields": {
+          "created_at": {
+            "timestampValue": "2026-01-01T00:00:00Z"
+          },
+          "ended_at": {
+            "timestampValue": "2026-01-02T03:04:05Z"
+          },
+          "focus_rank": {
+            "nullValue": null
+          },
+          "id": {
+            "stringValue": "a"
+          },
+          "is_active": {
+            "booleanValue": false
+          },
+          "relationship_disposition": {
+            "stringValue": "retain"
+          },
+          "status": {
+            "stringValue": "abandoned"
+          },
+          "title": {
+            "stringValue": "Read"
+          },
+          "updated_at": {
+            "timestampValue": "2026-01-02T03:04:05Z"
+          }
+        }
+      }
+    },
+    "headers": {
+      "content-type": "application/json"
+    },
+    "redis_changed": {
+      "external-action-items:v1:{b398d575d5afc684507484fd2a2f1ca32ad8e9f13e7aee71dd0e163e77ecaa98}": {
+        "ttl": 604800,
+        "type": "string",
+        "value": "88b90c41be2e488b9131b2c8abe0d499"
+      },
+      "rl:dev:goals_write:dev:uid-test-w1:developer_api:key-uid-test-w1": {
+        "ttl": 3600,
+        "type": "string",
+        "value": "1"
+      }
+    },
+    "status": 200
+  },
+  "unit": "developer-goals",
+  "when": {
+    "headers": [
+      [
+        "Authorization",
+        "Bearer omi_dev_dddddddddddddddddddddddddddddddd"
+      ]
+    ],
+    "method": "DELETE",
+    "path": "/v1/dev/user/goals/a",
+    "query": []
+  }
+}

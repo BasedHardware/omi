@@ -353,6 +353,15 @@
       ],
       "routes": []
     },
+    "developer-goals": {
+      "python_sources": [
+        "backend/routers/developer.py",
+        "backend/dependencies.py",
+        "backend/database/goals.py",
+        "backend/utils/goals_response.py"
+      ],
+      "routes": []
+    },
     "developer-keys": {
       "python_sources": [
         "backend/routers/api_key_management.py",
@@ -375,7 +384,10 @@
         "backend/database/users.py",
         "backend/utils/mcp_server/handlers/other.py",
         "backend/utils/mcp_server/handlers/profile.py",
-        "backend/utils/daily_summary_validation.py"
+        "backend/utils/daily_summary_validation.py",
+        "backend/database/action_items.py",
+        "backend/utils/action_item_visibility.py",
+        "backend/utils/external_list_reads.py"
       ],
       "routes": []
     },

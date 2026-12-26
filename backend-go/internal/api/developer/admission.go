@@ -51,6 +51,10 @@ func take(ctx context.Context, call apix.Call, limiter RateBucket, limit apix.Ra
 		key = "app:developer_api:key:" + id
 	}
 	count, err := limiter(ctx, call, limit, key)
+	return rateResult(count, err)
+}
+
+func rateResult(count apix.Count, err error) *apix.Error {
 	if err != nil || count.Current < 1 || count.Max < 1 {
 		return &apix.Error{Status: 503, Reason: apix.ReasonLimiterUnavailable, Detail: "Rate limiter unavailable"}
 	}
@@ -125,4 +129,58 @@ func cacheBuster(name string) bool {
 		return true
 	}
 	return false
+}
+
+// MetadataFence checks scope and aggregate quotas before the shell spends the route quota.
+type MetadataFence struct {
+	Limits apix.Limiter
+	Refuse *apix.Error
+}
+
+// Name identifies the developer admission step in the server.
+func (MetadataFence) Name() string { return "developer_metadata" }
+
+func metadataPolicy(path string) routePolicy {
+	switch path {
+	case "/v1/dev/key":
+		return keyPolicy(apix.DomainCredentials, "", bucket("key_read", 120))
+	case userPath + "daily-summaries":
+		return conversationPolicy(false)
+	case userPath + "daily-summaries/{summary_id}":
+		return conversationPolicy(true)
+	case userPath + "people":
+		return keyPolicy(apix.DomainUserProfile, rules.PeopleRead, bucket("conversations_read", 60))
+	case userPath + "profile":
+		return keyPolicy(apix.DomainUserProfile, rules.ProfileRead, bucket("conversations_read", 60))
+	case userPath + "screen-activity":
+		return keyPolicy(apix.DomainUserProfile, rules.ScreenRead, bucket("conversations_read", 60))
+	default:
+		return routePolicy{}
+	}
+}
+
+// For leaves custom buckets to the handler and binds only the API-key policies.
+func (f MetadataFence) For(method, path string, policy apix.Policy) (apix.Admit, error) {
+	if method != "GET" || policy.RateLimit.Subject != apix.SubjectAPIKey || !slices.Contains(policy.Auth, apix.AuthDevAPIKey) {
+		var skip apix.Admit
+		return skip, nil
+	}
+	rp := metadataPolicy(path)
+	if len(rp.buckets) == 0 {
+		return nil, errors.New("missing developer metadata policy")
+	}
+	return func(ctx context.Context, p apix.Principal, _ apix.Input) (apix.Principal, *apix.Error) {
+		if f.Refuse != nil {
+			return p, f.Refuse
+		}
+		if rp.scope != "" && !rules.HasScope(p.Scopes, rp.scope) {
+			return p, &apix.Error{Status: 403, Reason: apix.ReasonForbidden, Detail: "Insufficient permissions. Required scope: " + rp.scope}
+		}
+		for _, limit := range rp.buckets[:len(rp.buckets)-1] {
+			if bad := rateResult(f.Limits.Take(ctx, limit, p.RateKey)); bad != nil {
+				return p, bad
+			}
+		}
+		return p, nil
+	}, nil
 }

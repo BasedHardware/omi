@@ -31,7 +31,7 @@ func renameOwner(raw []byte, uid string) []byte {
 	if bytes.Contains(raw, []byte("developer-write-")) {
 		pairs = append(pairs, hashHex("fixture-dev"), hashHex(uid), hashHex("fixture-mcp"), hashHex(uid))
 	}
-	if bytes.Contains(raw, []byte("developer-read-")) {
+	if bytes.Contains(raw, []byte("developer-read-")) || bytes.Contains(raw, []byte("developer-goals-")) {
 		secret := strings.Repeat("d", 32)
 		replacement := hashHex(uid)[:32]
 		pairs = append(pairs, hashHex(secret), hashHex(replacement), secret, replacement)

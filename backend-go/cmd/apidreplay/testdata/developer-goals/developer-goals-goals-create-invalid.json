@@ -1,0 +1,136 @@
+{
+  "expect_go": null,
+  "given": {
+    "clock": "2026-01-02T03:04:05Z",
+    "firestore": {},
+    "id_seed": 7,
+    "providers": [],
+    "redis": {
+      "dev_api_key:fbbbb6de2aa74c3c9570d2d8db1de31eadb66113c96034a7adb21243754d7683": "{\"user_id\": \"uid-test-w1\", \"app_id\": \"developer_api\", \"scopes\": [\"goals:write\"], \"key_id\": \"key-uid-test-w1\", \"auth_context_version\": 1}"
+    }
+  },
+  "id": "developer-goals-goals-create-invalid",
+  "normalize": [
+    "server-timestamp-in-window"
+  ],
+  "python": {
+    "commit": "d3fcfa1607c6cc220549380388b04a6d53d8a51a",
+    "recorder": "port-goldens/1"
+  },
+  "rules": [
+    "developer.goals-create-invalid"
+  ],
+  "schema": "parity-case/v1",
+  "then": {
+    "body": {
+      "detail": [
+        {
+          "ctx": {
+            "min_length": 1
+          },
+          "input": "",
+          "loc": [
+            "body",
+            "title"
+          ],
+          "msg": "String should have at least 1 character",
+          "type": "string_too_short"
+        },
+        {
+          "input": 1,
+          "loc": [
+            "body",
+            "why_it_matters"
+          ],
+          "msg": "Input should be a valid string",
+          "type": "string_type"
+        },
+        {
+          "input": false,
+          "loc": [
+            "body",
+            "success_criteria",
+            0
+          ],
+          "msg": "Input should be a valid string",
+          "type": "string_type"
+        },
+        {
+          "ctx": {
+            "error": "input is too short"
+          },
+          "input": "bad",
+          "loc": [
+            "body",
+            "horizon_at"
+          ],
+          "msg": "Input should be a valid datetime or date, input is too short",
+          "type": "datetime_from_date_parsing"
+        },
+        {
+          "ctx": {
+            "expected": "'boolean', 'scale' or 'numeric'"
+          },
+          "input": "other",
+          "loc": [
+            "body",
+            "goal_type"
+          ],
+          "msg": "Input should be 'boolean', 'scale' or 'numeric'",
+          "type": "enum"
+        },
+        {
+          "input": "x",
+          "loc": [
+            "body",
+            "current_value"
+          ],
+          "msg": "Input should be a valid number, unable to parse string as a number",
+          "type": "float_parsing"
+        }
+      ]
+    },
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 1,
+      "firestore_writes": 0,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {},
+    "headers": {
+      "content-type": "application/json"
+    },
+    "redis_changed": {
+      "rl:dev:goals_write:dev:uid-test-w1:developer_api:key-uid-test-w1": {
+        "ttl": 3600,
+        "type": "string",
+        "value": "1"
+      }
+    },
+    "status": 422
+  },
+  "unit": "developer-goals",
+  "when": {
+    "headers": [
+      [
+        "Authorization",
+        "Bearer omi_dev_dddddddddddddddddddddddddddddddd"
+      ]
+    ],
+    "json": {
+      "current_value": "x",
+      "goal_type": "other",
+      "horizon_at": "bad",
+      "success_criteria": [
+        false
+      ],
+      "title": "",
+      "why_it_matters": 1
+    },
+    "method": "POST",
+    "path": "/v1/dev/user/goals",
+    "query": []
+  }
+}

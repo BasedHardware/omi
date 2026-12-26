@@ -15,21 +15,30 @@
 
 ## Cutover dependencies
 
-The registry includes developer-cards, developer-keys and developer-write.
+The registry includes developer-cards, developer-goals, developer-keys, developer-read and developer-write.
 Cards requires routed-write mode because a cold credential stamps last_used_at.
-The existing registry series limit leaves no room for additional declarations.
 Keep the Python routing guards in place. TestDeveloperCardParity covers the
 mounted reader including filtered and transcript requests. See the store README
 for measured costs and limitations.
 
 TestDeveloperReads mounts the key introspection, profile, people, folders,
-screen activity and daily summary handlers only in the emulator replay.
+screen activity, action item and daily summary handlers in the emulator replay.
+The action item cases set OMI_EXTERNAL_LIST_CACHE_ENABLED=false. The Python
+cache stores encrypted binary values and the parity recorder expects text.
+Keep cached traffic on Python. Source checks follow the ranked page. When
+tasks tie, explicit open tasks precede legacy tasks.
+
+TestDeveloperGoals compares the CLI goal operations, including the event,
+history and goal writes. Edits and deletes rotate the shared task version.
+Only the version nonce is opaque. Its format, owner and TTL are checked.
+Read calls and mutations both require routed-write mode for developer auth.
 Re-record from backend/ with the loopback emulator running.
 
 ```sh
 PYTHONPATH=../backend-go .venv/bin/python -m parity.port_goldens record --unit developer-read --dir ../backend-go/cmd/apidreplay/testdata/developer-read
+PYTHONPATH=../backend-go .venv/bin/python -m parity.port_goldens record --unit developer-goals --dir ../backend-go/cmd/apidreplay/testdata/developer-goals
 cd ../backend-go
-go test ./cmd/apidreplay -run TestDeveloperReads
+go test ./cmd/apidreplay -run 'TestDeveloper(Reads|Goals)'
 ```
 
 ## Key inventory

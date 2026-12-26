@@ -1,0 +1,97 @@
+{
+  "expect_go": null,
+  "given": {
+    "clock": "2026-01-02T03:04:05Z",
+    "firestore": {
+      "users/uid-test-w1/goals/a/goal_history/1": {
+        "fields": {
+          "date": {
+            "stringValue": "2026-01-01"
+          },
+          "recorded_at": {
+            "timestampValue": "2026-01-01T00:00:00Z"
+          },
+          "value": {
+            "integerValue": "1"
+          }
+        }
+      },
+      "users/uid-test-w1/goals/a/goal_history/2": {
+        "fields": {
+          "date": {
+            "stringValue": "2026-01-02"
+          },
+          "recorded_at": {
+            "timestampValue": "2026-01-01T00:00:00Z"
+          },
+          "value": {
+            "integerValue": "2"
+          }
+        }
+      }
+    },
+    "id_seed": 7,
+    "providers": [],
+    "redis": {
+      "dev_api_key:fbbbb6de2aa74c3c9570d2d8db1de31eadb66113c96034a7adb21243754d7683": "{\"user_id\": \"uid-test-w1\", \"app_id\": \"developer_api\", \"scopes\": [\"goals:read\"], \"key_id\": \"key-uid-test-w1\", \"auth_context_version\": 1}"
+    }
+  },
+  "id": "developer-goals-goals-history",
+  "normalize": [
+    "server-timestamp-in-window"
+  ],
+  "python": {
+    "commit": "d3fcfa1607c6cc220549380388b04a6d53d8a51a",
+    "recorder": "port-goldens/1"
+  },
+  "rules": [
+    "developer.goals-history"
+  ],
+  "schema": "parity-case/v1",
+  "then": {
+    "body": [
+      {
+        "date": "2026-01-02",
+        "recorded_at": "2026-01-01T00:00:00Z",
+        "value": 2.0
+      },
+      {
+        "date": "2026-01-01",
+        "recorded_at": "2026-01-01T00:00:00Z",
+        "value": 1.0
+      }
+    ],
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 3,
+      "firestore_writes": 0,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {},
+    "headers": {
+      "content-type": "application/json"
+    },
+    "redis_changed": {
+      "rl:dev:goals_read:dev:uid-test-w1:developer_api:key-uid-test-w1": {
+        "ttl": 3600,
+        "type": "string",
+        "value": "1"
+      }
+    },
+    "status": 200
+  },
+  "unit": "developer-goals",
+  "when": {
+    "headers": [
+      [
+        "Authorization",
+        "Bearer omi_dev_dddddddddddddddddddddddddddddddd"
+      ]
+    ],
+    "method": "GET",
+    "path": "/v1/dev/user/goals/a/history",
+    "query": []
+  }
+}

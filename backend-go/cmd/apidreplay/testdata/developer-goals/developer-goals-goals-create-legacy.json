@@ -1,0 +1,186 @@
+{
+  "expect_go": null,
+  "given": {
+    "clock": "2026-01-02T03:04:05Z",
+    "firestore": {},
+    "id_seed": 7,
+    "providers": [],
+    "redis": {
+      "dev_api_key:fbbbb6de2aa74c3c9570d2d8db1de31eadb66113c96034a7adb21243754d7683": "{\"user_id\": \"uid-test-w1\", \"app_id\": \"developer_api\", \"scopes\": [\"goals:write\"], \"key_id\": \"key-uid-test-w1\", \"auth_context_version\": 1}"
+    }
+  },
+  "id": "developer-goals-goals-create-legacy",
+  "normalize": [
+    "server-timestamp-in-window"
+  ],
+  "python": {
+    "commit": "d3fcfa1607c6cc220549380388b04a6d53d8a51a",
+    "recorder": "port-goldens/1"
+  },
+  "rules": [
+    "developer.goals-create-legacy"
+  ],
+  "schema": "parity-case/v1",
+  "then": {
+    "body": {
+      "created_at": "2026-01-02T03:04:05Z",
+      "current_value": 0.0,
+      "desired_outcome": "Walk",
+      "focus_rank": null,
+      "goal_id": "goal_9e25de38cfad",
+      "goal_type": "GoalType.scale",
+      "horizon_at": null,
+      "id": "goal_9e25de38cfad",
+      "is_active": true,
+      "max_value": 10.0,
+      "metric": {
+        "current": 0.0,
+        "max": null,
+        "min": null,
+        "target": 9.0,
+        "type": "scale",
+        "unit": "km"
+      },
+      "min_value": 0.0,
+      "source": "user",
+      "status": "background",
+      "success_criteria": [],
+      "target_value": 9.0,
+      "title": "Walk",
+      "unit": "km",
+      "updated_at": "2026-01-02T03:04:05Z",
+      "why_it_matters": null
+    },
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 2,
+      "firestore_writes": 1,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {
+      "users/uid-test-w1/goals/goal_9e25de38cfad": {
+        "fields": {
+          "account_generation": {
+            "integerValue": "0"
+          },
+          "created_at": {
+            "timestampValue": "2026-01-02T03:04:05Z"
+          },
+          "current_value": {
+            "doubleValue": 0.0
+          },
+          "desired_outcome": {
+            "stringValue": "Walk"
+          },
+          "focus_rank": {
+            "nullValue": null
+          },
+          "goal_id": {
+            "stringValue": "goal_9e25de38cfad"
+          },
+          "goal_type": {
+            "stringValue": "scale"
+          },
+          "horizon_at": {
+            "nullValue": null
+          },
+          "id": {
+            "stringValue": "goal_9e25de38cfad"
+          },
+          "is_active": {
+            "booleanValue": true
+          },
+          "latest_progress_sequence": {
+            "integerValue": "0"
+          },
+          "max_value": {
+            "doubleValue": 10.0
+          },
+          "metric": {
+            "mapValue": {
+              "fields": {
+                "current": {
+                  "doubleValue": 0.0
+                },
+                "max": {
+                  "nullValue": null
+                },
+                "min": {
+                  "nullValue": null
+                },
+                "target": {
+                  "doubleValue": 9.0
+                },
+                "type": {
+                  "stringValue": "scale"
+                },
+                "unit": {
+                  "stringValue": "km"
+                }
+              }
+            }
+          },
+          "min_value": {
+            "doubleValue": 0.0
+          },
+          "source": {
+            "stringValue": "user"
+          },
+          "status": {
+            "stringValue": "background"
+          },
+          "success_criteria": {
+            "arrayValue": {}
+          },
+          "target_value": {
+            "doubleValue": 9.0
+          },
+          "title": {
+            "stringValue": "Walk"
+          },
+          "unit": {
+            "stringValue": "km"
+          },
+          "updated_at": {
+            "timestampValue": "2026-01-02T03:04:05Z"
+          },
+          "why_it_matters": {
+            "nullValue": null
+          }
+        }
+      }
+    },
+    "headers": {
+      "content-type": "application/json"
+    },
+    "redis_changed": {
+      "rl:dev:goals_write:dev:uid-test-w1:developer_api:key-uid-test-w1": {
+        "ttl": 3600,
+        "type": "string",
+        "value": "1"
+      }
+    },
+    "status": 200
+  },
+  "unit": "developer-goals",
+  "when": {
+    "headers": [
+      [
+        "Authorization",
+        "Bearer omi_dev_dddddddddddddddddddddddddddddddd"
+      ]
+    ],
+    "json": {
+      "max_value": null,
+      "min_value": null,
+      "target_value": 9,
+      "title": "Walk",
+      "unit": "km"
+    },
+    "method": "POST",
+    "path": "/v1/dev/user/goals",
+    "query": []
+  }
+}

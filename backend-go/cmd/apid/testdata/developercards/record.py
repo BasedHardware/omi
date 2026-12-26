@@ -107,8 +107,8 @@ try:
     def record(query, scenario="", token="omi_dev_" + secret):
         cost.counts.clear()
         with measure(cost):
-            response = client.get(PATH + query, headers={"Authorization": "Bearer " + token} if token else {})
-        headers = {k: v for k, v in response.headers.items() if k.startswith(("x-omi-", "x-ratelimit-", "retry-after"))}
+            response = client.get(query if query.startswith("/v1/") else PATH + query, headers={"Authorization": "Bearer " + token} if token else {})
+        headers = oracle._response_headers(response)
         cases.append(
             dict(
                 query=query,
@@ -153,6 +153,8 @@ try:
         record('?include_transcript=true&starred=false')
         record('?include_transcript=true&offset=1&limit=2')
     record('?offset=1&limit=2')
+    record('?offset=501&limit=1')
+    record('?offset=2000&limit=2&starred=true')
     record('?offset=2&cursor=bad')
     record('?folder_id=')
     record('?folder_id=a&cursor=bad')
@@ -160,19 +162,89 @@ try:
     record('?include_transcript=true&cursor=bad')
     record('?starred=bad')
     record('?include_transcript=bad')
+    record('?limit=1&offset=-1')
+    record('?offset=1&categories=work&ts=1')
+    record('?offset=1&include_transcript=false&starred=true')
+    record('?categories=work,work&limit=1')
+    record('?limit=1&limit=2')
+    record('?start_date=bad&end_date=bad')
+    record('?start_date=2026-13-01')
+    record('?end_date=2026-02-30')
+    record('?start_date=2026-01-02T00:00')
+    record('?end_date=1767312002')
+    record('?offset=1&include_transcript=bad')
+    record('?cursor=')
+    record('?starred=true&cursor=')
+    record('?categories=work&categories=other')
     record('', 'missing', '')
     record('', 'malformed', 'bad')
     with patch.object(mcp_conversation_pages, 'deleted_ids', side_effect=ConversationMarkersUnavailable()):
         record('', 'markers-unavailable')
     db.document('users', OWNER, 'deleted_conversations', 'w').set({'deleted_at': rows[0]['created_at']})
     record('', 'marked')
+    redis.delete('rl:dev:conversation_reads_total:dev:' + OWNER + ':developer_api:fixture')
+    redis.delete('rl:dev:conversations_read:dev:' + OWNER + ':developer_api:fixture')
+    with patch.object(auth, '_firebase_get_user', return_value=None):
+        record('/z?include_transcript=false', 'detail')
+        for suffix in ('z', 'z?include_transcript=true', 'y', 'x', 't', 'w', 'u', 'v', 'other', 'missing', 'z?include_transcript=bad'):
+            record('/' + suffix)
+    record('/z', 'missing', '')
+    with patch('utils.developer_item_reads.deleted_ids', side_effect=ConversationMarkersUnavailable()):
+        record('/z', 'markers-unavailable')
+    for start in (0, 450):
+        batch = db.batch()
+        for index in range(start, min(504, start + 450)):
+            sample = {**rows[0], 'id': f'deep-{index:03}', 'folder_id': 'deep'}
+            sample.pop('transcript_segments')
+            batch.set(db.document('users', OWNER, 'conversations', sample['id']), sample)
+        batch.commit()
+    record('?offset=501&limit=1&folder_id=deep', 'deep')
+    record('?offset=502&limit=1')
+    record('?limit=1&offset=24998')
+    record('?limit=1&offset=24999')
+    record('?limit=1&offset=25000')
+    record('?limit=1&offset=25001&categories=work')
+    record('?limit=1&offset=24999&starred=true')
+    record('?limit=1&offset=25000&folder_id=notes')
+    record('?limit=1&offset=25001&folder_id=notes')
+    with patch.object(auth, '_firebase_get_user', return_value=None):
+        record('?limit=1&offset=25001&include_transcript=true')
+    segments = [dict(segment) for segment in rows[0]['transcript_segments']]
+    segments[0]['is_user'] = True
+    segments[1]['person_id'] = 'contact'
+    with patch.object(auth, '_firebase_get_user', return_value=None):
+        for docs in (
+            {'conversations/z': {'transcript_segments': segments}, 'people/contact': {'id': 'contact', 'name': 'Pat'}},
+            {'': {'ai_user_profile': {'profile_text': '- Ari Doe (Aria) is a developer.\n- Second line'}}},
+            {'': {'name': 'Ray Smith', 'ai_user_profile': {'profile_text': '- Ari Doe'}}},
+            {'': {'name': '', 'ai_user_profile': {'profile_text': 'Biography\n- Ari Doe'}}},
+        ):
+            for suffix, fields in docs.items():
+                db.document(('users/' + OWNER + '/' + suffix).rstrip('/')).set(fields, merge=True)
+            record('/z?include_transcript=true', 'speakers')
+            cases[-1]['speaker_docs'] = docs
+    redis.set('rl:dev:conversation_transcript_read:dev:' + OWNER + ':developer_api:fixture', '25', ex=3600)
+    record('/z?include_transcript=true', 'transcript-limited')
+    record('?include_transcript=true', 'transcript-limited')
+    redis.delete('rl:dev:conversation_transcript_read:dev:' + OWNER + ':developer_api:fixture')
     redis.delete('dev_api_key:' + digest)
     key.update({'scopes': []})
     record('', 'no-scope')
+    record('/z', 'no-scope')
     redis.delete('dev_api_key:' + digest)
     key.update({'scopes': ['conversations:read']})
     redis.set('rl:dev:conversation_reads_total:dev:' + OWNER + ':developer_api:fixture', '60', ex=3600)
     record('', 'limited')
+    record('/z', 'limited')
+    redis.delete('dev_api_key:' + digest)
+    key.update({'scopes': ['action_items:read']})
+    db.document('users', OWNER, 'action_items', 'a').set(
+        dict(id='a', description='Check', conversation_id='w', created_at=rows[0]['created_at'], completed=False)
+    )
+    with patch('database.conversation_markers.deleted_ids', side_effect=ConversationMarkersUnavailable()):
+        record('/v1/dev/user/action-items', 'task-markers-unavailable')
+    redis.set('rl:dev:action_items_read:dev:' + OWNER + ':developer_api:fixture', '120', ex=3600)
+    record('/v1/dev/user/action-items', 'task-limited')
 
 finally:
     client.close()

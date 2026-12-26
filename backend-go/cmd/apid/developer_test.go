@@ -5,7 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
-	"maps"
+
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -24,6 +24,7 @@ import (
 )
 
 type cardBench struct {
+	origin                    string
 	batch                     *batch
 	fs                        docstoretest.Bench
 	redis                     *redisx.Client
@@ -58,7 +59,12 @@ func openCards(t *testing.T, recordedOwner bool) (cardBench, [][]byte) {
 			t.Error(e)
 		}
 	})
-	server, err := b.server(t.Context(), options{mode: ModeRoutes, names: []string{"developer-cards"}, writes: map[RouteKey]bool{{"GET", developer.CardsPath}: true}}, registeredUnits())
+	server, err := b.server(t.Context(), options{mode: ModeRoutes, names: []string{"developer-cards", "developer-goals", "developer-read"}, writes: map[RouteKey]bool{
+		{"GET", developer.CardsPath}: true, {"GET", developer.DetailPath}: true,
+		{"GET", "/v1/dev/user/action-items"}: true, {"GET", "/v1/dev/key"}: true,
+		{"GET", "/v1/dev/user/daily-summaries"}: true, {"GET", "/v1/dev/user/profile"}: true,
+		{"GET", "/v1/dev/user/goals"}: true,
+	}}, registeredUnits())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -94,6 +100,7 @@ func (c *cardBench) seed(t *testing.T, line []byte, recordedOwner bool) {
 	}
 	c.owner = seed.Owner
 	if !recordedOwner {
+		c.origin = "https://untrusted.invalid"
 		c.owner = c.keyID
 	}
 	c.grant(t, []string{"conversations:read"})
@@ -146,11 +153,17 @@ func (c *cardBench) grant(t *testing.T, scopes []string) {
 
 func (c *cardBench) request(t *testing.T, query, key string, status int) (*httptest.ResponseRecorder, map[string]int) {
 	t.Helper()
-	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, developer.CardsPath+query, nil)
+	path := developer.CardsPath + query
+	if strings.HasPrefix(query, "/v1/") {
+		path = query
+	}
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, path, nil)
 	if key != "" {
 		req.Header.Set("Authorization", "Bearer "+key)
 	}
-	req.Header.Set("Origin", "https://untrusted.invalid")
+	if c.origin != "" {
+		req.Header.Set("Origin", c.origin)
+	}
 	w := httptest.NewRecorder()
 	c.tap.start()
 	c.handler.ServeHTTP(w, req)
@@ -161,65 +174,6 @@ func (c *cardBench) request(t *testing.T, query, key string, status int) (*httpt
 	return w, rpc
 }
 
-func decodeCardJSON(data []byte, target any) error {
-	decoder := json.NewDecoder(bytes.NewReader(data))
-	decoder.UseNumber()
-	return decoder.Decode(target)
-}
-
-func TestDeveloperCardParity(t *testing.T) {
-	c, lines := openCards(t, true)
-	for _, line := range lines {
-		var tc struct {
-			Scenario string `json:"scenario"`
-			Cost     struct {
-				Reads  int `json:"firestore_reads"`
-				Writes int `json:"firestore_writes"`
-			} `json:"cost"`
-			Query   string            `json:"query"`
-			Body    any               `json:"body"`
-			Status  int               `json:"status"`
-			Headers map[string]string `json:"headers"`
-		}
-		if err := decodeCardJSON(line, &tc); err != nil {
-			t.Fatal(err)
-		}
-		key := c.prepare(t, tc.Scenario)
-		w, rpc := c.request(t, tc.Query, key, tc.Status)
-		if tc.Scenario == "cold" || tc.Scenario == "warm" {
-			// One non-empty content query, empty marker and folder queries, and the credential lookup on a miss.
-			reads := rpc["account_deletions"] + rpc["query documents"] + 2
-			t.Logf("%s reads/writes Go %d/%d Python %d/%d RPC %v", tc.Scenario, reads, rpc["writes"], tc.Cost.Reads, tc.Cost.Writes, rpc)
-			if reads > tc.Cost.Reads || rpc["writes"] != tc.Cost.Writes {
-				t.Error("unexpected card cost")
-			}
-		}
-		headers := map[string]string{}
-		for k := range w.Header() {
-			if strings.HasPrefix(strings.ToLower(k), "x-omi-") || strings.HasPrefix(strings.ToLower(k), "x-ratelimit-") || strings.EqualFold(k, "retry-after") {
-				headers[strings.ToLower(k)] = w.Header().Get(k)
-			}
-		}
-		if !maps.Equal(headers, tc.Headers) {
-			t.Errorf("%s headers %v want %v", tc.Query, headers, tc.Headers)
-		}
-		var got any
-		if err := decodeCardJSON(w.Body.Bytes(), &got); err != nil {
-			t.Fatal(err)
-		}
-		canonical := func(v any) string {
-			data, err := json.Marshal(v)
-			if err != nil {
-				t.Fatal(err)
-			}
-			return string(data)
-		}
-		if canonical(got) != canonical(tc.Body) {
-			t.Errorf("%s got %s want %s", tc.Query, canonical(got), canonical(tc.Body))
-		}
-	}
-}
-
 func (c *cardBench) prepare(t *testing.T, scenario string) string {
 	t.Helper()
 	c.tap.failMarkers.Store(scenario == "markers-unavailable")
@@ -228,6 +182,20 @@ func (c *cardBench) prepare(t *testing.T, scenario string) string {
 		return ""
 	case "malformed":
 		return "bad"
+	case "detail":
+		c.redisDo(t, "DEL", "rl:dev:conversations_read:dev:"+c.owner+":developer_api:"+c.keyID)
+		c.redisDo(t, "DEL", "rl:dev:conversation_reads_total:dev:"+c.owner+":developer_api:"+c.keyID)
+	case "deep":
+		c.deepRows(t)
+	case "task-markers-unavailable":
+		c.tap.failMarkers.Store(true)
+		c.redisDo(t, "DEL", "dev_api_key:"+c.hash)
+		c.grant(t, []string{"action_items:read"})
+		if _, err := c.fs.Raw.Doc("users/"+c.owner+"/action_items/a").Set(t.Context(), map[string]any{"id": "a", "description": "Check", "conversation_id": "w", "completed": false, "created_at": time.Date(2026, 1, 2, 0, 0, 6, 0, time.UTC)}); err != nil {
+			t.Fatal(err)
+		}
+	case "task-limited":
+		c.redisDo(t, "SET", "rl:dev:action_items_read:dev:"+c.owner+":developer_api:"+c.keyID, "120", "EX", "3600")
 	case "marked":
 		if _, err := c.fs.Raw.Doc("users/"+c.owner+"/deleted_conversations/w").Set(t.Context(), map[string]any{"deleted_at": time.Now()}); err != nil {
 			t.Fatal(err)
@@ -235,6 +203,8 @@ func (c *cardBench) prepare(t *testing.T, scenario string) string {
 	case "no-scope":
 		c.redisDo(t, "DEL", "dev_api_key:"+c.hash)
 		c.grant(t, []string{})
+	case "transcript-limited":
+		c.redisDo(t, "SET", "rl:dev:conversation_transcript_read:dev:"+c.owner+":developer_api:"+c.keyID, "25", "EX", "3600")
 	case "limited":
 		c.redisDo(t, "DEL", "dev_api_key:"+c.hash)
 		c.grant(t, []string{"conversations:read"})
@@ -336,7 +306,7 @@ func TestDeveloperCardFences(t *testing.T) {
 	c.grant(t, []string{"conversations:read"})
 	c.redisDo(t, "DEL", "dev_api_key:"+c.hash)
 	c.request(t, "", c.token, 200)
-	if _, rpc := c.request(t, "?offset=501", c.token, 503); rpc["RunQuery"] != 0 {
+	if _, rpc := c.request(t, "?offset=501", c.token, 200); rpc["RunQuery"] != 1 {
 		t.Fatal(rpc)
 	}
 	if _, rpc := c.request(t, "?include_transcript=true;limit=1", c.token, 400); rpc["RunQuery"] != 0 {
@@ -389,6 +359,7 @@ func TestDeveloperKeyCost(t *testing.T) {
 		reads, writes          int
 	}{
 		{"dev", "GET", "", 3, 0}, {"mcp", "GET", "", 3, 0}, {"mcp", "GET", "/scopes", 1, 0},
+		{"dev", "POST", "", 2, 2}, {"mcp", "POST", "", 2, 2},
 		{"dev", "DELETE", "/item", 4, 2}, {"mcp", "DELETE", "/item", 4, 2},
 	} {
 		owner := redistest.Unique(t, "uid-test-cost-")
@@ -396,8 +367,10 @@ func TestDeveloperKeyCost(t *testing.T) {
 		grant := "users/" + owner + "/memory_control"
 		unit := inventory
 		want := 200
-		if tc.method == http.MethodDelete {
+		if tc.method != http.MethodGet {
 			unit = revoke
+		}
+		if tc.method == http.MethodDelete {
 			want = 204
 		}
 		for path, fields := range map[string]map[string]any{
@@ -410,6 +383,10 @@ func TestDeveloperKeyCost(t *testing.T) {
 		}
 		kit := apitest.Open(t, unit, apitest.Deps{Gate: c.batch, Limiter: c.batch})
 		req := httptest.NewRequestWithContext(t.Context(), tc.method, "/v1/"+tc.family+"/keys"+tc.suffix, nil)
+		if tc.method == http.MethodPost {
+			req = httptest.NewRequestWithContext(t.Context(), tc.method, "/v1/"+tc.family+"/keys", strings.NewReader(`{"name":"Test"}`))
+			req.Header.Set("Content-Type", "application/json")
+		}
 		req.Header.Set("Authorization", apitest.Bearer(owner))
 		w := httptest.NewRecorder()
 		c.tap.start()

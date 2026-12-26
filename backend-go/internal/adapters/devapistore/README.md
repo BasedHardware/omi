@@ -26,16 +26,53 @@ its decision but the snapshot checks the marker again. The marker query
 checks 30 IDs at once. Larger sets probe for any markers first.
 There is no batching benefit on an empty page or singleton.
 
+With warm credentials and gate, detail without transcript uses three
+reads versus Python's four. Including the unnamed transcript costs three
+versus five. With an owner and a contact it costs five versus six.
+Both use two for a missing row. All four cases have zero writes.
+
 TestDeveloperKeyCost measures a cold gate and a single credential. Inventory
 uses three reads versus Python's two. The scope contract uses one in both.
-Revocation with a grant document uses four reads and two writes including
+Default key creation uses two reads versus Python's one and both write
+twice. Revocation with a grant document uses four reads and two writes including
 the delete. Python uses three reads for Developer and two for MCP with the
 same write count. The Go transaction reads the grant and deletion marker.
 
-Offsets above 500 exceed the shared scan bound. Keep the Python guards
-until the list budget and response caches, full speaker name lookup
-(Firebase, profile and Redis), and legacy credential repairs are available.
-The transcript path uses the shared codec and needs ENCRYPTION_SECRET.
+Run `go test -v -count=1 ./cmd/apidreplay -run TestDeveloper` to see
+reads, writes and deletes per fixture. The meters count point lookups,
+skipped offsets and query results with a one-read minimum per query.
+Neither includes aggregation estimates or index-entry billing. These are
+emulator observations with a cold gate and seeded credentials unless
+specified. Write and delete counts are asserted separately from final state.
+
+| Successful cases | Additional Go reads relative to Python |
+| --- | ---: |
+| Tasks, daily summaries, folders, people, profile, screen activity | 1 |
+| Calling key, warm / cold credential | 1 / 2 |
+| Goals list, detail, history, create | 1 |
+| Goal update / delete | 2 / 3 |
+| Goal progress | −1 |
+
+Goal update and delete first check for an existing goal before opening
+the task cache ticket. Both that read and the write check deletion.
+
+## Rollout prerequisites
+
+Keep the Python guards for response caches, time and scan budgets,
+Firebase display names, Redis name caching and legacy credential repairs.
+Deep offsets read sort keys in pages of 501. Verify the production index
+combinations for completed, undiscarded conversations ordered by creation
+time with optional category, folder and star filters. Tasks filter by
+completion and conversation with creation time bounds. Screen activity
+filters by app and timestamp. Emulator success does not prove index coverage.
+
+Use the same Firestore project and database, Firebase audience,
+`REDIS_DB_HOST`, `REDIS_DB_PORT`, `REDIS_DB_PASSWORD` and
+`ENCRYPTION_SECRET` as the corresponding Python readers. Verify access to
+account deletion markers, key inventory, user content and memory grants.
+Writes require credential, grant, goal, history and progress event access.
+Check the Redis denial, quota, cache and writer ticket commands too.
+Only the inventory unit can run without developer Redis admission.
 
 ## From segments
 
@@ -44,3 +81,17 @@ request_finalization with Cloud Tasks, then polls for the finished
 conversation, retries and tombstones. BYOK or disabled dispatch uses an
 inline fallback. The Developer route processes inline. Admission alone
 cannot reproduce either response (backend/routers/developer.py, 2573–2774).
+
+
+## Remaining Python handlers
+
+Paths below are relative to backend/. No removal of these handlers is proposed.
+
+| Feature | Dependency |
+| --- | --- |
+| Task mutations, routers/developer.py 963–1159 | Synchronous reminders after Firestore, completion and deletion hooks. The shared Go writer admits an effects job before commit in internal/adapters/actionitemstore/write.go 22–46. |
+| Memory list, routers/developer.py 425 | Source-checked compatibility and canonical windows in utils/memory/memory_service.py 2973–3030. The MCP projection in internal/adapters/memorystore/mcp_page.go 297 omits developer fields. |
+| Memory writes and vector lookup, routers/developer.py 503–810 | Product grants, canonical ledger, retraction, index and model work. |
+| Search, routers/developer_read.py 77–143 | Relevance ranking in utils/retrieval/lexical_recall.py 234 and incomplete coverage on index failure. internal/adapters/memorystore/mcp_search.go 94 and 184 have different failure and ranking behavior. |
+| Ask and conversation creation, routers/developer.py 1470 and 1752 | Retrieval, generation and inline postprocessing. |
+| Conversation delete and patch, routers/developer.py 2777 and 2945 | Cascaded cleanup and restore registration in utils/conversations/lifecycle.py 809. |

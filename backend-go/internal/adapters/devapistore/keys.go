@@ -18,17 +18,17 @@ import (
 
 // Store reads Developer API metadata and content.
 type Store struct {
-	docs        *docstore.Store
-	now         clock.Clock
-	recapBudget int
+	docs       *docstore.Store
+	now        clock.Clock
+	listBudget int
 }
 
 // New uses Python's list budget default unless the caller supplies a positive override.
-func New(docs *docstore.Store, now clock.Clock, recapBudget int) *Store {
-	if recapBudget <= 0 {
-		recapBudget = 25_000
+func New(docs *docstore.Store, now clock.Clock, listBudget int) *Store {
+	if listBudget <= 0 {
+		listBudget = 25_000
 	}
-	return &Store{docs: docs, now: now, recapBudget: recapBudget}
+	return &Store{docs: docs, now: now, listBudget: listBudget}
 }
 
 // ConnectorDefaults follows the generated MCP read-only preset.

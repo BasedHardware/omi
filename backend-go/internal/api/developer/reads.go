@@ -12,18 +12,24 @@ import (
 
 const userPath = "/v1/dev/user/"
 
-// CardsPath is the only Developer path mounted in the card wave.
+// CardsPath is the cursor and filtered list route.
 const CardsPath = userPath + "conversations"
+
+// DetailPath shares the conversation read quota with CardsPath.
+const DetailPath = CardsPath + "/{conversation_id}"
+
+// DetailRead hydrates one product conversation within a tenant snapshot.
+type DetailRead func(context.Context, apix.Call, string, bool) (Document, error)
 
 // CardPage reads a cursor or offset page with optional transcript hydration.
 type CardPage func(context.Context, apix.Call, PageQuery) (Page, error)
 
-// Cards exposes one route without constructing the other Developer ports.
+// Cards serves conversation lists and detail.
 // The auth stamp remains a mutation, so the exact GET must be explicitly listed.
-func Cards(read CardPage, limits RateBucket, fences Fences) apix.Unit {
+func Cards(read CardPage, detail DetailRead, limits RateBucket, fences Fences) apix.Unit {
 	p := Ports{Limits: limits, Fences: fences}
 	route := readRoute(p, CardsPath, conversationPolicy(false), decodeCards, conversationPage(p, read))
-	return apix.Unit{Name: "developer-cards", Reasons: Reasons(), Routes: []apix.Route{route}}
+	return apix.Unit{Name: "developer-cards", Reasons: Reasons(), Routes: []apix.Route{route, readRoute(p, DetailPath, conversationPolicy(true), decodeConversation, conversationDetail(p, detail))}}
 }
 
 func decodeCards(in apix.Input) (PageQuery, *apix.Error) {
@@ -35,32 +41,44 @@ func decodeCards(in apix.Input) (PageQuery, *apix.Error) {
 }
 
 // Metadata groups the developer-key reads backed by the key, content and folder stores.
-func Metadata(p Ports) apix.Unit {
+func Metadata(p Ports) apix.Unit { return metadata(p, apix.SubjectAPIKey) }
+
+func metadata(p Ports, subject apix.RateSubject) apix.Unit {
+	policy := func(path string) routePolicy {
+		rp := metadataPolicy(path)
+		if subject == apix.SubjectAPIKey {
+			last := rp.buckets[len(rp.buckets)-1]
+			last.Subject = subject
+			rp.buckets = []apix.RateLimit{last}
+		}
+		return rp
+	}
+
 	routes := []apix.Route{
-		readRoute(p, "/v1/dev/key", keyPolicy(apix.DomainCredentials, "", bucket("key_read", 120)), empty, noArgs(p.Keys.CallingKey)),
+		readRoute(p, userPath+"action-items", keyPolicy(apix.DomainActionItems, rules.ActionItemsRead, bucket("action_items_read", 120)),
+			decodeActions, pageReader(p.ActionItems.ActionItemPage, actionItem)),
+		readRoute(p, "/v1/dev/key", policy("/v1/dev/key"), empty, noArgs(p.Keys.CallingKey)),
 		readRoute(p, userPath+"folders", conversationPolicy(false), empty,
 			func(ctx context.Context, call apix.Call, _ struct{}) (apix.Output, error) {
 				rows, err := p.Folders.Folders(ctx, call)
 				return fromRead(projected(rows, folder), err)
 			}),
 	}
-	return apix.Unit{Name: "developer-read", Reasons: Reasons(), Routes: slices.Concat(routes, summaryRoutes(p), profileRoutes(p))}
+	return apix.Unit{Name: "developer-read", Reasons: Reasons(), Routes: slices.Concat(routes, summaryRoutes(p, policy), profileRoutes(p, policy))}
 }
 
 func contentRoutes(p Ports) []apix.Route {
 	return slices.Concat([]apix.Route{
 		readRoute(p, userPath+"memories", keyPolicy(apix.DomainMemories, rules.MemoriesRead, bucket("memories_read", 120)),
 			decodeMemories, memoryReader(p)),
-		readRoute(p, userPath+"action-items", keyPolicy(apix.DomainActionItems, rules.ActionItemsRead, bucket("action_items_read", 120)),
-			decodeActions, pageReader(p.ActionItems.ActionItemPage, actionItem)),
 		readRoute(p, userPath+"conversations", conversationPolicy(false), decodeConversations, conversationPage(p, p.Conversations.ConversationPage)),
-		readRoute(p, userPath+"conversations/{conversation_id}", conversationPolicy(true), decodeConversation, conversationDetail(p)),
+		readRoute(p, userPath+"conversations/{conversation_id}", conversationPolicy(true), decodeConversation, conversationDetail(p, p.Conversations.Conversation)),
 	}, goalRoutes(p))
 }
 
-func summaryRoutes(p Ports) []apix.Route {
+func summaryRoutes(p Ports, policy func(string) routePolicy) []apix.Route {
 	return []apix.Route{
-		readRoute(p, userPath+"daily-summaries", conversationPolicy(false), decodeSummaries,
+		readRoute(p, userPath+"daily-summaries", policy(userPath+"daily-summaries"), decodeSummaries,
 			func(ctx context.Context, call apix.Call, q SummaryQuery) (apix.Output, error) {
 				includeMemories := canReadSummaryMemories(ctx, p, call)
 				rows, err := p.Content.Summaries(ctx, call, q)
@@ -69,7 +87,7 @@ func summaryRoutes(p Ports) []apix.Route {
 				}
 				return fromRead(Document{"summaries": rows}, err)
 			}),
-		readRoute(p, userPath+"daily-summaries/{summary_id}", conversationPolicy(true), pathID("summary_id"),
+		readRoute(p, userPath+"daily-summaries/{summary_id}", policy(userPath+"daily-summaries/{summary_id}"), pathID("summary_id"),
 			func(ctx context.Context, call apix.Call, id string) (apix.Output, error) {
 				includeMemories := canReadSummaryMemories(ctx, p, call)
 				row, err := p.Content.Summary(ctx, call, id)
@@ -118,18 +136,15 @@ func redactSummaryStatsMemories(stats map[string]any) map[string]any {
 	return clean
 }
 
-func profileRoutes(p Ports) []apix.Route {
-	policy := func(scope string) routePolicy {
-		return keyPolicy(apix.DomainUserProfile, scope, bucket("conversations_read", 60))
-	}
+func profileRoutes(p Ports, policy func(string) routePolicy) []apix.Route {
 	return []apix.Route{
-		readRoute(p, userPath+"people", policy(rules.PeopleRead), empty,
+		readRoute(p, userPath+"people", policy(userPath+"people"), empty,
 			func(ctx context.Context, call apix.Call, _ struct{}) (apix.Output, error) {
 				rows, err := p.Content.People(ctx, call)
 				return fromRead(Document{"people": rows}, err)
 			}),
-		readRoute(p, userPath+"profile", policy(rules.ProfileRead), empty, noArgs(p.Content.Profile)),
-		readRoute(p, userPath+"screen-activity", policy(rules.ScreenRead), decodeScreen,
+		readRoute(p, userPath+"profile", policy(userPath+"profile"), empty, noArgs(p.Content.Profile)),
+		readRoute(p, userPath+"screen-activity", policy(userPath+"screen-activity"), decodeScreen,
 			func(ctx context.Context, call apix.Call, q ScreenQuery) (apix.Output, error) {
 				if q.Start != nil && q.End != nil && q.Start.After(*q.End) {
 					return apix.Output{}, badRequest("start_date must be on or before end_date")
@@ -260,7 +275,11 @@ func conversationPage(p Ports, read CardPage) func(context.Context, apix.Call, P
 			return apix.Output{}, err
 		}
 		rows := projected(page.Rows, func(row Document) Document { return conversation(row, q.IncludeText) })
-		return apix.Output{Body: rows, Header: pagination(q, page)}, nil
+		headers := pagination(q, page)
+		if q.Offset > 0 {
+			headers["X-Pagination-Guidance"] = "Prefer cursor with offset=0, include_transcript=false and no folder/starred filter; use date windows for transcript/folder/starred reads. Truncated pages are incomplete."
+		}
+		return apix.Output{Body: rows, Header: headers}, nil
 	}
 }
 
@@ -296,14 +315,14 @@ func decodeConversation(in apix.Input) (conversationQuery, *apix.Error) {
 	return conversationQuery{id: id, includeText: trueValue(q.boolean("include_transcript"))}, q.noSearch()
 }
 
-func conversationDetail(p Ports) func(context.Context, apix.Call, conversationQuery) (apix.Output, error) {
+func conversationDetail(p Ports, read DetailRead) func(context.Context, apix.Call, conversationQuery) (apix.Output, error) {
 	return func(ctx context.Context, call apix.Call, q conversationQuery) (apix.Output, error) {
 		if q.includeText {
 			if refusal := take(ctx, call, p.Limits, bucket("conversation_transcript_read", 25)); refusal != nil {
 				return apix.Output{}, refusal
 			}
 		}
-		row, err := p.Conversations.Conversation(ctx, call, q.id, q.includeText)
+		row, err := read(ctx, call, q.id, q.includeText)
 		out := conversation(row, q.includeText)
 		if err == nil && out == nil {
 			return apix.Output{}, conversationMissing()

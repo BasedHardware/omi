@@ -124,7 +124,7 @@ func (s *Store) Summaries(ctx context.Context, call apix.Call, q developer.Summa
 			Orders: []docstore.ScanOrder{{Field: "date", Descending: true}}, DocumentIDDescending: true,
 		}
 		scan.Filters = dateFilters("date", q.Start, q.End)
-		return pages(tx, scan, s.recapBudget, func(rows []docstore.ScanRow) bool {
+		return pages(tx, scan, s.listBudget, func(rows []docstore.ScanRow) bool {
 			for _, row := range rows {
 				if hiddenSummary(row.Fields) {
 					continue

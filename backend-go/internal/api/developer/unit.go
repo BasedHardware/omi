@@ -29,7 +29,7 @@ func Unit(p Ports) (apix.Unit, error) {
 	}
 	return apix.Unit{
 		Name: "developer", Reasons: Reasons(),
-		Routes: append(append(inventoryRoutes(p), Metadata(p).Routes...), contentRoutes(p)...),
+		Routes: append(append(inventoryRoutes(p), metadata(p, apix.SubjectCustom).Routes...), contentRoutes(p)...),
 	}, nil
 }
 
@@ -59,6 +59,9 @@ func readRoute[T any](p Ports, path string, policy routePolicy, decode func(apix
 	limit := apix.NoRateLimit()
 	if len(policy.buckets) > 0 {
 		limit = policy.buckets[0]
+		if limit.Subject == apix.SubjectAPIKey {
+			policy.buckets = nil
+		}
 	}
 	handler := apix.Typed(decode, read, func(out apix.Output) apix.Output { return out })
 	return apix.Route{

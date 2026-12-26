@@ -1,0 +1,232 @@
+{
+  "cases": [
+    {
+      "id": "developer-goals-goals-absent",
+      "sha256": "3e1b6f8018731d0e8b7ff25d83b720def10a6b982781bb8f95642249a6298ff4"
+    },
+    {
+      "id": "developer-goals-goals-bad",
+      "sha256": "590d8e7cc9d1dd7513ef5c1fbc7fb3464904b8f4f95ebd0b12945a0f7cdef61f"
+    },
+    {
+      "id": "developer-goals-goals-clamp",
+      "sha256": "78cff42bbbf3fe27ab62a40d2e2d6060b1326bd34b26d85ed36eb13c4cb1e52d"
+    },
+    {
+      "id": "developer-goals-goals-create-blank",
+      "sha256": "56efa031809df660b5acedc0410490143fa0736686d2b9c9fa01a43b72c68f01"
+    },
+    {
+      "id": "developer-goals-goals-create-bool",
+      "sha256": "de4fb163f2d8e505fc97346fafab6e9195037b9d4b38f4084efc72f9cb5f14ab"
+    },
+    {
+      "id": "developer-goals-goals-create-deleting",
+      "sha256": "efee73224c6dcf29fdca977f0e64fc5e6126889ee8e66f2ac742487b5d3e9b1b"
+    },
+    {
+      "id": "developer-goals-goals-create-denied",
+      "sha256": "db68972a32f75b59d9a9c41179a5f91e4003b0eaf6fcc7579267b18da84888e2"
+    },
+    {
+      "id": "developer-goals-goals-create-full",
+      "sha256": "bd256386af47c06ec8f19e11917f773e873e0fb471b082ae0f6810831f05d9a4"
+    },
+    {
+      "id": "developer-goals-goals-create-invalid",
+      "sha256": "5ddaff6a7f1e15600738e2a5ed7f7bd56008b300ef169129012c6fb0ad8690fd"
+    },
+    {
+      "id": "developer-goals-goals-create-legacy",
+      "sha256": "c6dde41068a7b2ecdb6da380cb7727e49f0e7aa54609188b13da3e3a7c9b3365"
+    },
+    {
+      "id": "developer-goals-goals-create-no-key",
+      "sha256": "4ac4d45767893c6724ae4cae3b800f08a8f6dcb97c2b66517334372940977a22"
+    },
+    {
+      "id": "developer-goals-goals-create-required",
+      "sha256": "acfd8ae7e1f06cafba6672110976c9d3b4b015e71f75a3efc373edddc8f9ead8"
+    },
+    {
+      "id": "developer-goals-goals-create",
+      "sha256": "8c38900fb4e3bcd3727c70eaf949e4650f348028222062c179d6364216ee4c0d"
+    },
+    {
+      "id": "developer-goals-goals-delete-deleting",
+      "sha256": "f14060b3b4c28824b2f826b362e53c21ee5f1ec78b0d901384ff79057c99f5b7"
+    },
+    {
+      "id": "developer-goals-goals-delete-denied",
+      "sha256": "6aceb4b6529006fa308eaee2f5032b0fddf5be79a1fd1577c927694c0479fb09"
+    },
+    {
+      "id": "developer-goals-goals-delete-ended",
+      "sha256": "1ad5ad75f5413a3be8f2e4c964a3d2dc1fba5f7151436d9d2568a92596aab2fb"
+    },
+    {
+      "id": "developer-goals-goals-delete-missing",
+      "sha256": "59c64bacdf0cdfefdb1761e4011cca630bb8a61aa484a68876d5d90f0a46f7be"
+    },
+    {
+      "id": "developer-goals-goals-delete-other",
+      "sha256": "31e3bb14266cf7ee32460f96b9941bd8ab54b1cd59aa7be6b109c2b3b496b060"
+    },
+    {
+      "id": "developer-goals-goals-delete",
+      "sha256": "0fe2eba660b874cb335fbbe699cf6ba646e8eb7e8130d606e6cbd39389fbebee"
+    },
+    {
+      "id": "developer-goals-goals-edit-deleting",
+      "sha256": "443777fb6f636d56a4da9a94dc991466f3d45416064342b71ef144e7fda1c56a"
+    },
+    {
+      "id": "developer-goals-goals-edit-denied",
+      "sha256": "38f13934d7748277d8fe2565330e02f3d64d0181fd4fb824e46834be87adc828"
+    },
+    {
+      "id": "developer-goals-goals-edit-empty",
+      "sha256": "8960c2e965f99ea6d4756067cd8409e4a9aa8a1a288f8d1091346244a46c348a"
+    },
+    {
+      "id": "developer-goals-goals-edit-ignore",
+      "sha256": "1b63baf515b980d9235aa86f6fc19f0d34845370f5c26acab1f0ae64c0b9f701"
+    },
+    {
+      "id": "developer-goals-goals-edit-invalid",
+      "sha256": "2ed831632ccbd359896e98c1722655ef3281064d0682cf07b2fbe547a62efb7d"
+    },
+    {
+      "id": "developer-goals-goals-edit-many-errors",
+      "sha256": "6cd8eaeebbef0142ed43c8adb67581b9e60d240b9df0230dd3b1649f137fd786"
+    },
+    {
+      "id": "developer-goals-goals-edit-metric",
+      "sha256": "5c0d7137ddbc1059c882e93e17fe4933760146e8aefb2f75d4f052bb8968b3d4"
+    },
+    {
+      "id": "developer-goals-goals-edit-missing",
+      "sha256": "d232444e3a56f968ebd07806b148f0ba30119843d069b9b1a5b4d2b36a44bdf7"
+    },
+    {
+      "id": "developer-goals-goals-edit-null",
+      "sha256": "7e725d61158c1d5790f0b2c56fb40eef9a355ff43f622828b122b2158edaa7c9"
+    },
+    {
+      "id": "developer-goals-goals-edit-text",
+      "sha256": "e0d075f36494ffbffed039d304d0022c8fd8a6032590c7e2d5553607f4b158a1"
+    },
+    {
+      "id": "developer-goals-goals-edit",
+      "sha256": "634fc59667b7ef8b8e363594fca7dadea5dc5c34c4cad04b3e5b9211d5c5b542"
+    },
+    {
+      "id": "developer-goals-goals-empty",
+      "sha256": "949e82973113dbd91e75dad4b6870a3c519617a751ad1d877f7eb6b797b10a76"
+    },
+    {
+      "id": "developer-goals-goals-ended",
+      "sha256": "6f39c9d337c3280189dd1e7789518d262990ac3db4b658697019315321027b97"
+    },
+    {
+      "id": "developer-goals-goals-history-invalid",
+      "sha256": "a5eb9655cdc5b8a68eb0411b5662b81b3399fc01f434e836d5cdd26fab903301"
+    },
+    {
+      "id": "developer-goals-goals-history-limit",
+      "sha256": "ccc2b9ca3cff4b0aea5831b098e2d6223ea16da4c91a8c51785ae5eb69c318a2"
+    },
+    {
+      "id": "developer-goals-goals-history-missing",
+      "sha256": "d6ce82ad69683b4a796c82c46c1b3c47f677d9e025de8576c10bf9899967ba11"
+    },
+    {
+      "id": "developer-goals-goals-history-too-many",
+      "sha256": "1ba3ee10d04b29fe28f3b776c5eb11a6c438ff31b750d8e725af957afb4a46e2"
+    },
+    {
+      "id": "developer-goals-goals-history",
+      "sha256": "0789d99df76c45a0f1264faeb8d3072848ca114c0fc6778c6a6aa58507f081c0"
+    },
+    {
+      "id": "developer-goals-goals-item",
+      "sha256": "a95ce52d677bf8abdbbd45c345805dd954df71dd2bc1358cc1392f09da815406"
+    },
+    {
+      "id": "developer-goals-goals-list-tied",
+      "sha256": "bb7838f6b3bb80e150dc16f2a840a35ee96389fa725f32472eee7f0e6ad2fc66"
+    },
+    {
+      "id": "developer-goals-goals-malformed",
+      "sha256": "67d4324229f4f7d880fe4df1abe3db84a65af71c58d0d95861be7853ee0f832f"
+    },
+    {
+      "id": "developer-goals-goals-many",
+      "sha256": "6edd3525bbe5d80bc3924e5ea5f8bbbe32d482ee40d5e0f34a48e3a6bc35e923"
+    },
+    {
+      "id": "developer-goals-goals-missing-auth",
+      "sha256": "b598702fcab6e88c01f77787ee0721905f0569008ccc87afc23fe391377cddc9"
+    },
+    {
+      "id": "developer-goals-goals-one",
+      "sha256": "11459e7430ab4dfbabb974f2291a24eaabc83063a86ffc3d14448da00a1fdeeb"
+    },
+    {
+      "id": "developer-goals-goals-other",
+      "sha256": "63407a33cde49089da35a5ac382a85bc85f514f76a83790fa3234081926d6731"
+    },
+    {
+      "id": "developer-goals-goals-progress-absent",
+      "sha256": "9253e8dd5ef6264506f704dfe2e90a7bb15cbbdb12483f4025de04f1f43d601c"
+    },
+    {
+      "id": "developer-goals-goals-progress-bad",
+      "sha256": "dee25c475d3c99a7e7fdaf4f5d561597a6c12e0aaf49c788a416e6a8f5a4e00f"
+    },
+    {
+      "id": "developer-goals-goals-progress-deleting",
+      "sha256": "3fce40a70ce9d2839e99323e988d12fb5d2b64516f7047bdf64bf9d8306b614d"
+    },
+    {
+      "id": "developer-goals-goals-progress-denied",
+      "sha256": "28faf70c3f0c92d84da89c099e5ad5a06d34fdd7b330303553c786856d8f9d1d"
+    },
+    {
+      "id": "developer-goals-goals-progress-local",
+      "sha256": "e908ba5603e057233ecec3232e72e81135219b1b862b20dbdecdf6de563c7c7c"
+    },
+    {
+      "id": "developer-goals-goals-progress-missing",
+      "sha256": "ecd560518f644928d2f6395b9e99f54adcaf117d63b9c94c54fa3a0b0f2f72cc"
+    },
+    {
+      "id": "developer-goals-goals-progress-nan",
+      "sha256": "83cf836b3b23e9da02122639a3a2bacbbcdcc94f5c2ea9e757c56bbf502cfa67"
+    },
+    {
+      "id": "developer-goals-goals-progress-new",
+      "sha256": "a0280688a7599cf5fa154013ff15085b7b27fce4a0c4af43351698461fdad04f"
+    },
+    {
+      "id": "developer-goals-goals-progress",
+      "sha256": "08173444031949afe5e93862513803523bf6e9d0e9347590e3caa81aef42d0fa"
+    },
+    {
+      "id": "developer-goals-goals-scope",
+      "sha256": "83770d40a381095eb219a23edee7b79c7d887e6e9f8050d7b280e5ec7161c339"
+    }
+  ],
+  "python": {
+    "commit": "d3fcfa1607c6cc220549380388b04a6d53d8a51a",
+    "recorder": "port-goldens/1"
+  },
+  "python_sources": {
+    "backend/database/goals.py": "36c431ad26768619672e7f4234b47695a2f658d8e8b949546dd490bea14430c0",
+    "backend/dependencies.py": "c75856e667e9f48a01d4248328ce570e655952275aad459511946a426b65d58c",
+    "backend/routers/developer.py": "5d2cf11a381cb1f4a76f388a4fc3488761c411b7eda4bd3ad7684538e139ccf3",
+    "backend/utils/goals_response.py": "bc7e32d54e231100d076c332f8d2081ee5207990c43dc491fc1272ba8895a481"
+  },
+  "schema": "parity-manifest/v1",
+  "unit": "developer-goals"
+}

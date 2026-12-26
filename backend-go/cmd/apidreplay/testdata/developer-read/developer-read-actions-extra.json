@@ -1,0 +1,162 @@
+{
+  "expect_go": null,
+  "given": {
+    "clock": "2026-01-02T03:04:05Z",
+    "env": {
+      "OMI_EXTERNAL_LIST_CACHE_ENABLED": "false"
+    },
+    "firestore": {
+      "users/uid-test-w1/action_items/a": {
+        "fields": {
+          "completed": {
+            "booleanValue": false
+          },
+          "created_at": {
+            "timestampValue": "2026-01-01T00:00:00Z"
+          },
+          "description": {
+            "stringValue": "Task a"
+          },
+          "id": {
+            "stringValue": "a"
+          }
+        }
+      },
+      "users/uid-test-w1/action_items/b": {
+        "fields": {
+          "completed": {
+            "booleanValue": true
+          },
+          "completed_at": {
+            "timestampValue": "2026-01-01T00:00:00Z"
+          },
+          "conversation_id": {
+            "stringValue": "c"
+          },
+          "created_at": {
+            "timestampValue": "2026-01-01T00:00:00Z"
+          },
+          "description": {
+            "stringValue": "Task b"
+          },
+          "id": {
+            "stringValue": "b"
+          },
+          "updated_at": {
+            "timestampValue": "2026-01-01T00:00:00Z"
+          }
+        }
+      },
+      "users/uid-test-w1/action_items/c": {
+        "fields": {
+          "completed": {
+            "booleanValue": false
+          },
+          "conversation_id": {
+            "stringValue": "c"
+          },
+          "created_at": {
+            "timestampValue": "2025-01-01T09:00:00Z"
+          },
+          "description": {
+            "stringValue": "Task c"
+          },
+          "due_at": {
+            "timestampValue": "2026-01-01T00:00:00Z"
+          },
+          "id": {
+            "stringValue": "c"
+          }
+        }
+      }
+    },
+    "id_seed": 7,
+    "providers": [],
+    "redis": {
+      "dev_api_key:fbbbb6de2aa74c3c9570d2d8db1de31eadb66113c96034a7adb21243754d7683": "{\"user_id\": \"uid-test-w1\", \"app_id\": \"developer_api\", \"scopes\": [\"action_items:read\"], \"key_id\": \"key-uid-test-w1\", \"auth_context_version\": 1}"
+    }
+  },
+  "id": "developer-read-actions-extra",
+  "normalize": [
+    "server-timestamp-in-window"
+  ],
+  "python": {
+    "commit": "c19a89a6313b43911553b2f6eba51ab8057be423",
+    "recorder": "port-goldens/1"
+  },
+  "rules": [
+    "developer.actions-extra"
+  ],
+  "schema": "parity-case/v1",
+  "then": {
+    "body": [
+      {
+        "completed": false,
+        "completed_at": null,
+        "conversation_id": "c",
+        "created_at": "2025-01-01T09:00:00Z",
+        "description": "Task c",
+        "due_at": "2026-01-01T00:00:00Z",
+        "id": "c",
+        "updated_at": null
+      },
+      {
+        "completed": false,
+        "completed_at": null,
+        "conversation_id": null,
+        "created_at": "2026-01-01T00:00:00Z",
+        "description": "Task a",
+        "due_at": null,
+        "id": "a",
+        "updated_at": null
+      },
+      {
+        "completed": true,
+        "completed_at": "2026-01-01T00:00:00Z",
+        "conversation_id": "c",
+        "created_at": "2026-01-01T00:00:00Z",
+        "description": "Task b",
+        "due_at": null,
+        "id": "b",
+        "updated_at": "2026-01-01T00:00:00Z"
+      }
+    ],
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 5,
+      "firestore_writes": 0,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {},
+    "headers": {
+      "content-type": "application/json"
+    },
+    "redis_changed": {
+      "rl:dev:action_items_read:dev:uid-test-w1:developer_api:key-uid-test-w1": {
+        "ttl": 3600,
+        "type": "string",
+        "value": "1"
+      }
+    },
+    "status": 200
+  },
+  "unit": "developer-read",
+  "when": {
+    "headers": [
+      [
+        "Authorization",
+        "Bearer omi_dev_dddddddddddddddddddddddddddddddd"
+      ]
+    ],
+    "method": "GET",
+    "path": "/v1/dev/user/action-items",
+    "query": [
+      [
+        "foo",
+        "1"
+      ]
+    ]
+  }
+}

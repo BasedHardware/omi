@@ -1,0 +1,202 @@
+{
+  "expect_go": null,
+  "given": {
+    "clock": "2026-01-02T03:04:05Z",
+    "env": {
+      "OMI_EXTERNAL_LIST_CACHE_ENABLED": "false"
+    },
+    "firestore": {
+      "users/uid-test-w1/action_items/a": {
+        "fields": {
+          "completed": {
+            "booleanValue": false
+          },
+          "created_at": {
+            "timestampValue": "2026-01-01T00:00:00Z"
+          },
+          "description": {
+            "stringValue": "Task a"
+          },
+          "id": {
+            "stringValue": "a"
+          },
+          "is_locked": {
+            "booleanValue": true
+          }
+        }
+      },
+      "users/uid-test-w1/action_items/b": {
+        "fields": {
+          "completed": {
+            "booleanValue": false
+          },
+          "created_at": {
+            "timestampValue": "2026-01-01T00:00:00Z"
+          },
+          "deleted": {
+            "booleanValue": true
+          },
+          "description": {
+            "stringValue": "Task b"
+          },
+          "id": {
+            "stringValue": "b"
+          }
+        }
+      },
+      "users/uid-test-w1/action_items/c": {
+        "fields": {
+          "completed": {
+            "booleanValue": false
+          },
+          "created_at": {
+            "timestampValue": "2026-01-01T00:00:00Z"
+          },
+          "description": {
+            "nullValue": null
+          },
+          "id": {
+            "stringValue": "c"
+          }
+        }
+      },
+      "users/uid-test-w1/action_items/d": {
+        "fields": {
+          "completed": {
+            "booleanValue": false
+          },
+          "created_at": {
+            "timestampValue": "2026-01-01T00:00:00Z"
+          },
+          "description": {
+            "stringValue": "Task d"
+          },
+          "id": {
+            "stringValue": "d"
+          },
+          "status": {
+            "stringValue": "deleted"
+          }
+        }
+      },
+      "users/uid-test-w1/action_items/e": {
+        "fields": {
+          "completed": {
+            "nullValue": null
+          },
+          "created_at": {
+            "timestampValue": "2026-01-01T00:00:00Z"
+          },
+          "description": {
+            "stringValue": "Task e"
+          },
+          "id": {
+            "stringValue": "e"
+          }
+        }
+      },
+      "users/uid-test-w1/action_items/f": {
+        "fields": {
+          "completed": {
+            "booleanValue": false
+          },
+          "created_at": {
+            "timestampValue": "2026-01-01T00:00:00Z"
+          },
+          "description": {
+            "stringValue": "Task f"
+          },
+          "id": {
+            "stringValue": "f"
+          },
+          "status": {
+            "stringValue": "completed"
+          }
+        }
+      }
+    },
+    "id_seed": 7,
+    "providers": [],
+    "redis": {
+      "dev_api_key:fbbbb6de2aa74c3c9570d2d8db1de31eadb66113c96034a7adb21243754d7683": "{\"user_id\": \"uid-test-w1\", \"app_id\": \"developer_api\", \"scopes\": [\"action_items:read\"], \"key_id\": \"key-uid-test-w1\", \"auth_context_version\": 1}"
+    }
+  },
+  "id": "developer-read-actions-flags",
+  "normalize": [
+    "server-timestamp-in-window"
+  ],
+  "python": {
+    "commit": "c19a89a6313b43911553b2f6eba51ab8057be423",
+    "recorder": "port-goldens/1"
+  },
+  "rules": [
+    "developer.actions-flags"
+  ],
+  "schema": "parity-case/v1",
+  "then": {
+    "body": [
+      {
+        "completed": false,
+        "completed_at": null,
+        "conversation_id": null,
+        "created_at": "2026-01-01T00:00:00Z",
+        "description": "Task d",
+        "due_at": null,
+        "id": "d",
+        "updated_at": null
+      },
+      {
+        "completed": false,
+        "completed_at": null,
+        "conversation_id": null,
+        "created_at": "2026-01-01T00:00:00Z",
+        "description": "Task f",
+        "due_at": null,
+        "id": "f",
+        "updated_at": null
+      },
+      {
+        "completed": false,
+        "completed_at": null,
+        "conversation_id": null,
+        "created_at": "2026-01-01T00:00:00Z",
+        "description": "Task e",
+        "due_at": null,
+        "id": "e",
+        "updated_at": null
+      }
+    ],
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 13,
+      "firestore_writes": 0,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {},
+    "headers": {
+      "content-type": "application/json"
+    },
+    "redis_changed": {
+      "rl:dev:action_items_read:dev:uid-test-w1:developer_api:key-uid-test-w1": {
+        "ttl": 3600,
+        "type": "string",
+        "value": "1"
+      }
+    },
+    "status": 200
+  },
+  "unit": "developer-read",
+  "when": {
+    "headers": [
+      [
+        "Authorization",
+        "Bearer omi_dev_dddddddddddddddddddddddddddddddd"
+      ]
+    ],
+    "method": "GET",
+    "path": "/v1/dev/user/action-items",
+    "query": []
+  }
+}

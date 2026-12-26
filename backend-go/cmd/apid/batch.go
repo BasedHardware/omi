@@ -179,6 +179,7 @@ func (b *batch) server(ctx context.Context, opt options, reg registry) (*apix.Se
 	if err = b.configureProxies(&cfg, opt); err != nil {
 		return nil, err
 	}
+	b.configureMetadataFence(&cfg, opt.names)
 	server, err := apix.New(cfg, auth, b, b, b.metrics, clock.System{}, slog.Default())
 	if err != nil {
 		return nil, err
@@ -375,10 +376,8 @@ func (b *batch) openDocs(ctx context.Context, auth apix.Authenticators, names []
 }
 
 func (b *batch) configureRegistryAuth(auth apix.Authenticators, names []string, project string) error {
-	if slices.Contains(names, "developer-cards") {
-		if err := b.configureDeveloperAuth(auth); err != nil {
-			return err
-		}
+	if err := b.configureDeveloperAuth(auth, names); err != nil {
+		return err
 	}
 	b.configureMCPAuth(auth, names)
 	return b.configureAuth(auth, project)

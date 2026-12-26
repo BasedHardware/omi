@@ -1,6 +1,6 @@
 # Developer and MCP key management
 
-Only the two Firebase key revocations are registered. Content writes still depend on
+Firebase key creation and revocation are registered. Content writes still depend on
 Python's ledger, task generation, cleanup and indexing. Keep those on Python.
 
 | Contract | Test |
@@ -21,7 +21,3 @@ cd ../backend-go
 Firestore commits the key and grant together under the deletion fence. Python
 performs separate writes. Keep rollout disabled pending product telemetry for
 MCP issuance and invalidation of Python's process-local developer status cache.
-
-The combined registry reaches its existing series ceiling with the inventory
-and both revocations. Issuance runs only in the replay. Revisit the registry
-capacity before registering the POSTs.

@@ -22,8 +22,9 @@ const cardKind = "developer_conversations"
 const cardFields = "recording id status discarded deleted dream_duplicate_of sync_merged_into sync_bridge_pending relevance_decision sync_relevance_user_kept has_photos starred folder_user_set created_at started_at finished_at arrival_at clock language is_locked data_protection_level user_title source structured geolocation folder_id home_hidden_reason pre_pairing_quarantined summary_blocked_reason home_transcription_pending_at home_transcription_deadline_at record_lane_owner record_projection_revision record_upload_failed finalization_status record_admitted_at home_transcription_queue_observed_at has_content episode_transcription_pending_at episode_transcription_deadline_at sync_content_revision server_batch_audio_received server_batch_audio_closed"
 
 type cardPosition struct {
-	Stamp string `json:"ts"`
-	ID    string `json:"id"`
+	Stamp  string `json:"ts,omitempty"`
+	ID     string `json:"id,omitempty"`
+	Offset int    `json:"offset,omitempty"`
 }
 type cardCursor struct {
 	Version     int          `json:"v"`
@@ -113,9 +114,6 @@ type FolderNames func(docstore.TenantReadTx) (map[string]string, error)
 // Cards binds the conversation and folder projections to one read-only snapshot.
 func (s *Store) Cards(project CardProjection, folders FolderNames, full PrepareRows) developer.CardPage {
 	return func(ctx context.Context, call apix.Call, q developer.PageQuery) (developer.Page, error) {
-		if q.Offset > 500 {
-			return developer.Page{}, &apix.Error{Status: 503, Reason: developer.ReasonUnavailable, Detail: "Conversation request requires the full reader"}
-		}
 		owner := call.Tenant()
 		scan, cursor, err := cardQuery(owner, q)
 		scan.Offset = q.Offset
@@ -126,7 +124,7 @@ func (s *Store) Cards(project CardProjection, folders FolderNames, full PrepareR
 		at := s.now.Now()
 		err = s.docs.ReadTenant(ctx, call, func(tx docstore.TenantReadTx) error {
 			var e error
-			page, e = scanCards(tx, scan, cursor, q.Limit, project, at)
+			page, e = s.scanCards(tx, scan, cursor, q.Limit, project, at)
 			if e != nil {
 				return e
 			}
@@ -176,7 +174,23 @@ type cardWindow struct {
 
 // Stop at the lookahead without advancing past it. Under a long hidden
 // run resume at the last scanned position instead of claiming exhaustion.
-func scanCards(tx docstore.TenantReadTx, scan docstore.GroupScan, cursor cardCursor, limit int, project CardProjection, now time.Time) (developer.Page, error) {
+func (s *Store) scanCards(tx docstore.TenantReadTx, scan docstore.GroupScan, cursor cardCursor, limit int, project CardProjection, now time.Time) (developer.Page, error) {
+	remaining := s.listBudget - scan.Offset
+	if scan.FullDocument && remaining < 0 {
+		return developer.Page{Truncated: true, Progress: &developer.PageProgress{}}, nil
+	}
+	if !scan.FullDocument && scan.Offset > 0 && remaining < 2 {
+		// Python reserves a marker read per card and emits a REST retry cursor if no card fits.
+		cursor.Kind = "rest_get_conversations"
+		retry, err := cursor.encode(cardPosition{Offset: scan.Offset})
+		return developer.Page{Truncated: true, Progress: &developer.PageProgress{NextCursor: retry}}, err
+	}
+	if scan.Offset > 500 {
+		found, err := seekCards(tx, &scan)
+		if err != nil || !found {
+			return developer.Page{Progress: &developer.PageProgress{}}, err
+		}
+	}
 	w := cardWindow{limit: limit, project: project, now: now, page: developer.Page{Progress: &developer.PageProgress{}}}
 	for left := 500; left > 0; {
 		scan.Limit = min(left, limit+1-w.seen)
@@ -200,7 +214,11 @@ func scanCards(tx docstore.TenantReadTx, scan docstore.GroupScan, cursor cardCur
 			return developer.Page{}, err
 		}
 	}
-	if scan.FullDocument {
+	return w.finish(cursor, scan.FullDocument)
+}
+
+func (w *cardWindow) finish(cursor cardCursor, full bool) (developer.Page, error) {
+	if full {
 		w.page.Progress.HasMore = true
 		return w.page, nil
 	}
@@ -288,4 +306,29 @@ func (w *cardWindow) consume(cards []card) bool {
 		}
 	}
 	return false
+}
+
+func seekCards(tx docstore.TenantReadTx, scan *docstore.GroupScan) (bool, error) {
+	// Firestore charges for skipped rows. For a deep offset, page only
+	// the sort keys until the regular scan can resume at the exact row.
+
+	skip := *scan
+	skip.FullDocument, skip.Fields, skip.Offset = false, []string{"created_at"}, 0
+	for left := scan.Offset; left > 0; {
+		skip.Limit = min(left, 501)
+		rows, err := tx.ScanChildren(nil, skip)
+		if err != nil {
+			return false, err
+		}
+		if len(rows) < skip.Limit {
+			return false, nil
+		}
+		skip, err = skip.AfterRow(rows[len(rows)-1])
+		if err != nil {
+			return false, err
+		}
+		left -= len(rows)
+	}
+	scan.Offset, scan.After, scan.AfterPath = 0, skip.After, skip.AfterPath
+	return true, nil
 }
