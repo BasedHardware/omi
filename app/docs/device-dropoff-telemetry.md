@@ -69,8 +69,7 @@ fully disconnected day still carries the cause of the gap the device is in.
 
 ## Cost
 
-No new events. The daily event stays at about 0.75 per active pendant user per day (26,131 events from
-4,991 users in the 7 days to 2026-11-26, keep-listed at 100%). It gains up to 31 properties (27 on Android), about +0.6 KB per
+No new events. The daily event stays at about 0.75 per active pendant user per day (keep-listed at 100%). It gains up to 31 properties (27 on Android), about +0.6 KB per
 user-day. PostHog bills per event, so there is no added event cost.
 
 ## Separating the two kinds of drop-off

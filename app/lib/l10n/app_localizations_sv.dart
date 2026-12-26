@@ -3237,6 +3237,10 @@ class AppLocalizationsSv extends AppLocalizations {
   String get public => 'Offentlig';
 
   @override
+  String get transcriptEditLimitReached =>
+      'Den här transkriptionen har nått gränsen för redigeringar. Din ändring sparades inte.';
+
+  @override
   String get failedToSaveCheckConnection => 'Kunde inte spara. Kontrollera din anslutning.';
 
   @override
@@ -13125,7 +13129,7 @@ class AppLocalizationsSv extends AppLocalizations {
   String get firstCaptureDescription => 'Choose how you want to capture your first conversation.';
 
   @override
-  String get firstCaptureOmi => 'I Have an Omi';
+  String get firstCaptureOmi => 'Jag har en Omi';
 
   @override
   String get firstCapturePhone => 'This Phone';
@@ -13282,10 +13286,13 @@ class AppLocalizationsSv extends AppLocalizations {
   String get paywallTrialBrand => 'Omi Pro';
 
   @override
+  String get paywallPhoneCallsHeadline => 'Spela in dina telefonsamtal med Omi';
+
+  @override
   String get paywallTrialHeadline => 'Så fungerar din gratis provperiod.';
 
   @override
-  String get paywallTrialSlideSummariesTitle => 'Obegränsade sammanfattningar, sparade för alltid';
+  String get paywallTrialSlideSummariesTitle => 'Obegränsade sammanfattningar, alltid öppna med Pro';
 
   @override
   String get paywallTrialSlideSummariesBody =>
@@ -13556,6 +13563,31 @@ class AppLocalizationsSv extends AppLocalizations {
 
   @override
   String get onboardingConnectTapToConnect => 'Tryck på din Omi för att ansluta.';
+
+  @override
+  String get waitingRoomTitle => 'Du behöver en Omi för att komma igång';
+
+  @override
+  String get waitingRoomBody =>
+      'Det är ett litet hänge som du bär. Det gör dina samtal till sammanfattningar och uppgifter.';
+
+  @override
+  String get waitingRoomOrderedTitle => 'Din Omi är på väg';
+
+  @override
+  String get waitingRoomOrderedBody => 'När den kommer går du tillbaka hit och ansluter den. Det tar ungefär en minut.';
+
+  @override
+  String get waitingRoomArrived => 'Min Omi har kommit';
+
+  @override
+  String get waitingRoomStepOrdered => 'Beställd';
+
+  @override
+  String get waitingRoomTrackOrder => 'Spåra beställningen';
+
+  @override
+  String get waitingRoomTrackOrderDetail => 'Logga in med e-postadressen du beställde med';
 
   @override
   String get onboardingNoOmiYet => 'Har du inte fått din Omi än?';
@@ -16089,6 +16121,39 @@ class AppLocalizationsSv extends AppLocalizations {
   String get homeLockedSubtitleNoPlans => 'Säkert sparat · bearbetning pausad';
 
   @override
+  String homeOlderNotesTitle(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count äldre anteckningar',
+      one: '1 äldre anteckning',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get homeOlderNotesSubtitle => 'Över 30 dagar gammal · inte raderad';
+
+  @override
+  String get olderNotesTitle => 'Äldre än 30 dagar';
+
+  @override
+  String get olderNotesPlan => 'Gratisplanen visar anteckningar från de senaste 30 dagarna. Pro visar de äldre igen.';
+
+  @override
+  String get freeHistoryNoticeTitle => 'Äldre anteckningar kommer att kräva Pro';
+
+  @override
+  String freeHistoryNoticeBody(String date, int days, String page) {
+    return 'Från och med $date visar gratisplanen anteckningar från de senaste $days dagarna. Äldre anteckningar döljs, de raderas inte. Pro visar alla igen. Du kan när som helst exportera allt i Inställningar, under $page.';
+  }
+
+  @override
+  String olderNotesSafe(String page) {
+    return 'Inget är raderat. Du kan exportera allt i Inställningar, under $page.';
+  }
+
+  @override
   String get homeTakingLonger => 'Tar längre tid än vanligt';
 
   @override
@@ -17880,16 +17945,8 @@ class AppLocalizationsSv extends AppLocalizations {
       'Uppgradera för molntranskriptioner i realtid och talaretiketter utan att behöva vänta på en laddare.';
 
   @override
-  String get leadAgentTitle => 'Huvudagent';
-
-  @override
-  String leadAgentDescription(String name) {
-    return 'Tryck på ditt hängsmycke och prata. $name får det du säger och svarar i sin egen chatt.';
-  }
-
-  @override
   String leadAgentNeedsSetup(String name) {
-    return '$name har inte konfigurerat rösten än. Kopiera den här prompten och klistra in den till $name. Allt du säger innan dess väntar.';
+    return '$name har ännu inte konfigurerat röst. Kopiera den här prompten och klistra in den till $name så att den kan svara på Pendant-knappen.';
   }
 
   @override
@@ -17923,63 +17980,337 @@ class AppLocalizationsSv extends AppLocalizations {
   }
 
   @override
-  String get personaSourcesTitle => 'Let Your Persona Use Private Data?';
+  String get personaSourcesTitle => 'Låta din persona använda privat data?';
 
   @override
-  String get personaSourcesPublishTitle => 'Make Your Persona Public?';
+  String get personaSourcesPublishTitle => 'Göra din persona publik?';
 
   @override
   String personaSourcesPublicBody(String name) {
-    return '“$name” is public. People who chat with it can learn from anything it uses.';
+    return '”$name” är publik. Personer som chattar med den kan lära sig av allt den använder.';
   }
 
   @override
-  String get personaSourcesNow => 'Right now that can include your private memories and recent conversations.';
+  String get personaSourcesNow => 'Just nu kan det innefatta dina privata minnen och senaste konversationer.';
 
   @override
   String personaSourcesPublishBody(String name) {
-    return 'Once “$name” is public, people who chat with it can learn from anything it uses. Choose what that is.';
+    return 'När ”$name” blir publik kan personer som chattar med den lära sig av allt den använder. Välj vad det ska vara.';
   }
 
   @override
-  String get personaSourcesPublicOnly => 'Use Public Data Only';
+  String get personaSourcesPublicOnly => 'Använd endast offentlig data';
 
   @override
   String get personaSourcesPublicOnlyDetail =>
-      'Only memories set to public and your connected X posts. Omi rewrites your persona and its description to match.';
+      'Endast minnen som är inställda på offentliga och dina anslutna X-inlägg. Omi skriver om din persona och dess beskrivning utifrån det.';
 
   @override
-  String get personaSourcesAllow => 'Allow Private Data';
+  String get personaSourcesAllow => 'Tillåt privat data';
 
   @override
   String get personaSourcesAllowDetail =>
-      'Also your private memories and recent conversations. Other people may find out what\'s in them.';
+      'Även dina privata minnen och senaste konversationer. Andra personer kan få reda på vad de innehåller.';
 
   @override
   String get personaSourcesLater =>
-      'Nothing changes until you choose. You can answer or change this in Settings, under Data & Privacy.';
+      'Inget ändras förrän du väljer. Du kan svara eller ändra detta i Inställningar, under Data och integritet.';
 
   @override
-  String get personaSourcesChangeLater => 'You can change this later in Settings, under Data & Privacy.';
+  String get personaSourcesChangeLater => 'Du kan ändra detta senare i Inställningar, under Data och integritet.';
 
   @override
-  String get personaSourcesSavedPublicOnly => 'Saved. Omi is rewriting your persona.';
+  String get personaSourcesSavedPublicOnly => 'Sparat. Omi skriver om din persona.';
 
   @override
-  String get personaSourcesSavedAllowed => 'Saved. Your persona can use private data.';
+  String get personaSourcesSavedAllowed => 'Sparat. Din persona kan använda privat data.';
 
   @override
-  String get personaSourcesSetting => 'Public Persona';
+  String get personaSourcesSetting => 'Publik persona';
 
   @override
-  String get personaSourcesSettingDetail => 'What people can learn from your persona';
+  String get personaSourcesSettingDetail => 'Vad personer kan lära sig av din persona';
 
   @override
-  String get personaSourcesStatePublicOnly => 'Uses public memories and X posts only';
+  String get personaSourcesStatePublicOnly => 'Använder endast offentliga minnen och X-inlägg';
 
   @override
-  String get personaSourcesStateAllowed => 'Can use private memories and conversations';
+  String get personaSourcesStateAllowed => 'Kan använda privata minnen och konversationer';
 
   @override
-  String get personaSourcesStateUnanswered => 'Not chosen yet. Can use recent conversations';
+  String get personaSourcesStateUnanswered => 'Inte valt ännu. Kan använda senaste konversationer';
+
+  @override
+  String get freshNoOmiGetOne => 'Har du ingen Omi? Skaffa en';
+
+  @override
+  String get freshKickerPrivacy => 'Integritet';
+
+  @override
+  String get freshDataEncrypted => 'Krypterat';
+
+  @override
+  String get freshDataEncryptedDetail => 'Under överföring och vid lagring';
+
+  @override
+  String get freshDataOpenSource => 'Öppen källkod';
+
+  @override
+  String get freshDataOpenSourceDetail => 'Vem som helst kan granska vad den gör';
+
+  @override
+  String get freshDataDelete => 'Radera när som helst';
+
+  @override
+  String get freshDataDeleteDetail => 'En enskild konversation eller all din data';
+
+  @override
+  String get freshKickerImportant => 'Viktigt';
+
+  @override
+  String get freshPermissionsTitle => 'Slå på aviseringar och plats';
+
+  @override
+  String get freshPermissionsNoteIphone => 'Din iPhone frågar om var och en.';
+
+  @override
+  String get freshPermissionsNotePhone => 'Din telefon frågar om var och en.';
+
+  @override
+  String get freshSampleNotification => 'Samtal med Sam: 3 uppföljningar';
+
+  @override
+  String get freshSamplePlace => 'Fika med Sam';
+
+  @override
+  String get freshSamplePlaceDetail => 'Centrum · 10:30';
+
+  @override
+  String get freshNotificationsOffTitle => 'Aviseringar är av';
+
+  @override
+  String get freshNotificationsOffBody => 'Du får inte veta när en sammanfattning eller uppgift är klar.';
+
+  @override
+  String get freshLocationOffTitle => 'Plats är av';
+
+  @override
+  String get freshLocationOffBody => 'Dina konversationer visar inte var de ägde rum.';
+
+  @override
+  String get freshTurnOnInSettings => 'Slå på i Inställningar';
+
+  @override
+  String get freshContinueWithout => 'Fortsätt utan';
+
+  @override
+  String get freshMoreLanguages => 'Fler språk';
+
+  @override
+  String get freshRedLightReady => 'Röd lampa betyder att den är redo att anslutas.';
+
+  @override
+  String get freshKickerTour => 'Rundtur';
+
+  @override
+  String get freshTourBody => 'En snabb praktisk rundtur. Cirka 2 minuter.';
+
+  @override
+  String get freshKickerAsk => 'Fråga';
+
+  @override
+  String get freshAskTitle => 'Omi kan svara på dina frågor';
+
+  @override
+  String get freshOneShortPress => 'Ett kort tryck';
+
+  @override
+  String get freshAskOutLoud => 'Fråga vad som helst högt';
+
+  @override
+  String get freshPressAgain => 'Tryck på knappen igen när du är klar';
+
+  @override
+  String get freshVoiceOffDetail => 'Svaren stannar på skärmen';
+
+  @override
+  String get freshVoiceHeadphonesDetail => 'Privat, bara i dina öron';
+
+  @override
+  String get freshVoiceAlwaysDetail => 'Telefonens högtalare när inga hörlurar används';
+
+  @override
+  String get freshKickerPower => 'Av och på';
+
+  @override
+  String get freshTurnOffTitle => 'Så här stänger du av din Omi';
+
+  @override
+  String get freshTurnOffDetail => 'Lampan slocknar och Omi stängs av';
+
+  @override
+  String get freshTurnOnTitle => 'Så här slår du på din Omi';
+
+  @override
+  String get freshTurnOnPress => 'Tryck på knappen en gång';
+
+  @override
+  String get freshTurnOnDetail => 'Omi vibrerar och börjar spela in igen';
+
+  @override
+  String get freshLightBlue => 'Blå';
+
+  @override
+  String get freshLightRed => 'Röd';
+
+  @override
+  String get freshLightNone => 'Ingen lampa';
+
+  @override
+  String get freshLightReady => 'Redo att anslutas';
+
+  @override
+  String get freshDoubleTapTitle => 'Välj vad ett dubbeltryck gör';
+
+  @override
+  String get freshMuteDetail => 'Pausa inspelningen när du vill vara privat';
+
+  @override
+  String get freshEndDetail => 'Spara den och börja en ny';
+
+  @override
+  String get freshStarDetail => 'Markera den som viktig';
+
+  @override
+  String get freshAskSummary => 'Tryck, prata, tryck igen';
+
+  @override
+  String get freshVoiceAnswers => 'Röstsvar';
+
+  @override
+  String get freshHoldButton => 'Håll in knappen';
+
+  @override
+  String get freshReplay => 'Se rundturen igen när du vill i Inställningar.';
+
+  @override
+  String get freshKickerFirstRecording => 'Första inspelningen';
+
+  @override
+  String get freshWorkTitle => 'Vad jobbar du med?';
+
+  @override
+  String get freshWorkFounder => 'Grundare';
+
+  @override
+  String get freshWorkManager => 'Chef';
+
+  @override
+  String get freshWorkEngineer => 'Ingenjör';
+
+  @override
+  String get freshWhyTitle => 'Varför Omi?';
+
+  @override
+  String get freshChooseAny => 'Välj en eller flera';
+
+  @override
+  String get freshWhyMeetings => 'Möten';
+
+  @override
+  String get freshWhyStudying => 'Studier';
+
+  @override
+  String get freshKickerOneQuestion => 'En fråga';
+
+  @override
+  String get freshKickerAiTools => 'AI-verktyg';
+
+  @override
+  String get freshAiToolsTitle => 'Ge din AI öron';
+
+  @override
+  String freshAiToolsConnect(String app) {
+    return 'Anslut $app';
+  }
+
+  @override
+  String get freshKickerAlmostThere => 'Nästan klart';
+
+  @override
+  String get freshUseOnMac => 'Använd Omi på din Mac';
+
+  @override
+  String get freshWhileYouWait => 'Medan du väntar';
+
+  @override
+  String get freshTrialReminder => 'Vi påminner dig innan provperioden tar slut.';
+
+  @override
+  String get doubleTapAskOmi => 'Fråga Omi (enkeltryck inaktiverat)';
+
+  @override
+  String get pendantButtonTitle => 'Pendant-knappen';
+
+  @override
+  String get pendantButtonOmi => 'Omi (standard)';
+
+  @override
+  String get pendantButtonOmiDetail => 'Svarar på Pendant-knappen';
+
+  @override
+  String get pendantButtonLiveWebhook => 'Live · Webhook';
+
+  @override
+  String get pendantButtonLiveListening => 'Live · Lyssnar';
+
+  @override
+  String get pendantButtonQueuing => 'Klar · Köar offline';
+
+  @override
+  String get pendantButtonNeedsSetup => 'Kräver röstkonfiguration';
+
+  @override
+  String get pendantButtonSetUpAgent => 'Konfigurera en agent för röst…';
+
+  @override
+  String get pendantButtonSetUpHint =>
+      'Tryck på en agent i den här listan för att ansluta den eller kopiera dess prompt för röstkonfiguration.';
+
+  @override
+  String get pendantButtonSendTest => 'Skicka test';
+
+  @override
+  String get pendantButtonTestDelivered => 'Levererat';
+
+  @override
+  String pendantButtonTestDeliveredIn(int latencyMs) {
+    return 'Levererat på $latencyMs ms';
+  }
+
+  @override
+  String get pendantButtonTestNotConfigured => 'Röstinkorgen är inte konfigurerad än';
+
+  @override
+  String get pendantButtonTestNotListening => 'Agenten lyssnar inte just nu';
+
+  @override
+  String get pendantButtonTestWakeUnavailable => 'Väckningstjänsten är otillgänglig — försök igen';
+
+  @override
+  String get pendantButtonTestTimeout => 'Tidsgränsen för väntan på webhook överskreds';
+
+  @override
+  String get pendantButtonTestUrlRejected => 'Webhook-URL:n avslogs';
+
+  @override
+  String pendantButtonTestStatus(String code) {
+    return 'Webhook returnerade $code';
+  }
+
+  @override
+  String get pendantButtonTestRateLimited => 'För många tester. Vänta en minut och försök igen.';
+
+  @override
+  String get pendantButtonTestFailed => 'Det gick inte att skicka testet. Försök igen.';
 }

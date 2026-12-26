@@ -174,6 +174,8 @@ run_proof "PL-158 quiet discovery and admission speech clock" \
   "$PYTHON" -m scripts.quiet_speech_clock_emulator_test
 run_proof "conversation merge twice (own audio copied forward, then erased)" \
   "$PYTHON" -m pytest -q -p no:cacheprovider tests/integration/test_merge_own_audio_firestore.py
+run_proof "merge, lease and empty-recording transactions (deletion and stale-worker races)" \
+  "$PYTHON" -m pytest -q -p no:cacheprovider tests/integration/test_refactor_integration_emulator.py
 run_proof "record custody append (committed reply loss, retries, privacy)" \
   "$PYTHON" -m pytest -q -p no:cacheprovider tests/integration/test_record_custody_append_emulator.py
 run_proof "LLM gateway idempotency (claim, replay, expiry, stale settlement)" \
@@ -221,15 +223,29 @@ if [[ "$FIRESTORE_EMULATOR_HOST" == 127.0.0.1:* || "$FIRESTORE_EMULATOR_HOST" ==
     "$PYTHON" -m pytest -q -p no:cacheprovider tests/integration/test_pipeline_ledger_firestore.py
   run_proof "conversations v3 lease account-deletion fence (acquire and acquire_observed)" \
     "$PYTHON" -m pytest -q -p no:cacheprovider tests/integration/test_conversations_v3_lease_deletion_fence_firestore.py
+  run_proof "writes against the erasure of their account (requests, chat, recap and conversations)" \
+    "$PYTHON" -m pytest -q -p no:cacheprovider tests/integration/test_no_writes_after_erasure_emulator.py
+  run_proof "card delete (one commit with its recordings, legal hold, live writer)" \
+    "$PYTHON" -m pytest -q -p no:cacheprovider tests/integration/test_card_delete_atomic_firestore.py \
+      tests/integration/test_conversations_v3_sync_custody_firestore.py::test_a_recording_that_shows_a_deletion_keeps_its_claims \
+      tests/integration/test_conversations_v3_sync_custody_firestore.py::test_an_upload_does_not_absorb_a_recording_that_shows_a_deletion
   run_proof "record retry write (concurrent deletion and privacy fences)" \
     "$PYTHON" -m pytest -q -p no:cacheprovider tests/integration/test_record_retry_write_firestore.py
+  run_proof "chat file text (chat clear, chat delete, account erasure, legal hold)" \
+    "$PYTHON" -m pytest -q -p no:cacheprovider tests/integration/test_chat_file_text_removal_emulator.py
+  run_proof "smart merge reads the deletion marker of both halves" \
+    "$PYTHON" -m pytest -q -p no:cacheprovider tests/integration/test_smart_merge_deleted_marker_emulator.py
+  run_proof "conversation effects read the deletion marker (summary, tasks, export, push, memories)" \
+    "$PYTHON" -m pytest -q -p no:cacheprovider tests/integration/test_deleted_conversation_effects_emulator.py
   run_proof "conversation purge (coalescing, pre-PR consumers, rollback and WAL)" \
     "$PYTHON" -m pytest -q -p no:cacheprovider \
     tests/integration/test_owner_data_registry_emulator.py \
     tests/integration/test_conversation_batch_purge_emulator.py \
     tests/integration/test_conversation_purge_coalescing_emulator.py \
     tests/integration/test_conversation_purge_mixed_version_emulator.py \
+    tests/integration/test_go_transcript_parts_app_delete_firestore.py \
     tests/integration/test_session_audio_purge_emulator.py \
+    tests/integration/test_transcript_parts_owner_edits_firestore.py \
     tests/unit/test_record_wal_handoff_emulator.py
 elif [[ "$phase" == run ]]; then
   echo "FAIL account and conversation erasure proofs: a loopback Firestore emulator is required" >&2
@@ -407,6 +423,9 @@ run_proof "merge head wait: gone-head skip and wait timer (real transactions, of
 # docstring lists what is real, scripted and scaled.
 run_proof "batch push wakes, whole chain (baseline, per-account rule, both rules; lost, duplicate and late hints)" \
   "$PYTHON" -m pytest -q -s -p no:cacheprovider tests/integration/test_batch_push_wakes_whole_chain_firestore.py
+
+run_proof "live-archive repair: write, settle, undo and purge (real commit hook)" \
+  "$PYTHON" -m pytest -q -p no:cacheprovider tests/integration/test_repair_live_archive_firestore.py
 
 run_proof "Firestore read budget: batch unit end-to-end (M3 scenario 1)" \
   "$PYTHON" -m pytest -q -s -p no:cacheprovider tests/integration/test_firestore_read_budget_batch_unit.py

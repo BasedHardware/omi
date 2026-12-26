@@ -3240,6 +3240,10 @@ class AppLocalizationsNl extends AppLocalizations {
   String get public => 'Openbaar';
 
   @override
+  String get transcriptEditLimitReached =>
+      'Dit transcript heeft de bewerkingslimiet bereikt. Je wijziging is niet opgeslagen.';
+
+  @override
   String get failedToSaveCheckConnection => 'Opslaan mislukt. Controleer je verbinding.';
 
   @override
@@ -13153,7 +13157,7 @@ class AppLocalizationsNl extends AppLocalizations {
   String get firstCaptureDescription => 'Choose how you want to capture your first conversation.';
 
   @override
-  String get firstCaptureOmi => 'I Have an Omi';
+  String get firstCaptureOmi => 'Ik heb een Omi';
 
   @override
   String get firstCapturePhone => 'This Phone';
@@ -13309,10 +13313,13 @@ class AppLocalizationsNl extends AppLocalizations {
   String get paywallTrialBrand => 'Omi Pro';
 
   @override
+  String get paywallPhoneCallsHeadline => 'Neem je telefoongesprekken op met Omi';
+
+  @override
   String get paywallTrialHeadline => 'Zo werkt je gratis proefperiode.';
 
   @override
-  String get paywallTrialSlideSummariesTitle => 'Unlimited samenvattingen, voor altijd bewaard';
+  String get paywallTrialSlideSummariesTitle => 'Unlimited samenvattingen, altijd open met Pro';
 
   @override
   String get paywallTrialSlideSummariesBody =>
@@ -13584,6 +13591,31 @@ class AppLocalizationsNl extends AppLocalizations {
 
   @override
   String get onboardingConnectTapToConnect => 'Tik op je Omi om te verbinden.';
+
+  @override
+  String get waitingRoomTitle => 'Je hebt een Omi nodig om te beginnen';
+
+  @override
+  String get waitingRoomBody =>
+      'Het is een kleine hanger die je draagt. Die maakt van je gesprekken samenvattingen en taken.';
+
+  @override
+  String get waitingRoomOrderedTitle => 'Je Omi is onderweg';
+
+  @override
+  String get waitingRoomOrderedBody => 'Kom hier terug als hij er is en verbind hem. Het duurt ongeveer een minuut.';
+
+  @override
+  String get waitingRoomArrived => 'Mijn Omi is er';
+
+  @override
+  String get waitingRoomStepOrdered => 'Besteld';
+
+  @override
+  String get waitingRoomTrackOrder => 'Bestelling volgen';
+
+  @override
+  String get waitingRoomTrackOrderDetail => 'Log in met het e-mailadres van je bestelling';
 
   @override
   String get onboardingNoOmiYet => 'Heb je je Omi nog niet?';
@@ -16123,6 +16155,40 @@ class AppLocalizationsNl extends AppLocalizations {
   String get homeLockedSubtitleNoPlans => 'Veilig bewaard · verwerking gepauzeerd';
 
   @override
+  String homeOlderNotesTitle(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count oudere notities',
+      one: '1 oudere notitie',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get homeOlderNotesSubtitle => 'Meer dan 30 dagen oud · niet verwijderd';
+
+  @override
+  String get olderNotesTitle => 'Ouder dan 30 dagen';
+
+  @override
+  String get olderNotesPlan =>
+      'Het gratis abonnement toont notities van de afgelopen 30 dagen. Pro toont de oudere weer.';
+
+  @override
+  String get freeHistoryNoticeTitle => 'Voor oudere notities is Pro nodig';
+
+  @override
+  String freeHistoryNoticeBody(String date, int days, String page) {
+    return 'Vanaf $date toont het gratis abonnement notities van de afgelopen $days dagen. Oudere notities worden verborgen, niet verwijderd. Pro toont ze allemaal weer. Je kunt altijd alles exporteren in Instellingen, onder $page.';
+  }
+
+  @override
+  String olderNotesSafe(String page) {
+    return 'Er is niets verwijderd. Je kunt alles exporteren in Instellingen, onder $page.';
+  }
+
+  @override
   String get homeTakingLonger => 'Duurt langer dan gebruikelijk';
 
   @override
@@ -17919,16 +17985,8 @@ class AppLocalizationsNl extends AppLocalizations {
       'Upgrade voor realtime cloudtranscripten en sprekerlabels, zonder te wachten tot je telefoon oplaadt.';
 
   @override
-  String get leadAgentTitle => 'Hoofdagent';
-
-  @override
-  String leadAgentDescription(String name) {
-    return 'Tik op je hanger en praat. $name ontvangt wat je zegt en antwoordt in een eigen chat.';
-  }
-
-  @override
   String leadAgentNeedsSetup(String name) {
-    return '$name heeft spraak nog niet ingesteld. Kopieer deze prompt en plak die bij $name. Alles wat je tot die tijd zegt, blijft in de wachtrij.';
+    return '$name heeft de stem nog niet ingesteld. Kopieer deze prompt en plak die bij $name, zodat het je hangerknop kan beantwoorden.';
   }
 
   @override
@@ -17962,63 +18020,337 @@ class AppLocalizationsNl extends AppLocalizations {
   }
 
   @override
-  String get personaSourcesTitle => 'Let Your Persona Use Private Data?';
+  String get personaSourcesTitle => 'Je persona privégegevens laten gebruiken?';
 
   @override
-  String get personaSourcesPublishTitle => 'Make Your Persona Public?';
+  String get personaSourcesPublishTitle => 'Je persona openbaar maken?';
 
   @override
   String personaSourcesPublicBody(String name) {
-    return '“$name” is public. People who chat with it can learn from anything it uses.';
+    return '‘$name’ is openbaar. Mensen die ermee chatten kunnen leren van alles wat het gebruikt.';
   }
 
   @override
-  String get personaSourcesNow => 'Right now that can include your private memories and recent conversations.';
+  String get personaSourcesNow => 'Op dit moment kan dat je privéherinneringen en recente gesprekken bevatten.';
 
   @override
   String personaSourcesPublishBody(String name) {
-    return 'Once “$name” is public, people who chat with it can learn from anything it uses. Choose what that is.';
+    return 'Zodra ‘$name’ openbaar is, kunnen mensen die ermee chatten leren van alles wat het gebruikt. Kies wat dat is.';
   }
 
   @override
-  String get personaSourcesPublicOnly => 'Use Public Data Only';
+  String get personaSourcesPublicOnly => 'Alleen openbare gegevens gebruiken';
 
   @override
   String get personaSourcesPublicOnlyDetail =>
-      'Only memories set to public and your connected X posts. Omi rewrites your persona and its description to match.';
+      'Alleen herinneringen die als openbaar zijn ingesteld en je gekoppelde X-posts. Omi herschrijft je persona en de beschrijving ervan om daarop aan te sluiten.';
 
   @override
-  String get personaSourcesAllow => 'Allow Private Data';
+  String get personaSourcesAllow => 'Privégegevens toestaan';
 
   @override
   String get personaSourcesAllowDetail =>
-      'Also your private memories and recent conversations. Other people may find out what\'s in them.';
+      'Ook je privéherinneringen en recente gesprekken. Anderen kunnen erachter komen wat erin staat.';
 
   @override
   String get personaSourcesLater =>
-      'Nothing changes until you choose. You can answer or change this in Settings, under Data & Privacy.';
+      'Er verandert niets totdat je kiest. Je kunt dit beantwoorden of wijzigen in Instellingen, onder Data en privacy.';
 
   @override
-  String get personaSourcesChangeLater => 'You can change this later in Settings, under Data & Privacy.';
+  String get personaSourcesChangeLater => 'Je kunt dit later wijzigen in Instellingen, onder Data en privacy.';
 
   @override
-  String get personaSourcesSavedPublicOnly => 'Saved. Omi is rewriting your persona.';
+  String get personaSourcesSavedPublicOnly => 'Opgeslagen. Omi herschrijft je persona.';
 
   @override
-  String get personaSourcesSavedAllowed => 'Saved. Your persona can use private data.';
+  String get personaSourcesSavedAllowed => 'Opgeslagen. Je persona kan privégegevens gebruiken.';
 
   @override
-  String get personaSourcesSetting => 'Public Persona';
+  String get personaSourcesSetting => 'Openbare persona';
 
   @override
-  String get personaSourcesSettingDetail => 'What people can learn from your persona';
+  String get personaSourcesSettingDetail => 'Wat mensen van je persona kunnen leren';
 
   @override
-  String get personaSourcesStatePublicOnly => 'Uses public memories and X posts only';
+  String get personaSourcesStatePublicOnly => 'Gebruikt alleen openbare herinneringen en X-posts';
 
   @override
-  String get personaSourcesStateAllowed => 'Can use private memories and conversations';
+  String get personaSourcesStateAllowed => 'Kan privéherinneringen en gesprekken gebruiken';
 
   @override
-  String get personaSourcesStateUnanswered => 'Not chosen yet. Can use recent conversations';
+  String get personaSourcesStateUnanswered => 'Nog niet gekozen. Kan recente gesprekken gebruiken';
+
+  @override
+  String get freshNoOmiGetOne => 'Nog geen Omi? Bestel er een';
+
+  @override
+  String get freshKickerPrivacy => 'Privacy';
+
+  @override
+  String get freshDataEncrypted => 'Versleuteld';
+
+  @override
+  String get freshDataEncryptedDetail => 'Tijdens verzending en opslag';
+
+  @override
+  String get freshDataOpenSource => 'Open source';
+
+  @override
+  String get freshDataOpenSourceDetail => 'Iedereen kan nagaan wat het doet';
+
+  @override
+  String get freshDataDelete => 'Altijd te verwijderen';
+
+  @override
+  String get freshDataDeleteDetail => 'Elk gesprek, of al je gegevens';
+
+  @override
+  String get freshKickerImportant => 'Belangrijk';
+
+  @override
+  String get freshPermissionsTitle => 'Zet meldingen en locatie aan';
+
+  @override
+  String get freshPermissionsNoteIphone => 'Je iPhone vraagt voor beide apart toestemming.';
+
+  @override
+  String get freshPermissionsNotePhone => 'Je telefoon vraagt voor beide apart toestemming.';
+
+  @override
+  String get freshSampleNotification => 'Gesprek met Sam: 3 vervolgacties';
+
+  @override
+  String get freshSamplePlace => 'Koffie met Sam';
+
+  @override
+  String get freshSamplePlaceDetail => 'Centrum · 10:30';
+
+  @override
+  String get freshNotificationsOffTitle => 'Meldingen staan uit';
+
+  @override
+  String get freshNotificationsOffBody => 'Je ziet niet wanneer een samenvatting of taak klaar is.';
+
+  @override
+  String get freshLocationOffTitle => 'Locatie staat uit';
+
+  @override
+  String get freshLocationOffBody => 'Bij je gesprekken zie je niet waar ze plaatsvonden.';
+
+  @override
+  String get freshTurnOnInSettings => 'Aanzetten in Instellingen';
+
+  @override
+  String get freshContinueWithout => 'Doorgaan zonder';
+
+  @override
+  String get freshMoreLanguages => 'Meer talen';
+
+  @override
+  String get freshRedLightReady => 'Een rood lampje betekent klaar om te verbinden.';
+
+  @override
+  String get freshKickerTour => 'Rondleiding';
+
+  @override
+  String get freshTourBody => 'Een korte praktische rondleiding. Ongeveer 2 minuten.';
+
+  @override
+  String get freshKickerAsk => 'Vragen';
+
+  @override
+  String get freshAskTitle => 'Omi kan je vragen beantwoorden';
+
+  @override
+  String get freshOneShortPress => 'Eén korte druk';
+
+  @override
+  String get freshAskOutLoud => 'Stel hardop een vraag';
+
+  @override
+  String get freshPressAgain => 'Druk nog een keer op de knop als je klaar bent';
+
+  @override
+  String get freshVoiceOffDetail => 'Antwoorden blijven op het scherm';
+
+  @override
+  String get freshVoiceHeadphonesDetail => 'Privé, alleen in je oren';
+
+  @override
+  String get freshVoiceAlwaysDetail => 'Telefoonluidspreker als er geen hoofdtelefoon is';
+
+  @override
+  String get freshKickerPower => 'Aan en uit';
+
+  @override
+  String get freshTurnOffTitle => 'Zo zet je je Omi uit';
+
+  @override
+  String get freshTurnOffDetail => 'Het lampje gaat uit en Omi schakelt uit';
+
+  @override
+  String get freshTurnOnTitle => 'Zo zet je je Omi aan';
+
+  @override
+  String get freshTurnOnPress => 'Druk één keer op de knop';
+
+  @override
+  String get freshTurnOnDetail => 'Omi trilt en begint weer met opnemen';
+
+  @override
+  String get freshLightBlue => 'Blauw';
+
+  @override
+  String get freshLightRed => 'Rood';
+
+  @override
+  String get freshLightNone => 'Geen lampje';
+
+  @override
+  String get freshLightReady => 'Klaar om te verbinden';
+
+  @override
+  String get freshDoubleTapTitle => 'Kies wat een dubbeltik doet';
+
+  @override
+  String get freshMuteDetail => 'Pauzeer de opname als je privacy wilt';
+
+  @override
+  String get freshEndDetail => 'Sla het op en begin een nieuw gesprek';
+
+  @override
+  String get freshStarDetail => 'Markeer het als belangrijk';
+
+  @override
+  String get freshAskSummary => 'Druk, praat, druk opnieuw';
+
+  @override
+  String get freshVoiceAnswers => 'Gesproken antwoorden';
+
+  @override
+  String get freshHoldButton => 'Houd de knop ingedrukt';
+
+  @override
+  String get freshReplay => 'Bekijk deze rondleiding altijd opnieuw via Instellingen.';
+
+  @override
+  String get freshKickerFirstRecording => 'Eerste opname';
+
+  @override
+  String get freshWorkTitle => 'Wat voor werk doe je?';
+
+  @override
+  String get freshWorkFounder => 'Oprichter';
+
+  @override
+  String get freshWorkManager => 'Manager';
+
+  @override
+  String get freshWorkEngineer => 'Engineer';
+
+  @override
+  String get freshWhyTitle => 'Waarom Omi?';
+
+  @override
+  String get freshChooseAny => 'Kies er een of meer';
+
+  @override
+  String get freshWhyMeetings => 'Vergaderingen';
+
+  @override
+  String get freshWhyStudying => 'Studeren';
+
+  @override
+  String get freshKickerOneQuestion => 'Eén vraag';
+
+  @override
+  String get freshKickerAiTools => 'AI-tools';
+
+  @override
+  String get freshAiToolsTitle => 'Geef je AI oren';
+
+  @override
+  String freshAiToolsConnect(String app) {
+    return 'Verbind $app';
+  }
+
+  @override
+  String get freshKickerAlmostThere => 'Bijna klaar';
+
+  @override
+  String get freshUseOnMac => 'Gebruik Omi op je Mac';
+
+  @override
+  String get freshWhileYouWait => 'Terwijl je wacht';
+
+  @override
+  String get freshTrialReminder => 'We herinneren je eraan voordat je proefperiode afloopt.';
+
+  @override
+  String get doubleTapAskOmi => 'Vraag Omi (enkele tik uitgeschakeld)';
+
+  @override
+  String get pendantButtonTitle => 'Hangerknop';
+
+  @override
+  String get pendantButtonOmi => 'Omi (standaard)';
+
+  @override
+  String get pendantButtonOmiDetail => 'Antwoordt op je hangerknop';
+
+  @override
+  String get pendantButtonLiveWebhook => 'Live · Webhook';
+
+  @override
+  String get pendantButtonLiveListening => 'Live · Luistert';
+
+  @override
+  String get pendantButtonQueuing => 'Gereed · Offline in wachtrij';
+
+  @override
+  String get pendantButtonNeedsSetup => 'Heeft stemconfiguratie nodig';
+
+  @override
+  String get pendantButtonSetUpAgent => 'Stel een agent in voor stem…';
+
+  @override
+  String get pendantButtonSetUpHint =>
+      'Tik op een agent in deze lijst om die te koppelen of de prompt voor stemconfiguratie te kopiëren.';
+
+  @override
+  String get pendantButtonSendTest => 'Test versturen';
+
+  @override
+  String get pendantButtonTestDelivered => 'Afgeleverd';
+
+  @override
+  String pendantButtonTestDeliveredIn(int latencyMs) {
+    return 'Afgeleverd in $latencyMs ms';
+  }
+
+  @override
+  String get pendantButtonTestNotConfigured => 'Stem-inbox nog niet ingesteld';
+
+  @override
+  String get pendantButtonTestNotListening => 'Agent luistert nu niet';
+
+  @override
+  String get pendantButtonTestWakeUnavailable => 'Wake-service onbeschikbaar — probeer het opnieuw';
+
+  @override
+  String get pendantButtonTestTimeout => 'Time-out bij wachten op webhook';
+
+  @override
+  String get pendantButtonTestUrlRejected => 'Webhook-URL geweigerd';
+
+  @override
+  String pendantButtonTestStatus(String code) {
+    return 'Webhook gaf $code terug';
+  }
+
+  @override
+  String get pendantButtonTestRateLimited => 'Te veel tests. Wacht een minuut en probeer het opnieuw.';
+
+  @override
+  String get pendantButtonTestFailed => 'Kon de test niet versturen. Probeer het opnieuw.';
 }

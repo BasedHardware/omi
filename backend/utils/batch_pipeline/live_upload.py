@@ -71,6 +71,7 @@ from utils.batch_pipeline.intake_outcome import IntakeRouteEvidence
 from utils.batch_pipeline.live import OWNER, record_identity
 from config import mobile_late_upload
 from utils.batch_pipeline.missing_job_retry import pending_job_route, unadmitted_wait
+from utils.batch_pipeline.retention import RECEIPT_RETENTION
 from utils.batch_pipeline.language_metrics import record_admission_exclusion
 from utils.batch_pipeline.capture_decode import decode_units
 from utils.capture.batch_coverage import covered_response
@@ -157,6 +158,7 @@ class _WaitResponse(JSONResponse):
     retry_conversation: str | None = None
     retry_coverage: tuple[str, str, int] | None = None
     coverage_wait: bool = False
+    coverage_checked: bool = False
     coverage_wait_conversation: str | None = None
     handoff_held: bool = False
     awaiting_recovery: bool = False
@@ -231,6 +233,7 @@ def _pending(
         response.headers['X-Omi-Record-Retry'] = 'missing-jobs-v1'
     response.wait_reason = reason
     response.coverage_wait = reason is RecordUploadWait.AUDIO_COVERAGE_UNPROVEN
+    response.coverage_checked = response.coverage_wait and path == 'coverage'
     return response
 
 
@@ -727,7 +730,11 @@ async def registered_record_response(
     ):
         # An unresolved Go replay, immutable prior receipt, or wrong device
         # must never fall through to an unrelated Python/Go dispatcher.
-        return _custody_conflict(response.wait_reason)
+        go_held = getattr(response, 'go_held', False)
+        response = _custody_conflict(response.wait_reason)
+        setattr(response, 'go_held', go_held)
+    if expired and replay_pin is not None:
+        refused_speech.count_refusal(uid, response)
     return response
 
 
@@ -761,6 +768,7 @@ async def _registered_record_response(
     if replay_pin is not None:
         owner = (loaded_conversation or {}).get('record_lane_owner')
         go_recording = True
+        go_held = False
         if owner != OWNER:
             response = _mismatch(ReplayMismatch.CALLER_OWNER)
         elif not conversation_id:
@@ -773,6 +781,7 @@ async def _registered_record_response(
                 go_recording = await run_blocking(
                     db_executor, store.run_read_only, lambda tx: _go_recording(tx, uid, conversation_id, content_id)
                 )
+                go_held = go_recording
                 # A Go-pinned owner's recording without a Go native_record fence is
                 # Python-owned batch_live_v1: settle it on the Python path below.
                 # Each Python WAL writer re-reads that fence in its transaction.
@@ -805,6 +814,7 @@ async def _registered_record_response(
             except Exception:
                 response = _pending(RecordUploadWait.RECEIPT_STATUS_READ_FAILED)
         if response is not None:
+            setattr(response, 'go_held', go_held)
             if response.status_code == 503:
                 go_session_intake.count_record_refusal(owner)
             return response
@@ -953,6 +963,23 @@ async def _registered_record_response(
                 session_id=recording_session_id,
                 artifacts=lambda: artifacts_for(store),
             )
+            if (
+                replay_pin is not None
+                and recording_session_id
+                and record_wal_device_shadow.same_platform(row.get('client_device_id'), client_device_id)
+            ):
+                refused_speech.launch(
+                    clock=measurement_clock,
+                    store=store,
+                    uid=uid,
+                    sid=recording_session_id,
+                    cid=conversation_id,
+                    source=source,
+                    device=row['client_device_id'],
+                    content_id=content_id,
+                    paths=paths,
+                    go='changed',
+                )
         return _pending(RecordUploadWait.OWNER_CONTEXT_MISMATCH)
     content, _ = record_identity(uid, conversation_id)
 
@@ -973,6 +1000,22 @@ async def _registered_record_response(
             return prior, [], None, False, False, False
         intake = tx.get('intakes', 'bp_' + content)
         jobs = [tx.get('jobs', segment) for segment in intake.get('segment_ids', [])]
+        if (
+            not all(jobs)
+            and intake.get('owner_cancelled_at') is None
+            and time() - float(intake.get('accepted_at') or 0) > RECEIPT_RETENTION.total_seconds()
+            and all(
+                job.get('owner_id') == uid
+                and job.get('privacy_generation') == generation
+                and job.get('audio_erased_at') is None
+                for job in jobs
+                if job
+            )
+        ):
+            # Admission writes the receipt and every unit together, and a unit outlives its admission
+            # by RECEIPT_RETENTION: past that an absent unit has expired, before it one was lost.
+            # The rest cannot prove the whole recording: answer as if the receipt had expired too.
+            jobs = []
         coalesced = bool(intake.get('coalesce_group'))
         # Reuse the canonical receipt check for committed, same-owner units in
         # this privacy generation. It proves readiness, never these WAL bytes.
@@ -1146,7 +1189,7 @@ async def _registered_record_response(
             upload_response_attribution.mark_rollover(
                 response, outcome, s1=rollover_s1, unsigned=rollover_unsigned is not None
             )
-            if binding and replay_pin is None:
+            if binding:
                 refused_speech.launch(
                     clock=measurement_clock,
                     store=store,
@@ -1157,6 +1200,7 @@ async def _registered_record_response(
                     device=client_device_id,
                     content_id=content_id,
                     paths=paths,
+                    go=None if replay_pin is None else 'same',
                 )
             return response
     if expired and coverage_recovery_handle is not None and not coverage_recovery:
@@ -1226,6 +1270,9 @@ async def _registered_record_response(
             recovery_tmpdir = None
             recovery_paths = paths
             recovery_settle_ready = False
+    # The coverage check removes the staged files. No await between here and the ``finally`` that drops the links.
+    # A recovery grant can still settle the upload below, so it is not counted.
+    kept = refused_speech.keep(content_id, paths) if expired and jobs and not coverage_recovery else None
     try:
         response = await _answer_registered_upload(
             store,
@@ -1289,6 +1336,24 @@ async def _registered_record_response(
                 # A missing observation can delay parking, never issue a grant.
                 response.awaiting_recovery = time() < coverage_recovery_park_at(first, oldest_capture)
         handoff_held = getattr(response, 'handoff_held', False)
+        if (
+            kept
+            and isinstance(response, _WaitResponse)
+            and response.coverage_checked
+            and not (response.awaiting_recovery or handoff_held)
+        ):
+            refused_speech.launch(
+                clock=measurement_clock,
+                store=store,
+                uid=uid,
+                sid=recording_session_id,
+                cid=conversation_id,
+                source=source,
+                device=client_device_id,
+                content_id=content_id,
+                go=refused_speech.UNPROVEN,
+                links=kept,
+            )
         if coverage_recovery and isinstance(response, _WaitResponse) and response.coverage_wait and not handoff_held:
             # A valid grant still works after the unsigned retry window. Only
             # extension-eligible records get the capture cutoff and paced retries.
@@ -1361,6 +1426,8 @@ async def _registered_record_response(
         if replay_pin is not None and response.status_code == 503:
             go_session_intake.count_record_refusal(OWNER)
     finally:
+        if kept:
+            kept.drop()
         if recovery_tmpdir is not None:
             await run_blocking(sync_executor, recovery_tmpdir.cleanup)
     if response.status_code == 503 and not prior and not handoff_held:

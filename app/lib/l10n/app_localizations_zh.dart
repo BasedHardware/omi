@@ -3178,6 +3178,9 @@ class AppLocalizationsZh extends AppLocalizations {
   String get public => '公开';
 
   @override
+  String get transcriptEditLimitReached => '此文字记录已达到编辑次数上限。您的更改未保存。';
+
+  @override
   String get failedToSaveCheckConnection => '保存失败。请检查您的连接。';
 
   @override
@@ -12906,7 +12909,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get firstCaptureDescription => 'Choose how you want to capture your first conversation.';
 
   @override
-  String get firstCaptureOmi => 'I Have an Omi';
+  String get firstCaptureOmi => '我有 Omi';
 
   @override
   String get firstCapturePhone => 'This Phone';
@@ -13062,10 +13065,13 @@ class AppLocalizationsZh extends AppLocalizations {
   String get paywallTrialBrand => 'Omi Pro';
 
   @override
+  String get paywallPhoneCallsHeadline => '用 Omi 录制您的电话通话';
+
+  @override
   String get paywallTrialHeadline => '您的免费试用这样运作。';
 
   @override
-  String get paywallTrialSlideSummariesTitle => '无限摘要，永久保存';
+  String get paywallTrialSlideSummariesTitle => '无限摘要，使用 Pro 随时查看';
 
   @override
   String get paywallTrialSlideSummariesBody => '每次对话都将生成清晰的摘要和后续步骤，确保万无一失。';
@@ -13333,6 +13339,30 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get onboardingConnectTapToConnect => '轻点你的 Omi 进行连接。';
+
+  @override
+  String get waitingRoomTitle => '你需要一台 Omi 才能开始';
+
+  @override
+  String get waitingRoomBody => '它是一个随身佩戴的小吊坠，能把你的对话变成摘要和任务。';
+
+  @override
+  String get waitingRoomOrderedTitle => '你的 Omi 正在路上';
+
+  @override
+  String get waitingRoomOrderedBody => '收到后回到这里连接即可，大约需要一分钟。';
+
+  @override
+  String get waitingRoomArrived => '我的 Omi 到了';
+
+  @override
+  String get waitingRoomStepOrdered => '已下单';
+
+  @override
+  String get waitingRoomTrackOrder => '跟踪订单';
+
+  @override
+  String get waitingRoomTrackOrderDetail => '请用下单时的邮箱登录';
 
   @override
   String get onboardingNoOmiYet => '还没有 Omi？';
@@ -15808,6 +15838,39 @@ class AppLocalizationsZh extends AppLocalizations {
   String get homeLockedSubtitleNoPlans => '已安全保存 · 处理已暂停';
 
   @override
+  String homeOlderNotesTitle(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count 条较早的笔记',
+      one: '1 条较早的笔记',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get homeOlderNotesSubtitle => '超过 30 天 · 未删除';
+
+  @override
+  String get olderNotesTitle => '30 天前的笔记';
+
+  @override
+  String get olderNotesPlan => '免费方案显示最近 30 天的笔记。升级 Pro 后可再次查看更早的笔记。';
+
+  @override
+  String get freeHistoryNoticeTitle => '较早的笔记将需要 Pro';
+
+  @override
+  String freeHistoryNoticeBody(String date, int days, String page) {
+    return '从$date起，免费方案显示最近 $days 天的笔记。较早的笔记会被隐藏，不会被删除。升级 Pro 后可再次查看全部笔记。你可以随时在设置的“$page”中导出全部内容。';
+  }
+
+  @override
+  String olderNotesSafe(String page) {
+    return '没有删除任何内容。你可以在设置的“$page”中导出全部内容。';
+  }
+
+  @override
   String get homeTakingLonger => '耗时比平时更长';
 
   @override
@@ -17547,16 +17610,8 @@ class AppLocalizationsZh extends AppLocalizations {
   String get phoneHelpProBody => '升级即可获得实时云端文字记录和说话人标签，无需等待充电。';
 
   @override
-  String get leadAgentTitle => '主导智能体';
-
-  @override
-  String leadAgentDescription(String name) {
-    return '轻点您的吊坠即可说话。$name 会接收您说的话，并在自己的聊天中回复。';
-  }
-
-  @override
   String leadAgentNeedsSetup(String name) {
-    return '$name 尚未设置语音。请复制此提示词并粘贴给 $name。在此之前您说的话都会先等待它。';
+    return '$name尚未设置语音。请复制此提示词并发送给$name，让它能够响应你的挂坠按钮。';
   }
 
   @override
@@ -17590,63 +17645,333 @@ class AppLocalizationsZh extends AppLocalizations {
   }
 
   @override
-  String get personaSourcesTitle => 'Let Your Persona Use Private Data?';
+  String get personaSourcesTitle => '允许你的 Persona 使用私密数据？';
 
   @override
-  String get personaSourcesPublishTitle => 'Make Your Persona Public?';
+  String get personaSourcesPublishTitle => '将你的 Persona 设为公开？';
 
   @override
   String personaSourcesPublicBody(String name) {
-    return '“$name” is public. People who chat with it can learn from anything it uses.';
+    return '“$name”是公开的。与它聊天的人可以从它使用的任何内容中学到东西。';
   }
 
   @override
-  String get personaSourcesNow => 'Right now that can include your private memories and recent conversations.';
+  String get personaSourcesNow => '目前这可能包括你的私密记忆和最近的对话。';
 
   @override
   String personaSourcesPublishBody(String name) {
-    return 'Once “$name” is public, people who chat with it can learn from anything it uses. Choose what that is.';
+    return '“$name”公开后，与它聊天的人可以从它使用的任何内容中学到东西。请选择具体包含哪些内容。';
   }
 
   @override
-  String get personaSourcesPublicOnly => 'Use Public Data Only';
+  String get personaSourcesPublicOnly => '仅使用公开数据';
 
   @override
-  String get personaSourcesPublicOnlyDetail =>
-      'Only memories set to public and your connected X posts. Omi rewrites your persona and its description to match.';
+  String get personaSourcesPublicOnlyDetail => '仅包括设为公开的记忆和你已关联的 X 帖子。Omi 会相应地重写你的 Persona 及其描述。';
 
   @override
-  String get personaSourcesAllow => 'Allow Private Data';
+  String get personaSourcesAllow => '允许私密数据';
 
   @override
-  String get personaSourcesAllowDetail =>
-      'Also your private memories and recent conversations. Other people may find out what\'s in them.';
+  String get personaSourcesAllowDetail => '还包括你的私密记忆和最近的对话。其他人可能得知其中的内容。';
 
   @override
-  String get personaSourcesLater =>
-      'Nothing changes until you choose. You can answer or change this in Settings, under Data & Privacy.';
+  String get personaSourcesLater => '在你做出选择之前不会有任何变化。你可以稍后在“设置”的“数据与隐私”下回答或更改。';
 
   @override
-  String get personaSourcesChangeLater => 'You can change this later in Settings, under Data & Privacy.';
+  String get personaSourcesChangeLater => '你可以稍后在“设置”的“数据与隐私”下进行更改。';
 
   @override
-  String get personaSourcesSavedPublicOnly => 'Saved. Omi is rewriting your persona.';
+  String get personaSourcesSavedPublicOnly => '已保存。Omi 正在重写你的 Persona。';
 
   @override
-  String get personaSourcesSavedAllowed => 'Saved. Your persona can use private data.';
+  String get personaSourcesSavedAllowed => '已保存。你的 Persona 可以使用私密数据。';
 
   @override
-  String get personaSourcesSetting => 'Public Persona';
+  String get personaSourcesSetting => '公开 Persona';
 
   @override
-  String get personaSourcesSettingDetail => 'What people can learn from your persona';
+  String get personaSourcesSettingDetail => '人们可以从你的 Persona 中了解到什么';
 
   @override
-  String get personaSourcesStatePublicOnly => 'Uses public memories and X posts only';
+  String get personaSourcesStatePublicOnly => '仅使用公开记忆和 X 帖子';
 
   @override
-  String get personaSourcesStateAllowed => 'Can use private memories and conversations';
+  String get personaSourcesStateAllowed => '可以使用私密记忆和对话';
 
   @override
-  String get personaSourcesStateUnanswered => 'Not chosen yet. Can use recent conversations';
+  String get personaSourcesStateUnanswered => '尚未选择。可以使用最近的对话';
+
+  @override
+  String get freshNoOmiGetOne => '还没有 Omi？立即购买';
+
+  @override
+  String get freshKickerPrivacy => '隐私';
+
+  @override
+  String get freshDataEncrypted => '已加密';
+
+  @override
+  String get freshDataEncryptedDetail => '传输和存储时均加密';
+
+  @override
+  String get freshDataOpenSource => '开源';
+
+  @override
+  String get freshDataOpenSourceDetail => '任何人都可以查看它的运作方式';
+
+  @override
+  String get freshDataDelete => '随时删除';
+
+  @override
+  String get freshDataDeleteDetail => '任意对话，或你的全部数据';
+
+  @override
+  String get freshKickerImportant => '重要';
+
+  @override
+  String get freshPermissionsTitle => '开启通知和位置';
+
+  @override
+  String get freshPermissionsNoteIphone => 'iPhone 会逐一征求你的许可。';
+
+  @override
+  String get freshPermissionsNotePhone => '手机会逐一征求你的许可。';
+
+  @override
+  String get freshSampleNotification => '与 Sam 的对话：3 项后续任务';
+
+  @override
+  String get freshSamplePlace => '与 Sam 喝咖啡';
+
+  @override
+  String get freshSamplePlaceDetail => '市中心 · 上午10:30';
+
+  @override
+  String get freshNotificationsOffTitle => '通知已关闭';
+
+  @override
+  String get freshNotificationsOffBody => '摘要或任务准备好时，你不会收到提醒。';
+
+  @override
+  String get freshLocationOffTitle => '位置已关闭';
+
+  @override
+  String get freshLocationOffBody => '对话中不会显示发生的地点。';
+
+  @override
+  String get freshTurnOnInSettings => '在设置中开启';
+
+  @override
+  String get freshContinueWithout => '暂不开启，继续';
+
+  @override
+  String get freshMoreLanguages => '更多语言';
+
+  @override
+  String get freshRedLightReady => '红灯表示可以连接了。';
+
+  @override
+  String get freshKickerTour => '导览';
+
+  @override
+  String get freshTourBody => '快速上手体验，大约 2 分钟。';
+
+  @override
+  String get freshKickerAsk => '提问';
+
+  @override
+  String get freshAskTitle => 'Omi 可以回答你的问题';
+
+  @override
+  String get freshOneShortPress => '短按一次';
+
+  @override
+  String get freshAskOutLoud => '说出你想问的任何问题';
+
+  @override
+  String get freshPressAgain => '说完后再按一次按钮';
+
+  @override
+  String get freshVoiceOffDetail => '回答只显示在屏幕上';
+
+  @override
+  String get freshVoiceHeadphonesDetail => '私密，只有你能听到';
+
+  @override
+  String get freshVoiceAlwaysDetail => '没有耳机时使用手机扬声器';
+
+  @override
+  String get freshKickerPower => '开关机';
+
+  @override
+  String get freshTurnOffTitle => '来学习如何关闭你的 Omi';
+
+  @override
+  String get freshTurnOffDetail => '指示灯熄灭，Omi 随即关机';
+
+  @override
+  String get freshTurnOnTitle => '来学习如何开启你的 Omi';
+
+  @override
+  String get freshTurnOnPress => '按一下按钮';
+
+  @override
+  String get freshTurnOnDetail => 'Omi 会振动并重新开始录音';
+
+  @override
+  String get freshLightBlue => '蓝色';
+
+  @override
+  String get freshLightRed => '红色';
+
+  @override
+  String get freshLightNone => '不亮灯';
+
+  @override
+  String get freshLightReady => '可以连接';
+
+  @override
+  String get freshDoubleTapTitle => '选择双击的功能';
+
+  @override
+  String get freshMuteDetail => '需要隐私时暂停录音';
+
+  @override
+  String get freshEndDetail => '保存当前对话并开始新对话';
+
+  @override
+  String get freshStarDetail => '标记为重要';
+
+  @override
+  String get freshAskSummary => '按一下，说话，再按一下';
+
+  @override
+  String get freshVoiceAnswers => '语音回答';
+
+  @override
+  String get freshHoldButton => '按住按钮';
+
+  @override
+  String get freshReplay => '可随时在设置中重新观看本导览。';
+
+  @override
+  String get freshKickerFirstRecording => '第一次录音';
+
+  @override
+  String get freshWorkTitle => '你从事什么工作？';
+
+  @override
+  String get freshWorkFounder => '创始人';
+
+  @override
+  String get freshWorkManager => '经理';
+
+  @override
+  String get freshWorkEngineer => '工程师';
+
+  @override
+  String get freshWhyTitle => '为什么选择 Omi？';
+
+  @override
+  String get freshChooseAny => '可多选';
+
+  @override
+  String get freshWhyMeetings => '会议';
+
+  @override
+  String get freshWhyStudying => '学习';
+
+  @override
+  String get freshKickerOneQuestion => '一个问题';
+
+  @override
+  String get freshKickerAiTools => 'AI 工具';
+
+  @override
+  String get freshAiToolsTitle => '让你的 AI 拥有听觉';
+
+  @override
+  String freshAiToolsConnect(String app) {
+    return '连接 $app';
+  }
+
+  @override
+  String get freshKickerAlmostThere => '即将完成';
+
+  @override
+  String get freshUseOnMac => '在 Mac 上使用 Omi';
+
+  @override
+  String get freshWhileYouWait => '等待期间';
+
+  @override
+  String get freshTrialReminder => '我们会在试用结束前提醒您。';
+
+  @override
+  String get doubleTapAskOmi => '询问 Omi（单击已关闭）';
+
+  @override
+  String get pendantButtonTitle => '挂坠按钮';
+
+  @override
+  String get pendantButtonOmi => 'Omi（默认）';
+
+  @override
+  String get pendantButtonOmiDetail => '响应你的挂坠按钮';
+
+  @override
+  String get pendantButtonLiveWebhook => '在线 · Webhook';
+
+  @override
+  String get pendantButtonLiveListening => '在线 · 监听中';
+
+  @override
+  String get pendantButtonQueuing => '就绪 · 离线排队中';
+
+  @override
+  String get pendantButtonNeedsSetup => '需要设置语音';
+
+  @override
+  String get pendantButtonSetUpAgent => '为语音设置智能体…';
+
+  @override
+  String get pendantButtonSetUpHint => '点按此列表中的智能体以连接它，或复制其语音设置提示词。';
+
+  @override
+  String get pendantButtonSendTest => '发送测试';
+
+  @override
+  String get pendantButtonTestDelivered => '已送达';
+
+  @override
+  String pendantButtonTestDeliveredIn(int latencyMs) {
+    return '已在 $latencyMs 毫秒内送达';
+  }
+
+  @override
+  String get pendantButtonTestNotConfigured => '语音收件箱尚未配置';
+
+  @override
+  String get pendantButtonTestNotListening => '智能体当前未在监听';
+
+  @override
+  String get pendantButtonTestWakeUnavailable => '唤醒服务不可用 — 请重试';
+
+  @override
+  String get pendantButtonTestTimeout => '等待 Webhook 超时';
+
+  @override
+  String get pendantButtonTestUrlRejected => 'Webhook URL 被拒绝';
+
+  @override
+  String pendantButtonTestStatus(String code) {
+    return 'Webhook 返回了 $code';
+  }
+
+  @override
+  String get pendantButtonTestRateLimited => '测试过于频繁。请等待一分钟后再试。';
+
+  @override
+  String get pendantButtonTestFailed => '无法发送测试。请重试。';
 }
