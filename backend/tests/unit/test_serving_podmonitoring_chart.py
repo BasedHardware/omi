@@ -206,6 +206,8 @@ def test_serving_podmonitoring_render(chart, values_suffix, stage):
             'omi-stt-fallback-leg-dead',
             'omi-owner-identified-share-drop',
             'omi-capture-retry-cap-shadow-7d',
+            'omi-merge-leftovers-failed',
+            'omi-merge-held-for-a-person',
         }
         rules = json.loads((ROOT / 'backend/charts/monitoring/alert-rules.json').read_text())
         recorded = queue_recording_names()

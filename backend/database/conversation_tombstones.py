@@ -14,6 +14,7 @@ from google.api_core.exceptions import Aborted, AlreadyExists, FailedPreconditio
 from config.parked_conversations import parked_terminal_status_enabled
 from database._client import db
 from database.conversation_epoch import EpochWriter, bump_conversation_epoch
+from database.conversation_merge_policy import TARGET_JOB
 from database.firestore_transaction_retry import (
     FirestoreContentionExhausted,
     run_with_transaction_contention_retry,
@@ -109,6 +110,9 @@ def deletion_metadata(conversation_id: str, row: dict, now: datetime) -> dict:
     external = row.get('external_data')
     if row.get('sync_merged_from') or (isinstance(external, dict) and external.get('merge_metadata')):
         marker['has_merged_sources'] = True
+    # Proves to the rollback of that merge that its own card was deleted, and not another recording with the ID.
+    if row.get(TARGET_JOB):
+        marker[TARGET_JOB] = row[TARGET_JOB]
     return marker
 
 
@@ -210,6 +214,7 @@ def accept_deletion(
                 'sync_merged_from',
                 'sync_merged_into',
                 'status',
+                TARGET_JOB,
                 GO_SESSION_BINDING,
                 *CARD_FIELDS,
             ],
@@ -290,6 +295,15 @@ def marked_by_merge(uid: str, conversation_id: str) -> bool:
     """A merge removed this card with the one that had absorbed it. The owner did not delete it."""
     mark = db.collection('users').document(uid).collection(COLLECTION).document(conversation_id).get()
     return bool((mark.to_dict() or {}).get('sync_merged_into'))
+
+
+def deletion_of(client: Any, uid: str, conversation_id: str, *, transaction: Any = None) -> dict | None:
+    """The mark of the owner's delete, read live. None without one, or if a merge removed the card."""
+    ref = client.collection('users').document(uid).collection(COLLECTION).document(conversation_id)
+    snapshot = ref.get(transaction=transaction)
+    mark = snapshot.to_dict() or {}
+    by_merge = mark.get('sync_merged_into') or mark.get('kept_by_merge')
+    return mark if snapshot.exists and not by_merge else None
 
 
 def defer_audio_erasure(uid: str, conversation_id: str, *, source_ids: List[str]) -> None:
