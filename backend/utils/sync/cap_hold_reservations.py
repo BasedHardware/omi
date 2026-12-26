@@ -282,6 +282,13 @@ def batch_status(uid: str, batch_job_id: str) -> str:
         return 'pending'
 
 
+def private_cloud_sync_explicitly_disabled(uid: str) -> bool:
+    """Only an explicit owner opt-out authorizes cleanup without a saved copy."""
+    user = get_firestore_client().collection('users').document(uid)
+    data = user.get(field_paths=['private_cloud_sync_enabled'], timeout=2, retry=None).to_dict() or {}
+    return data.get('private_cloud_sync_enabled') is False
+
+
 def settle_go(uid: str, snapshot: Any, handle: str, receipt: dict[str, Any]) -> bool:
     """Commit the funded-period debit and drop the reservation together, once per hold."""
 

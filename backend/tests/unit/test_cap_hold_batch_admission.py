@@ -4,6 +4,7 @@ import io
 import json
 import wave
 from types import SimpleNamespace
+from unittest.mock import Mock
 
 import pytest
 from fastapi.responses import JSONResponse
@@ -548,7 +549,7 @@ async def test_go_handoff_keeps_real_handle_and_requires_matching_projection_aft
     assert await adapter.admit_held(UID, held.snapshot, {'state': 'held'}) == adapter.HeldAdmission('admitted', handle)
     monkeypatch.delenv('GO_BATCH_BACKFILL_ROUTE', raising=False)
     row = {'state': 'batch_admitted', 'batch_job_id': handle}
-    receipt = dict(content_id=content, job_id=handle, found=True, projected=True, seconds=2)
+    receipt = dict(content_id=content, job_id=handle, found=True, projected=True, seconds=2, remaining_audio_saved=True)
     calls = []
     monkeypatch.setattr(
         cap_hold_recovery.cap_hold_reservations, 'settle_go', lambda *args: calls.append('debit') or True
@@ -621,3 +622,31 @@ def test_settle_go_failed_receipt_marks_hold_retained_without_charging(monkeypat
     assert client.rows[hold_key]['next_attempt_at'] == cap_hold_reservations.RETAINED_NEXT_ATTEMPT_AT
     assert client.rows[hold_key]['go_usage_job'] == handle
     assert not any(k[2] == 'hourly_usage' for k in client.rows if len(k) > 2)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('mark', [None, False, 1, 'true', {}, 'missing'])
+async def test_go_handoff_waits_for_remaining_audio_before_cleanup(held, monkeypatch, mark):
+    from utils.batch_pipeline import go_session
+
+    handle = 'bp_go_' + 'b' * 64
+    row = {'state': 'batch_admitted', 'batch_job_id': handle}
+    receipt = dict(
+        content_id=adapter.held_content_id(UID, held.snapshot.id), job_id=handle, found=True, projected=True, seconds=2
+    )
+    if mark != 'missing':
+        receipt['remaining_audio_saved'] = mark
+    monkeypatch.setattr(go_session, '_call', lambda *args: receipt)
+    opted_out = Mock(return_value=False)
+    monkeypatch.setattr(cap_hold_recovery.cap_hold_reservations, 'private_cloud_sync_explicitly_disabled', opted_out)
+    settle = Mock(return_value=True)
+    erase = Mock()
+    monkeypatch.setattr(cap_hold_recovery.cap_hold_reservations, 'settle_go', settle)
+    monkeypatch.setattr(cap_hold_recovery, '_erase', erase)
+    assert not await cap_hold_recovery.finish_handoff(UID, held.snapshot, row)
+    settle.assert_called_once()
+    assert opted_out.call_count == int(mark is False)
+    erase.assert_not_called()
+    receipt['remaining_audio_saved'] = True
+    assert await cap_hold_recovery.finish_handoff(UID, held.snapshot, row)
+    erase.assert_called_once_with(UID, held.snapshot, row)

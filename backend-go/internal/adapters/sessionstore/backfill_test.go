@@ -29,7 +29,7 @@ func TestBackfillReceiptSurvivesReplayAndSeal(t *testing.T) {
 			if err != nil {
 				return err
 			}
-			if row.Found != (i > 0) || row.Projected != (i > 0) {
+			if row.RemainingAudioSaved || row.Found != (i > 0) || row.Projected != (i > 0) {
 				t.Errorf("step %d: %+v", i, row)
 			}
 		}
@@ -80,7 +80,7 @@ func TestBackfillPurgedReceiptWaitsForSurvivors(t *testing.T) {
 		}
 		for range 2 {
 			row := read()
-			if !row.PurgeTerminal || !row.Projected || row.Failed || !row.Terminal || row.Seconds != 3.25 {
+			if !row.RemainingAudioSaved || !row.PurgeTerminal || !row.Projected || row.Failed || !row.Terminal || row.Seconds != 3.25 {
 				t.Fatalf("projected %+v", row)
 			}
 		}
@@ -90,6 +90,65 @@ func TestBackfillPurgedReceiptWaitsForSurvivors(t *testing.T) {
 		if row := read(); !row.PurgeTerminal || row.Projected || row.Failed || row.Seconds != 0 {
 			t.Fatalf("unprojected %+v", row)
 		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestBackfillRemainingAudioFollowsManifest(t *testing.T) {
+	s, q := testStore(t)
+	ctx := t.Context()
+	const uid = "owner"
+	_, err := s.pool.Exec(ctx, `
+ INSERT INTO queue_tenants(uid) VALUES ('owner');
+ INSERT INTO sessions(uid,session_id,conversation_id,capture_start_s,capture_end_s,revision,flushed)
+ VALUES ('owner','sid','cid',1,3,1,1);
+ INSERT INTO session_external_receipts(uid,content_id,epoch,handle,committed,keys)
+ VALUES ('owner',repeat('a',64),1,'handle',true,ARRAY['one','two']);
+ INSERT INTO session_chunks(uid,session_id,chunk_key,capture_start_s,capture_end_s,state,result,result_revision,upload_ids,audio_state)
+ VALUES ('owner','sid','one',1,2,'complete','{}',1,ARRAY['handle'],'saved'),
+        ('owner','sid','two',2,3,'complete','{}',1,ARRAY['handle'],NULL);`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = q.Tenant(ctx, uid, func(sc *queue.Scope) error {
+		check := func(want bool) {
+			t.Helper()
+			row, err := s.Backfill(ctx, sc.Admitting(), strings.Repeat("a", 64))
+			if err != nil || !row.Projected || row.RemainingAudioSaved != want {
+				t.Fatalf("projected=%v saved=%v want=%v err=%v", row.Projected, row.RemainingAudioSaved, want, err)
+			}
+		}
+		// No saver has acknowledged the second piece. Repeated reads cannot advance it.
+		check(false)
+		check(false)
+		for _, state := range append(AudioStates(), "unknown") {
+			if _, err := s.pool.Exec(ctx, `UPDATE session_chunks SET audio_state=$1 WHERE uid='owner' AND chunk_key='two'`, state); err != nil {
+				return err
+			}
+			check(state == "saved")
+		}
+		// A user purge can commit before the remaining piece gets its save.
+		if _, err := s.pool.Exec(ctx, `UPDATE session_chunks SET audio_state=NULL WHERE uid='owner' AND chunk_key='one'`); err != nil {
+			return err
+		}
+		if _, err := s.pool.Exec(ctx, `DELETE FROM session_chunks WHERE uid='owner' AND chunk_key='two'`); err != nil {
+			return err
+		}
+		row, err := s.Backfill(ctx, sc.Admitting(), strings.Repeat("a", 64))
+		if err != nil || row.Projected || row.RemainingAudioSaved {
+			t.Fatalf("incomplete manifest: %+v %v", row, err)
+		}
+		if _, err := s.pool.Exec(ctx, `UPDATE session_external_receipts SET purged_count=1,cancelled=true WHERE uid='owner'`); err != nil {
+			return err
+		}
+		check(false)
+		if _, err := s.pool.Exec(ctx, `UPDATE session_chunks SET audio_state='saved' WHERE uid='owner' AND chunk_key='one'`); err != nil {
+			return err
+		}
+		check(true)
 		return nil
 	})
 	if err != nil {

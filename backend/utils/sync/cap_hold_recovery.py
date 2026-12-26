@@ -533,11 +533,9 @@ async def _handoff_paced(uid: str, snapshot: Any, row: dict) -> bool:
 
 
 async def finish_handoff(uid: str, snapshot: Any, row: dict[str, Any] | None = None) -> bool:
-    """Release the reservation and erase the audio once batch content is durably completed.
+    """Settle usage on projection. Go cleanup also waits for saved audio or an explicit opt-out.
 
-    Until then this hold is the only copy outside the staged batch object, which the batch
-    bucket may expire by age. Unprojected or unreadable: keep the audio and let a later sweep
-    retry. Erasing twice is harmless (missing objects are skipped; the row is deleted or purged).
+    Missing or unreadable evidence leaves the handoff for a later sweep.
     """
 
     current: dict[str, Any] = row if row is not None else (snapshot.to_dict() or {})
@@ -558,8 +556,17 @@ async def finish_handoff(uid: str, snapshot: Any, row: dict[str, Any] | None = N
                 return False
             if not await run_blocking(db_executor, cap_hold_reservations.settle_go, uid, snapshot, job_id, receipt):
                 return False
-            if receipt.get('failed') is True or receipt['projected'] is False:
+            if receipt.get('failed') is True or receipt.get('projected') is not True:
                 return False  # Terminal retained audio, reservation already released.
+            # Usage settles once on projection. Keep the handoff discoverable until the
+            # same manifest confirms all remaining pieces, including across worker upgrades.
+            saved = receipt.get('remaining_audio_saved')
+            if type(saved) is not bool:
+                return False
+            if not saved and not await run_blocking(
+                db_executor, cap_hold_reservations.private_cloud_sync_explicitly_disabled, uid
+            ):
+                return False
         else:
             if not await run_blocking(db_executor, cap_hold_admission.handoff_projected, uid, job_id):
                 return False
@@ -581,8 +588,7 @@ async def recover_selected(uid: str, snapshot: Any) -> bool:
         await run_blocking(storage_executor, _settle_and_erase, uid, snapshot, row)
         return True
     if row.get('state') == 'batch_admitted':
-        # Terminal hand-off (lane 8): batch owns this audio. Only erase once batch has projected it;
-        # never claim, re-admit, or settle it (settlement would bill the batch-processed audio twice).
+        # Only finish the existing handoff. Never claim or re-admit it.
         await finish_handoff(uid, snapshot, row)
         return True
     row = await run_blocking(db_executor, cap_hold.claim, uid, snapshot.reference, time.time())
@@ -625,7 +631,7 @@ async def recover_selected(uid: str, snapshot: Any) -> bool:
             )
             if not await _save(uid, snapshot, row, {'state': 'batch_admitted', 'batch_job_id': admitted.batch_job_id}):
                 return False
-            # The hold keeps its audio until batch projects it: finish_handoff erases it then.
+            # Only finish_handoff may clean up after batch admission.
             return True
         from utils import backlog_release
 
