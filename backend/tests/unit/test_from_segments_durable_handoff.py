@@ -385,6 +385,8 @@ def test_text_whose_owner_removed_words_is_never_stored_again(store, client, req
         ({'session-1': _recording()}, {'kept': {'kept_by_merge': True}}),
         ({'session-1': _recording(), 'kept': _spelling(undone=True)}, {}),
         ({'session-1': _recording(), 'kept': _spelling('dream')}, {}),
+        ({'session-1': _recording(), 'kept': {'deleted': True, 'sync_merged_into': 'other'}}, {}),
+        ({'session-1': _recording(), 'kept': {'deleted': True, 'v3_claims_transferred_to': 'other'}}, {}),
         ({'session-1': _recording(claims=[_claim(f'c{n}', n, n + 1) for n in range(120)])}, {}),
     ],
     ids=[
@@ -401,6 +403,8 @@ def test_text_whose_owner_removed_words_is_never_stored_again(store, client, req
         'marked_by_a_merge',
         'respelling_undone',
         'respelled_by_omi',
+        'its_conversation_was_merged',
+        'its_conversation_was_moved',
         'more_conversations_than_one_read_takes',
     ],
 )
@@ -490,8 +494,8 @@ def test_marks_that_cannot_be_read_ask_for_a_retry(store, client):
 
 
 @pytest.mark.parametrize('recording_id', ['a/b', '..', '__x__', 'x' * 1501])
-def test_an_id_that_names_no_recording_is_refused(store, client, recording_id):
-    store.is_deleted = store.create = MagicMock(side_effect=AssertionError('looked up'))
+def test_an_id_that_names_no_recording_is_refused(store, client, monkeypatch, recording_id):
+    monkeypatch.setattr(conversation_tombstones, 'is_deleted', MagicMock(side_effect=AssertionError('looked up')))
 
     assert client.post(PATH, json=_body(client_session_id=recording_id)).status_code == 422
 
@@ -565,6 +569,18 @@ def test_a_text_the_server_took_back_is_never_answered_deleted(store, client, ho
     del store.rows['session-1']
     assert [row['deleted'] for row in store.rows.values()] == ([] if hold == 'none' else [True])
     assert store.jobs == []
+
+
+@pytest.mark.parametrize(
+    ('hidden', 'refused'), [({'deleted': True, 'taken_back': True}, True), ({'deleted': True}, False)]
+)
+def test_a_row_hidden_while_the_request_waits_is_not_called_deleted(store, client, hidden, refused):
+    """Without its owner's marker nobody knows of a delete, and a Mac would erase its copy."""
+    store.after_admit = lambda conversation_id: store.rows[conversation_id].update(status='completed', **hidden)
+
+    answer = client.post(PATH, json=_body())
+
+    assert _refused(answer) if refused else answer.status_code == 503
 
 
 def test_a_row_that_was_only_hidden_is_removed_by_the_next_upload(store, client):
@@ -658,6 +674,35 @@ def test_a_worker_that_gives_up_never_shows_a_text_that_lost_words(store, path, 
 
     assert closed['status'] == 'completed'
     assert {closed.get('deleted', False), closed.get('taken_back', False)} == {hidden}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(('state', 'finished'), [({}, False), ({'status': 'completed'}, True)])
+async def test_a_job_whose_save_was_refused_runs_again_unless_the_upload_is_finished(
+    store, monkeypatch, state, finished
+):
+    external = {'from_segments_client_session_id': 'session-1'}
+    store.rows = {'c1': {'id': 'c1', 'status': 'processing', 'finalization_job_id': 'job', 'external_data': external}}
+    conversation = SimpleNamespace(id='c1', status=ConversationStatus.processing, language='en', discarded=False)
+
+    def process(_uid, _language, _conversation, **kwargs):
+        store.rows['c1'].update(state)
+        kwargs['persistence_observer'](False)
+        return conversation
+
+    monkeypatch.setattr(finalizer, 'deserialize_conversation', lambda _data: conversation)
+    monkeypatch.setattr(finalizer, 'get_cached_user_geolocation', lambda _uid: None)
+    monkeypatch.setattr(finalizer, 'process_conversation', process)
+    monkeypatch.setattr(finalizer.finalization_jobs_db, 'defer_sync_revision_fence', lambda *_: False)
+    job = finalizer.finalize_persisted_conversation(
+        'uid1', 'c1', finalization_job_id='job', dispatch_generation=1, lease_epoch=1
+    )
+
+    if finished:
+        assert await job == finalizer.ConversationFinalizationDisposition.fenced
+    else:
+        with pytest.raises(finalizer.ConversationFinalizationError, match='processing_failed'):
+            await job
 
 
 def test_unkeyed_upload_keeps_one_identity_across_retries(store, client):

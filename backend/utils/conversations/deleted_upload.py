@@ -143,5 +143,6 @@ def take_back_or_retry(uid: str, conversation_id: str) -> None:
 
 
 def finish_taking_back(uid: str, conversation_id: str) -> NoReturn:
+    """For a hidden row without a marker: no owner deleted it, so its text was taken back, or nothing is known yet."""
     take_back_or_retry(uid, conversation_id)
-    raise retryable_processing_response('from_segments_processing_in_flight')  # another request removed the row
+    raise retryable_processing_response('from_segments_processing_in_flight')

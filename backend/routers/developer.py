@@ -2675,10 +2675,8 @@ async def _await_from_segments(
             gone = await run_blocking(db_executor, _answer_if_gone, uid, conversation_id, request.client_session_id)
             if gone is not None:
                 return gone
-            if (conversation or {}).get(TAKEN_BACK):
+            if conversation and conversation.get('deleted') and not conversation.get('sync_merged_into'):
                 await run_blocking(db_executor, finish_taking_back, uid, conversation_id)
-            elif conversation and conversation.get('deleted') and not conversation.get('sync_merged_into'):
-                return ConversationResponse(id=conversation_id, status='deleted', discarded=True)
             if finished:
                 return await run_blocking(db_executor, _replay_from_segments, uid, conversation, request)
         if expired:
