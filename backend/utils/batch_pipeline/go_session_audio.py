@@ -75,7 +75,7 @@ SETTLED = ('stored', 'present', 'no_words', 'no_retained_text', 'conflict', 'sta
 OWED = ('blocked', 'failed', 'redirect_unresolved', 'merging', 'target_changed', 'handed_back')
 # Nothing may be saved: every piece of the session takes the outcome as its state.
 # ``row_sync_off``: the conversation itself says cloud sync is off, so audio stored there could not be played. Also one
-# that is hidden as from before pairing (``before_pairing``): its sound may be of somebody else, so no copy is kept.
+# that is hidden as from before pairing (``before_pairing``): a hidden recording is not saved.
 # ``unlisted_card``: a manual merge made the target a v3 card without a recording, and nothing lists audio saved there
 # after the merge: ``persist_sync_playback`` skips cards, and the pieces a merge copied name files fixed at the merge.
 # Unlike the others these two are looked at again whenever the session is saved.
