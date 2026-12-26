@@ -383,3 +383,26 @@ async def test_failed_promotion_releases_writer_and_stops_stream(deferred_route,
     assert error.value.status_code == 409
     release.assert_called_once_with('u', 'summary-c', 'token')
     stream.assert_not_called()
+
+
+@pytest.mark.parametrize('platform', ['ios', 'Android', 'macos', 'windows'])
+@pytest.mark.parametrize('tile', ['done', 'failed'])
+@pytest.mark.parametrize('prior', [False, True])
+def test_detail_preserves_tile_without_a_running_summary(deferred_route, monkeypatch, platform, tile, prior):
+    row, prepare = deferred_route
+    row.update(
+        v3_unopened=False,
+        manual_end=True,
+        tile_state=tile,
+        summary_retryable=True,
+        structured={'title': 'Title', 'overview': 'Earlier' if prior else '', 'sections': []},
+        summary_covers_through=NOW - timedelta(minutes=8),
+    )
+    monkeypatch.setattr(routes.transcribing_hold, 'read_admissions', lambda *a: {})
+    headers = {'X-App-Platform': platform, 'X-Omi-Recording-Detail': '1'}
+    request = SimpleNamespace(headers=headers, query_params={})
+    tasks = routes.BackgroundTasks()
+    response = routes.get_conversation_by_id('c', source=None, uid='u', request=request, background_tasks=tasks)
+    assert response['tile_state'] == tile
+    assert row['tile_state'] == tile and not tasks.tasks and 'v3_process_attempts' not in row
+    prepare.assert_not_called()

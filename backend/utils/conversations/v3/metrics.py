@@ -87,6 +87,10 @@ END_LOCK_YIELDS = Counter(
 )
 
 
+OPEN_EDIT_REFUSALS = Counter(
+    'omi_conversations_v3_open_edit_refusals_total',
+    'Open note saves refused because edits changed or could no longer be applied during generation',
+)
 RACES = Counter(
     'omi_conversations_v3_races_total',
     'Retryable reconcile outcomes answered with a coalesced wake or a task retry',

@@ -47,7 +47,11 @@ def conversation(**extra):
 def test_every_v3_summary_gets_background_without_agent_loop(context_notes_seam, monkeypatch, foreground):
     seen = []
     monkeypatch.setattr(context, 'summary', lambda *a: 'BACKGROUND CONTEXT profile goals Alice memories')
-    monkeypatch.setattr(llm_input_dedupe, 'notes', lambda *a, **kw: (seen.append(kw) or Structured(title='Plan')))
+    monkeypatch.setattr(
+        llm_input_dedupe,
+        'notes',
+        lambda *a, **kw: (seen.append(kw) or Structured(title='Plan', overview='Meeting plan.')),
+    )
     with service.models.notes_mode('u', foreground=foreground):
         process._get_structured('u', 'en', conversation())
     assert seen[0]['meeting_context'] == 'BACKGROUND CONTEXT profile goals Alice memories'
@@ -77,7 +81,18 @@ def test_short_and_covered_rows_do_not_retrieve_context(context_notes_seam, monk
     short.transcript_segments[0].text = 'useful speech ' * 40
     process._get_structured('u', 'en', short)
     covered = conversation(summary_covers_through=AT + timedelta(seconds=40))
+    covered.structured = Structured(overview='Existing notes.')
     process._get_structured('u', 'en', covered)
+    assert not context_notes_seam
+
+
+def test_coverage_stamp_without_notes_still_retrieves_context(context_notes_seam, monkeypatch):
+    gather = Mock(return_value='BACKGROUND CONTEXT example')
+    monkeypatch.setattr(context, 'summary', gather)
+    empty = conversation(summary_covers_through=AT + timedelta(seconds=40))
+    process._get_structured('u', 'en', empty)
+    gather.assert_called_once()
+    assert len(context_notes_seam) == 1
 
 
 def test_outline_context_is_stretch_bound_today_earlier_and_small():
@@ -184,7 +199,11 @@ def test_explicit_background_override_keeps_owner_corrections(context_notes_seam
     monkeypatch.setattr(context, 'summary', lambda *a: pytest.fail('override retrieved twice'))
     monkeypatch.setattr(process, 'rich_notes_inputs', lambda *a, **k: (None, '\nConfirmed correction', False, (), 0))
     seen = []
-    monkeypatch.setattr(llm_input_dedupe, 'notes', lambda *a, **kw: (seen.append(kw) or Structured(title='Plan')))
+    monkeypatch.setattr(
+        llm_input_dedupe,
+        'notes',
+        lambda *a, **kw: (seen.append(kw) or Structured(title='Plan', overview='Meeting plan.')),
+    )
     process._get_structured('u', 'en', conversation(), meeting_context_override='BACKGROUND CONTEXT explicit')
     assert seen[0]['meeting_context'] == 'BACKGROUND CONTEXT explicit\nConfirmed correction'
 

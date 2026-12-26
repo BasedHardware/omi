@@ -171,6 +171,8 @@ def repaired_notes_steps(notes: Any, *, language: str, model: Any, parse: Callab
                 return await run_loop(mount, [{'role': 'user', 'content': packet}], model_turn)
 
         async def admitted():
+            if not await v3_models.admit_language_rewrite():
+                raise TimeoutError('no remaining notes request for a language rewrite')
             return await v3_models.within_notes_admission(invoke)
 
         reply = yield AsyncStep(

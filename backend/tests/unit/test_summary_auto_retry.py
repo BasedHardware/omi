@@ -134,6 +134,29 @@ def test_claim_reserves_budgets_marks_the_input_and_clears_the_due_clock(databas
     assert claim(database)[0] == 'skipped_not_due'
 
 
+def test_queue_honours_old_projection_key_and_exhausted_worker_before_claim(database):
+    from database import conversations_v3_processing as writers, summary_attempts
+
+    dead_letter(database)
+    database.rows[QUEUE_PATH]['attempted_key'] = store.generation(PRODUCT) + '|' + writers.processing_hash(PRODUCT)
+    assert claim(database)[0] == 'skipped_already_attempted'
+    database.rows[QUEUE_PATH].update(due_at=NOW - timedelta(minutes=1), attempted_key=None)
+    database.rows[CONV_PATH].update(v3_process_attempts=2, v3_process_fingerprint=summary_attempts.fingerprint(PRODUCT))
+    assert claim(database)[0] == 'skipped_already_attempted'
+
+
+def test_automatic_attempt_tracks_source_speech_across_an_edit_outage():
+    original = dict(PRODUCT, has_transcript_corrections=True, transcript_segments=[{'text': 'original'}])
+    projected = dict(original, transcript_segments=[{'text': 'edited', 'original_text': 'original'}])
+    replacement = dict(original, transcript_segments=[{'text': 'other source'}])
+    another_edit = dict(original, transcript_segments=[{'text': 'new edit', 'original_text': 'original'}])
+    assert sweep.attempt_key(another_edit) == sweep.attempt_key(projected) == sweep.attempt_key(original)
+    original['transcript_segments'][0]['translations'] = [{'lang': 'es', 'text': 'anterior'}]
+    projected['transcript_segments'][0]['translations'] = []
+    assert sweep.attempt_key(projected) == sweep.attempt_key(original)
+    assert sweep.attempt_key(replacement) != sweep.attempt_key(original)
+
+
 def test_one_automatic_attempt_per_input(database):
     dead_letter(database)
     outcome, operation, item_id = claim(database)

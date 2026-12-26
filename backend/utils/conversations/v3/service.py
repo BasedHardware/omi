@@ -2684,6 +2684,40 @@ async def summarise(uid, cid, lane=handoff.BACKGROUND):
         # this lease. Use its latest input and coverage to reuse the notes
         # while still running the remaining processing and derived effects.
         current = await run_blocking(db_executor, _load_processing_row, uid, cid)
+        # An interrupted Open can leave a corrected card on Writing without any work due.
+        # Under its lease, expose manual retry only if that exact snapshot still stands.
+        if (
+            current
+            and current.get('v3_derived')
+            and current.get('has_transcript_corrections')
+            and current.get('status') == 'processing'
+            and current.get('tile_state') == 'writing'
+            and not current.get('v3_process_pending')
+            and current.get('_v3_revision') is not None
+            and not any(
+                current.get(k)
+                for k in (
+                    'deleted',
+                    'is_locked',
+                    'discarded',
+                    'v3_unlocked',
+                    'summary_due_at',
+                    'v3_backfill_process_pending',
+                )
+            )
+            and not policy.awaiting_end_transcript(current)
+            and not present(current.get('structured'))
+        ):
+            await run_blocking(
+                db_executor,
+                writers.fail_processing,
+                uid,
+                cid,
+                token,
+                current.get('sync_content_revision'),
+                edit_refused=True,
+                orphan_revision=current['_v3_revision'],
+            )
         if current and current.get('v3_process_pending') and not policy.awaiting_end_transcript(current):
             pass_budget.admit_expensive_work(models.SUMMARY_REQUEST_TIMEOUT_SECONDS)
             lane_args = {'lane': lane} if lane != handoff.BACKGROUND else {}
@@ -2892,6 +2926,15 @@ def _process(uid, row, token, lane=handoff.BACKGROUND):
     if passive or (not manual and below_minimum):
         lifecycle.complete(uid, row['id'])
     else:
+
+        def edit_refused():
+            settled = writers.fail_processing(
+                uid, row['id'], token, row.get('sync_content_revision'), edit_refused=True
+            )
+            return None if settled is writers.TERMINAL else NOT_BEGUN
+
+        if not writers.summary_projection_ready(row):
+            return edit_refused()
         notes = True
         persisted = []
 
@@ -2924,12 +2967,16 @@ def _process(uid, row, token, lane=handoff.BACKGROUND):
                 writers.note_summary_tail(uid, row['id'], token, tail_words, tail_since)
             except Exception as error:
                 logger.warning('event=v3_live_tail outcome=stamp_error exception_type=%s', type(error).__name__)
+        dispatched = None
         summary_lease = None
         if not (manual or row.get('backfilled') or row.get('v3_unlocked') or policy.live_summary_target(row)):
             summary_lease = (row['id'], token, row.get('finished_at'))
         try:
             with (
                 fence.writer(uid, row['id'], token, native_binding=row.get(policy.NATIVE_MANUAL_BINDING)),
+                fence.summary_source(uid, row['id'], row),
+                models.track_summary_dispatch() as dispatched,
+                models.charged_summary(uid, row, token),
                 models.notes_mode(uid, backfilled=bool(row.get('backfilled')), background_lease=summary_lease),
                 live_tail.summarising(tail_text),
                 speaker_budget.path('end' if manual else 'backfill' if row.get('backfilled') else 'summary'),
@@ -2961,12 +3008,23 @@ def _process(uid, row, token, lane=handoff.BACKGROUND):
                     ),
                 )
                 decline = fence.persistence_declined()
+        except Conflict as error:
+            if str(error) in (
+                'summary_edit_changed',
+                'summary_edit_unavailable',
+                'summary_owner_cleared',
+                'summary_empty',
+            ):
+                return edit_refused()
+            raise
         except (
             pass_budget.PassBudgetSpent,
             ConversationMarkersUnavailable,
             models.BackfillNotesDeletionBlocked,
             models.BackfillNotesAdmissionTimeout,
         ) as error:
+            if dispatched is not None and dispatched.is_set():
+                raise
             if backfill_prior is not None:
                 writers.park_backfill_processing(uid, row['id'], token, backfill_prior)
             elif isinstance(error, (pass_budget.PassBudgetSpent, ConversationMarkersUnavailable)):
