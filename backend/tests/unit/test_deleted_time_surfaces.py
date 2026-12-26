@@ -15,7 +15,6 @@ from config.deleted_time import DeletedSpan
 from database import conversation_disclosure, deleted_time as stored
 from tests.unit.test_conversations_v3_claim_growth import strict, owners_import, path, UID  # noqa: F401
 from tests.unit.test_conversations_v3_live_passes import T0, derived, put_recording, reconcile_at, speech
-from utils import deleted_time_counts
 from utils.batch_pipeline import live
 from utils.conversations.v3 import pending_audio, service
 
@@ -74,8 +73,7 @@ async def test_only_the_deleted_part_is_left_out(account, monkeypatch):
     assert len(words(derived(account.strict))) == 4
 
 
-@pytest.mark.parametrize('mode', ['off', 'count'])
-async def test_off_and_count_build_exactly_what_no_deleted_time_builds(account, monkeypatch, mode):
+async def test_off_builds_exactly_what_no_deleted_time_builds(account, monkeypatch):
     rows = deepcopy(account.strict.rows)
     await build(account, monkeypatch, 'on')
     plain = deepcopy(account.strict.rows)
@@ -83,7 +81,7 @@ async def test_off_and_count_build_exactly_what_no_deleted_time_builds(account, 
     account.strict.rows.update(rows)
     account.deletes()
     monkeypatch.setattr(stored, 'read_spans', Mock(side_effect=AssertionError('read')))
-    await build(account, monkeypatch, mode)
+    await build(account, monkeypatch, 'off')
     place = account.strict.rows.pop(PLACE)
     assert place and len(words(derived(account.strict))) == 8
     assert _stable(account.strict.rows) == _stable(plain)
@@ -139,23 +137,17 @@ def test_finish_leaves_deleted_time_to_the_queue(monkeypatch, spans):
     assert spans.call_args.kwargs == {'transaction': transaction}
 
 
-@pytest.mark.parametrize('mode,counts', [('off', 0), ('count', 1)])
-def test_finish_goes_on_and_never_reads_unless_on(monkeypatch, spans, mode, counts):
-    later = Mock()
-    monkeypatch.setattr(deleted_time_counts, 'later', later)
-    monkeypatch.setenv('DELETED_TIME_MODE', mode)
+def test_finish_goes_on_and_reads_nothing_while_off(monkeypatch, spans):
+    monkeypatch.setenv('DELETED_TIME_MODE', 'off')
     assert live.finish_outside_deleted_time(UID, UNITS) is True
     assert live.finish_outside_deleted_time(UID, UNITS, transaction=object()) is True
     spans.assert_not_called()
-    assert later.call_count == counts
 
 
 # ------------------------------------------------------------------ the waiting card and the exports
 
 
-@pytest.mark.parametrize(
-    'mode,left', [('on', ['new']), ('count', ['old', 'new', 'no-date']), ('off', ['old', 'new', 'no-date'])]
-)
+@pytest.mark.parametrize('mode,left', [('on', ['new']), ('off', ['old', 'new', 'no-date'])])
 def test_the_waiting_card_leaves_deleted_time_out(account, monkeypatch, mode, left):
     account.deletes()
     at = T0.timestamp()
@@ -164,19 +156,10 @@ def test_the_waiting_card_leaves_deleted_time_out(account, monkeypatch, mode, le
     assert [unit['id'] for unit in pending_audio._outside_deleted_time(UID, units)] == left
 
 
-@pytest.mark.parametrize('mode,lines', [('on', 4), ('count', 8), ('off', 8)])
+@pytest.mark.parametrize('mode,lines', [('on', 4), ('off', 8)])
 def test_a_recording_is_shown_without_the_deleted_part(account, monkeypatch, mode, lines):
     account.deletes(end=T0 + timedelta(minutes=2))
     monkeypatch.setenv('DELETED_TIME_MODE', mode)
     row = {**deepcopy(account.strict.rows[path('r')]), 'v3_pending': False}
     shown = conversation_disclosure.disclose(UID, row)
     assert shown.row is not None and len(shown.row['transcript_segments']) == lines
-
-
-def test_a_full_counting_queue_or_a_failed_read_changes_nothing(monkeypatch, caplog):
-    monkeypatch.setenv('DELETED_TIME_MODE', 'count')
-    monkeypatch.setattr(
-        deleted_time_counts, 'deleted_time_count_executor', Mock(submit=Mock(side_effect=RuntimeError(UID)))
-    )
-    deleted_time_counts.count(UID, T0, None, site=deleted_time_counts.Site.TEXT)
-    assert UID not in caplog.text

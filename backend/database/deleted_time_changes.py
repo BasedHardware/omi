@@ -9,7 +9,7 @@ from typing import Any
 
 from google.cloud.firestore_v1 import transactional
 
-from config.deleted_time import parse_spans
+from config.deleted_time import Mode, mode, parse_spans
 from database._client import get_firestore_client, run_transactional
 from database.account_deletion_marker import account_deletion_document
 from database.account_deletion_policy import account_deletion_marker_blocks_access
@@ -91,6 +91,8 @@ def _change(
     *,
     revision: int | None = None,
 ) -> dict[str, Any]:
+    if apply and mode() is not Mode.ON:
+        raise DeletedTimeRefused('DELETED_TIME_MODE is off here: nothing is written')
     client = client if client is not None else get_firestore_client()
     ref = reference(client, uid)
     user = client.collection('users').document(uid)

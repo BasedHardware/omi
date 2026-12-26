@@ -834,32 +834,31 @@ A necklace that lost power goes on from the time it last saved, so new speech ca
 That is why the only answer is to hold: the sound is neither shown nor erased. No answer tells a phone that it is done,
 because older apps then erase their file.
 
-| Way in | `on` | `count` |
-| --- | --- | --- |
-| `POST /v2/sync-local-files`, before anything is staged | `409 record_capture_conflict`. Unreadable: `503` | Counted |
-| The same route served by Go | Handed to Python before Go reads the body, if the owner has a deleted time or it cannot be read | As with `off` |
-| Any piece before a vendor call, Python and Go: live, late, held and released, recovered | Waits like a partly deleted piece. Newer sound passes it | Counted |
-| GPU admission | Waits an hour, spends nothing. An owner whose time answers slower than 1 s waits for the next round alone | Counted |
-| Finish on the phone | The fast pass is refused before it sends anything, and again inside the write. The queue then decides piece by piece | Counted |
-| v3 builder | Lines from the deleted time join no conversation. The time is read before the recordings and compared inside the commit, so one set in between stops that commit. Unreadable: no commit, retried | As with `off` |
-| Reading a recording, playing a conversation, data export, the waiting card | Without the deleted time | As with `off` |
-| Placement of text that is already made | Counted only: a refusal would stop the owner's later pieces | Counted |
-| Text from an app, an import or on-device transcription | Counted only: the owner's own act, and the source stays with them | Counted |
+| Way in | With `on` |
+| --- | --- |
+| `POST /v2/sync-local-files`, before anything is staged | `409 record_capture_conflict`. Unreadable: `503` |
+| The same route served by Go | Handed to Python before Go reads the body, if the owner has a deleted time or it cannot be read |
+| Any piece before a vendor call, Python and Go: live, late, held and released, recovered | Waits like a partly deleted piece. Newer sound passes it |
+| GPU admission | Waits an hour, spends nothing. An owner whose time answers slower than 1 s waits for the next round alone |
+| Finish on the phone | The fast pass is refused before it sends anything, and again inside the write. The queue then decides piece by piece |
+| v3 builder | Lines from the deleted time join no conversation. The time is read before the recordings and compared inside the commit, so one set in between stops that commit. Unreadable: no commit, retried |
+| Reading a recording, playing a conversation, data export, the waiting card | Without the deleted time |
 
-`DELETED_TIME_MODE` is `off` (default, no read), `count` or `on`. Turn on workerd and the batch workers first, then
-the upload route; turn off in the opposite order. Cost while on: one more document in the batched
-read before a vendor call and in the builder's commit, and one small read per upload, per owner in a GPU admission
-batch, per Finish, per builder pass and per recording shown. `count` never makes a request wait: it reads on its own
-single thread with 64 places (Go: one count at a time) and drops what does not fit, so its numbers are a lower bound.
+`DELETED_TIME_MODE` is `off` (default) or `on`. Off reads nothing, and the Support command
+refuses to set or take back a time. Turn on workerd and the batch workers first, then the upload route; turn off in the
+opposite order. Cost while on: one more document in the batched read before a vendor call and in the builder's commit,
+and one small read per upload, per owner in a GPU admission batch, per Finish, per builder pass and per recording shown.
 Counters:
-`omi_deleted_time_verdicts_total{site,mode,verdict}` and `omi_go_deleted_time_verdicts_total{mode,verdict}`.
+`omi_deleted_time_verdicts_total{site,verdict}` and `omi_go_deleted_time_verdicts_total{verdict}`.
 
 The builder keeps the deleted time in memory only (`ACCOUNT_DELETED`). Stored on a recording as `deleted_spans` it would
-start the erasure of its sound. After `lift`, held pieces go on by themselves, and a recording that was already built
+start the erasure of its sound. After `lift`, held pieces go on by themselves, those on a
+phone until about 90 days after they were recorded (`waiting_uploads`, best effort from day 60). A recording that was already built
 shows its lines again at its next build.
 
 Not covered: up to 120 s of deleted time in a piece that runs into kept time still reaches the vendor, though the
-builder shows none of it. Text from an app, an import or on-device transcription is counted, never held.
+builder shows none of it. Text from an app, an import, on-device transcription or a replay of held sound
+is not held, nor is sound on the live socket.
 
 A piece that waits on the server still follows the staging bucket's lifecycle. The phone then finds no job, sends its
 file again and gets the `409`, so its copy stays with the phone.

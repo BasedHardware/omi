@@ -15,7 +15,7 @@ func TestOrdinaryUploadAsksForTheDeletedTime(t *testing.T) {
 		taken   bool
 	}{
 		{mode: "", deleted: true, taken: true},
-		{mode: "count", deleted: true, taken: true},
+		{mode: "off", deleted: true, taken: true},
 		{mode: "on", taken: true},
 		{mode: "on", deleted: true},
 	} {

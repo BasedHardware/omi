@@ -13,22 +13,21 @@ import (
 // DeletedTimeMode says what to do with sound from a time the account's owner deleted.
 type DeletedTimeMode string
 
-// Off reads nothing. Count judges and only reports. On keeps the sound waiting.
+// Off reads nothing. On keeps the sound waiting.
 const (
-	DeletedTimeOff   DeletedTimeMode = "off"
-	DeletedTimeCount DeletedTimeMode = "count"
-	DeletedTimeOn    DeletedTimeMode = "on"
+	DeletedTimeOff DeletedTimeMode = "off"
+	DeletedTimeOn  DeletedTimeMode = "on"
 )
 
-// ErrDeletedTimeMode names a setting that is none of the three.
-var ErrDeletedTimeMode = errors.New("docstore: DELETED_TIME_MODE must be off, count or on")
+// ErrDeletedTimeMode names a setting that is neither of the two.
+var ErrDeletedTimeMode = errors.New("docstore: DELETED_TIME_MODE must be off or on")
 
 // ParseDeletedTimeMode reads the setting. Empty is off.
 func ParseDeletedTimeMode(raw string) (DeletedTimeMode, error) {
 	switch mode := DeletedTimeMode(raw); mode {
 	case "":
 		return DeletedTimeOff, nil
-	case DeletedTimeOff, DeletedTimeCount, DeletedTimeOn:
+	case DeletedTimeOff, DeletedTimeOn:
 		return mode, nil
 	default:
 		return DeletedTimeOff, ErrDeletedTimeMode
@@ -49,7 +48,6 @@ const (
 const (
 	maxStraddle = 2 * time.Minute
 	clockSkew   = 5 * time.Minute
-	countLimit  = 3 * time.Second
 	unknownDate = 60 * 24 * time.Hour
 )
 
@@ -67,33 +65,9 @@ func (r *DeletionReader) holdsTime(groups []DeletionBinding) bool {
 	return r.Time == DeletedTimeOn && sends(groups)
 }
 
-// countTime judges apart from the send it came with: the send has its answer already and never waits.
-// One count runs at a time and the others are dropped, so a slow read costs only counts.
-func (r *DeletionReader) countTime(ctx context.Context, uid string, groups []DeletionBinding) {
-	if !r.counting.CompareAndSwap(false, true) {
-		return
-	}
-	groups = slices.Clone(groups)
-	go func() {
-		defer r.counting.Store(false)
-		read, cancel := context.WithTimeout(context.WithoutCancel(ctx), countLimit)
-		defer cancel()
-		path, err := r.timePath(uid)
-		if err != nil {
-			return
-		}
-		docs := map[string]*pb.Document{}
-		if err = r.read(read, []string{path}, docs); err != nil {
-			r.judged(DeletedTimeCount, DeletedTimeUnreadable)
-			return
-		}
-		r.judged(DeletedTimeCount, r.judge(docs[path], groups))
-	}()
-}
-
-func (r *DeletionReader) judged(mode DeletedTimeMode, verdict DeletedTimeVerdict) {
+func (r *DeletionReader) judged(verdict DeletedTimeVerdict) {
 	if r.Judged != nil && verdict != "" {
-		r.Judged(mode, verdict)
+		r.Judged(verdict)
 	}
 }
 
@@ -123,7 +97,7 @@ func (r *DeletionReader) TimeSet(ctx context.Context, live Live) bool {
 // outsideDeletedTime returns nil when these chunks may go on.
 func (r *DeletionReader) outsideDeletedTime(doc *pb.Document, chunks []DeletionBinding) error {
 	verdict := r.judge(doc, chunks)
-	r.judged(DeletedTimeOn, verdict)
+	r.judged(verdict)
 	switch verdict {
 	case DeletedTimeHold:
 		return ErrSpanOverlap

@@ -26,8 +26,6 @@ type mergeChains struct {
 	// deletedAt is the end of the time the owner deleted, if any. reads counts how often it was asked for.
 	deletedAt time.Time
 	reads     atomic.Int64
-	// slow, when set, holds a read of the deleted time until it is closed.
-	slow chan struct{}
 }
 
 func (s *mergeChains) deletionTime(name string) *firestorepb.Document {
@@ -53,9 +51,6 @@ func (s *mergeChains) BatchGetDocuments(req *firestorepb.BatchGetDocumentsReques
 		}
 		if kind == "deletion_times" {
 			s.reads.Add(1)
-			if s.slow != nil {
-				<-s.slow
-			}
 			if !s.deletedAt.IsZero() {
 				reply.Result = &firestorepb.BatchGetDocumentsResponse_Found{Found: s.deletionTime(name)}
 			}
@@ -126,31 +121,6 @@ func TestDeletedTimeKeepsOldChunksWaiting(t *testing.T) {
 	chains.fail = "current"
 	if !reader.TimeSet(t.Context(), owner) {
 		t.Fatal("a failed read must leave the upload to Python")
-	}
-}
-
-// Counting never holds a send up: with its read stuck, every send has its answer, and only one count is open.
-func TestDeletedTimeCountsApartFromTheSend(t *testing.T) {
-	deletedAt := time.Now().Add(-time.Hour)
-	chains := &mergeChains{cards: map[string]string{"card": ""}, deletedAt: deletedAt, slow: make(chan struct{})}
-	reader := openDeletionReader(t, chains)
-	verdicts := make(chan docstore.DeletedTimeVerdict, 4)
-	reader.Time, reader.Clock = docstore.DeletedTimeCount, clock.System{}
-	reader.Judged = func(_ docstore.DeletedTimeMode, verdict docstore.DeletedTimeVerdict) { verdicts <- verdict }
-	owner := &alive{tenant: "owner"}
-	start := float64(deletedAt.Add(-time.Hour).Unix())
-	for range 3 {
-		gone, err := reader.Deleted(t.Context(), owner, []docstore.DeletionBinding{{IDs: []string{"card"}, Start: start, End: start + 30, Send: true}})
-		if gone || err != nil {
-			t.Fatalf("count: %v %v", gone, err)
-		}
-	}
-	if reader.TimeSet(t.Context(), owner) {
-		t.Fatal("counting sent an upload to Python")
-	}
-	close(chains.slow)
-	if verdict := <-verdicts; verdict != docstore.DeletedTimeHold || chains.reads.Load() != 1 || len(verdicts) != 0 {
-		t.Fatalf("counted %s, %d reads, %d more", verdict, chains.reads.Load(), len(verdicts))
 	}
 }
 

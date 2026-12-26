@@ -21,7 +21,6 @@ from config import deleted_time
 from database.batch_pipeline_policy import unit_privacy_ids
 from database.batch_pipeline_privacy import _assert_active_account  # pyright: ignore[reportPrivateUsage]
 from database.deleted_time import reference as deleted_time_reference
-from utils import deleted_time_counts
 from utils.observability.deleted_time import Site, observe
 from utils.observability.reasons import DispatchRefusalReason
 
@@ -73,10 +72,6 @@ def check_dispatch(client, item, job, *, seconds: float = 0.0) -> None:
                 outcome = DispatchRefusalReason.SPAN_UNKNOWN
         if outcome is None:
             outcome = _account_outcome(account, bounds)
-            if deleted_time.mode() is deleted_time.Mode.COUNT:
-                deleted_time_counts.later(
-                    item.owner_id, lambda spans, now: [_judge(bounds, spans, now)], site=Site.SEND, client=client
-                )
     except DispatchBlocked:
         raise
     except Exception as error:
@@ -94,7 +89,7 @@ def _account_outcome(document: dict | None, bounds: tuple[int, int] | None) -> D
         verdict = _judge(bounds, deleted_time.parse_spans(document), time.time())
     except deleted_time.DeletedTimeUnreadable:
         pass
-    observe(Site.SEND, deleted_time.Mode.ON, verdict)
+    observe(Site.SEND, verdict)
     if verdict is deleted_time.Verdict.KEEP:
         return None
     return DispatchRefusalReason.SPAN_UNKNOWN if verdict is None else DispatchRefusalReason.SPAN_OVERLAP

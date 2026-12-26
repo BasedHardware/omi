@@ -240,7 +240,7 @@ BODY_DIGEST = {
     'database.conversations._PageFill._run_lean': '2c7b3b263c68d88522bbeda8a13abd42338529cedd7deab74614a916b6ac60c6',
     'database.conversations.get_closest_fenced_conversation_to_timestamps': '11e1da68257e2f8aba2928086615a63e1f4cebcd77c0312aa83bc54f33e0753f',
     'database.conversations._unbound_candidate_id': '16ec60291c8e1d97894c21cc495a588196d584fe2f2c546bf3761269bcf91630',
-    'database.conversations.assign_sync_conversation': '4e065573002442bb36c0c134ad4b394d5db9d325ab73e2ea97c6854109e1a647',
+    'database.conversations.assign_sync_conversation': '6fc5a9b1c608de9a213e5d07c66034e7971ff7600c531c039d214e069312e097',
     'database.conversation_batch_purge_jobs.RunProgress.segments': '8abb8d7ed330ab91cc91af8b792809121c06605ff0180e0c90da4b66d6e3ef45',
     'database.conversation_batch_purge_jobs._drop_segment_records': '2db3123e6e11d177d434326668969249a7fd4e0aade9788d045056fbdefe8c9d',
     'database.conversation_batch_purge_jobs._owes_segments': '5945da3db3e539efafe6dbc95560280683ea863b77a8e7e720ee3c2902b59c68',
@@ -4439,7 +4439,7 @@ for entry in (
         'Re-reviewed 2026-12-26: a commit reads the tombstones of the recordings that join a conversation, by ID in one '
         'more BatchGet of its transaction; at most one per loaded recording, none if nothing joins, no new query. '
         'Re-reviewed 2026-12-26: with DELETED_TIME_MODE=on the commit reads one more document by ID, the deleted time of '
-        'the account, and compares it; off and count read nothing, no new query.',
+        'the account, and compares it; off reads nothing, no new query.',
         expect_observed=False,
         body_digest=BODY_DIGEST['database.conversations_v3.commit_projection'],
     ),

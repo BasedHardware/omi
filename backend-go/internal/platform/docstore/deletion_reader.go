@@ -6,7 +6,6 @@ import (
 	"io"
 	"maps"
 	"slices"
-	"sync/atomic"
 
 	firestoreapi "cloud.google.com/go/firestore/apiv1"
 	pb "cloud.google.com/go/firestore/apiv1/firestorepb"
@@ -20,10 +19,9 @@ type DeletionReader struct {
 	database string
 	// Time is off unless the binary turns it on, and then needs Clock.
 	// Judged reports each verdict and may be nil.
-	Time     DeletedTimeMode
-	Clock    clock.Clock
-	Judged   func(DeletedTimeMode, DeletedTimeVerdict)
-	counting atomic.Bool
+	Time   DeletedTimeMode
+	Clock  clock.Clock
+	Judged func(DeletedTimeVerdict)
 }
 
 // OpenDeletionReader connects to the same named database as the session writer.
@@ -57,9 +55,6 @@ func (r *DeletionReader) Deleted(ctx context.Context, live Live, groups []Deleti
 	gone, err := r.deleted(ctx, live, groups, docs)
 	if gone || err != nil {
 		return gone, err
-	}
-	if r.Time == DeletedTimeCount && sends(groups) {
-		r.countTime(ctx, live.Tenant(), groups)
 	}
 	if !r.holdsTime(groups) {
 		return false, nil
@@ -198,7 +193,7 @@ func (r *DeletionReader) loadBindings(ctx context.Context, uid string, groups []
 
 func (r *DeletionReader) read(ctx context.Context, paths []string, docs map[string]*pb.Document) error {
 	fields := []string{"deleted", "sync_merged_into", "v3_audio_purge_pending", "v3_audio_erased", "deleted_spans", "send_blocked_spans", "claims"}
-	if r.Time == DeletedTimeCount || r.Time == DeletedTimeOn {
+	if r.Time == DeletedTimeOn {
 		fields = append(fields, "version", "spans")
 	}
 	stream, err := r.client.BatchGetDocuments(ctx, &pb.BatchGetDocumentsRequest{

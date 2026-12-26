@@ -118,8 +118,6 @@ from utils.observability.external_lists import (
     observe_action_items_shape,
 )
 from utils.observability.firestore_request_reads import ReadComponent, read_component
-from utils.observability.deleted_time import Site
-from utils import deleted_time_counts
 from utils import external_list_reads as external_lists
 from utils import external_polling_cache as polling_cache
 from utils.developer_item_reads import project_structured_defaults, read_conversation_item, redact_developer_summaries
@@ -2212,9 +2210,6 @@ def _ingest_conversation_from_segments(
     request, covered_response = developer_segments.admit_segments(uid, request, ConversationResponse)
     if covered_response is not None:
         return covered_response
-
-    if request.started_at is not None:
-        deleted_time_counts.count(uid, request.started_at, request.finished_at, site=Site.TEXT)
 
     # Validate segments
     for idx, segment in enumerate(request.transcript_segments):

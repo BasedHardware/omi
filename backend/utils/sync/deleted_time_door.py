@@ -14,7 +14,6 @@ from fastapi.responses import JSONResponse
 from config import deleted_time
 from config.deleted_time import DeletedSpan, Mode, Verdict
 from database.deleted_time import read_spans
-from utils import deleted_time_counts
 from utils.batch_pipeline import live_upload
 from utils.batch_pipeline.intake_support import sync_unavailable_response
 from utils.executors import db_executor, run_blocking
@@ -44,21 +43,17 @@ def _judge(names: Sequence[str], spans: Sequence[DeletedSpan], now: float) -> li
 
 async def answer(uid: str, names: Sequence[str]) -> JSONResponse | None:
     """The response that keeps this upload on the phone, or None to go on."""
-    mode = deleted_time.mode()
-    if mode is Mode.OFF or not names:
-        return None
-    if mode is Mode.COUNT:
-        deleted_time_counts.later(uid, lambda spans, now: _judge(names, spans, now), site=Site.UPLOAD)
+    if deleted_time.mode() is Mode.OFF or not names:
         return None
     try:
         spans = await run_blocking(db_executor, read_spans, uid)
     except Exception as error:
         logger.warning('event=sync_deleted_time_unread exception_type=%s', type(error).__name__)
-        observe(Site.UPLOAD, mode, None)
+        observe(Site.UPLOAD, None)
         return sync_unavailable_response('deleted_time_unread')
     if not spans:
         return None
     verdicts = _judge(names, spans, time.time())
     for verdict in verdicts:
-        observe(Site.UPLOAD, mode, verdict)
+        observe(Site.UPLOAD, verdict)
     return None if Verdict.KEEP in verdicts else live_upload.deleted_time_conflict()

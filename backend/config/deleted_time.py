@@ -1,6 +1,6 @@
 """The time an account's owner deleted, and what it means for one piece of sound. Pure rules, no I/O.
 
-``DELETED_TIME_MODE``: ``off`` (default) reads nothing, ``count`` only counts, ``on`` acts.
+``DELETED_TIME_MODE`` is ``off`` (default) or ``on``. Off reads and writes nothing.
 
 A recorder's date proves little. After a power loss the necklace goes on from the last time it saved, so new
 speech can carry a past date that looks right. That is why the only answer to old sound is ``HOLD``: it is
@@ -34,7 +34,6 @@ UNKNOWN_DATE_DAYS = 60
 
 class Mode(str, Enum):
     OFF = 'off'
-    COUNT = 'count'
     ON = 'on'
 
 

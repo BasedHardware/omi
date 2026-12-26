@@ -130,13 +130,14 @@ for a request to delete the whole account.
 | `deleted-time show <uid>` | Lists the deleted times with their `index`, and the `revision` that `lift` needs |
 | `deleted-time set <uid> --everything --before <time> --apply` | Everything recorded before that time |
 | `deleted-time set <uid> --from <time> --before <time> --apply` | Only that period. Times need a zone and may not be in the future |
-| `deleted-time lift <uid> --index N --revision R --apply` | Takes one back. Held sound goes on by itself: on the server within 15 minutes to an hour, on the phone within a day if the app syncs |
+| `deleted-time lift <uid> --index N --revision R --apply` | Takes one back. Held sound goes on by itself: on the server within 15 minutes to an hour, on the phone within a day if the app syncs, but not once it is about 90 days old |
 
 Look twice: run `show`, compare the times with the owner's own words, then run the change with the `revision` you saw.
 It is refused if anything changed in between. Check the account id against the ticket: a wrong one holds a stranger's
 sound until somebody lifts it.
 
-The command erases nothing that is stored. `DELETED_TIME_MODE` decides whether it has any effect: `off`, `count` or `on`
+The command erases nothing that is stored. `--apply` is refused unless `DELETED_TIME_MODE=on` is set where you run it. Set it
+only when the servers have it on too: the command cannot see their setting, and without them the time has no effect
 (`docs/listen_pusher_pipeline/sync-and-recovery.md`).
 
 ## Retention check and DSAR export

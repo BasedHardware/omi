@@ -74,7 +74,6 @@ from config.record_drain import (
 )
 from database.batch_pipeline_policy import load_job_policy
 from database.deleted_time import read_spans
-from utils import deleted_time_counts
 from utils.observability.deleted_time import Site, observe
 from database.batch_ramp import ramp_admission_policy
 from config.batch_pipeline import (
@@ -702,20 +701,12 @@ def _admitted_these_units(admitted, job_id) -> bool:
 
 def finish_outside_deleted_time(uid, units, *, transaction=None) -> bool:
     """Whether a Finish may transcribe and store these units at once. Else the queue decides unit by unit."""
-    mode = deleted_time.mode()
-    if mode is deleted_time.Mode.OFF:
+    if deleted_time.mode() is deleted_time.Mode.OFF:
         return True
-
-    def judge(spans, now):
-        return [deleted_time.judge(spans, start, seconds, trusted=True, now=now) for start, seconds, _ in units]
-
-    if mode is deleted_time.Mode.COUNT:
-        if transaction is None:
-            deleted_time_counts.later(uid, judge, site=Site.SEND)
-        return True
-    verdicts = judge(read_spans(uid, transaction=transaction), time.time())
-    for verdict in verdicts:
-        observe(Site.SEND, mode, verdict)
+    spans, now = read_spans(uid, transaction=transaction), time.time()
+    verdicts = [deleted_time.judge(spans, start, seconds, trusted=True, now=now) for start, seconds, _ in units]
+    for verdict in verdicts if spans else ():
+        observe(Site.SEND, verdict)
     return all(verdict is deleted_time.Verdict.KEEP for verdict in verdicts)
 
 

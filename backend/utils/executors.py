@@ -321,14 +321,6 @@ read_cache_shadow_executor = MonitoredThreadPoolExecutor(
     wait_on_saturation=True,  # submit still raises immediately; suppress expected rejection warnings.
     thread_name_prefix="read-cache-shadow",
 )
-# Counting what a deleted time would hold may be late or lost. It never makes a request wait.
-deleted_time_count_executor = MonitoredThreadPoolExecutor(
-    name="deleted_time_count",
-    max_workers=1,
-    max_queue_size=64,
-    wait_on_saturation=True,
-    thread_name_prefix="deleted-time-count",
-)
 record_barrier_executor = MonitoredThreadPoolExecutor(
     name="record_barrier",
     max_workers=int(os.getenv('PUSHER_RECORD_BARRIER_EXECUTOR_WORKERS', '16')),

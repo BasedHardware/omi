@@ -489,13 +489,6 @@
       "kind": "start_background_task",
       "count": 1,
       "why": "SCA-10460 awaits the account-locked claim under asyncio.shield so a timed-out GET cannot release the lock mid-write. Before commit, a killed worker leaves the grant available. The transaction stores prepaid access and the original trial together. After commit, the next eligible lookup can retry the same trial stop idempotently before trial end. Without another lookup, a missed stop needs reconciliation before renewal."
-    },
-    {
-      "path": "utils/deleted_time_counts.py",
-      "function": "later",
-      "kind": "executor.submit",
-      "count": 1,
-      "why": "DELETED_TIME_MODE count (2026-12-26): counts pieces recorded in a time their owner deleted, on its own bounded single thread so that no request waits for the read. It decides and stores nothing. Losing it at SIGKILL loses telemetry counts only, which are a lower bound anyway"
     }
   ]
 }

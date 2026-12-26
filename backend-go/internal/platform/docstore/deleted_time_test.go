@@ -114,7 +114,7 @@ func TestOutsideDeletedTime(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			var judged DeletedTimeVerdict
-			reader := &DeletionReader{Time: test.mode, Clock: clock.Fixed{T: at}, Judged: func(mode DeletedTimeMode, verdict DeletedTimeVerdict) {
+			reader := &DeletionReader{Time: test.mode, Clock: clock.Fixed{T: at}, Judged: func(verdict DeletedTimeVerdict) {
 				if mode != test.mode {
 					t.Errorf("mode %s", mode)
 				}
@@ -131,7 +131,7 @@ func TestOutsideDeletedTime(t *testing.T) {
 }
 
 func TestDeletedTimeMode(t *testing.T) {
-	for raw, want := range map[string]DeletedTimeMode{"": DeletedTimeOff, "off": DeletedTimeOff, "count": DeletedTimeCount, "on": DeletedTimeOn} {
+	for raw, want := range map[string]DeletedTimeMode{"": DeletedTimeOff, "off": DeletedTimeOff, "on": DeletedTimeOn} {
 		if got, err := ParseDeletedTimeMode(raw); got != want || err != nil {
 			t.Errorf("%q: %s, %v", raw, got, err)
 		}

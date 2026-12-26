@@ -123,9 +123,9 @@ if render "${intake[@]}" --set-string intake.keepStagedAudio=false >/dev/null 2>
   echo 'intake accepted a staged audio value the binary would not read' >&2; exit 1
 fi
 [[ "$intake_render" != *DELETED_TIME_MODE* ]] || { echo 'default intake pinned the deleted time switch' >&2; exit 1; }
-[[ "$(render "${intake[@]}" --set-string intake.deletedTime=count)" == *'{name: DELETED_TIME_MODE, value: "count"}'* ]] ||
-  { echo 'deleted time counting did not render' >&2; exit 1; }
-if render "${intake[@]}" --set-string intake.deletedTime=true >/dev/null 2>&1; then
+[[ "$(render "${intake[@]}" --set-string intake.deletedTime=off)" == *'{name: DELETED_TIME_MODE, value: "off"}'* ]] ||
+  { echo 'the deleted time switch did not render' >&2; exit 1; }
+if render "${intake[@]}" --set-string intake.deletedTime=count >/dev/null 2>&1; then
   echo 'intake accepted a deleted time value the binary would not read' >&2; exit 1
 fi
 [[ "$chart_default" != *GO_BATCH_SAVE_SESSION_AUDIO* ]] || { echo 'default intake pinned the audio save switch' >&2; exit 1; }
