@@ -222,12 +222,16 @@ def send_last_calls(
     mark_sent: Callable[[str], None],
     mark_redeemed: Callable[[str], None],
     send: Callable[[str, str, str], object],
+    skip: Callable[[str], bool],
     now: Optional[datetime] = None,
 ) -> tuple[int, int]:
-    """One last-call push per due reader; returns (sent, failed). The storage and the push are passed in."""
+    """One last-call push per due reader; returns (sent, failed). The storage, the push and who a mass send leaves
+    out (``utils.mass_sends``) are passed in."""
     title, body = last_call_message()
     sent = failed = 0
     for uid in select_last_calls(records, now):
+        if skip(uid):
+            continue
         try:
             # Bought in the window: the price is used, so no reminder about it.
             if not reader_for(uid).plan_is_free:
