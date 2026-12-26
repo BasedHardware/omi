@@ -61,3 +61,13 @@ def test_only_a_timed_out_call_on_the_persons_key_stops_the_first_open_retry(mon
     assert is_own_key_timeout(error) is expected
     assert lifecycle_service.recover_deferred_processing_failure('uid', 'conversation', error=error)
     assert sent.get('rearm', True) is not expected
+
+
+def test_a_template_never_dispatches_with_a_spent_request_budget():
+    from unittest.mock import MagicMock
+    from utils.other.request_deadline import RequestDeadlineExceeded
+
+    model = MagicMock()
+    with own_key_upload_budget(0), pytest.raises(RequestDeadlineExceeded):
+        notes._invoke_app_result(model, [])
+    model.invoke.assert_not_called()

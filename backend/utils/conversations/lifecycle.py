@@ -569,12 +569,22 @@ OWN_KEY_AUTOMATIC_NOTES_TRIES = 5
 
 
 def settle_own_key_upload_failure(
-    uid: str, conversation_id: str, error: BaseException, *, admitted_at: datetime, prior_failures: int
+    uid: str,
+    conversation_id: str,
+    error: BaseException | None,
+    *,
+    admitted_at: datetime,
+    prior_failures: int,
+    started: bool = True,
+    expected_metadata: dict | None = None,
 ) -> bool:
     """Only the upload that owns this admission may stop or release it."""
-    failures = prior_failures + 1
-    stop = (
-        is_own_key_timeout(error)
+    # No error object survives a lost settlement. A stale reserved attempt is
+    # uncertain and must never be automatically dispatched again.
+    failures = prior_failures + int(started)
+    stop = started and (
+        error is None
+        or is_own_key_timeout(error)
         or is_byok_account_state_http_exception(error)
         or failures >= OWN_KEY_AUTOMATIC_NOTES_TRIES
     )
@@ -586,23 +596,31 @@ def settle_own_key_upload_failure(
         prepare_terminal=title_transcript_only_upload if stop else None,
         expected_fields={
             'processing_admitted_at': admitted_at,
+            **(
+                {'external_data': expected_metadata, 'finalization_job_id': None}
+                if expected_metadata is not None
+                else {}
+            ),
             'deleted': False,
             'is_locked': False,
             'deferred': False,
         },
         extra_updates={
+            'external_data.from_segments_own_key_attempt': False,
             'external_data.own_key_notes_failures': failures,
             **({'external_data.from_segments_transcript_only': True} if stop else {}),
         },
     )
 
 
-def finish_deferred_upload(uid: str, conversation_id: str, row: dict[str, Any]) -> bool:
-    """Acknowledge the exact snapshot checked by the caller, without arming first-open notes."""
+def finish_deferred_upload(uid: str, conversation_id: str, row: dict[str, Any], *, personal: bool) -> bool:
+    """Preserve managed first-open enrichment when acknowledging a deferred recording."""
     revision = row.get('updated_at')
     if not isinstance(revision, datetime):
         return False
-    updates: dict[str, Any] = {'deferred': False, 'external_data.from_segments_transcript_only': True}
+    updates: dict[str, Any] = {}
+    if personal:
+        updates.update({'deferred': False, 'external_data.from_segments_transcript_only': True})
     if job_id := row.get('finalization_job_id'):
         # Fenced jobs are terminal even when their projection still says processing.
         # A new admission must change the conversation revision below.
@@ -610,13 +628,15 @@ def finish_deferred_upload(uid: str, conversation_id: str, row: dict[str, Any]) 
         if job.get('status') != 'completed' or job.get('uid') != uid or job.get('conversation_id') != conversation_id:
             return False
         updates['finalization_status'] = 'completed'
+    if not personal and row['status'] in ('processing', 'completed'):
+        return True
     return conversations_db.claim_conversation_status(
         uid,
         conversation_id,
         ConversationStatus(row['status']),
         ConversationStatus.completed,
         expected_updated_at=revision,
-        prepare_terminal=title_transcript_only_upload,
+        prepare_terminal=title_transcript_only_upload if personal else None,
         expected_fields={'deferred': True, 'deleted': False, 'is_locked': False, 'recording': False},
         extra_updates=updates,
     )

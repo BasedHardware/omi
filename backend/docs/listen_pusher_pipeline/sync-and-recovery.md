@@ -559,11 +559,14 @@ run the notes in the API process, because a job cannot hold request keys and the
 developer API answers with the finished conversation.
 
 A repeat can settle a deferred upload when no worker remains and the stored words
-cover the submission in order. The write checks the observed revision and disables
-first-open notes. Reconnect recovery skips uploads claimed in the last day.
+cover the submission in order. Managed recordings retain first-open notes. Personal-key
+settlement checks the observed revision before disabling first-open notes. Reconnect
+recovery skips personal-key uploads claimed in the last day. A verified discard is terminal.
 
 Inline uploads on a personal model key share a single deadline with the HTTP wait.
 A repeatable upload allows 19 seconds of work and reserves one second for settlement.
+Admission reserves an attempt before dispatch. A stale reservation with no recorded result
+settles without a new call. The automatic template step is skipped for personal-key uploads.
 A timeout, a typed key refusal or five transient failures end automatic notes attempts.
 The next matching upload gets the saved transcript. The user can request notes with Reprocess.
 

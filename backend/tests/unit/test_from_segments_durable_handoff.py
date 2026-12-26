@@ -4,7 +4,7 @@ import asyncio
 from types import SimpleNamespace
 import copy
 import threading
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from unittest.mock import MagicMock
 
 import httpx
@@ -370,6 +370,7 @@ def _parked(store, client, **fields):
 @pytest.mark.parametrize('status', [ConversationStatus.processing, ConversationStatus.in_progress])
 def test_an_upload_parked_until_its_first_open_is_answered_as_saved(store, client, status, claims):
     conversation_id = _parked(store, client, status=status)
+    store.byok_keys = {'openai': 'synthetic'}
 
     response = client.post(PATH, json=_body())
 
@@ -483,11 +484,28 @@ def test_a_timeout_on_omis_own_provider_keeps_the_row_retryable(store, client, c
 
 
 def test_own_key_upload_cancels_the_notes_call_before_http_timeout(store, client, byok, claims, monkeypatch):
+    _exercise_shaped_notes(store, client, monkeypatch, 'http')
+
+
+def test_admission_wait_is_cancelled_before_dispatch(store, client, byok, claims, monkeypatch):
+    _exercise_shaped_notes(store, client, monkeypatch, 'admission')
+
+
+def test_successful_notes_skip_repair_and_preferred_app(store, client, byok, claims, monkeypatch):
+    _exercise_shaped_notes(store, client, monkeypatch, 'success')
+
+
+def _exercise_shaped_notes(store, client, monkeypatch, stage):
+    from importlib import import_module
     from utils.llm import conversation_processing as notes
     from utils.llm.conversation_prompt_context import ConversationPromptPrefix
 
     monkeypatch.setenv('OMI_SHAPED_AGENT_MODE', 'on')
-    monkeypatch.setattr(developer, 'FROM_SEGMENTS_RESPONSE_WAIT_SECONDS', 1.0)
+    if stage != 'success':
+        monkeypatch.setattr(developer, 'FROM_SEGMENTS_RESPONSE_WAIT_SECONDS', 1.0)
+    coordinator = import_module('utils.conversations.process_conversation')
+    monkeypatch.setattr(coordinator, 'get_available_apps', MagicMock())
+    monkeypatch.setattr(notes, 'repaired_notes_steps', MagicMock(side_effect=AssertionError('second call')))
     cancelled = threading.Event()
     calls = []
 
@@ -500,10 +518,29 @@ def test_own_key_upload_cancels_the_notes_call_before_http_timeout(store, client
     async def pending(request):
         assert request.headers['x-api-key'] == 'synthetic'
         calls.append(1)
+        if stage == 'success':
+            return httpx.Response(
+                200,
+                json={
+                    'id': 'message',
+                    'type': 'message',
+                    'role': 'assistant',
+                    'model': 'claude-test',
+                    'content': [{'type': 'text', 'text': '{"title":"A test","overview":"Synthetic meeting."}'}],
+                    'stop_reason': 'end_turn',
+                    'usage': {'input_tokens': 1, 'output_tokens': 1},
+                },
+            )
+        await blocked()
+
+    async def blocked(*args):
         try:
-            await asyncio.sleep(35)
+            await asyncio.sleep(3)
         finally:
             cancelled.set()
+
+    if stage == 'admission':
+        monkeypatch.setattr(notes.v3_models, 'within_notes_admission', blocked)
 
     def transport():
         return httpx.AsyncClient(transport=httpx.MockTransport(pending))
@@ -517,8 +554,8 @@ def test_own_key_upload_cancels_the_notes_call_before_http_timeout(store, client
         conversation_id='c', context='unused', shaped_context=' '.join(['word'] * 6000), has_usable_content=True
     )
 
-    def process(*args, **kwargs):
-        return notes.get_conversation_notes(
+    def process(uid, lang, conversation, **kwargs):
+        conversation.structured = notes.get_conversation_notes(
             prefix,
             started_at=datetime.now(timezone.utc),
             language_code='en',
@@ -527,11 +564,21 @@ def test_own_key_upload_cancels_the_notes_call_before_http_timeout(store, client
             task_intelligence_capture=False,
         )
 
+        conversation.status = ConversationStatus.completed
+        coordinator.trigger_conversation_apps(uid, conversation)
+        return conversation
+
     developer.process_conversation.side_effect = process
+    if stage == 'success':
+        assert client.post(PATH, json=_body()).status_code == 200
+        assert calls == [1]
+        notes.repaired_notes_steps.assert_not_called()
+        coordinator.get_available_apps.assert_not_called()
+        return
     assert client.post(PATH, json=_body()).status_code == 503
     assert cancelled.is_set()
     assert client.post(PATH, json=_body()).status_code == 200
-    assert calls == [1]
+    assert calls == ([] if stage == 'admission' else [1])
     assert not store.jobs and not store.persisted
 
 
@@ -557,10 +604,15 @@ def test_deferred_replay_refuses_unverified_or_changed_rows(store, client, claim
         row['transcript_segments'][0]['text'] = 'different hello world'
     elif change == 'job':
         row['finalization_job_id'] = 'active'
-        monkeypatch.setattr(developer.lifecycle_service.jobs_db, 'get_finalization_job', lambda _: {'status': 'leased'})
+        monkeypatch.setattr(
+            developer.lifecycle_service.jobs_db,
+            'get_finalization_job',
+            lambda _: {'uid': 'uid1', 'conversation_id': row['id'], 'status': 'leased'},
+        )
     elif change == 'other-session':
         row['external_data']['from_segments_client_session_id'] = 'other'
     else:
+        store.byok_keys = {'openai': 'synthetic'}
         original = conversations_db.claim_conversation_status
 
         def raced(*args, **kwargs):
@@ -584,6 +636,7 @@ def test_rejected_own_key_stops_on_the_next_upload(store, client, byok, claims):
 
 def test_completed_fenced_job_cannot_keep_a_deferred_upload_retrying(store, client, claims, monkeypatch):
     conversation_id = _parked(store, client, finalization_job_id='done', finalization_status='leased')
+    store.byok_keys = {'openai': 'synthetic'}
     job = {'status': 'completed', 'uid': 'uid1', 'conversation_id': conversation_id, 'finalization_outcome': 'fenced'}
     monkeypatch.setattr(developer.lifecycle_service.jobs_db, 'get_finalization_job', lambda _: job)
     assert client.post(PATH, json=_body()).status_code == 200
@@ -594,3 +647,128 @@ def test_completed_fenced_job_cannot_keep_a_deferred_upload_retrying(store, clie
     changed['transcript_segments'][0]['text'] += ' more'
     assert client.post(PATH, json=changed).status_code == 503
     developer.process_conversation.assert_not_called()
+
+
+@pytest.mark.parametrize('status', [ConversationStatus.processing, ConversationStatus.completed])
+def test_managed_replay_keeps_first_open_eligible(store, client, status):
+    from database.conversation_idle_policy import deferred_reacquirable
+
+    row = store.rows[_parked(store, client, status=status)]
+    before = copy.deepcopy(row)
+    for _ in range(2):
+        assert client.post(PATH, json=_body()).status_code == 200
+    assert row == before
+    assert deferred_reacquirable(row)
+    developer.process_conversation.assert_not_called()
+
+
+def test_verified_discard_is_terminal_without_publishing_or_overwriting(store, client, claims, byok):
+    developer.process_conversation.side_effect = _Provider(None)
+    assert client.post(PATH, json=_body()).status_code == 200
+    [row] = store.rows.values()
+    row.update(status=ConversationStatus.completed, discarded=True)
+    before = copy.deepcopy(row)
+    for _ in range(3):
+        response = client.post(PATH, json=_body())
+        assert response.status_code == 200 and response.json()['discarded']
+    changed = _body()
+    changed['transcript_segments'][0]['text'] = 'different words'
+    assert client.post(PATH, json=changed).status_code == 503
+    assert developer.process_conversation.call_count == 1
+    assert row == before and not store.jobs
+
+
+@pytest.mark.parametrize('remove_key', [False, True])
+@pytest.mark.parametrize('resuming', [False, True])
+def test_lost_settlement_cannot_buy_another_attempt(store, client, byok, claims, monkeypatch, remove_key, resuming):
+    if resuming:
+        developer.process_conversation.side_effect = _Provider(_provider_down())
+        assert client.post(PATH, json=_body()).status_code == 503
+
+    def timeout(*args, **kwargs):
+        [row] = store.rows.values()
+        assert row['external_data']['from_segments_own_key_attempt'] is True
+        raise httpx.ReadTimeout('slow')
+
+    developer.process_conversation.side_effect = timeout
+    original = conversations_db.claim_conversation_status
+
+    def fail_settlement(*args, **kwargs):
+        if args[2] == ConversationStatus.processing:
+            raise RuntimeError('storage unavailable')
+        return original(*args, **kwargs)
+
+    with monkeypatch.context() as mp:
+        mp.setattr(conversations_db, 'claim_conversation_status', fail_settlement)
+        assert client.post(PATH, json=_body()).status_code == 503
+    [row] = store.rows.values()
+    assert row['status'] == ConversationStatus.processing
+    assert row['external_data']['from_segments_own_key_attempt'] is True
+    if remove_key:
+        store.byok_keys = {}
+    row['processing_admitted_at'] -= timedelta(hours=1)
+    for _ in range(3):
+        assert client.post(PATH, json=_body()).status_code == 200
+    assert row['status'] == ConversationStatus.completed
+    assert row['external_data']['from_segments_transcript_only']
+    assert developer.process_conversation.call_count == 1 + int(resuming)
+    assert not store.jobs and not store.persisted
+
+
+def test_result_after_deadline_cannot_publish(store, client, byok, claims):
+    from utils.other.request_deadline import set_request_deadline
+
+    def late(_uid, _lang, conversation, **kwargs):
+        conversation.status = ConversationStatus.completed
+        set_request_deadline(0)
+        return conversation
+
+    developer.process_conversation.side_effect = late
+    assert client.post(PATH, json=_body()).status_code == 503
+    assert client.post(PATH, json=_body()).status_code == 200
+    assert not store.persisted and not store.jobs
+    developer.process_conversation.assert_called_once()
+
+
+def test_expired_creation_releases_an_unused_attempt(store, client, byok, claims, monkeypatch):
+    from utils.other.request_deadline import set_request_deadline
+
+    def slow_create(*args, **kwargs):
+        set_request_deadline(0)
+        return store.create(*args, **kwargs)
+
+    monkeypatch.setattr(conversations_db, 'create_conversation_if_absent_with_lifecycle', slow_create)
+    assert client.post(PATH, json=_body()).status_code == 503
+    developer.process_conversation.assert_not_called()
+    [row] = store.rows.values()
+    assert row['status'] == ConversationStatus.in_progress
+    assert not row['external_data']['from_segments_own_key_attempt']
+    assert row['external_data']['own_key_notes_failures'] == 0
+    developer.process_conversation.side_effect = _Provider(None)
+    assert client.post(PATH, json=_body()).status_code == 200
+    developer.process_conversation.assert_called_once()
+
+
+@pytest.mark.parametrize('race', ['metadata', 'job', 'owner'])
+def test_stale_reservation_cannot_settle_after_takeover(store, client, byok, claims, monkeypatch, race):
+    developer.process_conversation.side_effect = httpx.ReadTimeout('slow')
+    original = conversations_db.claim_conversation_status
+    monkeypatch.setattr(conversations_db, 'claim_conversation_status', lambda *args, **kwargs: False)
+    assert client.post(PATH, json=_body()).status_code == 503
+    [row] = store.rows.values()
+    row['processing_admitted_at'] -= timedelta(hours=1)
+
+    def takeover(*args, **kwargs):
+        if race == 'metadata':
+            row['external_data']['from_segments_own_key_attempt'] = False
+        elif race == 'job':
+            row['finalization_job_id'] = 'new-job'
+        else:
+            row['processing_admitted_at'] = datetime.now(timezone.utc)
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(conversations_db, 'claim_conversation_status', takeover)
+    assert client.post(PATH, json=_body()).status_code == 503
+    assert row['status'] == ConversationStatus.processing
+    assert not row['external_data'].get('from_segments_transcript_only')
+    developer.process_conversation.assert_called_once()

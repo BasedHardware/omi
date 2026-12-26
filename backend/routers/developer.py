@@ -1929,7 +1929,8 @@ def _check_saved_upload(row: dict, request: CreateConversationFromTranscriptRequ
     if (
         not sent
         or (row.get('external_data') or {}).get('from_segments_client_session_id') != request.client_session_id
-        or any(row.get(field) for field in ('deleted', 'is_locked', 'discarded', 'sync_merged_into', 'recording'))
+        or any(row.get(field) for field in ('deleted', 'is_locked', 'sync_merged_into', 'recording'))
+        or (row.get('discarded') and row.get('status') != ConversationStatus.completed)
         or words(row.get('transcript_segments') or [])[: len(sent)] != sent
     ):
         raise retryable_processing_response('from_segments_processing_in_flight')
@@ -2301,16 +2302,25 @@ def _ingest_conversation_from_segments(
         )
         if existing_conversation:
             metadata = existing_conversation.get('external_data') or {}
+            if (
+                resumable
+                and existing_conversation.get('discarded')
+                and existing_conversation.get('status') == ConversationStatus.completed
+            ):
+                return _replay_from_segments(uid, existing_conversation, request)
             if resumable and existing_conversation.get('deferred'):
                 _check_saved_upload(existing_conversation, request)
+                personal = has_own_llm_key() or bool(metadata.get('from_segments_own_key_attempt'))
                 if existing_conversation.get('status') not in (
                     'in_progress',
                     'processing',
                     'completed',
-                ) or not lifecycle_service.finish_deferred_upload(uid, conversation_id, existing_conversation):
+                ) or not lifecycle_service.finish_deferred_upload(
+                    uid, conversation_id, existing_conversation, personal=personal
+                ):
                     raise retryable_processing_response('from_segments_processing_in_flight')
                 return _conversation_response_from_data(
-                    {**existing_conversation, 'status': 'completed', 'deferred': False}
+                    {**existing_conversation, 'status': 'completed', 'deferred': not personal}
                 )
             if resumable and (metadata.get('own_key_notes_failures') or has_own_llm_key()):
                 _check_saved_upload(existing_conversation, request)
@@ -2323,6 +2333,21 @@ def _ingest_conversation_from_segments(
                     'processing_admitted_at': existing_conversation.get('processing_admitted_at'),
                     'external_data': metadata,
                 }
+                if metadata.get('from_segments_own_key_attempt'):
+                    # The provider may have received this request even if the response
+                    # or the settlement write was lost. Never buy the same attempt again.
+                    _check_saved_upload(existing_conversation, request)
+                    admitted = existing_conversation.get('processing_admitted_at')
+                    if not isinstance(admitted, datetime) or not lifecycle_service.settle_own_key_upload_failure(
+                        uid,
+                        conversation_id,
+                        None,
+                        admitted_at=admitted,
+                        prior_failures=int(metadata.get('own_key_notes_failures') or 0),
+                        expected_metadata=metadata,
+                    ):
+                        raise retryable_processing_response('from_segments_processing_in_flight')
+                    return _conversation_response_from_data({**existing_conversation, 'status': 'completed'})
             if (
                 existing_conversation.get('status') == ConversationStatus.in_progress
                 and metadata.get('from_segments_client_session_id') == request.client_session_id
@@ -2462,6 +2487,17 @@ def _replay_from_segments(
     uid: str, existing_conversation: dict, request: CreateConversationFromTranscriptRequest
 ) -> ConversationResponse:
     metadata = existing_conversation.get('external_data') or {}
+    if (
+        existing_conversation.get('discarded')
+        and existing_conversation.get('status') == ConversationStatus.completed
+        and (
+            own_key_upload_active()
+            or metadata.get('from_segments_own_key_attempt')
+            or metadata.get('own_key_notes_failures')
+        )
+    ):
+        _check_saved_upload(existing_conversation, request)
+        return _conversation_response_from_data(existing_conversation)
     if metadata.get('own_key_notes_failures') or metadata.get('from_segments_transcript_only'):
         _check_saved_upload(existing_conversation, request)
         if existing_conversation.get('status') != ConversationStatus.completed or existing_conversation.get('deferred'):
@@ -2500,10 +2536,12 @@ def _process_from_segments_inline(
             prior_failures = int((create_conversation_obj.external_data or {}).get('own_key_notes_failures') or 0)
             if create_payload is not None:
                 create_payload['processing_admitted_at'] = admitted_at
+                create_payload['external_data']['from_segments_own_key_attempt'] = True
         if create_payload is None:
-            claim_updates = {'external_data.from_segments_claimed_at': admitted_at}
+            claim_updates: dict[str, Any] = {'external_data.from_segments_claimed_at': admitted_at}
             if own_key_upload_active():
                 claim_updates['processing_admitted_at'] = admitted_at
+                claim_updates['external_data.from_segments_own_key_attempt'] = True
             if stale_claim is None:
                 if own_key_upload_active():
                     admitted = lifecycle_service.transition(
@@ -2556,12 +2594,14 @@ def _process_from_segments_inline(
     # CLIENT_FINALIZE), instead of letting the freemium desktop deferral store a cheap
     # placeholder and skip enrichment entirely.
     process_kwargs['trigger'] = ProcessingTrigger.CLIENT_FINALIZE
+    started = False
     try:
         if conversation_id:
             with lifecycle_service.processing_admission_guard(
                 uid, conversation_id, rollback_on_failure=False, log_errors=not resumable_processing
             ):
                 require_request_budget()
+                started = True
                 conversation = process_conversation(uid, language_code, create_conversation_obj, **process_kwargs)
                 require_request_budget()
         else:
@@ -2583,16 +2623,23 @@ def _process_from_segments_inline(
                 )
             ):
                 try:
-                    if own_key_upload_active() and not isinstance(error, ConversationMarkersUnavailable):
+                    if own_key_upload_active():
                         lifecycle_service.settle_own_key_upload_failure(
-                            uid, conversation_id, error, admitted_at=admitted_at, prior_failures=prior_failures
+                            uid,
+                            conversation_id,
+                            error,
+                            admitted_at=admitted_at,
+                            prior_failures=prior_failures,
+                            started=started and not isinstance(error, ConversationMarkersUnavailable),
                         )
                     else:
                         lifecycle_service.rollback_processing_admission(uid, conversation_id)
                 except Exception:
                     logger.warning('from_segments_claim_rollback_failed')
-            else:
+            elif not own_key_upload_active() or not started:
                 conversations_db.delete_conversation(uid, conversation_id)
+            # After dispatch an unknown failure cannot prove that no call was
+            # sent. Keep its reservation for the same stale recovery as a crash.
         if provider_error is not None:
             raise provider_error from error
         raise
@@ -2759,18 +2806,35 @@ async def create_conversation_from_segments_user(
         and is_listen_finalization_dispatch_configured()
         and is_listen_finalization_dispatch_enabled()
     )
-    upload = await run_blocking(
-        db_executor,
-        partial(
-            _prepare_conversation_from_segments,
-            uid,
-            request,
-            client_device_id=device_ctx.client_device_id,
-            client_platform=device_ctx.platform,
-            resumable=True,
-            durable=durable,
-        ),
+    prepare = partial(
+        _prepare_conversation_from_segments,
+        uid,
+        request,
+        client_device_id=device_ctx.client_device_id,
+        client_platform=device_ctx.platform,
+        resumable=True,
+        durable=durable,
     )
+    if has_own_llm_key():
+        # Include preparation and executor queueing in the same absolute budget.
+        async def run_personal_upload():
+            prepared = await run_blocking(db_executor, prepare)
+            if isinstance(prepared, ConversationResponse):
+                return prepared
+            if prepared.conversation is None:
+                return await _await_from_segments(uid, prepared.request, prepared.conversation_id, wait_seconds)
+            process = partial(
+                _process_from_segments_inline, uid, prepared, client_kind=client_kind, app_build=app_build
+            )
+            return await run_blocking(from_segments_executor, process)
+
+        with own_key_upload_budget(wait_seconds):
+            try:
+                return await asyncio.wait_for(run_personal_upload(), timeout=wait_seconds)
+            except asyncio.TimeoutError as error:
+                raise retryable_processing_response('from_segments_processing_in_flight') from error
+
+    upload = await run_blocking(db_executor, prepare)
     if isinstance(upload, ConversationResponse):
         return upload
     if durable:
@@ -2780,12 +2844,6 @@ async def create_conversation_from_segments_user(
         )
     elif upload.conversation is not None:
         process = partial(_process_from_segments_inline, uid, upload, client_kind=client_kind, app_build=app_build)
-        if has_own_llm_key():
-            with own_key_upload_budget(wait_seconds):
-                try:
-                    return await asyncio.wait_for(run_blocking(from_segments_executor, process), timeout=wait_seconds)
-                except asyncio.TimeoutError as error:
-                    raise retryable_processing_response('from_segments_processing_in_flight') from error
         worker = start_background_task(run_blocking(from_segments_executor, process), name='from_segments_processing')
         done, _ = await asyncio.wait({worker}, timeout=wait_seconds)
         if not done:

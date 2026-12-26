@@ -82,6 +82,7 @@ from utils.other.request_deadline import (
     own_key_upload_active,
     request_deadline_absolute,
     request_deadline_exceeded,
+    require_request_budget,
 )
 from utils.llm.notes_identity import notes_identity, screen_speaker_bindings
 from utils.llm.notes_observability import current_run, mark_notes_stage, notes_observation, observe_notes_output
@@ -734,6 +735,7 @@ def _shaped_conversation_notes_steps(
                     # A provider that excludes every endpoint of this route by
                     # account data policy reroutes once instead of failing the
                     # notes step (SCA-5512); every other failure is unchanged.
+                    require_request_budget()
                     if held_summary or own_key_upload_active():
                         response = await call_model.ainvoke(messages)
                     else:
@@ -851,6 +853,7 @@ def stream_app_result(emit):
 
 
 def _invoke_app_result(model, messages) -> str | EmptyAppResult:
+    require_request_budget()
     emit = _app_result_stream.get()
     if emit is None:
         response = model.invoke(messages)

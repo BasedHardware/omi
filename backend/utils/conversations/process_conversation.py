@@ -275,6 +275,7 @@ from utils.llm.clients import generate_embedding
 from utils.other.request_deadline import (
     RequestDeadlineExceeded,
     future_result_within_request_deadline,
+    own_key_upload_active,
     require_request_budget,
 )
 from utils.webhooks import conversation_created_webhook
@@ -975,6 +976,10 @@ def trigger_conversation_apps(
 
     ``first_party_only`` ("Summarize with Omi") skips preferred apps and suggestions.
     """
+    # Inline personal-key uploads spend their single attempt on the recording
+    # notes. A preferred template is a second call, even on another executor.
+    if own_key_upload_active():
+        return True
     if is_server_minimum(conversation) and not (app_id or first_party_only):
         return True
     language_code = normalize_language(conversation.language) or normalize_language(language_code) or 'en'
@@ -1076,6 +1081,7 @@ def trigger_conversation_apps(
                     roster=app_roster,
                     desktop_meeting_capture=app_desktop_capture,
                 )
+            require_request_budget()
             app_result = get_app_result(
                 transcript,
                 conversation.photos,

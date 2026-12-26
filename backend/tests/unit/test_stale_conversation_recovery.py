@@ -166,12 +166,35 @@ def test_explicitly_restored_account_can_claim_recovery(status):
 @pytest.mark.parametrize(
     ('external_data', 'recovered'),
     [
-        ({'from_segments_client_session_id': 's', 'from_segments_claimed_at': NOW - timedelta(hours=1)}, False),
-        ({'from_segments_client_session_id': 's', 'from_segments_claimed_at': NOW - timedelta(days=2)}, True),
+        ({'from_segments_client_session_id': 's', 'from_segments_claimed_at': NOW - timedelta(hours=1)}, True),
+        (
+            {
+                'from_segments_client_session_id': 's',
+                'from_segments_claimed_at': NOW - timedelta(hours=1),
+                'own_key_notes_failures': 1,
+            },
+            False,
+        ),
+        (
+            {
+                'from_segments_client_session_id': 's',
+                'from_segments_claimed_at': NOW - timedelta(hours=1),
+                'from_segments_own_key_attempt': True,
+            },
+            False,
+        ),
+        (
+            {
+                'from_segments_client_session_id': 's',
+                'from_segments_claimed_at': NOW - timedelta(days=2),
+                'own_key_notes_failures': 1,
+            },
+            True,
+        ),
         ({'conversation_role': 'ambient'}, True),
         (None, True),
     ],
-    ids=['upload-still-sent', 'upload-given-up', 'live-recording', 'no-metadata'],
+    ids=['managed', 'upload-still-sent', 'reserved', 'upload-given-up', 'live-recording', 'no-metadata'],
 )
 def test_live_recovery_leaves_uploads_to_the_client_that_still_sends_them(monkeypatch, external_data, recovered):
     row = {'status': 'in_progress', 'finished_at': NOW - timedelta(days=3), **flat(external_data)}

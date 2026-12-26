@@ -628,6 +628,11 @@ INVENTORY: dict[str, Writer] = {
         BUMP,
         'Claims a stale active producer before staging the first WAL bundle.',
     ),
+    'backend/utils/conversations/lifecycle.py::finish_deferred_upload': _writer(
+        BUMP,
+        'The deferred upload leaves in_progress through the revision-checked status transition.',
+        'backend/database/conversations.py::claim_conversation_status',
+    ),
     'backend/utils/conversations/lifecycle.py::_finish_registered_capture': _writer(
         BUMP,
         'Both guarded registration transactions retire an in_progress capture and publish its Home state.',

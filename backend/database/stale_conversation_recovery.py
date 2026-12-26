@@ -42,7 +42,12 @@ def _claim_page_txn(transaction, state_ref, revision, next_cursor, now, *, delet
     return True
 
 
-_UPLOAD_CLAIM = ('external_data.from_segments_client_session_id', 'external_data.from_segments_claimed_at')
+_UPLOAD_CLAIM = (
+    'external_data.from_segments_client_session_id',
+    'external_data.from_segments_claimed_at',
+    'external_data.from_segments_own_key_attempt',
+    'external_data.own_key_notes_failures',
+)
 UPLOAD_RETRY_WINDOW = timedelta(days=1)
 
 
@@ -52,6 +57,7 @@ def _client_still_sends(row: dict[str, Any], now: datetime) -> bool:
     claimed_at = external_data.get('from_segments_claimed_at')
     return bool(
         external_data.get('from_segments_client_session_id')
+        and ('own_key_notes_failures' in external_data or external_data.get('from_segments_own_key_attempt'))
         and isinstance(claimed_at, datetime)
         and now - claimed_at < UPLOAD_RETRY_WINDOW
     )
