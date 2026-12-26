@@ -13347,7 +13347,7 @@ class AppLocalizationsNl extends AppLocalizations {
   String get paywallTrialSlideSpeakersTitle => 'Sprekersnamen, automatisch gedetecteerd';
 
   @override
-  String get paywallTrialSlideAskTitle => 'Unlimited vragen, over elk gesprek';
+  String get paywallTrialSlideAskTitle => '1.000 vragen per maand, over al je gesprekken';
 
   @override
   String get paywallTrialBubbleFollowUp => 'Stel een follow-up e-mail op van deze vergadering.';
@@ -13392,7 +13392,7 @@ class AppLocalizationsNl extends AppLocalizations {
   String get paywallTrialProofLabel => 'Wat mensen zeggen';
 
   @override
-  String get paywallTrialFeatureAsk => 'Unlimited Ask Omi';
+  String get paywallTrialFeatureAsk => '1.000 vragen aan Omi per maand';
 
   @override
   String get paywallTrialBilledMonthly => 'Maandelijks gefactureerd';
@@ -17897,6 +17897,21 @@ class AppLocalizationsNl extends AppLocalizations {
 
   @override
   String get playRestoreUnavailableTitle => 'Herstellen is niet voltooid';
+
+  @override
+  String get summaryReadingTranscript => 'Transcript lezen…';
+
+  @override
+  String get summaryGeneratingTitle => 'Titel genereren…';
+
+  @override
+  String get summarySafeToLeave => 'Draait op de achtergrond · je kunt veilig weggaan';
+
+  @override
+  String get summaryStageTranscriptReady => 'Transcript klaar';
+
+  @override
+  String get summaryStageTitleAndActionItems => 'Titel en actiepunten';
 
   @override
   String get freePlanPhoneOnlyDesc =>

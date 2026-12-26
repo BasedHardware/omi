@@ -13215,7 +13215,7 @@ class AppLocalizationsHe extends AppLocalizations {
   String get paywallTrialSlideSpeakersTitle => 'שמות דוברים, מזוהים אוטומטית';
 
   @override
-  String get paywallTrialSlideAskTitle => 'שאלות ללא הגבלה, בכל שיחה';
+  String get paywallTrialSlideAskTitle => '1,000 שאלות בחודש, על כל השיחות';
 
   @override
   String get paywallTrialBubbleFollowUp => 'נסח אימייל מעקב מהפגישה הזו.';
@@ -13260,7 +13260,7 @@ class AppLocalizationsHe extends AppLocalizations {
   String get paywallTrialProofLabel => 'מה אנשים אומרים';
 
   @override
-  String get paywallTrialFeatureAsk => 'Unlimited Ask Omi';
+  String get paywallTrialFeatureAsk => '1,000 שאלות ל-Omi בחודש';
 
   @override
   String get paywallTrialBilledMonthly => 'חיוב חודשי';
@@ -17697,6 +17697,21 @@ class AppLocalizationsHe extends AppLocalizations {
 
   @override
   String get playRestoreUnavailableTitle => 'השחזור לא הושלם';
+
+  @override
+  String get summaryReadingTranscript => 'קורא את התמלול…';
+
+  @override
+  String get summaryGeneratingTitle => 'יוצר כותרת…';
+
+  @override
+  String get summarySafeToLeave => 'פועל ברקע · אפשר לצאת בבטחה';
+
+  @override
+  String get summaryStageTranscriptReady => 'התמלול מוכן';
+
+  @override
+  String get summaryStageTitleAndActionItems => 'כותרת ומשימות';
 
   @override
   String get freePlanPhoneOnlyDesc => 'התוכנית החינמית שלך מתמללת בטלפון שלך. שדרג לתמלול בענן.';

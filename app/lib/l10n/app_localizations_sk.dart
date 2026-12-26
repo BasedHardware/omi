@@ -13307,7 +13307,7 @@ class AppLocalizationsSk extends AppLocalizations {
   String get paywallTrialSlideSpeakersTitle => 'Mená rečníkov, detekované automaticky';
 
   @override
-  String get paywallTrialSlideAskTitle => 'Neobmedzené otázky, naprieč každou konverzáciou';
+  String get paywallTrialSlideAskTitle => '1 000 otázok mesačne naprieč všetkými konverzáciami';
 
   @override
   String get paywallTrialBubbleFollowUp => 'Navrhnite následný e-mail z tohto stretnutia.';
@@ -13352,7 +13352,7 @@ class AppLocalizationsSk extends AppLocalizations {
   String get paywallTrialProofLabel => 'Čo hovoria ľudia';
 
   @override
-  String get paywallTrialFeatureAsk => 'Neobmedzené Ask Omi';
+  String get paywallTrialFeatureAsk => '1 000 otázok pre Omi mesačne';
 
   @override
   String get paywallTrialBilledMonthly => 'Účtované mesačne';
@@ -17833,6 +17833,21 @@ class AppLocalizationsSk extends AppLocalizations {
 
   @override
   String get playRestoreUnavailableTitle => 'Obnovenie nebolo dokončené';
+
+  @override
+  String get summaryReadingTranscript => 'Čítanie prepisu…';
+
+  @override
+  String get summaryGeneratingTitle => 'Generovanie názvu…';
+
+  @override
+  String get summarySafeToLeave => 'Beží na pozadí · môžete pokojne odísť';
+
+  @override
+  String get summaryStageTranscriptReady => 'Prepis je pripravený';
+
+  @override
+  String get summaryStageTitleAndActionItems => 'Názov a úlohy';
 
   @override
   String get freePlanPhoneOnlyDesc =>

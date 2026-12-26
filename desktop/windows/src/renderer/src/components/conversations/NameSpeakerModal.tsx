@@ -3,9 +3,11 @@ import { Check, Loader2, X } from 'lucide-react'
 import type { Person, TranscriptSegment } from '../../lib/omiApi.generated'
 import { assignSegmentsBulk, createPerson } from '../../lib/conversations/people'
 import {
+  avatarInitial,
   collectSpeakerSegments,
   segmentIdsToAssign,
-  speakerIdOf
+  speakerIdOf,
+  speakerLabel
 } from '../../lib/conversations/speakers'
 import { toast } from '../../lib/toast'
 import { ModalShell } from './ModalShell'
@@ -61,7 +63,7 @@ export function NameSpeakerModal({
   const [saving, setSaving] = useState(false)
 
   const speakerId = speakerIdOf(segment)
-  const speaker = useMemo(() => collectSpeakerSegments(segments, speakerId), [segments, speakerId])
+  const speaker = useMemo(() => collectSpeakerSegments(segments, segment), [segments, segment])
 
   const targetIds = segmentIdsToAssign(segments, segment, applyToAll)
   // Nothing the server can address: every segment for this speaker is still
@@ -147,9 +149,11 @@ export function NameSpeakerModal({
                 className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-xs font-semibold text-white"
                 style={{ background: AVATAR_UNNAMED }}
               >
-                {speakerId}
+                {avatarInitial(speakerId, false)}
               </span>
-              <span className="text-sm font-medium text-white">Speaker {speakerId}</span>
+              <span className="text-sm font-medium text-white">
+                {speakerLabel(speakerId, false)}
+              </span>
             </div>
             <p className="mt-2 line-clamp-3 text-[13px] italic text-text-secondary">“{preview}”</p>
           </div>

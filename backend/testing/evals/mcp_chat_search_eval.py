@@ -267,9 +267,7 @@ def _readers(typesense_client: Any) -> Iterator[Dict[str, Callable[[Case], Outco
         return Outcome(case, tuple(m['id'] for m in found), len(json.dumps(found, default=str)))
 
     with (
-        patch.object(conversation_search, 'client', typesense_client),
         patch.object(conversation_search, '_get_typesense_search_client', lambda read_budget: typesense_client),
-        patch.object(atom_keyword_index, '_typesense_client', lambda: typesense_client),
         patch.object(atom_keyword_index, 'user_allows_atom_keyword_index', lambda *a, **k: True),
         patch.object(atom_keyword_index, 'memories_collection_name', lambda: MEMORY_COLLECTION),
         patch.object(mcp_conversations.conversations_db, 'get_mcp_conversations_by_id', hydrate),

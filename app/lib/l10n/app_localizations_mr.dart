@@ -13315,7 +13315,7 @@ class AppLocalizationsMr extends AppLocalizations {
   String get paywallTrialSlideSpeakersTitle => 'बोलणाऱ्यांची नावे, आपोआप ओळखली जातात';
 
   @override
-  String get paywallTrialSlideAskTitle => 'प्रत्येक संभाषणात अमर्यादित प्रश्न';
+  String get paywallTrialSlideAskTitle => 'दरमहा 1,000 प्रश्न, प्रत्येक संभाषणाबद्दल';
 
   @override
   String get paywallTrialBubbleFollowUp => 'या मीटिंगमधून फॉलो-अप ईमेल तयार करा.';
@@ -13360,7 +13360,7 @@ class AppLocalizationsMr extends AppLocalizations {
   String get paywallTrialProofLabel => 'लोक काय म्हणतात';
 
   @override
-  String get paywallTrialFeatureAsk => 'Unlimited Ask Omi';
+  String get paywallTrialFeatureAsk => 'दरमहा Omi ला 1,000 प्रश्न';
 
   @override
   String get paywallTrialBilledMonthly => 'मासिक बिल';
@@ -17840,6 +17840,21 @@ class AppLocalizationsMr extends AppLocalizations {
 
   @override
   String get playRestoreUnavailableTitle => 'पुनर्संचय पूर्ण झाले नाही';
+
+  @override
+  String get summaryReadingTranscript => 'प्रतिलेख वाचत आहे…';
+
+  @override
+  String get summaryGeneratingTitle => 'शीर्षक तयार करत आहे…';
+
+  @override
+  String get summarySafeToLeave => 'पार्श्वभूमीमध्ये चालू आहे · जाणे सुरक्षित आहे';
+
+  @override
+  String get summaryStageTranscriptReady => 'प्रतिलेख तयार आहे';
+
+  @override
+  String get summaryStageTitleAndActionItems => 'शीर्षक आणि कृती बाबी';
 
   @override
   String get freePlanPhoneOnlyDesc =>

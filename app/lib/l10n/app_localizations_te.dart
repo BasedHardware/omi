@@ -13362,7 +13362,7 @@ class AppLocalizationsTe extends AppLocalizations {
   String get paywallTrialSlideSpeakersTitle => 'మాట్లాడేవారి పేర్లు, స్వయంచాలకంగా గుర్తించబడతాయి';
 
   @override
-  String get paywallTrialSlideAskTitle => 'ప్రతి సంభాషణలో Unlimited ప్రశ్నలు';
+  String get paywallTrialSlideAskTitle => 'నెలకు 1,000 ప్రశ్నలు, ప్రతి సంభాషణలో';
 
   @override
   String get paywallTrialBubbleFollowUp => 'ఈ మీటింగ్ నుండి ఫాలో-అప్ ఇమెయిల్‌ను రూపొందించండి.';
@@ -13407,7 +13407,7 @@ class AppLocalizationsTe extends AppLocalizations {
   String get paywallTrialProofLabel => 'ప్రజలు ఏమంటున్నారు';
 
   @override
-  String get paywallTrialFeatureAsk => 'Unlimited Ask Omi';
+  String get paywallTrialFeatureAsk => 'నెలకు Omi కి 1,000 ప్రశ్నలు';
 
   @override
   String get paywallTrialBilledMonthly => 'నెలవారీ బిల్ చేయబడుతుంది';
@@ -17909,6 +17909,21 @@ class AppLocalizationsTe extends AppLocalizations {
 
   @override
   String get playRestoreUnavailableTitle => 'పునరుద్ధరణ పూర్తి కాలేదు';
+
+  @override
+  String get summaryReadingTranscript => 'ట్రాన్‌స్క్రిప్ట్ చదువుతోంది…';
+
+  @override
+  String get summaryGeneratingTitle => 'శీర్షికను ఉత్పత్తి చేస్తోంది…';
+
+  @override
+  String get summarySafeToLeave => 'నేపథ్యంలో నడుస్తోంది · వదిలివెళ్లడానికి సురక్షితం';
+
+  @override
+  String get summaryStageTranscriptReady => 'ట్రాన్‌స్క్రిప్ట్ సిద్ధం';
+
+  @override
+  String get summaryStageTitleAndActionItems => 'శీర్షిక & చర్యా అంశాలు';
 
   @override
   String get freePlanPhoneOnlyDesc =>

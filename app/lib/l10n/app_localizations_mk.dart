@@ -13371,7 +13371,7 @@ class AppLocalizationsMk extends AppLocalizations {
   String get paywallTrialSlideSpeakersTitle => 'Имиња на говорници, автоматски детектирани';
 
   @override
-  String get paywallTrialSlideAskTitle => 'Неограничени прашања, низ секој разговор';
+  String get paywallTrialSlideAskTitle => '1.000 прашања месечно, низ сите разговори';
 
   @override
   String get paywallTrialBubbleFollowUp => 'Напишете follow-up е-пошта од овој состанок.';
@@ -13416,7 +13416,7 @@ class AppLocalizationsMk extends AppLocalizations {
   String get paywallTrialProofLabel => 'Што велат луѓето';
 
   @override
-  String get paywallTrialFeatureAsk => 'Неограничен Ask Omi';
+  String get paywallTrialFeatureAsk => '1.000 прашања до Omi месечно';
 
   @override
   String get paywallTrialBilledMonthly => 'Се наплаќа месечно';
@@ -17918,6 +17918,21 @@ class AppLocalizationsMk extends AppLocalizations {
 
   @override
   String get playRestoreUnavailableTitle => 'Враќањето не заврши';
+
+  @override
+  String get summaryReadingTranscript => 'Читање на транскрипт…';
+
+  @override
+  String get summaryGeneratingTitle => 'Генерирање на наслов…';
+
+  @override
+  String get summarySafeToLeave => 'Работи во позадина · можете безбедно да излезете';
+
+  @override
+  String get summaryStageTranscriptReady => 'Транскриптот е подготвен';
+
+  @override
+  String get summaryStageTitleAndActionItems => 'Наслов и задачи';
 
   @override
   String get freePlanPhoneOnlyDesc =>

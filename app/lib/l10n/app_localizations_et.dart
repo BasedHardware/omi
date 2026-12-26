@@ -13306,7 +13306,7 @@ class AppLocalizationsEt extends AppLocalizations {
   String get paywallTrialSlideSpeakersTitle => 'Kõnelejate nimed, tuvastatud automaatselt';
 
   @override
-  String get paywallTrialSlideAskTitle => 'Piiramatult küsimusi, igas vestluses';
+  String get paywallTrialSlideAskTitle => '1000 küsimust kuus, kõigi vestluste kohta';
 
   @override
   String get paywallTrialBubbleFollowUp => 'Koosta sellelt koosolekult järelmeil.';
@@ -13351,7 +13351,7 @@ class AppLocalizationsEt extends AppLocalizations {
   String get paywallTrialProofLabel => 'Mida inimesed ütlevad';
 
   @override
-  String get paywallTrialFeatureAsk => 'Piiramatu Ask Omi';
+  String get paywallTrialFeatureAsk => '1000 küsimust Omile kuus';
 
   @override
   String get paywallTrialBilledMonthly => 'Arveldatakse igakuiselt';
@@ -17838,6 +17838,21 @@ class AppLocalizationsEt extends AppLocalizations {
 
   @override
   String get playRestoreUnavailableTitle => 'Taastamine ei lõppenud';
+
+  @override
+  String get summaryReadingTranscript => 'Transkriptsiooni lugemine…';
+
+  @override
+  String get summaryGeneratingTitle => 'Pealkirja genereerimine…';
+
+  @override
+  String get summarySafeToLeave => 'Töötab taustal · võite rahulikult lahkuda';
+
+  @override
+  String get summaryStageTranscriptReady => 'Transkriptsioon on valmis';
+
+  @override
+  String get summaryStageTitleAndActionItems => 'Pealkiri ja ülesanded';
 
   @override
   String get freePlanPhoneOnlyDesc =>

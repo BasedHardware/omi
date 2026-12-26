@@ -13098,7 +13098,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get paywallTrialSlideSpeakersTitle => '自动识别发言人姓名';
 
   @override
-  String get paywallTrialSlideAskTitle => '无限提问，贯穿每次对话';
+  String get paywallTrialSlideAskTitle => '每月1,000次提问，贯穿每次对话';
 
   @override
   String get paywallTrialBubbleFollowUp => '根据本次会议起草一封后续邮件。';
@@ -13143,7 +13143,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get paywallTrialProofLabel => '用户评价';
 
   @override
-  String get paywallTrialFeatureAsk => '无限 Ask Omi';
+  String get paywallTrialFeatureAsk => '每月可向 Omi 提问 1,000 次';
 
   @override
   String get paywallTrialBilledMonthly => '按月计费';
@@ -17532,6 +17532,21 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get playRestoreUnavailableTitle => '恢复未完成';
+
+  @override
+  String get summaryReadingTranscript => '正在读取文字记录…';
+
+  @override
+  String get summaryGeneratingTitle => '正在生成标题…';
+
+  @override
+  String get summarySafeToLeave => '后台运行中 · 可放心离开';
+
+  @override
+  String get summaryStageTranscriptReady => '文字记录已就绪';
+
+  @override
+  String get summaryStageTitleAndActionItems => '标题与待办事项';
 
   @override
   String get freePlanPhoneOnlyDesc => '免费计划将在您的手机上进行转写。升级即可在云端转写。';

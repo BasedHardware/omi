@@ -56,7 +56,6 @@ from tests.support.firestore_memory_ledger_drivers import registry_extension as 
 from tests.support.firestore_lifecycle_metrics_drivers import entries as lifecycle_metrics_entries
 from tests.support.firestore_task_filter_drivers import entries as task_filter_entries
 from tests.support.firestore_conversations_v3_drivers import entries as conversations_v3_entries
-from models.announcement import AnnouncementType
 from models.candidate import CandidateStatus
 from models.chat_first import ChatFirstSubject
 from models.frame_request import FrameRequestState
@@ -196,7 +195,7 @@ RECEIPT_PAYLOAD_BODY_DIGESTS = {
 BODY_DIGEST = {
     'database.action_item_refresh._membership': 'dec819c81c4d33403d2e63a699665a52d2f56d6df793b8b7ad05984279820fc0',
     'database.sync_capture_clock._anchor_probe': '7c792e031505a86736b52aabb9e918326e269fd11d48d0a77e4981f5f3415108',
-    'database.conversation_batch_purge_jobs.owner_batch': 'ea36dd77517de8410868747d1064cf99926e9bff7594125cdce2bc9868b64f38',
+    'database.conversation_batch_purge_jobs.owner_batch': 'd1d14405daa7062aac632a2369ff147c9c6928e75e5f752524044a226eea15a9',
     'database.owner_data_registry.erase_owner_records': '236b524eee37c20f0dab0a00f18f2f6e58e0df7440ae94b53e1c40e9c02e8436',
     'database.owner_data_registry.remaining_owner_records': '88c6af0deefda572203ffe1ad5920abab2c1c8df0b7f9ec317835dbbb8eefa36',
     'database.owner_data_registry._matches': '3ff5277de568e3053ef38906ed48eeed7aed2b3a916173eadd647d7315c9ffac',
@@ -219,7 +218,7 @@ BODY_DIGEST = {
     'database.conversations_v3_live._recent_window_query': '6f2c323bfa8df890362c6bdc4796182a70e4c704376bcb4944358560b12edc75',
     'database.conversations_v3._oldest_pending': 'e2da208a3dcbae7d7c7c59335883b422e27dc71c9cfae51568883aa452bcfc57',
     'database.conversations_v3._pending_started_between': 'af14329acd9cc36912cc6202c2e3a3db8d90acd3cf1aa4633a03df6c5c292a77',
-    'database.conversations_v3.record_blocked': '22143c723bebf6616f12470c92cadc02ab585d4a06c7db168f7b88f7a0235be0',
+    'database.conversations_v3.record_blocked': '6b2b866396550223961f9d200e4a6381dc35816bc95115c43887ba431a2f0c26',
     'database.conversations_v3.commit_projection': 'f19424bb33776517c58f9e4171d46f723345669e3cee1a9bc0a1859fc435a03f',
     'services.first_week_summary_closeout.durable_outcome_counts': '2d897eaed1ab4b371b208b10e3297bf4f02d7090f0c4f82aa97b25bf8c2d20a2',
     'database.batch_pipeline_conversation_purge_scans._claim': 'fa8b615ce3c7e54c72b26017c4f9bf4b2e83b7a227a554dc03f8ad3b70d4ca7d',
@@ -245,7 +244,7 @@ BODY_DIGEST = {
     'database.conversation_batch_purge_jobs.RunProgress.segments': '8abb8d7ed330ab91cc91af8b792809121c06605ff0180e0c90da4b66d6e3ef45',
     'database.conversation_batch_purge_jobs._drop_segment_records': '2db3123e6e11d177d434326668969249a7fd4e0aade9788d045056fbdefe8c9d',
     'database.conversation_batch_purge_jobs._owes_segments': '5945da3db3e539efafe6dbc95560280683ea863b77a8e7e720ee3c2902b59c68',
-    'database.conversation_batch_purge_jobs.run_job': '758954fabc31385776764b182faa5af4c4fa798811802a72db66f7e9e27d6123',
+    'database.conversation_batch_purge_jobs.run_job': '341cc6fad2f3b0a86825bc4e1a192f22998a9ab6f72a537cdd97d7d49da41e61',
     'database.batch_pipeline_store.promote_record_recoveries': '6ee33d7de94284779c1779f46bc38025c11c25c45de70ed1e1a7b0bcafcdb02d',
     'database.record_custody_receipts.prune': 'a01ec56fc4132450ccd96a0eb11f59bfbdfdb8e7760e8c8d565f11ccd3af8e23',
     'database.action_items.FirestoreActionItems.iter_all': '1bc86d38c0b932c87e130090fde9d1105a6ca0df82c636b7dca0e2fd24c9d6d3',
@@ -329,8 +328,9 @@ BODY_DIGEST = {
     # Re-reviewed 2026-12-19: invalidates popular-apps cache when deleted apps were popular; queries unchanged.
     'database.apps.claim_username': '23b91144245bac9e517825f4bc52b0b9ab94978b6fdd803d3ee5c9fc91deb81e',
     # Re-reviewed 2026-12-20: also sweeps self-heal pilot rows before finalization jobs and deletes app reviews/usernames on wipe.
-    # Re-reviewed 2026-12-24: reads account_deletions/{uid} point doc for preserve_plugin_app_ids and delegates creator-owned app enumeration to _creator_owned_apps.
-    'database.user_data_deletion.purge_user_subtree': '446ef99b9176b650149aa184fc75191fbb1e32c7be3e1f0b8a3d4dd2dde3007f',
+    # Re-reviewed 2026-12-24: reads account_deletions/{uid} + global holdback point docs and delegates creator-owned app enumeration to account_deletion_creator_apps.creator_owned_apps.
+    'database.user_data_deletion.purge_user_subtree': 'abf5b1e8935f50c2e929bf34e5189813a20f4548a3e84c60890d9b2515418c3e',
+    'database.account_deletion_creator_apps.creator_owned_app_ids': 'e250be3610f95fafe7be6bcabc4c650ab65d51cf786a9d8732bbadcb6dfebefa',
     # Closed batch recovery checks the existing recording lease and stamps the close marker.
     'database.conversation_finalization_jobs._create_or_get_finalization_intent_txn': '70d8781c61173f0d0302e63b5db15cff051edffb61efcfca1bfe00a9dc35c3a3',
     'database.durable_queue_age._publish_queue_ages': '58e66cfc32f39bdc2e9b1e6c805d18599c1ff14be8dbcff68eadc23506656d9b',
@@ -351,7 +351,8 @@ BODY_DIGEST = {
     # Recorded-span recomputation is pure; barrier queries still run under the covered callees.
     # Re-reviewed 2026-11-06: C2 preload runner and deleted-blob refusals; serving query shapes unchanged.
     # Re-reviewed 2026-12-23: the saved-phone-audio refusal (SCA-9435) reads only the two rows already loaded.
-    'database.smart_merge.absorb_conversation': '1e5c1deb61956a882dc07f02c7513aaa9f1945d7de347fcd014a40a9740f8102',
+    # Re-reviewed 2026-12-26: taking the quiet mark off reads only the survivor row already loaded.
+    'database.smart_merge.absorb_conversation': '314f804e213869f626522755cca4a444091867d5adeacb7b23d823d8e3d1729f',
     'database.omi_flags.read_all': '58b65fc434cd3253a55aa54c6defc2a4cfc40dc33b565326b6c688eb8ed374d3',
     'database.omi_flags.read_audit': '12ee243338e5fc080b8e2f81223586837bb454f8d8e14d711f3805c74e258cfa',
     'database.client_telemetry.recent_owner_ids': '65fe8200d7ad9418b793ccb0fa53a172b2576a80bba644caa3b36cdb53b74510',
@@ -522,6 +523,32 @@ _add(
             'collection': ['conversation_batch_purge_jobs', 'conversation_erasure_jobs', 'session_audio_purge_jobs'],
             'post_window': [False, True],
         },
+    )
+)
+_add(
+    DriverEntry(
+        'database.conversation_batch_purge_jobs.owner_rows',
+        base={'uid': 'uid-1'},
+    )
+)
+# Delayed second pass: single-field reads only (an outcome, a live lease, the schedule, the time of the delete).
+_add(DriverEntry('database.delayed_purge_queue.started_rows'))
+_add(DriverEntry('database.delayed_purge_queue.leased_rows', base={'now': T0}))
+_add(DriverEntry('database.delayed_purge_queue.due_count', base={'now': T0}))
+_add(DriverEntry('database.delayed_purge_queue.due_rows', base={'now': T0}, neutrals={'limit': _LIMIT}))
+
+
+def _delayed_page_cursor(client, combo, trial):
+    if combo.get('after') is not None:
+        combo['after'] = client.snapshot('conversation_batch_purge_jobs/cursor-1', {'post_window_started_at': T0})
+
+
+_add(
+    DriverEntry(
+        'database.delayed_purge_queue.oldest_rows',
+        neutrals={'limit': _LIMIT},
+        domains={'start': [None, T0], 'after': [None, True]},
+        setup=_delayed_page_cursor,
     )
 )
 # Paid-release intents (F6): one single-field ``due_at`` range, oldest first.
@@ -755,8 +782,8 @@ _add(
 _add(
     CoveredByEntry(
         'database.conversation_batch_purge_jobs.owner_batch',
-        covered_by=('database.batch_pipeline_conversation_purge_scans.owner_candidates',),
-        reason="the delayed pass's owner lookup is the same single-field uid equality, bounded by its limit",
+        covered_by=('database.conversation_batch_purge_jobs.owner_rows',),
+        reason='reads the other jobs of its owner through owner_rows and picks its batch in memory',
         expect_observed=False,
         body_digest=BODY_DIGEST['database.conversation_batch_purge_jobs.owner_batch'],
     )
@@ -840,8 +867,18 @@ _add(
 
 _add(
     DriverEntry(
-        'database.user_data_deletion._creator_owned_apps',
+        'database.account_deletion_creator_apps.creator_owned_apps',
         base={'uid': UID},
+    )
+)
+
+_add(
+    CoveredByEntry(
+        'database.account_deletion_creator_apps.creator_owned_app_ids',
+        covered_by=('database.account_deletion_creator_apps.creator_owned_apps',),
+        reason='delegates creator-owned app enumeration directly to creator_owned_apps',
+        expect_observed=False,
+        body_digest=BODY_DIGEST['database.account_deletion_creator_apps.creator_owned_app_ids'],
     )
 )
 
@@ -853,10 +890,18 @@ _add(
 )
 
 _add(
+    DriverEntry(
+        'database.user_data_deletion._creator_drafts',
+        base={'uid': UID},
+    )
+)
+
+_add(
     CoveredByEntry(
         'database.user_data_deletion.purge_user_subtree',
         covered_by=(
-            'database.user_data_deletion._creator_owned_apps',
+            'database.account_deletion_creator_apps.creator_owned_apps',
+            'database.user_data_deletion._creator_drafts',
             'database.user_data_deletion.purge_selfheal_pilot_rows',
             'database.user_data_deletion.purge_finalization_jobs',
             'database.user_data_deletion._purge_outbox_matches',
@@ -1083,14 +1128,6 @@ _add(
         'database.action_items.get_active_action_item_by_description', base={'uid': UID, 'description': 'shape-task'}
     )
 )
-_add(
-    DriverEntry(
-        'database.action_items.get_daily_score',
-        base={'uid': UID},
-        domains={'date': [None, '2026-01-01']},
-        neutrals={'tz': (timezone.utc, 'presentation tz; does not change filters')},
-    )
-)
 _add(DriverEntry('database.action_items.get_pending_apple_reminders_sync', base={'uid': UID}))
 _add(DriverEntry('database.action_items.has_completed_action_item', base={'uid': UID}))
 _add(
@@ -1119,33 +1156,10 @@ _add(
 )
 _add(DriverEntry('database.action_items.unlock_all_action_items', base={'uid': UID}, domains={'limit': [None, 100]}))
 
-_add(
-    DriverEntry(
-        'database.advice.get_advice',
-        base={'uid': UID},
-        domains={'category': [None, 'cat-1'], 'include_dismissed': [False, True]},
-        neutrals={'limit': _LIMIT, 'offset': _OFFSET},
-    )
-)
 _add(DriverEntry('database.advice.mark_all_advice_read', base={'uid': UID}))
 
-_add(
-    DriverEntry(
-        'database.announcements.get_all_announcements',
-        domains={'announcement_type': [None] + list(AnnouncementType), 'active_only': [False, True]},
-    )
-)
 _add(DriverEntry('database.announcements.get_app_changelogs', base={'from_version': '1.0.0', 'to_version': '2.0.0'}))
-_add(DriverEntry('database.announcements.get_app_features', base={'app_version': '2.0.0'}))
 _add(DriverEntry('database.announcements.get_dismissed_announcement_ids', base={'uid': UID}))
-_add(
-    DriverEntry(
-        'database.announcements.get_firmware_features',
-        base={'firmware_version': '2.0.0'},
-        domains={'device_model': [None, 'devkit']},
-    )
-)
-_add(DriverEntry('database.announcements.get_general_announcements', domains={'last_checked_at': [None, T0]}))
 _add(
     DriverEntry(
         'database.announcements.get_pending_announcements',
@@ -1215,6 +1229,14 @@ _add(
     DriverEntry(
         'database.apps.get_unapproved_public_apps_db',
         neutrals={'review_versions': (False, 'adds revision metadata to returned snapshots after the same query')},
+    )
+)
+_add(
+    CoveredByEntry(
+        'database.marketplace_drafts.queue',
+        covered_by=('database.apps.get_unapproved_public_apps_db',),
+        reason='The public moderation queue streams submissions alongside legacy records.',
+        expect_observed=True,
     )
 )
 _add(DriverEntry('database.apps.get_user_persona_by_uid', base={'uid': UID}))
@@ -1418,7 +1440,6 @@ _add(
         neutrals={'public': (False, 'refuses the row after the reads; no filter effect')},
     )
 )
-_add(DriverEntry('database.chat.get_message_count', base={'uid': UID}))
 _add(
     DriverEntry(
         'database.chat.get_messages',
@@ -1990,6 +2011,12 @@ _add(
 )
 _add(
     DriverEntry(
+        'database.late_rollover_reads.deletions_since',
+        base={'uid': UID, 'since': T0},
+    )
+)
+_add(
+    DriverEntry(
         'database.recording_speakers.scope_conversation_ids',
         base={'uid': UID, 'scopes': frozenset({'stream:1'})},
     )
@@ -2210,6 +2237,14 @@ _add(
         'database.daily_summaries.get_daily_summary_by_date',
         base={'uid': UID, 'date': '2026-01-01'},
         neutrals={'read_budget': _BUDGET},
+    )
+)
+_add(
+    DriverEntry(
+        'database.daily_summaries.without_deleted_days',
+        base={'uid': UID},
+        domains={'summaries': [[{'date': '2026-01-01'}], [{'date': '2026-01-01', 'created_at': T0}]]},
+        neutrals={'client': (None, 'defaults to the shared Firestore client')},
     )
 )
 _add(
@@ -2768,17 +2803,11 @@ _add(DriverEntry('database.llm_usage.get_global_top_features', neutrals={'days':
 _add(DriverEntry('database.llm_usage.get_plan_usage_report', base={'uid': UID}, neutrals={'days': _DAYS}))
 _add(
     DriverEntry(
-        'database.llm_usage.get_top_features', base={'uid': UID}, neutrals={'days': _DAYS, 'limit': (3, 'top-n; fixed')}
-    )
-)
-_add(
-    DriverEntry(
         'database.llm_usage.get_total_llm_cost',
         base={'uid': UID},
         neutrals={'bucket': ('desktop_chat', 'document field key; not a query filter')},
     )
 )
-_add(DriverEntry('database.llm_usage.get_usage_summary', base={'uid': UID}, neutrals={'days': _DAYS}))
 
 _add(
     DriverEntry(
@@ -3448,7 +3477,12 @@ _add(
         setup=_seed_notification_recipient_with_tokens,
     )
 )
-_add(DriverEntry('database.notifications.remove_bulk_tokens', base={'tokens': ['token-1', 'token-2']}))
+_add(
+    DriverEntry(
+        'database.notifications.remove_bulk_tokens',
+        base={'refused': {'token-1': 'NOT_FOUND', 'token-2': 'NOT_FOUND'}},
+    )
+)
 _add(DriverEntry('database.notifications.remove_invalid_token', base={'token': 'token-1'}))
 _add(
     DriverEntry(
@@ -4442,7 +4476,7 @@ _add(
     DriverEntry(
         'database.action_item_refresh.reconcile',
         base={'uid': UID, 'conversation_id': 'conv-1', 'items': [], 'expected_revision': None},
-        domains={'donor_id': [None, 'donor-1']},
+        domains={'donor_id': [None, 'donor-1'], 'merged': [False, True]},
         setup=_refresh_seed,
         patchers=(_redis_noop('database.action_item_refresh.bump_action_items_list_version'),),
     )
@@ -4463,15 +4497,41 @@ _add(
 )
 _add(
     DriverEntry(
+        'database.action_item_refresh.carry_touched',
+        base={'uid': UID, 'source_id': 'donor-1', 'target_id': 'conv-1'},
+        domains={'removing': [False, True]},
+        setup=_refresh_seed,
+        patchers=(_redis_noop('database.action_item_refresh.bump_action_items_list_version'),),
+    )
+)
+_add(
+    DriverEntry(
+        'database.action_item_refresh.are_new',
+        base={'uid': UID, 'conversation_id': 'conv-1', 'items': []},
+    )
+)
+_add(
+    DriverEntry(
         'database.action_item_refresh.has_unmatched',
         base={'uid': UID, 'conversation_id': 'conv-1', 'items': []},
     )
 )
 _add(
+    DriverEntry(
+        'database.action_item_refresh.replaceable',
+        base={'uid': UID, 'conversation_id': 'conv-1'},
+    )
+)
+_add(
     CoveredByEntry(
         'database.action_item_refresh._membership',
-        ('database.action_item_refresh.keeps_tasks', 'database.action_item_refresh.has_unmatched'),
-        'One transactional snapshot of the conversation and its task rows; both callers run it.',
+        (
+            'database.action_item_refresh.keeps_tasks',
+            'database.action_item_refresh.has_unmatched',
+            'database.action_item_refresh.are_new',
+            'database.action_item_refresh.replaceable',
+        ),
+        'One transactional snapshot of the conversation and its task rows; all callers run it.',
         expect_observed=False,
         body_digest=BODY_DIGEST['database.action_item_refresh._membership'],
     )
@@ -5712,6 +5772,24 @@ for _entry in (
             'limit': (10001, 'merge inventory cap with one overflow sentinel'),
             'timeout': (10, 'RPC deadline only, orthogonal to the query shape'),
         },
+    ),
+    DriverEntry(
+        'utils.batch_pipeline.archive_followup.due',
+        base={'work': ref_collection('sync_archive_links'), 'now': T0.timestamp()},
+    ),
+    DriverEntry(
+        'utils.batch_pipeline.archive_followup.report',
+        base={'work': ref_collection('sync_archive_links'), 'now': T0.timestamp()},
+    ),
+    DriverEntry(
+        'database.archive_links.resolve',
+        base={'uid': UID, 'cid': 'conv-1'},
+        domains={'tx': [None, ref_transaction()]},
+        neutrals={'edges': (None, 'remembered destinations affect resolution only after the same lookup')},
+    ),
+    DriverEntry(
+        'database.archive_links.manual_target',
+        base={'uid': UID, 'cid': 'conv-1', 'tx': ref_transaction()},
     ),
     DriverEntry(
         'database.conversation_merge_jobs.merged_away',

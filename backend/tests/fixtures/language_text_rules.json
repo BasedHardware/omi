@@ -1,0 +1,4058 @@
+{
+ "comment": "Invented texts. words: how many words a native reader hears. sentences: where a native reader ends each one. repeats: the text says the same sentence again and nothing else. Read by the Python and Go language rule tests; no model produced or judged them at test time. count: what both word counters return. recordings: utterances of one recording and the language it is stored under. supported false: the counters do not read these scripts yet, so count is the whitespace count.",
+ "texts": [
+  {
+   "id": "en-ack",
+   "lang": "en",
+   "spaced": true,
+   "text": "Yes, okay.",
+   "words": 2,
+   "sentences": [
+    "Yes, okay."
+   ],
+   "repeats": false,
+   "count": 2
+  },
+  {
+   "id": "en-statement",
+   "lang": "en",
+   "spaced": true,
+   "text": "We moved the garden party to Saturday afternoon.",
+   "words": 8,
+   "sentences": [
+    "We moved the garden party to Saturday afternoon."
+   ],
+   "repeats": false,
+   "count": 8
+  },
+  {
+   "id": "en-question",
+   "lang": "en",
+   "spaced": true,
+   "text": "Who is bringing the folding chairs?",
+   "words": 6,
+   "sentences": [
+    "Who is bringing the folding chairs?"
+   ],
+   "repeats": false,
+   "count": 6
+  },
+  {
+   "id": "en-digits",
+   "lang": "en",
+   "spaced": true,
+   "text": "The bus leaves at 7 and costs 12 euros.",
+   "words": 9,
+   "sentences": [
+    "The bus leaves at 7 and costs 12 euros."
+   ],
+   "repeats": false,
+   "count": 9
+  },
+  {
+   "id": "en-name",
+   "lang": "en",
+   "spaced": true,
+   "text": "Maya will call the bakery tomorrow morning.",
+   "words": 7,
+   "sentences": [
+    "Maya will call the bakery tomorrow morning."
+   ],
+   "repeats": false,
+   "count": 7
+  },
+  {
+   "id": "en-mixed",
+   "lang": "en",
+   "spaced": true,
+   "text": "Please send the budget file before lunch.",
+   "words": 7,
+   "sentences": [
+    "Please send the budget file before lunch."
+   ],
+   "repeats": false,
+   "count": 7
+  },
+  {
+   "id": "en-emoji",
+   "lang": "en",
+   "spaced": true,
+   "text": "We moved the garden party to Saturday afternoon. 🎉",
+   "words": 8,
+   "sentences": [
+    "We moved the garden party to Saturday afternoon."
+   ],
+   "repeats": false,
+   "count": 9
+  },
+  {
+   "id": "en-two_sentences",
+   "lang": "en",
+   "spaced": true,
+   "text": "We moved the garden party to Saturday afternoon. Who is bringing the folding chairs?",
+   "words": 14,
+   "sentences": [
+    "We moved the garden party to Saturday afternoon.",
+    "Who is bringing the folding chairs?"
+   ],
+   "repeats": false,
+   "count": 14
+  },
+  {
+   "id": "en-three_sentences",
+   "lang": "en",
+   "spaced": true,
+   "text": "The bus leaves at 7 and costs 12 euros. Maya will call the bakery tomorrow morning. Please send the budget file before lunch.",
+   "words": 23,
+   "sentences": [
+    "The bus leaves at 7 and costs 12 euros.",
+    "Maya will call the bakery tomorrow morning.",
+    "Please send the budget file before lunch."
+   ],
+   "repeats": false,
+   "count": 23
+  },
+  {
+   "id": "en-repeated",
+   "lang": "en",
+   "spaced": true,
+   "text": "We moved the garden party to Saturday afternoon. We moved the garden party to Saturday afternoon. We moved the garden party to Saturday afternoon.",
+   "words": 24,
+   "sentences": [
+    "We moved the garden party to Saturday afternoon.",
+    "We moved the garden party to Saturday afternoon.",
+    "We moved the garden party to Saturday afternoon."
+   ],
+   "repeats": true,
+   "count": 24
+  },
+  {
+   "id": "en-short_repeat",
+   "lang": "en",
+   "spaced": true,
+   "text": "Yes, okay. Yes, okay.",
+   "words": 4,
+   "sentences": [
+    "Yes, okay.",
+    "Yes, okay."
+   ],
+   "repeats": true,
+   "count": 4
+  },
+  {
+   "id": "en-paragraph",
+   "lang": "en",
+   "spaced": true,
+   "text": "We moved the garden party to Saturday afternoon. Who is bringing the folding chairs? The bus leaves at 7 and costs 12 euros. Maya will call the bakery tomorrow morning. Please send the budget file before lunch.",
+   "words": 37,
+   "sentences": [
+    "We moved the garden party to Saturday afternoon.",
+    "Who is bringing the folding chairs?",
+    "The bus leaves at 7 and costs 12 euros.",
+    "Maya will call the bakery tomorrow morning.",
+    "Please send the budget file before lunch."
+   ],
+   "repeats": false,
+   "count": 37
+  },
+  {
+   "id": "de-ack",
+   "lang": "de",
+   "spaced": true,
+   "text": "Ja, gut.",
+   "words": 2,
+   "sentences": [
+    "Ja, gut."
+   ],
+   "repeats": false,
+   "count": 2
+  },
+  {
+   "id": "de-statement",
+   "lang": "de",
+   "spaced": true,
+   "text": "Wir haben das Gartenfest auf Samstagnachmittag verschoben.",
+   "words": 7,
+   "sentences": [
+    "Wir haben das Gartenfest auf Samstagnachmittag verschoben."
+   ],
+   "repeats": false,
+   "count": 7
+  },
+  {
+   "id": "de-question",
+   "lang": "de",
+   "spaced": true,
+   "text": "Wer bringt die Klappstühle mit?",
+   "words": 5,
+   "sentences": [
+    "Wer bringt die Klappstühle mit?"
+   ],
+   "repeats": false,
+   "count": 5
+  },
+  {
+   "id": "de-digits",
+   "lang": "de",
+   "spaced": true,
+   "text": "Der Bus fährt um 7 und kostet 12 Euro.",
+   "words": 9,
+   "sentences": [
+    "Der Bus fährt um 7 und kostet 12 Euro."
+   ],
+   "repeats": false,
+   "count": 9
+  },
+  {
+   "id": "de-name",
+   "lang": "de",
+   "spaced": true,
+   "text": "Maya ruft morgen früh die Bäckerei an.",
+   "words": 7,
+   "sentences": [
+    "Maya ruft morgen früh die Bäckerei an."
+   ],
+   "repeats": false,
+   "count": 7
+  },
+  {
+   "id": "de-mixed",
+   "lang": "de",
+   "spaced": true,
+   "text": "Bitte schick das Budget file vor dem Mittagessen.",
+   "words": 8,
+   "sentences": [
+    "Bitte schick das Budget file vor dem Mittagessen."
+   ],
+   "repeats": false,
+   "count": 8
+  },
+  {
+   "id": "de-emoji",
+   "lang": "de",
+   "spaced": true,
+   "text": "Wir haben das Gartenfest auf Samstagnachmittag verschoben. 🎉",
+   "words": 7,
+   "sentences": [
+    "Wir haben das Gartenfest auf Samstagnachmittag verschoben."
+   ],
+   "repeats": false,
+   "count": 8
+  },
+  {
+   "id": "de-two_sentences",
+   "lang": "de",
+   "spaced": true,
+   "text": "Wir haben das Gartenfest auf Samstagnachmittag verschoben. Wer bringt die Klappstühle mit?",
+   "words": 12,
+   "sentences": [
+    "Wir haben das Gartenfest auf Samstagnachmittag verschoben.",
+    "Wer bringt die Klappstühle mit?"
+   ],
+   "repeats": false,
+   "count": 12
+  },
+  {
+   "id": "de-three_sentences",
+   "lang": "de",
+   "spaced": true,
+   "text": "Der Bus fährt um 7 und kostet 12 Euro. Maya ruft morgen früh die Bäckerei an. Bitte schick das Budget file vor dem Mittagessen.",
+   "words": 24,
+   "sentences": [
+    "Der Bus fährt um 7 und kostet 12 Euro.",
+    "Maya ruft morgen früh die Bäckerei an.",
+    "Bitte schick das Budget file vor dem Mittagessen."
+   ],
+   "repeats": false,
+   "count": 24
+  },
+  {
+   "id": "de-repeated",
+   "lang": "de",
+   "spaced": true,
+   "text": "Wir haben das Gartenfest auf Samstagnachmittag verschoben. Wir haben das Gartenfest auf Samstagnachmittag verschoben. Wir haben das Gartenfest auf Samstagnachmittag verschoben.",
+   "words": 21,
+   "sentences": [
+    "Wir haben das Gartenfest auf Samstagnachmittag verschoben.",
+    "Wir haben das Gartenfest auf Samstagnachmittag verschoben.",
+    "Wir haben das Gartenfest auf Samstagnachmittag verschoben."
+   ],
+   "repeats": true,
+   "count": 21
+  },
+  {
+   "id": "de-short_repeat",
+   "lang": "de",
+   "spaced": true,
+   "text": "Ja, gut. Ja, gut.",
+   "words": 4,
+   "sentences": [
+    "Ja, gut.",
+    "Ja, gut."
+   ],
+   "repeats": true,
+   "count": 4
+  },
+  {
+   "id": "de-paragraph",
+   "lang": "de",
+   "spaced": true,
+   "text": "Wir haben das Gartenfest auf Samstagnachmittag verschoben. Wer bringt die Klappstühle mit? Der Bus fährt um 7 und kostet 12 Euro. Maya ruft morgen früh die Bäckerei an. Bitte schick das Budget file vor dem Mittagessen.",
+   "words": 36,
+   "sentences": [
+    "Wir haben das Gartenfest auf Samstagnachmittag verschoben.",
+    "Wer bringt die Klappstühle mit?",
+    "Der Bus fährt um 7 und kostet 12 Euro.",
+    "Maya ruft morgen früh die Bäckerei an.",
+    "Bitte schick das Budget file vor dem Mittagessen."
+   ],
+   "repeats": false,
+   "count": 36
+  },
+  {
+   "id": "fr-ack",
+   "lang": "fr",
+   "spaced": true,
+   "text": "Oui, bien.",
+   "words": 2,
+   "sentences": [
+    "Oui, bien."
+   ],
+   "repeats": false,
+   "count": 2
+  },
+  {
+   "id": "fr-statement",
+   "lang": "fr",
+   "spaced": true,
+   "text": "Nous avons déplacé la fête du jardin à samedi.",
+   "words": 9,
+   "sentences": [
+    "Nous avons déplacé la fête du jardin à samedi."
+   ],
+   "repeats": false,
+   "count": 9
+  },
+  {
+   "id": "fr-question",
+   "lang": "fr",
+   "spaced": true,
+   "text": "Qui apporte les chaises pliantes?",
+   "words": 5,
+   "sentences": [
+    "Qui apporte les chaises pliantes?"
+   ],
+   "repeats": false,
+   "count": 5
+  },
+  {
+   "id": "fr-digits",
+   "lang": "fr",
+   "spaced": true,
+   "text": "Le bus part à 7 heures et coûte 12 euros.",
+   "words": 10,
+   "sentences": [
+    "Le bus part à 7 heures et coûte 12 euros."
+   ],
+   "repeats": false,
+   "count": 10
+  },
+  {
+   "id": "fr-name",
+   "lang": "fr",
+   "spaced": true,
+   "text": "Maya appellera la boulangerie demain matin.",
+   "words": 6,
+   "sentences": [
+    "Maya appellera la boulangerie demain matin."
+   ],
+   "repeats": false,
+   "count": 6
+  },
+  {
+   "id": "fr-mixed",
+   "lang": "fr",
+   "spaced": true,
+   "text": "Envoie le budget file avant le déjeuner.",
+   "words": 7,
+   "sentences": [
+    "Envoie le budget file avant le déjeuner."
+   ],
+   "repeats": false,
+   "count": 7
+  },
+  {
+   "id": "fr-emoji",
+   "lang": "fr",
+   "spaced": true,
+   "text": "Nous avons déplacé la fête du jardin à samedi. 🎉",
+   "words": 9,
+   "sentences": [
+    "Nous avons déplacé la fête du jardin à samedi."
+   ],
+   "repeats": false,
+   "count": 10
+  },
+  {
+   "id": "fr-two_sentences",
+   "lang": "fr",
+   "spaced": true,
+   "text": "Nous avons déplacé la fête du jardin à samedi. Qui apporte les chaises pliantes?",
+   "words": 14,
+   "sentences": [
+    "Nous avons déplacé la fête du jardin à samedi.",
+    "Qui apporte les chaises pliantes?"
+   ],
+   "repeats": false,
+   "count": 14
+  },
+  {
+   "id": "fr-three_sentences",
+   "lang": "fr",
+   "spaced": true,
+   "text": "Le bus part à 7 heures et coûte 12 euros. Maya appellera la boulangerie demain matin. Envoie le budget file avant le déjeuner.",
+   "words": 23,
+   "sentences": [
+    "Le bus part à 7 heures et coûte 12 euros.",
+    "Maya appellera la boulangerie demain matin.",
+    "Envoie le budget file avant le déjeuner."
+   ],
+   "repeats": false,
+   "count": 23
+  },
+  {
+   "id": "fr-repeated",
+   "lang": "fr",
+   "spaced": true,
+   "text": "Nous avons déplacé la fête du jardin à samedi. Nous avons déplacé la fête du jardin à samedi. Nous avons déplacé la fête du jardin à samedi.",
+   "words": 27,
+   "sentences": [
+    "Nous avons déplacé la fête du jardin à samedi.",
+    "Nous avons déplacé la fête du jardin à samedi.",
+    "Nous avons déplacé la fête du jardin à samedi."
+   ],
+   "repeats": true,
+   "count": 27
+  },
+  {
+   "id": "fr-short_repeat",
+   "lang": "fr",
+   "spaced": true,
+   "text": "Oui, bien. Oui, bien.",
+   "words": 4,
+   "sentences": [
+    "Oui, bien.",
+    "Oui, bien."
+   ],
+   "repeats": true,
+   "count": 4
+  },
+  {
+   "id": "fr-paragraph",
+   "lang": "fr",
+   "spaced": true,
+   "text": "Nous avons déplacé la fête du jardin à samedi. Qui apporte les chaises pliantes? Le bus part à 7 heures et coûte 12 euros. Maya appellera la boulangerie demain matin. Envoie le budget file avant le déjeuner.",
+   "words": 37,
+   "sentences": [
+    "Nous avons déplacé la fête du jardin à samedi.",
+    "Qui apporte les chaises pliantes?",
+    "Le bus part à 7 heures et coûte 12 euros.",
+    "Maya appellera la boulangerie demain matin.",
+    "Envoie le budget file avant le déjeuner."
+   ],
+   "repeats": false,
+   "count": 37
+  },
+  {
+   "id": "es-ack",
+   "lang": "es",
+   "spaced": true,
+   "text": "Sí, vale.",
+   "words": 2,
+   "sentences": [
+    "Sí, vale."
+   ],
+   "repeats": false,
+   "count": 2
+  },
+  {
+   "id": "es-statement",
+   "lang": "es",
+   "spaced": true,
+   "text": "Pasamos la fiesta del jardín al sábado por la tarde.",
+   "words": 10,
+   "sentences": [
+    "Pasamos la fiesta del jardín al sábado por la tarde."
+   ],
+   "repeats": false,
+   "count": 10
+  },
+  {
+   "id": "es-question",
+   "lang": "es",
+   "spaced": true,
+   "text": "¿Quién trae las sillas plegables?",
+   "words": 5,
+   "sentences": [
+    "¿Quién trae las sillas plegables?"
+   ],
+   "repeats": false,
+   "count": 5
+  },
+  {
+   "id": "es-digits",
+   "lang": "es",
+   "spaced": true,
+   "text": "El autobús sale a las 7 y cuesta 12 euros.",
+   "words": 10,
+   "sentences": [
+    "El autobús sale a las 7 y cuesta 12 euros."
+   ],
+   "repeats": false,
+   "count": 10
+  },
+  {
+   "id": "es-name",
+   "lang": "es",
+   "spaced": true,
+   "text": "Maya llamará a la panadería mañana temprano.",
+   "words": 7,
+   "sentences": [
+    "Maya llamará a la panadería mañana temprano."
+   ],
+   "repeats": false,
+   "count": 7
+  },
+  {
+   "id": "es-mixed",
+   "lang": "es",
+   "spaced": true,
+   "text": "Manda el budget file antes de comer.",
+   "words": 7,
+   "sentences": [
+    "Manda el budget file antes de comer."
+   ],
+   "repeats": false,
+   "count": 7
+  },
+  {
+   "id": "es-emoji",
+   "lang": "es",
+   "spaced": true,
+   "text": "Pasamos la fiesta del jardín al sábado por la tarde. 🎉",
+   "words": 10,
+   "sentences": [
+    "Pasamos la fiesta del jardín al sábado por la tarde."
+   ],
+   "repeats": false,
+   "count": 11
+  },
+  {
+   "id": "es-two_sentences",
+   "lang": "es",
+   "spaced": true,
+   "text": "Pasamos la fiesta del jardín al sábado por la tarde. ¿Quién trae las sillas plegables?",
+   "words": 15,
+   "sentences": [
+    "Pasamos la fiesta del jardín al sábado por la tarde.",
+    "¿Quién trae las sillas plegables?"
+   ],
+   "repeats": false,
+   "count": 15
+  },
+  {
+   "id": "es-three_sentences",
+   "lang": "es",
+   "spaced": true,
+   "text": "El autobús sale a las 7 y cuesta 12 euros. Maya llamará a la panadería mañana temprano. Manda el budget file antes de comer.",
+   "words": 24,
+   "sentences": [
+    "El autobús sale a las 7 y cuesta 12 euros.",
+    "Maya llamará a la panadería mañana temprano.",
+    "Manda el budget file antes de comer."
+   ],
+   "repeats": false,
+   "count": 24
+  },
+  {
+   "id": "es-repeated",
+   "lang": "es",
+   "spaced": true,
+   "text": "Pasamos la fiesta del jardín al sábado por la tarde. Pasamos la fiesta del jardín al sábado por la tarde. Pasamos la fiesta del jardín al sábado por la tarde.",
+   "words": 30,
+   "sentences": [
+    "Pasamos la fiesta del jardín al sábado por la tarde.",
+    "Pasamos la fiesta del jardín al sábado por la tarde.",
+    "Pasamos la fiesta del jardín al sábado por la tarde."
+   ],
+   "repeats": true,
+   "count": 30
+  },
+  {
+   "id": "es-short_repeat",
+   "lang": "es",
+   "spaced": true,
+   "text": "Sí, vale. Sí, vale.",
+   "words": 4,
+   "sentences": [
+    "Sí, vale.",
+    "Sí, vale."
+   ],
+   "repeats": true,
+   "count": 4
+  },
+  {
+   "id": "es-paragraph",
+   "lang": "es",
+   "spaced": true,
+   "text": "Pasamos la fiesta del jardín al sábado por la tarde. ¿Quién trae las sillas plegables? El autobús sale a las 7 y cuesta 12 euros. Maya llamará a la panadería mañana temprano. Manda el budget file antes de comer.",
+   "words": 39,
+   "sentences": [
+    "Pasamos la fiesta del jardín al sábado por la tarde.",
+    "¿Quién trae las sillas plegables?",
+    "El autobús sale a las 7 y cuesta 12 euros.",
+    "Maya llamará a la panadería mañana temprano.",
+    "Manda el budget file antes de comer."
+   ],
+   "repeats": false,
+   "count": 39
+  },
+  {
+   "id": "pt-ack",
+   "lang": "pt",
+   "spaced": true,
+   "text": "Sim, certo.",
+   "words": 2,
+   "sentences": [
+    "Sim, certo."
+   ],
+   "repeats": false,
+   "count": 2
+  },
+  {
+   "id": "pt-statement",
+   "lang": "pt",
+   "spaced": true,
+   "text": "Mudamos a festa do jardim para sábado à tarde.",
+   "words": 9,
+   "sentences": [
+    "Mudamos a festa do jardim para sábado à tarde."
+   ],
+   "repeats": false,
+   "count": 9
+  },
+  {
+   "id": "pt-question",
+   "lang": "pt",
+   "spaced": true,
+   "text": "Quem traz as cadeiras dobráveis?",
+   "words": 5,
+   "sentences": [
+    "Quem traz as cadeiras dobráveis?"
+   ],
+   "repeats": false,
+   "count": 5
+  },
+  {
+   "id": "pt-digits",
+   "lang": "pt",
+   "spaced": true,
+   "text": "O ônibus sai às 7 e custa 12 euros.",
+   "words": 9,
+   "sentences": [
+    "O ônibus sai às 7 e custa 12 euros."
+   ],
+   "repeats": false,
+   "count": 9
+  },
+  {
+   "id": "pt-name",
+   "lang": "pt",
+   "spaced": true,
+   "text": "Maya vai ligar para a padaria amanhã cedo.",
+   "words": 8,
+   "sentences": [
+    "Maya vai ligar para a padaria amanhã cedo."
+   ],
+   "repeats": false,
+   "count": 8
+  },
+  {
+   "id": "pt-mixed",
+   "lang": "pt",
+   "spaced": true,
+   "text": "Envie o budget file antes do almoço.",
+   "words": 7,
+   "sentences": [
+    "Envie o budget file antes do almoço."
+   ],
+   "repeats": false,
+   "count": 7
+  },
+  {
+   "id": "pt-emoji",
+   "lang": "pt",
+   "spaced": true,
+   "text": "Mudamos a festa do jardim para sábado à tarde. 🎉",
+   "words": 9,
+   "sentences": [
+    "Mudamos a festa do jardim para sábado à tarde."
+   ],
+   "repeats": false,
+   "count": 10
+  },
+  {
+   "id": "pt-two_sentences",
+   "lang": "pt",
+   "spaced": true,
+   "text": "Mudamos a festa do jardim para sábado à tarde. Quem traz as cadeiras dobráveis?",
+   "words": 14,
+   "sentences": [
+    "Mudamos a festa do jardim para sábado à tarde.",
+    "Quem traz as cadeiras dobráveis?"
+   ],
+   "repeats": false,
+   "count": 14
+  },
+  {
+   "id": "pt-three_sentences",
+   "lang": "pt",
+   "spaced": true,
+   "text": "O ônibus sai às 7 e custa 12 euros. Maya vai ligar para a padaria amanhã cedo. Envie o budget file antes do almoço.",
+   "words": 24,
+   "sentences": [
+    "O ônibus sai às 7 e custa 12 euros.",
+    "Maya vai ligar para a padaria amanhã cedo.",
+    "Envie o budget file antes do almoço."
+   ],
+   "repeats": false,
+   "count": 24
+  },
+  {
+   "id": "pt-repeated",
+   "lang": "pt",
+   "spaced": true,
+   "text": "Mudamos a festa do jardim para sábado à tarde. Mudamos a festa do jardim para sábado à tarde. Mudamos a festa do jardim para sábado à tarde.",
+   "words": 27,
+   "sentences": [
+    "Mudamos a festa do jardim para sábado à tarde.",
+    "Mudamos a festa do jardim para sábado à tarde.",
+    "Mudamos a festa do jardim para sábado à tarde."
+   ],
+   "repeats": true,
+   "count": 27
+  },
+  {
+   "id": "pt-short_repeat",
+   "lang": "pt",
+   "spaced": true,
+   "text": "Sim, certo. Sim, certo.",
+   "words": 4,
+   "sentences": [
+    "Sim, certo.",
+    "Sim, certo."
+   ],
+   "repeats": true,
+   "count": 4
+  },
+  {
+   "id": "pt-paragraph",
+   "lang": "pt",
+   "spaced": true,
+   "text": "Mudamos a festa do jardim para sábado à tarde. Quem traz as cadeiras dobráveis? O ônibus sai às 7 e custa 12 euros. Maya vai ligar para a padaria amanhã cedo. Envie o budget file antes do almoço.",
+   "words": 38,
+   "sentences": [
+    "Mudamos a festa do jardim para sábado à tarde.",
+    "Quem traz as cadeiras dobráveis?",
+    "O ônibus sai às 7 e custa 12 euros.",
+    "Maya vai ligar para a padaria amanhã cedo.",
+    "Envie o budget file antes do almoço."
+   ],
+   "repeats": false,
+   "count": 38
+  },
+  {
+   "id": "it-ack",
+   "lang": "it",
+   "spaced": true,
+   "text": "Sì, bene.",
+   "words": 2,
+   "sentences": [
+    "Sì, bene."
+   ],
+   "repeats": false,
+   "count": 2
+  },
+  {
+   "id": "it-statement",
+   "lang": "it",
+   "spaced": true,
+   "text": "Abbiamo spostato la festa in giardino a sabato pomeriggio.",
+   "words": 9,
+   "sentences": [
+    "Abbiamo spostato la festa in giardino a sabato pomeriggio."
+   ],
+   "repeats": false,
+   "count": 9
+  },
+  {
+   "id": "it-question",
+   "lang": "it",
+   "spaced": true,
+   "text": "Chi porta le sedie pieghevoli?",
+   "words": 5,
+   "sentences": [
+    "Chi porta le sedie pieghevoli?"
+   ],
+   "repeats": false,
+   "count": 5
+  },
+  {
+   "id": "it-digits",
+   "lang": "it",
+   "spaced": true,
+   "text": "Il bus parte alle 7 e costa 12 euro.",
+   "words": 9,
+   "sentences": [
+    "Il bus parte alle 7 e costa 12 euro."
+   ],
+   "repeats": false,
+   "count": 9
+  },
+  {
+   "id": "it-name",
+   "lang": "it",
+   "spaced": true,
+   "text": "Maya chiamerà la panetteria domani mattina.",
+   "words": 6,
+   "sentences": [
+    "Maya chiamerà la panetteria domani mattina."
+   ],
+   "repeats": false,
+   "count": 6
+  },
+  {
+   "id": "it-mixed",
+   "lang": "it",
+   "spaced": true,
+   "text": "Manda il budget file prima di pranzo.",
+   "words": 7,
+   "sentences": [
+    "Manda il budget file prima di pranzo."
+   ],
+   "repeats": false,
+   "count": 7
+  },
+  {
+   "id": "it-emoji",
+   "lang": "it",
+   "spaced": true,
+   "text": "Abbiamo spostato la festa in giardino a sabato pomeriggio. 🎉",
+   "words": 9,
+   "sentences": [
+    "Abbiamo spostato la festa in giardino a sabato pomeriggio."
+   ],
+   "repeats": false,
+   "count": 10
+  },
+  {
+   "id": "it-two_sentences",
+   "lang": "it",
+   "spaced": true,
+   "text": "Abbiamo spostato la festa in giardino a sabato pomeriggio. Chi porta le sedie pieghevoli?",
+   "words": 14,
+   "sentences": [
+    "Abbiamo spostato la festa in giardino a sabato pomeriggio.",
+    "Chi porta le sedie pieghevoli?"
+   ],
+   "repeats": false,
+   "count": 14
+  },
+  {
+   "id": "it-three_sentences",
+   "lang": "it",
+   "spaced": true,
+   "text": "Il bus parte alle 7 e costa 12 euro. Maya chiamerà la panetteria domani mattina. Manda il budget file prima di pranzo.",
+   "words": 22,
+   "sentences": [
+    "Il bus parte alle 7 e costa 12 euro.",
+    "Maya chiamerà la panetteria domani mattina.",
+    "Manda il budget file prima di pranzo."
+   ],
+   "repeats": false,
+   "count": 22
+  },
+  {
+   "id": "it-repeated",
+   "lang": "it",
+   "spaced": true,
+   "text": "Abbiamo spostato la festa in giardino a sabato pomeriggio. Abbiamo spostato la festa in giardino a sabato pomeriggio. Abbiamo spostato la festa in giardino a sabato pomeriggio.",
+   "words": 27,
+   "sentences": [
+    "Abbiamo spostato la festa in giardino a sabato pomeriggio.",
+    "Abbiamo spostato la festa in giardino a sabato pomeriggio.",
+    "Abbiamo spostato la festa in giardino a sabato pomeriggio."
+   ],
+   "repeats": true,
+   "count": 27
+  },
+  {
+   "id": "it-short_repeat",
+   "lang": "it",
+   "spaced": true,
+   "text": "Sì, bene. Sì, bene.",
+   "words": 4,
+   "sentences": [
+    "Sì, bene.",
+    "Sì, bene."
+   ],
+   "repeats": true,
+   "count": 4
+  },
+  {
+   "id": "it-paragraph",
+   "lang": "it",
+   "spaced": true,
+   "text": "Abbiamo spostato la festa in giardino a sabato pomeriggio. Chi porta le sedie pieghevoli? Il bus parte alle 7 e costa 12 euro. Maya chiamerà la panetteria domani mattina. Manda il budget file prima di pranzo.",
+   "words": 36,
+   "sentences": [
+    "Abbiamo spostato la festa in giardino a sabato pomeriggio.",
+    "Chi porta le sedie pieghevoli?",
+    "Il bus parte alle 7 e costa 12 euro.",
+    "Maya chiamerà la panetteria domani mattina.",
+    "Manda il budget file prima di pranzo."
+   ],
+   "repeats": false,
+   "count": 36
+  },
+  {
+   "id": "pl-ack",
+   "lang": "pl",
+   "spaced": true,
+   "text": "Tak, dobrze.",
+   "words": 2,
+   "sentences": [
+    "Tak, dobrze."
+   ],
+   "repeats": false,
+   "count": 2
+  },
+  {
+   "id": "pl-statement",
+   "lang": "pl",
+   "spaced": true,
+   "text": "Przenieśliśmy przyjęcie w ogrodzie na sobotnie popołudnie.",
+   "words": 7,
+   "sentences": [
+    "Przenieśliśmy przyjęcie w ogrodzie na sobotnie popołudnie."
+   ],
+   "repeats": false,
+   "count": 7
+  },
+  {
+   "id": "pl-question",
+   "lang": "pl",
+   "spaced": true,
+   "text": "Kto przyniesie składane krzesła?",
+   "words": 4,
+   "sentences": [
+    "Kto przyniesie składane krzesła?"
+   ],
+   "repeats": false,
+   "count": 4
+  },
+  {
+   "id": "pl-digits",
+   "lang": "pl",
+   "spaced": true,
+   "text": "Autobus odjeżdża o 7 i kosztuje 12 euro.",
+   "words": 8,
+   "sentences": [
+    "Autobus odjeżdża o 7 i kosztuje 12 euro."
+   ],
+   "repeats": false,
+   "count": 8
+  },
+  {
+   "id": "pl-name",
+   "lang": "pl",
+   "spaced": true,
+   "text": "Maya zadzwoni jutro rano do piekarni.",
+   "words": 6,
+   "sentences": [
+    "Maya zadzwoni jutro rano do piekarni."
+   ],
+   "repeats": false,
+   "count": 6
+  },
+  {
+   "id": "pl-mixed",
+   "lang": "pl",
+   "spaced": true,
+   "text": "Wyślij budget file przed obiadem.",
+   "words": 5,
+   "sentences": [
+    "Wyślij budget file przed obiadem."
+   ],
+   "repeats": false,
+   "count": 5
+  },
+  {
+   "id": "pl-emoji",
+   "lang": "pl",
+   "spaced": true,
+   "text": "Przenieśliśmy przyjęcie w ogrodzie na sobotnie popołudnie. 🎉",
+   "words": 7,
+   "sentences": [
+    "Przenieśliśmy przyjęcie w ogrodzie na sobotnie popołudnie."
+   ],
+   "repeats": false,
+   "count": 8
+  },
+  {
+   "id": "pl-two_sentences",
+   "lang": "pl",
+   "spaced": true,
+   "text": "Przenieśliśmy przyjęcie w ogrodzie na sobotnie popołudnie. Kto przyniesie składane krzesła?",
+   "words": 11,
+   "sentences": [
+    "Przenieśliśmy przyjęcie w ogrodzie na sobotnie popołudnie.",
+    "Kto przyniesie składane krzesła?"
+   ],
+   "repeats": false,
+   "count": 11
+  },
+  {
+   "id": "pl-three_sentences",
+   "lang": "pl",
+   "spaced": true,
+   "text": "Autobus odjeżdża o 7 i kosztuje 12 euro. Maya zadzwoni jutro rano do piekarni. Wyślij budget file przed obiadem.",
+   "words": 19,
+   "sentences": [
+    "Autobus odjeżdża o 7 i kosztuje 12 euro.",
+    "Maya zadzwoni jutro rano do piekarni.",
+    "Wyślij budget file przed obiadem."
+   ],
+   "repeats": false,
+   "count": 19
+  },
+  {
+   "id": "pl-repeated",
+   "lang": "pl",
+   "spaced": true,
+   "text": "Przenieśliśmy przyjęcie w ogrodzie na sobotnie popołudnie. Przenieśliśmy przyjęcie w ogrodzie na sobotnie popołudnie. Przenieśliśmy przyjęcie w ogrodzie na sobotnie popołudnie.",
+   "words": 21,
+   "sentences": [
+    "Przenieśliśmy przyjęcie w ogrodzie na sobotnie popołudnie.",
+    "Przenieśliśmy przyjęcie w ogrodzie na sobotnie popołudnie.",
+    "Przenieśliśmy przyjęcie w ogrodzie na sobotnie popołudnie."
+   ],
+   "repeats": true,
+   "count": 21
+  },
+  {
+   "id": "pl-short_repeat",
+   "lang": "pl",
+   "spaced": true,
+   "text": "Tak, dobrze. Tak, dobrze.",
+   "words": 4,
+   "sentences": [
+    "Tak, dobrze.",
+    "Tak, dobrze."
+   ],
+   "repeats": true,
+   "count": 4
+  },
+  {
+   "id": "pl-paragraph",
+   "lang": "pl",
+   "spaced": true,
+   "text": "Przenieśliśmy przyjęcie w ogrodzie na sobotnie popołudnie. Kto przyniesie składane krzesła? Autobus odjeżdża o 7 i kosztuje 12 euro. Maya zadzwoni jutro rano do piekarni. Wyślij budget file przed obiadem.",
+   "words": 30,
+   "sentences": [
+    "Przenieśliśmy przyjęcie w ogrodzie na sobotnie popołudnie.",
+    "Kto przyniesie składane krzesła?",
+    "Autobus odjeżdża o 7 i kosztuje 12 euro.",
+    "Maya zadzwoni jutro rano do piekarni.",
+    "Wyślij budget file przed obiadem."
+   ],
+   "repeats": false,
+   "count": 30
+  },
+  {
+   "id": "tr-ack",
+   "lang": "tr",
+   "spaced": true,
+   "text": "Evet, tamam.",
+   "words": 2,
+   "sentences": [
+    "Evet, tamam."
+   ],
+   "repeats": false,
+   "count": 2
+  },
+  {
+   "id": "tr-statement",
+   "lang": "tr",
+   "spaced": true,
+   "text": "Bahçe partisini cumartesi öğleden sonraya aldık.",
+   "words": 6,
+   "sentences": [
+    "Bahçe partisini cumartesi öğleden sonraya aldık."
+   ],
+   "repeats": false,
+   "count": 6
+  },
+  {
+   "id": "tr-question",
+   "lang": "tr",
+   "spaced": true,
+   "text": "Katlanır sandalyeleri kim getiriyor?",
+   "words": 4,
+   "sentences": [
+    "Katlanır sandalyeleri kim getiriyor?"
+   ],
+   "repeats": false,
+   "count": 4
+  },
+  {
+   "id": "tr-digits",
+   "lang": "tr",
+   "spaced": true,
+   "text": "Otobüs saat 7 gibi kalkıyor ve 12 avro tutuyor.",
+   "words": 9,
+   "sentences": [
+    "Otobüs saat 7 gibi kalkıyor ve 12 avro tutuyor."
+   ],
+   "repeats": false,
+   "count": 9
+  },
+  {
+   "id": "tr-name",
+   "lang": "tr",
+   "spaced": true,
+   "text": "Maya yarın sabah fırını arayacak.",
+   "words": 5,
+   "sentences": [
+    "Maya yarın sabah fırını arayacak."
+   ],
+   "repeats": false,
+   "count": 5
+  },
+  {
+   "id": "tr-mixed",
+   "lang": "tr",
+   "spaced": true,
+   "text": "Lütfen budget file dosyasını öğleden önce gönder.",
+   "words": 7,
+   "sentences": [
+    "Lütfen budget file dosyasını öğleden önce gönder."
+   ],
+   "repeats": false,
+   "count": 7
+  },
+  {
+   "id": "tr-emoji",
+   "lang": "tr",
+   "spaced": true,
+   "text": "Bahçe partisini cumartesi öğleden sonraya aldık. 🎉",
+   "words": 6,
+   "sentences": [
+    "Bahçe partisini cumartesi öğleden sonraya aldık."
+   ],
+   "repeats": false,
+   "count": 7
+  },
+  {
+   "id": "tr-two_sentences",
+   "lang": "tr",
+   "spaced": true,
+   "text": "Bahçe partisini cumartesi öğleden sonraya aldık. Katlanır sandalyeleri kim getiriyor?",
+   "words": 10,
+   "sentences": [
+    "Bahçe partisini cumartesi öğleden sonraya aldık.",
+    "Katlanır sandalyeleri kim getiriyor?"
+   ],
+   "repeats": false,
+   "count": 10
+  },
+  {
+   "id": "tr-three_sentences",
+   "lang": "tr",
+   "spaced": true,
+   "text": "Otobüs saat 7 gibi kalkıyor ve 12 avro tutuyor. Maya yarın sabah fırını arayacak. Lütfen budget file dosyasını öğleden önce gönder.",
+   "words": 21,
+   "sentences": [
+    "Otobüs saat 7 gibi kalkıyor ve 12 avro tutuyor.",
+    "Maya yarın sabah fırını arayacak.",
+    "Lütfen budget file dosyasını öğleden önce gönder."
+   ],
+   "repeats": false,
+   "count": 21
+  },
+  {
+   "id": "tr-repeated",
+   "lang": "tr",
+   "spaced": true,
+   "text": "Bahçe partisini cumartesi öğleden sonraya aldık. Bahçe partisini cumartesi öğleden sonraya aldık. Bahçe partisini cumartesi öğleden sonraya aldık.",
+   "words": 18,
+   "sentences": [
+    "Bahçe partisini cumartesi öğleden sonraya aldık.",
+    "Bahçe partisini cumartesi öğleden sonraya aldık.",
+    "Bahçe partisini cumartesi öğleden sonraya aldık."
+   ],
+   "repeats": true,
+   "count": 18
+  },
+  {
+   "id": "tr-short_repeat",
+   "lang": "tr",
+   "spaced": true,
+   "text": "Evet, tamam. Evet, tamam.",
+   "words": 4,
+   "sentences": [
+    "Evet, tamam.",
+    "Evet, tamam."
+   ],
+   "repeats": true,
+   "count": 4
+  },
+  {
+   "id": "tr-paragraph",
+   "lang": "tr",
+   "spaced": true,
+   "text": "Bahçe partisini cumartesi öğleden sonraya aldık. Katlanır sandalyeleri kim getiriyor? Otobüs saat 7 gibi kalkıyor ve 12 avro tutuyor. Maya yarın sabah fırını arayacak. Lütfen budget file dosyasını öğleden önce gönder.",
+   "words": 31,
+   "sentences": [
+    "Bahçe partisini cumartesi öğleden sonraya aldık.",
+    "Katlanır sandalyeleri kim getiriyor?",
+    "Otobüs saat 7 gibi kalkıyor ve 12 avro tutuyor.",
+    "Maya yarın sabah fırını arayacak.",
+    "Lütfen budget file dosyasını öğleden önce gönder."
+   ],
+   "repeats": false,
+   "count": 31
+  },
+  {
+   "id": "ru-ack",
+   "lang": "ru",
+   "spaced": true,
+   "text": "Да, хорошо.",
+   "words": 2,
+   "sentences": [
+    "Да, хорошо."
+   ],
+   "repeats": false,
+   "count": 2
+  },
+  {
+   "id": "ru-statement",
+   "lang": "ru",
+   "spaced": true,
+   "text": "Мы перенесли праздник в саду на субботу.",
+   "words": 7,
+   "sentences": [
+    "Мы перенесли праздник в саду на субботу."
+   ],
+   "repeats": false,
+   "count": 7
+  },
+  {
+   "id": "ru-question",
+   "lang": "ru",
+   "spaced": true,
+   "text": "Кто принесёт складные стулья?",
+   "words": 4,
+   "sentences": [
+    "Кто принесёт складные стулья?"
+   ],
+   "repeats": false,
+   "count": 4
+  },
+  {
+   "id": "ru-digits",
+   "lang": "ru",
+   "spaced": true,
+   "text": "Автобус уходит в 7 и стоит 12 евро.",
+   "words": 8,
+   "sentences": [
+    "Автобус уходит в 7 и стоит 12 евро."
+   ],
+   "repeats": false,
+   "count": 8
+  },
+  {
+   "id": "ru-name",
+   "lang": "ru",
+   "spaced": true,
+   "text": "Maya позвонит в пекарню завтра утром.",
+   "words": 6,
+   "sentences": [
+    "Maya позвонит в пекарню завтра утром."
+   ],
+   "repeats": false,
+   "count": 6
+  },
+  {
+   "id": "ru-mixed",
+   "lang": "ru",
+   "spaced": true,
+   "text": "Пришли budget file до обеда.",
+   "words": 5,
+   "sentences": [
+    "Пришли budget file до обеда."
+   ],
+   "repeats": false,
+   "count": 5
+  },
+  {
+   "id": "ru-emoji",
+   "lang": "ru",
+   "spaced": true,
+   "text": "Мы перенесли праздник в саду на субботу. 🎉",
+   "words": 7,
+   "sentences": [
+    "Мы перенесли праздник в саду на субботу."
+   ],
+   "repeats": false,
+   "count": 8
+  },
+  {
+   "id": "ru-two_sentences",
+   "lang": "ru",
+   "spaced": true,
+   "text": "Мы перенесли праздник в саду на субботу. Кто принесёт складные стулья?",
+   "words": 11,
+   "sentences": [
+    "Мы перенесли праздник в саду на субботу.",
+    "Кто принесёт складные стулья?"
+   ],
+   "repeats": false,
+   "count": 11
+  },
+  {
+   "id": "ru-three_sentences",
+   "lang": "ru",
+   "spaced": true,
+   "text": "Автобус уходит в 7 и стоит 12 евро. Maya позвонит в пекарню завтра утром. Пришли budget file до обеда.",
+   "words": 19,
+   "sentences": [
+    "Автобус уходит в 7 и стоит 12 евро.",
+    "Maya позвонит в пекарню завтра утром.",
+    "Пришли budget file до обеда."
+   ],
+   "repeats": false,
+   "count": 19
+  },
+  {
+   "id": "ru-repeated",
+   "lang": "ru",
+   "spaced": true,
+   "text": "Мы перенесли праздник в саду на субботу. Мы перенесли праздник в саду на субботу. Мы перенесли праздник в саду на субботу.",
+   "words": 21,
+   "sentences": [
+    "Мы перенесли праздник в саду на субботу.",
+    "Мы перенесли праздник в саду на субботу.",
+    "Мы перенесли праздник в саду на субботу."
+   ],
+   "repeats": true,
+   "count": 21
+  },
+  {
+   "id": "ru-short_repeat",
+   "lang": "ru",
+   "spaced": true,
+   "text": "Да, хорошо. Да, хорошо.",
+   "words": 4,
+   "sentences": [
+    "Да, хорошо.",
+    "Да, хорошо."
+   ],
+   "repeats": true,
+   "count": 4
+  },
+  {
+   "id": "ru-paragraph",
+   "lang": "ru",
+   "spaced": true,
+   "text": "Мы перенесли праздник в саду на субботу. Кто принесёт складные стулья? Автобус уходит в 7 и стоит 12 евро. Maya позвонит в пекарню завтра утром. Пришли budget file до обеда.",
+   "words": 30,
+   "sentences": [
+    "Мы перенесли праздник в саду на субботу.",
+    "Кто принесёт складные стулья?",
+    "Автобус уходит в 7 и стоит 12 евро.",
+    "Maya позвонит в пекарню завтра утром.",
+    "Пришли budget file до обеда."
+   ],
+   "repeats": false,
+   "count": 30
+  },
+  {
+   "id": "vi-ack",
+   "lang": "vi",
+   "spaced": true,
+   "text": "Vâng, được.",
+   "words": 2,
+   "sentences": [
+    "Vâng, được."
+   ],
+   "repeats": false,
+   "count": 2
+  },
+  {
+   "id": "vi-statement",
+   "lang": "vi",
+   "spaced": true,
+   "text": "Chúng tôi dời tiệc sân vườn sang chiều thứ bảy.",
+   "words": 10,
+   "sentences": [
+    "Chúng tôi dời tiệc sân vườn sang chiều thứ bảy."
+   ],
+   "repeats": false,
+   "count": 10
+  },
+  {
+   "id": "vi-question",
+   "lang": "vi",
+   "spaced": true,
+   "text": "Ai mang ghế xếp đến?",
+   "words": 5,
+   "sentences": [
+    "Ai mang ghế xếp đến?"
+   ],
+   "repeats": false,
+   "count": 5
+  },
+  {
+   "id": "vi-digits",
+   "lang": "vi",
+   "spaced": true,
+   "text": "Xe buýt chạy lúc 7 giờ và giá 12 euro.",
+   "words": 10,
+   "sentences": [
+    "Xe buýt chạy lúc 7 giờ và giá 12 euro."
+   ],
+   "repeats": false,
+   "count": 10
+  },
+  {
+   "id": "vi-name",
+   "lang": "vi",
+   "spaced": true,
+   "text": "Maya sẽ gọi tiệm bánh vào sáng mai.",
+   "words": 8,
+   "sentences": [
+    "Maya sẽ gọi tiệm bánh vào sáng mai."
+   ],
+   "repeats": false,
+   "count": 8
+  },
+  {
+   "id": "vi-mixed",
+   "lang": "vi",
+   "spaced": true,
+   "text": "Hãy gửi budget file trước bữa trưa.",
+   "words": 7,
+   "sentences": [
+    "Hãy gửi budget file trước bữa trưa."
+   ],
+   "repeats": false,
+   "count": 7
+  },
+  {
+   "id": "vi-emoji",
+   "lang": "vi",
+   "spaced": true,
+   "text": "Chúng tôi dời tiệc sân vườn sang chiều thứ bảy. 🎉",
+   "words": 10,
+   "sentences": [
+    "Chúng tôi dời tiệc sân vườn sang chiều thứ bảy."
+   ],
+   "repeats": false,
+   "count": 11
+  },
+  {
+   "id": "vi-two_sentences",
+   "lang": "vi",
+   "spaced": true,
+   "text": "Chúng tôi dời tiệc sân vườn sang chiều thứ bảy. Ai mang ghế xếp đến?",
+   "words": 15,
+   "sentences": [
+    "Chúng tôi dời tiệc sân vườn sang chiều thứ bảy.",
+    "Ai mang ghế xếp đến?"
+   ],
+   "repeats": false,
+   "count": 15
+  },
+  {
+   "id": "vi-three_sentences",
+   "lang": "vi",
+   "spaced": true,
+   "text": "Xe buýt chạy lúc 7 giờ và giá 12 euro. Maya sẽ gọi tiệm bánh vào sáng mai. Hãy gửi budget file trước bữa trưa.",
+   "words": 25,
+   "sentences": [
+    "Xe buýt chạy lúc 7 giờ và giá 12 euro.",
+    "Maya sẽ gọi tiệm bánh vào sáng mai.",
+    "Hãy gửi budget file trước bữa trưa."
+   ],
+   "repeats": false,
+   "count": 25
+  },
+  {
+   "id": "vi-repeated",
+   "lang": "vi",
+   "spaced": true,
+   "text": "Chúng tôi dời tiệc sân vườn sang chiều thứ bảy. Chúng tôi dời tiệc sân vườn sang chiều thứ bảy. Chúng tôi dời tiệc sân vườn sang chiều thứ bảy.",
+   "words": 30,
+   "sentences": [
+    "Chúng tôi dời tiệc sân vườn sang chiều thứ bảy.",
+    "Chúng tôi dời tiệc sân vườn sang chiều thứ bảy.",
+    "Chúng tôi dời tiệc sân vườn sang chiều thứ bảy."
+   ],
+   "repeats": true,
+   "count": 30
+  },
+  {
+   "id": "vi-short_repeat",
+   "lang": "vi",
+   "spaced": true,
+   "text": "Vâng, được. Vâng, được.",
+   "words": 4,
+   "sentences": [
+    "Vâng, được.",
+    "Vâng, được."
+   ],
+   "repeats": true,
+   "count": 4
+  },
+  {
+   "id": "vi-paragraph",
+   "lang": "vi",
+   "spaced": true,
+   "text": "Chúng tôi dời tiệc sân vườn sang chiều thứ bảy. Ai mang ghế xếp đến? Xe buýt chạy lúc 7 giờ và giá 12 euro. Maya sẽ gọi tiệm bánh vào sáng mai. Hãy gửi budget file trước bữa trưa.",
+   "words": 40,
+   "sentences": [
+    "Chúng tôi dời tiệc sân vườn sang chiều thứ bảy.",
+    "Ai mang ghế xếp đến?",
+    "Xe buýt chạy lúc 7 giờ và giá 12 euro.",
+    "Maya sẽ gọi tiệm bánh vào sáng mai.",
+    "Hãy gửi budget file trước bữa trưa."
+   ],
+   "repeats": false,
+   "count": 40
+  },
+  {
+   "id": "id-ack",
+   "lang": "id",
+   "spaced": true,
+   "text": "Ya, baik.",
+   "words": 2,
+   "sentences": [
+    "Ya, baik."
+   ],
+   "repeats": false,
+   "count": 2
+  },
+  {
+   "id": "id-statement",
+   "lang": "id",
+   "spaced": true,
+   "text": "Kami memindahkan pesta kebun ke Sabtu sore.",
+   "words": 7,
+   "sentences": [
+    "Kami memindahkan pesta kebun ke Sabtu sore."
+   ],
+   "repeats": false,
+   "count": 7
+  },
+  {
+   "id": "id-question",
+   "lang": "id",
+   "spaced": true,
+   "text": "Siapa yang membawa kursi lipat?",
+   "words": 5,
+   "sentences": [
+    "Siapa yang membawa kursi lipat?"
+   ],
+   "repeats": false,
+   "count": 5
+  },
+  {
+   "id": "id-digits",
+   "lang": "id",
+   "spaced": true,
+   "text": "Bus berangkat jam 7 dan harganya 12 euro.",
+   "words": 8,
+   "sentences": [
+    "Bus berangkat jam 7 dan harganya 12 euro."
+   ],
+   "repeats": false,
+   "count": 8
+  },
+  {
+   "id": "id-name",
+   "lang": "id",
+   "spaced": true,
+   "text": "Maya akan menelepon toko roti besok pagi.",
+   "words": 7,
+   "sentences": [
+    "Maya akan menelepon toko roti besok pagi."
+   ],
+   "repeats": false,
+   "count": 7
+  },
+  {
+   "id": "id-mixed",
+   "lang": "id",
+   "spaced": true,
+   "text": "Tolong kirim budget file sebelum makan siang.",
+   "words": 7,
+   "sentences": [
+    "Tolong kirim budget file sebelum makan siang."
+   ],
+   "repeats": false,
+   "count": 7
+  },
+  {
+   "id": "id-emoji",
+   "lang": "id",
+   "spaced": true,
+   "text": "Kami memindahkan pesta kebun ke Sabtu sore. 🎉",
+   "words": 7,
+   "sentences": [
+    "Kami memindahkan pesta kebun ke Sabtu sore."
+   ],
+   "repeats": false,
+   "count": 8
+  },
+  {
+   "id": "id-two_sentences",
+   "lang": "id",
+   "spaced": true,
+   "text": "Kami memindahkan pesta kebun ke Sabtu sore. Siapa yang membawa kursi lipat?",
+   "words": 12,
+   "sentences": [
+    "Kami memindahkan pesta kebun ke Sabtu sore.",
+    "Siapa yang membawa kursi lipat?"
+   ],
+   "repeats": false,
+   "count": 12
+  },
+  {
+   "id": "id-three_sentences",
+   "lang": "id",
+   "spaced": true,
+   "text": "Bus berangkat jam 7 dan harganya 12 euro. Maya akan menelepon toko roti besok pagi. Tolong kirim budget file sebelum makan siang.",
+   "words": 22,
+   "sentences": [
+    "Bus berangkat jam 7 dan harganya 12 euro.",
+    "Maya akan menelepon toko roti besok pagi.",
+    "Tolong kirim budget file sebelum makan siang."
+   ],
+   "repeats": false,
+   "count": 22
+  },
+  {
+   "id": "id-repeated",
+   "lang": "id",
+   "spaced": true,
+   "text": "Kami memindahkan pesta kebun ke Sabtu sore. Kami memindahkan pesta kebun ke Sabtu sore. Kami memindahkan pesta kebun ke Sabtu sore.",
+   "words": 21,
+   "sentences": [
+    "Kami memindahkan pesta kebun ke Sabtu sore.",
+    "Kami memindahkan pesta kebun ke Sabtu sore.",
+    "Kami memindahkan pesta kebun ke Sabtu sore."
+   ],
+   "repeats": true,
+   "count": 21
+  },
+  {
+   "id": "id-short_repeat",
+   "lang": "id",
+   "spaced": true,
+   "text": "Ya, baik. Ya, baik.",
+   "words": 4,
+   "sentences": [
+    "Ya, baik.",
+    "Ya, baik."
+   ],
+   "repeats": true,
+   "count": 4
+  },
+  {
+   "id": "id-paragraph",
+   "lang": "id",
+   "spaced": true,
+   "text": "Kami memindahkan pesta kebun ke Sabtu sore. Siapa yang membawa kursi lipat? Bus berangkat jam 7 dan harganya 12 euro. Maya akan menelepon toko roti besok pagi. Tolong kirim budget file sebelum makan siang.",
+   "words": 34,
+   "sentences": [
+    "Kami memindahkan pesta kebun ke Sabtu sore.",
+    "Siapa yang membawa kursi lipat?",
+    "Bus berangkat jam 7 dan harganya 12 euro.",
+    "Maya akan menelepon toko roti besok pagi.",
+    "Tolong kirim budget file sebelum makan siang."
+   ],
+   "repeats": false,
+   "count": 34
+  },
+  {
+   "id": "ar-ack",
+   "lang": "ar",
+   "spaced": true,
+   "text": "نعم، حسنا.",
+   "words": 2,
+   "sentences": [
+    "نعم، حسنا."
+   ],
+   "repeats": false,
+   "count": 2
+  },
+  {
+   "id": "ar-statement",
+   "lang": "ar",
+   "spaced": true,
+   "text": "نقلنا حفلة الحديقة إلى بعد ظهر السبت.",
+   "words": 7,
+   "sentences": [
+    "نقلنا حفلة الحديقة إلى بعد ظهر السبت."
+   ],
+   "repeats": false,
+   "count": 7
+  },
+  {
+   "id": "ar-question",
+   "lang": "ar",
+   "spaced": true,
+   "text": "من سيحضر الكراسي القابلة للطي؟",
+   "words": 5,
+   "sentences": [
+    "من سيحضر الكراسي القابلة للطي؟"
+   ],
+   "repeats": false,
+   "count": 5
+  },
+  {
+   "id": "ar-digits",
+   "lang": "ar",
+   "spaced": true,
+   "text": "تغادر الحافلة الساعة 7 وتكلف 12 يورو.",
+   "words": 7,
+   "sentences": [
+    "تغادر الحافلة الساعة 7 وتكلف 12 يورو."
+   ],
+   "repeats": false,
+   "count": 7
+  },
+  {
+   "id": "ar-name",
+   "lang": "ar",
+   "spaced": true,
+   "text": "ستتصل Maya بالمخبز صباح الغد.",
+   "words": 5,
+   "sentences": [
+    "ستتصل Maya بالمخبز صباح الغد."
+   ],
+   "repeats": false,
+   "count": 5
+  },
+  {
+   "id": "ar-mixed",
+   "lang": "ar",
+   "spaced": true,
+   "text": "أرسل budget file قبل الغداء من فضلك.",
+   "words": 7,
+   "sentences": [
+    "أرسل budget file قبل الغداء من فضلك."
+   ],
+   "repeats": false,
+   "count": 7
+  },
+  {
+   "id": "ar-emoji",
+   "lang": "ar",
+   "spaced": true,
+   "text": "نقلنا حفلة الحديقة إلى بعد ظهر السبت. 🎉",
+   "words": 7,
+   "sentences": [
+    "نقلنا حفلة الحديقة إلى بعد ظهر السبت."
+   ],
+   "repeats": false,
+   "count": 8
+  },
+  {
+   "id": "ar-two_sentences",
+   "lang": "ar",
+   "spaced": true,
+   "text": "نقلنا حفلة الحديقة إلى بعد ظهر السبت. من سيحضر الكراسي القابلة للطي؟",
+   "words": 12,
+   "sentences": [
+    "نقلنا حفلة الحديقة إلى بعد ظهر السبت.",
+    "من سيحضر الكراسي القابلة للطي؟"
+   ],
+   "repeats": false,
+   "count": 12
+  },
+  {
+   "id": "ar-three_sentences",
+   "lang": "ar",
+   "spaced": true,
+   "text": "تغادر الحافلة الساعة 7 وتكلف 12 يورو. ستتصل Maya بالمخبز صباح الغد. أرسل budget file قبل الغداء من فضلك.",
+   "words": 19,
+   "sentences": [
+    "تغادر الحافلة الساعة 7 وتكلف 12 يورو.",
+    "ستتصل Maya بالمخبز صباح الغد.",
+    "أرسل budget file قبل الغداء من فضلك."
+   ],
+   "repeats": false,
+   "count": 19
+  },
+  {
+   "id": "ar-repeated",
+   "lang": "ar",
+   "spaced": true,
+   "text": "نقلنا حفلة الحديقة إلى بعد ظهر السبت. نقلنا حفلة الحديقة إلى بعد ظهر السبت. نقلنا حفلة الحديقة إلى بعد ظهر السبت.",
+   "words": 21,
+   "sentences": [
+    "نقلنا حفلة الحديقة إلى بعد ظهر السبت.",
+    "نقلنا حفلة الحديقة إلى بعد ظهر السبت.",
+    "نقلنا حفلة الحديقة إلى بعد ظهر السبت."
+   ],
+   "repeats": true,
+   "count": 21
+  },
+  {
+   "id": "ar-short_repeat",
+   "lang": "ar",
+   "spaced": true,
+   "text": "نعم، حسنا. نعم، حسنا.",
+   "words": 4,
+   "sentences": [
+    "نعم، حسنا.",
+    "نعم، حسنا."
+   ],
+   "repeats": true,
+   "count": 4
+  },
+  {
+   "id": "ar-paragraph",
+   "lang": "ar",
+   "spaced": true,
+   "text": "نقلنا حفلة الحديقة إلى بعد ظهر السبت. من سيحضر الكراسي القابلة للطي؟ تغادر الحافلة الساعة 7 وتكلف 12 يورو. ستتصل Maya بالمخبز صباح الغد. أرسل budget file قبل الغداء من فضلك.",
+   "words": 31,
+   "sentences": [
+    "نقلنا حفلة الحديقة إلى بعد ظهر السبت.",
+    "من سيحضر الكراسي القابلة للطي؟",
+    "تغادر الحافلة الساعة 7 وتكلف 12 يورو.",
+    "ستتصل Maya بالمخبز صباح الغد.",
+    "أرسل budget file قبل الغداء من فضلك."
+   ],
+   "repeats": false,
+   "count": 31
+  },
+  {
+   "id": "he-ack",
+   "lang": "he",
+   "spaced": true,
+   "text": "כן, בסדר.",
+   "words": 2,
+   "sentences": [
+    "כן, בסדר."
+   ],
+   "repeats": false,
+   "count": 2
+  },
+  {
+   "id": "he-statement",
+   "lang": "he",
+   "spaced": true,
+   "text": "העברנו את מסיבת הגינה לשבת אחר הצהריים.",
+   "words": 7,
+   "sentences": [
+    "העברנו את מסיבת הגינה לשבת אחר הצהריים."
+   ],
+   "repeats": false,
+   "count": 7
+  },
+  {
+   "id": "he-question",
+   "lang": "he",
+   "spaced": true,
+   "text": "מי מביא את הכיסאות המתקפלים?",
+   "words": 5,
+   "sentences": [
+    "מי מביא את הכיסאות המתקפלים?"
+   ],
+   "repeats": false,
+   "count": 5
+  },
+  {
+   "id": "he-digits",
+   "lang": "he",
+   "spaced": true,
+   "text": "האוטובוס יוצא בשעה 7 ועולה 12 יורו.",
+   "words": 7,
+   "sentences": [
+    "האוטובוס יוצא בשעה 7 ועולה 12 יורו."
+   ],
+   "repeats": false,
+   "count": 7
+  },
+  {
+   "id": "he-name",
+   "lang": "he",
+   "spaced": true,
+   "text": "Maya תתקשר למאפייה מחר בבוקר.",
+   "words": 5,
+   "sentences": [
+    "Maya תתקשר למאפייה מחר בבוקר."
+   ],
+   "repeats": false,
+   "count": 5
+  },
+  {
+   "id": "he-mixed",
+   "lang": "he",
+   "spaced": true,
+   "text": "שלח בבקשה את budget file לפני הצהריים.",
+   "words": 7,
+   "sentences": [
+    "שלח בבקשה את budget file לפני הצהריים."
+   ],
+   "repeats": false,
+   "count": 7
+  },
+  {
+   "id": "he-emoji",
+   "lang": "he",
+   "spaced": true,
+   "text": "העברנו את מסיבת הגינה לשבת אחר הצהריים. 🎉",
+   "words": 7,
+   "sentences": [
+    "העברנו את מסיבת הגינה לשבת אחר הצהריים."
+   ],
+   "repeats": false,
+   "count": 8
+  },
+  {
+   "id": "he-two_sentences",
+   "lang": "he",
+   "spaced": true,
+   "text": "העברנו את מסיבת הגינה לשבת אחר הצהריים. מי מביא את הכיסאות המתקפלים?",
+   "words": 12,
+   "sentences": [
+    "העברנו את מסיבת הגינה לשבת אחר הצהריים.",
+    "מי מביא את הכיסאות המתקפלים?"
+   ],
+   "repeats": false,
+   "count": 12
+  },
+  {
+   "id": "he-three_sentences",
+   "lang": "he",
+   "spaced": true,
+   "text": "האוטובוס יוצא בשעה 7 ועולה 12 יורו. Maya תתקשר למאפייה מחר בבוקר. שלח בבקשה את budget file לפני הצהריים.",
+   "words": 19,
+   "sentences": [
+    "האוטובוס יוצא בשעה 7 ועולה 12 יורו.",
+    "Maya תתקשר למאפייה מחר בבוקר.",
+    "שלח בבקשה את budget file לפני הצהריים."
+   ],
+   "repeats": false,
+   "count": 19
+  },
+  {
+   "id": "he-repeated",
+   "lang": "he",
+   "spaced": true,
+   "text": "העברנו את מסיבת הגינה לשבת אחר הצהריים. העברנו את מסיבת הגינה לשבת אחר הצהריים. העברנו את מסיבת הגינה לשבת אחר הצהריים.",
+   "words": 21,
+   "sentences": [
+    "העברנו את מסיבת הגינה לשבת אחר הצהריים.",
+    "העברנו את מסיבת הגינה לשבת אחר הצהריים.",
+    "העברנו את מסיבת הגינה לשבת אחר הצהריים."
+   ],
+   "repeats": true,
+   "count": 21
+  },
+  {
+   "id": "he-short_repeat",
+   "lang": "he",
+   "spaced": true,
+   "text": "כן, בסדר. כן, בסדר.",
+   "words": 4,
+   "sentences": [
+    "כן, בסדר.",
+    "כן, בסדר."
+   ],
+   "repeats": true,
+   "count": 4
+  },
+  {
+   "id": "he-paragraph",
+   "lang": "he",
+   "spaced": true,
+   "text": "העברנו את מסיבת הגינה לשבת אחר הצהריים. מי מביא את הכיסאות המתקפלים? האוטובוס יוצא בשעה 7 ועולה 12 יורו. Maya תתקשר למאפייה מחר בבוקר. שלח בבקשה את budget file לפני הצהריים.",
+   "words": 31,
+   "sentences": [
+    "העברנו את מסיבת הגינה לשבת אחר הצהריים.",
+    "מי מביא את הכיסאות המתקפלים?",
+    "האוטובוס יוצא בשעה 7 ועולה 12 יורו.",
+    "Maya תתקשר למאפייה מחר בבוקר.",
+    "שלח בבקשה את budget file לפני הצהריים."
+   ],
+   "repeats": false,
+   "count": 31
+  },
+  {
+   "id": "fa-ack",
+   "lang": "fa",
+   "spaced": true,
+   "text": "بله، خوب.",
+   "words": 2,
+   "sentences": [
+    "بله، خوب."
+   ],
+   "repeats": false,
+   "count": 2
+  },
+  {
+   "id": "fa-statement",
+   "lang": "fa",
+   "spaced": true,
+   "text": "مهمانی باغ را به بعدازظهر شنبه بردیم.",
+   "words": 7,
+   "sentences": [
+    "مهمانی باغ را به بعدازظهر شنبه بردیم."
+   ],
+   "repeats": false,
+   "count": 7
+  },
+  {
+   "id": "fa-question",
+   "lang": "fa",
+   "spaced": true,
+   "text": "چه کسی صندلی‌های تاشو را می‌آورد؟",
+   "words": 6,
+   "sentences": [
+    "چه کسی صندلی‌های تاشو را می‌آورد؟"
+   ],
+   "repeats": false,
+   "count": 6
+  },
+  {
+   "id": "fa-digits",
+   "lang": "fa",
+   "spaced": true,
+   "text": "اتوبوس ساعت 7 می‌رود و 12 یورو است.",
+   "words": 8,
+   "sentences": [
+    "اتوبوس ساعت 7 می‌رود و 12 یورو است."
+   ],
+   "repeats": false,
+   "count": 8
+  },
+  {
+   "id": "fa-name",
+   "lang": "fa",
+   "spaced": true,
+   "text": "Maya فردا صبح به نانوایی زنگ می‌زند.",
+   "words": 7,
+   "sentences": [
+    "Maya فردا صبح به نانوایی زنگ می‌زند."
+   ],
+   "repeats": false,
+   "count": 7
+  },
+  {
+   "id": "fa-mixed",
+   "lang": "fa",
+   "spaced": true,
+   "text": "لطفا budget file را پیش از ناهار بفرست.",
+   "words": 8,
+   "sentences": [
+    "لطفا budget file را پیش از ناهار بفرست."
+   ],
+   "repeats": false,
+   "count": 8
+  },
+  {
+   "id": "fa-emoji",
+   "lang": "fa",
+   "spaced": true,
+   "text": "مهمانی باغ را به بعدازظهر شنبه بردیم. 🎉",
+   "words": 7,
+   "sentences": [
+    "مهمانی باغ را به بعدازظهر شنبه بردیم."
+   ],
+   "repeats": false,
+   "count": 8
+  },
+  {
+   "id": "fa-two_sentences",
+   "lang": "fa",
+   "spaced": true,
+   "text": "مهمانی باغ را به بعدازظهر شنبه بردیم. چه کسی صندلی‌های تاشو را می‌آورد؟",
+   "words": 13,
+   "sentences": [
+    "مهمانی باغ را به بعدازظهر شنبه بردیم.",
+    "چه کسی صندلی‌های تاشو را می‌آورد؟"
+   ],
+   "repeats": false,
+   "count": 13
+  },
+  {
+   "id": "fa-three_sentences",
+   "lang": "fa",
+   "spaced": true,
+   "text": "اتوبوس ساعت 7 می‌رود و 12 یورو است. Maya فردا صبح به نانوایی زنگ می‌زند. لطفا budget file را پیش از ناهار بفرست.",
+   "words": 23,
+   "sentences": [
+    "اتوبوس ساعت 7 می‌رود و 12 یورو است.",
+    "Maya فردا صبح به نانوایی زنگ می‌زند.",
+    "لطفا budget file را پیش از ناهار بفرست."
+   ],
+   "repeats": false,
+   "count": 23
+  },
+  {
+   "id": "fa-repeated",
+   "lang": "fa",
+   "spaced": true,
+   "text": "مهمانی باغ را به بعدازظهر شنبه بردیم. مهمانی باغ را به بعدازظهر شنبه بردیم. مهمانی باغ را به بعدازظهر شنبه بردیم.",
+   "words": 21,
+   "sentences": [
+    "مهمانی باغ را به بعدازظهر شنبه بردیم.",
+    "مهمانی باغ را به بعدازظهر شنبه بردیم.",
+    "مهمانی باغ را به بعدازظهر شنبه بردیم."
+   ],
+   "repeats": true,
+   "count": 21
+  },
+  {
+   "id": "fa-short_repeat",
+   "lang": "fa",
+   "spaced": true,
+   "text": "بله، خوب. بله، خوب.",
+   "words": 4,
+   "sentences": [
+    "بله، خوب.",
+    "بله، خوب."
+   ],
+   "repeats": true,
+   "count": 4
+  },
+  {
+   "id": "fa-paragraph",
+   "lang": "fa",
+   "spaced": true,
+   "text": "مهمانی باغ را به بعدازظهر شنبه بردیم. چه کسی صندلی‌های تاشو را می‌آورد؟ اتوبوس ساعت 7 می‌رود و 12 یورو است. Maya فردا صبح به نانوایی زنگ می‌زند. لطفا budget file را پیش از ناهار بفرست.",
+   "words": 36,
+   "sentences": [
+    "مهمانی باغ را به بعدازظهر شنبه بردیم.",
+    "چه کسی صندلی‌های تاشو را می‌آورد؟",
+    "اتوبوس ساعت 7 می‌رود و 12 یورو است.",
+    "Maya فردا صبح به نانوایی زنگ می‌زند.",
+    "لطفا budget file را پیش از ناهار بفرست."
+   ],
+   "repeats": false,
+   "count": 36
+  },
+  {
+   "id": "hi-ack",
+   "lang": "hi",
+   "spaced": true,
+   "text": "हाँ, ठीक।",
+   "words": 2,
+   "sentences": [
+    "हाँ, ठीक।"
+   ],
+   "repeats": false,
+   "count": 2
+  },
+  {
+   "id": "hi-statement",
+   "lang": "hi",
+   "spaced": true,
+   "text": "हमने बगीचे की दावत शनिवार दोपहर को रख दी है।",
+   "words": 10,
+   "sentences": [
+    "हमने बगीचे की दावत शनिवार दोपहर को रख दी है।"
+   ],
+   "repeats": false,
+   "count": 10
+  },
+  {
+   "id": "hi-question",
+   "lang": "hi",
+   "spaced": true,
+   "text": "मुड़ने वाली कुर्सियाँ कौन ला रहा है?",
+   "words": 7,
+   "sentences": [
+    "मुड़ने वाली कुर्सियाँ कौन ला रहा है?"
+   ],
+   "repeats": false,
+   "count": 7
+  },
+  {
+   "id": "hi-digits",
+   "lang": "hi",
+   "spaced": true,
+   "text": "बस 7 बजे निकलती है और 12 यूरो लगते हैं।",
+   "words": 10,
+   "sentences": [
+    "बस 7 बजे निकलती है और 12 यूरो लगते हैं।"
+   ],
+   "repeats": false,
+   "count": 10
+  },
+  {
+   "id": "hi-name",
+   "lang": "hi",
+   "spaced": true,
+   "text": "Maya कल सुबह बेकरी को फ़ोन करेगी।",
+   "words": 7,
+   "sentences": [
+    "Maya कल सुबह बेकरी को फ़ोन करेगी।"
+   ],
+   "repeats": false,
+   "count": 7
+  },
+  {
+   "id": "hi-mixed",
+   "lang": "hi",
+   "spaced": true,
+   "text": "कृपया budget file दोपहर के खाने से पहले भेजो।",
+   "words": 9,
+   "sentences": [
+    "कृपया budget file दोपहर के खाने से पहले भेजो।"
+   ],
+   "repeats": false,
+   "count": 9
+  },
+  {
+   "id": "hi-emoji",
+   "lang": "hi",
+   "spaced": true,
+   "text": "हमने बगीचे की दावत शनिवार दोपहर को रख दी है। 🎉",
+   "words": 10,
+   "sentences": [
+    "हमने बगीचे की दावत शनिवार दोपहर को रख दी है।"
+   ],
+   "repeats": false,
+   "count": 11
+  },
+  {
+   "id": "hi-two_sentences",
+   "lang": "hi",
+   "spaced": true,
+   "text": "हमने बगीचे की दावत शनिवार दोपहर को रख दी है। मुड़ने वाली कुर्सियाँ कौन ला रहा है?",
+   "words": 17,
+   "sentences": [
+    "हमने बगीचे की दावत शनिवार दोपहर को रख दी है।",
+    "मुड़ने वाली कुर्सियाँ कौन ला रहा है?"
+   ],
+   "repeats": false,
+   "count": 17
+  },
+  {
+   "id": "hi-three_sentences",
+   "lang": "hi",
+   "spaced": true,
+   "text": "बस 7 बजे निकलती है और 12 यूरो लगते हैं। Maya कल सुबह बेकरी को फ़ोन करेगी। कृपया budget file दोपहर के खाने से पहले भेजो।",
+   "words": 26,
+   "sentences": [
+    "बस 7 बजे निकलती है और 12 यूरो लगते हैं।",
+    "Maya कल सुबह बेकरी को फ़ोन करेगी।",
+    "कृपया budget file दोपहर के खाने से पहले भेजो।"
+   ],
+   "repeats": false,
+   "count": 26
+  },
+  {
+   "id": "hi-repeated",
+   "lang": "hi",
+   "spaced": true,
+   "text": "हमने बगीचे की दावत शनिवार दोपहर को रख दी है। हमने बगीचे की दावत शनिवार दोपहर को रख दी है। हमने बगीचे की दावत शनिवार दोपहर को रख दी है।",
+   "words": 30,
+   "sentences": [
+    "हमने बगीचे की दावत शनिवार दोपहर को रख दी है।",
+    "हमने बगीचे की दावत शनिवार दोपहर को रख दी है।",
+    "हमने बगीचे की दावत शनिवार दोपहर को रख दी है।"
+   ],
+   "repeats": true,
+   "count": 30
+  },
+  {
+   "id": "hi-short_repeat",
+   "lang": "hi",
+   "spaced": true,
+   "text": "हाँ, ठीक। हाँ, ठीक।",
+   "words": 4,
+   "sentences": [
+    "हाँ, ठीक।",
+    "हाँ, ठीक।"
+   ],
+   "repeats": true,
+   "count": 4
+  },
+  {
+   "id": "hi-paragraph",
+   "lang": "hi",
+   "spaced": true,
+   "text": "हमने बगीचे की दावत शनिवार दोपहर को रख दी है। मुड़ने वाली कुर्सियाँ कौन ला रहा है? बस 7 बजे निकलती है और 12 यूरो लगते हैं। Maya कल सुबह बेकरी को फ़ोन करेगी। कृपया budget file दोपहर के खाने से पहले भेजो।",
+   "words": 43,
+   "sentences": [
+    "हमने बगीचे की दावत शनिवार दोपहर को रख दी है।",
+    "मुड़ने वाली कुर्सियाँ कौन ला रहा है?",
+    "बस 7 बजे निकलती है और 12 यूरो लगते हैं।",
+    "Maya कल सुबह बेकरी को फ़ोन करेगी।",
+    "कृपया budget file दोपहर के खाने से पहले भेजो।"
+   ],
+   "repeats": false,
+   "count": 43
+  },
+  {
+   "id": "bn-ack",
+   "lang": "bn",
+   "spaced": true,
+   "text": "হ্যাঁ, ঠিক।",
+   "words": 2,
+   "sentences": [
+    "হ্যাঁ, ঠিক।"
+   ],
+   "repeats": false,
+   "count": 2
+  },
+  {
+   "id": "bn-statement",
+   "lang": "bn",
+   "spaced": true,
+   "text": "আমরা বাগানের অনুষ্ঠান শনিবার বিকেলে সরিয়ে নিয়েছি।",
+   "words": 7,
+   "sentences": [
+    "আমরা বাগানের অনুষ্ঠান শনিবার বিকেলে সরিয়ে নিয়েছি।"
+   ],
+   "repeats": false,
+   "count": 7
+  },
+  {
+   "id": "bn-question",
+   "lang": "bn",
+   "spaced": true,
+   "text": "ভাঁজ করা চেয়ার কে আনছে?",
+   "words": 5,
+   "sentences": [
+    "ভাঁজ করা চেয়ার কে আনছে?"
+   ],
+   "repeats": false,
+   "count": 5
+  },
+  {
+   "id": "bn-digits",
+   "lang": "bn",
+   "spaced": true,
+   "text": "বাস 7 টায় ছাড়ে আর ভাড়া 12 ইউরো।",
+   "words": 8,
+   "sentences": [
+    "বাস 7 টায় ছাড়ে আর ভাড়া 12 ইউরো।"
+   ],
+   "repeats": false,
+   "count": 8
+  },
+  {
+   "id": "bn-name",
+   "lang": "bn",
+   "spaced": true,
+   "text": "Maya কাল সকালে বেকারিতে ফোন করবে।",
+   "words": 6,
+   "sentences": [
+    "Maya কাল সকালে বেকারিতে ফোন করবে।"
+   ],
+   "repeats": false,
+   "count": 6
+  },
+  {
+   "id": "bn-mixed",
+   "lang": "bn",
+   "spaced": true,
+   "text": "দয়া করে budget file দুপুরের আগে পাঠাও।",
+   "words": 7,
+   "sentences": [
+    "দয়া করে budget file দুপুরের আগে পাঠাও।"
+   ],
+   "repeats": false,
+   "count": 7
+  },
+  {
+   "id": "bn-emoji",
+   "lang": "bn",
+   "spaced": true,
+   "text": "আমরা বাগানের অনুষ্ঠান শনিবার বিকেলে সরিয়ে নিয়েছি। 🎉",
+   "words": 7,
+   "sentences": [
+    "আমরা বাগানের অনুষ্ঠান শনিবার বিকেলে সরিয়ে নিয়েছি।"
+   ],
+   "repeats": false,
+   "count": 8
+  },
+  {
+   "id": "bn-two_sentences",
+   "lang": "bn",
+   "spaced": true,
+   "text": "আমরা বাগানের অনুষ্ঠান শনিবার বিকেলে সরিয়ে নিয়েছি। ভাঁজ করা চেয়ার কে আনছে?",
+   "words": 12,
+   "sentences": [
+    "আমরা বাগানের অনুষ্ঠান শনিবার বিকেলে সরিয়ে নিয়েছি।",
+    "ভাঁজ করা চেয়ার কে আনছে?"
+   ],
+   "repeats": false,
+   "count": 12
+  },
+  {
+   "id": "bn-three_sentences",
+   "lang": "bn",
+   "spaced": true,
+   "text": "বাস 7 টায় ছাড়ে আর ভাড়া 12 ইউরো। Maya কাল সকালে বেকারিতে ফোন করবে। দয়া করে budget file দুপুরের আগে পাঠাও।",
+   "words": 21,
+   "sentences": [
+    "বাস 7 টায় ছাড়ে আর ভাড়া 12 ইউরো।",
+    "Maya কাল সকালে বেকারিতে ফোন করবে।",
+    "দয়া করে budget file দুপুরের আগে পাঠাও।"
+   ],
+   "repeats": false,
+   "count": 21
+  },
+  {
+   "id": "bn-repeated",
+   "lang": "bn",
+   "spaced": true,
+   "text": "আমরা বাগানের অনুষ্ঠান শনিবার বিকেলে সরিয়ে নিয়েছি। আমরা বাগানের অনুষ্ঠান শনিবার বিকেলে সরিয়ে নিয়েছি। আমরা বাগানের অনুষ্ঠান শনিবার বিকেলে সরিয়ে নিয়েছি।",
+   "words": 21,
+   "sentences": [
+    "আমরা বাগানের অনুষ্ঠান শনিবার বিকেলে সরিয়ে নিয়েছি।",
+    "আমরা বাগানের অনুষ্ঠান শনিবার বিকেলে সরিয়ে নিয়েছি।",
+    "আমরা বাগানের অনুষ্ঠান শনিবার বিকেলে সরিয়ে নিয়েছি।"
+   ],
+   "repeats": true,
+   "count": 21
+  },
+  {
+   "id": "bn-short_repeat",
+   "lang": "bn",
+   "spaced": true,
+   "text": "হ্যাঁ, ঠিক। হ্যাঁ, ঠিক।",
+   "words": 4,
+   "sentences": [
+    "হ্যাঁ, ঠিক।",
+    "হ্যাঁ, ঠিক।"
+   ],
+   "repeats": true,
+   "count": 4
+  },
+  {
+   "id": "bn-paragraph",
+   "lang": "bn",
+   "spaced": true,
+   "text": "আমরা বাগানের অনুষ্ঠান শনিবার বিকেলে সরিয়ে নিয়েছি। ভাঁজ করা চেয়ার কে আনছে? বাস 7 টায় ছাড়ে আর ভাড়া 12 ইউরো। Maya কাল সকালে বেকারিতে ফোন করবে। দয়া করে budget file দুপুরের আগে পাঠাও।",
+   "words": 33,
+   "sentences": [
+    "আমরা বাগানের অনুষ্ঠান শনিবার বিকেলে সরিয়ে নিয়েছি।",
+    "ভাঁজ করা চেয়ার কে আনছে?",
+    "বাস 7 টায় ছাড়ে আর ভাড়া 12 ইউরো।",
+    "Maya কাল সকালে বেকারিতে ফোন করবে।",
+    "দয়া করে budget file দুপুরের আগে পাঠাও।"
+   ],
+   "repeats": false,
+   "count": 33
+  },
+  {
+   "id": "ta-ack",
+   "lang": "ta",
+   "spaced": true,
+   "text": "ஆம், சரி.",
+   "words": 2,
+   "sentences": [
+    "ஆம், சரி."
+   ],
+   "repeats": false,
+   "count": 2
+  },
+  {
+   "id": "ta-statement",
+   "lang": "ta",
+   "spaced": true,
+   "text": "தோட்ட விருந்தை சனிக்கிழமை மாலைக்கு மாற்றினோம்.",
+   "words": 5,
+   "sentences": [
+    "தோட்ட விருந்தை சனிக்கிழமை மாலைக்கு மாற்றினோம்."
+   ],
+   "repeats": false,
+   "count": 5
+  },
+  {
+   "id": "ta-question",
+   "lang": "ta",
+   "spaced": true,
+   "text": "மடக்கு நாற்காலிகளை யார் கொண்டு வருகிறார்கள்?",
+   "words": 5,
+   "sentences": [
+    "மடக்கு நாற்காலிகளை யார் கொண்டு வருகிறார்கள்?"
+   ],
+   "repeats": false,
+   "count": 5
+  },
+  {
+   "id": "ta-digits",
+   "lang": "ta",
+   "spaced": true,
+   "text": "பேருந்து 7 மணிக்கு புறப்படும், கட்டணம் 12 யூரோ.",
+   "words": 7,
+   "sentences": [
+    "பேருந்து 7 மணிக்கு புறப்படும், கட்டணம் 12 யூரோ."
+   ],
+   "repeats": false,
+   "count": 7
+  },
+  {
+   "id": "ta-name",
+   "lang": "ta",
+   "spaced": true,
+   "text": "Maya நாளை காலை பேக்கரியை அழைப்பாள்.",
+   "words": 5,
+   "sentences": [
+    "Maya நாளை காலை பேக்கரியை அழைப்பாள்."
+   ],
+   "repeats": false,
+   "count": 5
+  },
+  {
+   "id": "ta-mixed",
+   "lang": "ta",
+   "spaced": true,
+   "text": "மதிய உணவுக்கு முன் budget file அனுப்பு.",
+   "words": 6,
+   "sentences": [
+    "மதிய உணவுக்கு முன் budget file அனுப்பு."
+   ],
+   "repeats": false,
+   "count": 6
+  },
+  {
+   "id": "ta-emoji",
+   "lang": "ta",
+   "spaced": true,
+   "text": "தோட்ட விருந்தை சனிக்கிழமை மாலைக்கு மாற்றினோம். 🎉",
+   "words": 5,
+   "sentences": [
+    "தோட்ட விருந்தை சனிக்கிழமை மாலைக்கு மாற்றினோம்."
+   ],
+   "repeats": false,
+   "count": 6
+  },
+  {
+   "id": "ta-two_sentences",
+   "lang": "ta",
+   "spaced": true,
+   "text": "தோட்ட விருந்தை சனிக்கிழமை மாலைக்கு மாற்றினோம். மடக்கு நாற்காலிகளை யார் கொண்டு வருகிறார்கள்?",
+   "words": 10,
+   "sentences": [
+    "தோட்ட விருந்தை சனிக்கிழமை மாலைக்கு மாற்றினோம்.",
+    "மடக்கு நாற்காலிகளை யார் கொண்டு வருகிறார்கள்?"
+   ],
+   "repeats": false,
+   "count": 10
+  },
+  {
+   "id": "ta-three_sentences",
+   "lang": "ta",
+   "spaced": true,
+   "text": "பேருந்து 7 மணிக்கு புறப்படும், கட்டணம் 12 யூரோ. Maya நாளை காலை பேக்கரியை அழைப்பாள். மதிய உணவுக்கு முன் budget file அனுப்பு.",
+   "words": 18,
+   "sentences": [
+    "பேருந்து 7 மணிக்கு புறப்படும், கட்டணம் 12 யூரோ.",
+    "Maya நாளை காலை பேக்கரியை அழைப்பாள்.",
+    "மதிய உணவுக்கு முன் budget file அனுப்பு."
+   ],
+   "repeats": false,
+   "count": 18
+  },
+  {
+   "id": "ta-repeated",
+   "lang": "ta",
+   "spaced": true,
+   "text": "தோட்ட விருந்தை சனிக்கிழமை மாலைக்கு மாற்றினோம். தோட்ட விருந்தை சனிக்கிழமை மாலைக்கு மாற்றினோம். தோட்ட விருந்தை சனிக்கிழமை மாலைக்கு மாற்றினோம்.",
+   "words": 15,
+   "sentences": [
+    "தோட்ட விருந்தை சனிக்கிழமை மாலைக்கு மாற்றினோம்.",
+    "தோட்ட விருந்தை சனிக்கிழமை மாலைக்கு மாற்றினோம்.",
+    "தோட்ட விருந்தை சனிக்கிழமை மாலைக்கு மாற்றினோம்."
+   ],
+   "repeats": true,
+   "count": 15
+  },
+  {
+   "id": "ta-short_repeat",
+   "lang": "ta",
+   "spaced": true,
+   "text": "ஆம், சரி. ஆம், சரி.",
+   "words": 4,
+   "sentences": [
+    "ஆம், சரி.",
+    "ஆம், சரி."
+   ],
+   "repeats": true,
+   "count": 4
+  },
+  {
+   "id": "ta-paragraph",
+   "lang": "ta",
+   "spaced": true,
+   "text": "தோட்ட விருந்தை சனிக்கிழமை மாலைக்கு மாற்றினோம். மடக்கு நாற்காலிகளை யார் கொண்டு வருகிறார்கள்? பேருந்து 7 மணிக்கு புறப்படும், கட்டணம் 12 யூரோ. Maya நாளை காலை பேக்கரியை அழைப்பாள். மதிய உணவுக்கு முன் budget file அனுப்பு.",
+   "words": 28,
+   "sentences": [
+    "தோட்ட விருந்தை சனிக்கிழமை மாலைக்கு மாற்றினோம்.",
+    "மடக்கு நாற்காலிகளை யார் கொண்டு வருகிறார்கள்?",
+    "பேருந்து 7 மணிக்கு புறப்படும், கட்டணம் 12 யூரோ.",
+    "Maya நாளை காலை பேக்கரியை அழைப்பாள்.",
+    "மதிய உணவுக்கு முன் budget file அனுப்பு."
+   ],
+   "repeats": false,
+   "count": 28
+  },
+  {
+   "id": "ko-ack",
+   "lang": "ko",
+   "spaced": true,
+   "text": "네, 좋아요.",
+   "words": 2,
+   "sentences": [
+    "네, 좋아요."
+   ],
+   "repeats": false,
+   "count": 4
+  },
+  {
+   "id": "ko-statement",
+   "lang": "ko",
+   "spaced": true,
+   "text": "우리는 정원 파티를 토요일 오후로 옮겼어요.",
+   "words": 6,
+   "sentences": [
+    "우리는 정원 파티를 토요일 오후로 옮겼어요."
+   ],
+   "repeats": false,
+   "count": 18
+  },
+  {
+   "id": "ko-question",
+   "lang": "ko",
+   "spaced": true,
+   "text": "접이식 의자는 누가 가져오나요?",
+   "words": 4,
+   "sentences": [
+    "접이식 의자는 누가 가져오나요?"
+   ],
+   "repeats": false,
+   "count": 13
+  },
+  {
+   "id": "ko-digits",
+   "lang": "ko",
+   "spaced": true,
+   "text": "버스는 7 시에 떠나고 요금은 12 유로예요.",
+   "words": 7,
+   "sentences": [
+    "버스는 7 시에 떠나고 요금은 12 유로예요."
+   ],
+   "repeats": false,
+   "count": 17
+  },
+  {
+   "id": "ko-name",
+   "lang": "ko",
+   "spaced": true,
+   "text": "Maya 씨가 내일 아침 빵집에 전화할 거예요.",
+   "words": 7,
+   "sentences": [
+    "Maya 씨가 내일 아침 빵집에 전화할 거예요."
+   ],
+   "repeats": false,
+   "count": 16
+  },
+  {
+   "id": "ko-mixed",
+   "lang": "ko",
+   "spaced": true,
+   "text": "점심 전에 budget file 보내 주세요.",
+   "words": 6,
+   "sentences": [
+    "점심 전에 budget file 보내 주세요."
+   ],
+   "repeats": false,
+   "count": 11
+  },
+  {
+   "id": "ko-emoji",
+   "lang": "ko",
+   "spaced": true,
+   "text": "우리는 정원 파티를 토요일 오후로 옮겼어요. 🎉",
+   "words": 6,
+   "sentences": [
+    "우리는 정원 파티를 토요일 오후로 옮겼어요."
+   ],
+   "repeats": false,
+   "count": 19
+  },
+  {
+   "id": "ko-two_sentences",
+   "lang": "ko",
+   "spaced": true,
+   "text": "우리는 정원 파티를 토요일 오후로 옮겼어요. 접이식 의자는 누가 가져오나요?",
+   "words": 10,
+   "sentences": [
+    "우리는 정원 파티를 토요일 오후로 옮겼어요.",
+    "접이식 의자는 누가 가져오나요?"
+   ],
+   "repeats": false,
+   "count": 31
+  },
+  {
+   "id": "ko-three_sentences",
+   "lang": "ko",
+   "spaced": true,
+   "text": "버스는 7 시에 떠나고 요금은 12 유로예요. Maya 씨가 내일 아침 빵집에 전화할 거예요. 점심 전에 budget file 보내 주세요.",
+   "words": 20,
+   "sentences": [
+    "버스는 7 시에 떠나고 요금은 12 유로예요.",
+    "Maya 씨가 내일 아침 빵집에 전화할 거예요.",
+    "점심 전에 budget file 보내 주세요."
+   ],
+   "repeats": false,
+   "count": 44
+  },
+  {
+   "id": "ko-repeated",
+   "lang": "ko",
+   "spaced": true,
+   "text": "우리는 정원 파티를 토요일 오후로 옮겼어요. 우리는 정원 파티를 토요일 오후로 옮겼어요. 우리는 정원 파티를 토요일 오후로 옮겼어요.",
+   "words": 18,
+   "sentences": [
+    "우리는 정원 파티를 토요일 오후로 옮겼어요.",
+    "우리는 정원 파티를 토요일 오후로 옮겼어요.",
+    "우리는 정원 파티를 토요일 오후로 옮겼어요."
+   ],
+   "repeats": true,
+   "count": 54
+  },
+  {
+   "id": "ko-short_repeat",
+   "lang": "ko",
+   "spaced": true,
+   "text": "네, 좋아요. 네, 좋아요.",
+   "words": 4,
+   "sentences": [
+    "네, 좋아요.",
+    "네, 좋아요."
+   ],
+   "repeats": true,
+   "count": 8
+  },
+  {
+   "id": "ko-paragraph",
+   "lang": "ko",
+   "spaced": true,
+   "text": "우리는 정원 파티를 토요일 오후로 옮겼어요. 접이식 의자는 누가 가져오나요? 버스는 7 시에 떠나고 요금은 12 유로예요. Maya 씨가 내일 아침 빵집에 전화할 거예요. 점심 전에 budget file 보내 주세요.",
+   "words": 30,
+   "sentences": [
+    "우리는 정원 파티를 토요일 오후로 옮겼어요.",
+    "접이식 의자는 누가 가져오나요?",
+    "버스는 7 시에 떠나고 요금은 12 유로예요.",
+    "Maya 씨가 내일 아침 빵집에 전화할 거예요.",
+    "점심 전에 budget file 보내 주세요."
+   ],
+   "repeats": false,
+   "count": 75
+  },
+  {
+   "id": "zh-ack",
+   "lang": "zh",
+   "spaced": false,
+   "text": "好的。",
+   "words": 1,
+   "sentences": [
+    "好的。"
+   ],
+   "repeats": false,
+   "count": 2
+  },
+  {
+   "id": "zh-statement",
+   "lang": "zh",
+   "spaced": false,
+   "text": "我们把花园聚会改到星期六下午。",
+   "words": 7,
+   "sentences": [
+    "我们把花园聚会改到星期六下午。"
+   ],
+   "repeats": false,
+   "count": 14
+  },
+  {
+   "id": "zh-question",
+   "lang": "zh",
+   "spaced": false,
+   "text": "谁带折叠椅子？",
+   "words": 4,
+   "sentences": [
+    "谁带折叠椅子？"
+   ],
+   "repeats": false,
+   "count": 6
+  },
+  {
+   "id": "zh-digits",
+   "lang": "zh",
+   "spaced": false,
+   "text": "公交车7点出发，票价12欧元。",
+   "words": 7,
+   "sentences": [
+    "公交车7点出发，票价12欧元。"
+   ],
+   "repeats": false,
+   "count": 12
+  },
+  {
+   "id": "zh-name",
+   "lang": "zh",
+   "spaced": false,
+   "text": "Maya明天早上给面包店打电话。",
+   "words": 6,
+   "sentences": [
+    "Maya明天早上给面包店打电话。"
+   ],
+   "repeats": false,
+   "count": 12
+  },
+  {
+   "id": "zh-mixed",
+   "lang": "zh",
+   "spaced": false,
+   "text": "请在午饭前发送budget file。",
+   "words": 7,
+   "sentences": [
+    "请在午饭前发送budget file。"
+   ],
+   "repeats": false,
+   "count": 9
+  },
+  {
+   "id": "zh-emoji",
+   "lang": "zh",
+   "spaced": false,
+   "text": "我们把花园聚会改到星期六下午。 🎉",
+   "words": 7,
+   "sentences": [
+    "我们把花园聚会改到星期六下午。"
+   ],
+   "repeats": false,
+   "count": 15
+  },
+  {
+   "id": "zh-two_sentences",
+   "lang": "zh",
+   "spaced": false,
+   "text": "我们把花园聚会改到星期六下午。谁带折叠椅子？",
+   "words": 11,
+   "sentences": [
+    "我们把花园聚会改到星期六下午。",
+    "谁带折叠椅子？"
+   ],
+   "repeats": false,
+   "count": 20
+  },
+  {
+   "id": "zh-three_sentences",
+   "lang": "zh",
+   "spaced": false,
+   "text": "公交车7点出发，票价12欧元。Maya明天早上给面包店打电话。请在午饭前发送budget file。",
+   "words": 20,
+   "sentences": [
+    "公交车7点出发，票价12欧元。",
+    "Maya明天早上给面包店打电话。",
+    "请在午饭前发送budget file。"
+   ],
+   "repeats": false,
+   "count": 33
+  },
+  {
+   "id": "zh-repeated",
+   "lang": "zh",
+   "spaced": false,
+   "text": "我们把花园聚会改到星期六下午。我们把花园聚会改到星期六下午。我们把花园聚会改到星期六下午。",
+   "words": 21,
+   "sentences": [
+    "我们把花园聚会改到星期六下午。",
+    "我们把花园聚会改到星期六下午。",
+    "我们把花园聚会改到星期六下午。"
+   ],
+   "repeats": true,
+   "count": 42
+  },
+  {
+   "id": "zh-short_repeat",
+   "lang": "zh",
+   "spaced": false,
+   "text": "好的。好的。",
+   "words": 2,
+   "sentences": [
+    "好的。",
+    "好的。"
+   ],
+   "repeats": true,
+   "count": 4
+  },
+  {
+   "id": "zh-paragraph",
+   "lang": "zh",
+   "spaced": false,
+   "text": "我们把花园聚会改到星期六下午。谁带折叠椅子？公交车7点出发，票价12欧元。Maya明天早上给面包店打电话。请在午饭前发送budget file。",
+   "words": 31,
+   "sentences": [
+    "我们把花园聚会改到星期六下午。",
+    "谁带折叠椅子？",
+    "公交车7点出发，票价12欧元。",
+    "Maya明天早上给面包店打电话。",
+    "请在午饭前发送budget file。"
+   ],
+   "repeats": false,
+   "count": 53
+  },
+  {
+   "id": "ja-ack",
+   "lang": "ja",
+   "spaced": false,
+   "text": "はい。",
+   "words": 1,
+   "sentences": [
+    "はい。"
+   ],
+   "repeats": false,
+   "count": 2
+  },
+  {
+   "id": "ja-statement",
+   "lang": "ja",
+   "spaced": false,
+   "text": "庭のパーティーを土曜日の午後に変えました。",
+   "words": 9,
+   "sentences": [
+    "庭のパーティーを土曜日の午後に変えました。"
+   ],
+   "repeats": false,
+   "count": 20
+  },
+  {
+   "id": "ja-question",
+   "lang": "ja",
+   "spaced": false,
+   "text": "折りたたみ椅子は誰が持ってきますか？",
+   "words": 7,
+   "sentences": [
+    "折りたたみ椅子は誰が持ってきますか？"
+   ],
+   "repeats": false,
+   "count": 17
+  },
+  {
+   "id": "ja-digits",
+   "lang": "ja",
+   "spaced": false,
+   "text": "バスは7時に出て、料金は12ユーロです。",
+   "words": 11,
+   "sentences": [
+    "バスは7時に出て、料金は12ユーロです。"
+   ],
+   "repeats": false,
+   "count": 17
+  },
+  {
+   "id": "ja-name",
+   "lang": "ja",
+   "spaced": false,
+   "text": "Mayaさんが明日の朝パン屋に電話します。",
+   "words": 10,
+   "sentences": [
+    "Mayaさんが明日の朝パン屋に電話します。"
+   ],
+   "repeats": false,
+   "count": 17
+  },
+  {
+   "id": "ja-mixed",
+   "lang": "ja",
+   "spaced": false,
+   "text": "昼食の前にbudget fileを送ってください。",
+   "words": 9,
+   "sentences": [
+    "昼食の前にbudget fileを送ってください。"
+   ],
+   "repeats": false,
+   "count": 15
+  },
+  {
+   "id": "ja-emoji",
+   "lang": "ja",
+   "spaced": false,
+   "text": "庭のパーティーを土曜日の午後に変えました。 🎉",
+   "words": 9,
+   "sentences": [
+    "庭のパーティーを土曜日の午後に変えました。"
+   ],
+   "repeats": false,
+   "count": 21
+  },
+  {
+   "id": "ja-two_sentences",
+   "lang": "ja",
+   "spaced": false,
+   "text": "庭のパーティーを土曜日の午後に変えました。折りたたみ椅子は誰が持ってきますか？",
+   "words": 16,
+   "sentences": [
+    "庭のパーティーを土曜日の午後に変えました。",
+    "折りたたみ椅子は誰が持ってきますか？"
+   ],
+   "repeats": false,
+   "count": 37
+  },
+  {
+   "id": "ja-three_sentences",
+   "lang": "ja",
+   "spaced": false,
+   "text": "バスは7時に出て、料金は12ユーロです。Mayaさんが明日の朝パン屋に電話します。昼食の前にbudget fileを送ってください。",
+   "words": 30,
+   "sentences": [
+    "バスは7時に出て、料金は12ユーロです。",
+    "Mayaさんが明日の朝パン屋に電話します。",
+    "昼食の前にbudget fileを送ってください。"
+   ],
+   "repeats": false,
+   "count": 49
+  },
+  {
+   "id": "ja-repeated",
+   "lang": "ja",
+   "spaced": false,
+   "text": "庭のパーティーを土曜日の午後に変えました。庭のパーティーを土曜日の午後に変えました。庭のパーティーを土曜日の午後に変えました。",
+   "words": 27,
+   "sentences": [
+    "庭のパーティーを土曜日の午後に変えました。",
+    "庭のパーティーを土曜日の午後に変えました。",
+    "庭のパーティーを土曜日の午後に変えました。"
+   ],
+   "repeats": true,
+   "count": 60
+  },
+  {
+   "id": "ja-short_repeat",
+   "lang": "ja",
+   "spaced": false,
+   "text": "はい。はい。",
+   "words": 2,
+   "sentences": [
+    "はい。",
+    "はい。"
+   ],
+   "repeats": true,
+   "count": 4
+  },
+  {
+   "id": "ja-paragraph",
+   "lang": "ja",
+   "spaced": false,
+   "text": "庭のパーティーを土曜日の午後に変えました。折りたたみ椅子は誰が持ってきますか？バスは7時に出て、料金は12ユーロです。Mayaさんが明日の朝パン屋に電話します。昼食の前にbudget fileを送ってください。",
+   "words": 46,
+   "sentences": [
+    "庭のパーティーを土曜日の午後に変えました。",
+    "折りたたみ椅子は誰が持ってきますか？",
+    "バスは7時に出て、料金は12ユーロです。",
+    "Mayaさんが明日の朝パン屋に電話します。",
+    "昼食の前にbudget fileを送ってください。"
+   ],
+   "repeats": false,
+   "count": 86
+  },
+  {
+   "id": "th-ack",
+   "lang": "th",
+   "spaced": false,
+   "text": "ใช่",
+   "words": 1,
+   "sentences": [
+    "ใช่"
+   ],
+   "repeats": false,
+   "count": 2
+  },
+  {
+   "id": "th-statement",
+   "lang": "th",
+   "spaced": false,
+   "text": "เราย้ายงานเลี้ยงในสวนไปบ่ายวันเสาร์",
+   "words": 10,
+   "sentences": [
+    "เราย้ายงานเลี้ยงในสวนไปบ่ายวันเสาร์"
+   ],
+   "repeats": false,
+   "count": 29
+  },
+  {
+   "id": "th-question",
+   "lang": "th",
+   "spaced": false,
+   "text": "ใครจะเอาเก้าอี้พับมา?",
+   "words": 6,
+   "sentences": [
+    "ใครจะเอาเก้าอี้พับมา?"
+   ],
+   "repeats": false,
+   "count": 16
+  },
+  {
+   "id": "th-digits",
+   "lang": "th",
+   "spaced": false,
+   "text": "รถบัสออก 7 โมงและราคา 12 ยูโร",
+   "words": 8,
+   "sentences": [
+    "รถบัสออก 7 โมงและราคา 12 ยูโร"
+   ],
+   "repeats": false,
+   "count": 22
+  },
+  {
+   "id": "th-name",
+   "lang": "th",
+   "spaced": false,
+   "text": "Maya จะโทรหาร้านขนมปังพรุ่งนี้เช้า",
+   "words": 8,
+   "sentences": [
+    "Maya จะโทรหาร้านขนมปังพรุ่งนี้เช้า"
+   ],
+   "repeats": false,
+   "count": 23
+  },
+  {
+   "id": "th-mixed",
+   "lang": "th",
+   "spaced": false,
+   "text": "ช่วยส่ง budget file ก่อนอาหารกลางวัน",
+   "words": 7,
+   "sentences": [
+    "ช่วยส่ง budget file ก่อนอาหารกลางวัน"
+   ],
+   "repeats": false,
+   "count": 21
+  },
+  {
+   "id": "th-emoji",
+   "lang": "th",
+   "spaced": false,
+   "text": "เราย้ายงานเลี้ยงในสวนไปบ่ายวันเสาร์ 🎉",
+   "words": 10,
+   "sentences": [
+    "เราย้ายงานเลี้ยงในสวนไปบ่ายวันเสาร์"
+   ],
+   "repeats": false,
+   "count": 30
+  },
+  {
+   "id": "th-two_sentences",
+   "lang": "th",
+   "spaced": false,
+   "text": "เราย้ายงานเลี้ยงในสวนไปบ่ายวันเสาร์ ใครจะเอาเก้าอี้พับมา?",
+   "words": 16,
+   "sentences": [
+    "เราย้ายงานเลี้ยงในสวนไปบ่ายวันเสาร์",
+    "ใครจะเอาเก้าอี้พับมา?"
+   ],
+   "repeats": false,
+   "count": 45
+  },
+  {
+   "id": "th-three_sentences",
+   "lang": "th",
+   "spaced": false,
+   "text": "รถบัสออก 7 โมงและราคา 12 ยูโร Maya จะโทรหาร้านขนมปังพรุ่งนี้เช้า ช่วยส่ง budget file ก่อนอาหารกลางวัน",
+   "words": 23,
+   "sentences": [
+    "รถบัสออก 7 โมงและราคา 12 ยูโร",
+    "Maya จะโทรหาร้านขนมปังพรุ่งนี้เช้า",
+    "ช่วยส่ง budget file ก่อนอาหารกลางวัน"
+   ],
+   "repeats": false,
+   "count": 66
+  },
+  {
+   "id": "th-repeated",
+   "lang": "th",
+   "spaced": false,
+   "text": "เราย้ายงานเลี้ยงในสวนไปบ่ายวันเสาร์ เราย้ายงานเลี้ยงในสวนไปบ่ายวันเสาร์ เราย้ายงานเลี้ยงในสวนไปบ่ายวันเสาร์",
+   "words": 30,
+   "sentences": [
+    "เราย้ายงานเลี้ยงในสวนไปบ่ายวันเสาร์",
+    "เราย้ายงานเลี้ยงในสวนไปบ่ายวันเสาร์",
+    "เราย้ายงานเลี้ยงในสวนไปบ่ายวันเสาร์"
+   ],
+   "repeats": true,
+   "count": 87
+  },
+  {
+   "id": "th-short_repeat",
+   "lang": "th",
+   "spaced": false,
+   "text": "ใช่ ใช่",
+   "words": 2,
+   "sentences": [
+    "ใช่",
+    "ใช่"
+   ],
+   "repeats": true,
+   "count": 4
+  },
+  {
+   "id": "th-paragraph",
+   "lang": "th",
+   "spaced": false,
+   "text": "เราย้ายงานเลี้ยงในสวนไปบ่ายวันเสาร์ ใครจะเอาเก้าอี้พับมา? รถบัสออก 7 โมงและราคา 12 ยูโร Maya จะโทรหาร้านขนมปังพรุ่งนี้เช้า ช่วยส่ง budget file ก่อนอาหารกลางวัน",
+   "words": 39,
+   "sentences": [
+    "เราย้ายงานเลี้ยงในสวนไปบ่ายวันเสาร์",
+    "ใครจะเอาเก้าอี้พับมา?",
+    "รถบัสออก 7 โมงและราคา 12 ยูโร",
+    "Maya จะโทรหาร้านขนมปังพรุ่งนี้เช้า",
+    "ช่วยส่ง budget file ก่อนอาหารกลางวัน"
+   ],
+   "repeats": false,
+   "count": 111
+  },
+  {
+   "id": "lo-ack",
+   "lang": "lo",
+   "spaced": false,
+   "text": "ແມ່ນ",
+   "words": 1,
+   "sentences": [
+    "ແມ່ນ"
+   ],
+   "repeats": false,
+   "count": 1,
+   "supported": false
+  },
+  {
+   "id": "lo-statement",
+   "lang": "lo",
+   "spaced": false,
+   "text": "ພວກເຮົາຍ້າຍງານລ້ຽງໃນສວນໄປບ່າຍວັນເສົາ",
+   "words": 10,
+   "sentences": [
+    "ພວກເຮົາຍ້າຍງານລ້ຽງໃນສວນໄປບ່າຍວັນເສົາ"
+   ],
+   "repeats": false,
+   "count": 1,
+   "supported": false
+  },
+  {
+   "id": "lo-question",
+   "lang": "lo",
+   "spaced": false,
+   "text": "ໃຜຈະເອົາຕັ່ງພັບມາ?",
+   "words": 6,
+   "sentences": [
+    "ໃຜຈະເອົາຕັ່ງພັບມາ?"
+   ],
+   "repeats": false,
+   "count": 1,
+   "supported": false
+  },
+  {
+   "id": "lo-digits",
+   "lang": "lo",
+   "spaced": false,
+   "text": "ລົດເມອອກ 7 ໂມງແລະລາຄາ 12 ເອີໂຣ",
+   "words": 8,
+   "sentences": [
+    "ລົດເມອອກ 7 ໂມງແລະລາຄາ 12 ເອີໂຣ"
+   ],
+   "repeats": false,
+   "count": 5,
+   "supported": false
+  },
+  {
+   "id": "lo-name",
+   "lang": "lo",
+   "spaced": false,
+   "text": "Maya ຈະໂທຫາຮ້ານເຂົ້າຈີ່ມື້ອື່ນເຊົ້າ",
+   "words": 8,
+   "sentences": [
+    "Maya ຈະໂທຫາຮ້ານເຂົ້າຈີ່ມື້ອື່ນເຊົ້າ"
+   ],
+   "repeats": false,
+   "count": 2,
+   "supported": false
+  },
+  {
+   "id": "lo-mixed",
+   "lang": "lo",
+   "spaced": false,
+   "text": "ຊ່ວຍສົ່ງ budget file ກ່ອນອາຫານທ່ຽງ",
+   "words": 7,
+   "sentences": [
+    "ຊ່ວຍສົ່ງ budget file ກ່ອນອາຫານທ່ຽງ"
+   ],
+   "repeats": false,
+   "count": 4,
+   "supported": false
+  },
+  {
+   "id": "lo-emoji",
+   "lang": "lo",
+   "spaced": false,
+   "text": "ພວກເຮົາຍ້າຍງານລ້ຽງໃນສວນໄປບ່າຍວັນເສົາ 🎉",
+   "words": 10,
+   "sentences": [
+    "ພວກເຮົາຍ້າຍງານລ້ຽງໃນສວນໄປບ່າຍວັນເສົາ"
+   ],
+   "repeats": false,
+   "count": 2,
+   "supported": false
+  },
+  {
+   "id": "lo-two_sentences",
+   "lang": "lo",
+   "spaced": false,
+   "text": "ພວກເຮົາຍ້າຍງານລ້ຽງໃນສວນໄປບ່າຍວັນເສົາ ໃຜຈະເອົາຕັ່ງພັບມາ?",
+   "words": 16,
+   "sentences": [
+    "ພວກເຮົາຍ້າຍງານລ້ຽງໃນສວນໄປບ່າຍວັນເສົາ",
+    "ໃຜຈະເອົາຕັ່ງພັບມາ?"
+   ],
+   "repeats": false,
+   "count": 2,
+   "supported": false
+  },
+  {
+   "id": "lo-three_sentences",
+   "lang": "lo",
+   "spaced": false,
+   "text": "ລົດເມອອກ 7 ໂມງແລະລາຄາ 12 ເອີໂຣ Maya ຈະໂທຫາຮ້ານເຂົ້າຈີ່ມື້ອື່ນເຊົ້າ ຊ່ວຍສົ່ງ budget file ກ່ອນອາຫານທ່ຽງ",
+   "words": 23,
+   "sentences": [
+    "ລົດເມອອກ 7 ໂມງແລະລາຄາ 12 ເອີໂຣ",
+    "Maya ຈະໂທຫາຮ້ານເຂົ້າຈີ່ມື້ອື່ນເຊົ້າ",
+    "ຊ່ວຍສົ່ງ budget file ກ່ອນອາຫານທ່ຽງ"
+   ],
+   "repeats": false,
+   "count": 11,
+   "supported": false
+  },
+  {
+   "id": "lo-repeated",
+   "lang": "lo",
+   "spaced": false,
+   "text": "ພວກເຮົາຍ້າຍງານລ້ຽງໃນສວນໄປບ່າຍວັນເສົາ ພວກເຮົາຍ້າຍງານລ້ຽງໃນສວນໄປບ່າຍວັນເສົາ ພວກເຮົາຍ້າຍງານລ້ຽງໃນສວນໄປບ່າຍວັນເສົາ",
+   "words": 30,
+   "sentences": [
+    "ພວກເຮົາຍ້າຍງານລ້ຽງໃນສວນໄປບ່າຍວັນເສົາ",
+    "ພວກເຮົາຍ້າຍງານລ້ຽງໃນສວນໄປບ່າຍວັນເສົາ",
+    "ພວກເຮົາຍ້າຍງານລ້ຽງໃນສວນໄປບ່າຍວັນເສົາ"
+   ],
+   "repeats": true,
+   "count": 3,
+   "supported": false
+  },
+  {
+   "id": "lo-short_repeat",
+   "lang": "lo",
+   "spaced": false,
+   "text": "ແມ່ນ ແມ່ນ",
+   "words": 2,
+   "sentences": [
+    "ແມ່ນ",
+    "ແມ່ນ"
+   ],
+   "repeats": true,
+   "count": 2,
+   "supported": false
+  },
+  {
+   "id": "lo-paragraph",
+   "lang": "lo",
+   "spaced": false,
+   "text": "ພວກເຮົາຍ້າຍງານລ້ຽງໃນສວນໄປບ່າຍວັນເສົາ ໃຜຈະເອົາຕັ່ງພັບມາ? ລົດເມອອກ 7 ໂມງແລະລາຄາ 12 ເອີໂຣ Maya ຈະໂທຫາຮ້ານເຂົ້າຈີ່ມື້ອື່ນເຊົ້າ ຊ່ວຍສົ່ງ budget file ກ່ອນອາຫານທ່ຽງ",
+   "words": 39,
+   "sentences": [
+    "ພວກເຮົາຍ້າຍງານລ້ຽງໃນສວນໄປບ່າຍວັນເສົາ",
+    "ໃຜຈະເອົາຕັ່ງພັບມາ?",
+    "ລົດເມອອກ 7 ໂມງແລະລາຄາ 12 ເອີໂຣ",
+    "Maya ຈະໂທຫາຮ້ານເຂົ້າຈີ່ມື້ອື່ນເຊົ້າ",
+    "ຊ່ວຍສົ່ງ budget file ກ່ອນອາຫານທ່ຽງ"
+   ],
+   "repeats": false,
+   "count": 13,
+   "supported": false
+  },
+  {
+   "id": "km-ack",
+   "lang": "km",
+   "spaced": false,
+   "text": "បាទ។",
+   "words": 1,
+   "sentences": [
+    "បាទ។"
+   ],
+   "repeats": false,
+   "count": 1,
+   "supported": false
+  },
+  {
+   "id": "km-statement",
+   "lang": "km",
+   "spaced": false,
+   "text": "យើងបានប្តូរពិធីជប់លៀងសួនទៅរសៀលថ្ងៃសៅរ៍។",
+   "words": 10,
+   "sentences": [
+    "យើងបានប្តូរពិធីជប់លៀងសួនទៅរសៀលថ្ងៃសៅរ៍។"
+   ],
+   "repeats": false,
+   "count": 1,
+   "supported": false
+  },
+  {
+   "id": "km-question",
+   "lang": "km",
+   "spaced": false,
+   "text": "អ្នកណាយកកៅអីបត់មក?",
+   "words": 5,
+   "sentences": [
+    "អ្នកណាយកកៅអីបត់មក?"
+   ],
+   "repeats": false,
+   "count": 1,
+   "supported": false
+  },
+  {
+   "id": "km-digits",
+   "lang": "km",
+   "spaced": false,
+   "text": "ឡានក្រុងចេញម៉ោង 7 ហើយតម្លៃ 12 អឺរ៉ូ។",
+   "words": 8,
+   "sentences": [
+    "ឡានក្រុងចេញម៉ោង 7 ហើយតម្លៃ 12 អឺរ៉ូ។"
+   ],
+   "repeats": false,
+   "count": 5,
+   "supported": false
+  },
+  {
+   "id": "km-name",
+   "lang": "km",
+   "spaced": false,
+   "text": "Maya នឹងទូរស័ព្ទទៅហាងនំប៉័ងព្រឹកស្អែក។",
+   "words": 8,
+   "sentences": [
+    "Maya នឹងទូរស័ព្ទទៅហាងនំប៉័ងព្រឹកស្អែក។"
+   ],
+   "repeats": false,
+   "count": 2,
+   "supported": false
+  },
+  {
+   "id": "km-mixed",
+   "lang": "km",
+   "spaced": false,
+   "text": "សូមផ្ញើ budget file មុនអាហារថ្ងៃត្រង់។",
+   "words": 7,
+   "sentences": [
+    "សូមផ្ញើ budget file មុនអាហារថ្ងៃត្រង់។"
+   ],
+   "repeats": false,
+   "count": 4,
+   "supported": false
+  },
+  {
+   "id": "km-emoji",
+   "lang": "km",
+   "spaced": false,
+   "text": "យើងបានប្តូរពិធីជប់លៀងសួនទៅរសៀលថ្ងៃសៅរ៍។ 🎉",
+   "words": 10,
+   "sentences": [
+    "យើងបានប្តូរពិធីជប់លៀងសួនទៅរសៀលថ្ងៃសៅរ៍។"
+   ],
+   "repeats": false,
+   "count": 2,
+   "supported": false
+  },
+  {
+   "id": "km-two_sentences",
+   "lang": "km",
+   "spaced": false,
+   "text": "យើងបានប្តូរពិធីជប់លៀងសួនទៅរសៀលថ្ងៃសៅរ៍។ អ្នកណាយកកៅអីបត់មក?",
+   "words": 15,
+   "sentences": [
+    "យើងបានប្តូរពិធីជប់លៀងសួនទៅរសៀលថ្ងៃសៅរ៍។",
+    "អ្នកណាយកកៅអីបត់មក?"
+   ],
+   "repeats": false,
+   "count": 2,
+   "supported": false
+  },
+  {
+   "id": "km-three_sentences",
+   "lang": "km",
+   "spaced": false,
+   "text": "ឡានក្រុងចេញម៉ោង 7 ហើយតម្លៃ 12 អឺរ៉ូ។ Maya នឹងទូរស័ព្ទទៅហាងនំប៉័ងព្រឹកស្អែក។ សូមផ្ញើ budget file មុនអាហារថ្ងៃត្រង់។",
+   "words": 23,
+   "sentences": [
+    "ឡានក្រុងចេញម៉ោង 7 ហើយតម្លៃ 12 អឺរ៉ូ។",
+    "Maya នឹងទូរស័ព្ទទៅហាងនំប៉័ងព្រឹកស្អែក។",
+    "សូមផ្ញើ budget file មុនអាហារថ្ងៃត្រង់។"
+   ],
+   "repeats": false,
+   "count": 11,
+   "supported": false
+  },
+  {
+   "id": "km-repeated",
+   "lang": "km",
+   "spaced": false,
+   "text": "យើងបានប្តូរពិធីជប់លៀងសួនទៅរសៀលថ្ងៃសៅរ៍។ យើងបានប្តូរពិធីជប់លៀងសួនទៅរសៀលថ្ងៃសៅរ៍។ យើងបានប្តូរពិធីជប់លៀងសួនទៅរសៀលថ្ងៃសៅរ៍។",
+   "words": 30,
+   "sentences": [
+    "យើងបានប្តូរពិធីជប់លៀងសួនទៅរសៀលថ្ងៃសៅរ៍។",
+    "យើងបានប្តូរពិធីជប់លៀងសួនទៅរសៀលថ្ងៃសៅរ៍។",
+    "យើងបានប្តូរពិធីជប់លៀងសួនទៅរសៀលថ្ងៃសៅរ៍។"
+   ],
+   "repeats": true,
+   "count": 3,
+   "supported": false
+  },
+  {
+   "id": "km-short_repeat",
+   "lang": "km",
+   "spaced": false,
+   "text": "បាទ។ បាទ។",
+   "words": 2,
+   "sentences": [
+    "បាទ។",
+    "បាទ។"
+   ],
+   "repeats": true,
+   "count": 2,
+   "supported": false
+  },
+  {
+   "id": "km-paragraph",
+   "lang": "km",
+   "spaced": false,
+   "text": "យើងបានប្តូរពិធីជប់លៀងសួនទៅរសៀលថ្ងៃសៅរ៍។ អ្នកណាយកកៅអីបត់មក? ឡានក្រុងចេញម៉ោង 7 ហើយតម្លៃ 12 អឺរ៉ូ។ Maya នឹងទូរស័ព្ទទៅហាងនំប៉័ងព្រឹកស្អែក។ សូមផ្ញើ budget file មុនអាហារថ្ងៃត្រង់។",
+   "words": 38,
+   "sentences": [
+    "យើងបានប្តូរពិធីជប់លៀងសួនទៅរសៀលថ្ងៃសៅរ៍។",
+    "អ្នកណាយកកៅអីបត់មក?",
+    "ឡានក្រុងចេញម៉ោង 7 ហើយតម្លៃ 12 អឺរ៉ូ។",
+    "Maya នឹងទូរស័ព្ទទៅហាងនំប៉័ងព្រឹកស្អែក។",
+    "សូមផ្ញើ budget file មុនអាហារថ្ងៃត្រង់។"
+   ],
+   "repeats": false,
+   "count": 13,
+   "supported": false
+  },
+  {
+   "id": "my-ack",
+   "lang": "my",
+   "spaced": false,
+   "text": "ဟုတ်ကဲ့။",
+   "words": 1,
+   "sentences": [
+    "ဟုတ်ကဲ့။"
+   ],
+   "repeats": false,
+   "count": 1,
+   "supported": false
+  },
+  {
+   "id": "my-statement",
+   "lang": "my",
+   "spaced": false,
+   "text": "ကျွန်တော်တို့ဥယျာဉ်ပွဲကိုစနေနေ့နေ့လယ်သို့ပြောင်းလိုက်တယ်။",
+   "words": 9,
+   "sentences": [
+    "ကျွန်တော်တို့ဥယျာဉ်ပွဲကိုစနေနေ့နေ့လယ်သို့ပြောင်းလိုက်တယ်။"
+   ],
+   "repeats": false,
+   "count": 1,
+   "supported": false
+  },
+  {
+   "id": "my-question",
+   "lang": "my",
+   "spaced": false,
+   "text": "ခေါက်ကုလားထိုင်ဘယ်သူယူလာမလဲ။",
+   "words": 5,
+   "sentences": [
+    "ခေါက်ကုလားထိုင်ဘယ်သူယူလာမလဲ။"
+   ],
+   "repeats": false,
+   "count": 1,
+   "supported": false
+  },
+  {
+   "id": "my-digits",
+   "lang": "my",
+   "spaced": false,
+   "text": "ဘတ်စ်ကားက 7 နာရီထွက်ပြီး 12 ယူရိုကျတယ်။",
+   "words": 8,
+   "sentences": [
+    "ဘတ်စ်ကားက 7 နာရီထွက်ပြီး 12 ယူရိုကျတယ်။"
+   ],
+   "repeats": false,
+   "count": 5,
+   "supported": false
+  },
+  {
+   "id": "my-name",
+   "lang": "my",
+   "spaced": false,
+   "text": "Maya ကမနက်ဖြန်မနက်မုန့်ဆိုင်ကိုဖုန်းခေါ်မယ်။",
+   "words": 8,
+   "sentences": [
+    "Maya ကမနက်ဖြန်မနက်မုန့်ဆိုင်ကိုဖုန်းခေါ်မယ်။"
+   ],
+   "repeats": false,
+   "count": 2,
+   "supported": false
+  },
+  {
+   "id": "my-mixed",
+   "lang": "my",
+   "spaced": false,
+   "text": "နေ့လယ်စာမတိုင်ခင် budget file ပို့ပေးပါ။",
+   "words": 6,
+   "sentences": [
+    "နေ့လယ်စာမတိုင်ခင် budget file ပို့ပေးပါ။"
+   ],
+   "repeats": false,
+   "count": 4,
+   "supported": false
+  },
+  {
+   "id": "my-emoji",
+   "lang": "my",
+   "spaced": false,
+   "text": "ကျွန်တော်တို့ဥယျာဉ်ပွဲကိုစနေနေ့နေ့လယ်သို့ပြောင်းလိုက်တယ်။ 🎉",
+   "words": 9,
+   "sentences": [
+    "ကျွန်တော်တို့ဥယျာဉ်ပွဲကိုစနေနေ့နေ့လယ်သို့ပြောင်းလိုက်တယ်။"
+   ],
+   "repeats": false,
+   "count": 2,
+   "supported": false
+  },
+  {
+   "id": "my-two_sentences",
+   "lang": "my",
+   "spaced": false,
+   "text": "ကျွန်တော်တို့ဥယျာဉ်ပွဲကိုစနေနေ့နေ့လယ်သို့ပြောင်းလိုက်တယ်။ ခေါက်ကုလားထိုင်ဘယ်သူယူလာမလဲ။",
+   "words": 14,
+   "sentences": [
+    "ကျွန်တော်တို့ဥယျာဉ်ပွဲကိုစနေနေ့နေ့လယ်သို့ပြောင်းလိုက်တယ်။",
+    "ခေါက်ကုလားထိုင်ဘယ်သူယူလာမလဲ။"
+   ],
+   "repeats": false,
+   "count": 2,
+   "supported": false
+  },
+  {
+   "id": "my-three_sentences",
+   "lang": "my",
+   "spaced": false,
+   "text": "ဘတ်စ်ကားက 7 နာရီထွက်ပြီး 12 ယူရိုကျတယ်။ Maya ကမနက်ဖြန်မနက်မုန့်ဆိုင်ကိုဖုန်းခေါ်မယ်။ နေ့လယ်စာမတိုင်ခင် budget file ပို့ပေးပါ။",
+   "words": 22,
+   "sentences": [
+    "ဘတ်စ်ကားက 7 နာရီထွက်ပြီး 12 ယူရိုကျတယ်။",
+    "Maya ကမနက်ဖြန်မနက်မုန့်ဆိုင်ကိုဖုန်းခေါ်မယ်။",
+    "နေ့လယ်စာမတိုင်ခင် budget file ပို့ပေးပါ။"
+   ],
+   "repeats": false,
+   "count": 11,
+   "supported": false
+  },
+  {
+   "id": "my-repeated",
+   "lang": "my",
+   "spaced": false,
+   "text": "ကျွန်တော်တို့ဥယျာဉ်ပွဲကိုစနေနေ့နေ့လယ်သို့ပြောင်းလိုက်တယ်။ ကျွန်တော်တို့ဥယျာဉ်ပွဲကိုစနေနေ့နေ့လယ်သို့ပြောင်းလိုက်တယ်။ ကျွန်တော်တို့ဥယျာဉ်ပွဲကိုစနေနေ့နေ့လယ်သို့ပြောင်းလိုက်တယ်။",
+   "words": 27,
+   "sentences": [
+    "ကျွန်တော်တို့ဥယျာဉ်ပွဲကိုစနေနေ့နေ့လယ်သို့ပြောင်းလိုက်တယ်။",
+    "ကျွန်တော်တို့ဥယျာဉ်ပွဲကိုစနေနေ့နေ့လယ်သို့ပြောင်းလိုက်တယ်။",
+    "ကျွန်တော်တို့ဥယျာဉ်ပွဲကိုစနေနေ့နေ့လယ်သို့ပြောင်းလိုက်တယ်။"
+   ],
+   "repeats": true,
+   "count": 3,
+   "supported": false
+  },
+  {
+   "id": "my-short_repeat",
+   "lang": "my",
+   "spaced": false,
+   "text": "ဟုတ်ကဲ့။ ဟုတ်ကဲ့။",
+   "words": 2,
+   "sentences": [
+    "ဟုတ်ကဲ့။",
+    "ဟုတ်ကဲ့။"
+   ],
+   "repeats": true,
+   "count": 2,
+   "supported": false
+  },
+  {
+   "id": "my-paragraph",
+   "lang": "my",
+   "spaced": false,
+   "text": "ကျွန်တော်တို့ဥယျာဉ်ပွဲကိုစနေနေ့နေ့လယ်သို့ပြောင်းလိုက်တယ်။ ခေါက်ကုလားထိုင်ဘယ်သူယူလာမလဲ။ ဘတ်စ်ကားက 7 နာရီထွက်ပြီး 12 ယူရိုကျတယ်။ Maya ကမနက်ဖြန်မနက်မုန့်ဆိုင်ကိုဖုန်းခေါ်မယ်။ နေ့လယ်စာမတိုင်ခင် budget file ပို့ပေးပါ။",
+   "words": 36,
+   "sentences": [
+    "ကျွန်တော်တို့ဥယျာဉ်ပွဲကိုစနေနေ့နေ့လယ်သို့ပြောင်းလိုက်တယ်။",
+    "ခေါက်ကုလားထိုင်ဘယ်သူယူလာမလဲ။",
+    "ဘတ်စ်ကားက 7 နာရီထွက်ပြီး 12 ယူရိုကျတယ်။",
+    "Maya ကမနက်ဖြန်မနက်မုန့်ဆိုင်ကိုဖုန်းခေါ်မယ်။",
+    "နေ့လယ်စာမတိုင်ခင် budget file ပို့ပေးပါ။"
+   ],
+   "repeats": false,
+   "count": 13,
+   "supported": false
+  },
+  {
+   "id": "bo-ack",
+   "lang": "bo",
+   "spaced": false,
+   "text": "ལགས་སོ།",
+   "words": 1,
+   "sentences": [
+    "ལགས་སོ།"
+   ],
+   "repeats": false,
+   "count": 1,
+   "supported": false
+  },
+  {
+   "id": "bo-statement",
+   "lang": "bo",
+   "spaced": false,
+   "text": "ང་ཚོས་གླིང་ག་གཟའ་སྤེན་པར་བསྒྱུར་པ་ཡིན།",
+   "words": 5,
+   "sentences": [
+    "ང་ཚོས་གླིང་ག་གཟའ་སྤེན་པར་བསྒྱུར་པ་ཡིན།"
+   ],
+   "repeats": false,
+   "count": 1,
+   "supported": false
+  },
+  {
+   "id": "bo-question",
+   "lang": "bo",
+   "spaced": false,
+   "text": "རྐུབ་ཀྱག་སུས་འཁྱེར་གི་རེད།",
+   "words": 4,
+   "sentences": [
+    "རྐུབ་ཀྱག་སུས་འཁྱེར་གི་རེད།"
+   ],
+   "repeats": false,
+   "count": 1,
+   "supported": false
+  },
+  {
+   "id": "bo-digits",
+   "lang": "bo",
+   "spaced": false,
+   "text": "རླངས་འཁོར་ཆུ་ཚོད་ 7 ལ་འགྲོ་གི་རེད།",
+   "words": 6,
+   "sentences": [
+    "རླངས་འཁོར་ཆུ་ཚོད་ 7 ལ་འགྲོ་གི་རེད།"
+   ],
+   "repeats": false,
+   "count": 3,
+   "supported": false
+  },
+  {
+   "id": "bo-name",
+   "lang": "bo",
+   "spaced": false,
+   "text": "Maya སང་ཉིན་ཁ་པར་གཏོང་གི་རེད།",
+   "words": 5,
+   "sentences": [
+    "Maya སང་ཉིན་ཁ་པར་གཏོང་གི་རེད།"
+   ],
+   "repeats": false,
+   "count": 2,
+   "supported": false
+  },
+  {
+   "id": "bo-mixed",
+   "lang": "bo",
+   "spaced": false,
+   "text": "ཉིན་གུང་སྔོན་ལ་ budget file གཏོང་རོགས།",
+   "words": 6,
+   "sentences": [
+    "ཉིན་གུང་སྔོན་ལ་ budget file གཏོང་རོགས།"
+   ],
+   "repeats": false,
+   "count": 4,
+   "supported": false
+  },
+  {
+   "id": "bo-emoji",
+   "lang": "bo",
+   "spaced": false,
+   "text": "ང་ཚོས་གླིང་ག་གཟའ་སྤེན་པར་བསྒྱུར་པ་ཡིན། 🎉",
+   "words": 5,
+   "sentences": [
+    "ང་ཚོས་གླིང་ག་གཟའ་སྤེན་པར་བསྒྱུར་པ་ཡིན།"
+   ],
+   "repeats": false,
+   "count": 2,
+   "supported": false
+  },
+  {
+   "id": "bo-two_sentences",
+   "lang": "bo",
+   "spaced": false,
+   "text": "ང་ཚོས་གླིང་ག་གཟའ་སྤེན་པར་བསྒྱུར་པ་ཡིན། རྐུབ་ཀྱག་སུས་འཁྱེར་གི་རེད།",
+   "words": 9,
+   "sentences": [
+    "ང་ཚོས་གླིང་ག་གཟའ་སྤེན་པར་བསྒྱུར་པ་ཡིན།",
+    "རྐུབ་ཀྱག་སུས་འཁྱེར་གི་རེད།"
+   ],
+   "repeats": false,
+   "count": 2,
+   "supported": false
+  },
+  {
+   "id": "bo-three_sentences",
+   "lang": "bo",
+   "spaced": false,
+   "text": "རླངས་འཁོར་ཆུ་ཚོད་ 7 ལ་འགྲོ་གི་རེད། Maya སང་ཉིན་ཁ་པར་གཏོང་གི་རེད། ཉིན་གུང་སྔོན་ལ་ budget file གཏོང་རོགས།",
+   "words": 17,
+   "sentences": [
+    "རླངས་འཁོར་ཆུ་ཚོད་ 7 ལ་འགྲོ་གི་རེད།",
+    "Maya སང་ཉིན་ཁ་པར་གཏོང་གི་རེད།",
+    "ཉིན་གུང་སྔོན་ལ་ budget file གཏོང་རོགས།"
+   ],
+   "repeats": false,
+   "count": 9,
+   "supported": false
+  },
+  {
+   "id": "bo-repeated",
+   "lang": "bo",
+   "spaced": false,
+   "text": "ང་ཚོས་གླིང་ག་གཟའ་སྤེན་པར་བསྒྱུར་པ་ཡིན། ང་ཚོས་གླིང་ག་གཟའ་སྤེན་པར་བསྒྱུར་པ་ཡིན། ང་ཚོས་གླིང་ག་གཟའ་སྤེན་པར་བསྒྱུར་པ་ཡིན།",
+   "words": 15,
+   "sentences": [
+    "ང་ཚོས་གླིང་ག་གཟའ་སྤེན་པར་བསྒྱུར་པ་ཡིན།",
+    "ང་ཚོས་གླིང་ག་གཟའ་སྤེན་པར་བསྒྱུར་པ་ཡིན།",
+    "ང་ཚོས་གླིང་ག་གཟའ་སྤེན་པར་བསྒྱུར་པ་ཡིན།"
+   ],
+   "repeats": true,
+   "count": 3,
+   "supported": false
+  },
+  {
+   "id": "bo-short_repeat",
+   "lang": "bo",
+   "spaced": false,
+   "text": "ལགས་སོ། ལགས་སོ།",
+   "words": 2,
+   "sentences": [
+    "ལགས་སོ།",
+    "ལགས་སོ།"
+   ],
+   "repeats": true,
+   "count": 2,
+   "supported": false
+  },
+  {
+   "id": "bo-paragraph",
+   "lang": "bo",
+   "spaced": false,
+   "text": "ང་ཚོས་གླིང་ག་གཟའ་སྤེན་པར་བསྒྱུར་པ་ཡིན། རྐུབ་ཀྱག་སུས་འཁྱེར་གི་རེད། རླངས་འཁོར་ཆུ་ཚོད་ 7 ལ་འགྲོ་གི་རེད། Maya སང་ཉིན་ཁ་པར་གཏོང་གི་རེད། ཉིན་གུང་སྔོན་ལ་ budget file གཏོང་རོགས།",
+   "words": 26,
+   "sentences": [
+    "ང་ཚོས་གླིང་ག་གཟའ་སྤེན་པར་བསྒྱུར་པ་ཡིན།",
+    "རྐུབ་ཀྱག་སུས་འཁྱེར་གི་རེད།",
+    "རླངས་འཁོར་ཆུ་ཚོད་ 7 ལ་འགྲོ་གི་རེད།",
+    "Maya སང་ཉིན་ཁ་པར་གཏོང་གི་རེད།",
+    "ཉིན་གུང་སྔོན་ལ་ budget file གཏོང་རོགས།"
+   ],
+   "repeats": false,
+   "count": 11,
+   "supported": false
+  }
+ ],
+ "recordings": [
+  {
+   "id": "english-with-one-japanese-greeting",
+   "language": "en",
+   "utterances": [
+    {
+     "text": "yes",
+     "language": "en",
+     "duration_ms": 2000
+    },
+    {
+     "text": "okay",
+     "language": "en",
+     "duration_ms": 2000
+    },
+    {
+     "text": "thank you",
+     "language": "en",
+     "duration_ms": 2000
+    },
+    {
+     "text": "こんにちは",
+     "language": "ja",
+     "duration_ms": 800
+    }
+   ]
+  },
+  {
+   "id": "thai-with-an-english-aside",
+   "language": "th",
+   "utterances": [
+    {
+     "text": "เราย้ายงานเลี้ยงในสวนไปบ่ายวันเสาร์",
+     "language": "th",
+     "duration_ms": 9000
+    },
+    {
+     "text": "okay thank you",
+     "language": "en",
+     "duration_ms": 1000
+    }
+   ]
+  },
+  {
+   "id": "one-dropped-letter-between-spaced-languages",
+   "language": "en",
+   "utterances": [
+    {
+     "text": "one two three four",
+     "language": "en",
+     "duration_ms": 1000
+    },
+    {
+     "text": "uno dos tres",
+     "language": "es",
+     "duration_ms": 3000
+    },
+    {
+     "text": "あ",
+     "language": "ja",
+     "duration_ms": 200
+    }
+   ]
+  },
+  {
+   "id": "one-long-letter-is-not-a-stretch",
+   "language": "en",
+   "utterances": [
+    {
+     "text": "one two three four",
+     "language": "en",
+     "duration_ms": 1000
+    },
+    {
+     "text": "あ",
+     "language": "ja",
+     "duration_ms": 9000
+    }
+   ]
+  },
+  {
+   "id": "english-with-a-japanese-thanks",
+   "language": "en",
+   "utterances": [
+    {
+     "text": "We moved the party to Saturday",
+     "language": "en",
+     "duration_ms": 9000
+    },
+    {
+     "text": "ありがとうございました",
+     "language": "ja",
+     "duration_ms": 1000
+    }
+   ]
+  },
+  {
+   "id": "half-the-time-is-not-the-larger-part",
+   "language": "en",
+   "utterances": [
+    {
+     "text": "okay thank you",
+     "language": "en",
+     "duration_ms": 5000
+    },
+    {
+     "text": "เราย้ายงานเลี้ยงในสวนไปบ่ายวันเสาร์",
+     "language": "th",
+     "duration_ms": 5000
+    }
+   ]
+  },
+  {
+   "id": "chinese-in-short-turns",
+   "language": "zh",
+   "utterances": [
+    {
+     "text": "我们把聚会",
+     "language": "zh-CN",
+     "duration_ms": 2000
+    },
+    {
+     "text": "改到星期六下午",
+     "language": "zh_TW",
+     "duration_ms": 3000
+    },
+    {
+     "text": "sounds good to me",
+     "language": "en",
+     "duration_ms": 1500
+    }
+   ]
+  },
+  {
+   "id": "unlabelled-speech-counts-as-time",
+   "language": "en",
+   "utterances": [
+    {
+     "text": "okay thank you",
+     "language": "en",
+     "duration_ms": 2000
+    },
+    {
+     "text": "เราย้ายงานเลี้ยงในสวนไปบ่ายวันเสาร์",
+     "language": "th",
+     "duration_ms": 4000
+    },
+    {
+     "text": "one two three four five",
+     "language": null,
+     "duration_ms": 4000
+    }
+   ]
+  }
+ ]
+}
