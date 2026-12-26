@@ -168,8 +168,14 @@ func externalPrivacy(tx *docstore.Tx, uid, hash string, enroll, requireCustody b
 	return ref, generation, nil
 }
 
+// storageOff reads the owner's cloud storage setting. It is on until they switch it off.
+func storageOff(user externalRow) bool {
+	enabled, set := user["private_cloud_sync_enabled"]
+	return set && enabled != true
+}
+
 func externalPolicy(user externalRow) bool {
-	if enabled, set := user["private_cloud_sync_enabled"]; set && enabled != true {
+	if storageOff(user) {
 		return false
 	}
 	if raw, set := user["byok"]; set {

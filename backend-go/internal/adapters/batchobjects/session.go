@@ -134,11 +134,11 @@ func (s SessionObjects) Open(ctx context.Context, a queue.Admitting, key session
 // storedLookups bounds the parallel metadata reads of one Stored call.
 const storedLookups = 64
 
-// Stored reports, for each chunk, whether its staged audio still exists at exactly
-// the generation it names. Any failure but the bucket's own "not found" is an
-// error for the whole call, not an absence.
-func (s SessionObjects) Stored(ctx context.Context, a queue.Admitting, chunks []session.Chunk) ([]bool, error) {
-	stored := make([]bool, len(chunks))
+// Stored reports, for each chunk, its staged audio at exactly the generation it
+// names. Any failure but the bucket's own "not found" is an error for the whole
+// call, not an absence.
+func (s SessionObjects) Stored(ctx context.Context, a queue.Admitting, chunks []session.Chunk) ([]session.StoredCopy, error) {
+	stored := make([]session.StoredCopy, len(chunks))
 	group, lookup := errgroup.WithContext(ctx)
 	group.SetLimit(storedLookups)
 	for i, c := range chunks {
@@ -147,22 +147,32 @@ func (s SessionObjects) Stored(ctx context.Context, a queue.Admitting, chunks []
 			return nil, errors.Join(err, group.Wait())
 		}
 		group.Go(func() (err error) {
-			stored[i], err = s.exists(lookup, loc, c.Object.Generation)
+			stored[i], err = s.lookup(lookup, loc, c.Object.Generation)
 			return err
 		})
 	}
 	return stored, group.Wait()
 }
 
-func (s SessionObjects) exists(ctx context.Context, loc address, generation int64) (bool, error) {
-	_, err := s.Objects.Get(loc.bucket, loc.name).Generation(generation).Fields("generation").Context(ctx).Do()
+// releasable says that a hold was placed only to keep the copy for its owner. Support's
+// legal hold sets the same flag and adds its mark to ours, and mux-keep marks audio
+// whose recording must not be opened.
+func releasable(marks map[string]string) bool {
+	_, legal := marks["legal_hold_owner"]
+	_, kept := marks["mux-keep"]
+	return marks["mux-held-audio"] == "chief-20261223" && !legal && !kept
+}
+
+func (s SessionObjects) lookup(ctx context.Context, loc address, generation int64) (session.StoredCopy, error) {
+	object, err := s.Objects.Get(loc.bucket, loc.name).Generation(generation).Fields("generation", "temporaryHold", "eventBasedHold", "metadata").Context(ctx).Do()
 	if failure, ok := errors.AsType[*googleapi.Error](err); ok && failure.Code == http.StatusNotFound {
-		return false, nil
+		return session.StoredCopy{}, nil
 	}
 	if err != nil {
-		return false, ErrStorageCall
+		return session.StoredCopy{}, ErrStorageCall
 	}
-	return true, nil
+	ours := object.TemporaryHold && !object.EventBasedHold && releasable(object.Metadata)
+	return session.StoredCopy{Found: true, Held: ours, Barred: underHold(object) && !ours}, nil
 }
 
 // OpenResult reads the result object for a chunk.

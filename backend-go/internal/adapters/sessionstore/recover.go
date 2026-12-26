@@ -78,7 +78,7 @@ const interrupted = ` FROM session_chunks c JOIN sessions s USING(uid,session_id
  AND NOT ` + parkedChunk + ` AND t.entitlement_check_at IS NULL
  AND s.journal_generation IS NULL AND c.backfill_revision IS NULL
  AND NOT COALESCE(c.metadata ?| ARRAY['failure_reason','journal_generation','journal_content','hold_content','vendor_job'],false)
- AND ` + visibleSession + ` AND ` + expiredFence + `
+ AND ` + visibleSession + ` AND ` + sameOwnerPrivacy + ` AND NOT ` + oldCopy + `
  AND NOT EXISTS (SELECT FROM session_owner_privacy p WHERE p.uid=c.uid AND p.deleting)
  AND NOT EXISTS (SELECT FROM session_engine_seals e WHERE e.uid=c.uid AND e.sealed_through>=COALESCE((c.metadata->>'engine_epoch')::bigint,1))
  AND NOT EXISTS (SELECT FROM session_record_retention r WHERE r.uid=c.uid AND r.blocked
@@ -212,7 +212,7 @@ func (s *Store) recoverPiece(ctx context.Context, conn *pgx.Conn, a queue.Admitt
 	if err != nil {
 		return RecoveryUnknown, ctx.Err()
 	}
-	if !copies[0] {
+	if !copies[0].Found {
 		return RecoveryCopyGone, nil
 	}
 	if !send {

@@ -136,7 +136,7 @@ func TestSessionPaidReleaseRouteReleasesOnlyAfterThePlanIsPaid(t *testing.T) {
 	if len(states) != 2 {
 		t.Fatalf("a refused owner was counted: %v", states)
 	}
-	for _, body := range []string{`{}`, `{"key":""}`, `{"key":"` + strings.Repeat("k", 257) + `"}`, `{"key":"a","uid":"other"}`, `{"key":"a"}{}`} {
+	for _, body := range []string{`{}`, `{"key":""}`, `{"key":"` + strings.Repeat("k", 257) + `"}`, `{"key":"a","uid":"other"}`, `{"key":"a","older":true}`, `{"key":"a"}{}`} {
 		if code, _ := call(uid, body); code != http.StatusUnprocessableEntity {
 			t.Errorf("body %.40q = %d, want 422", body, code)
 		}

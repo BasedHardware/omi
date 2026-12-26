@@ -73,6 +73,8 @@ type AudioPlan struct {
 	PaidUntil int64
 	NewFree   bool
 	Now       time.Time
+	// StorageOff is an owner who does not let us store their audio now.
+	StorageOff bool
 	// Claim is the edge's allowance decision for this upload. See bindClaim.
 	Claim *session.AllowanceClaim
 }
@@ -347,8 +349,12 @@ func stampAdmission(ctx context.Context, tx pgx.Tx, uid string, kind session.Kin
 // under the claim is, so settling corrects them and the edge adds them back once.
 // $7 names the only chunks to release and spends a finite allowance on the oldest
 // first. Null releases any, newest first.
+// $8 names the chunks that were compared with the owner's recordings. One that can show a repeat and is not
+// among them stays held and keeps its place in line; the last column counts those that the allowance
+// would have released. Null releases without asking.
 const releaseHeldSQL = `WITH held AS (
  SELECT c.chunk_key,t.entitlement_check_at IS NULL AS funded,
+ COALESCE(` + dated + ` AND NOT ` + retained + ` AND NOT c.chunk_key=ANY($8::text[]),false) AS unread,
  sum(c.capture_end_s-c.capture_start_s) OVER (ORDER BY c.capture_start_s DESC,c.chunk_key) AS seconds,
  sum(c.capture_end_s-c.capture_start_s) OVER (ORDER BY c.capture_start_s,c.chunk_key)-(c.capture_end_s-c.capture_start_s) AS earlier
  FROM session_chunks c JOIN sessions s USING(uid,session_id) JOIN queue_tenants t ON t.uid=$1
@@ -359,9 +365,10 @@ const releaseHeldSQL = `WITH held AS (
  allowance_deadline=NULL,
  metadata=CASE WHEN $2::boolean THEN COALESCE(c.metadata,'{}'::jsonb)||jsonb_build_object('paid_until',$4::bigint)
  ELSE COALESCE(c.metadata,'{}'::jsonb)||jsonb_build_object('free_period',$6::text,'free_reserved',c.capture_end_s-c.capture_start_s) END
- FROM held h WHERE c.uid=$1 AND c.chunk_key=h.chunk_key AND h.funded
+ FROM held h WHERE c.uid=$1 AND c.chunk_key=h.chunk_key AND h.funded AND NOT h.unread
  AND ($2 OR CASE WHEN $7 IS NOT NULL THEN h.earlier+c.capture_end_s-c.capture_start_s ELSE h.seconds END<=$3) AND c.state='pending' RETURNING c.capture_end_s-c.capture_start_s AS duration)
- SELECT EXISTS(SELECT FROM held),COALESCE(sum(duration),0),count(*) FROM chosen`
+ SELECT EXISTS(SELECT FROM held),COALESCE(sum(duration),0),count(*),
+ (SELECT count(*) FROM held WHERE funded AND unread AND ($2 OR seconds<=$3)) FROM chosen`
 
 // ProcessHeld only releases the authenticated owner's currently funded rows.
 // Never clear a tenant-wide entitlement or grant permission for future uploads.
@@ -383,12 +390,6 @@ type releaseMode struct {
 // errDryRun rolls back a dry run's transaction.
 var errDryRun = errors.New("dry run")
 
-// released is what one ProcessHeld statement unparked.
-type released struct {
-	Chunks  int64
-	Seconds float64
-}
-
 // releasable is what the owner's held audio may use. A paid owner has no number,
 // and it is unknown when no current decision says.
 func releasable(ctx context.Context, tx database, uid string, plan AudioPlan) (left float64, known bool, err error) {
@@ -402,36 +403,10 @@ func releasable(ctx context.Context, tx database, uid string, plan AudioPlan) (l
 	}
 }
 
-// releaseChosen unparks what the plan covers and records the answer for a replay.
-func releaseChosen(ctx context.Context, tx pgx.Tx, uid, digest string, plan AudioPlan, remaining, rate float64) (state string, done released, err error) {
-	var waiting bool
-	err = tx.QueryRow(ctx, releaseHeldSQL,
-		uid, plan.paid(), remaining, plan.PaidUntil, rate, plan.period(), nil).Scan(&waiting, &done.Seconds, &done.Chunks)
-	if err != nil {
-		return "", done, err
-	}
-	switch {
-	case done.Seconds > 0:
-		state = "processing"
-	case waiting:
-		state = "capped"
-	default:
-		state = "none"
-	}
-	// The request row only answers a replay; the seconds go to the month's
-	// receipt, where settling can give back what they did not use.
-	if !plan.paid() && done.Seconds > 0 {
-		if err := reserve(ctx, tx, uid, grantKey+plan.period(), plan.period(), "processing", done.Seconds); err != nil {
-			return state, done, err
-		}
-	}
-	return state, done, reserve(ctx, tx, uid, digest, plan.period(), state, 0)
-}
-
 // processHeld is ProcessHeld with a release mode.
-func (s *Store) processHeld(ctx context.Context, a queue.Admitting, key string, plan AudioPlan, mode releaseMode) (userstail.Backlog, released, error) {
+func (s *Store) processHeld(ctx context.Context, a queue.Admitting, key string, plan AudioPlan, mode releaseMode) (userstail.Backlog, PaidRelease, error) {
 	var out userstail.Backlog
-	var done released
+	var done PaidRelease
 	if err := a.Err(); err != nil {
 		return out, done, err
 	}
@@ -440,11 +415,12 @@ func (s *Store) processHeld(ctx context.Context, a queue.Admitting, key string, 
 	}
 	uid := a.Tenant()
 	digest := fmt.Sprintf("%x", sha256.Sum256([]byte(key)))
+	recorded := s.compareChosen(ctx, a, plan.paid()) // reads Firestore, so outside the lock
 	err := pg.InTx(ctx, s.pool, func(tx pgx.Tx) error {
 		if err := s.lockAdmission(ctx, tx, uid); err != nil {
 			return err
 		}
-		prior := tx.QueryRow(ctx, "SELECT state FROM session_audio_reservations WHERE uid=$1 AND request_key=$2", uid, digest).Scan(&out.State)
+		prior := tx.QueryRow(ctx, "SELECT state FROM session_audio_reservations WHERE uid=$1 AND request_key=$2", uid, digest).Scan(&done.State)
 		if !errors.Is(prior, pgx.ErrNoRows) {
 			return prior
 		}
@@ -455,10 +431,10 @@ func (s *Store) processHeld(ctx context.Context, a queue.Admitting, key string, 
 		if !known {
 			// No current decision: keep the audio held, record nothing, so a retry
 			// with the same key is judged afresh once the edge has spoken.
-			out.State = "waiting_choice"
+			done.State = "waiting_choice"
 			return nil
 		}
-		if out.State, done, err = releaseChosen(ctx, tx, uid, digest, plan, remaining, mode.Rate); err != nil || !mode.DryRun {
+		if done, err = releaseChosen(ctx, tx, uid, digest, plan, remaining, mode.Rate, recorded); err != nil || !mode.DryRun {
 			return err
 		}
 		return errDryRun
@@ -468,7 +444,7 @@ func (s *Store) processHeld(ctx context.Context, a queue.Admitting, key string, 
 	if mode.DryRun && errors.Is(err, errDryRun) {
 		err = nil
 	}
-	out.Exhausted = out.State == "capped"
+	out.State, out.Exhausted = done.State, done.State == "capped"
 	return out, done, err
 }
 

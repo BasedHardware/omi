@@ -25,10 +25,10 @@ var migrations embed.FS
 // MigrationFiles returns the same immutable SQL used by Ready and Migrate.
 func MigrationFiles() embed.FS { return migrations }
 
-// CopyLookup reports, for each chunk, whether its staged audio still exists at
-// exactly the generation its row names.
+// CopyLookup reports, for each chunk, its staged audio at exactly the generation its
+// row names.
 type CopyLookup interface {
-	Stored(context.Context, queue.Admitting, []session.Chunk) ([]bool, error)
+	Stored(context.Context, queue.Admitting, []session.Chunk) ([]session.StoredCopy, error)
 }
 
 // Store persists session and chunk state in Postgres.
@@ -59,7 +59,7 @@ type Store struct {
 	// observeAudioEvent counts audio seconds per committed transition (RegisterAudioEvents).
 	observeAudioEvent func(AudioEvent)
 	custody           custodyBounds
-	// observeReleaseFailed counts a releaseSettled transaction that failed.
+	// observeReleaseFailed counts a releaseSettled transaction that failed, and a failed lookup of compareChosen.
 	observeReleaseFailed func()
 	// DisableRepeatCheck counts new files immediately. Pending files still resolve.
 	DisableRepeatCheck bool

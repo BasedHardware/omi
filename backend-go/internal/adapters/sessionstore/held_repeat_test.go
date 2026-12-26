@@ -127,3 +127,14 @@ func TestHeldAudioStaysHeldWhileItsRecordingsCannotBeRead(t *testing.T) {
 		t.Fatalf("held %v, reserved %v, %d failures; want 70, 10 and 1", held, reserved, failed)
 	}
 }
+
+// Only what nobody asked for shares the owner's one lookup a minute. A paid release goes on, also with no expired audio.
+func TestAPaidReleaseDoesNotWaitForTheLookupOfTheMinute(t *testing.T) {
+	f := heldRepeat(t)
+	if err := f.takeRecordingRead(t.Context(), "owner"); err != nil {
+		t.Fatal(err)
+	}
+	if got := f.release("paid", fullCover, false); got.Chunks != 1 || got.Recorded != 1 {
+		t.Fatalf("released = %+v", got)
+	}
+}

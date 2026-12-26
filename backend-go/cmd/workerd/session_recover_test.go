@@ -422,8 +422,8 @@ func TestChunkRecoverySetting(t *testing.T) {
 
 type goneCopy struct{}
 
-func (goneCopy) Stored(context.Context, queue.Admitting, []session.Chunk) ([]bool, error) {
-	return []bool{false}, nil
+func (goneCopy) Stored(context.Context, queue.Admitting, []session.Chunk) ([]session.StoredCopy, error) {
+	return []session.StoredCopy{{}}, nil
 }
 
 func TestRecoveryMissingCopy(t *testing.T) {

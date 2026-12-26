@@ -19,20 +19,28 @@ func TestRefreshFindsLostRefusalForRetainedAudio(t *testing.T) {
 	docs := docstoretest.Open(t)
 	ctx := t.Context()
 	if _, err := s.pool.Exec(ctx, `
-		INSERT INTO queue_tenants(uid) VALUES ('sync-off'),('e2ee'),('failed'),('erased'),('allowed'),('expired'),('resent');
+		INSERT INTO queue_tenants(uid) VALUES ('sync-off'),('sync-failed'),('e2ee'),('failed'),('erased'),('allowed'),('expired'),('resent'),('held-23'),('held-30'),('held-59'),('held-81');
 		INSERT INTO sessions(uid,session_id,conversation_id,capture_start_s,capture_end_s,revision,flushed)
 			SELECT uid,'s','conv',1,2,1,1 FROM queue_tenants;
 		INSERT INTO session_chunks(uid,chunk_key,session_id,capture_start_s,capture_end_s,state,settled_at,object_uri,object_generation,received_at)
 			SELECT uid,'chunk','s',1,2,
-				CASE uid WHEN 'failed' THEN 'failed' ELSE 'complete' END,now(),'gs://fixture/'||uid,
+				CASE WHEN uid IN ('failed','sync-failed') OR uid LIKE 'held-%' THEN 'failed' ELSE 'complete' END,now(),'gs://fixture/'||uid,
 				CASE uid WHEN 'resent' THEN (extract(epoch FROM now())*1000000)::bigint ELSE 7 END,
-				CASE WHEN uid IN ('expired','resent') THEN now()-interval '23 days' WHEN uid='sync-off' THEN now()-interval '20 days' ELSE now() END FROM queue_tenants`); err != nil {
+				CASE WHEN uid IN ('expired','resent') THEN now()-interval '83 days'
+				 WHEN uid LIKE 'held-%' THEN now()-split_part(uid,'-',2)::int*interval '1 day' WHEN uid IN ('sync-off','sync-failed') THEN now()-interval '59 days' ELSE now() END FROM queue_tenants`); err != nil {
 		t.Fatal(err)
 	}
-	for uid, refused := range map[string]bool{"sync-off": true, "e2ee": true, "failed": true, "resent": true, "erased": false, "allowed": false} {
+	for uid, refused := range map[string]bool{"sync-off": true, "sync-failed": true, "e2ee": true, "failed": true, "resent": true,
+		"held-23": true, "held-30": true, "held-59": true, "held-81": true, "expired": true, "erased": false, "allowed": false} {
+		syncOff := uid == "sync-off" || uid == "sync-failed"
+		if syncOff {
+			if _, err := docs.Raw.Doc("users/"+uid).Set(ctx, map[string]any{"private_cloud_sync_enabled": false}); err != nil {
+				t.Fatal(err)
+			}
+		}
 		key := fmt.Sprintf("%x", sha256.Sum256([]byte(uid)))
 		if _, err := docs.Raw.Collection(privacyCollection).Doc(key).Set(ctx, map[string]any{
-			"go_revision": time.Unix(1234, 0), "go_owner_key": key, "go_user_refused": refused, "go_deleting": uid == "erased",
+			"go_revision": time.Unix(1234, 0), "go_owner_key": key, "go_user_refused": refused, "go_sync_off": syncOff, "go_deleting": uid == "erased",
 		}); err != nil {
 			t.Fatal(err)
 		}
@@ -47,29 +55,32 @@ func TestRefreshFindsLostRefusalForRetainedAudio(t *testing.T) {
 			selected[uid]++
 		}
 	}
-	// Audio past the bucket's age rule costs no read. A new copy of an old upload is not past it.
-	if !maps.Equal(selected, map[string]int{"sync-off": 1, "e2ee": 1, "failed": 1, "resent": 1, "erased": 1, "allowed": 1}) {
+	// Audio past our longest hold costs no read. A new copy of an old upload is not past it.
+	if !maps.Equal(selected, map[string]int{"sync-off": 1, "sync-failed": 1, "e2ee": 1, "failed": 1, "resent": 1, "erased": 1, "allowed": 1,
+		"held-23": 1, "held-30": 1, "held-59": 1, "held-81": 1}) {
 		t.Fatalf("reads in one cycle = %v", selected)
 	}
-	staged := map[string]bool{"sync-off": true, "e2ee": true, "failed": true, "resent": true, "erased": true, "allowed": true}
+	staged := map[string]bool{"sync-off": true, "sync-failed": true, "e2ee": true, "failed": true, "resent": true, "erased": true, "allowed": true,
+		"held-23": true, "held-30": true, "held-59": true, "held-81": true}
 	for slice := range int64(refreshSlices) {
 		if err := s.refreshSlice(ctx, docs.Store, slice); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := s.Purge(ctx, noHold(func(_ context.Context, uid, _ string) error {
+		if err := s.PurgeDue(ctx, noHold(func(_ context.Context, uid, _ string) error {
 			delete(staged, uid)
 			return nil
 		})); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if left := slices.Collect(maps.Keys(staged)); !slices.Equal(left, []string{"allowed"}) {
+	// Cloud sync off alone schedules completed audio for erasure, not failed copies.
+	if left := slices.Sorted(maps.Keys(staged)); !slices.Equal(left, []string{"allowed", "sync-failed"}) {
 		t.Fatalf("audio left after one cycle = %v", left)
 	}
 	var again int
 	for slice := range int64(refreshSlices) {
 		var n int
-		if err := s.pool.QueryRow(ctx, "SELECT count(*) FROM ("+refreshOwnersSQL+") q WHERE uid<>'allowed'", slice).Scan(&n); err != nil {
+		if err := s.pool.QueryRow(ctx, "SELECT count(*) FROM ("+refreshOwnersSQL+") q WHERE uid NOT IN ('allowed','sync-failed')", slice).Scan(&n); err != nil {
 			t.Fatal(err)
 		}
 		again += n
