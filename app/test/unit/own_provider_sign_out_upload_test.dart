@@ -500,6 +500,7 @@ void main() {
       expect(OwnProviderHold.holds(await fromPendant(_now() + 5)), isTrue);
       await signOutAndIn('second');
       expect(OwnProviderHold.holds(await fromPendant(_now() - 60)), isTrue);
+      expect(OwnProviderPeriods.pendantApproval(_now() - 60, 'pendant'), isNull);
       OwnProviderHold.approve(const []); // the second account's yes names no pendant
       expect(OwnProviderHold.holds(await fromPendant(_now() - 60)), isTrue);
     });
