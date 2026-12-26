@@ -126,7 +126,7 @@ QUARANTINED_PENDING = Counter(
 SWEEP_STEPS = Counter(
     'omi_conversations_v3_sweep_steps_total',
     'Recovery sweep phases: finished when a phase returned, failed per owner, row or phase that raised, '
-    'stopped when consecutive failed wakes ended a phase early',
+    'stopped when consecutive failed wakes ended a phase early, paused when a switch kept the phase from running',
     ['phase', 'outcome'],
 )
 PENDING_AGE = Histogram(

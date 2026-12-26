@@ -197,6 +197,7 @@ describe("fetchGatewayLedgerDays", () => {
     expect(FEATURE_CLASS.chat).toBe("sharedChat");
     expect(FEATURE_CLASS.persona).toBe("sharedChat");
     expect(FEATURE_CLASS.conversation_processing).toBe("sharedExtraction");
+    expect(FEATURE_CLASS.spoken_task_dates).toBe("sharedExtraction");
     expect(FEATURE_CLASS.conv_apps).toBe("sharedExtraction");
     expect(FEATURE_CLASS.realtime_integrations).toBe("sharedExtraction");
     expect(FEATURE_CLASS.subscription_notification).toBe("sharedExtraction");
