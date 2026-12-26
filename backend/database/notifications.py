@@ -151,8 +151,9 @@ def save_token(uid: str, data: Dict[str, Any], *, firestore_client: Any = None) 
 
 def remove_token(uid: str, token: str, *, firestore_client: Any = None) -> None:
     """Forget one push token of this account. Repeating the call changes nothing."""
+    safe_uid = clean_id(uid, "uid")
     client = firestore_client if firestore_client is not None else get_firestore_client()
-    user_ref = client.collection('users').document(uid)
+    user_ref = client.collection('users').document(safe_uid)
     for doc in user_ref.collection('fcm_tokens').stream():
         if _typed_doc(doc).get('token') == token:
             doc.reference.delete()
@@ -163,7 +164,8 @@ def remove_token(uid: str, token: str, *, firestore_client: Any = None) -> None:
 
 def get_user_time_zone(uid: str) -> Optional[str]:
     """Get timezone from main user document"""
-    user_ref = db.collection('users').document(uid).get()
+    safe_uid = clean_id(uid, "uid")
+    user_ref = db.collection('users').document(safe_uid).get()
     if getattr(user_ref, "exists", False):
         user_data = _typed_doc(user_ref)
         tz = user_data.get('time_zone')
@@ -177,9 +179,10 @@ def get_cached_user_time_zone(uid: str, *, read_budget: Optional[ListReadBudget]
     Projected field read only. A missing zone is cached as absent too, so Home
     rows without one never re-read per row. Callers treat ``None`` as UTC.
     """
+    safe_uid = clean_id(uid, "uid")
 
     def fetch() -> str:
-        ref = db.collection('users').document(uid)
+        ref = db.collection('users').document(safe_uid)
         doc = budgeted_document_get(ref, read_budget, field_paths=['time_zone'])
         if getattr(doc, "exists", False):
             tz = _typed_doc(doc).get('time_zone')
@@ -187,7 +190,7 @@ def get_cached_user_time_zone(uid: str, *, read_budget: Optional[ListReadBudget]
         return ''
 
     cache = get_memory_cache()
-    key = f"home_time_zone:{uid}"
+    key = f"home_time_zone:{safe_uid}"
     if read_budget is None:
         return cache.get_or_fetch(key, fetch, ttl=600) or None
     value = cache.get(key)

@@ -1,7 +1,7 @@
 import pytest
 from unittest.mock import MagicMock, call
 
-from database.id_sanitizer import clean_id
+from database.id_sanitizer import InvalidIdError, clean_id
 import database.notifications as notifications_module
 from database.notifications import save_token, get_all_tokens
 from tests.support.direct_account_writes import direct_account_writes  # noqa: F401
@@ -41,7 +41,9 @@ def test_clean_id_branches_direct():
         clean_id("x" * 257)
     with pytest.raises(ValueError, match="prohibited"):
         clean_id("a/b")
-    with pytest.raises(ValueError, match="prohibited"):
+    # Client-input failures carry the dedicated type routes translate to 400.
+    assert issubclass(InvalidIdError, ValueError)
+    with pytest.raises(InvalidIdError, match="prohibited"):
         clean_id("a\\b")
     with pytest.raises(ValueError, match="prohibited"):
         clean_id("a\x00b")
@@ -140,21 +142,73 @@ def test_save_token_registration_order_uses_transaction(monkeypatch):
     token_ref.set.assert_not_called()
 
 
-def test_fcm_token_route_returns_400_for_bad_device_header(monkeypatch):
+def test_fcm_token_route_returns_400_for_bad_device_header():
     from fastapi import HTTPException
 
     import routers.notifications as notifications_router
     from models.other import SaveFcmTokenRequest
 
-    def raise_value_error(uid, token_data):
-        raise ValueError('device_key contains prohibited path-traversal or control characters')
-
-    monkeypatch.setattr(notifications_router.notification_db, 'save_token', raise_value_error)
+    # No mock: the real save_token rejects the header-derived device_key in
+    # clean_id (InvalidIdError) before any Firestore call.
     with pytest.raises(HTTPException) as raised:
         notifications_router.save_token(
-            SaveFcmTokenRequest(fcm_token='tok1', time_zone='UTC'),
+            SaveFcmTokenRequest(fcm_token='tok1'),
             uid='user_1',
             x_app_platform='ios',
             x_device_id_hash='../bad',
         )
     assert raised.value.status_code == 400
+
+
+def test_fcm_token_route_propagates_non_client_value_error(monkeypatch):
+    import routers.notifications as notifications_router
+    from models.other import SaveFcmTokenRequest
+
+    def raise_value_error(uid, token_data):
+        # e.g. Firestore wrapping a spent Aborted retry in ValueError: a
+        # server failure, not a client mistake, so it must stay a 500.
+        raise ValueError('Aborted: transaction retry budget spent')
+
+    monkeypatch.setattr(notifications_router.notification_db, 'save_token', raise_value_error)
+    # HTTPException is not a ValueError, so this fails if the route converts
+    # the failure to a 400 instead of letting it propagate (FastAPI -> 500).
+    with pytest.raises(ValueError, match='Aborted'):
+        notifications_router.save_token(
+            SaveFcmTokenRequest(fcm_token='tok1'),
+            uid='user_1',
+            x_app_platform='ios',
+            x_device_id_hash='abc123',
+        )
+
+
+def test_save_token_safe_uid_reaches_account_writes(monkeypatch):
+    require_active = MagicMock()
+    set_for_account = MagicMock()
+    update_schedule = MagicMock()
+    monkeypatch.setattr(notifications_module, 'require_active_account', require_active)
+    monkeypatch.setattr(notifications_module, 'set_for_account', set_for_account)
+    monkeypatch.setattr(notifications_module, '_update_summary_schedule', update_schedule)
+    mock_client, _mock_user_ref = _mock_client_no_user()
+
+    # Ordered path: the account-deletion fence sees the stripped uid.
+    assert (
+        save_token(
+            "  user_123  ",
+            {"device_key": "dev_1", "fcm_token": "tok1", "registration_order": 1},
+            firestore_client=mock_client,
+        )
+        is True
+    )
+    assert require_active.call_args.args[2] == "user_123"
+
+    # Unversioned path: gated token write and schedule update get it too.
+    assert (
+        save_token(
+            "  user_123  ",
+            {"device_key": "dev_1", "fcm_token": "tok1"},
+            firestore_client=mock_client,
+        )
+        is True
+    )
+    assert set_for_account.call_args.args[0] == "user_123"
+    assert update_schedule.call_args.args[0] == "user_123"
