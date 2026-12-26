@@ -1928,6 +1928,39 @@ def test_summary_refresh_preserves_owner_lists(strict, monkeypatch, field, revis
     assert strict.rows[card]['structured']['title'] == 'New notes'
 
 
+def test_owner_ticks_a_task_and_renames_the_conversation_during_summary(strict, monkeypatch):
+    card = R[:-1] + ('card',)
+    before = {
+        'id': 'card',
+        'status': 'processing',
+        'v3_derived': True,
+        'transcript_segments': [{'text': 'same'}],
+        'structured': {'title': 'Original', 'action_items': [{'description': 'Check', 'completed': False}]},
+    }
+    strict.rows[card] = deepcopy(before)
+    monkeypatch.setattr(store, 'decode_row', lambda uid, snap: snap.to_dict())
+    monkeypatch.setattr(writers.conversations, 'db', strict)
+    monkeypatch.setattr(writers.conversations, 'invalidate_people_stats_cache', lambda uid: None)
+    monkeypatch.setattr(writers.conversations, '_sync_conversation_search_index', lambda uid, cid: None)
+    token = leases.acquire('synthetic', 'summary-card', firestore_client=strict)
+    assert writers.conversations.set_task_completion_on_action_items('synthetic', 'card', 'task', 'Check', True)
+    strict.rows[card]['structured']['title'] = strict.rows[card]['user_title'] = 'Renamed'
+    writers.store_summary(
+        'synthetic',
+        'card',
+        token,
+        'earlier',
+        {**before['structured'], 'overview': 'New notes'},
+        AT,
+        summary_input=before,
+        firestore_client=strict,
+    )
+    saved = strict.rows[card]['structured']
+    assert saved['action_items'][0]['completed'] is True
+    assert saved['title'] == 'Renamed'
+    assert saved['overview'] == 'New notes'
+
+
 @pytest.mark.parametrize('wipe_status', ['cancelled', 'billing_failed', 'pending'])
 def test_summary_commit_respects_account_deletion_marker(strict, wipe_status):
     card = R[:-1] + ('card',)
