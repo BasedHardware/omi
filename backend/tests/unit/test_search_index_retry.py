@@ -156,6 +156,9 @@ class World:
     def document(self, path):
         return Reference(self, tuple(path.split('/')))
 
+    def get_all(self, references, **_kwargs):
+        return [reference.get() for reference in references]
+
     def transaction(self, **_kwargs):
         return Writes()
 
