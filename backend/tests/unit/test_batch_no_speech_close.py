@@ -42,6 +42,7 @@ class Rows(StrictFirestore):
 
     def transaction(self, max_attempts=None, read_only=False):
         transaction = super().transaction(max_attempts)
+        self.read_only = read_only
         if read_only:
             transaction.update = None  # Firestore refuses a write in one.
         return transaction
@@ -117,6 +118,12 @@ def seed(namespace):
         (results, 'talk-2'): second_entry,
         (artifacts, 'a-quiet'): {**sound, 'segment_id': 'quiet', 'uri': 'gs://synthetic/quiet'},
         (artifacts, 'a-talk'): {**sound, 'segment_id': 'talk-1', 'uri': 'gs://synthetic/talk-1'},
+        (artifacts, 'a-voice'): {
+            **sound,
+            'segment_id': 'talk-1',
+            'uri': 'gs://synthetic/voice',
+            'kind': 'voice_evidence',
+        },
         (artifacts, 'a-gone'): {**sound, 'segment_id': 'talk-2', 'erasure_requested': True},
     }
 
@@ -178,6 +185,7 @@ def test_the_phone_is_done_with_the_upload_and_nothing_else_happens(upload):
     )
     assert answer['processed_segments'] == answer['successful_segments'] == answer['total_segments'] == 3
     assert answer['result']['updated_memories'] == ['talk'] and answer['result']['no_recoverable_speech_segments'] == 1
+    assert 'held_segments' not in answer['result'] and _ledger(client)['completed_at'].timestamp() == NOW
     # No card, charge, queue entry or notification: no document appears, and of the person's own only the upload's
     # record changed.
     assert client.rows.keys() == before.keys()
@@ -196,11 +204,12 @@ def test_the_sound_is_kept_for_thirty_days(upload):
     for key in ('a-quiet', 'a-talk'):
         row = _row(client, 'artifacts', key)
         assert row['uri'] and row['cleanup_after'] == until
-    # What somebody asked to erase is not given more time.
-    assert 'cleanup_after' not in _row(client, 'artifacts', 'a-gone')
+    # What somebody asked to erase is not given more time. A voice sample is not sound of the upload.
+    assert all('cleanup_after' not in _row(client, 'artifacts', key) for key in ('a-gone', 'a-voice'))
     # The ordinary step after a finished upload would keep the sound for a day only. It stops at this date.
     assert all(_row(client, 'results', key)['expires_at'] > until for key in ('talk-1', 'talk-2'))
     assert _row(client, 'jobs', 'quiet')['expires_at'] > until and _ledger(client)['expires_at'] > until
+    assert _row(client, 'intakes', JOB)['expires_at'] > until
 
 
 def test_reopening_puts_every_row_back(upload):
@@ -231,7 +240,7 @@ def test_asking_writes_nothing_and_a_legal_hold_is_an_answer(upload):
     client, _, close = upload
     before = deepcopy(client.rows)
     assert close.close(UID, CONTENT, 'plan', NOW, write=False) == 'closed'
-    assert client.rows == before
+    assert client.rows == before and client.read_only is True
     hold = {'schema_version': LEGAL_HOLD_SCHEMA_VERSION, 'issuer': 'admin', 'active': True}
     client.rows[('legal_holds', UID)] = hold
     with pytest.raises(LegalHoldActive):
@@ -249,6 +258,16 @@ def test_a_second_run_changes_nothing(upload):
     assert _reopen(upload, plan='other') == 'not_ours'
     assert _reopen(upload, NOW + 29 * DAY) == 'too_late'
     assert client.rows == once
+
+
+@pytest.mark.parametrize('fields', [{'status': 'processing'}, {'result': {**PARTIAL, 'updated_memories': ['another']}}])
+def test_an_upload_the_phone_sent_again_is_not_reopened(upload, fields):
+    client = upload[0]
+    assert _close(upload) == 'closed'
+    _ledger(client).update(fields)
+    before = deepcopy(client.rows)
+    assert _reopen(upload) == 'upload_changed'
+    assert client.rows == before
 
 
 def test_no_recovery_touches_a_closed_piece_until_it_is_reopened(upload):
@@ -300,6 +319,8 @@ def _binding(**fields):
         (_set('intakes', JOB, coalesce_group='group'), 'upload_changed'),
         (_set('intakes', JOB, owner_id='someone-else'), 'upload_changed'),
         (_of_ledger(status='processing'), 'upload_changed'),
+        (_of_ledger(coalescing=True), 'upload_changed'),
+        (_of_ledger(end_checkpoint={'at': NOW}), 'upload_changed'),
         (_of_ledger(result={**PARTIAL, 'held_segments': 2, 'failed_segments': 2}), 'upload_changed'),
         (_of_ledger(result={**PARTIAL, 'reason_code': 'speech_detected_no_text'}), 'upload_changed'),
         (_set('artifacts', 'a-quiet', uri=None), 'sound_missing'),
@@ -349,3 +370,10 @@ def test_an_upload_with_only_silence_beside_it_says_so(upload):
     _ledger(client)['result'] = {**PARTIAL, 'updated_memories': [], 'no_recoverable_speech_segments': 0}
     assert _close(upload) == 'closed'
     assert _ledger(client)['result']['silent_segments'] == 2
+
+
+def test_silence_beside_a_talk_is_not_reported(upload):
+    client = upload[0]
+    _row(client, 'results', 'talk-1')['result']['outcome'] = 'silence'
+    assert _close(upload) == 'closed'
+    assert 'silent_segments' not in _ledger(client)['result']

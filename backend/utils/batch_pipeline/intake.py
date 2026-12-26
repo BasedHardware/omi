@@ -454,7 +454,7 @@ def durable_status(store, uid: str, job_id: str, *, poll: bool = False) -> dict 
             for job in jobs
         )
         # Finished without words: these pieces stay parked and count as done, not as failed.
-        no_words = set((ledger.get(NO_SPEECH_CLOSE) or {}).get('pieces') or ()) if completed else set()
+        no_words = (ledger.get(NO_SPEECH_CLOSE) or {}).get('pieces') or ()
         failed = sum(
             _terminally_held(job)
             or (job.get('state') == 'quarantined' and job.get('recovery_state') not in {'held', 'prepared', 'running'})

@@ -54,7 +54,7 @@ def measured_speech(job: dict) -> float | None:
         receipt['speech_samples'] / 16000 if receipt and bound_vad_receipt(job, receipt) else None,
         *(answer.get('vad_speech_seconds') for answer in recognizers.values()),
     ]
-    known = [value for value in measured if type(value) in (int, float) and math.isfinite(value)]
+    known = [float(value) for value in measured if isinstance(value, (int, float)) and math.isfinite(value)]
     return max(known) if len(known) == len(measured) else None
 
 
