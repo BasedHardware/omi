@@ -19,6 +19,9 @@ from models.product_memory import (
     MemoryTier,
 )
 
+# Neutral fact-source string for new durable-memory patch ledger writes (schema literal unchanged).
+DURABLE_MEMORY_PATCH_FACT_SOURCE = "durable_memory_patch"
+
 
 class MemoryExtractionError(RuntimeError):
     """A strict memory extraction failed before producing a valid batch.
@@ -66,7 +69,25 @@ class DurablePatchDecision(str, Enum):
     review = "review"
 
 
+_STABLE_ALLOWED_USE_BY_STATE = {
+    LifecycleState.working: "read_with_status",
+    LifecycleState.active: "stable_profile_fact",
+    LifecycleState.context_only: "context_only",
+    LifecycleState.review: "review_only",
+    LifecycleState.superseded: "history_only",
+    LifecycleState.rejected: "audit_only",
+    LifecycleState.hidden: "hidden",
+}
+
 _SECRET_RISK_FLAGS = {"secret", "credential", "pii_secret", "security_sensitive"}
+
+
+def derive_allowed_use(status: LifecycleState | str, risk_flags: Optional[List[str]] = None) -> str:
+    resolved = status if isinstance(status, LifecycleState) else LifecycleState(status)
+    normalized_risks = {flag.lower() for flag in (risk_flags or [])}
+    if resolved == LifecycleState.hidden or normalized_risks.intersection(_SECRET_RISK_FLAGS):
+        return "hidden"
+    return _STABLE_ALLOWED_USE_BY_STATE[resolved]
 
 
 def _canonical_json(value: Any) -> str:
@@ -157,6 +178,162 @@ class L1MemoryArchiveItem(BaseModel):
                 "evidence_quotes": self.evidence_quotes,
             }
             self.archive_id = "l1_" + deterministic_contract_id("l1-archive-item", payload)[:20]
+        return self
+
+
+def filter_l1_archive_for_normal_search(
+    items: List[L1MemoryArchiveItem], query: Optional[str] = None
+) -> List[L1MemoryArchiveItem]:
+    query_terms = {term.lower() for term in (query or "").split() if term.strip()}
+    results = [
+        item for item in items if item.archive_class == L1MemoryArchiveClass.general and item.normal_search_allowed
+    ]
+    if query_terms:
+
+        def score(item: L1MemoryArchiveItem) -> tuple[int, str]:
+            haystack = " ".join([item.text, " ".join(item.evidence_quotes)]).lower()
+            return (sum(1 for term in query_terms if term in haystack), item.archive_id)
+
+        results = [item for item in results if score(item)[0] > 0]
+        results.sort(key=score, reverse=True)
+    return results
+
+
+class WorkingMemoryObservation(BaseModel):
+    schema_version: str = "working_memory_observation.v1"
+    observation_id: str = ""
+    packet_id: Optional[str] = None
+    content: str
+    evidence_ids: List[str] = Field(default_factory=list)
+    source_refs: List[Dict[str, Any]] = Field(default_factory=list[Dict[str, Any]])
+    subject_entity_id: Optional[str] = None
+    subject_scope: str = "primary_user"
+    literal_observation: Optional[str] = None
+    speaker_attribution: str = "unknown"
+    source_mode: str = "unclear"
+    relationship_to_user: str = "unclear"
+    subject: str = "unclear"
+    interpretation_level: str = "literal"
+    why_captured: Optional[str] = None
+    status: LifecycleState = LifecycleState.working
+    confidence: str = "medium"
+    risk_flags: List[str] = Field(default_factory=list)
+    route_hint: Optional[str] = None
+    allowed_use: Optional[str] = None
+    predicate: Optional[str] = None
+    arguments: Dict[str, Any] = Field(default_factory=dict)
+    qualifiers: Dict[str, Any] = Field(default_factory=dict)
+    extractor_version: str = "short_term_llm_observation_extractor_v1"
+
+    @field_validator("confidence")
+    @classmethod
+    def validate_confidence(cls, value: str) -> str:
+        if value not in {"high", "medium", "low"}:
+            raise ValueError("confidence must be high, medium, or low")
+        return value
+
+    @field_validator("speaker_attribution")
+    @classmethod
+    def normalize_speaker_attribution(cls, value: str) -> str:
+        normalized = (value or "unknown").strip().lower()
+        aliases = {
+            "user": "primary_user",
+            "primary": "primary_user",
+            "non_primary": "non_primary_speaker",
+            "other": "non_primary_speaker",
+            "ai": "assistant",
+        }
+        normalized = aliases.get(normalized, normalized)
+        return (
+            normalized if normalized in {"primary_user", "non_primary_speaker", "assistant", "unknown"} else "unknown"
+        )
+
+    @field_validator("source_mode")
+    @classmethod
+    def normalize_source_mode(cls, value: str) -> str:
+        normalized = (value or "unclear").strip().lower()
+        aliases = {
+            "chat": "conversation",
+            "voice": "conversation",
+            "tutorial": "media_or_tutorial",
+            "media": "media_or_tutorial",
+            "ocr": "ui_or_ocr",
+            "ui": "ui_or_ocr",
+            "game": "game_or_story",
+            "story": "game_or_story",
+        }
+        normalized = aliases.get(normalized, normalized)
+        return (
+            normalized
+            if normalized
+            in {
+                "conversation",
+                "assistant_response",
+                "media_or_tutorial",
+                "ui_or_ocr",
+                "game_or_story",
+                "document",
+                "unclear",
+            }
+            else "unclear"
+        )
+
+    @field_validator("relationship_to_user")
+    @classmethod
+    def normalize_relationship_to_user(cls, value: str) -> str:
+        normalized = (value or "unclear").strip().lower()
+        aliases = {
+            "primary_user": "self",
+            "user": "self",
+            "user_owned_project": "owned_work",
+            "owned_project": "owned_work",
+            "question": "asking_about",
+            "asked_about": "asking_about",
+            "watched": "encountered",
+            "heard": "encountered",
+            "other": "other_speaker",
+            "third_party": "other_speaker",
+        }
+        normalized = aliases.get(normalized, normalized)
+        return (
+            normalized
+            if normalized
+            in {"self", "owned_work", "adopted", "asking_about", "encountered", "other_speaker", "unclear"}
+            else "unclear"
+        )
+
+    @field_validator("subject")
+    @classmethod
+    def normalize_subject(cls, value: str) -> str:
+        """Allow arbitrary subject descriptions — not restricted to a fixed enum.
+
+        Common aliases are normalized for consistency, but any descriptive value
+        is accepted (e.g. "Milo (cat)", "Sarah", "neighborhood coffee shop").
+        """
+        normalized = (value or "unclear").strip()
+        if not normalized:
+            return "unclear"
+        aliases = {
+            "user": "self",
+            "primary_user": "self",
+            "project": "owned_project",
+            "relationship": "person",
+            "third_party": "other",
+            "generic": "general",
+        }
+        return aliases.get(normalized.lower(), normalized)
+
+    @field_validator("interpretation_level")
+    @classmethod
+    def normalize_interpretation_level(cls, value: str) -> str:
+        normalized = (value or "literal").strip().lower()
+        aliases = {"light": "light_inference", "heavy": "heavy_inference", "inferred": "light_inference"}
+        normalized = aliases.get(normalized, normalized)
+        return normalized if normalized in {"literal", "light_inference", "heavy_inference"} else "literal"
+
+    @model_validator(mode="after")
+    def derive_read_policy(self):
+        self.allowed_use = derive_allowed_use(self.status, self.risk_flags)
         return self
 
 
@@ -278,16 +455,23 @@ class DurableMemoryPatch(BaseModel):
         return self
 
 
-# Neutral symbol alias (WS-G) — same type, canonical name for new code.
+# Neutral symbol aliases (WS-G) — same types, canonical names for new code.
+WorkingObservation = WorkingMemoryObservation
 WorkingObservationArchiveItem = L1MemoryArchiveItem
 
 __all__ = [
+    "DURABLE_MEMORY_PATCH_FACT_SOURCE",
     "DurableMemoryPatch",
     "DurablePatchDecision",
     "EvidenceRef",
     "L1MemoryArchiveClass",
     "L1MemoryArchiveItem",
     "LifecycleState",
+    "DURABLE_MEMORY_PATCH_FACT_SOURCE",
+    "WorkingMemoryObservation",
+    "WorkingObservation",
     "WorkingObservationArchiveItem",
+    "derive_allowed_use",
     "deterministic_contract_id",
+    "filter_l1_archive_for_normal_search",
 ]

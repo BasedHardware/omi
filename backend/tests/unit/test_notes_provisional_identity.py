@@ -9,6 +9,7 @@ from database.notes_identity import claim_late_evidence, identifier_retraction, 
 from database.person_aliases import dismiss_person_transaction
 from models.calendar_context import CalendarMeetingContext, MeetingParticipant
 from models.structured import Participant, Structured
+from models.structured_extraction import RichStructuredExtraction
 from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore
 from utils.conversations.meeting_context_pack import (
     _gather_people_facts,
@@ -54,7 +55,7 @@ def test_model_screen_name_and_unrelated_freemail_survive(evidence):
 
 
 def test_owner_identity_does_not_depend_on_model_is_user_bit():
-    output = Structured.model_validate(
+    output = RichStructuredExtraction.model_validate(
         {
             'participants': [
                 {'name': 'Casey Owner', 'email': 'owner@example.invalid', 'source': 'screen', 'is_user': False},
@@ -68,7 +69,7 @@ def test_owner_identity_does_not_depend_on_model_is_user_bit():
                 },
             ]
         }
-    )
+    ).to_structured()
     validate_rich_meeting_notes(
         output, transcript_body='hello', roster=roster(), has_background_context=True, background_body=f'{NAME} {EMAIL}'
     )
@@ -516,6 +517,15 @@ def test_calendar_context_passes_through_without_frame_names(monkeypatch):
     assert result.display_title == 'Original calendar title'
     names = [e.display_name for e in result.entries if e.kind == 'human']
     assert NAME in names and 'Tile Person' in names
+
+
+@pytest.mark.parametrize('bindings', [{'speaker_id': 2}, [True, '2', None, -1], [2, 2]])
+def test_bad_optional_binding_does_not_cost_the_participant(bindings):
+    result = RichStructuredExtraction.model_validate(
+        {'participants': [{'name': NAME, 'email': EMAIL, 'source': 'screen', 'speaker_bindings': bindings}]}
+    ).to_structured()
+    assert result.participants[0].name == NAME and result.participants[0].email == EMAIL
+    assert result.participants[0].speaker_bindings == ([2] if bindings == [2, 2] else [])
 
 
 def test_real_reject_removes_note_added_identifiers(monkeypatch):

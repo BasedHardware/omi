@@ -38,20 +38,16 @@ def test_extracted_segment_ids_survive_into_grounded_task_provenance():
         _segment('seg-2', 'I will send the proposal.', 12.5, 15.0),
         _segment('seg-3', 'By Friday.', 15.0, 16.25),
     ]
-    action_item = (
-        ActionItemsExtraction.model_validate(
-            {
-                'action_items': [
-                    {
-                        'description': 'Send the proposal',
-                        'source_segment_ids': ['seg-2', 'invented', 'seg-3'],
-                    }
-                ]
-            }
-        )
-        .action_items[0]
-        .to_action_item()
-    )
+    action_item = ActionItemsExtraction.model_validate(
+        {
+            'action_items': [
+                {
+                    'description': 'Send the proposal',
+                    'source_segment_ids': ['seg-2', 'invented', 'seg-3'],
+                }
+            ]
+        }
+    ).to_action_items()[0]
 
     fields = canonical_fields(action_item, 'conversation-1', segments)
     evidence = fields['provenance'][0]

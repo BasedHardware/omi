@@ -33,6 +33,7 @@ from models.structured_extraction import (
     AgentNotesSubmission,
     OpenLoopAgentNotesSubmission,
     OpenLoopStructuredExtraction,
+    RichStructuredExtraction,
     StructuredExtraction,
 )
 from .clients import get_llm, get_llm_gateway_chat_structured, parser

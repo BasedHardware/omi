@@ -11,6 +11,7 @@ import pytest  # noqa: E402
 from models.structured import Structured  # noqa: E402
 from models.structured_extraction import (  # noqa: E402
     AgentNotesSubmission,
+    RichStructuredExtraction,
     StructuredExtraction,
 )
 from utils.llm.notes_agent_prompt import SUBMIT_SCHEMA  # noqa: E402
@@ -20,7 +21,7 @@ def _notes(**extra):
     return {'title': 'Lunch', 'overview': 'Lunch with Sam.', 'emoji': '🍜', 'category': 'personal', **extra}
 
 
-@pytest.mark.parametrize('model', [AgentNotesSubmission])
+@pytest.mark.parametrize('model', [RichStructuredExtraction, AgentNotesSubmission])
 @pytest.mark.parametrize(
     'answer,expected',
     [('highlight', 'highlight'), (' Background ', 'background'), ('meh', None), (3, None), (None, None)],
@@ -33,7 +34,7 @@ def test_salience_reaches_the_note_or_is_dropped(model, answer, expected):
 
 def test_the_one_shot_schema_is_unchanged():
     assert 'salience' not in StructuredExtraction.model_fields
-    assert 'salience' in AgentNotesSubmission.model_fields
+    assert 'salience' in RichStructuredExtraction.model_fields
 
 
 def test_legacy_notes_omit_it_on_the_wire():

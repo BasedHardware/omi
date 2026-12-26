@@ -22,7 +22,7 @@ os.environ.setdefault('OPENAI_API_KEY', 'test-openai-key-not-real')
 from models.conversation_emoji import CATEGORY_EMOJI, DEFAULT_EMOJI, NEUTRAL_EMOJI, fallback_emoji
 from models.conversation_enums import CategoryEnum
 from models.structured import Structured
-from models.structured_extraction import AgentNotesSubmission, StructuredExtraction
+from models.structured_extraction import AgentNotesSubmission, RichStructuredExtraction, StructuredExtraction
 from utils.conversations import relevance_media
 from utils.conversations.deterministic_minimum import build_deterministic_minimum_structured
 from utils.llm.notes_output import NotesOutput
@@ -91,10 +91,11 @@ def test_media_minimum_never_persists_the_brain(monkeypatch):
     [
         (StructuredExtraction, {'title': 'Sync', 'category': 'work'}, '🧑‍💻'),
         (StructuredExtraction, {'title': 'Misc', 'category': 'other'}, NEUTRAL_EMOJI),
+        (RichStructuredExtraction, {'title': 'Sync', 'category': 'work'}, '🧑‍💻'),
         (AgentNotesSubmission, {'title': 'Sync', 'category': 'work'}, '🧑‍💻'),
         (NotesOutput, {'title': 'Sync', 'category': 'work'}, '🧑‍💻'),
     ],
-    ids=['legacy-omitted', 'legacy-other', 'agent-omitted', 'v2-omitted'],
+    ids=['legacy-omitted', 'legacy-other', 'rich-omitted', 'agent-omitted', 'v2-omitted'],
 )
 def test_extraction_submission_without_an_emoji_never_persists_the_brain(model, payload, expected):
     assert model.model_validate(payload).to_structured().emoji == expected

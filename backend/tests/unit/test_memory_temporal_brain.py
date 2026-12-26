@@ -34,9 +34,11 @@ _TEMPORAL_BRAIN_EXPORTS = (
     'MemoryDB',
     'MemoryCategory',
     'SubjectAttribution',
+    'confidence_band',
     'compute_veracity',
     'merge_evidence_sets',
     'render_memory',
+    'structurally_conflicts',
 )
 
 
@@ -94,9 +96,11 @@ def _temporal_brain_import_isolation():
     module_globals['MemoryDB'] = memories_mod.MemoryDB
     module_globals['MemoryCategory'] = memories_mod.MemoryCategory
     module_globals['SubjectAttribution'] = memories_mod.SubjectAttribution
+    module_globals['confidence_band'] = memories_mod.confidence_band
     module_globals['compute_veracity'] = memories_mod.compute_veracity
     module_globals['merge_evidence_sets'] = memories_mod.merge_evidence_sets
     module_globals['render_memory'] = memories_mod.render_memory
+    module_globals['structurally_conflicts'] = memories_mod.structurally_conflicts
 
     yield
 
@@ -300,6 +304,9 @@ class TestMemoryLifecycle:
         assert compute_veracity(two_groups) > compute_veracity(one_group)
         assert compute_veracity(one_group) == compute_veracity(one_group[:1])
 
+    def test_confidence_band_uses_configured_thresholds(self):
+        assert confidence_band(0.91) == 'certain'
+
     def test_from_memory_propositionizes_common_prose_fact(self):
         mem = Memory(content='Lives in NYC', category=MemoryCategory.system)
         db = MemoryDB.from_memory(mem, uid='u', conversation_id='conv1', manually_added=False)
@@ -337,3 +344,15 @@ class TestMemoryLifecycle:
         assert db.predicate == 'works_at'
         assert db.arguments == {'organization': 'OpenAI', 'role': 'engineer'}
         assert render_memory(db) == 'Works at OpenAI as engineer'
+
+    def test_structural_conflict_detects_same_subject_predicate_different_arg(self):
+        nyc = Memory(content='Lives in NYC', category=MemoryCategory.system)
+        sf = Memory(content='Lives in SF', category=MemoryCategory.system)
+
+        assert structurally_conflicts(nyc, sf) is True
+
+    def test_structural_conflict_ignores_distinct_predicates(self):
+        location = Memory(content='Lives in NYC', category=MemoryCategory.system)
+        preference = Memory(content='Likes tennis', category=MemoryCategory.system)
+
+        assert structurally_conflicts(location, preference) is False

@@ -119,7 +119,7 @@ derived consumers.
 
 The fields live on subclasses (`OpenLoopNotesOutput`,
 `OpenLoopStructuredExtraction`, `OpenLoopAgentNotesSubmission`) selected only
-while the switch is on: the base-schemas'
+while the switch is on, following `RichStructuredExtraction`: the base-schemas'
 format instructions are embedded in the shared static prompt, so the flag-off
 prompt bytes must not change. Known gap: the agentic lane's hand-written
 `submit_notes` tool does not request these fields yet, so agent-written

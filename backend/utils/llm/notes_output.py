@@ -7,7 +7,7 @@ from pydantic import BaseModel, Field, ValidationError, field_validator, model_v
 
 from models.conversation_emoji import CATEGORY_EMOJI, DEFAULT_EMOJI, NEUTRAL_EMOJI, fallback_emoji
 from models.conversation_enums import CategoryEnum
-from models.structured import MeetingType, Structured
+from models.structured import Structured
 from utils.summary_quality import clean_structured
 from models.structured_extraction import (
     AgentNotesParticipant,
@@ -17,6 +17,7 @@ from models.structured_extraction import (
     ExtractedOpenLoop,
     ExtractedObservedIssue,
     ExtractedRichSection,
+    MeetingType,
     SALIENCE_DESCRIPTION,
     clip_gist,
     scrub_open_loop_fields,
