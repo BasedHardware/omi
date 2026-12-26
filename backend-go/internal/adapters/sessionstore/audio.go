@@ -18,6 +18,8 @@ const (
 	// again. It frees the slot of a save that was lost or died.
 	AudioRetry     = 15 * time.Minute
 	audioRetryPage = 500
+	// audioMarkTries is how many claims in a row may settle nothing before a marked session loses its place.
+	audioMarkTries = 8
 
 	// transcribed is a chunk whose speech its session may publish. A blocked phone retry settled after its
 	// conversation stopped taking speech, so neither its words nor its audio belong there.
@@ -107,17 +109,20 @@ func (s *Store) ClaimAudio(ctx context.Context, now time.Time, limit int) ([]Aud
 
 // claimAudio leases owed sessions published since then, in retry order. A marked one keeps its place through the lease,
 // so a save that was not done comes back to it. Each claim costs it 10 seconds, which is under three hours of erase
-// time in the scale of "mark --first": saves that never finish move back instead of filling every claim.
+// time in the scale of "mark --first", so the next marks get their turn. After audioMarkTries claims that settled
+// nothing it is ordered by its lease like an unmarked one, or marks whose saves never finish would starve those.
 func (s *Store) claimAudio(ctx context.Context, now, since time.Time, limit int) ([]AudioTarget, error) {
 	rows, err := s.pool.Query(ctx, `WITH due AS (
 			SELECT uid,session_id FROM sessions WHERE audio_retry_at<=$1 AND COALESCE(last_result_at,last_chunk_at)>=$4 AND deleted_at IS NULL
-			ORDER BY COALESCE(audio_mark_at,audio_retry_at) LIMIT $2 FOR NO KEY UPDATE SKIP LOCKED
+			ORDER BY CASE WHEN audio_mark_tries>=$5 THEN audio_retry_at ELSE COALESCE(audio_mark_at,audio_retry_at) END
+			LIMIT $2 FOR NO KEY UPDATE SKIP LOCKED
 		), claimed AS (
-			UPDATE sessions s SET audio_retry_at=$1::timestamptz+$3::interval,audio_mark_at=s.audio_mark_at+interval '10 seconds'
+			UPDATE sessions s SET audio_retry_at=$1::timestamptz+$3::interval,audio_mark_at=s.audio_mark_at+interval '10 seconds',
+				audio_mark_tries=s.audio_mark_tries+1
 			FROM due WHERE s.uid=due.uid AND s.session_id=due.session_id
 			RETURNING s.uid,s.session_id,s.flushed,COALESCE(s.last_result_at,s.last_chunk_at) AS published
 		)
-		SELECT uid,session_id,flushed,published FROM claimed`, now, limit, AudioRetry, since)
+		SELECT uid,session_id,flushed,published FROM claimed`, now, limit, AudioRetry, since, audioMarkTries)
 	if err != nil {
 		return nil, err
 	}
@@ -201,11 +206,8 @@ func (s *Store) SettleAudio(ctx context.Context, a queue.Admitting, id string, p
 		if err != nil {
 			return err
 		}
-		for state, keys := range pieces {
-			if _, err = tx.Exec(ctx, `UPDATE session_chunks SET audio_state=$3 WHERE uid=$1 AND session_id=$2 AND chunk_key=ANY($4)
-				AND state='complete' AND audio_state IS DISTINCT FROM $3 AND audio_state IS DISTINCT FROM 'saved'`, target.UID, id, state, keys); err != nil {
-				return err
-			}
+		if err = settlePieces(ctx, tx, target, pieces); err != nil {
+			return err
 		}
 		if finished {
 			offer, err = s.freeAudio(ctx, tx, target, now)
@@ -215,6 +217,24 @@ func (s *Store) SettleAudio(ctx context.Context, a queue.Admitting, id string, p
 	if err == nil && offer {
 		s.Audio.OfferAudio(ctx, a, target)
 	}
+	return err
+}
+
+// settlePieces records the pieces' states. One that changes starts the count of a mark's tries anew.
+func settlePieces(ctx context.Context, tx pgx.Tx, target AudioTarget, pieces map[string][]string) error {
+	var settled int64
+	for state, keys := range pieces {
+		tag, err := tx.Exec(ctx, `UPDATE session_chunks SET audio_state=$3 WHERE uid=$1 AND session_id=$2 AND chunk_key=ANY($4)
+			AND state='complete' AND audio_state IS DISTINCT FROM $3 AND audio_state IS DISTINCT FROM 'saved'`, target.UID, target.ID, state, keys)
+		if err != nil {
+			return err
+		}
+		settled += tag.RowsAffected()
+	}
+	if settled == 0 {
+		return nil
+	}
+	_, err := tx.Exec(ctx, "UPDATE sessions SET audio_mark_tries=0 WHERE uid=$1 AND session_id=$2 AND audio_mark_tries>0", target.UID, target.ID)
 	return err
 }
 
@@ -242,7 +262,8 @@ func (s *Store) HandBackAudio(ctx context.Context, a queue.Admitting, id string,
 }
 
 // freeAudio ends a session's save, or keeps it owed when there are pieces that
-// no save has settled. It reports whether to ask for their save now.
+// no save has settled. It reports whether to ask for their save now. A save that ran out of time leaves such pieces:
+// the session keeps its mark, so undo still finds what only the mark asked for.
 func (s *Store) freeAudio(ctx context.Context, tx pgx.Tx, target AudioTarget, now time.Time) (offer bool, err error) {
 	var more bool
 	err = tx.QueryRow(ctx, `SELECT EXISTS (SELECT FROM sessions s JOIN session_chunks c ON `+unsavedAudio+`
@@ -257,6 +278,7 @@ func (s *Store) freeAudio(ctx context.Context, tx pgx.Tx, target AudioTarget, no
 			next = nonzero(now.Add(AudioRetry))
 		}
 	}
-	_, err = tx.Exec(ctx, "UPDATE sessions SET audio_retry_at=$3,audio_mark_at=NULL WHERE uid=$1 AND session_id=$2", target.UID, target.ID, next)
+	_, err = tx.Exec(ctx, `UPDATE sessions SET audio_retry_at=$3,audio_mark_at=CASE WHEN $3::timestamptz IS NOT NULL THEN audio_mark_at END
+		WHERE uid=$1 AND session_id=$2`, target.UID, target.ID, next)
 	return offer, err
 }

@@ -39,7 +39,8 @@ WITH due AS (
 			AND (e.staging_purge_at IS NOT NULL OR e.state='complete' AND e.object_uri IS NULL))
 	ORDER BY s.uid,s.session_id FOR NO KEY UPDATE OF s SKIP LOCKED
 )
-UPDATE sessions s SET audio_retry_at=due.at,audio_mark_at=due.at FROM due WHERE s.uid=due.uid AND s.session_id=due.session_id
+UPDATE sessions s SET audio_retry_at=due.at,audio_mark_at=due.at,audio_mark_tries=0
+FROM due WHERE s.uid=due.uid AND s.session_id=due.session_id
 RETURNING s.uid,s.session_id
 
 -- name: undo

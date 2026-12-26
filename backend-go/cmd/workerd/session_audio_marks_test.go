@@ -274,6 +274,85 @@ func TestAMarkMovesBackWithEveryClaim(t *testing.T) {
 	f.want("claims", got, "bss_fails", "bss_fails", "bss_next", "bss_fails")
 }
 
+// A save stops after 45 seconds and says it is finished with pieces left. Only the mark asked for the rest too.
+func TestALongRecordingKeepsItsMarkUntilAllOfItIsSaved(t *testing.T) {
+	f := newSessionAudioFixture(t)
+	f.s.AudioPull = true
+	front := time.Date(2026, 1, 21, 0, 0, 0, 0, time.UTC)
+	f.seed("owner", "bss_long", "conv-long", 12)
+	f.seed("owner", "bss_later", "conv-later", 1)
+	f.exec("UPDATE sessions SET last_result_at=now()-interval '9 days'")
+	marks := []audioMark{{"owner", "bss_long", front}, {"owner", "bss_later", front.Add(48 * time.Hour)}}
+	f.want("mark", f.marks("mark", marks), "owner bss_later", "owner bss_long")
+	save := func(second int) int {
+		f.want("claim", f.claim(f.now.Add(time.Duration(second)*time.Second), 1), "bss_long")
+		_, reply := f.call("owner", sessionAudioPath, `{"session":"bss_long"}`)
+		done := `{"session":"bss_long","pieces":{"saved":["` + string(reply.Chunks[0].Key) + `"]},"finished":true}`
+		if _, r := f.call("owner", sessionAudioSavedPath, done); !r.Saved {
+			t.Fatal("not settled")
+		}
+		return len(reply.Chunks) - 1
+	}
+	// More saves than tries: each one settles something, so it never loses its place.
+	for left := 11; left > 1; left-- {
+		if got := save(12 - left); got != left {
+			t.Fatalf("left = %d, want %d", got, left)
+		}
+	}
+	f.want("poll", f.marks("poll", marks[:1]), "owner bss_long returned map[saved:10 unsettled:2]")
+	f.want("undo", f.marks("undo", marks), "owner bss_later true", "owner bss_long true")
+	f.want("claim after undo", f.claim(f.now.Add(time.Hour), 9))
+
+	f.want("mark", f.marks("mark", marks[:1]), "owner bss_long")
+	save(3601)
+	if save(3602) != 0 {
+		t.Fatal("pieces left")
+	}
+	f.want("poll", f.marks("poll", marks[:1]), "owner bss_long settled map[saved:12]")
+	f.want("undo", f.marks("undo", marks[:1]))
+}
+
+// Marks of "mark --first" lie before everything. Saves that never finish must not keep out what a recording owes by itself.
+func TestSavesThatNeverFinishLeaveRoomForWhatIsOwedByItself(t *testing.T) {
+	f := newSessionAudioFixture(t)
+	front := time.Date(2026, 1, 21, 0, 0, 0, 0, time.UTC)
+	marks := make([]audioMark, 32)
+	for i := range marks {
+		id := fmt.Sprintf("bss_fails%02d", i)
+		f.seed("owner", id, "conv-"+id, 1)
+		marks[i] = audioMark{"owner", id, front.Add(time.Duration(i) * time.Second)}
+	}
+	f.seed("owner", "bss_waits", "conv-waits", 1)
+	for i := range 60 { // These keep the three quarters for the last day busy.
+		id := fmt.Sprintf("bss_new%02d", i)
+		f.seed("owner", id, "conv-"+id, 1)
+	}
+	f.exec("UPDATE sessions SET last_result_at=now()-interval '9 days' WHERE session_id NOT LIKE 'bss_new%'")
+	f.exec("UPDATE sessions SET audio_retry_at=now()-interval '4 days' WHERE session_id='bss_waits'")
+	if got := f.marks("mark", marks); len(got) != len(marks) {
+		t.Fatalf("marked %d", len(got))
+	}
+	for round := range 24 { // Eight tries of 32 marks, 16 a claim, are 16 rounds. One saver pod claims every 8 minutes.
+		now := f.now.Add(time.Duration(round) * 8 * time.Minute)
+		f.exec("UPDATE sessions SET last_result_at=$1,audio_retry_at=$1 WHERE session_id LIKE 'bss_new%'", now.Add(-time.Minute))
+		if slices.Contains(f.claim(now, 64), "bss_waits") {
+			if round < 8 {
+				t.Fatalf("claimed in round %d: the marks lost their place too early", round)
+			}
+			// A mark that is taken back and set again starts anew.
+			f.exec("UPDATE sessions SET audio_retry_at=now()-interval '1 minute' WHERE audio_mark_at IS NOT NULL")
+			f.want("undo", f.marks("undo", marks[:1]), "owner bss_fails00 true")
+			f.want("mark", f.marks("mark", marks[:1]), "owner bss_fails00")
+			f.exec("UPDATE sessions SET audio_retry_at=now()-interval '4 days' WHERE session_id='bss_waits'")
+			f.exec("UPDATE sessions SET audio_retry_at=NULL WHERE session_id LIKE 'bss_new%'")
+			f.want("claim", f.claim(f.now, 1), "bss_fails00")
+			f.want("claim after its lease", f.claim(f.now.Add(sessionstore.AudioRetry+time.Minute), 1), "bss_fails00")
+			return
+		}
+	}
+	t.Fatal("32 marks whose saves never finish hold every older place")
+}
+
 func TestOnlyAPublishedRecordingThatOwesNothingIsMarked(t *testing.T) {
 	f := newSessionAudioFixture(t)
 	var marks []audioMark
@@ -343,6 +422,20 @@ func TestAMarkBringsNoAudioThatIsDueForErasure(t *testing.T) {
 	f.want("audio of another owner", audio("other", "bss_b"), "gs://bucket/bss_b1#7")
 	f.exec("UPDATE session_chunks SET staging_purge_at=NULL,object_uri=NULL,object_generation=NULL WHERE uid='owner'")
 	f.want("erasing once erased", f.marks("erasing", marks), "owner bss_a")
+}
+
+// Its pieces are not due for erasure: the refusal can arrive without that, and undo must find it all the same.
+func TestAMarkOfAnOwnerWithStorageOffIsErasing(t *testing.T) {
+	f := newSessionAudioFixture(t)
+	marks := []audioMark{}
+	for _, uid := range []string{"allowed", "leaving", "refused"} {
+		f.seed(uid, "bss_"+uid, "conv-"+uid, 1)
+		marks = append(marks, audioMark{uid, "bss_" + uid, f.now})
+	}
+	f.want("mark", f.marks("mark", marks), "allowed bss_allowed", "leaving bss_leaving", "refused bss_refused")
+	f.exec(`INSERT INTO session_owner_privacy(uid,revision,generation,memo_token,refused,deleting)
+		VALUES ('allowed',now(),1,'t',false,false),('leaving',now(),1,'t',true,true),('refused',now(),1,'t',true,false)`)
+	f.want("erasing", f.marks("erasing", marks), "leaving bss_leaving", "refused bss_refused")
 }
 
 func TestARecordingDeletedAfterItsMarkIsNotSaved(t *testing.T) {
