@@ -3864,7 +3864,7 @@ def _read_export_conversation(doc, uid, deadline, *, permitted, marked: bool | N
             else:
                 # Refresh both authorities in the same round trip. A partial response
                 # cannot authorize a retry, and BatchGet does not promise request order.
-                marker = db.document(f'users/{uid}/deleted_conversations/{doc.id}')
+                marker = db.document('users', uid, 'deleted_conversations', doc.id)
                 pair = db.get_all([doc.reference, marker], timeout=deadline.remaining(), retry=None)
                 found = {snap.reference.path: snap for snap in pair}
                 if marker.path not in found or doc.reference.path not in found:

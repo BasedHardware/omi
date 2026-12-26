@@ -185,7 +185,9 @@ def test_batch_marker_and_refreshed_owner(account, read, monkeypatch, state):
 
     batch = Mock(side_effect=refresh)
     monkeypatch.setattr(conversations.db, 'get_all', batch, raising=False)
-    monkeypatch.setattr(conversations.db, 'document', lambda key: marker if key == marker.path else conversations.db)
+    monkeypatch.setattr(
+        conversations.db, 'document', lambda *path: marker if '/'.join(path) == marker.path else conversations.db
+    )
 
     def prepare(row, uid):
         assert row['id'] == 'doc-1' and row['uid'] == uid
