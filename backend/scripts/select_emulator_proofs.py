@@ -60,7 +60,7 @@ def select(changed, proofs):
         return ''
     candidates = set().union(*(files for _, files, _ in proofs))
     affected = set()
-    graph = None
+    python_paths = []
     for path in changed:
         if not path.startswith('backend/'):
             if path in {
@@ -77,7 +77,12 @@ def select(changed, proofs):
             or relative in {'scripts/backend_import_graph.py', 'scripts/select_emulator_proofs.py'}
         ):
             return ''
-        graph = graph or cached_import_graph(BACKEND)
+        python_paths.append(relative)
+    # A later path can force the full suite. Resolve those cases before
+    # parsing the backend, regardless of the order of the group's diff.
+    if python_paths:
+        graph = cached_import_graph(BACKEND)
+    for relative in python_paths:
         if relative not in graph.path_modules or relative in graph.unparseable:
             return ''
         affected.update(graph.dependent_tests(relative, candidates))
