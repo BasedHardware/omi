@@ -55,19 +55,18 @@ func (e Exporter) Snapshot(ctx context.Context, c apix.Call) (api.Snapshot, erro
 	return out, nil
 }
 
-// dropEarly leaves out what services/users/data_export.py leaves out: rows with the pre-pairing
-// mark, hidden tasks, and every row of a conversation that carries the mark or is deleted.
+// dropEarly leaves out what services/users/data_export.py leaves out: marked and hidden rows, and
+// every row of a conversation that is marked, hidden or deleted.
 func dropEarly(sections map[string][]api.Record) {
 	gone := map[any]bool{}
 	for _, row := range sections["conversations"] {
-		if playback.Quarantined(row) || row["deleted"] == true {
+		if playback.Withheld(row) || row["deleted"] == true {
 			gone[row["id"]] = true
 		}
 	}
 	for key, rows := range sections {
 		sections[key] = slices.DeleteFunc(rows, func(row api.Record) bool {
-			return playback.Quarantined(row) || row["hidden"] == true || row["suppressed"] == true ||
-				ofGone(gone, row["conversation_id"]) || ofGone(gone, row["parent_id"])
+			return playback.Withheld(row) || ofGone(gone, row["conversation_id"]) || ofGone(gone, row["parent_id"])
 		})
 	}
 }

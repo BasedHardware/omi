@@ -56,7 +56,9 @@ def test_journal_leaves_a_recording_with_the_pre_pairing_mark_alone(harness, exa
     record('change')
     target.update(mark)
     before = target.get().to_dict()
-    assert client.post('/v1/review/changes/change/undo').status_code == 409
+    # Redo asks for what is already so, and is refused all the same.
+    for action in ('undo', 'redo'):
+        assert client.post(f'/v1/review/changes/change/{action}').status_code == 409
     assert journal.list_changes(uid).changes == []
     with pytest.raises(store.ReviewConflict):
         record('second')
@@ -64,6 +66,7 @@ def test_journal_leaves_a_recording_with_the_pre_pairing_mark_alone(harness, exa
     target.update({name: firestore.DELETE_FIELD for name in mark})
     assert client.post('/v1/review/changes/change/undo').status_code == 200
     target.update(mark)
-    assert client.post('/v1/review/changes/change/redo').status_code == 409
+    for action in ('redo', 'undo'):
+        assert client.post(f'/v1/review/changes/change/{action}').status_code == 409
     after = target.get().to_dict()
     assert after['user_title'] == 'Before' and mark.items() <= after.items()

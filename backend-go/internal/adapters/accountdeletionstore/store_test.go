@@ -181,6 +181,13 @@ func TestPortableSnapshotLeavesEarlyRecordingsOut(t *testing.T) {
 	put(t, b, "users/owner/frame_vision_receipts/later", api.Record{"conversation_id": "later", "kept": true})
 	put(t, b, "users/owner/action_items/own", api.Record{"description": "harbor", "pre_pairing_quarantined": true})
 	put(t, b, "users/owner/action_items/hidden", api.Record{"description": "harbor", "hidden": true})
+	put(t, b, "users/owner/memory_items/fine", api.Record{"content": "kept", "promotion": api.Record{"category": "x"}})
+	for id, mark := range map[string]api.Record{
+		"flag": {"pre_pairing_quarantined": true}, "reason": {"home_hidden_reason": "pre_account_untrusted_capture"},
+		"hidden": {"hidden": true}, "suppressed": {"suppressed": true},
+	} {
+		put(t, b, "users/owner/memory_items/"+id, api.Record{"content": "harbor", "promotion": mark})
+	}
 	for id, mark := range map[string]api.Record{
 		"flag": {"pre_pairing_quarantined": true}, "reason": {"home_hidden_reason": "pre_account_untrusted_capture"}, "gone": {"deleted": true},
 	} {
@@ -194,7 +201,7 @@ func TestPortableSnapshotLeavesEarlyRecordingsOut(t *testing.T) {
 	src := Exporter{DB: b.Store}
 	data, err := api.Export(t.Context(), c, src, false)
 	check(t, err)
-	if bytes.Contains(data, []byte("harbor")) || bytes.Count(data, []byte("kept")) < 2 {
+	if bytes.Contains(data, []byte("harbor")) || bytes.Count(data, []byte("kept")) < 3 {
 		t.Fatalf("wrong export %s", data)
 	}
 }

@@ -158,6 +158,62 @@ func TestNoUndoOnAnEarlyRecording(t *testing.T) {
 	}
 }
 
+// A settled change is answered with its text, so what it shows is checked before that.
+func TestASettledChangeOfAnEarlyRecordingIsRefused(t *testing.T) {
+	f := live(t)
+	for id, mark := range map[string]doc{
+		"flag": {"pre_pairing_quarantined": true}, "reason": {"home_hidden_reason": "pre_account_untrusted_capture"}, "later": {"title": "x"},
+	} {
+		f.seed(t, "conversations/"+id, mark)
+		f.seed(t, "action_items/of-"+id, doc{"conversation_id": id})
+		f.seed(t, "action_items/own-"+id, mark)
+		f.seed(t, "memory_items/"+id, doc{"promotion": mark})
+		from := func(source doc) doc { return doc{"memory_id": "absent", "evidence": []any{source}} }
+		ref := func(kind, id string) []any { return []any{doc{"type": kind, "id": id}} }
+		edit := func(collection, id string) doc {
+			return doc{"edits": []any{doc{"collection": collection, "document_id": id}}}
+		}
+		refs := map[string][]any{"ref": ref("conversation", id), "task": ref("task", "of-"+id), "own-task": ref("task", "own-"+id)}
+		for name, fields := range map[string]doc{
+			"ref": {}, "task": {}, "own-task": {}, "edit": edit("conversations", id), "edit-task": edit("action_items", "of-"+id),
+			"speech":        {"transcript_overlay": doc{"conversation_id": id}},
+			"cited":         {"memory_hygiene": doc{"edit": doc{"evidence": []any{"conversations/" + id + "#s1"}}}},
+			"rewrite":       {"before": from(doc{"conversation_id": id})},
+			"rewrite-saved": {"before": from(doc{"source_type": "conversation", "source_id": id})},
+			"merge":         {"before": []any{from(doc{"conversation_id": "later"}), from(doc{"conversation_id": id})}},
+			"cleanup":       {"memory_hygiene": doc{"before": doc{"absent": from(doc{"conversation_id": id})}}},
+			"active":        {"active_memory_id": id}, "active-both": {"active_memory_ids": []any{"later", id}},
+			"before":  {"before": doc{"memory_id": id}},
+			"cleaned": {"memory_hygiene": doc{"before": doc{id: nil}}}, "closed": {"memory_hygiene": doc{"after": doc{id: nil}}},
+		} {
+			for undone, action := range map[bool]string{false: "redo", true: "undo"} {
+				change := name + "-" + id + "-" + action
+				fields["change"] = f.sealed(t, doc{"change_id": change, "title": "zebrafish", "undone": undone, "refs": refs[name]})
+				fields["created_at"] = f.store.clock.Now()
+				f.seed(t, "review_changes/"+hash(change), fields)
+				want := 409
+				if id == "later" {
+					want = 200
+				}
+				answer := f.send(t.Context(), f.uid, "POST /v1/review/changes/"+change+"/"+action, "", "")
+				if told := strings.Contains(answer.Body.String(), "zebrafish"); answer.Code != want || told != (want == 200) {
+					t.Errorf("%s: %d %s", change, answer.Code, answer.Body)
+				}
+			}
+		}
+	}
+}
+
+func (f *fixture) sealed(t *testing.T, d doc) doc {
+	t.Helper()
+	tx := &transaction{owner: f.uid, codec: f.store.codec}
+	envelope := tx.seal(d)
+	if tx.err != nil {
+		t.Fatal(tx.err)
+	}
+	return envelope
+}
+
 // A recording with the pre-pairing mark gives no retry, no task and no entities.
 func TestAnEarlyRecordingIsNotThere(t *testing.T) {
 	f := live(t)

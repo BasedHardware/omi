@@ -378,6 +378,9 @@ func visibleChanges(tx docstore.TenantReadTx, rows []map[string]any, showDream b
 	if err != nil {
 		return nil, err
 	}
+	if shown, err = withoutWithheld(tx, shown); err != nil {
+		return nil, err
+	}
 	newest := sync.OnceValues(tx.NewestDeletion)
 	var visible []map[string]any
 	for _, row := range shown {

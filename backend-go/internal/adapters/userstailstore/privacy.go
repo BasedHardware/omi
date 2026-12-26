@@ -152,7 +152,7 @@ func (s Store) migrateText(ctx context.Context, c apix.Call, r docstore.Ref, key
 	return s.Docs.Fenced(ctx, c, c.Tenant(), func(tx *docstore.Tx) error {
 		var d doc
 		exists, err := tx.Get(r, &d)
-		if err != nil || !exists {
+		if err != nil || !exists || playback.Quarantined(d) {
 			return err
 		}
 		enhanced := d["data_protection_level"] == "enhanced"
@@ -204,7 +204,7 @@ func inventoryKind(tx *docstore.Tx, r docstore.Ref, kind string, out *[]doc) err
 		}
 		for _, row := range rows {
 			v := row.Fields["visibility"]
-			if row.Fields["data_protection_level"] == "enhanced" || kind == "conversation" && (v == "shared" || v == "public" || row.Fields["deleted"] == true || playback.Quarantined(row.Fields)) {
+			if row.Fields["data_protection_level"] == "enhanced" || playback.Quarantined(row.Fields) || kind == "conversation" && (v == "shared" || v == "public" || row.Fields["deleted"] == true) {
 				continue
 			}
 			*out = append(*out, doc{"type": kind, "id": row.Path[strings.LastIndexByte(row.Path, '/')+1:]})

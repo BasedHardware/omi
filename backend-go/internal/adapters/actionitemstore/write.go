@@ -283,8 +283,8 @@ func deleteRows(tx *docstore.Tx, owner string, ids []string, screen Screen) (boo
 		if err != nil {
 			return false, err
 		}
-		if found {
-			rows[i] = fields
+		if found && !fields.Hidden() {
+			rows[i] = fields // A hidden task stays, and is screened like one that does not exist.
 		}
 	}
 	if screen != nil {

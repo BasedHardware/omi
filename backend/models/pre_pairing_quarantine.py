@@ -9,8 +9,9 @@ from typing import Any
 
 QUARANTINE_FIELD = 'pre_pairing_quarantined'
 QUARANTINE_REASON = 'pre_account_untrusted_capture'
-# What the check below reads, for queries that name their fields.
+# What the first check below reads, for queries that name their fields.
 PAIRING_READ_FIELDS = (QUARANTINE_FIELD, 'home_hidden_reason')
+WITHHELD_FIELDS = (*PAIRING_READ_FIELDS, 'hidden', 'suppressed', 'promotion')
 QUARANTINE_EXPIRES_FIELD = 'pre_pairing_quarantine_expires_at'
 QUARANTINE_HOLD_FIELD = 'pre_pairing_quarantine_hold'
 # On one recording or card: Support opened exactly this one for the account's owner. It is not judged by its date again.
@@ -32,6 +33,14 @@ def is_pre_pairing_quarantined(row: Mapping[str, Any] | Any | None) -> bool:
         return False
     # Strict `is True` avoids MagicMock child attributes evaluating truthy in unit tests.
     return _field(row, QUARANTINE_FIELD) is True or _field(row, 'home_hidden_reason') == QUARANTINE_REASON
+
+
+def is_withheld(row: Mapping[str, Any] | Any | None) -> bool:
+    """Return True when a stored row is marked or hidden, on the row itself or, for a memory, under ``promotion``."""
+    return any(
+        is_pre_pairing_quarantined(part) or _field(part, 'hidden') is True or _field(part, 'suppressed') is True
+        for part in (row, _field(row, 'promotion'))
+    )
 
 
 def is_opened(row: Mapping[str, Any] | Any | None) -> bool:

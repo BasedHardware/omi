@@ -23,7 +23,13 @@ func TestJournalHidesEarlyRecordings(t *testing.T) {
 			"created_at": b.now.Format(time.RFC3339), "refs": refs,
 		}}
 		maps.Copy(row, extra)
-		b.row(t, journalOwner, id, b.now, seal(t, row))
+		row = seal(t, row)
+		for _, name := range []string{"active_memory_id", "active_memory_ids"} {
+			if value, ok := extra[name]; ok {
+				row[name] = value // Stored as it is.
+			}
+		}
+		b.row(t, journalOwner, id, b.now, row)
 	}
 	ref := func(kind, id string) []any { return []any{map[string]any{"type": kind, "id": id, "label": id}} }
 	for _, id := range []string{"flag", "reason", "later"} {
@@ -36,6 +42,14 @@ func TestJournalHidesEarlyRecordings(t *testing.T) {
 	}
 	b.seed(t, owner+"/action_items/own", map[string]any{"pre_pairing_quarantined": true})
 	change("own", ref("task", "own"), nil)
+	for id, promotion := range map[string]map[string]any{"fine": {"category": "x"}, "withheld": {"pre_pairing_quarantined": true}} {
+		b.seed(t, owner+"/memory_items/"+id, map[string]any{"promotion": promotion})
+		change("active-"+id, []any{}, map[string]any{"active_memory_id": id})
+		change("merged-"+id, []any{}, map[string]any{"active_memory_ids": []any{id}})
+		change("before-"+id, []any{}, map[string]any{"before": map[string]any{"memory_id": id}})
+		change("cleaned-"+id, []any{}, map[string]any{"memory_hygiene": map[string]any{"before": map[string]any{id: nil}}})
+		change("closed-"+id, []any{}, map[string]any{"memory_hygiene": map[string]any{"after": map[string]any{id: nil}}})
+	}
 
 	page, err := b.store.Changes(t.Context(), apitest.CallForTest(t, journalOwner), "")
 	if err != nil {
@@ -46,7 +60,7 @@ func TestJournalHidesEarlyRecordings(t *testing.T) {
 		shown = append(shown, row.ID)
 	}
 	slices.Sort(shown)
-	if want := []string{"edit-later", "memory-later", "ref-later", "speech-later", "task-later"}; !slices.Equal(shown, want) {
+	if want := []string{"active-fine", "before-fine", "cleaned-fine", "closed-fine", "edit-later", "memory-later", "merged-fine", "ref-later", "speech-later", "task-later"}; !slices.Equal(shown, want) {
 		t.Errorf("shown = %v, want %v", shown, want)
 	}
 }

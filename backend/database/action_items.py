@@ -28,7 +28,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 import logging
 import os
-from typing import Any, Dict, Iterable, List, Optional, Protocol, cast, overload
+from typing import Any, Dict, Iterable, List, Optional, Protocol, Tuple, cast, overload
 from database import chat_edits
 from database.dream_dirty import after_write
 from google.api_core.exceptions import (
@@ -225,14 +225,25 @@ def _of_marked_recording(uid: str, conversation_id: Optional[str], budget: Optio
     return snapshot.exists and is_pre_pairing_quarantined(typed_doc(snapshot))
 
 
-def hidden_action_item_ids(uid: str, action_item_ids: Iterable[str]) -> set[str]:
-    """Which of these tasks are hidden. A write by id answers them like an unknown id."""
-    tasks = db.collection('users').document(uid).collection(action_items_collection)
+def hidden_action_item_ids(
+    uid: str, action_item_ids: Iterable[str], *, firestore_client: Any = None
+) -> Tuple[set[str], bool]:
+    """Which of these tasks are hidden, and whether another one is locked. A write by id answers a hidden
+    task like an unknown id, so its lock does not count."""
+    client = db if firestore_client is None else firestore_client
+    tasks = client.collection('users').document(uid).collection(action_items_collection)
     refs = [tasks.document(item_id) for item_id in dict.fromkeys(action_item_ids)]
-    if not refs:
-        return set()
-    rows = db.get_all(refs, field_paths=['hidden', 'suppressed', *PAIRING_READ_FIELDS])
-    return {row.id for row in rows if row.exists and _is_hidden_action_item(typed_doc(row))}
+    fields = ['deleted', 'hidden', 'suppressed', 'is_locked', *PAIRING_READ_FIELDS]
+    hidden: set[str] = set()
+    locked = False
+    for start in range(0, len(refs), 500):
+        for row in client.get_all(refs[start : start + 500], field_paths=fields):
+            data = typed_doc(row) if row.exists else {}
+            if _is_hidden_action_item({**data, 'deleted': False}):
+                hidden.add(row.id)
+            elif data.get('is_locked') and not data.get('deleted'):
+                locked = True
+    return hidden, locked
 
 
 def iter_all_action_items(uid: str, *, firestore_client: Any = None) -> Iterable[Dict[str, Any]]:
@@ -931,38 +942,15 @@ def has_completed_action_item(uid: str) -> bool:
 def get_action_items_count_by_conversation(uid: str, conversation_id: str) -> Dict[str, int]:
     """Return total / completed / incomplete action-item counts for one conversation.
 
-    Uses Firestore count() aggregation with the same conversation_id predicate as
-    get_action_items_by_conversation, so a client can render a task-progress badge
-    (e.g. 2 of 3 done) without paging the items. Soft-retired items (``deleted: true``)
-    are hidden from the list/read paths, so they are excluded here too; otherwise the
-    badge would drift from what the client can list. incomplete = total - completed,
-    clamped at 0 so the three values stay internally consistent.
+    Counts what get_action_items_by_conversation can list, so a client can render a
+    task-progress badge (e.g. 2 of 3 done) without paging the items: soft-retired
+    (``deleted: true``) and hidden items are left out.
     """
-    base = (
-        db.collection('users')
-        .document(uid)
-        .collection(action_items_collection)
-        .where(filter=FieldFilter('conversation_id', '==', conversation_id))
-    )
-    total = int(base.count().get()[0][0].value)
-    completed = int(base.where(filter=FieldFilter('completed', '==', True)).count().get()[0][0].value)
-
-    # Exclude soft-retired items so the badge matches the visible list (get_action_items skips
-    # data.get('deleted')). Deleted items are rare, so stream just that subset and subtract, rather
-    # than requiring a filtered-aggregation composite index.
-    deleted_total = 0
-    deleted_completed = 0
-    for doc in base.where(filter=FieldFilter('deleted', '==', True)).stream():
-        deleted_total += 1
-        if (doc.to_dict() or {}).get('completed'):
-            deleted_completed += 1
-
-    total = max(0, total - deleted_total)
-    completed = max(0, completed - deleted_completed)
-    # total and completed come from separate (non-atomic) count() aggregations, so a concurrent write
-    # between them can leave completed > total. Cap it so the three values stay internally consistent.
-    completed = min(completed, total)
-    return {'total': total, 'completed': completed, 'incomplete': max(0, total - completed)}
+    tasks = db.collection('users').document(uid).collection(action_items_collection)
+    query = tasks.where(filter=FieldFilter('conversation_id', '==', conversation_id))
+    rows = query.select(['completed', 'deleted', 'hidden', 'suppressed', *PAIRING_READ_FIELDS]).stream()
+    done = [bool(row.get('completed')) for row in map(typed_doc, rows) if not _is_hidden_action_item(row)]
+    return {'total': len(done), 'completed': sum(done), 'incomplete': len(done) - sum(done)}
 
 
 def get_action_items_by_ids(uid: str, action_item_ids: List[str]) -> List[Dict[str, Any]]:
@@ -1387,7 +1375,7 @@ class FirestoreActionItems:
                         continue
                     if not reuse_finished and (data.get('completed') or (data.get('status') or 'active') != 'active'):
                         continue
-                    if not data.get('deleted'):
+                    if not _is_hidden_action_item(data):
                         return existing.id
             if document_id is not None:
                 existing_document = doc_ref.get(transaction=write_transaction)
@@ -1621,6 +1609,9 @@ class FirestoreActionItems:
         user_ref = self.client.collection('users').document(uid)
         action_items_ref = user_ref.collection(action_items_collection)
         now = datetime.now(timezone.utc)
+        items = list(items)
+        moved = [item.id for item in items if item.sort_order is not None or item.indent_level is not None]
+        hidden, _ = hidden_action_item_ids(uid, moved, firestore_client=self.client)
         for item in items:
             doc_ref = action_items_ref.document(item.id)
             update_data: Dict[str, Any] = {'updated_at': now}
@@ -1630,6 +1621,9 @@ class FirestoreActionItems:
                 update_data['indent_level'] = item.indent_level
             if len(update_data) == 1:
                 result.noop_ids.append(item.id)
+                continue
+            if item.id in hidden:
+                result.missing_ids.append(item.id)
                 continue
             try:
                 self._document_write(doc_ref, 'update', update_data)

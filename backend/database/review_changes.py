@@ -325,6 +325,10 @@ def set_undone(uid: str, change_id: str, undone: bool, *, now: datetime | None =
     ref = store.user(uid).collection('review_changes').document(store.safe_id(change_id))
     data = store.decode_doc(uid, ref.get().to_dict())
 
+    # Before anything else: an already settled change is returned with its text.
+    if data and data['created_at'] >= now - WINDOW and not without_marked(uid, [data]):
+        raise store.ReviewConflict('Edit target no longer available')
+
     # The canary undoes its own fixture every run; it is not an owner decision.
     counted = uid != canary_uid()
 

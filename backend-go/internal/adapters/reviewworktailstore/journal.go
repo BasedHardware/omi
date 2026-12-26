@@ -39,6 +39,10 @@ func (t *transaction) change(id string, undo bool, specialized *string) (doc, er
 	if change == nil || change["change_id"] != id {
 		return nil, api.Conflict("Invalid journal")
 	}
+	// Before the settled answer, which holds the text of the change.
+	if t.early(d) {
+		return nil, api.Conflict("Edit target no longer available")
+	}
 	if change["undone"] == undo {
 		return change, nil
 	}

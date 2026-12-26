@@ -229,9 +229,7 @@ class BatchUpdateActionItemsRequest(BaseModel):
 )
 def batch_update_action_items(request: BatchUpdateActionItemsRequest, uid: str = Depends(auth.get_current_user_uid)):
     """Batch update sort_order and indent_level for multiple action items."""
-    hidden = action_items_db.hidden_action_item_ids(uid, [item.id for item in request.items])
-    result = action_items_db.batch_update_action_items(uid, [i for i in request.items if i.id not in hidden])
-    result.missing_ids.extend(sorted(hidden))
+    result = action_items_db.batch_update_action_items(uid, request.items)
     return _batch_mutation_response(result)
 
 
@@ -967,18 +965,17 @@ def batch_delete_action_items(
     vector store delete and the FCM cancellation message both use their batch
     helpers — no per-id loop on this hot path.
     """
-    # Chunk the locked-task preflight so large Select All batches (up to 10,000
-    # IDs) stay within Firestore's batch-get limits and avoid loading tens of
-    # megabytes of document data in one RPC before any deletion begins.
-    for i in range(0, len(request.ids), 500):
-        existing_items = action_items_db.get_action_items_by_ids(uid, request.ids[i : i + 500])
-        if any(item.get('is_locked', False) for item in existing_items):
-            raise HTTPException(status_code=402, detail="A paid plan is required to delete locked action items.")
+    hidden, locked = action_items_db.hidden_action_item_ids(uid, request.ids)
+    if locked:
+        raise HTTPException(status_code=402, detail="A paid plan is required to delete locked action items.")
 
-    deleted_ids = action_items_db.delete_action_items_batch(uid, request.ids)
+    # A hidden task stays, and is reported like an ID that does not exist.
+    deletable = [item_id for item_id in request.ids if item_id not in hidden]
+    action_items_db.delete_action_items_batch(uid, deletable)
+    deleted_ids = request.ids
 
     if deleted_ids:
-        delete_action_item_vectors_batch(uid, deleted_ids)
+        delete_action_item_vectors_batch(uid, deletable)
         send_action_items_batch_deletion_message(user_id=uid, action_item_ids=deleted_ids)
 
     if deleted_ids:

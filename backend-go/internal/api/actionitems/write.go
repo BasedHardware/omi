@@ -273,7 +273,7 @@ func (u unit) remove(ctx context.Context, call apix.Call, id string) (struct{}, 
 }
 
 func anyLocked(rows []rules.Fields) bool {
-	return slices.ContainsFunc(rows, func(row rules.Fields) bool { return row != nil && row.Locked() })
+	return slices.ContainsFunc(rows, func(row rules.Fields) bool { return row != nil && row.Locked() && !row.Hidden() })
 }
 
 // removeMany deletes up to 10,000 items. A request that fits one transaction is screened

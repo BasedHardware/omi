@@ -1,6 +1,7 @@
 package actionitemstore_test
 
 import (
+	"encoding/json"
 	"fmt"
 	"maps"
 	"slices"
@@ -55,6 +56,7 @@ func TestAHiddenTaskIsAnsweredAsOneThatDoesNotExist(t *testing.T) {
 		if moved["updated_count"] != float64(0) || !slices.Equal(texts(moved["missing_ids"]), []string{name}) {
 			t.Errorf("%s: reorder = %v", name, moved)
 		}
+		a.keepsHidden(t, name)
 	}
 	a.seed(t, "shown", map[string]any{"description": "synthetic", "completed": false})
 	for route, query := range map[string]map[string]string{
@@ -63,6 +65,34 @@ func TestAHiddenTaskIsAnsweredAsOneThatDoesNotExist(t *testing.T) {
 	} {
 		if body := fmt.Sprint(a.ok(t, route, request{query: query})); strings.Contains(body, "reason") || strings.Contains(body, "quarantined") {
 			t.Errorf("%s names a hidden task: %s", route, body)
+		}
+	}
+}
+
+// keepsHidden deletes a hidden, locked task together with others: it stays, and the answer is that
+// of an ID that does not exist, in one transaction and in several.
+func (a api) keepsHidden(t *testing.T, name string) {
+	t.Helper()
+	before := a.stored(t, name)
+	before["is_locked"] = true
+	a.seed(t, name, before)
+	for _, more := range []int{0, 499} {
+		ids := make([]string, 0, more+2)
+		for i := range more {
+			ids = append(ids, fmt.Sprintf("absent-%d", i))
+		}
+		ids = append(ids, name, "beside-"+name)
+		a.seed(t, "beside-"+name, map[string]any{"description": "synthetic"})
+		body, err := json.Marshal(map[string]any{"ids": ids})
+		if err != nil {
+			t.Fatal(err)
+		}
+		gone := a.ok(t, "POST /v1/action-items/batch-delete", request{body: string(body)})
+		if gone["status"] != "Ok" || gone["deleted_count"] != float64(len(ids)) || !slices.Equal(texts(gone["deleted_ids"]), ids) {
+			t.Errorf("%s: batch delete of %d = %v %v", name, len(ids), gone["status"], gone["deleted_count"])
+		}
+		if !maps.Equal(a.stored(t, name), before) || a.stored(t, "beside-"+name) != nil {
+			t.Errorf("%s: batch delete of %d removed the wrong rows", name, len(ids))
 		}
 	}
 }

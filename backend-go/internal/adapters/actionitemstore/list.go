@@ -389,9 +389,8 @@ func (s *Store) PendingSync(ctx context.Context, call apix.Call) (pending, synce
 	return pending, synced, err
 }
 
-// Count returns the task-progress badge of one conversation: its live items and how many
-// of them are completed. It is two count aggregations and a read of the soft-deleted subset,
-// all in one snapshot.
+// Count returns the task-progress badge of one conversation: the items its list can show, and how
+// many of them are completed.
 func (s *Store) Count(ctx context.Context, call apix.Call, conversationID string) (rules.Counts, error) {
 	var counts rules.Counts
 	err := s.readWithCounts(ctx, call, func(tx *docstore.Tx, owner string) error {
@@ -399,32 +398,14 @@ func (s *Store) Count(ctx context.Context, call apix.Call, conversationID string
 		if err != nil {
 			return err
 		}
-		inConversation := docstore.Filter{Field: rules.FieldConversationID, Operator: "==", Value: conversationID}
-		total, err := tx.CountChildren(ctx, parent, itemsCollection, inConversation)
-		if err != nil {
-			return err
-		}
-		completed, err := tx.CountChildren(ctx, parent, itemsCollection, inConversation,
-			docstore.Filter{Field: rules.FieldCompleted, Operator: "==", Value: true})
-		if err != nil {
-			return err
-		}
-		// Soft-deleted rows are rare: read that subset and subtract it, which needs no
-		// composite index for a filtered aggregation.
-		removed, err := scanItems(tx.ScanChildren, parent, itemScan{
-			filters: []docstore.Filter{inConversation, {Field: rules.FieldDeleted, Operator: "==", Value: true}},
-			fields:  []string{rules.FieldCompleted, rules.FieldDeleted}, maxDocs: int(^uint(0) >> 1), raw: true,
+		rows, err := scanItems(tx.ScanChildren, parent, itemScan{
+			filters: []docstore.Filter{{Field: rules.FieldConversationID, Operator: "==", Value: conversationID}},
+			fields:  append(rules.HiddenReadFields(), rules.FieldCompleted, rules.FieldDeleted), maxDocs: int(^uint(0) >> 1), raw: true,
 		})
 		if err != nil {
 			return err
 		}
-		var removedCompleted int64
-		for _, row := range removed {
-			if rules.Truthy(row.Fields[rules.FieldCompleted]) {
-				removedCompleted++
-			}
-		}
-		counts = rules.CountLive(total, completed, int64(len(removed)), removedCompleted)
+		counts = rules.CountLive(rows)
 		return nil
 	})
 	return counts, err

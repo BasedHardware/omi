@@ -258,6 +258,25 @@ func TestMigrationLeavesAnEarlyRecordingOut(t *testing.T) {
 	}
 }
 
+func TestMigrationLeavesAMemoryWithTheMarkOut(t *testing.T) {
+	h := setup(t, false)
+	marked := map[string]doc{"flag": {"pre_pairing_quarantined": true}, "reason": {"home_hidden_reason": "pre_account_untrusted_capture"}}
+	for id, mark := range marked {
+		mark["content"] = "x"
+		h.seed(t, "/memories/"+id, mark)
+	}
+	h.check(t, "GET migration/requests?target_level=enhanced", "", 200, `"needs_migration":[]`)
+	h.seed(t, "/memories/later", doc{"content": "x"})
+	h.check(t, "GET migration/requests?target_level=enhanced", "", 200, `"id":"later"`)
+	for _, id := range []string{"flag", "reason", "later"} {
+		h.check(t, "POST migration/requests", `{"type":"memory","id":"`+id+`","target_level":"enhanced"}`, 200, "ok")
+		row := h.read(t, "/memories/"+id)
+		if moved := row["data_protection_level"] == "enhanced"; moved != (id == "later") || !moved && row["content"] != "x" {
+			t.Errorf("%s: %v", id, row)
+		}
+	}
+}
+
 func TestBilling(t *testing.T) {
 	h := setup(t, false)
 	fp := strings.Repeat("a", 64)

@@ -8,7 +8,12 @@ from __future__ import annotations
 from typing import Any, Iterable, Mapping, Sequence
 
 from database import review_store as store
-from models.pre_pairing_quarantine import PAIRING_READ_FIELDS, is_pre_pairing_quarantined
+from models.pre_pairing_quarantine import (
+    PAIRING_READ_FIELDS,
+    WITHHELD_FIELDS,
+    is_pre_pairing_quarantined,
+    is_withheld,
+)
 
 
 def _object(value: Any) -> Mapping[str, Any]:
@@ -54,6 +59,16 @@ def _memories(row: Mapping[str, Any]) -> list[set[str]]:
     ]
 
 
+def _memory_ids(row: Mapping[str, Any]) -> set[str]:
+    """The stored memories a change reads or writes, before it and after it."""
+    cleanup, before, active = _object(row.get('memory_hygiene')), row.get('before'), row.get('active_memory_ids')
+    earlier = _objects(before) if isinstance(before, (list, tuple)) else [_object(before)]
+    ids = [row.get('active_memory_id'), *(memory.get('memory_id') for memory in earlier)]
+    ids += [*(active if isinstance(active, (list, tuple)) else ())]
+    ids += [*_object(cleanup.get('before')), *_object(cleanup.get('after'))]
+    return {name for name in ids if isinstance(name, str)}
+
+
 def _stored(uid: str, collection: str, ids: Iterable[str], fields: Sequence[str]) -> dict[str, dict]:
     names = sorted({name for name in ids if name and '/' not in name})
     refs = [store.user(uid).collection(collection).document(name) for name in names]
@@ -69,6 +84,9 @@ def without_marked(uid: str, rows: list[dict[str, Any]]) -> list[dict[str, Any]]
     """The changes that show nothing of a marked recording: not its text, nor a task or a memory made from it."""
     marks = list(PAIRING_READ_FIELDS)
     named = [(_conversations(row), _named(row, 'task', 'action_items'), _memories(row)) for row in rows]
+    memory_ids = [_memory_ids(row) for row in rows]
+    stored = _stored(uid, 'memory_items', {i for ids in memory_ids for i in ids}, [*WITHHELD_FIELDS])
+    withheld = {name for name, memory in stored.items() if is_withheld(memory)}
     tasks = _stored(uid, 'action_items', (i for _, ids, _ in named for i in ids), [*marks, 'conversation_id'])
     sources = {i for ids, _, memories in named for group in (ids, *memories) for i in group}
     sources |= {str(task.get('conversation_id') or '') for task in tasks.values()}
@@ -84,4 +102,4 @@ def without_marked(uid: str, rows: list[dict[str, Any]]) -> list[dict[str, Any]]
             or any(memory and memory <= marked for memory in memories)
         )
 
-    return [row for row, names in zip(rows, named) if shown(*names)]
+    return [row for row, names, ids in zip(rows, named, memory_ids) if not ids & withheld and shown(*names)]
