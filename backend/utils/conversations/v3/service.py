@@ -84,6 +84,7 @@ from models.finalization_owner import FinalizationOwnedElsewhere, python_owns_fi
 from utils.conversations.v3 import adoption, silent_finish
 from utils.sync.custody_keep_metrics import record_custody_cohort_signal
 from utils.conversations.v3 import (
+    park_observation,
     card_trace,
     wake_attribution,
     Conflict,
@@ -182,6 +183,11 @@ def redacted_cause(error):
         return ' '.join(filter(None, (type(cause).__name__, detail)))
     sizes = ','.join(n.replace(',', '') for n in re.findall(r'(\d[\d,]*) bytes', text)) or '-'
     return ' '.join(filter(None, (f'{type(cause).__name__} limit={kind} bytes={sizes}', detail)))
+
+
+def _observe_recent_park(reason, recordings):
+    if park_observation.recent_speech(recordings, datetime.now(timezone.utc)):
+        metrics.RECENT_SPEECH_BLOCKED.labels(reason).inc()
 
 
 def _count_blocked(reason, since, on_open):
@@ -1923,6 +1929,7 @@ async def reconcile(
     key = store.BACKFILL_LEASE if derive else 'builder'
     blocked = None
     parked = None
+    recordings = {}  # A failed load may leave no speech witness.
     moved = set()
     deferred: dict[str, datetime] = {}
     # Experiment lean_builder_pass (the live builder only): the same pass with fewer database round trips.
@@ -2458,17 +2465,21 @@ async def reconcile(
             since = None
             if not derive:
                 # A backfill conflict must not park the owner's live builder.
-                since = await run_blocking(
-                    db_executor,
-                    store.record_blocked,
-                    uid,
-                    token,
-                    reason,
-                    on_open=on_open,
-                    **await run_blocking(
-                        db_executor, _quarantine_park, error, bounded_pending_limit, unlocked_page, uid=uid
-                    ),
+                evidence = await run_blocking(
+                    db_executor, _quarantine_park, error, bounded_pending_limit, unlocked_page, uid=uid
                 )
+                if not on_open and reason in ('document_too_large', 'request_too_large'):
+                    evidence['rejected_kind'] = park_observation.rejected_kind(
+                        reason,
+                        getattr(error, 'size_commit', None),
+                        size_error_document(error.__cause__),
+                        evidence.get('size_head'),
+                    )
+                since = await run_blocking(
+                    db_executor, store.record_blocked, uid, token, reason, on_open=on_open, **evidence
+                )
+                if since and not on_open:
+                    metrics.safe_metric(lambda: _observe_recent_park(reason, recordings))
             _count_blocked(reason, since, on_open)
             blocked = reason
             primary_failed = False
