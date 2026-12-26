@@ -27,6 +27,7 @@ from utils.other import endpoints as auth
 from utils.sync.held_local_replay import (
     HeldUnitConflict,
     HeldUnitNotFound,
+    HeldUnitUnavailable,
     HeldUnitValidationError,
     MAX_COMMIT_SEGMENTS,
     MAX_COMMIT_UNITS,
@@ -133,6 +134,10 @@ def _artifacts(store: Any) -> Any:
     return artifacts_for(store)
 
 
+def _unavailable(error: HeldUnitUnavailable) -> HTTPException:
+    return HTTPException(status_code=503, detail=error.code, headers={'Retry-After': '30'})
+
+
 def _run_list(uid: str, namespace: str, cursor: str | None, limit: int) -> dict[str, Any]:
     return list_held_units(uid, store=_store(namespace), cursor=cursor, limit=limit)
 
@@ -191,6 +196,8 @@ async def list_held_audio_endpoint(
         return await run_blocking(db_executor, _run_list, uid, namespace, cursor, limit)
     except HeldUnitValidationError as error:
         raise HTTPException(status_code=400, detail=error.code) from error
+    except HeldUnitUnavailable as error:
+        raise _unavailable(error) from error
 
 
 @router.get(
@@ -215,6 +222,8 @@ async def download_held_audio_endpoint(
         wav_bytes = await run_blocking(storage_executor, _run_download, uid, namespace, segment_id)
     except HeldUnitNotFound as error:
         raise HTTPException(status_code=404, detail=error.code) from error
+    except HeldUnitUnavailable as error:
+        raise _unavailable(error) from error
     return Response(content=wav_bytes, media_type='audio/wav')
 
 
@@ -228,6 +237,8 @@ async def commit_held_audio_endpoint(
         return await run_blocking(db_executor, _run_commit, uid, namespace, body)
     except HeldUnitNotFound as error:
         raise HTTPException(status_code=404, detail=error.code) from error
+    except HeldUnitUnavailable as error:
+        raise _unavailable(error) from error
     except HeldUnitValidationError as error:
         raise HTTPException(status_code=400, detail=error.code) from error
     except HeldUnitConflict as error:

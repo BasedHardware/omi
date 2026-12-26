@@ -5805,6 +5805,8 @@ for _entry in (
         'database.archive_links.manual_target',
         base={'uid': UID, 'cid': 'conv-1', 'tx': ref_transaction()},
     ),
+    DriverEntry('database.deleted_time.list_accounts', base={}),
+    DriverEntry('database.deleted_time_changes.held_recordings', base={'uid': UID}),
     DriverEntry(
         'database.conversation_merge_jobs.merged_away',
         base={'uid': UID, 'conversation_id': 'conv-1'},  # No source row: only then does it query the jobs.

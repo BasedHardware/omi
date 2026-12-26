@@ -1,8 +1,8 @@
 """Readable transcript intervals at the boundary between internal recordings and people."""
 
-from collections.abc import Mapping
+from collections.abc import Iterator, Mapping
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 import math
 from typing import Any
 
@@ -73,10 +73,13 @@ def recorded_no_speech(row: Mapping[str, Any]) -> bool:
     )
 
 
-def disclose(uid: str, row: dict[str, Any] | None, *, capture: bool = False, strict: bool = False) -> Disclosure:
+def disclose(
+    uid: str, row: dict[str, Any] | None, *, capture: bool = False, strict: bool = False, account_time: bool = True
+) -> Disclosure:
     """Only for output. Never feed a reduced recording back into a writer or projection.
 
-    ``strict`` raises a failed read instead of hiding the row.
+    ``strict`` raises a failed read instead of hiding the row. ``account_time=False`` is for a caller that takes the
+    account's deleted time out itself, on another clock.
     """
     if not row or row.get('deleted') or row.get('v3_audio_erased') or is_pre_pairing_quarantined(row):
         return Disclosure(None)
@@ -107,10 +110,10 @@ def disclose(uid: str, row: dict[str, Any] | None, *, capture: bool = False, str
         # A pending projection without stable ownership cannot certify a surviving interval.
         if pending and not claims:
             return Disclosure(None, True)
-    if row.get('recording') and isinstance(spans, list):
+    if account_time and row.get('recording') and isinstance(spans, list):
         try:
-            if intervals := deleted_intervals(uid):
-                spans = [*spans, *_reached(row, intervals)]
+            if intervals := deleted_intervals(uid, scoped=True):
+                spans = [*spans, *reaching(row, intervals)]
         except (GoogleAPICallError, RetryError, TimeoutError, DeletedTimeUnreadable):
             if strict:
                 raise
@@ -120,13 +123,27 @@ def disclose(uid: str, row: dict[str, Any] | None, *, capture: bool = False, str
     return project_intervals(row, spans, claims=claims if pending else None)
 
 
-def _reached(row, intervals):
-    """The account's deleted intervals that touch this recording. Without a clock it cannot be told, so all do."""
+def reaching(row: Mapping[str, Any], intervals: list[dict[str, datetime]]) -> list[dict[str, datetime]]:
+    """The account's deleted intervals that touch this recording: its lines count, not only the end it states.
+
+    Without a clock it cannot be told, so all do.
+    """
+    if not intervals:
+        return []
     try:
-        start, end = _instant(row.get('started_at') or row.get('recorded_start')), _instant(row.get('finished_at'))
-    except ValueError:
+        origin, end = _instant(row.get('started_at') or row.get('recorded_start')), _instant(row.get('finished_at'))
+        offsets = [0.0, *_line_offsets(row.get('transcript_segments'))]
+        first, last = origin + timedelta(seconds=min(offsets)), origin + timedelta(seconds=max(offsets))
+    except (ValueError, OverflowError):
         return intervals
-    return [span for span in intervals if start < span['end'] and end > span['start']]
+    return [span for span in intervals if first < span['end'] and max(last, end) > span['start']]
+
+
+def _line_offsets(segments: object) -> Iterator[float]:
+    for segment in segments if isinstance(segments, list) else ():
+        for key in ('start', 'end') if isinstance(segment, Mapping) else ():
+            if segment.get(key) is not None:
+                yield _offset(segment[key])
 
 
 def project_intervals(row: dict[str, Any], spans: object, *, claims: list[dict[str, Any]] | None = None) -> Disclosure:

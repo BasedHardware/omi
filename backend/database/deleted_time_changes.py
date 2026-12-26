@@ -4,11 +4,12 @@ Apart from the reader (``database.deleted_time``), because the GPU image reads t
 """
 
 from collections.abc import Callable
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Any
 
-from google.cloud.firestore_v1 import transactional
+from google.cloud.firestore_v1 import FieldFilter, transactional
 
+from config.conversations_v3 import SPEECH_LANDED_FIELD
 from config.deleted_time import Mode, mode, parse_spans
 from database._client import get_firestore_client, run_transactional
 from database.account_deletion_marker import account_deletion_document
@@ -16,6 +17,8 @@ from database.account_deletion_policy import account_deletion_marker_blocks_acce
 from database.deleted_time import READ_SECONDS, reference
 
 MAX_SPANS = 50
+# A recording is shorter than this, and speech that landed this long before the time was set may be built after it.
+_SLACK = timedelta(days=1)
 
 
 class DeletedTimeRefused(ValueError):
@@ -59,13 +62,31 @@ def set_span(
 def lift_span(
     uid: str, index: int, *, revision: int, now: datetime | None = None, apply: bool, client: Any
 ) -> dict[str, Any]:
-    """Take one span back, so that sound of that time is accepted again."""
+    """Take one span back, so that sound of that time is accepted again, also files that grew old while they waited."""
 
     def change(rows: list[dict]) -> list[dict]:
         _pick(rows, index)
         return [row for at, row in enumerate(rows) if at != index]
 
     return _change(uid, change, now or datetime.now(timezone.utc), apply, client, revision=revision)
+
+
+def held_recordings(uid: str, *, client: Any = None) -> list[str]:
+    """The recordings a builder may have built without their lines from a time that was taken back since."""
+    client = client if client is not None else get_firestore_client()
+    lifted = read_document(uid, firestore_client=client).get('lifted') or []
+    conversations = client.collection('users').document(uid).collection('conversations')
+    found: dict[str, None] = {}
+    for span in lifted:
+        query = conversations.where(filter=FieldFilter('started_at', '<', span['end']))
+        if span['start'] is not None:
+            query = query.where(filter=FieldFilter('started_at', '>=', span['start'] - _SLACK))
+        for doc in query.select(['recording', 'deleted', SPEECH_LANDED_FIELD]).stream():
+            row = doc.to_dict() or {}
+            landed = row.get(SPEECH_LANDED_FIELD)
+            if row.get('recording') and not row.get('deleted') and (not landed or landed >= span['set_at'] - _SLACK):
+                found[doc.id] = None
+    return list(found)
 
 
 def _pick(rows: list[dict], index: int) -> dict:
@@ -115,6 +136,8 @@ def _change(
         rows = change(list(before['spans']))
         after: dict[str, Any] = {**before, 'spans': rows}
         changed = rows != before['spans']
+        if taken_back := [{**row, 'lifted_at': now} for row in before['spans'] if row not in rows]:
+            after['lifted'] = [*(before.get('lifted') or []), *taken_back][-MAX_SPANS:]
         if changed:
             after.update(revision=int(before.get('revision') or 0) + 1, updated_at=now)
             parse_spans(after)
@@ -125,4 +148,4 @@ def _change(
     return run_transactional(client, body)
 
 
-__all__ = ['DeletedTimeRefused', 'lift_span', 'read_document', 'set_span']
+__all__ = ['DeletedTimeRefused', 'held_recordings', 'lift_span', 'read_document', 'set_span']

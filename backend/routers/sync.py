@@ -1128,7 +1128,18 @@ async def sync_local_files_v2(
     except Exception:
         pass
 
-    if not lane_decision.automatic_recovery_allowed and repair_identity is None:
+    # Before the age limit and every other final answer: sound from a time the owner deleted stays on the phone.
+    door = await deleted_time_door.judge(
+        uid,
+        filenames,
+        too_old=not lane_decision.automatic_recovery_allowed,
+        platform=client_device_context.platform,
+        app_version=client_device_context.app_version,
+    )
+    if door.answer is not None:
+        future_capture_request.mark(FutureCaptureOutcome.PREFLIGHT_REFUSED)
+        return door.answer
+    if not lane_decision.automatic_recovery_allowed and repair_identity is None and not door.passes_age:
         past_limit = await run_blocking(db_executor, waiting_uploads.past_limit, uid, filenames, lane_decision)
         if past_limit is not None:
             future_capture_request.mark(FutureCaptureOutcome.PREFLIGHT_REFUSED)
@@ -1242,12 +1253,6 @@ async def sync_local_files_v2(
     source = detect_source_from_filenames([f.filename for f in files])
 
     byok_enabled = has_byok_keys()
-
-    # Before anything is stored: sound from a time the owner deleted stays on the phone.
-    deleted_answer = await deleted_time_door.answer(uid, filenames)
-    if deleted_answer is not None:
-        future_capture_request.mark(FutureCaptureOutcome.PREFLIGHT_REFUSED)
-        return deleted_answer
 
     measurement_clock = (request.headers.get('x-request-start-time'), upload_arrived_at) if request else None
     # Every gate above has answered. Most late uploads end in one certain 409: give it before staging and hashing.

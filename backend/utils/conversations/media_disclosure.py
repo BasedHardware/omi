@@ -14,10 +14,15 @@ from database.conversation_disclosure import disclose, project_intervals, record
 from database.conversation_markers import BATCH_READ_SECONDS, ConversationMarkersUnavailable, deleted_ids
 from database.conversation_revisions import firestore_revision_datetime
 from database.conversations_v3_fence import ProcessingPersistenceFenced
+from database.deleted_time import DeletedTimeUnreadable, deleted_intervals
+from models.conversation_enums import ConversationSource
 from utils.conversations import pre_pairing_quarantine as pairing
 
 # A read that failed. It never means that the conversation is gone.
-READ_ERRORS = (GoogleAPICallError, RetryError, TimeoutError)
+READ_ERRORS = (GoogleAPICallError, RetryError, TimeoutError, DeletedTimeUnreadable)
+
+# Cards the owner or an app they chose brought in on purpose. A deletion of the account's own sound is not about them.
+BROUGHT_IN = {ConversationSource.external_integration.value, ConversationSource.limitless.value}
 
 PAIRING_FIELDS = (
     'pre_pairing_quarantined',
@@ -84,8 +89,8 @@ _SOURCE_FIELDS = [
 _Window = tuple[datetime, datetime]
 # A row, and its deletion marker: the id a merge wrote there, or True.
 _Source = tuple[dict[str, Any] | None, str | bool]
-# Sources by id and deletion markers by path, read once for a page of cards.
-_Page = tuple[dict[str, _Source], dict[str, bool]]
+# Sources by id, deletion markers by path and the account's deleted time, read once for a page of cards.
+_Page = tuple[dict[str, _Source], dict[str, bool], list[_Window]]
 
 
 def _interval(span: object) -> _Window:
@@ -285,7 +290,7 @@ def _origins_kept(uid: str, row: dict[str, Any], page: _Page, client: Any, marke
     marker, or with one that names the merged card. Any other marker is the owner's. ``project_card`` checks the
     recordings themselves.
     """
-    sources, deleted = page
+    sources, deleted, _ = page
     merged = _merged_from(row)
     used = [source for rid in _ids(row.get('v3_recording_ids')) for source in _followed(sources, rid)]
     donors = [item.get('sync_merged_from') or [] for item in (row, *used)]
@@ -319,9 +324,6 @@ def _project(
     if start is None or end is None or start >= end:
         return None
 
-    def spans(windows: list[_Window]) -> list[dict[str, Any]]:
-        return [dict(start=a, end=b) for a, b in windows]
-
     # Ownership is continuous across touching claims. A gap is a boundary even if no
     # stored word happens to cross it, unless it is only the pause between two recordings.
     intervals: list[_Window] = []
@@ -352,12 +354,36 @@ def _project(
         )
     ):
         return row
-    result = project_intervals(row, spans(cuts), claims=spans([w for w in intervals if w[0] < w[1]]))
-    if not result.row:
+    result = project_intervals(row, _spans(cuts), claims=_spans([w for w in intervals if w[0] < w[1]]))
+    return _interval_view(row, result.row)
+
+
+def _spans(windows: list[_Window]) -> list[dict[str, Any]]:
+    return [dict(start=a, end=b) for a, b in windows]
+
+
+def _interval_view(row: dict[str, Any], kept: dict[str, Any] | None) -> IntervalView | None:
+    if not kept:
         return None
-    view = IntervalView(result.row, structured={'title': '', 'overview': ''})
+    view = IntervalView(kept, structured={'title': '', 'overview': ''})
     view.update({k: row[k] for k in ('visibility', 'source', 'discarded', *STATE_FIELDS) if k in row})
     return view
+
+
+def _account_windows(uid: str, client: Any) -> list[_Window]:
+    """The time the account's owner deleted. Empty, and nothing read, unless that is on."""
+    return [(span['start'], span['end']) for span in deleted_intervals(uid, firestore_client=client, scoped=True)]
+
+
+def _read_plain(row: dict[str, Any], account: list[_Window]) -> CardRead:
+    """A card made of no recording has no claims. Only the account's deleted time can reach its lines."""
+    source = row.get('source')
+    if not account or getattr(source, 'value', source) in BROUGHT_IN:
+        return CardRead(row)
+    cuts, holds_deleted = _reaching(row, account)
+    if not holds_deleted:
+        return CardRead(row)
+    return CardRead(_interval_view(row, project_intervals(row, _spans(cuts)).row), True, True)
 
 
 def _revision(doc: Any) -> datetime | None:
@@ -537,7 +563,10 @@ def read_card(
     """
     ids = row.get('v3_recording_ids')
     if ids is None or ids == []:
-        return CardRead(row)
+        try:
+            return _read_plain(row, page[2] if page else _account_windows(uid, firestore_client))
+        except READ_ERRORS as error:
+            raise CardUnreadable from error
     if not isinstance(ids, list) or not all(_valid_id(rid) and rid != cid for rid in ids):
         return CardRead(None, holds_deleted=True)
     releasing = False
@@ -548,7 +577,7 @@ def read_card(
         sources = page[0] if page else _load(client, user, ids)
         others: dict[str, list[dict[str, Any]]] = {}
         allowed: list[_Window] = []
-        deleted: list[_Window] = []
+        deleted: list[_Window] = [*(page[2] if page else _account_windows(uid, client))]
         unavailable: list[_Window] = []
         reach: list[_Window] = []
         shared: list[_Window] = []
@@ -683,7 +712,7 @@ def visible_cards(uid: str, rows: list[dict[str, Any]], *, owner: bool = False) 
         cids = _ids(rows, 'id').union(*(_ids(source.get('claims'), 'conversation_id') for source in found))
         cids.update(*(_ids(item.get('sync_merged_from')) for item in [*rows, *found] if not owner))
         deleted = deleted_ids(uid, cids, client=client)
-        page = sources, {markers.document(cid).path: cid in deleted for cid in cids}
+        page = sources, {markers.document(cid).path: cid in deleted for cid in cids}, _account_windows(uid, client)
         cards = [
             (
                 row
@@ -706,7 +735,7 @@ def audio_allowed(uid: str, cid: str, row: dict[str, Any], *, trim_source: bool 
         return False
     if not is_visible(uid, cid, row):
         return False
-    # The V3 renderer validates and subtracts spans on the audio clock. Keep
+    # The V3 renderer validates and subtracts spans on the audio clock, the account's deleted time too. Keep
     # the claimant checks even before deletion intent has produced a span.
     authority = {'recording': True, 'claims': row.get('claims')} if trim_source else row
-    return disclose(uid, authority).row is authority
+    return disclose(uid, authority, account_time=not trim_source).row is authority

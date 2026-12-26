@@ -12,6 +12,8 @@ class Site(StrEnum):
     UPLOAD = 'upload'
     SEND = 'send'
     GPU = 'gpu'
+    REPLAY = 'replay'
+    TEXT = 'text'
 
 
 UNREADABLE = 'unreadable'

@@ -25,13 +25,8 @@ from typing import Any, Iterable, Mapping, Sequence
 ACCOUNT_DELETED = '_v3_account_deleted'
 COLLECTION = 'deletion_times'
 DOCUMENT = 'current'
-# A piece that runs into kept time is let through with at most this much deleted time, so that somebody who
-# records on while deleting loses nothing.
-MAX_STRADDLE_SECONDS = 120.0
 # A time set by another machine may be this far ahead of this clock.
 CLOCK_SKEW_SECONDS = 300.0
-# Sound without a usable date may be older than the deletion for as long as phones still send sound.
-UNKNOWN_DATE_DAYS = 60
 
 
 class Mode(str, Enum):
@@ -90,6 +85,17 @@ def parse_spans(document: dict[str, Any] | None, *, now: float | None = None) ->
     return tuple(_span(row, latest) for row in rows)
 
 
+def parse_lifted(document: dict[str, Any] | None) -> tuple[DeletedSpan, ...]:
+    """Times that were taken back. They only let waiting files pass the age limit, so a damaged row lets none pass."""
+    lifted = []
+    for row in (document or {}).get('lifted') or ():
+        try:
+            lifted.append(_span(row, math.inf))
+        except DeletedTimeUnreadable:
+            continue
+    return tuple(lifted)
+
+
 def _span(row: Any, latest: float) -> DeletedSpan:
     # "Everything" is a stored null. A row that lost its start must not grow into it.
     if not isinstance(row, dict) or 'start' not in row:
@@ -108,10 +114,11 @@ def _seconds(value: Any) -> float | None:
     return value.timestamp()
 
 
-def judge(
-    spans: Sequence[DeletedSpan], start: float | None, seconds: float | None, *, trusted: bool, now: float
-) -> Verdict:
-    """What to do with sound recorded over ``[start, start + seconds)`` by its own date."""
+def judge(spans: Sequence[DeletedSpan], start: float | None, seconds: float | None, *, trusted: bool) -> Verdict:
+    """What to do with sound recorded over ``[start, start + seconds)`` by its own date.
+
+    Sound without a sure date waits for as long as the time stands: nothing here can say that it is new.
+    """
     if not spans:
         return Verdict.KEEP
     if (
@@ -120,42 +127,35 @@ def judge(
         or seconds is None
         or not (math.isfinite(start) and math.isfinite(seconds) and start > 0 and seconds > 0)
     ):
-        recent = any(now - span.set_at < UNKNOWN_DATE_DAYS * 86400 for span in spans)
-        return Verdict.HOLD if recent else Verdict.KEEP
+        return Verdict.HOLD
     end = start + seconds
-    inside = _covered(spans, start, end)
-    if inside <= 0:
-        return Verdict.KEEP
-    return Verdict.KEEP if seconds - inside > 1e-6 and inside <= MAX_STRADDLE_SECONDS else Verdict.HOLD
+    return Verdict.HOLD if any((span.start or 0.0) < end and start < span.end for span in spans) else Verdict.KEEP
 
 
-def judge_file(spans: Sequence[DeletedSpan], start: float | None, *, trusted: bool, now: float) -> Verdict:
-    """The same for a file whose length nobody has measured yet. Kept where the length would decide.
+def judge_file(spans: Sequence[DeletedSpan], start: float | None, *, trusted: bool) -> Verdict:
+    """The same for a file whose length nobody has measured yet: by its start alone.
 
-    The send check measures the sound and judges it again.
+    One that starts before a deleted period may still run into it. The send check measures it and holds it then.
     """
     if not spans or not trusted or start is None:
-        return judge(spans, start, None, trusted=trusted, now=now)
-    return Verdict.KEEP if _run(spans, start) <= MAX_STRADDLE_SECONDS else Verdict.HOLD
+        return judge(spans, start, None, trusted=trusted)
+    return Verdict.HOLD if touches(spans, start) else Verdict.KEEP
 
 
-def _run(spans: Iterable[DeletedSpan], start: float) -> float:
-    """How long deleted time goes on without a gap from ``start``."""
-    cursor = start
-    for span in sorted(spans, key=lambda span: span.start or 0.0):
-        if (span.start or 0.0) <= cursor < span.end:
-            cursor = span.end
-    return cursor - start
+def judge_unit(spans: Sequence[DeletedSpan], job: Mapping[str, Any]) -> Verdict:
+    """The same for a stored batch unit, by the clock its job row carries."""
+    start, seconds = (_number(job.get(key)) for key in ('capture_at', 'duration_seconds'))
+    trusted = job.get('capture_time_trust') != 'untrusted' and not job.get('capture_clock_reset')
+    return judge(spans, start, seconds, trusted=trusted)
 
 
-def _covered(spans: Iterable[DeletedSpan], start: float, end: float) -> float:
-    covered, cursor = 0.0, start
-    for low, high in sorted((max(start, span.start or start), min(end, span.end)) for span in spans):
-        low = max(low, cursor)
-        if high > low:
-            covered += high - low
-            cursor = high
-    return covered
+def _number(value: object) -> float | None:
+    return float(value) if isinstance(value, (int, float)) and not isinstance(value, bool) else None
+
+
+def touches(spans: Iterable[DeletedSpan], start: float) -> bool:
+    """Whether sound that starts here belongs to one of these times."""
+    return any((span.start or 0.0) <= start < span.end for span in spans)
 
 
 mode()  # refuse a misspelled switch before anything is served

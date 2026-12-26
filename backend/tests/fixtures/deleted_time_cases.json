@@ -78,7 +78,7 @@
   "verdict": "keep"
  },
  {
-  "name": "everything: runs over the time, little deleted",
+  "name": "everything: runs over the time, two minutes deleted",
   "spans": [
    {
     "start": null,
@@ -90,7 +90,7 @@
   "seconds": 600.0,
   "trusted": true,
   "now": 1800086400.0,
-  "verdict": "keep"
+  "verdict": "hold"
  },
  {
   "name": "everything: runs over the time, more deleted",
@@ -183,7 +183,7 @@
   "verdict": "keep"
  },
  {
-  "name": "period: runs over its start, little deleted",
+  "name": "period: runs over its start, two minutes deleted",
   "spans": [
    {
     "start": 1797408000.0,
@@ -195,7 +195,7 @@
   "seconds": 180.0,
   "trusted": true,
   "now": 1800086400.0,
-  "verdict": "keep"
+  "verdict": "hold"
  },
  {
   "name": "period: runs over its start, more deleted",
@@ -260,7 +260,7 @@
   "seconds": 60.0,
   "trusted": false,
   "now": 1805184000.0,
-  "verdict": "keep"
+  "verdict": "hold"
  },
  {
   "name": "no start",

@@ -3,6 +3,7 @@
 The builder tests run the real ``service.reconcile`` and ``commit_projection`` (see test_conversations_v3_live_passes).
 """
 
+import asyncio
 from copy import deepcopy
 from datetime import timedelta
 from types import SimpleNamespace
@@ -12,11 +13,17 @@ import pytest
 
 from config import deleted_time as rule
 from config.deleted_time import DeletedSpan
-from database import conversation_disclosure, deleted_time as stored
+from database import batch_pipeline_privacy, conversation_disclosure, deleted_time as stored
+from database import _client as db_client
+from database.batch_pipeline_privacy import BatchPrivacyBlocked
+from database.conversations_v3_fence import ProcessingPersistenceFenced
+from tests.unit import test_conversations_v3_fast_finish as finish_tests
+from tests.unit.test_conversation_playback_artifact import _v3_fixture
 from tests.unit.test_conversations_v3_claim_growth import strict, owners_import, path, UID  # noqa: F401
 from tests.unit.test_conversations_v3_live_passes import T0, derived, put_recording, reconcile_at, speech
 from services.users import data_export
 from utils.batch_pipeline import live
+from utils.conversations import media_disclosure
 from utils.conversations.v3 import pending_audio, service
 
 PLACE = ('users', UID, 'deletion_times', 'current')
@@ -26,6 +33,7 @@ PLACE = ('users', UID, 'deletion_times', 'current')
 def account(strict, monkeypatch):  # noqa: F811
     """A recording of 10:00-10:04 that lands at 10:07. ``deletes`` says what its owner deleted at 10:06."""
     monkeypatch.setattr(stored, 'get_firestore_client', lambda: strict)
+    monkeypatch.setattr(stored.scope, 'clears', lambda _uid: False)
     monkeypatch.setenv('CONVERSATIONS_V3_LIVE_TITLE', 'off')
     put_recording(strict, speech(8), status='completed', landed=T0 + timedelta(minutes=7))
     strict.rows[path('r')]['v3_manual_end'] = True
@@ -72,6 +80,18 @@ async def test_only_the_deleted_part_is_left_out(account, monkeypatch):
     account.deletes(end=T0 + timedelta(minutes=2))
     await build(account, monkeypatch, 'on')
     assert len(words(derived(account.strict))) == 4
+
+
+async def test_a_wrong_end_in_the_header_does_not_let_deleted_lines_through(account, monkeypatch):
+    """The recording says it ended before the deleted time began. Its lines say otherwise."""
+    account.strict.rows[path('r')]['finished_at'] = T0 + timedelta(seconds=30)
+    account.deletes(start=T0 + timedelta(minutes=1), end=T0 + timedelta(minutes=6))
+    await build(account, monkeypatch, 'on')
+    row = {**deepcopy(account.strict.rows[path('r')]), 'v3_pending': False}
+    first_minute = [line['id'] for line in row['transcript_segments'] if line['end'] <= 60]
+    assert 0 < len(first_minute) < 8 and words(derived(account.strict)) == first_minute
+    shown = conversation_disclosure.disclose(UID, row).row
+    assert shown is not None and [line['id'] for line in shown['transcript_segments']] == first_minute
 
 
 async def test_off_builds_exactly_what_no_deleted_time_builds(account, monkeypatch):
@@ -171,12 +191,12 @@ UNITS = [(5000.0, 60.0, b'new'), (1000.0, 60.0, b'old')]
 def spans(monkeypatch):
     read = Mock(return_value=(DeletedSpan(None, 4000.0, 4000.0),))
     monkeypatch.setattr(live, 'read_spans', read)
+    monkeypatch.setattr(live, 'scoped_spans', read)
     return read
 
 
 def test_finish_leaves_deleted_time_to_the_queue(monkeypatch, spans):
     monkeypatch.setenv('DELETED_TIME_ENABLED', 'on')
-    monkeypatch.setattr(live.time, 'time', lambda: 7000.0)
     assert live.finish_outside_deleted_time(UID, UNITS) is False
     assert live.finish_outside_deleted_time(UID, UNITS[:1]) is True
     transaction = object()
@@ -189,6 +209,111 @@ def test_finish_goes_on_and_reads_nothing_while_off(monkeypatch, spans):
     assert live.finish_outside_deleted_time(UID, UNITS) is True
     assert live.finish_outside_deleted_time(UID, UNITS, transaction=object()) is True
     spans.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    'mode,at,sent,stored_there',
+    [('on', 1000.0, False, 'refused'), ('on', 5000.0, True, 'published'), ('off', 1000.0, True, 'published')],
+)
+def test_the_finish_pass_asks_before_it_sends_and_again_as_it_stores(monkeypatch, spans, mode, at, sent, stored_there):
+    monkeypatch.setenv('DELETED_TIME_ENABLED', mode)
+    live._FAST_FINISH_STARTED.clear()
+    outcomes, transaction = [], object()
+
+    def run(*_args, privacy, fence, **_kwargs):
+        outcomes.append(finish_tests.fast_finish._privacy_allows(privacy))
+        try:
+            fence(transaction)
+            outcomes.append('published')
+        except BatchPrivacyBlocked:
+            outcomes.append('refused')
+        return 'privacy_blocked'
+
+    monkeypatch.setattr(finish_tests.fast_finish, 'enabled', lambda _uid: True)
+    monkeypatch.setattr(finish_tests.fast_finish, 'run', run)
+    monkeypatch.setattr(batch_pipeline_privacy, 'assert_batch_write_allowed', lambda *_a, **_k: 7)
+    monkeypatch.setattr(db_client, 'get_firestore_client', object)
+    unit = (at, *finish_tests.UNIT[1:])
+
+    async def admit():
+        store = finish_tests._PrivacyStore(False)
+        row = finish_tests.row()
+        await live._manual_finish_admitted(store, UID, 'cid', row, [unit, unit], object(), b'k', privacy_generation=7)
+        await asyncio.gather(*live._FAST_FINISH_TASKS)
+
+    asyncio.run(admit())
+    assert outcomes == [sent, stored_there]
+    if mode == 'on':
+        assert spans.call_args_list[-1].kwargs == {'transaction': transaction}
+
+
+# ------------------------------------------------------------------ playback
+
+
+@pytest.mark.parametrize(
+    'mode,deleted,left',
+    [
+        ('off', (1002, 1007), [(1, 3), (6, 8)]),
+        ('on', (1002, 1007), [(1, 2), (7, 8)]),
+        ('on', (0, 990), [(1, 3), (6, 8)]),  # a recording made after the deleted time plays whole
+    ],
+)
+def test_playback_leaves_out_exactly_the_deleted_seconds(monkeypatch, mode, deleted, left):
+    monkeypatch.setenv('DELETED_TIME_ENABLED', mode)
+    monkeypatch.setattr(stored, 'scoped_spans', lambda *_a, **_k: (DeletedSpan(*map(float, deleted), 2000.0),))
+    audio, card, _ = _v3_fixture(monkeypatch)
+    parts = audio.playback_snapshot('u', card)['_v3_playback_parts']
+    assert [tuple(span) for part in parts for span in part['intervals']] == left
+
+
+# ------------------------------------------------------------------ cards made of no recording
+
+
+def plain(**change):
+    lines = [
+        {'id': f'l{at}', 'start': at, 'end': at + 5, 'text': 'words', 'speaker': 'S', 'is_user': True}
+        for at in (0, 100)
+    ]
+    times = {'started_at': T0, 'finished_at': T0 + timedelta(seconds=105)}
+    notes = {'title': 'of the whole', 'overview': 'of the whole'}
+    return {'id': 'plain', 'source': 'desktop', **times, 'transcript_segments': lines, 'structured': notes, **change}
+
+
+@pytest.mark.parametrize(
+    'mode,end,change,left',
+    [
+        ('on', 360, {}, None),
+        ('on', 50, {}, ['l100']),
+        ('on', -1, {}, ['l0', 'l100']),
+        ('on', 50, {'finished_at': T0 - timedelta(hours=1)}, ['l100']),
+        ('on', 360, {'source': 'external_integration'}, ['l0', 'l100']),
+        ('off', 360, {}, ['l0', 'l100']),
+    ],
+)
+def test_a_plain_card_is_shown_without_the_deleted_lines(account, monkeypatch, mode, end, change, left):
+    account.deletes(end=T0 + timedelta(seconds=end))
+    monkeypatch.setenv('DELETED_TIME_ENABLED', mode)
+    row = plain(**change)
+    read = media_disclosure.read_card(UID, 'plain', row, firestore_client=account.strict, owner=True)
+    assert (read.view and [line['id'] for line in read.view['transcript_segments']]) == left
+    whole = left == ['l0', 'l100']
+    assert (read.view is row) is whole and read.holds_deleted is not whole
+    assert whole or 'of the whole' not in str(read.view)
+    monkeypatch.setattr(media_disclosure, 'get_firestore_client', lambda: account.strict)
+    save = media_disclosure.refuse_deleted_text(UID, 'plain', row)
+    if whole:
+        save(None)
+    else:
+        with pytest.raises(ProcessingPersistenceFenced):
+            save(None)
+
+
+def test_a_plain_card_is_not_shown_while_the_time_cannot_be_read(account, monkeypatch):
+    account.deletes()
+    account.strict.rows[PLACE]['version'] = 2
+    monkeypatch.setenv('DELETED_TIME_ENABLED', 'on')
+    with pytest.raises(media_disclosure.CardUnreadable):
+        media_disclosure.read_card(UID, 'plain', plain(), firestore_client=account.strict)
 
 
 # ------------------------------------------------------------------ the waiting card and the exports

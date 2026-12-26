@@ -7,6 +7,7 @@ then refused with 409 by the router, as it was while the server mode was off.
 
 from __future__ import annotations
 
+from datetime import datetime, timezone
 import logging
 from typing import TYPE_CHECKING, Any, Callable, cast
 
@@ -14,8 +15,12 @@ from fastapi import HTTPException
 from prometheus_client import Counter
 from pydantic import BaseModel, Field, model_validator
 
+from config import deleted_time
+from config.deleted_time import Mode, Verdict
 from config.refactor_modes import serving_for, shadow_or_serve
+from database.deleted_time import scoped_spans
 from models.capture_coverage import AdmitResult, CaptureKey, FrameRange
+from utils.observability.deleted_time import Site, observe as observe_deleted_time
 
 if TYPE_CHECKING:
     from routers.developer_segments_models import CreateConversationFromTranscriptRequest
@@ -111,6 +116,49 @@ def repair_segments(
         ' '.join(f'{reason}={count}' for reason, count in counts.items()),
     )
     return request.model_copy(update=updates)
+
+
+def outside_deleted_time(
+    uid: str, request: CreateConversationFromTranscriptRequest
+) -> CreateConversationFromTranscriptRequest:
+    """Text from a time the account's owner deleted makes no conversation, also not as the replay of a stored one.
+
+    A recording that lies in that time whole gets a 422: the phone and the desktops keep it and ask again, and the
+    phone goes on with its other recordings. Of one that runs over the border only the lines outside go on.
+    """
+    if deleted_time.mode() is not Mode.ON or not request.transcript_segments:
+        return request
+    try:
+        spans = scoped_spans(uid)
+    except Exception as error:
+        logger.warning('event=from_segments_deleted_time_unread exception_type=%s', type(error).__name__)
+        observe_deleted_time(Site.TEXT, None)
+        raise HTTPException(
+            status_code=503, detail='Deleted time unavailable', headers={'Retry-After': '30'}
+        ) from error
+    if not spans:
+        return request
+    started_at = request.started_at or datetime.now(timezone.utc)
+    origin = (started_at if started_at.tzinfo else started_at.replace(tzinfo=timezone.utc)).timestamp()
+    kept = [
+        index
+        for index, line in enumerate(request.transcript_segments)
+        if deleted_time.judge(spans, origin + line.start, line.end - line.start, trusted=True) is Verdict.KEEP
+    ]
+    observe_deleted_time(Site.TEXT, Verdict.KEEP if len(kept) == len(request.transcript_segments) else Verdict.HOLD)
+    if len(kept) == len(request.transcript_segments):
+        return request
+    if not kept:
+        raise HTTPException(status_code=422, detail='This recording is from a time the account deleted')
+    ranges = request.capture_segment_ranges
+    return request.model_copy(
+        update={
+            'transcript_segments': [request.transcript_segments[index] for index in kept],
+            'capture_segment_ranges': ranges and [ranges[index] for index in kept],
+            # Notes the client made from the whole text.
+            'client_processing': None,
+        }
+    )
 
 
 def admit_segments(

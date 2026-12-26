@@ -2207,6 +2207,7 @@ def _ingest_conversation_from_segments(
     if request.client_session_id is None and request.sent_blank_client_session_id:
         request = request.model_copy(update={'client_session_id': _derived_client_session_id(uid, request)})
 
+    request = developer_segments.outside_deleted_time(uid, request)
     request, covered_response = developer_segments.admit_segments(uid, request, ConversationResponse)
     if covered_response is not None:
         return covered_response

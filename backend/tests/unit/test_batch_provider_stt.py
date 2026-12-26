@@ -2390,7 +2390,7 @@ def owner_deleted_before(client, seconds, **change):
     [
         ('on', 15, 'span_overlap'),  # the piece is second 10 to 15; it waits and is never erased
         ('on', 10, None),
-        ('on', 12, None),  # it runs on into kept time
+        ('on', 12, 'span_overlap'),  # it runs on into kept time and waits whole
         ('off', 15, None),
         (None, 15, None),
     ],

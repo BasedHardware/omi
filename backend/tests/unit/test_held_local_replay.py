@@ -17,6 +17,7 @@ from database.batch_pipeline_store import FirestoreTransaction
 from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore, StrictFirestoreSnapshot
 from routers import held_local_replay as replay_router
 from utils.other.timeout import TimeoutMiddleware
+from config.deleted_time import DeletedSpan
 from utils.sync import held_local_replay as replay
 
 
@@ -266,6 +267,81 @@ def test_download_propagates_other_privacy_refusals(monkeypatch):
     with pytest.raises(BatchPrivacyBlocked) as caught:
         replay.fetch_held_unit_audio('owner-a', 'seg-1', store=store, artifacts=artifacts)
     assert caught.value is refusal
+
+
+@pytest.mark.parametrize('mode,given', [('on', ['new']), ('off', ['old', 'new'])])
+def test_sound_from_a_deleted_time_is_not_replayed(monkeypatch, mode, given):
+    monkeypatch.setenv('DELETED_TIME_ENABLED', mode)
+    spans = (DeletedSpan(None, 1797100000.0, 1797100000.0),)
+    monkeypatch.setattr(replay, 'scoped_spans', lambda _uid: spans)
+    monkeypatch.setattr(replay, 'read_spans', lambda _uid, **_kwargs: spans)
+    store, conv_store = _FakeBatchStore(), _FakeConversationStore()
+    store.seed_job('old', _sync_job('owner-a', capture_at=1797099000.0))
+    store.seed_job('new', _sync_job('owner-a', capture_at=1797100000.0))
+    artifacts = _FakeArtifacts({'old': b'RIFF', 'new': b'RIFF'})
+    client = _make_client(
+        monkeypatch, uid_box=['owner-a'], store=store, artifacts=artifacts, conv_store=conv_store, invalidated=[]
+    )
+    place = '/v2/sync-local-files/held-audio'
+
+    def commit(name):
+        line = {'text': 'words', 'start': 0.0, 'end': 1.0}
+        return client.post(
+            f'{place}/commit', json={'segment_ids': [name], 'client_session_id': name, 'segments': [line]}
+        )
+
+    # One unit a page: a page of deleted time is passed over, because the phone stops at an empty one.
+    first = client.get(place, params={'limit': 1}).json()
+    assert [unit['segment_id'] for unit in first['units']] == given[:1]
+    assert [client.get(f'{place}/{name}/audio').status_code for name in ('old', 'new')] == [
+        200 if name in given else 404 for name in ('old', 'new')
+    ]
+    assert [commit(name).status_code for name in ('old', 'new')] == [
+        200 if name in given else 409 for name in ('old', 'new')
+    ]
+    assert len(conv_store.rows) == len(given)
+    if mode == 'on':
+        assert store.tables['jobs']['old']['state'] == 'allowance_held'
+        # Also the answer to a repeat of a commit that went through before the time was set.
+        spans = (DeletedSpan(None, 1797100600.0, 1797100600.0),)
+        assert commit('new').status_code == 409
+
+
+def test_a_time_set_during_a_replay_stops_the_commit(monkeypatch):
+    monkeypatch.setenv('DELETED_TIME_ENABLED', 'on')
+    monkeypatch.setattr(replay, 'scoped_spans', lambda _uid: ())
+    monkeypatch.setattr(replay, 'read_spans', lambda _uid, **_kwargs: (DeletedSpan(None, 1797100600.0, 1797100600.0),))
+    store = _FakeBatchStore()
+    store.seed_job('unit', _sync_job('owner-a', capture_at=1797100000.0))
+    client = _make_client(
+        monkeypatch,
+        uid_box=['owner-a'],
+        store=store,
+        artifacts=_FakeArtifacts({}),
+        conv_store=_FakeConversationStore(),
+        invalidated=[],
+    )
+    line = {'text': 'words', 'start': 0.0, 'end': 1.0}
+    body = {'segment_ids': ['unit'], 'client_session_id': 's', 'segments': [line]}
+    assert client.post('/v2/sync-local-files/held-audio/commit', json=body).status_code == 409
+    assert store.tables['jobs']['unit']['state'] == 'allowance_held'
+
+
+def test_nothing_is_replayed_while_the_deleted_time_cannot_be_read(monkeypatch):
+    monkeypatch.setenv('DELETED_TIME_ENABLED', 'on')
+    monkeypatch.setattr(replay, 'scoped_spans', Mock(side_effect=TimeoutError()))
+    store = _FakeBatchStore()
+    store.seed_job('unit', _sync_job('owner-a', capture_at=1797100000.0))
+    client = _make_client(
+        monkeypatch,
+        uid_box=['owner-a'],
+        store=store,
+        artifacts=_FakeArtifacts({}),
+        conv_store=_FakeConversationStore(),
+        invalidated=[],
+    )
+    for path in ('', '/unit/audio'):
+        assert client.get(f'/v2/sync-local-files/held-audio{path}').status_code == 503
 
 
 def test_cross_account_denial_on_list_audio_and_commit(monkeypatch):

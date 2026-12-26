@@ -15,7 +15,6 @@ into are still wanted by the owner. The outcomes are shared with the Go sender:
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 import math
-import time
 
 from config import deleted_time
 from database.batch_pipeline_policy import unit_privacy_ids
@@ -86,7 +85,7 @@ def _account_outcome(document: dict | None, bounds: tuple[int, int] | None) -> D
         return None
     verdict = None
     try:
-        verdict = _judge(bounds, deleted_time.parse_spans(document), time.time())
+        verdict = _judge(bounds, deleted_time.parse_spans(document))
     except deleted_time.DeletedTimeUnreadable:
         pass
     observe(Site.SEND, verdict)
@@ -95,9 +94,9 @@ def _account_outcome(document: dict | None, bounds: tuple[int, int] | None) -> D
     return DispatchRefusalReason.SPAN_UNKNOWN if verdict is None else DispatchRefusalReason.SPAN_OVERLAP
 
 
-def _judge(bounds: tuple[int, int] | None, spans, now: float) -> deleted_time.Verdict:
+def _judge(bounds: tuple[int, int] | None, spans) -> deleted_time.Verdict:
     start, seconds = (None, None) if bounds is None else (bounds[0] / 1e6, (bounds[1] - bounds[0]) / 1e6)
-    return deleted_time.judge(spans, start, seconds, trusted=bounds is not None, now=now)
+    return deleted_time.judge(spans, start, seconds, trusted=bounds is not None)
 
 
 def span_outcome(bounds: tuple[int, int] | None, spans: list) -> DispatchRefusalReason | None:

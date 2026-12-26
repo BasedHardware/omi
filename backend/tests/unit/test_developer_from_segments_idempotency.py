@@ -20,6 +20,7 @@ from utils.conversations.meeting_treatment import meeting_treatment_verdict
 from utils.llm.gateway_error_contract import conversation_processing_http_exception
 from utils.other.raise_site import raise_site_of
 from utils.conversations.transcript_hash import transcript_sha256_for_binding
+from config.deleted_time import DeletedSpan
 from utils.llm import conversation_processing as notes
 
 NOW = datetime(2026, 1, 1, tzinfo=timezone.utc)
@@ -101,6 +102,51 @@ def _eligible_meeting_request(**overrides):
     }
     data.update(overrides)
     return _request(**data)
+
+
+@pytest.mark.parametrize(
+    'mode,deleted,lines,status',
+    [
+        ('on', 60, None, 422),
+        ('on', 6, ['later'], 200),
+        ('on', -60, ['hello world', 'later'], 200),
+        ('off', 60, ['hello world', 'later'], 200),
+    ],
+)
+def test_text_from_a_deleted_time_makes_no_conversation(monkeypatch, segment_api_client, mode, deleted, lines, status):
+    monkeypatch.setenv('DELETED_TIME_ENABLED', mode)
+    end = (NOW + timedelta(seconds=deleted)).timestamp()
+    monkeypatch.setattr(developer.developer_segments, 'scoped_spans', lambda _uid: (DeletedSpan(None, end, end),))
+    stored = MagicMock(return_value={'id': 'stored', 'status': 'completed'})
+    monkeypatch.setattr(conversations_db, 'get_conversation', stored)
+    seen = []
+
+    def go_on(uid, request, _response):
+        seen.append(request)
+        return request, developer.ConversationResponse(id='c', status='completed', discarded=False)
+
+    monkeypatch.setattr(developer.developer_segments, 'admit_segments', go_on)
+    body = _request(
+        transcript_segments=[_segment(), {**_segment(), 'text': 'later', 'start': 10.0, 'end': 12.0}],
+        finished_at=NOW + timedelta(seconds=12),
+        client_session_id='seen before',
+        client_processing={'title': 'of the whole text'},
+    ).model_dump(mode='json')
+    for place in ('/v1/conversations/from-segments', '/v1/dev/user/conversations/from-segments'):
+        assert segment_api_client.post(place, json=body).status_code == status
+    if lines is None:
+        assert seen == []
+        stored.assert_not_called()
+    else:
+        assert [line.text for line in seen[0].transcript_segments] == lines
+        assert (seen[0].client_processing is None) is (len(lines) == 1)
+
+
+def test_text_waits_while_the_deleted_time_cannot_be_read(monkeypatch, segment_api_client):
+    monkeypatch.setenv('DELETED_TIME_ENABLED', 'on')
+    monkeypatch.setattr(developer.developer_segments, 'scoped_spans', MagicMock(side_effect=TimeoutError()))
+    answer = segment_api_client.post('/v1/conversations/from-segments', json=_request().model_dump(mode='json'))
+    assert answer.status_code == 503
 
 
 def test_no_client_session_id_preserves_create_conversation_path(monkeypatch):

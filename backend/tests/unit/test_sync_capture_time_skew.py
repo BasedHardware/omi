@@ -25,6 +25,7 @@ from fastapi.testclient import TestClient
 from fastapi.responses import JSONResponse
 
 from config.deleted_time import DeletedSpan
+from database.deleted_time import AccountTimes
 from database import waiting_uploads
 from routers import sync as router
 from utils.observability.reasons import SyncCaptureTimeReason
@@ -273,7 +274,8 @@ def test_v2_route_keeps_sound_from_a_deleted_time_on_the_phone(client, monkeypat
     """The owner deleted everything an hour ago. Nothing of the older upload is staged."""
     ended = time.time() - 3600
     monkeypatch.setenv('DELETED_TIME_ENABLED', mode)
-    monkeypatch.setattr(deleted_time_door, 'read_spans', lambda _uid: (DeletedSpan(None, ended, ended),))
+    times = AccountTimes((DeletedSpan(None, ended, ended),))
+    monkeypatch.setattr(deleted_time_door, 'scoped_times', lambda _uid: times)
     staged = Mock(wraps=router._retrieve_file_paths_v2)
     monkeypatch.setattr(router, '_retrieve_file_paths_v2', staged)
     response = _post_sync(client, _filename(-age))
@@ -281,6 +283,22 @@ def test_v2_route_keeps_sound_from_a_deleted_time_on_the_phone(client, monkeypat
     assert staged.called is (status == 202)
     if status == 409:
         assert response.json()['code'] == 'record_capture_conflict'
+
+
+@pytest.mark.parametrize('held,status', [(True, 409), (False, 422)])
+def test_v2_route_never_gives_a_held_file_the_final_answer_of_the_age_limit(client, monkeypatch, held, status):
+    at = time.time() - 91 * 86400
+    monkeypatch.setenv('DELETED_TIME_ENABLED', 'on')
+    times = AccountTimes((DeletedSpan(None, at + 3600 if held else at - 3600, time.time()),))
+    monkeypatch.setattr(deleted_time_door, 'scoped_times', lambda _uid: times)
+    assert _post_sync(client, _filename(-91 * 86400)).status_code == status
+
+
+def test_v2_route_takes_a_file_that_only_grew_old_while_it_was_held(client, monkeypatch):
+    monkeypatch.setenv('DELETED_TIME_ENABLED', 'on')
+    times = AccountTimes((), (DeletedSpan(None, time.time() - 80 * 86400, time.time()),))
+    monkeypatch.setattr(deleted_time_door, 'scoped_times', lambda _uid: times)
+    assert _post_sync(client, _filename(-91 * 86400)).status_code == 202
 
 
 def _set_single_resolve_lever(monkeypatch, percentage):

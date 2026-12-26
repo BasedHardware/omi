@@ -64,6 +64,7 @@ from utils.conversations.v3.triggers import enqueue, changed, enqueue_memory
 from utils.conversations.v3.renewal import renew_until_done, leased_work
 from database import conversations as conversations_db, conversations_v3 as store, conversations_v3_fence as fence
 from database.account_deletion_marker import get_user_deletion_wipe_status
+from database.conversation_disclosure import reaching
 from database.conversation_markers import ConversationMarkersUnavailable
 from database.conversations_v3_row_codec import ESTIMATE_MARK
 from database.transcript_pointer import MultipartTranscriptUnreadable
@@ -322,9 +323,7 @@ def _mark_account_deleted(recordings, account_deleted):
     """Lines from a time the owner deleted join no conversation. The recording itself keeps them."""
     intervals = account_deleted.get('account_deleted')
     for row in recordings.values() if intervals else ():
-        start, end = outline.utc(row.get('started_at')), outline.utc(row.get('finished_at'))
-        reached = [s for s in intervals if (start is None or start < s['end']) and (end is None or end > s['start'])]
-        if reached:
+        if reached := reaching(row, intervals):
             row[ACCOUNT_DELETED] = AccountIntervals(reached)
 
 

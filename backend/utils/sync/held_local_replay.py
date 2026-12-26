@@ -27,7 +27,9 @@ import time
 from typing import Any, Callable, Literal
 import uuid
 
+from config import deleted_time
 from config.capture_retention import RETAINED_AT
+from config.deleted_time import Mode, Verdict
 from database import conversation_tombstones, home_visibility_index, recurring_voice_privacy
 from database.conversation_effect_fence import (
     ConversationEffectFenced,
@@ -38,6 +40,7 @@ from database import conversations as conversations_db
 from database import redis_db
 from database.batch_pipeline_privacy import BatchPrivacyBlocked, BatchPrivacyReason
 from database.batch_pipeline_recovery import deleted_head_update
+from database.deleted_time import read_spans, scoped_spans
 from database.batch_pipeline_store import FirestoreTransaction, defer_held_rejoin, held_replay_snapshot
 from models.conversation import Conversation
 from models.conversation_enums import ConversationSource
@@ -47,6 +50,7 @@ from utils.batch_pipeline.contracts import WorkItem
 from utils.conversations import lifecycle as conversation_lifecycle
 from utils.conversations.cloud_sync import setting_at_creation
 from utils.conversations.recorded_time import write_span
+from utils.observability.deleted_time import Site, observe
 from utils.observability.fallback import record_fallback
 from utils.other.owned_paths import is_sync_path_segment
 
@@ -56,6 +60,7 @@ ALLOWANCE_HELD = 'allowance_held'
 ALLOWANCE_OWNERS = 'allowance_holds'
 FENCED_STATE = 'privacy_blocked'
 MAX_LIST_LIMIT = 100
+MAX_PAGES_PASSED_OVER = 20
 MAX_COMMIT_UNITS = 100
 MAX_COMMIT_SEGMENTS = 500
 
@@ -80,6 +85,31 @@ class HeldUnitConflict(HeldReplayError):
 
 class HeldUnitValidationError(HeldReplayError):
     """Invalid cursor, mixed targets, or malformed segments (400)."""
+
+
+class HeldUnitUnavailable(HeldReplayError):
+    """What the account deleted could not be read. Nothing is given out or stored until it can (503)."""
+
+
+def _outside_deleted_time(uid: str, jobs: list[dict[str, Any]], *, tx: Any = None) -> list[bool]:
+    """For each unit, whether it may be replayed: sound from a time the owner deleted waits like everywhere else.
+
+    With ``tx`` the time is read inside that transaction.
+    """
+    if deleted_time.mode() is not Mode.ON or not jobs:
+        return [True] * len(jobs)
+    try:
+        if tx is None:
+            spans = scoped_spans(uid)
+        else:
+            spans = read_spans(uid, firestore_client=tx.client, transaction=tx.transaction)
+    except Exception as error:
+        observe(Site.REPLAY, None)
+        raise HeldUnitUnavailable('deleted_time_unread') from error
+    verdicts = [deleted_time.judge_unit(spans, job) for job in jobs]
+    for verdict in verdicts if spans else ():
+        observe(Site.REPLAY, verdict)
+    return [verdict is Verdict.KEEP for verdict in verdicts]
 
 
 def owner_key_for(uid: str) -> str:
@@ -138,7 +168,19 @@ def list_held_units(
     cursor: str | None = None,
     limit: int = 50,
 ) -> dict[str, Any]:
-    """Return one chronologically ordered page of ``uid``'s ``allowance_held`` units."""
+    """Return one chronologically ordered page of ``uid``'s ``allowance_held`` units.
+
+    The phone takes an empty page as the end of the list, so pages of deleted time are passed over here.
+    """
+    page = _held_page(uid, store=store, cursor=cursor, limit=limit)
+    for _ in range(MAX_PAGES_PASSED_OVER):
+        if page['units'] or not page['next_cursor']:
+            break
+        page = _held_page(uid, store=store, cursor=page['next_cursor'], limit=MAX_LIST_LIMIT)
+    return page
+
+
+def _held_page(uid: str, *, store: Any, cursor: str | None, limit: int) -> dict[str, Any]:
     bounded = max(1, min(int(limit), MAX_LIST_LIMIT))
     after = parse_cursor(cursor)
     key = owner_key_for(uid)
@@ -156,7 +198,10 @@ def list_held_units(
 
     rows = store.run(_read_page)
     units: list[dict[str, Any]] = []
-    for seg_id, job in rows:
+    may_replay = _outside_deleted_time(uid, [job for _, job in rows])
+    for (seg_id, job), allowed in zip(rows, may_replay):
+        if not allowed:
+            continue
         record_origin = _job_record_origin(job)
         conv_id = job.get('conversation_id')
         units.append(
@@ -191,13 +236,16 @@ def fetch_held_unit_audio(
     Never mutates job state or deletes stored bytes. Cross-account or missing units raise
     :class:`HeldUnitNotFound` before any GCS/decryption call runs. Units refused by the
     privacy guard after conversation deletion or a recording privacy change also raise
-    :class:`HeldUnitNotFound`.
+    :class:`HeldUnitNotFound`, and so do units from a time the owner deleted.
     """
     if not segment_id or '/' in segment_id or len(segment_id) > 128:
         raise HeldUnitNotFound('held_unit_not_found')
 
     job = store.run(lambda tx: tx.get('jobs', segment_id))
     if not job or job.get('owner_id') != uid or job.get('state') != ALLOWANCE_HELD:
+        raise HeldUnitNotFound('held_unit_not_found')
+
+    if not all(_outside_deleted_time(uid, [job])):
         raise HeldUnitNotFound('held_unit_not_found')
 
     item = WorkItem.from_dict({**job, 'segment_id': segment_id})
@@ -599,6 +647,8 @@ def commit_held_local_transcript(
         return jobs, None
 
     jobs, replayed_cid = store.run(_load_units)
+    if not all(_outside_deleted_time(uid, [job for _, job in jobs])):
+        raise HeldUnitConflict('deleted_time')
     if replayed_cid:
         return HeldLocalCommitOutcome(
             conversation_id=replayed_cid,
@@ -697,6 +747,8 @@ def commit_held_local_transcript(
                 raise HeldUnitConflict('unit_not_held', conversation_id=current.get('conversation_id'))
             pending.append((seg_id, current))
 
+        if not all(_outside_deleted_time(uid, [job for _, job in pending], tx=tx)):
+            raise HeldUnitConflict('deleted_time')
         released = len(pending)
         hold = tx.get(ALLOWANCE_OWNERS, key) if pending else None
         if write.patch is not None:

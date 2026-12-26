@@ -11,13 +11,16 @@ import subprocess
 import sys
 import time
 from typing import Any
-from unittest.mock import Mock
+from types import SimpleNamespace
+from unittest.mock import MagicMock, Mock
 
 import pytest
 
 from config import deleted_time as rule
+from config.conversations_v3 import SPEECH_LANDED_FIELD
 from config.deleted_time import DeletedSpan, DeletedTimeUnreadable, Mode, Verdict
 from database import deleted_time as stored, deleted_time_changes
+from database.deleted_time import AccountTimes
 from scripts.support import ops
 from tests.unit.fixtures.generic_firestore_fake import FakeFirestore
 from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore
@@ -46,7 +49,7 @@ def counted(site: Site, verdict: str) -> float:
 @pytest.mark.parametrize('case', CASES, ids=[case['name'] for case in CASES])
 def test_the_rule_shared_with_go(case):
     spans = spans_of(case['spans'])
-    verdict = rule.judge(spans, case['start'], case['seconds'], trusted=case['trusted'], now=case['now'])
+    verdict = rule.judge(spans, case['start'], case['seconds'], trusted=case['trusted'])
     assert verdict == case['verdict']
 
 
@@ -55,7 +58,7 @@ def test_the_door_never_says_more_than_the_measured_length_would(case):
     if case['trusted'] and case['seconds'] <= 0:
         return  # a file always has a length
     order = [Verdict.KEEP, Verdict.HOLD]
-    at_door = rule.judge_file(spans_of(case['spans']), case['start'], trusted=case['trusted'], now=case['now'])
+    at_door = rule.judge_file(spans_of(case['spans']), case['start'], trusted=case['trusted'])
     assert order.index(at_door) <= order.index(Verdict(case['verdict']))
 
 
@@ -132,21 +135,31 @@ def name(at: float, part: str = '') -> str:
 def account(monkeypatch):
     """An account that deleted everything ten days ago."""
     now = time.time()
-    spans = [DeletedSpan(None, now - 10 * DAY, now - 10 * DAY)]
-    read = Mock(side_effect=lambda uid: tuple(spans))
-    monkeypatch.setattr(door, 'read_spans', read)
+    times = SimpleNamespace(spans=[DeletedSpan(None, now - 10 * DAY, now - 10 * DAY)], lifted=[])
+    read = Mock(side_effect=lambda uid: AccountTimes(tuple(times.spans), tuple(times.lifted)))
+    monkeypatch.setattr(door, 'scoped_times', read)
     monkeypatch.setenv('DELETED_TIME_ENABLED', 'on')
-    return spans, read, now
+    return times, read, now
 
 
 def body(response) -> dict:
     return json.loads(response.body)
 
 
-async def test_old_sound_stays_on_the_phone(account):
+async def ask(*names: str, too_old: bool = False, platform: str = 'ios', version: str = '1.0.620+1900') -> door.Door:
+    return await door.judge(UID, names, too_old=too_old, platform=platform, app_version=version)
+
+
+async def status(*names: str, **given: Any) -> int | None:
+    answer = (await ask(*names, **given)).answer
+    return answer and answer.status_code
+
+
+@pytest.mark.parametrize('too_old', [False, True])
+async def test_old_sound_stays_on_the_phone_whatever_its_age(account, too_old):
     _, _, now = account
     before = counted(Site.UPLOAD, 'hold')
-    answer = await door.answer(UID, [name(now - 40 * DAY), name(now - 11 * DAY)])
+    answer = (await ask(name(now - 400 * DAY), name(now - 11 * DAY), too_old=too_old)).answer
     assert answer.status_code == 409
     assert body(answer) == {'code': 'record_capture_conflict', 'detail': 'Retain local audio', 'retryable': False}
     assert counted(Site.UPLOAD, 'hold') == before + 2
@@ -154,35 +167,55 @@ async def test_old_sound_stays_on_the_phone(account):
 
 async def test_new_sound_goes_on_from_the_first_second(account):
     _, _, now = account
-    assert await door.answer(UID, [name(now - 10 * DAY + 1)]) is None
-    assert await door.answer(UID, [name(now - 60)]) is None
+    assert await status(name(now - 10 * DAY + 1)) is None
+    assert await status(name(now - 60)) is None
 
 
-async def test_an_upload_that_is_part_old_goes_on_to_the_exact_check(account):
+@pytest.mark.parametrize(
+    'platform,version,answer',
+    [
+        ('ios', '1.0.573+1500', 413),
+        ('android', '1.0.620+1900', 413),
+        ('ios', '1.0.572+1490', 409),  # gives its files up on a 413
+        ('ios', None, 409),
+        ('macos', '1.0.620+1900', 409),
+    ],
+)
+async def test_an_upload_that_is_part_old_is_sent_again_one_by_one(account, platform, version, answer):
     _, _, now = account
-    assert await door.answer(UID, [name(now - 40 * DAY), name(now - 60)]) is None
+    mixed = (name(now - 40 * DAY), name(now - 60))
+    assert await status(*mixed, platform=platform, version=version) == answer
+    assert [await status(part, platform=platform, version=version) for part in mixed] == [409, None]
+
+
+async def test_a_file_that_waited_passes_the_age_limit_once_the_time_is_taken_back(account):
+    times, _, now = account
+    times.lifted, times.spans = times.spans, []
+    waited, other = name(now - 95 * DAY), name(now - 5 * DAY)
+    assert (await ask(waited, too_old=True)) == door.Door(passes_age=True)
+    assert (await ask(other, too_old=True)) == door.Door()
+    assert await status(waited, other, too_old=True) == 413
+    assert (await ask(waited, other)) == door.Door()
 
 
 @pytest.mark.parametrize('doubted', ['clock_run', 'before_2024', 'future', 'no_date'])
-async def test_sound_without_a_sure_date_is_held(account, monkeypatch, doubted):
+async def test_sound_without_a_sure_date_is_held_for_as_long_as_the_time_stands(account, monkeypatch, doubted):
     _, _, now = account
     names = {
         'clock_run': name(now - 40 * DAY, 'clke7_'),
         'before_2024': name(86400),
-        'future': name(now + 3 * DAY),
+        'future': name(now + 300 * DAY),
         'no_date': 'audio_phone.bin',
     }
-    assert (await door.answer(UID, [names[doubted]])).status_code == 409
-    monkeypatch.setattr(door.time, 'time', lambda: now + 51 * DAY)
-    if doubted != 'future':  # by then that date has passed
-        assert await door.answer(UID, [names[doubted]]) is None
+    assert await status(names[doubted]) == 409
+    monkeypatch.setattr(door.time, 'time', lambda: now + 200 * DAY)
+    assert await status(names[doubted], too_old=True) == 409
 
 
 async def test_a_deleted_period_leaves_older_and_newer_sound_alone(account):
-    spans, _, now = account
-    spans[:] = [DeletedSpan(now - 30 * DAY, now - 20 * DAY, now - 10 * DAY)]
-    answers = [await door.answer(UID, [name(now - days * DAY)]) for days in (31, 25, 15)]
-    assert [answer and answer.status_code for answer in answers] == [None, 409, None]
+    times, _, now = account
+    times.spans = [DeletedSpan(now - 30 * DAY, now - 20 * DAY, now - 10 * DAY)]
+    assert [await status(name(now - days * DAY)) for days in (31, 25, 15)] == [None, 409, None]
 
 
 @pytest.mark.parametrize('off', ['off', '', None])
@@ -193,7 +226,7 @@ async def test_off_reads_nothing_and_says_nothing(account, monkeypatch, caplog, 
     counts = Mock()
     monkeypatch.setattr(door, 'observe', counts)
     with caplog.at_level('DEBUG'):
-        assert await door.answer(UID, [name(now - 40 * DAY)]) is None
+        assert await ask(name(now - 40 * DAY), too_old=True) == door.Door()
     read.assert_not_called()
     counts.assert_not_called()
     assert not [record for record in caplog.records if record.name == door.__name__]
@@ -216,9 +249,79 @@ async def test_an_unread_time_asks_the_phone_to_come_back(account, caplog):
     _, read, now = account
     before = counted(Site.UPLOAD, UNREADABLE)
     read.side_effect = RuntimeError(f'cannot read users/{UID}')
-    answer = await door.answer(UID, [name(now - 60)])
+    answer = (await ask(name(now - 60))).answer
     assert answer.status_code == 503 and answer.headers['Retry-After']
     assert counted(Site.UPLOAD, UNREADABLE) == before + 1 and UID not in caplog.text
+
+
+# ------------------------------------------------------------------ which accounts have one
+
+
+class Accounts:
+    """A list that can fail, on a clock the test moves."""
+
+    def __init__(self) -> None:
+        self.now, self.names, self.error, self.loads = 1000.0, frozenset({'with'}), None, 0
+        self.scope = stored.AccountScope(self.load, clock=lambda: self.now)
+
+    def load(self) -> frozenset[str] | None:
+        self.loads += 1
+        if self.error:
+            raise self.error
+        return self.names
+
+    def after(self, seconds: float) -> tuple[bool, bool]:
+        self.now += seconds
+        return self.scope.clears('with'), self.scope.clears('without')
+
+
+def test_only_the_accounts_on_the_list_need_a_lookup():
+    accounts = Accounts()
+    assert accounts.after(0) == (False, True) and accounts.after(30) == (False, True) and accounts.loads == 1
+    accounts.names = frozenset({'with', 'without'})
+    assert accounts.after(301) == (False, False)
+
+
+def test_a_failing_list_still_clears_the_others_for_six_hours():
+    accounts = Accounts()
+    accounts.after(0)
+    accounts.error = TimeoutError()
+    assert accounts.after(3600) == (False, True)
+    loads = accounts.loads
+    assert accounts.after(10) == (False, True) and accounts.loads == loads
+    assert accounts.after(6 * 3600) == (False, False)
+
+
+@pytest.mark.parametrize('names,error', [(None, None), (frozenset(), RuntimeError('down'))])
+def test_without_a_whole_list_every_account_is_looked_up(names, error):
+    accounts = Accounts()
+    accounts.names, accounts.error = names, error
+    assert accounts.after(0) == (False, False)
+
+
+@pytest.fixture
+def lookup(monkeypatch):
+    monkeypatch.setattr(stored, 'scope', Accounts().scope)
+
+
+@pytest.mark.usefixtures('lookup')
+def test_an_account_that_never_deleted_anything_is_not_read_at_all():
+    unreachable = Mock(collection=Mock(side_effect=TimeoutError()))
+    assert stored.scoped_times('without', firestore_client=unreachable) == AccountTimes()
+    with pytest.raises(TimeoutError):
+        stored.scoped_times('with', firestore_client=unreachable)
+
+
+def test_the_list_names_the_owners_and_nothing_else():
+    client = MagicMock()
+    query = client.collection_group.return_value.select.return_value.limit.return_value
+    owners = [SimpleNamespace(reference=SimpleNamespace(parent=SimpleNamespace(parent=Mock(id=uid)))) for uid in 'ab']
+    query.stream.return_value = owners
+    assert stored.list_accounts(client) == {'a', 'b'}
+    client.collection_group.assert_called_once_with('deletion_times')
+    client.collection_group.return_value.select.assert_called_once_with([])
+    query.stream.return_value = owners * (stored.SCOPE_LIMIT // 2)
+    assert stored.list_accounts(client) is None
 
 
 # ------------------------------------------------------------------ the Support command
@@ -232,6 +335,9 @@ class Operator:
         monkeypatch.setattr(ops, '_adc_principal', lambda: 'operator')
         monkeypatch.setattr(command, '_firestore_client', lambda: self.store)
         monkeypatch.setattr(command, '_now', lambda: NOW)
+        self.marked = Mock(return_value=True)
+        monkeypatch.setattr(command.deleted_time_changes, 'held_recordings', lambda _uid, client: ['r1', 'r2'])
+        monkeypatch.setattr(command.conversations_v3, 'mark_pending', self.marked)
 
     def run(self, action: str, *flags: str, uid: str = UID, ticket: str = '1234', actor: str = 'support') -> Any:
         argv = ['--ticket', ticket, '--actor', actor, '--reason', 'asked in writing', '--agent', 'vm']
@@ -305,8 +411,49 @@ def test_lift_needs_the_state_somebody_looked_at(operator):
     with pytest.raises(command.DeletedTimeCommandError, match='no such span'):
         operator.run('lift', '--index', '1', '--revision', '1', '--apply')
     assert operator.run('lift', *LOOKED, '1')['changed'] is True and len(operator.spans) == 1
-    operator.run('lift', *LOOKED, '1', '--apply')
+    operator.marked.assert_not_called()
+    lifted = operator.run('lift', *LOOKED, '1', '--apply')
     assert operator.spans == [] and stored.read_spans(UID, firestore_client=operator.store) == ()
+    # What was held is built again, and files that grew old while they waited are known.
+    assert lifted['recordings_to_build'] == 2 and [call.args[1] for call in operator.marked.call_args_list] == [
+        'r1',
+        'r2',
+    ]
+    assert [span.end for span in rule.parse_lifted(operator.store.rows[PLACE])] == [
+        datetime(2026, 12, 25, 10, tzinfo=timezone.utc).timestamp()
+    ]
+
+
+def test_a_rebuild_that_broke_off_can_be_asked_for_again(operator):
+    operator.run('set', *EVERYTHING, '--apply')
+    operator.marked.side_effect = RuntimeError(f'users/{UID}')
+    with pytest.raises(command.DeletedTimeCommandError, match='run "rebuild" again') as refused:
+        operator.run('lift', *LOOKED, '1', '--apply')
+    assert UID not in str(refused.value) and operator.spans == []
+    operator.marked.side_effect = None
+    asked = operator.run('rebuild')
+    assert asked['dry_run'] is True and asked['recordings_to_build'] == 2
+    assert operator.run('rebuild', '--apply')['recordings_to_build'] == 2
+
+
+def test_only_speech_that_landed_while_the_time_stood_is_built_again(monkeypatch):
+    start, end = NOW - timedelta(days=30), NOW - timedelta(days=20)
+    lifted = [{'start': start, 'end': end, 'set_at': NOW - timedelta(days=10)}]
+    monkeypatch.setattr(deleted_time_changes, 'read_document', lambda *_a, **_k: {'lifted': lifted})
+    landed = SPEECH_LANDED_FIELD
+    rows = {
+        'landed later': {'recording': True, landed: NOW - timedelta(days=5)},
+        'no landing time': {'recording': True},
+        'landed before': {'recording': True, landed: NOW - timedelta(days=25)},
+        'a card': {landed: NOW},
+        'deleted': {'recording': True, 'deleted': True, landed: NOW},
+    }
+    client = MagicMock()
+    query = client.collection.return_value.document.return_value.collection.return_value.where.return_value
+    query.where.return_value.select.return_value.stream.return_value = [
+        SimpleNamespace(id=name, to_dict=lambda row=row: row) for name, row in rows.items()
+    ]
+    assert deleted_time_changes.held_recordings(UID, client=client) == ['landed later', 'no landing time']
 
 
 @pytest.mark.parametrize('off', ['off', '', None])

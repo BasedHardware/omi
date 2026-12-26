@@ -71,7 +71,7 @@ func TestDeletedTimeCases(t *testing.T) {
 			if c.Verdict == "keep" {
 				want = DeletedTimeKeep
 			}
-			if got := judgeDeletedTime(spans, binding, captureInstant(c.Now)); got != want {
+			if got := judgeDeletedTime(spans, binding); got != want {
 				t.Fatalf("got %s, want %s", got, want)
 			}
 		})

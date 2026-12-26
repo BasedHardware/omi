@@ -1,19 +1,25 @@
 """The upload door for a time the account's owner deleted: hold the sound on the phone.
 
-A held upload gets the ``record_capture_conflict`` 409. Every released app keeps its file on that answer, and the
-current ones ask again each day, so the sound arrives by itself once the time is taken back. An upload that is part
-deleted and part kept goes on: the send check judges each piece by its measured length.
+A held file gets the ``record_capture_conflict`` 409, before the age limit, so it is never refused for good. Every
+released app keeps its file on that answer, and the current ones ask again each day, so the sound arrives by itself
+once the time is taken back. A file from a time that was taken back passes the age limit: the hold made it wait.
+
+One request can carry deleted and kept files. The phone then gets a 413, which makes it send them one by one
+(``isolateBatchAfterRefusal``), and each gets its own answer. Older apps would give the files up on a 413: they get
+the 409 for all of them.
 """
 
 from collections.abc import Sequence
+from dataclasses import dataclass
 import logging
 import time
 
 from fastapi.responses import JSONResponse
 
 from config import deleted_time
-from config.deleted_time import DeletedSpan, Mode, Verdict
-from database.deleted_time import read_spans
+from config.app_version import parse_app_version
+from config.deleted_time import Mode, Verdict
+from database.deleted_time import scoped_times
 from utils.batch_pipeline import live_upload
 from utils.batch_pipeline.intake_support import sync_unavailable_response
 from utils.executors import db_executor, run_blocking
@@ -23,6 +29,17 @@ from utils.sync.capture_clock import is_early_capture_time, is_implausible_futur
 from utils.sync.clock_run import capture_clock_run_from_path
 
 logger = logging.getLogger(__name__)
+
+# The first apps that send the files of a refused batch one by one.
+SPLITS_BATCHES_FROM = (1, 0, 573, 0)
+
+
+@dataclass(frozen=True)
+class Door:
+    """``answer`` keeps the upload on the phone. ``passes_age``: every file only grew old while it was held."""
+
+    answer: JSONResponse | None = None
+    passes_age: bool = False
 
 
 def _capture(name: str, now: float) -> float | None:
@@ -36,24 +53,45 @@ def _capture(name: str, now: float) -> float | None:
     return None if is_implausible_future_capture_time(start, now=now) else start
 
 
-def _judge(names: Sequence[str], spans: Sequence[DeletedSpan], now: float) -> list[Verdict]:
-    starts = [_capture(name, now) for name in names]
-    return [deleted_time.judge_file(spans, start, trusted=start is not None, now=now) for start in starts]
+def _splits_batches(platform: str | None, app_version: str | None) -> bool:
+    version = parse_app_version(app_version)
+    return platform in ('ios', 'android') and version is not None and version >= SPLITS_BATCHES_FROM
 
 
-async def answer(uid: str, names: Sequence[str]) -> JSONResponse | None:
-    """The response that keeps this upload on the phone, or None to go on."""
+def _one_by_one() -> JSONResponse:
+    return JSONResponse(
+        status_code=413,
+        content={'code': 'deleted_time_mixed', 'detail': 'Send these files one by one', 'retryable': True},
+    )
+
+
+def _keep(uneven: bool, platform: str | None, app_version: str | None) -> Door:
+    """``uneven``: the files of this request need different answers."""
+    if uneven and _splits_batches(platform, app_version):
+        return Door(_one_by_one())
+    return Door(live_upload.deleted_time_conflict())
+
+
+async def judge(
+    uid: str, names: Sequence[str], *, too_old: bool, platform: str | None, app_version: str | None
+) -> Door:
+    """``too_old``: the ordinary age limit would refuse this upload."""
     if deleted_time.mode() is Mode.OFF or not names:
-        return None
+        return Door()
     try:
-        spans = await run_blocking(db_executor, read_spans, uid)
+        times = await run_blocking(db_executor, scoped_times, uid)
     except Exception as error:
         logger.warning('event=sync_deleted_time_unread exception_type=%s', type(error).__name__)
         observe(Site.UPLOAD, None)
-        return sync_unavailable_response('deleted_time_unread')
-    if not spans:
-        return None
-    verdicts = _judge(names, spans, time.time())
-    for verdict in verdicts:
+        return Door(sync_unavailable_response('deleted_time_unread'))
+    now = time.time()
+    starts = [_capture(name, now) for name in names]
+    verdicts = [deleted_time.judge_file(times.spans, at, trusted=at is not None) for at in starts]
+    for verdict in verdicts if times.spans else ():
         observe(Site.UPLOAD, verdict)
-    return None if Verdict.KEEP in verdicts else live_upload.deleted_time_conflict()
+    if Verdict.HOLD in verdicts:
+        return _keep(Verdict.KEEP in verdicts, platform, app_version)
+    if not (too_old and times.lifted):
+        return Door()
+    waited = [at is not None and deleted_time.touches(times.lifted, at) for at in starts]
+    return Door(passes_age=True) if all(waited) else _keep(True, platform, app_version) if any(waited) else Door()

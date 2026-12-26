@@ -18,7 +18,7 @@ from config.sync_telemetry import bounded_exception_class
 from config.batch_pipeline import allowance_hold_retry_seconds, batched_recheck_enabled
 from utils.stt_cap_dispatch import sync_admission
 from database.batch_pipeline_privacy import BatchPrivacyBlocked
-from database.deleted_time import read_spans
+from database.deleted_time import scoped_spans
 from database.batch_pipeline_recovery_fence import RetainedCapture, check_record_retention
 from database.batch_pipeline_legacy_period import FIELD as LEGACY_PERIOD_FIELD, legacy_period, stamped_period
 from utils.batch_pipeline.scheduler import owns_lease
@@ -155,12 +155,6 @@ def _read_batch(tx, leases, current):
         intake = tx.get('intakes', binding.get('job_id', 'missing'))
         groups.setdefault(job['owner_id'], []).append((lease, job, binding, intake, legacy, stamped))
     return groups, blocked
-
-
-def _deleted_time_verdict(spans, job: dict, now: float) -> deleted_time.Verdict:
-    trusted = job.get('capture_time_trust') != 'untrusted' and not job.get('capture_clock_reset')
-    start, seconds = _positive_seconds(job.get('capture_at')), _positive_seconds(job.get('duration_seconds'))
-    return deleted_time.judge(spans, start, seconds, trusted=trusted, now=now)
 
 
 async def authorize(
@@ -456,7 +450,7 @@ async def authorize(
         client = getattr(store, 'customer_client', None) or getattr(store, 'client', None)
         try:
             spans = await asyncio.wait_for(
-                stage('deleted_time', read_spans, owner_id, firestore_client=client), DELETED_TIME_READ_SECONDS
+                stage('deleted_time', scoped_spans, owner_id, firestore_client=client), DELETED_TIME_READ_SECONDS
             )
         except Exception as error:
             observe_deleted_time(Site.GPU, None)
@@ -464,7 +458,7 @@ async def authorize(
             return []
         kept = []
         for row in rows if spans else ():
-            verdict = _deleted_time_verdict(spans, row[1], current)
+            verdict = deleted_time.judge_unit(spans, row[1])
             observe_deleted_time(Site.GPU, verdict)
             if verdict is deleted_time.Verdict.KEEP:
                 kept.append(row)

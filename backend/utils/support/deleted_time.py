@@ -9,12 +9,14 @@ from __future__ import annotations
 import argparse
 from datetime import datetime, timezone
 import re
-from typing import Any, Callable
+from typing import Any, Callable, TypeVar
 
 from config.deleted_time import Mode, mode
-from database import deleted_time_changes
+from database import conversations_v3, deleted_time_changes
 from database.account_deletion_marker import account_deletion_firestore_client
 from database.support_actions import ActionContext, ActionRecord, digest
+
+T = TypeVar('T')
 
 # A case number, never a word, a sentence or an email address: it is stored with the time.
 _CASE = re.compile(r'(?=.*\d)[A-Za-z0-9#_-]{1,64}')
@@ -45,7 +47,7 @@ def _shown(document: dict[str, Any]) -> dict[str, Any]:
     return {'revision': document.get('revision'), 'spans': spans}
 
 
-def _guarded(call: Callable[[], dict[str, Any]]) -> dict[str, Any]:
+def _guarded(call: Callable[[], T]) -> T:
     try:
         return call()
     except deleted_time_changes.DeletedTimeRefused as refusal:
@@ -85,7 +87,29 @@ def place(args: argparse.Namespace, ctx: ActionContext, record: ActionRecord) ->
 
 def lift(args: argparse.Namespace, ctx: ActionContext, record: ActionRecord) -> dict[str, Any]:
     looked = {'index': args.index, 'revision': args.revision}
-    return _change(ctx, record, deleted_time_changes.lift_span, uid=args.uid, **looked)
+    shown = _change(ctx, record, deleted_time_changes.lift_span, uid=args.uid, **looked)
+    return {**shown, 'recordings_to_build': _build_again(args.uid)} if ctx.apply else shown
+
+
+def rebuild(args: argparse.Namespace, ctx: ActionContext, record: ActionRecord) -> dict[str, Any]:
+    if not ctx.apply:
+        found = _guarded(lambda: deleted_time_changes.held_recordings(args.uid, client=_firestore_client()))
+        return {'dry_run': True, 'recordings_to_build': len(found)}
+    record.summary = {'recordings': (marked := _build_again(args.uid))}
+    return {'dry_run': False, 'recordings_to_build': marked}
+
+
+def _build_again(uid: str) -> int:
+    """Leave the held recordings to the builder's sweep, which finds the mark. Safe to repeat."""
+    if mode() is not Mode.ON:
+        raise DeletedTimeCommandError('DELETED_TIME_ENABLED is off here: nothing is written')
+    client = _firestore_client()
+    try:
+        found = deleted_time_changes.held_recordings(uid, client=client)
+        return sum(bool(conversations_v3.mark_pending(uid, cid, firestore_client=client)) for cid in found)
+    except Exception as error:  # noqa: BLE001 - a Firestore error can carry the document path
+        name = type(error).__name__
+        raise DeletedTimeCommandError(f'run "rebuild" again: not every recording is marked ({name})') from None
 
 
 def register(groups: Any) -> None:
@@ -112,3 +136,7 @@ def register(groups: Any) -> None:
     lift_parser.add_argument('--index', type=int, required=True, help='as show prints it')
     lift_parser.add_argument('--revision', type=int, required=True, help='as show prints it')
     lift_parser.set_defaults(handler=lift)
+
+    rebuild_parser = actions.add_parser('rebuild', help='build what was held once more, if lift did not finish that')
+    rebuild_parser.add_argument('uid')
+    rebuild_parser.set_defaults(handler=rebuild)
