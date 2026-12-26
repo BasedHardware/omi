@@ -15,6 +15,7 @@ from uuid import uuid4
 from fastapi import APIRouter, Depends, File, HTTPException, Query, Response, UploadFile
 from PIL import Image, ImageOps, UnidentifiedImageError
 
+from database.conversation_markers import ConversationMarkersUnavailable
 from database.frame_requests import (
     acknowledge_frame_storage_cleanup,
     attach_frame_request_to_conversation,
@@ -85,6 +86,8 @@ def get_conversation_photo_image(
     """Serve owner-authorized frame evidence from conversation-lifetime storage."""
     try:
         payload, content_type = read_conversation_frame(uid, conversation_id, photo_id)
+    except ConversationMarkersUnavailable:
+        raise
     except Exception as exc:
         raise HTTPException(status_code=404, detail="Photo not found") from exc
     return Response(content=payload, media_type=content_type)

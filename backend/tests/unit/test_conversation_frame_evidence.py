@@ -21,6 +21,7 @@ def test_conversation_frame_evidence_keeps_merge_off_import_graph():
     assert out.stdout.strip().splitlines()[-1] == "False"
 
 
+@pytest.mark.usefixtures('no_deletion_markers')
 def test_conversation_frame_read_requires_owner_conversation_and_photo(monkeypatch):
     monkeypatch.setattr(conversation_frame_evidence.conversations_db, "get_conversation", lambda uid, cid: {"id": cid})
     monkeypatch.setattr(

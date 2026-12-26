@@ -26,6 +26,8 @@ from routers import dream_sweep
 
 UID = 'dream-canary-synthetic'
 
+pytestmark = pytest.mark.usefixtures('no_deletion_markers')
+
 
 @pytest.fixture
 def canary(monkeypatch):

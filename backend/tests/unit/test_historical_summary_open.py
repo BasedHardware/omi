@@ -13,6 +13,7 @@ from fastapi.testclient import TestClient
 import routers.conversations as conv_router
 from config import historical_tier
 from config.home import HOME_STEP_PROJECTION_ENV as home_step_env
+from database import conversation_markers
 from models.structured import Structured
 from utils import byok as byok_module
 from utils.conversations import historical_projection
@@ -23,6 +24,8 @@ from utils.conversations.processing_trigger import ProcessingTrigger
 from utils.conversations.v3 import summary as v3_summary
 
 NOW = datetime(2026, 11, 18, 12, 0, tzinfo=timezone.utc)
+
+pytestmark = pytest.mark.usefixtures('no_deletion_markers')
 
 
 def _row(**updates):
@@ -157,6 +160,18 @@ def test_missing_row_is_404(monkeypatch):
     gates = Gates(monkeypatch, None)
     assert _refusal().status_code == 404
     gates.process.assert_not_called()
+
+
+def test_an_unknown_deletion_is_a_typed_retry_before_every_gate(monkeypatch):
+    gates = Gates(monkeypatch, _row())
+
+    def unread(*args, **kwargs):
+        raise conversation_markers.ConversationMarkersUnavailable('down')
+
+    monkeypatch.setattr(conversation_markers, 'deleted_ids', unread)
+    error = _refusal()
+    assert error.status_code == 503 and error.detail['code'] == 'historical_summary_retry'
+    assert not gates.reserved
 
 
 def test_kill_switch_off_is_503_and_stops_advertising(monkeypatch):

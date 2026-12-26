@@ -16,6 +16,8 @@ from tests.support.lifecycle_state_table import (
 from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore
 from utils.conversations import summary_delivery as delivery
 
+pytestmark = pytest.mark.usefixtures('no_deletion_markers')
+
 
 @pytest.fixture(scope='module')
 def owners():

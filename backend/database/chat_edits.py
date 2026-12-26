@@ -7,6 +7,7 @@ from datetime import datetime
 
 from google.cloud import firestore
 from database._client import get_firestore_client
+from database.conversation_markers import deleted_in
 from database.people_generation import bump_people_generation
 from database.firestore_transaction_retry import run_with_transaction_contention_retry
 from utils.conversations.summary_delivery import rearm_after_refusal_clear
@@ -137,6 +138,10 @@ def apply_update(uid, kind, target_id, expected, updates, *, firestore_client=No
             raise PermissionError('Edit target removed')
         data = row.to_dict()
         if data.get('is_locked') or (kind != 'task' and data.get('deleted')):
+            raise PermissionError('Edit target unavailable')
+        if kind == 'conversation' and deleted_in(
+            tx, client.collection('users').document(uid), target_id, data.get('id')
+        ):
             raise PermissionError('Edit target unavailable')
         prior = {key: data[key] for key in FIELDS[kind] if key in data}
         if encode(prior) != expected:

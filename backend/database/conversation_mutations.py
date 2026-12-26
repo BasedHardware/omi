@@ -10,6 +10,7 @@ from typing import Any, Dict, Optional
 from google.cloud import firestore
 
 from ._client import get_firestore_client, run_transactional
+from .conversation_markers import deleted_in
 from .conversation_revisions import ensure_timezone_aware, firestore_revision_datetime
 from .conversations import conversations_collection
 
@@ -138,6 +139,12 @@ def apply_conversation_sync_mutation(
         # Firestore requires every read to finish before the first write.
         receipt_snapshot = receipt_ref.get(transaction=transaction)
         conversation_snapshot = conversation_ref.get(transaction=transaction)
+        stored = conversation_snapshot.to_dict() or {} if getattr(conversation_snapshot, 'exists', False) else {}
+        # A stored receipt repeats the title, so a deletion comes before the replay.
+        if stored.get('deleted') or deleted_in(
+            transaction, client.collection('users').document(uid), conversation_id, stored.get('id')
+        ):
+            raise ConversationMutationNotFoundError(conversation_id)
 
         if getattr(receipt_snapshot, 'exists', False):
             receipt = receipt_snapshot.to_dict() or {}
@@ -157,7 +164,7 @@ def apply_conversation_sync_mutation(
         if not getattr(conversation_snapshot, 'exists', False):
             raise ConversationMutationNotFoundError(conversation_id)
 
-        current = conversation_snapshot.to_dict() or {}
+        current = stored
         if current.get('is_locked', False):
             raise ConversationMutationLockedError(conversation_id)
         current_revision = _normalized_revision(getattr(conversation_snapshot, 'update_time', None))

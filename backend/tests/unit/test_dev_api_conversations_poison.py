@@ -18,6 +18,8 @@ os.environ.setdefault('ENCRYPTION_SECRET', 'omi_ZwB2ZNqB2HHpMK6wStk7sTpavJiPTFg7
 
 BACKEND_DIR = Path(__file__).resolve().parents[2]
 
+pytestmark = pytest.mark.usefixtures('no_deletion_markers')
+
 
 class _AutoMockModule(ModuleType):
     def __getattr__(self, name):

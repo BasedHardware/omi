@@ -20,7 +20,7 @@ from typing import Any, Callable, Mapping, Sequence
 from utils.summary_context.composer_context_budget import bounded_gather
 
 logger = logging.getLogger(__name__)
-MAX_READS = 48
+MAX_READS = 52
 MAX_BYTES = 4800
 MAX_PEOPLE = 6
 SECTION_SECONDS = 1.25

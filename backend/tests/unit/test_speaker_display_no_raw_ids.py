@@ -6,6 +6,8 @@ import pytest
 from utils.speakers.display import DiarizationLabel, display_participants
 from models.speaker_evidence import SpeakerEvidence, SpeakerCandidate, VoiceCluster
 
+pytestmark = pytest.mark.usefixtures('no_deletion_markers')
+
 
 @pytest.fixture(scope='module', autouse=True)
 def _warm_formatter_imports():

@@ -11,6 +11,7 @@ from database._client import get_firestore_client
 from models.dream_report import DreamRun, DreamRunsResponse
 from models.agent_refs import base_ref
 from utils.agent_capabilities import reads as dream_reads
+from utils.agent_capabilities.errors import AgentRecordUnavailable
 from utils.other.list_budget import ListReadBudgetExhausted, budgeted_document_get
 
 
@@ -66,7 +67,7 @@ def project_run(uid, run_id, doc, *, budget=None):
                 if ref.startswith('entity/')
                 else dream_reads.read_record(uid, ref, **budget_kwargs)
             )
-        except (review_store.ReviewNotFound, ValueError):
+        except (review_store.ReviewNotFound, AgentRecordUnavailable, ValueError):
             records[ref] = None
         except HTTPException as exc:
             if exc.status_code not in {402, 404}:

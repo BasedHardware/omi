@@ -341,3 +341,15 @@ def test_missing_linked_task_cannot_recreate_or_retarget_summary(harness):
     response = prepare(client)
     assert response.status_code == 409, response.text
     assert db.rows == before
+
+
+@pytest.mark.parametrize('marker', ['conversation-1', 'former'])
+def test_a_deleted_conversation_gives_no_task(harness, marker):
+    client, db = harness
+    db.rows[CONVERSATION_PATH]['id'] = 'former'
+    candidate_id = prepare(client).json()['candidate_id']
+    db.rows[('users', UID, 'deleted_conversations', marker)] = {'id': marker}
+    before = deepcopy(db.rows)
+    assert accept(client, candidate_id).status_code == 404
+    assert prepare(client).status_code == 404
+    assert tasks(db) == [] and db.rows[CONVERSATION_PATH] == before[CONVERSATION_PATH]

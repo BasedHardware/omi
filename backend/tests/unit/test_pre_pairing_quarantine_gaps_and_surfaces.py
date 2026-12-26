@@ -388,14 +388,14 @@ def test_search_shared_preview_and_process_exclude_quarantined(monkeypatch):
 
     monkeypatch.setattr(redis_db, 'get_conversation_uid', lambda cid: 'owner-synth')
     monkeypatch.setattr(screen_frames_router, 'account_deletion_blocks_user_work', lambda uid: False)
-    monkeypatch.setattr(screen_frames_router, 'read_product_conversation', lambda fn, uid, cid: q_shared)
+    monkeypatch.setattr(screen_frames_router, 'read_live_product', lambda fn, uid, cid, **kw: q_shared)
     assert screen_frames_router.get_shared_conversation_screenshots('q-share') == screen_frames_router.EMPTY_FRAME_SET
 
     assert 'pre_pairing_quarantined' in agent_reads._CONVERSATION_PREVIEW_FIELDS
     assert 'home_hidden_reason' in agent_reads._CONVERSATION_PREVIEW_FIELDS
     monkeypatch.setattr(
         agent_reads,
-        'read_product_conversation',
+        'read_live_product',
         lambda fn, uid, key, **kw: {**q_shared, 'structured': {'title': 'T'}},
     )
     assert agent_reads.preview_record('owner-synth', 'conversations/q-share') is None

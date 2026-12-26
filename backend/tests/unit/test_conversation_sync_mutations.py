@@ -170,7 +170,8 @@ def test_title_mutation_commits_compact_receipt_and_exact_canonical_revision():
     receipt_paths = [path for path in database.rows if path[-2:-1] == ('mutation_receipts',)]
     assert len(receipt_paths) == 1
     assert 'transcript_segments' not in database.rows[receipt_paths[0]]
-    assert database.transactions[0].read_paths == [receipt_paths[0], database.conversation_path]
+    marker_path = ('users', 'user-1', 'deleted_conversations', 'conversation-1')
+    assert database.transactions[0].read_paths == [receipt_paths[0], database.conversation_path, marker_path]
     assert database.transactions[0].write_paths == [database.conversation_path, receipt_paths[0]]
 
 
@@ -215,6 +216,26 @@ def test_new_mutation_returns_not_found_without_creating_orphan_receipt():
         _apply(database)
 
     assert database.rows == {}
+
+
+@pytest.mark.parametrize('replay', [False, True])
+@pytest.mark.parametrize('deleted', ['conversation-1', 'former', 'row'])
+def test_a_deleted_conversation_is_not_found_even_for_a_replay(deleted, replay):
+    database = _Firestore(_conversation(id='former'))
+    if replay:
+        _apply(database)
+    if deleted == 'row':
+        database.rows[database.conversation_path]['deleted'] = True
+    else:
+        marker_path = ('users', 'user-1', 'deleted_conversations', deleted)
+        database.rows[marker_path] = {'id': deleted}
+        database.update_times[marker_path] = BASE_REVISION
+    before = deepcopy(database.rows)
+
+    with pytest.raises(mutations_db.ConversationMutationNotFoundError):
+        _apply(database)
+
+    assert database.rows == before
 
 
 def test_same_mutation_id_with_different_intent_is_rejected_without_second_write():

@@ -61,6 +61,7 @@ def test_projection_into_existing_row(batch_projection, monkeypatch, replacement
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize('outline_policy', ['key', 'off'])
+@pytest.mark.usefixtures('no_deletion_markers')
 async def test_reconcile_historical_recording_owes_only_owner_open(passes, monkeypatch, outline_policy):
     monkeypatch.setenv('OMI_V3_OUTLINE_POLICY', outline_policy)
     run, calls, _ = passes

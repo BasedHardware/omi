@@ -30,6 +30,8 @@ USER_PATH = ('users', UID)
 PERSON_PATH = ('users', UID, 'people', PERSON)
 CONV_PATH = ('users', UID, 'conversations', CONV)
 
+pytestmark = pytest.mark.usefixtures('no_deletion_markers')
+
 
 def _segment(seg_id, *, speaker_id=4, person_id=None):
     return {

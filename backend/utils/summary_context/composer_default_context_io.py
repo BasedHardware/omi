@@ -14,6 +14,7 @@ from typing import Any, Mapping, Sequence
 
 from google.cloud.firestore_v1 import FieldFilter
 
+from database import conversation_markers
 from database._client import get_firestore_client
 from utils import encryption
 from utils.summary_context.composer_default_context import ReadBudget, bounds, live, person_ids, safe_id, text, utc
@@ -33,7 +34,8 @@ def _query(query: Any, limit: int, budget: ReadBudget) -> list[dict[str, Any]]:
     timeout = budget.reserve(limit)
     docs = list(query.limit(limit).stream(timeout=timeout, retry=None))
     budget.refund(limit, len(docs))
-    return [{**(doc.to_dict() or {}), 'id': doc.id} for doc in docs]
+    rows = [(doc.id, doc.to_dict() or {}) for doc in docs]
+    return [{**row, 'id': key, 'stored_id': row.get('id')} for key, row in rows]
 
 
 def _get(ref: Any, budget: ReadBudget) -> dict[str, Any]:
@@ -135,6 +137,7 @@ def prior(
         .order_by('started_at', direction='DESCENDING')
         .select(
             [
+                'id',
                 'started_at',
                 'finished_at',
                 'structured.title',
@@ -183,6 +186,13 @@ def prior(
             segments = apply_manual_assignments(segments, dict(receipt))
         shared = sorted(set(person_ids([{'transcript_segments': segments}])) & set(ids))
         if not shared:
+            continue
+        keys = conversation_markers.marker_ids(row['id'], row.get('stored_id'))
+        # The check may try twice. A failed one drops this section, like any other failed read.
+        limit = budget.reserve(2 * len(keys)) / 2
+        gone = conversation_markers.deleted_ids(uid, keys, client=firestore_client, timeout_limit=limit)
+        budget.refund(2 * len(keys), len(keys))
+        if gone:
             continue
         at = utc(row.get('started_at'))
         structured = row.get('structured') or {}

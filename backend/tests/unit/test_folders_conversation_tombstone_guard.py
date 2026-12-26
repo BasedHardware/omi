@@ -21,6 +21,8 @@ from database import folders as folders_db
 from models.folder import MoveConversationRequest, BulkMoveConversationsRequest
 from routers import folders as folders_routes
 
+pytestmark = pytest.mark.usefixtures('no_deletion_markers')
+
 
 def _make_conversation(deleted: bool = False, locked: bool = False, conversation_id: str = 'conv-1') -> dict:
     return {

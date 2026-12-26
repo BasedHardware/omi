@@ -334,6 +334,7 @@ def test_processing_run_external_raises_account_deletion_without_creating_lease(
     enqueue.assert_not_called()
 
 
+@pytest.mark.usefixtures('no_deletion_markers')
 def test_run_external_boundaries_handle_account_deletion_cleanly(monkeypatch):
     from database import processing_attention as attention_db
 

@@ -104,6 +104,7 @@ from database.users import *
 from models.conversation import Conversation
 from models.geolocation import Geolocation, GeolocationInput, validated_geolocation_or_none
 from utils.conversations.factory import deserialize_conversation, deserialize_conversations
+from utils.conversations.layer import read_live_product
 from models.other import Person, CreatePerson
 from typing import Optional
 from datetime import datetime, time, timedelta
@@ -886,7 +887,7 @@ def delete_followup_question_endpoint(memory_id: str, uid: str = Depends(auth.ge
         if not memory:
             raise HTTPException(status_code=400, detail='No memory in progres')
     else:
-        memory = get_conversation(uid, memory_id)
+        memory = read_live_product(get_conversation, uid, memory_id)
     if not memory or memory.get('deleted', False) or memory.get('recording') or is_pre_pairing_quarantined(memory):
         raise HTTPException(status_code=404, detail='Conversation not found')
     if memory.get('is_locked', False):

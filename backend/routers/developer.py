@@ -7,7 +7,7 @@ from-segments intake carries capture evidence lineage, so compatibility rules
 apply here that do not apply to app-facing routes.
 """
 
-from utils.conversations.layer import read_product as read_product_conversation
+from utils.conversations.layer import read_live_product, read_product as read_product_conversation
 from models.developer_transcript import SimpleTranscriptSegment
 from routers import developer_segments
 from routers.developer_segments_models import (
@@ -2954,7 +2954,7 @@ def update_conversation_endpoint(
     - **title**: New title for the conversation (optional)
     - **discarded**: Whether the conversation is discarded (optional)
     """
-    conversation = read_product_conversation(conversations_db.get_conversation, uid, conversation_id)
+    conversation = read_live_product(conversations_db.get_conversation, uid, conversation_id)
     if not conversation or conversation.get('deleted', False):
         raise HTTPException(status_code=404, detail="Conversation not found")
     if conversation.get('is_locked', False):
@@ -2972,7 +2972,7 @@ def update_conversation_endpoint(
         else:
             lifecycle_service.restore_discarded(uid, conversation_id)
 
-    conversation = read_product_conversation(conversations_db.get_conversation, uid, conversation_id)
+    conversation = read_live_product(conversations_db.get_conversation, uid, conversation_id)
     if conversation:
         populate_folder_names(uid, [conversation])
     return project_structured_defaults(conversation) if conversation else conversation

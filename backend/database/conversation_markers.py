@@ -40,10 +40,17 @@ class PartialMarkerCheck(ConversationMarkersUnavailable):
         self.deleted = deleted
 
 
+def marker_ids(conversation_id: str, stored_id: object = None) -> list[str]:
+    """The ids a deletion marker can have: the document id, and the stored id if it can name a document."""
+    if isinstance(stored_id, str) and stored_id and stored_id != conversation_id and '/' not in stored_id:
+        return [conversation_id, stored_id]
+    return [conversation_id]
+
+
 def deleted_in(transaction, user_ref, conversation_id: str, stored_id: object = None) -> bool:
     """Whether a marker exists, under the document id or the stored id, in a transaction before it writes."""
     markers = user_ref.collection('deleted_conversations')
-    ids = {conversation_id, stored_id or conversation_id}
+    ids = marker_ids(conversation_id, stored_id)
     return any(markers.document(marker_id).get(transaction=transaction).exists for marker_id in ids)
 
 

@@ -19,7 +19,7 @@ from config.recording_speakers import (
 )
 
 from database import conversations as conversations_db
-from database.conversation_markers import ConversationMarkersUnavailable, deleted_ids
+from database.conversation_markers import ConversationMarkersUnavailable, deleted_ids, marker_ids as ids_of
 from database.recording_speakers import scope_conversation_ids, legacy_recording_conversation_ids
 from models.transcript_segment import TranscriptSegment
 from models.recording_speakers import RecordingSpeakerRequest
@@ -31,11 +31,6 @@ from utils.observability.fallback import record_fallback
 from utils.conversations.fragment_visibility import is_relevance_discarded
 
 
-def _marker_ids(conversation_id, row):
-    """A deletion marker counts under the document id and under the stored id, as in the list."""
-    return list(dict.fromkeys([conversation_id, row.get('id') or conversation_id]))
-
-
 def _current_conversation(uid, conversation_id):
     seen = set()
     while conversation_id not in seen and len(seen) < 16:
@@ -44,7 +39,7 @@ def _current_conversation(uid, conversation_id):
         if not row:
             break
         if not row.get('deleted'):
-            if is_relevance_discarded(row) or deleted_ids(uid, _marker_ids(conversation_id, row)):
+            if is_relevance_discarded(row) or deleted_ids(uid, ids_of(conversation_id, row.get('id'))):
                 raise LookupError('Conversation not found')
             return dict(row, id=conversation_id)
         conversation_id = row.get('sync_merged_into')
@@ -106,7 +101,7 @@ def _lineage(uid, anchor, extra_scopes) -> tuple[list[dict[str, Any]], str]:
         marker_ids: dict[str, list[str]] = {}
         for cid in ids:
             if row := read_product_conversation(conversations_db.get_conversation, uid, cid):
-                marker_ids[cid] = _marker_ids(cid, row)
+                marker_ids[cid] = ids_of(cid, row.get('id'))
                 rows.append(dict(row, id=cid))
     else:
         ids, rows, marker_ids = [conversation_id], [anchor], {}

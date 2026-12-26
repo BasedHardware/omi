@@ -25,6 +25,8 @@ from utils.conversations.speaker_resolution import _manual_speakers
 
 NOW = datetime(2026, 10, 9, tzinfo=timezone.utc)
 
+pytestmark = pytest.mark.usefixtures('no_deletion_markers')
+
 
 def conversation():
     return dict(

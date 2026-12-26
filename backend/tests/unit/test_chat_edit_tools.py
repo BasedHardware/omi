@@ -22,6 +22,7 @@ def receipts(monkeypatch):
     return calls
 
 
+@pytest.mark.usefixtures('no_deletion_markers')
 def test_conversation_correction_keeps_transcript_and_durable_note(monkeypatch, receipts):
     row = {'structured': {'title': 'Old', 'overview': 'Old overview'}, 'transcript_segments': [{'text': 'Original'}]}
     writes = []
@@ -210,6 +211,7 @@ def test_durable_correction_notes_roundtrip_with_conversation_protection(level):
     assert decoded['user_corrections'] == notes
 
 
+@pytest.mark.usefixtures('no_deletion_markers')
 def test_conversation_patch_uses_the_snapshot_version(monkeypatch, receipts):
     monkeypatch.setattr(
         edit_tools.conversations,
@@ -234,6 +236,7 @@ def test_conversation_patch_uses_the_snapshot_version(monkeypatch, receipts):
 
 
 @pytest.mark.parametrize('level', ['standard', 'enhanced'])
+@pytest.mark.usefixtures('no_deletion_markers')
 def test_repeated_correction_preserves_prior_protected_notes(monkeypatch, receipts, level):
     notes = [{'note': 'Earlier confirmed correction', 'at': '2026-10-11T00:00:00+00:00'}]
     raw = edit_tools.conversations.encode_conversation_for_write(
