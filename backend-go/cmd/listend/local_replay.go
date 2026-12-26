@@ -38,7 +38,7 @@ func (l *localReplay) matches(r *http.Request, p directPolicy) bool {
 	env := os.Getenv("FIRESTORE_EMULATOR_HOST")
 	if err != nil || !localAddress(peer) || !localAddress(l.mock) || parseErr != nil || !localAddress(emulator) ||
 		env != "" && env != l.store.Emulator || p.Project != l.store.Project || p.Database != "(default)" ||
-		(p.Stage != "local" && p.Stage != "offline") || p.SonioxReplay == nil || !p.SonioxReplay.Valid() || p.SonioxReplay.Language != "en" {
+		(p.Stage != "local" && p.Stage != "offline") || p.SonioxReplay == nil || !p.SonioxReplay.Valid() {
 		return false
 	}
 	platform := strings.ToLower(r.Header.Get("X-App-Platform"))
@@ -66,8 +66,12 @@ func (s *server) tryLocalReplay(w http.ResponseWriter, r *http.Request, token st
 	if l == nil || s.directPercent != 0 || s.verifier == nil {
 		return false
 	}
-	q, ok := directQuery(r)
-	if !ok || q.Codec == "pcm8" || !l.matches(r, s.policy.policy) || !s.policy.current(s.wall.Now()) {
+	if !l.matches(r, s.policy.policy) || !s.policy.current(s.wall.Now()) {
+		return false
+	}
+	policy := *s.policy.policy.SonioxReplay
+	q, ok := directQueryFor(r, policy.Language)
+	if !ok {
 		return false
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
@@ -81,7 +85,6 @@ func (s *server) tryLocalReplay(w http.ResponseWriter, r *http.Request, token st
 		return false
 	}
 	defer closeQuietly(decoder)
-	policy := *s.policy.policy.SonioxReplay
 	writer, err := listenlive.OpenReplay(ctx, l.store, l.binding, l.secret, s.wall, policy, s.policy.current)
 	if err != nil {
 		return false
