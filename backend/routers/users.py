@@ -2774,13 +2774,16 @@ def update_ai_profile(
     request: UpdateAIUserProfileRequest,
     uid: str = Depends(auth.get_current_user_uid),
 ):
-    return users_db.update_ai_user_profile(
+    profile = users_db.update_ai_user_profile(
         uid,
         profile_text=request.profile_text,
         generated_at=request.generated_at,
         data_sources_used=request.data_sources_used,
         source=request.source,
     )
+    if not profile:  # The text may hold a deleted conversation, so the backend writes a new one.
+        ai_profile_refresh.schedule_refresh(uid, None, known=True)
+    return profile
 
 
 @router.delete('/v1/users/ai-profile', tags=['users'], status_code=204)
@@ -2793,6 +2796,7 @@ def delete_ai_profile(uid: str = Depends(auth.get_current_user_uid)):
 _AI_PROFILE_REFRESH_STATUS = {
     'ai_profile_refresh_unavailable': 503,
     'ai_profile_refresh_in_progress': 409,
+    'ai_profile_refresh_superseded': 409,
     'ai_profile_insufficient_data': 422,
     'ai_profile_synthesis_failed': 502,
     'ai_profile_synthesis_insufficient_credits': 503,

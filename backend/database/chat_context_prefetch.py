@@ -3,13 +3,20 @@
 import json
 import time
 
+from datetime import datetime
 from functools import lru_cache
 
 from database.account_deletion_marker import account_deletion_document
 from database.account_deletion_policy import account_deletion_blocks_access, normalize_account_deletion_status
+from database.ai_profile_current import deleted_since
+from database.conversation_sources import sources_now
+from database.live_sources import State
 from utils import encryption
+from utils.other.list_budget import ListReadBudget
 
 RPC_SECONDS = 1.0
+# A summary drawn from more conversations than this keeps no list, and any deletion ends it.
+MAX_SUMMARY_SOURCES = 200
 FENCE_FIELDS = [
     'id',
     'channel_link_id',
@@ -81,6 +88,30 @@ def _fence(row, account, documents):
     }
 
 
+def without_deleted_sources(messaging, uid, state, timeout=RPC_SECONDS):
+    """Forget a summary once a conversation it draws on is deleted. The next refresh writes it again.
+
+    A failed read raises, so the caller goes without the summary. One that a server without
+    this check wrote or extended can't be checked and is written again: such a server moves
+    ``cursor`` and leaves ``sources`` behind.
+    """
+    if not state.get('summary'):
+        return state
+    sources = state.get('sources')
+    if not sources or sources['cursor'] != state.get('cursor'):
+        return {}
+    deadline = time.monotonic() + timeout
+    read_at = datetime.fromisoformat(sources['read_at'])
+    if sources['ids'] == [] or not deleted_since(uid, read_at, client=messaging.db, timeout=timeout):
+        return state
+    if sources['ids'] is None:
+        return {}
+    # Some conversation is gone. Follow every merge to see whether it holds words of this summary.
+    budget = ListReadBudget(deadline_monotonic=deadline)
+    found = sources_now(uid, sources['ids'], client=messaging.db, budget=budget)
+    return {} if any(source.state is State.gone for source in found.values()) else state
+
+
 def load(messaging, uid, session_id):
     deadline = time.monotonic() + RPC_SECONDS
     ref = messaging.user(uid).collection('chat_sessions').document(session_id)
@@ -99,6 +130,10 @@ def load(messaging, uid, session_id):
     state = json.loads(encryption.decrypt(row['shaped_context'], uid)) if row.get('shaped_context') else {}
     if state.get('generation', 0) != fence['generation']:
         state = {}
+    remaining = deadline - time.monotonic()
+    if remaining <= 0:
+        raise TimeoutError()
+    state = without_deleted_sources(messaging, uid, state, remaining)
     return dict(state, generation=fence['generation'], revision=fence['revision'], prefetch_fence=fence)
 
 

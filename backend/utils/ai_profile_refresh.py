@@ -13,6 +13,9 @@ so they never occupy more than that many postprocessing workers, and a skipped o
 retried by the next trigger. A refresh then needs the owner's hourly automatic cooldown
 key (so a failure is not retried in a loop), the short in-progress lock that it shares
 with the explicit route, and generated-compute admission. Redis errors fail closed.
+A profile older than the last deleted conversation reads as absent, hence stale
+(``database.ai_profile_current``). Its replacement waits until no conversation was deleted for
+``QUIET_AFTER_DELETION`` and uses the same hourly key, so deletions in a row cost one refresh.
 ``AI_PROFILE_BACKEND_REFRESH_ENABLED=false`` stops automatic refreshes; the explicit
 ``POST /v1/users/ai-profile/refresh`` keeps working under its own fail-closed rate limit.
 """
@@ -34,12 +37,14 @@ import database.goals as goals_db
 import database.redis_db as redis_db
 import database.users as users_db
 from database._client import get_firestore_client
+from database.ai_profile_current import SOURCE_USER_EDIT, deleted_since, sources_read_from, usable_profile
 from database.conversation_effect_fence import (
     ConversationEffectFenced,
     ConversationEffectSource,
     ConversationEffectSourceChanged,
     ProfileConversationInput,
 )
+from database.conversation_sources import undeleted_records
 from models.knowledge_ledger_policy import is_prompt_memory_eligible, is_prompt_memory_visible
 from models.memories import MemoryDB
 from utils.executors import postprocess_executor, submit_with_context
@@ -59,10 +64,10 @@ TASK_LIMIT = 50
 CONVERSATION_LIMIT = 20
 MESSAGE_LIMIT = 30
 SOURCE_BACKEND = 'backend'
-SOURCE_USER_EDIT = 'user_edit'
 IN_PROGRESS_TTL_SECONDS = 10 * 60
 AUTOMATIC_COOLDOWN_SECONDS = 60 * 60
 MAX_CONCURRENT_AUTOMATIC = 2
+QUIET_AFTER_DELETION = timedelta(seconds=60)
 MAX_INDEPENDENT_ATTEMPTS = 3
 
 _automatic_slots = threading.BoundedSemaphore(MAX_CONCURRENT_AUTOMATIC)
@@ -140,10 +145,11 @@ def _profile_memory_eligible(memory: MemoryDB) -> bool:
 
 
 def _memories(uid: str) -> list[tuple[str, str]]:
-    rows = MemoryService(db_client=get_firestore_client()).read(uid, limit=MEMORY_LINES)
+    rows = MemoryService(db_client=get_firestore_client()).read(uid, limit=MEMORY_LINES) or []
+    rows = undeleted_records(uid, rows, client=get_firestore_client())
     admit = _profile_memory_eligible if _strict_memory_gate_enabled() else is_prompt_memory_visible
     lines = []
-    for memory in rows or []:
+    for memory in rows:
         if not memory.content.strip() or not admit(memory):
             continue
         category = getattr(memory.category, 'value', memory.category)
@@ -153,6 +159,7 @@ def _memories(uid: str) -> list[tuple[str, str]]:
 
 def _tasks(uid: str) -> list[str]:
     items = action_items_db.get_action_items(uid, limit=TASK_LIMIT) or []
+    items = undeleted_records(uid, items, client=get_firestore_client())
     return [
         f"[{'done' if item.get('completed') else 'todo'}/{item.get('priority') or 'medium'}] {item.get('description')}"
         for item in items
@@ -203,7 +210,7 @@ def _conversations(uid: str, now: datetime) -> tuple[list[str], tuple[ProfileCon
 
 
 def _messages(uid: str) -> list[str]:
-    rows = chat_db.get_messages(uid, limit=MESSAGE_LIMIT) or []
+    rows = chat_db.get_messages(uid, limit=MESSAGE_LIMIT, for_answer=True) or []
     return [f"[{row.get('sender')}] {row.get('text')}" for row in rows if row.get('text')]
 
 
@@ -235,13 +242,14 @@ def collect_sources(
 def _generate(uid: str, *, effect_source: ConversationEffectSource | None = None) -> tuple[dict, bool]:
     """Synthesize and write; returns (stored profile, written). Raises ``RefreshError`` without writing."""
     now = datetime.now(timezone.utc)
+    sources_read_at = sources_read_from(uid)
     previous = users_db.get_ai_user_profile_fresh(uid) or {}
     previous_text = str(previous.get('profile_text') or '').strip()
     sources, conversation_inputs = collect_sources(uid, now)
     if sources.total_items() == 0:
         raise RefreshError('ai_profile_insufficient_data')
     user_edited = previous.get('source') == SOURCE_USER_EDIT
-    merge_previous = user_edited or not _strict_memory_gate_enabled()
+    merge_previous = user_edited or (not _strict_memory_gate_enabled() and bool(usable_profile(uid, previous)))
     try:
         synthesis = profile_llm.synthesize_ai_user_profile(
             uid,
@@ -258,6 +266,7 @@ def _generate(uid: str, *, effect_source: ConversationEffectSource | None = None
         'profile_text': synthesis.profile_text,
         'generated_at': stamp,
         'refreshed_at': stamp,
+        'sources_read_at': sources_read_at,
         'data_sources_used': synthesis.item_count,
         'source_memory_ids': sources.source_memory_ids[: synthesis.memory_count],
         'source': SOURCE_BACKEND,
@@ -268,7 +277,10 @@ def _generate(uid: str, *, effect_source: ConversationEffectSource | None = None
         uid, previous_text, profile, effect_source=effect_source, conversation_inputs=conversation_inputs
     ):
         logger.info('event=ai_profile_refresh outcome=superseded uid=%s', uid)
-        return users_db.get_ai_user_profile_fresh(uid) or {}, False
+        return usable_profile(uid, users_db.get_ai_user_profile_fresh(uid)) or {}, False
+    # A task or a chat answer it used can lose its conversation while the model runs.
+    if not usable_profile(uid, profile):
+        raise RefreshError('ai_profile_refresh_superseded')
     logger.info(
         'event=ai_profile_refresh outcome=written uid=%s items=%d chars=%d sources=%s',
         uid,
@@ -309,7 +321,7 @@ def _refresh_under_cooldown(uid: str, effect_source: ConversationEffectSource | 
     except Exception:
         return 'lock_unavailable'
     try:
-        if not is_stale(users_db.get_ai_user_profile_fresh(uid)):
+        if not is_stale(usable_profile(uid, users_db.get_ai_user_profile_fresh(uid))):
             return 'fresh'
         if not generated_compute_allowed(uid, 'memories'):
             return 'compute_denied'
@@ -344,6 +356,8 @@ def refresh_if_stale(uid: str, *, effect_source: ConversationEffectSource | None
             return 'disabled'
         if not is_stale(users_db.get_ai_user_profile(uid)):
             return 'fresh'
+        if deleted_since(uid, datetime.now(timezone.utc) - QUIET_AFTER_DELETION):
+            return 'recent_deletion'  # More may follow; the next trigger looks again.
         token = uuid4().hex if effect_source is not None else None
         try:
             if not redis_db.try_acquire_ai_profile_auto_cooldown(uid, ttl=AUTOMATIC_COOLDOWN_SECONDS, token=token):

@@ -1389,7 +1389,7 @@ _add(
     DriverEntry(
         'database.chat.get_app_messages',
         base={'uid': UID, 'app_id': 'app-1'},
-        domains={'include_conversations': [False, True]},
+        domains={'include_conversations': [False, True], 'for_answer': [False, True]},
         neutrals={'limit': _LIMIT},
     )
 )
@@ -1441,8 +1441,14 @@ _add(
             'include_conversations': [False, True],
             'app_id': [None, 'app-1'],
             'chat_session_id': [None, 'sess-1'],
+            'for_answer': [False, True],
         },
-        neutrals={'limit': _LIMIT, 'offset': _OFFSET, 'budget': _BUDGET},
+        neutrals={
+            'limit': _LIMIT,
+            'offset': _OFFSET,
+            'caller_checks_sources': (False, 'returns the rows before the by-id reads that follow the query'),
+            'budget': _BUDGET,
+        },
     )
 )
 
@@ -4995,6 +5001,46 @@ _add(
         'database.chat_context_reads.get_recent_activity',
         base={'uid': UID},
         domains={'since': ['', T0.isoformat()], 'exclude_session': [None, 'session']},
+    )
+)
+
+_profile_check = {
+    'client': (None, 'defaults to the shared Firestore client'),
+    'timeout': (1.0, 'RPC deadline only'),
+    'budget': (None, 'counts reads only'),
+}
+_add(
+    DriverEntry(
+        'database.ai_profile_current.deleted_since',
+        base={'uid': UID},
+        domains={'since': [None, T0]},
+        neutrals={**_profile_check, 'committed': (None, 'compared with each row after the query')},
+    )
+)
+_add(
+    DriverEntry(
+        'database.ai_profile_current.current_profile',
+        base={'uid': UID},
+        domains={
+            'profile': [
+                {'profile_text': 'synthetic'},
+                {'profile_text': 'synthetic', 'source': 'backend', 'refreshed_at': T0.isoformat()},
+            ]
+        },
+        neutrals=_profile_check,
+    )
+)
+_add(
+    DriverEntry(
+        'database.ai_profile_current.usable_profile',
+        base={'uid': UID},
+        domains={
+            'profile': [
+                {'profile_text': 'synthetic'},
+                {'profile_text': 'synthetic', 'source': 'backend', 'refreshed_at': T0.isoformat()},
+            ]
+        },
+        neutrals=_profile_check,
     )
 )
 

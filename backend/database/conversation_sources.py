@@ -1,19 +1,36 @@
 """Check explicit conversation references on bounded pages of derived records."""
 
 import json
+import logging
 import re
-from collections.abc import Mapping
-from typing import TypeVar
+import time
+from collections.abc import Iterable, Mapping
+from itertools import chain
+from typing import TYPE_CHECKING, TypeVar
 
-from database.conversation_markers import BATCH_READ_SECONDS, deleted_ids
+from database.conversation_markers import (
+    BATCH_READ_SECONDS,
+    ConversationMarkersUnavailable,
+    deleted_ids,
+    has_markers,
+)
 from database.firestore_retry import FIRESTORE_NO_RETRY
+from utils.other.list_budget import ListReadBudget
 
+if TYPE_CHECKING:
+    from database.live_sources import Source
+
+logger = logging.getLogger(__name__)
 T = TypeVar('T')
+CHECK_SECONDS = 4.0
 
 # A stored tool call keeps its input and output as text that can be cut anywhere, so it cannot be parsed.
 _TOOL_IDS = re.compile(
     r'(?:source|conversation)_?ids?[\\"\s:\[]+([^\\"/\s,\]}]+)|\b([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})\b', re.I
 )
+# The ids it says are a source: one, or a list.
+_TOOL_SOURCES = re.compile(r'(?:source|conversation)_?ids?[\\"\s:=]+(\[[^\]]*|[^\\"/\s,\[\]{}]+)', re.I)
+_LISTED = re.compile(r'[^\\"/\s,\[\]{}]+')
 
 
 def _field(row, name):
@@ -55,7 +72,7 @@ def _block_containers(row):
 
 
 def _public_sources(row):
-    """More references to a conversation. The owner keeps these cards, so only a public read checks them."""
+    """More references to a conversation. The owner keeps these cards; a public read and a model's reuse check them."""
     for container in _block_containers(row):
         for block in container['content_blocks']:
             # Stored by the Mac app, which leaves memories_id empty.
@@ -92,6 +109,16 @@ def _tool_call_ids(row):
                         yield from (named or bare for named, bare in _TOOL_IDS.findall(text))
 
 
+def _tool_sources(row):
+    """The sources a Mac tool call read, by name. Ids it only mentions can be tasks."""
+    for container in _block_containers(row):
+        for block in container['content_blocks']:
+            if _field(block, 'type') == 'toolCall':
+                for text in (_field(block, 'inputDetails'), _field(block, 'output')):
+                    for named in _TOOL_SOURCES.findall(text) if isinstance(text, str) else ():
+                        yield from (key for key in _LISTED.findall(named) if key.lower() not in ('null', 'none'))
+
+
 def memory_conversation_ids(row):
     memory = getattr(row, 'memory', row)
     yield _field(memory, 'source_conversation_id')
@@ -104,6 +131,8 @@ def memory_conversation_ids(row):
     linked = _field(memory, 'memories_id')
     if isinstance(linked, (list, tuple)):
         yield from linked
+    # Every cited conversation; memories_id stops at the cards a client shows.
+    yield from _field(memory, 'cited_conversation_ids') or ()
     for source in _field(memory, 'provenance') or ():
         if _field(source, 'kind') == 'conversation':
             yield _field(source, 'id')
@@ -154,6 +183,75 @@ def visible_records(uid: str, rows: list[T], *, client, budget=None, summaries: 
         return rows
     removed = deleted_ids(uid, ids, client=client, budget=budget)
     return [row for row, linked in zip(rows, refs) if linked.isdisjoint(removed)]
+
+
+def answer_sources(message) -> set[str]:
+    """Conversations a stored answer cites. The person's own messages are their own words."""
+    if message.get('sender') == 'human':
+        return set()
+    cited = chain(memory_conversation_ids(message), _public_sources(message), _tool_sources(message))
+    return {key for key in cited if isinstance(key, str) and names_a_document(key)}
+
+
+def sources_now(uid: str, ids: Iterable[str], *, client, budget=None) -> 'dict[str, Source]':
+    """Where the words of each cited conversation are now, through every merge. Raises if that can't be read.
+
+    Empty for an owner who never deleted a conversation, which one read shows.
+    """
+    from database import live_sources
+
+    ids = set(ids)
+    if not ids:
+        return {}
+    budget = budget or ListReadBudget(deadline_monotonic=time.monotonic() + CHECK_SECONDS)
+    for _ in range(2):  # A second try within the same time.
+        try:
+            if not has_markers(uid, client=client, budget=budget):
+                return {}
+        except ConversationMarkersUnavailable:
+            continue
+        found = live_sources.read(uid, ids, client=client, budget=budget)
+        if all(source.state is not live_sources.State.unread for source in found.values()):
+            return found
+    raise ConversationMarkersUnavailable('Conversation visibility unavailable')
+
+
+def kept_records(uid: str, rows: list[T], cited: list[set[str]], *, client, budget=None) -> list[tuple[T, set[str]]]:
+    """The rows without a deleted source, each with its sources and the conversations that took those over."""
+    from database.live_sources import State
+
+    found = sources_now(uid, set().union(*cited), client=client, budget=budget)
+    gone = {key for key, source in found.items() if source.state is State.gone}
+    return [
+        (row, ids | {found[key].id for key in ids if key in found})
+        for row, ids in zip(rows, cited)
+        if ids.isdisjoint(gone)
+    ]
+
+
+def undeleted_records(uid: str, rows: list[T], *, client) -> list[T]:
+    """``visible_records`` for text written into something new: it also follows merges."""
+    cited = [
+        {key for key in memory_conversation_ids(r) if isinstance(key, str) and names_a_document(key)} for r in rows
+    ]
+    return [row for row, _ in kept_records(uid, rows, cited, client=client)]
+
+
+def reusable_messages(uid: str, messages: list[dict], *, client, budget=None) -> list[dict]:
+    """Leave out answers that cite a deleted conversation when old chat feeds new text.
+
+    The chat itself keeps them. If the deletion records can't be read, every answer
+    that cites a conversation is left out. A caller with a budget gets the error instead:
+    its reader pages through the chat and can ask for the same page again.
+    """
+    cited = [answer_sources(message) for message in messages]
+    try:
+        return [message for message, _ in kept_records(uid, messages, cited, client=client, budget=budget)]
+    except ConversationMarkersUnavailable:
+        if budget is not None:
+            raise
+        logger.warning('event=chat_answer_reuse outcome=deletion_state_unavailable')
+        return [message for message, ids in zip(messages, cited) if not ids]
 
 
 def removed_text_risk(uid: str, ids: set[str]) -> str | None:

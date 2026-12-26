@@ -20,6 +20,13 @@ from database.chat_context_reads import get_recent_activity
 from utils.executors import db_executor, get_executor_metrics, run_blocking
 from utils.messaging import context
 
+CURSOR = {'id': 'm1', 'at': '2026-10-16T00:00:00+00:00'}
+STORED = {
+    'summary': 'Stored continuity',
+    'cursor': CURSOR,
+    'sources': {'ids': ['kept'], 'read_at': '2026-10-16T00:00:00+00:00', 'cursor': CURSOR},
+}
+
 
 @pytest.fixture
 def sdk(monkeypatch):
@@ -67,8 +74,9 @@ def sdk(monkeypatch):
 
     api = MagicMock()
     api.batch_get_documents.side_effect = batch_get
+    api.run_query.side_effect = lambda **kwargs: iter(())  # No deletion since the summary.
     monkeypatch.setattr(client, '_firestore_api_internal', api)
-    monkeypatch.setattr(snapshots.encryption, 'decrypt', lambda *args: json.dumps({'summary': 'Stored continuity'}))
+    monkeypatch.setattr(snapshots.encryption, 'decrypt', lambda *args: json.dumps(STORED))
     messaging = SimpleNamespace(db=client, user=lambda uid: client.collection('users').document(uid))
     yield SimpleNamespace(
         client=client, store=ChatContextStore(messaging=messaging), rows=rows, created=created, epoch=epoch, calls=calls
@@ -263,3 +271,15 @@ def test_initial_empty_records_keep_the_existing_access_rejection(sdk, path):
     sdk.rows[path] = {}
     with pytest.raises(PermissionError):
         sdk.store.load_for_turn('u', 's')
+
+
+@pytest.mark.parametrize(
+    'state',
+    [
+        pytest.param({'cursor': {'id': 'm2', 'at': '2026-10-17T00:00:00+00:00'}}, id='extended by an older server'),
+        pytest.param({'sources': None}, id='written by an older server'),
+    ],
+)
+def test_a_summary_whose_sources_are_not_all_known_is_written_again(sdk, state):
+    assert snapshots.without_deleted_sources(sdk.store.messaging, 'u', dict(STORED)) == STORED
+    assert snapshots.without_deleted_sources(sdk.store.messaging, 'u', {**STORED, **state}) == {}

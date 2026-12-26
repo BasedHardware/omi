@@ -1286,11 +1286,13 @@ def get_chat_messages(
     logger.info(f"get_chat_messages {uid} limit={limit} offset={offset}")
     limit = max(1, min(limit, 200))
     offset = max(0, offset)
-    result = _call_tool_handler(
-        "get_chat_messages",
-        uid,
-        {"limit": limit, "offset": offset, "cursor": cursor},
-    )
+    if cursor:
+        result = _call_tool_handler("get_chat_messages", uid, {"limit": limit, "offset": offset, "cursor": cursor})
+    else:
+        try:
+            result = mcp_other_handlers.get_chat_messages_by_received(uid, limit, offset)
+        except ToolExecutionError as e:
+            raise _http_error_from_tool_error(e)
     _next_cursor_header(response, result.get("next_cursor"))
     return result["messages"]
 

@@ -17,7 +17,7 @@ from models.transcript_segment import TranscriptSegment
 from utils.apps import get_available_app_by_id
 from utils.executors import db_executor, run_blocking, sync_executor
 from utils.conversation_helpers import extract_memory_ids
-from utils.chat_citations import resolve_conversation_citations
+from utils.chat_citations import cited_conversations, resolve_conversation_citations
 from utils.llm.chat import initial_chat_message
 from utils.llm.persona import initial_persona_chat_message
 from utils.notifications import send_client_displayed_notification, send_client_displayed_notification_async
@@ -85,9 +85,11 @@ def initial_message_util(uid: str, app_id: Optional[str] = None, chat_session_id
 
     # Load previous messages — session-scoped when session_id is provided, app-scoped otherwise
     if chat_session_id:
-        prev_messages = list(reversed(chat_db.get_messages(uid, limit=5, chat_session_id=chat_session_id)))
+        prev_messages = list(
+            reversed(chat_db.get_messages(uid, limit=5, chat_session_id=chat_session_id, for_answer=True))
+        )
     else:
-        prev_messages = list(reversed(chat_db.get_messages(uid, limit=5, app_id=app_id)))
+        prev_messages = list(reversed(chat_db.get_messages(uid, limit=5, app_id=app_id, for_answer=True)))
     logger.info(f'initial_message_util returned {len(prev_messages)} prev messages for {app_id}')
 
     # Skip malformed/legacy stored messages rather than 500 the whole initial-message call —
@@ -546,7 +548,8 @@ async def process_voice_message_segment_stream(
 
         # Persist the message document before linking it into the session so a
         # failed write never leaves a dangling id in the session's message_ids.
-        await run_blocking(db_executor, chat_db.add_message, uid, ai_message.model_dump())
+        document = {**ai_message.model_dump(), **cited_conversations(memories)}
+        await run_blocking(db_executor, chat_db.add_message, uid, document)
         if chat_session:
             await run_blocking(db_executor, chat_db.add_message_to_chat_session, uid, chat_session.id, ai_message.id)
         # Convert memories defensively — a non-mapping member or a doc missing
@@ -571,6 +574,7 @@ async def process_voice_message_segment_stream(
                     uid,
                     limit=10,
                     chat_session_id=chat_session.id if chat_session else None,
+                    for_answer=True,
                 ),
                 on_error=_log_skipped_message,
             )

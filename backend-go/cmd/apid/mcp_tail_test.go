@@ -39,6 +39,10 @@ func TestMCPRPCTailAccess(t *testing.T) {
 	}
 	f.grant("app", "key")
 	checkMCPView(t, f.call(f.key, "get_user_profile", "{}"), []string{"profile projection", `"source_memory_ids":["mem_a","mem_b"]`}, []string{"private"})
+	f.write("users/"+f.uid, rpcDoc{"ai_user_profile": rpcDoc{"profile_text": "older text", "refreshed_at": now.Add(-time.Hour).Format(time.RFC3339Nano)}})
+	f.write(root+"deleted_conversations/gone", rpcDoc{"deleted_at": now})
+	checkMCPView(t, f.call(f.key, "get_user_profile", "{}"), []string{"No profile has been generated"}, []string{"older text", "isError"})
+	f.write(root+"deleted_conversations/gone", rpcDoc{"deleted_at": now, "sync_merged_into": "other"})
 	f.write("users/"+f.uid, rpcDoc{"ai_user_profile": rpcDoc{"profile_text": "legacy"}})
 	checkMCPView(t, f.call(f.key, "get_user_profile", "{}"), []string{"legacy", `"source_memory_ids":[]`}, nil)
 	checkMCPView(t, f.call(f.key, "get_x_posts", `{"kind":"post"}`), []string{"the moon", "blue moon"}, []string{"private"})

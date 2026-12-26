@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -35,8 +36,16 @@ func (p *mcpReads) chatPage(ctx context.Context, c apix.Call, q mcpoauth.ReadQue
 	if err != nil {
 		return nil, err
 	}
+	withheld, err := p.citesDeleted(ctx, c, rows)
+	if err != nil {
+		return nil, err
+	}
 	messages := []mcpRow{}
-	for _, r := range rows {
+	for i, r := range rows {
+		if withheld[i] {
+			messages = append(messages, nil) // Keeps its place, so the next offset is right.
+			continue
+		}
 		text, e := p.chatText(c.Tenant(), r)
 		if e != nil {
 			return nil, e
@@ -53,7 +62,45 @@ func (p *mcpReads) chatPage(ctx context.Context, c apix.Call, q mcpoauth.ReadQue
 		}
 		messages = append(messages, item)
 	}
-	return offsetEnvelope(c.Tenant(), tool, "messages", filters, messages, offset, q.Limit)
+	out, err := offsetEnvelope(c.Tenant(), tool, "messages", filters, messages, offset, q.Limit)
+	if err != nil {
+		return nil, err
+	}
+	if page, ok := out["messages"].([]mcpRow); ok {
+		out["messages"] = slices.DeleteFunc(page, func(r mcpRow) bool { return r == nil })
+	}
+	return out, nil
+}
+
+// citesDeleted marks the answers that cite a conversation its owner deleted, as chat does before it
+// reuses an answer. A page that can't be checked is an error, so the client asks for it again.
+func (p *mcpReads) citesDeleted(ctx context.Context, c apix.Call, rows []mcpRow) ([]bool, error) {
+	sources := make([][]string, len(rows))
+	var ids []string
+	for i, r := range rows {
+		sources[i] = chatreadstore.AnswerSources(r)
+		ids = append(ids, sources[i]...)
+	}
+	withheld := make([]bool, len(rows))
+	if len(ids) == 0 {
+		return withheld, nil
+	}
+	var gone map[string]bool
+	err := p.docs.ReadTenant(ctx, c, func(tx docstore.TenantReadTx) error {
+		var readErr error
+		gone, readErr = tx.GoneConversations(ids)
+		return readErr
+	})
+	if c.Err() != nil {
+		return nil, c.Err()
+	}
+	if err != nil {
+		return nil, mcpoauth.ReadError(503, "Chat messages temporarily unavailable. Retry shortly.")
+	}
+	for i := range rows {
+		withheld[i] = slices.ContainsFunc(sources[i], func(id string) bool { return gone[id] })
+	}
+	return withheld, nil
 }
 
 func (p *mcpReads) chatText(uid string, r mcpRow) (string, error) {

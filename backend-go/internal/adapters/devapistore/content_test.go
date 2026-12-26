@@ -119,6 +119,21 @@ func TestMemoryGrantIsPerKeyAndRequiresDefaultRead(t *testing.T) {
 	}
 }
 
+func TestProfileEndsWithALaterDeletion(t *testing.T) {
+	t.Parallel()
+	fs := docstoretest.Open(t)
+	s := devapistore.New(fs.Store, clock.System{}, 0)
+	seed(t, fs, "users/uid-test-owner", developer.Document{"ai_user_profile": developer.Document{"profile_text": "text", "refreshed_at": "2026-12-10T00:00:00+00:00"}})
+	call := testCall(t, "uid-test-owner")
+	if got, err := s.Profile(t.Context(), call); err != nil || got["profile_text"] != "text" {
+		t.Fatalf("profile: %v %v", got, err)
+	}
+	seed(t, fs, "users/uid-test-owner/deleted_conversations/c", developer.Document{"deleted_at": time.Date(2026, 12, 11, 0, 0, 0, 0, time.UTC)})
+	if got, err := s.Profile(t.Context(), call); err != nil || got["profile_text"] != nil || got["message"] == nil {
+		t.Fatalf("profile after a deletion: %v %v", got, err)
+	}
+}
+
 func TestRecapPagingUsesReadableRowsAndPeopleDropsDismissedProfiles(t *testing.T) {
 	t.Parallel()
 	fs := docstoretest.Open(t)

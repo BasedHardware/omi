@@ -10,6 +10,7 @@ from types import SimpleNamespace
 import fakeredis
 import pytest
 
+from database import ai_profile_current
 from models.memories import Evidence, MemoryDB
 from utils import ai_profile_refresh as refresh
 from utils.llm.ai_user_profile import ProfileSynthesis
@@ -60,6 +61,16 @@ class FakeLock:
 
     def release(self, uid):
         self.released += 1
+
+
+@pytest.fixture(autouse=True)
+def nothing_deleted(monkeypatch):
+    """Deletions have their own tests in test_ai_profile_current.py."""
+    for module in (ai_profile_current, refresh):  # A second copy of the module imports from the first.
+        monkeypatch.setattr(module, 'deleted_since', lambda uid, since: False)
+        monkeypatch.setattr(module, 'usable_profile', lambda uid, profile: profile)
+        monkeypatch.setattr(module, 'sources_read_from', lambda uid: NOW.isoformat())
+    monkeypatch.setattr(refresh, 'undeleted_records', lambda uid, rows, client: rows)
 
 
 @pytest.fixture
@@ -375,6 +386,7 @@ def test_profile_text_edit_clears_stale_memory_ids(monkeypatch):
     monkeypatch.setattr(refresh.users_db, '_get_ai_user_profile_from_firestore', lambda uid: profile)
     monkeypatch.setattr(refresh.users_db, 'db', Mock())
     monkeypatch.setattr(refresh.users_db, 'invalidate', Mock())
+    monkeypatch.setattr(refresh.users_db, 'usable_profile', lambda uid, stored, client: stored)
     assert refresh.users_db.update_ai_user_profile(UID, data_sources_used=3)['source_memory_ids'] == ['old']
     edited = refresh.users_db.update_ai_user_profile(UID, profile_text='- corrected', source='user_edit')
     assert 'source_memory_ids' not in edited

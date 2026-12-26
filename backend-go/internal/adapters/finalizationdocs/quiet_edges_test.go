@@ -66,6 +66,9 @@ func TestF19EmptyCleanupRequiresClosedStorageProof(t *testing.T) {
 			if deleted && read(t, bench, tombstone)["started_at"] != start.UTC() {
 				t.Fatal("quiet cleanup lost recording start")
 			}
+			if deleted && read(t, bench, tombstone)["empty_recording"] != true {
+				t.Fatal("quiet cleanup reads as a deletion by the person")
+			}
 		})
 	}
 }

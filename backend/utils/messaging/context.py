@@ -8,9 +8,11 @@ import json
 import time
 from contextlib import asynccontextmanager
 from contextvars import ContextVar
+from datetime import datetime, timedelta, timezone
 
 from config.messaging import MESSAGING_CHANNELS
 from database.chat_context import ChatContextStore
+from database.chat_context_prefetch import MAX_SUMMARY_SOURCES
 from database.chat_history_window import cache_aligned_history_limit
 from utils.executors import (
     db_executor,
@@ -86,17 +88,28 @@ async def refresh(uid, session_id, message_ids, *, store=None, summary=None, gua
         return
     summary = summary or summarize
     store = store or await run_blocking(db_executor, ChatContextStore)
+    # Lower bound for deletions this summary may miss; the minute covers clock differences.
+    read_at = (datetime.now(timezone.utc) - timedelta(minutes=1)).isoformat()
     state = await measured('refresh_load', run_blocking(db_executor, store.load, uid, session_id))
     original: dict[str, Any] = dict(state)
     anchor = message_ids[0]
     if state.get('anchor') != anchor:
         cursor = state.get('cursor')
         rolling = state.get('summary', '')
+        earlier = state.get('sources', {}).get('ids', [])
+        sources: set[str] = set(earlier or ())
+
+        def recorded():
+            listed = earlier is not None and len(sources) <= MAX_SUMMARY_SOURCES
+            return {'ids': sorted(sources) if listed else None, 'read_at': read_at, 'cursor': cursor}
+
         more = True
         while more:
             rows, next_cursor, more = await measured(
                 'source_page', run_blocking(db_executor, store.source_page, uid, session_id, anchor, cursor)
             )
+            for row in rows:
+                sources.update(row.get('sources', ()))
             text = '\n'.join(r['role'] + ': ' + r['content'] for r in rows)
             for offset in range(0, len(text), SUMMARY_SOURCE_CHARS):
                 if guard is not None:
@@ -120,11 +133,11 @@ async def refresh(uid, session_id, message_ids, *, store=None, summary=None, gua
             if more:
                 # A cold long-lived chat may exceed one turn's deadline. Persist completed
                 # pages so retry continues; never checkpoint a partly summarized page.
-                checkpoint = dict(state, cursor=cursor, summary=rolling)
+                checkpoint = dict(state, cursor=cursor, summary=rolling, sources=recorded())
                 await run_blocking(db_executor, store.save, uid, session_id, checkpoint, original['revision'])
                 state = dict(checkpoint, revision=original['revision'] + 1)
                 original = dict(state)
-        state.update(anchor=anchor, cursor=cursor, summary=rolling)
+        state.update(anchor=anchor, cursor=cursor, summary=rolling, sources=recorded())
     if state != original:
         await run_blocking(db_executor, store.save, uid, session_id, state, original['revision'])
 
