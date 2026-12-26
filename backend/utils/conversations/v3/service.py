@@ -2976,6 +2976,7 @@ def _process(uid, row, token, lane=handoff.BACKGROUND):
                 fence.writer(uid, row['id'], token, native_binding=row.get(policy.NATIVE_MANUAL_BINDING)),
                 fence.summary_source(uid, row['id'], row),
                 models.track_summary_dispatch() as dispatched,
+                models.charged_summary(uid, row, token),
                 models.notes_mode(uid, backfilled=bool(row.get('backfilled')), background_lease=summary_lease),
                 live_tail.summarising(tail_text),
                 speaker_budget.path('end' if manual else 'backfill' if row.get('backfilled') else 'summary'),

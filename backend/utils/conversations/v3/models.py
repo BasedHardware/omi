@@ -278,6 +278,31 @@ def _summary_window(closed_at):
     )
 
 
+_charged_summary: ContextVar[tuple[str, dict, str] | None] = ContextVar('charged_summary', default=None)
+
+
+@contextmanager
+def charged_summary(uid, row, token):
+    scope = _charged_summary.set((uid, row, token))
+    try:
+        yield
+    finally:
+        _charged_summary.reset(scope)
+
+
+async def admit_language_rewrite():
+    charge = _charged_summary.get()
+    if charge is None:
+        return True
+    from database import conversations_v3_processing as writers
+
+    return await run_blocking(db_executor, writers.begin_processing, *charge, rewrite=True) is True
+
+
+def require_notes_admission(uid, feature):
+    require_current_generated_compute(feature, uid=uid, provider='openai', allow_byok=False)
+
+
 def notes_client(*, stream=True):
     """``stream=False``: a call whose sections are not sent to the reader as they are written."""
     mode = _notes_mode.get()
@@ -286,7 +311,7 @@ def notes_client(*, stream=True):
     uid, foreground, events, backfilled, _ = mode
     events = events if stream else None
     feature = 'conversation_v3_summary_open' if foreground else 'conversation_v3_summary'
-    require_current_generated_compute(feature, uid=uid, provider='openai', allow_byok=False)
+    require_notes_admission(uid, feature)
     if backfilled:
         timeout = BACKFILL_NOTES_REQUEST_TIMEOUT_SECONDS
     elif foreground:

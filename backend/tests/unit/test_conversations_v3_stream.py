@@ -845,6 +845,7 @@ async def test_live_catchup_concurrent_taps_reuse_input_and_same_clock_edits_ref
         'strict_append',
         'equal_boundary',
         'owner_correction_append',
+        'delete_started',
         'overlap',
         'correction',
         'removed',
@@ -852,10 +853,13 @@ async def test_live_catchup_concurrent_taps_reuse_input_and_same_clock_edits_ref
         'ended',
     ],
 )
-async def test_live_catchup_publishes_only_to_the_still_eligible_covered_input(catchup, monkeypatch, change):
+async def test_live_catchup_publishes_only_to_the_still_eligible_covered_input(catchup, strict, monkeypatch, change):
     def model(uid, row, emit):
         emit('Uncommitted preview fragment')
         catchup['_test_revision'] += 1
+        if change == 'delete_started':
+            strict.rows[('users', uid, 'deleted_conversations', 'live')] = {'deleted_at': AT}
+            return {'overview': 'Outcome'}
         if change == 'owner_correction_append':
             catchup['user_corrections'] = [{'correction': 'Use the revised project name'}]
             catchup['transcript_segments'].append({'text': 'New tail', 'start': 11.0, 'end': 20.0})

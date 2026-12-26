@@ -10,7 +10,7 @@ Live recap keeps its existing save checks.
 
 Opening a conversation, pending background work and a claimed retry all require the current transcript edits.
 Each checks the edited words again during the save. If the edits cannot be read, an existing note stays ready.
-If an earlier note no longer covers the conversation, opening it again can refresh it once the edits are available.
+An existing stream can refresh an earlier note once the edits are available.
 
 Open, background processing and the automatic retry queue share two consecutive attempts on the same source
 words. A reservation survives process restarts. Edits, translations, speaker labels and timestamp formatting
@@ -28,9 +28,15 @@ A title alone doesn't count as a note. Empty output keeps the prior note and con
 A concurrent owner clear invalidates any cached or generated draft containing the old text. A successful
 Open can settle a processing card when no worker is owed. Foreground takeover retains the background
 charge. Only a yield before dispatch can return a reservation. New reservations write both the speech key
-and the previous worker's full projection hash so that an older worker can read the charge on rollback.
+and the previous worker's full projection hash. Older binaries cannot enforce this limit on their own.
 
-An explicit iOS or Android detail response can invite the existing stream by returning a writing tile for an
-eligible empty, stale or retryable card. The detail handler does not enqueue a repair or reserve an attempt.
-A status poll returns the stored state. The stream owns the lease and checks the card again before saving.
-Automatic repair leaves a nonempty note with fresh coverage alone.
+Older handwritten overviews have no sections field. Open and background work leave those notes alone
+and check the stored shape again at commit. A note whose sections list is empty still has the field.
+An optional language rewrite reserves another call against the same source and lease. When no reservation
+remains, the original model response stands. Admission for the service gateway precedes the Open reservation.
+
+Roll out this counter to every writer first. Do not enable a new repair trigger during that rollout.
+A normal detail read of a completed or failed card keeps its stored state. Some released phones first
+show the transcript and never request a stream. A separate change can start durable work on those cards
+once all writers enforce the limit. Roll that trigger back first, leaving counting in place. Rolling back
+the counter itself restores the previous uncounted Open path. The two-call limit does not hold in a mixed fleet.

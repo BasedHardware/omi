@@ -2332,16 +2332,6 @@ def get_conversation_by_id(
         # A failed tile can open without starting the summary stream. Serve the
         # stored detail while the builder retries the outline under its lease.
         background_tasks.add_task(_recover_detail_outline, uid, conversation['id'])
-    if (
-        explicit_open
-        and not polling
-        and request.headers.get('X-App-Platform', '').lower() in ('ios', 'android')
-        and conversation.get('id') == conversation_id
-        and python_owns_finalization(conversation)
-        and v3_summary.detail_needs_summary(uid, conversation)
-    ):
-        # As for unopened cards, only the response invites the app to request the stream.
-        conversation = {**conversation, 'tile_state': 'writing'}
     if include_translations is True:
         try:
             conversation, translation_status, next_cursor = translate_open_page(uid, conversation, translation_cursor)

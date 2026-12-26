@@ -223,6 +223,10 @@ def summary_projection_ready(row):
 
 
 def check_summary_edits(uid, cid, current, before, tx, client):
+    # Older editors removed sections without stamping user_overview. Check the raw row,
+    # before model defaults can turn a missing sections field into an empty list.
+    if summary_delivery.unmarked_owner_overview(current):
+        raise Conflict('summary_source_changed')
     # An unlocked preview or a cached worker draft may already contain the owner's
     # previous text. Reject that draft even when the replacement is an empty string.
     if before:
@@ -308,7 +312,11 @@ def store_summary(
         }
     else:
         draft = conversations._prepare_conversation_for_write(  # pyright: ignore[reportPrivateUsage] -- reuse the authoritative encryption codec
-            {'structured': structured}, uid, 'enhanced', allow_offload=False
+            # Generated notes always carry sections, even when only an overview was produced.
+            {'structured': {'sections': [], **structured}},
+            uid,
+            'enhanced',
+            allow_offload=False,
         )
     settle_enabled = terminal_settled.serving(uid)
     first_notes = {}
@@ -338,6 +346,8 @@ def store_summary(
             or not lease.get('until')
             or lease['until'] <= datetime.now(timezone.utc)
         ):
+            raise Conflict('summary_source_changed')
+        if conversation_tombstoned(tx, client, uid, cid):
             raise Conflict('summary_source_changed')
         if live_input is not None:
             if not policy.live_summary_target(current) or (
@@ -1229,7 +1239,16 @@ def refund_processing_attempt(uid, row, token, *, firestore_client=None):
 
 
 def begin_processing(
-    uid, row, token, *, force=False, opening=None, automatic=False, backfill_prior=None, firestore_client=None
+    uid,
+    row,
+    token,
+    *,
+    force=False,
+    opening=None,
+    automatic=False,
+    rewrite=False,
+    backfill_prior=None,
+    firestore_client=None,
 ):
     """Claim one processing pass: True when it began, TERMINAL when the row is exhausted or marked deleted.
 
@@ -1262,6 +1281,20 @@ def begin_processing(
             raise Conflict('lease_lost')
         if not current or not python_owns_finalization(current) or current.get('deleted') or current.get('is_locked'):
             return False
+        if rewrite:
+            # A language rewrite is another paid request under the same lease. Never start
+            # a new pass or overwrite a reservation for different speech.
+            require_active_account(tx, client, uid)
+            count = current.get('v3_process_attempts') or 0
+            if (
+                current.get('v3_process_speech_fingerprint') != fingerprint
+                or not 0 < count < summary_attempts.LIMIT
+                or summary_delivery.unmarked_owner_overview(current)
+                or conversation_tombstoned(tx, client, uid, row['id'])
+            ):
+                return False
+            tx.update(ref, {'v3_process_attempts': count + 1})
+            return True
         if conversation_tombstoned(tx, client, uid, row['id']):
             tx.update(ref, {'v3_process_pending': False, 'tile_state': 'done', 'summary_retryable': False})
             return 'terminal'
@@ -1285,7 +1318,7 @@ def begin_processing(
             return False
         attempts = summary_attempts.used(current, fingerprint)
         manual = force and not automatic
-        if not manual and attempts >= summary_attempts.LIMIT:
+        if summary_delivery.unmarked_owner_overview(current) or (not manual and attempts >= summary_attempts.LIMIT):
             if present(current.get('structured') or {}):
                 if (
                     current.get('tile_state') != 'done'

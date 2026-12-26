@@ -4,7 +4,7 @@ Section events use the chat line protocol. Only a complete, revision-fenced
 result is stored; cancellation releases the same lease as background notes.
 """
 
-from database import conversations_v3_leases as leases, summary_attempts
+from database import conversations_v3_leases as leases
 
 from database import conversations_v3_processing as writers
 
@@ -38,7 +38,9 @@ def fresh(row):
     return bool(covers and end and end - covers < timedelta(minutes=5))
 
 
-def summary_eligible(row):
+def summary_eligible(row, *, live=False):
+    if not live and summary_delivery.unmarked_owner_overview(row):
+        return False
     if row.get('v3_derived') and any(row.get(k) for k in ('deleted', 'discarded', 'home_hidden', 'sync_merged_into')):
         return False
     if is_pre_pairing_quarantined(row) or policy.awaiting_end_transcript(row):
@@ -66,39 +68,6 @@ def summary_eligible(row):
             or planner.word_count(row.get('transcript_segments') or []) >= visibility.MIN_HOME_WORDS
         )
     )
-
-
-def detail_needs_summary(uid, row):
-    """Signal the mobile stream without scheduling work or charging a detail read."""
-    if not row.get('v3_derived') or row.get('status') != 'completed' or not row.get('transcript_segments'):
-        return False
-    tile = row.get('tile_state')
-    if tile != 'done' and not (tile == 'failed' and row.get('summary_retryable')):
-        return False
-    if any(
-        row.get(k)
-        for k in (
-            'is_locked',
-            'recording',
-            'backfilled',
-            'v3_unopened',
-            'v3_process_pending',
-            'v3_backfill_process_pending',
-            'user_overview',
-            'deferred',
-            'processing_deferred',
-            'v3_unlocked',
-        )
-    ) or row.get('v3_process_failure_reason') in ('outline', 'transcription'):
-        return False
-    if fresh(row) or not summary_eligible(row) or paid_notes_refused(uid, row):
-        return False
-    if (row.get('v3_process_attempts') or 0) < summary_attempts.LIMIT:
-        return True
-    if summary_attempts.used(row, summary_attempts.fingerprint(row)) < summary_attempts.LIMIT:
-        return True
-    # Don't unmount a stream while the second call is running.
-    return leases.held(uid, 'summary-' + row['id'])
 
 
 def _require_complete_card(uid, row):
@@ -186,7 +155,7 @@ async def prepare(
         bool(await run_blocking(db_executor, writers.read_live_summary, uid, row, exact=True)) if live else fresh(row)
     )
     check_cohort()
-    if is_fresh or not summary_eligible(row):
+    if is_fresh or not summary_eligible(row, live=live):
         return None
     if await run_blocking(db_executor, paid_notes_refused, uid, row):
         _record(observation, 'paid_notes_refused')
@@ -238,10 +207,10 @@ async def stream(
         yield _LIVE_UNAVAILABLE
         return
     is_fresh = bool(cached) if live else fresh(row)
-    if live and token is None and not is_fresh and summary_eligible(row):
+    if live and token is None and not is_fresh and summary_eligible(row, live=True):
         yield _LIVE_UNAVAILABLE
         return
-    if is_fresh or not summary_eligible(row):
+    if is_fresh or not summary_eligible(row, live=live):
         if token:
             await run_blocking(db_executor, leases.release, uid, 'summary-' + row['id'], token)
         if live and not live_recap_enabled(uid):
@@ -288,6 +257,10 @@ async def stream(
         if row.get(policy.NATIVE_MANUAL_BINDING) is None:
             loop.call_soon_threadsafe(deliver, 'title', text)
 
+    def write_open():
+        with models.charged_summary(uid, row, token):
+            return write(uid, row, emit, emit_title)
+
     def write_live():
         if not live_recap_enabled(uid):
             return None
@@ -327,7 +300,7 @@ async def stream(
                 _record(observation, 'cache_hit')
                 yield done(cached)
                 return
-            if not summary_eligible(decoded):
+            if not summary_eligible(decoded, live=True):
                 _record(observation, 'no_eligible_input')
                 yield done({})
                 return
@@ -357,6 +330,14 @@ async def stream(
             yield 'error: {"detail":"Summary unavailable; poll conversation detail"}\n\n'
             return
         if not live and row.get('transcript_segments'):
+            # This model uses the service gateway even when the request has a personal key.
+            try:
+                await run_blocking(db_executor, models.require_notes_admission, uid, 'conversation_v3_summary_open')
+            except HTTPException as error:
+                if error.status_code != 402:
+                    raise
+                yield 'error: {"detail":"Summary unavailable; poll conversation detail"}\n\n'
+                return
             began = await run_blocking(
                 db_executor, writers.begin_processing, uid, row, token, opening=snapshot.update_time
             )
@@ -369,11 +350,7 @@ async def stream(
 
         if not live:
             yield 'stage: reading\n\n'
-        work = (
-            run_blocking(llm_executor, write_live)
-            if live
-            else run_blocking(llm_executor, write, uid, row, emit, emit_title)
-        )
+        work = run_blocking(llm_executor, write_live) if live else run_blocking(llm_executor, write_open)
         worker = start_background_task(work, name='v3-summary-open')
         from utils.conversations.v3.service import renew_until_done
 

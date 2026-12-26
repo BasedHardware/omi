@@ -2,6 +2,7 @@
 
 import logging
 from datetime import datetime, timedelta, timezone
+from contextlib import nullcontext
 from time import monotonic
 
 from google.api_core.exceptions import NotFound
@@ -102,7 +103,11 @@ def run_external(fn, uid, language, conversation, *args, **kwargs):
             conversation.tile_state = 'writing'
             conversation.summary_retryable = False
             try:
-                with models.notes_mode(uid, foreground=retry, backfilled=backfilled):
+                manual = retry and not kwargs.get('automatic_retry')
+                with (
+                    models.notes_mode(uid, foreground=retry, backfilled=backfilled),
+                    nullcontext() if manual else models.charged_summary(uid, row, token),
+                ):
                     result = fn(uid, language, conversation, *args, persistence_observer=observed, **kwargs)
                 if not persisted or not persisted[-1] or getattr(result.status, 'value', result.status) != 'completed':
                     raise _not_completed(persisted, monotonic() - started)

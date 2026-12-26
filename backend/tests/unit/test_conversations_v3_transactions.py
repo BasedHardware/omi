@@ -1634,7 +1634,7 @@ async def test_open_requires_current_corrections_before_generation_and_at_save(
         else:
             strict.rows[edits] = {'source': [entry]}
 
-    strict.rows[path]['structured']['overview'] = 'Earlier notes.'
+    strict.rows[path]['structured'].update(overview='Earlier notes.', sections=[])
     if when != 'new':
         apply(strict.rows[path], {'before': 'stale anchor', 'missing_before': None}.get(when, 'private words'))
     initial = deepcopy(strict.rows[path])
@@ -1691,7 +1691,7 @@ async def test_open_edit_read_outage_never_arms_automatic_work(opened, strict, m
     row = strict.rows[path]
     row.update(has_transcript_corrections=True, v3_process_pending=False, status='completed', tile_state='done')
     if prior:
-        row['structured']['overview'] = 'Earlier notes.'
+        row['structured'].update(overview='Earlier notes.', sections=[])
     strict.rows[edits] = {
         'source': [
             dict(
@@ -1739,7 +1739,7 @@ async def test_pending_worker_after_refused_open_never_uses_original_words(opene
 
     path = ('users', 'synthetic', 'conversations', 'c')
     row = strict.rows[path]
-    row['structured']['overview'] = 'Earlier notes.'
+    row['structured'].update(overview='Earlier notes.', sections=[])
     row['transcript_segments'][0]['is_user'] = False
     entry = dict(
         kind='transcript',
@@ -1795,7 +1795,7 @@ async def test_ten_deliveries_share_one_worker_budget_during_edit_outages(
     row.update(has_transcript_corrections=True, v3_notes_written=prior)
     if prior:
         row.update(summary_covers_through=AT, tile_state='done', status='completed')
-        row['structured']['overview'] = 'Earlier notes.'
+        row['structured'].update(overview='Earlier notes.', sections=[])
     strict.rows[edits] = {
         'source': [
             dict(
@@ -3032,7 +3032,7 @@ async def test_open_lost_save_or_ack_preserves_a_ready_note(opened, strict, monk
     path = ('users', 'synthetic', 'conversations', 'c')
     row = strict.rows[path]
     row.update(status='completed', tile_state='done', v3_process_pending=False, v3_notes_written=True)
-    row['structured']['overview'] = 'Earlier'
+    row['structured'].update(overview='Earlier', sections=[])
     update = StrictFirestoreTransaction.update
 
     def lose_reply(tx, ref, patch):
@@ -3134,7 +3134,7 @@ async def test_ten_empty_open_results_keep_two_charges_and_never_replace_notes(o
     coverage = AT - timedelta(minutes=8) if prior else AT
     row.update(status='completed', tile_state='done', v3_process_pending=False, summary_covers_through=coverage)
     if prior:
-        row['structured']['overview'] = 'Earlier'
+        row['structured'].update(overview='Earlier', sections=[])
     expected = deepcopy(row['structured'])
     paid = Mock(return_value={'title': 'Title alone', 'sections': [{'body_markdown': '   '}]})
     monkeypatch.setattr(summary, 'write', paid)
@@ -3215,3 +3215,62 @@ async def test_abandoned_open_does_not_fail_an_unrelated_processing_row(opened, 
     monkeypatch.setattr(service, '_load_processing_row', lambda *a: {**row, '_v3_revision': repr(row)})
     assert await service.summarise('synthetic', 'c') == 'done'
     assert row['tile_state'] == 'writing' and not row.get('summary_retryable')
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('when', ['before', 'during'])
+async def test_unmarked_owner_overview_wins_at_open_and_at_worker_commit(opened, strict, when):
+    from database import conversations_v3_fence as fence
+
+    path = ('users', 'synthetic', 'conversations', 'c')
+    row = strict.rows[path]
+    row.update(summary_covers_through=AT - timedelta(minutes=8), v3_notes_written=True)
+    row['structured'].update(overview='Old generation', sections=[])
+    before = deepcopy(row)
+
+    def edit(saved):
+        saved['structured'].update(overview='Handwritten')
+        saved['structured'].pop('sections', None)
+
+    if when == 'before':
+        edit(row)
+    frame, saved = await opened(edit if when == 'during' else lambda _: pytest.fail('unexpected generation'))
+    assert frame.startswith('done:' if when == 'before' else 'error:')
+    assert saved['structured'] == {'title': 'Stable', 'overview': 'Handwritten'}
+    assert saved['summary_covers_through'] == AT - timedelta(minutes=8)
+    token = leases.acquire('synthetic', 'summary-c', firestore_client=strict)
+    with fence.writer('synthetic', 'c', token), fence.summary_source('synthetic', 'c', before):
+        with pytest.raises(store.Conflict, match='summary_source_changed'):
+            fence.permits(strict.transaction(), strict, 'synthetic', 'c', saved)
+    assert writers.begin_processing('synthetic', saved, token, firestore_client=strict) is writers.TERMINAL
+    assert strict.rows[path].get('v3_process_attempts', 0) == int(when == 'during')
+    assert strict.rows[path]['structured']['overview'] == 'Handwritten'
+
+
+@pytest.mark.asyncio
+async def test_summary_commit_checks_deletion_intent_before_row_flag(opened, strict):
+    def delete(_):
+        strict.rows[('users', 'synthetic', 'deleted_conversations', 'c')] = {'deleted_at': AT}
+
+    frame, saved = await opened(delete)
+    assert frame.startswith('error:')
+    assert saved['structured'] == {'title': 'Stable'}
+    assert not saved.get('v3_created_pending') and not saved.get('v3_notes_written')
+
+
+@pytest.mark.asyncio
+async def test_personal_key_cannot_reserve_gateway_calls_without_admission(opened, strict, monkeypatch):
+    from utils import generated_compute, funded_processing
+
+    monkeypatch.setattr(generated_compute, 'generated_compute_configured', lambda: True)
+    monkeypatch.setattr(generated_compute, 'execution_admission_enabled', lambda *a: True)
+    monkeypatch.setattr(generated_compute, 'validated_llm_byok', lambda *a, **kw: True)
+    monkeypatch.setattr(funded_processing, 'consent_allows', lambda uid: True)
+    monkeypatch.setattr(funded_processing, 'processing_allowed', lambda *a, **kw: False)
+    for _ in range(2):
+        frame, row = await opened(lambda _: pytest.fail('provider called without admission'))
+        assert frame.startswith('error:') and not row.get('v3_process_attempts')
+        assert not row.get('v3_process_failed')
+    monkeypatch.setattr(funded_processing, 'processing_allowed', lambda *a, **kw: True)
+    frame, row = await opened(lambda _: None)
+    assert frame.startswith('done:') and row['structured']['overview'] == 'Full notes.'
