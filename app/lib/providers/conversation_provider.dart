@@ -2551,8 +2551,9 @@ class ConversationProvider extends ChangeNotifier with WidgetsBindingObserver {
       for (final row in rows) {
         final ids = row.ids;
         final key = (ids.toList()..sort()).join(',');
-        if (!_admittingMerges.containsKey(key) && !_mergeWatchers.containsKey(key))
+        if (!_admittingMerges.containsKey(key) && !_mergeWatchers.containsKey(key)) {
           watchMerge(ids, targetId: row.target);
+        }
       }
     } catch (_) {
       Logger.debug('Ignoring invalid pending merge journal');
@@ -2647,7 +2648,9 @@ class ConversationProvider extends ChangeNotifier with WidgetsBindingObserver {
       if (!ready()) {
         if (current() &&
             SharedPreferencesUtil().isConversationDeleteConfirmed(target.id) &&
-            _removeConfirmedDeleteFromLists(target.id)) notifyListeners();
+            _removeConfirmedDeleteFromLists(target.id)) {
+          notifyListeners();
+        }
         return;
       }
       final invalidatedRevision = _dropListRead();

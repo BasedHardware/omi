@@ -154,7 +154,9 @@ extension _ConversationVisibility on ConversationProvider {
             storageCount: page.storageCount,
             pageSize: ConversationProvider._conversationPageSize,
             truncated: page.truncated) ||
-        (typed is ApiSuccess<List<ServerConversation>> && typed.rejectedRows != 0)) return;
+        (typed is ApiSuccess<List<ServerConversation>> && typed.rejectedRows != 0)) {
+      return;
+    }
     final rows = {for (final row in page.items) row.id: row};
     for (final entry in pending.entries) {
       final merge = entry.value;
