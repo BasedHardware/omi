@@ -831,6 +831,7 @@ class GatedSTTSocket(STTSocket):
                 reason='other',
                 outcome='degraded',
             )
+            telemetry_call(self._gate, 'recording_stt', 'gate_lost')
             self._gate.mode = 'off'  # Disable timestamp remapping in stream_transcript wrapper
             self._gate = None  # Disable gate for rest of session
             set_cap_capture(self._conn, data, ((start_sample, len(data) // 2),) if start_sample is not None else ())

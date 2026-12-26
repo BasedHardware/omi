@@ -277,7 +277,7 @@ def test_late_transcript_user_managed_anchor_is_terminal_not_retried(monkeypatch
 
     processor.host = SimpleNamespace(
         request=SimpleNamespace(uid='u'),
-        state=SimpleNamespace(capture_timeline_v2=False),
+        state=SimpleNamespace(capture_timeline_v2=False, current_conversation_id='socket-live'),
         persistence=SimpleNamespace(call=call),
     )
     processor.host.recording_stt = RecordingSTT(processor.host)

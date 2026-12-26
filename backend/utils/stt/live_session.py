@@ -1138,6 +1138,7 @@ class LiveLegSocket(STTSocket):
                 )
                 self.gate.mode = 'off'
                 self.gate = None
+                telemetry_call(self.session.receiver.host, 'recording_stt', 'gate_lost')
                 self.session.vad_mode = 'off'
         if output is not None and not self._replaying:
             telemetry_call(self.session.receiver.host, 'recording_stt', 'score', len(data) // 2, output.is_speech)

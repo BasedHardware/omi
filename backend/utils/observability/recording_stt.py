@@ -35,7 +35,7 @@ class RecordingSTT:
 
     def _reset(self, uncertain):
         self.samples = self.words = self.speech_samples = 0
-        self.changed = self.error = self.scored = self.lost = False
+        self.changed = self.error = self.scored = self.unscored = self.lost = False
         self.pending_since = None
         self.uncertain = uncertain
 
@@ -57,8 +57,12 @@ class RecordingSTT:
     def failed(self):
         self.error = True
 
-    def unsaved(self):
-        self.lost = True
+    def gate_lost(self):
+        self.unscored = True
+
+    def unsaved(self, cid=None):
+        # A late batch can belong to a recording this socket already left.
+        self.lost |= cid is None or cid == self.host.state.current_conversation_id
 
     def committed(self, cid, segments):
         if isinstance(cid, dict):
@@ -112,6 +116,8 @@ class RecordingSTT:
             platform = 'other'
         rate = host.request.sample_rate
         speech = self.speech_samples / rate if self.scored else None
+        if self.unscored and (speech or 0) < MIN_SPEECH_SECONDS_DEFAULT:
+            speech = None  # Audio after the gate failed was not scored.
         clock = getattr(receiver, 'speech_clock', None)
         if clock is not None and not clock.failed:
             speech = (clock.detected_ms - getattr(self, '_batch_baseline', 0)) / 1000

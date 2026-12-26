@@ -271,6 +271,45 @@ def test_clear_distinguishes_storage_loss(runtime_session, queue, events):
     assert events[0]['outcome'] == 'words_unsaved'
 
 
+def test_unsaved_words_count_for_their_own_recording(events):
+    tracker = session().recording_stt
+    tracker.unsaved('previous')
+    assert not tracker.lost
+    tracker.unsaved('recording')
+    assert tracker.lost
+
+
+@pytest.mark.parametrize('speech,outcome', [(0, 'uncertain'), (16000, 'uncertain'), (32000, 'speech_no_words')])
+def test_lost_gate_cannot_prove_silence(events, speech, outcome):
+    host = session()
+    tracker = host.recording_stt
+    tracker.connected('soniox')
+    tracker.audio(320000)
+    tracker.score(16000, False)
+    tracker.score(speech, True)
+    tracker.pending_since = None
+    tracker.gate_lost()
+    tracker.finish()
+    assert events[0]['outcome'] == outcome
+    assert (events[0]['speech_ms'] is None) == (outcome == 'uncertain')
+
+
+@pytest.mark.parametrize('managed', [True, False])
+def test_failing_gate_reports_the_loss(monkeypatch, managed):
+    monkeypatch.setattr(vad_gate, '_get_ort_session', lambda: None)
+    monkeypatch.setattr(vad_gate.VADStreamingGate, '_run_vad', Mock(side_effect=RuntimeError()))
+    gate = vad_gate.VADStreamingGate(sample_rate=16000, channels=1, mode='shadow')
+    if managed:
+        leg = _leg(gate)
+        tracker = attach(leg.session.receiver.host)
+        assert leg.send(bytes(960))
+    else:
+        tracker = gate.recording_stt = session().recording_stt
+        raw = Mock(is_connection_dead=False, idle_close_enabled=False)
+        vad_gate.GatedSTTSocket(raw, gate=gate).send(bytes(960))
+    assert tracker.unscored and not tracker.scored
+
+
 def test_saved_words_win_over_unsaved(events):
     tracker = session().recording_stt
     tracker.committed('recording', [NS(text='two words')])

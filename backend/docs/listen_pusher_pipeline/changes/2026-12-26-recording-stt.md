@@ -13,6 +13,6 @@ Committed words take precedence over unsaved segments at clear, then no audio an
 Audio sums decoded PCM across channels. Speech counts positive gate audio excluding managed replay, or positive
 32 ms batch windows. Multichannel and phone calls lack detection and cannot surface speech failures here.
 Attached exits need 10 s of audio and 2 s of positive speech (vendor recovery default) for speech_no_words.
-Short audio or scant positive speech is short. Missing scores and ambiguous switches are uncertain.
+Short audio or scant positive speech is short. Missing scores, a gate that failed part-way and ambiguous switches are uncertain.
 Held data or speech awaiting its first words for less than 12 s (Parakeet default) can affect both sides of a
 switch. Later commits cannot update a retired snapshot. No storage, wire or Go change.

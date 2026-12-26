@@ -502,7 +502,7 @@ class TranscriptProcessor:
                 if getattr(self.host.state, 'capture_timeline_v2', False):
                     self._v2_committed_ids.update(str(segment.id) for segment in segments)
                 logger.debug('event=late_transcript outcome=superseded')
-                telemetry_call(self.host, 'recording_stt', 'unsaved')
+                telemetry_call(self.host, 'recording_stt', 'unsaved', conversation.id)
                 raise LateTranscriptSuperseded('late transcript anchor is user managed') from None
             telemetry_call(self.host, 'recording_stt', 'committed', assigned, segments)
             if getattr(self.host.state, 'capture_timeline_v2', False):
