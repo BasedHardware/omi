@@ -16,6 +16,7 @@ from tests.unit.fixtures.strict_firestore_transaction import (
 )
 from tests.unit.test_sync_capture_time_skew import client, _default_skew, _filename  # noqa: F401
 from utils.batch_pipeline import archive_followup as follow, live_upload as live
+from utils.sync.fsr_metadata import PROVENANCE_FIELDS
 
 
 @pytest.fixture
@@ -87,14 +88,15 @@ def uploaded(client, monkeypatch):
             return live._pending(live.RecordUploadWait(reason))
 
         async def route(**kwargs):
+            stored = dict(
+                record_lane_owner=live.OWNER,
+                status='in_progress' if opened else 'completed',
+                source=kwargs['source'],
+                client_device_id=kwargs['client_device_id'],
+            )
             kwargs.update(
-                loaded_conversation=dict(
-                    record_lane_owner=live.OWNER,
-                    private_cloud_sync_enabled=True,
-                    status='in_progress' if opened else 'completed',
-                    source=kwargs['source'],
-                    client_device_id=kwargs['client_device_id'],
-                ),
+                # Production passes only the projected provenance fields.
+                loaded_conversation={k: v for k, v in stored.items() if k in PROVENANCE_FIELDS},
                 policy=SimpleNamespace(live_record_enabled=True, live_admission_enabled=False),
                 audio_end_seconds=1 if expired else None,
                 replay_pin=None,
@@ -126,12 +128,14 @@ def uploaded(client, monkeypatch):
         ('audio_coverage_unproven', False, False, 'audio_coverage_unproven'),
         ('audio_coverage_unproven', False, True, 'record_capture_conflict'),
         ('coverage_check_failed', False, False, 'other'),
+        (409, False, False, 'other'),
     ],
 )
 def test_multipart_reason(uploaded, reason, opened, expired, expected):
     response = uploaded.post(reason, opened, expired)
-    assert response.status_code == (409 if expired else 503), response.text
-    assert response.json()['code'] == ('record_capture_conflict' if expired else 'record_capture_pending')
+    assert response.status_code == (409 if expired or reason == 409 else 503), response.text
+    if reason != 409:
+        assert response.json()['code'] == ('record_capture_conflict' if expired else 'record_capture_pending')
     row = uploaded.ref.get().to_dict()
     assert row.get('wait_reason', 'other') == expected
     assert uploaded.updates == ([] if expected == 'other' else [{'wait_reason': expected}])

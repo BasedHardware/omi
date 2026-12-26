@@ -296,6 +296,7 @@ from utils.sync.capture_manifest import (
 )
 from utils.sync.lanes import CaptureTimeTrust, SyncLane, classify_sync_lane
 from utils.sync import legacy_dark, stage as sync_stage
+from utils.sync.capture_receipt_telemetry import MARKER_ATTR
 from utils.sync.provenance import capture_matches_server_conversation as _capture_matches_server_conversation
 
 from utils.sync import batch_census, cap_hold_redrive, stuck_people, waiting_uploads
@@ -1524,14 +1525,12 @@ async def sync_local_files_v2(
 
         def track_archive_answer(response):
             if archive_paths and isinstance(response, Response):
-                reason = getattr(response, 'wait_reason', None)
+                reason = getattr(response, MARKER_ATTR, (None,))[0]
                 if 200 <= response.status_code < 300:
                     reason = 'answered_success'
-                elif response.status_code == 409:
-                    reason = 'record_capture_conflict'
                 elif getattr(response, 'archive_record_open', False):
                     reason = 'deferred_open_record'
-                elif reason not in ('audio_coverage_unproven', 'record_jobs_missing'):
+                elif reason not in ('audio_coverage_unproven', 'record_jobs_missing', 'record_capture_conflict'):
                     reason = 'other'
                 start_background_task(
                     run_blocking(db_executor, archive_links.note_wait, uid, content_id, str(reason), archived_at),
