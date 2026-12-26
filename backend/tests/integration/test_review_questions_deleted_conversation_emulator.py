@@ -1,18 +1,22 @@
 """A stored review question follows the conversation it was made from, through the real delete route."""
 
 from datetime import datetime, timezone
+from types import SimpleNamespace
 
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
+from google.api_core.exceptions import Aborted
 import pytest
 
-from database import conversations, review_store
+from database import candidates, conversations, review_store
+from models.candidate import CandidateCreate
 from models.review import ReviewItemV2
-from routers import review as routes
+from routers import review as routes, staged_tasks
 from services.users import data_export_registry as export
 from tests.integration.test_card_delete_atomic_firestore import _delete
 from tests.integration.test_conversation_batch_purge_emulator import _drain_erasures, plane, route  # noqa: F401
 from utils import entity_pages, review
+from utils.task_intelligence import candidate_service, chat_first_eligibility
 
 pytestmark = pytest.mark.integration
 NOW = datetime(2026, 12, 20, 12, tzinfo=timezone.utc)
@@ -122,3 +126,104 @@ def test_the_export_rule_leaves_out_a_question_about_a_deleted_conversation(owne
     kept = [row for row in rows if export.without_cut_speech(entry, row, {'kept'}) is not None]
     assert len(rows) == 2
     assert [row['item']['item_id'] for row in kept] == ['spelling:kept']
+
+
+@pytest.fixture
+def suggest(owner, monkeypatch):
+    """Stores a suggested task that cites these conversations, and returns the id of its question."""
+    _, uid, user = owner
+    for key in WORDS:
+        user.collection('review_proposals').document(review_store.safe_id(f'spelling:{key}')).delete()
+    user.collection('task_intelligence_control').document('state').set({'account_generation': 3})
+    monkeypatch.setattr(
+        chat_first_eligibility,
+        'resolve_task_intelligence_for_user',
+        lambda **_kwargs: SimpleNamespace(intelligence_product_enabled=True),
+    )
+    for name in ('_dispatch_task_integration', '_sync_task_reminder'):
+        monkeypatch.setattr(candidate_service, name, lambda *_args, **_kwargs: None)
+
+    def suggest(words, *cited):
+        refs = [
+            {'kind': 'conversation', 'id': key, 'scope': 'canonical', 'transcript_segment_ids': ['line']}
+            for key in cited
+        ] or [{'kind': 'memory_item', 'id': 'memory', 'scope': 'canonical'}]
+        proposal = CandidateCreate.model_validate(
+            {
+                'subject_kind': 'task',
+                'proposed_action': 'create',
+                'task_change': {'description': words},
+                'capture_confidence': 0.9,
+                'ownership_confidence': 0.9,
+                'evidence_refs': refs,
+                'source_surface': 'conversation',
+            }
+        )
+        record = candidates.create_candidate(uid, proposal, idempotency_key=words, account_generation=3)
+        return f'task:{record.candidate_id}'
+
+    return suggest
+
+
+@pytest.mark.parametrize('cascade', [True, False])
+def test_a_suggested_task_needs_one_conversation_that_is_still_there(owner, route, suggest, cascade):  # noqa: F811
+    client, uid, user = owner
+    gone = suggest('Invented task of gone', 'gone')
+    both = suggest('Invented task of both', 'gone', 'kept')
+    none = suggest('Invented task without a conversation')
+    accepted = user.collection('action_items').document('accepted')
+    accepted.set({'id': 'accepted', 'description': 'Accepted before', 'conversation_id': 'kept', 'completed': False})
+    assert _shown(client)[0] == {gone, both, none}
+
+    assert _delete(route, cascade=cascade).status_code == 204
+    shown, text = _shown(client)
+    assert shown == {both, none}
+    assert 'Invented task of gone' not in text and WORDS['gone'] not in text and WORDS['kept'] in text
+    assert accepted.get().to_dict()['description'] == 'Accepted before'
+
+    for version, code in (('v1', 409), ('v2', 200)):
+        refused = client.post(f'/{version}/review/items/{gone}/answer', json={'task': {'decision': 'accept'}})
+        assert refused.status_code == code and not refused.json().get('applied'), refused.text
+    assert candidates.get_candidate(uid, gone.partition(':')[2]).status.value == 'pending'
+    assert [row.id for row in user.collection('action_items').stream()] == ['accepted']
+    taken = client.post(f'/v2/review/items/{both}/answer', json={'task': {'decision': 'accept'}})
+    assert taken.status_code == 200, taken.text
+
+
+def test_the_old_task_list_never_carries_a_task_suggested_from_a_conversation(owner, suggest):
+    _, uid, _ = owner
+    suggest('Invented task of kept', 'kept')
+    old = CandidateCreate.model_validate(
+        {
+            'subject_kind': 'task',
+            'proposed_action': 'create',
+            'task_change': {'description': 'Invented task from the old list'},
+            'capture_confidence': 0.9,
+            'ownership_confidence': 0.9,
+            'evidence_refs': [{'kind': 'external', 'id': 'legacy-staged-1', 'scope': 'canonical'}],
+            'source_surface': 'legacy_staged',
+        }
+    )
+    candidates.create_candidate(uid, old, idempotency_key='old', account_generation=3)
+    app = FastAPI()
+    app.include_router(staged_tasks.router)
+    app.dependency_overrides[staged_tasks.auth.get_current_user_uid] = lambda: uid
+    response = TestClient(app).get('/v1/staged-tasks')
+    assert response.status_code == 200, response.text
+    assert [row['description'] for row in response.json()['items']] == ['Invented task from the old list']
+
+
+def test_a_suggested_task_that_cannot_be_checked_is_left_out_alone(owner, suggest, monkeypatch):
+    client, _, _ = owner
+    unread, kept = suggest('Invented task of gone', 'gone'), suggest('Invented task of kept', 'kept')
+    read = conversations.get_conversation_raw_snapshot
+
+    def fail(uid, key, **kwargs):
+        if key == 'gone':
+            raise Aborted('Synthetic read failure')
+        return read(uid, key, **kwargs)
+
+    with monkeypatch.context() as broken:
+        broken.setattr(conversations, 'get_conversation_raw_snapshot', fail)
+        assert _shown(client)[0] == {kept}
+    assert _shown(client)[0] == {unread, kept}

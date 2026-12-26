@@ -50,17 +50,26 @@ def _conversation_visible(uid: str, key: str, seen: dict[str, tuple[bool, bool]]
     return seen[key][discarded]
 
 
+def task_sources_visible(uid: str, source: dict, seen: dict[str, tuple[bool, bool]], discarded: bool = False) -> bool:
+    """A suggested task needs one conversation that may still be shown, unless it never cited any."""
+    keys = [ref['id'] for ref in source.get('evidence_refs') or [] if ref.get('kind') == 'conversation']
+    return not keys or any(_conversation_visible(uid, key, seen, discarded) for key in keys)
+
+
 def sources_visible(
     uid: str,
-    item: ReviewItem | ReviewItemV2,
+    item: ReviewItem | ReviewItemV2 | None,
     source: dict,
     seen: dict[str, tuple[bool, bool]],
     discarded: bool = False,
 ) -> bool:
     """Whether every conversation a stored question was made from may still be shown.
 
-    ``discarded`` also accepts a discarded conversation, which its owner can bring back.
+    ``item`` is None for a suggested task whose question has not been built yet. ``discarded``
+    also accepts a discarded conversation, which its owner can bring back.
     """
+    if item is None or item.task:
+        return task_sources_visible(uid, source, seen, discarded)
     refs = {base_ref(ref) for ref in [item.source_ref or '', *(source.get('records') or {})]}
     keys = {ref.partition('/')[2] for ref in refs if ref.startswith('conversations/')}
     if item.speaker:
@@ -68,7 +77,9 @@ def sources_visible(
     return all(_conversation_visible(uid, key, seen, discarded) for key in sorted(keys))
 
 
-def may_show(uid: str, item: ReviewItem | ReviewItemV2, source: dict, seen: dict[str, tuple[bool, bool]]) -> bool:
+def may_show(
+    uid: str, item: ReviewItem | ReviewItemV2 | None, source: dict, seen: dict[str, tuple[bool, bool]]
+) -> bool:
     """A question that cannot be checked is left out. The others stay in the list."""
     try:
         return sources_visible(uid, item, source, seen)
@@ -191,6 +202,7 @@ def _sources(uid: str) -> list[tuple[ReviewItem | ReviewItemV2, dict, str]]:
     from utils.task_intelligence.chat_first_eligibility import resolve_task_intelligence_for_user
 
     result = []
+    seen: dict[str, tuple[bool, bool]] = {}
     for prompt in speakers.get_prompts(uid).prompts:
         item = _speaker_item(uid, prompt)
         if item:
@@ -213,9 +225,10 @@ def _sources(uid: str) -> list[tuple[ReviewItem | ReviewItemV2, dict, str]]:
             ):
                 continue
             source = candidate.model_dump(mode='python')
+            if not may_show(uid, None, source, seen):
+                continue
             result.append((_task_item(uid, candidate), source, store.fingerprint(source)))
     show_dream = dream_visible(uid)
-    seen: dict[str, tuple[bool, bool]] = {}
     for proposal in store.list_proposals(uid):
         item = ReviewItemV2.model_validate(proposal['item'])
         if store.proposal_record_is_dream_origin(uid, proposal) and not show_dream:

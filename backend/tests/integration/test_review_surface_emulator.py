@@ -565,6 +565,7 @@ def test_task_answer_uses_real_candidate_resolution_with_edits(harness, monkeypa
             'source_surface': 'conversation',
         }
     )
+    user.collection('conversations').document('c').set({'id': 'c', 'status': 'completed'})
     record = candidates.create_candidate(uid, proposal, idempotency_key='task-review', account_generation=3)
     item = review._task_item(uid, record)
     store.offer_item(uid, item, record.model_dump(mode='python'), 'v1')
