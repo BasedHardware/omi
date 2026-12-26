@@ -15,15 +15,20 @@ def _content_str(response: Any) -> str:
     return cast(str, response.content)
 
 
+def _history(messages: List[Message]) -> List[BaseMessage]:
+    """Skips a message with neither text nor files: some models refuse empty text."""
+    return [
+        AIMessage(content=msg.text) if msg.sender == MessageSender.ai else HumanMessage(content=msg.text)
+        for msg in messages
+        if msg.text or msg.files_id
+    ]
+
+
 def initial_persona_chat_message(uid: str, app: Optional[App] = None, messages: List[Message] = []) -> str:
     logger.info("initial_persona_chat_message")
     the_app = cast(App, app)
     chat_messages: List[BaseMessage] = [SystemMessage(content=the_app.persona_prompt)]
-    for msg in messages:
-        if msg.sender == MessageSender.ai:
-            chat_messages.append(AIMessage(content=msg.text))
-        else:
-            chat_messages.append(HumanMessage(content=msg.text))
+    chat_messages.extend(_history(messages))
     chat_messages.append(
         HumanMessage(
             content='lets begin. you write the first message, one short provocative question relevant to your identity. never respond with **. while continuing the convo, always respond w short msgs, lowercase.'
@@ -37,11 +42,7 @@ def initial_persona_chat_message(uid: str, app: Optional[App] = None, messages: 
 def answer_persona_question_stream(uid: str, app: App, messages: List[Message], callbacks: List[Any]) -> str:
     logger.info("answer_persona_question_stream")
     chat_messages: List[BaseMessage] = [SystemMessage(content=app.persona_prompt)]
-    for msg in messages:
-        if msg.sender == MessageSender.ai:
-            chat_messages.append(AIMessage(content=msg.text))
-        else:
-            chat_messages.append(HumanMessage(content=msg.text))
+    chat_messages.extend(_history(messages))
     feature = 'persona_chat_premium' if app.is_influencer else 'persona_chat'
     with track_usage(uid, Features.PERSONA):
         return _content_str(get_llm(feature, streaming=True).invoke(chat_messages, {'callbacks': callbacks}))

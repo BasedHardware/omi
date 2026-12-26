@@ -64,6 +64,12 @@ def _log_skipped_message(record, exc) -> None:
     )
 
 
+def _voice_history(rows: List[dict]) -> List[Message]:
+    """Oldest first. A message left with neither text nor files is skipped: some models refuse empty text."""
+    messages = Message.deserialize_many_safe(rows, on_error=_log_skipped_message)
+    return [message for message in reversed(messages) if message.text or message.files_id]
+
+
 def acquire_chat_session(uid: str, app_id: Optional[str] = None):
     chat_session = chat_db.get_chat_session(uid, app_id=app_id)
     if chat_session is None:
@@ -372,9 +378,7 @@ def process_voice_message_segment(
     app = None
     app_id = None
 
-    messages = list(
-        reversed(Message.deserialize_many_safe(chat_db.get_messages(uid, limit=10), on_error=_log_skipped_message))
-    )
+    messages = _voice_history(chat_db.get_messages(uid, limit=10))
     with track_usage(uid, Features.CHAT):
         response, ask_for_nps, memories = execute_graph_chat(uid, messages, app)  # app
     memories_id = extract_memory_ids(memories) if memories else []
@@ -615,18 +619,13 @@ async def process_voice_message_segment_stream(
 
         return ai_message, ask_for_nps
 
-    messages = list(
-        reversed(
-            Message.deserialize_many_safe(
-                await run_blocking(
-                    db_executor,
-                    chat_db.get_messages,
-                    uid,
-                    limit=10,
-                    chat_session_id=chat_session.id if chat_session else None,
-                ),
-                on_error=_log_skipped_message,
-            )
+    messages = _voice_history(
+        await run_blocking(
+            db_executor,
+            chat_db.get_messages,
+            uid,
+            limit=10,
+            chat_session_id=chat_session.id if chat_session else None,
         )
     )
     callback_data = {}

@@ -4,6 +4,7 @@ from typing import Optional, List, Dict, Any
 from google.cloud.firestore_v1 import FieldFilter
 from database.chat_history_window import cache_aligned_history_limit
 from database.chat_context_prefetch import no_retry
+from utils.chat_screen_text import without_screen_text
 
 ACTIVITY_READ_SECONDS = 1.0
 
@@ -71,5 +72,5 @@ def get_recent_activity(uid, since="", exclude_session=None):
             continue
         if since and row['created_at'].isoformat() <= since:
             continue
-        rows.append(chat_db.decrypt_message_payload(row, uid))
+        rows.append(without_screen_text(chat_db.decrypt_message_payload(row, uid)))
     return sorted(rows, key=lambda r: (r['created_at'], r['id']))

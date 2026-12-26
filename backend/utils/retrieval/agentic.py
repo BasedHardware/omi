@@ -797,7 +797,8 @@ def _messages_to_anthropic(messages: List[Message]) -> list:
         content = msg.text
         if msg.sender != 'ai' and msg.files_id:
             content += f"\n[Files attached to this turn: {', '.join(msg.files_id)}]"
-        anthropic_messages.append({"role": role, "content": content})
+        if content.strip():  # providers refuse empty text, which a saved message that was only screen text now has
+            anthropic_messages.append({"role": role, "content": content})
     return anthropic_messages
 
 

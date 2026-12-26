@@ -7,6 +7,7 @@ from database import chat as chat_db
 from database.chat_context_reads import get_recent_activity as recent_activity
 
 __all__ = ['recent_activity', 'summarize', 'history_tool', 'search_history']
+from utils.chat_screen_text import without_screen_text
 from utils.executors import db_executor, run_blocking
 from utils.llm.clients import get_llm
 from utils.llm.shaped_agent import Mount, Budget, Turn, run_loop
@@ -45,7 +46,7 @@ def search_history(uid, query):
     if not query.strip():
         return []
     matches = []
-    for row in chat_db.iter_all_messages(uid, batch_size=100):
+    for row in map(without_screen_text, chat_db.iter_all_messages(uid, batch_size=100)):
         if query.casefold() in row.get('text', '').casefold():
             matches.append(row)
             if len(matches) == 20:

@@ -104,7 +104,7 @@ def test_clearing_a_named_app_session_deletes_its_messages(monkeypatch, sessions
 def test_reading_an_empty_named_session_returns_no_messages_and_writes_no_greeting(monkeypatch, sessions):
     recorded = {}
 
-    def _get_messages(uid, limit=100, offset=0, include_conversations=False, app_id=None, chat_session_id=None):
+    def _get_messages(uid, limit=100, offset=0, include_conversations=False, app_id=None, chat_session_id=None, **_):
         recorded['app_id'] = app_id
         recorded['chat_session_id'] = chat_session_id
         return []
@@ -128,7 +128,7 @@ def test_reading_an_empty_named_session_returns_no_messages_and_writes_no_greeti
 def test_reading_a_named_session_scopes_history_to_its_app(monkeypatch, sessions):
     recorded = {}
 
-    def _get_messages(uid, limit=100, offset=0, include_conversations=False, app_id=None, chat_session_id=None):
+    def _get_messages(uid, limit=100, offset=0, include_conversations=False, app_id=None, chat_session_id=None, **_):
         recorded['app_id'] = app_id
         recorded['chat_session_id'] = chat_session_id
         recorded['limit'] = limit

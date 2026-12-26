@@ -15,6 +15,9 @@ Session list/get, desktop history, reconciliation and counts belong to another
 router at backend/routers/chat_sessions.py:138,149,215,239,382. Keep those
 contracts separate from the session selection performed by message history.
 
+Before the shared link gets traffic, it must apply the same text cut as
+backend/utils/chat_screen_text.py. Owner history keeps the full text.
+
 ## Implicit state
 
 * History accepts Firebase users and the admin-key-with-UID form

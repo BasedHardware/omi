@@ -1421,7 +1421,7 @@ _add(
             'app_id': [None, 'app-1'],
             'chat_session_id': [None, 'sess-1'],
         },
-        neutrals={'limit': _LIMIT, 'offset': _OFFSET},
+        neutrals={'limit': _LIMIT, 'offset': _OFFSET, 'keep_screen_text': (False, 'only changes the returned text')},
     )
 )
 

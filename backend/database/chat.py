@@ -27,6 +27,7 @@ CURRENT_CHAT_SESSION_SCAN_LIMIT = 200
 
 from models.chat import Message
 from utils import encryption
+from utils.chat_screen_text import cut_screen_text_on_read
 from utils.other.portability_read import (
     check_portability_read,
     iter_portability_guarded,
@@ -319,6 +320,7 @@ def add_summary_message(text: str, uid: str) -> Message:
     return ai_message
 
 
+@cut_screen_text_on_read
 @prepare_for_read(decrypt_func=_prepare_message_for_read)
 def get_app_messages(
     uid: str, app_id: str, limit: int = 20, include_conversations: bool = False
@@ -408,6 +410,7 @@ def get_app_messages(
     return messages
 
 
+@cut_screen_text_on_read
 @prepare_for_read(decrypt_func=_prepare_message_for_read)
 def get_messages(
     uid: str,
@@ -416,6 +419,7 @@ def get_messages(
     include_conversations: bool = False,
     app_id: Optional[str] = None,
     chat_session_id: Optional[str] = None,
+    keep_screen_text: bool = False,  # read by cut_screen_text_on_read; only for the owner's own chat
 ) -> List[Dict[str, Any]]:
     """Return a visible chat page with offset counted only in visible rows.
 

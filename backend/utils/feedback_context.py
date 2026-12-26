@@ -33,6 +33,7 @@ from models.feedback import (
     FeedbackContextTurnText,
     FeedbackTargetKind,
 )
+from utils.chat_screen_text import drop_screen_text
 
 logger = logging.getLogger(__name__)
 
@@ -284,6 +285,7 @@ def hydrate_context(pointer: FeedbackContextPointer) -> FeedbackContextHydrated:
         if text is None:
             hydrated.unavailable.append(turn.message_id)
             continue
+        text = drop_screen_text(text)
         if len(text) > MAX_HYDRATED_TEXT_CHARS:
             text = text[:MAX_HYDRATED_TEXT_CHARS] + '… [truncated]'
         hydrated.turns.append(
