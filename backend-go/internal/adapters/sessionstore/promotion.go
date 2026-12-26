@@ -13,9 +13,16 @@ import (
 const noActiveChunks = `NOT EXISTS(SELECT 1 FROM session_chunks c WHERE c.uid=s.uid AND c.session_id=s.session_id
     AND c.state IN ('pending','reserved'))`
 
+// A previous GPU attempt may have heard speech. Older workers did not
+// preserve that evidence. Never use a retried empty GPU answer as proof
+// of silence, including a revision an older worker has already assigned.
+const heardOnCopy = `COALESCE(c.metadata->'gpu_heard_generation'=to_jsonb(c.object_generation),false)`
+const retriedEmptyGPU = `(c.kind='native_record' AND COALESCE(c.route,'')='gpu' AND c.result IS NULL
+ AND (c.attempts>1 OR ` + heardOnCopy + `))`
+
 // A successful native result has text or a settlement revision for silence.
 const publishableRecord = `c.state='complete' AND (c.result IS NOT NULL OR c.result_revision IS NOT NULL)
- AND NOT COALESCE(c.metadata ? 'phone_retry_blocked',false)`
+ AND NOT ` + retriedEmptyGPU + ` AND NOT COALESCE(c.metadata ? 'phone_retry_blocked',false)`
 
 const allReplaced = `NOT EXISTS(SELECT FROM session_chunks c WHERE c.uid=s.uid AND c.session_id=s.session_id AND NOT (` + publishableRecord + `))`
 

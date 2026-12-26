@@ -58,7 +58,7 @@ func (s *Store) ReplayVendorReceipt(ctx context.Context, route session.Route) (b
 			return err
 		}
 		var handles []string
-		changed, err = s.settle(ctx, tx, uid, key, token, result, &handles, &actual, &charged, &audio)
+		changed, err = s.settle(ctx, tx, uid, key, token, result, &handles, &actual, &charged, &audio, new(string))
 		if err != nil || !changed || s.KeepStagedAudio {
 			return err
 		}
@@ -85,21 +85,30 @@ func (s *Store) ReplayVendorReceipt(ctx context.Context, route session.Route) (b
 
 // Settle applies the result, dirty revision and accounting as one transaction.
 func (s *Store) Settle(ctx context.Context, a queue.Admitting, key session.IdempotencyKey, token string, result session.Result) (bool, error) {
+	changed, _, err := s.SettleWithRetry(ctx, a, key, token, result)
+	return changed, err
+}
+
+// SettleWithRetry also returns the evidence for a withheld empty GPU answer.
+// Only a changed, committed settlement may be counted. The same SQL guard
+// protects the reply from a publisher still running the previous binary.
+func (s *Store) SettleWithRetry(ctx context.Context, a queue.Admitting, key session.IdempotencyKey, token string, result session.Result) (bool, string, error) {
 	if err := a.Err(); err != nil {
-		return false, err
+		return false, "", err
 	}
 	if token == "" || !(result.SpeechSeconds >= 0 && result.SpeechSeconds <= 7200) ||
 		(result.SpeechSeconds > 0 && result.Payload == nil) || (result.Payload != nil && !json.Valid(result.Payload)) {
-		return false, session.ErrInvalid
+		return false, "", session.ErrInvalid
 	}
 	var changed bool
+	var retry string
 	var charged string
 	var route session.Route
 	var audio settledAudio
 	uid := a.Tenant()
 	var handles []string
 	err := pg.InTx(ctx, s.pool, func(tx pgx.Tx) error {
-		updated, err := s.settle(ctx, tx, uid, key, token, result, &handles, &route, &charged, &audio)
+		updated, err := s.settle(ctx, tx, uid, key, token, result, &handles, &route, &charged, &audio, &retry)
 		changed = updated
 		return err
 	})
@@ -116,7 +125,7 @@ func (s *Store) Settle(ctx context.Context, a queue.Admitting, key session.Idemp
 	if changed && err == nil && !result.Failed && s.ObserveCompleted != nil {
 		s.ObserveCompleted("complete", 1)
 	}
-	return changed && err == nil, err
+	return changed && err == nil, retry, err
 }
 
 // A closed grant can also be an expired attempt. A transcript is durable
@@ -127,6 +136,8 @@ const matchingSettlement = `state=$4 AND
 
 // keepNoAudio is true for a chunk whose audio must go once it is transcribed: its owner has cloud sync off.
 const keepNoAudio = `(c.object_uri IS NOT NULL AND EXISTS (SELECT FROM session_owner_privacy o WHERE o.uid=c.uid AND o.purge_staging))`
+
+const withheldGPU = `(` + retriedEmptyGPU + ` OR ($10 AND c.kind='native_record' AND COALESCE(c.route,'')='gpu' AND c.result IS NULL))`
 
 const settleSQL = `UPDATE session_chunks c SET state=$4,result=$5,speech_seconds=$6,paid=$7,
 		metadata=CASE WHEN $8 THEN COALESCE(metadata,'{}'::jsonb) || '{"speech_detected_no_text":true}'::jsonb
@@ -140,10 +151,13 @@ const settleSQL = `UPDATE session_chunks c SET state=$4,result=$5,speech_seconds
 		COALESCE(c.metadata->'fresh'='true'::jsonb,false),
 		COALESCE(c.metadata->>'free_period',to_char(c.received_at AT TIME ZONE 'UTC','YYYY-MM')),COALESCE(c.metadata->>'free_period',''),
 		COALESCE(c.route,''),c.capture_end_s-c.capture_start_s,COALESCE(c.metadata ? 'recovery_metered',false),
-        ` + oneIPhone + ` AND NOT COALESCE(c.metadata->'untrusted_capture'='true'::jsonb,false),(c.kind='native_record' OR c.result IS NOT NULL)`
+        ` + oneIPhone + ` AND NOT COALESCE(c.metadata->'untrusted_capture'='true'::jsonb,false),((c.kind='native_record' OR c.result IS NOT NULL) AND NOT ` + withheldGPU + `),
+        CASE WHEN c.state='complete' AND ` + withheldGPU + ` THEN
+          CASE WHEN c.attempts<=1 THEN 'first' WHEN ` + heardOnCopy + ` THEN 'positive' ELSE 'unknown' END
+        ELSE '' END`
 
 // settle also returns the month whose claim reserved the chunk's seconds, empty when none did.
-func (s *Store) settle(ctx context.Context, tx pgx.Tx, uid string, key session.IdempotencyKey, token string, result session.Result, handles *[]string, route *session.Route, charged *string, audio *settledAudio) (bool, error) {
+func (s *Store) settle(ctx context.Context, tx pgx.Tx, uid string, key session.IdempotencyKey, token string, result session.Result, handles *[]string, route *session.Route, charged *string, audio *settledAudio, retry *string) (bool, error) {
 	state := session.Complete
 	if result.Failed {
 		state = session.Failed
@@ -152,7 +166,7 @@ func (s *Store) settle(ctx context.Context, tx pgx.Tx, uid string, key session.I
 	var byok, ordinary, fresh, counted, dated, publish bool
 	var due bool
 	var period string
-	err := tx.QueryRow(ctx, settleSQL, uid, key, token, state, result.Payload, result.SpeechSeconds, result.Paid, result.SpeechDetectedNoText, result.FailureReason).Scan(route, &sid, handles, &byok, &ordinary, &fresh, &period, charged, &audio.route, &audio.seconds, &counted, &dated, &publish)
+	err := tx.QueryRow(ctx, settleSQL, uid, key, token, state, result.Payload, result.SpeechSeconds, result.Paid, result.SpeechDetectedNoText, result.FailureReason, result.GPUHeard).Scan(route, &sid, handles, &byok, &ordinary, &fresh, &period, charged, &audio.route, &audio.seconds, &counted, &dated, &publish, retry)
 	if errors.Is(err, pgx.ErrNoRows) {
 		var same bool
 		readErr := tx.QueryRow(ctx, `SELECT EXISTS (SELECT FROM session_chunks
