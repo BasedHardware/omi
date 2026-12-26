@@ -603,3 +603,25 @@ def test_only_failed_reference_falls_back_and_successful_successor_still_substit
     assert [r.memory_id for r in result.memories_learned] == ['current', 'fault']
     assert result.memories_learned[1] == _summary('fault').memories_learned[0]
     assert result.stats.memories_learned_count == 2
+
+
+def test_learning_card_counter_counts_same_opens_before_and_after(store, monkeypatch):
+    from collections import Counter
+    from unittest.mock import MagicMock
+
+    store.active('kept')
+    store.active('hidden')
+    store.docs[f'users/{UID}/memory_items/hidden']['evidence'] = [_evidence('gone')]
+    store.docs[f'users/{UID}/deleted_conversations/gone'] = {}
+    counts = Counter()
+    metric = MagicMock()
+    metric.labels.side_effect = lambda state: SimpleNamespace(inc=lambda n: counts.update({state: n}))
+    monkeypatch.setattr(recap_review, '_CARDS', metric)
+    original = [_summary(), _summary('hidden'), _summary('kept'), _summary('hidden', 'kept')]
+    result = recap_review.refresh_recap_learning_refs(UID, original, firestore_client=store)
+    assert [len(row.memories_learned) for row in result] == [0, 0, 1, 1]
+    assert counts == {'already_empty': 1, 'became_empty': 1, 'retained': 2}
+    assert len(store.batches) == 2
+
+    metric.labels.side_effect = RuntimeError('counter unavailable')
+    assert recap_review.refresh_recap_learning_refs(UID, [_summary()], firestore_client=store)[0].id == 'recap'
