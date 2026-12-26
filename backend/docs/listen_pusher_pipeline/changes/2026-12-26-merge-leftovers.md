@@ -28,10 +28,15 @@ job's ID. A rollback removes only such a row, and only if no listen session name
 back, leaves the row and its sound alone, and closes the job as `merge_target_unproven`.
 
 **The owner's delete of the merged card takes the originals too, as in #30689, but only with proof.** The deletion
-marker now copies `merge_target_job_id` from the row it hides, so it still names the job once the row is gone. If the
-marker lacks this job's ID, or a listen session has the merged ID, the deleted recording may be another one. Then the
-originals are neither deleted nor brought back: the job ends as `held` / `merge_deletion_unproven`, without an expiry,
-for a person.
+marker, in Python and Go, now copies `merge_target_job_id` from the row it hides, so it still names the job once the row
+is gone. A marker from an older version has no job ID, but it says `has_merged_sources`, which a recording that listen
+started doesn't. Either one counts. With neither, with a row that isn't the marker's, or with a listen session under the
+merged ID, the deleted recording may be another one. Then the originals are neither deleted nor brought back.
+
+**Such a merge waits for a person.** Its job ends as `held` / `merge_deletion_unproven` without an expiry, and the
+originals stay marked as merging: their cards keep the merging overlay and can't be deleted or merged from the list.
+`omi_conversation_merge_needs_person_total{outcome="held"}` counts it, and again once a day, so the alert
+`omi-merge-held-for-a-person` goes on until it is ended. `target_kept` counts a kept row whose originals are back.
 
 A rollback no longer deletes the sound itself: a recording could take the ID between its check and the delete. It
 removes the row in a transaction that checks the job's ID, and the job then owes the sound to the steps above.

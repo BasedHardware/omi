@@ -193,15 +193,29 @@ def steps(order):
     return [c[0] for c in order.mock_calls]
 
 
-@pytest.mark.parametrize('card_left', [True, False])
-def test_a_rolled_back_merge_deletes_its_sources_when_the_owner_deleted_the_merged_card(rolled_back, card_left):
+NAMED, UNNAMED = {'merge_target_job_id': 'job', 'has_merged_sources': True}, {'has_merged_sources': True}
+
+
+@pytest.mark.parametrize(
+    'mark, card',
+    [
+        pytest.param(NAMED, None, id='new versions, row erased'),
+        pytest.param(NAMED, {'merge_target_job_id': 'job'}, id='new versions'),
+        pytest.param(UNNAMED, None, id='old delete, row erased'),
+        pytest.param(UNNAMED, {'merge_target_job_id': 'job'}, id='new merge, old delete'),
+        pytest.param(UNNAMED, {}, id='old merge, old or new delete'),
+    ],
+)
+def test_a_rolled_back_merge_deletes_its_sources_when_the_owner_deleted_the_merged_card(rolled_back, mark, card):
+    """Python and Go roll out apart. A mark without the job's ID still says that the card held merged recordings."""
     _sources, rows, order, reconcile = rolled_back
-    rows[MARK] = {'merge_target_job_id': 'job'}
-    if card_left:
-        rows[CARD] = {'deleted': True, 'merge_target_job_id': 'job'}
+    rows[MARK] = dict(mark)
+    if card is not None:
+        rows[CARD] = dict(card, deleted=True)
     assert reconcile() == 'rolled_back'
-    assert steps(order) == ['cleanup'] * card_left + ['accept', 'accept', 'release'], 'hidden before they are released'
+    assert steps(order) == ['accept', 'accept', 'release'], 'hidden before they are released'
     assert order.accept.call_args_list == [call('owner', 'a'), call('owner', 'b')]
+    assert (CARD in rows) is (card is not None), "the delete's own erasure takes the card"
 
 
 def test_a_failed_delete_keeps_the_sources_claimed_and_the_next_try_still_knows_why(rolled_back):
@@ -212,14 +226,16 @@ def test_a_failed_delete_keeps_the_sources_claimed_and_the_next_try_still_knows_
     with pytest.raises(RuntimeError):
         reconcile()
     order.release.assert_not_called()
-    assert CARD not in rows, 'the first try removed the row'
+    del rows[CARD]  # The delete's own erasure ran in between.
     order.reset_mock(side_effect=True)
     assert reconcile() == 'rolled_back'
     assert steps(order) == ['accept', 'accept', 'release']
 
 
 @pytest.mark.parametrize('card', [None, {}, {'merge_target_job_id': 'other'}, {'merge_target_job_id': 'job'}])
-@pytest.mark.parametrize('case', ['unnamed mark', 'mark of another job', 'listen session'])
+@pytest.mark.parametrize(
+    'case', ['a plain recording', 'mark of another job', 'listen session', 'old mark and a session']
+)
 def test_a_delete_that_may_be_another_recordings_neither_deletes_nor_returns_the_sources(rolled_back, card, case):
     """Listen can take the ID and its owner delete that recording before the rollback, also with the row gone."""
     _sources, rows, order, reconcile = rolled_back
@@ -227,7 +243,9 @@ def test_a_delete_that_may_be_another_recordings_neither_deletes_nor_returns_the
         'listen session': {'merge_target_job_id': 'job'},
         'mark of another job': {'merge_target_job_id': 'x'},
     }.get(case, {'conversation_id': 'target'})
-    if case == 'listen session':
+    if case == 'old mark and a session':
+        rows[MARK] = dict(UNNAMED)
+    if 'session' in case:
         rows[SESSION] = {'status': 'open'}
     if card is not None:
         rows[CARD] = dict(card, deleted=True)
@@ -259,3 +277,21 @@ def test_a_rolled_back_merge_hands_its_sources_back_otherwise(rolled_back, case)
         sources.update(a={'id': 'a', 'merge_job_id': 'new-job'}, b=None)
     assert reconcile() == 'rolled_back'
     assert steps(order) == ['release'] and 'hold' not in order.release.call_args.kwargs
+
+
+@pytest.mark.parametrize(
+    'mark, card', [(NAMED, {}), (NAMED, {'merge_target_job_id': 'x'}), (UNNAMED, {'merge_target_job_id': 'x'})]
+)
+def test_a_row_that_replaced_the_deleted_card_is_no_proof(rolled_back, mark, card):
+    _sources, rows, order, reconcile = rolled_back
+    rows[MARK], rows[CARD] = dict(mark), dict(card)
+    assert reconcile() == 'manual_recovery'
+    assert steps(order) == ['release'] and order.release.call_args.kwargs['hold'] is True
+
+
+def test_the_version_before_this_one_reads_a_mark_with_the_jobs_id(deleted_by_owner, monkeypatch):
+    """Its check asks only for a mark that no merge made, and a sealed merge still uses that check."""
+    store = StrictFirestore({MARK: dict(NAMED)})
+    monkeypatch.undo()
+    monkeypatch.setattr(conversation_tombstones, 'db', store)
+    assert coordinator._owner_deleted('owner', 'target')

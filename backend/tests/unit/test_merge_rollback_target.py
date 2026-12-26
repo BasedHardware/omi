@@ -1,5 +1,6 @@
 """A rollback removes the merged row only while it is the one its own job made, and never sound that came later."""
 
+from datetime import timedelta
 from unittest.mock import MagicMock
 
 import pytest
@@ -11,8 +12,7 @@ from tests.unit.test_audio_durable_outbox import remote  # noqa: F401 (fixture)
 from tests.unit.test_merge_carries_raw_audio import checksums, really_delete  # noqa: F401 (checksums is a fixture)
 from tests.unit.test_merge_keeps_skipped_audio import UID, world  # noqa: F401 (fixture)
 from tests.unit.test_merge_stopped_copies import stopped  # noqa: F401 (fixture)
-from utils.conversations import merge_conversations as merge
-from utils.conversations.merge_leftovers import clean
+from utils.conversations import merge_conversations as merge, merge_conversations_job
 from utils.memory.memory_service import MemoryService
 from utils.other import storage
 
@@ -118,19 +118,25 @@ def test_a_deleted_card_is_erased_and_an_unclear_delete_is_held(saved, monkeypat
         lambda uid, cid: dict(rows[('users', uid, 'conversations', cid)]),
     )
     stored = saved.stored()
+    counted = merge_conversations_job.NEEDS_PERSON.labels(outcome='held')._value.get
+    before = counted()
     assert saved.recover() == ('rolled_back' if proven else 'manual_recovery')
     if not proven:
         assert not accept.called and saved.statuses() == {'merging'} and saved.stored() == stored
         held = rows[job_row]
         assert (held['status'], held['failure_code']) == ('dead_letter', 'merge_deletion_unproven')
-        assert 'expires_at' not in held and 'reconcile_after_at' not in held and jobs.LEFTOVERS not in held
+        assert 'expires_at' not in held and jobs.LEFTOVERS not in held
+        assert counted() == before + 1
         assert saved.recover() == 'fenced', 'only a person ends it'
+        for days in (0, 1, 0):  # Counted again once a day, so that the alert goes on.
+            saved.clock += timedelta(days=days)
+            merge_conversations_job.remind(saved.job['job_id'], firestore_client=saved.rows)
+        assert counted() == before + 2 and saved.statuses() == {'merging'}
         return
     assert [call.args for call in accept.call_args_list] == [(UID, 'a'), (UID, 'b')]
-    assert rows[job_row][jobs.LEFTOVERS] is True and saved.stored(saved.target)
-    # What the delete's own erasure runs, with its mark still there and the row already gone.
+    assert not saved.removed.called and saved.stored(saved.target)
+    # The delete's own erasure takes the card and its sound, with the mark still there.
+    del rows[saved.path]
     really_delete(MagicMock(), monkeypatch)
     storage.delete_conversation_audio_files(UID, saved.target)
     assert saved.stored() == saved.originals
-    saved.clock += jobs.LEFTOVERS_AFTER
-    assert clean(saved.job['job_id'], firestore_client=saved.rows) == 'done'

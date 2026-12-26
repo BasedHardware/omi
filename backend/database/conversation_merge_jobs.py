@@ -32,6 +32,9 @@ LEASE = timedelta(minutes=10)
 # On a rolled-back job: copies may still lie under its merged ID (utils/conversations/merge_leftovers.py).
 LEFTOVERS = 'leftovers_owed'
 LEFTOVERS_SETTLED = 'leftovers_settled_at'
+# The phase of a rollback that only a person can end. Its sources stay claimed, and it is counted once a day.
+HELD = 'held'
+REMIND_AFTER = timedelta(days=1)
 # A stopped worker can still finish a copy: its task ends after 25 minutes, and one storage call later.
 LEFTOVERS_AFTER = timedelta(minutes=30)
 logger = logging.getLogger(__name__)
@@ -469,14 +472,13 @@ def finish_recovery(
         )
         stage_queue_rows(transaction, 'finalization_dead_letters', 'parked')
         # While copies are owed or sources held the row doesn't expire: nothing else remembers them.
-        after: dict[str, Any] = {'reconcile_after_at': firestore.DELETE_FIELD}
         if hold:
-            pass
+            after = {'reconcile_after_at': now + REMIND_AFTER}
         elif unused:
             after = {LEFTOVERS: True, 'reconcile_after_at': now + LEFTOVERS_AFTER}
         else:
-            after['expires_at'] = now + FINALIZATION_HISTORY_TTL
-        phase = 'held' if hold else 'rolled_back'
+            after = {'expires_at': now + FINALIZATION_HISTORY_TTL, 'reconcile_after_at': firestore.DELETE_FIELD}
+        phase = HELD if hold else 'rolled_back'
         transaction.update(
             ref, dict(status='dead_letter', phase=phase, failure_code=failure_code, updated_at=now, **after)
         )
@@ -486,6 +488,22 @@ def finish_recovery(
     if finished:
         stop_quiet_checks_for_job(job_id, firestore_client=client)
     return finished
+
+
+def claim_reminder(job_id: str, *, firestore_client: Any = None) -> bool:
+    client = client_for(firestore_client)
+    ref = client.collection(COLLECTION).document(job_id)
+
+    @firestore.transactional
+    def commit(transaction: Any) -> bool:
+        row = ref.get(transaction=transaction).to_dict() or {}
+        now, due = _now(), row.get('reconcile_after_at')
+        if row.get('phase') != HELD or not isinstance(due, datetime) or due > now:
+            return False
+        transaction.update(ref, {'reconcile_after_at': now + REMIND_AFTER})
+        return True
+
+    return commit(client.transaction())
 
 
 def claim_leftovers(job_id: str, *, firestore_client: Any = None) -> dict | None:

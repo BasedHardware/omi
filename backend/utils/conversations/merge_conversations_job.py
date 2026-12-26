@@ -5,6 +5,8 @@ from datetime import datetime, timedelta, timezone
 import logging
 from typing import Any
 
+from prometheus_client import Counter
+
 from database import conversation_merge_jobs as store, conversation_merge_policy, raw_live_routes
 from database.listen_audio_writers import REVISIONS
 from models.finalization_owner import python_owns_finalization
@@ -20,6 +22,12 @@ logger = logging.getLogger(__name__)
 LAST_WRITE_SECONDS = 60
 AUDIO_WAIT = timedelta(seconds=HOLD_SECONDS + LAST_WRITE_SECONDS)
 AUDIO_WAIT_STEP = timedelta(seconds=30)
+
+
+# ``held``: the sources stay claimed until a person decides. ``target_kept``: they are back, and a merged row was left.
+NEEDS_PERSON = Counter('omi_conversation_merge_needs_person_total', 'Stopped merges only a person can end', ['outcome'])
+for _outcome in ('held', 'target_kept'):
+    NEEDS_PERSON.labels(outcome=_outcome)  # Starts at 0, so that the first one counts as an increase.
 
 
 class MergeLeaseLost(RuntimeError):
@@ -159,14 +167,15 @@ def reconcile(job_id: str, *, owner_epoch: int | None = None, firestore_client: 
     deleted = _deleted_card(client, job, row if snapshot.exists else None)
     if deleted is None:
         return _hold(job, firestore_client)
-    if snapshot.exists and python_owns_finalization(row):
+    if not deleted and snapshot.exists and python_owns_finalization(row):
         # A listen connection can record under any ID its client names, also this one.
-        if not deleted and (not ours or store.claimed_elsewhere(client, job['uid'], job['merge_target_id'])):
-            _needs_a_person('target_kept')
+        if not ours or store.claimed_elsewhere(client, job['uid'], job['merge_target_id']):
             # The originals come back. The row and its sound stay for a person to look at.
             closed = store.finish_recovery(
                 job_id, job['lease_epoch'], failure_code='merge_target_unproven', firestore_client=firestore_client
             )
+            if closed:
+                _needs_a_person('target_kept')
             return 'target_kept' if closed else 'fenced'
         claim = store.TargetClaim(job_id)
         if not cleanup_failed_merge_target(job['uid'], job['merge_target_id'], job['conversation_ids'], claim=claim):
@@ -187,7 +196,8 @@ def reconcile(job_id: str, *, owner_epoch: int | None = None, firestore_client: 
 def _deleted_card(client: Any, job: dict, row: dict | None) -> bool | None:
     """Whether the owner deleted this job's merged card. None if a recording with its ID was deleted that may be another.
 
-    The mark takes the job's ID from the row it hides, so it still proves this once the row is gone.
+    The mark takes its proof from the row it hides, so the proof outlives the row. Older versions copy no job ID, but
+    their mark says that the card held merged recordings. A recording that listen started under this ID holds none.
     """
     from database import conversation_tombstones
 
@@ -195,13 +205,16 @@ def _deleted_card(client: Any, job: dict, row: dict | None) -> bool | None:
     mark = conversation_tombstones.deletion_of(client, owner, target)
     if mark is None:
         return False
-    proven = mark.get(name) == job['job_id'] and (row is None or row.get(name) == job['job_id'])
+    named, made_by = mark.get(name), (row or {}).get(name)
+    if named is None:
+        proven = mark.get('has_merged_sources') is True and made_by in (None, job['job_id'])
+    else:
+        proven = named == job['job_id'] and (row is None or made_by == named)
     return True if proven and not store.listen_session(client, owner, target) else None
 
 
 def _hold(job: dict, firestore_client: Any) -> str:
     """Neither delete the originals nor bring back speech the owner may have deleted."""
-    _needs_a_person('held')
     held = store.finish_recovery(
         job['job_id'],
         job['lease_epoch'],
@@ -209,10 +222,20 @@ def _hold(job: dict, firestore_client: Any) -> str:
         hold=True,
         firestore_client=firestore_client,
     )
+    if held:
+        _needs_a_person('held')
     return 'manual_recovery' if held else 'fenced'
 
 
+def remind(job_id: str, *, firestore_client: Any = None) -> str:
+    """Count a held merge again each day, so that its alert goes on until a person has ended it."""
+    if store.claim_reminder(job_id, firestore_client=firestore_client):
+        _needs_a_person('held')
+    return 'manual_recovery'
+
+
 def _needs_a_person(outcome: str) -> None:
+    NEEDS_PERSON.labels(outcome=outcome).inc()
     record_fallback(
         component='other', from_mode='conversation_merge', to_mode='manual_recovery', reason='other', outcome='degraded'
     )

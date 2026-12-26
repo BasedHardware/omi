@@ -360,6 +360,8 @@ def reconcile_listen_finalization_jobs(
 
                     if candidate.get(lifecycle.merge_jobs.store.LEFTOVERS):
                         lifecycle.merge_jobs.clean_leftovers(job_id, firestore_client=firestore_client)
+                    elif candidate.get('phase') == lifecycle.merge_jobs.store.HELD:
+                        lifecycle.merge_jobs.remind(job_id, firestore_client=firestore_client)
                     else:
                         lifecycle.merge_jobs.reconcile(job_id, firestore_client=firestore_client)
                     result['requeued'] += 1

@@ -200,9 +200,10 @@ def test_a_second_merge_of_the_same_recordings_is_untouched(cleanup):
 def test_the_sweep_sends_an_owed_job_to_its_cleanup(monkeypatch):
     from services import conversation_finalization as service
 
-    done, undone = MagicMock(), MagicMock()
+    done, undone, reminded = MagicMock(), MagicMock(), MagicMock()
     monkeypatch.setattr(merge_conversations_job, 'clean_leftovers', done)
     monkeypatch.setattr(merge_conversations_job, 'reconcile', undone)
+    monkeypatch.setattr(merge_conversations_job, 'remind', reminded)
     for name in (
         'replay_enabled',
         'is_listen_finalization_tasks_configured',
@@ -212,6 +213,7 @@ def test_the_sweep_sends_an_owed_job_to_its_cleanup(monkeypatch):
     monkeypatch.setattr(service, 'due_marker_sweep', MagicMock(remark_missing_due_markers=lambda **kw: {'remarked': 0}))
     monkeypatch.setattr(service, '_publish_job_metrics', MagicMock())
     found = [{'job_id': 'owed', 'kind': jobs.KIND, jobs.LEFTOVERS: True}, {'job_id': 'stuck', 'kind': jobs.KIND}]
+    found.append({'job_id': 'held', 'kind': jobs.KIND, 'phase': jobs.HELD})
     database = MagicMock(get_finalization_replay_candidates=lambda **kw: found)
     database.get_finalization_replay_oldest_overdue_age_seconds.return_value = 0.0
     database.recover_stranded_byok_jobs.return_value = {'blocked': 0, 'errors': 0}
@@ -219,6 +221,7 @@ def test_the_sweep_sends_an_owed_job_to_its_cleanup(monkeypatch):
     service.reconcile_listen_finalization_jobs(firestore_client='client')
     done.assert_called_once_with('owed', firestore_client='client')
     undone.assert_called_once_with('stuck', firestore_client='client')
+    reminded.assert_called_once_with('held', firestore_client='client')
 
 
 def test_the_merge_never_writes_over_a_row_it_did_not_make(monkeypatch):

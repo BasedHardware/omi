@@ -42,6 +42,7 @@ class LeftoverOutcome(StrEnum):
 
 
 OBJECTS = Counter('omi_conversation_merge_leftover_objects_total', 'Copies left by stopped merges', ['outcome'])
+OBJECTS.labels(outcome=LeftoverOutcome.FAILED)  # Starts at 0, so that the first failure counts as an increase.
 
 
 def _count(outcome: LeftoverOutcome, objects: int = 1) -> None:
