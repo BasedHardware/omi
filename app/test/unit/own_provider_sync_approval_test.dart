@@ -14,8 +14,10 @@ import 'package:omi/backend/schema/conversation.dart';
 import 'package:omi/l10n/app_localizations.dart';
 import 'package:omi/models/custom_stt_config.dart';
 import 'package:omi/models/stt_provider.dart';
+import 'package:omi/models/transcription_allowance.dart';
 import 'package:omi/pages/settings/sign_out.dart';
 import 'package:omi/providers/sync_provider.dart';
+import 'package:omi/services/capture/transcription_allowance_cache.dart';
 import 'package:omi/services/wals/local_wal_sync.dart';
 import 'package:omi/services/wals/own_provider_hold.dart';
 import 'package:omi/services/wals/sync_rate_limiter.dart';
@@ -169,6 +171,9 @@ void main() {
       });
       await tapSync(tester, p, answer);
       expect(uploads.toSet(), sent.toSet());
+      final approved = (await tester.runAsync(ledger.getAllWals))!.where(OwnProviderHold.approved);
+      expect(approved.map((w) => w.filePath), answer == 'Cancel' ? isEmpty : unorderedEquals(['own.bin', 'phone.bin']),
+          reason: 'only what the question named');
     });
   }
 
@@ -236,6 +241,50 @@ void main() {
     expect(uploads, ['tapped.bin']);
     expect(OwnProviderHold.holds(other), isTrue);
   });
+
+  test('a retry of one recording without a yes sends nothing; of one made with Omi, that one', () async {
+    await SharedPreferencesUtil().saveCustomSttConfig(_own);
+    final own = await rec('own.bin', at: _now());
+    await SharedPreferencesUtil().saveCustomSttConfig(CustomSttConfig.defaultConfig);
+    final omi = await rec('omi.bin', at: _now() - 3600, device: 'other');
+    final p = await loaded([own, omi]);
+    await p.syncWal(own);
+    expect(uploads, isEmpty);
+    await p.syncWal(omi);
+    expect(uploads, ['omi.bin']);
+  });
+
+  for (final saved in [true, false]) {
+    test('recordings picked for the cloud are sent, and only those (saved: $saved)', () async {
+      addTearDown(TranscriptionAllowanceCache.clear);
+      await SharedPreferencesUtil().saveCustomSttConfig(_own);
+      final at = _now();
+      await SharedPreferencesUtil().saveCustomSttConfig(CustomSttConfig.defaultConfig);
+      TranscriptionAllowanceCache.replace(
+          const TranscriptionAllowanceSnapshot(mode: 'managed', reason: 'support_credit', remainingSeconds: 3600),
+          now: DateTime.now());
+      Future<Wal> phone(String name) async =>
+          await rec(name, at: at, device: name, from: WalStorage.sdcard, phoneOnly: true)
+            ..ownProviderAt = at;
+      final picked = await phone('picked.bin'), other = await phone('other.bin');
+      var fails = !saved;
+      if (fails) {
+        ledger = LocalWalSyncImpl(CustodyListener(),
+            freeDiskBytes: () async => 1 << 40,
+            persistWals: (_) async {
+              if (fails) throw const FileSystemException('full');
+            });
+      }
+      ledger.testWals = [picked, other];
+      final review = ledger.reviewPhoneRecordings([picked])!;
+      expect(await ledger.confirmPhoneRecordings(review), saved);
+      fails = false;
+      expect((picked.onDeviceOnly, OwnProviderHold.holds(picked)), (!saved, !saved));
+      expect((other.onDeviceOnly, OwnProviderHold.holds(other)), (true, true));
+      await ledger.syncAll();
+      expect(uploads, saved ? ['picked.bin'] : isEmpty);
+    });
+  }
 
   test('own provider selected: a yes for one recording does not send an older Omi recording either', () async {
     final omi = await rec('omi.bin', at: _now() - 3600);

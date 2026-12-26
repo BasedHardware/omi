@@ -1072,7 +1072,8 @@ later mode switch never rewrites custody.
   phone-only
   (`OwnProviderPeriods.keepsOnPhone`), in `persistDeviceChunk` for every storage lane, unless a
   confirmed Sync named it. After a sign-in that does not have that choice it is not clear whose sound
-  it is, so it waits for a Sync like an own provider's (`OwnProviderHold`) and is not transcribed. Phone-captured on-device
+  it is, so it waits for a Sync like an own provider's (`OwnProviderHold`) and is not transcribed. Files
+  that native code saved in that time wait too (`OwnProviderPeriods.stampNative`). Phone-captured on-device
   audio is never released there.
 - The runner claims the WALs it is transcribing (`claimForOnDevice`), and re-checks custody before
   posting, so a manual Sync and the runner never both process the same audio.

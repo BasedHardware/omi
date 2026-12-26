@@ -5,7 +5,8 @@ part of 'preferences.dart';
 /// A recording gets its mark from here when it is saved on the phone ([stamp]). Rows saved before
 /// marks existed are matched by time ([covers]). On-device transcription is not such a period: its
 /// recordings carry `onDeviceOnly`. Only its end is kept, for sound still on a pendant
-/// ([keepsOnPhone]). A phone that never used either has neither.
+/// ([keepsOnPhone]) and for files without that flag ([stampNative]). Once another sign-in follows,
+/// it is a period without length. A phone that never used either has neither.
 abstract final class OwnProviderPeriods {
   static const key = 'ownProviderPeriods';
 
@@ -47,6 +48,18 @@ abstract final class OwnProviderPeriods {
     if (pendant != null) return end != null && _recordedAfter(end, start, pendant) ? 0 : _nowSeconds();
     final after = end != null && start >= end && start <= _nowSeconds();
     return after || !covers(start, seconds) ? 0 : (start > 0 ? start : 1);
+  }
+
+  /// The mark for a file that native code saved (a watch copy, an old batch file): it does not say
+  /// that the phone transcribed then. When that began is not known, so all from before its end waits.
+  static int stampNative(int start, int seconds) {
+    final mark = stamp(start, seconds);
+    final phone = switch (_phoneEnded) {
+      null => _periods.any((p) => p.$1 == p.$2 && start < p.$2!),
+      0 => true,
+      final ended => start < _past(ended),
+    };
+    return mark == 0 && phone ? max(start, 1) : mark;
   }
 
   static bool _recordedAfter(int end, int start, String pendant) =>
@@ -137,8 +150,15 @@ abstract final class OwnProviderPeriods {
   }
 
   /// Brings the periods in line with the saved choice. Signed out, nobody has chosen Omi yet: a
-  /// period runs until the next account signs in.
-  static Future<void> _follow(SharedPreferencesUtil prefs, {int? start, bool sameAccount = false}) async {
+  /// period runs until the next account signs in ([signIn]).
+  static Future<void> _follow(SharedPreferencesUtil prefs,
+      {int? start, bool sameAccount = false, bool signIn = false}) async {
+    // Whoever ended on-device transcription before the sign-out, its sound is not this sign-in's.
+    if (_phoneEnded case final ended? when signIn && ended > 0) {
+      final kept = _addPhoneEnd(ended);
+      await _storePhone(null);
+      await kept;
+    }
     final config = prefs.customSttConfig, now = _nowSeconds();
     final begun = _begin(config, start ?? now);
     if (prefs.uid.isNotEmpty) await _endUnless(config, now, sameAccount: sameAccount);
@@ -151,7 +171,7 @@ abstract final class OwnProviderPeriods {
       _endNoticed = now + 1;
       // After a sign-in it is not clear whose sound the pendant still has. Transcribed here, its text
       // would go to this account, so it waits like sound from an own provider's period.
-      final ended = sameAccount ? null : _store([..._periods, (end, end)]);
+      final ended = sameAccount ? null : _addPhoneEnd(end);
       await _storePhone(sameAccount ? end : null);
       await ended;
     }
@@ -160,6 +180,13 @@ abstract final class OwnProviderPeriods {
     final start = _periods.last.$1;
     // A start after the end was written while the phone clock ran ahead: the real one is not known.
     await _store([..._periods.take(_periods.length - 1), (start < end ? start : 0, end)]);
+  }
+
+  /// The end of on-device transcription as a period, before one that is open or ended later.
+  static Future<void> _addPhoneEnd(int end) {
+    final later = _periods.isNotEmpty && (_periods.last.$2 ?? end + 1) > end ? 1 : 0;
+    final at = _periods.length - later;
+    return _store([..._periods.take(at), (end, end), ..._periods.skip(at)]);
   }
 
   static Future<void> _storePhone(int? ended) async {

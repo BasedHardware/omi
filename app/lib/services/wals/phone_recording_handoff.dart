@@ -32,7 +32,9 @@ extension _PhoneRecordingHandoff on LocalWalSyncImpl {
 
   /// One transition for all explicit phone-to-cloud actions. Keep the rows
   /// unavailable to both runners until the ledger has acknowledged the write.
-  Future<int> _releasePhoneRows(Iterable<Wal> candidates, int generation, {bool Function()? validate}) async {
+  /// [approve]: the user picked exactly these rows, which is also the yes [OwnProviderHold] waits for.
+  Future<int> _releasePhoneRows(Iterable<Wal> candidates, int generation,
+      {bool Function()? validate, bool approve = false}) async {
     if (!_isCurrent(generation)) return 0;
     final owner = _currentWalOwnerUid();
     final selected = {
@@ -40,7 +42,7 @@ extension _PhoneRecordingHandoff on LocalWalSyncImpl {
         if (validate != null || !_claimedForOnDevice(w)) w: w.processing
     };
     if (selected.isEmpty) return 0;
-    final before = <Wal, ({bool? captured, bool kept, int retries, String? reclaimedJobId})>{};
+    final before = <Wal, ({bool? captured, bool kept, int retries, String? reclaimedJobId, int? approval})>{};
 
     bool prepare() {
       if (owner != _currentWalOwnerUid() || validate?.call() == false) return false;
@@ -55,6 +57,7 @@ extension _PhoneRecordingHandoff on LocalWalSyncImpl {
           kept: w.keptForAllowance,
           retries: w.retryCount,
           reclaimedJobId: w.reclaimedServerJobId,
+          approval: w.syncApproval,
         );
         w.stageCloudRelease();
         if (selected[w] == WalProcessing.phoneDrain) w.capturedOnDeviceOnly = false;
@@ -64,6 +67,7 @@ extension _PhoneRecordingHandoff on LocalWalSyncImpl {
           w.retryCount = 0;
         }
       }
+      if (approve) OwnProviderHold.approve(selected.keys);
       return true;
     }
 
@@ -75,6 +79,7 @@ extension _PhoneRecordingHandoff on LocalWalSyncImpl {
           w.keptForAllowance = entry.value.kept;
           w.retryCount = entry.value.retries;
           w.reclaimedServerJobId = entry.value.reclaimedJobId;
+          w.syncApproval = entry.value.approval;
         }
         w.finishCloudRelease(saved: saved);
       }

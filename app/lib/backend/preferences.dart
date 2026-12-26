@@ -610,8 +610,9 @@ class SharedPreferencesUtil {
   bool get pendantStorageAlmostFull => getBool('pendantStorageAlmostFull');
 
   set uid(String value) {
+    final signIn = value != uid;
     saveString('uid', value);
-    unawaited(OwnProviderPeriods._follow(this));
+    unawaited(OwnProviderPeriods._follow(this, signIn: signIn));
   }
 
   String get uid => getString('uid');

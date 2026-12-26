@@ -367,18 +367,21 @@ void main() {
       final now = DateTime.now().millisecondsSinceEpoch ~/ 1000;
       SharedPreferences.setMockInitialValues({OwnProviderPeriods.key: '[[0,${now - 3600}]]', 'uid': 'owner'});
       await SharedPreferencesUtil.init();
-      Future<void> look(int unread) async {
+      Future<void> look(int unread, {bool live = false}) async {
         final ring = _RingModel(readSeq: 8, writeSeq: 8 + unread);
-        final custody = newCustody(trustAll: true);
-        await custody.beginConnection('pendant-1', ring.epoch, ring.info, effectiveCaps: 0x0F);
+        final custody = live ? await liveRun(ring, 8, 8 + unread, durable: true) : newCustody(trustAll: true);
+        if (!live) await custody.beginConnection('pendant-1', ring.epoch, ring.info, effectiveCaps: 0x0F);
         final sync = syncFor(ring, _FakeLocalSync(), ringWal(ring), custody: custody)
           ..testWals = []
           ..independentDiscovery = independent;
         await sync.refreshWalsFromDevice();
+        await custody.flush(); // the next look writes the same file
       }
 
-      await look(2);
-      expect(OwnProviderPeriods.stamp(now - 7200, 60, pendant: 'pendant-1'), greaterThan(0));
+      for (final live in [false, true]) {
+        await look(2, live: live);
+        expect(OwnProviderPeriods.stamp(now - 7200, 60, pendant: 'pendant-1'), greaterThan(0));
+      }
       await look(0);
       expect(OwnProviderPeriods.stamp(now - 7200, 60, pendant: 'pendant-1'), 0);
       SharedPreferences.setMockInitialValues({});

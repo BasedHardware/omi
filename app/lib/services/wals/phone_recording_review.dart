@@ -157,7 +157,7 @@ extension PhoneRecordingRecovery on LocalWalSyncImpl {
         final name = w.filePath;
         if (name == null || await File(path.join(directory.path, path.basename(name))).length() <= 0) return false;
       }
-      final released = await _releasePhoneRows(rows.keys, review._generation, validate: () {
+      final released = await _releasePhoneRows(rows.keys, review._generation, approve: true, validate: () {
         if (!current()) return false;
         final eligible = _reviewable(review._owner).toSet();
         return rows.entries.every((e) => eligible.contains(e.key) && e.key.persistentFingerprint == e.value);

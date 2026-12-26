@@ -4353,12 +4353,13 @@ void main() {
     for (var i = 0; i < 5; i++) {
       await audio(name(now - i));
     }
+    await audio(name(now - 7200));
     final events = <Map<String, Object?>>[];
     final sync = await ledger(events: events);
     await sync.recoverOrphanAudio();
-    final adopted = sync.testWals.where((w) => w.recoveredOrphan);
-    expect(adopted.length, 5);
-    expect(adopted.map((w) => w.ownProviderAt), everyElement(0), reason: 'recorded with Omi');
+    final adopted = {for (final w in sync.testWals.where((w) => w.recoveredOrphan)) w.timerStart: w.ownProviderAt};
+    expect(adopted, {for (var i = 0; i < 5; i++) now - i: 0, now - 7200: now - 7200},
+        reason: 'five recorded with Omi, one with the own provider');
     expect((events.single['counts'] as Map)['pressureCap'] ?? 0, 0);
   });
 

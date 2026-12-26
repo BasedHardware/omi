@@ -15,8 +15,11 @@ import 'package:omi/models/custom_stt_config.dart';
 import 'package:omi/models/stt_provider.dart';
 import 'package:omi/pages/settings/sign_out.dart';
 import 'package:omi/providers/sync_provider.dart';
+import 'package:omi/providers/usage_provider.dart';
+import 'package:omi/services/capture/phone_transcription_choice.dart';
 import 'package:omi/services/wals/deleted_account_uids.dart';
 import 'package:omi/services/wals/local_wal_sync.dart';
+import 'package:omi/services/wals/native_recording_intake.dart';
 import 'package:omi/services/wals/own_provider_hold.dart';
 import 'package:omi/services/wals/sync_rate_limiter.dart';
 import 'package:omi/services/wals/sync_upload_gate.dart';
@@ -34,7 +37,8 @@ import '../support/custody_test_helpers.dart';
 const _own = CustomSttConfig(provider: SttProvider.deepgramLive, apiKey: 'k');
 const _onPhone = CustomSttConfig(provider: SttProvider.onDeviceWhisper);
 
-int _now() => DateTime.now().millisecondsSinceEpoch ~/ 1000;
+// The app's clock: in a widget test it stands still, so the real time would run ahead of it.
+int _now() => clock.now().millisecondsSinceEpoch ~/ 1000;
 
 void main() {
   late Directory dir;
@@ -386,6 +390,141 @@ void main() {
         expect(uploads.toSet(), {dated.filePath, afterEmpty.filePath});
       });
     }
+
+    for (final next in ['owner', 'second']) {
+      for (final (name, choose) in [
+        ('chosen by hand', () => SharedPreferencesUtil().saveCustomSttConfig(_onPhone)),
+        ('chosen on a free plan', () => PhoneTranscriptionChoice.adopt(_onPhone, SharedPreferencesUtil())),
+        (
+          'already left for Omi',
+          () async {
+            await SharedPreferencesUtil().saveCustomSttConfig(_onPhone);
+            await SharedPreferencesUtil().saveCustomSttConfig(CustomSttConfig.defaultConfig);
+          }
+        ),
+      ]) {
+        test('"This phone" $name, sign-out, sign-in as $next: the sound on the pendant waits', () async {
+          await choose();
+          final at = _now() - 600;
+          // The order of a sign-out: the providers first, then the preferences.
+          UsageProvider().clearUserData();
+          await Future<void>.delayed(const Duration(milliseconds: 50));
+          await clearPreferencesForSignOut();
+          await SharedPreferencesUtil.init(); // a restart before the sign-in
+          SharedPreferencesUtil().uid = next;
+          for (final restarted in [false, true]) {
+            if (restarted) await SharedPreferencesUtil.init();
+            final wal = await fromPendant(at);
+            expect(wal.processing, WalProcessing.cloud, reason: 'not transcribed for this sign-in');
+            await automaticPass([wal]);
+            expect(uploads, isEmpty);
+          }
+        });
+      }
+    }
+
+    test('on Omi again, a restart of the same account still transcribes that sound on the phone', () async {
+      await SharedPreferencesUtil().saveCustomSttConfig(_onPhone);
+      final at = _now() - 600;
+      await SharedPreferencesUtil().saveCustomSttConfig(CustomSttConfig.defaultConfig);
+      await SharedPreferencesUtil.init();
+      SharedPreferencesUtil().uid = 'owner';
+      expect((await fromPendant(at)).processing, WalProcessing.phoneDrain);
+    });
+
+    test('an own provider chosen after "This phone" and still on: the end of "This phone" does not end it', () async {
+      await SharedPreferencesUtil().saveCustomSttConfig(_onPhone);
+      await SharedPreferencesUtil().saveCustomSttConfig(_own);
+      SharedPreferencesUtil().uid = 'second';
+      expect(OwnProviderPeriods.isOpen, isTrue);
+    });
+
+    /// A file that native code saved, taken in by the real scan. The watch names the owner in a receipt.
+    Future<Wal> nativeFile(LocalWalSyncImpl sync, int at, {required bool watch}) async {
+      final session = 'a' * 32;
+      final file = watch
+          ? 'audio_omibatchwatch${session}s0_pcm16_16000_1_fs160_$at.bin'
+          : 'audio_omibatchlimitless_opus_fs320_16000_1_fs320_$at.bin';
+      await File('${dir.path}/$file').writeAsBytes([
+        for (var i = 0; i < 50; i++) ...[1, 0, 0, 0, 7]
+      ]);
+      if (watch) {
+        final receipt = await File('${dir.path}/.watch-receipts/$file').create(recursive: true);
+        await receipt.writeAsString(jsonEncode({
+          'metadata': {'version': 1, 'sessionID': session, 'segment': 0, 'startedAt': at, 'ownerUID': 'owner'},
+          'digest': 'a' * 64,
+        }));
+      }
+      await NativeRecordingIntake(sync, directory: () async => dir, dedupeOff: () async => true).scan();
+      return sync.nativeWalForFileName(file)!;
+    }
+
+    for (final watch in [true, false]) {
+      for (final choice in [_own, _onPhone]) {
+        for (final signOut in [true, false]) {
+          for (final savedBefore in [true, false]) {
+            test(
+                '${watch ? 'watch' : 'old batch'} file, ${choice.provider.name}, then ${signOut ? 'a sign-out' : 'Omi'}, '
+                'taken in ${savedBefore ? 'before' : 'after'}: it waits, a later one uploads', () async {
+              final sync = await ledger();
+              await sync.loadForOnDeviceWorker();
+              final at = _now();
+              await SharedPreferencesUtil().saveCustomSttConfig(choice);
+              final before = savedBefore ? await nativeFile(sync, at, watch: watch) : null;
+              await (signOut
+                  ? signOutAndIn('owner')
+                  : SharedPreferencesUtil().saveCustomSttConfig(CustomSttConfig.defaultConfig));
+              final wal = before ?? await nativeFile(sync, at, watch: watch);
+              await Future<void>.delayed(const Duration(milliseconds: 2100)); // periods count in seconds
+              final later = await nativeFile(sync, _now(), watch: watch);
+              await automaticPass([wal, later]);
+              expect(uploads, [later.filePath]);
+            });
+          }
+        }
+      }
+    }
+
+    test('someone who always used Omi: a watch file uploads', () async {
+      final sync = await ledger();
+      await sync.loadForOnDeviceWorker();
+      final wal = await nativeFile(sync, _now() - 60, watch: true);
+      await automaticPass([wal]);
+      expect(uploads, [wal.filePath]);
+    });
+
+    test('a yes covers neither pendant sound recorded after it nor another account', () async {
+      await SharedPreferencesUtil().saveCustomSttConfig(_own);
+      OwnProviderHold.approve(const [], pendant: true);
+      expect(OwnProviderHold.holds(await fromPendant(_now() - 60)), isFalse);
+      expect(OwnProviderHold.holds(await fromPendant(_now() + 5)), isTrue);
+      await signOutAndIn('second');
+      expect(OwnProviderHold.holds(await fromPendant(_now() - 60)), isTrue);
+      OwnProviderHold.approve(const []); // the second account's yes names no pendant
+      expect(OwnProviderHold.holds(await fromPendant(_now() - 60)), isTrue);
+    });
+
+    test('a live recording saved after the choice changed keeps the time it was recorded in', () async {
+      Wal live(String device) => Wal(
+          timerStart: _now(),
+          codec: BleAudioCodec.opus,
+          seconds: 60,
+          status: WalStatus.miss,
+          storage: WalStorage.mem,
+          device: device,
+          ownerUid: 'owner',
+          data: List.generate(3000, (_) => [0, 0, 0, 1, 2, 3]));
+      await SharedPreferencesUtil().saveCustomSttConfig(_own);
+      final own = live('omi');
+      final sync = await ledger()
+        ..testWals = [own];
+      await SharedPreferencesUtil().saveCustomSttConfig(CustomSttConfig.defaultConfig);
+      await sync.syncAll();
+      expect(own.storage, WalStorage.disk);
+      expect(own.ownProviderAt, greaterThan(0));
+      await sync.syncAll();
+      expect(uploads, isEmpty);
+    });
 
     test('an update while "This phone" is selected covers the sound on the pendant too', () async {
       SharedPreferences.setMockInitialValues({

@@ -1286,6 +1286,7 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
     for (final w in _wals) {
       failures.consider(w);
       if (w.holdForUser || w.status != WalStatus.miss || w.storage != WalStorage.disk) continue;
+      if (!w.onDeviceOnly && OwnProviderHold.holds(w)) continue; // Waits for a tap, by design.
       if (walAudioSeconds(w) > 0 && w.timerStart > 0 && w.timerStart + w.seconds <= cutoff) stale.add(w);
     }
     unawaited(_backlogTelemetry.localFailures(failures, now));
