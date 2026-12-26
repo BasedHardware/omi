@@ -56,6 +56,8 @@
 * [`action_items_opml.md`](action_items_opml.md) — convert an action-item JSON export to OPML 2.0 for OmniFocus, Workflowy, and Logseq.
 * [`goals_markdown.md`](goals_markdown.md) — export goals and milestones to structured
   Markdown checklist trees for Obsidian & Notion.
+* [`goals_sqlite.md`](goals_sqlite.md) — export goals and habit progress to a
+  SQLite database for SQL queries, progress metrics, and multi-page merges.
 * [`memories_markdown.pt.md`](memories_markdown.pt.md) — exportar memórias e conhecimento do Omi para Markdown (Portuguese recipe).
 * [`quickstart.th.md`](quickstart.th.md) — คู่มือเริ่มต้นใช้งาน omi-cli
   ฉบับภาษาไทย (Thai Quickstart).
