@@ -13,7 +13,7 @@ a recording of its time or the card, and when the hold lapses, a day later.
 from datetime import datetime
 
 from database.conversations_v3 import HELD_WHOLE, HOLD_REFUSED, SIZE_HELD, head_set_aside_filters
-from utils.conversations.v3 import locked_append, planner, policy, receipt_copy, replaced_text, sync_repeats
+from utils.conversations.v3 import locked_append, planner, policy, receipt_copy, sync_repeats
 
 _QUIET = policy.TRANSCRIPT_WAIT
 
@@ -34,19 +34,18 @@ def split(window, card, rebuilt, recordings):
     """(owed recordings that feed ``card``, the new lines outside its audio) for the window that continues it.
 
     New is what the refused rebuild (``rebuilt``) added (``planner.append_dedupe``): never a line whose words another
-    line shows (``replaced_text`` included), nor one its quality guards left out, which no later rebuild would show
-    either. New speech inside the card's claimed audio belongs to it, because only it can play that audio. So does the
-    End the card does not have yet, and everything in a card whose last transcript has now landed: its notes are still
-    owed. Other new speech gets its own card, as it does when an ordinary closed card overflows (``locked_append``). A
-    rebuild never changes the lines a closed card already shows."""
+    line shows, nor one its quality guards left out, which no later rebuild would show either. New speech inside the
+    card's claimed audio belongs to it, because only it can play that audio. So does the End the card does not have
+    yet, and everything in a card whose last transcript has now landed: its notes are still owed. Other new speech gets
+    its own card, as it does when an ordinary closed card overflows (``locked_append``). A rebuild never changes the
+    lines a closed card already shows."""
     lines, origin = window['lines'], card['started_at']
     on_card = planner.append_dedupe(sync_repeats.stored_segments(card, lines, recordings), lines, recordings)
     kept = {segment.get('id') for segment in rebuilt['transcript_segments']}
-    repeated = replaced_text.repeats([card], recordings).get(card['id'], frozenset())
 
     def new(line):
         sid = line['segment'].get('id')
-        if line.get(sync_repeats.HIDDEN) or (sid and sid not in kept) or replaced_text.key(line) in repeated:
+        if line.get(sync_repeats.HIDDEN) or (sid and sid not in kept):
             return False
         start, end = ((line[side] - origin).total_seconds() for side in ('start', 'end'))
         return not on_card({**line['segment'], 'start': start, 'end': end}, line)

@@ -227,7 +227,7 @@ async def test_a_pass_logs_one_line_of_counts_for_a_card(world, caplog):
     logged = [r.getMessage() for r in caplog.records if 'v3_replaced_text_once' in r.getMessage()]
     assert logged == [f'event=v3_replaced_text_once hidden={len(server(said, 9))}']
     caplog.clear()
-    replaced_text.report(frozenset())
+    replaced_text.report(0)
     assert not caplog.records
 
 
@@ -394,6 +394,36 @@ async def test_a_card_its_owner_deleted_does_not_come_back(world, shift):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize('after, shown', [(1.5, []), (9.0, ['no'])])
+async def test_a_short_answer_after_a_deleted_card_is_new_speech(world, after, shown):
+    """The deleted card ends with a "no". One word nine seconds later is not that one."""
+    cid = await world.publish(heard('old', (0, 4, KITCHEN), (5, 5.4, 'no')))
+    world.strict.rows[path(cid)].update(deleted=True, deleted_at=world.now)
+    world.record(heard('new', (0, 4, KITCHEN), (5 + after, 5.4 + after, 'no')))
+    await world.go()
+    assert world.words() == shown
+
+
+@pytest.mark.asyncio
+async def test_a_line_the_open_card_shows_stays_there(world):
+    """The deleted card ended with the same words seven seconds before. The open one keeps its own line."""
+    thanks, others = 'okay thank you', phone(*texts(11), step=60.0, at=14.0)
+    first = heard('old', (0, 4, KITCHEN), (5, 5.8, thanks))
+    world.now = T0 + timedelta(seconds=20)
+    world.record(first)
+    await world.go(after=timedelta(seconds=640))
+    world.strict.rows[path(world.card())].update(deleted=True, deleted_at=world.now)
+    world.record([*first, segment('ok', 12, 12.8, thanks), *others], status='in_progress')
+    assert await world.go(after=timedelta(seconds=20)) == 'committed'
+    said = [thanks, *(line['text'] for line in others)]
+    assert [s['text'] for s in world.lines(world.card())] == said
+    new = [*heard('new', (0, 4, KITCHEN), (12, 12.8, thanks)), *server(others)]
+    world.record(new, status='in_progress')
+    assert await world.go(after=timedelta(seconds=20)) == 'committed'
+    assert [s['text'] for s in world.lines(world.card())] == said
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize('edge', ['wider', 'later', 'a day late'])
 async def test_a_line_across_the_edge_of_the_card_makes_no_second_card(world, edge):
     """The server times the last words after the card's end. They are on the card, so they stay with it."""
@@ -435,7 +465,7 @@ def lines_of(rid, segments):
 def added(card, *recordings):
     """The new lines the card gains or gives away: neither it nor its own append check shows them."""
     row = card if isinstance(card, dict) else card_of(card)
-    rows = {f'r{i}': recording_of(f'r{i}', lines) for i, lines in enumerate(recordings)}
+    rows = {f'r{i}': r if isinstance(r, dict) else recording_of(f'r{i}', r) for i, r in enumerate(recordings)}
     window = {'lines': [line for rid, r in rows.items() for line in lines_of(rid, r['transcript_segments'])]}
     held, late = locked_append.split(window, row, rows)
     assert len(held) + len(late) == len(window['lines'])
@@ -527,6 +557,7 @@ def test_a_short_line_is_left_out_where_the_card_has_the_same_line():
         (-2.1, -2.1, ['new0']),
         (0, 2.4, ['new0']),  # only the last word is too far away
         (-2.4, 0, ['new0']),  # only the first one is
+        (0, 0, []),
     ],
 )
 def test_the_words_must_stand_at_the_same_moment(start, end, shown):
@@ -555,6 +586,78 @@ def test_a_line_the_cards_own_check_leaves_out_uses_up_its_words_first():
     said = speech(9)
     card = heard('old', (0, 9, ' '.join(said)), (20, 24, END))
     assert added(card, heard('new', (6, 9, ' '.join(said)), (0, 6, ' '.join(said[:6])), (20, 24, END))) == ['new1']
+
+
+CALL = 'please call the doctor before lunch'
+
+
+@pytest.mark.parametrize('twice', ['one recording', 'no claim yet', 'no id', 'split', 'corrected to'])
+def test_every_line_the_cards_own_check_leaves_out_uses_up_its_words_first(twice):
+    """The sentence was said twice and the phone heard it once. The card's own check leaves the second one out, also when
+    it is of a recording the card does not claim yet, has no id, repeats a line the final pass split, or says what the
+    owner corrected the line to. So the first one is shown."""
+    stored = segment('said', 4.1, 6.5, CALL)
+    joined, again = segment('joined', 0, 6.5, f'{KITCHEN} {CALL}'), segment('again', 7.5, 9.9, CALL)
+    pieces, others = [stored], []
+    if twice == 'split':
+        rest = segment(split_segment_id('said', 1), 4.9, 6.5, 'the doctor before lunch')
+        pieces = [segment('said', 4.1, 4.9, 'please call'), rest]
+    if twice == 'corrected to':
+        pieces = [{**stored, 'text': 'call Doctor Corby', 'original_text': CALL}]
+        again['text'] = 'call Doctor Corby'
+    if twice == 'no claim yet':
+        others = [{**recording_of('r1', [again]), 'claims': []}]
+    if twice == 'no id':
+        again['id'] = None
+    card = [segment('old', 0, 4, KITCHEN), *pieces, segment('end', 20, 24, END)]
+    new = [joined, *([] if others else [again]), segment('last', 20, 24, END)]
+    assert added(card, new, *others) == ['joined']
+    # Said once, it is on the card already.
+    assert added(card, [joined, segment('last', 20, 24, END)]) == []
+
+
+@pytest.mark.asyncio
+async def test_a_second_recording_with_the_same_words_changes_nothing_on_the_next_pass(world):
+    await world.publish(heard('old', (0, 4, KITCHEN), (4.1, 6.5, CALL), (60, 64, END)))
+    first = heard('a', (0, 6.5, f'{KITCHEN} {CALL}'), (60, 64, END))
+    second = heard('b', (0, 2.4, CALL), (3, 5, 'i will do it right after this'))
+    seen = []
+    for _ in range(3):
+        world.record(first)
+        world.record(second, rid='b', at=T0 + timedelta(seconds=8))
+        await world.go()
+        seen.append(sorted(world.words()))
+    assert seen[0] == seen[1] == seen[2]
+    assert ' '.join(s['text'] for s in world.lines(world.card())).count(CALL) == 2
+
+
+def test_a_line_whose_id_names_two_lines_is_shown():
+    """Leaving out the one the card shows would leave out the other one as well."""
+    card = heard('old', (0, 4, KITCHEN), (10, 14, f'{CALL} with all the new papers'), (20, 24, END))
+    rent = segment('new', 6, 8, 'the rent is nine hundred dollars')
+    new = [rent, segment('new', 10, 12, CALL), segment('last', 20, 24, END)]
+    assert added(card, new) == ['new', 'new']
+    assert added(card, new[1:]) == []
+
+
+@pytest.mark.asyncio
+async def test_a_line_stays_when_a_guard_takes_the_stored_one_away(world):
+    """The card turns out to be almost all English, so the guards leave out the few stored Japanese words. The new line
+    that repeats them is then shown, and with it nothing is lost."""
+    other = {'is_user': False, 'speaker': 'SPEAKER_01', 'speaker_id': 1, 'speaker_identity_status': 'not_user'}
+    first, second = WAKARI[:3], WAKARI[3:]
+    japanese = [{**s, **other} for s in heard('ja', (10, 12.5, first), (12.5, 15, second))]
+    await world.publish([segment('p', 0, 1, 'hello'), *japanese], language='en')
+    english = heard(
+        'new', (0, 1, 'hello'), (2, 6, KITCHEN), (6, 9.5, END), (16, 20, 'the rent is nine hundred dollars')
+    )
+    whole = {**segment('whole', 10.4, 14.3, WAKARI), **other}
+    loop = [{**s, **other} for s in heard('tv', *((at, at + 0.8, 'turn it up now please') for at in (6.1, 7.1, 8.1)))]
+    world.record([*english[:3], whole, english[3], *loop], language='en')
+    assert await world.go() == 'committed'
+    shown = [s['text'] for row in world.cards() for s in world.lines(row['id'])]
+    assert WAKARI in shown and {KITCHEN, END, 'the rent is nine hundred dollars'} <= set(shown)
+    assert shown.count('turn it up now please') == 1  # the guards still have their say
 
 
 @pytest.mark.parametrize('pause', [0.2, 1.4, 1.9, 6.0])
@@ -632,13 +735,11 @@ def test_only_a_recording_of_the_card_replaces_its_text():
 
 
 def test_only_a_new_line_with_an_id_is_left_out():
-    """One that is on the card already, or that has no id to name it by, uses up nothing."""
+    """Nothing can name one without."""
     said = ' '.join(speech(12))
-    (old, kept), new = heard('old', (0, 4.8, said), (0, 4.8, said)), heard('new', (0.5, 5.3, said))
-    found = replaced_text.repeats([card_of([old, kept])], {'r': recording_of('r', [kept, *new])})
-    assert found == {'card': {('r', 'new0')}}
-    recording = recording_of('r', [{**new[0], 'id': None}])
-    assert replaced_text.repeats([card_of([old])], {'r': recording}) == {}
+    card, new = card_of(heard('old', (0, 4.8, said))), heard('new', (0.5, 5.3, said))
+    assert replaced_text.repeats([card], {'r': recording_of('r', new)}) == {'card': {('r', 'new0')}}
+    assert replaced_text.repeats([card], {'r': recording_of('r', [{**new[0], 'id': None}])}) == {}
 
 
 def test_a_line_the_recording_still_holds_answers_for_nothing():
@@ -649,7 +750,7 @@ def test_a_line_the_recording_still_holds_answers_for_nothing():
         segment('one', 0, 2.4, ' '.join(words[:6])),
         segment(split_segment_id('one', 1), 2.4, 4.8, ' '.join(words[6:])),
     ]
-    again = segment('two', 2.6, 7.4, ' '.join(words[6:]))
+    again = segment('two', 2.6, 5.2, ' '.join(words[6:]))
     for card in ([line], pieces):
         assert replaced_text.repeats([card_of(card)], {'r': recording_of('r', [line, again])}) == {}
 
@@ -684,7 +785,9 @@ async def test_speech_beside_a_card_that_cannot_grow_repeats_no_line_of_it(world
     before = deepcopy(world.lines(cid))
     if missed:  # these can only stay owed: the audio inside the card is the card's
         whole.insert(2, segment('missed', 15, 19, ' '.join(speech(missed, seed=2))))
-    world.record(server([*whole, *phone(later, at=40.0, name='later')]))
+    # The server times the card's last words after its end.
+    missing = [whole.pop(2)] if missed else []
+    world.record([*server(whole, 6, shift=1.2), *missing, *server(phone(later, at=40.0, name='later'), name='late')])
     assert await world.go() == 'committed'
     assert world.lines(cid) == before and len(world.cards()) == 2
     assert sorted(world.words()) == sorted(' '.join([*said, later]).split())
@@ -700,8 +803,9 @@ def test_both_ways_to_split_a_full_card_give_away_the_same_lines():
         {'conversation_id': 'card', 'start': T0 + timedelta(seconds=i), 'end': T0 + timedelta(seconds=i + 1)}
         for i in range(17)
     ]
-    window = {'lines': lines_of('r', new)}
-    rebuilt = {'transcript_segments': [*card['transcript_segments'], *new]}
+    window = {'lines': lines_of('r', new), 'title': 'Talk', 'kind': 'conversation', 'finished': True}
+    window.update(line='', emoji='💬', sections=[], people=[])
+    rebuilt = planner.build('synthetic', window, recordings, row_of('card', card['transcript_segments']))
     late = locked_append.split(window, card, recordings)[1]
     assert late == full_card.split(window, card, rebuilt, recordings)[1]
     assert [line['segment']['id'] for line in late] == ['new2']
@@ -722,3 +826,16 @@ def test_an_open_card_is_rebuilt_from_the_whole_new_text():
         [window], {'card': card}, {'r': recording}, now=T0 + HOUR, protect_provisional=True, held=['card']
     )
     assert [[line['text'] for line in w['lines']] for w in windows] == [[KITCHEN]]
+
+
+@pytest.mark.asyncio
+async def test_an_open_card_shows_the_new_text_only(world):
+    said = phone(*texts(11), step=60.0)
+    world.now = T0 + timedelta(seconds=620)
+    world.record(said, status='in_progress')
+    assert await world.go(after=timedelta(seconds=20)) == 'committed'
+    assert planner.is_unlocked(world.strict.rows[path(world.card())])
+    new = server(said, 6)
+    world.record(new, status='in_progress')
+    assert await world.go(after=timedelta(seconds=20)) == 'committed'
+    assert [s['id'] for s in world.lines(world.card())] == [s['id'] for s in new]

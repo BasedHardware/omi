@@ -11,10 +11,13 @@ card's stored lines that no loaded recording holds any more, in the time a recor
 is left out only when all of these hold:
 
 - all its words stand there in a row, also across line breaks;
-- its first and its last word are at most ``NEAR`` away in recorded time (for a deleted card ``sync_repeats.WINDOW``);
+- its first and its last word are at most ``NEAR`` away in recorded time (six words or more of a deleted card:
+  ``sync_repeats.WINDOW``). The words between them have no times of their own;
 - they are at least ``sync_repeats.MIN_REPEAT_WORDS`` words, or whole stored lines: a "don't" or a "yes" inside another
   sentence proves nothing;
-- no other new line was left out for the same stored words. A sentence said twice stays twice.
+- no other new line was left out for the same stored words, neither here nor by ``planner.present_in``. That older check
+  uses up its words first, whichever recording its line is from.
+- the card then still shows every stored line: ``planner.build`` shows all new lines where a quality guard took one.
 
 In doubt the words show twice: one other word, a missed one or a clock that is off, and the new line is added whole, as
 before this rule. A line is never cut, and no wording is taken for another one. Stored lines are never changed or
@@ -23,13 +26,14 @@ correction. Only the stored card and its recordings decide.
 """
 
 import logging
-from collections.abc import Iterable, Mapping
+from collections import Counter
+from collections.abc import Iterable, Mapping, Sequence
 from datetime import datetime, timedelta
 from difflib import SequenceMatcher
 from typing import Any, NamedTuple
 
 from config.refactor_modes import default_on
-from utils.conversations.final_pass_split import expand_split
+from utils.conversations.final_pass_split import expand_split, unsplit_lines
 from utils.conversations.v3 import sync_repeats
 from utils.conversations.v3.sync_repeats import (
     _MIN_REPEAT_WEIGHT,  # pyright: ignore[reportPrivateUsage] -- one definition of a repeat
@@ -57,10 +61,25 @@ def key(line: Mapping[str, Any]) -> tuple[Any, Any]:
     return line['conversation_id'], line['segment'].get('id')
 
 
-def report(hidden: Hidden) -> None:
+def report(hidden: int) -> None:
     """One line per card a pass writes, with the count only."""
     if hidden:
-        logger.info('event=v3_replaced_text_once hidden=%d', len(hidden))
+        logger.info('event=v3_replaced_text_once hidden=%d', hidden)
+
+
+def as_heard(segment: Mapping[str, Any]) -> Mapping[str, Any]:
+    """The line with the words it was heard with. A loaded card shows its corrected lines corrected."""
+    heard = segment.get('original_text')
+    return segment if heard is None else {**segment, 'text': heard}
+
+
+def compared(stored: Sequence[Mapping[str, Any]]) -> list[Mapping[str, Any]]:
+    """Every text of a card's stored lines that ``planner.present_in`` compares a new line with."""
+    corrected = [s for s in stored if s.get('original_text') not in (None, s.get('text'))]
+    heard = [as_heard(s) for s in stored]
+    # A line the batch final pass split is still present by its pieces' joined text. The same speech recognised again
+    # can say what was heard before or what the owner corrected it to.
+    return [*heard, *unsplit_lines(heard), *corrected, *(unsplit_lines(stored) if corrected else ())]
 
 
 def same_line(segment: Mapping[str, Any], old: Mapping[str, Any], *, fuzzy: bool = True) -> bool:
@@ -110,12 +129,12 @@ def _span(segment: Mapping[str, Any], origin: datetime) -> _Span:
     return origin + timedelta(seconds=start), origin + timedelta(seconds=end), text
 
 
-def _replaced(card: Mapping[str, Any], held: set[Any]) -> list[_Span]:
+def _replaced(card: Mapping[str, Any], held: set[Any]) -> dict[str, _Span]:
     """The card's stored lines that no loaded recording holds any more (``held``: the ids they hold)."""
     stored = {s['id']: s for s in _segments(card) if s.get('id')}
     # The later pieces of a line the final pass split have ids of their own.
     still = {piece['id'] for sid in stored if sid in held for piece in expand_split(sid, stored)}
-    return [_span(line, card['started_at']) for sid, line in stored.items() if sid not in still]
+    return {sid: _span(line, card['started_at']) for sid, line in stored.items() if sid not in still}
 
 
 def repeats(cards: Iterable[Mapping[str, Any]], recordings: Mapping[str, Any]) -> dict[str, Hidden]:
@@ -131,49 +150,59 @@ def repeats(cards: Iterable[Mapping[str, Any]], recordings: Mapping[str, Any]) -
     return found
 
 
-def _compare(card: Mapping[str, Any], replaced: list[_Span], recordings: Mapping[str, Any]) -> Hidden:
-    on_card, claimed, new = {s.get('id') for s in _segments(card)}, [], {}
+def _compare(card: Mapping[str, Any], replaced: dict[str, _Span], recordings: Mapping[str, Any]) -> Hidden:
+    stored = {s['id']: s for s in _segments(card) if s.get('id')}
+    claimed: list[tuple[datetime, datetime]] = []
+    new: list[tuple[Line | None, _Span]] = []  # None: a line that is never left out, but may use up stored words
     for rid, recording in recordings.items():
-        # Only a recording whose audio this card holds can have replaced its text here.
-        claims = [(c['start'], c['end']) for c in recording.get('claims') or () if c['conversation_id'] == card['id']]
         origin = recording.get('started_at') or recording.get('recorded_start')
         # The words of one that is gone or arrived undecoded are not known to be replaced: nothing here can say so.
-        if not claims or origin is None or not isinstance(recording.get('transcript_segments'), list):
+        if origin is None or not isinstance(recording.get('transcript_segments'), list):
             continue
+        # Only a recording whose audio this card holds can have replaced its text here.
+        claims = [(c['start'], c['end']) for c in recording.get('claims') or () if c['conversation_id'] == card['id']]
         claimed += claims
-        new.update(
-            {(rid, s['id']): _span(s, origin) for s in _segments(recording) if s.get('id') not in {None, *on_card}}
-        )
-    replaced = [span for span in replaced if any(a <= span[0] + (span[1] - span[0]) / 2 <= b for a, b in claimed)]
-    stored: list[_Word] = []
+        ids = Counter(s.get('id') for s in _segments(recording))
+        for s in _segments(recording):
+            sid = s.get('id')
+            line = (rid, sid) if claims and sid and sid not in stored and ids[sid] == 1 else None
+            new.append((line, _span(s, origin)))
+    words: list[_Word] = []
+    runs: dict[str, list[int]] = {}
+    for sid, span in sorted(replaced.items(), key=lambda item: item[1]):
+        if any(a <= span[0] + (span[1] - span[0]) / 2 <= b for a, b in claimed):
+            line = _words(span)
+            runs[sid] = list(range(len(words), len(words) + len(line)))
+            words += line
     lines = []
-    for span in sorted(replaced):
-        begin = len(stored)
-        stored += _words(span)
-        lines.append((_timed(span), range(begin, len(stored))))
+    for old in compared(list(stored.values())) if words else ():
+        if run := [i for piece in expand_split(old['id'], stored) for i in runs.get(piece['id'], ())]:
+            lines.append((_timed(_span({**old, 'original_text': None}, card['started_at'])), run))
     places: dict[str, list[int]] = {}
-    for i, word in enumerate(stored):
+    for i, word in enumerate(words):
         places.setdefault(word.token, []).append(i)
     # What an owner deleted must not come back because a clock is a little off.
-    near = sync_repeats.WINDOW.total_seconds() if card.get('deleted') else NEAR
+    far = sync_repeats.WINDOW.total_seconds() if card.get('deleted') else NEAR
     found = []
     used: set[int] = set()
-    for line, span in new.items():
-        words, timed = _words(span), _timed(span)
+    for line, span in new:
+        said, timed = _words(span), _timed(span)
+        tokens = [word.token for word in said]
         for old, run in lines:
-            if same_line(timed, old):
-                if [stored[i].token for i in run] == [word.token for word in words]:
+            if same_line(timed, old):  # the card's own check leaves this line out for these words
+                if line and _tokens(old['text']) == tokens:
                     found.append((False, abs(timed['start'] - old['start']), span[0], line, run))
                 else:
-                    used.update(run)  # the card's own check leaves this line out for these words
-        for begin in places.get(words[0].token, []) if words else []:
-            run = stored[begin : begin + len(words)]
-            if [word.token for word in run] != [word.token for word in words]:
+                    used.update(run)
+        for begin in places.get(tokens[0], []) if line and tokens else []:
+            run = words[begin : begin + len(said)]
+            if [word.token for word in run] != tokens:
                 continue
             whole = run[0].starts and run[-1].ends
-            apart = max(abs(words[0].at - run[0].at), abs(words[-1].at - run[-1].at))
-            if apart <= near and (whole or sum(_token_weight(w.token) for w in words) >= _MIN_REPEAT_WEIGHT):
-                found.append((True, apart, span[0], line, range(begin, begin + len(words))))
+            long = sum(_token_weight(token) for token in tokens) >= _MIN_REPEAT_WEIGHT
+            apart = max(abs(said[0].at - run[0].at), abs(said[-1].at - run[-1].at))
+            if (long or whole) and apart <= (far if long else NEAR):
+                found.append((True, apart, span[0], line, list(range(begin, begin + len(said)))))
     # First the lines the card's own check leaves out anyway, then the nearest.
     hidden: set[Line] = set()
     for _, _, _, line, run in sorted(found, key=lambda match: match[:4]):

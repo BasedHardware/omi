@@ -13,13 +13,16 @@ This matters most for people whose builder was parked: their waiting recordings 
 - The builder compares a recording's new lines with the card's stored lines that no loaded recording holds any more, in
   the time a recording it could read claims.
 - A new line is left out only when all its words stand there in a row, also across line breaks, and its first and last
-  word are timed within two seconds. It must have six or more words, or be the same as whole stored lines.
+  word are timed within two seconds (the words between them have no times of their own). It must have six or more words,
+  or be the same as whole stored lines.
 - Each stored word answers for one new line. So does a stored line the card's own check found by its text. A sentence
-  said twice stays twice.
+  said twice stays twice, except as under Limits.
+- Where a quality guard takes a stored line away, all new lines are shown.
 - Every other line is added whole. One other word, a missed "not", an amount or a clock that is off is enough. A line is
   never cut, and no wording is taken for another one.
-- A line that is left out stays with that card, also when the server times it past the card's end. That holds for a
-  deleted card too, up to ten seconds apart: its last words do not come back as a small card.
+- A line that is left out stays with that card, also when the server times it past the card's end, unless an open card
+  already owns it. That holds for a deleted card too, there up to ten seconds apart for six or more words: its last
+  words do not come back as a small card.
 
 Stored lines are never changed or removed. A line its owner corrected is compared by the words it was heard with.
 
