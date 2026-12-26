@@ -217,9 +217,11 @@ func TestDetailRevisionsAcrossBoundaryAndDeletion(t *testing.T) {
 			res := f.detail("card", q)
 			var view struct {
 				Updated time.Time `json:"updated_at"`
-				Starred bool
-				Folder  string                `json:"folder_id"`
-				Lines   []struct{ ID string } `json:"transcript_segments"`
+				Starred bool      `json:"starred"`
+				Folder  string    `json:"folder_id"`
+				Lines   []struct {
+					ID string `json:"id"`
+				} `json:"transcript_segments"`
 			}
 			if err := json.Unmarshal(res.Body.Bytes(), &view); err != nil || res.Code != http.StatusOK {
 				t.Fatalf("%q: %d, %v", q, res.Code, err)
