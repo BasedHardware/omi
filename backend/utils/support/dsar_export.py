@@ -696,6 +696,8 @@ def _staging_allowed(item: dict[str, Any], allowed: set[str], audio: ExportAudio
         if "conversation_id" in source:
             ids.append(source["conversation_id"])
         ids.extend(source.get("conversation_ids", []))
+        if source.get("capture_source_conversation_id"):
+            ids.append(source["capture_source_conversation_id"])
     if not ids or not all(isinstance(cid, str) and cid for cid in ids):
         audio.omit()
         return False

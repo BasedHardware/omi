@@ -1482,10 +1482,46 @@ def test_audio_exclusions_follow_linked_sources_once():
     assert audio.omitted == 3 and not audio.report()['audio_review_required']
 
 
+@pytest.mark.parametrize('source, kept', [(None, True), ('ok', True), ('locked', False), ('unseen', False)])
+def test_a_waiting_upload_follows_the_recording_it_was_captured_from(source, kept):
+    audio = dsar_export.ExportAudio()
+    audio.account({'uid': UID})
+    for row in [{'id': 'card'}, {'id': 'ok'}, {'id': 'locked', 'is_locked': True}]:
+        audio.links(row)
+        audio.observe({**row, 'status': 'completed'}, whole=True)
+    job = {'state': 'result_ready', 'conversation_id': 'card', 'capture_source_conversation_id': source}
+    selection = {'staging_items': [{'job': job}], 'session_staging_items': [{'job': dict(job)}]}
+    dsar_export._filter_staging(selection, audio)
+    assert [len(items) for items in selection.values()] == [int(kept)] * 2
+    assert audio.omitted == (0 if kept else 2)
+    assert 'capture_source_conversation_id' in dsar_export.dsar_export_audio._JOB_FIELD_PATHS
+
+
+@pytest.mark.parametrize(
+    'field, value',
+    [
+        ('status', 'processing'),
+        ('v3_pending', True),
+        ('v3_backfill_deleted_copies', ['x']),
+        ('merge_job_id', 'job'),
+        ('sync_merged_into', 'other'),
+        ('v3_claims_transferred_to', 'other'),
+        ('send_blocked_spans', [{'start': 1, 'end': 2}]),
+    ],
+)
+def test_each_state_withholds_the_audio(field, value):
+    audio = dsar_export.ExportAudio()
+    audio.account({'uid': UID})
+    for row in [{'id': 'state', field: value}, {'id': 'plain'}]:
+        audio.links(row)
+        audio.observe({'status': 'completed', **row}, whole=True)
+    assert audio.allowed() == {'plain'}
+
+
 def test_unset_links_do_not_withhold_audio():
     audio = dsar_export.ExportAudio()
     audio.account({'uid': UID})
-    model = {'claims': None, 'v3_recording_ids': None, 'status': 'completed'}
+    model = {'v3_recording_ids': None, 'status': 'completed'}
     rows = [
         {**model, 'id': 'plain'},
         {**model, 'id': 'recording', 'claims': [{'conversation_id': 'card'}]},
@@ -1493,6 +1529,9 @@ def test_unset_links_do_not_withhold_audio():
         {**model, 'id': 'cut', 'claims': [{'conversation_id': 'cut-card'}], 'deleted_spans': [{'start': 1, 'end': 2}]},
         {**model, 'id': 'cut-card', 'v3_recording_ids': ['cut']},
         {**model, 'id': 'broken', 'claims': 'text'},
+        {**model, 'id': 'unknown', 'claims': None},
+        {**model, 'id': 'empty-text', 'v3_recording_ids': ''},
+        {**model, 'id': 'empty-map', 'v3_recording_ids': {}},
         {**model, 'id': 'broken-too', 'v3_recording_ids': {'0': 'plain'}},
         {**model, 'id': 'broken-link', 'claims': [None]},
     ]

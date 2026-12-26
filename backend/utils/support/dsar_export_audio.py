@@ -53,6 +53,7 @@ _JOB_FIELD_PATHS = [
     "unit_kind",
     "conversation_id",
     "conversation_ids",
+    "capture_source_conversation_id",
     "privacy_generation",
     "shadow",
 ]
