@@ -573,11 +573,9 @@ class DeviceProvider extends ChangeNotifier implements IDeviceServiceSubsciption
           DevicePairingStateTracker.shared.noteLocallyPairedBeforeConnect(uid: uid, deviceId: device.id);
         }
       }
-      final firstPairedAt = await _markDevicePaired(device.id, generation);
+      // A tried device counts once it is kept.
+      if (device.id != _triedDeviceId) await _reportFirstPairing(pairedDevice ?? device, generation);
       if (!_isCurrent(generation)) return;
-      if (firstPairedAt != null) {
-        PlatformManager.instance.analytics.devicePaired(firstPairedAt);
-      }
     }
     if (endedDevice != null && sessionStartedAt != null) {
       if (endedDeviceWasLiveCapture) {
@@ -628,6 +626,12 @@ class DeviceProvider extends ChangeNotifier implements IDeviceServiceSubsciption
     if (!_isCurrent(generation)) return;
     Logger.debug('setConnectedDevice: $device');
     notifyListeners();
+  }
+
+  Future<void> _reportFirstPairing(BtDevice device, int generation) async {
+    final firstPairedAt = await _markDevicePaired(device.id, generation);
+    if (firstPairedAt == null || !_isCurrent(generation)) return;
+    PlatformManager.instance.analytics.devicePaired(firstPairedAt, device);
   }
 
   Future<String?> _markDevicePaired(String deviceId, int generation) async {
@@ -749,6 +753,7 @@ class DeviceProvider extends ChangeNotifier implements IDeviceServiceSubsciption
     final device = pairedDevice;
     if (device == null || device.id != _triedDeviceId) throw StateError('The tried device is not connected');
     await SharedPreferencesUtil().btDeviceSet(device);
+    unawaited(_reportFirstPairing(device, _sessionGeneration));
   }
 
   /// The app looks for the saved device again, whichever that is now. A device that is not kept must no longer be

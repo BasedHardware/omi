@@ -27,7 +27,7 @@ class WatchTransport extends DeviceTransport {
   WatchTransport({WatchRecorderHostAPI? hostAPI})
       : _hostAPI = hostAPI ?? WatchRecorderHostAPI(),
         _connectionStateController = StreamController<DeviceTransportState>.broadcast() {
-    _ensureWatchBridgeSetup();
+    listen();
   }
 
   @override
@@ -43,7 +43,8 @@ class WatchTransport extends DeviceTransport {
     }
   }
 
-  void _ensureWatchBridgeSetup() {
+  /// Hears the Watch from now on. Called when the app starts, as Flutter holds back a message nobody listens for.
+  static void listen() {
     if (_bridge == null) {
       _bridge = AppleWatchFlutterBridge(
         onChunk: (Uint8List bytes, int chunkIndex, bool isLast, double sampleRate) {
