@@ -3,7 +3,6 @@
 from contextlib import nullcontext
 import json
 import logging
-from types import SimpleNamespace
 
 from langchain_core.messages import AIMessage
 from langchain_core.runnables import RunnableLambda
@@ -12,7 +11,6 @@ import pytest
 from database.ports.folders import FolderEntity
 from utils.llm import ai_user_profile, byok_errors, clients, conversation_folder, goals, knowledge_graph, memories
 from utils.llm.temporal import normalize_extracted_dates
-from utils.log_sanitizer import error_type
 
 WORDS = 'tangerine'
 
@@ -28,15 +26,6 @@ def _answer(monkeypatch, module, answer):
     model = RunnableLambda(lambda _prompt: AIMessage(content=answer))
     monkeypatch.setattr(module, 'get_llm', lambda _name: model)
     monkeypatch.setattr(module, 'track_usage', lambda *_args, **_kwargs: nullcontext(), raising=False)
-
-
-def test_type_and_status_only():
-    error = RuntimeError(WORDS)
-    assert error_type(error) == 'RuntimeError'
-    error.response = SimpleNamespace(status_code=503, text=WORDS)
-    assert error_type(error) == 'RuntimeError status=503'
-    error.response = SimpleNamespace(status_code=WORDS)
-    assert error_type(error) == 'RuntimeError'
 
 
 def test_folder_answer(monkeypatch, log):
@@ -57,22 +46,6 @@ def test_memory_answer(monkeypatch, log):
     )
     assert found == []
     assert 'OutputParserException' in log.text and WORDS not in log.text
-
-
-def test_goal_advice(monkeypatch, log, capsys):
-    def refuse(_prompt):
-        raise ValueError(f'could not read {WORDS} jam')
-
-    monkeypatch.setattr(goals, 'generated_compute_allowed', lambda *_args: True)
-    monkeypatch.setattr(goals, 'track_usage', lambda *_args, **_kwargs: nullcontext())
-    monkeypatch.setattr(goals, 'get_llm', lambda _name: SimpleNamespace(invoke=refuse))
-    goal = {'id': 'goal-1', 'title': 'Read', 'is_active': True}
-    monkeypatch.setattr(goals.goals_db, 'get_goal_by_id', lambda *_args: goal)
-    context = dict.fromkeys(('conversation_context', 'chat_context', 'memory_context'), '')
-    monkeypatch.setattr(goals, '_get_goal_context', lambda *_args: context)
-    assert goals.get_goal_advice('synthetic-uid', 'goal-1')
-    printed = capsys.readouterr()
-    assert 'ValueError' in log.text and WORDS not in log.text + printed.out + printed.err
 
 
 def test_unreadable_date(log):

@@ -20,7 +20,7 @@ from database.vector_db import query_vectors as vector_search
 from models.goal import sanitize_suggestion_dict
 from utils.llm.clients import get_llm
 from utils.llm.usage_tracker import track_usage, Features
-from utils.log_sanitizer import error_type
+from utils.log_sanitizer import error_type, hash_log_identifier
 from utils.memory.memory_service import MemoryService
 import logging
 
@@ -309,7 +309,7 @@ Give ONE specific action in 1-2 sentences. Be concise but complete. No generic a
         return advice
 
     except Exception as e:
-        logger.error(f"[GOAL-ADVICE] Error: {error_type(e)}")
+        logger.error(f"[GOAL-ADVICE] Error: {error_type(e)} goal: {hash_log_identifier(goal_id)}")
         return 'Focus on the next small step toward your goal.'
 
 
