@@ -53,7 +53,13 @@ int codec_receive_pcm(int16_t *data, uint32_t frame)
 }
 
 uint8_t codec_output_bytes[CODEC_OUTPUT_MAX_BYTES];
-K_THREAD_STACK_DEFINE(codec_stack, 19000);
+#ifdef CONFIG_OMI_CODEC_OPUS_SILK
+/* SILK used 22028 bytes in the Cortex-M33 emulation (tools/codec_sweep/m33). */
+#define CODEC_STACK_SIZE 26000
+#else
+#define CODEC_STACK_SIZE 19000
+#endif
+K_THREAD_STACK_DEFINE(codec_stack, CODEC_STACK_SIZE);
 static struct k_thread codec_thread;
 uint16_t execute_codec();
 
