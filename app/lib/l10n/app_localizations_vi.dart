@@ -18232,4 +18232,7 @@ class AppLocalizationsVi extends AppLocalizations {
 
   @override
   String get freshTrialReminder => 'Chúng tôi sẽ nhắc bạn trước khi thời gian dùng thử kết thúc.';
+
+  @override
+  String get doubleTapAskOmi => 'Hỏi Omi (đã tắt thao tác chạm một lần)';
 }

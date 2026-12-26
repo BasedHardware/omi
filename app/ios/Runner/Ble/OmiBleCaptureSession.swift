@@ -314,8 +314,13 @@ struct OmiPendingVoiceQuestion {
         self.startedAt = startedAt
     }
 
-    /// Firmware button payload: little-endian UInt32 state, 1 = single tap.
+    /// Firmware button payload: little-endian UInt32 state, 1 = single tap, 2 = double tap.
     static func isSingleTap(_ value: Data) -> Bool { value.starts(with: [1, 0, 0, 0]) }
+    static func isDoubleTap(_ value: Data) -> Bool { value.starts(with: [2, 0, 0, 0]) }
+
+    static func isAskGesture(_ value: Data, doubleTapAsks: Bool) -> Bool {
+        doubleTapAsks ? isDoubleTap(value) : isSingleTap(value)
+    }
 
     mutating func append(packet: Data) {
         guard packet.count > Self.headerSize, frames.count < Self.maxFrames else { return }
