@@ -131,9 +131,67 @@ def seed_merge(world):
     segments = [
         user.collection('conversations').document(cid).get().to_dict()['transcript_segments'][0] for cid in ('a', 'b')
     ]
-    target.set({'status': 'completed', 'transcript_segments': segments})
+    target.set({'status': 'completed', 'transcript_segments': segments, merges.TARGET_JOB: job['job_id']})
     assert merges.renew(job['job_id'], claimed['lease_epoch'], phase='source_retraction', firestore_client=client)
     return job, claimed, target
+
+
+@pytest.mark.parametrize('winner', ['replacement', 'listen', 'in_progress', 'sync', 'go_sync'])
+def test_rollback_loses_the_id_before_retraction(world, monkeypatch, winner):
+    client, owner, user = world
+    job, claimed, target = seed_merge(world)
+    checked = coordinator._deleted_card
+    effects = Mock()
+    monkeypatch.setattr(worker, 'MemoryService', effects.memory)
+    monkeypatch.setattr(action_item_refresh, 'undo_merge', effects.undo)
+    monkeypatch.setattr(action_items, 'delete_action_items_for_conversation', effects.tasks)
+    monkeypatch.setattr(conversations, 'delete_conversation_photos', effects.photos)
+    monkeypatch.setattr(worker, 'delete_vector', effects.vector)
+    monkeypatch.setattr(conversations, 'delete_conversation', effects.delete)
+
+    def take_id(*args, **kwargs):
+        assert not checked(*args, **kwargs)
+        if winner == 'replacement':
+            target.set({'status': 'in_progress'})
+        elif winner == 'listen':
+            user.collection('recording_sessions').document(target.id).set({'conversation_id': target.id})
+        elif winner == 'in_progress':
+            target.update({'status': 'in_progress'})
+        elif winner == 'go_sync':
+            target.update({'sync_batch_session_id': 'session'})
+        else:
+            target.update({'sync_content_revision': 1})
+        return False
+
+    monkeypatch.setattr(coordinator, '_deleted_card', take_id)
+    result = coordinator.reconcile(job['job_id'], owner_epoch=claimed['lease_epoch'], firestore_client=client)
+    assert not effects.mock_calls
+    assert result == 'target_kept'
+    assert not target.get().to_dict().get('deleted')
+
+
+def test_rollback_resumes_after_mark_even_if_listen_has_since_named_the_id(world, monkeypatch):
+    client, owner, user = world
+    job, claimed, target = seed_merge(world)
+    with monkeypatch.context() as patch:
+        patch.setattr(worker, 'cleanup_failed_merge_target', Mock(side_effect=RuntimeError('stopped')))
+        with pytest.raises(RuntimeError, match='stopped'):
+            coordinator.reconcile(job['job_id'], owner_epoch=claimed['lease_epoch'], firestore_client=client)
+    binding = recording_sessions.create_or_get_recording_session(
+        owner, target.id, target.id, firestore_client=client, include_conversation_snapshot=True
+    )
+    assert binding['conversation_snapshot']['deleted'] is True
+    assert not user.collection('deleted_conversations').document(target.id).get().exists
+    monkeypatch.setattr(merges, '_now', lambda: datetime.now(timezone.utc) + merges.LEASE + timedelta(seconds=1))
+    for module in (action_items, conversations, conversation_tombstones):
+        monkeypatch.setattr(module, 'db', client)
+    monkeypatch.setattr(worker, 'firestore_db', client)
+    monkeypatch.setattr(worker, 'MemoryService', Mock())
+    monkeypatch.setattr(worker, 'delete_vector', Mock())
+    assert coordinator.reconcile(job['job_id'], firestore_client=client) == 'rolled_back'
+    assert not target.get().exists
+    for cid in ('a', 'b'):
+        assert user.collection('conversations').document(cid).get().to_dict()['status'] == 'completed'
 
 
 def test_correction_transfer_atomically_seals_cleanup_and_expiry_requeues_without_rollback(world, monkeypatch):
