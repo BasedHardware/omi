@@ -224,9 +224,9 @@ func TestAudioPastTheLimitOfOneComparisonStaysHeld(t *testing.T) {
 // The newest audio always gets an answer from the button, however many recordings are around it.
 func TestACrowdedHalfDayDoesNotBlockTheButton(t *testing.T) {
 	f := newChosenFixture(t)
-	f.crowd(100000, recordedReads+5)
-	f.hold(102000, 900000)
-	for i, want := range []map[float64]string{{102000: "held", 900000: "released"}, {102000: "released"}} {
+	f.crowd(200000, recordedReads+5)
+	f.hold(202000, 900000)
+	for i, want := range []map[float64]string{{202000: "held", 900000: "released"}, {202000: "released"}} {
 		if state := f.press(string(rune('a'+i)), 40); state != "processing" {
 			t.Fatalf("answer = %s", state)
 		}
