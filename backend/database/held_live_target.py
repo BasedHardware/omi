@@ -1,12 +1,14 @@
 """The live conversation a held file belongs to: only its state, times and stored-audio spans, never its words."""
 
 from collections.abc import Callable, Mapping
+from datetime import datetime, timezone
 from typing import Any
 
 from google.cloud import firestore
+from google.cloud.firestore_v1 import FieldFilter
 
 from config.capture_retention import RETAINED_AT
-from database import conversation_tombstones, legal_holds
+from database import conversation_tombstones, legal_holds, missing_target_placement_reads
 from database._client import get_firestore_client, run_transactional
 
 # Minutes of held files that already left as their own recording. The hold's row is erased once Go has the words.
@@ -49,6 +51,37 @@ def read(uid: str, conversation_id: str, *, firestore_client=None, transaction=N
     if not snapshot.exists or conversation_tombstones.is_deleted(uid, conversation_id):
         return None
     return snapshot.to_dict() or {}
+
+
+# No held file is longer than a few minutes: the live lane cuts them at one, device sync at five.
+LONGEST_HOLD_SECONDS = 3600
+HOLD_PAGE = 512
+
+
+def holds_between(uid: str, start: float, end: float) -> dict[str, dict] | None:
+    """The owner's held files in any state that touch these times, or None when there are too many to tell."""
+    query = (
+        get_firestore_client()
+        .collection('users')
+        .document(uid)
+        .collection('stt_cap_holds')
+        .where(filter=FieldFilter('started_at', '>=', start - LONGEST_HOLD_SECONDS))
+        .where(filter=FieldFilter('started_at', '<=', end))
+        .select(['started_at', 'seconds', 'metadata', 'metadata_path'])
+        .limit(HOLD_PAGE)
+    )
+    rows = {doc.id: doc.to_dict() or {} for doc in query.stream()}
+    return None if len(rows) >= HOLD_PAGE else rows
+
+
+def recordings_between(uid: str, start: float, end: float) -> list[dict] | None:
+    """The owner's recordings that touch these times, deleted ones included, or None when there are too many to tell.
+
+    A conversation of the v3 builder is left out: it spans gaps in the recordings it was built from.
+    """
+    first, last = (datetime.fromtimestamp(at, timezone.utc) for at in (start, end))
+    rows = missing_target_placement_reads.rows_touching(get_firestore_client(), uid, first, last)
+    return None if rows is None else [row for row in rows if not row.get('v3_derived')]
 
 
 def on_legal_hold(uid: str) -> bool:

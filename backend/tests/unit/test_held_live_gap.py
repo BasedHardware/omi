@@ -5,6 +5,7 @@ engine pin and the Go hand-off are synthetic.
 """
 
 from datetime import datetime, timezone
+import json
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 import wave
@@ -12,8 +13,11 @@ import wave
 import pytest
 from fastapi.responses import JSONResponse
 
+from config import conversations_v3
 from config.capture_retention import RETAINED_AT
-from database import held_live_target, processing_backlog as store
+from config.policy.kill_switches import kill_switch
+from config.rollout_cohorts import RolloutCohortUnavailable
+from database import held_live_target, missing_target_placement_reads, processing_backlog as store
 from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore
 from tests.unit.test_processing_backlog_reservation import (  # noqa: F401
     GO_HANDLE,
@@ -190,14 +194,38 @@ def release(intake_wait_release, monkeypatch):  # noqa: F811
     monkeypatch.setattr(held_live_target.conversation_tombstones, 'is_deleted', lambda uid, cid: cid in r.deleted)
     r.legal = {'active': False}
     monkeypatch.setattr(held_live_target.legal_holds, 'read_legal_hold', lambda uid: r.legal)
-    r.meta = {}
+    r.meta = {'live': dict(timestamp=START + 10 * HOUR)}
+
+    def holds_between(uid, start, end):
+        rows = {path[-1]: row for path, row in r.h.client.rows.items() if path[:-1] == path_of_holds}
+        times = {name: int(hold.metadata(uid, row)['timestamp']) for name, row in rows.items()}
+        return {
+            name: dict(row, started_at=times[name], seconds=SECONDS)
+            for name, row in rows.items()
+            if start - held_live_target.LONGEST_HOLD_SECONDS <= times[name] <= end
+        }
+
+    def rows_touching(client, uid, start, end):
+        rows = {key[-1]: row for key, row in client.rows.items() if key[:-1] == path('x')[:-1] and 'started_at' in row}
+        return [
+            {'id': name, **{field: row[field] for field in missing_target_placement_reads.ROW_FIELDS if field in row}}
+            for name, row in rows.items()
+            if row['finished_at'] >= start and row['started_at'] <= end
+        ]
+
+    path_of_holds = ('users', UID, 'stt_cap_holds')
+    monkeypatch.setattr(held_live_target, 'holds_between', holds_between)
+    monkeypatch.setattr(missing_target_placement_reads, 'rows_touching', rows_touching)
     r.receipt = {'found': False}
     newest = cap_hold_admission.held_content_id(UID, 'newest')
     monkeypatch.setattr(
         gap.go_backfill, 'receipt', lambda uid, content_id: r.receipt if content_id == newest else {'found': False}
     )
     r.builder = Mock(return_value=True)
+    r.admits_new = triggers.admits_new
     monkeypatch.setattr(triggers, 'admits_new', r.builder)
+    r.holdout = Mock(return_value=False)
+    monkeypatch.setattr(conversations_v3, 'in_rollout_cohort', r.holdout)
     r.uploads, r.answer = [], {}
     r.while_prepared = lambda: None
     monkeypatch.setattr(intake.go_backfill.Backfill, 'enabled', lambda self, uid: self.pinned_hold)
@@ -221,6 +249,7 @@ def release(intake_wait_release, monkeypatch):  # noqa: F811
                 accepted_at=kwargs['backfill'].accepted_at,
                 seconds=seconds,
                 args=args,
+                v3_required=kwargs['v3_required'],
             )
         )
         return r.answer.get('response') or JSONResponse(status_code=202, content={'job_id': HANDLE})
@@ -291,7 +320,9 @@ async def test_a_missing_file_becomes_its_own_recording_and_is_paid_once(release
     await release.sweep(10 * MINUTE)
     alone, ordinary = release.uploads
     assert (alone.conversation, alone.source) == (None, 'newest') and 'phone' not in alone.args
+    assert gap.device_name('newest') in alone.args and alone.v3_required
     assert (ordinary.conversation, ordinary.source) == ('live', None) and 'phone' in ordinary.args
+    assert not ordinary.v3_required
     assert alone.content == cap_hold_admission.held_content_id(UID, 'newest')
     assert alone.accepted_at == START  # what keeps a late card quiet
     assert alone.seconds == [*range(12, 101)]  # the live lane's own ten seconds and the margin are left out
@@ -494,3 +525,190 @@ async def test_a_passed_over_file_is_asked_again_after_the_next_choice(release, 
     choice = release.h.client.rows[store.summary_ref(UID).path]
     assert release.newest['state'] == 'batch_admitted' and choice['remaining'] == 47.0
     assert [u.source for u in release.uploads] == [None, 'newest']
+
+
+def test_every_live_recording_has_its_own_device_name():
+    """Go adds an upload to an open one nearby with the same device, and none counts as the same as none."""
+    names = {gap.device_name(name) for name in ('one', 'two', None)}
+    assert len(names) == 3 and all(name.startswith('held-') for name in names)
+
+
+@pytest.mark.parametrize(
+    'value, runs', ((None, True), ('on', True), ('true', True), ('off', False), (' OFF ', False), ('false', False))
+)
+def test_the_switch(value, runs):
+    assert kill_switch('HELD_LIVE_GAP_ADMIT', flags={} if value is None else {'HELD_LIVE_GAP_ADMIT': value}) is runs
+
+
+async def test_the_builder_is_asked_for_the_source_of_the_file(release):
+    release.meta['newest'] = dict(source='phone')
+    await release.sweep()
+    release.builder.assert_called_once_with(UID, {'source': 'phone'})
+
+
+@pytest.mark.parametrize('shift', (-0.4, 0.0, 0.4))
+async def test_two_copies_under_two_live_conversations_both_wait(release, shift):
+    release.live_owned.add('live')
+    release.h.client.rows[path('live')] = target(FAR)
+    release.meta['live'] = dict(timestamp=START + shift)
+    await release.sweep(10 * MINUTE)
+    assert counted() == {'copy': 2} and release.uploads == []
+    assert release.newest['state'] == release.older['state'] == 'held' and release.choice['remaining'] == 20.0
+
+
+async def test_a_copy_without_a_conversation_goes_alone_also_after_its_hold_is_erased(release):
+    release.meta['live'] = dict(timestamp=START + 0.4, target_conversation_id=None)
+    await release.sweep(10 * MINUTE)
+    assert counted() == {'copy': 1} and [u.source for u in release.uploads] == [None]
+    assert release.newest['state'] == 'held' and release.older['state'] == 'batch_admitted'
+    # Go wrote it, the hold is gone, and the owner starts another release.
+    [erased] = [key for key in release.h.client.rows if key[-2:] == ('stt_cap_holds', 'live')]
+    del release.h.client.rows[erased]
+    release.h.client.rows[path('go')] = recording(0.4, 100.4, client_device_id='phone')
+    store.start(UID, period=release.choice['period'], remaining=50.0, cutoff=NOW + 1, request_key='tap')
+    await release.sweep(10 * MINUTE)
+    assert counted() == {'copy': 2} and len(release.uploads) == 1 and release.newest['state'] == 'held'
+
+
+def recording(low, high, **fields):
+    started, finished = (datetime.fromtimestamp(START + at, timezone.utc) for at in (low, high))
+    return dict(started_at=started, finished_at=finished, source='omi', **fields)
+
+
+@pytest.mark.parametrize(
+    'other, sent',
+    (
+        (dict(client_device_id='tablet'), 2),
+        (dict(source='phone'), 2),
+        (dict(client_device_id=None), 1),
+        (dict(client_device_id=gap.device_name('elsewhere')), 1),
+    ),
+    ids=('another device', 'another microphone', 'no device', 'a made-up device'),
+)
+async def test_sound_of_another_recorder_is_no_copy(release, other, sent):
+    release.meta['live'] = dict(timestamp=START, target_conversation_id=None, **other)
+    await release.sweep(10 * MINUTE)
+    assert len(release.uploads) == sent and (release.newest['state'] == 'held') is (sent == 1)
+
+
+@pytest.mark.parametrize(
+    'row, waits',
+    (
+        (recording(-50, 150, client_device_id='phone'), True),
+        (recording(-50, 150, client_device_id='phone', deleted=True), True),
+        (recording(-50, 150), True),
+        (recording(-50, 150, client_device_id=gap.device_name('elsewhere')), True),
+        (recording(-50, 150, client_device_id='tablet'), False),
+        (recording(-50, 1), False),
+        (recording(-500, 500, client_device_id='phone', v3_derived=True), False),
+        (recording(-50, 150, client_device_id=gap.device_name('newest')), False),
+    ),
+    ids=('same', 'deleted', 'unnamed', 'came in alone', 'other device', 'touches', 'built from it', 'own files'),
+)
+async def test_a_recording_of_the_same_minutes_keeps_the_file_waiting(release, row, waits):
+    release.h.client.rows[path('other')] = row
+    await release.sweep()
+    assert (release.newest['state'] == 'held') is waits and counted() == {'copy' if waits else 'missing': 1}
+
+
+@pytest.mark.parametrize('read', ('holds_between', 'recordings_between'))
+async def test_more_audio_than_one_read_shows_keeps_the_file_waiting(release, monkeypatch, read):
+    monkeypatch.setattr(held_live_target, read, lambda *args: None)
+    await release.sweep(10 * MINUTE)
+    assert counted() == {'copy': 1} and release.newest['state'] == 'held' and release.choice['remaining'] == 18.0
+
+
+async def test_a_copy_that_arrives_while_the_audio_is_prepared_still_counts(release):
+    release.while_prepared = lambda: release.h.client.rows.update({path('other'): recording(0, 100)})
+    await release.sweep()
+    assert release.uploads == [] and held_live_target.TAKEN not in release.target
+
+
+def test_nothing_is_noted_while_the_account_is_being_deleted(release, tmp_path):
+    write_wav(tmp_path / 'held.wav')
+    file = gap.HeldFile(UID, 'newest', 'content', str(tmp_path / 'held.wav'), START)
+    judged = gap._judge_file(file, release.target, SECONDS)
+    release.h.client.rows['account_deletions', UID] = {'wipe_status': 'pending_deletion'}
+    with pytest.raises(held_live_target.legal_holds.DestructiveOperationInProgress):
+        gap.take(file, judged)
+    assert held_live_target.TAKEN not in release.target
+
+
+@pytest.mark.parametrize('start, copy', ((0.4, True), (-0.5, True), (1.0, False), (-1.0, False)))
+def test_a_very_short_copy_is_a_copy_and_its_neighbours_are_not(monkeypatch, start, copy):
+    row = dict(started_at=int(START + start), seconds=1.4)
+    monkeypatch.setattr(held_live_target, 'holds_between', lambda *args: {'other': row})
+    monkeypatch.setattr(held_live_target, 'recordings_between', lambda *args: [])
+    monkeypatch.setattr(gap_hold(), 'metadata', lambda uid, row: dict(timestamp=START + start, source='omi'))
+    file = gap.HeldFile(UID, 'newest', 'content', 'unused', START, source='omi', device='phone', hold_id='own')
+    assert gap._has_copy(file, ((START, START + 1.4),)) is copy
+
+
+UNKNOWN = RolloutCohortUnavailable('synthetic')
+
+
+@pytest.mark.parametrize(
+    'answers, sent',
+    (
+        ([False, False, False], True),
+        ([True], False),
+        ([UNKNOWN, UNKNOWN], False),
+        ([UNKNOWN, True], False),
+        ([False, False, True], False),
+        ([False, False, UNKNOWN], True),  # a sure no a moment ago
+    ),
+    ids=('not held out', 'held out', 'unknown', 'unknown, then held out', 'held out in between', 'unknown in between'),
+)
+async def test_nothing_goes_out_without_the_new_builders_mark(release, monkeypatch, answers, sent):
+    """The real intake decision. The first two answers are this rule's, the third is intake's own."""
+    monkeypatch.setattr(triggers, 'admits_new', release.admits_new)
+    monkeypatch.setattr(triggers, 'conversations_v3_enabled', lambda uid: True)
+    release.holdout.side_effect = answers
+    release.older['state'] = 'completed'
+    monkeypatch.setattr(intake, 'admit_session_upload', go_session_intake.admit_session_upload)
+    monkeypatch.setattr(go_session_intake, 'session_log_configured', lambda: True)
+    monkeypatch.setattr(go_session_intake, 'session_cohort_contains', lambda *args, **kwargs: True)
+    monkeypatch.setattr(go_session_intake, 'session_receipt_lookup_enabled', lambda: False)
+    monkeypatch.setattr(go_session_intake, 'step0_session_cohort_contains', lambda uid: False)
+    monkeypatch.setattr(go_session_intake, 'select_intake_route', lambda *args, **kwargs: (None, False, None))
+    monkeypatch.setattr(go_session_intake, 'provider_config', lambda: SimpleNamespace(max_unit_seconds=120))
+    marks, devices, add = [], set(), go_session_intake.go_session.Upload.add
+
+    def added(self, wav, at, route, metadata):
+        devices.add(metadata['client_device_id'])
+        return add(self, wav, at, route, metadata)
+
+    def submit(self, *args, **kwargs):
+        marks.append(json.loads(self._capture)['v3'])
+        return {'upload_id': HANDLE, 'disposition': 'accepted'}
+
+    monkeypatch.setattr(go_session_intake.go_session.Upload, 'add', added)
+    monkeypatch.setattr(go_session_intake.go_session.Upload, 'submit', submit)
+    await release.sweep()
+    assert marks == [True] * sent and (release.newest['state'] == 'held') is not sent
+    assert (held_live_target.TAKEN in release.target) is sent and release.choice['remaining'] == (
+        17.0 if sent else 20.0
+    )
+    assert devices <= {gap.device_name('newest')}
+
+
+def test_held_files_are_read_by_their_start(monkeypatch):
+    asked = []
+
+    class Query:
+        def where(self, *, filter):
+            asked.append((filter.field_path, filter.op_string, filter.value))
+            return self
+
+        def __getattr__(self, name):
+            return lambda *args: self
+
+        def stream(self):
+            return [SimpleNamespace(id=str(i), to_dict=lambda: {'seconds': 1}) for i in range(rows)]
+
+    monkeypatch.setattr(held_live_target, 'get_firestore_client', Query)
+    rows = 2
+    assert held_live_target.holds_between(UID, START, START + 60) == {'0': {'seconds': 1}, '1': {'seconds': 1}}
+    assert asked == [('started_at', '>=', START - 3600), ('started_at', '<=', START + 60)]
+    rows = held_live_target.HOLD_PAGE
+    assert held_live_target.holds_between(UID, START, START + 60) is None

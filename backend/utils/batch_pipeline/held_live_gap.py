@@ -3,15 +3,19 @@
 Intake refuses a held file whose conversation belongs to the live lane, for good. The file's words then exist only
 if the lane stored the same minutes itself. ``judge`` answers that from the lane's stored-audio spans. Every answer
 is counted. Only ``missing`` is admitted, as its own recording. ``HELD_LIVE_GAP_ADMIT=off`` stops that.
+
+The same sound can be held twice under two conversations, or under none. The live conversation's own note of taken
+minutes cannot show that, so a file also waits while the owner has other audio of the same minutes, unless that audio
+names another recorder.
 """
 
 from collections.abc import Awaitable, Callable, Iterator, Mapping
 from dataclasses import dataclass, replace
 from datetime import datetime
 from functools import partial
+import hashlib
 import io
 import logging
-import os
 import time
 from typing import Any
 import wave
@@ -19,6 +23,8 @@ import wave
 from fastapi.responses import JSONResponse
 
 from config.capture_retention import RETAINED_AT
+from config.conversations_v3 import v3_surely_not_held_out
+from config.policy.kill_switches import kill_switch
 from config.record_audio import require_record_audio_barrier
 from database import held_live_target
 from database.recording_cuts import shows_deletion
@@ -36,6 +42,9 @@ logger = logging.getLogger(__name__)
 SETTLED_SECONDS = 3600
 # Clocks of the two copies can differ a little. Near the lane's audio we rather lose a word than write it twice.
 MARGIN_SECONDS = 1.0
+# Files that follow each other can share this much without being copies, or half of a shorter file.
+TOUCHING_SECONDS = 2.0
+DEVICE_PREFIX = 'held-'
 MISSING_BELOW = 0.2
 COVERED_FROM = 0.8
 
@@ -54,6 +63,8 @@ class HeldFile:
     start: float
     channel: int | None = None
     source: str | None = None
+    device: str | None = None
+    hold_id: str = ''
 
 
 @dataclass(frozen=True)
@@ -63,19 +74,29 @@ class Gap:
 
 
 def admits() -> bool:
-    return os.getenv('HELD_LIVE_GAP_ADMIT', 'on').strip().lower() == 'on'
+    return kill_switch('HELD_LIVE_GAP_ADMIT')
+
+
+def device_name(conversation_id: str | None) -> str:
+    """The device the file is sent under: one per live recording, and no real one.
+
+    Go adds an upload to an open one nearby that has the same device, also when neither has any. That one may be
+    from before the owner moved to the v3 builder, or from another recorder. Under the real device Go would write
+    into the live lane's own recording.
+    """
+    return DEVICE_PREFIX + hashlib.sha256((conversation_id or '').encode()).hexdigest()[:16]
 
 
 def _on_v3(file: HeldFile) -> bool:
     """Whether intake will mark the new recording for the v3 builder: its own question, so both answer the same.
 
     The older route shows every file with words as an untitled row on Home, even one of five seconds. Without a
-    clear yes the file waits.
+    clear yes the file waits. Intake alone would take an owner whose holdout cannot be read.
     """
     from utils.conversations.v3 import triggers
 
     try:
-        return triggers.admits_new(file.uid, {'source': file.source or 'omi'})
+        return triggers.admits_new(file.uid, {'source': file.source or 'omi'}) and v3_surely_not_held_out(file.uid)
     except Exception as error:
         logger.warning('event=held_live_gap_builder outcome=unknown exception_type=%s', type(error).__name__)
         return False
@@ -177,6 +198,53 @@ def _judge_file(file: HeldFile, target: Mapping[str, Any] | None, seconds: float
     )
 
 
+def _other_recorder(file: HeldFile, source: Any, device: Any) -> bool:
+    """Only when both say what recorded them, and it differs."""
+    if isinstance(device, str) and device.startswith(DEVICE_PREFIX):
+        device = None
+    return any(mine and theirs and mine != theirs for mine, theirs in ((file.source, source), (file.device, device)))
+
+
+def _has_copy(file: HeldFile, windows: tuple[Window, ...]) -> bool:
+    """Whether other audio of the owner may be the same sound: a held file, or a recording a held file became.
+
+    Held files first: a hold is erased only once its recording exists. Files of the same live recording are not
+    copies here, ``_taken`` compares those minute by minute.
+    """
+    from utils.sync import cap_hold
+
+    touching = min(TOUCHING_SECONDS, sum(high - low for low, high in windows) / 2)
+
+    def shares(start: float, end: float) -> bool:
+        return sum(max(0.0, min(end, high) - max(start, low)) for low, high in windows) > touching
+
+    first, last = windows[0][0], windows[-1][1]
+    holds = held_live_target.holds_between(file.uid, first, last)
+    if holds is None:
+        return True
+    for hold_id, row in holds.items():
+        # The row has whole seconds only. The exact start is in what has to be decrypted.
+        if hold_id == file.hold_id or not shares(row['started_at'], row['started_at'] + 1 + float(row['seconds'])):
+            continue
+        meta = cap_hold.metadata(file.uid, row)
+        start = float(meta['timestamp']) - (meta.get('early_capture_offset') or 0.0)
+        if meta.get('target_conversation_id') == file.conversation_id or not shares(start, start + row['seconds']):
+            continue
+        if not _other_recorder(file, meta.get('source'), meta.get('client_device_id')):
+            return True
+    recordings = held_live_target.recordings_between(file.uid, first, last)
+    if recordings is None:
+        return True
+    own = device_name(file.conversation_id)
+    return any(
+        row['id'] != file.conversation_id
+        and row.get('client_device_id') != own
+        and shares(row['started_at'].timestamp(), row['finished_at'].timestamp())
+        and not _other_recorder(file, row.get('source'), row.get('client_device_id'))
+        for row in recordings
+    )
+
+
 async def look(file: HeldFile) -> Gap:
     """Judge one refused file and count it. A failed read is ``unproven``: it never changes what happens to the file."""
     seconds = 0.0
@@ -184,6 +252,8 @@ async def look(file: HeldFile) -> Gap:
         seconds = await run_blocking(storage_executor, wav_seconds, file.path)
         target = await run_blocking(db_executor, held_live_target.read, file.uid, file.conversation_id or '')
         gap = await run_blocking(db_executor, _judge_file, file, target, seconds)
+        if gap.verdict is Verdict.MISSING and await run_blocking(storage_executor, _has_copy, file, gap.windows):
+            gap = replace(gap, verdict=Verdict.COPY)
     except Exception as error:
         logger.warning('event=held_live_gap outcome=unproven exception_type=%s', type(error).__name__)
         gap = Gap(Verdict.UNPROVEN)
@@ -196,6 +266,8 @@ def take(file: HeldFile, gap: Gap) -> bool:
 
     Preparing the audio takes a while. A deletion, a hold or another copy of the same minutes in between wins.
     """
+    if _has_copy(file, gap.windows):
+        return False
     seconds = wav_seconds(file.path)
     entry = {'content_id': file.content_id, 'start': file.start, 'end': file.start + seconds, 'channel': file.channel}
     return held_live_target.take(

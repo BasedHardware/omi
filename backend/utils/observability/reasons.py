@@ -507,6 +507,8 @@ class HeldLiveGapOutcome(StrEnum):
     PARTLY = 'partly'
     # The only answer that may be admitted as its own recording.
     MISSING = 'missing'
+    # Missing there, but the owner has other audio of the same minutes that may be the same sound.
+    COPY = 'copy'
     NOT_CLOSED = 'not_closed'
     GONE = 'gone'
     ON_HOLD = 'on_hold'

@@ -199,20 +199,25 @@ async def admit_held(uid: str, snapshot: Any, row: Mapping[str, Any]) -> HeldAdm
                 capture_at - (meta.get('early_capture_offset') or 0.0),
                 meta.get('channel'),
                 meta['source'],
+                meta.get('client_device_id'),
+                hold_id,
             )
             on_go = _branch(response) == 'go_record_target'
 
             async def admit(decode, still_allowed):
-                # Without a device Go starts a new conversation. With one it would look for the recording that
-                # covers these minutes and add the words to the live lane's own. Intake refuses the file when the
-                # person deleted that recording, and ``still_allowed`` asks once more right before it is sent.
-                return await intake.accept_upload(
+                # No target, and a device name of its own: Go then starts a new conversation. Intake refuses the file
+                # when the person deleted the live recording, and ``still_allowed`` asks once more right before it
+                # is sent.
+                answer = await intake.accept_upload(
                     **{**upload, 'backfill': replace(upload['backfill'], still_allowed=still_allowed)},
                     conversation_id=None,
-                    client_device_id=None,
+                    client_device_id=held_live_gap.device_name(target),
                     intake_context={**context, 'capture_source_conversation_id': target},
                     decode=decode,
+                    v3_required=True,
                 )
+                # The owner left the v3 builder since it was asked. Nothing was sent, so the file waits.
+                return None if _branch(answer) == 'go_v3_closed' else answer
 
             taken = await held_live_gap.stand_alone(file, decoder, on_go, admit)
             response = taken or response
