@@ -9892,7 +9892,7 @@ class AppLocalizationsFr extends AppLocalizations {
 
   @override
   String get sendRawAudioToOmiDescription =>
-      'Désactivez cette option pour empêcher l\'envoi de l\'audio brut à Omi. Les transcriptions et les données nécessaires aux fonctions cloud peuvent toujours être envoyées à Omi.';
+      'Si vous désactivez cette option, aucune copie de l’audio en direct ne sera envoyée avec la transcription de votre prestataire. Les questions vocales et d’autres fonctions peuvent toujours envoyer de l’audio à Omi.';
 
   @override
   String get findDevice => 'Localiser';

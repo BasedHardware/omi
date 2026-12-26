@@ -3140,7 +3140,7 @@
     "chatScopeAbout": "关于：{title}",
     "askAboutThisConversation": "询问此内容",
     "sendRawAudioToOmi": "向 Omi 发送原始音频",
-    "sendRawAudioToOmiDescription": "关闭后不会向 Omi 发送原始音频；转写文本及云端功能所需数据仍可能发送至 Omi。",
+    "sendRawAudioToOmiDescription": "关闭后，系统将不再随服务商的转写文本一起实时发送音频副本。语音提问和其他功能仍可能向 Omi 发送音频。",
     "findDevice": "查找",
     "diagnosticsShareFailed": "无法分享诊断信息，请重试。",
     "appDisabledTitle": "此应用已被停用，无法安装。",

@@ -9803,7 +9803,7 @@ class AppLocalizationsFi extends AppLocalizations {
 
   @override
   String get sendRawAudioToOmiDescription =>
-      'Poista käytöstä, jotta käsittelemätöntä ääntä ei lähetetä Omille. Litterointeja ja pilviominaisuuksien tarvitsemia tietoja voidaan silti lähettää Omille.';
+      'Kun poistat tämän käytöstä, palveluntarjoajasi litteroinnin mukana ei enää lähetetä reaaliaikaista äänikopiota. Äänikysymykset ja muut toiminnot voivat edelleen lähettää ääntä Omille.';
 
   @override
   String get findDevice => 'Etsi';

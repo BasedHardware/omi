@@ -9812,7 +9812,7 @@ class AppLocalizationsTr extends AppLocalizations {
 
   @override
   String get sendRawAudioToOmiDescription =>
-      'Ham sesin Omi\'ye gönderilmesini önlemek için kapatın. Transkriptler ve bulut özelliklerinin gerektirdiği veriler yine de Omi\'ye gönderilebilir.';
+      'Bunu kapattığınızda sağlayıcınızın dökümüyle birlikte canlı sesin bir kopyası artık gönderilmez. Sesli sorular ve diğer özellikler Omi\'ye hâlâ ses gönderebilir.';
 
   @override
   String get findDevice => 'Bul';

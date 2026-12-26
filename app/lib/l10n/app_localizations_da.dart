@@ -9790,7 +9790,7 @@ class AppLocalizationsDa extends AppLocalizations {
 
   @override
   String get sendRawAudioToOmiDescription =>
-      'Slå fra for at forhindre, at rå lyd sendes til Omi. Transskriptioner og data, som cloudfunktioner kræver, kan stadig blive sendt til Omi.';
+      'Slår du dette fra, sendes der ikke længere en kopi af lyden i realtid sammen med din udbyders transskription. Stemmespørgsmål og andre funktioner kan stadig sende lyd til Omi.';
 
   @override
   String get findDevice => 'Find';

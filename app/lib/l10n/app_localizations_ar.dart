@@ -9740,7 +9740,7 @@ class AppLocalizationsAr extends AppLocalizations {
 
   @override
   String get sendRawAudioToOmiDescription =>
-      'أوقف هذا الخيار لمنع إرسال الصوت الخام إلى Omi. قد يستمر إرسال النصوص والبيانات اللازمة للميزات السحابية إلى Omi.';
+      'عند إيقاف هذا الخيار، يتوقف إرسال نسخة مباشرة من الصوت مع النص الذي يقدمه مزوّد الخدمة. قد تظل الأسئلة الصوتية والميزات الأخرى ترسل الصوت إلى Omi.';
 
   @override
   String get findDevice => 'العثور';

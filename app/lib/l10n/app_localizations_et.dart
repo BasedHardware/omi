@@ -9795,7 +9795,7 @@ class AppLocalizationsEt extends AppLocalizations {
 
   @override
   String get sendRawAudioToOmiDescription =>
-      'Lülita välja, et töötlemata heli Omisse ei saadetaks. Transkriptsioone ja pilvefunktsioonide jaoks vajalikke andmeid võidakse endiselt Omisse saata.';
+      'Kui lülitad selle välja, ei saadeta enam koos sinu teenusepakkuja transkriptsiooniga reaalajas helikoopiat. Häälküsimused ja muud funktsioonid võivad endiselt Omile heli saata.';
 
   @override
   String get findDevice => 'Leia';

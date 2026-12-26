@@ -3140,7 +3140,7 @@
     "chatScopeAbout": "O: {title}",
     "askAboutThisConversation": "Opýtať sa na to",
     "sendRawAudioToOmi": "Odosielať nespracovaný zvuk do Omi",
-    "sendRawAudioToOmiDescription": "Vypnutím zabránite odosielaniu nespracovaného zvuku do Omi. Prepisy a údaje potrebné pre cloudové funkcie sa môžu naďalej odosielať do Omi.",
+    "sendRawAudioToOmiDescription": "Vypnutím zastavíte odosielanie kópie živého zvuku spolu s prepisom od svojho poskytovateľa. Hlasové otázky a ďalšie funkcie môžu naďalej odosielať zvuk do Omi.",
     "findDevice": "Nájsť",
     "diagnosticsShareFailed": "Diagnostiku sa nepodarilo zdieľať. Skús to znova.",
     "appDisabledTitle": "Táto aplikácia je vypnutá a nedá sa nainštalovať.",
