@@ -149,9 +149,12 @@ def reconcile(limit: int = 4) -> int:
         # only the write is owed, even after midnight or when today's budget is full.
         continuation = f'go_cover_continue:{key}'
         try:
-            due_at = redis_db.r.get(continuation)
-            if due_at is not None:
-                store.defer(snapshot, due_at=float(due_at), attempts=0, key=store.new_key())
+            saved = redis_db.r.get(continuation)
+            if saved is not None:
+                # Ordinary releases have a numeric due time. Comparison retries also carry backoff.
+                schedule = json.loads(saved)
+                due_at, next_attempts = schedule if isinstance(schedule, list) else (schedule, 0)
+                store.defer(snapshot, due_at=due_at, attempts=next_attempts, key=store.new_key())
                 answered += 1
                 continue
             if not _day_open(now, DAILY_SECONDS):
@@ -169,19 +172,27 @@ def reconcile(limit: int = 4) -> int:
         state = reply['state'] if reply else 'nothing_owed'
         logger.info('event=go_paid_release outcome=%s uid=%s chunks=%d', state, uid, reply['chunks'] if reply else 0)
         seconds = _released_seconds(reply)
-        if reply and (seconds > 0 or reply.get('already_recorded')) and (reply.get('over_limit') or _repeated(reply)):
-            # One call releases 8 h and reads 800 conversations at most. Ask for the rest when workerd
-            # has worked through these.
-            due_at = now + seconds / RELEASE_RATE
-            # Remember only the time, never the claim or audio. Keep it through
-            # the intent's retry horizon, including an ambiguous Firestore write.
-            try:
-                redis_db.r.set(continuation, due_at, ex=GIVE_UP_SECONDS)
-            except Exception as error:  # noqa: BLE001 - still advance the durable intent if Redis went away
-                logger.warning('event=go_paid_release outcome=continuation_unavailable error=%s', type(error).__name__)
-            store.defer(snapshot, due_at=due_at, attempts=0, key=store.new_key())
+        if reply and reply.get('retry_comparison') is True:
+            # A complete read is still owed even when no audio could be released.
+            wait = max(seconds / RELEASE_RATE, min(RETRY_AFTER_SECONDS * 2**attempts, MAX_RETRY_WAIT_SECONDS))
+            next_attempts = attempts
+        elif reply and (seconds > 0 or reply.get('already_recorded')) and (reply.get('over_limit') or _repeated(reply)):
+            wait = seconds / RELEASE_RATE
+            next_attempts = 0
         else:
             store.finish(snapshot)
+            continue
+
+        # Save only the schedule before advancing the durable intent. A failed
+        # write must not cause another booking or restart comparison backoff.
+        due_at = now + wait
+        try:
+            marker = json.dumps([due_at, next_attempts] if next_attempts else due_at)
+            redis_db.r.set(continuation, marker, ex=GIVE_UP_SECONDS)
+        except Exception as error:  # noqa: BLE001 - still advance the durable intent if Redis went away
+            logger.warning('event=go_paid_release outcome=continuation_unavailable error=%s', type(error).__name__)
+            _fallback('reconcile', 'unavailable', 'degraded')
+        store.defer(snapshot, due_at=due_at, attempts=next_attempts, key=store.new_key())
     try:
         review(now)
     except Exception as error:  # noqa: BLE001 - the next tick resumes at the same owner

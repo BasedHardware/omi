@@ -594,3 +594,53 @@ def test_listing_diagnostics_never_include_request_or_response_details(monkeypat
     assert exc.value.reason.value == expected
     assert f'event=go_cover_list reason={expected} ' in caplog.text
     assert 'private-' not in caplog.text
+
+
+@pytest.mark.parametrize('seconds, wait', [(0, 480), (2400, 600)])
+def test_comparison_failed_defer_replays_only_the_write(workerd, monkeypatch, seconds, wait):
+    snapshot = Snapshot('buyer', attempts=1)
+    workerd.rows = [snapshot]
+    workerd.reply['buyer'] = {
+        'state': 'processing' if seconds else 'capped',
+        'chunks': int(bool(seconds)),
+        'seconds': seconds,
+        'over_limit': 1,
+        'retry_comparison': True,
+    }
+    writes = []
+
+    def defer(row, *, due_at, attempts, key):
+        writes.append((due_at, attempts, key))
+        if len(writes) == 1:
+            raise TimeoutError
+
+    monkeypatch.setattr(go_paid_release.store, 'defer', defer)
+    with pytest.raises(TimeoutError):
+        go_paid_release.reconcile()
+    monkeypatch.setattr(go_paid_release.time, 'time', lambda: NOW + 60)
+    assert go_paid_release.reconcile() == 1
+    assert len(workerd.calls) == 1
+    assert workerd.redis[go_paid_release._released_key(NOW)] == seconds
+    assert writes == [(NOW + wait, 2, 'next')] * 2
+
+    snapshot.row.update(key='next', attempts=writes[-1][1])
+    monkeypatch.setattr(go_paid_release.time, 'time', lambda: NOW + wait)
+    workerd.reply['buyer'] = {'state': 'capped', 'chunks': 0, 'seconds': 0, 'retry_comparison': True}
+    assert go_paid_release.reconcile() == 1
+    assert writes[-1][:2] == (NOW + wait + 960, 3)
+
+
+def test_continuation_cache_failure_reports_degraded_and_defers(workerd, monkeypatch):
+    workerd.rows = [Snapshot('buyer')]
+    workerd.reply['buyer'] = {'state': 'processing', 'chunks': 3, 'seconds': 120, 'over_limit': 1}
+    original = FakeRedis.set
+
+    def fail_marker(self, key, value, ex):
+        if key.startswith('go_cover_continue:'):
+            raise ConnectionError
+        original(self, key, value, ex)
+
+    monkeypatch.setattr(FakeRedis, 'set', fail_marker)
+    assert go_paid_release.reconcile() == 1
+    assert workerd.fallbacks == ['degraded']
+    assert workerd.settled == [('again', 'buyer', 30)]
