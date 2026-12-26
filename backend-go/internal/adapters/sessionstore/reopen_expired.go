@@ -57,6 +57,9 @@ func (s *Store) CloseCopyGone(ctx context.Context, a queue.Admitting, held Lease
 	}
 	uid, closed := a.Tenant(), false
 	err := pg.InTx(ctx, s.pool, func(tx pgx.Tx) error {
+		if err := leaveToCleanup(ctx, tx, uid); err != nil {
+			return err
+		}
 		if err := s.lockAdmission(ctx, tx, uid); err != nil {
 			return err
 		}

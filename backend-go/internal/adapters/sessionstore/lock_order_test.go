@@ -10,7 +10,6 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
-	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/pg"
 	"github.com/BasedHardware/omi/backend-go/internal/queue"
 	"github.com/BasedHardware/omi/backend-go/internal/session"
@@ -65,6 +64,11 @@ func (b lockBench) granted(kind session.Kind) Lease {
 	if err := b.upload(b.t.Context(), kind, 100); err != nil {
 		b.t.Fatal(err)
 	}
+	return b.grant()
+}
+
+func (b lockBench) grant() Lease {
+	b.t.Helper()
 	leases, err := b.Claim(b.t.Context(), session.GPU, 1, 7200, time.Minute)
 	if err != nil || len(leases) != 1 {
 		b.t.Fatalf("claim = %v, %v", leases, err)
@@ -73,6 +77,31 @@ func (b lockBench) granted(kind session.Kind) Lease {
 		b.t.Fatalf("authorize = %t, %v", ok, err)
 	}
 	return leases[0]
+}
+
+// recording admits chunks of one finished recording, as the app's own upload does.
+func (b lockBench) recording(ctx context.Context, starts ...float64) error {
+	if _, err := b.pool.Exec(ctx, "INSERT INTO queue_tenants(uid) VALUES ('owner') ON CONFLICT DO NOTHING"); err != nil {
+		return err
+	}
+	if _, err := b.pool.Exec(ctx, `INSERT INTO session_record_retention(uid,conversation_id,blocked)
+		VALUES ('owner','live',false) ON CONFLICT DO NOTHING`); err != nil {
+		return err
+	}
+	var chunks []session.Chunk
+	var keys []session.IdempotencyKey
+	for _, start := range starts {
+		c := b.chunk(start)
+		c.Metadata = json.RawMessage(`{"conversation_id":"live"}`)
+		chunks, keys = append(chunks, c), append(keys, c.Key)
+	}
+	_, _, err := b.AdmitUpload(ctx, b.a, session.UploadHandle(keys), chunks, session.UploadDetails{
+		Files: 1, Lane: "fresh", Kind: session.NativeRecord,
+		Finish:       &session.Finish{JobID: "test", Revision: 1, UploadRevision: 1, SealedAt: 105},
+		RecordRanges: []session.RecordRange{{Start: 100, End: 104, Revision: 1}},
+		Plan:         &session.PlanObservation{Plan: "basic", Now: claimNow},
+		Allowance:    &session.AllowanceClaim{Funded: true, Period: claimMonth}})
+	return err
 }
 
 func (b lockBench) settleWords(ctx context.Context, held Lease) error {
@@ -197,12 +226,12 @@ func TestWritersOfOneSessionTakeTheirLocksInOneOrder(t *testing.T) {
 // Silence advances a recording's session too, so it takes the session before the chunk as words do.
 func TestTheSilenceOfARecordingAndAnUploadTakeTheirLocksInOneOrder(t *testing.T) {
 	withLockBench(t, func(b lockBench) {
-		held := b.granted(session.ExternalUpload)
-		if _, err := b.pool.Exec(t.Context(), "UPDATE session_chunks SET kind='native_record'"); err != nil {
+		if err := b.recording(t.Context(), 100); err != nil {
 			t.Fatal(err)
 		}
+		held := b.grant()
 		uploaded, settled := b.race(held.Chunk.SessionID, func(ctx context.Context) error {
-			return b.upload(ctx, session.ExternalUpload, 102)
+			return b.recording(ctx, 100, 102)
 		}, func(ctx context.Context) error {
 			_, err := b.Settle(ctx, b.a, held.Chunk.Key, held.Reservation(), session.Result{Paid: true})
 			return err
@@ -211,7 +240,9 @@ func TestTheSilenceOfARecordingAndAnUploadTakeTheirLocksInOneOrder(t *testing.T)
 			t.Fatalf("upload: %v; silence: %v", uploaded, settled)
 		}
 		var advanced bool
-		if err := b.pool.QueryRow(t.Context(), `SELECT state='complete' AND result_revision>0 FROM session_chunks WHERE chunk_key=$1`,
+		if err := b.pool.QueryRow(t.Context(), `SELECT c.state='complete' AND c.result_revision=1 AND s.revision=1
+			AND c.kind='native_record' AND s.kind='native_record'
+			FROM session_chunks c JOIN sessions s USING(uid,session_id) WHERE c.chunk_key=$1`,
 			held.Chunk.Key).Scan(&advanced); err != nil || !advanced {
 			t.Fatalf("advanced = %t, %v", advanced, err)
 		}
@@ -409,76 +440,4 @@ func TestSavedAudioAndAPhoneRetryTakeTheirLocksInOneOrder(t *testing.T) {
 			t.Fatal(state, route, err)
 		}
 	})
-}
-
-// A cleanup removes chunk after chunk under the owner's privacy lock while another recording settles, or while the
-// owner's usage is read and one of their files turns out to repeat a live recording.
-func TestAMonthlyCorrectionLeavesTheOwnerToACleanup(t *testing.T) {
-	for name, correct := range map[string]func(context.Context, lockBench) error{
-		"after a settle": func(ctx context.Context, b lockBench) error {
-			var err error
-			b.observeReleaseFailed = func() { err = queue.ErrState }
-			b.releaseSettled(ctx, b.a, "2026-12")
-			return err
-		},
-		"for a repeat": func(ctx context.Context, b lockBench) error {
-			_, err := b.decideSpeech(ctx, "owner", dueFile{key: b.chunk(102).Key, period: "2026-12"}, 1)
-			if errors.Is(err, pgx.ErrNoRows) {
-				return nil // The cleanup removed the file.
-			}
-			return err
-		},
-	} {
-		t.Run(name, func(t *testing.T) {
-			withLockBench(t, func(b lockBench) { b.correctBesideACleanup(func(ctx context.Context) error { return correct(ctx, b) }) })
-		})
-	}
-}
-
-func (b lockBench) correctBesideACleanup(correct func(context.Context) error) {
-	t := b.t
-	t.Helper()
-	if err := b.upload(t.Context(), session.ExternalUpload, 100, 102); err != nil {
-		t.Fatal(err)
-	}
-	// The first chunk is still waiting. The second one is finished and not yet accounted.
-	for _, q := range []string{
-		`UPDATE session_chunks SET metadata=COALESCE(metadata,'{}'::jsonb)||'{"free_period":"2026-12","free_reserved":1}'::jsonb`,
-		`UPDATE session_chunks SET state='complete',settled_at=now(),speech_seconds=0,paid=true
-			WHERE chunk_key=(SELECT max(chunk_key) FROM session_chunks)`,
-		`INSERT INTO session_audio_reservations(uid,request_key,period,state,seconds) VALUES ('owner','monthly:2026-12','2026-12','none',2)`,
-	} {
-		if _, err := b.pool.Exec(t.Context(), q); err != nil {
-			t.Fatal(err)
-		}
-	}
-	b.Plans.Clock = clock.Fixed{T: time.Date(2026, 12, 22, 15, 0, 0, 0, time.UTC)}
-	if err := pg.InTx(t.Context(), b.pool, func(tx pgx.Tx) error {
-		if _, err := tx.Exec(t.Context(), "SELECT pg_advisory_xact_lock("+pg.SessionPrivacyLockKey+")", "owner"); err != nil {
-			return err
-		}
-		for _, q := range []string{
-			`DELETE FROM session_chunks WHERE chunk_key=(SELECT min(chunk_key) FROM session_chunks)`,
-			`UPDATE session_audio_reservations SET seconds=seconds-1 WHERE request_key='monthly:2026-12'`,
-		} {
-			if _, err := tx.Exec(t.Context(), q); err != nil {
-				return err
-			}
-		}
-		limited, cancel := context.WithTimeout(t.Context(), 5*time.Second)
-		defer cancel()
-		if err := correct(limited); !errors.Is(err, queue.ErrState) || limited.Err() != nil {
-			t.Errorf("the correction did not leave the owner to the cleanup: %v", err)
-		}
-		if _, err := tx.Exec(t.Context(), `DELETE FROM session_chunks`); err != nil {
-			return err
-		}
-		_, err := tx.Exec(t.Context(), `UPDATE session_audio_reservations SET seconds=seconds-1 WHERE request_key='monthly:2026-12'`)
-		return err
-	}); err != nil {
-		t.Fatalf("cleanup: %v", err)
-	}
-	if err := correct(t.Context()); err != nil {
-		t.Fatalf("the correction still leaves the owner to a cleanup that ended: %v", err)
-	}
 }

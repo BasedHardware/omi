@@ -42,7 +42,7 @@ A transaction that needs several of these rows takes them in this order:
 4. `owner_usage`, then `session_audio_reservations`
 
 Two writers that disagree deadlock, and Postgres kills one of them. A poll that takes a chunk and its session
-together uses `SKIP LOCKED` on both. The tests are in `lock_order_test.go` and `cover_lock_test.go`.
+together uses `SKIP LOCKED` on both. The tests are in `lock_order_test.go`, `cleanup_lock_test.go` and `cover_lock_test.go`.
 
 Five places go back, each for a stated reason:
 
@@ -54,8 +54,9 @@ Five places go back, each for a stated reason:
   corrects the month never holds a failed chunk, and the other writers hold `queue_tenants`.
 - The cleanup of a deleted session removes its chunks one by one, gives back what each one reserved, and removes the
   session last. It holds the owner's privacy lock alone. An upload and a paid release share that lock. A release
-  after a settle and the late count of a phone file (`decideSpeech`) give up when it is taken, and a later one tries
-  again. The owner's own Process choice (`ProcessHeld`) does not take it yet.
+  after a settle, the late count of a phone file (`decideSpeech`) and the closing of a chunk whose copy is gone
+  (`CloseCopyGone`) give up when it is taken, and a later one tries again. The owner's own Process choice
+  (`ProcessHeld`) does not take it yet.
 - Several sessions of one owner are locked by id (`lockSessionsOf`), but a closing recording goes from its session to
   the successor, whose id is a hash and can sort first. This is a known, rare exception: Postgres stops one of the two,
   and it is tried again.
