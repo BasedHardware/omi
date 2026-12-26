@@ -493,6 +493,7 @@ def test_every_deletion_by_the_owner_owes_a_go_notice(monkeypatch, world, path):
 def test_a_merge_marker_never_replaces_a_deletion_and_goes_with_the_account(monkeypatch, world):
     from database import batch_pipeline_purge, conversation_tombstones, user_data_deletion
     from database.users import delete_collection_recursive
+    from utils.conversations import merge_conversations_job
 
     monkeypatch.delenv('GO_BATCH_WORKERD_URL', raising=False)
     markers = world.client.collection(f'users/{world.uid}/deleted_conversations')
@@ -503,6 +504,9 @@ def test_a_merge_marker_never_replaces_a_deletion_and_goes_with_the_account(monk
         conversation_tombstones.record_deletion(world.uid, cid, merged_into='target')
     stored = {doc.id: doc.to_dict().get('sync_merged_into') for doc in markers.stream()}
     assert stored == {'deleted': None, 'merged': 'target'}
+    # A resumed merge deletes the remaining sources only if the owner deleted the card, not if a merge took it.
+    assert merge_conversations_job._owner_deleted(world.uid, 'deleted')
+    assert not merge_conversations_job._owner_deleted(world.uid, 'merged')
 
     monkeypatch.setattr(batch_pipeline_purge, 'purge_batch_owner', lambda _uid: None)  # its own emulator proofs
     for name in ('purge_plugin_user_state', 'delete_generic_cache', 'invalidate_public_approved_apps_cache'):
