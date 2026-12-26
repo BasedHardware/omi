@@ -67,6 +67,7 @@ vi.mock('../lib/desktopChatMessages', () => ({
 
 import {
   useChat,
+  mainChatQuotaGate,
   CHAT_NOT_READY_INTERIM,
   CHAT_NOT_READY_FINAL,
   CHAT_STREAM_TIMEOUT_MS,
@@ -234,6 +235,28 @@ describe('useChat — pi_mono engine', () => {
     expect(saveSpy).toHaveBeenCalledTimes(1)
     expect(saveSpy.mock.calls[0][0]).toMatchObject({ sender: 'human' })
     expect(speakSpy).not.toHaveBeenCalled()
+  })
+
+  it('says chat is paused when the server refuses at the top plan’s limit', async () => {
+    const pause = { title: 'Chat is paused', detail: 'Chat is back tomorrow.' }
+    const message = 'Chat is paused. Chat is back tomorrow.'
+    const recheck = vi
+      .spyOn(mainChatQuotaGate, 'recheck')
+      .mockResolvedValueOnce({ blocked: true, message, pause })
+    const result = await mountPiMono()
+    await act(async () => {
+      const p = result.current.send('hello')
+      await waitForSend()
+      const rid = sendArgs!.requestId
+      acceptHosted(rid, 'run-3')
+      const failed = { runId: 'run-3', requestId: rid, error: '402 status code (no body)' }
+      emit({ type: 'run_finished', status: 'failed', ...failed })
+      sendResolve!({ ok: false, text: '', terminalStatus: 'failed', ...failed })
+      await p
+    })
+    expect(recheck).toHaveBeenCalledTimes(1)
+    expect(lastAssistant(result.current.history)?.content).toBe(message)
+    recheck.mockRestore()
   })
 
   it('dismiss mid-stream cancels the run, fires no completion save, and persists no zombie', async () => {

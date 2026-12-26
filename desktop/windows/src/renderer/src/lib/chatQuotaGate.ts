@@ -1,5 +1,7 @@
 import type { ChatUsageQuota } from './omiApi.generated'
-import { fetchChatQuota } from './billing'
+import { chatPauseText, fetchChatQuota, TOP_PLAN_ID } from './billing'
+import { auth } from './firebase'
+import type { ChatPauseText } from '../../../shared/types'
 
 // The bar's pre-send chat-quota gate — a port of macOS FloatingBarUsageLimiter
 // (Desktop/Sources/FloatingControlBar/FloatingBarUsageLimiter.swift). The bar
@@ -71,6 +73,9 @@ export type ChatQuotaGate = {
    *  snapshot yet ⇒ { blocked:false } (fail open, same posture as check()'s
    *  cold-start branch, minus the one sync it deliberately cannot afford here). */
   checkSync: () => QuotaVerdict
+  /** Verdict from a fresh read, for a send the server refused after check() let it go. Only the top
+   *  plan reads something else than usual then, so on a known other plan nothing is fetched. */
+  recheck: () => Promise<QuotaVerdict>
   /** Count a query sent since the last server sync (call after a send goes out). */
   recordQuery: () => void
   /** Test/seam: apply a snapshot directly. */
@@ -78,7 +83,9 @@ export type ChatQuotaGate = {
   isLimitReached: () => boolean
 }
 
-export type QuotaVerdict = { blocked: false } | { blocked: true; message: string }
+export type QuotaVerdict =
+  | { blocked: false }
+  | { blocked: true; message: string; pause?: ChatPauseText }
 
 /** Mac's FloatingBarUsageLimiter.limitDescription. */
 export function limitDescription(quota: ChatUsageQuota | null): string {
@@ -93,6 +100,8 @@ export function limitDescription(quota: ChatUsageQuota | null): string {
 /** The blocked-send copy, verbatim from Mac's floating bar (typed bubble AND the
  *  spoken line — FloatingControlBarWindow.swift:4262 / :4453). */
 export function limitMessage(quota: ChatUsageQuota | null): string {
+  const pause = chatPauseText(quota)
+  if (pause) return `${pause.title}. ${pause.detail}`
   return `You've reached ${limitDescription(quota)}. Upgrade to keep chatting without restrictions.`
 }
 
@@ -100,6 +109,8 @@ export function limitMessage(quota: ChatUsageQuota | null): string {
  *  the header: the backend already exempts BYOK server-side). */
 export function isLimitReached(quota: ChatUsageQuota | null, optimisticDelta: number): boolean {
   if (!quota) return false
+  // A snapshot from before the reset says nothing about the time after it.
+  if (quota.reset_at != null && quota.reset_at * 1000 <= Date.now()) return false
   if (quota.allowed === false) return true
   if (quota.unit !== 'questions' || quota.limit == null) return false
   return (quota.used ?? 0) + optimisticDelta >= quota.limit
@@ -108,8 +119,11 @@ export function isLimitReached(quota: ChatUsageQuota | null, optimisticDelta: nu
 export function createChatQuotaGate(
   fetchQuota: () => Promise<ChatUsageQuota> = fetchChatQuota,
   coldStartTimeoutMs: number = COLD_START_SYNC_TIMEOUT_MS,
-  minSyncIntervalMs: number = MIN_SYNC_INTERVAL_MS
+  minSyncIntervalMs: number = MIN_SYNC_INTERVAL_MS,
+  currentUid: () => string | undefined = () => auth.currentUser?.uid
 ): ChatQuotaGate {
+  // The account everything below belongs to.
+  let owner = currentUid()
   let quota: ChatUsageQuota | null = null
   let optimisticDelta = 0
   // Dedupe concurrent syncs (a reveal-refresh racing a cold-start send fetch).
@@ -118,7 +132,19 @@ export function createChatQuotaGate(
   // failing backend backs off too instead of being re-probed on every reveal.
   let lastSyncAt = 0
 
+  /** One account's limit says nothing about the next one signed in on this PC. */
+  const forgetPreviousAccount = (): void => {
+    const uid = currentUid()
+    if (uid === owner) return
+    owner = uid
+    quota = null
+    optimisticDelta = 0
+    lastSyncAt = 0
+    inFlight = null
+  }
+
   const applyQuota = (next: ChatUsageQuota): void => {
+    forgetPreviousAccount()
     quota = next
     optimisticDelta = 0
     // A snapshot handed in from elsewhere (e.g. a send response) is just as fresh as
@@ -127,6 +153,7 @@ export function createChatQuotaGate(
   }
 
   const sync = (): Promise<void> => {
+    forgetPreviousAccount()
     if (inFlight) return inFlight
     // One probe per interval, counted from the last ATTEMPT. The first probe of a
     // session is never throttled (lastSyncAt is 0), so check()'s cold start still gets
@@ -139,39 +166,64 @@ export function createChatQuotaGate(
     // on a missing snapshot by design, so the cost of waiting is bounded and known.
     if (Date.now() - lastSyncAt < minSyncIntervalMs) return Promise.resolve()
     lastSyncAt = Date.now()
-    inFlight = fetchQuota()
-      .then(applyQuota)
+    const reader = owner
+    const read = fetchQuota()
+      .then((next) => {
+        // Not for the account that has left, and not over a newer read.
+        if (inFlight === read && currentUid() === reader) applyQuota(next)
+      })
       .catch(() => {
         // Silent + fail-open: a quota probe must never surface an error or block
         // the user (same posture as maybeTriggerChatQuotaPopup in usageLimit.ts).
       })
       .finally(() => {
-        inFlight = null
+        if (inFlight === read) inFlight = null
       })
-    return inFlight
+    inFlight = read
+    return read
+  }
+
+  const verdict = (): QuotaVerdict => {
+    forgetPreviousAccount()
+    if (!isLimitReached(quota, optimisticDelta)) return { blocked: false }
+    return { blocked: true, message: limitMessage(quota), pause: chatPauseText(quota) }
   }
 
   return {
     sync,
     applyQuota,
-    isLimitReached: () => isLimitReached(quota, optimisticDelta),
+    isLimitReached: () => verdict().blocked,
     recordQuery: () => {
+      forgetPreviousAccount()
       optimisticDelta += 1
     },
+    recheck: async () => {
+      forgetPreviousAccount()
+      if (!quota || quota.plan_type === TOP_PLAN_ID) {
+        // A read already on its way may have left before the refusal.
+        inFlight = null
+        lastSyncAt = 0
+        await withTimeout(sync(), coldStartTimeoutMs)
+      }
+      return verdict()
+    },
     check: async () => {
-      // Cold start only: force one sync so a user already over the cap can't get
-      // a free send in before the first snapshot lands. Warm sends never hit the
-      // network here. Time-boxed — a stalled probe fails open rather than holding
-      // the send (see withTimeout above).
-      if (!quota) await withTimeout(sync(), coldStartTimeoutMs)
-      if (!isLimitReached(quota, optimisticDelta)) return { blocked: false }
-      return { blocked: true, message: limitMessage(quota) }
+      forgetPreviousAccount()
+      // Cold start: force one sync so a user already over the cap can't get a free
+      // send in before the first snapshot lands. A snapshot that refuses is read
+      // again too, because nothing else refreshes it once sends stop: a person who
+      // upgraded stayed blocked until a restart. Sends within the limit never hit
+      // the network here. Time-boxed — a stalled probe never holds the send (see
+      // withTimeout above).
+      if (!quota || isLimitReached(quota, optimisticDelta)) {
+        await withTimeout(sync(), coldStartTimeoutMs)
+      }
+      return verdict()
     },
     checkSync: () => {
       // Same verdict as check(), minus the cold-start sync — a PTT gesture cannot
       // block on the network. No snapshot ⇒ isLimitReached is false ⇒ fail open.
-      if (!isLimitReached(quota, optimisticDelta)) return { blocked: false }
-      return { blocked: true, message: limitMessage(quota) }
+      return verdict()
     }
   }
 }

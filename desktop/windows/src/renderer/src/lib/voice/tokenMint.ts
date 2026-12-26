@@ -50,6 +50,14 @@ export function classifyMintFailure(
   if (status === 401) {
     return { message: 'sign in to use voice', retryable: false, tryOtherProvider: false }
   }
+  const detail = body?.detail as { error?: unknown } | undefined
+  if (error === 'quota_exceeded' || detail?.error === 'quota_exceeded') {
+    return {
+      message: 'You’ve reached your plan’s chat limit',
+      retryable: false,
+      tryOtherProvider: false
+    }
+  }
   if (status === 402 || error === 'trial_expired' || /trial expired/i.test(error ?? '')) {
     return {
       message: 'Omi trial expired — upgrade to use realtime voice',

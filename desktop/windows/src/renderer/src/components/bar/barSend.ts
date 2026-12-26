@@ -57,7 +57,8 @@ export function createBarSender(
         window.omiBar.notifyUsageLimit({
           message: verdict.message,
           spoken: fromVoice,
-          popup: !fromVoice
+          popup: !fromVoice,
+          pause: verdict.pause
         })
         return verdict.message
       }

@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { describe, it, expect, afterEach } from 'vitest'
-import { friendlyChatError, chatErrorStatus } from './chatErrorCopy'
+import { friendlyChatError, chatErrorStatus, mayBePlanLimit } from './chatErrorCopy'
 
 // PR-C: a failed chat send/stream must render friendly, plain-English copy —
 // never a raw `Error: <technical string>`. Classify by pattern on the raw error
@@ -57,6 +57,20 @@ describe('friendlyChatError', () => {
     expect(chatErrorStatus('the model exploded')).toBeNull()
     expect(chatErrorStatus('')).toBeNull()
     expect(chatErrorStatus(null)).toBeNull()
+  })
+
+  it('knows which failures may be the plan limit and which have another cause', () => {
+    for (const raw of [
+      'HTTP 402',
+      '402 status code (no body)',
+      'pi-mono failed: 402 {"detail":{"error":"quota_exceeded"}}',
+      'The local agent reset its session after an error. Send your message again.'
+    ]) {
+      expect(mayBePlanLimit(raw), raw).toBe(true)
+    }
+    for (const raw of ['HTTP 401', 'HTTP 429', 'HTTP 503', 'Failed to fetch']) {
+      expect(mayBePlanLimit(raw), raw).toBe(false)
+    }
   })
 
   describe('with navigator.onLine === false', () => {

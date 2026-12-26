@@ -1,3 +1,4 @@
+import type { ChatPauseText } from '../../../shared/types'
 import type { LiveStatus } from './liveConversation'
 import { isQuotaExhaustedMessage } from './transcriptionClient'
 import { hasTranscriptionByokCached } from './byokKeys'
@@ -8,14 +9,17 @@ import { createSignal } from './signal'
 
 export type UsageLimitReason = 'chat' | 'transcription' | 'trial_expired'
 
-const signal = createSignal<UsageLimitReason | null>(null)
+const signal = createSignal<{ reason: UsageLimitReason; pause?: ChatPauseText } | null>(null)
 
-export function onUsageLimit(cb: (reason: UsageLimitReason | null) => void): () => void {
-  return signal.subscribe(cb)
+export function onUsageLimit(
+  cb: (reason: UsageLimitReason | null, pause?: ChatPauseText) => void
+): () => void {
+  return signal.subscribe((limit) => cb(limit?.reason ?? null, limit?.pause))
 }
 
-export function showUsageLimit(reason: UsageLimitReason): void {
-  signal.set(reason)
+/** `pause` is set only for a chat limit on the top plan, which has nothing to upgrade to. */
+export function showUsageLimit(reason: UsageLimitReason, pause?: ChatPauseText): void {
+  signal.set({ reason, pause })
 }
 
 export function dismissUsageLimit(): void {

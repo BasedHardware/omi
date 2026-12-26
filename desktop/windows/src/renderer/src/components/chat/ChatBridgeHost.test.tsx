@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { render, cleanup, act } from '@testing-library/react'
-import type { BarChatState } from '../../../../shared/types'
+import type { BarChatState, BarUsageLimitPayload } from '../../../../shared/types'
 import type { ChatMsg } from '../../hooks/useChat'
 
 // ChatBridgeHost is the main-window half of the bar↔main chat bridge: it drives
@@ -32,7 +32,7 @@ import { onUsageLimit, dismissUsageLimit, type UsageLimitReason } from '../../li
 
 let barSendCb: ((p: { text: string; fromVoice: boolean }) => void) | null
 let reqStateCb: (() => void) | null
-let usageLimitCb: ((p: { message: string; spoken: boolean; popup?: boolean }) => void) | null
+let usageLimitCb: ((p: BarUsageLimitPayload) => void) | null
 let published: BarChatState[]
 
 beforeEach(() => {
@@ -59,7 +59,7 @@ beforeEach(() => {
       reqStateCb = cb
       return () => {}
     },
-    onBarUsageLimit: (cb: (p: { message: string; spoken: boolean; popup?: boolean }) => void) => {
+    onBarUsageLimit: (cb: (p: BarUsageLimitPayload) => void) => {
       usageLimitCb = cb
       return () => {}
     },
@@ -265,6 +265,16 @@ describe('ChatBridgeHost', () => {
       status: 'sending',
       agentsActive: false
     })
+  })
+
+  it('passes the pause text of a bar refusal on to the popup', () => {
+    render(<ChatBridgeHost />)
+    const seen: unknown[] = []
+    const off = onUsageLimit((reason, pause) => seen.push([reason, pause]))
+    const pause = { title: 'Chat is paused', detail: 'Chat is back tomorrow.' }
+    usageLimitCb?.({ message: 'Chat is paused. Chat is back tomorrow.', spoken: false, pause })
+    off()
+    expect(seen.at(-1)).toEqual(['chat', pause])
   })
 
   it('speaks the limit line back for a blocked VOICE turn, but does NOT re-pop the popup (popup:false)', () => {

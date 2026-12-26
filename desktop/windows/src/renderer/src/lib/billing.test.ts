@@ -348,6 +348,31 @@ describe('chatQuotaView', () => {
     expect(chatQuotaView(q({ percent: 80 })).warning).toBe(true)
     expect(chatQuotaView(q({ percent: 10, allowed: false })).warning).toBe(true)
   })
+  it('shows the pause text of the top plan alone, without a second reset date', () => {
+    const chat_at_cap = {
+      title: 'Chat is paused',
+      body: 'You’ve reached today’s limit for questions.',
+      reset_at: 4102444800,
+      reset_line: 'Chat is back tomorrow.'
+    }
+    const view = chatQuotaView(
+      q({ allowed: false, limit: null, reset_at: 4102444800, chat_at_cap })
+    )
+    expect(view.belowBarWarning).toBe(
+      'Chat is paused. You’ve reached today’s limit for questions. Chat is back tomorrow.'
+    )
+    expect(view.resetAt).toBeNull()
+    expect(chatQuotaView(q({ allowed: false, reset_at: 4102444800 })).resetAt).toBe(4102444800)
+  })
+  it('names the return of Omi Pro itself when the server sends no pause text', () => {
+    const pro = { plan: 'Omi Pro', plan_type: 'unlimited_v2', allowed: false }
+    const text = "Chat is paused. You've used all the questions included in your plan this month."
+    expect(chatQuotaView(q({ ...pro, reset_at: Date.UTC(2027, 0, 1, 12) / 1000 }))).toMatchObject({
+      belowBarWarning: `${text} Chat is back on January 1.`,
+      resetAt: null
+    })
+    expect(chatQuotaView(q(pro)).belowBarWarning).toBe(`${text} Chat is back next month.`)
+  })
   it('picks the right below-bar caption', () => {
     expect(chatQuotaView(q({ percent: 85, allowed: true })).belowBarWarning).toBe(
       "You're close to your monthly limit."
