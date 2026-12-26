@@ -92,7 +92,7 @@ def _change(
     revision: int | None = None,
 ) -> dict[str, Any]:
     if apply and mode() is not Mode.ON:
-        raise DeletedTimeRefused('DELETED_TIME_MODE is off here: nothing is written')
+        raise DeletedTimeRefused('DELETED_TIME_ENABLED is off here: nothing is written')
     client = client if client is not None else get_firestore_client()
     ref = reference(client, uid)
     user = client.collection('users').document(uid)

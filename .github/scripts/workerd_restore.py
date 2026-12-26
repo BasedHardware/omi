@@ -23,7 +23,7 @@ import yaml
 SETTINGS = {
     "CONVERSATIONS_V3_MULTIPART_WRITES": "multipartWrites",
     "CONVERSATIONS_V3_MULTIPART_WRITE_COHORT": "multipartWriteCohort",
-    "DELETED_TIME_MODE": "deletedTime",
+    "DELETED_TIME_ENABLED": "deletedTime",
     "GO_BATCH_CHUNK_RECOVERY": "chunkRecovery",
     "GO_BATCH_GPU_SECOND_TRANSCRIBER": "gpuSecondTranscriber",
     "GO_BATCH_KEEP_STAGED_AUDIO": "keepStagedAudio",

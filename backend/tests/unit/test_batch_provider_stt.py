@@ -2396,9 +2396,9 @@ def owner_deleted_before(client, seconds, **change):
     ],
 )
 def test_sound_from_the_time_its_owner_deleted_waits(world, monkeypatch, mode, before, expected):
-    monkeypatch.delenv('DELETED_TIME_MODE', raising=False)
+    monkeypatch.delenv('DELETED_TIME_ENABLED', raising=False)
     if mode is not None:
-        monkeypatch.setenv('DELETED_TIME_MODE', mode)
+        monkeypatch.setenv('DELETED_TIME_ENABLED', mode)
     client = world[0].client
     owner_deleted_before(client, before)
     assert dispatch(client) == expected
@@ -2409,14 +2409,14 @@ def test_off_leaves_the_shared_read_alone(world, monkeypatch):
     owner_deleted_before(client, 15)
     read = Mock(wraps=client.get_all)
     monkeypatch.setattr(client, 'get_all', read)
-    monkeypatch.setenv('DELETED_TIME_MODE', 'off')
+    monkeypatch.setenv('DELETED_TIME_ENABLED', 'off')
     assert dispatch(client) is None
     assert read.call_args.kwargs['field_paths'] == batch_provider_dispatch.FIELDS
     assert not [ref for call in read.call_args_list for ref in call.args[0] if 'deletion_times' in ref.path]
 
 
 def test_a_deleted_card_still_ends_its_sound_and_a_lost_clock_waits(world, monkeypatch):
-    monkeypatch.setenv('DELETED_TIME_MODE', 'on')
+    monkeypatch.setenv('DELETED_TIME_ENABLED', 'on')
     client = world[0].client
     owner_deleted_before(client, -86400, set_at=datetime.now(timezone.utc))
     assert dispatch(client) is None
@@ -2428,7 +2428,7 @@ def test_a_deleted_card_still_ends_its_sound_and_a_lost_clock_waits(world, monke
 
 
 def test_the_owners_newer_sound_is_sent_while_the_old_piece_waits(world, monkeypatch):
-    monkeypatch.setenv('DELETED_TIME_MODE', 'on')
+    monkeypatch.setenv('DELETED_TIME_ENABLED', 'on')
     customer, store = world
     owner_deleted_before(customer.client, 30)
     admit(monkeypatch, store, [item('old', 10), item('new', 40)], 'content-p', JA)

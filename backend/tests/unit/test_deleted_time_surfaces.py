@@ -37,7 +37,7 @@ def account(strict, monkeypatch):  # noqa: F811
 
 
 async def build(account, monkeypatch, mode, minutes=60):
-    monkeypatch.setenv('DELETED_TIME_MODE', mode)
+    monkeypatch.setenv('DELETED_TIME_ENABLED', mode)
     account.strict.rows[path('r')]['v3_pending'] = True
     return await reconcile_at(account.strict, monkeypatch, T0 + timedelta(minutes=minutes))
 
@@ -128,7 +128,7 @@ def spans(monkeypatch):
 
 
 def test_finish_leaves_deleted_time_to_the_queue(monkeypatch, spans):
-    monkeypatch.setenv('DELETED_TIME_MODE', 'on')
+    monkeypatch.setenv('DELETED_TIME_ENABLED', 'on')
     monkeypatch.setattr(live.time, 'time', lambda: 7000.0)
     assert live.finish_outside_deleted_time(UID, UNITS) is False
     assert live.finish_outside_deleted_time(UID, UNITS[:1]) is True
@@ -138,7 +138,7 @@ def test_finish_leaves_deleted_time_to_the_queue(monkeypatch, spans):
 
 
 def test_finish_goes_on_and_reads_nothing_while_off(monkeypatch, spans):
-    monkeypatch.setenv('DELETED_TIME_MODE', 'off')
+    monkeypatch.setenv('DELETED_TIME_ENABLED', 'off')
     assert live.finish_outside_deleted_time(UID, UNITS) is True
     assert live.finish_outside_deleted_time(UID, UNITS, transaction=object()) is True
     spans.assert_not_called()
@@ -152,14 +152,14 @@ def test_the_waiting_card_leaves_deleted_time_out(account, monkeypatch, mode, le
     account.deletes()
     at = T0.timestamp()
     units = [{'id': 'old', 'capture_at': at}, {'id': 'new', 'capture_at': at + 900}, {'id': 'no-date'}]
-    monkeypatch.setenv('DELETED_TIME_MODE', mode)
+    monkeypatch.setenv('DELETED_TIME_ENABLED', mode)
     assert [unit['id'] for unit in pending_audio._outside_deleted_time(UID, units)] == left
 
 
 @pytest.mark.parametrize('mode,lines', [('on', 4), ('off', 8)])
 def test_a_recording_is_shown_without_the_deleted_part(account, monkeypatch, mode, lines):
     account.deletes(end=T0 + timedelta(minutes=2))
-    monkeypatch.setenv('DELETED_TIME_MODE', mode)
+    monkeypatch.setenv('DELETED_TIME_ENABLED', mode)
     row = {**deepcopy(account.strict.rows[path('r')]), 'v3_pending': False}
     shown = conversation_disclosure.disclose(UID, row)
     assert shown.row is not None and len(shown.row['transcript_segments']) == lines

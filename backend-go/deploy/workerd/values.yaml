@@ -55,7 +55,7 @@ intake:
   gpuSecondTranscriber: ""
   # GO_BATCH_KEEP_STAGED_AUDIO: settled chunks keep their source audio until the bucket lifecycle or a privacy purge. "" or "on" is on; "off" deletes it at settlement.
   keepStagedAudio: ""
-  # DELETED_TIME_MODE: sound from a time its owner deleted. "" or "off" reads nothing, "on" keeps it waiting.
+  # DELETED_TIME_ENABLED: sound from a time its owner deleted. "" or "off" reads nothing, "on" keeps it waiting.
   deletedTime: ""
   # GO_BATCH_SAVE_SESSION_AUDIO: ask Python to save a published session's playable audio. "" or "on" is on; "off" asks for nothing, and the sessions stay owed.
   # "pull" leases sessions to the saver. A Cloud Task goes out only for a session it hands back.

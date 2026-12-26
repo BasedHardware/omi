@@ -274,7 +274,7 @@ def test_v2_route_accepts_capture_time_ahead_of_server_within_tolerance(client):
 def test_v2_route_keeps_sound_from_a_deleted_time_on_the_phone(client, monkeypatch, mode, age, status):
     """The owner deleted everything an hour ago. Nothing of the older upload is staged."""
     ended = time.time() - 3600
-    monkeypatch.setenv('DELETED_TIME_MODE', mode)
+    monkeypatch.setenv('DELETED_TIME_ENABLED', mode)
     monkeypatch.setattr(deleted_time_door, 'read_spans', lambda _uid: (DeletedSpan(None, ended, ended),))
     staged = Mock(wraps=router._retrieve_file_paths_v2)
     monkeypatch.setattr(router, '_retrieve_file_paths_v2', staged)

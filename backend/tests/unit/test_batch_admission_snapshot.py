@@ -403,7 +403,7 @@ async def test_retained_record_gpu_lease_rechecks_even_sealed_grants(snapshot, m
 
 @pytest.mark.parametrize('mode,held', [('on', True), ('off', False)])
 async def test_sound_from_the_time_its_owner_deleted_is_held_before_any_spend(snapshot, monkeypatch, mode, held):
-    monkeypatch.setenv('DELETED_TIME_MODE', mode)
+    monkeypatch.setenv('DELETED_TIME_ENABLED', mode)
     leases = [snapshot.lease(name) for name in ('old', 'new', 'no-clock')] + [snapshot.lease('other', owner='second')]
     for name, start in (('old', 1000.0), ('new', 5000.0), ('no-clock', 6000.0), ('other', 1000.0)):
         snapshot.rows[f'batch_pipeline_dev_jobs/{name}']['capture_at'] = start
@@ -423,7 +423,7 @@ async def test_sound_from_the_time_its_owner_deleted_is_held_before_any_spend(sn
 
 @pytest.mark.parametrize('mode,allowed', [('on', []), ('off', ['a'])])
 async def test_an_unread_deleted_time_keeps_the_unit_for_a_short_retry(snapshot, monkeypatch, mode, allowed):
-    monkeypatch.setenv('DELETED_TIME_MODE', mode)
+    monkeypatch.setenv('DELETED_TIME_ENABLED', mode)
     monkeypatch.setattr(admission, 'read_spans', Mock(side_effect=RuntimeError('unavailable')))
     receipt = await admission.authorize(snapshot.store, [snapshot.lease('a')], now=1)
     assert receipt['allowed'] == allowed and receipt['held_reason'] == {}
@@ -431,7 +431,7 @@ async def test_an_unread_deleted_time_keeps_the_unit_for_a_short_retry(snapshot,
 
 
 async def test_an_owner_whose_deleted_time_answers_slowly_costs_the_others_nothing(snapshot, monkeypatch):
-    monkeypatch.setenv('DELETED_TIME_MODE', 'on')
+    monkeypatch.setenv('DELETED_TIME_ENABLED', 'on')
     monkeypatch.setattr(admission, 'DELETED_TIME_READ_SECONDS', 0.05)
     release = threading.Event()
 

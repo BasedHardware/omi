@@ -20,7 +20,7 @@ const (
 )
 
 // ErrDeletedTimeMode names a setting that is neither of the two.
-var ErrDeletedTimeMode = errors.New("docstore: DELETED_TIME_MODE must be off or on")
+var ErrDeletedTimeMode = errors.New("docstore: DELETED_TIME_ENABLED must be off or on")
 
 // ParseDeletedTimeMode reads the setting. Empty is off.
 func ParseDeletedTimeMode(raw string) (DeletedTimeMode, error) {

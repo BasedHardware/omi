@@ -4438,7 +4438,7 @@ for entry in (
         'mirror pre_pairing_quarantined, home_hidden_reason, and pre_pairing_quarantine_expires_at from the already-loaded plan; no new query. '
         'Re-reviewed 2026-12-26: a commit reads the tombstones of the recordings that join a conversation, by ID in one '
         'more BatchGet of its transaction; at most one per loaded recording, none if nothing joins, no new query. '
-        'Re-reviewed 2026-12-26: with DELETED_TIME_MODE=on the commit reads one more document by ID, the deleted time of '
+        'Re-reviewed 2026-12-26: with DELETED_TIME_ENABLED=on the commit reads one more document by ID, the deleted time of '
         'the account, and compares it; off reads nothing, no new query.',
         expect_observed=False,
         body_digest=BODY_DIGEST['database.conversations_v3.commit_projection'],

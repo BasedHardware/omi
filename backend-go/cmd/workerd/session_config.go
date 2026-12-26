@@ -153,7 +153,7 @@ func (s *sessionConfig) read(lookup lookupEnv) error {
 	if err != nil {
 		return err
 	}
-	mode, _ := lookup("DELETED_TIME_MODE")
+	mode, _ := lookup("DELETED_TIME_ENABLED")
 	if s.deletedTime, err = docstore.ParseDeletedTimeMode(mode); err != nil {
 		return err
 	}

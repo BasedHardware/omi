@@ -20,7 +20,7 @@ func TestOrdinaryUploadAsksForTheDeletedTime(t *testing.T) {
 		{mode: "on", deleted: true},
 	} {
 		t.Run(tc.mode, func(t *testing.T) {
-			t.Setenv("DELETED_TIME_MODE", tc.mode)
+			t.Setenv("DELETED_TIME_ENABLED", tc.mode)
 			f := openUpload(t)
 			if tc.deleted {
 				at := time.Now().Add(-time.Minute)

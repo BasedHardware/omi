@@ -57,9 +57,9 @@ def test_the_door_never_says_more_than_the_measured_length_would(case):
 
 @pytest.mark.parametrize('raw,expected', [(None, 'off'), ('', 'off'), ('count', 'off'), (' ON ', 'on'), ('yes', 'off')])
 def test_only_the_exact_words_turn_it_on(monkeypatch, raw, expected):
-    monkeypatch.delenv('DELETED_TIME_MODE', raising=False)
+    monkeypatch.delenv('DELETED_TIME_ENABLED', raising=False)
     if raw is not None:
-        monkeypatch.setenv('DELETED_TIME_MODE', raw)
+        monkeypatch.setenv('DELETED_TIME_ENABLED', raw)
     assert rule.mode() == expected
 
 
@@ -108,7 +108,7 @@ def account(monkeypatch):
     spans = [DeletedSpan(None, now - 10 * DAY, now - 10 * DAY)]
     read = Mock(side_effect=lambda uid: tuple(spans))
     monkeypatch.setattr(door, 'read_spans', read)
-    monkeypatch.setenv('DELETED_TIME_MODE', 'on')
+    monkeypatch.setenv('DELETED_TIME_ENABLED', 'on')
     return spans, read, now
 
 
@@ -160,7 +160,7 @@ async def test_a_deleted_period_leaves_older_and_newer_sound_alone(account):
 
 async def test_off_reads_nothing(account, monkeypatch):
     _, read, now = account
-    monkeypatch.setenv('DELETED_TIME_MODE', 'off')
+    monkeypatch.setenv('DELETED_TIME_ENABLED', 'off')
     assert await door.answer(UID, [name(now - 40 * DAY)]) is None
     read.assert_not_called()
 
@@ -181,7 +181,7 @@ class Operator:
     def __init__(self, monkeypatch, capsys) -> None:
         self.store = StrictFirestore({('users', UID): {'language': 'en'}}, require_begun=True)
         self.audit, self._capsys = FakeFirestore(), capsys
-        monkeypatch.setenv('DELETED_TIME_MODE', 'on')
+        monkeypatch.setenv('DELETED_TIME_ENABLED', 'on')
         monkeypatch.setattr(ops, '_adc_principal', lambda: 'operator')
         monkeypatch.setattr(command, '_firestore_client', lambda: self.store)
         monkeypatch.setattr(command, '_now', lambda: NOW)
@@ -266,7 +266,7 @@ def test_nothing_is_written_while_the_switch_is_off(operator, monkeypatch):
     operator.run('set', *EVERYTHING, '--apply')
     before = json.dumps(operator.store.rows[PLACE], default=str)
     for off in ('off', 'count', None):
-        monkeypatch.delenv('DELETED_TIME_MODE') if off is None else monkeypatch.setenv('DELETED_TIME_MODE', off)
+        monkeypatch.delenv('DELETED_TIME_ENABLED') if off is None else monkeypatch.setenv('DELETED_TIME_ENABLED', off)
         for change in (('set', *PERIOD), ('lift', *LOOKED, '1')):
             with pytest.raises(command.DeletedTimeCommandError, match='nothing is written'):
                 operator.run(*change, '--apply')

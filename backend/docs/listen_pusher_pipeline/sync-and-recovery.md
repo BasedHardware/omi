@@ -844,7 +844,7 @@ because older apps then erase their file.
 | v3 builder | Lines from the deleted time join no conversation. The time is read before the recordings and compared inside the commit, so one set in between stops that commit. Unreadable: no commit, retried |
 | Reading a recording, playing a conversation, data export, the waiting card | Without the deleted time |
 
-`DELETED_TIME_MODE` is `off` (default) or `on`. Off reads nothing, and the Support command
+`DELETED_TIME_ENABLED` is `off` (default) or `on`. Off reads nothing, and the Support command
 refuses to set or take back a time. Turn on workerd and the batch workers first, then the upload route; turn off in the
 opposite order. Cost while on: one more document in the batched read before a vendor call and in the builder's commit,
 and one small read per upload, per owner in a GPU admission batch, per Finish, per builder pass and per recording shown.

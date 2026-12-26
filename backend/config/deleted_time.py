@@ -1,6 +1,6 @@
 """The time an account's owner deleted, and what it means for one piece of sound. Pure rules, no I/O.
 
-``DELETED_TIME_MODE`` is ``off`` (default) or ``on``. Off reads and writes nothing.
+``DELETED_TIME_ENABLED`` is ``off`` (default) or ``on``. Off reads and writes nothing.
 
 A recorder's date proves little. After a power loss the necklace goes on from the last time it saved, so new
 speech can carry a past date that looks right. That is why the only answer to old sound is ``HOLD``: it is
@@ -62,7 +62,7 @@ def cut_spans(recording: Mapping[str, Any]) -> list[Any]:
 
 def mode() -> Mode:
     try:
-        return Mode(os.getenv('DELETED_TIME_MODE', 'off').strip().lower() or 'off')
+        return Mode(os.getenv('DELETED_TIME_ENABLED', 'off').strip().lower() or 'off')
     except ValueError:
         return Mode.OFF
 

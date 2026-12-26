@@ -73,7 +73,7 @@ func (b *batch) openDeletions(ctx context.Context) error {
 	if err != nil {
 		return errors.New("cannot open the deletion reader")
 	}
-	if reader.Time, err = docstore.ParseDeletedTimeMode(os.Getenv("DELETED_TIME_MODE")); err != nil {
+	if reader.Time, err = docstore.ParseDeletedTimeMode(os.Getenv("DELETED_TIME_ENABLED")); err != nil {
 		return errors.Join(err, reader.Close())
 	}
 	reader.Clock = clock.System{}
