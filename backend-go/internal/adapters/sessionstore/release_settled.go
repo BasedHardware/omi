@@ -82,6 +82,9 @@ func (s *Store) releaseCompared(ctx context.Context, uid, period string, recorde
 		}
 	}
 	return s.withLeft(ctx, uid, period, func(tx pgx.Tx, left float64) error {
+		if err := lockHeld(ctx, tx, uid); err != nil {
+			return err
+		}
 		if _, err := tx.Exec(ctx, setAsideHeldSQL, uid, aside, seconds); err != nil || len(wanted) == 0 {
 			return err
 		}

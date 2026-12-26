@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"slices"
 	"time"
 )
 
@@ -29,10 +30,51 @@ func Key(uid string, captureStart float64, content [sha256.Size]byte) Idempotenc
 // SessionID is the standalone ID when this chunk starts a session.
 func (k IdempotencyKey) SessionID() string { return "bss_" + string(k) }
 
+// MaxSuccessors bounds the walk from a closed session to one that still takes speech. Each closed
+// conversation in a row adds one hop. The cap only stops corrupt data.
+const MaxSuccessors = 64
+
 // SuccessorID names the session that takes a closed session's later speech.
 func SuccessorID(id string) string {
 	sum := sha256.Sum256([]byte("session-successor\x00" + id))
 	return "bss_" + hex.EncodeToString(sum[:])
+}
+
+// LockOrder sorts sessions as every writer locks them: by ID, but one that follows another after that
+// other one. A closing session goes to its successor, whose ID is a hash and can sort before its own.
+func LockOrder(ids []string) []string {
+	ids = slices.Compact(slices.Sorted(slices.Values(ids)))
+	if len(ids) < 2 {
+		return ids
+	}
+	before := make(map[string]string)
+	for _, id := range ids {
+		next := id
+		for range MaxSuccessors {
+			next = SuccessorID(next)
+			if _, found := slices.BinarySearch(ids, next); found {
+				before[next] = id
+				break
+			}
+		}
+	}
+	out := make([]string, 0, len(ids))
+	placed := make(map[string]bool, len(ids))
+	var place func(string)
+	place = func(id string) {
+		if placed[id] {
+			return
+		}
+		placed[id] = true
+		if first, ok := before[id]; ok {
+			place(first)
+		}
+		out = append(out, id)
+	}
+	for _, id := range ids {
+		place(id)
+	}
+	return out
 }
 
 // ReplayFence identifies a purged chunk that joined another chunk's session.

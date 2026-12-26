@@ -189,6 +189,9 @@ func (s *Store) SettleAudio(ctx context.Context, a queue.Admitting, id string, p
 		if err != nil {
 			return err
 		}
+		if err = lockChunks(ctx, tx, target.UID, chunkKeys(pieces)); err != nil {
+			return err
+		}
 		for state, keys := range pieces {
 			if _, err = tx.Exec(ctx, `UPDATE session_chunks SET audio_state=$3 WHERE uid=$1 AND session_id=$2 AND chunk_key=ANY($4)
 				AND state='complete' AND audio_state IS DISTINCT FROM $3 AND audio_state IS DISTINCT FROM 'saved'`, target.UID, id, state, keys); err != nil {
@@ -204,6 +207,16 @@ func (s *Store) SettleAudio(ctx context.Context, a queue.Admitting, id string, p
 		s.Audio.OfferAudio(ctx, a, target)
 	}
 	return err
+}
+
+func chunkKeys(pieces map[string][]string) []session.IdempotencyKey {
+	var keys []session.IdempotencyKey
+	for _, state := range pieces {
+		for _, key := range state {
+			keys = append(keys, session.IdempotencyKey(key))
+		}
+	}
+	return keys
 }
 
 // HandBackAudio asks Python to finish one save: the saver stored the pieces, but

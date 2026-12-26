@@ -81,7 +81,7 @@ func scanCovered(row pgx.CollectableRow) (c coveredChunk, err error) {
 // already in the owner's conversations: zero when too few to matter, absent when not
 // looked up. It runs before the release takes a lock.
 func (s *Store) recordedSeconds(ctx context.Context, a queue.Admitting, copies map[stagedCopy]bool, due ...dueFile) (map[session.IdempotencyKey]float64, error) {
-	rows, err := s.pool.Query(ctx, coveredSQL, a.Tenant())
+	rows, err := s.pool.Query(ctx, coveredSQL+oldestFirst, a.Tenant())
 	if err != nil {
 		return nil, err
 	}

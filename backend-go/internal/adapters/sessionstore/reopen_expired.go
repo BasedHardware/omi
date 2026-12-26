@@ -13,7 +13,8 @@ import (
 )
 
 // expiredHold is a chunk that failed only because its allowance hold ran out, or
-// because its staged copy was gone (CloseCopyGone). A claim clears the deadline, so a
+// because its staged copy was gone (CloseCopyGone), or because its last vendor claim ended
+// before the grant (expireClaims). A claim clears the deadline, so a
 // row that still has one ended before that attempt was sent. Work
 // stopped before its deadline failed for another reason. A privacy refusal leaves
 // the staged copy due for cleanup, or already gone, whenever it came. Journal and
@@ -123,8 +124,17 @@ func (s *Store) reopenExpired(ctx context.Context, tx pgx.Tx, row, c session.Chu
 	if err := lockSessionsOf(ctx, tx, c.UID, []session.IdempotencyKey{c.Key}); err != nil {
 		return row, false, err
 	}
+	// The new upload replaces the note of what an earlier try reserved, so that goes back first.
+	var period string
+	err := tx.QueryRow(ctx, `SELECT COALESCE(metadata->>'free_period','') FROM session_chunks WHERE uid=$1 AND chunk_key=$2`, c.UID, c.Key).Scan(&period)
+	if err == nil && period != "" {
+		_, err = tx.Exec(ctx, settleReservedSQL, c.UID, period, grantKey+period)
+	}
+	if err != nil {
+		return row, false, err
+	}
 	var deleted bool
-	err := tx.QueryRow(ctx, reopenExpiredSQL, c.UID, c.Key, c.Route, c.Object.URI, c.Object.Generation, c.Metadata, c.HeldCopy).Scan(&deleted)
+	err = tx.QueryRow(ctx, reopenExpiredSQL, c.UID, c.Key, c.Route, c.Object.URI, c.Object.Generation, c.Metadata, c.HeldCopy).Scan(&deleted)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return row, false, nil
 	}

@@ -65,11 +65,12 @@ func (s *Store) sealEpoch(ctx context.Context, uid string, epoch int64, lock fun
 		// Compute claims skip deleted sessions; settle any orphaned pending chunks
 		// or expired unauthorized reservations left behind by an earlier tombstone
 		// so they cannot block handback forever.
-		if _, err := tx.Exec(ctx, `UPDATE session_chunks c
-			SET state='failed',lease_until=NULL,settled_at=clock_timestamp()
-			FROM sessions s
-			WHERE c.uid=$1 AND s.uid=c.uid AND s.session_id=c.session_id AND s.deleted_at IS NOT NULL
-			  AND (c.state='pending' OR (c.state='reserved' AND c.authorized_at IS NULL AND c.lease_until<=statement_timestamp()))`, uid); err != nil {
+		if _, err := tx.Exec(ctx, `WITH orphaned AS (SELECT c.chunk_key FROM session_chunks c JOIN sessions s USING(uid,session_id)
+				WHERE c.uid=$1 AND s.deleted_at IS NOT NULL
+				  AND (c.state='pending' OR (c.state='reserved' AND c.authorized_at IS NULL AND c.lease_until<=statement_timestamp()))
+				ORDER BY c.chunk_key FOR NO KEY UPDATE OF c)
+			UPDATE session_chunks c SET state='failed',lease_until=NULL,settled_at=clock_timestamp()
+			FROM orphaned WHERE c.uid=$1 AND c.chunk_key=orphaned.chunk_key`, uid); err != nil {
 			return err
 		}
 		return tx.QueryRow(ctx, ready, uid).Scan(&done)

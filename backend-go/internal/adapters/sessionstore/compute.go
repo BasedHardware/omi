@@ -60,7 +60,12 @@ const claimable = `s.deleted_at IS NULL AND ` + recordEligible + ` AND ` + eligi
 // and session_claim_attempts. Keep the same snapshot and clock as the claim.
 // They end chunks of many sessions, so each leaves a chunk that another writer
 // holds to the next claim instead of waiting for it (README, "Lock order").
-const expireClaims = `WITH expired_lease AS (` + expireSQL + `state='reserved' AND authorized_at IS NULL
+//
+// A vendor claim that ends before its grant sent nothing. If it was the last one, its chunk ends like a hold that
+// ran out (expiredHold), so the phone may send the recording again, whatever kept the worker from saying so.
+const expireClaims = `WITH expired_lease AS (
+        UPDATE session_chunks SET state='failed',lease_until=NULL,settled_at=statement_timestamp(),
+          allowance_deadline=CASE WHEN route<>'gpu' AND kind='external_upload' THEN statement_timestamp() END` + expireRows + `state='reserved' AND authorized_at IS NULL
           AND lease_until<=statement_timestamp() AND attempts >= $6` + expireFree + `
     ), expired_allowance AS (` + expireSQL + `state='pending' AND allowance_deadline<=statement_timestamp()` + expireFree + `
     ), exhausted AS (` + expireSQL + `state='pending' AND allowance_deadline IS NULL AND ready_at < 'infinity' AND attempts >= $6` + expireFree + `
@@ -68,7 +73,9 @@ const expireClaims = `WITH expired_lease AS (` + expireSQL + `state='reserved' A
 
 // The array keeps the update to the rows just locked, whatever the planner knows of the table.
 const expireSQL = `
-        UPDATE session_chunks SET state='failed',lease_until=NULL,settled_at=statement_timestamp()
+        UPDATE session_chunks SET state='failed',lease_until=NULL,settled_at=statement_timestamp()` + expireRows
+
+const expireRows = `
         WHERE ctid=ANY(ARRAY(SELECT ctid FROM session_chunks WHERE route=$1 AND `
 
 const expireFree = ` FOR NO KEY UPDATE SKIP LOCKED))`

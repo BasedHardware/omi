@@ -108,9 +108,10 @@ func TestASettlementLocksOnlyTheSessionItAdvances(t *testing.T) {
 func TestRowsOfOneTableAreLockedInOrder(t *testing.T) {
 	const near, far = 2, 5000
 	for name, c := range map[string]struct {
-		step  float64 // Far chunks have a session each, near ones share one.
-		query string
-		lock  func(context.Context, pgx.Tx, []string) error
+		step    float64 // Far chunks have a session each, near ones share one.
+		query   string
+		lock    func(context.Context, pgx.Tx, []string) error
+		prepare string
 	}{
 		"sessions of reopened chunks": {far, "SELECT FROM sessions WHERE session_id=$1", func(ctx context.Context, tx pgx.Tx, keys []string) error {
 			var all []session.IdempotencyKey
@@ -118,17 +119,27 @@ func TestRowsOfOneTableAreLockedInOrder(t *testing.T) {
 				all = append(all, session.IdempotencyKey(key))
 			}
 			return lockSessionsOf(ctx, tx, "owner", all)
-		}},
+		}, ""},
 		"chunks of a repeated upload": {near, "SELECT FROM session_chunks WHERE chunk_key=$1", func(ctx context.Context, tx pgx.Tx, keys []string) error {
 			return attachUpload(ctx, tx, "owner", "another", keys, session.UploadDetails{Files: 1})
-		}},
+		}, ""},
 		"chunks of a deleted session": {near, "SELECT FROM session_chunks WHERE chunk_key=$1", func(ctx context.Context, tx pgx.Tx, _ []string) error {
 			var id string
 			if err := tx.QueryRow(ctx, "SELECT session_id FROM sessions").Scan(&id); err != nil {
 				return err
 			}
 			return markSessionDeleted(ctx, tx, "owner", id)
-		}},
+		}, ""},
+		"held chunks of a release": {near, "SELECT FROM session_chunks WHERE chunk_key=$1", func(ctx context.Context, tx pgx.Tx, _ []string) error {
+			return lockHeld(ctx, tx, "owner")
+		}, "UPDATE session_chunks SET ready_at='infinity',allowance_deadline=now()+interval '1 day'"},
+		"chunks of a closing session or a save": {near, "SELECT FROM session_chunks WHERE chunk_key=$1", func(ctx context.Context, tx pgx.Tx, keys []string) error {
+			return lockChunks(ctx, tx, "owner", chunkKeys(map[string][]string{"saved": keys[:3], "failed": keys[3:]}))
+		}, ""},
+		"chunks a month is corrected for": {near, "SELECT FROM session_chunks WHERE chunk_key=$1", func(ctx context.Context, tx pgx.Tx, _ []string) error {
+			_, err := tx.Exec(ctx, settleReservedSQL, "owner", claimMonth, grantKey+claimMonth)
+			return err
+		}, "UPDATE session_chunks SET state='complete',settled_at=now(),metadata='{\"free_period\":\"" + claimMonth + "\",\"free_reserved\":1}'"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			withLockBench(t, func(b lockBench) {
@@ -154,6 +165,11 @@ func TestRowsOfOneTableAreLockedInOrder(t *testing.T) {
 						t.Fatal(err)
 					}
 					keys = append(keys, string(b.chunk(start).Key))
+				}
+				if c.prepare != "" {
+					if _, err := b.pool.Exec(t.Context(), c.prepare); err != nil {
+						t.Fatal(err)
+					}
 				}
 				last := len(starts) - 1
 				lowest, err := b.pool.Begin(t.Context())

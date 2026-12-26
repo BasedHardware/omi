@@ -1,6 +1,7 @@
 package sessionstore
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"errors"
@@ -46,7 +47,9 @@ const expiredFence = `(c.kind='external_upload' AND ` + copyKept + `
 
 // coverable is a held or expired chunk a covered owner may have transcribed. A
 // deleted, refused or retained recording is never one.
-const coverable = `NOT ` + byokChunk + ` AND ((c.state='pending' AND ` + parkedChunk + `) OR (` + expiredHold + ` AND ` + expiredFence + `))
+//
+// One that expired with its last attempt used stays closed here: only a new upload starts its attempts again.
+const coverable = `NOT ` + byokChunk + ` AND ((c.state='pending' AND ` + parkedChunk + `) OR (` + expiredHold + ` AND c.attempts<3 AND ` + expiredFence + `))
  AND ` + visibleSession + ` AND NOT EXISTS (SELECT FROM session_record_retention r WHERE r.uid=c.uid AND r.blocked
   AND r.conversation_id IN (s.session_id,s.conversation_id,NULLIF(s.target_conversation_id,'')))`
 
@@ -62,7 +65,7 @@ const coveredSQL = `SELECT c.chunk_key,c.state='failed',c.capture_start_s,c.capt
  COALESCE(NULLIF(c.metadata->>'source',''),'omi'),COALESCE(c.metadata->>'client_device_id',''),
  c.kind='external_upload' AND ` + oneIPhone + ` AND NOT COALESCE(c.metadata->'untrusted_capture'='true'::jsonb,false)
  AND NOT COALESCE(c.metadata ?| ARRAY['already_recorded','journal_generation','journal_content','hold_content'],false)` +
-	ownerCoverable + oldestFirst
+	ownerCoverable
 
 // releaseCoveredSQL returns the picked chunks to work at their paced start. A
 // reopened chunk's session may have closed as empty when the hold ran out. A
@@ -129,18 +132,19 @@ type coverPick struct {
 	recorded []float64
 }
 
-// pickCovered locks what the owner's cover may release and picks up to limit
-// seconds of it. The rest is only counted. An expired chunk is picked only while
+// pickCovered locks what the owner's cover may release, by key as a deletion does, and picks up
+// to limit seconds of it, oldest first. The rest is only counted. An expired chunk is picked only while
 // its row names a copy that copies found. One not looked up, there or in recorded,
 // waits for the next call.
 func pickCovered(ctx context.Context, tx pgx.Tx, uid string, limit float64, copies map[stagedCopy]bool, recorded map[session.IdempotencyKey]float64) (coverPick, PaidRelease, error) {
 	var pick coverPick
 	var out PaidRelease
-	rows, err := tx.Query(ctx, coveredSQL+` FOR UPDATE OF c`, uid)
+	rows, err := tx.Query(ctx, coveredSQL+` ORDER BY c.chunk_key FOR UPDATE OF c`, uid)
 	if err != nil {
 		return pick, out, err
 	}
 	chunks, err := pgx.CollectRows(rows, scanCovered)
+	slices.SortStableFunc(chunks, func(a, b coveredChunk) int { return cmp.Compare(a.at.start, b.at.start) })
 	for _, c := range chunks {
 		stored, checked := copies[stagedCopy{c.key, c.generation}]
 		seconds, read := recorded[c.key]

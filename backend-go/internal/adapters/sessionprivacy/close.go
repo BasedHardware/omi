@@ -7,6 +7,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/BasedHardware/omi/backend-go/internal/platform/pg"
+	"github.com/BasedHardware/omi/backend-go/internal/session"
 )
 
 // CloseConversation stops a conversation's sessions from taking more audio, unless one still
@@ -25,7 +26,15 @@ func (s Store) CloseConversation(ctx context.Context, uid, conversation string) 
 			return err
 		}
 		// Wait for a publication or a settling chunk before looking.
-		if _, err = tx.Exec(ctx, "SELECT FROM sessions WHERE "+matchesPurge+" ORDER BY session_id FOR NO KEY UPDATE", uid, conversation); err != nil {
+		rows, err := tx.Query(ctx, "SELECT session_id FROM sessions WHERE "+matchesPurge, uid, conversation)
+		if err != nil {
+			return err
+		}
+		ids, err := pgx.CollectRows(rows, pgx.RowTo[string])
+		if err != nil {
+			return err
+		}
+		if err = pg.LockSessions(ctx, tx, uid, session.LockOrder(ids)); err != nil {
 			return err
 		}
 		if err = tx.QueryRow(ctx, `SELECT NOT EXISTS (SELECT FROM sessions s WHERE s.`+matchesPurge+` AND s.deleted_at IS NULL

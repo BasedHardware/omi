@@ -141,17 +141,7 @@ func TestACopyThatIsGoneMayBeSentAgainAfterACleanupOnItsLastTry(t *testing.T) {
 	clear(f.objects.staged)
 	f.gone.Store(true)
 	f.failGPU(nil)
-	var last sessionstore.Lease
-	for try := range sessionstore.DefaultMaxAttempts {
-		if try > 0 {
-			f.exec("UPDATE session_chunks SET lease_until=now()-interval '1 second' WHERE state='reserved'")
-		}
-		leases, err := f.gpu.claimVendor(t.Context(), session.Modulate)
-		if err != nil || len(leases) != 1 {
-			t.Fatalf("vendor claim: %v %v", leases, err)
-		}
-		last = leases[0]
-	}
+	last := f.lastVendorClaim()
 	read := func(held sessionstore.Lease) error {
 		return f.gpu.executeVendor(t.Context(), t.Context(), t.Context(), held, &countingVendor{})
 	}
@@ -185,6 +175,22 @@ func TestACopyThatIsGoneMayBeSentAgainAfterACleanupOnItsLastTry(t *testing.T) {
 	f.want(session.Complete, session.GPU)
 }
 
+// lastVendorClaim lets every claim but the last end before its grant.
+func (f *resendFixture) lastVendorClaim() (last sessionstore.Lease) {
+	f.t.Helper()
+	for try := range sessionstore.DefaultMaxAttempts {
+		if try > 0 {
+			f.exec("UPDATE session_chunks SET lease_until=now()-interval '1 second' WHERE state='reserved'")
+		}
+		leases, err := f.gpu.claimVendor(f.t.Context(), session.Modulate)
+		if err != nil || len(leases) != 1 {
+			f.t.Fatalf("vendor claim: %v %v", leases, err)
+		}
+		last = leases[0]
+	}
+	return last
+}
+
 // duringACleanup deletes another recording of the owner and calls do while that cleanup holds the owner.
 func (f *resendFixture) duringACleanup(do func()) {
 	f.t.Helper()
@@ -210,5 +216,82 @@ func (f *resendFixture) duringACleanup(do func()) {
 	}
 	if ran != 1 || f.one("SELECT count(*) FROM session_chunks") != 1 {
 		f.t.Fatalf("the cleanup removed %d copies", ran)
+	}
+}
+
+// The last allowed claim of a copy that is gone ends without a word: its worker died, or the transaction that hands
+// the claim back was aborted. The phone may still send the recording again, and its minutes are taken once.
+func TestALastTryThatWasNeverGrantedLeavesTheRecordingToThePhone(t *testing.T) {
+	for name, aborted := range map[string]bool{"the worker died": false, "the hand-back was aborted": true} {
+		t.Run(name, func(t *testing.T) {
+			f := newResendFixture(t)
+			handle := f.mustSend(0, clipAt(handoverKeyStart)).Handle
+			f.expireHolds()
+			f.objects.held = true
+			f.mustSend(600, clipAt(handoverKeyStart))
+			taken := f.reserved()
+			f.objects.held = false
+			clear(f.objects.staged)
+			f.gone.Store(true)
+			f.failGPU(nil)
+			last := f.lastVendorClaim()
+			if aborted {
+				f.exec(`CREATE FUNCTION abort_refund() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN
+					IF NEW.attempts<OLD.attempts THEN RAISE EXCEPTION 'aborted' USING ERRCODE='40001'; END IF; RETURN NEW; END $$;
+					CREATE TRIGGER abort_refund BEFORE UPDATE ON session_chunks FOR EACH ROW EXECUTE FUNCTION abort_refund()`)
+				f.duringACleanup(func() {
+					err := f.gpu.executeVendor(t.Context(), t.Context(), t.Context(), last, &countingVendor{})
+					if !errors.Is(err, session.ErrCopyGone) || !errors.Is(err, queue.ErrState) {
+						t.Errorf("read of a copy that is gone: %v", err)
+					}
+				})
+				f.exec("DROP TRIGGER abort_refund ON session_chunks")
+			}
+			f.want(session.Reserved, session.Modulate)
+			f.exec("UPDATE session_chunks SET lease_until=now()-interval '1 second'")
+			if leases, err := f.gpu.claimVendor(t.Context(), session.Modulate); err != nil || len(leases) != 0 {
+				t.Fatalf("claim without attempts: %v %v", leases, err)
+			}
+			f.gone.Store(false)
+			if status, withheld := f.status(handle); status.Status != "failed" || status.Reason != "allowance_expired" || !withheld {
+				t.Fatalf("receipt: %+v withheld %t", status, withheld)
+			}
+			if receipt := f.mustSend(600, clipAt(handoverKeyStart)); !receipt.Inserted || f.reserved() != taken {
+				t.Fatalf("resend: %+v with %v s taken, first %v s", receipt, f.reserved(), taken)
+			}
+			if n := f.transcribe(); n != 1 {
+				t.Fatalf("claimed %d", n)
+			}
+			f.want(session.Complete, session.GPU)
+		})
+	}
+}
+
+// Only a claim that sent nothing leaves its chunk open, and not once the recording is deleted or its owner refused.
+func TestALastTryDoesNotReopenWhatIsOver(t *testing.T) {
+	for name, over := range map[string]string{
+		"deleted":      "UPDATE sessions SET deleted_at=now()",
+		"refused":      "INSERT INTO session_owner_privacy(uid,revision,generation,memo_token,refused,deleting) VALUES ('owner',now(),0,'',true,true) ON CONFLICT (uid) DO UPDATE SET refused=true",
+		"to be erased": "UPDATE session_chunks SET staging_purge_at=now()",
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newResendFixture(t)
+			f.mustSend(600, clipAt(handoverKeyStart))
+			f.failGPU(nil)
+			f.lastVendorClaim()
+			f.exec("UPDATE session_chunks SET lease_until=now()-interval '1 second'")
+			if _, err := f.gpu.claimVendor(t.Context(), session.Modulate); err != nil {
+				t.Fatal(err)
+			}
+			f.want(session.Failed, session.Modulate)
+			f.exec(over)
+			f.tenant(func(a queue.Admitting) error {
+				again, _, err := f.gpu.store.Reopenable(t.Context(), a, handoverKey())
+				if again {
+					t.Error("a new upload may reopen it")
+				}
+				return err
+			})
+		})
 	}
 }

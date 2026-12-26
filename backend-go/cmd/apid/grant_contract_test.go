@@ -138,7 +138,7 @@ var (
 
 func apidTables(query string) []string {
 	query = strings.ToLower(query)
-	skip := map[string]bool{"set": true, "unnest": true, "session_publication_targets": true}
+	skip := map[string]bool{"set": true, "of": true, "unnest": true, "session_publication_targets": true}
 	for _, m := range apidCTE.FindAllStringSubmatch(query, -1) {
 		skip[m[1]] = true
 	}
@@ -159,7 +159,7 @@ func TestAPIDTables(t *testing.T) {
 	query := `WITH c AS MATERIALIZED (SELECT 1 FROM session_chunks)
  SELECT 1 FROM c JOIN queue_tenants ON true WHERE EXISTS (
  SELECT FROM session_owner_privacy,session_privacy_refresh,
- new_upload_table,session_publication_targets(clock_timestamp(), 0))`
+ new_upload_table,session_publication_targets(clock_timestamp(), 0)) FOR NO KEY UPDATE OF c`
 	want := []string{"session_chunks", "queue_tenants", "session_owner_privacy", "session_privacy_refresh", "new_upload_table"}
 	if got := apidTables(query); !slices.Equal(got, want) {
 		t.Fatalf("tables = %v, want %v", got, want)

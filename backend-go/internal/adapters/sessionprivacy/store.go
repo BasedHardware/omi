@@ -131,6 +131,9 @@ func (s Store) Apply(ctx context.Context, notice Notice) error {
 		if err != nil {
 			return err
 		}
+		if err = lockOwnerChunks(ctx, tx, notice); err != nil {
+			return err
+		}
 		if _, err = tx.Exec(ctx, purgeTranscribedSQL, notice.UID); err != nil || result.RowsAffected() == 0 {
 			return err
 		}
@@ -164,8 +167,22 @@ func liftDuties(ctx context.Context, tx pgx.Tx, notice Notice) error {
 	if _, err := tx.Exec(ctx, "DELETE FROM session_privacy_purges WHERE uid=$1 AND conversation_id=''", notice.UID); err != nil || notice.Refused {
 		return err
 	}
-	_, err := tx.Exec(ctx, `UPDATE session_chunks SET staging_purge_if_refused_at=NULL
-		WHERE uid=$1 AND staging_purge_if_refused_at IS NOT NULL`, notice.UID)
+	_, err := tx.Exec(ctx, `WITH lifted AS (SELECT chunk_key FROM session_chunks
+			WHERE uid=$1 AND staging_purge_if_refused_at IS NOT NULL ORDER BY chunk_key FOR NO KEY UPDATE)
+		UPDATE session_chunks c SET staging_purge_if_refused_at=NULL
+		FROM lifted WHERE c.uid=$1 AND c.chunk_key=lifted.chunk_key`, notice.UID)
+	return err
+}
+
+// lockOwnerChunks takes every chunk that the steps of a refusal may change, by key as other writers do
+// (sessionstore README, "Lock order"). One step's chunks can sort before those of the step before it.
+func lockOwnerChunks(ctx context.Context, tx pgx.Tx, notice Notice) error {
+	if !notice.Refused && !notice.PurgeStaging {
+		return nil
+	}
+	_, err := tx.Exec(ctx, `SELECT FROM session_chunks WHERE uid=$1
+		AND (state IN ('pending','reserved') OR result IS NOT NULL OR object_uri IS NOT NULL)
+		ORDER BY chunk_key FOR UPDATE`, notice.UID)
 	return err
 }
 

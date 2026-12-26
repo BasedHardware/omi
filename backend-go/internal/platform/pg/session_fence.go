@@ -78,3 +78,13 @@ func captureColumns(spans []SessionCapture) (starts, ends []float64, targets, ke
 	}
 	return starts, ends, targets, keys
 }
+
+// LockSessions locks one owner's sessions in the order given, which is session.LockOrder's.
+func LockSessions(ctx context.Context, tx pgx.Tx, uid string, ids []string) error {
+	if len(ids) == 0 {
+		return nil
+	}
+	_, err := tx.Exec(ctx, `SELECT FROM unnest($2::text[]) WITH ORDINALITY AS o(id,place) JOIN sessions s ON s.session_id=o.id
+		WHERE s.uid=$1 ORDER BY o.place FOR NO KEY UPDATE OF s`, uid, ids)
+	return err
+}
