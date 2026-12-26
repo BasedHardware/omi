@@ -145,6 +145,22 @@ def test_private_app_unauthorized_returns_403():
     assert enable_calls == []
 
 
+def test_missing_private_field_unauthorized_returns_403():
+    app = _app_dict()
+    app.pop('private')
+    response, _, enable_calls = _enable(app)
+    assert response.status_code == 403
+    assert enable_calls == []
+
+
+def test_missing_private_field_tester_can_enable():
+    app = _app_dict()
+    app.pop('private')
+    response, _, enable_calls = _enable(app, tester=True)
+    assert response.status_code == 200
+    assert enable_calls == ['app-1']
+
+
 def test_unpaid_paid_app_returns_403_without_setup_callback_or_enable():
     client = _Client(response=_response(200))
     response, client, enable_calls = _enable(_external_app(is_paid=True), client, user_paid=False)
