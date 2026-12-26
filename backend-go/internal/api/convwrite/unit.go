@@ -1,76 +1,124 @@
-// Package convwrite declares the unmounted conversation mutation surface.
+// Package convwrite serves the live card and the retired Episodes polls that mark beta clients.
 package convwrite
 
 import (
 	"context"
+	"strings"
 	"time"
 
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
 )
 
-// Request contains only validated inputs. Tenant identity comes exclusively from Call.
-type Request struct {
-	Action, ID, Text, Old, Kind, Value, SegmentID, Language, Source string
-	AppID                                                           *string
-	Flag, Train                                                     bool
-	IDs                                                             []string
-	Indices                                                         []int
-	Values                                                          []bool
-	Index, Speaker                                                  *int
-	Range                                                           *[2]float64
+// Reader owns the marker writes and the bounded live lookup.
+type Reader interface {
+	Live(context.Context, apix.Call, bool) (bool, map[string]any, error)
+	Episode(context.Context, apix.Call, string, string, string) error
 }
 
-// Writer commits local changes and admits any required external work.
-type Writer interface {
-	Execute(context.Context, apix.Call, Request) (apix.Output, error)
+const channel = "X-Omi-App-Channel"
+
+func beta(in apix.Input) (bool, *apix.Error) {
+	return strings.EqualFold(strings.TrimSpace(in.Header(channel)), "beta"), nil
 }
 
-const base = "/v1/conversations/{conversation_id}"
-
-// Unit builds routes without opening clients or installing handlers.
-func Unit(w Writer) apix.Unit {
-	u := apix.Unit{Name: "convwrite", Reasons: []apix.Reason{"conversation_refused", "conversation_unavailable"}}
-	for _, r := range []struct {
-		method, path, action string
-		body                 bool
-	}{
-		{"DELETE", "/calendar-event", "unlink", false}, {"POST", "/calendar-event", "link", true},
-		{"POST", "/calendar-event/auto-link", "auto", false}, {"POST", "/capture-group/separate", "separate", false},
-		{"PATCH", "/action-items", "tasks", true},
-		{"PATCH", "/action-items/{action_item_idx}", "rename", true}, {"DELETE", "/action-items", "remove", true},
-		{"PATCH", "/segments/text", "text", true}, {"PATCH", "/segments/{segment_idx}/assign", "segment", false},
-		{"PATCH", "/assign-speaker/{speaker_id}", "speaker", true}, {"PATCH", "/segments/assign-bulk", "bulk", true},
-		{"DELETE", "", "delete", false}, {"POST", "/reprocess", "reprocess", false},
-		{"POST", "/share-email", "email", true}, {"POST", "/merge", "merge", true},
-	} {
-		path := base + r.path
-		if r.action == "merge" {
-			path = "/v1/conversations/merge"
+// Unit marks all polls as mutations because new clients change capture admission.
+func Unit(r Reader) apix.Unit {
+	policy := apix.Policy{
+		Effect: apix.EffectMutation, AuthActivity: apix.AuthWithActivityHooks, Auth: []apix.AuthClass{apix.AuthFirebaseUser, apix.AuthAdminKeyUID},
+		Deletion: apix.GateEnforced, RateLimit: apix.NoRateLimit(), Timeout: apix.TimeoutDefault,
+		MaxBodyBytes: apix.BodyNone, Surface: apix.SurfaceFirstPartyApp, DataDomain: apix.DomainConversations,
+		Headers: []string{channel},
+	}
+	encode := func(body map[string]any) apix.Output { return apix.Output{Body: body} }
+	live := apix.Typed(beta, func(ctx context.Context, c apix.Call, b bool) (map[string]any, error) {
+		enabled, row, err := r.Live(ctx, c, b)
+		if err != nil {
+			return nil, err
 		}
-		policy := apix.Policy{Effect: apix.EffectMutation, Auth: []apix.AuthClass{apix.AuthFirebaseUser, apix.AuthAdminKeyUID},
-			Deletion: apix.GateEnforced, Timeout: apix.TimeoutDefault, Surface: apix.SurfaceFirstPartyApp,
-			DataDomain: apix.DomainConversations, RateLimit: apix.NoRateLimit(), MaxBodyBytes: apix.BodyNone}
-		if r.body {
-			policy.MaxBodyBytes = 1 << 20
+		if row != nil && !validCard(row) {
+			return nil, &apix.Error{Status: 500, Reason: "live_unavailable", Raw: []byte("Internal Server Error"), Header: map[string]string{"Content-Type": "text/plain; charset=utf-8"}}
 		}
-		if r.action == "merge" || r.action == "reprocess" {
-			limit := 5
-			if r.action == "reprocess" {
-				limit = 10
-			}
-			policy.RateLimit = apix.RateLimit{Name: "conversations:" + r.action, Subject: apix.SubjectUID, Max: limit, Window: time.Hour, Outage: apix.OutageAllow}
-		}
-		u.Routes = append(u.Routes, apix.Route{Method: r.method, Pattern: path, Policy: policy,
-			Handle: apix.Typed(func(in apix.Input) (Request, *apix.Error) { return decode(r.action, r.body, in) }, w.Execute, func(out apix.Output) apix.Output { return out })})
+		return map[string]any{"v3": enabled, "conversation": compact(row)}, nil
+	}, encode)
+	u := apix.Unit{Name: "convwrite", Reasons: []apix.Reason{"live_unavailable"}, Routes: []apix.Route{
+		{Method: "GET", Pattern: "/v1/conversations/live", Policy: policy, Handle: live},
+	}}
+	policy.Headers = []string{channel, "X-App-Build"}
+	for _, pattern := range []string{"/v1/episodes", "/v1/episodes/live", "/v1/episodes/by-conversation/{conversation_id}"} {
+		u.Routes = append(u.Routes, apix.Route{Method: "GET", Pattern: pattern, Policy: policy, Handle: episode(r, pattern)})
 	}
 	return u
 }
 
-// Refuse preserves FastAPI's detail envelope for domain errors.
-func Refuse(status int, detail string) *apix.Error {
-	e := &apix.Error{Status: status, Detail: detail, Reason: "conversation_refused"}
-	if status >= 500 {
-		e.Reason = "conversation_unavailable"
+func compact(row map[string]any) map[string]any {
+	if row == nil {
+		return nil
 	}
-	return e
+	out := map[string]any{}
+	for _, k := range []string{"id", "status", "tile_state", "created_at", "started_at", "finished_at"} {
+		v := row[k]
+		if at, ok := v.(time.Time); ok {
+			layout := time.RFC3339
+			if at.Nanosecond()/1000 != 0 {
+				layout = "2006-01-02T15:04:05.000000Z07:00"
+			}
+			v = at.UTC().Format(layout)
+		}
+		out[k] = v
+	}
+	out["structured"] = heading(row["structured"])
+	if row["is_locked"] == true {
+		out["is_locked"] = true
+		return out
+	}
+	if ids, ok := row["v3_recording_ids"].([]any); ok {
+		valid := []string{}
+		for _, v := range ids[max(0, len(ids)-8):] {
+			if id, ok := v.(string); ok && id != "" && !strings.Contains(id, "/") {
+				valid = append(valid, id)
+			}
+		}
+		out["v3_recording_ids"] = valid
+	}
+	if device, ok := row["v3_capture_device_id"].(string); ok && device != "" {
+		out["v3_capture_device_id"] = device
+	}
+	return out
+}
+
+func heading(raw any) map[string]any {
+	title := map[string]any{}
+	if s, ok := raw.(map[string]any); ok {
+		for _, key := range []string{"title", "emoji"} {
+			if v, present := s[key]; present {
+				title[key] = v
+			}
+		}
+	}
+	return title
+}
+
+func validCard(row map[string]any) bool {
+	if raw, ok := row["created_at"].(string); ok {
+		at, err := time.Parse(time.RFC3339, raw)
+		if err != nil {
+			return false
+		}
+		row["created_at"] = at
+	}
+	if _, ok := row["created_at"].(time.Time); !ok {
+		return false
+	}
+	s, ok := row["structured"].(map[string]any)
+	if !ok {
+		return false
+	}
+	for _, key := range []string{"title", "emoji"} {
+		if v, present := s[key]; present {
+			if _, str := v.(string); !str {
+				return false
+			}
+		}
+	}
+	return true
 }

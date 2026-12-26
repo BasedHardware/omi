@@ -35,24 +35,30 @@ type queryIssue struct {
 	Loc     []any          `json:"loc"`
 	Msg     string         `json:"msg"`
 	Input   any            `json:"input"`
-	Context map[string]int `json:"ctx,omitempty"`
+	Context map[string]any `json:"ctx,omitempty"`
 }
 
 func (q *query) add(issue apix.Issue) {
 	q.issues = append(q.issues, queryIssue{Type: issue.Type, Loc: issue.Loc, Msg: issue.Msg, Input: issue.Input})
 }
 
-func (q *query) refuse(issue *rules.Issue, lowest, highest rules.Bound) {
+func (q *query) refuse(issue *rules.Issue, lowest, highest rules.Bound, decimal bool) {
+	bound := func(n int) any {
+		if decimal {
+			return apix.Float(n)
+		}
+		return n
+	}
 	problem := queryIssue{Type: issue.Type, Loc: []any{"query", issue.Field}, Input: issue.Input}
 	switch issue.Type {
 	case "greater_than_equal":
 		n := int(lowest.Value)
 		problem.Msg = "Input should be greater than or equal to " + strconv.Itoa(n)
-		problem.Context = map[string]int{"ge": n}
+		problem.Context = map[string]any{"ge": bound(n)}
 	case "less_than_equal":
 		n := int(highest.Value)
 		problem.Msg = "Input should be less than or equal to " + strconv.Itoa(n)
-		problem.Context = map[string]int{"le": n}
+		problem.Context = map[string]any{"le": bound(n)}
 	default:
 		problem.Msg = "Input should be a valid number, unable to parse string as a number"
 	}
@@ -78,7 +84,7 @@ func (q *query) whole(name string, fallback int, lowest, highest rules.Bound) in
 		return 0
 	}
 	if issue := rules.CheckBounds(name, raw, float64(value), lowest, highest); issue != nil {
-		q.refuse(issue, lowest, highest)
+		q.refuse(issue, lowest, highest, false)
 		return 0
 	}
 	return value
@@ -110,7 +116,7 @@ func (q *query) float(name string, lowest, highest rules.Bound) *float64 {
 	}
 	value, issue := rules.QueryFloat(name, raw, lowest, highest)
 	if issue != nil {
-		q.refuse(issue, lowest, highest)
+		q.refuse(issue, lowest, highest, true)
 		return nil
 	}
 	return &value

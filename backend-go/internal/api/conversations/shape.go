@@ -75,11 +75,11 @@ func CapturePoll(f Filter) bool {
 // the 400 or 422 Python gives too; only the owner's stored rows can still refuse it.
 //
 // The reasons: query_invalid, date_offset, cursor_lever_partial, compact_rows and, on the
-// detail route, unsupported_shape (a translation parameter, status_poll other than absent or
-// 1 once, or X-Omi-Recording-Detail: 1 on a read without status_poll) always answer 503. unsupported_shape on the list (offset above 0) answers 503
+// detail route, unsupported_shape (translation requested or X-Omi-Recording-Detail: 1
+// outside a poll) always answer 503. Offset pages answer 503
 // except where Python restarts a negotiated Home continuation at page one. cutoff_missing and
-// pending_audio_card answer 503 only for an owner whose stored state calls for them. Not
-// decidable here: the detail read of the owner's pending-audio card id (a UUIDv5 of the uid)
+// pending_audio_card answer 503 only for an owner whose stored state calls for them. The
+// request alone cannot identify the owner’s pending-audio card (a UUIDv5 of the uid),
 // every refusal of a stored row, and a process without Redis, which refuses every default
 // Home read (redis_unset) as a deploy fault, not a shape. Query values are read as apix reads them (url.Values,
 // last value wins): a url.Values passes as query, and http.Header.Get as header.

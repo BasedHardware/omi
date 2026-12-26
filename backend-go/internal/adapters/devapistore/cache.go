@@ -3,6 +3,7 @@ package devapistore
 import (
 	"context"
 	"encoding/json"
+	"strings"
 
 	"github.com/BasedHardware/omi/backend-go/internal/platform/redisx"
 )
@@ -77,11 +78,11 @@ func (c Cache) read(ctx context.Context, hash string) (credential, markerState, 
 // fill writes the positive entry unless the marker exists: active for a written entry,
 // revoked for a refused one, unknown for a Redis error or any other reply.
 func (c Cache) fill(ctx context.Context, hash string, key credential) markerState {
-	payload, err := json.Marshal(key)
+	payload, err := pythonCursorJSON(key)
 	if err != nil {
 		return unknown
 	}
-	reply, err := c.client.Do(ctx, "EVAL", fillScript, "2", markerKey(hash), contextKey(hash), "3600", string(payload))
+	reply, err := c.client.Do(ctx, "EVAL", fillScript, "2", markerKey(hash), contextKey(hash), "3600", spacedJSON(payload))
 	if err != nil || reply.Nil || reply.Str != "" || reply.Items != nil {
 		return unknown
 	}
@@ -93,4 +94,25 @@ func (c Cache) fill(ctx context.Context, hash string, key credential) markerStat
 	default:
 		return unknown
 	}
+}
+
+// Redis stores json.dumps with the default separators.
+func spacedJSON(raw []byte) string {
+	var out strings.Builder
+	quoted := false
+	for i := 0; i < len(raw); i++ {
+		out.WriteByte(raw[i])
+		switch raw[i] {
+		case '"':
+			quoted = !quoted
+		case '\\':
+			i++
+			out.WriteByte(raw[i])
+		case ',', ':':
+			if !quoted {
+				out.WriteByte(' ')
+			}
+		}
+	}
+	return out.String()
 }

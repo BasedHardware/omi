@@ -4,6 +4,7 @@ package voiceproxystore
 import (
 	"context"
 	"errors"
+	"strings"
 
 	"github.com/BasedHardware/omi/backend-go/internal/api/voiceproxy"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
@@ -63,4 +64,38 @@ func voiceFailure(err error) error {
 	}
 	return &apix.Error{Status: 500, Reason: voiceproxy.VoiceStoreUnavailable,
 		Raw: []byte("Internal Server Error"), Header: map[string]string{"Content-Type": "text/plain; charset=utf-8"}}
+}
+
+// LeadAgentID resolves the pointer and owner-filtered credential in one snapshot.
+func (v *VoicePrefs) LeadAgentID(ctx context.Context, call apix.Call) (*string, error) {
+	var id *string
+	err := v.docs.ReadTenant(ctx, call, func(tx docstore.TenantReadTx) error {
+		var profile map[string]any
+		if _, err := tx.Get(nil, &profile); err != nil {
+			return err
+		}
+		key, ok := profile["lead_agent_key_id"].(string)
+		if !ok || key == "" {
+			return nil
+		}
+		rows, err := tx.CredentialMetadata(true, key, "")
+		if err != nil || len(rows) == 0 {
+			return err
+		}
+		name, ok := rows[0].Fields["name"].(string)
+		if ok && unsupportedAgent(name) {
+			return nil
+		}
+		id = &key
+		return nil
+	})
+	if err != nil {
+		return nil, voiceFailure(err)
+	}
+	return id, nil
+}
+
+func unsupportedAgent(name string) bool {
+	base, app := strings.CutSuffix(strings.TrimSpace(name), " (Omi app)")
+	return app && strings.ToLower(strings.TrimSpace(base)) == "instinct"
 }

@@ -9,8 +9,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/BasedHardware/omi/backend-go/internal/api/entitlements/rules"
 	"github.com/BasedHardware/omi/backend-go/internal/api/payments"
-	"github.com/BasedHardware/omi/backend-go/internal/api/payments/rules"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
 )

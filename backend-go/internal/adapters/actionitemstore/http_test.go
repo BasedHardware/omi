@@ -17,12 +17,15 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
 )
 
-// The four ports below have no adapter yet (docs/ports/action-items/requests). These are
+// These tests supply ranked ids and use the real store for hit resolution. The other ports use
 // the smallest stand-ins that let the unit's handlers run against the real store.
-type searchIndex struct{ ids []string }
+type searchIndex struct {
+	*actionitemstore.Store
+	ids []string
+}
 
-func (s searchIndex) Search(context.Context, apix.Call, string, int) ([]string, error) {
-	return s.ids, nil
+func (s searchIndex) Search(ctx context.Context, call apix.Call, _ string, _ int) ([]rules.Row, error) {
+	return s.SearchHits(ctx, call, s.ids)
 }
 
 type directory struct{}
@@ -56,14 +59,18 @@ type options struct {
 
 func serve(t *testing.T, opts options) api {
 	t.Helper()
-	b := open(t)
+	return serveBench(t, open(t), opts, 25000)
+}
+
+func serveBench(t *testing.T, b bench, opts options, maxDocs int) api {
+	t.Helper()
 	unit, err := actionitems.Unit(actionitems.Ports{
 		Reader: b.store, Conversations: b.store, Writer: b.store, Cache: b.store, Shares: b.store,
-		Search: searchIndex{ids: opts.search}, Directory: directory{}, Throttle: hotClients{refuse: opts.throttle},
+		Search: searchIndex{Store: b.store, ids: opts.search}, Directory: directory{}, Throttle: hotClients{refuse: opts.throttle},
 		Links: links{err: opts.links},
 	}, actionitems.Config{
 		Clock: clock.Fixed{T: b.now}, ShareBaseURL: "https://h.omi.me", ListBudget: 24 * time.Second,
-		ListMaxDocuments: 25000, RefuseStaleClient: opts.refuseStale,
+		ListMaxDocuments: maxDocs, RefuseStaleClient: opts.refuseStale,
 	})
 	if err != nil {
 		t.Fatal(err)

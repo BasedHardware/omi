@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"maps"
 	"slices"
 
 	"github.com/BasedHardware/omi/backend-go/internal/api/developer"
@@ -29,6 +28,9 @@ func (s *Store) Profile(ctx context.Context, call apix.Call) (developer.Document
 		return nil, err
 	}
 	profile := objectField(user, "ai_user_profile")
+	if _, ok := profile["profile_text"].(string); !ok && profile["profile_text"] != nil {
+		return nil, &apix.Error{Status: 500, Reason: developer.ReasonUnavailable, Raw: []byte("Internal Server Error"), Header: map[string]string{"Content-Type": "text/plain; charset=utf-8"}}
+	}
 	if textField(profile, "profile_text") == "" {
 		return developer.Document{"profile": nil, "message": "No profile has been generated for this user yet."}, nil
 	}
@@ -53,8 +55,12 @@ func (s *Store) People(ctx context.Context, call apix.Call) ([]developer.Documen
 				if stored, ok := row.Fields["speech_sample_transcripts"].([]any); ok {
 					samples = append(samples, stored[:min(5, len(stored))]...)
 				}
+				name, exists := row.Fields["name"]
+				if !exists {
+					name = ""
+				}
 				people = append(people, developer.Document{
-					"id": rowID(row.Path), "name": textField(row.Fields, "name"), "created_at": row.Fields["created_at"],
+					"id": rowID(row.Path), "name": name, "created_at": row.Fields["created_at"],
 					"speech_sample_transcripts": samples,
 				})
 			}
@@ -95,7 +101,7 @@ func (s *Store) Summary(ctx context.Context, call apix.Call, id string) (develop
 	if err != nil && !errors.Is(err, docstore.ErrPath) {
 		return nil, err
 	}
-	if len(row) == 0 {
+	if len(row) == 0 || hiddenSummary(row) {
 		return nil, &apix.Error{Status: 404, Reason: developer.ReasonMissing, Detail: "Daily summary not found"}
 	}
 	projected, valid := summary(row)
@@ -120,6 +126,9 @@ func (s *Store) Summaries(ctx context.Context, call apix.Call, q developer.Summa
 		scan.Filters = dateFilters("date", q.Start, q.End)
 		return pages(tx, scan, s.recapBudget, func(rows []docstore.ScanRow) bool {
 			for _, row := range rows {
+				if hiddenSummary(row.Fields) {
+					continue
+				}
 				if value, ok := summary(row.Fields); !ok {
 					invalid++
 				} else if skipped < q.Offset {
@@ -155,8 +164,12 @@ func recapUnavailable() *apix.Error {
 	return &apix.Error{Status: 503, Reason: developer.ReasonUnavailable, Detail: "Daily recap data is temporarily unavailable"}
 }
 
+func hiddenSummary(row developer.Document) bool {
+	return row["hidden"] == true || row["pre_pairing_quarantined"] == true
+}
+
 func summary(row developer.Document) (developer.Document, bool) {
-	out := maps.Clone(row)
+	out := developer.Document{"stats": row["stats"]}
 	for _, key := range []string{"id", "date", "headline", "overview", "day_emoji"} {
 		value, ok := row[key].(string)
 		if row[key] != nil && !ok {
@@ -181,14 +194,24 @@ func summary(row developer.Document) (developer.Document, bool) {
 		}
 		out[key] = list
 	}
-	if _, present := out["stats"]; !present {
-		out["stats"] = nil
+	if items, ok := row["memories_learned"].([]any); ok && slices.ContainsFunc(items, invalidMemory) {
+		return nil, false
 	}
 	if _, present := row["memories_learned"]; !present {
 		out["memories_learned"] = []any{}
 	}
 	_, err := json.Marshal(out)
 	return out, err == nil
+}
+
+func invalidMemory(item any) bool {
+	ref, ok := item.(developer.Document)
+	if !ok {
+		return true
+	}
+	_, id := ref["memory_id"].(string)
+	_, content := ref["content"].(string)
+	return !id || !content
 }
 
 func invalidSummaryItem(item any) bool {

@@ -1,0 +1,94 @@
+{
+  "expect_go": null,
+  "given": {
+    "clock": "2026-01-02T03:04:05Z",
+    "firestore": {},
+    "id_seed": 7,
+    "providers": [],
+    "redis": {}
+  },
+  "id": "developer-write-dev-create-empty",
+  "normalize": [
+    "server-timestamp-in-window"
+  ],
+  "python": {
+    "commit": "1b4d6b1d88622c2c6287e1b52560eb7bdcb85c42",
+    "recorder": "port-goldens/1"
+  },
+  "rules": [
+    "developer.dev-create-empty"
+  ],
+  "schema": "parity-case/v1",
+  "then": {
+    "body": {
+      "created_at": "2026-01-02T03:04:05Z",
+      "id": "9e25de38-cfad-471e-92be-e68708bbe876",
+      "key": "omi_dev_abababababababababababababababab",
+      "key_prefix": "omi_dev_abab...abab",
+      "last_used_at": null,
+      "name": "Tool",
+      "scopes": []
+    },
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 1,
+      "firestore_writes": 1,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {
+      "dev_api_keys/9e25de38-cfad-471e-92be-e68708bbe876": {
+        "fields": {
+          "app_id": {
+            "stringValue": "developer_api"
+          },
+          "created_at": {
+            "timestampValue": "2026-01-02T03:04:05Z"
+          },
+          "hashed_key": {
+            "stringValue": "d2f9fa9d99bb30b2b67fc6b0ea2694f345c0961596e0fd82561010b4f7570c2d"
+          },
+          "id": {
+            "stringValue": "9e25de38-cfad-471e-92be-e68708bbe876"
+          },
+          "key_prefix": {
+            "stringValue": "omi_dev_abab...abab"
+          },
+          "last_used_at": {
+            "nullValue": null
+          },
+          "name": {
+            "stringValue": "Tool"
+          },
+          "scopes": {
+            "arrayValue": {}
+          },
+          "user_id": {
+            "stringValue": "uid-test-w1"
+          }
+        }
+      }
+    },
+    "headers": {
+      "content-type": "application/json"
+    },
+    "status": 200
+  },
+  "unit": "developer-write",
+  "when": {
+    "headers": [
+      [
+        "Authorization",
+        "Bearer fixture-uid-test-w1"
+      ]
+    ],
+    "json": {
+      "name": "Tool",
+      "scopes": []
+    },
+    "method": "POST",
+    "path": "/v1/dev/keys",
+    "query": []
+  }
+}

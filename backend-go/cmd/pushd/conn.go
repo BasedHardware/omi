@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
+	"math"
 	"sync"
 	"time"
 
@@ -139,7 +141,18 @@ func (c *connection) receive(ctx context.Context) {
 	idle := time.AfterFunc(s.cfg.receiveTimeout, func() { c.closeFor(pushd.CloseInternal, reasonReceiveTimeout) })
 	defer idle.Stop()
 	for {
-		kind, data, err := c.ws.Read(ctx)
+		kind, reader, err := c.ws.Reader(ctx)
+		if err != nil {
+			c.peerClosed(err)
+			return
+		}
+		// Stop at the first excess byte, before the library sends its own diagnostic reason.
+		data, err := io.ReadAll(io.LimitReader(reader, min(s.cfg.maxFrameBytes, math.MaxInt64-1)+1))
+		if int64(len(data)) > s.cfg.maxFrameBytes {
+			c.peerClosed(websocket.ErrMessageTooBig)
+			s.closeSocket(c.ws, int(websocket.StatusMessageTooBig), "")
+			return
+		}
 		if err != nil {
 			c.peerClosed(err)
 			return
@@ -152,12 +165,16 @@ func (c *connection) receive(ctx context.Context) {
 		}
 		if kind != websocket.MessageBinary {
 			s.m.frame(0, false)
-			c.closeFor(pushd.CloseUnsupported, reasonProtocol)
+			c.closeFor(pushd.CloseInternal, reasonApplication)
 			continue
 		}
 		f, err := pushd.ParseFrame(data)
 		if err != nil {
 			s.m.frame(0, false)
+			if errors.Is(err, pushd.ErrUnhashablePhase) {
+				c.closeFor(pushd.CloseInternal, reasonApplication)
+				continue
+			}
 			s.log.Warn("pushd invalid frame", "error_type", errorType(err))
 			c.closeFor(pushd.CloseUnsupported, reasonProtocol)
 			continue
@@ -175,7 +192,6 @@ func (c *connection) peerClosed(err error) {
 	code, reason := pushd.CloseAbnormal, reasonPeer
 	switch status := websocket.CloseStatus(err); {
 	case errors.Is(err, websocket.ErrMessageTooBig):
-		// The library has already sent 1009 to the peer.
 		code, reason = int(websocket.StatusMessageTooBig), reasonFrameTooLarge
 	case status != -1:
 		code = int(status)

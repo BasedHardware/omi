@@ -15,7 +15,7 @@ const userPath = "/v1/dev/user/"
 // CardsPath is the only Developer path mounted in the card wave.
 const CardsPath = userPath + "conversations"
 
-// CardPage reads only transcript-free keyset pages.
+// CardPage reads a cursor or offset page with optional transcript hydration.
 type CardPage func(context.Context, apix.Call, PageQuery) (Page, error)
 
 // Cards exposes one route without constructing the other Developer ports.
@@ -27,12 +27,24 @@ func Cards(read CardPage, limits RateBucket, fences Fences) apix.Unit {
 }
 
 func decodeCards(in apix.Input) (PageQuery, *apix.Error) {
-	for _, key := range []string{"include_transcript", "folder_id", "starred", "offset"} {
-		if len(in.Query(key)) != 0 {
-			return PageQuery{}, &apix.Error{Status: 503, Reason: ReasonUnavailable, Detail: "Conversation request requires the full reader"}
-		}
+	q, err := decodeConversations(in)
+	if err == nil && q.Cursor != nil && q.Offset != 0 && !q.IncludeText && q.FolderID == "" && q.Starred == nil {
+		return PageQuery{}, badRequest("cursor and offset are mutually exclusive.")
 	}
-	return decodeConversations(in)
+	return q, err
+}
+
+// Metadata groups the developer-key reads backed by the key, content and folder stores.
+func Metadata(p Ports) apix.Unit {
+	routes := []apix.Route{
+		readRoute(p, "/v1/dev/key", keyPolicy(apix.DomainCredentials, "", bucket("key_read", 120)), empty, noArgs(p.Keys.CallingKey)),
+		readRoute(p, userPath+"folders", conversationPolicy(false), empty,
+			func(ctx context.Context, call apix.Call, _ struct{}) (apix.Output, error) {
+				rows, err := p.Folders.Folders(ctx, call)
+				return fromRead(projected(rows, folder), err)
+			}),
+	}
+	return apix.Unit{Name: "developer-read", Reasons: Reasons(), Routes: slices.Concat(routes, summaryRoutes(p), profileRoutes(p))}
 }
 
 func contentRoutes(p Ports) []apix.Route {
@@ -41,14 +53,9 @@ func contentRoutes(p Ports) []apix.Route {
 			decodeMemories, memoryReader(p)),
 		readRoute(p, userPath+"action-items", keyPolicy(apix.DomainActionItems, rules.ActionItemsRead, bucket("action_items_read", 120)),
 			decodeActions, pageReader(p.ActionItems.ActionItemPage, actionItem)),
-		readRoute(p, userPath+"folders", conversationPolicy(false), empty,
-			func(ctx context.Context, call apix.Call, _ struct{}) (apix.Output, error) {
-				rows, err := p.Folders.Folders(ctx, call)
-				return fromRead(projected(rows, folder), err)
-			}),
 		readRoute(p, userPath+"conversations", conversationPolicy(false), decodeConversations, conversationPage(p, p.Conversations.ConversationPage)),
 		readRoute(p, userPath+"conversations/{conversation_id}", conversationPolicy(true), decodeConversation, conversationDetail(p)),
-	}, summaryRoutes(p), goalRoutes(p), profileRoutes(p))
+	}, goalRoutes(p))
 }
 
 func summaryRoutes(p Ports) []apix.Route {

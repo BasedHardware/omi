@@ -16,6 +16,20 @@ out = Path(sys.argv[1])
 report = json.loads((out / 'api.json').read_text())
 cases = json.loads((out / 'cases').read_text())
 totals = Counter()
+generated = (out / 'inputs.json').exists()
+if generated:
+    from read_goldens import record
+
+    record(out, (out / 'replay-auth').read_text(), cases, report)
+
+
+def send(conn, case):
+    query = urlencode(case.get('query') or {}, doseq=True)
+    conn.putrequest('GET', case['path'] + ('?' + query if query else ''))
+    for name, values in case['headers'].items():
+        for value in values if isinstance(values, list) else [values]:
+            conn.putheader(name, value.encode())
+    conn.endheaders()
 
 
 def maintenance_notice():
@@ -47,12 +61,13 @@ def graduated_routes():
 
 def dynamic(case, difference):
     """Reprobe the differing field. Never drop a key from the original comparison."""
+    if case['path'] not in ('/', '/health', '/v1/telemetry/client/aggregates', '/v1/goals/item0'):
+        return False
     for port, runtime in [(18080, 'python'), (18102, 'go')]:
         conn = HTTPConnection('127.0.0.1', port, timeout=10)
         try:
             before = datetime.now(timezone.utc)
-            query = urlencode(case.get('query') or {})
-            conn.request('GET', case['path'] + ('?' + query if query else ''), headers=case['headers'])
+            send(conn, case)
             reply = conn.getresponse()
             body = json.loads(reply.read())
             after = datetime.now(timezone.utc)
@@ -80,6 +95,12 @@ def dynamic(case, difference):
 
 
 def python_bug(case, observation):
+    if case['path'] == '/v1/conversations/hidden-noise-counts' and observation['python']['status'] == 500:
+        return (
+            len(case['query'].get('tz', '')) > 255
+            and observation['go']['status'] == 400
+            and 'OSError: [Errno 36] File name too long' in (out / 'python-api.log').read_text()
+        )
     # Match only the malformed fixture and the documented error signature.
     bugs = {
         (273, '/v2/chat-sessions/item0'): (200, "('response', 'updated_at')"),
@@ -107,7 +128,7 @@ def list_headers(case):
     for port in (18080, 18102):
         conn = HTTPConnection('127.0.0.1', port, timeout=10)
         try:
-            conn.request('GET', case['path'] + '?' + urlencode(case['query']), headers=case['headers'])
+            send(conn, case)
             reply = conn.getresponse()
             reply.read()
             replies[port] = {k.lower(): v for k, v in reply.getheaders() if k.lower().startswith('x-omi-')}
@@ -116,7 +137,7 @@ def list_headers(case):
     py, go = replies[18080], replies[18102]
     cursors = [headers.pop('x-omi-next-cursor', None) for headers in (py, go)]
     if py != go or (cursors[0] is None) != (cursors[1] is None):
-        print('Header mismatch', case['headers'].get('Authorization', '')[-12:], py, go, cursors)
+        print('Header mismatch', py.keys(), go.keys())
         return False
     if cursors[0] is None:
         return True
@@ -136,15 +157,22 @@ def list_headers(case):
 
 
 graduated = graduated_routes()
-headers_ok = all(list_headers(case) for case in cases if case['path'] == '/v1/conversations' and case.get('query'))
+headers_ok = True
+for index, case in enumerate(cases, 1):
+    if case['path'] == '/v1/conversations' and not list_headers(case):
+        print('Header difference', index)
+        headers_ok = False
 for observation in report['results']:
     case = cases[observation['case'] - 1]
     diff = observation.get('differences')
     py, go = observation['python'], observation['go']
-    if not diff:
+    if generated and 429 in (py['status'], go['status']):
+        print('Throttled', observation)
+        totals['unresolved'] += 1
+    elif not diff:
         totals['match'] += 1
     elif (
-        (case.get('method', 'GET'), case['path']) in graduated
+        (case.get('method', 'GET'), report['routes'][observation['route_index']]['path']) in graduated
         and py['status'] in (401, 403, 404, 405, 422)
         and go['status'] < 500
     ):
@@ -154,6 +182,15 @@ for observation in report['results']:
         totals['python_bug'] += 1
     elif py['status'] == go['status'] == 200 and dynamic(case, diff):
         totals['dynamic'] += 1
+    elif (
+        generated
+        and case['path'].startswith('/v2/sync-local-files/bp_go_')
+        and (py['status'], go['status']) == (503, 404)
+    ):
+        totals['workerd_identity'] += 1
+    elif generated and go['status'] == 503 and py['status'] in (200, 404, 422):
+        print('Go refusal', observation)
+        totals['go_gap'] += 1
     else:
         print('Unresolved', observation)
         totals['unresolved'] += 1
@@ -162,5 +199,12 @@ if (out / 'gateway.json').exists():
     gateway = json.loads((out / 'gateway.json').read_text())
     print('Gateway', {name: row['match'] for name, row in gateway.items()})
 notice_ok = os.environ.get('PARITY_MAINTENANCE_NOTICE') != '1' or maintenance_notice()
-if not notice_ok or not headers_ok or totals['unresolved'] or report['uncovered'] or len(report['results']) != len(cases):
+if (
+    not notice_ok
+    or not headers_ok
+    or totals['go_gap']
+    or totals['unresolved']
+    or report['uncovered']
+    or len(report['results']) != len(cases)
+):
     raise SystemExit(1)

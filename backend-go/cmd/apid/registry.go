@@ -41,6 +41,7 @@ func requiresRedis(name string) bool {
 		"chat-sessions",
 		"conversations",
 		"desktop-prompts",
+		"developer-keys",
 		"entitlements",
 		"folders",
 		"insights",
@@ -48,12 +49,15 @@ func requiresRedis(name string) bool {
 		"memories",
 		"review",
 		"screen-frames",
+		"searchtools",
 		"speech-stt-availability",
 		"task-integrations-reads",
 		"task-presence",
 		"usage-quota",
 		userstail.MigrationName,
 		"userstail",
+		"voice-inbox",
+		"voice-proxy",
 		"workstreams":
 		return false
 	default:
@@ -122,7 +126,7 @@ func (b *batch) desktopPrompts() (apix.Unit, error) {
 
 func (b *batch) accountReads() (apix.Unit, error) {
 	s := accountreadsstore.New(b.docs)
-	return userstail.AccountReadsUnit(userstail.AccountReadsPorts{Control: s, Deletion: s, GraceDays: deletionAdmission(false, false).WindowDays})
+	return userstail.AccountReadsUnit(userstail.AccountReadsPorts{Control: s, Deletion: s, GraceDays: deletionGraceDays()})
 }
 
 func (b *batch) sttAvailability() (apix.Unit, error) { return transcribehttp.AvailabilityUnit() }

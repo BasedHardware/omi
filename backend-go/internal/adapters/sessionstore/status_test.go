@@ -122,3 +122,27 @@ func TestStatusReportsAllowanceExpiry(t *testing.T) {
 		}
 	}
 }
+
+func TestFinishedWakesForRetryWithoutCommittedRevision(t *testing.T) {
+	s, q := testStore(t)
+	ctx := t.Context()
+	if err := q.Tenant(ctx, "owner", func(sc *queue.Scope) error {
+		a := sc.Admitting()
+		c := addComputeChunk(t, s, a, 100, session.GPU)
+		if _, err := s.pool.Exec(ctx, `UPDATE session_chunks SET state='complete',result='{}',
+			metadata='{"phone_retry":true}' WHERE chunk_key=$1`, c.Key); err != nil {
+			return err
+		}
+		u := Upload{UID: "owner", Handle: c.Key.UploadID()}
+		got, err := s.Status(ctx, a, u.Handle)
+		if err != nil || got.Status != "failed" {
+			t.Fatalf("status = %+v, %v", got, err)
+		}
+		if finished, err := s.Finished(ctx, []Upload{u}); err != nil || len(finished) != 1 || finished[0] != u {
+			t.Fatalf("finished = %v, %v", finished, err)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+}

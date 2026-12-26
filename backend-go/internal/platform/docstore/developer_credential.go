@@ -48,9 +48,16 @@ func (s *Store) LookupDeveloperGrant(ctx context.Context, digest string) ([]Scan
 	}, false)
 }
 
+// CredentialRow retains the snapshot creation time for legacy inventory entries.
+type CredentialRow struct {
+	Path    string
+	Fields  map[string]any
+	Created time.Time
+}
+
 // CredentialMetadata reads one owner's projected inventory in the deletion
 // snapshot. An optional document ID narrows the query to the calling key.
-func (t TenantReadTx) CredentialMetadata(mcp bool, id, afterID string) ([]ScanRow, error) {
+func (t TenantReadTx) CredentialMetadata(mcp bool, id, afterID string) ([]CredentialRow, error) {
 	root := "dev_api_keys"
 	fields := []string{"name", "key_prefix", "created_at", "last_used_at", "scopes", "app_id", "explicit_scopes"}
 	if mcp {
@@ -76,9 +83,9 @@ func (t TenantReadTx) CredentialMetadata(mcp bool, id, afterID string) ([]ScanRo
 	if err != nil {
 		return nil, err
 	}
-	rows := make([]ScanRow, 0, len(docs))
+	rows := make([]CredentialRow, 0, len(docs))
 	for _, doc := range docs {
-		rows = append(rows, ScanRow{Path: root + "/" + doc.Ref.ID, Fields: doc.Data()})
+		rows = append(rows, CredentialRow{Created: doc.CreateTime, Path: root + "/" + doc.Ref.ID, Fields: doc.Data()})
 	}
 	return rows, nil
 }

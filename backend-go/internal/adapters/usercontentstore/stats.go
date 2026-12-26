@@ -4,6 +4,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
 )
 
@@ -49,7 +50,7 @@ func attachStats(tx docstore.TenantReadTx, people []record) error {
 		entry := stats[id]
 		person["conversation_count"] = entry.conversations
 		person["auto_conversation_count"] = entry.automatic
-		person["talk_seconds"] = entry.seconds
+		person["talk_seconds"] = apix.Float(entry.seconds)
 		if !entry.heard.IsZero() {
 			person["last_heard_at"] = entry.heard
 		}

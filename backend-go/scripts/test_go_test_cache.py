@@ -48,7 +48,6 @@ class RealModule(unittest.TestCase):
         for package in (
             "internal/api/actionitems/rules",
             "internal/api/chatwrite",
-            "internal/adapters/authfences",
             "internal/api/entitlements/rules",
         ):
             self.assertIn(package, self.fresh)

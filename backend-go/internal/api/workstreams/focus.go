@@ -194,7 +194,7 @@ func decodeFocusDay(in apix.Input) (*time.Time, *apix.Error) {
 	}
 	raw := values[len(values)-1]
 	if !focusDatePattern.MatchString(raw) {
-		return nil, apix.Invalid(apix.Issue{Type: "string_pattern_mismatch", Loc: []any{"query", "date"}, Input: raw, Msg: "String should match pattern '" + focusDatePattern.String() + "'"})
+		return nil, apix.Invalid(apix.Issue{Type: "string_pattern_mismatch", Context: map[string]any{"pattern": focusDatePattern.String()}, Loc: []any{"query", "date"}, Input: raw, Msg: "String should match pattern '" + focusDatePattern.String() + "'"})
 	}
 	day, err := time.Parse(dayFormat, raw)
 	if err != nil || day.Year() == 0 {

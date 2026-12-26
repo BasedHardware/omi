@@ -25,6 +25,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 from unittest.mock import patch
+from urllib.parse import urlsplit
 
 from .providers import PROVIDER_BASE_URL_ENV, ProviderStub, redirect_github_api, redirect_twilio_api
 from .snapshot import SERVER_TIME, Emulator, changed_documents
@@ -601,6 +602,23 @@ def run_case(case: dict, project: str, emulator_host: str) -> dict:
         baseline = set(threading.enumerate())
         started = time.time()
         with ExitStack() as stack:
+            if unit in {'developer-keys', 'developer-write'}:
+                from firebase_admin import auth
+
+                def fixture_identity(token):
+                    if token != 'fixture-uid-test-w1':
+                        raise ValueError('unknown test token')
+                    return {'uid': 'uid-test-w1'}
+
+                stack.enter_context(patch.object(auth, 'verify_id_token', fixture_identity))
+                if unit == 'developer-write':
+                    import secrets
+
+                    stack.enter_context(patch.object(secrets, 'token_hex', lambda size: 'ab' * size))
+            if unit == 'auto-model':
+                from routers import auto_model
+
+                stack.enter_context(patch.object(auto_model, 'AA_URL', stub.url + urlsplit(auto_model.AA_URL).path))
             if unit == 'telemetry':
                 from database import csat
 

@@ -1,0 +1,123 @@
+{
+  "expect_go": null,
+  "given": {
+    "clock": "2026-01-02T03:04:05Z",
+    "firestore": {
+      "users/uid-test-w1/daily_summaries/item": {
+        "fields": {
+          "created_at": {
+            "timestampValue": "2026-01-01T00:00:00Z"
+          },
+          "date": {
+            "stringValue": "2026-01-01"
+          },
+          "day_emoji": {
+            "stringValue": "🌊"
+          },
+          "headline": {
+            "stringValue": "One"
+          },
+          "id": {
+            "stringValue": "item"
+          },
+          "memories_learned": {
+            "arrayValue": {
+              "values": [
+                {
+                  "mapValue": {
+                    "fields": {
+                      "content": {
+                        "stringValue": "example"
+                      },
+                      "memory_id": {
+                        "stringValue": "m"
+                      }
+                    }
+                  }
+                }
+              ]
+            }
+          },
+          "overview": {
+            "stringValue": "item"
+          }
+        }
+      }
+    },
+    "id_seed": 7,
+    "providers": [],
+    "redis": {
+      "dev_api_key:fbbbb6de2aa74c3c9570d2d8db1de31eadb66113c96034a7adb21243754d7683": "{\"user_id\": \"uid-test-w1\", \"app_id\": \"developer_api\", \"scopes\": [\"conversations:read\"], \"key_id\": \"key-uid-test-w1\", \"auth_context_version\": 1}"
+    }
+  },
+  "id": "developer-read-daily-summaries-item-one",
+  "normalize": [
+    "server-timestamp-in-window"
+  ],
+  "python": {
+    "commit": "dc2857ac8240c854d0f07fa7f07f218ef24fc30b",
+    "recorder": "port-goldens/1"
+  },
+  "rules": [
+    "developer.daily-summaries-item-one"
+  ],
+  "schema": "parity-case/v1",
+  "then": {
+    "body": {
+      "action_items": null,
+      "conversation_refs": null,
+      "created_at": "2026-01-01T00:00:00Z",
+      "date": "2026-01-01",
+      "day_emoji": "🌊",
+      "decisions_made": null,
+      "headline": "One",
+      "highlights": null,
+      "id": "item",
+      "knowledge_nuggets": null,
+      "locations": null,
+      "memories_learned": [],
+      "overview": "item",
+      "stats": null,
+      "unresolved_questions": null,
+      "window_end": null,
+      "window_start": null
+    },
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 2,
+      "firestore_writes": 0,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {},
+    "headers": {
+      "content-type": "application/json"
+    },
+    "redis_changed": {
+      "rl:dev:conversation_detail_read:dev:uid-test-w1:developer_api:key-uid-test-w1": {
+        "ttl": 3600,
+        "type": "string",
+        "value": "1"
+      },
+      "rl:dev:conversation_reads_total:dev:uid-test-w1:developer_api:key-uid-test-w1": {
+        "ttl": 3600,
+        "type": "string",
+        "value": "1"
+      }
+    },
+    "status": 200
+  },
+  "unit": "developer-read",
+  "when": {
+    "headers": [
+      [
+        "Authorization",
+        "Bearer omi_dev_dddddddddddddddddddddddddddddddd"
+      ]
+    ],
+    "method": "GET",
+    "path": "/v1/dev/user/daily-summaries/item",
+    "query": []
+  }
+}

@@ -1,0 +1,49 @@
+{
+  "cases": [
+    {
+      "id": "messaging-links-deleting",
+      "sha256": "57664ca0f7a4e09db7cd90eb08555a732790c2222367c8f1a5eaab680a22a569"
+    },
+    {
+      "id": "messaging-links-empty",
+      "sha256": "dc6363699387e64dc2f7380a573f69cd1c8c38b7b8a8478947136f3f85d13075"
+    },
+    {
+      "id": "messaging-links-locked",
+      "sha256": "3b1b11731442c0d385cbfc421caa87d18f80721d005d9794e0c31b5b3b29bc00"
+    },
+    {
+      "id": "messaging-links-malformed",
+      "sha256": "b8368d7fd5033745b8213cced0d461616f775bb4d937f9dd0a2e736eb4e766f4"
+    },
+    {
+      "id": "messaging-links-many",
+      "sha256": "fbac35b39da5ee987ccc6fa4bfdc9e333a1d07094cea0efefd2ceb9de636b9cc"
+    },
+    {
+      "id": "messaging-links-no-auth",
+      "sha256": "87448fd4056923c608ac11ba7c51ec0ca0440a0705f97df247e8db034771961d"
+    },
+    {
+      "id": "messaging-links-one",
+      "sha256": "cb46806ebbeb28000390e301916bc6e006a3b564c795f493cd3b6afd10c74ffa"
+    },
+    {
+      "id": "messaging-links-other",
+      "sha256": "8d784b8c299e2afddfba87e6970f51a74a7d5f01a399249649ce09373fc02c42"
+    }
+  ],
+  "python": {
+    "commit": "1867b4a082717ff1efab715ed444af1dbacb845a",
+    "recorder": "port-goldens/1"
+  },
+  "python_sources": {
+    "backend/database/messaging.py": "8aed7cc18be5bd98bfe066cd951c1e01605330f3c2087e7638ffa8bbf003e792",
+    "backend/models/messaging.py": "e5afc5e42ec45d642a31d7535facb9dd76f6a6af8b57a6f5577328c8a6904b61",
+    "backend/routers/messaging.py": "d64a7cdc8feb435eb5f12da1a3163628e6d42737ecd9b54f375ef10ecf6ad05d",
+    "backend/utils/messaging/access.py": "42876d5f92400f66db5c2d235cd521c86a4d82fff020a491379a5deb470fae9e",
+    "backend/utils/other/endpoints.py": "3ada8bdfe77e72b46fa1225b948ee4fa79d520902ebf79c1310fb9ff801d91f0"
+  },
+  "schema": "parity-manifest/v1",
+  "unit": "messaging-links"
+}

@@ -41,7 +41,7 @@ implementation, `Source.CountCall` meters each attempted call using
 | Dev reads the stage-qualified ledger; returned foreign or nested paths are rejected | `TestEmulatorDevLedgerUsesPythonStageSuffix`, `TestLedgerRejectsForeignAndNestedRows` |
 | Job lookup preserves order, rejects foreign jobs, checks capabilities and bounds, and copies only observed metadata | `TestJobViewPreservesOptionalFieldsAndFrozenRoute`, `TestReadsRejectForeignDocumentsAndInvalidCapabilities`, `TestEmulatorJobMappingRetainsTimingAndMeasuredZero` |
 | Malformed job and result evidence is rejected before it can be counted as zero | `TestReadsRejectMalformedNumericEvidence` |
-| Results expose the commit chain; the owner tail uses Python's hashed owner key | `TestEmulatorReadsCommitChainAndOwnerTail` |
+| Results after the first must name a predecessor; a nonempty owner log needs both a tail and a positive sequence | `TestEmulatorReadsCommitChainAndOwnerTail`, `TestEmulatorRejectsBrokenCommitLinks`, `TestEmulatorRejectsBrokenOwnerTail` |
 | Speech returns a digest for ready or committed jobs, yields while pending, fails held or absent jobs, and rejects unreadable evidence | `TestSpeechMapsPythonStatesToQueueOutcomes`, `TestSpeechDoesNotDefaultMissingResultOutcome`, `TestEmulatorSpeechMapsPythonStates` |
 | Pending backoff grows to ten minutes without process-local state | `TestPendingBackoffDoublesAndCapsUsingStoredEnqueueTime` |
 | A deletion marker blocks admission, work and reconciliation; an absent marker produces the shadow funding snapshot | `TestAccountsAndRecoveryFailClosedOnDeletion`, `TestAccountsWithoutMarkerReturnsUnversionedFunding`, `TestEmulatorDeletionMarkerHoldsAdmissionAndWorker` |

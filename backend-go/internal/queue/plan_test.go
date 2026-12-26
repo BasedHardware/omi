@@ -21,7 +21,9 @@ func TestQueuePollPlan(t *testing.T) {
 	}
 	can := everything(s)
 	pgtest.CheckPlan(t, s.pool, "candidate", candidate, can.kinds, can.formats)
+	pgtest.CheckPlan(t, s.pool, "noAudioFits", externalCandidate, can.kinds, can.formats, 30.0)
 	pgtest.CheckPlan(t, s.pool, "direct", direct, "1-1")
+	pgtest.CheckPlan(t, s.pool, "cascade", "DELETE FROM queue_jobs WHERE uid=$1", "1")
 	// A mostly future queue must seek to the statement time boundary.
 	if _, err := s.pool.Exec(ctx, `UPDATE queue_jobs SET ready_at=now()+interval '1 day'
 		WHERE ready_at IS NOT NULL; ANALYZE queue_jobs`); err != nil {

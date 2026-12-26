@@ -1,0 +1,63 @@
+{
+  "expect_go": null,
+  "given": {
+    "clock": "2026-01-02T03:04:05Z",
+    "firestore": {
+      "dev_api_keys/item": {
+        "fields": {
+          "hashed_key": {
+            "stringValue": "c70965a4a0911a45a45ccad3459a235078f912273a940ac0e62873f0176efa48"
+          },
+          "user_id": {
+            "stringValue": "uid-other"
+          }
+        }
+      }
+    },
+    "id_seed": 7,
+    "providers": [],
+    "redis": {
+      "dev_api_key:c70965a4a0911a45a45ccad3459a235078f912273a940ac0e62873f0176efa48": "fixture"
+    }
+  },
+  "id": "developer-write-dev-delete-other",
+  "normalize": [
+    "server-timestamp-in-window"
+  ],
+  "python": {
+    "commit": "1b4d6b1d88622c2c6287e1b52560eb7bdcb85c42",
+    "recorder": "port-goldens/1"
+  },
+  "rules": [
+    "developer.dev-delete-other"
+  ],
+  "schema": "parity-case/v1",
+  "then": {
+    "body": null,
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 2,
+      "firestore_writes": 0,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {},
+    "headers": {
+      "content-type": "application/json"
+    },
+    "status": 204
+  },
+  "unit": "developer-write",
+  "when": {
+    "headers": [
+      [
+        "Authorization",
+        "Bearer fixture-uid-test-w1"
+      ]
+    ],
+    "method": "DELETE",
+    "path": "/v1/dev/keys/item",
+    "query": []
+  }
+}

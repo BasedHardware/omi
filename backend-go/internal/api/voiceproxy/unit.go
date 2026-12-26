@@ -23,30 +23,25 @@ const (
 
 type empty struct{}
 
-// Unit returns the six core routes, plus V4 with Approval A and a model port.
-func Unit(ports Ports) (apix.Unit, error) {
-	if ports.Voices == nil || ports.Releases == nil {
-		return apix.Unit{}, errors.New("voiceproxy: voice and release stores are required")
-	}
-	uid := apix.Policy{
+func voicePolicy() apix.Policy {
+	return apix.Policy{
 		Effect:   apix.EffectPureRead,
 		Auth:     []apix.AuthClass{apix.AuthFirebaseUser, apix.AuthAdminKeyUID},
 		Deletion: apix.GateEnforced, RateLimit: apix.NoRateLimit(),
 		Timeout: apix.TimeoutDefault, MaxBodyBytes: apix.BodyNone,
 		Surface: apix.SurfaceFirstPartyApp, DataDomain: apix.DomainUserProfile,
 	}
+}
+
+// Preferences exposes only the catalogue and owner preference routes.
+func Preferences(store VoicePrefs) apix.Unit {
+	ports := Ports{Voices: store}
+	uid := voicePolicy()
 	write := uid
 	write.Effect = apix.EffectMutation
 	write.Headers = []string{"Content-Type"}
 	write.MaxBodyBytes = 1 << 20
 	write.JSONBody = true
-	public := apix.Policy{
-		Effect: apix.EffectReadWithCache,
-		Auth:   []apix.AuthClass{apix.AuthNone}, Deletion: apix.GateNone,
-		RateLimit: apix.NoRateLimit(), Timeout: apix.TimeoutDefault,
-		MaxBodyBytes: apix.BodyNone, Surface: apix.SurfaceDesktopUpdate,
-		DataDomain: apix.DomainDesktopUpdates,
-	}
 	routes := []apix.Route{
 		{Method: "GET", Pattern: "/v1/tts/voices", Policy: uid,
 			Handle: apix.Typed(nothing, catalogue, jsonOutput)},
@@ -54,15 +49,34 @@ func Unit(ports Ports) (apix.Unit, error) {
 			Handle: apix.Typed(nothing, ports.getVoice, jsonOutput)},
 		{Method: "PATCH", Pattern: "/v1/users/voice", Policy: write,
 			Handle: apix.Typed(decodeVoice, ports.setVoice, jsonOutput)},
+	}
+	return apix.Unit{Name: Name, Routes: routes, Reasons: []apix.Reason{VoiceStoreUnavailable}}
+}
+
+// Unit returns the six core routes, plus V4 with Approval A and a model port.
+func Unit(ports Ports) (apix.Unit, error) {
+	if ports.Voices == nil || ports.Releases == nil {
+		return apix.Unit{}, errors.New("voiceproxy: voice and release stores are required")
+	}
+	preferences := Preferences(ports.Voices)
+	public := apix.Policy{
+		Effect: apix.EffectReadWithCache,
+		Auth:   []apix.AuthClass{apix.AuthNone}, Deletion: apix.GateNone,
+		RateLimit: apix.NoRateLimit(), Timeout: apix.TimeoutDefault,
+		MaxBodyBytes: apix.BodyNone, Surface: apix.SurfaceDesktopUpdate,
+		DataDomain: apix.DomainDesktopUpdates,
+	}
+	routes := preferences.Routes
+	routes = append(routes, []apix.Route{
 		{Method: "GET", Pattern: "/appcast.xml", Policy: public,
 			Handle: apix.Typed(decodePlatform, ports.appcast, rawOutput)},
 		{Method: "GET", Pattern: "/updates/latest", Policy: public,
 			Handle: apix.Typed(nothing, ports.latest, jsonOutput)},
 		{Method: "GET", Pattern: "/download", Policy: public,
 			Handle: apix.Typed(nothing, ports.download, rawOutput)},
-	}
+	}...)
 	if ports.ApprovalA && ports.Models != nil {
-		model := uid
+		model := voicePolicy()
 		model.Effect = apix.EffectReadWithCache
 		routes = append(routes, apix.Route{Method: "GET", Pattern: "/v1/auto/model-pick", Policy: model,
 			Handle: apix.Typed(nothing, ports.modelPick, jsonOutput)})

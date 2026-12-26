@@ -4,6 +4,7 @@ package review
 import (
 	"context"
 	"path"
+	"strings"
 	"time"
 	"unicode/utf8"
 
@@ -18,7 +19,7 @@ const (
 // Reasons lists Review's serving and staging refusals.
 func Reasons() []apix.Reason {
 	return []apix.Reason{
-		disabled, malformedProjection, invalidChangeCursor, reviewGateBusy, spacesDisabled, spaceNotFound, spaceNotCellServed,
+		disabled, malformedProjection, EntityRead, invalidChangeCursor, reviewGateBusy, spacesDisabled, spaceNotFound, spaceNotCellServed,
 		directoryUnavailable, cellUnavailable, cellContention, resyncRequired,
 	}
 }
@@ -27,13 +28,14 @@ func Reasons() []apix.Reason {
 func Unit(reader Reader, enabled, openLoops bool) apix.Unit {
 	const projects = "/v1/entities"
 	const loops = "/v1/review/open-loops"
-	unit := apix.Unit{Name: "review", Reasons: []apix.Reason{disabled, malformedProjection}}
+	unit := apix.Unit{Name: "review", Reasons: []apix.Reason{disabled, malformedProjection, EntityRead}}
 	if !enabled {
-		unit.Routes = []apix.Route{disabledRoute(projects, disabledError), disabledRoute(loops, disabledError)}
+		unit.Routes = []apix.Route{disabledRoute(entitiesPath, disabledError), disabledRoute(projects, disabledError), disabledRoute(loops, disabledError)}
 		return unit
 	}
 	policy := feedPolicy("review:read", 120, time.Hour)
 	unit.Routes = []apix.Route{
+		entityRoute(reader),
 		{Method: "GET", Pattern: projects, Policy: policy, Handle: apix.Typed(
 			func(in apix.Input) (struct{}, *apix.Error) {
 				values := in.Query("type")
@@ -109,4 +111,14 @@ func ParseZone(s string) *time.Location {
 		return nil
 	}
 	return zone
+}
+
+// OpenLoopsEnabled mirrors config.open_loops for the server and parity fixtures.
+func OpenLoopsEnabled(value string) bool {
+	switch strings.ToLower(strings.TrimSpace(value)) {
+	case "0", "false", "off", "no":
+		return false
+	default:
+		return true
+	}
 }

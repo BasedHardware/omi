@@ -31,6 +31,14 @@ func NewProfile(objects Objects, cache *redisx.Client) *Profile {
 	return &Profile{objects: objects, cache: cache}
 }
 
+// Exists checks only the main object, even when other samples remain.
+func (p *Profile) Exists(ctx context.Context, call apix.Call) (bool, error) {
+	if p.objects == nil || call.Err() != nil {
+		return false, call.Err()
+	}
+	return p.objects.Exists(ctx, call.Tenant()+"/speech_profile.wav")
+}
+
 const signatureTTL = time.Hour
 
 // Status checks existence, reads the duration, signs each sample, then gets the profile URL.
@@ -53,7 +61,7 @@ func (p *Profile) Status(ctx context.Context, call apix.Call) (speakers.SpeechSt
 	}
 	result.HasProfile = hasProfile
 	if hasProfile {
-		result.DurationSeconds = p.duration(ctx, owner)
+		result.DurationSeconds = apix.Float(p.duration(ctx, owner))
 	}
 	result.SampleCount, err = p.signedSampleCount(ctx, call, owner)
 	if err != nil {

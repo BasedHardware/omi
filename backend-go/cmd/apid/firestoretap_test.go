@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"errors"
 	"io"
 	"maps"
@@ -8,6 +9,7 @@ import (
 	"path"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 
 	"google.golang.org/grpc"
@@ -46,9 +48,10 @@ func (frames) Name() string { return "proto" }
 // collection, any other method by name. It sees all of a process's Firestore traffic, not
 // just one call site's.
 type firestoreTap struct {
-	mu   sync.Mutex
-	open bool
-	rpcs map[string]int
+	failMarkers atomic.Bool
+	mu          sync.Mutex
+	open        bool
+	rpcs        map[string]int
 }
 
 func newFirestoreTap(t *testing.T, emulator string) (*firestoreTap, string) {
@@ -77,6 +80,12 @@ func newFirestoreTap(t *testing.T, emulator string) (*firestoreTap, string) {
 					return
 				}
 				tap.record(method, msg)
+				if tap.failMarkers.Load() && bytes.Contains(msg, []byte("deleted_conversations")) {
+					if out.CloseSend() != nil {
+						return
+					}
+					return
+				}
 				if out.SendMsg(&msg) != nil {
 					return
 				}

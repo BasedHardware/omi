@@ -2,11 +2,13 @@ package speakerstore
 
 import (
 	"context"
+	"math"
 	"slices"
 	"strconv"
 	"strings"
 	"time"
 
+	"github.com/BasedHardware/omi/backend-go/internal/api/speakers"
 	"github.com/BasedHardware/omi/backend-go/internal/api/speakers/rules"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
@@ -50,7 +52,11 @@ func (s *Store) recordSet(ctx context.Context, call apix.Call, now time.Time) (b
 			return readErr
 		}
 		first = !truthy(state["first_shown_at"])
-		update := fields{"last_shown_at": now, "shown_sets": counter(state["shown_sets"]) + 1}
+		sets, countErr := increment(state["shown_sets"])
+		if countErr != nil {
+			return countErr
+		}
+		update := fields{"last_shown_at": now, "shown_sets": sets}
 		if first {
 			update["first_shown_at"] = now
 		}
@@ -74,7 +80,11 @@ func (s *Store) Dismiss(ctx context.Context, call apix.Call, now time.Time) erro
 		if err != nil {
 			return err
 		}
-		update := fields{"consecutive_dismissals": counter(state["consecutive_dismissals"]) + 1, "last_dismissed_at": now}
+		streak, err := increment(state["consecutive_dismissals"])
+		if err != nil {
+			return err
+		}
+		update := fields{"consecutive_dismissals": streak, "last_dismissed_at": now}
 		return updateState(tx, ref, exists, update)
 	})
 }
@@ -134,21 +144,42 @@ func (s *Store) recordBinding(ctx context.Context, call apix.Call, issued issued
 	})
 }
 
-func counter(value any) int64 {
+func increment(value any) (int64, error) {
+	if !truthy(value) {
+		return 1, nil
+	}
+	var n int64
 	switch v := value.(type) {
 	case int64:
-		return v
+		n = v
 	case float64:
-		return int64(v)
+		if math.IsNaN(v) || v >= math.MaxInt64 || v < math.MinInt64 {
+			return 0, speakers.ErrInvalidState
+		}
+		n = int64(v)
 	case bool:
-		if v {
-			return 1
-		}
+		n = 1
 	case string:
-		n, err := strconv.ParseInt(strings.TrimSpace(v), 10, 64)
-		if err == nil {
-			return n
+		text := strings.TrimSpace(v)
+		if strings.Contains(text, "_") {
+			digit := func(b byte) bool { return b >= '0' && b <= '9' }
+			for i, ch := range text {
+				if ch == '_' && (i == 0 || i+1 == len(text) || !digit(text[i-1]) || !digit(text[i+1])) {
+					return 0, speakers.ErrInvalidState
+				}
+			}
+			text = strings.ReplaceAll(text, "_", "")
 		}
+		parsed, err := strconv.ParseInt(text, 10, 64)
+		if err != nil {
+			return 0, speakers.ErrInvalidState
+		}
+		n = parsed
+	default:
+		return 0, speakers.ErrInvalidState
 	}
-	return 0
+	if n == math.MaxInt64 {
+		return 0, speakers.ErrInvalidState
+	}
+	return n + 1, nil
 }

@@ -27,6 +27,15 @@ import (
 // forms the owner takes inside a key: its sha256 hex, and base64 in `cache:` keys.
 func renameOwner(raw []byte, uid string) []byte {
 	pairs := []string{hashHex(caseUID), hashHex(uid)}
+	// Synthetic credential hashes name Redis entries independently of the owner.
+	if bytes.Contains(raw, []byte("developer-write-")) {
+		pairs = append(pairs, hashHex("fixture-dev"), hashHex(uid), hashHex("fixture-mcp"), hashHex(uid))
+	}
+	if bytes.Contains(raw, []byte("developer-read-")) {
+		secret := strings.Repeat("d", 32)
+		replacement := hashHex(uid)[:32]
+		pairs = append(pairs, hashHex(secret), hashHex(replacement), secret, replacement)
+	}
 	for _, key := range regexp.MustCompile(`cache:[A-Za-z0-9+/=]+`).FindAll(raw, -1) {
 		decoded, err := base64.StdEncoding.DecodeString(strings.TrimPrefix(string(key), "cache:"))
 		if err == nil && strings.Contains(string(decoded), caseUID) {
@@ -253,7 +262,7 @@ func scanKeys(ctx context.Context, t *testing.T, rdb *redisx.Client) []string {
 }
 
 func namesOwner(key, uid string) bool {
-	if strings.Contains(key, uid) || strings.Contains(key, hashHex(uid)) {
+	if strings.Contains(key, uid) || strings.Contains(key, hashHex(uid)) || key == "dev_api_key:"+hashHex(hashHex(uid)[:32]) {
 		return true
 	}
 	if encoded, ok := strings.CutPrefix(key, "cache:"); ok {

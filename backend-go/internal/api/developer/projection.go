@@ -1,5 +1,11 @@
 package developer
 
+import (
+	"strconv"
+
+	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
+)
+
 type projection func(Document) Document
 
 func fields(row Document, keys ...string) Document {
@@ -92,11 +98,66 @@ func conversation(row Document, includeText bool) Document {
 	}
 	out["transcript_included"] = includeText
 	out["transcript_segments"] = nil
-	if includeText {
-		out["transcript_segments"] = nested(row["transcript_segments"],
-			"id", "text", "original_text", "start", "end", "speaker_id", "speaker_name")
+	if includeText && row["transcript_segments"] != nil {
+		segments, valid := transcriptSegments(row)
+		if !valid {
+			return nil
+		}
+		out["transcript_segments"] = segments
 	}
 	return out
+}
+
+func segmentFields(seg Document) bool {
+	for _, k := range []string{"id", "original_text", "speaker_name"} {
+		if _, ok := seg[k].(string); !ok && seg[k] != nil {
+			return false
+		}
+	}
+	switch id := seg["speaker_id"].(type) {
+	case nil, int64, int:
+	case string:
+		v, err := strconv.ParseInt(id, 10, 64)
+		if err != nil {
+			return false
+		}
+		seg["speaker_id"] = v
+	default:
+		return false
+	}
+	_, ok := seg["text"].(string)
+	return ok
+}
+
+func transcriptSegments(row Document) ([]Document, bool) {
+	list, ok := row["transcript_segments"].([]any)
+	if !ok {
+		return nil, false
+	}
+	segments := nested(row["transcript_segments"],
+		"id", "text", "original_text", "start", "end", "speaker_id", "speaker_name")
+	if len(list) != len(segments) {
+		return nil, false
+	}
+	for _, seg := range segments {
+		if seg["original_text"] == nil {
+			delete(seg, "original_text")
+		}
+		if !segmentFields(seg) {
+			return nil, false
+		}
+		for _, key := range []string{"start", "end"} {
+			switch v := seg[key].(type) {
+			case float64:
+				seg[key] = apix.Float(v)
+			case int64:
+				seg[key] = apix.Float(v)
+			default:
+				return nil, false
+			}
+		}
+	}
+	return segments, true
 }
 
 func structured(raw any) Document {

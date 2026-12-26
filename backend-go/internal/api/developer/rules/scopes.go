@@ -33,11 +33,15 @@ func Scopes(value any) ([]string, bool) {
 	if value == nil {
 		return nil, true
 	}
-	allowed := []string{
+	return normalize(value, Available())
+}
+
+// Available lists Developer scopes in canonical storage order.
+func Available() []string {
+	return []string{
 		ConversationsRead, "conversations:write", MemoriesRead, "memories:write",
 		ActionItemsRead, "action_items:write", GoalsRead, "goals:write", PeopleRead, ProfileRead, ScreenRead,
 	}
-	return normalize(value, allowed)
 }
 
 func normalize(value any, allowed []string) ([]string, bool) {

@@ -1,0 +1,78 @@
+{
+  "expect_go": null,
+  "given": {
+    "clock": "2026-01-02T03:04:05Z",
+    "firestore": {},
+    "id_seed": 7,
+    "providers": [],
+    "redis": {}
+  },
+  "id": "developer-write-dev-create-bad",
+  "normalize": [
+    "server-timestamp-in-window"
+  ],
+  "python": {
+    "commit": "1b4d6b1d88622c2c6287e1b52560eb7bdcb85c42",
+    "recorder": "port-goldens/1"
+  },
+  "rules": [
+    "developer.dev-create-bad"
+  ],
+  "schema": "parity-case/v1",
+  "then": {
+    "body": {
+      "detail": [
+        {
+          "input": 3,
+          "loc": [
+            "body",
+            "name"
+          ],
+          "msg": "Input should be a valid string",
+          "type": "string_type"
+        },
+        {
+          "input": 3,
+          "loc": [
+            "body",
+            "scopes",
+            0
+          ],
+          "msg": "Input should be a valid string",
+          "type": "string_type"
+        }
+      ]
+    },
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 1,
+      "firestore_writes": 0,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {},
+    "headers": {
+      "content-type": "application/json"
+    },
+    "status": 422
+  },
+  "unit": "developer-write",
+  "when": {
+    "headers": [
+      [
+        "Authorization",
+        "Bearer fixture-uid-test-w1"
+      ]
+    ],
+    "json": {
+      "name": 3,
+      "scopes": [
+        3
+      ]
+    },
+    "method": "POST",
+    "path": "/v1/dev/keys",
+    "query": []
+  }
+}

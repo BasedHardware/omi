@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -102,7 +103,7 @@ func TestParity(t *testing.T) {
 func TestCoverageAndOrdering(t *testing.T) {
 	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/items/list" {
-			if r.URL.Query().Get("q") != "a&b" || r.Header.Get("X-Test") != "private" {
+			if !slices.Equal(r.URL.Query()["q"], []string{"a&b", "", "雪"}) || !slices.Equal(r.Header.Values("X-Test"), []string{"private", "second"}) {
 				t.Error("missing query/header")
 			}
 			time.Sleep(10 * time.Millisecond)
@@ -111,7 +112,7 @@ func TestCoverageAndOrdering(t *testing.T) {
 		w.WriteHeader(http.StatusNoContent)
 	}))
 	defer s.Close()
-	cases := `{"method":"GET","path":"/items/list","query":{"q":"a&b"},"headers":{"X-Test":"private"}}
+	cases := `{"method":"GET","path":"/items/list","query":{"q":["a&b","","雪"]},"headers":{"X-Test":["private","second"]}}
 {"method":"HEAD","path":"/health"}
 {"method":"GET","path":"/"}`
 	r := invoke(t, s.URL, s.URL, cases, 0)
@@ -140,7 +141,9 @@ func TestRefusalsBeforeDispatch(t *testing.T) {
 		`{"method":"HEAD","path":"/items/7"}`, `{"method":"GET","path":"/items/off"}`,
 		`{"method":"GET","path":"/items/blocked"}`, `{"method":"GET","path":"/unknown"}`,
 		`{"method":"GET","path":"//api.omi.me"}`, `{"method":"GET","path":"/items/%2f"}`,
-		`{"method":"GET","path":"/items/7","headers":{"X-HTTP-Method-Override":"POST"}}`, "null", "{",
+		`{"method":"GET","path":"/items/7","headers":{"X-HTTP-Method-Override":"POST"}}`,
+		`{"method":"GET","path":"/items/7","headers":{"X-Test":["a","b\nc"]}}`,
+		`{"method":"GET","path":"/items/7","query":{"q":[null]}}`, "null", "{",
 	} {
 		invoke(t, s.URL, s.URL, one+"\n"+bad, 2)
 	}

@@ -17,11 +17,8 @@ type FirebaseBearer func(context.Context, string) (string, error)
 // Authenticate applies the key inventory's refusal shape before the shared deletion gate.
 func (verify FirebaseBearer) Authenticate(ctx context.Context, _ apix.AuthClass, in apix.Input) (apix.Principal, *apix.Error) {
 	scheme, token, _ := strings.Cut(in.Header("Authorization"), " ")
-	if scheme == "" || token == "" {
-		return apix.Principal{}, &apix.Error{Status: 403, Reason: apix.ReasonForbidden, Detail: "Not authenticated"}
-	}
-	if !strings.EqualFold(scheme, "Bearer") {
-		return apix.Principal{}, &apix.Error{Status: 403, Reason: apix.ReasonForbidden, Detail: "Invalid authentication credentials"}
+	if !strings.EqualFold(scheme, "Bearer") || token == "" {
+		return apix.Principal{}, &apix.Error{Status: 401, Reason: apix.ReasonUnauthenticated, Detail: "Not authenticated", Header: map[string]string{"WWW-Authenticate": "Bearer"}}
 	}
 	uid, err := verify(ctx, token)
 	if errors.Is(err, ErrFirebaseUnavailable) {

@@ -52,15 +52,13 @@ func LegacyScanBudget(need int) int {
 }
 
 // Less orders rows for the task list: open before completed, dated before undated, soonest
-// due first, then newest created first. The document id breaks a tie, so two requests over
-// the same rows always agree.
+// due first, then newest created first. Python's stable sort leaves ties in query order.
 func Less(a, b Row) int {
 	return cmp.Or(
 		compareBool(Truthy(a.Fields[FieldCompleted]), Truthy(b.Fields[FieldCompleted])),
 		compareBool(a.Fields[FieldDueAt] == nil, b.Fields[FieldDueAt] == nil),
 		sortInstant(a.Fields, FieldDueAt, farFuture()).Compare(sortInstant(b.Fields, FieldDueAt, farFuture())),
 		sortInstant(b.Fields, FieldCreatedAt, time.Time{}).Compare(sortInstant(a.Fields, FieldCreatedAt, time.Time{})),
-		cmp.Compare(a.ID, b.ID),
 	)
 }
 
@@ -92,7 +90,7 @@ func sortInstant(f Fields, name string, fallback time.Time) time.Time {
 // Rank sorts rows in list order and keeps the first limit of them. It returns a new slice.
 func Rank(rows []Row, limit int) []Row {
 	out := slices.Clone(rows)
-	slices.SortFunc(out, Less)
+	slices.SortStableFunc(out, Less)
 	if len(out) > limit {
 		out = out[:max(0, limit)]
 	}

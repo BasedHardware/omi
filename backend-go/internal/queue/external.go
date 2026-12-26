@@ -3,7 +3,6 @@ package queue
 import (
 	"context"
 	"errors"
-	"fmt"
 )
 
 // Leased is a claim handed to an external worker. Job.Token fences all subsequent writes.
@@ -17,29 +16,7 @@ type Leased struct {
 // Each claim commits independently. If a later claim fails, the claims returned with the
 // error are still held and must be handled by the caller.
 func (s *Store) LeaseExternal(ctx context.Context, kinds []string, n int) ([]Leased, error) {
-	for _, kind := range kinds {
-		if _, ok := s.kinds.kinds[kind]; !ok {
-			return nil, fmt.Errorf("%w: kind %q", ErrUndeclared, kind)
-		}
-	}
-	if len(kinds) == 0 || n <= 0 {
-		return nil, nil
-	}
-	req := claimRequest{can: s.kinds.pairs(kinds)}
-	var leased []Leased
-	for len(leased) < n {
-		r, err := s.claim(ctx, req)
-		switch {
-		case errors.Is(err, ErrAbsent):
-			return leased, nil
-		case errors.Is(err, ErrDeferred), errors.Is(err, errRescheduled):
-			continue
-		case err != nil:
-			return leased, err
-		}
-		leased = append(leased, Leased{Job: r.job, ReconcileCause: r.job.intent})
-	}
-	return leased, nil
+	return s.LeaseExternalWithOptions(ctx, kinds, n, ExternalLeaseOptions{})
 }
 
 // RenewExternal extends an external claim while its token still owns the job.

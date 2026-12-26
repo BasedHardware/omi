@@ -95,13 +95,19 @@ type UnseededRecording struct {
 // dispatch, publish, promote, finish, summarize, seal) conjoins
 // deleted_at IS NULL with one of these four obligations. An empty session
 // never binds another chunk. A fully finished recording is not listed.
-const unseededSQL = `SELECT s.uid,s.session_id,s.last_chunk_at FROM sessions s
+// Materialize the missing rows first so a seeded recording never needs
+// a chunk lookup, even when the planner prefers a correlated subplan.
+const unseededSQL = `WITH missing AS MATERIALIZED (
+ SELECT s.uid,s.session_id,s.last_chunk_at,
+  (s.summary_at IS NULL OR s.revision<>s.flushed OR (s.finish IS NOT NULL AND s.finished_at IS NULL)) AS pending
+ FROM sessions s
  WHERE s.kind='native_record' AND s.deleted_at IS NULL AND s.empty_at IS NULL
   AND ($1::timestamptz IS NULL OR (s.last_chunk_at,s.uid,s.session_id)<($1,$2,$3))
-  AND (s.summary_at IS NULL OR s.revision<>s.flushed OR (s.finish IS NOT NULL AND s.finished_at IS NULL)
-   OR NOT ` + noActiveChunks + `)
   AND NOT EXISTS (SELECT FROM session_record_retention r WHERE ` + recordingKey + `)
   AND NOT EXISTS (SELECT FROM session_owner_privacy p WHERE p.uid=s.uid AND p.refused)
+)
+ SELECT s.uid,s.session_id,s.last_chunk_at FROM missing s
+ WHERE s.pending OR NOT ` + noActiveChunks + `
  ORDER BY s.last_chunk_at DESC,s.uid DESC,s.session_id DESC LIMIT $4`
 
 // UnseededRecordings lists up to limit unfinished native recordings without

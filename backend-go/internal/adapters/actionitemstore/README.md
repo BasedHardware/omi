@@ -29,6 +29,7 @@ activated. `commit` in `write.go` is the only place that order is written.
 | Conversation and date filters; scans page past 500 documents. | `TestListFiltersByConversationAndByDateRange`, `TestListReadsABucketLargerThanOneScanPage` |
 | A list read stops at its document or time budget and says so. | `TestListStopsAtItsDocumentBudgetAndSaysSo` |
 | The default list asks two counts whether a row with no `completed` field exists, scans for such rows only when one does, and spends the counts from the list budget. | `TestTheDefaultListScansForOldRowsOnlyWhenTheCountsSayOneExists` |
+| When the open bucket accounts for every document in the snapshot, the list skips the completed query. | `TestDefaultListSkipsCompletedQueryWhenEveryDocumentIsOpen` |
 | Ids, reminders-sync rows, conversation counts and the conversation gate. | `TestIDsReturnsTheCensusOrOneLiveBucket`, `TestPendingSyncSplitsRequestedFromExported`, `TestCountLeavesSoftDeletedRowsOutOfBothNumbers`, `TestConversationReportsVisibilityAndLock`, `TestConversationRoutesGateOnTheConversationThenReadAndCountItsItems` |
 | Every write method bumps `ail:ver:{uid}` once when a document changed and closes its ticket whatever happened. | `TestEveryWriteMethodBumpsTheListVersionAndClosesItsTicket` |
 | While any ticket is held the page-cache version reads `!busy`; the last release publishes a version for 7 days. | `TestTheCacheVersionReadsBusyWhileAWriterHoldsATicket` |
@@ -54,3 +55,19 @@ unit's tests may not import an adapter: `http_test.go` calls each route's handle
 - The worker for `action_item_effects` and the conversation search hook implementation.
 
 Run: `./scripts/with-postgres.sh ./scripts/with-firestore.sh ./scripts/with-redis.sh go test -race ./internal/adapters/actionitemstore/...`
+
+## Created-date paging
+
+Python keeps the query order for equal sort keys. A descending creation date
+therefore needs descending document IDs, including at a scan boundary.
+`TestCreatedPagesMatchPython` compares IDs for adjacent offsets and counts
+Firestore reads from the Go handler. The Python total includes admission.
+Regenerate the compact cases from `backend-go` with
+
+```sh
+scripts/with-firestore.sh env PYTHONPATH=$PWD ../backend/.venv/bin/python internal/adapters/actionitemstore/paging/record.py
+```
+
+The one-document cases use Python's existing list budget override. The first
+row beyond the allowance is charged and marks the page truncated. It cannot
+take part in ranking or offset slicing.

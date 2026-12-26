@@ -58,6 +58,16 @@ func TestEntitlementMigrationFromPopulated003(t *testing.T) {
 	if err = s.pool.QueryRow(ctx, snapshot).Scan(&after); err != nil || after != before {
 		t.Fatalf("004 changed existing queue data: %v", err)
 	}
+	if err = s.Migrate(ctx); err == nil {
+		t.Fatal("populated upgrade should require the concurrent tenant index")
+	}
+	if _, err = s.pool.Exec(ctx, "CREATE INDEX CONCURRENTLY queue_jobs_tenant ON queue_jobs (uid)"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = s.pool.Exec(ctx, `CREATE INDEX CONCURRENTLY queue_jobs_audio_due ON queue_jobs (audio_seconds, ready_at)
+		WHERE audio_seconds>0 AND ready_at IS NOT NULL`); err != nil {
+		t.Fatal(err)
+	}
 	if err = s.Migrate(ctx); err != nil {
 		t.Fatal(err)
 	}

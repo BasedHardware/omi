@@ -261,6 +261,8 @@ func (r reads) record(name string) developer.Document {
 func (r reads) CallingKey(context.Context, apix.Call) (developer.Document, error) {
 	return r.record("key"), nil
 }
+func (r reads) ConnectorDefaults() []string { return nil }
+
 func (r reads) ListKeys(_ context.Context, _ apix.Call, mcp bool) ([]developer.Document, error) {
 	if mcp {
 		return []developer.Document{r.record("mcp keys")}, nil

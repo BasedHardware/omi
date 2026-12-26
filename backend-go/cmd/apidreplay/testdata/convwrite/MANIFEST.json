@@ -1,0 +1,222 @@
+{
+  "cases": [
+    {
+      "id": "convwrite-activity",
+      "sha256": "73738987a858335ff5c4f128d26152d44d99d3944c1e43412c3f9a6431ced1a7"
+    },
+    {
+      "id": "convwrite-bad-time",
+      "sha256": "60fd5dcbcf30b968651b37a971c9e73d26fdf0d41357444b266c193d6045efbe"
+    },
+    {
+      "id": "convwrite-beta-after-outage",
+      "sha256": "4443f95299f56166389e99aa922e7a51e951f57ef049be1bb3796b24ac4159f4"
+    },
+    {
+      "id": "convwrite-cap",
+      "sha256": "2d78816ae02ca21e860c0ba2c6427ac46488360a571bd0dd843efd77ce4b42fe"
+    },
+    {
+      "id": "convwrite-channel-case",
+      "sha256": "7d1ddeb4558a53792fc290d366a3470a365dc4c733d22651e1c400e22a42a365"
+    },
+    {
+      "id": "convwrite-deleted",
+      "sha256": "f34cbcb1ba07d25c1219e8898f37973861415c542c9880d1ecd5557c1bd12e90"
+    },
+    {
+      "id": "convwrite-deleting",
+      "sha256": "a8e1d759ea3eeb92b467909b567fcb5a8e9d85b5fd3b356d9fefaf5d6d4abade"
+    },
+    {
+      "id": "convwrite-empty",
+      "sha256": "8a36dbcfe730c737709291fedce1800c61b0addf991b4183d15b7bc2677363cb"
+    },
+    {
+      "id": "convwrite-enhanced",
+      "sha256": "40468bc2456561391bae4a6e2626c4a66c18104e06cfe016c9457da2fcd4e8e4"
+    },
+    {
+      "id": "convwrite-ep-bad",
+      "sha256": "abd59eaf50a1683b1629558e37f9eb441f1433f832678f1832d4e0876023f39c"
+    },
+    {
+      "id": "convwrite-ep-big",
+      "sha256": "528dd6cf8d5d5da1b338c7d4e88661ab2fa9e03c56eac3da1b4e3df419708e99"
+    },
+    {
+      "id": "convwrite-ep-cursor",
+      "sha256": "4f2e0bcf5fa1a8d08800d0f4d7cc709d598afccb6ad04a9149ae509a4414de95"
+    },
+    {
+      "id": "convwrite-ep-deleting",
+      "sha256": "a7fd5016cd78fb96f71f846abfd74b54c48bc6d5c94f4b3d0edb6dc5b05c16c9"
+    },
+    {
+      "id": "convwrite-ep-duplicate",
+      "sha256": "74fb160bffa7db9263fc9a458d62f0f14690bd351f5306cb01e47b019c56c22a"
+    },
+    {
+      "id": "convwrite-ep-invalid",
+      "sha256": "7471e5ea6c8e01ae7d2925b6f678a1c4e27c21985d7f6541ff19d4c4ded3303c"
+    },
+    {
+      "id": "convwrite-ep-list",
+      "sha256": "19d08419833b952fc44ec743779087aed91b959c5321874f3f1bf836fafebbf8"
+    },
+    {
+      "id": "convwrite-ep-minimum",
+      "sha256": "24b5f9b19d619b694fd91b1f0df317bebfe3b3556a811450131ec16374a84d47"
+    },
+    {
+      "id": "convwrite-ep-missing",
+      "sha256": "9106cac3dd5c0adc8886475b4b752d4e4a5d9ed66994c9cd5c166ff59f3e4454"
+    },
+    {
+      "id": "convwrite-ep-noauth",
+      "sha256": "cc619a586b922fc013e72f72554b330e79fcc0cfab87e22c76025208c4acbf18"
+    },
+    {
+      "id": "convwrite-ep-unix",
+      "sha256": "3de01c9aa89a16b7c3239cfa8801215b2cfe5809c71ef6af99a85a2aaeded706"
+    },
+    {
+      "id": "convwrite-episodes-by-conversation-beta",
+      "sha256": "76ac496b90d7c08512cc0cb0da984e5cd7f09739bb0e7fb357237f243019a425"
+    },
+    {
+      "id": "convwrite-episodes-by-conversation-blocked",
+      "sha256": "9e8256b5793bd65ede348c13fd7c87003239fa3c81353518296effc6e6937c28"
+    },
+    {
+      "id": "convwrite-episodes-by-conversation-missing",
+      "sha256": "bc6065450c727e77e689b998169d35f2a16edfc867ba3de338b71a1cfd1fea66"
+    },
+    {
+      "id": "convwrite-episodes-by-conversation-store",
+      "sha256": "bda35e79d5a73570a8dc63feedc342cae8406875ef65cfa4855653185c12ef4b"
+    },
+    {
+      "id": "convwrite-episodes-live-beta",
+      "sha256": "271639500552b9cab1c92e408877b8b4cb7bfeb38dd7d3364341432746d09acb"
+    },
+    {
+      "id": "convwrite-episodes-live-blocked",
+      "sha256": "6889fffcd7e401f9056eb141a300271c58bf1b47164a25e5a2c23376319caeb2"
+    },
+    {
+      "id": "convwrite-episodes-live-missing",
+      "sha256": "7598d143e5fa25183152a8eacd3f2f47d0305bfdc9c04406af9a832146186246"
+    },
+    {
+      "id": "convwrite-episodes-live-store",
+      "sha256": "8c9cfd6bcbd18fa159902b80cce31b98690bef42c1d0122e47456342b6a14cfb"
+    },
+    {
+      "id": "convwrite-equal-times",
+      "sha256": "2264bd756fc30136b081c0433179bf5f618d013523d2dfdd58fd1d91a541b3c6"
+    },
+    {
+      "id": "convwrite-fractional",
+      "sha256": "6aaf76a1969d5aee642941ee51c0d560622aaaa2a5f1195e84bf46cddf216c58"
+    },
+    {
+      "id": "convwrite-held-active",
+      "sha256": "dee4fbcbf14bc21aa77d6a87bda2eb0ec2ea39e7a4a78e5eaee93349e28886d2"
+    },
+    {
+      "id": "convwrite-holdout",
+      "sha256": "4c3cf214af0cbbf731b0578764c97b538ef3daa4cc0fc9fed174efadad2c2534"
+    },
+    {
+      "id": "convwrite-ignored-query",
+      "sha256": "9060fb96dfeb92f6f88af0d6524a6499052d318ac16d16b73a2fcab39f27f34a"
+    },
+    {
+      "id": "convwrite-invalid-channel",
+      "sha256": "ad44e0ac9b590a684dfbd5f0643d22b2b7c6504054955910440649eb2d031c0b"
+    },
+    {
+      "id": "convwrite-invalid-structured",
+      "sha256": "14f338448d5c081c25ebb831724a8aa3f2a5b594c9e39cc3fc7ecda23e2f146c"
+    },
+    {
+      "id": "convwrite-locked",
+      "sha256": "4da9650b1562a915d55f3affecd4c89b2368f5a3d1a1eea4528c37271419f384"
+    },
+    {
+      "id": "convwrite-malformed",
+      "sha256": "6a0aa8fc011a67dcfe0e7a9f0e0db7e1daf1f56fb71f21420797e2196511b7a9"
+    },
+    {
+      "id": "convwrite-many",
+      "sha256": "afa11159a653e4a9b5d4f43f59454b56375c4ed24b1f048e895432915cf94f50"
+    },
+    {
+      "id": "convwrite-missing-created",
+      "sha256": "030425f050a48a91204b674168a69fed4d567696a1bf15c80cef1ad9eafef0da"
+    },
+    {
+      "id": "convwrite-missing-structured",
+      "sha256": "ba7683b688ba50d7a59c6048a5b606da2bbdccbee763444779cec7dbdee6ef52"
+    },
+    {
+      "id": "convwrite-mixed-flags",
+      "sha256": "1c458a678021cc992023e1fc5ce8e1f12f1edc14311ddf74b9537dd4de048995"
+    },
+    {
+      "id": "convwrite-one",
+      "sha256": "e99688ce4413d7f1e5fc4fd724a1211e347218ae846522c6eeff4650048f0d67"
+    },
+    {
+      "id": "convwrite-other",
+      "sha256": "adf31dbfe8545b949c1ae76ca04c2a905c496aeb79064c1f90ddd9444f9c8ceb"
+    },
+    {
+      "id": "convwrite-outage",
+      "sha256": "6a8a5c46daf88314bca6d04038ba9ef76b8bf7ad0beeb6e859c5683546b634f2"
+    },
+    {
+      "id": "convwrite-seen",
+      "sha256": "5c2c80e1a89b4e0d54992d3d69c67dc6f70188758b18d04f6e70f8125bce191b"
+    },
+    {
+      "id": "convwrite-stale",
+      "sha256": "22b6b07f9cff9bf5519f350056a66d63ffd82e2816880cc62cf902005e59c34b"
+    },
+    {
+      "id": "convwrite-store",
+      "sha256": "e354a072c5ef34f2d9d1dc2e9ec7835afb8e0aa93b2e8c1d9d932bbc181dd431"
+    },
+    {
+      "id": "convwrite-string-time",
+      "sha256": "06f86cf88d481414ec6096d49d439ae69f329a637257b7e5e90d00e8077254e8"
+    },
+    {
+      "id": "convwrite-title",
+      "sha256": "f5cc559777dac57b007a9a6e4eb46c66cac66516a74f1fd28589765b8c997b13"
+    },
+    {
+      "id": "convwrite-unauthenticated",
+      "sha256": "76aef9cc5ecde634fcdc4e7fd9eedd4183634885cc3d9005c62ea072df31590f"
+    },
+    {
+      "id": "convwrite-wide",
+      "sha256": "a714390b6f5a42049d4a57fa9212286f28c9fd40f16125cdc5a037902e7df52d"
+    }
+  ],
+  "python": {
+    "commit": "3493e17cf1115c7518bf51e68d04abf463286417",
+    "recorder": "port-goldens/1"
+  },
+  "python_sources": {
+    "backend/database/conversations_v3_live.py": "408f21633ecf96f9e4c3709ca51bd78a94e56b9f54d5d1d86201e8e28f193cf6",
+    "backend/routers/conversations.py": "41475da119539a94f6370009d7f9a2094216103d7528b3c16880534876b9645e",
+    "backend/routers/episodes.py": "2f66b1f09fc1df8bae6fa9249dfb2b990004664623ca8742df9cc505c4cd9fcc",
+    "backend/utils/conversations/beta_client_marker.py": "27991534332292129438ee762049bdb7d45c8155f35a48a2ee364b98b7c2bdc7",
+    "backend/utils/conversations/v3/client_capability.py": "b6169223140dd40992ee97cbd68d42d8e181f0af283defaf6c67fa994ee7ab1f",
+    "backend/utils/conversations/v3/live.py": "2382ec46acaca9b2a71fd2a152d890830d351d2b6c9f4a614aa4714961a20caf"
+  },
+  "schema": "parity-manifest/v1",
+  "unit": "convwrite"
+}

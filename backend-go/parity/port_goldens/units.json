@@ -1,6 +1,28 @@
 {
   "note": "Trimmed on lane/apid-conv-read (SCA-9191) to the one unit recorded here, conversations-read, whose DESIGN note is docs/ports/conversations-read/DESIGN.md. The W1-corpus entries return with W1's own PR and their notes. The port_goldens recorder reads python_sources and routes from this file. conversations-count (SCA-9191) is the count and hidden-noise-counts routes of the same port, recorded apart so their cases carry no component taps.",
   "units": {
+    "searchtools": {
+      "python_sources": [
+        "backend/routers/search.py",
+        "backend/database/folders.py",
+        "backend/database/conversation_visibility_counts.py",
+        "backend/database/daily_summaries.py",
+        "backend/database/users.py",
+        "backend/database/memories.py"
+      ],
+      "routes": []
+    },
+    "convwrite": {
+      "python_sources": [
+        "backend/routers/conversations.py",
+        "backend/routers/episodes.py",
+        "backend/database/conversations_v3_live.py",
+        "backend/utils/conversations/v3/live.py",
+        "backend/utils/conversations/beta_client_marker.py",
+        "backend/utils/conversations/v3/client_capability.py"
+      ],
+      "routes": []
+    },
     "conversations-read": {
       "case_floor": 50,
       "go_paths": [
@@ -50,6 +72,44 @@
       "routes": [],
       "rules": []
     },
+    "developer-keys": {
+      "python_sources": [
+        "backend/routers/api_key_management.py",
+        "backend/database/api_key_metadata.py",
+        "backend/database/dev_api_key.py",
+        "backend/database/mcp_api_key.py",
+        "backend/config/mcp_scopes.py",
+        "backend/dependencies.py"
+      ],
+      "routes": []
+    },
+    "developer-write": {
+      "python_sources": [
+        "backend/routers/api_key_management.py",
+        "backend/database/api_key_metadata.py",
+        "backend/database/dev_api_key.py",
+        "backend/database/mcp_api_key.py",
+        "backend/config/mcp_scopes.py",
+        "backend/database/memory_app_key_grants.py",
+        "backend/dependencies.py"
+      ],
+      "routes": []
+    },
+    "developer-read": {
+      "python_sources": [
+        "backend/routers/developer.py",
+        "backend/routers/developer_read.py",
+        "backend/routers/developer_key.py",
+        "backend/dependencies.py",
+        "backend/database/dev_api_key.py",
+        "backend/database/folders.py",
+        "backend/database/users.py",
+        "backend/utils/mcp_server/handlers/other.py",
+        "backend/utils/mcp_server/handlers/profile.py",
+        "backend/utils/daily_summary_validation.py"
+      ],
+      "routes": []
+    },
     "activity": {
       "case_floor": 12,
       "go_paths": [
@@ -65,6 +125,27 @@
         "backend/database/users.py",
         "backend/database/redis_db.py",
         "backend/utils/client_device.py"
+      ],
+      "routes": []
+    },
+    "speakers": {
+      "case_floor": 1,
+      "kind": "http",
+      "go_paths": [
+        "internal/api/speakers/**",
+        "internal/adapters/speakerstore/**",
+        "cmd/apidreplay/speakers_test.go"
+      ],
+      "python_sources": [
+        "backend/routers/speech_profile.py",
+        "backend/routers/speaker_tag_prompts.py",
+        "backend/database/voice_profiles.py",
+        "backend/database/conversations.py",
+        "backend/database/conversation_markers.py",
+        "backend/utils/speaker_tag_prompts/service.py",
+        "backend/utils/other/endpoints.py",
+        "backend/utils/other/storage.py",
+        "backend/database/redis_db.py"
       ],
       "routes": []
     },
@@ -84,6 +165,184 @@
       "recoverable": false,
       "routes": [],
       "rules": []
+    },
+    "chat-sessions": {
+      "case_floor": 1,
+      "go_paths": [
+        "internal/api/chatsessions/**",
+        "internal/adapters/chatsessionstore/**"
+      ],
+      "kind": "http",
+      "lane": "chat-data",
+      "python_sources": [
+        "backend/routers/chat_sessions.py",
+        "backend/database/chat.py",
+        "backend/models/chat_session.py",
+        "backend/models/chat.py",
+        "backend/utils/other/endpoints.py"
+      ],
+      "routes": []
+    },
+    "chat-data": {
+      "case_floor": 1,
+      "go_paths": [
+        "internal/api/chatsessions/**",
+        "internal/adapters/chatsessionstore/**"
+      ],
+      "kind": "http",
+      "lane": "chat-data",
+      "python_sources": [
+        "backend/routers/chat.py",
+        "backend/database/conversation_sources.py",
+        "backend/utils/chat_session_target.py",
+        "backend/database/chat.py",
+        "backend/models/chat_session.py",
+        "backend/models/chat.py",
+        "backend/utils/other/endpoints.py"
+      ],
+      "routes": []
+    },
+    "chat-device": {
+      "case_floor": 1,
+      "go_paths": [
+        "internal/api/chatsessions/**",
+        "internal/adapters/chatsessionstore/**"
+      ],
+      "kind": "http",
+      "lane": "chat-data",
+      "python_sources": [
+        "backend/routers/chat.py",
+        "backend/utils/device_tools.py",
+        "backend/utils/rate_limit_config.py",
+        "backend/models/chat.py",
+        "backend/utils/other/endpoints.py"
+      ],
+      "routes": []
+    },
+    "chat-save": {
+      "case_floor": 1,
+      "go_paths": [
+        "internal/api/chatsessions/**",
+        "internal/adapters/chatsessionstore/**"
+      ],
+      "kind": "http",
+      "lane": "chat-data",
+      "python_sources": [
+        "backend/routers/chat_sessions.py",
+        "backend/database/chat.py",
+        "backend/models/chat_session.py",
+        "backend/utils/feature_activity.py",
+        "backend/database/feature_activity.py",
+        "backend/models/chat.py",
+        "backend/utils/other/endpoints.py"
+      ],
+      "routes": []
+    },
+    "voice-proxy": {
+      "kind": "http",
+      "python_sources": [
+        "backend/routers/tts.py",
+        "backend/config/assistant_voices.py",
+        "backend/database/voice_preferences.py",
+        "backend/database/live_account_writes.py",
+        "backend/models/tts.py",
+        "backend/utils/other/endpoints.py"
+      ],
+      "routes": []
+    },
+    "open-loops": {
+      "kind": "http",
+      "python_sources": [
+        "backend/routers/review.py",
+        "backend/config/open_loops.py",
+        "backend/utils/open_loops/service.py",
+        "backend/database/open_loops.py",
+        "backend/database/notifications.py",
+        "backend/utils/other/endpoints.py"
+      ],
+      "routes": []
+    },
+    "voice-inbox": {
+      "kind": "http",
+      "python_sources": [
+        "backend/routers/voice_inbox.py",
+        "backend/database/lead_agent.py",
+        "backend/config/mcp_agents.py",
+        "backend/utils/voice_inbox_guide.py",
+        "backend/utils/other/endpoints.py"
+      ],
+      "routes": []
+    },
+    "user-notifications": {
+      "kind": "http",
+      "python_sources": [
+        "backend/routers/notifications.py",
+        "backend/models/other.py",
+        "backend/database/notifications.py",
+        "backend/database/live_account_writes.py",
+        "backend/utils/other/endpoints.py"
+      ],
+      "routes": []
+    },
+    "wrapped": {
+      "kind": "http",
+      "python_sources": [
+        "backend/routers/wrapped.py",
+        "backend/database/wrapped.py",
+        "backend/utils/other/endpoints.py"
+      ],
+      "routes": []
+    },
+    "messaging-links": {
+      "kind": "http",
+      "python_sources": [
+        "backend/routers/messaging.py",
+        "backend/database/messaging.py",
+        "backend/models/messaging.py",
+        "backend/utils/messaging/access.py",
+        "backend/utils/other/endpoints.py"
+      ],
+      "routes": []
+    },
+    "dream-cohort": {
+      "kind": "http",
+      "python_sources": [
+        "backend/routers/dream_cohort.py",
+        "backend/database/conversation_effect_fence.py",
+        "backend/config/dream_agent.py",
+        "backend/config/dream_control.py",
+        "backend/config/refactor_switches.py",
+        "backend/config/refactor_modes.py",
+        "backend/utils/other/endpoints.py"
+      ],
+      "routes": []
+    },
+    "auto-model": {
+      "kind": "http",
+      "python_sources": [
+        "backend/routers/auto_model.py",
+        "backend/models/auto_model.py",
+        "backend/utils/other/endpoints.py"
+      ],
+      "routes": []
+    },
+    "conversation-entities": {
+      "kind": "http",
+      "python_sources": [
+        "backend/routers/review.py",
+        "backend/utils/entity_pages.py",
+        "backend/database/knowledge_graph.py",
+        "backend/database/conversation_markers.py",
+        "backend/database/conversations.py",
+        "backend/database/memories.py",
+        "backend/database/users.py",
+        "backend/database/task_intelligence_control.py",
+        "backend/utils/other/list_budget.py",
+        "backend/utils/conversations/layer.py",
+        "backend/models/review.py",
+        "backend/utils/other/endpoints.py"
+      ],
+      "routes": []
     }
   },
   "version": 1

@@ -1,0 +1,273 @@
+{
+  "cases": [
+    {
+      "id": "speakers-dismiss-blank",
+      "sha256": "ebc235c04fce3ca045c1ca7e46e40219ec4e09d7fe89a0f37b4be0ed4c6ad855"
+    },
+    {
+      "id": "speakers-dismiss-deleted",
+      "sha256": "04b6e0f44ccd4c57d00691501d27a500732c161928dd3a9602ccfb8d6db047c9"
+    },
+    {
+      "id": "speakers-dismiss-deleting",
+      "sha256": "b24a53b6485de0e94728fa9280ea50871dcb66be6f2d511dee075505085a08ab"
+    },
+    {
+      "id": "speakers-dismiss-empty",
+      "sha256": "74f4d56f358f672522c40cb90a88e227d3f56a4994aca542db2ea3c80446574c"
+    },
+    {
+      "id": "speakers-dismiss-locked",
+      "sha256": "c959a35592bf599d4561d4d6673779e62c7d1ba4bbac0a1976e5da6bea8c61f1"
+    },
+    {
+      "id": "speakers-dismiss-malformed",
+      "sha256": "c1c0a7421d717b9e43c064b920c6893da7b1502fd6748364469a629197523849"
+    },
+    {
+      "id": "speakers-dismiss-many",
+      "sha256": "e9b41bf632c62f6e034723b1c2661fee6eef000afb127866ec4396bf00254874"
+    },
+    {
+      "id": "speakers-dismiss-missing-auth",
+      "sha256": "4926bd6518db5315f6df42549b4c97ac0b0c5a6ad45b5e1e16a9c0038fba4394"
+    },
+    {
+      "id": "speakers-dismiss-negative",
+      "sha256": "16403d6c02ddf4bbe585fa0ab5678508311ade01e43737b5783d078f0eb14e24"
+    },
+    {
+      "id": "speakers-dismiss-numeric-string",
+      "sha256": "001ee0368e5ae5611a74b80e579b41171542fe7fab055648bc5b1aecb7ef7544"
+    },
+    {
+      "id": "speakers-dismiss-one",
+      "sha256": "84fe8b1f23785b89860c4bbdf6966b3e2d56011f95fafcf653a1eef11b1ee6b2"
+    },
+    {
+      "id": "speakers-dismiss-other",
+      "sha256": "b1180595afd5396a066039a8ce2e51d02bf0d024001dc32eaa2969fc5ee91feb"
+    },
+    {
+      "id": "speakers-has-deleted",
+      "sha256": "07bec11b00273ca13a7754ffc2791ee4187f1b259a6da660666acd42353444af"
+    },
+    {
+      "id": "speakers-has-deleting",
+      "sha256": "9c5b2dcd78ff9ff2495b579929ee2925d1a8c0d236376b6c492f7f6635f5bd98"
+    },
+    {
+      "id": "speakers-has-empty",
+      "sha256": "031925cf7b0d0463343f8df0dcb3ccb25ad036aee1dc60e8ae908601db65e60c"
+    },
+    {
+      "id": "speakers-has-many",
+      "sha256": "95dc1d15becda519a6cd6f199be28859b93ae4e1225e1cc892c5dbdd47689a3a"
+    },
+    {
+      "id": "speakers-has-missing-auth",
+      "sha256": "a2651cc1ffcebcda66ff265e6cc139b997f54f21a264ddcf4b9fc425779fc686"
+    },
+    {
+      "id": "speakers-has-one",
+      "sha256": "7767db4e20c4a4b1c038bfeba245ecc0e343d7b342d7658993d61aba0700568b"
+    },
+    {
+      "id": "speakers-has-other",
+      "sha256": "9b03858b676152c57f3a7ccdb8084aad5461996b54da5fce5af02e690bec36bf"
+    },
+    {
+      "id": "speakers-has-samples-only",
+      "sha256": "1efa7d70b5b09cdf5859563f735f42e39313a77833421dbbfe891ea142d8cefa"
+    },
+    {
+      "id": "speakers-ignored-boolean-id",
+      "sha256": "434d13f883c85591fc0fca93c8ecefe90da61e3305d7ccce40475321e8ebd0e9"
+    },
+    {
+      "id": "speakers-ignored-deleted",
+      "sha256": "d81721c7251b5406e5a22699e3fa2f86e131fb47efc03a62fc2076d872e4d493"
+    },
+    {
+      "id": "speakers-ignored-deleting",
+      "sha256": "098ca8f5a44fc1ef04e782417c7495a64ebd99be9078c3c7444b08a5f214802a"
+    },
+    {
+      "id": "speakers-ignored-discarded",
+      "sha256": "e20157cde877be9218d4db4262af058374bf4ab751e61aacc20ad333aa5ebddf"
+    },
+    {
+      "id": "speakers-ignored-empty",
+      "sha256": "c2aea2278ea7c6f8d8e2af4329bf7bc5d129c68ca310ef443b0f209c5f17a94f"
+    },
+    {
+      "id": "speakers-ignored-failed",
+      "sha256": "9d3a036ac9d93e67cefb2f9652fe3198811352aecc72854b349bc727a940984d"
+    },
+    {
+      "id": "speakers-ignored-floor",
+      "sha256": "03341bbe749361867ba52525d9589e2cc07c7d74079e064ebf320f226b6fc64b"
+    },
+    {
+      "id": "speakers-ignored-invalid-state",
+      "sha256": "453f18b73b992aca1635b3859af6405e93bcc69af9de1c59cd4024e40da0e14c"
+    },
+    {
+      "id": "speakers-ignored-invalid-title",
+      "sha256": "e18ace3a2b27a19070a18928d1207f29d474639750fb7079f91cd475933058aa"
+    },
+    {
+      "id": "speakers-ignored-locked",
+      "sha256": "d99a4cb0b58396cedbf4d66e32a3d6e78212c2ec2a2a8f647a49a8c5c56aa8d0"
+    },
+    {
+      "id": "speakers-ignored-malformed",
+      "sha256": "733e8ae8a6b5bf07a349ffed17d6206185de0d5113c9d78788934876c8f565c0"
+    },
+    {
+      "id": "speakers-ignored-many",
+      "sha256": "8600841adfd145034634ae07f419d1bdbc62639666101b20dadfb2c8b074c73a"
+    },
+    {
+      "id": "speakers-ignored-marker",
+      "sha256": "875384a426779ef3e669b4030ca2b38fb2e02c7b6fba7d4524ff7f99bbe93bba"
+    },
+    {
+      "id": "speakers-ignored-missing-auth",
+      "sha256": "ab3b301979e22515b46bfbdaf7bb1413c3d11373074bd29e267dd7ea3564a035"
+    },
+    {
+      "id": "speakers-ignored-missing",
+      "sha256": "68ec6f6ddbe92649a6428ab2400cdd276ac6219970796ade6cfaca9f5195577f"
+    },
+    {
+      "id": "speakers-ignored-no-timestamp",
+      "sha256": "dd4081560df54a6a8bd7581cc6c381f3d95017fd17f3eb84a6220ce7e0e2bdf6"
+    },
+    {
+      "id": "speakers-ignored-one",
+      "sha256": "d248063a788178e21c9a256e795ef837f3de35a90891c842b42864e0dbe465d1"
+    },
+    {
+      "id": "speakers-ignored-other",
+      "sha256": "7f0e68878c5eae91f06ef9d7d3e6203caa7e88a18eab722c1558e0235000a07e"
+    },
+    {
+      "id": "speakers-ignored-probe-empty",
+      "sha256": "ac8e5266828ecf297a9f038fa3ba755c5ea115a00c3904e9a218e770187e9b9e"
+    },
+    {
+      "id": "speakers-ignored-probe-hit",
+      "sha256": "1844097ac0fec170f33037b710f7203a1e7eb852517e241d42c5429230656aa5"
+    },
+    {
+      "id": "speakers-ignored-recording",
+      "sha256": "e8f1efe79994fe9547f71f8e142a9e9ce099cd5046732f59971f5a54d48b028c"
+    },
+    {
+      "id": "speakers-ignored-repeated",
+      "sha256": "24a908772fdafb99fe2cc11a199f7373ee952612bd5d3cf8cb639cf02859d551"
+    },
+    {
+      "id": "speakers-ignored-wrong-document-id",
+      "sha256": "ce65fef89c7a96d6b55df00662c12f7c2801e0a0c8a1cce14f9df630bd806c16"
+    },
+    {
+      "id": "speakers-settings-deleted",
+      "sha256": "4cc8a31d2614b4bc5b46869aa79a30391e99573d9b6c5f40e3285755382f8358"
+    },
+    {
+      "id": "speakers-settings-deleting",
+      "sha256": "8dbcc682c1151f889562048e3ed076a9671af922814e71909c8843f54005045c"
+    },
+    {
+      "id": "speakers-settings-empty",
+      "sha256": "e2ef836e7baf480b8293bacc79edfcb1f26509beaa43acae7ff7cbadd5d8992b"
+    },
+    {
+      "id": "speakers-settings-locked",
+      "sha256": "5f34364eb8a08210cc3c0c5e68f7eeb12d969d493592bf8e4d8d99da85b9a979"
+    },
+    {
+      "id": "speakers-settings-malformed",
+      "sha256": "2d6c8db3a3531c7f0cd62c3875e1565603e96847c174c4505ff06433e9e0a578"
+    },
+    {
+      "id": "speakers-settings-many",
+      "sha256": "77a3089498e14a4d8341e1481c5f04dfd46b2168c34ae1fdef5599e4ed61c337"
+    },
+    {
+      "id": "speakers-settings-missing-auth",
+      "sha256": "556c81fec0b56e5e8c2c6cf6a27b0ad46e4c11d96c362e733b384f94ce72ce82"
+    },
+    {
+      "id": "speakers-settings-one",
+      "sha256": "5b8ca36e5643f19e69d77cdfdffd75e7086975f3a717dd2b8d567d306fb307a5"
+    },
+    {
+      "id": "speakers-settings-other",
+      "sha256": "0d7353a645caa7630130ba8a4e7db52300567a3b7dda18ba53c69b214f24c33e"
+    },
+    {
+      "id": "speakers-status-deleted-account",
+      "sha256": "83da0fe23f28dfd3e69223a0b4f49da30c27d89168bf7a94e8067ece3f9ffdd8"
+    },
+    {
+      "id": "speakers-status-deleted",
+      "sha256": "276cbdf0672362d03dd88d81ace43d2bb6d9a1e43a37d99a9841d0af8698b3ae"
+    },
+    {
+      "id": "speakers-status-deleting",
+      "sha256": "10c3c53fe1b770af479e6954b43310453c197dc015de96c91681b9de1e6c1dec"
+    },
+    {
+      "id": "speakers-status-empty",
+      "sha256": "b185a0dc6d00c43bebdf4972c6f303d051a6de72c6edf69c97da255dbc63570c"
+    },
+    {
+      "id": "speakers-status-malformed",
+      "sha256": "bb3ba5e8a0be6e5ebe18c1e42dddca1030dc386e1184c7ed1d1b34bbdbeb6894"
+    },
+    {
+      "id": "speakers-status-many",
+      "sha256": "55bcbdc01b590cf173e65e381e9b1cec8e895bd9574ef12720c68b0e1c76a682"
+    },
+    {
+      "id": "speakers-status-missing-auth",
+      "sha256": "db758286d54f342a9bfdd635da267783e410f9dfcc47198723ef63a6f41a569a"
+    },
+    {
+      "id": "speakers-status-one",
+      "sha256": "e8a2ddfa3bd2326904205f7e3e24ffb242435a4f0c19c1a329a9a5eb995e9124"
+    },
+    {
+      "id": "speakers-status-other",
+      "sha256": "480bfdec5fee8d6aa9faeeacaa145afa48df3bd5618f8ac918555e639ddc8604"
+    },
+    {
+      "id": "speakers-status-stale-url",
+      "sha256": "0258a544eae3530123c334477b9089a80263158b904146afc1d5fe7eb293a4d3"
+    },
+    {
+      "id": "speakers-status-zero-duration",
+      "sha256": "ee15aaa421de7e985b1117ca023f0b1711e86539cbc1f4ce68e021a296d2051f"
+    }
+  ],
+  "python": {
+    "commit": "762f49269a0f1360498ed2d38f19761c6ddd51ff",
+    "recorder": "port-goldens/1"
+  },
+  "python_sources": {
+    "backend/database/conversation_markers.py": "e63848d2bb4a18b80550c4ef4103b83cd1e547c9af2d651aeefb1c2578f5309a",
+    "backend/database/conversations.py": "30551df79f15b6ed52597c0330ca910cdecd5355ee5b8f07f09d5b9220754371",
+    "backend/database/redis_db.py": "582d5f7bfa4d190a713ce26f91818000aea973e77910a62b47b7f433e8b1cc59",
+    "backend/database/voice_profiles.py": "d6f2d7d82f5eae5d8c9c8ad6ec440ca5050bf29bd6cbe0c19006fc1c734834ec",
+    "backend/routers/speaker_tag_prompts.py": "e7e0cfd81756de3cac8f41441707fd947e256af1e8375de16af027a70fcb0d82",
+    "backend/routers/speech_profile.py": "4bfa2a1eb711236302d7886e2d0e49b7e267eac8e30ddfc29af3e230ef0bcd89",
+    "backend/utils/other/endpoints.py": "3ada8bdfe77e72b46fa1225b948ee4fa79d520902ebf79c1310fb9ff801d91f0",
+    "backend/utils/other/storage.py": "fa131eea9d719904cdc11fde9b3bfe12a12af527d445b1f89078159c2477cde8",
+    "backend/utils/speaker_tag_prompts/service.py": "1dad3f2e0a5b2dec52d53bdebd00a78e3f5c691678c478ff85f66594575d4479"
+  },
+  "schema": "parity-manifest/v1",
+  "unit": "speakers"
+}

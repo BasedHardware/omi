@@ -206,3 +206,48 @@ func TestDeletionParity(t *testing.T) {
 		t.Fatal(status)
 	}
 }
+
+func TestDeletionStatusHTTPParity(t *testing.T) {
+	raw, err := os.ReadFile("../../../parity/port_goldens/deletion_status.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var cases []struct {
+		Name   string                    `json:"name"`
+		Seed   map[string]map[string]any `json:"seed"`
+		Status int                       `json:"status"`
+		Body   any                       `json:"body"`
+		Media  string                    `json:"media"`
+	}
+	if err = json.Unmarshal(raw, &cases); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range cases {
+		t.Run(c.Name, func(t *testing.T) {
+			f := setup(t)
+			for key, d := range c.Seed {
+				if raw, ok := d["wipe_due_at"].(string); ok && c.Name != "iso" {
+					due, e := time.Parse(time.RFC3339Nano, raw)
+					if e != nil {
+						t.Fatal(e)
+					}
+					d["wipe_due_at"] = due
+				}
+				f.put(t, key, d)
+			}
+			req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/users/deletion-status", nil)
+			if c.Name != "missing auth" {
+				req.Header.Set("Authorization", apitest.Bearer("uid-test-purge"))
+			}
+			w := httptest.NewRecorder()
+			f.handler.ServeHTTP(w, req)
+			var got any
+			if e := json.Unmarshal(w.Body.Bytes(), &got); e != nil {
+				t.Fatal(e)
+			}
+			if w.Code != c.Status || !same(t, got, c.Body) || w.Header().Get("Content-Type") != c.Media {
+				t.Fatalf("Go %d %s, Python %d %s", w.Code, w.Body, c.Status, mustJSON(t, c.Body))
+			}
+		})
+	}
+}

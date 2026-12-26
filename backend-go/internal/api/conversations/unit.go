@@ -115,7 +115,7 @@ type Reader interface {
 	DetailBody(context.Context, apix.Call, DetailRead) (json.RawMessage, error)
 }
 
-// DetailRead is a detail request on a shape the unit serves (see detailShape).
+// DetailRead is a detail request on a shape the unit serves (see decodeDetail).
 type DetailRead struct {
 	CanForwardDetail bool
 	ID               string
@@ -169,40 +169,23 @@ const DetailFallbackHeader = "X-Omi-Apid-Fallback"
 // explicitOpenHeader is the phone app's explicit open of a conversation (X-Omi-Recording-Detail: 1).
 const explicitOpenHeader = "X-Omi-Recording-Detail"
 
-// detailShape admits the status poll (status_poll=1, once) and the plain read (no status_poll),
-// both without on-open translation, and the plain read only without X-Omi-Recording-Detail: 1.
-// That header is the phone app's explicit open, which writes a first-open receipt and starts
-// outline recovery (routers/conversations.py get_conversation_by_id), so it stays on Python by
-// route rule; translation runs an LLM pass and writes. A plain read of a row Python would
-// enrich is the store's refusal (enrichment_owed), decided from the row.
-func detailShape(in apix.Input) (poll, ok bool) {
-	if len(in.Query("include_translations")) != 0 || len(in.Query("translation_cursor")) != 0 {
-		return false, false
-	}
-	switch values := in.Query("status_poll"); {
-	case len(values) == 1 && values[0] == "1":
-		// Fail closed if a missing or stale LB guard sends our handoff back to Go.
-		return true, in.Header(DetailFallbackHeader) == ""
-	case len(values) == 0:
-		return false, in.Header(explicitOpenHeader) != "1" && in.Header(DetailFallbackHeader) == ""
-	}
-	return false, false
-}
-
 func decodeDetail(in apix.Input) (DetailRead, *apix.Error) {
 	query := DetailRead{ID: in.Path("conversation_id"), Platform: in.Header(platformHeader)}
 	if value, ok := queryValue(in, "source"); ok {
 		query.Source = &value
 	}
-	discarded, issue := queryBool(in, "include_discarded")
-	if issue != nil {
-		return DetailRead{}, issue
+	var issues []apix.Issue
+	query.IncludeDiscarded = queryBool(in, "include_discarded", &issues)
+	translate := queryBool(in, "include_translations", &issues)
+	if len(issues) > 0 {
+		return DetailRead{}, apix.Invalid(issues...)
 	}
-	poll, ok := detailShape(in)
-	if !ok {
+	poll, _ := queryValue(in, "status_poll")
+	query.StatusPoll = poll == "1"
+	// Translation and explicit opens can write. A returned handoff must never loop.
+	if (translate != nil && *translate) || (!query.StatusPoll && in.Header(explicitOpenHeader) == "1") || in.Header(DetailFallbackHeader) != "" {
 		return DetailRead{}, &apix.Error{Status: 503, Reason: unavailable, Detail: "Conversation projection unavailable"}
 	}
-	query.IncludeDiscarded, query.StatusPoll = discarded, poll
 	query.CanForwardDetail = in.CanForwardDetail
 	return query, nil
 }

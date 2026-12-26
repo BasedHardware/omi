@@ -44,6 +44,14 @@ func (m *meter) open() bool {
 	return !m.spent
 }
 
+// Python charges before yielding. One extra document proves truncation.
+func (m *meter) pageLimit(limit int) int {
+	if m != nil && m.budget.MaxDocuments > 0 && m.remaining < limit {
+		return m.remaining + 1
+	}
+	return limit
+}
+
 func (m *meter) charge(documents int) {
 	if m.budget.MaxDocuments <= 0 {
 		return
@@ -131,24 +139,30 @@ func (r bucketReader) rows(ctx context.Context, need int) ([]rules.Row, error) {
 	if err != nil {
 		return nil, err
 	}
-	if len(active) < need && r.meter.open() {
-		// Old rows with no completed field match no equality filter, so the open bucket
-		// alone would hide them. A bounded compatibility scan finds them; an unfiltered
-		// list first asks two counts whether any such row exists and skips the scan when
-		// none does. A filtered list always scans, as the Python list does.
-		legacy := true
-		if filters, _ := base(r.query); len(filters) == 0 {
-			if legacy, err = r.hasLegacyRows(ctx); err != nil {
-				return nil, err
-			}
+	if len(active) >= need || !r.meter.open() {
+		return active, nil
+	}
+	// Old rows with no completed field match no equality filter, so the open bucket
+	// alone would hide them. A bounded compatibility scan finds them; an unfiltered
+	// list first asks two counts whether any such row exists and skips the scan when
+	// none does. A filtered list always scans, as the Python list does.
+	legacy := true
+	if filters, _ := base(r.query); len(filters) == 0 {
+		canonical, total, countErr := r.completionCounts(ctx)
+		if countErr != nil {
+			return nil, countErr
 		}
-		if legacy && r.meter.open() {
-			scanned, scanErr := r.scan(nil, rules.LegacyScanBudget(need))
-			if scanErr != nil {
-				return nil, scanErr
-			}
-			active = rules.MergeLegacy(active, scanned, need)
+		if total == int64(len(active)) {
+			return active, nil
 		}
+		legacy = canonical != total
+	}
+	if legacy && r.meter.open() {
+		scanned, scanErr := r.scan(nil, rules.LegacyScanBudget(need))
+		if scanErr != nil {
+			return nil, scanErr
+		}
+		active = rules.MergeLegacy(active, scanned, need)
 	}
 	if len(active) >= need || !r.meter.open() {
 		return active, nil
@@ -161,21 +175,19 @@ func (r bucketReader) rows(ctx context.Context, need int) ([]rules.Row, error) {
 	return rules.Join(active, completed), nil
 }
 
-// hasLegacyRows reports whether the owner has any action item whose completed field is not a
-// boolean: the count of rows an equality filter can match differs from the count of all
-// rows. Both counts read one snapshot. Each is billed one read per 1,000 counted entries,
-// at least one, and that charge is spent from the list budget.
-func (r bucketReader) hasLegacyRows(ctx context.Context) (bool, error) {
+// Both counts and the open bucket share a snapshot, so the total can prove
+// that no completed rows remain without another query.
+func (r bucketReader) completionCounts(ctx context.Context) (canonical, total int64, err error) {
 	parent, err := ownerRef(r.owner)
 	if err != nil {
-		return false, err
+		return 0, 0, err
 	}
-	canonical, err := r.count(ctx, parent, docstore.Filter{Field: rules.FieldCompleted, Operator: "in", Value: []any{false, true}})
+	canonical, err = r.count(ctx, parent, docstore.Filter{Field: rules.FieldCompleted, Operator: "in", Value: []any{false, true}})
 	if err != nil {
-		return false, err
+		return 0, 0, err
 	}
-	total, err := r.count(ctx, parent)
-	return canonical != total, err
+	total, err = r.count(ctx, parent)
+	return canonical, total, err
 }
 
 func (r bucketReader) count(ctx context.Context, parent docstore.Ref, filters ...docstore.Filter) (int64, error) {
@@ -250,25 +262,28 @@ type itemScan struct {
 // exhausted or the budget is spent.
 func scanItems[P any](readPage func(P, docstore.GroupScan) ([]docstore.ScanRow, error), parent P, scan itemScan) ([]rules.Row, error) {
 	var rows []rules.Row
-	// Hosted lexical search follows Python's implicit document ordering.
+	// Firestore's implicit document order follows the final explicit order.
 	// Both created_at DESC indexes end in __name__ DESC.
-	desc := scan.hosted && len(scan.orders) > 0 && scan.orders[len(scan.orders)-1].Descending
+	desc := len(scan.orders) > 0 && scan.orders[len(scan.orders)-1].Descending
 	page := docstore.GroupScan{Collection: itemsCollection, Filters: scan.filters, Orders: scan.orders, Fields: scan.fields, DocumentIDDescending: desc}
 	for read := 0; read < scan.maxDocs; {
 		if scan.meter != nil && !scan.meter.open() {
 			break
 		}
-		page.Limit = min(rules.ScanPage, scan.maxDocs-read)
+		page.Limit = scan.meter.pageLimit(min(rules.ScanPage, scan.maxDocs-read))
 		got, scanErr := readPage(parent, page)
 		if scanErr != nil {
 			return nil, scanErr
 		}
 		read += len(got)
-		if scan.meter != nil {
-			scan.meter.charge(len(got))
-		}
 		if scan.documents != nil {
 			*scan.documents += max(1, len(got))
+		}
+		if scan.meter != nil {
+			scan.meter.charge(len(got))
+			if scan.meter.spent {
+				got = got[:len(got)-1]
+			}
 		}
 		for _, row := range got {
 			fields := scan.itemFields(row)

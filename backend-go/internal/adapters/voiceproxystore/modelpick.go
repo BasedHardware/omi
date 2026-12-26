@@ -67,11 +67,12 @@ func (a *ArtificialAnalysis) pick(ctx context.Context) (string, voiceproxy.PickD
 
 // ModelPick shares the success or fallback across requests in a process.
 type ModelPick struct {
-	clock       clock.Clock
-	source      *ArtificialAnalysis
-	lock        chan struct{}
-	last        voiceproxy.Pick
-	lastAttempt time.Time
+	clock   clock.Clock
+	source  *ArtificialAnalysis
+	lock    chan struct{}
+	last    voiceproxy.Pick
+	updated time.Time
+	retryAt time.Time
 }
 
 // NewModelPick takes an approved upstream, or nil to exercise Python's no-key path
@@ -84,7 +85,7 @@ func NewModelPick(c clock.Clock, source *ArtificialAnalysis) (*ModelPick, error)
 }
 
 // Current returns the daily pick. A cold failure caches Gemini; a warm failure
-// keeps the previous pick and its timestamp. Both failures defer retries for a day.
+// keeps the previous pick and its timestamp. A failed refresh of a stale pick backs off for one minute.
 func (m *ModelPick) Current(ctx context.Context, call apix.Call) (voiceproxy.Pick, error) {
 	select {
 	case <-ctx.Done():
@@ -101,11 +102,11 @@ func (m *ModelPick) Current(ctx context.Context, call apix.Call) (voiceproxy.Pic
 	now := m.clock.Now()
 	updatedAt := float64(now.Unix()) + float64(now.Nanosecond())/float64(time.Second)
 	// Python uses the start of the attempt and a strict > TTL comparison.
-	if m.last.Provider != "" && now.Sub(m.lastAttempt) <= modelTTL {
+	if m.last.Provider != "" && (now.Sub(m.updated) <= modelTTL || now.Before(m.retryAt)) {
 		return m.last, nil
 	}
 	if m.source == nil {
-		m.lastAttempt = now
+		m.updated = now
 		m.last = defaultPick(updatedAt, noKey)
 		return m.last, nil
 	}
@@ -113,11 +114,16 @@ func (m *ModelPick) Current(ctx context.Context, call apix.Call) (voiceproxy.Pic
 	if ctx.Err() != nil {
 		return voiceproxy.Pick{}, ctx.Err()
 	}
-	m.lastAttempt = now
 	if err == nil {
+		m.updated = now
+		m.retryAt = time.Time{}
 		m.last = voiceproxy.Pick{Provider: provider, UpdatedAt: updatedAt, Detail: detail}
-	} else if m.last.Provider == "" {
-		m.last = defaultPick(updatedAt, fetchFailed)
+	} else {
+		m.retryAt = m.clock.Now().Add(time.Minute)
+		if m.last.Provider == "" {
+			m.updated = now
+			m.last = defaultPick(updatedAt, fetchFailed)
+		}
 	}
 	return m.last, nil
 }

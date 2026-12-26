@@ -1,0 +1,61 @@
+{
+  "cases": [
+    {
+      "id": "voice-inbox-deleted",
+      "sha256": "358a4f395784d46294bf30f3e0f250203435abba87c18e8638b2748c81a1a977"
+    },
+    {
+      "id": "voice-inbox-deleting",
+      "sha256": "19a4734eee1c4fdafc0956a1d8896636ec98f9dff0392bb0139aba651e93fd56"
+    },
+    {
+      "id": "voice-inbox-empty",
+      "sha256": "659656d73e56ccc8493e853992b3579a8b26ae1fede377c669b4d4780f786780"
+    },
+    {
+      "id": "voice-inbox-guide",
+      "sha256": "69e95e393dadf0b6c5ee9e68c4a54192f9e6a283cbc9ce430bc294df6ffd6900"
+    },
+    {
+      "id": "voice-inbox-locked",
+      "sha256": "2405d82dc6e0fe2e6e103c836b2b5fc8763d040933d09d4845b1e72532d0070d"
+    },
+    {
+      "id": "voice-inbox-malformed",
+      "sha256": "095fe268cb2c52c6feb885f255fb9799504a3bb4c098474cbd585160d36003f4"
+    },
+    {
+      "id": "voice-inbox-manual",
+      "sha256": "aa1f5d3ebd39f90df8b1b20d7814247192b43cc73638d22ce693d6b83af51eba"
+    },
+    {
+      "id": "voice-inbox-many",
+      "sha256": "dffd0a3863fe1a58b231ff30e7571590081635df27fc761828a1474e8ae07ff5"
+    },
+    {
+      "id": "voice-inbox-no-auth",
+      "sha256": "11c4e73df1d458281a65247d51d8205c565a7763a3de6b727c67cf357120e319"
+    },
+    {
+      "id": "voice-inbox-other",
+      "sha256": "2d0f88baed17f0f85ce40808a692846cfc17f5d7e0c9db8430f3e6c32513c5e7"
+    },
+    {
+      "id": "voice-inbox-unsupported",
+      "sha256": "eef03ab897c655eaed931a8ef3c760dfb5648f0c0170ab21ac2726589f815fe7"
+    }
+  ],
+  "python": {
+    "commit": "28f98e63d6601a5da95ae38bb892c37de181d307",
+    "recorder": "port-goldens/1"
+  },
+  "python_sources": {
+    "backend/config/mcp_agents.py": "66035aee279f978b0a93aad043a26b2b280f8aa5ceda5687b7de1dddf89b1931",
+    "backend/database/lead_agent.py": "d376519790e92dd2dea127567412d1ebd1e61f4e8284ccd42d875140af9729f4",
+    "backend/routers/voice_inbox.py": "25f7feaa3b41d59c6b39e8ab99184e5eb5ab38b85a26b77d47cee90a7fb16c94",
+    "backend/utils/other/endpoints.py": "3ada8bdfe77e72b46fa1225b948ee4fa79d520902ebf79c1310fb9ff801d91f0",
+    "backend/utils/voice_inbox_guide.py": "8c2741c8b5b6d704a3a47b88b07b627b41ec4b503abbeb1bb95c276cf53948e3"
+  },
+  "schema": "parity-manifest/v1",
+  "unit": "voice-inbox"
+}

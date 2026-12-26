@@ -1,0 +1,95 @@
+{
+  "payments/cancel-200": {
+    "body": {
+      "$text": "\n        <html>\n            <head><title>Cancelled</title></head>\n            <body style=\"font-family: sans-serif; display: flex; align-items: center; justify-content: center; height: 100vh; margin: 0; flex-direction: column;\">\n                <h1>Payment Cancelled</h1>\n                <p>Your payment process was cancelled. You can return to the app.</p>\n            </body>\n        </html>\n    "
+    },
+    "headers": {
+      "content-type": "text/html; charset=utf-8"
+    },
+    "status": 200,
+    "urls": {
+      "deleted": "/v1/payments/cancel?session_id=",
+      "empty": "/v1/payments/cancel",
+      "locked": "/v1/payments/cancel?x=1",
+      "malformed": "/v1/payments/cancel?session_id=%3Ctag%3E",
+      "many": "/v1/payments/cancel?session_id=a&session_id=b",
+      "one": "/v1/payments/cancel?session_id=cs_test",
+      "other": "/v1/payments/cancel?session_id=cs_other"
+    }
+  },
+  "payments/portal-return-200": {
+    "body": {
+      "$text": "\n        <html>\n            <head><title>Portal Complete</title></head>\n            <body style=\"font-family: sans-serif; display: flex; align-items: center; justify-content: center; height: 100vh; margin: 0; flex-direction: column;\">\n                <h1>Settings Updated</h1>\n                <p>Your payment settings have been updated. You can close this window and return to the app.</p>\n            </body>\n        </html>\n    "
+    },
+    "headers": {
+      "content-type": "text/html; charset=utf-8"
+    },
+    "status": 200,
+    "urls": {
+      "deleted": "/v1/payments/portal-return?session_id=",
+      "empty": "/v1/payments/portal-return",
+      "locked": "/v1/payments/portal-return?x=1",
+      "malformed": "/v1/payments/portal-return?session_id=%3Ctag%3E",
+      "many": "/v1/payments/portal-return?session_id=a&session_id=b",
+      "one": "/v1/payments/portal-return?session_id=cs_test",
+      "other": "/v1/payments/portal-return?session_id=cs_other"
+    }
+  },
+  "payments/success-200": {
+    "body": {
+      "$text": "\n        <html>\n            <head><title>Success</title></head>\n            <body style=\"font-family: sans-serif; display: flex; align-items: center; justify-content: center; height: 100vh; margin: 0; flex-direction: column;\">\n                <h1>Payment Successful!</h1>\n                <p>Your subscription is now active. You can close this window and return to the app.</p>\n            </body>\n        </html>\n    "
+    },
+    "headers": {
+      "content-type": "text/html; charset=utf-8"
+    },
+    "status": 200,
+    "urls": {
+      "deleted": "/v1/payments/success?session_id=",
+      "malformed": "/v1/payments/success?session_id=%3Ctag%3E",
+      "many": "/v1/payments/success?session_id=a&session_id=b",
+      "one": "/v1/payments/success?session_id=cs_test",
+      "other": "/v1/payments/success?session_id=cs_other"
+    }
+  },
+  "payments/success-422": {
+    "body": {
+      "detail": [
+        {
+          "input": null,
+          "loc": [
+            "query",
+            "session_id"
+          ],
+          "msg": "Field required",
+          "type": "missing"
+        }
+      ]
+    },
+    "headers": {
+      "content-type": "application/json"
+    },
+    "status": 422,
+    "urls": {
+      "empty": "/v1/payments/success",
+      "locked": "/v1/payments/success?x=1"
+    }
+  },
+  "stripe/return/acct_test-200": {
+    "body": {
+      "$text": "\n    <!DOCTYPE html>\n    <html>\n    <head>\n        <title>Return to App</title>\n        <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\">\n        <style>\n            body {                \n                display: flex;\n                flex-direction: column;\n                justify-content: center;\n                align-items: center;\n                min-height: 100vh;\n                margin: 0;\n                padding: 20px;\n                font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Oxygen, Ubuntu, Cantarell, sans-serif;\n                box-sizing: border-box;\n            }\n            .heading {\n                font-size: clamp(20px, 5vw, 24px);\n                font-weight: bold;\n                margin-bottom: 20px;\n                color: #333;\n                text-align: center;\n            }\n            .message {\n                font-size: clamp(14px, 4vw, 16px);\n                color: #666;\n                text-align: center;\n                margin-bottom: 30px;\n                max-width: 600px;\n                line-height: 1.5;\n            }\n            .close-instruction {\n                font-size: clamp(14px, 4vw, 16px);\n                color: #4CAF50;\n                text-align: center;\n                margin-top: 20px;\n            }\n        </style>\n    </head>\n    <body>\n        <h1 class=\"heading\">Stripe Account Setup</h1>\n        <p class=\"message\">Your setup session has ended. You can now close this window and return to the app to verify your account status.</p>\n        <p class=\"close-instruction\">You can now close this window and return to the app</p>\n    </body>\n    </html>\n    "
+    },
+    "headers": {
+      "content-type": "text/html; charset=utf-8"
+    },
+    "status": 200,
+    "urls": {
+      "deleted": "/v1/stripe/return/acct_test?session_id=",
+      "empty": "/v1/stripe/return/acct_test",
+      "locked": "/v1/stripe/return/acct_test?x=1",
+      "malformed": "/v1/stripe/return/acct_test?session_id=%3Ctag%3E",
+      "many": "/v1/stripe/return/acct_test?session_id=a&session_id=b",
+      "one": "/v1/stripe/return/acct_test?session_id=cs_test",
+      "other": "/v1/stripe/return/acct_test?session_id=cs_other"
+    }
+  }
+}

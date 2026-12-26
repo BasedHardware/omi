@@ -1,0 +1,192 @@
+{
+  "expect_go": null,
+  "given": {
+    "clock": "2026-01-02T03:04:05Z",
+    "firestore": {},
+    "id_seed": 7,
+    "providers": [],
+    "redis": {}
+  },
+  "id": "developer-write-mcp-create-explicit",
+  "normalize": [
+    "server-timestamp-in-window"
+  ],
+  "python": {
+    "commit": "1b4d6b1d88622c2c6287e1b52560eb7bdcb85c42",
+    "recorder": "port-goldens/1"
+  },
+  "rules": [
+    "developer.mcp-create-explicit"
+  ],
+  "schema": "parity-case/v1",
+  "then": {
+    "body": {
+      "app_id": "mcp-api",
+      "connector_access": {
+        "client_ids": [],
+        "default_scopes": [
+          "memories.read",
+          "conversations.read",
+          "action_items.read",
+          "goals.read",
+          "chat.read",
+          "screen_activity.read",
+          "people.read"
+        ],
+        "required_scopes": []
+      },
+      "created_at": "2026-01-02T03:04:05Z",
+      "id": "9e25de38-cfad-471e-92be-e68708bbe876",
+      "key": "omi_mcp_abababababababababababababababab",
+      "key_prefix": "omi_mcp_abab...abab",
+      "last_used_at": null,
+      "name": "Test",
+      "scopes": [
+        "goals.read",
+        "memories.write"
+      ],
+      "voice_inbox": null
+    },
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 1,
+      "firestore_writes": 2,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {
+      "mcp_api_keys/9e25de38-cfad-471e-92be-e68708bbe876": {
+        "fields": {
+          "app_id": {
+            "stringValue": "mcp-api"
+          },
+          "created_at": {
+            "timestampValue": "2026-01-02T03:04:05Z"
+          },
+          "explicit_scopes": {
+            "booleanValue": true
+          },
+          "hashed_key": {
+            "stringValue": "d2f9fa9d99bb30b2b67fc6b0ea2694f345c0961596e0fd82561010b4f7570c2d"
+          },
+          "id": {
+            "stringValue": "9e25de38-cfad-471e-92be-e68708bbe876"
+          },
+          "key_prefix": {
+            "stringValue": "omi_mcp_abab...abab"
+          },
+          "last_used_at": {
+            "nullValue": null
+          },
+          "name": {
+            "stringValue": "Test"
+          },
+          "scopes": {
+            "arrayValue": {
+              "values": [
+                {
+                  "stringValue": "goals.read"
+                },
+                {
+                  "stringValue": "memories.write"
+                }
+              ]
+            }
+          },
+          "user_id": {
+            "stringValue": "uid-test-w1"
+          }
+        }
+      },
+      "users/uid-test-w1/memory_control/app_key_memory_grants": {
+        "fields": {
+          "grants": {
+            "mapValue": {
+              "fields": {
+                "mcp": {
+                  "mapValue": {
+                    "fields": {
+                      "apps": {
+                        "mapValue": {
+                          "fields": {
+                            "mcp-api": {
+                              "mapValue": {
+                                "fields": {
+                                  "keys": {
+                                    "mapValue": {
+                                      "fields": {
+                                        "9e25de38-cfad-471e-92be-e68708bbe876": {
+                                          "mapValue": {
+                                            "fields": {
+                                              "archive_read": {
+                                                "booleanValue": false
+                                              },
+                                              "default_read": {
+                                                "booleanValue": false
+                                              },
+                                              "enabled": {
+                                                "booleanValue": true
+                                              },
+                                              "scopes": {
+                                                "arrayValue": {
+                                                  "values": [
+                                                    {
+                                                      "stringValue": "memories.write"
+                                                    }
+                                                  ]
+                                                }
+                                              },
+                                              "write": {
+                                                "booleanValue": true
+                                              }
+                                            }
+                                          }
+                                        }
+                                      }
+                                    }
+                                  }
+                                }
+                              }
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "updated_at": {
+            "timestampValue": "2026-01-02T03:04:05Z"
+          }
+        }
+      }
+    },
+    "headers": {
+      "content-type": "application/json"
+    },
+    "status": 200
+  },
+  "unit": "developer-write",
+  "when": {
+    "headers": [
+      [
+        "Authorization",
+        "Bearer fixture-uid-test-w1"
+      ]
+    ],
+    "json": {
+      "name": "Test",
+      "scopes": [
+        "memories.write",
+        "goals.read",
+        "goals.read"
+      ]
+    },
+    "method": "POST",
+    "path": "/v1/mcp/keys",
+    "query": []
+  }
+}

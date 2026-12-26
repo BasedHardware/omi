@@ -1,434 +1,213 @@
-// Package convwritestore applies tenant-scoped conversation edits under the account fence.
+// Package convwritestore reads projected live windows and refreshes client markers.
 package convwritestore
 
 import (
 	"context"
-	"errors"
-	"fmt"
-	"strings"
+	"path"
+	"regexp"
+	"strconv"
+	"sync"
 	"time"
 
-	"github.com/BasedHardware/omi/backend-go/internal/api/convwrite"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
-	"github.com/BasedHardware/omi/backend-go/internal/platform/crypt"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/redisx"
 )
 
-type row = map[string]any
-type request = convwrite.Request
-
-// Erasure separates the transactional obligation from physical cleanup.
-// Arm must enforce legal hold and persist every purge obligation in tx.
-// Purge owns gated, idempotent frame, audio, memory, task and vector cleanup.
-type Erasure interface {
-	Arm(*docstore.Tx, string, string, bool, map[string]any) (string, error)
-	convwrite.Purger
+// Store shares refresh timestamps across polls on this replica.
+type Store struct {
+	Docs           *docstore.Store
+	Redis          *redisx.Client
+	Clock          clock.Clock
+	Admission      func(context.Context, docstore.TenantReadTx, string, time.Time, bool, bool, bool) (bool, bool)
+	Prepare        func(docstore.TenantReadTx, string, time.Time, map[string]any) (map[string]any, error)
+	ObserveEpisode func(string, string, string, bool)
+	Experiment     func(context.Context, apix.Call, string) bool
+	mu             sync.Mutex
+	refreshed      map[string]time.Time
+	betaSeen       map[string]time.Time
 }
 
-// Redis implements the Python sharing hints. A cache hit is never authority.
-type Redis struct{ Client *redisx.Client }
+const (
+	betaPrefix    = "episodes:client_seen:"
+	capablePrefix = "conversations_v3:client_capable:"
+	markerTTL     = 14 * 24 * 60 * 60
+)
 
-// Visibility synchronizes both hints, with a one-day TTL on the owner.
-func (r Redis) Visibility(ctx context.Context, c apix.Call, id string, visible bool) error {
-	if err := c.Err(); err != nil {
+func (s *Store) note(ctx context.Context, key string, now time.Time, beta bool) bool {
+	s.mu.Lock()
+	last, ok := s.refreshed[key]
+	s.mu.Unlock()
+	if ok && now.Sub(last) < time.Hour {
+		return true
+	}
+	fresh := false
+	if beta {
+		ttl, err := s.Redis.Do(ctx, "TTL", key)
+		fresh = err == nil && ttl.Int > markerTTL-3600
+	}
+	if !fresh {
+		if _, err := s.Redis.Do(ctx, "SET", key, "1", "EX", strconv.Itoa(markerTTL)); err != nil {
+			return false
+		}
+	}
+	s.mu.Lock()
+	if len(s.refreshed) >= 100000 || s.refreshed == nil {
+		s.refreshed = make(map[string]time.Time)
+	}
+	s.refreshed[key] = now
+	s.mu.Unlock()
+	return true
+}
+
+// Episode records migration progress even on a retired endpoint with invalid query parameters.
+func (s *Store) Episode(ctx context.Context, c apix.Call, pattern, channel, build string) error {
+	beta, err := s.noteBeta(ctx, c, channel == "beta")
+	if err != nil {
 		return err
 	}
-	key := "memories-visibility:" + id
-	script := "redis.call('DEL',KEYS[1]);return redis.call('SREM',KEYS[2],ARGV[1])"
-	if visible {
-		script = "redis.call('SET',KEYS[1],ARGV[2],'EX',86400);return redis.call('SADD',KEYS[2],ARGV[1])"
+	uid := c.Tenant()
+	var enabled bool
+	err = s.Docs.ReadTenant(ctx, c, func(tx docstore.TenantReadTx) error {
+		enabled, _ = s.Admission(ctx, tx, uid, s.Clock.Now(), beta, false, false)
+		return nil
+	})
+	if err == nil && s.ObserveEpisode != nil {
+		s.ObserveEpisode(pattern, channel, build, enabled)
 	}
-	_, err := r.Client.Do(ctx, "EVAL", script, "2", key, "public-memories", id, c.Tenant())
 	return err
 }
 
-// Store has no default external clients.
-type Store struct {
-	DB      *docstore.Store
-	Clock   clock.Clock
-	Codec   crypt.Codec
-	Cache   convwrite.Cache
-	Jobs    convwrite.Lifecycle
-	Erase   Erasure
-	Effects convwrite.Effects
-}
-
-func unavailable() *apix.Error {
-	return convwrite.Refuse(503, "Conversation storage is busy, please retry")
-}
-
-func missing() *apix.Error { return convwrite.Refuse(404, "Conversation not found") }
-func str(v any) string {
-	s, ok := v.(string)
-	if !ok {
-		return ""
-	}
-	return s
-}
-
-func obj(v any) row {
-	m, ok := v.(row)
-	if !ok {
-		return nil
-	}
-	return m
-}
-
-func list(v any) []any {
-	a, ok := v.([]any)
-	if !ok {
-		return nil
-	}
-	return a
-}
-
-func number(v any) float64 {
-	switch n := v.(type) {
-	case float64:
-		return n
-	case int64:
-		return float64(n)
-	case int:
-		return float64(n)
-	}
-	return 0
-}
-
-func stamp(v any) time.Time {
-	if t, ok := v.(time.Time); ok {
-		return t
-	}
-	t, err := time.Parse(time.RFC3339Nano, str(v))
-	if err != nil {
-		return time.Time{}
-	}
-	return t
-}
-
-func ref(uid, id string) (docstore.Ref, error) {
-	return docstore.Doc("users", uid, "conversations", id)
-}
-
-type record struct {
-	data    row
-	version time.Time
-	ref     docstore.Ref
-}
-
-func read(tx *docstore.Tx, uid, id string) (record, error) {
-	var d record
-	path, err := ref(uid, id)
-	if err != nil {
-		return d, missing()
-	}
-	d.ref = path
-	d.version, err = tx.GetVersion(path, &d.data)
-	if err != nil {
-		return d, err
-	}
-	if d.version.IsZero() {
-		return d, missing()
-	}
-	marker, err := docstore.Doc("users", uid, "deleted_conversations", id)
-	if err != nil {
-		return d, err
-	}
-	var tomb row
-	exists, err := tx.Get(marker, &tomb)
-	if err != nil {
-		return d, err
-	}
-	if exists {
-		return d, missing()
-	}
-	return d, nil
-}
-
-func valid(d row) error {
-	if d["deleted"] == true || d["recording"] == true {
-		return missing()
-	}
-	if d["is_locked"] == true {
-		return convwrite.Refuse(402, "A paid plan is required to access this conversation.")
-	}
-	return nil
-}
-
-// Execute maps failures without exposing provider errors or stored content.
-func (s Store) Execute(ctx context.Context, c apix.Call, r request) (apix.Output, error) {
+func (s *Store) noteBeta(ctx context.Context, c apix.Call, beta bool) (bool, error) {
 	if err := c.Err(); err != nil {
-		return apix.Output{}, err
+		return false, err
 	}
-	if c.Tenant() == "" || s.DB == nil || s.Clock == nil {
-		return apix.Output{}, unavailable()
+	now := s.Clock.Now()
+	if beta {
+		s.mu.Lock()
+		if s.betaSeen == nil || len(s.betaSeen) >= 50000 {
+			s.betaSeen = make(map[string]time.Time)
+		}
+		s.betaSeen[c.Tenant()] = now
+		s.mu.Unlock()
+		s.note(ctx, betaPrefix+c.Tenant(), now, true)
 	}
-	out, err := s.run(ctx, c, r)
-	if err == nil {
-		return out, nil
-	}
-	if refusal, ok := errors.AsType[*apix.Error](err); ok {
-		return apix.Output{}, refusal
-	}
-	if errors.Is(err, docstore.ErrOwnerDeleting) {
-		return apix.Output{}, &apix.Error{Status: 409, Reason: apix.ReasonAccountDeleting, Detail: "Account deletion in progress"}
-	}
-	if c.Err() != nil {
-		return apix.Output{}, c.Err()
-	}
-	return apix.Output{}, unavailable()
+	s.mu.Lock()
+	seen, ok := s.betaSeen[c.Tenant()]
+	s.mu.Unlock()
+	return beta || ok && now.Sub(seen) < 120*time.Second, nil
 }
 
-func (s Store) run(ctx context.Context, c apix.Call, r request) (apix.Output, error) {
-	switch r.Action {
-	case "delete":
-		return s.remove(ctx, c, r)
-	case "merge":
-		return s.merge(ctx, c, r)
-	case "reprocess", "email", "link", "auto":
-		return s.external(ctx, c, r)
+// Live checks the holdout only when a complete scan found no active window.
+func (s *Store) Live(ctx context.Context, c apix.Call, beta bool) (bool, map[string]any, error) {
+	beta, err := s.noteBeta(ctx, c, beta)
+	if err != nil {
+		return false, nil, err
 	}
-	return s.commit(ctx, c, r, nil)
-}
-
-type edit struct {
-	request
-	uid      string
-	now      time.Time
-	result   apix.Output
-	resolved []string
-	patch    row
-}
-
-func (s Store) commit(ctx context.Context, c apix.Call, r request, event row) (apix.Output, error) {
-	var e edit
-	uid := c.Tenant()
-	now := s.Clock.Now().UTC()
-	version, err := s.DB.FencedCommitTime(ctx, c, uid, func(tx *docstore.Tx) error {
-		e = edit{request: r, uid: uid, now: now, patch: row{}, result: apix.Output{Body: row{"status": "Ok"}}}
-		d, err := read(tx, e.uid, e.ID)
-		if err != nil {
-			return err
-		}
-		if isAssignment(r.Action) {
-			d, err = s.bridge(tx, &e, d)
-			if err != nil {
-				return err
-			}
-		}
-		if err = valid(d.data); err != nil {
-			return err
-		}
-		if err = s.apply(tx, &e, d, event); err != nil {
-			return err
-		}
-		if len(e.patch) == 0 {
+	uid, now := c.Tenant(), s.Clock.Now()
+	capable := s.note(ctx, capablePrefix+uid, now, false)
+	var enabled bool
+	var row map[string]any
+	err = s.Docs.ReadTenant(ctx, c, func(tx docstore.TenantReadTx) error {
+		enabled, _ = s.Admission(ctx, tx, uid, now, beta, capable, false)
+		row = nil
+		if !enabled {
 			return nil
 		}
-		return tx.Update(d.ref, e.patch)
+		var windowErr error
+		var complete bool
+		row, complete, windowErr = s.window(tx, uid, now)
+		if windowErr == nil && row == nil && complete {
+			_, held := s.Admission(ctx, tx, uid, now, beta, capable, true)
+			enabled = !held
+		}
+		return windowErr
 	})
-	if err != nil {
-		return apix.Output{}, err
+	if err == nil && row != nil && !s.showDevice(ctx, c, row) {
+		delete(row, "v3_capture_device_id")
 	}
-	return s.after(ctx, c, e, version)
+	return enabled, row, err
 }
 
-func needsMirror(r request) bool {
-	switch r.Action {
-	case "summary":
-		return r.AppID == nil
-	case "title", "events", "tasks", "rename", "remove", "link", "auto", "segment", "speaker", "bulk", "text":
-		return true
+func (s *Store) showDevice(ctx context.Context, c apix.Call, row map[string]any) bool {
+	device, ok := row["v3_capture_device_id"].(string)
+	if !ok || row["is_locked"] == true || s.Experiment == nil {
+		return false
+	}
+	valid, err := regexp.MatchString("^(android|ios|linux|macos|web|windows)_[0-9a-f]{8}$", device)
+	if err != nil || !valid {
+		return false
+	}
+	for _, name := range []string{"end_button_by_device", "instant_live_text", "vendor_recognizer_on_opened_app"} {
+		if s.Experiment(ctx, c, name) {
+			return true
+		}
 	}
 	return false
 }
 
-func (s Store) apply(tx *docstore.Tx, e *edit, d record, event row) error {
-	m := d.data
-	switch e.Action {
-	case "title", "starred":
-		if e.Action == "title" {
-			e.patch["structured.title"] = e.Text
-			e.patch["user_title"] = e.Text
-			e.patch["summary_due_at"] = nil
-			object(m, "structured")["title"] = e.Text
-		} else {
-			e.patch["starred"] = e.Flag
-			m["starred"] = e.Flag
+func (s *Store) window(tx docstore.TenantReadTx, uid string, now time.Time) (map[string]any, bool, error) {
+	recent := now.Add(-10 * time.Minute)
+	left := 200
+	for _, start := range []time.Time{recent, now.Add(-2 * time.Hour)} {
+		q := docstore.Stream{Collection: "conversations", Limit: left, Orders: []docstore.ScanOrder{{Field: "finished_at"}},
+			Fields: []string{"id", "structured", "user_title", "data_protection_level", "started_at", "created_at", "finished_at", "status", "tile_state", "v3_derived", "recording", "home_hidden", "deleted", "discarded", "is_locked", "v3_recording_ids", "v3_capture_device_id"},
+			Filters: []docstore.Filter{
+				{Field: "v3_derived", Operator: "==", Value: true},
+				{Field: "finished_at", Operator: ">=", Value: start},
+				{Field: "started_at", Operator: "<=", Value: now.Add(5 * time.Minute)},
+			}}
+		if start.Before(recent) {
+			q.Filters = append(q.Filters, docstore.Filter{Field: "finished_at", Operator: "<", Value: recent})
 		}
-		snap, err := s.snapshot(e.uid, e.ID, m)
-		if err != nil {
-			return err
-		}
-		if e.Action == "starred" {
-			projectStarred(snap, m, e.now)
-		}
-		e.result.Body = row{"status": "Ok", "conversation": snap}
-	case "visibility":
-		if s.Cache == nil {
-			return unavailable()
-		}
-		e.patch["visibility"] = e.Value
-		e.patch["owner_uid"] = e.uid
-		if e.Value == "private" {
-			e.patch["owner_uid"] = docstore.DeleteField
-		}
-	case "unlink":
-		e.patch["calendar_event"] = nil
-	case "auto", "link":
-		e.patch["calendar_event"] = event
-		e.result.Body = event
-	case "summary":
-		return e.summary(m)
-	case "tasks", "events", "rename", "remove":
-		return e.structured(m)
-	case "segment", "speaker", "bulk":
-		return s.assign(e, m)
-	case "text":
-		return s.correct(tx, e, m)
-	case "separate":
-		return e.separate(tx, m)
-	default:
-		return fmt.Errorf("unsupported mutation %q", e.Action)
-	}
-	return nil
-}
-
-func object(m row, k string) row {
-	v := obj(m[k])
-	if v == nil {
-		v = row{}
-		m[k] = v
-	}
-	return v
-}
-
-func (e *edit) summary(m row) error {
-	e.patch["updated_at"] = e.now
-	if e.AppID == nil {
-		e.patch["structured.overview"] = e.Text
-		e.patch["structured.sections"] = docstore.DeleteField
-		// Later processing keeps the user's own words; clearing the text hands it back to Omi.
-		if strings.TrimSpace(e.Text) != "" {
-			e.patch["user_overview"] = e.Text
-			e.patch["summary_due_at"] = nil
-			return nil
-		}
-		e.patch["user_overview"] = nil
-		const native = "v3_native_manual_notes_visibility"
-		if m[native] != nil && m[native] != false {
-			e.patch[native] = nil
-			e.patch["v3_notes_written"] = false
-			e.patch["summary_covers_through"] = nil
-		}
-		return nil
-	}
-	var match row
-	for _, v := range list(m["apps_results"]) {
-		if obj(v)["app_id"] != *e.AppID {
-			continue
-		}
-		if match != nil {
-			return convwrite.Refuse(409, "Multiple summaries share this app ID; edit cannot be targeted safely")
-		}
-		match = obj(v)
-	}
-	if match == nil {
-		return convwrite.Refuse(404, "App summary not found for this conversation")
-	}
-	match["content"] = e.Text
-	e.patch["apps_results"] = m["apps_results"]
-	return nil
-}
-
-func (e *edit) structured(m row) error {
-	key := "action_items"
-	if e.Action == "events" {
-		key = "events"
-	}
-	items := list(obj(m["structured"])[key])
-	switch e.Action {
-	case "rename":
-		found := false
-		for _, v := range items {
-			if obj(v)["description"] == e.Old {
-				obj(v)["description"] = e.Text
-				found = true
-				break
+		var best map[string]any
+		var latest time.Time
+		err := tx.StreamChildren(q, func(snap docstore.ScanRow) (bool, error) {
+			left--
+			snap.Fields["id"] = path.Base(snap.Path)
+			row, err := s.Prepare(tx, uid, now, snap.Fields)
+			if err != nil {
+				return false, err
 			}
-		}
-		if !found {
-			return convwrite.Refuse(404, fmt.Sprintf("Action item with description '%s' not found", e.Old))
-		}
-	case "remove":
-		kept := []any{}
-		for _, v := range items {
-			if obj(v)["description"] != e.Text {
-				kept = append(kept, v)
+			at, ok := row["finished_at"].(time.Time)
+			if ok && at.After(latest) && active(row) {
+				row["is_locked"] = truthy(row["is_locked"])
+				best, latest = row, at
 			}
+			return false, nil
+		})
+		if err != nil || best != nil || left == 0 {
+			return best, best != nil || left > 0, err
 		}
-		items = kept
+	}
+	return nil, true, nil
+}
+
+func active(row map[string]any) bool {
+	return row["status"] == "in_progress" && row["tile_state"] == "live" &&
+		!truthy(row["recording"]) && !truthy(row["home_hidden"]) && !truthy(row["deleted"]) && !truthy(row["discarded"])
+}
+
+func truthy(raw any) bool {
+	switch v := raw.(type) {
+	case nil:
+		return false
+	case bool:
+		return v
+	case int64:
+		return v != 0
+	case float64:
+		return v != 0
+	case string:
+		return v != ""
+	case []any:
+		return len(v) > 0
+	case map[string]any:
+		return len(v) > 0
+	case []byte:
+		return len(v) > 0
 	default:
-		if err := e.toggle(items, key, m); err != nil {
-			return err
-		}
+		return true
 	}
-	if items == nil {
-		items = []any{}
-	}
-	e.patch["structured."+key] = items
-	e.patch["user_"+key+"_revision"] = randomID()
-	return nil
-}
-
-func (s Store) after(ctx context.Context, c apix.Call, e edit, version time.Time) (apix.Output, error) {
-	r := e.request
-	var err error
-	if body := obj(e.result.Body); body != nil {
-		if snap := obj(body["conversation"]); snap != nil {
-			snap["updated_at"] = version
-		}
-	}
-	if err = c.Err(); err != nil {
-		return apix.Output{}, err
-	}
-	if r.Action == "visibility" {
-
-		if err = s.Cache.Visibility(ctx, c, r.ID, r.Value != "private"); err != nil {
-			return apix.Output{}, err
-		}
-	}
-	if s.Effects != nil && len(e.patch) > 0 && needsMirror(r) {
-		if err = s.Effects.Mirror(ctx, c, e.request, e.resolved); err != nil && c.Err() != nil {
-			return apix.Output{}, c.Err()
-		}
-	}
-	return e.result, nil
-}
-
-func (e *edit) toggle(items []any, key string, m row) error {
-	for i, n := range e.Indices {
-		if n < 0 || n >= len(items) {
-			continue
-		}
-		item := obj(items[n])
-		if item == nil {
-			return unavailable()
-		}
-		if key == "events" {
-			item["created"] = e.Values[i]
-			continue
-		}
-		item["completed"] = e.Values[i]
-		item["completed_at"] = nil
-		if item["created_at"] == nil {
-			item["created_at"] = m["created_at"]
-		}
-		if e.Values[i] {
-			item["completed_at"] = e.now
-		}
-		e.resolved = append(e.resolved, str(item["target_task_id"]))
-	}
-	return nil
 }

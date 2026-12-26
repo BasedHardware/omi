@@ -1,0 +1,246 @@
+[
+ {
+  "body": {
+   "grace_period_days": 14,
+   "loss_summary": {
+    "backlog_conversations": 0,
+    "backlog_seconds": 0,
+    "held_audio_seconds": 0,
+    "held_recordings": 0
+   },
+   "pending_deletion": false,
+   "status": null,
+   "wipe_at": null
+  },
+  "media": "application/json",
+  "name": "empty",
+  "seed": {},
+  "status": 200
+ },
+ {
+  "body": {
+   "grace_period_days": 14,
+   "loss_summary": {
+    "backlog_conversations": 0,
+    "backlog_seconds": 0,
+    "held_audio_seconds": 0,
+    "held_recordings": 0
+   },
+   "pending_deletion": true,
+   "status": "pending_deletion",
+   "wipe_at": "2026-12-29T04:00:00.123456Z"
+  },
+  "media": "application/json",
+  "name": "one",
+  "seed": {
+   "account_deletions/uid-test-purge": {
+    "wipe_due_at": "2026-12-29T04:00:00.123456Z",
+    "wipe_status": "pending_deletion"
+   }
+  },
+  "status": 200
+ },
+ {
+  "body": {
+   "grace_period_days": 14,
+   "loss_summary": {
+    "backlog_conversations": 0,
+    "backlog_seconds": 0,
+    "held_audio_seconds": 0,
+    "held_recordings": 0
+   },
+   "pending_deletion": true,
+   "status": "pending_deletion",
+   "wipe_at": "2026-12-30T01:20:30.125000+01:00"
+  },
+  "media": "application/json",
+  "name": "iso",
+  "seed": {
+   "account_deletions/uid-test-purge": {
+    "wipe_due_at": "2026-12-30T01:20:30.125+01:00",
+    "wipe_status": "pending_deletion"
+   }
+  },
+  "status": 200
+ },
+ {
+  "body": {
+   "grace_period_days": 14,
+   "loss_summary": {
+    "backlog_conversations": 0,
+    "backlog_seconds": 0,
+    "held_audio_seconds": 0,
+    "held_recordings": 0
+   },
+   "pending_deletion": true,
+   "status": "pending_deletion",
+   "wipe_at": null
+  },
+  "media": "application/json",
+  "name": "null due",
+  "seed": {
+   "account_deletions/uid-test-purge": {
+    "wipe_due_at": null,
+    "wipe_status": "pending_deletion"
+   }
+  },
+  "status": 200
+ },
+ {
+  "body": {
+   "grace_period_days": 14,
+   "loss_summary": {
+    "backlog_conversations": 0,
+    "backlog_seconds": 0,
+    "held_audio_seconds": 0,
+    "held_recordings": 0
+   },
+   "pending_deletion": false,
+   "status": "cancelled",
+   "wipe_at": null
+  },
+  "media": "application/json",
+  "name": "cancelled",
+  "seed": {
+   "account_deletions/uid-test-purge": {
+    "wipe_due_at": "2026-12-29T04:00:00.123456Z",
+    "wipe_status": "cancelled"
+   }
+  },
+  "status": 200
+ },
+ {
+  "body": {
+   "grace_period_days": 14,
+   "loss_summary": {
+    "backlog_conversations": 3,
+    "backlog_seconds": 8,
+    "held_audio_seconds": 12,
+    "held_recordings": 2
+   },
+   "pending_deletion": true,
+   "status": "pending_deletion",
+   "wipe_at": "2026-12-29T04:00:00.123456Z"
+  },
+  "media": "application/json",
+  "name": "many",
+  "seed": {
+   "account_deletions/uid-test-purge": {
+    "wipe_due_at": "2026-12-29T04:00:00.123456Z",
+    "wipe_status": "pending_deletion"
+   },
+   "users/uid-test-purge/processing_backlog/current": {
+    "count": 3,
+    "seconds": 8
+   },
+   "users/uid-test-purge/stt_cap_hold_summary/current": {
+    "count": 2,
+    "seconds": 12.5
+   }
+  },
+  "status": 200
+ },
+ {
+  "body": {
+   "grace_period_days": 14,
+   "loss_summary": {
+    "backlog_conversations": 0,
+    "backlog_seconds": 0,
+    "held_audio_seconds": 0,
+    "held_recordings": 0
+   },
+   "pending_deletion": false,
+   "status": "completed",
+   "wipe_at": null
+  },
+  "media": "application/json",
+  "name": "deleted",
+  "seed": {
+   "account_deletions/uid-test-purge": {
+    "wipe_status": "completed"
+   }
+  },
+  "status": 200
+ },
+ {
+  "body": {
+   "grace_period_days": 14,
+   "loss_summary": {
+    "backlog_conversations": 0,
+    "backlog_seconds": 0,
+    "held_audio_seconds": 0,
+    "held_recordings": 0
+   },
+   "pending_deletion": false,
+   "status": "running",
+   "wipe_at": null
+  },
+  "media": "application/json",
+  "name": "locked",
+  "seed": {
+   "account_deletions/uid-test-purge": {
+    "wipe_status": "running"
+   }
+  },
+  "status": 200
+ },
+ {
+  "body": {
+   "grace_period_days": 14,
+   "loss_summary": {
+    "backlog_conversations": 0,
+    "backlog_seconds": 0,
+    "held_audio_seconds": 0,
+    "held_recordings": 0
+   },
+   "pending_deletion": false,
+   "status": null,
+   "wipe_at": null
+  },
+  "media": "application/json",
+  "name": "other",
+  "seed": {
+   "account_deletions/other": {
+    "wipe_due_at": "2026-12-29T04:00:00.123456Z",
+    "wipe_status": "pending_deletion"
+   }
+  },
+  "status": 200
+ },
+ {
+  "body": {
+   "grace_period_days": 14,
+   "loss_summary": {
+    "backlog_conversations": 1,
+    "backlog_seconds": 23,
+    "held_audio_seconds": 0,
+    "held_recordings": 0
+   },
+   "pending_deletion": false,
+   "status": null,
+   "wipe_at": null
+  },
+  "media": "application/json",
+  "name": "malformed",
+  "seed": {
+   "users/uid-test-purge/processing_backlog/current": {
+    "count": true,
+    "seconds": "23.5"
+   },
+   "users/uid-test-purge/stt_cap_hold_summary/current": {
+    "count": "abc",
+    "seconds": -1
+   }
+  },
+  "status": 200
+ },
+ {
+  "body": {
+   "detail": "Authorization header not found"
+  },
+  "media": "application/json",
+  "name": "missing auth",
+  "seed": {},
+  "status": 401
+ }
+]

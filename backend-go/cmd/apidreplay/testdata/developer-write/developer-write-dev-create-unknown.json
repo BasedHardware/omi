@@ -1,0 +1,58 @@
+{
+  "expect_go": null,
+  "given": {
+    "clock": "2026-01-02T03:04:05Z",
+    "firestore": {},
+    "id_seed": 7,
+    "providers": [],
+    "redis": {}
+  },
+  "id": "developer-write-dev-create-unknown",
+  "normalize": [
+    "server-timestamp-in-window"
+  ],
+  "python": {
+    "commit": "1b4d6b1d88622c2c6287e1b52560eb7bdcb85c42",
+    "recorder": "port-goldens/1"
+  },
+  "rules": [
+    "developer.dev-create-unknown"
+  ],
+  "schema": "parity-case/v1",
+  "then": {
+    "body": {
+      "detail": "Invalid scopes. Available: ['conversations:read', 'conversations:write', 'memories:read', 'memories:write', 'action_items:read', 'action_items:write', 'goals:read', 'goals:write', 'people:read', 'profile:read', 'screen_activity:read']"
+    },
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 1,
+      "firestore_writes": 0,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {},
+    "headers": {
+      "content-type": "application/json"
+    },
+    "status": 400
+  },
+  "unit": "developer-write",
+  "when": {
+    "headers": [
+      [
+        "Authorization",
+        "Bearer fixture-uid-test-w1"
+      ]
+    ],
+    "json": {
+      "name": "Test",
+      "scopes": [
+        "no"
+      ]
+    },
+    "method": "POST",
+    "path": "/v1/dev/keys",
+    "query": []
+  }
+}

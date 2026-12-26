@@ -115,7 +115,7 @@ func TestDailyModelPickSingleFlightAndStaleRecovery(t *testing.T) {
 	assertCalls(t, &calls, 2)
 	runBurst(first)
 	done.Wait()
-	c.advance(24 * time.Hour)
+	c.advance(59 * time.Second)
 	runBurst(first)
 	done.Wait()
 	assertCalls(t, &calls, 2)

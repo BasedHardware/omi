@@ -18,14 +18,16 @@ type query struct {
 }
 
 func (q *query) fail(name, kind string, input any) {
+	var metadata map[string]any
 	msg := "Input should be a valid datetime or date"
 	switch kind {
 	case rules.TypeMissing:
 		msg = "Field required"
 	case rules.TypeTooShort:
+		metadata = map[string]any{"min_length": 1}
 		msg = "String should have at least 1 character"
 	}
-	q.issues = append(q.issues, apix.Issue{Type: kind, Loc: []any{"query", name}, Input: input, Msg: msg})
+	q.issues = append(q.issues, apix.Issue{Type: kind, Loc: []any{"query", name}, Input: input, Msg: msg, Context: metadata})
 }
 
 func (q *query) last(name string) (string, bool) {
@@ -46,9 +48,9 @@ func (q *query) integer(name string, fallback, minValue, maxValue int) int {
 	case issues != nil:
 		q.issues = append(q.issues, issues...)
 	case n < minValue:
-		q.issues = append(q.issues, apix.Issue{Type: rules.TypeMin, Loc: []any{"query", name}, Input: raw, Msg: "Input should be greater than or equal to " + strconv.Itoa(minValue)})
+		q.issues = append(q.issues, apix.Issue{Type: rules.TypeMin, Loc: []any{"query", name}, Input: raw, Msg: "Input should be greater than or equal to " + strconv.Itoa(minValue), Context: map[string]any{"ge": minValue}})
 	case n > maxValue:
-		q.issues = append(q.issues, apix.Issue{Type: rules.TypeMax, Loc: []any{"query", name}, Input: raw, Msg: "Input should be less than or equal to " + strconv.Itoa(maxValue)})
+		q.issues = append(q.issues, apix.Issue{Type: rules.TypeMax, Loc: []any{"query", name}, Input: raw, Msg: "Input should be less than or equal to " + strconv.Itoa(maxValue), Context: map[string]any{"le": maxValue}})
 	}
 	return n
 }
@@ -73,9 +75,22 @@ func (q *query) instant(name string) *time.Time {
 	if !present {
 		return nil
 	}
+	if epoch, err := strconv.ParseInt(raw, 10, 64); err == nil {
+		if epoch < -20000000000 || epoch > 20000000000 {
+			return new(time.UnixMilli(epoch).UTC())
+		}
+		return new(time.Unix(epoch, 0).UTC())
+	}
 	t, ok := rules.ParseInstant(raw)
 	if !ok {
-		q.fail(name, rules.TypeDatetime, raw)
+		reason := "invalid character in year"
+		if len(raw) < 10 {
+			reason = "input is too short"
+		} else if _, err := strconv.Atoi(raw[:4]); err == nil {
+			reason = "unexpected extra characters at the end of the input"
+		}
+		q.issues = append(q.issues, apix.Issue{Type: rules.TypeDatetime, Loc: []any{"query", name}, Input: raw,
+			Msg: "Input should be a valid datetime or date, " + reason, Context: map[string]any{"error": reason}})
 		return nil
 	}
 	return &t

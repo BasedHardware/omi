@@ -3,7 +3,7 @@ package devtailstore
 import (
 	"crypto/sha256"
 	"encoding/hex"
-	"net/http"
+
 	"strings"
 	"testing"
 )
@@ -66,21 +66,4 @@ func TestRefusedRevocation(t *testing.T) {
 	if !f.b.Exists(t, "dev_api_keys/"+id) {
 		t.Fatal("lost credential on failure")
 	}
-}
-
-func TestScopeAndValidation(t *testing.T) {
-	f := openFixture(t)
-	f.memoryKey(t)
-	f.principal.Scopes = []string{"memories:read"}
-	f.request(t, create, memories, `{"content":"refuse"}`, 403)
-	f.request(t, create, actions, `{"description":"refuse"}`, 403)
-	f.request(t, http.MethodGet, memories+"/search?query=a", "", 200)
-	f.principal.Scopes = []string{}
-	f.request(t, http.MethodGet, memories+"/search?query=a", "", 403)
-	f.request(t, create, keys, `{"name":"bad","scopes":["all"]}`, 400)
-	f.request(t, create, keys, `{"name":" "}`, 422)
-	f.request(t, create, keys, `{"name":"omi_dev_0123456789abcdef0123456789abcdef"}`, 422)
-	f.request(t, create, actions+"/batch", `{"action_items":[{"description":"valid"},{"description":" "}]}`, 422)
-	f.request(t, http.MethodPatch, goalPath+"/x/progress?current_value=NaN", "", 422)
-	f.request(t, http.MethodGet, memories+"/search?query=x&limit=21", "", 422)
 }

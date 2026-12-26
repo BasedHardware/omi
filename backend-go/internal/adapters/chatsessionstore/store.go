@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/BasedHardware/omi/backend-go/internal/api/chatsessions"
@@ -12,6 +13,7 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/crypt"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/redisx"
 )
 
 const (
@@ -22,12 +24,17 @@ const (
 
 // Store owns the Firestore projection and deletion fence for these routes.
 type Store struct {
-	docs  *docstore.Store
-	clock clock.Clock
-	id    func() string
-	codec *crypt.Codec
+	activityMu  sync.Mutex
+	activityDay string
+	seen        map[string]bool
+	order       []string
+	docs        *docstore.Store
+	clock       clock.Clock
+	id          func() string
+	codec       *crypt.Codec
 	// thumbs signs chat file thumbnails at read time; the zero value can sign nothing.
-	thumbs *Thumbnails
+	thumbs  *Thumbnails
+	results *redisx.Client
 }
 
 // New takes a deployment-validated codec or nil when enhanced reads are gated.

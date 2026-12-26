@@ -180,10 +180,9 @@ func (l *lostCommitReply) TraceQueryStart(ctx context.Context, conn *pgx.Conn, d
 
 func (*lostCommitReply) TraceQueryEnd(context.Context, *pgx.Conn, pgx.TraceQueryEndData) {}
 
-func TestClaimLostCommitReplyRefundsAttempt(t *testing.T) {
-	t.Parallel()
-	ctx, s := testStore(t)
-	enqueue(t, ctx, s, gated(demo("job", "tenant")))
+func loseCommitReply(t *testing.T, s *Store, claim func(context.Context, *Store) error) {
+	t.Helper()
+	ctx := t.Context()
 	claimCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	trace := &lostCommitReply{cancel: cancel}
@@ -195,12 +194,109 @@ func TestClaimLostCommitReplyRefundsAttempt(t *testing.T) {
 	}
 	defer pool.Close()
 	local := &Store{pool: pool, kinds: s.kinds, cfg: s.cfg, clock: s.clock}
-	_, err = local.claim(claimCtx, claimRequest{key: "job", secret: "live-secret", can: everything(s)})
+	err = claim(claimCtx, local)
 	if !errors.Is(err, context.Canceled) || trace.err != nil {
 		t.Fatalf("claim error = %v, server commit = %v", err, trace.err)
 	}
+}
+
+func TestFilteredClaimLostCommitReplyRefundsAttempt(t *testing.T) {
+	t.Parallel()
+	ctx, s := testStore(t)
+	n := demo("job", "tenant")
+	n.AudioDuration = time.Second
+	enqueue(t, ctx, s, n)
+	loseCommitReply(t, s, func(ctx context.Context, local *Store) error {
+		_, err := local.LeaseExternalWithOptions(ctx, []string{kindDemo}, 1, ExternalLeaseOptions{MaxAudioSeconds: 1})
+		return err
+	})
+	assertExternalFilterJob(t, ctx, s, n.Key, StateReady, 0)
+}
+
+func TestClaimLostCommitReplyRefundsAttempt(t *testing.T) {
+	t.Parallel()
+	ctx, s := testStore(t)
+	enqueue(t, ctx, s, gated(demo("job", "tenant")))
+	loseCommitReply(t, s, func(ctx context.Context, local *Store) error {
+		_, err := local.claim(ctx, claimRequest{key: "job", secret: "live-secret", can: everything(s)})
+		return err
+	})
 	j, err := s.Get(ctx, "job")
 	if err != nil || j.State != StateBlocked || j.Attempts != 0 {
 		t.Fatalf("unlaunched claim was not refunded: %+v %v", j, err)
+	}
+}
+
+func TestHoldAfterLeaseDeadline(t *testing.T) {
+	t.Parallel()
+	ctx, s := testStore(t)
+	enqueue(t, ctx, s, demo("first", "tenant"))
+	r := claim(t, ctx, s)
+	due(t, ctx, s, r.job.Key)
+	apply(t, r, Hold("accountdeleting", time.Hour))
+	assertExternalFilterJob(t, ctx, s, r.job.Key, StateWaiting, 0)
+	enqueue(t, ctx, s, demo("second", "tenant"))
+	if _, err := tryClaim(ctx, s); !errors.Is(err, ErrAbsent) {
+		t.Fatalf("sibling during hold: %v", err)
+	}
+}
+
+func TestHoldRacingTakeoverCannotPauseTenant(t *testing.T) {
+	t.Parallel()
+	ctx, s := testStore(t)
+	enqueue(t, ctx, s, demo("first", "tenant"))
+	old := claim(t, ctx, s)
+	held := make(chan error, 1)
+	err := pg.InTx(ctx, s.pool, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, "UPDATE queue_jobs SET ready_at=statement_timestamp(),lease_until=statement_timestamp()"); err != nil {
+			return err
+		}
+		next, _, err := s.claimTx(ctx, tx, claimRequest{can: everything(s)})
+		if err != nil || next == nil {
+			t.Fatalf("takeover: %v %v", next, err)
+		}
+		go func() { held <- old.hold(ctx, "accountdeleting", time.Hour) }()
+		waitForBlockedClient(t, ctx, s, tx)
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := <-held; !errors.Is(err, ErrLease) {
+		t.Fatalf("old hold: %v", err)
+	}
+	enqueue(t, ctx, s, demo("second", "tenant"))
+	if next := claim(t, ctx, s); next.job.Key != "second" {
+		t.Fatalf("claimed %s", next.job.Key)
+	}
+}
+
+func TestResumeDeadlineWhileWaitingForRow(t *testing.T) {
+	t.Parallel()
+	ctx, s := testStore(t)
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	job := enqueue(t, ctx, s, gated(demo("blocked", "tenant")))
+	if _, err := s.pool.Exec(ctx, "UPDATE queue_jobs SET ready_at=clock_timestamp()+interval '1 second'"); err != nil {
+		t.Fatal(err)
+	}
+	result := make(chan error, 1)
+	err := pg.InTx(ctx, s.pool, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, "SELECT job_key FROM queue_jobs FOR UPDATE"); err != nil {
+			return err
+		}
+		go func() {
+			_, err := resume(ctx, s, job.Key)
+			result <- err
+		}()
+		waitForBlockedClient(t, ctx, s, tx)
+		_, err := tx.Exec(ctx, "SELECT pg_sleep(greatest(0,extract(epoch FROM ready_at-clock_timestamp()))) FROM queue_jobs")
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := <-result; !errors.Is(err, ErrState) {
+		t.Fatalf("resume after deadline: %v", err)
 	}
 }

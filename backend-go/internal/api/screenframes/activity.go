@@ -234,7 +234,7 @@ func queryDay(in apix.Input) (ActivityQuery, *apix.Error) {
 	}
 	date := query(in, "date")
 	if !dayPattern.MatchString(date) {
-		return ActivityQuery{}, apix.Invalid(apix.Issue{Type: "string_pattern_mismatch", Loc: []any{"query", "date"}, Input: date, Msg: "String should match pattern '" + dayPattern.String() + "'"})
+		return ActivityQuery{}, apix.Invalid(apix.Issue{Type: "string_pattern_mismatch", Context: map[string]any{"pattern": dayPattern.String()}, Loc: []any{"query", "date"}, Input: date, Msg: "String should match pattern '" + dayPattern.String() + "'"})
 	}
 	if t, err := time.Parse(time.DateOnly, date); err != nil || t.Year() < 1 {
 		return ActivityQuery{}, &apix.Error{Status: 422, Reason: apix.ReasonInvalidRequest, Detail: "Invalid date: expected a real YYYY-MM-DD date"}
@@ -249,7 +249,7 @@ func decodeActivity(in apix.Input) (ActivityQuery, *apix.Error) {
 	}
 	req.App = query(in, "app_filter")
 	if !textLength(req.App, 0, 500) {
-		return req, apix.Invalid(apix.Issue{Type: "string_too_long", Loc: []any{"query", "app_filter"}, Input: req.App, Msg: "String should have at most 500 characters"})
+		return req, apix.Invalid(apix.Issue{Type: "string_too_long", Loc: []any{"query", "app_filter"}, Input: req.App, Context: map[string]any{"max_length": 500}, Msg: "String should have at most 500 characters"})
 	}
 	limit, err := queryInt(in, "limit", 500, 1, summaryLimit, false)
 	req.Limit = int(limit)

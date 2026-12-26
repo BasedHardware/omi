@@ -1,0 +1,108 @@
+{
+  "expect_go": null,
+  "given": {
+    "clock": "2026-12-01T12:00:00Z",
+    "firestore": {
+      "users/uid-test-w1/conversations/a": {
+        "fields": {
+          "created_at": {
+            "stringValue": "invalid"
+          },
+          "data_protection_level": {
+            "stringValue": "standard"
+          },
+          "finished_at": {
+            "timestampValue": "2026-12-01T11:59:00+00:00"
+          },
+          "started_at": {
+            "timestampValue": "2026-12-01T10:00:00+00:00"
+          },
+          "status": {
+            "stringValue": "in_progress"
+          },
+          "structured": {
+            "mapValue": {
+              "fields": {
+                "emoji": {
+                  "stringValue": "🎵"
+                },
+                "overview": {
+                  "stringValue": "omit"
+                },
+                "title": {
+                  "stringValue": "Talk"
+                }
+              }
+            }
+          },
+          "tile_state": {
+            "stringValue": "live"
+          },
+          "v3_derived": {
+            "booleanValue": true
+          }
+        }
+      }
+    },
+    "id_seed": 7,
+    "redis": {}
+  },
+  "id": "convwrite-bad-time",
+  "normalize": [
+    "server-timestamp-in-window"
+  ],
+  "python": {
+    "commit": "3493e17cf1115c7518bf51e68d04abf463286417",
+    "recorder": "port-goldens/1"
+  },
+  "rules": [
+    "live"
+  ],
+  "schema": "parity-case/v1",
+  "then": {
+    "body": {
+      "$text": "Internal Server Error"
+    },
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 4,
+      "firestore_writes": 0,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {},
+    "headers": {
+      "content-type": "text/plain; charset=utf-8"
+    },
+    "redis_changed": {
+      "conversations_v3:client_capable:uid-test-w1": {
+        "ttl": 1209600,
+        "type": "string",
+        "value": "1"
+      },
+      "episodes:client_seen:uid-test-w1": {
+        "ttl": 1209600,
+        "type": "string",
+        "value": "1"
+      }
+    },
+    "status": 500
+  },
+  "unit": "convwrite",
+  "when": {
+    "headers": [
+      [
+        "Authorization",
+        "Bearer apitest-admin-key-0123456789abcdefuid-test-w1"
+      ],
+      [
+        "X-Omi-App-Channel",
+        "Beta"
+      ]
+    ],
+    "method": "GET",
+    "path": "/v1/conversations/live",
+    "query": []
+  }
+}

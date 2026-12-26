@@ -15,9 +15,35 @@
 
 ## Cutover dependencies
 
-Only `Cards` is registered in apid, under `developer-cards`. It mounts the exact
-conversation list GET in routed-write mode because cold credentials stamp
-`last_used_at`. The other 16 reads and full conversation queries stay on Python.
-See the [wave contract](../../../deploy/apid/README.md#developer-conversation-cards)
-for the query guards and read budget. The [oracle](../../../docs/ports/developer/ORACLE.md)
-covers the staged unit. `TestDeveloperCardParity` replays the mounted reader.
+The registry includes developer-cards, developer-keys and developer-write.
+Cards requires routed-write mode because a cold credential stamps last_used_at.
+The existing registry series limit leaves no room for additional declarations.
+Keep the Python routing guards in place. TestDeveloperCardParity covers the
+mounted reader including filtered and transcript requests. See the store README
+for measured costs and limitations.
+
+TestDeveloperReads mounts the key introspection, profile, people, folders,
+screen activity and daily summary handlers only in the emulator replay.
+Re-record from backend/ with the loopback emulator running.
+
+```sh
+PYTHONPATH=../backend-go .venv/bin/python -m parity.port_goldens record --unit developer-read --dir ../backend-go/cmd/apidreplay/testdata/developer-read
+cd ../backend-go
+go test ./cmd/apidreplay -run TestDeveloperReads
+```
+
+## Key inventory
+
+The developer-keys unit uses Firebase bearer verification and the deletion gate.
+The FastAPI dependency skips activity recording. The scope response uses the
+generated MCP connector defaults. The inventory queries use the credential
+document creation time when the stored timestamp cannot be parsed.
+
+From backend/ with a loopback Firestore emulator, record the synthetic Firebase
+cases with the provider verifier stubbed at the SDK boundary.
+
+```sh
+PYTHONPATH=../backend-go .venv/bin/python -m parity.port_goldens record --unit developer-keys --dir ../backend-go/cmd/apidreplay/testdata/developer-keys
+cd ../backend-go
+./scripts/with-firestore.sh ./scripts/with-redis.sh go test ./cmd/apidreplay -run TestDeveloperKeys
+```

@@ -98,14 +98,20 @@ func deletionStatus(ctx context.Context, c call, read DeletionReader, graceDays 
 	}
 	if due := d.Marker["wipe_due_at"]; body.Pending && due != nil {
 		at, ok := due.(time.Time)
+		if ok {
+			at = at.UTC()
+		} else if raw, isString := due.(string); isString {
+			at, err = time.Parse(time.RFC3339Nano, raw)
+			ok = err == nil
+		}
 		if !ok {
 			return output{}, errors.New("userstail: wipe_due_at is not a timestamp")
 		}
-		layout := "2006-01-02T15:04:05Z"
+		layout := "2006-01-02T15:04:05Z07:00"
 		if at.Nanosecond()/1000 != 0 {
-			layout = "2006-01-02T15:04:05.000000Z"
+			layout = "2006-01-02T15:04:05.000000Z07:00"
 		}
-		wipe := at.UTC().Format(layout)
+		wipe := at.Format(layout)
 		body.WipeAt = &wipe
 	}
 	return output{Body: body}, nil

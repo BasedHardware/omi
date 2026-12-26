@@ -3,6 +3,7 @@ package pushd
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"strconv"
 	"unicode/utf8"
 )
@@ -88,6 +89,9 @@ func parseFinalizationFields(p *Process, fields map[string]json.RawMessage) erro
 	return nil
 }
 
+// ErrUnhashablePhase mirrors the TypeError from testing a Python list or dict for set membership.
+var ErrUnhashablePhase = errors.New("pushd: unhashable close phase")
+
 func parseCloseControl(p Process, fields map[string]json.RawMessage) (Process, error) {
 	p.CloseOnly = true
 	invalid := protocolError("invalid close-v2 control")
@@ -96,6 +100,9 @@ func parseCloseControl(p Process, fields map[string]json.RawMessage) (Process, e
 	}
 	if n := utf8.RuneCountInString(p.RequestID); n == 0 || n > 64 {
 		return Process{}, invalid
+	}
+	if kind := firstByte(fields["phase"]); kind == '[' || kind == '{' {
+		return Process{}, ErrUnhashablePhase
 	}
 	var phase string
 	if firstByte(fields["phase"]) != '"' || json.Unmarshal(fields["phase"], &phase) != nil {

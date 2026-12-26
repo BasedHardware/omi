@@ -59,6 +59,7 @@ type ScreenQuery struct {
 
 // Keys reads safe credential metadata.
 type Keys interface {
+	ConnectorDefaults() []string
 	CallingKey(context.Context, apix.Call) (Document, error)
 	ListKeys(context.Context, apix.Call, bool) ([]Document, error)
 }

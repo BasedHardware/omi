@@ -155,7 +155,7 @@ func TestStatusHTTPWithFirestoreGateAndRedis(t *testing.T) {
 	objects := &fakeObjects{profile: true, samples: []string{sample}}
 	kit := mount(t, bench.store, NewProfile(objects, cache), bench.gate, noopEvent)
 	const endpoint = "/v3/speech-profile/status"
-	expect(t, request(t, kit, "GET", endpoint, ""), 200, `{"has_profile":true,"duration_seconds":0,"sample_count":1,"url":"https://cached.invalid/profile"}`)
+	expect(t, request(t, kit, "GET", endpoint, ""), 200, `{"has_profile":true,"duration_seconds":0.0,"sample_count":1,"url":"https://cached.invalid/profile"}`)
 	redisCommand(t, cache, "DEL", "urls:"+sample)
 	redisCommand(t, cache, "SADD", "urls:"+sample, "unreadable-cache-value")
 	resp := request(t, kit, "GET", endpoint, "")

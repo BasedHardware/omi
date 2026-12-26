@@ -7,11 +7,13 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/BasedHardware/omi/backend-go/cmd/internal/reviewwire"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/actionitemstore"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/authsessionstore"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/chatsessionstore"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/conversationviews"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/conversationviews/readmodel/homemode"
+	"github.com/BasedHardware/omi/backend-go/internal/adapters/dreamcohortstore"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/entitlementstore"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/folderstore"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/goalstore"
@@ -19,7 +21,6 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/integrationsstore"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/memorystore"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/phonecallstore"
-	"github.com/BasedHardware/omi/backend-go/internal/adapters/pilotstore"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/pipelinehttpstore"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/reviewstore"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/screenframestore"
@@ -31,12 +32,14 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/usernotificationstore"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/userstailstore"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/userstore"
+	"github.com/BasedHardware/omi/backend-go/internal/adapters/voiceproxystore"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/workstreamstore"
 	"github.com/BasedHardware/omi/backend-go/internal/api/actionitems"
 	"github.com/BasedHardware/omi/backend-go/internal/api/authsession"
 	authrules "github.com/BasedHardware/omi/backend-go/internal/api/authsession/rules"
 	"github.com/BasedHardware/omi/backend-go/internal/api/chatsessions"
 	"github.com/BasedHardware/omi/backend-go/internal/api/conversations"
+	"github.com/BasedHardware/omi/backend-go/internal/api/dreamcohort"
 	"github.com/BasedHardware/omi/backend-go/internal/api/entitlements"
 	"github.com/BasedHardware/omi/backend-go/internal/api/folders"
 	"github.com/BasedHardware/omi/backend-go/internal/api/goals"
@@ -44,7 +47,6 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/api/integrations"
 	"github.com/BasedHardware/omi/backend-go/internal/api/memories"
 	"github.com/BasedHardware/omi/backend-go/internal/api/phonecalls"
-	"github.com/BasedHardware/omi/backend-go/internal/api/pilot"
 	"github.com/BasedHardware/omi/backend-go/internal/api/pipelinehttp"
 	"github.com/BasedHardware/omi/backend-go/internal/api/review"
 	"github.com/BasedHardware/omi/backend-go/internal/api/screenframes"
@@ -54,11 +56,13 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/api/usernotifications"
 	"github.com/BasedHardware/omi/backend-go/internal/api/users"
 	"github.com/BasedHardware/omi/backend-go/internal/api/userstail"
+	"github.com/BasedHardware/omi/backend-go/internal/api/voiceproxy"
 	"github.com/BasedHardware/omi/backend-go/internal/api/workstreams"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/crypt"
 
+	"github.com/google/uuid"
 	"github.com/prometheus/client_golang/prometheus"
 )
 
@@ -131,7 +135,9 @@ func (b *batch) review() (apix.Unit, error) {
 	c := clock.System{}
 	enabled := strings.EqualFold(strings.TrimSpace(os.Getenv("REVIEW_SURFACE_MODE")), "on")
 	spaces := strings.EqualFold(os.Getenv("SPACES_SYNC_API_ENABLED"), "true")
-	u := review.Unit(reviewstore.New(b.docs, c, b.secret, nil), enabled, true)
+	loops := review.OpenLoopsEnabled(os.Getenv("OPEN_LOOPS_ENABLED"))
+	reader := reviewwire.Reader(b.docs, c, b.secret, listMaxDocuments(os.Getenv("OMI_LIST_READ_MAX_DOCUMENTS")), listReadBudget(os.Getenv("OMI_LIST_READ_BUDGET_SECONDS"), os.Getenv("HTTP_GET_TIMEOUT")))
+	u := review.Unit(reader, enabled, loops)
 	changes := review.ChangesUnit(reviewstore.NewChanges(b.docs, c, b.secret, reviewstore.DreamAudience{}), reviewstore.NewSpaces(nil, nil, c), enabled, spaces)
 	u.Routes = append(u.Routes, changes.Routes...)
 	u.Reasons = review.Reasons()
@@ -155,7 +161,7 @@ func (b *batch) chats() (apix.Unit, error) {
 		}
 		thumbs.Refused = refused.Inc
 	}
-	s := chatsessionstore.New(b.docs, clock.System{}, rand.Text, &codec).WithThumbnails(thumbs)
+	s := chatsessionstore.New(b.docs, clock.System{}, uuid.NewString, &codec).WithThumbnails(thumbs)
 	return chatsessions.Unit(s, s), nil
 }
 
@@ -244,10 +250,6 @@ func (b *batch) users() (apix.Unit, error) {
 	return users.Unit(users.Ports{Store: userstore.New(b.docs, b.redis, "1", slog.Default()), Clock: clock.System{}}), nil
 }
 
-func (b *batch) pilot() (apix.Unit, error) {
-	return pilot.Unit(pilotstore.New(b.docs, b.redis, clock.System{})), nil
-}
-
 func (b *batch) notifications() (apix.Unit, error) {
 	s := usernotificationstore.New(b.docs)
 	return usernotifications.Unit(s, s, usernotificationstore.NewActivity(s, b.redis, clock.System{}, slog.Default())), nil
@@ -296,7 +298,7 @@ func (b *batch) actionItems() (apix.Unit, error) {
 		Writer:        s,
 		Cache:         s,
 		Shares:        s,
-		Search:        darkProviders{},
+		Search:        b,
 		Directory:     darkProviders{},
 		Throttle:      b,
 		Links:         darkProviders{},
@@ -382,4 +384,31 @@ func (b *batch) phone() (apix.Unit, error) {
 		Entitlements: entitlementstore.NewPlans(b.docs, c, entitlementstore.PlanConfig{}),
 		Clock:        c,
 	}), nil
+}
+
+func (b *batch) voicePreferences() (apix.Unit, error) {
+	if b.docs == nil {
+		return voiceproxy.Preferences(nil), nil
+	}
+	store, err := voiceproxystore.NewVoicePrefs(b.docs)
+	if err != nil {
+		return apix.Unit{}, err
+	}
+	return voiceproxy.Preferences(store), nil
+}
+
+func (b *batch) voiceInbox() (apix.Unit, error) {
+	if b.docs == nil {
+		return voiceproxy.Inbox(nil), nil
+	}
+	store, err := voiceproxystore.NewVoicePrefs(b.docs)
+	if err != nil {
+		return apix.Unit{}, err
+	}
+	return voiceproxy.Inbox(store), nil
+}
+
+func (b *batch) dreamCohort() (apix.Unit, error) {
+	enabled := dreamcohort.Enabled(os.Getenv("DREAM_AGENT_ENABLED"), os.Getenv("CAPTURE_COVERAGE_MODE"))
+	return dreamcohort.Unit(dreamcohortstore.New(b.docs, clock.System{}, enabled)), nil
 }

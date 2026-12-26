@@ -37,6 +37,16 @@ func cardQuery(owner string, q developer.PageQuery) (docstore.GroupScan, cardCur
 	scan := docstore.GroupScan{Collection: "conversations", Fields: strings.Fields(cardFields),
 		Filters: []docstore.Filter{{Field: "discarded", Operator: "==", Value: false}, {Field: "status", Operator: "==", Value: "completed"}},
 		Orders:  []docstore.ScanOrder{{Field: "created_at", Descending: true}}, DocumentIDDescending: true}
+	if q.FolderID != "" {
+		scan.Filters = append(scan.Filters, docstore.Filter{Field: "folder_id", Operator: "==", Value: q.FolderID})
+	}
+	if q.Starred != nil {
+		scan.Filters = append(scan.Filters, docstore.Filter{Field: "starred", Operator: "==", Value: *q.Starred})
+	}
+	if q.IncludeText || q.FolderID != "" || q.Starred != nil {
+		scan.Fields = nil
+		scan.FullDocument = true
+	}
 	categories := append([]string{}, q.Categories...)
 	slices.Sort(categories)
 	if len(categories) > 0 {
@@ -54,7 +64,7 @@ func cardQuery(owner string, q developer.PageQuery) (docstore.GroupScan, cardCur
 	}
 	digest := sha256.Sum256(raw)
 	cursor := cardCursor{Version: 1, Kind: cardKind, Owner: owner, Fingerprint: fmt.Sprintf("%x", digest[:8])}
-	if q.Cursor != nil {
+	if q.Cursor != nil && !scan.FullDocument {
 		if !cursor.resume(*q.Cursor, &scan) {
 			return scan, cursor, &apix.Error{Status: 400, Reason: apix.ReasonInvalidRequest, Detail: "Invalid cursor"}
 		}
@@ -101,19 +111,31 @@ type CardProjection func(docstore.ScanRow, time.Time) (developer.Document, bool)
 type FolderNames func(docstore.TenantReadTx) (map[string]string, error)
 
 // Cards binds the conversation and folder projections to one read-only snapshot.
-func (s *Store) Cards(project CardProjection, folders FolderNames, now func() time.Time) developer.CardPage {
+func (s *Store) Cards(project CardProjection, folders FolderNames, full PrepareRows) developer.CardPage {
 	return func(ctx context.Context, call apix.Call, q developer.PageQuery) (developer.Page, error) {
+		if q.Offset > 500 {
+			return developer.Page{}, &apix.Error{Status: 503, Reason: developer.ReasonUnavailable, Detail: "Conversation request requires the full reader"}
+		}
 		scan, cursor, err := cardQuery(call.Tenant(), q)
+		scan.Offset = q.Offset
 		if err != nil {
 			return developer.Page{}, err
 		}
 		var page developer.Page
-		at := now()
+		at := s.now.Now()
 		err = s.docs.ReadTenant(ctx, call, func(tx docstore.TenantReadTx) error {
 			var e error
 			page, e = scanCards(tx, scan, cursor, q.Limit, project, at)
 			if e != nil {
 				return e
+			}
+			if scan.FullDocument {
+				if e = full(tx, call.Tenant(), page.Rows, at); e != nil {
+					return e
+				}
+				if e = speakers(tx, page.Rows, q.IncludeText); e != nil {
+					return e
+				}
 			}
 			return attachFolderNames(tx, page.Rows, folders)
 		})
@@ -177,6 +199,10 @@ func scanCards(tx docstore.TenantReadTx, scan docstore.GroupScan, cursor cardCur
 			return developer.Page{}, err
 		}
 	}
+	if scan.FullDocument {
+		w.page.Progress.HasMore = true
+		return w.page, nil
+	}
 	if w.last.ID != "" {
 		token, err := cursor.encode(w.last)
 		if err != nil {
@@ -208,13 +234,14 @@ func (w *cardWindow) cards(tx docstore.TenantReadTx, rows []docstore.ScanRow) ([
 	var ids []string
 	var checked []int
 	for i, r := range rows {
+		delete(r.Fields, "apps_results")
 		body, visible := w.project(r, w.now)
 		cards[i] = card{r, body, visible}
 		if visible {
 			ids, checked = append(ids, rowID(r.Path)), append(checked, i)
 		}
 	}
-	markers, err := tx.GetMany("deleted_conversations", ids)
+	markers, err := deletedMarkers(tx, ids)
 	if err != nil {
 		return nil, &apix.Error{Status: 503, Reason: developer.ReasonUnavailable, Detail: "Conversations temporarily unavailable"}
 	}
@@ -224,6 +251,18 @@ func (w *cardWindow) cards(tx docstore.TenantReadTx, rows []docstore.ScanRow) ([
 		}
 	}
 	return cards, nil
+}
+
+func deletedMarkers(tx docstore.TenantReadTx, ids []string) ([]docstore.Snapshot, error) {
+	fields := []string{"deleted_at"}
+	// A single empty probe replaces multiple IN queries in the same snapshot.
+	if len(ids) > 30 {
+		rows, err := tx.ScanChildren(nil, docstore.GroupScan{Collection: "deleted_conversations", Limit: 1, Fields: fields})
+		if err != nil || len(rows) == 0 {
+			return nil, err
+		}
+	}
+	return tx.GetMasked("deleted_conversations", ids, fields)
 }
 
 func (w *cardWindow) consume(cards []card) bool {
@@ -237,6 +276,7 @@ func (w *cardWindow) consume(cards []card) bool {
 			w.last = w.visibleLast
 			return true
 		}
+		w.page.Progress.Consumed++
 		w.last = cardPosition{Stamp: cardStamp(ts), ID: rowID(r.Path)}
 		if r.visible {
 			w.seen++

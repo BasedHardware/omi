@@ -1,0 +1,97 @@
+{
+  "expect_go": null,
+  "given": {
+    "clock": "2026-01-02T03:04:05Z",
+    "firestore": {
+      "dev_api_keys/key-uid-test-w1": {
+        "fields": {
+          "app_id": {
+            "stringValue": "developer_api"
+          },
+          "created_at": {
+            "timestampValue": "2026-01-01T00:00:00Z"
+          },
+          "hashed_key": {
+            "stringValue": "fbbbb6de2aa74c3c9570d2d8db1de31eadb66113c96034a7adb21243754d7683"
+          },
+          "id": {
+            "stringValue": "key-uid-test-w1"
+          },
+          "key_prefix": {
+            "stringValue": "omi_dev_aaaa...bbbb"
+          },
+          "name": {
+            "stringValue": "One"
+          },
+          "scopes": {
+            "arrayValue": {
+              "values": []
+            }
+          },
+          "user_id": {
+            "stringValue": "uid-test-w1"
+          }
+        }
+      }
+    },
+    "id_seed": 7,
+    "providers": [],
+    "redis": {
+      "dev_api_key:fbbbb6de2aa74c3c9570d2d8db1de31eadb66113c96034a7adb21243754d7683": "{\"user_id\": \"uid-test-w1\", \"app_id\": \"developer_api\", \"scopes\": [], \"key_id\": \"key-uid-test-w1\", \"auth_context_version\": 1}"
+    }
+  },
+  "id": "developer-read-key-empty",
+  "normalize": [
+    "server-timestamp-in-window"
+  ],
+  "python": {
+    "commit": "dc2857ac8240c854d0f07fa7f07f218ef24fc30b",
+    "recorder": "port-goldens/1"
+  },
+  "rules": [
+    "developer.key-empty"
+  ],
+  "schema": "parity-case/v1",
+  "then": {
+    "body": {
+      "created_at": "2026-01-01T00:00:00Z",
+      "id": "key-uid-test-w1",
+      "key_prefix": "omi_dev_aaaa...bbbb",
+      "last_used_at": null,
+      "name": "One",
+      "scopes": []
+    },
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 2,
+      "firestore_writes": 0,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {},
+    "headers": {
+      "content-type": "application/json"
+    },
+    "redis_changed": {
+      "rl:dev:key_read:app:developer_api:key:key-uid-test-w1": {
+        "ttl": 3600,
+        "type": "string",
+        "value": "1"
+      }
+    },
+    "status": 200
+  },
+  "unit": "developer-read",
+  "when": {
+    "headers": [
+      [
+        "Authorization",
+        "Bearer omi_dev_dddddddddddddddddddddddddddddddd"
+      ]
+    ],
+    "method": "GET",
+    "path": "/v1/dev/key",
+    "query": []
+  }
+}

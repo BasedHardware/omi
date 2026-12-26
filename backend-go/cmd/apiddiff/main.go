@@ -134,7 +134,7 @@ func execute(ctx context.Context, c config, in io.Reader) (apiddiff.Report, erro
 func fetch(ctx context.Context, client *http.Client, base string, c requestCase) apiddiff.Response {
 	q := url.Values{}
 	for k, v := range c.Query {
-		q.Set(k, v)
+		q[k] = v
 	}
 	target := base + (&url.URL{Path: c.Path, RawQuery: q.Encode()}).RequestURI()
 	req, err := http.NewRequestWithContext(ctx, c.Method, target, nil)
@@ -142,7 +142,7 @@ func fetch(ctx context.Context, client *http.Client, base string, c requestCase)
 		return apiddiff.Response{Error: "request"}
 	}
 	for k, v := range c.Headers {
-		req.Header.Set(k, v)
+		req.Header[http.CanonicalHeaderKey(k)] = v
 	}
 	// Compare uncompressed representations on both servers.
 	req.Header.Del("Accept-Encoding")

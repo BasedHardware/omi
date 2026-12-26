@@ -1,0 +1,72 @@
+{
+  "expect_go": null,
+  "given": {
+    "clock": "2026-12-01T12:00:00Z",
+    "firestore_packed": {
+      "count": 202,
+      "data": "H4sIAAAAAAACA92c3WrbMBhA38W3W4gl+TfPUXo1CKqtNNpkK8iyCyt599lJA83Ssq706oRgDJY+65PkT+fqPCfBO+fHuG383oc4rEfbrqIZ4upJJJvnZGeNa4fl7qXBctvpw712o7lu0Jrp/YeN7ycTBh2t74fVpFZ779r5vcuzB++d0f1LrxhGc5x/3xPnG+2+NqTf7ZztzdcGPQTffmXE4znsOMzdXq/H+irUOr1+z872dtibdqtPoaPt5l66uwwpkaksVkKuUnEn5CZN5/+30zWZ3zW3DPGTfSe1bU2wk2nfTenfyQhUMqylSWHpwPaaZKWjWOlkrHRyVjoFK52SlU7FSqdGpcM6RWHIRlsdFuMIFuMIFuMIFuMIFuMIFuMIFuMIFuOwjh3JYhzJYhwJ22wsxpEsxpEsxpEsxpEsxpEsxpEsxmHVacViHMViHMViHAX7dliMo1iMo1iMo1iMo1iMo1iMwypsGYtxMhbjZCzGyViMk8FKAYtxMhbjZCzGyViMk7EYh1UJchbj5CzGyVmMk7MYJ2cxTg6rbCzGyVmMk7MYJ2cxDuvTKViMU7AYp2AxTsFinILFOAWLcQpYoWYxTsFinILFOKy9VrIYp2QxTslinJLFOCWLcUoW45Qsxilh5w6LcUoW47AWp2IxTsVinIrFOBWLcSoW41QsxqlYjFOxGKeCHaMsxoFlw2KcmsU4NYtxahbj1CzGqVmMU7MYp2YxTs1inBpFBahTh2XHYclxWG4clhqHZcZhiXFYXhyWFodlxWFJcVAFmqXEYRlxWEIclg+HpcNh2XBYMhyWC4elwmGZcFAljeXBYWlwWBYclgSH5cBhKXBYBhyWAIflv2Hpb1BFgCW/YblvWOoblvmGJb5heW9Y2huW9YYlvWE5b1CfDct4wxLesHw3LN0Ny3bDkt2wXDcs1Q3LdMMS3aA2Gktzw7LcsCQ3LMcNS3HDMtywBDcsvw1Lb8Oy26CWhuW2YaltWGYbltiG5bVhaW1YVhuW1IbltGEpbVjJoMCG5bNh6WxYNhuWzIblsmGpbFgmG5bIhuWx+X2dTBOM/th40vrv8bQ66u0h+GiaJfbWmcm4JcwQg+0fLzHmgH2rQ7t0+Z+5E5vs03OXvjHvcRxuB2f7JYPHYIbh3CyMTRzDeYo7fQn+espM53/a20g/xrZSzXzdPeRLKD9P+mTN021L39m4tIg2OnP7+E67X8nxtJjROrNdhv5GMzdvhA/uiuMf7saSx/ukAAA=",
+      "encoding": "gzip+base64"
+    },
+    "id_seed": 7,
+    "redis": {}
+  },
+  "id": "convwrite-cap",
+  "normalize": [
+    "server-timestamp-in-window"
+  ],
+  "python": {
+    "commit": "3493e17cf1115c7518bf51e68d04abf463286417",
+    "recorder": "port-goldens/1"
+  },
+  "rules": [
+    "live"
+  ],
+  "schema": "parity-case/v1",
+  "then": {
+    "body": {
+      "conversation": null,
+      "v3": true
+    },
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 203,
+      "firestore_writes": 0,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {},
+    "headers": {
+      "content-type": "application/json"
+    },
+    "redis_changed": {
+      "conversations_v3:client_capable:uid-test-w1": {
+        "ttl": 1209600,
+        "type": "string",
+        "value": "1"
+      },
+      "episodes:client_seen:uid-test-w1": {
+        "ttl": 1209600,
+        "type": "string",
+        "value": "1"
+      }
+    },
+    "status": 200
+  },
+  "unit": "convwrite",
+  "when": {
+    "headers": [
+      [
+        "Authorization",
+        "Bearer apitest-admin-key-0123456789abcdefuid-test-w1"
+      ],
+      [
+        "X-Omi-App-Channel",
+        "Beta"
+      ]
+    ],
+    "method": "GET",
+    "path": "/v1/conversations/live",
+    "query": []
+  }
+}

@@ -124,3 +124,11 @@ func docApp(doc map[string]any) string {
 	}
 	return appID(value)
 }
+
+// GrantApp resolves the stored key's grant namespace for revocation.
+func GrantApp(raw any) string {
+	if id := appID(raw); id != "" {
+		return id
+	}
+	return defaultApp
+}

@@ -180,10 +180,9 @@ type Shares interface {
 	ReadGranted(ctx context.Context, call apix.Call, token string, share Share) ([]rules.Fields, error)
 }
 
-// Search finds the ids of the caller's tasks nearest to a query. It returns no ids, and no
-// error, when the index cannot answer: search degrades to an empty result.
+// Search returns visible hits in relevance order.
 type Search interface {
-	Search(ctx context.Context, call apix.Call, query string, limit int) ([]string, error)
+	Search(ctx context.Context, call apix.Call, query string, limit int) ([]rules.Row, error)
 }
 
 // Directory resolves the caller's display name for a share.

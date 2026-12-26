@@ -37,7 +37,11 @@ type bench struct {
 
 func open(t *testing.T) bench {
 	t.Helper()
-	docs := docstoretest.Open(t)
+	return openWithDocs(t, docstoretest.Open(t))
+}
+
+func openWithDocs(t *testing.T, docs docstoretest.Bench) bench {
+	t.Helper()
 	redis := redistest.Open(t, os.Getenv)
 	harness := queuetest.Open(t, queuetest.Policy(), actionitemstore.EffectsDeclaration())
 	now := time.Date(2026, 12, 10, 22, 0, 0, 0, time.UTC)

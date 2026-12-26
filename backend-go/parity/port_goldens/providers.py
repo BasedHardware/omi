@@ -106,6 +106,8 @@ class ProviderStub:
                 raw = self.rfile.read(length) if length else b''
                 path, _, query = self.path.partition('?')
                 status, payload = stub.answer(self.command, path, raw, tuple(parse_qsl(query, keep_blank_values=True)))
+                if path == '/api/v2/data/llms/models' and self.headers.get('x-api-key') != 'fixture-model-key':
+                    stub.unmatched.append({'method': self.command, 'path': path})
                 data = json.dumps(payload).encode('utf-8')
                 self.send_response(status)
                 self.send_header('content-type', 'application/json')

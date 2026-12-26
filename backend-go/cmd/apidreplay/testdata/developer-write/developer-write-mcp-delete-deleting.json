@@ -1,0 +1,129 @@
+{
+  "expect_go": null,
+  "given": {
+    "clock": "2026-01-02T03:04:05Z",
+    "firestore": {
+      "account_deletions/uid-test-w1": {
+        "fields": {
+          "wipe_status": {
+            "stringValue": "in_progress"
+          }
+        }
+      },
+      "mcp_api_keys/item": {
+        "fields": {
+          "hashed_key": {
+            "stringValue": "82c8b9ca4cc2ef497e7076a6baada3488c560393538ff37d0133c58b89a16ad3"
+          },
+          "user_id": {
+            "stringValue": "uid-test-w1"
+          }
+        }
+      },
+      "users/uid-test-w1/memory_control/app_key_memory_grants": {
+        "fields": {
+          "grants": {
+            "mapValue": {
+              "fields": {
+                "mcp": {
+                  "mapValue": {
+                    "fields": {
+                      "apps": {
+                        "mapValue": {
+                          "fields": {
+                            "mcp-api": {
+                              "mapValue": {
+                                "fields": {
+                                  "keys": {
+                                    "mapValue": {
+                                      "fields": {
+                                        "item": {
+                                          "mapValue": {
+                                            "fields": {
+                                              "enabled": {
+                                                "booleanValue": true
+                                              }
+                                            }
+                                          }
+                                        },
+                                        "second": {
+                                          "mapValue": {
+                                            "fields": {
+                                              "enabled": {
+                                                "booleanValue": true
+                                              }
+                                            }
+                                          }
+                                        }
+                                      }
+                                    }
+                                  }
+                                }
+                              }
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "id_seed": 7,
+    "providers": [],
+    "redis": {
+      "mcp_api_key:82c8b9ca4cc2ef497e7076a6baada3488c560393538ff37d0133c58b89a16ad3": "fixture",
+      "mcp_api_key_auth:82c8b9ca4cc2ef497e7076a6baada3488c560393538ff37d0133c58b89a16ad3": "fixture"
+    }
+  },
+  "id": "developer-write-mcp-delete-deleting",
+  "normalize": [
+    "server-timestamp-in-window"
+  ],
+  "python": {
+    "commit": "1b4d6b1d88622c2c6287e1b52560eb7bdcb85c42",
+    "recorder": "port-goldens/1"
+  },
+  "rules": [
+    "developer.mcp-delete-deleting"
+  ],
+  "schema": "parity-case/v1",
+  "then": {
+    "body": {
+      "detail": {
+        "code": "account_deletion_in_progress",
+        "retryable": false,
+        "status": "in_progress"
+      }
+    },
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 1,
+      "firestore_writes": 0,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {},
+    "headers": {
+      "content-type": "application/json"
+    },
+    "status": 403
+  },
+  "unit": "developer-write",
+  "when": {
+    "headers": [
+      [
+        "Authorization",
+        "Bearer fixture-uid-test-w1"
+      ]
+    ],
+    "method": "DELETE",
+    "path": "/v1/mcp/keys/item",
+    "query": []
+  }
+}

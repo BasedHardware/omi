@@ -1,0 +1,631 @@
+a session_chunks_pkey
+b session_engine_seals
+c sessions_pkey
+d session_capture_lookup
+e session_chunks_order
+f session_privacy_purges
+g session_unfunded_expiry
+h queue_tenants_pkey
+i session_owner_privacy
+j session_privacy_active_chunks
+k session_chunks_pull
+l queue_tenants
+m session_unlinked
+n session_flush_due
+o session_publication_due
+p session_claim_lane
+q session_audio_reservations_pkey
+r sessions
+s session_external_receipts_pkey
+t session_summary_deletions
+u session_compute_reclaim
+v session_claim_attempts
+w session_claim_priority
+x session_compute_authorized_expiry
+y session_record_retention_pkey
+z session_unprocessed_age
+A session_external_receipts_epoch
+B session_external_parts
+C session_upload_lookup
+D session_explicit_target
+E soniox_staging
+F schema_sessionstore
+G session_summary_ready
+H queue_tenants_turn
+I queue_jobs_due
+J queue_jobs_unordered_due
+K queue_lanes_pkey
+L queue_jobs_pkey
+M queue_jobs_head
+N queue_jobs_order
+O queue_erasure
+P queue_held_owner
+Q queue_settings
+R queue_timed_expiry
+S queue_entitlement_checks
+T queue_schema
+U queue_jobs_subject
+V queue_jobs_parked
+W queue_jobs_next_due
+X queue_jobs
+Y session_external_parts_age
+Z session_staging_purge_due
+0 sessions_uid_conversation_id_key
+1 owner_usage_pkey
+2 session_privacy_refresh
+3 session_staging_purge_if_refused
+4 session_privacy_unpublished
+5 session_idle
+6 session_privacy_purges_pkey
+7 session_promotion_ready
+
+0 admit:39 lookup 780/5/5 15/5/0 1 a
++ 825/5/5 15/5/0 1 a
+1 admit:189 acceptBy 412/0/0 101/0/0 1 -
+2 admit:235 recordUpload 55/0/0 7/0/0 1 *b
++ 39/0/0 7/0/0 1 *b
+3 admit:318 applyRecord 855/6/5 29/6/0 1 c
++ 838/6/5 28/6/0 1 c
+4 admit:360 applyRecord 765/3/3 55/3/0 0 c
++ 670/3/3 14/3/0 0 c
+5 admit:399 admitChunk 3289/55/23 99/23/0 0 a
++ 2193/47/17 87/23/0 0 a
+6 admit:415 admitChunk 11599/362/61 432/31/1 1 -
++ 59870/362/61 3955/33/2 1 -
+7 admit:446 bindSession 4386/24/14 50/11/0 0 ^.d.e
++ 3926/32/19 48/19/0 0 ^.d.e
+8 admit:477 bindSession 6278/70/35 574/25/1 1 *f
++ 6614/70/35 392/25/1 1 *f
+9 ages:81 AgeSample 3145195/157515/38353 114912/157515/0 1 !g.!h.!c.*i.*f
+9.01 ages:81 AgeSample 4304717/179833/179732 637801/179835/179734 1 !j.!k.*l
+10 ages:92 unpublishedAge 575489/17426/15300 53242/17420/0 1 ^.!m.!n.!o.#.*l.!e.*i.*f.c/620
+11 ages:147 firstAge 1509/12/11 51/12/0 1 p.c.h.*i
+11.01 ages:147 firstAge 1173/11/10 49/11/0 1 g.h.c.*i.*f
+11.02 ages:147 firstAge 24284090/877943/180189 610465/877934/177877 0 !k.!h
+12 allowance:55 HeldAudio 784/12/5 37/3/0 0 ^.^.j
++ 73569/22688/2916 8424/22679/0 20 ^.^.!j.*i.!c.!h.*f
+13 allowance:93 available 1146/4/4 89/4/0 1 q
++ 852/4/4 21/4/0 1 q
+14 allowance:150 retake 1219/7/6 18/5/0 0 a
++ 1124/7/6 17/5/0 0 a
+15 allowance:202 claimLeft 2337/40/15 45/38/0 0 a
++ 169541/13083/13083 25454/13083/0 0 !a
+16 allowance:205 claimLeft 704/4/4 21/4/0 1 q
++ 711/4/4 20/4/0 1 q
+17 allowance:216 recordClaim 1751/47/18 56/4/0 0 -
++ 5467/47/18 75/4/0 0 -
+18 allowance:219 recordClaim 6723/41/22 102/18/0 0 -
++ 5495/41/22 126/18/0 0 -
+19 allowance:235 ownerLeft 783/6/5 18/4/0 1 q
++ 711/6/5 20/4/0 1 q
+20 allowance:249 reserve 1669/47/18 18/4/0 0 -
++ 1698/47/18 18/4/0 0 -
+21 allowance:252 reserve 2507/40/20 45/13/0 0 -
++ 2248/40/20 81/13/0 0 -
+22 allowance:334 stampAdmission 8136/58/21 2386/31/0 1 ^.a.h.a
++ 3595/56/20 225/31/0 1 ^.a.h.a
+23 allowance:408 releaseChosen 853/9/3 48/3/0 1 ^.^.j
++ 75872/22685/2913 8795/22679/0 1 ^.^.!j.*i.!c.!h.*f
+24 allowance:447 processHeld 370/3/3 8/3/0 0 q
++ 210/3/3 9/3/0 0 q
+25 audio:69 oweAudio 3380/52/23 294/31/1 0 c.e
++ 2768/52/23 282/31/1 0 c.e
+26 audio:100 claimAudio 218581/12410/11696 164201/12284/0 32 ^.*r.c
+27 audio:121 OwedAudio 58670/11586/11586 31611/11586/0 1 *r
+28 audio:140 UnsavedAudio 1625/19/13 58/11/0 12 ^.c.e
++ 1776/19/13 58/11/0 12 ^.c.e
+29 audio:160 OwnsPieces 1557/11/11 43/11/0 1 @.c.e
++ 1259/11/11 133/11/0 1 @.c.e
+30 audio:184 SettleAudio 560/5/4 31/5/0 1 c
++ 634/5/4 30/5/0 1 c
+31 audio:193 SettleAudio 5699/230/26 559/237/4 0 e
++ 5731/230/46 530/230/1 0 e
+32 audio:220 HandBackAudio 3586/56/24 304/26/1 1 c
++ 2801/56/24 305/26/1 1 c
+33 audio:236 freeAudio 1165/9/9 26/9/0 1 c.e
++ 1469/9/9 38/9/0 1 c.e
+34 audio:248 freeAudio 3103/59/24 335/26/1 0 c
++ 2838/59/24 751/26/1 0 c
+35 backfill:38 Backfill 2517/155/19 119/111/0 1 ^.s.a.c
++ 5445/155/36 161/110/0 1 ^.s.a.c
+36 close:23 closeSession 3163/43/14 26/8/0 0 e
++ 2208/43/14 19/8/0 0 e
+37 close:42 closeSession 4042/61/27 318/34/1 0 c.e
++ 3519/61/27 273/34/1 0 c.e
+38 close:59 successor 5001/63/30 361/33/1 1 *f.c
++ 4444/63/31 302/32/1 1 *f.c
+39 close:75 moveChunks 2542/8/8 41/8/0 0 c.e
++ 2302/8/8 34/8/0 0 c.e
+40 close:86 moveChunks 4550/61/27 477/34/1 0 c.e
++ 5831/69/37 673/36/3 0 c.e
+42 cohort_report:67 ReadSummaryCohort 194851/23178/11586 140708/23172/0 1 ^.*r.*r
+43 cohort_report:86 ReadSummaryCohort 34/0/0 12/0/0 1 *t
+44 cohort_report:99 UnpublishedSessions 102/2/2 25/2/0 1 n
+45 compute:182 claimWith 7514/289/68 694/240/5 5 ^.u.g.v.w.c.h.*i.e.^.a
+45.01 compute:182 claimWith 6869/100/48 594/65/1 1 ^.u.g.v.w.c.h.*i.e.^.a
+45.02 compute:182 claimWith 6499/92/41 830/65/7 1 ^.u.g.v.w.c.h.*i.e.^.a
+45.03 compute:182 claimWith 38878/99/49 787/66/1 1 ^.u.g.v.w.c.h.*i.e.^.a
+45.04 compute:182 claimWith 8431/289/68 659/248/7 5 ^.u.g.v.w.c.h.*i.^.e.^.a
+45.05 compute:182 claimWith 7397/281/73 1405/248/13 5 ^.u.g.v.p.c.h.*i.e.^.a
+45.06 compute:182 claimWith 7079/279/67 484/243/5 5 ^.u.g.v.p.c.h.*i.^.e.^.a
+46 compute:206 Heartbeat 902/5/5 15/5/0 0 a
++ 1135/5/5 17/5/0 0 a
+47 compute:240 Authorize 2216/52/51 49/5/0 0 c.u
++ 390/1/1 30/1/0 0 u
+48 compute:249 Authorize 1485/9/8 42/6/0 0 c
++ 1001/1/1 91/1/0 0 u
+49 compute:267 checkedGrant 811/6/6 47/6/0 0 c
++ 77/1/1 87/1/0 0 u
+49.01 compute:267 checkedGrant 635/6/4 60/6/0 0 c.x
++ 93/2/0 40/2/0 0 x
+50 compute:285 Release 357/1/1 18/1/0 0 u
++ 324/1/1 18/1/0 0 u
+51 compute:303 DeferAuthorizedGPU 899/2/0 64/2/0 0 x
++ 344/2/0 28/2/0 0 x
+52 compute:319 FailGPU 975/5/5 29/5/0 0 a
++ 1172/5/5 43/5/0 0 a
+53 compute:341 SettlementState 616/5/5 12/5/0 0 a
++ 797/5/5 13/5/0 0 a
+54 cover:97 expiredCopies 2856/35/21 74/29/0 0 ^.c.e
++ 203474/32920/14244 51357/32498/0 0 ^.!d.!e
+55 cover:139 pickCovered 3761/35/21 110/29/0 0 ^.c.e
++ 230326/34376/14252 56278/34370/0 208 ^.!d.!e.*i.*f.y.h
+56 cover:207 releaseCoveredOnce 43/0/0 2/0/0 1 -
++ 16/0/0 2/0/0 1 -
+57 cover:214 releaseCoveredOnce 382/3/3 9/3/0 0 q
++ 228/3/3 10/3/0 0 q
+58 cover:231 releaseCoveredOnce 927/5/5 29/5/0 0 @.a
++ 1327/5/5 56/5/0 0 @.a
+59 cover:247 releaseCoveredOnce 4042/10/5 4340/10/0 0 @.a.a
++ 1137/10/5 96/10/0 0 @.a.a
+60 cover:280 CoverDue 2361781/115498/43359 157272/114468/0 100 ^.!d.!c.!e.*i.*f.y
+61 custody:98 CustodyCounts 310613/5493/5480 7638/5408/0 1 ^.!z.^.^.^.^.^
+62 custody:117 CustodyCounts 358603/4908/2786 7780/4905/0 1 ^.!m.^.^.^.^.!e.*f.*i
+63 device_match:57 markInitialization 2770/10/4 291/4/0 0 ^.e.a
++ 862/10/4 26/4/0 0 ^.e.a
+64 device_match:62 markInitialization 428/2/2 20/2/0 0 m
++ 301/2/2 19/2/0 0 m
+65 device_match:81 ReopenHidden 77250/10626/10623 9063/10623/0 0 ^.!n
+66 device_match:97 endLost 3594/61/30 344/31/1 0 c
++ 2801/61/30 2404/45/15 0 c
+67 engine_seal:61 sealEpoch 6134/17/15 73/5/0 0 -
++ 5960/18/16 75/5/0 0 -
+68 engine_seal:68 sealEpoch 2483/8/7 51/6/0 0 c
++ 5862/167/167 408/167/0 0 !d
+69 engine_seal:75 sealEpoch 3189/26/25 28/9/0 1 j.d.*f
++ 690/6/6 26/6/0 1 j
+69.01 engine_seal:75 sealEpoch 34/0/0 7/0/0 1 *f
++ 35/0/0 7/0/0 1 *f
+70 engine_seal:100 registerReceipt 2459/89/27 29/4/0 0 -
++ 4728/89/27 30/4/0 0 -
+71 engine_seal:105 registerReceipt 975/53/8 14/4/0 1 A
++ 955/53/8 14/4/0 1 A
+72 engine_seal:116 SealedReceipts 756/6/6 29/6/0 3 A
++ 11360/105/98 67/105/0 100 s
+73 evidence:29 Evidence 1344/12/9 57/9/0 1 ^.a.c.*i.*f.*i
++ 1284/12/9 55/9/0 1 ^.a.c.*i.*f.*i
+74 external_upload:35 completeExternalManifest 528/4/4 11/4/0 1 A
++ 482/4/4 11/4/0 1 A
+75 external_upload:56 completeExternalManifest 5517/92/19 71/7/0 0 -
++ 5884/93/20 131/7/0 0 -
+76 external_upload:73 completeExternalManifest 2235/40/19 64/18/0 0 A
++ 2183/37/17 101/18/0 0 A
+77 external_upload:77 completeExternalManifest 450/1/1 8/1/0 0 *B
++ 478/1/1 8/1/0 0 *B
+78 external_upload:85 stagedManifest 159/7/1 12/1/0 0 ^.*B
++ 176/7/1 13/1/0 0 ^.*B
+79 external_upload:104 validateManifestFences 17/0/0 2/0/0 1 -
++ 15/0/0 3/0/0 1 -
+80 external_upload:148 replayKeys 1519/12/11 33/10/0 0 A.c.*f
++ 26197/4226/224 4099/4222/0 0 A.!c.*f
+81 handover:37 HandoverGPU 1529/5/5 36/5/0 0 a
++ 3127/5/5 32/5/0 0 a
+82 handover:84 HandoverSoniox 386/2/0 28/2/0 0 x
++ 453/2/0 29/2/0 0 x
+83 handover:118 Reopenable 651/5/5 17/5/0 1 a
++ 786/5/5 18/5/0 1 a
+84 handover:128 checkedReopenable 741/5/5 27/5/0 0 a
++ 863/5/5 30/5/0 0 a
+85 handover:142 ReopenableUpload 7688/27/26 91/27/0 0 C
++ 3124/26/25 60/26/0 0 C
+86 handover:192 reopen 1044/5/5 48/5/0 0 a
++ 1155/5/5 42/5/0 0 a
+87 original:51 lookupUpload 896/9/8 19/9/0 1 *b.h.A
++ 958/9/8 22/9/0 1 *b.h.A
+88 pieces:131 Pieces 3371/133/23 210/130/0 12 ^.d.^.e.e.^.c.a.c
++ 5552/137/42 235/128/0 12 ^.d.^.e.e.^.c.a.c
+91 publication:26 PublicationTargets 605493/17424/15298 48254/17418/0 32 ^.!m.!n.!o.#.*l.!e.*i.*f/620
+92 publication:52 readSession 1714/12/12 32/12/0 1 c.e
++ 1547/12/12 25/12/0 1 c.e
+92.01 publication:52 readSession 1543/13/12 32/13/0 1 c.e
++ 2093/13/12 68/13/0 1 c.e
+93 publication:86 RecordFinished 957/4/4 28/4/0 0 c
++ 2801/4/4 21/4/0 0 c
+94 publication:128 Publish 3343/56/24 145/23/0 0 c
++ 2887/58/25 335/26/1 0 c
+95 publication:141 initialize 1256/30/8 44/24/0 1 e.e.^.e
++ 1163/30/8 47/24/0 1 e.e.^.e
+96 publication:222 lockInitialization 19/0/0 2/0/0 1 -
++ 20/0/0 8/0/0 1 -
+97 publication:225 lockInitialization 1006/6/5 31/4/0 1 *i.c.*f
++ 811/6/5 25/4/0 1 *i.c.*f
+98 publication:242 clearInitialization 759/5/4 41/2/0 0 m
++ 798/5/4 16/2/0 0 m
+99 publication:274 initializeTarget 2855/54/22 1613/25/1 0 c
++ 2766/54/22 721/25/1 0 c
+100 publication:287 deviceNotice 34/0/0 7/0/0 1 *f
++ 30/0/0 6/0/0 1 *f
+101 publication:305 deleteInitialization 1915/75/18 40/7/0 0 -
++ 2450/76/19 64/7/0 0 -
+102 publication:320 lockPublication 834/6/5 20/4/0 1 c
++ 1009/6/5 20/4/0 1 c
+103 publication:337 publishable 1209/16/8 34/16/0 12 e.e
++ 1630/16/8 28/16/0 12 e.e
+104 publication:412 flush 3261/56/24 267/26/1 0 c
++ 2764/56/24 332/26/1 0 c
+105 publication:455 discardEmpty 669/7/5 23/5/0 1 c
++ 1251/7/5 102/5/0 1 c
+106 publication:478 discardEmpty 3291/58/27 357/28/1 0 c
++ 2562/58/27 639/40/12 0 c
+107 publication:486 markSessionDeleted 7304/82/46 504/26/1 0 c
++ 6087/59/25 468/26/1 0 c
+108 publication:493 markSessionDeleted 1459/8/8 23/8/0 0 e
++ 1464/8/8 21/8/0 0 e
+109 recorded:84 recordedSeconds 3096/37/22 61/29/0 0 ^.c.e
++ 461440/34145/14229 60696/34139/0 208 ^.!d.!e.*i.*f.y.h
+111 recover:121 CollectRecovery 1972/84/24 20/0/0 1 -
+112 recover:128 CollectRecovery 2154/100/100 112/100/0 0 -
+113 recover:166 readRecovery 849/5/5 79/5/0 0 a
++ 840/5/5 61/5/0 0 a
+114 recover:226 recoverPiece 542/6/5 26/6/0 1 h
++ 855/6/5 29/6/0 1 h
+115 recover:231 recoverPiece 1310/5/5 83/5/0 0 a
++ 2144/5/5 893/5/0 0 a
+116 release_settled:59 releaseFitting 3455/29/21 99/29/0 1 c.e
++ 552470/6124/6124 85798/6124/0 1 !j.!k.c.h.*i.*f.y
+117 release_settled:85 releaseCompared 380/0/0 16/0/0 0 @
++ 376/0/0 17/0/0 0 @
+118 release_settled:91 releaseCompared 725/9/3 51/3/0 1 ^.^.j
++ 5412/67/26 112/58/0 1 ^.^.a
+119 release_settled:106 withLeft 1954/38/14 45/38/0 0 a
++ 284096/13083/13083 28899/13083/0 0 !a
+120 reopen_expired:44 Replaced 876/5/5 17/5/0 0 a
++ 1151/5/5 17/5/0 0 a
+121 reopen_expired:64 CloseCopyGone 335/1/1 10/1/0 0 u
++ 289/1/1 12/1/0 0 u
+122 reopen_expired:77 CloseCopyGone 3734/38/14 75/38/0 0 a
++ 362782/13083/13083 26138/13083/0 0 !a
+123 reopen_expired:108 reopenExpired 993/5/5 49/5/0 0 a
++ 1103/5/5 53/5/0 0 a
+124 repeat:74 RepeatReceipt 1334/67/12 55/64/0 12 ^.A.@.a
++ 3826/67/30 63/64/0 12 ^.A.@.a
+125 repeat:101 RepeatCandidates 2662/28/21 48/12/0 0 ^.d.e
++ 5431/29/22 175/12/0 0 ^.d.e
+126 repeat:131 heldRepeats 3477/44/22 109/41/0 12 ^.c.e.*i.*f
++ 4525/124/31 202/118/0 12 ^.a.c.*i.*f
+127 repeat:146 heldRepeats 962/7/7 26/7/0 1 a
++ 833/9/6 19/6/0 1 a
+128 repeat_charge:22 takeRecordingRead 4783/28/14 168/9/0 0 -
++ 4545/28/14 158/9/0 0 -
+129 repeat_charge:51 resolveSpeech 1757/44/14 43/38/0 0 ^.a
++ 382589/13089/13083 48983/13083/0 0 ^.!a
+130 repeat_charge:141 decideSpeech 2303/38/14 60/38/0 0 a
++ 150449/13083/13083 28209/13083/0 0 !a
+131 repeat_charge:147 decideSpeech 1052/5/5 20/5/0 0 a
++ 1036/5/5 22/5/0 0 a
+132 repeat_charge:158 decideSpeech 1742/31/12 57/15/0 0 q
++ 1445/31/12 53/15/0 0 q
+133 resend:72 RecordVendorJob 293/1/0 9/1/0 0 x
++ 1401/1/0 168/1/0 0 x
+134 resend:93 FailVendor 450/2/0 40/2/0 0 x
++ 370/2/0 33/2/0 0 x
+135 resend:104 FailVendor 415/2/0 37/2/0 0 x
++ 405/2/0 53/2/0 0 x
+136 resend:157 ExpireAuthorized 500/4/0 65/1/0 0 ^.x
+137 retention:54 seedRecording 591/4/4 20/4/0 0 c
++ 631/6/5 16/4/0 0 c
+138 retention:77 seedRecording 4668/42/12 84/5/0 0 -
++ 8880/42/12 126/5/0 0 -
+139 retention:122 UnseededRecordings 3573088/131218/78060 216723/131212/0 0 ^.*r.!e.!y
+140 retention:141 SeedRecording 21/0/0 3/0/0 1 -
++ 19/0/0 3/0/0 1 -
+141 retention:148 SeedRecording 550/4/4 13/4/0 1 c
++ 653/4/4 14/4/0 1 c
+142 retention:202 changeRetention 4509/22/12 83/9/0 0 -
++ 4289/22/12 136/9/0 0 -
+143 retention:217 changeRetention 307/3/3 17/3/0 1 D
++ 202/3/3 17/3/0 1 D
+144 retention:236 CheckRetentionUndo 1138/5/4 64/3/0 1 y
++ 536/5/4 12/3/0 1 y
+145 retention:247 undoRetention 210/3/3 11/3/0 0 y
++ 190/3/3 8/3/0 0 y
+146 retention:277 undoRetention 360/3/3 12/3/0 0 y
++ 353/3/3 12/3/0 0 y
+147 retention:283 undoRetention 441/3/3 14/3/0 0 D
++ 478/3/3 9/3/0 0 D
+148 retention:308 lockOwner 15/0/0 3/0/0 1 -
++ 16/0/0 3/0/0 1 -
+149 retention:318 lockOwner 1818/70/17 16/4/0 0 -
++ 1759/70/17 20/4/0 0 -
+150 retention:321 lockOwner 573/6/5 20/6/0 1 h
++ 542/6/5 36/6/0 1 h
+151 retention:325 lockOwner 76/0/0 7/0/0 1 *i
++ 36/0/0 7/0/0 1 *i
+151.01 retention:325 lockOwner 38/0/0 7/0/0 1 *i
++ 154/0/0 8/0/0 1 *i
+151.02 retention:325 lockOwner 31/0/0 6/0/0 1 *i
++ 88/0/0 6/0/0 1 *i
+152 retry_upload:125 commitRetry 2881/99/23 117/23/0 0 a
++ 2919/97/22 98/23/0 0 a
+153 retry_upload:136 retryManifest 3946/194/28 267/185/0 12 ^.c.A.e.*b.*i.!e.*i.*f
++ 9980/263/42 366/254/0 12 ^.A.a.c.*b.*i.!e.*i.*f
+154 routes:111 RouteDepths 3481139/245945/237985 367969/228150/221700 3 ^.!j.p.h.c.*i
+155 settle:25 RecordVendorReceipt 331/1/0 9/1/0 0 x
++ 359/1/0 10/1/0 0 x
+156 settle:51 ReplayVendorReceipt 26/1/0 11/1/0 0 x
+157 settle:66 ReplayVendorReceipt 1278/7/6 16/5/0 0 a
++ 2366/5/5 160/5/0 0 a
+158 settle:93 purgeRevokedJournal 644/5/5 14/5/0 1 a
++ 663/5/5 10/5/0 1 a
+159 settle:105 purgeRevokedJournal 5164/100/24 106/24/0 0 a
++ 2811/98/23 97/24/0 0 a
+162 settle:217 settle 8321/137/42 1135/71/16 0 c.a
++ 7184/138/42 1070/54/1 0 c.a
+163 settle:250 recordSpeech 5604/28/15 94/9/0 0 @
++ 5229/28/15 93/9/0 0 @
+164 settle:267 OwnerSpeech 624/6/5 15/4/0 0 q
++ 499/6/5 10/4/0 0 q
+165 settle:297 meterOwner 2473/42/20 39/13/0 0 -
++ 2606/42/20 59/13/0 0 -
+166 soniox_staging:17 RecordSonioxStaging 1355/17/12 40/6/0 0 -
+167 soniox_staging:24 ForgetSonioxStaging 468/1/1 7/1/0 0 *E
+168 soniox_staging:32 DueSonioxStaging 434/1/1 20/1/0 0 *E
+169 status:72 Status 5355/126/37 169/126/0 12 C.c.h
++ 4266/125/36 139/125/0 12 C.c.h
+170 status:208 Finished 4216/115/37 149/115/0 12 @.C.h.d
++ 4127/114/36 158/114/0 12 @.C.h.d
+171 store:97 Migrate 35/0/0 4/0/0 1 -
+173 store:116 Ready 20/0/0 4/0/0 0 -
+174 store:134 checkSchema 218/1/1 8/1/0 1 *F
+175 store:140 checkSchema 927/32/10 16/3/0 0 -
+177 summary:73 SummaryTargets 692/6/5 23/1/0 0 G
+179 summary:139 Summarize 2937/56/24 285/26/1 0 c
++ 2619/56/24 367/26/1 0 c
+180 summary:143 Summarize 3404/59/24 334/26/1 0 c
++ 3169/59/24 327/26/1 0 c
+181 vendor_deletion:41 CheckVendorDeletion 1481/23/11 38/10/0 1 ^.a.c.*f
++ 2494/23/11 186/10/0 1 ^.a.c.*f
+181.01 vendor_deletion:41 CheckVendorDeletion 4242/101/34 107/90/0 12 C.^.c.*f
++ 4744/100/33 133/89/0 12 C.^.c.*f
+182 vendor_deletion:121 RefuseVendor 937/5/5 33/5/0 0 a
++ 1005/5/5 34/5/0 0 a
+183 vendor_deletion:152 checkCancelledReceipt 779/6/6 15/6/0 1 A
++ 16238/688/688 787/688/0 1 !s
+184 claim:190 selectCandidate 4504/51/26 134/45/0 1 H.I.^.J.@.^.K.L.M.N.@.L
+185 claim:193 selectCandidate 890/7/6 26/7/0 1 L
++ 2312/7/6 104/7/0 1 L
+186 claim:210 lockCandidate 18/0/0 3/0/0 1 -
++ 23/0/0 3/0/0 1 -
+187 claim:226 postpone 4184/46/28 103/27/0 0 L
++ 3269/41/23 95/25/0 0 L
+188 claim:236 deferTenant 1895/36/20 38/18/0 0 h
++ 2228/36/20 49/18/0 0 h
+189 claim:246 requeueParked 3493/47/26 144/27/0 0 L
++ 3130/42/22 94/25/0 0 L
+190 claim:257 reblock 7725/47/26 512/27/0 0 L
++ 2577/42/22 141/25/0 0 L
+191 claim:271 lease 4905/60/28 123/29/0 1 h.L
++ 3926/55/24 143/26/0 1 h.L
+192 claim:326 renew 962/7/6 13/5/0 0 L
++ 1038/6/5 14/5/0 0 L
+193 drain:107 releaseClaims 937/4/4 31/4/0 0 @.L
+194 enqueue_tx:31 EnqueueBatchTx 1545/70/17 20/4/0 0 -
++ 2015/70/17 25/4/0 0 -
+195 enqueue_tx:34 EnqueueBatchTx 11595/7/5 262/5/0 1 h
++ 717/7/5 25/5/0 1 h
+196 enqueue_tx:57 requireAdmissionLock 172/0/0 45/0/0 1 @
++ 159/0/0 42/0/0 1 @
+197 enqueue_tx:65 requireAdmissionLock 41/0/0 7/0/0 1 *O
++ 32/0/0 7/0/0 1 *O
+198 enqueue_tx:80 insertBatchJob 447/4/4 10/4/0 1 h
++ 498/4/4 14/4/0 1 h
+199 enqueue_tx:86 insertBatchJob 657/5/5 16/5/0 1 L
++ 1209/5/5 24/5/0 1 L
+200 entitlement:55 enqueuePaid 1594/70/17 18/4/0 0 -
++ 1672/70/17 20/4/0 0 -
+201 entitlement:60 enqueuePaid 364/5/4 21/5/0 1 h
++ 346/5/4 20/5/0 1 h
+202 entitlement:67 enqueuePaid 637/5/5 18/5/0 1 L
++ 702/5/5 15/5/0 1 L
+203 entitlement:116 ObserveEntitlement 2863/46/27 37/17/0 0 -
++ 2561/46/27 40/17/0 0 -
+204 entitlement:125 ObserveEntitlement 1186/2/0 37/2/0 1 P.*Q
++ 1612/2/0 78/2/0 1 P.*Q
+205 entitlement:155 CheckEntitlements 619/3/1 34/3/0 0 P.R.*Q
+206 entitlement:166 CheckEntitlements 380/1/1 23/1/0 0 S
+207 entitlement:196 restoreTimedHolds 284/1/0 14/1/0 0 P
+208 entitlement:221 AuthorizeTimedFunding 304/1/0 13/1/0 0 R
++ 367/1/0 14/1/0 0 R
+209 external:53 SettleExternal 677/5/5 12/5/0 0 L
++ 716/5/5 14/5/0 0 L
+210 external_filter:103 claimWithinAudioCeiling 6936154/812236/60613 415755/812219/0 0 !H.I.^.!J.^.!K.!L.M.!N
+211 guard:69 Guard 9397/481/87 109/10/0 1 -
++ 10768/481/87 118/10/0 1 -
+212 migrate:65 migrate 35/0/0 3/0/0 1 -
+214 migrate:84 applyMigration 225/1/1 7/1/0 1 *T
+216 migrate:97 applyMigration 994/32/10 15/3/0 0 -
+217 migrate:112 Ready 135/1/1 6/1/0 6 *T
+218 run:110 transition 1022/5/5 23/5/0 0 L
++ 1079/5/5 19/5/0 0 L
+218.01 run:110 transition 1802/5/5 24/5/0 0 L
++ 1160/5/5 28/5/0 0 L
+218.02 run:110 transition 1007/5/5 13/5/0 0 L
++ 974/5/5 16/5/0 0 L
+218.03 run:110 transition 809/5/5 16/5/0 0 L
++ 1048/5/5 17/5/0 0 L
+218.04 run:110 transition 963/5/5 16/5/0 0 L
++ 1035/5/5 16/5/0 0 L
+218.05 run:110 transition 850/5/5 18/5/0 0 L
++ 1457/5/5 33/5/0 0 L
+218.06 run:110 transition 956/5/5 34/5/0 0 L
++ 3095/5/5 19/5/0 0 L
+218.07 run:110 transition 2926/5/5 15/5/0 0 L
++ 1004/5/5 19/5/0 0 L
+218.08 run:110 transition 932/5/5 16/5/0 0 L
++ 967/5/5 15/5/0 0 L
+219 run:233 hold 1342/5/5 23/5/0 0 L
++ 1241/5/5 25/5/0 0 L
+220 scope:44 withTenant 81/0/0 2/0/0 1 -
++ 15/0/0 3/0/0 1 -
+221 scope:46 withTenant 6361/218/63 59/0/0 1 -
++ 6087/218/63 113/0/0 1 -
+222 scope:68 unlock 34/0/0 2/0/0 1 -
+223 scope:89 Subject 18/0/0 3/0/0 1 -
+224 scope:99 TrySubject 15/0/0 3/0/0 1 -
+225 scope:114 Get 709/5/5 16/5/0 1 L
++ 687/5/5 14/5/0 1 L
+226 scope:120 Active 841/9/3 48/3/0 0 ^.U
++ 303/9/3 17/3/0 0 ^.U
+227 scope:201 insert 7937/276/41 269/26/1 1 -
++ 7609/276/41 394/26/1 1 -
+228 scope:205 insert 706/5/5 19/5/0 1 L
++ 694/5/5 15/5/0 1 L
+229 scope:277 Activate 925/5/5 17/5/0 0 L
++ 886/5/5 16/5/0 0 L
+230 scope:293 CancelInitialization 991/5/5 16/5/0 0 L
++ 1549/5/5 59/5/0 0 L
+231 scope:307 EraseQueue 529762/275916/274124 356683/274060/273788 1 -
++ 1207502/491253/290003 449632/475440/270531 1 -
+232 scope:320 Erase 550176/275893/274106 369005/274066/273788 1 -
++ 1105931/477739/290016 466399/475479/270531 1 -
+233 scope:330 Erase 421/1/1 12/1/0 0 *O
++ 750/1/1 12/1/0 0 *O
+234 store:168 Get 692/5/5 91/5/0 1 L
++ 837/5/5 14/5/0 1 L
+235 store:173 Parked 23/2/0 7/2/0 0 V
++ 25/2/0 9/2/0 0 V
+236 store:217 nextDue 1231/16/12 23/7/0 1 W.W
+237 store:243 Redrive 506/2/0 27/2/0 0 V
++ 511/2/0 13/2/0 0 V
+238 store:275 WaitingOnCustomer 629/6/1 48/3/0 1 *Q.^.P.R
+239 store:289 Stats 591919/273843/273825 368598/273843/273728 3 ^.*X.*Q.^.P.R
+240 store:339 stranded 3033244/29234/29164 176228/29229/0 1 !W.@
+241 install_schema:73 reconcile 40/0/0 3/0/0 1 -
+244 leader:50 Acquire 39/0/0 3/0/0 1 -
+242 install_schema:90 reconcile 216/1/1 8/1/0 1 *T
+243 install_schema:111 applyFile 807/32/9 19/3/0 0 -
+242.01 install_schema:90 reconcile 357/1/1 7/1/0 1 *F
+243.01 install_schema:111 applyFile 846/32/9 19/3/0 0 -
+305 external_staging:31 purgeExternalStaging 233/12/2 42/1/0 0 ^.Y
+306 external_staging:54 purgePart 398/1/1 13/1/0 0 *B
++ 368/1/1 9/1/0 0 *B
+307 external_staging:62 purgePart 812/6/6 16/6/0 1 a
++ 994/6/6 17/6/0 1 a
+308 external_staging:73 purgePart 546/1/1 57/1/0 0 *B
++ 719/1/1 11/1/0 0 *B
+309 external_staging:77 purgePart 886/4/4 22/4/0 0 A
++ 1062/4/4 24/4/0 0 A
+319 purge:100 purgeDeleted 158/4/1 13/1/0 0 ^.*f
+320 purge:147 verify 478/1/1 12/1/0 0 *f
++ 617/1/1 14/1/0 0 *f
+321 purge:151 verify 517/1/1 13/1/0 0 *f
++ 581/1/1 13/1/0 0 *f
+322 purge:163 purgeRefusedStaging 486/5/4 10/1/0 0 Z
+323 purge:180 purgeRefusedStaging 4626/100/24 97/24/0 0 a
++ 5692/98/23 107/24/0 0 a
+324 purge:195 purgeRefusedStaging 4273/114/34 108/23/0 0 a
++ 3728/100/23 98/23/0 0 a
+325 purge:215 tryOwner 16/0/0 2/0/0 1 -
++ 18/0/0 2/0/0 1 -
+326 purge:226 runPurge 339/1/1 8/1/0 0 *f
++ 439/1/1 9/1/0 0 *f
+327 purge:237 runPurge 1176/9/6 89/9/0 1 0.0
++ 1788/11/11 78/11/0 1 0.c.D
+328 purge:256 runPurge 517/1/1 9/1/0 0 *f
++ 498/1/1 7/1/0 0 *f
+329 purge:273 discardProvisional 1804/19/13 63/16/0 0 ^.0.0
++ 1525/14/11 37/11/0 0 ^.0.c.D
+330 purge:315 fencePurge 7342/65/30 193/33/0 0 0.m
++ 6634/61/27 421/29/1 0 0.m.D
+331 purge:320 fencePurge 546/1/1 34/1/0 0 *f
++ 1525/1/1 214/1/0 0 *f
+332 purge:331 fencePurge 1410/6/6 36/6/0 0 A
++ 501/1/1 28/1/0 0 *B
+333 purge:398 purgeObjects 3919/38/27 61/30/0 12 ^.0.0.e.e
++ 2795/32/25 56/24/0 12 ^.0.c.D.e.e
+334 purge:416 purgeObjects 3822/47/26 249/29/0 0 A.a.c
++ 16634/729/708 3372/711/1 0 a.c.!s
+335 purge:423 purgeObjects 2138/55/9 71/12/0 0 a.q
++ 2343/55/9 75/12/0 0 a.q
+336 purge:437 finishPurge 28729/22/17 438/19/0 0 0.0
++ 13647/16/14 145/13/0 0 0.c.D
+337 purge:440 finishPurge 521/3/3 13/3/0 0 y
++ 834/3/3 44/3/0 0 y
+338 purge:444 finishPurge 2279/74/14 32/74/0 0 a
++ 720381/69363/17289 26177/69363/0 0 !a
+339 purge:447 finishPurge 3054/17/9 97/12/0 0 A
++ 27283/9025/690 9753/9022/0 0 !s
+340 purge:450 finishPurge 2450/9/7 47/6/0 0 1
++ 1910/9/7 59/6/0 0 1
+341 purge:453 finishPurge 463/1/1 10/1/0 0 *f
++ 380/1/1 8/1/0 0 *f
+342 purge:457 finishPurge 453/1/1 8/1/0 0 *f
++ 434/1/1 7/1/0 0 *f
+343 purge_backlog:80 Backlog 726/8/4 39/3/0 0 ^.*f.^.Z.*B.*i
+344 refresh:47 Refresh 1232/4/2 23/3/0 1 *2
+345 refresh:61 refreshSlice 7023400/122640/63820 133270/122298/0 22079 ~.j.3.4.*l.a/976
+312 original:42 purgeOriginals 911/6/6 23/6/0 1 A
++ 135542/688/688 38687/688/0 1 !s
+315 publication:95 PublicationPage 101663/3857/572 2666/3340/0 403 ^.d.5.5.n.e.h.e.*i.*f.^.^
++ 109491/3780/784 3514/3774/0 372 ^.d.5.5.n.h.e.*i.*f.^.^
+346 refresh:196 PublicationTargets 2741856/44334/18424 106122/44328/0 32 ^.!m.!n.!o.e.#.*l.!e.6.*i/628
+347 refresh:206 PublicationRefused 3561/5/5 754/5/0 1 *i.c.*f
++ 1120/7/6 60/5/0 1 *i.c.*f
+353 store:126 Apply 10/0/0 1/0/0 1 -
++ 15/0/0 3/0/0 1 -
+354 store:129 Apply 2025/15/8 37/6/0 0 -
++ 2584/15/10 77/5/0 0 -
+355 store:134 Apply 586/1/1 70/1/0 0 *i
++ 1170/1/1 18/1/0 0 *i
+356 store:140 Apply 4827/48/22 57/45/0 0 a
++ 2182510/20141/20139 64450/20138/0 0 !a
+357 store:164 liftDuties 1599/1/1 12/1/0 0 *f
++ 534/1/1 7/1/0 0 *f
+358 store:167 liftDuties 352/2/0 15/2/0 0 3
++ 343/2/0 19/2/0 0 3
+359 store:179 fenceChunks 1033/3/3 50/3/0 0 j
++ 1455039/256328/9472 169187/269315/589 0 !j.!a
+360 store:198 fenceChunks 3630/44/20 106/44/0 0 a.c
++ 2359789/21148/21148 201107/21148/0 0 !a.!d
+361 store:205 fenceChunks 8675/727/49 1084/765/12 0 a
++ 3593968/940562/44537 1445256/962984/6205 0 !a
+362 withheld:44 purgeWithheldText 489/4/1 49/1/0 0 ^.*i
+363 withheld:59 purgeWithheldText 424/1/1 7/1/0 0 *i
++ 1450/1/1 12/1/0 0 *i
+364 withheld:65 purgeWithheldText 449/1/1 10/1/0 0 *i
++ 630/1/1 9/1/0 0 *i
+304 erase:224 waitPurgeSQL 381/1/1 7/1/0 0 *f
++ 422/1/1 11/1/0 0 *f
+304.01 erase:224 waitStagingSQL 836506/36332/31117 147/145/0 0 Z
++ 4081/145/145 59/145/0 0 Z
+304.02 erase:224 waitPartSQL 339/1/1 23/1/0 0 *B
++ 374/1/1 12/1/0 0 *B
+304.03 erase:224 waitTextSQL 445/1/1 11/1/0 0 *i
++ 517/1/1 13/1/0 0 *i
+89 promotion:41 PromotionTargets 34/1/0 19/1/0 0 7
+90 promotion:69 PromoteFinished 317/1/0 25/1/0 0 7
++ 332/1/0 24/1/0 0 7
+90.01 promotion:81 publicationFilter 4394/49/31 56/14/0 1 c.e
++ 9186/48/22 43/13/0 1 c.e
+103.01 publication:337 publishable 1329/18/9 40/18/0 12 e.e
++ 1091/16/8 35/16/0 12 e.e
+160 settle:184 settle 585/1/0 28/1/0 0 x
++ 343/1/0 25/1/0 0 x
+161 settle:187 settle 674/7/6 14/5/0 1 a
++ 1026/7/7 19/7/0 1 a
+176 summary:55 reopenSummary 3376/58/22 139/35/0 0 c.c
++ 1328/4/4 31/4/0 0 c
+178 summary:102 Summarize 596/10/5 69/8/0 1 c.c
++ 606/8/4 31/8/0 1 c.c
+178.01 summary:114 Summarize 3592/55/22 283/24/0 0 c
++ 2199/51/19 95/21/0 0 c

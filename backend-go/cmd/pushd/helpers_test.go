@@ -100,7 +100,7 @@ const ioTimeout = 30 * time.Second
 
 func testConfig() config {
 	return config{
-		mode: modeShadow, maxSessions: 1000, maxFrameBytes: 4 << 20, receiveTimeout: time.Minute,
+		mode: modeShadow, maxSessions: 1000, maxFrameBytes: 16 << 20, receiveTimeout: time.Minute,
 		drainTimeout: 2 * time.Second,
 	}
 }

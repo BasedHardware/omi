@@ -330,7 +330,7 @@ type AccountPlan struct {
 // ObserveAccountPlan resolves a users document at now. A plan without a paid
 // period is Basic, and only then does the new-free grant apply.
 func ObserveAccountPlan(user map[string]any, now time.Time) (AccountPlan, error) {
-	sub, err := ParseSubscription(user, false)
+	sub, err := EffectiveSubscription(user, now, false)
 	if err != nil {
 		return AccountPlan{}, err
 	}
@@ -342,4 +342,47 @@ func ObserveAccountPlan(user map[string]any, now time.Time) (AccountPlan, error)
 		return AccountPlan{ID: id, PaidUntil: *sub.End}, nil
 	}
 	return AccountPlan{ID: Basic, NewFree: user["new_free_transcription_grant"] == true}, nil
+}
+
+// EffectiveSubscription applies config/subscription_promo.py before the final
+// period check. A commercial row without an end suppresses the promo even
+// though ValidPlan subsequently falls back to Basic.
+func EffectiveSubscription(user map[string]any, now time.Time, retirePro bool) (Subscription, error) {
+	sub, err := ParseSubscription(user, retirePro)
+	if err != nil || (sub.Plan != Basic && sub.Active && (sub.End == nil || !beforeNow(*sub.End, now))) {
+		return sub, err
+	}
+	promo, ok := user["subscription_promo"].(map[string]any)
+	if !ok {
+		return sub, nil
+	}
+	id, valid := parsePlan(promo, true)
+	if !valid || id == Basic || (promo["status"] != nil && promo["status"] != "active") {
+		return sub, nil
+	}
+	end, err := promoTime(promo["expires_at"])
+	if err != nil || end == 0 {
+		return sub, err
+	}
+	start, err := promoTime(promo["granted_at"])
+	if err != nil || (promo["granted_at"] != nil && start == 0) || start > now.Unix() || end <= now.Unix() {
+		return sub, err
+	}
+	return Subscription{Plan: id, Active: true, End: &end}, nil
+}
+
+func promoTime(raw any) (int64, error) {
+	var ts int64
+	switch value := raw.(type) {
+	case time.Time:
+		ts = value.Unix()
+	case int64:
+		ts = value
+	case float64:
+		if math.IsNaN(value) || math.IsInf(value, 0) || value >= float64(math.MaxInt64) {
+			return 0, ErrSubscription
+		}
+		ts = int64(value)
+	}
+	return max(ts, 0), nil
 }

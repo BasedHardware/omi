@@ -12,7 +12,7 @@ go run ./cmd/apid --dump-routes --mode=read-only > /tmp/routes.json
 
 Omit `--manifest` or use `-` to read the dump from stdin. Supply at least
 one case as a JSON array or as objects on separate lines. Paths are decoded
-and concrete. Query and header values are strings. For example
+and concrete. Query and header values are strings or nonempty arrays of strings sent in order. For example
 
 ```jsonl
 {"method":"GET","path":"/v1/apps/example","query":{"lang":"en"},"headers":{"Accept":"application/json"}}

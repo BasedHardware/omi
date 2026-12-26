@@ -1,0 +1,252 @@
+{
+  "expect_go": null,
+  "given": {
+    "clock": "2026-12-01T12:00:00Z",
+    "firestore": {
+      "users/uid-test-w1/conversations/a": {
+        "fields": {
+          "discarded": {
+            "booleanValue": false
+          },
+          "folder_id": {
+            "stringValue": "b"
+          },
+          "geolocation": {
+            "mapValue": {
+              "fields": {
+                "latitude": {
+                  "integerValue": "5"
+                }
+              }
+            }
+          },
+          "starred": {
+            "booleanValue": true
+          }
+        }
+      },
+      "users/uid-test-w1/conversations/b": {
+        "fields": {
+          "discarded": {
+            "booleanValue": true
+          },
+          "folder_id": {
+            "stringValue": "b"
+          },
+          "geolocation": {
+            "mapValue": {
+              "fields": {
+                "latitude": {
+                  "integerValue": "1"
+                }
+              }
+            }
+          },
+          "starred": {
+            "booleanValue": true
+          }
+        }
+      },
+      "users/uid-test-w1/conversations/c": {
+        "fields": {
+          "discarded": {
+            "booleanValue": false
+          },
+          "geolocation": {
+            "mapValue": {
+              "fields": {
+                "latitude": {
+                  "integerValue": "3"
+                }
+              }
+            }
+          },
+          "recording": {
+            "booleanValue": true
+          },
+          "starred": {
+            "booleanValue": true
+          }
+        }
+      },
+      "users/uid-test-w1/conversations/d": {
+        "fields": {
+          "deleted": {
+            "booleanValue": true
+          },
+          "discarded": {
+            "booleanValue": false
+          },
+          "folder_id": {
+            "stringValue": "a"
+          },
+          "starred": {
+            "booleanValue": true
+          }
+        }
+      },
+      "users/uid-test-w1/daily_summaries/a": {
+        "fields": {
+          "title": {
+            "stringValue": "A"
+          }
+        }
+      },
+      "users/uid-test-w1/daily_summaries/b": {
+        "fields": {
+          "hidden": {
+            "booleanValue": true
+          },
+          "pre_pairing_quarantined": {
+            "booleanValue": true
+          }
+        }
+      },
+      "users/uid-test-w1/daily_summaries/c": {
+        "fields": {
+          "pre_pairing_quarantined": {
+            "booleanValue": true
+          }
+        }
+      },
+      "users/uid-test-w1/folders/a": {
+        "fields": {
+          "color": {
+            "stringValue": ""
+          },
+          "icon": {
+            "nullValue": null
+          },
+          "name": {
+            "stringValue": "A"
+          },
+          "order": {
+            "integerValue": "1"
+          }
+        }
+      },
+      "users/uid-test-w1/folders/b": {
+        "fields": {
+          "color": {
+            "stringValue": "blue"
+          },
+          "icon": {
+            "stringValue": "🌻"
+          },
+          "name": {
+            "stringValue": "B"
+          },
+          "order": {
+            "integerValue": "0"
+          }
+        }
+      },
+      "users/uid-test-w1/memories/a": {
+        "fields": {
+          "x": {
+            "integerValue": "1"
+          }
+        }
+      },
+      "users/uid-test-w1/memories/b": {
+        "fields": {
+          "x": {
+            "integerValue": "2"
+          }
+        }
+      },
+      "users/uid-test-w1/memory_items/a": {
+        "fields": {
+          "status": {
+            "stringValue": "active"
+          }
+        }
+      },
+      "users/uid-test-w1/memory_items/b": {
+        "fields": {
+          "status": {
+            "stringValue": "hidden"
+          }
+        }
+      },
+      "users/uid-test-w1/people/a": {
+        "fields": {
+          "name": {
+            "stringValue": "A"
+          }
+        }
+      },
+      "users/uid-test-w1/people/b": {
+        "fields": {
+          "is_dismissed": {
+            "booleanValue": true
+          }
+        }
+      }
+    },
+    "id_seed": 7,
+    "redis": {}
+  },
+  "id": "searchtools-many",
+  "normalize": [
+    "server-timestamp-in-window"
+  ],
+  "python": {
+    "commit": "6c1e17663bfe4341b412d7a00ff0fcf877b01e82",
+    "recorder": "port-goldens/1"
+  },
+  "rules": [
+    "overview"
+  ],
+  "schema": "parity-case/v1",
+  "then": {
+    "body": {
+      "folders": [
+        {
+          "color": "blue",
+          "count": 1,
+          "icon": "🌻",
+          "id": "b",
+          "name": "B"
+        },
+        {
+          "color": "#6B7280",
+          "count": 0,
+          "icon": "folder",
+          "id": "a",
+          "name": "A"
+        }
+      ],
+      "memories": 1,
+      "people": 1,
+      "places": 2,
+      "recaps": 1,
+      "starred": 1
+    },
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 23,
+      "firestore_writes": 0,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {},
+    "headers": {
+      "content-type": "application/json"
+    },
+    "status": 200
+  },
+  "unit": "searchtools",
+  "when": {
+    "headers": [
+      [
+        "Authorization",
+        "Bearer apitest-admin-key-0123456789abcdefuid-test-w1"
+      ]
+    ],
+    "method": "GET",
+    "path": "/v1/search/overview",
+    "query": []
+  }
+}

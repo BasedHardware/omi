@@ -1,0 +1,59 @@
+{
+  "cases": [
+    {
+      "id": "wrapped-bad-year",
+      "sha256": "577affcbab27cf26d4da05350ab253b06e4cc9781269a9492943e0b89cd3eb8f"
+    },
+    {
+      "id": "wrapped-deleting",
+      "sha256": "bdbca1cb562310f423a587a15bb01a5e46294f414cda2e043600d18813e30334"
+    },
+    {
+      "id": "wrapped-done",
+      "sha256": "f1b8bd65b1af543d2214f9c9bac3e7d66d6e1f23da6d10dc6533999deed86c79"
+    },
+    {
+      "id": "wrapped-empty",
+      "sha256": "beeb9e2ab00023f7150c281bad507ed27c0ae3d428f2d384cf735c2c3cef8b3f"
+    },
+    {
+      "id": "wrapped-error",
+      "sha256": "924fefe944b078a39532b9eb201273d252deec6a1c3708f90b27efbfc9013fdb"
+    },
+    {
+      "id": "wrapped-malformed",
+      "sha256": "7cf5619bada8bde121a32367130c2186846303f9c8e0544bf5c3b6ea1acaf438"
+    },
+    {
+      "id": "wrapped-many",
+      "sha256": "d28588ddbcb9080cd44c2e351795fa74a01c712c529e0b3252b9dbd9579e079e"
+    },
+    {
+      "id": "wrapped-no-auth",
+      "sha256": "27795d59bcd43b2f751340e9066043846429712a605c55c230a55c1ce68f3f17"
+    },
+    {
+      "id": "wrapped-other",
+      "sha256": "e3ad63cb45f6fe1f582ceea43a467d2238484f4413814249adad2a2cef43ab85"
+    },
+    {
+      "id": "wrapped-processing",
+      "sha256": "f5804c71449bac02d57c87d53548123c27614c42895301af2bb769fd28b5da1f"
+    },
+    {
+      "id": "wrapped-wrong-year",
+      "sha256": "0e36dfaca6498ecc53fcf48fce93377d1800bf938d072b96b2672d6af3f3f318"
+    }
+  ],
+  "python": {
+    "commit": "1867b4a082717ff1efab715ed444af1dbacb845a",
+    "recorder": "port-goldens/1"
+  },
+  "python_sources": {
+    "backend/database/wrapped.py": "a2e981bc025fbd0690312a0499691a95a950a0bd58b3a2afe1f5cefb95c570fa",
+    "backend/routers/wrapped.py": "1aeb63f785789ecd2790850899c42166b5937bf8875763e4bcbaafc7f87c8538",
+    "backend/utils/other/endpoints.py": "3ada8bdfe77e72b46fa1225b948ee4fa79d520902ebf79c1310fb9ff801d91f0"
+  },
+  "schema": "parity-manifest/v1",
+  "unit": "wrapped"
+}

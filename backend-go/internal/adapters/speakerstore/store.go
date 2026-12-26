@@ -9,6 +9,7 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/api/speakers"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/pyvalue"
 )
 
 type fields = map[string]any
@@ -18,12 +19,15 @@ const conversations = "conversations"
 // Store owns speaker metadata under one fenced user subtree.
 type Store struct {
 	docs             *docstore.Store
+	Visible          func(map[string]any, time.Time) (bool, error)
 	hideSettlingRows bool
 }
 
 // New uses the configured HOME_HIDE_BELOW_FLOOR_ROWS value for conversation visibility.
 func New(docs *docstore.Store, hideSettlingRows bool) *Store {
-	return &Store{docs: docs, hideSettlingRows: hideSettlingRows}
+	s := &Store{docs: docs, hideSettlingRows: hideSettlingRows}
+	s.Visible = func(row fields, now time.Time) (bool, error) { return s.visible(row, now), nil }
+	return s
 }
 
 func stateRef(owner string) (docstore.Ref, error) {
@@ -52,26 +56,7 @@ func field[T any](row fields, key string) T {
 	return *new(T)
 }
 
-func truthy(value any) bool {
-	switch v := value.(type) {
-	case nil:
-		return false
-	case bool:
-		return v
-	case string:
-		return v != ""
-	case int64:
-		return v != 0
-	case float64:
-		return v != 0
-	case []any:
-		return len(v) != 0
-	case fields:
-		return len(v) != 0
-	default:
-		return true
-	}
-}
+func truthy(value any) bool { return pyvalue.Truthy(value) }
 
 func timestamp(value any) time.Time {
 	switch v := value.(type) {

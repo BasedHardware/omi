@@ -7,6 +7,7 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/api/taskintegrations"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/pyvalue"
 )
 
 // Default reads only the user's selected default: one projected root read, as
@@ -50,34 +51,11 @@ func scanConnections(ctx context.Context, call apix.Call, scan pager) (map[taski
 		}
 		for _, row := range rows {
 			key := taskintegrations.AppKey(path.Base(row.Path))
-			result[key] = taskintegrations.Connection{AppKey: key, Connected: truthy(row.Fields["connected"])}
+			result[key] = taskintegrations.Connection{AppKey: key, Connected: pyvalue.WithBytes(row.Fields["connected"])}
 		}
 		if len(rows) < page.Limit {
 			return result, nil
 		}
 		page.AfterPath = rows[len(rows)-1].Path
-	}
-}
-
-func truthy(value any) bool {
-	switch v := value.(type) {
-	case nil:
-		return false
-	case bool:
-		return v
-	case string:
-		return v != ""
-	case int64:
-		return v != 0
-	case float64:
-		return v != 0
-	case []any:
-		return len(v) > 0
-	case []byte:
-		return len(v) > 0
-	case map[string]any:
-		return len(v) > 0
-	default:
-		return true
 	}
 }

@@ -1,0 +1,95 @@
+{
+  "cases": [
+    {
+      "id": "dream-cohort-bool",
+      "sha256": "7fa6072e156b28f5c264a25998c399aca793d2b653f597c71b54611eb2a6c156"
+    },
+    {
+      "id": "dream-cohort-create",
+      "sha256": "8ad0df026ed82860b2a89a760cb470ec605a4489490ce7ee31f9dfdb57f1670b"
+    },
+    {
+      "id": "dream-cohort-deleting",
+      "sha256": "e3eec5cb4f355a7c2f20711db847951b61447eb91a8ded2cee3874fda3afd623"
+    },
+    {
+      "id": "dream-cohort-disabled",
+      "sha256": "6c624b81f2699e381e5fb4fbf3e28ee566b77a2ea5a37ab52bafc5174df43598"
+    },
+    {
+      "id": "dream-cohort-empty",
+      "sha256": "a7d47edaf55c9383828c8cd15289b9cbbb4d0b08be050658c0fd636a48b58292"
+    },
+    {
+      "id": "dream-cohort-extra",
+      "sha256": "a20f20ed68f4cd52dee33bb89d32e58dd902a696747fb66a5f64e83d7bf55902"
+    },
+    {
+      "id": "dream-cohort-float",
+      "sha256": "c1b24c21d2eb3daddd795edb47fbda34c56cc39a83c727fead00aba636038cfc"
+    },
+    {
+      "id": "dream-cohort-invalid-switch",
+      "sha256": "da53cff99cfc9a8ee2b8a120bc09741599a7299e7cb30599b0721e42b0039155"
+    },
+    {
+      "id": "dream-cohort-legacy",
+      "sha256": "35ab2824b0dc3328e13acb15c279ec20c23555bd4c1fbc0561d05330e869c0eb"
+    },
+    {
+      "id": "dream-cohort-list",
+      "sha256": "8faf61cf8354230f1dcddd7013f0d5d8fc52e88d050f2694584b2a9032031d46"
+    },
+    {
+      "id": "dream-cohort-minimum",
+      "sha256": "36fe129af31570073787d9c91efd625f9473a00b7172caf0f95ba93c73300894"
+    },
+    {
+      "id": "dream-cohort-multi",
+      "sha256": "9aff492697fdde620728d1f52012b53ab6872a991aff0dc777bdfb89ff52c920"
+    },
+    {
+      "id": "dream-cohort-no-auth",
+      "sha256": "68a9ccf3249123ae606fb8e669a90da1d34052b4e932aa1d43cb54ccfa675d48"
+    },
+    {
+      "id": "dream-cohort-null",
+      "sha256": "df7ccb34c7d63f6e7a4cbb0d2e66f47df58787eecdc3eb2642b3a4edc0e4d842"
+    },
+    {
+      "id": "dream-cohort-replace",
+      "sha256": "62a3b29e51fe5441d2609b4b5aeeb08ed7cab4e097ad93eb6db7367fb9e86d13"
+    },
+    {
+      "id": "dream-cohort-serve",
+      "sha256": "3440150de7b1f1274466086b3e4ff35d47af8f25b3e2ee04edfc6b32f532e1bf"
+    },
+    {
+      "id": "dream-cohort-small",
+      "sha256": "3805095f2aabae48a56ec8397cdd50b5003c4b1d7b50bb31d54af8cc50a471f1"
+    },
+    {
+      "id": "dream-cohort-switch",
+      "sha256": "c41f0cc7f384d6260766b09dfe12436c2ae3f3b6cb5501cdab43b0eef33a9cf2"
+    },
+    {
+      "id": "dream-cohort-wrong-channel",
+      "sha256": "db20ab513cae13ff4c7d8f1f95c659048c09a4de46db36b21b661951851b8fac"
+    }
+  ],
+  "python": {
+    "commit": "dc2857ac8240c854d0f07fa7f07f218ef24fc30b",
+    "recorder": "port-goldens/1"
+  },
+  "python_sources": {
+    "backend/config/dream_agent.py": "6235b06935791a2804d691bd0e0d84b6c90d029ac90384dc1e51ae6b99292a1d",
+    "backend/config/dream_control.py": "b262a5f282581d3b55cd711f61bd093f5ad4a203687c9b4b98d91ad2bb602780",
+    "backend/config/refactor_modes.py": "37bee4847d664177ed1bac4c65cf6327f81b3d8c7a682b668236bc16f96125fc",
+    "backend/config/refactor_switches.py": "d163e457bad7c00818abcdc564a21af0b231e5cff99fe6dfac1dc39aa0f6cc88",
+    "backend/database/conversation_effect_fence.py": "111d095d4d31c8d895b2c9ba8cc75b9471bd2454a990c255f1d9a9eb6aa8cfff",
+    "backend/routers/dream_cohort.py": "b08a16a9b6bb95cb430187caa7b3a38e6b4f79386c68c74598cb682cbbbfb1da",
+    "backend/utils/other/endpoints.py": "3ada8bdfe77e72b46fa1225b948ee4fa79d520902ebf79c1310fb9ff801d91f0"
+  },
+  "schema": "parity-manifest/v1",
+  "unit": "dream-cohort"
+}

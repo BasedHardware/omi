@@ -2,6 +2,7 @@ package pushd
 
 import (
 	"errors"
+	"regexp"
 	"strconv"
 	"strings"
 )
@@ -48,11 +49,11 @@ func ParseParams(query map[string][]string) (Params, error) {
 		p.ClientKind = BoundedClientKind(kind)
 	}
 	if raw, ok := last("sample_rate"); ok {
-		rate, err := strconv.Atoi(strings.TrimSpace(raw))
+		rate, err := parseInt(raw)
 		if err != nil {
 			return Params{}, ErrParams
 		}
-		p.SampleRate = rate
+		p.SampleRate = int(rate)
 	}
 	for key, dst := range map[string]**int64{
 		"audio_timeline": &p.AudioTimeline, "audio_custody": &p.AudioCustody,
@@ -71,8 +72,30 @@ func ParseParams(query map[string][]string) (Params, error) {
 	return p, nil
 }
 
+var queryInteger = regexp.MustCompile(`^[+-]?[0-9]+(_[0-9]+)*(\.0+)?$`)
+
 func parseInt(raw string) (int64, error) {
-	return strconv.ParseInt(strings.TrimSpace(raw), 10, 64)
+	value := strings.TrimSpace(raw)
+	if !queryInteger.MatchString(value) {
+		return 0, ErrParams
+	}
+	whole, _, _ := strings.Cut(value, ".")
+	whole = strings.ReplaceAll(whole, "_", "")
+	// Pydantic counts a minus sign, but discards a plus sign and leading zeroes.
+	size := len(strings.TrimLeft(whole, "+-0"))
+	if strings.HasPrefix(whole, "-") {
+		size++
+	}
+	if size > 4300 {
+		return 0, ErrParams
+	}
+	n, err := strconv.ParseInt(whole, 10, strconv.IntSize)
+	if errors.Is(err, strconv.ErrRange) {
+		// FastAPI accepts large integers before the protocol checks their range.
+		// Both saturated endpoints are outside every supported rate and version.
+		return n, nil
+	}
+	return n, err
 }
 
 // BoundedClientKind normalizes and allowlists client_kind to Python's closed

@@ -1,12 +1,7 @@
-# searchtoolsstore
+# Search overview counts
 
-Use the Firestore emulator for the HTTP tests. Redis is also required for the integration quota.
-
-| Rule | Test |
-| --- | --- |
-| Independent tenant counts and canonical memory precedence | `TestOverview` |
-| Fenced task creation, ownership, completion and lock checks | `TestTaskLifecycle` |
-| Global kill switch, scoped grants and late deletion markers | `TestGates` |
-| Direct sends require the admin principal | `TestAdmin` |
-| Installed app, quota, suppression and main-chat prefix | `TestIntegration`, `TestConcurrentReservations` |
-| External services run through injected ports | `TestRoutes` |
+TestAbsentAndBlankIcon covers the two icon defaults. TestSearchOverview in cmd/apidreplay
+checks mixed visibility, recap overlap, active people, memory fallback and folder counts.
+The conversation counts use the mounted count reader, including its quarantine exclusions.
+Each tile reads its own fenced snapshot. Python's default 24 second budget applies here.
+Counts run sequentially to keep the request capability inside the calling scope. On slow stores later tiles may therefore hit the deadline sooner than under Python concurrency.

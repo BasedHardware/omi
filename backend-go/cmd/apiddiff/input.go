@@ -13,6 +13,7 @@ import (
 	"path"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -47,11 +48,32 @@ func localBase(raw string) (string, error) {
 	return u.Scheme + "://" + host, nil
 }
 
+// values accepts the original scalar form as well as ordered repeated fields.
+type values []string
+
+func (v *values) UnmarshalJSON(data []byte) error {
+	if len(data) != 0 && data[0] == '"' {
+		data = append(append([]byte{'['}, data...), ']')
+	}
+	var parts []*string
+	if err := json.Unmarshal(data, &parts); err != nil {
+		return err
+	}
+	if len(parts) == 0 || slices.Contains(parts, nil) {
+		return errors.New("expected one or more strings")
+	}
+	*v = make(values, len(parts))
+	for i, part := range parts {
+		(*v)[i] = *part
+	}
+	return nil
+}
+
 type requestCase struct {
 	Method  string            `json:"method"`
 	Path    string            `json:"path"`
-	Query   map[string]string `json:"query"`
-	Headers map[string]string `json:"headers"`
+	Query   map[string]values `json:"query"`
+	Headers map[string]values `json:"headers"`
 	route   int
 }
 
@@ -149,11 +171,11 @@ func safePath(p string) bool {
 	return strings.HasPrefix(p, "/") && path.Clean(p) == p && !strings.ContainsAny(p, "?#%\\{}") && !strings.ContainsFunc(p, func(r rune) bool { return r < 32 || r == 127 })
 }
 
-func safeHeaders(headers map[string]string) bool {
+func safeHeaders(headers map[string]values) bool {
 	seen := map[string]bool{}
 	for k, v := range headers {
 		name := http.CanonicalHeaderKey(k)
-		if seen[name] || !headerName.MatchString(name) || badValue.MatchString(v) {
+		if seen[name] || !headerName.MatchString(name) || slices.ContainsFunc(v, badValue.MatchString) {
 			return false
 		}
 		seen[name] = true

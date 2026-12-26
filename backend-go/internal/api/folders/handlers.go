@@ -31,12 +31,6 @@ func (s *Service) Create(ctx context.Context, call apix.Call, draft Draft) (Fold
 	return folder, refused(err)
 }
 
-// Get returns one folder.
-func (s *Service) Get(ctx context.Context, call apix.Call, id string) (Folder, error) {
-	folder, err := s.ports.Folders.Get(ctx, call, id)
-	return folder, refused(err)
-}
-
 // Update changes a folder's metadata and returns it as stored afterwards.
 func (s *Service) Update(ctx context.Context, call apix.Call, id string, patch Patch) (Folder, error) {
 	folder, err := s.ports.Folders.Update(ctx, call, id, patch, s.ports.Clock.Now())

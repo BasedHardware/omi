@@ -29,12 +29,12 @@ func Unit(p Ports) (apix.Unit, error) {
 	}
 	return apix.Unit{
 		Name: "developer", Reasons: Reasons(),
-		Routes: append(credentialRoutes(p), contentRoutes(p)...),
+		Routes: append(append(inventoryRoutes(p), Metadata(p).Routes...), contentRoutes(p)...),
 	}, nil
 }
 
 func keyPolicy(domain apix.DataDomain, scope string, buckets ...apix.RateLimit) routePolicy {
-	// A cold credential lookup persists last_used_at and normalized metadata.
+	// A cold credential lookup persists last_used_at.
 	return routePolicy{effect: apix.EffectMutation, auth: apix.AuthDevAPIKey, surface: apix.SurfaceDeveloperAPI, domain: domain, scope: scope, buckets: buckets}
 }
 
@@ -121,9 +121,13 @@ func noArgs[T any](read func(context.Context, apix.Call) (T, error)) func(contex
 	}
 }
 
-func credentialRoutes(p Ports) []apix.Route {
+// Inventory exposes the Firebase-only routes without developer bearer admission.
+func Inventory(keys Keys, fences Fences) apix.Unit {
+	return apix.Unit{Name: "developer-keys", Reasons: Reasons(), Routes: inventoryRoutes(Ports{Keys: keys, Fences: fences})}
+}
+
+func inventoryRoutes(p Ports) []apix.Route {
 	return []apix.Route{
-		readRoute(p, "/v1/dev/key", keyPolicy(apix.DomainCredentials, "", bucket("key_read", 120)), empty, noArgs(p.Keys.CallingKey)),
 		readRoute(p, "/v1/dev/keys", firebasePolicy(apix.SurfaceDeveloperAPI), empty,
 			func(ctx context.Context, call apix.Call, _ struct{}) (apix.Output, error) {
 				return fromRead(p.Keys.ListKeys(ctx, call, false))
@@ -132,11 +136,11 @@ func credentialRoutes(p Ports) []apix.Route {
 			func(ctx context.Context, call apix.Call, _ struct{}) (apix.Output, error) {
 				return fromRead(p.Keys.ListKeys(ctx, call, true))
 			}),
-		readRoute(p, "/v1/mcp/keys/scopes", firebasePolicy(apix.SurfaceMCP), empty,
+		readRoute(p, "/v1/mcp/keys/scopes", firebasePolicy(apix.SurfaceFirstPartyApp), empty,
 			func(context.Context, apix.Call, struct{}) (apix.Output, error) {
 				return apix.Output{Body: Document{
 					"client_ids": []string{}, "required_scopes": []string{},
-					"default_scopes": []string{"memories.read", "conversations.read", "action_items.read", "goals.read"},
+					"default_scopes": p.Keys.ConnectorDefaults(),
 				}}, nil
 			}),
 	}

@@ -73,7 +73,7 @@ func (s *Store) Get(ctx context.Context, call apix.Call, id string) (chatsession
 	err := s.docs.ReadTenant(ctx, call, func(tx docstore.TenantReadTx) error {
 		return sessionResult(tx.Get([]string{sessions, id}, &fields))
 	})
-	return projectSession(id, fields, s.now()), storageError(err)
+	return sessionResponse(id, fields, s.now(), err)
 }
 
 // Patch updates a session header in its deletion fence.
@@ -98,7 +98,7 @@ func (s *Store) Patch(ctx context.Context, call apix.Call, req chatsessions.Sess
 		maps.Copy(fields, updates)
 		return tx.Update(ref, updates)
 	})
-	return projectSession(req.ID, fields, now), storageError(err)
+	return sessionResponse(req.ID, fields, now, err)
 }
 
 func sessionResult(exists bool, err error) error {
@@ -145,7 +145,11 @@ func listSessions(tx docstore.TenantReadTx, scan docstore.GroupScan, req chatses
 		skip := min(offset, len(rows))
 		offset -= skip
 		for _, row := range rows[skip:] {
-			result = append(result, projectSession(rowID(row), row.Fields, now))
+			session, projectErr := sessionResponse(rowID(row), row.Fields, now, nil)
+			if projectErr != nil {
+				return nil, projectErr
+			}
+			result = append(result, session)
 		}
 		if len(rows) < scan.Limit || len(result) == req.Limit {
 			return result, nil
@@ -156,4 +160,22 @@ func listSessions(tx docstore.TenantReadTx, scan docstore.GroupScan, req chatses
 		}
 	}
 	return nil, gatedHistory()
+}
+
+// Missing dates get legacy defaults. A present invalid date fails FastAPI response validation.
+func sessionResponse(id string, fields map[string]any, now time.Time, err error) (chatsessions.Session, error) {
+	if err != nil {
+		return chatsessions.Session{}, storageError(err)
+	}
+	for _, name := range []string{"created_at", "updated_at"} {
+		if fields[name] == nil {
+			continue
+		}
+		parsed, ok := pyDatetime(fields[name])
+		if !ok {
+			return chatsessions.Session{}, &apix.Error{Status: 500, Reason: chatsessions.StoreFailed, Raw: []byte("Internal Server Error"), Header: map[string]string{"Content-Type": "text/plain; charset=utf-8"}}
+		}
+		fields[name] = parsed.t
+	}
+	return projectSession(id, fields, now), nil
 }

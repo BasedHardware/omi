@@ -4,6 +4,7 @@
 | --- | --- |
 | Concurrent retries share one chunk. Tenant scopes cannot read or write each other's chunks. | `TestAdmitIdempotentAndOwnerScoped` |
 | VAD silence records a receipt without a session or work for compute. | `TestSilentIntakeRecordsWithoutCreatingSession` |
+| A silent GPU handover returns unused seconds to held recordings in the charged month. | `TestSilentGPUHandoverReleasesHeldAudio` |
 | One SQL grant authorizes paid compute. Settlement accounts for a chunk once. | `TestPackedClaimAndOnePaidGrantAfterLostResponse` |
 | With backfill slots, a foreground or fresh native claim can pull earlier eligible parts of its own recording. Unrelated late work waits for an aged turn. | `TestNativeClaimOnlyPullsEligiblePredecessors` and `TestSplitNativeRecording` in workerd |
 | With backfill slots, one claim in four per route (`agedTurnEvery`) seeds from a class below fresh foreground work: foreground non-fresh, then late fresh, then late non-fresh, in rotation. A steady stream in one class cannot starve the others on GPU or vendor routes. An empty aged turn falls back to the fresh-first order. Each aged seed fixes both priority keys and walks the same index. | `TestAgedTurnClaimsEveryLowerClassUnderFreshArrivals`, `TestSessionPollPlans/aged*`, `TestClaimPlan` |
@@ -13,6 +14,7 @@
 | Admission requests with the same chunk manifest append to one receipt. | `TestSessionAdmissionAppendsToOneHandleAcrossRequests` in workerd |
 | An upload may name held chunks as covered (SCA-10803): the edge proved its samples identical to them and sends no audio for them. The receipt follows those chunks. Only an already transcribed (`complete`) ordinary upload of the same epoch, not reopened by a phone retry, in a session `visibleSession` admits, can be covered; audio still being transcribed is sent whole. Otherwise, or when workerd already has one of the upload's own pieces, the whole admission is refused with `covered_changed` and the edge sends the audio again. `RepeatCandidates` offers only the same owner, device, source, lock and privacy generation, with a trusted clock. A retry whose receipt exists gets `RepeatReceipt`, that receipt's own pieces in any state, so it is cut the same way without stored audio and its failed audio can be transcribed again. | `TestRebundledFileIsNotTranscribedTwice`, `TestRepeatOfAudioStillBeingTranscribedIsSentWhole`, `TestOnlyTranscribedAudioIsCovered`, `TestHiddenSessionsAreNeverCovered`, `TestRepeatChainCoversEachHeldPiece`, `TestRepeatCandidatesKeepTheirScope`, `TestRepeatOfDeletedRecordingIsRefused`, `TestRepeatCannotCoverUncommittedAudio`, `TestRepeatRetryKeepsItsReceipt`, `TestRetryOfAFailedUploadIsCutByItsOwnReceipt`, `TestReceiptBeforeCommitAndAfterAPurge`, `TestTrimmedUploadIsRefusedWhenItsNewPieceIsAlreadyKnown`, `TestSessionRepeatAdmitsAnUploadOfOnlyHeldAudio` in workerd |
 | An upload poll reads its tenant's chunk states and original file count. | `TestSilentUploadStatusIsTerminalAndTenantScoped` |
+| Long polls wake when a retry lacks a committed result revision and the direct poll reports failure. | `TestFinishedWakesForRetryWithoutCommittedRevision` |
 | An upload poll (`Status`, `Finished`) reads only its upload's chunks through `session_upload_lookup`, never every chunk of the owner, and every tenant-scoped read probes `queue_tenants` by key: its `uid` has the database collation, `session_chunks.uid` has `"C"`, so it is compared with the parameter or an explicit `COLLATE "default"`. | `TestUploadStatusPlans` |
 | Out-of-order completions publish in capture order. Idle summary runs once for the words it covers. A deleted conversation stays absent. A parked free-plan chunk opens no placeholder until released. | `TestSessionPublicationAndSummaryOnPostgresAndFirestore` in workerd |
 | Words that reach an uploaded conversation after its notes were requested reopen the request in the flush that stores them, 10 quiet minutes later and at least 30 minutes after the last such request. Silence, failures, refused words and repeated settlements reopen nothing. The fifth late request is the last: later words stay in the transcript only, and `summary_disposition='late_capped'` marks the session. `summary_attempts` counts the late requests that the outbox took, not refused ones or words that join a run which waits for the daily limit. A reopened session holds an epoch seal only until its request. | `TestLateWordsAskForNotesOnceAfterTheQuietPeriod`, `TestOnlyNewWordsReopenNotes`, `TestLateNotesAreSpacedAndLimitedPerConversation`, `TestWordsThatMakeNoLateRequestAreNotCounted`, `TestReopenedNotesDoNotCrowdOutNewSessions` in sessionprivacy, `TestLateWordsReachTheNotes` in workerd |
@@ -22,6 +24,7 @@
 | Seconds left in a month go to the oldest held chunks, after an upload that brought a decision and after a settlement, in the month that either was charged to. A chunk whose audio a conversation already has is set aside and never charged. | `TestAnUploadDoesNotChargeHeldAudioThatAConversationHas`, `TestASettlementDoesNotChargeHeldAudioThatAConversationHas`, `TestHeldAudioStaysHeldWhileItsRecordingsCannotBeRead`, `TestALongRepeatDoesNotKeepOtherHeldAudioWaiting`, `TestAnExpiredHoldDoesNotKeepOtherHeldAudioWaiting`, `TestHeldAudioIsReleasedInTheMonthOfTheDecision` |
 | `ReleasePaid` reads the plan itself and releases only a paid owner's held chunks, through `ProcessHeld`'s statement, oldest first at `PaidReleaseRate` seconds of audio per second. An unpaid owner gets `unpaid` with no receipt. A repeated key releases nothing; a new key finds `none`. `ProcessHeld` (rate 0) still releases everything at once. A dry run runs the same statement and rolls it back, writing no row or receipt. | `TestReleasePaidPacesOnlyAPaidOwnerOnce`, `TestLifecycleOnDemandAudio` |
 | A BYOK-funded chunk (metadata `funding: byok`) is not held by platform entitlement and is not metered in `owner_usage`; a platform chunk in the same session keeps both. | `TestBYOKChunksBypassEntitlementHoldAndMetering` |
+| Releasing a backlog counts its speech toward usage without adding it to fresh speech. | `TestProcessedSecondsComeOffOnce` |
 | BYOK vendor settlements and expired BYOK grants keep their paid mark but add no owner usage. | `TestBYOKVendorAndExpiredGrantsAreNotMetered` |
 | Only a committed backfill manifest has a receipt. A sealed epoch preserves it and a second owner cannot read it. | `TestBackfillReceiptSurvivesReplayAndSeal` |
 | Journal leases expire independently of account policy. Generation zero is fenced and adjacent ordinary speech remains in its own session. | `TestJournalClaimAndGrantRecheckGenerationZero` |
@@ -60,3 +63,128 @@ workerd).
 ```sql
 SELECT audio_state, count(*) FROM session_chunks WHERE audio_state NOT IN ('saved', 'no_words') GROUP BY 1;
 ```
+
+## Worker database cost on PostgreSQL 16.16
+
+[Statement measurements](testdata/workerd-pg16.txt) cover 320 SQL call sites or variants
+in 570 cold/warm pairs. The file starts with an index and table key. Rows give an ID,
+Go file and line, function, cold and warm measurements, warm output rows and executed
+access paths in plan order. A plus line repeats the previous query for the largest owner.
+The first line is an ordinary owner or a global query. Decimal IDs distinguish SQL variants.
+IDs below 184 are in sessionstore, 184–240 in queue, 241–244 in workerd and 300+
+in sessionprivacy for worker sweeps. Playbackworker uses document, object and Redis
+operations and has no direct PostgreSQL statements.
+
+* Each measurement gives execution microseconds / shared blocks hit or read / shared blocks read.
+  Rows are plan-root output, so a write without RETURNING can have zero output.
+* A bare key denotes an index, `*` a sequential scan and `!` an index processing at least
+  100 entries and at least 20 times its output or the statement output. Counts include
+  discarded rows and use PostgreSQL's rounded per-loop averages. Aggregate, existence
+  and write plans can legitimately meet this threshold.
+* Dots separate nodes. `^` marks an in-memory sort, `~` a disk sort, `#` a batched hash,
+  `@` a function scan and `-` no such operation. A slash suffix counts temporary blocks
+  written. A vertical bar separates differing cold and warm paths.
+* The publication probes (10, 91, 346) wrote 620–628 temporary blocks hashing tenants.
+  The ten-minute refresh slice (345) sorted 240,497 candidates on disk, writing 976
+  blocks. In a separate repeat after load, deduplicating active chunk owners before
+  the UNION returned 22,157 owners in both runs and reduced temporary writes from
+  1,060 blocks to zero. This adapter is outside the changes here.
+* Full sessions scans include the audio backlog (26–27), offline cohort (42) and
+  retention sweep (139). Exact queue statistics (239) scan jobs. Many other sequential
+  scans are empty auxiliary tables. The tenant cascade hides an internal scan behind
+  the function call (231–232). A direct DELETE by uid confirmed 4,199,964 discarded
+  jobs for a 36-job owner.
+
+### Method and limits
+
+A 32 GiB filesystem allowed a 7% fixture with space for WAL, indexes and test databases.
+The initial load had 140,000 owners, 350,000 sessions and 4,200,000 each of chunks and
+jobs. Every twentieth recording was pending. Three owners had 50,004 chunks each,
+the ordinary probe had 36. Sessions had 12 chunks, 5% were native, and finished chunk
+rows were about 1.8 KiB including 896 bytes of synthetic text. Job durations were 60
+or 120 seconds when ready. VACUUM ANALYZE followed loading. The allowance and speech
+comparisons also seeded real outstanding metadata and repeated vacuum and analysis.
+
+The inventory used Go constant expansion and SQL and parameters from integration tests,
+with fixture keys substituted. Measurements use EXPLAIN (ANALYZE, BUFFERS, TIMING OFF,
+FORMAT JSON) in rolled-back transactions. The private cluster restarted before each
+pair, with a best-effort OS cache eviction of database files. Cold means empty shared
+buffers. Warm means an immediate repeat with 768 MiB shared buffers and 4 MiB work_mem.
+These are individual samples. Some operations probe a missing or ineligible row.
+Utility statements and migration DDL have no execution plans here. This covers observed
+dynamic SQL shapes, not every argument combination or generic prepared plan.
+
+The census started at 0b5e15575. Changed statements from 79598c564 and additional
+sweep and ledger probes were measured after loading and indexing. The following
+comparisons use separate matched runs on the populated cluster. The figures include
+the work to mark 177 reservations and read 202 outstanding speech decisions.
+
+| Probe | Cold ms before → after | Warm ms before → after | Warm blocks before → after | New index bytes |
+| --- | ---: | ---: | ---: | ---: |
+| Seeded retention sweep | 2553.53 → 39.12 | 235.95 → 35.81 | 131212 → 12446 | — |
+| Erase 36 jobs | 521.34 → 44.78 | 393.38 → 0.71 | 274059 → 248 | 34930688 |
+| Erase 50004 jobs | 2730.01 → 2399.64 | 502.70 → 101.66 | 493276 → 222837 | same |
+| Free settlement | 2338.69 → 59.69 | 46.82 → 5.03 | 24231 → 4727 | 16384 |
+| Cover page of 100 owners | 2852.79 → 120.51 | 333.70 → 4.14 | 123483 → 6651 | 2473984 |
+| External claim, 30 s ceiling | 5591.85 → 0.40 | 759.32 → 0.085 | 783942 → 3 | 5955584 |
+| Speech decisions | 2129.56 → 1.08 | 43.64 → 0.162 | 20131 → 72 | 73728 |
+
+Sizes are pg_relation_size at build time. After the load tests, including moving
+all scheduled jobs into the future and back, queue 007 and 008 occupied 35,102,720
+and 21,372,928 bytes. Sessionstore 023–025 occupied 16,384, 5,226,496 and 163,840
+bytes respectively. Allow for churn when sizing the builds.
+
+### Concurrent run
+
+On the merged code a 75-second run of queue.Start reached 64 simultaneous handlers
+and drained 1,522 synthetic jobs without errors. Eight upload streams (80 ms) and eight
+poll streams (40 ms) made 7,206 admissions and 14,300 status reads. The harness called
+the store methods for publication, promotion, summary, retention, expiry, reopening,
+route depth, age, custody and receipt polls. Loopback HTTP took 3 seconds per job and
+65 ms per writer or summary call. This exercised real dispatch, guard and store code
+with synthetic handlers. It did not start the entire daemon or contact vendors.
+Race tests ran on a separate cluster on the same host.
+
+| pg_stat_statements | Calls | Total seconds | Mean ms | Max ms |
+| --- | ---: | ---: | ---: | ---: |
+| Fair job selection | 1522 | 176.04 | 115.66 | 801 |
+| Status | 14300 | 26.87 | 1.88 | 238 |
+| Admission tenant lock | 7206 | 21.16 | 2.94 | 344 |
+| Publication targets | 72 | 14.86 | 206.38 | 2898 |
+| Admission session lookup | 7206 | 13.63 | 1.89 | 292 |
+| Active custody pages | 82 | 13.31 | 162.34 | 2091 |
+| Route depth | 2 | 11.58 | 5788.66 | 10029 |
+| First age | 3 | 11.22 | 3738.81 | 8283 |
+
+The fair turn index initially found work in 45 buffers. After many turns it visited
+63,256 tenants for one claim, using 191,087 buffers. Precomputing due owners took
+2351 ms cold versus 221 ms, so the fair walk remains. With all work in the future
+the current claim used three buffers. The 75 empty promotion polls were cheap.
+Eight empty retention sweeps averaged 154 ms under contention. Publication ran
+each second and age sampling repeated related work every 30 seconds. Custody made
+82 page queries in two passes. Receipt polling made 374 reads of one fixed handle
+in this harness. Request rates here are synthetic. Fleet sampling and owed audio
+are tracked separately in #30717 and #30725.
+
+PostgreSQL logged 57 lock acquisitions after at least 50 ms on the admission
+FOR NO KEY UPDATE (32 tuple, 25 transaction ID, maximum 314 ms), with no deadlocks.
+Activity was sampled every 20 ms. During external initialization, flush and summary
+HTTP calls, snapshots showed idle transactions holding locks. The corresponding
+calls are in publication.go (Recover, Initialize, Flush) and summary.go (EnqueueSession).
+The guard held session advisory locks across HTTP without an open transaction.
+Tenant and subject scopes also hold session advisory locks across their callbacks.
+Source inspection additionally found DiscardEmpty, retention seed and undo document
+reads, and purge verification, hold checks and object removals inside transactions.
+Moving those calls would change the ordering guarantees.
+
+### Existing installations
+
+Queue 007 and 008 and sessionstore 023–025 require deploy-approved and manual migration.
+Run the CREATE INDEX CONCURRENTLY statements in their headers separately, outside any
+transaction, using the owning role and the installation schema. Build one at a time
+per table. Verify each definition and pg_index.indisvalid and indisready before
+migrate-only records checksums. An interrupted build can leave an invalid index.
+The migrations refuse to start a regular build on populated tables. New empty
+installations create the indexes directly. No runtime grants or secrets change.
+Measure write amplification and index size on representative pending, failed and
+unsettled populations before rollout.

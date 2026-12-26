@@ -193,6 +193,10 @@ func TestEnhancedHistoryAndThumbnailRefusal(t *testing.T) {
 	if err != nil || len(rows) != 1 || rows[0]["text"] != "synthetic plain text" {
 		t.Fatalf("enhanced page = %v, %v", rows, err)
 	}
+	rows, err = store.MobileMessages(t.Context(), call, req)
+	if err != nil || len(rows) != 1 || rows[0]["text"] != "synthetic plain text" {
+		t.Fatalf("mobile page = %v, %v", rows, err)
+	}
 	noCodec := New(b.Store, clock.Fixed{T: now}, func() string { return sessionID }, nil)
 	_, err = noCodec.Messages(t.Context(), call, req)
 	statusIs(t, err, http.StatusServiceUnavailable, chatsessions.HistoryGated)
@@ -386,5 +390,49 @@ func TestDefaultSessionPagesMatchPython(t *testing.T) {
 				t.Errorf("%s row %d = %v, want %+v", path, i, got[i], want)
 			}
 		}
+	}
+}
+
+func TestReportRefusedAfterAdmission(t *testing.T) {
+	t.Parallel()
+	b, store, call, now := fixture(t, nil)
+	put(t, b, owner, "", map[string]any{"chat_context_generation": 1})
+	put(t, b, owner, "/messages/doc", message("logical", now, map[string]any{"sender": "ai"}))
+	b.Mark(t, owner, map[string]any{"wipe_status": "running"})
+	if _, err := store.Report(t.Context(), call, "logical"); !errors.Is(err, docstore.ErrOwnerDeleting) {
+		t.Fatalf("report during deletion = %v", err)
+	}
+	if get(t, b, "/messages/doc")["reported"] != nil || get(t, b, "")["chat_context_generation"] != int64(1) {
+		t.Fatal("refused report changed history")
+	}
+}
+
+func TestDeviceLimitUsesSerializedBytes(t *testing.T) {
+	t.Parallel()
+	_, store, call, _ := fixture(t, nil)
+	_, err := store.Deliver(t.Context(), call, chatsessions.DeviceResult{ID: "test", Payload: `{"note":"` + strings.Repeat("🎤", 5500) + `"}`})
+	statusIs(t, err, 413, apix.ReasonInvalidRequest)
+}
+
+func TestMalformedSessionDate(t *testing.T) {
+	t.Parallel()
+	b, store, call, _ := fixture(t, nil)
+	put(t, b, owner, "/chat_sessions/invalid", map[string]any{"created_at": "invalid"})
+	_, err := store.Get(t.Context(), call, "invalid")
+	statusIs(t, err, 500, chatsessions.StoreFailed)
+}
+
+func TestSaveDuringDeletion(t *testing.T) {
+	t.Parallel()
+	b, store, call, _ := fixture(t, nil)
+	put(t, b, owner, "/chat_sessions/s1", map[string]any{"message_count": 1})
+	b.Mark(t, owner, map[string]any{"wipe_status": "running"})
+	session, id := "s1", "doc"
+	req := chatsessions.SaveRequest{Sender: "ai", Text: "test", Source: "desktop_chat", ClientID: &id, Session: &session}
+	if _, err := store.Save(t.Context(), call, req); !errors.Is(err, docstore.ErrOwnerDeleting) {
+		t.Fatalf("save during deletion = %v", err)
+	}
+	if b.Exists(t, "users/"+owner+"/messages/doc") || get(t, b, "/chat_sessions/s1")["message_count"] != int64(1) {
+		t.Fatal("refused save changed the journal")
 	}
 }

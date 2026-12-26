@@ -42,7 +42,7 @@ read-only does, plus the exact `METHOD pattern` lines in the file, writable. A
 unit that owns a listed route is built with full wiring and mounts only its
 listed routes and its read-only-eligible routes; every other unit is the
 read-only selection. Boot refuses a listed route that no allowlisted unit
-declares, any `DELETE`, any `pilot` route, a staged-tasks write (no resolution
+declares, any `DELETE`, a staged-tasks write (no resolution
 wiring) and an activity route without the production hook. Unlike
 `--mode=all`, it uses real Firestore and may bind `0.0.0.0:<port>`. Wave W1 is
 [`deploy/apid/routes/w1.txt`](../../deploy/apid/routes/w1.txt);
@@ -116,11 +116,16 @@ allowlist before any client opens.
 | action-items | 18 | 8 | 8 | 1 | 1 |
 | appscatalog | 15 | 15 | 15 | 15 | 15 |
 | authsession | 5 | 0 | 0 | 0 | 0 |
+| chat-data | 4 | 1 | 1 | 1 | 1 |
 | chat-sessions | 9 | 5 | 5 | 5 | 5 |
 | conversations | 8 | 4 | 4 | 4 | 4 |
+| convwrite | 4 | 0 | 0 | 0 | 0 |
 | desktop | 7 | 7 | 5 | 7 | 5 |
 | desktop-prompts | 1 | 1 | 1 | 1 | 1 |
 | developer-cards | 1 | 0 | 0 | 0 | 0 |
+| developer-keys | 3 | 3 | 3 | 3 | 3 |
+| developer-write | 2 | 0 | 0 | 0 | 0 |
+| dream-cohort | 1 | 0 | 0 | 0 | 0 |
 | edge | 16 | 16 | 11 | 16 | 11 |
 | entitlements | 6 | 6 | 6 | 6 | 6 |
 | folders | 9 | 2 | 2 | 2 | 2 |
@@ -131,9 +136,10 @@ allowlist before any client opens.
 | mcp-metadata | 8 | 8 | 4 | 8 | 4 |
 | memories | 1 | 1 | 1 | 1 | 1 |
 | phone-calls | 6 | 0 | 0 | 0 | 0 |
-| pilot | 2 | 0 | 0 | 0 | 0 |
-| review | 4 | 4 | 4 | 4 | 4 |
+| review | 5 | 5 | 5 | 5 | 5 |
 | screen-frames | 17 | 6 | 6 | 1 | 1 |
+| searchtools | 1 | 1 | 1 | 1 | 1 |
+| speakers | 5 | 4 | 4 | 4 | 4 |
 | speech-stt-availability | 1 | 1 | 1 | 1 | 1 |
 | staged-tasks | 10 | 8 | 4 | 8 | 4 |
 | synchttp-held-manifest | 1 | 1 | 1 | 1 | 1 |
@@ -150,6 +156,8 @@ allowlist before any client opens.
 | user-notifications | 8 | 0 | 0 | 0 | 0 |
 | users | 18 | 9 | 9 | 9 | 9 |
 | userstail | 2 | 0 | 0 | 0 | 0 |
+| voice-inbox | 2 | 2 | 2 | 2 | 2 |
+| voice-proxy | 3 | 2 | 2 | 2 | 2 |
 | workstreams | 15 | 5 | 5 | 0 | 0 |
 
 The smoke script builds Dockerfile.apid and compares the host and container

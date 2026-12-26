@@ -80,6 +80,10 @@ func (a mcpAuth) refused(in apix.Input) *apix.Error {
 		if !strings.HasPrefix(in.Header("Authorization"), "Bearer ") {
 			return &apix.Error{Status: 401, Reason: apix.ReasonUnauthenticated, Detail: "Missing or invalid Authorization header. Must be 'Bearer API_KEY'"}
 		}
+		key, ok := strings.CutPrefix(in.Header("Authorization"), "Bearer omi_mcp_")
+		if !ok || len(key) != 32 || strings.Trim(key, "0123456789abcdef") != "" {
+			return &apix.Error{Status: 401, Reason: apix.ReasonUnauthenticated, Detail: "Malformed MCP API key. Expected omi_mcp_ followed by 32 hexadecimal characters; copy the full secret, not the displayed key prefix."}
+		}
 		return mcprest.UnknownKey()
 	}
 	path := "/v1/mcp"

@@ -1,0 +1,57 @@
+{
+  "cases": [
+    {
+      "id": "chat-device-bad",
+      "sha256": "ddace78e7516a70a8916d97c4bfba5886f42fca5ddbbf499ff76d698812bbe12"
+    },
+    {
+      "id": "chat-device-blocked",
+      "sha256": "d9f86396171e4a0d669255c76ed3c69341859c020bd7e98ab0a9ca1a5db0b88e"
+    },
+    {
+      "id": "chat-device-empty",
+      "sha256": "7a7903b67d8ed5921dfb6f255a545bd251d48efb8c2b14ef18ab05e6c96ab5bc"
+    },
+    {
+      "id": "chat-device-limit",
+      "sha256": "ff3631780d1cf62ccd41a5ab46f7d2782117f784810658ec39dcffe5c22066b3"
+    },
+    {
+      "id": "chat-device-long",
+      "sha256": "e0e3980218c15c5ddbf12e48d283af0bd8316d37a090caee1ead4498f0eb01d9"
+    },
+    {
+      "id": "chat-device-missing",
+      "sha256": "d8790ed37c262181d8b84b24e063dd10235280de00ef06776e399d4eb7d01fb5"
+    },
+    {
+      "id": "chat-device-ok",
+      "sha256": "18ad3324042c079452fd6b47e2fcf2b59f73f03f3ba93c8bc715927d02134277"
+    },
+    {
+      "id": "chat-device-other",
+      "sha256": "6b68db5e9526510d0b0993789dcdb37451562aacdc174e552fe3da89185f9fa5"
+    },
+    {
+      "id": "chat-device-unauth",
+      "sha256": "8605688e58321f45d793798e017e5d455f71a0385c776c71d3e816e4859c2264"
+    },
+    {
+      "id": "chat-device-unknown",
+      "sha256": "fb6526d8bb37b2c2484524a455a1ab944e3b312653d271bc905032bbe55681e2"
+    }
+  ],
+  "python": {
+    "commit": "28f98e63d6601a5da95ae38bb892c37de181d307",
+    "recorder": "port-goldens/1"
+  },
+  "python_sources": {
+    "backend/models/chat.py": "16090a34c11aa109f09993e217d24f65a3e3bca58152a027478e944c18f5fe20",
+    "backend/routers/chat.py": "a49aec888be3733247e1d5ecf922998c1a3ff20f00b3095bbb1e2904a4e731e9",
+    "backend/utils/device_tools.py": "bfa4dd0cd5ac2fdfe8a8a22f45ca7df01ea39f79f521bb049fcba8c2058c5dee",
+    "backend/utils/other/endpoints.py": "3ada8bdfe77e72b46fa1225b948ee4fa79d520902ebf79c1310fb9ff801d91f0",
+    "backend/utils/rate_limit_config.py": "b28e4328eb590d4569dd3c37fb3e806b2b4b58aab1010cd82c6511253f186686"
+  },
+  "schema": "parity-manifest/v1",
+  "unit": "chat-device"
+}

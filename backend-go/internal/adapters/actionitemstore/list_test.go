@@ -147,8 +147,8 @@ func TestListStopsAtItsDocumentBudgetAndSaysSo(t *testing.T) {
 		return fmt.Sprintf("row%04d", i), map[string]any{"completed": false}
 	})
 	result := b.list(t, actionitemstore.ListQuery{Limit: 601, Budget: actionitemstore.Budget{MaxDocuments: 400}})
-	if !result.Truncated || len(result.Rows) != 500 {
-		t.Errorf("rows = %d truncated = %v: a spent budget stops after the page that spent it and is reported", len(result.Rows), result.Truncated)
+	if !result.Truncated || len(result.Rows) != 400 || result.Documents != 401 {
+		t.Errorf("rows = %d truncated = %v: only the 400 allowed rows may be returned", len(result.Rows), result.Truncated)
 	}
 	spent := b.list(t, actionitemstore.ListQuery{Limit: 601, Budget: actionitemstore.Budget{Deadline: b.now}})
 	if !spent.Truncated || len(spent.Rows) != 0 {
@@ -243,5 +243,24 @@ func TestConversationReportsVisibilityAndLock(t *testing.T) {
 		if err != nil || got != state {
 			t.Errorf("conversation %s = %+v err %v, want %+v", id, got, err, state)
 		}
+	}
+}
+
+func TestDefaultListSkipsCompletedQueryWhenEveryDocumentIsOpen(t *testing.T) {
+	t.Parallel()
+	b := open(t)
+	empty := b.list(t, actionitemstore.ListQuery{Limit: 51})
+	if empty.Documents != 3 || len(empty.Rows) != 0 {
+		t.Errorf("empty: %d reads, want open query and two counts", empty.Documents)
+	}
+	b.seed(t, "only", map[string]any{"completed": false})
+	active := b.list(t, actionitemstore.ListQuery{Limit: 51})
+	if active.Documents != 3 || len(active.Rows) != 1 || active.Rows[0].ID != "only" {
+		t.Errorf("open: %d reads, rows %v", active.Documents, rowIDs(active.Rows))
+	}
+	b.seed(t, "done", map[string]any{"completed": true})
+	both := b.list(t, actionitemstore.ListQuery{Limit: 51})
+	if both.Documents != 4 || !slices.Equal(rowIDs(both.Rows), []string{"only", "done"}) {
+		t.Errorf("mixed: %d reads, rows %v", both.Documents, rowIDs(both.Rows))
 	}
 }

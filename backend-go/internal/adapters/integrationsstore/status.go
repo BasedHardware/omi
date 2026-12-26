@@ -14,7 +14,7 @@ import (
 
 func (s *Store) status(ctx context.Context, call apix.Call, key string) (integrations.Status, error) {
 	out := integrations.Status{AppKey: key}
-	if !integrations.ConnectionKey(key) {
+	if !integrations.DocumentID(key) {
 		return out, responseError(http.StatusNotFound, apix.ReasonInvalidRequest, "Integration not found")
 	}
 	err := s.readTenant(ctx, call, func(tx docstore.TenantReadTx) error {

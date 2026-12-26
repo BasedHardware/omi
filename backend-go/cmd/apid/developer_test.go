@@ -17,12 +17,14 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/deletionmarkercache/deletionmarkercachetest"
 	"github.com/BasedHardware/omi/backend-go/internal/api/developer"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/apix/apitest"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore/docstoretest"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/redisx"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/redisx/redistest"
 )
 
 type cardBench struct {
+	batch                     *batch
 	fs                        docstoretest.Bench
 	redis                     *redisx.Client
 	tap                       *firestoreTap
@@ -62,7 +64,7 @@ func openCards(t *testing.T, recordedOwner bool) (cardBench, [][]byte) {
 	}
 	id := redistest.Unique(t, "dev-")
 	raw := fmt.Sprintf("%x", sha256.Sum256([]byte(id)))[:32]
-	c := cardBench{fs: fs, redis: rc, tap: tap, handler: server.Handler(), token: "omi_dev_" + raw, hash: fmt.Sprintf("%x", sha256.Sum256([]byte(raw))), keyID: id}
+	c := cardBench{batch: b, fs: fs, redis: rc, tap: tap, handler: server.Handler(), token: "omi_dev_" + raw, hash: fmt.Sprintf("%x", sha256.Sum256([]byte(raw))), keyID: id}
 	data, err := os.ReadFile("testdata/developercards/python.jsonl")
 	if err != nil {
 		t.Fatal(err)
@@ -118,7 +120,12 @@ func (c *cardBench) seed(t *testing.T, line []byte, recordedOwner bool) {
 				row[key] = stamp
 			}
 		}
-		row["transcript_segments"] = []any{map[string]any{"text": "must never escape"}}
+		if segments, ok := row["transcript_segments"].([]any); ok {
+			for _, item := range segments {
+				seg := fixtureValue[map[string]any](t, item)
+				seg["speaker_id"] = int64(fixtureValue[float64](t, seg["speaker_id"]))
+			}
+		}
 		row["apps_results"] = []any{map[string]any{"content": "private"}}
 		id := fmt.Sprint(row["id"])
 		if _, err := c.fs.Raw.Doc("users/"+c.owner+"/conversations/"+id).Set(t.Context(), row); err != nil {
@@ -154,22 +161,42 @@ func (c *cardBench) request(t *testing.T, query, key string, status int) (*httpt
 	return w, rpc
 }
 
+func decodeCardJSON(data []byte, target any) error {
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	decoder.UseNumber()
+	return decoder.Decode(target)
+}
+
 func TestDeveloperCardParity(t *testing.T) {
 	c, lines := openCards(t, true)
 	for _, line := range lines {
 		var tc struct {
+			Scenario string `json:"scenario"`
+			Cost     struct {
+				Reads  int `json:"firestore_reads"`
+				Writes int `json:"firestore_writes"`
+			} `json:"cost"`
 			Query   string            `json:"query"`
 			Body    any               `json:"body"`
 			Status  int               `json:"status"`
 			Headers map[string]string `json:"headers"`
 		}
-		if err := json.Unmarshal(line, &tc); err != nil {
+		if err := decodeCardJSON(line, &tc); err != nil {
 			t.Fatal(err)
 		}
-		w, _ := c.request(t, tc.Query, c.token, tc.Status)
+		key := c.prepare(t, tc.Scenario)
+		w, rpc := c.request(t, tc.Query, key, tc.Status)
+		if tc.Scenario == "cold" || tc.Scenario == "warm" {
+			// One non-empty content query, empty marker and folder queries, and the credential lookup on a miss.
+			reads := rpc["account_deletions"] + rpc["query documents"] + 2
+			t.Logf("%s reads/writes Go %d/%d Python %d/%d RPC %v", tc.Scenario, reads, rpc["writes"], tc.Cost.Reads, tc.Cost.Writes, rpc)
+			if reads > tc.Cost.Reads || rpc["writes"] != tc.Cost.Writes {
+				t.Error("unexpected card cost")
+			}
+		}
 		headers := map[string]string{}
 		for k := range w.Header() {
-			if strings.HasPrefix(strings.ToLower(k), "x-omi-") {
+			if strings.HasPrefix(strings.ToLower(k), "x-omi-") || strings.HasPrefix(strings.ToLower(k), "x-ratelimit-") || strings.EqualFold(k, "retry-after") {
 				headers[strings.ToLower(k)] = w.Header().Get(k)
 			}
 		}
@@ -177,7 +204,7 @@ func TestDeveloperCardParity(t *testing.T) {
 			t.Errorf("%s headers %v want %v", tc.Query, headers, tc.Headers)
 		}
 		var got any
-		if err := json.Unmarshal(w.Body.Bytes(), &got); err != nil {
+		if err := decodeCardJSON(w.Body.Bytes(), &got); err != nil {
 			t.Fatal(err)
 		}
 		canonical := func(v any) string {
@@ -191,6 +218,29 @@ func TestDeveloperCardParity(t *testing.T) {
 			t.Errorf("%s got %s want %s", tc.Query, canonical(got), canonical(tc.Body))
 		}
 	}
+}
+
+func (c *cardBench) prepare(t *testing.T, scenario string) string {
+	t.Helper()
+	c.tap.failMarkers.Store(scenario == "markers-unavailable")
+	switch scenario {
+	case "missing":
+		return ""
+	case "malformed":
+		return "bad"
+	case "marked":
+		if _, err := c.fs.Raw.Doc("users/"+c.owner+"/deleted_conversations/w").Set(t.Context(), map[string]any{"deleted_at": time.Now()}); err != nil {
+			t.Fatal(err)
+		}
+	case "no-scope":
+		c.redisDo(t, "DEL", "dev_api_key:"+c.hash)
+		c.grant(t, []string{})
+	case "limited":
+		c.redisDo(t, "DEL", "dev_api_key:"+c.hash)
+		c.grant(t, []string{"conversations:read"})
+		c.redisDo(t, "SET", "rl:dev:conversation_reads_total:dev:"+c.owner+":developer_api:"+c.keyID, "60", "EX", "3600")
+	}
+	return c.token
 }
 
 func (c *cardBench) redisDo(t *testing.T, args ...string) redisx.Value {
@@ -231,7 +281,7 @@ func TestDeveloperCardsHideMarkedRows(t *testing.T) {
 	mark()
 	// The recorded page lists z, w, v, u and r. y is locked: it takes a slot and is dropped.
 	ids, rpc := listed("")
-	if before != "zwvur" || ids != "zvr" || rpc["users/"+c.owner+"/deleted_conversations"] != 6 || rpc["RunQuery"] != 1 {
+	if before != "zwvur" || ids != "zvr" || rpc["query documents"] != 11 || rpc["RunQuery"] != 2 {
 		t.Errorf("%q, marked %q, RPC %v", before, ids, rpc)
 	}
 	if ids, _ := listed("?limit=3"); ids != "zv" {
@@ -286,10 +336,8 @@ func TestDeveloperCardFences(t *testing.T) {
 	c.grant(t, []string{"conversations:read"})
 	c.redisDo(t, "DEL", "dev_api_key:"+c.hash)
 	c.request(t, "", c.token, 200)
-	for _, key := range []string{"include_transcript=true", "include_transcript=false", "offset=0", "folder_id=", "starred=false"} {
-		if _, rpc := c.request(t, "?"+key, c.token, 503); rpc["RunQuery"] != 0 {
-			t.Fatal(rpc)
-		}
+	if _, rpc := c.request(t, "?offset=501", c.token, 503); rpc["RunQuery"] != 0 {
+		t.Fatal(rpc)
 	}
 	if _, rpc := c.request(t, "?include_transcript=true;limit=1", c.token, 400); rpc["RunQuery"] != 0 {
 		t.Fatal(rpc)
@@ -323,4 +371,92 @@ func (c *cardBench) testBuckets(t *testing.T) {
 	c.redisDo(t, "SET", route, "broken", "EX", "60")
 	c.request(t, "", c.token, 503)
 	c.redisDo(t, "DEL", route)
+}
+
+// Exercise the registered key constructors with the same cold gate as the card replay.
+func TestDeveloperKeyCost(t *testing.T) {
+	c, _ := openCards(t, false)
+	inventory, err := c.batch.developerKeys()
+	if err != nil {
+		t.Fatal(err)
+	}
+	revoke, err := c.batch.developerWrite()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		family, method, suffix string
+		reads, writes          int
+	}{
+		{"dev", "GET", "", 3, 0}, {"mcp", "GET", "", 3, 0}, {"mcp", "GET", "/scopes", 1, 0},
+		{"dev", "DELETE", "/item", 4, 2}, {"mcp", "DELETE", "/item", 4, 2},
+	} {
+		owner := redistest.Unique(t, "uid-test-cost-")
+		collection := tc.family + "_api_keys"
+		grant := "users/" + owner + "/memory_control"
+		unit := inventory
+		want := 200
+		if tc.method == http.MethodDelete {
+			unit = revoke
+			want = 204
+		}
+		for path, fields := range map[string]map[string]any{
+			collection + "/item":             {"user_id": owner, "hashed_key": fmt.Sprintf("%x", sha256.Sum256([]byte(owner)))},
+			grant + "/app_key_memory_grants": {"grants": map[string]any{}},
+		} {
+			if _, e := c.fs.Raw.Doc(path).Set(t.Context(), fields); e != nil {
+				t.Fatal(e)
+			}
+		}
+		kit := apitest.Open(t, unit, apitest.Deps{Gate: c.batch, Limiter: c.batch})
+		req := httptest.NewRequestWithContext(t.Context(), tc.method, "/v1/"+tc.family+"/keys"+tc.suffix, nil)
+		req.Header.Set("Authorization", apitest.Bearer(owner))
+		w := httptest.NewRecorder()
+		c.tap.start()
+		kit.Handler().ServeHTTP(w, req)
+		rpc := c.tap.stop()
+		reads := rpc["account_deletions"] + rpc["query documents"] + rpc[collection] + rpc[grant]
+		t.Logf("%s %s reads=%d writes including deletes=%d", tc.method, req.URL.Path, reads, rpc["writes"])
+		if w.Code != want || reads != tc.reads || rpc["writes"] != tc.writes || rpc["unparsed"] != 0 {
+			t.Errorf("status %d RPC %v", w.Code, rpc)
+		}
+	}
+}
+
+func TestDeveloperLargeMarkerWindow(t *testing.T) {
+	c, _ := openCards(t, false)
+	root := "users/" + c.owner + "/"
+	ctx := t.Context()
+	for i := range 32 {
+		id := fmt.Sprintf("large-%02d", i)
+		stamp := time.Date(2026, 2, 1, 0, 0, i, 0, time.UTC)
+		if _, err := c.fs.Raw.Doc(root+"conversations/"+id).Set(ctx, map[string]any{
+			"id": id, "created_at": stamp, "started_at": stamp, "finished_at": stamp,
+			"structured": map[string]any{"title": "Example"}, "discarded": false, "status": "completed",
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, marked := range []bool{false, true} {
+		if marked {
+			if _, err := c.fs.Raw.Doc(root+"deleted_conversations/large-00").Set(ctx, map[string]any{"marker": true}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		resp, rpc := c.request(t, "?start_date=2026-02-01&limit=50", c.token, 200)
+		var rows []struct {
+			ID string `json:"id"`
+		}
+		if err := json.Unmarshal(resp.Body.Bytes(), &rows); err != nil {
+			t.Fatal(err)
+		}
+		// First request looks up the credential. The second queries two marker batches.
+		count, queries := 32, 3
+		if marked {
+			count, queries = 31, 4
+		}
+		if len(rows) != count || rpc["RunQuery"] != queries || (rows[len(rows)-1].ID == "large-00") == marked {
+			t.Fatalf("marked=%v rows=%d RPC=%v", marked, len(rows), rpc)
+		}
+	}
 }

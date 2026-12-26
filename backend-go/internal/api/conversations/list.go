@@ -3,7 +3,6 @@ package conversations
 import (
 	"context"
 	"encoding/json"
-	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -92,8 +91,7 @@ const (
 
 // Reasons the list decode leaves a request on Python.
 const (
-	// ReasonQueryInvalid is a query FastAPI answers with a 422 listing every invalid parameter; Go does
-	// not reproduce that body.
+	// ReasonQueryInvalid is the out-of-range page limit still refused by the list store.
 	ReasonQueryInvalid = "query_invalid"
 	// ReasonDateOffset is a date with a UTC offset other than zero; Python keeps the offset in the
 	// cursor scope (str(datetime)), Go does not.
@@ -105,22 +103,18 @@ const (
 // cannot answer as Python does is marked Unsupported for the store to count.
 func decodeList(in apix.Input) (Filter, *apix.Error) {
 	f := Filter{Sources: queryList(in, "sources")}
-	limit, offset, issue := queryPage(in)
-	discarded, discardedIssue := queryBool(in, "include_discarded")
-	starred, starredIssue := queryBool(in, "starred")
-	start, startNaive, startOK := listDate(in, "start_date")
-	end, endNaive, endOK := listDate(in, "end_date")
+	if issue := decodePredicates(in, &f, true); issue != nil {
+		return f, issue
+	}
 	switch {
-	case !startOK || !endOK || slices.ContainsFunc([]*apix.Error{issue, discardedIssue, starredIssue}, invalid):
+	case f.Limit < 1 || f.Limit > 1000:
 		f.Unsupported = ReasonQueryInvalid
-		return f, nil
-	case start != nil && !startNaive && start.Location() != time.UTC, end != nil && !endNaive && end.Location() != time.UTC:
+	case f.Start != nil && !f.StartNaive && f.Start.Location() != time.UTC, f.End != nil && !f.EndNaive && f.End.Location() != time.UTC:
 		f.Unsupported = ReasonDateOffset
+	}
+	if f.Unsupported != "" {
 		return f, nil
 	}
-	f.Limit, f.Offset, f.Starred = limit, offset, starred
-	f.IncludeDiscarded = discarded != nil && *discarded
-	f.Start, f.End, f.StartNaive, f.EndNaive = start, end, startNaive, endNaive
 	f.Folder, _ = queryValue(in, "folder_id")
 	statuses, _ := queryValue(in, "statuses")
 	if statuses == "" {
@@ -156,32 +150,6 @@ func decodeList(in apix.Input) (Filter, *apix.Error) {
 	return f, nil
 }
 
-// invalid reports a FastAPI validation issue; the list leaves the request on Python, where
-// FastAPI answers 422 with every invalid parameter.
-func invalid(issue *apix.Error) bool { return issue != nil }
-
-// listDate parses a list date as Pydantic does for the forms Go reproduces: RFC 3339 with a
-// UTC offset, or a naive date-time or date. The time is UTC; naive reports no offset given.
-// ok is false for any other form (Python may accept it or answer 422).
-func listDate(in apix.Input, name string) (*time.Time, bool, bool) {
-	raw, exists := queryValue(in, name)
-	if !exists {
-		return nil, false, true
-	}
-	if stamp, err := time.Parse(time.RFC3339Nano, raw); err == nil {
-		if _, offset := stamp.Zone(); offset == 0 {
-			stamp = stamp.UTC()
-		}
-		return &stamp, false, true
-	}
-	for _, layout := range []string{"2006-01-02T15:04:05", time.DateTime, time.DateOnly} {
-		if stamp, err := time.Parse(layout, raw); err == nil {
-			return &stamp, true, true
-		}
-	}
-	return nil, false, false
-}
-
 func badFilter(detail string) *apix.Error {
 	return &apix.Error{Status: 400, Reason: invalidFilter, Detail: detail}
 }
@@ -205,23 +173,13 @@ func queryList(in apix.Input, name string) []string {
 	return result
 }
 
-func queryError(field, kind, message, input string) *apix.Error {
-	return apix.Invalid(apix.Issue{Loc: []any{"query", field}, Type: kind, Msg: message, Input: input})
-}
-
-func queryBool(in apix.Input, name string) (*bool, *apix.Error) {
-	raw, exists := queryValue(in, name)
-	if !exists {
-		return nil, nil
+func queryBool(in apix.Input, name string, issues *[]apix.Issue) *bool {
+	if len(in.Query(name)) == 0 {
+		return nil
 	}
-	switch strings.ToLower(raw) {
-	case "1", "true", "t", "yes", "y", "on":
-		return new(true), nil
-	case "0", "false", "f", "no", "n", "off":
-		return new(false), nil
-	default:
-		return nil, queryError(name, "bool_parsing", "Input should be a valid boolean, unable to interpret input", raw)
-	}
+	v, problems := apix.QueryBool(in, name)
+	*issues = append(*issues, problems...)
+	return &v
 }
 
 func queryDate(in apix.Input, name string, required bool) (*time.Time, *apix.Issue) {
@@ -232,12 +190,27 @@ func queryDate(in apix.Input, name string, required bool) (*time.Time, *apix.Iss
 		}
 		return nil, nil
 	}
-	for _, layout := range []string{time.RFC3339Nano, "2006-01-02T15:04:05", time.DateTime, time.DateOnly} {
+	if epoch, err := strconv.ParseInt(raw, 10, 64); err == nil {
+		if epoch < -20000000000 || epoch > 20000000000 {
+			return new(time.UnixMilli(epoch).UTC()), nil
+		}
+		return new(time.Unix(epoch, 0).UTC()), nil
+	}
+	for _, layout := range []string{time.RFC3339Nano, "2006-01-02T15:04Z07:00", "2006-01-02T15:04:05", "2006-01-02T15:04", time.DateTime, time.DateOnly} {
 		if stamp, err := time.Parse(layout, raw); err == nil {
-			return new(stamp.UTC()), nil
+			if _, offset := stamp.Zone(); offset == 0 {
+				stamp = stamp.UTC()
+			}
+			return &stamp, nil
 		}
 	}
-	return nil, &apix.Issue{Loc: []any{"query", name}, Type: "datetime_from_date_parsing", Msg: "Input should be a valid datetime or date", Input: raw}
+	reason := "invalid character in year"
+	if len(raw) < 10 {
+		reason = "input is too short"
+	} else if _, err := strconv.Atoi(raw[:4]); err == nil {
+		reason = "unexpected extra characters at the end of the input"
+	}
+	return nil, &apix.Issue{Loc: []any{"query", name}, Type: "datetime_from_date_parsing", Msg: "Input should be a valid datetime or date, " + reason, Input: raw, Context: map[string]any{"error": reason}}
 }
 
 // naiveDate reports a date given without an offset, which Python parses as a naive datetime.
@@ -246,74 +219,63 @@ func naiveDate(in apix.Input, name string) bool {
 	if !exists {
 		return false
 	}
-	_, err := time.Parse(time.RFC3339Nano, raw)
-	return err != nil
+	if _, err := strconv.ParseInt(raw, 10, 64); err == nil {
+		return false
+	}
+	return !strings.HasSuffix(raw, "Z") && !strings.ContainsAny(raw[min(10, len(raw)):], "+-")
 }
 
-func queryDates(in apix.Input, required bool) (*time.Time, *time.Time, *apix.Error) {
+func dates(in apix.Input, required bool, issues *[]apix.Issue) (*time.Time, *time.Time) {
 	start, first := queryDate(in, "start_date", required)
 	end, last := queryDate(in, "end_date", required)
-	var issues []apix.Issue
 	for _, issue := range []*apix.Issue{first, last} {
 		if issue != nil {
-			issues = append(issues, *issue)
+			*issues = append(*issues, *issue)
 		}
 	}
+	return start, end
+}
+
+func decodePredicates(in apix.Input, f *Filter, list bool) *apix.Error {
+	var issues []apix.Issue
+	if list {
+		f.Limit = 100
+		if len(in.Query("limit")) > 0 {
+			f.Limit, issues = apix.QueryInt(in, "limit")
+		}
+		if raw, ok := queryValue(in, "offset"); ok {
+			offset, problems := apix.QueryInt(in, "offset")
+			f.Offset = offset
+			issues = append(issues, problems...)
+			if offset < 0 {
+				issues = append(issues, apix.Issue{Type: "greater_than_equal", Loc: []any{"query", "offset"}, Msg: "Input should be greater than or equal to 0", Input: raw, Context: map[string]any{"ge": 0}})
+			}
+		}
+	}
+	discarded := queryBool(in, "include_discarded", &issues)
+	f.IncludeDiscarded = discarded != nil && *discarded
+	f.Start, f.End = dates(in, false, &issues)
+	f.StartNaive, f.EndNaive = naiveDate(in, "start_date"), naiveDate(in, "end_date")
+	f.Starred = queryBool(in, "starred", &issues)
 	if len(issues) > 0 {
-		return nil, nil, apix.Invalid(issues...)
+		return apix.Invalid(issues...)
 	}
-	return start, end, nil
-}
-
-func queryInt(in apix.Input, name string, def, minValue, maxValue int) (int, *apix.Error) {
-	raw, exists := queryValue(in, name)
-	if !exists {
-		return def, nil
-	}
-	n, err := strconv.Atoi(raw)
-	if err != nil {
-		return 0, queryError(name, "int_parsing", "Input should be a valid integer, unable to parse string as an integer", raw)
-	}
-	if n < minValue {
-		message := "Input should be greater than or equal to " + strconv.Itoa(minValue)
-		return 0, rangeError(name, raw, "ge", "greater_than_equal", message, minValue)
-	}
-	if maxValue > 0 && n > maxValue {
-		message := "Input should be less than or equal to " + strconv.Itoa(maxValue)
-		return 0, rangeError(name, raw, "le", "less_than_equal", message, maxValue)
-	}
-	return n, nil
-}
-
-func rangeError(name, raw, bound, kind, message string, value int) *apix.Error {
-	return &apix.Error{Status: 422, Reason: apix.ReasonInvalidRequest, Detail: []any{map[string]any{
-		"type": kind, "loc": []string{"query", name}, "msg": message, "input": raw, "ctx": map[string]int{bound: value},
-	}}}
+	return nil
 }
 
 func decodeFilter(list bool) func(apix.Input) (Filter, *apix.Error) {
 	return func(in apix.Input) (Filter, *apix.Error) {
 		f := Filter{Sources: queryList(in, "sources"), Statuses: queryList(in, "statuses")}
-		if list {
-			limit, offset, issue := queryPage(in)
-			if issue != nil {
-				return f, issue
-			}
-			f.Limit, f.Offset = limit, offset
-		}
-		discarded, issue := queryBool(in, "include_discarded")
-		if issue != nil {
+		if issue := decodePredicates(in, &f, list); issue != nil {
 			return f, issue
 		}
-		f.IncludeDiscarded = discarded != nil && *discarded
-		if f.Starred, issue = queryBool(in, "starred"); issue != nil {
-			return f, issue
+		if f.Start != nil {
+			f.Start = new(f.Start.UTC())
 		}
-		if f.Start, f.End, issue = queryDates(in, false); issue != nil {
-			return f, issue
+		if f.End != nil {
+			f.End = new(f.End.UTC())
 		}
 		f.Folder, f.FolderSet = queryValue(in, "folder_id")
-		f.StartNaive, f.EndNaive = naiveDate(in, "start_date"), naiveDate(in, "end_date")
 		f.HideHome = hideHome(in, f, list)
 		if list && len(f.Statuses) == 0 {
 			f.Statuses = []string{"processing", "completed"}
@@ -333,15 +295,6 @@ func hideHome(in apix.Input, f Filter, list bool) bool {
 	statuses, _ := queryValue(in, "statuses")
 	sources, _ := queryValue(in, "sources")
 	return sources == "" && (statuses == "" || statuses == "processing,completed")
-}
-
-func queryPage(in apix.Input) (int, int, *apix.Error) {
-	limit, issue := queryInt(in, "limit", 100, 1, 1000)
-	if issue != nil {
-		return 0, 0, issue
-	}
-	offset, issue := queryInt(in, "offset", 0, 0, 0)
-	return limit, offset, issue
 }
 
 func validateFilter(f Filter, list bool) *apix.Error {
@@ -366,10 +319,12 @@ func validateFilter(f Filter, list bool) *apix.Error {
 
 func decodeNoise(in apix.Input) (NoiseQuery, *apix.Error) {
 	var q NoiseQuery
-	start, end, issue := queryDates(in, true)
-	if issue != nil {
-		return q, issue
+	var issues []apix.Issue
+	start, end := dates(in, true, &issues)
+	if len(issues) > 0 {
+		return q, apix.Invalid(issues...)
 	}
+	start, end = new(start.UTC()), new(end.UTC())
 	if start.After(*end) || end.Sub(*start) > 31*24*time.Hour {
 		return q, badFilter("start_date and end_date must define a window of at most 31 days")
 	}

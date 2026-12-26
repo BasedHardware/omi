@@ -132,9 +132,12 @@ func (q *request) parse(in apix.Input) *apix.Error {
 		if len(in.Query("channel")) == 0 {
 			q.channel = "stable"
 		}
-		q.build, err = integer(in, "build", 0)
-		if err != nil {
-			return invalid()
+		if len(in.Query("build")) > 0 {
+			var issues []apix.Issue
+			q.build, issues = apix.QueryInt(in, "build")
+			if issues != nil {
+				return apix.Invalid(issues...)
+			}
 		}
 	case "submit":
 		return q.receipt(in.Body)

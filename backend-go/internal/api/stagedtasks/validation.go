@@ -89,8 +89,10 @@ func (v *validation) boundedInt(source, name string, input any, n int, kind stri
 		v.add(source, name, kind, msg, input)
 	case n < low:
 		v.add(source, name, "greater_than_equal", "Input should be greater than or equal to "+strconv.Itoa(low), input)
+		(*v)[len(*v)-1].Context = map[string]any{"ge": low}
 	case n > high:
 		v.add(source, name, "less_than_equal", "Input should be less than or equal to "+strconv.Itoa(high), input)
+		(*v)[len(*v)-1].Context = map[string]any{"le": high}
 	}
 	return n
 }

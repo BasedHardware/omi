@@ -57,6 +57,7 @@ func (v *validation) optionalString(fields map[string]json.RawMessage, name stri
 	}
 	if utf8.RuneCountInString(value) > maxLen {
 		v.issue("string_too_long", "body", name, "String should have at most "+strconv.Itoa(maxLen)+" characters", value)
+		v.issues[len(v.issues)-1].Context = map[string]any{"max_length": maxLen}
 	}
 	return &value
 }
@@ -79,9 +80,9 @@ func (v *validation) queryInt(in apix.Input, name string, fallback, lower, upper
 	case issues != nil:
 		v.issues = append(v.issues, issues...)
 	case n < lower:
-		v.issue("greater_than_equal", "query", name, "Input should be greater than or equal to "+strconv.Itoa(lower), *raw)
+		v.issues = append(v.issues, apix.Issue{Type: "greater_than_equal", Loc: []any{"query", name}, Msg: "Input should be greater than or equal to " + strconv.Itoa(lower), Input: *raw, Context: map[string]any{"ge": lower}})
 	case upper > 0 && n > upper:
-		v.issue("less_than_equal", "query", name, "Input should be less than or equal to "+strconv.Itoa(upper), *raw)
+		v.issues = append(v.issues, apix.Issue{Type: "less_than_equal", Loc: []any{"query", name}, Msg: "Input should be less than or equal to " + strconv.Itoa(upper), Input: *raw, Context: map[string]any{"le": upper}})
 	}
 	return n
 }
@@ -188,8 +189,10 @@ func decodeReconcile(in apix.Input) (MessageQuery, *apix.Error) {
 		switch {
 		case req.Cursor == "":
 			v.issue("string_too_short", "query", "cursor", "String should have at least 1 character", *cursor)
+			v.issues[len(v.issues)-1].Context = map[string]any{"min_length": 1}
 		case utf8.RuneCountInString(req.Cursor) > 200:
 			v.issue("string_too_long", "query", "cursor", "String should have at most 200 characters", *cursor)
+			v.issues[len(v.issues)-1].Context = map[string]any{"max_length": 200}
 		case len(v.issues) == 0 && !documentID(req.Cursor):
 			return MessageQuery{}, &apix.Error{Status: 400, Reason: InvalidCursor, Detail: "invalid message reconciliation cursor"}
 		}

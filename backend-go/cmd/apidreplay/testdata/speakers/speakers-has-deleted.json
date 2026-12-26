@@ -1,0 +1,79 @@
+{
+  "expect_go": null,
+  "given": {
+    "clock": "2026-01-02T03:04:05Z",
+    "env": {
+      "BUCKET_SPEECH_PROFILES": "speaker-fixture"
+    },
+    "firestore": {
+      "account_deletions/uid-test-w1": {
+        "fields": {
+          "uid": {
+            "stringValue": "uid-test-w1"
+          },
+          "wipe_status": {
+            "stringValue": "completed"
+          }
+        }
+      }
+    },
+    "id_seed": 7,
+    "objects": {
+      "speaker-fixture/uid-test-w1/speech_profile.wav": {
+        "text": "sample"
+      }
+    },
+    "providers": [],
+    "redis": {}
+  },
+  "id": "speakers-has-deleted",
+  "normalize": [
+    "server-timestamp-in-window"
+  ],
+  "python": {
+    "commit": "762f49269a0f1360498ed2d38f19761c6ddd51ff",
+    "recorder": "port-goldens/1"
+  },
+  "rules": [
+    "speakers.has"
+  ],
+  "schema": "parity-case/v1",
+  "then": {
+    "body": {
+      "detail": {
+        "code": "account_deletion_in_progress",
+        "retryable": false,
+        "status": "completed"
+      }
+    },
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 1,
+      "firestore_writes": 0,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {},
+    "headers": {
+      "content-type": "application/json"
+    },
+    "status": 403
+  },
+  "unit": "speakers",
+  "when": {
+    "headers": [
+      [
+        "Authorization",
+        "Bearer apitest-admin-key-0123456789abcdefuid-test-w1"
+      ],
+      [
+        "X-App-Platform",
+        "mobile"
+      ]
+    ],
+    "method": "GET",
+    "path": "/v3/speech-profile",
+    "query": []
+  }
+}

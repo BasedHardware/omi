@@ -1,0 +1,62 @@
+{
+  "cases": [
+    {
+      "id": "searchtools-deleted",
+      "sha256": "39a56200f8443df836aecc22fb843b4797d6c5c4eff693b45f0f0ccb9374811e"
+    },
+    {
+      "id": "searchtools-deleting",
+      "sha256": "ce647b7a1fd894042c9d9dc2200b7ecfd950b8f4ac366008ac879a8c3b5dd9b8"
+    },
+    {
+      "id": "searchtools-empty",
+      "sha256": "c2d877de21e4c53d4b19233b746c382e67fe3a66e7e081ab74e64aca16350d30"
+    },
+    {
+      "id": "searchtools-ignored-query",
+      "sha256": "47bd29fa57e0c60fe12a539e024895d83644817d1de13ae5051085bb1852f650"
+    },
+    {
+      "id": "searchtools-legacy",
+      "sha256": "8364b9735692e89b165184d46f4da1daf27d5ed64966454218e6b290bd82f53c"
+    },
+    {
+      "id": "searchtools-locked",
+      "sha256": "e066912c8f76e2b5505c69f3fcb2eadd0b1bf4be3010cf4a3f3aa813ac5efdb4"
+    },
+    {
+      "id": "searchtools-malformed",
+      "sha256": "b80cb6a5f0432875d47e3c9b7d74c00fbb089417057de5b987ed0a782573d725"
+    },
+    {
+      "id": "searchtools-many",
+      "sha256": "33de9a7c267be90d176f35e1b4e2e25312d2b0f4d7df1fada2cd93ea8db831c7"
+    },
+    {
+      "id": "searchtools-one",
+      "sha256": "8bf7a4c78e1f6e7ccfb7392ad14e18615320746236be26b4bfa00fa63a38a679"
+    },
+    {
+      "id": "searchtools-other",
+      "sha256": "6a09a25a6efd25c39fbcf8fe99d988bbd277b8cbf718aedb186b6d9833bcc8ab"
+    },
+    {
+      "id": "searchtools-unauthenticated",
+      "sha256": "80014d7e99363bc36bd6cac7536544522e599b0da05e17e02f722d10913bde41"
+    }
+  ],
+  "python": {
+    "commit": "6c1e17663bfe4341b412d7a00ff0fcf877b01e82",
+    "recorder": "port-goldens/1"
+  },
+  "python_sources": {
+    "backend/database/conversation_visibility_counts.py": "875e2599bc5a06585effb2054602bc1cb1ebc6dbb957f82a88eb332ff58498f1",
+    "backend/database/daily_summaries.py": "0b44cad39bd23326a026d4b6c30928831f1e8c8d9a71f03102d699c749775afe",
+    "backend/database/folders.py": "feb9be405dc5b5bd1e69c6f9e3e6d8be8ba005533f560d4843de20bc3e4128fb",
+    "backend/database/memories.py": "0e978c19285c6e77b42bbfc111cc9890b09f3d69a886e27b8f58ebef3539c1da",
+    "backend/database/users.py": "13fc645a9182ec62f07e739c5713ed5e6486ff4c378ee78d9750d56d41392cfd",
+    "backend/routers/search.py": "f8cc34904680be435d518601a80280e03fb775595c37565818a81bbf06e04329"
+  },
+  "schema": "parity-manifest/v1",
+  "unit": "searchtools"
+}

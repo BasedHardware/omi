@@ -4,11 +4,14 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"strings"
 	"time"
 
 	"github.com/BasedHardware/omi/backend-go/internal/api/actionitems"
+	"github.com/BasedHardware/omi/backend-go/internal/api/actionitems/rules"
 	"github.com/BasedHardware/omi/backend-go/internal/api/authsession"
 	authrules "github.com/BasedHardware/omi/backend-go/internal/api/authsession/rules"
+	"github.com/BasedHardware/omi/backend-go/internal/api/mcpoauth"
 	"github.com/BasedHardware/omi/backend-go/internal/api/phonecalls"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
 )
@@ -54,9 +57,25 @@ func (darkProviders) Refresh(context.Context, apix.Call, string) {
 	slog.Warn("workstream indexing disabled")
 }
 
-func (darkProviders) Search(context.Context, apix.Call, string, int) ([]string, error) {
-	// Python returns no candidates when the vector index is unconfigured.
-	return []string{}, nil
+func (b *batch) Search(ctx context.Context, call apix.Call, query string, limit int) ([]rules.Row, error) {
+	if strings.TrimSpace(query) == "" || limit <= 0 {
+		return nil, nil
+	}
+	store := b.itemStore()
+	candidates, err := store.SearchCandidates(ctx, call)
+	if err != nil {
+		return nil, err
+	}
+	rows := make([]mcpRow, 0, len(candidates))
+	for _, row := range candidates {
+		rows = append(rows, mcpRow{"id": row.ID, "description": row.Fields.Text("description")})
+	}
+	hits := overlap(mcpoauth.ReadQuery{Query: query, Limit: limit}, rows, "description")
+	ids := make([]string, 0, len(hits))
+	for _, hit := range hits {
+		ids = append(ids, mcpString(hit, "id"))
+	}
+	return store.SearchHits(ctx, call, ids)
 }
 
 func (darkProviders) DisplayName(context.Context, apix.Call) (string, error) {

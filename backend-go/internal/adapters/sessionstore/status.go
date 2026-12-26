@@ -36,6 +36,10 @@ type UploadResult struct {
 	Errors               []string `json:"errors"`
 }
 
+const uploadState = `CASE WHEN c.state='complete' AND c.metadata ? 'phone_retry'
+		 AND (c.metadata ? 'phone_retry_blocked' OR c.result IS NULL OR COALESCE(c.result_revision,0)<=0 OR s.session_id IS NULL)
+		 THEN 'failed' ELSE c.state END`
+
 // Upload handles are unique, so the GIN lookup finds only this upload's
 // chunks. Kept apart from the owner filter, the planner cannot instead walk
 // every chunk of the owner by uid. queue_tenants.uid has the database
@@ -44,9 +48,7 @@ type UploadResult struct {
 const statusSQL = `WITH c AS MATERIALIZED (SELECT uid,session_id,chunk_key,state,route,kind,result,metadata,result_revision,
 			upload_details,ready_at,allowance_deadline,settled_at,authorized_at,object_uri,
 			staging_purge_at,staging_purge_if_refused_at,speech_seconds FROM session_chunks WHERE upload_ids @> ARRAY[$2::text])
-		SELECT CASE WHEN c.state='complete' AND c.metadata ? 'phone_retry'
-		 AND (c.metadata ? 'phone_retry_blocked' OR c.result IS NULL OR COALESCE(c.result_revision,0)<=0 OR s.session_id IS NULL)
-		 THEN 'failed' ELSE c.state END,
+		SELECT ` + uploadState + `,
 		COALESCE(s.deleted_at IS NOT NULL,false),COALESCE(s.revision>s.flushed,false),
 		c.result IS NOT NULL,COALESCE(c.metadata->'speech_detected_no_text'='true'::jsonb,false),COALESCE(s.conversation_id,''),
 		COALESCE(NOT s.live AND s.session_id='bss_'||c.chunk_key,false),
@@ -181,9 +183,9 @@ func (status *UploadStatus) addChunk(result *UploadResult, state session.State, 
 // duplicates included; as in statusSQL, each distinct handle is looked up once
 // and the owner filter and queue_tenants key apply outside the lookup.
 const finishedSQL = `WITH w AS (SELECT w.uid,w.handle FROM unnest($1::text[],$2::text[]) AS w(uid,handle)),
-		c AS MATERIALIZED (SELECT h.handle,c.uid,c.session_id,c.chunk_key,c.state,c.allowance_deadline,c.authorized_at,c.result,c.metadata FROM (SELECT DISTINCT handle FROM w) h
+		c AS MATERIALIZED (SELECT h.handle,c.uid,c.session_id,c.chunk_key,c.state,c.allowance_deadline,c.authorized_at,c.result,c.result_revision,c.metadata FROM (SELECT DISTINCT handle FROM w) h
 			JOIN session_chunks c ON c.upload_ids @> ARRAY[h.handle])
-		SELECT w.uid, w.handle, c.state, ` + setAside + `,
+		SELECT w.uid, w.handle, ` + uploadState + `, ` + setAside + `,
 		COALESCE(s.deleted_at IS NOT NULL,false),COALESCE(s.revision>s.flushed,false),
 		c.result IS NOT NULL,COALESCE(s.conversation_id,''),
 		COALESCE(NOT s.live AND s.session_id='bss_'||c.chunk_key,false)

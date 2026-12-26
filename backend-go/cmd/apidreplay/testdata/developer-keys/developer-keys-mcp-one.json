@@ -1,0 +1,92 @@
+{
+  "expect_go": null,
+  "given": {
+    "clock": "2026-01-02T03:04:05Z",
+    "firestore": {
+      "mcp_api_keys/a": {
+        "fields": {
+          "created_at": {
+            "timestampValue": "2025-12-01T00:00:00Z"
+          },
+          "explicit_scopes": {
+            "booleanValue": true
+          },
+          "key_prefix": {
+            "stringValue": "omi_mcp_abcd...abcd"
+          },
+          "name": {
+            "stringValue": " Camera "
+          },
+          "scopes": {
+            "arrayValue": {
+              "values": [
+                {
+                  "stringValue": "goals.read"
+                }
+              ]
+            }
+          },
+          "user_id": {
+            "stringValue": "uid-test-w1"
+          }
+        }
+      }
+    },
+    "id_seed": 7,
+    "providers": [],
+    "redis": {}
+  },
+  "id": "developer-keys-mcp-one",
+  "normalize": [
+    "server-timestamp-in-window"
+  ],
+  "python": {
+    "commit": "1b4d6b1d88622c2c6287e1b52560eb7bdcb85c42",
+    "recorder": "port-goldens/1"
+  },
+  "rules": [
+    "developer.mcp-one"
+  ],
+  "schema": "parity-case/v1",
+  "then": {
+    "body": [
+      {
+        "app_id": "mcp-api",
+        "created_at": "2025-12-01T00:00:00Z",
+        "id": "a",
+        "key_prefix": "omi_mcp_abcd...abcd",
+        "last_used_at": null,
+        "name": "Camera",
+        "scopes": [
+          "goals.read"
+        ],
+        "voice_inbox": null
+      }
+    ],
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 2,
+      "firestore_writes": 0,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {},
+    "headers": {
+      "content-type": "application/json"
+    },
+    "status": 200
+  },
+  "unit": "developer-keys",
+  "when": {
+    "headers": [
+      [
+        "Authorization",
+        "Bearer fixture-uid-test-w1"
+      ]
+    ],
+    "method": "GET",
+    "path": "/v1/mcp/keys",
+    "query": []
+  }
+}

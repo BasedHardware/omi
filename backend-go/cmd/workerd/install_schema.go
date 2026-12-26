@@ -154,6 +154,8 @@ func manualOnly(name string) bool {
 		"004_entitlement.sql",
 		"005_timed_entitlement.sql",
 		"006_guard_token_fence.sql",
+		"007_tenant_jobs.sql",
+		"008_audio_due.sql",
 		"001_session.sql",
 		"002_upload_receipts.sql",
 		"003_compute_reservation.sql",
@@ -170,7 +172,10 @@ func manualOnly(name string) bool {
 		"014_soniox_staging.sql",
 		"015_summary_cohort.sql",
 		"018_record_retention.sql",
-		"020_summary_cohort_deletions.sql":
+		"020_summary_cohort_deletions.sql",
+		"023_unsettled_free.sql",
+		"024_cover_candidates.sql",
+		"025_speech_due.sql":
 		return true
 	}
 	return false

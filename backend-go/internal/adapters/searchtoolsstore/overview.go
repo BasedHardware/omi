@@ -1,102 +1,145 @@
+// Package searchtoolsstore counts global search tiles without initializing folders.
 package searchtoolsstore
 
 import (
-	"cmp"
 	"context"
+	"fmt"
 	"path"
+	"time"
 
+	"github.com/BasedHardware/omi/backend-go/internal/api/conversations"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
 )
 
 type fields = map[string]any
 
-func str(v any) string {
-	if s, ok := v.(string); ok {
-		return s
-	}
-	return ""
+// Store delegates starred and folder visibility to the conversation count adapter.
+type Store struct {
+	Budget time.Duration
+	Docs   *docstore.Store
+	Clock  clock.Clock
+	Count  func(context.Context, apix.Call, conversations.Filter) (int, error)
 }
 
 func eq(field string, v any) docstore.Filter {
 	return docstore.Filter{Field: field, Operator: "==", Value: v}
 }
 
-type counter func(string, ...docstore.Filter) *int64
-
-func visible(count counter, match docstore.Filter) *int64 {
-	const coll = "conversations"
-	active := eq("discarded", false)
-	deleted, recording := eq("deleted", true), eq("recording", true)
-	n := count(coll, active, match)
-	d := count(coll, active, match, deleted)
-	r := count(coll, active, match, recording)
-	both := count(coll, active, match, deleted, recording)
-	if n == nil || d == nil || r == nil || both == nil {
-		return nil
+func text(v any, fallback string) string {
+	switch v {
+	case nil, false, "", int64(0), float64(0):
+		return fallback
+	case true:
+		return "True"
+	default:
+		return fmt.Sprint(v)
 	}
-	value := max(0, *n-*d-*r+*both)
-	return &value
 }
 
-func places(count counter) *int64 {
-	geo := docstore.Filter{Field: "geolocation.latitude", Operator: "!=", Value: nil}
-	n := count("conversations", geo)
-	recordings := count("conversations", geo, eq("recording", true))
-	if n == nil || recordings == nil {
+func folder(row docstore.ScanRow) fields {
+	f := row.Fields
+	name := text(f["name"], "")
+	if name == "" {
 		return nil
 	}
-	v := max(0, *n-*recordings)
-	return &v
+	icon := "📁"
+	if raw, ok := f["icon"]; ok {
+		icon = text(raw, "folder")
+	}
+	return fields{"id": path.Base(row.Path), "name": name, "color": text(f["color"], "#6B7280"), "icon": icon}
 }
 
-func folders(tx *docstore.Tx, parent docstore.Ref, count counter) []fields {
-	scan := docstore.GroupScan{Collection: "folders", Orders: []docstore.ScanOrder{{Field: "order"}}, Fields: []string{"name", "color", "icon", "order"}, Limit: 200}
+func (s Store) folders(ctx context.Context, c apix.Call) []fields {
 	out := []fields{}
-	for {
-		rows, err := tx.ScanChildren(parent, scan)
-		if err != nil {
-			return []fields{}
-		}
-		for _, row := range rows {
-			f := row.Fields
-			if str(f["name"]) == "" {
-				continue
+	err := s.Docs.ReadTenant(ctx, c, func(tx docstore.TenantReadTx) error {
+		out = out[:0]
+		q := docstore.Stream{Collection: "folders", Fields: []string{"order", "name", "icon", "color"}, Orders: []docstore.ScanOrder{{Field: "order"}}}
+		return tx.StreamChildren(q, func(row docstore.ScanRow) (bool, error) {
+			if f := folder(row); f != nil {
+				out = append(out, f)
 			}
-			id := path.Base(row.Path)
-			out = append(out, fields{"id": id, "name": f["name"], "color": cmp.Or(str(f["color"]), "#6B7280"), "icon": cmp.Or(str(f["icon"]), "folder"), "count": visible(count, eq("folder_id", id))})
+			return false, nil
+		})
+	})
+	if err != nil {
+		return []fields{}
+	}
+	return out
+}
+
+func recaps(tx docstore.TenantReadTx) (int64, error) {
+	total, err := tx.CountChildren("daily_summaries")
+	if err != nil || total == 0 {
+		return total, err
+	}
+	hidden := map[string]bool{}
+	for _, key := range []string{"pre_pairing_quarantined", "hidden"} {
+		q := docstore.Stream{Collection: "daily_summaries", Fields: []string{"__name__"}, Filters: []docstore.Filter{eq(key, true)}}
+		if err := tx.StreamChildren(q, func(row docstore.ScanRow) (bool, error) { hidden[row.Path] = true; return false, nil }); err != nil {
+			return 0, err
 		}
-		if len(rows) < scan.Limit {
-			return out
-		}
-		scan, err = scan.AfterRow(rows[len(rows)-1])
+	}
+	return max(0, total-int64(len(hidden))), nil
+}
+
+func memories(tx docstore.TenantReadTx) (int64, error) {
+	active, err := tx.CountChildren("memory_items", eq("status", "active"))
+	if err != nil || active != 0 {
+		return active, err
+	}
+	return tx.CountChildren("memories")
+}
+
+func excluding(collection, key string, filters ...docstore.Filter) func(docstore.TenantReadTx) (int64, error) {
+	return func(tx docstore.TenantReadTx) (int64, error) {
+		total, err := tx.CountChildren(collection, filters...)
 		if err != nil {
-			return []fields{}
+			return 0, err
 		}
+		removed, err := tx.CountChildren(collection, append(filters, eq(key, true))...)
+		return max(0, total-removed), err
 	}
 }
 
-// Overview counts tiles independently in a deletion-fenced snapshot.
-func (s Store) Overview(ctx context.Context, c apix.Call) (map[string]any, error) {
-	parent, err := docstore.Doc("users", c.Tenant())
-	if err != nil {
-		return nil, err
-	}
-	var out fields
-	err = s.Docs.FencedRead(ctx, c, c.Tenant(), func(tx *docstore.Tx) error {
-		count := func(coll string, filters ...docstore.Filter) *int64 {
-			n, e := tx.CountChildren(ctx, parent, coll, filters...)
-			if e != nil {
-				return nil
-			}
-			return &n
-		}
-		memories := count("memory_items", eq("status", "active"))
-		if memories != nil && *memories == 0 {
-			memories = count("memories")
-		}
-		out = fields{"starred": visible(count, eq("starred", true)), "recaps": count("daily_summaries"), "memories": memories, "people": count("people"), "places": places(count), "folders": folders(tx, parent, count)}
-		return nil
+func (s Store) tile(ctx context.Context, c apix.Call, fn func(docstore.TenantReadTx) (int64, error)) any {
+	var value int64
+	err := s.Docs.ReadTenant(ctx, c, func(tx docstore.TenantReadTx) error {
+		n, e := fn(tx)
+		value = n
+		return e
 	})
-	return out, err
+	if err != nil {
+		return nil
+	}
+	return value
+}
+
+func (s Store) visible(ctx context.Context, c apix.Call, f conversations.Filter) any {
+	f.Now = s.Clock.Now()
+	n, err := s.Count(ctx, c, f)
+	if err != nil {
+		return nil
+	}
+	return n
+}
+
+// Overview gives each tile a separate read so a failed aggregation leaves just its count null.
+func (s Store) Overview(ctx context.Context, c apix.Call) (map[string]any, error) {
+	ctx, cancel := context.WithTimeout(ctx, s.Budget)
+	defer cancel()
+	folders := s.folders(ctx, c)
+	out := fields{
+		"folders":  folders,
+		"starred":  s.visible(ctx, c, conversations.Filter{Starred: new(true)}),
+		"recaps":   s.tile(ctx, c, recaps),
+		"memories": s.tile(ctx, c, memories),
+		"people":   s.tile(ctx, c, excluding("people", "is_dismissed")),
+		"places":   s.tile(ctx, c, excluding("conversations", "recording", docstore.Filter{Field: "geolocation.latitude", Operator: "!=", Value: nil})),
+	}
+	for _, f := range folders {
+		f["count"] = s.visible(ctx, c, conversations.Filter{FolderSet: true, Folder: text(f["id"], "")})
+	}
+	return out, c.Err()
 }

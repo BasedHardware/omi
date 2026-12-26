@@ -29,7 +29,7 @@ Python's `_validate_static_capabilities` checks the capabilities of a serving re
 | Admission | A bad query gets 403 before the upgrade. A bad sample rate, custody version or timeline version gets 1008 after accept. v2 gets the `202` ack first. A draining pod acks, then closes 1001. Over `PUSHD_MAX_SESSIONS` closes 1013. A settings read failure closes 1011. | `TestListenRefusesBadQueryBeforeUpgradeAndClosesAfterAcceptLikePython`, `TestListenRefusesOverCapacityWith1013`, `TestSettingsFailureClosesWith1011` |
 | Dispatch | Transcripts flush every 1 s, in order, to realtime integrations and the transcript webhook concurrently. Optional audio wakes its consumer at once. Speaker samples age 120 s. After the peer closes, the queues keep draining. | `TestFramesReachEverySinkAndQueuesDrainAfterPeerClose` |
 | Replies | A close control answers `206 unsupported`. An external close notice sends no reply. A legacy finalization request answers `201`. | `TestDelayedPlatform104RepliesJobQueuedAndTouchesNothing` |
-| Failure closes | An invalid frame or a text frame closes 1003. A frame over `PUSHD_MAX_FRAME_BYTES` closes 1009. No frame for `PUSHD_RECEIVE_TIMEOUT` (300 s) closes 1011. | `TestInvalidFrameClosesWith1003`, `TestOversizedFrameClosesWith1009`, `TestSilentUpstreamClosesWith1011AfterReceiveTimeout` |
+| Failure closes | Malformed binary frames normally close 1003. Text messages and array or object close phases raise Python application errors and close 1011. A frame over `PUSHD_MAX_FRAME_BYTES` (default 16 MiB) closes 1009 with an empty reason. `PUSHD_RECEIVE_TIMEOUT` must be positive; no frame for that interval (default 300 s) closes 1011. | `TestInvalidFrameCloseCodesMatchPython`, `TestOversizedFrameClosesWith1009`, `TestSilentUpstreamClosesWith1011AfterReceiveTimeout` |
 | Backpressure | A stuck audio consumer evicts the oldest optional audio. Capture keeps reading, and the drain is bounded by `PUSHD_DRAIN_TIMEOUT` plus 5 s. | `TestSlowAudioConsumerNeverStallsCaptureAndDrainIsBounded` |
 | Drain | `/ready` turns 503 on drain. `/__internal/drain` accepts only loopback peers; `pushd drain` (the preStop hook) calls it. SIGTERM staggers 1012 restart closes over the last half of `PUSHD_SHUTDOWN_GRACE` (at most 5 s), then drains queues. Zero grace closes immediately. A listener failure runs the same drain and returns the listener error. | `TestShutdownClosesOpenSocketsWith1012`, `TestHealthReadyAndLoopbackOnlyDrain`, `TestRunServesUntilSignalThenDrains`, `TestListenerErrorStillDrainsOpenSocketsAndKeepsTheError` |
 | Memory | 300 live sockets with audio flowing stay under 256 KiB of heap each, measured with the server and client in one process. `PUSHD_MODE=serve` refuses to start when `PUSHD_MAX_SESSIONS` × per-socket worst case (20 MiB with live custody, plus 8 MiB with live audio apps or audio webhook) exceeds `PUSHD_POD_MEMORY_LIMIT_BYTES` (the container limit through the downward API; default 512 MiB) less 128 MiB. Shadow never applies it. | `TestHundredsOfSessionsFitTheMemoryBudget`, `TestServeMemoryBudgetRefusesSessionsThePodCannotHold`, `TestServeMemoryBudgetReadsThePodLimitAndNeverRefusesShadow` |
@@ -56,8 +56,7 @@ labels), `omi_pushd_sessions_total{outcome,reason}`, `omi_pushd_frames_total{opc
 conversation ids or remote text.
 
 Deliberate differences from Python: a protocol error closes the socket at once, where
-Python leaves it open until the 30 s drain ends. A text frame closes 1003, where Python
-closes 1011. permessage-deflate is declined, and listen's `websockets` client falls back to
+Python leaves it open until the 30 s drain ends. permessage-deflate is declined, and listen's `websockets` client falls back to
 uncompressed frames. A projection debt Mark has 30 s (`closeMetadataDeadline`), where Python
 gives each marker attempt 1.25 s (`MARKER_ATTEMPT_SECONDS`); this goes with the D1 work.
 
@@ -240,3 +239,40 @@ Savings: none until step 3. At step 4 the target is a few pods at 500m CPU / 256
 place of the current 35 × 450m / 2 GiB (15.75 vCPU / 70 GiB), to be confirmed by the shadow
 load numbers. The Firestore reads saved depend on the settings adapter's caching and are
 not claimed here.
+
+## Paired WebSocket runs
+
+Run from backend-go with the backend virtualenv, store wrapper dependencies
+and libopus development files (`pkg-config opus`, version 1.6.1 in Dockerfile.listend).
+Use the same shared library for Python and Go. The runner builds with cgo and
+the libopus tag for the 16 kHz codec cases.
+Install the filesystem-backed GCS emulator on PATH first, for example with
+`go install github.com/fsouza/fake-gcs-server@v1.54.0`.
+
+```sh
+bash cmd/pushd/testdata/socket/run.sh
+```
+
+Pass `push`, `proxy`, `edge`, or one or more case prefixes to select a subset.
+The runner prints a private trace directory. Each file holds direct Python first,
+then Go, with one observation per connection, including reconnects. Compare
+`wire` (close code, reason, ordered replies), `audio` (hash per Parakeet input),
+`documents` (all Firestore paths and typed fields), `redis` (binary dumps without TTL)
+and `rows` (all user tables in the disposable PostgreSQL database). Neither socket
+service currently opens a Postgres store. Differences are reported, including
+generated IDs, clocks and cache effects. An incomplete run exits nonzero.
+
+Both Go peers use test-only overlays. Push uses live settings, owner, token, projection
+debt and object adapters with shadow downstream deliveries. An unsupported close
+control marks the end of a valid push sequence before the client closes normally.
+Listen runs the real Python route directly and through the Go relay with a fixed
+test identity, a loopback Parakeet peer and the separate pusher bridge disabled.
+The client reads for 1.4 seconds after sending listen packets, then disconnects.
+The runner waits for both session handlers to finish before taking a snapshot.
+Reconnect legs share the seeded stores and reconnect budget. Independent cases start
+with fresh stores and budget. In-process caches and generated timestamps can vary.
+The runner compares the final state after each leg, without recording transient writes.
+
+`TestSocketQueryPython` replays the admission results recorded by Python. To refresh
+`testdata/socket/queries.json`, run the push suite and copy `queries.json` from the
+trace directory. A filtered run records only the selected queries.

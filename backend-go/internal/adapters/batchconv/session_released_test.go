@@ -184,3 +184,17 @@ func TestReleasedWordsOnALiveRecording(t *testing.T) {
 		t.Fatalf("row: %v", got)
 	}
 }
+
+func TestPhoneWordsAtSameClockAsReleasedWords(t *testing.T) {
+	b := openV3(t)
+	b.initialize(t)
+	accepted := time.Unix(150, 0).UTC()
+	held := b.words(t, 100, "held", 1, &accepted)
+	if !released(b.publish(t, 1, 100000, held)) {
+		t.Fatal("missing release")
+	}
+	got := b.publish(t, 2, 100000, held, b.words(t, 102, "fresh", 2, nil))
+	if released(got) {
+		t.Fatal("fresh phone words still marked as released")
+	}
+}

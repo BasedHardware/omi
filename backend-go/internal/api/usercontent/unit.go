@@ -249,7 +249,7 @@ func page(search bool) func(apix.Input) (Page, *apix.Error) {
 			p.Limit, ceiling = 10, 50
 			p.Query, issues = apix.QueryString(in, "query")
 			if issues == nil && p.Query == "" {
-				issues = append(issues, apix.Issue{Type: "string_too_short", Loc: []any{"query", "query"}, Input: p.Query, Msg: "String should have at least 1 character"})
+				issues = append(issues, apix.Issue{Type: "string_too_short", Loc: []any{"query", "query"}, Input: p.Query, Context: map[string]any{"min_length": 1}, Msg: "String should have at least 1 character"})
 			}
 		}
 		if len(in.Query("limit")) > 0 {
@@ -259,9 +259,9 @@ func page(search bool) func(apix.Input) (Page, *apix.Error) {
 			case parseIssues != nil:
 				issues = append(issues, parseIssues...)
 			case p.Limit < 1:
-				issues = append(issues, pageIssue(in, "limit", "greater_than_equal", "Input should be greater than or equal to 1"))
+				issues = append(issues, pageIssue(in, "limit", "ge", 1))
 			case p.Limit > ceiling:
-				issues = append(issues, pageIssue(in, "limit", "less_than_equal", "Input should be less than or equal to "+strconv.Itoa(ceiling)))
+				issues = append(issues, pageIssue(in, "limit", "le", ceiling))
 			}
 		}
 		if !search && len(in.Query("offset")) > 0 {
@@ -269,7 +269,7 @@ func page(search bool) func(apix.Input) (Page, *apix.Error) {
 			p.Offset, parseIssues = apix.QueryInt(in, "offset")
 			issues = append(issues, parseIssues...)
 			if p.Offset < 0 {
-				issues = append(issues, pageIssue(in, "offset", "greater_than_equal", "Input should be greater than or equal to 0"))
+				issues = append(issues, pageIssue(in, "offset", "ge", 0))
 			}
 		}
 		if len(issues) > 0 {
@@ -279,9 +279,13 @@ func page(search bool) func(apix.Input) (Page, *apix.Error) {
 	}
 }
 
-func pageIssue(in apix.Input, field, kind, msg string) apix.Issue {
+func pageIssue(in apix.Input, field, bound string, n int) apix.Issue {
+	kind, msg := "greater_than_equal", "Input should be greater than or equal to "
+	if bound == "le" {
+		kind, msg = "less_than_equal", "Input should be less than or equal to "
+	}
 	raw, _ := apix.QueryString(in, field)
-	return apix.Issue{Type: kind, Loc: []any{"query", field}, Input: raw, Msg: msg}
+	return apix.Issue{Type: kind, Loc: []any{"query", field}, Input: raw, Msg: msg + strconv.Itoa(n), Context: map[string]any{bound: n}}
 }
 
 type personRequest struct {

@@ -198,17 +198,19 @@ const (
 	waitDeterministic
 )
 
-func (r *Run) wait(ctx context.Context, c Cause, delay time.Duration, kind waitKind) error {
-	c = r.store.kinds.known(c)
-	// A gated job that stops waits for its secret again, not for a timer.
-	blocked := r.job.Gated && !r.job.Initializing
-	err := r.transition(ctx, `state=CASE WHEN $6 THEN 'blocked' ELSE 'waiting' END,
+const waitSet = `state=CASE WHEN $6 THEN 'blocked' ELSE 'waiting' END,
 reason=$3,lease_until=NULL,
 ready_at=clock_timestamp()+(CASE WHEN $6 THEN $8::bigint ELSE $4::bigint END)*interval '1 microsecond',
 run_at=CASE WHEN $6 THEN greatest(run_at,clock_timestamp()+$4*interval '1 microsecond') ELSE run_at END,
 blocked_since=CASE WHEN $6 THEN clock_timestamp() ELSE blocked_since END,
 attempts=attempts-(CASE WHEN $5 THEN 1 ELSE 0 END),
-deterministic_attempts=deterministic_attempts+(CASE WHEN $7 THEN 1 ELSE 0 END)`,
+deterministic_attempts=deterministic_attempts+(CASE WHEN $7 THEN 1 ELSE 0 END)`
+
+func (r *Run) wait(ctx context.Context, c Cause, delay time.Duration, kind waitKind) error {
+	c = r.store.kinds.known(c)
+	// A gated job that stops waits for its secret again, not for a timer.
+	blocked := r.job.Gated && !r.job.Initializing
+	err := r.transition(ctx, waitSet,
 		c, delay.Microseconds(), kind == waitRefund, blocked, kind == waitDeterministic,
 		r.store.cfg.GateTimeout.Microseconds())
 	if err != nil {
@@ -223,26 +225,29 @@ deterministic_attempts=deterministic_attempts+(CASE WHEN $7 THEN 1 ELSE 0 END)`,
 	return nil
 }
 
-// hold yields the job and keeps every job of its tenant off the schedule for delay.
-//
-// The tenant is paused first, and only while this lease still owns the job.
-// Releasing the job wakes the dispatchers, and one that woke before the pause
-// was recorded could claim another job of the same tenant. A worker that has
-// already lost the lease matches zero rows and must not freeze the tenant.
+// Lock the tenant before yielding the job so dispatchers skip its siblings.
+// Only a successful token-fenced yield can extend the tenant pause.
 func (r *Run) hold(ctx context.Context, c Cause, delay time.Duration) error {
-	tag, err := r.store.pool.Exec(ctx, `UPDATE queue_tenants AS t
-SET check_after=greatest(t.check_after,clock_timestamp()+$2*interval '1 microsecond')
-WHERE t.uid=$1 AND EXISTS (
- SELECT 1 FROM queue_jobs j
- WHERE j.job_key=$3 AND j.lease_token=$4 AND j.state='leased' AND j.lease_until>clock_timestamp()
-)`, r.lease.tenant, delay.Microseconds(), r.lease.key, r.lease.token)
+	c = r.store.kinds.known(c)
+	tag, err := r.store.pool.Exec(ctx, `WITH held AS (
+ UPDATE queue_jobs SET `+waitSet+`,updated_at=clock_timestamp()
+ WHERE job_key=$1 AND lease_token=$2 AND state='leased'
+ AND uid=(SELECT uid FROM queue_tenants WHERE uid=$9 FOR NO KEY UPDATE)
+ RETURNING uid
+)
+UPDATE queue_tenants AS t
+SET check_after=greatest(t.check_after,clock_timestamp()+$4*interval '1 microsecond')
+FROM held WHERE t.uid=held.uid`, r.lease.key, r.lease.token, c, delay.Microseconds(),
+		true, r.job.Gated && !r.job.Initializing, false, r.store.cfg.GateTimeout.Microseconds(), r.lease.tenant)
 	if err != nil {
 		return fmt.Errorf("hold tenant: %w", err)
 	}
 	if tag.RowsAffected() == 0 {
 		return ErrLease
 	}
-	return r.wait(ctx, c, delay, waitRefund)
+	r.store.observer.Yield(r.job.Kind, c)
+	r.store.signal()
+	return nil
 }
 
 // exhaust records the terminal intent durably before asking the kind to reconcile it, so a

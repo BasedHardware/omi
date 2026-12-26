@@ -8,7 +8,7 @@ import (
 	"errors"
 	"time"
 
-	"github.com/BasedHardware/omi/backend-go/internal/api/payments/rules"
+	"github.com/BasedHardware/omi/backend-go/internal/api/entitlements/rules"
 	"github.com/BasedHardware/omi/backend-go/internal/api/userstail"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
@@ -117,83 +117,11 @@ func lastID(path string) string {
 // validPlan is get_user_valid_subscription(provision=False) with promotions: the
 // stored row (lax-parsed as Pydantic does), the promo floor, then period validity.
 func validPlan(user map[string]any, now time.Time) (string, error) {
-	sub, err := rules.ParseSubscription(user, false) // "pro" is Architect: the usage-quota route precondition (waves.json) requires LADDER_V1_RETIRE_PRO_ALIAS_ENABLED unset.
+	plan, err := rules.ObserveAccountPlan(user, now)
 	if err != nil {
 		return "", errMalformed
 	}
-	if promo := asRow(user["subscription_promo"]); len(promo) > 0 && !activePaid(sub, now) {
-		projected, granted, err := promoGrant(promo, now)
-		if err != nil {
-			return "", err
-		}
-		if granted {
-			sub = projected
-		}
-	}
-	if sub.Plan == "basic" {
-		return "basic", nil
-	}
-	if sub.End != nil && *sub.End != 0 && !time.Unix(*sub.End, 0).Before(now) {
-		return sub.Plan, nil
-	}
-	return "basic", nil
-}
-
-// activePaid is config/subscription_promo.py _has_active_paid_access on the parsed row.
-func activePaid(sub rules.Subscription, now time.Time) bool {
-	if sub.Plan == "basic" || !sub.Active {
-		return false
-	}
-	return sub.End == nil || float64(*sub.End) >= seconds(now)
-}
-
-// promoGrant is promo_subscription_payload: granted is false when the grant is invalid or
-// not current.
-func promoGrant(promo map[string]any, now time.Time) (rules.Subscription, bool, error) {
-	none := rules.Subscription{}
-	if status, set := promo["status"]; set && status != nil && status != "active" {
-		return none, false, nil
-	}
-	id := asString(promo["plan"])
-	if _, known := catalog(id); !known || id == "basic" {
-		return none, false, nil
-	}
-	expires, ok, err := timestamp(promo["expires_at"])
-	if err != nil || !ok {
-		return none, false, err
-	}
-	granted, hasGrant, err := timestamp(promo["granted_at"])
-	if err != nil {
-		return none, false, err
-	}
-	if promo["granted_at"] != nil && !hasGrant {
-		return none, false, nil
-	}
-	if hasGrant && float64(granted) > seconds(now) || float64(expires) <= seconds(now) {
-		return none, false, nil
-	}
-	return rules.Subscription{Plan: id, Active: true, End: &expires}, true, nil
-}
-
-// timestamp is _parse_timestamp: positive whole seconds, ok false otherwise. int() of a
-// non-finite float raises in Python, so it is malformed here.
-func timestamp(value any) (int64, bool, error) {
-	var ts int64
-	switch v := value.(type) {
-	case time.Time:
-		ts = v.Unix()
-	case int64:
-		ts = v
-	case float64:
-		n, err := truncate(v)
-		if err != nil {
-			return 0, false, err
-		}
-		ts = n
-	default:
-		return 0, false, nil
-	}
-	return ts, ts > 0, nil
+	return plan.ID, nil
 }
 
 func asRow(v any) map[string]any {
@@ -202,12 +130,3 @@ func asRow(v any) map[string]any {
 	}
 	return nil
 }
-
-func asString(v any) string {
-	if s, ok := v.(string); ok {
-		return s
-	}
-	return ""
-}
-
-func seconds(t time.Time) float64 { return float64(t.UnixNano()) / 1e9 }

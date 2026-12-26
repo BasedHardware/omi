@@ -103,6 +103,11 @@ func (f *replayRig) set(t *testing.T, path string, data map[string]any) {
 
 func newReplayRig(t *testing.T) *replayRig {
 	t.Helper()
+	return replayRigFor(t, "en")
+}
+
+func replayRigFor(t *testing.T, language string) *replayRig {
+	t.Helper()
 	f := &replayRig{Bench: docstoretest.Open(t), mock: make(chan *websocket.Conn, 8), wallTime: &replayClock{base: time.Now().UTC().Truncate(time.Microsecond), tick: make(chan time.Time, 1)}}
 	project := strings.Split(f.Raw.Doc("a/b").Path, "/")[1]
 	uid := redistest.Unique(t, "mobile")
@@ -156,7 +161,8 @@ func newReplayRig(t *testing.T) *replayRig {
 	t.Setenv("OMI_DEPLOYMENT", "")
 	body := strings.NewReplacer("2026-12-21T00:00:00Z", s.wall.Now().Format(time.RFC3339),
 		"2026-12-21T01:00:00Z", s.wall.Now().Add(time.Hour).Format(time.RFC3339), "based-hardware", project, "omi-uc1", "(default)", `"prod"`, `"local"`).Replace(validPolicy)
-	pin, ok := loadPolicy(policyFixture(t, strings.Replace(body, "{", "{"+replaySection, 1)), project, "(default)", s.wall.Now())
+	section := strings.Replace(replaySection, `"en"`, `"`+language+`"`, 1)
+	pin, ok := loadPolicy(policyFixture(t, strings.Replace(body, "{", "{"+section, 1)), project, "(default)", s.wall.Now())
 	if !ok {
 		t.Fatal("fixture policy")
 	}
@@ -196,6 +202,9 @@ func (f *replayRig) connect(t *testing.T, path string) (*websocket.Conn, *websoc
 		cfg := readReplay(t, p, websocket.TextMessage)
 		if bytes.Contains(cfg, []byte("api_key")) || !bytes.Contains(cfg, []byte("pcm_s16le")) || bytes.Contains(cfg, []byte(f.localLive.binding.Owner)) {
 			t.Fatal("mock config")
+		}
+		if bytes.Contains(cfg, []byte("language_hints")) != (f.policy.policy.SonioxReplay.Language == "en") {
+			t.Fatal("unexpected provider hints")
 		}
 		return c, p
 	case <-time.After(3 * time.Second):
@@ -270,12 +279,13 @@ func TestLiveHandlerFinalDrain(t *testing.T) {
 				t.Fatal("not renewed")
 			}
 			pcm := bytes.Repeat([]byte{1, 0}, 16000)
-			send(t, c, websocket.BinaryMessage, pcm[:1])
+			send(t, c, websocket.BinaryMessage, pcm[:3])
 			send(t, c, websocket.TextMessage, state)
-			send(t, c, websocket.BinaryMessage, pcm[1:])
-			if !bytes.Equal(readReplay(t, p, websocket.BinaryMessage), pcm) {
+			send(t, c, websocket.BinaryMessage, pcm[3:])
+			if !bytes.Equal(readReplay(t, p, websocket.BinaryMessage), pcm[:2]) || !bytes.Equal(readReplay(t, p, websocket.BinaryMessage), pcm[2:]) {
 				t.Fatal("changed PCM")
 			}
+			send(t, p, websocket.TextMessage, []byte(`{"tokens":`))
 			send(t, p, websocket.TextMessage, []byte(firstWord))
 			projection(t, c, "Hello")
 			f.transcript(t, "Hello")
@@ -320,7 +330,7 @@ func TestLiveHandlerRejectsBeforeClaim(t *testing.T) {
 			t.Fatal("proxy after claim")
 		}
 	}
-	for _, path := range []string{batchPath + "&audio_custody=1", batchPath + "&capture_receipts=1", batchPath + "&uid=other",
+	for _, path := range []string{strings.Replace(batchPath, "language=en", "language=multi", 1), batchPath + "&audio_custody=1", batchPath + "&capture_receipts=1", batchPath + "&uid=other",
 		batchPath + "&stt_service=other", batchPath + "&source=omi", strings.Replace(batchPath, "/v4/listen", "/v4/web/listen", 1)} {
 		proxy(path, f.header)
 	}
@@ -367,7 +377,7 @@ func TestLiveHandlerRejectsBeforeClaim(t *testing.T) {
 }
 
 func TestLiveHandlerFencedAfterClaim(t *testing.T) {
-	for _, mode := range []string{"superseded", "privacy", "policy", "timeout", "provider"} {
+	for _, mode := range []string{"superseded", "deleting", "privacy", "policy", "timeout", "provider"} {
 		t.Run(mode, func(t *testing.T) {
 			f := newReplayRig(t)
 			c, p := f.connect(t, batchPath)
@@ -389,6 +399,9 @@ func TestLiveHandlerFencedAfterClaim(t *testing.T) {
 				if err := next.Bind(t.Context()); err != nil {
 					t.Fatal(err)
 				}
+				send(t, p, websocket.TextMessage, []byte(firstWord))
+			case "deleting":
+				f.set(t, "account_deletions/"+f.localLive.binding.Owner, map[string]any{"wipe_status": "pending_deletion"})
 				send(t, p, websocket.TextMessage, []byte(firstWord))
 			case "privacy":
 				f.set(t, f.user, map[string]any{"data_protection_level": "enhanced", "private_cloud_sync_enabled": false})

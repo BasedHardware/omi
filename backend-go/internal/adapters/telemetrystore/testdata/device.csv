@@ -1,0 +1,49 @@
+,, 1.2 ,,,,
+, 0A1B2C3D , 1.2 ,,,,
+,00000000, 1.2 ,,,,
+plan9,, 1.2 ,,,,
+plan9, 0A1B2C3D , 1.2 ,,,,
+plan9,00000000, 1.2 ,,,,
+ macOS ,, 1.2 ,macos,desktop,,
+ macOS , 0A1B2C3D , 1.2 ,macos,desktop,macos_0a1b2c3d,1.2
+ macOS ,00000000, 1.2 ,macos,desktop,macos_00000000,1.2
+mac,, 1.2 ,mac,desktop,,
+mac, 0A1B2C3D , 1.2 ,mac,desktop,,
+mac,00000000, 1.2 ,mac,desktop,,
+mac os x,, 1.2 ,mac os x,desktop,,
+mac os x, 0A1B2C3D , 1.2 ,mac os x,desktop,,
+mac os x,00000000, 1.2 ,mac os x,desktop,,
+windows,, 1.2 ,windows,desktop,,
+windows, 0A1B2C3D , 1.2 ,windows,desktop,windows_0a1b2c3d,1.2
+windows,00000000, 1.2 ,windows,desktop,windows_00000000,1.2
+win32,, 1.2 ,win32,desktop,,
+win32, 0A1B2C3D , 1.2 ,win32,desktop,,
+win32,00000000, 1.2 ,win32,desktop,,
+desktop,, 1.2 ,desktop,desktop,,
+desktop, 0A1B2C3D , 1.2 ,desktop,desktop,,
+desktop,00000000, 1.2 ,desktop,desktop,,
+linux,, 1.2 ,,,,
+linux, 0A1B2C3D , 1.2 ,linux,,linux_0a1b2c3d,1.2
+linux,00000000, 1.2 ,linux,,linux_00000000,1.2
+ios,, 1.2 ,ios,mobile,,
+ios, 0A1B2C3D , 1.2 ,ios,mobile,ios_0a1b2c3d,1.2
+ios,00000000, 1.2 ,ios,mobile,ios_00000000,1.2
+iPhone OS,, 1.2 ,iphone os,mobile,,
+iPhone OS, 0A1B2C3D , 1.2 ,iphone os,mobile,,
+iPhone OS,00000000, 1.2 ,iphone os,mobile,,
+android,, 1.2 ,android,mobile,,
+android, 0A1B2C3D , 1.2 ,android,mobile,android_0a1b2c3d,1.2
+android,00000000, 1.2 ,android,mobile,android_00000000,1.2
+mobile,, 1.2 ,mobile,mobile,,
+mobile, 0A1B2C3D , 1.2 ,mobile,mobile,,
+mobile,00000000, 1.2 ,mobile,mobile,,
+web,, 1.2 ,web,web,,
+web, 0A1B2C3D , 1.2 ,web,web,web_0a1b2c3d,1.2
+web,00000000, 1.2 ,web,web,web_00000000,1.2
+browser,, 1.2 ,browser,web,,
+browser, 0A1B2C3D , 1.2 ,browser,web,,
+browser,00000000, 1.2 ,browser,web,,
+macos,0a1b2c3,,macos,desktop,,
+macos,0a1b2c3z,,macos,desktop,,
+macos,00000000,,macos,desktop,macos_00000000,
+macos,000000000,,macos,desktop,,

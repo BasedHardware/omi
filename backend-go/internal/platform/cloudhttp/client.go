@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"net/http"
 	"net/url"
 	"strings"
@@ -100,9 +101,10 @@ func (c *Client) Do(ctx context.Context, in Request) ([]byte, error) {
 		return nil, err
 	}
 
-	data, err := io.ReadAll(io.LimitReader(resp.Body, in.Limit+1))
-	if err = errors.Join(err, resp.Body.Close()); err != nil {
-		return nil, err
+	data, err := io.ReadAll(io.LimitReader(resp.Body, min(in.Limit, math.MaxInt64-1)+1))
+	// A close failure after EOF cannot make a completed POST safe to repeat.
+	if closeErr := resp.Body.Close(); err != nil {
+		return nil, errors.Join(err, closeErr)
 	}
 	if int64(len(data)) > in.Limit {
 		return nil, ErrLimit

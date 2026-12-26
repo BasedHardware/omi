@@ -7,6 +7,7 @@ import (
 	"path"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/BasedHardware/omi/backend-go/internal/api/review"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
@@ -21,6 +22,9 @@ type Store struct {
 	clock        clock.Clock
 	codec        crypt.Codec
 	completedDay func(string) bool
+	prepare      PrepareConversation
+	maxReads     int
+	readTime     time.Duration
 }
 
 // New binds the staged store to the deployment codec and producer's recap cohort.

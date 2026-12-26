@@ -77,13 +77,13 @@ func TestRankOrdersOpenFirstThenDatedThenSoonestDueThenNewest(t *testing.T) {
 	}
 }
 
-func TestRankBreaksATieByDocumentIDSoTwoReadsAgree(t *testing.T) {
+func TestRankKeepsQueryOrderForTies(t *testing.T) {
 	t.Parallel()
 	same := rules.Fields{"created_at": at("2026-06-01T00:00:00Z"), "completed": false}
 	forward := ids(rules.Rank([]rules.Row{{ID: "b", Fields: same}, {ID: "a", Fields: same}, {ID: "c", Fields: same}}, 10))
 	backward := ids(rules.Rank([]rules.Row{{ID: "c", Fields: same}, {ID: "a", Fields: same}, {ID: "b", Fields: same}}, 10))
-	if !slices.Equal(forward, []string{"a", "b", "c"}) || !slices.Equal(forward, backward) {
-		t.Errorf("tie order = %v and %v, want a b c both times", forward, backward)
+	if !slices.Equal(forward, []string{"b", "a", "c"}) || !slices.Equal(backward, []string{"c", "a", "b"}) {
+		t.Errorf("tie order = %v and %v, want original query order", forward, backward)
 	}
 }
 

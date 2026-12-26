@@ -5,6 +5,7 @@ package apidreplay
 
 import (
 	"bytes"
+	"compress/gzip"
 	"context"
 	"crypto/rand"
 	"encoding/json"
@@ -42,10 +43,18 @@ const (
 type parityCase struct {
 	ID    string `json:"id"`
 	Given struct {
+		Objects   map[string]any             `json:"objects"`
+		Providers []modelProvider            `json:"providers"`
+		Variables map[string]string          `json:"env"`
 		Clock     time.Time                  `json:"clock"`
 		Firestore map[string]json.RawMessage `json:"firestore"`
-		Redis     map[string]string          `json:"redis"`
-		RedisDown bool                       `json:"redis_down"`
+		Packed    *struct {
+			Encoding string `json:"encoding"`
+			Data     []byte `json:"data"`
+			Count    int    `json:"count"`
+		} `json:"firestore_packed"`
+		Redis     map[string]string `json:"redis"`
+		RedisDown bool              `json:"redis_down"`
 	} `json:"given"`
 	When struct {
 		Method  string          `json:"method"`
@@ -60,6 +69,7 @@ type parityCase struct {
 }
 
 type outcome struct {
+	Effects        []modelEffect     `json:"effects"`
 	Status         int               `json:"status"`
 	Headers        map[string]string `json:"headers"`
 	Body           any               `json:"body"`
@@ -70,10 +80,14 @@ type outcome struct {
 // env is what a unit is built from: one emulator project and the test Redis, or an
 // unreachable one when the case has given.redis_down.
 type env struct {
-	Docs  *docstore.Store
-	Redis *redisx.Client
-	Clock clock.Clock
-	Log   *slog.Logger
+	Objects   map[string]any
+	Docs      *docstore.Store
+	Redis     *redisx.Client
+	Clock     clock.Clock
+	Log       *slog.Logger
+	Providers []modelProvider
+	Effects   []modelEffect
+	Variables map[string]string
 }
 
 type build func(t *testing.T, e env) apix.Unit
@@ -126,6 +140,26 @@ func replay(t *testing.T, dir string, mount build, options ...mountOption) {
 	}
 }
 
+func (c *parityCase) unpack(t *testing.T, uid string) {
+	t.Helper()
+	if packed := c.Given.Packed; packed != nil {
+		if packed.Encoding != "gzip+base64" || len(c.Given.Firestore) != 0 {
+			t.Fatal("invalid packed seed")
+		}
+		zr, err := gzip.NewReader(bytes.NewReader(packed.Data))
+		if err != nil {
+			t.Fatal(err)
+		}
+		data, readErr := io.ReadAll(zr)
+		if err = zr.Close(); err != nil || readErr != nil {
+			t.Fatal("unpack seed", err, readErr)
+		}
+		if err = json.Unmarshal(renameOwner(data, uid), &c.Given.Firestore); err != nil || len(c.Given.Firestore) != packed.Count {
+			t.Fatal("packed documents", err)
+		}
+	}
+}
+
 func replayOne(t *testing.T, host string, rdb *redisx.Client, raw []byte, mount build, options []mountOption) {
 	t.Helper()
 	ctx := t.Context()
@@ -134,6 +168,7 @@ func replayOne(t *testing.T, host string, rdb *redisx.Client, raw []byte, mount 
 	if err := json.Unmarshal(renameOwner(raw, uid), &c); err != nil {
 		t.Fatal(err)
 	}
+	c.unpack(t, uid)
 	want := c.Then
 	if c.ExpectGo != nil {
 		want = c.ExpectGo
@@ -173,7 +208,7 @@ func replayOne(t *testing.T, host string, rdb *redisx.Client, raw []byte, mount 
 		}
 	}
 	fixed := clock.Fixed{T: c.Given.Clock}
-	e := env{Docs: docs, Redis: served, Clock: fixed, Log: slog.New(slog.DiscardHandler)}
+	e := env{Objects: c.Given.Objects, Docs: docs, Redis: served, Clock: fixed, Log: slog.New(slog.DiscardHandler), Providers: c.Given.Providers, Effects: want.Effects, Variables: c.Given.Variables}
 	deps := apitest.Deps{Gate: markerGate{docs}, Limiter: redisLimiter{served}, ActivityHook: activityHook(e), Clock: fixed}
 	for _, option := range options {
 		option(&deps)

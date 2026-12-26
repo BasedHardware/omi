@@ -9,6 +9,7 @@ import (
 
 // Reader supplies owner-scoped projections for the staged Review surface.
 type Reader interface {
+	ConversationEntities(context.Context, apix.Call, string) (EntityList, error)
 	Projects(context.Context, apix.Call) ([]Entity, error)
 	OpenLoops(context.Context, apix.Call, *time.Location) ([]Card, error)
 }

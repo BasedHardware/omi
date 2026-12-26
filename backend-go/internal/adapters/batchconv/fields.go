@@ -3,6 +3,8 @@ package batchconv
 import (
 	"math"
 	"time"
+
+	"github.com/BasedHardware/omi/backend-go/internal/platform/pyvalue"
 )
 
 func effectiveField(fields, current map[string]any, key string) any {
@@ -41,23 +43,4 @@ func partTime(seconds float64) time.Time {
 	return time.Unix(int64(whole), int64(math.Round(fraction*1e6))*1e3).UTC()
 }
 
-func truthy(raw any) bool {
-	switch v := raw.(type) {
-	case nil:
-		return false
-	case bool:
-		return v
-	case string:
-		return v != ""
-	case int64:
-		return v != 0
-	case float64:
-		return v != 0
-	case map[string]any:
-		return len(v) != 0
-	case []any:
-		return len(v) != 0
-	default:
-		return true
-	}
-}
+func truthy(value any) bool { return pyvalue.Truthy(value) }

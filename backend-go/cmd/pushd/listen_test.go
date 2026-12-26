@@ -98,9 +98,9 @@ func TestFramesReachEverySinkAndQueuesDrainAfterPeerClose(t *testing.T) {
 	}
 }
 
-func TestInvalidFrameClosesWith1003(t *testing.T) {
+func TestInvalidFrameCloseCodesMatchPython(t *testing.T) {
 	t.Parallel()
-	h := startHarness(t, testConfig(), newRecorder(pushd.Settings{}).sinks())
+	h := startHarness(t, testConfig(), socketSettings(t))
 	for _, bad := range [][]byte{frameOf(999, ""), frameOf(pushd.OpTranscript, `{"segments":3}`)} {
 		ws := h.dial(t, "uid=u")
 		send(t, ws, bad)
@@ -114,21 +114,26 @@ func TestInvalidFrameClosesWith1003(t *testing.T) {
 	if err := ws.Write(ctx, websocket.MessageText, []byte("{}")); err != nil {
 		t.Fatal(err)
 	}
-	if _, code := readUntilClose(t, ws); code != pushd.CloseUnsupported {
-		t.Fatalf("text frame close = %d, want 1003", code)
+	if _, code := readUntilClose(t, ws); code != pushd.CloseInternal {
+		t.Fatalf("text frame close = %d, want 1011", code)
 	}
-	eventually(t, "protocol outcomes", func() bool { return sessionCount(h.m, "cancelled", reasonProtocol) == 3 })
+	eventually(t, "protocol outcomes", func() bool {
+		return sessionCount(h.m, "cancelled", reasonProtocol) == 2 && sessionCount(h.m, "failure", reasonApplication) == 1
+	})
 }
 
 func TestOversizedFrameClosesWith1009(t *testing.T) {
 	t.Parallel()
 	cfg := testConfig()
 	cfg.maxFrameBytes = 1024
-	h := startHarness(t, cfg, newRecorder(pushd.Settings{}).sinks())
+	h := startHarness(t, cfg, socketSettings(t))
 	ws := h.dial(t, "uid=u")
 	send(t, ws, audioFrame(0, make([]byte, 2048)))
-	if _, code := readUntilClose(t, ws); code != websocket.StatusMessageTooBig {
-		t.Fatalf("close = %d, want 1009", code)
+	ctx, cancel := context.WithTimeout(t.Context(), ioTimeout)
+	defer cancel()
+	_, _, err := ws.Read(ctx)
+	if closeErr, ok := errors.AsType[websocket.CloseError](err); !ok || closeErr.Code != websocket.StatusMessageTooBig || closeErr.Reason != "" {
+		t.Fatalf("close = %v, want 1009 with an empty reason", err)
 	}
 }
 
@@ -192,4 +197,49 @@ func TestPrivateCloudSessionsAreCountedAsUnported(t *testing.T) {
 	eventually(t, "unported count", func() bool {
 		return value(h.m.unported.WithLabelValues("private_cloud_custody")) == 1
 	})
+}
+
+func TestDefaultSocketAcceptsPythonHeartbeatLimit(t *testing.T) {
+	t.Parallel()
+	cfg, err := readConfig(env(nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := startHarness(t, cfg, socketSettings(t))
+	ws := h.dial(t, "uid=123")
+	send(t, ws, frameOf(pushd.OpHeartbeat, strings.Repeat("x", (16<<20)-4)))
+	send(t, ws, frameOf(pushd.OpProcess, `{"conversation_id":"r","record_close_only":true,"request_id":"probe","phase":"prepare","watermark":0}`))
+	readOne(t, ws)
+	hangUp(t, ws)
+}
+
+func TestJSONFrameWhitespacePython(t *testing.T) {
+	t.Parallel()
+	h := startHarness(t, testConfig(), socketSettings(t))
+	for _, op := range []pushd.Opcode{pushd.OpTranscript, pushd.OpProcess, pushd.OpSpeakerSample} {
+		const body = `{"segments":[]}`
+		for _, prefix := range []string{"\u00a0", "\v"} {
+			ws := h.dial(t, "uid=123")
+			send(t, ws, frameOf(op, prefix+body))
+			ctx, cancel := context.WithTimeout(t.Context(), ioTimeout)
+			_, _, err := ws.Read(ctx)
+			cancel()
+			if websocket.CloseStatus(err) != pushd.CloseUnsupported {
+				t.Errorf("%d after %q: got %v, want 1003", op, prefix, err)
+				hangUp(t, ws)
+			}
+		}
+	}
+}
+
+func TestUnhashableClosePhasePython(t *testing.T) {
+	t.Parallel()
+	h := startHarness(t, testConfig(), socketSettings(t))
+	for _, phase := range []string{"[]", "{}"} {
+		ws := h.dial(t, "uid=123")
+		send(t, ws, frameOf(pushd.OpProcess, `{"conversation_id":"r","record_close_only":true,"request_id":"probe","phase":`+phase+`,"watermark":0}`))
+		if _, code := readUntilClose(t, ws); code != pushd.CloseInternal {
+			t.Errorf("phase %s: close = %d, want 1011", phase, code)
+		}
+	}
 }

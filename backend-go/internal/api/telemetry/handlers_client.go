@@ -106,10 +106,10 @@ func (u *unit) decodeAggregates(in apix.Input) (aggregatesRequest, *apix.Error) 
 	switch {
 	case ok && days < 1:
 		raw, _ := apix.QueryString(in, "days")
-		*q.issues = append(*q.issues, apix.Issue{Type: "greater_than_equal", Loc: []any{"query", "days"}, Input: raw, Msg: "Input should be greater than or equal to 1"})
+		*q.issues = append(*q.issues, apix.Issue{Type: "greater_than_equal", Loc: []any{"query", "days"}, Input: raw, Context: map[string]any{"ge": 1}, Msg: "Input should be greater than or equal to 1"})
 	case ok && days > 90:
 		raw, _ := apix.QueryString(in, "days")
-		*q.issues = append(*q.issues, apix.Issue{Type: "less_than_equal", Loc: []any{"query", "days"}, Input: raw, Msg: "Input should be less than or equal to 90"})
+		*q.issues = append(*q.issues, apix.Issue{Type: "less_than_equal", Loc: []any{"query", "days"}, Input: raw, Context: map[string]any{"le": 90}, Msg: "Input should be less than or equal to 90"})
 	}
 	channel, _ := q.text("channel", true)
 	if fail := q.refusal(); fail != nil {

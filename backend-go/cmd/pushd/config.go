@@ -48,7 +48,7 @@ const (
 
 func readConfig(lookup lookupEnv) (config, error) {
 	cfg := config{
-		addr: ":8080", mode: modeShadow, maxSessions: 1000, maxFrameBytes: 4 << 20,
+		addr: ":8080", mode: modeShadow, maxSessions: 1000, maxFrameBytes: 16 << 20,
 		receiveTimeout: 300 * time.Second, drainTimeout: 30 * time.Second, custodyDrainGrace: 30 * time.Second,
 	}
 	if v, ok := lookup("PUSHD_ADDR"); ok && v != "" {
@@ -104,6 +104,9 @@ func readConfig(lookup lookupEnv) (config, error) {
 		if durationErr := durationEnv(lookup, d.key, d.dst); durationErr != nil {
 			return config{}, durationErr
 		}
+	}
+	if cfg.receiveTimeout == 0 {
+		return config{}, errors.New("PUSHD_RECEIVE_TIMEOUT must be positive")
 	}
 	cfg.shadowSettings, err = readShadowSettings(lookup)
 	return cfg, err

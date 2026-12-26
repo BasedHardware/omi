@@ -1,0 +1,1271 @@
+{
+  "expect_go": null,
+  "given": {
+    "clock": "2026-01-02T03:04:05Z",
+    "firestore": {
+      "users/uid-test-w1/conversations/c": {
+        "fields": {
+          "created_at": {
+            "timestampValue": "2026-01-02T03:04:05Z"
+          },
+          "structured": {
+            "mapValue": {
+              "fields": {
+                "title": {
+                  "stringValue": " Title "
+                }
+              }
+            }
+          }
+        }
+      },
+      "users/uid-test-w1/speaker_tag_prompts/state": {
+        "fields": {
+          "ignored_voices": {
+            "mapValue": {
+              "fields": {
+                "0": {
+                  "mapValue": {
+                    "fields": {
+                      "conversation_id": {
+                        "stringValue": "c"
+                      },
+                      "ignored_at": {
+                        "timestampValue": "2026-01-01T00:00:00Z"
+                      },
+                      "speaker_id": {
+                        "integerValue": "0"
+                      }
+                    }
+                  }
+                },
+                "1": {
+                  "mapValue": {
+                    "fields": {
+                      "conversation_id": {
+                        "stringValue": "c"
+                      },
+                      "ignored_at": {
+                        "timestampValue": "2026-01-01T00:00:01Z"
+                      },
+                      "speaker_id": {
+                        "integerValue": "1"
+                      }
+                    }
+                  }
+                },
+                "10": {
+                  "mapValue": {
+                    "fields": {
+                      "conversation_id": {
+                        "stringValue": "c"
+                      },
+                      "ignored_at": {
+                        "timestampValue": "2026-01-01T00:00:10Z"
+                      },
+                      "speaker_id": {
+                        "integerValue": "10"
+                      }
+                    }
+                  }
+                },
+                "11": {
+                  "mapValue": {
+                    "fields": {
+                      "conversation_id": {
+                        "stringValue": "c"
+                      },
+                      "ignored_at": {
+                        "timestampValue": "2026-01-01T00:00:11Z"
+                      },
+                      "speaker_id": {
+                        "integerValue": "11"
+                      }
+                    }
+                  }
+                },
+                "12": {
+                  "mapValue": {
+                    "fields": {
+                      "conversation_id": {
+                        "stringValue": "c"
+                      },
+                      "ignored_at": {
+                        "timestampValue": "2026-01-01T00:00:12Z"
+                      },
+                      "speaker_id": {
+                        "integerValue": "12"
+                      }
+                    }
+                  }
+                },
+                "13": {
+                  "mapValue": {
+                    "fields": {
+                      "conversation_id": {
+                        "stringValue": "c"
+                      },
+                      "ignored_at": {
+                        "timestampValue": "2026-01-01T00:00:13Z"
+                      },
+                      "speaker_id": {
+                        "integerValue": "13"
+                      }
+                    }
+                  }
+                },
+                "14": {
+                  "mapValue": {
+                    "fields": {
+                      "conversation_id": {
+                        "stringValue": "c"
+                      },
+                      "ignored_at": {
+                        "timestampValue": "2026-01-01T00:00:14Z"
+                      },
+                      "speaker_id": {
+                        "integerValue": "14"
+                      }
+                    }
+                  }
+                },
+                "15": {
+                  "mapValue": {
+                    "fields": {
+                      "conversation_id": {
+                        "stringValue": "c"
+                      },
+                      "ignored_at": {
+                        "timestampValue": "2026-01-01T00:00:15Z"
+                      },
+                      "speaker_id": {
+                        "integerValue": "15"
+                      }
+                    }
+                  }
+                },
+                "16": {
+                  "mapValue": {
+                    "fields": {
+                      "conversation_id": {
+                        "stringValue": "c"
+                      },
+                      "ignored_at": {
+                        "timestampValue": "2026-01-01T00:00:16Z"
+                      },
+                      "speaker_id": {
+                        "integerValue": "16"
+                      }
+                    }
+                  }
+                },
+                "17": {
+                  "mapValue": {
+                    "fields": {
+                      "conversation_id": {
+                        "stringValue": "c"
+                      },
+                      "ignored_at": {
+                        "timestampValue": "2026-01-01T00:00:17Z"
+                      },
+                      "speaker_id": {
+                        "integerValue": "17"
+                      }
+                    }
+                  }
+                },
+                "18": {
+                  "mapValue": {
+                    "fields": {
+                      "conversation_id": {
+                        "stringValue": "c"
+                      },
+                      "ignored_at": {
+                        "timestampValue": "2026-01-01T00:00:18Z"
+                      },
+                      "speaker_id": {
+                        "integerValue": "18"
+                      }
+                    }
+                  }
+                },
+                "19": {
+                  "mapValue": {
+                    "fields": {
+                      "conversation_id": {
+                        "stringValue": "c"
+                      },
+                      "ignored_at": {
+                        "timestampValue": "2026-01-01T00:00:19Z"
+                      },
+                      "speaker_id": {
+                        "integerValue": "19"
+                      }
+                    }
+                  }
+                },
+                "2": {
+                  "mapValue": {
+                    "fields": {
+                      "conversation_id": {
+                        "stringValue": "c"
+                      },
+                      "ignored_at": {
+                        "timestampValue": "2026-01-01T00:00:02Z"
+                      },
+                      "speaker_id": {
+                        "integerValue": "2"
+                      }
+                    }
+                  }
+                },
+                "20": {
+                  "mapValue": {
+                    "fields": {
+                      "conversation_id": {
+                        "stringValue": "c"
+                      },
+                      "ignored_at": {
+                        "timestampValue": "2026-01-01T00:00:20Z"
+                      },
+                      "speaker_id": {
+                        "integerValue": "20"
+                      }
+                    }
+                  }
+                },
+                "21": {
+                  "mapValue": {
+                    "fields": {
+                      "conversation_id": {
+                        "stringValue": "c"
+                      },
+                      "ignored_at": {
+                        "timestampValue": "2026-01-01T00:00:21Z"
+                      },
+                      "speaker_id": {
+                        "integerValue": "21"
+                      }
+                    }
+                  }
+                },
+                "22": {
+                  "mapValue": {
+                    "fields": {
+                      "conversation_id": {
+                        "stringValue": "c"
+                      },
+                      "ignored_at": {
+                        "timestampValue": "2026-01-01T00:00:22Z"
+                      },
+                      "speaker_id": {
+                        "integerValue": "22"
+                      }
+                    }
+                  }
+                },
+                "23": {
+                  "mapValue": {
+                    "fields": {
+                      "conversation_id": {
+                        "stringValue": "c"
+                      },
+                      "ignored_at": {
+                        "timestampValue": "2026-01-01T00:00:23Z"
+                      },
+                      "speaker_id": {
+                        "integerValue": "23"
+                      }
+                    }
+                  }
+                },
+                "24": {
+                  "mapValue": {
+                    "fields": {
+                      "conversation_id": {
+                        "stringValue": "c"
+                      },
+                      "ignored_at": {
+                        "timestampValue": "2026-01-01T00:00:24Z"
+                      },
+                      "speaker_id": {
+                        "integerValue": "24"
+                      }
+                    }
+                  }
+                },
+                "25": {
+                  "mapValue": {
+                    "fields": {
+                      "conversation_id": {
+                        "stringValue": "c"
+                      },
+                      "ignored_at": {
+                        "timestampValue": "2026-01-01T00:00:25Z"
+                      },
+                      "speaker_id": {
+                        "integerValue": "25"
+                      }
+                    }
+                  }
+                },
+                "26": {
+                  "mapValue": {
+                    "fields": {
+                      "conversation_id": {
+                        "stringValue": "c"
+                      },
+                      "ignored_at": {
+                        "timestampValue": "2026-01-01T00:00:26Z"
+                      },
+                      "speaker_id": {
+                        "integerValue": "26"
+                      }
+                    }
+                  }
+                },
+                "27": {
+                  "mapValue": {
+                    "fields": {
+                      "conversation_id": {
+                        "stringValue": "c"
+                      },
+                      "ignored_at": {
+                        "timestampValue": "2026-01-01T00:00:27Z"
+                      },
+                      "speaker_id": {
+                        "integerValue": "27"
+                      }
+                    }
+                  }
+                },
+                "28": {
+                  "mapValue": {
+                    "fields": {
+                      "conversation_id": {
+                        "stringValue": "c"
+                      },
+                      "ignored_at": {
+                        "timestampValue": "2026-01-01T00:00:28Z"
+                      },
+                      "speaker_id": {
+                        "integerValue": "28"
+                      }
+                    }
+                  }
+                },
+                "29": {
+                  "mapValue": {
+                    "fields": {
+                      "conversation_id": {
+                        "stringValue": "c"
+                      },
+                      "ignored_at": {
+                        "timestampValue": "2026-01-01T00:00:29Z"
+                      },
+                      "speaker_id": {
+                        "integerValue": "29"
+                      }
+                    }
+                  }
+                },
+                "3": {
+                  "mapValue": {
+                    "fields": {
+                      "conversation_id": {
+                        "stringValue": "c"
+                      },
+                      "ignored_at": {
+                        "timestampValue": "2026-01-01T00:00:03Z"
+                      },
+                      "speaker_id": {
+                        "integerValue": "3"
+                      }
+                    }
+                  }
+                },
+                "30": {
+                  "mapValue": {
+                    "fields": {
+                      "conversation_id": {
+                        "stringValue": "c"
+                      },
+                      "ignored_at": {
+                        "timestampValue": "2026-01-01T00:00:30Z"
+                      },
+                      "speaker_id": {
+                        "integerValue": "30"
+                      }
+                    }
+                  }
+                },
+                "31": {
+                  "mapValue": {
+                    "fields": {
+                      "conversation_id": {
+                        "stringValue": "c"
+                      },
+                      "ignored_at": {
+                        "timestampValue": "2026-01-01T00:00:31Z"
+                      },
+                      "speaker_id": {
+                        "integerValue": "31"
+                      }
+                    }
+                  }
+                },
+                "32": {
+                  "mapValue": {
+                    "fields": {
+                      "conversation_id": {
+                        "stringValue": "c"
+                      },
+                      "ignored_at": {
+                        "timestampValue": "2026-01-01T00:00:32Z"
+                      },
+                      "speaker_id": {
+                        "integerValue": "32"
+                      }
+                    }
+                  }
+                },
+                "33": {
+                  "mapValue": {
+                    "fields": {
+                      "conversation_id": {
+                        "stringValue": "c"
+                      },
+                      "ignored_at": {
+                        "timestampValue": "2026-01-01T00:00:33Z"
+                      },
+                      "speaker_id": {
+                        "integerValue": "33"
+                      }
+                    }
+                  }
+                },
+                "34": {
+                  "mapValue": {
+                    "fields": {
+                      "conversation_id": {
+                        "stringValue": "c"
+                      },
+                      "ignored_at": {
+                        "timestampValue": "2026-01-01T00:00:34Z"
+                      },
+                      "speaker_id": {
+                        "integerValue": "34"
+                      }
+                    }
+                  }
+                },
+                "35": {
+                  "mapValue": {
+                    "fields": {
+                      "conversation_id": {
+                        "stringValue": "c"
+                      },
+                      "ignored_at": {
+                        "timestampValue": "2026-01-01T00:00:35Z"
+                      },
+                      "speaker_id": {
+                        "integerValue": "35"
+                      }
+                    }
+                  }
+                },
+                "36": {
+                  "mapValue": {
+                    "fields": {
+                      "conversation_id": {
+                        "stringValue": "c"
+                      },
+                      "ignored_at": {
+                        "timestampValue": "2026-01-01T00:00:36Z"
+                      },
+                      "speaker_id": {
+                        "integerValue": "36"
+                      }
+                    }
+                  }
+                },
+                "37": {
+                  "mapValue": {
+                    "fields": {
+                      "conversation_id": {
+                        "stringValue": "c"
+                      },
+                      "ignored_at": {
+                        "timestampValue": "2026-01-01T00:00:37Z"
+                      },
+                      "speaker_id": {
+                        "integerValue": "37"
+                      }
+                    }
+                  }
+                },
+                "38": {
+                  "mapValue": {
+                    "fields": {
+                      "conversation_id": {
+                        "stringValue": "c"
+                      },
+                      "ignored_at": {
+                        "timestampValue": "2026-01-01T00:00:38Z"
+                      },
+                      "speaker_id": {
+                        "integerValue": "38"
+                      }
+                    }
+                  }
+                },
+                "39": {
+                  "mapValue": {
+                    "fields": {
+                      "conversation_id": {
+                        "stringValue": "c"
+                      },
+                      "ignored_at": {
+                        "timestampValue": "2026-01-01T00:00:39Z"
+                      },
+                      "speaker_id": {
+                        "integerValue": "39"
+                      }
+                    }
+                  }
+                },
+                "4": {
+                  "mapValue": {
+                    "fields": {
+                      "conversation_id": {
+                        "stringValue": "c"
+                      },
+                      "ignored_at": {
+                        "timestampValue": "2026-01-01T00:00:04Z"
+                      },
+                      "speaker_id": {
+                        "integerValue": "4"
+                      }
+                    }
+                  }
+                },
+                "40": {
+                  "mapValue": {
+                    "fields": {
+                      "conversation_id": {
+                        "stringValue": "c"
+                      },
+                      "ignored_at": {
+                        "timestampValue": "2026-01-01T00:00:40Z"
+                      },
+                      "speaker_id": {
+                        "integerValue": "40"
+                      }
+                    }
+                  }
+                },
+                "41": {
+                  "mapValue": {
+                    "fields": {
+                      "conversation_id": {
+                        "stringValue": "c"
+                      },
+                      "ignored_at": {
+                        "timestampValue": "2026-01-01T00:00:41Z"
+                      },
+                      "speaker_id": {
+                        "integerValue": "41"
+                      }
+                    }
+                  }
+                },
+                "42": {
+                  "mapValue": {
+                    "fields": {
+                      "conversation_id": {
+                        "stringValue": "c"
+                      },
+                      "ignored_at": {
+                        "timestampValue": "2026-01-01T00:00:42Z"
+                      },
+                      "speaker_id": {
+                        "integerValue": "42"
+                      }
+                    }
+                  }
+                },
+                "43": {
+                  "mapValue": {
+                    "fields": {
+                      "conversation_id": {
+                        "stringValue": "c"
+                      },
+                      "ignored_at": {
+                        "timestampValue": "2026-01-01T00:00:43Z"
+                      },
+                      "speaker_id": {
+                        "integerValue": "43"
+                      }
+                    }
+                  }
+                },
+                "44": {
+                  "mapValue": {
+                    "fields": {
+                      "conversation_id": {
+                        "stringValue": "c"
+                      },
+                      "ignored_at": {
+                        "timestampValue": "2026-01-01T00:00:44Z"
+                      },
+                      "speaker_id": {
+                        "integerValue": "44"
+                      }
+                    }
+                  }
+                },
+                "45": {
+                  "mapValue": {
+                    "fields": {
+                      "conversation_id": {
+                        "stringValue": "c"
+                      },
+                      "ignored_at": {
+                        "timestampValue": "2026-01-01T00:00:45Z"
+                      },
+                      "speaker_id": {
+                        "integerValue": "45"
+                      }
+                    }
+                  }
+                },
+                "46": {
+                  "mapValue": {
+                    "fields": {
+                      "conversation_id": {
+                        "stringValue": "c"
+                      },
+                      "ignored_at": {
+                        "timestampValue": "2026-01-01T00:00:46Z"
+                      },
+                      "speaker_id": {
+                        "integerValue": "46"
+                      }
+                    }
+                  }
+                },
+                "47": {
+                  "mapValue": {
+                    "fields": {
+                      "conversation_id": {
+                        "stringValue": "c"
+                      },
+                      "ignored_at": {
+                        "timestampValue": "2026-01-01T00:00:47Z"
+                      },
+                      "speaker_id": {
+                        "integerValue": "47"
+                      }
+                    }
+                  }
+                },
+                "48": {
+                  "mapValue": {
+                    "fields": {
+                      "conversation_id": {
+                        "stringValue": "c"
+                      },
+                      "ignored_at": {
+                        "timestampValue": "2026-01-01T00:00:48Z"
+                      },
+                      "speaker_id": {
+                        "integerValue": "48"
+                      }
+                    }
+                  }
+                },
+                "49": {
+                  "mapValue": {
+                    "fields": {
+                      "conversation_id": {
+                        "stringValue": "c"
+                      },
+                      "ignored_at": {
+                        "timestampValue": "2026-01-01T00:00:49Z"
+                      },
+                      "speaker_id": {
+                        "integerValue": "49"
+                      }
+                    }
+                  }
+                },
+                "5": {
+                  "mapValue": {
+                    "fields": {
+                      "conversation_id": {
+                        "stringValue": "c"
+                      },
+                      "ignored_at": {
+                        "timestampValue": "2026-01-01T00:00:05Z"
+                      },
+                      "speaker_id": {
+                        "integerValue": "5"
+                      }
+                    }
+                  }
+                },
+                "50": {
+                  "mapValue": {
+                    "fields": {
+                      "conversation_id": {
+                        "stringValue": "c"
+                      },
+                      "ignored_at": {
+                        "timestampValue": "2026-01-01T00:00:50Z"
+                      },
+                      "speaker_id": {
+                        "integerValue": "50"
+                      }
+                    }
+                  }
+                },
+                "51": {
+                  "mapValue": {
+                    "fields": {
+                      "conversation_id": {
+                        "stringValue": "c"
+                      },
+                      "ignored_at": {
+                        "timestampValue": "2026-01-01T00:00:51Z"
+                      },
+                      "speaker_id": {
+                        "integerValue": "51"
+                      }
+                    }
+                  }
+                },
+                "6": {
+                  "mapValue": {
+                    "fields": {
+                      "conversation_id": {
+                        "stringValue": "c"
+                      },
+                      "ignored_at": {
+                        "timestampValue": "2026-01-01T00:00:06Z"
+                      },
+                      "speaker_id": {
+                        "integerValue": "6"
+                      }
+                    }
+                  }
+                },
+                "7": {
+                  "mapValue": {
+                    "fields": {
+                      "conversation_id": {
+                        "stringValue": "c"
+                      },
+                      "ignored_at": {
+                        "timestampValue": "2026-01-01T00:00:07Z"
+                      },
+                      "speaker_id": {
+                        "integerValue": "7"
+                      }
+                    }
+                  }
+                },
+                "8": {
+                  "mapValue": {
+                    "fields": {
+                      "conversation_id": {
+                        "stringValue": "c"
+                      },
+                      "ignored_at": {
+                        "timestampValue": "2026-01-01T00:00:08Z"
+                      },
+                      "speaker_id": {
+                        "integerValue": "8"
+                      }
+                    }
+                  }
+                },
+                "9": {
+                  "mapValue": {
+                    "fields": {
+                      "conversation_id": {
+                        "stringValue": "c"
+                      },
+                      "ignored_at": {
+                        "timestampValue": "2026-01-01T00:00:09Z"
+                      },
+                      "speaker_id": {
+                        "integerValue": "9"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "id_seed": 7,
+    "providers": [],
+    "redis": {}
+  },
+  "id": "speakers-ignored-many",
+  "normalize": [
+    "server-timestamp-in-window"
+  ],
+  "python": {
+    "commit": "762f49269a0f1360498ed2d38f19761c6ddd51ff",
+    "recorder": "port-goldens/1"
+  },
+  "rules": [
+    "speakers.ignored"
+  ],
+  "schema": "parity-case/v1",
+  "then": {
+    "body": {
+      "voices": [
+        {
+          "conversation_id": "c",
+          "conversation_started_at": "2026-01-02T03:04:05Z",
+          "conversation_title": "Title",
+          "ignored_at": "2026-01-01T00:00:51Z",
+          "speaker_id": 51
+        },
+        {
+          "conversation_id": "c",
+          "conversation_started_at": "2026-01-02T03:04:05Z",
+          "conversation_title": "Title",
+          "ignored_at": "2026-01-01T00:00:50Z",
+          "speaker_id": 50
+        },
+        {
+          "conversation_id": "c",
+          "conversation_started_at": "2026-01-02T03:04:05Z",
+          "conversation_title": "Title",
+          "ignored_at": "2026-01-01T00:00:49Z",
+          "speaker_id": 49
+        },
+        {
+          "conversation_id": "c",
+          "conversation_started_at": "2026-01-02T03:04:05Z",
+          "conversation_title": "Title",
+          "ignored_at": "2026-01-01T00:00:48Z",
+          "speaker_id": 48
+        },
+        {
+          "conversation_id": "c",
+          "conversation_started_at": "2026-01-02T03:04:05Z",
+          "conversation_title": "Title",
+          "ignored_at": "2026-01-01T00:00:47Z",
+          "speaker_id": 47
+        },
+        {
+          "conversation_id": "c",
+          "conversation_started_at": "2026-01-02T03:04:05Z",
+          "conversation_title": "Title",
+          "ignored_at": "2026-01-01T00:00:46Z",
+          "speaker_id": 46
+        },
+        {
+          "conversation_id": "c",
+          "conversation_started_at": "2026-01-02T03:04:05Z",
+          "conversation_title": "Title",
+          "ignored_at": "2026-01-01T00:00:45Z",
+          "speaker_id": 45
+        },
+        {
+          "conversation_id": "c",
+          "conversation_started_at": "2026-01-02T03:04:05Z",
+          "conversation_title": "Title",
+          "ignored_at": "2026-01-01T00:00:44Z",
+          "speaker_id": 44
+        },
+        {
+          "conversation_id": "c",
+          "conversation_started_at": "2026-01-02T03:04:05Z",
+          "conversation_title": "Title",
+          "ignored_at": "2026-01-01T00:00:43Z",
+          "speaker_id": 43
+        },
+        {
+          "conversation_id": "c",
+          "conversation_started_at": "2026-01-02T03:04:05Z",
+          "conversation_title": "Title",
+          "ignored_at": "2026-01-01T00:00:42Z",
+          "speaker_id": 42
+        },
+        {
+          "conversation_id": "c",
+          "conversation_started_at": "2026-01-02T03:04:05Z",
+          "conversation_title": "Title",
+          "ignored_at": "2026-01-01T00:00:41Z",
+          "speaker_id": 41
+        },
+        {
+          "conversation_id": "c",
+          "conversation_started_at": "2026-01-02T03:04:05Z",
+          "conversation_title": "Title",
+          "ignored_at": "2026-01-01T00:00:40Z",
+          "speaker_id": 40
+        },
+        {
+          "conversation_id": "c",
+          "conversation_started_at": "2026-01-02T03:04:05Z",
+          "conversation_title": "Title",
+          "ignored_at": "2026-01-01T00:00:39Z",
+          "speaker_id": 39
+        },
+        {
+          "conversation_id": "c",
+          "conversation_started_at": "2026-01-02T03:04:05Z",
+          "conversation_title": "Title",
+          "ignored_at": "2026-01-01T00:00:38Z",
+          "speaker_id": 38
+        },
+        {
+          "conversation_id": "c",
+          "conversation_started_at": "2026-01-02T03:04:05Z",
+          "conversation_title": "Title",
+          "ignored_at": "2026-01-01T00:00:37Z",
+          "speaker_id": 37
+        },
+        {
+          "conversation_id": "c",
+          "conversation_started_at": "2026-01-02T03:04:05Z",
+          "conversation_title": "Title",
+          "ignored_at": "2026-01-01T00:00:36Z",
+          "speaker_id": 36
+        },
+        {
+          "conversation_id": "c",
+          "conversation_started_at": "2026-01-02T03:04:05Z",
+          "conversation_title": "Title",
+          "ignored_at": "2026-01-01T00:00:35Z",
+          "speaker_id": 35
+        },
+        {
+          "conversation_id": "c",
+          "conversation_started_at": "2026-01-02T03:04:05Z",
+          "conversation_title": "Title",
+          "ignored_at": "2026-01-01T00:00:34Z",
+          "speaker_id": 34
+        },
+        {
+          "conversation_id": "c",
+          "conversation_started_at": "2026-01-02T03:04:05Z",
+          "conversation_title": "Title",
+          "ignored_at": "2026-01-01T00:00:33Z",
+          "speaker_id": 33
+        },
+        {
+          "conversation_id": "c",
+          "conversation_started_at": "2026-01-02T03:04:05Z",
+          "conversation_title": "Title",
+          "ignored_at": "2026-01-01T00:00:32Z",
+          "speaker_id": 32
+        },
+        {
+          "conversation_id": "c",
+          "conversation_started_at": "2026-01-02T03:04:05Z",
+          "conversation_title": "Title",
+          "ignored_at": "2026-01-01T00:00:31Z",
+          "speaker_id": 31
+        },
+        {
+          "conversation_id": "c",
+          "conversation_started_at": "2026-01-02T03:04:05Z",
+          "conversation_title": "Title",
+          "ignored_at": "2026-01-01T00:00:30Z",
+          "speaker_id": 30
+        },
+        {
+          "conversation_id": "c",
+          "conversation_started_at": "2026-01-02T03:04:05Z",
+          "conversation_title": "Title",
+          "ignored_at": "2026-01-01T00:00:29Z",
+          "speaker_id": 29
+        },
+        {
+          "conversation_id": "c",
+          "conversation_started_at": "2026-01-02T03:04:05Z",
+          "conversation_title": "Title",
+          "ignored_at": "2026-01-01T00:00:28Z",
+          "speaker_id": 28
+        },
+        {
+          "conversation_id": "c",
+          "conversation_started_at": "2026-01-02T03:04:05Z",
+          "conversation_title": "Title",
+          "ignored_at": "2026-01-01T00:00:27Z",
+          "speaker_id": 27
+        },
+        {
+          "conversation_id": "c",
+          "conversation_started_at": "2026-01-02T03:04:05Z",
+          "conversation_title": "Title",
+          "ignored_at": "2026-01-01T00:00:26Z",
+          "speaker_id": 26
+        },
+        {
+          "conversation_id": "c",
+          "conversation_started_at": "2026-01-02T03:04:05Z",
+          "conversation_title": "Title",
+          "ignored_at": "2026-01-01T00:00:25Z",
+          "speaker_id": 25
+        },
+        {
+          "conversation_id": "c",
+          "conversation_started_at": "2026-01-02T03:04:05Z",
+          "conversation_title": "Title",
+          "ignored_at": "2026-01-01T00:00:24Z",
+          "speaker_id": 24
+        },
+        {
+          "conversation_id": "c",
+          "conversation_started_at": "2026-01-02T03:04:05Z",
+          "conversation_title": "Title",
+          "ignored_at": "2026-01-01T00:00:23Z",
+          "speaker_id": 23
+        },
+        {
+          "conversation_id": "c",
+          "conversation_started_at": "2026-01-02T03:04:05Z",
+          "conversation_title": "Title",
+          "ignored_at": "2026-01-01T00:00:22Z",
+          "speaker_id": 22
+        },
+        {
+          "conversation_id": "c",
+          "conversation_started_at": "2026-01-02T03:04:05Z",
+          "conversation_title": "Title",
+          "ignored_at": "2026-01-01T00:00:21Z",
+          "speaker_id": 21
+        },
+        {
+          "conversation_id": "c",
+          "conversation_started_at": "2026-01-02T03:04:05Z",
+          "conversation_title": "Title",
+          "ignored_at": "2026-01-01T00:00:20Z",
+          "speaker_id": 20
+        },
+        {
+          "conversation_id": "c",
+          "conversation_started_at": "2026-01-02T03:04:05Z",
+          "conversation_title": "Title",
+          "ignored_at": "2026-01-01T00:00:19Z",
+          "speaker_id": 19
+        },
+        {
+          "conversation_id": "c",
+          "conversation_started_at": "2026-01-02T03:04:05Z",
+          "conversation_title": "Title",
+          "ignored_at": "2026-01-01T00:00:18Z",
+          "speaker_id": 18
+        },
+        {
+          "conversation_id": "c",
+          "conversation_started_at": "2026-01-02T03:04:05Z",
+          "conversation_title": "Title",
+          "ignored_at": "2026-01-01T00:00:17Z",
+          "speaker_id": 17
+        },
+        {
+          "conversation_id": "c",
+          "conversation_started_at": "2026-01-02T03:04:05Z",
+          "conversation_title": "Title",
+          "ignored_at": "2026-01-01T00:00:16Z",
+          "speaker_id": 16
+        },
+        {
+          "conversation_id": "c",
+          "conversation_started_at": "2026-01-02T03:04:05Z",
+          "conversation_title": "Title",
+          "ignored_at": "2026-01-01T00:00:15Z",
+          "speaker_id": 15
+        },
+        {
+          "conversation_id": "c",
+          "conversation_started_at": "2026-01-02T03:04:05Z",
+          "conversation_title": "Title",
+          "ignored_at": "2026-01-01T00:00:14Z",
+          "speaker_id": 14
+        },
+        {
+          "conversation_id": "c",
+          "conversation_started_at": "2026-01-02T03:04:05Z",
+          "conversation_title": "Title",
+          "ignored_at": "2026-01-01T00:00:13Z",
+          "speaker_id": 13
+        },
+        {
+          "conversation_id": "c",
+          "conversation_started_at": "2026-01-02T03:04:05Z",
+          "conversation_title": "Title",
+          "ignored_at": "2026-01-01T00:00:12Z",
+          "speaker_id": 12
+        },
+        {
+          "conversation_id": "c",
+          "conversation_started_at": "2026-01-02T03:04:05Z",
+          "conversation_title": "Title",
+          "ignored_at": "2026-01-01T00:00:11Z",
+          "speaker_id": 11
+        },
+        {
+          "conversation_id": "c",
+          "conversation_started_at": "2026-01-02T03:04:05Z",
+          "conversation_title": "Title",
+          "ignored_at": "2026-01-01T00:00:10Z",
+          "speaker_id": 10
+        },
+        {
+          "conversation_id": "c",
+          "conversation_started_at": "2026-01-02T03:04:05Z",
+          "conversation_title": "Title",
+          "ignored_at": "2026-01-01T00:00:09Z",
+          "speaker_id": 9
+        },
+        {
+          "conversation_id": "c",
+          "conversation_started_at": "2026-01-02T03:04:05Z",
+          "conversation_title": "Title",
+          "ignored_at": "2026-01-01T00:00:08Z",
+          "speaker_id": 8
+        },
+        {
+          "conversation_id": "c",
+          "conversation_started_at": "2026-01-02T03:04:05Z",
+          "conversation_title": "Title",
+          "ignored_at": "2026-01-01T00:00:07Z",
+          "speaker_id": 7
+        },
+        {
+          "conversation_id": "c",
+          "conversation_started_at": "2026-01-02T03:04:05Z",
+          "conversation_title": "Title",
+          "ignored_at": "2026-01-01T00:00:06Z",
+          "speaker_id": 6
+        },
+        {
+          "conversation_id": "c",
+          "conversation_started_at": "2026-01-02T03:04:05Z",
+          "conversation_title": "Title",
+          "ignored_at": "2026-01-01T00:00:05Z",
+          "speaker_id": 5
+        },
+        {
+          "conversation_id": "c",
+          "conversation_started_at": "2026-01-02T03:04:05Z",
+          "conversation_title": "Title",
+          "ignored_at": "2026-01-01T00:00:04Z",
+          "speaker_id": 4
+        },
+        {
+          "conversation_id": "c",
+          "conversation_started_at": "2026-01-02T03:04:05Z",
+          "conversation_title": "Title",
+          "ignored_at": "2026-01-01T00:00:03Z",
+          "speaker_id": 3
+        },
+        {
+          "conversation_id": "c",
+          "conversation_started_at": "2026-01-02T03:04:05Z",
+          "conversation_title": "Title",
+          "ignored_at": "2026-01-01T00:00:02Z",
+          "speaker_id": 2
+        }
+      ]
+    },
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 8,
+      "firestore_writes": 2,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {
+      "batch_pipeline_privacy/b398d575d5afc684507484fd2a2f1ca32ad8e9f13e7aee71dd0e163e77ecaa98": {
+        "fields": {
+          "memo_schema": {
+            "integerValue": "1"
+          },
+          "memo_token": {
+            "stringValue": "9e25de38cfad471e92bee68708bbe876"
+          }
+        }
+      },
+      "users/uid-test-w1": {
+        "fields": {
+          "last_active_at": {
+            "timestampValue": "2026-01-02T03:04:05Z"
+          },
+          "last_active_at_mobile": {
+            "timestampValue": "2026-01-02T03:04:05Z"
+          },
+          "last_active_os": {
+            "stringValue": "mobile"
+          },
+          "last_active_platform": {
+            "stringValue": "mobile"
+          },
+          "platforms_used": {
+            "arrayValue": {
+              "values": [
+                {
+                  "stringValue": "mobile"
+                }
+              ]
+            }
+          },
+          "signup_os": {
+            "stringValue": "mobile"
+          },
+          "signup_platform": {
+            "stringValue": "mobile"
+          },
+          "signup_platform_at": {
+            "timestampValue": "2026-01-02T03:04:05Z"
+          }
+        }
+      }
+    },
+    "headers": {
+      "content-type": "application/json"
+    },
+    "redis_changed": {
+      "batch-privacy-write-window:v1:projects/<project>/databases/(default):b398d575d5afc684507484fd2a2f1ca32ad8e9f13e7aee71dd0e163e77ecaa98": {
+        "ttl": 330,
+        "type": "string",
+        "value": "[<server-timestamp>, null, null]"
+      },
+      "users:uid-test-w1:platform_write:mobile": {
+        "ttl": 600,
+        "type": "string",
+        "value": "1"
+      }
+    },
+    "status": 200
+  },
+  "unit": "speakers",
+  "when": {
+    "headers": [
+      [
+        "Authorization",
+        "Bearer apitest-admin-key-0123456789abcdefuid-test-w1"
+      ],
+      [
+        "X-App-Platform",
+        "mobile"
+      ]
+    ],
+    "method": "GET",
+    "path": "/v1/speaker-tag-prompts/ignored-voices",
+    "query": []
+  }
+}

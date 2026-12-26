@@ -383,6 +383,136 @@ def capture_cases():
     return cases
 
 
+def generated_cases(tokens):
+    import sys
+
+    sys.path[:0] = [str(Path.cwd()), str(Path('../backend').resolve())]
+    from models.conversation_enums import ConversationSource, ConversationStatus
+    from parity.port_goldens.conv_cases import BASE, Owner
+
+    routes = [
+        r
+        for r in json.loads((out / 'all').read_text())
+        if r['method'] == 'GET' and r['mountable_in_mode'] and r['effect'] != 'mutation'
+    ]
+    inventory = map(json.loads, Path('cmd/apid/testdata/routes.jsonl').read_text().splitlines())
+    expected = {(r['unit'], r['path']) for r in inventory if r['method'] == 'GET' and r['mountable_in_mode']}
+    missing = expected - {(r['unit'], r['path']) for r in routes}
+    if missing:
+        raise SystemExit(f'mounted GETs absent from sweep: {sorted(missing)}')
+    (out / 'manifest').write_text(json.dumps(routes))
+    (out / 'units').write_text(','.join(sorted({r['unit'] for r in routes})))
+
+    owner = Owner('parity-many')
+    for i, source in enumerate(ConversationSource):
+        owner.row(source.value, BASE - timedelta(minutes=i), source=source.value)
+    for i, status in enumerate(ConversationStatus):
+        owner.row(status.value, BASE - timedelta(hours=i + 1), status=status.value)
+    for level in ('standard', 'enhanced'):
+        owner.row(level, BASE, level=level)
+        owner.multipart('parts-' + level, BASE, level=level)
+    for name, fields in {
+        'hidden': dict(home_hidden=True),
+        'discarded': dict(discarded=True),
+        'locked': dict(is_locked=True),
+        'merged': dict(deleted=True, sync_merged_into='omi'),
+        'deleted': dict(deleted=True),
+        'future': dict(created_at=BASE.replace(year=2099)),
+    }.items():
+        owner.row(name, BASE, **fields)
+    owner.put('users/parity-many/conversations/missing-fields', {'id': 'missing-fields'})
+    for i in range(3):
+        owner.row(f'many{i}', BASE - timedelta(days=i), source='omi')
+    from read_goldens import fixture
+
+    batch = db.batch()
+    # The list limiter charges both processes on the same Redis instance.
+    # Give each group of five pairs its own 12-request bucket.
+    owners = [f'parity-probe-{i}' for i in range(24)]
+    (out / 'probe-auth').write_text(json.dumps(['Bearer ' + token(u) for u in owners]))
+    for user in owners:
+        root = 'users/' + user
+        batch.set(db.document(root), dict(uid=user))
+        batch.set(
+            db.document(root + '/action_items/many0'),
+            dict(
+                id='many0',
+                description='Fixture',
+                completed=False,
+                created_at=BASE,
+                updated_at=BASE,
+                deleted=False,
+            ),
+        )
+    (out / 'record-auth').write_text(json.dumps(['Bearer ' + token(f'parity-validator-{i}') for i in range(10)]))
+    uid = 'parity-replay'
+    (out / 'replay-auth').write_text('Bearer ' + token(uid))
+    batch.set(db.document('users/' + uid), {'uid': uid})
+    for path, fields in fixture().items():
+        if path.startswith('import_jobs/'):
+            fields['uid'] = uid
+        else:
+            path = 'users/' + uid + '/' + path
+            for name in ('created_at', 'updated_at', 'started_at', 'finished_at'):
+                if name in fields:
+                    fields[name] = datetime.fromisoformat(fields[name])
+        batch.set(db.document(path), fields)
+    for variant in ('single', 'locked', 'deleted'):
+        other = Owner('parity-' + variant)
+        other.row(variant + '0', BASE, deleted=variant == 'deleted', is_locked=variant == 'locked')
+        for path, data in other.docs.items():
+            batch.set(db.document(path), data)
+    for path, data in owner.docs.items():
+        batch.set(db.document(path), data)
+    batch.commit()
+    revisions = {
+        doc.id: doc.update_time.strftime('%Y-%m-%dT%H:%M:%S.%fZ')
+        for doc in db.collection('users/parity-replay/conversations').stream()
+    }
+    (out / 'revisions').write_text(json.dumps(revisions))
+
+    def request(variant, suffix='', **query):
+        return dict(
+            method='GET',
+            path='/v1/conversations' + suffix,
+            query=query,
+            headers={'Authorization': 'Bearer ' + tokens[variant]},
+        )
+
+    cases = [request('many')]
+    for path in owner.docs:
+        if len(path.split('/')) == 4:
+            cases.append(request('many', '/' + path.split('/')[-1]))
+    cases.extend(
+        [
+            request('many', '/omi', status_poll=['0', '1']),
+            request('many', '/omi', status_poll='0'),
+            request('many', '/omi', status_poll='1', include_translations='false'),
+            request('many', '/omi', source='friend'),
+            request('many', '/discarded', include_discarded='true'),
+            request('empty', '/omi'),
+            request('many', limit='1', statuses='in_progress', offset='0'),
+        ]
+    )
+    for variant in tokens:
+        cases.extend([request(variant), request(variant, '/' + variant + '0', status_poll='1')])
+        for path in (
+            '/v1/action-items',
+            '/v1/action-items/ids',
+            '/v1/users/people',
+            '/v1/users/daily-summaries',
+            '/v2/desktop/prompts',
+        ):
+            cases.append(dict(request(variant), path=path))
+    for status in ConversationStatus:
+        cases.append(request('many', statuses=status.value))
+    for source in ConversationSource:
+        cases.append(request('many', sources=source.value))
+    cases.append(request('many', statuses=','.join(['completed'] * 21)))
+    cases.append(request('many', sources=','.join(['omi'] * 21), statuses='completed'))
+    return cases
+
+
 def full_cases():
     batch = db.batch()
     tokens = {}
@@ -484,6 +614,8 @@ def full_cases():
                 ),
             )
     batch.commit()
+    if os.environ["COHORT"] == "4":
+        return generated_cases(tokens)
     routes = [
         r
         for r in json.loads((out / 'all').read_text())
@@ -492,6 +624,7 @@ def full_cases():
     ]
     if len(routes) != 83 or sum(r['method'] in ('GET', 'HEAD') for r in routes) != 77:
         raise SystemExit('review changed route inventory before running parity')
+    routes.extend(r for r in json.loads((out / 'all').read_text()) if r['unit'] == 'searchtools')
     (out / 'manifest').write_text(json.dumps(routes))
     (out / 'units').write_text(','.join(sorted({r['unit'] for r in routes})))
     cases = []
@@ -551,5 +684,5 @@ if os.environ.get('PARITY_MAINTENANCE_NOTICE') == '1':
     )
     batch.commit()
 
-cases = {'1': public_cases, '2': lambda: read_cases() + capture_cases(), '3': full_cases}[os.environ['COHORT']]()
+cases = {'1': public_cases, '2': lambda: read_cases() + capture_cases(), '3': full_cases, '4': full_cases}[os.environ['COHORT']]()
 (out / 'cases').write_text(json.dumps(cases))

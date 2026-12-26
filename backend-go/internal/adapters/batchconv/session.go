@@ -384,6 +384,9 @@ func (s SessionWriter) sessionFields(row session.Session, spans []rules.SessionS
 		"go_batch_last_accepted_at": row.LastChunkAt,
 		"data_protection_level":     value[string](stored, "data_protection_level"),
 	}
+	if stored["home_list_transcript"] != nil || stored["home_list_transcript_source_version"] != nil {
+		fields["home_list_transcript"], fields["home_list_transcript_source_version"] = docstore.DeleteField, docstore.DeleteField
+	}
 	switch {
 	case stored["recording"] != true:
 		completeFirstText(fields, row, stored, s.Clock.Now())

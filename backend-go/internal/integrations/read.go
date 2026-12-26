@@ -64,6 +64,7 @@ type XStatus struct {
 
 // ImportJob is the released progress response, including nulls for absent legacy fields.
 type ImportJob struct {
+	CancellationPending  bool    `json:"cancellation_pending"`
 	ID                   string  `json:"job_id"`
 	Status               string  `json:"status"`
 	SourceType           *string `json:"source_type"`
@@ -248,17 +249,4 @@ type Plan struct {
 func DocumentID(id string) bool {
 	return len(id) > 0 && len(id) <= 1500 && id != "." && id != ".." &&
 		!strings.Contains(id, "/") && (!strings.HasPrefix(id, "__") || !strings.HasSuffix(id, "__"))
-}
-
-// ConnectionKey validates the public integration status path key.
-func ConnectionKey(key string) bool {
-	if len(key) > 64 || !DocumentID(key) {
-		return false
-	}
-	for _, r := range key {
-		if (r < 'a' || r > 'z') && (r < '0' || r > '9') && r != '-' && r != '_' {
-			return false
-		}
-	}
-	return true
 }

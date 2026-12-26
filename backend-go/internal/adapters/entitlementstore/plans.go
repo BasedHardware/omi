@@ -40,7 +40,8 @@ func (p *Plans) Plan(ctx context.Context, call apix.Call) (phone.Plan, error) {
 		if _, err := tx.Get(nil, &user); err != nil {
 			return err
 		}
-		sub, err := rules.ParseSubscription(user, p.config.RetireProAlias)
+		now := p.clock.Now()
+		sub, err := rules.EffectiveSubscription(user, now, p.config.RetireProAlias)
 		if err != nil {
 			return err
 		}
@@ -48,7 +49,7 @@ func (p *Plans) Plan(ctx context.Context, call apix.Call) (phone.Plan, error) {
 		if p.config.ReferralCampaign {
 			grant = user["referral_campaign_grant"]
 		}
-		plan, err := sub.ValidPlan(p.clock.Now(), grant)
+		plan, err := sub.ValidPlan(now, grant)
 		if err != nil {
 			return err
 		}

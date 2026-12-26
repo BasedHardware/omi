@@ -13,7 +13,7 @@ import (
 func (s *Store) jobs(ctx context.Context, call apix.Call, limit int) ([]integrations.ImportJob, error) {
 	out := []integrations.ImportJob{}
 	owner := call.Tenant()
-	scan := docstore.GroupScan{Collection: "import_jobs", Fields: []string{"uid", "id", "status", "source_type",
+	scan := docstore.GroupScan{Collection: "import_jobs", Fields: []string{"uid", "id", "status", "source_type", "cancellation_pending",
 		"total_files", "processed_files", "conversations_created", "conversations_skipped", "created_at", "error"},
 		Filters: []docstore.Filter{{Field: "uid", Operator: "==", Value: owner}},
 		Orders:  []docstore.ScanOrder{{Field: "created_at", Descending: true}}, DocumentIDDescending: true,
@@ -70,6 +70,11 @@ func jobView(row map[string]any, detail bool) (integrations.ImportJob, bool) {
 		return out, false
 	}
 	out.ID = *id
+	pending, valid := cancellationPending(row)
+	if !valid {
+		return out, false
+	}
+	out.CancellationPending = pending
 	if state == nil || !integrations.JobStatus(*state) {
 		if !detail {
 			return out, false
@@ -95,4 +100,12 @@ func jobView(row map[string]any, detail bool) (integrations.ImportJob, bool) {
 		}
 	}
 	return out, true
+}
+
+func cancellationPending(row map[string]any) (bool, bool) {
+	value, ok := row["cancellation_pending"]
+	if !ok {
+		return false, true
+	}
+	return storedBool(value)
 }

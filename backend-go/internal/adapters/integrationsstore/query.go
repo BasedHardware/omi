@@ -62,9 +62,13 @@ func queryInt(in apix.Input, name string, fallback, lower, upper int) (int, []ap
 	case !valid:
 		return 0, []apix.Issue{issue("query", name, "int_parsing", "Input should be a valid integer, unable to parse string as an integer", *raw)}
 	case n < lower:
-		return 0, []apix.Issue{issue("query", name, "greater_than_equal", "Input should be greater than or equal to "+strconv.Itoa(lower), *raw)}
+		problem := issue("query", name, "greater_than_equal", "Input should be greater than or equal to "+strconv.Itoa(lower), *raw)
+		problem.Context = map[string]any{"ge": lower}
+		return 0, []apix.Issue{problem}
 	case n > upper:
-		return 0, []apix.Issue{issue("query", name, "less_than_equal", "Input should be less than or equal to "+strconv.Itoa(upper), *raw)}
+		problem := issue("query", name, "less_than_equal", "Input should be less than or equal to "+strconv.Itoa(upper), *raw)
+		problem.Context = map[string]any{"le": upper}
+		return 0, []apix.Issue{problem}
 	default:
 		return n, nil
 	}
@@ -140,7 +144,20 @@ func meetingDate(in apix.Input, key string) (*time.Time, []apix.Issue) {
 	}
 	stamp, _, err := parseDate(*raw)
 	if err != nil {
-		return nil, []apix.Issue{issue("query", key, "datetime_from_date_parsing", "Input should be a valid datetime or date", *raw)}
+		if n, e := strconv.ParseFloat(*raw, 64); e == nil {
+			if epoch, e := parseEpoch(n); e == nil {
+				return &epoch, nil
+			}
+		}
+		reason := "invalid character in year"
+		if len(*raw) < 10 {
+			reason = "input is too short"
+		} else if _, e := strconv.Atoi((*raw)[:4]); e == nil {
+			reason = "unexpected extra characters at the end of the input"
+		}
+		failure := issue("query", key, "datetime_from_date_parsing", "Input should be a valid datetime or date, "+reason, *raw)
+		failure.Context = map[string]any{"error": reason}
+		return nil, []apix.Issue{failure}
 	}
 	return new(stamp.UTC()), nil
 }

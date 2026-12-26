@@ -1,0 +1,92 @@
+{
+  "expect_go": null,
+  "given": {
+    "clock": "2026-12-01T12:00:00Z",
+    "firestore": {
+      "users/uid-test-w1/folders/a": {
+        "fields": {
+          "name": {
+            "stringValue": ""
+          },
+          "order": {
+            "integerValue": "2"
+          }
+        }
+      },
+      "users/uid-test-w1/folders/b": {
+        "fields": {
+          "name": {
+            "integerValue": "34"
+          },
+          "order": {
+            "integerValue": "0"
+          }
+        }
+      },
+      "users/uid-test-w1/folders/c": {
+        "fields": {
+          "name": {
+            "stringValue": "missing order"
+          }
+        }
+      }
+    },
+    "id_seed": 7,
+    "redis": {}
+  },
+  "id": "searchtools-malformed",
+  "normalize": [
+    "server-timestamp-in-window"
+  ],
+  "python": {
+    "commit": "6c1e17663bfe4341b412d7a00ff0fcf877b01e82",
+    "recorder": "port-goldens/1"
+  },
+  "rules": [
+    "overview"
+  ],
+  "schema": "parity-case/v1",
+  "then": {
+    "body": {
+      "folders": [
+        {
+          "color": "#6B7280",
+          "count": 0,
+          "icon": "📁",
+          "id": "b",
+          "name": "34"
+        }
+      ],
+      "memories": 0,
+      "people": 0,
+      "places": 0,
+      "recaps": 0,
+      "starred": 0
+    },
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 15,
+      "firestore_writes": 0,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {},
+    "headers": {
+      "content-type": "application/json"
+    },
+    "status": 200
+  },
+  "unit": "searchtools",
+  "when": {
+    "headers": [
+      [
+        "Authorization",
+        "Bearer apitest-admin-key-0123456789abcdefuid-test-w1"
+      ]
+    ],
+    "method": "GET",
+    "path": "/v1/search/overview",
+    "query": []
+  }
+}

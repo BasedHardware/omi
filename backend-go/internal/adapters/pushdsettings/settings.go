@@ -10,6 +10,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/pyvalue"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/redisx"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/webhookkeys"
 	"github.com/BasedHardware/omi/backend-go/internal/pushd"
@@ -180,29 +181,5 @@ func (s *Settings) privateCloudSync(ctx context.Context, uid string) (bool, erro
 	if !snapshots[0].Exists || !present {
 		return true, nil
 	}
-	return truthy(value), nil
-}
-
-// truthy is Python's bool() for the values Firestore decodes to.
-func truthy(v any) bool {
-	switch value := v.(type) {
-	case nil:
-		return false
-	case bool:
-		return value
-	case int64:
-		return value != 0
-	case float64:
-		return value != 0
-	case string:
-		return value != ""
-	case []byte:
-		return len(value) != 0
-	case []any:
-		return len(value) != 0
-	case map[string]any:
-		return len(value) != 0
-	}
-	// Timestamps, references and geo points are objects, which Python treats as true.
-	return true
+	return pyvalue.WithBytes(value), nil
 }

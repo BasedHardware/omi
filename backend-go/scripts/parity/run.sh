@@ -17,12 +17,12 @@ case ${1:---all} in
         export PARITY_MAINTENANCE_NOTICE=1
         exec ./scripts/parity/run.sh --cohort 1 ;;
     --cohort)
-        [[ ${2:-} =~ ^[123]$ ]] || exit 2
+        [[ ${2:-} =~ ^[1234]$ ]] || exit 2
         exec env -i HOME="$HOME" PATH="$PATH" LC_ALL=C.UTF-8 COHORT="$2" REVIEW_SURFACE_MODE="${REVIEW_SURFACE_MODE:-off}" \
             PARITY_MAINTENANCE_NOTICE="${PARITY_MAINTENANCE_NOTICE:-0}" \
             ./scripts/with-postgres.sh ./scripts/with-redis.sh ./scripts/parity/run.sh --stores-ready ;;
     --stores-ready) ;;
-    *) echo "Usage: $0 [--all | --cohort 1|2|3 | --maintenance-notice]" >&2; exit 2 ;;
+    *) echo "Usage: $0 [--all | --cohort 1|2|3|4 | --maintenance-notice]" >&2; exit 2 ;;
 esac
 [[ $REDIS_TEST_ADDR == 127.0.0.1:* && $TEST_DATABASE_URL == postgres://postgres@127.0.0.1:* ]]
 out=$(mktemp -d "${TMPDIR:-/tmp}/parity-$COHORT.XXXXXXXX")
@@ -33,7 +33,7 @@ cleanup() {
         kill "${pids[@]}" 2>/dev/null || true
         wait || true
     fi
-    rm -f "$out"/{jwks,cases,apid,apiddiff,gatewayd}
+    rm -f "$out"/{jwks,cases,replay-auth,record-auth,probe-auth,apid,apiddiff,gatewayd}
 }
 trap cleanup EXIT
 trap 'exit 130' INT TERM
@@ -89,6 +89,8 @@ case $COHORT in
     1) units=edge,updates,appscatalog,desktop ;;
     2) units=goals,folders,conversations,entitlements,memories,chat-sessions,insights,review,staged-tasks,users,telemetry ;;
     3) mode=all ;;
+    4) mode=all; export OMI_ENV_STAGE=local
+       DATABASE_URL="$TEST_DATABASE_URL" go run ./cmd/workerd migrate ;;
 esac
 if [[ $mode == read-only ]]; then
     "$out/apid" --dump-routes --mode="$mode" --allowlist="$units" >"$out/manifest"
@@ -119,6 +121,9 @@ fi
 PROVIDER_MODE=offline SONIOX_API_KEY=sk-test-not-real start_python main 18080 >"$out/python-api.log" 2>&1 &
 pids+=("$!")
 wait_port 18080 "$!" "$out/python-api.log"
+if [[ $COHORT == 4 ]]; then
+    "$python" scripts/parity/generated.py
+fi
 status=0
 if [[ $COHORT == 3 ]]; then
     "$python" scripts/parity/gateway.py >"$out/gateway.json" || exit 2

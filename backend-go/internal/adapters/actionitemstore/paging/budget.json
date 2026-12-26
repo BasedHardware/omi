@@ -1,0 +1,27 @@
+[
+  {
+    "size": 4,
+    "offset": 0,
+    "ids": [
+      "task0003"
+    ],
+    "reads": 5,
+    "truncated": true
+  },
+  {
+    "size": 4,
+    "offset": 1,
+    "ids": [],
+    "reads": 5,
+    "truncated": true
+  },
+  {
+    "size": 40,
+    "offset": 0,
+    "ids": [
+      "task0039"
+    ],
+    "reads": 5,
+    "truncated": true
+  }
+]

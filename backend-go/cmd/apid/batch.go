@@ -40,7 +40,8 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/session"
 )
 
-const registrySeriesBudget = 10_000
+// registrySeriesBudget bounds every registered route together. A series exists only after a request makes it.
+const registrySeriesBudget = 30_000
 
 // batch owns the shared clients for one server lifetime, including partial boot.
 type batch struct {
@@ -221,7 +222,8 @@ func (a admitted) Tenant() string { return a.tenant }
 func (b *batch) configure(opts options) error {
 	for _, name := range opts.names {
 		switch name {
-		case synchttp.UploadName, userstail.MigrationName, "review", "chat-sessions", "conversations", "folders", "phone-calls", "screen-frames":
+		case "chat-data",
+			synchttp.UploadName, userstail.MigrationName, "review", "chat-sessions", "conversations", "folders", "phone-calls", "screen-frames":
 			b.secret = os.Getenv("ENCRYPTION_SECRET")
 			if err := crypt.Check(b.secret); err != nil {
 				return err
@@ -356,7 +358,8 @@ func (b *batch) openDocs(ctx context.Context, auth apix.Authenticators, names []
 	docs.OnPrivacyCommits(privacyCommits(b.redis, project, primary.Database))
 	b.docs, b.primary = docs, primary
 	receipts := slices.Contains(names, synchttp.ReceiptsWaitName)
-	if slices.Contains(names, "edge") || slices.Contains(names, "updates") || slices.Contains(names, "conversations") || receipts {
+	if slices.Contains(names, "edge") || slices.Contains(names, "updates") || slices.Contains(names, "conversations") ||
+		slices.Contains(names, "convwrite") || receipts {
 		cfg := edgestore.FlagsConfig{Redis: b.redis, VersionKey: edgestore.FlagsVersionKey}
 		fp := os.Getenv("OMI_FLAGS_FIRESTORE_PROJECT")
 		// receipt_long_poll is decided per account by the flag store; without one every account
@@ -416,14 +419,17 @@ func (b *batch) configureAuth(auth apix.Authenticators, project string) error {
 	return nil
 }
 
-// The desktop release endpoint declares secret-key as a required FastAPI header.
 type registryAdmin struct{ apix.Authenticator }
 
 func (a registryAdmin) Authenticate(ctx context.Context, class apix.AuthClass, in apix.Input) (apix.Principal, *apix.Error) {
 	if in.Path("release_id") != "" && len(in.HeaderValues("Secret-Key")) == 0 {
 		return apix.Principal{}, apix.Invalid(apix.Issue{Type: "missing", Loc: []any{"header", "secret-key"}, Msg: "Field required"})
 	}
-	return a.Authenticator.Authenticate(ctx, class, in)
+	principal, refusal := a.Authenticator.Authenticate(ctx, class, in)
+	if in.URLPath == "/v1/telemetry/client/aggregates" && refusal != nil && refusal.Status == http.StatusForbidden {
+		refusal.Detail = map[string]string{"code": "telemetry_forbidden", "message": "admin key required"}
+	}
+	return principal, refusal
 }
 
 type denyAdmin struct{}
@@ -435,6 +441,9 @@ func (denyAdmin) Authenticate(context.Context, apix.AuthClass, apix.Input) (apix
 type firebaseVerifier struct{ v *firebaseauth.Verifier }
 
 func (f firebaseVerifier) Authenticate(ctx context.Context, _ apix.AuthClass, in apix.Input) (apix.Principal, *apix.Error) {
+	if in.URLPath == "/v1/dev/keys" || in.URLPath == "/v1/mcp/keys" || strings.HasPrefix(in.URLPath, "/v1/mcp/keys/") || strings.HasPrefix(in.URLPath, "/v1/dev/keys/") {
+		return f.inventory(ctx, in)
+	}
 	authorization := in.Header("Authorization")
 	if authorization == "" {
 		return apix.Principal{}, &apix.Error{Status: http.StatusUnauthorized, Reason: apix.ReasonUnauthenticated, Detail: "Authorization header not found"}

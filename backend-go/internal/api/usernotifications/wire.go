@@ -32,7 +32,21 @@ func body(in apix.Input) (decoder, *apix.Error) {
 }
 
 func (d *decoder) issue(field, kind, msg string) {
-	d.issues = append(d.issues, apix.Issue{Type: kind, Loc: []any{"body", field}, Msg: msg})
+	issue := apix.Issue{Type: kind, Loc: []any{"body", field}, Msg: msg}
+	if field == "time_zone" || field == "registration_order" || field == "fcm_token" {
+		issue.Input = d.fields[field]
+		switch kind {
+		case "missing":
+			issue.Input = d.fields
+		case "value_error":
+			issue.Context = map[string]any{"error": struct{}{}}
+		case "greater_than_equal":
+			issue.Context = map[string]any{"ge": 1}
+		case "less_than_equal":
+			issue.Context = map[string]any{"le": 9007199254740991}
+		}
+	}
+	d.issues = append(d.issues, issue)
 }
 
 func (d *decoder) err() *apix.Error {

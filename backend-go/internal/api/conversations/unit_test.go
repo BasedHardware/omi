@@ -48,12 +48,12 @@ func TestDetailQuery(t *testing.T) {
 		{"source=omi", nil, true, false},
 		{"", explicit, false, false},
 		{"status_poll=1", explicit, true, true},
-		{"status_poll=1&status_poll=1", nil, false, false},
-		{"status_poll=0&source=omi", nil, false, false},
+		{"status_poll=1&status_poll=1", nil, true, true},
+		{"status_poll=0&source=omi", nil, true, false},
 		{"status_poll=1&source=omi", nil, true, true},
-		{"status_poll=1&include_translations=false", nil, false, false},
-		{"include_translations=false", nil, false, false},
-		{"status_poll=1&translation_cursor=x", nil, false, false},
+		{"status_poll=1&include_translations=false", nil, true, true},
+		{"include_translations=false", nil, true, false},
+		{"status_poll=1&translation_cursor=x", nil, true, true},
 	} {
 		values, err := url.ParseQuery(tc.raw)
 		if err != nil {
@@ -231,8 +231,8 @@ func TestListDecode(t *testing.T) {
 		{query: "statuses=processing,completed&sources=,", statuses: []string{"processing", "completed"}},
 		{query: "start_date=2026-12-05T00:00:00Z", statuses: []string{"processing", "completed"}, hideHome: true},
 		{query: "limit=0", unsupported: ReasonQueryInvalid},
-		{query: "include_discarded=maybe", unsupported: ReasonQueryInvalid},
-		{query: "start_date=yesterday", unsupported: ReasonQueryInvalid},
+		{query: "include_discarded=maybe", status: 422},
+		{query: "start_date=yesterday", status: 422},
 		{query: "start_date=2026-12-05T00:00:00%2B05:30", unsupported: ReasonDateOffset},
 		{query: "start_date=2026-12-09T00:00:00Z&end_date=2026-12-08T00:00:00Z", status: 400},
 		{query: "sources=omi,friend&statuses=processing,completed", status: 400},

@@ -1,0 +1,102 @@
+{
+  "cases": [
+    {
+      "id": "voice-proxy-bad-json",
+      "sha256": "faad037d920e6b67496985cd0e1c98bd6ddd4fb43251c8a6991a0a415e07520f"
+    },
+    {
+      "id": "voice-proxy-catalog-deleting",
+      "sha256": "be54f48e7f0064742ca76aa6675b358bc2b3a7c8405027e291118631b06cb2b7"
+    },
+    {
+      "id": "voice-proxy-catalog-no-auth",
+      "sha256": "0e26b30d3766106ca167cec1c710b63f6e1acb1d3852a869dde74975c24981a7"
+    },
+    {
+      "id": "voice-proxy-catalog",
+      "sha256": "a5f92c18095b8b0e64c18914ca60bbad72d1d2682c1b99a0bae848674d77e130"
+    },
+    {
+      "id": "voice-proxy-get-deleting",
+      "sha256": "4b98137853e3fdbc79526217297d7f7434f5e650b48c359eddafd0abad67c73a"
+    },
+    {
+      "id": "voice-proxy-get-no-auth",
+      "sha256": "1f17fb2b72f6708edc21c534abf9f0d9383fe1077c99653ce92cc0bd757bc9e3"
+    },
+    {
+      "id": "voice-proxy-get",
+      "sha256": "9eb5ea7978acfeab197d4a1540f26e28582ffbcff21dc0356392482bb8d921fd"
+    },
+    {
+      "id": "voice-proxy-malformed",
+      "sha256": "9ff5a91e9c73a7d03708dc2cf8821465eed222acd1934917c0cc2d1b8e92dc33"
+    },
+    {
+      "id": "voice-proxy-many",
+      "sha256": "07263a4ac4d0cec24400f776435a62c62aae0314fc09d509edc1fb0ffc1b882f"
+    },
+    {
+      "id": "voice-proxy-other",
+      "sha256": "4b6b7711db5004dc8b5e570f2e100209bb3bc10cab17275960e2d8f85e3e6900"
+    },
+    {
+      "id": "voice-proxy-set-deleting",
+      "sha256": "6778a62417d10f02c15f36a54b64fd30d75bd639ba54e86867af7d364e0be661"
+    },
+    {
+      "id": "voice-proxy-set-fallback",
+      "sha256": "9d7ca87a42bfc516a52ceaaaf7801ea9e73ee1d50d85a6b6e6f4f9e83df68afe"
+    },
+    {
+      "id": "voice-proxy-set-list",
+      "sha256": "edd21496b087e8d8c77c3a647f1b927a77541a7a9e300b5ee3a23912dd808649"
+    },
+    {
+      "id": "voice-proxy-set-merge",
+      "sha256": "5973f0062391f7dc11cfac6748280fe95c05346f4b0a0bfdac60f30960bcdeba"
+    },
+    {
+      "id": "voice-proxy-set-missing",
+      "sha256": "8873e05c0642d9e35e676e30d59e93716d8f938eab5388261c36d5dc077c994d"
+    },
+    {
+      "id": "voice-proxy-set-no-auth",
+      "sha256": "6a7eac68c7ba8a48a1accb2c291aa49524f684593c9230efb2cd95e85d6e4c24"
+    },
+    {
+      "id": "voice-proxy-set-null",
+      "sha256": "0bb2239ebc64cf84289ab265608e207f7b3e87f4e366dbaac11b5dc83a66d94c"
+    },
+    {
+      "id": "voice-proxy-set-number",
+      "sha256": "c1e9b3f93210485cb7af9ac904eb3c6974da362e2710fd7f7ef79869d099496f"
+    },
+    {
+      "id": "voice-proxy-set",
+      "sha256": "a95be24eb9459a1ba22f421f9abef1ad2e33f061cd65a2ced9fa84b3905cd000"
+    },
+    {
+      "id": "voice-proxy-stored",
+      "sha256": "406689e89b4359958e28b3356d4c61f37fe7238dcaa6a1cd48a4dda1e44f9352"
+    },
+    {
+      "id": "voice-proxy-unknown",
+      "sha256": "f8e2711faa3a8d81a2462b1462ae44c0cb6f437ea1d0c6b4c8a666c0afb6c74d"
+    }
+  ],
+  "python": {
+    "commit": "1867b4a082717ff1efab715ed444af1dbacb845a",
+    "recorder": "port-goldens/1"
+  },
+  "python_sources": {
+    "backend/config/assistant_voices.py": "cff220edd8070b4f9a4bc2373874fb3fedefbe1432afaf2d66a0b669e3db6b3b",
+    "backend/database/live_account_writes.py": "482622d833399fbf532a98789432073c190cc0e12392bc931911bd672849d640",
+    "backend/database/voice_preferences.py": "7f015e4d59e44b3bb1beaf5bfcd7adddfc9f0fa6c8c2c872009ac411a384fb8c",
+    "backend/models/tts.py": "af173ec25244729a92cad7c0eeed1cb8188b9f171693c44645e385d632d3d99b",
+    "backend/routers/tts.py": "39fb6509f53cda1eaa9b49c76353991465648668574e60ac61eaa8c4544f4f65",
+    "backend/utils/other/endpoints.py": "3ada8bdfe77e72b46fa1225b948ee4fa79d520902ebf79c1310fb9ff801d91f0"
+  },
+  "schema": "parity-manifest/v1",
+  "unit": "voice-proxy"
+}

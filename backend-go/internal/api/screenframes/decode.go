@@ -62,9 +62,11 @@ func queryInt(in apix.Input, name string, fallback, lower, upper int64, required
 	i := apix.Issue{Loc: []any{"query", name}, Input: raw}
 	if n < lower {
 		i.Type = "greater_than_equal"
+		i.Context = map[string]any{"ge": lower}
 		i.Msg = "Input should be greater than or equal to " + strconv.FormatInt(lower, 10)
 	} else {
 		i.Type = "less_than_equal"
+		i.Context = map[string]any{"le": upper}
 		i.Msg = "Input should be less than or equal to " + strconv.FormatInt(upper, 10)
 	}
 	return 0, apix.Invalid(i)

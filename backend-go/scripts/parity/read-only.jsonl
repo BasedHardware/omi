@@ -17,6 +17,7 @@
 {"method":"GET","path":"/v1/users/stats/chat-messages"}
 {"method":"GET","path":"/v2/chat-sessions"}
 {"method":"GET","path":"/v2/chat-sessions/fixture"}
+{"method":"GET","path":"/v2/messages"}
 {"method":"GET","path":"/v2/desktop/messages"}
 {"method":"GET","path":"/v2/desktop/messages/reconcile"}
 {"method":"GET","path":"/v1/conversations","query":{"include_discarded":"false","limit":"1","offset":"0","statuses":"in_progress"}}
@@ -49,6 +50,7 @@
 {"method":"GET","path":"/v1/folders/fixture"}
 {"method":"GET","path":"/v1/folders/fixture/conversations"}
 {"method":"GET","path":"/v1/daily-score"}
+{"method":"GET","path":"/v1/dev/keys"}
 {"method":"GET","path":"/v1/goals"}
 {"method":"GET","path":"/v1/goals/all"}
 {"method":"GET","path":"/v1/goals/canonical/list"}
@@ -63,6 +65,7 @@
 {"method":"GET","path":"/v1/wrapped/2026"}
 {"method":"GET","path":"/v3/memories/review-queue/fixture"}
 {"method":"GET","path":"/v1/entities"}
+{"method":"GET","path":"/v1/conversations/fixture/entities"}
 {"method":"GET","path":"/v1/review/changes"}
 {"method":"GET","path":"/v1/review/open-loops"}
 {"method":"GET","path":"/v1/spaces/fixture/changes"}
@@ -113,6 +116,11 @@
 {"method":"GET","path":"/v2/desktop/prompts"}
 {"method":"GET","path":"/v2/sync-local-files/bp_go_0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"}
 {"method":"GET","path":"/v2/sync-local-files/held-audio"}
+{"method":"GET","path":"/v1/search/overview"}
+{"method":"GET","path":"/v1/speaker-tag-prompts/ignored-voices"}
+{"method":"GET","path":"/v1/users/voice-profile-settings"}
+{"method":"GET","path":"/v3/speech-profile"}
+{"method":"GET","path":"/v3/speech-profile/status"}
 {"method":"GET","path":"/v3/speech-profile/stt-availability"}
 {"method":"GET","path":"/v1/task-integrations"}
 {"method":"GET","path":"/v1/task-integrations/default"}
@@ -120,5 +128,11 @@
 {"method":"GET","path":"/v1/mcp"}
 {"method":"GET","path":"/v1/mcp/sse"}
 {"method":"GET","path":"/v1/mcp/chat/wait"}
+{"method":"GET","path":"/v1/mcp/keys"}
+{"method":"GET","path":"/v1/mcp/keys/scopes"}
 {"method":"HEAD","path":"/v1/mcp"}
 {"method":"HEAD","path":"/v1/mcp/sse"}
+{"method":"GET","path":"/v1/mcp/voice-inbox/guide"}
+{"method":"GET","path":"/v1/users/lead-agent"}
+{"method":"GET","path":"/v1/tts/voices"}
+{"method":"GET","path":"/v1/users/voice"}

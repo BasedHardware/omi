@@ -1,0 +1,71 @@
+{
+  "expect_go": null,
+  "given": {
+    "clock": "2026-01-02T03:04:05Z",
+    "firestore": {
+      "account_deletions/uid-test-w1": {
+        "fields": {
+          "uid": {
+            "stringValue": "uid-test-w1"
+          },
+          "wipe_status": {
+            "stringValue": "pending_deletion"
+          }
+        }
+      }
+    },
+    "id_seed": 7,
+    "providers": [],
+    "redis": {}
+  },
+  "id": "speakers-settings-deleting",
+  "normalize": [
+    "server-timestamp-in-window"
+  ],
+  "python": {
+    "commit": "762f49269a0f1360498ed2d38f19761c6ddd51ff",
+    "recorder": "port-goldens/1"
+  },
+  "rules": [
+    "speakers.settings"
+  ],
+  "schema": "parity-case/v1",
+  "then": {
+    "body": {
+      "detail": {
+        "code": "account_pending_deletion",
+        "retryable": false,
+        "status": "pending_deletion"
+      }
+    },
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 1,
+      "firestore_writes": 0,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {},
+    "headers": {
+      "content-type": "application/json"
+    },
+    "status": 403
+  },
+  "unit": "speakers",
+  "when": {
+    "headers": [
+      [
+        "Authorization",
+        "Bearer apitest-admin-key-0123456789abcdefuid-test-w1"
+      ],
+      [
+        "X-App-Platform",
+        "mobile"
+      ]
+    ],
+    "method": "GET",
+    "path": "/v1/users/voice-profile-settings",
+    "query": []
+  }
+}

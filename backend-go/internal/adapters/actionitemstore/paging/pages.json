@@ -1,0 +1,44 @@
+[
+  {
+    "size": 0,
+    "offset": 0,
+    "ids": [],
+    "reads": 4
+  },
+  {
+    "size": 4,
+    "offset": 0,
+    "ids": [
+      "task0003",
+      "task0002"
+    ],
+    "reads": 7
+  },
+  {
+    "size": 4,
+    "offset": 2,
+    "ids": [
+      "task0001",
+      "task0000"
+    ],
+    "reads": 7
+  },
+  {
+    "size": 500,
+    "offset": 498,
+    "ids": [
+      "task0001",
+      "task0000"
+    ],
+    "reads": 503
+  },
+  {
+    "size": 503,
+    "offset": 500,
+    "ids": [
+      "task0002",
+      "task0001"
+    ],
+    "reads": 506
+  }
+]

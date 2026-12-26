@@ -30,6 +30,9 @@ func New(docs *docstore.Store, now clock.Clock, recapBudget int) *Store {
 	return &Store{docs: docs, now: now, recapBudget: recapBudget}
 }
 
+// ConnectorDefaults follows the generated MCP read-only preset.
+func (*Store) ConnectorDefaults() []string { return mcpscopes.ReadOnlyScopes() }
+
 // CallingKey reads metadata for the authenticated credential alone.
 func (s *Store) CallingKey(ctx context.Context, call apix.Call) (developer.Document, error) {
 	id := developer.KeyID(call.Principal())
@@ -43,7 +46,7 @@ func (s *Store) CallingKey(ctx context.Context, call apix.Call) (developer.Docum
 	if len(rows) != 1 {
 		return nil, unauthenticated("Invalid API Key")
 	}
-	result := keyMetadata(id, rows[0].Fields, false, s.now.Now())
+	result := metadataRow(rows[0], false, s.now.Now())
 	scopes := call.Principal().Scopes
 	if scopes == nil {
 		scopes = rules.ReadOnly()
@@ -65,7 +68,7 @@ func (s *Store) ListKeys(ctx context.Context, call apix.Call, mcp bool) ([]devel
 			return nil, err
 		}
 		for _, row := range rows {
-			result = append(result, keyMetadata(rowID(row.Path), row.Fields, mcp, s.now.Now()))
+			result = append(result, metadataRow(row, mcp, s.now.Now()))
 		}
 		if len(rows) < 500 {
 			break
@@ -190,12 +193,20 @@ func timestamp(value any) *time.Time {
 	return nil
 }
 
-func (s *Store) metadata(ctx context.Context, call apix.Call, mcp bool, id, afterID string) ([]docstore.ScanRow, error) {
-	var rows []docstore.ScanRow
+func (s *Store) metadata(ctx context.Context, call apix.Call, mcp bool, id, afterID string) ([]docstore.CredentialRow, error) {
+	var rows []docstore.CredentialRow
 	err := s.docs.ReadTenant(ctx, call, func(tx docstore.TenantReadTx) error {
 		var err error
 		rows, err = tx.CredentialMetadata(mcp, id, afterID)
 		return err
 	})
 	return rows, err
+}
+
+func metadataRow(row docstore.CredentialRow, mcp bool, now time.Time) developer.Document {
+	item := keyMetadata(rowID(row.Path), row.Fields, mcp, now)
+	if timestamp(row.Fields["created_at"]) == nil {
+		item["created_at"] = row.Created
+	}
+	return item
 }

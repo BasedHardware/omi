@@ -1,0 +1,94 @@
+{
+  "cases": [
+    {
+      "id": "developer-keys-dev-deleting",
+      "sha256": "91c806054ab1e0b23d77e9299ef7030e466f9fa05317984f2af39d44de6bbc80"
+    },
+    {
+      "id": "developer-keys-dev-empty",
+      "sha256": "a12bfe7c3a9769e02c9b7e964dd32f78f517d90562e9979f0ac8844169605cf9"
+    },
+    {
+      "id": "developer-keys-dev-invalid",
+      "sha256": "99ad85a6be856d3c18693d8bc1f4c1b7c0ea8068b0c8f2269e059e141a2beac6"
+    },
+    {
+      "id": "developer-keys-dev-malformed",
+      "sha256": "7e5778ed3693659f70bafe2d566cea68792c524e7d5b91336ace9d5b5190dc71"
+    },
+    {
+      "id": "developer-keys-dev-many",
+      "sha256": "6b499f39b40429e616d5c3ec8d3dd61eb79b76dbd77767a1ac95ef60c9753e35"
+    },
+    {
+      "id": "developer-keys-dev-missing",
+      "sha256": "3543691fdd2c3f8cadf3fae71e95820e57aa7dc132bbdea22feb3ce1fe040141"
+    },
+    {
+      "id": "developer-keys-dev-one",
+      "sha256": "e41591bf09f4bce1936dc57d91ad73038d21f98c9644f97bf8f4132e1c6fc6ac"
+    },
+    {
+      "id": "developer-keys-dev-other",
+      "sha256": "1ac14f668178daa58514d31da62e871567cdd84189dc3a532e31081418a13433"
+    },
+    {
+      "id": "developer-keys-mcp-deleting",
+      "sha256": "e1047affc6b7736207d2d29490956ebc2e8b8b61929efa0209d26bd5d43368cc"
+    },
+    {
+      "id": "developer-keys-mcp-empty",
+      "sha256": "856685f8acfa53cdd02c6291b0a7da2f7b95a6437dadd4f05544094a5264c174"
+    },
+    {
+      "id": "developer-keys-mcp-invalid",
+      "sha256": "7a23f70eb132c33d20ccfcdbe607e518e68d5c9d543a406434302484ac656680"
+    },
+    {
+      "id": "developer-keys-mcp-malformed",
+      "sha256": "ee8c8a6aa0a785c2971ce5017199d53b16dc35bfe94ef7f4bb3e7817082ec56a"
+    },
+    {
+      "id": "developer-keys-mcp-many",
+      "sha256": "b016c5d72de3452c41d4b9310e012d8f6fe2304cbf5e1ef3d23cc1d4763994d6"
+    },
+    {
+      "id": "developer-keys-mcp-missing",
+      "sha256": "e7e1739d2aebe7583e9343298967d4070a22a7636c407ac074b16f72c6246b7c"
+    },
+    {
+      "id": "developer-keys-mcp-one",
+      "sha256": "cf76c71856b6e4c44a961495b366239ef036196352ce4583992b2835202381ed"
+    },
+    {
+      "id": "developer-keys-mcp-other",
+      "sha256": "a4f83350593ea5867d01b9d9cc31ec75f45014e5f3b20fbff113434fec282135"
+    },
+    {
+      "id": "developer-keys-scopes-deleting",
+      "sha256": "841a5f6625be0d1f42236afc667645e7bb8cf2534dfca05f0e3539cd9a49a809"
+    },
+    {
+      "id": "developer-keys-scopes-missing",
+      "sha256": "85a4bdeb2563a5ba58112d74603efd9adaad4b0d702c2af3bb59bc4a0cb52b49"
+    },
+    {
+      "id": "developer-keys-scopes",
+      "sha256": "5fdb719c178cc70ab88aa0ac5ecad24f873152d65cf8cdae8d9e0b2e8f634fe6"
+    }
+  ],
+  "python": {
+    "commit": "1b4d6b1d88622c2c6287e1b52560eb7bdcb85c42",
+    "recorder": "port-goldens/1"
+  },
+  "python_sources": {
+    "backend/config/mcp_scopes.py": "d299996912dc71f6595326f4d717c98e59da9b1ef77d8bcd2246f0adcd27467e",
+    "backend/database/api_key_metadata.py": "80570b087fe8bdd1e2dda457ee175080c45269078f7d65ab2c61accaadda98e9",
+    "backend/database/dev_api_key.py": "e86b0b268bd06a76bfa59c1ef1b7dd63f0973e1cc02477f46189b832e2603d6c",
+    "backend/database/mcp_api_key.py": "69922bae6e3fe92b65deb0e1ffad7cac37c56a78723a2b1894a0b65699e42dd8",
+    "backend/dependencies.py": "c75856e667e9f48a01d4248328ce570e655952275aad459511946a426b65d58c",
+    "backend/routers/api_key_management.py": "10971c73e67ab62f1b75a830598fd621b1abbc90355209f844a51ee02b1c6132"
+  },
+  "schema": "parity-manifest/v1",
+  "unit": "developer-keys"
+}

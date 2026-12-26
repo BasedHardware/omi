@@ -204,17 +204,26 @@ func boolean(in input, key string, required bool) (bool, error) {
 }
 
 func (p Ports) purge(ctx context.Context, c call, in input) (output, error) {
-	var job struct {
-		ID         string `json:"job_id"`
-		Generation int64  `json:"generation"`
-		Kind       string `json:"kind"`
-	}
-	job.Kind = "batch_purge"
+	var job map[string]json.RawMessage
 	decoded := json.Unmarshal(in.Body, &job) == nil
-	if !decoded || job.ID == "" || job.Generation < 1 || (job.Kind != "batch_purge" && job.Kind != "erasure") {
+	var id, kind string
+	var generation int64
+	validID := json.Unmarshal(job["job_id"], &id) == nil && id != ""
+	if string(job["generation"]) == "true" {
+		// Python's isinstance(True, int) admits generation one.
+		generation = 1
+	} else if err := json.Unmarshal(job["generation"], &generation); err != nil {
+		generation = 0
+	}
+	if raw, present := job["kind"]; !present {
+		kind = "batch_purge"
+	} else if err := json.Unmarshal(raw, &kind); err != nil {
+		kind = ""
+	}
+	if !decoded || !validID || generation < 1 || (kind != "batch_purge" && kind != "erasure" && kind != "session_audio") {
 		return output{Body: object{"status": "dropped", "reason": "invalid_payload"}}, nil
 	}
-	outcome, err := p.Tasks.Purge(ctx, c, job.ID, job.Generation, job.Kind)
+	outcome, err := p.Tasks.Purge(ctx, c, id, generation, kind)
 	if err == nil {
 		return output{Body: object{"status": "done", "outcome": outcome}}, nil
 	}

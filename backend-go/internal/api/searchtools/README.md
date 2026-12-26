@@ -1,10 +1,10 @@
-# searchtools
+# Search overview
 
-Dark apix unit. See [the design](../../../docs/ports/searchtools/DESIGN.md) for route ownership and effects.
+TestOverviewAdmission checks the read policy. TestSearchOverview in cmd/apidreplay
+compares responses and state against port_goldens unit searchtools in
+cmd/apidreplay/testdata/searchtools. No app, calendar or retrieval tools are registered here.
 
-| Rule | Test |
-| --- | --- |
-| Seventeen unique routes disjoint from usernotifications | `TestInventory` |
-| Query and body validation precedes service calls | `TestValidation` |
-| Memory evidence is bounded, transcript parents are unique and agent config stays internal | `TestRoutes` in searchtoolsstore |
-| Archive, projection and account gates precede effects | `TestGates` in searchtoolsstore |
+Counts run sequentially under one request budget. Python schedules them together,
+so a slow query can leave more later counts null here. Check latency with large
+folder sets before rollout. The shared conversation count also checks
+home_hidden_reason. Keep that query in the cost estimate for each folder and starred.

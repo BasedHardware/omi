@@ -170,22 +170,9 @@ func (u unit) list(ctx context.Context, call apix.Call, req listRequest) (apix.O
 }
 
 func (u unit) search(ctx context.Context, call apix.Call, req searchRequest) (itemsWire, error) {
-	ids, err := u.p.Search.Search(ctx, call, req.query, req.limit)
-	if err != nil {
-		return itemsWire{}, err
-	}
-	if len(ids) == 0 {
-		return itemsWire{ActionItems: []itemWire{}}, nil
-	}
-	found, err := u.p.Reader.GetMany(ctx, call, ids)
+	rows, err := u.p.Search.Search(ctx, call, req.query, req.limit)
 	if err != nil {
 		return itemsWire{}, known(err)
-	}
-	rows := make([]rules.Row, 0, len(ids))
-	for i, fields := range found {
-		if fields != nil && !fields.Locked() {
-			rows = append(rows, rules.Row{ID: ids[i], Fields: fields})
-		}
 	}
 	return itemsWire{ActionItems: wireRows(rows, false)}, nil
 }

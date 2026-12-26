@@ -1,6 +1,8 @@
 package folders
 
 import (
+	"strconv"
+
 	"github.com/BasedHardware/omi/backend-go/internal/api/folders/rules"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
 )
@@ -102,7 +104,36 @@ func decodeReorder(in apix.Input) ([]string, *apix.Error) {
 
 func decodePage(in apix.Input) (pageRequest, *apix.Error) {
 	page, violations := rules.DecodePage(in.Query("limit"), in.Query("offset"), in.Query("include_discarded"))
-	return pageRequest{folderID: in.Path("folder_id"), page: page}, invalid(violations)
+	var issues []apix.Issue
+	for _, v := range violations {
+		name, ok := v.Loc[1].(string)
+		if !ok {
+			return pageRequest{}, invalid(violations)
+		}
+		raw, _ := apix.QueryString(in, name)
+		issue := apix.Issue{Type: v.Type, Loc: v.Loc, Input: raw}
+		switch v.Type {
+		case rules.TypeIntParsing:
+			issue.Msg = "Input should be a valid integer, unable to parse string as an integer"
+		case rules.TypeBoolParsing:
+			issue.Msg = "Input should be a valid boolean, unable to interpret input"
+		case rules.TypeGreaterEqual:
+			minimum := 0
+			if name == "limit" {
+				minimum = 1
+			}
+			issue.Msg = "Input should be greater than or equal to " + strconv.Itoa(minimum)
+			issue.Context = map[string]any{"ge": minimum}
+		case rules.TypeLessEqual:
+			issue.Msg = "Input should be less than or equal to 1000"
+			issue.Context = map[string]any{"le": 1000}
+		}
+		issues = append(issues, issue)
+	}
+	if len(issues) > 0 {
+		return pageRequest{}, apix.Invalid(issues...)
+	}
+	return pageRequest{folderID: in.Path("folder_id"), page: page}, nil
 }
 
 func decodeMove(in apix.Input) (moveRequest, *apix.Error) {

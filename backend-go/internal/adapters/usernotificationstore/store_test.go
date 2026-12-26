@@ -148,3 +148,47 @@ func TestConcurrentScheduleAndDeletionFence(t *testing.T) {
 		t.Fatal("registration wrote a token for a deleting account")
 	}
 }
+
+func TestRegistrationCommitOrder(t *testing.T) {
+	t.Parallel()
+	bench := docstoretest.Open(t)
+	store := usernotificationstore.New(bench.Store)
+	ctx := t.Context()
+	for _, ordered := range []bool{true, false} {
+		owner := "uid-test-unversioned"
+		r := usernotifications.Registration{Token: "new", Device: "ios_test", Zone: "UTC"}
+		if ordered {
+			owner = "uid-test-ordered"
+			r.Order = new(int64(2))
+		}
+		profile := bench.Raw.Doc("users/" + owner)
+		if _, err := profile.Set(ctx, map[string]any{"fcm_token": "old", "time_zone": "Europe/Paris"}); err != nil {
+			t.Fatal(err)
+		}
+		if ok, err := store.Register(ctx, apitest.CallForTest(t, owner), r); err != nil || !ok {
+			t.Fatalf("registration: %v %v", ok, err)
+		}
+		device, err := profile.Collection("fcm_tokens").Doc(r.Device).Get(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		fallback, err := profile.Collection("fcm_tokens").Doc("unknown_default").Get(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		after, err := profile.Get(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if ordered {
+			if !device.UpdateTime.Before(fallback.UpdateTime) || fallback.Data()["time_zone"] != "UTC" {
+				t.Error("ordered token must commit before migration")
+			}
+		} else if !fallback.UpdateTime.Before(device.UpdateTime) || fallback.Data()["time_zone"] != "Europe/Paris" {
+			t.Error("unversioned token must commit after migration")
+		}
+		if !device.UpdateTime.Before(after.UpdateTime) || !fallback.UpdateTime.Before(after.UpdateTime) {
+			t.Error("last owner write must follow both token commits")
+		}
+	}
+}

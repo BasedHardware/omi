@@ -6,7 +6,6 @@ package folderstore
 
 import (
 	"context"
-	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
 	"strings"
@@ -32,18 +31,9 @@ type Store struct {
 	newID func() (string, error)
 }
 
-// New returns a Store. newID generates folder IDs and Home version tokens; UUID4 is the production source.
+// New returns a Store. newID generates folder IDs and Home version tokens.
 func New(docs *docstore.Store, newID func() (string, error)) *Store {
 	return &Store{docs: docs, newID: newID}
-}
-
-// UUID4 returns a random version-4 UUID, the id Python gives a created folder.
-func UUID4() (string, error) {
-	var raw [16]byte
-	if _, err := rand.Read(raw[:]); err != nil {
-		return "", err
-	}
-	return uuidText(raw), nil
 }
 
 // systemFolderID is the stable id of a user's built-in folder: the first 16 bytes of the

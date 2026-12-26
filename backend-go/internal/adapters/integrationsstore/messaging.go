@@ -69,7 +69,7 @@ func (u unit) links(ctx context.Context, call apix.Call, _ struct{}) (linksRespo
 		for _, row := range rows {
 			view, valid := linkView(row)
 			if !valid {
-				return responseError(http.StatusInternalServerError, integrationapi.ReadFailed, "Internal Server Error")
+				return internalReadError()
 			}
 			out.Links = append(out.Links, view)
 		}

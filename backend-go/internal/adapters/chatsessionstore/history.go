@@ -11,6 +11,7 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/api/chatsessions"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/pyvalue"
 )
 
 func messageFilter(scope chatsessions.MessageScope) docstore.Filter {
@@ -32,7 +33,7 @@ func historyScan(scope chatsessions.MessageScope) docstore.GroupScan {
 			"memories_id", "memories", "reported", "report_reason", "files_id", "files", "chat_session_id",
 			"session_id", "data_protection_level", "langsmith_run_id", "prompt_name", "prompt_commit",
 			"rating", "metadata", "content_blocks", "evidence", "client_message_id", "message_source",
-			"journal_revision", "chart_data",
+			"journal_revision", "chart_data", "routed_to_agent_key_id", "routed_to_agent_name", "delivery_status", "delivered_at",
 		},
 	}
 }
@@ -60,7 +61,10 @@ func (s *Store) history(ctx context.Context, call apix.Call, req chatsessions.Me
 		}
 		var scanErr error
 		rows, page.NextCursor, page.HasMore, scanErr = scanHistory(tx, scan, req, reconcile)
-		return scanErr
+		if scanErr != nil {
+			return scanErr
+		}
+		return filterSources(tx, rows)
 	})
 	if err != nil {
 		return page, storageError(err)
@@ -200,7 +204,7 @@ func metadataObject(value any) map[string]any {
 
 func automaticMessage(fields map[string]any) bool {
 	meta := metadataObject(fields["metadata"])
-	if truthy(meta["chatFirstIntentId"]) || truthy(meta["chatFirstIntentSource"]) ||
+	if pyvalue.WithNumber(meta["chatFirstIntentId"]) || pyvalue.WithNumber(meta["chatFirstIntentSource"]) ||
 		meta["origin"] == "proactive_notification" || fields["message_source"] == "proactive_notification" {
 		return true
 	}
@@ -222,35 +226,11 @@ func automaticMessage(fields map[string]any) bool {
 	}
 	for _, item := range list {
 		block, ok := item.(map[string]any)
-		if ok && (truthy(block["coldStartSequence"]) || truthy(block["cold_start_sequence"])) {
+		if ok && (pyvalue.WithNumber(block["coldStartSequence"]) || pyvalue.WithNumber(block["cold_start_sequence"])) {
 			return true
 		}
 	}
 	return false
-}
-
-func truthy(value any) bool {
-	switch v := value.(type) {
-	case nil:
-		return false
-	case bool:
-		return v
-	case string:
-		return v != ""
-	case int64:
-		return v != 0
-	case float64:
-		return v != 0
-	case json.Number:
-		n, err := v.Float64()
-		return err != nil || n != 0
-	case []any:
-		return len(v) != 0
-	case map[string]any:
-		return len(v) != 0
-	default:
-		return true
-	}
 }
 
 func gatedHistory() error {
@@ -260,18 +240,22 @@ func gatedHistory() error {
 var errMalformedMessage = errors.New("chat message has an invalid wire shape")
 
 func (s *Store) projectMessage(owner string, fields map[string]any) (chatsessions.Message, error) {
+	msg, err := storedMessage(fields)
+	if err != nil {
+		return nil, err
+	}
+	msg["text"], err = s.messageText(owner, textOr(fields["text"], ""), fields["data_protection_level"])
+	return msg, err
+}
+
+func storedMessage(fields map[string]any) (chatsessions.Message, error) {
 	id, hasID := fields["id"].(string)
 	text, hasText := fields["text"].(string)
 	created := datetime(fields["created_at"])
 	sender, kind := fields["sender"], fields["type"]
-	if !hasID || !hasText || created.IsZero() || (sender != "human" && sender != "ai") || kind != "text" {
+	if !hasID || !hasText || created.IsZero() || (sender != "human" && sender != "ai") || (kind != "text" && kind != "day_summary") {
 		return nil, errMalformedMessage
 	}
-	text, err := s.messageText(owner, text, fields["data_protection_level"])
-	if err != nil {
-		return nil, err
-	}
-
 	// Python mirrors the first non-null alias before validating its type.
 	app := fields["app_id"]
 	if app == nil {
@@ -292,7 +276,7 @@ func (s *Store) projectMessage(owner string, fields map[string]any) (chatsession
 		"id": id, "text": text, "created_at": chatsessions.Timestamp{Time: created}, "sender": sender, "type": kind,
 		"app_id": app, "plugin_id": app, "memories": memories, "files": files, "evidence": evidence, "chart_data": chart,
 	}
-	if !scalarFields(msg, fields) || !arrayFields(msg, fields, meta) {
+	if !routingFields(msg, fields) || !scalarFields(msg, fields) || !arrayFields(msg, fields, meta) {
 		return nil, errMalformedMessage
 	}
 	return msg, nil
@@ -374,6 +358,27 @@ func validItems[T any](items []any) bool {
 		if _, ok := item.(T); !ok {
 			return false
 		}
+	}
+	return true
+}
+
+func routingFields(msg chatsessions.Message, fields map[string]any) bool {
+	if fields["routed_to_agent_key_id"] == nil {
+		return true
+	}
+	for _, key := range []string{"routed_to_agent_key_id", "routed_to_agent_name", "delivery_status"} {
+		if _, ok := fields[key].(string); !ok && fields[key] != nil {
+			return false
+		}
+		msg[key] = fields[key]
+	}
+	msg["delivered_at"] = nil
+	if value := fields["delivered_at"]; value != nil {
+		at, ok := pyDatetime(value)
+		if !ok {
+			return false
+		}
+		msg["delivered_at"] = at
 	}
 	return true
 }
