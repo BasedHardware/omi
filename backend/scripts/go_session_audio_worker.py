@@ -5,7 +5,7 @@ import os
 from pathlib import Path
 from random import uniform
 import signal
-from time import monotonic
+from time import monotonic, sleep
 import sys
 from threading import Event
 
@@ -27,19 +27,34 @@ SPENT = Counter(
 CLAIMS = Counter('omi_go_audio_saver_claims', 'Claim attempts, including empty and failed requests.')
 SAVES = Counter('omi_go_audio_saver_saves', 'Completed save calls with saved playback.')
 SUCCESS = Gauge('omi_go_audio_saver_last_success_seconds', 'Unix time of the last successful save.')
+RECEIVED = Counter('omi_go_audio_saver_sessions_received_total', 'Sessions received from claims.')
+LEFT = Counter(
+    'omi_go_audio_saver_sessions_left_total',
+    'Received sessions that were not started. They stay claimed for 15 minutes and then wait again. '
+    'time: the ten minutes of a round were over. money: a trial spent its total. shutdown: the pod was stopped.',
+    ['reason'],
+)
+for _reason in ('time', 'money', 'shutdown'):
+    LEFT.labels(_reason)  # Shown as 0 from the start, or the first increase would not be seen.
 # Logs are off here (``silent_dependencies``), so the exception's type is the only clue to a cause.
 ERRORS = Counter('omi_go_audio_saver_claim_errors', 'Failed claim requests.', ['exception_type'])
 FAILURES = Counter('omi_go_audio_saver_save_errors', 'Save calls that raised.', ['exception_type'])
 
 
-def _paid(stop: Event, budget: Budget) -> bool:
-    """Wait until the saves so far are paid for. False once the pod must not start another."""
+def _paid(stop: Event, budget: Budget, left: int = 0) -> bool:
+    """Wait until the saves so far are paid for. False once the pod must not start one of the ``left`` it still has."""
     if budget.exhausted():
+        LEFT.labels('money').inc(left)
         stop.wait(60)  # The last scrapes of what the trial spent.
         return False
     if wait := budget.wait_seconds():
         stop.wait(wait)
-    return not stop.is_set()
+    if not stop.is_set():
+        return True
+    if left:
+        LEFT.labels('shutdown').inc(left)
+        sleep(20)  # One more scrape. They come every 15 seconds, and the pod has 60 to stop.
+    return False
 
 
 def run(stop: Event, budget: Budget):
@@ -52,11 +67,14 @@ def run(stop: Event, budget: Budget):
             ERRORS.labels(type(error).__name__).inc()
             stop.wait(60 + uniform(0, 10))
             continue
+        RECEIVED.inc(len(claims))
         raised = 0
-        for uid, session in claims:
-            if not _paid(stop, budget):
+        for done, (uid, session) in enumerate(claims):
+            left = len(claims) - done
+            if not _paid(stop, budget, left):
                 return
             if monotonic() - started >= 600:
+                LEFT.labels('time').inc(left)
                 break
             budget.charge('save', audio_saver_budget.SAVE)
             requests = budget.requests

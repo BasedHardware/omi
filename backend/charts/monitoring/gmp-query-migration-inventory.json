@@ -1447,6 +1447,32 @@
       "scope": "normalized-omi-consumer-source-review"
     },
     {
+      "expression": "max(time() - (omi_go_batch_session_audio_claims_paused_since_seconds{job=\"prod-omi-workerd\"} > 0)) or vector(0)",
+      "file": "alerts/go-batch.json",
+      "issues": [],
+      "metrics": [
+        "omi_go_batch_session_audio_claims_paused_since_seconds"
+      ],
+      "owner_title": "Go Batch gives the playback saver no new recordings for over an hour",
+      "owner_uid": "omi-go-session-audio-claims-paused",
+      "panel": null,
+      "pointer": "/data/0/model/expr",
+      "scope": "normalized-omi-consumer-source-review"
+    },
+    {
+      "expression": "sum(increase(omi_go_audio_saver_sessions_left_total{namespace=\"prod-omi-backend\",job=\"go-playback-saver\",reason=\"time\"}[30m])) or vector(0)",
+      "file": "alerts/go-batch.json",
+      "issues": [],
+      "metrics": [
+        "omi_go_audio_saver_sessions_left_total"
+      ],
+      "owner_title": "The playback saver claims more recordings than it saves in ten minutes",
+      "owner_uid": "omi-go-session-audio-saver-left-over",
+      "panel": null,
+      "pointer": "/data/0/model/expr",
+      "scope": "normalized-omi-consumer-source-review"
+    },
+    {
       "expression": "( sum(increase(omi_go_session_audio_chunks_total{cluster=\"__run__\",outcome=~\"no_retained_text|conflict|staged_missing|row_sync_off\"}[6h]) or increase(omi_go_session_audio_chunks_total{namespace=\"prod-omi-backend\",job=\"go-playback-saver\",outcome=~\"no_retained_text|conflict|staged_missing|row_sync_off\"}[6h])) / sum(increase(omi_go_session_audio_chunks_total{cluster=\"__run__\",outcome=~\"stored|present|no_retained_text|conflict|staged_missing|row_sync_off\"}[6h]) or increase(omi_go_session_audio_chunks_total{namespace=\"prod-omi-backend\",job=\"go-playback-saver\",outcome=~\"stored|present|no_retained_text|conflict|staged_missing|row_sync_off\"}[6h])) ) and sum(increase(omi_go_session_audio_chunks_total{cluster=\"__run__\",outcome=~\"no_retained_text|conflict|staged_missing|row_sync_off\"}[6h]) or increase(omi_go_session_audio_chunks_total{namespace=\"prod-omi-backend\",job=\"go-playback-saver\",outcome=~\"no_retained_text|conflict|staged_missing|row_sync_off\"}[6h])) >= 100 or vector(0)",
       "file": "alerts/go-batch.json",
       "issues": [],
@@ -7735,7 +7761,7 @@
   ],
   "counts": {
     "explicit_bridge": 10,
-    "query_consumers": 501
+    "query_consumers": 504
   },
   "schema_version": 1,
   "source": "repository, not live Grafana export"

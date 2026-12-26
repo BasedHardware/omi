@@ -1111,6 +1111,17 @@ class WorkflowContractTests(unittest.TestCase):
                 (root / "target").write_text(json.dumps(changed))
                 result = run(preflight)
                 self.assertEqual(result.returncode == 0, ok, result.stderr)
+            # The load limits of the audio saver may appear and change on a running worker. Any other new name may not.
+            for name, ok in (
+                ("GO_BATCH_AUDIO_SAVER_PAUSE_LOAD", True),
+                ("GO_BATCH_AUDIO_SAVER_RESUME_LOAD", True),
+                ("GO_BATCH_AUDIO_SAVER_OTHER_LOAD", False),
+            ):
+                changed = json.loads(json.dumps(live).replace(digest, target))
+                changed["spec"]["template"]["spec"]["containers"][0]["env"].append({"name": name, "value": "3.4"})
+                (root / "target").write_text(json.dumps(changed))
+                result = run(preflight)
+                self.assertEqual(result.returncode == 0, ok, result.stderr)
             for port in ("ERASE_PORT", "INTAKE_PORT"):
                 changed = json.loads(json.dumps(live).replace(digest, target))
                 changed["spec"]["template"]["spec"]["containers"][0]["env"].append({"name": port, "value": "9443"})
@@ -1189,10 +1200,13 @@ class WorkflowContractTests(unittest.TestCase):
         config = yaml.safe_load((chart / "values-prod.yaml").read_text())
         config["image"] = {"digest": "sha256:" + "a" * 64}
         config["intake"] = {**config["intake"], **listener, "chunkRecovery": "off", "saveSessionAudio": ""}
-        manifest = subprocess.run(["helm", "template", release, str(chart), "--namespace", namespace, "-f", "-"],
-                                  input=json.dumps(config), capture_output=True, text=True, check=True).stdout
+        # The revision a trial of the saver starts from: saving is off, and no load limit is rendered.
+        trial = {**config, "intake": {**config["intake"], "saveSessionAudio": "off"}}
+        render = lambda config: subprocess.run(["helm", "template", release, str(chart), "--namespace", namespace, "-f", "-"],
+                                               input=json.dumps(config), capture_output=True, text=True, check=True).stdout
+        manifest = render(config)
 
-        def stored(manifest, extra=()):
+        def stored(manifest, extra=(), config=config):
             body = json.dumps({"manifest": manifest, "config": config, "chart": {
                 "metadata": yaml.safe_load((chart / "Chart.yaml").read_text()),
                 "values": yaml.safe_load((chart / "values.yaml").read_text()),
@@ -1200,7 +1214,7 @@ class WorkflowContractTests(unittest.TestCase):
                               for path in sorted((chart / "templates").iterdir())] + list(extra)}}).encode()
             return json.dumps({"data": {"release": base64.b64encode(base64.b64encode(gzip.compress(body))).decode()}})
 
-        def deployment(changes, owned):
+        def deployment(changes, owned, manifest=manifest):
             live = next(doc for doc in yaml.safe_load_all(manifest) if doc and doc["kind"] == "Deployment")
             worker = live["spec"]["template"]["spec"]["containers"][0]
             env = {entry["name"]: entry for entry in worker["env"]}
@@ -1236,6 +1250,7 @@ class WorkflowContractTests(unittest.TestCase):
         recovery, secret_ref = "GO_BATCH_CHUNK_RECOVERY", {"valueFrom": {"secretKeyRef": {"name": "other", "key": "k"}}}
         rollback = f"-n {namespace} rollback {release} 53 --wait --timeout 5m\n"
         pending = json.dumps([{"revision": 53, "status": "deployed"}, {"revision": 54, "status": "pending-upgrade"}])
+        hand = {"GO_BATCH_SAVE_SESSION_AUDIO": "pull", "GO_BATCH_AUDIO_SAVER_PAUSE_LOAD": "3.4", "GO_BATCH_AUDIO_SAVER_RESUME_LOAD": "3.1"}
         extra_doc = manifest + "\n---\n{kind: ConfigMap, metadata: {name: other}}\n"
         cases = (
             ("nothing changed", {}, [], {}, "rollback"),
@@ -1248,6 +1263,7 @@ class WorkflowContractTests(unittest.TestCase):
             ("one kept setting", {recovery: "4321"}, [recovery], {}, {"chunkRecovery": "4321"}),
             ("two kept settings", {recovery: "count", "GO_BATCH_VENDOR_CONCURRENCY": "9+9"}, [recovery, "GO_BATCH_VENDOR_CONCURRENCY"], {},
              {"chunkRecovery": "count", "vendorConcurrency": "9+9"}),
+            ("a trial of the saver, set by hand with both limits", hand, list(hand), {"config": trial}, {"saveSessionAudio": "pull"}),
             ("a claim input", {recovery: "count", "WORKERS": "4321"}, [recovery, "WORKERS"], {}, None),
             ("a secret reference", {recovery: secret_ref}, [recovery], {}, None),
             ("a value the chart refuses", {recovery: "4321x"}, [recovery], {}, None),
@@ -1262,14 +1278,16 @@ class WorkflowContractTests(unittest.TestCase):
             with self.subTest(name, way=ways.index(way)), tempfile.TemporaryDirectory() as tmp:
                 root, extra = Path(tmp), dict(extra)
                 templates, notes = extra.pop("templates", ()), extra.pop("notes", "")
+                revision = extra.pop("config", config)
+                rendered = render(revision) if revision is trial else manifest
                 for tool, body in stubs.items():
                     (root / "bin").mkdir(exist_ok=True)
                     (root / "bin" / tool).write_text("#!/usr/bin/env bash\n" + body)
                     (root / "bin" / tool).chmod(0o755)
                 (root / "ledger-control").symlink_to(ROOT)
                 (root / "backend-go").symlink_to(ROOT / "backend-go")
-                (root / "secret").write_text(stored(extra.pop("manifest", manifest), templates))
-                (root / "live").write_text(deployment(changes, owned))
+                (root / "secret").write_text(stored(extra.pop("manifest", rendered), templates, revision))
+                (root / "live").write_text(deployment(changes, owned, rendered))
                 (root / "values").write_text(json.dumps({"intake": listener}))
                 result = subprocess.run(["bash", "-c", way], cwd=root, capture_output=True, text=True, env={
                     **os.environ, "PATH": f"{root / 'bin'}:{os.environ['PATH']}", "REAL_HELM": shutil.which("helm"), "RUNNER_TEMP": tmp,
@@ -1292,8 +1310,9 @@ class WorkflowContractTests(unittest.TestCase):
                 self.assertRegex(writes, rf"\A-n {namespace} upgrade {release} \S+/restore/chart -f \S+/values.json "
                                          r"-f \S+/kept.json --no-hooks --wait --timeout 5m\n\Z")
                 self.assertEqual(json.loads((root / "restore/kept.json").read_text()), {"intake": want})
-                self.assertEqual(json.loads((root / "restore/values.json").read_text()), config)
-                self.assertIn(f"live value of {recovery}, set by kubectl-set", (root / "summary").read_text())
+                self.assertEqual(json.loads((root / "restore/values.json").read_text()), revision)
+                changed = "GO_BATCH_SAVE_SESSION_AUDIO" if revision is trial else recovery
+                self.assertIn(f"live value of {changed}, set by kubectl-set", (root / "summary").read_text())
 
         # A worker revision is deployed, and so a later restore target, only once it is ready.
         for name, waits in ((release, True), ("prod-omi-batchshadow", False)):

@@ -38,6 +38,7 @@ type sessionHTTP struct {
 	secret         []byte
 	saverKey       []byte
 	pullAudio      bool
+	pause          *audioPause // only read with pullAudio
 	clock          session.Clock
 	vendor         map[session.Route]sessionVendor
 	observeIntake  func(outcome string)

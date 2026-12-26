@@ -164,6 +164,34 @@ The pods share the limit by `audioSaver.replicas`: change the chart value, never
 Three of four claimed sessions are ones owed for less than a day. The rest are the longest owed, so paused days are
 caught up while new recordings go first. At the limit, saves wait and stay owed.
 
+**It takes nothing new while the jobs database is busy.** `workerd` then answers a claim with an empty list. Claimed
+sessions are finished, and the others stay owed at the same place. The measure is
+`max(omi_go_batch_database_running_statements)`: statements running at the same time in every database of the server,
+averaged over a minute. `intake.audioSaverPauseLoad` stops claims at one reading, and they start again after five minutes
+below `intake.audioSaverResumeLoad`. Both are required for `pull`. Each replica measures for itself and starts paused, so
+expect about six minutes without claims after every install. A peak of about a minute can pause only one of them.
+
+- Choose the limits for the current number of processors, and again after each resize. The metric is there in every mode:
+  compare a day of it, with its peak, to the CPU use of the instance. If one reading of 2.0 goes with 50% CPU, then 85% is
+  3.4 and 78% is 3.1. It includes waits for disk and locks, and leaves out the database's own background work and the
+  helper processes of parallel queries, so do not calculate it from the processors alone. The metric is absent while
+  there is no reading.
+- **It does not see long statements or long transactions while they run.** Each counts once its transaction has ended, and
+  then shows as one peak. Watch the CPU of the instance as well, and set `off` by hand if that stays high.
+- `max by (reason) (omi_go_batch_session_audio_claims_paused_since_seconds) > 0` is the Unix time a pause began. `busy`:
+  the load reached the limit. `unread`: no reading for three minutes, a failed one, or a fresh start.
+- **`omi-go-session-audio-claims-paused` fires when a replica has been paused for more than an hour.** An ordinary load
+  above the lower limit, or a peak every few minutes, keeps it paused for good: it then needs new limits or `off`. Waiting
+  sessions need their staged audio, which the bucket deletes after 7 to 21 days. One paused replica is enough. In `off` and
+  `on` the metric is 0 and the rule is quiet. A restart starts the pause anew, so a `workerd` that restarts more than once
+  an hour stays below the limit. So do many short pauses, one after the other: compare the claims of a day with the days
+  before. With no `workerd` at all there is no metric: then `omi-go-batch-route-age-missing` fires.
+- **Its state is in Grafana.** While `pull` is set, look at the Go-batch group on
+  https://monitor.omi.me/alerting/list. A merge does not create a rule. Someone has to run
+  `gh workflow run grafana_dashboard_provisioning.yml --ref main -f environment=prod`, which needs approval and applies
+  every rule and dashboard on `main`.
+- To go on sooner, set higher limits the way the trial below sets them. To stop by hand, set `off`.
+
 **Access of its service account, and nothing wider:**
 
 | Access | Scope |
@@ -190,12 +218,15 @@ Never add `storage.objects.update` or a second bucket. It can't create Cloud Tas
    - another Kubernetes account using this one
    - the new key on any other `workerd` route, and a wrong key on the four allowed ones
 2. Install `workerd` with `intake.audioSaverSecret=go-playback-saver` (the install refuses any other Secret) and leave
-   `intake.saveSessionAudio` at `off`. Nothing is claimed.
+   `intake.saveSessionAudio` at `off`. Nothing is claimed. Two minutes later every `workerd` pod must show
+   `omi_go_batch_database_running_statements` above 0: without readings `pull` would stay paused.
 3. Trial: let the saver claim work by changing the running Deployment, not by an install. Without a saver nothing is
-   claimed, as with `off`. This rolls the pods: go on only when they are healthy.
+   claimed, as with `off`. `PAUSE` and `RESUME` are the two load limits chosen above; `workerd` does not start with `pull`
+   without them. This rolls the pods: go on only when they are healthy.
 
    ```bash
-   kubectl -n prod-omi-backend set env deployment/prod-omi-workerd GO_BATCH_SAVE_SESSION_AUDIO=pull
+   kubectl -n prod-omi-backend set env deployment/prod-omi-workerd GO_BATCH_SAVE_SESSION_AUDIO=pull \
+     GO_BATCH_AUDIO_SAVER_PAUSE_LOAD="$PAUSE" GO_BATCH_AUDIO_SAVER_RESUME_LOAD="$RESUME"
    kubectl -n prod-omi-backend rollout status deployment/prod-omi-workerd --timeout=10m
    ```
 
@@ -217,7 +248,8 @@ Never add `storage.objects.update` or a second bucket. It can't create Cloud Tas
 
    ```bash
    kubectl -n prod-omi-backend delete -f saver.yaml
-   kubectl -n prod-omi-backend set env deployment/prod-omi-workerd GO_BATCH_SAVE_SESSION_AUDIO=off
+   kubectl -n prod-omi-backend set env deployment/prod-omi-workerd GO_BATCH_SAVE_SESSION_AUDIO=off \
+     GO_BATCH_AUDIO_SAVER_PAUSE_LOAD- GO_BATCH_AUDIO_SAVER_RESUME_LOAD-
    kubectl -n prod-omi-backend rollout status deployment/prod-omi-workerd --timeout=10m
    kubectl -n prod-omi-backend get pods -l app.kubernetes.io/instance=prod-omi-workerd \
      -o jsonpath='{range .items[*]}{.metadata.name}{" "}{.spec.containers[*].env[?(@.name=="GO_BATCH_SAVE_SESSION_AUDIO")].value}{"\n"}{end}'
@@ -234,6 +266,13 @@ Never add `storage.objects.update` or a second bucket. It can't create Cloud Tas
 
 - `sum(rate(omi_go_audio_saver_saves_total[5m]))`, `max(omi_go_audio_saver_last_success_seconds)`, and increases in
   `omi_go_audio_saver_claim_errors_total` and `omi_go_audio_saver_save_errors_total`.
+- `sum by (reason) (increase(omi_go_audio_saver_sessions_left_total[1h]))` against
+  `sum(increase(omi_go_audio_saver_sessions_received_total[1h]))`. Left over are sessions that a pod claimed and did not
+  start. They stay claimed for 15 minutes and then wait again. `money` (a trial spent its total) and `shutdown` are normal.
+  **`time` must stay 0**: a round ends after ten minutes, the longest owed are last in it, and they would be claimed again
+  and again and never saved. `omi-go-session-audio-saver-left-over` fires on it. Then lower
+  `AUDIO_CLAIM_LIMIT` in `utils/batch_pipeline/go_session.py` to what one pod saves in ten minutes. A pod that waits for its
+  daily budget runs out of time too. A pod that crashes or is killed counts nothing.
 - `omi_go_session_audio_chunks_total{outcome="erased"}`, the unsaved share, node count and vendor spend, against the
   preceding comparable window.
 - `omi-go-session-audio-overdue` uses `max(omi_go_batch_session_audio_oldest_owed_seconds)` above 86400 for 15 minutes in

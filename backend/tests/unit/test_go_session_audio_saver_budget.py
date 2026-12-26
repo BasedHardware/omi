@@ -22,6 +22,7 @@ class Clock:
         monkeypatch.setattr(budget, 'monotonic', lambda: self.now)
         monkeypatch.setattr(budget, 'time', lambda: self.wall + self.now - 1000)
         monkeypatch.setattr(worker, 'monotonic', lambda: self.now)
+        monkeypatch.setattr(worker, 'sleep', lambda seconds: None)
 
 
 class Stop(Event):
@@ -86,7 +87,16 @@ def test_idle_time_is_not_saved_up(monkeypatch):
 
 def test_a_trial_stops_at_its_total(monkeypatch):
     clock = Clock(monkeypatch)
+    # What is left over is counted before the last wait, so that it is still scraped.
+    counted = []
+
+    def labels(reason):
+        return SimpleNamespace(inc=lambda left: counted.append((clock.now, reason, left)))
+
+    monkeypatch.setattr(worker, 'LEFT', SimpleNamespace(labels=labels))
     assert 2 <= spend_a_day(monkeypatch, clock, stop_usd=2.0) < 2.01
+    at, reason, left = counted[-1]
+    assert (at, reason) == (clock.now - 60, 'money') and 0 < left < 64
     assert clock.now < DAY / 10  # The process ends by itself, about 1.6 hours in.
 
 

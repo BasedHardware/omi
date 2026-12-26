@@ -217,6 +217,9 @@ def test_serving_podmonitoring_render(chart, values_suffix, stage):
             texts = [path.read_text() for path in go_monitoring if 'templates' in path.parts]
             monitors = [t for t in texts if 'kind: PodMonitoring' in t]
             assert monitors and not any('metricRelabeling' in t for t in monitors), chart
+        # The audio saver has its own PodMonitoring too, which keeps only these names.
+        saver = (ROOT / 'backend/charts/batch-pipeline-worker/templates/audio-saver.yaml').read_text()
+        saver_owned = re.search(r"action: keep\n.*\n\s+regex: '(omi_go_[^']+)'", saver).group(1)
         for rule in rules:
             for node in rule['data']:
                 if node.get('datasourceUid') != 'gmp-cloud-run':
@@ -233,6 +236,7 @@ def test_serving_podmonitoring_render(chart, values_suffix, stage):
                     if (
                         name.startswith(('omi_', 'privacy_'))
                         and not name.startswith(go_owned)
+                        and not re.fullmatch(saver_owned, name)
                         and 'cluster="__run__"' not in node['model']['expr']
                     ):
                         assert retained(fast, name), (rule['uid'], name)
