@@ -13,6 +13,7 @@ from typing import Any, List, Optional, cast
 
 from pydantic import BaseModel, Field
 
+from utils import memory_receipts
 from utils.llm.byok_errors import classify_byok_llm_error
 from utils.llm.usage_tracker import Features, track_usage
 from utils.observability.ai_profile import INSUFFICIENT_CREDITS
@@ -265,6 +266,7 @@ def enforce_char_cap(text: str, cap: int = MAX_PROFILE_CHARS) -> str:
     return text[:cap].rstrip()
 
 
+@memory_receipts.observe('memories')
 def synthesize_ai_user_profile(
     uid: str,
     sources: ProfileSources,
@@ -289,6 +291,7 @@ def synthesize_ai_user_profile(
 
     past = [_bounded_past_profile(p) for p in (past_profiles or []) if p.strip()][:MAX_PAST_PROFILES]
 
+    memory_receipts.quality('memories', 'stage1_failed')
     try:
         prompt, memory_count = _stage1_user_prompt(cleaned, MAX_PROMPT_CHARS - len(_STAGE1_SYSTEM_PROMPT))
         profile_text = _invoke(uid, _STAGE1_SYSTEM_PROMPT, prompt)
@@ -318,6 +321,7 @@ def synthesize_ai_user_profile(
         outcome = 'reused' if memory_model_call_reuse_enabled() else 'disabled'
     memory_call_reuse.record('memories', outcome)
     if past and outcome != 'reused':
+        memory_receipts.quality('memories', 'merge_failed')
         try:
             consolidated = _invoke(
                 uid,
@@ -338,6 +342,7 @@ def synthesize_ai_user_profile(
                 logger.warning("event=ai_profile_synthesis outcome=stage2_empty_preserving_past_profiles uid=%s", uid)
                 return None
 
+    memory_receipts.quality('memories', 'synthesized')
     return ProfileSynthesis(
         profile_text=enforce_char_cap(profile_text),
         data_sources_used=cleaned.used_source_names(),

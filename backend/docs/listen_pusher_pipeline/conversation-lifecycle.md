@@ -965,7 +965,10 @@ examples and every other input must match. The profile writer can omit a merge w
 an identical unedited predecessor. Observation intake can reuse a fully validated half
 of a failed batch during its existing split retry. The switch changes no stored keys,
 publication deadlines or service tiers. Use the [decision counters](changes/2026-12-19-memory-reuse-readback.md)
-to check coverage and eligibility alongside gateway usage.
+and [per-revision coverage and accounting checks](changes/2026-12-21-memory-reuse-receipts.md)
+to verify eligible units. Memory operations correlate opaque request IDs to gateway
+attempts. The existing ledger write also records the invocation attempt count, Standard
+fallback after Flex and raw usage completeness for these three lanes.
 
 ### Fresh enrichment queue capacity
 

@@ -2,6 +2,8 @@
 
 from prometheus_client import Counter
 
+from utils import memory_receipts
+
 SKIPPED = Counter(
     'omi_memory_model_calls_skipped_total',
     'Memory model invocations avoided by reuse, before provider retries.',
@@ -31,6 +33,7 @@ for _lane, _outcomes in _OUTCOMES.items():
 
 
 def record(lane: str, outcome: str) -> None:
+    memory_receipts.decision(lane, outcome)
     DECISIONS.labels(lane, outcome).inc()
     if outcome in ('reused', 'compatible_reuse'):
         _SKIPS[lane].inc()

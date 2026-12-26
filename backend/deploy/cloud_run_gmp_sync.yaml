@@ -1,5 +1,5 @@
-# Only backend-sync, backend-sync-backfill and backend-integration use this
-# revision-local config env. Backend/listen retain their existing scrape profile.
+# Backfill needs revision_name even during traffic splits and old revision drain.
+# Sync and integration have dedicated supersets of this profile.
 apiVersion: monitoring.googleapis.com/v1beta
 kind: RunMonitoring
 metadata:
@@ -132,6 +132,7 @@ spec:
   targetLabels:
     metadata:
       - service
+      - revision
   # Match the shared profile: adding the bounded tier family needs headroom;
   # GMP drops the entire scrape above this ceiling, not just excess samples.
   limits:

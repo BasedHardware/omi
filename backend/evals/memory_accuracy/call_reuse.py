@@ -3,7 +3,8 @@
 ENCRYPTION_SECRET=$(openssl rand -hex 32) python -m evals.memory_accuracy.call_reuse
 
 Counts request content and scripted response tokens with o200k_base. Excludes
-transport framing, hidden reasoning, provider retries and pricing. No live calls.
+transport framing and hidden reasoning. One scripted attempt per call, priced
+at the gateway's default-tier rate card. No live calls or billed usage.
 """
 
 import json
@@ -17,9 +18,12 @@ from unittest.mock import Mock, patch
 
 import tiktoken
 
+from evals.memory_accuracy.reuse_accounting import aggregate
+from llm_gateway.gateway import accounting, accounting_sink
 from models.memory_evidence import ArtifactPreservationState, MemoryEvidence
 from models.product_memory import MemoryItem
 from models.transcript_segment import TranscriptSegment, Translation
+from utils import memory_receipts
 from utils.conversations import llm_input_dedupe as dedupe
 from utils.conversations.transcript_for_llm import memory_transcript_from_segments
 from utils.llm import ai_user_profile as profiles
@@ -33,6 +37,25 @@ class Replay:
     def __init__(self, encoding):
         self.encoding = encoding
         self.counts = defaultdict(Counter)
+        self.units = []
+        self.attempts = []
+
+    def capture(self, unit):
+        self.units.append({'unit': len(self.units), **vars(unit)})
+
+    def report(self):
+        joined = aggregate(self.units, self.attempts)
+        assert not joined['unmatched_attempts']
+        by_lane = defaultdict(Counter)
+        for group, counts in joined['groups'].items():
+            assert not counts['incomplete_units'] and counts['completed'] == counts['units'], group
+            by_lane[group.split('/')[1]].update(counts)
+        for lane, counts in self.counts.items():
+            assert by_lane[lane]['attempts'] == counts['calls']
+            assert by_lane[lane]['uncached_input_tokens'] == counts['inputs']
+            assert by_lane[lane]['output_tokens'] == counts['outputs']
+            by_lane[lane].update(counts)  # Preserve the original replay fields.
+        return by_lane
 
     def reply(self, lane, messages, content):
         def tokens(text):
@@ -42,7 +65,38 @@ class Replay:
         for message in messages:
             value = message['content'] if isinstance(message, dict) else message[1]
             inputs += tokens(value) if isinstance(value, str) else sum(tokens(block['text']) for block in value)
-        self.counts[lane].update(calls=1, inputs=inputs, outputs=tokens(content))
+        outputs = tokens(content)
+        self.counts[lane].update(calls=1, inputs=inputs, outputs=outputs)
+        headers = {}
+        memory_receipts.attach_request(lane.replace('-', '_'), headers)
+        context = accounting.AccountingContext.create(
+            request_id=headers['X-Omi-Request-Id'],
+            caller='backend',
+            user_uid=None,
+            feature=lane,
+            api_surface='openai_chat_completions',
+            payer='omi',
+        )
+        attempt = accounting.AttemptTrace().record(
+            provider='openai',
+            configured_model='gpt-6-luna',
+            lane_id='omi:auto:' + lane,
+            route_artifact_id=None,
+            fallback_reason=None,
+            retry_ordinal=1,
+            outcome='success',
+            error_class='none',
+            metadata=accounting.ProviderResponseMetadata(
+                traffic_type='default',
+                billable_usage_complete=True,
+                usage=accounting.ProviderUsage(
+                    prompt_tokens=inputs, uncached_input_tokens=inputs, output_tokens=outputs
+                ),
+            ),
+        )
+        self.attempts.append(
+            accounting_sink.attempt_row(accounting.build_accounting_event(context, attempt), attempt, 1)
+        )
         return SimpleNamespace(content=content)
 
     def notes(self, uid, index, quote):
@@ -73,6 +127,7 @@ class Replay:
 
         model = SimpleNamespace(ainvoke=invoke, bind=lambda **kwargs: model)
         with (
+            memory_receipts.observe(lane) as unit,
             patch.object(notes, 'isolated_notes_model', nullcontext),
             patch.object(notes, 'get_llm', return_value=model) as structure,
             patch.object(notes.v3_models, 'notes_client', return_value=model) as summary,
@@ -87,6 +142,7 @@ class Replay:
                 task_intelligence_capture=False,
                 people=[],
             )
+            unit.quality = 'fixture_pass'
         assert (structure.call_count, summary.call_count) == ((0, 1) if v3 else (1, 0))
         assert len(turns) == 1 and result.title == 'Walks'
         return turns, result
@@ -109,40 +165,42 @@ class Replay:
             # Rotate the compatible checkpoint key mode on half of the
             # repeats, in both directions. Keep the prompt and routing fixed.
             stable = bool(index % 2) ^ (repeat and (index // 2) % 2 == 1)
-            with (
-                patch.object(dedupe, '_stored', return_value=saved),
-                patch.object(dedupe, 'noise_skip_enabled', return_value=stable),
-            ):
-                digest, hit = dedupe.l1_input(uid, conversation, inputs)
-            if hit:
-                assert repeat and index % 5
-                continue
-            item = {
-                'text': quote,
-                'class': 'general',
-                'evidence_quotes': [quote],
-                'risk_flags': risk,
-                'speaker_label': 'speaker_0',
-                'confidence': 'high',
-            }
-            response = json.dumps({'items': [item]}, ensure_ascii=False)
-            model = Mock()
-            model.invoke.side_effect = lambda messages: self.reply('memory-l1', messages, response)
-            result = extract_l1_memory_archive_items_from_text(
-                uid=uid,
-                source_id=conversation.id,
-                source_type='voice_transcript',
-                text=text,
-                user_name='Owner',
-                prompt_prefix=prefix,
-                rejected_memory_examples=feedback,
-                strict=True,
-                persist_route_outcomes=False,
-                llm=model,
-            )
-            assert len(result) == 1 and result[0].user_id == uid and result[0].evidence_quotes == [quote]
-            assert (result[0].archive_class.value == 'sensitive') == bool(risk)
-            saved[dedupe.L1_HASH] = digest
+            with memory_receipts.observe('memory-l1') as unit:
+                with (
+                    patch.object(dedupe, '_stored', return_value=saved),
+                    patch.object(dedupe, 'noise_skip_enabled', return_value=stable),
+                ):
+                    digest, hit = dedupe.l1_input(uid, conversation, inputs)
+                if hit:
+                    assert repeat and index % 5
+                    continue
+                item = {
+                    'text': quote,
+                    'class': 'general',
+                    'evidence_quotes': [quote],
+                    'risk_flags': risk,
+                    'speaker_label': 'speaker_0',
+                    'confidence': 'high',
+                }
+                response = json.dumps({'items': [item]}, ensure_ascii=False)
+                model = Mock()
+                model.invoke.side_effect = lambda messages: self.reply('memory-l1', messages, response)
+                result = extract_l1_memory_archive_items_from_text(
+                    uid=uid,
+                    source_id=conversation.id,
+                    source_type='voice_transcript',
+                    text=text,
+                    user_name='Owner',
+                    prompt_prefix=prefix,
+                    rejected_memory_examples=feedback,
+                    strict=True,
+                    persist_route_outcomes=False,
+                    llm=model,
+                )
+                assert len(result) == 1 and result[0].user_id == uid and result[0].evidence_quotes == [quote]
+                assert (result[0].archive_class.value == 'sensitive') == bool(risk)
+                saved[dedupe.L1_HASH] = digest
+                unit.quality = 'fixture_pass'
         return result
 
     def profile(self, uid, index, quote):
@@ -194,7 +252,9 @@ class Replay:
                     rows[1]['evidence_ids'] = ['ev_a']
             return self.reply('memory-l2', messages, json.dumps({'decisions': rows}))
 
-        decisions = intake.plan_observation_intake(items, llm=SimpleNamespace(invoke=invoke))
+        with memory_receipts.observe('memory-l2', intake_size=len(items)) as unit:
+            decisions = intake.plan_observation_intake(items, llm=SimpleNamespace(invoke=invoke))
+            unit.quality = 'fixture_pass'
         assert [(d.source_memory_id, d.route) for d in decisions] == [('a', 'archive'), ('b', 'reject')]
         return decisions
 
@@ -203,17 +263,22 @@ def main():
     logging.disable(logging.WARNING)
     encoding = tiktoken.get_encoding('o200k_base')
     control, candidate = Replay(encoding), Replay(encoding)
+    matches = 0
     for i in range(300):
         uid = f'synthetic-{i}'
         phrase = ['I plan walks', 'Yo planeo paseos', '散歩を計画します', 'Je prévois des promenades'][i % 4]
         quote = ((phrase + ' ') * (1, 5, 20)[(i // 4) % 3]) + str(i)
         pairs = []
         for arm, enabled in ((control, 'false'), (candidate, 'true')):
-            with patch.dict(
-                os.environ,
-                OMI_SHAPED_AGENT_MODE='on',
-                MEMORY_MODEL_CALL_REUSE_ENABLED=enabled,
-                CONVERSATION_LLM_INPUT_DEDUPE_ENABLED='true',
+            start = len(arm.units)
+            with (
+                patch.object(memory_receipts, '_emit', arm.capture),
+                patch.dict(
+                    os.environ,
+                    OMI_SHAPED_AGENT_MODE='on',
+                    MEMORY_MODEL_CALL_REUSE_ENABLED=enabled,
+                    CONVERSATION_LLM_INPUT_DEDUPE_ENABLED='true',
+                ),
             ):
                 pairs.append(
                     (
@@ -223,7 +288,18 @@ def main():
                         arm.route(uid, i, quote),
                     )
                 )
-        assert pairs[0] == pairs[1], i
+            # Each arm must emit the same five operation receipts, even on a zero-call hit.
+            assert [u['lane'] for u in arm.units[start:]] == [
+                'conversation-v3-summary' if i % 2 == 0 else 'conv-structure',
+                'memory-l1',
+                'memory-l1',
+                'memories',
+                'memory-l2',
+            ]
+            assert all(u['enabled'] == (enabled == 'true') for u in arm.units[start:])
+        if pairs[0] != pairs[1]:
+            raise AssertionError(f'paired output mismatch at fixture {i}')
+        matches += 1
     for lane, counts in control.counts.items():
         if lane in ('conv-structure', 'conversation-v3-summary'):
             assert candidate.counts[lane] == counts
@@ -232,7 +308,18 @@ def main():
     # 300 first calls, then only the 60 changed rejections. Half of the
     # other 240 repeats need compatibility across checkpoint modes.
     assert candidate.counts['memory-l1']['calls'] == 360
-    print(json.dumps({'pairs': 300, 'off': control.counts, 'on': candidate.counts}, indent=2))
+    print(
+        json.dumps(
+            {
+                'pairs': 300,
+                'quality_matches': matches,
+                'scripted_rate_cards': sorted({row['rate_card_id'] for row in control.attempts + candidate.attempts}),
+                'off': control.report(),
+                'on': candidate.report(),
+            },
+            indent=2,
+        )
+    )
 
 
 if __name__ == '__main__':

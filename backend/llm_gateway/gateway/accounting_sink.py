@@ -5,13 +5,20 @@ from __future__ import annotations
 import asyncio
 import logging
 import os
+from typing import Any
 
 from database.llm_gateway_accounting import (
     GatewayAccountingAccountDeleted,
     halt_selfheal_pilot_cost_meter,
     record_llm_gateway_attempt,
 )
-from llm_gateway.gateway.accounting import AccountingContext, AttemptTrace, ProviderAttempt, build_accounting_event
+from llm_gateway.gateway.accounting import (
+    AccountingContext,
+    AccountingEvent,
+    AttemptTrace,
+    ProviderAttempt,
+    build_accounting_event,
+)
 from llm_gateway.gateway.metrics import observe_accounting_event
 from utils.executors import db_executor, run_blocking
 
@@ -65,16 +72,30 @@ async def persist_attempt_trace(context: AccountingContext, trace: AttemptTrace)
     """
     if not accounting_enabled():
         return
-    await asyncio.gather(*(_persist_attempt(context, attempt) for attempt in trace.attempts))
+    await asyncio.gather(*(_persist_attempt(context, attempt, len(trace.attempts)) for attempt in trace.attempts))
 
 
-async def _persist_attempt(context: AccountingContext, attempt: ProviderAttempt) -> None:
+def attempt_row(event: AccountingEvent, attempt: ProviderAttempt, count: int) -> dict[str, Any]:
+    """Keep trace completeness and same-route Standard fallback on the existing memory write."""
+    data = event.as_dict()
+    if event.lane_id in {'omi:auto:memory-l1', 'omi:auto:memories', 'omi:auto:memory-l2'}:
+        data.update(
+            invocation_attempts=count,
+            flex_fallback=attempt.flex_fallback,
+            billable_usage_complete=event.billable_usage_complete,
+        )
+    return data
+
+
+async def _persist_attempt(context: AccountingContext, attempt: ProviderAttempt, count: int) -> None:
     """Bound one write so retry/fallback attempts can flush concurrently."""
     event = None
     try:
         event = build_accounting_event(context, attempt)
         created = await asyncio.wait_for(
-            run_blocking(db_executor, record_llm_gateway_attempt, event.as_dict(), fence_account_deletion=True),
+            run_blocking(
+                db_executor, record_llm_gateway_attempt, attempt_row(event, attempt, count), fence_account_deletion=True
+            ),
             timeout=accounting_write_timeout_seconds(),
         )
     except GatewayAccountingAccountDeleted:

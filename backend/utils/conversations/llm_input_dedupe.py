@@ -38,6 +38,7 @@ import openai
 from prometheus_client import Counter
 from pydantic import BaseModel, ValidationError
 from models.structured import Structured
+from utils import memory_receipts
 from utils.conversations.processing_steps import blocking_step, run_inline
 from utils.summary_quality import clean_structured, capture_availability
 
@@ -525,4 +526,6 @@ def l1_succeeded(uid: str, conversation: Any, digest: str | None, *, db_client: 
         transaction.update(ref, {L1_HASH: digest})
         return True
 
-    return commit(client.transaction())
+    committed = commit(client.transaction())
+    memory_receipts.quality('memory-l1', 'checkpoint_written' if committed else 'checkpoint_fenced')
+    return committed
