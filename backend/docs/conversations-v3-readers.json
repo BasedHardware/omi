@@ -943,6 +943,10 @@
     "policy": "conversations",
     "reason": "Product and derived readers must apply is_visible_conversation or the validated by-id boundary; home_hidden is not a general visibility filter."
   },
+  "backend/utils/conversations/transcript_delivery.py:collection": {
+    "policy": "both",
+    "reason": "Realtime delivery accepts visible recordings. Conversation-created delivery excludes recordings. Both require a current account and source."
+  },
   "backend/utils/conversations/typesense_index.py:collection": {
     "policy": "both",
     "reason": "Index projection reads the recording marker and deletes recording documents from the first-party index."

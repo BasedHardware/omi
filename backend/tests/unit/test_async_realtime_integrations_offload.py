@@ -52,6 +52,7 @@ _utils_stubs = [
     "utils.notifications",
     "utils.conversations",
     "utils.conversations.factory",
+    "utils.conversations.transcript_delivery",
     "utils.conversations.render",
     "utils.conversations.search",
     "utils.llm",
@@ -201,6 +202,8 @@ sys.modules["utils.llm"].__path__ = [os.path.join(_BACKEND_DIR, "utils", "llm")]
 sys.modules["utils.apps"].get_available_apps = MagicMock(return_value=[])
 sys.modules["utils.notifications"].send_notification = MagicMock()
 sys.modules["utils.notifications"].send_notification_async = AsyncMock()
+sys.modules["utils.conversations.transcript_delivery"].allowed = lambda *_: True
+sys.modules["utils.conversations.transcript_delivery"].account_allowed = lambda *_: True
 sys.modules["utils.conversations.factory"].deserialize_conversations = MagicMock(return_value=[])
 sys.modules["utils.conversations.search"].keyword_search_conversation_ids = MagicMock(return_value=[])
 sys.modules["utils.conversations.render"].conversations_to_string = MagicMock(return_value="")

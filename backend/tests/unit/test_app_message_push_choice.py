@@ -13,6 +13,7 @@ import routers.apps as apps
 import routers.notifications as notifications
 import utils.apps as app_utils
 from utils import notification_dispatch as nd
+from utils.conversations import transcript_delivery
 
 pytestmark = pytest.mark.usefixtures('public_dns')
 
@@ -57,8 +58,13 @@ def send(monkeypatch):
             reserved.append(args)
             return allowed, 9 if allowed else 0, 60
 
+        def deliver(*args, before_send):
+            if before_send():
+                pushes.append(args)
+
+        monkeypatch.setattr(transcript_delivery, 'account_allowed', lambda uid: uid == 'u1')
         dispatcher = nd.NotificationDispatcher(
-            reserve=reserve, sync_delivery=lambda *a: pushes.append(a), deletion_blocks=lambda uid: False
+            reserve=reserve, sync_delivery=deliver, deletion_blocks=lambda uid: False
         )
         monkeypatch.setattr(notifications, 'dispatch_notification', dispatcher.dispatch)
         monkeypatch.setattr(notifications, 'verify_api_key', lambda aid, key: True)

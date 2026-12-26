@@ -316,7 +316,7 @@ async def _dispatch_transcript_item(
 
     await asyncio.gather(
         run('integrations', trigger_realtime_integrations(uid, segments, memory_id, client_kind=client_kind)),
-        run('webhook', realtime_transcript_webhook(uid, segments, client_kind=client_kind)),
+        run('webhook', realtime_transcript_webhook(uid, segments, conversation_id=memory_id, client_kind=client_kind)),
     )
 
 

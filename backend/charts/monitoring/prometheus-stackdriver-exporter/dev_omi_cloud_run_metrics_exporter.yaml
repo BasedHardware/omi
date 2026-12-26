@@ -44,6 +44,8 @@ stackdriver:
       - 'prometheus.googleapis.com/omi_client_device_signal_'
       - 'prometheus.googleapis.com/omi_firestore_documents_per_operation/'
       - 'prometheus.googleapis.com/omi_journey_accepted_total/'
+      - 'prometheus.googleapis.com/omi_client_journey_source_'
+      - 'prometheus.googleapis.com/omi_live_transcript_fragments_total/'
       - 'prometheus.googleapis.com/omi_journey_terminal_total/'
       - 'prometheus.googleapis.com/omi_queue_oldest_ready_age_seconds/'
       - 'prometheus.googleapis.com/omi_queue_oldest_ready_sample_unknown/'

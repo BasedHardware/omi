@@ -9,7 +9,7 @@ import logging
 import os
 import sys
 import types
-from unittest.mock import MagicMock, AsyncMock, patch
+from unittest.mock import ANY, MagicMock, AsyncMock, patch
 
 import pytest
 
@@ -48,6 +48,7 @@ _utils_stubs = [
     "utils.notifications",
     "utils.conversations",
     "utils.conversations.factory",
+    "utils.conversations.transcript_delivery",
     "utils.conversations.render",
     "utils.conversations.search",
     "utils.llm",
@@ -215,6 +216,8 @@ sys.modules["utils.llm"].__path__ = [os.path.join(_BACKEND_DIR, "utils", "llm")]
 sys.modules["utils.apps"].get_available_apps = MagicMock(return_value=[])
 sys.modules["utils.notifications"].send_notification = MagicMock()
 sys.modules["utils.notifications"].send_notification_async = AsyncMock()
+sys.modules["utils.conversations.transcript_delivery"].allowed = lambda *_: True
+sys.modules["utils.conversations.transcript_delivery"].account_allowed = lambda *_: True
 sys.modules["utils.conversations.factory"].deserialize_conversations = MagicMock(return_value=[])
 sys.modules["utils.conversations.search"].keyword_search_conversation_ids = MagicMock(return_value=[])
 sys.modules["utils.conversations.render"].conversations_to_string = MagicMock(return_value="")
@@ -332,6 +335,71 @@ def _make_app(app_id: str, webhook_url: str, triggers_realtime=False, triggers_a
 
 class TestDurableExternalIntegrationFanout:
     @pytest.mark.asyncio
+    @pytest.mark.parametrize('status', [200, 403])
+    async def test_transient_source_failure_during_reply_or_health_check(self, monkeypatch, status):
+        app = _make_app('app-1', 'https://app.test/hook')
+        app.triggers_on_conversation_creation.return_value = True
+        conversation = types.SimpleNamespace(id='c', discarded=False, is_locked=False, source=None)
+        response = MagicMock(status_code=status, text='')
+        client = AsyncMock()
+        client.post.return_value = response
+        unavailable = False
+        failures = []
+
+        def arm_failure():
+            nonlocal unavailable
+            unavailable = True
+            return {'message': 'synthetic reply'}
+
+        def record_failure(*args):
+            arm_failure()
+            return app_integrations.ACTION_WARN_DAY1
+
+        def check(uid, card, session=None, retry_on_error=False):
+            nonlocal unavailable
+            if unavailable:
+                unavailable = False
+                failures.append(retry_on_error)
+                if retry_on_error:
+                    raise app_integrations.ConversationMarkersUnavailable()
+                return False
+            return True
+
+        response.json.side_effect = arm_failure
+        monkeypatch.setattr(app_integrations.transcript_delivery, 'allowed', check)
+        monkeypatch.setattr(app_integrations, 'record_app_webhook_failure', record_failure)
+        monkeypatch.setattr(app_integrations, 'get_available_apps', lambda *a, **kw: [app])
+        monkeypatch.setattr(app_integrations, 'get_webhook_client', lambda: client)
+        monkeypatch.setattr(app_integrations, 'conversation_to_dict', lambda *_: {})
+        store = MagicMock(return_value='stored')
+        settle = MagicMock()
+        notify = MagicMock()
+        monkeypatch.setattr(app_integrations, 'add_app_message', store)
+        monkeypatch.setattr(app_integrations.redis_db, 'mark_app_delivery_settled', settle)
+        monkeypatch.setattr(app_integrations, '_notify_app_owner', notify)
+
+        async def deliver():
+            return await app_integrations.trigger_external_integrations(
+                'owner', conversation, idempotency_key='delivery', require_delivery=True
+            )
+
+        if status == 200:
+            with pytest.raises(RuntimeError, match='visibility_unavailable'):
+                await deliver()
+            settle.assert_not_called()
+            store.assert_not_called()
+            response.json.side_effect = None
+            response.json.return_value = {'message': 'synthetic reply'}
+            assert await deliver() == ['stored']
+            store.assert_called_once()
+        else:
+            assert await deliver() is None
+            client.post.assert_awaited_once()
+        assert failures == [status == 200]
+        settle.assert_called_once_with('delivery', app.id)
+        notify.assert_not_called()
+
+    @pytest.mark.asyncio
     @pytest.mark.parametrize('durable', [False, True])
     async def test_internal_check_failure_releases_probe_and_only_retries_durable(self, monkeypatch, durable):
         app = _make_app('app-1', 'https://app.test/hook')
@@ -360,7 +428,9 @@ class TestDurableExternalIntegrationFanout:
         client.post.assert_not_called()
 
     @pytest.mark.asyncio
-    async def test_a_conversation_deleted_after_its_delivery_was_claimed_is_never_sent(self, monkeypatch):
+    @pytest.mark.parametrize("refused_by", ["marker", "current_source"])
+    async def test_a_conversation_deleted_after_its_delivery_was_claimed_is_never_sent(self, monkeypatch, refused_by):
+        monkeypatch.setattr(app_integrations.transcript_delivery, 'allowed', lambda *_: refused_by != 'current_source')
         app = _make_app('app-1', 'https://app.test/hook')
         app.triggers_on_conversation_creation.return_value = True
         conv = types.SimpleNamespace(id='c', discarded=False, is_locked=False, source=None, client_platform='ios')
@@ -370,10 +440,10 @@ class TestDurableExternalIntegrationFanout:
             'get_webhook_client': client,
             'get_webhook_circuit_breaker': MagicMock(),
             'conversation_to_dict': {},
-            'deleted_ids': {'c'},
+            'deleted_ids': {'c'} if refused_by == 'marker' else set(),
         }.items():
             monkeypatch.setattr(app_integrations, name, MagicMock(return_value=value))
-        assert await app_integrations.trigger_external_integrations('uid-1', conv, require_delivery=True) == []
+        assert await app_integrations.trigger_external_integrations('uid-1', conv, require_delivery=True) is None
         client.post.assert_not_called()
 
     """The #9687 fanout boundary retries failures with a stable HTTP key."""
@@ -522,7 +592,7 @@ class TestDurableExternalIntegrationFanout:
                 'uid-1', conversation, idempotency_key='fanout-1', require_delivery=True
             )
 
-        assert messages == []
+        assert messages is None
         assert client.post.await_count == 1
 
     @pytest.mark.asyncio
@@ -553,7 +623,7 @@ class TestDurableExternalIntegrationFanout:
                 last_delivery_attempt=True,
             )
 
-        assert messages == []
+        assert messages is None
         assert fallback.call_args.kwargs == {
             'component': 'webhook',
             'from_mode': 'durable_delivery',
@@ -659,7 +729,7 @@ class TestSSRFConfigRejection:
                 'uid-1', conversation, idempotency_key='fanout-1', require_delivery=True
             )
 
-        assert result == []  # no app message produced
+        assert result is None  # no destination accepted the payload
         client.post.assert_not_called()  # never reached the network
         cb.record_failure.assert_not_called()  # circuit breaker untouched
         cb.allow_request.assert_not_called()  # rejected before the breaker was even consulted
@@ -921,7 +991,7 @@ class TestAsyncTriggerRealtimeIntegrations:
         ):
             result = await app_integrations.trigger_realtime_integrations("uid-1", [{"text": "hi"}], "conv-1")
 
-        mock_notify.assert_awaited_once_with("uid-1", "App a1", "a1", "Important info here")
+        mock_notify.assert_awaited_once_with("uid-1", "App a1", "a1", "Important info here", before_send=ANY)
         assert result == [{"id": "msg-1"}]
 
     @pytest.mark.asyncio

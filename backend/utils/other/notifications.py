@@ -52,6 +52,7 @@ from utils.other.wear_reactivation import run_wear_reactivation_pass
 from utils.other.auto_monthly_pushes import PASS_TIMEOUT_SECONDS as AUTO_MONTHLY_PASS_TIMEOUT_SECONDS
 from utils.other.auto_monthly_pushes import run_auto_monthly_pushes
 from utils.webhooks import day_summary_webhook
+from utils.delivery_guard import PerAttempt
 import database.daily_summaries as daily_summaries_db
 from utils.other import recap_window
 import logging
@@ -871,8 +872,15 @@ def _deliver_current_day_summary(uid, date_str: str, summary_data: dict, tokens)
     )
 
     if tokens:
+        from utils.conversations import transcript_delivery
+
         delivered = send_notification_result(
-            uid, daily_summary_title, summary_body, NotificationMessage.get_message_as_dict(ai_message), tokens=tokens
+            uid,
+            daily_summary_title,
+            summary_body,
+            NotificationMessage.get_message_as_dict(ai_message),
+            tokens=tokens,
+            before_send=PerAttempt(lambda: transcript_delivery.summary_allowed(uid, summary_data)),
         )
         if delivered == 0:
             raise RuntimeError('daily summary push delivered to no devices')

@@ -156,6 +156,7 @@ async def test_actual_finalized_fanout_signs_payload_and_retains_idempotency(con
             raise integrations.ConversationMarkersUnavailable()
         return set(ids) if visibility == 'removed' else set()
 
+    monkeypatch.setattr(integrations.transcript_delivery, 'allowed', lambda *_: True)
     monkeypatch.setattr(integrations, 'deleted_ids', check)
     app = MagicMock()
     app.id, app.uid, app.enabled = APP, 'author', True

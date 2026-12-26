@@ -45,6 +45,7 @@ from models.transcript_segment import (
 from routers.listen.persistence import ConversationCache
 from routers.listen.contracts import persisted_started_seconds
 from utils.app_integrations import trigger_realtime_integrations
+from utils.executors import start_background_task
 from utils.enrichment.outbox import mark as mark_enrichment
 from utils.audio_timeline import UNPLACED_SEGMENT_OFFSET
 from utils.conversations.factory import deserialize_conversation
@@ -909,6 +910,27 @@ class TranscriptProcessor:
             logger.warning('Listen segment delivery after close type=%s', type(error).__name__)
         return False
 
+    async def _queue_integrations(self, segments, conversation_id):
+        # Keep per-session order and bound backlog. Only a full queue slows Listen.
+        if not hasattr(self, '_integration_queue'):
+            self._integration_queue = asyncio.Queue(maxsize=50)
+            self._integration_worker = None
+        await self._integration_queue.put(
+            (self.host.request.uid, segments, conversation_id, self.host.request.source, self.host.client_kind)
+        )
+        if self._integration_worker is None or self._integration_worker.done():
+            self._integration_worker = start_background_task(self._drain_integrations(), name='listen-integrations')
+
+    async def _drain_integrations(self):
+        while not self._integration_queue.empty():
+            uid, segments, conversation_id, source, kind = self._integration_queue.get_nowait()
+            try:
+                await trigger_realtime_integrations(uid, segments, conversation_id, source=source, client_kind=kind)
+            except Exception as error:
+                logger.error('Realtime integration trigger failed type=%s', type(error).__name__)
+            finally:
+                self._integration_queue.task_done()
+
     async def _deliver_live_updates(
         self,
         conversation: Conversation,
@@ -930,19 +952,12 @@ class TranscriptProcessor:
         delivered = await self._deliver_segments(client_segments)
         if delivered and client_segments:
             self.host.complete_live_transcription()
-        if self.host.transcript_send is not None and self.host.user_has_credits:
-            self.host.transcript_send([transcript_segment_for_client(segment.model_dump()) for segment in new_segments])
-        elif not self.host.pusher_enabled and self.host.user_has_credits:
-            try:
-                await trigger_realtime_integrations(
-                    self.host.request.uid,
-                    [transcript_segment_for_client(segment.model_dump()) for segment in new_segments],
-                    conversation_id,
-                    source=self.host.request.source,
-                    client_kind=self.host.client_kind,
-                )
-            except Exception as error:
-                logger.error('Realtime integration trigger failed type=%s', type(error).__name__)
+        if new_segments and self.host.user_has_credits:
+            segments = [transcript_segment_for_client(segment.model_dump()) for segment in new_segments]
+            if self.host.transcript_send is not None:
+                self.host.transcript_send(segments, conversation_id)
+            elif not self.host.pusher_enabled:
+                await self._queue_integrations(segments, conversation_id)
         if self.host.onboarding_handler and not self.host.onboarding_handler.completed:
             self.host.onboarding_handler.on_segments_received(
                 [transcript_segment_for_client(segment.model_dump()) for segment in new_segments]

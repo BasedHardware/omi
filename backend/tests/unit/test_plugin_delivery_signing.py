@@ -150,6 +150,8 @@ def _realtime_app(webhook_path: str):
 
 
 def _wire_realtime(monkeypatch, app):
+    monkeypatch.setattr(integrations.transcript_delivery, "allowed", lambda *_: True)
+    monkeypatch.setattr(integrations.transcript_delivery, "account_allowed", lambda *_: True)
     monkeypatch.setattr(integrations, 'get_available_apps', lambda uid, enabled_only=True: [app])
     monkeypatch.setattr(integrations, 'is_app_webhook_disabled', lambda app_id: False)
     monkeypatch.setattr(

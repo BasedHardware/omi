@@ -205,7 +205,7 @@ class ListenPusherSession:
         self.reconnect_attempts = 0
         self.reconnect_task: Optional[asyncio.Task[None]] = None
         self.degraded_since: float = 0.0
-        self.segment_buffers: Deque[Dict[str, Any]] = deque(maxlen=config.max_segment_buffer_size)
+        self.segment_buffers: Deque[tuple[str | None, Dict[str, Any]]] = deque(maxlen=config.max_segment_buffer_size)
         self.last_synced_conversation_id: Optional[str] = None
         self.pending_conversation_requests: Dict[str, Dict[str, Any]] = {}
         self.pending_request_event = asyncio.Event()
@@ -259,8 +259,10 @@ class ListenPusherSession:
     def session_id(self):
         return self.config.session_id
 
-    def transcript_send(self, segments: List[Dict[str, Any]]) -> None:
-        self.segment_buffers.extend(segments)
+    def transcript_send(self, segments: List[Dict[str, Any]], conversation_id: str | None = None) -> None:
+        # Bind at intake. The socket can reconnect after several recording switches.
+        origin = self.deps.get_current_conversation_id() if conversation_id is None else conversation_id
+        self.segment_buffers.extend((origin, segment) for segment in segments)
 
     def _buffer_pending_conversation_request(
         self,
@@ -391,20 +393,18 @@ class ListenPusherSession:
                 pending_segments = self.segment_buffers
                 self.segment_buffers = deque(maxlen=self.config.max_segment_buffer_size)
                 try:
-                    data = bytearray()
-                    data.extend(struct.pack("I", 102))
-                    data.extend(
-                        bytes(
-                            json.dumps(
-                                {
-                                    "segments": list(pending_segments),
-                                    "memory_id": self.deps.get_current_conversation_id(),
-                                }
-                            ),
-                            "utf-8",
-                        )
-                    )
-                    await pusher_ws.send(cast(bytes, data))
+                    while pending_segments:
+                        origin = pending_segments[0][0]
+                        batch = []
+                        for source, segment in pending_segments:
+                            if source != origin:
+                                break
+                            batch.append(segment)
+                        payload = json.dumps({"segments": batch, "memory_id": origin}).encode()
+                        await pusher_ws.send(struct.pack("I", 102) + payload)
+                        # Only the unsent suffix belongs on the replacement socket.
+                        for _ in batch:
+                            pending_segments.popleft()
                 except (asyncio.CancelledError, Exception) as e:
                     self.segment_buffers = deque(
                         (*pending_segments, *self.segment_buffers), maxlen=self.config.max_segment_buffer_size

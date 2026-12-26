@@ -292,6 +292,7 @@ def test_public_raw_dictionary_projections_remove_all_internal_fields(level):
 @pytest.mark.asyncio
 @pytest.mark.parametrize('level', ['standard', 'enhanced'])
 async def test_actual_app_and_developer_webhook_payloads_are_public(monkeypatch, level):
+    monkeypatch.setattr(apps.transcript_delivery, 'allowed', lambda *_: True)
     monkeypatch.setattr(apps, 'deleted_ids', lambda uid, ids: set())
     monkeypatch.setattr(webhooks, 'deleted_ids', lambda uid, ids: set())
     c = internal_conversation(level)
@@ -339,6 +340,7 @@ async def test_actual_app_and_developer_webhook_payloads_are_public(monkeypatch,
     monkeypatch.setenv('MENTOR_PIPELINE', 'off')
     raw_segments = [s.model_dump() for s in c.transcript_segments]
     raw_segments[0][storage.FIELD] = 'encrypted-internal-sidecar'
+    monkeypatch.setattr("utils.conversations.transcript_delivery.allowed", lambda *_: True)
     await apps.trigger_realtime_integrations('owner', raw_segments, c.id)
     await webhooks.realtime_transcript_webhook('owner', raw_segments)
     assert len(payloads) == 4
