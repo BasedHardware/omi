@@ -188,6 +188,7 @@ final class QuickActionsIconPatcher: NSObject {
   ) -> Bool {
     // iOS 18+: Apple's accessory session must be active before any CBCentralManager (OmiBleManager
     // creates its central through this session's gate). A no-op on iOS 17 and older.
+    StartMeasure.start()
     OmiAccessorySession.shared.activate()
     OmiBluetoothLaunchDiagnostics.start()
     OmiLockedParkUploader.shared.tokenProvider = AppDelegate.lockedParkToken
@@ -251,7 +252,7 @@ final class QuickActionsIconPatcher: NSObject {
     return launched
   }
 
-  private static func processStartMicros() -> Int64? {
+  static func processStartMicros() -> Int64? {
     var mib = [CTL_KERN, KERN_PROC, KERN_PROC_PID, getpid()]
     var info = kinfo_proc()
     var size = MemoryLayout<kinfo_proc>.size
@@ -1806,6 +1807,109 @@ class SpeechRecognitionHandler: NSObject {
             }
         }
     }
+}
+
+/// Test-only branch: when each native step happened, and what the main thread does while it is stuck.
+enum StartMeasure {
+  private static let queue = DispatchQueue(label: "start-measure")
+  private static var handle: FileHandle?
+  private static var mainPort: mach_port_t = 0
+  private static let lock = NSLock()
+  private static var askedAt = 0.0
+  private static var asked = false
+  private static let frames = UnsafeMutablePointer<UInt>.allocate(capacity: 48)
+  private static let pair = UnsafeMutablePointer<UInt>.allocate(capacity: 2)
+
+  private static func now() -> Double { Double(clock_gettime_nsec_np(CLOCK_MONOTONIC)) / 1_000_000 }
+
+  static func mark(_ event: String) {
+    let at = Int64(Date().timeIntervalSince1970 * 1000)
+    queue.async {
+      if handle == nil {
+        let url = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+          .appendingPathComponent("start_measure_native.log")
+        if !FileManager.default.fileExists(atPath: url.path) {
+          FileManager.default.createFile(atPath: url.path, contents: nil,
+            attributes: [.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication])
+        }
+        handle = try? FileHandle(forWritingTo: url)
+        _ = try? handle?.seekToEnd()
+      }
+      try? handle?.write(contentsOf: Data("\(at) \(getpid()) native \(event)\n".utf8))
+    }
+  }
+
+  static func start() {
+    mainPort = pthread_mach_thread_np(pthread_self())
+    mark("process_start_ms=\((AppDelegate.processStartMicros() ?? 0) / 1000)")
+    mark("did_finish_launching background=\(UIApplication.shared.applicationState == .background)")
+    let thread = Thread { watch() }
+    thread.qualityOfService = .userInteractive
+    thread.start()
+  }
+
+  private static func watch() {
+    let end = now() + 180_000
+    var last = now(), stuck = false, nextSample = 0.0
+    while now() < end {
+      usleep(25_000)
+      let t = now()
+      if t - last > 500 {
+        // The whole process stood still, not only the main thread.
+        mark("process_paused_ms=\(Int(t - last))")
+        lock.lock(); askedAt = t; lock.unlock()
+      }
+      last = t
+      // One question at a time to the main thread; how long it stays unanswered is the stall.
+      lock.lock()
+      let silent = asked ? t - askedAt : 0
+      let ask = !asked
+      if ask { asked = true; askedAt = t }
+      lock.unlock()
+      if ask { DispatchQueue.main.async { lock.lock(); asked = false; lock.unlock() } }
+      if silent > 250 {
+        if !stuck { stuck = true; nextSample = t; mark("main_stuck_begin ago_ms=\(Int(silent))") }
+        if t >= nextSample { nextSample = t + 500; mark("main_stuck_at \(sample())") }
+      } else if stuck {
+        stuck = false
+        mark("main_stuck_end")
+      }
+    }
+  }
+
+  private static func sample() -> String {
+    var count = 0
+    var state = arm_thread_state64_t()
+    var size = mach_msg_type_number_t(MemoryLayout<arm_thread_state64_t>.size / MemoryLayout<natural_t>.size)
+    guard thread_suspend(mainPort) == KERN_SUCCESS else { return "not_suspended" }
+    // No allocation until the main thread runs again: it may hold the allocator's lock.
+    let read = withUnsafeMutablePointer(to: &state) {
+      $0.withMemoryRebound(to: natural_t.self, capacity: Int(size)) {
+        thread_get_state(mainPort, thread_state_flavor_t(ARM_THREAD_STATE64), $0, &size)
+      }
+    }
+    if read == KERN_SUCCESS {
+      frames[0] = UInt(state.__pc); frames[1] = UInt(state.__lr); count = 2
+      var fp = UInt(state.__fp)
+      while count < 48, fp != 0, fp % 8 == 0 {
+        var copied: vm_size_t = 0
+        guard vm_read_overwrite(mach_task_self_, vm_address_t(fp), 16, vm_address_t(UInt(bitPattern: pair)), &copied) == KERN_SUCCESS,
+              pair[1] != 0 else { break }
+        frames[count] = pair[1]; count += 1
+        guard pair[0] > fp else { break }
+        fp = pair[0]
+      }
+    }
+    thread_resume(mainPort)
+    return (0..<count).map { i -> String in
+      let address = frames[i] & 0x0000_000F_FFFF_FFFF
+      var info = Dl_info()
+      guard dladdr(UnsafeRawPointer(bitPattern: address), &info) != 0, let base = info.dli_fbase else { return "?" }
+      let image = info.dli_fname.map { String(cString: $0).split(separator: "/").last.map(String.init) ?? "?" } ?? "?"
+      let name = info.dli_sname.map { String(cString: $0) } ?? "-"
+      return "\(image)+0x\(String(address - UInt(bitPattern: base), radix: 16)):\(name.prefix(90))"
+    }.joined(separator: " < ")
+  }
 }
 
 // Native lifecycle breadcrumbs must work even when no Dart isolate is running.

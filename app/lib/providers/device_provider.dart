@@ -10,6 +10,7 @@ import 'package:omi/services/devices/battery_display_policy.dart';
 import 'package:omi/services/devices/battery_stuck_store.dart';
 import 'package:omi/services/devices/charge_start_tracker.dart';
 import 'package:omi/services/experiments/battery_display_guard_gate.dart';
+import 'package:omi/utils/start_measure.dart';
 import 'package:omi/utils/first_run_launch.dart';
 import 'package:omi/utils/analytics/registry/events.g.dart';
 import 'package:omi/utils/analytics/registry/typed_events.dart';
@@ -705,10 +706,10 @@ class DeviceProvider extends ChangeNotifier implements IDeviceServiceSubsciption
       // A prior failed read left legacy SD detached. Publish the retry's
       // firmware to the existing attachment without attaching an early connect.
       if (pairedDevice != null) {
-        ServiceManager.instance()
-            .wal
-            .getSyncs()
-            .updateFirmwareVersion(pairedDevice!.id, pairedDevice!.firmwareRevision);
+        ServiceManager.instance().wal.getSyncs().updateFirmwareVersion(
+              pairedDevice!.id,
+              pairedDevice!.firmwareRevision,
+            );
       }
       _persistPairedDevice();
     } else {
@@ -945,10 +946,12 @@ class DeviceProvider extends ChangeNotifier implements IDeviceServiceSubsciption
     if (batteryHideReason != null) return;
     _hasLowBatteryAlerted = true;
     final ctx = globalNavigatorKey.currentContext;
-    unawaited(NotificationService.instance.createNotification(
-      title: ctx?.l10n.lowBatteryAlertTitle ?? "Low Battery Alert",
-      body: ctx?.l10n.lowBatteryAlertBody(value) ?? "Your battery is at $value%. Time for a recharge! 🔋",
-    ));
+    unawaited(
+      NotificationService.instance.createNotification(
+        title: ctx?.l10n.lowBatteryAlertTitle ?? "Low Battery Alert",
+        body: ctx?.l10n.lowBatteryAlertBody(value) ?? "Your battery is at $value%. Time for a recharge! 🔋",
+      ),
+    );
   }
 
   /// Mark a first pairing before BLE connects so an early sample uses the same
@@ -1554,13 +1557,15 @@ class DeviceProvider extends ChangeNotifier implements IDeviceServiceSubsciption
       captureProvider?.pendantLinkInterrupted();
       return;
     }
-    captureProvider?.updateRecordingDevice(null,
-        reconnectDeviceId: !intentional &&
-                deviceId != null &&
-                !SyncWakeScope.syncOnly &&
-                BleBridge.instance.allowsRecordingReconnect(deviceId)
-            ? deviceId
-            : null);
+    captureProvider?.updateRecordingDevice(
+      null,
+      reconnectDeviceId: !intentional &&
+              deviceId != null &&
+              !SyncWakeScope.syncOnly &&
+              BleBridge.instance.allowsRecordingReconnect(deviceId)
+          ? deviceId
+          : null,
+    );
   }
 
   /// Emits the enriched Device Disconnected analytics event with the reason
@@ -1741,6 +1746,7 @@ class DeviceProvider extends ChangeNotifier implements IDeviceServiceSubsciption
       unawaited(_ensureCompanionAssociation(device, generation));
     }
 
+    StartMeasure.mark('device_connected');
     onDeviceConnected?.call(device);
 
     // Notify interactive device onboarding of reconnect
@@ -2007,8 +2013,9 @@ class DeviceProvider extends ChangeNotifier implements IDeviceServiceSubsciption
         String latestStableFirmwareMinVersion = '';
         try {
           var stableDetails = await getStableFirmwareVersion(
-                  deviceModelNumber: pairedDevice?.modelNumber ?? '',
-                  bootloaderSha256: await readConnectedBootloaderSha256(pairedDevice?.id ?? '')) ??
+                deviceModelNumber: pairedDevice?.modelNumber ?? '',
+                bootloaderSha256: await readConnectedBootloaderSha256(pairedDevice?.id ?? ''),
+              ) ??
               {};
           if (!_isCurrent(generation) || !_isCurrentFirmwareCheckSession(checkSession)) {
             Logger.debug('Discarding stable firmware result from a stale device session');

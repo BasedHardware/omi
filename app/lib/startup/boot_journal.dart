@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:omi/utils/start_measure.dart';
 import 'package:path_provider/path_provider.dart';
 
 /// Bounded, privacy-safe startup history. Diagnostic I/O must never stop boot.
@@ -30,6 +31,7 @@ class BootJournal {
   }
 
   Future<void> record(String stage, String state, {Object? error}) {
+    StartMeasure.mark('stage_${stage}_$state');
     if (state == 'begin') {
       currentStage = stage;
       failingStage = null;

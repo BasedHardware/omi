@@ -9,6 +9,7 @@ import 'package:omi/backend/preferences.dart';
 import 'package:omi/env/env.dart';
 import 'package:omi/utils/help_articles.dart';
 import 'package:omi/utils/logger.dart';
+import 'package:omi/utils/start_measure.dart';
 import 'package:omi/utils/platform/platform_service.dart';
 
 class IntercomManager {
@@ -46,14 +47,16 @@ class IntercomManager {
       _nativeSession = null;
       _anonymousRevision = null;
       // A native login cannot be cancelled. Logout waits behind it, before any newer login.
-      unawaited(_serializeIdentity(() async {
-        if (!_isIntercomEnabled) return;
-        if (identified) {
-          await intercom.logout();
-        } else {
-          await _logoutUnlessAnonymous();
-        }
-      }).catchError((Object _) {}));
+      unawaited(
+        _serializeIdentity(() async {
+          if (!_isIntercomEnabled) return;
+          if (identified) {
+            await intercom.logout();
+          } else {
+            await _logoutUnlessAnonymous();
+          }
+        }).catchError((Object _) {}),
+      );
     });
   }
 
@@ -114,11 +117,13 @@ class IntercomManager {
     _initialized = true;
     return _started = _serializeIdentity(() async {
       await _startAllowed.future;
+      StartMeasure.mark('intercom_begin');
       await intercom.initialize(
         Env.intercomAppId!,
         iosApiKey: Env.intercomIOSApiKey,
         androidApiKey: Env.intercomAndroidApiKey,
       );
+      StartMeasure.mark('intercom_end');
     }).catchError((Object error) {
       _initialized = false;
       Logger.warning('Intercom did not start: ${error.runtimeType}');
@@ -206,9 +211,7 @@ class IntercomManager {
       await intercom.logout();
       if (!current()) return;
       var identified = false;
-      await intercom.loginUnidentifiedUser(
-        statusCallback: IntercomStatusCallback(onSuccess: () => identified = true),
-      );
+      await intercom.loginUnidentifiedUser(statusCallback: IntercomStatusCallback(onSuccess: () => identified = true));
       if (!identified) {
         await intercom.logout();
         return;
@@ -295,12 +298,9 @@ class IntercomManager {
   }
 
   Future<void> sendTokenToIntercom(String token) async {
-    return PlatformService.executeIfSupportedAsync(
-      _isIntercomEnabled,
-      () async {
-        await _started;
-        await intercom.sendTokenToIntercom(token);
-      },
-    );
+    return PlatformService.executeIfSupportedAsync(_isIntercomEnabled, () async {
+      await _started;
+      await intercom.sendTokenToIntercom(token);
+    });
   }
 }

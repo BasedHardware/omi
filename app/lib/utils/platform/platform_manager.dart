@@ -13,6 +13,7 @@ import 'package:omi/backend/preferences.dart';
 import 'package:omi/services/notifications/klaviyo_push_service.dart';
 import 'package:omi/services/retention_tuning.dart';
 import 'package:omi/utils/analytics/intercom.dart';
+import 'package:omi/utils/start_measure.dart';
 import 'package:omi/utils/analytics/analytics_manager.dart';
 import 'package:omi/utils/debugging/crashlytics_manager.dart';
 import 'package:omi/utils/platform/platform_service.dart';
@@ -42,7 +43,10 @@ class PlatformManager {
     unawaited(AnalyticsManager.init());
     RetentionTuning.start();
     unawaited(KlaviyoPushService.instance.initialize());
-    unawaited(IntercomManager.instance.initIntercom());
+    await StartMeasure.load();
+    if (StartMeasure.order != StartOrder.afterPendant) IntercomManager.instance.allowStart();
+    final intercomStarted = IntercomManager.instance.initIntercom();
+    if (StartMeasure.order == StartOrder.main) await intercomStarted;
   }
 
   /// Synchronous initialization for the local hermetic journey lane

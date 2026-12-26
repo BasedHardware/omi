@@ -1065,6 +1065,7 @@ final class OmiBleManager: NSObject {
     }
 
     private func completeDeviceReady(_ peripheral: CBPeripheral, uuid: String, bleServices: [BleService], source: String) {
+        StartMeasure.mark("ble_ready")
         guard peripheral.state == .connected, !failedReadyRequests.contains(uuid), let services = peripheral.services,
               readyNotified.insert(uuid).inserted else { return }
         beginPowerPolicies(for: peripheral, uuid: uuid)
@@ -2314,6 +2315,7 @@ extension OmiBleManager: CBCentralManagerDelegate {
     }
 
     func centralManager(_ central: CBCentralManager, willRestoreState dict: [String: Any]) {
+        StartMeasure.mark("ble_restore")
         OmiBluetoothLaunchDiagnostics.record("restore_launch")
         appendLifecycleEvent("corebluetooth_restored")
         // CoreBluetooth can relaunch the process directly into the background;
@@ -2342,6 +2344,7 @@ extension OmiBleManager: CBCentralManagerDelegate {
                 // An inherited link can still be in its prior live mode. Even
                 // Limitless flash drain starts headlessly only on a fresh link.
                 guard canConnect(uuid), peripheral.state != .connected || dartConnectionTargets.contains(uuid) else {
+                    StartMeasure.mark("ble_dropped_for_dart")
                     cancelConnectionWithoutCapture(peripheral, uuid: uuid)
                     if !dartConnectionTargets.contains(uuid) { holdUntilDartAdopts(uuid) }
                     continue
@@ -2412,6 +2415,7 @@ extension OmiBleManager: CBCentralManagerDelegate {
     }
 
     func centralManager(_ central: CBCentralManager, didConnect peripheral: CBPeripheral) {
+        StartMeasure.mark("ble_connected")
         let uuid = peripheralUuidString(peripheral)
         guard peripherals[uuid] === peripheral else { return }
         connectPacing.settled(uuid)
@@ -2531,6 +2535,7 @@ extension OmiBleManager: CBCentralManagerDelegate {
     }
 
     func centralManager(_ central: CBCentralManager, didDisconnectPeripheral peripheral: CBPeripheral, error: Error?) {
+        StartMeasure.mark("ble_disconnected")
         let uuid = peripheralUuidString(peripheral)
         guard OmiCaptureReconnect.acceptsDownCallback(
             currentOwner: peripherals[uuid] === peripheral, connected: peripheral.state == .connected

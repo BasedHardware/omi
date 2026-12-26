@@ -1,4 +1,21 @@
 workflows:
+  ios-start-measure:
+    name: Unsigned iOS test build, nothing is published
+    instance_type: mac_mini_m2
+    max_build_duration: 90
+    environment:
+      groups:
+        - app_env
+      flutter: 3.44.5
+      xcode: 27.0
+      cocoapods: 1.16.2
+    working_directory: app
+    scripts:
+      - name: Build without signing
+        script: bash scripts/start_measure_build.sh
+    artifacts:
+      - build/start-measure-app.zip
+
   mobile-shorebird-check:
     name: Verify Omi Shorebird release access
     instance_type: linux_x2

@@ -48,6 +48,7 @@ import 'package:omi/utils/other/temp.dart';
 import 'package:omi/utils/l10n_extensions.dart';
 import 'package:omi/utils/logger.dart';
 import 'package:omi/utils/platform/platform_manager.dart';
+import 'package:omi/utils/start_measure.dart';
 
 class AppShell extends StatefulWidget {
   const AppShell({super.key});
@@ -140,9 +141,10 @@ class _AppShellState extends State<AppShell> {
     final itemRoute = HomeDeepLink.itemRouteFromAppLink(uri);
     if (itemRoute != null) {
       if (uri.path == '/claim-pro') {
-        await HomeNavigation.openClaim(itemRoute,
-            canOpen: () =>
-                auth.isSignedIn() && (signedInOwner == null || SharedPreferencesUtil().uid == signedInOwner));
+        await HomeNavigation.openClaim(
+          itemRoute,
+          canOpen: () => auth.isSignedIn() && (signedInOwner == null || SharedPreferencesUtil().uid == signedInOwner),
+        );
         return;
       }
       await HomeNavigation.openRoute(itemRoute);
@@ -467,6 +469,7 @@ class _AppShellState extends State<AppShell> {
     } catch (e) {
       Logger.debug('Launch pendant connect failed: $e');
     } finally {
+      StartMeasure.mark('launch_attempt_end');
       PlatformManager.instance.intercom.allowStart();
     }
   }
@@ -491,9 +494,11 @@ class _AppShellState extends State<AppShell> {
       context.read<UserProvider>().initialize();
       context.read<PeopleProvider>().initialize();
       // Not awaited: Intercom starts only after the pendant was tried.
-      unawaited(PlatformManager.instance.intercom.syncCurrentUser().catchError((Object e) {
+      final intercomUser = PlatformManager.instance.intercom.syncCurrentUser().catchError((Object e) {
         Logger.debug('Failed to identify the Intercom user: $e');
-      }));
+      });
+      if (StartMeasure.order == StartOrder.main) await intercomUser;
+      if (!mounted) return false;
 
       context.read<MessageProvider>().setMessagesFromCache();
       context.read<AppProvider>().setAppsFromCache();
@@ -508,9 +513,11 @@ class _AppShellState extends State<AppShell> {
       unawaited(TimeZoneSync.instance.syncIfChanged());
     } else {
       if (!PlatformManager.instance.isAnalyticsSupported) {
-        unawaited(PlatformManager.instance.intercom.loginUnidentifiedUser().catchError((Object e) {
-          Logger.debug('Failed to start an anonymous Intercom user: $e');
-        }));
+        unawaited(
+          PlatformManager.instance.intercom.loginUnidentifiedUser().catchError((Object e) {
+            Logger.debug('Failed to start an anonymous Intercom user: $e');
+          }),
+        );
       }
     }
     PlatformManager.instance.intercom.setUserAttributes();
