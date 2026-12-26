@@ -3564,7 +3564,7 @@ FIELD_SITES = {
     ],
     'utils/batch_pipeline/merge.py': [
         (
-            'OrderedMerge.commit_next.commit',
+            'OrderedMerge.commit_next.append',
             'projection_state',
             "'pending'",
             (
@@ -3582,7 +3582,7 @@ FIELD_SITES = {
                 'result',
             ),
         ),
-        ('OrderedMerge.commit_next.commit', 'state', "'committed'", ('merge_pending', 'state')),
+        ('OrderedMerge.commit_next.append', 'state', "'committed'", ('merge_pending', 'state')),
         # Transactional fresh gate: the skipped-row note copies the unready first row's state
         # for the commit record; it is read, never written to a job.
         (
