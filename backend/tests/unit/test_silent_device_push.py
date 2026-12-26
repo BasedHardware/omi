@@ -250,7 +250,15 @@ def test_tap_target_is_the_page_the_home_quiet_row_opens():
     alias, page_id = route.strip('/').split('/')
     settings_case = re.search(rf"case '{alias}':(.*?)\n    case ", deep_links, re.DOTALL)
     assert settings_case, 'the settings deep link is gone'
-    assert f"if (id == '{page_id}') unawaited(routeToPage(context, const DeviceSettings()));" in settings_case.group(1)
+    settings_body = settings_case.group(1)
+    assert re.search(
+        rf"'{re.escape(page_id)}'\s*=>\s*const\s+DeviceSettings\(\)",
+        settings_body,
+    ), f"the settings deep link no longer maps '{page_id}' to DeviceSettings"
+    assert re.search(
+        r"\.push\(omiPageRoute(?:<[^>]+>)?\(builder:\s*\(_\)\s*=>\s*page\)\)",
+        settings_body,
+    ), 'the settings deep link no longer pushes the mapped page'
 
     notifications = (app / 'services' / 'notifications.dart').read_text()
     assert "final navigateTo = data['navigate_to'];" in notifications
