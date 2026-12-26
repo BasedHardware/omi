@@ -928,7 +928,8 @@ def run_job(
             waiting = [
                 cid for cid, mark in markers.items() if cid in unchecked or (mark.to_dict() or {}).get(WAITING_NOTES)
             ]
-            if waiting and wake_neighbours(uid, waiting, firestore_client=client) is False and retry:
+            woke = not waiting or wake_neighbours(uid, waiting, firestore_client=client, last=post_window)
+            if woke is False and retry:
                 raise RuntimeError('conversations beside a deletion are still waiting')
             completed = finish('completed')
         except RunSuperseded:

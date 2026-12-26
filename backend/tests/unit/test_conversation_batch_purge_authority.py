@@ -350,12 +350,14 @@ def test_a_finished_purge_wakes_the_conversations_the_request_left_waiting(
     from database.conversation_disclosure import WAITING_NOTES
 
     woken = []
-    monkeypatch.setattr(beside, 'wake_neighbours', lambda uid, ids, firestore_client: woken.append((uid, ids)))
+    monkeypatch.setattr(
+        beside, 'wake_neighbours', lambda uid, ids, firestore_client, last: woken.append((uid, ids, last))
+    )
     owner.plane()
     tombstone_db.docs[f'users/{UID}/deleted_conversations/c1'][WAITING_NOTES] = waiting
     deletion_batch_purge.reconcile_conversation_batch_purges()
     assert _run(armed, 1) == 'purged'
-    assert woken == ([(UID, ['c1'])] if waiting else [])
+    assert woken == ([(UID, ['c1'], False)] if waiting else [])
 
 
 @pytest.mark.parametrize('post_window', [False, True], ids=['first pass', 'last pass'])
@@ -370,7 +372,9 @@ def test_a_purge_finishes_the_conversations_the_request_did_not_look_at(
     monkeypatch.setattr(
         beside, 'finish_neighbours', lambda uid, ids, firestore_client: asked.append((uid, ids)) or checked
     )
-    monkeypatch.setattr(beside, 'wake_neighbours', lambda uid, ids, firestore_client: woken.append((uid, ids)))
+    monkeypatch.setattr(
+        beside, 'wake_neighbours', lambda uid, ids, firestore_client, last: woken.append((uid, ids, last))
+    )
     owner.plane()
     tombstone_db.docs[f'users/{UID}/deleted_conversations/c1'][UNCHECKED] = {'recordings': ['r']}
     job = f'{purge_jobs.COLLECTION}/{armed}'
@@ -391,7 +395,7 @@ def test_a_purge_finishes_the_conversations_the_request_did_not_look_at(
         tombstone_db.docs[job].update(attempts=purge_jobs.NEIGHBOUR_ATTEMPTS)
         assert _run(armed, 1) == 'purged' and woken, 'not for ever'
     else:
-        assert _run(armed, 1) == 'purged' and woken == [(UID, ['c1'])]
+        assert _run(armed, 1) == 'purged' and woken == [(UID, ['c1'], post_window)]
     assert set(map(str, asked)) == {str((UID, ['c1']))}
 
 
@@ -403,7 +407,7 @@ def test_the_last_pass_finishes_those_beside_every_deletion_of_its_batch(
 
     asked = []
     monkeypatch.setattr(beside, 'finish_neighbours', lambda uid, ids, firestore_client: asked.append(ids) or True)
-    monkeypatch.setattr(beside, 'wake_neighbours', lambda uid, ids, firestore_client: asked.append(ids))
+    monkeypatch.setattr(beside, 'wake_neighbours', lambda uid, ids, firestore_client, last: asked.append(ids))
     monkeypatch.setattr(purge_jobs, 'owner_batch', lambda *a, **kw: {'j2': {'conversation_id': 'c2'}})
     owner.plane()
     markers = f'users/{UID}/deleted_conversations'

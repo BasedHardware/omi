@@ -30,6 +30,7 @@ from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore, St
 from tests.unit.test_conversation_batch_purge_resumable import owner  # noqa: F401
 from tests.unit.test_conversation_delete_gate_wait import UID, armed, gate_client, tombstone_db  # noqa: F401
 from tests.unit.test_conversations_v3_review import builder  # noqa: F401
+from models.pre_pairing_quarantine import QUARANTINE_FIELD, QUARANTINE_HOLD_FIELD, QUARANTINE_REASON
 from models.structured import Structured
 from utils.conversations import media_disclosure, process_conversation
 from utils.conversations.typesense_index import build_conversation_index_document
@@ -794,6 +795,31 @@ async def test_a_neighbour_this_step_may_not_write_stays_hidden(world, extra):
     assert world.shown() == ('', '') and world.cards['kept']['structured']['title'] == f'The {SECRET}'
 
 
+CLOSED_EARLY = {QUARANTINE_FIELD: True, 'home_hidden': True, 'home_hidden_reason': QUARANTINE_REASON}
+
+
+@pytest.mark.parametrize('shared', [True, False], ids=['loses a line', 'only nearby'])
+async def test_an_early_recording_under_its_hold_is_not_touched(world, shared):
+    extra = {**CLOSED_EARLY, QUARANTINE_HOLD_FIELD: True}
+    beside_each_other(world, 'before', shared=shared, title=f'The {SECRET}', **extra)
+    client = world.firestore()
+    before = deepcopy(client.rows[path('conversations', 'kept')])
+    world.delete('gone', client=client)
+    assert client.rows[path('conversations', 'kept')] == before
+    assert UNCHECKED not in marker(client) and WAITING_NOTES not in marker(client) and not world.wakes
+
+
+async def test_a_closed_early_neighbour_owes_no_notes_and_opens_with_a_title(world, stored_notes):
+    beside_each_other(world, 'before', shared=True, title=f'The {SECRET}', **CLOSED_EARLY)
+    world.delete('gone')
+    card = world.cards['kept']
+    assert card['structured']['title'] and card['tile_state'] == 'done' and card['home_hidden'] is True
+    assert not card['v3_process_pending'] and policy.NOTES_AFTER_ERASURE not in card and not world.wakes
+    assert SECRET not in json.dumps([card['structured'], card['transcript_segments']])
+    card.update({QUARANTINE_FIELD: False, 'home_hidden': False, 'home_hidden_reason': None})  # Support opens it
+    assert world.shown()[0] and not world.leaks()
+
+
 async def test_a_neighbour_without_a_line_of_its_own_left_leaves_home(world):
     beside_each_other(world, 'before', title=f'The {SECRET}')
     world.cards['kept'].update(
@@ -902,6 +928,22 @@ async def test_a_failed_wake_leaves_the_neighbour_waiting_for_the_purge(world, f
     assert fallbacks == ['hidden'] and marker(client)[WAITING_NOTES] == ['kept'] and not world.wakes
     assert beside.wake_neighbours('u', ['gone'], firestore_client=client) is True
     assert world.wakes == ['beside_deletion']
+
+
+async def test_a_deletion_that_stopped_halfway_gives_the_notes_back_in_its_last_pass(world):
+    """Nothing erased the row, and the owner did not try again. Its marker keeps its words out of the new notes."""
+    beside_each_other(world, 'before', title=f'The {SECRET}')
+    client = world.firestore()
+    world.delete('gone', client=client, erase=False)
+    assert path('conversations', 'gone') in client.rows
+    assert beside.wake_neighbours('u', ['gone'], firestore_client=client) is True and not world.wakes
+    assert beside.wake_neighbours('u', ['gone'], firestore_client=client, last=True) is True
+    apply_field_deletes(client)
+    assert WAITING_NOTES not in marker(client) and world.wakes == ['beside_deletion']
+    world.reload(client)
+    assert policy.processing_due(world.cards['kept'], datetime.now(timezone.utc))
+    world.notes()
+    assert OWN in world.shown()[1] and not [found for found in world.leaks() if found[0] == 'kept']
 
 
 # ---- one commit, one fence ----------------------------------------------------------------------------------
@@ -1129,6 +1171,21 @@ async def test_words_of_a_second_device_that_arrive_after_the_deletion_stay_out(
     await world.build()
     world.notes()
     assert not world.leaks() and OWN in world.shown()[1]
+
+
+async def test_a_recording_without_room_for_the_deleted_time_is_counted_and_the_neighbour_cleaned(world, fallbacks):
+    beside_each_other(world, 'before', shared=True, title=f'The {SECRET}')
+    asked = []
+
+    def full(row, name):
+        asked.append(name)
+        return UNREAD in row and bool(row.get('transcript_segments'))  # measured with everything that is stored
+
+    world.monkeypatch.setattr('database.conversation_headroom.needs_space', full)
+    world.delete('gone')
+    assert UNREAD not in world.recordings['mac'] and 'mac' in asked and fallbacks == ['hidden']
+    world.notes()
+    assert OWN in world.shown()[1] and not world.leaks()
 
 
 async def test_the_marks_spare_the_time_of_another_living_conversation(world):
@@ -1792,6 +1849,7 @@ async def test_last_purge_retries_a_failed_wake_before_closing(monkeypatch, owne
         tombstone_db.docs[key].update(generation=2, attempts=2)
         assert jobs.run_job(armed, 2) == 'purged'
     assert key not in tombstone_db.docs and wake.call_count == 2
+    assert all(call.kwargs['last'] is True for call in wake.call_args_list)
 
 
 async def test_neighbours_the_request_did_not_reach_are_finished_by_the_purge(world):

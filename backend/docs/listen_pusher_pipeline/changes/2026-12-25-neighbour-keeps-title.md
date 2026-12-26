@@ -21,8 +21,14 @@ It also checks nearby conversations on other devices. A merge skips this step.
 
 **When.** A pending notes pass that could have read the deleted conversation must restart, even if its own
 transcript stayed intact. After erasure the deletion wakes these conversations. The delayed purge retries
-a failed wake before it closes the job, up to `NEIGHBOUR_ATTEMPTS`. An unreadable line or section cannot
-interrupt the deletion. The marker keeps unfinished checks for the purge.
+a failed wake before it closes the job, up to `NEIGHBOUR_ATTEMPTS`. If a deletion stopped before the erasure and
+nobody repeats it, that purge wakes them too: the deletion marker already keeps the deleted title, transcript and
+memories out of the prompts. An unreadable line or section cannot interrupt the deletion. The marker keeps unfinished
+checks for the purge.
+
+**Early recordings that are closed.** One under `pre_pairing_quarantine_hold` stays as it is. Any other loses the deleted
+lines like every neighbour and gets a title from its own first words, but no notes are owed: a notes pass skips a closed
+recording, so an owed one would leave it without a summary when Support opens it.
 
 **What a rewrite does.** It writes the title and summary without sending webhooks, notifications or exports,
 or creating tasks or memories. The owner's title, summary, tasks and events stay as they are. A conversation
@@ -31,7 +37,8 @@ that never had notes gets its first ones as usual.
 **Time.** The delete request waits at most 2 seconds for this step before the erasure and 1 second after it. The work
 goes on in the background for up to 25 seconds. The commit of the deletion lists what is to be looked at on its marker,
 and the delayed purge of the same deletion finishes what is still listed. The deleted words are gone by then, so a
-conversation that could not be compared with them loses its title and summary and gets new ones.
+conversation that could not be compared with them loses its title, its summary and all its template results. It gets a
+new title and summary; the template results are not made again.
 
 New fields, none of which holds readable text:
 
@@ -49,8 +56,8 @@ New fields, none of which holds readable text:
 The line marks are written in the commit that holds the deletion mark and the cut, and both recording fields belong to
 `SOURCE_FENCE_FIELDS`. The rule for the deleted interval (`recording_cuts.py`) is unchanged.
 
-A failure or unreadable words count as `omi_fallback_total{from="rewrite",to="hidden"}`. Under a legal hold nothing is cut and
-nothing here runs, and each neighbour's own transaction reads the hold again. While a cut is still owed (an accepted
+A failure, unreadable words or a recording without room for the marks count as
+`omi_fallback_total{from="rewrite",to="hidden"}`. Under a legal hold nothing is cut and nothing here runs, and each neighbour's own transaction reads the hold again. While a cut is still owed (an accepted
 deletion, or a recording without room), this step waits for the cut; a neighbour in deleted time is hidden meanwhile.
 
 There is no flag and no backfill. The tests are in `backend/tests/unit/test_conversations_v3_beside_deletion.py`

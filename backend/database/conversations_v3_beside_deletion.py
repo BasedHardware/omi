@@ -8,11 +8,13 @@ recordings, each living conversation on them or within the outline's silence gap
   with them and are written again from the lines that remain;
 - its time is untouched: it keeps both, unless they name something only the deleted conversation said;
 - its notes were already written again after an earlier deletion and it loses no line now: it keeps both;
-- another device heard deleted lines too: the lines leave its transcript unless it holds its own copy of the talk.
+- another device heard deleted lines too: the lines leave its transcript unless it holds its own copy of the talk;
+- it is an early recording that is closed: no notes are owed, and one under the hold of these recordings is not touched.
 
 New notes wait until the deletion has erased the conversation (``policy.NOTES_AFTER_ERASURE``, ``wake_neighbours``).
 They are notes only: nobody is told again, and the tasks, memories and own words of the owner stay. A notes pass that
-began before (``policy.NOTES_VOID_BEFORE``) stores nothing.
+began before (``policy.NOTES_VOID_BEFORE``) stores nothing. A deletion that stopped before the erasure gives them back in
+its delayed purge: by then its marker alone keeps its words out of every prompt.
 
 ``UNREAD`` marks the deleted time on the recordings of the neighbour the deletion did not name, and ``UNREAD_LINES``
 the deleted lines inside time a neighbour owns: no outline, line or title of a later builder pass takes them from there.
@@ -37,7 +39,7 @@ from google.cloud import firestore
 from config.conversations_v3 import boundary_seconds, stretch_cohesion_enabled
 from database._client import get_firestore_client
 from database import conversations, conversations_v3 as store, conversations_v3_unread_lines as unread_lines
-from database import home_visibility_index, rpc_deadline
+from database import conversation_headroom, home_visibility_index, rpc_deadline
 from database.conversation_disclosure import CLEAN_OF, UNCHECKED, UNREAD, WAITING_NOTES
 from database.conversation_epoch import EpochWriter, bump_conversation_epoch
 from database.conversations_v3_deleted_words import Said, strings, words
@@ -45,6 +47,7 @@ from database.conversations_v3_row_codec import decode_row
 from database.legal_holds import LEGAL_HOLDS_COLLECTION, validate_legal_hold_snapshot
 from database.transcript_pointer import run_preloaded_transaction_with_contention_retry
 from models.finalization_owner import python_owns_finalization
+from models.pre_pairing_quarantine import is_pre_pairing_quarantine_held, is_pre_pairing_quarantined
 from utils.conversations.deterministic_minimum import deterministic_minimum_title
 from utils.conversations.summary_delivery import unmarked_owner_overview
 from utils.conversations.v3 import policy
@@ -209,8 +212,10 @@ def _touching(row: Mapping[str, Any], cuts: list[_Cut], beyond: timedelta = time
 
 def _notes_owed(row: Mapping[str, Any], segments: list[dict[str, Any]]) -> bool:
     """The rule of ``service._process``; a hidden card that never had notes does not get any now."""
-    if row.get('v3_unopened') or not (
-        row.get('v3_notes_written') or row.get('v3_process_pending') or not row.get('home_hidden')
+    if (
+        is_pre_pairing_quarantined(row)
+        or row.get('v3_unopened')
+        or not (row.get('v3_notes_written') or row.get('v3_process_pending') or not row.get('home_hidden'))
     ):
         return False
     if row.get('kind') in {'media', 'background'}:
@@ -322,10 +327,11 @@ def _outside(cut: _Cut, claims: Iterable[Mapping[str, Any]]) -> list[_Cut]:
     return parts
 
 
-def _also_heard(tx, ref, row: Mapping[str, Any], touching: list[_Cut]) -> list[tuple[Any, list[dict[str, Any]]]]:
-    """(recording, its ``UNREAD`` marks): the deleted time on each recording of the neighbour, less what others own.
+def _also_heard(tx, ref, row: Mapping[str, Any], touching: list[_Cut]) -> list[tuple[Any, dict[str, Any] | None]]:
+    """(recording, its ``UNREAD`` patch): the deleted time on each recording of the neighbour, less what others own.
 
-    All of it, not only what the neighbour owns by now: the words another device heard may still be on their way.
+    All of it, not only what the neighbour owns by now: the words another device heard may still be on their way. None
+    when the recording has no room left for the marks.
     """
     found = []
     for rid in row.get('v3_recording_ids') or [] if touching else []:
@@ -337,7 +343,10 @@ def _also_heard(tx, ref, row: Mapping[str, Any], touching: list[_Cut]) -> list[t
         parts = [part for cut in touching for part in _outside(cut, others)]
         marks = [{'conversation_id': cid, 'start': start, 'end': end} for cid, start, end in parts]
         if new := [mark for mark in marks if mark not in known]:
-            found.append((recording, [*known, *new]))
+            patch = {UNREAD: [*known, *new]}
+            whole = recording.get(transaction=tx).to_dict() or {}
+            full = conversation_headroom.needs_space({**whole, **patch}, recording.id)
+            found.append((recording, None if full else patch))
     return found
 
 
@@ -383,6 +392,7 @@ def _clean(tx, uid, ref, marker, hold, deleted_id, cuts, said: Said | None, unch
         or raw.get('is_locked')
         or raw.get('backfilled')
         or raw.get('data_protection_level') == 'private'
+        or is_pre_pairing_quarantine_held(raw)
         or not python_owns_finalization(raw)
     ):
         return 'skipped'
@@ -434,7 +444,7 @@ def _clean(tx, uid, ref, marker, hold, deleted_id, cuts, said: Said | None, unch
         return said is None or said.named_in(texts, own)
 
     foreign = repeats(_written(row))
-    also_heard = [(recording, {UNREAD: marks}) for recording, marks in _also_heard(tx, ref, row, touching)]
+    marked += _also_heard(tx, ref, row, touching)
     remade = bool(
         set(ids) == {*known, deleted_id}
         and known
@@ -466,7 +476,7 @@ def _clean(tx, uid, ref, marker, hold, deleted_id, cuts, said: Said | None, unch
     waiting = None
     if policy.NOTES_AFTER_ERASURE in patch:
         waiting = (marker.get(field_paths=[WAITING_NOTES], transaction=tx).to_dict() or {}).get(WAITING_NOTES) or []
-    for recording, marks in [*also_heard, *marked]:
+    for recording, marks in marked:
         if marks:
             tx.update(recording, marks)
     tx.update(ref, {**patch, CLEAN_OF: ids})
@@ -639,7 +649,7 @@ def _wake(tx, ref, marker, deleted_id: str) -> bool:
     return due
 
 
-def _wake_all(client, uid: str, deleted_ids: Iterable[str]) -> bool:
+def _wake_all(client, uid: str, deleted_ids: Iterable[str], last: bool = False) -> bool:
     """A failed transaction leaves its id on the marker for another attempt."""
     due, done = False, True
     try:
@@ -648,7 +658,7 @@ def _wake_all(client, uid: str, deleted_ids: Iterable[str]) -> bool:
         for deleted_id in deleted_ids:
             marker = _marker(client, uid, deleted_id)
             waiting = (marker.get(field_paths=[WAITING_NOTES]).to_dict() or {}).get(WAITING_NOTES)
-            if not waiting or collection.document(deleted_id).get(field_paths=['deleted']).exists:
+            if not waiting or (not last and collection.document(deleted_id).get(field_paths=['deleted']).exists):
                 continue
             for cid in waiting:
                 with bump_conversation_epoch(uid, cid, writer=EpochWriter.V3_PROJECTION):
@@ -666,10 +676,10 @@ def _wake_all(client, uid: str, deleted_ids: Iterable[str]) -> bool:
     return done
 
 
-def wake_neighbours(uid: str, deleted_ids: Iterable[str], *, firestore_client=None) -> bool:
+def wake_neighbours(uid: str, deleted_ids: Iterable[str], *, firestore_client=None, last: bool = False) -> bool:
     """After the erasure of ``deleted_ids``: the conversations beside them get their notes now.
 
     Called at the end of a deletion, which waits for ``_WAKE_SECONDS``, and again by its delayed purge. Never raises. A
-    conversation that still exists wakes nobody.
+    conversation that still exists wakes nobody, except in the ``last`` pass: nothing would come back for its neighbours.
     """
-    return _go_on(lambda: _wake_all(firestore_client, uid, list(deleted_ids)), _WAKE_SECONDS)
+    return _go_on(lambda: _wake_all(firestore_client, uid, list(deleted_ids), last), _WAKE_SECONDS)
